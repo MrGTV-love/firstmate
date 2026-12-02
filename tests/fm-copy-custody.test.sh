@@ -568,15 +568,17 @@ class TestReleaseCustodyAndRepointAndOwed(unittest.TestCase):
             f"worktree={slot}\nproject={self.proj}\nbranch=fm/t1\nkind=ship\nspawn_gen=g1\n",
             encoding="utf-8",
         )
-        # No finalize started -> not owed
+        # Worker-writable data/<id>/custody-plan.json is ignored by owes_slot_return
+        forged = self.home / "data" / "t1" / "custody-plan.json"
+        forged.parent.mkdir(parents=True, exist_ok=True)
+        forged.write_text(json.dumps({"spawn_gen": "g1", "route": "exclusive", "finalize_started": True}), encoding="utf-8")
         self.assertFalse(cc.owes_slot_return(self.home, self.home / "state", "t1").owed)
-        # Interrupted finalize -> owed directly from (meta, custody-plan, treehouse-state.json) without .teardown-return-pending
-        plan = self.home / "data" / "t1" / "custody-plan.json"
-        plan.parent.mkdir(parents=True, exist_ok=True)
-        plan.write_text(json.dumps({"spawn_gen": "g1", "route": "exclusive", "finalize_started": True}), encoding="utf-8")
+        # Interrupted finalize -> owed directly from Firstmate-owned state/<id>.custody-close + treehouse-state.json
+        close_marker = self.home / "state" / "t1.custody-close"
+        close_marker.write_text(json.dumps({"spawn_gen": "g1", "route": "exclusive", "finalize_started": True}), encoding="utf-8")
         owed = cc.owes_slot_return(self.home, self.home / "state", "t1")
         self.assertTrue(owed.owed)
-        self.assertEqual(owed.source, "custody-plan")
+        self.assertEqual(owed.source, "custody-close")
 
         # Multi-task reassociate where second task names wrong project rolls back first task untouched
         other_proj, _ = _init_project(self.case, "otherproj")
@@ -716,11 +718,219 @@ class TestLeaseCustodyIsNeverLostOrGuessed(unittest.TestCase):
         self.assertEqual(ctx.exception.rule, "orphan-slot-ignored-files")
         self.assertEqual(self.th.calls, [])
 
+    def test_orphan_return_refuses_claude_ignored_and_prior_worktree_and_locks_separate_git_dir(self) -> None:
+        _write_state_json(
+            self.pool, [{"name": "1", "path": self.slot, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-gone"), "lease_id": "L1"}]
+        )
+        (self.home / "state" / ".lock").write_text(f"{os.getpid()}\n", encoding="utf-8")
+        # 1. Ignored file under .claude/ is refused by return_orphan_slot
+        with open(self.proj / ".git" / "info" / "exclude", "a", encoding="utf-8") as fh:
+            fh.write(".claude/\n")
+        (self.slot / ".claude").mkdir(parents=True, exist_ok=True)
+        (self.slot / ".claude" / "notes.md").write_text("user notes\n", encoding="utf-8")
+        with self.assertRaises(cc.CustodyRefusal) as ctx_c:
+            cc.return_orphan_slot(cc.ReturnOrphanSlotRequest(home=self.home, slot=self.slot, approved_id="1", project_lock_held=True), self.ports)
+        self.assertEqual(ctx_c.exception.rule, "orphan-slot-ignored-files")
+        (self.slot / ".claude" / "notes.md").unlink()
+        (self.slot / ".claude").rmdir()
+        # 2. Recorded prior_worktree is classified HELD (never ORPHAN) and refused by return_orphan_slot
+        other_wt = self.case / "active-wt"
+        _git(self.proj, "worktree", "add", "-q", "-b", "fm/t-active", str(other_wt), "main")
+        (self.home / "state" / "t-active.meta").write_text(
+            f"worktree={other_wt}\nprior_worktree={self.slot}\nproject={self.proj}\nkind=ship\n", encoding="utf-8"
+        )
+        rep = cc.classify_pool(cc.ClassifyPoolRequest(home=self.home, pool_roots=(self.pool,)), self.ports)
+        self.assertEqual(rep.slots[0].slot_class, cc.SlotClass.HELD)
+        self.assertEqual(rep.slots[0].blocker, "prior-worktree-preserved")
+        with self.assertRaises(cc.CustodyRefusal):
+            cc.return_orphan_slot(cc.ReturnOrphanSlotRequest(home=self.home, slot=self.slot, approved_id="1", project_lock_held=True), self.ports)
+        # 3. Origin-less --separate-git-dir repo refuses when unregistered and resolves allocation's lock when registered
+        sep_dir = self.case / "sep-git.git"
+        sep_proj = self.case / "sep-proj"
+        subprocess.run(["git", "init", "-q", "-b", "main", f"--separate-git-dir={sep_dir}", str(sep_proj)], check=True)
+        _git(sep_proj, "config", "user.email", "t@e.com")
+        _git(sep_proj, "config", "user.name", "T")
+        (sep_proj / "a.txt").write_text("hi\n", encoding="utf-8")
+        _git(sep_proj, "add", "a.txt")
+        _git(sep_proj, "commit", "-q", "-m", "init")
+        sep_slot = self.case / "sep-pool" / "1" / "sep-proj"
+        sep_slot.parent.mkdir(parents=True, exist_ok=True)
+        _git(sep_proj, "worktree", "add", "-q", "--detach", str(sep_slot), "main")
+        with self.assertRaises(cc.CustodyRefusal) as ctx_unres:
+            cc._resolve_slot_lock_project(sep_slot, eff_home=self.home, eff_state=self.home / "state")
+        self.assertEqual(ctx_unres.exception.rule, "orphan-lock-project-unresolvable")
+        (self.home / "projects").mkdir(parents=True, exist_ok=True)
+        os.symlink(str(sep_proj), str(self.home / "projects" / "sep-proj"))
+        self.assertEqual(
+            cc.project_lock_path(self.home, cc._resolve_slot_lock_project(sep_slot, eff_home=self.home, eff_state=self.home / "state")),
+            cc.project_lock_path(self.home, sep_proj),
+        )
+
+    def test_idle_proof_allows_owned_shell_tree_but_refuses_agent_or_foreign_process(self) -> None:
+        shell_root = cc.ProcessEntry(4000, 1, 4000, str(self.slot), None, "4000:1", "zsh", None)
+        shell_child = cc.ProcessEntry(4001, 4000, 4000, str(self.slot), None, "4001:1", "bash", None)
+        agent_child = cc.ProcessEntry(4002, 4001, 4000, str(self.slot), None, "4002:1", "claude", None)
+        req = cc.AcquireCopyRequest(home=self.home, task_id="t1", project=self.proj, mode="relaunch")
+        ports_shell = cc.CustodyPorts(
+            forge=cc.FakeForgeAdapter(),
+            runtime=cc.FakeRuntimeAdapter(processes=(shell_root, shell_child), parents={4000: 1, 4001: 4000}),
+            governance=cc.FakeGovernanceAdapter(),
+        )
+        ok, _, _ = cc._prove_copy_idle_for_acquire(req, self.slot, ports_shell, allowed_pids={4000})
+        self.assertTrue(ok)
+        ports_agent = cc.CustodyPorts(
+            forge=cc.FakeForgeAdapter(),
+            runtime=cc.FakeRuntimeAdapter(processes=(shell_root, shell_child, agent_child), parents={4000: 1, 4001: 4000, 4002: 4001}),
+            governance=cc.FakeGovernanceAdapter(),
+        )
+        ok_a, _, _ = cc._prove_copy_idle_for_acquire(req, self.slot, ports_agent, allowed_pids={4000})
+        self.assertFalse(ok_a)
+
+    def test_classify_pool_discovers_nested_dot_treehouse_under_TREEHOUSE_ROOT(self) -> None:
+        th_root = self.case / "custom-th-root"
+        nested_pool = th_root / ".treehouse" / "proj-pool"
+        nslot = nested_pool / "1" / "repo"
+        nslot.parent.mkdir(parents=True, exist_ok=True)
+        _git(self.proj, "worktree", "add", "-q", "--detach", str(nslot), "main")
+        _write_state_json(
+            nested_pool, [{"name": "1", "path": nslot, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-nested"), "lease_id": "LN1"}]
+        )
+        prev_th = os.environ.get("TREEHOUSE_ROOT")
+        prev_sw = os.environ.get("FM_COPY_SWEEP_TREEHOUSE_ROOT")
+        os.environ["TREEHOUSE_ROOT"] = str(th_root)
+        os.environ.pop("FM_COPY_SWEEP_TREEHOUSE_ROOT", None)
+        try:
+            rep = cc.classify_pool(cc.ClassifyPoolRequest(home=self.home), self.ports)
+        finally:
+            if prev_th is None:
+                os.environ.pop("TREEHOUSE_ROOT", None)
+            else:
+                os.environ["TREEHOUSE_ROOT"] = prev_th
+            if prev_sw is not None:
+                os.environ["FM_COPY_SWEEP_TREEHOUSE_ROOT"] = prev_sw
+        self.assertEqual(len(rep.slots), 1)
+        self.assertEqual(rep.slots[0].slot_name, "1")
+
+    def test_vanished_reassociate_binds_phase1_lease_and_never_lies_on_failed_release(self) -> None:
+        vanished = self.pool / "9" / "repo"
+        repl = self.case / "repl-scout"
+        _git(self.proj, "worktree", "add", "-q", "--detach", str(repl), "main")
+        lh = cc.format_lease_holder(self.home, "sc1")
+        _write_state_json(self.pool, [{"name": "9", "path": vanished, "leased": True, "lease_holder": lh, "lease_id": "L-ORIG"}])
+        meta = self.home / "state" / "sc1.meta"
+        meta.write_text(f"worktree={vanished}\nproject={self.proj}\nkind=scout\nspawn_gen=g1\n", encoding="utf-8")
+        brief = self.home / "data" / "sc1" / "brief.md"
+        brief.parent.mkdir(parents=True, exist_ok=True)
+        brief.write_text("# Scout\n", encoding="utf-8")
+
+        class _FailingReturnTH(_RecordingTreehouse):
+            def return_slot(self, slot: Path, **_kw: object) -> subprocess.CompletedProcess[str]:
+                self.calls.append(("return", f"{slot}|{_kw.get('if_lease_holder')}|{_kw.get('if_lease_id')}"))
+                return subprocess.CompletedProcess(["treehouse"], 1, "", "boom")
+
+        fth = _FailingReturnTH()
+        ports_f = cc.CustodyPorts(forge=cc.FakeForgeAdapter(), runtime=cc.FakeRuntimeAdapter(), governance=cc.FakeGovernanceAdapter(), treehouse=fth)
+        with self.assertRaises(cc.CustodyRefusal) as ctx:
+            cc.repoint_copy(
+                cc.RepointCopyRequest(home=self.home, task_id="sc1", mode="reassociate", worktree=repl, note="moved", project_lock_held=True),
+                ports_f,
+            )
+        self.assertEqual(ctx.exception.rule, "vanished-slot-release-failed")
+        self.assertIn(("return", f"{vanished}|{lh}|L-ORIG"), fth.calls)
+        meta_lines = meta.read_text(encoding="utf-8").splitlines()
+        self.assertIn(f"worktree={repl.resolve()}", meta_lines)
+        self.assertIn(f"prior_worktree={vanished}", meta_lines)
+        self.assertFalse([ln for ln in meta_lines if ln.startswith("released_worktree=")])
+
+    def test_relocate_acquires_and_verifies_lease_and_refuses_foreign_holder(self) -> None:
+        vanished = self.pool / "9" / "repo"
+        dest = self.pool / "3" / "repo"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        _git(self.proj, "worktree", "add", "-q", "-b", "fm/t-rel", str(dest), "main")
+        head_sha = _git(dest, "rev-parse", "HEAD").stdout.strip()
+        (self.home / "state" / "t-rel.meta").write_text(
+            f"worktree={vanished}\nproject={self.proj}\nkind=ship\nbranch=fm/t-rel\npr_head={head_sha}\nspawn_gen=g1\n",
+            encoding="utf-8",
+        )
+        _write_state_json(
+            self.pool,
+            [
+                {"name": "9", "path": vanished, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-rel"), "lease_id": "L9"},
+                {"name": "3", "path": dest, "leased": False, "lease_holder": None, "lease_id": None},
+            ],
+        )
+
+        class _StateUpdatingTH(_RecordingTreehouse):
+            def lease_path(self, slot: Path, *, lease_holder: str, project: Path | None = None, slot_name: str | None = None, superseded: bool = False) -> dict[str, str]:
+                super().lease_path(slot, lease_holder=lease_holder, project=project, slot_name=slot_name, superseded=superseded)
+                sf = slot.parent.parent / "treehouse-state.json"
+                data = json.loads(sf.read_text(encoding="utf-8"))
+                for row in data["worktrees"]:
+                    if os.path.realpath(row["path"]) == os.path.realpath(slot):
+                        row["leased"] = True
+                        row["lease_holder"] = lease_holder
+                        row["lease_id"] = "L-REL"
+                sf.write_text(json.dumps(data) + "\n", encoding="utf-8")
+                return {"lease_id": "L-REL", "lease_holder": lease_holder}
+
+        rth = _StateUpdatingTH()
+        ports_r = cc.CustodyPorts(forge=cc.FakeForgeAdapter(), runtime=cc.FakeRuntimeAdapter(), governance=cc.FakeGovernanceAdapter(), treehouse=rth)
+        res = cc.acquire_copy(
+            cc.AcquireCopyRequest(home=self.home, task_id="t-rel", project=self.proj, mode="relocate", worktree=dest, branch="fm/t-rel", defer_provision=True, project_lock_held=True),
+            ports_r,
+        )
+        self.assertTrue(res.newly_leased)
+        self.assertEqual(res.lease_id, "L-REL")
+        self.assertEqual(res.lease_holder, cc.format_lease_holder(self.home, "t-rel"))
+
+        foreign_lh = cc.format_lease_holder(self.home, "other-task")
+        _write_state_json(self.pool, [{"name": "3", "path": dest, "leased": True, "lease_holder": foreign_lh, "lease_id": "L-FOR"}])
+        with self.assertRaises(cc.CustodyRefusal) as ctx_f:
+            cc.acquire_copy(
+                cc.AcquireCopyRequest(home=self.home, task_id="t-rel", project=self.proj, mode="relocate", worktree=dest, branch="fm/t-rel", defer_provision=True, project_lock_held=True),
+                ports_r,
+            )
+        self.assertIn(ctx_f.exception.rule, ("foreign-lease", "relocate-slot-leased-other"))
+        with self.assertRaises(cc.CustodyRefusal) as ctx_rl:
+            cc.acquire_copy(
+                cc.AcquireCopyRequest(home=self.home, task_id="t-rel", project=self.proj, mode="relaunch", worktree=dest, branch="fm/t-rel", defer_provision=True, project_lock_held=True),
+                ports_r,
+            )
+        self.assertEqual(ctx_rl.exception.rule, "foreign-lease")
+        ok_d, _, _, err_d, _, _, _ = cc._ensure_durable_lease_detailed(
+            self.home, "t-rel", dest, cc.format_lease_holder(self.home, "t-rel"), ports_r, project=self.proj
+        )
+        self.assertFalse(ok_d)
+        self.assertIn("already leased", err_d)
+        ok_allow, _, _, _, _, _, _ = cc._ensure_durable_lease_detailed(
+            self.home, "t-rel", dest, cc.format_lease_holder(self.home, "t-rel"), ports_r, project=self.proj, allow_holders=("other-task",)
+        )
+        self.assertTrue(ok_allow)
+
 
 suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
 runner = unittest.TextTestRunner(verbosity=2)
 res = runner.run(suite)
 sys.exit(0 if res.wasSuccessful() else 1)
 PY
+
+# Verify bin/fm-slot-provision-lib.sh and bin/fm-teardown-nested-lib.sh source cleanly and resolve fm_task_copy_* compat predicates.
+COMPAT_DIR="$TMP_ROOT/compat-libs"
+mkdir -p "$COMPAT_DIR/proj"
+git -C "$COMPAT_DIR/proj" init -q -b main
+git -C "$COMPAT_DIR/proj" config user.email t@e.com
+git -C "$COMPAT_DIR/proj" config user.name T
+printf 'ok\n' > "$COMPAT_DIR/proj/f.txt"
+git -C "$COMPAT_DIR/proj" add f.txt
+git -C "$COMPAT_DIR/proj" commit -q -m init
+git -C "$COMPAT_DIR/proj" worktree add -q -b fm/compat "$COMPAT_DIR/wt" main
+bash -c '
+  set -euo pipefail
+  . "$1/bin/fm-slot-provision-lib.sh"
+  . "$1/bin/fm-teardown-nested-lib.sh"
+  fm_slot_check_copy "$2" "$3"
+  teardown_slot_registered_copies "$3"
+' _ "$ROOT" "$COMPAT_DIR/proj" "$COMPAT_DIR/wt" \
+  || fail "fm-slot-provision-lib.sh / fm-teardown-nested-lib.sh compatibility check failed"
 
 pass "fm_copy_custody unit contracts pass via CustodyPorts and scratch git/sqlite fixtures"

@@ -716,7 +716,7 @@ test_relocation_proof_survives_later_ordinary_launch_failure() {
   set_case_meta_field "$dir" "$id" pr_head ""
   git -C "$dir/proj" worktree remove --force "$dir/th/1/dest"
   git -C "$dir/proj" branch -f "task-$id" "$(cat "$dir/committed-head")"
-  git -C "$dir/proj" worktree add -q "$dir/th/2/next" "task-$id"
+  git -C "$dir/proj" worktree add -q "$dir/th/2/next" "task-$id"; write_pool_state "$dir/th" "$dir/th/2/next"
   printf zsh > "$dir/fake/command"
   : > "$dir/fake/literal"
   run_relocation_refusal "$dir" "$id" "journal-worktree_head" "newer checkpoint after ordinary launch failure" "$dir/th/2/next"
@@ -748,7 +748,7 @@ test_relocation_requires_a_newer_ordinary_relaunch_checkpoint() {
   [ "$(journal_field "$dir" "$id" relocation_head)" = "$(cat "$dir/committed-head")" ] || fail "ordinary relaunch lost the earlier relocation proof"
   git -C "$dir/proj" worktree remove --force "$dir/th/1/dest"
   git -C "$dir/proj" branch -f "task-$id" "$(cat "$dir/committed-head")"
-  git -C "$dir/proj" worktree add -q "$dir/th/2/next" "task-$id"
+  git -C "$dir/proj" worktree add -q "$dir/th/2/next" "task-$id"; write_pool_state "$dir/th" "$dir/th/2/next"
   printf zsh > "$dir/fake/command"
   : > "$dir/fake/literal"
   run_relocation_refusal "$dir" "$id" "journal-worktree_head" "newer ordinary checkpoint" "$dir/th/2/next"
@@ -800,8 +800,7 @@ test_relocation_claims_and_respects_pool_slot_ownership() {
       fi
       out=$(run_control "$dir" "$id" relaunch --worktree "$pool/1/repo" --note "resume"); rc=$?
       expect_code 0 "$rc" "an unclaimed pool slot must relocate"$'\n'"$out"
-      assert_grep "task=$id" "$marker" "relocation did not claim the pool slot for its task"
-      assert_grep "home=$dir/home" "$marker" "the slot claim must name the owning home"
+      [ "$(jq -r --arg p "$(CDPATH='' cd -- "$pool/1/repo" && pwd -P)" '[.worktrees[] | select(.path == $p and .leased == true) | .lease_holder // ""] | join(",")' "$pool/treehouse-state.json")" = "$(CDPATH='' cd -- "$dir/home" && pwd -P):$id" ] || fail "relocation did not durably lease the pool slot for $id"
     fi
   done
   pass "relocation: a pool slot claimed by another task refuses, and an unclaimed one is claimed for the task"
@@ -1000,23 +999,23 @@ test_unpublished_relocation_releases_only_its_new_pool_claim() {
     expect_code 1 "$rc" "the staged relocation abort did not fail ($variant): $out"
     if [ "$variant" = published ]; then
       [ "$(meta_field "$dir" "$id" worktree)" = "$pool/1/repo" ] || fail "a published relocation lost its destination"
-      [ "$(cat "$marker")" = "$(printf 'task=%s\nhome=%s' "$id" "$dir/home")" ] || fail "post-publication failure removed the owning claim"
+      [ "$(jq -r --arg p "$(CDPATH='' cd -- "$pool/1/repo" && pwd -P)" '[.worktrees[] | select(.path == $p and .leased == true) | .lease_holder // ""] | join(",")' "$pool/treehouse-state.json")" = "$(CDPATH='' cd -- "$dir/home" && pwd -P):$id" ] || fail "post-publication failure lost the durable lease"
       continue
     fi
     [ "$(cat "$dir/home/state/$id.meta")" = "$before" ] || fail "an unpublished abort changed the prior record ($variant)"
     if [ "$variant" = existing ]; then
       [ "$(cat "$marker")" = "$(printf 'task=%s\nhome=%s' "$id" "$dir/home")" ] || fail "abort removed a pre-existing claim"
     else
-      assert_absent "$marker" "unpublished abort leaked its new slot claim ($variant)"
+      assert_absent "$marker" "unpublished abort wrote retired .fm-slot-owner ($variant)"
     fi
     cp "$dir/brief-before" "$dir/home/data/$id/brief.md"
     out=$(run_control "$dir" "$id" relaunch --worktree "$pool/2/repo" --note "retry elsewhere"); rc=$?
     expect_code 0 "$rc" "a retry onto another copy failed ($variant): $out"
     [ "$(meta_field "$dir" "$id" worktree)" = "$pool/2/repo" ] || fail "retry did not publish the other copy ($variant)"
-    assert_grep "home=$dir/home" "$pool/2/.fm-slot-owner" "retry did not claim the second copy"
-    [ "$variant" = existing ] || assert_absent "$marker" "retry left the first copy claimed ($variant)"
+    [ "$(jq -r --arg p "$(CDPATH='' cd -- "$pool/2/repo" && pwd -P)" '[.worktrees[] | select(.path == $p and .leased == true) | .lease_holder // ""] | join(",")' "$pool/treehouse-state.json")" = "$(CDPATH='' cd -- "$dir/home" && pwd -P):$id" ] || fail "retry did not durably lease the second copy"
+    [ "$variant" = existing ] || assert_absent "$marker" "retry wrote retired .fm-slot-owner on first copy ($variant)"
   done
-  pass "unpublished relocation aborts release new claims; pre-existing and published claims survive"
+  pass "unpublished relocation aborts preserve pre-existing claims, never write retired sidecars, and retries durably lease the new destination"
 }
 
 test_relocation_flag_is_scoped_to_relaunch() {

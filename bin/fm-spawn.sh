@@ -2110,7 +2110,10 @@ SPAWN_LAUNCH_SENT=0
 SPAWN_BRIEF_DELIVERED=0
 SPAWN_BRIEF_FAILURE_REASON=
 SPAWN_ENDPOINT_CLOSED=0
+SPAWN_ENDPOINT_CREATED=0
 SPAWN_TREEHOUSE_ABORT_TARGET=
+SPAWN_RELOCATE_NEWLY_LEASED=0
+SPAWN_RELOCATE_LEASE_HOLDER=
 SPAWN_ROUTING_PAIR=
 
 spawn_fresh_commit_rollback() {
@@ -2141,7 +2144,7 @@ parse_orca_worktree_result() {
 }
 
 spawn_abort_cleanup() {
-  local status=$? skill_meta_tmp endpoint_closed
+  local status=$? skill_meta_tmp endpoint_closed abort_ws abort_ses abort_pane check_json zj_sessions
   if [ -n "$SPAWN_BASE_REF" ]; then
     git -C "$PROJ_ABS" update-ref -d "$SPAWN_BASE_REF" >/dev/null 2>&1 || true
     SPAWN_BASE_REF=
@@ -2190,34 +2193,78 @@ spawn_abort_cleanup() {
     fm_lock_release "$HERDR_PRESENTATION_ORDER_LOCK" || true
   fi
   [ -z "$SPAWN_ACQUIRE_RESULT_FILE" ] || rm -f "$SPAWN_ACQUIRE_RESULT_FILE" 2>/dev/null || true
-  endpoint_closed=1
+  if [ "$SPAWN_ENDPOINT_CREATED" = 0 ]; then
+    endpoint_closed=1
+  else
+    endpoint_closed=0
+  fi
   if [ -n "$SPAWN_TREEHOUSE_ABORT_TARGET" ] && [ "$KIND" != secondmate ] && [ "$SPAWN_LAUNCH_SENT" = 0 ]; then
     if [ "$BACKEND" = herdr ] &&
       [ "$SPAWN_TREEHOUSE_ABORT_TARGET" = "$HERDR_PROJECTION_ABORT_SESSION:$HERDR_PROJECTION_ABORT_TASK_PANE" ]; then
-      fm_backend_herdr_endpoint_confirmed_gone "$SPAWN_TREEHOUSE_ABORT_TARGET" || endpoint_closed=0
+      if fm_backend_herdr_endpoint_confirmed_gone "$SPAWN_TREEHOUSE_ABORT_TARGET"; then
+        endpoint_closed=1
+      fi
     elif [ "$BACKEND" = tmux ]; then
       # Use the creation-time window id, never a name a later pane could reuse.
-      tmux kill-window -t "$SPAWN_TREEHOUSE_ABORT_TARGET" || {
+      if tmux kill-window -t "$SPAWN_TREEHOUSE_ABORT_TARGET"; then
+        endpoint_closed=1
+      else
         echo "error: could not close this attempt's endpoint window $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
         status=1
-        endpoint_closed=0
-      }
-    else
-      if ! fm_backend_kill "$BACKEND" "$SPAWN_TREEHOUSE_ABORT_TARGET" \
-        "${ZELLIJ_TAB_ID:-}" "$W"; then
+      fi
+    elif [ "$BACKEND" = herdr ]; then
+      if ! fm_backend_kill "$BACKEND" "$SPAWN_TREEHOUSE_ABORT_TARGET" "${ZELLIJ_TAB_ID:-}" "$W"; then
         echo "error: could not close this attempt's endpoint $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
         status=1
-        endpoint_closed=0
-      elif [ "$BACKEND" = herdr ] &&
-        ! fm_backend_herdr_endpoint_confirmed_gone "$SPAWN_TREEHOUSE_ABORT_TARGET"; then
+      elif fm_backend_herdr_endpoint_confirmed_gone "$SPAWN_TREEHOUSE_ABORT_TARGET"; then
+        endpoint_closed=1
+      else
         echo "error: endpoint pane $SPAWN_TREEHOUSE_ABORT_TARGET was not confirmed closed; reconcile this attempt before retrying" >&2
         status=1
-        endpoint_closed=0
+      fi
+    elif [ "$BACKEND" = cmux ]; then
+      if ! fm_backend_kill "$BACKEND" "$SPAWN_TREEHOUSE_ABORT_TARGET" "" "$W"; then
+        echo "error: could not close this attempt's cmux endpoint $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
+        status=1
+      else
+        abort_ws=${SPAWN_TREEHOUSE_ABORT_TARGET%%:*}
+        if check_json=$(fm_backend_cmux_cli workspace list --json --id-format uuids 2>/dev/null) &&
+          printf '%s' "$check_json" | jq -e --arg id "$abort_ws" '(.workspaces | type == "array") and ([.workspaces[] | select(.id == $id)] | length == 0)' >/dev/null 2>&1; then
+          endpoint_closed=1
+        else
+          echo "error: cmux endpoint $SPAWN_TREEHOUSE_ABORT_TARGET was not positively confirmed closed; retaining any slot lease" >&2
+          status=1
+        fi
+      fi
+    elif [ "$BACKEND" = zellij ]; then
+      if ! fm_backend_kill "$BACKEND" "$SPAWN_TREEHOUSE_ABORT_TARGET" "${ZELLIJ_TAB_ID:-}" "$W"; then
+        echo "error: could not close this attempt's zellij endpoint $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
+        status=1
+      else
+        abort_ses=${SPAWN_TREEHOUSE_ABORT_TARGET%%:*}
+        abort_pane=${SPAWN_TREEHOUSE_ABORT_TARGET#*:}
+        if check_json=$(fm_backend_zellij_cli "$abort_ses" action list-panes --json 2>/dev/null) &&
+          printf '%s' "$check_json" | jq -e --arg p "$abort_pane" 'type == "array" and ([.[] | select((.id | tostring) == $p and .is_plugin == false)] | length == 0)' >/dev/null 2>&1; then
+          endpoint_closed=1
+        elif zj_sessions=$(zellij list-sessions -s 2>/dev/null) && ! printf '%s\n' "$zj_sessions" | grep -Fxq "$abort_ses"; then
+          endpoint_closed=1
+        else
+          echo "error: zellij endpoint $SPAWN_TREEHOUSE_ABORT_TARGET was not positively confirmed closed; retaining any slot lease" >&2
+          status=1
+        fi
+      fi
+    else
+      if ! fm_backend_kill "$BACKEND" "$SPAWN_TREEHOUSE_ABORT_TARGET" "${ZELLIJ_TAB_ID:-}" "$W"; then
+        echo "error: could not close this attempt's endpoint $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
+        status=1
       fi
     fi
   fi
   if [ "$endpoint_closed" = 0 ] && [ "$SPAWN_ACQUIRE_LEASED" = 1 ]; then
     echo "warning: pool slot ${WT:-unknown} stays leased to ${SPAWN_ACQUIRE_HOLDER:-this task} because this attempt's endpoint was not proved closed; return it after the endpoint is gone" >&2
+  fi
+  if [ "${RELAUNCH_RELOCATING:-0}" = 1 ] && [ "${SPAWN_RELOCATE_NEWLY_LEASED:-0}" = 1 ] && [ "${RELAUNCH_REPLACEMENT_PENDING:-0}" = 1 ]; then
+    echo "warning: relocation destination ${WT:-unknown} stays durably leased to ${SPAWN_RELOCATE_LEASE_HOLDER:-this task} because relaunch failed before publishing $STATE/$ID.meta; resolve the refusal and retry --relocate-to or inspect with treehouse status" >&2
   fi
   # Return cleanly acquired unused pool slot if launch failed before metadata existed.
   if [ "$endpoint_closed" = 1 ] &&
@@ -2867,6 +2914,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
       echo "error: --worktree requires a value" >&2
       exit 1
     }
+    if ! command -v jq >/dev/null 2>&1; then
+      echo "error: relocation needs jq, which is not installed; install jq and retry" >&2
+      exit 1
+    fi
     rel_proj=$(fm_meta_get "$RELAUNCH_META" project)
     rel_json=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" acquire --mode relocate --check-only \
       --home "$FM_HOME" --state-dir "$STATE" --data-dir "$DATA" --config-dir "$CONFIG" \
@@ -5004,6 +5055,10 @@ if [ "$RELAUNCH_RELOCATING" = 1 ]; then
     --project-lock-held --defer-provision --json) || exit 1
   RELAUNCH_WT=$(printf '%s' "$rel_json" | jq -r '.worktree // empty')
   [ -n "$RELAUNCH_WT" ] || RELAUNCH_WT=$RELOCATE_TO
+  if [ "$(printf '%s' "$rel_json" | jq -r '.newly_leased // false')" = true ]; then
+    SPAWN_RELOCATE_NEWLY_LEASED=1
+    SPAWN_RELOCATE_LEASE_HOLDER=$(printf '%s' "$rel_json" | jq -r '.lease_holder // empty')
+  fi
   WT=$RELAUNCH_WT
 fi
 [ -f "$BRIEF" ] || {
@@ -5548,6 +5603,7 @@ freshen_spawn_worktree_base() { # <worktree> [<base-branch>]
       return 1
     fi
   else
+    [ -n "${FM_SLOT_ENDPOINT_PID:-}" ] || FM_SLOT_ENDPOINT_PID=$(spawn_pane_pid)
     python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
       --project "$PROJ_ABS" --worktree "$worktree" --task "$ID" --action move-forward \
       --base-sha "$SPAWN_MOVE_EXPECTED" ${FM_SLOT_ENDPOINT_PID:+--allowed-pid "$FM_SLOT_ENDPOINT_PID"} || return 1
@@ -5863,6 +5919,7 @@ else
     # #134 robustness (tmux): fm_backend_tmux_create_task captures a stable window
     # id and pins the window name (automatic-rename/allow-rename off) so a captain's
     # non-default tmux config cannot rename the window away from fm-<id>.
+    SPAWN_ENDPOINT_CREATED=1
     WID=$(fm_backend_tmux_create_task "$SES" "$W" "${WT:-$PROJ_ABS}") || exit 1
     WT_TARGET="$WID"
     SPAWN_TREEHOUSE_ABORT_TARGET=$WID
@@ -5922,6 +5979,7 @@ else
           "$HERDR_SES" "$HERDR_PRESENTATION_JOURNAL" "$ID" || exit 1
         if [ "${HERDR_RECOVERY_BACKEND:-}" = herdr ]; then
           set +e
+          SPAWN_ENDPOINT_CREATED=1
           FM_HOME="$HERDR_LABEL_HOME" fm_backend_herdr_projection_reclaim_task \
             "$HERDR_SES" "$HERDR_PRESENTATION_JOURNAL" "$ID" "$HERDR_LABEL_HOME" \
             "$HERDR_RECOVERY_WORKSPACE_ID" "$HERDR_RECOVERY_TAB_ID" "$HERDR_RECOVERY_PANE_ID" \
@@ -5987,6 +6045,7 @@ else
           else
             HERDR_PROJECTION_ID=$(fm_backend_herdr_projection_journal_create "$STATE" "$ID") || exit 1
             HERDR_PROJECTION_LABEL=$(fm_backend_herdr_projection_workspace_label "$ID" "$HERDR_PROJECTION_ID")
+            SPAWN_ENDPOINT_CREATED=1
             if ! FM_HOME="$HERDR_LABEL_HOME" fm_backend_herdr_projection_create_task \
               "${WT:-$PROJ_ABS}" "$HERDR_PROJECTION_LABEL" "$W"; then
               if [ "${FM_BACKEND_HERDR_PROJECTION_CLEANUP_SAFE:-0}" = 1 ]; then
@@ -6043,11 +6102,14 @@ else
       HERDR_SEEDED_DEFAULT_TAB_ID=${HERDR_CONTAINER_RAW#*$'\t'}
       HERDR_SES=${CONTAINER%%:*}
       HERDR_WORKSPACE_ID=${CONTAINER#*:}
+      SPAWN_ENDPOINT_CREATED=1
       HERDR_TASK_IDS=$(FM_HOME="$HERDR_LABEL_HOME" fm_backend_herdr_create_task "$CONTAINER" "$W" "${WT:-$PROJ_ABS}" "$HERDR_SEEDED_DEFAULT_TAB_ID") || exit 1
       read -r HERDR_TAB_ID HERDR_PANE_ID <<EOF
 $HERDR_TASK_IDS
 EOF
-      SPAWN_TREEHOUSE_ABORT_TARGET="$HERDR_SES:$HERDR_PANE_ID"
+      if [ -n "$HERDR_TAB_ID" ] && [ -n "$HERDR_PANE_ID" ]; then
+        SPAWN_TREEHOUSE_ABORT_TARGET="$HERDR_SES:$HERDR_PANE_ID"
+      fi
     fi
     if [ -z "$HERDR_TAB_ID" ] || [ -z "$HERDR_PANE_ID" ]; then
       echo "error: herdr did not return a tab/pane id for $W" >&2
@@ -6057,6 +6119,7 @@ EOF
     ;;
   zellij)
     ZELLIJ_SES=$(fm_backend_zellij_container_ensure) || exit 1
+    SPAWN_ENDPOINT_CREATED=1
     ZELLIJ_TASK_IDS=$(fm_backend_zellij_create_task "$ZELLIJ_SES" "$W" "${WT:-$PROJ_ABS}") || exit 1
     read -r ZELLIJ_TAB_ID ZELLIJ_PANE_ID <<EOF
 $ZELLIJ_TASK_IDS
@@ -6070,6 +6133,7 @@ EOF
     ;;
   cmux)
     fm_backend_cmux_container_ensure || exit 1
+    SPAWN_ENDPOINT_CREATED=1
     CMUX_TASK_IDS=$(fm_backend_cmux_create_task "$W" "${WT:-$PROJ_ABS}") || exit 1
     read -r CMUX_WORKSPACE_ID CMUX_SURFACE_ID <<EOF
 $CMUX_TASK_IDS
@@ -6129,6 +6193,7 @@ spawn_slot_refused() {
   done
   [ "$BACKEND" != orca ] || window=$W
   SPAWN_TREEHOUSE_ABORT_TARGET=
+  SPAWN_ENDPOINT_CREATED=0
   SPAWN_ACQUIRE_LEASED=0
   HERDR_PROJECTION_ABORT_CLEANUP=0
   ORCA_ABORT_CLEANUP=0
@@ -6803,8 +6868,15 @@ elif [ "$RELAUNCH" -eq 1 ]; then
     fi
   fi
   [ "$KIND" = secondmate ] || validate_spawn_worktree "relaunch" "$T"
+  if [ "$KIND" != secondmate ] && [ "$RELAUNCH_RELOCATING" = 0 ]; then
+    python3 "$SCRIPT_DIR/fm_copy_custody.py" acquire --mode relaunch \
+      --home "$FM_HOME" --state-dir "$STATE" --data-dir "$DATA" --config-dir "$CONFIG" \
+      --task "$ID" --project "$PROJ_ABS" --kind "$KIND" --worktree "$WT" \
+      --defer-provision --json >/dev/null || exit 1
+  fi
   FM_SLOT_ENDPOINT_PID=$(spawn_pane_pid)
 elif [ "$SPAWN_ACQUIRE_DONE" = 1 ]; then
+  FM_SLOT_ENDPOINT_PID=$(spawn_pane_pid)
   if [ -n "$SPAWN_BASE_SHA" ] && [ -n "$SPAWN_BASE_DEFAULT" ] && spawn_worktree_has_origin_config "$WT"; then
     SPAWN_MOVE_REF_TODO=1
     SPAWN_MOVE_ORIGIN_SHA=$SPAWN_BASE_SHA
@@ -8136,14 +8208,6 @@ spawn_report_preserved_state() {
   return 1
 }
 
-if [ "$RELAUNCH_RELOCATING" = 1 ]; then
-  relocate_custody=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" treehouse-reserve --home "$FM_HOME" --state-dir "$STATE" \
-    --project "$PROJ_ABS" --slot "$WT" --task "$ID") || exit 1
-  if [ "$relocate_custody" != lease ]; then
-    echo "error: relocation destination $WT could not be durably leased for task $ID; its task record was not changed" >&2
-    exit 1
-  fi
-fi
 if [ "$RELAUNCH" -eq 1 ]; then
   SPAWN_META_PUBLISH_STARTED=1
   if ! fm_backlog_atomic_transition publish "$SPAWN_META_TMP" "$STATE/$ID.meta" "task record" "$STATE"; then
@@ -8151,6 +8215,7 @@ if [ "$RELAUNCH" -eq 1 ]; then
     exit 1
   fi
   RELAUNCH_REPLACEMENT_PENDING=0
+  SPAWN_RELOCATE_NEWLY_LEASED=0
   SPAWN_META_PUBLISH_STARTED=0
   SPAWN_META_TMP=
 fi

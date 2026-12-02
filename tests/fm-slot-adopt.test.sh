@@ -49,7 +49,7 @@ make_world() {
   git -C "$W_PROJ" fetch --quiet origin
   W_BASE=$(git -C "$W_PROJ" rev-parse HEAD)
   git -C "$W_PROJ" worktree add --quiet -b fm/t "$W_SLOT" "$W_BASE"
-  printf '{"worktrees":[]}\n' >"$W_DIR/pool/treehouse-state.json"
+  printf '{"worktrees":[{"name":"1","path":"%s","leased":false}]}\n' "$W_SLOT" >"$W_DIR/pool/treehouse-state.json"
   python3 - "$W_MANIFEST" "$W_SLOT" "$W_PROJ" "$W_BASE" <<'PY'
 import json, os, sys
 path, slot, proj, base = sys.argv[1:5]

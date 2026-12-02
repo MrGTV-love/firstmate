@@ -41,7 +41,7 @@
 # merge and is reported, not reaped.
 # An ordinary ship or scout whose earlier admitted teardown began closing its
 # slot and was then interrupted (derived via `bin/fm_copy_custody.py owes-slot`:
-# `<meta, custody-plan/backlog-close, treehouse-state.json>`) is reap-ready on
+# `<meta, custody-close/backlog-close, treehouse-state.json>`) is reap-ready on
 # that debt unless its worker reads busy again or a refusal still stands:
 # that teardown may already have retired the busy state and status the gates
 # above read.

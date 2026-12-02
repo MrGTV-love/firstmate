@@ -1951,7 +1951,7 @@ resolve_relaunch_profile() {
 # refuses outright when any of it cannot be established.
 CHECKPOINT_LINES=()
 safe_checkpoint() {
-  local wt_real wt_top wt_top_real head head_ref head_ref_status status_output dirty children marker child_meta check_wt reloc_proj reloc_json
+  local wt_real wt_top wt_top_real head head_ref head_ref_status status_output dirty children marker child_meta check_wt reloc_proj reloc_kind reloc_json
   CHECKPOINT_LINES=()
   [ -n "$WT" ] || die "task $ID has no recorded worktree; refusing to relaunch without a recorded local copy to preserve"
   if [ "$RELOCATE_SET" = 1 ]; then
@@ -1964,6 +1964,7 @@ safe_checkpoint() {
     fm_project_lock_try "$CONTROL_PROJECT_LOCK" "relocate $ID" \
       || die "another operation holds the shared project lock for $reloc_proj; refusing to race relocation ownership"
     CONTROL_PROJECT_LOCK_HELD=1
+    reloc_kind=$(fm_meta_get "$META" kind)
     reloc_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" acquire \
       --home "$FM_HOME" \
       --state-dir "$STATE" \
@@ -1971,6 +1972,7 @@ safe_checkpoint() {
       --task "$ID" \
       --project "$reloc_proj" \
       --mode relocate \
+      --kind "${reloc_kind:-ship}" \
       --check-only \
       --worktree "$RELOCATE_TO" \
       --branch "$(fm_meta_get "$META" branch)" \

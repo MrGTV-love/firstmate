@@ -2256,6 +2256,21 @@ teardown_entry_checks_common() {
     TEARDOWN_PREFLIGHT_ERROR="task $ID's PR merge-notified record at $path is not a regular file"
     return 1
   fi
+  if [ -e "$STATE/$ID.custody-close" ] || [ -L "$STATE/$ID.custody-close" ]; then
+    if [ ! -f "$STATE/$ID.custody-close" ] || [ -L "$STATE/$ID.custody-close" ]; then
+      TEARDOWN_PREFLIGHT_ERROR="task $ID's custody-close marker at $STATE/$ID.custody-close is not a regular file"
+      return 1
+    fi
+    if ! fm_backlog_record_removable "$STATE/$ID.custody-close" "custody-close marker" "$STATE"; then
+      TEARDOWN_PREFLIGHT_ERROR="task $ID's custody-close marker at $STATE/$ID.custody-close could not be removed ($FM_BACKLOG_TRANSITION_ERROR)"
+      return 1
+    fi
+  fi
+  if [ "$KIND" != secondmate ] && { [ -e "$STATE/$ID.teardown-return-pending" ] || [ -L "$STATE/$ID.teardown-return-pending" ]; } \
+     && ! fm_backlog_record_removable "$STATE/$ID.teardown-return-pending" "return-pending record" "$STATE"; then
+    TEARDOWN_PREFLIGHT_ERROR="task $ID's return-pending record path $STATE/$ID.teardown-return-pending cannot take the pool slot's return record ($FM_BACKLOG_TRANSITION_ERROR)"
+    return 1
+  fi
   for path in "$path" "$STATE/$ID.check.sh" "$STATE/$ID.pr-poll" "$STATE/$ID.pr-poll-registration" \
       "$STATE/$ID.pr-poll-retirement" "$STATE/$ID.merge-authority" "$STATE/$ID.check-trust" \
       "$STATE/.pr-ready-reconcile/$ID.refused" "$STATE/$ID.check-stopped"; do
@@ -3511,7 +3526,7 @@ fi
 # Ordinary Ship / Scout Task Custody Path (delegated to bin/fm_copy_custody.py)
 # ---------------------------------------------------------------------------
 if [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ] && [ -n "$PROJ" ] && [ -d "$PROJ" ] && [ -n "$WT" ]; then
-  _pre_slot_json=$(teardown_custody pool-slot-check --home "$FM_HOME" --project "$PROJ" --worktree "$WT" --task "$ID" --json 2>/dev/null) || _pre_slot_json=""
+  _pre_slot_json=$(teardown_custody pool-slot-check --home "$FM_HOME" --project "$PROJ" --worktree "$WT" --task "$ID" --json 2>/dev/null) || true
   if [ -n "$_pre_slot_json" ] && PYTHONDONTWRITEBYTECODE=1 python3 -I -c '
 import json, sys
 d = json.loads(sys.stdin.read())
@@ -3578,9 +3593,10 @@ if ! teardown_run_dir_prepare; then
   exit 1
 fi
 
-TEARDOWN_PLAN_FILE="$DATA/$ID/custody-plan.json"
+TEARDOWN_PLAN_FILE="$TEARDOWN_RUN_DIR/custody-plan.json"
 TEARDOWN_PREP_JSON="$TEARDOWN_RUN_DIR/prepare.json"
 TEARDOWN_MC_JSON="$TEARDOWN_RUN_DIR/mark-closing.json"
+TEARDOWN_REAP_JSON="$TEARDOWN_RUN_DIR/reap.json"
 TEARDOWN_FIN_JSON="$TEARDOWN_RUN_DIR/finalize.json"
 
 custody_common_args=(
@@ -3599,7 +3615,7 @@ custody_common_args=(
 [ "${FM_IDLE_REAP_ADMISSION:-0}" != 1 ] || custody_common_args+=(--idle-reap-admission)
 
 prep_rc=0
-teardown_custody release-task "${custody_common_args[@]}" --stage prepare --json > "$TEARDOWN_PREP_JSON" || prep_rc=$?
+teardown_custody release-task "${custody_common_args[@]}" --stage prepare --result-file "$TEARDOWN_PREP_JSON" || prep_rc=$?
 [ "$prep_rc" -eq 0 ] || exit "$prep_rc"
 
 prep_fields=$(PYTHONDONTWRITEBYTECODE=1 python3 -I - "$TEARDOWN_PREP_JSON" "$TEARDOWN_PLAN_FILE" <<'PY'
@@ -3704,19 +3720,78 @@ fi
 
 # Reserve slot & record durable close/held intent under project custody if needed
 teardown_acquire_project_lock || exit $?
-mc_args=("${custody_common_args[@]}" --stage mark-closing --json)
+mc_args=("${custody_common_args[@]}" --stage mark-closing --result-file "$TEARDOWN_MC_JSON")
 [ "$TREEHOUSE_PROJECT_LOCK_HELD" != 1 ] || mc_args+=(--project-lock-held)
 mc_rc=0
-teardown_custody release-task "${mc_args[@]}" > "$TEARDOWN_MC_JSON" || mc_rc=$?
+teardown_custody release-task "${mc_args[@]}" || mc_rc=$?
 [ "$mc_rc" -eq 0 ] || exit "$mc_rc"
 
-MC_SLOT_CUSTODY=$(PYTHONDONTWRITEBYTECODE=1 python3 -I -c '
+mc_fields=$(PYTHONDONTWRITEBYTECODE=1 python3 -I - "$TEARDOWN_MC_JSON" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
-    print(str(json.load(f).get("slot_custody") or ""))
-' "$TEARDOWN_MC_JSON")
+    res = json.load(f)
+for v in (
+    str(res.get("slot_custody") or ""),
+    str(res.get("route") or ""),
+    "1" if res.get("needs_reassigned_reproof") else "0",
+):
+    print(":" + v.replace("\r", " ").replace("\n", " "))
+PY
+)
+{
+  IFS= read -r MC_SLOT_CUSTODY
+  IFS= read -r MC_ROUTE
+  IFS= read -r MC_NEEDS_REPROOF
+} <<EOF
+$mc_fields
+EOF
+MC_SLOT_CUSTODY=${MC_SLOT_CUSTODY#:}
+MC_ROUTE=${MC_ROUTE#:}
+MC_NEEDS_REPROOF=${MC_NEEDS_REPROOF#:}
 if [ "$MC_SLOT_CUSTODY" != project ]; then
   teardown_release_project_lock || exit 1
+fi
+if [ "$MC_NEEDS_REPROOF" = 1 ]; then
+  prep_rc=0
+  teardown_custody release-task "${custody_common_args[@]}" --stage prepare --result-file "$TEARDOWN_PREP_JSON" || prep_rc=$?
+  [ "$prep_rc" -eq 0 ] || exit "$prep_rc"
+  reprep_fields=$(PYTHONDONTWRITEBYTECODE=1 python3 -I - "$TEARDOWN_PREP_JSON" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    res = json.load(f)
+for v in (
+    str(res.get("route") or ""),
+    "1" if res.get("recorded_pr_only") else "0",
+):
+    print(":" + v.replace("\r", " ").replace("\n", " "))
+PY
+  )
+  {
+    IFS= read -r PREP_ROUTE
+    IFS= read -r TEARDOWN_RECORDED_PR_ONLY
+  } <<EOF
+$reprep_fields
+EOF
+  PREP_ROUTE=${PREP_ROUTE#:}
+  TEARDOWN_RECORDED_PR_ONLY=${TEARDOWN_RECORDED_PR_ONLY#:}
+  [ "$PREP_ROUTE" != reassigned ] || TEARDOWN_SLOT_REASSIGNED=1
+  if [ "$TEARDOWN_BACKLOG_APPLIES" = 1 ]; then
+    backlog_done_args || {
+      echo "error: the pending backlog $BACKLOG_TRANSITION for $ID is not replayable; refusing destructive teardown" >&2
+      exit 1
+    }
+    if ! fm_backlog_close_marker_stage "$TEARDOWN_RUN_DIR/backlog-close.reproof" \
+        "$ID" "$DATA" "$TEARDOWN_META_SPAWN_GEN" "$STATE" 0 \
+        "${BACKLOG_TRANSITION_FLAGS[@]+"${BACKLOG_TRANSITION_FLAGS[@]}"}" \
+        "${BACKLOG_DONE_ARGS[@]+"${BACKLOG_DONE_ARGS[@]}"}"; then
+      echo "error: the pending backlog $BACKLOG_TRANSITION for $ID could not be recorded ($FM_BACKLOG_TRANSITION_ERROR); retaining every durable task record" >&2
+      exit 1
+    fi
+    BACKLOG_CLOSE_STAGE="$TEARDOWN_RUN_DIR/backlog-close.reproof"
+  fi
+elif [ "$MC_ROUTE" = reassigned ]; then
+  PREP_ROUTE=reassigned
+  TEARDOWN_SLOT_REASSIGNED=1
 fi
 
 if [ "$FORCE" = "--force" ] && [ -n "$DROP_FILE" ]; then
@@ -3732,7 +3807,7 @@ if ! fm_backlog_close_marker_clear "$STATE" "$ID"; then
 fi
 
 reap_rc=0
-teardown_custody release-task "${custody_common_args[@]}" --stage reap --json >/dev/null || reap_rc=$?
+teardown_custody release-task "${custody_common_args[@]}" --stage reap --result-file "$TEARDOWN_REAP_JSON" || reap_rc=$?
 [ "$reap_rc" -eq 0 ] || exit "$reap_rc"
 
 if [ "$KIND" = ship ] && [ "$PREP_ROUTE" != shared ] && [ "$PREP_ROUTE" != reassigned ] \
@@ -3775,9 +3850,9 @@ teardown_restore_branch_ref_dirs() {
 }
 
 if [ "$BACKEND" = orca ]; then
-  fin_args=("${custody_common_args[@]}" --stage finalize --skip-skipped-copies --json)
+  fin_args=("${custody_common_args[@]}" --stage finalize --skip-skipped-copies --result-file "$TEARDOWN_FIN_JSON")
   fin_rc=0
-  teardown_custody release-task "${fin_args[@]}" > "$TEARDOWN_FIN_JSON" || fin_rc=$?
+  teardown_custody release-task "${fin_args[@]}" || fin_rc=$?
   teardown_restore_branch_ref_dirs
   [ "$fin_rc" -eq 0 ] || [ "$fin_rc" -eq "$TEARDOWN_LOST_SLOT_EXIT" ] || exit "$fin_rc"
   [ "$fin_rc" -ne "$TEARDOWN_LOST_SLOT_EXIT" ] || TEARDOWN_POOL_SLOT_LOST=1
@@ -3812,10 +3887,10 @@ if [ "$BACKEND" != orca ]; then
      && { [ "$PREP_HAS_NESTED_CLOSEOUT" != 1 ] || [ "$MC_SLOT_CUSTODY" = project ]; }; then
     teardown_acquire_project_lock wait || exit $?
   fi
-  fin_args=("${custody_common_args[@]}" --stage finalize --skip-skipped-copies --json)
+  fin_args=("${custody_common_args[@]}" --stage finalize --skip-skipped-copies --result-file "$TEARDOWN_FIN_JSON")
   [ "$TREEHOUSE_PROJECT_LOCK_HELD" != 1 ] || fin_args+=(--project-lock-held)
   fin_rc=0
-  teardown_custody release-task "${fin_args[@]}" > "$TEARDOWN_FIN_JSON" || fin_rc=$?
+  teardown_custody release-task "${fin_args[@]}" || fin_rc=$?
   teardown_restore_branch_ref_dirs
   if [ "$fin_rc" -eq "$TEARDOWN_LOST_SLOT_EXIT" ]; then
     TEARDOWN_POOL_SLOT_LOST=1

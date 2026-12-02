@@ -14,9 +14,14 @@
 # Firstmate never deletes/replaces its manifests or creates another worktree.
 # Call from a clean checkout on the task branch, using the project's existing
 # Python environment (no environment installation/sync). Preserve its full report.
-# Requires the fm_task_copy_* isolation and preservation predicates; no file in
-# bin/ defines them or sources this library now.
+# Uses the fm_task_copy_* compatibility predicates in bin/fm-task-copy-compat-lib.sh,
+# backed by bin/fm_copy_custody.py.
 # shellcheck disable=SC2034 # Output globals consumed by the entrypoints.
+_FM_SLOT_PROVISION_LIB_DIR=${BASH_SOURCE[0]%/*}
+[ "$_FM_SLOT_PROVISION_LIB_DIR" != "${BASH_SOURCE[0]}" ] || _FM_SLOT_PROVISION_LIB_DIR=.
+# shellcheck source=bin/fm-task-copy-compat-lib.sh
+. "${_FM_SLOT_PROVISION_LIB_DIR:-/}/fm-task-copy-compat-lib.sh"
+unset _FM_SLOT_PROVISION_LIB_DIR
 FM_SLOT_PROVISIONED=0
 FM_SLOT_MANIFEST=
 FM_SLOT_BASE_SHA=
@@ -772,12 +777,12 @@ fm_slot_custody_check() { # <project> <copy> <task-id> <meta> <state-dir>
   slot=$(fm_task_copy_enclosing_pool_slot "$project" "$real_copy") || slot=
   [ -n "$slot" ] || { fm_treehouse_pool_slot "$project" "$real_copy" && slot=$real_copy; } || slot=
   if [ -n "$slot" ]; then
-    fm_treehouse_slot_owner_state "$slot" "$id"
+    fm_task_copy_slot_lease_state "$project" "$slot" "$id"
     case "$FM_TREEHOUSE_SLOT_OWNER" in
       absent) ;;
       mine)
         # A claim for this task ID from another home is not this task's own (the relocation path's rule).
-        fm_treehouse_slot_claim_home_is_this_home || {
+        fm_task_copy_slot_lease_home_is_this_home || {
           fm_slot_custody_fail custody_slot_claim "pool slot $slot is claimed for task $id by another home (${FM_TREEHOUSE_SLOT_OWNER_HOME:-no home recorded})"
           return 1
         } ;;

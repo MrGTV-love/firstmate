@@ -306,6 +306,7 @@ class AcquireCopyResult:
     refusal_reason: str | None = None
     refusal_detail: str | None = None
     warnings: tuple[str, ...] = ()
+    newly_leased: bool = False
 
 
 @dataclass(frozen=True)
@@ -471,6 +472,7 @@ class ReleaseTaskResult:
     held_slot: str | None = None
     held_notices: tuple[str, ...] = ()
     reaped_done: bool = False
+    needs_reassigned_reproof: bool = False
 
 
 @dataclass(frozen=True)
@@ -2100,6 +2102,16 @@ def _symlink_lock_release(lock_path: Path, owner_dir: Path | None, *, acquired: 
     if acquired and owner_dir is not None:
         with contextlib.suppress(OSError):
             if os.path.islink(lock_path) and os.readlink(lock_path) == str(owner_dir):
+                role_p = owner_dir / "role"
+                pid_p = owner_dir / "pid"
+                with contextlib.suppress(OSError):
+                    mtime = int(role_p.stat().st_mtime)
+                    now = int(time.time())
+                    label = role_p.read_text(encoding="utf-8", errors="replace").strip()
+                    pid_s = pid_p.read_text(encoding="utf-8", errors="replace").strip() or str(os.getpid())
+                    holds_path = Path(f"{lock_path}.holds")
+                    with holds_path.open("a", encoding="utf-8") as fh:
+                        fh.write(f"start={mtime} end={now} seconds={max(0, now - mtime)} pid={pid_s} operation={label}\n")
                 os.unlink(lock_path)
     if owner_dir is not None:
         for fname in ("pid", "pid-identity", "role"):
@@ -2117,6 +2129,8 @@ def _project_lock(
     *,
     already_held: bool = False,
     wait: bool = True,
+    busy_exit_code: int = 75,
+    busy_message: str | None = None,
 ) -> Iterator[None]:
     """Acquire or verify compatible directory lock matching bin/fm-project-lock-lib.sh."""
     if already_held:
@@ -2133,14 +2147,14 @@ def _project_lock(
                 break
             if not wait:
                 # fm-guard: treehouse-slot-lock-serialization
-                msg = f"another operation holds {lock_path}; {operation} does not wait"
+                msg = busy_message or f"another operation holds {lock_path}; {operation} does not wait"
                 raise CustodyRefusal(
                     "treehouse-slot-lock-serialization",
                     "project-lock-busy",
                     msg,
                     remedy="Retry once the active pool operation finishes.",
-                    exit_code=75,
-                    retryable_busy=True,
+                    exit_code=busy_exit_code,
+                    retryable_busy=(busy_exit_code == 75),
                 )
             if time.monotonic() >= deadline:
                 # fm-guard: treehouse-slot-lock-serialization
@@ -5483,14 +5497,33 @@ def _pool_belongs_to_home(pool_dir: Path, eff_home: Path, eff_state: Path) -> bo
 
 def _discover_pool_dirs(req: ClassifyPoolRequest, *, eff_home: Path | None = None, eff_state: Path | None = None) -> list[Path]:
     pools: list[Path] = []
+    seen_pools: set[str] = set()
+
+    def _add_pool(cand: Path, *, explicit: bool) -> None:
+        key = str(canonical_dir(cand) or normalize_nonexistent_path(cand))
+        if key in seen_pools:
+            return
+        if explicit or eff_home is None or eff_state is None or _pool_belongs_to_home(cand, eff_home, eff_state):
+            seen_pools.add(key)
+            pools.append(cand)
+
+    def _scan_root(root: Path, *, explicit: bool) -> None:
+        if (root / "treehouse-state.json").exists():
+            _add_pool(root, explicit=explicit)
+            return
+        scan_bases: list[Path] = [root]
+        nested_th = root / ".treehouse"
+        if nested_th.is_dir():
+            scan_bases.append(nested_th)
+        for base in scan_bases:
+            with contextlib.suppress(OSError):
+                for child in sorted(base.iterdir()):
+                    if child.is_dir() and (child / "treehouse-state.json").exists():
+                        _add_pool(child, explicit=explicit)
+
     if req.pool_roots:
         for pr in req.pool_roots:
-            if (pr / "treehouse-state.json").exists():
-                pools.append(pr)
-            elif pr.is_dir():
-                for child in sorted(pr.iterdir()):
-                    if child.is_dir() and (child / "treehouse-state.json").exists():
-                        pools.append(child)
+            _scan_root(pr, explicit=True)
         return pools
     env_roots = [os.environ.get("FM_COPY_SWEEP_TREEHOUSE_ROOT"), os.environ.get("TREEHOUSE_ROOT")]
     seen_roots: list[Path] = []
@@ -5503,15 +5536,7 @@ def _discover_pool_dirs(req: ClassifyPoolRequest, *, eff_home: Path | None = Non
     if not seen_roots and default_th.is_dir():
         seen_roots.append(default_th)
     for root in seen_roots:
-        if (root / "treehouse-state.json").exists():
-            if explicit_env or eff_home is None or eff_state is None or _pool_belongs_to_home(root, eff_home, eff_state):
-                pools.append(root)
-            continue
-        with contextlib.suppress(OSError):
-            for child in sorted(root.iterdir()):
-                if child.is_dir() and (child / "treehouse-state.json").exists():
-                    if explicit_env or eff_home is None or eff_state is None or _pool_belongs_to_home(child, eff_home, eff_state):
-                        pools.append(child)
+        _scan_root(root, explicit=explicit_env)
     return pools
 
 
@@ -5546,6 +5571,20 @@ def _assess_slot_preservation(slot_path: Path, branch_hint: str | None = None, p
     return "unlanded-unpushed"
 
 
+def _find_overlapping_record(
+    slot_path: Path,
+    ref_map: dict[str, tuple[Path, str, dict[str, str]]],
+    overlap_records: Sequence[tuple[Path, str, dict[str, str], Path]],
+) -> tuple[Path, str, dict[str, str]] | None:
+    exact = ref_map.get(str(slot_path))
+    if exact is not None:
+        return exact
+    for hdir, tid, fields, rpath in overlap_records:
+        if paths_overlap(rpath, slot_path):
+            return (hdir, tid, fields)
+    return None
+
+
 def _compute_slot_report(
     *,
     pool_dir: Path,
@@ -5557,12 +5596,13 @@ def _compute_slot_report(
     ports: CustodyPorts,
     now: int,
     ref_map: dict[str, tuple[Path, str, dict[str, str]]],
+    current_records: Sequence[tuple[Path, str, dict[str, str], Path]] = (),
+    prior_records: Sequence[tuple[Path, str, dict[str, str], Path]] = (),
     preloaded_procs: tuple[Sequence[ProcessEntry], str | None] | None = None,
 ) -> PoolSlotReport:
     slot_path = row.real_path or Path(normalize_nonexistent_path(row.path))
-    real_str = str(slot_path)
 
-    # Determine ownership from lease_holder + local task records + legacy fallback
+    # Determine ownership from lease_holder + local task records + prior_worktree records + legacy fallback
     ownership: Ownership = "none"
     owner_home: str | None = None
     task_id: str | None = None
@@ -5577,24 +5617,33 @@ def _compute_slot_report(
             known_state_dirs=inv.state_dirs,
         )
 
-    rec_match = ref_map.get(real_str)
+    rec_match = _find_overlapping_record(slot_path, ref_map, current_records)
+    prior_match: tuple[Path, str, dict[str, str]] | None = None
     if rec_match is not None:
         r_home, r_task, _ = rec_match
         owner_home = str(r_home)
         task_id = r_task
         ownership = "this-home" if same_path(r_home, eff_home) else "other-home"
-    elif ownership == "none":
-        # Check legacy .fm-slot-owner read-only fallback
-        leg_status, leg_task, leg_home = _read_legacy_slot_owner(slot_path)
-        if leg_status == "unreadable":
-            ownership = "unverified"
-        elif leg_status == "present" and leg_task:
-            task_id = leg_task
-            if leg_home:
-                owner_home = leg_home
-                ownership = "this-home" if same_path(leg_home, eff_home) else "other-home"
-            else:
+    else:
+        for hdir, tid, fields, ppath in prior_records:
+            if paths_overlap(ppath, slot_path):
+                prior_match = (hdir, tid, fields)
+                owner_home = str(hdir)
+                task_id = tid
+                ownership = "this-home" if same_path(hdir, eff_home) else "other-home"
+                break
+        if prior_match is None and ownership == "none":
+            # Check legacy .fm-slot-owner read-only fallback
+            leg_status, leg_task, leg_home = _read_legacy_slot_owner(slot_path)
+            if leg_status == "unreadable":
                 ownership = "unverified"
+            elif leg_status == "present" and leg_task:
+                task_id = leg_task
+                if leg_home:
+                    owner_home = leg_home
+                    ownership = "this-home" if same_path(leg_home, eff_home) else "other-home"
+                else:
+                    ownership = "unverified"
 
     if not inv.complete and ownership == "none":
         ownership = "unverified"
@@ -5656,6 +5705,10 @@ def _compute_slot_report(
         slot_class = SlotClass.HELD
         blocker = "skipped-preservation"
         detail = f"skipped preserve slot held by {row.lease_holder}"
+    elif prior_match is not None and ownership == "this-home":
+        slot_class = SlotClass.HELD
+        blocker = "prior-worktree-preserved"
+        detail = f"preserved prior_worktree of task {task_id}"
     elif ownership == "this-home" and task_id and rec_match is not None and facts is not None:
         status_file = eff_state / f"{task_id}.status"
         last_line = ""
@@ -5800,14 +5853,20 @@ def classify_pool(req: ClassifyPoolRequest, ports: CustodyPorts) -> PoolClassifi
     inv = enumerate_local_homes(eff_home, eff_state, tolerant=True)
     pools = _discover_pool_dirs(req, eff_home=eff_home, eff_state=eff_state)
 
-    # Map canonical copy/worktree paths -> owning (home, task_id, fields)
+    # Map canonical copy/worktree/prior_worktree paths -> owning (home, task_id, fields)
     ref_map: dict[str, tuple[Path, str, dict[str, str]]] = {}
-    for hdir, tid, _, fields in inv.records:
+    current_records: list[tuple[Path, str, dict[str, str], Path]] = []
+    prior_records: list[tuple[Path, str, dict[str, str], Path]] = []
+    for hdir, tid, mpath, fields in inv.records:
         for k in ("worktree", "home"):
             val = fields.get(k)
             if val:
                 cv = canonical_dir(val) or Path(normalize_nonexistent_path(val))
                 ref_map.setdefault(str(cv), (hdir, tid, fields))
+                current_records.append((hdir, tid, fields, cv))
+        for pval in _read_meta_list(mpath, "prior_worktree"):
+            pv = canonical_dir(pval) or Path(normalize_nonexistent_path(pval))
+            prior_records.append((hdir, tid, fields, pv))
 
     slot_reports: list[PoolSlotReport] = []
     notes = list(inv.notes)
@@ -5869,7 +5928,11 @@ def classify_pool(req: ClassifyPoolRequest, ports: CustodyPorts) -> PoolClassifi
                 destroying_slots += 1
             if any(r.leased for r in slot_rows):
                 leased_slots += 1
-            base_in_use = any(r.leased or r.owner_pid is not None or r.destroying for r in slot_rows) or slot_key in ref_map
+            base_in_use = (
+                any(r.leased or r.owner_pid is not None or r.destroying for r in slot_rows)
+                or _find_overlapping_record(slot_path, ref_map, current_records) is not None
+                or any(paths_overlap(ppath, slot_path) for _, _, _, ppath in prior_records)
+            )
             if not base_in_use:
                 leg_st, _, _ = _read_legacy_slot_owner(slot_path)
                 if leg_st != "absent":
@@ -5942,6 +6005,8 @@ def classify_pool(req: ClassifyPoolRequest, ports: CustodyPorts) -> PoolClassifi
                 ports=ports,
                 now=now,
                 ref_map=ref_map,
+                current_records=current_records,
+                prior_records=prior_records,
                 preloaded_procs=(slot_procs, bulk_proc_err),
             )
         )
@@ -5996,8 +6061,40 @@ def classify_pool(req: ClassifyPoolRequest, ports: CustodyPorts) -> PoolClassifi
 # ---------------------------------------------------------------------------
 
 
+def _custody_close_marker_path(state_dir: Path, task_id: str) -> Path:
+    return state_dir / f"{task_id}.custody-close"
+
+
+def _write_custody_close_marker(
+    state_dir: Path,
+    task_id: str,
+    *,
+    spawn_gen: str,
+    route: str,
+    return_slot: str | None,
+    finalize_started: bool,
+) -> None:
+    marker = _custody_close_marker_path(state_dir, task_id)
+    if os.path.lexists(marker) and marker.is_symlink():
+        raise CustodyRefusal("teardown-entry-preflight", "close-marker-symlink", f"close marker {marker} is a symlink")
+    payload = {
+        "spawn_gen": spawn_gen,
+        "route": route,
+        "return_slot": return_slot,
+        "finalize_started": bool(finalize_started),
+    }
+    _atomic_write_text(marker, json.dumps(payload, indent=2) + "\n", mode=0o600)
+
+
+def _clear_custody_close_marker(state_dir: Path, task_id: str) -> None:
+    marker = _custody_close_marker_path(state_dir, task_id)
+    if os.path.lexists(marker) and not marker.is_symlink():
+        with contextlib.suppress(OSError):
+            marker.unlink()
+
+
 def owes_slot_return(home: Path, state_dir: Path, task_id: str) -> OwedSlotStatus:
-    """Derive interrupted-teardown slot debt solely from (meta, backlog-close, custody-plan, treehouse-state.json)."""
+    """Derive interrupted-teardown slot debt solely from (meta, state/<id>.custody-close, backlog-close, treehouse-state.json)."""
     if not TASK_ID_RE.match(task_id):
         return OwedSlotStatus(False, None, None, "invalid-id", "invalid task id")
     meta_path = state_dir / f"{task_id}.meta"
@@ -6031,22 +6128,27 @@ def owes_slot_return(home: Path, state_dir: Path, task_id: str) -> OwedSlotStatu
     if not worktree or not project:
         return OwedSlotStatus(False, None, None, "no-worktree", "no worktree/project recorded")
 
-    # Derive interrupted finalize from custody-plan finalize_started OR backlog-close marker + pool lease
+    # Derive interrupted finalize from Firstmate-owned state/<id>.custody-close OR backlog-close marker + pool lease.
+    # Never read worker-writable data/<id>/custody-plan.json.
     finalize_active = False
     source = "none"
     plan_return_slot: str | None = None
-    plan_file = Path(os.environ.get("FM_DATA_OVERRIDE") or (home / "data")) / task_id / "custody-plan.json"
-    if plan_file.is_file() and not plan_file.is_symlink():
-        with contextlib.suppress(OSError, ValueError):
-            pdata = json.loads(plan_file.read_text(encoding="utf-8"))
-            if isinstance(pdata, dict) and pdata.get("spawn_gen", "") == spawn_gen:
-                if pdata.get("route") in ("held", "shared", "keep", "reassigned"):
-                    return OwedSlotStatus(False, None, None, "custody-plan", f"route={pdata.get('route')} retains/leaves slot intentionally")
-                if pdata.get("return_slot"):
-                    plan_return_slot = str(pdata["return_slot"])
-                if pdata.get("finalize_started"):
-                    finalize_active = True
-                    source = "custody-plan"
+    close_marker = _custody_close_marker_path(state_dir, task_id)
+    if os.path.lexists(close_marker):
+        if close_marker.is_symlink() or not close_marker.is_file():
+            return OwedSlotStatus(True, worktree or None, None, "unreadable-close-marker", "custody-close marker is not a regular file")
+        try:
+            pdata = json.loads(_read_regular_bytes(close_marker).decode("utf-8"))
+        except (OSError, ValueError) as exc:
+            return OwedSlotStatus(True, worktree or None, None, "unreadable-close-marker", str(exc))
+        if isinstance(pdata, dict) and pdata.get("spawn_gen", "") == spawn_gen:
+            if pdata.get("route") in ("held", "shared", "keep", "reassigned"):
+                return OwedSlotStatus(False, None, None, "custody-close", f"route={pdata.get('route')} retains/leaves slot intentionally")
+            if pdata.get("return_slot"):
+                plan_return_slot = str(pdata["return_slot"])
+            if pdata.get("finalize_started"):
+                finalize_active = True
+                source = "custody-close"
     backlog_close = state_dir / f"{task_id}.backlog-close"
     if not finalize_active and os.path.lexists(backlog_close):
         finalize_active = True
@@ -6833,10 +6935,11 @@ def _check_slot_custody(
     if slot is not None:
         sf = slot.parent.parent / "treehouse-state.json"
         try:
-            st = parse_treehouse_state_strict(sf)
+            st, _ = _double_read_strict_state(sf, slot)
+            sole_row = _sole_slot_row(st, slot)
         except ValueError as exc:
             return False, "custody_slot_claim", str(exc)
-        for r in _match_slot_rows(st, slot):
+        for r in (sole_row,):
             if r.leased:
                 own, oh, otid, _ = parse_lease_holder(
                     r.lease_holder,
@@ -7271,6 +7374,33 @@ def _has_ignored_tree_collision(copy: Path, target_sha: str) -> tuple[bool, str 
     return False, None, None
 
 
+_AGENT_FREE_SHELL_COMMS = frozenset({"zsh", "bash", "sh", "dash", "ash", "ksh", "mksh", "tcsh", "csh", "fish"})
+
+
+def _is_agent_free_shell_proc(proc: ProcessEntry) -> bool:
+    """True iff proc's kernel command name is an interactive login/subshell (never an agent or tool)."""
+    base = os.path.basename((proc.comm or "").strip()).lstrip("-")
+    return base in _AGENT_FREE_SHELL_COMMS
+
+
+def _pid_in_allowed_lineage(pid: int, allow_roots: set[int], pmap: dict[int, int]) -> bool:
+    if pid in allow_roots:
+        return True
+    cur = pid
+    seen: set[int] = set()
+    for _ in range(64):
+        if cur in seen or cur <= 1:
+            return False
+        seen.add(cur)
+        parent = pmap.get(cur)
+        if parent is None or parent <= 0:
+            return False
+        if parent in allow_roots:
+            return True
+        cur = parent
+    return False
+
+
 def _prove_copy_idle_for_acquire(
     req: AcquireCopyRequest,
     copy: Path,
@@ -7321,14 +7451,29 @@ def _prove_copy_idle_for_acquire(
         if collides:
             return False, f"ignored file(s) collide with target base tree: {col_ip}", True
 
-    # Check live foreign process holders
+    # Check live foreign process holders (allowing only the verified agent-free shell tree rooted at allowed_pids)
     try:
         procs = ports.runtime.process_snapshot([copy], include_open_files=False)
     except CustodyUnaskedError as exc:
         return False, f"process snapshot unavailable ({exc})", False
-    allow = set(allowed_pids or set())
-    allow.add(os.getpid())
-    foreign = [pr for pr in procs if pr.pid not in allow]
+    allow_roots = {int(p) for p in (allowed_pids or set()) if int(p) > 1}
+    pmap: dict[int, int] = {}
+    if allow_roots and procs:
+        if hasattr(ports.runtime, "parent_map"):
+            try:
+                pmap.update(ports.runtime.parent_map())
+            except CustodyUnaskedError as exc:
+                return False, f"process ancestry unavailable ({exc})", False
+        for pr in procs:
+            if pr.ppid is not None:
+                pmap.setdefault(pr.pid, pr.ppid)
+    foreign: list[ProcessEntry] = []
+    for pr in procs:
+        if pr.pid == os.getpid():
+            continue
+        if allow_roots and _pid_in_allowed_lineage(pr.pid, allow_roots, pmap) and _is_agent_free_shell_proc(pr):
+            continue
+        foreign.append(pr)
     if foreign:
         pids_str = ", ".join(str(f.pid) for f in foreign[:5])
         return False, f"live process holder(s) inside {copy}: pid {pids_str}", True
@@ -7417,6 +7562,7 @@ def _validate_relocate_target(req: AcquireCopyRequest) -> tuple[Path, str, str, 
         # fm-guard: pooled-copy-no-discard
         raise CustodyRefusal("pooled-copy-no-discard", "relocate-ship-only", f"--worktree relocation is for ships only, not {rec_kind}")
     old_wt = meta.get("worktree") or ""
+    branch = meta.get("branch") or req.branch or f"fm/{req.task_id}"
     if not old_wt.startswith("/") or any(tok in old_wt for tok in ("/../", "/./")) or old_wt.endswith(("/..", "/.")):
         # fm-guard: slot-owner-claim
         raise CustodyRefusal("slot-owner-claim", "relocate-noncanonical-old", f"task {req.task_id}'s recorded worktree {old_wt!r} cannot be proven absent")
@@ -7429,45 +7575,55 @@ def _validate_relocate_target(req: AcquireCopyRequest) -> tuple[Path, str, str, 
         if parent.is_dir():
             if not os.access(parent, os.R_OK | os.X_OK):
                 # fm-guard: slot-owner-claim
-                raise CustodyRefusal("slot-owner-claim", "relocate-unreadable-parent", f"ancestor {parent} of {old_wt} is unreadable")
+                raise CustodyRefusal(
+                    "slot-owner-claim",
+                    "relocate-unreadable-parent",
+                    f"ancestor {parent} of {old_wt} is unreadable, so absence cannot be proven",
+                )
             break
         probe = parent
     if os.path.lexists(probe):
+        if req.worktree is not None and str(req.worktree).rstrip("/") == old_wt.rstrip("/"):
+            msg_ex = (
+                f"task {req.task_id}'s recorded worktree {old_wt} still exists; "
+                f"run 'git checkout --ignore-other-worktrees {branch}' in it, then relaunch without --worktree"
+            )
+        else:
+            msg_ex = f"task {req.task_id}'s recorded worktree {old_wt} still exists or {probe} is present; --worktree replaces a vanished copy only"
         # fm-guard: slot-owner-claim
-        raise CustodyRefusal(
-            "slot-owner-claim",
-            "relocate-old-still-exists",
-            f"task {req.task_id}'s recorded worktree {old_wt} still exists or {probe} is present; --worktree replaces a vanished copy only",
-        )
+        raise CustodyRefusal("slot-owner-claim", "relocate-old-still-exists", msg_ex)
 
-    if req.worktree is None:
+    if req.worktree is None or not os.path.isabs(str(req.worktree)):
         # fm-guard: spawn-worktree-isolation
-        raise CustodyRefusal("spawn-worktree-isolation", "missing-worktree", "relocation requires --worktree <path>")
+        raise CustodyRefusal("spawn-worktree-isolation", "missing-worktree", "relocation requires --worktree with an absolute path")
     dest_real = canonical_dir(req.worktree)
     if dest_real is None:
         # fm-guard: spawn-worktree-isolation
         raise CustodyRefusal("spawn-worktree-isolation", "unreadable-worktree", f"destination {req.worktree} is not a readable directory")
     iso_ok, iso_reason = isolated_check(dest_real, req.project)
-    if not iso_ok or not same_repository(dest_real, req.project):
+    same_repo = same_repository(dest_real, req.project)
+    if not iso_ok or not same_repo:
         fm_guard_event("spawn-worktree-isolation", "deny", task=req.task_id, home=eff_home, state_dir=eff_state)
+        reason_iso = iso_reason if not iso_ok else f"destination is not in the same repository as {req.project}"
         # fm-guard: spawn-worktree-isolation
-        raise CustodyRefusal("spawn-worktree-isolation", "not-isolated-repo", f"{dest_real}: {iso_reason}")
+        raise CustodyRefusal("spawn-worktree-isolation", "not-isolated-repo", f"{dest_real}: {reason_iso}")
+    lease_remedy = f"run 'treehouse get' (without -b) from {req.project} and run 'git checkout --ignore-other-worktrees {branch}' in the slot it enters"
     if not is_pool_slot(req.project, dest_real):
         # fm-guard: pooled-copy-no-discard
         raise CustodyRefusal(
             "pooled-copy-no-discard",
             "relocate-requires-pool-slot",
             f"destination {dest_real} is not a Treehouse pool slot allocated by a lease",
+            remedy=lease_remedy,
         )
-    branch = meta.get("branch") or req.branch or f"fm/{req.task_id}"
     cur_br = _git(dest_real, "symbolic-ref", "--quiet", "--short", "HEAD")
     if cur_br.returncode != 0 or cur_br.stdout.strip() != branch:
         # fm-guard: pooled-copy-no-discard
-        raise CustodyRefusal("pooled-copy-no-discard", "relocate-branch-mismatch", f"destination branch must be {branch}")
+        raise CustodyRefusal("pooled-copy-no-discard", "relocate-branch-mismatch", f"destination branch does not equal the recorded branch '{branch}'")
     clean, dirty, derr = _worktree_dirty_entries(dest_real, allow_claude_untracked=False)
     if derr or not clean:
         # fm-guard: pooled-copy-no-discard
-        raise CustodyRefusal("pooled-copy-no-discard", "relocate-dirty-dest", f"destination {dest_real} is not clean: {derr or dirty[:5]}")
+        raise CustodyRefusal("pooled-copy-no-discard", "relocate-dirty-dest", f"destination {dest_real} has uncommitted changes: {derr or dirty[:5]}")
 
     # Check ALL recorded head sources: registered-worktree reflog, control-relaunch journal, meta pr_head
     cdir_res = _git(dest_real, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -7486,10 +7642,16 @@ def _validate_relocate_target(req: AcquireCopyRequest) -> tuple[Path, str, str, 
 
     journal = eff_state / f"{req.task_id}.control-relaunch"
     if os.path.lexists(journal):
-        if journal.is_symlink() or not journal.is_file():
+        j_ok = not journal.is_symlink() and journal.is_file()
+        jfields: dict[str, str] = {}
+        if j_ok:
+            try:
+                jfields = _read_meta(journal)
+            except OSError:
+                j_ok = False
+        if not j_ok:
             # fm-guard: pooled-copy-no-discard
             raise CustodyRefusal("pooled-copy-no-discard", "relocate-unreadable-journal", f"control journal {journal} cannot be read cleanly")
-        jfields = _read_meta(journal)
         if jfields.get("task") == req.task_id:
             if jfields.get("relocation_from") == old_wt or jfields.get("relocation_to") == old_wt:
                 rh = jfields.get("relocation_head") or ""
@@ -7505,11 +7667,17 @@ def _validate_relocate_target(req: AcquireCopyRequest) -> tuple[Path, str, str, 
         heads.append((pr_head, "meta-pr_head"))
 
     if not heads:
+        if meta.get("pr"):
+            head_hint = f"record task={req.task_id}, worktree={old_wt}, worktree_head=<sha> into the control journal {eff_state / f'{req.task_id}.control-relaunch'}"
+        else:
+            head_hint = f"record pr_head=<sha>, into the task record {eff_state / f'{req.task_id}.meta'}"
         # fm-guard: pooled-copy-no-discard
         raise CustodyRefusal(
             "pooled-copy-no-discard",
             "relocate-no-recorded-head",
-            f"no recorded head exists for branch '{branch}', so {dest_real} cannot be proved to retain task {req.task_id}'s work",
+            f"no recorded head exists for branch '{branch}', so {dest_real} cannot be proved to retain task {req.task_id}'s work; "
+            f"if recreating from a kept registration, do not run 'git worktree prune' first — run 'treehouse get' (without -b) from {req.project} "
+            f"and run 'git checkout --ignore-other-worktrees {branch}' in it, or {head_hint}",
         )
 
     sources_seen: list[str] = []
@@ -7532,29 +7700,41 @@ def _validate_relocate_target(req: AcquireCopyRequest) -> tuple[Path, str, str, 
     if not inv.complete:
         # fm-guard: slot-owner-claim
         raise CustodyRefusal("slot-owner-claim", "relocate-unreadable-home", "; ".join(inv.notes))
-    for hdir, tid, _, fields in inv.records:
+    for hdir, tid, ompath, fields in inv.records:
         if same_path(hdir, eff_home) and tid == req.task_id:
             continue
-        for k in ("worktree", "home"):
-            if fields.get(k) and same_path(fields[k], dest_real):
-                # fm-guard: slot-owner-claim
-                raise CustodyRefusal("slot-owner-claim", "relocate-other-task-owns", f"{dest_real} is already recorded by {hdir}:{tid}")
+        for k in ("worktree", "home", "prior_worktree"):
+            for val in _read_meta_list(ompath, k):
+                oc = canonical_dir(val)
+                if oc and paths_overlap(oc, dest_real):
+                    # fm-guard: slot-owner-claim
+                    raise CustodyRefusal(
+                        "slot-owner-claim",
+                        "relocate-other-task-owns",
+                        f"{dest_real} is already recorded by another task ({hdir}:{tid}, {k})",
+                    )
 
     # Lease / state verification
     state_file = dest_real.parent.parent / "treehouse-state.json"
+    state_remedy = "the pool's treehouse-state.json must be inspected, because another entry cannot be compared, then retry; a new lease slot does not clear this refusal"
     try:
         dest_state, rows = _double_read_strict_state(state_file, dest_real)
     except ValueError as exc:
         # fm-guard: slot-owner-claim
-        raise CustodyRefusal("slot-owner-claim", "relocate-corrupt-pool-state", str(exc)) from exc
+        raise CustodyRefusal("slot-owner-claim", "relocate-corrupt-pool-state", str(exc), remedy=state_remedy) from exc
     if not rows:
         # fm-guard: slot-owner-claim
-        raise CustodyRefusal("slot-owner-claim", "relocate-unrecorded-slot", f"{dest_real} has no row in {state_file}")
+        raise CustodyRefusal(
+            "slot-owner-claim",
+            "relocate-unrecorded-slot",
+            f"{dest_real} has no entry in Treehouse state {state_file}",
+            remedy=lease_remedy,
+        )
     try:
         _sole_slot_row(dest_state, dest_real)
     except ValueError as exc:
         # fm-guard: slot-owner-claim
-        raise CustodyRefusal("slot-owner-claim", "relocate-conflicting-slot", str(exc)) from exc
+        raise CustodyRefusal("slot-owner-claim", "relocate-conflicting-slot", str(exc), remedy=state_remedy) from exc
     for r in rows:
         if r.leased:
             own, oh, otid, _ = parse_lease_holder(
@@ -7566,14 +7746,23 @@ def _validate_relocate_target(req: AcquireCopyRequest) -> tuple[Path, str, str, 
             )
             if own == "other-home" or (own == "this-home" and otid != req.task_id) or own == "unverified":
                 # fm-guard: slot-owner-claim
-                raise CustodyRefusal("slot-owner-claim", "relocate-slot-leased-other", f"slot leased to {r.lease_holder}")
+                raise CustodyRefusal(
+                    "slot-owner-claim",
+                    "relocate-slot-leased-other",
+                    f"slot {dest_real} is claimed by task {otid or r.lease_holder} ({r.lease_holder})",
+                )
     leg_st, leg_task, leg_home = _read_legacy_slot_owner(dest_real)
     if leg_st == "unreadable":
         # fm-guard: slot-owner-claim
         raise CustodyRefusal("slot-owner-claim", "relocate-unreadable-slot-owner", f"slot {dest_real} carries an unreadable claim")
-    if leg_st == "present" and leg_task and (leg_task != req.task_id or (leg_home and not same_path(leg_home, eff_home))):
+    if leg_st == "present" and leg_task and (leg_task != req.task_id or not leg_home or not same_path(leg_home, eff_home)):
+        leg_msg = (
+            f"slot {dest_real} is claimed by task {leg_task}"
+            if leg_task != req.task_id
+            else f"slot {dest_real} is claimed by task {leg_task} for {leg_home or '(empty home)'}, not this home"
+        )
         # fm-guard: slot-owner-claim
-        raise CustodyRefusal("slot-owner-claim", "relocate-legacy-slot-leased-other", f"slot {dest_real} is claimed by {leg_task}")
+        raise CustodyRefusal("slot-owner-claim", "relocate-legacy-slot-leased-other", leg_msg)
 
     _wiring_free_for_relocation(dest_real, eff_state, req.task_id)
 
@@ -7594,7 +7783,19 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
     eff_home, eff_state, eff_data, _ = _resolve_dirs(req.home, req.state_dir, req.data_dir, req.config_dir)
     skipped_list: list[SkippedCopyRecord] = []
 
-    with _project_lock(eff_home, req.project, f"acquire {req.task_id}", already_held=req.project_lock_held):
+    with _project_lock(
+        eff_home,
+        req.project,
+        f"acquire {req.task_id}",
+        already_held=(req.project_lock_held or req.check_only),
+        wait=(req.mode != "relocate"),
+        busy_exit_code=1 if req.mode == "relocate" else 75,
+        busy_message=(
+            f"another spawn or cleanup holds the shared project lock for {req.project}; refusing to race relocation ownership"
+            if req.mode == "relocate"
+            else None
+        ),
+    ):
         acq_warnings: tuple[str, ...] = ()
         if req.mode in ("fresh", "seed-home"):
             acq_warnings = tuple(pool_slots_hold_no_current_copy(eff_home, req.project, eff_state, ports=ports))
@@ -7915,8 +8116,10 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                 raise CustodyRefusal("spawn-worktree-isolation", "not-isolated", f"{chosen}: {iso_reason}")
 
         pool_slot = is_pool_slot(req.project, chosen)
+        enc_slot = None if pool_slot else _enclosing_pool_slot(req.project, chosen)
         holder = format_lease_holder(eff_home, req.task_id) if pool_slot else None
         lease_id = None
+        newly_leased = False
         if pool_slot:
             state_file = chosen.parent.parent / "treehouse-state.json"
             try:
@@ -7928,13 +8131,78 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
             lease_id = row.lease_id
             if row.leased:
                 own, _, tid, _ = parse_lease_holder(row.lease_holder, this_home=eff_home, this_state_dir=eff_state)
-                if own != "this-home" or (tid and tid != req.task_id):
+                if own != "this-home" or not tid or tid != req.task_id:
                     # fm-guard: slot-owner-claim
                     raise CustodyRefusal("slot-owner-claim", "foreign-lease", f"pool slot {chosen} leased to {row.lease_holder}")
                 holder = row.lease_holder
-            elif req.mode == "relaunch" and not req.check_only:
+            elif not req.check_only:
+                if hasattr(ports.treehouse, "lease_support"):
+                    supports_lease, supports_path, sup_note = ports.treehouse.lease_support(req.project)
+                else:
+                    supports_lease, supports_path, sup_note = True, True, ""
+                if not supports_lease:
+                    # fm-guard: slot-owner-claim
+                    raise CustodyRefusal(
+                        "slot-owner-claim",
+                        "lease-unsupported",
+                        f"pool slot {chosen} is unleased and treehouse cannot reserve it ({sup_note})",
+                    )
+                if not supports_path:
+                    cur_st, _ = _release_slot_currency(req.project, chosen, ports)
+                    if cur_st != "current":
+                        # fm-guard: teardown-superseded-slot-lease
+                        raise CustodyRefusal(
+                            "teardown-superseded-slot-lease",
+                            "superseded-destination-unleasable",
+                            f"destination pool slot {chosen} is not proven in the current pool and treehouse lacks lease --path",
+                        )
                 lres = ports.treehouse.lease_path(chosen, lease_holder=holder or "", project=req.project, slot_name=row.name)
-                lease_id = lres.get("lease_id")
+                try:
+                    post_state, _ = _double_read_strict_state(state_file, chosen)
+                    post_row = _sole_slot_row(post_state, chosen)
+                except ValueError as exc:
+                    # fm-guard: slot-owner-claim
+                    raise CustodyRefusal("slot-owner-claim", "corrupt-pool-state-after-lease", str(exc)) from exc
+                if not post_row.leased:
+                    # fm-guard: slot-owner-claim
+                    raise CustodyRefusal("slot-owner-claim", "lease-not-recorded", f"treehouse lease did not record a durable lease on {chosen}")
+                p_own, _, p_tid, _ = parse_lease_holder(post_row.lease_holder, this_home=eff_home, this_state_dir=eff_state)
+                if p_own != "this-home" or not p_tid or p_tid != req.task_id:
+                    # fm-guard: slot-owner-claim
+                    raise CustodyRefusal(
+                        "slot-owner-claim",
+                        "foreign-lease-after-reserve",
+                        f"pool slot {chosen} is leased to {post_row.lease_holder}, not {req.task_id}",
+                    )
+                lease_id = post_row.lease_id or lres.get("lease_id")
+                holder = post_row.lease_holder or holder
+                newly_leased = True
+        elif enc_slot is not None and req.mode == "relaunch":
+            enc_sf = enc_slot.parent.parent / "treehouse-state.json"
+            try:
+                enc_state, _ = _double_read_strict_state(enc_sf, enc_slot)
+                enc_row = _sole_slot_row(enc_state, enc_slot)
+            except ValueError as exc:
+                # fm-guard: slot-owner-claim
+                raise CustodyRefusal("slot-owner-claim", "corrupt-pool-state", str(exc)) from exc
+            if enc_row.leased:
+                own, _, tid, _ = parse_lease_holder(enc_row.lease_holder, this_home=eff_home, this_state_dir=eff_state)
+                if own == "unverified" or own == "other-home":
+                    # fm-guard: slot-owner-claim
+                    raise CustodyRefusal("slot-owner-claim", "foreign-lease", f"enclosing pool slot {enc_slot} leased to {enc_row.lease_holder}")
+                if own == "this-home" and tid and tid != req.task_id:
+                    sib_meta = eff_state / f"{tid}.meta"
+                    sib_ok = False
+                    if sib_meta.is_file() and not sib_meta.is_symlink():
+                        sfields = _read_meta(sib_meta)
+                        swt = canonical_dir(sfields.get("worktree") or "")
+                        spriors = _read_meta_list(sib_meta, "prior_worktree")
+                        sib_ok = bool(swt and is_strict_subpath(swt, enc_slot)) or any(
+                            bool(canonical_dir(p) and is_strict_subpath(canonical_dir(p) or p, enc_slot)) for p in spriors
+                        )
+                    if not sib_ok:
+                        # fm-guard: slot-owner-claim
+                        raise CustodyRefusal("slot-owner-claim", "foreign-lease", f"enclosing pool slot {enc_slot} leased to {enc_row.lease_holder}")
 
         meta_path = eff_state / f"{req.task_id}.meta"
         meta = _read_meta(meta_path) if meta_path.is_file() else {}
@@ -7982,6 +8250,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
             relocation_from=rel_from,
             relocation_head=rel_head,
             relocation_head_source=rel_src,
+            newly_leased=newly_leased,
         )
 
 
@@ -8058,7 +8327,11 @@ def _execute_reassociate(
             if meta.get("backend") == "orca":
                 raise CustodyRefusal("slot-owner-claim", "orca-unsupported", f"task {tid} uses Orca; cannot re-point worktree=")
             if os.path.lexists(eff_state / f"{tid}.backlog-close"):
-                raise CustodyRefusal("backlog-close-recorded-first", "pending-backlog-close", f"task {tid} has pending backlog-close")
+                raise CustodyRefusal(
+                    "backlog-close-recorded-first",
+                    "pending-backlog-close",
+                    f"task {tid} has a pending authoritative backlog close at {eff_state / f'{tid}.backlog-close'}",
+                )
 
             jpath = eff_state / f"{tid}.control-relaunch"
             jclass, _ = _relaunch_journal_verdict(jpath, tid)
@@ -8067,7 +8340,7 @@ def _execute_reassociate(
                 pass
             elif jclass == "failed-closed":
                 archive_journal = jpath
-            elif jclass in ("failed-needs-stopped", "failed-open"):
+            elif jclass == "failed-needs-stopped":
                 stopped, sdet = ports.runtime.is_endpoint_stopped(
                     meta.get("backend") or "tmux",
                     meta.get("window") or "",
@@ -8082,7 +8355,11 @@ def _execute_reassociate(
                     )
                 archive_journal = jpath
             else:
-                raise CustodyRefusal("slot-owner-claim", "journal-unfinished", f"task {tid} has unfinished relaunch journal at {jpath} ({jclass})")
+                raise CustodyRefusal(
+                    "slot-owner-claim",
+                    "journal-unfinished",
+                    f"task {tid} has an unfinished relaunch transaction at {jpath} ({jclass})",
+                )
 
             brief_path = eff_data / tid / "brief.md"
             if not brief_path.is_file() or brief_path.is_symlink():
@@ -8192,18 +8469,41 @@ def _execute_reassociate(
             if old_real is None and old_wt_raw:
                 old_norm = Path(normalize_nonexistent_path(old_wt_raw))
                 sf_old = old_norm.parent.parent / "treehouse-state.json"
-                if sf_old.is_file() and not sf_old.is_symlink():
+                if sf_old.is_file() and not sf_old.is_symlink() and not os.path.lexists(old_norm):
                     vanished_slot = old_norm
 
+            new_slot_plans: list[tuple[Path, str, bool]] = []
+            vanished_leases: list[tuple[str, str, str | None]] = []
             for s in [*new_slots, *left_slots, *([vanished_slot] if vanished_slot is not None else [])]:
                 sf = s.parent.parent / "treehouse-state.json"
                 st = parse_treehouse_state_strict(sf)
-                if any(same_path(s, ns) for ns in new_slots):
+                is_new_s = any(same_path(s, ns) for ns in new_slots)
+                is_vanished_s = vanished_slot is not None and same_path(s, vanished_slot)
+                if is_new_s:
                     try:
-                        _sole_slot_row(st, s)
+                        sole_ns = _sole_slot_row(st, s)
                     except ValueError as exc:
                         # fm-guard: slot-owner-claim
                         raise CustodyRefusal("slot-owner-claim", "replacement-slot-unproved", str(exc)) from exc
+                    if not sole_ns.leased and hasattr(ports.treehouse, "lease_support"):
+                        sup_l, sup_p, sup_note = ports.treehouse.lease_support(project)
+                        if not sup_l:
+                            # fm-guard: slot-owner-claim
+                            raise CustodyRefusal(
+                                "slot-owner-claim",
+                                "replacement-slot-lease-unsupported",
+                                f"replacement pool slot {s} is unleased and treehouse cannot reserve it ({sup_note})",
+                            )
+                        if not sup_p:
+                            cur_s, _ = _release_slot_currency(project, s, ports)
+                            if cur_s != "current":
+                                # fm-guard: teardown-superseded-slot-lease
+                                raise CustodyRefusal(
+                                    "teardown-superseded-slot-lease",
+                                    "superseded-replacement-unleasable",
+                                    f"replacement pool slot {s} is outside the current pool and treehouse lacks lease --path",
+                                )
+                    new_slot_plans.append((s, sole_ns.name, sole_ns.leased))
                 for r in _match_slot_rows(st, s):
                     if r.leased:
                         own, _, otid, _ = parse_lease_holder(
@@ -8216,6 +8516,8 @@ def _execute_reassociate(
                         if own == "other-home" or (own == "this-home" and otid not in sibling_ids) or own == "unverified":
                             # fm-guard: slot-owner-claim
                             raise CustodyRefusal("slot-owner-claim", "slot-leased-other", f"pool slot {s} is claimed by {r.lease_holder}")
+                        if is_vanished_s and r.lease_holder:
+                            vanished_leases.append((r.name, r.lease_holder, r.lease_id))
 
             # Collect all own copies + all reachable proof roots (old_real, left_slots, priors inside left_slots)
             own_copies: list[Path] = [new_wt]
@@ -8248,6 +8550,7 @@ def _execute_reassociate(
                         proof_roots.append(pc)
 
             anchor_ref = ""
+            anchor_sha = ""
             for pr_copy in proof_roots:
                 clean, dirty, derr = _worktree_dirty_entries(pr_copy, exempt_abs_paths=own_copies, allow_claude_untracked=True)
                 if derr or not clean:
@@ -8256,7 +8559,7 @@ def _execute_reassociate(
                 ph_sha = _git(pr_copy, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
                 if ph_sha and old_real is not None and same_path(pr_copy, old_real):
                     anchor_ref = f"refs/fm/anchor/{tid}-{ph_sha[:12]}"
-                    _git(project, "update-ref", anchor_ref, ph_sha, optional_locks=False)
+                    anchor_sha = ph_sha
 
             planned.append(
                 {
@@ -8265,14 +8568,17 @@ def _execute_reassociate(
                     "old_wt_raw": old_wt_raw,
                     "old_real": old_real,
                     "vanished_slot": vanished_slot,
+                    "vanished_leases": vanished_leases,
                     "meta_path": mp,
                     "brief_path": brief_path,
                     "new_branch": new_branch,
                     "old_branch": old_branch,
                     "set_branch": set_branch,
                     "new_slots": new_slots,
+                    "new_slot_plans": new_slot_plans,
                     "left_slots": left_slots,
                     "anchor_ref": anchor_ref,
+                    "anchor_sha": anchor_sha,
                     "archive_journal": archive_journal,
                 }
             )
@@ -8307,126 +8613,190 @@ def _execute_reassociate(
                         # fm-guard: slot-owner-claim
                         raise CustodyRefusal("slot-owner-claim", "group-overlap", f"{lbl} {target_p} overlaps sibling {planned[j]['task_id']} ({fk})")
 
-        # Phase 2: transactional publish with full rollback (including archived journals & briefs/metas)
+        # Phase 2: transactional publish with lease-before-publish, staged writes, and truthful post-commit vanished-slot release.
+        # Replacement slots hold live task work, so newly acquired replacement leases are never destructively returned on rollback;
+        # instead we stage all brief/meta writes before acquiring any lease, lease all unleased replacements before atomic publish,
+        # and only upgrade a vanished slot from prior_worktree= to released_worktree= after its exact Phase-1 lease is confirmed released.
         backups: list[tuple[Path, bytes | None]] = []
         moved_journals: list[tuple[Path, Path]] = []
+        acquired_new_leases: list[tuple[Path, str, str]] = []
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        arc_stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        arc_stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H%M%SZ")
         released_all: list[str] = []
-        try:
-            for item in planned:
-                tid = item["task_id"]
-                aj: Path | None = item["archive_journal"]
-                if aj is not None and os.path.lexists(aj):
-                    j_dir = eff_data / tid
-                    j_dir.mkdir(parents=True, exist_ok=True)
-                    n = 0
-                    while True:
-                        cand_j = j_dir / f"control-relaunch.{arc_stamp}.{n}.rolled-back"
-                        if not os.path.lexists(cand_j):
-                            os.replace(aj, cand_j)
-                            moved_journals.append((aj, cand_j))
-                            break
-                        n += 1
 
-            for item in planned:
-                tid = item["task_id"]
-                bp: Path = item["brief_path"]
-                mp: Path = item["meta_path"]
-                old_brief = bp.read_bytes()
-                old_meta = mp.read_bytes()
-                backups.append((bp, old_brief))
-                backups.append((mp, old_meta))
-
-                brief_text = old_brief.decode("utf-8")
-                if item["set_branch"] and item["new_branch"]:
-                    brief_lines = [
-                        (f"Ship branch: {item['new_branch']}" if ln == f"Ship branch: {item['old_branch']}" else ln)
-                        for ln in brief_text.splitlines()
-                    ]
-                    brief_text = "\n".join(brief_lines) + "\n"
-                loc_line = f"Work only in {item['new_wt']}, on branch {item['new_branch']}." if item["new_branch"] else f"Work only in {item['new_wt']}."
+        def _render_item_records(item: dict[str, Any], old_brief_b: bytes, old_meta_b: bytes, *, mark_vanished_released: bool) -> tuple[str, str]:
+            brief_text = old_brief_b.decode("utf-8")
+            if item["set_branch"] and item["new_branch"]:
+                brief_lines = [
+                    (f"Ship branch: {item['new_branch']}" if ln == f"Ship branch: {item['old_branch']}" else ln)
+                    for ln in brief_text.splitlines()
+                ]
+                brief_text = "\n".join(brief_lines) + "\n"
+            loc_line = f"Work only in {item['new_wt']}, on branch {item['new_branch']}." if item["new_branch"] else f"Work only in {item['new_wt']}."
+            if item["vanished_slot"] is not None and mark_vanished_released:
                 prior_line = (
                     f"It replaces {item['old_wt_raw']}, whose pool slot was released for reuse"
                     + (f"; its commits are preserved at {item['anchor_ref']}." if item["anchor_ref"] else ".")
-                    if item["vanished_slot"] is not None
-                    else f"It replaces {item['old_wt_raw']}, which is preserved exactly as it was; do not change it."
                 )
-                brief_text += f"\n## Copy reassociation ({stamp})\n\nThis task's work moved to a replacement local copy.\n{loc_line}\n{prior_line}\n\n{req.note}\n"
-                _atomic_write_text(bp, brief_text)
+            elif item["vanished_slot"] is not None:
+                prior_line = f"It replaces {item['old_wt_raw']}, which is absent on disk pending verified lease release; do not reuse it until released."
+            else:
+                prior_line = f"It replaces {item['old_wt_raw']}, which is preserved exactly as it was; do not change it."
+            brief_text += f"\n## Copy reassociation ({stamp})\n\nThis task's work moved to a replacement local copy.\n{loc_line}\n{prior_line}\n\n{req.note}\n"
 
-                meta_lines: list[str] = []
-                seen_branch = False
-                kept_priors: set[str] = set()
-                for ln in old_meta.decode("utf-8").splitlines():
-                    if ln.startswith("worktree="):
-                        meta_lines.append(f"worktree={item['new_wt']}")
-                    elif ln.startswith("branch=") and item["set_branch"] and item["new_branch"]:
-                        meta_lines.append(f"branch={item['new_branch']}")
-                        seen_branch = True
-                    elif ln.startswith("prior_worktree="):
-                        pval = ln[len("prior_worktree=") :]
-                        pcanon = canonical_dir(pval) or Path(normalize_nonexistent_path(pval))
-                        if same_path(pcanon, item["new_wt"]):
-                            continue
-                        if item["vanished_slot"] is not None and paths_overlap(pcanon, item["vanished_slot"]):
-                            meta_lines.append(f"released_worktree={pval}")
-                        else:
-                            kept_priors.add(str(pcanon))
-                            meta_lines.append(ln)
-                    else:
-                        meta_lines.append(ln)
-                if item["set_branch"] and item["new_branch"] and not seen_branch:
+            meta_lines: list[str] = []
+            seen_branch = False
+            kept_priors: set[str] = set()
+            for ln in old_meta_b.decode("utf-8").splitlines():
+                if ln.startswith("worktree="):
+                    meta_lines.append(f"worktree={item['new_wt']}")
+                elif ln.startswith("branch=") and item["set_branch"] and item["new_branch"]:
                     meta_lines.append(f"branch={item['new_branch']}")
-                if item["vanished_slot"] is not None:
-                    meta_lines.append(f"released_worktree={item['old_wt_raw']}")
+                    seen_branch = True
+                elif ln.startswith("prior_worktree="):
+                    pval = ln[len("prior_worktree=") :]
+                    pcanon = canonical_dir(pval) or Path(normalize_nonexistent_path(pval))
+                    if same_path(pcanon, item["new_wt"]):
+                        continue
+                    if mark_vanished_released and item["vanished_slot"] is not None and paths_overlap(pcanon, item["vanished_slot"]):
+                        meta_lines.append(f"released_worktree={pval}")
+                    else:
+                        kept_priors.add(str(pcanon))
+                        meta_lines.append(ln)
                 else:
-                    old_key = str(item["old_real"] or normalize_nonexistent_path(item["old_wt_raw"]))
-                    if old_key not in kept_priors:
-                        meta_lines.append(f"prior_worktree={item['old_wt_raw']}")
-                _atomic_write_text(mp, "\n".join(meta_lines) + "\n")
+                    meta_lines.append(ln)
+            if item["set_branch"] and item["new_branch"] and not seen_branch:
+                meta_lines.append(f"branch={item['new_branch']}")
+            if item["vanished_slot"] is not None and mark_vanished_released:
+                meta_lines.append(f"released_worktree={item['old_wt_raw']}")
+            else:
+                old_key = str(item["old_real"] or normalize_nonexistent_path(item["old_wt_raw"]))
+                if old_key not in kept_priors:
+                    meta_lines.append(f"prior_worktree={item['old_wt_raw']}")
+            return brief_text, "\n".join(meta_lines) + "\n"
 
+        # Pre-read original records and verify target writability before mutating any lease.
+        for item in planned:
+            bp: Path = item["brief_path"]
+            mp: Path = item["meta_path"]
+            item["orig_brief"] = bp.read_bytes()
+            item["orig_meta"] = mp.read_bytes()
+            if not os.access(bp.parent, os.W_OK | os.X_OK) or not os.access(mp.parent, os.W_OK | os.X_OK):
+                # fm-guard: slot-owner-claim
+                raise CustodyRefusal("slot-owner-claim", "record-dir-unwritable", f"cannot write reassociation records for {item['task_id']}")
+
+        # Step 2a: acquire all unleased replacement slot leases BEFORE publishing any record.
+        try:
             for item in planned:
                 tid = item["task_id"]
                 slot_tag = "none"
-                for ns in item["new_slots"]:
+                for ns, _sname, _was_leased in item["new_slot_plans"]:
                     sf = ns.parent.parent / "treehouse-state.json"
                     row = _sole_slot_row(parse_treehouse_state_strict(sf), ns)
                     if not row.leased:
-                        ports.treehouse.lease_path(ns, lease_holder=format_lease_holder(eff_home, tid), project=project, slot_name=row.name)
-                        slot_tag = "claimed"
-                    elif slot_tag == "none":
-                        slot_tag = "kept"
-                item["slot_tag"] = slot_tag
-
-            for item in planned:
-                tid = item["task_id"]
-                rel_tag = ""
-                vs: Path | None = item["vanished_slot"]
-                if vs is not None:
-                    st_vs = parse_treehouse_state_strict(vs.parent.parent / "treehouse-state.json")
-                    for r in _match_slot_rows(st_vs, vs):
-                        if not (r.leased and r.lease_holder):
-                            continue
-                        ret = ports.treehouse.return_slot(vs, if_lease_holder=r.lease_holder, if_lease_id=r.lease_id)
-                        if ret.returncode != 0:
+                        holder = format_lease_holder(eff_home, tid)
+                        ports.treehouse.lease_path(ns, lease_holder=holder, project=project, slot_name=row.name)
+                        post_row = _sole_slot_row(parse_treehouse_state_strict(sf), ns)
+                        if not post_row.leased:
                             # fm-guard: slot-owner-claim
                             raise CustodyRefusal(
                                 "slot-owner-claim",
-                                "vanished-slot-release-failed",
-                                f"treehouse could not release the lease on vanished pool slot {vs}: {(ret.stderr or ret.stdout).strip()}; every record was restored",
+                                "replacement-lease-unrecorded",
+                                f"treehouse lease did not mark replacement pool slot {ns} leased for {tid}",
                             )
-                        if str(vs) not in released_all:
-                            released_all.append(str(vs))
-                            rel_tag = f" released_slot={vs}"
-                    _unlink_legacy_slot_owner(vs, tid, eff_home)
-                prior_st = " prior_state=absent" if item["old_real"] is None else ""
-                lines_out.append(
-                    f"reassociated {tid} worktree={item['new_wt']}"
-                    f"{(' branch=' + item['new_branch']) if item['new_branch'] else ''} "
-                    f"prior={item['old_wt_raw']} slot={item['slot_tag']}{rel_tag}{prior_st}"
+                        p_own, _, p_tid, _ = parse_lease_holder(
+                            post_row.lease_holder,
+                            this_home=eff_home,
+                            known_homes=inv.homes,
+                            this_state_dir=eff_state,
+                            known_state_dirs=inv.state_dirs,
+                        )
+                        if p_own != "this-home" or p_tid not in sibling_ids:
+                            # fm-guard: slot-owner-claim
+                            raise CustodyRefusal(
+                                "slot-owner-claim",
+                                "replacement-slot-stolen",
+                                f"replacement pool slot {ns} is leased to {post_row.lease_holder}, not {tid}",
+                            )
+                        acquired_new_leases.append((ns, tid, post_row.lease_holder or holder))
+                        slot_tag = "claimed"
+                    else:
+                        own, _, otid, _ = parse_lease_holder(
+                            row.lease_holder,
+                            this_home=eff_home,
+                            known_homes=inv.homes,
+                            this_state_dir=eff_state,
+                            known_state_dirs=inv.state_dirs,
+                        )
+                        if own != "this-home" or otid not in sibling_ids:
+                            # fm-guard: slot-owner-claim
+                            raise CustodyRefusal("slot-owner-claim", "slot-leased-other", f"pool slot {ns} is claimed by {row.lease_holder}")
+                        if slot_tag == "none":
+                            slot_tag = "kept"
+                item["slot_tag"] = slot_tag
+        except Exception as exc:
+            if acquired_new_leases:
+                held_desc = ", ".join(f"{p} ({h})" for p, _, h in acquired_new_leases)
+                detail_msg = (
+                    f"{exc}; no task record or brief was changed; already-acquired replacement lease(s) stay held for retry: {held_desc}"
                 )
-        except Exception:
+                if isinstance(exc, CustodyRefusal):
+                    raise CustodyRefusal(exc.guard_id, exc.rule, detail_msg, remedy="Resolve the refusal and re-run reassociate.") from exc
+                raise CustodyRefusal("slot-owner-claim", "replacement-lease-failed", detail_msg) from exc
+            raise
+
+        # Step 2b: copy-archive journals, anchor left copies, publish records, then retire active journals.
+        # Copy-archiving before anchoring/publishing guarantees a crash or write failure retains both archive and active journal.
+        archived_journals: list[tuple[Path, Path, bytes]] = []
+        try:
+            for item in planned:
+                aj: Path | None = item["archive_journal"]
+                if aj is not None and os.path.lexists(aj):
+                    j_bytes = _read_regular_bytes(aj)
+                    n = 0
+                    while True:
+                        cand_j = aj.parent / f"{aj.name}.archived-{arc_stamp}.{n}"
+                        try:
+                            fd_j = os.open(cand_j, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                        except FileExistsError:
+                            n += 1
+                            continue
+                        try:
+                            os.write(fd_j, j_bytes)
+                        finally:
+                            os.close(fd_j)
+                        archived_journals.append((aj, cand_j, j_bytes))
+                        break
+
+            for item in planned:
+                aref = item.get("anchor_ref") or ""
+                asha = item.get("anchor_sha") or ""
+                if aref and asha:
+                    ares = _git(project, "update-ref", aref, asha, optional_locks=False)
+                    if ares.returncode != 0:
+                        # fm-guard: pooled-copy-no-discard
+                        raise CustodyRefusal(
+                            "pooled-copy-no-discard",
+                            "anchor-write-failed",
+                            f"failed to anchor left copy at {aref}: {(ares.stderr or ares.stdout).strip()}",
+                        )
+
+            for item in planned:
+                bp = item["brief_path"]
+                mp = item["meta_path"]
+                backups.append((bp, item["orig_brief"]))
+                backups.append((mp, item["orig_meta"]))
+                vanished_already_unleased = item["vanished_slot"] is not None and not item["vanished_leases"]
+                brief_text, meta_text = _render_item_records(
+                    item, item["orig_brief"], item["orig_meta"], mark_vanished_released=vanished_already_unleased
+                )
+                _atomic_write_text(bp, brief_text)
+                _atomic_write_text(mp, meta_text)
+
+            for aj, _cand_j, j_bytes in archived_journals:
+                aj.unlink()
+                moved_journals.append((aj, _cand_j))
+        except Exception as exc:
             for orig_path, orig_bytes in reversed(backups):
                 if orig_bytes is not None:
                     with contextlib.suppress(OSError):
@@ -8434,8 +8804,100 @@ def _execute_reassociate(
             for orig_j, arc_j in reversed(moved_journals):
                 with contextlib.suppress(OSError):
                     if os.path.lexists(arc_j) and not os.path.lexists(orig_j):
-                        os.replace(arc_j, orig_j)
+                        _atomic_write_text(orig_j, _read_regular_bytes(arc_j).decode("utf-8", errors="replace"), mode=0o600)
+            if acquired_new_leases:
+                held_desc = ", ".join(f"{p} ({h})" for p, _, h in acquired_new_leases)
+                raise CustodyRefusal(
+                    "slot-owner-claim",
+                    "reassociate-publish-failed",
+                    f"reassociate record publication failed ({exc}); records and briefs were restored; replacement lease(s) remain held for retry: {held_desc}",
+                ) from exc
             raise
+
+        # Step 2c: post-commit release of vanished scout pool slots bound strictly to Phase-1 validated leases.
+        # Records are already committed with prior_worktree=; only promote to released_worktree= after verified release.
+        vanished_failures: list[str] = []
+        for item in planned:
+            tid = item["task_id"]
+            rel_tag = ""
+            vs: Path | None = item["vanished_slot"]
+            vleases: list[tuple[str, str, str | None]] = item["vanished_leases"]
+            if vs is not None and vleases:
+                if os.path.lexists(vs):
+                    vanished_failures.append(
+                        f"{tid}: vanished pool slot {vs} reappeared on disk after planning; left recorded as prior_worktree without calling treehouse return"
+                    )
+                else:
+                    sf_vs = vs.parent.parent / "treehouse-state.json"
+                    try:
+                        st_vs = parse_treehouse_state_strict(sf_vs)
+                    except ValueError as exc:
+                        vanished_failures.append(f"{tid}: pool state {sf_vs} unreadable before vanished-slot release ({exc}); left as prior_worktree")
+                        st_vs = None
+                    if st_vs is not None:
+                        cur_rows = _match_slot_rows(st_vs, vs)
+                        item_failed = False
+                        for orig_name, orig_holder, orig_id in vleases:
+                            matched_row = next(
+                                (
+                                    r
+                                    for r in cur_rows
+                                    if r.name == orig_name
+                                    and r.leased
+                                    and r.lease_holder == orig_holder
+                                    and (orig_id is None or r.lease_id == orig_id)
+                                ),
+                                None,
+                            )
+                            if matched_row is None:
+                                still_leased_other = [r for r in cur_rows if r.leased]
+                                if still_leased_other:
+                                    vanished_failures.append(
+                                        f"{tid}: vanished pool slot {vs} lease changed from {orig_holder!r}/{orig_id!r} to {still_leased_other[0].lease_holder!r}; refused destructive return and kept prior_worktree"
+                                    )
+                                    item_failed = True
+                                    break
+                                continue
+                            if os.path.lexists(vs):
+                                vanished_failures.append(
+                                    f"{tid}: vanished pool slot {vs} reappeared on disk before return; refused return and kept prior_worktree"
+                                )
+                                item_failed = True
+                                break
+                            ret = ports.treehouse.return_slot(vs, if_lease_holder=orig_holder, if_lease_id=orig_id)
+                            if ret.returncode != 0:
+                                vanished_failures.append(
+                                    f"{tid}: treehouse return failed for vanished pool slot {vs} ({orig_holder}): {(ret.stderr or ret.stdout).strip()}; kept prior_worktree"
+                                )
+                                item_failed = True
+                                break
+                        if not item_failed:
+                            brief_rel, meta_rel = _render_item_records(
+                                item, item["orig_brief"], item["orig_meta"], mark_vanished_released=True
+                            )
+                            _atomic_write_text(item["brief_path"], brief_rel)
+                            _atomic_write_text(item["meta_path"], meta_rel)
+                            _unlink_legacy_slot_owner(vs, tid, eff_home)
+                            if str(vs) not in released_all:
+                                released_all.append(str(vs))
+                            rel_tag = f" released_slot={vs}"
+            elif vs is not None:
+                _unlink_legacy_slot_owner(vs, tid, eff_home)
+            prior_st = " prior_state=absent" if item["old_real"] is None else ""
+            lines_out.append(
+                f"reassociated {tid} worktree={item['new_wt']}"
+                f"{(' branch=' + item['new_branch']) if item['new_branch'] else ''} "
+                f"prior={item['old_wt_raw']} slot={item['slot_tag']}{rel_tag}{prior_st}"
+            )
+        if vanished_failures:
+            released_note = f"; released slot(s): {', '.join(released_all)}" if released_all else ""
+            # fm-guard: slot-owner-claim
+            raise CustodyRefusal(
+                "slot-owner-claim",
+                "vanished-slot-release-failed",
+                f"reassociation records were committed to the leased replacement copy{released_note}, but vanished pool slot lease release was incomplete: "
+                + "; ".join(vanished_failures),
+            )
 
     last = planned[0]
     return RepointCopyResult(
@@ -9790,7 +10252,7 @@ def _prove_pid_descends_from_own_anchors(
 
 def _prove_process_custody_ancestry(
     roots: Sequence[Path],
-    endpoint: EndpointAnchor,
+    endpoint: EndpointAnchor | Callable[[], EndpointAnchor],
     ports: CustodyPorts,
     *,
     task_id: str = "",
@@ -9828,6 +10290,8 @@ def _prove_process_custody_ancestry(
 
     if not entries:
         return [], []
+
+    endpoint = endpoint() if callable(endpoint) else endpoint
 
     parent_map: dict[int, int] = {}
     if hasattr(ports.runtime, "parent_map"):
@@ -11062,10 +11526,10 @@ def _release_misdirected_leases(
     inv = enumerate_local_homes(eff_home, eff_state, tolerant=False)
     rec_copies: list[Path] = []
     if inv.complete:
-        for _h, _t, _m, fields in inv.records:
-            if fields.get("worktree"):
-                rc = canonical_dir(fields["worktree"])
-                if rc is not None:
+        for _h, _t, mpath, _fields in inv.records:
+            for fk in ("worktree", "home", "prior_worktree"):
+                for val in _read_meta_list(mpath, fk):
+                    rc = canonical_dir(val) or Path(normalize_nonexistent_path(val))
                     rec_copies.append(rc)
     for row in rows:
         if str(row.get("name") or "") != slot_name:
@@ -11175,6 +11639,11 @@ def _resolve_teardown_route_detail(
 
     direct_slot = is_pool_slot(proj, wt)
     enc_slot = None if direct_slot else _enclosing_pool_slot(proj, wt)
+    if not direct_slot and enc_slot is not None and (meta.get("kind") or "ship") == "scout":
+        mpath_self = eff_state / f"{task_id}.meta"
+        self_priors = _read_meta_list(mpath_self, "prior_worktree") if mpath_self.is_file() else ([meta["prior_worktree"]] if meta.get("prior_worktree") else [])
+        if not any(same_path(canonical_dir(p) or p, enc_slot) for p in self_priors):
+            enc_slot = None
     if not direct_slot and enc_slot is None:
         has_prior = bool(meta.get("prior_worktree") or meta.get("released_worktree"))
         return ("keep" if has_prior else "worktree"), None, None, None, None, None, ()
@@ -11238,13 +11707,10 @@ def _resolve_teardown_route_detail(
             if own == "other-home" or (own == "this-home" and otid != task_id) or own == "unverified":
                 if otid and otid in peer_set:
                     continue
-                if not other_root_owners:
-                    rt = "keep" if enc_slot is not None else "reassigned"
-                    return rt, slot, lease_id, lease_holder, otid, oh, peer_ids
-                if len(other_root_owners) == 1:
-                    oh_p, ot_p = other_root_owners[0]
-                    if ot_p == otid:
-                        return "shared", slot, lease_id, lease_holder, ot_p, str(oh_p), peer_ids
+                if enc_slot is not None and not wt.is_dir():
+                    return "keep", slot, lease_id, lease_holder, otid, oh, peer_ids
+                if not other_root_owners or (len(other_root_owners) == 1 and other_root_owners[0][1] == otid):
+                    return "reassigned", slot, lease_id, lease_holder, otid, oh, peer_ids
                 # fm-guard: slot-owner-claim
                 raise CustodyRefusal("slot-owner-claim", "foreign-slot-claim", f"pool slot {slot} is held by {lh_cur}")
 
@@ -11259,11 +11725,9 @@ def _resolve_teardown_route_detail(
         )
     if leg_st == "present" and leg_task and (leg_task != task_id or (leg_home and not same_path(leg_home, eff_home))):
         if leg_task not in peer_set:
-            if not other_root_owners:
-                rt = "keep" if enc_slot is not None else "reassigned"
-                return rt, slot, lease_id, lease_holder, leg_task, leg_home, peer_ids
-            if len(other_root_owners) == 1 and other_root_owners[0][1] == leg_task:
-                return "shared", slot, lease_id, lease_holder, leg_task, leg_home, peer_ids
+            if enc_slot is not None and not wt.is_dir():
+                return "keep", slot, lease_id, lease_holder, leg_task, leg_home, peer_ids
+            return "reassigned", slot, lease_id, lease_holder, leg_task, leg_home, peer_ids
 
     if enc_slot is not None:
         if other_nested_peers:
@@ -11593,11 +12057,14 @@ def _release_by_path(req: ReleaseTaskRequest, ports: CustodyPorts) -> ReleaseTas
             inv = enumerate_local_homes(eff_home, eff_state, tolerant=False)
             if not inv.complete:
                 _refuse("inspection-unavailable", "; ".join(inv.notes))
-            for hdir, tid_rec, _, fields in inv.records:
+            for hdir, tid_rec, mp_rec, _fields in inv.records:
                 for k in ("worktree", "home", "prior_worktree"):
-                    val = fields.get(k)
-                    if val and paths_overlap(val, copy_p):
-                        _refuse("copy-unowned", f"copy {canon_str} is owned by task {tid_rec} in {hdir}")
+                    for val in _read_meta_list(mp_rec, k):
+                        if val and paths_overlap(val, copy_p):
+                            _refuse(
+                                "active-record-owner",
+                                f"copy {canon_str} is not removed (rule=active-record-owner): task {tid_rec}'s active record names it as its {k}",
+                            )
 
             # Pool slot claim / lease check on enclosing slot
             if is_pool_slot(proj_root, clone_root):
@@ -11622,7 +12089,7 @@ def _release_by_path(req: ReleaseTaskRequest, ports: CustodyPorts) -> ReleaseTas
                                 _refuse("inspection-unavailable", f"pool slot {clone_root} carries unverified lease {r.lease_holder}")
                 lst, ltask, _lhome = _read_legacy_slot_owner(clone_root)
                 if lst == "unreadable":
-                    _refuse("inspection-unavailable", f"the owner claim of pool slot {clone_root} cannot be read")
+                    _refuse("inspection-unavailable", f"the owner claim of pool slot {clone_root} cannot be read, so who the slot belongs to is unknown")
                 if lst == "present" and ltask:
                     for _, o_tid, o_state, _ in [(h, ot, mp.parent, f) for h, ot, mp, f in inv.records]:
                         if o_tid == ltask:
@@ -11676,8 +12143,10 @@ def _release_by_path(req: ReleaseTaskRequest, ports: CustodyPorts) -> ReleaseTas
                             f"creation-lock launcher process {lpid_cur} may still be running{lnote_cur}",
                             pid=lpid_cur,
                         )
+            elif lk_cur == "other":
+                _refuse("creation-lock-owner", f"{canon_str} is locked by something other than Vernant's creation lock", guard="nested-copy-vernant-closeout")
             elif lk_cur != "absent":
-                _refuse("nested-copy-vernant-closeout", f"{canon_str} has non-Vernant or unreadable creation lock ({lk_cur})", guard="nested-copy-vernant-closeout")
+                _refuse("inspection-unavailable", f"{canon_str} has an unreadable creation lock ({lk_cur})", guard="nested-copy-vernant-closeout")
 
             away_flag = (eff_state / ".afk").exists() or (eff_state / ".afk-contract").exists()
             lv = prove_landed(
@@ -11706,7 +12175,7 @@ def _release_by_path(req: ReleaseTaskRequest, ports: CustodyPorts) -> ReleaseTas
                 if lv.detail:
                     print(f"teardown: bundle preservation unavailable: {lv.detail}", file=sys.stderr)
                 why_land = f"its HEAD {lv.head_sha[:12]} is not proved landed"
-                _refuse("copy-landed", f"copy {canon_str} did not pass every proof (rule=copy-landed): {why_land} ({lv.detail})", guard="teardown-unlanded", why=why_land)
+                _refuse("copy-landed", f"copy {canon_str} is not removed (rule=copy-landed): {why_land} ({lv.detail})", guard="teardown-unlanded", why=why_land)
 
             ret_ign = preservable_ignored_entries(copy_p, mode="retained")
             return lv, ret_ign, lk_cur
@@ -11716,7 +12185,13 @@ def _release_by_path(req: ReleaseTaskRequest, ports: CustodyPorts) -> ReleaseTas
         if lock_kind == "vernant":
             pl = ports.governance.plan_closeout(clone_root, copy_p, timeout_secs=int(os.environ.get("FM_COPY_SWEEP_PLAN_TIMEOUT", "60") or "60"))
             if not pl.eligible:
-                _refuse("nested-copy-vernant-closeout", f"Vernant's creation lock holds {canon_str}, and {pl.reason}: {pl.detail}", guard="nested-copy-vernant-closeout")
+                if pl.reason == "missing-driver":
+                    _refuse("nested-copy-vernant-closeout", f"Vernant's creation lock holds {canon_str}, and {pl.detail}", guard="nested-copy-vernant-closeout")
+                _refuse(
+                    "nested-copy-vernant-closeout",
+                    f"Vernant's creation lock holds {canon_str}, and Vernant's closeout driver would not release it ({pl.reason}: {pl.detail})",
+                    guard="nested-copy-vernant-closeout",
+                )
 
         # Pass 2: final re-proof + re-holder check RIGHT BEFORE bundle store + audit log + removal
         lv2, ret_ign, lock_kind = _check_all_by_path_proofs(allow_bundle=not req.idle_reap_admission, store_bundle=True)
@@ -11894,6 +12369,8 @@ def _ensure_durable_lease_detailed(
     *,
     project: Path | None = None,
     check_currency: bool = True,
+    allow_holders: Sequence[str] = (),
+    holder_home: Path | None = None,
 ) -> tuple[bool, str | None, str | None, str, bool, str | None, tuple[str, list[dict[str, Any]]] | None]:
     """Ensure slot_p carries a durable lease; return `(held_ok, lease_id, lease_holder, err, project_fallback, superseded_slot_name, preloaded_status)`."""
     sf = slot_p.parent.parent / "treehouse-state.json"
@@ -11912,10 +12389,30 @@ def _ensure_durable_lease_detailed(
         return False, None, None, f"pool slot {slot_p} carries 'recovered' lease state in {sf}", True, None, None
     if (len(rows) > 1 or len(same_name_rows) > 1) and any(r.leased for r in rows) and any(not r.leased for r in [*rows, *same_name_rows]):
         return False, None, None, f"pool slot {slot_p} has 'conflicting' lease records in {sf}", True, None, None
+
+    check_home = holder_home or eff_home
+    allowed_set = set(allow_holders)
+
+    def _holder_ok(lh_val: str) -> tuple[bool, str, str | None]:
+        own_c, _, otid_c, _ = parse_lease_holder(lh_val, this_home=check_home)
+        if own_c != "this-home" and holder_home is not None and not same_path(holder_home, eff_home):
+            own_e, _, otid_e, _ = parse_lease_holder(lh_val, this_home=eff_home)
+            if own_e == "this-home" and otid_e in allowed_set:
+                return True, own_e, otid_e
+        ok = (
+            lh_val == tid
+            or lh_val == desired_holder
+            or lh_val in allowed_set
+            or (own_c == "this-home" and (otid_c == tid or otid_c in allowed_set))
+        )
+        return ok, own_c, otid_c
+
     if all(r.leased for r in rows):
         rp = rows[0]
         lh = rp.lease_holder or ""
-        own, _, otid, _ = parse_lease_holder(lh, this_home=eff_home)
+        holder_matches, own, otid = _holder_ok(lh)
+        if not holder_matches:
+            return False, None, None, f"pool slot {slot_p} is already leased to {lh!r}, not {tid!r}", False, None, None
         sup_name: str | None = None
         pre_st: tuple[str, list[dict[str, Any]]] | None = None
         if check_currency and project is not None and (lh == tid or (own == "this-home" and otid == tid)):
@@ -11984,6 +12481,11 @@ def _ensure_durable_lease_detailed(
                 rp.lease_holder == RECOVERED_HOLDER or (rp.lease_holder or "").startswith("recovered:") for rp in post_rows
             ):
                 rp = post_rows[0]
+                post_lh = rp.lease_holder or ""
+                if post_lh:
+                    post_ok, _, _ = _holder_ok(post_lh)
+                    if not post_ok:
+                        return False, None, None, f"pool slot {slot_p} is leased to {post_lh!r}, not {tid!r}", False, None, pre_st
                 return True, rp.lease_id or lres.get("lease_id"), rp.lease_holder or desired_holder, "", False, None, pre_st
         except ValueError as exc:
             return False, None, None, f"unknown pool state after lease ({exc})", False, None, pre_st
@@ -12265,7 +12767,7 @@ def release_task(req: ReleaseTaskRequest, ports: CustodyPorts) -> ReleaseTaskRes
         # fm-guard: teardown-entry-preflight
         raise CustodyRefusal("teardown-entry-preflight", "missing-meta", f"no regular task record at {meta_path}")
     meta = _read_meta(meta_path)
-    plan_path = req.plan_file or (eff_data / tid / "custody-plan.json")
+    plan_path = req.plan_file or (eff_state / f".{tid}.custody-plan.json")
 
     if req.stage == "prepare":
         return _release_prepare(req, eff_home, eff_state, eff_data, eff_config, tid, meta, plan_path, ports)
@@ -12277,7 +12779,9 @@ def release_task(req: ReleaseTaskRequest, ports: CustodyPorts) -> ReleaseTaskRes
         return _release_finalize(req, eff_home, eff_state, eff_data, eff_config, tid, meta, plan_path, ports)
 
     prep_res = _release_prepare(req, eff_home, eff_state, eff_data, eff_config, tid, meta, plan_path, ports)
-    _release_mark_closing(req, eff_home, eff_state, eff_data, eff_config, tid, meta, plan_path, ports, prior_prepare=prep_res)
+    mc_res = _release_mark_closing(req, eff_home, eff_state, eff_data, eff_config, tid, meta, plan_path, ports, prior_prepare=prep_res)
+    if mc_res.needs_reassigned_reproof:
+        prep_res = _release_prepare(req, eff_home, eff_state, eff_data, eff_config, tid, meta, plan_path, ports)
     _release_reap(req, eff_home, eff_state, eff_data, eff_config, tid, meta, plan_path, ports, prior_prepare=prep_res)
     return _release_finalize(req, eff_home, eff_state, eff_data, eff_config, tid, meta, plan_path, ports, prior_prepare=prep_res)
 
@@ -12349,8 +12853,17 @@ def _refuse_unlanded_ship_verdict(
     )
 
 
-def _plan_finalize_started(plan_path: Path, spawn_gen: str) -> bool:
+def _plan_finalize_started(plan_path: Path, spawn_gen: str, *, state_dir: Path | None = None, task_id: str | None = None) -> bool:
     """True when an earlier teardown of this same spawn generation reserved the slot and did not finish."""
+    if state_dir is not None and task_id is not None:
+        marker = _custody_close_marker_path(state_dir, task_id)
+        if marker.is_file() and not marker.is_symlink():
+            try:
+                mdata = json.loads(_read_regular_bytes(marker).decode("utf-8"))
+                if isinstance(mdata, dict) and mdata.get("spawn_gen", "") == spawn_gen and bool(mdata.get("finalize_started")):
+                    return True
+            except (OSError, ValueError):
+                pass
     if not plan_path.is_file() or plan_path.is_symlink():
         return False
     try:
@@ -12374,7 +12887,8 @@ def _release_prepare(
     kind = meta.get("kind") or "ship"
     proj_raw = meta.get("project") or ""
     wt_raw = meta.get("worktree") or ""
-    branch = meta.get("branch") or (f"fm/{tid}" if kind == "ship" else "")
+    recorded_branch = meta.get("branch") or ""
+    branch = recorded_branch or (f"fm/{tid}" if kind == "ship" else "")
     pr_url = meta.get("pr") or None
     delivery_mode = meta.get("mode") or "no-mistakes"
     base_branch = meta.get("base_branch") or None
@@ -12391,6 +12905,7 @@ def _release_prepare(
             "project": proj_raw,
             "worktree": "",
             "branch": branch,
+            "recorded_branch": recorded_branch,
             "route": "none",
             "landed_method": None,
             "recorded_pr_only": False,
@@ -12459,6 +12974,13 @@ def _release_prepare(
         route == "shared" and return_slot is not None and wt is not None and same_path(wt, return_slot)
     )
 
+    if route == "reassigned" and other_owner:
+        home_note = f" (home {other_home})" if other_home else ""
+        print(
+            f"warning: task {tid}'s recorded worktree {return_slot or wt_raw} was reassigned to task {other_owner}{home_note}, which claimed that pool slot after this record was written; that slot is no longer {tid}'s, so its processes, copy, and claim are left untouched and only {tid}'s own cleanup runs.",
+            file=sys.stderr,
+        )
+
     if root_shared_or_reassigned:
         # Never inspect dirt/HEAD/nested/processes inside a reassigned or shared slot root.
         if kind == "ship" and not dropping:
@@ -12490,19 +13012,29 @@ def _release_prepare(
                 )
                 if not lv.landed:
                     fm_guard_event("teardown-unlanded", "deny", rule="landed-work", task=tid, head=lv.head_sha, home=eff_home, state_dir=eff_state)
+                    if route == "reassigned" and other_owner:
+                        msg_rs = f"REFUSED: task {tid}'s recorded copy {wt_raw} was reassigned to task {other_owner}, but its recorded PR is not confirmed merged and its own branch {branch} is not proved landed; its records stay in place."
+                    else:
+                        msg_rs = f"REFUSED: task {tid} shares pool slot {return_slot or wt_raw}, but its recorded PR is not confirmed merged and its own branch {branch} is not proved landed; its record and slot claim stay in place."
                     raise CustodyRefusal(
                         "teardown-unlanded",
                         "shared-or-reassigned-unlanded",
-                        f"REFUSED: task {tid}'s {'shared' if route == 'shared' else 'reassigned'} slot {wt_raw} is not owned here and neither its recorded PR nor branch {branch} is proved landed.",
+                        msg_rs,
                         remedy=lv.detail,
+                        raw_verbatim=msg_rs,
                     )
             else:
                 fm_guard_event("teardown-unlanded", "deny", rule="landed-work", task=tid, home=eff_home, state_dir=eff_state)
+                if route == "reassigned" and other_owner:
+                    msg_rs2 = f"REFUSED: task {tid}'s recorded copy {wt_raw} was reassigned to task {other_owner}, but its recorded PR is not confirmed merged and its own branch {branch} is not proved landed; its records stay in place."
+                else:
+                    msg_rs2 = f"REFUSED: task {tid} shares pool slot {return_slot or wt_raw}, but its recorded PR is not confirmed merged and its own branch {branch} is not proved landed; its record and slot claim stay in place."
                 raise CustodyRefusal(
                     "teardown-unlanded",
                     "shared-or-reassigned-unlanded",
-                    f"REFUSED: task {tid}'s {'shared' if route == 'shared' else 'reassigned'} slot {wt_raw} is not confirmed landed via recorded PR or branch {branch}.",
+                    msg_rs2,
                     remedy=unasked_rs or "Land the deliverable before tearing down.",
+                    raw_verbatim=msg_rs2,
                 )
         if req.task_tmp and req.task_tmp.exists():
             anchor = ports.runtime.endpoint_anchor(backend, window)
@@ -12578,9 +13110,9 @@ def _release_prepare(
                     raise CustodyRefusal(
                         "teardown-unlanded",
                         "removed-nested-copy-unlanded",
-                        f"REFUSED: task {tid}'s copy {wt_raw} is already removed and its branch {branch} is not landed.",
+                        f"REFUSED: task {tid}'s copy {wt_raw} is already removed and its branch is not landed ({branch}).",
                         remedy=lv.detail,
-                        raw_verbatim=f"REFUSED: task {tid}'s copy {wt_raw} is already removed and its branch {branch} is not landed.",
+                        raw_verbatim=f"REFUSED: task {tid}'s copy {wt_raw} is already removed and its branch is not landed ({branch}).",
                     )
                 if lv.method == "verified_bundle":
                     any_bundle_admitted = True
@@ -12600,7 +13132,7 @@ def _release_prepare(
                     raise CustodyRefusal(
                         "teardown-unlanded",
                         "no-worktree-unlanded",
-                        f"REFUSED: task {tid} has no live Git worktree at {wt_raw}; completion requires a recorded GitHub PR confirmed merged by the forge.",
+                        f"REFUSED: task {tid}'s copy {wt_raw} is already removed and its branch is not landed; completion requires a recorded GitHub PR confirmed merged by the forge.",
                     )
             if proj_raw and Path(proj_raw).is_dir() and route not in ("peer", "shared", "reassigned", "keep", "orca"):
                 own_disposable_abs: list[tuple[Path, str]] = []
@@ -12610,12 +13142,17 @@ def _release_prepare(
                     if op.is_dir():
                         own_disposable_abs.append((op, f"task {tid}'s recorded prior_worktree {op}"))
                 for op_p, op_lbl in own_disposable_abs:
+                    op_top = _git(op_p, "rev-parse", "--show-toplevel")
+                    op_top_c = canonical_dir(op_top.stdout.strip()) if op_top.returncode == 0 and op_top.stdout.strip() else None
+                    if op_top_c is None or not same_path(op_top_c, op_p):
+                        msg_nr = f"REFUSED: returning pool slot {return_slot} would sweep away {op_lbl}, which is not a Git worktree root, so its contents cannot be proved preserved."
+                        raise CustodyRefusal("pooled-copy-no-discard", "own-prior-not-worktree-root", msg_nr, raw_verbatim=msg_nr)
                     op_clean, op_dirty, op_err = _worktree_dirty_entries(op_p, exempt_abs_paths=own_nested_paths, allow_claude_untracked=True)
                     if op_err or not op_clean:
                         raise CustodyRefusal(
                             "pooled-copy-no-discard",
                             "own-prior-dirty",
-                            f"REFUSED: returning pool slot {return_slot} would sweep away {op_lbl}, which has uncommitted changes or is unreadable ({op_err or op_dirty[:4]}).",
+                            f"REFUSED: returning pool slot {return_slot} would sweep away {op_lbl}, which has uncommitted or untracked-unignored changes ({op_err or op_dirty[:4]}).",
                         )
                     op_head = _git(op_p, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
                     if not _own_copy_anchored(proj, tid, op_head):
@@ -12688,7 +13225,8 @@ def _release_prepare(
             if (pp.is_dir() or os.path.lexists(pp)) and all(not same_path(pp, ex) for ex in own_nested_paths):
                 own_nested_paths.append(pp)
 
-        clean, dirty, derr = _worktree_dirty_entries(wt, exempt_abs_paths=nested_paths, allow_claude_untracked=True)
+        wt_exempt = list(nested_paths) + [pp for pp in prior_inside if pp.is_dir()]
+        clean, dirty, derr = _worktree_dirty_entries(wt, exempt_abs_paths=wt_exempt, allow_claude_untracked=True)
         if derr and not dropping and kind != "scout":
             idx_chk = _git_index_lock_path(wt)
             if idx_chk is not None and os.path.lexists(idx_chk):
@@ -12729,7 +13267,7 @@ def _release_prepare(
                     else:
                         msg_sl = f"teardown: worktree safety check blocked by git lock {idx_chk} that is not provably stale (may belong to a live process); leaving it in place"
                         raise CustodyRefusal("teardown-entry-preflight", "status-lock-refused", msg_sl, raw_verbatim=msg_sl)
-                clean, dirty, derr = _worktree_dirty_entries(wt, exempt_abs_paths=nested_paths, allow_claude_untracked=True)
+                clean, dirty, derr = _worktree_dirty_entries(wt, exempt_abs_paths=wt_exempt, allow_claude_untracked=True)
         if derr and kind != "scout":
             # fm-guard: teardown-entry-preflight
             raise CustodyRefusal("teardown-entry-preflight", "status-unreadable", derr)
@@ -12807,9 +13345,9 @@ def _release_prepare(
             if lv.landed and lv.method == "verified_bundle":
                 any_bundle_admitted = True
 
-        # Prove disposable own slot / prior copies inside return_slot (if not wt)
+        # Prove disposable own slot / prior copies inside return_slot (if not wt), even with --force
         bundle_slot_tip_admitted = False
-        if route not in ("peer", "shared", "reassigned", "keep", "orca") and not dropping:
+        if route not in ("peer", "shared", "reassigned", "keep", "orca"):
             own_disposable: list[tuple[Path, str, bool]] = []
             if return_slot is not None and return_slot.is_dir() and not same_path(return_slot, wt):
                 own_disposable.append((return_slot, f"task {tid}'s claimed pool slot {return_slot}", True))
@@ -12818,13 +13356,18 @@ def _release_prepare(
                     continue
                 own_disposable.append((op, f"task {tid}'s recorded prior_worktree {op}", False))
             for op, op_lbl, is_slot_root in own_disposable:
+                op_top = _git(op, "rev-parse", "--show-toplevel")
+                op_top_c = canonical_dir(op_top.stdout.strip()) if op_top.returncode == 0 and op_top.stdout.strip() else None
+                if op_top_c is None or not same_path(op_top_c, op):
+                    msg_nr2 = f"REFUSED: returning pool slot {return_slot} would sweep away {op_lbl}, which is not a Git worktree root, so its contents cannot be proved preserved."
+                    raise CustodyRefusal("pooled-copy-no-discard", "own-prior-not-worktree-root", msg_nr2, raw_verbatim=msg_nr2)
                 ex_list = own_nested_paths
                 op_clean, op_dirty, op_err = _worktree_dirty_entries(op, exempt_abs_paths=ex_list, allow_claude_untracked=True)
                 if op_err or not op_clean:
                     raise CustodyRefusal(
                         "pooled-copy-no-discard",
                         "own-prior-dirty",
-                        f"REFUSED: returning pool slot {return_slot} would sweep away {op_lbl}, which has uncommitted changes or is unreadable ({op_err or op_dirty[:4]}).",
+                        f"REFUSED: returning pool slot {return_slot} would sweep away {op_lbl}, which has uncommitted or untracked-unignored changes ({op_err or op_dirty[:4]}).",
                     )
                 op_head = _git(op, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
                 if not _own_copy_anchored(proj, tid, op_head):
@@ -12867,31 +13410,41 @@ def _release_prepare(
                             bundle_slot_tip_admitted = True
 
         inv = enumerate_local_homes(eff_home, eff_state, tolerant=False)
-        anchor_pre = ports.runtime.endpoint_anchor(backend, window)
-        pre_ret_set: set[str] = set()
-        for ow in own_nested_paths:
-            if ow.is_dir():
-                lk_chk, _, _ = _read_vernant_creation_lock(ow)
-                if lk_chk == "vernant":
-                    matched_pre, _, _ = _retained_matches(eff_data, tid, ow)
-                    if matched_pre:
-                        pre_ret_set.add(str(canonical_dir(ow) or ow))
+        _anchor_cache: list[EndpointAnchor] = []
+        _own_anchors_cache: list[tuple[list[tuple[int, str, str]], dict[int, int]]] = []
 
-        own_scan_roots: list[Path] = []
-        if str(wt) not in pre_ret_set:
-            own_scan_roots.append(wt)
-        if return_slot and route == "exclusive" and not same_path(return_slot, wt) and str(return_slot) not in pre_ret_set:
-            own_scan_roots.append(return_slot)
-        for op in own_nested_paths:
-            if str(op) not in pre_ret_set and all(not same_path(op, ex) for ex in own_scan_roots):
-                own_scan_roots.append(op)
-        if req.task_tmp and req.task_tmp.exists():
-            own_scan_roots.append(req.task_tmp)
-        own_anchors, combined_pmap = _collect_own_root_anchors(own_scan_roots, anchor_pre, ports)
-        if hasattr(ports.runtime, "parent_map"):
-            with contextlib.suppress(CustodyUnaskedError):
-                for kp, vp in ports.runtime.parent_map().items():
-                    combined_pmap.setdefault(kp, vp)
+        def _get_anchor_pre() -> EndpointAnchor:
+            if not _anchor_cache:
+                _anchor_cache.append(ports.runtime.endpoint_anchor(backend, window))
+            return _anchor_cache[0]
+
+        def _get_own_anchors() -> tuple[list[tuple[int, str, str]], dict[int, int]]:
+            if not _own_anchors_cache:
+                pre_ret_set: set[str] = set()
+                for ow in own_nested_paths:
+                    if ow.is_dir():
+                        lk_chk, _, _ = _read_vernant_creation_lock(ow)
+                        if lk_chk == "vernant":
+                            matched_pre, _, _ = _retained_matches(eff_data, tid, ow)
+                            if matched_pre:
+                                pre_ret_set.add(str(canonical_dir(ow) or ow))
+                own_scan_roots: list[Path] = []
+                if str(wt) not in pre_ret_set:
+                    own_scan_roots.append(wt)
+                if return_slot and route in ("exclusive", "enclosed") and not same_path(return_slot, wt) and str(return_slot) not in pre_ret_set:
+                    own_scan_roots.append(return_slot)
+                for op in own_nested_paths:
+                    if str(op) not in pre_ret_set and all(not same_path(op, ex) for ex in own_scan_roots):
+                        own_scan_roots.append(op)
+                if req.task_tmp and req.task_tmp.exists():
+                    own_scan_roots.append(req.task_tmp)
+                oa, cpm = _collect_own_root_anchors(own_scan_roots, _get_anchor_pre(), ports)
+                if hasattr(ports.runtime, "parent_map"):
+                    with contextlib.suppress(CustodyUnaskedError):
+                        for kp, vp in ports.runtime.parent_map().items():
+                            cpm.setdefault(kp, vp)
+                _own_anchors_cache.append((oa, cpm))
+            return _own_anchors_cache[0]
 
         # Inspect registered nested / foreign copies (not peer route, which never drops foreign copies or slot)
         if route not in ("peer", "shared", "reassigned", "keep", "orca"):
@@ -13014,6 +13567,7 @@ def _release_prepare(
                     continue
                 proc_refused = False
                 for fp_ent in nc_procs:
+                    own_anchors, combined_pmap = _get_own_anchors()
                     if fp_ent.ppid is not None:
                         combined_pmap.setdefault(fp_ent.pid, fp_ent.ppid)
                     fp_ident = fp_ent.birth_identity
@@ -13053,6 +13607,7 @@ def _release_prepare(
                         queued_l = False
                         if lst_f == "live":
                             l_ident = _query_pid_identity(nc_lpid)
+                            own_anchors, combined_pmap = _get_own_anchors()
                             l_anchor = _prove_pid_descends_from_own_anchors(nc_lpid, own_anchors, combined_pmap, ports)
                             if l_ident and l_anchor is not None and _query_pid_identity(nc_lpid) == l_ident:
                                 acwd, ap_pid, ap_ident = l_anchor
@@ -13228,6 +13783,68 @@ def _release_prepare(
                         f"REFUSED: bundle-admitted teardown would remove copy {bcp}, during cleanup admitted by recorded bundle {bundle_proof_p}, but it holds ignored files no hash record preserves: {' '.join(b_ign)}.",
                     )
 
+        # Verify no other active task record preserves return_slot (e.g., as its prior_worktree=, worktree=, or home=).
+        if return_slot is not None and route in ("exclusive", "enclosed", "held"):
+            for hdir, otid, ompath, _ofields in inv.records:
+                if same_path(hdir, eff_home) and otid == tid:
+                    continue
+                for fk in ("worktree", "home", "prior_worktree"):
+                    for val in _read_meta_list(ompath, fk):
+                        oc = canonical_dir(val)
+                        if oc is None or not paths_overlap(oc, return_slot):
+                            continue
+                        if fk == "worktree" and route == "enclosed" and enc_slot is not None and same_path(oc, enc_slot):
+                            continue
+                        msg_pc = f"REFUSED: pool slot {return_slot} is also task {otid}'s recorded {fk}; nothing was removed."
+                        # fm-guard: cleanup-target-custody-overlap
+                        raise CustodyRefusal(
+                            "cleanup-target-custody-overlap",
+                            "slot-other-record",
+                            msg_pc,
+                            raw_verbatim=msg_pc,
+                        )
+
+        # Verify no other active task record names any own nested copy we would dispose of or hand to closeout.
+        if own_nested_paths and route not in ("shared", "reassigned", "keep", "orca") and not dropping:
+            retiring_has_enc_prior = enc_slot is not None and any(
+                same_path(canonical_dir(p) or p, enc_slot) for p in prior_raws
+            )
+            for ow in own_nested_paths:
+                if not ow.is_dir():
+                    continue
+                for hdir, otid, ompath, ofields in inv.records:
+                    if same_path(hdir, eff_home) and otid == tid:
+                        continue
+                    for fk in ("worktree", "home", "prior_worktree"):
+                        for val in _read_meta_list(ompath, fk):
+                            oc = canonical_dir(val)
+                            if oc is None or not paths_overlap(oc, ow):
+                                continue
+                            if (
+                                fk == "prior_worktree"
+                                and enc_slot is not None
+                                and same_path(oc, enc_slot)
+                                and retiring_has_enc_prior
+                            ):
+                                owt_c = canonical_dir(ofields.get("worktree") or "")
+                                if owt_c is not None and is_strict_subpath(owt_c, enc_slot) and not paths_overlap(owt_c, ow):
+                                    continue
+                            if (
+                                fk == "worktree"
+                                and enc_slot is not None
+                                and same_path(oc, enc_slot)
+                                and is_strict_subpath(ow, enc_slot)
+                            ):
+                                continue
+                            msg_or = f"REFUSED: task {otid}'s active record names {ow} as its {fk}; nothing was removed."
+                            # fm-guard: cleanup-target-custody-overlap
+                            raise CustodyRefusal(
+                                "cleanup-target-custody-overlap",
+                                "own-copy-other-record",
+                                msg_or,
+                                raw_verbatim=msg_or,
+                            )
+
         # Inspect task's own Vernant-locked nested copies (both retained matches and closeout readiness)
         own_plan_to = int(os.environ.get("FM_COPY_SWEEP_PLAN_TIMEOUT", "60") or "60")
         slot_for_own = return_slot or enc_slot
@@ -13253,6 +13870,7 @@ def _release_prepare(
                         queued_ow = False
                         if lst_ow == "live":
                             l_ident_o = _query_pid_identity(pid_ow)
+                            own_anchors, combined_pmap = _get_own_anchors()
                             l_anchor_o = _prove_pid_descends_from_own_anchors(pid_ow, own_anchors, combined_pmap, ports)
                             if l_ident_o and l_anchor_o is not None and _query_pid_identity(pid_ow) == l_ident_o:
                                 acwd, ap_pid, ap_ident = l_anchor_o
@@ -13315,7 +13933,7 @@ def _release_prepare(
         roots: list[Path] = []
         if str(wt) not in ret_match_set:
             roots.append(wt)
-        if return_slot and route == "exclusive" and not same_path(return_slot, wt) and str(return_slot) not in ret_match_set:
+        if return_slot and route in ("exclusive", "enclosed") and not same_path(return_slot, wt) and str(return_slot) not in ret_match_set:
             roots.append(return_slot)
         for op in own_nested_paths:
             if str(op) not in ret_match_set and all(not same_path(op, ex) for ex in roots):
@@ -13328,7 +13946,7 @@ def _release_prepare(
         if roots:
             owned_procs, foreign_hits = _prove_process_custody_ancestry(
                 roots,
-                anchor_pre,
+                _get_anchor_pre,
                 ports,
                 task_id=tid,
                 project=proj,
@@ -13368,7 +13986,7 @@ def _release_prepare(
         and not dropping
         and (has_retire_script or bool(_git(proj, "for-each-ref", "--format=%(refname)", f"refs/heads/archive/{tid}-submitted-*", f"refs/heads/archive/{tid}-pipeline-*").stdout.strip()))
     ):
-        if not branch:
+        if not recorded_branch:
             slot_manifest_keep_reason = "task records no branch"
         elif pr_rec_obj is None:
             if pr_url:
@@ -13376,7 +13994,7 @@ def _release_prepare(
                     slot_manifest_keep_reason = lv.unasked_reason
                 else:
                     try:
-                        pr_rec_obj = ports.forge.read_pr(proj, pr_url, branch)
+                        pr_rec_obj = ports.forge.read_pr(proj, pr_url, recorded_branch)
                     except CustodyUnaskedError as exc:
                         slot_manifest_keep_reason = str(exc)
             else:
@@ -13404,6 +14022,7 @@ def _release_prepare(
         "project": proj_raw,
         "worktree": str(wt) if wt else wt_raw,
         "branch": branch,
+        "recorded_branch": recorded_branch,
         "route": route,
         "return_slot": str(return_slot) if return_slot else None,
         "enclosing_slot": str(enc_slot) if enc_slot else None,
@@ -13437,7 +14056,7 @@ def _release_prepare(
         "bundle_tips": list(lv.bundle_tips) if lv else [],
         "any_bundle_admitted": bool(any_bundle_admitted),
         "bundle_slot_tip_admitted": bool(bundle_slot_tip_admitted),
-        "finalize_started": _plan_finalize_started(plan_path, spawn_gen),
+        "finalize_started": _plan_finalize_started(plan_path, spawn_gen, state_dir=eff_state, task_id=tid),
         "prepared_at": ports.clock(),
     }
     _atomic_write_text(plan_path, json.dumps(plan_obj, indent=2) + "\n", mode=0o600)
@@ -13488,12 +14107,14 @@ def _release_mark_closing(
     proj_raw = plan_obj.get("project") or meta.get("project") or ""
     return_slot_raw = plan_obj.get("return_slot")
 
+    needs_reassigned_reproof = False
     if proj_raw and Path(proj_raw).is_dir() and return_slot_raw and Path(return_slot_raw).is_dir():
         proj = Path(proj_raw)
         slot_p = Path(return_slot_raw)
         preloaded_st: tuple[str, list[dict[str, Any]]] | None = None
         with _project_lock(eff_home, proj, f"teardown reserve {tid}", already_held=req.project_lock_held):
             fresh_mc_meta_p = eff_state / f"{tid}.meta"
+            fresh_mc_meta = meta
             if fresh_mc_meta_p.is_file():
                 fresh_mc_meta = _read_meta(fresh_mc_meta_p)
                 f_proj = fresh_mc_meta.get("project") or ""
@@ -13508,7 +14129,29 @@ def _release_mark_closing(
                         "record-changed",
                         f"REFUSED: task {tid}'s Treehouse project identity changed while teardown acquired its locks; nothing was changed",
                     )
-            if route in ("exclusive", "enclosed", "held"):
+            live_route, live_slot, _live_lid, _live_lh, live_other, live_other_home, _live_peers = _resolve_teardown_route_detail(
+                eff_home, eff_state, tid, fresh_mc_meta, ports
+            )
+            wt_mc = canonical_dir(plan_obj.get("worktree") or meta.get("worktree") or "")
+            if route in ("exclusive", "enclosed", "held") and (
+                live_route == "reassigned"
+                or (live_route == "shared" and live_slot is not None and wt_mc is not None and same_path(wt_mc, live_slot))
+            ):
+                route = live_route
+                plan_obj["route"] = live_route
+                plan_obj["other_owner"] = live_other
+                plan_obj["other_owner_home"] = live_other_home
+                plan_obj["slot_custody"] = None
+                plan_obj["finalize_started"] = False
+                if live_slot is None or wt_mc is None or same_path(wt_mc, live_slot):
+                    needs_reassigned_reproof = True
+                elif live_route == "reassigned" and live_other:
+                    home_note = f" (home {live_other_home})" if live_other_home else ""
+                    print(
+                        f"warning: task {tid}'s recorded worktree {live_slot or wt_mc} was reassigned to task {live_other}{home_note}, which claimed that pool slot after this record was written; that slot is no longer {tid}'s, so its processes, copy, and claim are left untouched and only {tid}'s own cleanup runs.",
+                        file=sys.stderr,
+                    )
+            elif route in ("exclusive", "enclosed", "held"):
                 desired = format_lease_holder(eff_home, tid)
                 ok_l, lid, lhold, err_l, is_fb, sup_name, preloaded_st = _ensure_durable_lease_detailed(
                     eff_home, tid, slot_p, desired, ports, project=proj
@@ -13554,6 +14197,8 @@ def _release_mark_closing(
                     ports,
                     project=proj,
                     check_currency=False,
+                    allow_holders=(tid, format_lease_holder(eff_home, tid)),
+                    holder_home=oh,
                 )
                 if ok_l and sup_name:
                     plan_obj["superseded_slot_name"] = sup_name
@@ -13570,7 +14215,7 @@ def _release_mark_closing(
                 _held_copies_record_write(
                     eff_data, tid, slot_p, [tuple(x) for x in plan_obj["held_copy_details"]]
                 )
-            if plan_obj.get("superseded_slot_name"):
+            if route not in ("reassigned", "shared") and plan_obj.get("superseded_slot_name"):
                 _release_misdirected_leases(
                     proj,
                     tid,
@@ -13584,6 +14229,17 @@ def _release_mark_closing(
     if route not in ("held", "shared", "keep", "reassigned"):
         plan_obj["finalize_started"] = True
     _atomic_write_text(plan_path, json.dumps(plan_obj, indent=2) + "\n", mode=0o600)
+    if route in ("reassigned", "shared", "keep"):
+        _clear_custody_close_marker(eff_state, tid)
+    else:
+        _write_custody_close_marker(
+            eff_state,
+            tid,
+            spawn_gen=str(plan_obj.get("spawn_gen") or meta.get("spawn_gen") or ""),
+            route=route,
+            return_slot=return_slot_raw,
+            finalize_started=bool(plan_obj.get("finalize_started")),
+        )
     return ReleaseTaskResult(
         stage="mark-closing",
         task_id=tid,
@@ -13602,6 +14258,7 @@ def _release_mark_closing(
         peer_ids=tuple(plan_obj.get("peer_ids") or ()),
         slot_custody=plan_obj.get("slot_custody"),
         lease_holder=plan_obj.get("lease_holder"),
+        needs_reassigned_reproof=needs_reassigned_reproof,
     )
 
 
@@ -13742,8 +14399,8 @@ def _release_reap(
     wt = canonical_dir(wt_raw) if wt_raw else None
     kind = plan_obj.get("kind") or meta.get("kind") or "ship"
     ret_match_set = {str(canonical_dir(p) or p) for p in (plan_obj.get("matching_retained_copies") or [])}
-    root_shared_or_reassigned = (route == "reassigned") or (
-        route == "shared" and return_slot_raw and wt is not None and same_path(wt, return_slot_raw)
+    root_shared_or_reassigned = route in ("shared", "reassigned") and (
+        not return_slot_raw or wt is None or same_path(wt, return_slot_raw)
     )
 
     la_roots = [Path(p) for p in (plan_obj.get("la_roots") or []) if p]
@@ -13758,7 +14415,10 @@ def _release_reap(
 
     if kind == "ship" and not root_shared_or_reassigned and route not in ("none", "orca"):
         conclude_roots: list[Path] = []
-        for cand in [wt, Path(return_slot_raw) if return_slot_raw else None, *[Path(p) for p in (plan_obj.get("own_nested_copies") or [])]]:
+        conclude_cands = [wt, Path(return_slot_raw) if (return_slot_raw and route in ("exclusive", "enclosed")) else None]
+        if route not in ("reassigned", "shared"):
+            conclude_cands.extend(Path(p) for p in (plan_obj.get("own_nested_copies") or []))
+        for cand in conclude_cands:
             if cand is None:
                 continue
             canon_c = canonical_dir(cand) or cand
@@ -13790,12 +14450,13 @@ def _release_reap(
     if not root_shared_or_reassigned and wt is not None:
         if str(wt) not in ret_match_set:
             reap_roots.append(wt)
-        if return_slot_raw and route == "exclusive" and not same_path(return_slot_raw, wt) and str(return_slot_raw) not in ret_match_set:
+        if return_slot_raw and route in ("exclusive", "enclosed") and not same_path(return_slot_raw, wt) and str(return_slot_raw) not in ret_match_set:
             reap_roots.append(Path(return_slot_raw))
-        for op_s in plan_obj.get("own_nested_copies") or []:
-            op_p = canonical_dir(op_s) or Path(op_s)
-            if str(op_p) not in ret_match_set and all(not same_path(op_p, ex) for ex in reap_roots):
-                reap_roots.append(op_p)
+        if route not in ("reassigned", "shared"):
+            for op_s in plan_obj.get("own_nested_copies") or []:
+                op_p = canonical_dir(op_s) or Path(op_s)
+                if str(op_p) not in ret_match_set and all(not same_path(op_p, ex) for ex in reap_roots):
+                    reap_roots.append(op_p)
     if req.task_tmp and req.task_tmp.exists():
         reap_roots.append(req.task_tmp)
 
@@ -13968,6 +14629,7 @@ def _retire_manifest_for_release(
         return
     kind = plan_obj.get("kind") or meta.get("kind") or "ship"
     dmode = plan_obj.get("delivery_mode") or meta.get("mode") or "no-mistakes"
+    manifest_branch = str(plan_obj["recorded_branch"]) if "recorded_branch" in plan_obj else (meta.get("branch") or "")
     pr_obj = _pr_record_from_plan(plan_obj)
     keep_reason: str | None = plan_obj.get("slot_manifest_keep_reason") or None
     if keep_reason is None:
@@ -13975,7 +14637,7 @@ def _retire_manifest_for_release(
             keep_reason = "scout task records no merged PR"
         elif dmode == "local-only":
             keep_reason = "local-only ship records no merged PR"
-        elif not branch:
+        elif not manifest_branch:
             keep_reason = "task records no branch"
         elif pr_obj is None:
             keep_reason = "no Firstmate-recorded PR; landing unproven"
@@ -13983,7 +14645,7 @@ def _retire_manifest_for_release(
             keep_reason = "recorded PR is not MERGED; landing unproven"
     lv = LandedVerdict(True, plan_obj.get("landed_method"), plan_obj.get("head_sha") or "", "finalized", pr_record=pr_obj)
     try:
-        ports.governance.retire_slot_manifest(proj, slot_target, tid, branch, lv, keep_reason)
+        ports.governance.retire_slot_manifest(proj, slot_target, tid, manifest_branch, lv, keep_reason)
     except CustodyRefusal:
         fm_guard_event("teardown-unlanded", "deny", rule="landed-work", task=tid, head=plan_obj.get("head_sha") or "", home=eff_home, state_dir=eff_state)
         raise
@@ -14032,7 +14694,7 @@ def _execute_treehouse_return_with_lock_retry(
     except ValueError:
         stale_age = 30
 
-    def _preflight() -> Path:
+    def _preflight(*, run_post_lock: bool = True) -> Path:
         canon = canonical_dir(slot_p)
         if canon is None:
             raise CustodyRefusal(
@@ -14063,11 +14725,11 @@ def _execute_treehouse_return_with_lock_retry(
                     "reassociate that task to it first with FM_HOME=/path/to/owning-home bin/fm-control.sh <owning-task> reassociate --worktree <copy> --note <why>."
                 )
                 raise CustodyRefusal("slot-registered-copies-proven", "registered-copy-remained", msg, raw_verbatim=msg, exit_code=custody_exit_code)
-        if post_lock_check is not None:
+        if run_post_lock and post_lock_check is not None:
             post_lock_check(canon)
         return canon
 
-    canon = _preflight()
+    canon = _preflight(run_post_lock=True)
     eff_holder = None if force else if_lease_holder
     eff_id = None if force else if_lease_id
     res = ports.treehouse.return_slot(
@@ -14097,7 +14759,9 @@ def _execute_treehouse_return_with_lock_retry(
         )
         if lock_retry_wait > 0:
             time.sleep(lock_retry_wait)
-        canon = _preflight()
+        cur_idx_lock = _git_index_lock_path(canon)
+        lock_cleared = cur_idx_lock is None or not os.path.lexists(cur_idx_lock)
+        canon = _preflight(run_post_lock=lock_cleared)
         res = ports.treehouse.return_slot(
             canon,
             if_lease_holder=eff_holder,
@@ -14175,14 +14839,23 @@ def _execute_treehouse_return_with_lock_retry(
     return res
 
 
-def _detach_and_delete_task_branch(proj: Path, target: Path, recorded_branch: str) -> None:
+def _detach_and_delete_task_branch(
+    proj: Path,
+    target: Path,
+    recorded_branch: str,
+    *,
+    extra_branches: Sequence[str] = (),
+) -> None:
     """Detach target worktree, delete its checked-out branch and recorded branch (unless default), and strip hook artifacts."""
     def_br = default_branch(proj)
-    cur_res = _git(target, "rev-parse", "--abbrev-ref", "HEAD")
-    checked_br = cur_res.stdout.strip() if cur_res.returncode == 0 else ""
-    _git(target, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach")
+    checked_br = ""
+    if target.is_dir():
+        cur_res = _git(target, "rev-parse", "--abbrev-ref", "HEAD")
+        checked_br = cur_res.stdout.strip() if cur_res.returncode == 0 else ""
+        if checked_br and checked_br != "HEAD":
+            _git(target, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach")
     candidates: list[str] = []
-    for br in (checked_br, recorded_branch):
+    for br in (checked_br, *extra_branches, recorded_branch):
         if br and br != "HEAD" and br != def_br and br not in candidates:
             candidates.append(br)
     for br in candidates:
@@ -14220,6 +14893,14 @@ def _release_finalize(
     if route not in ("held", "shared", "keep", "reassigned"):
         plan_obj["finalize_started"] = True
         _atomic_write_text(plan_path, json.dumps(plan_obj, indent=2) + "\n", mode=0o600)
+        _write_custody_close_marker(
+            eff_state,
+            tid,
+            spawn_gen=str(plan_obj.get("spawn_gen") or meta.get("spawn_gen") or ""),
+            route=route,
+            return_slot=plan_obj.get("return_slot"),
+            finalize_started=True,
+        )
 
     proj_raw = plan_obj.get("project") or meta.get("project") or ""
     wt_raw = plan_obj.get("worktree") or meta.get("worktree") or ""
@@ -14239,19 +14920,20 @@ def _release_finalize(
     # 1. Reap owned processes BEFORE taking long project lock (max 3 passes).
     reaped_pids: list[int] = [int(p) for p in (plan_obj.get("reaped_pids") or [])]
     ret_match_set = {str(canonical_dir(p) or p) for p in (plan_obj.get("matching_retained_copies") or [])}
-    root_shared_or_reassigned = (route == "reassigned") or (
-        route == "shared" and return_slot_raw and wt is not None and same_path(wt, return_slot_raw)
+    root_shared_or_reassigned = route in ("shared", "reassigned") and (
+        not return_slot_raw or wt is None or same_path(wt, return_slot_raw)
     )
     reap_roots: list[Path] = []
     if not root_shared_or_reassigned and wt is not None:
         if str(wt) not in ret_match_set:
             reap_roots.append(wt)
-        if return_slot_raw and route == "exclusive" and not same_path(return_slot_raw, wt) and str(return_slot_raw) not in ret_match_set:
+        if return_slot_raw and route in ("exclusive", "enclosed") and not same_path(return_slot_raw, wt) and str(return_slot_raw) not in ret_match_set:
             reap_roots.append(Path(return_slot_raw))
-        for op_s in plan_obj.get("own_nested_copies") or []:
-            op_p = canonical_dir(op_s) or Path(op_s)
-            if str(op_p) not in ret_match_set and all(not same_path(op_p, ex) for ex in reap_roots):
-                reap_roots.append(op_p)
+        if route not in ("reassigned", "shared"):
+            for op_s in plan_obj.get("own_nested_copies") or []:
+                op_p = canonical_dir(op_s) or Path(op_s)
+                if str(op_p) not in ret_match_set and all(not same_path(op_p, ex) for ex in reap_roots):
+                    reap_roots.append(op_p)
     if req.task_tmp and req.task_tmp.exists():
         reap_roots.append(req.task_tmp)
 
@@ -14344,6 +15026,7 @@ def _release_finalize(
             _cleanup_skipped_copies(eff_home, eff_data, tid, ports, project=(proj if proj_raw and proj.is_dir() else None))
         with contextlib.suppress(OSError):
             (eff_state / f"{tid}.teardown-return-pending").unlink()
+        _clear_custody_close_marker(eff_state, tid)
         if route != "none":
             _emit_final_landed_event()
         return ReleaseTaskResult(
@@ -14383,6 +15066,7 @@ def _release_finalize(
         _reap_archive_branches(proj, tid, pr_record=pr_rec_cached, force=req.force, kind=kind)
         with contextlib.suppress(OSError):
             (eff_state / f"{tid}.teardown-return-pending").unlink()
+        _clear_custody_close_marker(eff_state, tid)
         _emit_final_landed_event()
         return ReleaseTaskResult(
             "finalize",
@@ -14821,6 +15505,7 @@ def _release_finalize(
         _reap_archive_branches(proj, tid, pr_record=pr_rec_cached, force=req.force, kind=kind)
         with contextlib.suppress(OSError):
             (eff_state / f"{tid}.teardown-return-pending").unlink()
+        _clear_custody_close_marker(eff_state, tid)
         _emit_final_landed_event()
         held_notices = tuple(
             _held_copies_notices(
@@ -14896,6 +15581,7 @@ def _release_finalize(
                 _cleanup_skipped_copies(eff_home, eff_data, tid, ports, project=proj)
             with contextlib.suppress(OSError):
                 (eff_state / f"{tid}.teardown-return-pending").unlink()
+            _clear_custody_close_marker(eff_state, tid)
             _emit_final_landed_event()
             return returned_res
 
@@ -14932,6 +15618,7 @@ def _release_finalize(
                 _cleanup_skipped_copies(eff_home, eff_data, tid, ports, project=proj)
             with contextlib.suppress(OSError):
                 (eff_state / f"{tid}.teardown-return-pending").unlink()
+            _clear_custody_close_marker(eff_state, tid)
             _emit_final_landed_event()
             return ReleaseTaskResult(
                 "finalize",
@@ -15070,6 +15757,7 @@ def _release_finalize(
                     plan_obj["route"] = "held"
                     plan_obj["finalize_started"] = False
                     _atomic_write_text(plan_path, json.dumps(plan_obj, indent=2) + "\n", mode=0o600)
+                    _clear_custody_close_marker(eff_state, tid)
                     held_notices_s3 = tuple(
                         _held_copies_notices(proj, eff_data, slot_target, lh_h2, held_copy_details_list, ())
                     )
@@ -15105,14 +15793,29 @@ def _release_finalize(
                 if not req.force:
                     _retire_manifest_for_release(proj, slot_target, tid, branch, meta, plan_obj, eff_home, eff_state, ports)
 
-                _detach_and_delete_task_branch(proj, slot_target, branch)
-
+                pre_slot_br = _git(slot_target, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
                 slot_p = Path(return_slot_raw)
                 dropping_fin = bool(req.force and req.drop_file is not None)
-                if dropping_fin or kind == "scout":
+                if (dropping_fin or kind == "scout") and route != "enclosed":
                     _git(slot_p, "clean", "-ffdq")
 
+                enc_expected_head = (
+                    _git(slot_p, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
+                    if route == "enclosed"
+                    else ""
+                )
+
                 def _slot_post_lock(c: Path) -> None:
+                    if route == "enclosed":
+                        nn = _find_registered_nested_copies(c)
+                        cl_s, di_s, de_s = _worktree_dirty_entries(c, exempt_abs_paths=nn, allow_claude_untracked=True)
+                        cur_enc_h = _git(c, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip() if enc_expected_head else ""
+                        if de_s or not cl_s or (enc_expected_head and cur_enc_h != enc_expected_head):
+                            fm_guard_event("teardown-unlanded", "deny", rule="dirty-worktree", task=tid, home=eff_home, state_dir=eff_state)
+                            detail = de_s or (di_s[:4] if not cl_s else f"HEAD moved to {cur_enc_h}")
+                            msg_enc = f"REFUSED: returning pool slot {c} would sweep away task {tid}'s claimed pool slot {c}, which has uncommitted or untracked-unignored changes ({detail}); retain the lease and task record."
+                            # fm-guard: pooled-copy-no-discard
+                            raise CustodyRefusal("pooled-copy-no-discard", "dirty-under-lock", msg_enc, raw_verbatim=msg_enc)
                     if req.force or kind == "scout":
                         return
                     nn = _find_registered_nested_copies(c)
@@ -15154,6 +15857,8 @@ def _release_finalize(
                         exit_code=1,
                     )
 
+                _detach_and_delete_task_branch(proj, slot_target, branch, extra_branches=(pre_slot_br,))
+
                 slot_label = slot_p.parent.name
                 if not _is_git_worktree(slot_p):
                     lost_slot = True
@@ -15181,9 +15886,10 @@ def _release_finalize(
     if not req.skip_skipped_copies:
         _cleanup_skipped_copies(eff_home, eff_data, tid, ports, project=proj)
 
-    # Remove legacy .teardown-return-pending if present now that slot is returned
+    # Remove legacy .teardown-return-pending and Firstmate custody-close marker now that slot is returned
     with contextlib.suppress(OSError):
         (eff_state / f"{tid}.teardown-return-pending").unlink()
+    _clear_custody_close_marker(eff_state, tid)
 
     _emit_final_landed_event()
 
@@ -15208,13 +15914,124 @@ def _release_finalize(
     )
 
 
+def _resolve_primary_worktree(
+    copy: Path,
+    *,
+    eff_home: Path | None = None,
+    eff_state: Path | None = None,
+) -> Path | None:
+    """Resolve the primary (main) non-bare project checkout for linked worktree `copy`, supporting --separate-git-dir."""
+    cdir = _git(copy, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if cdir.returncode != 0 or not cdir.stdout.strip():
+        return None
+    common = canonical_dir(cdir.stdout.strip()) or Path(normalize_nonexistent_path(cdir.stdout.strip()))
+
+    def _valid_primary(cand: Path | None) -> Path | None:
+        if cand is None or not cand.is_dir() or same_path(cand, copy):
+            return None
+        top = _git(cand, "rev-parse", "--show-toplevel")
+        if top.returncode != 0 or not top.stdout.strip():
+            return None
+        top_c = canonical_dir(top.stdout.strip())
+        if top_c is None or not same_path(top_c, cand):
+            return None
+        mc = _git(top_c, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if mc.returncode != 0 or not mc.stdout.strip():
+            return None
+        mc_canon = canonical_dir(mc.stdout.strip()) or Path(normalize_nonexistent_path(mc.stdout.strip()))
+        return top_c if same_path(mc_canon, common) else None
+
+    if common.name == ".git":
+        hit = _valid_primary(canonical_dir(common.parent))
+        if hit is not None:
+            return hit
+
+    cw = _git(copy, "config", "--get", "core.worktree")
+    if cw.returncode == 0 and cw.stdout.strip():
+        raw_cw = cw.stdout.strip()
+        cw_path = Path(raw_cw) if os.path.isabs(raw_cw) else (common / raw_cw)
+        hit = _valid_primary(canonical_dir(cw_path))
+        if hit is not None:
+            return hit
+
+    wl = _git(copy, "worktree", "list", "--porcelain", "-z")
+    if wl.returncode == 0 and wl.stdout:
+        first_wt: str | None = None
+        first_bare = False
+        for tok in wl.stdout.split("\0"):
+            if tok == "":
+                if first_wt is not None:
+                    break
+                continue
+            if tok.startswith("worktree "):
+                if first_wt is None:
+                    first_wt = tok[len("worktree ") :]
+                else:
+                    break
+            elif tok == "bare" and first_wt is not None:
+                first_bare = True
+        if first_wt and not first_bare:
+            hit = _valid_primary(canonical_dir(first_wt))
+            if hit is not None:
+                return hit
+
+    # For origin-less --separate-git-dir repos without core.worktree, check registered project checkouts in this home.
+    if eff_home is not None:
+        search_cands: list[Path] = []
+        proj_dir = eff_home / "projects"
+        if proj_dir.is_dir():
+            with contextlib.suppress(OSError):
+                for child in sorted(proj_dir.iterdir()):
+                    if child.is_dir():
+                        search_cands.append(child)
+        proj_reg = eff_home / "data" / "projects.md"
+        if proj_reg.is_file() and not proj_reg.is_symlink():
+            with contextlib.suppress(OSError):
+                for ln in proj_reg.read_text(encoding="utf-8", errors="replace").splitlines():
+                    for tok in re.findall(r"/[^\s|)`'\"]+", ln):
+                        p_tok = Path(tok)
+                        if p_tok.is_dir():
+                            search_cands.append(p_tok)
+        if eff_state is not None and eff_state.is_dir():
+            with contextlib.suppress(OSError):
+                for mp in sorted(eff_state.glob("*.meta")):
+                    if mp.is_file() and not mp.is_symlink():
+                        pr_m = _read_meta(mp).get("project")
+                        if pr_m and Path(pr_m).is_dir():
+                            search_cands.append(Path(pr_m))
+        for cand in search_cands:
+            hit = _valid_primary(canonical_dir(cand))
+            if hit is not None:
+                return hit
+    return None
+
+
+def _resolve_slot_lock_project(
+    slot_real: Path,
+    *,
+    eff_home: Path | None = None,
+    eff_state: Path | None = None,
+) -> Path:
+    """Resolve the exact project path whose `project_lock_path` matches allocation (`fm-spawn.sh`) for `slot_real`."""
+    origin_res = _git(slot_real, "remote", "get-url", "origin")
+    origin = origin_res.stdout.strip() if origin_res.returncode == 0 else ""
+    if origin and (origin.startswith("/") or "://" in origin or ":" in origin):
+        return slot_real
+    primary = _resolve_primary_worktree(slot_real, eff_home=eff_home, eff_state=eff_state)
+    if primary is not None:
+        return primary
+    # fm-guard: treehouse-slot-lock-serialization
+    raise CustodyRefusal(
+        "treehouse-slot-lock-serialization",
+        "orphan-lock-project-unresolvable",
+        f"cannot resolve primary project checkout lock identity for pool slot {slot_real}",
+        remedy="Ensure the primary project checkout is present and readable before returning an orphan slot.",
+    )
+
+
 def _treehouse_return_base_branch(copy: Path) -> str | None:
     """Resolve the branch `treehouse return` resets to; None on unreadable config or missing target."""
-    res = _git(copy, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if res.returncode != 0 or not res.stdout.strip():
-        return None
-    common = Path(res.stdout.strip())
-    main = common.parent if common.name == ".git" else copy
+    main = _resolve_primary_worktree(copy) or copy
     repo_conf = main / "treehouse.toml"
     conf = repo_conf if os.path.lexists(repo_conf) else (Path.home() / ".config" / "treehouse" / "config.toml")
     if os.path.lexists(conf):
@@ -15724,10 +16541,29 @@ def return_orphan_slot(req: ReturnOrphanSlotRequest, ports: CustodyPorts) -> Ret
         # fm-guard: pooled-copy-no-discard
         raise CustodyRefusal("pooled-copy-no-discard", "orphan-slot-missing", f"slot path {req.slot} does not exist")
     pool_dir = slot_real.parent.parent
-    cdir = _git(slot_real, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    common = Path(cdir.stdout.strip()) if cdir.returncode == 0 and cdir.stdout.strip() else None
-    lock_project = common.parent if common is not None and common.name == ".git" and common.parent.is_dir() else slot_real
+    lock_project = _resolve_slot_lock_project(slot_real, eff_home=eff_home, eff_state=eff_state)
     with _project_lock(eff_home, lock_project, f"return-orphan-slot {req.approved_id}", already_held=req.project_lock_held):
+        # Defense-in-depth under project lock: refuse if any active record's worktree, home, or prior_worktree overlaps slot_real.
+        inv_chk = enumerate_local_homes(eff_home, eff_state, tolerant=False)
+        if not inv_chk.complete:
+            # fm-guard: pooled-copy-no-discard
+            raise CustodyRefusal(
+                "pooled-copy-no-discard",
+                "incomplete-home-inventory",
+                f"refusing return_orphan_slot for {slot_real}: home visibility is incomplete ({'; '.join(inv_chk.notes)})",
+            )
+        for hdir, otid, ompath, _ in inv_chk.records:
+            for fk in ("worktree", "home", "prior_worktree"):
+                for val in _read_meta_list(ompath, fk):
+                    oc = canonical_dir(val) or Path(normalize_nonexistent_path(val))
+                    if paths_overlap(oc, slot_real):
+                        # fm-guard: pooled-copy-no-discard
+                        raise CustodyRefusal(
+                            "pooled-copy-no-discard",
+                            "orphan-slot-record-overlap",
+                            f"refusing return_orphan_slot for {slot_real}: task {otid} in {hdir} records overlapping {fk}={val}",
+                        )
+
         sf_pre = pool_dir / "treehouse-state.json"
         if sf_pre.is_file() and not sf_pre.is_symlink():
             try:
@@ -15779,13 +16615,31 @@ def return_orphan_slot(req: ReturnOrphanSlotRequest, ports: CustodyPorts) -> Ret
                 f"refusing return_orphan_slot for {slot_real}: preservation={sr.preservation}",
             )
 
-        if preservable_ignored_entries(slot_real):
+        # Check ALL non-regenerable ignored files including .claude and .opencode, PLUS target-tree collisions for every ignored path.
+        all_ign = preservable_ignored_entries(slot_real, mode="all")
+        if all_ign:
             # fm-guard: teardown-unlanded
             raise CustodyRefusal(
                 "teardown-unlanded",
                 "orphan-slot-ignored-files",
-                f"refusing return_orphan_slot for {slot_real}: it holds ignored files that are not regenerable, which a return would not preserve",
+                f"refusing return_orphan_slot for {slot_real}: it holds ignored files that are not regenerable ({', '.join(all_ign[:5])}), which a return would not preserve",
             )
+        ret_base = _treehouse_return_base_branch(slot_real) or default_branch(slot_real)
+        ret_sha: str | None = None
+        for ref_cand in (f"refs/remotes/origin/{ret_base}", f"refs/heads/{ret_base}"):
+            rr = _git(slot_real, "rev-parse", "--verify", "--quiet", f"{ref_cand}^{{commit}}")
+            if rr.returncode == 0 and rr.stdout.strip():
+                ret_sha = rr.stdout.strip()
+                break
+        if ret_sha:
+            collides, col_path, col_err = _has_ignored_tree_collision(slot_real, ret_sha)
+            if col_err or collides:
+                # fm-guard: teardown-unlanded
+                raise CustodyRefusal(
+                    "teardown-unlanded",
+                    "orphan-slot-ignored-files",
+                    f"refusing return_orphan_slot for {slot_real}: ignored path {col_path or '<unreadable>'} collides with return target {ret_base} ({col_err or 'overwrite risk'})",
+                )
 
         # Confirm zero live or open-file processes under slot_real right before returning
         procs = ports.runtime.process_snapshot([slot_real], include_open_files=True)
@@ -16000,7 +16854,9 @@ def _cmd_release_task(args: argparse.Namespace, ports: CustodyPorts) -> int:
         skip_skipped_copies=args.skip_skipped_copies,
     )
     res = release_task(req, ports)
-    if args.json:
+    if getattr(args, "result_file", None):
+        _atomic_write_text(Path(args.result_file), json.dumps(_serialize_report_json(res)) + "\n", mode=0o600)
+    elif args.json:
         print(json.dumps(_serialize_report_json(res)))
     elif res.returned_slot:
         print(f"returned_slot={res.returned_slot}")
@@ -16426,7 +17282,7 @@ def _cmd_treehouse_reserve_bridge(args: argparse.Namespace, ports: CustodyPorts)
                 f"REFUSED: pool slot {slot_p} was not proved durably leased after reservation ({err_l}); retaining its task record and contents",
                 raw_verbatim=f"REFUSED: pool slot {slot_p} was not proved durably leased after reservation ({err_l}); retaining its task record and contents",
             )
-        if sup_name:
+        if sup_name and not getattr(args, "destination_only", False):
             misdirected.append((proj_p, tid_s, sup_name, pre_st))
         results.append(
             {
@@ -16523,6 +17379,7 @@ def _build_parser() -> argparse.ArgumentParser:
     pre.add_argument("--task-tmp")
     pre.add_argument("--run-dir")
     pre.add_argument("--skip-skipped-copies", action="store_true")
+    pre.add_argument("--result-file")
     pre.add_argument("--json", action="store_true")
 
     ps = sub.add_parser("sweep-nested")
@@ -16817,6 +17674,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ptrv.add_argument("--slot")
     ptrv.add_argument("--task")
     ptrv.add_argument("--reserve", nargs=3, action="append", metavar=("PROJECT", "SLOT", "TASK"))
+    ptrv.add_argument("--destination-only", action="store_true")
     ptrv.add_argument("--json", action="store_true")
 
     pbr = sub.add_parser("bridge")
@@ -16975,7 +17833,10 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
             known_homes = [Path(kh) for kh in (args.known_home or ())]
             if args.home:
                 known_homes.append(Path(args.home))
-            if state_file.is_file() and not state_file.is_symlink():
+            if state_file.is_symlink():
+                state_val = "corrupt"
+                reason = f"Treehouse pool state {state_file} is a symlink"
+            elif state_file.is_file():
                 try:
                     st = parse_treehouse_state_strict(state_file)
                     s_state, _rows, s_name, s_lh, s_lid = _classify_slot_rows(st, canon, known_homes)
@@ -17005,10 +17866,17 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
                 if lst == "present":
                     owner_task = ltask
                     owner_home = lhome
-                    if args.task and ltask == args.task:
-                        ownership = "this-home"
-                    elif ltask:
+                    if home_p is not None and lhome:
+                        ch = canonical_dir(home_p)
+                        lh_d = canonical_dir(lhome)
+                        if ch is not None and lh_d is not None and same_path(ch, lh_d):
+                            ownership = "this-home"
+                        else:
+                            ownership = "other-home"
+                    elif lhome:
                         ownership = "other-home"
+                    else:
+                        ownership = "unverified"
                 elif lst == "unreadable":
                     ownership = "unverified"
             enc = None if is_slot else _enclosing_pool_slot(proj, wt)
@@ -17263,14 +18131,10 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
             pid_s = args.pid
             if not pid_s.isdigit() or int(pid_s) <= 0:
                 return 2
-            ps_res = subprocess.run(
-                ["ps", "-p", pid_s, "-o", "pid="],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            return ps_observation_state(pid_s, ps_res.returncode, ps_res.stdout, ps_res.stderr)
+            rc_ps, out_ps, err_ps = _ps_or_proc_info(["-p", pid_s, "-o", "pid="], ["alive", pid_s])
+            if err_ps == "" and out_ps.strip() in ("alive", "dead"):
+                return 0 if out_ps.strip() == "alive" else 1
+            return ps_observation_state(pid_s, rc_ps, out_ps, err_ps)
         if cmd == "other-record":
             st_dir = Path(args.state_dir)
             eff_home = Path(args.home) if args.home else st_dir.parent

@@ -257,8 +257,8 @@ test_reservation_window_reassignment_retires_records_only() {
   assert_absent "$case_dir/state/task-x1.teardown-return-pending" \
     "window-reassigned-root: the retiring return-pending record survived"
   assert_absent "$case_dir/treehouse.log" "window-reassigned-root: the retiring task administered the pool"
-  cmp -s "$case_dir/claim.after-swap" "${slot%/*}/.fm-slot-owner" \
-    || fail "window-reassigned-root: the new owner claim changed"
+  cmp -s "$case_dir/state.after-swap" "$case_dir/pool/treehouse-state.json" \
+    || fail "window-reassigned-root: the new owner lease state changed"
   jq -e '.worktrees[0].leased == true and .worktrees[0].lease_holder == "live-task"' \
     "$case_dir/pool/treehouse-state.json" >/dev/null \
     || fail "window-reassigned-root: the new owner lease changed: $(cat "$case_dir/pool/treehouse-state.json")"
@@ -351,7 +351,7 @@ SH
         "$label: the closed row certifies a local-main landing read from the claimant copy"
     fi
     assert_absent "$case_dir/treehouse.log" "$label: the retiring task administered the pool"
-    cmp -s "$case_dir/claim.after-swap" "${slot%/*}/.fm-slot-owner" || fail "$label: the new owner claim changed"
+    cmp -s "$case_dir/state.after-swap" "$case_dir/pool/treehouse-state.json" || fail "$label: the new owner lease state changed"
     jq -e '.worktrees[0].leased == true and .worktrees[0].lease_holder == "live-task"' \
       "$case_dir/pool/treehouse-state.json" >/dev/null \
       || fail "$label: the new owner lease changed: $(cat "$case_dir/pool/treehouse-state.json")"
@@ -427,8 +427,8 @@ test_enclosing_reservation_window_reassignment_leaves_claimant_slot() {
     "window-reassigned-enclosing: the retiring return-pending record survived"
   assert_absent "$case_dir/treehouse.log" "window-reassigned-enclosing: the retiring task administered the pool"
   [ -d "$copy" ] || fail "window-reassigned-enclosing: the retiring reassociated copy was removed"
-  cmp -s "$case_dir/claim.after-swap" "${slot%/*}/.fm-slot-owner" \
-    || fail "window-reassigned-enclosing: the new owner claim changed"
+  cmp -s "$case_dir/state.after-swap" "$case_dir/pool/treehouse-state.json" \
+    || fail "window-reassigned-enclosing: the new owner lease state changed"
   jq -e '.worktrees[0].leased == true and .worktrees[0].lease_holder == "live-task"' \
     "$case_dir/pool/treehouse-state.json" >/dev/null \
     || fail "window-reassigned-enclosing: the new owner lease changed: $(cat "$case_dir/pool/treehouse-state.json")"

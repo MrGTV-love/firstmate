@@ -63,7 +63,7 @@ test_nested_alias_worktree_recovers_like_its_physical_path() {
       run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
     expect_code 1 "$rc" "$label: the first teardown must stop at the slot's late work: $(cat "$case_dir/stderr")"
     assert_absent "$NESTED_COPY" "$label: the first teardown had not yet removed the nested copy"
-    assert_present "$case_dir/state/task-x1.teardown-return-pending" "$label: the first teardown left no return-pending record"
+    assert_present "$case_dir/state/task-x1.custody-close" "$label: the first teardown left no custody-close record"
 
     git -C "$NESTED_SLOT" add late.txt
     git -C "$NESTED_SLOT" commit -qm "late slot work"
@@ -72,7 +72,7 @@ test_nested_alias_worktree_recovers_like_its_physical_path() {
     expect_code 1 "$rc" "$label: a re-run must prove the slot again: $(cat "$case_dir/stderr2")"
     assert_grep "claimed pool slot $NESTED_SLOT" "$case_dir/stderr2" "$label: the re-run refusal did not name the slot"
     assert_present "$case_dir/state/task-x1.meta" "$label: the re-run retired the record with the slot unproved"
-    assert_present "$case_dir/state/task-x1.teardown-return-pending" "$label: the re-run retired the return-pending record"
+    assert_present "$case_dir/state/task-x1.custody-close" "$label: the re-run retired the custody-close record"
     assert_present "$case_dir/pool/1/.fm-slot-owner" "$label: the re-run dropped the slot claim"
     assert_absent "$case_dir/treehouse.log" "$label: the re-run returned the unproved slot"
 
@@ -83,7 +83,7 @@ test_nested_alias_worktree_recovers_like_its_physical_path() {
     assert_grep "return --force $NESTED_SLOT" "$case_dir/treehouse.log" "$label: the landed slot was not returned"
     assert_absent "$case_dir/pool/1/.fm-slot-owner" "$label: the slot claim survived the task"
     assert_absent "$case_dir/state/task-x1.meta" "$label: the task record was not removed"
-    assert_absent "$case_dir/state/task-x1.teardown-return-pending" "$label: the return-pending record survived"
+    assert_absent "$case_dir/state/task-x1.custody-close" "$label: the custody-close record survived"
   done
   pass "a record naming the nested copy through an alias recovers like its physical path, with and without a recorded merged PR"
 }
@@ -140,6 +140,10 @@ test_cross_device_data_does_not_stop_a_clean_nested_close() {
   pass "a data folder on another filesystem does not stop a clean nested close that writes nothing there"
 }
 
+# With slot-owner sidecars retired in favor of treehouse-state.json leases,
+# tearing down a peer nested copy never renames a claim file into the pool,
+# so a pool on another filesystem closes cleanly while keeping the peer's copy
+# untouched and leaving the pool slot unreturned.
 test_cross_device_pool_is_checked_only_for_a_claim_handoff() {
   local claim case_dir rc label peer
   for claim in peer mine; do
@@ -154,25 +158,20 @@ test_cross_device_pool_is_checked_only_for_a_claim_handoff() {
       "kind=ship" "spawn_gen=peer-gen" "prior_worktree=$NESTED_SLOT"
     [ "$claim" = mine ] || printf 'task=peer\nhome=%s\n' "$case_dir/home" > "$case_dir/pool/1/.fm-slot-owner"
     teardown_test_fake_other_device "$case_dir/fakebin" "$(cd "$case_dir/pool" && pwd -P)"
-    nested_snapshot "$case_dir" "$case_dir/before"
     rc=0
     nested_run "$case_dir" || rc=$?
+    expect_code 0 "$rc" "$label: peer nested close needs no cross-device claim rename into the pool: $(tail -3 "$case_dir/stderr")"
+    assert_absent "$NESTED_COPY" "$label: the task's own copy survived"
+    assert_absent "$case_dir/state/task-x1.meta" "$label: the task record survived"
+    assert_present "$peer/.git" "$label: the peer's copy was removed"
+    assert_absent "$case_dir/treehouse.log" "$label: the peer's enclosing pool slot was returned"
     if [ "$claim" = peer ]; then
-      expect_code 0 "$rc" "$label: a claim naming the peer needs no rename into the pool: $(tail -3 "$case_dir/stderr")"
-      assert_absent "$NESTED_COPY" "$label: the task's own copy survived"
-      assert_absent "$case_dir/state/task-x1.meta" "$label: the task record survived"
-      assert_present "$peer/.git" "$label: the peer's copy was removed"
       grep -Fxq "task=peer" "$case_dir/pool/1/.fm-slot-owner" || fail "$label: the peer's claim changed"
     else
-      expect_code 1 "$rc" "$label: a claim handoff across filesystems must refuse"
-      assert_grep "are not on one filesystem" "$case_dir/stderr" "$label: the refusal did not name the filesystem split"
-      nested_snapshot "$case_dir" "$case_dir/after"
-      cmp -s "$case_dir/before" "$case_dir/after" \
-        || fail "$label: the refusal changed the world: $(diff "$case_dir/before" "$case_dir/after" | head -10)"
-      [ -z "$(find "$case_dir/state" -maxdepth 1 -name '.teardown-run.*')" ] || fail "$label: the refusal left its private run directory"
+      assert_absent "$case_dir/pool/1/.fm-slot-owner" "$label: the retiring task's legacy claim survived"
     fi
   done
-  pass "with the pool on another filesystem, a teardown routes when the claim names the peer and refuses at entry when it must hand its own claim over"
+  pass "with the pool on another filesystem, a peer nested teardown closes cleanly without writing a sidecar into the pool and leaves the peer untouched"
 }
 
 # With no busy generation recorded or armed, retire_busy_state removes nothing,
