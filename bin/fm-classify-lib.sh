@@ -917,33 +917,129 @@ $text
 EOF
 }
 
+# Optional pass-scoped window metadata cache populated once per watcher poll
+# cycle (fm_window_cache_build <state>) and cleared before any sleep/wait
+# (fm_window_cache_clear). A single packed array iterated via "${arr[@]}" walks
+# macOS bash 3.2's C linked list in one O(n) pass without quadratic ${arr[$i]}
+# indexing, while a quoted literal newline-delimited seen-set checks membership
+# in O(1) without globbing; first-match sorted *.meta order is preserved, and
+# any cache miss falls back to a fresh *.meta scan.
+_FM_WIN_CACHE_SEP=$'\037'
+_FM_WIN_CACHE_STATE=
+_FM_WIN_CACHE_SEEN=$'\n'
+_FM_WIN_CACHE_ROWS=()
+_FM_WIN_HIT_TASK=
+_FM_WIN_HIT_META=
+_FM_WIN_HIT_KIND=
+_FM_WIN_HIT_BACKEND=
+_FM_WIN_HIT_HARNESS=
+
+fm_window_cache_clear() {
+  _FM_WIN_CACHE_STATE=
+  _FM_WIN_CACHE_SEEN=$'\n'
+  _FM_WIN_CACHE_ROWS=()
+  _FM_WIN_HIT_TASK=
+  _FM_WIN_HIT_META=
+  _FM_WIN_HIT_KIND=
+  _FM_WIN_HIT_BACKEND=
+  _FM_WIN_HIT_HARNESS=
+}
+
+_fm_window_cache_add() {  # <key> <task> <meta> <kind> <backend> <harness>
+  local key=$1
+  [ -n "$key" ] || return 0
+  [[ $_FM_WIN_CACHE_SEEN == *$'\n'"$key"$'\n'* ]] && return 0
+  _FM_WIN_CACHE_SEEN="${_FM_WIN_CACHE_SEEN}${key}"$'\n'
+  _FM_WIN_CACHE_ROWS+=("${key}${_FM_WIN_CACHE_SEP}${2}${_FM_WIN_CACHE_SEP}${3}${_FM_WIN_CACHE_SEP}${4}${_FM_WIN_CACHE_SEP}${5}${_FM_WIN_CACHE_SEP}${6}")
+}
+
+fm_window_cache_build() {  # <state-dir>
+  local state=$1 meta line mw mt mb mk mh t
+  fm_window_cache_clear
+  [ -n "$state" ] && [ -d "$state" ] || return 0
+  for meta in "$state"/*.meta; do
+    [ -f "$meta" ] || continue
+    mw=''; mt=''; mb=''; mk=''; mh=''
+    {
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+          window=*) mw=${line#window=} ;;
+          terminal=*) mt=${line#terminal=} ;;
+          backend=*) mb=${line#backend=} ;;
+          kind=*) mk=${line#kind=} ;;
+          harness=*) mh=${line#harness=} ;;
+        esac
+      done < "$meta"
+    } 2>/dev/null
+    t=${meta##*/}
+    t=${t%.meta}
+    [ -n "$mb" ] || mb=tmux
+    [ -n "$mk" ] || mk=ship
+    _fm_window_cache_add "$mw" "$t" "$meta" "$mk" "$mb" "$mh"
+    _fm_window_cache_add "$mt" "$t" "$meta" "$mk" "$mb" "$mh"
+  done
+  _FM_WIN_CACHE_STATE=$state
+}
+
+fm_window_cache_lookup() {  # <window> <state>
+  local w=$1 state=$2 row rest
+  [ -n "$w" ] || return 1
+  [ -n "$_FM_WIN_CACHE_STATE" ] && [ "$state" = "$_FM_WIN_CACHE_STATE" ] || return 1
+  [[ $_FM_WIN_CACHE_SEEN == *$'\n'"$w"$'\n'* ]] || return 1
+  for row in "${_FM_WIN_CACHE_ROWS[@]+"${_FM_WIN_CACHE_ROWS[@]}"}"; do
+    if [ "${row%%"$_FM_WIN_CACHE_SEP"*}" = "$w" ]; then
+      rest=${row#*"$_FM_WIN_CACHE_SEP"}
+      _FM_WIN_HIT_TASK=${rest%%"$_FM_WIN_CACHE_SEP"*}
+      rest=${rest#*"$_FM_WIN_CACHE_SEP"}
+      _FM_WIN_HIT_META=${rest%%"$_FM_WIN_CACHE_SEP"*}
+      rest=${rest#*"$_FM_WIN_CACHE_SEP"}
+      _FM_WIN_HIT_KIND=${rest%%"$_FM_WIN_CACHE_SEP"*}
+      rest=${rest#*"$_FM_WIN_CACHE_SEP"}
+      _FM_WIN_HIT_BACKEND=${rest%%"$_FM_WIN_CACHE_SEP"*}
+      _FM_WIN_HIT_HARNESS=${rest#*"$_FM_WIN_CACHE_SEP"}
+      return 0
+    fi
+  done
+  return 1
+}
+
 # task id from a recorded window target, falling back to the tmux-shaped
 # "<session>:fm-<id>" form when no metadata state is available.
-window_to_task() {
-  local w=$1 state=${2:-${STATE:-${FM_STATE_OVERRIDE:-}}} meta mw mt t line
-  if [ -n "$state" ]; then
-    for meta in "$state"/*.meta; do
-      [ -e "$meta" ] || continue
+window_to_task_to() {  # <out-var> <window> [state]
+  local _fm_wt_w=$2 _fm_wt_state=${3:-${STATE:-${FM_STATE_OVERRIDE:-}}} _fm_wt_meta _fm_wt_mw _fm_wt_mt _fm_wt_t _fm_wt_line
+  if fm_window_cache_lookup "$_fm_wt_w" "$_fm_wt_state"; then
+    printf -v "$1" '%s' "$_FM_WIN_HIT_TASK"
+    return 0
+  fi
+  if [ -n "$_fm_wt_state" ]; then
+    for _fm_wt_meta in "$_fm_wt_state"/*.meta; do
+      [ -e "$_fm_wt_meta" ] || continue
       # The last window= and terminal= values, read in one pass without the
       # grep | tail -1 | cut -d= -f2- pipelines this once forked per key.
-      mw=
-      mt=
+      _fm_wt_mw=
+      _fm_wt_mt=
       {
-        while IFS= read -r line || [ -n "$line" ]; do
-          case "$line" in
-            window=*) mw=${line#window=} ;;
-            terminal=*) mt=${line#terminal=} ;;
+        while IFS= read -r _fm_wt_line || [ -n "$_fm_wt_line" ]; do
+          case "$_fm_wt_line" in
+            window=*) _fm_wt_mw=${_fm_wt_line#window=} ;;
+            terminal=*) _fm_wt_mt=${_fm_wt_line#terminal=} ;;
           esac
-        done < "$meta"
+        done < "$_fm_wt_meta"
       } 2>/dev/null
-      [ "$mw" = "$w" ] || [ "$mt" = "$w" ] || continue
-      t=${meta##*/}
-      t=${t%.meta}
-      printf '%s' "$t"
+      [ "$_fm_wt_mw" = "$_fm_wt_w" ] || [ "$_fm_wt_mt" = "$_fm_wt_w" ] || continue
+      _fm_wt_t=${_fm_wt_meta##*/}
+      _fm_wt_t=${_fm_wt_t%.meta}
+      printf -v "$1" '%s' "$_fm_wt_t"
       return 0
     done
   fi
-  t="${w##*:}"; t="${t#fm-}"; printf '%s' "$t"
+  _fm_wt_t="${_fm_wt_w##*:}"; _fm_wt_t="${_fm_wt_t#fm-}"; printf -v "$1" '%s' "$_fm_wt_t"
+}
+
+window_to_task() {
+  local _fm_wt_out
+  window_to_task_to _fm_wt_out "$1" "${2:-}"
+  printf '%s' "$_fm_wt_out"
 }
 
 # Classify WHY an idle/stale crew MIGHT be safely absorbed instead of surfaced,
@@ -1224,7 +1320,8 @@ signal_crew_provably_working() {  # <file> ...
 # "non-terminal"; the always-on watcher then applies crew_is_provably_working,
 # while the away-mode daemon applies its persistence recheck.
 stale_is_terminal() {  # <window> <state>
-  local win=$1 state=$2 last
-  last=$(last_status_line "$state/$(window_to_task "$win" "$state").status")
+  local win=$1 state=$2 task last
+  window_to_task_to task "$win" "$state"
+  last=$(last_status_line "$state/$task.status")
   [ -n "$last" ] && status_is_captain_relevant "$last"
 }

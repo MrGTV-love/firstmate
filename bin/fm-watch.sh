@@ -602,56 +602,106 @@ hash_pane() {
 # busy fallbacks and the launch-prompt backstop that keeps a launch pinned at
 # its fm-spawn seed from reading as provably working.
 window_is_busy() {  # <window> <tail40>
-  local w=$1 tail40=$2 task meta verdict
-  task=$(window_to_task "$w" "$STATE")
-  meta="$STATE/$task.meta"
+  local w=$1 tail40=$2 task meta backend='' harness='' verdict
+  if fm_window_cache_lookup "$w" "$STATE"; then
+    task=$_FM_WIN_HIT_TASK
+    meta=$_FM_WIN_HIT_META
+    backend=$_FM_WIN_HIT_BACKEND
+    harness=$_FM_WIN_HIT_HARNESS
+  else
+    window_to_task_to task "$w" "$STATE"
+    meta="$STATE/$task.meta"
+  fi
   if [ -n "$task" ] && [ -f "$meta" ]; then
     verdict=$(fm_busy_classify_meta "$meta" "$task" "$STATE" "$tail40")
   else
-    verdict=$(fm_busy_classify "$(window_backend "$w")" "$w" "$(window_harness "$w")" \
+    [ -n "$backend" ] || window_backend_to backend "$w"
+    [ -n "$harness" ] || window_harness_to harness "$w"
+    verdict=$(fm_busy_classify "$backend" "$w" "$harness" \
       "${task:-unknown}" "$STATE" "$tail40")
   fi
   [ "${verdict%% *}" = busy ]
 }
 
-window_kind() {
-  local w=$1 meta kind
-  meta=$(fm_backend_meta_for_window "$w" "$STATE" 2>/dev/null || true)
-  if [ -n "$meta" ]; then
-    kind=$(grep '^kind=' "$meta" | cut -d= -f2- || true)
-    [ -n "$kind" ] || kind=ship
-    echo "$kind"
+window_kind_to() {  # <out-var> <window>
+  local _fm_wk_meta _fm_wk_kind
+  if fm_window_cache_lookup "$2" "$STATE"; then
+    printf -v "$1" '%s' "$_FM_WIN_HIT_KIND"
     return 0
   fi
-  echo unknown
+  _fm_wk_meta=$(fm_backend_meta_for_window "$2" "$STATE" 2>/dev/null || true)
+  if [ -n "$_fm_wk_meta" ]; then
+    fm_meta_get_to _fm_wk_kind "$_fm_wk_meta" kind
+    [ -n "$_fm_wk_kind" ] || _fm_wk_kind=ship
+    printf -v "$1" '%s' "$_fm_wk_kind"
+    return 0
+  fi
+  printf -v "$1" '%s' unknown
+}
+
+window_kind() {
+  local out
+  window_kind_to out "$1"
+  echo "$out"
 }
 
 # window_backend: the backend recorded in the meta whose window= matches <w>,
 # defaulting to tmux (absent backend= means tmux; the P1 compatibility
 # contract) when no matching meta carries the field, or none matches at all.
-window_backend() {
-  local w=$1 meta backend
-  meta=$(fm_backend_meta_for_window "$w" "$STATE" 2>/dev/null || true)
-  if [ -n "$meta" ]; then
-    backend=$(grep '^backend=' "$meta" | cut -d= -f2- || true)
-    [ -n "$backend" ] || backend=tmux
-    echo "$backend"
+window_backend_to() {  # <out-var> <window>
+  local _fm_wb_meta _fm_wb_backend
+  if fm_window_cache_lookup "$2" "$STATE"; then
+    printf -v "$1" '%s' "$_FM_WIN_HIT_BACKEND"
     return 0
   fi
-  echo tmux
+  _fm_wb_meta=$(fm_backend_meta_for_window "$2" "$STATE" 2>/dev/null || true)
+  if [ -n "$_fm_wb_meta" ]; then
+    fm_meta_get_to _fm_wb_backend "$_fm_wb_meta" backend
+    [ -n "$_fm_wb_backend" ] || _fm_wb_backend=tmux
+    printf -v "$1" '%s' "$_fm_wb_backend"
+    return 0
+  fi
+  printf -v "$1" '%s' tmux
+}
+
+window_backend() {
+  local out
+  window_backend_to out "$1"
+  echo "$out"
+}
+
+window_harness_to() {  # <out-var> <window>
+  local _fm_wh_meta _fm_wh_harness=''
+  if fm_window_cache_lookup "$2" "$STATE"; then
+    printf -v "$1" '%s' "$_FM_WIN_HIT_HARNESS"
+    return 0
+  fi
+  _fm_wh_meta=$(fm_backend_meta_for_window "$2" "$STATE" 2>/dev/null || true)
+  [ -n "$_fm_wh_meta" ] && fm_meta_get_to _fm_wh_harness "$_fm_wh_meta" harness
+  printf -v "$1" '%s' "$_fm_wh_harness"
 }
 
 window_harness() {
-  local w=$1 meta
-  meta=$(fm_backend_meta_for_window "$w" "$STATE" 2>/dev/null || true)
-  [ -n "$meta" ] || return 0
-  grep '^harness=' "$meta" | cut -d= -f2- || true
+  local out
+  window_harness_to out "$1"
+  [ -n "$out" ] && echo "$out"
+  return 0
+}
+
+window_label_to() {  # <out-var> <window>
+  local _fm_wl_task
+  window_to_task_to _fm_wl_task "$2" "$STATE"
+  if [ -n "$_fm_wl_task" ]; then
+    printf -v "$1" 'fm-%s' "$_fm_wl_task"
+  else
+    printf -v "$1" '%s' ''
+  fi
 }
 
 window_label() {
-  local w=$1 task
-  task=$(window_to_task "$w" "$STATE")
-  [ -n "$task" ] && printf 'fm-%s' "$task"
+  local out
+  window_label_to out "$1"
+  [ -n "$out" ] && printf '%s' "$out"
 }
 
 # The ONE derivation of a window's per-window marker key: `:`, `/` and `.` become
@@ -691,7 +741,7 @@ inbox_steer_escalate_unavailable() {  # <window> <task> <record>
 # Runs for secondmates too: their pane-staleness exemption is about quiet panes
 # being healthy, while an unacknowledged instruction can still be a stuck steer.
 inbox_steer_check() {  # <window> <task>
-  local w=$1 task=$2 action verb rec count tail40 reason='' ring_rc backend agent_state own_open
+  local w=$1 task=$2 action verb rec count tail40 reason='' ring_rc backend label agent_state own_open
   action=$(fm_task_inbox_due_action "$STATE" "$task") || return 0
   verb=${action%% *}
   [ "$verb" != quiet ] || return 0
@@ -708,7 +758,8 @@ inbox_steer_check() {  # <window> <task>
       rec=${rec% *}
       ;;
   esac
-  backend=$(window_backend "$w")
+  window_backend_to backend "$w"
+  window_label_to label "$w"
   agent_state=$(fm_backend_agent_state "$backend" "$w" 2>/dev/null || true)
   case "$agent_state" in
     dead|missing)
@@ -720,7 +771,7 @@ inbox_steer_check() {  # <window> <task>
       return 0
       ;;
   esac
-  watcher_capture "$backend" "$w" 40 "$(window_label "$w")" || WATCHER_CAPTURE=
+  watcher_capture "$backend" "$w" 40 "$label" || WATCHER_CAPTURE=
   tail40=$WATCHER_CAPTURE
   if window_is_busy "$w" "$tail40"; then
     [ "$verb" != retry ] || return 0
@@ -740,7 +791,7 @@ inbox_steer_check() {  # <window> <task>
   case "$verb" in
     ring)
       ring_rc=0
-      fm_task_inbox_ring "$backend" "$w" "$rec" "$(window_label "$w")" || ring_rc=$?
+      fm_task_inbox_ring "$backend" "$w" "$rec" "$label" || ring_rc=$?
       if [ "$ring_rc" -eq 3 ]; then
         inbox_steer_escalate_unavailable "$w" "$task" "$rec"
         return 0
@@ -760,7 +811,7 @@ inbox_steer_check() {  # <window> <task>
       ;;
     retry)
       ring_rc=0
-      fm_task_inbox_ring "$backend" "$w" "$rec" "$(window_label "$w")" || ring_rc=$?
+      fm_task_inbox_ring "$backend" "$w" "$rec" "$label" || ring_rc=$?
       if ! fm_task_inbox_clear_retry "$STATE" "$task" "$rec" && [ -f "$rec" ]; then
         reason="stale: $w (steering-inbox retry mark unremovable: ${rec%/*}/.retry-ring cannot be removed, so $rec would ring on every poll - inspect the inbox directory)"
         fm_wake_append stale "$w" "$reason" || exit 1
@@ -1038,10 +1089,12 @@ secondmate_oldest_queue_row() {  # <queue-path>
 # verdict, a queue frozen past the bound) is NOT an active turn, so a frozen
 # queue still escalates.
 secondmate_in_active_turn() {  # <window> <idle>
-  local w=$1 idle=$2 tail40
+  local w=$1 idle=$2 tail40 backend label
   [ -n "$w" ] || return 1
   [ "$idle" -lt "$BUSY_TURN_MAX_SECS" ] || return 1
-  watcher_capture "$(window_backend "$w")" "$w" 40 "$(window_label "$w")" || return 1
+  window_backend_to backend "$w"
+  window_label_to label "$w"
+  watcher_capture "$backend" "$w" 40 "$label" || return 1
   tail40=$WATCHER_CAPTURE
   window_is_busy "$w" "$tail40"
 }
@@ -1053,29 +1106,33 @@ secondmate_in_active_turn() {  # <window> <idle>
 # capture runs in the watcher's own shell.
 SECONDMATE_BUSY_CLASS=
 secondmate_busy_class() {  # <window>
-  local w=$1 task meta tail40 verdict
+  local w=$1 task meta tail40 verdict backend label
   SECONDMATE_BUSY_CLASS=unknown
-  task=$(window_to_task "$w" "$STATE")
+  window_to_task_to task "$w" "$STATE"
   meta="$STATE/$task.meta"
   if [ -z "$w" ] || [ -z "$task" ] || [ ! -f "$meta" ]; then
     return 0
   fi
-  watcher_capture "$(window_backend "$w")" "$w" 40 "$(window_label "$w")" || return 0
+  window_backend_to backend "$w"
+  window_label_to label "$w"
+  watcher_capture "$backend" "$w" 40 "$label" || return 0
   tail40=$WATCHER_CAPTURE
   verdict=$(fm_busy_classify_meta "$meta" "$task" "$STATE" "$tail40")
   SECONDMATE_BUSY_CLASS=${verdict%% *}
 }
 
 secondmate_idle_ring_safe() {  # <window>
-  local w=$1 backend agent_state cstate
+  local w=$1 backend harness label agent_state cstate
   [ -n "$w" ] || return 1
-  [ "$(window_harness "$w")" != omp ] || return 1
+  window_harness_to harness "$w"
+  [ "$harness" != omp ] || return 1
   secondmate_busy_class "$w"
   [ "$SECONDMATE_BUSY_CLASS" = idle ] || return 1
-  backend=$(window_backend "$w")
+  window_backend_to backend "$w"
+  window_label_to label "$w"
   agent_state=$(fm_backend_agent_state "$backend" "$w" 2>/dev/null || true)
   [ "$agent_state" = alive ] || return 1
-  cstate=$(fm_backend_composer_state "$backend" "$w" "$(window_label "$w")" 2>/dev/null) || cstate=unknown
+  cstate=$(fm_backend_composer_state "$backend" "$w" "$label" 2>/dev/null) || cstate=unknown
   [ "$cstate" = empty ]
 }
 
@@ -1087,15 +1144,16 @@ secondmate_idle_ring_safe() {  # <window>
 # wake queue; this parent never rewrites that foreign queue. 0 iff the ring
 # call returned 0.
 secondmate_ring_to_drain() {  # <task> <window>
-  local task=$1 w=$2 rec backend delivery_id
-  backend=$(window_backend "$w")
+  local task=$1 w=$2 rec backend label delivery_id
+  window_backend_to backend "$w"
+  window_label_to label "$w"
   delivery_id=$(LC_ALL=C od -An -v -tx1 -N 8 /dev/urandom 2>/dev/null | tr -d ' \n') || return 1
   case "$delivery_id" in ''|*[!0-9a-f]*) return 1 ;; esac
   [ "${#delivery_id}" -eq 16 ] || return 1
   rec=$(fm_task_inbox_write "$STATE" "$task" \
     "${FM_FROMFIRST_MARK}delivery=${delivery_id} Drain pending rows in this home's wake queue, then resume idle supervision." \
     fire-and-forget) || return 1
-  fm_task_inbox_ring "$backend" "$w" "$rec" "$(window_label "$w")"
+  fm_task_inbox_ring "$backend" "$w" "$rec" "$label"
 }
 
 # Surface one durable parent check when the foreign queue's drain position has
@@ -1656,10 +1714,11 @@ clear_write_tracking() {  # <window-key>
 # display absorbs on every threshold either way.
 # Returns 0 when it has handled the window, 1 to escalate on the unchanged path.
 wedge_dead_record() {  # <window> <since-file> <triage-label> <idle-age> <pane-hash> <task>
-  local win=$1 since_file=$2 label=$3 age=$4 hash=$5 task=$6 key marker agent_state detail reason gen id
+  local win=$1 since_file=$2 label=$3 age=$4 hash=$5 task=$6 key marker backend agent_state detail reason gen id
   key=$(window_key "$win")
   marker="$STATE/.dead-reported-$key"
-  agent_state=$(fm_backend_agent_state "$(window_backend "$win")" "$win" 2>/dev/null) || agent_state=unreadable
+  window_backend_to backend "$win"
+  agent_state=$(fm_backend_agent_state "$backend" "$win" 2>/dev/null) || agent_state=unreadable
   case "$agent_state" in
     dead) detail='the endpoint is still there with no agent running in it' ;;
     missing) detail='the recorded endpoint is gone' ;;
@@ -1923,7 +1982,7 @@ clear_pause_tracking() {  # <window-key>
 # recovered only for a confidently dead ordinary crew, or for a secondmate, whose
 # endpoint liveness this function deliberately never reads.
 pause_state_class() {  # <window> <task>
-  local win=$1 task=$2 key last recheck_file class agent_alive kind
+  local win=$1 task=$2 key last recheck_file class agent_alive kind backend
   key=$(window_key "$win")
   last=$(status_declared_wait_line "$STATE/$task.status")
   recheck_file="$STATE/.paused-rechecked-$key"
@@ -1935,10 +1994,11 @@ pause_state_class() {  # <window> <task>
   # Read once past the declared-wait gate and reused by both liveness gates below,
   # so a mate's stale poll costs one metadata scan rather than one per gate, and the
   # far more common no-declaration path above still costs none.
-  kind=$(window_kind "$win")
+  window_kind_to kind "$win"
   if [ -e "$STATE/.paused-$key" ] && [ "$(age_of "$recheck_file")" -lt "$STALE_ESCALATE_SECS" ]; then
     if [ "$kind" != secondmate ]; then
-      agent_alive=$(fm_backend_agent_alive "$(window_backend "$win")" "$win" 2>/dev/null) || agent_alive=unknown
+      window_backend_to backend "$win"
+      agent_alive=$(fm_backend_agent_alive "$backend" "$win" 2>/dev/null) || agent_alive=unknown
       if [ "$agent_alive" != dead ]; then
         rm -f "$recheck_file"
         printf 'none'
@@ -1955,7 +2015,8 @@ pause_state_class() {  # <window> <task>
     return
   fi
   if [ "$kind" != secondmate ]; then
-    agent_alive=$(fm_backend_agent_alive "$(window_backend "$win")" "$win" 2>/dev/null) || agent_alive=unknown
+    window_backend_to backend "$win"
+    agent_alive=$(fm_backend_agent_alive "$backend" "$win" 2>/dev/null) || agent_alive=unknown
     if [ "$agent_alive" != dead ]; then
       rm -f "$recheck_file"
       printf 'none'
@@ -2107,7 +2168,7 @@ captain_call_stale_bound() {  # <window-key> <task>
 surface_nonterminal_stale() {  # <window> <hash>
   local win=$1 h=$2 key task last declared=1 bounded=1 throttled=1 until now
   key=$(window_key "$win")
-  task=$(window_to_task "$win" "$STATE")
+  window_to_task_to task "$win" "$STATE"
   last=$(status_declared_wait_line "$STATE/$task.status")
   STALE_WAIT_DECLARATION=
   if status_is_paused "$last"; then
@@ -2829,17 +2890,18 @@ heartbeat_scan_finds_actionable() {
 # supervision cycle: the reader is a short-lived subprocess of THIS watcher, not
 # a second watcher, so every guard/beacon/arm/turn-end mechanism is unchanged.
 event_wait_or_sleep() {
-  local w b session first_backend="" first_session="" rec rc
+  local w b kind session first_backend="" first_session="" rec rc
   local windows=()
   while IFS= read -r w; do
     watcher_beat
-    b=$(window_backend "$w")
+    window_backend_to b "$w"
     fm_backend_has_push "$b" || continue
     # Secondmate endpoints are supervised via status writes, not pane/agent
     # state (an idle or blocked secondmate agent pane is healthy by design), so
     # they are excluded from the fast escalation exactly as the stale loop skips
     # them.
-    [ "$(window_kind "$w")" = secondmate ] && continue
+    window_kind_to kind "$w"
+    [ "$kind" = secondmate ] && continue
     session=${w%%:*}
     if [ -z "$first_backend" ]; then first_backend=$b; first_session=$session; fi
     # One socket connection covers one backend+session; a home normally has a
@@ -4554,11 +4616,12 @@ while :; do
   # stale hash is surfaced, absorbed, or timed toward escalation once (.stale-*
   # remembers the hash already classified, or the declaration a busy pane's
   # crossed turn bound already handed to the away-mode daemon).
+  fm_window_cache_build "$STATE"
   while IFS= read -r w; do
     watcher_beat
     status_cap_span_tick
-    kind=$(window_kind "$w")
-    task=$(window_to_task "$w" "$STATE")
+    window_kind_to kind "$w"
+    window_to_task_to task "$w" "$STATE"
     # Steering-inbox loss detection runs before the secondmate stale
     # exemption below, because a mate's steers land in an inbox too.
     [ -z "$task" ] || inbox_steer_check "$w" "$task"
@@ -4577,7 +4640,10 @@ while :; do
     if [ "$kind" = secondmate ] && ! status_is_paused_or_captain_held "$last"; then
       continue
     fi
-    watcher_capture "$(window_backend "$w")" "$w" 40 "$(window_label "$w")" || continue
+    _w_backend=''; _w_label=''
+    window_backend_to _w_backend "$w"
+    window_label_to _w_label "$w"
+    watcher_capture "$_w_backend" "$w" 40 "$_w_label" || continue
     tail40=$WATCHER_CAPTURE
     h=$(printf '%s' "$tail40" | hash_pane)
     hf="$STATE/.hash-$key"
@@ -4632,7 +4698,7 @@ while :; do
           # authoritative source fm-crew-state.sh itself already prioritizes
           # over the log) a chance to override before trusting the log.
           if [ "$(cat "$sf" 2>/dev/null || true)" != "$h" ]; then
-            if crew_is_provably_working "$(window_to_task "$w" "$STATE")"; then
+            if crew_is_provably_working "$task"; then
               printf '%s' "$h" > "$sf"
               date +%s > "$ssf"
               clear_write_tracking "$key"
@@ -4655,7 +4721,7 @@ while :; do
               printf '%s' "$h" > "$sf"
               rm -f "$ssf"
               clear_write_tracking "$key"
-              stale_status="$STATE/$(window_to_task "$w" "$STATE").status"
+              stale_status="$STATE/$task.status"
               stale_record=''
               status_span_first_actionable_record "$stale_status" 0 stale_record '' status_cap_span_tick
               case $? in
@@ -4691,7 +4757,6 @@ while :; do
           #     waiting on a decision, or wedged) instead of leaving the finish to
           #     wait out the timer.
           if [ "$(cat "$sf" 2>/dev/null || true)" != "$h" ]; then
-            task=$(window_to_task "$w" "$STATE")
             case "$(pause_state_class "$w" "$task")" in
               working)
                 clear_pause_tracking "$key"
@@ -4707,7 +4772,6 @@ while :; do
                 ;;
             esac
           else
-            task=$(window_to_task "$w" "$STATE")
             if [ -e "$pf" ] || status_is_paused_or_captain_held "$(status_declared_wait_line "$STATE/$task.status")"; then
               case "$(pause_state_class "$w" "$task")" in
                 paused)  handle_paused_stale "$w" "$task" "$h" ;;
@@ -4738,7 +4802,7 @@ while :; do
         # is cleared - but not in the same poll the declared-pause cadence just
         # recorded it, or the re-surface throttle it depends on would be erased and
         # the pause would re-surface every poll instead of once per long cadence.
-        if [ "$paused_bound" -ne 0 ] && [ -e "$pf" ] && { [ "$n" -ge 2 ] || ! status_is_paused_or_captain_held "$(status_declared_wait_line "$STATE/$(window_to_task "$w" "$STATE").status")"; }; then
+        if [ "$paused_bound" -ne 0 ] && [ -e "$pf" ] && { [ "$n" -ge 2 ] || ! status_is_paused_or_captain_held "$(status_declared_wait_line "$STATE/$task.status")"; }; then
           clear_pause_tracking "$key"
         fi
       fi
@@ -4752,7 +4816,6 @@ while :; do
         rm -f "$ssf" "$ewf"
         clear_write_tracking "$key"
       fi
-      task=$(window_to_task "$w" "$STATE")
       if ! afk_present && status_is_paused_or_captain_held "$(status_declared_wait_line "$STATE/$task.status")" && [ "$busy_now" -ne 0 ]; then
         case "$(pause_state_class "$w" "$task")" in
           paused) handle_paused_stale "$w" "$task" "$h" ;;
@@ -4774,6 +4837,7 @@ while :; do
       fi
     fi
   done < <(recorded_windows)
+  fm_window_cache_clear
   watcher_beat
 
   # Heartbeat: the watcher runs a cheap fleet-scan at a regular cadence no matter

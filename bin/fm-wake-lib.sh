@@ -695,11 +695,24 @@ fm_lock_points_to_owner() {
   [ "$actual" = "$ownerdir" ]
 }
 
+fm_lock_clean_stray_owner_links() {
+  local dir=$1 stray
+  [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
+  for stray in "$dir"/*.owner.* "$dir"/.*.owner.*; do
+    [ -L "$stray" ] && rm -f -- "$stray" 2>/dev/null || true
+  done
+}
+
 fm_lock_discard_owner() {
   local ownerdir=$1
   [ -n "$ownerdir" ] || return 0
+  [ -d "$ownerdir" ] && [ ! -L "$ownerdir" ] || return 0
   fm_lock_clean_known_files "$ownerdir"
-  rmdir "$ownerdir" 2>/dev/null || true
+  fm_lock_clean_stray_owner_links "$ownerdir"
+  if ! rmdir "$ownerdir" 2>/dev/null && [ -d "$ownerdir" ] && [ ! -L "$ownerdir" ]; then
+    fm_lock_clean_stray_owner_links "$ownerdir"
+    rmdir "$ownerdir" 2>/dev/null || true
+  fi
 }
 
 fm_lock_remove_stray_owner_link() {
@@ -768,7 +781,7 @@ fm_lock_try_create() {
     fm_lock_discard_owner "$ownerdir"
     return 1
   fi
-  if ln -s "$ownerdir" "$lockdir" 2>/dev/null && fm_lock_points_to_owner "$lockdir" "$ownerdir"; then
+  if ln -sn "$ownerdir" "$lockdir" 2>/dev/null && fm_lock_points_to_owner "$lockdir" "$ownerdir"; then
     if fm_lock_claim "$lockdir" "$ownerdir" "$allowed_steal_owner"; then
       FM_LOCK_OWNER_DIR=$ownerdir
       fm_lock_monitor_register "$lockdir" "$ownerdir" \
@@ -797,7 +810,12 @@ fm_lock_remove_path() {
     return 0
   fi
   fm_lock_clean_known_files "$lockdir"
-  rmdir "$lockdir" 2>/dev/null
+  fm_lock_clean_stray_owner_links "$lockdir"
+  if ! rmdir "$lockdir" 2>/dev/null; then
+    [ -d "$lockdir" ] && [ ! -L "$lockdir" ] || return 1
+    fm_lock_clean_stray_owner_links "$lockdir"
+    rmdir "$lockdir" 2>/dev/null
+  fi
 }
 
 fm_lock_mid_acquire_is_fresh() {
@@ -1675,7 +1693,11 @@ fm_lock_release() {
   pid=$(cat "$lockdir/pid" 2>/dev/null || true)
   [ "$pid" = "$current" ] || return 0
   fm_lock_clean_known_files "$lockdir"
-  rmdir "$lockdir" 2>/dev/null || true
+  fm_lock_clean_stray_owner_links "$lockdir"
+  if ! rmdir "$lockdir" 2>/dev/null && [ -d "$lockdir" ] && [ ! -L "$lockdir" ]; then
+    fm_lock_clean_stray_owner_links "$lockdir"
+    rmdir "$lockdir" 2>/dev/null || true
+  fi
 }
 
 # The alarm cannot depend on reclaiming or waiting on the lock it diagnoses.
