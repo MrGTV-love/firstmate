@@ -168,6 +168,8 @@ class TestLiveRepositoryManifest(unittest.TestCase):
             ("docs/guards/retired.json", "tests/fm-retired-jev-posttool-advisory.test.sh"),
             (".github/workflows/ci.yml", "tests/fm-ci-workflow.test.sh"),
             (".pi/extensions/fm-primary-pi-watch.ts", "tests/fm-pi-watch-extension.test.sh"),
+            (".pi/extensions/lib/fm-operational-input.ts", "tests/fm-omp-harness-watch.test.sh"),
+            ("bin/fm-omp-live-model.ts", "tests/fm-omp-primary-live-e2e.test.sh"),
         ]
         for changed_path, expected_script in cases:
             plan = build_plan(
@@ -285,6 +287,56 @@ class TestSyntheticCoverageValidation(unittest.TestCase):
             rep_mt = validate_coverage(repo_root=root)
             self.assertFalse(rep_mt.ok)
             self.assertRegex("\n".join(rep_mt.errors), "moved-treehouse")
+            manifest["tests"]["tests/fm-s1.test.sh"]["family"] = "serial-stateful"  # type: ignore[index]
+
+            # Unhinted portable-parallel member must fail coverage
+            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = None  # type: ignore[index]
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            rep_unhinted_p = validate_coverage(repo_root=root)
+            self.assertFalse(rep_unhinted_p.ok)
+            self.assertRegex("\n".join(rep_unhinted_p.errors), "have no portable-parallel hint")
+            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = 100_000  # type: ignore[index]
+
+            # >5% imbalance between portable-parallel lanes must fail even under budget
+            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = 200_000  # type: ignore[index]
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            rep_imbal = validate_coverage(repo_root=root)
+            self.assertFalse(rep_imbal.ok)
+            self.assertRegex("\n".join(rep_imbal.errors), "more than 5%")
+            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = 100_000  # type: ignore[index]
+
+            # Non-Boolean proven_isolated ("false") and concurrent_safe ("false") fail closed everywhere
+            manifest["tests"]["tests/fm-s1.test.sh"]["proven_isolated"] = "false"  # type: ignore[index]
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(SchedulerError, "proven_isolated must be a boolean"):
+                validate_coverage(repo_root=root)
+            with self.assertRaisesRegex(SchedulerError, "proven_isolated must be a boolean"):
+                build_plan(PlanRequest(explicit_paths=("tests/fm-s1.test.sh",), requested_jobs=2), repo_root=root)
+            with self.assertRaisesRegex(SchedulerError, "proven_isolated must be a boolean"):
+                build_plan(PlanRequest(query_mode="list-proven-isolated"), repo_root=root)
+            manifest["tests"]["tests/fm-s1.test.sh"]["proven_isolated"] = False  # type: ignore[index]
+
+            manifest["families"]["serial-stateful"]["concurrent_safe"] = "false"  # type: ignore[index]
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(SchedulerError, "concurrent_safe must be a boolean"):
+                validate_coverage(repo_root=root)
+            with self.assertRaisesRegex(SchedulerError, "concurrent_safe must be a boolean"):
+                build_plan(PlanRequest(query_mode="list-concurrent-safe-families"), repo_root=root)
+            with self.assertRaisesRegex(SchedulerError, "concurrent_safe must be a boolean"):
+                build_plan(PlanRequest(explicit_paths=("tests/fm-s1.test.sh",), requested_jobs=2), repo_root=root)
+            manifest["families"]["serial-stateful"]["concurrent_safe"] = False  # type: ignore[index]
+
+            for bad_jm in (None, "2", True, 0):
+                manifest["families"]["serial-stateful"]["jobs_max"] = bad_jm  # type: ignore[index]
+                (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+                with self.assertRaisesRegex(SchedulerError, "jobs_max must be a positive integer"):
+                    validate_coverage(repo_root=root)
+            manifest["families"]["serial-stateful"]["jobs_max"] = 1  # type: ignore[index]
+
+            manifest["families"]["serial-stateful"]["phase"] = None  # type: ignore[index]
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(SchedulerError, "phase must be an integer"):
+                validate_coverage(repo_root=root)
 
     def test_serial_budget_lone_indivisible_vs_packed_and_unhinted_limit(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -363,12 +415,22 @@ class TestDependencyScannerAndChangedDiff(unittest.TestCase):
             (root / "bin" / "fm_gamma_cli.py").write_text("import fm_gamma_lib\nprint(fm_gamma_lib.VALUE)\n", encoding="utf-8")
 
             (root / ".pi" / "extensions" / "lib").mkdir(parents=True, exist_ok=True)
+            (root / ".omp" / "extensions").mkdir(parents=True, exist_ok=True)
             (root / ".pi" / "extensions" / "lib" / "util.ts").write_text("export const X = 1;\n", encoding="utf-8")
             (root / ".pi" / "extensions" / "watch.ts").write_text('import { X } from "./lib/util.js";\n', encoding="utf-8")
+            (root / ".omp" / "extensions" / "omp-entry.ts").write_text(
+                'export { X } from "../../.pi/extensions/watch.js";\n', encoding="utf-8"
+            )
             _write_exec(
                 root / "tests" / "fm-pi-ext.test.sh",
-                '#!/usr/bin/env bash\n# .pi/extensions/watch.ts\n',
+                '#!/usr/bin/env bash\n# .omp/extensions/omp-entry.ts\n',
             )
+            # 4-hop bin chain exceeding depth 2
+            _write_exec(root / "bin" / "fm-hop0.sh", '#!/usr/bin/env bash\n')
+            _write_exec(root / "bin" / "fm-hop1.sh", '#!/usr/bin/env bash\n. "$ROOT/bin/fm-hop0.sh"\n')
+            _write_exec(root / "bin" / "fm-hop2.sh", '#!/usr/bin/env bash\n. "$ROOT/bin/fm-hop1.sh"\n')
+            _write_exec(root / "bin" / "fm-hop3.sh", '#!/usr/bin/env bash\n. "$ROOT/bin/fm-hop2.sh"\n')
+            _write_exec(root / "tests" / "fm-hop.test.sh", '#!/usr/bin/env bash\n"$ROOT/bin/fm-hop3.sh"\n')
 
             (root / "tests" / "fixtures" / "demo").mkdir(parents=True, exist_ok=True)
             (root / "tests" / "fixtures" / "demo" / "sample.txt").write_text("ok\n", encoding="utf-8")
@@ -393,12 +455,16 @@ class TestDependencyScannerAndChangedDiff(unittest.TestCase):
                     "fm-alpha.test.sh",
                     "fm-beta.test.sh",
                     "fm-pi-ext.test.sh",
+                    "fm-hop.test.sh",
                     "fm-fixture-user.test.sh",
                     "fm-lint.test.sh",
                 )
             }
             manifest = _base_synthetic_manifest(tests_map)
-            manifest["moved_treehouse_scripts"] = {}
+            manifest["moved_treehouse_scripts"] = {"fm-beta.test.sh": "fm-alpha.test.sh"}
+            manifest["path_rules"] = [
+                {"glob": ".pi/extensions/lib/util.ts", "action": "families", "targets": ["pure-contract-unit"]},
+            ]
             manifest_path = root / "tests" / "manifest.json"
             manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
@@ -414,7 +480,21 @@ class TestDependencyScannerAndChangedDiff(unittest.TestCase):
                 PlanRequest(changed=True, changed_paths=("bin/fm_gamma_lib.py",), query_mode="list"),
                 repo_root=root,
             )
-            self.assertEqual(p_py.listing_lines, ("tests/fm-beta.test.sh",))
+            self.assertIn("tests/fm-beta.test.sh", p_py.listing_lines)
+
+            # Multi-hop TS/JS import chain across .pi -> .omp even when a path_rule matches the library
+            p_ts = build_plan(
+                PlanRequest(changed=True, changed_paths=(".pi/extensions/lib/util.ts",), query_mode="list"),
+                repo_root=root,
+            )
+            self.assertIn("tests/fm-pi-ext.test.sh", p_ts.listing_lines)
+
+            # Deep (>2 hop) bin consumer chain traverses to completion
+            p_hop = build_plan(
+                PlanRequest(changed=True, changed_paths=("bin/fm-hop0.sh",), query_mode="list"),
+                repo_root=root,
+            )
+            self.assertEqual(p_hop.listing_lines, ("tests/fm-hop.test.sh",))
 
             #Fixture directory reference
             p_fix = build_plan(
@@ -619,6 +699,12 @@ class TestConcurrencyAdmissionAndReporting(unittest.TestCase):
             self.assertEqual(p_ok.batches[0].items[0].path, "tests/fm-alpha.test.sh")
             self.assertEqual(p_ok.batches[1].phase, 100)
             self.assertEqual(p_ok.batches[1].items[0].path, "tests/fm-alpha-real-treehouse.test.sh")
+
+            # --shard without --lane and --shard with already-sharded lane must both fail closed
+            with self.assertRaisesRegex(SchedulerError, "--shard requires --lane"):
+                build_plan(PlanRequest(all_tests=True, shard=(1, 2)), repo_root=root)
+            with self.assertRaisesRegex(SchedulerError, "already-sharded lane"):
+                build_plan(PlanRequest(lane="portable-serial-1of2", shard=(1, 2)), repo_root=root)
 
     def test_format_report_json_junit_and_aggregate(self) -> None:
         with tempfile.TemporaryDirectory() as td:

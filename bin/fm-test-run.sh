@@ -24,6 +24,7 @@
 #   fm-test-run.sh --aggregate-json <out.json> <lane.json>...
 #   fm-test-run.sh <selection> [--json <path>] [--junit-xml <path>]
 set -eu
+shopt -u patsub_replacement 2>/dev/null || true
 
 now_ms() {
   if command -v python3 >/dev/null 2>&1; then
@@ -94,6 +95,186 @@ log() {
 
 now_iso() {
   date -u +%Y-%m-%dT%H:%M:%SZ
+}
+
+json_escape() {
+  local s=$1 bs="\\" dq='"'
+  s=${s//"$bs"/"$bs$bs"}
+  s=${s//"$dq"/"$bs$dq"}
+  s=${s//$'\t'/"${bs}t"}
+  s=${s//$'\r'/"${bs}r"}
+  s=${s//$'\n'/"${bs}n"}
+  printf '%s' "$s"
+}
+
+xml_escape() {
+  local s=$1 dq='"' sq="'"
+  s=${s//&/&amp;}
+  s=${s//</&lt;}
+  s=${s//>/&gt;}
+  s=${s//"$dq"/&quot;}
+  s=${s//"$sq"/&apos;}
+  printf '%s' "$s"
+}
+
+ms_to_secs() {
+  local ms=${1:-0}
+  case "$ms" in ''|*[!0-9]*) ms=0 ;; esac
+  printf '%d.%03d' "$((ms / 1000))" "$((ms % 1000))"
+}
+
+write_json_report() {
+  local out_path=$1 run_id=$2 started_at=$3 finished_at=$4 selection=$5
+  local total=$6 failed=$7 skipped=$8 duration_ms=$9
+  local records_file=${10:-} families_file=${11:-}
+  local out_dir first line rest name count dur fail_cnt
+  local path family expected rc_s gate reason cpu_s cpu_json
+  out_dir=$(dirname "$out_path")
+  mkdir -p "$out_dir" || return 1
+  {
+    printf '{\n'
+    printf '  "families": ['
+    first=1
+    if [ -n "$families_file" ] && [ -s "$families_file" ]; then
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        name=${line%%$'\t'*}
+        rest=${line#*$'\t'}
+        count=${rest%%$'\t'*}
+        rest=${rest#*$'\t'}
+        dur=${rest%%$'\t'*}
+        fail_cnt=${rest#*$'\t'}
+        if [ "$first" -eq 1 ]; then
+          printf '\n'
+          first=0
+        else
+          printf ',\n'
+        fi
+        printf '    {\n'
+        printf '      "count": %s,\n' "$count"
+        printf '      "duration_ms": %s,\n' "$dur"
+        printf '      "failed": %s,\n' "$fail_cnt"
+        printf '      "name": "%s"\n' "$(json_escape "$name")"
+        printf '    }'
+      done < <(LC_ALL=C sort -t$'\t' -k1,1 "$families_file")
+      if [ "$first" -eq 0 ]; then
+        printf '\n  '
+      fi
+    fi
+    printf '],\n'
+    printf '  "finished_at": "%s",\n' "$(json_escape "$finished_at")"
+    printf '  "run_id": "%s",\n' "$(json_escape "$run_id")"
+    printf '  "scripts": ['
+    first=1
+    if [ -n "$records_file" ] && [ -s "$records_file" ]; then
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        path=${line%%$'\t'*}
+        rest=${line#*$'\t'}
+        family=${rest%%$'\t'*}
+        rest=${rest#*$'\t'}
+        expected=${rest%%$'\t'*}
+        rest=${rest#*$'\t'}
+        rc_s=${rest%%$'\t'*}
+        rest=${rest#*$'\t'}
+        dur=${rest%%$'\t'*}
+        rest=${rest#*$'\t'}
+        gate=${rest%%$'\t'*}
+        rest=${rest#*$'\t'}
+        reason=${rest%%$'\t'*}
+        cpu_s=${rest#*$'\t'}
+        case "$cpu_s" in
+          ''|*[!0-9]*) cpu_json=null ;;
+          *) cpu_json=$cpu_s ;;
+        esac
+        if [ "$gate" = true ]; then
+          gate=true
+        else
+          gate=false
+        fi
+        if [ "$first" -eq 1 ]; then
+          printf '\n'
+          first=0
+        else
+          printf ',\n'
+        fi
+        printf '    {\n'
+        printf '      "cpu_ms": %s,\n' "$cpu_json"
+        printf '      "duration_ms": %s,\n' "$dur"
+        printf '      "exit": %s,\n' "$rc_s"
+        printf '      "expected_gate_skip": "%s",\n' "$(json_escape "$expected")"
+        printf '      "family": "%s",\n' "$(json_escape "$family")"
+        printf '      "gate_skip": %s,\n' "$gate"
+        printf '      "gate_skip_reason": "%s",\n' "$(json_escape "$reason")"
+        printf '      "path": "%s"\n' "$(json_escape "$path")"
+        printf '    }'
+      done <"$records_file"
+      if [ "$first" -eq 0 ]; then
+        printf '\n  '
+      fi
+    fi
+    printf '],\n'
+    printf '  "selection": "%s",\n' "$(json_escape "$selection")"
+    printf '  "started_at": "%s",\n' "$(json_escape "$started_at")"
+    printf '  "summary": {\n'
+    printf '    "duration_ms": %s,\n' "$duration_ms"
+    printf '    "failed": %s,\n' "$failed"
+    printf '    "skipped_gate": %s,\n' "$skipped"
+    printf '    "total": %s\n' "$total"
+    printf '  }\n'
+    printf '}\n'
+  } >"$out_path"
+}
+
+write_junit_xml_report() {
+  local out_path=$1 selection=$2 total=$3 failed=$4 skipped=$5 duration_ms=$6
+  local records_file=${7:-}
+  local out_dir suite_name line rest path family _expected rc_s dur gate reason
+  out_dir=$(dirname "$out_path")
+  mkdir -p "$out_dir" || return 1
+  suite_name=${selection:-fm-test-run}
+  {
+    printf "<?xml version='1.0' encoding='utf-8'?>\n"
+    printf '<testsuite name="%s" tests="%s" failures="%s" skipped="%s" time="%s">' \
+      "$(xml_escape "$suite_name")" "$total" "$failed" "$skipped" "$(ms_to_secs "$duration_ms")"
+    if [ -n "$records_file" ] && [ -s "$records_file" ]; then
+      printf '\n'
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        path=${line%%$'\t'*}
+        rest=${line#*$'\t'}
+        family=${rest%%$'\t'*}
+        rest=${rest#*$'\t'}
+        _expected=${rest%%$'\t'*}
+        rest=${rest#*$'\t'}
+        rc_s=${rest%%$'\t'*}
+        rest=${rest#*$'\t'}
+        dur=${rest%%$'\t'*}
+        rest=${rest#*$'\t'}
+        gate=${rest%%$'\t'*}
+        rest=${rest#*$'\t'}
+        reason=${rest%%$'\t'*}
+        [ -n "$family" ] || family=unclassified
+        if [ "${rc_s:-0}" -ne 0 ]; then
+          printf '  <testcase classname="%s" name="%s" time="%s">\n' \
+            "$(xml_escape "$family")" "$(xml_escape "$path")" "$(ms_to_secs "$dur")"
+          printf '    <failure message="exit %s">script exited with status %s</failure>\n' "$rc_s" "$rc_s"
+          printf '  </testcase>\n'
+        elif [ "$gate" = true ]; then
+          printf '  <testcase classname="%s" name="%s" time="%s">\n' \
+            "$(xml_escape "$family")" "$(xml_escape "$path")" "$(ms_to_secs "$dur")"
+          printf '    <skipped message="%s" />\n' "$(xml_escape "${reason:-gate skip}")"
+          printf '  </testcase>\n'
+        else
+          printf '  <testcase classname="%s" name="%s" time="%s" />\n' \
+            "$(xml_escape "$family")" "$(xml_escape "$path")" "$(ms_to_secs "$dur")"
+        fi
+      done <"$records_file"
+      printf '</testsuite>\n'
+    else
+      printf '</testsuite>\n'
+    fi
+  } >"$out_path"
 }
 
 refuse_primary_checkout_for_task() {
@@ -460,6 +641,10 @@ case "${MODE:-}" in
     ;;
 esac
 
+if [ -n "$SHARD" ] && [ "${MODE:-}" != "lane" ]; then
+  die "--shard requires --lane"
+fi
+
 if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
   SELECTION_DESC="${SELECTION_DESC};exclude-family=$(IFS=,; printf '%s' "${EXCLUDE_FAMILIES[*]}")"
 fi
@@ -609,14 +794,20 @@ case "$PLAN_STATUS" in
       fi
     fi
     if [ -n "$JSON_PATH" ] || [ -n "$JUNIT_XML_PATH" ]; then
-      require_scheduler "report formatting"
       empty_finished_iso=$(now_iso)
-      rep_args=(format-report --started-at "$RUN_STARTED_ISO" --finished-at "$empty_finished_iso" \
-        --run-id "fm-test-run-${RUN_STARTED_MS}-$$" --total 0 --failed 0 --skipped-gate 0 \
-        --duration-ms "$empty_duration" --selection "$SELECTION_DESC")
-      [ -z "$JSON_PATH" ] || rep_args+=(--json-out "$JSON_PATH")
-      [ -z "$JUNIT_XML_PATH" ] || rep_args+=(--junit-xml "$JUNIT_XML_PATH")
-      python3 "$SCHEDULER" "${rep_args[@]}"
+      if [ -n "$JSON_PATH" ]; then
+        if ! write_json_report "$JSON_PATH" "fm-test-run-${RUN_STARTED_MS}-$$" \
+          "$RUN_STARTED_ISO" "$empty_finished_iso" "$SELECTION_DESC" 0 0 0 "$empty_duration"; then
+          log "timing artifact finalization failed: $JSON_PATH"
+          empty_rc=1
+        fi
+      fi
+      if [ -n "$JUNIT_XML_PATH" ]; then
+        if ! write_junit_xml_report "$JUNIT_XML_PATH" "$SELECTION_DESC" 0 0 0 "$empty_duration"; then
+          log "timing artifact finalization failed: $JUNIT_XML_PATH"
+          empty_rc=1
+        fi
+      fi
     fi
     exit "$empty_rc"
     ;;
@@ -1167,25 +1358,30 @@ if [ -s "$RECORDS" ]; then
 fi
 
 if [ -n "$JSON_PATH" ] || [ -n "$JUNIT_XML_PATH" ]; then
-  if ! command -v python3 >/dev/null 2>&1 || [ ! -r "$SCHEDULER" ]; then
-    log "timing artifact finalization failed: ${JSON_PATH:-$JUNIT_XML_PATH}"
-    AGG_RC=1
-  else
-    [ -s "$FAMILIES_TSV" ] || : >"$FAMILIES_TSV"
-    rep_args=(format-report --started-at "$RUN_STARTED_ISO" --finished-at "$RUN_FINISHED_ISO" \
-      --run-id "$RUN_ID" --total "$TOTAL" --failed "$FAILED" --skipped-gate "$SKIPPED_GATE" \
-      --duration-ms "$RUN_DURATION" --selection "$SELECTION_DESC" \
-      --records-tsv "$RECORDS" --families-tsv "$FAMILIES_TSV")
-    [ -z "$JSON_PATH" ] || rep_args+=(--json-out "$JSON_PATH")
-    [ -z "$JUNIT_XML_PATH" ] || rep_args+=(--junit-xml "$JUNIT_XML_PATH")
+  [ -s "$FAMILIES_TSV" ] || : >"$FAMILIES_TSV"
+  json_rc=0
+  if [ -n "$JSON_PATH" ]; then
     set +e
-    python3 "$SCHEDULER" "${rep_args[@]}"
+    write_json_report "$JSON_PATH" "$RUN_ID" "$RUN_STARTED_ISO" "$RUN_FINISHED_ISO" \
+      "$SELECTION_DESC" "$TOTAL" "$FAILED" "$SKIPPED_GATE" "$RUN_DURATION" \
+      "$RECORDS" "$FAMILIES_TSV"
     json_rc=$?
     set -e
     if [ "$json_rc" -eq 0 ]; then
-      [ -z "$JSON_PATH" ] || log "wrote timing artifact: $JSON_PATH"
+      log "wrote timing artifact: $JSON_PATH"
     else
-      log "timing artifact finalization failed: ${JSON_PATH:-$JUNIT_XML_PATH}"
+      log "timing artifact finalization failed: $JSON_PATH"
+      AGG_RC=1
+    fi
+  fi
+  if [ -n "$JUNIT_XML_PATH" ]; then
+    set +e
+    write_junit_xml_report "$JUNIT_XML_PATH" "$SELECTION_DESC" "$TOTAL" "$FAILED" \
+      "$SKIPPED_GATE" "$RUN_DURATION" "$RECORDS"
+    junit_rc=$?
+    set -e
+    if [ "$junit_rc" -ne 0 ]; then
+      log "timing artifact finalization failed: $JUNIT_XML_PATH"
       AGG_RC=1
     fi
   fi

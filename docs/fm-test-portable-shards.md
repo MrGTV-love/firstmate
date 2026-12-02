@@ -438,7 +438,7 @@ Job timeouts remain hang tripwires under the policy in [Timeouts](#timeouts) bel
 
 Refresh the CI-derived hints by downloading the per-shard timing artifacts from several green CI runs and updating each entry's `weight_ms` field in `tests/manifest.json` with the slowest measured `duration_ms` per `path`.
 `bin/fm-refresh-test-hints.sh` gathers those maxima; its header owns the sample rules and options.
-It merges the slowest successful `duration_ms` per lane and script into `tests/manifests/weight-hints.tsv` and then runs `bin/fm-test-run.sh --check-coverage`:
+It merges the slowest successful `duration_ms` per matching lane and script into `tests/manifest.json` and then runs `bin/fm-test-run.sh --check-coverage`:
 
 ```sh
 bin/fm-refresh-test-hints.sh --from-github --repo <owner/repo> --runs 3
@@ -455,7 +455,7 @@ Measure native-Windows-only scripts through the focused Git Bash runner and reta
 
 ## Coverage guard
 
-`bin/fm-test-run.sh --check-coverage` first validates `tests/manifests/` in `validate_test_manifests` and fails closed on a missing, malformed, duplicate, or unknown-family manifest entry; [`tests/fm-test-manifests.test.sh`](../tests/fm-test-manifests.test.sh) owns those refusal cases and also runs the guard on the checked-out manifests, so a manifest-only PR on the fast gate runs the guard on the real checkout.
+`bin/fm-test-run.sh --check-coverage` delegates to `bin/fm_test_scheduler.py check-coverage` (`validate_coverage`), which first validates `tests/manifest.json` and fails closed on a missing, malformed, duplicate, non-Boolean policy field, or unknown-family manifest entry; [`tests/fm-test-manifests.test.sh`](../tests/fm-test-manifests.test.sh) owns those refusal cases and also runs the guard on the checked-out manifest, so a manifest-only PR on the fast gate runs the guard on the real checkout.
 It then verifies that both parallel lanes partition the proven-isolated set.
 It also verifies that the parallel lanes, portable family-parallel lane, portable serial lane, and real-Herdr family are disjoint and cover every `tests/*.test.sh` script.
 It separately verifies that the portable family-parallel, portable serial, and real-Herdr CI shards are non-empty, disjoint, and together equal their lanes.

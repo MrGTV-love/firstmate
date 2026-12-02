@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fm-refresh-test-hints.sh - Regenerate tests/manifests/weight-hints.tsv from green CI timing JSON artifacts.
+# fm-refresh-test-hints.sh - Refresh weight_ms entries in tests/manifest.json from green CI timing JSON artifacts.
 #
 # Usage:
 #   bin/fm-refresh-test-hints.sh --input-dir <dir>
@@ -14,9 +14,9 @@
 #     slowest (max) sample per (lane, script) across all input artifacts.
 #   - --from-github reads green push CI runs on main, fails when any selected run's download fails or yields no
 #     usable record, and prints the repository, branch, and run IDs it aggregated.
-#   - Merges into tests/manifests/weight-hints.tsv: measured scripts update to their new max; unmeasured scripts
-#     retain their existing hint; scripts deleted from tests/ are pruned.
-#   - Writes the hints file atomically in deterministic sorted order (lane, script), prints
+#   - Merges into tests/manifest.json: measured scripts matching their manifest lane update weight_ms to their
+#     new max; unmeasured scripts retain their existing weight_ms; entries deleted from tests/ are pruned.
+#   - Writes tests/manifest.json atomically in deterministic sorted test-key order, prints
 #     "fm-refresh-test-hints: candidate_written=true", then verifies bin/fm-test-run.sh --check-coverage.
 set -euo pipefail
 
@@ -36,7 +36,7 @@ INPUT_DIR=""
 FROM_GITHUB=0
 GH_REPO=""
 GH_RUNS=3
-HINTS_FILE="$ROOT/tests/manifests/weight-hints.tsv"
+MANIFEST_FILE="$ROOT/tests/manifest.json"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -118,7 +118,7 @@ fi
 
 [ -d "$INPUT_DIR" ] || die "input directory not found: $INPUT_DIR"
 
-python3 - "$ROOT" "$INPUT_DIR" "$HINTS_FILE" "$FROM_GITHUB" <<'PY'
+python3 - "$ROOT" "$INPUT_DIR" "$MANIFEST_FILE" "$FROM_GITHUB" <<'PY'
 import json
 import os
 import re
@@ -128,16 +128,8 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 input_dir = Path(sys.argv[2])
-hints_file = Path(sys.argv[3])
+manifest_file = Path(sys.argv[3])
 require_each_run = sys.argv[4] == "1"
-
-VALID_LANES = (
-    "portable-parallel",
-    "portable-serial",
-    "portable-family-parallel",
-    "real-herdr",
-)
-
 
 LANE_SELECTION = re.compile(
     r"lane=(portable-parallel|portable-family-parallel|portable-serial|real-herdr-gated)(?:-[0-9]+(?:of[0-9]+)?)?"
@@ -148,6 +140,15 @@ LANE_JOBS = {
     "portable-serial": "1",
     "real-herdr": "1",
 }
+
+
+def no_duplicate_keys(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise SystemExit(f"fm-refresh-test-hints: duplicate JSON key {k!r} in {manifest_file}")
+        out[k] = v
+    return out
 
 
 def lane_from_selection(selection):
@@ -165,25 +166,54 @@ def lane_from_selection(selection):
     return lane if jobs == LANE_JOBS[lane] else None
 
 
-existing = {}
-if hints_file.is_file():
-    for raw in hints_file.read_text(encoding="utf-8").split("\n"):
-        line = raw.rstrip("\r\n")
-        if not line or line.startswith("#"):
-            continue
-        parts = line.split("\t")
-        if len(parts) != 3:
-            raise SystemExit(f"fm-refresh-test-hints: malformed row in {hints_file}: {raw!r}")
-        lane, script, ms_s = parts[0], parts[1], parts[2]
-        if (
-            lane not in VALID_LANES
-            or re.fullmatch(r"tests/[A-Za-z0-9._-]+\.test\.sh", script) is None
-            or re.fullmatch(r"[0-9]+", ms_s) is None
-        ):
-            raise SystemExit(f"fm-refresh-test-hints: invalid row in {hints_file}: {raw!r}")
-        if (lane, script) in existing:
-            raise SystemExit(f"fm-refresh-test-hints: duplicate lane/script row in {hints_file}: {raw!r}")
-        existing[(lane, script)] = int(ms_s)
+if not manifest_file.is_file():
+    raise SystemExit(f"fm-refresh-test-hints: manifest not found: {manifest_file}")
+
+try:
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"), object_pairs_hook=no_duplicate_keys)
+except (OSError, ValueError) as exc:
+    raise SystemExit(f"fm-refresh-test-hints: invalid manifest {manifest_file}: {exc}") from exc
+
+if not isinstance(manifest, dict) or manifest.get("schema_version") != 1 or isinstance(manifest.get("schema_version"), bool):
+    raise SystemExit(f"fm-refresh-test-hints: unsupported manifest schema_version in {manifest_file}")
+
+tests_map = manifest.get("tests")
+if not isinstance(tests_map, dict):
+    raise SystemExit(f"fm-refresh-test-hints: manifest tests must be an object in {manifest_file}")
+
+families_map = manifest.get("families") if isinstance(manifest.get("families"), dict) else {}
+safe_families = set()
+for fam_name, spec in families_map.items():
+    if isinstance(spec, dict):
+        cs = spec.get("concurrent_safe")
+        if cs is not None and not isinstance(cs, bool):
+            raise SystemExit(
+                f"fm-refresh-test-hints: invalid concurrent_safe on family {fam_name!r} in {manifest_file}"
+            )
+        if cs is True:
+            safe_families.add(fam_name)
+
+canonical_tests = {}
+for raw_key, entry in tests_map.items():
+    if not isinstance(raw_key, str) or not isinstance(entry, dict):
+        raise SystemExit(f"fm-refresh-test-hints: malformed test entry {raw_key!r} in {manifest_file}")
+    base = raw_key[len("tests/"):] if raw_key.startswith("tests/") else raw_key
+    if "/" in base or re.fullmatch(r"[A-Za-z0-9._-]+\.test\.sh", base) is None:
+        raise SystemExit(f"fm-refresh-test-hints: invalid test key {raw_key!r} in {manifest_file}")
+    rel_key = f"tests/{base}"
+    if rel_key in canonical_tests:
+        raise SystemExit(f"fm-refresh-test-hints: duplicate test entry {rel_key} in {manifest_file}")
+    iso = entry.get("proven_isolated")
+    if iso is not None and not isinstance(iso, bool):
+        raise SystemExit(
+            f"fm-refresh-test-hints: invalid proven_isolated on {rel_key} in {manifest_file}"
+        )
+    wt = entry.get("weight_ms")
+    if wt is not None and (type(wt) is not int or wt < 0):
+        raise SystemExit(
+            f"fm-refresh-test-hints: invalid weight_ms on {rel_key} in {manifest_file}"
+        )
+    canonical_tests[rel_key] = dict(entry)
 
 measured = {}
 files_seen = 0
@@ -208,7 +238,7 @@ for path in sorted(input_dir.rglob("*.json")):
             continue
         dur = rec.get("duration_ms")
         script = rec.get("path")
-        if not isinstance(dur, int) or dur <= 0 or not isinstance(script, str) or not script.startswith("tests/"):
+        if type(dur) is not int or dur <= 0 or not isinstance(script, str) or not script.startswith("tests/"):
             records_skipped += 1
             continue
         lane = lane_from_selection(rec.get("lane_selection") or doc_sel)
@@ -235,44 +265,52 @@ if require_each_run:
             "fm-refresh-test-hints: no usable successful timing records for run(s): " + " ".join(missing_runs)
         )
 
-merged = dict(existing)
+
+def manifest_lane_for(entry):
+    fam = entry.get("family") or "unclassified"
+    if fam == "real-herdr-gated":
+        return "real-herdr"
+    if entry.get("proven_isolated") is True:
+        return "portable-parallel"
+    if fam in safe_families:
+        return "portable-family-parallel"
+    return "portable-serial"
+
+
 updated = 0
 added = 0
-for key, ms in measured.items():
-    if key not in merged:
-        added += 1
-    elif merged[key] != ms:
-        updated += 1
-    merged[key] = ms
-
 pruned = 0
-for key in list(merged.keys()):
-    if not (root / key[1]).is_file():
-        del merged[key]
+out_tests = {}
+for rel_key in sorted(canonical_tests.keys()):
+    if not (root / rel_key).is_file():
         pruned += 1
+        continue
+    entry = canonical_tests[rel_key]
+    own_lane = manifest_lane_for(entry)
+    ms = measured.get((own_lane, rel_key))
+    if ms is not None:
+        prev_wt = entry.get("weight_ms")
+        if prev_wt is None:
+            added += 1
+        elif prev_wt != ms:
+            updated += 1
+        entry["weight_ms"] = ms
+    out_tests[rel_key] = entry
 
-lane_order = {lane: i for i, lane in enumerate(VALID_LANES)}
-rows = sorted(merged.items(), key=lambda kv: (lane_order[kv[0][0]], kv[0][1]))
-out_lines = [
-    "# Managed test weight hints (lane<TAB>script<TAB>duration_ms).",
-    "# Generated and refreshed by bin/fm-refresh-test-hints.sh from green main CI timing artifacts.",
-    "# Feature PRs should not hand-edit this file; new tests inherit the default weight until the nightly refresh.",
-]
-for (lane, script), ms in rows:
-    out_lines.append(f"{lane}\t{script}\t{ms}")
-payload = "\n".join(out_lines) + "\n"
+manifest["tests"] = out_tests
+payload = json.dumps(manifest, indent=2) + "\n"
 
 print(
     f"fm-refresh-test-hints: files={files_seen} used={records_used} skipped={records_skipped} "
-    f"total={len(rows)} added={added} updated={updated} pruned={pruned}"
+    f"total={len(out_tests)} added={added} updated={updated} pruned={pruned}"
 )
 
-hints_file.parent.mkdir(parents=True, exist_ok=True)
-fd, tmp_path = tempfile.mkstemp(prefix=".weight-hints.", dir=str(hints_file.parent))
+manifest_file.parent.mkdir(parents=True, exist_ok=True)
+fd, tmp_path = tempfile.mkstemp(prefix=".manifest.", dir=str(manifest_file.parent))
 try:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(payload)
-    os.replace(tmp_path, hints_file)
+    os.replace(tmp_path, manifest_file)
 except Exception:
     try:
         os.unlink(tmp_path)

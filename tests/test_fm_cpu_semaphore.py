@@ -167,6 +167,33 @@ class TestCpuSemaphore(unittest.TestCase):
                 finally:
                     handle.release()
 
+    def test_degraded_zero_marker_takes_no_host_slot_and_preserves_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pool_dir = Path(td) / "pool"
+            unusable = Path(td) / "not-a-dir"
+            unusable.write_text("file\n", encoding="utf-8")
+            degraded_env = {"FM_CPU_PASS_HELD": "0", "FM_CPU_PASS_TOKENS": str(unusable)}
+            with acquire_passes(1, label="holder", pool_dir=pool_dir, cpu_count=1, env={}):
+                # Pool is full (1/1 held); degraded descendant must neither block nor touch host slots.
+                with acquire_passes(1, label="degraded-child", pool_dir=pool_dir, cpu_count=1, env=degraded_env) as lease:
+                    self.assertEqual(lease.source, "nested")
+                    self.assertEqual(lease.held, 0)
+                    self.assertEqual(lease.slots, ())
+                    self.assertIsNone(lease.token_dir)
+                    c_env = lease.child_env(degraded_env)
+                    self.assertEqual(c_env["FM_CPU_PASS_HELD"], "0")
+                    self.assertNotIn("FM_CPU_PASS_TOKENS", c_env)
+                    self.assertEqual(pool_status(pool_dir=pool_dir, cpu_count=1, env={}).held, 1)
+
+                # Even with an unusable pool directory, FM_CPU_PASS_HELD=0 must succeed without failing.
+                handle = start_guard(1, label="degraded-guard", pool_dir=unusable, cpu_count=1, env=degraded_env)
+                try:
+                    self.assertEqual(handle.source, "nested")
+                    self.assertEqual(handle.held, 0)
+                    self.assertIsNone(handle.token_dir)
+                finally:
+                    handle.release()
+
     def test_token_directory_failure_returns_the_locked_passes(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             pool_dir = Path(td) / "pool"

@@ -362,7 +362,7 @@ class TestSharedCensusAndUnavailableIntercept(unittest.TestCase):
 
 
 class TestLiveHostTelemetrySQLiteContract(unittest.TestCase):
-    def _create_state_db(self, db_path: Path, *, wal: bool = False) -> None:
+    def _create_state_db(self, db_path: Path, *, wal: bool = False, write_config: bool = True) -> None:
         conn = sqlite3.connect(db_path)
         try:
             if wal:
@@ -390,6 +390,10 @@ class TestLiveHostTelemetrySQLiteContract(unittest.TestCase):
             conn.commit()
         finally:
             conn.close()
+        if write_config:
+            cfg_path = db_path.parent / "config.yaml"
+            if not cfg_path.exists():
+                cfg_path.write_text("agent: [claude]\n", encoding="utf-8")
 
     def test_readonly_wal_visibility_and_config_timeout(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -511,6 +515,153 @@ class TestLiveHostTelemetrySQLiteContract(unittest.TestCase):
             tel_corrupt = LiveHostTelemetry(db_path=corrupt)
             with self.assertRaises(SourceUnreadableError):
                 tel_corrupt.read_run_state()
+
+    def test_missing_or_unreadable_config_raises_source_unreadable(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            nm_dir = tmp / "nm"
+            nm_dir.mkdir()
+            self._create_state_db(nm_dir / "state.sqlite", write_config=False)
+            tel_missing_cfg = LiveHostTelemetry(nm_dir=nm_dir, fm_home=tmp / "fmhome")
+            with self.assertRaisesRegex(SourceUnreadableError, "config.yaml"):
+                tel_missing_cfg.read_run_state()
+
+            cfg_dir = nm_dir / "config.yaml"
+            cfg_dir.mkdir()  # directory instead of regular readable file
+            with self.assertRaisesRegex(SourceUnreadableError, "config.yaml"):
+                tel_missing_cfg.read_run_state()
+
+    def test_unreadable_native_cpu_count_refuses_exit_125_without_starting_command(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            home_dir = tmp / "home"
+            nm_dir = home_dir / ".no-mistakes"
+            pool_dir = tmp / "pool"
+            nm_dir.mkdir(parents=True)
+            pool_dir.mkdir()
+            self._create_state_db(nm_dir / "state.sqlite", write_config=True)
+            marker = tmp / "should-not-start"
+
+            probe_code = (
+                "import os, sys; "
+                "sys.path.insert(0, sys.argv[1]); "
+                "os.cpu_count = lambda: None; "
+                "import fm_pipeline_admission as pa; "
+                "sys.exit(pa.main(['pipeline-start', '--', 'touch', sys.argv[2]]))"
+            )
+            env = dict(os.environ)
+            env["HOME"] = str(home_dir)
+            env["FM_CPU_POOL_DIR"] = str(pool_dir)
+            env["FM_HOME"] = str(tmp / "fmhome")
+            env.pop("FM_PIPELINE_ADMISSION_FIXTURE", None)
+            env.pop("FM_CPU_PASS_ALLOW_TEST_FIXTURE", None)
+            res = subprocess.run(
+                [sys.executable, "-c", probe_code, str(ROOT / "bin"), str(marker)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(res.returncode, 125, res.stderr)
+            self.assertIn("pipeline-start refused:", res.stderr)
+            self.assertIn("CPU count", res.stderr)
+            self.assertFalse(marker.exists(), "command must never start when native CPU count is unreadable")
+
+    def test_bounded_invocation_census_and_separate_step_history(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            nm_dir = tmp / "nm"
+            nm_dir.mkdir()
+            db_path = nm_dir / "state.sqlite"
+            self._create_state_db(db_path, write_config=True)
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.execute(
+                    "INSERT INTO runs (id, status, repo_id, branch, created_at) VALUES ('run-old', 'completed', 'repo-a', 'old', 1000)"
+                )
+                conn.execute(
+                    "INSERT INTO agent_invocations VALUES ('inv-live', 'run-1', 'test', 'sess-1', 'claude', 'ok', 100, 120, 20000)"
+                )
+                conn.execute(
+                    "INSERT INTO agent_invocations VALUES ('inv-old', 'run-old', 'ci', 'sess-old', 'claude', 'ok', 50, 90, 40000)"
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            tel = LiveHostTelemetry(nm_dir=nm_dir, fm_home=tmp / "fmhome")
+            snap = tel.read_run_state()
+            self.assertEqual([inv.run_id for inv in (snap.invocations or ())], ["run-1"])
+            self.assertEqual(snap.invocation_run_ids, frozenset({"run-1"}))
+            ci_hist = tel.read_step_invocations("ci")
+            self.assertIsNotNone(ci_hist)
+            self.assertEqual([inv.run_id for inv in (ci_hist or ())], ["run-old"])
+
+            # A run whose invocation rows were not loaded must fail closed (charged 1).
+            units, _ = adm._history_units(snap, {}, {"run-old"}, activated=500, unknown_out=[], has_pool_dir=True)
+            self.assertEqual(units["run-old"], 1)
+
+    def test_linux_proc_stat_zombie_parsing_and_skip(self) -> None:
+        ppid_z, zomb_z = LiveHostTelemetry._parse_linux_proc_stat(b"4321 (helper (child)) Z 1234 1234 1234 0 -1\n")
+        self.assertEqual((ppid_z, zomb_z), (1234, True))
+        ppid_s, zomb_s = LiveHostTelemetry._parse_linux_proc_stat(b"4322 (no-mistakes) S 1234 1234 1234 0 -1\n")
+        self.assertEqual((ppid_s, zomb_s), (1234, False))
+
+        zombie_host = adm.HostSnapshot(
+            avail_gib=32.0,
+            total_gib=64.0,
+            cpu_count=8,
+            processes=(
+                adm.ProcessSnapshot(pid=4321, ppid=1234, start_ticks=1, argv=(), is_zombie=True),
+            ),
+        )
+        self.assertFalse(adm._admitted_client_running(1234, ["axi", "run"], zombie_host))
+        live_unreadable_host = adm.HostSnapshot(
+            avail_gib=32.0,
+            total_gib=64.0,
+            cpu_count=8,
+            processes=(
+                adm.ProcessSnapshot(pid=4322, ppid=1234, start_ticks=2, argv=(), is_zombie=False),
+            ),
+        )
+        self.assertTrue(adm._admitted_client_running(1234, ["axi", "run"], live_unreadable_host))
+
+    def test_live_host_measured_memory_admission_on_memory_capable_host(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            nm_dir = tmp / "nm"
+            nm_dir.mkdir()
+            fm_home = tmp / "fmhome"
+            (fm_home / "state").mkdir(parents=True)
+            self._create_state_db(nm_dir / "state.sqlite", write_config=True)
+            conn = sqlite3.connect(nm_dir / "state.sqlite")
+            try:
+                conn.execute("DELETE FROM runs")
+                conn.execute("DELETE FROM step_results")
+                conn.commit()
+            finally:
+                conn.close()
+            tel = LiveHostTelemetry(nm_dir=nm_dir, fm_home=fm_home)
+            host = tel.probe_host(fresh=True)
+            if not host.memory_observed:
+                return
+            (fm_home / "state" / ".memory-calibration.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "fm-memory-calibration.v1",
+                        "host": host.host_name,
+                        "total_bytes": host.total_bytes_exact,
+                        "runs": {
+                            "no-mistakes:probe/1": {"peak_bytes": 2 * GIB, "samples": 3},
+                            "no-mistakes:probe/2": {"peak_bytes": 3 * GIB, "samples": 3},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            verdict = adm.evaluate_admission(adm.AdmissionRequest(fresh=True), tel)
+            self.assertIn(verdict.action, ("admit", "wait"), verdict.reason)
+            self.assertIn("runs_measured=2", verdict.reason)
+            self.assertNotIn("fallback", verdict.reason)
 
 
 if __name__ == "__main__":

@@ -474,6 +474,7 @@ class RunStateSnapshot:
     active_term_bytes: tuple[int, int] | None = None
     agent_timeout_secs: float | None = float(DEFAULT_AGENT_TIMEOUT_SECS)
     census_error: str | None = None
+    invocation_run_ids: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -860,28 +861,32 @@ class LiveHostTelemetry:
         except (OSError, sqlite3.Error, ValueError):
             open_steps = None
 
+        running_ids = frozenset(r.id for r in runs if r.status == "running")
         invocations_list: list[InvocationRecord] | None = []
-        try:
-            inv_rows = self._store.query(
-                "SELECT rowid, run_id, step_name, session_key, agent, exit_status, started_at, completed_at, duration_ms"
-                " FROM agent_invocations"
-            )
-            for ir in inv_rows:
-                invocations_list.append(
-                    InvocationRecord(
-                        rowid=int(ir[0]),  # type: ignore[arg-type]
-                        run_id=str(ir[1] or ""),
-                        step_name=str(ir[2] or ""),
-                        session_key=str(ir[3]) if isinstance(ir[3], str) else None,
-                        agent=str(ir[4] or ""),
-                        exit_status=str(ir[5] or ""),
-                        started_at=ir[6] if type(ir[6]) is int else 0,
-                        completed_at=ir[7] if type(ir[7]) is int else 0,
-                        duration_ms=ir[8] if type(ir[8]) is int else 0,
-                    )
+        if running_ids:
+            try:
+                inv_rows = self._store.query(
+                    "SELECT i.rowid, i.run_id, i.step_name, i.session_key, i.agent,"
+                    " i.exit_status, i.started_at, i.completed_at, i.duration_ms"
+                    " FROM agent_invocations i JOIN runs r ON r.id = i.run_id"
+                    " WHERE r.status = 'running'"
                 )
-        except (OSError, sqlite3.Error, ValueError, TypeError):
-            invocations_list = None
+                for ir in inv_rows:
+                    invocations_list.append(
+                        InvocationRecord(
+                            rowid=int(ir[0]),  # type: ignore[arg-type]
+                            run_id=str(ir[1] or ""),
+                            step_name=str(ir[2] or ""),
+                            session_key=str(ir[3]) if isinstance(ir[3], str) else None,
+                            agent=str(ir[4] or ""),
+                            exit_status=str(ir[5] or ""),
+                            started_at=ir[6] if type(ir[6]) is int else 0,
+                            completed_at=ir[7] if type(ir[7]) is int else 0,
+                            duration_ms=ir[8] if type(ir[8]) is int else 0,
+                        )
+                    )
+            except (OSError, sqlite3.Error, ValueError, TypeError):
+                invocations_list = None
 
         repos_map: dict[str, str] | None = {}
         try:
@@ -902,7 +907,41 @@ class LiveHostTelemetry:
             active_term_bytes=term,
             agent_timeout_secs=agent_timeout,
             census_error=None,
+            invocation_run_ids=running_ids,
         )
+
+    def read_step_invocations(self, step: str) -> tuple[InvocationRecord, ...] | None:
+        try:
+            inv_rows = self._store.query(
+                "SELECT rowid, run_id, step_name, session_key, agent,"
+                " exit_status, started_at, completed_at, duration_ms"
+                " FROM agent_invocations"
+                " WHERE step_name = ? AND exit_status = 'ok' AND duration_ms > 0",
+                (step,),
+            )
+            return tuple(
+                InvocationRecord(
+                    rowid=int(ir[0]),  # type: ignore[arg-type]
+                    run_id=str(ir[1] or ""),
+                    step_name=str(ir[2] or ""),
+                    session_key=str(ir[3]) if isinstance(ir[3], str) else None,
+                    agent=str(ir[4] or ""),
+                    exit_status=str(ir[5] or ""),
+                    started_at=ir[6] if type(ir[6]) is int else 0,
+                    completed_at=ir[7] if type(ir[7]) is int else 0,
+                    duration_ms=ir[8] if type(ir[8]) is int else 0,
+                )
+                for ir in inv_rows
+            )
+        except (OSError, sqlite3.Error, ValueError, TypeError):
+            return None
+
+    @staticmethod
+    def _parse_linux_proc_stat(stat_bytes: bytes) -> tuple[int, bool]:
+        fields = stat_bytes.rsplit(b")", 1)[1].split()
+        state = fields[0]
+        ppid = int(fields[1])
+        return ppid, state == b"Z"
 
     def _probe_processes(self, rss_by_ident: dict[tuple[int, int], tuple[int, str]]) -> tuple[tuple[ProcessSnapshot, ...], str | None]:
         if os.path.isdir("/proc/self") and sys.platform != "darwin":
@@ -913,15 +952,19 @@ class LiveHostTelemetry:
                 pid = int(name)
                 with suppress(OSError, IndexError, ValueError):
                     stat_bytes = Path(f"/proc/{pid}/stat").read_bytes()
-                    ppid = int(stat_bytes.rsplit(b")", 1)[1].split()[1])
-                    raw_cmd = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[:-1]
-                    argv = tuple(w.decode("utf-8", "surrogateescape") for w in raw_cmd)
+                    ppid, is_zombie = self._parse_linux_proc_stat(stat_bytes)
+                    argv: tuple[str, ...] = ()
+                    if not is_zombie:
+                        with suppress(OSError):
+                            raw_cmd = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[:-1]
+                            argv = tuple(w.decode("utf-8", "surrogateescape") for w in raw_cmd)
                     procs.append(
                         ProcessSnapshot(
                             pid=pid,
                             ppid=ppid,
                             start_ticks=pid,
                             argv=argv,
+                            is_zombie=is_zombie,
                         )
                     )
             return tuple(procs), f"no kernel process identity and coalition facts on {sys.platform}"
@@ -1015,7 +1058,8 @@ class LiveHostTelemetry:
         if not fresh and self._cached_host is not None and (now_mono - self._cached_host[0]) < OBSERVE_EVERY_SECS:
             return self._cached_host[1]
 
-        if os.cpu_count() is None:
+        raw_cpus = os.cpu_count()
+        if raw_cpus is None or raw_cpus < 1:
             raise SourceUnreadableError("cannot read a positive native CPU count")
         cores = resolve_pool_size()
         if cores < 1:
@@ -1401,6 +1445,19 @@ class FixtureTelemetry:
             self._run_idx += 1
             return self._snap.run_state_sequence[idx]
         return self._snap.run_state
+
+    def read_step_invocations(self, step: str) -> tuple[InvocationRecord, ...] | None:
+        if self._path is not None:
+            self._reload_from_path()
+        nm_dir = self._raw_cfg.get("nm_dir")
+        if isinstance(nm_dir, str) and nm_dir:
+            fm_home_raw = self._raw_cfg.get("fm_home")
+            live = LiveHostTelemetry(
+                nm_dir=Path(nm_dir),
+                fm_home=Path(fm_home_raw) if isinstance(fm_home_raw, str) and fm_home_raw else None,
+            )
+            return live.read_step_invocations(step)
+        return self._snap.run_state.invocations
 
     def probe_host(self, *, fresh: bool = False) -> HostSnapshot:
         _ = fresh
@@ -2361,9 +2418,11 @@ def _history_units(
 
         if run not in created_map:
             unknown_out.append(f"run {run} has no run row: its history cannot be built")
+        rows_loaded = run_state.invocation_run_ids is None or run in run_state.invocation_run_ids
         c_at = created_map.get(run)
         complete = (
-            not doubt
+            rows_loaded
+            and not doubt
             and activated is not None
             and type(c_at) is int
             and activated < c_at
@@ -2433,7 +2492,16 @@ def evaluate_admission(
                 diagnostic={"error": str(exc)},
             )
 
-    host = telemetry.probe_host(fresh=request.fresh)
+    try:
+        host = telemetry.probe_host(fresh=request.fresh)
+    except SourceUnreadableError as exc:
+        return AdmissionVerdict(
+            action="refuse",
+            reason=f"source unreadable: {exc}",
+            passes_needed=request.passes_needed,
+            projected_avail_gib=0.0,
+            diagnostic={"error": str(exc)},
+        )
     if host.cpu_count < 1:
         return AdmissionVerdict(
             action="refuse",
@@ -3585,9 +3653,11 @@ def _hold_bound(
     now_epoch = getattr(telemetry, "epoch_now", telemetry.now)()
     elapsed = None if type(round_started) is not int else max(0.0, now_epoch - round_started)
     p99, counted, held_cnt, ambiguous = None, 0, 0, 0
-    if run_state.invocations is not None:
+    step_inv_reader = getattr(telemetry, "read_step_invocations", None)
+    step_invocations = step_inv_reader(step) if callable(step_inv_reader) else run_state.invocations
+    if step_invocations is not None:
         with suppress(OSError, ValueError):
-            p99, counted, held_cnt, ambiguous = _step_p99(step, run_state.invocations, _held_launches(directory))
+            p99, counted, held_cnt, ambiguous = _step_p99(step, step_invocations, _held_launches(directory))
     label = "ci_fix_p99" if step == CI_STEP else f"{step}_p99"
 
     def show(v: float | None) -> str:
