@@ -1,0 +1,123 @@
+# commit 32ba7a185 run 2026-12-02T06:29:54Z lab=/tmp/fm-c05-lab.omwSN0 (git archive of HEAD)
+== S0 baseline: untouched copy is green
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+RESULT pass: baseline enforce exit 0
+
+== S1-absolute: guard whose ONLY site is outside the repo (/tmp/fm-c05-out.GIQN7k/outside.sh)
+VIOLATION E1 merge-local-ff-only: site marker file '/tmp/fm-c05-out.GIQN7k/outside.sh' is outside the repository
+VIOLATION E1 merge-local-ff-only: guard 'merge-local-ff-only' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+outside line text leaked into output: 0
+RESULT pass: containment/absolute: E1 fails, no leak
+
+== S1-dotdot: guard whose ONLY site is outside the repo (../fm-c05-out.GIQN7k/outside.sh)
+VIOLATION E1 merge-local-ff-only: site marker file '../fm-c05-out.GIQN7k/outside.sh' is outside the repository
+VIOLATION E1 merge-local-ff-only: guard 'merge-local-ff-only' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+outside line text leaked into output: 0
+RESULT pass: containment/dotdot: E1 fails, no leak
+
+== S1-symlink: guard whose ONLY site is outside the repo (bin/zz-link.sh)
+VIOLATION E1 merge-local-ff-only: site marker file 'bin/zz-link.sh' is outside the repository
+VIOLATION E1 merge-local-ff-only: guard 'merge-local-ff-only' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+outside line text leaked into output: 0
+RESULT pass: containment/symlink: E1 fails, no leak
+
+== S2: --auto-tag-sites must not rewrite a file outside the repo
+AUTO_TAG_SUMMARY guards_migrated=71 tags_inserted=81 files_modified=42
+exit=0
+outside sha before=41ad77522559ab3923c3cb5c3da99df8271b7dd0 after=41ad77522559ab3923c3cb5c3da99df8271b7dd0
+RESULT pass: auto-tag leaves outside file untouched
+
+== S3: delete the claude-api-billing relaunch refusal in bin/fm-control.sh
+VIOLATION E1 claude-api-billing: site marker '|| die "refused before stopping $ID: an Anthropic credential would reach the replacement worker"' in bin/fm-control.sh matches no site
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+RESULT pass: removed relaunch refusal fails E1
+
+== S4: migrate with --auto-tag-sites, then delete the relaunch refusal and its tag
+AUTO_TAG_SUMMARY guards_migrated=72 tags_inserted=82 files_modified=43
+autotag exit=0
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+post-migration enforce exit=0
+registry sites kept for claude-api-billing: 4
+files rewritten by migration: 44
+edited lines 1
+VIOLATION E1 claude-api-billing: site marker '|| die "refused before stopping $ID: an Anthropic credential would reach the replacement worker"' in bin/fm-control.sh matches no site
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+RESULT pass: post-migration: removed relaunch refusal still fails E1
+
+== S5: real refusal calls with an unregistered ID (shell, python, js)
+VIOLATION E2 zz-unknown-js: bin/zz-new.mjs:2 emits unregistered semantic guard id 'zz-unknown-js'
+VIOLATION E2 zz-unknown-shell: bin/zz-new.sh:3 emits unregistered semantic guard id 'zz-unknown-shell'
+VIOLATION E2 zz-unknown-py: bin/zz_new.py:3 emits unregistered semantic guard id 'zz-unknown-py'
+AUDIT_SUMMARY mode=enforce guards=202 violations=3 allowlisted=0 stale=0 shown=3 missing=0 resurrected=0
+exit=1
+RESULT pass: unregistered IDs fail E2 in all three languages
+
+== S6: the same IDs only inside string data are NOT sites
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+RESULT pass: string data produces no E2 finding
+
+== S7: a tag in a shell string cannot be a guard's only site
+VIOLATION E1 merge-local-ff-only: guard 'merge-local-ff-only' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+RESULT pass: tag in string data does not satisfy E1
+
+-- control: the same tag as a real comment satisfies E1
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+RESULT pass: real tag comment satisfies E1 (control)
+
+== S8: malformed allowlist allowed=[null]
+VIOLATION S5 allowlist: allowlist contains a malformed entry
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+enforce exit=1
+VIOLATION S5 allowlist: allowlist contains a malformed entry
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+new-or-touched exit=1
+RESULT pass: malformed allowlist ([null]) fails S5 in both modes
+
+== S8: malformed allowlist allowed=null
+VIOLATION S5 allowlist: allowlist is not an object with an allowed array: /private/tmp/fm-c05-lab.omwSN0/docs/guards/lint-allowlist.json
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+enforce exit=1
+VIOLATION S5 allowlist: allowlist is not an object with an allowed array: /private/tmp/fm-c05-lab.omwSN0/docs/guards/lint-allowlist.json
+VIOLATION S5 allowlist: schema_version dropped below 2, which would unseal the burn-down list
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+new-or-touched exit=1
+RESULT pass: malformed allowlist (null) fails S5 in both modes
+
+== S8: malformed allowlist allowed=MISSING
+VIOLATION S5 allowlist: allowlist is not an object with an allowed array: /private/tmp/fm-c05-lab.omwSN0/docs/guards/lint-allowlist.json
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+enforce exit=1
+VIOLATION S5 allowlist: allowlist is not an object with an allowed array: /private/tmp/fm-c05-lab.omwSN0/docs/guards/lint-allowlist.json
+VIOLATION S5 allowlist: schema_version dropped below 2, which would unseal the burn-down list
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+new-or-touched exit=1
+RESULT pass: malformed allowlist (MISSING) fails S5 in both modes
+
+== S9: allowlist growth against base is refused in new-or-touched
+VIOLATION S5 merge-local-ff-only: allowlist entry E1 is not in base; the allowlist may only shrink
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=3 allowlisted=2 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+RESULT pass: allowlist growth / waived E1 is refused
+
+== S10: a retired guard ID used in a new runtime script is reported as resurrected
+VIOLATION E2 jev-posttool-advisory: bin/zz-new.sh:3 emits unregistered semantic guard id 'jev-posttool-advisory'
+RESURRECTED jev-posttool-advisory bin/zz-new.sh:3
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=1
+exit=1
+RESULT pass: retired ID resurrection fails
+
+TOTAL pass=16 fail=0
+driver_exit=0

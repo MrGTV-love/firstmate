@@ -1,0 +1,8 @@
+# commit 32ba7a185 run 2026-12-02T06:41:09Z
+$ FM_FRICTION_EVENT_ID=<valid uuid> FM_FRICTION_OPERATION_ID=<same> FM_FRICTION_EPISODE_ID=<same> bash tests/fm-guard-audit.test.sh | grep -E "^(ok|not ok)"
+ok - Bash 3.2 fm_refuse lightweight 2/3-arg, fm_refuse_format, sanitization, exit code, and 7/8-arg friction envelope
+ok - Node ESM fmRefuse / fm_refuse formatting, stderr toggle, sanitization, and guardId validation
+ok - TypeScript consumers of bin/fm_refuse.mjs get types from the shipped declarations (NodeNext and bundler)
+ok - In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, and telemetry contracts
+ok - fm-guard-audit
+exit=0

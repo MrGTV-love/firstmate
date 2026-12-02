@@ -1,0 +1,39 @@
+# commit 32ba7a185 run 2026-12-02T06:32:06Z
+== S11-owner: in-repo site file, match text exists only in an outside file named by owner
+VIOLATION R7 merge-local-ff-only: nonexistent owner file /tmp/fm-c05-out2.oPpvMn/outside.sh
+VIOLATION E1 merge-local-ff-only: site marker 'localtoken' in bin/fm-pr-merge.sh matches no site
+VIOLATION E1 merge-local-ff-only: guard 'merge-local-ff-only' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=3 allowlisted=0 stale=0 shown=3 missing=1 resurrected=0
+exit=1
+outside line text leaked: 0
+RESULT pass: containment/owner
+
+== S11-emitters: in-repo site file, match text exists only in an outside file named by emitters
+VIOLATION E1 merge-local-ff-only: site marker 'localtoken' in bin/fm-pr-merge.sh matches no site
+VIOLATION E1 merge-local-ff-only: guard 'merge-local-ff-only' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+outside line text leaked: 0
+RESULT pass: containment/emitters
+
+== S13: schema rejects sites[].file that is absolute or has ..
+-- file=/etc/hosts
+VIOLATION E1 merge-local-ff-only: site marker file '/etc/hosts' is outside the repository
+VIOLATION E1 merge-local-ff-only: guard 'merge-local-ff-only' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=
+-- file=../x.sh
+VIOLATION E1 merge-local-ff-only: site marker file '../x.sh' is outside the repository
+VIOLATION E1 merge-local-ff-only: guard 'merge-local-ff-only' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=
+S13 exit code for file=/etc/hosts (re-run): 1
+
+== S12: compact-adviser lib still runs with the tag comment in its case block
+FM_COMPACT_ADVISER_DISABLE="1" -> prints 1
+FM_COMPACT_ADVISER_DISABLE=" True " -> prints 1
+FM_COMPACT_ADVISER_DISABLE="YES" -> prints 1
+FM_COMPACT_ADVISER_DISABLE="on" -> prints 1
+FM_COMPACT_ADVISER_DISABLE="off" -> prints 0
+FM_COMPACT_ADVISER_DISABLE="" -> prints 0
+note: S13 file=../x.sh exit code is shown by its summary line violations=2

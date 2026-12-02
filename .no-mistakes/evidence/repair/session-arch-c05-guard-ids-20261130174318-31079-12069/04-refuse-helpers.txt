@@ -1,0 +1,22 @@
+# commit 32ba7a185 run 2026-12-02T06:32:53Z
+== fm_refuse helpers, run for real ==
+$ bash: fm_refuse session-launch-policy "plain claude launch is not allowed" "use the omp adapter"; exit 17
+REFUSED [session-launch-policy]: plain claude launch is not allowed
+remedy: use the omp adapter
+exit=17
+$ bash: control characters in the message
+REFUSED [session-launch-policy]: line1?REFUSED [fake]: forged
+exit=0
+$ python: fm_refuse("merge-local-ff-only", "not a fast-forward
+REFUSED [fake]: forged", remedy="rebase first")
+REFUSED [merge-local-ff-only]: not a fast-forward?REFUSED [fake]: forged
+remedy: rebase first
+exit=0
+$ python: bad id
+ValueError: invalid guard_id 'Bad Id': expected lowercase-kebab or FM-* identifier
+$ node: fmRefuse good id then bad id
+node:1: command not found: _nvm_lazy_load
+REFUSED [merge-local-ff-only]: not a fast-forward?REFUSED [fake]: forged
+remedy: rebase first
+RangeError: invalid guardId "Bad Id": expected lowercase-kebab or FM-* identifier
+exit=0

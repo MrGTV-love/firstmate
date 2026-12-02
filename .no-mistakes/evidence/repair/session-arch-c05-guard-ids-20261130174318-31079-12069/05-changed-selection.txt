@@ -1,0 +1,31 @@
+# commit 32ba7a185 run 2026-12-02T06:33:00Z (lab copy)
+$ (only bin/fm_refuse.py changed, committed) bin/fm-test-run.sh --list --changed --base base
+tests/fm-guard-audit.test.sh
+... selected=1 exit=0
+selects fm-guard-audit.test.sh: 1  selects fm-test-fixtures.test.sh (runner self-consumer sign): 0
+
+$ (only bin/fm_refuse.mjs changed, committed) bin/fm-test-run.sh --list --changed --base base
+tests/fm-guard-audit.test.sh
+... selected=1 exit=0
+selects fm-guard-audit.test.sh: 1  selects fm-test-fixtures.test.sh (runner self-consumer sign): 0
+
+$ (only bin/fm_refuse.d.ts changed, committed) bin/fm-test-run.sh --list --changed --base base
+tests/fm-guard-audit.test.sh
+... selected=1 exit=0
+selects fm-guard-audit.test.sh: 1  selects fm-test-fixtures.test.sh (runner self-consumer sign): 0
+
+$ (only bin/fm_refuse.d.mts changed, committed) bin/fm-test-run.sh --list --changed --base base
+tests/fm-guard-audit.test.sh
+... selected=1 exit=0
+selects fm-guard-audit.test.sh: 1  selects fm-test-fixtures.test.sh (runner self-consumer sign): 0
+
+$ (only bin/fm-refuse-lib.sh changed, committed) bin/fm-test-run.sh --list --changed --base base
+tests/fm-agy-harness.test.sh
+tests/fm-arm-pretool-check.test.sh
+tests/fm-ask-user-authority.test.sh
+tests/fm-bearings-board.test.sh
+tests/fm-brief.test.sh
+tests/fm-calm-claude-mod.test.sh
+... selected=118 exit=0
+selects fm-guard-audit.test.sh: 1  selects fm-test-fixtures.test.sh (runner self-consumer sign): 0
+

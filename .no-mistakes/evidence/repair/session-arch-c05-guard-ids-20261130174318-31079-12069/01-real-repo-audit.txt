@@ -1,0 +1,21 @@
+# commit 32ba7a185ef16d80ad86e80cfa08513e0ddbd723 run 2026-12-02T06:28:18Z
+$ python3 bin/fm_guard_audit.py --mode enforce --counts
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=202 retired=16 beyond_audit=13 excluded=1 audited=30 beyond_audit_active=176
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+$ python3 bin/fm_guard_audit.py --mode new-or-touched --base 56d5c93d413a016f824aa5542d1058d42924e57b
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+$ bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=472 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=188 family_parallel_shards=8 family_parallel_jobs=3 serial=234 serial_shards=14 serial_unhinted=9 serial_max_ms=1099014 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+exit=0

@@ -1,0 +1,74 @@
+# commit 32ba7a185 run 2026-12-02T06:33:56Z
+$ bash tests/fm-guard-audit.test.sh
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R3 gguard: source is empty
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R3 gguard: trigger is empty
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R3 gguard: proxy 'yes' is not a boolean
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R2 gguard: remedy is empty
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R7 gguard: owner path ["bin/gguard.sh"] holds a control character or non-string value
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=1 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R7 gguard: test path ["tests/gguard.test.sh"] holds a control character or non-string value
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=1 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R8 gguard: telemetry is empty
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R8 gguard: instrumented 'yes' is not a boolean
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R9 gguard: exemptions is not a list
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+MISSING bin/missing-draft-hook.sh registration=.codex/draft-hooks.json
+AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=1 resurrected=0
+{"mode": "new-or-touched", "ok": true, "exit_code": 0, "guards_count": 2, "findings": [], "allowlisted_count": 0, "stale_entries": [], "emissions_by_guard": {"01": [{"guard_id": "01", "file": "bin/01.sh", "line": 1, "source_kind": "semantic", "text": "# fm-guard: 01"}], "1": [{"guard_id": "1", "file": "bin/1.sh", "line": 1, "source_kind": "semantic", "text": "# fm-guard: 1"}]}, "registrations_count": 1, "wired_paths_count": 1, "wiring_missing_count": 0, "registry_missing_count": 0, "retired_count": 0, "resurrected_count": 0, "inventory": null}
+VIOLATION R4 01: fail_direction 'unspecified' is not closed or open
+AUDIT_SUMMARY mode=new-or-touched guards=2 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+VIOLATION R1 guard-lint-touched-registry: touched-registry comparison against 'HEAD' failed; no touched guard is cleared
+AUDIT_SUMMARY mode=new-or-touched guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+VIOLATION R4 01: fail_direction 'unspecified' is not closed or open
+AUDIT_SUMMARY mode=new-or-touched guards=2 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+AUDIT_SUMMARY mode=new-or-touched guards=2 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+ok - In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, and telemetry contracts
+ok - fm-guard-audit
+exit=0
+
+$ bash tests/fm-guard-audit-closure.test.sh
+ok - G-10 enforce-mode audit validates the audit arithmetic as registered families grow
+ok - G-10b the spec and the registry are checked in and agree
+ok - G-11 guard audit rules and semantic refusal helpers are proven by a hermetic fixture suite
+ok - G-23 the ratchet is enforcing and the allowlist is empty
+ok - G-02 every wired hook path and registry path resolves
+ok - G-03 no retired guard is referenced from live code
+ok - G-28 every retired guard ships a retirement test
+ok - G-15/G-17 one event writer, one metrics reader, and a twenty-row replay
+ok - G-16 all 29 instrumented guards call the event writer
+ok - G-12 every registered remedy carries an executable token or path
+ok - G-22 gate containment names the one-command lab home it permits
+ok - G-01 supervision repair instruction renders a runnable command
+ok - G-31 every registered guard resolves to >=1 live emission site including relaunch/spawn billing and slack retarget
+ok - G-32 omitting the relaunch credential refusal or leaving only Slack --help text fails enforce audit with E1
+ok - fm-guard-audit-closure
+exit=0
+
+$ bin/fm-doc-audience-check.sh
+fm-doc-audience-check: ok surfaces=159 local_links=1875
+exit=0
+
+# re-run 2026-12-02T06:40:41Z: full ok/not-ok lines
+$ bash tests/fm-guard-audit.test.sh | grep -E "^(ok|not ok)"
+ok - Bash 3.2 fm_refuse lightweight 2/3-arg, fm_refuse_format, sanitization, exit code, and 7/8-arg friction envelope
+ok - Node ESM fmRefuse / fm_refuse formatting, stderr toggle, sanitization, and guardId validation
+ok - TypeScript consumers of bin/fm_refuse.mjs get types from the shipped declarations (NodeNext and bundler)
+ok - In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, and telemetry contracts
+ok - fm-guard-audit
+exit=0
