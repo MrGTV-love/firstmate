@@ -390,6 +390,9 @@ fi
 if [ -n "${FM_SKILL_OVERFLOW_DIR:-}" ]; then
   turn_args+=(--overflow-dir "$FM_SKILL_OVERFLOW_DIR")
 fi
+if [ "$picker_harness" = claude-proxy ]; then
+  turn_args+=(--handoff-dir "$FM_SKILL_HANDOFF_DIR")
+fi
 if [ -n "${FM_SKILL_CACHE_PATH:-}" ]; then
   turn_args+=(--cache "$FM_SKILL_CACHE_PATH")
 fi
@@ -426,17 +429,8 @@ if [ -n "${FM_SKILL_RECEIPT_LOG:-}" ]; then
 fi
 
 if [ "$picker_harness" = claude-proxy ]; then
-  rendered_ctx=$(jq -r '.rendered_context // ""' <<<"$result_json")
-  if [ -z "$rendered_ctx" ]; then
-    printf '{}\n'
-    exit 0
-  fi
-  handoff_nonce=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')
-  handoff_tmp="$FM_SKILL_HANDOFF_DIR/.skill-inject-${handoff_nonce}.tmp.$$"
-  handoff_final="$FM_SKILL_HANDOFF_DIR/skill-inject-${handoff_nonce}.txt"
-  (umask 077 && printf 'FM-SKILL-INJECT-V1\n%s' "$rendered_ctx" >"$handoff_tmp" && mv -f -- "$handoff_tmp" "$handoff_final")
-  jq -cn --arg marker "<!-- tc-zero-ctx-skill-inject:${handoff_nonce} -->" \
-    '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $marker}}'
+  jq -c 'if (.handoff_marker // "") == "" then {}
+    else {hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: .handoff_marker}} end' <<<"$result_json"
   exit 0
 fi
 

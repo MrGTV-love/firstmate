@@ -124,6 +124,29 @@ assert.deepEqual(sessData.turn_order, ['t5', 't6', 't7']);
 const replay7 = runTurn('t7', 'turn 7 plain question', [], { FM_SKILL_MAX_TURNS: '3' });
 assert.equal(replay7.idempotent_replay, true);
 
+// Evicted turn ID (t1) reused with a DIFFERENT prompt STILL fails closed with exit 2 (conflict)!
+let evictedConflictRc = 0;
+let evictedConflictOut = '';
+try {
+  execFileSync('node', [
+    path.join(root, 'bin/fm-skill-turn.mjs'), 'select',
+    '--session-id', 'bounded-sess', '--turn-id', 't1',
+    '--workspace', ws, '--harness', 'claude-proxy',
+    '--fm-home', home, '--fm-root', root, '--config-dir', cfgDir, '--state-dir', stateDir,
+    '--root', `ws=${path.join(ws, '.agents/skills')}`, '--only-roots',
+    '--cache', path.join(tmpRoot, 's2c-idx.json'),
+  ], {
+    input: JSON.stringify({ prompt: 'MODIFIED prompt reusing evicted turn id t1', assistant_summary: '' }),
+    encoding: 'utf8',
+    env: { ...process.env, FM_SKILL_MAX_TURNS: '3', FM_TEST_SEAM: '1', FM_TYPESAFE_TEST_ENDPOINT: 'http://127.0.0.1:1/ts', FM_OPENROUTER_TEST_ENDPOINT: 'http://127.0.0.1:1/or' },
+  });
+} catch (err) {
+  evictedConflictRc = err.status;
+  evictedConflictOut = err.stdout || '';
+}
+assert.equal(evictedConflictRc, 2, 'evicted turn id reused with different prompt must still conflict (exit 2)');
+assert.equal(JSON.parse(evictedConflictOut).status, 'conflict');
+
 // Test precision profile (0.50/0.70) vs recall profile (0.40/0.50) via mock TypeSafe server
 // returning p(opt-skill)=0.60 (picked under recall >=0.50, rejected under precision <0.70)
 // and p(mand-skill)=0.45 (picked under recall >=0.40, rejected under precision <0.50).
@@ -313,6 +336,14 @@ if grep -qx 'x-existing: yes' <<<"$tc_hdr_out" &&
   pass "S2-A fm-teamclaude-launch.sh appends custom headers, preserves existing headers, and unsets internal vars"
 else
   fail "S2-A fm-teamclaude-launch.sh header injection mismatch: $tc_hdr_out"
+fi
+
+if PATH="$TC_STUB_DIR:$PATH" STUB_TC_CAP=0 \
+  FM_TC_ZERO_CTX_SKILLS=1 FM_TC_SKILL_HANDOFF_DIR="/tmp/fm-handoff-test" \
+  bash "$ROOT/bin/fm-teamclaude-launch.sh" --exec true 2>/dev/null; then
+  fail "S2-A fm-teamclaude-launch.sh must refuse to launch when FM_TC_ZERO_CTX_SKILLS=1 and proxy lacks capability"
+else
+  pass "S2-A fm-teamclaude-launch.sh re-verifies zeroContextSkills at launch time and fails closed when absent"
 fi
 
 # Hook proxy handoff mode writes 0600 FM-SKILL-INJECT-V1 file with >12 KB skill inline and returns marker.

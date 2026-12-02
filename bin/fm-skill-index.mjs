@@ -383,33 +383,57 @@ export function defaultCachePath(homeDir = os.homedir()) {
   return path.join(homeDir, '.cache', 'fm-skills', 'index.v1.json');
 }
 
+const FALLBACK_MANDATORY_TRIGGERS = [
+  { id: 'stale-wake', pattern: '\\bstale:', flags: 'i', skills: ['stuck-crewmate-recovery'] },
+  { id: 'check-wake', pattern: '\\bcheck:', flags: 'i', skills: ['check-result-handling'] },
+  { id: 'procevent-wake', pattern: '\\bprocevent\\b', flags: 'i', skills: ['process-event-sources'] },
+  { id: 'ask-user-finding', pattern: '\\bask-user\\b', flags: 'i', skills: ['ask-user-authority', 'validation-supervision'] },
+  { id: 'secondmate', pattern: '\\bsecondmate\\b', flags: 'i', skills: ['secondmate-provisioning'] },
+  {
+    id: 'bootstrap-diagnostics',
+    pattern: '\\b(MISSING|MISSING_MANUAL|NEEDS_GH_AUTH|FLEET_SYNC|SECONDMATE_SYNC|STARTUP_MEMORY_BUDGET)\\b',
+    flags: '',
+    skills: ['bootstrap-diagnostics'],
+  },
+  { id: 'no-mistakes', pattern: '\\bno-mistakes\\b', flags: 'i', skills: ['no-mistakes'] },
+  { id: 'quota-array-dispatch', pattern: '\\b(quota-axi|spendPriority)\\b', flags: 'i', skills: ['quota-axi', 'quota-array-dispatch'] },
+];
+
 export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
   const triggerPath = path.join(path.resolve(fmRoot), '.agents', 'skills', 'agent-skill-trigger-index', 'triggers.json');
+  const fallback = (reason) => ({
+    path: triggerPath,
+    content_sha256: `fallback:${reason}`,
+    triggers: FALLBACK_MANDATORY_TRIGGERS.map((t) => ({ ...t, skills: [...t.skills] })),
+  });
   let st;
   try {
     st = fs.lstatSync(triggerPath);
-    if (!st.isFile() || st.isSymbolicLink()) return { path: triggerPath, mtime_ms: 0, triggers: [] };
+    if (!st.isFile() || st.isSymbolicLink()) return fallback('absent');
   } catch {
-    return { path: triggerPath, mtime_ms: 0, triggers: [] };
+    return fallback('absent');
   }
-  const raw = fs.readFileSync(triggerPath, 'utf8');
-  const parsed = JSON.parse(raw);
-  if (!parsed || parsed.schema !== 'fm-mandatory-triggers.v1' || !Array.isArray(parsed.triggers)) {
-    throw new Error(`Invalid mandatory trigger manifest at ${triggerPath}`);
-  }
-  const compiled = [];
-  for (const entry of parsed.triggers) {
-    if (!entry || typeof entry.id !== 'string' || typeof entry.pattern !== 'string' || !Array.isArray(entry.skills)) {
-      throw new Error(`Invalid trigger entry in ${triggerPath}`);
+  try {
+    const raw = fs.readFileSync(triggerPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.schema !== 'fm-mandatory-triggers.v1' || !Array.isArray(parsed.triggers)) {
+      return fallback('invalid_schema');
     }
-    const flags = typeof entry.flags === 'string' ? entry.flags : '';
-    // Validate regex syntax at index-build time so corrupt patterns fail closed early.
-    new RegExp(entry.pattern, flags);
-    const skills = entry.skills.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
-    if (!skills.length) throw new Error(`Trigger ${entry.id} in ${triggerPath} has no skills`);
-    compiled.push({ id: entry.id, pattern: entry.pattern, flags, skills });
+    const compiled = [];
+    for (const entry of parsed.triggers) {
+      if (!entry || typeof entry.id !== 'string' || typeof entry.pattern !== 'string' || !Array.isArray(entry.skills)) {
+        return fallback('invalid_entry');
+      }
+      const flags = typeof entry.flags === 'string' ? entry.flags : '';
+      new RegExp(entry.pattern, flags);
+      const skills = entry.skills.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
+      if (!skills.length) return fallback('empty_skills');
+      compiled.push({ id: entry.id, pattern: entry.pattern, flags, skills });
+    }
+    return { path: triggerPath, content_sha256: sha256Text(raw), triggers: compiled };
+  } catch {
+    return fallback('parse_error');
   }
-  return { path: triggerPath, mtime_ms: Math.floor(st.mtimeMs), triggers: compiled };
 }
 
 /**
@@ -434,7 +458,7 @@ export function buildSkillIndex({
 
   const authorizedRealRoots = [...new Set(roots.map((r) => r.realpath).filter(Boolean))];
   const triggerTable = loadMandatoryTriggerTable(fmRoot);
-  const signature = sha256Text(`${computeRootsSignature(roots)}\ntriggers:${triggerTable.path}:${triggerTable.mtime_ms}`);
+  const signature = sha256Text(`${computeRootsSignature(roots)}\ntriggers:${triggerTable.path}:${triggerTable.content_sha256}`);
   const resolvedCachePath = cachePath || defaultCachePath(homeDir);
 
   if (useCache && resolvedCachePath && fs.existsSync(resolvedCachePath)) {

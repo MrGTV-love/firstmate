@@ -294,6 +294,21 @@ function ownKeyMap(value) {
   return Object.assign(Object.create(null), value && typeof value === 'object' ? value : {});
 }
 
+function writeHandoffPayloadAtomic(handoffDir, renderedContext) {
+  const nonce = randomBytes(16).toString('hex');
+  const finalPath = path.join(handoffDir, `skill-inject-${nonce}.txt`);
+  const tmpPath = path.join(handoffDir, `.skill-inject-${nonce}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`);
+  fs.mkdirSync(handoffDir, { recursive: true, mode: 0o700 });
+  try {
+    fs.writeFileSync(tmpPath, `FM-SKILL-INJECT-V1\n${renderedContext}`, { mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmpPath, finalPath);
+  } catch (err) {
+    try { fs.rmSync(tmpPath, { force: true }); } catch {}
+    throw err;
+  }
+  return `<!-- tc-zero-ctx-skill-inject:${nonce} -->`;
+}
+
 function readSessionState(sessionFile) {
   if (!fs.existsSync(sessionFile)) {
     return {
@@ -303,6 +318,7 @@ function readSessionState(sessionFile) {
       prior_turns: [],
       turns_by_id: ownKeyMap(),
       turn_order: [],
+      evicted_turn_hashes: ownKeyMap(),
       compaction_epoch: 0,
     };
   }
@@ -318,6 +334,7 @@ function readSessionState(sessionFile) {
     prior_turns: Array.isArray(parsed.prior_turns) ? parsed.prior_turns : [],
     turns_by_id: turnsById,
     turn_order: turnOrder,
+    evicted_turn_hashes: ownKeyMap(parsed.evicted_turn_hashes),
     compaction_epoch: Number.isInteger(parsed.compaction_epoch) ? parsed.compaction_epoch : 0,
   };
 }
@@ -687,13 +704,16 @@ export async function selectTurn(req, opts = {}) {
       ? canonicalBaseRequestHash({ ...req, request_identity_sha256: req.doorbell_identity_sha256 })
       : null;
     const priorRecord = Object.hasOwn(session.turns_by_id, req.turn_id) ? session.turns_by_id[req.turn_id] : null;
+    const evictedHash = !priorRecord && Object.hasOwn(session.evicted_turn_hashes, req.turn_id)
+      ? session.evicted_turn_hashes[req.turn_id]
+      : null;
     const matchesPrior =
       priorRecord &&
       (priorRecord.request_sha256 === reqHash ||
         (Boolean(priorRecord.doorbell_sha256) &&
           priorRecord.doorbell_sha256 === doorbellHash &&
           (priorRecord.record_unopened === true || req.request_identity_unopened === true)));
-    if (priorRecord && !matchesPrior) {
+    if ((priorRecord && !matchesPrior) || (evictedHash !== null && evictedHash !== reqHash)) {
       return {
         status: 'conflict',
         reason: 'turn_id_reused_with_modified_base_request',
@@ -824,12 +844,18 @@ export async function selectTurn(req, opts = {}) {
           while (render().length > CLAUDE_CONTEXT_BUDGET && shrink()) {}
         }
       }
-      for (const d of deliveries) {
-        if (d.mode === 'inline') session.injected_skills[d.name] = { content_sha256: d.content_sha256, turn_id: req.turn_id };
-      }
       const renderedContext = render();
       if (req.harness === 'claude' && renderedContext.length > CLAUDE_CONTEXT_BUDGET) {
         throw new Error(`rendered context is ${renderedContext.length} characters, over the ${CLAUDE_CONTEXT_BUDGET} limit`);
+      }
+      let handoffMarker = null;
+      if (opts.handoffDir && renderedContext) {
+        handoffMarker = writeHandoffPayloadAtomic(opts.handoffDir, renderedContext);
+      }
+      // Record inline delivery only after the handoff payload (when used) is durably written,
+      // and never when a bounded overflow summary replaced inline bodies with read instructions.
+      for (const d of deliveries) {
+        if (!summary && d.mode === 'inline') session.injected_skills[d.name] = { content_sha256: d.content_sha256, turn_id: req.turn_id };
       }
       return {
         ...fields,
@@ -839,6 +865,7 @@ export async function selectTurn(req, opts = {}) {
         deactivated_skills: deactivated,
         degraded_banner: banner(),
         ...(summary?.manifestPath ? { overflow_manifest_path: summary.manifestPath } : {}),
+        ...(handoffMarker ? { handoff_marker: handoffMarker } : {}),
         deliveries: deliveries.map(({ body, ...rest }) => ({ ...rest, chars: rest.mode === 'inline' ? body.length : 112 })),
         refused,
         rendered_context: renderedContext,
@@ -892,7 +919,13 @@ export async function selectTurn(req, opts = {}) {
       if (!turnOrder.includes(req.turn_id)) turnOrder.push(req.turn_id);
       while (turnOrder.length > MAX_RETAINED_TURNS) {
         const evicted = turnOrder.shift();
-        if (evicted !== undefined && evicted !== req.turn_id) delete session.turns_by_id[evicted];
+        if (evicted !== undefined && evicted !== req.turn_id) {
+          const oldRec = session.turns_by_id[evicted];
+          if (oldRec && typeof oldRec.request_sha256 === 'string') {
+            session.evicted_turn_hashes[evicted] = oldRec.request_sha256;
+          }
+          delete session.turns_by_id[evicted];
+        }
       }
       session.turn_order = turnOrder;
       writeSessionStateAtomic(sessionFile, session);
@@ -1162,7 +1195,7 @@ function printHelp() {
     'Usage:\n' +
     '  node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>\n' +
     '       --harness <claude|claude-proxy|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]\n' +
-    '       [--config-dir <dir>] [--state-dir <dir>] [--overflow-dir <dir>] [--cache <path>]\n' +
+    '       [--config-dir <dir>] [--state-dir <dir>] [--overflow-dir <dir>] [--handoff-dir <dir>] [--cache <path>]\n' +
     '       [--no-cache] [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]\n' +
     '       [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>]\n' +
     '       [--doorbell-identity-sha256 <64-hex>] [--request-identity-unopened] < turn.json\n' +
@@ -1189,6 +1222,7 @@ function parseCliArgs(argv) {
     configDir: null,
     stateDir: null,
     overflowDir: null,
+    handoffDir: null,
     cachePath: null,
     profile: null,
     forcePrivacyDegraded: null,
@@ -1211,6 +1245,7 @@ function parseCliArgs(argv) {
     else if (a === '--config-dir') opts.configDir = argv[++i];
     else if (a === '--state-dir') opts.stateDir = argv[++i];
     else if (a === '--overflow-dir') opts.overflowDir = argv[++i];
+    else if (a === '--handoff-dir') opts.handoffDir = argv[++i];
     else if (a === '--cache') opts.cachePath = argv[++i];
     else if (a === '--no-cache') opts.useCache = false;
     else if (a === '--profile') opts.profile = argv[++i];
@@ -1285,6 +1320,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
           configDir: opts.configDir,
           stateDir,
           overflowDir: opts.overflowDir,
+          handoffDir: opts.handoffDir,
           cachePath: opts.cachePath,
           useCache: opts.useCache,
           extraRoots: opts.extraRoots,

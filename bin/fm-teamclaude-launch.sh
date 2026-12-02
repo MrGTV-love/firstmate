@@ -105,6 +105,17 @@ apply_proxy_env() {
   [ -n "${HTTPS_PROXY:-}" ] || fail 'client environment did not set HTTPS_PROXY'
 }
 
+check_capability() {
+  local cap=$1 status_rc=0 status_json
+  status_json=$(run_teamclaude status --json 2>/dev/null) || status_rc=$?
+  if [ "$status_rc" -ne 0 ]; then
+    fm_timed_out "$status_rc" && fail 'proxy status check timed out'
+    fail 'proxy is not running or did not answer its status check (start it with: teamclaude server)'
+  fi
+  jq -e --arg cap "$cap" '.capabilities[$cap] == true' <<<"$status_json" >/dev/null 2>&1 ||
+    fail "proxy does not advertise capability '$cap'"
+}
+
 if [ "${1:-}" = --check ]; then
   [ "$#" -eq 1 ] || fail '--check accepts no Claude arguments'
   apply_proxy_env
@@ -113,17 +124,9 @@ fi
 
 if [ "${1:-}" = --check-capability ]; then
   [ "$#" -eq 2 ] && [ -n "$2" ] || fail '--check-capability requires a capability name'
-  cap=$2
   TC_BIN=$(teamclaude_bin)
   TC_DIR=$(dirname "$TC_BIN")
-  status_rc=0
-  status_json=$(run_teamclaude status --json 2>/dev/null) || status_rc=$?
-  if [ "$status_rc" -ne 0 ]; then
-    fm_timed_out "$status_rc" && fail 'proxy status check timed out'
-    fail 'proxy is not running or did not answer its status check (start it with: teamclaude server)'
-  fi
-  jq -e --arg cap "$cap" '.capabilities[$cap] == true' <<<"$status_json" >/dev/null 2>&1 ||
-    fail "proxy does not advertise capability '$cap'"
+  check_capability "$2"
   exit 0
 fi
 
@@ -135,6 +138,7 @@ else
 fi
 apply_proxy_env
 if [ "${FM_TC_ZERO_CTX_SKILLS:-0}" = 1 ]; then
+  check_capability zeroContextSkills
   tc_custom_headers=${ANTHROPIC_CUSTOM_HEADERS:-}
   if [ -n "$tc_custom_headers" ]; then
     tc_custom_headers+=$'\n'
