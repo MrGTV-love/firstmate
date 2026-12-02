@@ -1,9 +1,14 @@
+15:01  up 7 days,  5:11, 1 user, load averages: 118.10 126.28 131.27
 ok - arm_slow_cpu_start_completes
 ok - arm_late_failure_reaches_the_wake_queue_once_its_waiter_left
 ok - arm_failure_seen_by_its_waiter_is_not_queued_again
 ok - omp_slow_readiness_does_not_hold_the_wake
 ok - omp_late_successor_failure_is_surfaced
-ok - claude_slow_successor_does_not_hold_the_rewake
+not ok - claude_slow_successor_does_not_hold_the_rewake: the wake waited on the slow successor: rc=2 completed=True firstmate watcher wake - one supervision event needs a handling turn now.
+signal: task.status done: fixture peer cycle ended
+The handling successor pid=43255 is still starting; this wake is not held for it, and it keeps running to report its own result.
+Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowledgement, interruption leaves the wake durable for idempotent re-handling. This Stop hook owns watcher continuity: when the handling turn ends, the next needed cycle arms automatically - do NOT run bin/fm-watch-arm.sh after an ordinary wake.
+
 ok - claude_failed_successor_is_reported_in_the_rewake
 ok - claude_late_successor_failure_reaches_the_wake_queue
 ok - watchdog_old_beacon_preserves_progress_but_stops_proven_stall
@@ -22,10 +27,10 @@ ok - contender_preserves_productive_old_beacon_holder
 ok - attached_arm_follows_productive_holder_after_beacon_ages
 ok - attached_arm_admits_productive_already_old_holder
 ok - contender_refuses_a_proven_stalled_holder_that_survives_term
-ok - arm_attaches_to_a_holder_that_resumed_while_its_child_started
+not ok - arm_attaches_to_a_holder_that_resumed_while_its_child_started: the arm did not attach to the resumed holder: 
 ok - collector_slow_cpu_source_returns
 ok - collector_productive_total_outlives_old_alarm
 ok - python_free_runner_preserves_subtree_cpu_and_output_progress
 ok - python_free_runner_stops_true_inactivity_and_reaps_descendants
-bash tests/fm-work-progress.test.sh  92.75s user 28.20s system 46% cpu 4:17.73 total
-exit=0
+bash tests/fm-work-progress.test.sh  120.58s user 25.16s system 34% cpu 6:56.89 total
+exit=1

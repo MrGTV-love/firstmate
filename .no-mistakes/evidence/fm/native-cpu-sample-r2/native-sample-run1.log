@@ -1,9 +1,13 @@
+head: 0f588cc13ec8c34c2834abf62194e5b3cceedfc5
+host: Darwin 27.2.0
+14:55  up 7 days,  5:05, 1 user, load averages: 155.89 138.97 135.43
+ps first on PATH: /bin/ps
 ok - an idle tree stops at its limit
-ok - the idle tree was sampled without a ps start
+ok - the idle tree was sampled without a ps start while it lived
 ok - a tree that burns CPU is not stopped
-ok - the busy tree was sampled without a ps start
+ok - the busy tree was sampled without a ps start while it lived
 ok - control: with the reader off the idle tree still stops
-ok - control: with the reader off the samples start ps
+ok - control: with the reader off every sample starts ps
 ok - control: with the reader off a busy tree is not stopped
 ok - a member that cannot be read sends the sample to ps
 ok - the tree with an unreadable member still stops at its limit
@@ -17,15 +21,17 @@ ok - a busy tree is not stopped without the helper
 ok - a zombie member sends the sample to ps
 ok - the tree with a zombie member still stops at its limit
 ok - a silent tree under run --max-silent-seconds stops at its limit
-ok - the sampler thread sampled it without a ps start
+ok - the sampler thread sampled it without a ps start while it lived
 ok - control: with the reader off the silent tree still stops at its limit
-ok - control: with the reader off the sampler thread starts ps
+ok - control: with the reader off the sampler thread starts ps for every sample
 ok - an unreadable member sends the sampler thread to ps
 ok - the silent tree with an unreadable member still stops at its limit
 ok - progress-check proves an idle tree made no progress
 ok - progress-check sampled the idle tree without a ps start
 ok - control: with the reader off progress-check gives the same verdict
 ok - control: with the reader off progress-check starts ps
+ok - progress-check proves an idle tree with an unreadable member made no progress
+ok - progress-check sampled the idle tree with an unreadable member through ps
 ok - progress-check does not call a busy tree stalled
 ok - progress-check sampled the busy tree without a ps start
 ok - progress-check (off) does not call a busy tree stalled
@@ -46,5 +52,6 @@ ok - a busy tree is not stopped under that ps
 ok - a link to the system ps keeps the sample in-process
 ok - the idle tree still stops under that link
 ok - in-process rows equal the ps rows for a live tree (equal)
-bash tests/fm-duration-native-sample.test.sh  70.06s user 6.10s system 48% cpu 2:36.14 total
+bash tests/fm-duration-native-sample.test.sh  62.24s user 7.37s system 30% cpu 3:49.31 total
 exit=0
+14:59  up 7 days,  5:09, 1 user, load averages: 121.91 134.79 134.84

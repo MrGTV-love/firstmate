@@ -1,0 +1,22 @@
+14:35  up 7 days,  4:45, 1 user, load averages: 143.87 149.50 147.83
+max_silent mode='off' rc=124 ps_calls=2 elapsed=3.62 :: max_silent: "fm-duration: command produced no output for 3s (--max-silent-seconds=3) for native-sample.test; stopping; snapshot=unavailable (recording is off; rows on stderr)"
+max_silent mode='off' rc=124 ps_calls=3 elapsed=4.11 :: max_silent: "fm-duration: command produced no output for 3s (--max-silent-seconds=3) for native-sample.test; stopping; snapshot=unavailable (recording is off; rows on stderr)"
+max_silent mode='off' rc=124 ps_calls=2 elapsed=3.92 :: max_silent: "fm-duration: command produced no output for 3s (--max-silent-seconds=3) for native-sample.test; stopping; snapshot=unavailable (recording is off; rows on stderr)"
+max_silent mode='off' rc=124 ps_calls=3 elapsed=3.87 :: max_silent: "fm-duration: command produced no output for 3s (--max-silent-seconds=3) for native-sample.test; stopping; snapshot=unavailable (recording is off; rows on stderr)"
+max_silent mode='off' rc=124 ps_calls=3 elapsed=3.87 :: max_silent: "fm-duration: command produced no output for 3s (--max-silent-seconds=3) for native-sample.test; stopping; snapshot=unavailable (recording is off; rows on stderr)"
+max_silent mode='off' rc=124 ps_calls=1 elapsed=4.28 :: max_silent: "fm-duration: command produced no output for 3s (--max-silent-seconds=3) for native-sample.test; stopping; snapshot=unavailable (snapshot timed out before stop signal)"
+max_silent mode='unreadable' rc=124 ps_calls=2 elapsed=3.76 :: max_silent: "fm-duration: command produced no output for 3s (--max-silent-seconds=3) for native-sample.test; stopping; snapshot=unavailable (recording is off; rows on stderr)"
+max_silent mode='unreadable' rc=124 ps_calls=1 elapsed=6.16 :: max_silent: "fm-duration: command produced no output for 3s (--max-silent-seconds=3) for native-sample.test; stopping; snapshot=unavailable (snapshot timed out before stop signal)"
+max_silent mode='unreadable' rc=124 ps_calls=3 elapsed=10.33 :: max_silent: "fm-duration: command produced no output for 3s (--max-silent-seconds=3) for native-sample.test; stopping; snapshot=unavailable (recording is off; rows on stderr)"
+max_silent mode='' rc=124 ps_calls=0 elapsed=4.23 :: max_silent: "fm-duration: command produced no output for 3s (--max-silent-seconds=3) for native-sample.test; stopping; snapshot=unavailable (recording is off; rows on stderr)"
+max_silent mode='' rc=124 ps_calls=0 elapsed=5.89 :: max_silent: "fm-duration: command produced no output for 3s (--max-silent-seconds=3) for native-sample.test; stopping; snapshot=unavailable (snapshot timed out before stop signal)"
+--- trial: same case with limit 6 (not a change to the test)
+14:36  up 7 days,  4:46, 1 user, load averages: 134.39 145.23 146.33
+max_silent limit=6 mode='off' rc=124 ps_calls=6
+max_silent limit=6 mode='off' rc=124 ps_calls=2
+max_silent limit=6 mode='off' rc=124 ps_calls=5
+max_silent limit=6 mode='off' rc=124 ps_calls=6
+max_silent limit=6 mode='off' rc=124 ps_calls=3
+max_silent limit=6 mode='off' rc=124 ps_calls=6
+max_silent limit=6 mode='off' rc=124 ps_calls=6
+max_silent limit=6 mode='off' rc=124 ps_calls=6

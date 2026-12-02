@@ -1,0 +1,12 @@
+15:50  up 7 days,  5:59, 1 user, load averages: 56.89 59.17 61.69
+== unwrapped bin/fm-duration.py keep-going 4 -- /bin/sleep 30 ==
+system ps first on PATH: rc=124 wall=5.2s runner+descendants cpu=0.114s caller-ps starts=0
+link ps first on PATH: rc=124 wall=5.2s runner+descendants cpu=0.130s caller-ps starts=0
+shim ps first on PATH: rc=124 wall=5.6s runner+descendants cpu=0.340s caller-ps starts=5
+== reader gate probes (native_tree_rows on own pid) ==
+system ps: rows helper-loaded
+caller ps first: none helper-unloaded
+FM_PROC_ROOT_OVERRIDE set: none helper-unloaded
+== test file's non-reader branch (caller ps first on PATH) ==
+ok - the in-process reader is not used here (none unloaded)
+exit=0

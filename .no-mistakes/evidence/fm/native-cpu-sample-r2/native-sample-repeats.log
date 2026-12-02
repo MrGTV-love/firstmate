@@ -1,0 +1,24 @@
+14:59  up 7 days,  5:09, 1 user, load averages: 118.23 133.13 134.24
+== repeats: run --max-silent-seconds 9 on the ps paths (wrapper from the test file) ==
+mode=off rc=124 ps_calls=7 wall=9s
+mode=unreadable rc=124 ps_calls=7 wall=10s
+mode=off rc=124 ps_calls=7 wall=9s
+mode=unreadable rc=124 ps_calls=5 wall=10s
+mode=off rc=124 ps_calls=8 wall=9s
+mode=unreadable rc=124 ps_calls=7 wall=13s
+mode=off rc=124 ps_calls=6 wall=10s
+mode=unreadable rc=124 ps_calls=8 wall=9s
+== unwrapped product, reader on by default ==
+fm-duration.py keep-going 3 -- /bin/sleep 30 -> rc=2 wall=1s
+fm-duration.py run --max-silent-seconds 3 native-sample.test -- /bin/sleep 30 -> rc=2 wall=0s
+fm-duration.py keep-going 3 -- <7 s CPU spin> -> rc=0
+== gate probes (rows = reader answered, none = ps sample) ==
+default:                 rows loaded
+FM_PROC_ROOT_OVERRIDE set: none unloaded
+15:01  up 7 days,  5:10, 1 user, load averages: 109.87 125.43 131.10
+== unwrapped product, reader on by default (re-run: the first attempt's rc=2 lines above were my zsh harness passing the arguments as one word) ==
+fm-duration.py keep-going 3 -- /bin/sleep 30 -> rc=124 wall=4s
+no_progress: "operational-read made no output or CPU progress for 3s; stopping"
+fm-duration.py run --max-silent-seconds 3 native-sample.test -- /bin/sleep 30 -> rc=124 wall=4s
+progress: "native-sample.test elapsed=0.0s output_bytes=0 tree_cpu=0.00s"
+max_silent: "fm-duration: command produced no output for 3s (--max-silent-seconds=3) for native-sample.test; stopping; snapshot=unavailable (snapshot timed out before stop signal)"
