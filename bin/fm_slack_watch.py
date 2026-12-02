@@ -818,12 +818,27 @@ class SlackPlane:
             self.notices_handled = handled
         return progress
 
+    def _awaits_authority(self, record: Mapping[str, Any], messages: Sequence[Mapping[str, Any]], reactions: Sequence[Mapping[str, Any]]) -> bool:
+        if not self.unverified_authors:
+            return False
+        replies, _, signature, _, _ = extract_card_signals(
+            record,
+            messages,
+            reactions,
+            seen=self.owner.state['seen'],
+            team=self.owner.state.get('team', ''),
+            channel=self.owner.state.get('channel', ''),
+            allowed_authors=self.unverified_authors,
+            is_human_reactor=lambda _user: True,
+            without_authority=lambda _user: False,
+        )
+        return bool(replies or signature)
+
     def read_thread(self, occurrence: str, record: dict[str, Any], remaining: int) -> int:
         key = record['key']
         team = self.owner.state.get('team', '')
         channel = self.owner.state.get('channel', '')
         thread_msgs = self.messages(record['ts'])
-        self.read_threads.add(record['ts'])
         new_replies, reply_rejections = extract_card_replies(
             record,
             thread_msgs,
@@ -839,6 +854,11 @@ class SlackPlane:
             except (SecretCollision, SlackError, OSError, ValueError):
                 pass
         reactions = self.reactions_for(record['ts']) if record.get('reactions') and record.get('options') else []
+        if self._awaits_authority(record, thread_msgs, reactions):
+            if self.staging_only:
+                raise SlackError('dm_user_changed_with_unread_requests')
+            return remaining
+        self.read_threads.add(record['ts'])
         new_replies, taps, signature, clear_blocked, rejections = extract_card_signals(
             record,
             thread_msgs,
@@ -1245,6 +1265,8 @@ class SlackPlane:
         for thread, msgs in read:
             moved, held = False, any(row.get('thread') == thread and row.get('kind') == 'followup' for row in journal.state['pending'])
             for msg in msgs:
+                if not second and msg.get('user') in self.unverified_authors:
+                    break
                 row = None if held else self._classify_followup(thread, msg, second=second)
                 if row and row['event'] not in journal.state['seen']:
                     if limit <= 0:
@@ -1983,6 +2005,8 @@ class SlackPlane:
         self.leaving_dm()
         for thread in threads:
             for message in self.new_replies(thread, self.owner.followup_cursor(thread)):
+                if message.get('user') in self.unverified_authors:
+                    return True
                 row = self._classify_followup(thread, message, allowlisted=False)
                 if row and row['event'] not in self.owner.state['seen']:
                     return True

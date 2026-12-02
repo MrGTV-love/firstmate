@@ -11053,6 +11053,48 @@ class Round12ReviewFindingsTest(InvariantScenario):
             self.assertIn('check: slack follow-up 200.000105 to request 200.000100 from ' + delegate, known.out)
             self.assertEqual(home.state()['pending'], [])
 
+    def test_a_card_waits_while_a_delegate_signal_has_unknown_authority(self):
+        delegate = 'U0DELEGATE01'
+        for signal in ('reply', 'reaction'):
+            with self.subTest(signal=signal), self.home(scott=None, authors=','.join([INV_OWNER, delegate])) as home, \
+                    self.held_cards(home) as answers:
+                home.add_member(delegate, 'D0DELEGATE01')
+                home.cli('poll')
+                ts = next(iter(home.state()['threads'].values()))['ts']
+                home.say('900.000100', '1', user=INV_OWNER, dm=INV_OWNER_DM, thread_ts=ts)
+                if signal == 'reply':
+                    home.say('900.000200', '2', user=delegate, dm=INV_OWNER_DM, thread_ts=ts)
+                else:
+                    Invariant5Reactions.react(home, ts, 'two', user=delegate)
+
+                (home.state_dir / SECOND_FILE).write_text('{malformed')
+                unknown = home.cli('poll')
+                self.assertEqual((unknown.rc, unknown.out), (0, ''))
+                self.assertEqual(answers(), [])
+                self.assertEqual(home.state()['pending'], [])
+
+                (home.state_dir / SECOND_FILE).unlink()
+                known = home.cli('poll')
+                self.assertEqual(known.rc, 0)
+                self.assertIn('conflicting signals', known.out)
+                self.assertEqual(answers(), [])
+
+    def test_an_unstaged_delegate_follow_up_is_not_skipped_while_authority_is_unknown(self):
+        delegate = 'U0DELEGATE01'
+        with self.home(scott=None, authors=','.join([INV_OWNER, delegate])) as home:
+            home.say('200.000100', 'owner req', user=INV_OWNER, dm=INV_OWNER_DM)
+            self.assertEqual(home.cli('poll').rc, 0)
+            home.say('200.000105', 'delegate follow-up', user=delegate, dm=INV_OWNER_DM, thread_ts='200.000100')
+
+            (home.state_dir / SECOND_FILE).write_text('{malformed')
+            unknown = home.cli('poll')
+            self.assertEqual((unknown.rc, unknown.out), (0, ''))
+
+            (home.state_dir / SECOND_FILE).unlink()
+            known = home.cli('poll')
+            self.assertEqual(known.rc, 0)
+            self.assertIn('check: slack follow-up 200.000105 to request 200.000100 from ' + delegate, known.out)
+
     def test_help_and_disarm_never_resolve_an_unresolvable_home(self):
         with tempfile.TemporaryDirectory() as tmp:
             loop = Path(tmp) / 'loop'
