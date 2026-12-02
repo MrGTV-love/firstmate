@@ -16,48 +16,46 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/fm-spawn-real-treehouse-helpers.sh"
 
 test_a_copy_with_a_recovered_lease_is_left_alone_and_a_clean_copy_is_taken() {
-  local id out status digest entry beside
+  local id out status digest entry beside after
   id='pool-skip-recovered-lease'
   make_real_pool_case recovered-lease "$id" 4
   make_recovered_lease "${REAL_SLOTS[0]}"
-  digest=$(own_digest "${REAL_SLOTS[0]}") || fail "the slot could not be read before the spawn"
+  digest=$(passed_over_digest "${REAL_SLOTS[0]}" "$id") || fail "the slot could not be read before the spawn"
   entry="$CASE_DIR/entry.before"; save_entry "${REAL_SLOTS[0]}" "$entry"
   beside=$(slot_neighbourhood "${REAL_SLOTS[0]}") || fail "the slot folder could not be read before the spawn"
 
   out=$(run_spawn "$id" --mode no-mistakes --yolo off)
   status=$?
   expect_code 0 "$status" "a copy that carries a recovered lease should be passed over and a clean copy used"$'\n'"$out"
-  assert_contains "$out" "skipped: copy ${REAL_SLOTS[0]} already carries another holder's lease" "the pass-over was not reported"
-  assert_contains "$out" "recovered: state file was corrupt or truncated" "the report did not name the lease holder"
-  assert_contains "$out" "copies left untouched" "the listing did not name the untouched copy"
   assert_grep "worktree=${REAL_SLOTS[1]}" "$HOME_DIR/state/$id.meta" "the task was not recorded on the next clean copy"
-  assert_untouched "${REAL_SLOTS[0]}" "$digest" "$entry" "$beside" "the recovered-lease copy"
-  assert_grep "${REAL_SLOTS[0]}" "$HOME_DIR/data/$id/skipped-copies.tsv" "the copy was not recorded"
-  assert_grep "recovered: state file was corrupt or truncated" "$HOME_DIR/data/$id/skipped-copies.tsv" "the record did not name the lease holder"
-  ! grep -Fq "firstmate-skipped:$id" "$HOME_DIR/data/$id/skipped-copies.tsv" || fail "the record claims a lease this home never took"
+  after=$(passed_over_digest "${REAL_SLOTS[0]}" "$id") || fail "the slot could not be read after the spawn"
+  assert_untouched "${REAL_SLOTS[0]}" "$digest" "$entry" "$beside" "the recovered-lease copy" "$after"
+  assert_leased_to_task "${REAL_SLOTS[1]}" "$id" "the next clean copy"
   ! grep -Eq '^(lease|return|destroy|prune|enter)( |$)' "$SKIP_LOG" || fail "the spawn leased, returned or removed a copy: $(grep -E '^(lease|return|destroy|prune|enter)' "$SKIP_LOG")"
-  [ "$(cat "$CASE_DIR/get-count")" = 2 ] || fail "treehouse get was not typed exactly twice"
+  assert_one_programmatic_get "a recovered-lease copy"
   [ "$(git -C "${REAL_SLOTS[1]}" rev-parse HEAD)" = "$(git -C "${REAL_SLOTS[1]}" rev-parse origin/main)" ] \
     || fail "the clean copy was not moved to origin's tip"
   pass "a recovered-lease copy is passed over untouched and the task runs in the next clean copy"
 }
 
 test_a_copy_leased_by_another_holder_is_left_alone_and_a_clean_copy_is_taken() {
-  local id out status digest entry beside
+  local id out status digest entry beside after
   id='pool-skip-other-holder'
   make_real_pool_case other-holder "$id" 3
   printf 'work in progress\n' >> "${REAL_SLOTS[0]}/README.md"
   real_th lease --path "${REAL_SLOTS[0]}" --lease-holder other-task >/dev/null 2>&1 || fail "the other holder's lease could not be made"
-  digest=$(own_digest "${REAL_SLOTS[0]}") || fail "the slot could not be read before the spawn"
+  digest=$(passed_over_digest "${REAL_SLOTS[0]}" "$id") || fail "the slot could not be read before the spawn"
   entry="$CASE_DIR/entry.before"; save_entry "${REAL_SLOTS[0]}" "$entry"
   beside=$(slot_neighbourhood "${REAL_SLOTS[0]}") || fail "the slot folder could not be read before the spawn"
 
   out=$(run_spawn "$id" --mode no-mistakes --yolo off)
   status=$?
   expect_code 0 "$status" "a copy leased by another holder should be passed over"$'\n'"$out"
-  assert_contains "$out" "holder: other-task" "the report did not name the other holder"
   assert_grep "worktree=${REAL_SLOTS[1]}" "$HOME_DIR/state/$id.meta" "the task was not recorded on the next clean copy"
-  assert_untouched "${REAL_SLOTS[0]}" "$digest" "$entry" "$beside" "the other holder's copy"
+  after=$(passed_over_digest "${REAL_SLOTS[0]}" "$id") || fail "the slot could not be read after the spawn"
+  assert_untouched "${REAL_SLOTS[0]}" "$digest" "$entry" "$beside" "the other holder's copy" "$after"
+  [ "$(state_entry "${REAL_SLOTS[0]}" | jq -r '.lease_holder')" = other-task ] || fail "the other holder's lease did not survive"
+  assert_leased_to_task "${REAL_SLOTS[1]}" "$id" "the next clean copy"
   ! grep -Eq '^(lease|return|destroy|prune|enter)( |$)' "$SKIP_LOG" || fail "the spawn leased, returned or removed a copy"
   pass "a copy leased by another holder is passed over untouched too"
 }
@@ -229,8 +227,8 @@ test_a_clean_unleased_copy_goes_on_to_the_claim_and_is_used() {
   status=$?
   expect_code 0 "$status" "a clean, positively unleased copy should be used"$'\n'"$out"
   assert_grep "worktree=${REAL_SLOTS[0]}" "$HOME_DIR/state/$id.meta" "the clean copy was not used"
-  [ "$(cat "$CASE_DIR/get-count")" = 1 ] || fail "a second copy was requested for a clean unleased copy"
-  assert_not_contains "$out" "copies left untouched" "a clean unleased copy was reported as passed over"
+  assert_one_programmatic_get "a clean unleased copy"
+  assert_leased_to_task "${REAL_SLOTS[0]}" "$id" "the clean copy"
   pass "a clean copy whose one pool row is positively unleased is claimed and used, as before"
 }
 

@@ -41,6 +41,24 @@ make_real_pool_case() {
   install_real_treehouse
 }
 
+# assert_leased_to_task <slot> <id> <label>: the pool state shows <slot> leased to this home's task, under the holder
+# `<canonical-home>:<id>` the spawn asks the real treehouse for.
+assert_leased_to_task() {
+  local want got
+  want="$(CDPATH='' cd -- "$HOME_DIR" && pwd -P):$2"
+  got=$(state_entry "$1" | jq -r '.lease_holder // empty')
+  [ "$got" = "$want" ] || fail "$3 is not leased to this task (holder: '${got:-none}', wanted '$want')"
+}
+
+# assert_one_programmatic_get <label>: the spawn asked the treehouse for a copy exactly once, by program (`get --lease`
+# in the call log), and typed no `treehouse get` into the pane.
+assert_one_programmatic_get() {
+  local calls
+  calls=$(grep -c -- '^get --lease --lease-holder ' "$SKIP_LOG" || true)
+  [ "$calls" = 1 ] || fail "$1: the spawn asked the treehouse for a copy $calls times, not once: $(cat "$SKIP_LOG")"
+  [ "$(cat "$CASE_DIR/get-count")" = 0 ] || fail "$1: a treehouse get was typed into the pane"
+}
+
 # pool_state_file <slot>: the pool's state file for a slot.
 pool_state_file() { printf '%s/treehouse-state.json\n' "$(dirname "$(dirname "$1")")"; }
 
@@ -214,6 +232,15 @@ own_digest() {
   stat=$(tree_stat_digest "$1") || return 1
   [ -n "$stat" ] || return 1
   printf '%s\n' "$stat"
+}
+
+# passed_over_digest <slot> <id>: own_digest without the two things a spawn that takes ANOTHER copy by program must change in
+# the shared pool: the pool state file (the real treehouse rewrites it to lease the taken copy; the passed-over copy's own
+# entry is still compared byte for byte by assert_untouched) and the task's own branch ref refs/heads/fm/<id>.
+passed_over_digest() {
+  local all tab=$'\t'
+  all=$(own_digest "$1") || return 1
+  printf '%s\n' "$all" | grep -v -F -e "refs/heads/fm/$2$tab" -e "$(pool_state_file "$1")$tab" || [ "$?" = 1 ]
 }
 
 # assert_entry_unchanged <slot> <entry-file> <label>: the slot's raw state entry still equals the bytes kept in <entry-file>.

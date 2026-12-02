@@ -93,7 +93,8 @@ make_skip_case() {
 }
 
 # make_skip_transport: with SKIP_SLOTS, CASE_DIR and FAKEBIN_DIR set, a tmux whose pane enters the next slot each time
-# `treehouse get` is typed into it (staying put once the slots run out), and a treehouse stub that logs its calls.
+# `treehouse get` is typed into it (staying put once the slots run out) and enters the copy a typed `cd -- '<copy>'` names,
+# and a treehouse stub that logs its calls.
 make_skip_transport() {
   local real_tmux
   printf '%s\n' "${SKIP_SLOTS[@]}" > "$CASE_DIR/slots"
@@ -115,6 +116,12 @@ case "\$*" in
     line=\$(sed -n "\${n}p" '$CASE_DIR/slots')
     # Once the slots run out the pane stays where it is, as a real pane does while a get finds no copy.
     [ -z "\$line" ] || printf '%s\\n' "\$line" > '$CASE_DIR/panepath'
+    exit 0 ;;
+  *send-keys*"cd -- '"*)
+    # The spawn leases a copy by program and then types \`cd -- '<copy>'\`; the pane enters that copy.
+    for a in "\$@"; do
+      case "\$a" in "cd -- '"*"'") a=\${a#"cd -- '"}; printf '%s\\n' "\${a%"'"}" > '$CASE_DIR/panepath' ;; esac
+    done
     exit 0 ;;
 esac
 exec '$real_tmux' "\$@"
