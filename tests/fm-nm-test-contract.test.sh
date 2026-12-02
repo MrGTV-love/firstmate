@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Contract: parsed .no-mistakes.yaml must leave commands.test absent or empty,
-# integrate newer main by merge (rebase.strategy: merge), and keep test
-# instructions targeted, synchronous in the foreground, and lab-bounded.
+# integrate newer main by merge (rebase.strategy: merge), opt into clean
+# base-merge fast re-attestation (ci.fast_clean_merge_reattest: true), and keep
+# test instructions targeted, synchronous in the foreground, and lab-bounded.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -41,6 +42,21 @@ puts r.is_a?(Hash) ? r["strategy"].to_s : ""
 }
 
 test_nm_integrates_main_by_merge
+
+test_nm_enables_fast_clean_merge_reattest() {
+  command -v ruby >/dev/null 2>&1 \
+    || fail "ruby is required to parse .no-mistakes.yaml for this contract"
+  local val
+  val=$(ruby -ryaml -e '
+doc = YAML.load_file(ARGV[0]) || {}
+ci = doc["ci"]
+puts ci.is_a?(Hash) && ci["fast_clean_merge_reattest"] == true ? "true" : ""
+' "$NM") || fail "failed to parse .no-mistakes.yaml as YAML"
+  [ "$val" = "true" ] || fail "ci.fast_clean_merge_reattest must be true so clean base merges can fast re-attest; got: '$val'"
+  pass "no-mistakes enables ci.fast_clean_merge_reattest"
+}
+
+test_nm_enables_fast_clean_merge_reattest
 
 test_nm_test_instructions_stay_targeted_and_foreground() {
   command -v ruby >/dev/null 2>&1 \

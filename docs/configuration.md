@@ -1760,6 +1760,8 @@ The [`firstmate-coding-guidelines` skill](../.agents/skills/firstmate-coding-gui
 It also sets `rebase: strategy: merge`, so the rebase step merges newer main instead of rewriting the submitted commits; no-mistakes honors that setting only from the default-branch copy, and [`tests/fm-nm-test-contract.test.sh`](../tests/fm-nm-test-contract.test.sh) pins it.
 [Event-driven supervision](architecture.md#event-driven-supervision) owns its effect on run binding and the CI conflict-repair path it does not cover.
 
+It also sets `ci.fast_clean_merge_reattest: true`, so a proven clean two-parent merge of newer main over an already-attested head skips local Review, Test, and Document and runs deterministic Lint, Push, PR re-attestation, and remote CI instead; no-mistakes honors that setting only from the default-branch copy, and [`tests/fm-nm-test-contract.test.sh`](../tests/fm-nm-test-contract.test.sh) pins it.
+
 The tracked `.no-mistakes.yaml` also lists `.gitignore` and `.ignore` under `protected_paths`, so a pipeline agent's edit to either file is refused instead of committed automatically, and the run waits for an explicit operator response; the [no-mistakes protected-path reference](https://kunchenguid.github.io/no-mistakes/reference/repo-config/#protected_paths) owns the matching and refusal rules.
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the firstmate-specific local test policy and entry points.
 
