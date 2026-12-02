@@ -121,8 +121,10 @@ Pipeline starts:
     (count - 1) of no-mistakes run memory over the error-free readings of this
     host and RAM size with at least 2 runs in the root home's
     memory-readings.jsonl, so k x A + S covers every recorded k-run total. The
-    root home comes from fm_firstmate_root_home in fm-secondmate-parent-lib.sh,
-    kept once resolved, and a failed walk falls back. available and each run's
+    root home comes from root_home(), an in-process walk of the
+    .fm-secondmate-parent bindings (the same walk as fm_firstmate_root_home in
+    fm-secondmate-parent-lib.sh), kept once resolved; a failed walk holds the
+    start, naming the class reserve file it could not read. available and each run's
     resident memory come from one fm-mem-guard.py admission_sample reading,
     re-taken at most every 2 s while waiting and always taken anew at the moment
     of a grant (both backstop signals included). With no qualifying reading for A,
@@ -1188,9 +1190,9 @@ def sibling(module: str, filename: str):
 _root_home: List[Path] = []
 
 
-# One bound for the engine's local reads: the root-home walk and start_binding's git reads.
-# Ten real fm_firstmate_root_home calls from a worker checkout: maximum 0.035 s (private task evidence); fifteen
-# start_binding git reads (rev-parse --show-toplevel, rev-parse --git-common-dir, symbolic-ref) on 2026-11-15: maximum 0.01 s.
+# The bound for start_binding's git reads; the root-home walk runs in-process and starts no process to bound.
+# Fifteen start_binding git reads (rev-parse --show-toplevel, rev-parse --git-common-dir, symbolic-ref) on 2026-11-15: maximum 0.01 s.
+# The margin below is against the slower shell root-home walk this bound once covered (maximum 0.035 s, private task evidence).
 # measured: value=10 date=2026-11-01 host=Mac-Studio.local margin=285
 LOCAL_READ_TIMEOUT_SECS = 10
 
