@@ -1143,7 +1143,11 @@
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
-      "extra_triggers": []
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv"
+      ]
     },
     "tests/fm-dod-lib.test.sh": {
       "family": "pure-contract-unit",
@@ -1232,7 +1236,11 @@
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
-      "extra_triggers": []
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv"
+      ]
     },
     "tests/fm-duration-max-silent.test.sh": {
       "family": "unclassified",
@@ -1240,7 +1248,11 @@
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
-      "extra_triggers": []
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv"
+      ]
     },
     "tests/fm-duration.test.sh": {
       "family": "pure-contract-unit",
@@ -2165,11 +2177,14 @@
     },
     "tests/fm-open-loops-calibrated.test.sh": {
       "family": "pr-forge",
-      "weight_ms": null,
+      "weight_ms": 25212,
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
-      "extra_triggers": []
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py"
+      ]
     },
     "tests/fm-open-loops-delivery.test.sh": {
       "family": "pr-forge",
@@ -2949,7 +2964,7 @@
     },
     "tests/fm-review-record-calibrated.test.sh": {
       "family": "pr-forge",
-      "weight_ms": null,
+      "weight_ms": 46338,
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,

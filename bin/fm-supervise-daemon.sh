@@ -910,7 +910,7 @@ escalate_flush() {  # <state>
   buf=$(mktemp "$state/.subsuper-esc-buf.XXXXXX" 2>/dev/null) || return 1
   max_id=$(printf '%s' "$items_json" | python3 -c '
 import json, sys
-items = json.loads(sys.stdin.read() or "[]")
+items = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogateescape") or "[]")
 with open(sys.argv[1], "w", encoding="utf-8", errors="surrogateescape") as fh:
     for r in items:
         fh.write(str(r.get("item", "")) + "\n")
@@ -1215,7 +1215,7 @@ inject_wedge_alarm() {  # <state> <age-seconds>
   wedge_body=$(printf '%s' "$items_json" | python3 -c '
 import json, sys
 age, ts, last_fail = sys.argv[1:4]
-raw = sys.stdin.read()
+raw = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
 lines = [
     f"fm away-mode inject WEDGED: {age}s undelivered as of {ts}",
     f"Last delivery failure: {last_fail}",
@@ -1788,10 +1788,9 @@ forward_overdue_rows() {  # <state> <drain-output>
         | [.category, .subject, .owner, .next_action, .evidence] | @json' "$state/open-loops.json" | cksum) \
         || return 1
       identity=${identity// /:}
-      if ! _fm_daemon_store timers away --state "$state" overdue-forwarded \
-        --loop-id "$id" --identity "$identity" --resurface-secs "$resurface" >/dev/null 2>&1; then
-        escalate_add "$state" "overdue open work: ${line#  }" || return 1
-      fi
+      _fm_daemon_store timers away --state "$state" overdue-forwarded \
+        --loop-id "$id" --identity "$identity" --resurface-secs "$resurface" \
+        --item "overdue open work: ${line#  }" >/dev/null || return 1
       keep_args+=(--keep-id "$id")
     done <<EOF
 $report
@@ -1803,14 +1802,14 @@ EOF
     case "$line" in '  "'*) ;; *) continue ;; esac
     id=${line#  \"}
     id=${id%%\"*}
-    if ! FM_ESC_JSON="$items_json" FM_ESC_ID="$id" python3 -c '
+    if ! FM_ESC_ID="$id" python3 -c '
 import json, os, sys
 needle = "waiting open work: \"" + os.environ["FM_ESC_ID"] + "\","
-for r in json.loads(os.environ.get("FM_ESC_JSON", "[]") or "[]"):
+for r in json.loads(sys.stdin.read() or "[]"):
     if needle in str(r.get("item", "")):
         sys.exit(0)
 sys.exit(1)
-' 2>/dev/null; then
+' 2>/dev/null <<<"$items_json"; then
       escalate_add "$state" "waiting open work: ${line#  }" || return 1
     fi
   done <<EOF

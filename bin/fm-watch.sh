@@ -2100,7 +2100,7 @@ age_of() {  # seconds since file mtime; "due immediately" if missing
 scan_signals() {
   local exclude task sig f _seen_off _rep_m _s_found=0 _s_p
   for _s_p in "$STATE"/*.status "$STATE"/*.turn-ended; do
-    [ -e "$_s_p" ] && { _s_found=1; break; }
+    { [ -e "$_s_p" ] || [ -L "$_s_p" ]; } && { _s_found=1; break; }
   done
   [ "$_s_found" -eq 1 ] || return 0
   exclude=$(status_scan_parent_channel_exclude "$STATE")
@@ -3345,7 +3345,7 @@ memory_health_surface() {
   seen_vals=$(kv_get seen_memory_health || true)
   res=$(printf '%s' "$queue_json" | python3 -c '
 import json, os, sys
-rows = json.loads(sys.stdin.read() or "[]")
+rows = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogateescape") or "[]")
 mh = [r for r in rows if r.get("kind") == "check" and str(r.get("wake_key", "")).startswith("memory-health")]
 if not mh:
     raise SystemExit(0)

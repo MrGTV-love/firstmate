@@ -400,9 +400,9 @@ Session-lock ownership and the generation-owned terminal write remain mandatory,
 The direct-arm path still requires downtime.
 The context re-emit (`bin/fm-session-start.sh --reemit`, sources `clear` and `compact`) delegates this decision to `bin/fm-wake-drain.sh --reemit` at its presentation/mutation boundary.
 When the claim is open, the re-emit reports how many records are queued and leaves both the queue and the marker alone.
-The drain takes the queue lock before checking the claim under the ownership micro-mutex; ownership-mutex contention also defers presentation without mutation.
+The drain checks the claim under the ownership micro-mutex, which it takes without waiting; ownership-mutex contention also defers presentation without mutation.
 Deferred guard checks leave supervision episode state untouched without treating the verified fleet-lock owner as read-only or instructing it to drain from the re-emit; watcher-liveness and worktree-tangle diagnostics still run.
-Claim publication waits up to ten seconds for the queue lock before attempting the ownership micro-mutex without waiting, and releases both before arming, so transient queue writers do not abandon delivery and a new claim cannot appear between the drain's check and its queue/marker mutations.
+Claim publication takes the ownership micro-mutex without waiting, writes the claim to `state/supervision.sqlite` with a bounded wait on a busy store, and releases the mutex before arming, so transient queue writers do not abandon delivery and a new claim cannot appear between the drain's check and its queue/marker mutations.
 The ownership micro-mutex is never held across a lock wait or output.
 The handling turn the hook starts then runs the ordinary presentation drain, which enters handling, and uses the emitted `--ack-through` command only after handling completes.
 Once the claim is finished or absent and the ownership micro-mutex is available, the re-emit drains as before; homes without a Claude epoch ledger retain their ordinary drain behavior.

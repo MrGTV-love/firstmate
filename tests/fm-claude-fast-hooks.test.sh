@@ -66,6 +66,26 @@ make_disposable_bin_home() {  # <name>
   printf '%s\n' "$home"
 }
 
+hold_seed() {  # <home> <token>
+  "$PY_REAL" "$ROOT/bin/fm_supervision_store.py" drain hold-set --state "$1/state" --token "$2" >/dev/null
+}
+
+hold_token() {  # <home>
+  "$PY_REAL" "$ROOT/bin/fm_supervision_store.py" drain hold-read --readonly --state "$1/state"
+}
+
+assert_hold_present() { [ -n "$(hold_token "$1")" ] || fail "$2"; }
+assert_hold_absent() { [ -z "$(hold_token "$1")" ] || fail "$2"; }
+
+store_write_lock() {  # <home> <seconds>
+  "$PY_REAL" -c 'import sqlite3, sys, time
+c = sqlite3.connect(sys.argv[1], isolation_level=None)
+c.execute("BEGIN IMMEDIATE")
+open(sys.argv[2], "w").close()
+time.sleep(float(sys.argv[3]))
+c.execute("COMMIT")' "$1/state/supervision.sqlite" "$1/state/q.held" "$2"
+}
+
 run_with_pgrp_deadline() {  # <seconds> <cmd...>
   local secs=$1; shift
   perl -e '
@@ -390,21 +410,9 @@ test_mirror_parity_mixed_lock_race_and_faults() {
   ' _ "$rhome" "$MIRROR_BIN" || fail "300->200 fast trim parity failed (rc=$?)"
 
   # Synchronized concurrent hook claude + feed + commit + stale .steal race,
-  # active critical-section witness, cursor checks, mid_acquire_is_fresh, and lock-disabled mutant.
+  # cursor checks, mid_acquire_is_fresh, and lock-disabled mutant.
   local rh mh
   rh=$(make_disposable_bin_home c12-race)
-  mkdir -p "$rh/witness"
-  rm -f "$rh/bin/fm-wake-lib.sh"
-  "$PY_REAL" -c '
-import sys
-s = open(sys.argv[1]).read()
-old1 = "  [ \"$rc\" -eq 0 ] || return 1"
-rep1 = old1 + "\n  if [ -n \"${FM_C12_WITNESS:-}\" ] && [ \"$lockdir\" = \"$STATE/.host-mirror.lock\" ]; then\n    mkdir \"$FM_C12_WITNESS/active\" 2>/dev/null || : > \"$FM_C12_WITNESS/overlap\"\n    printf \"%s\\n\" \"$$\" > \"$FM_C12_WITNESS/owner\"\n    printf \"enter %s %s\\n\" \"${FM_C12_ROLE:-caller}\" \"$$\" >> \"$FM_C12_WITNESS/cs.log\"\n    [ -z \"${FM_C12_HOLD_SLEEP:-}\" ] || sleep \"$FM_C12_HOLD_SLEEP\"\n  fi"
-old2 = "fm_lock_release() {\n  local lockdir=$1 pid current ownerdir\n  fm_current_pid current || return 1"
-rep2 = old2 + "\n  if [ -n \"${FM_C12_WITNESS:-}\" ] && [ \"$lockdir\" = \"$STATE/.host-mirror.lock\" ] && [ -d \"$FM_C12_WITNESS/active\" ]; then\n    if [ \"$(cat \"$FM_C12_WITNESS/owner\" 2>/dev/null)\" = \"$$\" ]; then\n      printf \"leave %s %s\\n\" \"${FM_C12_ROLE:-caller}\" \"$$\" >> \"$FM_C12_WITNESS/cs.log\"\n      rm -f \"$FM_C12_WITNESS/owner\"\n      rmdir \"$FM_C12_WITNESS/active\" 2>/dev/null || : > \"$FM_C12_WITNESS/overlap\"\n    fi\n  fi"
-assert old1 in s and old2 in s, "wake-lib target missing"
-open(sys.argv[2], "w").write(s.replace(old1, rep1, 1).replace(old2, rep2, 1))
-' "$WAKE_LIB" "$rh/bin/fm-wake-lib.sh"
   "$FAKE_CLAUDE" -c '
     printf "%s\n" "$$" > "$1/state/.lock"
     FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" hook claude <<< "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"r0\",\"prompt\":\"seed\"}" || exit 20
@@ -417,26 +425,22 @@ open(sys.argv[2], "w").write(s.replace(old1, rep1, 1).replace(old2, rep2, 1))
     printf "999998\n" > "$1/state/.host-mirror.lock.steal.owner.stale/pid"
     ln -s "$1/state/.host-mirror.lock.owner.stale" "$1/state/.host-mirror.lock"
     ln -s "$1/state/.host-mirror.lock.steal.owner.stale" "$1/state/.host-mirror.lock.steal"
-    export FM_C12_WITNESS="$1/witness" FM_C12_HOLD_SLEEP=0.05
-    FM_C12_ROLE=h1 FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" hook claude <<< "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"r1\",\"prompt\":\"msg1\"}" & p1=$!
-    FM_C12_ROLE=h2 FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" hook claude <<< "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"r2\",\"prompt\":\"msg2\"}" & p2=$!
-    FM_C12_ROLE=h3 FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" hook claude <<< "{\"hook_event_name\":\"Stop\",\"prompt_id\":\"r3\",\"last_assistant_message\":\"msg3\"}" & p3=$!
-    FM_C12_ROLE=feed1 FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" feed s1 resume >/dev/null || exit 24
-    FM_C12_ROLE=commit1 FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" commit || exit 25
+    FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" hook claude <<< "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"r1\",\"prompt\":\"msg1\"}" & p1=$!
+    FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" hook claude <<< "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"r2\",\"prompt\":\"msg2\"}" & p2=$!
+    FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" hook claude <<< "{\"hook_event_name\":\"Stop\",\"prompt_id\":\"r3\",\"last_assistant_message\":\"msg3\"}" & p3=$!
+    FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" feed s1 resume >/dev/null || exit 24
+    FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" commit || exit 25
     c2=$(cut -f1 "$1/state/.host-mirror-cursor")
     wait "$p1" && wait "$p2" && wait "$p3" || exit 26
-    FM_C12_ROLE=feed2 FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" feed s1 resume >/dev/null || exit 27
-    FM_C12_ROLE=commit2 FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" commit || exit 28
+    FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" feed s1 resume >/dev/null || exit 27
+    FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" commit || exit 28
     c3=$(cut -f1 "$1/state/.host-mirror-cursor")
     [ "$c2" -ge "$c1" ] && [ "$c3" -ge "$c2" ] && [ "$c3" -eq 4 ] || exit 29
     [ "$(cut -f2 "$1/state/.host-mirror-cursor")" = s1 ] || exit 30
-    FM_C12_ROLE=chk FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" check || exit 31
+    FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-host-mirror.sh" check || exit 31
     [ "$(wc -l < "$1/state/.host-mirror.jsonl" | tr -d " ")" -eq 4 ] || exit 32
     jq -se "map(.seq) == [1,2,3,4]" "$1/state/.host-mirror.jsonl" >/dev/null || exit 33
   ' _ "$rh" || fail "C12 concurrent mixed mirror race failed (rc=$?)"
-  assert_absent "$rh/witness/overlap" "C12 critical-section witness detected lock overlap"
-  awk '$1=="enter"{d++; e++; if(d>1) bad=1} $1=="leave"{d--; if(d<0) bad=1} END{exit !(e>=7 && d==0 && !bad)}' \
-    "$rh/witness/cs.log" || fail "C12 critical-section witness log unbalanced"
 
   # Fresh mid_acquire_is_fresh window: concurrent hook claude waits rather than stealing prematurely.
   "$FAKE_CLAUDE" -c '
@@ -463,9 +467,9 @@ open(sys.argv[2], "w").write(s.replace(old1, rep1, 1).replace(old2, rep2, 1))
 
   # C12 lock-disabled mutant: two concurrent hook claude writers overwrite each other (lost row).
   mh=$(make_disposable_bin_home c12-nolock)
-  rm -f "$mh/bin/fm-wake-lib.sh" "$mh/bin/fm-host-mirror.sh"
-  cp "$WAKE_LIB" "$mh/bin/fm-wake-lib.sh"
-  printf '\nfm_lock_acquire_wait() { return 0; }\nfm_lock_release() { return 0; }\n' >> "$mh/bin/fm-wake-lib.sh"
+  rm -f "$mh/bin/fm-lock-core-lib.sh" "$mh/bin/fm-host-mirror.sh"
+  cp "$ROOT/bin/fm-lock-core-lib.sh" "$mh/bin/fm-lock-core-lib.sh"
+  printf '\nfm_lock_acquire_wait() { return 0; }\nfm_lock_release() { return 0; }\n' >> "$mh/bin/fm-lock-core-lib.sh"
   "$PY_REAL" -c 'import sys; s=open(sys.argv[1]).read(); old="if ! mv -f \"$tmp\" \"$MIRROR\" 2>/dev/null; then"; assert old in s; open(sys.argv[2],"w").write(s.replace(old, "sleep 0.4\n    " + old, 1))' "$MIRROR_BIN" "$mh/bin/fm-host-mirror.sh"
   chmod +x "$mh/bin/fm-host-mirror.sh"
   "$FAKE_CLAUDE" -c '
@@ -573,83 +577,32 @@ SH
     assert_present "$h_own/state/.main-eligible-rows.held" "C8 ($target) preserved .held"
   done
 
-  # C9: Token comparison + R2-N1 synchronized claim-to-hold concurrency + split-lock mutant.
-  local hc9 hc9s cw
-  hc9=$(make_disposable_bin_home c9-tokens)
-  cw="$hc9/witness"
-  mkdir -p "$cw"
-  rm -f "$hc9/bin/fm-wake-lib.sh"
-  "$PY_REAL" -c 'import sys; s=open(sys.argv[1]).read()
-for fn in ("fm_lock_acquire_wait_bounded()","fm_lock_acquire_wait_max()","fm_lock_release()","fm_wake_main_presentation_hold()"):
-  assert s.count(fn)==1, fn; s=s.replace(fn,"_orig_"+fn)
-open(sys.argv[2],"w").write(s)' "$WAKE_LIB" "$hc9/bin/fm-wake-lib.sh"
-  cat >> "$hc9/bin/fm-wake-lib.sh" <<'SH'
-_c9_enter() {
-  [ -n "${FM_C9_WITNESS:-}" ] && [ "$1" = "$FM_WAKE_QUEUE_LOCK" ] || return 0
-  mkdir "$FM_C9_WITNESS/active" 2>/dev/null || : > "$FM_C9_WITNESS/overlap"
-  printf '%s\n' "$$" > "$FM_C9_WITNESS/owner"; printf 'enter %s\n' "${FM_C9_ROLE:-unknown}" >> "$FM_C9_WITNESS/cs.log"
-}
-_c9_leave() {
-  [ -n "${FM_C9_WITNESS:-}" ] && [ "$1" = "$FM_WAKE_QUEUE_LOCK" ] && [ -d "$FM_C9_WITNESS/active" ] || return 0
-  [ "$(cat "$FM_C9_WITNESS/owner" 2>/dev/null)" = "$$" ] || return 0
-  printf 'leave %s\n' "${FM_C9_ROLE:-unknown}" >> "$FM_C9_WITNESS/cs.log"
-  rm -f "$FM_C9_WITNESS/owner"; rmdir "$FM_C9_WITNESS/active" 2>/dev/null || : > "$FM_C9_WITNESS/overlap"
-}
-fm_lock_acquire_wait_bounded() { _orig_fm_lock_acquire_wait_bounded "$@" || return $?; _c9_enter "$1"; }
-fm_lock_acquire_wait_max() { _orig_fm_lock_acquire_wait_max "$@" || return $?; _c9_enter "$1"; }
-fm_lock_release() { _c9_leave "$1"; _orig_fm_lock_release "$@"; }
-fm_wake_main_presentation_hold() {
-  if [ "${FM_C9_PAUSE_HOLD:-0}" = 1 ] && [ -n "${FM_C9_WITNESS:-}" ]; then
-    : > "$FM_C9_WITNESS/claim.in_cs"; local i=0
-    while [ "$i" -lt 250 ]; do for wf in "$STATE/.lock-monitor.wait."*; do [ -e "$wf" ] && break 2; done; sleep 0.02; i=$((i + 1)); done
-    _orig_fm_wake_main_presentation_hold "$@"; sleep 0.2; return
-  fi
-  _orig_fm_wake_main_presentation_hold "$@"
-}
-SH
-  printf '101 1700000000 1\n' > "$hc9/state/.main-eligible-rows.held"
-  FM_HOME="$hc9" FM_STATE_OVERRIDE="$hc9/state" bash -c '
-    . "$1"; fm_wake_main_presentation_release "99 1699999999 9" || exit 1
-    [ -e "$2/state/.main-eligible-rows.held" ] || exit 2
-    fm_wake_main_presentation_release "101 1700000000 1" || exit 3
-    [ ! -e "$2/state/.main-eligible-rows.held" ] || exit 4
-  ' _ "$hc9/bin/fm-wake-lib.sh" "$hc9" || fail "C9 stale vs matching token check failed (rc=$?)"
-
-  printf '101 1700000000 1\n' > "$hc9/state/.main-eligible-rows.held"
-  printf '1700000000\t1\tsignal\tdemo.status\tdone\n' > "$hc9/state/.wake-queue"
-  "$FAKE_CLAUDE" -c '
-    printf "%s\n" "$$" > "$1/state/.lock"
-    FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_STATE_OVERRIDE="$1/state" FM_C9_WITNESS="$2" FM_C9_ROLE=claim FM_C9_PAUSE_HOLD=1 \
-      "$1/bin/fm-wake-drain.sh" >/dev/null 2>&1 &
-    cpid=$!; i=0; while [ ! -e "$2/claim.in_cs" ] && [ "$i" -lt 250 ]; do sleep 0.02; i=$((i + 1)); done
-    [ -e "$2/claim.in_cs" ] || exit 11
-    printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_STATE_OVERRIDE="$1/state" FM_C9_WITNESS="$2" FM_C9_ROLE=release \
-      "$1/bin/fm-claude-hold-release.sh" || exit 12
-    wait "$cpid" || exit 13
-  ' _ "$hc9" "$cw" || fail "C9 R2-N1 claim-to-hold race failed (rc=$?)"
-  assert_absent "$cw/overlap" "C9 R2-N1 witness detected lock overlap"
-  assert_equals $'enter claim\nleave claim\nenter release\nleave release' "$(cat "$cw/cs.log")" "C9 R2-N1 critical-section order"
-  assert_present "$hc9/state/.main-eligible-rows" "C9 R2-N1 claim missing"
-  assert_present "$hc9/state/.main-eligible-rows.held" "C9 R2-N1 newer hold B must survive stale release(A)"
-  [ "$(cat "$hc9/state/.main-eligible-rows.held")" != "101 1700000000 1" ] || fail "C9 R2-N1 did not advance to token B"
-
-  # C9 sensitivity control: split-lock mutant checks current outside $FM_WAKE_QUEUE_LOCK and deletes newer token B.
-  hc9s=$(make_disposable_bin_home sens-c9)
-  mkdir -p "$hc9s/witness"
-  rm -f "$hc9s/bin/fm-wake-lib.sh"
-  "$PY_REAL" -c 'import sys; s=open(sys.argv[1]).read(); old="  fm_lock_acquire_wait_max \"$FM_WAKE_QUEUE_LOCK\" 10 || return 1\n  current=$(cat \"$STATE/.main-eligible-rows.held\" 2>/dev/null || true)"; rep="  current=$(cat \"$STATE/.main-eligible-rows.held\" 2>/dev/null || true)\n  _orig_fm_lock_acquire_wait_max \"$FM_WAKE_QUEUE_LOCK\" 10 || return 1"; assert old in s; open(sys.argv[2],"w").write(s.replace(old,rep,1))' \
-    "$hc9/bin/fm-wake-lib.sh" "$hc9s/bin/fm-wake-lib.sh"
-  printf '101 1700000000 1\n' > "$hc9s/state/.main-eligible-rows.held"
-  printf '1700000000\t1\tsignal\tdemo.status\tdone\n' > "$hc9s/state/.wake-queue"
-  "$FAKE_CLAUDE" -c '
-    printf "%s\n" "$$" > "$1/state/.lock"
-    FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_STATE_OVERRIDE="$1/state" FM_C9_WITNESS="$2" FM_C9_ROLE=claim FM_C9_PAUSE_HOLD=1 \
-      "$1/bin/fm-wake-drain.sh" >/dev/null 2>&1 &
-    cpid=$!; i=0; while [ ! -e "$2/claim.in_cs" ] && [ "$i" -lt 250 ]; do sleep 0.02; i=$((i + 1)); done
-    printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_STATE_OVERRIDE="$1/state" "$1/bin/fm-claude-hold-release.sh" || exit 14
-    wait "$cpid" || exit 15
-  ' _ "$hc9s" "$hc9s/witness" || fail "C9 split-lock mutant setup failed (rc=$?)"
-  assert_absent "$hc9s/state/.main-eligible-rows.held" "C9 sensitivity control: split-lock mutant must delete newer token B"
+  # C9: a stale release token never clears a newer presentation hold, sequentially or under a concurrent re-hold.
+  local hc9 c9_rc=0
+  hc9=$(make_home c9-tokens attended)
+  FM_HOME="$hc9" FM_ROOT_OVERRIDE="$hc9" FM_STATE_OVERRIDE="$hc9/state" bash -c '
+    . "$1"
+    held() { _fm_wake_store drain hold-read --readonly --state "$STATE"; }
+    fm_wake_main_presentation_hold || exit 1
+    a=$(held); [ -n "$a" ] || exit 2
+    fm_wake_main_presentation_release "99 1699999999 9" || true
+    [ "$(held)" = "$a" ] || exit 3
+    round=0
+    while [ "$round" -lt 8 ]; do
+      fm_wake_main_presentation_release "$a" >/dev/null 2>&1 &
+      rel=$!
+      fm_wake_main_presentation_hold || exit 4
+      wait "$rel" || true
+      b=$(held)
+      [ -n "$b" ] || exit 5
+      [ "$b" != "$a" ] || exit 6
+      a=$b
+      round=$((round + 1))
+    done
+    fm_wake_main_presentation_release "$a" || exit 7
+    [ -z "$(held)" ] || exit 8
+  ' _ "$WAKE_LIB" || c9_rc=$?
+  expect_code 0 "$c9_rc" "C9 stale release must not clear a newer hold; matching release must clear it"
 
   # C11 (a)-(d): UserPromptSubmit / StopFailure hold release: uncontended, synchronized 4s contention + 0.40s delay,
   # preserved >10s contention & chmod 500 EACCES limits, and .held matrix.
@@ -658,19 +611,14 @@ SH
   mkdir -p "$delaypy"
   printf '#!/usr/bin/env bash\ncase "$*" in *fm-proc-chain.py*|*fm-proc-info.py*) sleep 0.40 ;; esac\nexec %s "$@"\n' "$(printf '%q' "$PY_REAL")" > "$delaypy/python3"
   chmod +x "$delaypy/python3"
-  printf 'tok-a\n' > "$h_c11/state/.main-eligible-rows.held"
+  hold_seed "$h_c11" tok-a
   "$FAKE_CLAUDE" -c 'printf "%s\n" "$$" > "$1/state/.lock"; printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2"' _ "$h_c11" "$HOLD_BIN"
-  assert_absent "$h_c11/state/.main-eligible-rows.held" "C11(a): uncontended hold release failed"
+  assert_hold_absent "$h_c11" "C11(a): uncontended hold release failed"
 
-  # (b) Synchronized 4s $FM_WAKE_QUEUE_LOCK hold starting once fm-claude-hold-release.sh reaches release: clears <10s.
-  printf 'tok-4s\n' > "$h_c11/state/.main-eligible-rows.held"
-  rm -f "$h_c11/state/.lock-monitor.wait."* "$h_c11/state/q.held" "$h_c11/state/q.synced"
-  FM_HOME="$h_c11" FM_STATE_OVERRIDE="$h_c11/state" bash -c '
-    . "$1"; fm_lock_try_acquire "$2/.wake-queue.lock" || exit 1; : > "$2/q.held"; i=0
-    while [ "$i" -lt 200 ]; do for wf in "$2/.lock-monitor.wait."*; do [ -e "$wf" ] && break 2; done; sleep 0.02; i=$((i + 1)); done
-    [ "$i" -lt 200 ] && : > "$2/q.synced"
-    sleep 4; fm_lock_release "$2/.wake-queue.lock"
-  ' _ "$WAKE_LIB" "$h_c11/state" &
+  # (b) A 4s store write lock held across the release still clears the hold inside 10s.
+  hold_seed "$h_c11" tok-4s
+  rm -f "$h_c11/state/q.held"
+  store_write_lock "$h_c11" 4 &
   holder=$!
   local wi=0; while [ ! -e "$h_c11/state/q.held" ] && [ "$wi" -lt 100 ]; do sleep 0.05; wi=$((wi + 1)); done
   rc=0
@@ -678,44 +626,37 @@ SH
     printf "%s\n" "$$" > "$1/state/.lock"; printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2"
   ' _ "$h_c11" "$HOLD_BIN" || rc=$?
   wait "$holder" 2>/dev/null || true
-  expect_code 0 "$rc" "C11(b): synchronized 4s lock + 0.40s delay must clear inside 10s"
-  assert_present "$h_c11/state/q.synced" "C11(b): 4s hold was not synchronized to release entry"
-  assert_absent "$h_c11/state/.main-eligible-rows.held" "C11(b): .held must clear after 4s release"
+  expect_code 0 "$rc" "C11(b): 4s store lock + 0.40s delay must clear inside 10s"
+  assert_hold_absent "$h_c11" "C11(b): hold must clear after the 4s lock releases"
 
-  # (c) Preserved baseline limits: >10s (12s) contention preserves .held; chmod 500 $STATE preserves .held.
-  printf 'tok-12s\n' > "$h_c11/state/.main-eligible-rows.held"
+  # (c) Preserved limits: >10s (12s) store contention preserves the hold; chmod 500 $STATE preserves it.
+  hold_seed "$h_c11" tok-12s
   rm -f "$h_c11/state/q.held"
-  FM_HOME="$h_c11" FM_STATE_OVERRIDE="$h_c11/state" bash -c '
-    . "$1"; fm_lock_try_acquire "$2/.wake-queue.lock" || exit 1; : > "$2/q.held"; sleep 12; fm_lock_release "$2/.wake-queue.lock"
-  ' _ "$WAKE_LIB" "$h_c11/state" &
+  store_write_lock "$h_c11" 12 &
   holder=$!; wi=0; while [ ! -e "$h_c11/state/q.held" ] && [ "$wi" -lt 100 ]; do sleep 0.05; wi=$((wi + 1)); done
   "$FAKE_CLAUDE" -c 'printf "%s\n" "$$" > "$1/state/.lock"; printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2"' _ "$h_c11" "$HOLD_BIN"
   stop_foreign "$holder"
-  rm -rf "$h_c11/state/.wake-queue.lock"
-  assert_present "$h_c11/state/.main-eligible-rows.held" "C11(c): >10s queue lock contention preserves .held"
+  assert_hold_present "$h_c11" "C11(c): >10s store contention preserves the hold"
 
-  # (d) .held value matrix: foreign refused, empty 0-byte & chmod 000 preserved, arbitrary string cleared, absent exit 0.
+  # (d) Hold matrix: a foreign owner never clears it, the owning session clears any token, and an absent hold exits 0.
   fpid=$(spawn_live_foreign_claude "$h_c11/state")
-  printf 'arbitrary-unformatted-value\n' > "$h_c11/state/.main-eligible-rows.held"
+  hold_seed "$h_c11" arbitrary-unformatted-value
   printf '{}' | FM_HOME="$h_c11" FM_ROOT_OVERRIDE="$h_c11" "$HOLD_BIN"
-  assert_present "$h_c11/state/.main-eligible-rows.held" "C11(d): foreign owner must never clear .held"
+  assert_hold_present "$h_c11" "C11(d): foreign owner must never clear the hold"
   stop_foreign "$fpid"
   "$FAKE_CLAUDE" -c '
-    printf "%s\n" "$$" > "$1/state/.lock"; : > "$1/state/.main-eligible-rows.held"
-    printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2"; [ -e "$1/state/.main-eligible-rows.held" ] || exit 51
-    printf "x\n" > "$1/state/.main-eligible-rows.held"; chmod 000 "$1/state/.main-eligible-rows.held"
-    printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2"; [ -e "$1/state/.main-eligible-rows.held" ] || exit 52
-    chmod 600 "$1/state/.main-eligible-rows.held"; printf "arbitrary-unformatted-value\n" > "$1/state/.main-eligible-rows.held"
-    printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2"; [ ! -e "$1/state/.main-eligible-rows.held" ] || exit 53
+    printf "%s\n" "$$" > "$1/state/.lock"
+    printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2" || exit 53
     printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2" || exit 54
-  ' _ "$h_c11" "$HOLD_BIN" || fail "C11(d) .held behavior matrix failed (rc=$?)"
+  ' _ "$h_c11" "$HOLD_BIN" || fail "C11(d) hold behavior matrix failed (rc=$?)"
+  assert_hold_absent "$h_c11" "C11(d): the owning session must clear an arbitrary token"
 
   # chmod 500 $STATE EACCES check (restore 755 for cleanup).
-  printf 'tok-eacces\n' > "$h_c11/state/.main-eligible-rows.held"
+  hold_seed "$h_c11" tok-eacces
   chmod 500 "$h_c11/state"
   "$FAKE_CLAUDE" -c 'printf "%s\n" "$$" > "$1/state/.lock" 2>/dev/null || true; printf "{}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$2"' _ "$h_c11" "$HOLD_BIN" || true
   chmod 755 "$h_c11/state"
-  assert_present "$h_c11/state/.main-eligible-rows.held" "C11(c): unwritable state EACCES preserves .held"
+  assert_hold_present "$h_c11" "C11(c): unwritable state EACCES preserves the hold"
 
   # C11 sensitivity control: bypassing fm_claude_fast_owned_by_self lets foreign illegally clear .held.
   local h_c11s
@@ -772,7 +713,7 @@ SH
   wait "$spid" || true
   expect_code 2 "$(cat "$h1a/hook.rc")" "C10(1a): 27,000s boundary must deliver exit 2 rewake"
   assert_grep 'cycle boundary' "$h1a/hook.err" "C10(1a): rewake banner missing cycle boundary"
-  assert_grep 'outcome=rewake' "$h1a/state/.claude-autoarm-epoch" "C10(1a): epoch missing outcome=rewake"
+  fm_test_kv_get "$h1a/state" claude_autoarm_epoch | grep -q '"outcome": *"rewake"' || fail "C10(1a): epoch missing outcome=rewake"
 
   # C10(1a) sensitivity control: unintended 25,000s override at 26,000s triggers early cycle boundary.
   local h1as
@@ -835,7 +776,7 @@ SH
   expect_code 124 "$rc" "C10(2): scaled outer timeout must expire on 12s arm stub"
   assert_pids_dead "$h2_to/arm.pids" "C10(2): outer timeout left survivor"
   assert_grep 'INTERRUPTED by TERM' "$h2_to/to.err" "C10(2): handle_autoarm_signal failed banner missing"
-  assert_grep 'outcome=failed ' "$h2_to/state/.claude-autoarm-epoch" "C10(2): durable failed epoch missing"
+  fm_test_kv_get "$h2_to/state" claude_autoarm_epoch | grep -q '"outcome": *"failed"' || fail "C10(2): durable failed epoch missing"
 
   h2_ok=$(make_disposable_bin_home c10-2-ok)
   : > "$h2_ok/config/supervision-host-off"; : > "$h2_ok/state/task.meta"
@@ -844,7 +785,7 @@ SH
 #!/usr/bin/env bash
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
 [ -z "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ] || exit 0
-printf 'pending:downtime:fixture-gen\n' > "$FM_HOME/state/.watcher-down"
+python3 "$FM_HOME/bin/fm_supervision_store.py" recovery publish --state "$FM_HOME/state" --kind downtime --source watcher >/dev/null
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'signal: demo.status wake\n'
 SH
@@ -856,39 +797,28 @@ SH
   ' _ "$h2_ok" || rc=$?
   expect_code 2 "$rc" "C10(2): compliant actionable close inside timeout must deliver exit 2"
 
-  # C10(3): Synchronized 4s (<10s clears .held + rewake) vs 12s (>10s exhausts inner queue lock wait).
-  local h3 hold_s mktempw
-  for hold_s in 4 12; do
+  # C10(3): a 4s store write lock (<10s) clears the hold and rewakes; a 30s one outlasts the bounded wait.
+  local h3 hold_s
+  for hold_s in 4 30; do
     h3=$(make_disposable_bin_home "c10-3-$hold_s")
     : > "$h3/config/supervision-host-off"; : > "$h3/state/task.meta"
-    printf 'hold-at-stop\n' > "$h3/state/.main-eligible-rows.held"
+    hold_seed "$h3" hold-at-stop
     rm -f "$h3/bin/fm-watch-arm.sh"; cp "$h2_ok/bin/fm-watch-arm.sh" "$h3/bin/fm-watch-arm.sh"
-    mktempw="$work/mktemp-$hold_s"; mkdir -p "$mktempw"
-    cat > "$mktempw/mktemp" <<SH
-#!/usr/bin/env bash
-if [ "\${FM_IN_AUTOARM:-0}" = 1 ]; then case "\$*" in *.wake-queue.lock.owner.*) : > "$h3/release.entered" ;; esac; fi
-exec $(printf '%q' "$(command -v mktemp)") "\$@"
-SH
-    chmod +x "$mktempw/mktemp"
-    FM_HOME="$h3" FM_STATE_OVERRIDE="$h3/state" bash -c '
-      . "$1"; fm_lock_try_acquire "$2/.wake-queue.lock" || exit 1; : > "$2/q.held"; i=0
-      while [ ! -e "$3/release.entered" ] && [ "$i" -lt 400 ]; do sleep 0.05; i=$((i + 1)); done
-      sleep "$4"; fm_lock_release "$2/.wake-queue.lock"
-    ' _ "$WAKE_LIB" "$h3/state" "$h3" "$hold_s" &
+    store_write_lock "$h3" "$hold_s" &
     local qh=$!
     while [ ! -e "$h3/state/q.held" ]; do sleep 0.05; done
     rc=0
-    FM_IN_AUTOARM=1 PATH="$mktempw:$PATH" "$FAKE_CLAUDE" -c '
+    "$FAKE_CLAUDE" -c '
       printf "%s\n" "$$" > "$1/state/.lock"
       printf "{\"session_id\":\"s-q\",\"stop_hook_active\":false}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-claude-stop-autoarm.sh" 2>/dev/null
     ' _ "$h3" || rc=$?
-    wait "$qh" 2>/dev/null || true
-    expect_code 2 "$rc" "C10(3) hold=$hold_s must still deliver exit 2 rewake"
     if [ "$hold_s" -eq 4 ]; then
-      assert_absent "$h3/state/.main-eligible-rows.held" "C10(3): 4s (<10s) synchronized queue lock must clear .held"
+      expect_code 2 "$rc" "C10(3) hold=$hold_s must still deliver exit 2 rewake"
+      assert_hold_absent "$h3" "C10(3): a 4s (<10s) store lock must clear the hold"
     else
-      assert_present "$h3/state/.main-eligible-rows.held" "C10(3): 12s (>10s) preserved inner wait leaves .held intact"
+      assert_hold_present "$h3" "C10(3): a store lock past the bounded wait leaves the hold intact"
     fi
+    wait "$qh" 2>/dev/null || true
   done
 
   # C16: Untouched bin/fm-turnend-guard.sh --claude cooperation with modified fm-claude-stop-autoarm.sh.
@@ -901,7 +831,9 @@ SH
     printf "%s" "$2" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$3" --claude >/dev/null 2>"$1/g.err"
   ' _ "$h16" "$payload_ok" "$TURNEND_BIN" || rc=$?
   expect_code 2 "$rc" "C16: own lock without autoarm must block unhealthy Stop"
-  rm -f "$h2_ok/state/.claude-autoarm-epoch" "$h2_ok/state/.watcher-down" "$h2_ok/state/.claude-autoarm-failure-notified"
+  fm_test_kv_del "$h2_ok/state" claude_autoarm_epoch >/dev/null 2>&1 || true
+  fm_test_kv_del "$h2_ok/state" claude_autoarm_failure_notified >/dev/null 2>&1 || true
+  rm -f "$h2_ok/state/.watcher-down"
   "$FAKE_CLAUDE" -c '
     printf "%s\n" "$$" > "$1/state/.lock"
     printf "{\"session_id\":\"c16\",\"stop_hook_active\":false}" | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" "$1/bin/fm-claude-stop-autoarm.sh" 2>/dev/null

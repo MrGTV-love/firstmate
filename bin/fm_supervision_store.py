@@ -426,6 +426,14 @@ def status_line_unstamped(line: str) -> str:
     return "".join(keep) + rest
 
 
+def status_stamp_line(line: str, epoch: int) -> str:
+    """Stamp a new status line with [at=<epoch>] as status_stamp_line in bin/fm-status-record-lib.sh does."""
+    head, sep, rest = line.partition(":")
+    if not sep or "[at=" in head:
+        return line
+    return f"{head} [at={epoch}]:{rest}"
+
+
 def status_line_at_epoch(line: str) -> Optional[int]:
     """Return integer epoch from the sole canonical [at=...] tag before colon, else None."""
     if ":" not in line:
@@ -1109,22 +1117,19 @@ def file_identity_and_size(
 
 
 def device_shifted(recorded: str, current: str) -> bool:
-    """True when only the leading device number changed between two identities."""
-    if not recorded or not current or ":" not in recorded or ":" not in current:
+    """True when two strong identities share inode and birth and differ only in device number."""
+    rec = recorded.split(":", 3)
+    cur = current.split(":", 3)
+    if len(rec) != 4 or len(cur) != 4 or rec[0] != "strong" or cur[0] != "strong":
         return False
-    rec_prefix = ""
-    cur_prefix = ""
-    rec_body = recorded
-    cur_body = current
-    if recorded.startswith(("strong:", "weak:")):
-        rec_prefix, rec_body = recorded.split(":", 1)
-    if current.startswith(("strong:", "weak:")):
-        cur_prefix, cur_body = current.split(":", 1)
-    if rec_prefix != cur_prefix or ":" not in rec_body or ":" not in cur_body:
-        return False
-    rec_dev, rec_rest = rec_body.split(":", 1)
-    cur_dev, cur_rest = cur_body.split(":", 1)
-    return rec_dev.isdigit() and cur_dev.isdigit() and rec_dev != cur_dev and rec_rest == cur_rest
+    return (
+        rec[1].isdigit()
+        and cur[1].isdigit()
+        and rec[1] != cur[1]
+        and bool(rec[2])
+        and bool(rec[3])
+        and rec[2:] == cur[2:]
+    )
 
 
 def read_status_span_bytes(
@@ -1366,11 +1371,14 @@ def _signature_differs_only_by_device(old_sig: str, new_sig: str) -> bool:
 
 
 def compute_nonstatus_sig(path: str) -> Optional[str]:
-    """Return `<size>:<mtime>` for non-status markers such as .turn-ended."""
+    """Return the `<size>:<mtime>` signature bin/fm-wake-lib.sh computes for markers such as .turn-ended."""
     try:
         st = os.stat(path)
     except OSError:
         return None
+    if sys.platform == "darwin":
+        secs, nanos = divmod(st.st_mtime_ns, 1_000_000_000)
+        return f"{st.st_size}:{secs}.{nanos:09d}"
     return f"{st.st_size}:{int(st.st_mtime)}"
 
 
@@ -1523,18 +1531,6 @@ def _read_regular_text(path: str) -> Optional[str]:
         return None
 
 
-def _unlink_if_regular(path: str) -> None:
-    try:
-        st = os.lstat(path)
-    except OSError:
-        return
-    if stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
-
-
 LEGACY_FLAG_FILE_TO_KV: dict[str, str] = {
     ".claude-autoarm-failure-notified": "claude_autoarm_failure_notified",
     ".claude-autoarm-failure-alarmed": "claude_autoarm_failure_alarmed",
@@ -1566,7 +1562,6 @@ LEGACY_SCALAR_FILE_TO_KV: dict[str, str] = {
     ".watchdog-episode": "watchdog_episode",
     ".seen-memory-health": "seen_memory_health",
     ".subsuper-unknown-acked": "subsuper_unknown_acked",
-    ".subsuper-open-work-forwarded": "subsuper_open_work_forwarded",
 }
 
 LEGACY_KV_KEY_TO_FILE: dict[str, str] = {
@@ -1598,139 +1593,158 @@ def _parse_seen_marker(content: str) -> tuple[str, int, str]:
     """Parse legacy v2 presentation/seen marker `<reported_sig>\\t<offset>@<ident>`."""
     stripped = content.strip()
     parts = stripped.split("\t")
-    if len(parts) == 3 and parts[0] == "v2":
+    if len(parts) in (2, 3) and parts[0] == "v2":
         sig = parts[1]
-        if "@" in parts[2]:
+        if len(parts) == 3 and "@" in parts[2]:
             off_s, ident = parts[2].split("@", 1)
             if off_s.isdigit():
                 return sig, int(off_s), ident
+        return sig, 0, ""
     return "", 0, ""
 
 
-def _ident_dev_ino(ident: str) -> Optional[tuple[str, str]]:
-    if not ident:
+def _read_legacy_text(path: str) -> Optional[str]:
+    """Migration read: None when absent or not a regular file; StoreError when it exists but cannot be read."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
         return None
-    body = ident
-    if body.startswith(("strong:", "weak:")):
-        body = body.split(":", 1)[1]
-    parts = body.split(":")
-    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-        return parts[0], parts[1]
-    return None
+    except OSError as exc:
+        raise StoreError(f"cannot stat legacy state {path}: {exc}") from exc
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError as exc:
+        raise StoreError(f"cannot read legacy state {path}: {exc}") from exc
 
 
-def _remove_imported_legacy_dotfiles(to_unlink: Sequence[str], note_dir: str) -> None:
-    """Remove migrated legacy dotfiles after the SQLite import transaction commits."""
-    for full_path in to_unlink:
-        _unlink_if_regular(full_path)
-    if note_dir:
+def _remove_legacy_paths(paths: Sequence[str]) -> None:
+    for path in paths:
         try:
-            os.rmdir(note_dir)
+            st = os.lstat(path)
+            if stat.S_ISDIR(st.st_mode):
+                os.rmdir(path)
+            else:
+                os.unlink(path)
         except OSError:
             pass
 
 
-def _import_legacy_dotfiles_once(conn: sqlite3.Connection, state_dir: str, now_ts: int) -> tuple[list[str], str]:
-    """Import any live legacy dotfiles into SQLite; return paths to unlink after commit."""
-    to_unlink: list[str] = []
-    # Precompute current file stats on state/*.status so imported offsets normalize safely.
-    current_status_info: dict[str, tuple[str, int]] = {}
+LEGACY_WINDOW_TIMER_FILES: tuple[tuple[str, str, str], ...] = (
+    (".stale-since-", "stale_since", "epoch"),
+    (".stale-", "stale_marker", "text"),
+    (".hash-", "pane_hash", "text"),
+    (".count-", "same_hash_count", "int"),
+    (".wedge-escalations-", "wedge_escalations", "int"),
+    (".churn-since-", "churn_since", "epoch"),
+    (".writing-since-", "writing_since", "epoch"),
+    (".writing-resurfaced-", "writing_resurfaced", "at"),
+    (".waiting-resurfaced-", "waiting_resurfaced", "scope_at"),
+    (".dead-reported-", "dead_reported", "text"),
+    (".paused-rechecked-", "paused_rechecked_at", "epoch"),
+    (".paused-resurfaced-", "paused_resurfaced", "scope_at"),
+    (".paused-", "paused_flag", "flag"),
+)
+
+LEGACY_AWAY_TIMER_FILES: tuple[tuple[str, int], ...] = (
+    (".subsuper-stale-", 0),
+    (".subsuper-paused-", 1),
+    (".subsuper-pause-until-due-", 2),
+)
+
+
+def _import_legacy_dotfiles_once(
+    conn: sqlite3.Connection,
+    state_dir: str,
+    now_ts: int,
+    publish_recovery: Callable[[sqlite3.Connection], Any],
+) -> list[str]:
+    """Import live legacy dotfiles into SQLite; return the imported paths to remove after commit."""
+    imported: list[str] = []
     try:
         entries = sorted(os.listdir(state_dir))
-    except OSError:
-        entries = []
+    except OSError as exc:
+        raise StoreError(f"cannot list state directory {state_dir}: {exc}") from exc
+
+    def _take(path: str) -> Optional[str]:
+        txt = _read_legacy_text(path)
+        if txt is not None:
+            imported.append(path)
+        return txt
+
+    def _mtime(path: str) -> int:
+        try:
+            return int(os.lstat(path).st_mtime)
+        except OSError:
+            return now_ts
+
+    def _kv_put(key: str, value: str, updated_at: int) -> None:
+        conn.execute(
+            "INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES(?, ?, ?)",
+            (key, value, updated_at),
+        )
+
+    current_status_info: dict[str, tuple[str, int]] = {}
     for name in entries:
         if name.endswith(".status"):
-            task_id = name[:-7]
             try:
                 ident, size, _ = file_identity_and_size(os.path.join(state_dir, name))
-                current_status_info[task_id] = (ident, size)
+                current_status_info[name[:-7]] = (ident, size)
             except StoreError:
                 pass
 
-    # 1. .wake-queue, .wake-queue.seq, and .wake-spill.<seq>
+    # 1. .wake-queue, .wake-queue.seq, .wake-spill.<seq>
     q_path = os.path.join(state_dir, ".wake-queue")
-    seq_path = os.path.join(state_dir, ".wake-queue.seq")
     max_seq = 0
-    q_text = _read_regular_text(q_path)
-    if q_text is not None:
-        for line in q_text.splitlines():
-            if not line.strip():
-                continue
-            fields = line.split("\t")
-            if len(fields) >= 5 and fields[0].isdigit() and fields[1].isdigit() and fields[2] in WAKE_KINDS:
-                ep = int(fields[0])
-                seq = int(fields[1])
-                kind = fields[2]
-                wkey = fields[3]
-                payload = "\t".join(fields[4:]).replace("\t", " ")
-                conn.execute(
-                    "INSERT OR REPLACE INTO wake_queue(seq, epoch, kind, wake_key, payload) VALUES(?, ?, ?, ?, ?)",
-                    (seq, ep, kind, wkey, payload),
-                )
-                if seq > max_seq:
-                    max_seq = seq
-        to_unlink.append(q_path)
+    for row in _read_legacy_wake_rows_ro(state_dir):
+        conn.execute(
+            "INSERT OR REPLACE INTO wake_queue(seq, epoch, kind, wake_key, payload) VALUES(?, ?, ?, ?, ?)",
+            (row["seq"], row["epoch"], row["kind"], row["wake_key"], row["payload"]),
+        )
+        max_seq = max(max_seq, int(row["seq"]))
+    if os.path.lexists(q_path):
+        imported.append(q_path)
 
-    seq_text = _read_regular_text(seq_path)
-    if seq_text is not None:
-        raw_seq = seq_text.strip()
-        if raw_seq.isdigit() and int(raw_seq) > max_seq:
-            max_seq = int(raw_seq)
-        to_unlink.append(seq_path)
+    seq_text = _take(os.path.join(state_dir, ".wake-queue.seq"))
+    if seq_text is not None and seq_text.strip().isdigit():
+        max_seq = max(max_seq, int(seq_text.strip()))
 
-    spill_files: list[tuple[int, str]] = []
-    for name in entries:
-        if name.startswith(".wake-spill."):
-            suf = name[len(".wake-spill.") :]
-            if suf.isdigit():
-                spill_files.append((int(suf), os.path.join(state_dir, name)))
-    spill_files.sort(key=lambda pair: (pair[0], pair[1]))
-    for _spill_num, spill_path in spill_files:
-        sp_text = _read_regular_text(spill_path)
-        if sp_text is None:
+    spilled = False
+    spill_names = [n for n in entries if n.startswith(".wake-spill.") and n[len(".wake-spill.") :].isdigit()]
+    for name in sorted(spill_names, key=lambda n: int(n[len(".wake-spill.") :])):
+        full = os.path.join(state_dir, name)
+        txt = _take(full)
+        if txt is None:
             continue
-        sp_lines = sp_text.splitlines()
-        if len(sp_lines) != 3:
-            continue
-        sp_kind = sp_lines[0].strip()
-        sp_key = re.sub(r"[\t\r\n]", " ", sp_lines[1])
-        sp_payload = re.sub(r"[\t\r\n]", " ", sp_lines[2])
-        if sp_kind not in WAKE_KINDS or not sp_key or not sp_payload:
-            continue
-        if sp_kind == "check" and ".check.sh#event:" in sp_key:
-            existing = conn.execute(
-                "SELECT seq FROM wake_queue WHERE kind = 'check' AND wake_key = ? ORDER BY seq ASC LIMIT 1",
-                (sp_key,),
+        parts = txt.split("\n")
+        if len(parts) < 3 or parts[0] not in WAKE_KINDS or not parts[1] or not parts[2]:
+            raise StoreError(f"malformed legacy wake spill {full}")
+        kind, wkey, payload = parts[0], parts[1], parts[2]
+        if (
+            kind == "check"
+            and PROCEVENT_EVENT_KEY_RE.match(wkey)
+            and conn.execute(
+                "SELECT 1 FROM wake_queue WHERE kind = 'check' AND wake_key = ? LIMIT 1", (wkey,)
             ).fetchone()
-            if existing is not None:
-                conn.execute(
-                    "UPDATE wake_queue SET epoch = ?, payload = ? WHERE seq = ?",
-                    (now_ts, sp_payload, int(existing["seq"])),
-                )
-                to_unlink.append(spill_path)
-                continue
+            is not None
+        ):
+            continue
         max_seq += 1
         conn.execute(
             "INSERT INTO wake_queue(seq, epoch, kind, wake_key, payload) VALUES(?, ?, ?, ?, ?)",
-            (max_seq, now_ts, sp_kind, sp_key, sp_payload),
+            (max_seq, now_ts, kind, wkey, payload),
         )
-        to_unlink.append(spill_path)
+        spilled = True
 
     if max_seq > 0:
-        cur_upd = conn.execute(
-            "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'wake_queue'",
-            (max_seq,),
-        )
-        if cur_upd.rowcount == 0:
-            conn.execute(
-                "INSERT INTO sqlite_sequence(name, seq) VALUES('wake_queue', ?)",
-                (max_seq,),
-            )
+        if conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'wake_queue'", (max_seq,)).rowcount == 0:
+            conn.execute("INSERT INTO sqlite_sequence(name, seq) VALUES('wake_queue', ?)", (max_seq,))
 
     # 2. .watcher-down -> recovery_episode
-    wd_path = os.path.join(state_dir, ".watcher-down")
-    wd_text = _read_regular_text(wd_path)
+    wd_text = _take(os.path.join(state_dir, ".watcher-down"))
     if wd_text is not None:
         tok = wd_text.strip()
         parts = tok.split(":", 2)
@@ -1742,26 +1756,29 @@ def _import_legacy_dotfiles_once(conn: sqlite3.Connection, state_dir: str, now_t
             "INSERT OR REPLACE INTO recovery_episode(id, status, phase, generation, updated_at) VALUES(1, ?, ?, ?, ?)",
             (st_ep, ph_ep, gen_ep, now_ts),
         )
-        to_unlink.append(wd_path)
+    if spilled:
+        publish_recovery(conn)
 
     # 3. .main-eligible-rows*, .branch-eligible-* -> actor_state + actor_claims
-    main_held_path = os.path.join(state_dir, ".main-eligible-rows.held")
-    main_hold_token = (_read_regular_text(main_held_path) or "").strip() or None
-    if os.path.exists(main_held_path):
-        to_unlink.append(main_held_path)
+    main_hold_token = (_take(os.path.join(state_dir, ".main-eligible-rows.held")) or "").strip() or None
 
-    branch_owner_path = os.path.join(state_dir, ".branch-eligible-owner")
     branch_pid = None
     branch_id = None
     branch_gen = None
-    bo_text = _read_regular_text(branch_owner_path)
+    bo_text = _take(os.path.join(state_dir, ".branch-eligible-owner"))
     if bo_text is not None:
         lines = bo_text.splitlines()
-        if len(lines) == 4 and lines[0] == "fm-branch-eligible-owner-v1" and lines[1].isdigit():
+        if (
+            len(lines) == 4
+            and lines[0] == "fm-branch-eligible-owner-v1"
+            and lines[1].isdigit()
+            and int(lines[1]) > 1
+            and lines[2]
+            and SLUG_RE.match(lines[3])
+        ):
             branch_pid = int(lines[1])
             branch_id = lines[2]
             branch_gen = lines[3]
-        to_unlink.append(branch_owner_path)
 
     if main_hold_token is not None or branch_pid is not None:
         conn.execute(
@@ -1769,8 +1786,7 @@ def _import_legacy_dotfiles_once(conn: sqlite3.Connection, state_dir: str, now_t
             (branch_pid, branch_id, branch_gen, main_hold_token),
         )
 
-    main_rows_path = os.path.join(state_dir, ".main-eligible-rows")
-    mr_text = _read_regular_text(main_rows_path)
+    mr_text = _take(os.path.join(state_dir, ".main-eligible-rows"))
     if mr_text is not None:
         for line in mr_text.splitlines():
             s = line.strip()
@@ -1779,11 +1795,9 @@ def _import_legacy_dotfiles_once(conn: sqlite3.Connection, state_dir: str, now_t
                     "INSERT OR IGNORE INTO actor_claims(seq, actor, claimed_at) SELECT seq, 'main', ? FROM wake_queue WHERE seq = ?",
                     (now_ts, int(s)),
                 )
-        to_unlink.append(main_rows_path)
 
-    br_rows_path = os.path.join(state_dir, ".branch-eligible-rows")
-    br_text = _read_regular_text(br_rows_path)
-    if br_text is not None:
+    br_text = _take(os.path.join(state_dir, ".branch-eligible-rows"))
+    if br_text is not None and branch_pid is not None:
         for line in br_text.splitlines():
             s = line.strip()
             if s.isdigit():
@@ -1791,196 +1805,135 @@ def _import_legacy_dotfiles_once(conn: sqlite3.Connection, state_dir: str, now_t
                     "INSERT OR REPLACE INTO actor_claims(seq, actor, claimed_at) SELECT seq, 'branch', ? FROM wake_queue WHERE seq = ?",
                     (now_ts, int(s)),
                 )
-        to_unlink.append(br_rows_path)
 
-    # 4. .status-presentation-cursor, .<id>.open-decisions-cursor, .<id>.outcome-backstop-cursor, seen/hb/daemon markers
-    cursors: dict[str, dict[str, Any]] = {}
+    # 4. status cursors: each legacy marker keeps its own recorded identity
+    pieces: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    sigs: dict[str, dict[str, str]] = {}
 
-    def _cur(task_id: str) -> dict[str, Any]:
-        if task_id not in cursors:
-            cursors[task_id] = {
-                "file_ident": "",
-                "presentation_offset": 0,
-                "backstop_offset": 0,
-                "fold_version": OPEN_DECISIONS_FOLD_VERSION,
-                "fold_offset": 0,
-                "open_decisions": [],
-                "wait_identity": None,
-                "watcher_seen_offset": 0,
-                "watcher_reported_sig": "",
-                "hb_surfaced_offset": 0,
-                "hb_reported_sig": "",
-                "daemon_seen_offset": 0,
-                "daemon_reported_sig": "",
-            }
-        return cursors[task_id]
+    def _piece(task_id: str, ident: str, **fields: Any) -> None:
+        pieces.setdefault(task_id, []).append((ident, fields))
 
-    pres_path = os.path.join(state_dir, ".status-presentation-cursor")
-    pres_text = _read_regular_text(pres_path)
+    def _seen(task_id: str, content: str, offset_col: str, sig_col: str) -> None:
+        sig, off, fid = _parse_seen_marker(content)
+        if sig:
+            sigs.setdefault(task_id, {})[sig_col] = sig
+        _piece(task_id, fid, **{offset_col: off})
+
+    pres_text = _take(os.path.join(state_dir, ".status-presentation-cursor"))
     if pres_text is not None:
-        conn.execute(
-            "INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES('presentation_manifest_ready', '1', ?)",
-            (now_ts,),
-        )
+        _kv_put("presentation_manifest_ready", "1", now_ts)
         for row in pres_text.splitlines():
-            if not row.strip():
-                continue
             parts = row.split("\t")
-            if len(parts) >= 3 and parts[2].isdigit():
-                tid = parts[0]
-                c = _cur(tid)
-                c["file_ident"] = parts[1]
-                c["presentation_offset"] = int(parts[2])
-                if len(parts) >= 4 and parts[3].isdigit():
-                    c["backstop_offset"] = int(parts[3])
-        to_unlink.append(pres_path)
+            if len(parts) >= 3 and parts[0] and parts[2].isdigit():
+                _piece(
+                    parts[0],
+                    parts[1],
+                    presentation_offset=int(parts[2]),
+                    backstop_offset=int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 0,
+                )
 
     for name in entries:
         full = os.path.join(state_dir, name)
         if name.startswith(".") and name.endswith(".open-decisions-cursor"):
-            tid = name[1 : -len(".open-decisions-cursor")]
-            txt = _read_regular_text(full)
+            txt = _take(full)
             if txt is not None:
-                c = _cur(tid)
-                fver = ""
-                off = 0
-                fid = ""
-                items: list[dict[str, Any]] = []
-                in_body = False
-                for ln in txt.splitlines():
-                    if not in_body and ln.startswith("version="):
-                        fver = ln[len("version=") :]
-                    elif not in_body and ln.startswith("offset=") and ln[len("offset=") :].isdigit():
-                        off = int(ln[len("offset=") :])
-                    elif not in_body and ln.startswith("ident="):
-                        fid = ln[len("ident=") :]
-                        in_body = True
-                    elif ln.startswith("item=") and "\t" in ln[5:]:
-                        in_body = True
-                        p = ln[5:].split("\t", 4)
-                        if len(p) >= 3:
-                            items.append({"key": p[0], "verb": p[1], "note": p[2], "opened": p[3] if len(p) > 3 else "", "opening": int(p[4]) if len(p) > 4 and p[4].isdigit() else len(items)})
-                    elif "\t" in ln:
-                        in_body = True
+                lines = txt.split("\n")
+                if (
+                    len(lines) >= 3
+                    and lines[0].startswith("version=")
+                    and lines[0][8:]
+                    and lines[1].startswith("offset=")
+                    and lines[1][7:].isdigit()
+                    and lines[2].startswith("ident=")
+                    and lines[2][6:]
+                ):
+                    items: list[dict[str, Any]] = []
+                    for ln in lines[3:]:
                         p = ln.split("\t", 2)
-                        if len(p) >= 3 and p[0] and p[1]:
+                        if len(p) == 3 and p[0]:
                             items.append({"key": p[0], "verb": p[1], "note": p[2], "opened": "", "opening": len(items)})
-                if fver:
-                    c["fold_version"] = fver
-                if fid:
-                    c["file_ident"] = c["file_ident"] or fid
-                c["fold_offset"] = off
-                c["open_decisions"] = items
-                to_unlink.append(full)
-        elif name.startswith(".") and name.endswith(".outcome-backstop-cursor"):
-            tid = name[1 : -len(".outcome-backstop-cursor")]
-            txt = _read_regular_text(full)
-            if txt is not None:
-                c = _cur(tid)
-                for ln in txt.splitlines():
-                    if ln.isdigit():
-                        c["backstop_offset"] = max(c["backstop_offset"], int(ln))
-                to_unlink.append(full)
+                    _piece(
+                        name[1 : -len(".open-decisions-cursor")],
+                        lines[2][6:],
+                        fold_version=lines[0][8:],
+                        fold_offset=int(lines[1][7:]),
+                        open_decisions=items,
+                    )
         elif name.startswith(".") and name.endswith(".home-appends"):
             tid = name[1 : -len(".home-appends")]
-            txt = _read_regular_text(full)
+            txt = _take(full)
             if txt is not None:
+                lines = txt.split("\n")
                 cur_ident = current_status_info.get(tid, ("", 0))[0]
-                ha_lines = txt.splitlines()
-                rec_ident = ""
-                start_idx = 0
-                if len(ha_lines) >= 2 and ha_lines[0] == "v1" and ha_lines[1].startswith("ident="):
-                    rec_ident = ha_lines[1][len("ident=") :]
-                    start_idx = 2
-                if cur_ident and rec_ident and (rec_ident == cur_ident or device_shifted(rec_ident, cur_ident)):
-                    for ln in ha_lines[start_idx:]:
+                rec_ident = lines[1][6:] if len(lines) >= 2 and lines[0] == "v1" and lines[1].startswith("ident=") else ""
+                if rec_ident and cur_ident and (rec_ident == cur_ident or device_shifted(rec_ident, cur_ident)):
+                    for ln in lines[2:]:
                         p = ln.split("\t")
-                        if len(p) == 2 and p[0].isdigit() and p[1].isdigit():
-                            s_b, e_b = int(p[0]), int(p[1])
-                            if s_b < e_b:
-                                conn.execute(
-                                    "INSERT OR REPLACE INTO status_home_appends(task_id, file_ident, start_byte, end_byte) VALUES(?, ?, ?, ?)",
-                                    (tid, cur_ident, s_b, e_b),
-                                )
-                to_unlink.append(full)
+                        if len(p) == 2 and p[0].isdigit() and p[1].isdigit() and int(p[0]) < int(p[1]):
+                            conn.execute(
+                                "INSERT OR REPLACE INTO status_home_appends(task_id, file_ident, start_byte, end_byte) VALUES(?, ?, ?, ?)",
+                                (tid, cur_ident, int(p[0]), int(p[1])),
+                            )
         elif name.startswith(".seen-") and name.endswith("_status"):
-            tid = name[len(".seen-") : -len("_status")].replace("_", ".") if "_" in name[len(".seen-") : -len("_status")] else name[len(".seen-") : -len("_status")]
-            # Task IDs match <id>_status literally where dots were replaced by _ in filename; resolve via existing status files first.
-            resolved_tid = tid
-            for cand in current_status_info:
-                if cand.replace(".", "_") == name[len(".seen-") : -len("_status")]:
-                    resolved_tid = cand
-                    break
-            txt = _read_regular_text(full)
+            flat = name[len(".seen-") : -len("_status")]
+            tid = next((cand for cand in current_status_info if cand.replace(".", "_") == flat), flat)
+            txt = _take(full)
             if txt is not None:
-                sig, off, fid = _parse_seen_marker(txt)
-                c = _cur(resolved_tid)
-                c["watcher_seen_offset"] = off
-                c["watcher_reported_sig"] = sig
-                if fid:
-                    c["file_ident"] = c["file_ident"] or fid
-                to_unlink.append(full)
+                _seen(tid, txt, "watcher_seen_offset", "watcher_reported_sig")
         elif name.startswith(".hb-surfaced-"):
-            tid = name[len(".hb-surfaced-") :]
-            txt = _read_regular_text(full)
+            txt = _take(full)
             if txt is not None:
-                sig, off, fid = _parse_seen_marker(txt)
-                c = _cur(tid)
-                c["hb_surfaced_offset"] = off
-                c["hb_reported_sig"] = sig
-                if fid:
-                    c["file_ident"] = c["file_ident"] or fid
-                to_unlink.append(full)
+                _seen(name[len(".hb-surfaced-") :], txt, "hb_surfaced_offset", "hb_reported_sig")
         elif name.startswith(".subsuper-seen-status-"):
-            tid = name[len(".subsuper-seen-status-") :]
-            txt = _read_regular_text(full)
+            txt = _take(full)
             if txt is not None:
-                sig, off, fid = _parse_seen_marker(txt)
-                c = _cur(tid)
-                c["daemon_seen_offset"] = off
-                c["daemon_reported_sig"] = sig
-                if fid:
-                    c["file_ident"] = c["file_ident"] or fid
-                to_unlink.append(full)
+                _seen(name[len(".subsuper-seen-status-") :], txt, "daemon_seen_offset", "daemon_reported_sig")
         elif name.startswith(".") and name.endswith(".wait-identity"):
-            tid = name[1 : -len(".wait-identity")]
-            txt = _read_regular_text(full)
+            txt = _take(full)
             if txt is not None:
                 parts = txt.rstrip("\r\n").split("\t")
                 if len(parts) == 8 and all(p.isdigit() for p in parts[1:5]) and parts[7].isdigit():
                     w_end, w_open, w_len, w_sum, w_rsum = int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4]), int(parts[7])
                     if w_rsum == _wait_identity_row_sum(parts[0], w_end, w_open, w_len, w_sum, parts[5], parts[6]):
-                        c = _cur(tid)
-                        c["wait_identity"] = {
-                            "fid": parts[0],
-                            "end": w_end,
-                            "opener": w_open,
-                            "len": w_len,
-                            "sum": w_sum,
-                            "verb": parts[5],
-                            "key": parts[6],
-                            "row_sum": w_rsum,
-                        }
-                        if parts[0]:
-                            c["file_ident"] = c["file_ident"] or parts[0]
-                to_unlink.append(full)
+                        _piece(
+                            name[1 : -len(".wait-identity")],
+                            parts[0],
+                            wait_identity={
+                                "fid": parts[0],
+                                "end": w_end,
+                                "opener": w_open,
+                                "len": w_len,
+                                "sum": w_sum,
+                                "verb": parts[5],
+                                "key": parts[6],
+                                "row_sum": w_rsum,
+                            },
+                        )
 
-    for tid, c in cursors.items():
-        # Normalize identity if dev:ino matches live status file and size >= offsets.
+    for tid in sorted(set(pieces) | set(sigs)):
+        task_pieces = pieces.get(tid, [])
         if tid in current_status_info:
-            cur_id, cur_sz = current_status_info[tid]
-            rec_di = _ident_dev_ino(c["file_ident"])
-            cur_di = _ident_dev_ino(cur_id)
-            if rec_di and cur_di and rec_di == cur_di:
-                max_off = max(
-                    c["presentation_offset"],
-                    c["fold_offset"],
-                    c["watcher_seen_offset"],
-                    c["hb_surfaced_offset"],
-                    c["daemon_seen_offset"],
-                )
-                if cur_sz >= max_off:
-                    c["file_ident"] = cur_id
+            chosen = current_status_info[tid][0]
+        else:
+            chosen = next((ident for ident, _ in task_pieces if ident), "")
+        c: dict[str, Any] = {
+            "presentation_offset": 0,
+            "backstop_offset": 0,
+            "fold_version": OPEN_DECISIONS_FOLD_VERSION,
+            "fold_offset": 0,
+            "open_decisions": [],
+            "wait_identity": None,
+            "watcher_seen_offset": 0,
+            "watcher_reported_sig": "",
+            "hb_surfaced_offset": 0,
+            "hb_reported_sig": "",
+            "daemon_seen_offset": 0,
+            "daemon_reported_sig": "",
+        }
+        for ident, fields in task_pieces:
+            if ident and chosen and (ident == chosen or device_shifted(ident, chosen)):
+                c.update(fields)
+        c.update(sigs.get(tid, {}))
         conn.execute(
             """
             INSERT OR REPLACE INTO status_cursors(
@@ -1993,7 +1946,7 @@ def _import_legacy_dotfiles_once(conn: sqlite3.Connection, state_dir: str, now_t
             """,
             (
                 tid,
-                c["file_ident"],
+                chosen,
                 c["presentation_offset"],
                 c["backstop_offset"],
                 c["fold_version"],
@@ -2009,12 +1962,10 @@ def _import_legacy_dotfiles_once(conn: sqlite3.Connection, state_dir: str, now_t
             ),
         )
 
-    # 5. Away daemon escalations, timers, notes, overdue & autoarm / secondmate / window markers
-    esc_path = os.path.join(state_dir, ".subsuper-escalations")
-    esc_text = _read_regular_text(esc_path)
-    since_path = os.path.join(state_dir, ".subsuper-escalations.since")
-    since_val = _read_regular_text(since_path)
+    # 5. away daemon escalations, timers, notes, overdue receipts, autoarm, secondmate and window markers
+    since_val = _take(os.path.join(state_dir, ".subsuper-escalations.since"))
     since_epoch = int(since_val.strip()) if since_val and since_val.strip().isdigit() else now_ts
+    esc_text = _take(os.path.join(state_dir, ".subsuper-escalations"))
     if esc_text is not None:
         for line in esc_text.splitlines():
             if line.strip():
@@ -2022,145 +1973,175 @@ def _import_legacy_dotfiles_once(conn: sqlite3.Connection, state_dir: str, now_t
                     "INSERT INTO away_escalations(item, created_at, acked_unknown) VALUES(?, ?, 0)",
                     (line.strip(), since_epoch),
                 )
-        to_unlink.append(esc_path)
-    if since_val is not None:
-        to_unlink.append(since_path)
 
-    unk_path = os.path.join(state_dir, ".subsuper-unknown-acked")
-    unk_text = _read_regular_text(unk_path)
-    if unk_text is not None:
-        conn.execute(
-            "INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES('subsuper_unknown_acked', ?, ?)",
-            (unk_text.strip(), now_ts),
-        )
-        to_unlink.append(unk_path)
-
-    # Claude autoarm / turnend budget markers
-    auto_ep = os.path.join(state_dir, ".claude-autoarm-epoch")
-    auto_txt = _read_regular_text(auto_ep)
+    auto_txt = _take(os.path.join(state_dir, ".claude-autoarm-epoch"))
     if auto_txt is not None:
         rec_a = _parse_autoarm_epoch_txt(auto_txt, now_ts)
-        conn.execute(
-            "INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES('claude_autoarm_epoch', ?, ?)",
-            (json.dumps(rec_a), rec_a["updated_at"]),
-        )
-        to_unlink.append(auto_ep)
+        _kv_put("claude_autoarm_epoch", json.dumps(rec_a), rec_a["updated_at"])
 
     for fname, kv_key in LEGACY_FLAG_FILE_TO_KV.items():
-        fpath = os.path.join(state_dir, fname)
-        ftxt = _read_regular_text(fpath)
+        ftxt = _take(os.path.join(state_dir, fname))
         if ftxt is not None:
-            conn.execute(
-                "INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES(?, ?, ?)",
-                (kv_key, ftxt.strip() or "1", now_ts),
-            )
-            to_unlink.append(fpath)
+            _kv_put(kv_key, ftxt.strip() or "1", now_ts)
 
-    bud_path = os.path.join(state_dir, ".turnend-claude-blocks")
-    bud_txt = _read_regular_text(bud_path)
+    bud_txt = _take(os.path.join(state_dir, ".turnend-claude-blocks"))
     if bud_txt is not None:
         bkv: dict[str, str] = {}
         for ln in bud_txt.splitlines():
             if "=" in ln:
                 k, v = ln.split("=", 1)
                 bkv[k] = v
-        conn.execute(
-            "INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES('turnend_claude_blocks', ?, ?)",
-            (
-                json.dumps(
-                    {
-                        "session": bkv.get("session", ""),
-                        "count": int(bkv["count"]) if bkv.get("count", "").isdigit() else 0,
-                        "epoch": bkv.get("epoch", ""),
-                    }
-                ),
-                now_ts,
+        _kv_put(
+            "turnend_claude_blocks",
+            json.dumps(
+                {
+                    "session": bkv.get("session", ""),
+                    "count": int(bkv["count"]) if bkv.get("count", "").isdigit() else 0,
+                    "epoch": bkv.get("epoch", ""),
+                }
             ),
+            now_ts,
         )
-        to_unlink.append(bud_path)
 
-    # Scalar cadence markers
-    scalar_map = LEGACY_SCALAR_FILE_TO_KV
-    for fname in entries:
-        full = os.path.join(state_dir, fname)
-        if fname in scalar_map:
-            txt = _read_regular_text(full)
-            if txt is not None:
-                try:
-                    mtime = int(os.stat(full).st_mtime)
-                except OSError:
-                    mtime = now_ts
-                conn.execute(
-                    "INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES(?, ?, ?)",
-                    (scalar_map[fname], txt.strip() or str(mtime), mtime),
-                )
-                to_unlink.append(full)
-        elif fname.startswith(".seen-procevent-"):
-            txt = _read_regular_text(full)
-            if txt is not None:
-                conn.execute(
-                    "INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES(?, ?, ?)",
-                    (f"seen_procevent:{fname[len('.seen-procevent-'):]}", txt.strip() or "1", now_ts),
-                )
-                to_unlink.append(full)
-        elif fname.startswith(".seen-") and fname.endswith("_turn-ended"):
-            tid = fname[len(".seen-") : -len("_turn-ended")]
-            txt = _read_regular_text(full)
-            if txt is not None:
-                conn.execute(
-                    "INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES(?, ?, ?)",
-                    (f"turnend_sig:{tid}", txt.strip(), now_ts),
-                )
-                to_unlink.append(full)
-        elif fname.startswith(".secondmate-wake-progress-"):
-            tid = fname[len(".secondmate-wake-progress-") :]
-            txt = _read_regular_text(full)
-            if txt is not None:
-                pts = txt.strip().split()
-                obs_at = int(pts[0]) if len(pts) >= 1 and pts[0].isdigit() else None
-                obs_key = pts[1] if len(pts) >= 2 else None
-                conn.execute(
-                    "INSERT OR REPLACE INTO secondmate_stall_monitors(task_id, progress_at, progress_row_key, rung_row_key, stalled_row_key, acked_receipts_json) VALUES(?, ?, ?, NULL, NULL, '[]')",
-                    (tid, obs_at, obs_key),
-                )
-                to_unlink.append(full)
-        elif fname.startswith(".open-work-forwarded-"):
-            lid = fname[len(".open-work-forwarded-") :]
-            txt = _read_regular_text(full)
-            if txt is not None:
-                pts = txt.strip().split(" ", 1)
-                seen_at = int(pts[0]) if len(pts) >= 1 and pts[0].isdigit() else now_ts
-                ident = pts[1] if len(pts) > 1 else ""
+    fwd_text = _take(os.path.join(state_dir, ".subsuper-open-work-forwarded"))
+    if fwd_text is not None:
+        for ln in fwd_text.splitlines():
+            p = ln.split("\t")
+            if len(p) == 3 and p[0] and p[2].isdigit():
                 conn.execute(
                     "INSERT OR REPLACE INTO away_overdue_forwarded(loop_id, identity, seen_at) VALUES(?, ?, ?)",
-                    (lid, ident, seen_at),
+                    (p[0], p[1], int(p[2])),
                 )
-                to_unlink.append(full)
 
-    # Migrate per-key away daemon pause timers and per-window timers when present.
+    secondmates: dict[str, dict[str, Any]] = {}
+    window_timers: dict[str, dict[str, Any]] = {}
     away_timers: dict[str, list[Optional[int]]] = {}
     for fname in entries:
         full = os.path.join(state_dir, fname)
-        for pref, col_idx in (
-            (".subsuper-stale-", 0),
-            (".subsuper-paused-", 1),
-            (".subsuper-pause-until-due-", 2),
-        ):
-            if fname.startswith(pref):
-                tk = fname[len(pref) :]
-                txt = _read_regular_text(full)
-                val_int: Optional[int] = None
-                if txt is not None and txt.strip().isdigit():
-                    val_int = int(txt.strip())
-                else:
-                    try:
-                        val_int = int(os.stat(full).st_mtime)
-                    except OSError:
-                        val_int = now_ts
-                rec = away_timers.setdefault(tk, [None, None, None])
-                rec[col_idx] = val_int
-                to_unlink.append(full)
-                break
+        if fname in LEGACY_SCALAR_FILE_TO_KV:
+            txt = _take(full)
+            if txt is not None:
+                mtime = _mtime(full)
+                _kv_put(LEGACY_SCALAR_FILE_TO_KV[fname], txt.strip() or str(mtime), mtime)
+        elif fname.startswith(".seen-procevent-"):
+            txt = _take(full)
+            if txt is not None:
+                _kv_put(f"seen_procevent:{fname[len('.seen-procevent-'):]}", txt.strip() or "1", now_ts)
+        elif fname.startswith(".seen-") and fname.endswith("_turn-ended"):
+            txt = _take(full)
+            if txt is not None:
+                _kv_put(f"turnend_sig:{fname[len('.seen-') : -len('_turn-ended')]}", txt.strip(), now_ts)
+        elif fname.startswith(".secondmate-wake-progress-"):
+            txt = _take(full)
+            if txt is not None:
+                pts = txt.strip().split()
+                mon = secondmates.setdefault(fname[len(".secondmate-wake-progress-") :], {})
+                mon["progress_at"] = int(pts[0]) if len(pts) >= 1 and pts[0].isdigit() else None
+                mon["progress_row_key"] = pts[1] if len(pts) >= 2 else None
+        elif fname.startswith(".secondmate-wake-ring-"):
+            txt = _take(full)
+            if txt is not None:
+                secondmates.setdefault(fname[len(".secondmate-wake-ring-") :], {})["rung_row_key"] = txt.strip() or None
+        elif fname.startswith(".secondmate-wake-stall-") and fname != ".secondmate-wake-stall-receipts":
+            txt = _take(full)
+            if txt is not None:
+                secondmates.setdefault(fname[len(".secondmate-wake-stall-") :], {})["stalled_row_key"] = txt.strip() or None
+        elif fname.startswith(".subsuper-"):
+            for pref, col_idx in LEGACY_AWAY_TIMER_FILES:
+                if fname.startswith(pref):
+                    txt = _take(full)
+                    if txt is not None:
+                        rec = away_timers.setdefault(fname[len(pref) :], [None, None, None])
+                        rec[col_idx] = int(txt.strip()) if txt.strip().isdigit() else _mtime(full)
+                    break
+        else:
+            for pref, col, shape in LEGACY_WINDOW_TIMER_FILES:
+                if fname.startswith(pref) and len(fname) > len(pref):
+                    txt = _take(full)
+                    if txt is not None:
+                        val = txt.strip()
+                        timer = window_timers.setdefault(fname[len(pref) :], {})
+                        if shape == "text":
+                            timer[col] = val
+                        elif shape == "int":
+                            timer[col] = int(val) if val.isdigit() else 0
+                        elif shape == "epoch":
+                            timer[col] = int(val) if val.isdigit() else _mtime(full)
+                        elif shape == "flag":
+                            timer[col] = 1
+                        elif shape == "at":
+                            timer[f"{col}_at"] = _mtime(full)
+                        else:
+                            timer[f"{col}_scope"] = val
+                            timer[f"{col}_at"] = _mtime(full)
+                    break
+
+    receipts_root = os.path.join(state_dir, ".secondmate-wake-stall-receipts")
+    receipt_dirs: list[str] = []
+    try:
+        root_is_dir = stat.S_ISDIR(os.lstat(receipts_root).st_mode)
+    except FileNotFoundError:
+        root_is_dir = False
+    except OSError as exc:
+        raise StoreError(f"cannot stat legacy state {receipts_root}: {exc}") from exc
+    if root_is_dir:
+        try:
+            for task in sorted(os.listdir(receipts_root)):
+                task_dir = os.path.join(receipts_root, task)
+                if not stat.S_ISDIR(os.lstat(task_dir).st_mode):
+                    continue
+                acked = secondmates.setdefault(task, {}).setdefault("acked", [])
+                for row_key in sorted(os.listdir(task_dir)):
+                    if _take(os.path.join(task_dir, row_key)) is not None and not row_key.startswith("."):
+                        acked.append(row_key)
+                receipt_dirs.append(task_dir)
+        except OSError as exc:
+            raise StoreError(f"cannot read legacy state {receipts_root}: {exc}") from exc
+        receipt_dirs.append(receipts_root)
+
+    for tid, mon in secondmates.items():
+        conn.execute(
+            "INSERT OR REPLACE INTO secondmate_stall_monitors(task_id, progress_at, progress_row_key, rung_row_key, stalled_row_key, acked_receipts_json) VALUES(?, ?, ?, ?, ?, ?)",
+            (
+                tid,
+                mon.get("progress_at"),
+                mon.get("progress_row_key"),
+                mon.get("rung_row_key"),
+                mon.get("stalled_row_key"),
+                json.dumps(mon.get("acked", [])),
+            ),
+        )
+
+    for wkey, timer in window_timers.items():
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO window_timers(
+              window_key, task_id, pane_hash, same_hash_count, stale_marker,
+              stale_since, wedge_escalations, churn_since, writing_since,
+              writing_resurfaced_at, waiting_resurfaced_scope, waiting_resurfaced_at,
+              dead_reported, paused_flag, paused_rechecked_at, paused_resurfaced_scope, paused_resurfaced_at
+            ) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                wkey,
+                timer.get("pane_hash", ""),
+                timer.get("same_hash_count", 0),
+                timer.get("stale_marker", ""),
+                timer.get("stale_since"),
+                timer.get("wedge_escalations", 0),
+                timer.get("churn_since"),
+                timer.get("writing_since"),
+                timer.get("writing_resurfaced_at"),
+                timer.get("waiting_resurfaced_scope"),
+                timer.get("waiting_resurfaced_at"),
+                timer.get("dead_reported"),
+                timer.get("paused_flag", 0),
+                timer.get("paused_rechecked_at"),
+                timer.get("paused_resurfaced_scope"),
+                timer.get("paused_resurfaced_at"),
+            ),
+        )
+
     for tk, (s_ts, p_ts, pu_ts) in away_timers.items():
         conn.execute(
             "INSERT OR REPLACE INTO away_daemon_timers(task_key, stale_since, paused_since, pause_until_due) VALUES(?, ?, ?, ?)",
@@ -2169,21 +2150,23 @@ def _import_legacy_dotfiles_once(conn: sqlite3.Connection, state_dir: str, now_t
 
     note_dir = os.path.join(state_dir, ".subsuper-note-wakes")
     try:
-        note_st = os.lstat(note_dir)
-        if stat.S_ISDIR(note_st.st_mode) and not stat.S_ISLNK(note_st.st_mode):
-            for nid in sorted(os.listdir(note_dir)):
-                npath = os.path.join(note_dir, nid)
-                try:
-                    nst = os.lstat(npath)
-                except OSError:
-                    continue
-                if stat.S_ISREG(nst.st_mode) and not stat.S_ISLNK(nst.st_mode):
-                    conn.execute("INSERT OR IGNORE INTO away_note_seen(note_id) VALUES(?)", (nid,))
-                    to_unlink.append(npath)
-    except OSError:
-        note_dir = ""
+        note_is_dir = stat.S_ISDIR(os.lstat(note_dir).st_mode)
+    except FileNotFoundError:
+        note_is_dir = False
+    except OSError as exc:
+        raise StoreError(f"cannot stat legacy state {note_dir}: {exc}") from exc
+    if note_is_dir:
+        try:
+            note_ids = sorted(os.listdir(note_dir))
+        except OSError as exc:
+            raise StoreError(f"cannot read legacy state {note_dir}: {exc}") from exc
+        for nid in note_ids:
+            if _take(os.path.join(note_dir, nid)) is not None:
+                conn.execute("INSERT OR IGNORE INTO away_note_seen(note_id) VALUES(?)", (nid,))
+        imported.append(note_dir)
 
-    return to_unlink, note_dir
+    imported.extend(receipt_dirs)
+    return imported
 
 
 # ---------------------------------------------------------------------------
@@ -2263,17 +2246,21 @@ class SupervisionStore:
                     conn.execute("PRAGMA foreign_keys = ON")
                     conn.execute(f"PRAGMA application_id = {APPLICATION_ID}")
                     conn.execute("BEGIN IMMEDIATE")
-                    imported_cleanup: tuple[list[str], str] = ([], "")
                     ver2 = conn.execute("PRAGMA user_version").fetchone()[0]
+                    imported: list[str] = []
                     if ver2 == 0:
                         for stmt in SCHEMA_SQL.split(";"):
                             if stmt.strip():
                                 conn.execute(stmt)
-                        imported_cleanup = _import_legacy_dotfiles_once(conn, self.state_dir, self.clock.now_int())
+                        imported = _import_legacy_dotfiles_once(
+                            conn,
+                            self.state_dir,
+                            self.clock.now_int(),
+                            lambda c: self._recovery_publish_tx(c, kind="downtime", source="append"),
+                        )
                         conn.execute(f"PRAGMA user_version = {USER_VERSION}")
                     conn.execute("COMMIT")
-                    if imported_cleanup[0] or imported_cleanup[1]:
-                        _remove_imported_legacy_dotfiles(imported_cleanup[0], imported_cleanup[1])
+                    _remove_legacy_paths(imported)
                 else:
                     conn.execute("PRAGMA synchronous = NORMAL")
                     conn.execute("PRAGMA foreign_keys = ON")
@@ -2293,6 +2280,13 @@ class SupervisionStore:
                     time.sleep(0.02)
                     continue
                 raise StoreError(f"sqlite failure on {self.db_path}: {exc}") from exc
+            except BaseException:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except sqlite3.Error:
+                        pass
+                raise
 
     def _harden_mode(self) -> None:
         for suffix in ("", "-wal", "-shm"):
@@ -2333,6 +2327,9 @@ class SupervisionStore:
             conn = sqlite3.connect(f"file:{quoted}?mode=ro", uri=True, isolation_level=None)
             conn.row_factory = sqlite3.Row
             conn.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
+            if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
+                conn.close()
+                return None
             return conn
         except sqlite3.OperationalError as exc:
             if conn is not None:
@@ -2343,6 +2340,9 @@ class SupervisionStore:
                     conn = sqlite3.connect(f"file:{quoted}?immutable=1", uri=True, isolation_level=None)
                     conn.row_factory = sqlite3.Row
                     conn.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
+                    if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
+                        conn.close()
+                        return None
                     return conn
                 except sqlite3.Error as exc2:
                     if conn is not None:
@@ -2351,6 +2351,8 @@ class SupervisionStore:
             raise StoreError(f"cannot inspect readonly store {self.db_path}: {exc}") from exc
 
     def _with_tx(self, fn: Callable[[sqlite3.Connection], Any]) -> Any:
+        if self.readonly:
+            raise StoreError("a read-only store cannot be modified", exit_code=2)
         conn = self._open_rw()
         deadline = time.monotonic() + (self.timeout_ms / 1000.0)
         try:
@@ -2458,15 +2460,12 @@ class SupervisionStore:
         )
         return f"{status}:{kind}:{generation}"
 
-    def _drop_branch_claims_tx(self, conn: sqlite3.Connection) -> None:
-        conn.execute("DELETE FROM actor_claims WHERE actor = 'branch'")
-        conn.execute("DELETE FROM ack_batches WHERE actor = 'branch'")
-
     def _reclaim_stale_branch_grant_tx(self, conn: sqlite3.Connection) -> Optional[sqlite3.Row]:
         row = conn.execute(
             "SELECT branch_pid, branch_pid_identity, branch_generation, main_hold_token FROM actor_state WHERE id = 1"
         ).fetchone()
         if row is None or row["branch_pid"] is None:
+            conn.execute("DELETE FROM actor_claims WHERE actor = 'branch'")
             return row
         pid = row["branch_pid"]
         rec_id = row["branch_pid_identity"] or ""
@@ -2478,7 +2477,7 @@ class SupervisionStore:
             conn.execute(
                 "UPDATE actor_state SET branch_pid = NULL, branch_pid_identity = NULL, branch_generation = NULL WHERE id = 1"
             )
-            self._drop_branch_claims_tx(conn)
+            conn.execute("DELETE FROM actor_claims WHERE actor = 'branch'")
             return conn.execute(
                 "SELECT branch_pid, branch_pid_identity, branch_generation, main_hold_token FROM actor_state WHERE id = 1"
             ).fetchone()
@@ -2586,34 +2585,6 @@ class SupervisionStore:
 
         return self._with_tx(_tx)
 
-    def _legacy_branch_reserved_seqs(self) -> set[int]:
-        bo_text = _read_regular_text(os.path.join(self.state_dir, ".branch-eligible-owner"))
-        if bo_text is None:
-            return set()
-        lines = bo_text.splitlines()
-        if len(lines) != 4 or lines[0] != "fm-branch-eligible-owner-v1" or not lines[1].isdigit():
-            return set()
-        bpid = int(lines[1])
-        rec_id = lines[2]
-        if bpid <= 1 or not rec_id or not self.pid_inspector.alive(bpid):
-            return set()
-        cur_id = self.pid_inspector.identity(bpid)
-        if not cur_id or cur_id != rec_id:
-            return set()
-        br_text = _read_regular_text(os.path.join(self.state_dir, ".branch-eligible-rows"))
-        if br_text is None:
-            return set()
-        return {int(ln.strip()) for ln in br_text.splitlines() if ln.strip().isdigit()}
-
-    def _legacy_main_shown_seqs(self) -> set[int]:
-        held_text = (_read_regular_text(os.path.join(self.state_dir, ".main-eligible-rows.held")) or "").strip()
-        if not held_text:
-            return set()
-        mr_text = _read_regular_text(os.path.join(self.state_dir, ".main-eligible-rows"))
-        if mr_text is None:
-            return set()
-        return {int(ln.strip()) for ln in mr_text.splitlines() if ln.strip().isdigit()}
-
     def wake_queued_keys(self, kind: str) -> list[str]:
         if kind not in WAKE_KINDS:
             raise StoreError(f"invalid wake kind: {kind}", exit_code=2)
@@ -2631,15 +2602,9 @@ class SupervisionStore:
             return out
 
         res = self._with_ro(_q, default=None)
-        if res is not None:
-            return res
-        seen_l: set[str] = set()
-        out_l: list[str] = []
-        for r in sorted(_read_legacy_wake_rows_ro(self.state_dir), key=lambda row: int(row["seq"])):
-            if r["kind"] == kind and r["wake_key"] not in seen_l:
-                seen_l.add(r["wake_key"])
-                out_l.append(r["wake_key"])
-        return out_l
+        if res is None:
+            res = list(dict.fromkeys(r["wake_key"] for r in self._legacy_queue_view()[0] if r["kind"] == kind))
+        return res
 
     def wake_rows_queued(self, seqs: Sequence[int]) -> list[int]:
         if not seqs:
@@ -2655,10 +2620,10 @@ class SupervisionStore:
             return [int(r["seq"]) for r in rows]
 
         res = self._with_ro(_q, default=None)
-        if res is not None:
-            return res
-        present = {int(r["seq"]) for r in _read_legacy_wake_rows_ro(self.state_dir)}
-        return [s for s in want if s in present]
+        if res is None:
+            legacy = {r["seq"] for r in self._legacy_queue_view()[0]}
+            res = [s for s in want if s in legacy]
+        return res
 
     def wake_prune_task(self, task_id: str, target: str = "") -> int:
         if not task_id:
@@ -2686,8 +2651,8 @@ class SupervisionStore:
                 signal_keys,
             ).rowcount
             deleted += conn.execute(
-                "DELETE FROM wake_queue WHERE kind = 'check' AND (wake_key = ? OR substr(wake_key, 1, ?) = ?)",
-                (check_exact, len(check_evt_prefix), check_evt_prefix),
+                "DELETE FROM wake_queue WHERE kind = 'check' AND (wake_key = ? OR substr(wake_key, 1, length(?)) = ?)",
+                (check_exact, check_evt_prefix, check_evt_prefix),
             ).rowcount
             return deleted
 
@@ -2764,18 +2729,21 @@ class SupervisionStore:
             ]
 
         res = self._with_ro(_q, default=None)
-        if res is not None:
-            return res
-        return sorted(_read_legacy_wake_rows_ro(self.state_dir), key=lambda row: int(row["seq"]))
+        if res is None:
+            res = [
+                {"seq": r["seq"], "epoch": r["epoch"], "kind": r["kind"], "wake_key": r["wake_key"], "payload": r["payload"]}
+                for r in self._legacy_queue_view()[0]
+            ]
+        return res
 
     def wake_count(self) -> int:
         def _q(conn: sqlite3.Connection) -> int:
             return int(conn.execute("SELECT COUNT(*) FROM wake_queue").fetchone()[0])
 
         res = self._with_ro(_q, default=None)
-        if res is not None:
-            return int(res)
-        return len(_read_legacy_wake_rows_ro(self.state_dir))
+        if res is None:
+            res = len(self._legacy_queue_view()[0])
+        return res
 
     def wake_remove_key(self, kind: str, wake_key: str) -> None:
         if kind not in WAKE_KINDS:
@@ -2980,7 +2948,7 @@ class SupervisionStore:
                 raise StoreError(f"pid {pid} identity changed", exit_code=1)
             row = conn.execute("SELECT main_hold_token FROM actor_state WHERE id = 1").fetchone()
             hold = row["main_hold_token"] if row is not None else None
-            self._drop_branch_claims_tx(conn)
+            conn.execute("DELETE FROM actor_claims WHERE actor = 'branch'")
             conn.execute(
                 """
                 INSERT OR REPLACE INTO actor_state(id, branch_pid, branch_pid_identity, branch_generation, main_hold_token)
@@ -3032,7 +3000,7 @@ class SupervisionStore:
         def _tx(conn: sqlite3.Connection) -> None:
             if not self._branch_owner_matches_tx(conn, expected_gen=generation):
                 raise StoreError("branch owner mismatch", exit_code=1)
-            self._drop_branch_claims_tx(conn)
+            conn.execute("DELETE FROM actor_claims WHERE actor = 'branch'")
 
         self._with_tx(_tx)
 
@@ -3043,7 +3011,7 @@ class SupervisionStore:
         def _tx(conn: sqlite3.Connection) -> None:
             if not self._branch_owner_matches_tx(conn, expected_pid=pid, expected_gen=generation):
                 raise StoreError("branch owner mismatch", exit_code=1)
-            self._drop_branch_claims_tx(conn)
+            conn.execute("DELETE FROM actor_claims WHERE actor = 'branch'")
             conn.execute(
                 "UPDATE actor_state SET branch_pid = NULL, branch_pid_identity = NULL, branch_generation = NULL WHERE id = 1"
             )
@@ -3354,12 +3322,8 @@ class SupervisionStore:
         res = self._with_ro(_q, default=None)
         if res is not None:
             return res
-        reserved = self._legacy_branch_reserved_seqs()
-        return [
-            r
-            for r in sorted(_read_legacy_wake_rows_ro(self.state_dir), key=lambda row: int(row["seq"]))
-            if int(r["seq"]) not in reserved
-        ]
+        rows, reserved, _ = self._legacy_queue_view()
+        return [r for r in rows if r["seq"] not in reserved]
 
     def drain_pending_count(self, actor: str = "main") -> int:
         if actor not in ("main", "branch"):
@@ -3386,16 +3350,13 @@ class SupervisionStore:
 
         try:
             res = self._with_ro(_q, default=None)
-            if res is not None:
-                return int(res)
-            reserved_l = self._legacy_branch_reserved_seqs()
-            all_seqs_l = [int(r["seq"]) for r in _read_legacy_wake_rows_ro(self.state_dir)]
-            if actor == "branch":
-                return sum(1 for s in all_seqs_l if s in reserved_l)
-            return sum(1 for s in all_seqs_l if s not in reserved_l)
+            if res is None:
+                rows, reserved, _ = self._legacy_queue_view()
+                res = sum(1 for r in rows if (r["seq"] in reserved) == (actor == "branch"))
+            return int(res)
         except StoreError:
-            # Fail closed to 1 pending row when DB or legacy queue exists and cannot be counted cleanly.
-            return 1 if (os.path.exists(self.db_path) or os.path.exists(os.path.join(self.state_dir, ".wake-queue"))) else 0
+            # Fail closed to 1 pending row when a queue exists and cannot be counted cleanly.
+            return 1 if os.path.exists(self.db_path) or os.path.lexists(os.path.join(self.state_dir, ".wake-queue")) else 0
 
     def drain_main_unpresented(self) -> bool:
         """True if main owns a queued row not reserved by branch and not covered by an active main hold."""
@@ -3428,17 +3389,12 @@ class SupervisionStore:
 
         try:
             res = self._with_ro(_q, default=None)
-            if res is not None:
-                return bool(res)
-            reserved_l = self._legacy_branch_reserved_seqs()
-            shown_l = self._legacy_main_shown_seqs()
-            for r in _read_legacy_wake_rows_ro(self.state_dir):
-                s = int(r["seq"])
-                if s not in reserved_l and s not in shown_l:
-                    return True
-            return False
+            if res is None:
+                rows, reserved, shown = self._legacy_queue_view()
+                res = any(r["seq"] not in reserved and r["seq"] not in shown for r in rows)
+            return bool(res)
         except StoreError:
-            return os.path.exists(self.db_path) or os.path.exists(os.path.join(self.state_dir, ".wake-queue"))
+            return os.path.exists(self.db_path) or os.path.lexists(os.path.join(self.state_dir, ".wake-queue"))
 
     def drain_begin_overdue_recovery(self) -> str:
         """Publish downtime+handling recovery episode on empty queue when overdue open work exists."""
@@ -3458,7 +3414,32 @@ class SupervisionStore:
         return self._with_tx(_tx)
 
     def _db_absent_in_readonly(self) -> bool:
-        return self.readonly and not os.path.exists(self.db_path) and not os.path.islink(self.db_path)
+        if not self.readonly:
+            return False
+        conn = self._open_ro()
+        if conn is None:
+            return True
+        conn.close()
+        return False
+
+    def _legacy_queue_view(self) -> tuple[list[dict[str, Any]], set[int], set[int]]:
+        """Unmigrated read-only queue: (rows, seqs a live branch grant reserves, seqs a main hold covers)."""
+
+        def _seqs(name: str) -> set[int]:
+            txt = _read_regular_text(os.path.join(self.state_dir, name)) or ""
+            return {int(ln.strip()) for ln in txt.splitlines() if ln.strip().isdigit()}
+
+        rows = sorted(_read_legacy_wake_rows_ro(self.state_dir), key=lambda r: r["seq"])
+        reserved: set[int] = set()
+        owner = (_read_regular_text(os.path.join(self.state_dir, ".branch-eligible-owner")) or "").splitlines()
+        if len(owner) == 4 and owner[0] == "fm-branch-eligible-owner-v1" and owner[1].isdigit() and int(owner[1]) > 1 and owner[2]:
+            pid = int(owner[1])
+            if self.pid_inspector.alive(pid) and self.pid_inspector.identity(pid) == owner[2]:
+                reserved = _seqs(".branch-eligible-rows")
+        shown: set[int] = set()
+        if os.path.lexists(os.path.join(self.state_dir, ".main-eligible-rows.held")):
+            shown = _seqs(".main-eligible-rows")
+        return rows, reserved, shown
 
     def drain_hold_read(self) -> str:
         if self._db_absent_in_readonly():
@@ -3911,6 +3892,10 @@ class SupervisionStore:
                 int(r["seq"]): dict(r)
                 for r in conn.execute("SELECT seq, epoch, kind, wake_key, payload FROM wake_queue")
             }
+            if actor == "branch":
+                granted = {int(r["seq"]) for r in conn.execute("SELECT seq FROM actor_claims WHERE actor = 'branch'")}
+                if any(s in rows_by_seq and s not in granted for s in batch_seqs):
+                    return {"status": "missing_branch_grant"}
             to_consume: list[int] = []
             for s in batch_seqs:
                 if s > cutoff or s not in rows_by_seq:
@@ -4081,6 +4066,13 @@ class SupervisionStore:
                 c["daemon_reported_sig"],
             ),
         )
+
+    def _rebind_cursor_identity(self, c: dict[str, Any], ident: str) -> None:
+        """Point a cursor at ident, dropping every offset and fold recorded for a different file."""
+        rec = c["file_ident"]
+        if rec and rec != ident and not device_shifted(rec, ident):
+            c.update(self._empty_cursor(c["task_id"]))
+        c["file_ident"] = ident
 
     def _task_id_for_path(self, status_path: str) -> str:
         base = os.path.basename(status_path)
@@ -4399,7 +4391,7 @@ class SupervisionStore:
         if not self.readonly:
             def _save(conn: sqlite3.Connection) -> None:
                 c = self._load_status_cursor_tx(conn, task_id)
-                self._bind_status_cursor_ident(c, ident)
+                self._rebind_cursor_identity(c, ident)
                 c["fold_version"] = fold_sig
                 c["fold_offset"] = size
                 c["open_decisions"] = [d.to_dict() for d in items]
@@ -4714,7 +4706,7 @@ class SupervisionStore:
         if not self.readonly and want_key and ended and ident:
             def _save_wid(conn: sqlite3.Connection) -> None:
                 c = self._load_status_cursor_tx(conn, task_id)
-                self._bind_status_cursor_ident(c, ident)
+                self._rebind_cursor_identity(c, ident)
                 c["wait_identity"] = {
                     "fid": ident,
                     "end": size,
@@ -5000,7 +4992,7 @@ class SupervisionStore:
             task_id = name[:-7] if name.endswith(".status") else name
             c = self._load_status_cursor_tx(conn, task_id)
             if eff_ident:
-                self._bind_status_cursor_ident(c, eff_ident)
+                self._rebind_cursor_identity(c, eff_ident)
             consumers = [part.strip() for part in consumer.split(",") if part.strip()] or ["watcher"]
             for cons in consumers:
                 if cons == "daemon":
@@ -5534,30 +5526,6 @@ class SupervisionStore:
             "daemon_reported_sig": "",
         }
 
-    @staticmethod
-    def _bind_status_cursor_ident(c: dict[str, Any], new_ident: str) -> bool:
-        """Bind file_ident, resetting dependent offsets and folds on real file rotation."""
-        if not new_ident:
-            return False
-        old_ident = str(c.get("file_ident") or "")
-        if old_ident and old_ident != new_ident and not device_shifted(old_ident, new_ident):
-            c["file_ident"] = new_ident
-            c["presentation_offset"] = 0
-            c["backstop_offset"] = 0
-            c["fold_version"] = OPEN_DECISIONS_FOLD_VERSION
-            c["fold_offset"] = 0
-            c["open_decisions"] = []
-            c["wait_identity"] = None
-            c["watcher_seen_offset"] = 0
-            c["watcher_reported_sig"] = ""
-            c["hb_surfaced_offset"] = 0
-            c["hb_reported_sig"] = ""
-            c["daemon_seen_offset"] = 0
-            c["daemon_reported_sig"] = ""
-            return True
-        c["file_ident"] = new_ident
-        return False
-
     def status_presentation_commit(
         self,
         cursor_updates: dict[str, dict[str, Any]],
@@ -5577,7 +5545,7 @@ class SupervisionStore:
             for tid, upd in cursor_updates.items():
                 c = self._load_status_cursor_tx(conn, tid)
                 if "file_ident" in upd:
-                    self._bind_status_cursor_ident(c, str(upd["file_ident"] or ""))
+                    self._rebind_cursor_identity(c, str(upd["file_ident"]))
                 if "presentation_offset" in upd:
                     c["presentation_offset"] = int(upd["presentation_offset"])
                 if "fold_version" in upd and "fold_offset" in upd:
@@ -5634,7 +5602,7 @@ class SupervisionStore:
 
         def _save_copy(conn: sqlite3.Connection) -> None:
             c = copy_store._load_status_cursor_tx(conn, copy_tid)
-            copy_store._bind_status_cursor_ident(c, copy_ident)
+            copy_store._rebind_cursor_identity(c, copy_ident)
             c["fold_version"] = expected_sig
             c["fold_offset"] = off
             c["open_decisions"] = list(cur["open_decisions"])
@@ -5688,7 +5656,7 @@ class SupervisionStore:
             verified_updates[tid] = {"file_ident": ident, "presentation_offset": endpoint}
         self.status_presentation_commit(verified_updates, backstops)
 
-    def status_append_self_announced(self, status_path: str, stamped_lines: Sequence[str]) -> int:
+    def status_append_self_announced(self, status_path: str, lines: Sequence[str]) -> int:
         """Append lines atomically under home lock, record owned byte range, and advance cursor when safe.
 
         Returns 0 (appended & self-announced), 1 (appended, left for watcher), 2 (append failed).
@@ -5697,6 +5665,8 @@ class SupervisionStore:
         task_id = self._task_id_for_path(status_path)
         script_dir = os.path.dirname(os.path.abspath(__file__))
         append_bin = os.path.join(script_dir, "fm-status-append.sh")
+        stamp_epoch = self.clock.now_int()
+        stamped_lines = [status_stamp_line(ln, stamp_epoch) for ln in lines]
 
         pre_size: Optional[int] = None
         pre_ident = ""
@@ -6247,22 +6217,16 @@ class SupervisionStore:
                 )
                 return _row_dict(row, "changed", 0, True, count=0)
 
-            valid_ss = _nonneg_int(row["stale_since"])
+            stale_since = _nonneg_int(row["stale_since"])
             shc = _nonneg_int(row["same_hash_count"])
             count = (shc if shc is not None else 0) + 1
             conn.execute(
                 "UPDATE window_timers SET task_id = ?, same_hash_count = ? WHERE window_key = ?",
                 (task_id, count, window_key),
             )
-            age = max(0, now - valid_ss) if valid_ss is not None else 0
-            action = "stale" if (valid_ss is not None and age >= stale_warn_secs) else "aging"
-            return _row_dict(
-                row,
-                action,
-                age,
-                False,
-                count=count,
-            )
+            age = max(0, now - stale_since) if stale_since is not None else 0
+            action = "stale" if stale_since is not None and age >= stale_warn_secs else "aging"
+            return _row_dict(row, action, age, False, count=count)
 
         return self._with_tx(_tx)
 
@@ -6561,8 +6525,11 @@ class SupervisionStore:
 
         return self._with_ro(_q, default={})
 
-    def timers_away_overdue_forwarded(self, loop_id: str, identity: str, resurface_secs: int) -> bool:
-        """True if this overdue loop identity was already forwarded within resurface_secs; else marks it and returns False."""
+    def timers_away_overdue_forwarded(self, loop_id: str, identity: str, resurface_secs: int, item: str) -> bool:
+        """True if this overdue loop identity was already forwarded within resurface_secs.
+
+        Otherwise records the receipt, buffers item as an escalation in the same transaction, and returns False.
+        """
         now = self.clock.now_int()
 
         def _tx(conn: sqlite3.Connection) -> bool:
@@ -6575,6 +6542,10 @@ class SupervisionStore:
             conn.execute(
                 "INSERT OR REPLACE INTO away_overdue_forwarded(loop_id, identity, seen_at) VALUES(?, ?, ?)",
                 (loop_id, identity, now),
+            )
+            conn.execute(
+                "INSERT INTO away_escalations(item, created_at, acked_unknown) VALUES(?, ?, 0)",
+                (item, now),
             )
             return False
 
@@ -7624,7 +7595,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 elif args.op == "note-seen-sync":
                     store.timers_away_note_seen("sync", keep_ids=args.keep_id)
                 elif args.op == "overdue-forwarded":
-                    return 0 if store.timers_away_overdue_forwarded(args.loop_id, args.identity, args.resurface_secs) else 1
+                    if not args.item:
+                        raise StoreError("overdue-forwarded requires --item", exit_code=2)
+                    store.timers_away_overdue_forwarded(args.loop_id, args.identity, args.resurface_secs, args.item)
                 elif args.op == "overdue-prune":
                     store.timers_away_overdue_prune(args.keep_id)
                 elif args.op == "pause-get":

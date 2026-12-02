@@ -493,6 +493,107 @@ class TestDependencyScannerAndChangedDiff(unittest.TestCase):
             self.assertEqual(p_lint_diff.listing_lines, ("tests/fm-lint.test.sh",))
 
 
+def _plain_entry(family: str = "serial-stateful", **over: object) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "family": family,
+        "weight_ms": 10_000,
+        "lint_weight_ms": 500,
+        "proven_isolated": False,
+        "portable_parallel_sublane": None,
+        "extra_triggers": [],
+    }
+    entry.update(over)
+    return entry
+
+
+def _git(root: Path, *words: str) -> None:
+    subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@x", *words],
+        check=True,
+        capture_output=True,
+    )
+
+
+class TestChangedSelectionAndProofCandidates(unittest.TestCase):
+    def test_hidden_path_keeps_its_leading_dot(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_exec(root / "tests" / "fm-alpha.test.sh")
+            (root / ".pi" / "extensions").mkdir(parents=True)
+            (root / ".pi" / "extensions" / "new.ts").write_text("export {};\n", encoding="utf-8")
+            manifest = _base_synthetic_manifest({"tests/fm-alpha.test.sh": _plain_entry()})
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+            with self.assertRaisesRegex(SchedulerError, "no changed-test mapping"):
+                build_plan(
+                    PlanRequest(changed=True, changed_paths=(".pi/extensions/new.ts",), query_mode="list"),
+                    repo_root=root,
+                )
+
+            manifest["tests"]["tests/fm-alpha.test.sh"]["extra_triggers"] = [".pi/extensions/**"]  # type: ignore[index]
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            for spelled in (".pi/extensions/new.ts", "./.pi/extensions/new.ts"):
+                plan = build_plan(
+                    PlanRequest(changed=True, changed_paths=(spelled,), query_mode="list"),
+                    repo_root=root,
+                )
+                self.assertEqual(plan.listing_lines, ("tests/fm-alpha.test.sh",))
+
+    def test_manifest_diff_uses_the_merge_base_of_the_changed_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for name in ("fm-alpha.test.sh", "fm-beta.test.sh"):
+                _write_exec(root / "tests" / name)
+            manifest = _base_synthetic_manifest(
+                {"tests/fm-alpha.test.sh": _plain_entry(), "tests/fm-beta.test.sh": _plain_entry()}
+            )
+            manifest_path = root / "tests" / "manifest.json"
+
+            def commit_weight(weight: int, message: str) -> None:
+                manifest["tests"]["tests/fm-beta.test.sh"]["weight_ms"] = weight  # type: ignore[index]
+                manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+                _git(root, "add", ".")
+                _git(root, "commit", "-qm", message)
+
+            _git(root, "init", "-q", "-b", "main")
+            commit_weight(10_000, "init")
+            _git(root, "checkout", "-q", "-b", "topic")
+            commit_weight(25_000, "topic change")
+            _git(root, "checkout", "-q", "main")
+            commit_weight(25_000, "same change on main")
+            _git(root, "checkout", "-q", "topic")
+
+            plan = build_plan(
+                PlanRequest(changed=True, changed_base="main", query_mode="list"),
+                repo_root=root,
+            )
+            self.assertEqual(plan.listing_lines, ("tests/fm-beta.test.sh",))
+
+    def test_missing_proven_isolated_candidate_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_exec(root / "tests" / "fm-p1.test.sh")
+            iso = {"family": "pure-contract-unit", "proven_isolated": True}
+            manifest = _base_synthetic_manifest(
+                {
+                    "tests/fm-p1.test.sh": _plain_entry(portable_parallel_sublane=1, **iso),
+                    "tests/fm-p2.test.sh": _plain_entry(portable_parallel_sublane=2, **iso),
+                }
+            )
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+            for request in (
+                PlanRequest(query_mode="list-proven-isolated"),
+                PlanRequest(proven_isolated_only=True, query_mode="list-scheduled"),
+            ):
+                with self.assertRaisesRegex(SchedulerError, "missing on disk: tests/fm-p2.test.sh"):
+                    build_plan(request, repo_root=root)
+
+            _write_exec(root / "tests" / "fm-p2.test.sh")
+            listed = build_plan(PlanRequest(query_mode="list-proven-isolated"), repo_root=root)
+            self.assertEqual(listed.listing_lines, ("tests/fm-p1.test.sh", "tests/fm-p2.test.sh"))
+
+
 class TestConcurrencyAdmissionAndReporting(unittest.TestCase):
     def test_concurrency_statuses_and_inherited_serial_tail(self) -> None:
         with tempfile.TemporaryDirectory() as td:

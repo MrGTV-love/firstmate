@@ -1,5 +1,236 @@
 #!/usr/bin/env python3
-"""Memory-calibrated no-mistakes pipeline admission, routing, launch-gate, and activation."""
+"""Memory-calibrated no-mistakes pipeline admission, routing, launch-gate, and activation.
+
+Usage (through fm-cpu-pass.sh):
+  fm-cpu-pass.sh pipeline-start [--priority CLASS] [--only-fresh] -- COMMAND [ARGS...]
+  fm-cpu-pass.sh launch-gate -- AGENT [ARGS...]
+  fm-cpu-pass.sh activate --gate GATE_FILE
+
+docs/cpu-pass-pool.md owns the start policy, rule and class order. This header
+owns each command's own behavior below. Every host fact a decision reads comes
+through the AdmissionTelemetry seam: LiveHostTelemetry in production, and
+FixtureTelemetry only when FM_CPU_PASS_ALLOW_TEST_FIXTURE=1 names a fixture.
+bin/fm_cpu_semaphore.py owns the CPU pass pool and its `run` command.
+
+Pipeline starts:
+  - `pipeline-start` uses this pool directory's pipeline-start.lock and locked
+    priority waiter files. The start policy, rule and class order are owned
+    by docs/cpu-pass-pool.md. The counted runs always come from the host's
+    ~/.no-mistakes/state.sqlite, opened only with mode=ro (plus immutable=1 when
+    mode=ro cannot open a stopped WAL database with no -wal file): status = 'running'
+    AND ci_ready_at IS NULL AND awaiting_agent_since IS NULL. Each run's open
+    step is its highest-ordered step_results row in running or fixing; an
+    unreadable step table reads no run as idle, and unreadable invocation rows
+    leave no history complete: either makes the decision wait. Notices go to stderr.
+  - Admission is by measured memory, never by load average. The first waiter is
+    admitted when the projection fits the budget, available memory plus the
+    resident memory the counted runs hold (never capped), or when no other run
+    is counted (a one-start minimum). The projection is S for the new run plus,
+    per counted run: only what it holds when it waits on remote CI (open step ci
+    in running, no held attempt record, and positive proof that no agent
+    lives: no process of it is visible, and its recorded agent pid is absent
+    or dead; a visible tree keeps A whatever its processes are named and
+    whatever its recorded pid) or while its launch gate waits in
+    this queue with no held attempt record; its resident memory or A,
+    whichever is larger, when the reading sees it; R while the reading cannot see it.
+    Beside that, each run created after activation whose launch history is not
+    shown complete is charged one more R. A history is complete only when the pool's
+    gate-activation.json (activated_at and gate_sha256, written once by
+    `activate`) is dated before the run's creation, every invocation row of the
+    run names a gated agent, and its rows and attempt records bind one to one by
+    session key. A run created before activation (every run while no record
+    exists) is instead charged the larger of its demand and R while it is
+    counted, queued or holds an attempt. Until activation exists and every such
+    run has left the census, a start is also admitted when the base rule admits
+    it (base_rule: (counted + pending + 1) x R + S against available plus each
+    counted run's resident memory up to R), so the interim is never stricter
+    than the base rule; after that the projection stands alone. S is the largest per-run peak of every recorded
+    no-mistakes run with at least 2 readings, and R the 75th percentile (nearest
+    rank) of those peaks leaving out runs that are status-running with
+    ci_ready_at IS NULL, read from the root home's .memory-calibration.json
+    (written by fm-mem-guard.sh probe). A is the largest (sum - largest) /
+    (count - 1) of no-mistakes run memory over the error-free readings of this
+    host and RAM size with at least 2 runs in the root home's
+    memory-readings.jsonl, so k x A + S covers every recorded k-run total. The
+    root home comes from fm_firstmate_root_home in fm-secondmate-parent-lib.sh,
+    kept once resolved, and a failed walk falls back. available and each run's
+    resident memory come from one fm-mem-guard.py admission_sample reading,
+    re-taken at most every 2 s while waiting and always taken anew at the moment
+    of a grant (both backstop signals included). With no qualifying reading for A,
+    A is R, so every visible active run counts at least R. With fewer than 2
+    recorded runs left to rank for R, or no native memory facts on this platform,
+    the start falls back to counted < max(1, floor(logical CPUs / 3)); a missing
+    record never refuses a start and never reads as an empty host.
+  - Pause-only backstop: while that reading is unreadable or reports a reason to
+    defer (the same list that makes fm-mem-guard.sh admit exit 75, such as native
+    pressure level 2 or higher) or fm-proc-guard.py reports a pile-up (user
+    process count above its warning line) or cannot be read, no start is
+    admitted. Nothing running is stopped, and waiting here only delays the start.
+  - Admission is before COMMAND (including any measured execution wrapper).
+    No burst passes or FM_CPU_PASS_HELD budget are assigned to pipeline starts.
+    With --only-fresh, a COMMAND that start_route does not judge a new run runs
+    at once without admission. start_route follows only the executable
+    position (transparent wrappers with their options, env -S strings, an
+    interpreter or shell running a script, a shell's -c command line and the
+    admission routes themselves); any other program's arguments are data.
+    A COMMAND it does not judge a new run runs with the exec interception
+    first on PATH (fm-mem-guard.sh run, and fm-duration.py run under any
+    key): a
+    private 0700 directory in the user's temporary directory holding one
+    symlink named no-mistakes to fm-cpu-pass.sh, which runs exec-intercept: it
+    judges the client's own argv by the same facts, admits a new run in the
+    route's class (FM_PIPELINE_START_PRIORITY), and runs the real client with
+    every such directory removed from PATH. An admitted command keeps the
+    interception unless it runs the client directly (runs_client_directly), so
+    each further fresh client in it is admitted on its own. When the directory
+    cannot be placed the route says why; a command no word of which names
+    no-mistakes, and the no-mistakes client itself on a call that is no new
+    run, runs at once, and any other command is held as one start. Limit: a fresh start no wrapper here can see, the real client called
+    by its absolute path past the interception, a PATH reset (sudo, env -i) or a
+    start outside every route, is admitted only by run-creation admission in
+    the no-mistakes fork (backlog task nm-run-creation-admission).
+  - The start lock serializes each decision with the publication of its
+    admitted start's pending reservation (a locked pending-*.lock naming the
+    admitting pid, the admitted no-mistakes arguments and where they were
+    read from: real arguments, a shell's command string, which the shell
+    expands later, or an env -S string (ENV_SPLIT), the running run IDs of the decision and the start's
+    binding, read from the directory its client runs in: the admitting one, or
+    the one env -C/--chdir names), then is released. Every later decision counts each
+    admitted start at the full R, and as one run in the count fallback and the
+    one-start minimum, except while a run that decision counts
+    as active is on the repository and branch the start was bound to when it
+    was admitted or claimed. The daemon keeps
+    one active run per repository and branch (it cancels the old run and waits
+    for it to end before it writes the new row), and a client with no launch
+    nonce reattaches to that branch's active run, so that run is the one the
+    start's client drives or replaces. A covered start adds nothing only when
+    it is a proven reattach (proven_reattach): `axi run` with no --launch-nonce
+    whose recorded HEAD is the run's head_sha or submitted_head_sha. Every other
+    covered start (a rerun, a caller's own --launch-nonce, a HEAD that differs
+    or is not known, a word read from a shell's command string that the shell
+    expands later, which may hide a nonce, and every start through env -S,
+    whose escapes and ${VAR} the admission does not read as env does, whatever
+    its words hold; a word of a real argument vector is never refused for its
+    characters) may replace the run, whose own charge can be far below R
+    (a CI waiter is charged what it holds), so the branch carries the larger
+    of the run's demand and R, once per branch however many such starts it
+    has. The cost: while such a start's command runs, a run it only drives is
+    charged R rather than the larger of its size and A, an overcharge, never
+    an undercount; the exact rule needs a launch identity in the no-mistakes
+    fork. Coverage is read again at every decision: in the gap between a
+    replaced run's end and its replacement's row, or once the run is CI-ready,
+    parked or ended, the start counts at R again. A start with no binding (a directory that is no registered
+    repository's, a detached HEAD) is covered by no run; its client starts no
+    run there, so it is charged once, by its reservation. A pending start ends
+    when its COMMAND returns, or when the client that claimed it through the
+    interception has exited (its run, if any, is then in the run database).
+    It does not reserve a run's lifetime; status changes release capacity. A
+    registered run whose process tree the reading cannot
+    see yet reserves its full R in the next decision.
+    The admitted client itself, reached through a nested route or the
+    interception, claims its own pending start: same arguments,
+    (same_start_args), the admitting pid among its ancestors, and either unclaimed or claimed by
+    itself or an ancestor, and every run created since its admission covers
+    another start; it runs
+    without queueing again. Every other start, a sibling, a second client or
+    the same arguments run again, is decided on its own with the pending start
+    counted, except that a start nested in the admitted command does not count
+    that command's own pending start while it is unclaimed and no process in
+    the command runs the admitted client: that client ended
+    without a run, so counting it could hold the nested start until the
+    command it runs in ends.
+    Bypassing this owner or external daemon status changes cannot be made
+    atomic with a read-only external database; deployment must route starts here.
+  - A SIGINT while a start waits ends it with 130 and never runs COMMAND,
+    also when it lands inside a Python callback that drops the
+    KeyboardInterrupt: the signal is recorded and every round, and the grant
+    itself, checks it.
+  - A run database that cannot be opened at all (missing, unreadable or not
+    SQLite) or an unreadable CPU count refuses with 125 instead of guessing
+    headroom; a failed read of the run rows of a database that opens, such as
+    a locked one, waits with a named reason. If a read
+    fails after launch, keep the pending
+    reservation until COMMAND returns; never stop running work because the
+    observer lost its source.
+
+Launch gate:
+  - `launch-gate -- AGENT [ARGS...]` is the no-mistakes agent launcher's final
+    exec. It first maps its working directory to exactly one runs.worktree_dir
+    (the directory or its real path). A directory that is no run's worktree but
+    a registered repository's checkout (repos.working_path, the attach wizard)
+    execs AGENT unchanged; none, more than one, or an unreadable database
+    refuses. A step it cannot establish (step facts unreadable, no open step,
+    an unrecognized step name) refuses. A counted run's launch at a step other
+    than ci starts AGENT at once with no hold, as a watched child whose passive
+    attempt record is published under the start lock. Every other launch (ci,
+    or any step of a run that is not counted) queues as a pipeline-start waiter
+    in class other and asks the same rule for one more active run, its own run
+    counted as a waiter. On a grant, still under the start lock, it publishes
+    the attempt's record (attempt-*.json in the pool, rewritten whole through a
+    temporary file), starts AGENT at once as its child in its own process group,
+    then releases the lock; it never waits for AGENT to appear in memory. An
+    attempt is held while a process of it is proven or possibly alive, and ends
+    only when two successive censuses in one decision show none. Held records of
+    one run that share one session key (a resumed session) are one attempt and
+    are charged once; each other held attempt reserves its own R (A once
+    visible). A refusal also comes from an attempt that cannot be recorded
+    (process facts unreadable) and a first hold whose wake cannot be written
+    (hold line not recorded).
+  - Hold bound: the daemon's per-invocation budget (agent_timeout in
+    ~/.no-mistakes/config.yaml, else the daemon's 30-minute default) minus the
+    nearest-rank 99th percentile of completed (exit_status ok) agent_invocations
+    durations of step ci; no hold when that is not positive or either input is
+    unreadable. Only completed invocations count (Main 3210): the daemon also
+    records refused and held launches and timed-out runs as step ci, and
+    counting them would let holds shrink their own bound and pull it to zero
+    (on this host 2026-11-03: ok rows p99 152.45 min, bound about 87.5 min of
+    240; all rows 156.83 min, about 83.2 min). At the bound, or on any refusal, it does not start AGENT,
+    prints one "launch-gate refused: <cause>: run <id>; <detail>; next action:
+    <action>" line and exits 75; every number in it carries a unit suffix and
+    it uses none of the daemon's retry or fallback phrases. A fit reached only
+    after a wait past the bound is refused too; a fit at the very first decision
+    is admitted, so a bound of 0 holds not at all. A hold (the first time the
+    gate is not admitted, whatever the cause: a decision that does not fit, a
+    start ahead of it, or start-lock contention however short), an admission
+    after a hold and every refusal each append one check wake
+    (launch-gate-<run>, naming the run, the reason and the time waited) to the
+    root home's wake queue through fm_wake_pending_settle, which never waits
+    for the queue lock: when it is busy the wake is spilled to the root home's
+    state/.wake-spill.<seq>, never over another producer's spill, and the next
+    append to that queue, or the watcher's next start, replays it.
+  - AGENT keeps stdin, stdout and stderr; SIGTERM, SIGINT and SIGHUP sent to the
+    gate are forwarded to it; its exit status is returned. A death by signal is
+    re-raised when the gate can reset that signal on itself, and is otherwise
+    returned as 128 + the signal number (137 for SIGKILL), never as a refusal.
+    A missing or non-executable AGENT returns 127 or 126. A
+    forked watcher, holding only a pipe the gate writes, SIGKILLs AGENT (and the
+    process group the gate leads) if the gate dies without finishing; the agent's
+    process execs only after the watcher holds its pid, so a gate that dies at
+    the handoff leaves no agent; an internal error after the start kills AGENT
+    before the gate exits.
+
+Activation:
+  - `activate --gate GATE_FILE` is the deployment step that follows the
+    launcher line. It writes the pool's gate-activation.json once, with
+    activated_at (now, epoch seconds) and gate_sha256 (the sha256 of
+    GATE_FILE), through a temporary file hard-linked into place, so it never
+    replaces a record. It writes nothing and exits 1 with one "activate
+    refused: <reason>" line when the record exists, GATE_FILE cannot be read,
+    the waiters cannot be read, a live waiter of the earlier engine (an entry
+    with no pid) is queued, or the pool cannot be used or written; on success
+    it prints the record.
+
+Disk floor:
+  - Before it queues, `pipeline-start` asks bin/fm-disk-floor-lib.sh whether the volume holding
+    the current directory still has the free-disk floor. Below it, nothing is queued and the
+    status is 75 (deferred, never a failure) with the library's one `deferred:` line; a malformed
+    config/disk-free-floor returns 2; an unreadable meter admits with a warning. A command that
+    --only-fresh passes through unqueued is not checked.
+
+Exit status of `pipeline-start` and `launch-gate`: COMMAND's own status; 126 when
+COMMAND cannot be executed, 127 when it is not found, 125 for a usage error; 75 when the
+disk floor defers a start; launch-gate returns 75 when it refuses.
+"""
 
 from __future__ import annotations
 
@@ -238,7 +469,7 @@ class RunStateSnapshot:
     runs: tuple[RunRecord, ...] = ()
     open_steps: Mapping[str, StepRecord] | None = field(default_factory=dict)
     invocations: tuple[InvocationRecord, ...] | None = ()
-    repos: Mapping[str, str] = field(default_factory=dict)
+    repos: Mapping[str, str] | None = field(default_factory=dict)
     calibration_peaks: Mapping[str, tuple[int, int]] = field(default_factory=dict)
     active_term_bytes: tuple[int, int] | None = None
     agent_timeout_secs: float | None = float(DEFAULT_AGENT_TIMEOUT_SECS)
@@ -280,7 +511,6 @@ class RouteDecision:
     arg_source: bool | str = False
     chdir: str | None = None
     runs_directly: bool = False
-    mentions_no_mistakes: bool = False
     effective_cwd: Path | None = None
 
     @property
@@ -305,7 +535,7 @@ class PendingCensus:
     pending_count: int = 0
     replaced_runs: frozenset[str] = frozenset()
     queued_pids: Mapping[str, set[int]] = field(default_factory=dict)
-    attempt_states: Mapping[str, dict[str, object]] | None = None
+    attempt_states: Mapping[str, dict[str, object]] = field(default_factory=dict)
     activation_epoch: int | None = None
     unknown_reasons: tuple[str, ...] = ()
 
@@ -429,8 +659,7 @@ class _SQLiteRunStore:
             with suppress(FileNotFoundError):
                 with open(wal_path, "rb"):
                     pass
-            # Confirm SQLite URI opens read-only (or immutable=1 when -wal absent)
-            self._connect_and_query("PRAGMA schema_version")
+            self._connect_and_query("PRAGMA database_list")
             return True
         except (OSError, sqlite3.Error, ValueError):
             return False
@@ -532,6 +761,7 @@ class LiveHostTelemetry:
         if host_snap is None or not host_snap.memory_observed:
             return peaks, term
         report_stub = {
+            "errors": [],
             "host": host_snap.host_name,
             "total_bytes": host_snap.total_bytes,
         }
@@ -630,42 +860,43 @@ class LiveHostTelemetry:
         except (OSError, sqlite3.Error, ValueError):
             open_steps = None
 
-        invocations: tuple[InvocationRecord, ...] | None = ()
+        invocations_list: list[InvocationRecord] | None = []
         try:
             inv_rows = self._store.query(
                 "SELECT rowid, run_id, step_name, session_key, agent, exit_status, started_at, completed_at, duration_ms"
                 " FROM agent_invocations"
             )
-            invocations = tuple(
-                InvocationRecord(
-                    rowid=int(ir[0]),  # type: ignore[arg-type]
-                    run_id=str(ir[1] or ""),
-                    step_name=str(ir[2] or ""),
-                    session_key=str(ir[3]) if isinstance(ir[3], str) else None,
-                    agent=str(ir[4] or ""),
-                    exit_status=str(ir[5] or ""),
-                    started_at=ir[6] if type(ir[6]) is int else 0,
-                    completed_at=ir[7] if type(ir[7]) is int else 0,
-                    duration_ms=ir[8] if type(ir[8]) is int else 0,
+            for ir in inv_rows:
+                invocations_list.append(
+                    InvocationRecord(
+                        rowid=int(ir[0]),  # type: ignore[arg-type]
+                        run_id=str(ir[1] or ""),
+                        step_name=str(ir[2] or ""),
+                        session_key=str(ir[3]) if isinstance(ir[3], str) else None,
+                        agent=str(ir[4] or ""),
+                        exit_status=str(ir[5] or ""),
+                        started_at=ir[6] if type(ir[6]) is int else 0,
+                        completed_at=ir[7] if type(ir[7]) is int else 0,
+                        duration_ms=ir[8] if type(ir[8]) is int else 0,
+                    )
                 )
-                for ir in inv_rows
-            )
-        except (OSError, sqlite3.Error, ValueError):
-            invocations = None
+        except (OSError, sqlite3.Error, ValueError, TypeError):
+            invocations_list = None
 
-        repos_map: dict[str, str] = {}
-        with suppress(OSError, sqlite3.Error, ValueError):
+        repos_map: dict[str, str] | None = {}
+        try:
             for repo_id, wpath in self._store.query("SELECT id, working_path FROM repos"):
                 if isinstance(repo_id, str) and isinstance(wpath, str):
                     repos_map[repo_id] = wpath
+        except (OSError, sqlite3.Error, ValueError):
+            repos_map = None
 
-        host_snap = self._cached_host[1] if self._cached_host is not None else None
-        peaks, term = self._read_calibration_and_term(host_snap)
+        peaks, term = self._read_calibration_and_term(self.probe_host())
 
         return RunStateSnapshot(
             runs=runs,
             open_steps=open_steps,
-            invocations=invocations,
+            invocations=None if invocations_list is None else tuple(invocations_list),
             repos=repos_map,
             calibration_peaks=peaks,
             active_term_bytes=term,
@@ -973,27 +1204,27 @@ def _parse_run_state_dict(data: Mapping[str, object]) -> RunStateSnapshot:
                         agent_pid=int(sr["agent_pid"]) if isinstance(sr.get("agent_pid"), int) else None,
                         round_started_at=int(sr["round_started_at"]) if isinstance(sr.get("round_started_at"), int) else None,
                     )
-    if data.get("invocations") is None and "invocations" in data:
-        invocations: tuple[InvocationRecord, ...] | None = None
-    else:
-        inv_list: list[InvocationRecord] = []
-        for idx, ir in enumerate(data.get("invocations") or (), start=1):  # type: ignore[arg-type]
-            if isinstance(ir, Mapping):
-                inv_list.append(
-                    InvocationRecord(
-                        rowid=int(ir.get("rowid", idx)),
-                        run_id=str(ir.get("run_id", "")),
-                        step_name=str(ir.get("step_name", "ci")),
-                        session_key=str(ir["session_key"]) if isinstance(ir.get("session_key"), str) else None,
-                        agent=str(ir.get("agent", "claude")),
-                        exit_status=str(ir.get("exit_status", "ok")),
-                        started_at=int(ir.get("started_at", 0)),
-                        completed_at=int(ir.get("completed_at", 0)),
-                        duration_ms=int(ir.get("duration_ms", 0)),
-                    )
+    inv_list: list[InvocationRecord] | None = None if "invocations" in data and data["invocations"] is None else []
+    for idx, ir in enumerate(data.get("invocations") or (), start=1):  # type: ignore[arg-type]
+        if isinstance(ir, Mapping) and inv_list is not None:
+            inv_list.append(
+                InvocationRecord(
+                    rowid=int(ir.get("rowid", idx)),
+                    run_id=str(ir.get("run_id", "")),
+                    step_name=str(ir.get("step_name", "ci")),
+                    session_key=str(ir["session_key"]) if isinstance(ir.get("session_key"), str) else None,
+                    agent=str(ir.get("agent", "claude")),
+                    exit_status=str(ir.get("exit_status", "ok")),
+                    started_at=int(ir.get("started_at", 0)),
+                    completed_at=int(ir.get("completed_at", 0)),
+                    duration_ms=int(ir.get("duration_ms", 0)),
                 )
-        invocations = tuple(inv_list)
-    repos = {str(k): str(v) for k, v in (data.get("repos") or {}).items()}  # type: ignore[union-attr]
+            )
+    repos: dict[str, str] | None = (
+        None
+        if "repos" in data and data["repos"] is None
+        else {str(k): str(v) for k, v in (data.get("repos") or {}).items()}  # type: ignore[union-attr]
+    )
     peaks: dict[str, tuple[int, int]] = {}
     raw_peaks = data.get("calibration_peaks")
     if isinstance(raw_peaks, Mapping):
@@ -1019,7 +1250,7 @@ def _parse_run_state_dict(data: Mapping[str, object]) -> RunStateSnapshot:
     return RunStateSnapshot(
         runs=runs,
         open_steps=open_steps,
-        invocations=invocations,
+        invocations=None if inv_list is None else tuple(inv_list),
         repos=repos,
         calibration_peaks=peaks,
         active_term_bytes=active_term,
@@ -1178,7 +1409,7 @@ class FixtureTelemetry:
         base_host = self._snap.host
         if self._raw_cfg.get("include_live_processes"):
             live = LiveHostTelemetry()
-            live_procs, live_err = live._probe_processes({})
+            live_procs, _ = live._probe_processes({})
             merged = list(base_host.processes) + list(live_procs)
             return HostSnapshot(
                 avail_gib=base_host.avail_gib,
@@ -1193,7 +1424,7 @@ class FixtureTelemetry:
                 defer_reasons=base_host.defer_reasons,
                 host_name=base_host.host_name,
                 memory_observed=base_host.memory_observed,
-                proc_table_error=base_host.proc_table_error or live_err,
+                proc_table_error=base_host.proc_table_error,
             )
         return base_host
 
@@ -1474,7 +1705,6 @@ def inspect_route(
 ) -> RouteDecision:
     _ = env
     cmd = list(argv)
-    mentions = any("no-mistakes" in w for w in cmd)
     route = start_route(cmd)
     direct = runs_client_directly(cmd)
     if route is not None:
@@ -1486,7 +1716,6 @@ def inspect_route(
             arg_source=route[2],
             chdir=route[3],
             runs_directly=direct,
-            mentions_no_mistakes=True,
             effective_cwd=eff_cwd,
         )
     if direct or (bool(cmd) and os.path.basename(cmd[0]) == "no-mistakes"):
@@ -1494,12 +1723,10 @@ def inspect_route(
             kind="transparent_subcommand",
             nm_args=tuple(cmd[1:]) if cmd and os.path.basename(cmd[0]) == "no-mistakes" else None,
             runs_directly=True,
-            mentions_no_mistakes=True,
         )
     return RouteDecision(
         kind="non_pipeline",
         runs_directly=False,
-        mentions_no_mistakes=mentions,
     )
 
 
@@ -1580,10 +1807,9 @@ def with_intercept(
 
 
 def intercept_unavailable_passes(command: Sequence[str]) -> bool:
-    dec = inspect_route(command)
-    if not dec.mentions_no_mistakes:
+    if not any("no-mistakes" in word for word in command):
         return True
-    return dec.kind == "transparent_subcommand"
+    return os.path.basename(command[0]) == "no-mistakes" and not fresh_pipeline_start(command)
 
 
 def _pid_dead(pid: int | None, host: HostSnapshot | None = None) -> bool | None:
@@ -2107,17 +2333,12 @@ def _history_units(
             run for run in population if activated is None or (type(created_by_id.get(run)) is int and created_by_id[run] <= activated)  # type: ignore[operator]
         )
         return {run: 1 for run in population}, before
+    if run_state.invocations is None:
+        unknown_out.append("invocation rows unreadable")
+        return {run: 1 for run in population}, frozenset()
 
     doubt = any(st.get("record") is None for st in states.values())
     created_map = {r.id: r.created_at for r in run_state.runs}
-    if run_state.invocations is None:
-        unknown_out.append("invocation rows unreadable")
-        before = frozenset(
-            run
-            for run in population
-            if activated is None or (type(created_map.get(run)) is int and created_map[run] <= activated)  # type: ignore[operator]
-        )
-        return {run: 1 for run in population}, before
     inv_by_run: dict[str, list[InvocationRecord]] = {}
     for inv in run_state.invocations:
         inv_by_run.setdefault(inv.run_id, []).append(inv)
@@ -2185,7 +2406,7 @@ def evaluate_admission(
     self_run: str | None = None,
     waiting_runs: frozenset[str] = frozenset(),
     pool_dir: Path | None = None,
-    pending: PendingCensus | None = None,
+    run_state: RunStateSnapshot | None = None,
 ) -> AdmissionVerdict:
     if telemetry is None:
         raise TypeError("evaluate_admission requires telemetry")
@@ -2196,16 +2417,17 @@ def evaluate_admission(
             waiting_runs=waiting_runs,
             pool_dir=pool_dir,
         )
-    try:
-        run_state = telemetry.read_run_state()
-    except SourceUnreadableError as exc:
-        return AdmissionVerdict(
-            action="refuse",
-            reason=f"source unreadable: {exc}",
-            passes_needed=request.passes_needed,
-            projected_avail_gib=0.0,
-            diagnostic={"error": str(exc)},
-        )
+    if run_state is None:
+        try:
+            run_state = telemetry.read_run_state()
+        except SourceUnreadableError as exc:
+            return AdmissionVerdict(
+                action="refuse",
+                reason=f"source unreadable: {exc}",
+                passes_needed=request.passes_needed,
+                projected_avail_gib=0.0,
+                diagnostic={"error": str(exc)},
+            )
 
     host = telemetry.probe_host(fresh=request.fresh)
     if host.cpu_count < 1:
@@ -2233,6 +2455,8 @@ def evaluate_admission(
     }
     counted = {r_id: repo_id for r_id, (repo_id, is_cnt, _) in running_map.items() if is_cnt}
 
+    pool_str = str(request.pool_dir) if request.pool_dir is not None else None
+    pending = _build_pending_census(pool_str, run_state, host, telemetry) if pool_str is not None else None
     unknown: list[str] = list(pending.unknown_reasons) if pending is not None else []
     for reason in host.defer_reasons:
         if reason.startswith("unknown_mem_row:"):
@@ -2241,13 +2465,7 @@ def evaluate_admission(
     if host.pressure_level >= 2 and not any("memory pressure" in r for r in defer_reasons):
         defer_reasons.append(f"memory: native memory pressure level {host.pressure_level}")
 
-    pool_str = str(request.pool_dir) if request.pool_dir is not None else None
-    if pending is not None and pending.attempt_states is not None:
-        states = dict(pending.attempt_states)
-    elif pool_str is not None:
-        states = judge_attempts_with_telemetry(pool_str, set(running_map), telemetry, unknown, first_host=host)
-    else:
-        states = {}
+    states = dict(pending.attempt_states) if pending is not None else {}
 
     launches, _ = _attempt_reservations(states, host, unknown)
     pend_cnt = pending.pending_count if pending is not None else 0
@@ -2258,17 +2476,11 @@ def evaluate_admission(
         unknown.append("step table unreadable")
 
     population = set(counted) | set(request.waiting_runs) | ({request.self_run} if request.self_run else set()) | set(launches)
-    if pending is not None and pending.activation_epoch is not None:
-        activated: int | None = pending.activation_epoch
-        has_dir = True
-    elif pool_str is not None:
-        activated = _read_activation(pool_str, unknown)
-        has_dir = True
-    else:
-        activated = None
-        has_dir = False
+    activated = pending.activation_epoch if pending is not None else None
 
-    history, before = _history_units(run_state, states, population, activated, unknown, has_pool_dir=has_dir)
+    history, before = _history_units(
+        run_state, states, population, activated, unknown, has_pool_dir=pending is not None
+    )
 
     if unknown:
         reason = (
@@ -2497,7 +2709,7 @@ def _start_binding(cwd: str | None, run_state: RunStateSnapshot) -> dict[str, st
         return None
     roots = [top] + ([os.path.dirname(common)] if common and os.path.basename(common) == ".git" else [])
     for root in roots:
-        for repo_id, wpath in run_state.repos.items():
+        for repo_id, wpath in (run_state.repos or {}).items():
             if os.path.realpath(wpath) == os.path.realpath(root):
                 return {"repo": repo_id, "branch": branch, "head": git_out("rev-parse", "--verify", "--quiet", "HEAD")}
     return None
@@ -2934,8 +3146,6 @@ def _wait_for_admission(
                         reason = f"unknown: {exc}; counted={counted_cnt} priority={priority} (a decision waits until every fact reads)"
 
                     if first_path and first_path == waiter_path:
-                        host = telemetry.probe_host(fresh=False)
-                        pc = _build_pending_census(directory, rs, host, telemetry)
                         verdict = evaluate_admission(
                             AdmissionRequest(
                                 priority=priority,
@@ -2945,14 +3155,12 @@ def _wait_for_admission(
                                 fresh=False,
                             ),
                             telemetry,
-                            pending=pc,
+                            run_state=rs,
                         )
                         if verdict.action == "refuse":
                             raise SourceUnreadableError(verdict.reason)
                         reason = verdict.reason
                         if verdict.action == "admit":
-                            host_fresh = telemetry.probe_host(fresh=True)
-                            pc_fresh = _build_pending_census(directory, rs, host_fresh, telemetry)
                             verdict = evaluate_admission(
                                 AdmissionRequest(
                                     priority=priority,
@@ -2962,7 +3170,7 @@ def _wait_for_admission(
                                     fresh=True,
                                 ),
                                 telemetry,
-                                pending=pc_fresh,
+                                run_state=rs,
                             )
                             if verdict.action == "refuse":
                                 raise SourceUnreadableError(verdict.reason)
@@ -2982,7 +3190,7 @@ def _wait_for_admission(
                                     action="wait",
                                     reason=reason,
                                     passes_needed=1,
-                                    projected_avail_gib=host_fresh.avail_gib,
+                                    projected_avail_gib=verdict.projected_avail_gib,
                                     diagnostic={},
                                 )
 
@@ -3103,8 +3311,6 @@ def _run_cancellable_child(command: Sequence[str], env: Mapping[str, str]) -> in
 
 
 def _disk_floor_status(step: str) -> int:
-    if os.environ.get(ALLOW_FIXTURE_ENV) == "1" and os.environ.get("FM_TEST_DISK_FLOOR_RC"):
-        return int(os.environ["FM_TEST_DISK_FLOOR_RC"])
     lib = Path(__file__).resolve().parent / "fm-disk-floor-lib.sh"
     try:
         return subprocess.run(["bash", str(lib), "admit", step, os.getcwd()], check=False).returncode
@@ -3271,6 +3477,12 @@ def _map_worktree(cwd: str, run_state: RunStateSnapshot) -> tuple[str, str, str,
         if r.worktree_dir is not None and (r.worktree_dir in paths or os.path.realpath(r.worktree_dir) in paths)
     ]
     if not matched:
+        if run_state.repos is None:
+            raise LaunchRefused(
+                "run database unreadable",
+                "registered repositories unreadable",
+                "restore read access to the run database; the next fix round enters the gate again",
+            )
         for wpath in run_state.repos.values():
             if wpath in paths or os.path.realpath(wpath) in paths:
                 raise PassThrough()
@@ -3368,13 +3580,10 @@ def _hold_bound(
     budget = run_state.agent_timeout_secs
     now_epoch = getattr(telemetry, "epoch_now", telemetry.now)()
     elapsed = None if type(round_started) is not int else max(0.0, now_epoch - round_started)
-    if run_state.invocations is None:
-        p99, counted, held_cnt, ambiguous = None, 0, 0, 0
-    else:
-        try:
+    p99, counted, held_cnt, ambiguous = None, 0, 0, 0
+    if run_state.invocations is not None:
+        with suppress(OSError, ValueError):
             p99, counted, held_cnt, ambiguous = _step_p99(step, run_state.invocations, _held_launches(directory))
-        except (OSError, ValueError):
-            p99, counted, held_cnt, ambiguous = None, 0, 0, 0
     label = "ci_fix_p99" if step == CI_STEP else f"{step}_p99"
 
     def show(v: float | None) -> str:

@@ -2912,6 +2912,7 @@ SH
     esac
     case "$n" in
       4|5|6)
+        # shellcheck disable=SC2015 # fail exits, so it never runs after a passing check
         fm_test_kv_has "$state" prelude_deferred && fm_test_kv_has "$state" prelude_progress \
           || fail "early wake $n cleared unfinished maintenance debt"
         if [ "$n" -eq 5 ]; then
@@ -2929,6 +2930,7 @@ SH
           fm_test_wake_has "$state" "$(printf 'check\t%s\t' "$state/$id.check.sh")" \
             || fail "maintenance check $id was not delivered"
         done
+        # shellcheck disable=SC2015 # fail exits, so it never runs after a passing check
         ! fm_test_kv_has "$state" prelude_deferred && ! fm_test_kv_has "$state" prelude_progress \
           || fail "completed maintenance retained its debt"
         ;;
@@ -3289,7 +3291,7 @@ test_terminal_stale_surfaced() {
   prime_status_seen "$state" "$state/done.status"
   key=$(printf '%s' "$window" | tr ':/.' '___')
   pane_hash=$(hash_text "finished, awaiting review")
-  triage_window_set "$state" "$key" done "{\"pane_hash\":\"$pane_hash\",\"same_hash_count\":1}"
+  triage_window_set "$state" "$key" "done" "{\"pane_hash\":\"$pane_hash\",\"same_hash_count\":1}"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$window" FM_FAKE_TMUX_CAPTURE="$capture_file" \
     FM_STATE_OVERRIDE="$state" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$out" &
   pid=$!

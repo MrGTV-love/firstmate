@@ -492,9 +492,9 @@ print_status_presentation() {  # [<deduped-raw-rows>]
 
   exclude_path=$(status_scan_parent_channel_exclude "$STATE" 2>/dev/null || true)
   PRESENTATION_TMP=$(mktemp "${TMPDIR:-/tmp}/fm-status-prep.XXXXXX") || { fm_lock_release "$lock"; return 1; }
-  if ! printf '%s' "$rows" | python3 -c '
+  if ! printf '%s\n' "$rows" | python3 -c '
 import json, sys
-raw = [ln for ln in sys.stdin.read().splitlines() if ln]
+raw = [ln for ln in sys.stdin.buffer.read().decode("utf-8", "surrogateescape").splitlines() if ln]
 sys.stdout.write(json.dumps(raw))
 ' | _fm_wake_store status presentation-prepare --state "$STATE" --actor "$ACTOR" --exclude "$exclude_path" > "$PRESENTATION_TMP"; then
     rm -f -- "$PRESENTATION_TMP"
@@ -577,11 +577,11 @@ EOF
     return 1
   fi
 
-  if ! FM_BACKSTOPS_TSV=$STATUS_OUTCOME_BACKSTOP_ACKNOWLEDGED python3 - "$PRESENTATION_TMP" <<'PY' | _fm_wake_store status presentation-commit --state "$STATE"; then
-import json, os, sys
+  if ! python3 - "$PRESENTATION_TMP" 3<<<"$STATUS_OUTCOME_BACKSTOP_ACKNOWLEDGED" <<'PY' | _fm_wake_store status presentation-commit --state "$STATE"; then
+import json, sys
 prep = json.load(open(sys.argv[1]))
 backstops = {}
-for line in os.environ.get("FM_BACKSTOPS_TSV", "").splitlines():
+for line in open(3, encoding="utf-8", errors="surrogateescape").read().splitlines():
     if not line:
         continue
     parts = line.split("\t")

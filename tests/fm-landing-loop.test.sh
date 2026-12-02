@@ -116,6 +116,7 @@ JSON
   PATH="$shim:$PATH" FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" wait_for_inflight_done "$home" \
     || fail "failing update worker must finish"
   grep -q "$wt rerun" "$dir/nm.log" || fail "clean head must launch the failing rerun"
+  # shellcheck disable=SC2015 # fail exits, so it never runs after a passing check
   fm_test_wake_has "$home/state" "landing-loop task-k:" \
     && fm_test_wake_lines "$home/state" | grep -Eq "landing-loop task-k: .*has merge conflicts" \
     || fail "conflict must wake Main"

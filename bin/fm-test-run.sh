@@ -505,28 +505,23 @@ meta_expected_for() {
 if [ "$MODE" = scripts ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ] \
   && [ "$PRINT_MODELED_LANE" -eq 0 ] \
   && { ! command -v python3 >/dev/null 2>&1 || [ ! -r "$SCHEDULER" ]; }; then
-  if [ "$JOBS" -eq 1 ] || { [ ! -r "$SCHEDULER" ] && [ "${#SCRIPTS[@]}" -eq 1 ] && [ "${SCRIPTS[0]}" = "tests/fm-test-run.test.sh" ]; }; then
-    norm_list=()
-    for raw_s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
-      ns=$(normalize_script_path "$raw_s")
-      seen_ns=0
-      for ex_ns in "${norm_list[@]+"${norm_list[@]}"}"; do
-        [ "$ex_ns" = "$ns" ] && { seen_ns=1; break; }
-      done
-      if [ "$seen_ns" -eq 0 ]; then
-        norm_list+=("$ns")
-        ITEM_PATHS+=("$ns")
-        ITEM_FAMILIES+=("unclassified")
-        ITEM_EXPECTED+=("none")
-      fi
+  [ "$JOBS" -eq 1 ] || require_scheduler "--jobs $JOBS"
+  [ "${#EXCLUDE_FAMILIES[@]}" -eq 0 ] || require_scheduler "--exclude-family"
+  norm_list=()
+  for raw_s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
+    ns=$(normalize_script_path "$raw_s")
+    seen_ns=0
+    for ex_ns in "${norm_list[@]+"${norm_list[@]}"}"; do
+      [ "$ex_ns" = "$ns" ] && { seen_ns=1; break; }
     done
-    SCRIPTS=("${norm_list[@]+"${norm_list[@]}"}")
-    if [ "$JOBS" -gt 1 ]; then
-      CONCURRENT_SCRIPTS=("${SCRIPTS[@]+"${SCRIPTS[@]}"}")
+    if [ "$seen_ns" -eq 0 ]; then
+      norm_list+=("$ns")
+      ITEM_PATHS+=("$ns")
+      ITEM_FAMILIES+=("unclassified")
+      ITEM_EXPECTED+=("none")
     fi
-  else
-    require_scheduler "--jobs $JOBS"
-  fi
+  done
+  SCRIPTS=("${norm_list[@]+"${norm_list[@]}"}")
 else
   require_scheduler "test scheduling"
   PLAN_ARGS=(plan --repo-root "$ROOT" --cpu-count "$(cpu_count)")
@@ -700,6 +695,7 @@ if [ -n "${FM_CPU_PASS_HELD+x}" ]; then
     JOBS=$inherited_passes
   fi
   if [ -n "$inherited_passes" ]; then
+    RUN_PASS_SHARE=$inherited_passes
     CONCURRENT_PASS_SHARE=$inherited_passes
     if [ "${#inherited_passes}" -le 6 ] && [ "${#JOBS}" -le 6 ]; then
       CONCURRENT_PASS_SHARE=$((inherited_passes / JOBS))
@@ -1021,6 +1017,7 @@ if [ "$JOBS" -eq 1 ]; then
 else
   worker_n=0
   active_workers=0
+  batch_jobs=$JOBS
   if [ -z "${FM_DURATION_FILE:-}" ] && [ -r "$ROOT/bin/fm-duration.py" ] && command -v python3 >/dev/null 2>&1; then
     if FM_DURATION_FILE=$(python3 "$ROOT/bin/fm-duration.py" path); then
       export FM_DURATION_FILE

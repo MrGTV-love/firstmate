@@ -345,6 +345,7 @@ test_lavish_sweep_first_run_waits_and_zero_turns_it_off() {
     stop_owned_watcher "$pid"
     fail "a fresh watcher must not run the Lavish sweep before one interval has passed"
   fi
+  # shellcheck disable=SC2016 # the single-quoted script expands in the child bash
   fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- bash -c '
     . "'"$ROOT/tests/lib.sh"'"
     [ -n "$(fm_test_kv_get "$1" lavish_auto_retire_next)" ]
