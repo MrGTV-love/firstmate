@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Slack Web API transport only. Shell entry points own environment resolution."""
+import contextlib
+import contextvars
 import datetime
 import email.utils
 import http.client
@@ -69,7 +71,7 @@ class _Fence:
                 if any(t.is_alive() for t in _LOOKUP_THREADS):
                     self.lookup_pending = True
                     raise DeadlineSpent(sent=False)
-                lookup = threading.Thread(target=lambda: found.append(self.resolve(host, port)), name='fm-slack-lookup', daemon=True)
+                lookup = PlaneThread(target=lambda: found.append(self.resolve(host, port)), name='fm-slack-lookup', daemon=True)
                 _LOOKUP_THREADS[:] = [lookup]
                 lookup.start()
         if not found:
@@ -175,11 +177,56 @@ class DeadlineSpent(Exception):
         self.sent = sent
 
 
+_PLANE_ENV = contextvars.ContextVar('fm_slack_plane_env', default=None)
+
+
+def plane_env():
+    """The environment of the run in progress: the snapshot one run took at its start, else (outside any run) the process environment."""
+    scoped = _PLANE_ENV.get()
+    return os.environ if scoped is None else scoped
+
+
+@contextlib.contextmanager
+def plane_env_scope(env):
+    """Bind a snapshot of one run's environment for this context and the PlaneThreads started in it, and yield that snapshot:
+    a later change to the mapping given, or to the process environment, never reaches the run or a worker that outlives it."""
+    snapshot = dict(env)
+    bound = _PLANE_ENV.set(snapshot)
+    try:
+        yield snapshot
+    finally:
+        _PLANE_ENV.reset(bound)
+
+
+class PlaneThread(threading.Thread):
+    """A worker thread that runs in a copy of its creator's context, so it judges sinks by its own run's values."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._plane_context = contextvars.copy_context()
+
+    def run(self):
+        self._plane_context.run(super().run)
+
+
+def private_dir(path):
+    """Make a directory and its missing parents for the owner alone, whatever the process umask."""
+    for missing in reversed([part for part in (path, *path.parents) if not part.exists()]):
+        missing.mkdir(mode=0o700, exist_ok=True)
+        missing.chmod(0o700)
+
+
+def private_open(path, mode):
+    """Open a text file for append ('a') or rewrite ('w'), creating it for the owner alone, whatever the process umask."""
+    return open(path, mode, opener=lambda name, flags: os.open(name, flags, 0o600))
+
+
 def plane_secrets():
     """The plane's own secret values, longest first: the bot token as configured and as the plane sends it (stripped),
     and the signing secret exactly as configured; text that holds none of them exactly is never changed."""
-    token = os.environ.get('SLACK_BOT_TOKEN', '')
-    values = {token, token.strip(), os.environ.get('SLACK_SIGNING_SECRET', '')}
+    env = plane_env()
+    token = env.get('SLACK_BOT_TOKEN', '')
+    values = {token, token.strip(), env.get('SLACK_SIGNING_SECRET', '')}
     return sorted((value for value in values if value.strip()), key=len, reverse=True)
 
 
@@ -329,7 +376,7 @@ class Slack:
         if sending is not None:
             extra['sending'] = sending
         exchange = lambda: outcome.append(self._exchange(request, min(10, left), opener, **extra))
-        reader = threading.Thread(target=exchange, name='fm-slack-bounded', daemon=True)
+        reader = PlaneThread(target=exchange, name='fm-slack-bounded', daemon=True)
         reader.start()
         reader.join(max(0.0, time_left()))
         if outcome:

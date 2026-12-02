@@ -85,8 +85,6 @@ tests/fm-session-lock-ancestry.test.sh	1120
 tests/fm-session-start.test.sh	3362
 tests/fm-sessionstart-nudge.test.sh	1122
 tests/fm-skill-pick.test.sh	1078
-tests/fm-slack-watch-edge.test.sh	1136
-tests/fm-slack-watch-intake.test.sh	1085
 tests/fm-spawn-dispatch-profile.test.sh	2887
 tests/fm-spawn-pool-base-freshen.test.sh	2950
 tests/fm-spawn-slot-move.test.sh	2266

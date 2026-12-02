@@ -7,11 +7,10 @@ leg followed by a poll leg sees the same conversation. No socket is opened.
 """
 import copy
 import json
-import os
 from pathlib import Path
 import threading
 
-from fm_slack import SecretCollision, SlackError, answer_error, refuse_outbound, value_hits
+from fm_slack import SecretCollision, SlackError, answer_error, plane_env, private_dir, private_open, refuse_outbound, value_hits
 
 # The scope Slack requires for each method the plane calls. A transcript that sets
 # "enforce_scopes" fails a call whose scope its "scopes" list lacks, as Slack does; one that sets
@@ -43,7 +42,7 @@ class Replay:
         if self.transcript.get('schema') != 'fm-slack-replay.v1':
             raise SlackError('invalid_replay_transcript_schema')
         self.state_dir = Path(state_dir)
-        self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        private_dir(self.state_dir)
         digest = __import__('hashlib').sha256(str(self.path.resolve()).encode()).hexdigest()[:16]
         self.state_path = self.state_dir / ('replay-state-' + digest + '.json')
         self.log_path = self.state_dir / 'outbound.jsonl'
@@ -72,7 +71,8 @@ class Replay:
         self.on_date = None
 
     def save(self):
-        self.state_path.write_text(json.dumps(self.state, ensure_ascii=False))
+        with private_open(self.state_path, 'w') as out:
+            out.write(json.dumps(self.state, ensure_ascii=False))
 
     def clock_reading(self, start):
         """Slack's clock as this reply reports it. With `slack_clock_step` in the transcript the clock moves on by that many seconds with every successful call
@@ -98,7 +98,7 @@ class Replay:
             existing = ''
         if value_hits(existing + line):
             raise SecretCollision('secret_collides_with_marker')
-        with path.open('a') as out:
+        with private_open(path, 'a') as out:
             out.write(line)
 
     def log(self, entry):
@@ -196,7 +196,7 @@ class Replay:
             target = fields.get('users')
             # The configured owner or second person, or one whose DM this conversation already opened (a retarget reads the DM it leaves).
             opened = self.state.setdefault('opened', [])
-            if target not in (os.environ.get('FM_SLACK_DM_USER'), os.environ.get('FM_SLACK_SECOND_USER')) and target not in opened:
+            if target not in (plane_env().get('FM_SLACK_DM_USER'), plane_env().get('FM_SLACK_SECOND_USER')) and target not in opened:
                 raise SlackError('target_mismatch')
             if target not in opened:
                 opened.append(target)
@@ -241,7 +241,7 @@ class Replay:
             start = int(fields.get('cursor') or 0)
             size = int(fields.get('limit') or 100)
             page = messages[start:start + size]
-            self.log({'method': method, 'recipient': os.environ.get('FM_SLACK_DM_USER'),
+            self.log({'method': method, 'recipient': plane_env().get('FM_SLACK_DM_USER'),
                       'channel': channel, 'thread_ts': fields.get('ts'), 'cursor': start,
                       'oldest': fields.get('oldest'), 'latest': fields.get('latest'), 'limit': size})
             more = len(messages) > start + size
@@ -268,7 +268,7 @@ class Replay:
             self.state['messages'].append(message)
             self.state['reactions'].setdefault(ts, [])
             self.save()
-            self.log({'method': method, 'recipient': os.environ.get('FM_SLACK_DM_USER'),
+            self.log({'method': method, 'recipient': plane_env().get('FM_SLACK_DM_USER'),
                       'channel': channel, 'thread_ts': fields.get('thread_ts'),
                       'ts': ts, 'text': fields.get('text', '')})
             data = {'ok': True, 'ts': ts, 'channel': channel}
@@ -280,7 +280,7 @@ class Replay:
             if message is None or len(fields.get('text', '')) > 40000:
                 raise SlackError('api_error')
             message['text'] = fields['text']
-            self.log({'method': method, 'recipient': os.environ.get('FM_SLACK_DM_USER'),
+            self.log({'method': method, 'recipient': plane_env().get('FM_SLACK_DM_USER'),
                       'channel': channel, 'ts': ts, 'text': fields['text']})
             data = {'ok': True, 'ts': ts, 'channel': channel, 'text': fields['text']}
         elif method == 'reactions.get':
@@ -290,7 +290,7 @@ class Replay:
                 raise SlackError('channel_not_found')
             data = {'ok': True, 'message': dict(message,
                     reactions=self.state['reactions'].get(timestamp, []))}
-            self.log({'method': method, 'recipient': os.environ.get('FM_SLACK_DM_USER'),
+            self.log({'method': method, 'recipient': plane_env().get('FM_SLACK_DM_USER'),
                       'channel': fields.get('channel'), 'ts': timestamp})
         elif method == 'reactions.add':
             timestamp = fields.get('timestamp')
@@ -302,7 +302,7 @@ class Replay:
             if entry is None:
                 reactions.append({'name': name, 'users': []})
                 entry = reactions[-1]
-            self.log({'method': method, 'recipient': os.environ.get('FM_SLACK_DM_USER'),
+            self.log({'method': method, 'recipient': plane_env().get('FM_SLACK_DM_USER'),
                       'channel': fields.get('channel'), 'ts': timestamp, 'name': name})
             data = {'ok': True}
         elif method == 'users.info':

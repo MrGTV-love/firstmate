@@ -85,23 +85,25 @@ def install():
         #   sampling interval under 27 s.
         host_monotonic, origin = time.monotonic, []
         import fm_slack
+        import fm_slack_journal
+        import fm_slack_protocol
         bounded_exchange = fm_slack.Slack._exchange
 
         def exchange(slack, request, timeout, opener=None, **more):
             return bounded_exchange(slack, request, max(timeout, slack.time_left()) if opener is not None else timeout, opener, **more)
         fm_slack.Slack._exchange = exchange
 
-        def budget_clock():
+        stall = float(os.environ['FM_TEST_SLACK_STALL'])
+        fm_slack_protocol.SECOND_CALL_BOUND = fm_slack_protocol.SECOND_BUDGET = stall
+        fm_slack_journal.SECOND_CALL_BOUND = fm_slack_journal.SECOND_BUDGET = stall
+
+        def budget_clock(_self):
             now = host_monotonic()
-            caller = sys._getframe(1)
-            if caller.f_code.co_name != 'monotonic' or caller.f_globals.get('__name__') != '__main__':
-                return now
             with guard:
                 if not origin:
                     origin.append(now)
-                    caller.f_globals['SECOND_CALL_BOUND'] = caller.f_globals['SECOND_BUDGET'] = float(os.environ['FM_TEST_SLACK_STALL'])
                 return origin[0] + calls_open[1] + (now - calls_open[2] if calls_open[0] else 0.0)
-        time.monotonic = budget_clock
+        fm_slack_journal.SystemClock.monotonic = budget_clock
 
     def their_call(opening):
         # Counts the open calls of theirs for the budget clock above (and nothing else).
