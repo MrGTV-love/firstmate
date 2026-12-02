@@ -30,7 +30,7 @@ render_launch() {
 
 test_script_parses() {
   local out rc
-  out=$(bash -n "$ROOT/bin/fm-brief.sh" "$ROOT/bin/fm-brief-contract-lib.sh" 2>&1); rc=$?
+  out=$({ bash -n "$ROOT/bin/fm-brief.sh" && bash -n "$ROOT/bin/fm-brief-contract-lib.sh"; } 2>&1); rc=$?
   expect_code 0 "$rc" "bash -n bin/fm-brief.sh must parse cleanly (got: $out)"
   [ -z "$out" ] || fail "bash -n bin/fm-brief.sh emitted unexpected output: $out"
   pass "fm-brief.sh: bash -n succeeds"
