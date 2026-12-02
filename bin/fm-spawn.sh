@@ -5172,9 +5172,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   fi
   if [ "$RELAUNCH" -eq 1 ]; then
     BASE_BRANCH=$(fm_meta_get "$RELAUNCH_META" base_branch)
-    RELAUNCH_BRIEF_KIND=
-    [ "$KIND" = ship ] || RELAUNCH_BRIEF_KIND=$KIND
-    fm_brief_relaunch_admission "$BRIEF" "$ID" "$BASE_BRANCH" "$RELAUNCH_BRIEF_KIND" || exit 1
+    fm_brief_relaunch_admission "$BRIEF" "$ID" "$KIND" "$RELAUNCH_META" "$FM_ROOT" "$DATA" || exit 1
   elif [ "$BASE_BRANCH_SET" -eq 1 ]; then
     [ -n "$BASE_BRANCH" ] || {
       echo "error: --base-branch requires a branch name" >&2

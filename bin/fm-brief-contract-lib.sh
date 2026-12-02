@@ -129,7 +129,13 @@ _fm_brief_contract_shape_check() {  # <brief-path> <brief-description> <contract
   IFS=$' \t' read -r -a contract_tokens <<< "${3#Delivery contract: }"
   for tok in ${contract_tokens[@]+"${contract_tokens[@]}"}; do
     case "$tok" in
-      forge=*) forge_tok=${tok#forge=} ;;
+      forge=*)
+        if [ -z "${tok#forge=}" ]; then
+          echo "error: $brief is a $what whose Delivery contract carries an empty forge= token; re-scaffold it with bin/fm-brief.sh" >&2
+          return 1
+        fi
+        forge_tok=${tok#forge=}
+        ;;
       shape=*)
         shape_count=$((shape_count + 1))
         if [ "$shape_count" -gt 1 ]; then
@@ -149,14 +155,48 @@ _fm_brief_contract_shape_check() {  # <brief-path> <brief-description> <contract
   fi
 }
 
+# Validate the Delivery contract values that render and spawn consume: a known
+# delivery mode, a forge valid for that mode, any Setup base branch valid for
+# both, and consent/reconciled-source tokens limited to the modes that honor
+# them.
+_fm_brief_contract_values_check() {  # <brief-path> <brief-description> <contract-line> <setup-meta>
+  local brief=$1 what=$2 contract_line=$3 setup_meta=$4
+  local mode forge base consent reconciled
+  if ! declare -F fm_forge_valid_for_mode >/dev/null 2>&1; then
+    # shellcheck source=bin/fm-dod-lib.sh
+    . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-dod-lib.sh"
+  fi
+  mode=$(fm_brief_contract_token "$contract_line" mode)
+  case "$mode" in
+    no-mistakes|direct-PR|local-only) ;;
+    *)
+      echo "error: $brief is a $what whose Delivery contract carries unknown delivery mode '${mode:-none}' (expected no-mistakes, direct-PR, or local-only); re-scaffold it with bin/fm-brief.sh" >&2
+      return 1
+      ;;
+  esac
+  forge=$(fm_brief_contract_token "$contract_line" forge)
+  [ -n "$forge" ] || forge=none
+  fm_forge_valid_for_mode "$forge" "$mode" "$brief" || return 1
+  base=$(fm_brief_meta_value "$setup_meta" 'Base branch')
+  fm_base_branch_valid "$base" "$mode" "$forge" "$brief" || return 1
+  consent=$(fm_brief_contract_token "$contract_line" upstream-consent)
+  if [ -n "$consent" ] && [ "$mode" = local-only ]; then
+    echo "error: $brief is a $what whose Delivery contract carries upstream-consent on local-only; re-scaffold it with bin/fm-brief.sh" >&2
+    return 1
+  fi
+  reconciled=$(fm_brief_contract_token "$contract_line" reconciled-source)
+  if [ -n "$reconciled" ] && { [ "$mode" != local-only ] || [ -n "$base" ]; }; then
+    echo "error: $brief is a $what whose Delivery contract carries reconciled-source outside local-only without a base branch; re-scaffold it with bin/fm-brief.sh" >&2
+    return 1
+  fi
+}
+
 # Print a compact brief's kind after checking the Setup fields the render
 # consumes: exactly one kind line (the scout line or a Delivery contract line),
 # agreeing with the expected kind when one is given, one Herdr lifecycle value,
-# for a ship one valid Ship branch, and no shape other than squash on the
-# delivery contract fm_brief_delivery_meta reads (a ship's Setup line, or the
-# ship contract a promoted scout carries after Setup).
-# bin/fm-dod-lib.sh refuses an unknown mode, forge, or base branch when the
-# ship contract renders.
+# for a ship one valid Ship branch, and valid delivery contract values and shape
+# on the Delivery contract line fm_brief_delivery_meta reads (a ship's Setup
+# line, or the ship contract a promoted scout carries after Setup).
 fm_brief_compact_kind() {  # <brief-path> [expected-kind]
   local brief=$1 want=${2:-} meta contracts scouts kind herdr branch contract_line
   meta=$(_fm_brief_contract_part "$brief" setup-unfenced) || return 1
@@ -191,25 +231,94 @@ fm_brief_compact_kind() {  # <brief-path> [expected-kind]
     fi
     contract_line=$(printf '%s\n' "$meta" | sed -n '/^Delivery contract: /p' | head -n 1)
     _fm_brief_contract_shape_check "$brief" 'compact ship brief' "$contract_line" || return 1
+    _fm_brief_contract_values_check "$brief" 'compact ship brief' "$contract_line" "$meta" || return 1
   else
-    contract_line=$(_fm_brief_contract_part "$brief" tail-unfenced | sed -n '/^Delivery contract: /p' | head -n 1)
-    _fm_brief_contract_shape_check "$brief" 'promoted compact scout brief' "$contract_line" || return 1
+    contract_line=$(_fm_brief_contract_part "$brief" tail-unfenced | sed -n '/^Delivery contract: mode=/p' | head -n 1)
+    if [ -n "$contract_line" ]; then
+      _fm_brief_contract_shape_check "$brief" 'promoted compact scout brief' "$contract_line" || return 1
+      _fm_brief_contract_values_check "$brief" 'promoted compact scout brief' "$contract_line" "$meta" || return 1
+    fi
   fi
   printf '%s\n' "$kind"
 }
 
 # Refuse a relaunch whose compact brief no longer agrees with the admitted
-# task: its Setup must still be valid for the task's kind and must record the
-# base branch the task was admitted on and no other. Read-only, so
-# bin/fm-control.sh runs it before it stops the live worker and
-# bin/fm-spawn.sh --relaunch runs it again. A legacy brief is not checked.
-fm_brief_relaunch_admission() {  # <brief-path> <task-id> <recorded-base-branch> [expected-kind]
-  local brief=$1 id=$2 base=$3
+# task: its Setup and delivery-contract values must still be valid for the
+# task's kind and must match the recorded base branch, ship branch, delivery
+# mode, forge, upstream consent, and reconciled-source binding that
+# bin/fm-spawn.sh enforces. Read-only, so bin/fm-control.sh runs it before it
+# stops the live worker and bin/fm-spawn.sh --relaunch runs it again. A legacy
+# brief is not checked here.
+fm_brief_relaunch_admission() {  # <brief-path> <task-id> <task-kind> <meta-file> <fm-root> [data-dir]
+  local brief=$1 id=$2 task_kind=$3 meta_file=$4 fm_root=$5 data_dir=${6:-}
+  local brief_kind='' recorded_base actual_base brief_meta
+  local brief_branch rec_branch brief_mode rec_mode brief_consent rec_consent
+  local brief_reconciled rec_reconciled proj_path proj_name standing_forge brief_forge rec_yolo eff_data
   fm_brief_is_compact_scaffold "$brief" || return 0
-  fm_brief_compact_kind "$brief" "${4:-}" >/dev/null || return 1
-  if [ "$(fm_brief_recorded_base_branches "$brief" | sort -u)" != "$base" ]; then
-    echo "error: $brief # Setup must record the base branch task $id was admitted on (${base:-none: no Base branch line}) and no other Base branch line; restore it before relaunch" >&2
+  [ "$task_kind" = ship ] || brief_kind=$task_kind
+  fm_brief_compact_kind "$brief" "$brief_kind" >/dev/null || return 1
+  recorded_base=$(fm_meta_get "$meta_file" base_branch)
+  actual_base=$(fm_brief_recorded_base_branches "$brief" 2>/dev/null | sort -u || true)
+  if [ "$actual_base" != "$recorded_base" ]; then
+    echo "error: $brief # Setup must record the base branch task $id was admitted on (${recorded_base:-none: no Base branch line}) and no other Base branch line; restore it before relaunch" >&2
     return 1
+  fi
+  if [ "$task_kind" = ship ]; then
+    brief_meta=$(fm_brief_delivery_meta "$brief")
+    brief_branch=$(fm_brief_meta_value "$brief_meta" 'Ship branch')
+    rec_branch=$(fm_meta_get "$meta_file" branch)
+    [ -n "$rec_branch" ] || rec_branch="fm/$id"
+    if [ -n "$brief_branch" ] && [ "$brief_branch" != "$rec_branch" ]; then
+      echo "error: branch mismatch for $id: the brief says branch=$brief_branch but task $id records branch=$rec_branch" >&2
+      return 1
+    fi
+    brief_mode=$(fm_brief_contract_token "$brief_meta" mode)
+    rec_mode=$(fm_meta_get "$meta_file" mode)
+    if [ -z "$brief_mode" ]; then
+      echo "error: $brief is a compact brief that records no ship delivery contract; a ship task cannot launch on it - re-scaffold it with bin/fm-brief.sh --mode ${rec_mode:-no-mistakes}" >&2
+      return 1
+    fi
+    if [ -n "$rec_mode" ] && [ "$brief_mode" != "$rec_mode" ]; then
+      echo "error: delivery mismatch for $id: the brief says mode=$brief_mode but task $id records mode=$rec_mode" >&2
+      return 1
+    fi
+    brief_consent=$(fm_brief_contract_token "$brief_meta" upstream-consent)
+    rec_consent=$(fm_meta_get "$meta_file" upstream_consent)
+    if [ "$brief_consent" != "$rec_consent" ]; then
+      echo "error: upstream-consent mismatch for $id: $brief records upstream-consent=${brief_consent:-none} but task $id records ${rec_consent:-none}" >&2
+      return 1
+    fi
+    brief_reconciled=$(fm_brief_contract_token "$brief_meta" reconciled-source)
+    rec_reconciled=''
+    if [ "$(fm_meta_get "$meta_file" source_kind)" = reconciled-successor ]; then
+      rec_reconciled=$(fm_meta_get "$meta_file" source_declaration_sha256)
+    fi
+    if [ "$brief_reconciled" != "$rec_reconciled" ]; then
+      echo "error: reconciled-source mismatch for $id: $brief records reconciled-source=${brief_reconciled:-none} but task $id records ${rec_reconciled:-none}" >&2
+      return 1
+    fi
+    proj_path=$(fm_meta_get "$meta_file" project)
+    if [ -n "$proj_path" ] && [ -x "$fm_root/bin/fm-project-mode.sh" ]; then
+      proj_name=$(basename "$proj_path")
+      eff_data=${data_dir:-${FM_DATA_OVERRIDE:-${FM_HOME:-$fm_root}/data}}
+      if ! standing_forge=$(FM_DATA_OVERRIDE="$eff_data" "$fm_root/bin/fm-project-mode.sh" --forge "$proj_name" 2>/dev/null); then
+        FM_DATA_OVERRIDE="$eff_data" "$fm_root/bin/fm-project-mode.sh" --forge "$proj_name" >/dev/null || true
+        echo "error: $id cannot relaunch: the registry entry for $proj_name does not resolve to a delivery posture (see the refusal above); correct data/projects.md and relaunch again" >&2
+        return 1
+      fi
+      [ -n "$standing_forge" ] || standing_forge=none
+      brief_forge=$(fm_brief_contract_token "$brief_meta" forge)
+      [ -n "$brief_forge" ] || brief_forge=none
+      if [ "$brief_forge" != "$standing_forge" ]; then
+        echo "error: forge mismatch for $id: $proj_name is registered forge=$standing_forge but $brief records forge=$brief_forge" >&2
+        return 1
+      fi
+      rec_yolo=$(fm_meta_get "$meta_file" yolo)
+      if [ "$standing_forge" = gerrit ] && [ "$rec_yolo" = on ]; then
+        echo "error: --yolo on is refused for $id: $proj_name is registered forge=gerrit; relaunch requires --yolo off" >&2
+        return 1
+      fi
+    fi
   fi
 }
 

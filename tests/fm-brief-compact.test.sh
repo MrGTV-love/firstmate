@@ -260,6 +260,11 @@ ROWS
     FM_HOME="$home" "$BRIEF_BIN" --render-launch "$bad" > "$TMP_ROOT/shape.out" 2> "$TMP_ROOT/shape.err" \
       || fail "a promoted scout with a squash or omitted shape must render: $(cat "$TMP_ROOT/shape.err")"
   done
+  { cat "$scout"; printf '\n# Home brief additions\nDelivery contract: project policy\n\n# Promoted to ship\nDelivery contract: mode=direct-PR forge=gerrit shape=stack\nShip branch: fm/strict-scout\n'; } > "$bad"
+  expect_render_refusal "$home" "$bad" "a promoted scout with an earlier Delivery contract prose line and an appended stack shape" "only shape=squash is supported"
+  { cat "$scout"; printf '\n# Home brief additions\nDelivery contract: project policy\n\n# Promoted to ship\nDelivery contract: mode=direct-PR\nShip branch: fm/strict-scout\n'; } > "$bad"
+  FM_HOME="$home" "$BRIEF_BIN" --render-launch "$bad" > "$TMP_ROOT/shape.out" 2> "$TMP_ROOT/shape.err" \
+    || fail "a promoted scout with an earlier Delivery contract prose line and valid appended contract must render: $(cat "$TMP_ROOT/shape.err")"
   awk '{ print } /^Ship branch: / { print "This is a SCOUT task: the deliverable is a written report, not a PR." }' "$ship" > "$bad"
   expect_render_refusal "$home" "$bad" "a ship that also carries the scout line" "exactly one kind line"
   sed '/^This is a SCOUT task: /d' "$scout" > "$bad"
@@ -367,6 +372,25 @@ test_spawn_relaunch_refuses_a_compact_brief_whose_base_branch_drifted() {
     cmp -s "$brief" "$dir/brief.before" || fail "the drifted-base refusal rewrote the task's instructions"
     printf 'zsh' > "$dir/fake/command"
 
+    sed 's|^Base branch: .*|Base branch: release/1|' "$brief" > "$dir/brief.valid"
+    while IFS='|' read -r label edit expect; do
+      [ -n "$label" ] || continue
+      sed "$edit" "$dir/brief.valid" > "$brief"
+      printf 'claude' > "$dir/fake/command"
+      out=$(run_control "$dir" rl43 relaunch --note "pick up where the last worker stopped" 2>&1); rc=$?
+      [ "$rc" -ne 0 ] || fail "control relaunch with $label must refuse: $out"
+      assert_contains "$out" "$expect" "control relaunch refusal for $label"
+      [ "$(cat "$dir/fake/command")" = claude ] || fail "control relaunch for $label stopped the running agent"
+    done <<'ROWS'
+an unknown mode|s/^Delivery contract: .*/Delivery contract: mode=invalid/|unknown delivery mode
+an unknown forge|s/^Delivery contract: .*/& forge=bogus/|unknown forge
+an empty forge token|s/^Delivery contract: .*/& forge=/|empty forge= token
+a mismatched recorded mode|s/^Delivery contract: .*/Delivery contract: mode=direct-PR/|the brief says mode=direct-PR
+a mismatched recorded ship branch|s/^Ship branch: .*/Ship branch: fm\/other/|the brief says branch=fm/other
+ROWS
+    cp "$dir/brief.valid" "$brief"
+    printf 'zsh' > "$dir/fake/command"
+
     sed '/^Base branch: /d' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
     out=$(run_spawn "$dir" rl43 --relaunch); rc=$?
     expect_code 1 "$rc" "a removed Base branch must refuse the relaunch: $out"
@@ -378,7 +402,13 @@ test_spawn_relaunch_refuses_a_compact_brief_whose_base_branch_drifted() {
       || fail "could not scaffold the compact scout brief"
     sed -e 's/{TASK}/Exercise relaunch behavior./' -e 's/{FIRSTMATE_SPEC}/Keep the recorded base./' "$brief" > "$brief.new" \
       && mv "$brief.new" "$brief"
-    printf '\n# Promoted to ship\nDelivery contract: mode=no-mistakes forge=gerrit shape=stack\nShip branch: fm/rl43\n' >> "$brief"
+    printf '\n# Home brief additions\nDelivery contract: project policy\n\n# Promoted to ship\nDelivery contract: mode=no-mistakes forge=gerrit shape=stack\nShip branch: fm/rl43\n' >> "$brief"
+    printf 'claude' > "$dir/fake/command"
+    out=$(run_control "$dir" rl43 relaunch --note "pick up where the last worker stopped" 2>&1); rc=$?
+    [ "$rc" -ne 0 ] || fail "control relaunch on promoted scout with earlier prose line and appended shape=stack must refuse: $out"
+    assert_contains "$out" "only shape=squash is supported" "the control relaunch refusal should name the appended shape"
+    [ "$(cat "$dir/fake/command")" = claude ] || fail "promoted scout shape refusal stopped the running agent"
+    printf 'zsh' > "$dir/fake/command"
     out=$(run_spawn "$dir" rl43 --relaunch); rc=$?
     expect_code 1 "$rc" "a promoted scout whose appended contract carries shape=stack must refuse the relaunch: $out"
     assert_contains "$out" "only shape=squash is supported" "the relaunch refusal should name the appended shape"

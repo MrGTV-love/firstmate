@@ -4511,6 +4511,10 @@
         {
           "file": "bin/fm-spawn.sh",
           "match": "echo \"error: --yolo on is refused for $ID: $PROJ_NAME is registered forge=gerrit, where yolo is inactive because a Code-Review+2 is a positive attributed claim that a named human approved and firstmate must not manufacture one (captain's decision 2026-09-15); spawn with --yolo off\" >&2"
+        },
+        {
+          "file": "bin/fm-brief-contract-lib.sh",
+          "match": "echo \"error: --yolo on is refused for $id: $proj_name is registered forge=gerrit; relaunch requires --yolo off\" >&2"
         }
       ]
     },
