@@ -256,14 +256,15 @@
 # Single-task secondmate send boundary: `--task <task-id>` binds the inbox
 # record header (`task=<task-id>`) to one task, on the local and the remote
 # inbox leg alike; a typed-plane send writes no record, so it refuses `--task`.
-# On a newly marked request to a local or remote secondmate (fire-and-forget,
-# or one that reuses no pending-reply correlation), `send-secondmate-single-task`
+# On every marked request to a local or remote secondmate (fire-and-forget,
+# reply-bearing, or a resend that reuses a pending-reply correlation),
+# `send-secondmate-single-task`
 # refuses messages larger than 4096 bytes or mentioning two or more distinct
 # existing child task IDs from that secondmate's `state/*.meta` and
 # `data/backlog.md` task rows, unless `--bulk-reconcile` explicitly
 # authorizes a multi-task reconciliation or triage sweep. The IDs are read in
-# the home that owns them (a remote home on its own host); a failed lookup
-# refuses the send.
+# the home that owns them (a remote home on its own host); a failed or
+# incomplete lookup refuses the send.
 #
 # After a successful TYPED-plane submit fm-send pauses FM_SEND_SETTLE seconds
 # (default 1, 0 disables) before returning: submit confirmation only proves the
@@ -791,15 +792,16 @@ fm_send_known_undelivered_cleanup() {
     fm_pending_reply_reset_known_undelivered "$STATE" "$PENDING_REPLY_CORR"
   fi
 }
-# send-secondmate-single-task (docs/guards/registry.json): a newly marked
+# send-secondmate-single-task (docs/guards/registry.json): every marked
 # parent-to-secondmate request stays within 4096 bytes and names at most one
 # existing child task of the target secondmate home, unless --bulk-reconcile.
-# It runs only for a request that reuses no correlation - fire-and-forget, or
-# one about to mint a new pending-reply expectation - and before that
-# expectation or any record exists. The task ids come from the home that owns
+# It runs for fire-and-forget, new reply-bearing, and correlation-reusing
+# sends alike, before any expectation is created or touched and before any
+# record exists. The task ids come from the home that owns
 # them: a local home is read here, a remote home on its own host. A lookup that
-# fails - including a local home that is unrecorded, missing, or unreachable -
-# refuses the send; it is never read as a home with no tasks.
+# fails - including a local home that is unrecorded, missing, or unreachable,
+# and a remote list that arrives without its end-of-list line - refuses the
+# send; it is never read as a home with no tasks.
 # shellcheck disable=SC2016 # Python source, not shell.
 FM_SEND_TASK_MENTIONS_PY='
 import re, sys
@@ -827,6 +829,11 @@ fm_send_single_task_guard() {
     if [ "$TARGET_BACKEND" = remote ]; then
       send_task_ids=$(fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" "$TARGET_REMOTE_ID" \
         fm-remote-secondmate-control.sh task-ids "$TARGET_REMOTE_ID" </dev/null) || send_source_ok=false
+      case "$send_task_ids" in
+        "$SECONDMATE_CHILD_TASK_IDS_END") send_task_ids= ;;
+        *$'\n'"$SECONDMATE_CHILD_TASK_IDS_END") send_task_ids=${send_task_ids%$'\n'"$SECONDMATE_CHILD_TASK_IDS_END"} ;;
+        *) send_source_ok=false ;;
+      esac
     else
       send_sm_home=$(fm_meta_get "$TARGET_META" home)
       if [ -z "$send_sm_home" ] && secondmate_registry_line_for_id "$FM_HOME/data/secondmates.md" "$TARGET_TASK_ID" 2>/dev/null &&
@@ -1188,16 +1195,15 @@ else
     if [ -n "$existing_corr" ] &&
       fm_pending_reply_corr_reusable "$STATE" "$existing_corr" "$TARGET_TASK_ID"; then
       PENDING_REPLY_CORR=$existing_corr
-    else
-      if [ "$existing_corr_explicit" = 1 ]; then
-        echo "error: explicitly requested pending-reply correlation '${existing_corr:-empty}' is not reusable for $TARGET_TASK_ID; refusing to mint a replacement correlation" >&2
-        exit 1
-      fi
-      if [ -z "$TARGET_TASK_ID" ]; then
-        echo "error: cannot create pending-reply expectation without a resolvable secondmate task id" >&2
-        exit 1
-      fi
-      fm_send_single_task_guard
+    elif [ "$existing_corr_explicit" = 1 ]; then
+      echo "error: explicitly requested pending-reply correlation '${existing_corr:-empty}' is not reusable for $TARGET_TASK_ID; refusing to mint a replacement correlation" >&2
+      exit 1
+    elif [ -z "$TARGET_TASK_ID" ]; then
+      echo "error: cannot create pending-reply expectation without a resolvable secondmate task id" >&2
+      exit 1
+    fi
+    fm_send_single_task_guard
+    if [ -z "$PENDING_REPLY_CORR" ]; then
       PENDING_REPLY_CORR=$(fm_pending_reply_create "$FM_HOME" "$STATE" "$TARGET_TASK_ID" "$MESSAGE") ||
         {
           echo "error: failed to create parent pending-reply expectation for $TARGET_TASK_ID" >&2
@@ -1289,6 +1295,13 @@ else
         fm-remote-secondmate-control.sh send "${REMOTE_SEND_ARGS[@]}" </dev/null || remote_rc=$?
     fi
     fm_lock_release "$REMOTE_META_LOCK"
+    if [ "$remote_rc" -eq 5 ]; then
+      if [ -n "$PENDING_REPLY_CORR" ] && fm_pending_reply_delivery_attempt_unresolved "$STATE" "$PENDING_REPLY_CORR"; then
+        fm_pending_reply_mark_delivery_unknown "$STATE" "$PENDING_REPLY_CORR" || true
+      fi
+      echo "error: steer not sent to remote secondmate $TARGET_REMOTE_ID: this exact request already has a remote inbox record bound to a different --task than ${TASK_HEADER_ID:-none}. That record stays as it was delivered and any reply expectation is kept; resend with the original --task binding. Nothing new was written." >&2
+      exit 1
+    fi
     if [ "$remote_rc" -ne 0 ] && [ "$remote_completion_unknown" -eq 1 ]; then
       if [ -n "$FIRE_AND_FORGET_ID" ]; then
         echo "error: fire-and-forget steer to remote secondmate $TARGET_REMOTE_ID is unconfirmed (delivery-id=$FIRE_AND_FORGET_ID); retry only with the same delivery id" >&2

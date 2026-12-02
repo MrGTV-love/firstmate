@@ -216,20 +216,6 @@ esac
 # shellcheck source=bin/fm-brief-contract-lib.sh
 . "$SCRIPT_DIR/fm-brief-contract-lib.sh"
 
-if [ "${1:-}" = "--render-launch" ]; then
-  [ "$#" -eq 2 ] && [ -n "${2:-}" ] || {
-    echo "usage: fm-brief.sh --render-launch <brief-path>" >&2
-    exit 1
-  }
-  [ -f "$2" ] && [ -r "$2" ] || {
-    echo "error: --render-launch brief is not readable: $2" >&2
-    exit 1
-  }
-  FM_BRIEF_SCRIPT_DIR="$SCRIPT_DIR" fm_brief_render_worker_contract "$2"
-  exit $?
-fi
-PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
-
 resolve_directory_input() {
   local name=$1 path=$2 resolved
   case "$path" in
@@ -256,6 +242,21 @@ else
 fi
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 case "$CONFIG" in /*) ;; *) CONFIG="$PWD/$CONFIG" ;; esac
+
+if [ "${1:-}" = "--render-launch" ]; then
+  [ "$#" -eq 2 ] && [ -n "${2:-}" ] || {
+    echo "usage: fm-brief.sh --render-launch <brief-path>" >&2
+    exit 1
+  }
+  [ -f "$2" ] && [ -r "$2" ] || {
+    echo "error: --render-launch brief is not readable: $2" >&2
+    exit 1
+  }
+  FM_BRIEF_SCRIPT_DIR="$SCRIPT_DIR" fm_brief_render_worker_contract "$2" "" "$STATE" "$DATA" "$CONFIG" "$FM_ROOT"
+  exit $?
+fi
+PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
+
 KIND=ship
 HERDR_LAB=0
 NO_PROJECTS=0

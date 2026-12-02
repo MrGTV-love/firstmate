@@ -83,8 +83,6 @@ EOF
 
 cat > "$FAKEBIN/fake-ssh" <<'SH'
 #!/usr/bin/env bash
-count=$(cat "$FM_FAKE_SSH_COUNT" 2>/dev/null || echo 0)
-printf '%s\n' "$((count + 1))" > "$FM_FAKE_SSH_COUNT"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) shift 2 ;;
@@ -99,6 +97,10 @@ shift 2
 [ "$entry" = fm-remote-entrypoint.sh ] || exit 92
 argv_b64=$4
 command_name=$(perl -MMIME::Base64=decode_base64 -e '$d=decode_base64($ARGV[0]); ($c)=split(/\0/, $d); print $c' "$argv_b64")
+command_action=$(perl -MMIME::Base64=decode_base64 -e '$d=decode_base64($ARGV[0]); ($c,$a)=split(/\0/, $d); print $a' "$argv_b64")
+[ "$command_name:$command_action" != fm-remote-secondmate-control.sh:task-ids ] || { printf '#end-of-task-ids\n'; exit 0; }
+count=$(cat "$FM_FAKE_SSH_COUNT" 2>/dev/null || echo 0)
+printf '%s\n' "$((count + 1))" > "$FM_FAKE_SSH_COUNT"
 case "${FM_FAKE_SSH_MODE:-normal}:$command_name" in
   *:fm-remote-secondmate-control.sh)
     printf '%s\n' "$command_name" >> "$FM_FAKE_REMOTE_WAKE_LOG"

@@ -371,6 +371,8 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-slot-provision-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
+# shellcheck source=bin/fm-brief-contract-lib.sh
+. "$SCRIPT_DIR/fm-brief-contract-lib.sh"
 # shellcheck source=bin/fm-worker-account-lib.sh
 . "$SCRIPT_DIR/fm-worker-account-lib.sh"
 # shellcheck source=bin/fm-api-key-guard-lib.sh
@@ -2866,7 +2868,7 @@ record_note() {
 }
 
 do_relaunch() {
-  local exit_result state note_line secondmate_home slot_copy slot_project slot_governed=0
+  local exit_result state note_line secondmate_home slot_copy slot_project slot_governed=0 relaunch_brief_kind
   local -a spawn_args slot_scope
   local owned_path slot_branch
 
@@ -2912,6 +2914,10 @@ do_relaunch() {
         || die "task $ID has no instructions at $RELAUNCH_BRIEF; refusing to relaunch a worker with nothing to work from"
       [ "$NOTE_SET" = 1 ] && [ -n "$NOTE" ] \
         || die "relaunch of a $KIND task requires --note (or --note-file): the replacement worker inherits the local copy but none of the conversation, so it must be told what happened"
+      relaunch_brief_kind=
+      [ "$KIND" = ship ] || relaunch_brief_kind=$KIND
+      fm_brief_relaunch_admission "$RELAUNCH_BRIEF" "$ID" "$(fm_meta_get "$META" base_branch)" "$relaunch_brief_kind" \
+        || die "task $ID was not relaunched: its brief no longer matches the task as admitted (reason above); the running agent was not stopped"
       ;;
     secondmate)
       # The charter in the secondmate's own home is its instruction source and

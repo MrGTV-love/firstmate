@@ -121,16 +121,44 @@ fm_brief_recorded_base_branches() {  # <brief-path>
   printf '%s\n' "$values"
 }
 
+# Refuse a Delivery contract line whose shape= tokens the render cannot honor:
+# at most one, only shape=squash, and only beside forge=gerrit.
+_fm_brief_contract_shape_check() {  # <brief-path> <brief-description> <contract-line>
+  local brief=$1 what=$2 forge_tok='' shape_count=0 tok
+  local -a contract_tokens=()
+  IFS=$' \t' read -r -a contract_tokens <<< "${3#Delivery contract: }"
+  for tok in ${contract_tokens[@]+"${contract_tokens[@]}"}; do
+    case "$tok" in
+      forge=*) forge_tok=${tok#forge=} ;;
+      shape=*)
+        shape_count=$((shape_count + 1))
+        if [ "$shape_count" -gt 1 ]; then
+          echo "error: $brief is a $what whose Delivery contract carries multiple shape= tokens; only a single shape=squash is supported; re-scaffold it with bin/fm-brief.sh" >&2
+          return 1
+        fi
+        if [ "${tok#shape=}" != squash ]; then
+          echo "error: $brief is a $what whose Delivery contract carries $tok; only shape=squash is supported; re-scaffold it with bin/fm-brief.sh" >&2
+          return 1
+        fi
+        ;;
+    esac
+  done
+  if [ "$shape_count" -gt 0 ] && [ "$forge_tok" != gerrit ]; then
+    echo "error: $brief is a $what whose Delivery contract carries shape= without forge=gerrit; shape applies only to forge=gerrit; re-scaffold it with bin/fm-brief.sh" >&2
+    return 1
+  fi
+}
+
 # Print a compact brief's kind after checking the Setup fields the render
 # consumes: exactly one kind line (the scout line or a Delivery contract line),
 # agreeing with the expected kind when one is given, one Herdr lifecycle value,
-# and for a ship one valid Ship branch and no shape other than squash.
+# for a ship one valid Ship branch, and no shape other than squash on the
+# delivery contract fm_brief_delivery_meta reads (a ship's Setup line, or the
+# ship contract a promoted scout carries after Setup).
 # bin/fm-dod-lib.sh refuses an unknown mode, forge, or base branch when the
 # ship contract renders.
 fm_brief_compact_kind() {  # <brief-path> [expected-kind]
-  local brief=$1 want=${2:-} meta contracts scouts kind herdr branch shape
-  local contract_line forge_tok='' shape_count=0 tok
-  local -a contract_tokens=()
+  local brief=$1 want=${2:-} meta contracts scouts kind herdr branch contract_line
   meta=$(_fm_brief_contract_part "$brief" setup-unfenced) || return 1
   contracts=$(printf '%s\n' "$meta" | grep -c '^Delivery contract: ' || true)
   scouts=$(printf '%s\n' "$meta" | grep -cxF -- "$FM_BRIEF_SCOUT_LINE" || true)
@@ -162,30 +190,27 @@ fm_brief_compact_kind() {  # <brief-path> [expected-kind]
       return 1
     fi
     contract_line=$(printf '%s\n' "$meta" | sed -n '/^Delivery contract: /p' | head -n 1)
-    IFS=$' \t' read -r -a contract_tokens <<< "${contract_line#Delivery contract: }"
-    for tok in ${contract_tokens[@]+"${contract_tokens[@]}"}; do
-      case "$tok" in
-        forge=*) forge_tok=${tok#forge=} ;;
-        shape=*)
-          shape_count=$((shape_count + 1))
-          shape=${tok#shape=}
-          if [ "$shape_count" -gt 1 ]; then
-            echo "error: $brief is a compact ship brief whose Delivery contract carries multiple shape= tokens; only a single shape=squash is supported; re-scaffold it with bin/fm-brief.sh" >&2
-            return 1
-          fi
-          if [ "$shape" != squash ]; then
-            echo "error: $brief is a compact ship brief whose Delivery contract carries shape=$shape; only shape=squash is supported; re-scaffold it with bin/fm-brief.sh" >&2
-            return 1
-          fi
-          ;;
-      esac
-    done
-    if [ "$shape_count" -gt 0 ] && [ "$forge_tok" != gerrit ]; then
-      echo "error: $brief is a compact ship brief whose Delivery contract carries shape= without forge=gerrit; shape applies only to forge=gerrit; re-scaffold it with bin/fm-brief.sh" >&2
-      return 1
-    fi
+    _fm_brief_contract_shape_check "$brief" 'compact ship brief' "$contract_line" || return 1
+  else
+    contract_line=$(_fm_brief_contract_part "$brief" tail-unfenced | sed -n '/^Delivery contract: /p' | head -n 1)
+    _fm_brief_contract_shape_check "$brief" 'promoted compact scout brief' "$contract_line" || return 1
   fi
   printf '%s\n' "$kind"
+}
+
+# Refuse a relaunch whose compact brief no longer agrees with the admitted
+# task: its Setup must still be valid for the task's kind and must record the
+# base branch the task was admitted on and no other. Read-only, so
+# bin/fm-control.sh runs it before it stops the live worker and
+# bin/fm-spawn.sh --relaunch runs it again. A legacy brief is not checked.
+fm_brief_relaunch_admission() {  # <brief-path> <task-id> <recorded-base-branch> [expected-kind]
+  local brief=$1 id=$2 base=$3
+  fm_brief_is_compact_scaffold "$brief" || return 0
+  fm_brief_compact_kind "$brief" "${4:-}" >/dev/null || return 1
+  if [ "$(fm_brief_recorded_base_branches "$brief" | sort -u)" != "$base" ]; then
+    echo "error: $brief # Setup must record the base branch task $id was admitted on (${base:-none: no Base branch line}) and no other Base branch line; restore it before relaunch" >&2
+    return 1
+  fi
 }
 
 fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config] [fm-root] [expected-kind]
@@ -198,7 +223,7 @@ fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config]
   local setup2 forge_rule_line rule1 dod lavish_line tail_section
 
   if ! fm_brief_is_compact_scaffold "$brief"; then
-    awk '{ sub(/\r$/, ""); print }' "$brief"
+    cat -- "$brief"
     return
   fi
   kind=$(fm_brief_compact_kind "$brief" "${7:-}") || return 1

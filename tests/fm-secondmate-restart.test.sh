@@ -483,8 +483,7 @@ setup_remote_case() {  # <case-dir> <id> <ssh-mode>
     echo "remote_backend=herdr"
     echo "remote_target=fm-remote:2ndmate-$id"
   } > "$dir/home/state/$id.meta"
-  printf -- '- %s - remote domain (host: remote-mac; root: /srv/fm; home: /srv/%s; scope: things; projects: p; added 2026-09-03)\n' \
-    "$id" "$id" > "$dir/home/data/secondmates.md"
+  printf -- '- %s - remote domain (host: remote-mac; root: /srv/fm; home: /srv/%s; scope: things; projects: p; added 2026-09-03)\n' "$id" "$id" > "$dir/home/data/secondmates.md"
   cat > "$fb/fake-ssh" <<'SH'
 #!/usr/bin/env bash
 set -u
@@ -501,6 +500,7 @@ argv_b64=$4
 decode() { printf '%s' "$1" | base64 --decode 2>/dev/null || printf '%s' "$1" | base64 -D; }
 rargs=()
 while IFS= read -r -d '' a; do rargs+=("$a"); done < <(decode "$argv_b64")
+[ "${rargs[1]:-}" != task-ids ] || [ "${FM_FAKE_SSH_MODE:-ok}" = unreachable ] || { printf '#end-of-task-ids\n'; exit 0; }
 printf '%s\n' "${rargs[*]}" >> "$FM_FAKE_SSH_LOG"
 if [ "${FM_FAKE_SSH_MODE:-ok}" = mutate-persist ] && [ "${rargs[0]}" = fm-remote-inherit.sh ]; then
   remote_root=$(decode "$2")

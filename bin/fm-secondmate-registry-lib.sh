@@ -319,6 +319,9 @@ secondmate_registry_validate_bindings() {
 # ordinary prose names no task. Fails when the
 # home, or a source in it, cannot be read, so a caller never mistakes a failed
 # scan for a home with no tasks.
+# SECONDMATE_CHILD_TASK_IDS_END is the line that closes the list when it crosses
+# a transport that can cut output short; it is outside the task-id grammar.
+SECONDMATE_CHILD_TASK_IDS_END='#end-of-task-ids'
 secondmate_child_task_ids() {  # <secondmate-home>
   local home=$1 dir f id meta_ids=''
   [ -n "$home" ] && [ -d "$home" ] && [ -r "$home" ] && [ -x "$home" ] || return 1
@@ -347,7 +350,7 @@ secondmate_child_task_ids() {  # <secondmate-home>
     }
     {
       sub(/\r$/, "")
-      if (match($0, /^[-*][ \t]+\*\*[A-Za-z0-9][A-Za-z0-9._-]*\*\*[ \t]+-[ \t]/)) {
+      if (match($0, /^[-*][ \t]+\*\*[A-Za-z0-9_-][A-Za-z0-9._-]*\*\*[ \t]+-[ \t]/)) {
         id = substr($0, 1, RLENGTH)
         sub(/^[-*][ \t]+\*\*/, "", id)
         sub(/\*\*.*$/, "", id)
@@ -357,15 +360,15 @@ secondmate_child_task_ids() {  # <secondmate-home>
       if ($0 !~ /^[-*][ \t]+\[[ xX~]\][ \t]/) next
       rest = $0
       sub(/^[-*][ \t]+\[[ xX~]\][ \t]+/, "", rest)
-      if (match(rest, /^\[[A-Za-z0-9][A-Za-z0-9._-]*\]/)) {
+      if (match(rest, /^\[[A-Za-z0-9_-][A-Za-z0-9._-]*\]/)) {
         id = substr(rest, 2, RLENGTH - 2)
         if (id != "x" && id != "X") emit(id)
-      } else if (match(rest, /^[A-Za-z0-9][A-Za-z0-9._-]*/)) {
+      } else if (match(rest, /^[A-Za-z0-9_-][A-Za-z0-9._-]*/)) {
         after = substr(rest, RLENGTH + 1)
         if (after == "" || after ~ /^([ \t]+-[ \t]|:| \()/) emit(substr(rest, 1, RLENGTH))
       }
       tags = rest
-      while (match(tags, /\[id:[ \t]*[A-Za-z0-9][A-Za-z0-9._-]*\]/)) {
+      while (match(tags, /\[id:[ \t]*[A-Za-z0-9_-][A-Za-z0-9._-]*\]/)) {
         id = substr(tags, RSTART + 4, RLENGTH - 5)
         sub(/^[ \t]+/, "", id)
         emit(id)

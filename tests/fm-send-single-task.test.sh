@@ -11,12 +11,15 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-# shellcheck source=bin/fm-task-inbox-lib.sh
-. "$ROOT/bin/fm-task-inbox-lib.sh"
 
 SEND="$ROOT/bin/fm-send.sh"
 TMP_ROOT=$(fm_test_tmproot fm-send-single-task)
 TMP_ROOT=$(cd "$TMP_ROOT" && pwd)
+FIXTURE_LIB_STATE="$TMP_ROOT/lib-home/state"
+export FM_HOME="$TMP_ROOT/lib-home" FM_STATE_OVERRIDE="$FIXTURE_LIB_STATE"
+# shellcheck source=bin/fm-task-inbox-lib.sh
+. "$ROOT/bin/fm-task-inbox-lib.sh"
+unset FM_HOME FM_STATE_OVERRIDE
 
 make_tmux_stub() {
   local fb="$1/fakebin"
@@ -213,19 +216,25 @@ test_unresolvable_or_unreachable_home_refuses_the_send() {
 }
 
 test_backlog_rows_yield_only_their_task_ids() {
-  local case_dir fb rc
+  local case_dir fb rc id
   case_dir=$(setup_parent_and_secondmate backlog-forms)
   fb=$(make_tmux_stub "$case_dir")
   rm -f "$case_dir/sm/state/"*.meta
   printf '%s\r\n' '## Queued' '- [ ] [task-alpha] Alpha slice' '- [~] Some prose [id: task-beta]' \
     '- [X] task-delta: Delta slice' '- [ ] Fix the login bug' '- [ ] Review the changes' \
-    '- [ ] add tests for guard' > "$case_dir/sm/data/backlog.md"
+    '- [ ] add tests for guard' '- [ ] _followup - Queued follow-up' '- **-lead** - Bold lead' \
+    '- [ ] [_brk] Bracketed slice' '- [~] More prose [id: -tag]' > "$case_dir/sm/data/backlog.md"
 
   rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Merge task-alpha and task-beta.")
   expect_code 1 "$rc" "a bracketed id and an [id: ] tag are both existing tasks"
   assert_grep '(task-alpha, task-beta)' "$case_dir/err" "refusal names the ids without brackets"
   rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Close task-delta, then task-alpha.")
   expect_code 1 "$rc" "a colon-delimited id on a checked row is an existing task"
+  for id in _followup -lead _brk -tag; do
+    rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Merge $id and task-alpha.")
+    expect_code 1 "$rc" "a queued id that starts with _ or - is an existing task ($id)"
+    assert_grep "($id, task-alpha)" "$case_dir/err" "refusal names the id that starts with _ or - ($id)"
+  done
   rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Fix the build, Review it, then add Some tests for task-alpha.")
   expect_code 0 "$rc" "prose words that open a checkbox row are not task ids: $(cat "$case_dir/err")"
   pass "backlog rows yield bracketed, tagged, and delimited ids, never prose words"
@@ -257,8 +266,8 @@ test_child_named_like_the_secondmate_and_every_task_row_form_count() {
   pass "a child sharing the secondmate id and every backlog task row form count as existing tasks"
 }
 
-test_guard_exempts_only_a_reused_correlation() {
-  local case_dir fb rc
+test_guard_checks_a_send_that_reuses_a_correlation() {
+  local case_dir fb rc corr big_body
   case_dir=$(setup_parent_and_secondmate corr)
   fb=$(make_tmux_stub "$case_dir")
   rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "corr=0123456789abcdef Merge task-alpha and task-beta.")
@@ -271,7 +280,31 @@ test_guard_exempts_only_a_reused_correlation() {
   expect_code 1 "$rc" "fire-and-forget reuses no correlation, so the variable must not exempt it"
   assert_grep 'references multiple existing tasks' "$case_dir/err" "the fire-and-forget request met the guard"
   [ "$(inbox_count "$case_dir")" = 0 ] || fail "a refused send wrote an inbox record"
-  pass "only a request that reuses a correlation skips the guard"
+
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Ship task-alpha.")
+  expect_code 0 "$rc" "the original single-task request must be admitted: $(cat "$case_dir/err")"
+  corr=$(find "$case_dir/main/state/pending-replies" -maxdepth 1 -type f ! -name '.*' | head -1)
+  corr=${corr##*/}
+  [ -n "$corr" ] || fail "the admitted request left no open correlation to reuse"
+  rc=$(FM_PENDING_REPLY_EXISTING_CORR=$corr run_send "$case_dir" "$fb" fm-machinery --answers-none \
+    "Merge task-alpha and task-beta.")
+  expect_code 1 "$rc" "a new multi-task message must not ride an open correlation"
+  assert_grep 'references multiple existing tasks' "$case_dir/err" "the correlation-reusing request met the guard"
+  big_body="Ship task-alpha: $(python3 -c 'print("x" * 4100)')"
+  rc=$(FM_PENDING_REPLY_EXISTING_CORR=$corr run_send "$case_dir" "$fb" fm-machinery --answers-none "$big_body")
+  expect_code 1 "$rc" "a new oversized message must not ride an open correlation"
+  assert_grep '4096 byte single-task limit' "$case_dir/err" "the oversized correlation-reusing request met the guard"
+  [ "$(inbox_count "$case_dir")" = 1 ] || fail "a refused correlation-reusing send wrote an inbox record"
+
+  rc=$(FM_PENDING_REPLY_EXISTING_CORR=$corr run_send "$case_dir" "$fb" fm-machinery --answers-none "Ship task-alpha.")
+  expect_code 0 "$rc" "a single-task retry on its correlation must pass: $(cat "$case_dir/err")"
+  rc=$(FM_PENDING_REPLY_EXISTING_CORR=$corr run_send "$case_dir" "$fb" fm-machinery --answers-none --bulk-reconcile \
+    "Reconcile task-alpha and task-beta.")
+  expect_code 0 "$rc" "a bulk retry on its correlation must pass with --bulk-reconcile: $(cat "$case_dir/err")"
+  [ "$(inbox_count "$case_dir")" = 3 ] || fail "the admitted retries did not each write their record"
+  [ "$(find "$case_dir/main/state/pending-replies" -maxdepth 1 -type f ! -name '.*' | wc -l | tr -d '[:space:]')" = 1 ] \
+    || fail "a correlation-reusing send minted a second expectation"
+  pass "a send that reuses a correlation meets the guard like any other marked request"
 }
 
 test_task_binding_is_refused_on_the_typed_plane() {
@@ -293,9 +326,11 @@ test_idempotent_enqueue_refuses_a_conflicting_task_binding() {
   again=$(fm_task_inbox_write_idempotent "$state" sm "same body" "" task-alpha) || fail "identical bound enqueue failed"
   [ "$first" = "$again" ] || fail "an identical bound enqueue must land on the same record"
   fm_task_inbox_write_idempotent "$state" sm "same body" "" task-beta > "$TMP_ROOT/idem/out" 2> "$TMP_ROOT/idem/err" || rc=$?
-  expect_code 1 "$rc" "the same body bound to another task must fail"
-  fm_task_inbox_write_idempotent "$state" sm "same body" "" > "$TMP_ROOT/idem/out" 2>> "$TMP_ROOT/idem/err" && rc=0
-  expect_code 1 "$rc" "the same body with no binding must not reuse a bound record"
+  expect_code 2 "$rc" "the same body bound to another task must fail as a binding conflict"
+  rc=0
+  fm_task_inbox_write_idempotent "$state" sm "same body" "" > "$TMP_ROOT/idem/out" 2>> "$TMP_ROOT/idem/err" || rc=$?
+  expect_code 2 "$rc" "the same body with no binding must not reuse a bound record"
+  [ -d "$FIXTURE_LIB_STATE" ] || fail "sourcing the inbox library did not create its state under the fixture"
   [ "$(find "$state/sm.inbox" -name '*.msg' | wc -l | tr -d '[:space:]')" = 1 ] \
     || fail "a conflicting enqueue wrote a second record"
   pass "an idempotent enqueue never reuses a record bound to a different task"
@@ -318,11 +353,11 @@ test_idempotent_enqueue_keeps_the_binding_check_across_a_mid_scan_ack() {
   mv "$again" "$first"
   rc=0
   fm_task_inbox_write_idempotent "$state" sm "raced body" "" > "$TMP_ROOT/ackrace/out" 2> "$TMP_ROOT/ackrace/err" || rc=$?
-  expect_code 1 "$rc" "an unbound retry must not adopt a bound record acknowledged mid-scan"
+  expect_code 2 "$rc" "an unbound retry must not adopt a bound record acknowledged mid-scan"
   mv "${first%/*}/handled/${first##*/}" "$first"
   rc=0
   fm_task_inbox_write_idempotent "$state" sm "raced body" "" task-beta > "$TMP_ROOT/ackrace/out" 2>> "$TMP_ROOT/ackrace/err" || rc=$?
-  expect_code 1 "$rc" "a retry bound to another task must still conflict after a mid-scan ack"
+  expect_code 2 "$rc" "a retry bound to another task must still conflict after a mid-scan ack"
   eval "$(declare -f _real_fm_task_inbox_file_equals | sed '1s/^_real//')"
   [ "$(find "$state/sm.inbox" -name '*.msg' | wc -l | tr -d '[:space:]')" = 1 ] \
     || fail "a retry across an ack wrote a second record"
@@ -358,7 +393,15 @@ remote_home=$(perl -MMIME::Base64=decode_base64 -e 'print decode_base64($ARGV[0]
 rargs=()
 while IFS= read -r -d '' a; do rargs+=("$a"); done \
   < <(perl -MMIME::Base64=decode_base64 -e 'print decode_base64($ARGV[0])' "$4")
-exec env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" "$FM_REMOTE_CODE_ROOT/bin/${rargs[0]}" "${rargs[@]:1}"
+rc=0
+if [ "${rargs[1]:-}" = task-ids ] && [ -n "${FM_FAKE_SSH_TASK_IDS_BYTES:-}" ]; then
+  env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" "$FM_REMOTE_CODE_ROOT/bin/${rargs[0]}" "${rargs[@]:1}" \
+    | head -c "$FM_FAKE_SSH_TASK_IDS_BYTES"
+  exit 0
+fi
+env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" "$FM_REMOTE_CODE_ROOT/bin/${rargs[0]}" "${rargs[@]:1}" || rc=$?
+[ "${rargs[1]:-}" != send ] || [ -z "${FM_FAKE_SSH_LOSE_SEND:-}" ] || exit 255
+exit "$rc"
 SH
   chmod +x "$fb/fake-ssh"
   printf '%s' "$case_dir"
@@ -416,6 +459,65 @@ test_remote_task_lookup_never_recreates_a_retired_home() {
   pass "a task lookup on a retired remote home fails without recreating the home"
 }
 
+test_remote_task_list_cut_short_refuses_the_send() {
+  local case_dir rc
+  case_dir=$(setup_remote_case cut)
+  rc=0
+  FM_FAKE_SSH_TASK_IDS_BYTES=15 run_remote_send "$case_dir" rsm "Ship task-gamma." > "$case_dir/rc" || true
+  expect_code 1 "$(cat "$case_dir/rc")" "a remote task list cut short by the transport must refuse the send"
+  assert_grep 'could not be read' "$case_dir/err" "refusal names the incomplete remote lookup"
+  [ -z "$(find "$case_dir/rsm/state/parent-route" -name '*.msg')" ] || fail "a send on a cut-short task list wrote a record"
+  [ -z "$(find "$case_dir/main/state/pending-replies" -type f 2>/dev/null)" ] \
+    || fail "a send on a cut-short task list left a pending-reply expectation"
+  rm -f "$case_dir/rsm/state/"*.meta "$case_dir/rsm/data/backlog.md"
+  rc=$(run_remote_send "$case_dir" rsm "Ship the first slice.")
+  expect_code 0 "$rc" "a complete, empty remote task list must admit the send: $(cat "$case_dir/err")"
+  pass "a remote task list is trusted only when its end-of-list line arrives"
+}
+
+test_remote_task_lookup_leaves_an_unseeded_state_dir_absent() {
+  local case_dir rc=0 out
+  case_dir=$(setup_remote_case nostate)
+  rm -rf "$case_dir/rsm/state"
+  out=$(FM_HOME="$case_dir/rsm" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-remote-secondmate-control.sh" task-ids rsm 2>&1) || rc=$?
+  expect_code 1 "$rc" "task-ids on a home without state/ must fail: $out"
+  [ ! -e "$case_dir/rsm/state" ] || fail "task-ids created state/ in a home that had none"
+  rm -f "$case_dir/rsm/.fm-secondmate-home"
+  rc=0
+  out=$(FM_HOME="$case_dir/rsm" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-remote-secondmate-control.sh" task-ids rsm 2>&1) || rc=$?
+  expect_code 1 "$rc" "task-ids on an unseeded home must fail: $out"
+  [ ! -e "$case_dir/rsm/state" ] || fail "task-ids created state/ in an unseeded home"
+  pass "a remote task lookup rejects a home without state/ and creates nothing there"
+}
+
+test_remote_binding_conflict_keeps_the_landed_delivery_uncertain() {
+  local case_dir rc pend corr
+  case_dir=$(setup_remote_case conflict)
+  FM_FAKE_SSH_LOSE_SEND=1 run_remote_send "$case_dir" rsm --task task-alpha "Ship the slice." > "$case_dir/rc" || true
+  expect_code 1 "$(cat "$case_dir/rc")" "a send whose transport is lost after landing must report unconfirmed"
+  pend=$(find "$case_dir/main/state/pending-replies" -maxdepth 1 -type f ! -name '.*' | head -1)
+  [ -n "$pend" ] || fail "the unconfirmed send kept no expectation"
+  corr=${pend##*/}
+  assert_grep 'phase=delivery_unknown' "$pend" "the landed-but-lost send records unknown delivery"
+  [ "$(find "$case_dir/rsm/state/parent-route/rsm.inbox" -name '*.msg' | wc -l | tr -d '[:space:]')" = 1 ] \
+    || fail "the lost send did not land exactly one remote record"
+
+  rc=$(FM_PENDING_REPLY_EXISTING_CORR=$corr run_remote_send "$case_dir" rsm "Ship the slice.")
+  expect_code 1 "$rc" "a retry that drops the original --task binding must be refused"
+  assert_grep 'bound to a different --task' "$case_dir/err" "refusal names the binding conflict"
+  assert_grep 'phase=delivery_unknown' "$pend" "a binding conflict must not mark the landed request undelivered"
+  [ -e "$case_dir/main/state/pending-replies/.delivery-confirmed-$corr" ] \
+    || fail "a binding conflict dropped the unresolved delivery attempt"
+  [ "$(find "$case_dir/rsm/state/parent-route/rsm.inbox" -name '*.msg' | wc -l | tr -d '[:space:]')" = 1 ] \
+    || fail "a binding conflict wrote a second remote record"
+
+  rc=$(FM_PENDING_REPLY_EXISTING_CORR=$corr run_remote_send "$case_dir" rsm --task task-alpha "Ship the slice.")
+  expect_code 0 "$rc" "the retry with the original binding must land on the existing record: $(cat "$case_dir/err")"
+  [ "$(find "$case_dir/rsm/state/parent-route/rsm.inbox" -name '*.msg' | wc -l | tr -d '[:space:]')" = 1 ] \
+    || fail "the correct retry wrote a second remote record"
+  pass "a conflicting --task retry is refused without resetting the landed delivery to undelivered"
+}
+
 test_single_task_send_writes_task_header_and_admits
 test_multi_task_and_oversized_sends_refuse_unless_bulk_reconcile
 test_task_mentions_follow_backlog_rows_and_punctuation
@@ -423,9 +525,12 @@ test_failed_task_lookup_refuses_the_send
 test_unresolvable_or_unreachable_home_refuses_the_send
 test_backlog_rows_yield_only_their_task_ids
 test_child_named_like_the_secondmate_and_every_task_row_form_count
-test_guard_exempts_only_a_reused_correlation
+test_guard_checks_a_send_that_reuses_a_correlation
 test_task_binding_is_refused_on_the_typed_plane
 test_idempotent_enqueue_refuses_a_conflicting_task_binding
 test_idempotent_enqueue_keeps_the_binding_check_across_a_mid_scan_ack
 test_remote_secondmate_is_checked_on_its_host_and_keeps_the_task_binding
 test_remote_task_lookup_never_recreates_a_retired_home
+test_remote_task_list_cut_short_refuses_the_send
+test_remote_task_lookup_leaves_an_unseeded_state_dir_absent
+test_remote_binding_conflict_keeps_the_landed_delivery_uncertain

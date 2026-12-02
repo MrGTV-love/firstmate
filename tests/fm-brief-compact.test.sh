@@ -178,10 +178,27 @@ test_render_resolves_a_relative_brief_and_reports_read_failure() {
   printf '# Task\nold brief\n# Rules\n1. Legacy rule.\n' > "$TMP_ROOT/legacy.md"
   FM_HOME="$home" "$BRIEF_BIN" --render-launch "$TMP_ROOT/legacy.md" > "$out"
   cmp -s "$TMP_ROOT/legacy.md" "$out" || fail "a legacy brief must pass through unchanged"
+  printf '# Task\r\nold brief\r\n# Rules\r\n1. Legacy rule.' > "$TMP_ROOT/legacy-crlf.md"
+  FM_HOME="$home" "$BRIEF_BIN" --render-launch "$TMP_ROOT/legacy-crlf.md" > "$out"
+  cmp -s "$TMP_ROOT/legacy-crlf.md" "$out" \
+    || fail "a legacy brief must keep its carriage returns and its missing final newline"
+
+  mkdir -p "$home/state" "$home/alt-state" "$home/alt-data"
+  home=$(cd "$home" && pwd -P)
+  (cd "$home/.." && FM_HOME=rel-home "$BRIEF_BIN" --render-launch rel-home/data/rel-task/brief.md) > "$out"
+  assert_grep "$home/state/rel-task.status" "$out" "a relative FM_HOME must render an absolute status path"
+  ! sed "s|$home/||g" "$out" | grep -qF 'rel-home/' || fail "a relative FM_HOME path reached the worker contract"
+  (cd "$home" && FM_HOME="$home" FM_STATE_OVERRIDE=alt-state FM_DATA_OVERRIDE=alt-data FM_CONFIG_OVERRIDE=alt-config \
+    "$BRIEF_BIN" --render-launch data/rel-nm/brief.md) > "$out"
+  assert_grep "$home/alt-state/rel-nm.status" "$out" "a relative state override must render an absolute status path"
+  assert_grep "$home/alt-data/rel-nm/" "$out" "a relative data override must render absolute data paths"
+  assert_grep "$home/alt-config/fleet-ledger" "$out" "a relative config override must render an absolute config path"
+  ! sed "s|$home/alt-||g" "$out" | grep -qE 'alt-(state|data|config)' \
+    || fail "a relative state, data, or config override path reached the worker contract"
   bash -c '. "$1/bin/fm-brief-contract-lib.sh"; fm_brief_render_worker_contract "$2"' _ "$ROOT" "$TMP_ROOT/absent.md" \
     > /dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "an unreadable legacy brief must fail the render"
-  pass "the render resolves a relative brief path and fails when the brief cannot be read"
+  pass "the render resolves relative brief, home, and override paths, keeps legacy bytes, and fails when the brief cannot be read"
 }
 
 expect_render_refusal() {  # <home> <brief> <label> <expected-stderr-text>
@@ -228,11 +245,26 @@ ROWS
       || fail "a gerrit contract with a squash or omitted shape must render: $(cat "$TMP_ROOT/shape.err")"
     assert_grep "refs/for/" "$TMP_ROOT/shape.out" "a gerrit contract must render its publish step"
   done
+  while IFS='|' read -r label edit expect; do
+    [ -n "$label" ] || continue
+    { cat "$scout"; printf '\n# Promoted to ship\nDelivery contract: mode=direct-PR%s\nShip branch: fm/strict-scout\n' "$edit"; } > "$bad"
+    expect_render_refusal "$home" "$bad" "$label" "$expect"
+  done <<'ROWS'
+a promoted scout with a gerrit stack shape| forge=gerrit shape=stack|only shape=squash is supported
+a promoted scout with duplicate shape tokens| forge=gerrit shape=squash shape=squash|multiple shape= tokens
+a promoted scout with an empty shape token| forge=gerrit shape=|only shape=squash is supported
+a promoted scout with a shape and no gerrit forge| shape=squash|without forge=gerrit
+ROWS
+  for edit in ' forge=gerrit shape=squash' ''; do
+    { cat "$scout"; printf '\n# Promoted to ship\nDelivery contract: mode=direct-PR%s\nShip branch: fm/strict-scout\n' "$edit"; } > "$bad"
+    FM_HOME="$home" "$BRIEF_BIN" --render-launch "$bad" > "$TMP_ROOT/shape.out" 2> "$TMP_ROOT/shape.err" \
+      || fail "a promoted scout with a squash or omitted shape must render: $(cat "$TMP_ROOT/shape.err")"
+  done
   awk '{ print } /^Ship branch: / { print "This is a SCOUT task: the deliverable is a written report, not a PR." }' "$ship" > "$bad"
   expect_render_refusal "$home" "$bad" "a ship that also carries the scout line" "exactly one kind line"
   sed '/^This is a SCOUT task: /d' "$scout" > "$bad"
   expect_render_refusal "$home" "$bad" "a scout without its scout line" "exactly one kind line"
-  pass "the render refuses a compact brief whose Setup kind, mode, forge, shape, branch, or Herdr lifecycle is missing or invalid"
+  pass "the render refuses a compact brief whose Setup kind, mode, forge, shape, branch, Herdr lifecycle, or promoted ship contract shape is missing or invalid"
 }
 
 run_admission_spawn() {  # <home> <proj> <task-id> <spawn-args...>: stderr of a spawn that must refuse
@@ -326,10 +358,32 @@ test_spawn_relaunch_refuses_a_compact_brief_whose_base_branch_drifted() {
     assert_contains "$out" "admitted on (release/1)" "the refusal should name the recorded base"
     assert_no_grep "release/2" "$dir/home/data/rl43/launch-brief.md" "a refused relaunch must not render the drifted base"
 
+    printf 'claude' > "$dir/fake/command"
+    cp "$brief" "$dir/brief.before"
+    out=$(run_control "$dir" rl43 relaunch --note "pick up where the last worker stopped" 2>&1); rc=$?
+    [ "$rc" -ne 0 ] || fail "a control relaunch on a drifted Base branch must refuse: $out"
+    assert_contains "$out" "admitted on (release/1)" "the control refusal should name the recorded base"
+    [ "$(cat "$dir/fake/command")" = claude ] || fail "the drifted-base refusal stopped the running agent"
+    cmp -s "$brief" "$dir/brief.before" || fail "the drifted-base refusal rewrote the task's instructions"
+    printf 'zsh' > "$dir/fake/command"
+
     sed '/^Base branch: /d' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
     out=$(run_spawn "$dir" rl43 --relaunch); rc=$?
     expect_code 1 "$rc" "a removed Base branch must refuse the relaunch: $out"
     assert_contains "$out" "admitted on (release/1)" "the refusal should name the recorded base"
+
+    cp "$brief" "$dir/brief.ship"
+    rm -f "$brief"
+    FM_HOME="$dir/home" "$BRIEF" rl43 proj --scout --base-branch release/1 >/dev/null \
+      || fail "could not scaffold the compact scout brief"
+    sed -e 's/{TASK}/Exercise relaunch behavior./' -e 's/{FIRSTMATE_SPEC}/Keep the recorded base./' "$brief" > "$brief.new" \
+      && mv "$brief.new" "$brief"
+    printf '\n# Promoted to ship\nDelivery contract: mode=no-mistakes forge=gerrit shape=stack\nShip branch: fm/rl43\n' >> "$brief"
+    out=$(run_spawn "$dir" rl43 --relaunch); rc=$?
+    expect_code 1 "$rc" "a promoted scout whose appended contract carries shape=stack must refuse the relaunch: $out"
+    assert_contains "$out" "only shape=squash is supported" "the relaunch refusal should name the appended shape"
+    cp "$dir/brief.ship" "$brief"
+    sed '/^Base branch: /d' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
 
     grep -v '^base_branch=' "$dir/home/state/rl43.meta" > "$dir/home/state/rl43.meta.new" \
       && mv "$dir/home/state/rl43.meta.new" "$dir/home/state/rl43.meta"
@@ -340,7 +394,7 @@ test_spawn_relaunch_refuses_a_compact_brief_whose_base_branch_drifted() {
     expect_code 1 "$rc" "a Base branch added after admission must refuse the relaunch: $out"
     assert_contains "$out" "admitted on (none" "the refusal should say no base was recorded"
   ) || exit 1
-  pass "fm-spawn --relaunch: a compact brief must still record the base branch the task was admitted on"
+  pass "fm-spawn --relaunch and fm-control relaunch: a compact brief must still record the base branch the task was admitted on, checked before the worker stops"
 }
 
 test_compact_ship_and_scout_scaffolds_stay_under_4kb_and_render_full_contract
