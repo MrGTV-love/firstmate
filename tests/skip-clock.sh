@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # BASH_ENV file for the spawn cases that need a controlled clock (tests/fm-spawn-pool-base-freshen.test.sh).
-# It is a static file so a helper-level case can load the same seam and prove it fires (tests/fm-spawn-slot-move.test.sh).
+# It is a static file so a helper-level case can load the same seam and prove it fires.
 # Variables: FM_TEST_TICK_SECONDS, FM_TEST_MKDIR_JUMP(_PATH), FM_TEST_JUMP_AT_ACCEPT, FM_TEST_JUMP_AT_SCAN, and
 # FM_TEST_JUMP_MARK (a file created whenever a jump fires, so a case can assert the seam ran).
 sleep() {

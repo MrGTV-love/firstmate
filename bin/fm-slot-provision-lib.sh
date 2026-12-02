@@ -16,7 +16,8 @@
 # Firstmate never deletes/replaces its manifests or creates another worktree.
 # Call from a clean checkout on the task branch, using the project's existing
 # Python environment (no environment installation/sync). Preserve its full report.
-# Requires fm-task-copy-lib.sh for isolation and preservation predicates.
+# The caller defines the fm_task_copy_* isolation and preservation predicates
+# before sourcing; the fm-task-copy-lib.sh that supplied them is retired.
 # shellcheck disable=SC2034 # Output globals consumed by the entrypoints.
 FM_SLOT_PROVISIONED=0
 FM_SLOT_MANIFEST=

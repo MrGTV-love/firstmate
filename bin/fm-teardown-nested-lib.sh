@@ -70,16 +70,16 @@
 # the final project-lock wait, so the driver never runs while the lock is held,
 # except when teardown keeps project custody through the return.
 #
-# Requires bin/fm-task-copy-lib.sh, bin/fm-lock-lib.sh and bin/fm-refuse-lib.sh first,
-# and runs inside bin/fm-teardown.sh, whose globals (PROJ, ID, DATA, META,
+# Requires bin/fm-lock-lib.sh and bin/fm-refuse-lib.sh first, with the
+# fm_task_copy_* predicates defined by the caller (the bin/fm-task-copy-lib.sh
+# that supplied them is retired). bin/fm-teardown.sh now delegates to
+# bin/fm_copy_custody.py and no longer sources this file, so a caller also
+# supplies what that script provided: its globals (PROJ, ID, DATA, META,
 # STATE, WT, TASK_TMP, FORCE, KIND, LEGACY_RECORD_GIVEN, TEARDOWN_NESTED_COPIES,
 # TEARDOWN_RETURN_SLOT, TEARDOWN_PEER_SLOT, TEARDOWN_HELD_SLOT) and functions
 # (teardown_landed, pids_with_cwd_under, task_process_identity,
 # task_process_identity_matches, task_pid_proved_own, task_record_process_signal)
 # it uses.
-# bin/fm-copy-sweep.sh also calls teardown_preserve_ignored, with DATA set to its
-# data directory and ID to a per-release id, for a copy it proved on its own, and
-# teardown_run_closeout for such a copy that is locked.
 
 # One entry per proved copy.
 TEARDOWN_FOREIGN_COPIES=()

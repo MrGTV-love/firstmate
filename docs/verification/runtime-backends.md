@@ -636,6 +636,9 @@ Reverified on 2026-10-06 on macOS arm64:
 bash bin/fm-test-run.sh --jobs 1 tests/fm-backend-herdr.test.sh tests/fm-spawn-acquisition-cleanup.test.sh tests/fm-spawn-acquisition-herdr-e2e.test.sh
 ```
 
+The two `fm-spawn-acquisition-*` suites named in this section were removed when acquisition moved into `bin/fm_copy_custody.py`, so these commands record the dated evidence and no longer run.
+`tests/fm-copy-custody-pool.test.sh` covers the acquisition primitive's skipped-copy and lease-holder records, not the terminal abort cleanup described below.
+
 The regression runs the real spawn entrypoint and real terminals with a fake `treehouse get` that holds a process lease until its shell exits.
 Caller sleeps are accelerated except for the contended cleanup wait; the fake get uses real sleeps and, in the slow-refusal case, receives permission only after spawn has refused.
 The tests observe the released lease, the vanished get process, and surviving unrelated panes and a previously successful acquisition.
@@ -741,7 +744,7 @@ What it leaves unproven:
 - What the starts refused on 2026-10-16 waited on. The longest wait in the table, 34.797 seconds, would have fit inside the 60-poll base window they were refused under.
 - How long a get takes on the Studio's Vernant pool under its real load. No run here used it. Only its `treehouse status --json` was timed there, read-only: 31.2 and 34.3 seconds at load 27 to 36 on a pool of 128 records.
 
-`tests/fm-spawn-acquisition-cleanup.test.sh` exercises late acquisition and abort cleanup with a private terminal and a fake process-leased get.
+The since-removed `tests/fm-spawn-acquisition-cleanup.test.sh` exercised late acquisition and abort cleanup with a private terminal and a fake process-leased get (see [Fresh acquisition abort](#fresh-acquisition-abort)).
 `tests/fm-spawn-worktree-settle.test.sh` covers no-progress refusal, ongoing output progress and the absolute extreme with a scaled clock.
 
 ## TeamClaude launcher
