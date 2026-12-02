@@ -606,6 +606,117 @@ class TestReleaseCustodyAndRepointAndOwed(unittest.TestCase):
         self.assertEqual(meta2.read_text(encoding="utf-8"), meta2_orig)
 
 
+class _RecordingTreehouse:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    def pool_dir(self, project: Path) -> Path | None:
+        return None
+
+    def pool_status_rows(self, project: Path) -> tuple[str, list[dict[str, object]]]:
+        return "unavailable", []
+
+    def lease_path(self, slot: Path, **_kw: object) -> dict[str, object]:
+        self.calls.append(("lease", str(slot)))
+        return {"path": str(slot)}
+
+    def return_slot(self, slot: Path, **_kw: object) -> subprocess.CompletedProcess[str]:
+        self.calls.append(("return", str(slot)))
+        return subprocess.CompletedProcess(["treehouse"], 0, "", "")
+
+
+class TestLeaseCustodyIsNeverLostOrGuessed(unittest.TestCase):
+    def setUp(self) -> None:
+        self.case = TMP_ROOT / f"lease_{self._testMethodName}"
+        self.case.mkdir(parents=True, exist_ok=True)
+        self.home = _make_home(self.case, "home")
+        self.proj, _ = _init_project(self.case)
+        self.pool = self.case / "pool"
+        self.slot = self.pool / "1" / "repo"
+        self.slot.parent.mkdir(parents=True, exist_ok=True)
+        _git(self.proj, "worktree", "add", "-q", "--detach", str(self.slot), "main")
+        self.th = _RecordingTreehouse()
+        self.ports = cc.CustodyPorts(
+            forge=cc.FakeForgeAdapter(), runtime=cc.FakeRuntimeAdapter(), governance=cc.FakeGovernanceAdapter(), treehouse=self.th
+        )
+
+    def test_reassociate_leaves_the_old_slot_and_its_lease_alone(self) -> None:
+        _git(self.slot, "checkout", "-q", "-b", "fm/t1")
+        repl = self.case / "repl"
+        _git(self.proj, "worktree", "add", "-q", "-b", "fm/t1-next", str(repl), "main")
+        sf = _write_state_json(
+            self.pool, [{"name": "1", "path": self.slot, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t1"), "lease_id": "L1"}]
+        )
+        sf_before = sf.read_bytes()
+        meta = self.home / "state" / "t1.meta"
+        meta.write_text(f"worktree={self.slot}\nproject={self.proj}\nbranch=fm/t1\nkind=ship\nspawn_gen=g1\n", encoding="utf-8")
+        brief = self.home / "data" / "t1" / "brief.md"
+        brief.parent.mkdir(parents=True, exist_ok=True)
+        brief.write_text("Ship branch: fm/t1\n", encoding="utf-8")
+        res = cc.repoint_copy(
+            cc.RepointCopyRequest(home=self.home, task_id="t1", mode="reassociate", worktree=repl, note="moved", project_lock_held=True),
+            self.ports,
+        )
+        self.assertEqual(self.th.calls, [])
+        self.assertEqual(sf.read_bytes(), sf_before)
+        self.assertEqual(res.released_slots, ())
+        meta_lines = meta.read_text(encoding="utf-8").splitlines()
+        self.assertIn(f"prior_worktree={self.slot}", meta_lines)
+        self.assertFalse([ln for ln in meta_lines if ln.startswith("released_worktree=")])
+        self.assertIn("preserved exactly as it was", brief.read_text(encoding="utf-8"))
+
+    def test_relaunch_refuses_a_pool_copy_with_no_state_row(self) -> None:
+        _write_state_json(self.pool, [])
+        (self.home / "state" / "t1.meta").write_text(f"worktree={self.slot}\nproject={self.proj}\nkind=ship\n", encoding="utf-8")
+        with self.assertRaises(cc.CustodyRefusal) as ctx:
+            cc.acquire_copy(
+                cc.AcquireCopyRequest(home=self.home, task_id="t1", project=self.proj, mode="relaunch", worktree=self.slot, project_lock_held=True),
+                self.ports,
+            )
+        self.assertEqual(ctx.exception.guard_id, "slot-owner-claim")
+        self.assertEqual(self.th.calls, [])
+
+    def test_alias_rows_count_one_physical_slot(self) -> None:
+        _write_state_json(
+            self.pool,
+            [
+                {"name": "1", "path": self.slot, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-gone"), "lease_id": "L1"},
+                {"name": "1b", "path": f"{self.slot}/", "leased": False},
+            ],
+        )
+        hb = cc.classify_pool(cc.ClassifyPoolRequest(home=self.home, pool_roots=(self.pool,)), self.ports).heartbeat
+        self.assertEqual((hb.total_slots, hb.leased_slots, hb.available_slots, hb.in_use_slots), (1, 1, 0, 1))
+
+    def test_live_lock_holder_with_unreadable_identity_is_not_reclaimed(self) -> None:
+        owner = self.home / "state" / "lock-owner"
+        owner.mkdir()
+        (owner / "pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
+        (owner / "pid-identity").write_text("lstart=recorded\n", encoding="utf-8")
+        lock = self.home / "state" / ".treehouse-project-x.lock"
+        os.symlink(str(owner), str(lock))
+        os.utime(owner, (1, 1))
+        real_query = cc._query_pid_identity
+        cc._query_pid_identity = lambda _pid: None
+        try:
+            self.assertFalse(cc._try_reclaim_stale_lock(lock))
+        finally:
+            cc._query_pid_identity = real_query
+        self.assertTrue(os.path.islink(lock))
+
+    def test_orphan_return_refuses_unique_ignored_files(self) -> None:
+        _write_state_json(
+            self.pool, [{"name": "1", "path": self.slot, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-gone"), "lease_id": "L1"}]
+        )
+        (self.home / "state" / ".lock").write_text(f"{os.getpid()}\n", encoding="utf-8")
+        with open(self.proj / ".git" / "info" / "exclude", "a", encoding="utf-8") as fh:
+            fh.write("secret.env\n")
+        (self.slot / "secret.env").write_text("only copy\n", encoding="utf-8")
+        with self.assertRaises(cc.CustodyRefusal) as ctx:
+            cc.return_orphan_slot(cc.ReturnOrphanSlotRequest(home=self.home, slot=self.slot, approved_id="1", project_lock_held=True), self.ports)
+        self.assertEqual(ctx.exception.rule, "orphan-slot-ignored-files")
+        self.assertEqual(self.th.calls, [])
+
+
 suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
 runner = unittest.TextTestRunner(verbosity=2)
 res = runner.run(suite)

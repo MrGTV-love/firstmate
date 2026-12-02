@@ -67,8 +67,8 @@
 # local ship or scout's record at the replacement copy its work moved to
 # (worktree=, a ship's branch=, a Treehouse pool slot claim, and the brief's
 # Ship branch line), anchoring the copy it leaves, recording that copy as
-# prior_worktree= (or, when it is in a pool slot the task leaves entirely,
-# releasing the task's claim and recording it as released_worktree=), and
+# prior_worktree= (or, for a scout's vanished pool copy, releasing its lease
+# and recording it as released_worktree=), and
 # writing the note in the brief. A proven rolled-back relaunch journal is
 # archived beside itself under a unique UTC-dated name before reassociation
 # writes; the active journal is kept until publication succeeds and restored
@@ -1971,9 +1971,9 @@ safe_checkpoint() {
       --task "$ID" \
       --project "$reloc_proj" \
       --mode relocate \
+      --check-only \
       --worktree "$RELOCATE_TO" \
       --branch "$(fm_meta_get "$META" branch)" \
-      --defer-provision \
       --project-lock-held \
       --json) || exit $?
     CONTROL_PROJECT_LOCK_HELD=0

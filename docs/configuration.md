@@ -665,7 +665,7 @@ Task meta records `backend=` only for a non-default backend; an absent `backend=
 
 - A cmux task additionally records `cmux_workspace_id=` and `cmux_surface_id=`.
 
-- A task re-pointed at a replacement copy records one `prior_worktree=` line for each copy it left, or a `released_worktree=` line for a pool slot it left and released; [Reassociating a task with a replacement copy](agent-control.md#reassociating-a-task-with-a-replacement-copy) owns those fields.
+- A task re-pointed at a replacement copy records one `prior_worktree=` line for each copy it left, or a `released_worktree=` line for a scout's pool copy that no longer exists; [Reassociating a task with a replacement copy](agent-control.md#reassociating-a-task-with-a-replacement-copy) owns those fields.
 
 ### Task selectors
 

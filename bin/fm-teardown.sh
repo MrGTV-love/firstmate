@@ -394,7 +394,7 @@ teardown_release_locks() {
   fi
   [ -z "${TEARDOWN_RUN_DIR:-}" ] || rm -rf "${TEARDOWN_RUN_DIR:?}"
   [ -z "${TEARDOWN_SCAN_TMP:-}" ] || rm -f "$TEARDOWN_SCAN_TMP"
-  [ -z "${TEARDOWN_PLAN_FILE:-}" ] || rm -f "$TEARDOWN_PLAN_FILE"
+  [ -z "${TEARDOWN_PLAN_FILE:-}" ] || [ "$status" -ne 0 ] || rm -f "$TEARDOWN_PLAN_FILE"
   [ -z "${TEARDOWN_FIN_JSON:-}" ] || rm -f "$TEARDOWN_FIN_JSON"
   [ -z "${TEARDOWN_PREP_JSON:-}" ] || rm -f "$TEARDOWN_PREP_JSON"
   [ -z "${TEARDOWN_MC_JSON:-}" ] || rm -f "$TEARDOWN_MC_JSON"
@@ -3578,7 +3578,7 @@ if ! teardown_run_dir_prepare; then
   exit 1
 fi
 
-TEARDOWN_PLAN_FILE="$TEARDOWN_RUN_DIR/custody-plan.json"
+TEARDOWN_PLAN_FILE="$DATA/$ID/custody-plan.json"
 TEARDOWN_PREP_JSON="$TEARDOWN_RUN_DIR/prepare.json"
 TEARDOWN_MC_JSON="$TEARDOWN_RUN_DIR/mark-closing.json"
 TEARDOWN_FIN_JSON="$TEARDOWN_RUN_DIR/finalize.json"

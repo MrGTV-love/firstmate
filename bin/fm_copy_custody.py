@@ -1302,6 +1302,19 @@ def _match_slot_rows(state: StrictPoolState, slot: Path) -> list[StrictStateRow]
     return matches
 
 
+def _sole_slot_row(state: StrictPoolState, slot: Path) -> StrictStateRow:
+    """Return the one state row that is this slot; ValueError when it is absent, aliased, name-shared, or destroying."""
+    rows = _match_slot_rows(state, slot)
+    if not rows:
+        raise ValueError(f"pool slot {slot} has no entry in Treehouse state {state.state_file}")
+    row = rows[0]
+    if len(rows) > 1 or sum(1 for r in state.rows if r.name == row.name) > 1:
+        raise ValueError(f"pool slot {slot} has conflicting entries in Treehouse state {state.state_file}")
+    if row.destroying:
+        raise ValueError(f"pool slot {slot} is being destroyed according to Treehouse state {state.state_file}")
+    return row
+
+
 def _classify_slot_rows(
     state: StrictPoolState,
     slot: Path,
@@ -2318,7 +2331,7 @@ def _try_reclaim_stale_lock(lock_path: Path) -> bool:
             if ident_file.is_file():
                 rec = ident_file.read_text(encoding="utf-8").strip()
                 cur = _query_pid_identity(pid)
-                if cur and rec and cur == rec:
+                if not cur or not rec or cur == rec:
                     return False
             else:
                 return False
@@ -5841,14 +5854,22 @@ def classify_pool(req: ClassifyPoolRequest, ports: CustodyPorts) -> PoolClassifi
             total_slots += 1
             continue
         parsed_pools.append((pool_dir, st))
-        for row in st.rows:
+        rows_by_slot: dict[str, list[StrictStateRow]] = {}
+        for state_row in st.rows:
+            rows_by_slot.setdefault(str(state_row.real_path or Path(normalize_nonexistent_path(state_row.path))), []).append(state_row)
+        for slot_key, slot_rows in rows_by_slot.items():
+            slot_path = Path(slot_key)
+            row = (
+                next((r for r in slot_rows if r.leased), None)
+                or next((r for r in slot_rows if r.destroying or r.owner_pid is not None), None)
+                or slot_rows[0]
+            )
             total_slots += 1
-            if row.destroying:
+            if any(r.destroying for r in slot_rows):
                 destroying_slots += 1
-            if row.leased:
+            if any(r.leased for r in slot_rows):
                 leased_slots += 1
-            slot_path = row.real_path or Path(normalize_nonexistent_path(row.path))
-            base_in_use = row.leased or row.owner_pid is not None or row.destroying or str(slot_path) in ref_map
+            base_in_use = any(r.leased or r.owner_pid is not None or r.destroying for r in slot_rows) or slot_key in ref_map
             if not base_in_use:
                 leg_st, _, _ = _read_legacy_slot_owner(slot_path)
                 if leg_st != "absent":
@@ -7383,7 +7404,7 @@ def _registered_worktree_head(common_dir: Path, old_wt: str) -> tuple[str | None
     return None, None
 
 
-def _validate_relocate_target(req: AcquireCopyRequest, ports: CustodyPorts) -> tuple[Path, str, str, str]:
+def _validate_relocate_target(req: AcquireCopyRequest) -> tuple[Path, str, str, str]:
     """Enforce relocation contract onto an isolated pool slot containing recorded work."""
     eff_home, eff_state, _, _ = _resolve_dirs(req.home, req.state_dir, req.data_dir, req.config_dir)
     if req.kind != "ship":
@@ -7391,6 +7412,10 @@ def _validate_relocate_target(req: AcquireCopyRequest, ports: CustodyPorts) -> t
         raise CustodyRefusal("pooled-copy-no-discard", "relocate-ship-only", f"--worktree relocation is for ships only, not {req.kind}")
     meta_path = eff_state / f"{req.task_id}.meta"
     meta = _read_meta(meta_path)
+    rec_kind = meta.get("kind") or "ship"
+    if rec_kind != "ship":
+        # fm-guard: pooled-copy-no-discard
+        raise CustodyRefusal("pooled-copy-no-discard", "relocate-ship-only", f"--worktree relocation is for ships only, not {rec_kind}")
     old_wt = meta.get("worktree") or ""
     if not old_wt.startswith("/") or any(tok in old_wt for tok in ("/../", "/./")) or old_wt.endswith(("/..", "/.")):
         # fm-guard: slot-owner-claim
@@ -7518,13 +7543,18 @@ def _validate_relocate_target(req: AcquireCopyRequest, ports: CustodyPorts) -> t
     # Lease / state verification
     state_file = dest_real.parent.parent / "treehouse-state.json"
     try:
-        _, rows = _double_read_strict_state(state_file, dest_real)
+        dest_state, rows = _double_read_strict_state(state_file, dest_real)
     except ValueError as exc:
         # fm-guard: slot-owner-claim
         raise CustodyRefusal("slot-owner-claim", "relocate-corrupt-pool-state", str(exc)) from exc
     if not rows:
         # fm-guard: slot-owner-claim
         raise CustodyRefusal("slot-owner-claim", "relocate-unrecorded-slot", f"{dest_real} has no row in {state_file}")
+    try:
+        _sole_slot_row(dest_state, dest_real)
+    except ValueError as exc:
+        # fm-guard: slot-owner-claim
+        raise CustodyRefusal("slot-owner-claim", "relocate-conflicting-slot", str(exc)) from exc
     for r in rows:
         if r.leased:
             own, oh, otid, _ = parse_lease_holder(
@@ -7547,9 +7577,6 @@ def _validate_relocate_target(req: AcquireCopyRequest, ports: CustodyPorts) -> t
 
     _wiring_free_for_relocation(dest_real, eff_state, req.task_id)
 
-    holder = format_lease_holder(eff_home, req.task_id)
-    if not rows[0].leased and not req.check_only:
-        ports.treehouse.lease_path(dest_real, lease_holder=holder, project=req.project, slot_name=rows[0].name)
     return dest_real, dest_head, ",".join(sources_seen), old_wt
 
 
@@ -7875,7 +7902,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
         rel_head: str | None = None
         rel_src: str | None = None
         if req.mode == "relocate":
-            chosen, rel_head, rel_src, rel_from = _validate_relocate_target(req, ports)
+            chosen, rel_head, rel_src, rel_from = _validate_relocate_target(req)
         else:
             if req.worktree is None:
                 # fm-guard: spawn-worktree-isolation
@@ -7893,21 +7920,21 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
         if pool_slot:
             state_file = chosen.parent.parent / "treehouse-state.json"
             try:
-                _, rows = _double_read_strict_state(state_file, chosen)
+                chosen_state, _ = _double_read_strict_state(state_file, chosen)
+                row = _sole_slot_row(chosen_state, chosen)
             except ValueError as exc:
                 # fm-guard: slot-owner-claim
                 raise CustodyRefusal("slot-owner-claim", "corrupt-pool-state", str(exc)) from exc
-            if rows:
-                lease_id = rows[0].lease_id
-                if rows[0].leased:
-                    own, _, tid, _ = parse_lease_holder(rows[0].lease_holder, this_home=eff_home, this_state_dir=eff_state)
-                    if own != "this-home" or (tid and tid != req.task_id):
-                        # fm-guard: slot-owner-claim
-                        raise CustodyRefusal("slot-owner-claim", "foreign-lease", f"pool slot {chosen} leased to {rows[0].lease_holder}")
-                    holder = rows[0].lease_holder
-                elif not req.check_only:
-                    lres = ports.treehouse.lease_path(chosen, lease_holder=holder or "", project=req.project, slot_name=rows[0].name)
-                    lease_id = lres.get("lease_id")
+            lease_id = row.lease_id
+            if row.leased:
+                own, _, tid, _ = parse_lease_holder(row.lease_holder, this_home=eff_home, this_state_dir=eff_state)
+                if own != "this-home" or (tid and tid != req.task_id):
+                    # fm-guard: slot-owner-claim
+                    raise CustodyRefusal("slot-owner-claim", "foreign-lease", f"pool slot {chosen} leased to {row.lease_holder}")
+                holder = row.lease_holder
+            elif req.mode == "relaunch" and not req.check_only:
+                lres = ports.treehouse.lease_path(chosen, lease_holder=holder or "", project=req.project, slot_name=row.name)
+                lease_id = lres.get("lease_id")
 
         meta_path = eff_state / f"{req.task_id}.meta"
         meta = _read_meta(meta_path) if meta_path.is_file() else {}
@@ -8147,7 +8174,7 @@ def _execute_reassociate(
 
             left_slots: list[Path] = []
             new_slots: list[Path] = []
-            old_released = False
+            vanished_slot: Path | None = None
             reg_wt = _git(project, "worktree", "list", "--porcelain")
             if reg_wt.returncode == 0:
                 for ln in reg_wt.stdout.splitlines():
@@ -8160,22 +8187,23 @@ def _execute_reassociate(
                         new_slots.append(slot)
                     elif old_real is not None and paths_overlap(slot, old_real):
                         left_slots.append(slot)
-                        if is_at_or_under(old_real, slot):
-                            old_released = True
 
             # Vanished scout inside `<pool>/<slot>/<repo>` layout releases lease/history cleanly.
             if old_real is None and old_wt_raw:
                 old_norm = Path(normalize_nonexistent_path(old_wt_raw))
                 sf_old = old_norm.parent.parent / "treehouse-state.json"
                 if sf_old.is_file() and not sf_old.is_symlink():
-                    old_released = True
-                    st_old = parse_treehouse_state_strict(sf_old)
-                    if any(r.leased for r in _match_slot_rows(st_old, old_norm)):
-                        left_slots.append(old_norm)
+                    vanished_slot = old_norm
 
-            for s in [*new_slots, *left_slots]:
+            for s in [*new_slots, *left_slots, *([vanished_slot] if vanished_slot is not None else [])]:
                 sf = s.parent.parent / "treehouse-state.json"
                 st = parse_treehouse_state_strict(sf)
+                if any(same_path(s, ns) for ns in new_slots):
+                    try:
+                        _sole_slot_row(st, s)
+                    except ValueError as exc:
+                        # fm-guard: slot-owner-claim
+                        raise CustodyRefusal("slot-owner-claim", "replacement-slot-unproved", str(exc)) from exc
                 for r in _match_slot_rows(st, s):
                     if r.leased:
                         own, _, otid, _ = parse_lease_holder(
@@ -8236,7 +8264,7 @@ def _execute_reassociate(
                     "new_wt": new_wt,
                     "old_wt_raw": old_wt_raw,
                     "old_real": old_real,
-                    "old_released": old_released,
+                    "vanished_slot": vanished_slot,
                     "meta_path": mp,
                     "brief_path": brief_path,
                     "new_branch": new_branch,
@@ -8301,28 +8329,6 @@ def _execute_reassociate(
                             break
                         n += 1
 
-                holder = format_lease_holder(eff_home, tid)
-                for ls in item["left_slots"]:
-                    kept_by_sibling = any(paths_overlap(ls, other["new_wt"]) for other in planned if other["task_id"] != tid)
-                    if kept_by_sibling:
-                        continue
-                    sf = ls.parent.parent / "treehouse-state.json"
-                    st = parse_treehouse_state_strict(sf)
-                    for r in _match_slot_rows(st, ls):
-                        if r.leased and r.lease_holder:
-                            ports.treehouse.return_slot(ls, if_lease_holder=r.lease_holder, if_lease_id=r.lease_id)
-                    _unlink_legacy_slot_owner(ls, tid, eff_home)
-                    released_all.append(str(ls))
-                for ns in item["new_slots"]:
-                    sf = ns.parent.parent / "treehouse-state.json"
-                    st = parse_treehouse_state_strict(sf)
-                    rows = _match_slot_rows(st, ns)
-                    if rows and not rows[0].leased:
-                        ports.treehouse.lease_path(ns, lease_holder=holder, project=project, slot_name=rows[0].name)
-                        item["claimed_slot"] = True
-                    else:
-                        item["kept_slot"] = True
-
             for item in planned:
                 tid = item["task_id"]
                 bp: Path = item["brief_path"]
@@ -8343,7 +8349,7 @@ def _execute_reassociate(
                 prior_line = (
                     f"It replaces {item['old_wt_raw']}, whose pool slot was released for reuse"
                     + (f"; its commits are preserved at {item['anchor_ref']}." if item["anchor_ref"] else ".")
-                    if item["old_released"]
+                    if item["vanished_slot"] is not None
                     else f"It replaces {item['old_wt_raw']}, which is preserved exactly as it was; do not change it."
                 )
                 brief_text += f"\n## Copy reassociation ({stamp})\n\nThis task's work moved to a replacement local copy.\n{loc_line}\n{prior_line}\n\n{req.note}\n"
@@ -8363,7 +8369,7 @@ def _execute_reassociate(
                         pcanon = canonical_dir(pval) or Path(normalize_nonexistent_path(pval))
                         if same_path(pcanon, item["new_wt"]):
                             continue
-                        if any(paths_overlap(pcanon, ls) for ls in item["left_slots"]):
+                        if item["vanished_slot"] is not None and paths_overlap(pcanon, item["vanished_slot"]):
                             meta_lines.append(f"released_worktree={pval}")
                         else:
                             kept_priors.add(str(pcanon))
@@ -8372,7 +8378,7 @@ def _execute_reassociate(
                         meta_lines.append(ln)
                 if item["set_branch"] and item["new_branch"] and not seen_branch:
                     meta_lines.append(f"branch={item['new_branch']}")
-                if item["old_released"]:
+                if item["vanished_slot"] is not None:
                     meta_lines.append(f"released_worktree={item['old_wt_raw']}")
                 else:
                     old_key = str(item["old_real"] or normalize_nonexistent_path(item["old_wt_raw"]))
@@ -8380,13 +8386,45 @@ def _execute_reassociate(
                         meta_lines.append(f"prior_worktree={item['old_wt_raw']}")
                 _atomic_write_text(mp, "\n".join(meta_lines) + "\n")
 
-                slot_tag = "claimed" if item.get("claimed_slot") else ("kept" if item.get("kept_slot") else "none")
-                rel_tag = f" released_slot={' '.join(str(x) for x in item['left_slots'])}" if item["left_slots"] else ""
+            for item in planned:
+                tid = item["task_id"]
+                slot_tag = "none"
+                for ns in item["new_slots"]:
+                    sf = ns.parent.parent / "treehouse-state.json"
+                    row = _sole_slot_row(parse_treehouse_state_strict(sf), ns)
+                    if not row.leased:
+                        ports.treehouse.lease_path(ns, lease_holder=format_lease_holder(eff_home, tid), project=project, slot_name=row.name)
+                        slot_tag = "claimed"
+                    elif slot_tag == "none":
+                        slot_tag = "kept"
+                item["slot_tag"] = slot_tag
+
+            for item in planned:
+                tid = item["task_id"]
+                rel_tag = ""
+                vs: Path | None = item["vanished_slot"]
+                if vs is not None:
+                    st_vs = parse_treehouse_state_strict(vs.parent.parent / "treehouse-state.json")
+                    for r in _match_slot_rows(st_vs, vs):
+                        if not (r.leased and r.lease_holder):
+                            continue
+                        ret = ports.treehouse.return_slot(vs, if_lease_holder=r.lease_holder, if_lease_id=r.lease_id)
+                        if ret.returncode != 0:
+                            # fm-guard: slot-owner-claim
+                            raise CustodyRefusal(
+                                "slot-owner-claim",
+                                "vanished-slot-release-failed",
+                                f"treehouse could not release the lease on vanished pool slot {vs}: {(ret.stderr or ret.stdout).strip()}; every record was restored",
+                            )
+                        if str(vs) not in released_all:
+                            released_all.append(str(vs))
+                            rel_tag = f" released_slot={vs}"
+                    _unlink_legacy_slot_owner(vs, tid, eff_home)
                 prior_st = " prior_state=absent" if item["old_real"] is None else ""
                 lines_out.append(
                     f"reassociated {tid} worktree={item['new_wt']}"
                     f"{(' branch=' + item['new_branch']) if item['new_branch'] else ''} "
-                    f"prior={item['old_wt_raw']} slot={slot_tag}{rel_tag}{prior_st}"
+                    f"prior={item['old_wt_raw']} slot={item['slot_tag']}{rel_tag}{prior_st}"
                 )
         except Exception:
             for orig_path, orig_bytes in reversed(backups):
@@ -12311,6 +12349,17 @@ def _refuse_unlanded_ship_verdict(
     )
 
 
+def _plan_finalize_started(plan_path: Path, spawn_gen: str) -> bool:
+    """True when an earlier teardown of this same spawn generation reserved the slot and did not finish."""
+    if not plan_path.is_file() or plan_path.is_symlink():
+        return False
+    try:
+        prior = json.loads(_read_regular_bytes(plan_path).decode("utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(prior, dict) and prior.get("spawn_gen", "") == spawn_gen and bool(prior.get("finalize_started"))
+
+
 def _release_prepare(
     req: ReleaseTaskRequest,
     eff_home: Path,
@@ -13388,7 +13437,7 @@ def _release_prepare(
         "bundle_tips": list(lv.bundle_tips) if lv else [],
         "any_bundle_admitted": bool(any_bundle_admitted),
         "bundle_slot_tip_admitted": bool(bundle_slot_tip_admitted),
-        "finalize_started": False,
+        "finalize_started": _plan_finalize_started(plan_path, spawn_gen),
         "prepared_at": ports.clock(),
     }
     _atomic_write_text(plan_path, json.dumps(plan_obj, indent=2) + "\n", mode=0o600)
@@ -15675,67 +15724,79 @@ def return_orphan_slot(req: ReturnOrphanSlotRequest, ports: CustodyPorts) -> Ret
         # fm-guard: pooled-copy-no-discard
         raise CustodyRefusal("pooled-copy-no-discard", "orphan-slot-missing", f"slot path {req.slot} does not exist")
     pool_dir = slot_real.parent.parent
-    sf_pre = pool_dir / "treehouse-state.json"
-    if sf_pre.is_file() and not sf_pre.is_symlink():
-        try:
-            pre_state = parse_treehouse_state_strict(sf_pre)
-        except ValueError:
-            pre_state = None
-        if pre_state is not None:
-            id_matches = [r for r in _match_slot_rows(pre_state, slot_real) if r.name == req.approved_id]
-            if not id_matches:
-                # fm-guard: pooled-copy-no-discard
-                raise CustodyRefusal(
-                    "pooled-copy-no-discard",
-                    "orphan-slot-not-found",
-                    f"slot {slot_real} (approved id {req.approved_id!r}) not found in pool classification",
-                )
+    cdir = _git(slot_real, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    common = Path(cdir.stdout.strip()) if cdir.returncode == 0 and cdir.stdout.strip() else None
+    lock_project = common.parent if common is not None and common.name == ".git" and common.parent.is_dir() else slot_real
+    with _project_lock(eff_home, lock_project, f"return-orphan-slot {req.approved_id}", already_held=req.project_lock_held):
+        sf_pre = pool_dir / "treehouse-state.json"
+        if sf_pre.is_file() and not sf_pre.is_symlink():
+            try:
+                pre_state = parse_treehouse_state_strict(sf_pre)
+            except ValueError:
+                pre_state = None
+            if pre_state is not None:
+                slot_rows = _match_slot_rows(pre_state, slot_real)
+                id_matches = [r for r in slot_rows if r.name == req.approved_id]
+                if not id_matches or len(slot_rows) != 1:
+                    # fm-guard: pooled-copy-no-discard
+                    raise CustodyRefusal(
+                        "pooled-copy-no-discard",
+                        "orphan-slot-not-found",
+                        f"slot {slot_real} (approved id {req.approved_id!r}) not found in pool classification",
+                    )
 
-    report = classify_pool(
-        ClassifyPoolRequest(
-            home=eff_home,
-            pool_roots=(pool_dir,),
-            state_dir=eff_state,
-            data_dir=eff_data,
-            config_dir=eff_config,
-        ),
-        ports,
-    )
-    matches = [s for s in report.slots if same_path(s.slot_path, slot_real) and s.slot_name == req.approved_id]
-    if not matches:
-        # fm-guard: pooled-copy-no-discard
-        raise CustodyRefusal(
-            "pooled-copy-no-discard",
-            "orphan-slot-not-found",
-            f"slot {slot_real} (approved id {req.approved_id!r}) not found in pool classification",
+        report = classify_pool(
+            ClassifyPoolRequest(
+                home=eff_home,
+                pool_roots=(pool_dir,),
+                state_dir=eff_state,
+                data_dir=eff_data,
+                config_dir=eff_config,
+            ),
+            ports,
         )
-    sr = matches[0]
-    if not report.visibility_complete or sr.slot_class != SlotClass.ORPHAN:
-        # fm-guard: pooled-copy-no-discard
-        raise CustodyRefusal(
-            "pooled-copy-no-discard",
-            "not-provably-orphan",
-            f"refusing return_orphan_slot for {slot_real}: class={sr.slot_class.value} blocker={sr.blocker} visibility_complete={report.visibility_complete}",
-        )
-    if sr.preservation != "clean":
-        # fm-guard: teardown-unlanded
-        raise CustodyRefusal(
-            "teardown-unlanded",
-            "orphan-slot-not-clean",
-            f"refusing return_orphan_slot for {slot_real}: preservation={sr.preservation}",
-        )
+        matches = [s for s in report.slots if same_path(s.slot_path, slot_real) and s.slot_name == req.approved_id]
+        if not matches:
+            # fm-guard: pooled-copy-no-discard
+            raise CustodyRefusal(
+                "pooled-copy-no-discard",
+                "orphan-slot-not-found",
+                f"slot {slot_real} (approved id {req.approved_id!r}) not found in pool classification",
+            )
+        sr = matches[0]
+        if not report.visibility_complete or sr.slot_class != SlotClass.ORPHAN:
+            # fm-guard: pooled-copy-no-discard
+            raise CustodyRefusal(
+                "pooled-copy-no-discard",
+                "not-provably-orphan",
+                f"refusing return_orphan_slot for {slot_real}: class={sr.slot_class.value} blocker={sr.blocker} visibility_complete={report.visibility_complete}",
+            )
+        if sr.preservation != "clean":
+            # fm-guard: teardown-unlanded
+            raise CustodyRefusal(
+                "teardown-unlanded",
+                "orphan-slot-not-clean",
+                f"refusing return_orphan_slot for {slot_real}: preservation={sr.preservation}",
+            )
 
-    # Confirm zero live or open-file processes under slot_real right before returning
-    procs = ports.runtime.process_snapshot([slot_real], include_open_files=True)
-    if procs:
-        # fm-guard: teardown-process-reap-custody
-        raise CustodyRefusal(
-            "teardown-process-reap-custody",
-            "orphan-slot-process-live",
-            f"refusing return_orphan_slot for {slot_real}: process {procs[0].pid} holds it open",
-        )
+        if preservable_ignored_entries(slot_real):
+            # fm-guard: teardown-unlanded
+            raise CustodyRefusal(
+                "teardown-unlanded",
+                "orphan-slot-ignored-files",
+                f"refusing return_orphan_slot for {slot_real}: it holds ignored files that are not regenerable, which a return would not preserve",
+            )
 
-    with _project_lock(eff_home, slot_real, f"return-orphan-slot {req.approved_id}", already_held=req.project_lock_held):
+        # Confirm zero live or open-file processes under slot_real right before returning
+        procs = ports.runtime.process_snapshot([slot_real], include_open_files=True)
+        if procs:
+            # fm-guard: teardown-process-reap-custody
+            raise CustodyRefusal(
+                "teardown-process-reap-custody",
+                "orphan-slot-process-live",
+                f"refusing return_orphan_slot for {slot_real}: process {procs[0].pid} holds it open",
+            )
+
         res = ports.treehouse.return_slot(
             slot_real,
             if_lease_holder=sr.lease_holder,

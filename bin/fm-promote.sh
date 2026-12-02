@@ -350,6 +350,10 @@ else
     echo "error: promotion of $ID was not admitted; the copy $PROMOTE_WORKTREE is on $PROMOTE_WHERE; next: keep scout work on it, resolve the provisioner's refusal above, then rerun bin/fm-promote.sh $ID" >&2
     exit 1
   fi
+  if grep -q '^slot_manifest=' "$META"; then
+    echo "error: promotion of $ID was not admitted; its task record names a slot manifest, but the copy $PROMOTE_WORKTREE no longer has a slot provisioner to attest it, so the recorded slot identity cannot be carried over; next: restore the provisioner in the copy, then rerun bin/fm-promote.sh $ID; the task record was not changed" >&2
+    exit 1
+  fi
 fi
 
 # The promoted worker must receive the same delivery contract an ordinary ship

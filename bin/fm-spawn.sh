@@ -2141,7 +2141,7 @@ parse_orca_worktree_result() {
 }
 
 spawn_abort_cleanup() {
-  local status=$? skill_meta_tmp
+  local status=$? skill_meta_tmp endpoint_closed
   if [ -n "$SPAWN_BASE_REF" ]; then
     git -C "$PROJ_ABS" update-ref -d "$SPAWN_BASE_REF" >/dev/null 2>&1 || true
     SPAWN_BASE_REF=
@@ -2190,30 +2190,38 @@ spawn_abort_cleanup() {
     fm_lock_release "$HERDR_PRESENTATION_ORDER_LOCK" || true
   fi
   [ -z "$SPAWN_ACQUIRE_RESULT_FILE" ] || rm -f "$SPAWN_ACQUIRE_RESULT_FILE" 2>/dev/null || true
-  if [ -n "$SPAWN_TREEHOUSE_ABORT_TARGET" ] && [ "$KIND" != secondmate ] &&
-    { [ "$BACKEND" != herdr ] ||
-      [ "$SPAWN_TREEHOUSE_ABORT_TARGET" != "$HERDR_PROJECTION_ABORT_SESSION:$HERDR_PROJECTION_ABORT_TASK_PANE" ]; } &&
-    [ "$SPAWN_LAUNCH_SENT" = 0 ]; then
-    if [ "$BACKEND" = tmux ]; then
+  endpoint_closed=1
+  if [ -n "$SPAWN_TREEHOUSE_ABORT_TARGET" ] && [ "$KIND" != secondmate ] && [ "$SPAWN_LAUNCH_SENT" = 0 ]; then
+    if [ "$BACKEND" = herdr ] &&
+      [ "$SPAWN_TREEHOUSE_ABORT_TARGET" = "$HERDR_PROJECTION_ABORT_SESSION:$HERDR_PROJECTION_ABORT_TASK_PANE" ]; then
+      fm_backend_herdr_endpoint_confirmed_gone "$SPAWN_TREEHOUSE_ABORT_TARGET" || endpoint_closed=0
+    elif [ "$BACKEND" = tmux ]; then
       # Use the creation-time window id, never a name a later pane could reuse.
       tmux kill-window -t "$SPAWN_TREEHOUSE_ABORT_TARGET" || {
         echo "error: could not close this attempt's endpoint window $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
         status=1
+        endpoint_closed=0
       }
     else
       if ! fm_backend_kill "$BACKEND" "$SPAWN_TREEHOUSE_ABORT_TARGET" \
         "${ZELLIJ_TAB_ID:-}" "$W"; then
         echo "error: could not close this attempt's endpoint $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
         status=1
+        endpoint_closed=0
       elif [ "$BACKEND" = herdr ] &&
         ! fm_backend_herdr_endpoint_confirmed_gone "$SPAWN_TREEHOUSE_ABORT_TARGET"; then
         echo "error: endpoint pane $SPAWN_TREEHOUSE_ABORT_TARGET was not confirmed closed; reconcile this attempt before retrying" >&2
         status=1
+        endpoint_closed=0
       fi
     fi
   fi
+  if [ "$endpoint_closed" = 0 ] && [ "$SPAWN_ACQUIRE_LEASED" = 1 ]; then
+    echo "warning: pool slot ${WT:-unknown} stays leased to ${SPAWN_ACQUIRE_HOLDER:-this task} because this attempt's endpoint was not proved closed; return it after the endpoint is gone" >&2
+  fi
   # Return cleanly acquired unused pool slot if launch failed before metadata existed.
-  if [ "$SPAWN_ACQUIRE_LEASED" = 1 ] && [ "$SPAWN_ACQUIRE_PARTIAL_REFUSAL" = 0 ] && [ "$FM_SLOT_PROVISIONED" = 0 ] &&
+  if [ "$endpoint_closed" = 1 ] &&
+    [ "$SPAWN_ACQUIRE_LEASED" = 1 ] && [ "$SPAWN_ACQUIRE_PARTIAL_REFUSAL" = 0 ] && [ "$FM_SLOT_PROVISIONED" = 0 ] &&
     [ "$RELAUNCH" -eq 0 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ] && [ -n "${WT:-}" ] &&
     [ -n "${SPAWN_ACQUIRE_HOLDER:-}" ] && [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ] &&
     [ -z "$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null)" ]; then
@@ -6121,6 +6129,7 @@ spawn_slot_refused() {
   done
   [ "$BACKEND" != orca ] || window=$W
   SPAWN_TREEHOUSE_ABORT_TARGET=
+  SPAWN_ACQUIRE_LEASED=0
   HERDR_PROJECTION_ABORT_CLEANUP=0
   ORCA_ABORT_CLEANUP=0
   if [ "$RELAUNCH" -eq 0 ]; then
@@ -6873,7 +6882,7 @@ elif [ "$KIND" != secondmate ]; then
         if [ "$SPAWN_FRESH_SOURCE" = 0 ]; then
           python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
             --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action move-forward \
-            --base-sha "$SLOT_SOURCE_SHA" || spawn_slot_refused
+            --base-sha "$SLOT_SOURCE_SHA" ${FM_SLOT_ENDPOINT_PID:+--allowed-pid "$FM_SLOT_ENDPOINT_PID"} || spawn_slot_refused
           SLOT_FRESH_BASE=0
         fi
       fi
@@ -8127,6 +8136,14 @@ spawn_report_preserved_state() {
   return 1
 }
 
+if [ "$RELAUNCH_RELOCATING" = 1 ]; then
+  relocate_custody=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" treehouse-reserve --home "$FM_HOME" --state-dir "$STATE" \
+    --project "$PROJ_ABS" --slot "$WT" --task "$ID") || exit 1
+  if [ "$relocate_custody" != lease ]; then
+    echo "error: relocation destination $WT could not be durably leased for task $ID; its task record was not changed" >&2
+    exit 1
+  fi
+fi
 if [ "$RELAUNCH" -eq 1 ]; then
   SPAWN_META_PUBLISH_STARTED=1
   if ! fm_backlog_atomic_transition publish "$SPAWN_META_TMP" "$STATE/$ID.meta" "task record" "$STATE"; then
