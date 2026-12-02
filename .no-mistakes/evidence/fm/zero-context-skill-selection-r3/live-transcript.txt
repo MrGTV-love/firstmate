@@ -1,0 +1,247 @@
+
+=== S1 zero skills: chit-chat prompt, provider scores all low ===
+provider requests this turn: 1 | context chars: 0
+
+
+=== S2 one skill: bake-bread scored 0.95 ===
+provider requests this turn: 1 | context chars: 177
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD: knead, proof, bake.
+
+</active-skill>
+
+=== S3 N skills: bread + bicycle + knit-scarf (disable-model-invocation:true stays eligible) ===
+provider requests this turn: 1 | context chars: 569
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD: knead, proof, bake.
+
+</active-skill>
+
+<active-skill name="knit-scarf" mode="inline">
+---
+name: knit-scarf
+description: Knit a wool scarf with needles.
+disable-model-invocation: true
+---
+
+BODY-SCARF: cast on, knit rows.
+
+</active-skill>
+
+<active-skill name="fix-bicycle" mode="inline">
+---
+name: fix-bicycle
+description: Repair a bicycle tire puncture and oil the chain.
+---
+
+BODY-BICYCLE: patch tube, oil chain.
+
+</active-skill>
+
+=== S3b same session next turn: bodies already delivered arrive as continue stubs ===
+provider requests this turn: 1 | context chars: 444
+<active-skill name="bake-bread" mode="continue">Continue applying active skill 'bake-bread' already loaded earlier in this session.</active-skill>
+
+<active-skill name="knit-scarf" mode="continue">Continue applying active skill 'knit-scarf' already loaded earlier in this session.</active-skill>
+
+<active-skill name="fix-bicycle" mode="continue">Continue applying active skill 'fix-bicycle' already loaded earlier in this session.</active-skill>
+
+=== S3c pivot_away 0.9 while the prior skill fix-bicycle itself scores 0.95 (observe: kept or dropped?) ===
+provider requests this turn: 1 | context chars: 211
+<deactivated-skills names="bake-bread,knit-scarf,fix-bicycle">The following previously active skill(s) no longer apply to this turn; stop following them: bake-bread, knit-scarf, fix-bicycle.</deactivated-skills>
+
+=== S4 explicit /bake-bread fast path (expect 0 provider requests) ===
+provider requests this turn: 0 | context chars: 177
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD: knead, proof, bake.
+
+</active-skill>
+
+=== S4b explicit /lighthouse-ritual on user-invocable:false (expect refused, not_user_invocable) ===
+provider requests this turn: 0 | context chars: 241
+<skill-picker-notice status="refused" reason="not_user_invocable" names="lighthouse-ritual">The skill picker refused to load these skills, so their procedures are not in this context; do not act as if you had read them.</skill-picker-notice>
+
+=== S4c near miss: mandatory lighthouse-ritual scored 0.3 -> <mandatory-skill-candidate> ===
+provider requests this turn: 1 | context chars: 280
+<mandatory-skill-candidate name="lighthouse-ritual" score="0.30" path="<FX>/cat329/lighthouse-ritual/SKILL.md">Borderline mandatory procedure 'lighthouse-ritual' was shortlisted but below threshold; inspect if applicable before acting.</mandatory-skill-candidate>
+
+=== S5 oversized skill on claude: 12k body -> read_required pointer with path ===
+provider requests this turn: 1 | context chars: 498
+<active-skill name="telescope-manual" delivery="read_required" path="<FX>/cat329/telescope-manual/SKILL.md">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at <FX>/cat329/telescope-manual/SKILL.md with the Read tool before acting.</active-skill>
+
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD: knead, proof, bake.
+
+</active-skill>
+
+=== S5b same turn with --harness omp via CLI: stays inline ===
+status=picked context_chars=12355 injected=n/a
+<active-skill name="telescope-manual" mode="inline">
+<active-skill name="bake-bread" mode="inline">
+
+=== S6 privacy: never-send literal in prompt (expect 0 requests, degraded, mandatory kept) ===
+provider requests this turn: 0 | context chars: 383
+<skill-picker-notice status="degraded">
+Local degraded skill selection (degraded_privacy: brief text matches <FX>/home/config/dispatch-never-send line 1). Remote classifier unavailable; check applicable skills if needed.
+These mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: lighthouse-ritual.
+</skill-picker-notice>
+
+=== S6b control: same policy, clean prompt (expect 1 request) ===
+provider requests this turn: 1 | context chars: 177
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD: knead, proof, bake.
+
+</active-skill>
+
+=== S6c privacy: never-send literal inside a candidate SKILL description (expect 0 requests) ===
+provider requests this turn: 0 | context chars: 383
+<skill-picker-notice status="degraded">
+Local degraded skill selection (degraded_privacy: brief text matches <FX>/home/config/dispatch-never-send line 1). Remote classifier unavailable; check applicable skills if needed.
+These mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: lighthouse-ritual.
+</skill-picker-notice>
+
+=== S6d privacy: unreadable policy file (expect 0 requests, fail closed) ===
+provider requests this turn: 0 | context chars: 388
+<skill-picker-notice status="degraded">
+Local degraded skill selection (degraded_privacy: <FX>/home/config/dispatch-never-send is not a readable regular file). Remote classifier unavailable; check applicable skills if needed.
+These mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: lighthouse-ritual.
+</skill-picker-notice>
+
+=== S7 fallback: TypeSafe 503 -> OpenRouter answers ===
+provider requests this turn: 4 | context chars: 177
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD: knead, proof, bake.
+
+</active-skill>
+provider order: /ts /ts /ts /or 
+
+=== S7 fallback: TypeSafe 429 -> OpenRouter answers ===
+provider requests this turn: 4 | context chars: 177
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD: knead, proof, bake.
+
+</active-skill>
+provider order: /ts /ts /ts /or 
+
+=== S7 fallback: TypeSafe hang -> OpenRouter answers ===
+provider requests this turn: 2 | context chars: 177
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD: knead, proof, bake.
+
+</active-skill>
+provider order: /ts /or 
+
+=== S7d dual outage: both 503 -> local degraded, mandatory kept ===
+provider requests this turn: 6 | context chars: 387
+<skill-picker-notice status="degraded">
+Local degraded skill selection (degraded_outage: typesafe_failed: typesafe HTTP 503.; openrouter_failed: openrouter HTTP 503.). Remote classifier unavailable; check applicable skills if needed.
+These mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: lighthouse-ritual.
+</skill-picker-notice>
+
+=== S8 first send of turn rp1 ===
+provider requests this turn: 1 | context chars: 177
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD: knead, proof, bake.
+
+</active-skill>
+
+=== S8b replay of rp1 with same prompt (expect 0 requests, same context) ===
+provider requests this turn: 0 | context chars: 177
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD: knead, proof, bake.
+
+</active-skill>
+
+=== S8c rp1 reused with a different prompt (expect conflict notice) ===
+provider requests this turn: 0 | context chars: 200
+<skill-picker-notice status="conflict">
+Skill selection did not run for this turn: its turn id was already used for a different request. Check which skills apply before you act.
+</skill-picker-notice>
+direct CLI exit code for the conflict: 2
+
+=== S9 compact event clears injected_skills, keeps active_skills ===
+before: {"active_skills":["bake-bread"],"injected_skills":{"bake-bread":{"content_sha256":"0f4e092acf18b6934c502cb20f50a06fdb2c50285b8a344f3371ea9fbde14734","turn_id":"rp1"}}}
+after:  {"active_skills":["bake-bread"],"injected_skills":{}}
+state file mode: 600  dir entry: s_1cb7637b6957ac5d6f6cdec745554afd3cd1537bb6e7a8e74d41c2ea58b89e97.json
+
+=== S9b next turn after compact: body is delivered inline again ===
+provider requests this turn: 1 | context chars: 177
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD: knead, proof, bake.
+
+</active-skill>
+
+=== S10 root boundary: SKILL.md symlink to a file outside the root ===
+{"skill_count":329,"refused_count":1,"refused":[{"entry":"escape-skill","reason":"target_outside_authorized_skill_roots"}]}
+
+=== S10b /escape-skill explicit call (expect no BODY-ESCAPE delivered) ===
+provider requests this turn: 0 | context chars: 0
+
+
+=== S11 scale: request bytes at 329 vs 1000 skills, and after 25 degraded turns ===
+cat329 fresh turn: requests=1 bytes=8380
+cat329 after 25 degraded turns: requests=1 bytes=9257 questions=19 prior_active=1 max_recent_active=1
+cat1000 fresh turn: requests=1 bytes=8380
+cat1000 after 25 degraded turns: requests=1 bytes=9257 questions=19 prior_active=1 max_recent_active=1
+
+=== S12 key hygiene ===
+process argv samples: 23, sentinel seen on any argv: 0
+provider requests whose auth header carried the sentinel key from the throwaway .env (shows the key was resolved and used): typesafe 176 of 176, openrouter 157 of 157
+files under state, picker, overflow, receipts, stderr, cache that hold a sentinel key: 0
+captured request bodies that hold a sentinel key: 0
+stderr.log bytes: 0

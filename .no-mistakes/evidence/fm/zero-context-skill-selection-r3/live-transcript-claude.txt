@@ -1,0 +1,77 @@
+claude version: 2.1.334 (Claude Code)
+
+=== default-off | prompt: repair the bicycle tire puncture please ===
+claude exit code: 0 | stdout: done 
+requests Claude Code sent to the fake model: 1
+main request: 49777 bytes, system prompt 7201 chars, 12 tool schemas, Skill tool present: 1
+  description "Bake sourdough bread loaves": system prompt=0  tool schemas=0  messages (incl. system-reminders)=1
+  description "Repair a bicycle tire puncture": system prompt=0  tool schemas=0  messages (incl. system-reminders)=1
+  description "Knit a wool scarf": system prompt=0  tool schemas=0  messages (incl. system-reminders)=1
+  description "Feed the quokka eucalyptus": system prompt=0  tool schemas=0  messages (incl. system-reminders)=1
+  skill bodies in the whole request: BREAD=0 BICYCLE=0 SCARF=0 QUOKKA=0
+  <active-skill> blocks in the request: 
+
+=== optin-explicit | prompt: /fix-bicycle please ===
+claude exit code: 0 | stdout: done 
+requests Claude Code sent to the fake model: 1
+main request: 59295 bytes, system prompt 7034 chars, 11 tool schemas, Skill tool present: 0
+  description "Bake sourdough bread loaves": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  description "Repair a bicycle tire puncture": system prompt=0  tool schemas=0  messages (incl. system-reminders)=1
+  description "Knit a wool scarf": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  description "Feed the quokka eucalyptus": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  skill bodies in the whole request: BREAD=0 BICYCLE=1 SCARF=0 QUOKKA=0
+  <active-skill> blocks in the request: <active-skill name="fix-bicycle" mode="inline"> 
+
+=== optin-auto | prompt: knit a wool scarf with needles ===
+claude exit code: 0 | stdout: done 
+requests Claude Code sent to the fake model: 1
+main request: 58719 bytes, system prompt 7034 chars, 11 tool schemas, Skill tool present: 0
+  description "Bake sourdough bread loaves": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  description "Repair a bicycle tire puncture": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  description "Knit a wool scarf": system prompt=0  tool schemas=0  messages (incl. system-reminders)=1
+  description "Feed the quokka eucalyptus": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  skill bodies in the whole request: BREAD=0 BICYCLE=0 SCARF=1 QUOKKA=0
+  <active-skill> blocks in the request: <active-skill name="knit-scarf" mode="inline"> 
+
+=== optin-none | prompt: say hello ===
+claude exit code: 0 | stdout: done 
+requests Claude Code sent to the fake model: 1
+main request: 58474 bytes, system prompt 7034 chars, 11 tool schemas, Skill tool present: 0
+  description "Bake sourdough bread loaves": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  description "Repair a bicycle tire puncture": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  description "Knit a wool scarf": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  description "Feed the quokka eucalyptus": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  skill bodies in the whole request: BREAD=0 BICYCLE=0 SCARF=0 QUOKKA=0
+  <active-skill> blocks in the request: 
+
+=== optin-overflow | prompt: mandatory quokka procedure number 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 ===
+claude exit code: 0 | stdout: done 
+requests Claude Code sent to the fake model: 2
+main request: 61279 bytes, system prompt 7034 chars, 11 tool schemas, Skill tool present: 0
+  description "Bake sourdough bread loaves": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  description "Repair a bicycle tire puncture": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  description "Knit a wool scarf": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  description "Feed the quokka eucalyptus": system prompt=0  tool schemas=0  messages (incl. system-reminders)=0
+  skill bodies in the whole request: BREAD=0 BICYCLE=0 SCARF=0 QUOKKA=0
+  <active-skill> blocks in the request: 
+  hook context reached the model whole: <skill-picker-overflow>=1  <active-skills delivery="read_required">=1  <persisted-output> (Claude Code truncation marker)=0
+  manifest path named to Claude: <FX>/cc-state/skill-picker-overflow/run.M6PvEV/s_93dadae4e2f8fee7125dad318ae8965f7ebcfcc320623c8cac9ad0777e7a9e44.b55ccdd89e80a576.txt
+  Claude Code ran Read on that path. tool_result is_error=false | chars=5491 | holds the manifest title=1 | lines with a mand-... SKILL.md path=18
+    1	# Firstmate skill picker overflow manifest
+    2	turn_id: 1b1d4da9-9be3-4d98-81a0-4b8514a1ae84
+    3	status: picked
+    4	
+    5	## Deactivated skills (stop following every skill listed here)
+    6	- none
+    7	
+    8	## Selected skills (read each SKILL.md file before acting)
+  that manifest still exists after Claude Code exited: no
+
+picker calls to the fake provider across all runs: 2
+picker receipts written by the hook inside Claude Code:
+{"event":"submit","status":"explicit_slash","provider":"none","deliveries":[{"name":"fix-bicycle","mode":"inline"}]}
+{"event":"submit","status":"picked","provider":"typesafe","deliveries":[{"name":"knit-scarf","mode":"inline"}]}
+{"event":"submit","status":"picked","provider":"none","deliveries":[]}
+{"event":"submit","status":"picked","provider":"typesafe","deliveries":[{"name":"mand-010-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-011-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-012-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-013-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-014-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-015-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-016-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-017-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-018-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-001-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-002-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-003-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-004-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-005-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-006-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-007-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-008-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"},{"name":"mand-009-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp","mode":"read_required"}]}
+per-launch overflow dirs left behind after exit: 0
+private settings files left behind after exit: 0

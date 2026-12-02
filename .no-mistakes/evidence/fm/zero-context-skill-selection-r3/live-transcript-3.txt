@@ -1,0 +1,59 @@
+=== E2 pivot away from 74 active skills (about 8,900 chars of names) plus 2 newly selected skills ===
+context chars: 9426 (limit 9500)
+<skill-picker-overflow path="<FX>/o/[603-char-dir]/s_0ecc8835eb27fdd328ff807b300e21a404e4f0c606d93eca2cf4a8cd3775c89a.d6386c59a6bcfcb1.txt">Read the file at this path before acting. It holds the full list of every skill group named below, with the SKILL.md path of each selected skill and the reason for each refused skill.</skill-picker-overflow>
+
+<deactivated-skills>Stop following these previously active skills: mand-041-[p], mand-042-[p], mand-021-[p], mand-022-[p], mand-023-[p], mand-024-[p], mand-025-[p], mand-026-[p], mand-011-[p], mand-012-[p], mand-013-[p], mand-014-[p], mand-043-[p], mand-044-[p], mand-045-[p], mand-046-[p], mand-047-[p], mand-048-[p], mand-049-[p], mand-050-[p], mand-015-[p], mand-016-[p], mand-017-[p], mand-018-[p], mand-010-[p], mand-001-[p], mand-027-[p], mand-028-[p], mand-029-[p], mand-030-[p], mand-051-[p], mand-052-[p], mand-053-[p], mand-054-[p], mand-055-[p], mand-056-[p], mand-057-[p], mand-058-[p], mand-031-[p], mand-032-[p], mand-033-[p], mand-034-[p], mand-002-[p], mand-003-[p], mand-004-[p], man
+
+<active-skills delivery="read_required">Read the SKILL.md file of each selected skill before acting: telescope-manual, fix-bicycle</active-skills>
+manifest mode: 600 | named in the context: 1 | deactivated names missing from manifest: 0 of 74
+manifest lines with a selected SKILL.md path: telescope=1 bicycle=1
+deactivated names still spelled in full inside the context: 68 of 74 (the rest are only in the manifest)
+
+=== R all three sections at once: fix-bicycle SKILL.md changed on disk, then the same pivot turn is replayed ===
+context chars: 9493 (limit 9500) | status: picked | replay: true
+sections in the context: overflow=1 deactivated=1 selected=1 refused=1 | times the manifest path appears: 1
+<skill-picker-overflow path="<FX>/o/[603-char-dir]/s_0ecc8835eb27fdd328ff807b300e21a404e4f0c606d93eca2cf4a8cd3775c89a.d6386c59a6bcfcb1.txt">Read the file at this path before acting. It holds the full list of every skill group named below, with the SKILL.md path of each selected skill and the reason for each refused skill.</skill-picker-overflow>
+
+
+<active-skills delivery="read_required">Read the SKILL.md file of each selected skill before acting: telescope-manual</active-skills>
+
+<skill-picker-notice status="refused">The skill picker refused to load these skills, so their procedures are not in this context; do not act as if you had read them: fix-bicycle</skill-picker-notice>
+manifest mode: 600 | deactivated names missing: 0 of 74 | telescope SKILL.md path lines: 1 | BODY-BICYCLE-TAMPERED delivered anywhere: 0
+manifest refused section:
+## Refused skills (not loaded; do not act as if you had read them)
+- fix-bicycle: delivery_content_sha256_changed
+
+=== H every turn where the real picker wrote an overflow manifest ===
+d-cat1000 pivot: context=9493 chars, selected=1, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat1000 t1: context=3247 chars, selected=18, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat1000 t2: context=4215 chars, selected=26, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat1000 t3: context=5183 chars, selected=34, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat1000 t4: context=6151 chars, selected=42, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat1000 t5: context=7119 chars, selected=50, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat1000 t6: context=8087 chars, selected=58, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat1000 t7: context=9055 chars, selected=66, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat1000 t8: context=9428 chars, selected=74, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat329 t1: context=3126 chars, selected=17, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat329 t2: context=3489 chars, selected=20, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat329 t3: context=4457 chars, selected=28, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat329 t4: context=5425 chars, selected=36, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat329 t5: context=6393 chars, selected=44, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat329 t6: context=7361 chars, selected=52, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat329 t7: context=8329 chars, selected=60, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+d-cat329 t8: context=9297 chars, selected=68, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+dg g10: context=9461 chars, selected=74, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+dg g11: context=9461 chars, selected=74, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+dg g12: context=9461 chars, selected=74, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+dg g5: context=6668 chars, selected=44, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+dg g6: context=7878 chars, selected=54, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+dg g7: context=9088 chars, selected=64, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+dg g8: context=9461 chars, selected=74, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+dg g9: context=9461 chars, selected=74, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+dg p4: context=4215 chars, selected=26, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+dg p5: context=5183 chars, selected=34, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+dg recover: context=9428 chars, selected=74, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+m2 t1: context=2661 chars, selected=18, selected missing from manifest (name + SKILL.md path)=0, mode=600, ok=1
+(a replayed turn rewrites its own manifest, so each turn is checked against its latest answer)
+turns with a manifest: 29 | turns that broke a rule: 0
+overflow dir mode: 700 | files in it that are not 0600: 0
+max context chars over all 39 hook turns in this run: 9493

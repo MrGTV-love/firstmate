@@ -1,0 +1,68 @@
+omp version: omp/19.4.0
+
+=== default-off | prompt: repair the bicycle tire puncture please ===
+omp exit code: 0 | stdout: done 
+stderr: Working...
+
+request omp sent to its model: 34209 bytes, system prompt 13749 chars, 11 tool schemas
+  description "Bake sourdough bread loaves": system prompt=1  tool schemas=0  user message=0
+  description "Repair a bicycle tire puncture": system prompt=1  tool schemas=0  user message=0
+  description "Knit a wool scarf": system prompt=1  tool schemas=0  user message=0
+  description "Feed the quokka eucalyptus": system prompt=1  tool schemas=0  user message=0
+  skill bodies in the whole request: BREAD=0 BICYCLE=0 SCARF=0 QUOKKA=0
+  <active-skill> blocks in the request: 
+
+=== optin-explicit | prompt: /fix-bicycle please ===
+omp exit code: 0 | stdout: done 
+stderr: Working...
+
+request omp sent to its model: 34101 bytes, system prompt 13413 chars, 11 tool schemas
+  description "Bake sourdough bread loaves": system prompt=0  tool schemas=0  user message=0
+  description "Repair a bicycle tire puncture": system prompt=0  tool schemas=0  user message=1
+  description "Knit a wool scarf": system prompt=0  tool schemas=0  user message=0
+  description "Feed the quokka eucalyptus": system prompt=0  tool schemas=0  user message=0
+  skill bodies in the whole request: BREAD=0 BICYCLE=1 SCARF=0 QUOKKA=0
+  <active-skill> blocks in the request: <active-skill name="fix-bicycle" mode="inline"> 
+
+=== optin-auto | prompt: knit a wool scarf with needles ===
+omp exit code: 0 | stdout: done 
+stderr: Working...
+
+request omp sent to its model: 34087 bytes, system prompt 13413 chars, 11 tool schemas
+  description "Bake sourdough bread loaves": system prompt=0  tool schemas=0  user message=0
+  description "Repair a bicycle tire puncture": system prompt=0  tool schemas=0  user message=0
+  description "Knit a wool scarf": system prompt=0  tool schemas=0  user message=1
+  description "Feed the quokka eucalyptus": system prompt=0  tool schemas=0  user message=0
+  skill bodies in the whole request: BREAD=0 BICYCLE=0 SCARF=1 QUOKKA=0
+  <active-skill> blocks in the request: <active-skill name="knit-scarf" mode="inline"> 
+
+=== optin-none | prompt: say hello ===
+omp exit code: 0 | stdout: done 
+stderr: Working...
+
+request omp sent to its model: 33834 bytes, system prompt 13413 chars, 11 tool schemas
+  description "Bake sourdough bread loaves": system prompt=0  tool schemas=0  user message=0
+  description "Repair a bicycle tire puncture": system prompt=0  tool schemas=0  user message=0
+  description "Knit a wool scarf": system prompt=0  tool schemas=0  user message=0
+  description "Feed the quokka eucalyptus": system prompt=0  tool schemas=0  user message=0
+  skill bodies in the whole request: BREAD=0 BICYCLE=0 SCARF=0 QUOKKA=0
+  <active-skill> blocks in the request: 
+
+=== optin-native | prompt: /skill:bake-bread now ===
+omp exit code: 0 | stdout: done 
+stderr: Working...
+
+request omp sent to its model: 34271 bytes, system prompt 13413 chars, 11 tool schemas
+  description "Bake sourdough bread loaves": system prompt=0  tool schemas=0  user message=0
+  description "Repair a bicycle tire puncture": system prompt=0  tool schemas=0  user message=0
+  description "Knit a wool scarf": system prompt=0  tool schemas=0  user message=0
+  description "Feed the quokka eucalyptus": system prompt=0  tool schemas=0  user message=0
+  skill bodies in the whole request: BREAD=1 BICYCLE=0 SCARF=0 QUOKKA=0
+  <active-skill> blocks in the request: 
+
+picker calls to the fake provider across all runs: 1
+picker receipts written by the extension inside omp:
+{"event":"before_agent_start","status":"explicit_slash","provider":"none","deliveries":[{"name":"fix-bicycle","mode":"inline"}]}
+{"event":"before_agent_start","status":"picked","provider":"typesafe","deliveries":[{"name":"knit-scarf","mode":"inline"}]}
+{"event":"before_agent_start","status":"picked","provider":"none","deliveries":[]}
+picker session files under the omp state dir: 3

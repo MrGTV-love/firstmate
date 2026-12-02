@@ -1,0 +1,17 @@
+=== L1 eight parallel hook calls on ONE session, eight different turn ids ===
+state file parses as JSON: yes | mode: 600 | parallel turns recorded in turns_by_id: 8 of 8 | hook outputs that are valid JSON: 8 of 8
+lock entries left in s_0c030586945f...lock.d after all calls ended: 0 | lock dir mode: 700
+state file name is s_<64 lower-case hex>.json: 1
+
+=== L2 dead owner: a lock ticket and an entering file from a process that has exited ===
+next turn finished in 0 s | delivered context: 1 | dead-owner entries still in lock dir: 0
+
+=== L3 live owner: a lock ticket owned by a running process is held for 12 s, then released ===
+after 12 s the waiting turn is still waiting: yes | it did not steal the lock (ticket still present): yes | turn recorded yet: false
+after release the waiting turn finished: recorded=true | delivered context=1
+
+=== P never-send MARKED REGIONS in the prompt and in a skill description ===
+provider requests: 1 | prompt canary in the request: 0 | skill-description canary in the request: 0 | text outside the regions still sent: 1 | brew-tea question present: true
+canary strings in the stored session state: 0
+unclosed region: provider requests: 0 (expect 0, fail closed) | notice: degraded_privacy: malformed_never_send_markers
+marker written inline inside a skill description (not on its own line): provider requests: 0 (expect 0, fail closed) | notice: degraded_privacy: malformed_never_send_markers

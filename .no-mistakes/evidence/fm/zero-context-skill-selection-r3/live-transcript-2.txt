@@ -1,0 +1,143 @@
+
+=== A1 bake-bread becomes active ===
+provider requests this turn: 1 | context chars: 159
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD-V1
+
+</active-skill>
+
+=== A2 pivot to bicycle: old skill deactivated AND new skill delivered ===
+provider requests this turn: 1 | context chars: 332
+<deactivated-skills names="bake-bread">The following previously active skill(s) no longer apply to this turn; stop following them: bake-bread.</deactivated-skills>
+
+<active-skill name="fix-bicycle" mode="inline">
+---
+name: fix-bicycle
+description: Repair a bicycle tire puncture and oil the chain.
+---
+
+BODY-BICYCLE
+
+</active-skill>
+
+=== B1 first delivery of bake-bread (turn rp1) ===
+provider requests this turn: 1 | context chars: 159
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD-V1
+
+</active-skill>
+
+=== B2 SKILL.md changed on disk, then the same turn is replayed (stale body must not be trusted blindly) ===
+provider requests this turn: 0 | context chars: 247
+<skill-picker-notice status="refused" reason="delivery_content_sha256_changed" names="bake-bread">The skill picker refused to load these skills, so their procedures are not in this context; do not act as if you had read them.</skill-picker-notice>
+{"status":"refused_source","deliveries":[],"refused":[{"name":"bake-bread","reason":"delivery_content_sha256_changed"}]}
+
+=== C root boundary: symlinks that leave the authorized root ===
+{"skill_count":329,"refused_count":2,"refused":[{"entry":"escape-dir","reason":"target_outside_authorized_skill_roots: <FX>/outside/whole-dir/SKILL.md"},{"entry":"escape-file","reason":"target_outside_authorized_skill_roots: <FX>/outside/SKILL.md"}]}
+
+=== C2 provider is told escape-file fits at 0.99; hook must deliver no outside body ===
+provider requests this turn: 0 | context chars: 0
+
+BODY-ESCAPE in context: 0
+
+=== D outbound cap after many active skills (329 vs 1000 skill catalogs) ===
+cat329 turn 1: bytes=20453 questions=18 prior_active_sent=0 max_desc_chars=0
+cat329 turn 2: bytes=30749 questions=19 prior_active_sent=10 max_desc_chars=320
+cat329 turn 3: bytes=42849 questions=19 prior_active_sent=10 max_desc_chars=320
+cat329 turn 4: bytes=43326 questions=19 prior_active_sent=10 max_desc_chars=320
+cat329 turn 5: bytes=43326 questions=19 prior_active_sent=10 max_desc_chars=320
+cat329 turn 6: bytes=43326 questions=19 prior_active_sent=10 max_desc_chars=320
+cat329 turn 7: bytes=43326 questions=19 prior_active_sent=10 max_desc_chars=320
+cat329 turn 8: bytes=43326 questions=19 prior_active_sent=10 max_desc_chars=320
+cat329 active skills held after 8 turns: 68 | turns answered: 8 of 8
+cat1000 turn 1: bytes=21163 questions=18 prior_active_sent=0 max_desc_chars=0
+cat1000 turn 2: bytes=34767 questions=19 prior_active_sent=10 max_desc_chars=320
+cat1000 turn 3: bytes=43317 questions=19 prior_active_sent=10 max_desc_chars=320
+cat1000 turn 4: bytes=43326 questions=19 prior_active_sent=10 max_desc_chars=320
+cat1000 turn 5: bytes=43326 questions=19 prior_active_sent=10 max_desc_chars=320
+cat1000 turn 6: bytes=43326 questions=19 prior_active_sent=10 max_desc_chars=320
+cat1000 turn 7: bytes=43326 questions=19 prior_active_sent=10 max_desc_chars=320
+cat1000 turn 8: bytes=43326 questions=19 prior_active_sent=10 max_desc_chars=320
+cat1000 active skills held after 8 turns: 74 | turns answered: 8 of 8
+
+=== E extreme overflow: pivot away from all active skills, long overflow dir ===
+active before pivot: 68 names, 8160 chars of names; overflow dir path chars: 618
+
+=== E pivot turn output ===
+provider requests this turn: 1 | context chars: 8926
+<deactivated-skills names="mand-015-[p],mand-016-[p],mand-017-[p],mand-010-[p],mand-001-[p],mand-002-[p],mand-041-[p],mand-042-[p],mand-043-[p],mand-044-[p],mand-045-[p],mand-046-[p],mand-047-[p],mand-048-[p],mand-021-[p],mand-022-[p],mand-023-[p],mand-024-[p],mand-025-[p],mand-026-[p],mand-027-[p],mand-028-[p],mand-003-[p],mand-004-[p],mand-051-[p],mand-052-[p],mand-053-[p],mand-054-[p],mand-055-[p],mand-056-[p],mand-057-[p],mand-058-[p],mand-005-[p],mand-006-[p],mand-007-[p],mand-008-[p],mand-009-[p],mand-018-[p],mand-019-[p],mand-020-[p],mand-031-[p],mand-032-[p],mand-061-[p],mand-062-[p],m
+
+<active-skill name="telescope-manual" delivery="read_required" path="<FX>/cat329/telescope-manual/SKILL.md">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at <FX>/cat329/telescope-manual/SKILL.md with the Read tool before acting.</active-skill>
+
+<active-skill name="fix-bicycle" delivery="read_required" path="<FX>/cat329/fix-bicycle/SKILL.md">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at <FX>/cat329/fix-bicycle/SKILL.md with the Read tool before acting.</active-skill>
+this turn fit without a manifest: deactivated names spelled in full in the context = 68 of 68
+fix-bicycle arrived as: delivery="read_required" | its pointer is 304 chars | its full inline block would be 166 chars | context with it inline would be about 8788 chars (limit 9500)
+
+=== Dg outbound cap after repeated DEGRADED turns (provider outage), then one recovery turn ===
+active skills after 4 picked turns: 34
+after 8 outage turns: last status=degraded_outage | active skills=74 | skills deactivated during outage turns=0
+recovery turn request: bytes=37645 questions=19 prior_active_sent=10 largest recent_conversation active_skills list=18 recent turns sent=2 max_desc_chars=320 | active skills kept after recovery=74
+
+=== M overflow manifest needed but the overflow directory is missing (direct CLI, stderr shown) ===
+picker exit code: 0 | stdout bytes: 12992
+stderr: 
+same case through the hook: raw hook output = {"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"<skill-picker-overflow path=\"<FX>/ovf-does-not-exist/s_29c1b289e7522195b362e44f54e05470b69ad20540ab60a1
+
+=== F task-inbox doorbell line is replaced in place; other prompt lines stay ===
+
+=== F output ===
+provider requests this turn: 1 | context chars: 350
+<active-skill name="fix-bicycle" mode="inline">
+---
+name: fix-bicycle
+description: Repair a bicycle tire puncture and oil the chain.
+---
+
+BODY-BICYCLE
+
+</active-skill>
+
+<active-skill name="bake-bread" mode="inline">
+---
+name: bake-bread
+description: Bake sourdough bread loaves in a hot oven.
+---
+
+BODY-BREAD-TAMPERED-AFTER-SELECTION
+
+</active-skill>
+request sent to provider holds record body: 1 | holds the other line: 1 | holds the raw doorbell text: 0
+
+=== G launcher: bin/fm-claude-skill-hook.sh --exec-claude / --exec-omp with a recording stand-in binary ===
+toggle absent, claude argv: --model|x|hello prompt|
+toggle absent, omp argv:    -p|hello prompt|
+toggle present, claude argv (settings JSON shortened):
+  --disable-slash-commands
+  --add-dir
+  /private<FX>/launch-state/skill-picker-overflow/run.mJBixP
+  --settings
+  [inline settings JSON]
+  --model
+  x
+  hello prompt
+overflow dir mode while running: 700
+overflow dir still exists after exit: no
+{"events":["SessionStart","UserPromptSubmit"],"compact_matcher":["compact"]}
+toggle present, omp argv:
+  --config
+  /private<FX>/launch-state/omp-zero-context-skills.yml
+  -e
+  <ROOT>/extensions/omp-zero-ctx-skill-picker.ts
+  -p
+  hello prompt
+omp overlay file: {"skills":{"manualSkills":["*"],"enableSkillCommands":true}}

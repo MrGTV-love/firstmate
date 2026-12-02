@@ -1,0 +1,9 @@
+ok - security suite passes (F2 marked skill descriptions, F3 ancestor & TMPDIR symlinks, F4 0600 overflow manifest, F5 O(1) payload & non-pivot recovery)
+ok - F7 deterministic version-pin scan reports zero model or tool version pins across all delivered Slice 1 files
+ok - F7 version-pin scan rejects jev-model mutant non-zero
+ok - F7 version-pin scan rejects llm-model mutant non-zero
+ok - F7 version-pin scan rejects grok-deepseek-model mutant non-zero
+ok - F7 version-pin scan rejects node-tool mutant non-zero
+ok - F7 version-pin scan rejects node-at-colon-tool mutant non-zero
+ok - F7 version-pin scan rejects runtime-tool mutant non-zero
+# all fm-skill-turn security tests passed
