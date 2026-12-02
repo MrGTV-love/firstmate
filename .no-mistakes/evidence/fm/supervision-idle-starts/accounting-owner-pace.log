@@ -1,0 +1,9 @@
+test_a_scan_slower_than_the_pace_is_followed_at_once_by_the_next (__main__.ObserverTests.test_a_scan_slower_than_the_pace_is_followed_at_once_by_the_next) ... ok
+test_caller_outliving_quota_intervals_has_an_end_row_and_a_survivor_has_none (__main__.ObserverTests.test_caller_outliving_quota_intervals_has_an_end_row_and_a_survivor_has_none) ... ok
+test_malformed_quota_is_unavailable_not_zero (__main__.ObserverTests.test_malformed_quota_is_unavailable_not_zero) ... ok
+test_process_table_is_scanned_about_once_a_second (__main__.ObserverTests.test_process_table_is_scanned_about_once_a_second) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 13.112s
+
+OK

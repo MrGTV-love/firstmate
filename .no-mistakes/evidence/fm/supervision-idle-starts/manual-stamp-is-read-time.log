@@ -1,0 +1,7 @@
+== Drive B: slow read (0.5 s). Is the record stamp the time of the read, or the later fold? ==
+owner exit=0
+first read ended at: 1796187038.895
+{"ancestor_end": "root", "ancestors": [{"argv": ["sh", "caller.sh"], "pid": 100, "ppid": 0, "start": "Sun Nov 1 13:00:00 2026"}], "argv": ["gh", "pr", "checks"], "argv_source": "ps-command-line-projection", "epoch": 1, "first_observed_at": 1796187038.898463, "kind": "process", "observed_at": 1796187038.898463, "pid": 201, "ppid": 100, "run_id": "906e0dace2174fb4b92ee9a72a519a23", "start": "Sun Nov 1 13:00:01 2026"}
+{"ancestor_end": "root", "ancestors": [{"argv": ["sh", "caller.sh"], "pid": 100, "ppid": 0, "start": "Sun Nov 1 13:00:00 2026"}], "argv": ["gh", "pr", "checks"], "argv_source": "ps-command-line-projection", "epoch": 1, "first_observed_at": 1796187038.898463, "kind": "process", "observed_at": 1796187041.350942, "pid": 201, "ppid": 100, "run_id": "906e0dace2174fb4b92ee9a72a519a23", "start": "Sun Nov 1 13:00:01 2026"}
+record stamp - read end = +0.003 s  (a stamp at the fold would be about +0.5 s)
+RESULT: PASS

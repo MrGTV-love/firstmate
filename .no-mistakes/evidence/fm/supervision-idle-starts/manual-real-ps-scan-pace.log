@@ -1,0 +1,12 @@
+== Drive A: real owner CLI, real ps behind a counting shim, run --duration 6 ==
+owner exit=0
+ps start times (epoch s):
+1796187023.638
+1796187024.638
+1796187025.620
+1796187026.602
+1796187027.605
+1796187028.646
+ps starts in 6 s: 6   (old pace of 0.2 s gives about 30)
+sampling record:
+{"failures": 0, "kind": "sampling", "max_gap_seconds": 1.0075197080150247, "observed_at": 1796187029.59708, "process_interval": 1.0, "run_id": "bacfb57e7f594edab9b750f0d6322f46", "scans": 5}

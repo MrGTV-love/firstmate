@@ -1,0 +1,34 @@
+test_a_scan_slower_than_the_pace_is_followed_at_once_by_the_next (__main__.ObserverTests.test_a_scan_slower_than_the_pace_is_followed_at_once_by_the_next) ... ok
+test_caller_outliving_quota_intervals_has_an_end_row_and_a_survivor_has_none (__main__.ObserverTests.test_caller_outliving_quota_intervals_has_an_end_row_and_a_survivor_has_none) ... ok
+test_cold_reader_distinguishes_continuous_caller_from_later_exec (__main__.ObserverTests.test_cold_reader_distinguishes_continuous_caller_from_later_exec) ... ok
+test_concurrent_starts_share_one_owner (__main__.ObserverTests.test_concurrent_starts_share_one_owner) ... ok
+test_detached_failure_reaches_the_owner_log (__main__.ObserverTests.test_detached_failure_reaches_the_owner_log) ... ok
+test_end_row_keeps_a_process_row_when_its_caller_is_short_lived (__main__.ObserverTests.test_end_row_keeps_a_process_row_when_its_caller_is_short_lived) ... ok
+test_end_row_keeps_a_process_row_when_its_last_row_would_expire_first (__main__.ObserverTests.test_end_row_keeps_a_process_row_when_its_last_row_would_expire_first) ... ok
+test_hung_ps_does_not_grow_verdicts_across_repeated_requests (__main__.ObserverTests.test_hung_ps_does_not_grow_verdicts_across_repeated_requests) ... ok
+test_injected_tables_filter_script_identity_and_ancestor_cycles (__main__.ObserverTests.test_injected_tables_filter_script_identity_and_ancestor_cycles) ... ok
+test_interpreter_flags_keep_script_names_and_withhold_payloads (__main__.ObserverTests.test_interpreter_flags_keep_script_names_and_withhold_payloads) ... ok
+test_live_caller_keeps_joinable_rows_across_retention_and_departure (__main__.ObserverTests.test_live_caller_keeps_joinable_rows_across_retention_and_departure) ... ok
+test_malformed_quota_is_unavailable_not_zero (__main__.ObserverTests.test_malformed_quota_is_unavailable_not_zero) ... ok
+test_nonempty_non_database_file_is_refused_unchanged (__main__.ObserverTests.test_nonempty_non_database_file_is_refused_unchanged) ... ok
+test_normal_stop_writes_a_process_row_and_no_end_for_a_listed_caller (__main__.ObserverTests.test_normal_stop_writes_a_process_row_and_no_end_for_a_listed_caller) ... ok
+test_owner_log_is_trimmed_to_its_newest_bytes_at_launch (__main__.ObserverTests.test_owner_log_is_trimmed_to_its_newest_bytes_at_launch) ... ok
+test_process_table_is_scanned_about_once_a_second (__main__.ObserverTests.test_process_table_is_scanned_about_once_a_second) ... ok
+test_prune_keeps_only_the_latest_process_row_of_the_same_ended_identity (__main__.ObserverTests.test_prune_keeps_only_the_latest_process_row_of_the_same_ended_identity) ... ok
+test_ps_hung_for_the_cpu_sampler_too_leaves_quota_and_stop_working (__main__.ObserverTests.test_ps_hung_for_the_cpu_sampler_too_leaves_quota_and_stop_working) ... ok
+test_quiet_ps_is_killed_and_does_not_stop_the_quota_stream (__main__.ObserverTests.test_quiet_ps_is_killed_and_does_not_stop_the_quota_stream) ... ok
+test_quiet_quota_request_is_killed_and_the_next_tick_sends_a_new_one (__main__.ObserverTests.test_quiet_quota_request_is_killed_and_the_next_tick_sends_a_new_one) ... ok
+test_quota_request_still_using_cpu_is_not_killed (__main__.ObserverTests.test_quota_request_still_using_cpu_is_not_killed) ... ok
+test_repeated_caller_epochs_keep_each_retained_interval (__main__.ObserverTests.test_repeated_caller_epochs_keep_each_retained_interval) ... ok
+test_retention_exact_boundary_and_unrelated_state (__main__.ObserverTests.test_retention_exact_boundary_and_unrelated_state) ... ok
+test_reused_pid_ancestry_and_private_arguments (__main__.ObserverTests.test_reused_pid_ancestry_and_private_arguments) ... ok
+test_single_owner_and_stop_private_quota_group (__main__.ObserverTests.test_single_owner_and_stop_private_quota_group) ... ok
+test_start_during_a_real_read_is_busy_never_stale_running (__main__.ObserverTests.test_start_during_a_real_read_is_busy_never_stale_running) ... ok
+test_start_meeting_a_held_start_or_claimed_owner_lock_is_busy (__main__.ObserverTests.test_start_meeting_a_held_start_or_claimed_owner_lock_is_busy) ... ok
+test_symlink_and_foreign_database_are_not_modified (__main__.ObserverTests.test_symlink_and_foreign_database_are_not_modified) ... ok
+test_zero_size_database_is_treated_as_new (__main__.ObserverTests.test_zero_size_database_is_treated_as_new) ... ok
+
+----------------------------------------------------------------------
+Ran 29 tests in 83.821s
+
+OK
