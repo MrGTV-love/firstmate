@@ -528,6 +528,15 @@ assert_registered huge
 [ "$((SECONDS - started))" -lt 60 ] || fail 'large-log ready registration exceeded 60-second fixture bound'
 pass '200,000-line log uses only its bounded tail; old ready outside tail is ignored and new ready registers within 60s'
 
+# Records the pass cannot act on do not use the cap: a ready ship behind sixteen
+# scouts, with no cursor yet, is registered by the first pass.
+make_case capped-ineligible
+for id in a b c d e f g h i j k l m n o p; do write_ship "$id" scout; done
+write_ship z
+out=$(run_pass)
+assert_registered z
+pass 'sixteen records the pass cannot act on do not keep a ready ship out of the first pass'
+
 make_case capped-candidates
 for id in a b c d e f g h i j k; do write_ship "$id"; done
 before=$(occupancy)
@@ -585,9 +594,13 @@ kill -0 "$watch_pid" 2>/dev/null || { stop_watcher; fail "watcher ended on an id
 [ ! -e "$CASE/home/state/.pr-ready-reconcile" ] \
   || { stop_watcher; fail 'a registration pass started on a home with no record it could act on'; }
 write_ship ready
+# The ship's record lands before its status line, so the first pass can read it
+# too soon, and the status line then ends that watcher cycle with a signal. A
+# supervisor arms the watcher again; so does this loop.
 for ((i=0; i<600; i++)); do
   grep -q '^pr=' "$CASE/home/state/ready.meta" \
     && [ ! -d "$CASE/home/state/.pr-ready-reconcile/lock" ] && break
+  kill -0 "$watch_pid" 2>/dev/null || start_watcher
   sleep 0.1
 done
 stop_watcher

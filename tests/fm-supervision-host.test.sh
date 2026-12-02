@@ -1670,7 +1670,10 @@ SH
 
 # A parked host refreshes its arm's recorded identity until the arm's status
 # line is out, and then no more. Each refresh runs an awk over the host record
-# as a direct child of the host; the fake below counts those.
+# with the identity it read (-v id=...); the rewrite that can follow also sets
+# OFS and is not counted. The fake counts the refreshes of the whole run, to show
+# it sees one at all, and those the host made as their parent after the probe
+# file names it.
 test_parked_host_stops_refreshing_a_settled_arm_identity() {
   local home host_pid real_awk refreshes
   home=$(make_home park-refresh attended)
@@ -1678,12 +1681,16 @@ test_parked_host_stops_refreshing_a_settled_arm_identity() {
   cat > "$home/fakebin/awk" <<SH
 #!/bin/bash
 pid=''
-if [ -f "\$FM_HOME/probe-host" ]; then
-  IFS= read -r pid < "\$FM_HOME/probe-host" || true
-  case "\$PPID:\$*" in
-    "\$pid:"*'found = 1'*) echo x >> "\$FM_HOME/park-refreshes" ;;
-  esac
-fi
+case " \$* " in
+  *' -v OFS='*) ;;
+  *' -v id='*'.supervision-host '*)
+    echo x >> "\$FM_HOME/refreshes-seen"
+    if [ -f "\$FM_HOME/probe-host" ]; then
+      IFS= read -r pid < "\$FM_HOME/probe-host" || true
+      [ "\$PPID" != "\$pid" ] || echo x >> "\$FM_HOME/park-refreshes"
+    fi
+    ;;
+esac
 exec "$real_awk" "\$@"
 SH
   chmod +x "$home/fakebin/awk"
@@ -1696,6 +1703,8 @@ SH
   # Six one-second passes of the park: the old loop refreshed on each of them.
   sleep 6
   kill -0 "$host_pid" 2>/dev/null || fail "park-refresh: the host ended during the park"
+  [ -s "$home/refreshes-seen" ] \
+    || fail "park-refresh: the counter saw no identity refresh at all, so it proves nothing"
   refreshes=$(wc -l < "$home/park-refreshes" 2>/dev/null | tr -d ' ')
   refreshes=${refreshes:-0}
   [ "$refreshes" -le 1 ] \

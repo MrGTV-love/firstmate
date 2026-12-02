@@ -16,7 +16,8 @@ and stop requests that owner's shutdown and awaits release. No launchd agent or
 shared service is installed. Repeating start is idempotent. run refuses a second
 owner. --duration is an optional observation window, not a request timeout.
 A primary home's watcher runs start on each cycle in which the process this owner
-published in owner.lock is not alive, and once a minute whatever that probe says
+published in owner.lock is not alive, and at the first cycle a minute or more
+after its last ask whatever that probe says
 (github_accounting_tick in bin/fm-watch.sh), so a reboot, a crash or a plain stop
 recovers at its next cycle.
 A detached owner's stderr appends to owner.log, which start trims to its newest
@@ -124,7 +125,8 @@ QUOTA_INTERVAL = 15.0
 # table cost 0.066 s of CPU (user 0.022, sys 0.044; mean of 10), so five a second
 # held a third of a core for each owner on the host. One a second holds about 7%.
 # The price is capture: a gh or gh-axi caller that lives for less than the pace
-# and falls between two scans leaves no process row.
+# and falls between two scans leaves no process row, and a caller is first seen,
+# and its end is seen, up to one pace plus one read of the table after it happened.
 # measured: value=1.0 date=2026-12-01 host=Mac-Studio.local margin=15
 PROCESS_INTERVAL = 1.0
 RETENTION = 48 * 60 * 60
