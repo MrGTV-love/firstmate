@@ -1114,6 +1114,52 @@ try {
     assert.ok(forced.json.rendered_context.includes(nm), `the forced local notice omits ${nm}`);
   }
 
+  // 29. A fresh match that ranks below every active skill still gets a held slot
+  const rankRoot = path.join(TMP, 'rank-skills');
+  const rankNames = Array.from({ length: 18 }, (_, i) => `ranked-${String(i + 1).padStart(2, '0')}`);
+  for (const name of rankNames) writeSkill(rankRoot, name, `name: ${name}\ndescription: Zeta quasar zeta quasar routine.`, `# ${name}`);
+  writeSkill(rankRoot, 'late-pivot', 'name: late-pivot\ndescription: A long description about many other things that mentions quasar once near its end.', '# late');
+  const rankArgs = (turn) => ['--session-id', 's-rank', '--turn-id', turn, '--workspace', REPO, '--harness', 'omp', '--root', `rank=${rankRoot}`];
+  scoreOverride = Object.fromEntries(rankNames.map((n) => [n, 0.9]));
+  const rankFirst = await runWithRoots(rankArgs('rk1'), { prompt: 'zeta routine' });
+  assert.deepEqual([...rankFirst.active_skills].sort(), rankNames);
+  sentBodies = [];
+  await runWithRoots(rankArgs('rk2'), { prompt: 'zeta quasar' });
+  scoreOverride = { 'project-management': 0.91 };
+  const rankAsked = askedIn(sentBodies.at(-1));
+  assert.ok(rankAsked.includes('late-pivot'), `the lower-ranked fresh skill was not shortlisted: ${rankAsked.join(' ')}`);
+  assert.equal(rankAsked.length, 18);
+
+  // 30. When even name lists do not fit, Claude's context is a bounded summary that still names
+  //     selected skills, deactivated skills, and the degraded status and reason
+  const longRoot = path.join(TMP, 'long-name-skills');
+  const longName = (kind, i) => `${kind}-${String(i + 1).padStart(2, '0')}-${'n'.repeat(480)}`;
+  const longActive = Array.from({ length: 18 }, (_, i) => longName('prior', i));
+  const longMandatory = Array.from({ length: 6 }, (_, i) => longName('mandatory', i));
+  longActive.forEach((name, i) => writeSkill(longRoot, `p${i}`, `name: ${name}\ndescription: Zebra crossing procedure.`, `# p${i}`));
+  longMandatory.forEach((name, i) => writeSkill(longRoot, `m${i}`, `name: ${name}\ndescription: Quokka wombat ledger quokka wombat ledger audit.\nuser-invocable: false`, `# m${i}`));
+  const longArgs = (turn) => ['--session-id', 's-long-names', '--turn-id', turn, '--workspace', REPO, '--harness', 'claude', '--root', `long=${longRoot}`];
+  scoreOverride = Object.fromEntries(longActive.map((n) => [n, 0.9]));
+  const longFirst = await runWithRoots(longArgs('ln1'), { prompt: 'zebra crossing' });
+  assert.equal(longFirst.active_skills.length, 18);
+  assert.ok(longFirst.rendered_context.length <= 9500);
+  orMode = '503';
+  const longDegraded = await runWithRoots(longArgs('ln2'), { prompt: 'quokka wombat ledger' });
+  orMode = 'ok';
+  scoreOverride = { 'project-management': 0.91 };
+  const longCtx = longDegraded.rendered_context;
+  assert.equal(longDegraded.status, 'degraded_outage');
+  assert.deepEqual([...longDegraded.active_skills].sort(), longMandatory);
+  assert.equal(longDegraded.deactivated_skills.length, 18);
+  assert.ok(longCtx.length <= 9500, `context is ${longCtx.length} characters`);
+  assert.match(longCtx, /<skill-picker-notice status="degraded">\n[^\n]*degraded_outage: typesafe_failed/);
+  assert.equal(longDegraded.degraded_banner, longCtx.split('\n')[1]);
+  const namedIn = (open, names) => names.filter((n) => longCtx.split(open)[1]?.split('</')[0].includes(n)).length;
+  assert.ok(namedIn('<deactivated-skills>', longActive) >= 5, 'the summary names too few deactivated skills');
+  assert.ok(namedIn('<active-skills delivery="read_required">', longMandatory) >= 5, 'the summary names too few selected skills');
+  assert.match(longCtx, /\(\+\d+ more\)/);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(sessionFile('s-long-names'), 'utf8')).injected_skills), []);
+
   assert.deepEqual(scanLeftovers(), []);
   console.log('RESILIENCE_V4_ALL_OK');
 } finally {
@@ -1405,6 +1451,38 @@ broken_doorbell=$(printf '%s\n' '# Task' '' '## Firstmate spec' 'Create, seed, r
   FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
 broken_out=$(conv_event conv-broken "$broken_doorbell" | run_adapt_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG" \
   FM_TYPESAFE_TEST_ENDPOINT="$provider_url/ts" FM_OPENROUTER_TEST_ENDPOINT="$provider_url/or")
+# The record's digest stands for the prompt in the retry check. A different unextractable brief
+# on the same turn id is a conflict, not a replay of the first one.
+ident_event() {  # <session-id> <turn-id> <prompt>
+  jq -cn --arg sid "$1" --arg tid "$2" --arg cwd "$REPO_DIR" --arg prompt "$3" '{session_id: $sid, turn_id: $tid, cwd: $cwd, prompt: $prompt}'
+}
+run_ident_hook() {  # reads the event on stdin; extra env as arguments
+  run_adapt_hook FM_TYPESAFE_TEST_ENDPOINT="$provider_url/ts" FM_OPENROUTER_TEST_ENDPOINT="$provider_url/or" \
+    FM_SKILL_RECEIPT_LOG="$TMP_ROOT/ident-receipts.jsonl" "$@"
+}
+other_doorbell=$(printf '%s\n' '# Task' '' '## Firstmate spec' 'Another task text.' '<!-- dispatch-never-send:start -->' 'OTHER_UNCLOSED_REGION' |
+  FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
+ident_event conv-ident brief-turn-1 "$broken_doorbell" | run_ident_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG" >/dev/null
+ident_conflict_out=$(ident_event conv-ident brief-turn-1 "$other_doorbell" | run_ident_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG")
+# The same brief retried after its extraction starts to work replays the first result
+mkdir -p "$TMP_ROOT/no-directive-config"
+paired_doorbell=$(printf '%s\n' '# Task' '' '## Firstmate spec' 'Create, seed, recover, or retire a persistent secondmate home.' \
+  '<!-- dispatch-never-send:start -->' 'PAIRED_PRIVATE_REGION' '<!-- dispatch-never-send:end -->' |
+  FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
+ident_event conv-ident-retry brief-turn-2 "$paired_doorbell" | run_ident_hook FM_CONFIG_OVERRIDE="$TMP_ROOT/no-directive-config" >/dev/null
+ident_first=$(tail -n 1 "$TMP_ROOT/ident-receipts.jsonl")
+ident_retry_out=$(ident_event conv-ident-retry brief-turn-2 "$paired_doorbell" | run_ident_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG")
+ident_retry=$(tail -n 1 "$TMP_ROOT/ident-receipts.jsonl")
+if jq -e '.hookSpecificOutput.additionalContext | startswith("<skill-picker-notice status=\"conflict\">")' <<<"$ident_conflict_out" >/dev/null &&
+  jq -e -n --argjson a "$ident_first" --argjson b "$ident_retry" \
+    '$a.result.status == "degraded_privacy" and $a.result.idempotent_replay == false and $b.turn_id == "brief-turn-2" and $b.result.idempotent_replay == true' >/dev/null &&
+  jq -e '.hookSpecificOutput.additionalContext | contains("degraded_privacy: brief_extract_failed")' <<<"$ident_retry_out" >/dev/null &&
+  ! grep -q 'UNCLOSED_\|PAIRED_PRIVATE_REGION\|Another task text\|persistent secondmate home' \
+    "$(session_file "$ADAPT_PICKER" conv-ident)" "$(session_file "$ADAPT_PICKER" conv-ident-retry)"; then
+  pass "bin/fm-claude-skill-hook.sh keeps one retry identity per launch brief: another brief conflicts and a retry replays"
+else
+  fail "launch brief retry identity is wrong: conflict=$ident_conflict_out first=$ident_first retry=$ident_retry"
+fi
 broken_hits=$(wc -l <"$PROVIDER_HITS" | tr -d ' ')
 # The same server does count a turn that is allowed to ask
 conv_event conv-counted "Create and initialize a new Firstmate project" | run_adapt_hook \

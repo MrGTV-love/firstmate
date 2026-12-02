@@ -4,7 +4,8 @@
 //   node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>
 //        --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--config-dir <dir>]
 //        [--state-dir <dir>] [--cache <path>] [--root <label>=<dir>]... [--only-roots]
-//        [--profile <recall|precision>] [--force-privacy-degraded <reason>] < turn.json
+//        [--profile <recall|precision>] [--force-privacy-degraded <reason>]
+//        [--request-identity-sha256 <64-hex>] < turn.json
 //   node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]
 //   node bin/fm-skill-turn.mjs --help
 //
@@ -14,6 +15,10 @@
 // --force-privacy-degraded <reason> makes the turn local only: no provider request is built or
 // sent, and the turn takes the degraded_privacy path with the given reason. The caller uses it
 // when it could not prepare safe prompt text, and then passes an empty prompt.
+//
+// --request-identity-sha256 <64-hex> stands for the prompt in the idempotency hash. The caller
+// gives the digest of the original host input when the prompt text it passes can differ between
+// retries of that input (a launch brief that is extracted on one try and withheld on another).
 //
 // Pipeline:
 //   Stage 0A: Race-free atomic session lock + canonical base request SHA-256 idempotency; a
@@ -35,8 +40,9 @@
 //             compaction-aware inline deduplication, and atomic 0600 session-state commit.
 //             With --harness claude the whole context stays within 9,500 characters: bodies
 //             that do not fit become delivery="read_required" pointers (largest first), then
-//             near-miss notices are dropped, pointers lose their paths, the degraded notice
-//             names fewer skills, and last a fixed overflow notice replaces the context.
+//             near-miss notices are dropped, pointers and continue stubs become shared name
+//             lists, the degraded notice names fewer skills, and last a bounded summary keeps
+//             the degraded reason and as many deactivated and selected names as fit.
 //
 // Exit codes: 0 on success/degraded/refused_source, 2 on turn_id conflict, 1 on usage/fatal error.
 
@@ -68,8 +74,6 @@ const MAX_SHORTLIST = 18;
 const FRESH_RESERVE = 8;
 // Claude Code replaces hook additionalContext above 10,000 characters with a short preview.
 const CLAUDE_CONTEXT_BUDGET = 9_500;
-const CONTEXT_OVERFLOW_NOTICE =
-  '<skill-picker-notice status="overflow">\nThe skill context for this turn does not fit in the hook output limit and was left out. Check which skills apply and read their SKILL.md files before you act.\n</skill-picker-notice>';
 
 const PROFILES = {
   recall: { mandatoryThreshold: 0.40, optionalThreshold: 0.50 },
@@ -177,7 +181,7 @@ export function canonicalBaseRequestHash(req) {
   return sha256(
     JSON.stringify({
       turn_id: String(req.turn_id || ''),
-      prompt: String(req.prompt || ''),
+      ...(req.request_identity_sha256 ? { request_identity_sha256: req.request_identity_sha256 } : { prompt: String(req.prompt || '') }),
       assistant_summary: String(req.assistant_summary || ''),
       workspace: path.resolve(String(req.workspace || process.cwd())),
       harness: String(req.harness || ''),
@@ -428,23 +432,65 @@ function loadPickerProfile(configDir, profileOverride) {
   };
 }
 
-function degradedBannerText(status, reason, loaded, skills, maxUnloaded = Infinity) {
+function degradedBannerText(status, reason, loaded, skills, maxUnloaded = Infinity, maxLoaded = Infinity) {
   const unloadedMandatory = skills.filter((s) => s.is_agent_only && !loaded.includes(s.name)).map((s) => s.name);
   const why = maxUnloaded === Infinity ? reason : String(reason).slice(0, 200);
+  const some = (names, max) => [...names.slice(0, max), ...(names.length > max ? [`${names.length - Math.max(max, 0)} more not named here`] : [])].join(', ');
   let banner = loaded.length
-    ? `Local degraded skill selection (${status}: ${why}). Mandatory candidates loaded locally: ${loaded.join(', ')}.`
+    ? `Local degraded skill selection (${status}: ${why}). Mandatory candidates loaded locally: ${some(loaded, maxLoaded)}.`
     : `Local degraded skill selection (${status}: ${why}). Remote classifier unavailable; check applicable skills if needed.`;
   if (unloadedMandatory.length) {
-    const shown = unloadedMandatory.slice(0, maxUnloaded);
-    const more = unloadedMandatory.length - shown.length;
-    banner += `\nThese mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: ${[...shown, ...(more ? [`${more} more not named here`] : [])].join(', ')}.`;
+    banner += `\nThese mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: ${some(unloadedMandatory, maxUnloaded)}.`;
   }
   return banner;
 }
 
+/** As many whole names as fit in `room` characters, then " (+N more)" for the rest. */
+function packNames(names, room) {
+  const more = (count) => (count ? ` (+${count} more)` : '');
+  const shown = [];
+  let used = 0;
+  for (const name of names) {
+    const piece = (shown.length ? ', ' : '') + name;
+    if (used + piece.length + more(names.length - shown.length - 1).length > room) break;
+    shown.push(name);
+    used += piece.length;
+  }
+  if (!shown.length && names.length) {
+    shown.push(names[0].slice(0, Math.max(1, room - more(names.length - 1).length)));
+  }
+  return shown.join(', ') + more(names.length - shown.length);
+}
+
 /**
- * The context text of one turn. `terse` writes the deactivated names once. A read_required
- * delivery marked `compact` is named in one shared block without its file path.
+ * The last, always-fitting form of a turn's context: the degraded status and reason, the
+ * deactivated skill names, and the selected skill names, each cut to its share of `budget`.
+ */
+function renderBoundedOverflowSummary(budget, degraded, deactivatedNames, selectedNames) {
+  const banner = degraded
+    ? `Local degraded skill selection (${degraded.status}: ${String(degraded.reason).slice(0, 160)}). Read each mandatory agent-only procedure that applies to this turn before you act.`
+    : null;
+  const sections = [
+    [deactivatedNames, '<deactivated-skills>Stop following these previously active skills: ', '</deactivated-skills>'],
+    [selectedNames, '<active-skills delivery="read_required">Find and read the SKILL.md file of each selected skill before acting: ', '</active-skills>'],
+  ].filter(([names]) => names.length);
+  const chunks = banner ? [`<skill-picker-notice status="degraded">\n${banner}\n</skill-picker-notice>`] : [];
+  let room =
+    budget - chunks.join('').length - 2 * (chunks.length + sections.length - 1) - sections.reduce((n, [, open, close]) => n + open.length + close.length, 0);
+  const need = sections.map(([names]) => names.join(', ').length);
+  sections.forEach(([names, open, close], i) => {
+    const others = need.slice(i + 1).reduce((n, len) => n + len, 0);
+    const share = Math.max(Math.floor(room / (sections.length - i)), room - others);
+    const packed = packNames(names, share);
+    room -= packed.length;
+    chunks.push(open + packed + close);
+  });
+  return { text: chunks.join('\n\n'), banner };
+}
+
+/**
+ * The context text of one turn. `terse` writes the deactivated names once. A read_required or
+ * continue delivery marked `compact` is named in one shared block of its kind.
  */
 function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactivatedNames = [], terse = false) {
   const chunks = [];
@@ -461,20 +507,27 @@ function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactiv
   for (const d of deliveries) {
     if (d.mode === 'inline') {
       chunks.push(`<active-skill name="${d.name}" mode="inline">\n${d.body}\n</active-skill>`);
+    } else if (d.compact) {
+      continue;
     } else if (d.mode === 'continue') {
       chunks.push(
         `<active-skill name="${d.name}" mode="continue">Continue applying active skill '${d.name}' already loaded earlier in this session.</active-skill>`
       );
-    } else if (!d.compact) {
+    } else {
       chunks.push(
         `<active-skill name="${d.name}" delivery="read_required" path="${d.realpath}">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at ${d.realpath} with the Read tool before acting.</active-skill>`
       );
     }
   }
-  const unlisted = deliveries.filter((d) => d.compact).map((d) => d.name);
-  if (unlisted.length) {
+  const compactNames = (mode) => deliveries.filter((d) => d.compact && d.mode === mode).map((d) => d.name).join(',');
+  if (compactNames('read_required')) {
     chunks.push(
-      `<active-skills delivery="read_required" names="${unlisted.join(',')}">These selected skills do not fit in Claude Code's hook output limit. Find and read the SKILL.md file of each one before acting.</active-skills>`
+      `<active-skills delivery="read_required" names="${compactNames('read_required')}">These selected skills do not fit in Claude Code's hook output limit. Find and read the SKILL.md file of each one before acting.</active-skills>`
+    );
+  }
+  if (compactNames('continue')) {
+    chunks.push(
+      `<active-skills mode="continue" names="${compactNames('continue')}">Continue applying these active skills already loaded earlier in this session.</active-skills>`
     );
   }
   for (const nm of nearMissMandatory) {
@@ -583,9 +636,13 @@ export async function selectTurn(req, opts = {}) {
       const degraded = fields.provider === 'local_degraded';
       let nearMiss = fields.near_miss_mandatory;
       let unloadedShown = Infinity;
-      let overflow = false;
-      const banner = () => (degraded ? degradedBannerText(fields.base_status, fields.reason, names, index.skills, unloadedShown) : null);
-      const render = () => (overflow ? CONTEXT_OVERFLOW_NOTICE : renderDeliveries(deliveries, nearMiss, banner(), deactivated, unloadedShown !== Infinity));
+      let loadedShown = Infinity;
+      let summary = null;
+      const banner = () => {
+        if (summary) return summary.banner;
+        return degraded ? degradedBannerText(fields.base_status, fields.reason, names, index.skills, unloadedShown, loadedShown) : null;
+      };
+      const render = () => summary?.text ?? renderDeliveries(deliveries, nearMiss, banner(), deactivated, unloadedShown !== Infinity);
       if (req.harness === 'claude') {
         // Each step makes the whole context smaller; a step repeats until the context fits or
         // the step has nothing left to do. Only a body that stays inline is recorded as injected.
@@ -606,13 +663,28 @@ export async function selectTurn(req, opts = {}) {
             return Boolean(pointer);
           },
           () => {
+            const stub = deliveries.findLast((d) => d.mode === 'continue' && !d.compact);
+            if (stub) stub.compact = true;
+            return Boolean(stub);
+          },
+          () => {
             if (unloadedShown === 0) return false;
             unloadedShown = unloadedShown === Infinity ? 40 : Math.floor(unloadedShown / 4);
             return true;
           },
           () => {
-            if (overflow) return false;
-            overflow = true;
+            if (loadedShown === 0) return false;
+            loadedShown = loadedShown === Infinity ? 5 : 0;
+            return true;
+          },
+          () => {
+            if (summary) return false;
+            summary = renderBoundedOverflowSummary(
+              CLAUDE_CONTEXT_BUDGET,
+              degraded ? { status: fields.base_status, reason: fields.reason } : null,
+              deactivated,
+              names
+            );
             return true;
           },
         ];
@@ -624,6 +696,9 @@ export async function selectTurn(req, opts = {}) {
         if (d.mode === 'inline') session.injected_skills[d.name] = { content_sha256: d.content_sha256, turn_id: req.turn_id };
       }
       const renderedContext = render();
+      if (req.harness === 'claude' && renderedContext.length > CLAUDE_CONTEXT_BUDGET) {
+        throw new Error(`rendered context is ${renderedContext.length} characters, over the ${CLAUDE_CONTEXT_BUDGET} limit`);
+      }
       return {
         ...fields,
         status: refused.length && !deliveries.length ? 'refused_source' : fields.base_status,
@@ -706,7 +781,7 @@ export async function selectTurn(req, opts = {}) {
       }
     }
     const priorActive = session.active_skills.filter((n) => byName.has(n));
-    const freshCandidates = [...new Set([...wakeHints, ...bm25.search(prompt, MAX_SHORTLIST).map((h) => h.skill.name)])].filter(
+    const freshCandidates = [...new Set([...wakeHints, ...bm25.search(prompt, index.skills.length).map((h) => h.skill.name)])].filter(
       (n) => !priorActive.includes(n)
     );
     const candList = priorActive.slice(0, MAX_SHORTLIST - Math.min(freshCandidates.length, FRESH_RESERVE));
@@ -891,7 +966,8 @@ function printHelp() {
     '  node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>\n' +
     '       --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--config-dir <dir>]\n' +
     '       [--state-dir <dir>] [--cache <path>] [--root <label>=<dir>]... [--only-roots]\n' +
-    '       [--profile <recall|precision>] [--force-privacy-degraded <reason>] < turn.json\n' +
+    '       [--profile <recall|precision>] [--force-privacy-degraded <reason>]\n' +
+    '       [--request-identity-sha256 <64-hex>] < turn.json\n' +
     '  node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]\n'
   );
 }
@@ -917,6 +993,7 @@ function parseCliArgs(argv) {
     cachePath: null,
     profile: null,
     forcePrivacyDegraded: null,
+    requestIdentitySha256: null,
     extraRoots: [],
     onlyRoots: false,
     useCache: true,
@@ -936,6 +1013,10 @@ function parseCliArgs(argv) {
     else if (a === '--no-cache') opts.useCache = false;
     else if (a === '--profile') opts.profile = argv[++i];
     else if (a === '--force-privacy-degraded') opts.forcePrivacyDegraded = argv[++i];
+    else if (a === '--request-identity-sha256') {
+      opts.requestIdentitySha256 = argv[++i];
+      if (!/^[0-9a-f]{64}$/.test(String(opts.requestIdentitySha256))) throw new Error('--request-identity-sha256 needs 64 lowercase hex characters');
+    }
     else if (a === '--only-roots') opts.onlyRoots = true;
     else if (a === '--root') {
       const spec = argv[++i] || '';
@@ -986,6 +1067,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
           assistant_summary: String(inputObj.assistant_summary ?? ''),
           workspace: opts.workspace,
           harness: opts.harness,
+          request_identity_sha256: opts.requestIdentitySha256,
         },
         {
           fmHome: opts.fmHome,
