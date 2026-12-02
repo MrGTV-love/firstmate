@@ -1764,6 +1764,7 @@ tests/fm-watch-arm.test.sh	2822
 tests/fm-watch-checkpoint.test.sh	1017
 tests/fm-watch-idle-reap.test.sh	1269
 tests/fm-watch-open-loops.test.sh	1969
+tests/fm-watch-pass-cost.test.sh	1000
 tests/fm-watch-recovery-loop.test.sh	1067
 tests/fm-watch-triage.test.sh	11895
 tests/fm-watch-typesafe-health.test.sh	1200

@@ -109,7 +109,7 @@ test_changed_file_selection_is_conservative() {
 init_changed_fixture_repo() {
   local repo=$1 script
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
   cp "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh"
@@ -216,7 +216,7 @@ init_primary_and_linked_worktree() {
   git -C "$repo" worktree add --quiet -b linked-probe "$linked"
   for tree in "$repo" "$linked"; do
     mkdir -p "$tree/bin" "$tree/tests"
-    cp "$RUNNER" "$tree/bin/fm-test-run.sh"
+    cp "$RUNNER" "$tree/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$tree/tests/"
     cp "$ROOT/tests/git-config-helpers.sh" "$tree/tests/"
     chmod +x "$tree/bin/fm-test-run.sh"
     cat >"$tree/tests/probe.test.sh" <<PROBE
@@ -1389,7 +1389,7 @@ PY
   timeout_repo="$tmp/timeout-repo"
   timeout_script=tests/fm-calm-pi-extension.test.sh
   mkdir -p "$timeout_repo/bin" "$timeout_repo/tests"
-  cp "$RUNNER" "$timeout_repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$timeout_repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$timeout_repo/tests/"
   cp "$ROOT/bin/fm-duration.py" "$timeout_repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$timeout_repo/tests/"
   cat >"$timeout_repo/$timeout_script" <<'SH'
@@ -1686,7 +1686,7 @@ test_family_proofs_run_in_separate_concurrent_phases() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-family-phases.XXXXXX")
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
   cp "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/fm-timeout-lib.sh"
@@ -2177,7 +2177,7 @@ test_list_scheduled_non_lane_selections_use_serial_weights() {
   tmp=$(fm_test_tmproot fm-test-run-non-lane-schedule)
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
   for script in "${scripts[@]}"; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/$script"
     chmod +x "$repo/$script"
@@ -2240,12 +2240,12 @@ test_portable_shard_union_and_coverage_guard() {
   # No duplicates across the partitions.
   [ "$(printf '%s\n' "$s1" "$s2" "$family_parallel" "$serial" "$herdr" | LC_ALL=C sort | uniq -d | wc -l | tr -d ' ')" = "0" ] \
     || fail "lanes must not duplicate scripts"
-  # LPT execution order, asserted against the runner's own measured schedule
-  # rather than against a script name: naming the current longest script here is
-  # what let the recorded lane duration go stale unnoticed in the first place.
+  # The engine stores lane membership only. Hints refresh outside the engine, so
+  # the scheduled order may change with them while membership does not; the
+  # dispatch-order test below asserts execution follows --list-scheduled.
   for lane in portable-parallel-1 portable-parallel-2; do
-    [ "$("$RUNNER" --list --lane "$lane")" = "$("$RUNNER" --list-scheduled --lane "$lane")" ] \
-      || fail "$lane membership must be stored longest-measured-first"
+    [ "$("$RUNNER" --list --lane "$lane" | LC_ALL=C sort)" = "$("$RUNNER" --list-scheduled --lane "$lane" | LC_ALL=C sort)" ] \
+      || fail "$lane --list-scheduled must reorder, not change, its stored membership"
   done
   pass "portable shard union, disjointness, and coverage guard hold"
 }
@@ -2340,7 +2340,7 @@ test_portable_parallel_run_order_matches_list_scheduled() {
   jobs=$("$RUNNER" --check-coverage | sed -n 's/.*parallel_jobs=\([0-9]*\).*/\1/p')
   [ -n "$jobs" ] || fail "coverage guard must report parallel_jobs"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$runner"
+  cp "$RUNNER" "$runner" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   for lane in portable-parallel-1 portable-parallel-2; do
     while IFS= read -r script; do
@@ -2500,16 +2500,16 @@ test_portable_serial_packing_budget_boundary() {
   # Three shards: the 1500000 ms script fills one alone, two of the three
   # 700000 ms scripts must share another, and that 1400000 ms shard is packing.
   # The lane's larger single script elsewhere must not license it.
-  # Keep all other fixture members weightless in this case so inventory growth
-  # cannot shift the exact total. Earlier cases exercise nonzero filler weight.
-  shard_fixture_init "$repo" 1500000 0
+  # Other members weigh the 1 ms filler (a 0 ms hint is malformed); longest-first
+  # packing adds them to the other shards, so the packed shard stays exact.
+  shard_fixture_init "$repo" 1500000
   sed -i.bak \
     -e 's/^PORTABLE_SERIAL_SHARDS=.*/PORTABLE_SERIAL_SHARDS=3/' \
     -e 's/^PORTABLE_SERIAL_DEFAULT_WEIGHT_MS=.*/PORTABLE_SERIAL_DEFAULT_WEIGHT_MS=0/' \
-    -e 's/^tests\/fm-control\.test\.sh 0$/tests\/fm-control.test.sh 700000/' \
-    -e 's/^tests\/fm-supervision-host\.test\.sh 0$/tests\/fm-supervision-host.test.sh 700000/' \
-    -e 's/^tests\/fm-control-relaunch\.test\.sh 0$/tests\/fm-control-relaunch.test.sh 700000/' \
-    "$repo/bin/fm-test-run.sh"
+    -e 's/^\(portable-serial[[:space:]]tests\/fm-control\.test\.sh[[:space:]]\)1$/\1700000/' \
+    -e 's/^\(portable-serial[[:space:]]tests\/fm-supervision-host\.test\.sh[[:space:]]\)1$/\1700000/' \
+    -e 's/^\(portable-serial[[:space:]]tests\/fm-control-relaunch\.test\.sh[[:space:]]\)1$/\1700000/' \
+    "$repo/bin/fm-test-run.sh" "$repo/tests/manifests/weight-hints.tsv"
   out=$(bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1) && rc=0 || rc=$?
   expect_code 1 "$rc" "a multi-script shard above the target must be refused beside a larger lone script"
   assert_contains "$out" "packs 1400000ms above the 1200000ms target and beyond its own largest script (700000ms)" \
@@ -2533,22 +2533,22 @@ test_portable_serial_packing_budget_boundary() {
 shard_fixture_init() {
   local dir=$1 name weight=${2:-1} filler_weight=${3:-1}
   mkdir -p "$dir/bin" "$dir/tests"
-  cp "$RUNNER" "$dir/bin/fm-test-run.sh"
+  cp "$RUNNER" "$dir/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$dir/tests/"
   # Keep coverage fixtures independent of production duration growth.
-  python3 - "$dir/bin/fm-test-run.sh" "$weight" "$filler_weight" <<'PY' \
+  python3 - "$dir/tests/manifests/weight-hints.tsv" "$weight" "$filler_weight" <<'PY' \
     || fail "could not seed the fixture's measured timing input"
 from pathlib import Path
-import re, sys
-runner = Path(sys.argv[1])
-text = runner.read_text()
-start = text.index("portable_serial_weight_hints() {")
-end = text.index("\nEOF", start)
-text = text[:start] + re.sub(
-    r"(?m)^(tests/[^ ]+\.test\.sh) [0-9]+$",
-    lambda match: f"{match[1]} {sys.argv[2] if match[1] == 'tests/fm-copy-sweep.test.sh' else sys.argv[3]}",
-    text[start:end],
-) + text[end:]
-runner.write_text(text)
+import sys
+hints = Path(sys.argv[1])
+out = []
+for line in hints.read_text(encoding="utf-8").splitlines():
+    if line.startswith("portable-serial	"):
+        lane, script, _ = line.split("	", 2)
+        val = sys.argv[2] if script == "tests/fm-copy-sweep.test.sh" else sys.argv[3]
+        out.append(f"{lane}	{script}	{val}")
+    else:
+        out.append(line)
+hints.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY
   chmod +x "$dir/bin/fm-test-run.sh"
   for name in "$ROOT"/tests/*.test.sh; do
@@ -2754,7 +2754,7 @@ test_jobs_admits_a_concurrent_safe_family() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   : >"$tmp/executed"
-  cp "$RUNNER" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
+  cp -R "$ROOT/tests/manifests" "$repo/tests/" && cp "$RUNNER" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
     "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   # Execute the real admission/scheduler boundary without nesting unrelated
@@ -2802,7 +2802,7 @@ test_unmapped_new_test_never_inherits_family_concurrency() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-unmapped.XXXXXX")
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh"
   # Two members of the proven residual family, plus a test basename the family
@@ -2948,7 +2948,7 @@ test_per_script_timeout_bounds_a_hang() {
   runner="$repo/bin/fm-test-run.sh"
   hang=tests/fm-hang-fixture.test.sh
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$runner"
+  cp "$RUNNER" "$runner" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/fm-timeout-lib.sh"
   cp "$ROOT/bin/fm-duration.py" "$repo/bin/fm-duration.py"
@@ -3077,7 +3077,7 @@ test_each_script_runs_under_a_process_budget() {
   repo="$tmp/repo"
   fixture=tests/fm-budget-fixture.test.sh
   mkdir -p "$repo/bin" "$repo/tests" "$tmp/failing-ps" "$tmp/budget-ps"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
   cp "$ROOT/bin/fm-proc-budget.sh" "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cat >"$repo/$fixture" <<'SH'
@@ -3137,7 +3137,7 @@ test_changed_progress_guard_gives_slow_watcher_suites_headroom() {
   repo="$tmp/repo"
   script=tests/fm-watch-triage.test.sh
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
   cp "$ROOT/bin/fm-duration.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cat >"$repo/$script" <<'SH'
@@ -3170,7 +3170,7 @@ test_max_wall_ms_is_a_result_not_advice() {
   runner="$repo/bin/fm-test-run.sh"
   fast=tests/fm-budget-fixture.test.sh
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$runner"
+  cp "$RUNNER" "$runner" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cat >"$repo/$fast" <<'SH'
 #!/usr/bin/env bash
@@ -3227,7 +3227,7 @@ test_jobs_parallel_scheduler_and_failure_propagation() {
   c=tests/fm-lint.test.sh
   d=tests/fm-supervision-instructions.test.sh
   mkdir -p "$repo/bin" "$repo/tests" "$evidence" "$fake_bin"
-  cp "$RUNNER" "$runner"
+  cp "$RUNNER" "$runner" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
   cp "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cat >"$fake_bin/stat" <<'SH'
@@ -3549,3 +3549,4 @@ test_fm_lint_groups_partition_one_inventory() {
 }
 
 test_fm_lint_groups_partition_one_inventory
+
