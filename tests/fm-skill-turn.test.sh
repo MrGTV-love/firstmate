@@ -400,12 +400,20 @@ try {
   }
 
   // 7b. Replay and conflict hold for the first turn after more than 50 later turns
-  await runTurn(sel('s-long', 'L0'), { prompt: '/tdd first' });
+  const longOriginal = await runTurn(sel('s-long', 'L0'), { prompt: '/tdd first' });
   await Promise.all(Array.from({ length: 52 }, (_, i) => runTurn(sel('s-long', `L${i + 1}`), { prompt: `/tdd later ${i}` })));
   hitOrder = [];
   const longReplay = await runTurn(sel('s-long', 'L0'), { prompt: '/tdd first' });
   assert.equal(longReplay.json.idempotent_replay, true);
   assert.equal(hitOrder.length, 0);
+  // Picker state contract: a stored turn holds replay inputs only, and the replay gives the same context
+  assert.equal(longReplay.json.rendered_context, longOriginal.json.rendered_context);
+  assert.deepEqual(longReplay.json.deliveries, longOriginal.json.deliveries);
+  for (const record of Object.values(JSON.parse(fs.readFileSync(sessionFile('s-long'), 'utf8')).turns_by_id)) {
+    for (const derived of ['rendered_context', 'deliveries', 'degraded_banner', 'refused']) {
+      assert.ok(!JSON.stringify(record).includes(`"${derived}"`), `a stored turn holds ${derived}`);
+    }
+  }
   const longConflict = await runTurn(sel('s-long', 'L0'), { prompt: '/tdd changed' }, {}, true);
   assert.equal(longConflict.code, 2);
 
@@ -873,35 +881,57 @@ try {
   assert.ok(rankAsked.includes('late-pivot'), `the lower-ranked fresh skill was not shortlisted: ${rankAsked.join(' ')}`);
   assert.equal(rankAsked.length, 18);
 
-  // 30. When even name lists do not fit, Claude's context is a bounded summary that still names
-  //     selected skills, deactivated skills, and the degraded status and reason
+  // 30. When even name lists do not fit, Claude's context is a bounded summary. A pivot names the
+  //     deactivated and the selected skills. A degraded turn keeps the active skills, names the
+  //     degraded status and reason, and deactivates nothing.
   const longRoot = path.join(TMP, 'long-name-skills');
   const longName = (kind, i) => `${kind}-${String(i + 1).padStart(2, '0')}-${'n'.repeat(480)}`;
   const longActive = Array.from({ length: 18 }, (_, i) => longName('prior', i));
   const longMandatory = Array.from({ length: 6 }, (_, i) => longName('mandatory', i));
   longActive.forEach((name, i) => writeSkill(longRoot, `p${i}`, `name: ${name}\ndescription: Zebra crossing procedure.`, `# p${i}`));
   longMandatory.forEach((name, i) => writeSkill(longRoot, `m${i}`, `name: ${name}\ndescription: Quokka wombat ledger quokka wombat ledger audit.\nuser-invocable: false`, `# m${i}`));
-  const longArgs = (turn) => ['--session-id', 's-long-names', '--turn-id', turn, '--workspace', REPO, '--harness', 'claude', '--root', `long=${longRoot}`];
-  scoreOverride = Object.fromEntries(longActive.map((n) => [n, 0.9]));
-  const longFirst = await runWithRoots(longArgs('ln1'), { prompt: 'zebra crossing' });
-  assert.equal(longFirst.active_skills.length, 18);
-  assert.ok(longFirst.rendered_context.length <= 9500);
-  orMode = '503';
-  const longDegraded = await runWithRoots(longArgs('ln2'), { prompt: 'quokka wombat ledger' });
-  orMode = 'ok';
-  scoreOverride = { 'project-management': 0.91 };
+  const longArgs = (session, turn) => ['--session-id', session, '--turn-id', turn, '--workspace', REPO, '--harness', 'claude', '--root', `long=${longRoot}`];
+  const namedIn = (ctx, open, names) => names.filter((n) => ctx.split(open)[1]?.split('</')[0].includes(n)).length;
+  const longSecond = async (session, scores, outage) => {
+    scoreOverride = Object.fromEntries(longActive.map((n) => [n, 0.9]));
+    const first = await runWithRoots(longArgs(session, 'ln1'), { prompt: 'zebra crossing' });
+    assert.equal(first.active_skills.length, 18);
+    assert.ok(first.rendered_context.length <= 9500);
+    scoreOverride = scores;
+    orMode = outage;
+    const second = await runWithRoots(longArgs(session, 'ln2'), { prompt: 'quokka wombat ledger' });
+    assert.ok(second.rendered_context.length <= 9500, `${session}: context is ${second.rendered_context.length} characters`);
+    assert.ok(namedIn(second.rendered_context, '<active-skills delivery="read_required">', longMandatory) >= 5, `${session}: the summary names too few selected skills`);
+    assert.match(second.rendered_context, /\(\+\d+ more\)/);
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(sessionFile(session), 'utf8')).injected_skills), []);
+    return second;
+  };
+  const longPivot = await longSecond('s-long-names', { 'state::pivot_away': 0.9, ...Object.fromEntries(longMandatory.map((n) => [n, 0.9])) }, 'ok');
+  assert.equal(longPivot.status, 'picked');
+  assert.deepEqual([...longPivot.active_skills].sort(), longMandatory);
+  assert.equal(longPivot.deactivated_skills.length, 18);
+  assert.ok(namedIn(longPivot.rendered_context, '<deactivated-skills>', longActive) >= 5, 'the summary names too few deactivated skills');
+  assert.ok(!longPivot.rendered_context.includes('<skill-picker-notice'));
+  const longDegraded = await longSecond('s-long-names-degraded', {}, '503');
   const longCtx = longDegraded.rendered_context;
   assert.equal(longDegraded.status, 'degraded_outage');
-  assert.deepEqual([...longDegraded.active_skills].sort(), longMandatory);
-  assert.equal(longDegraded.deactivated_skills.length, 18);
-  assert.ok(longCtx.length <= 9500, `context is ${longCtx.length} characters`);
+  assert.deepEqual([...longDegraded.active_skills].sort(), [...longMandatory, ...longActive].sort());
+  assert.deepEqual(longDegraded.deactivated_skills, []);
+  assert.ok(!longCtx.includes('<deactivated-skills'));
   assert.match(longCtx, /<skill-picker-notice status="degraded">\n[^\n]*degraded_outage: typesafe_failed/);
   assert.equal(longDegraded.degraded_banner, longCtx.split('\n')[1]);
-  const namedIn = (open, names) => names.filter((n) => longCtx.split(open)[1]?.split('</')[0].includes(n)).length;
-  assert.ok(namedIn('<deactivated-skills>', longActive) >= 5, 'the summary names too few deactivated skills');
-  assert.ok(namedIn('<active-skills delivery="read_required">', longMandatory) >= 5, 'the summary names too few selected skills');
-  assert.match(longCtx, /\(\+\d+ more\)/);
-  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(sessionFile('s-long-names'), 'utf8')).injected_skills), []);
+
+  // 31. An outage is not a pivot: a long continuation keeps the active skill, on the turn and after it
+  const keepFirst = await runTurn(sel('s-keep', 'kp1'), { prompt: '/tdd start' });
+  assert.deepEqual(keepFirst.json.active_skills, ['tdd']);
+  const keepOutage = await runTurn(sel('s-keep', 'kp2'), { prompt: 'Continue implementing the retry helper with tests covering the timeout path described earlier' });
+  orMode = 'ok';
+  scoreOverride = { 'project-management': 0.91 };
+  assert.equal(keepOutage.json.status, 'degraded_outage');
+  assert.ok(keepOutage.json.active_skills.includes('tdd'), JSON.stringify(keepOutage.json.active_skills));
+  assert.deepEqual(keepOutage.json.deactivated_skills, []);
+  assert.ok(!keepOutage.json.rendered_context.includes('<deactivated-skills'));
+  assert.ok(JSON.parse(fs.readFileSync(sessionFile('s-keep'), 'utf8')).active_skills.includes('tdd'));
 
   assert.deepEqual(scanLeftovers(), []);
   console.log('RESILIENCE_V4_ALL_OK');

@@ -2,7 +2,7 @@
 // Per-turn zero-context skill picker CLI for Firstmate (Claude Code, omp, and future adapters).
 // Usage:
 //   node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>
-//        --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]
+//        --harness <claude|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]
 //        [--config-dir <dir>] [--state-dir <dir>] [--cache <path>] [--no-cache]
 //        [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]
 //        [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>] < turn.json
@@ -36,6 +36,7 @@
 //   Stage 2:  Single-call TypeSafe Jev multi-label noul verification -> OpenRouter fallback on
 //             5xx/429/timeout -> observable <mandatory-skill-candidate> near-miss notices.
 //   Stage 3:  Mandatory-preserving local degraded fallback on privacy withholding or dual outage.
+//             It keeps every prior active skill and deactivates none.
 //   Stage 4:  Delivery-time realpath + narrow-root + SHA-256 revalidation inside selectTurn(),
 //             compaction-aware inline deduplication, and atomic 0600 session-state commit.
 //             With --harness claude the whole context stays within 9,500 characters: bodies
@@ -437,7 +438,7 @@ function degradedBannerText(status, reason, loaded, skills, maxUnloaded = Infini
   const why = maxUnloaded === Infinity ? reason : String(reason).slice(0, 200);
   const some = (names, max) => [...names.slice(0, max), ...(names.length > max ? [`${names.length - Math.max(max, 0)} more not named here`] : [])].join(', ');
   let banner = loaded.length
-    ? `Local degraded skill selection (${status}: ${why}). Mandatory candidates loaded locally: ${some(loaded, maxLoaded)}.`
+    ? `Local degraded skill selection (${status}: ${why}). Prior active skills and mandatory candidates loaded locally: ${some(loaded, maxLoaded)}.`
     : `Local degraded skill selection (${status}: ${why}). Remote classifier unavailable; check applicable skills if needed.`;
   if (unloadedMandatory.length) {
     banner += `\nThese mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: ${some(unloadedMandatory, maxUnloaded)}.`;
@@ -716,7 +717,7 @@ export async function selectTurn(req, opts = {}) {
     };
 
     if (priorRecord) {
-      const result = deliver(priorRecord.targets, priorRecord.result);
+      const result = deliver(priorRecord.targets, priorRecord.fields);
       writeSessionStateAtomic(sessionFile, session);
       return { ...result, idempotent_replay: true };
     }
@@ -734,11 +735,12 @@ export async function selectTurn(req, opts = {}) {
     }
 
     const deliverAndCommit = (baseStatus, targets, extra = {}) => {
-      const result = deliver(targets, {
+      const fields = {
         base_status: baseStatus,
         near_miss_mandatory: extra.near_miss_mandatory || [],
         ...extra.meta,
-      });
+      };
+      const result = deliver(targets, fields);
 
       session.active_skills = result.active_skills;
       session.prior_turns = [
@@ -748,7 +750,7 @@ export async function selectTurn(req, opts = {}) {
       session.turns_by_id[req.turn_id] = {
         request_sha256: reqHash,
         targets: targets.map(({ name, entry_path, realpath, content_sha256, refusal }) => ({ name, entry_path, realpath, content_sha256, refusal })),
-        result,
+        fields: { ...fields, deactivated_skills: result.deactivated_skills },
       };
       writeSessionStateAtomic(sessionFile, session);
       return { ...result, idempotent_replay: false };
@@ -796,11 +798,9 @@ export async function selectTurn(req, opts = {}) {
           matched.push(h.skill.name);
         }
       }
-      if (!matched.length && priorActive.length && prompt.trim().split(/\s+/).length <= 8) {
-        for (const p of priorActive) if (!matched.includes(p)) matched.push(p);
-      }
+      for (const p of priorActive) if (!matched.includes(p)) matched.push(p);
       return deliverAndCommit(status, skillsNamed(matched), {
-        meta: { provider: 'local_degraded', reason, input_tokens: 0, output_tokens: 0 },
+        meta: { provider: 'local_degraded', reason, deactivated_skills: [], input_tokens: 0, output_tokens: 0 },
       });
     };
 
@@ -964,7 +964,7 @@ function printHelp() {
   process.stdout.write(
     'Usage:\n' +
     '  node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>\n' +
-    '       --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]\n' +
+    '       --harness <claude|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]\n' +
     '       [--config-dir <dir>] [--state-dir <dir>] [--cache <path>] [--no-cache]\n' +
     '       [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]\n' +
     '       [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>] < turn.json\n' +
