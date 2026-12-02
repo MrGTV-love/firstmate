@@ -346,6 +346,12 @@ JSON
   assert_grep 'FM_ISOLATION_SUMMARY total=2 failed=0 concurrency=1 ' "$tmp/run.out" \
     "without python3 the proof must run both proven candidates and claim no concurrency above one"
   grep -Fq 'tests/fm-np-serial.test.sh' "$tmp/run.out" && fail "without python3 the proof ran an unproven script"
+  rm -f "$repo/tests/fm-np-b.test.sh"
+  rc=0
+  PATH="$nopy" bash "$repo/bin/fm-test-isolation-proof.sh" --jobs 2 >"$tmp/gone.out" 2>"$tmp/gone.err" || rc=$?
+  [ "$rc" -eq 2 ] || fail "without python3 a declared candidate that is missing must refuse the proof, got $rc"
+  assert_grep 'tests/fm-np-b.test.sh' "$tmp/gone.err" "the refusal must name the missing declared candidate"
+  grep -Fq 'FM_ISOLATION_SUMMARY' "$tmp/gone.out" && fail "a proof with a missing declared candidate still reported a summary"
 
   local nopy_nojq stub_repo stub_json
   nopy_nojq="$tmp/no-python-no-jq"

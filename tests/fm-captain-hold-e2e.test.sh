@@ -7,7 +7,7 @@ ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=tests/lib.sh
 . "$SCRIPT_DIR/lib.sh"
 
-command -v tasks-axi >/dev/null 2>&1 || skip "tasks-axi is required"
+command -v tasks-axi >/dev/null 2>&1 || { echo "skip: tasks-axi not found"; exit 0; }
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/fm-hold-e2e.XXXXXX")
 cleanup() { rm -rf -- "$TMP"; }
@@ -59,7 +59,7 @@ long_reason="Should we ship (phase A) across all hosts now? $(printf 'detail-%.0
   --owner captain >/dev/null
 
 [ -f "$HOME_DIR/data/hold-ledger.json" ] || fail "hold-ledger.json was not created"
-perm=$(/usr/bin/stat -f %Lp "$HOME_DIR/data/hold-ledger.json" 2>/dev/null || stat -c %a "$HOME_DIR/data/hold-ledger.json")
+perm=$(stat -c %a "$HOME_DIR/data/hold-ledger.json" 2>/dev/null || stat -f %Lp "$HOME_DIR/data/hold-ledger.json")
 assert_equals "600" "$perm" "hold-ledger.json must have mode 0600"
 
 axi_list=$(tasks-axi list --file "$HOME_DIR/data/backlog.md" --fields hold_kind,hold_reason)
@@ -150,8 +150,50 @@ printf 'proceed\n' > "$TMP/decision.txt"
 "$ROOT/bin/fm-captain-hold.sh" answer e2e-ship --decision-file "$TMP/decision.txt" >/dev/null
 "$ROOT/bin/fm-captain-hold.sh" open e2e-ship && fail "answered hold stayed open"
 
-# 7. User-authored body lines survive every ledger projection: freeze, reconcile note, repaired answer, new work
+# A retention that teardown recorded but never applied is consumed by the close, not lost
 B="$HOME_DIR/data/backlog.md"
+pending_pr="https://github.com/example/repo/pull/7"
+tasks-axi add pend-ship "Ship pending" --kind ship --repo demo --file "$B" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" hold pend-ship --reason "Merge pending?" --boundary irreversible --if-no "Leave" >/dev/null
+bash -c '. "$1/bin/fm-backlog-transition-lib.sh"
+  fm_backlog_close_marker_stage "$2/pend-ship.backlog-close" pend-ship "$3" gen-pend "$2" 0 --retain --pr "$4"' \
+  _ "$ROOT" "$HOME_DIR/state" "$HOME_DIR/data" "$pending_pr" || fail "could not stage the pending retention"
+FM_SUPERVISION_ACTOR=branch "$ROOT/bin/fm-captain-hold.sh" answer pend-ship --decision-file "$TMP/decision.txt" >/dev/null \
+  || fail "a captain answer was refused by the supervision role guard"
+assert_equals "$pending_pr" "$(jq -r '.entries["pend-ship"].retained_deliverable.value' "$HOME_DIR/data/hold-ledger.json")" \
+  "the close lost the delivery link of a pending retention"
+assert_contains "$(tasks-axi show pend-ship --full --file "$B")" "$pending_pr" "the closed row lost the pending delivery link"
+
+# A released call keeps no gate on its queued row, and a typed reason is shown verbatim
+snap_row() { "$ROOT/bin/fm-fleet-snapshot.sh" --contribution-input | jq -c --arg id "$1" '.backlog.records[] | select(.id == $id)'; }
+literal_reason="fm-hold-v1:SGVsbG8="
+tasks-axi add rel-work "Release work" --kind ship --repo demo --file "$B" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" hold rel-work --reason "$literal_reason" --boundary spend --if-no "Leave" >/dev/null
+assert_equals "$literal_reason" "$(snap_row rel-work | jq -r '.hold_reason')" "a typed reason that looks like a legacy marker was decoded"
+"$ROOT/bin/fm-captain-hold.sh" answer rel-work --decision-file "$TMP/decision.txt" --release >/dev/null
+assert_equals "null null" "$(snap_row rel-work | jq -r '"\(.hold_reason) \(.hold_bucket)"')" \
+  "a released call still showed its answered question as a gate"
+
+# A freeform note with a Unicode line separator stays one record
+sep_note=$(printf 'checked\342\200\250e2e-ship')
+tasks-axi add sep-call "Separator call" --kind captain --repo demo --file "$B" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" hold sep-call --reason "Framing?" --boundary spend --if-no "Wait" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" bind sep-src >/dev/null
+sep_out=$(printf 'sep-call\t%s\n' "$sep_note" | "$ROOT/bin/fm-captain-hold.sh" reconcile-requests --source-id sep-src --source "e2e board")
+assert_contains "$sep_out" "reconcile-requests: created=1 skipped=0" "a line separator inside a note was read as a record boundary: $sep_out"
+
+# Without the backend, a hold read is an error, never a closed or empty answer
+mkdir -p "$TMP/no-axi"
+for tool in bash python3 dirname ps; do ln -sf "$(command -v "$tool")" "$TMP/no-axi/$tool"; done
+set +e
+PATH="$TMP/no-axi" "$ROOT/bin/fm-captain-hold.sh" open sep-call --identity >/dev/null 2>&1
+no_axi_open=$?
+PATH="$TMP/no-axi" "$ROOT/bin/fm-captain-hold.sh" query --view holds >/dev/null 2>&1
+no_axi_holds=$?
+set -e
+assert_equals "2 2" "$no_axi_open $no_axi_holds" "a missing tasks-axi must report an unreadable backlog"
+
+# 7. User-authored body lines survive every ledger projection: freeze, reconcile note, repaired answer, new work
 user_note="User note: keep me verbatim."
 body_of() { tasks-axi show "$1" --full --file "$B"; }
 tasks-axi add keep-notes "Keep the notes" --kind captain --repo firstmate --body "$user_note" --file "$B" >/dev/null

@@ -436,7 +436,7 @@ manifest_candidates() {
   local s found=0
   command -v jq >/dev/null 2>&1 || die "listing candidates without python3 requires jq"
   while IFS= read -r s; do
-    [ -f "$ROOT/$s" ] || continue
+    [ -f "$ROOT/$s" ] || die "declared candidate is missing: $s"
     printf '%s\n' "$s"
     found=1
   done < <(jq -r --arg pool "$POOL" '.tests | to_entries[]

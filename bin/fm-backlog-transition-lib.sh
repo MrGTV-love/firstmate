@@ -648,6 +648,31 @@ fm_backlog_mutate() {  # <data-dir> <verb> <id> [flag...]
   return "$command_status"
 }
 
+# Run bin/fm_hold_ledger.py under the same optional FM_TASKS_AXI_TIMEOUT bound
+# as fm_tasks_axi, because its callers hold a task lock across the call. Must be
+# the last command of a subshell. FM_BACKLOG_TRANSITION_ERROR names the failure
+# from the staged diagnostics file; only a wedge the ledger itself reported
+# latches FM_BACKLOG_ROW_SHOW_WEDGED, never the bound expiring.
+fm_backlog_hold_ledger() {  # <ledger-arg...>
+  local bound=${FM_TASKS_AXI_TIMEOUT:-}
+  if [ -z "$bound" ]; then
+    exec python3 -I "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm_hold_ledger.py" "$@"
+  fi
+  fm_exec_timed "$bound" "$bound" python3 -I "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm_hold_ledger.py" "$@"
+}
+
+fm_backlog_hold_ledger_error() {  # <status> <diagnostics-file> <verb> <id>
+  FM_BACKLOG_TRANSITION_ERROR=$(sed -n '1p' "$2" 2>/dev/null)
+  FM_BACKLOG_TRANSITION_ERROR=${FM_BACKLOG_TRANSITION_ERROR#fm-captain-hold: }
+  if [ -n "$FM_BACKLOG_TRANSITION_ERROR" ]; then
+    [ "$1" -ne 124 ] || FM_BACKLOG_ROW_SHOW_WEDGED=1
+  elif fm_tasks_axi_timeout_expired "$1" && [ -n "${FM_TASKS_AXI_TIMEOUT:-}" ]; then
+    FM_BACKLOG_TRANSITION_ERROR="$3 $4 did not finish within ${FM_TASKS_AXI_TIMEOUT}s"
+  else
+    FM_BACKLOG_TRANSITION_ERROR="$3 $4 failed"
+  fi
+}
+
 fm_backlog_new_work_transition() {
   local data=$1 id=$2 target_state=$3 status snap saved_error rc=0 home_dir compat_hint=""
   shift 3
@@ -661,14 +686,11 @@ fm_backlog_new_work_transition() {
     FM_BACKLOG_TRANSITION_ERROR="cannot stage the task body of $id"
     return 1
   }
-  FM_HOME="${FM_HOME:-$home_dir}" FM_DATA_OVERRIDE="$data" FM_TASKS_AXI_COMPATIBLE="$compat_hint" \
-    python3 -I "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm_hold_ledger.py" \
-    prepare-new-work "$id" --target-state "$target_state" --snapshot-out "$snap" >/dev/null 2>"$snap.err" || rc=$?
+  ( FM_HOME="${FM_HOME:-$home_dir}" FM_DATA_OVERRIDE="$data" FM_TASKS_AXI_COMPATIBLE="$compat_hint" \
+      fm_backlog_hold_ledger prepare-new-work "$id" --target-state "$target_state" --snapshot-out "$snap" \
+  ) >/dev/null 2>"$snap.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
-    [ "$rc" -ne 124 ] || FM_BACKLOG_ROW_SHOW_WEDGED=1
-    FM_BACKLOG_TRANSITION_ERROR=$(sed -n '1p' "$snap.err" 2>/dev/null)
-    FM_BACKLOG_TRANSITION_ERROR=${FM_BACKLOG_TRANSITION_ERROR#fm-captain-hold: }
-    [ -n "$FM_BACKLOG_TRANSITION_ERROR" ] || FM_BACKLOG_TRANSITION_ERROR="prepare-new-work $id failed"
+    fm_backlog_hold_ledger_error "$rc" "$snap.err" prepare-new-work "$id"
     rm -f -- "$snap" "$snap.err"
     return "$rc"
   fi
@@ -676,12 +698,12 @@ fm_backlog_new_work_transition() {
   status=$?
   if [ "$status" -ne 0 ] && [ -s "$snap" ]; then
     saved_error=$FM_BACKLOG_TRANSITION_ERROR
-    if ! FM_HOME="${FM_HOME:-$home_dir}" FM_DATA_OVERRIDE="$data" FM_TASKS_AXI_COMPATIBLE="$compat_hint" \
-        python3 -I "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm_hold_ledger.py" \
-        prepare-new-work "$id" --target-state "$target_state" --restore "$snap" >/dev/null 2>"$snap.err"; then
-      rc=$(sed -n '1p' "$snap.err" 2>/dev/null)
-      rc=${rc#fm-captain-hold: }
-      FM_BACKLOG_TRANSITION_ERROR="${saved_error:+$saved_error; }${rc:-could not restore prior drop provenance}"
+    ( FM_HOME="${FM_HOME:-$home_dir}" FM_DATA_OVERRIDE="$data" FM_TASKS_AXI_COMPATIBLE="$compat_hint" \
+        fm_backlog_hold_ledger prepare-new-work "$id" --target-state "$target_state" --restore "$snap" \
+    ) >/dev/null 2>"$snap.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      fm_backlog_hold_ledger_error "$rc" "$snap.err" "restoring prior drop provenance of" "$id"
+      FM_BACKLOG_TRANSITION_ERROR="${saved_error:+$saved_error; }$FM_BACKLOG_TRANSITION_ERROR"
     else
       FM_BACKLOG_TRANSITION_ERROR=$saved_error
     fi
@@ -803,15 +825,10 @@ fm_backlog_retain() {  # <data-dir> <id> [flag...]
     FM_BACKLOG_TRANSITION_ERROR="cannot stage retain diagnostics"
     return 1
   }
-  FM_HOME="${FM_HOME:-$home_dir}" FM_DATA_OVERRIDE="$data" \
-    python3 -I "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm_hold_ledger.py" \
-    retain-deliverable "$id" "$@" >/dev/null 2>"$err_tmp" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    [ "$rc" -ne 124 ] || FM_BACKLOG_ROW_SHOW_WEDGED=1
-    FM_BACKLOG_TRANSITION_ERROR=$(sed -n '1p' "$err_tmp" 2>/dev/null)
-    FM_BACKLOG_TRANSITION_ERROR=${FM_BACKLOG_TRANSITION_ERROR#fm-captain-hold: }
-    [ -n "$FM_BACKLOG_TRANSITION_ERROR" ] || FM_BACKLOG_TRANSITION_ERROR="retain-deliverable $id failed"
-  fi
+  ( FM_HOME="${FM_HOME:-$home_dir}" FM_DATA_OVERRIDE="$data" \
+      fm_backlog_hold_ledger retain-deliverable "$id" "$@" \
+  ) >/dev/null 2>"$err_tmp" || rc=$?
+  [ "$rc" -eq 0 ] || fm_backlog_hold_ledger_error "$rc" "$err_tmp" retain-deliverable "$id"
   rm -f -- "$err_tmp"
   return "$rc"
 }

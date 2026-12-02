@@ -54,13 +54,6 @@ from fm_slack import CALL, CUTOFF_JOIN, SAFE_ERRORS, SCRUB_MARK, DeadlineSpent, 
 from fm_slack_replay import Replay
 
 ROOT = Path(__file__).resolve().parent
-try:
-    if (ROOT / 'fm_hold_ledger.py').is_file():
-        import fm_hold_ledger as _HOLD_LEDGER
-    else:
-        _HOLD_LEDGER = None
-except ImportError:
-    _HOLD_LEDGER = None
 SOURCE = 'slack-dm'
 CHECK_ID = 'slack'
 # The second person's own standing check: the watcher runs check scripts one after another and delivers each one's output when it exits, so their work runs in
@@ -1872,31 +1865,7 @@ class Watch:
             return None
         return result.stdout.strip()
 
-    def _hold_ledger(self):
-        if _HOLD_LEDGER is None:
-            return None
-        home = self.home
-        state_dir = self.root.parent if hasattr(self, 'root') else path_setting('FM_STATE_OVERRIDE', home / 'state')
-        ctx = _HOLD_LEDGER.HomeContext(
-            fm_home=home,
-            data_dir=path_setting('FM_DATA_OVERRIDE', home / 'data'),
-            state_dir=state_dir,
-            config_dir=path_setting('FM_CONFIG_OVERRIDE', home / 'config'),
-        )
-        return _HOLD_LEDGER.HoldLedger(ctx)
-
     def probe(self, key):
-        ledger = self._hold_ledger()
-        if ledger is not None:
-            try:
-                view = ledger.inspect(_HOLD_LEDGER.LedgerQuery(view='open', task_id=key, identity=True))
-            except _HOLD_LEDGER.HoldLedgerError as exc:
-                if exc.exit_code == 124:
-                    raise SlackError('open_probe_failed') from None
-                return 2, 'unknown'
-            if view.exit_code not in (0, 1, 2):
-                raise SlackError('open_probe_failed')
-            return view.exit_code, str(view.payload.get('identity') or 'unknown')
         result = run('fm-captain-hold.sh', 'open', key, '--identity')
         if result.returncode not in (0, 1, 2):
             raise SlackError('open_probe_failed')
@@ -1913,36 +1882,26 @@ class Watch:
         return 'unknown'
 
     def backlog(self):
-        ledger = self._hold_ledger()
-        if ledger is not None:
-            try:
-                view = ledger.inspect(_HOLD_LEDGER.LedgerQuery(view='holds'))
-            except _HOLD_LEDGER.HoldLedgerError:
-                raise SlackError('backlog_unavailable') from None
-            records = []
-            for item in view.payload.get('holds', []):
-                records.append({
-                    'id': item['task_id'],
-                    'structured': True,
-                    'title': item.get('title', ''),
-                    'state': item.get('state', 'queued'),
-                    'hold_kind': item.get('hold_kind'),
-                    'hold_bucket': item.get('hold_bucket'),
-                    'hold_set': item.get('hold_set'),
-                    'hold_reason': item.get('reason', ''),
-                    'hold_until': item.get('until'),
-                    'unresolved_blocker_ids': item.get('unresolved_blocker_ids', []),
-                    'card_fields': item.get('card_fields') or {},
-                    'body_lines': item.get('body_lines', []),
-                })
-            return records
-        result = run('fm-fleet-snapshot.sh', '--contribution-input')
+        result = run('fm-captain-hold.sh', 'query', '--view', 'holds')
         if result.returncode:
             raise SlackError('backlog_unavailable')
-        snapshot = json.loads(result.stdout)
-        if not snapshot.get('backlog', {}).get('present'):
-            return []
-        return snapshot['backlog'].get('records', [])
+        records = []
+        for item in json.loads(result.stdout).get('holds', []):
+            records.append({
+                'id': item['task_id'],
+                'structured': True,
+                'title': item.get('title', ''),
+                'state': item.get('state', 'queued'),
+                'hold_kind': item.get('hold_kind'),
+                'hold_bucket': item.get('hold_bucket'),
+                'hold_set': item.get('hold_set'),
+                'hold_reason': item.get('reason', ''),
+                'hold_until': item.get('until'),
+                'unresolved_blocker_ids': item.get('unresolved_blocker_ids', []),
+                'card_fields': item.get('card_fields') or {},
+                'body_lines': item.get('body_lines', []),
+            })
+        return records
 
     def board(self):
         path = self.home / '.lavish/bearings-board.html'

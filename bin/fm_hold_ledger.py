@@ -462,6 +462,7 @@ class ResolveRequest:
     key_answers: Sequence[tuple[str, ...]] = ()
     owner_id: str | None = None
     key: str | None = None
+    expected_identity: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1192,7 +1193,10 @@ def _publish_parent_channel(context: HomeContext, task_id: str, occurrence: int,
     if proc.returncode in (0, 1):
         return True
     if proc.stderr:
-        sys.stderr.write(proc.stderr)
+        sys.stderr.write(proc.stderr if proc.stderr.endswith("\n") else proc.stderr + "\n")
+    sys.stderr.write(
+        f"actionable: captain hold {task_id} is recorded in this home but its {verb} line did not reach the parent channel (rc={proc.returncode})\n"
+    )
     return False
 
 
@@ -1201,10 +1205,8 @@ def _deliverable_ledger_args(deliverable: RetainedDeliverable | None) -> tuple[s
         return "none", ""
     if deliverable.kind == "report":
         return "report", ""
-    if deliverable.kind == "pr":
+    if deliverable.kind in ("pr", "gerrit"):
         return "merged_pr", deliverable.value
-    if deliverable.kind == "gerrit":
-        return "local_main", ""
     if deliverable.kind == "dropped":
         return "drop_file", ""
     if deliverable.kind == "bundle":
@@ -1553,16 +1555,19 @@ class TasksAxiBacklogAdapter:
         if hint == "1":
             self._checked_compatible = True
             return
-        ver_proc = subprocess.run(["tasks-axi", "--version"], capture_output=True, text=True, check=False)
+        try:
+            ver_proc = subprocess.run(["tasks-axi", "--version"], capture_output=True, text=True, check=False)
+            upd_proc = subprocess.run(["tasks-axi", "update", "--help"], capture_output=True, text=True, check=False)
+            mv_proc = subprocess.run(["tasks-axi", "mv", "--help"], capture_output=True, text=True, check=False)
+        except FileNotFoundError as exc:
+            raise BacklogUnavailableError("tasks-axi is not installed on PATH") from exc
         if ver_proc.returncode != 0:
             raise BacklogUnavailableError("compatible tasks-axi is required")
         m = re.search(r"(\d+)\.(\d+)\.(\d+)", ver_proc.stdout or "")
         if not m or tuple(int(g) for g in m.groups()) < (0, 2, 6):
             raise BacklogUnavailableError("compatible tasks-axi is required")
-        upd_proc = subprocess.run(["tasks-axi", "update", "--help"], capture_output=True, text=True, check=False)
         if upd_proc.returncode != 0 or "--archive-body" not in (upd_proc.stdout + upd_proc.stderr):
             raise BacklogUnavailableError("compatible tasks-axi is required")
-        mv_proc = subprocess.run(["tasks-axi", "mv", "--help"], capture_output=True, text=True, check=False)
         if mv_proc.returncode != 0 or "[<id>...]" not in (mv_proc.stdout + mv_proc.stderr):
             raise BacklogUnavailableError("compatible tasks-axi is required")
         self._checked_compatible = True
@@ -1617,10 +1622,10 @@ class TasksAxiBacklogAdapter:
             ) from exc
 
     def _show_raw(self, task_id: str) -> str | None:
-        self._ensure_compatible()
         _, backend, backlog_file = self._addressing()
         if backend == "markdown" and backlog_file is not None and not os.path.lexists(backlog_file):
             return None
+        self._ensure_compatible()
         proc = self._run_axi(["show", task_id, "--full"], bounded=True)
         out = _strip_ansi(proc.stdout or "")
         err = _strip_ansi(proc.stderr or "")
@@ -1670,10 +1675,10 @@ class TasksAxiBacklogAdapter:
         return self._row_from_show(raw)
 
     def _list_toon_dicts(self, fields: str, *, state_filter: str | None = None) -> list[dict[str, str]]:
-        self._ensure_compatible()
         _, backend, backlog_file = self._addressing()
         if backend == "markdown" and backlog_file is not None and not os.path.lexists(backlog_file):
             return []
+        self._ensure_compatible()
         args = ["list"]
         if state_filter:
             args.extend(["--state", state_filter])
@@ -1845,7 +1850,7 @@ class TasksAxiBacklogAdapter:
             if deliverable.kind == "report":
                 if _artifact_supported(task_id, deliverable):
                     self._run_axi(["update", task_id, "--report", deliverable.value])
-                done_args.extend(["--report", deliverable.value])
+                    done_args.extend(["--report", deliverable.value])
             elif deliverable.kind == "pr":
                 if _artifact_supported(task_id, deliverable):
                     self._run_axi(["update", task_id, "--pr", deliverable.value])
@@ -1968,50 +1973,73 @@ class TasksAxiBacklogAdapter:
             derived = f"{origin}-decision-{entry_key}"
             if derived != entry_key:
                 candidates.append(derived)
-        proc = subprocess.run(["bd", "list", "--all", "--json"], cwd=str(root), capture_output=True, text=True, check=False)
-        if proc.returncode == 0 and proc.stdout.strip():
-            try:
-                rows = json.loads(proc.stdout)
-            except json.JSONDecodeError as exc:
-                raise HoldLedgerError(
-                    f"the beads graph scan for the migrated hold of {entry_key} could not be parsed",
-                    exit_code=2,
-                ) from exc
-            matched_ids: list[str] = []
-            for cand in candidates:
-                exact = f"migrated from data/backlog.md id {cand}"
-                dated = f"migrated from data/backlog.md id {cand} on "
-                for r in rows if isinstance(rows, list) else ():
-                    notes = (r.get("notes") or "") if isinstance(r, dict) else ""
-                    if any(line == exact or line.startswith(dated) for line in notes.splitlines()):
-                        rid = r.get("id")
-                        if isinstance(rid, str) and rid:
-                            matched_ids.append(rid)
-            if len(matched_ids) > 1:
-                raise HoldLedgerError(
-                    f"the migrated hold of {entry_key} is ambiguous: {len(matched_ids)} rows carry its marker line",
-                    exit_code=2,
+        toml_path = root / ".tasks.toml"
+        settings = _read_beads_settings(toml_path)
+        bd_bin = settings.get("binary") or "bd"
+        bd_path = settings.get("path") or ""
+        if not bd_path:
+            raise HoldLedgerError(
+                f"the beads backend carries no graph path in {toml_path}, so a migrated hold cannot be found",
+                exit_code=2,
+            )
+        graph = Path(bd_path) if Path(bd_path).is_absolute() else root / bd_path
+        bd_env = dict(os.environ)
+        bd_env["BEADS_DIR"] = str(graph)
+        try:
+            proc = subprocess.run(
+                [bd_bin, "list", "--all", "--json"], cwd=str(root), env=bd_env, capture_output=True, text=True, check=False
+            )
+        except FileNotFoundError as exc:
+            raise HoldLedgerError(
+                f"the beads binary {bd_bin} is not on PATH, so a migrated hold cannot be found", exit_code=2
+            ) from exc
+        if proc.returncode != 0:
+            raise HoldLedgerError(
+                f"reading the beads graph at {graph} failed ({_sanitize_field((proc.stderr or '')[:200])}), so a migrated hold cannot be found",
+                exit_code=2,
+            )
+        try:
+            rows = json.loads(proc.stdout) if proc.stdout.strip() else []
+        except json.JSONDecodeError as exc:
+            raise HoldLedgerError(
+                f"the beads graph scan for the migrated hold of {entry_key} could not be parsed",
+                exit_code=2,
+            ) from exc
+        matched_ids: list[str] = []
+        for cand in candidates:
+            exact = f"migrated from data/backlog.md id {cand}"
+            dated = f"migrated from data/backlog.md id {cand} on "
+            for r in rows if isinstance(rows, list) else ():
+                notes = (r.get("notes") or "") if isinstance(r, dict) else ""
+                if any(line == exact or line.startswith(dated) for line in notes.splitlines()):
+                    rid = r.get("id")
+                    if isinstance(rid, str) and rid:
+                        matched_ids.append(rid)
+        if len(matched_ids) > 1:
+            raise HoldLedgerError(
+                f"the migrated hold of {entry_key} is ambiguous: {len(matched_ids)} rows carry its marker line",
+                exit_code=2,
+            )
+        if len(matched_ids) == 1:
+            raw = self._show_raw(matched_ids[0])
+            if raw is not None:
+                row = self._row_from_show(raw)
+                fields = self._parse_show_fields(raw)
+                return (
+                    _entry_from_legacy_fields(
+                        task_id=row.id,
+                        title=row.title,
+                        repo=row.repo or "firstmate",
+                        kind=row.kind or "captain",
+                        active=(row.state != "done" and row.hold_kind == "captain"),
+                        until=row.hold_until,
+                        raw_reason=fields.get("hold_reason", ""),
+                        raw_body=fields.get("body", ""),
+                    ),
+                    "migrated-note",
                 )
-            if len(matched_ids) == 1:
-                raw = self._show_raw(matched_ids[0])
-                if raw is not None:
-                    row = self._row_from_show(raw)
-                    fields = self._parse_show_fields(raw)
-                    return (
-                        _entry_from_legacy_fields(
-                            task_id=row.id,
-                            title=row.title,
-                            repo=row.repo or "firstmate",
-                            kind=row.kind or "captain",
-                            active=(row.state != "done" and row.hold_kind == "captain"),
-                            until=row.hold_until,
-                            raw_reason=fields.get("hold_reason", ""),
-                            raw_body=fields.get("body", ""),
-                        ),
-                        "migrated-note",
-                    )
         # Prefixed id check under [beads] prefix in .tasks.toml
-        prefix = _read_beads_prefix(root / ".tasks.toml")
+        prefix = settings.get("prefix", "")
         if prefix:
             pref_matches: list[tuple[str, BacklogRow, dict[str, str]]] = []
             for cand in candidates:
@@ -2319,17 +2347,51 @@ def _read_markdown_archive_setting(toml_path: Path) -> str:
     return value
 
 
-def _read_beads_prefix(toml_path: Path) -> str:
+def _read_beads_settings(toml_path: Path) -> dict[str, str]:
     if not toml_path.is_file():
-        return ""
+        return {}
     try:
-        doc = tomllib.loads(toml_path.read_text(encoding="utf-8"))
-        beads = doc.get("beads")
-        if isinstance(beads, dict) and isinstance(beads.get("prefix"), str):
-            return beads["prefix"].strip()
+        beads = tomllib.loads(toml_path.read_text(encoding="utf-8")).get("beads")
     except Exception:
-        pass
-    return ""
+        return {}
+    if not isinstance(beads, dict):
+        return {}
+    return {
+        key: beads[key].strip()
+        for key in ("prefix", "path", "binary")
+        if isinstance(beads.get(key), str) and beads[key].strip()
+    }
+
+
+def _legacy_text_for_digest(tail: str, digest: str) -> str:
+    pos_s = 0
+    while True:
+        cut = tail.find("\n\n", pos_s)
+        cand = tail if cut < 0 else tail[:cut]
+        if _sha256_text(cand) == digest:
+            return cand
+        if cut < 0:
+            return tail.split("\n\n", 1)[0]
+        pos_s = cut + 1
+
+
+def _deliverable_from_legacy_item(item: str) -> RetainedDeliverable:
+    for prefix, kind in (("report ", "report"), ("PR ", "pr"), ("Gerrit change ", "gerrit")):
+        if item.startswith(prefix):
+            return RetainedDeliverable(kind, item[len(prefix) :], "")  # type: ignore[arg-type]
+    return _deliverable_from_flag("--note", item, "")
+
+
+def _deliverable_from_flag(flag: str, value: str, recorded_at: str) -> RetainedDeliverable:
+    if flag == "--report":
+        return RetainedDeliverable("report", value, recorded_at)
+    if flag == "--pr":
+        return RetainedDeliverable("gerrit" if _is_gerrit_url(value) else "pr", value, recorded_at)
+    if value == "dropped":
+        return RetainedDeliverable("dropped", value, recorded_at)
+    if value.startswith("preserved in bundle "):
+        return RetainedDeliverable("bundle", value, recorded_at)
+    return RetainedDeliverable("note", value, recorded_at)
 
 
 def _decode_legacy_reason(raw_reason: str) -> str:
@@ -2573,26 +2635,23 @@ def _entry_from_legacy_fields(
         m_wb = re.search(r"^Withdrawn by: moot under the recorded captain ruling (\S+)\s*$", block_text, re.M)
         if m_wb:
             ruling_id = m_wb.group(1).strip()
+        delay_event: dict[str, Any] | None = None
+        for header_line in block_lines:
+            if not header_line.strip():
+                break
+            if header_line.startswith("Captain hold delay: "):
+                try:
+                    planned = json.loads(header_line[len("Captain hold delay: ") :])
+                except json.JSONDecodeError:
+                    planned = None
+                if isinstance(planned, dict) and planned.get("kind") == "delay" and planned.get("hold_id") == task_id:
+                    delay_event = planned
+                break
         answer_text = ""
         for hdr in ("Captain decision:\n", "Reconciliation evidence:\n", "Withdrawal evidence:\n"):
             if hdr in block_text:
                 tail = block_text.split(hdr, 1)[1].rstrip("\n")
-                # Check double-newline sections matching digest if possible
-                if digest:
-                    pos_s = 0
-                    matched = ""
-                    while True:
-                        cut = tail.find("\n\n", pos_s)
-                        cand = tail if cut < 0 else tail[:cut]
-                        if _sha256_text(cand) == digest:
-                            matched = cand
-                            break
-                        if cut < 0:
-                            break
-                        pos_s = cut + 1
-                    answer_text = matched or tail.split("\n\n", 1)[0]
-                else:
-                    answer_text = tail
+                answer_text = _legacy_text_for_digest(tail, digest) if digest else tail
                 break
         resolutions.append(
             HoldResolution(
@@ -2604,10 +2663,37 @@ def _entry_from_legacy_fields(
                 answered_by=answered_by,
                 text=answer_text,
                 ruling_id=ruling_id,
+                delay_event=delay_event,
             )
         )
     # Stored in chronological order (oldest first, newest last)
     resolutions_chrono = tuple(reversed(resolutions))
+    notes: list[ReconcileNote] = []
+    for i, line in enumerate(lines[:-1]):
+        if not line.startswith("Captain hold reconciled: "):
+            continue
+        m_note = re.match(r"^Reconcile request: (\S*) \| (.*) \| note digest: ([0-9a-f]{64})$", lines[i + 1])
+        if not m_note:
+            continue
+        note_lines: list[str] = []
+        for tail_line in lines[i + 2 :]:
+            if tail_line.startswith("Captain hold reconciled: "):
+                break
+            note_lines.append(tail_line)
+        notes.append(
+            ReconcileNote(
+                at=line[len("Captain hold reconciled: ") :].strip(),
+                requested_at=m_note.group(1),
+                source=m_note.group(2),
+                digest=m_note.group(3),
+                text=_legacy_text_for_digest("\n".join(note_lines).rstrip("\n"), m_note.group(3)),
+            )
+        )
+    retained: RetainedDeliverable | None = None
+    for line in lines:
+        if line.startswith("Deliverable of the finished work: "):
+            item = line[len("Deliverable of the finished work: ") :].split("; ", 1)[0]
+            retained = _deliverable_from_legacy_item(item) if item else None
     reason = _decode_legacy_reason(raw_reason)
     if not reason and raw_body:
         for bline in raw_body.splitlines():
@@ -2630,8 +2716,8 @@ def _entry_from_legacy_fields(
         recommendation=rec,
         frozen_project=frozen,
         resolutions=resolutions_chrono,
-        reconcile_notes=(),
-        retained_deliverable=None,
+        reconcile_notes=tuple(notes),
+        retained_deliverable=retained,
         historical_deliverables=(),
     )
 
@@ -2760,7 +2846,7 @@ class HoldLedger:
             if hydrated is not None:
                 h_entry, how = hydrated
                 if h_entry.task_id:
-                    entries.setdefault(h_entry.task_id, h_entry)
+                    h_entry = entries.setdefault(h_entry.task_id, h_entry)
                 return h_entry, how
         # Migrated note / prefix scan (Beads) after direct candidates
         hydrated = self.backlog.hydrate_legacy(
@@ -2769,7 +2855,7 @@ class HoldLedger:
         if hydrated is not None:
             h_entry, how = hydrated
             if h_entry.task_id:
-                entries.setdefault(h_entry.task_id, h_entry)
+                h_entry = entries.setdefault(h_entry.task_id, h_entry)
             return h_entry, how
         if allow_archive:
             raise HoldLedgerError(f"captain-held task {raw_entry} is absent from this home's configured backlog")
@@ -2783,6 +2869,13 @@ class HoldLedger:
             return entries[task_id], "ledger"
         hydrated = self.backlog.hydrate_legacy(task_id, origin=origin, allow_archive=allow_archive)
         return hydrated
+
+    def _canonical_task_id(self, label: str, raw_id: str) -> str:
+        task_id = _validate_slug(label, raw_id)
+        row = self.backlog.probe(task_id)
+        if row is None or not row.id or row.id == task_id:
+            return task_id
+        return _validate_slug(label, row.id)
 
     def _occurrence_for_open_hold(self, entry: HoldEntry) -> int:
         res_count = len(entry.resolutions)
@@ -2799,7 +2892,7 @@ class HoldLedger:
 
     def hold(self, req: HoldRequest) -> HoldEntry:
         """Register or refresh a captain hold or declare a frozen project."""
-        task_id = _validate_slug("task-id", req.task_id)
+        task_id = self._canonical_task_id("task-id", req.task_id)
 
         # Freeze-only path (`fm-captain-hold.sh freeze <id> --project <project>`)
         if req.freeze_project is not None and req.reason is None:
@@ -2912,6 +3005,8 @@ class HoldLedger:
                     if isinstance(self.backlog, TasksAxiBacklogAdapter):
                         _append_fleet_ledger(self.context, "filed", task_id, repo, "captain", "")
                     row = self.backlog.probe(task_id)
+                    if row is not None and row.id:
+                        task_id = row.id
 
                 latest_resolved = entry.resolutions[-1].resolves_hold_set if (entry and entry.resolutions) else None
                 if not preserve_hold_set or not (entry and entry.hold_set):
@@ -3007,7 +3102,7 @@ class HoldLedger:
                 raise HoldLedgerError(f"--{label}-file is required")
             if not os.path.isfile(file_path):
                 raise HoldLedgerError(f"{label} file does not exist: {file_path}")
-            raw = file_path.read_text(encoding="utf-8").rstrip("\n")
+            raw = file_path.read_bytes().decode("utf-8").rstrip("\n")
         if not raw:
             raise HoldLedgerError(f"{label} file must not be empty")
         if len(raw.encode("utf-8")) > _MAX_DECISION_BYTES:
@@ -3016,9 +3111,8 @@ class HoldLedger:
 
     def _resolve_answer_single(self, req: ResolveRequest) -> ResolveResult:
         assert req.task_id is not None
-        task_id = _validate_slug("task-id", req.task_id)
+        task_id = self._canonical_task_id("task-id", req.task_id)
         decision_text, digest = self._load_text_and_digest(req.decision_file, req.text, label="decision")
-        _forbid_branch_if_needed(self.context, "decision answer (captain-hold answer)")
 
         with _control_lock(self.context, task_id), self._ledger_tx() as entries:
             row = self.backlog.probe(task_id)
@@ -3031,6 +3125,10 @@ class HoldLedger:
                 hydrated = self.backlog.hydrate_legacy(task_id)
                 if hydrated is not None:
                     entry = hydrated[0]
+            if req.expected_identity is not None and (entry.lifecycle_identity if entry else "#0") != req.expected_identity:
+                raise HoldLedgerError(
+                    f"task {task_id} was held again or resolved after this answer was read; the answer was not applied"
+                )
 
             release = req.release
             if req.auto_release and row.state != "done":
@@ -3122,9 +3220,7 @@ class HoldLedger:
                             f"task {task_id} records this resolution with mode {latest_res.mode}; it is not a captain-answer replay"
                         )
                     assert entry is not None
-                    replay = True
                     res_obj = latest_res
-                    pending_entry = entry
                     final_entry = replace(
                         entry,
                         active=False,
@@ -3136,7 +3232,6 @@ class HoldLedger:
                         raise HoldLedgerError(
                             f"task {task_id} records a different resolution for this hold; an interrupted answer retries only with the same decision and close mode"
                         )
-                    replay = False
                     occ = existing_count + 1
                     res_obj = self._build_resolution(
                         entry, task_id, occ, outcome, digest, decision_text, answer_source=None
@@ -3152,10 +3247,12 @@ class HoldLedger:
                     entries[task_id] = pending_entry
                     self._flush_entries(entries)
 
+                if not release:
+                    final_entry = self._with_pending_retention(task_id, final_entry)
                 unblock_notes = self._apply_answer_backend(task_id, final_entry, entry, release=release)
                 entries[task_id] = final_entry
                 self._flush_entries(entries)
-                if not replay and isinstance(self.backlog, TasksAxiBacklogAdapter):
+                if isinstance(self.backlog, TasksAxiBacklogAdapter):
                     if not release:
                         ev, pr = _deliverable_ledger_args(final_entry.retained_deliverable)
                         _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
@@ -3249,14 +3346,13 @@ class HoldLedger:
             if label:
                 lines.append(f"Answer as shown to the captain: {label}")
             decision_text = "\n".join(lines)
-            digest = _sha256_text(decision_text)
 
             legacy_key = ""
             if task_id != key:
                 legacy_key = key
             elif (not origin or origin == _BINDING_ANY) and "-decision-" in task_id:
                 legacy_key = task_id.split("-decision-", 1)[1]
-            legacy_digest = ""
+            legacy_text = ""
             if legacy_key:
                 l_lines = [
                     f"Captain answered this decision through {source}.",
@@ -3265,7 +3361,7 @@ class HoldLedger:
                 ]
                 if label:
                     l_lines.append(f"Answer as shown to the captain: {label}")
-                legacy_digest = _sha256_text("\n".join(l_lines))
+                legacy_text = "\n".join(l_lines)
 
             row = self.backlog.probe(task_id)
             if row is None:
@@ -3274,35 +3370,17 @@ class HoldLedger:
                 continue
 
             latest_res = entry.resolutions[-1] if entry.resolutions else None
-            if latest_res is not None and (
-                latest_res.digest == digest or (legacy_digest and latest_res.digest == legacy_digest)
-            ):
-                try:
-                    sub_res = self._resolve_answer_single(
-                        ResolveRequest(
-                            mode="answer",
-                            task_id=task_id,
-                            text=decision_text,
-                            release=release,
-                            auto_release=(not release),
-                        )
-                    )
-                    results.append({"status": "closed", "key": task_id, "outcome": sub_res.outcome, "message": sub_res.message})
-                    closed += 1
-                    continue
-                except HoldLedgerError as exc:
-                    results.append({"status": "skipped", "key": task_id, "reason": str(exc)})
+            if latest_res is not None and legacy_text and latest_res.digest == _sha256_text(legacy_text):
+                decision_text = legacy_text
+            elif latest_res is None or latest_res.digest != _sha256_text(decision_text):
+                if row.state == "done":
+                    results.append({"status": "skipped", "key": task_id, "reason": "already closed"})
                     skipped += 1
                     continue
-
-            if row.state == "done":
-                results.append({"status": "skipped", "key": task_id, "reason": "already closed"})
-                skipped += 1
-                continue
-            if row.hold_kind != "captain":
-                results.append({"status": "skipped", "key": task_id, "reason": "not held for the captain"})
-                skipped += 1
-                continue
+                if row.hold_kind != "captain":
+                    results.append({"status": "skipped", "key": task_id, "reason": "not held for the captain"})
+                    skipped += 1
+                    continue
 
             try:
                 sub_res = self._resolve_answer_single(
@@ -3312,6 +3390,7 @@ class HoldLedger:
                         text=decision_text,
                         release=release,
                         auto_release=(not release),
+                        expected_identity=entry.lifecycle_identity,
                     )
                 )
                 results.append({"status": "closed", "key": task_id, "outcome": sub_res.outcome, "message": sub_res.message})
@@ -3331,12 +3410,12 @@ class HoldLedger:
 
     def _resolve_withdraw(self, req: ResolveRequest) -> ResolveResult:
         assert req.task_id is not None
-        task_id = _validate_slug("task-id", req.task_id)
+        task_id = self._canonical_task_id("task-id", req.task_id)
         if not req.ruling_id:
             raise HoldLedgerError(
                 "a withdrawal needs a recorded basis: --ruling <task-id>, a closed captain call that makes this one moot; nothing else releases a captain call without the captain's words"
             )
-        ruling_id = _validate_slug("ruling-id", req.ruling_id)
+        ruling_id = self._canonical_task_id("ruling-id", req.ruling_id)
         evidence_text, digest = self._load_text_and_digest(req.decision_file, req.text, label="evidence")
         _forbid_branch_if_needed(self.context, "withdraw (captain-hold)")
 
@@ -3386,12 +3465,13 @@ class HoldLedger:
 
             # Verify recorded captain ruling on live row, hold ledger, or markdown archive
             ruling_entry = entries.get(ruling_id)
+            ruling_how = "ledger"
             if ruling_entry is None:
                 hydrated_r = self.backlog.hydrate_legacy(ruling_id, allow_archive=True)
                 if hydrated_r is not None:
-                    ruling_entry = hydrated_r[0]
-            else:
-                ruling_row = self.backlog.probe(ruling_id)
+                    ruling_entry, ruling_how = hydrated_r
+            if ruling_entry is not None and ruling_how not in ("archive", "archive-resolved"):
+                ruling_row = self.backlog.probe(ruling_entry.task_id or ruling_id)
                 if ruling_row is not None:
                     if ruling_row.state != "done" or ruling_row.hold_kind != "captain":
                         ruling_entry = None
@@ -3468,11 +3548,13 @@ class HoldLedger:
                 self._flush_entries(entries)
 
             live_worker = row.state == "in_flight" or os.path.isfile(self.context.state_dir / f"{task_id}.meta")
+            if not live_worker:
+                final_entry = self._with_pending_retention(task_id, final_entry)
             closes = (not live_worker) and ((row.kind == "captain") or (final_entry.retained_deliverable is not None))
             unblock_notes = self._apply_answer_backend(task_id, final_entry, prev_entry, release=(not closes))
             entries[task_id] = final_entry
             self._flush_entries(entries)
-            if not replay and closes and isinstance(self.backlog, TasksAxiBacklogAdapter):
+            if closes and isinstance(self.backlog, TasksAxiBacklogAdapter):
                 ev, pr = _deliverable_ledger_args(final_entry.retained_deliverable)
                 _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
             basis = f"moot under the recorded captain ruling {res_obj.ruling_id or ruling_id}"
@@ -3483,7 +3565,7 @@ class HoldLedger:
 
     def _resolve_reconcile_close(self, req: ResolveRequest) -> ResolveResult:
         assert req.task_id is not None
-        task_id = _validate_slug("task-id", req.task_id)
+        task_id = self._canonical_task_id("task-id", req.task_id)
         if req.verified_outcome not in (None, "answered", "moot"):
             raise HoldLedgerError("--verified-outcome must be answered or moot; an active captain call cannot close")
         if req.verified_outcome:
@@ -3556,17 +3638,14 @@ class HoldLedger:
                 if not _same_hold_opening(row.state, cur_set, latest_res):
                     raise HoldLedgerError(f"task {task_id} has a newer or unidentifiable hold; old evidence cannot resolve it")
                 assert entry is not None
-                replay = True
                 occ = latest_res.occurrence
                 res_obj = latest_res
-                pending_entry = entry
                 final_entry = replace(entry, active=False, until=None, frozen_project=None)
             else:
                 if latest_res is not None and _same_hold_opening(row.state, cur_set, latest_res):
                     raise HoldLedgerError(
                         f"task {task_id} records a different resolution for this hold; an interrupted close retries only with the same evidence and verified outcome"
                     )
-                replay = False
                 occ = self._occurrence_for_open_hold(entry) if entry else 1
                 res_obj = HoldResolution(
                     occurrence=occ,
@@ -3584,10 +3663,11 @@ class HoldLedger:
                 entries[task_id] = pending_entry
                 self._flush_entries(entries)
 
+            final_entry = self._with_pending_retention(task_id, final_entry)
             unblock_notes = self._apply_answer_backend(task_id, final_entry, entry, release=False)
             entries[task_id] = final_entry
             self._flush_entries(entries)
-            if not replay and isinstance(self.backlog, TasksAxiBacklogAdapter):
+            if isinstance(self.backlog, TasksAxiBacklogAdapter):
                 ev, pr = _deliverable_ledger_args(final_entry.retained_deliverable)
                 _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
                 _append_fleet_ledger(self.context, "answered", task_id, "hold", task_id, "reconciled")
@@ -3596,7 +3676,7 @@ class HoldLedger:
 
     def _resolve_reconcile_note(self, req: ResolveRequest) -> ResolveResult:
         assert req.task_id is not None
-        task_id = _validate_slug("task-id", req.task_id)
+        task_id = self._canonical_task_id("task-id", req.task_id)
         note_text, note_digest = self._load_text_and_digest(req.decision_file, req.text, label="note")
         with _control_lock(self.context, task_id), self._ledger_tx() as entries:
             pending = self._read_reconcile_request(task_id)
@@ -3676,7 +3756,7 @@ class HoldLedger:
             # Ensure key does not belong to an open captain-held task
             ids_to_check = [key, f"{owner}-decision-{key}"]
             entries = self._read_entries_readonly()
-            hydrated = self.backlog.hydrate_legacy(key, origin=owner)
+            hydrated = self.backlog.hydrate_legacy(key, origin=owner, migrated_only=True)
             if hydrated is not None and hydrated[0].task_id not in ids_to_check:
                 ids_to_check.append(hydrated[0].task_id)
             for check_id in ids_to_check:
@@ -3804,6 +3884,35 @@ class HoldLedger:
             if raw_pair is not None:
                 preserved = _preserved_user_body(raw_pair[1], prev_entry)
         return _render_summary_body(entry, raw_legacy_notes=preserved)
+
+    def _with_pending_retention(self, task_id: str, entry: HoldEntry) -> HoldEntry:
+        if entry.retained_deliverable is not None or not isinstance(self.backlog, TasksAxiBacklogAdapter):
+            return entry
+        cmd = (
+            'set -u; . "$1/fm-backlog-transition-lib.sh"; '
+            'marker=$(fm_backlog_close_marker_path "$2" "$4") || exit 2; '
+            '[ -e "$marker" ] || [ -L "$marker" ] || exit 0; '
+            'fm_backlog_close_marker_validate "$marker" "$3" "$4" "$2" '
+            '|| { printf "%s\\n" "${FM_BACKLOG_TRANSITION_ERROR:-no reason reported}" >&2; exit 2; }; '
+            '[ "$FM_BACKLOG_CLOSE_VALIDATED_MODE" = retain ] || exit 0; '
+            '[ "${#FM_BACKLOG_CLOSE_VALIDATED_ARGS[@]}" -eq 2 ] || exit 0; '
+            'printf "%s\\n" "${FM_BACKLOG_CLOSE_VALIDATED_ARGS[@]}"'
+        )
+        proc = subprocess.run(
+            ["bash", "-c", cmd, "_", str(_BIN_DIR), str(self.context.state_dir), str(self.context.data_dir), task_id],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise HoldLedgerError(
+                f"cannot apply the artifact recorded for {task_id} in its pending-close record: {proc.stderr.strip() or 'no reason reported'}"
+            )
+        fields = proc.stdout.split("\n")
+        if len(fields) < 2 or fields[0] not in ("--pr", "--report", "--note"):
+            return entry
+        value = "local main" if (fields[0], fields[1]) == ("--note", "local%20main") else fields[1]
+        return replace(entry, retained_deliverable=_deliverable_from_flag(fields[0], value, self.clock()))
 
     def _apply_answer_backend(
         self, task_id: str, entry: HoldEntry, prev_entry: HoldEntry | None, *, release: bool
@@ -4010,7 +4119,12 @@ class HoldLedger:
                         raise HoldLedgerError(f"captain-held task {resolved_id} does not exist as a captain hold")
                 else:
                     raise HoldLedgerError(f"captain-held task {resolved_id} does not exist as a captain hold")
-            elif row is None or row.hold_kind != "captain":
+            elif row is None:
+                raise HoldLedgerError(f"captain-held task {resolved_id} does not exist as a captain hold")
+            elif row.state != "done" and row.hold_kind != "captain":
+                if entry.active or not entry.resolutions or entry.resolutions[-1].mode not in ("released", "withdrawn"):
+                    raise HoldLedgerError(f"captain-held task {resolved_id} does not exist as a captain hold")
+            elif row.hold_kind != "captain":
                 raise HoldLedgerError(f"captain-held task {resolved_id} does not exist as a captain hold")
             elif row.state == "done":
                 if not entry.resolutions:
@@ -4170,8 +4284,9 @@ class HoldLedger:
                 results.append({"status": "refused", "task_id": tid, "reason": "task id is too long"})
                 skipped += 1
                 continue
-            with _control_lock(self.context, tid):
-                row = self.backlog.probe(tid)
+            canonical = self._canonical_task_id("task-id", tid)
+            with _control_lock(self.context, canonical):
+                row = self.backlog.probe(canonical)
                 if row is None:
                     # fm-guard: hold-reconcile-needs-bound-source
                     results.append({"status": "refused", "task_id": tid, "reason": "absent"})
@@ -4187,7 +4302,7 @@ class HoldLedger:
                 else:
                     full_prov = provenance if not note else f"{provenance}; captain note: {_sanitize_field(note)}"
                     try:
-                        self._write_reconcile_request(tid, full_prov)
+                        self._write_reconcile_request(canonical, full_prov)
                         results.append({"status": "reconcile", "task_id": tid})
                         created += 1
                     except HoldLedgerError:
@@ -4249,7 +4364,7 @@ class HoldLedger:
         Runs under .control-<task_id>.lock (taken here, or already held by a calling
         process such as bin/fm-backlog-transition-lib.sh) and .hold-ledger.lock.
         """
-        task_id = _validate_slug("task-id", task_id)
+        task_id = self._canonical_task_id("task-id", task_id)
         with _control_lock(self.context, task_id):
             return self._record_deliverable_retention_locked(task_id, deliverable, clear_for_new_work=clear_for_new_work)
 
@@ -4261,12 +4376,13 @@ class HoldLedger:
             if row is None:
                 return None
             entry = entries.get(task_id)
+            stored = entry is not None
             if entry is None:
                 hydrated = self.backlog.hydrate_legacy(task_id)
                 entry = hydrated[0] if hydrated else None
 
             if clear_for_new_work:
-                if entry is not None and entry.retained_deliverable is not None:
+                if stored and entry is not None and entry.retained_deliverable is not None:
                     updated = replace(
                         entry,
                         historical_deliverables=(*entry.historical_deliverables, entry.retained_deliverable),
@@ -4396,7 +4512,7 @@ class HoldLedger:
             return LedgerView(False, 1, {"schema": _QUERY_SCHEMA, "view": "open", "task_id": task_id, "open": False, "absent": False})
 
         try:
-            entry_res = self._entry_for_read(task_id)
+            entry_res = self._entry_for_read(row.id or task_id)
         except BacklogWedgedError:
             raise
         except HoldLedgerError as exc:
@@ -4544,7 +4660,7 @@ class HoldLedger:
             until = entry.until or (row.hold_until if row else None)
             blockers = row.blocked_by if row else ()
             age_days = _days_between(entry.hold_set, now_ep)
-            bucket = _compute_bucket(state, hold_kind, until, blockers, age_days, query.age_days)
+            bucket = _compute_bucket(state, hold_kind, until, blockers, age_days, query.age_days, now_ep)
             raw_body = row.body if row is not None else ""
             if (
                 raw_body
@@ -4721,7 +4837,7 @@ def _kv_value(text: str, key: str) -> str:
 
 def _decision_source_from_text(text: str) -> str | None:
     first = text.splitlines()[0] if text else ""
-    m = re.match(r"^Captain answered this call through (.*)\.$", first)
+    m = re.match(r"^Captain answered this (?:call|decision) through (.*)\.$", first)
     return m.group(1) if m else None
 
 
@@ -4801,12 +4917,13 @@ def _compute_bucket(
     blockers: tuple[str, ...],
     age_days: int | None,
     threshold: int,
+    now_ep: int,
 ) -> HoldBucket | None:
     if hold_kind != "captain" or state == "done":
         return None
     if blockers:
         return "blocked"
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = datetime.fromtimestamp(now_ep, timezone.utc).strftime("%Y-%m-%d")
     if until and until > today:
         return "dated"
     if not until and age_days is not None and age_days >= threshold:
@@ -5135,7 +5252,7 @@ def _dispatch_cli(ledger: HoldLedger, cmd: str, rest: list[str]) -> int:
                     raise UsageError()
                 origin = a
                 i += 1
-        rows = [tuple(line.split("\t")) for line in sys.stdin.read().splitlines() if line]
+        rows = [tuple(line.split("\t")) for line in sys.stdin.buffer.read().decode("utf-8").split("\n") if line]
         res = ledger.resolve(
             ResolveRequest(mode="answers_batch", source=source, legacy_origin=origin, any_origin=(origin == _BINDING_ANY), key_answers=rows)
         )
@@ -5185,7 +5302,7 @@ def _dispatch_cli(ledger: HoldLedger, cmd: str, rest: list[str]) -> int:
                 source, i = _need_val(rest, i, a)
             else:
                 raise UsageError()
-        rows = [tuple(line.split("\t", 1)) for line in sys.stdin.read().splitlines() if line]
+        rows = [tuple(line.split("\t", 1)) for line in sys.stdin.buffer.read().decode("utf-8").split("\n") if line]
         batch = ledger.intake_reconcile_requests(source_id or "", source or "", rows)
         for item in batch.results:
             if item["status"] == "reconcile":
@@ -5418,18 +5535,9 @@ def _dispatch_cli(ledger: HoldLedger, cmd: str, rest: list[str]) -> int:
         i = 1
         while i < len(rest):
             a = rest[i]
-            if a == "--report":
+            if a in ("--report", "--pr", "--note"):
                 val, i = _need_val(rest, i, a)
-                deliv = RetainedDeliverable("report", val, now_str)
-            elif a == "--pr":
-                val, i = _need_val(rest, i, a)
-                deliv = RetainedDeliverable("gerrit" if _is_gerrit_url(val) else "pr", val, now_str)
-            elif a == "--note":
-                val, i = _need_val(rest, i, a)
-                kind_d: Literal["dropped", "bundle", "note"] = (
-                    "dropped" if val == "dropped" else ("bundle" if val.startswith("preserved in bundle ") else "note")
-                )
-                deliv = RetainedDeliverable(kind_d, val, now_str)
+                deliv = _deliverable_from_flag(a, val, now_str)
             else:
                 raise UsageError()
         ledger.record_deliverable_retention(tid, deliv, clear_for_new_work=False)
@@ -5456,6 +5564,14 @@ def _dispatch_cli(ledger: HoldLedger, cmd: str, rest: list[str]) -> int:
             else:
                 raise UsageError()
 
+        try:
+            tid = ledger._canonical_task_id("task-id", tid)
+        except HoldLedgerError as exc:
+            if restore_from is None:
+                raise
+            raise HoldLedgerError(
+                f"prior drop provenance was not restored: restart outcome could not be verified ({exc})"
+            ) from exc
         with _control_lock(ledger.context, tid):
             return _prepare_new_work(ledger, tid, target_state, snapshot_out, restore_from)
 

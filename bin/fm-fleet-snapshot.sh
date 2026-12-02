@@ -480,37 +480,18 @@ current_pr_url_in_file_to() {  # <file> <out-var>
 }
 
 backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
-  local backlog=${1:-$BACKLOG} ledger_file
-  local -a ledger_args=() legacy_reasons=(cat)
+  local backlog=${1:-$BACKLOG} ledger_file parsed
+  local -a ledger_args=()
   if [ ! -f "$backlog" ]; then
     jq -n --arg path "$backlog" '{path:$path,present:false,records:[]}'
     return 0
   fi
-  ledger_file="$(dirname "$backlog")/hold-ledger.json"
-  if [ -f "$ledger_file" ] && [ ! -L "$ledger_file" ] && [ -r "$ledger_file" ] \
-    && jq -e '.schema == "fm-hold-ledger.v1" and (.entries | type == "object")' "$ledger_file" >/dev/null 2>&1; then
-    ledger_args=(--slurpfile ledger "$ledger_file")
-  else
-    ledger_args=(--argjson ledger '[{"entries":{}}]')
-  fi
-  ! grep -qF 'fm-hold-v1:' "$backlog" \
-    || legacy_reasons=(python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons json)
 
-  set -o pipefail
-  # shellcheck disable=SC2094
-  jq -Rn --arg path "$backlog" --arg today "$SNAPSHOT_TODAY" --arg now "$SNAPSHOT_NOW" \
-    --argjson age_days "$FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS" \
-    "${ledger_args[@]}" '
+  # The backlog is parsed, and its pre-ledger hold reasons decoded, before the
+  # ledger is opened: a hold is written to the ledger before its row is held,
+  # so every held row this parse saw has its entry in the ledger read below.
+  parsed=$(jq -Rn --arg path "$backlog" '
     def trim: gsub("^[[:space:]]+|[[:space:]]+$"; "");
-    def timestamp_epoch($d):
-      if ($d | type) != "string" then null
-      elif ($d | test("T")) then try ($d | fromdateiso8601) catch null
-      else try (($d + "T00:00:00Z") | fromdateiso8601) catch null end;
-    def days_between($from; $to):
-      (timestamp_epoch($from)) as $a
-      | (timestamp_epoch($to)) as $b
-      | if $a == null or $b == null then null
-        else (($b - $a) / 86400 | floor) end;
     def section_state:
       if . == "In flight" then "in_flight"
       elif . == "Queued" then "queued"
@@ -655,17 +636,46 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
         if .structured then
           .captain_drop = any(.body_lines[]?; . == "dropped" or . == "Deliverable of the finished work: dropped")
         else . end)
-    | ($ledger[0].entries // {}) as $ledger_entries
+  ' < "$backlog") || return $?
+  case "$parsed" in
+    *fm-hold-v1:*)
+      parsed=$(printf '%s\n' "$parsed" | python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons json) || return $?
+      ;;
+  esac
+  ledger_file="$(dirname "$backlog")/hold-ledger.json"
+  if [ -f "$ledger_file" ] && [ ! -L "$ledger_file" ] && [ -r "$ledger_file" ] \
+    && jq -e '.schema == "fm-hold-ledger.v1" and (.entries | type == "object")' "$ledger_file" >/dev/null 2>&1; then
+    ledger_args=(--slurpfile ledger "$ledger_file")
+  else
+    ledger_args=(--argjson ledger '[{"entries":{}}]')
+  fi
+
+  printf '%s\n' "$parsed" | jq --arg today "$SNAPSHOT_TODAY" --arg now "$SNAPSHOT_NOW" \
+    --argjson age_days "$FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS" \
+    "${ledger_args[@]}" '
+    def timestamp_epoch($d):
+      if ($d | type) != "string" then null
+      elif ($d | test("T")) then try ($d | fromdateiso8601) catch null
+      else try (($d + "T00:00:00Z") | fromdateiso8601) catch null end;
+    def days_between($from; $to):
+      (timestamp_epoch($from)) as $a
+      | (timestamp_epoch($to)) as $b
+      | if $a == null or $b == null then null
+        else (($b - $a) / 86400 | floor) end;
+    ($ledger[0].entries // {}) as $ledger_entries
     | .records |= map(
         if .structured then
           ($ledger_entries[.id] // null) as $le
-          | if $le != null then
-              .hold_set = ($le.hold_set // .hold_set)
-              | .hold_reason = (if ($le.reason // "") != "" then $le.reason else .hold_reason end)
-              | .hold_until = ($le.until // .hold_until)
+          | if $le == null then .
+            else
+              (if .hold_kind == "captain" then
+                 .hold_set = ($le.hold_set // .hold_set)
+                 | .hold_reason = (if ($le.reason // "") != "" then $le.reason else .hold_reason end)
+                 | .hold_until = ($le.until // .hold_until)
+               else . end)
               | .captain_drop = ((.captain_drop // false)
                   or ($le.retained_deliverable != null and $le.retained_deliverable.kind == "dropped"))
-            else . end
+            end
         else . end)
     | .records as $records
     | (reduce ($records[] | select(.structured)) as $record ({};
@@ -696,7 +706,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
           | .captain_actionable = (.hold_bucket == "live")
         else . end)
     | del(.section,.order)
-  ' < "$backlog" | "${legacy_reasons[@]}"
+  '
 )
 
 SNAPSHOT_TASK_DIR=

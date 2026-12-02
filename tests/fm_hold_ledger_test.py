@@ -848,6 +848,169 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertIn("refused to read huge.status", stderr_buf.getvalue())
 
 
+    def test_keyed_replay_never_resolves_a_hold_opened_after_the_answer_was_read(self) -> None:
+        ledger = self.ledger
+
+        class ReholdOnProbe(hl.InMemoryBacklogAdapter):
+            rehold = None
+
+            def probe(self, task_id: str) -> hl.BacklogRow | None:
+                pending, self.rehold = self.rehold, None
+                if pending is not None:
+                    pending()
+                return super().probe(task_id)
+
+        adapter = ReholdOnProbe()
+        self.adapter = ledger.backlog = adapter
+        self._hold("card")
+        answer = (("card", "yes", "", "release"),)
+        first = ledger.resolve(hl.ResolveRequest(mode="answers_batch", source="slack-dm", key_answers=answer))
+        self.assertEqual((first.closed, first.skipped), (1, 0))
+        self.assertIsNone(adapter.rows["card"].hold_kind)
+
+        calls = {"n": 0}
+
+        def rehold_after_the_reader() -> None:
+            self._hold("card")
+
+        original = ledger._resolve_entry_id
+
+        def read_then_arm(*args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+            found = original(*args, **kwargs)  # type: ignore[arg-type]
+            calls["n"] += 1
+            adapter.rehold = rehold_after_the_reader
+            return found
+
+        ledger._resolve_entry_id = read_then_arm  # type: ignore[method-assign]
+        replay = ledger.resolve(hl.ResolveRequest(mode="answers_batch", source="slack-dm", key_answers=answer))
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual((replay.closed, replay.skipped), (0, 1))
+        self.assertEqual(adapter.rows["card"].hold_kind, "captain")
+        self.assertEqual(len(ledger._read_entries_readonly()["card"].resolutions), 1)
+
+    def test_released_call_still_verifies_for_its_origin(self) -> None:
+        self.adapter.rows["origin-task"] = _row("origin-task", kind="scout")
+        self._hold("call-1", origin="origin-task")
+        (self.ctx.state_dir / "origin-task.meta").write_text(
+            "decisions_reviewed=1\ndecision_keys=call-1\n", encoding="utf-8"
+        )
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="call-1", text="Go", release=True))
+        self.assertIsNone(self.adapter.rows["call-1"].hold_kind)
+        self.assertTrue(self.ledger.attest_origin("origin-task", verify_only=True).ok)
+
+        self.adapter.rows["plain"] = _row("plain")
+        (self.ctx.state_dir / "origin-task.meta").write_text(
+            "decisions_reviewed=1\ndecision_keys=plain\n", encoding="utf-8"
+        )
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.attest_origin("origin-task", verify_only=True)
+
+    def test_holds_view_buckets_by_the_requested_observation_date(self) -> None:
+        self._hold("dated-call", until="2000-01-02")
+        observed = 946684800  # 2000-01-01T00:00:00Z
+        view = self.ledger.inspect(hl.LedgerQuery(view="holds", now_epoch=observed))
+        item = next(h for h in view.payload["holds"] if h["task_id"] == "dated-call")
+        self.assertEqual(item["hold_bucket"], "dated")
+        self.assertFalse(item["captain_actionable"])
+
+    def test_legacy_hydration_keeps_deliverable_delay_and_reconcile_note(self) -> None:
+        digest = hl._sha256_text("Proceed")
+        note_digest = hl._sha256_text("Still waiting on legal.")
+        delay = {"kind": "delay", "hold_id": "old-ship", "hours_open": 3.5, "answer": "Proceed", "at": "2026-10-02T00:00:00.000001Z"}
+        body = "\n".join(
+            [
+                "Captain hold set: 2026-10-01T00:00:00Z",
+                "",
+                "Resolution recorded by fm-captain-hold.",
+                f"Decision digest: {digest}",
+                "Resolution mode: answered",
+                "Resolved at: 2026-10-02T00:00:00Z",
+                "Captain hold delay: " + json.dumps(delay),
+                "",
+                "Captain decision:",
+                "Proceed",
+                "",
+                "Captain hold reconciled: 2026-10-03T00:00:00Z",
+                f"Reconcile request: 2026-10-02T12:00:00Z | board | lane 2 | note digest: {note_digest}",
+                "Still waiting on legal.",
+                "",
+                "Historical deliverable of the finished work: PR https://example.test/o/r/pull/1",
+                "Deliverable of the finished work: report data/old-ship/report.md",
+            ]
+        )
+        entry = hl._entry_from_legacy_fields(
+            task_id="old-ship", title="Old", repo="firstmate", kind="ship", active=True, until=None,
+            raw_reason="Ship it?", raw_body=body,
+        )
+        self.assertEqual(entry.resolutions[-1].delay_event, delay)
+        self.assertEqual(
+            [(n.requested_at, n.source, n.digest, n.text) for n in entry.reconcile_notes],
+            [("2026-10-02T12:00:00Z", "board | lane 2", note_digest, "Still waiting on legal.")],
+        )
+        self.assertEqual(
+            entry.retained_deliverable, hl.RetainedDeliverable("report", "data/old-ship/report.md", "")
+        )
+        self.assertEqual(entry.historical_deliverables, ())
+
+    def test_reopened_legacy_ruling_cannot_authorize_a_withdrawal(self) -> None:
+        self._hold("target")
+        ruling = hl.HoldEntry(
+            task_id="old-ruling", title="Old ruling", repo="firstmate", kind="captain", active=False,
+            hold_set="2026-11-01T00:00:00Z", until=None, reason="Rule on target", owner="captain", origin=None,
+            category=None, if_no=None, recommendation=None, frozen_project=None,
+            resolutions=(
+                hl.HoldResolution(
+                    occurrence=1, mode="answered", digest=hl._sha256_text("Drop target"),
+                    resolves_hold_set="2026-11-01T00:00:00Z", resolved_at="2026-12-02T00:00:00Z",
+                    answered_by=None, text="Drop target",
+                ),
+            ),
+            reconcile_notes=(), retained_deliverable=None, historical_deliverables=(),
+        )
+        self.adapter.legacy_rows["old-ruling"] = (ruling, "direct")
+        self.adapter.rows["old-ruling"] = _row("old-ruling", state="queued")
+        with self.assertRaises(hl.HoldLedgerError) as refused:
+            self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="target", ruling_id="old-ruling", text="moot"))
+        self.assertIn("not a recorded captain ruling", str(refused.exception))
+        self.assertEqual(self.adapter.rows["target"].hold_kind, "captain")
+
+        self.adapter.rows["old-ruling"] = _row("old-ruling", state="done", hold_kind="captain")
+        done = self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="target", ruling_id="old-ruling", text="moot"))
+        self.assertEqual(done.outcome, "withdrawn")
+
+    def test_bare_id_freeze_stores_the_entry_under_the_canonical_row_id(self) -> None:
+        class PrefixedIds(hl.InMemoryBacklogAdapter):
+            def probe(self, task_id: str) -> hl.BacklogRow | None:
+                return super().probe(task_id if task_id.startswith("fm-") else f"fm-{task_id}")
+
+        adapter = PrefixedIds()
+        self.ledger.backlog = adapter
+        adapter.rows["fm-bare"] = _row("fm-bare", held=True, hold_kind="captain")
+        legacy = hl._entry_from_legacy_fields(
+            task_id="fm-bare", title="Task title", repo="firstmate", kind="captain", active=True, until=None,
+            raw_reason="Legacy call", raw_body="",
+        )
+        adapter.legacy_rows["bare"] = (legacy, "direct")
+        adapter.legacy_rows["fm-bare"] = (legacy, "direct")
+        frozen = self.ledger.hold(hl.HoldRequest(task_id="bare", freeze_project="proj"))
+        self.assertEqual(frozen.task_id, "fm-bare")
+        self.assertEqual(list(self.ledger._read_entries_readonly()), ["fm-bare"])
+        self.assertEqual(self.ledger._read_entries_readonly()["fm-bare"].frozen_project, "proj")
+
+    def test_decision_file_words_keep_their_line_endings(self) -> None:
+        self._hold("crlf-call")
+        words = self.base / "decision.txt"
+        words.write_bytes(b"yes\r\nplease\r\n")
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="crlf-call", decision_file=words))
+        recorded = self.ledger._read_entries_readonly()["crlf-call"].resolutions[-1]
+        self.assertEqual(recorded.text, "yes\r\nplease\r")
+        self.assertEqual(recorded.digest, hl._sha256_text("yes\r\nplease\r"))
+
+    def test_gerrit_close_evidence_is_a_merged_change_with_its_url(self) -> None:
+        change = hl.RetainedDeliverable("gerrit", "https://gerrit.example.test/c/proj/+/42", "")
+        self.assertEqual(hl._deliverable_ledger_args(change), ("merged_pr", change.value))
+
+
 class TestControlLockCustody(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
