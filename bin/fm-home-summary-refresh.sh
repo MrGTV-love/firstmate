@@ -236,7 +236,7 @@ home_summary_refresh_once() {
   if [ "$producer_rc" -ne 0 ]; then
     producer_error=$(tail -n 1 "$HOME_SUMMARY_ERR_TMP" 2>/dev/null \
       | tr '\t\r\n' '   ' | cut -c1-500)
-    if [ "$producer_error" = "fm-fleet-snapshot: emit home input failed" ]; then
+    if [ "$producer_rc" -eq 6 ]; then
       rm -f -- "$HOME_INPUT_STAGE" 2>/dev/null || true
       HOME_INPUT_STAGE=
     elif [ -n "$producer_error" ]; then

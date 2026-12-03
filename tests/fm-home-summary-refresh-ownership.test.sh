@@ -683,6 +683,57 @@ try:
     assert rel_res.returncode == 0, (rel_res.returncode, rel_res.stdout, rel_res.stderr)
     assert py_probe_log.read_text().splitlines() == ["rel-posix", "rel-win"], py_probe_log.read_text()
     print("ok - fm_posix_python exports PATH-keyed cache across child shells and invalidates on PATH changes", flush=True)
+    wbin = tmp / "wbin"
+    shutil.copytree(root / "bin", wbin)
+    wrapper = wbin / "fm-fleet-snapshot.sh"
+
+    def run_wrapped(path, body, **extra):
+        wrapper.write_text("#!/usr/bin/env bash\n" + body)
+        wrapper.chmod(0o755)
+        return subprocess.run([str(wbin / "fm-home-summary-refresh.sh")], env=environment(path, **extra),
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+
+    real_snap = root / "bin/fm-fleet-snapshot.sh"
+    path = home("emit-enospc")
+    finish(launch(path))
+    seeded = path / "state/.home-input.json"
+    seeded.write_text('{"seed":1}\n')
+    old_generation = generation(path)
+    result = run_wrapped(path, f'"{real_snap}" --secondmate-home-summary\nexit 6\n',
+                         generation="2026-08-28T10:09:00Z")
+    assert result.returncode == 0, (result.returncode, result.stderr)
+    assert generation(path) == "2026-08-28T10:09:00Z" != old_generation
+    assert seeded.read_text() == '{"seed":1}\n'
+    assert not list((path / "state/.home-summary-stage").iterdir())
+    direct = subprocess.run([str(real_snap), "--secondmate-home-summary", "--emit-home-input",
+                             str(tmp / "no-such-parent/input.json")], env=environment(path),
+                            capture_output=True, text=True, timeout=30)
+    assert direct.returncode == 6, direct.returncode
+    assert json.loads(direct.stdout)["schema"] == "fm-secondmate-home-summary.v1"
+
+    path = home("emit-dir-collision")
+    finish(launch(path))
+    seeded = path / "state/.home-input.json"
+    seeded.write_text('{"seed":2}\n')
+    result = run_wrapped(path, f'''for a in "$@"; do last=$a; done
+rm -f -- "$last"; mkdir "$last"; : > "$last/x"
+exec "{real_snap}" --secondmate-home-summary\n''', generation="2026-08-28T10:09:00Z")
+    assert generation(path) == "2026-08-28T10:09:00Z", result.stderr
+    assert seeded.is_file() and seeded.read_text() == '{"seed":2}\n'
+
+    cwd = tmp / "dash-cwd"
+    cwd.mkdir()
+    (cwd / "target.json").write_text("untouched")
+    os.symlink("target.json", cwd / "-dash-symlink.json")
+    for name, expect_ok in (("-dash-home-input.json", True), ("-dash-symlink.json", False)):
+        res = subprocess.run([str(real_snap), "--secondmate-home-summary", "--emit-home-input", name],
+                             env=environment(path), cwd=cwd, capture_output=True, text=True, timeout=30)
+        assert (res.returncode == 0) == expect_ok, (name, res.returncode, res.stderr)
+    dashed = cwd / "-dash-home-input.json"
+    assert dashed.stat().st_mode & 0o777 == 0o600
+    assert json.loads(dashed.read_text())["schema"] == "fm-fleet-home-input.v1"
+    assert (cwd / "target.json").read_text() == "untouched"
+    print("ok - refresh publishes the summary when only the home-input write fails and refuses bad targets", flush=True)
 finally:
     for gate in gates:
         gate.unlink(missing_ok=True)

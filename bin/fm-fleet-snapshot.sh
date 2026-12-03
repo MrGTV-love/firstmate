@@ -277,6 +277,7 @@ without contribution polling or cross-home summaries (fm-fleet-home-input.v1).
 --emit-home-input <path> (valid only with --secondmate-home-summary) also writes
 the uncapped fm-fleet-home-input.v1 payload with generated_epoch atomically (mode 0600,
 refusing symlinked or directory targets) without altering --secondmate-home-summary stdout.
+If only that write fails after the summary was emitted, the exit status is 6.
 --secondmate-home-summary emits the bounded structured summary used after a
 validated registered-home handoff. It is local-only, skips nested secondmate
 aggregation, includes generated_epoch for freshness arithmetic, and marks
@@ -2422,7 +2423,7 @@ if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
     || { echo "fm-fleet-snapshot: secondmate home summary failed" >&2; exit 1; }
   if [ -n "$EMIT_HOME_INPUT_PATH" ]; then
     emit_home_input_file "$EMIT_HOME_INPUT_PATH" "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" \
-      || { echo "fm-fleet-snapshot: emit home input failed" >&2; exit 1; }
+      || { echo "fm-fleet-snapshot: emit home input failed" >&2 || true; exit 6; }
   fi
   exit 0
 fi
