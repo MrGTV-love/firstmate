@@ -15,6 +15,7 @@ install_pinned_real_treehouse() {  # <case-dir> <real-treehouse-bin>
   cat > "$dir/fakebin/treehouse" <<SH
 #!/usr/bin/env bash
 export TREEHOUSE_ROOT='$dir/th-root'
+printf '%s\\n' "\$*" >> '$dir/treehouse.calls'
 exec '$real' "\$@"
 SH
   chmod +x "$dir/fakebin/treehouse"
@@ -39,6 +40,8 @@ test_herdr_foreign_leased_pool_refuses_before_opening_pane() {
   mkdir -p "$dir/home/projects"
   out=$(run_spawn "$dir" hp1 "$dir/proj" claude --backend herdr --mode no-mistakes --yolo off); rc=$?
   [ "$rc" -ne 0 ] || fail "herdr real-treehouse: spawn unexpectedly succeeded with pool slots exhausted"$'\n'"$out"
+  grep -qE '^get --lease --lease-holder .*:hp1( |$)' "$dir/treehouse.calls" 2>/dev/null \
+    || fail "herdr real-treehouse: spawn refused without a real lease attempt on the exhausted pool"$'\n'"$(cat "$dir/treehouse.calls" 2>/dev/null)"$'\n'"$out"
   [ ! -e "$dir/fake/herdr-log" ] || ! grep -qE '^(tab create|pane run|pane send)' "$dir/fake/herdr-log" \
     || fail "herdr real-treehouse: spawn opened or typed into a Herdr tab/pane before pool acquisition"$'\n'"$(cat "$dir/fake/herdr-log")"
   assert_absent "$dir/home/data/hp1/acquisition-pane.tsv" "herdr real-treehouse: wrote retired acquisition-pane.tsv"

@@ -115,7 +115,9 @@ graft/.graph/
       ;;
     graft)
       [ -d "$copy/graft" ] && [ ! -L "$copy/graft" ] || return 1
-      [ -z "$(find "$copy/graft" -name .git -print -quit 2>/dev/null)" ]
+      local found
+      found=$(find "$copy/graft" -name .git -print -quit 2>/dev/null) || return 1
+      [ -z "$found" ]
       return
       ;;
   esac

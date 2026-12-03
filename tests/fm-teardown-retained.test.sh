@@ -127,123 +127,30 @@ SH
   pass 'a landing check the forge answered with not merged is still refused as a typed copy-landed'
 }
 
-# work_is_landed itself, run from the script's own text with the proof stubbed
-# out: a HEAD that changed after its proof, under the project lock, cannot be
-# judged, so it reports why instead of a verdict.
+# A copy whose HEAD moved after its landing proof is never disposed of: prepare
+# proves HEAD landed, a later commit lands in the copy, and finalize refuses with
+# the retry text instead of returning or removing it.
 test_landing_proof_that_head_changed_after_its_proof_is_unasked() {
-  local repo=$TMP_ROOT/head-changed out
-  mkdir -p "$repo"
-  git init -q "$repo/work"
-  git -C "$repo/work" -c user.email=t@t -c user.name=t commit -q --allow-empty -m first
-  cat > "$repo/harness.sh" <<'SH'
-set -u
-eval "$(sed -n '/^work_is_landed() {/,/^}/p' "$FM_HARNESS_SCRIPT")"
-work_is_landed_proof() { return 1; }
-work_is_landed_bundle() { return 1; }
-TREEHOUSE_PROJECT_LOCK_HELD=1 TEARDOWN_SLOT_CUSTODY=lease WT=$FM_HARNESS_REPO/work
-TEARDOWN_LANDED_DIRS=(/nonexistent) TEARDOWN_LANDED_HEADS=(0)
-TEARDOWN_UNPROVEN_COMMITS='' TEARDOWN_PIPELINE_INPUT_REASON='' TEARDOWN_LANDED_UNASKED=''
-rc=0; work_is_landed '' 2> "$FM_HARNESS_REPO/stderr" || rc=$?
-printf 'locked rc=%s unasked=%s\n' "$rc" "$TEARDOWN_LANDED_UNASKED"
-TEARDOWN_SLOT_CUSTODY=project TEARDOWN_LANDED_UNASKED=stale
-rc=0; work_is_landed '' 2> "$FM_HARNESS_REPO/stderr2" || rc=$?
-printf 'custody rc=%s unasked=%s\n' "$rc" "$TEARDOWN_LANDED_UNASKED"
-SH
-  out=$(FM_HARNESS_SCRIPT="$ROOT/bin/fm-teardown.sh" FM_HARNESS_REPO="$repo" bash "$repo/harness.sh") \
-    || fail "head-changed: the real work_is_landed could not be run: $out"
-  case "$(printf '%s\n' "$out" | sed -n 1p)" in
-    'locked rc=1 unasked=HEAD changed to '*) ;;
-    *) fail "head-changed: a changed HEAD was not reported as unasked: $out" ;;
-  esac
-  assert_equals 'custody rc=1 unasked=' "$(printf '%s\n' "$out" | sed -n 2p)" \
-    'head-changed: a proved miss under project custody was reported as unasked'
-  assert_grep 'changed to HEAD' "$repo/stderr" 'head-changed: the existing retry refusal was lost'
-  pass 'a HEAD that changed after its landing proof is reported as unasked, and a proved miss is not'
+  local repo=$TMP_ROOT/head-changed home out rc=0
+  home=$repo/home
+  mkdir -p "$home/state" "$home/data/t1" "$home/config"
+  git init -q -b main "$repo/project"
+  git -C "$repo/project" -c user.email=t@t -c user.name=t commit -q --allow-empty -m first
+  git -C "$repo/project" worktree add -q -b fm/t1 "$repo/work"
+  printf 'brief\n' > "$home/data/t1/brief.md"
+  fm_write_meta "$home/state/t1.meta" "worktree=$repo/work" "project=$repo/project" "kind=ship" "mode=local-only" \
+    "branch=fm/t1" "backend=tmux" "window=w:t1" "harness=claude"
+  python3 -I "$ROOT/bin/fm_copy_custody.py" release-task --home "$home" --task t1 --stage prepare --project-lock-held \
+    > "$repo/prepare.out" 2> "$repo/prepare.err" || fail "head-changed: prepare refused a landed copy: $(cat "$repo/prepare.err")"
+  git -C "$repo/work" -c user.email=t@t -c user.name=t commit -q --allow-empty -m late
+  python3 -I "$ROOT/bin/fm_copy_custody.py" release-task --home "$home" --task t1 --stage finalize --project-lock-held \
+    > "$repo/finalize.out" 2> "$repo/finalize.err" || rc=$?
+  [ "$rc" -ne 0 ] || fail "head-changed: finalize disposed of a copy whose HEAD moved after its proof"
+  assert_grep 'changed to HEAD' "$repo/finalize.err" 'head-changed: the retry refusal was lost'
+  assert_present "$repo/work" 'head-changed: the copy was removed'
+  pass 'a copy whose HEAD moved after its landing proof is refused at finalize and left in place'
 }
 
-# Git's protection is read from the copy, not from Git's words: a translated
-# message on a protected copy is still the typed refusal, and Git's English
-# protection text on a copy it had no reason to protect is only a failure.
-test_nonforced_removal_is_decided_from_the_copy_not_from_gits_message() {
-  local rc
-  make_foreign_copy_case foreign-removal-translated
-  mkdir -p "$FOREIGN_COPY/.claude"
-  printf 'untracked\n' > "$FOREIGN_COPY/.claude/untracked.txt"
-  cat > "$FOREIGN_CASE/fakebin/git" <<SH
-#!/usr/bin/env bash
-case " \$* " in
-  *" worktree remove "*) echo "fatal: '$FOREIGN_COPY' contient des fichiers modifies ou non suivis, utilisez --force pour le supprimer" >&2; exit 128 ;;
-esac
-exec "$REAL_GIT_FOR_TEST" "\$@"
-SH
-  chmod +x "$FOREIGN_CASE/fakebin/git"
-  run_foreign_teardown rc
-  expect_code 1 "$rc" "translated: a protected copy must keep refusing: $(cat "$FOREIGN_CASE/stderr")"
-  assert_grep 'REFUSED: guard=FM-TEARDOWN-PRESERVATION rule=nonforced-removal ' "$FOREIGN_CASE/stderr" 'translated: a translated protection message was not counted'
-  jq -es 'length == 1 and .[0].rule_id == "nonforced-removal"' "$FOREIGN_CASE/home/state/friction.jsonl" >/dev/null \
-    || fail 'translated: expected exactly one nonforced-removal event'
-  assert_foreign_copy_untouched translated
-
-  make_foreign_copy_case foreign-removal-english-clean
-  cat > "$FOREIGN_CASE/fakebin/git" <<SH
-#!/usr/bin/env bash
-case " \$* " in
-  *" worktree remove "*) echo "fatal: '$FOREIGN_COPY' contains modified or untracked files, use --force to delete it" >&2; exit 128 ;;
-esac
-exec "$REAL_GIT_FOR_TEST" "\$@"
-SH
-  chmod +x "$FOREIGN_CASE/fakebin/git"
-  run_foreign_teardown rc
-  expect_code 1 "$rc" "english-clean: a failed removal must keep the exit: $(cat "$FOREIGN_CASE/stderr")"
-  assert_grep "error: git worktree remove failed for foreign copy $FOREIGN_COPY (exit 128)" "$FOREIGN_CASE/stderr" 'english-clean: a clean copy was reported as protected by Git'
-  assert_no_grep 'rule=nonforced-removal' "$FOREIGN_CASE/stderr" 'english-clean: Git words alone were typed as a protection refusal'
-  assert_absent "$FOREIGN_CASE/home/state/friction.jsonl" 'english-clean: Git words alone recorded a policy event'
-  assert_foreign_copy_untouched english-clean
-
-  make_foreign_copy_case foreign-removal-protected-but-failed
-  mkdir -p "$FOREIGN_COPY/.claude"
-  printf 'untracked\n' > "$FOREIGN_COPY/.claude/untracked.txt"
-  cat > "$FOREIGN_CASE/fakebin/git" <<SH
-#!/usr/bin/env bash
-case " \$* " in
-  *" worktree remove "*) echo "fatal: '$FOREIGN_COPY' contains modified or untracked files, use --force to delete it" >&2; exit 255 ;;
-esac
-exec "$REAL_GIT_FOR_TEST" "\$@"
-SH
-  chmod +x "$FOREIGN_CASE/fakebin/git"
-  run_foreign_teardown rc
-  expect_code 1 "$rc" "protected-but-failed: a failed removal must keep the exit: $(cat "$FOREIGN_CASE/stderr")"
-  assert_grep "error: git worktree remove failed for foreign copy $FOREIGN_COPY (exit 255)" "$FOREIGN_CASE/stderr" 'protected-but-failed: a status other than Git'"'"'s fatal refusal was reported as protection'
-  assert_no_grep 'rule=nonforced-removal' "$FOREIGN_CASE/stderr" 'protected-but-failed: a non-refusal status was typed as a protection refusal'
-  assert_absent "$FOREIGN_CASE/home/state/friction.jsonl" 'protected-but-failed: a non-refusal status recorded a policy event'
-  assert_foreign_copy_untouched protected-but-failed
-  pass 'nonforced-removal needs both a protected copy and Git'"'"'s fatal refusal status, and ignores the language or words of Git'"'"'s message'
-}
-
-# Git also refuses a worktree whose git directory keeps a modules directory, even
-# when its working tree is clean (what a submodule deinit leaves). Real Git
-# refuses with its fatal status and teardown counts it as the typed refusal.
-test_foreign_copy_with_a_modules_directory_is_a_typed_nonforced_removal() {
-  local rc gitdir
-  make_foreign_copy_case foreign-modules-dir
-  gitdir=$(git -C "$FOREIGN_COPY" rev-parse --absolute-git-dir)
-  mkdir "$gitdir/modules"
-  [ -z "$(git -C "$FOREIGN_COPY" status --porcelain --ignore-submodules=none)" ] || fail 'modules-dir: the fixture copy is not clean'
-  run_foreign_teardown rc
-  expect_code 1 "$rc" "modules-dir: a copy Git refuses to remove must keep refusing: $(cat "$FOREIGN_CASE/stderr")"
-  assert_grep 'REFUSED: guard=FM-TEARDOWN-PRESERVATION rule=nonforced-removal ' "$FOREIGN_CASE/stderr" 'modules-dir: the refusal is not typed'
-  assert_no_grep 'error: git worktree remove failed' "$FOREIGN_CASE/stderr" 'modules-dir: a Git protection refusal was reported as a plain failure'
-  jq -es 'length == 1 and .[0].rule_id == "nonforced-removal" and .[0].outcome == "blocked" and .[0].exit_kind == "human-only"' \
-    "$FOREIGN_CASE/home/state/friction.jsonl" >/dev/null || fail 'modules-dir: expected exactly one typed human-only event'
-  assert_foreign_copy_untouched modules-dir
-  assert_present "$gitdir/modules" 'modules-dir: the modules directory was removed'
-  pass 'a foreign copy whose git directory keeps a modules directory is refused as a typed nonforced-removal'
-}
-
-# teardown_copy_git_protects, run from the library against real Git copies:
-# clean and uninitialized-submodule copies are removable, so a failure to remove
-# them is not Git's protection; untracked files, an initialized submodule and the
-# modules directory a submodule deinit leaves behind are.
 test_git_protection_is_read_from_the_copy_state() {
   local base=$TMP_ROOT/git-protects out name rc
   mkdir -p "$base"

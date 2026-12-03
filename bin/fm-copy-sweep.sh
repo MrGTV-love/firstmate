@@ -595,15 +595,23 @@ sweep_pid_age_secs() {
 }
 
 TEARDOWN_IGNORED_LIST=()
+sweep_nul_list() {  # <array> <custody args...>
+  local array=$1 list entry rc=0
+  shift
+  eval "$array=()"
+  list=$(mktemp "${TMPDIR:-/tmp}/fm-sweep-list.XXXXXX") || return 1
+  sweep_custody "$@" > "$list" 2>/dev/null || rc=$?
+  if [ "$rc" = 0 ]; then
+    while IFS= read -r -d '' entry; do
+      eval "$array+=(\"\$entry\")"
+    done < "$list"
+  fi
+  rm -f "$list"
+  return "$rc"
+}
+
 sweep_ignored_list() {
-  local out line
-  TEARDOWN_IGNORED_LIST=()
-  out=$(sweep_custody preservable-ignored --worktree "$1" --mode "${2:-default}" 2>/dev/null) || return 1
-  while IFS= read -r line; do
-    [ -z "$line" ] || TEARDOWN_IGNORED_LIST+=("$line")
-  done <<EOF
-$out
-EOF
+  sweep_nul_list TEARDOWN_IGNORED_LIST preservable-ignored --nul --worktree "$1" --mode "${2:-default}"
 }
 
 sweep_preservable_ignored() {
@@ -1244,14 +1252,11 @@ content_fingerprint() {  # <copy> [all]
 # What shows whether <copy> is idle: those same entries and its regenerable
 # directories, which only preservation leaves out.
 activity_fingerprint() {  # <copy> [all]
-  local dirs dir
-  local -a more=()
+  local -a more=() dirs=()
   sweep_ignored_list "$1" "${2:-releasable}" || return 1
   more=(${TEARDOWN_IGNORED_LIST[@]+"${TEARDOWN_IGNORED_LIST[@]}"})
-  dirs=$(sweep_regenerable_ignored "$1") || return 1
-  while IFS= read -r dir; do
-    [ -z "$dir" ] || more+=("$dir")
-  done <<< "$dirs"
+  sweep_nul_list dirs regenerable-ignored --nul --worktree "$1" || return 1
+  more+=(${dirs[@]+"${dirs[@]}"})
   entries_fingerprint "$1" ${more[@]+"${more[@]}"}
 }
 

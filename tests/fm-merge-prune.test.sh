@@ -1355,7 +1355,7 @@ scn_non_pool_copy_is_kept() {
   mk_task t1 "$W/outside"
   go
   [ -e "$W/outside" ] && [ "$(destroy_calls)" = 0 ] || why "a copy outside the pool was destroyed" || return 1
-  [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
+  [ "$(wake_count)" = 1 ] && grep -F "$W/outside" "$STATE/.wake-queue" | grep -q 'not a Treehouse pool slot' || why "want one wake saying the copy is not a pool slot, got $(cat "$STATE/.wake-queue")" || return 1
   return 0
 }
 

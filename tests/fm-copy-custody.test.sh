@@ -689,6 +689,12 @@ class TestLeaseCustodyIsNeverLostOrGuessed(unittest.TestCase):
         hb = cc.classify_pool(cc.ClassifyPoolRequest(home=self.home, pool_roots=(self.pool,)), self.ports).heartbeat
         self.assertEqual((hb.total_slots, hb.leased_slots, hb.available_slots, hb.in_use_slots), (1, 1, 0, 1))
 
+    def test_conflicting_alias_rows_are_never_an_actionable_orphan(self) -> None:
+        rows = [{"name": "1", "path": self.slot, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-gone"), "lease_id": "L1"}]
+        _write_state_json(self.pool, [*rows, {"name": "1b", "path": f"{self.slot}/", "leased": True, "lease_holder": "/elsewhere:t9", "lease_id": "L2"}])
+        rep = cc.classify_pool(cc.ClassifyPoolRequest(home=self.home, pool_roots=(self.pool,)), self.ports)
+        self.assertEqual([s.slot_class for s in rep.slots], [cc.SlotClass.HELD_UNVERIFIED])
+
     def test_live_lock_holder_with_unreadable_identity_is_not_reclaimed(self) -> None:
         owner = self.home / "state" / "lock-owner"
         owner.mkdir()

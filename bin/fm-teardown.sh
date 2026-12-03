@@ -2900,10 +2900,10 @@ EOF
     done
   }
 
-  teardown_slot_owner_info() {  # <project> <slot> <task-id> -> sets TEARDOWN_SLOT_OWN_RC (0=mine/absent, 3=reassigned, 1=error)
-    local project=$1 slot=$2 tid=$3 j out_vars ownership owner_t owner_h reason
+  teardown_slot_owner_info() {  # <project> <slot> <task-id> [<task-home>] -> sets TEARDOWN_SLOT_OWN_RC (0=mine/absent, 3=reassigned, 1=error)
+    local project=$1 slot=$2 tid=$3 task_home=${4:-$FM_HOME} j out_vars ownership owner_t owner_h reason
     TEARDOWN_SLOT_OWN_RC=0
-    j=$(teardown_custody pool-slot-check --home "$FM_HOME" --project "$project" --worktree "$slot" --task "$tid" --json 2>/dev/null) || {
+    j=$(teardown_custody pool-slot-check --home "$task_home" --project "$project" --worktree "$slot" --task "$tid" --json 2>/dev/null) || {
       teardown_is_pool_slot "$project" "$slot" || return 0
     }
     if [ -n "$j" ]; then
@@ -2940,7 +2940,7 @@ EOF
     TEARDOWN_CHILD_ROUTE=
     TEARDOWN_CHILD_OWNER_RC=0
     if [ "$3" != secondmate ] && teardown_is_pool_slot "$5" "$6"; then
-      teardown_slot_owner_info "$5" "$6" "$2" || TEARDOWN_CHILD_OWNER_RC=$?
+      teardown_slot_owner_info "$5" "$6" "$2" "$(dirname "$(dirname "$1")")" || TEARDOWN_CHILD_OWNER_RC=$?
       case "$TEARDOWN_CHILD_OWNER_RC" in
         0|"$TEARDOWN_SLOT_REASSIGNED_RC") ;;
         *) return 1 ;;
@@ -3037,12 +3037,12 @@ EOF
       teardown_is_pool_slot "$project" "$worktree" || continue
       fm_backend_validate_task_endpoint "$meta" "$task_id" || return 1
       owner_rc=0
-      teardown_slot_owner_info "$project" "$worktree" "$task_id" || owner_rc=$?
+      teardown_slot_owner_info "$project" "$worktree" "$task_id" "${state%/state}" || owner_rc=$?
       case "$owner_rc" in
         0)
           require_cleanup_copy_clearance "$meta" "$task_id" "$state" "$worktree" 1 slot || return 1
           teardown_require_registered_slot_copies "$task_id" "$worktree" || return 1
-          reserve_args+=(--reserve "$project" "$worktree" "$task_id")
+          reserve_args+=(--reserve "$project" "$worktree" "$task_id" "${state%/state}")
           ;;
         "$TEARDOWN_SLOT_REASSIGNED_RC") ;;
         *) return 1 ;;
@@ -3103,7 +3103,7 @@ for item in json.loads(sys.stdin.read()):
       [ "$child_kind" != secondmate ] || child_copy_mode=home
       if [ "$child_kind" != secondmate ] && [ "$child_backend" != orca ] \
          && teardown_is_pool_slot "$child_proj" "$child_wt"; then
-        teardown_slot_owner_info "$child_proj" "$child_wt" "$child_id" || { [ $? -eq "$TEARDOWN_SLOT_REASSIGNED_RC" ] || return 1; }
+        teardown_slot_owner_info "$child_proj" "$child_wt" "$child_id" "$home" || { [ $? -eq "$TEARDOWN_SLOT_REASSIGNED_RC" ] || return 1; }
         [ "$TEARDOWN_SLOT_OWN_RC" = "$TEARDOWN_SLOT_REASSIGNED_RC" ] || require_cleanup_copy_clearance "$child_meta" "$child_id" "$sub_state" "$child_wt" 1 slot || return 1
       else
         require_cleanup_copy_clearance "$child_meta" "$child_id" "$sub_state" "$child_wt" "$child_copy_mode" || return 1
@@ -3246,7 +3246,7 @@ EOF
       [ "$child_kind" != secondmate ] || child_copy_mode=home
       if [ "$child_kind" != secondmate ] && [ "$child_backend" != orca ] \
          && teardown_is_pool_slot "$child_proj" "$child_wt"; then
-        teardown_slot_owner_info "$child_proj" "$child_wt" "$child_id" || { [ $? -eq "$TEARDOWN_SLOT_REASSIGNED_RC" ] || return 1; }
+        teardown_slot_owner_info "$child_proj" "$child_wt" "$child_id" "$home" || { [ $? -eq "$TEARDOWN_SLOT_REASSIGNED_RC" ] || return 1; }
         [ "$TEARDOWN_SLOT_OWN_RC" = "$TEARDOWN_SLOT_REASSIGNED_RC" ] || require_cleanup_copy_clearance "$child_meta" "$child_id" "$sub_state" "$child_wt" 1 slot || return 1
       else
         require_cleanup_copy_clearance "$child_meta" "$child_id" "$sub_state" "$child_wt" "$child_copy_mode" || return 1
@@ -3357,7 +3357,7 @@ EOF
           DESCENDANT_TREEHOUSE_LOCK_PATHS+=("$child_project_lock")
         fi
         child_owner_rc=0
-        teardown_slot_owner_info "$child_proj" "$child_wt" "$child_id" || child_owner_rc=$?
+        teardown_slot_owner_info "$child_proj" "$child_wt" "$child_id" "$home" || child_owner_rc=$?
         case "$child_owner_rc" in
           0|"$TEARDOWN_SLOT_REASSIGNED_RC") ;;
           *) return 1 ;;
@@ -3369,7 +3369,7 @@ EOF
         child_leased=0
         ! teardown_descendant_slot_leased "$child_wt" || child_leased=1
         if [ "$child_leased" = 1 ]; then
-          slot_info=$(teardown_custody pool-slot-check --home "$FM_HOME" --project "$child_proj" --worktree "$child_wt" --task "$child_id" --json 2>/dev/null) || slot_info=""
+          slot_info=$(teardown_custody pool-slot-check --home "$home" --project "$child_proj" --worktree "$child_wt" --task "$child_id" --json 2>/dev/null) || slot_info=""
           slot_state=$(PYTHONDONTWRITEBYTECODE=1 python3 -I -c 'import json,sys; print(json.loads(sys.stdin.read()).get("state",""))' <<<"$slot_info" 2>/dev/null || true)
           if [ "$slot_state" != held ] && [ "$slot_state" != recovered ]; then
             echo "REFUSED: child $child_id pool slot is no longer durably reserved; retaining its task record and contents" >&2
