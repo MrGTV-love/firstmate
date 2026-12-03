@@ -1,0 +1,78 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "owner": ".agents/skills/agent-skill-trigger-index/SKILL.md",
+  "triggers": [
+    {
+      "id": "stale-wake",
+      "pattern": "\\bstale:",
+      "flags": "i",
+      "skills": ["stuck-crewmate-recovery"]
+    },
+    {
+      "id": "check-wake",
+      "pattern": "\\bcheck:",
+      "flags": "i",
+      "skills": ["check-result-handling"]
+    },
+    {
+      "id": "procevent-wake",
+      "pattern": "\\bprocevent\\b",
+      "flags": "i",
+      "skills": ["process-event-sources"]
+    },
+    {
+      "id": "ask-user-finding",
+      "pattern": "\\bask-user\\b",
+      "flags": "i",
+      "skills": ["ask-user-authority", "validation-supervision"]
+    },
+    {
+      "id": "secondmate",
+      "pattern": "\\bsecondmate\\b",
+      "flags": "i",
+      "skills": ["secondmate-provisioning"]
+    },
+    {
+      "id": "bootstrap-diagnostics",
+      "pattern": "\\b(MISSING|MISSING_MANUAL|PATH_MISSING|PRESENTATION_UNAVAILABLE|BACKEND_INVALID|NEEDS_GH_AUTH|TANGLE|FLEET_SYNC|SECONDMATE_SYNC|SECONDMATE_LIVENESS|SECONDMATE_HANDOFF|NUDGE_SECONDMATES|STARTUP_MEMORY_BUDGET|NETWORK_CHECKS|HOME_SUMMARY|BACKLOG_RECONCILE|MODEL_FRESHNESS)\\b",
+      "flags": "",
+      "skills": ["bootstrap-diagnostics"]
+    },
+    {
+      "id": "no-mistakes",
+      "pattern": "\\bno-mistakes\\b",
+      "flags": "i",
+      "skills": ["no-mistakes"]
+    },
+    {
+      "id": "quota-array-dispatch",
+      "pattern": "\\b(quota-axi|spendPriority)\\b",
+      "flags": "i",
+      "skills": ["quota-axi", "quota-array-dispatch"]
+    },
+    {
+      "id": "diagnostic-reasoning-repeat",
+      "pattern": "\\b(repeat-mistake|keep getting wrong|root[- ]cause|diagnostic report|diagnose this bug|reported bug)\\b",
+      "flags": "i",
+      "skills": ["diagnostic-reasoning"]
+    },
+    {
+      "id": "record-divergence",
+      "pattern": "\\bRECORD DIVERGENCE\\b",
+      "flags": "",
+      "skills": ["captain-hold-lifecycle"]
+    },
+    {
+      "id": "away-quiet-command",
+      "pattern": "(^|\\s)/(afk|quiet)\\b|\\bFIRSTMATE_OP: v1 away-supervisor:",
+      "flags": "",
+      "skills": ["away-quiet-supervision"]
+    },
+    {
+      "id": "fmx-relay-wake",
+      "pattern": "\\b(x-mention|x-mode-error|public-followup)\\b",
+      "flags": "i",
+      "skills": ["fmx-respond"]
+    }
+  ]
+}

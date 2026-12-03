@@ -8249,9 +8249,17 @@
         {
           "file": "bin/fm-skill-turn.mjs",
           "match": "The skill picker refused to load these skills"
+        },
+        {
+          "file": "bin/fm-skill-turn.mjs",
+          "match": "Refusing handoff write into unsafe directory"
+        },
+        {
+          "file": "bin/fm-skill-turn.mjs",
+          "match": "Refusing handoff write exceeding"
         }
       ],
-      "invariant": "bin/fm-skill-turn.mjs delivers a selected skill to the agent only when the skill is eligible for that invocation with a SKILL.md that still verifies inside an authorized skill root at delivery time, naming every withheld skill with its reason code in the rendered context.",
+      "invariant": "bin/fm-skill-turn.mjs delivers a selected skill to the agent only when the skill is eligible for that invocation with a SKILL.md that still verifies inside an authorized skill root at delivery time, naming every withheld skill with its reason code in the rendered context (or, on bounded overflow turns, abbreviating names in rendered_context while recording every refused skill and reason code in the referenced 0600 overflow manifest).",
       "layer": "runtime-block",
       "source": "the turn's selected targets from the compiled skill index, each target's user_invocable flag on an explicit slash invocation, its recorded content_sha256, and authorizeSkillFile in bin/fm-skill-index.mjs over the entry path, the authorized skill roots, the real path and the SHA-256 of the SKILL.md on disk",
       "trigger": "deliver() in bin/fm-skill-turn.mjs meets a target that an explicit slash invocation names while it is user-invocable: false (not_user_invocable), that carries no 64-hex content_sha256 (missing_content_sha256), or that authorizeSkillFile rejects: an unreadable path, a target that is not a regular SKILL.md file, a real path outside the authorized skill roots, a real path that changed since selection, or a content hash that changed since selection",

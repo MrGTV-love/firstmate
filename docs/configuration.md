@@ -1032,6 +1032,12 @@ A recorded PR head that is not a local object in the task's copy cannot be compa
 Commit inspection is limited to recorded ship copies; archive bundles, stashes, recovery refs, canonical-PR landing in another repository, captured-answer routing proofs, and cross-home aggregation are not covered.
 The collector does not establish slot ownership or merge-commit delivery; its nonmerge patch comparison cannot prove merge-only content.
 
+`--heartbeat` without `--check-in` first tries the home-input snapshot (`fm-fleet-home-input.v1`) that [`bin/fm-home-summary-refresh.sh`](../bin/fm-home-summary-refresh.sh) shares as `state/.home-input.json`; every other collection reads a fresh one.
+Reuse requires a valid regular non-symlink file for this home and its current backlog path, a `generated_epoch` that is not in the future and is at most `FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE` seconds old (default 360), and the same task IDs and spawn generations as the live `state/*.meta` records, none of them a symlink or unreadable; any miss falls back to a fresh read.
+A reused snapshot's backlog contents and worker observations can therefore be as old as that bound.
+Heartbeat JSON reports `home_input_source` (`cached` or `fresh`) and `home_input_generated_epoch`, which is `null` when a fresh read supplies no epoch.
+The refresh stages its files in the private `state/.home-summary-stage/` directory, and its script header owns publication and the cleanup of files left by a killed refresh.
+
 On each polling iteration, the watcher starts the reconciler as a detached helper when the ledger is missing and every `FM_OPEN_LOOPS_INTERVAL` seconds thereafter (default 600), before the ordinary signal and maintenance phases, so a slow scan cannot stall the liveness beacon.
 The ledger wake normally follows the signal scan.
 After three consecutive signal wakes defer maintenance, the watcher resumes maintenance first; `state/.prelude-progress` preserves the next stage across early wakes, and the deferral debt clears only after ledger surfacing, reconciliation, reply, liveness, relaunch, stall, process-event, recovery, inactive-outcome, and all due checks have run.
@@ -3372,7 +3378,7 @@ In a repository with files ref storage, the shared `commondir` file and the shar
 The shared `config` stays writable, so a confined worker can still forge a ref the primary checkout resolves: it sets `core.repositoryformatversion=1` and `extensions.refStorage=files://<path>` or `reftable:///<path>`, and Git then reads every ref from a folder the worker wrote.
 This config route predates this change and is not closed here.
 Main-owned records of this task include `state/<task>.meta`, `state/<task>.control-relaunch`, the installed `state/<task>.git-hooks` and the launch author history `state/<task>.launch-models`.
-The worker's own records are its status, turn-end marker, busy-state record with its lock and temporary siblings, live-model record, native session proof, task audit log, Claude diagnostics file and inbox.
+The worker's own records are its status, turn-end marker, busy-state record with its lock and temporary siblings, live-model record, native session proof, task audit log, Claude diagnostics file and inbox, plus, only on a managed Claude launch opted in to [per-turn skill selection](#zero-context-per-turn-skill-selection-configzero-context-skills), its `state/<task>.skill-picker/` directory.
 The worker's own Claude session directory under `/private/tmp/claude-<uid>/` is the one Claude names from its worktree path.
 The task's own gate repository is the one no-mistakes names from the first 12 hex digits of the SHA-256 of the primary checkout path, so a gate push, `no-mistakes init`, the duration ledger, test slots, tool caches, `git fetch` without pruning, `git stash` and `git push -u` keep working.
 Native temp selectors point at the task temporary root.
@@ -3757,9 +3763,9 @@ The cookbook's published rates are external design context, not validated perfor
 
 This opt-in is off by default.
 Create `config/zero-context-skills` (any content), or set `FM_ZERO_CONTEXT_SKILLS=1`, to turn it on for this home.
-It applies to ship and scout launches and relaunches on the omp harness that do not use a raw launch command; every other launch, including every secondmate, keeps the launch-time pick above.
-An omp worker launched with `--omp-no-helpers` is excluded too, so that posture makes no per-turn selection request.
-Managed Claude Code workers are not opted in yet: the opt-in needs `--disable-slash-commands`, which also disables the `/exit` that `bin/fm-control.sh` sends to stop a worker, so that path waits for the later proxy-stripping slice.
+It applies to ship and scout launches and relaunches on the omp harness (without `--omp-no-helpers`) and on managed Claude Code workers when `config/claude-launcher` selects `teamclaude` and the running TeamClaude proxy advertises `zeroContextSkills`.
+Every other launch, including every secondmate, raw launch commands, and managed Claude launches whose reachable TeamClaude proxy lacks `zeroContextSkills`, keeps the launch-time pick above (never silently falling back to `--disable-slash-commands` on managed workers).
+When `config/claude-launcher` selects `teamclaude` and the proxy is absent or does not answer its status check, the Claude launch is refused instead.
 An opted-in launch does not run `bin/fm-skill-pick.sh` and adds no skill-selection section to the launch instructions.
 Instead, a picker runs before each turn, selects zero or more skills for that turn's prompt, and delivers each selected `SKILL.md` body as turn context, so the session carries no always-loaded skill catalog.
 A skill that stays selected is delivered in full once and then continued by name until a compaction, after which it is delivered in full again.
@@ -3767,6 +3773,10 @@ A skill that stays selected is delivered in full once and then continued by name
 - omp workers launch with `skills.manualSkills: ["*"]`, `skills.enableSkillCommands: true`, and [`extensions/omp-zero-ctx-skill-picker.ts`](../extensions/omp-zero-ctx-skill-picker.ts).
   omp's native `/skill:<name>` command keeps working and is not delivered a second time.
   Delivery history is kept per omp conversation, not per branch, so after a `/tree` rewind a skill that was delivered only on the abandoned branch can arrive as a continuation without its body; this is a written limit of this slice.
+- Managed Claude Code workers opted in through TeamClaude launch without `--disable-slash-commands`, preserving `/exit`, `/compact`, `/clear`, and `bin/fm-control.sh` lifecycle control.
+  The hook runs `bin/fm-skill-turn.mjs select --harness claude-proxy`, writes each turn's verified inline `SKILL.md` payload into a private `0700` per-task handoff directory, and emits a compact nonce marker that TeamClaude splices directly into the outbound `/v1/messages` turn after stripping Claude Code's native skill catalog and `Skill` tool schema, avoiding Claude Code's 10,000-character hook truncation cap.
+  A handoff file is limited to 512 KiB (524,288 bytes): inline bodies that would exceed it become `delivery="read_required"` pointers, and a larger payload is refused rather than recorded as delivered.
+  The launcher checks the capability again in the worker's pane and refuses to start Claude if the proxy no longer advertises it.
 - An interactive session opts in by starting through `bin/fm-claude-skill-hook.sh --exec-claude [claude args...]` or `--exec-omp [omp args...]`; with the opt-in absent, both run the tool with the arguments unchanged.
   An opted-in interactive Claude session starts with `--disable-slash-commands`, with `--add-dir` for a fresh per-launch `0700` overflow directory (holding only that launch's overflow manifests, removed on exit, and placed before `--settings` so positional prompts stay untouched), and with `UserPromptSubmit` and compact `SessionStart` hooks that run [`bin/fm-claude-skill-hook.sh`](../bin/fm-claude-skill-hook.sh).
   The accepted cost is that Claude's built-in slash commands, including `/compact`, `/clear`, and `/exit`, are unavailable in that session; a prompt that starts with `/<skill>` still loads that skill through the hook.
@@ -3783,12 +3793,15 @@ When no provider answers, or the never-send checks stop the request, the picker'
 That notice names the skills it loaded and the mandatory skills the agent must still read itself.
 A local selection keeps every skill that was active before the turn and adds the mandatory skills it matches; it never tells the agent to stop following a skill, because an outage or a withheld request is not a change of topic.
 When the Claude hook cannot open the doorbell record or reduce a launch brief to its task sections, it passes none of the brief on: the picker sends nothing and returns that same local degraded notice.
-A worker's picker state lives under `data/<task>/skill-picker/`, apart from the home's `state/` records.
+An omp worker's picker state lives under `data/<task>/skill-picker/`; a managed Claude worker's picker state and TeamClaude handoff files live under `state/<task>.skill-picker/`, which teardown removes.
+Under [write confinement](#worker-os-write-confinement) the hook shares the worker's sandbox, so that worker's whole process tree can write its own picker directory, while other tasks' picker directories stay protected.
 The [never-send list](#typed-dispatch-resolution-env-typesafe_api_key) owns what the per-turn request may send and when it stops.
 The optional `config/skill-picker.json` tunes selection with `profile` (`recall`, the default, or `precision`) and numeric `mandatory_threshold` and `optional_threshold` overrides.
+Deterministic wake triggers are owned in [`triggers.json`](../.agents/skills/agent-skill-trigger-index/triggers.json) and compiled into the skill index by `bin/fm-skill-index.mjs`, which uses its built-in copy when that manifest is missing or invalid.
+Each session keeps replay state for its most recent 200 turns; reusing the id of an older, evicted turn is reported as a conflict and selects nothing.
 
 The script headers own the mechanics: [`bin/fm-skill-turn.mjs`](../bin/fm-skill-turn.mjs) for the selection pipeline, session locking, replay of a repeated turn id, and exit codes; [`bin/fm-skill-index.mjs`](../bin/fm-skill-index.mjs) for the skill roots it reads and the files it refuses; and `bin/fm-claude-skill-hook.sh` for turn ids and the environment overrides.
-[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh), [`tests/fm-skill-turn-security.test.sh`](../tests/fm-skill-turn-security.test.sh), and [`tests/fm-skill-turn-adapters.test.sh`](../tests/fm-skill-turn-adapters.test.sh) exercise the picker, security and payload bounds, both launch paths, and the unchanged default launch.
+[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh), [`tests/fm-skill-turn-security.test.sh`](../tests/fm-skill-turn-security.test.sh), [`tests/fm-skill-turn-adapters.test.sh`](../tests/fm-skill-turn-adapters.test.sh), and [`tests/fm-skill-turn-slice2.test.sh`](../tests/fm-skill-turn-slice2.test.sh) exercise the picker, security and payload bounds, both launch paths, TeamClaude proxy handoff, and the unchanged default launch.
 
 
 ## Toolchain
@@ -5250,6 +5263,7 @@ FM_POLL=15              # seconds between watcher poll cycles; unset means confi
 FM_STATUS_CAP_BYTES=33554432   # size a status log may reach through the sanctioned writer and the size at which the watcher raises its over-cap wake (docs/configuration.md "Status log size bounds"); FM_STATUS_CAP_RESERVE_BYTES is described there
 FM_HOME_SUMMARY_INTERVAL=300   # seconds before a live watcher refreshes this home's state/home-summary.json even without a status signal; invalid or zero values use 300
 FM_OPEN_LOOPS_INTERVAL=600   # seconds between the watcher's detached open-work ledger refreshes; invalid or zero values use 600
+FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE=360   # maximum age in seconds of state/.home-input.json that the open-work heartbeat reuses (docs/configuration.md "Open-work ledger"); empty or non-integer values use 360
 FM_OPEN_LOOPS_RESURFACE=21600   # seconds between periodic open-loop-ledger-resurface waiting-list wakes while overdue rows exist; invalid or zero values use 21600
 FM_OPEN_LOOPS_BIN=   # test seam: the reconciler the watcher launches instead of bin/fm-open-loops.sh
 FM_REVIEW_AGENT_SELECT_BIN=   # test seam: the dry-run selector the watcher's heartbeat launches instead of bin/fm-review-agent-select.sh

@@ -9,6 +9,7 @@ metadata:
 # Agent-only reference skills
 
 These skills are not captain-invocable; load them only at their precise triggers.
+The machine-readable deterministic wake trigger companion compiled by `bin/fm-skill-index.mjs` lives in `triggers.json` beside this file.
 
 - `operational-home-layout` - load when locating, interpreting, or changing Firstmate home, config, data, state, project, or generated runtime paths.
 - `session-start-recovery` - load when the session-start digest reports unfinished checks, actionable diagnostics, recovery inputs, or output requiring interpretation.
