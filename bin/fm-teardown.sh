@@ -2198,7 +2198,7 @@ remote_secondmate_teardown() {
   rm -f -- "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
     "$(fm_wake_signal_seen_path "$STATE" "$STATE/$ID.turn-ended")" \
     "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID" \
-    "$STATE/$ID.control-exit" "$STATE/.session-end-relaunch-$ID" "$STATE/.session-end-handled-$ID" \
+    "$STATE/$ID.control-exit" "$STATE/$ID.janitor-exit" "$STATE/.session-end-relaunch-$ID" "$STATE/.session-end-handled-$ID" \
     "$STATE/.session-launch-refused-$ID" "$STATE/.$ID.wait-identity"
   printf 'teardown %s complete (remote %s:%s)\n' "$ID" "$remote_host" "$remote_home"
   return "$rc"
@@ -2689,7 +2689,7 @@ teardown_task_runtime_paths() {
     "$STATE/$ID.claude-settings.json" "$STATE/$ID.devin-config.json" "$STATE/$ID.dsh-session"
     "$STATE/.$ID.branch-outcome-index"
     "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID"
-    "$STATE/$ID.control-exit" "$STATE/.session-end-relaunch-$ID" "$STATE/.session-end-handled-$ID"
+    "$STATE/$ID.control-exit" "$STATE/$ID.janitor-exit" "$STATE/.session-end-relaunch-$ID" "$STATE/.session-end-handled-$ID"
     "$STATE/.session-launch-refused-$ID" "$STATE/.$ID.wait-identity")
 }
 

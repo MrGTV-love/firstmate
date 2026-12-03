@@ -21,7 +21,10 @@ set_age_secs() { # <path> <seconds>
 import os, sys, time
 p, s = sys.argv[1], int(sys.argv[2])
 t = time.time() - s
-os.utime(p, (t, t))
+if os.path.islink(p):
+    os.utime(p, (t, t), follow_symlinks=False)
+else:
+    os.utime(p, (t, t))
 ' "$1" "$2"
 }
 
@@ -542,12 +545,345 @@ test_record_loading_fails_closed_and_spans_local_homes() {
   pass "record loading fails closed and spans the primary, sibling secondmates, and OMP session records"
 }
 
+spawn_refresh_holder() {  # <lock-path> <ready-file> -> prints pid
+  local lp=$1 rf=$2 pid
+  rm -f "$rf"
+  bash -c '. "$1"; fm_lock_try_acquire "$2" && { : > "$3"; sleep 60; }' _ \
+    "$ROOT/bin/fm-wake-lib.sh" "$lp" "$rf" >/dev/null 2>&1 &
+  pid=$!
+  local i=0
+  while [ "$i" -lt 40 ] && [ ! -f "$rf" ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  [ -f "$rf" ] || { kill "$pid" 2>/dev/null || true; fail "failed to acquire holder lock $lp"; }
+  printf '%s\n' "$pid"
+}
+
+mutate_tier1_copy() {  # <dest-dir> <old> <new>
+  local dest=$1 old=$2 new=$3 f
+  rm -rf "$dest"
+  mkdir -p "$dest/bin"
+  for f in fm-tier1-reap.sh fm-secondmate-registry-lib.sh fm-wake-lib.sh fm-path-lib.sh fm-secondmate-parent-lib.sh; do
+    cp "$ROOT/bin/$f" "$dest/bin/"
+  done
+  python3 - "$dest/bin/fm-tier1-reap.sh" "$old" "$new" <<'PY'
+import sys
+p, old, new = sys.argv[1:4]
+t = open(p, encoding="utf-8").read()
+c = t.count(old)
+if c != 1:
+    sys.stderr.write(f"mutate_tier1_copy error: count={c} for {old!r}\n")
+    sys.exit(2)
+open(p, "w", encoding="utf-8").write(t.replace(old, new, 1))
+PY
+}
+
+run_reap_script() {  # <script> <world> <ps-cmd> <lsof-cmd> [args...]
+  local script=$1 w=$2 ps_cmd=$3 lsof_cmd=$4 pfx=""
+  shift 4
+  if [ -n "${FM_TEST_NEWEST_TOOL_BIN_DIR:-}" ] && [ -d "$FM_TEST_NEWEST_TOOL_BIN_DIR" ]; then
+    pfx="$FM_TEST_NEWEST_TOOL_BIN_DIR:"
+  fi
+  FM_HOME="$w/home" FM_STATE_OVERRIDE="$w/home/state" FM_DATA_OVERRIDE="$w/home/data" \
+  FM_TIER1_UID=999 FM_TIER1_TMPDIR="$w/tmp" FM_TIER1_CLAUDE_DIR="$w/claude" \
+  FM_TIER1_OMP_DIR="$w/omp" FM_TIER1_GRAFT_CACHE="$w/graft" FM_TIER1_UV_CACHE="$w/uv" \
+  FM_TIER1_GO_CACHE="$w/go-build" FM_TIER1_PS_CMD="$ps_cmd" FM_TIER1_LSOF_CMD="$lsof_cmd" \
+  PATH="${pfx}$w/bin:$PATH" bash "$script" "$@" 2>&1
+}
+
+test_state_hygiene_safety_races_and_moving_inputs() {
+  local w out rc=0 hpid nl_f
+  w=$(make_world state-hygiene)
+  mkdir -p "$w/sm/state" "$w/sm/data" "$w/sm-sym" "$w/outside-target"
+  printf 'sm\n' > "$w/sm/.fm-secondmate-home"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$(cd "$w/home" && pwd -P)" > "$w/sm/.fm-secondmate-parent"
+  printf 'sm-sym\n' > "$w/sm-sym/.fm-secondmate-home"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$(cd "$w/home" && pwd -P)" > "$w/sm-sym/.fm-secondmate-parent"
+  ln -s "$w/outside-target" "$w/sm-sym/state"
+  {
+    printf -- '- sm - mate 1 (home: %s; scope: a; projects: p1; added 2026-11-01)\n' "$w/sm"
+    printf -- '- sm-sym - mate sym (home: %s; scope: b; projects: p1; added 2026-11-01)\n' "$w/sm-sym"
+  } > "$w/home/data/secondmates.md"
+
+  # Primary state hygiene cases.
+  mkdir -p "$w/home/state/dead.lock.owner.old1" \
+           "$w/home/state/x.lock.steal.owner.old2.reaped.999999" \
+           "$w/home/state/tomb.lock.owner.t1.reaped.$$" \
+           "$w/home/state/abs.lock.owner.1" \
+           "$w/home/state/rel.lock.owner.1" \
+           "$w/home/state/livepid.lock.owner.1" \
+           "$w/home/state/sympid.lock.owner.1" \
+           "$w/home/state/unexpected.lock.owner.1"
+  printf '999999\n' > "$w/home/state/dead.lock.owner.old1/pid"
+  printf 'worker\n' > "$w/home/state/dead.lock.owner.old1/role"
+  ln -s "nowhere" "$w/home/state/x.lock.steal.owner.old2.reaped.999999/x.lock.steal.owner.stray"
+  printf '999999\n' > "$w/home/state/tomb.lock.owner.t1.reaped.$$/pid"
+  printf '999999\n' > "$w/home/state/abs.lock.owner.1/pid"
+  ln -s "$w/home/state/abs.lock.owner.1" "$w/home/state/abs.lock"
+  printf '999999\n' > "$w/home/state/rel.lock.owner.1/pid"
+  ln -s "rel.lock.owner.1" "$w/home/state/rel.lock"
+  printf '%s\n' "$$" > "$w/home/state/livepid.lock.owner.1/pid"
+  ln -s nowhere "$w/home/state/sympid.lock.owner.1/pid"
+  printf '999999\n' > "$w/home/state/unexpected.lock.owner.1/pid"
+  printf 'data\n' > "$w/home/state/unexpected.lock.owner.1/extra"
+  printf '{}\n' > "$w/home/state/home-summary.json"
+  printf '{}\n' > "$w/home/state/.home-input.json.keep1"
+  printf 'keep\n' > "$w/home/state/keep.txt"
+  printf '{}\n' > "$w/home/state/.home-summary.json.young1"
+  printf '{}\n' > "$w/home/state/.home-summary.json.dead1"
+  printf 'err\n' > "$w/home/state/.home-summary-error.dead1"
+  nl_f="$w/home/state/.home-summary.json.nl"$'\n'"bad"
+  printf '{}\n' > "$nl_f"
+  # Local secondmate + symlinked-state target entries.
+  mkdir -p "$w/sm/state/smdead.lock.owner.1"
+  printf '999999\n' > "$w/sm/state/smdead.lock.owner.1/pid"
+  printf '{}\n' > "$w/sm/state/.home-summary.json.smdead"
+  printf '{}\n' > "$w/outside-target/.home-summary.json.old1"
+
+  local f
+  for f in "$w/home/state/dead.lock.owner.old1" "$w/home/state/dead.lock.owner.old1/"* \
+           "$w/home/state/x.lock.steal.owner.old2.reaped.999999" \
+           "$w/home/state/x.lock.steal.owner.old2.reaped.999999/x.lock.steal.owner.stray" \
+           "$w/home/state/tomb.lock.owner.t1.reaped.$$" "$w/home/state/tomb.lock.owner.t1.reaped.$$/pid" \
+           "$w/home/state/abs.lock.owner.1" "$w/home/state/abs.lock.owner.1/pid" \
+           "$w/home/state/rel.lock.owner.1" "$w/home/state/rel.lock.owner.1/pid" \
+           "$w/home/state/livepid.lock.owner.1" "$w/home/state/livepid.lock.owner.1/pid" \
+           "$w/home/state/sympid.lock.owner.1" \
+           "$w/home/state/unexpected.lock.owner.1" "$w/home/state/unexpected.lock.owner.1/"* \
+           "$w/home/state/home-summary.json" "$w/home/state/.home-input.json.keep1" "$w/home/state/keep.txt" \
+           "$w/home/state/.home-summary.json.dead1" "$w/home/state/.home-summary-error.dead1" "$nl_f" \
+           "$w/sm/state/smdead.lock.owner.1" "$w/sm/state/smdead.lock.owner.1/pid" \
+           "$w/sm/state/.home-summary.json.smdead" "$w/outside-target/.home-summary.json.old1"; do
+    set_age_secs "$f" 3600
+  done
+  set_age_secs "$w/home/state/.home-summary.json.young1" 900
+
+  # Pass 1: live paused .home-summary-refresh.lock blocks summary temps across dry-run & --apply while reaping dead lock owners.
+  hpid=$(spawn_refresh_holder "$w/home/state/.home-summary-refresh.lock" "$w/holder.ready")
+  out=$(run_reap_script "$REAP" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene) || rc=$?
+  expect_code 0 "$rc" "state-hygiene dry-run failed: $out"
+  assert_contains "$out" "would-remove state-hygiene $w/home/state/dead.lock.owner.old1" "dead owner in dry-run"
+  assert_contains "$out" "would-remove state-hygiene $w/home/state/x.lock.steal.owner.old2.reaped.999999" "dead reaper w/ stray symlink in dry-run"
+  assert_contains "$out" "kept state-hygiene $w/home/state/.home-summary.json.dead1 reason=active-producer-lock" "producer lock keeps temp in dry-run"
+  assert_contains "$out" "kept state-hygiene $w/sm-sym/state reason=symlinked-state-dir" "symlinked state dir kept"
+  assert_not_contains "$out" "would-remove state-hygiene $w/home/state/.home-summary.json.dead1" "dry-run must not emit would-remove under producer lock"
+
+  out=$(run_reap_script "$REAP" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || rc=$?
+  expect_code 0 "$rc" "state-hygiene apply failed: $out"
+  kill "$hpid" 2>/dev/null || true; wait "$hpid" 2>/dev/null || true
+  rm -rf "$w/home/state/.home-summary-refresh.lock"*
+
+  assert_absent "$w/home/state/dead.lock.owner.old1" "dead owner removed"
+  assert_absent "$w/home/state/x.lock.steal.owner.old2.reaped.999999" "dead reaper tomb removed"
+  assert_absent "$w/sm/state/smdead.lock.owner.1" "secondmate dead owner removed"
+  assert_absent "$w/sm/state/.home-summary.json.smdead" "secondmate unlocked summary temp removed"
+  assert_present "$w/home/state/tomb.lock.owner.t1.reaped.$$" "live reaper tomb kept"
+  assert_present "$w/home/state/abs.lock.owner.1" "abs symlink target kept"
+  assert_present "$w/home/state/rel.lock.owner.1" "rel symlink target kept"
+  assert_present "$w/home/state/livepid.lock.owner.1" "live pid owner kept"
+  assert_present "$w/home/state/sympid.lock.owner.1" "unreadable/symlink pid owner kept"
+  assert_present "$w/home/state/unexpected.lock.owner.1" "unexpected child owner kept"
+  assert_present "$w/home/state/home-summary.json" "live home-summary.json kept"
+  assert_present "$w/home/state/.home-input.json.keep1" ".home-input.* excluded and kept"
+  assert_present "$w/home/state/keep.txt" "unrelated regular file kept"
+  assert_present "$w/home/state/.home-summary.json.young1" "<1800s temp kept"
+  assert_present "$w/home/state/.home-summary.json.dead1" "summary temp kept while producer lock live"
+  assert_present "$w/home/state/.home-summary-error.dead1" "summary error temp kept while producer lock live"
+  assert_present "$nl_f" "newline-named temp preserved"
+  assert_present "$w/outside-target/.home-summary.json.old1" "symlinked state target file kept"
+
+  # Pass 2: unlocked summary temps removed cleanly once refresh lock is gone.
+  out=$(run_reap_script "$REAP" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || rc=$?
+  expect_code 0 "$rc" "state-hygiene unlocked pass failed: $out"
+  assert_absent "$w/home/state/.home-summary.json.dead1" "unlocked summary temp removed"
+  assert_absent "$w/home/state/.home-summary-error.dead1" "unlocked summary error temp removed"
+  assert_present "$w/home/state/home-summary.json" "home-summary.json still intact"
+  assert_present "$w/home/state/.home-input.json.keep1" ".home-input.* still intact"
+
+  # Synchronized post-scan --apply producer-lock race + ps/lsof races + PROTECTED_ROOTS under claude-tmp.
+  local w2 rpid canon_ps
+  w2=$(make_world state-races)
+  printf '{}\n' > "$w2/home/state/.home-summary.json.race2"
+  set_age_secs "$w2/home/state/.home-summary.json.race2" 3600
+  cat > "$w2/bin/lsof-lock-race" <<SH
+#!/usr/bin/env bash
+if [ ! -e "$w2/home/state/.home-summary-refresh.lock" ]; then
+  . "$ROOT/bin/fm-wake-lib.sh"
+  bash -c '. "\$1"; fm_lock_try_acquire "\$2" && { : > "\$3"; sleep 30; }' _ "$ROOT/bin/fm-wake-lib.sh" "$w2/home/state/.home-summary-refresh.lock" "$w2/lrace.ready" >/dev/null 2>&1 &
+  echo \$! > "$w2/lrace.pid"
+  i=0; while [ "\$i" -lt 40 ] && [ ! -f "$w2/lrace.ready" ]; do sleep 0.05; i=\$((i+1)); done
+fi
+printf 'n/unrelated\n'
+SH
+  chmod +x "$w2/bin/lsof-lock-race"
+  out=$(run_reap_script "$REAP" "$w2" "printf 'init\n'" "$w2/bin/lsof-lock-race" --bucket state-hygiene --apply) || rc=$?
+  rpid=$(cat "$w2/lrace.pid" 2>/dev/null || true)
+  [ -z "$rpid" ] || { kill "$rpid" 2>/dev/null || true; wait "$rpid" 2>/dev/null || true; }
+  expect_code 0 "$rc" "post-scan producer-lock race apply failed: $out"
+  assert_present "$w2/home/state/.home-summary.json.race2" "post-scan producer lock preserved temp file"
+  assert_contains "$out" "kept state-hygiene $w2/home/state/.home-summary.json.race2 reason=active-producer-lock" "reported active-producer-lock"
+
+  mkdir -p "$w2/home/state/psrace.lock.owner.1" "$w2/tmp/claude-999/state-protected"
+  printf '999999\n' > "$w2/home/state/psrace.lock.owner.1/pid"
+  set_age_secs "$w2/home/state/psrace.lock.owner.1" 3600
+  set_age_secs "$w2/home/state/psrace.lock.owner.1/pid" 3600
+  set_age_hours "$w2/tmp/claude-999/state-protected" 48
+  canon_ps=$(cd "$w2/home/state/psrace.lock.owner.1" && pwd -P)
+  cat > "$w2/bin/racy-hygiene-ps" <<SH
+#!/usr/bin/env bash
+printf '1\n' >> "$w2/ps-count"
+if [ "\$(wc -l < "$w2/ps-count" | tr -d ' ')" -ge 3 ]; then
+  printf 'worker %s\n' "$canon_ps"
+else
+  printf 'init\n'
+fi
+SH
+  chmod +x "$w2/bin/racy-hygiene-ps"
+  out=$(run_reap_script "$REAP" "$w2" "$w2/bin/racy-hygiene-ps" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || rc=$?
+  expect_code 0 "$rc" "ps race failed: $out"
+  assert_present "$w2/home/state/psrace.lock.owner.1" "post-lsof ps race preserved owner dir"
+  assert_contains "$out" "kept state-hygiene $w2/home/state/psrace.lock.owner.1 reason=active-ps" "ps race reason"
+
+  out=$(FM_HOME="$w2/home" FM_STATE_OVERRIDE="$w2/tmp/claude-999/state-protected" FM_DATA_OVERRIDE="$w2/home/data" \
+    FM_TIER1_UID=999 FM_TIER1_TMPDIR="$w2/tmp" FM_TIER1_PS_CMD="printf 'init\n'" FM_TIER1_LSOF_CMD="printf 'n/unrelated\n'" \
+    bash "$REAP" --bucket claude-tmp --apply 2>&1) || rc=$?
+  expect_code 0 "$rc" "protected root check failed: $out"
+  assert_present "$w2/tmp/claude-999/state-protected" "PROTECTED_ROOTS state dir under claude-tmp kept"
+  assert_contains "$out" "reason=protected-root" "protected-root reason"
+  pass "state-hygiene safety, races, secondmates, symlinked state dirs, and moving inputs pass"
+}
+
+check_hygiene_dp() {  # <id> <old> <new>
+  local id=$1 old=$2 new=$3 mdir="$TMP_ROOT/mut-$1"
+  mutate_tier1_copy "$mdir" "$old" "$new"
+  "run_$id" "$REAP" || fail "$id: intact check failed"
+  if ( "run_$id" "$mdir/bin/fm-tier1-reap.sh" ) >/dev/null 2>&1; then
+    fail "$id: control mutation failed to falsify invariant"
+  fi
+  pass "$id: intact passes and single-fault mutation falsifies invariant"
+}
+
+run_dp_tier1_state_hygiene_candidate() {
+  local s=$1 w out
+  w=$(make_world "dpc-${s//\//_}")
+  printf '{}\n' > "$w/home/state/.home-summary.json.young1"
+  set_age_secs "$w/home/state/.home-summary.json.young1" 900
+  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || return 1
+  [ -f "$w/home/state/.home-summary.json.young1" ] && [[ "$out" == *"reason=young-or-unreadable"* ]]
+}
+
+run_dp_tier1_state_hygiene_lock_owner() {
+  local s=$1 w out
+  w=$(make_world "dplo-${s//\//_}")
+  mkdir -p "$w/home/state/a.lock.owner.1.reaped.$$"
+  printf '999999\n' > "$w/home/state/a.lock.owner.1.reaped.$$/pid"
+  set_age_secs "$w/home/state/a.lock.owner.1.reaped.$$" 3600
+  set_age_secs "$w/home/state/a.lock.owner.1.reaped.$$/pid" 3600
+  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || return 1
+  [ -d "$w/home/state/a.lock.owner.1.reaped.$$" ] && [[ "$out" == *"reason=live-reaper-pid"* ]]
+}
+
+run_dp_tier1_state_hygiene_producer_lock() {
+  local s=$1 w out hpid
+  w=$(make_world "dppl-${s//\//_}")
+  printf '{}\n' > "$w/home/state/.home-summary.json.tmp1"
+  set_age_secs "$w/home/state/.home-summary.json.tmp1" 3600
+  hpid=$(spawn_refresh_holder "$w/home/state/.home-summary-refresh.lock" "$w/hr")
+  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene) || {
+    kill "$hpid" 2>/dev/null || true; return 1
+  }
+  kill "$hpid" 2>/dev/null || true; wait "$hpid" 2>/dev/null || true
+  [[ "$out" == *"reason=active-producer-lock"* ]] && [[ "$out" != *"would-remove"* ]]
+}
+
+run_dp_tier1_state_hygiene_apply_producer_lock() {
+  local s=$1 w out lpid
+  w=$(make_world "dpapl-${s//\//_}")
+  printf '{}\n' > "$w/home/state/.home-summary.json.tmp2"
+  set_age_secs "$w/home/state/.home-summary.json.tmp2" 3600
+  cat > "$w/bin/lsof-acq-race" <<SH
+#!/usr/bin/env bash
+if [ ! -e "$w/home/state/.home-summary-refresh.lock" ]; then
+  bash -c '. "\$1"; fm_lock_try_acquire "\$2" && { : > "\$3"; sleep 30; }' _ "$ROOT/bin/fm-wake-lib.sh" "$w/home/state/.home-summary-refresh.lock" "$w/rdy" >/dev/null 2>&1 &
+  echo \$! > "$w/rdy.pid"
+  i=0; while [ "\$i" -lt 40 ] && [ ! -f "$w/rdy" ]; do sleep 0.05; i=\$((i+1)); done
+fi
+printf 'n/unrelated\n'
+SH
+  chmod +x "$w/bin/lsof-acq-race"
+  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "$w/bin/lsof-acq-race" --bucket state-hygiene --apply) || true
+  lpid=$(cat "$w/rdy.pid" 2>/dev/null || true)
+  [ -z "$lpid" ] || { kill "$lpid" 2>/dev/null || true; wait "$lpid" 2>/dev/null || true; }
+  [ -f "$w/home/state/.home-summary.json.tmp2" ] && [[ "$out" == *"reason=active-producer-lock"* ]]
+}
+
+run_dp_tier1_state_hygiene_remove() {
+  local s=$1 w out canon
+  w=$(make_world "dprm-${s//\//_}")
+  mkdir -p "$w/home/state/dead.lock.owner.r1"
+  printf '999999\n' > "$w/home/state/dead.lock.owner.r1/pid"
+  set_age_secs "$w/home/state/dead.lock.owner.r1" 3600
+  set_age_secs "$w/home/state/dead.lock.owner.r1/pid" 3600
+  canon=$(cd "$w/home/state/dead.lock.owner.r1" && pwd -P)
+  cat > "$w/bin/racy-ps" <<SH
+#!/usr/bin/env bash
+printf '1\n' >> "$w/n"
+if [ "\$(wc -l < "$w/n" | tr -d ' ')" -ge 3 ]; then
+  printf 'worker %s\n' "$canon"
+else
+  printf 'init\n'
+fi
+SH
+  chmod +x "$w/bin/racy-ps"
+  out=$(run_reap_script "$s" "$w" "$w/bin/racy-ps" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || return 1
+  [ -d "$w/home/state/dead.lock.owner.r1" ] && [[ "$out" == *"reason=active-ps"* ]]
+}
+
+run_dp_tier1_state_hygiene_bucket() {
+  local s=$1 w out
+  w=$(make_world "dpbk-${s//\//_}")
+  mkdir -p "$w/sm-sym" "$w/outside-tgt"
+  printf 'sm-sym\n' > "$w/sm-sym/.fm-secondmate-home"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$(cd "$w/home" && pwd -P)" > "$w/sm-sym/.fm-secondmate-parent"
+  ln -s "$w/outside-tgt" "$w/sm-sym/state"
+  printf -- '- sm-sym - mate (home: %s; scope: a; projects: p1; added 2026-11-01)\n' "$w/sm-sym" > "$w/home/data/secondmates.md"
+  printf '{}\n' > "$w/outside-tgt/.home-summary.json.old1"
+  set_age_secs "$w/outside-tgt/.home-summary.json.old1" 3600
+  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || return 1
+  [ -f "$w/outside-tgt/.home-summary.json.old1" ] && [[ "$out" == *"reason=symlinked-state-dir"* ]]
+}
+
+# shellcheck disable=SC2016 # Single-quoted code snippets match literal variable syntax in fm-tier1-reap.sh.
+test_state_hygiene_sensitivity_controls() {
+  check_hygiene_dp dp_tier1_state_hygiene_candidate \
+    '  if [ "$m" -gt "$now" ] || [ $((now - m)) -lt "$min_age" ]; then' \
+    '  if false; then'
+  check_hygiene_dp dp_tier1_state_hygiene_lock_owner \
+    '      if ! state_hygiene_pid_dead "$reaper"; then' \
+    '      if false; then'
+  check_hygiene_dp dp_tier1_state_hygiene_producer_lock \
+    'state_hygiene_producer_lock_active() { # <sdir>' \
+    $'state_hygiene_producer_lock_active() { return 1; }\norig_state_hygiene_producer_lock_active() { # <sdir>'
+  check_hygiene_dp dp_tier1_state_hygiene_apply_producer_lock \
+    'state_hygiene_acquire_producer_lock() { # <sdir>' \
+    $'state_hygiene_acquire_producer_lock() { return 0; }\norig_state_hygiene_acquire_producer_lock() { # <sdir>'
+  check_hygiene_dp dp_tier1_state_hygiene_remove \
+    $'  if ! recheck_live_before_remove "$canon"; then\n    [ "$lock_held" -eq 0 ]' \
+    $'  if false; then\n    [ "$lock_held" -eq 0 ]'
+  check_hygiene_dp dp_tier1_state_hygiene_bucket \
+    '    if [ -L "$sdir" ]; then' \
+    '    if false; then'
+}
+
 tier1_reap_test_cases=(
 test_dry_run_and_apply_across_all_buckets
 test_exact_path_boundary_ps_and_mid_run_lsof_recheck
 test_active_meta_secondmate_and_hard_safety_invariants
 test_fail_closed_on_ps_lsof_and_invalid_age
 test_record_loading_fails_closed_and_spans_local_homes
+test_state_hygiene_safety_races_and_moving_inputs
+test_state_hygiene_sensitivity_controls
 )
 
 fm_test_run_cases "${tier1_reap_test_cases[@]}" -- "$@"

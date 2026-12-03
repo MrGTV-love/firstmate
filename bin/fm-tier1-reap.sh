@@ -22,6 +22,9 @@
 #   graft-projects     ${FM_TIER1_GRAFT_CACHE:-$HOME/.cache/graft}/projects/* (default 48h)
 #   uv-cache           ${FM_TIER1_UV_CACHE:-$HOME/.cache/uv} (advisory-only; never auto-mutated)
 #   go-build-cache     ${FM_TIER1_GO_CACHE:-$HOME/Library/Caches/go-build}/[0-9a-f][0-9a-f] (default 48h)
+#   state-hygiene      Bounded top-level dead lock owners/tombs and orphaned
+#                      .home-summary.json.?*/.home-summary-error.?* temps in
+#                      local Firstmate state dirs (default 1800s; excludes .home-input.*)
 #
 # Hard safety invariants (checked in order; every check fails closed):
 #   1. Control-character names are never touched (`control-character-name`).
@@ -139,7 +142,7 @@ if [ "$SESSION_AGE_HOURS" -lt 24 ]; then
   exit 2
 fi
 
-ALL_BUCKETS=(claude-tmp claude-jobs claude-telemetry omp-sessions graft-projects uv-cache go-build-cache)
+ALL_BUCKETS=(claude-tmp claude-jobs claude-telemetry omp-sessions graft-projects uv-cache go-build-cache state-hygiene)
 if [ "${#SELECTED_BUCKETS[@]}" -gt 0 ]; then
   for b in "${SELECTED_BUCKETS[@]}"; do
     valid=0
@@ -678,8 +681,360 @@ GRAFT_CACHE_EFF=${FM_TIER1_GRAFT_CACHE:-$HOME/.cache/graft}
 UV_CACHE_EFF=${FM_TIER1_UV_CACHE:-$HOME/.cache/uv}
 GO_CACHE_EFF=${FM_TIER1_GO_CACHE:-$HOME/Library/Caches/go-build}
 
+STATE_HYGIENE_KIND=
+
+state_hygiene_min_age_secs() {
+  if [ -n "${MIN_AGE_OVERRIDE:-}" ]; then
+    printf '%s' $((MIN_AGE_OVERRIDE * 3600))
+  else
+    printf '1800'
+  fi
+}
+
+state_hygiene_mtime() { # <path>
+  if [ "$(uname 2>/dev/null)" = Darwin ]; then
+    /usr/bin/stat -f %m "$1" 2>/dev/null
+  else
+    stat -c %Y "$1" 2>/dev/null
+  fi
+}
+
+state_hygiene_pid_dead() { # <pid>
+  local pid=$1 st err ps_hit proc_root=${FM_PROC_ROOT_OVERRIDE:-}
+  case "$pid" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "$pid" -gt 1 ] || return 1
+  if [ -n "$proc_root" ]; then
+    fm_pid_alive "$pid" && return 1 || return 0
+  fi
+  if LC_ALL=C kill -0 "$pid" 2>/dev/null; then
+    st=$(LC_ALL=C ps -o stat= -p "$pid" 2>/dev/null) || return 1
+    st=${st#"${st%%[![:space:]]*}"}
+    case "$st" in
+      Z*) return 0 ;;
+      *) return 1 ;;
+    esac
+  fi
+  err=$(LC_ALL=C kill -0 "$pid" 2>&1 || true)
+  case "$err" in
+    *[Nn]o\ such\ process*|*[Nn]o\ such*) ;;
+    *) return 1 ;;
+  esac
+  ps_hit=$(LC_ALL=C ps -p "$pid" -o pid= 2>/dev/null || true)
+  ps_hit=${ps_hit//[[:space:]]/}
+  [ -z "$ps_hit" ]
+}
+
+HYGIENE_LINK_RAW=
+HYGIENE_LINK_CANON=
+state_hygiene_resolve_link_target() { # <symlink-path>
+  local lp=$1 raw
+  HYGIENE_LINK_RAW=
+  HYGIENE_LINK_CANON=
+  [ -L "$lp" ] || return 1
+  raw=$(readlink "$lp" 2>/dev/null) || return 1
+  [ -n "$raw" ] || return 1
+  case "$raw" in
+    /*) ;;
+    *) raw="${lp%/*}/$raw" ;;
+  esac
+  HYGIENE_LINK_RAW=${raw%/}
+  HYGIENE_LINK_CANON=$(canon_path "$HYGIENE_LINK_RAW" 2>/dev/null || true)
+  HYGIENE_LINK_CANON=${HYGIENE_LINK_CANON%/}
+  return 0
+}
+
+state_hygiene_lock_owner_safe() { # <sdir> <entry>
+  local sdir=$1 entry=$2 base=${2##*/} reaper lock_base lock_name lock_path owner_pid child cname old_canon
+  [ -d "$entry" ] && [ ! -L "$entry" ] || { CANDIDATE_REASON=not-a-directory; return 1; }
+  [ -r "$entry" ] && [ -x "$entry" ] || { CANDIDATE_REASON=unreadable-owner-dir; return 1; }
+  case "$base" in
+    *.reaped.*)
+      reaper=${base##*.reaped.}
+      if ! state_hygiene_pid_dead "$reaper"; then
+        CANDIDATE_REASON=live-reaper-pid
+        return 1
+      fi
+      lock_base=${base%.reaped.*}
+      ;;
+    *)
+      lock_base=$base
+      ;;
+  esac
+  case "$lock_base" in
+    *.lock.steal.owner.*|*.lock.owner.*)
+      lock_name=${lock_base%.owner.*}
+      ;;
+    *)
+      CANDIDATE_REASON=non-hygiene-entry
+      return 1
+      ;;
+  esac
+  lock_path="$sdir/$lock_name"
+  if [ -L "$lock_path" ]; then
+    if ! state_hygiene_resolve_link_target "$lock_path"; then
+      CANDIDATE_REASON=active-lock-unreadable
+      return 1
+    fi
+    old_canon=$(canon_path "$sdir/$lock_base" 2>/dev/null || true)
+    old_canon=${old_canon%/}
+    if [ "$HYGIENE_LINK_RAW" = "${entry%/}" ] \
+      || { [ -n "$HYGIENE_LINK_CANON" ] && [ "$HYGIENE_LINK_CANON" = "${CANDIDATE_CANON%/}" ]; } \
+      || [ "$HYGIENE_LINK_RAW" = "${sdir%/}/$lock_base" ] \
+      || { [ -n "$old_canon" ] && [ "$HYGIENE_LINK_CANON" = "$old_canon" ]; }; then
+      CANDIDATE_REASON=active-lock
+      return 1
+    fi
+  fi
+  if [ -e "$entry/pid" ] || [ -L "$entry/pid" ]; then
+    if [ ! -f "$entry/pid" ] || [ -L "$entry/pid" ] || [ ! -r "$entry/pid" ]; then
+      CANDIDATE_REASON=live-or-unreadable-pid
+      return 1
+    fi
+    IFS= read -r owner_pid < "$entry/pid" 2>/dev/null || owner_pid=
+    owner_pid=${owner_pid%$'\r'}
+    if ! state_hygiene_pid_dead "$owner_pid"; then
+      CANDIDATE_REASON=live-or-unreadable-pid
+      return 1
+    fi
+  fi
+  for child in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
+    { [ -e "$child" ] || [ -L "$child" ]; } || continue
+    cname=${child##*/}
+    if has_control_chars "$cname"; then
+      CANDIDATE_REASON=control-character-name
+      return 1
+    fi
+    if [ -L "$child" ]; then
+      case "$cname" in
+        *.lock.owner.*|*.lock.steal.owner.*) ;;
+        *) CANDIDATE_REASON=contains-special-file; return 1 ;;
+      esac
+    elif [ -d "$child" ] || [ -S "$child" ] || [ -p "$child" ]; then
+      CANDIDATE_REASON=contains-special-file
+      return 1
+    elif [ -f "$child" ]; then
+      case "$cname" in
+        pid|pid-identity|monitor-record|fm-home|role|watcher-path|reaper-[0-9]*-identity) ;;
+        *) CANDIDATE_REASON=unexpected-child; return 1 ;;
+      esac
+    else
+      CANDIDATE_REASON=contains-special-file
+      return 1
+    fi
+  done
+  return 0
+}
+
+state_hygiene_producer_lock_active() { # <sdir>
+  local sdir=$1 lp pid m tm now tc min_age
+  now=$(date +%s)
+  min_age=$(state_hygiene_min_age_secs)
+  for lp in "$sdir/.home-summary-refresh.lock" "$sdir/.home-summary-refresh.lock.steal"; do
+    if [ -e "$lp" ] || [ -L "$lp" ]; then
+      if [ -f "$lp/pid" ] && [ ! -L "$lp/pid" ] && [ -r "$lp/pid" ]; then
+        IFS= read -r pid < "$lp/pid" 2>/dev/null || pid=
+        pid=${pid%$'\r'}
+        if state_hygiene_pid_dead "$pid"; then
+          m=$(state_hygiene_mtime "$lp" || true)
+          case "$m" in ''|*[!0-9]*) return 0 ;; esac
+          [ "$m" -le "$now" ] && [ $((now - m)) -ge "$min_age" ] || return 0
+          if [ -L "$lp" ]; then
+            tc=$(canon_path "$lp" 2>/dev/null || true)
+            [ -n "$tc" ] || return 0
+            tm=$(state_hygiene_mtime "$tc" || true)
+            case "$tm" in ''|*[!0-9]*) return 0 ;; esac
+            [ "$tm" -le "$now" ] && [ $((now - tm)) -ge "$min_age" ] || return 0
+          fi
+          continue
+        fi
+      fi
+      return 0
+    fi
+  done
+  for lp in "$sdir"/.home-summary-refresh.lock*.reaped.*; do
+    if [ -e "$lp" ] || [ -L "$lp" ]; then
+      pid=${lp##*.reaped.}
+      state_hygiene_pid_dead "$pid" || return 0
+      m=$(state_hygiene_mtime "$lp" || true)
+      case "$m" in ''|*[!0-9]*) return 0 ;; esac
+      [ "$m" -le "$now" ] && [ $((now - m)) -ge "$min_age" ] || return 0
+    fi
+  done
+  return 1
+}
+
+state_hygiene_acquire_producer_lock() { # <sdir>
+  fm_lock_try_acquire "$1/.home-summary-refresh.lock"
+}
+
+state_hygiene_check_candidate() { # <sdir> <entry> <min-age-secs>
+  local sdir=$1 entry=$2 min_age=$3 name canon now m child cm
+  CANDIDATE_REASON=
+  CANDIDATE_CANON=
+  STATE_HYGIENE_KIND=
+  name=${entry##*/}
+  if has_control_chars "$name"; then
+    CANDIDATE_REASON=control-character-name
+    return 1
+  fi
+  if [ -L "$entry" ] || [ -S "$entry" ] || [ -p "$entry" ]; then
+    CANDIDATE_REASON=special-file
+    return 1
+  fi
+  if ! canon=$(canon_path "$entry"); then
+    CANDIDATE_REASON=unresolvable
+    return 1
+  fi
+  CANDIDATE_CANON=$canon
+  case "$name" in
+    *.lock.steal.owner.*|*.lock.owner.*)
+      STATE_HYGIENE_KIND='lock-owner'
+      state_hygiene_lock_owner_safe "$sdir" "$entry" || return 1
+      ;;
+    .home-summary.json.?*|.home-summary-error.?*)
+      if [ ! -f "$entry" ] || [ -d "$entry" ]; then
+        CANDIDATE_REASON=not-a-regular-file
+        return 1
+      fi
+      STATE_HYGIENE_KIND='summary-temp'
+      if state_hygiene_producer_lock_active "$sdir"; then
+        CANDIDATE_REASON=active-producer-lock
+        return 1
+      fi
+      ;;
+    *)
+      CANDIDATE_REASON=non-hygiene-entry
+      return 1
+      ;;
+  esac
+  now=$(date +%s) || { CANDIDATE_REASON=young-or-unreadable; return 1; }
+  m=$(state_hygiene_mtime "$entry") || { CANDIDATE_REASON=young-or-unreadable; return 1; }
+  case "$m" in ''|*[!0-9]*) CANDIDATE_REASON=young-or-unreadable; return 1 ;; esac
+  if [ "$m" -gt "$now" ] || [ $((now - m)) -lt "$min_age" ]; then
+    CANDIDATE_REASON=young-or-unreadable
+    return 1
+  fi
+  if [ -d "$entry" ]; then
+    for child in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
+      { [ -e "$child" ] || [ -L "$child" ]; } || continue
+      cm=$(state_hygiene_mtime "$child") || { CANDIDATE_REASON=young-or-unreadable; return 1; }
+      case "$cm" in ''|*[!0-9]*) CANDIDATE_REASON=young-or-unreadable; return 1 ;; esac
+      if [ "$cm" -gt "$now" ] || [ $((now - cm)) -lt "$min_age" ]; then
+        CANDIDATE_REASON=young-or-unreadable
+        return 1
+      fi
+    done
+  fi
+  ensure_ps_snapshot
+  if [ "$PS_OK" -ne 1 ]; then
+    CANDIDATE_REASON=ps-failed
+    return 1
+  fi
+  if ps_matches_path_exact "$canon"; then
+    CANDIDATE_REASON=active-ps
+    return 1
+  fi
+  ensure_lsof_snapshot
+  if [ "$LSOF_OK" -ne 1 ]; then
+    CANDIDATE_REASON=lsof-failed
+    return 1
+  fi
+  if lsof_matches_path_exact "$canon"; then
+    CANDIDATE_REASON='open-handle'
+    return 1
+  fi
+  return 0
+}
+
+state_hygiene_remove_entry() { # <sdir> <entry> <canon> <kind> <min-age-secs>
+  local sdir=$1 entry=$2 canon=$3 kind=$4 min_age=$5 lock_held=0 child
+  CANDIDATE_CANON=$canon
+  if [ "$APPLY" -eq 0 ]; then
+    printf 'would-remove state-hygiene %s age>=%ss\n' "$entry" "$min_age"
+    return 0
+  fi
+  if [ "$kind" = summary-temp ]; then
+    if ! state_hygiene_acquire_producer_lock "$sdir"; then
+      printf 'kept state-hygiene %s reason=active-producer-lock\n' "$entry"
+      return 0
+    fi
+    lock_held=1
+  fi
+  if ! recheck_live_before_remove "$canon"; then
+    [ "$lock_held" -eq 0 ] || fm_lock_release "$sdir/.home-summary-refresh.lock" || true
+    printf 'kept state-hygiene %s reason=%s\n' "$entry" "$CANDIDATE_REASON"
+    return 0
+  fi
+  if [ -L "$entry" ] || { [ ! -e "$entry" ]; }; then
+    [ "$lock_held" -eq 0 ] || fm_lock_release "$sdir/.home-summary-refresh.lock" || true
+    printf 'kept state-hygiene %s reason=changed-before-remove\n' "$entry"
+    return 0
+  fi
+  if [ "$kind" = summary-temp ]; then
+    if [ -f "$entry" ] && rm -f -- "$entry"; then
+      fm_lock_release "$sdir/.home-summary-refresh.lock" || true
+      printf 'removed state-hygiene %s age>=%ss\n' "$entry" "$min_age"
+    else
+      fm_lock_release "$sdir/.home-summary-refresh.lock" || true
+      printf 'kept state-hygiene %s reason=remove-failed\n' "$entry"
+    fi
+    return 0
+  fi
+  if ! state_hygiene_lock_owner_safe "$sdir" "$entry"; then
+    printf 'kept state-hygiene %s reason=%s\n' "$entry" "$CANDIDATE_REASON"
+    return 0
+  fi
+  for child in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
+    { [ -e "$child" ] || [ -L "$child" ]; } || continue
+    rm -f -- "$child" 2>/dev/null || true
+  done
+  if rmdir -- "$entry" 2>/dev/null; then
+    printf 'removed state-hygiene %s age>=%ss\n' "$entry" "$min_age"
+  else
+    printf 'kept state-hygiene %s reason=remove-failed\n' "$entry"
+  fi
+}
+
+scan_state_hygiene_bucket() {
+  local sdir min_age entry seen_list=''
+  min_age=$(state_hygiene_min_age_secs)
+  for sdir in ${FM_LOCAL_FIRSTMATE_STATES[@]+"${FM_LOCAL_FIRSTMATE_STATES[@]}"}; do
+    if [ -L "$sdir" ]; then
+      printf 'kept state-hygiene %s reason=symlinked-state-dir\n' "$sdir"
+      continue
+    fi
+    [ -d "$sdir" ] || continue
+    seen_list=$'\n'
+    for entry in \
+      "$sdir"/*.lock.owner.* "$sdir"/.*.lock.owner.* \
+      "$sdir"/*.lock.steal.owner.* "$sdir"/.*.lock.steal.owner.* \
+      "$sdir"/.home-summary.json.?* "$sdir"/.home-summary-error.?*; do
+      { [ -e "$entry" ] || [ -L "$entry" ]; } || continue
+      case "$seen_list" in
+        *$'\n'"$entry"$'\n'*) continue ;;
+      esac
+      seen_list="$seen_list$entry"$'\n'
+      if ! state_hygiene_check_candidate "$sdir" "$entry" "$min_age"; then
+        if [ "$CANDIDATE_REASON" = control-character-name ]; then
+          printf 'kept state-hygiene %s reason=%s\n' "$(printf '%s' "$entry" | tr '[:cntrl:]' '?')" "$CANDIDATE_REASON"
+        else
+          printf 'kept state-hygiene %s reason=%s\n' "$entry" "$CANDIDATE_REASON"
+        fi
+        continue
+      fi
+      state_hygiene_remove_entry "$sdir" "$entry" "$CANDIDATE_CANON" "$STATE_HYGIENE_KIND" "$min_age"
+    done
+  done
+}
+
 scan_bucket() { # <bucket>
   local bucket=$1 root age_hours entry child base size_kb q_root stem sibling members
+  if [ "$bucket" = state-hygiene ]; then
+    scan_state_hygiene_bucket
+    return 0
+  fi
   if [ "$bucket" = uv-cache ]; then
     root=$UV_CACHE_EFF
     [ -d "$root" ] && [ ! -L "$root" ] || return 0

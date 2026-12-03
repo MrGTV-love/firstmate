@@ -15,6 +15,10 @@ FM_IDLE_REAP_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$FM_IDLE_REAP_LIB_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-merge-prune-lib.sh
 . "$FM_IDLE_REAP_LIB_DIR/fm-merge-prune-lib.sh"
+if [ -z "${_FM_SESSION_JANITOR_LIB_LOADED:-}" ]; then
+  # shellcheck source=bin/fm-session-janitor-lib.sh
+  . "$FM_IDLE_REAP_LIB_DIR/fm-session-janitor-lib.sh"
+fi
 
 fm_idle_reap_terminal_age() {
   local line=$1 evidence=$2 now=$3 at m newest
@@ -59,6 +63,25 @@ fm_idle_reap_exited_by_control() {  # <state> <id>
   [ "$(fm_busy_record_read "$1" "$2")" = missing ] || return 1
   [ -f "$1/$2.control-exit" ] && [ ! -L "$1/$2.control-exit" ] || return 1
   fm_mp_pane_agent_gone "$1/$2.meta"
+}
+
+fm_idle_reap_janitor_exited() {  # <state> <id>
+  local state=$1 id=$2 meta="$1/$2.meta" busy_rec ce_gen sg target backend wt
+  busy_rec=$(fm_busy_record_read "$state" "$id") || true
+  [ "$busy_rec" = missing ] || return 1
+  [ ! -e "$state/$id.busy-gen" ] && [ ! -L "$state/$id.busy-gen" ] || return 1
+  [ -z "$(fm_meta_get "$meta" busy_gen)" ] || return 1
+  ce_gen=$(fm_janitor_kv_get "$state/$id.control-exit" gen) || return 1
+  fm_janitor_verify_control_receipt "$state" "$id" "$ce_gen" || return 1
+  sg=$(fm_meta_get "$meta" spawn_gen)
+  [ -n "$sg" ] || return 1
+  backend=$(fm_backend_of_meta "$meta")
+  target=$(fm_backend_target_of_meta "$meta")
+  wt=$(fm_meta_get "$meta" worktree)
+  [ -n "$backend" ] && [ -n "$target" ] && [ -n "$wt" ] || return 1
+  fm_janitor_verify_janitor_receipt "$state" "$id" "$ce_gen" "$sg" "$target" || return 1
+  fm_janitor_endpoint_gone_readonly "$backend" "$target" "$wt" \
+    || fm_janitor_endpoint_shell_only "$backend" "$target" "$meta"
 }
 
 # A captain hold that declares this task's project frozen, in this home or in
@@ -157,8 +180,10 @@ fm_idle_reap_classify() {
   busy=$(fm_busy_classify_meta "$meta" "$id" "$state")
   if [ "${busy%% *}" != idle ] \
     && { [ "${busy%% *}" = busy ] || ! fm_idle_reap_exited_by_control "$state" "$id"; }; then
-    IDLE_REAP_DETAIL="busy state $busy"
-    return 0
+    if [ "${busy%% *}" = busy ] || ! fm_idle_reap_janitor_exited "$state" "$id"; then
+      IDLE_REAP_DETAIL="busy state $busy"
+      return 0
+    fi
   fi
   for msg in "$state/$id.inbox"/*.msg; do
     if [ -e "$msg" ]; then

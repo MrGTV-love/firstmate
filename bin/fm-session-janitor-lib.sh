@@ -1,0 +1,1004 @@
+#!/usr/bin/env bash
+# fm-session-janitor-lib.sh - Step 5a pre-landing finished-session janitor.
+#
+# Non-destructively releases aged, finished-idle worker processes (Stage 1) and
+# optionally closes proven single-pane shell-only terminal endpoints (Stage 2),
+# preserving worktree, branch, commits, metadata, and status log so
+# `fm-control.sh <id> relaunch` can restore the worker cleanly at any time.
+
+_FM_SESSION_JANITOR_LIB_LOADED=1
+FM_SESSION_JANITOR_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)"
+
+# shellcheck source=bin/fm-wake-lib.sh
+. "$FM_SESSION_JANITOR_LIB_DIR/fm-wake-lib.sh"
+# shellcheck source=bin/fm-classify-lib.sh
+. "$FM_SESSION_JANITOR_LIB_DIR/fm-classify-lib.sh"
+# shellcheck source=bin/fm-backend.sh
+. "$FM_SESSION_JANITOR_LIB_DIR/fm-backend.sh"
+# shellcheck source=bin/fm-busy-lib.sh
+. "$FM_SESSION_JANITOR_LIB_DIR/fm-busy-lib.sh"
+# shellcheck source=bin/fm-control-lib.sh
+. "$FM_SESSION_JANITOR_LIB_DIR/fm-control-lib.sh"
+# shellcheck source=bin/fm-merge-prune-lib.sh
+. "$FM_SESSION_JANITOR_LIB_DIR/fm-merge-prune-lib.sh"
+# shellcheck source=bin/fm-nm-run-lib.sh
+. "$FM_SESSION_JANITOR_LIB_DIR/fm-nm-run-lib.sh"
+# shellcheck source=bin/fm-timeout-lib.sh
+. "$FM_SESSION_JANITOR_LIB_DIR/fm-timeout-lib.sh"
+# shellcheck source=bin/fm-lease-lib.sh
+. "$FM_SESSION_JANITOR_LIB_DIR/fm-lease-lib.sh"
+
+JANITOR_CLASS=
+JANITOR_REASON=
+JANITOR_AGE=
+FM_JANITOR_REC_TASK=
+FM_JANITOR_REC_GEN=
+FM_JANITOR_REC_SPAWN_GEN=
+FM_JANITOR_REC_WINDOW=
+FM_JANITOR_REC_STAGE=
+FM_JANITOR_REC_TS=
+JANITOR_RESULTS=()
+
+fm_janitor_exit_path() {  # <state> <id>
+  printf '%s/%s.janitor-exit' "$1" "$2"
+}
+
+fm_janitor_grace_secs() {
+  local g=${FM_IDLE_JANITOR_GRACE_SECS:-1800}
+  case "$g" in
+    ''|*[!0-9]*) printf '1800' ;;
+    *) printf '%s' "$g" ;;
+  esac
+}
+
+fm_janitor_budget() {
+  local b=${FM_IDLE_JANITOR_BUDGET:-3}
+  case "$b" in
+    ''|*[!0-9]*) printf '3' ;;
+    *) printf '%s' "$b" ;;
+  esac
+}
+
+fm_janitor_kv_get() {  # <file> <key>
+  local file=$1 want=$2 line
+  [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    case "$line" in
+      "$want"=*)
+        printf '%s' "${line#*=}"
+        return 0
+        ;;
+    esac
+  done < "$file"
+  return 1
+}
+
+fm_janitor_read_exit_record() {  # <file>
+  local file=$1 line key val
+  FM_JANITOR_REC_TASK=
+  FM_JANITOR_REC_GEN=
+  FM_JANITOR_REC_SPAWN_GEN=
+  FM_JANITOR_REC_WINDOW=
+  FM_JANITOR_REC_STAGE=
+  FM_JANITOR_REC_TS=
+  [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    case "$line" in
+      *=*)
+        key=${line%%=*}
+        val=${line#*=}
+        case "$val" in
+          *$'\n'*|*$'\r'*) return 1 ;;
+        esac
+        case "$key" in
+          task) [ -z "$FM_JANITOR_REC_TASK" ] && FM_JANITOR_REC_TASK=$val ;;
+          gen) [ -z "$FM_JANITOR_REC_GEN" ] && FM_JANITOR_REC_GEN=$val ;;
+          spawn_gen) [ -z "$FM_JANITOR_REC_SPAWN_GEN" ] && FM_JANITOR_REC_SPAWN_GEN=$val ;;
+          window) [ -z "$FM_JANITOR_REC_WINDOW" ] && FM_JANITOR_REC_WINDOW=$val ;;
+          stage) [ -z "$FM_JANITOR_REC_STAGE" ] && FM_JANITOR_REC_STAGE=$val ;;
+          ts) [ -z "$FM_JANITOR_REC_TS" ] && FM_JANITOR_REC_TS=$val ;;
+        esac
+        ;;
+    esac
+  done < "$file"
+  [ -n "$FM_JANITOR_REC_TASK" ] \
+    && [ -n "$FM_JANITOR_REC_GEN" ] \
+    && [ -n "$FM_JANITOR_REC_SPAWN_GEN" ] \
+    && [ -n "$FM_JANITOR_REC_WINDOW" ] \
+    && { [ "$FM_JANITOR_REC_STAGE" = exited ] || [ "$FM_JANITOR_REC_STAGE" = pane-closed ]; }
+}
+
+fm_janitor_write_exit_record() {  # <state> <id> <gen> <spawn_gen> <window> <stage>
+  local state=$1 id=$2 gen=$3 sg=$4 win=$5 stage=$6 dest tmp now=0 old_umask
+  [ -n "$id" ] && [ -n "$gen" ] && [ -n "$sg" ] && [ -n "$win" ] || return 1
+  case "$stage" in
+    exited|pane-closed) ;;
+    *) return 1 ;;
+  esac
+  dest=$(fm_janitor_exit_path "$state" "$id")
+  [ ! -L "$dest" ] && [ ! -d "$dest" ] || return 1
+  fm_epoch_seconds_to now
+  old_umask=$(umask)
+  umask 077
+  tmp=$(mktemp "$state/.$id.janitor-exit.XXXXXX" 2>/dev/null) || {
+    umask "$old_umask"
+    return 1
+  }
+  umask "$old_umask"
+  if printf 'task=%s\ngen=%s\nspawn_gen=%s\nwindow=%s\nstage=%s\nts=%s\n' \
+    "$id" "$gen" "$sg" "$win" "$stage" "$now" > "$tmp" 2>/dev/null \
+    && chmod 0600 "$tmp" 2>/dev/null \
+    && mv -f -- "$tmp" "$dest" 2>/dev/null; then
+    return 0
+  fi
+  rm -f -- "$tmp" 2>/dev/null || true
+  return 1
+}
+
+fm_janitor_frozen_blocked() {  # <home> <state> <data> <id>
+  local out rc=0 project last
+  out=$(FM_HOME="$1" FM_STATE_OVERRIDE="$2" FM_DATA_OVERRIDE="$3" \
+    "$FM_SESSION_JANITOR_LIB_DIR/fm-captain-hold.sh" frozen "$4" 2>&1) || rc=$?
+  last=${out##*$'\n'}
+  case "$rc" in
+    0)
+      project=$(fm_meta_get "$2/$4.meta" project)
+      project=${project%/}
+      JANITOR_REASON="project ${project##*/} frozen by hold $last"
+      return 0
+      ;;
+    1) return 1 ;;
+    *)
+      JANITOR_REASON="project freeze check unreadable ($last)"
+      return 0
+      ;;
+  esac
+}
+
+# Read-only no-mistakes SQLite activity check for a worker worktree.
+# Return codes:
+#   0  active run executing / CI not green -> keep
+#   1  idle (no DB, no matching live run, or valid held-green waiting on merge)
+#   2  unreadable, corrupt, symlinked DB, or branch/repo ambiguity -> fail closed
+fm_janitor_nm_branch_active() {  # <worktree> [meta-branch] [meta-project]
+  local wt=$1 meta_branch=${2:-} meta_project=${3:-} branch db common_dir py_bin out rc=0
+  [ -d "$wt" ] && [ ! -L "$wt" ] || { JANITOR_REASON="nm-unreadable: missing worktree"; return 2; }
+  branch=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null) || {
+    JANITOR_REASON="nm-unreadable: detached or unreadable git branch"
+    return 2
+  }
+  if [ -n "$meta_branch" ] && [ "$branch" != "$meta_branch" ]; then
+    JANITOR_REASON="nm-unreadable: git branch '$branch' mismatches metadata '$meta_branch'"
+    return 2
+  fi
+  db=$(fm_nm_state_db "$wt")
+  if [ ! -e "$db" ] && [ ! -L "$db" ]; then
+    return 1
+  fi
+  if [ -L "$db" ] || [ ! -f "$db" ] || [ ! -r "$db" ]; then
+    JANITOR_REASON="nm-unreadable: $db is missing, symlinked, or unreadable"
+    return 2
+  fi
+  common_dir=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+  py_bin=${FM_PYTHON_BIN:-python3}
+  command -v "$py_bin" >/dev/null 2>&1 || {
+    JANITOR_REASON="nm-unreadable: python3 unavailable"
+    return 2
+  }
+  out=$("$py_bin" - "$db" "$wt" "$common_dir" "$branch" "$meta_project" <<'PY' 2>&1
+import os
+import re
+import sqlite3
+import stat
+import sys
+
+db_path, wt, common_dir, target_branch, project_path = sys.argv[1:6]
+
+def norm(p):
+    if not p:
+        return ""
+    return p.rstrip("/") or "/"
+
+def real(p):
+    if not p:
+        return ""
+    try:
+        return norm(os.path.realpath(p))
+    except OSError:
+        return norm(p)
+
+cand_roots = {norm(wt), real(wt)}
+if common_dir:
+    cand_roots.add(norm(common_dir))
+    cand_roots.add(real(common_dir))
+    if common_dir.rstrip("/").endswith("/.git"):
+        parent = os.path.dirname(common_dir.rstrip("/"))
+        cand_roots.add(norm(parent))
+        cand_roots.add(real(parent))
+if project_path:
+    cand_roots.add(norm(project_path))
+    cand_roots.add(real(project_path))
+cand_roots.discard("")
+
+try:
+    fd = os.open(db_path, os.O_RDONLY | os.O_NOFOLLOW)
+except OSError as exc:
+    print(f"nm-unreadable: cannot open {db_path}: {exc}")
+    sys.exit(2)
+
+try:
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        print(f"nm-unreadable: {db_path} is not a regular file")
+        sys.exit(2)
+finally:
+    os.close(fd)
+
+MARKER_RE = re.compile(
+    r"CI checks passed|no CI checks reported - still monitoring|no CI checks reported yet|checks failed|issues detected|CI checks running"
+)
+
+def last_marker(text):
+    if not text:
+        return None
+    found = None
+    for line in str(text).splitlines():
+        m = MARKER_RE.search(line)
+        if m:
+            found = line.strip()
+    return found
+
+def is_green_marker(line):
+    if not line:
+        return False
+    return ("checks passed" in line) or ("no CI checks reported - still monitoring" in line)
+
+def read_ci_log_markers(log_path):
+    if not log_path:
+        return None, True
+    if os.path.islink(log_path):
+        return None, False
+    if not os.path.exists(log_path):
+        return None, True
+    try:
+        lfd = os.open(log_path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None, False
+    try:
+        lst = os.fstat(lfd)
+        if not stat.S_ISREG(lst.st_mode):
+            return None, False
+        with os.fdopen(lfd, "r", encoding="utf-8", errors="replace") as fh:
+            lfd = -1
+            return last_marker(fh.read()), True
+    except OSError:
+        return None, False
+    finally:
+        if lfd >= 0:
+            os.close(lfd)
+
+conn = None
+try:
+    # measured: value=2 date=2026-12-02 host=Mac-Studio.local margin=354.8x (10 live state.sqlite mode=ro schema, repos, and runs reads: p50 3.558ms, max 5.638ms)
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
+    conn.row_factory = sqlite3.Row
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for req in ("repos", "runs", "step_results"):
+        if req not in tables:
+            print(f"nm-unreadable: state.sqlite missing table {req}")
+            sys.exit(2)
+
+    repo_ids = []
+    for row in conn.execute("SELECT id, working_path FROM repos"):
+        wp = row["working_path"]
+        if not wp:
+            continue
+        if norm(wp) in cand_roots or real(wp) in cand_roots:
+            repo_ids.append(row["id"])
+
+    if len(repo_ids) > 1:
+        print(f"nm-unreadable: ambiguous matching repos in state.sqlite ({len(repo_ids)})")
+        sys.exit(2)
+
+    run_cols = {r["name"] for r in conn.execute("PRAGMA table_info(runs)")}
+    no_ci_col = "ci_ready_no_ci" if "ci_ready_no_ci" in run_cols else "0 AS ci_ready_no_ci"
+    step_cols = {r["name"] for r in conn.execute("PRAGMA table_info(step_results)")}
+    log_col = "log_path" if "log_path" in step_cols else "'' AS log_path"
+    act_col = "last_activity" if "last_activity" in step_cols else "'' AS last_activity"
+
+    live_rows = conn.execute(
+        f"SELECT id, repo_id, branch, status, worktree_dir, ci_ready_at, {no_ci_col}, ci_rerun_state, awaiting_agent_since, pr_url "
+        "FROM runs WHERE status IN ('pending', 'running')"
+    ).fetchall()
+
+    wt_canon = real(wt)
+    for r in live_rows:
+        r_wt = real(r["worktree_dir"])
+        if r_wt and r_wt == wt_canon and r["branch"] != target_branch:
+            print(f"nm-active: live run {r['id']} owns worktree under branch {r['branch']}")
+            sys.exit(0)
+
+    if not repo_ids:
+        sys.exit(1)
+
+    branch_runs = [r for r in live_rows if r["repo_id"] == repo_ids[0] and r["branch"] == target_branch]
+    if not branch_runs:
+        sys.exit(1)
+    if len(branch_runs) > 1:
+        print(f"nm-active: multiple live runs ({len(branch_runs)}) for branch {target_branch}")
+        sys.exit(0)
+
+    run = branch_runs[0]
+    if run["status"] != "running":
+        print(f"nm-active: run {run['id']} status={run['status']}")
+        sys.exit(0)
+    if run["ci_ready_at"] is None or str(run["ci_ready_at"]).strip() == "":
+        print(f"nm-active: run {run['id']} ci_ready_at is null")
+        sys.exit(0)
+    if (run["ci_rerun_state"] or "").strip() != "":
+        print(f"nm-active: run {run['id']} ci_rerun_state={run['ci_rerun_state']}")
+        sys.exit(0)
+    if run["awaiting_agent_since"] is not None and str(run["awaiting_agent_since"]).strip() != "":
+        print(f"nm-active: run {run['id']} awaiting_agent_since set")
+        sys.exit(0)
+    if (run["pr_url"] or "").strip() == "":
+        print(f"nm-active: run {run['id']} pr_url empty")
+        sys.exit(0)
+
+    steps = conn.execute(
+        f"SELECT step, status, {act_col}, {log_col} FROM step_results WHERE run_id = ?",
+        (run["id"],),
+    ).fetchall()
+    if not steps:
+        print(f"nm-active: run {run['id']} has empty step_results")
+        sys.exit(0)
+
+    for s in steps:
+        if s["step"] != "ci" and s["status"] not in ("completed", "skipped"):
+            print(f"nm-active: run {run['id']} step {s['step']} status={s['status']}")
+            sys.exit(0)
+
+    ci_steps = [s for s in steps if s["step"] == "ci"]
+    no_ci_flag = int(run["ci_ready_no_ci"] or 0) == 1
+    if no_ci_flag:
+        for s in ci_steps:
+            if s["status"] not in ("completed", "skipped"):
+                print(f"nm-active: run {run['id']} ci_ready_no_ci=1 but ci step status={s['status']}")
+                sys.exit(0)
+        sys.exit(1)
+
+    if not ci_steps:
+        print(f"nm-active: run {run['id']} missing ci step")
+        sys.exit(0)
+
+    for s in ci_steps:
+        if s["status"] in ("completed", "skipped"):
+            continue
+        if s["status"] != "running":
+            print(f"nm-active: run {run['id']} ci step status={s['status']}")
+            sys.exit(0)
+        act_m = last_marker(s["last_activity"])
+        lp = (s["log_path"] or "").strip()
+        log_m, log_ok = read_ci_log_markers(lp)
+        if not log_ok:
+            print(f"nm-active: run {run['id']} unreadable/symlinked ci log_path")
+            sys.exit(0)
+        tails = [m for m in (act_m, log_m) if m]
+        if not tails or not all(is_green_marker(m) for m in tails):
+            print(f"nm-active: run {run['id']} ci marker not green")
+            sys.exit(0)
+
+    sys.exit(1)
+except sqlite3.Error as exc:
+    print(f"nm-unreadable: sqlite error: {exc}")
+    sys.exit(2)
+except OSError as exc:
+    print(f"nm-unreadable: os error: {exc}")
+    sys.exit(2)
+finally:
+    if conn is not None:
+        conn.close()
+PY
+) || rc=$?
+  out=$(printf '%s' "$out" | tail -n 1)
+  case "$rc" in
+    0)
+      JANITOR_REASON=${out:-nm-active}
+      return 0
+      ;;
+    1) return 1 ;;
+    *)
+      JANITOR_REASON=${out:-nm-unreadable}
+      return 2
+      ;;
+  esac
+}
+
+fm_janitor_verify_control_receipt() {  # <state> <id> <expected_gen>
+  local state=$1 id=$2 expected_gen=$3 ce="$1/$2.control-exit" ce_gen
+  if [ -z "$expected_gen" ]; then
+    JANITOR_REASON="Stage 1 expected busy generation was missing"
+    return 1
+  fi
+  if [ ! -f "$ce" ] || [ -L "$ce" ]; then
+    JANITOR_REASON="Stage 1 completed without creating state/$id.control-exit"
+    return 1
+  fi
+  ce_gen=$(fm_janitor_kv_get "$ce" gen) || ce_gen=
+  if [ "$ce_gen" != "$expected_gen" ]; then
+    JANITOR_REASON="state/$id.control-exit gen '$ce_gen' does not match expected '$expected_gen'"
+    return 1
+  fi
+  return 0
+}
+
+fm_janitor_verify_janitor_receipt() {  # <state> <id> <expected_gen> <expected_spawn_gen> <expected_window>
+  local state=$1 id=$2 expected_gen=$3 expected_sg=$4 expected_win=$5
+  local je
+  je=$(fm_janitor_exit_path "$state" "$id")
+  if [ ! -f "$je" ] || [ -L "$je" ]; then
+    JANITOR_REASON="Stage 1 completed without creating state/$id.janitor-exit"
+    return 1
+  fi
+  if ! fm_janitor_read_exit_record "$je"; then
+    JANITOR_REASON="state/$id.janitor-exit is unreadable or malformed"
+    return 1
+  fi
+  if [ "$FM_JANITOR_REC_TASK" != "$id" ] \
+    || [ "$FM_JANITOR_REC_GEN" != "$expected_gen" ] \
+    || [ "$FM_JANITOR_REC_SPAWN_GEN" != "$expected_sg" ] \
+    || [ "$FM_JANITOR_REC_WINDOW" != "$expected_win" ]; then
+    JANITOR_REASON="state/$id.janitor-exit binding does not match task=$id gen=$expected_gen spawn_gen=$expected_sg window=$expected_win"
+    return 1
+  fi
+  return 0
+}
+
+fm_janitor_tmux_window_all_panes_shell_only() {  # <target> <meta>
+  local target=$1 meta=$2 session window out rows count pane_pid recorded_pid
+  session=${target%%:*}
+  session=${session#=}
+  window=${target#*:}
+  window=${window#=}
+  [ -n "$session" ] && [ -n "$window" ] && [ "$window" != "$target" ] || return 1
+  case "$window" in *:*) return 1 ;; esac
+  # Use printable '|' instead of tab so tmux under LC_ALL=C never rewrites delimiters to '_'.
+  out=$(tmux list-panes -s -t "=$session" -F '#{window_id}|#{window_index}|#{pane_id}|#{pane_pid}|#{window_name}' 2>/dev/null </dev/null) || return 1
+  rows=$(printf '%s\n' "$out" | awk -v w="$window" '
+    {
+      raw = $0
+      n = split(raw, f, "|")
+      if (n < 5) next
+      wid = f[1]; widx = f[2]; pid_id = f[3]; ppid = f[4]
+      wname = substr(raw, length(wid "|" widx "|" pid_id "|" ppid "|") + 1)
+      row[NR] = wid "\t" ppid
+      row_wid[NR] = wid
+      if (wname == w || wid == w || widx == w || pid_id == w) {
+        if (target_wid == "") target_wid = wid
+        else if (target_wid != wid) multi = 1
+      }
+    }
+    END {
+      if (multi || target_wid == "") exit 1
+      for (i = 1; i <= NR; i++) {
+        if (row_wid[i] == target_wid) print row[i]
+      }
+    }' 2>/dev/null) || return 1
+  count=0
+  [ -z "$rows" ] || count=$(printf '%s\n' "$rows" | wc -l | tr -d ' ')
+  [ "$count" -eq 1 ] || return 1
+  pane_pid=${rows##*$'\t'}
+  case "$pane_pid" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$pane_pid" -gt 1 ] || return 1
+  recorded_pid=$(fm_mp_pane_pid "$meta")
+  [ -n "$recorded_pid" ] && [ "$recorded_pid" = "$pane_pid" ] || return 1
+  fm_mp_pane_agent_gone "$meta"
+}
+
+fm_janitor_endpoint_shell_only() {  # <backend> <target> <meta>
+  local backend=$1 target=$2 meta=$3
+  fm_backend_source "$backend" || return 1
+  case "$backend" in
+    tmux) fm_janitor_tmux_window_all_panes_shell_only "$target" "$meta" ;;
+    herdr)
+      fm_backend_herdr_target_observable "$target" || return 1
+      [ "$(fm_backend_herdr_pane_presence_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" = present ] || return 1
+      fm_mp_pane_agent_gone "$meta"
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+fm_janitor_endpoint_gone_readonly() {  # <backend> <target> <worktree>
+  local backend=$1 target=$2 wt=$3 absence holder pass=0
+  fm_backend_source "$backend" || return 1
+  case "$backend" in
+    tmux)
+      absence=$(fm_control_endpoint_absence_verdict tmux "$target" "$wt")
+      [ "${absence%%$'\t'*}" = gone ]
+      ;;
+    herdr)
+      fm_backend_herdr_parse_target "$target" || return 1
+      while [ "$pass" -lt 2 ]; do
+        pass=$((pass + 1))
+        fm_backend_herdr_target_observable "$target" || return 1
+        [ "$(fm_backend_herdr_pane_presence_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" = dead ] || return 1
+        if [ "$pass" -eq 1 ]; then
+          holder=$(fm_control_worktree_agent_holder "$wt")
+          [ "$holder" = none ] || return 1
+        fi
+      done
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+fm_janitor_refusal_stands() {  # <memo> <status-line> <now>
+  local memo=$1 line=$2 now=$3 version at fingerprint reason
+  [ -f "$memo" ] && [ ! -L "$memo" ] || return 1
+  { IFS= read -r version && IFS= read -r at && IFS= read -r fingerprint && IFS= read -r reason; } < "$memo" 2>/dev/null || return 1
+  [ "$version" = fm-janitor-refused-v1 ] || return 1
+  case "$at" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$fingerprint" = "$line" ] || return 1
+  [ $((now - at)) -lt 21600 ] || return 1
+  JANITOR_REASON=$reason
+}
+
+fm_janitor_record_refusal() {  # <state> <id> <status-line> <reason> <now>
+  local state=$1 id=$2 line=$3 reason=$4 now=$5 dir="$1/.idle-reap" tmp
+  reason=${reason//$'\t'/ }
+  reason=${reason//$'\n'/ }
+  mkdir -p "$dir" 2>/dev/null || return 0
+  tmp=$(umask 077; mktemp "$dir/.janitor-refused.XXXXXX" 2>/dev/null) || return 0
+  if printf 'fm-janitor-refused-v1\n%s\n%s\n%s\n' "$now" "$line" "$reason" > "$tmp" 2>/dev/null \
+    && chmod 0600 "$tmp" 2>/dev/null \
+    && mv -f -- "$tmp" "$dir/$id.janitor-refused" 2>/dev/null; then
+    return 0
+  fi
+  rm -f -- "$tmp" 2>/dev/null || true
+}
+
+fm_janitor_busy_record_age_ok() {  # <state> <id> <grace> <now>
+  local rec=$1/$2.busy-state grace=$3 now=$4 line ts
+  [ -e "$rec" ] || [ -L "$rec" ] || return 0
+  [ -f "$rec" ] && [ ! -L "$rec" ] && [ -r "$rec" ] || {
+    JANITOR_REASON="busy-state unreadable or symlinked"
+    return 1
+  }
+  IFS= read -r line < "$rec" 2>/dev/null || line=
+  ts=$(printf '%s\n' "$line" | sed -n 's/.*[[:space:]]ts=\([0-9][0-9]*\)\([[:space:]].*\)\{0,1\}$/\1/p')
+  if [ -z "$ts" ]; then
+    ts=$(fm_path_mtime "$rec" 2>/dev/null || true)
+  fi
+  case "$ts" in
+    ''|*[!0-9]*)
+      JANITOR_REASON="busy-state timestamp unreadable"
+      return 1
+      ;;
+  esac
+  if [ "$ts" -gt "$now" ] || [ $((now - ts)) -lt "$grace" ]; then
+    JANITOR_REASON="busy-state younger than grace (${grace}s)"
+    return 1
+  fi
+  return 0
+}
+
+fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
+  local home=$1 state=$2 data=$3 id=$4 stage=${5:-any}
+  local meta="$state/$id.meta" kind backend target wt sg meta_branch grace now=0 done_at je ce_gen nm_rc=0 busy_live
+  JANITOR_CLASS=janitor-keep
+  JANITOR_REASON="unclassified"
+  JANITOR_AGE=-
+
+  declare -F fm_idle_reap_classify >/dev/null 2>&1 || return 2
+  case "$stage" in
+    any|exit|close-pane) ;;
+    *) JANITOR_REASON="invalid janitor stage: $stage"; return 2 ;;
+  esac
+
+  [ -f "$meta" ] && [ ! -L "$meta" ] && [ -r "$meta" ] || {
+    JANITOR_REASON="missing or unreadable metadata"
+    return 0
+  }
+  kind=$(fm_meta_get "$meta" kind)
+  [ -n "$kind" ] || kind=ship
+  if [ "$kind" != ship ] && [ "$kind" != scout ]; then
+    JANITOR_REASON="kind '$kind' excluded from janitor"
+    return 0
+  fi
+  if [ -n "$(fm_meta_get "$meta" remote_host)" ]; then
+    JANITOR_REASON="remote task excluded from janitor"
+    return 0
+  fi
+  if ! fm_backend_validate_task_endpoint "$meta" "$id" >/dev/null 2>&1; then
+    JANITOR_REASON="invalid or unbound endpoint metadata"
+    return 0
+  fi
+  backend=$FM_BACKEND_VALIDATED_BACKEND
+  target=$FM_BACKEND_VALIDATED_TARGET
+  case "$backend" in
+    tmux|herdr) ;;
+    *) JANITOR_REASON="unsupported-backend: $backend"; return 0 ;;
+  esac
+  wt=$(fm_meta_get "$meta" worktree)
+  sg=$(fm_meta_get "$meta" spawn_gen)
+  meta_branch=$(fm_meta_get "$meta" branch)
+  [ -n "$wt" ] && [ -d "$wt" ] && [ ! -L "$wt" ] || {
+    JANITOR_REASON="missing or symlinked worktree"
+    return 0
+  }
+  [ -n "$sg" ] || {
+    JANITOR_REASON="missing spawn_gen"
+    return 0
+  }
+  if [ -e "$state/$id.control-relaunch" ] || [ -L "$state/$id.control-relaunch" ]; then
+    JANITOR_REASON="control-relaunch journal present"
+    return 0
+  fi
+
+  FM_IDLE_REAP_MERGE_PRUNE=0 fm_idle_reap_classify "$home" "$state" "$data" "$id"
+
+  je=$(fm_janitor_exit_path "$state" "$id")
+  if [ "$stage" = close-pane ] || { [ "$stage" = any ] && { [ -e "$je" ] || [ -L "$je" ]; }; }; then
+    case "$IDLE_REAP_CLASS" in
+      awaiting-merge|awaiting-pipeline|scout-noreport) ;;
+      *)
+        JANITOR_REASON="$IDLE_REAP_CLASS: $IDLE_REAP_DETAIL"
+        return 0
+        ;;
+    esac
+    busy_live=$(fm_busy_classify_meta "$meta" "$id" "$state")
+    if [ "${busy_live%% *}" = busy ]; then
+      JANITOR_REASON="semantic busy ($busy_live)"
+      return 0
+    fi
+    if [ "$(fm_busy_record_read "$state" "$id")" != missing ] \
+      || [ -e "$state/$id.busy-gen" ] || [ -L "$state/$id.busy-gen" ] \
+      || [ -n "$(fm_meta_get "$meta" busy_gen)" ]; then
+      JANITOR_REASON="busy incarnation not fully retired"
+      return 0
+    fi
+    ce_gen=$(fm_janitor_kv_get "$state/$id.control-exit" gen) || ce_gen=
+    if [ -z "$ce_gen" ] \
+      || ! fm_janitor_verify_control_receipt "$state" "$id" "$ce_gen" \
+      || ! fm_janitor_verify_janitor_receipt "$state" "$id" "$ce_gen" "$sg" "$target"; then
+      [ -n "$ce_gen" ] || JANITOR_REASON="missing or unreadable control-exit gen"
+      [ "$stage" = close-pane ] && return 0
+      # Stale unbound .janitor-exit from an earlier generation falls through to Stage 1 check.
+      je=stale
+    fi
+    if [ "$je" != stale ]; then
+      if fm_janitor_frozen_blocked "$home" "$state" "$data" "$id"; then
+        return 0
+      fi
+      if fm_janitor_nm_branch_active "$wt" "$meta_branch" "$(fm_meta_get "$meta" project)"; then
+        return 0
+      else
+        nm_rc=$?
+        [ "$nm_rc" -eq 1 ] || return 0
+      fi
+      if [ "$FM_JANITOR_REC_STAGE" = pane-closed ]; then
+        if fm_janitor_endpoint_gone_readonly "$backend" "$target" "$wt"; then
+          JANITOR_CLASS=janitor-already-exited
+          JANITOR_REASON="pane already closed and absent"
+        else
+          JANITOR_REASON="endpoint still present after pane-closed"
+        fi
+        return 0
+      fi
+      if fm_janitor_endpoint_gone_readonly "$backend" "$target" "$wt"; then
+        JANITOR_CLASS=janitor-already-exited
+        JANITOR_REASON="endpoint already absent after agent exit"
+        return 0
+      fi
+      if fm_janitor_endpoint_shell_only "$backend" "$target" "$meta"; then
+        JANITOR_CLASS=janitor-close-pane
+        JANITOR_REASON="single-pane shell-only endpoint ready for closure"
+        return 0
+      fi
+      JANITOR_REASON="endpoint not confirmed single-pane shell-only"
+      return 0
+    fi
+  fi
+
+  [ "$stage" != close-pane ] || { JANITOR_REASON="missing bound janitor-exit receipt"; return 0; }
+
+  case "$IDLE_REAP_CLASS" in
+    awaiting-merge|awaiting-pipeline|scout-noreport) ;;
+    *)
+      JANITOR_REASON="$IDLE_REAP_CLASS: $IDLE_REAP_DETAIL"
+      return 0
+      ;;
+  esac
+
+  grace=$(fm_janitor_grace_secs)
+  fm_epoch_seconds_to now
+  done_at=$(status_line_at_epoch "$IDLE_REAP_LAST" 2>/dev/null || true)
+  case "$done_at" in
+    ''|*[!0-9]*) JANITOR_REASON="done timestamp unreadable"; return 0 ;;
+  esac
+  if [ "$done_at" -gt "$now" ]; then
+    JANITOR_REASON="done timestamp is in the future"
+    return 0
+  fi
+  JANITOR_AGE=$((now - done_at))
+  if [ "$JANITOR_AGE" -lt "$grace" ]; then
+    JANITOR_REASON="finished ${JANITOR_AGE}s ago; janitor grace is ${grace}s"
+    return 0
+  fi
+  fm_janitor_busy_record_age_ok "$state" "$id" "$grace" "$now" || return 0
+  if [ "${FM_JANITOR_IGNORE_MEMO:-0}" != 1 ] \
+    && fm_janitor_refusal_stands "$state/.idle-reap/$id.janitor-refused" "$IDLE_REAP_LAST" "$now"; then
+    JANITOR_CLASS=janitor-refused
+    return 0
+  fi
+  if fm_janitor_frozen_blocked "$home" "$state" "$data" "$id"; then
+    return 0
+  fi
+  if fm_janitor_nm_branch_active "$wt" "$meta_branch" "$(fm_meta_get "$meta" project)"; then
+    return 0
+  else
+    nm_rc=$?
+    [ "$nm_rc" -eq 1 ] || return 0
+  fi
+  JANITOR_CLASS=janitor-exit
+  JANITOR_REASON="finished idle >= ${grace}s; eligible for agent exit"
+  return 0
+}
+
+fm_janitor_close_pane_safe() {  # <home> <state> <data> <id>
+  local home=$1 state=$2 data=$3 id=$4
+  local meta="$state/$id.meta" lock_ctrl="$state/.control-$id.lock" lock_meta='' lease_held=0
+  local backend target wt ce_gen sg rc=0
+  FM_JANITOR_ACTION_CLASS=janitor-keep
+  FM_JANITOR_ACTION_DETAIL=
+
+  STATE=$state fm_lease_guard "$id" "idle-session-janitor pane closure" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    FM_JANITOR_ACTION_CLASS=janitor-lease-skipped
+    FM_JANITOR_ACTION_DETAIL="another supervision actor holds task lease"
+    return 0
+  fi
+  lease_held=1
+
+  _janitor_close_unlock() {
+    [ -z "$lock_meta" ] || fm_lock_release "$lock_meta" || true
+    fm_lock_release "$lock_ctrl" || true
+    [ "$lease_held" = 0 ] || FM_LEASE_GUARD_LOCK=$FM_LEASE_GUARD_LOCK STATE=$state fm_lease_guard_release || true
+  }
+
+  if ! fm_lock_try_acquire "$lock_ctrl"; then
+    [ "$lease_held" = 0 ] || STATE=$state fm_lease_guard_release || true
+    FM_JANITOR_ACTION_CLASS=janitor-lock-skipped
+    FM_JANITOR_ACTION_DETAIL="control lock busy"
+    return 0
+  fi
+  if ! lock_meta=$(fm_meta_lock_path "$meta") || ! fm_lock_try_acquire "$lock_meta"; then
+    lock_meta=
+    _janitor_close_unlock
+    FM_JANITOR_ACTION_CLASS=janitor-lock-skipped
+    FM_JANITOR_ACTION_DETAIL="metadata lock busy"
+    return 0
+  fi
+
+  fm_janitor_classify "$home" "$state" "$data" "$id" close-pane
+  if [ "$JANITOR_CLASS" = janitor-already-exited ]; then
+    ce_gen=$(fm_janitor_kv_get "$state/$id.control-exit" gen) || ce_gen=
+    sg=$(fm_meta_get "$meta" spawn_gen)
+    target=$(fm_backend_target_of_meta "$meta")
+    [ -z "$ce_gen" ] || fm_janitor_write_exit_record "$state" "$id" "$ce_gen" "$sg" "$target" pane-closed || true
+    _janitor_close_unlock
+    FM_JANITOR_ACTION_CLASS=janitor-already-exited
+    FM_JANITOR_ACTION_DETAIL=$JANITOR_REASON
+    return 0
+  fi
+  if [ "$JANITOR_CLASS" != janitor-close-pane ]; then
+    _janitor_close_unlock
+    FM_JANITOR_ACTION_CLASS=janitor-keep
+    FM_JANITOR_ACTION_DETAIL=$JANITOR_REASON
+    return 0
+  fi
+
+  backend=$(fm_backend_of_meta "$meta")
+  target=$(fm_backend_target_of_meta "$meta")
+  wt=$(fm_meta_get "$meta" worktree)
+  ce_gen=$(fm_janitor_kv_get "$state/$id.control-exit" gen) || ce_gen=
+  sg=$(fm_meta_get "$meta" spawn_gen)
+
+  if ! fm_janitor_endpoint_shell_only "$backend" "$target" "$meta"; then
+    _janitor_close_unlock
+    FM_JANITOR_ACTION_CLASS=janitor-keep
+    FM_JANITOR_ACTION_DETAIL="endpoint failed final shell-only check"
+    return 0
+  fi
+  fm_backend_source "$backend" || {
+    _janitor_close_unlock
+    FM_JANITOR_ACTION_CLASS=janitor-keep
+    FM_JANITOR_ACTION_DETAIL="could not load backend $backend"
+    return 0
+  }
+  fm_backend_kill "$backend" "$target" >/dev/null 2>&1 || true
+  if fm_janitor_endpoint_gone_readonly "$backend" "$target" "$wt"; then
+    fm_janitor_write_exit_record "$state" "$id" "$ce_gen" "$sg" "$target" pane-closed || true
+    _janitor_close_unlock
+    FM_JANITOR_ACTION_CLASS=janitor-pane-closed
+    FM_JANITOR_ACTION_DETAIL="agent exited and single-pane shell endpoint $target closed"
+    return 0
+  fi
+  _janitor_close_unlock
+  FM_JANITOR_ACTION_CLASS=janitor-keep
+  FM_JANITOR_ACTION_DETAIL="endpoint $target could not be verified absent after close"
+  return 0
+}
+
+fm_janitor_release_one() {  # <home> <state> <data> <id> <status-line>
+  local home=$1 state=$2 data=$3 id=$4 status_line=$5
+  local meta="$state/$id.meta" ctl_bin ctl_stall pre_gen sg target out rc=0 reason now=0
+  local close_pane=${FM_IDLE_JANITOR_CLOSE_PANE:-1}
+  FM_JANITOR_ACTION_CLASS=
+  FM_JANITOR_ACTION_DETAIL=
+  FM_JANITOR_ACTION_USED_BUDGET=0
+
+  ctl_bin=${FM_IDLE_JANITOR_CONTROL_BIN:-$FM_SESSION_JANITOR_LIB_DIR/fm-control.sh}
+  ctl_stall=${FM_IDLE_JANITOR_CONTROL_TIMEOUT:-60}
+  case "$ctl_stall" in ''|*[!0-9]*|0*) ctl_stall=60 ;; esac
+  fm_epoch_seconds_to now
+
+  fm_janitor_classify "$home" "$state" "$data" "$id"
+  case "$JANITOR_CLASS" in
+    janitor-close-pane)
+      if [ "$close_pane" = 1 ]; then
+        FM_JANITOR_ACTION_USED_BUDGET=1
+        fm_janitor_close_pane_safe "$home" "$state" "$data" "$id"
+        case "$FM_JANITOR_ACTION_CLASS" in
+          janitor-lease-skipped|janitor-lock-skipped|janitor-already-exited)
+            FM_JANITOR_ACTION_USED_BUDGET=0
+            ;;
+        esac
+        return 0
+      fi
+      FM_JANITOR_ACTION_CLASS=janitor-already-exited
+      FM_JANITOR_ACTION_DETAIL="agent exited; shell pane retained (FM_IDLE_JANITOR_CLOSE_PANE=0)"
+      return 0
+      ;;
+    janitor-already-exited)
+      FM_JANITOR_ACTION_CLASS=janitor-already-exited
+      FM_JANITOR_ACTION_DETAIL=$JANITOR_REASON
+      return 0
+      ;;
+    janitor-refused|janitor-keep)
+      FM_JANITOR_ACTION_CLASS=$JANITOR_CLASS
+      FM_JANITOR_ACTION_DETAIL=$JANITOR_REASON
+      return 0
+      ;;
+    janitor-exit) ;;
+  esac
+
+  pre_gen=$(fm_busy_current_gen "$state" "$id" 2>/dev/null || true)
+  [ -n "$pre_gen" ] || pre_gen=$(fm_meta_get "$meta" busy_gen)
+  if [ -z "$pre_gen" ] && [ ! -e "$state/$id.busy-gen" ] && [ ! -L "$state/$id.busy-gen" ]; then
+    case "$(fm_busy_classify_meta "$meta" "$id" "$state")" in
+      "idle grok-regex"|"idle muse-session-log") pre_gen=- ;;
+    esac
+  fi
+  sg=$(fm_meta_get "$meta" spawn_gen)
+  target=$(fm_backend_target_of_meta "$meta")
+  FM_JANITOR_ACTION_USED_BUDGET=1
+
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" \
+    FM_IDLE_JANITOR_ADMISSION=1 \
+    fm_run_progress "$ctl_stall" "$ctl_bin" "$id" exit </dev/null 2>&1) || rc=$?
+
+  if [ "$rc" -eq "$FM_LEASE_REFUSE_EXIT" ]; then
+    FM_JANITOR_ACTION_USED_BUDGET=0
+    FM_JANITOR_ACTION_CLASS=janitor-lease-skipped
+    FM_JANITOR_ACTION_DETAIL="another supervision actor holds the task lease"
+    return 0
+  fi
+  if [ "$rc" -eq 75 ] || [ "$rc" -eq 76 ]; then
+    FM_JANITOR_ACTION_USED_BUDGET=0
+    FM_JANITOR_ACTION_CLASS=janitor-lock-skipped
+    FM_JANITOR_ACTION_DETAIL="control or metadata lock busy"
+    return 0
+  fi
+  case "$out" in
+    *"another lifecycle action is already running"*|*"metadata could not be locked"*)
+      FM_JANITOR_ACTION_USED_BUDGET=0
+      FM_JANITOR_ACTION_CLASS=janitor-lock-skipped
+      FM_JANITOR_ACTION_DETAIL="control or metadata lock busy"
+      return 0
+      ;;
+  esac
+
+  if [ "$rc" -ne 0 ]; then
+    reason=${out##*$'\n'}
+    [ -n "$reason" ] || reason="fm-control exit returned $rc"
+    fm_janitor_record_refusal "$state" "$id" "$status_line" "$reason" "$now"
+    FM_JANITOR_ACTION_CLASS=janitor-refused
+    FM_JANITOR_ACTION_DETAIL=$reason
+    return 0
+  fi
+
+  case "${out##*$'\n'}" in
+    stopped|stopped\ *) ;;
+    *)
+      reason="Stage 1 control exit returned unexpected outcome: ${out##*$'\n'}"
+      fm_janitor_record_refusal "$state" "$id" "$status_line" "$reason" "$now"
+      FM_JANITOR_ACTION_CLASS=janitor-refused
+      FM_JANITOR_ACTION_DETAIL=$reason
+      return 0
+      ;;
+  esac
+
+  if ! fm_janitor_verify_control_receipt "$state" "$id" "$pre_gen"; then
+    fm_janitor_record_refusal "$state" "$id" "$status_line" "$JANITOR_REASON" "$now"
+    FM_JANITOR_ACTION_CLASS=janitor-refused
+    FM_JANITOR_ACTION_DETAIL=$JANITOR_REASON
+    return 0
+  fi
+  if [ "$(fm_busy_record_read "$state" "$id")" != missing ] \
+    || [ -e "$state/$id.busy-gen" ] || [ -L "$state/$id.busy-gen" ] \
+    || [ -n "$(fm_meta_get "$meta" busy_gen)" ]; then
+    reason="Stage 1 exit left unretired busy generation or busy-state"
+    fm_janitor_record_refusal "$state" "$id" "$status_line" "$reason" "$now"
+    FM_JANITOR_ACTION_CLASS=janitor-refused
+    FM_JANITOR_ACTION_DETAIL=$reason
+    return 0
+  fi
+  if ! fm_janitor_verify_janitor_receipt "$state" "$id" "$pre_gen" "$sg" "$target"; then
+    fm_janitor_record_refusal "$state" "$id" "$status_line" "$JANITOR_REASON" "$now"
+    FM_JANITOR_ACTION_CLASS=janitor-refused
+    FM_JANITOR_ACTION_DETAIL=$JANITOR_REASON
+    return 0
+  fi
+
+  rm -f -- "$state/.idle-reap/$id.janitor-refused" 2>/dev/null || true
+  if [ "$close_pane" = 1 ]; then
+    fm_janitor_close_pane_safe "$home" "$state" "$data" "$id"
+    if [ "$FM_JANITOR_ACTION_CLASS" != janitor-pane-closed ]; then
+      FM_JANITOR_ACTION_CLASS=janitor-exited
+      FM_JANITOR_ACTION_DETAIL="agent stopped; ${FM_JANITOR_ACTION_DETAIL:-shell pane kept}"
+    fi
+    return 0
+  fi
+  FM_JANITOR_ACTION_CLASS=janitor-exited
+  FM_JANITOR_ACTION_DETAIL="agent stopped; shell pane retained (FM_IDLE_JANITOR_CLOSE_PANE=0)"
+  return 0
+}
+
+fm_janitor_prune_refusals() {  # <state>
+  local state=$1 dir="$1/.idle-reap" memo id
+  [ -d "$dir" ] || return 0
+  for memo in "$dir"/*.janitor-refused; do
+    [ -e "$memo" ] || continue
+    id=${memo##*/}
+    id=${id%.janitor-refused}
+    [ -e "$state/$id.meta" ] || rm -f -- "$memo"
+  done
+}
+
+fm_janitor_sweep() {  # <home> <state> <data> <task-id...>
+  local home=$1 state=$2 data=$3 budget used=0 id line
+  shift 3
+  JANITOR_RESULTS=()
+  [ "${FM_IDLE_JANITOR:-1}" = 1 ] || return 0
+  fm_janitor_prune_refusals "$state"
+  budget=$(fm_janitor_budget)
+  for id in "$@"; do
+    [ -n "$id" ] || continue
+    [ "$used" -lt "$budget" ] || break
+    line=$(last_status_line "$state/$id.status")
+    fm_janitor_release_one "$home" "$state" "$data" "$id" "$line"
+    if [ "$FM_JANITOR_ACTION_USED_BUDGET" = 1 ]; then
+      used=$((used + 1))
+    fi
+    case "$FM_JANITOR_ACTION_CLASS" in
+      janitor-exited|janitor-pane-closed|janitor-refused|janitor-lock-skipped|janitor-lease-skipped)
+        JANITOR_RESULTS+=("$FM_JANITOR_ACTION_CLASS"$'\t'"$id"$'\t'"$FM_JANITOR_ACTION_DETAIL")
+        ;;
+    esac
+  done
+}

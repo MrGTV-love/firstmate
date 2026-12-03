@@ -133,8 +133,9 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-watch-checkpoint.sh` | Run one bounded foreground watcher checkpoint for Codex-style supervision            |
 | `fm-watch.sh`            | Singleton-safe watcher: absorb benign wakes, detect stalled local-secondmate wake queues, and exit on actionable ones |
 | `fm-inactive-reconcile.sh` | Reconcile long-inactive direct crewmate terminal outcomes without forge access |
-| `fm-idle-session-reap.sh` | Report parked sessions with their reasons and ask `fm-teardown.sh` to clean up idle finished tasks whose work landed |
+| `fm-idle-session-reap.sh` | Report parked sessions (`scan`, `janitor-scan`) and run landed teardown plus bounded pre-landing finished-session release (`reap`) |
 | `fm-idle-reap-lib.sh` | Shared automatic-reap eligibility for scan and locked teardown admission |
+| `fm-session-janitor-lib.sh` | Pre-landing finished-session janitor classification, two-stage lock-verified release, no-mistakes SQLite check, and read-only endpoint absence proofs |
 | `fm-merge-prune.sh` | Prune a merged task's pool copy right after its PR merges: run teardown unforced, remove the copy teardown returns, retry transient refusals, and keep or remove a refused copy only on live proof |
 | `fm-merge-prune-lib.sh` | Provable-scratch proofs for the merge prune's fallback (clean, pushed, scratch-only, unused, nested copies) |
 | `fm-afk-contract.sh`     | Own the away-or-quiet record's posture, schema, entry, read-back, archive, and cross-subsystem authority lock |

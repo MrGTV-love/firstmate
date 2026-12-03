@@ -1,0 +1,3 @@
+# Path-to-test rules for the pr-forge family (glob<TAB>target).
+bin/fm-idle-reap-lib.sh	pr-forge
+bin/fm-session-janitor-lib.sh	pr-forge
