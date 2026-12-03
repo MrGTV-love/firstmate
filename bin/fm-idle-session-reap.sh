@@ -288,7 +288,7 @@ reap_one() {  # <task-id> <status-line>
 }
 
 emit_pool_wakes() {
-  local pool_json wakes_file emit_list failed_str='' key msg
+  local pool_json wakes_file emit_list failed_str='' key msg tid cls blk delivered_str=''
   local -a only_ids=("$@")
   local only_str=''
   wakes_file="$REAP_DIR/pool-wakes.json"
@@ -352,22 +352,92 @@ for sr in slots:
     incidents.append((tid, cls, blocker, detail))
 
 # Dedupe keyed strictly by (id, class, blocker), persisting across queue acks and re-raising at T_rewake.
-next_map = {}
-to_emit = []
+# Do NOT record newly due wakes as sent until fm_wake_append succeeds.
 for tid, cls, blocker, detail in incidents:
     k_str = f"{tid}\t{cls}\t{blocker}"
     prev = prior.get(k_str)
     last_at = int(prev.get("last_wake_epoch", 0)) if isinstance(prev, dict) else 0
     if not prev or (now - last_at >= t_rewake):
-        next_map[k_str] = {"id": tid, "class": cls, "blocker": blocker, "last_wake_epoch": now}
         safe_id = re.sub(r"[^A-Za-z0-9._:-]+", "_", tid)
         safe_cls = re.sub(r"[^A-Za-z0-9._:-]+", "_", cls)
         safe_blk = re.sub(r"[^A-Za-z0-9._:-]+", "_", blocker)
         wkey = f"pool:{safe_id}:{safe_cls}:{safe_blk}"
         msg = f"check: {wkey} - {detail}".replace("\t", " ").replace("\n", " ")[:220]
-        to_emit.append(f"{wkey}\t{msg}")
-    else:
-        next_map[k_str] = prev
+        clean_tid = tid.replace("\t", " ").replace("\n", " ")
+        clean_cls = cls.replace("\t", " ").replace("\n", " ")
+        clean_blk = blocker.replace("\t", " ").replace("\n", " ")
+        print(f"{clean_tid}\t{clean_cls}\t{clean_blk}\t{wkey}\t{msg}")
+PY
+  ) || return 0
+  if [ -n "$emit_list" ]; then
+    while IFS=$'\t' read -r tid cls blk key msg; do
+      [ -n "$key" ] || continue
+      if fm_wake_append check "$key" "$msg" >/dev/null 2>&1; then
+        delivered_str="${delivered_str}${tid}"$'\t'"${cls}"$'\t'"${blk}"$'\n'
+      fi
+    done <<EOF
+$emit_list
+EOF
+  fi
+  POOL_JSON="$pool_json" WAKES_FILE="$wakes_file" REAP_DIR="$REAP_DIR" \
+    NOW_EPOCH="$NOW" FAILED_IDS="$failed_str" ONLY_IDS="$only_str" \
+    DELIVERED_KEYS="$delivered_str" \
+    python3 -I - <<'PY' >/dev/null 2>&1 || true
+import json, os, pathlib
+
+data = json.loads(os.environ.get("POOL_JSON") or "{}")
+slots = data.get("slots") or []
+wakes_path = pathlib.Path(os.environ["WAKES_FILE"])
+reap_dir = pathlib.Path(os.environ["REAP_DIR"])
+now = int(os.environ["NOW_EPOCH"])
+failed_ids = {x.strip() for x in os.environ.get("FAILED_IDS", "").splitlines() if x.strip()}
+only_ids = {x.strip() for x in os.environ.get("ONLY_IDS", "").splitlines() if x.strip()}
+delivered = {ln for ln in os.environ.get("DELIVERED_KEYS", "").splitlines() if ln}
+
+prior = {}
+if wakes_path.is_file() and not wakes_path.is_symlink():
+    try:
+        raw = json.loads(wakes_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            prior = raw
+    except Exception:
+        prior = {}
+
+if not slots and not failed_ids and not prior:
+    raise SystemExit(0)
+
+active_incidents = []
+for sr in slots:
+    cls = str(sr.get("slot_class") or "")
+    tid = sr.get("task_id") or f"slot:{sr.get('slot_name') or 'unknown'}"
+    blocker = str(sr.get("blocker") or "none")
+    emit = False
+    if cls in ("FAILED", "HELD", "HELD-UNVERIFIED", "ORPHAN", "DEAD"):
+        emit = True
+    elif cls == "FINISHED":
+        refused_file = reap_dir / f"{tid}.refused"
+        if tid in failed_ids or refused_file.is_file():
+            blocker = "return-declined"
+            emit = True
+        elif only_ids and tid in only_ids and not sr.get("reap_ready"):
+            blocker = "not-eligible"
+            emit = True
+    elif cls in ("LIVE", "QUIET") and only_ids and tid in only_ids:
+        blocker = "not-eligible"
+        emit = True
+    if emit:
+        active_incidents.append((tid, cls, blocker))
+
+next_map = {}
+for tid, cls, blocker in active_incidents:
+    clean_tid = tid.replace("\t", " ").replace("\n", " ")
+    clean_cls = cls.replace("\t", " ").replace("\n", " ")
+    clean_blk = blocker.replace("\t", " ").replace("\n", " ")
+    k_str = f"{clean_tid}\t{clean_cls}\t{clean_blk}"
+    if k_str in delivered:
+        next_map[k_str] = {"id": tid, "class": cls, "blocker": blocker, "last_wake_epoch": now}
+    elif k_str in prior:
+        next_map[k_str] = prior[k_str]
 
 if next_map or wakes_path.exists():
     reap_dir.mkdir(parents=True, exist_ok=True)
@@ -375,18 +445,7 @@ if next_map or wakes_path.exists():
     tmp.write_text(json.dumps(next_map, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     os.chmod(tmp, 0o600)
     os.replace(tmp, wakes_path)
-
-for row in to_emit:
-    print(row)
 PY
-  ) || return 0
-  [ -n "$emit_list" ] || return 0
-  while IFS=$'\t' read -r key msg; do
-    [ -n "$key" ] || continue
-    fm_wake_append check "$key" "$msg" >/dev/null 2>&1 || true
-  done <<EOF
-$emit_list
-EOF
 }
 
 cmd_scan() {

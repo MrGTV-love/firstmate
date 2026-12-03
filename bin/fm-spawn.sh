@@ -2085,10 +2085,12 @@ SPAWN_BASE_ERROR=
 SPAWN_BASE_DISCOVERED=0
 SPAWN_BASE_DISCOVERED_AT=
 SPAWN_ACQUIRE_DONE=0
+SPAWN_DEFER_MOVE=0
 SPAWN_ACQUIRE_PARTIAL_REFUSAL=0
 SPAWN_ACQUIRE_LEASED=0
 SPAWN_ACQUIRE_HOLDER=
 SPAWN_ACQUIRE_RESULT_FILE=
+SPAWN_BRANCH_CREATED=0
 SPAWN_SLOT_UNQUIESCED=0
 FM_SLOT_GOVERNED=0
 FM_SLOT_PROVISIONED=0
@@ -2145,7 +2147,7 @@ parse_orca_worktree_result() {
 }
 
 spawn_abort_cleanup() {
-  local status=$? skill_meta_tmp endpoint_closed abort_ws abort_ses abort_pane check_json zj_sessions
+  local status=$? skill_meta_tmp endpoint_closed abort_ws abort_ses abort_pane check_json zj_sessions abort_wt_status
   if [ -n "$SPAWN_BASE_REF" ]; then
     git -C "$PROJ_ABS" update-ref -d "$SPAWN_BASE_REF" >/dev/null 2>&1 || true
     SPAWN_BASE_REF=
@@ -2272,9 +2274,10 @@ spawn_abort_cleanup() {
     [ "$SPAWN_ACQUIRE_LEASED" = 1 ] && [ "$SPAWN_ACQUIRE_PARTIAL_REFUSAL" = 0 ] && [ "$FM_SLOT_PROVISIONED" = 0 ] &&
     [ "$RELAUNCH" -eq 0 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ] && [ -n "${WT:-}" ] &&
     [ -n "${SPAWN_ACQUIRE_HOLDER:-}" ] && [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ] &&
-    [ -z "$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null)" ]; then
+    abort_wt_status=$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null) &&
+    [ -z "$abort_wt_status" ]; then
     git -C "$WT" -c core.hooksPath=/dev/null checkout --quiet --detach >/dev/null 2>&1 || true
-    if [ -n "${BRANCH:-}" ]; then
+    if [ "$SPAWN_BRANCH_CREATED" = 1 ] && [ -n "${BRANCH:-}" ]; then
       git -C "$PROJ_ABS" branch -d "$BRANCH" >/dev/null 2>&1 || true
     fi
     (cd "$PROJ_ABS" && treehouse return "$WT" --if-lease-holder "$SPAWN_ACQUIRE_HOLDER" </dev/null >/dev/null 2>&1) || true
@@ -5811,7 +5814,14 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ];
     [ "$(jq -r '.governed // false' "$SPAWN_ACQUIRE_RESULT_FILE")" != true ] || FM_SLOT_GOVERNED=1
     FM_SLOT_PREPARED_HEAD=$(jq -r '.prepared_head // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
     SPAWN_ACQUIRE_HOLDER=$(jq -r '.lease_holder // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    [ "$(jq -r '.branch_created // false' "$SPAWN_ACQUIRE_RESULT_FILE")" != true ] || SPAWN_BRANCH_CREATED=1
     if [ "$(jq -r '.pool_slot // false' "$SPAWN_ACQUIRE_RESULT_FILE")" = true ]; then
+      if [ -z "$SPAWN_ACQUIRE_HOLDER" ]; then
+        echo "error: copy custody returned pool slot '$WT' without a proved durable lease holder for task $ID" >&2
+        rm -f -- "$SPAWN_ACQUIRE_RESULT_FILE"
+        SPAWN_ACQUIRE_RESULT_FILE=
+        exit 1
+      fi
       SPAWN_ACQUIRE_LEASED=1
     fi
     [ "$SPAWN_DEFER_MOVE" = 1 ] || SPAWN_ACQUIRE_DONE=1
@@ -5828,7 +5838,10 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ];
     FM_SLOT_PREPARED_HEAD=$(jq -r '.prepared_head // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
     FM_SLOT_SKIP_REASON=$(jq -r '.refusal_reason // "provisioner_refused"' "$SPAWN_ACQUIRE_RESULT_FILE")
     SPAWN_ACQUIRE_HOLDER=$(jq -r '.lease_holder // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
-    [ "$(jq -r '.pool_slot // false' "$SPAWN_ACQUIRE_RESULT_FILE")" != true ] || SPAWN_ACQUIRE_LEASED=1
+    [ "$(jq -r '.branch_created // false' "$SPAWN_ACQUIRE_RESULT_FILE" 2>/dev/null)" != true ] || SPAWN_BRANCH_CREATED=1
+    if [ "$(jq -r '.pool_slot // false' "$SPAWN_ACQUIRE_RESULT_FILE")" = true ] && [ -n "$SPAWN_ACQUIRE_HOLDER" ]; then
+      SPAWN_ACQUIRE_LEASED=1
+    fi
     SPAWN_ACQUIRE_PARTIAL_REFUSAL=1
     rm -f -- "$SPAWN_ACQUIRE_RESULT_FILE"
     SPAWN_ACQUIRE_RESULT_FILE=
@@ -6130,7 +6143,10 @@ EOF
   zellij)
     ZELLIJ_SES=$(fm_backend_zellij_container_ensure) || exit 1
     SPAWN_ENDPOINT_CREATED=1
-    ZELLIJ_TASK_IDS=$(fm_backend_zellij_create_task "$ZELLIJ_SES" "$W" "${WT:-$PROJ_ABS}") || exit 1
+    # Deferred local-only moves run a shared idle proof before entering WT; start the shell in PROJ_ABS until after move-forward.
+    ZELLIJ_INIT_CWD=${WT:-$PROJ_ABS}
+    [ "$SPAWN_DEFER_MOVE" != 1 ] || ZELLIJ_INIT_CWD=$PROJ_ABS
+    ZELLIJ_TASK_IDS=$(fm_backend_zellij_create_task "$ZELLIJ_SES" "$W" "$ZELLIJ_INIT_CWD") || exit 1
     read -r ZELLIJ_TAB_ID ZELLIJ_PANE_ID <<EOF
 $ZELLIJ_TASK_IDS
 EOF
@@ -6144,7 +6160,9 @@ EOF
   cmux)
     fm_backend_cmux_container_ensure || exit 1
     SPAWN_ENDPOINT_CREATED=1
-    CMUX_TASK_IDS=$(fm_backend_cmux_create_task "$W" "${WT:-$PROJ_ABS}") || exit 1
+    CMUX_INIT_CWD=${WT:-$PROJ_ABS}
+    [ "$SPAWN_DEFER_MOVE" != 1 ] || CMUX_INIT_CWD=$PROJ_ABS
+    CMUX_TASK_IDS=$(fm_backend_cmux_create_task "$W" "$CMUX_INIT_CWD") || exit 1
     read -r CMUX_WORKSPACE_ID CMUX_SURFACE_ID <<EOF
 $CMUX_TASK_IDS
 EOF
@@ -6207,6 +6225,10 @@ spawn_slot_refused() {
   SPAWN_ACQUIRE_LEASED=0
   HERDR_PROJECTION_ABORT_CLEANUP=0
   ORCA_ABORT_CLEANUP=0
+  if [ "$RELAUNCH" -eq 0 ] && [ "$SPAWN_DEFER_MOVE" = 1 ] && [ -n "${WT:-}" ] && [ -d "$WT" ] &&
+    { [ "$BACKEND" = zellij ] || [ "$BACKEND" = cmux ]; }; then
+    spawn_send_text_line "$WT_TARGET" "cd -- $(shell_quote "$WT")" >/dev/null 2>&1 || true
+  fi
   if [ "$RELAUNCH" -eq 0 ]; then
     {
       echo "window=$window"
@@ -6826,10 +6848,10 @@ spawn_path_is_prior_copy() { # <path>
   return 1
 }
 
-# The pid of the shell this spawn's pane was started with (tmux and herdr report it); nothing for a backend
-# that does not.
+# The pid of the shell this spawn's pane was started with (tmux and herdr report it natively;
+# zellij and cmux probe the pre-launch shell via unique markers, mirroring current_path).
 spawn_pane_pid() {
-  local out pid=
+  local out pid='' marker_begin marker_end line in_block chunk last attempt
   case "$BACKEND" in
     tmux) pid=$(tmux display-message -p -t "$WT_TARGET" '#{pane_pid}' 2>/dev/null </dev/null) || pid= ;;
     herdr)
@@ -6837,6 +6859,39 @@ spawn_pane_pid() {
       out=$(bash -c '. "$1/fm-backend.sh" && fm_backend_source herdr && fm_backend_herdr_cli "$2" pane process-info --pane "$3"' \
         _ "$SCRIPT_DIR" "${WT_TARGET%%:*}" "${WT_TARGET#*:}" 2>/dev/null </dev/null) || out=
       pid=$(printf '%s' "$out" | jq -r --arg pane "${WT_TARGET#*:}" 'select(.result.process_info.pane_id == $pane) | .result.process_info.shell_pid // empty' 2>/dev/null) || pid=
+      ;;
+    zellij|cmux)
+      marker_begin="__FM_PANE_PID_BEGIN_${ID}_$$__"
+      marker_end="__FM_PANE_PID_END_${ID}_$$__"
+      if spawn_send_text_line "$WT_TARGET" "printf '%s\n' '$marker_begin'; sh -c 'echo \$PPID'; printf '%s\n' '$marker_end'" >/dev/null 2>&1; then
+        for attempt in 1 2 3; do
+          sleep 0.3
+          out=$(fm_backend_capture "$BACKEND" "$T" 200 "$W" 2>/dev/null || true)
+          in_block=0
+          chunk=
+          last=
+          while IFS= read -r line; do
+            if [ "$line" = "$marker_begin" ]; then
+              in_block=1
+              chunk=
+              continue
+            fi
+            if [ "$line" = "$marker_end" ]; then
+              case "$chunk" in ''|*[!0-9]*) ;; *) last=$chunk ;; esac
+              in_block=0
+              continue
+            fi
+            [ "$in_block" -eq 1 ] && chunk="$chunk$line"
+          done <<EOF
+$out
+EOF
+          if [ -n "$last" ]; then
+            pid=$last
+            break
+          fi
+          [ "$attempt" -lt 3 ] || break
+        done
+      fi
       ;;
   esac
   case "$pid" in ''|*[!0-9]*) return 0 ;; esac
@@ -6884,9 +6939,7 @@ elif [ "$RELAUNCH" -eq 1 ]; then
       --task "$ID" --project "$PROJ_ABS" --kind "$KIND" --worktree "$WT" \
       --defer-provision --json >/dev/null || exit 1
   fi
-  FM_SLOT_ENDPOINT_PID=$(spawn_pane_pid)
 elif [ "$SPAWN_ACQUIRE_DONE" = 1 ]; then
-  FM_SLOT_ENDPOINT_PID=$(spawn_pane_pid)
   if [ -n "$SPAWN_BASE_SHA" ] && [ -n "$SPAWN_BASE_DEFAULT" ] && spawn_worktree_has_origin_config "$WT"; then
     SPAWN_MOVE_REF_TODO=1
     SPAWN_MOVE_ORIGIN_SHA=$SPAWN_BASE_SHA
@@ -6962,6 +7015,7 @@ elif [ "$KIND" != secondmate ]; then
         python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
           --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action prepare-base >/dev/null || spawn_slot_refused
         if [ "$SPAWN_FRESH_SOURCE" = 0 ]; then
+          [ -n "${FM_SLOT_ENDPOINT_PID:-}" ] || FM_SLOT_ENDPOINT_PID=$(spawn_pane_pid)
           python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
             --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action move-forward \
             --base-sha "$SLOT_SOURCE_SHA" ${FM_SLOT_ENDPOINT_PID:+--allowed-pid "$FM_SLOT_ENDPOINT_PID"} || spawn_slot_refused

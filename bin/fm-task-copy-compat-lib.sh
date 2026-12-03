@@ -53,6 +53,11 @@ declare -F fm_task_copy_isolated >/dev/null 2>&1 || fm_task_copy_isolated() {  #
   return 1
 }
 
+declare -F fm_treehouse_pool_slot >/dev/null 2>&1 || fm_treehouse_pool_slot() {  # <project> <path>
+  [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 1
+  python3 -I "$FM_TASK_COPY_COMPAT_CUSTODY" pool-slot-check --project "$1" --worktree "$2" >/dev/null 2>&1
+}
+
 declare -F fm_task_copy_enclosing_pool_slot >/dev/null 2>&1 || fm_task_copy_enclosing_pool_slot() {  # <project> <canonical-path>
   local project=$1 dir=${2%/*}
   while [ -n "$dir" ]; do

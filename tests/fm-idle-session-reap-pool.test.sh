@@ -68,7 +68,7 @@ PY
 #!/usr/bin/env bash
 case "\${1:-}" in
   list-windows) printf '%s\n' 'fm-live-ship' 'fm-ready-scout' 'fm-fin-ship' ;;
-  list-panes) printf 'fm-live-ship\t%%1\t%s\n' "\$\$" ;;
+  list-panes) printf 'fm-live-ship\t%%1\t%s\nfm-ready-scout\t%%2\t%s\nfm-fin-ship\t%%3\t%s\n' "\$PPID" "\$PPID" "\$PPID" ;;
   *) exit 0 ;;
 esac
 SH
@@ -264,6 +264,37 @@ PY
   pass "declined return wakes once per T_rewake, and real automatic teardown returns eligible finished pool slots"
 }
 
+test_pool_wake_not_recorded_when_append_fails_and_retries_next_pass() {
+  local out count1
+  make_pool_reap_world wake-fail-retry 1
+  lease_slot_for_task 0 "$W_CANON_HOME:retry-orphan"
+
+  cat > "$W_DIR/teardown-stub.sh" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
+  chmod +x "$W_DIR/teardown-stub.sh"
+
+  # Block fm_wake_append by placing a directory at the wake-queue file path.
+  mkdir -p "$W_HOME/state/.wake-queue"
+  out=$(FM_IDLE_REAP_TEARDOWN_BIN="$W_DIR/teardown-stub.sh" run_pool_reap "$T_BASE" reap 2>&1) || true
+  if [ -f "$W_HOME/state/.idle-reap/pool-wakes.json" ]; then
+    assert_no_grep '"retry-orphan"' "$W_HOME/state/.idle-reap/pool-wakes.json" \
+      "failed wake append was erroneously recorded as sent in pool-wakes.json"
+  fi
+
+  # Remove the queue obstruction and retry immediately (before T_rewake): wake must now deliver and record.
+  rmdir "$W_HOME/state/.wake-queue"
+  out=$(FM_IDLE_REAP_TEARDOWN_BIN="$W_DIR/teardown-stub.sh" run_pool_reap "$((T_BASE + 10))" reap) \
+    || fail "retry reap after queue recovery failed: $out"
+  count1=$(grep -c 'pool:retry-orphan:ORPHAN:orphan-ready' "$W_HOME/state/.wake-queue" || true)
+  assert_equals 1 "$count1" "ORPHAN wake did not retry immediately after failed delivery"
+  assert_grep '"retry-orphan"' "$W_HOME/state/.idle-reap/pool-wakes.json" \
+    "pool-wakes.json did not record successfully delivered wake"
+  pass "failed pool wake delivery is not recorded as sent and retries immediately on the next pass"
+}
+
 test_pool_reap_only_isolates_named_task_and_emits_not_eligible_once
 test_pool_wake_dedupe_survives_ack_and_rewakes_at_t_rewake
 test_pool_wake_single_emission_on_return_declined_and_real_teardown_return
+test_pool_wake_not_recorded_when_append_fails_and_retries_next_pass

@@ -2209,6 +2209,8 @@ teardown_close_herdr_or_generic_endpoint() {
   teardown_release_herdr_locks
 
   if [ "$BACKEND" != herdr ] && [ "$BACKEND" != orca ] && [ "$TEARDOWN_WINDOWLESS" != 1 ]; then
+    teardown_custody endpoint-anchor --backend "$BACKEND" --target "$T" --task "$ID" --require-closeable >/dev/null \
+      || return 1
     fm_backend_kill "$BACKEND" "$T" "$(meta_value "$META" zellij_tab_id)" "fm-$ID" \
       || endpoint_close_refusal "$ID" "$BACKEND" "$T" 1 || return 1
   fi
@@ -3171,7 +3173,7 @@ $parsed_out
 EOF
     st=${st#:}; note=${note#:}
     case "$st" in
-      proven|absent) return 0 ;;
+      proven|absent|noreader) return 0 ;;
     esac
     echo "REFUSED: the endpoint ${tgt:-<none>} of $label cannot be closed safely: $note. Teardown closes and signals nothing; every durable task record is kept." >&2
     return 1
@@ -3875,13 +3877,29 @@ teardown_restore_branch_ref_dirs() {
     || fm_restore_branch_ref_dirs "$PROJ" "$(basename "$PROJ")" "$TEARDOWN_REF_BRANCH_CHECKED" >/dev/null 2>&1 || true
 }
 
+teardown_fin_is_lost_slot() {
+  [ -s "$TEARDOWN_FIN_JSON" ] && PYTHONDONTWRITEBYTECODE=1 python3 -I - "$TEARDOWN_FIN_JSON" <<'PY' >/dev/null 2>&1
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    d = json.load(f)
+sys.exit(0 if isinstance(d, dict) and d.get("lost_slot") is True else 1)
+PY
+}
+
 if [ "$BACKEND" = orca ]; then
   fin_args=("${custody_common_args[@]}" --stage finalize --skip-skipped-copies --result-file "$TEARDOWN_FIN_JSON")
   fin_rc=0
   teardown_custody release-task "${fin_args[@]}" || fin_rc=$?
   teardown_restore_branch_ref_dirs
-  [ "$fin_rc" -eq 0 ] || [ "$fin_rc" -eq "$TEARDOWN_LOST_SLOT_EXIT" ] || exit "$fin_rc"
-  [ "$fin_rc" -ne "$TEARDOWN_LOST_SLOT_EXIT" ] || TEARDOWN_POOL_SLOT_LOST=1
+  if [ "$fin_rc" -eq "$TEARDOWN_LOST_SLOT_EXIT" ]; then
+    if teardown_fin_is_lost_slot; then
+      TEARDOWN_POOL_SLOT_LOST=1
+    else
+      exit 1
+    fi
+  elif [ "$fin_rc" -ne 0 ]; then
+    exit "$fin_rc"
+  fi
   if [ -n "$T_ORCA" ]; then
     fm_backend_kill "$BACKEND" "$T" "$(meta_value "$META" zellij_tab_id)" "fm-$ID" \
       || { endpoint_close_refusal "$ID" "$BACKEND" "$T" 0; exit 1; }
@@ -3919,7 +3937,11 @@ if [ "$BACKEND" != orca ]; then
   teardown_custody release-task "${fin_args[@]}" || fin_rc=$?
   teardown_restore_branch_ref_dirs
   if [ "$fin_rc" -eq "$TEARDOWN_LOST_SLOT_EXIT" ]; then
-    TEARDOWN_POOL_SLOT_LOST=1
+    if teardown_fin_is_lost_slot; then
+      TEARDOWN_POOL_SLOT_LOST=1
+    else
+      exit 1
+    fi
   elif [ "$fin_rc" -ne 0 ]; then
     exit "$fin_rc"
   fi

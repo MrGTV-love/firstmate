@@ -1499,10 +1499,33 @@ class Collector:
                 continue
             owed = owes_slot_return(self.home, self.state, task_id)
             if owed.owed:
+                custody_close = self.state / (task_id + ".custody-close")
+                backlog_close = self.state / (task_id + ".backlog-close")
+
+                def _record_mtime(p):
+                    if not os.path.lexists(p):
+                        return None
+                    try:
+                        st = os.lstat(p) if p.is_symlink() else p.stat()
+                        return int(st.st_mtime)
+                    except OSError:
+                        return None
+
+                debt_since = None
+                if owed.source in ("custody-close", "unreadable-close-marker"):
+                    debt_since = _record_mtime(custody_close)
+                elif owed.source == "backlog-close":
+                    debt_since = _record_mtime(backlog_close)
+                if debt_since is None:
+                    debt_since = _record_mtime(custody_close)
+                if debt_since is None:
+                    debt_since = _record_mtime(backlog_close)
+                if debt_since is None:
+                    debt_since = mtime(meta)
                 self.add("interrupted_teardown", task_id,
                          f"re-run bin/fm-teardown.sh {task_id} to finish returning its pool slot; "
                          "its processes and endpoint may already be closed",
-                         mtime(meta), evidence=owed.slot_path or "")
+                         debt_since, evidence=owed.slot_path or "")
 
     def owner_working(self, owner_task):
         """A board round held by a live, working owner task is the worker's to finish, not an overdue answer."""
