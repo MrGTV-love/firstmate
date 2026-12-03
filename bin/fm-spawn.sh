@@ -4614,7 +4614,7 @@ if [ "$KIND" = secondmate ]; then
   fi
   if [ "$HARNESS" = agy ] && { [ ! -x "$PROJ_ABS/bin/fm-sessionstart-agy.sh" ] ||
     [ ! -x "$PROJ_ABS/bin/fm-arm-pretool-check.sh" ] || [ ! -x "$PROJ_ABS/bin/fm-turnend-guard-agy.sh" ] ||
-    ! jq -es '
+    ! jq -es --slurpfile canonical "$FM_ROOT/.agents/hooks.json" '
       def handlers: type == "array" and all(.[]; type == "object" and .type == "command" and (.command | type) == "string");
       def groups: type == "array" and all(.[]; type == "object" and (.matcher | type) == "string" and (.hooks | handlers));
       def spec: type == "object"
@@ -4622,12 +4622,15 @@ if [ "$KIND" = secondmate ]; then
         and ((has("PreToolUse") | not) or (.PreToolUse | groups))
         and ((has("Stop") | not) or (.Stop | handlers));
       def covers_shell: .matcher as $m | all(("run_command", "bash", "Bash"); test("^(?:" + $m + ")$"));
-      def runs($script): any(.[]; .command | contains($script));
-      length == 1 and (.[0]
+      def commands($event): [.[][$event][]?.command];
+      def shell_commands: [.[].PreToolUse[]? | select(covers_shell) | .hooks[].command];
+      def includes($want): . as $have | ($want | length) > 0 and all($want[]; . as $w | any($have[]; . == $w));
+      $canonical[0] as $c
+      | length == 1 and (.[0]
         | type == "object" and length > 0 and all(.[]; spec)
-          and ([.[].SessionStart[]?] | runs("fm-sessionstart-agy.sh"))
-          and ([.[].PreToolUse[]? | select(covers_shell) | .hooks[]] | runs("fm-arm-pretool-check.sh --agy"))
-          and ([.[].Stop[]?] | runs("fm-turnend-guard-agy.sh")))
+          and (commands("SessionStart") | includes($c | commands("SessionStart")))
+          and (shell_commands | includes($c | shell_commands))
+          and (commands("Stop") | includes($c | commands("Stop"))))
     ' "$PROJ_ABS/.agents/hooks.json" >/dev/null 2>&1; }; then
     echo "error: refusing to launch an agy secondmate: home $PROJ_ABS lacks the tracked agy hooks (.agents/hooks.json registering SessionStart, PreToolUse, and Stop with their executable bin/ scripts), so its supervision would never start; update that home to the primary's commit and retry" >&2
     exit 1

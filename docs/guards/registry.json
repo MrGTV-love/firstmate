@@ -350,7 +350,7 @@
       "owner": "bin/fm-spawn.sh",
       "invariant": "An agy secondmate launches only into a home whose agy hook configuration effectively registers the session-start, shell pre-tool, and Stop command handlers with executable scripts.",
       "layer": "runtime-block",
-      "source": "the resolved secondmate home's .agents/hooks.json structure and its executable bin/ hook scripts after the tracked sync",
+      "source": "the resolved secondmate home's .agents/hooks.json structure and exact command equality with the launching checkout's .agents/hooks.json, plus its executable bin/ hook scripts, after the tracked sync",
       "trigger": "a --secondmate agy spawn whose home has a malformed or incomplete agy hook configuration or lacks a hook script",
       "decision": "deny",
       "fail_direction": "closed",

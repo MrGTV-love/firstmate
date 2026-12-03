@@ -165,7 +165,8 @@ park_still_ours() {
 
 ARM_OUT=
 ARM_PID=
-ARM_SEQ=0
+ARM_VERIFIED=0
+ACTION_SEQ=0
 HEALTH_SEQ=0
 ACTIONABLE=0
 HEALTHY=0
@@ -185,7 +186,7 @@ while [ "$attempt" -lt "$ARM_ATTEMPTS" ]; do
   [ "$PARK_TIMEOUT" -eq 0 ] || [ "$waited" -lt "$PARK_TIMEOUT" ] || break
   attempt=$((attempt + 1))
   ARM_OUT=$(mktemp "$STATE/.agy-park-output.XXXXXX") || { ARM_OUT=; break; }
-  ARM_SEQ=$(fm_agy_repair_budget_seq "$STATE")
+  ARM_VERIFIED=0
   if [ "$HOST_MODE" -eq 1 ]; then
     FM_SUPERVISION_HOST_PRIMARY=agy "$SCRIPT_DIR/fm-supervision-host.sh" park >"$ARM_OUT" 2>&1 &
   else
@@ -203,7 +204,9 @@ while [ "$attempt" -lt "$ARM_ATTEMPTS" ]; do
       ARM_PID=
       continue_turn "[supervision-park] No actionable wake arrived within ${PARK_TIMEOUT}s while supervision is still needed. End your turn briefly so the Antigravity Stop hook can re-park on the next turn boundary."
     fi
-    fm_agy_repair_budget_reset_if_armed "$STATE" "$ARM_SEQ" "$ARM_OUT"
+    if [ "$ARM_VERIFIED" -eq 0 ] && fm_agy_repair_budget_reset_if_armed "$STATE" "$ARM_OUT"; then
+      ARM_VERIFIED=1
+    fi
     fm_agy_repair_budget_reset_if_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"
     sleep "$POLL"
     waited=$((waited + POLL))
@@ -211,12 +214,13 @@ while [ "$attempt" -lt "$ARM_ATTEMPTS" ]; do
   HOST_RC=0
   wait "$ARM_PID" 2>/dev/null || HOST_RC=$?
   ARM_PID=
-  fm_agy_repair_budget_reset_if_armed "$STATE" "$ARM_SEQ" "$ARM_OUT"
+  [ "$ARM_VERIFIED" -eq 1 ] || fm_agy_repair_budget_reset_if_armed "$STATE" "$ARM_OUT" || true
 
   park_still_ours || allow_stop
   [ -e "$STATE/.afk" ] && allow_stop
 
   if grep -Eq "$ACTIONABLE_RE" "$ARM_OUT" 2>/dev/null; then
+    ACTION_SEQ=$(fm_agy_repair_budget_seq "$STATE")
     ACTIONABLE=1
     break
   fi
@@ -258,7 +262,7 @@ if [ "$ACTIONABLE" -eq 1 ]; then
   else
     WAKE=$(grep -E '^(signal:|stale:|check:|heartbeat)' "$ARM_OUT" 2>/dev/null | head -8)
   fi
-  fm_agy_repair_budget_reset "$STATE" "$ARM_SEQ"
+  fm_agy_repair_budget_reset "$STATE" "$ACTION_SEQ"
   continue_turn "firstmate watcher wake - one supervision event needs a handling turn now.
 $WAKE
 

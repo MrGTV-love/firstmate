@@ -303,7 +303,7 @@ deliver() {  # <text>
 }
 
 cmd_run() {
-  local actionable_re out wake fails=0 host_mode=0 rc secret arm_seq health_seq
+  local actionable_re out wake fails=0 host_mode=0 rc secret arm_verified health_seq
   RUN_LOCK_PID=${1:-}
   RUN_CONV=${2:-}
   valid_id "$RUN_CONV" || exit 2
@@ -323,7 +323,7 @@ cmd_run() {
 
   while still_ours; do
     ARM_OUT=$(mktemp "$STATE/.agy-rewake-output.XXXXXX") || exit 1
-    arm_seq=$(fm_agy_repair_budget_seq "$STATE")
+    arm_verified=0
     if [ "$host_mode" -eq 1 ]; then
       secret=$(channel_get delegate_secret 2>/dev/null) || secret=
       FM_SUPERVISION_HOST_PRIMARY=agy FM_AGY_SESSION_OWNER_PID="$RUN_LOCK_PID" \
@@ -338,14 +338,16 @@ cmd_run() {
         log "run: standing down pid=$$"
         exit 0
       fi
-      fm_agy_repair_budget_reset_if_armed "$STATE" "$arm_seq" "$ARM_OUT"
+      if [ "$arm_verified" -eq 0 ] && fm_agy_repair_budget_reset_if_armed "$STATE" "$ARM_OUT"; then
+        arm_verified=1
+      fi
       fm_agy_repair_budget_reset_if_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"
       sleep "$POLL"
     done
     rc=0
     wait "$ARM_PID" 2>/dev/null || rc=$?
     ARM_PID=
-    fm_agy_repair_budget_reset_if_armed "$STATE" "$arm_seq" "$ARM_OUT"
+    [ "$arm_verified" -eq 1 ] || fm_agy_repair_budget_reset_if_armed "$STATE" "$ARM_OUT" || true
     out=$(cat "$ARM_OUT" 2>/dev/null || true)
     rm -f "$ARM_OUT" 2>/dev/null
     ARM_OUT=
@@ -353,7 +355,7 @@ cmd_run() {
     still_ours || exit 0
 
     if printf '%s\n' "$out" | grep -Eq "$actionable_re"; then
-      fm_agy_repair_budget_reset "$STATE" "$arm_seq"
+      fm_agy_repair_budget_reset "$STATE" "$(fm_agy_repair_budget_seq "$STATE")"
       if [ "$host_mode" -eq 1 ]; then
         wake=$(printf '%s\n' "$out" | awk '/^supervision-host:/ { print; next } /^(signal:|stale:|check:|heartbeat)/ && shown++ < 8')
       else

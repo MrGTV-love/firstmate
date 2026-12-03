@@ -796,7 +796,10 @@ test_agy_secondmate_launch_pre_trusts_home_and_records_meta() {
   done
   for edit in '.firstmate.PreToolUse[].matcher = "read_file"' \
     '.firstmate.Stop[].type = "prompt"' '.version = 1' \
-    '.extra = {"Stop": [{"type": "command"}]}'; do
+    '.extra = {"Stop": [{"type": "command"}]}' \
+    '.firstmate.SessionStart[].command = "echo fm-sessionstart-agy.sh"' \
+    '.firstmate.PreToolUse[].hooks[].command = "echo fm-arm-pretool-check.sh --agy"' \
+    '.firstmate.Stop[].command = "echo fm-turnend-guard-agy.sh"'; do
     jq "$edit" "$ROOT/.agents/hooks.json" > "$sm_home/.agents/hooks.json"
     rc=0
     out=$(run_agy_secondmate_spawn "$id" "$sm_home") || rc=$?

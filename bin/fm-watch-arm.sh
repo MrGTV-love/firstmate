@@ -136,6 +136,8 @@ else
 fi
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
+# shellcheck source=bin/fm-supervision-lib.sh
+. "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 command -v fm_progress_check >/dev/null 2>&1 || . "$SCRIPT_DIR/fm-timeout-lib.sh"
 
@@ -143,6 +145,7 @@ ARM_STARTED=0
 ARM_FAILURE_LINE=
 arm_started() {
   ARM_STARTED=1
+  fm_agy_repair_budget_reset_if_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"
   [ -z "${FM_WATCH_LATE_FAILURE_MARK:-}" ] || rm -f "$FM_WATCH_LATE_FAILURE_MARK" 2>/dev/null || true
 }
 arm_failed() {  # <FAILED line>

@@ -382,82 +382,6 @@ test_turnend_guard_agy_supersession() {
 # state/release-arm appears (consuming it), and an agentapi that records each
 # send and, on the first, holds the send open until state/send-ack exists so a
 # handling turn's Stop hook can run while the wake is still being delivered.
-write_async_fixtures() {  # <dir>
-  local dir=$1
-  cp "$ROOT/bin/fm-agy-rewake.sh" "$dir/bin/fm-agy-rewake.sh"
-  chmod +x "$dir/bin/fm-agy-rewake.sh"
-  : > "$dir/config/agy-async"
-  : > "$dir/state/task1.meta"
-  cat > "$dir/bin/fm-watch-arm.sh" <<'SH'
-#!/usr/bin/env bash
-i=0
-while [ ! -e "$FM_HOME/state/release-arm" ] && [ "$i" -lt 150 ]; do
-  sleep 0.2
-  i=$((i + 1))
-done
-rm -f "$FM_HOME/state/release-arm" 2>/dev/null || exit 1
-printf 'signal: state/task1.status\n'
-SH
-  chmod +x "$dir/bin/fm-watch-arm.sh"
-  cat > "$dir/fake-agentapi" <<SH
-#!/usr/bin/env bash
-[ "\$ANTIGRAVITY_LS_ADDRESS" = localhost:1 ] && [ "\$ANTIGRAVITY_CSRF_TOKEN" = tok ] || exit 1
-first=0
-[ -s "$dir/state/sent" ] || first=1
-printf '%s\n' "\$*" >> "$dir/state/sent"
-if [ "\$first" -eq 1 ]; then
-  : > "$dir/state/sending"
-  i=0
-  while [ ! -e "$dir/state/send-ack" ] && [ "\$i" -lt 50 ]; do sleep 0.2; i=\$((i + 1)); done
-fi
-SH
-  chmod +x "$dir/fake-agentapi"
-}
-
-# The primary session: register on the first turn end, end the second at once,
-# then run the handling turn's Stop hook while the first wake is still sending
-# and release a second watcher close.
-ASYNC_CHILD_CMD='
-  printf "%s\n" "$$" > "$FM_HOME/state/.lock"
-  payload="{\"conversationId\":\"c-async\",\"executionNum\":0,\"terminationReason\":\"NO_TOOL_CALL\"}"
-  printf "%s" "$payload" | "$FM_HOME/bin/fm-turnend-guard-agy.sh" > "$FM_HOME/state/out1"
-  ANTIGRAVITY_CONVERSATION_ID=c-async ANTIGRAVITY_LS_ADDRESS=localhost:1 ANTIGRAVITY_CSRF_TOKEN=tok \
-    ANTIGRAVITY_AGENTAPI_EXE="$FM_HOME/fake-agentapi" "$FM_HOME/bin/fm-agy-rewake.sh" register > /dev/null
-  printf "%s" "$payload" | "$FM_HOME/bin/fm-turnend-guard-agy.sh" > "$FM_HOME/state/out2"
-  [ ! -s "$FM_HOME/state/sent" ] || exit 1
-  : > "$FM_HOME/state/release-arm"
-  i=0
-  while [ ! -e "$FM_HOME/state/sending" ] && [ "$i" -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
-  printf "%s" "$payload" | "$FM_HOME/bin/fm-turnend-guard-agy.sh" > "$FM_HOME/state/out3"
-  : > "$FM_HOME/state/send-ack"
-  : > "$FM_HOME/state/release-arm"
-  i=0
-  while [ "$(wc -l < "$FM_HOME/state/sent" 2>/dev/null || echo 0)" -lt 2 ] && [ "$i" -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
-  i=0
-  while [ -e "$FM_HOME/state/.agy-rewake.pid" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
-'
-
-assert_two_async_wakes() {  # <dir> <label>
-  local dir=$1 label=$2 out1 out2 out3 sent mode
-  out1=$(cat "$dir/state/out1" 2>/dev/null || true)
-  out2=$(cat "$dir/state/out2" 2>/dev/null || true)
-  out3=$(cat "$dir/state/out3" 2>/dev/null || true)
-  assert_equals "continue" "$(printf '%s' "$out1" | jq -r '.decision // empty')" "$label: an unregistered conversation must continue once to register"
-  assert_contains "$(printf '%s' "$out1" | jq -r '.reason // empty')" "bin/fm-agy-rewake.sh register" "$label: the registration turn must name the register command"
-  case "$(uname -s)" in
-    Darwin) mode=$(stat -f '%Lp' "$dir/state/.agy-rewake-channel" 2>/dev/null) ;;
-    *) mode=$(stat -c '%a' "$dir/state/.agy-rewake-channel" 2>/dev/null) ;;
-  esac
-  assert_equals "600" "$mode" "$label: the wake channel must be private"
-  assert_equals "{}" "$out2" "$label: a registered conversation must end the turn at once"
-  assert_equals "{}" "$out3" "$label: the handling turn must end at once while the wake is delivered"
-  sent=$(cat "$dir/state/sent" 2>/dev/null || true)
-  assert_equals "2" "$(printf '%s\n' "$sent" | grep -c 'agentapi send-message .*c-async firstmate watcher wake')" \
-    "$label: the handling turn's Stop must start a second cycle that delivers a second wake"
-  assert_contains "$sent" "signal: state/task1.status" "$label: the delivered wake must carry the watcher reason"
-  [ ! -e "$dir/state/.agy-rewake.pid" ] || fail "$label: the rewaker must exit after its delivered wake"
-}
-
 test_turnend_guard_agy_async_rewake() {
   local dir out1
   dir=$(make_primary_dir "$TMP_ROOT/stop-async")
@@ -744,7 +668,7 @@ test_turnend_guard_agy_dead_verified_watcher_resets_repair_budget() {
   payload='{"conversationId":"c-1","executionNum":1,"terminationReason":"NO_TOOL_CALL"}'
   dir=$(make_primary_dir "$TMP_ROOT/stop-park-died")
   : > "$dir/state/task1.meta"
-  printf '3\n' > "$dir/state/.turnend-blocks"
+  printf '2\n' > "$dir/state/.turnend-blocks"
   write_arm_fixture "$dir" died
   out=$(run_agy_stop "$dir" "$payload")
   assert_equals "continue" "$(printf '%s' "$out" | jq -r '.decision // empty')" \
@@ -754,7 +678,7 @@ test_turnend_guard_agy_dead_verified_watcher_resets_repair_budget() {
   write_async_fixtures "$dir"
   write_arm_fixture "$dir" died
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/state/sent"\n' "$dir" > "$dir/fake-agentapi"
-  printf '3\n' > "$dir/state/.turnend-blocks"
+  printf '2\n' > "$dir/state/.turnend-blocks"
   AGY_CHILD_CMD='
     printf "%s\n" "$$" > "$FM_HOME/state/.lock"
     payload="{\"conversationId\":\"c-async\",\"executionNum\":0,\"terminationReason\":\"NO_TOOL_CALL\"}"
@@ -769,6 +693,26 @@ test_turnend_guard_agy_dead_verified_watcher_resets_repair_budget() {
   assert_equals "1" "$(grep -c 'agentapi send-message' "$dir/state/sent")" \
     "async: a watcher verified and dead between polls must allow a new failure notice"
   pass "agy supervision: a verified watcher that died between polls resets the repair budget"
+}
+
+test_watch_arm_resets_repair_budget_where_it_verifies_the_watcher() {
+  local dir watcher arm f i
+  dir=$(make_primary_dir "$TMP_ROOT/arm-boundary")
+  for f in "$ROOT"/bin/*; do ln -sfn "$f" "$dir/bin/${f##*/}"; done
+  : > "$dir/state/task1.meta"
+  printf '3\n' > "$dir/state/.turnend-blocks"
+  sleep 60 &
+  watcher=$!
+  make_healthy_watcher "$dir" "$watcher"
+  FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" "$dir/bin/fm-watch-arm.sh" > "$dir/arm.out" 2>&1 &
+  arm=$!
+  for i in $(seq 1 100); do
+    [ -e "$dir/state/.turnend-blocks" ] || break
+    sleep 0.1
+  done
+  kill "$arm" "$watcher" 2>/dev/null; wait "$arm" "$watcher" 2>/dev/null
+  [ ! -e "$dir/state/.turnend-blocks" ] || fail "fm-watch-arm must reset the spent budget once it verifies a watcher: $(cat "$dir/arm.out")"
+  pass "fm-watch-arm: verifying a live watcher resets the agy repair budget"
 }
 
 test_agy_repair_budget_reset_preserves_newer_charges() {
@@ -983,6 +927,7 @@ fm_test_run_cases \
   test_turnend_guard_agy_async_rewake_bounds_arm_failure_notices \
   test_turnend_guard_agy_running_recovery_resets_repair_budget \
   test_turnend_guard_agy_dead_verified_watcher_resets_repair_budget \
+  test_watch_arm_resets_repair_budget_where_it_verifies_the_watcher \
   test_agy_repair_budget_reset_preserves_newer_charges \
   test_agy_repair_budget_holds_under_concurrent_charges \
   test_session_lock_agy_delegate_requires_secret_and_opt_in \
