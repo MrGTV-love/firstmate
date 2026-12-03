@@ -35,6 +35,8 @@
 #   parent_status=          absolute path of parent state/<task_id>.status
 #   parent_status_scan_signature=
 #   request_summary=        short sanitized summary (no secrets by design)
+#   bulk_reconcile=         1 only when the original send passed --bulk-reconcile
+#   bound_task=             the original send's --task id, omitted when absent
 #   created_epoch=          when the expectation was created
 #   delivered_epoch=        when the marked request was confirmed delivered
 #                           (empty until delivery; delivery never resolves)
@@ -320,8 +322,8 @@ fm_pending_reply_embed_corr() {  # <message> <corr_id> <result-var>
 
 # Create a durable pending-reply expectation. Prints corr_id on success.
 # Does not deliver anything. Fails if parent paths cannot be prepared.
-fm_pending_reply_create() {  # <parent-home> <state-dir> <task_id> <request-text> [bulk-reconcile 0|1]
-  local parent_home=$1 state=$2 task_id=$3 request_text=$4 bulk_reconcile=${5:-0}
+fm_pending_reply_create() {  # <parent-home> <state-dir> <task_id> <request-text> [bulk-reconcile 0|1] [bound-task-id]
+  local parent_home=$1 state=$2 task_id=$3 request_text=$4 bulk_reconcile=${5:-0} bound_task=${6:-}
   local dir rec corr now summary status_path tmp
   [ -n "$parent_home" ] && [ -n "$state" ] && [ -n "$task_id" ] || return 2
   dir=$(fm_pending_reply_dir "$state")
@@ -380,6 +382,9 @@ grace_secs=$(fm_pending_reply_grace_secs)
 EOF
   if [ "$bulk_reconcile" = 1 ]; then
     printf 'bulk_reconcile=1\n' >> "$tmp" || return 1
+  fi
+  if [ -n "$bound_task" ]; then
+    printf 'bound_task=%s\n' "$bound_task" >> "$tmp" || return 1
   fi
   chmod 600 "$tmp" 2>/dev/null || true
   mv -f "$tmp" "$rec" || return 1
@@ -976,7 +981,7 @@ fm_pending_reply_recovery_message() {  # <record-path>
 fm_pending_reply_send_recovery() {  # <state-dir> <corr_id>
   local state=$1 corr=$2
   local rec phase completed delivered attempted grace now age task_id msg parent_home send_status=0
-  local sender_pid sender_identity status_file lock own_open bulk_reconcile
+  local sender_pid sender_identity status_file lock own_open bulk_reconcile bound_task
   local STATE FM_WAKE_QUEUE FM_WAKE_QUEUE_LOCK
   rec=$(fm_pending_reply_path "$state" "$corr")
   [ -f "$rec" ] || return 1
@@ -1013,6 +1018,7 @@ fm_pending_reply_send_recovery() {  # <state-dir> <corr_id>
   msg=$(fm_pending_reply_recovery_message "$rec")
   bulk_reconcile=
   [ "$(fm_pending_reply_get "$rec" bulk_reconcile)" != 1 ] || bulk_reconcile=1
+  bound_task=$(fm_pending_reply_get "$rec" bound_task)
   sender_pid=${BASHPID:-$$}
   sender_identity=$(fm_pending_reply_pid_identity "$sender_pid") || return 1
   # One fresh, uncached read immediately before firing, under the same
@@ -1045,7 +1051,7 @@ fm_pending_reply_send_recovery() {  # <state-dir> <corr_id>
     if [ -z "$parent_home" ] || [ ! -d "$parent_home" ]; then
       send_status=1
     elif ! env FM_HOME="$parent_home" FM_PENDING_REPLY_EXISTING_CORR="$corr" \
-      "$_FM_PENDING_REPLY_LIB_DIR/fm-send.sh" "$task_id" --answers-none ${bulk_reconcile:+--bulk-reconcile} "$msg"; then
+      "$_FM_PENDING_REPLY_LIB_DIR/fm-send.sh" "$task_id" --answers-none ${bulk_reconcile:+--bulk-reconcile} ${bound_task:+"--task=$bound_task"} "$msg"; then
       send_status=1
     fi
   fi

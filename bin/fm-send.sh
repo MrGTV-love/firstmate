@@ -1210,7 +1210,7 @@ else
     fi
     fm_send_single_task_guard
     if [ -z "$PENDING_REPLY_CORR" ]; then
-      PENDING_REPLY_CORR=$(fm_pending_reply_create "$FM_HOME" "$STATE" "$TARGET_TASK_ID" "$MESSAGE" "$BULK_RECONCILE") ||
+      PENDING_REPLY_CORR=$(fm_pending_reply_create "$FM_HOME" "$STATE" "$TARGET_TASK_ID" "$MESSAGE" "$BULK_RECONCILE" "$TASK_HEADER_ID") ||
         {
           echo "error: failed to create parent pending-reply expectation for $TARGET_TASK_ID" >&2
           exit 1

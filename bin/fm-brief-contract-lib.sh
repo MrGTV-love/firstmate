@@ -28,8 +28,9 @@ FM_BRIEF_SCOUT_LINE='This is a SCOUT task: the deliverable is a written report, 
 # unfenced heading, minus the format marker), setup-unfenced (the same lines
 # without fenced blocks, for metadata), tail (everything after them),
 # promotion (the unfenced lines after the last generated promotion heading, for a promoted scout's
-# appended ship contract).
-_fm_brief_contract_part() {  # <brief-path> <task|setup|setup-unfenced|setup-headings|setup-marker|tail|promotion>
+# appended ship contract), hidden-setup (output only when a fence still open at
+# end of file holds a compact `# Setup`).
+_fm_brief_contract_part() {  # <brief-path> <task|setup|setup-unfenced|setup-headings|setup-marker|tail|promotion|hidden-setup>
   awk -v part="$2" -v marker_line="$FM_BRIEF_COMPACT_FORMAT_LINE" -v promo_heading="$FM_BRIEF_PROMOTION_CONTRACT_HEADING" '
     BEGIN { sec = "pre"; promo = "" }
     {
@@ -53,11 +54,14 @@ _fm_brief_contract_part() {  # <brief-path> <task|setup|setup-unfenced|setup-hea
           fenced = 1
           fence_marker = marker
           fence_len = marker_len
+          hidden_setup = hidden_marker = 0
         } else if (marker == fence_marker && marker_len >= fence_len && substr(scan, marker_len + 1) ~ /^[[:space:]]*$/) {
           fenced = 0
         }
       }
       plain = !is_fence && !was_fenced
+      if (fenced && was_fenced && scan ~ /^#+([[:space:]]|$)/) hidden_setup = (line == "# Setup")
+      if (fenced && was_fenced && hidden_setup && line == marker_line) hidden_marker = 1
       if (plain && scan ~ /^#+([[:space:]]|$)/) in_setup = (line == "# Setup")
       if (plain && line == "# Setup" && part == "setup-headings") print line
       if (plain && in_setup && line == marker_line && part == "setup-marker") print line
@@ -78,13 +82,26 @@ _fm_brief_contract_part() {  # <brief-path> <task|setup|setup-unfenced|setup-hea
         print line
       }
     }
-    END { if (part == "promotion") printf "%s", promo }
-  ' "$1"
+    END {
+      if (part == "promotion") printf "%s", promo
+      if (part == "hidden-setup" && fenced && hidden_marker) print "hidden"
+    }
+  ' < "$1"
 }
 
 fm_brief_is_compact_scaffold() {  # <brief-path>
   [ -f "$1" ] || return 1
   [ -n "$(_fm_brief_contract_part "$1" setup-marker 2>/dev/null)" ]
+}
+
+# Refuse a brief that would pass through as legacy only because an unclosed
+# fence hides its compact Setup.
+_fm_brief_hidden_setup_check() {  # <brief-path>
+  [ -f "$1" ] || return 0
+  fm_brief_is_compact_scaffold "$1" && return 0
+  [ -n "$(_fm_brief_contract_part "$1" hidden-setup)" ] || return 0
+  echo "error: unclosed Markdown fence hides compact # Setup in $1; close the fence before launch" >&2
+  return 1
 }
 
 # The lines that carry a brief's delivery metadata, the one scope the render and
@@ -94,7 +111,7 @@ fm_brief_is_compact_scaffold() {  # <brief-path>
 fm_brief_delivery_meta() {  # <brief-path>
   local meta
   if ! fm_brief_is_compact_scaffold "$1"; then
-    awk '{ sub(/\r$/, ""); print }' "$1"
+    awk '{ sub(/\r$/, ""); print }' < "$1"
     return
   fi
   meta=$(_fm_brief_contract_part "$1" setup-unfenced)
@@ -261,12 +278,13 @@ fm_brief_compact_kind() {  # <brief-path> [expected-kind]
 # mode, forge, upstream consent, and reconciled-source binding that
 # bin/fm-spawn.sh enforces. Read-only, so bin/fm-control.sh runs it before it
 # stops the live worker and bin/fm-spawn.sh --relaunch runs it again. A legacy
-# brief is not checked here.
+# brief is not checked here beyond the unclosed-fence refusal.
 fm_brief_relaunch_admission() {  # <brief-path> <task-id> <task-kind> <meta-file> <fm-root> [data-dir]
   local brief=$1 id=$2 task_kind=$3 meta_file=$4 fm_root=$5 data_dir=${6:-}
   local brief_kind='' recorded_base actual_base brief_meta
   local brief_branch rec_branch brief_mode rec_mode brief_consent rec_consent
   local brief_reconciled rec_reconciled proj_path proj_name standing_forge brief_forge rec_yolo eff_data
+  _fm_brief_hidden_setup_check "$brief" || return 1
   fm_brief_is_compact_scaffold "$brief" || return 0
   [ "$task_kind" = ship ] || brief_kind=$task_kind
   fm_brief_compact_kind "$brief" "$brief_kind" >/dev/null || return 1
@@ -335,6 +353,33 @@ fm_brief_relaunch_admission() {  # <brief-path> <task-id> <task-kind> <meta-file
   fi
 }
 
+# Print a promoted scout's tail with the drive guidance of its generated ship
+# contract replaced. The search runs from the generated promotion boundary to
+# the first heading after that contract's Definition of done.
+_fm_brief_refresh_promoted_drive() {  # <tail> <drive-block>
+  local tail=$1 drive=$2 boundary dod_heading before rest contract block after after_start
+  local drive_start=${2%%$'\n'*} drive_end=${2##*$'\n'}
+  boundary="$FM_BRIEF_PROMOTION_CONTRACT_HEADING"$'\nThis task is now kind=ship with mode='
+  dod_heading=$'\n# Definition of done\n'
+  case "$tail" in
+    *"$boundary"*"$dod_heading"*) ;;
+    *) printf '%s' "$tail"; return ;;
+  esac
+  before=${tail%%"$boundary"*}
+  rest=${tail#*"$boundary"}
+  contract=${rest%%"$dod_heading"*}$dod_heading
+  rest=${rest#*"$dod_heading"}
+  block=${rest%%$'\n#'*}
+  after=${rest:${#block}}
+  case "$block" in
+    *"$drive_start"*"$drive_end"*)
+      after_start=${block#*"$drive_start"}
+      block=${block%%"$drive_start"*}$drive${after_start#*"$drive_end"}
+      ;;
+  esac
+  printf '%s' "$before$boundary$contract$block$after"
+}
+
 fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config] [fm-root] [expected-kind]
   local brief=$1 id=${2:-} state=${3:-} data=${4:-} config=${5:-} fm_root=${6:-}
   local script_dir paused_verb status_file status_append inbox_dir brief_dir
@@ -343,8 +388,9 @@ fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config]
   local dispatch_line task_section setup_section setup_meta base_branch herdr_mode herdr_section herdr_helper
   local kind mode forge upstream_consent reconciled_sha branch branch_q
   local setup2 forge_rule_line rule1 dod lavish_line tail_section
-  local promotion_meta drive drive_start drive_end after_start CONFIG
+  local promotion_meta drive CONFIG
 
+  _fm_brief_hidden_setup_check "$brief" || return 1
   if ! fm_brief_is_compact_scaffold "$brief"; then
     cat -- "$brief"
     return
@@ -485,7 +531,7 @@ EOF
   docker_marker_rule+="
    Start the stack through \`$(_fm_brief_contract_quote "$fm_root/bin/fm-stack-start.sh") -- <start command...>\`, which refuses with exit 75 while the disk holds less than the free-disk floor; on 75 free space on the volume and start again, never loop on it."
 
-  dispatch_line=$(awk '{ sub(/\r$/, ""); if (/^FIRSTMATE_DISPATCH: /) { print; exit } }' "$brief")
+  dispatch_line=$(awk '{ sub(/\r$/, ""); if (/^FIRSTMATE_DISPATCH: /) { print; exit } }' < "$brief")
   task_section=$(_fm_brief_contract_part "$brief" task)
   setup_section=$(_fm_brief_contract_part "$brief" setup)
   setup_meta=$(_fm_brief_contract_part "$brief" setup-unfenced)
@@ -535,14 +581,7 @@ EOF
     if [ "$(fm_brief_contract_token "$promotion_meta" mode)" = no-mistakes ]; then
       forge=$(fm_brief_contract_token "$promotion_meta" forge)
       drive=$(fm_nm_driving_block "${forge:-none}") || return 1
-      drive_start=${drive%%$'\n'*}
-      drive_end=${drive##*$'\n'}
-      case "$tail_section" in
-        *"$drive_start"*"$drive_end"*)
-          after_start=${tail_section##*"$drive_start"}
-          tail_section=${tail_section%"$drive_start"*}$drive${after_start#*"$drive_end"}
-          ;;
-      esac
+      tail_section=$(_fm_brief_refresh_promoted_drive "$tail_section" "$drive")
     fi
     if "$script_dir/fm-bootstrap.sh" lavish-compatible >/dev/null 2>&1; then
       lavish_line='If your deliverable is a visual artifact the captain will review and iterate on, use the lavish-axi rule: arm your board with bin/fm-procevent-lavish.sh arm <artifact.html> --for <task-id>; never run lavish-axi poll yourself. Re-arm with the reply after each nonterminal round to acknowledge it, route the board feedback through your steering inbox, write needs-decision [key=board-review] with the live board URL when the captain owes a decision, and stop at session_ended or an empty End without re-arming - acknowledge that final round with bin/fm-procevent.sh handled <source-id> <sequence> to conclude and retire your board.'

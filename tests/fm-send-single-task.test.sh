@@ -368,6 +368,26 @@ test_recovery_repost_keeps_only_the_original_bulk_authorization() {
   pass "a recovery repost passes --bulk-reconcile only when the original send did"
 }
 
+test_recovery_repost_keeps_the_original_task_binding() {
+  local case_dir fb rc corr
+  case_dir=$(setup_parent_and_secondmate recovery-task)
+  fb=$(make_tmux_stub "$case_dir")
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none --task task-alpha "Report the current status.")
+  expect_code 0 "$rc" "the original bound request must be admitted: $(cat "$case_dir/err")"
+  corr=$(find "$case_dir/main/state/pending-replies" -maxdepth 1 -type f ! -name '.*' | head -1)
+  corr=${corr##*/}
+  PATH="$fb:$PATH" FM_SEND_SETTLE=0 bash -c '
+    . "$1/bin/fm-pending-reply-lib.sh"
+    rec="$2/pending-replies/$3"
+    fm_pending_reply_set "$rec" request_turn_completed_epoch 1
+    fm_pending_reply_set "$rec" grace_secs 0
+    fm_pending_reply_send_recovery "$2" "$3"
+  ' _ "$ROOT" "$case_dir/main/state" "$corr" > "$case_dir/out" 2> "$case_dir/err" || true
+  assert_present "$case_dir/main/state/fm-machinery.inbox/002.msg" "recovery writes its record: $(cat "$case_dir/err")"
+  assert_grep 'task=task-alpha' "$case_dir/main/state/fm-machinery.inbox/002.msg" "the repost keeps the task binding"
+  pass "a recovery repost keeps the original --task binding"
+}
+
 test_task_binding_is_refused_on_the_typed_plane() {
   local case_dir fb rc
   case_dir=$(setup_parent_and_secondmate typed)
@@ -589,6 +609,7 @@ test_registry_lookup_follows_the_configured_data_directory
 test_child_named_like_the_secondmate_and_every_task_row_form_count
 test_guard_checks_a_send_that_reuses_a_correlation
 test_recovery_repost_keeps_only_the_original_bulk_authorization
+test_recovery_repost_keeps_the_original_task_binding
 test_task_binding_is_refused_on_the_typed_plane
 test_idempotent_enqueue_refuses_a_conflicting_task_binding
 test_idempotent_enqueue_keeps_the_binding_check_across_a_mid_scan_ack

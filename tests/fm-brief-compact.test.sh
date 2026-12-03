@@ -88,9 +88,10 @@ test_promoted_scout_drive_guidance_follows_the_launch_wait_setting() {
     rm -f "$home/config/wait-no-turns"
     [ "$promoted_with" = off ] || : > "$home/config/wait-no-turns"
     {
-      printf '\n# Current delivery mode contract\n'
+      printf '\n# Current delivery mode contract\nThis task is now kind=ship with mode=no-mistakes.\n'
       CONFIG="$home/config" bash -c '. "$1/bin/fm-dod-lib.sh"; fm_dod_block no-mistakes promoted-wait fm/promoted-wait none "" "" "$2"' _ "$ROOT" "$brief.scout"
-      printf '\nNOTE AFTER THE CONTRACT\n'
+      printf '\n## Progress note (relaunch)\n\nNOTE AFTER THE CONTRACT\n'
+      printf 'You drive no-mistakes by responding to its gates, not by implementing fixes.\n'
     } >> "$brief"
     for flag in off on; do
       rm -f "$home/config/wait-no-turns"
@@ -103,10 +104,39 @@ test_promoted_scout_drive_guidance_follows_the_launch_wait_setting() {
         assert_contains "$out" "So background the drive call instead" "promoted $promoted_with, launched off: background drive"
         assert_not_contains "$out" "Drive the run with ONE foreground" "promoted $promoted_with, launched off: no foreground drive"
       fi
-      assert_contains "$out" "NOTE AFTER THE CONTRACT" "text after the promoted contract survives"
+      assert_contains "$out" "NOTE AFTER THE CONTRACT"$'\n'"You drive no-mistakes by responding" "a later note quoting the contract survives verbatim"
     done
   done
   pass "a promoted scout's drive guidance follows the launch-time wait-no-turns setting"
+}
+
+test_unclosed_fence_hiding_compact_setup_refuses_and_equals_filenames_render() {
+  local home="$TMP_ROOT/fence-home" brief out
+  mkdir -p "$home/data" "$home/config" "$home/state"
+  FM_HOME="$home" "$BRIEF_BIN" fenced-scout sample-proj --scout >/dev/null
+  brief="$home/data/fenced-scout/brief.md"
+  fill_compact_brief "$brief" "Investigate fences." "Write findings."
+
+  cp "$brief" "$home/data/fenced-scout/brief=copy.md"
+  out=$(cd "$home/data/fenced-scout" && FM_HOME="$home" "$BRIEF_BIN" --render-launch brief=copy.md < /dev/null) \
+    || fail "a relative brief filename containing = must render"
+  assert_contains "$out" "# Firstmate instruction inbox" "a filename containing = is read as a file"
+
+  { printf '```\n'; cat "$brief"; } > "$brief.open"
+  if FM_HOME="$home" "$BRIEF_BIN" --render-launch "$brief.open" > "$home/open.out" 2> "$home/open.err"; then
+    fail "an unclosed fence hiding compact Setup must refuse the render"
+  fi
+  assert_grep 'unclosed Markdown fence hides compact # Setup' "$home/open.err" "the refusal names the cause"
+  if bash -c '. "$1/bin/fm-brief-contract-lib.sh"; fm_brief_relaunch_admission "$2" fenced-scout scout /dev/null "$1"' \
+    _ "$ROOT" "$brief.open" 2> "$home/admit.err"; then
+    fail "an unclosed fence hiding compact Setup must refuse relaunch admission"
+  fi
+
+  { printf '```\n'; cat "$brief"; printf '```\n'; } > "$brief.closed"
+  FM_HOME="$home" "$BRIEF_BIN" --render-launch "$brief.closed" > "$home/closed.out" \
+    || fail "a legacy brief with a closed fenced compact example must pass through"
+  cmp -s "$brief.closed" "$home/closed.out" || fail "legacy passthrough must stay byte-exact"
+  pass "an unclosed fence hiding compact Setup refuses, and filenames containing = render"
 }
 
 test_spawn_enforces_4kb_default_and_8kb_high_stakes_brief_cap() {
@@ -474,6 +504,7 @@ ROWS
 
 test_compact_ship_and_scout_scaffolds_stay_under_4kb_and_render_full_contract
 test_promoted_scout_drive_guidance_follows_the_launch_wait_setting
+test_unclosed_fence_hiding_compact_setup_refuses_and_equals_filenames_render
 test_compact_detection_ignores_authored_markdown_and_line_endings
 test_render_reads_only_unfenced_setup_and_keeps_authored_text
 test_render_resolves_a_relative_brief_and_reports_read_failure
