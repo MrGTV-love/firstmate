@@ -232,7 +232,8 @@ for path in sorted(input_dir.rglob("*.json")):
     for rec in doc["scripts"]:
         if not isinstance(rec, dict):
             continue
-        if rec.get("exit") != 0 or rec.get("gate_skip") is not False:
+        exit_code = rec.get("exit")
+        if not isinstance(exit_code, int) or isinstance(exit_code, bool) or exit_code != 0 or rec.get("gate_skip") is not False:
             records_skipped += 1
             continue
         dur = rec.get("duration_ms")

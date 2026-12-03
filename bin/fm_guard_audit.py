@@ -212,7 +212,24 @@ def _runtime_files(cache: _RepoCache, extra_owners: Sequence[str]) -> list[str]:
     return sorted(selected)
 
 
-def _hash_code_part(line: str) -> str:
+def _cfg_code_part(line: str) -> str:
+    quote = ""
+    for idx, ch in enumerate(line):
+        if quote:
+            if quote == '"' and ch == "\\" and idx + 1 < len(line):
+                continue
+            if ch == quote and not (quote == '"' and idx > 0 and line[idx - 1] == "\\"):
+                quote = ""
+        elif ch in "'\"" and (idx == 0 or line[idx - 1] in " \t-:[{,"):
+            quote = ch
+        elif ch == "#" and (idx == 0 or line[idx - 1] in " \t"):
+            return line[:idx]
+    return line
+
+
+def _hash_code_part(line: str, kind: str = "sh") -> str:
+    if kind == "cfg":
+        return _cfg_code_part(line)
     squote: str | None = None
     stack: list[list[int] | None] = []
     word_start = True
@@ -275,8 +292,8 @@ def _hash_code_part(line: str) -> str:
     return line
 
 
-def _extract_hash_comment_tail(line: str) -> str | None:
-    code = _hash_code_part(line)
+def _extract_hash_comment_tail(line: str, kind: str = "sh") -> str | None:
+    code = _hash_code_part(line, kind)
     if len(code) < len(line):
         return line[len(code) + 1 :].strip()
     return None
@@ -588,14 +605,14 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
         if not raw:
             continue
         if kind != "json" and "fm-guard:" in raw:
-            comment = _extract_hash_comment_tail(raw)
+            comment = _extract_hash_comment_tail(raw, kind)
             m = _HASH_TAG_RE.match(comment) if comment else None
             if m:
                 for part in m.group(1).split(","):
                     add(part.strip(), lineno)
         if not any(t in raw for t in ("REFUSED", "fm_refuse", "fm-guard-event.sh", "fm_guard_event")):
             continue
-        code = raw if kind == "json" else _hash_code_part(raw)
+        code = raw if kind == "json" else _hash_code_part(raw, kind)
         stripped = code.strip()
         if not stripped or _is_comment_line(stripped, kind):
             continue

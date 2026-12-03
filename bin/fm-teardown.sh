@@ -7686,37 +7686,6 @@ cleanup_firstmate_home_children() {
   done
 }
 
-remove_secondmate_registry_entry() {
-  local id=$1 reg=$2 state_dir=$3 tmp rc=0
-  if [ -L "$reg" ]; then
-    echo "error: secondmate registry must not be a symlink; secondmate $id stays registered for retry: $reg" >&2
-    return 1
-  fi
-  if [ ! -f "$reg" ]; then
-    [ -d "$state_dir" ] || return 0
-    secondmate_registry_sync_manifest "$reg" "$state_dir" && return 0
-    echo "error: homes manifest sync failed for secondmate $id: $SECONDMATE_REGISTRY_ERROR" >&2
-    return 1
-  fi
-  tmp="$reg.tmp.$$"
-  grep -vE "^- $id( |$)" "$reg" > "$tmp" || rc=$?
-  if [ "$rc" -gt 1 ] || [ ! -f "$tmp" ]; then
-    rm -f -- "$tmp"
-    return 1
-  fi
-  if ! secondmate_registry_sync_manifest "$tmp" "$state_dir"; then
-    rm -f -- "$tmp"
-    echo "error: homes manifest sync failed; secondmate $id stays registered for retry: $SECONDMATE_REGISTRY_ERROR" >&2
-    return 1
-  fi
-  if ! mv -f -- "$tmp" "$reg"; then
-    rm -f -- "$tmp"
-    secondmate_registry_sync_manifest "$reg" "$state_dir" \
-      || echo "error: homes manifest no longer lists registered secondmate $id: $SECONDMATE_REGISTRY_ERROR" >&2
-    return 1
-  fi
-}
-
 teardown_launch_home_token() {
   local home=$1 root hash
   root=$(cd "$home" 2>/dev/null && pwd -P) || root=$home

@@ -3740,6 +3740,15 @@ class SupervisionStore:
                 to_release,
             )
 
+    def _promote_presented_main_claims_tx(self, conn: sqlite3.Connection, seqs: set[int]) -> None:
+        for r in conn.execute("SELECT batch_id, added_main_seqs_json FROM ack_batches").fetchall():
+            added = {int(s) for s in json.loads(r["added_main_seqs_json"] or "[]")}
+            if added & seqs:
+                conn.execute(
+                    "UPDATE ack_batches SET added_main_seqs_json = ? WHERE batch_id = ?",
+                    (json.dumps(sorted(added - seqs)), r["batch_id"]),
+                )
+
     def drain_present(self, actor: str = "main", reemit: bool = False, grace: int = 300) -> dict[str, Any]:
         if actor not in ("main", "branch"):
             raise StoreError(f"invalid actor: {actor}", exit_code=2)
@@ -3882,6 +3891,7 @@ class SupervisionStore:
                         "INSERT INTO actor_claims(seq, actor, claimed_at) VALUES(?, 'main', ?)",
                         [(s, now) for s in to_claim],
                     )
+                self._promote_presented_main_claims_tx(conn, {int(r["seq"]) for r in usable_main})
                 hold_token = f"{os.getpid()} {now} {time.monotonic_ns() % 100000}"
                 row_as = conn.execute("SELECT id FROM actor_state WHERE id = 1").fetchone()
                 if row_as is None:

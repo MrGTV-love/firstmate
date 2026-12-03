@@ -398,7 +398,7 @@ sys.exit(1)
       SECONDMATE_REGISTRY_ERROR="secondmate registry is unreadable: $reg"
       return 1
     fi
-    reg_body=$(cat -- "$reg" 2>/dev/null) || {
+    reg_body=$(LC_ALL=C tr '\0' '\001' < "$reg" 2>/dev/null) || {
       rm -f -- "$tmp" "$entries_tmp"
       SECONDMATE_REGISTRY_ERROR="secondmate registry is unreadable: $reg"
       return 1
@@ -406,7 +406,7 @@ sys.exit(1)
     while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in
         "- "*)
-          if secondmate_registry_parse_line "$line"; then
+          if [[ "$line" != *$'\001'* ]] && secondmate_registry_parse_line "$line"; then
             if ! printf '%s\n%s\n%s\n%s\n' \
               "$SECONDMATE_REGISTRY_ID" \
               "$SECONDMATE_REGISTRY_HOME" \
@@ -468,4 +468,35 @@ sys.stdout.buffer.flush()
     return "$rc"
   }
   return 0
+}
+
+remove_secondmate_registry_entry() {
+  local id=$1 reg=$2 state_dir=$3 tmp rc=0
+  if [ -L "$reg" ]; then
+    echo "error: secondmate registry must not be a symlink; secondmate $id stays registered for retry: $reg" >&2
+    return 1
+  fi
+  if [ ! -f "$reg" ]; then
+    [ -d "$state_dir" ] || return 0
+    secondmate_registry_sync_manifest "$reg" "$state_dir" && return 0
+    echo "error: homes manifest sync failed for secondmate $id: $SECONDMATE_REGISTRY_ERROR" >&2
+    return 1
+  fi
+  tmp="$reg.tmp.$$"
+  grep -vE "^- $id( |$)" "$reg" > "$tmp" || rc=$?
+  if [ "$rc" -gt 1 ] || [ ! -f "$tmp" ]; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if ! secondmate_registry_sync_manifest "$tmp" "$state_dir"; then
+    rm -f -- "$tmp"
+    echo "error: homes manifest sync failed; secondmate $id stays registered for retry: $SECONDMATE_REGISTRY_ERROR" >&2
+    return 1
+  fi
+  if ! mv -f -- "$tmp" "$reg"; then
+    rm -f -- "$tmp"
+    secondmate_registry_sync_manifest "$reg" "$state_dir" \
+      || echo "error: homes manifest no longer lists registered secondmate $id: $SECONDMATE_REGISTRY_ERROR" >&2
+    return 1
+  fi
 }
