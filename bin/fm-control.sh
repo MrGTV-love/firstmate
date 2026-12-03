@@ -2872,7 +2872,7 @@ record_note() {
 do_relaunch() {
   local exit_result state note_line secondmate_home slot_copy slot_project slot_governed=0
   local -a spawn_args slot_scope
-  local owned_path slot_branch
+  local owned_path slot_branch relaunch_brief_probe
 
   require_state_verified_backend relaunch
   if [ "$RECOVER_LAUNCH" = 1 ]; then
@@ -2916,8 +2916,13 @@ do_relaunch() {
         || die "task $ID has no instructions at $RELAUNCH_BRIEF; refusing to relaunch a worker with nothing to work from"
       [ "$NOTE_SET" = 1 ] && [ -n "$NOTE" ] \
         || die "relaunch of a $KIND task requires --note (or --note-file): the replacement worker inherits the local copy but none of the conversation, so it must be told what happened"
-      fm_brief_relaunch_admission "$RELAUNCH_BRIEF" "$ID" "$KIND" "$META" "$FM_ROOT" "$DATA" \
-        || die "task $ID was not relaunched: its brief no longer matches the task as admitted (reason above); the running agent was not stopped"
+      relaunch_brief_probe=$(mktemp "${TMPDIR:-/tmp}/fm-relaunch-brief.XXXXXX") \
+        || die "could not stage task $ID's instructions for admission; the running agent was not stopped"
+      { cat "$RELAUNCH_BRIEF"; printf '\n## Progress note\n\n%s\n' "$NOTE"; } > "$relaunch_brief_probe" \
+        || { rm -f "$relaunch_brief_probe"; die "could not stage task $ID's instructions for admission; the running agent was not stopped"; }
+      fm_brief_relaunch_admission "$relaunch_brief_probe" "$ID" "$KIND" "$META" "$FM_ROOT" "$DATA" \
+        || { rm -f "$relaunch_brief_probe"; die "task $ID was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped"; }
+      rm -f "$relaunch_brief_probe"
       ;;
     secondmate)
       # The charter in the secondmate's own home is its instruction source and

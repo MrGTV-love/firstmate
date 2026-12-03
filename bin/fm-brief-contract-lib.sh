@@ -342,7 +342,7 @@ fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config]
   local shared_infra_rule shared_proc_budget_rule private_service_rule docker_marker_rule
   local dispatch_line task_section setup_section setup_meta base_branch herdr_mode herdr_section herdr_helper
   local kind mode forge upstream_consent reconciled_sha branch branch_q
-  local setup2 forge_rule_line rule1 dod lavish_line tail_section
+  local setup2 forge_rule_line rule1 dod lavish_line tail_section wait_no_turns promoted_contract
 
   if ! fm_brief_is_compact_scaffold "$brief"; then
     cat -- "$brief"
@@ -387,6 +387,14 @@ fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config]
 EOF
   crewmate_pause_instructions=${crewmate_pause_instructions%$'\n'}
 
+  wait_no_turns=0
+  [ ! -e "$config/wait-no-turns" ] || wait_no_turns=1
+  promoted_contract=$(_fm_brief_contract_part "$brief" promotion)
+  case "$promoted_contract" in
+    *"Drive the run with ONE foreground"*) wait_no_turns=1 ;;
+    *"So background the drive call instead"*) wait_no_turns=0 ;;
+  esac
+
   status_file=$(_fm_brief_contract_quote "$state/$id.status")
   status_append="$(_fm_brief_contract_quote "$fm_root/bin/fm-status-append.sh") $status_file \"{state} [at=<epoch>]: {one short line}\" && { [ ! -e $(_fm_brief_contract_quote "$config/fleet-ledger") ] || $(_fm_brief_contract_quote "$fm_root/bin/fm-fleet-ledger.sh") appended $(_fm_brief_contract_quote "$config") $status_file >/dev/null 2>&1 || true; }"
   inbox_dir=$(_fm_brief_contract_quote "$state/$id.inbox")
@@ -397,7 +405,7 @@ Firstmate steers you through durable message files in $inbox_dir.
 When a terminal message names a record waiting there, list $inbox_dir/*.msg and read and act only on that announced record after earlier records have been handled, then acknowledge it by moving it: \`mv $inbox_dir/NNN.msg $inbox_dir/handled/\`. Wait for each earlier record's own doorbell before reading it. At any natural checkpoint when you are unsure, list the inbox and handle already announced records in numeric order; report any unannounced survivors to Firstmate for re-delivery rather than reading them without their doorbells.
 The move IS the acknowledgement: without it firstmate rings again and eventually treats you as stuck. An empty or absent inbox needs no action.
 EOF
-  if [ -e "$config/wait-no-turns" ]; then
+  if [ "$wait_no_turns" = 1 ]; then
     inbox_section+="Do not poll or list the inbox while waiting; a waiting instruction rings."$'\n'
   fi
   inbox_section=${inbox_section%$'\n'}
@@ -419,7 +427,7 @@ A wait your shell can watch this way needs no `paused:` line, except your own pi
 EOF
   wait_section=${wait_section%$'\n'}
   wait_block=
-  if [ -e "$config/wait-no-turns" ]; then
+  if [ "$wait_no_turns" = 1 ]; then
     wait_block="$wait_section"$'\n\n'
   fi
 

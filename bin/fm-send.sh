@@ -807,11 +807,15 @@ FM_SEND_TASK_MENTIONS_PY='
 import re, sys
 header, body = sys.argv[1], sys.argv[2]
 known = sorted({line.strip() for line in sys.stdin if line.strip()})
-hits = [header] if header in known else []
+spans = {}
 for tid in known:
-    if tid in hits:
-        continue
-    if re.search(r"(?<![A-Za-z0-9._-])" + re.escape(tid) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])", body):
+    for m in re.finditer(r"(?<![A-Za-z0-9._-])" + re.escape(tid) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])", body):
+        spans.setdefault(tid, []).append(m.span())
+def covered(s, e):
+    return any(a <= s and e <= b and (a, b) != (s, e) for fs in spans.values() for a, b in fs)
+hits = [header] if header in known else []
+for tid, found in spans.items():
+    if tid not in hits and any(not covered(s, e) for s, e in found):
         hits.append(tid)
 if len(hits) >= 2:
     print(", ".join(hits[:5]))

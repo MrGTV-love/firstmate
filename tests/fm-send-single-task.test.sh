@@ -252,6 +252,9 @@ test_backlog_rows_yield_only_their_task_ids() {
     expect_code 1 "$rc" "a bracketed tag keeps its trailing period and a bare id= drops sentence punctuation ($id)"
     assert_grep '(task-dot., task-beta)' "$case_dir/err" "refusal names both exact ids ($id)"
   done
+  printf '%s\n' '- [ ] Short slice [id: task-dot]' '- [ ] Dotted slice [id: task-dot.]' > "$case_dir/sm/data/backlog.md"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none --task task-dot. "Finish task-dot.")
+  expect_code 0 "$rc" "an id wholly inside the bound longer id is one task: $(cat "$case_dir/err")"
   pass "backlog rows yield bracketed, tagged, and delimited ids, never prose words"
 }
 
