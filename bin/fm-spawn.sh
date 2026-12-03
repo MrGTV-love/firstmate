@@ -7567,6 +7567,8 @@ if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 0 ] &&
   { [ -f "$CONFIG/zero-context-skills" ] || [ "${FM_ZERO_CONTEXT_SKILLS:-0}" = 1 ]; }; then
   if [ "$HARNESS" = omp ] && [ "$OMP_NO_HELPERS" = 0 ]; then
     ZERO_CONTEXT_SKILLS=1
+  elif [ "$HARNESS" = dsh ]; then
+    ZERO_CONTEXT_SKILLS=1
   elif [ "$HARNESS" = claude ]; then
     if [ "$CLAUDE_LAUNCH_BIN" = "$SCRIPT_DIR/fm-teamclaude-launch.sh" ] &&
       "$SCRIPT_DIR/fm-teamclaude-launch.sh" --check-capability zeroContextSkills >/dev/null 2>&1; then
@@ -9072,22 +9074,36 @@ dsh)
   # which prepares a fresh one; a binding it cannot read refuses the launch
   # rather than replace the conversation it holds.
   DSH_RUNTIME=
-  if [ "$RELAUNCH" = 1 ] && [ "$RELAUNCH_PRIOR_HARNESS" = dsh ]; then
-    if [ "$KIND" = secondmate ]; then
-      DSH_RUNTIME=$(python3 "$SCRIPT_DIR/fm-dsh.py" resume "$STATE_REAL" "$ID" "$MODEL" "$EFFORT" "$WT" --primary-root "$FM_ROOT") || exit 1
-    else
-      DSH_RUNTIME=$(python3 "$SCRIPT_DIR/fm-dsh.py" resume "$STATE_REAL" "$ID" "$MODEL" "$EFFORT" "$WT") || exit 1
-    fi
-  fi
   # Inside a DSH primary or secondmate DSH_HOME is that session's private
   # runtime; FM_DSH_SOURCE_HOME keeps naming the operator's installed DSH.
   DSH_SOURCE_HOME=${FM_DSH_SOURCE_HOME:-${DSH_HOME:-$HOME/.dsh}}
   DSH_OPERATOR_HOME=${FM_DSH_OPERATOR_HOME:-$HOME}
+  DSH_SKILL_ARGS=()
+  if [ "$ZERO_CONTEXT_SKILLS" = 1 ] && [ "$KIND" != secondmate ]; then
+    dsh_cfg_abs=$CONFIG
+    case "$dsh_cfg_abs" in /*) ;; *) dsh_cfg_abs="$PWD/$dsh_cfg_abs" ;; esac
+    dsh_data_abs="$DATA/$ID/skill-picker"
+    case "$dsh_data_abs" in /*) ;; *) dsh_data_abs="$PWD/$dsh_data_abs" ;; esac
+    dsh_sp_json=$(jq -cn \
+      --arg fmRoot "$FM_ROOT" --arg fmHome "$FM_HOME" --arg configDir "$dsh_cfg_abs" \
+      --arg stateDir "$dsh_data_abs" --arg workspace "$WT" --arg taskId "$ID" \
+      --arg operatorHome "$DSH_OPERATOR_HOME" --arg workerKind "$KIND" \
+      --arg taskInbox "$STATE_REAL/$ID.inbox" \
+      '{fmRoot:$fmRoot, fmHome:$fmHome, configDir:$configDir, stateDir:$stateDir, workspace:$workspace, taskId:$taskId, operatorHome:$operatorHome, workerKind:$workerKind, taskInbox:$taskInbox}')
+    DSH_SKILL_ARGS=(--skill-picker-json "$dsh_sp_json")
+  fi
+  if [ "$RELAUNCH" = 1 ] && [ "$RELAUNCH_PRIOR_HARNESS" = dsh ]; then
+    if [ "$KIND" = secondmate ]; then
+      DSH_RUNTIME=$(python3 "$SCRIPT_DIR/fm-dsh.py" resume "$STATE_REAL" "$ID" "$MODEL" "$EFFORT" "$WT" --primary-root "$FM_ROOT") || exit 1
+    else
+      DSH_RUNTIME=$(python3 "$SCRIPT_DIR/fm-dsh.py" resume "$STATE_REAL" "$ID" "$MODEL" "$EFFORT" "$WT" ${DSH_SKILL_ARGS[@]+"${DSH_SKILL_ARGS[@]}"}) || exit 1
+    fi
+  fi
   if [ -z "$DSH_RUNTIME" ]; then
     if [ "$KIND" = secondmate ]; then
       DSH_RUNTIME=$(FM_DSH_OPERATOR_HOME="$DSH_OPERATOR_HOME" python3 "$SCRIPT_DIR/fm-dsh.py" prepare-primary "$STATE_REAL" "$ID" "$SPAWN_GEN" "$DSH_SOURCE_HOME" "$MODEL" "$EFFORT" "$WT" "$FM_ROOT") || exit 1
     else
-      DSH_RUNTIME=$(python3 "$SCRIPT_DIR/fm-dsh.py" prepare "$STATE_REAL" "$ID" "$SPAWN_GEN" "$DSH_SOURCE_HOME" "$MODEL" "$EFFORT" "$WT") || exit 1
+      DSH_RUNTIME=$(python3 "$SCRIPT_DIR/fm-dsh.py" prepare "$STATE_REAL" "$ID" "$SPAWN_GEN" "$DSH_SOURCE_HOME" "$MODEL" "$EFFORT" "$WT" ${DSH_SKILL_ARGS[@]+"${DSH_SKILL_ARGS[@]}"}) || exit 1
     fi
   fi
   DSH_START_POSITION=$(python3 "$SCRIPT_DIR/fm-dsh.py" position "$STATE_REAL" "$ID") || exit 1
