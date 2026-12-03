@@ -22,39 +22,67 @@ sys.modules['fm_duration'] = module
 spec.loader.exec_module(module)
 mode = os.environ.get('FM_TEST_NATIVE', '')
 local = threading.local()
-def root_is_live(pid):
-    res = subprocess.run(['/bin/ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True)
+def live_non_zombie_lstart(pid):
+    res = subprocess.run(['/bin/ps', '-o', 'stat=,lstart=', '-p', str(pid)], capture_output=True, text=True)
     if res.returncode != 0:
-        return False
-    stat = res.stdout.strip()
-    return bool(stat) and not stat.startswith('Z')
+        return None
+    line = res.stdout.strip()
+    if not line:
+        return None
+    parts = line.split(None, 1)
+    if len(parts) < 2:
+        return None
+    stat_s, lstart_s = parts
+    if stat_s.startswith('Z'):
+        return None
+    return ' '.join(lstart_s.split())
 
 asked_tree_cpu = module.tree_cpu
 def tree_cpu(pid, *args, **kwargs):
-    prev = getattr(local, 'root_live', None)
-    local.root_live = root_is_live(pid)
+    prev_pid = getattr(local, 'root_pid', None)
+    prev_lstart = getattr(local, 'before_lstart', None)
+    local.root_pid = pid
+    local.before_lstart = live_non_zombie_lstart(pid)
     try:
         return asked_tree_cpu(pid, *args, **kwargs)
     finally:
-        local.root_live = prev
+        local.root_pid = prev_pid
+        local.before_lstart = prev_lstart
 module.tree_cpu = tree_cpu
 
 asked = module.ps_table
 def ps_table(*args, **kwargs):
-    live = getattr(local, 'root_live', None)
-    if live is None:
+    res = asked(*args, **kwargs)
+    pid = getattr(local, 'root_pid', None)
+    before_id = getattr(local, 'before_lstart', None)
+    if pid is None:
         tag = 'other'
-    elif live:
-        tag = 'live'
     else:
-        tag = 'terminal'
+        after_id = live_non_zombie_lstart(pid)
+        tag = 'live' if (before_id is not None and after_id == before_id) else 'terminal'
     with open(os.environ['FM_TEST_PS_CALLS'], 'a') as log:
         log.write(f'{tag}\n')
-    return asked(*args, **kwargs)
+    return res
 module.ps_table = ps_table
 if mode == 'probe':
     rows = module.native_tree_rows(os.getpid())
     print('rows' if rows is not None else 'none', 'loaded' if module.NATIVE_ROWS['module'] is not None else 'unloaded')
+    sys.exit(0)
+if mode == 'oracle-race':
+    kid = subprocess.Popen(['/bin/sleep', '30'])
+    def die_before_fallback(pid):
+        kid.kill()
+        kid.wait()
+        return None
+    module.native_tree_rows = die_before_fallback
+    module.tree_cpu(kid.pid, {})
+    kid2 = subprocess.Popen(['/bin/sleep', '30'])
+    try:
+        module.native_tree_rows = lambda pid: None
+        module.tree_cpu(kid2.pid, {})
+    finally:
+        kid2.kill()
+        kid2.wait()
     sys.exit(0)
 if mode == 'off':
     module.native_tree_rows = lambda pid: None
@@ -309,5 +337,13 @@ PY
 )
 RC=0 PS_CALLS=0 PS_ALL_CALLS=0
 check "in-process rows equal the ps rows for a live tree ($EQUAL)" [ "$EQUAL" = equal ]
+
+: > "$CALLS"
+FM_TEST_NATIVE=oracle-race FM_TEST_PS_CALLS=$CALLS python3 -B "$WRAP" "$RUNNER" > "$TMP_ROOT/out" 2> "$TMP_ROOT/err" || RC=$?
+ORACLE_LINES=$(tr '\n' ' ' < "$CALLS")
+PS_CALLS=$(grep -c '^live$' "$CALLS" || true)
+PS_ALL_CALLS=$(wc -l < "$CALLS" | tr -d ' ')
+check "oracle tags exit-before-fallback as terminal and live fallback as live ($ORACLE_LINES)" \
+  [ "$RC" = 0 ] && [ "$ORACLE_LINES" = 'terminal live ' ] && [ "$PS_CALLS" = 1 ] && [ "$PS_ALL_CALLS" = 2 ]
 
 exit "$FAILED"
