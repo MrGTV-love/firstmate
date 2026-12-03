@@ -1,0 +1,36 @@
+=== mode native | records 19 | argv_source values ['darwin-kern-procargs2']
+  plain -> [(['sh', 'gh', 'pr', 'checks', '--body', '[REDACTED]'], 6)] ancestor0: ['python3', '[REDACTED]']
+  large-argv-108k -> [(['sh', 'gh', 'api', '[REDACTED]'], 4)] ancestor0: ['python3', '[REDACTED]']
+  tab-in-argv0 -> [(['bash', '[REDACTED]', '[REDACTED]', '[REDACTED]', '[REDACTED]', '[REDACTED]'], 6)] ancestor0: ['python3', '[REDACTED]']
+  empty-argv0 -> [] ancestor0: None
+  occurrences of zz-arg-secret : 0
+  occurrences of zz-big-secret : 0
+  occurrences of zz-env-secret : 0
+  occurrences of zz-label : 0
+=== mode force-ps | records 19 | argv_source values ['ps-command-line-projection']
+  plain -> [(['sh', 'gh', 'pr', 'checks', '--body', '[REDACTED]'], 6)] ancestor0: ['python3', '[REDACTED]']
+  large-argv-108k -> [(['sh', 'gh', 'api', '[REDACTED]'], 4)] ancestor0: ['python3', '[REDACTED]']
+  tab-in-argv0 -> [] ancestor0: None
+  empty-argv0 -> [(['gh', 'run', '[REDACTED]'], 3)] ancestor0: ['python3', '[REDACTED]']
+  occurrences of zz-arg-secret : 0
+  occurrences of zz-big-secret : 0
+  occurrences of zz-env-secret : 0
+  occurrences of zz-label : 0
+=== mode force-ps-0 | records 31 | argv_source values ['darwin-kern-procargs2']
+  plain -> [(['sh', 'gh', 'pr', 'checks', '--body', '[REDACTED]'], 6)] ancestor0: ['python3', '[REDACTED]']
+  large-argv-108k -> [(['sh', 'gh', 'api', '[REDACTED]'], 4)] ancestor0: ['python3', '[REDACTED]']
+  tab-in-argv0 -> [(['bash', '[REDACTED]', '[REDACTED]', '[REDACTED]', '[REDACTED]', '[REDACTED]'], 6)] ancestor0: ['python3', '[REDACTED]']
+  empty-argv0 -> [] ancestor0: None
+  occurrences of zz-arg-secret : 0
+  occurrences of zz-big-secret : 0
+  occurrences of zz-env-secret : 0
+  occurrences of zz-label : 0
+=== mode custom-ps | records 17 | argv_source values ['ps-command-line-projection']
+  plain -> [(['sh', 'gh', 'pr', 'checks', '--body', '[REDACTED]'], 6)] ancestor0: ['python3', '[REDACTED]']
+  large-argv-108k -> [(['sh', 'gh', 'api', '[REDACTED]'], 4)] ancestor0: ['python3', '[REDACTED]']
+  tab-in-argv0 -> [] ancestor0: None
+  empty-argv0 -> [(['gh', 'run', '[REDACTED]'], 3)] ancestor0: ['python3', '[REDACTED]']
+  occurrences of zz-arg-secret : 0
+  occurrences of zz-big-secret : 0
+  occurrences of zz-env-secret : 0
+  occurrences of zz-label : 0

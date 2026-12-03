@@ -1,0 +1,5 @@
+owner.lock under XDG host root: {"state": "running", "pid": 40607, "run_id": "5304008b997b47709ef4679c62b041ca", "started_at": 1796279577.9911711, "code_sha256": "36e714a5234ce5d1c0067c7c5c0ca4f94eafe5bbccd49aee2a1c8a7f35b682a3"}
+same owner after 5 more cycles: yes
+per-home state/github-accounting present: no
+wake queue empty: yes
+{"state": "stopped"}

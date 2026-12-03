@@ -1,0 +1,8 @@
+0 native {'scans': 22, 'cpu': 1.165541} 53.0 ms CPU/scan
+0 ps {'scans': 22, 'cpu': 2.158746} 98.1 ms CPU/scan
+1 native {'scans': 22, 'cpu': 1.106661} 50.3 ms CPU/scan
+1 ps {'scans': 22, 'cpu': 2.16639} 98.5 ms CPU/scan
+2 native {'scans': 22, 'cpu': 1.1496149999999998} 52.3 ms CPU/scan
+2 ps {'scans': 22, 'cpu': 1.942323} 88.3 ms CPU/scan
+native median 52.3 ms/scan
+ps median 98.1 ms/scan

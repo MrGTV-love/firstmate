@@ -1,0 +1,37 @@
+== which ps: /bin/ps
+== start
+{"state": "running", "pid": 75944, "run_id": "fa243f0ae43f4200b57f0e672010f4a1", "started_at": 1796279315.105912, "code_sha256": "36e714a5234ce5d1c0067c7c5c0ca4f94eafe5bbccd49aee2a1c8a7f35b682a3"}
+
+{"state": "running", "pid": 75944, "run_id": "fa243f0ae43f4200b57f0e672010f4a1", "started_at": 1796279315.105912, "code_sha256": "36e714a5234ce5d1c0067c7c5c0ca4f94eafe5bbccd49aee2a1c8a7f35b682a3"}
+== adversarial: second start leaves current owner
+75944
+orig 75944
+== runtime log bound on live owner
+2662163971 -rw-------@ 1 charlesabrooker  staff  100012 Dec  3 00:28 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X8YW3TD5VYAE9WW5NVG4DC/.nm-lab/state/github-accounting/owner.log
+2662168302 -rw-------@ 1 charlesabrooker  staff  32768 Dec  3 00:28 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X8YW3TD5VYAE9WW5NVG4DC/.nm-lab/state/github-accounting/owner.log
+NEWEST-TAIL
+nulls:        0
+owner fd2:
+p75944
+f2
+i2662168302
+n/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X8YW3TD5VYAE9WW5NVG4DC/.nm-lab/state/github-accounting/owner.log
+== sibling edit -> self rollover (no start)
+{"state": "stopped"}
+== start again, digest differs
+{"state": "running", "pid": 20603, "run_id": "de6a5915b8594b68b418a34a80d17ce8", "started_at": 1796279345.5270998, "code_sha256": "7b446b7b021056752779e49b53407ee4d5fb4c019a0d6b53fc08804304076ea2"}
+
+D1=36e714a5234ce5d1c0067c7c5c0ca4f94eafe5bbccd49aee2a1c8a7f35b682a3
+D2=7b446b7b021056752779e49b53407ee4d5fb4c019a0d6b53fc08804304076ea2
+== main script edit then immediate start replaces live owner
+{"state": "running", "pid": 22836, "run_id": "51c74708029f43d8abbabbb904fe65c2", "started_at": 1796279346.67748, "code_sha256": "740d3c422ad8c24ed7172763a4dce34b0687dd8291fbfed8ba09c43cf261dd3f"}
+
+old pid 20603 alive? no
+{"state": "stopped"}
+== owner history
+start fa243f0a 36e714a5234c
+code-rollover fa243f0a 
+start de6a5915 7b446b7b0210
+stop de6a5915 
+start 51c74708 740d3c422ad8
+stop 51c74708 

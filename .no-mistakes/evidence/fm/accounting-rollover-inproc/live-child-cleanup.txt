@@ -1,0 +1,5 @@
+== exited-leader ps with descendant holding the pipe (custom ps on PATH => ps path)
+descendants spawned:        1; alive now:        1
+{"state": "stopped"}
+
+alive after owner stop:        0

@@ -1,0 +1,5 @@
+source: darwin-kern-procargs2 rows: 1065
+empty argv[0] child: ['', '/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X8YW3TD5VYAE9WW5NVG4DC/.nm-lab/caller/gh', 'run']  env leaked: False
+pid 1 (root-owned): ['(launchd)']
+unreaped zombie: ['(true)']
+self argv[0] basename: python3

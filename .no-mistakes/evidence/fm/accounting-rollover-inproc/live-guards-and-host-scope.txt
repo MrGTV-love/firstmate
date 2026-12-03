@@ -1,0 +1,54 @@
+== symlinked owner.log refused by start
+fm-github-accounting: operation unavailable (check owner status/state permissions)
+exit=1
+victim: victim-content
+== FIFO owner.log refused (must not hang)
+fm-github-accounting: operation unavailable (check owner status/state permissions)
+exit=1
+== owner.log swapped to symlink under a live owner
+{"state": "running", "pid": 24909, "run_id": "fbe44af89c934b0789996ff4821bd36c", "started_at": 1796279348.0497139, "code_sha256": "740d3c422ad8c24ed7172763a4dce34b0687dd8291fbfed8ba09c43cf261dd3f"}
+
+victim size:   100000  owner alive: no
+{"state": "stopped"}
+
+== synthetic live lock without code_sha256 is preserved by start
+{"state": "running", "pid": 1, "run_id": "synthetic"}
+exit=0
+stop marker written: no
+== host scope
+-- FM_STATE_OVERRIDE empty + HOST_SCOPE=1 + XDG_STATE_HOME
+{"state": "running", "pid": 50058, "run_id": "a753fa1b956a489b9886af0de1db12a8", "started_at": 1796279366.5724502, "code_sha256": "740d3c422ad8c24ed7172763a4dce34b0687dd8291fbfed8ba09c43cf261dd3f"}
+
+-- a second home sees the same host owner
+{"state": "running", "pid": 50058, "run_id": "a753fa1b956a489b9886af0de1db12a8", "started_at": 1796279366.5724502, "code_sha256": "740d3c422ad8c24ed7172763a4dce34b0687dd8291fbfed8ba09c43cf261dd3f"}
+{"state": "stopped"}
+
+observations.sqlite
+owner-log.lock
+owner.lock
+owner.log
+start.lock
+stop
+-- HOST_SCOPE=1 without XDG uses ~/.local/state (HOME is a lab dir)
+env: -u: No such file or directory
+env: -u: No such file or directory
+
+ls: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X8YW3TD5VYAE9WW5NVG4DC/.nm-lab/home/.local/state/firstmate/github-accounting: No such file or directory
+-- FM_STATE_OVERRIDE wins over HOST_SCOPE
+{"state": "stopped"}
+
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X8YW3TD5VYAE9WW5NVG4DC/.nm-lab/override/github-accounting
+ls: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X8YW3TD5VYAE9WW5NVG4DC/.nm-lab/xdg2: No such file or directory
+-- default layout under FM_HOME
+env: -u: No such file or directory
+{"state": "stopped"}
+
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X8YW3TD5VYAE9WW5NVG4DC/.nm-lab/fmhome/state/github-accounting
+-- HOST_SCOPE=1, no XDG, HOME=lab -> ~/.local/state/firstmate/github-accounting
+{"state": "stopped"}
+
+<lab>/home/.local/state/firstmate/github-accounting
+-- default layout: <FM_HOME>/state/github-accounting
+{"state": "stopped"}
+
+<lab>/fmhome/state/github-accounting
