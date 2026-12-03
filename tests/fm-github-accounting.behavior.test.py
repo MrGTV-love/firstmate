@@ -692,6 +692,43 @@ exec sleep 600 >/dev/null 2>&1
         finally:
             self.cli("stop")
         self.assertFalse((self.root / "poisoned").exists())
+        import runpy
+        bootstrap = runpy.run_path(str(OWNER))["RUN_BOOTSTRAP"]
+        reply = subprocess.run([sys.executable, "-c", bootstrap, str(OWNER), "status"], env=self.env, cwd=caller,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertFalse((self.root / "poisoned").exists())
+
+    def test_unreapable_timed_out_ps_does_not_block_cleanup(self):
+        self.tool("ps", "exec sleep 600\n")
+        launcher = self.root / "unreapable-ps.py"
+        launcher.write_text('''import runpy,subprocess,sys,threading
+def wait(self,timeout=None):
+    if timeout is None:
+        with self._waitpid_lock:
+            threading.Event().wait()
+    raise subprocess.TimeoutExpired(self.args,timeout)
+subprocess.Popen.wait=wait
+owner=runpy.run_path(sys.argv[1])
+def expired(child):
+    raise subprocess.TimeoutExpired(child.args,1)
+owner["ps_process_table"].__globals__["wait_for_progress"]=expired
+raised=[]
+def read():
+    try:
+        owner["ps_process_table"]()
+    except subprocess.TimeoutExpired:
+        raised.append(True)
+scan=threading.Thread(target=read,daemon=True)
+scan.start()
+scan.join(10)
+owner["end_owned_children"](None,(scan,),OSError)
+print(raised==[True])
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertEqual(reply.stdout.split(), ["True"])
 
     def test_diagnostics_written_during_a_runtime_log_trim_are_kept(self):
         log = self.state / "github-accounting/owner.log"
@@ -1615,18 +1652,24 @@ owner["run"](root,duration=0.2,ready=w,process_source=lambda:{})
 
     def foreground_replacement_case(self, arguments):
         owner_copy = self.copy_owner_bundle()
-        original = owner_copy.read_bytes()
         marker = self.root / "replacement-executed"
-        entry = b'\nif __name__ == "__main__":'
-        self.assertEqual(original.count(entry), 1)
-        owner_copy.with_name("replacement").write_bytes(original.replace(
-            entry, b"\nif '_EXECUTED_MAIN_SHA256' in globals():\n    Path(" + repr(str(marker)).encode()
-            + b").touch()\n" + entry))
-        anchor = b"\ndef file_sha256(path):"
-        self.assertEqual(original.count(anchor), 1)
-        owner_copy.write_bytes(original.replace(
-            anchor, b"\nPath(__file__).write_bytes(Path(__file__).with_name('replacement').read_bytes())\n" + anchor))
-        self.cli(*arguments, owner_path=owner_copy)
+        owner_copy.with_name("replacement").write_bytes(
+            b"if '_EXECUTED_MAIN_SHA256' in globals():\n    open(" + repr(str(marker)).encode()
+            + b", 'w').close()\n" + owner_copy.read_bytes())
+        launcher = self.root / "replace-after-load.py"
+        launcher.write_text('''import os,pathlib,runpy,sys
+target=os.path.realpath(sys.argv[1])
+real_read=pathlib.Path.read_bytes
+def read_bytes(self):
+    if os.path.realpath(self)==target:
+        pathlib.Path.read_bytes=real_read
+        self.write_bytes(real_read(self.with_name("replacement")))
+    return real_read(self)
+pathlib.Path.read_bytes=read_bytes
+sys.argv=sys.argv[1:]
+runpy.run_path(target,run_name="__main__")
+''')
+        self.cli(str(owner_copy), *arguments, owner_path=launcher)
         self.assertTrue(marker.exists())
         self.assertEqual([row["action"] for row in self.records("owner")], ["start", "stop"])
 

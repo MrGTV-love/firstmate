@@ -352,7 +352,9 @@ def file_sha256(path):
 _LOADED_SHA256 = {Path(__file__).resolve().name:
                   globals().get("_EXECUTED_MAIN_SHA256") or file_sha256(Path(__file__).resolve())}
 RUN_BOOTSTRAP = (
-    "import fcntl,hashlib,os,stat,sys,traceback\n"
+    "import sys\n"
+    "sys.path[:]=[e for e in sys.path if e]\n"
+    "import fcntl,hashlib,os,stat,traceback\n"
     "r=os.environ.pop('_FM_OWNER_LOG_ROOT','') or (os.path.join(os.environ['FM_STATE_OVERRIDE'],'github-accounting') if os.environ.get('FM_STATE_OVERRIDE') else '')\n"
     "def _re():\n"
     " if not r: return\n"
@@ -376,7 +378,7 @@ RUN_BOOTSTRAP = (
     " finally: os.close(g)\n"
     "try:\n"
     " _re();p=sys.argv[1];s=os.path.dirname(os.path.abspath(p))\n"
-    " sys.path[:]=[s]+[e for e in sys.path if e not in ('',os.getcwd(),s)]\n"
+    " sys.path[:]=[s]+[e for e in sys.path if e not in (os.getcwd(),s)]\n"
     " d=open(p,'rb').read()\n"
     " g={'__name__':'__main__','__file__':p,'_EXECUTED_MAIN_SHA256':hashlib.sha256(d).hexdigest()}\n"
     " sys.argv=sys.argv[1:];exec(compile(d,p,'exec'),g)\n"
@@ -574,7 +576,7 @@ def wait_for_progress(child):
 SHUTDOWN_REAP_WAIT = 0.05
 
 
-def end_child(child, timeout=None):
+def end_child(child):
     # The unreaped child owns a fresh session/group, so its numeric group cannot
     # be reused by an unrelated caller. Holding the wait lock keeps any thread
     # from reaping an exited leader between the check and the kill, so a
@@ -585,11 +587,8 @@ def end_child(child, timeout=None):
                 os.killpg(child.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
-    if timeout is None:
-        child.wait()
-        return
     try:
-        child.wait(timeout=timeout)
+        child.wait(timeout=SHUTDOWN_REAP_WAIT)
     except subprocess.TimeoutExpired:
         pass
 
@@ -600,7 +599,7 @@ def end_owned_children(table, threads, sample_error):
         with _SPAWNED_LOCK:
             children = list(_SPAWNED)
         for child in children:
-            end_child(child, timeout=SHUTDOWN_REAP_WAIT)
+            end_child(child)
         if table is not None:
             try:
                 rows = table.read()
@@ -828,7 +827,7 @@ def stop_without_progress(child, expired):
         wait_for_progress(child)
     except subprocess.TimeoutExpired:
         expired.set()
-        end_child(child, timeout=SHUTDOWN_REAP_WAIT)
+        end_child(child)
 
 
 def quota_result(db, child, stream, began, run_id, timed_out):
@@ -1011,7 +1010,7 @@ def run(root, duration=None, ready=None, *, process_source=None, expected_digest
             if ready is not None:
                 os.close(ready)
             if child is not None:
-                end_child(child, timeout=SHUTDOWN_REAP_WAIT)
+                end_child(child)
                 stream.close()
             end_owned_children(table, (verdict, scan), tree["SampleError"])
             if scan is not None and scan.rows is not None:
