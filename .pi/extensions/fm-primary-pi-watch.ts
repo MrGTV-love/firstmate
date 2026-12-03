@@ -65,7 +65,7 @@ import {
   calmTranscriptClassIsVisible,
   FIRSTMATE_CALM_PRESENTATION_EVENT,
 } from "./lib/fm-calm-visibility.ts";
-import { encodeFirstmateOperationalInput } from "./lib/fm-operational-input.ts";
+import { encodeFirstmateOperationalInput, isNonSupervisorSession } from "./lib/fm-operational-input.ts";
 import { bindWatchInstance, createLifecycleLog, setLifecycleDeadline } from "./lib/fm-watch-lifecycle.ts";
 
 type ArmResult = {
@@ -653,6 +653,7 @@ type PiWatchInstanceApi = {
 };
 
 export default function (pi: ExtensionAPI) {
+  if (isNonSupervisorSession()) return;
   // Pi rejects duplicate tools before session_start. Discover an existing
   // factory through the loader-owned bus before claiming its process slot or
   // registering anything. Pi removes this subscription on reload, so a fresh

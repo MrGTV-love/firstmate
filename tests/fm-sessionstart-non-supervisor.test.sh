@@ -20,9 +20,6 @@ fi
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 unset NO_MISTAKES_GATE
-unset CLAUDE_BG_SESSION_CREDENTIAL
-unset FM_NON_SUPERVISOR
-unset FM_SUPERVISOR
 
 TMP_ROOT=$(fm_test_tmproot fm-sessionstart-non-supervisor)
 RUN="$ROOT/bin/fm-sessionstart-run.sh"

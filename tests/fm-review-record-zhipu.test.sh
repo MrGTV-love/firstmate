@@ -73,12 +73,13 @@ test_zhipu_glm_reader_covers_cross_family_and_blocks_self_review() {
 
   # F2: Bare provider names, malformed/non-ASCII IDs, AND Zhipu-prefixed foreign-family tails
   # (zai/gpt-5, zai/gpt-5<long-s>, z-ai/claude-opus-4-5, zhipu/gpt-5, zhipuai/claude-sonnet-4, zai/o3)
-  # must all be rejected by zhipu_rejected and classify as unknown BEFORE foreign-family fallback.
+  # must all be rejected by rejected_id and classify as unknown BEFORE foreign-family fallback.
   for bad_reader in \
     "zai" "z-ai" "zhipuai" "zai/" "z-ai/mystery-1" "zai/glm@@" \
     "zai/gpt-5" "$(printf 'zai/gpt-5\xc5\xbf')" "z-ai/claude-opus-4-5" \
     "zhipu/gpt-5" "zhipuai/claude-sonnet-4" "zai/o3" \
-    "$(printf 'glm-5.4\xc5\xbf')" "$(printf 'z\xc3\xa4i/glm-5.4')"; do
+    "$(printf 'glm-5.4\xc5\xbf')" "$(printf 'z\xc3\xa4i/glm-5.4')" \
+    "$(printf 'z\xc3\xa4i/gpt-5')"; do
     case_dir=$(make_case "bad-$(printf '%s' "$bad_reader" | od -An -tx1 | tr -d ' \n')" claude-opus-5-5)
     record_review "$case_dir" "$HEAD1" PASS "$bad_reader" '{"ship":["claude-opus-5-5"]}' >/dev/null \
       || fail "record review for $bad_reader"
@@ -96,16 +97,16 @@ test_zhipu_glm_reader_covers_cross_family_and_blocks_self_review() {
       || fail "author '$bad_reader' must classify as unknown, got: $out"
   done
 
-  python3 - "$RECORD" <<'PY' || fail "direct zhipu_rejected and model() boundary check failed"
+  python3 - "$RECORD" <<'PY' || fail "direct rejected_id and model() boundary check failed"
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("fm_rr", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-for bad in ("zai/gpt-5", "zai/gpt-5\u017f", "z-ai/claude-opus-4-5", "zhipu/gpt-5", "zhipuai/o3", "glm-5.4\u017f"):
-    assert mod.zhipu_rejected(bad) is True, f"expected zhipu_rejected({bad!r}) == True"
+for bad in ("zai/gpt-5", "zai/gpt-5\u017f", "z-ai/claude-opus-4-5", "zhipu/gpt-5", "zhipuai/o3", "glm-5.4\u017f", "z\u00e4i/gpt-5", "gpt-5\u017f"):
+    assert mod.rejected_id(bad) is True, f"expected rejected_id({bad!r}) == True"
     assert mod.model(bad, "model") == "unknown", f"expected model({bad!r}) == 'unknown', got {mod.model(bad, 'model')!r}"
 for good in ("zai/glm-5.4", "z-ai/glm-5.4", "zhipu/glm-4.5", "zhipuai/glm-5.4", "glm-5.4"):
-    assert mod.zhipu_rejected(good) is False, f"expected zhipu_rejected({good!r}) == False"
+    assert mod.rejected_id(good) is False, f"expected rejected_id({good!r}) == False"
     assert mod.model(good, "model") == "zhipu", f"expected model({good!r}) == 'zhipu'"
 PY
 
@@ -157,7 +158,7 @@ PY
   "$JQ_BIN" -e '.ok == true and .source == "no-mistakes" and .reader_family == "zhipu"' <<<"$out" >/dev/null \
     || fail "expected in-gate source=no-mistakes reader_family=zhipu: $out"
 
-  # Provider boundary: empty model + zai fills zhipu, while mystery+z-ai, malformed glm+openai, and zai/gpt-5+openai stay unknown.
+  # Provider boundary: empty model + zai and mystery + z-ai fill zhipu, while malformed glm, zai/gpt-5<long-s> and non-ASCII ids stay unknown.
   local nm_prov="$TMP_ROOT/nm-prov-bounds"
   mkdir -p "$nm_prov"
   python3 - "$nm_prov/state.sqlite" "$case_dir/wt" "$URL" <<'PY'
@@ -175,13 +176,14 @@ db.execute("INSERT INTO agent_invocations VALUES ('r1', 'pi', '', 'zai')")
 db.execute("INSERT INTO agent_invocations VALUES ('r1', 'pi', 'mystery-12', 'z-ai')")
 db.execute("INSERT INTO agent_invocations VALUES ('r1', 'pi', 'glm---', 'openai')")
 db.execute("INSERT INTO agent_invocations VALUES ('r1', 'pi', 'zai/gpt-5\u017f', 'openai')")
+db.execute("INSERT INTO agent_invocations VALUES ('r1', 'pi', 'myst\u00e9ry-12', 'openai')")
 db.commit()
 PY
 
   out=$(NM_HOME="$nm_prov" FM_HOME="$case_dir/home" "$RECORD" plan --pr "$URL" --head "$HEAD1" \
     --task task-x1 --base "$BASE") || fail "plan failed on provider-bounds db"
-  "$JQ_BIN" -e '(.groups["no-mistakes:zhipu"] | length == 1) and (.groups["no-mistakes:unknown"] | length == 3) and .groups["no-mistakes:openai"] == null' \
-    <<<"$out" >/dev/null || fail "empty+zai should map to zhipu while mystery+z-ai, glm---, and zai/gpt-5<long-s> stay unknown: $out"
+  "$JQ_BIN" -e '(.groups["no-mistakes:zhipu"] | length == 2) and (.groups["no-mistakes:unknown"] | length == 3) and .groups["no-mistakes:openai"] == null' \
+    <<<"$out" >/dev/null || fail "empty+zai and mystery+z-ai should map to zhipu while glm---, zai/gpt-5<long-s>, and non-ASCII ids stay unknown: $out"
 
   pass "fm-review-record: zai/z-ai/zhipu/zhipuai provider resolution credits valid GLM runs and bounds foreign/malformed IDs"
 }

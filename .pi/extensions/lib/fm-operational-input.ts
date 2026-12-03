@@ -21,6 +21,11 @@ export type FirstmateCurrentOperationalKind =
 
 type OperationalInputCommand = "encode" | "classify" | "kind";
 
+export function isNonSupervisorSession(): boolean {
+  if (process.env.FM_SUPERVISOR === "1") return false;
+  return process.env.FM_NON_SUPERVISOR === "1" || Boolean(process.env.CLAUDE_BG_SESSION_CREDENTIAL);
+}
+
 export function firstmateShellInvocation(
   script: string,
   args: readonly string[],

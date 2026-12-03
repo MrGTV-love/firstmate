@@ -8,9 +8,6 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 unset NO_MISTAKES_GATE
-unset CLAUDE_BG_SESSION_CREDENTIAL
-unset FM_NON_SUPERVISOR
-unset FM_SUPERVISOR
 
 TMP_ROOT=$(fm_test_tmproot fm-turnend-non-supervisor)
 FAKE_CLAUDE="$TMP_ROOT/claude"

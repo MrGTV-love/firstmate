@@ -109,7 +109,7 @@ import { Type } from "typebox";
 // The operational-input encoder is shared with the omp extensions; its owner
 // resolves bin/fm-operational-input.sh relative to its own location, which is
 // the same repository root this file lives in.
-import { encodeFirstmateOperationalInput } from "../../.pi/extensions/lib/fm-operational-input.ts";
+import { encodeFirstmateOperationalInput, isNonSupervisorSession } from "../../.pi/extensions/lib/fm-operational-input.ts";
 import { installTaskSessionProof, resolveLocalSecondmateTask } from "./lib/fm-task-session.ts";
 import { bindWatchInstance, createLifecycleLog, setLifecycleDeadline } from "../../.pi/extensions/lib/fm-watch-lifecycle.ts";
 import { taskWorkerSession } from "./lib/fm-task-worker.ts";
@@ -805,7 +805,7 @@ type OmpWatchInstanceApi = {
 
 export default function (pi: ExtensionAPI) {
   // A task worker is not a home: it arms no watcher and writes no home state.
-  if (taskWorkerSession()) return;
+  if (taskWorkerSession() || isNonSupervisorSession()) return;
   // A bind while the primary session already runs waits for proof; see the header.
   let awaitingPrimaryProof = primarySessionRunning(pi);
   const instance = bindWatchInstance<OmpWatchInstanceApi>("__firstmateOmpWatchInstances", state, { claim: !awaitingPrimaryProof });

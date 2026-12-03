@@ -36,6 +36,7 @@ import { fileURLToPath } from "node:url";
 import {
   classifyFirstmateCurrentOperationalText,
   encodeFirstmateOperationalInput,
+  isNonSupervisorSession,
 } from "../../.pi/extensions/lib/fm-operational-input.ts";
 import { installLiveModelPublisher } from "../../bin/fm-omp-live-model.ts";
 import { taskWorkerSession } from "./lib/fm-task-worker.ts";
@@ -93,7 +94,7 @@ function lockOwnership(): LockOwnership {
 // next restart. Writes only on a change, and only for the lock owner or while
 // no live session holds the lock.
 function markLoaded(): void {
-  if (taskWorkerSession() || !existsSync(state) || lockOwnership() === "other") return;
+  if (taskWorkerSession() || isNonSupervisorSession() || !existsSync(state) || lockOwnership() === "other") return;
   const record = `${extensionVersion}\n${process.pid}\n`;
   try {
     if (readFileSync(marker, "utf8") === record) return;

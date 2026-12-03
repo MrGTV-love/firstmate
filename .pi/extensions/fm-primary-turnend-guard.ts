@@ -8,6 +8,7 @@ import {
   classifyFirstmateCurrentOperationalText,
   encodeFirstmateOperationalInput,
   firstmateShellInvocation,
+  isNonSupervisorSession,
 } from "./lib/fm-operational-input.ts";
 
 let guardFollowupActive = false;
@@ -80,7 +81,7 @@ function markerNamesLiveAncestor(): boolean {
 }
 
 function markLoaded(): void {
-  if (!existsSync(state) || lockOwnership() === "other" || markerNamesLiveAncestor()) return;
+  if (isNonSupervisorSession() || !existsSync(state) || lockOwnership() === "other" || markerNamesLiveAncestor()) return;
   writeFileSync(marker, `${extensionVersion}\n${process.pid}\n`);
 }
 

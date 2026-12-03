@@ -69,6 +69,45 @@ export const Type = {
 JS
 }
 
+test_pi_non_supervisor_session_never_publishes_or_arms() {
+  local repo home out status
+  repo="$TMP_ROOT/pi-nonsup-root"
+  home="$TMP_ROOT/pi-nonsup-home"
+  mkdir -p "$repo/bin" "$home/state" "$home/config"
+  install_pi_watch_extension_fixture "$repo"
+  cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
+#!/usr/bin/env bash
+: > "${FM_HOME:?}/armed"
+SH
+  chmod +x "$repo/bin/fm-watch-arm.sh"
+  status=0
+  out=$(PLUGIN="$repo/.pi/extensions/fm-primary-pi-watch.ts" FM_HOME="$home" FM_ROOT_OVERRIDE="$repo" \
+    FM_NON_SUPERVISOR=1 node --input-type=module 2>&1 <<'EOF'
+import { existsSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const home = process.env.FM_HOME;
+const handlers = new Map();
+const registered = [];
+writeFileSync(`${home}/state/.lock`, `${process.pid}\n`);
+const mod = await import(pathToFileURL(process.env.PLUGIN).href);
+mod.default({
+  on(event, handler) { handlers.set(event, handler); },
+  registerCommand(name) { registered.push(name); },
+  registerTool(tool) { registered.push(tool.name); },
+  sendUserMessage: async () => {},
+  events: { on() {}, emit() {} },
+});
+await handlers.get("session_start")?.({ type: "session_start", reason: "startup" }, {});
+await new Promise((resolve) => setTimeout(resolve, 500));
+if (existsSync(`${home}/state/.pi-watch-extension-loaded`)) throw new Error("published watcher ownership");
+if (existsSync(`${home}/armed`)) throw new Error("armed the watcher");
+if (registered.length !== 0) throw new Error(`registered arm surfaces: ${registered}`);
+EOF
+  ) || status=$?
+  expect_code 0 "$status" "non-supervisor Pi session must neither publish nor arm: $out"
+  pass "Pi watcher extension stays inert in a non-supervisor session"
+}
+
 test_pi_missing_successor_reports_without_rearming() {
   local repo home plugin out status
   repo="$TMP_ROOT/pi-heal-root"
@@ -5968,6 +6007,7 @@ test_pi_lifecycle_deadline_diagnostics() {
 test_watch_instance_rebind_releases_predecessors
 test_pi_lifecycle_deadline_diagnostics
 test_pi_extension_reports_external_healthy_watcher
+test_pi_non_supervisor_session_never_publishes_or_arms
 test_pi_missing_successor_reports_without_rearming
 test_pi_factory_replacement_retires_and_hands_off
 test_pi_owner_publication_failure_does_not_poison_retirement

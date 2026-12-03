@@ -131,6 +131,7 @@ import {
 import {
   classifyFirstmateOperationalText,
   encodeFirstmateOperationalInputWith,
+  isNonSupervisorSession,
 } from "./lib/fm-operational-input.ts";
 
 const extensionFile = fileURLToPath(import.meta.url);
@@ -579,6 +580,7 @@ function collectMainDialog(sessionManager: ReadonlyEntries, collection: MirrorCo
 }
 
 export default function (pi: ExtensionAPI) {
+  if (isNonSupervisorSession()) return;
   type BranchSession = {
     session: AgentSession;
     sessionManager: SessionManager;

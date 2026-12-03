@@ -102,10 +102,9 @@ cover only together, at is the newest contributing read's time. Under --review-o
 the newest review at the read head or on the contributing no-mistakes run still
 refuses.
 A recorded provider, matched exactly as a canonical family name or a Zhipu
-route name, can resolve an otherwise unknown author model alias, except that a
-Zhipu provider fills zhipu only for an empty model and no provider fills a
-malformed, non-ASCII or non-GLM id with a glm, zhipu, zhipuai, zai or z-ai
-segment; conflicting provider/model families are unreadable unknown. An invocation that records no
+route name, can resolve an otherwise unknown author model alias, except that no
+provider fills a non-ASCII id, or a malformed or non-GLM id with a glm, zhipu,
+zhipuai, zai or z-ai segment; conflicting provider/model families are unreadable unknown. An invocation that records no
 model and no provider is absent unknown unless its agent is exactly claude. Every invocation counts, including
 cancelled and errored ones. An invocation with an empty model takes a family
 from its agent only when the agent is exactly claude (anthropic); any other
@@ -197,9 +196,9 @@ gemma, grok, kimi, llama, glm, and the exact native Claude names opus,
 sonnet, haiku, which are deliberately anthropic because Claude records bare
 model names); route prefixes ending in / are dropped, and zai, z-ai and zhipuai
 are recognized only as Zhipu pipeline provider names, never as bare model ids.
-Any id with a glm, zhipu, zhipuai, zai or z-ai segment that contains any
-non-ASCII character, whose last segment is not a Zhipu/GLM family token, or
-whose last segment is not ASCII alphanumeric runs joined by single . _ : or -
+Any id containing a non-ASCII character stays unknown. So does any id with a glm,
+zhipu, zhipuai, zai or z-ai segment whose last segment is not a Zhipu/GLM family
+token, or whose last segment is not ASCII alphanumeric runs joined by single . _ : or -
 stays unknown (including foreign-family tails such as zai/gpt-5 or
 z-ai/claude-sonnet-4, as well as zai/ and z-ai/mystery-1). Stored typed family fields
 never decide independence. Uncovered-group refusals name each uncovered family,
@@ -327,9 +326,11 @@ def nonempty(value, field):
     return value
 
 
-def zhipu_rejected(value):
+def rejected_id(value):
     if not isinstance(value, str) or not value:
         return False
+    if not value.isascii():
+        return True
     segments = value.casefold().split("/")
     if not any(FAMILIES.get(re.match(r"([a-z]*)", seg).group(1)) == "zhipu"
                or PROVIDER_FAMILIES.get(seg) == "zhipu" for seg in segments):
@@ -338,7 +339,6 @@ def zhipu_rejected(value):
     tail_family = FAMILIES.get(re.match(r"([a-z]*)", tail).group(1))
     return (
         tail_family != "zhipu"
-        or not value.isascii()
         or not re.fullmatch(r"[a-z0-9]+(?:[._:-][a-z0-9]+)*", tail)
     )
 
@@ -346,7 +346,7 @@ def zhipu_rejected(value):
 def model(value, field):
     if not isinstance(value, str) or not re.fullmatch(r"[^\s\x00]+", value):
         raise RecordError(f"{field} must be an exact model id")
-    if zhipu_rejected(value):
+    if rejected_id(value):
         return "unknown"
     tail = value.casefold().rsplit("/", 1)[-1]
     name = re.match(r"([a-z]*)(\d*)", tail)
@@ -728,13 +728,11 @@ def derived_authors(home, pr, head, task, base):
                         item = modelled(exact_model or ("claude" if agent == "claude" else "unknown"), "pipeline model")
                         # Only fresh database evidence supplies a provider; typed
                         # declarations and historical family fields never do.
-                        # Never let a Zhipu provider promote a non-empty malformed
-                        # or unrecognized model id, and never let any provider fill
-                        # any id that zhipu_rejected() rejects.
+                        # No provider fills an id that rejected_id() rejects.
                         pf = provider_family(provider)
                         if pf:
                             if item["family"] == "unknown":
-                                if (pf != "zhipu" or not exact_model) and not zhipu_rejected(exact_model):
+                                if not rejected_id(exact_model):
                                     item["family"] = pf
                             elif item["family"] != pf:
                                 item["family"] = "unknown"

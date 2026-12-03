@@ -52,6 +52,10 @@ export FM_GATE_REFUSE_BYPASS=1
 # leaked harness pin alone stays inert outside a suite.
 export FM_TEST_SEAM=1
 
+# A suite run from a background or marked session must not stand fixtures down;
+# non-supervisor cases set these markers explicitly.
+unset CLAUDE_BG_SESSION_CREDENTIAL FM_NON_SUPERVISOR FM_SUPERVISOR
+
 # A Claude worker launch unsets HERDR_ENV while preserving runtime-only
 # detection. Fixtures set this marker explicitly when exercising that boundary.
 unset FM_HERDR_RUNTIME
