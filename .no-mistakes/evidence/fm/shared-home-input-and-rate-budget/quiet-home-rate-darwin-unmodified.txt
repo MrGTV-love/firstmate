@@ -1,0 +1,1 @@
+ok - reported quiet-home process-start rates on Darwin (51.81/s quiet [883 in 17.04s: B=7,S=553,X=323,sleep=2,py=4], 65.84/s control [1123 in 17.06s: B=8,S=697,X=418,sleep=2,py=6]; Linux budget <= 120/s enforced on Linux)

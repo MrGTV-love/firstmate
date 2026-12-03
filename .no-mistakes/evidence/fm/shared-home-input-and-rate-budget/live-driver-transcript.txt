@@ -1,0 +1,81 @@
+== A. refresh publishes the shared input
+  refresh rc=0
+  home-input: 600 regular file | stage dir: 700 directory entries=0
+  {"schema":"fm-fleet-home-input.v1","fm_home":"/tmp/h1","generated_epoch":1796262217,"tasks":["task-01","task-02"],"records":2}
+  PASS input 0600 regular, stage 0700 empty
+  PASS summary stdout identical with and without --emit-home-input
+== B. heartbeat reuses it; other modes read fresh
+  --heartbeat --json: rc=0 source=cached snapshot_starts=0
+  PASS cached with zero snapshot starts
+  PASS published state/open-loops.json carries source and epoch
+  --heartbeat, input absent: rc=0 source=fresh snapshot_starts=1
+  PASS absent -> fresh
+  PASS cached and fresh heartbeats report the same rows (ids/kinds)
+  --json (no heartbeat): rc=0 source=absent snapshot_starts=1
+  PASS non-heartbeat fresh, no new fields
+  --heartbeat --check-in task-01: rc=0 source= snapshot_starts=1
+  PASS check-in reads fresh
+== C. adversarial fallbacks
+  PASS control: untouched copy is cached
+  older than 360 s: rc=0 source=fresh snapshot_starts=1
+  PASS older than 360 s -> fresh
+  future timestamp: rc=0 source=fresh snapshot_starts=1
+  PASS future timestamp -> fresh
+  string epoch: rc=0 source=fresh snapshot_starts=1
+  PASS string epoch -> fresh
+  wrong home: rc=0 source=fresh snapshot_starts=1
+  PASS wrong home -> fresh
+  wrong schema: rc=0 source=fresh snapshot_starts=1
+  PASS wrong schema -> fresh
+  bad task shape: rc=0 source=fresh snapshot_starts=1
+  PASS bad task shape -> fresh
+  truncated JSON: rc=0 source=fresh snapshot_starts=1
+  PASS truncated JSON -> fresh
+  symlinked input: rc=0 source=fresh snapshot_starts=1
+  PASS symlinked input -> fresh
+  task relaunched (spawn_gen): rc=0 source=fresh snapshot_starts=1
+  PASS task relaunched (spawn_gen) -> fresh
+  task added: rc=0 source=fresh snapshot_starts=1
+  PASS task added -> fresh
+  task removed: rc=0 source=fresh snapshot_starts=1
+  PASS task removed -> fresh
+  FM_DATA_OVERRIDE changed: rc=0 source=fresh snapshot_starts=1
+  PASS other data dir -> fresh
+  MAX_AGE=1 after 3 s: rc=0 source=fresh snapshot_starts=1
+  PASS setting honored
+== D. SIGKILL mid-refresh, then sweep
+  leaked after kill:
+    .home-summary-error.1i9ujJ
+    .home-input.json.tHyX9b
+    .home-summary.json.oWgtoT
+  PASS kill left staging files
+  stage after next refresh: .home-input.json.link .keepme 
+  PASS leaked files swept
+  PASS state/ look-alikes, published files, stage symlink and unrelated dotfile preserved
+== E. hostile paths
+fm-home-summary-refresh: could not prepare the private staging directory: /tmp/h3/state/.home-summary-stage
+  symlinked stage dir: rc=1
+  PASS refuses, victim untouched
+  symlinked .home-input.json: rc=0
+  PASS summary published, symlink target untouched, no strays
+  emit to symlink rc=1: fm-fleet-snapshot: --emit-home-input target must not be a symlink or directory: /tmp/h3/state/.home-input.json
+  PASS snapshot refuses symlink target
+  PASS refuses directory target
+  emit without summary mode rc=2: fm-fleet-snapshot: --emit-home-input requires --secondmate-home-summary
+  PASS flag refused outside summary mode
+  unwritable cache parent rc=6
+  PASS exit 6 with summary still on stdout
+== F. real full filesystem: cache cannot be written
+  sizes: summary=5503 home-input=879801
+  tmpfs: tmpfs                256    16       240   7% /small
+  refresh on small fs rc=0 
+  PASS summary published, prior cache untouched, no strays
+== G. python3 probe cache across child shells
+  same PATH, parent+2 children probes=1
+  PASS one probe
+  PATH change probes=2
+  PASS re-probed
+  relative PATH, new cwd probes=2 rc=1
+  PASS re-probed and second verdict is 'no'
+  junk verdict probes=1
+  PASS junk value re-probed

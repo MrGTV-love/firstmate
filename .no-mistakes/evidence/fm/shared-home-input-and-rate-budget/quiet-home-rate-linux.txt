@@ -1,0 +1,5 @@
+Linux aarch64 bash 5.2.21(1)-release
+ok - quiet-home process-start rate 68.69/s stayed within 120/s budget (1169 in 17.02s: B=10,S=723,X=436,sleep=3,py=4; control 199.89/s [3401 in 17.01s: B=30,S=2124,X=1247,sleep=8,py=21])
+rc=0
+ok - quiet-home process-start rate 57.42/s stayed within 120/s budget (977 in 17.01s: B=9,S=618,X=350,sleep=3,py=4; control 188.22/s [3202 in 17.01s: B=30,S=2017,X=1155,sleep=8,py=21])
+rc=0
