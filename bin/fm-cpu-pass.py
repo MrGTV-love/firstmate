@@ -110,7 +110,8 @@ Pipeline starts:
     run names a gated agent, and its rows and attempt records bind one to one by
     session key. A run created before activation (every run while no record
     exists) is instead charged the larger of its demand and R while it is
-    counted, queued or holds an attempt. Until activation exists and every such
+    counted, queued or holds an attempt whose agent lives. Until activation
+    exists and every such
     run has left the census, a start is also admitted when the base rule admits
     it (base_rule: (counted + pending + 1) x R + S against available plus each
     counted run's resident memory up to R), so the interim is never stricter
@@ -242,11 +243,14 @@ Launch gate:
     temporary file), starts AGENT at once as its child in its own process group,
     then releases the lock; it never waits for AGENT to appear in memory. An
     attempt is held while a process of it is proven or possibly alive, and ends
-    only when two successive censuses in one decision show none. Held records of
-    one run that share one session key (a resumed session) are one attempt and
-    are charged once; each other held attempt reserves its own R (A once
-    visible). A refusal also comes from an attempt that cannot be recorded
-    (process facts unreadable) and a first hold whose wake cannot be written
+    only when two successive censuses in one decision show none; an untraced
+    process that has begun its exit is neither. Held records of one run that
+    share one session key (a resumed session) are one attempt and are charged
+    once. Each held attempt whose agent lives (a record's root present and not
+    such an exiting process) reserves its own R (A once visible). A leftover
+    attempt, whose agent does not live, is charged nothing as an attempt: its
+    processes count once, through available memory. A refusal also comes from
+    an attempt that cannot be recorded (process facts unreadable) and a first hold whose wake cannot be written
     (hold line not recorded).
   - Hold bound: the daemon's per-invocation budget (agent_timeout in
     ~/.no-mistakes/config.yaml, else the daemon's 30-minute default) minus the
@@ -1443,11 +1447,12 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
     the queued launch itself). The population is every counted run, every run with a held
     attempt whose agent lives, the requesting run (self_run) and every queued run, whatever their status.
     Each run's demand is the sum of:
-      its held attempts, each counted alone: R while unseen, the larger of its own resident
+      its held attempts whose agent lives, each counted alone: R while unseen,
+        the larger of its own resident
         memory and A once seen, and the run's other resident memory beside them (a counted
         run's passive attempts, its passed-through non-CI launches, are not counted alone:
         the run is active, the larger of what it and they hold and A once seen, R unseen);
-      or, with no held attempt, its current state while counted: no step facts or no open
+      or, with no such attempt, its current state while counted: no step facts or no open
         step row, R beside what it holds (at least A); queued at CI with no live agent but its
         own gate (no pid, a dead one, or its queued gate's), what it holds; waiting on CI (status
         running) with no live agent (no pid or a dead one) and nothing visible, what it holds; otherwise
@@ -1463,7 +1468,8 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
     must also fit beside the projection (projected + class_reserve <= budget), whichever rule admits.
     Budget is available memory plus what the runs held. The one-start minimum admits only
     when nothing else is counted: every other counted run counts at least one, and the
-    requesting run's own held attempts and unproven launches count (Main 1727).
+    requesting run's own held attempts whose agent lives and its unproven launches
+    count (Main 1727).
     """
     entries = []
     clock = time.time() if now is None else now
@@ -1610,9 +1616,9 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
     measured, when given, supplies ((R, S, runs measured), (A, readings measured))
     instead of reading the records; the P4 replay passes the copied records here.
     The count fallback counts what the projection's one-start minimum counts
-    (project()'s others: each counted run at least once, each held attempt and each
-    unproven launch alone, the requesting run's own attempts and unproven launches,
-    each pending start), so both paths count the same starts.
+    (project()'s others: each counted run at least once, each held attempt whose agent
+    lives and each unproven launch alone, the requesting run's own such attempts and
+    unproven launches, each pending start), so both paths count the same starts.
     """
     if reasons:
         return False, "overload: %s counted=%d priority=%s" % ("; ".join(reasons), len(counted), priority)
@@ -1647,7 +1653,8 @@ def decide(running: dict, counted: dict, cores: int, priority: str, fresh: bool 
     """(admit, one-line reason) for the first waiter: one census of the host, its runs, attempts and pending starts.
 
     Taken under the start lock (Main 1812 A). Every reader returns a proof or unknown (Main
-    1759); a process fact that is unknown holds its attempt at full charge, and a pool
+    1759); a process fact that is unknown keeps its attempt held (charged only
+    while its agent lives), and a pool
     listing, record, pending entry, claim or row that cannot be read is noted unknown, and
     then the decision waits, naming it (Main 1812 B).
     """
@@ -2178,9 +2185,9 @@ def history_units(directory: Optional[str], states: Dict[str, dict], runs: set) 
     A run's history is proven complete only when the gate's activation record predates the
     run's creation, every invocation row of the run names a gated agent, each row binds one
     to one to its own record by its own nonempty session key, and every ended record of the
-    run is bound to a row the same way (a held record is counted as an attempt of its own, its
-    row not written until its invocation returns). Otherwise its history charges
-    one R beside its held attempts, each counted alone: invocation rows are written after an
+    run is bound to a row the same way (a held record needs no row yet: its row is not
+    written until its invocation returns). Otherwise its history charges
+    one R beside its held attempts whose agent lives, each counted alone: invocation rows are written after an
     invocation returns, so a row marks a returned launch whose unrecorded remainder may
     linger, and R is the measured peak of a whole run. One charge per history, never one per
     row, keeps the projection from falling when a row is lost (the daemon gives no way to
