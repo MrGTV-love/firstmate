@@ -800,13 +800,24 @@ fm_backend_capture() {  # <backend> <target> <lines> [expected-label]
   esac
 }
 
+# Capture for callers that depend on rendered rows, such as agy's pinned
+# footer. Orca's default read is the output stream; use its screen mode here.
+fm_backend_rendered_capture() {  # <backend> <target> <lines> [expected-label]
+  if [ "$1" = orca ]; then
+    fm_backend_source orca || return 1
+    fm_backend_orca_screen_capture "$2"
+  else
+    fm_backend_capture "$@"
+  fi
+}
+
 # FM_BACKEND_VISIBLE_CAPTURE: backends with a verified viewport-only read, each
 # implementing fm_backend_<name>_visible_capture. This one list answers both the
 # capability question and the dispatch, so they cannot disagree. cmux is absent
 # pending live verification: its `read-screen` without `--scrollback` plausibly
 # reads only the viewport, but that has not been observed on a real cmux, and
-# the adapter's own capture opts into history with `--scrollback`. orca's
-# `terminal read --limit` is a history read with no viewport mode.
+# the adapter's own capture opts into history with `--scrollback`. Orca's
+# `terminal read --screen` is used by fm_backend_rendered_capture.
 FM_BACKEND_VISIBLE_CAPTURE="tmux herdr zellij"
 
 # fm_backend_visible_capture_supported: whether <backend> can read the visible
