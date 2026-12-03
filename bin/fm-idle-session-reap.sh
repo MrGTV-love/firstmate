@@ -309,7 +309,7 @@ emit_pool_wakes() {
   emit_list=$(POOL_FILE="$pool_file" WAKES_FILE="$wakes_file" REAP_DIR="$REAP_DIR" \
     NOW_EPOCH="$NOW" FAILED_IDS="$failed_str" ONLY_IDS="$only_str" ADMITTED_IDS="$admitted_str" \
     python3 -I - <<'PY'
-import json, os, pathlib, re
+import hashlib, json, os, pathlib, re
 
 data = json.loads(pathlib.Path(os.environ["POOL_FILE"]).read_text(encoding="utf-8") or "{}")
 slots = data.get("slots") or []
@@ -336,7 +336,10 @@ if not slots and not failed_ids and not prior:
 incidents = []
 for sr in slots:
     cls = str(sr.get("slot_class") or "")
-    tid = sr.get("task_id") or f"slot:{sr.get('slot_name') or 'unknown'}"
+    tid = sr.get("task_id")
+    if not tid:
+        path_digest = hashlib.sha256(str(sr.get("slot_path") or sr.get("pool_dir") or "").encode("utf-8", "surrogateescape")).hexdigest()[:12]
+        tid = f"slot:{sr.get('slot_name') or 'unknown'}:{path_digest}"
     blocker = str(sr.get("blocker") or "none")
     detail = str(sr.get("detail") or "")
     emit = False

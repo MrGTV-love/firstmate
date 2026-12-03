@@ -4467,20 +4467,20 @@ class VernantGovernanceAdapter:
                 )
             label = f"{st.get('slot_id_hash16') or slot.name}.json"
             if keep_reason:
-                print(f"{label} stayed: {keep_reason}")
+                print(f"{label} stayed: {keep_reason}", file=sys.stderr)
                 return
             rec_branch = st["active_manifest"].get("branch")
             if not branch:
-                print(f"{label} stayed: task records no branch")
+                print(f"{label} stayed: task records no branch", file=sys.stderr)
                 return
             if rec_branch != branch:
-                print(f"{label} stayed: record names branch {rec_branch}; task records branch {branch}")
+                print(f"{label} stayed: record names branch {rec_branch}; task records branch {branch}", file=sys.stderr)
                 return
             if proof is None or not proof.landed or proof.pr_record is None:
-                print(f"{label} stayed: {proof.detail if proof else 'no Firstmate-recorded PR; landing unproven'}")
+                print(f"{label} stayed: {proof.detail if proof else 'no Firstmate-recorded PR; landing unproven'}", file=sys.stderr)
                 return
             if not proof.pr_record.merged:
-                print(f"{label} stayed: recorded PR is not MERGED; landing unproven")
+                print(f"{label} stayed: recorded PR is not MERGED; landing unproven", file=sys.stderr)
                 return
             proof_obj = {
                 "pr_url": proof.pr_record.url,
@@ -4505,7 +4505,7 @@ class VernantGovernanceAdapter:
             if rc != 0:
                 detail_msg = (stdout or stderr).strip()
                 if stdout.strip():
-                    print(stdout.strip())
+                    print(stdout.strip(), file=sys.stderr)
                 # fm-guard: slot-provision-attestation
                 raise CustodyRefusal(
                     "slot-provision-attestation",
@@ -4537,11 +4537,11 @@ class VernantGovernanceAdapter:
         if not script.is_file():
             script = slot / "scripts" / "git-stability" / "retire_slot_manifest.py"
         if not script.is_file():
-            print("warning: missing scripts/git-stability/retire_slot_manifest.py; lifecycle records unchanged")
+            print("warning: missing scripts/git-stability/retire_slot_manifest.py; lifecycle records unchanged", file=sys.stderr)
             return
         source = durable if durable.exists() else legacy
         if keep_reason:
-            print(f"{source.name} stayed: {keep_reason}")
+            print(f"{source.name} stayed: {keep_reason}", file=sys.stderr)
             return
         try:
             rec_branch = json.loads(source.read_text(encoding="utf-8")).get("branch")
@@ -4553,16 +4553,16 @@ class VernantGovernanceAdapter:
                 f"slot manifest {source} cannot be parsed before retirement; branch preserved",
             )
         if not branch:
-            print(f"{source.name} stayed: task records no branch")
+            print(f"{source.name} stayed: task records no branch", file=sys.stderr)
             return
         if rec_branch != branch:
-            print(f"{source.name} stayed: record names branch {rec_branch}; task records branch {branch}")
+            print(f"{source.name} stayed: record names branch {rec_branch}; task records branch {branch}", file=sys.stderr)
             return
         if proof is None or not proof.landed or proof.pr_record is None:
-            print(f"{source.name} stayed: {proof.detail if proof else 'no Firstmate-recorded PR; landing unproven'}")
+            print(f"{source.name} stayed: {proof.detail if proof else 'no Firstmate-recorded PR; landing unproven'}", file=sys.stderr)
             return
         if not proof.pr_record.merged:
-            print(f"{source.name} stayed: recorded PR is not MERGED; landing unproven")
+            print(f"{source.name} stayed: recorded PR is not MERGED; landing unproven", file=sys.stderr)
             return
         proof_obj = {
             "pr_url": proof.pr_record.url,
@@ -4601,7 +4601,7 @@ class VernantGovernanceAdapter:
         if res.returncode != 0:
             detail_msg = (res.stdout or res.stderr).strip()
             if res.stdout.strip():
-                print(res.stdout.strip())
+                print(res.stdout.strip(), file=sys.stderr)
             # fm-guard: slot-provision-attestation
             raise CustodyRefusal(
                 "slot-provision-attestation",
@@ -6152,7 +6152,25 @@ def _discover_pool_dirs(req: ClassifyPoolRequest, *, eff_home: Path | None = Non
     return pools
 
 
-def _assess_slot_preservation(slot_path: Path, branch_hint: str | None = None, pr_url: str | None = None, state_dir: Path | None = None, task_id: str | None = None) -> Preservation:
+def _merge_marker_covers_head(state_dir: Path, task_id: str, pr_url: str, pr_head: str, head: str) -> bool:
+    if pr_head != head:
+        return False
+    gh = _parse_github_pr_url(pr_url)
+    fj = _parse_forgejo_pr_url(pr_url)
+    if gh:
+        identity = ["github.com", gh[0], str(gh[1])]
+    elif fj:
+        identity = [fj[0].split("://", 1)[1], fj[1], str(fj[2])]
+    else:
+        return False
+    try:
+        lines = _read_regular_bytes(state_dir / f"{task_id}.pr-poll-merge-notified").decode("utf-8").splitlines()
+    except (OSError, ValueError):
+        return False
+    return len(lines) == 5 and lines[0] == "fm-pr-poll-merge-notified-v1" and lines[2:] == identity
+
+
+def _assess_slot_preservation(slot_path: Path, pr_url: str | None = None, pr_head: str | None = None, state_dir: Path | None = None, task_id: str | None = None) -> Preservation:
     """Strictly read-only (fetch=False) preservation check returning Preservation."""
     if not slot_path.is_dir() or slot_path.is_symlink():
         return "unverifiable"
@@ -6177,7 +6195,7 @@ def _assess_slot_preservation(slot_path: Path, branch_hint: str | None = None, p
             if ok_c:
                 return "clean"
     # Local merge-poll notification marker counts as local merged proof (no network read)
-    if state_dir and task_id and (state_dir / f"{task_id}.pr-poll-merge-notified").exists():
+    if state_dir and task_id and pr_url and pr_head and _merge_marker_covers_head(state_dir, task_id, pr_url, pr_head, head):
         return "clean"
     # Detached HEAD equal to origin/<default> already passed above; otherwise unpushed/unlanded commits exist.
     return "unlanded-unpushed"
@@ -6251,8 +6269,8 @@ def _compute_slot_report(
     task_state_dir = (Path(owner_home) / "state") if owner_home else eff_state
     pres = _assess_slot_preservation(
         slot_path,
-        branch_hint=task_meta.get("branch"),
         pr_url=task_meta.get("pr"),
+        pr_head=task_meta.get("pr_head"),
         state_dir=task_state_dir if ownership == "this-home" else None,
         task_id=task_id,
     )
@@ -13417,6 +13435,7 @@ def _release_prepare(
     lv: LandedVerdict | None = None
     any_bundle_admitted = False
     bundle_slot_tip_admitted = False
+    return_slot_head = ""
     bundle_admitted_path: Path | None = None
     recorded_pr_only = False
     nested_copies: list[str] = []
@@ -13603,6 +13622,8 @@ def _release_prepare(
                             f"REFUSED: returning pool slot {return_slot} would sweep away {op_lbl}, which has uncommitted changes or is unreadable ({op_err or op_dirty[:4]}).",
                         )
                     op_head = _git(op_p, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
+                    if return_slot is not None and same_path(op_p, return_slot):
+                        return_slot_head = op_head
                     if not _own_copy_anchored(proj, tid, op_head):
                         op_lv = prove_landed(
                             proj,
@@ -13812,6 +13833,8 @@ def _release_prepare(
                         f"REFUSED: returning pool slot {return_slot} would sweep away {op_lbl}, which has uncommitted changes or is unreadable ({op_err or op_dirty[:4]}).",
                     )
                 op_head = _git(op, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
+                if is_slot_root:
+                    return_slot_head = op_head
                 if not _own_copy_anchored(proj, tid, op_head):
                     op_lv = prove_landed(
                         proj,
@@ -14390,6 +14413,7 @@ def _release_prepare(
         "branch": branch,
         "route": route,
         "return_slot": str(return_slot) if return_slot else None,
+        "return_slot_head": return_slot_head,
         "slot_existed_at_prepare": bool(return_slot is not None and return_slot.is_dir()),
         "enclosing_slot": str(enc_slot) if enc_slot else None,
         "lease_id": lease_id,
@@ -15161,8 +15185,29 @@ def _execute_treehouse_return_with_lock_retry(
     return res
 
 
-def _detach_and_delete_task_branch(proj: Path, target: Path, recorded_branch: str) -> None:
-    """Detach target worktree, delete its checked-out branch and recorded branch (unless default), and strip hook artifacts."""
+def _branch_tip_preserved(proj: Path, task_id: str, branch: str, proved_heads: Sequence[str]) -> bool:
+    tip_res = _git(proj, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}")
+    tip = tip_res.stdout.strip()
+    if tip_res.returncode != 0 or not tip:
+        return False
+    if any(SHA_RE.match(h) and _git(proj, "merge-base", "--is-ancestor", tip, h).returncode == 0 for h in proved_heads if h):
+        return True
+    if _own_copy_anchored(proj, task_id, tip):
+        return True
+    def_br = default_branch(proj)
+    if def_br and _git(proj, "merge-base", "--is-ancestor", tip, f"refs/heads/{def_br}").returncode == 0:
+        return True
+    remote_res = _git(proj, "for-each-ref", "--contains", tip, "--format=%(refname)", "refs/remotes")
+    return remote_res.returncode == 0 and bool(remote_res.stdout.strip())
+
+
+def _detach_and_delete_task_branch(
+    proj: Path, target: Path, recorded_branch: str, task_id: str, proved_heads: Sequence[str] | None
+) -> None:
+    """Detach target worktree, delete its checked-out branch and recorded branch (unless default), and strip hook artifacts.
+
+    proved_heads is None only when discard is authorized; otherwise a branch whose tip nothing preserves is kept.
+    """
     def_br = default_branch(proj)
     cur_res = _git(target, "rev-parse", "--abbrev-ref", "HEAD")
     checked_br = cur_res.stdout.strip() if cur_res.returncode == 0 else ""
@@ -15172,6 +15217,10 @@ def _detach_and_delete_task_branch(proj: Path, target: Path, recorded_branch: st
         if br and br != "HEAD" and br != def_br and br not in candidates:
             candidates.append(br)
     for br in candidates:
+        if proved_heads is not None and not _branch_tip_preserved(proj, task_id, br, proved_heads):
+            if _git(proj, "rev-parse", "--verify", "--quiet", f"refs/heads/{br}").returncode == 0:
+                print(f"teardown: kept branch {br}: its tip is not covered by this task's landing proof", file=sys.stderr)
+            continue
         _git(proj, "branch", "-D", br)
         # Deleting the last loose ref under the ship-branch prefix makes git remove
         # the empty folder a confined worker's next commit cannot create.
@@ -15191,6 +15240,17 @@ def _detach_and_delete_task_branch(proj: Path, target: Path, recorded_branch: st
         if _git(target, "ls-files", "--error-unmatch", "--", hk).returncode != 0:
             with contextlib.suppress(OSError):
                 (target / hk).unlink()
+
+
+def _require_return_slot_head(slot: Path, proved_head: str, task_id: str, home: Path, state_dir: Path) -> None:
+    if not proved_head:
+        return
+    cur_head = _git(slot, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
+    if cur_head != proved_head:
+        fm_guard_event("teardown-unlanded", "deny", rule="landed-work", task=task_id, head=cur_head, home=home, state_dir=state_dir)
+        msg = f"REFUSED: {slot} changed to HEAD {cur_head} after its landing proof; retain the lease and task record and retry for a fresh proof"
+        # fm-guard: teardown-slot-route-reproof
+        raise CustodyRefusal("teardown-slot-route-reproof", "head-moved", msg, raw_verbatim=msg)
 
 
 def _release_finalize(
@@ -15219,6 +15279,8 @@ def _release_finalize(
     wt_raw = plan_obj.get("worktree") or meta.get("worktree") or ""
     branch = plan_obj.get("branch") or meta.get("branch") or ""
     expected_head = plan_obj.get("head_sha") or ""
+    return_slot_head = plan_obj.get("return_slot_head") or ""
+    proved_branch_heads: list[str] = [expected_head, return_slot_head, *(str(t) for t in plan_obj.get("bundle_tips") or ())]
     return_slot_raw = plan_obj.get("return_slot")
     prior_copies_left = tuple(plan_obj.get("prior_copies_left") or ())
     already_owned = [
@@ -15384,7 +15446,7 @@ def _release_finalize(
                     raise CustodyRefusal("teardown-slot-route-reproof", "head-moved", f"HEAD moved from {expected_head} to {cur_head}")
             if not req.force:
                 _retire_manifest_for_release(proj, wt, tid, branch, meta, plan_obj, eff_home, eff_state, ports)
-            _detach_and_delete_task_branch(proj, wt, branch)
+            _detach_and_delete_task_branch(proj, wt, branch, tid, None if req.force or kind == "scout" else proved_branch_heads)
         if not req.skip_skipped_copies:
             _cleanup_skipped_copies(eff_home, eff_data, tid, ports, project=proj)
         _reap_archive_branches(proj, tid, pr_record=pr_rec_cached, force=req.force, kind=kind)
@@ -15991,7 +16053,7 @@ def _release_finalize(
                     _wt_post_lock(wt)
                     if not req.force:
                         _retire_manifest_for_release(proj, wt, tid, branch, meta, plan_obj, eff_home, eff_state, ports)
-                    _detach_and_delete_task_branch(proj, wt, branch)
+                    _detach_and_delete_task_branch(proj, wt, branch, tid, None if req.force or kind == "scout" else proved_branch_heads)
                     if req.force or kind == "scout":
                         _git(wt, "clean", "-ffdq")
                 res_wt = _execute_treehouse_return_with_lock_retry(
@@ -16083,6 +16145,8 @@ def _release_finalize(
                         # fm-guard: teardown-slot-route-reproof
                         msg_hm = f"REFUSED: {wt} changed to HEAD {cur_head} after its landing proof; retain the lease and task record and retry for a fresh proof"
                         raise CustodyRefusal("teardown-slot-route-reproof", "head-moved", msg_hm, raw_verbatim=msg_hm)
+                if not req.force:
+                    _require_return_slot_head(slot_target, return_slot_head, tid, eff_home, eff_state)
 
                 if held_copies:
                     ok_h, lid_h2, lh_h2, err_h = _ensure_durable_lease(eff_home, tid, slot_target, format_lease_holder(eff_home, tid), ports, project=proj)
@@ -16135,7 +16199,7 @@ def _release_finalize(
                 if not req.force:
                     _retire_manifest_for_release(proj, slot_target, tid, branch, meta, plan_obj, eff_home, eff_state, ports)
 
-                _detach_and_delete_task_branch(proj, slot_target, branch)
+                _detach_and_delete_task_branch(proj, slot_target, branch, tid, None if req.force or kind == "scout" else proved_branch_heads)
 
                 slot_p = Path(return_slot_raw)
                 dropping_fin = bool(req.force and req.drop_file is not None)
@@ -16143,7 +16207,10 @@ def _release_finalize(
                     _git(slot_p, "clean", "-ffdq")
 
                 def _slot_post_lock(c: Path) -> None:
-                    if req.force or kind == "scout":
+                    if req.force:
+                        return
+                    _require_return_slot_head(c, return_slot_head, tid, eff_home, eff_state)
+                    if kind == "scout":
                         return
                     nn = _find_registered_nested_copies(c)
                     tc = wt if (route == "enclosed" and wt is not None and wt.is_dir()) else c
@@ -16895,6 +16962,22 @@ def _serialize_report_json(obj: Any) -> Any:
     return obj
 
 
+def _release_unpublished_acquisition(req: AcquireCopyRequest, res: AcquireCopyResult, ports: CustodyPorts) -> None:
+    """Hand back a newly leased copy whose result the caller never received; a dirty or provisioned copy keeps its lease."""
+    if req.mode not in ("fresh", "seed-home") or not res.pool_slot or not res.lease_holder:
+        return
+    eff_home = _resolve_dirs(req.home, req.state_dir, req.data_dir, req.config_dir)[0]
+    with _project_lock(eff_home, req.project, f"acquire rollback {req.task_id}", already_held=req.project_lock_held):
+        status = _git(res.worktree, "status", "--porcelain", "--untracked-files=all")
+        if res.slot_manifest is None and status.returncode == 0 and not status.stdout.strip():
+            _git(res.worktree, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach")
+            if res.created_branch and res.created_branch_sha:
+                _git(req.project, "update-ref", "-d", f"refs/heads/{res.created_branch}", res.created_branch_sha)
+            if ports.treehouse.return_slot(res.worktree, if_lease_holder=res.lease_holder, cwd=req.project).returncode == 0:
+                return
+    print(f"warning: acquisition result for {req.task_id} was not published; {res.worktree} stays leased to {res.lease_holder}", file=sys.stderr)
+
+
 def _cmd_acquire(args: argparse.Namespace, ports: CustodyPorts) -> int:
     req = AcquireCopyRequest(
         home=Path(args.home),
@@ -16925,7 +17008,11 @@ def _cmd_acquire(args: argparse.Namespace, ports: CustodyPorts) -> int:
 
     def _write_result(obj: AcquireCopyResult) -> None:
         if args.result_file:
-            _atomic_write_text(Path(args.result_file), json.dumps(_serialize_report_json(obj)) + "\n", mode=0o600)
+            try:
+                _atomic_write_text(Path(args.result_file), json.dumps(_serialize_report_json(obj)) + "\n", mode=0o600)
+            except OSError:
+                _release_unpublished_acquisition(req, obj, ports)
+                raise
 
     try:
         res = acquire_copy(req, ports)

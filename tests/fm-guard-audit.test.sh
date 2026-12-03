@@ -305,6 +305,22 @@ assert not rep_e2_wrapped.ok and any(
     f.rule == "E2" and f.subject_id == "wrapped-js-guard" for f in rep_e2_wrapped.findings
 ), "a call whose guard ID starts on the next line must still be audited"
 
+# --- (2b) Shell emissions are logical lines outside heredocs; continued JS strings never receive a tag ---
+cont = make_repo()
+(cont / "bin/gguard.sh").write_text("#!/usr/bin/env bash\ntrue && \\\n  fm_refuse \\\n  gguard 'denied'\n", encoding="utf-8")
+rep_cont = audit.audit_guards(cont)
+assert rep_cont.ok and rep_cont.emissions_by_guard["gguard"][0].line == 3, rep_cont.findings
+(cont / "bin/gguard.sh").write_text("#!/usr/bin/env bash\ncat <<EOF\n# fm-guard: gguard\nEOF\n", encoding="utf-8")
+rep_doc = audit.audit_guards(cont)
+assert not rep_doc.ok and any(f.rule == "E1" and f.subject_id == "gguard" for f in rep_doc.findings), "a tag inside a heredoc is not evidence"
+
+jsleg = make_repo()
+js_src = "const m = 'first \\\nrest'; const t = `\nlegacy exact prose refusal`;\n"
+(jsleg / "bin/gguard.mjs").write_text(js_src, encoding="utf-8")
+edit_reg(jsleg, lambda r: r["guards"][0].update({"owner": "bin/gguard.mjs", "sites": [{"file": "bin/gguard.mjs", "match": "legacy exact prose refusal"}]}))
+assert audit.tag_legacy_sites(jsleg)["guards_migrated"] == 0
+assert (jsleg / "bin/gguard.mjs").read_text(encoding="utf-8") == js_src
+
 # --- (3) Phased legacy sites fallback across split files & tag_legacy_sites codemod ---
 leg = make_repo()
 (leg / "bin/gguard.sh").write_text("if [ -n \"$bad\" ]; then\n  echo 'legacy exact prose refusal' >&2\nfi\n", encoding="utf-8")

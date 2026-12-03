@@ -64,6 +64,7 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   secondmates.md      local and remote secondmate routing table; firstmate-private, maintained by the secondmate seed helpers (section 6)
   <id>/brief.md      per-task crewmate brief, or per-secondmate charter brief when kind=secondmate
   <id>/report.md     scout task deliverable, written by the crewmate; survives teardown
+  <id>/custody-plan.json  staged copy-custody plan written by bin/fm_copy_custody.py during teardown mark-closing/reap/finalize; removed when teardown completes; owes_slot_return derives interrupted-return debt from state/<id>.meta, data/<id>/custody-plan.json or state/<id>.backlog-close, and treehouse-state.json (plus legacy state/<id>.teardown-return-pending read-only fallback)
   pipeline-spend.jsonl  optional per-task no-mistakes pipeline spend, written only when config/pipeline-spend is present; bin/fm-pipeline-spend.sh owns the schema
 projects/            cloned repos; gitignored; read-only except under hard rule 1's concrete captain-approved project operation exception
 state/               runtime records and signals; gitignored
@@ -89,7 +90,6 @@ state/               runtime records and signals; gitignored
   <id>.reconcile-nudged  epoch second of the last inventory-reconcile nudge sent to this secondmate; bin/fm-secondmate-reconcile.sh owns its per-home cooldown window
   <id>.backlog-close  the exact backlog transition a teardown recorded before removing the task's record, so an interrupted cleanup can still be finished at the next session start; bin/fm-backlog-transition-lib.sh owns its format and replay, and a landed transition removes it
   <id>.teardown-processes  retained pre-signal identity audit; bin/fm-teardown.sh's header (Fix 2) owns its format and signalling contract
-  <id>.teardown-plan.json  staged copy-custody plan written by bin/fm_copy_custody.py during teardown mark-closing/reap/finalize; removed when teardown completes; owes_slot_return derives interrupted-return debt from <id>.meta, <id>.teardown-plan.json or <id>.backlog-close, and treehouse-state.json (plus legacy <id>.teardown-return-pending read-only fallback)
   .idle-reap/pool-wakes.json  durable per-key (id, class, blocker) pool-wake dedupe ledger maintained exclusively by bin/fm-idle-session-reap.sh
   .nm-read-cache-<id>/  per-task cache of the finished-run no-mistakes reads bin/fm-crew-state.sh makes; bin/fm-nm-read-cache-lib.sh owns its entries and when one is still valid; removed by teardown, safe to delete (a delete forces one fresh read)
   <id>.inbox/          durable steering inbox: sequenced firstmate instruction records the worker acknowledges by moving them into its handled/ subdirectory; written by fm-send, with ordinary records re-rung and escalated by the watcher while explicit fire-and-forget records are excluded from that ladder, and removed by teardown (bin/fm-task-inbox-lib.sh)

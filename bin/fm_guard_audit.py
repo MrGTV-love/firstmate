@@ -18,7 +18,7 @@ import re
 import subprocess
 import sys
 import tokenize
-from typing import Any, Literal, NamedTuple, Sequence
+from typing import Any, Iterator, Literal, NamedTuple, Sequence
 
 Mode = Literal["enforce", "report", "new-or-touched"]
 FindingKind = Literal["violation", "stale", "missing", "resurrected"]
@@ -264,6 +264,7 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
     tags: list[tuple[str, int]] = []
     in_block = False
     mode_stack: list[tuple[str, int]] = []
+    continued_quote: str | None = None
     for lineno, raw in enumerate(lines, 1):
         code_out: list[str] = []
         exec_out: list[str] = []
@@ -275,7 +276,7 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
                     break
                 in_block, idx = False, end + 2
                 continue
-            if mode_stack and mode_stack[-1][0] == "tpl":
+            if continued_quote is None and mode_stack and mode_stack[-1][0] == "tpl":
                 ch = raw[idx]
                 if ch == "\\" and idx + 1 < n:
                     code_out.append(raw[idx : idx + 2])
@@ -297,13 +298,17 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
                     idx += 1
                 continue
             ch = raw[idx]
-            if ch in ("'", '"'):
-                q = ch
+            if continued_quote is not None or ch in ("'", '"'):
+                q = continued_quote or ch
                 start = idx
-                idx += 1
+                if continued_quote is None:
+                    idx += 1
+                continued_quote = None
                 while idx < n:
                     c2 = raw[idx]
-                    if c2 == "\\" and idx + 1 < n:
+                    if c2 == "\\":
+                        if idx + 1 == n:
+                            continued_quote = q
                         idx += 2
                         continue
                     idx += 1
@@ -600,8 +605,11 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
                         add(m.group(1), lineno)
         return sites
 
+    heredoc_body: set[int] = set()
+    if kind == "sh":
+        _comment_safe_lines(lines, kind, heredoc_body)
     for lineno, raw in enumerate(lines, 1):
-        if not raw:
+        if not raw or lineno in heredoc_body:
             continue
         if kind != "json" and "fm-guard:" in raw:
             comment = _extract_hash_comment_tail(raw)
@@ -620,19 +628,43 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
             for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
                 for m in rx.finditer(code):
                     add(m.group(1), lineno)
-        if kind == "sh":
-            if "fm_refuse" in code:
-                for m in _SH_REFUSE_CALL_RE.finditer(code):
-                    words = _shell_words(code[m.end() :])
+    if kind == "sh":
+        for logical, starts in _shell_logical_lines(lines, heredoc_body):
+
+            def line_at(offset: int) -> int:
+                return next(ln for begin, ln in reversed(starts) if begin <= offset)
+
+            if "fm_refuse" in logical:
+                for m in _SH_REFUSE_CALL_RE.finditer(logical):
+                    words = _shell_words(logical[m.end() :])
                     if words and not words[0][1]:
-                        add(words[0][0], lineno)
-            if "fm-guard-event.sh" in code or "fm_guard_event" in code:
-                for m in _SH_EVENT_CALL_RE.finditer(code):
-                    if not re.search(r"\b(?:grep|egrep|fgrep|sed|awk)\b", code[: m.start()]):
-                        words = _shell_words(code[m.end() :])
+                        add(words[0][0], line_at(logical.index("fm_refuse", m.start())))
+            if "fm-guard-event.sh" in logical or "fm_guard_event" in logical:
+                for m in _SH_EVENT_CALL_RE.finditer(logical):
+                    if not re.search(r"\b(?:grep|egrep|fgrep|sed|awk)\b", logical[: m.start()]):
+                        words = _shell_words(logical[m.end() :])
                         if len(words) >= 2 and not words[0][1] and (words[1][1] or words[1][0] in _EVENT_DECISIONS):
-                            add(words[0][0], lineno)
+                            add(words[0][0], line_at(m.start("cmd")))
     return sites
+
+
+def _shell_logical_lines(lines: list[str], heredoc_body: set[int]) -> Iterator[tuple[str, list[tuple[int, int]]]]:
+    """Yield comment-free shell lines joined across backslash continuations, with each part's (offset, line number)."""
+    logical = ""
+    starts: list[tuple[int, int]] = []
+    for lineno, raw in enumerate(lines, 1):
+        if lineno in heredoc_body:
+            continue
+        cut = _hash_comment_start(raw)
+        starts.append((len(logical), lineno))
+        logical += raw[:cut] if cut is not None else raw
+        if cut is None and (len(raw) - len(raw.rstrip("\\"))) % 2 == 1:
+            logical = logical[:-1]
+            continue
+        yield logical, starts
+        logical, starts = "", []
+    if starts:
+        yield logical, starts
 
 
 def _parse_path_items(raw: Any, split_plus: bool = False) -> list[tuple[bool, str]]:
@@ -688,7 +720,7 @@ def _resolve_legacy_marker(cache: _RepoCache, marker: dict[str, Any], module_fil
     return hits
 
 
-def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
+def _comment_safe_lines(lines: list[str], kind: str, heredoc_body: set[int] | None = None) -> list[bool]:
     if kind == "py":
         inside: set[int] = set()
         try:
@@ -713,11 +745,14 @@ def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
             continue
         if body is not None:
             safe.append(False)
+            if heredoc_body is not None:
+                heredoc_body.add(len(safe))
             if (raw.lstrip("\t") if body[1] else raw) == body[0]:
                 body = pending.pop(0) if pending else None
             continue
         safe.append(quote is None and not in_block and interp_depth == 0)
         idx, n = 0, len(raw)
+        continued_string = False
         while idx < n:
             ch = raw[idx]
             if in_block:
@@ -751,6 +786,7 @@ def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
                     continue
             if quote is not None:
                 if ch == "\\" and (quote != "'" or kind == "js"):
+                    continued_string = idx + 1 == n
                     idx += 2
                     continue
                 if kind == "js" and quote == "`" and raw.startswith("${", idx):
@@ -773,7 +809,7 @@ def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
             elif kind == "sh" and ch == "#" and (idx == 0 or raw[idx - 1] in " \t;&|()"):
                 break
             idx += 1
-        if kind == "js" and quote in ("'", '"'):
+        if kind == "js" and quote in ("'", '"') and not continued_string:
             quote = None
         if pending:
             body = pending.pop(0)

@@ -1499,10 +1499,14 @@ class Collector:
                 continue
             owed = owes_slot_return(self.home, self.state, task_id)
             if owed.owed:
+                records = [self.state / (task_id + ".backlog-close"), self.data / task_id / "custody-plan.json"]
+                if owed.source == "custody-plan":
+                    records.reverse()
+                record = next((path for path in records if path.is_file() and not path.is_symlink()), meta)
                 self.add("interrupted_teardown", task_id,
                          f"re-run bin/fm-teardown.sh {task_id} to finish returning its pool slot; "
                          "its processes and endpoint may already be closed",
-                         mtime(meta), evidence=owed.slot_path or "")
+                         mtime(record), evidence=owed.slot_path or "")
 
     def owner_working(self, owner_task):
         """A board round held by a live, working owner task is the worker's to finish, not an overdue answer."""

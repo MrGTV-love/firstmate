@@ -2301,7 +2301,7 @@ PY
         assert_absent "$case_dir/called" "$variant called retirement"
         assert_present "$records/worktree-lifecycle/$digest.json" "$variant removed legacy record"
         assert_present "$common/vernant-worktree-lifecycle/$digest.json" "$variant removed durable record"
-        assert_grep "$digest.json stayed: $reason" "$case_dir/out" "$variant did not name the kept record and why: $(cat "$case_dir/out")"
+        assert_grep "$digest.json stayed: $reason" "$case_dir/err" "$variant did not name the kept record and why: $(cat "$case_dir/err")"
         if git -C "$case_dir/project" show-ref --verify --quiet refs/heads/fm/task-x1; then
           fail "$variant teardown did not delete its task branch"
         fi
@@ -2312,13 +2312,13 @@ PY
         if grep -q '^api ' "$case_dir/gh-axi.log" 2>/dev/null; then
           fail 'teardown without a record asked the forge for a landing proof'
         fi
-        if grep -q 'stayed: ' "$case_dir/out"; then
+        if grep -q 'stayed: ' "$case_dir/out" "$case_dir/err"; then
           fail 'teardown without a record reported a kept record'
         fi
         ;;
       absent)
         expect_code 0 "$rc" 'missing entry point changed teardown behavior'
-        assert_grep 'retire_slot_manifest.py; lifecycle records unchanged' "$case_dir/out" 'missing entry point not reported'
+        assert_grep 'retire_slot_manifest.py; lifecycle records unchanged' "$case_dir/err" 'missing entry point not reported'
         assert_present "$records/worktree-lifecycle/$digest.json" 'missing script removed legacy record'
         ;;
       *)
@@ -2326,8 +2326,8 @@ PY
         git -C "$case_dir/project" show-ref --verify --quiet refs/heads/fm/task-x1 || fail "$variant deleted branch"
         assert_present "$records/worktree-lifecycle/$digest.json" "$variant removed legacy record"
         if [ "$variant" = refused ] || [ "$variant" = orca-refused ] || [ "$variant" = error ]; then
-          assert_grep fixture_refusal "$case_dir/out" 'reason was lost'
-          assert_grep retain_slot "$case_dir/out" 'next_step was lost'
+          assert_grep fixture_refusal "$case_dir/err" 'reason was lost'
+          assert_grep retain_slot "$case_dir/err" 'next_step was lost'
           [ "$(grep -c '"teardown-unlanded"' "$case_dir/guard-events.jsonl" 2>/dev/null)" = 1 ] \
             || fail "$variant refused retirement did not write exactly one teardown-unlanded event: $(cat "$case_dir/guard-events.jsonl" 2>/dev/null)"
           jq -e 'select(.guard == "teardown-unlanded") | .rule == "landed-work" and .task == "task-x1" and .decision == "deny"' "$case_dir/guard-events.jsonl" >/dev/null \

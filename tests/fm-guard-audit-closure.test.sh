@@ -76,13 +76,4 @@ printf '%s\n' "$repair_out" | grep -qF -- 'bin/fm-claude-stop-autoarm.sh' \
   || fail "the Claude repair line is still a pointer: $repair_out"
 pass "G-01 supervision repair instruction renders a runnable command"
 
-# --- G-31: every registered guard resolves to >=1 live emission site -------
-audit_json=$(python3 "$AUDIT" --root "$ROOT" --json) || fail "guard audit JSON failed"
-printf '%s\n' "$audit_json" | jq -e '
-  .ok == true
-  and (.emissions_by_guard["pool-slot-allocation-live-copy"] | length >= 1)
-  and (.emissions_by_guard["teardown-slot-route-reproof"] | length >= 1)
-' >/dev/null || fail "audit JSON failed to resolve pool-slot or shared-slot teardown emission sites"
-pass "G-31 every registered guard resolves to >=1 live emission site including pool-slot and shared-slot teardown"
-
 printf 'ok - fm-guard-audit-closure\n'

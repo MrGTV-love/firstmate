@@ -505,6 +505,7 @@ meta_expected_for() {
 if [ "$MODE" = scripts ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ] \
   && [ "$PRINT_MODELED_LANE" -eq 0 ] \
   && { ! command -v python3 >/dev/null 2>&1 || [ ! -r "$SCHEDULER" ]; }; then
+  [ "${#EXCLUDE_FAMILIES[@]}" -eq 0 ] || require_scheduler "--exclude-family"
   if [ "$JOBS" -eq 1 ] || { [ ! -r "$SCHEDULER" ] && [ "${#SCRIPTS[@]}" -eq 1 ] && [ "${SCRIPTS[0]}" = "tests/fm-test-run.test.sh" ]; }; then
     norm_list=()
     for raw_s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do

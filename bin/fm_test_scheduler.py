@@ -1015,6 +1015,25 @@ def _diff_manifest_against_base(
     return wanted_fams, wanted_scripts
 
 
+def _require_valid_path_rule(
+    repo_root: Path, manifest: dict[str, object], glob_pat: str, action: object, targets: object
+) -> None:
+    if action in ("ignore", "escalate_portable"):
+        return
+    if action not in ("families", "tests"):
+        raise SchedulerError(f"path rule {glob_pat}: unknown action {action!r}")
+    if not isinstance(targets, list) or not targets or not all(isinstance(t, str) and t for t in targets):
+        raise SchedulerError(f"path rule {glob_pat}: targets must be a non-empty list of names")
+    families = manifest.get("families")
+    for t in targets:
+        if action == "families":
+            known = isinstance(families, dict) and t in families
+        else:
+            known = (repo_root / "tests" / Path(t).name).is_file()
+        if not known:
+            raise SchedulerError(f"path rule {glob_pat}: unknown {action} target {t}")
+
+
 def _resolve_changed_selection(
     repo_root: Path,
     manifest: dict[str, object],
@@ -1109,18 +1128,17 @@ def _resolve_changed_selection(
             targets = rule.get("targets")
             if not isinstance(glob_pat, str) or not _match_glob(glob_pat, p):
                 continue
+            _require_valid_path_rule(repo_root, manifest, glob_pat, action, targets)
             rule_matched = True
             matched_any = True
             if action == "ignore":
                 break
-            if action == "families" and isinstance(targets, list):
+            if action == "families":
                 for t in targets:
-                    if isinstance(t, str):
-                        add_fam(t)
-            elif action == "tests" and isinstance(targets, list):
+                    add_fam(t)
+            elif action == "tests":
                 for t in targets:
-                    if isinstance(t, str):
-                        add_scr(t)
+                    add_scr(t)
             elif action == "escalate_portable":
                 for fam_name in (manifest.get("families") or {}):  # type: ignore[union-attr]
                     if fam_name != "real-herdr-gated":

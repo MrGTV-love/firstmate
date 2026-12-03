@@ -1269,6 +1269,7 @@ if [ -n "$active_shard" ]; then
     PARTITION_ROOTS+=("$path")
   done <<<"$partition_out"
   ROOTS=("${PARTITION_ROOTS[@]+"${PARTITION_ROOTS[@]}"}")
+  [ -z "$SHARD_SPEC" ] || PARTITION="shard-${SHARD_SPEC//\//of}"
 fi
 ROOT_COUNT=${#ROOTS[@]}
 
