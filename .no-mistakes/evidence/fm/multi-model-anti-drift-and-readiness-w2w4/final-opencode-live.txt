@@ -1,0 +1,10 @@
+### real opencode 1.19.6 serve in disposable primary lab home, control, state/.lock held by the opencode process, one in-flight task (stub model API)
+  user turn -> USER PROMPT hello
+  user turn -> ⁣FIRSTMATE_OP: v1 watcher: WATCHER FIRED - drain queued wakes with bin/fm-wake-drain.sh and handle the reported wake. Watcher continuity is plugin-owned. |  | check: open-loo
+  user turn -> ⁣FIRSTMATE_OP: v1 watcher: WATCHER FIRED - drain queued wakes with bin/fm-wake-drain.sh and handle the reported wake. Watcher continuity is plugin-owned. |  | check: rearm-re
+  user turns total: 3
+state/ after: .heartbeat-streak .home-input.json .home-summary-stage .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.4k8J2V .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .secondmate-liveness-tick .seen-memory-health .typesafe-health-next .wake-queue .wake-queue.seq .watch-arm-output.Xj1diw .watch-arm-output.Xj1diw.progress .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.wTeGoa .watcher-down home-summary.json lab-task.meta memory-readings.jsonl open-loops.json terminal-outcomes
+### real opencode 1.19.6 serve in disposable primary lab home, marked, state/.lock held by the opencode process, one in-flight task (stub model API)
+  user turn -> USER PROMPT hello
+  user turns total: 1
+state/ after: .lock lab-task.meta

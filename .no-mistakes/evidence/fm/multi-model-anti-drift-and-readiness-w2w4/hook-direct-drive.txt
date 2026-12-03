@@ -1,0 +1,47 @@
+[inflight] FM_NON_SUPERVISOR=1 fm-turnend-guard.sh --claude -> rc=0 writer_rc=0 stdout=0B stderr=0B state_unchanged=yes
+    state after: 8b809ed87d01 .lock lab-task.meta  
+[inflight] FM_NON_SUPERVISOR=1 fm-claude-stop-autoarm.sh -> rc=0 writer_rc=0 stdout=0B stderr=0B state_unchanged=yes
+    state after: 8b809ed87d01 .lock lab-task.meta  
+[inflight] FM_NON_SUPERVISOR=1 fm-turnend-guard-cursor.sh -> rc=0 writer_rc=0 stdout=0B stderr=0B state_unchanged=yes
+    state after: 8b809ed87d01 .lock lab-task.meta  
+[inflight] FM_NON_SUPERVISOR=1 fm-sessionstart-run.sh --source startup -> rc=0 writer_rc=141 stdout=0B stderr=0B state_unchanged=yes
+    state after: 8b809ed87d01 .lock lab-task.meta  
+[inflight] FM_NON_SUPERVISOR=1 fm-sessionstart-nudge.sh -> rc=0 writer_rc=141 stdout=0B stderr=0B state_unchanged=yes
+    state after: 8b809ed87d01 .lock lab-task.meta  
+[retired] FM_NON_SUPERVISOR=1 fm-turnend-guard.sh --claude -> rc=0 writer_rc=0 stdout=0B stderr=0B state_unchanged=yes
+    state after: state/ ABSENT 
+[retired] FM_NON_SUPERVISOR=1 fm-claude-stop-autoarm.sh -> rc=0 writer_rc=0 stdout=0B stderr=0B state_unchanged=yes
+    state after: state/ ABSENT 
+[retired] FM_NON_SUPERVISOR=1 fm-turnend-guard-cursor.sh -> rc=0 writer_rc=0 stdout=0B stderr=0B state_unchanged=yes
+    state after: state/ ABSENT 
+[retired] FM_NON_SUPERVISOR=1 fm-sessionstart-run.sh --source startup -> rc=0 writer_rc=141 stdout=0B stderr=0B state_unchanged=yes
+    state after: state/ ABSENT 
+[retired] FM_NON_SUPERVISOR=1 fm-sessionstart-nudge.sh -> rc=0 writer_rc=141 stdout=0B stderr=0B state_unchanged=yes
+    state after: state/ ABSENT 
+[inflight] CLAUDE_BG_SESSION_CREDENTIAL=lab-fake fm-turnend-guard.sh --claude -> rc=0 writer_rc=0 stdout=0B stderr=0B state_unchanged=yes
+    state after: 8b809ed87d01 .lock lab-task.meta  
+[inflight] CLAUDE_BG_SESSION_CREDENTIAL=lab-fake fm-claude-stop-autoarm.sh -> rc=0 writer_rc=0 stdout=0B stderr=0B state_unchanged=yes
+    state after: 8b809ed87d01 .lock lab-task.meta  
+[inflight] CLAUDE_BG_SESSION_CREDENTIAL=lab-fake fm-turnend-guard-cursor.sh -> rc=0 writer_rc=0 stdout=0B stderr=0B state_unchanged=yes
+    state after: 8b809ed87d01 .lock lab-task.meta  
+[inflight] CLAUDE_BG_SESSION_CREDENTIAL=lab-fake fm-sessionstart-run.sh --source startup -> rc=0 writer_rc=141 stdout=0B stderr=0B state_unchanged=yes
+    state after: 8b809ed87d01 .lock lab-task.meta  
+[inflight] CLAUDE_BG_SESSION_CREDENTIAL=lab-fake fm-sessionstart-nudge.sh -> rc=0 writer_rc=141 stdout=0B stderr=0B state_unchanged=yes
+    state after: 8b809ed87d01 .lock lab-task.meta  
+[retired] CLAUDE_BG_SESSION_CREDENTIAL=lab-fake fm-turnend-guard.sh --claude -> rc=0 writer_rc=0 stdout=0B stderr=0B state_unchanged=yes
+    state after: state/ ABSENT 
+[retired] CLAUDE_BG_SESSION_CREDENTIAL=lab-fake fm-claude-stop-autoarm.sh -> rc=0 writer_rc=0 stdout=0B stderr=0B state_unchanged=yes
+    state after: state/ ABSENT 
+[retired] CLAUDE_BG_SESSION_CREDENTIAL=lab-fake fm-turnend-guard-cursor.sh -> rc=0 writer_rc=0 stdout=0B stderr=0B state_unchanged=yes
+    state after: state/ ABSENT 
+[retired] CLAUDE_BG_SESSION_CREDENTIAL=lab-fake fm-sessionstart-run.sh --source startup -> rc=0 writer_rc=141 stdout=0B stderr=0B state_unchanged=yes
+    state after: state/ ABSENT 
+[retired] CLAUDE_BG_SESSION_CREDENTIAL=lab-fake fm-sessionstart-nudge.sh -> rc=0 writer_rc=141 stdout=0B stderr=0B state_unchanged=yes
+    state after: state/ ABSENT 
+--- controls (unmarked / opted back in / FM_NON_SUPERVISOR=0)
+[control] FM_NON_SUPERVISOR=0 fm-turnend-guard.sh --claude -> rc=2 writer_rc=0 stdout=0B stderr=782B state_unchanged=NO
+    stderr: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━�    state after: 8e79ccb8f03f .lock .turnend-claude-blocks guard-events.jsonl lab-task.meta  
+[control] FM_SUPERVISOR=1 fm-turnend-guard.sh --claude -> rc=2 writer_rc=0 stdout=0B stderr=782B state_unchanged=NO
+    stderr: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━�    state after: 50af10a1a654 .lock .turnend-claude-blocks guard-events.jsonl lab-task.meta  
+[control] CLAUDE_BG_SESSION_CREDENTIAL= fm-sessionstart-nudge.sh -> rc=0 writer_rc=141 stdout=125B stderr=0B state_unchanged=yes
+    state after: 8b809ed87d01 .lock lab-task.meta  

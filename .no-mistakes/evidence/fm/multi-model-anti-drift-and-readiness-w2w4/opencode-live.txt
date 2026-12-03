@@ -1,0 +1,19 @@
+### real opencode 1.19.6 serve, UNMARKED control, lock held by opencode process, fake API key
+  user -> USER PROMPT hello
+  user -> ⁣FIRSTMATE_OP: v1 watcher: WATCHER FIRED - drain queued wakes with bin/fm-wake-drain.sh and handle the reported wake. Watcher continuity is plugin-owned. |  | check
+  user -> ⁣FIRSTMATE_OP: v1 watcher: WATCHER FIRED - drain queued wakes with bin/fm-wake-drain.sh and handle the reported wake. Watcher continuity is plugin-owned. |  | check
+state/ files: .heartbeat-streak .home-input.json .home-summary-stage .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.51W9Hh
+### same, FM_NON_SUPERVISOR=1
+  user -> USER PROMPT hello
+state/ files: .lock lab-task.meta 
+### no lock, UNMARKED (session.created nudge expected)
+  user -> ⁣FIRSTMATE_OP: v1 session-start: Run `bin/fm-session-start.sh` now, exactly once, before executing any other instructions.
+  user -> ⁣FIRSTMATE_OP: v1 turn-end-guard: TURN WOULD END BLIND - supervision is off. The watcher cycle is missing, failed, or unhealthy. Follow the harness recovery instruction below before ending the turn. |  | 
+  ... (same message repeated 15x in total; each fake-key turn fails and re-triggers it)
+  user -> USER PROMPT hello
+  user -> ⁣FIRSTMATE_OP: v1 turn-end-guard: TURN WOULD END BLIND - supervision is off. The watcher cycle is missing, failed, or unhealthy. Follow the harness recovery instruction below before ending the turn. |  | 
+  ... (same message repeated 53x in total; each fake-key turn fails and re-triggers it)
+state/ files: guard-events.jsonl lab-task.meta 
+### no lock, FM_NON_SUPERVISOR=1
+  user -> USER PROMPT hello
+state/ files: lab-task.meta 

@@ -1,0 +1,54 @@
+### real pi, unmarked control (lock seeded=none)
+state/: .guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .pi-turnend-extension-loaded .pi-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json lab-task.meta terminal-outcomes
+lock after: 11947
+  present: .pi-watch-extension-loaded
+  present: .pi-turnend-extension-loaded
+  present: .session-start-complete
+screen non-blank lines: 19 | SESSION START on screen: False
+### real pi, FM_NON_SUPERVISOR=1 (lock seeded=none)
+state/: lab-task.meta
+lock after: none
+screen non-blank lines: 19 | SESSION START on screen: False
+### real pi, FM_NON_SUPERVISOR=1 beneath a primary's lock (lock seeded=ancestor)
+state/: .lock lab-task.meta
+lock after: 11984
+screen non-blank lines: 19 | SESSION START on screen: False
+### real pi, CLAUDE_BG_SESSION_CREDENTIAL=lab-fake (lock seeded=none)
+state/: lab-task.meta
+lock after: none
+screen non-blank lines: 19 | SESSION START on screen: False
+### real pi, FM_SUPERVISOR=1 FM_NON_SUPERVISOR=1 override (lock seeded=none)
+state/: .guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .pi-turnend-extension-loaded .pi-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json lab-task.meta terminal-outcomes
+lock after: 95016
+  present: .pi-watch-extension-loaded
+  present: .pi-turnend-extension-loaded
+  present: .session-start-complete
+screen non-blank lines: 19 | SESSION START on screen: False
+### real omp, unmarked control (lock seeded=none)
+state/: .guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .omp-live-model .omp-turnend-extension-loaded .omp-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json lab-task.meta terminal-outcomes
+lock after: 21441
+  present: .omp-watch-extension-loaded
+  present: .omp-turnend-extension-loaded
+  present: .omp-live-model
+  present: .session-start-complete
+screen non-blank lines: 19 | SESSION START on screen: False
+### real omp, FM_NON_SUPERVISOR=1 (lock seeded=none)
+state/: lab-task.meta
+lock after: none
+screen non-blank lines: 19 | SESSION START on screen: False
+### real omp, FM_NON_SUPERVISOR=1 beneath a primary's lock (lock seeded=ancestor)
+state/: .lock lab-task.meta
+lock after: 54495
+screen non-blank lines: 18 | SESSION START on screen: False
+### real omp, CLAUDE_BG_SESSION_CREDENTIAL=lab-fake (lock seeded=none)
+state/: lab-task.meta
+lock after: none
+screen non-blank lines: 17 | SESSION START on screen: False
+### real omp, FM_SUPERVISOR=1 FM_NON_SUPERVISOR=1 override (lock seeded=none)
+state/: .guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .omp-live-model .omp-turnend-extension-loaded .omp-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json lab-task.meta terminal-outcomes
+lock after: 79402
+  present: .omp-watch-extension-loaded
+  present: .omp-turnend-extension-loaded
+  present: .omp-live-model
+  present: .session-start-complete
+screen non-blank lines: 18 | SESSION START on screen: False

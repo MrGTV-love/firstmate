@@ -1,0 +1,29 @@
+### real dsh-tui via fm-dsh-primary.sh, launched with FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=lab-fake FM_SUPERVISOR=1
+running dsh process env (marker/identity variables only):
+FM_HOME=/Users/charlesabrooker/tmp/fm-lab.om8Rn3
+FM_DSH_HARNESS=dsh
+state/: .dsh-primary-events.jsonl .guard-pass-checked .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue dsh-primary.dsh dsh-primary.dsh-session guard-events.jsonl home-summary.json terminal-outcomes 
+plugin events:
+{"at":1796332885109,"pid":13365,"event":"startup","session":"818e3f12-89a4-4136-a4f8-8b4aaef2c1fc"}
+{"at":1796332889914,"pid":13365,"event":"turnend-guard","code":0}
+{"at":1796332890702,"pid":13365,"event":"turn-end","seq":19}
+{"at":1796332890929,"pid":13365,"event":"turnend-guard","code":0}
+
+    SESSION START - /Users/charlesabrooker/tmp/fm-lab.om8Rn3
+    ================================================================================
+
+  ❯ opening prompt
+
+  ─────────────────────────── turn error · Authentication Fails, Your api key: ****-key is invalid (request_id: c844ac16-df58-456c-8e74-96f85e3c5022) ────────────────────────────
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  ⌸ ❯                                                                                                                                                                            ⛶
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   deepseek-v4-pro · high · fm-lab.om8Rn3
+
+
+
+
+### real dsh started directly with FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=lab-fake and the firstmate plugin (no launcher scrub)
+SESSION START banners on screen: 1
+state/: .dsh-primary-events.jsonl .guard-pass-checked .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue dsh-primary.dsh guard-events.jsonl home-summary.json terminal-outcomes 

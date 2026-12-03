@@ -1,0 +1,40 @@
+### real claude -p in disposable primary lab home, FM_NON_SUPERVISOR=1, one in-flight task
+SessionStart exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+result success 'OK' turns 1
+state/ after:
+lab-task.meta
+
+### control: same home, no marker
+SessionStart exit=0 stdout_bytes=14328 stderr_bytes=0
+   stdout:  | ================================================================================ | SESSION START - /Users/charlesabrooker/tmp/fm-lab.om8Rn3 | ================================================================================ | 
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=2 stdout_bytes=0 stderr_bytes=542
+   stderr: firstmate watcher wake - one supervision event needs a handling turn now. | check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json) | Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowl
+result error_max_turns None turns 3
+state/ after (selected):
+.last-watcher-beat
+.lock
+.lock-monitor
+.lock-session
+.session-start-complete
+.watch-cycle-exits.log
+.watch-deliveries.log
+lab-task.meta
+
+### override: FM_SUPERVISOR=1 FM_NON_SUPERVISOR=1
+SessionStart exit=0 stdout_bytes=14328 stderr_bytes=0
+   stdout:  | ================================================================================ | SESSION START - /Users/charlesabrooker/tmp/fm-lab.om8Rn3 | ================================================================================ | 
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=2 stdout_bytes=0 stderr_bytes=542
+   stderr: firstmate watcher wake - one supervision event needs a handling turn now. | check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json) | Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowl
+result error_max_turns None turns 3
+state/ after (selected):
+.last-watcher-beat
+.lock
+.session-start-complete
+lab-task.meta

@@ -1,0 +1,33 @@
+## reader classification (review + verify CLI)
+reader='zai/glm-5.4' author='claude-opus-5-5' -> verify rc=0 ok=True reader_family=zhipu
+reader='z-ai/glm-5.4' author='claude-opus-5-5' -> verify rc=0 ok=True reader_family=zhipu
+reader='zhipuai/glm-5.4' author='claude-opus-5-5' -> verify rc=0 ok=True reader_family=zhipu
+reader='GLM-5.4' author='claude-opus-5-5' -> verify rc=0 ok=True reader_family=zhipu
+reader='openrouter/z-ai/glm-5.4' author='claude-opus-5-5' -> verify rc=0 ok=True reader_family=zhipu
+reader='zai' author='claude-opus-5-5' -> verify rc=1 ok=False model family unknown for newest reader zai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS readi
+reader='z-ai' author='claude-opus-5-5' -> verify rc=1 ok=False model family unknown for newest reader z-ai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS read
+reader='zhipu' author='claude-opus-5-5' -> verify rc=0 ok=True reader_family=zhipu
+reader='zhipuai' author='claude-opus-5-5' -> verify rc=1 ok=False model family unknown for newest reader zhipuai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS r
+reader='zai/' author='claude-opus-5-5' -> verify rc=1 ok=False model family unknown for newest reader zai/; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS read
+reader='zai/gpt-5' author='claude-opus-5-5' -> verify rc=1 ok=False model family unknown for newest reader zai/gpt-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS
+reader='z-ai/claude-sonnet-4' author='claude-opus-5-5' -> verify rc=1 ok=False model family unknown for newest reader z-ai/claude-sonnet-4; uncovered commit group ship, family anthropic; each author family needs an exac
+reader='openrouter/zai/o3' author='claude-opus-5-5' -> verify rc=1 ok=False model family unknown for newest reader openrouter/zai/o3; uncovered commit group ship, family anthropic; each author family needs an exact-h
+reader='zäi/gpt-5' author='claude-opus-5-5' -> verify rc=1 ok=False model family unknown for newest reader zäi/gpt-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS
+reader='zäi/glm-5.4' author='claude-opus-5-5' -> verify rc=1 ok=False model family unknown for newest reader zäi/glm-5.4; uncovered commit group ship, family anthropic; each author family needs an exact-head PA
+reader='glm-5.4ſ' author='claude-opus-5-5' -> verify rc=1 ok=False model family unknown for newest reader glm-5.4ſ; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS 
+reader='gpt-5ſ' author='claude-opus-5-5' -> verify rc=1 ok=False model family unknown for newest reader gpt-5ſ; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS re
+reader='z-ai/mystery-1' author='claude-opus-5-5' -> verify rc=1 ok=False model family unknown for newest reader z-ai/mystery-1; uncovered commit group ship, family anthropic; each author family needs an exact-head
+reader='gpt-5' author='claude-opus-5-5' -> verify rc=0 ok=True reader_family=openai
+## same-family self-review
+reader='zai/glm-5.4' author='glm-4.5' -> verify rc=1 ok=False uncovered commit group ship, family zhipu; each author family needs an exact-head PASS reading this group whose reader_family is known and d
+## recorded provider resolution for pipeline authors (plan CLI over disposable pipeline db)
+model='' provider='zai' -> plan rc=0 groups=['no-mistakes:zhipu', 'ship']
+model='mystery-12' provider='zai' -> plan rc=0 groups=['no-mistakes:zhipu', 'ship']
+model='mystery-12' provider='zhipuai' -> plan rc=0 groups=['no-mistakes:zhipu', 'ship']
+model='zai/gpt-5' provider='openai' -> plan rc=0 groups=['no-mistakes:unknown', 'ship']
+model='zai/gpt-5' provider='zai' -> plan rc=0 groups=['no-mistakes:unknown', 'ship']
+model='glm---' provider='zai' -> plan rc=0 groups=['no-mistakes:unknown', 'ship']
+model='mystéry-12' provider='openai' -> plan rc=0 groups=['no-mistakes:unknown', 'ship']
+model='zäi/gpt-5' provider='' -> plan rc=0 groups=['no-mistakes:unknown', 'ship']
+model='glm-5.4' provider='openai' -> plan rc=0 groups=['no-mistakes:unknown', 'ship']
+model='glm-5.4' provider='glm' -> plan rc=0 groups=['no-mistakes:zhipu', 'ship']

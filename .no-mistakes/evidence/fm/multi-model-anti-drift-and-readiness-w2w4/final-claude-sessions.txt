@@ -1,0 +1,39 @@
+
+### real claude -p in disposable primary lab home, FM_NON_SUPERVISOR=1, one in-flight task (stub model API)
+SessionStart exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+result success 'OK' turns 1
+digest delivered into model request: False
+state/ after: lab-task.meta
+
+### real claude -p in disposable primary lab home, control: no marker, one in-flight task (stub model API)
+SessionStart exit=0 stdout_bytes=14008 stderr_bytes=0
+   stdout:  | ================================================================================ | SESSION START - /Users/charlesabrooker/tmp/fm-lab.FXwmbn | =====================
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=2 stdout_bytes=0 stderr_bytes=542
+   stderr: firstmate watcher wake - one supervision event needs a handling turn now. | check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json) | Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through c
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=2 stdout_bytes=0 stderr_bytes=480
+   stderr: firstmate watcher wake - one supervision event needs a handling turn now. | check: rearm-resurface | Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowledgement, interruption
+result error_max_turns None turns 3
+digest delivered into model request: True
+state/ after: .claude-autoarm-epoch .guard-pass-checked .guard-watcher-stale-banner .heartbeat-streak .home-input.json .home-summary-stage .host-mirror.jsonl .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.F8KqAS .lock-session .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .secondmate-liveness-tick .seen-memory-health .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .supervision-host-left .supervision-host.log .trace-context-effective .typesafe-health-next .wake-queue .wake-queue.seq .watch-arm-output.I9HyJD .watch-arm-output.I9HyJD.progress .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.K1ePXg .watcher-down guard-events.jsonl home-summary.json lab-task.meta memory-readings.jsonl open-loops.json terminal-outcomes
+
+### real claude -p in disposable primary lab home, override: FM_SUPERVISOR=1 FM_NON_SUPERVISOR=1, one in-flight task (stub model API)
+SessionStart exit=0 stdout_bytes=14008 stderr_bytes=0
+   stdout:  | ================================================================================ | SESSION START - /Users/charlesabrooker/tmp/fm-lab.FXwmbn | =====================
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=2 stdout_bytes=0 stderr_bytes=542
+   stderr: firstmate watcher wake - one supervision event needs a handling turn now. | check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json) | Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through c
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=0 stdout_bytes=0 stderr_bytes=0
+Stop exit=2 stdout_bytes=0 stderr_bytes=480
+   stderr: firstmate watcher wake - one supervision event needs a handling turn now. | check: rearm-resurface | Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowledgement, interruption
+result error_max_turns None turns 3
+digest delivered into model request: True
+state/ after: .claude-autoarm-epoch .guard-pass-checked .guard-watcher-stale-banner .heartbeat-streak .home-input.json .home-summary-stage .host-mirror.jsonl .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.aejVvU .lock-session .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .secondmate-liveness-tick .seen-memory-health .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .supervision-host-left .supervision-host.log .trace-context-effective .typesafe-health-next .wake-queue .wake-queue.seq .watch-arm-output.6TzAtK .watch-arm-output.6TzAtK.progress .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.N2shwc .watcher-down guard-events.jsonl home-summary.json lab-task.meta memory-readings.jsonl open-loops.json terminal-outcomes

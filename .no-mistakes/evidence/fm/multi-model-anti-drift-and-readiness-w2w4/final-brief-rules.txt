@@ -1,0 +1,25 @@
+### fm-brief.sh drv-modenomistakes demo-repo --mode no-mistakes
+9. Run any shim, lab, or measurement script through `'/Users/charlesabrooker/tmp/fm-lab.FXwmbn/bin/fm-proc-budget.sh' -- <command...>`: a runaway process tree then stops at its own limit instead of starving every lane of fork. When the task requires a memory stop, use `'/Users/charlesabrooker/tmp/fm-lab.FXwmbn/bin/fm-proc-budget.sh' --memory-kib <limit-in-KiB> -- <command...>` (see the wrapper header for supported hosts and failure statuses).
+10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+   Start the stack through `'/Users/charlesabrooker/tmp/fm-lab.FXwmbn/bin/fm-stack-start.sh' -- <start command...>`, which refuses with exit 75 while the disk holds less than the free-disk floor; on 75 free space on the volume and start again, never loop on it.
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps, and keep out-of-scope side findings parked behind the primary deliverable.
+### fm-brief.sh drv-modedirectPR demo-repo --mode direct-PR
+9. Run any shim, lab, or measurement script through `'/Users/charlesabrooker/tmp/fm-lab.FXwmbn/bin/fm-proc-budget.sh' -- <command...>`: a runaway process tree then stops at its own limit instead of starving every lane of fork. When the task requires a memory stop, use `'/Users/charlesabrooker/tmp/fm-lab.FXwmbn/bin/fm-proc-budget.sh' --memory-kib <limit-in-KiB> -- <command...>` (see the wrapper header for supported hosts and failure statuses).
+10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+   Start the stack through `'/Users/charlesabrooker/tmp/fm-lab.FXwmbn/bin/fm-stack-start.sh' -- <start command...>`, which refuses with exit 75 while the disk holds less than the free-disk floor; on 75 free space on the volume and start again, never loop on it.
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps, and keep out-of-scope side findings parked behind the primary deliverable.
+### fm-brief.sh drv-modelocalonly demo-repo --mode local-only
+9. Run any shim, lab, or measurement script through `'/Users/charlesabrooker/tmp/fm-lab.FXwmbn/bin/fm-proc-budget.sh' -- <command...>`: a runaway process tree then stops at its own limit instead of starving every lane of fork. When the task requires a memory stop, use `'/Users/charlesabrooker/tmp/fm-lab.FXwmbn/bin/fm-proc-budget.sh' --memory-kib <limit-in-KiB> -- <command...>` (see the wrapper header for supported hosts and failure statuses).
+10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+   Start the stack through `'/Users/charlesabrooker/tmp/fm-lab.FXwmbn/bin/fm-stack-start.sh' -- <start command...>`, which refuses with exit 75 while the disk holds less than the free-disk floor; on 75 free space on the volume and start again, never loop on it.
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps, and keep out-of-scope side findings parked behind the primary deliverable.
+### fm-brief.sh drv-scout demo-repo --scout
+9. Run any shim, lab, or measurement script through `'/Users/charlesabrooker/tmp/fm-lab.FXwmbn/bin/fm-proc-budget.sh' -- <command...>`: a runaway process tree then stops at its own limit instead of starving every lane of fork. When the task requires a memory stop, use `'/Users/charlesabrooker/tmp/fm-lab.FXwmbn/bin/fm-proc-budget.sh' --memory-kib <limit-in-KiB> -- <command...>` (see the wrapper header for supported hosts and failure statuses).
+10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+   Start the stack through `'/Users/charlesabrooker/tmp/fm-lab.FXwmbn/bin/fm-stack-start.sh' -- <start command...>`, which refuses with exit 75 while the disk holds less than the free-disk floor; on 75 free space on the volume and start again, never loop on it.
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps, and keep out-of-scope side findings parked behind the primary deliverable.
+### secondmate charter lines matching 'Tracer bullet': 0

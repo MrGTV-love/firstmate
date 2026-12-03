@@ -1,0 +1,13 @@
+### real dsh-tui via bin/fm-dsh-primary.sh, launched with FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=lab-fake FM_SUPERVISOR=1
+process 61052 node dsh-tui marker/identity env: ['FM_HOME=/Users/charlesabrooker/tmp/fm-lab.FXwmbn', 'FM_DSH_HARNESS=dsh']
+process 65650 node dsh-tui.js marker/identity env: ['FM_HOME=/Users/charlesabrooker/tmp/fm-lab.FXwmbn', 'FM_DSH_HARNESS=dsh']
+process 66003 node dsh marker/identity env: ['FM_HOME=/Users/charlesabrooker/tmp/fm-lab.FXwmbn', 'FM_DSH_HARNESS=dsh']
+state/: .dsh-primary-events.jsonl .guard-pass-checked .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue dsh-primary.dsh dsh-primary.dsh-session guard-events.jsonl home-summary.json terminal-outcomes
+plugin events:
+{"at":1796335814620,"pid":66003,"event":"startup","session":"0ddfd6dc-92bb-4892-8f5b-09b03a2f4de1"}
+{"at":1796335826927,"pid":66003,"event":"turnend-guard","code":0}
+{"at":1796335827369,"pid":66003,"event":"turn-end","seq":19}
+{"at":1796335827580,"pid":66003,"event":"turnend-guard","code":0}
+
+SESSION START on screen: True
+model stub requests: ['/v1/messages']

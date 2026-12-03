@@ -1,0 +1,38 @@
+### real pi 1.0.2, unmarked control
+state/ files:
+.guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .pi-turnend-extension-loaded .pi-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json lab-task.meta terminal-outcomes 
+lock=85555
+### real pi, FM_NON_SUPERVISOR=1, lock=none
+[Extensions]
+  fm-branch-supervision.ts, fm-calm.ts, fm-primary-pi-watch.ts, fm-primary-turnend-guard.ts
+state/ files:
+extensions lab-task.meta 
+lock=none
+### real pi, FM_NON_SUPERVISOR=1, lock=ancestor
+[Extensions]
+  fm-branch-supervision.ts, fm-calm.ts, fm-primary-pi-watch.ts, fm-primary-turnend-guard.ts
+state/ files:
+.lock lab-task.meta 
+lock=20623
+### real pi, CLAUDE_BG_SESSION_CREDENTIAL=lab-fake, lock=none
+[Extensions]
+  fm-branch-supervision.ts, fm-calm.ts, fm-primary-pi-watch.ts, fm-primary-turnend-guard.ts
+state/ files:
+lab-task.meta 
+lock=none
+### real pi, FM_NON_SUPERVISOR=1, lock=none, repeated on a quiet lab (the 'extensions' dir in the first marked run was a leftover write from the just-killed control)
+state/ files: lab-task.meta 
+### real omp 19.4.1, unmarked control
+state/ files: .guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .omp-live-model .omp-turnend-extension-loaded .omp-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json lab-task.meta terminal-outcomes 
+lock=2846
+### real omp, FM_NON_SUPERVISOR=1, lock=none (TUI up: 1 status-line match)
+state/ files: lab-task.meta 
+lock=none
+### real omp, FM_NON_SUPERVISOR=1, lock=ancestor (TUI up: 1 status-line match)
+state/ files: .lock lab-task.meta 
+lock=99452
+### real omp, CLAUDE_BG_SESSION_CREDENTIAL=lab-fake, lock=none (TUI up: 1 status-line match)
+state/ files: lab-task.meta 
+lock=none
+### real pi override FM_SUPERVISOR=1 FM_NON_SUPERVISOR=1
+state/ files: .guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .pi-turnend-extension-loaded .pi-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json lab-task.meta terminal-outcomes 
