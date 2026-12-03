@@ -132,7 +132,7 @@ const inboxMsg = {
   id: 'msg-inbox-1',
   role: 'user',
   source: { kind: 'user' },
-  content: [{ type: 'text', text: `: Firstmate instruction waiting: '${inboxDir}/001.msg' in "$FM_TASK_INBOX"` }],
+  content: [{ type: 'text', text: `: Firstmate instruction waiting: '${path.basename(inboxDir)}/001.msg' in "$FM_TASK_INBOX"` }],
 };
 const inboxRes = await preStep(
   { agent: { id: 'dsh-sess-1', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: [inboxMsg] },
@@ -149,7 +149,7 @@ const unauthMsg = {
   id: 'msg-inbox-2',
   role: 'user',
   source: { kind: 'user' },
-  content: [{ type: 'text', text: `: Firstmate instruction waiting: '${inboxDir}/002-unauth.msg' in "$FM_TASK_INBOX"` }],
+  content: [{ type: 'text', text: `: Firstmate instruction waiting: '${path.basename(inboxDir)}/002-unauth.msg' in "$FM_TASK_INBOX"` }],
 };
 const unauthRes = await preStep(
   { agent: { id: 'dsh-sess-unauth', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: [unauthMsg] },
@@ -231,8 +231,8 @@ assert.ok(degIdx >= 0 && spyCalls[1].args[degIdx + 1] === 'brief_extract_failed'
 const relaunchBrief = [
   validBrief,
   '',
-  `: Firstmate instruction waiting: '${inboxDir}/001.msg' in "$FM_TASK_INBOX" - act`,
-  `: Firstmate instruction waiting: '${inboxDir}/002-unauth.msg' in "$FM_TASK_INBOX" - act`,
+  `: Firstmate instruction waiting: '${path.basename(inboxDir)}/001.msg' in "$FM_TASK_INBOX" - act`,
+  `: Firstmate instruction waiting: '${path.basename(inboxDir)}/002-unauth.msg' in "$FM_TASK_INBOX" - act`,
 ].join('\n');
 const relaunchMsg = { id: 'b3', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: relaunchBrief }] };
 await spyPreStep(
@@ -244,6 +244,28 @@ assert.ok(relaunchPrompt.includes('/tdd run inbox steering tests'), 'surviving s
 assert.ok(relaunchPrompt.includes('Write unit tests first.'), 'task sections retained');
 assert.ok(!relaunchPrompt.includes('PRIVATE_OPERATOR_CONTEXT_DO_NOT_LEAK'), 'privacy boundary retained');
 assert.ok(!relaunchPrompt.includes('should not expand') && !relaunchPrompt.includes('002-unauth'), 'unauthenticated doorbell dropped');
+
+// 1f2a. Each batched message is reduced on its own, so steering claimed ahead of the brief cannot unanchor it
+const textMsg = (id, text) => ({ id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] });
+const batch = [textMsg('q1', 'queued steering first'), textMsg('q2', validBrief)];
+await spyPreStep(
+  { agent: { id: 'dsh-spy-batch', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: batch },
+  async () => ({ kind: 'enter', messages: batch })
+);
+const batchPrompt = spyCalls.at(-1).input.prompt;
+assert.ok(batchPrompt.includes('queued steering first') && batchPrompt.includes('Write unit tests first.'), 'steering and task sections retained');
+assert.ok(!batchPrompt.includes('PRIVATE_OPERATOR_CONTEXT_DO_NOT_LEAK'), 'batched brief must still be reduced');
+
+// 1f2a2. A doorbell naming another task's inbox never opens this task's same-named record
+const foreignLine = `: Firstmate instruction waiting: 'other-task.inbox/001.msg' in "$FM_TASK_INBOX" - act`;
+for (const [id, text] of [['f1', foreignLine], ['f2', `${validBrief}\n\n${foreignLine}`]]) {
+  const messages = [textMsg(id, text)];
+  await spyPreStep(
+    { agent: { id: `dsh-spy-${id}`, session: { header: { origin: 'user', delegationDepth: 0 } } }, messages },
+    async () => ({ kind: 'enter', messages })
+  );
+  assert.ok(!spyCalls.at(-1).input.prompt.includes('run inbox steering tests'), 'foreign doorbell must not be expanded');
+}
 
 // 1f2b. A doorbell inside a never-send region of the brief is never expanded
 const markedConfig = path.join(tmpRoot, 's3-marked-config');
@@ -264,16 +286,16 @@ fs.writeFileSync(path.join(inboxDir, '004.msg'), 'schema=fm-task-inbox.v1\n--\nN
 fs.writeFileSync(path.join(inboxDir, '005.msg'), 'schema=fm-task-inbox.v1\n--\nTASK_SECTION_STEER_BODY\n');
 const markedBrief = [
   validBrief,
-  `: Firstmate instruction waiting: '${inboxDir}/005.msg' in "$FM_TASK_INBOX" - act`,
+  `: Firstmate instruction waiting: '${path.basename(inboxDir)}/005.msg' in "$FM_TASK_INBOX" - act`,
   '',
   '# Worker role',
-  `: Firstmate instruction waiting: '${inboxDir}/004.msg' in "$FM_TASK_INBOX" - act`,
+  `: Firstmate instruction waiting: '${path.basename(inboxDir)}/004.msg' in "$FM_TASK_INBOX" - act`,
   'Role boilerplate.',
   '',
   '<!-- dispatch-never-send:start -->',
-  `: Firstmate instruction waiting: '${inboxDir}/003.msg' in "$FM_TASK_INBOX" - act`,
+  `: Firstmate instruction waiting: '${path.basename(inboxDir)}/003.msg' in "$FM_TASK_INBOX" - act`,
   '<!-- dispatch-never-send:end -->',
-  `: Firstmate instruction waiting: '${inboxDir}/001.msg' in "$FM_TASK_INBOX" - act`,
+  `: Firstmate instruction waiting: '${path.basename(inboxDir)}/001.msg' in "$FM_TASK_INBOX" - act`,
 ].join('\n');
 const markedMsg = { id: 'm1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: markedBrief }] };
 await markedHandlers.get('agent/pre-step')(

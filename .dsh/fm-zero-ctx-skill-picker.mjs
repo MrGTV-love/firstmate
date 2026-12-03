@@ -9,11 +9,11 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import { resolve, join } from 'node:path';
+import { basename, resolve, join } from 'node:path';
 
 export const name = 'firstmate-zero-ctx-skill-picker';
 
-const INBOX_DOORBELL_RE = /^: Firstmate instruction waiting: '[^']*\/([0-9A-Za-z._-]+\.msg)' in "\$FM_TASK_INBOX"/;
+const INBOX_DOORBELL_RE = /^: Firstmate instruction waiting: '([^']*)\/([0-9A-Za-z._-]+\.msg)' in "\$FM_TASK_INBOX"/;
 const PRESET_SKILL_IDS = new Set(['skill-filesystem', 'tool-skill', 'skill-search']);
 const PRESET_SKILL_NAMES = new Set([
   '@deepseek-ai/dsh-skill-filesystem',
@@ -81,12 +81,13 @@ function sha256Hex(text) {
   return createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
 }
 
-function extractUserText(messages) {
-  if (!Array.isArray(messages)) return '';
-  const parts = [];
+function extractUserTexts(messages) {
+  if (!Array.isArray(messages)) return [];
+  const texts = [];
   for (const msg of messages) {
     if (!msg || msg.role !== 'user') continue;
     if (msg.source?.kind && msg.source.kind !== 'user') continue;
+    const parts = [];
     if (typeof msg.content === 'string') {
       parts.push(msg.content);
     } else if (Array.isArray(msg.content)) {
@@ -96,8 +97,10 @@ function extractUserText(messages) {
         }
       }
     }
+    const text = parts.join('\n').trim();
+    if (text) texts.push(text);
   }
-  return parts.join('\n').trim();
+  return texts;
 }
 
 function expandTaskInboxDoorbells(prompt, taskInboxDir) {
@@ -106,8 +109,8 @@ function expandTaskInboxDoorbells(prompt, taskInboxDir) {
   const out = [];
   for (const line of lines) {
     const m = line.match(INBOX_DOORBELL_RE);
-    if (m) {
-      const msgPath = join(taskInboxDir, m[1]);
+    if (m && m[1] === basename(taskInboxDir)) {
+      const msgPath = join(taskInboxDir, m[2]);
       try {
         const raw = fs.readFileSync(msgPath, 'utf8');
         const msgLines = raw.split('\n');
@@ -236,14 +239,30 @@ export function apply(ctx, config = {}) {
     } while (seen !== pendingCompact);
   };
 
+  // Returns null when a launch brief cannot be reduced to its permitted sections.
+  const selectionText = async (text) => {
+    const decoded = text.replace(/^[\s\u2063]+/, '');
+    if (!/^FIRSTMATE_OP:\s*v1\s+launch-brief\b/.test(decoded)) return expandTaskInboxDoorbells(text, taskInbox);
+    const lines = decoded.split('\n');
+    const appendedAt = lines.findLastIndex((line) => line.trim() && !INBOX_DOORBELL_RE.test(line)) + 1;
+    const reduced = await reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, lines.slice(0, appendedAt).join('\n'));
+    if (!reduced.ok) return null;
+    const steers = [...new Set(lines.slice(appendedAt).filter((line) => INBOX_DOORBELL_RE.test(line)))]
+      .map((line) => ({ line, text: expandTaskInboxDoorbells(line, taskInbox) }))
+      .filter(({ line, text: expanded }) => expanded !== line)
+      .map(({ text: expanded }) => expanded);
+    return [expandTaskInboxDoorbells(reduced.text, taskInbox), ...steers].join('\n');
+  };
+
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next();
     if (!decision || decision.kind !== 'enter') return decision;
     const header = payload?.agent?.session?.header;
     if (header?.origin === 'subagent' || (header?.delegationDepth ?? 0) > 0) return decision;
 
-    const rawPrompt = extractUserText(decision.messages);
-    if (!rawPrompt) return decision;
+    const texts = extractUserTexts(decision.messages);
+    if (!texts.length) return decision;
+    const rawPrompt = texts.join('\n');
 
     const sessionId = String(payload?.agent?.id || taskId);
     const degraded = () => {
@@ -259,26 +278,14 @@ export function apply(ctx, config = {}) {
       if (staleSessions.has(sessionId)) return degraded();
     }
 
-    let prompt = '';
+    const parts = [];
     let forceDegraded = '';
-    const decodedPrompt = rawPrompt.replace(/^[\s\u2063]+/, '');
-    if (/^FIRSTMATE_OP:\s*v1\s+launch-brief\b/.test(decodedPrompt)) {
-      const lines = decodedPrompt.split('\n');
-      const appendedAt = lines.findLastIndex((line) => line.trim() && !INBOX_DOORBELL_RE.test(line)) + 1;
-      const reduced = await reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, lines.slice(0, appendedAt).join('\n'));
-      if (reduced.ok) {
-        const steers = [...new Set(lines.slice(appendedAt).filter((line) => INBOX_DOORBELL_RE.test(line)))]
-          .map((line) => ({ line, text: expandTaskInboxDoorbells(line, taskInbox) }))
-          .filter(({ line, text }) => text !== line)
-          .map(({ text }) => text);
-        prompt = [expandTaskInboxDoorbells(reduced.text, taskInbox), ...steers].join('\n');
-      } else {
-        prompt = '';
-        forceDegraded = 'brief_extract_failed';
-      }
-    } else {
-      prompt = expandTaskInboxDoorbells(rawPrompt, taskInbox);
+    for (const text of texts) {
+      const part = await selectionText(text);
+      if (part === null) forceDegraded = 'brief_extract_failed';
+      else parts.push(part);
     }
+    const prompt = forceDegraded ? '' : parts.join('\n');
 
     turnSeq += 1;
     const firstMsgId = decision.messages?.[0]?.id;
