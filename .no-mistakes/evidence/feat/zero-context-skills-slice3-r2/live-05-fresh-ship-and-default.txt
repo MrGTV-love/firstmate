@@ -1,0 +1,15 @@
+=== fresh SHIP spawn, opt-in via FM_ZERO_CONTEXT_SKILLS=1
+confinement audit: harness=dsh write_confinement=unconfined-macos-dsh
+spawned s3ship harness=dsh kind=ship mode=local-only yolo=off window=firstmate:fm-s3ship worktree=$LAB/ophome/.treehouse/proj-1727f1/2/proj
+TYPESAFE selection text starts: "## Captain's intent\nUse /tdd to describe how the lab README is tested. INTENTSECTIONMARKER"
+MODEL skill tools: [] catalog descs anywhere: []
+binding enabled True workerKind ship stateDir $FM_HOME/data/s3ship/skill-picker presets patched 1
+=== fresh SCOUT spawn, no opt-in (default)
+confinement audit: harness=dsh write_confinement=unconfined-macos-dsh
+spawned s3def harness=dsh kind=scout window=firstmate:fm-s3def worktree=$LAB/ophome/.treehouse/proj-1727f1/3/proj
+picker/typesafe requests: 0
+MODEL skill tools: ['skill'] catalog descs: ['OPCATALOGDESC', 'PROJTDDDESC', 'PROJZEBRADESC']
+binding enabled False skill_picker key False zero-ctx in launch.yml False preset backups 0
+=== installed DSH source tree after all launches
+source preset files: 1 backups in source: 0
+@deepseek-harness-tui/dsh-tui/presets/liangshen/agent.cordis.yml identical to original install: True disabled rows in source: 3

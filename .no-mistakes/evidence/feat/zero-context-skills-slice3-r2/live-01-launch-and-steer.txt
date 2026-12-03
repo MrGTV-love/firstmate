@@ -1,0 +1,25 @@
+Real dsh-tui scout, opted in; model and TypeSafe endpoints are a local recording mock.
+#1 TYPESAFE intent=True spec=True rules_boilerplate=False inbox_rules=False state={"workspace": "proj", "current_user_turn": "Brief kind: scout (report only)\n\n## Captain's intent\nUse /tdd to describe how the lab README is tested. INTENTSECTIONMARKER\n\n## Firstmate spec\nReply briefly. SPECSECTIONMARKER\n\nEgress needs: []\n\n### Out of scope\n", "recent_conversation": [], "prior_active_skills": []}
+   questions: ['fits::tdd', 'fits::crew-brief-authoring', 'fits::captain-hold-lifecycle', 'fits::bearings', 'fits::fmx-respond', 'fits::zebra-lab', 'fits::scout-completion', 'fits::ask-user-authority', 'fits::op-only', 'fits::updatefirstmate', 'fits::hyper-jev', 'fits::diagnostic-reasoning', 'fits::dispatch-profile-intake', 'fits::firstmate-codexapp', 'fits::afk', 'fits::firstmate-self-repo', 'fits::firstmate-orca', 'fits::captain-facing-wording']
+#2 MODEL tools=['ask_user_question', 'bash', 'create_goal', 'edit', 'exit_plan_mode', 'get_goal', 'glob', 'grep', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'present', 'read', 'read_image', 'send_message', 'subagent', 'subagent_fork', 'todo_write', 'update_goal', 'web_fetch', 'web_search', 'workflow', 'working_directory', 'write']
+   in system/tools: OPCATALOGDESC=False
+   in system/tools: PROJTDDDESC=False
+   in system/tools: PROJZEBRADESC=False
+   in system/tools: op-only=False
+   in system/tools: zebra-lab=False
+   in system/tools: available skills=False
+   in system/tools: <available_skills=False
+   msg0 user len=31072 markers=['INTENTSECTIONMARKER'] head='\u2063FIRSTMATE_OP: v1 launch-brief: # Current worker role contract\nYou are a crewmate: an autonomous worker agent managed by firstmate.\nThis sec'
+#3 TYPESAFE intent=True spec=True rules_boilerplate=False inbox_rules=False state={"workspace": "proj", "current_user_turn": "Please use /zebra-lab for the zebra migration check.", "recent_conversation": [{"turn": 1, "user": "Brief kind: scout (report only)\n\n## Captain's intent\nUse /tdd to describe how the lab README is tested. INTENTSECTIONMARKER\n\n## Firstmate spec\nReply briefly. SPECSECTIONMARKER\n\nEgress needs: []\n\n### Out of scope\n", "assistant_summary": "", "active_skills": []}], "prior_active_skills": []}
+   questions: ['fits::zebra-lab', 'fits::check-result-handling', 'fits::tdd', 'fits::op-only', 'fits::fmx-respond', 'fits::process-event-sources', 'fits::bearings', 'fits::bootstrap-diagnostics']
+#4 MODEL tools=['ask_user_question', 'bash', 'create_goal', 'edit', 'exit_plan_mode', 'get_goal', 'glob', 'grep', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'present', 'read', 'read_image', 'send_message', 'subagent', 'subagent_fork', 'todo_write', 'update_goal', 'web_fetch', 'web_search', 'workflow', 'working_directory', 'write']
+   in system/tools: OPCATALOGDESC=False
+   in system/tools: PROJTDDDESC=False
+   in system/tools: PROJZEBRADESC=False
+   in system/tools: op-only=False
+   in system/tools: zebra-lab=False
+   in system/tools: available skills=False
+   in system/tools: <available_skills=False
+   msg0 user len=31072 markers=['INTENTSECTIONMARKER'] head='\u2063FIRSTMATE_OP: v1 launch-brief: # Current worker role contract\nYou are a crewmate: an autonomous worker agent managed by firstmate.\nThis sec'
+   msg1 assistant len=9 markers=[] head='LABREPLY2'
+   msg2 user len=14351 markers=['ZEBRA_SKILL_BODY_MARKER', 'ZEBRA_TAIL_MARKER', 'PROJZEBRADESC'] head='<active-skill name="zebra-lab" mode="inline">\n---\nname: zebra-lab\ndescription: PROJZEBRADESC steering skill about zebra migrations in the la'

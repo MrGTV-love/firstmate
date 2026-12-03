@@ -1,0 +1,5 @@
+#42 MODEL /anthropic/v1/messages messages=3
+   msg1 assistant len=10 markers=[] head='LABREPLY26'
+   msg2 user len=981 markers=['skill-picker-notice'] head='<skill-picker-notice status="degraded">\nLocal degraded skill selection (degraded_privacy: brief_extract_failed). Remote classifier unavailable; check applicable skills if needed.\nThese mandatory agent-only procedures were not load'
+   msg2 user len=72 markers=[] head='FIRSTMATE_OP: v1 launch-brief: no task headings here UNEXTRACTABLEMARKER'
+   catalog leak in system/tools: []

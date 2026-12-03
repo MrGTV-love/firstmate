@@ -1,0 +1,84 @@
+    None.
+
+    ### Hard gates
+    None.
+
+    ### Honesty rule
+    Report truthfully.
+
+    ## How You're Graded
+    - A session that did not build this work grades it, against the items
+    above and the evidence places they name.
+    - Each mandatory item is graded pass, fail, or unresolved. A failed
+    mandatory item is release-blocking and fails the task; an item whose
+    evidence only a downstream step can produce stays pending, never a
+    pass, and does not by itself block proceeding, while any other
+    unresolved item blocks until its evidence or the owner's decision is
+    obtained.
+    - Supporting items earn partial credit and never offset a failed
+    mandatory item.
+    - A crossed hard gate fails the task. Stop and report it.
+    - Your `done:` status line is a signal to start checking, not a pass.
+    Credit comes from the evidence, never from a claim.
+
+    ## Progress note (2026-12-03T20:02:07Z)
+
+    This task was relaunched. Continue from here; the local copy and every
+    uncommitted change are exactly as the previous worker left them.
+
+    First, handle the surviving instruction records individually announced
+    by this launch, in numeric order, then mv each handled file into
+    $FM_HOME/state/s3b.inbox/handled/.
+    Wait for unannounced records' own doorbells.
+
+    lab: opt out of zero-context skills
+
+    ## Progress note (2026-12-03T20:02:40Z)
+
+    This task was relaunched. Continue from here; the local copy and every
+    uncommitted change are exactly as the previous worker left them.
+
+    First, handle the surviving instruction records individually announced
+    by this launch, in numeric order, then mv each handled file into
+    $FM_HOME/state/s3b.inbox/handled/.
+    Wait for unannounced records' own doorbells.
+
+    lab: opt back in; zebra migration
+
+    ## Progress note (2026-12-03T20:02:57Z)
+
+    This task was relaunched. Continue from here; the local copy and every
+    uncommitted change are exactly as the previous worker left them.
+
+    First, handle the surviving instruction records individually announced
+    by this launch, in numeric order, then mv each handled file into
+    $FM_HOME/state/s3b.inbox/handled/.
+    Wait for unannounced records' own doorbells.
+
+    lab: same mode resume
+
+    # Dispatch egress capabilities
+    Recorded destination classes: [].
+    Native semantic find is available only with semantic-search
+    authorization and existing project/helper eligibility; otherwise it is
+    absent.
+    Never write or enlarge the task grant from a worker.
+
+    : Firstmate instruction waiting: 's3b.inbox/001.msg' in
+    "$FM_TASK_INBOX" - after earlier acks read only it, omp :raw - act, mv
+    handled/.
+
+  ⏺ LABREPLY22
+
+  ❯ zebra migration after same mode resume
+
+  ⏺ LABREPLY24
+    New version available: v0.20.2 (current v0.16.1) · type /update to updat…
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  ⌸ ❯                                                                        ⛶
+  ╰──────────────────────────────────────────────────────────────────────────╯
+                                                                111/1.0M 0.0%
+   deepseek-v4-fl… · hi… ·  cache 0. ·  ≈¥0.00 id · pr…   ctx 0.0% (111/1.0m)
+
+
+

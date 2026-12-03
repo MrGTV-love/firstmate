@@ -1,0 +1,88 @@
+=== opt-out relaunch
+Traceback (most recent call last):
+  File "$LAB/scripts/relcheck.py", line 13, in <module>
+    print(f"#{i+1} MODEL messages={len(b['messages'])} skill_tools={[t['name'] for t in b['tools'] if 'skill' in t['name']]} native_catalog_descs={[k for k in ['OPCATALOGDESC','PROJTDDDESC','PROJZEBRADESC'] if k in s]} history_kept={'LABREPLY9' in s}")
+                                                                                        ~^^^^^^^^^
+KeyError: 'tools'
+=== opt-out typed turn
+#28 MODEL messages=21 skill_tools=['skill'] native_catalog_descs=['OPCATALOGDESC', 'PROJTDDDESC', 'PROJZEBRADESC'] history_kept=True
+      last user len=31 full_zebra_body=False head='zebra migration while opted out'
+binding generation: s1796327817.96849.9453 enabled: False has skill_picker: False
+top-level session logs: ['7302c58a-4c7a-43e3-8077-1f4dcb14a7d5']
+launch.yml skill rows: absent
+preset backups left: 0
+=== opt-in relaunch
+#29 MODEL messages=1 skill_tools=[] native_catalog_descs=['OPCATALOGDESC', 'PROJTDDDESC', 'PROJZEBRADESC'] history_kept=False
+      last user len=6420 full_zebra_body=False head='Create a compact session recap from the activity excerpt below.\nUse the user\'s language and describe the work and its current outcome accurately.\nReturn one JSON object with two string fields:\n- "titl'
+#30 TYPESAFE turn="Brief kind: scout (report only)\n\n## Captain's intent\nUse /tdd to describe how the lab README is tested. INTENTSECTIONMARKER\n\n## Firstmate spec\nReply b"
+#31 MODEL messages=23 skill_tools=[] native_catalog_descs=['OPCATALOGDESC', 'PROJTDDDESC', 'PROJZEBRADESC'] history_kept=True
+      last user len=14214 full_zebra_body=True head='<active-skill name="zebra-lab" mode="inline">\n---\nname: zebra-lab\ndescription: PROJZEBRADESC steering skill about zebra migrations in the lab.\n---\n# Zebra\nZEBRA_SKILL_BODY_MARKER\nZZZZZZZZZZZZZZZZZZZZZ'
+      last user len=31372 full_zebra_body=False head='\u2063FIRSTMATE_OP: v1 launch-brief: # Current worker role contract\nYou are a crewmate: an autonomous worker agent managed by firstmate.\nThis section establishes your current identity before every project '
+binding generation: s1796327817.96849.9453 enabled: True has skill_picker: True
+top-level session logs: ['7302c58a-4c7a-43e3-8077-1f4dcb14a7d5']
+launch.yml skill rows: present
+preset backups left: 1
+=== opt-in typed turn
+#32 TYPESAFE turn='zebra migration after opting back in'
+#33 MODEL messages=25 skill_tools=[] native_catalog_descs=['OPCATALOGDESC', 'PROJTDDDESC', 'PROJZEBRADESC'] history_kept=True
+      last user len=144 full_zebra_body=False head='<active-skill name="zebra-lab" mode="continue">Continue applying active skill \'zebra-lab\' already loaded earlier in this session.</active-skill>'
+      last user len=36 full_zebra_body=False head='zebra migration after opting back in'
+binding generation: s1796327817.96849.9453 enabled: True has skill_picker: True
+top-level session logs: ['7302c58a-4c7a-43e3-8077-1f4dcb14a7d5']
+launch.yml skill rows: present
+preset backups left: 1
+=== same-mode resume
+relaunched s3b harness=dsh from=dsh model=deepseek/deepseek-v4-flash effort=default backend=tmux endpoint=firstmate:fm-s3b worktree=$LAB/ophome/.treehouse/proj-1727f1/1/proj
+#34 MODEL messages=1 skill_tools=[] native_catalog_descs=[] history_kept=False
+      last user len=6419 full_zebra_body=False head='Create a compact session recap from the activity excerpt below.\nUse the user\'s language and describe the work and its current outcome accurately.\nReturn one JSON object with two string fields:\n- "titl'
+#35 TYPESAFE turn="Brief kind: scout (report only)\n\n## Captain's intent\nUse /tdd to describe how the lab README is tested. INTENTSECTIONMARKER\n\n## Firstmate spec\nReply b"
+#36 MODEL messages=27 skill_tools=[] native_catalog_descs=['OPCATALOGDESC', 'PROJTDDDESC', 'PROJZEBRADESC'] history_kept=True
+      last user len=14214 full_zebra_body=True head='<active-skill name="zebra-lab" mode="inline">\n---\nname: zebra-lab\ndescription: PROJZEBRADESC steering skill about zebra migrations in the lab.\n---\n# Zebra\nZEBRA_SKILL_BODY_MARKER\nZZZZZZZZZZZZZZZZZZZZZ'
+      last user len=31822 full_zebra_body=False head='\u2063FIRSTMATE_OP: v1 launch-brief: # Current worker role contract\nYou are a crewmate: an autonomous worker agent managed by firstmate.\nThis section establishes your current identity before every project '
+binding generation: s1796327817.96849.9453 enabled: True has skill_picker: True
+top-level session logs: ['7302c58a-4c7a-43e3-8077-1f4dcb14a7d5']
+launch.yml skill rows: present
+preset backups left: 1
+#37 TYPESAFE turn='zebra migration after same mode resume'
+#38 MODEL messages=29 skill_tools=[] native_catalog_descs=['OPCATALOGDESC', 'PROJTDDDESC', 'PROJZEBRADESC'] history_kept=True
+      last user len=144 full_zebra_body=False head='<active-skill name="zebra-lab" mode="continue">Continue applying active skill \'zebra-lab\' already loaded earlier in this session.</active-skill>'
+      last user len=38 full_zebra_body=False head='zebra migration after same mode resume'
+binding generation: s1796327817.96849.9453 enabled: True has skill_picker: True
+top-level session logs: ['7302c58a-4c7a-43e3-8077-1f4dcb14a7d5']
+launch.yml skill rows: present
+preset backups left: 1
+=== detail
+#31: catalog in system/tools: []
+   history msg18/23 role=user carries catalog desc; head={"role": "user", "content": [{"type": "text", "text": "\u2063FIRSTMATE_OP: v1 launch-brief: # Current worker role contract\nYou are a crewmate: an autonomous worker agent managed by firstmate.\nThis s
+#36: catalog in system/tools: []
+   history msg18/27 role=user carries catalog desc; head={"role": "user", "content": [{"type": "text", "text": "\u2063FIRSTMATE_OP: v1 launch-brief: # Current worker role contract\nYou are a crewmate: an autonomous worker agent managed by firstmate.\nThis s
+#38: catalog in system/tools: []
+   history msg18/29 role=user carries catalog desc; head={"role": "user", "content": [{"type": "text", "text": "\u2063FIRSTMATE_OP: v1 launch-brief: # Current worker role contract\nYou are a crewmate: an autonomous worker agent managed by firstmate.\nThis s
+#30 relaunch-brief selection text: steer_included=True boilerplate_excluded=True len=265
+Brief kind: scout (report only)
+
+## Captain's intent
+Use /tdd to describe how the lab README is tested. INTENTSECTIONMARKER
+
+## Firstmate spec
+Reply briefly. SPECSECTIONMARKER
+
+Egress needs: []
+
+### Out of scope
+
+Please use /zebra-lab for the zebra migration check.
+#35 relaunch-brief selection text: steer_included=True boilerplate_excluded=True len=265
+Brief kind: scout (report only)
+
+## Captain's intent
+Use /tdd to describe how the lab README is tested. INTENTSECTIONMARKER
+
+## Firstmate spec
+Reply briefly. SPECSECTIONMARKER
+
+Egress needs: []
+
+### Out of scope
+
+Please use /zebra-lab for the zebra migration check.

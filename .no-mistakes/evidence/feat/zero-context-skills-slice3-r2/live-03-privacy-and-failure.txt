@@ -1,0 +1,25 @@
+=== never-send literal in a typed prompt
+#20 MODEL /anthropic/v1/messages messages=11
+   msg9 assistant len=9 markers=[] head='LABREPLY5'
+   msg10 user len=1054 markers=['skill-picker-notice'] head='<skill-picker-notice status="degraded">\nLocal degraded skill selection (degraded_privacy: brief text matches $FM_HOME/config/dispatch-never-send line 1). Remote classifier unavailable; check applica'
+   msg10 user len=43 markers=[] head='zebra migration for SECRETLITERALXYZ please'
+   catalog leak in system/tools: []
+=== doorbell naming another task inbox
+#21 TYPESAFE turn=': Firstmate instruction waiting: \'other-task.inbox/001.msg\' in "$FM_TASK_INBOX" - act' active=[]
+#22 MODEL /anthropic/v1/messages messages=13
+   msg11 assistant len=9 markers=[] head='LABREPLY6'
+   msg12 user len=85 markers=[] head=': Firstmate instruction waiting: \'other-task.inbox/001.msg\' in "$FM_TASK_INBOX" - act'
+   catalog leak in system/tools: []
+=== picker cannot write its state
+#23 MODEL /anthropic/v1/messages messages=15
+   msg13 assistant len=9 markers=[] head='LABREPLY8'
+   msg14 user len=218 markers=['skill-picker-notice'] head='<skill-picker-notice status="degraded">\nSkill selection failed for this turn and native skill discovery is disabled. Proceed without selected skills and tell the operator if a skill was expected.\n</skill-picker-notice>'
+   msg14 user len=35 markers=[] head='zebra migration while picker broken'
+   catalog leak in system/tools: []
+=== picker recovered
+#24 TYPESAFE turn='zebra migration after picker recovery' active=[]
+#25 MODEL /anthropic/v1/messages messages=17
+   msg15 assistant len=9 markers=[] head='LABREPLY9'
+   msg16 user len=14214 markers=['ZEBRA_SKILL_BODY_MARKER', 'ZEBRA_TAIL_MARKER'] head='<active-skill name="zebra-lab" mode="inline">\n---\nname: zebra-lab\ndescription: PROJZEBRADESC steering skill about zebra migrations in the lab.\n---\n# Zebra\nZEBRA_SKILL_BODY_MARKER\nZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ'
+   msg16 user len=37 markers=[] head='zebra migration after picker recovery'
+   catalog leak in system/tools: []
