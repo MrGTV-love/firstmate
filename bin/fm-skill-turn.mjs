@@ -2,7 +2,7 @@
 // Per-turn zero-context skill picker CLI for Firstmate (Claude Code, omp, and future adapters).
 // Usage:
 //   node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>
-//        --harness <claude|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]
+//        --harness <claude|claude-proxy|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]
 //        [--config-dir <dir>] [--state-dir <dir>] [--overflow-dir <dir>] [--cache <path>]
 //        [--no-cache] [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]
 //        [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>]
@@ -15,7 +15,7 @@
 //
 // --force-privacy-degraded <reason> makes the turn local only: no provider request is built or
 // sent, and the turn takes the degraded_privacy path with the given reason. The caller uses it
-// when it could not prepare safe prompt text, and then passes an empty prompt.
+// when it could not prepare safe text for part of the prompt, and leaves that part out.
 //
 // --request-identity-sha256 <64-hex> stands for the prompt in the idempotency hash. The caller
 // gives the digest of the original host input when the prompt text it passes can differ between
@@ -46,12 +46,15 @@
 //   Stage 4:  Delivery-time realpath + narrow-root + SHA-256 revalidation inside selectTurn(),
 //             compaction-aware inline deduplication, and atomic 0600 session-state commit.
 //             With --harness claude the whole context stays within 9,500 characters: bodies
-//             that do not fit become delivery="read_required" pointers (largest first), then
+//             that do not fit become delivery="read_required" pointers (largest net reduction
+//             first, skipping bodies already shorter than their pointer), then
 //             near-miss notices are dropped, continue stubs become one shared name list,
 //             the degraded notice names fewer skills, and last a bounded summary keeps the
 //             degraded reason and writes a private 0600 overflow manifest with every
 //             deactivated, selected (plus SKILL.md path), and refused skill name whenever it
 //             names a selected or refused skill or omits any name.
+//             With --harness claude-proxy (TeamClaude wire injection) or --harness omp,
+//             full SKILL.md bodies are delivered inline without the 9,500-character hook cap.
 //             A skill refused at delivery is named, with its reason code, in a refused notice.
 //
 // Exit codes: 0 on success/degraded/refused_source, 2 on turn_id conflict, 1 on usage/fatal error.
@@ -107,16 +110,32 @@ const ALIAS_EXPANSIONS = [
   [/\bkv\b/i, ' cloudflare kv '],
 ];
 
-const MANDATORY_WAKE_PATTERNS = [
-  { re: /\bstale:/i, skills: ['stuck-crewmate-recovery'] },
-  { re: /\bcheck:/i, skills: ['check-result-handling'] },
-  { re: /\bprocevent\b/i, skills: ['process-event-sources'] },
-  { re: /\bask-user\b/i, skills: ['ask-user-authority', 'validation-supervision'] },
-  { re: /\bsecondmate\b/i, skills: ['secondmate-provisioning'] },
-  { re: /\b(MISSING|MISSING_MANUAL|NEEDS_GH_AUTH|FLEET_SYNC|SECONDMATE_SYNC|STARTUP_MEMORY_BUDGET)\b/, skills: ['bootstrap-diagnostics'] },
-  { re: /\bno-mistakes\b/i, skills: ['no-mistakes'] },
-  { re: /\b(quota-axi|spendPriority)\b/i, skills: ['quota-axi', 'quota-array-dispatch'] },
-];
+const DEFAULT_MAX_RETAINED_TURNS = 200;
+const MAX_RETAINED_TURNS = (() => {
+  if (process.env.FM_TEST_SEAM === '1' && process.env.FM_SKILL_MAX_TURNS) {
+    const n = Number.parseInt(process.env.FM_SKILL_MAX_TURNS, 10);
+    if (Number.isInteger(n) && n >= 1 && n <= DEFAULT_MAX_RETAINED_TURNS) return n;
+  }
+  return DEFAULT_MAX_RETAINED_TURNS;
+})();
+
+function compileMandatoryTriggers(rawTriggers) {
+  if (!Array.isArray(rawTriggers)) return [];
+  const compiled = [];
+  for (const entry of rawTriggers) {
+    if (!entry || typeof entry.pattern !== 'string' || !Array.isArray(entry.skills)) continue;
+    try {
+      compiled.push({
+        id: String(entry.id || ''),
+        re: new RegExp(entry.pattern, typeof entry.flags === 'string' ? entry.flags : ''),
+        skills: entry.skills,
+      });
+    } catch {
+      // Skip invalid pattern entries rather than crashing turn selection
+    }
+  }
+  return compiled;
+}
 
 function sha256(text) {
   return createHash('sha256').update(String(text), 'utf8').digest('hex');
@@ -282,6 +301,47 @@ function ownKeyMap(value) {
   return Object.assign(Object.create(null), value && typeof value === 'object' ? value : {});
 }
 
+const HANDOFF_MAGIC = 'FM-SKILL-INJECT-V1\n';
+const MAX_HANDOFF_BYTES = 512 * 1024;
+
+function writeHandoffPayloadAtomic(handoffDir, renderedContext) {
+  const payload = `${HANDOFF_MAGIC}${renderedContext}`;
+  const payloadBytes = Buffer.byteLength(payload, 'utf8');
+  if (payloadBytes > MAX_HANDOFF_BYTES) {
+    throw new Error(`Refusing handoff write exceeding ${MAX_HANDOFF_BYTES} bytes (${payloadBytes} bytes)`);
+  }
+  const nonce = randomBytes(16).toString('hex');
+  fs.mkdirSync(handoffDir, { recursive: true, mode: 0o700 });
+  const dirStat = fs.lstatSync(handoffDir);
+  if (!dirStat.isDirectory() || dirStat.isSymbolicLink() || (dirStat.mode & 0o077) !== 0) {
+    throw new Error(`Refusing handoff write into unsafe directory: ${handoffDir}`);
+  }
+  const finalPath = path.join(handoffDir, `skill-inject-${nonce}.txt`);
+  const tmpPath = path.join(handoffDir, `.skill-inject-${nonce}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`);
+  try {
+    fs.writeFileSync(tmpPath, payload, { mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmpPath, finalPath);
+  } catch (err) {
+    try { fs.rmSync(tmpPath, { force: true }); } catch {}
+    throw err;
+  }
+  return `<!-- tc-zero-ctx-skill-inject:${nonce} -->`;
+}
+
+const trimmedSessions = new WeakSet();
+
+function trimReplayWindow(session) {
+  while (session.turn_order.length > MAX_RETAINED_TURNS) {
+    const evicted = session.turn_order.shift();
+    const oldRec = session.turns_by_id[evicted];
+    if (oldRec && typeof oldRec.request_sha256 === 'string') {
+      session.evicted_turn_hashes[evicted] = oldRec.request_sha256;
+    }
+    delete session.turns_by_id[evicted];
+    trimmedSessions.add(session);
+  }
+}
+
 function readSessionState(sessionFile) {
   if (!fs.existsSync(sessionFile)) {
     return {
@@ -290,18 +350,28 @@ function readSessionState(sessionFile) {
       injected_skills: ownKeyMap(),
       prior_turns: [],
       turns_by_id: ownKeyMap(),
+      turn_order: [],
+      evicted_turn_hashes: ownKeyMap(),
       compaction_epoch: 0,
     };
   }
   const parsed = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
-  return {
+  const turnsById = ownKeyMap(parsed.turns_by_id);
+  const turnOrder = Array.isArray(parsed.turn_order)
+    ? parsed.turn_order.filter((k) => typeof k === 'string' && Object.hasOwn(turnsById, k))
+    : Object.keys(turnsById);
+  const session = {
     schema_version: 1,
     active_skills: Array.isArray(parsed.active_skills) ? parsed.active_skills : [],
     injected_skills: ownKeyMap(parsed.injected_skills),
     prior_turns: Array.isArray(parsed.prior_turns) ? parsed.prior_turns : [],
-    turns_by_id: ownKeyMap(parsed.turns_by_id),
+    turns_by_id: turnsById,
+    turn_order: turnOrder,
+    evicted_turn_hashes: ownKeyMap(parsed.evicted_turn_hashes),
     compaction_epoch: Number.isInteger(parsed.compaction_epoch) ? parsed.compaction_epoch : 0,
   };
+  trimReplayWindow(session);
+  return session;
 }
 
 function writeSessionStateAtomic(sessionFile, session) {
@@ -669,16 +739,20 @@ export async function selectTurn(req, opts = {}) {
       ? canonicalBaseRequestHash({ ...req, request_identity_sha256: req.doorbell_identity_sha256 })
       : null;
     const priorRecord = Object.hasOwn(session.turns_by_id, req.turn_id) ? session.turns_by_id[req.turn_id] : null;
+    const evictedHash = !priorRecord && Object.hasOwn(session.evicted_turn_hashes, req.turn_id)
+      ? session.evicted_turn_hashes[req.turn_id]
+      : null;
     const matchesPrior =
       priorRecord &&
       (priorRecord.request_sha256 === reqHash ||
         (Boolean(priorRecord.doorbell_sha256) &&
           priorRecord.doorbell_sha256 === doorbellHash &&
           (priorRecord.record_unopened === true || req.request_identity_unopened === true)));
-    if (priorRecord && !matchesPrior) {
+    if ((priorRecord && !matchesPrior) || evictedHash !== null) {
+      if (trimmedSessions.has(session)) writeSessionStateAtomic(sessionFile, session);
       return {
         status: 'conflict',
-        reason: 'turn_id_reused_with_modified_base_request',
+        reason: evictedHash !== null ? 'turn_id_evicted_from_replay_window' : 'turn_id_reused_with_modified_base_request',
         turn_id: req.turn_id,
         idempotent_replay: false,
         active_skills: [],
@@ -742,12 +816,25 @@ export async function selectTurn(req, opts = {}) {
         return degraded ? degradedBannerText(fields.base_status, fields.reason, names, index.skills, unloadedShown, loadedShown) : null;
       };
       const render = () => summary?.text ?? renderDeliveries(deliveries, nearMiss, banner(), deactivated, unloadedShown !== Infinity, refused);
-      if (req.harness === 'claude') {
+      const needsHandoffBudget = Boolean(opts.handoffDir);
+      const overBudget = () => {
+        if (req.harness === 'claude' && render().length > CLAUDE_CONTEXT_BUDGET) return true;
+        if (needsHandoffBudget && Buffer.byteLength(`${HANDOFF_MAGIC}${render()}`, 'utf8') > MAX_HANDOFF_BYTES) return true;
+        return false;
+      };
+      if (req.harness === 'claude' || needsHandoffBudget) {
         // Each step makes the whole context smaller; a step repeats until the context fits or
         // the step has nothing left to do. Only a body that stays inline is recorded as injected.
+        // Savings are measured in the unit of the budget: characters for Claude, bytes for a handoff.
+        const size = (text) => (req.harness === 'claude' ? text.length : Buffer.byteLength(text, 'utf8'));
+        const inlineSaving = (d) =>
+          size(`<active-skill name="${d.name}" mode="inline">\n${d.body}\n</active-skill>`) -
+          size(`<active-skill name="${d.name}" delivery="read_required" path="${d.realpath}">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at ${d.realpath} with the Read tool before acting.</active-skill>`);
         const shrinkSteps = [
           () => {
-            const largest = deliveries.filter((d) => d.mode === 'inline').sort((a, b) => b.body.length - a.body.length)[0];
+            const largest = deliveries
+              .filter((d) => d.mode === 'inline' && inlineSaving(d) > 0)
+              .sort((a, b) => inlineSaving(b) - inlineSaving(a))[0];
             if (largest) largest.mode = 'read_required';
             return Boolean(largest);
           },
@@ -798,15 +885,21 @@ export async function selectTurn(req, opts = {}) {
           },
         ];
         for (const shrink of shrinkSteps) {
-          while (render().length > CLAUDE_CONTEXT_BUDGET && shrink()) {}
+          while (overBudget() && shrink()) {}
         }
-      }
-      for (const d of deliveries) {
-        if (d.mode === 'inline') session.injected_skills[d.name] = { content_sha256: d.content_sha256, turn_id: req.turn_id };
       }
       const renderedContext = render();
       if (req.harness === 'claude' && renderedContext.length > CLAUDE_CONTEXT_BUDGET) {
         throw new Error(`rendered context is ${renderedContext.length} characters, over the ${CLAUDE_CONTEXT_BUDGET} limit`);
+      }
+      let handoffMarker = null;
+      if (opts.handoffDir && renderedContext) {
+        handoffMarker = writeHandoffPayloadAtomic(opts.handoffDir, renderedContext);
+      }
+      // Record inline delivery only after the handoff payload (when used) is durably written,
+      // and never when a bounded overflow summary replaced inline bodies with read instructions.
+      for (const d of deliveries) {
+        if (!summary && d.mode === 'inline') session.injected_skills[d.name] = { content_sha256: d.content_sha256, turn_id: req.turn_id };
       }
       return {
         ...fields,
@@ -816,6 +909,7 @@ export async function selectTurn(req, opts = {}) {
         deactivated_skills: deactivated,
         degraded_banner: banner(),
         ...(summary?.manifestPath ? { overflow_manifest_path: summary.manifestPath } : {}),
+        ...(handoffMarker ? { handoff_marker: handoffMarker } : {}),
         deliveries: deliveries.map(({ body, ...rest }) => ({ ...rest, chars: rest.mode === 'inline' ? body.length : 112 })),
         refused,
         rendered_context: renderedContext,
@@ -863,6 +957,8 @@ export async function selectTurn(req, opts = {}) {
         targets: targets.map(({ name, entry_path, realpath, content_sha256, refusal }) => ({ name, entry_path, realpath, content_sha256, refusal })),
         fields: { ...fields, deactivated_skills: result.deactivated_skills },
       };
+      session.turn_order.push(req.turn_id);
+      trimReplayWindow(session);
       writeSessionStateAtomic(sessionFile, session);
       return { ...result, idempotent_replay: false };
     };
@@ -888,7 +984,8 @@ export async function selectTurn(req, opts = {}) {
     const bm25Hits = bm25.search(prompt, index.skills.length);
     const bm25HitSet = new Set(bm25Hits.map((h) => h.skill.name));
     const wakeHints = [];
-    for (const r of MANDATORY_WAKE_PATTERNS) {
+    const mandatoryTriggers = compileMandatoryTriggers(index.mandatory_triggers);
+    for (const r of mandatoryTriggers) {
       if (r.re.test(prompt)) {
         for (const skName of r.skills) {
           if (byName.has(skName) && !wakeHints.includes(skName)) wakeHints.push(skName);
@@ -1128,8 +1225,8 @@ function printHelp() {
   process.stdout.write(
     'Usage:\n' +
     '  node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>\n' +
-    '       --harness <claude|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]\n' +
-    '       [--config-dir <dir>] [--state-dir <dir>] [--overflow-dir <dir>] [--cache <path>]\n' +
+    '       --harness <claude|claude-proxy|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]\n' +
+    '       [--config-dir <dir>] [--state-dir <dir>] [--overflow-dir <dir>] [--handoff-dir <dir>] [--cache <path>]\n' +
     '       [--no-cache] [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]\n' +
     '       [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>]\n' +
     '       [--doorbell-identity-sha256 <64-hex>] [--request-identity-unopened] < turn.json\n' +
@@ -1156,6 +1253,7 @@ function parseCliArgs(argv) {
     configDir: null,
     stateDir: null,
     overflowDir: null,
+    handoffDir: null,
     cachePath: null,
     profile: null,
     forcePrivacyDegraded: null,
@@ -1178,6 +1276,7 @@ function parseCliArgs(argv) {
     else if (a === '--config-dir') opts.configDir = argv[++i];
     else if (a === '--state-dir') opts.stateDir = argv[++i];
     else if (a === '--overflow-dir') opts.overflowDir = argv[++i];
+    else if (a === '--handoff-dir') opts.handoffDir = argv[++i];
     else if (a === '--cache') opts.cachePath = argv[++i];
     else if (a === '--no-cache') opts.useCache = false;
     else if (a === '--profile') opts.profile = argv[++i];
@@ -1252,6 +1351,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
           configDir: opts.configDir,
           stateDir,
           overflowDir: opts.overflowDir,
+          handoffDir: opts.handoffDir,
           cachePath: opts.cachePath,
           useCache: opts.useCache,
           extraRoots: opts.extraRoots,

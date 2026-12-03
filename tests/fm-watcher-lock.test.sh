@@ -927,8 +927,8 @@ leave_dead_link_locks() {  # <state> <lock>...
   ' _ "$LIB" "$@" >/dev/null 2>&1 &
   holder=$!
   i=0
-  while [ "$i" -lt 50 ] && [ ! -s "$last/pid" ]; do
-    sleep 0.02
+  while [ "$i" -lt 250 ] && [ ! -s "$last/pid" ] && is_live_non_zombie "$holder"; do
+    sleep 0.04
     i=$((i + 1))
   done
   [ -s "$last/pid" ] || fail "dead link-lock owner did not publish its pid"

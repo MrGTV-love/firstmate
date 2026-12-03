@@ -146,16 +146,25 @@ fm_pr_ready_reconcile_secs() {
 # fm_posix_python: 0 when python3 is a POSIX interpreter able to run
 # fm-duration.py's process-group runners. A native Windows python3 on a Git Bash
 # PATH is not, so callers fall back instead of failing every read. The answer is
-# kept for the rest of this shell.
+# exported alongside the resolved python3 path (anchored to $PWD when PATH yields
+# a relative one) so child shells reuse it until that path changes.
 fm_posix_python() {
-  if [ -z "${_FM_POSIX_PYTHON:-}" ]; then
-    _FM_POSIX_PYTHON=0
-    if command -v python3 >/dev/null 2>&1 \
+  local resolved
+  resolved=$(command -v python3 2>/dev/null || true)
+  case "$resolved" in
+    ''|/*) ;;
+    *) resolved="$PWD/$resolved" ;;
+  esac
+  if { [ "${_FM_POSIX_PYTHON:-}" != yes ] && [ "${_FM_POSIX_PYTHON:-}" != no ]; } \
+    || [ "$resolved" != "${_FM_POSIX_PYTHON_BIN:-}" ]; then
+    export _FM_POSIX_PYTHON=no
+    export _FM_POSIX_PYTHON_BIN="$resolved"
+    if [ -n "$resolved" ] \
       && python3 -c 'import os, sys; sys.exit(os.name != "posix")' >/dev/null 2>&1; then
-      _FM_POSIX_PYTHON=1
+      export _FM_POSIX_PYTHON=yes
     fi
   fi
-  [ "$_FM_POSIX_PYTHON" = 1 ]
+  [ "${_FM_POSIX_PYTHON:-}" = yes ]
 }
 
 # fm_progress_check <record> <pid> <no-progress-seconds> [path...]: fm-duration.py
@@ -362,6 +371,70 @@ fm_timeout_free_fd() {
     fd=$((fd + 1))
   done
   return 1
+}
+
+# fm_nap_open [dir]: open FM_NAP_FD on a FIFO that is unlinked at once and that
+# nothing writes, so a timed read of it is a wait that starts no process. Fails,
+# with FM_NAP_FD empty, where no FIFO can be made; fm_nap_half then sleeps.
+# Children started later inherit the descriptor; it holds no data and no end of
+# file, and fm_timeout_free_fd passes over it. A caller whose cleanup can run
+# from a trap inside the read disarms the read's deadline first, as
+# watcher_cleanup (bin/fm-watch.sh) does.
+fm_nap_open() {
+  local nap_dir
+  FM_NAP_FD=
+  nap_dir=$(mktemp -d "${1:-${TMPDIR:-/tmp}}/.fm-nap.XXXXXX" 2>/dev/null) || return 1
+  if ! { mkfifo -m 600 "$nap_dir/f" && FM_NAP_FD=$(fm_timeout_free_fd 20) \
+    && eval "exec $FM_NAP_FD<>\"\$nap_dir/f\""; } 2>/dev/null; then
+    FM_NAP_FD=
+  fi
+  rm -rf -- "$nap_dir"
+  [ -n "$FM_NAP_FD" ]
+}
+
+# fm_nap_half: wait about half a second for a poll loop and set FM_NAP_HALVES to
+# the half seconds it waited. A loop that slept `sleep 0.5` on every pass started
+# two processes a second for as long as it waited (a parked supervision host:
+# 117 a minute for each home, 2026-12-02, Mac-Studio). With FM_NAP_FD open the
+# wait is a timed read: half a second where bash takes a fraction (4 and later),
+# and one whole second on bash 3.2, whose read takes whole seconds only. A read
+# that comes back without having waited (a descriptor that went bad) is slept
+# out instead; on bash 3.2, where that is read from a SECONDS that did not move,
+# the second such read in a row closes the descriptor (one alone can be a clock
+# step), and on bash 4 and later the first does. After that every nap is the
+# sleep it replaced.
+fm_nap_half() {
+  local nap_rc=0 before=$SECONDS
+  # shellcheck disable=SC2034 # Read by the caller's loop.
+  FM_NAP_HALVES=1
+  if [ -n "${FM_NAP_FD:-}" ]; then
+    if [ "${BASH_VERSINFO[0]:-3}" -ge 4 ]; then
+      # measured: value=0.5 date=2026-12-02 host=Mac-Studio margin=1.0 (a wait length, not a bound on work: the nap replaces the park loop's sleep 0.5, and nothing writes the FIFO, so the read waits the whole value)
+      IFS= read -r -t 0.5 -u "$FM_NAP_FD" _ 2>/dev/null || nap_rc=$?
+      [ "$nap_rc" -le 128 ] || return 0
+    else
+      # measured: value=1 date=2026-12-02 host=Mac-Studio margin=1.0 (a wait length, not a bound on work: bash 3.2 reads take whole seconds, so this nap is two of the half seconds above)
+      IFS= read -r -t 1 -u "$FM_NAP_FD" _ 2>/dev/null || nap_rc=$?
+      # shellcheck disable=SC2034
+      FM_NAP_HALVES=2
+      if [ "$SECONDS" != "$before" ]; then
+        _FM_NAP_STILL=0
+        return 0
+      fi
+      # shellcheck disable=SC2034
+      FM_NAP_HALVES=1
+      _FM_NAP_STILL=$((${_FM_NAP_STILL:-0} + 1))
+      if [ "$_FM_NAP_STILL" -lt 2 ]; then
+        sleep 0.5
+        return 0
+      fi
+    fi
+    eval "exec $FM_NAP_FD<&-" 2>/dev/null || true
+    FM_NAP_FD=
+    # shellcheck disable=SC2034
+    FM_NAP_HALVES=1
+  fi
+  sleep 0.5
 }
 
 # fm_timeout_open_status <prefix>: make a status file, open a write and a read

@@ -116,7 +116,7 @@ Each effective `FM_HOME` contains private operational directories.
 - The [pool-copy prune](#pool-copy-prune-after-a-merge-fm_merge_prune) record `state/<id>.merge-prune` with its locks, and the task's outcome log `data/<id>/merge-prune.log` with any preserved records under `data/<id>/merge-prune-preserved/`.
 - The automatic Lavish listener sweep's retirement record `state/lavish-auto-retire.log` and persistent watcher deadline `state/.lavish-auto-retire-next`.
 - The ready-PR registration pass's single-flight lock, rotating `state/.pr-ready-reconcile/cursor`, and per-task refusal markers `state/.pr-ready-reconcile/<id>.refused` are owned by `bin/fm-pr-ready-reconcile.sh`; `bin/fm-teardown.sh` removes each task's refusal marker, and deleting a marker only makes the next pass retry that task.
-- The [standing GitHub caller accounting](#standing-github-caller-accounting) owner's private directory `state/github-accounting/` and the watcher's failed-start marker `state/.github-accounting-start-failed`.
+- The [standing GitHub caller accounting](#standing-github-caller-accounting) owner's private directory `state/github-accounting/` (relocated under [host scope](#standing-github-caller-accounting)) and the watcher's failed-start marker `state/.github-accounting-start-failed`.
 - The [TypeSafe account-health](#typesafe-account-health) record `state/.typesafe-health` with its lock, and persistent watcher probe deadline `state/.typesafe-health-next`.
 - The [host memory admission](#host-memory-admission) readings `state/memory-readings.jsonl` and, in the root home only, the alarm episode marker `state/.memory-alarmed`, calibration record `state/.memory-calibration.json` and alarm baseline `state/.memory-baseline.json`, all owned by `bin/fm-mem-guard.sh`; `bin/fm-watch.sh` owns the persistent probe deadline `state/.memory-health-next` and surfaced-row marker `state/.seen-memory-health`.
 - Parent-owned secondmate pending-reply records under `state/pending-replies/` (`bin/fm-pending-reply-lib.sh`).
@@ -1032,6 +1032,12 @@ A recorded PR head that is not a local object in the task's copy cannot be compa
 Commit inspection is limited to recorded ship copies; archive bundles, stashes, recovery refs, canonical-PR landing in another repository, captured-answer routing proofs, and cross-home aggregation are not covered.
 The collector does not establish slot ownership or merge-commit delivery; its nonmerge patch comparison cannot prove merge-only content.
 
+`--heartbeat` without `--check-in` first tries the home-input snapshot (`fm-fleet-home-input.v1`) that [`bin/fm-home-summary-refresh.sh`](../bin/fm-home-summary-refresh.sh) shares as `state/.home-input.json`; every other collection reads a fresh one.
+Reuse requires a valid regular non-symlink file for this home and its current backlog path, a `generated_epoch` that is not in the future and is at most `FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE` seconds old (default 360), and the same task IDs and spawn generations as the live `state/*.meta` records, none of them a symlink or unreadable; any miss falls back to a fresh read.
+A reused snapshot's backlog contents and worker observations can therefore be as old as that bound.
+Heartbeat JSON reports `home_input_source` (`cached` or `fresh`) and `home_input_generated_epoch`, which is `null` when a fresh read supplies no epoch.
+The refresh stages its files in the private `state/.home-summary-stage/` directory, and its script header owns publication and the cleanup of files left by a killed refresh.
+
 On each polling iteration, the watcher starts the reconciler as a detached helper when the ledger is missing and every `FM_OPEN_LOOPS_INTERVAL` seconds thereafter (default 600), before the ordinary signal and maintenance phases, so a slow scan cannot stall the liveness beacon.
 The ledger wake normally follows the signal scan.
 After three consecutive signal wakes defer maintenance, the watcher resumes maintenance first; `state/.prelude-progress` preserves the next stage across early wakes, and the deferral debt clears only after ledger surfacing, reconciliation, reply, liveness, relaunch, stall, process-event, recovery, inactive-outcome, and all due checks have run.
@@ -1237,14 +1243,18 @@ Focused regressions are in [`tests/fm-gh-rest.test.sh`](../tests/fm-gh-rest.test
 
 [`bin/fm-github-accounting.py`](../bin/fm-github-accounting.py)'s header and `--help` own the observer's launch/stop commands, private state format, cadences, retention, and argument projection.
 It does not wrap, throttle, or change GitHub callers or the sweep quota floor above.
-A primary home's watcher runs the owner's idempotent `start` as a detached, single-flight helper (`github_accounting_tick` in `bin/fm-watch.sh`) on each cycle in which the process the owner published in `owner.lock` is not alive, so a reboot or a crash recovers at the next cycle and a running owner is left alone; a secondmate or disposable lab home never starts it.
+A primary home's watcher runs the owner's idempotent `start` as a detached, single-flight helper (`github_accounting_tick` in `bin/fm-watch.sh`) on each cycle in which the process the owner published in `owner.lock` is not alive, so a reboot or a crash recovers at the next cycle and a running owner is left alone unless its recorded code differs, as described below; a secondmate or disposable lab home never starts it.
 While that process is alive the watcher skips the `start`, which is a `python3` launch, and asks it anyway at the first cycle a minute or more after its last ask, because another process can take the owner's pid after a crash.
 A plain `stop` therefore lasts until the next cycle: set `FM_GITHUB_ACCOUNTING=0` in the watcher's environment first to keep the observer off.
 A `start` that meets a held lock, such as a running `records` or `prune` or another `start`, starts nothing and exits 75 (busy); the watcher raises no wake, leaves the marker below unchanged, and asks again at its next cycle.
 Any other failed `start` raises one `check: github-accounting owner failed to start` wake.
 `state/.github-accounting-start-failed` then holds further attempts to one per hour, without another wake, until a `start` succeeds and removes it.
 An owner that starts and then dies is restarted at the next cycle and raises no wake; `start` reports only a failure to reach readiness.
-A detached owner's stderr appends to `state/github-accounting/owner.log`, which `start` trims to its newest 32 KiB before a launch once it passes 64 KiB.
+A detached owner's stderr appends to `state/github-accounting/owner.log`, which `start` before a launch and the owner on its 15-second quota tick trim to the newest 32 KiB once it passes 64 KiB, and which is refused when it is a symlink or not a regular file.
+The owner records a SHA-256 of its code in `owner.lock` as `code_sha256`, exits cleanly with `action=code-rollover` when that digest changes, and `start` replaces a live owner whose non-empty recorded digest differs from the current one.
+On Darwin with the system `ps` first on `PATH` and `FM_GITHUB_ACCOUNTING_FORCE_PS` unset, empty, or `0`, the owner reads the process table in-process through `bin/fm-proc-info.py` (reporting only the kernel short name for another user's process (even when the owner runs as root), a zombie, or a process whose arguments or identity it cannot confirm, and falling back to `ps` on a custom `ps` or on any helper or table-read error).
+Setting `FM_GITHUB_ACCOUNTING_HOST_SCOPE=1` with `FM_STATE_OVERRIDE` unset or empty selects `${XDG_STATE_HOME:-~/.local/state}/firstmate/github-accounting` in place of `state/github-accounting/` for the observer's private files, including `owner.lock` and `owner.log`, without migrating prior per-home files.
+The watcher starts and probes the owner in that same directory, and its failed-start marker stays under `state/`.
 Its selected quota source is the REST `rate_limit` endpoint's `resources.graphql` body through `gh-axi`, not the enforcing response headers used by the sweeps.
 That source was explicitly selected instead of the original GraphQL-query/header proposal; a returned REST counter does not establish agreement between counter shards.
 A `process` row holds a locally sampled caller chain at its first sighting; while successful scans still list that identity, the owner renews the saved sanitized projection in one fresh `process` row once the latest row is 24 hours old.
@@ -1259,8 +1269,8 @@ Prune keeps each ended epoch's latest `process` row while its matching `process_
 That last `process` row can therefore outlive 48 hours by up to its 24-hour renewal interval, or by the failed-scan gap that delayed its end row, at most another 48 hours.
 No row is written per scan, and a failed scan ends nothing or renews nothing, so a `process_end` time can follow the real end by the failed or missing scans that `sampling` rows report.
 A caller still alive when the observer stops has no `process_end` row, nor has one that ends while no owner runs, so a retained `process` row with no matching end row shows a first sighting, a renewal or a stop, and not how long the caller lived afterward; a new owner records a caller it finds alive as a new `process` row.
-At a normal stop the owner writes one fresh `process` row for each caller it has not seen end, with the saved projection and `first_observed_at` and no `process_end` row, because a stop does not show that a caller departed.
-That row's `observed_at` is the stop time, not a new sighting: the same run's `owner` row with `action=stop` marks that time, and the caller may have ended unseen before it.
+At a normal stop or a code rollover the owner writes one fresh `process` row for each caller it has not seen end, with the saved projection and `first_observed_at` and no `process_end` row, because a stop does not show that a caller departed.
+That row's `observed_at` is the stop time, not a new sighting: the same run's `owner` row with `action=stop` or `action=code-rollover` marks that time, and the caller may have ended unseen before it.
 With no end row, every successful scan the owner read after `first_observed_at` in that run listed the caller.
 A `sampling` row counts scans when they start and failures when they finish, so successful completions in its interval equal scans minus failures, plus or minus one scan in flight at an interval edge.
 A surplus of 2 or more proves a successful completion in that interval; a surplus of 1 or less does not: 0 or 1 neither proves nor excludes one, and -1 excludes one.
@@ -1269,7 +1279,7 @@ A hung scan counts as started and not as failed, and a failed scan in flight at 
 A SIGKILL or a power loss writes no such row, so that caller's latest `process` row can expire at 48 hours while a quota row it overlapped is retained.
 An observation gap longer than retention can remove the process row before an end is observed.
 Temporal coincidence cannot prove that a caller spent the points of a quota interval, and missed, non-`gh`, or off-host consumers remain unknown.
-Arguments are a sanitized `ps` command-line projection, not lossless argv; arbitrary values and shell payloads are withheld.
+Arguments are sanitized projections (`darwin-kern-procargs2` for Darwin in-process reads, `ps-command-line-projection` for `ps` reads), not lossless reconstructions; arbitrary values and shell payloads are withheld.
 Its own start/stop commands manage only its private owner, quota child group, and owned `ps` children, never a shared service.
 No wall-clock limit stops a quota request or a `ps`: each is killed only on `bin/fm-duration.py`'s no-progress verdict (15 quiet minutes by default, `FM_DURATION_NO_PROGRESS_SECS`), a killed request is recorded unavailable with `reason=timeout`, and a killed `ps` counts as a sampling failure.
 Each `ps` runs off the owner's loop, so a slow or hung one delays neither the quota stream nor `stop`.
@@ -3371,7 +3381,7 @@ In a repository with files ref storage, the shared `commondir` file and the shar
 The shared `config` stays writable, so a confined worker can still forge a ref the primary checkout resolves: it sets `core.repositoryformatversion=1` and `extensions.refStorage=files://<path>` or `reftable:///<path>`, and Git then reads every ref from a folder the worker wrote.
 This config route predates this change and is not closed here.
 Main-owned records of this task include `state/<task>.meta`, `state/<task>.control-relaunch`, the installed `state/<task>.git-hooks` and the launch author history `state/<task>.launch-models`.
-The worker's own records are its status, turn-end marker, busy-state record with its lock and temporary siblings, live-model record, native session proof, task audit log, Claude diagnostics file and inbox.
+The worker's own records are its status, turn-end marker, busy-state record with its lock and temporary siblings, live-model record, native session proof, task audit log, Claude diagnostics file and inbox, plus, only on a managed Claude launch opted in to [per-turn skill selection](#zero-context-per-turn-skill-selection-configzero-context-skills), its `state/<task>.skill-picker/` directory.
 The worker's own Claude session directory under `/private/tmp/claude-<uid>/` is the one Claude names from its worktree path.
 The task's own gate repository is the one no-mistakes names from the first 12 hex digits of the SHA-256 of the primary checkout path, so a gate push, `no-mistakes init`, the duration ledger, test slots, tool caches, `git fetch` without pruning, `git stash` and `git push -u` keep working.
 Native temp selectors point at the task temporary root.
@@ -3756,9 +3766,9 @@ The cookbook's published rates are external design context, not validated perfor
 
 This opt-in is off by default.
 Create `config/zero-context-skills` (any content), or set `FM_ZERO_CONTEXT_SKILLS=1`, to turn it on for this home.
-It applies to ship and scout launches and relaunches on the omp harness that do not use a raw launch command; every other launch, including every secondmate, keeps the launch-time pick above.
-An omp worker launched with `--omp-no-helpers` is excluded too, so that posture makes no per-turn selection request.
-Managed Claude Code workers are not opted in yet: the opt-in needs `--disable-slash-commands`, which also disables the `/exit` that `bin/fm-control.sh` sends to stop a worker, so that path waits for the later proxy-stripping slice.
+It applies to ship and scout launches and relaunches on the omp harness (without `--omp-no-helpers`) and on managed Claude Code workers when `config/claude-launcher` selects `teamclaude` and the running TeamClaude proxy advertises `zeroContextSkills`.
+Every other launch, including every secondmate, raw launch commands, and managed Claude launches whose reachable TeamClaude proxy lacks `zeroContextSkills`, keeps the launch-time pick above (never silently falling back to `--disable-slash-commands` on managed workers).
+When `config/claude-launcher` selects `teamclaude` and the proxy is absent or does not answer its status check, the Claude launch is refused instead.
 An opted-in launch does not run `bin/fm-skill-pick.sh` and adds no skill-selection section to the launch instructions.
 Instead, a picker runs before each turn, selects zero or more skills for that turn's prompt, and delivers each selected `SKILL.md` body as turn context, so the session carries no always-loaded skill catalog.
 A skill that stays selected is delivered in full once and then continued by name until a compaction, after which it is delivered in full again.
@@ -3766,6 +3776,10 @@ A skill that stays selected is delivered in full once and then continued by name
 - omp workers launch with `skills.manualSkills: ["*"]`, `skills.enableSkillCommands: true`, and [`extensions/omp-zero-ctx-skill-picker.ts`](../extensions/omp-zero-ctx-skill-picker.ts).
   omp's native `/skill:<name>` command keeps working and is not delivered a second time.
   Delivery history is kept per omp conversation, not per branch, so after a `/tree` rewind a skill that was delivered only on the abandoned branch can arrive as a continuation without its body; this is a written limit of this slice.
+- Managed Claude Code workers opted in through TeamClaude launch without `--disable-slash-commands`, preserving `/exit`, `/compact`, `/clear`, and `bin/fm-control.sh` lifecycle control.
+  The hook runs `bin/fm-skill-turn.mjs select --harness claude-proxy`, writes each turn's verified inline `SKILL.md` payload into a private `0700` per-task handoff directory, and emits a compact nonce marker that TeamClaude splices directly into the outbound `/v1/messages` turn after stripping Claude Code's native skill catalog and `Skill` tool schema, avoiding Claude Code's 10,000-character hook truncation cap.
+  A handoff file is limited to 512 KiB (524,288 bytes): inline bodies that would exceed it become `delivery="read_required"` pointers, and a larger payload is refused rather than recorded as delivered.
+  The launcher checks the capability again in the worker's pane and refuses to start Claude if the proxy no longer advertises it.
 - An interactive session opts in by starting through `bin/fm-claude-skill-hook.sh --exec-claude [claude args...]` or `--exec-omp [omp args...]`; with the opt-in absent, both run the tool with the arguments unchanged.
   An opted-in interactive Claude session starts with `--disable-slash-commands`, with `--add-dir` for a fresh per-launch `0700` overflow directory (holding only that launch's overflow manifests, removed on exit, and placed before `--settings` so positional prompts stay untouched), and with `UserPromptSubmit` and compact `SessionStart` hooks that run [`bin/fm-claude-skill-hook.sh`](../bin/fm-claude-skill-hook.sh).
   The accepted cost is that Claude's built-in slash commands, including `/compact`, `/clear`, and `/exit`, are unavailable in that session; a prompt that starts with `/<skill>` still loads that skill through the hook.
@@ -3782,12 +3796,15 @@ When no provider answers, or the never-send checks stop the request, the picker'
 That notice names the skills it loaded and the mandatory skills the agent must still read itself.
 A local selection keeps every skill that was active before the turn and adds the mandatory skills it matches; it never tells the agent to stop following a skill, because an outage or a withheld request is not a change of topic.
 When the Claude hook cannot open the doorbell record or reduce a launch brief to its task sections, it passes none of the brief on: the picker sends nothing and returns that same local degraded notice.
-A worker's picker state lives under `data/<task>/skill-picker/`, apart from the home's `state/` records.
+An omp worker's picker state lives under `data/<task>/skill-picker/`; a managed Claude worker's picker state and TeamClaude handoff files live under `state/<task>.skill-picker/`, which teardown removes.
+Under [write confinement](#worker-os-write-confinement) the hook shares the worker's sandbox, so that worker's whole process tree can write its own picker directory, while other tasks' picker directories stay protected.
 The [never-send list](#typed-dispatch-resolution-env-typesafe_api_key) owns what the per-turn request may send and when it stops.
 The optional `config/skill-picker.json` tunes selection with `profile` (`recall`, the default, or `precision`) and numeric `mandatory_threshold` and `optional_threshold` overrides.
+Deterministic wake triggers are owned in [`triggers.json`](../.agents/skills/agent-skill-trigger-index/triggers.json) and compiled into the skill index by `bin/fm-skill-index.mjs`, which uses its built-in copy when that manifest is missing or invalid.
+Each session keeps replay state for its most recent 200 turns; reusing the id of an older, evicted turn is reported as a conflict and selects nothing.
 
 The script headers own the mechanics: [`bin/fm-skill-turn.mjs`](../bin/fm-skill-turn.mjs) for the selection pipeline, session locking, replay of a repeated turn id, and exit codes; [`bin/fm-skill-index.mjs`](../bin/fm-skill-index.mjs) for the skill roots it reads and the files it refuses; and `bin/fm-claude-skill-hook.sh` for turn ids and the environment overrides.
-[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh), [`tests/fm-skill-turn-security.test.sh`](../tests/fm-skill-turn-security.test.sh), and [`tests/fm-skill-turn-adapters.test.sh`](../tests/fm-skill-turn-adapters.test.sh) exercise the picker, security and payload bounds, both launch paths, and the unchanged default launch.
+[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh), [`tests/fm-skill-turn-security.test.sh`](../tests/fm-skill-turn-security.test.sh), [`tests/fm-skill-turn-adapters.test.sh`](../tests/fm-skill-turn-adapters.test.sh), and [`tests/fm-skill-turn-slice2.test.sh`](../tests/fm-skill-turn-slice2.test.sh) exercise the picker, security and payload bounds, both launch paths, TeamClaude proxy handoff, and the unchanged default launch.
 
 
 ## Toolchain
@@ -5249,6 +5266,7 @@ FM_POLL=15              # seconds between watcher poll cycles; unset means confi
 FM_STATUS_CAP_BYTES=33554432   # size a status log may reach through the sanctioned writer and the size at which the watcher raises its over-cap wake (docs/configuration.md "Status log size bounds"); FM_STATUS_CAP_RESERVE_BYTES is described there
 FM_HOME_SUMMARY_INTERVAL=300   # seconds before a live watcher refreshes this home's state/home-summary.json even without a status signal; invalid or zero values use 300
 FM_OPEN_LOOPS_INTERVAL=600   # seconds between the watcher's detached open-work ledger refreshes; invalid or zero values use 600
+FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE=360   # maximum age in seconds of state/.home-input.json that the open-work heartbeat reuses (docs/configuration.md "Open-work ledger"); empty or non-integer values use 360
 FM_OPEN_LOOPS_RESURFACE=21600   # seconds between periodic open-loop-ledger-resurface waiting-list wakes while overdue rows exist; invalid or zero values use 21600
 FM_OPEN_LOOPS_BIN=   # test seam: the reconciler the watcher launches instead of bin/fm-open-loops.sh
 FM_REVIEW_AGENT_SELECT_BIN=   # test seam: the dry-run selector the watcher's heartbeat launches instead of bin/fm-review-agent-select.sh
@@ -5269,6 +5287,8 @@ FM_TYPESAFE_HEALTH_UNREACHABLE_PROBES=3   # consecutive failed probes before an 
 FM_TYPESAFE_HEALTH_BIN=   # test seam: the probe the watcher launches instead of bin/fm-typesafe-health.sh
 FM_MEMORY_GUARD_BIN=   # test seam: the guard the watcher's memory probe and bin/fm-spawn.sh's admission run instead of bin/fm-mem-guard.sh
 FM_GITHUB_ACCOUNTING=1   # 0 stops a primary home's watcher from keeping the standing GitHub accounting owner running (see "Standing GitHub caller accounting"); anything else leaves it on
+FM_GITHUB_ACCOUNTING_HOST_SCOPE=   # 1 moves the accounting owner's private directory to a host-wide path when FM_STATE_OVERRIDE is unset or empty (see "Standing GitHub caller accounting")
+FM_GITHUB_ACCOUNTING_FORCE_PS=   # any value other than empty or 0 makes the accounting owner read the process table with ps on Darwin (see "Standing GitHub caller accounting")
 FM_GITHUB_ACCOUNTING_BIN=   # test seam: the owner the watcher starts instead of bin/fm-github-accounting.py
 FM_GITHUB_ACCOUNTING_REASK_SECS=60   # test seam: the watcher's re-ask interval in seconds for the accounting owner start (default 60 seconds)
 FM_LAVISH_AUTO_RETIRE_INTERVAL=900   # seconds between the watcher's detached `bin/fm-procevent-lavish.sh sweep --auto` runs; 0 turns them off; a fresh watcher waits one full interval; invalid values use 900

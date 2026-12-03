@@ -788,6 +788,172 @@ SH
   pass "a multi-line ps command column is trimmed line by line, exactly as sed did"
 }
 
+# --- pass-scoped window cache & lock owner cleanup --------------------------
+
+test_window_pass_cache_equivalence_and_subshells() {
+  local script="$TMP_ROOT/pass-cache.sh" budget="$TMP_ROOT/pass-cache-budget.sh"
+  local dir="$TMP_ROOT/pass-cache" state="$TMP_ROOT/pass-cache/state" i=0 count
+  mkdir -p "$state" "$dir/home"
+  write_window_fixture "$state"
+  cat > "$script" <<'SH'
+root=$1 dir=$2 state="$2/state"
+export FM_STATE_OVERRIDE="$state" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/home"
+. "$root/bin/fm-watch.sh"
+STATE="$state"
+while IFS= read -r t || [ -n "$t" ]; do
+  want_task=$(window_to_task "$t" "$state")
+  want_kind=$(window_kind "$t")
+  want_backend=$(window_backend "$t")
+  want_harness=$(window_harness "$t")
+  want_label=$(window_label "$t")
+  fm_window_cache_build "$state"
+  got_task=$(window_to_task "$t" "$state")
+  got_kind=$(window_kind "$t")
+  got_backend=$(window_backend "$t")
+  got_harness=$(window_harness "$t")
+  got_label=$(window_label "$t")
+  fm_window_cache_clear
+  [ "$got_task" = "$want_task" ] || printf 'task %q: cached %q != uncached %q\n' "$t" "$got_task" "$want_task"
+  [ "$got_kind" = "$want_kind" ] || printf 'kind %q: cached %q != uncached %q\n' "$t" "$got_kind" "$want_kind"
+  [ "$got_backend" = "$want_backend" ] || printf 'backend %q: cached %q != uncached %q\n' "$t" "$got_backend" "$want_backend"
+  [ "$got_harness" = "$want_harness" ] || printf 'harness %q: cached %q != uncached %q\n' "$t" "$got_harness" "$want_harness"
+  [ "$got_label" = "$want_label" ] || printf 'label %q: cached %q != uncached %q\n' "$t" "$got_label" "$want_label"
+done < "$state/targets"
+fm_window_cache_build "$state"
+printf 'window=sess:fm-midpass\nkind=scout\nbackend=herdr\nharness=codex\n' > "$state/z-midpass.meta"
+mid_task=$(window_to_task sess:fm-midpass "$state")
+mid_kind=$(window_kind sess:fm-midpass)
+mid_backend=$(window_backend sess:fm-midpass)
+mid_harness=$(window_harness sess:fm-midpass)
+rm -f "$state/z-midpass.meta"
+fm_window_cache_clear
+[ "$mid_task:$mid_kind:$mid_backend:$mid_harness" = 'z-midpass:scout:herdr:codex' ] \
+  || printf 'midpass miss failed: %s\n' "$mid_task:$mid_kind:$mid_backend:$mid_harness"
+printf 'window=sess:fm-rep\nkind=ship\nkind=secondmate\nkind=\nbackend=\nbackend=herdr\nharness=pi\nharness=omp\n' \
+  > "$state/z-rep.meta"
+want_rep=$'ship\nsecondmate|\nherdr|pi\nomp'
+got_rep="$(window_kind sess:fm-rep)|$(window_backend sess:fm-rep)|$(window_harness sess:fm-rep)"
+[ "$got_rep" = "$want_rep" ] || printf 'uncached repeated keys: %q\n' "$got_rep"
+fm_window_cache_build "$state"
+got_rep="$(window_kind sess:fm-rep)|$(window_backend sess:fm-rep)|$(window_harness sess:fm-rep)"
+fm_window_cache_clear
+rm -f "$state/z-rep.meta"
+[ "$got_rep" = "$want_rep" ] || printf 'cached repeated keys: %q\n' "$got_rep"
+printf 'window=sess:fm-sym\nkind=ship\nbackend=tmux\n' > "$dir/sym-target.meta"
+ln -s "$dir/sym-target.meta" "$state/z-sym.meta"
+fm_window_cache_build "$state"
+sym_task=$(window_to_task sess:fm-sym "$state")
+rm -f "$state/z-sym.meta" "$dir/sym-target.meta"
+# Mid-pass reassignment: old record removed/replaced and endpoint assigned to another task.
+printf 'window=sess:fm-reassign\nkind=ship\nbackend=tmux\n' > "$state/z-old.meta"
+fm_window_cache_build "$state"
+[ "$(window_to_task sess:fm-reassign "$state")" = 'z-old' ] || printf 'pre-reassign mismatch\n'
+printf 'window=sess:fm-moved\nkind=ship\nbackend=tmux\n' > "$state/z-old.meta.tmp"
+mv "$state/z-old.meta.tmp" "$state/z-old.meta"
+printf 'window=sess:fm-reassign\nkind=secondmate\nbackend=herdr\n' > "$state/z-new.meta"
+re_task=$(window_to_task sess:fm-reassign "$state")
+re_kind=$(window_kind sess:fm-reassign)
+re_back=$(window_backend sess:fm-reassign)
+rm -f "$state/z-old.meta" "$state/z-new.meta"
+[ "$re_task:$re_kind:$re_back" = 'z-new:secondmate:herdr' ] \
+  || printf 'reassigned cached endpoint mismatch: %s\n' "$re_task:$re_kind:$re_back"
+fm_window_cache_clear
+[ "$sym_task" = 'z-sym' ] || printf 'symlinked meta failed: %s\n' "$sym_task"
+SH
+  run_everywhere "window pass cache" "$script" "$dir"
+
+  mkdir -p "$dir/budget-state" "$dir/budget-home"
+  : > "$dir/budget-windows"
+  while [ "$i" -lt 20 ]; do
+    i=$((i + 1))
+    fm_write_meta "$dir/budget-state/task-$(printf '%02d' "$i").meta" \
+      "window=firstmate:fm-task-$i" kind=ship harness=claude backend=tmux
+    printf 'firstmate:fm-task-%s\n' "$i" >> "$dir/budget-windows"
+  done
+  cat > "$budget" <<'SH'
+root=$1 dir=$2
+export FM_STATE_OVERRIDE="$dir/budget-state" FM_HOME="$dir/budget-home" FM_ROOT_OVERRIDE="$dir/budget-home"
+. "$root/bin/fm-watch.sh"
+STATE="$dir/budget-state"
+. "$COUNTER"
+fm_window_cache_build "$STATE"
+while IFS= read -r w; do
+  window_kind_to k "$w"
+  window_to_task_to t "$w" "$STATE"
+  window_backend_to b "$w"
+  window_harness_to h "$w"
+  window_label_to l "$w"
+  [ -n "$t" ] && [ -n "$k" ] && [ -n "$b" ] && [ -n "$h" ] && [ -n "$l" ] || { trap - DEBUG; echo "missing $w"; exit 1; }
+done < "$dir/budget-windows"
+fm_window_cache_clear
+trap - DEBUG
+SH
+  count=$(subshells_of "$budget" "$dir")
+  [ "$count" -le 2 ] || fail "cached 20-window pass entered $count subshells; bound is 2"
+  pass "the pass-scoped window cache matches uncached lookups (including mid-pass records) in $count subshells"
+}
+
+test_lock_discard_owner_cleans_nested_owner_symlinks() {
+  local dir="$TMP_ROOT/lock-discard" state="$TMP_ROOT/lock-discard/state"
+  local stray_dot stray_plain target keep_dir sym_owner real_target
+  mkdir -p "$state"
+  (
+    export FM_STATE_OVERRIDE="$state"
+    . "$ROOT/bin/fm-wake-lib.sh"
+    fm_lock_try_create "$state/.watch.lock" || exit 1
+    [ -n "$FM_LOCK_OWNER_DIR" ] && [ -d "$FM_LOCK_OWNER_DIR" ] || exit 1
+    target=$(mktemp -d "$state/.watch.lock.owner.XXXXXX")
+    stray_dot="$FM_LOCK_OWNER_DIR/.watch.lock.owner.nested1"
+    stray_plain="$FM_LOCK_OWNER_DIR/plain.lock.owner.nested2"
+    ln -s "$target" "$stray_dot"
+    ln -s "$target" "$stray_plain"
+    fm_lock_remove_path "$state/.watch.lock" || exit 1
+    [ ! -e "$FM_LOCK_OWNER_DIR" ] || { echo "owner dir leaked: $FM_LOCK_OWNER_DIR"; exit 1; }
+    [ -d "$target" ] || { echo "stray target dir should remain untouched"; exit 1; }
+    rmdir "$target"
+    keep_dir=$(mktemp -d "$state/.keep.lock.owner.XXXXXX")
+    mkdir -p "$keep_dir/sub.owner.dir"
+    fm_lock_discard_owner "$keep_dir"
+    [ -d "$keep_dir/sub.owner.dir" ] || { echo "non-symlink dir removed"; exit 1; }
+    rm -rf "$keep_dir"
+    real_target="$dir/real-target"
+    mkdir -p "$real_target"
+    : > "$real_target/pid"
+    sym_owner="$state/.sym.lock.owner.fake"
+    ln -s "$real_target" "$sym_owner"
+    fm_lock_discard_owner "$sym_owner"
+    [ -f "$real_target/pid" ] || { echo "symlinked ownerdir target was touched"; exit 1; }
+  ) || fail "fm_lock_discard_owner nested-symlink hygiene check failed"
+  pass "fm_lock_discard_owner removes nested owner symlinks without traversing non-owner or symlink targets"
+}
+
+test_lock_concurrent_try_create_release_leaves_no_owner_dirs() {
+  local dir="$TMP_ROOT/lock-contend" state="$TMP_ROOT/lock-contend/state" p pids=() leaked
+  mkdir -p "$state"
+  for p in 1 2 3 4; do
+    FM_STATE_OVERRIDE="$state" bash -c '
+      . "$1"
+      i=0
+      while [ "$i" -lt 25 ]; do
+        i=$((i + 1))
+        if fm_lock_try_create "$2"; then
+          fm_lock_release "$2"
+        fi
+      done
+    ' _ "$ROOT/bin/fm-wake-lib.sh" "$state/.contend.lock" &
+    # shellcheck disable=SC2031 # $! is read in the shell that started the job.
+    pids+=("$!")
+  done
+  for p in "${pids[@]}"; do
+    wait "$p" || fail "lock contention worker failed"
+  done
+  leaked=$(find "$state" -maxdepth 1 -name '*.owner.*' -print)
+  [ -z "$leaked" ] || fail "concurrent try_create/release leaked owner dirs: $leaked"
+  [ ! -e "$state/.contend.lock" ] && [ ! -L "$state/.contend.lock" ] \
+    || fail "concurrent try_create/release left lock behind"
+  pass "concurrent fm_lock_try_create and fm_lock_release leave zero owner directories"
+}
+
 fm_test_only
 
 test_run_ledger_scan_starts_no_subshell_per_row
@@ -803,3 +969,6 @@ test_window_record_scan_starts_no_process_per_record
 test_owner_watchdog_tick_subshell_budget
 test_state_root_checks_do_not_depend_on_ifs
 test_pid_identity_trim_matches_sed_for_multiline_commands
+test_window_pass_cache_equivalence_and_subshells
+test_lock_discard_owner_cleans_nested_owner_symlinks
+test_lock_concurrent_try_create_release_leaves_no_owner_dirs
