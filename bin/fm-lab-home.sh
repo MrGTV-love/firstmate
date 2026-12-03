@@ -52,9 +52,13 @@
 #      does not admit, such as one whose owner still lives elsewhere or whose
 #      marker names none, is not swept, so the sweep fails.
 #   3. The socket directory and its record are removed.
-# The limit: neither teardown nor the keeper stops a Herdr lab session, including
-# one provisioned with this lab as FM_HOME. Its owner stops it through
-# bin/fm-herdr-lab.sh.
+# The limit: lab teardown, the keeper's included, never stops a Herdr session
+# through Herdr's session records, even one provisioned with this lab as FM_HOME;
+# it reaps only what the reaper's proof attributes to the lab. A Herdr server
+# that proof attributes to the lab by a cwd or command line inside the lab root,
+# such as one provisioned from inside the lab, is a lab process and is reaped,
+# since its directory is removed with the lab. Any other Herdr session is left to
+# its owner, who stops it through bin/fm-herdr-lab.sh.
 # A server that cannot be confirmed stopped keeps the socket directory and its
 # record, and teardown reports the tmux probe's exit status and stderr. A sweep
 # that fails keeps them too, and teardown fails, reporting the reaper's exit

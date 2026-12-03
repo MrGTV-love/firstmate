@@ -10,7 +10,8 @@
 #     processes (including a dsh-style tree that ignores SIGHUP in its own
 #     process group) and its keeper are gone; a process that is not the lab's
 #     survives, even when its command line names the lab path or it runs its own
-#     tmux server, and so does a Herdr lab session, which only its owner stops.
+#     tmux server, and so does a Herdr lab server provisioned from outside the
+#     lab root, even with the lab as FM_HOME.
 #   Authority: the lab-home header and bin/fm-test-reap-orphans.sh's ownership
 #     proof, which the lab's sweep must not loosen.
 #   Boundary: the real entry points (env, the printed teardown line,
@@ -113,17 +114,17 @@ READERS=()
 cleanup_lifetime() {
   local pid socket session record label identity
   for pid in ${AGENTS[@]+"${AGENTS[@]}"}; do kill "$pid" 2>/dev/null || true; done
-  for record in "$TMP_ROOT"/*/lab-pids; do
-    [ -f "$record" ] || continue
-    while IFS='|' read -r label pid identity; do
-      ! same_process "$pid" "$identity" || kill -KILL "$pid" 2>/dev/null || true
-    done < "$record"
-  done
   for pid in ${READERS[@]+"${READERS[@]}"}; do
     pkill -P "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   done
   for socket in ${CONTROL_SOCKETS[@]+"${CONTROL_SOCKETS[@]}"}; do tmux -S "$socket" kill-server >/dev/null 2>&1 || true; done
+  for record in "$TMP_ROOT"/*/lab-pids "$TMP_ROOT"/*/control-pids; do
+    [ -f "$record" ] || continue
+    while IFS='|' read -r label pid identity; do
+      ! same_process "$pid" "$identity" || kill -KILL "$pid" 2>/dev/null || true
+    done < "$record"
+  done
   for record in "$TMP_ROOT"/*/herdr-session; do
     [ -f "$record" ] || continue
     session=$(cat "$record")
