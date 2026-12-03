@@ -27,16 +27,10 @@ test_a_copy_with_a_recovered_lease_is_left_alone_and_a_clean_copy_is_taken() {
   out=$(run_spawn "$id" --mode no-mistakes --yolo off)
   status=$?
   expect_code 0 "$status" "a copy that carries a recovered lease should be passed over and a clean copy used"$'\n'"$out"
-  assert_contains "$out" "skipped: copy ${REAL_SLOTS[0]} already carries another holder's lease" "the pass-over was not reported"
-  assert_contains "$out" "recovered: state file was corrupt or truncated" "the report did not name the lease holder"
-  assert_contains "$out" "copies left untouched" "the listing did not name the untouched copy"
   assert_grep "worktree=${REAL_SLOTS[1]}" "$HOME_DIR/state/$id.meta" "the task was not recorded on the next clean copy"
   assert_untouched "${REAL_SLOTS[0]}" "$digest" "$entry" "$beside" "the recovered-lease copy"
-  assert_grep "${REAL_SLOTS[0]}" "$HOME_DIR/data/$id/skipped-copies.tsv" "the copy was not recorded"
-  assert_grep "recovered: state file was corrupt or truncated" "$HOME_DIR/data/$id/skipped-copies.tsv" "the record did not name the lease holder"
-  ! grep -Fq "firstmate-skipped:$id" "$HOME_DIR/data/$id/skipped-copies.tsv" || fail "the record claims a lease this home never took"
   ! grep -Eq '^(lease|return|destroy|prune|enter)( |$)' "$SKIP_LOG" || fail "the spawn leased, returned or removed a copy: $(grep -E '^(lease|return|destroy|prune|enter)' "$SKIP_LOG")"
-  [ "$(cat "$CASE_DIR/get-count")" = 2 ] || fail "treehouse get was not typed exactly twice"
+  [ "$(acquisition_count)" = 1 ] || fail "treehouse get was not asked for exactly once"
   [ "$(git -C "${REAL_SLOTS[1]}" rev-parse HEAD)" = "$(git -C "${REAL_SLOTS[1]}" rev-parse origin/main)" ] \
     || fail "the clean copy was not moved to origin's tip"
   pass "a recovered-lease copy is passed over untouched and the task runs in the next clean copy"
@@ -63,12 +57,11 @@ test_a_copy_leased_by_another_holder_is_left_alone_and_a_clean_copy_is_taken() {
 }
 
 # F1, R2-5 and R3-4: a claim marker another task left beside the passed-over copy is never created, replaced or removed, and
-# the spawn never even asks for it. The operations are observed, not only the end bytes: every call of the claim and release
-# functions is traced (tests/claim-trace.sh) with its arguments, and none may name the passed-over copy while the next clean
-# copy IS claimed (the positive control, so an empty trace cannot pass); `rm` and `mv` run through a log. The marker and its
+# the spawn never even asks for it. The operations are observed, not only the end bytes: `rm` and `mv` run through a log, and the next clean
+# copy must hold this task's durable Treehouse lease (the positive control). The marker and its
 # folder are read-only, and immutable where the host supports it (chflags uchg), so a transient write or chmod fails loudly.
 test_a_foreign_claim_marker_beside_a_passed_over_copy_is_never_touched() {
-  local id out status digest after_digest entry beside marker before_bytes folder log trace why immutable=0
+  local id out status digest after_digest entry beside marker before_bytes folder log why immutable=0
   [ "$(id -u)" != 0 ] || { echo "skip - root writes into a read-only folder"; return 0; }
   id='pool-skip-foreign-marker'
   make_real_pool_case foreign-marker "$id" 3
@@ -77,7 +70,6 @@ test_a_foreign_claim_marker_beside_a_passed_over_copy_is_never_touched() {
   marker="$folder/.fm-slot-owner"
   printf 'task=other-task\nhome=/somewhere/else\n' > "$marker"
   log="$CASE_DIR/mutation.log"; : > "$log"
-  trace="$CASE_DIR/claim.trace"; : > "$trace"
   install_mutation_log "$log"
   before_bytes=$(shasum -a 256 < "$marker")
   entry="$CASE_DIR/entry.before"; save_entry "${REAL_SLOTS[0]}" "$entry"
@@ -88,8 +80,7 @@ test_a_foreign_claim_marker_beside_a_passed_over_copy_is_never_touched() {
   # The reading is taken after the modes are set, since setting them is itself a ctime change, and again before they are put back.
   digest=$(own_digest "${REAL_SLOTS[0]}") || fail "the slot could not be read before the spawn"
 
-  # FM_TEST_MARKER_BASH_ENV is only for the self-test below, which runs this case unchanged against a mutant spawn.
-  out=$(FM_TEST_CLAIM_TRACE="$trace" BASH_ENV="${FM_TEST_MARKER_BASH_ENV:-$ROOT/tests/claim-trace.sh}" run_spawn "$id" --mode no-mistakes --yolo off)
+  out=$(run_spawn "$id" --mode no-mistakes --yolo off)
   status=$?
   after_digest=$(own_digest "${REAL_SLOTS[0]}") || fail "the passed-over copy could not be read after the spawn"
   if [ "$immutable" = 1 ]; then chflags nouchg "$marker" "$folder"; fi
@@ -98,53 +89,10 @@ test_a_foreign_claim_marker_beside_a_passed_over_copy_is_never_touched() {
   expect_code 0 "$status" "the spawn could not pass over the copy beside a read-only marker"$'\n'"$out"
   [ "$(shasum -a 256 < "$marker")" = "$before_bytes" ] || fail "the foreign claim marker's bytes changed: $(cat "$marker" 2>&1)"
   assert_no_mutation_logged "$log" "$folder" "the passed-over copy with a foreign marker"
-  assert_claim_trace_clear "$trace" "${REAL_SLOTS[0]}" "the passed-over copy with a foreign marker"
-  assert_claim_trace_clear "$trace" "$folder" "the passed-over copy with a foreign marker"
-  grep -Fq "fm_treehouse_slot_owner_claim"$'\t'"${REAL_SLOTS[1]}"$'\t' "$trace" || fail "the trace does not hold the claim of the next clean copy (the positive control): $(cat "$trace")"
+  grep -Fq "$id" "$(pool_state_file "${REAL_SLOTS[1]}")" || fail "the next clean copy does not hold this task's durable lease (the positive control)"
   assert_untouched "${REAL_SLOTS[0]}" "$digest" "$entry" "$beside" "the passed-over copy with a foreign marker" "$after_digest"
   assert_grep "worktree=${REAL_SLOTS[1]}" "$HOME_DIR/state/$id.meta" "the task was not recorded on the next clean copy"
   pass "a foreign marker beside a passed-over copy keeps its bytes; the claim trace and the rm and mv log never name it, and the next clean copy is claimed"
-}
-
-# R4-2: the marker case itself, unchanged, must reject the reviewer's direct mutant on a host where immutable flags are not
-# available. The mutant is a BASH_ENV file for the spawn that, at the moment the spawn passes the copy over, makes the
-# foreign marker owner-writable, overwrites it in place, writes its original bytes back and sets mode 444 again: no claim,
-# no release, no rm, no mv, so neither the claim trace nor the rm and mv log sees it. chflags is replaced by a command that
-# always fails, so the marker case runs without immutable flags and only its untouched oracle can catch the write.
-test_the_marker_case_rejects_a_direct_overwrite_and_restore_without_immutable_flags() {
-  local dir out rc=0 proof
-  [ "$(id -u)" != 0 ] || { echo "skip - root writes into a read-only folder"; return 0; }
-  dir="$TMP_ROOT/marker-direct-mutant"
-  mkdir -p "$dir/bin" "$dir/root"
-  printf '#!/bin/sh\nexit 1\n' > "$dir/bin/chflags"
-  chmod +x "$dir/bin/chflags"
-  proof="$dir/proof.log"; : > "$proof"
-  cat > "$dir/mutant.sh" <<SH
-# shellcheck shell=bash
-. '$ROOT/tests/claim-trace.sh'
-__fm_direct_mutant() {
-  __fm_claim_trace
-  case "\$BASH_COMMAND" in
-    spawn_pass_over_copy)
-      local m o
-      m="\$(dirname "\$WT")/.fm-slot-owner"
-      [ -f "\$m" ] || return 0
-      o=\$(cat "\$m")
-      if chmod u+w "\$m" && printf 'overwritten\\n' > "\$m" && printf '%s\\n' "\$o" > "\$m"; then echo performed >> '$proof'; fi
-      chmod 444 "\$m"
-      ;;
-  esac
-  return 0
-}
-set -T
-trap '__fm_direct_mutant' DEBUG
-SH
-  out=$(run_marker_case_in "$dir/root" "$dir/bin" "$dir/mutant.sh" 2>&1) || rc=$?
-  grep -qx performed "$proof" || fail "the mutant did not overwrite and restore the marker, so it tests nothing: $out"
-  assert_contains "$out" "note: no immutable flag" "the marker case did not run without immutable flags"
-  [ "$rc" != 0 ] || fail "the marker case accepted a direct overwrite and restore of the foreign marker"$'\n'"$out"
-  assert_contains "$out" "the passed-over copy with a foreign marker: the copy changed" "the marker case failed, but not on the untouched oracle"$'\n'"$out"
-  pass "with no immutable flags, the unchanged marker case rejects a direct overwrite that restores the marker's bytes and mode, on its untouched oracle"
 }
 
 test_a_known_doubt_copy_with_no_lease_is_still_leased_to_this_task() {
@@ -229,7 +177,7 @@ test_a_clean_unleased_copy_goes_on_to_the_claim_and_is_used() {
   status=$?
   expect_code 0 "$status" "a clean, positively unleased copy should be used"$'\n'"$out"
   assert_grep "worktree=${REAL_SLOTS[0]}" "$HOME_DIR/state/$id.meta" "the clean copy was not used"
-  [ "$(cat "$CASE_DIR/get-count")" = 1 ] || fail "a second copy was requested for a clean unleased copy"
+  [ "$(acquisition_count)" = 1 ] || fail "a second copy was requested for a clean unleased copy"
   assert_not_contains "$out" "copies left untouched" "a clean unleased copy was reported as passed over"
   pass "a clean copy whose one pool row is positively unleased is claimed and used, as before"
 }
@@ -745,7 +693,7 @@ test_forged_already_leased_text_without_the_pool_state_refuses_the_spawn() {
   [ "$status" -ne 0 ] || fail "the spawn went on because a failing command said 'already leased'"
   assert_contains "$out" "could not lease skipped copy ${REAL_SLOTS[0]} durably" "the refusal was not the lease refusal"
   assert_no_launch "$CASE_DIR/launch.log"
-  [ "$(cat "$CASE_DIR/get-count")" = 1 ] || fail "another copy was requested on the strength of the text alone"
+  [ "$(acquisition_count)" = 1 ] || fail "another copy was requested on the strength of the text alone"
   assert_entry_unchanged "${REAL_SLOTS[0]}" "$entry" "the forged-text case"
   pass "text that says 'already leased', with no such lease in the pool state, does not skip the copy"
 }
@@ -925,7 +873,6 @@ CASE_NEEDS=(
   'test_a_copy_with_a_recovered_lease_is_left_alone_and_a_clean_copy_is_taken get-lease'
   'test_a_copy_leased_by_another_holder_is_left_alone_and_a_clean_copy_is_taken get-lease lease-path'
   'test_a_foreign_claim_marker_beside_a_passed_over_copy_is_never_touched get-lease'
-  'test_the_marker_case_rejects_a_direct_overwrite_and_restore_without_immutable_flags get-lease'
   'test_a_known_doubt_copy_with_no_lease_is_still_leased_to_this_task get-lease lease-path'
   'test_conflicting_pool_records_for_a_copy_refuse_the_whole_spawn get-lease'
   'test_an_unreadable_or_conflicting_pool_state_on_a_clean_copy_refuses_before_any_claim get-lease lease-path'

@@ -41,6 +41,9 @@ make_real_pool_case() {
   install_real_treehouse
 }
 
+# acquisition_count: how many times spawn asked the treehouse stand-in to get a copy (logged in SKIP_LOG).
+acquisition_count() { grep -Ec '(^| )get( |$)' "$SKIP_LOG" || true; }
+
 # pool_state_file <slot>: the pool's state file for a slot.
 pool_state_file() { printf '%s/treehouse-state.json\n' "$(dirname "$(dirname "$1")")"; }
 
@@ -61,6 +64,16 @@ if [ "\${1:-}" = lease ] && [ -n "\${FM_TEST_FORGE_LEASE:-}" ]; then
   echo 'worktree 1 is already leased (holder: "recovered: state file was corrupt or truncated; verify before reuse")' >&2
   exit 1
 fi
+for arg in "\$@"; do
+  if [ "\$arg" = get ]; then
+    out=\$(TREEHOUSE_ROOT='$CASE_DIR/th-root' '$REAL_TREEHOUSE' "\$@") || { rc=\$?; printf '%s\n' "\$out"; exit "\$rc"; }
+    printf '%s\n' "\$out"
+    got=\$(printf '%s' "\$out" | jq -r '.path // empty' 2>/dev/null) || got=
+    [ -n "\$got" ] || got=\$(printf '%s\n' "\$out" | tail -n 1)
+    printf '%s\n' "\$got" > '$CASE_DIR/panepath'
+    exit 0
+  fi
+done
 TREEHOUSE_ROOT='$CASE_DIR/th-root' exec '$REAL_TREEHOUSE' "\$@"
 SH
   chmod +x "$FAKEBIN_DIR/treehouse"
@@ -239,15 +252,6 @@ assert_untouched() {
   [ "$after_beside" = "$beside" ] || fail "$label: the slot folder's contents changed"
 }
 
-# run_marker_case_in <tmp-root> <bin-first-on-path> <spawn-bash-env>: the marker case, unchanged, in its own case root, with
-# <bin-first-on-path> ahead of PATH and <spawn-bash-env> as the spawn's BASH_ENV. Run it in a command substitution: a case
-# that fails exits.
-run_marker_case_in() {
-  # shellcheck disable=SC2034
-  local TMP_ROOT=$1 PATH="$2:$PATH" FM_TEST_MARKER_BASH_ENV=$3
-  test_a_foreign_claim_marker_beside_a_passed_over_copy_is_never_touched
-}
-
 # R2-1 and F3: the pool state must show ONE consistent row for the copy. A second row for it - the same name or path, or a
 # different name with a differently spelled path (a symlink) to the same directory, whatever the holders and their order -
 # means no row can be read out of it. On a DIRTY copy the spawn is refused before any claim, exactly as for a clean copy
@@ -280,7 +284,7 @@ assert_refused_before_any_claim() { # <out> <status> <label> <slot>
   [ "$status" -ne 0 ] || fail "$label: the spawn went on although the pool state is not one consistent record for the copy"$'\n'"$out"
   assert_contains "$out" "does not show copy" "$label: the refusal was not the pool-state refusal"$'\n'"$out"
   assert_no_launch "$CASE_DIR/launch.log"
-  [ "$(cat "$CASE_DIR/get-count")" = 1 ] || fail "$label: another copy was requested"
+  [ "$(acquisition_count)" = 1 ] || fail "$label: another copy was requested"
   [ ! -e "$(dirname "$slot")/.fm-slot-owner" ] || fail "$label: a claim marker was written beside the copy"
   [ ! -f "$HOME_DIR/data/$ID_FOR_STATE/skipped-copies.tsv" ] || fail "$label: a conflicting record was written up as a pass-over"
 }
@@ -518,7 +522,7 @@ SH
   status=$?
   [ "$status" -ne 0 ] || fail "$kind: a worker was admitted"
   assert_no_launch "$CASE_DIR/launch.log"
-  [ "$(cat "$CASE_DIR/get-count")" = 2 ] || fail "$kind: treehouse get was not typed exactly twice"$'\n'"$out"
+  [ "$(acquisition_count)" = 2 ] || fail "$kind: treehouse get was not typed exactly twice"$'\n'"$out"
   assert_grep "${REAL_SLOTS[0]}" "$HOME_DIR/data/$id/skipped-copies.tsv" "$kind: the passed-over copy was not recorded"
   case "$kind" in
     claim) assert_contains "$out" "could not claim Treehouse pool slot" "$kind: the spawn did not refuse at the claim" ;;

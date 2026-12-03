@@ -3302,8 +3302,8 @@ class HostRuntimeAdapter:
                     [
                         "bash",
                         "-c",
-                        '. "$1/fm-status-decision-lib.sh"; '
-                        'd=$(status_declared_wait_line "$2" 2>/dev/null || true); '
+                        '. "$1/fm-status-event-lib.sh" && . "$1/fm-status-decision-lib.sh" || exit 3; '
+                        'd=$(status_declared_wait_line "$2" 2>/dev/null) || exit 3; '
                         'status_is_paused_or_captain_held "$d" && echo wait=1 || echo wait=0; '
                         'o=$(status_open_decisions "$2" "$3" 2>/dev/null || true); '
                         '[ -n "$o" ] && echo open=1 || echo open=0',
@@ -3318,8 +3318,11 @@ class HostRuntimeAdapter:
                     text=True,
                     check=False,
                 )
-                declared_wait = "wait=1" in sd_res.stdout
-                open_decisions = "open=1" in sd_res.stdout
+                if sd_res.returncode != 0 or "wait=" not in sd_res.stdout:
+                    declared_wait = True
+                else:
+                    declared_wait = "wait=1" in sd_res.stdout
+                    open_decisions = "open=1" in sd_res.stdout
             except OSError:
                 pass
 
@@ -3773,7 +3776,7 @@ class VernantGovernanceAdapter:
         existing_pp = env.get("PYTHONPATH", "")
         env["PYTHONPATH"] = f"{repo_root}{os.pathsep}{existing_pp}" if existing_pp else str(repo_root)
         if state_dir is not None:
-            env["CODEX_HOOK_STATE_DIR"] = str(state_dir)
+            env["CODEX_HOOK_STATE_DIR"] = str(Path(state_dir).resolve())
         cmd = [py, "-m", "scripts.git_management.slot_custody", subcommand, *extra_args, "--json"]
         res = subprocess.run(
             cmd,
@@ -7645,9 +7648,8 @@ def _foresee_refusals(
     pre_snap: dict[str, tuple[str, int, int]] | None = None
     extra_pyargs: list[str] = []
     if not script.is_file() and meta.get("recovery") != "slot-provision-refused":
-        with contextlib.suppress(CustodyRefusal):
-            export_dir, pycache_dir, script, pre_snap = VernantGovernanceAdapter._export_primary_provisioner(project)
-            extra_pyargs = ["-X", f"pycache_prefix={pycache_dir}"]
+        export_dir, pycache_dir, script, pre_snap = VernantGovernanceAdapter._export_primary_provisioner(project)
+        extra_pyargs = ["-X", f"pycache_prefix={pycache_dir}"]
     try:
         if script.is_file():
             stext = script.read_text(encoding="utf-8", errors="replace")
@@ -17674,6 +17676,7 @@ def _build_parser() -> argparse.ArgumentParser:
     # Narrow CLI bridges for thinned shell scripts
     pdb = sub.add_parser("default-branch")
     pdb.add_argument("--repo", required=True)
+    pdb.add_argument("--non-proof", action="store_true")
 
     pchk = sub.add_parser("check-pool-live-copies")
     pchk.add_argument("--home", required=True)
@@ -18064,7 +18067,14 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
         if cmd == "owes-slot":
             return _cmd_owes_slot(args, eff_ports)
         if cmd == "default-branch":
-            proven = proven_default_branch(Path(args.repo))
+            repo = Path(args.repo)
+            proven = proven_default_branch(repo)
+            if not proven and args.non_proof:
+                proven = next(
+                    (name for name in ("main", "master") if _git(repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{name}^{{commit}}").returncode == 0
+                     and _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}^{{commit}}").returncode == 0),
+                    None,
+                )
             if not proven:
                 return 1
             print(proven)
@@ -18250,7 +18260,7 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
             # Retire only unowned landed manifests via VernantGovernanceAdapter
             proj = Path(args.project).resolve()
             fstate = Path(args.firstmate_state)
-            hstate = Path(args.state_dir) if args.state_dir else None
+            hstate = Path(args.state_dir).resolve() if args.state_dir else None
             use_custody = VernantGovernanceAdapter.slot_custody_root(proj) is not None
             items: list[tuple[str, dict[str, Any], Path]] = []
             failed = False

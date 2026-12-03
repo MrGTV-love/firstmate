@@ -59,7 +59,7 @@ def resolve_base(repo, ref):
 
 def default_branch(repo):
     custody = Path(__file__).resolve().parent / 'fm_copy_custody.py'
-    result = subprocess.run([sys.executable, '-I', str(custody), 'default-branch', '--repo', str(repo)],
+    result = subprocess.run([sys.executable, '-I', str(custody), 'default-branch', '--non-proof', '--repo', str(repo)],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
     return result.stdout.strip() if result.returncode == 0 else ''
 

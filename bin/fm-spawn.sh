@@ -4994,6 +4994,10 @@ if [ "$RELAUNCH" -eq 0 ] && { [ "$KIND" != secondmate ] || [ ! -e "$STATE/$ID.me
   fm_disk_floor_admit "spawn of task $ID" "$disk_floor_path" "$CONFIG" "$ID" || disk_floor_rc=$?
   [ "$disk_floor_rc" -eq 0 ] || exit "$disk_floor_rc"
 fi
+[ -f "$BRIEF" ] || {
+  echo "error: task $ID has no brief at inaccessible data path $BRIEF" >&2
+  exit 1
+}
 if [ "$RELAUNCH_RELOCATING" = 1 ]; then
   SPAWN_TREEHOUSE_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$PROJ_ABS") || {
     echo "error: could not resolve the shared Treehouse project lock for $PROJ_ABS" >&2
@@ -5012,10 +5016,6 @@ if [ "$RELAUNCH_RELOCATING" = 1 ]; then
   [ -n "$RELAUNCH_WT" ] || RELAUNCH_WT=$RELOCATE_TO
   WT=$RELAUNCH_WT
 fi
-[ -f "$BRIEF" ] || {
-  echo "error: task $ID has no brief at inaccessible data path $BRIEF" >&2
-  exit 1
-}
 # Print the single refusal a dispatch verdict produces: the brief path, every
 # problem in one list, and the repair that clears all of them, including the
 # alternative of pointing the section at a finished criteria file.

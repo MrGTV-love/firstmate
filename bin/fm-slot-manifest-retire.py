@@ -185,6 +185,19 @@ def legacy_active_records(project, slot, state_dir=None):
     return [str(p) for p in paths if os.path.lexists(p)]
 
 
+def legacy_manifest(project, slot, state_dir=None):
+    records = legacy_active_records(project, slot, state_dir)
+    if not records:
+        return None
+    try:
+        data = json.loads(Path(records[0]).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise Refusal(f"slot manifest {records[0]} cannot be parsed ({exc})") from exc
+    if not isinstance(data, dict):
+        raise Refusal(f"slot manifest {records[0]} is not a record")
+    return data
+
+
 def retire_record(args, slot, owner, branch, proof_file, use_custody):
     if use_custody:
         result, report = run_slot_custody(
@@ -231,6 +244,10 @@ def prove_slot(args):
                 return 0
         elif not legacy_entry_point(args.project, slot).is_file() or args.keep:
             return 0
+        else:
+            manifest = legacy_manifest(args.project, slot, args.state_dir)
+            if manifest is None or manifest.get("branch") != args.owner_branch:
+                return 0
         outcome, _ = landing_proof(args.project, recorded_pr(args.firstmate_state, args.owner_id), fetch=True)
     except (Refusal, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         outcome = {"kept_reason": str(exc)}
@@ -251,7 +268,9 @@ def retire_slot(args):
                 raise Refusal(f"missing {slot_custody_module(args.project)} in governed checkout; branch preserved")
             print(f"missing entry point: {slot_custody_module(args.project)}; lifecycle records unchanged")
             return 0
-        manifest = None
+        manifest = legacy_manifest(args.project, slot, args.state_dir)
+        if manifest is None:
+            return 0
     try:
         if args.keep:
             raise Refusal(args.keep)
@@ -324,7 +343,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--firstmate-state", type=Path, required=True)
-    parser.add_argument("--state-dir", type=Path, default=None)
+    parser.add_argument("--state-dir", type=lambda v: Path(v).resolve(), default=None)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--slot", type=Path)
     parser.add_argument("--owner-id")

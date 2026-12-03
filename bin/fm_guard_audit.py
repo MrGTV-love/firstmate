@@ -753,6 +753,7 @@ def _comment_safe_lines(lines: list[str], kind: str, heredoc_body: set[int] | No
         safe.append(quote is None and not in_block and interp_depth == 0)
         idx, n = 0, len(raw)
         continued_string = False
+        subst_depth = 0
         while idx < n:
             ch = raw[idx]
             if in_block:
@@ -774,7 +775,12 @@ def _comment_safe_lines(lines: list[str], kind: str, heredoc_body: set[int] | No
                         quote = "`"
                 idx += 1
                 continue
-            if kind == "sh" and quote != "'" and raw.startswith("<<", idx):
+            if kind == "sh" and quote == '"':
+                if raw.startswith("$(", idx):
+                    subst_depth += 1
+                elif ch == ")" and subst_depth:
+                    subst_depth -= 1
+            if kind == "sh" and (quote is None or (quote == '"' and subst_depth)) and raw.startswith("<<", idx):
                 if raw.startswith("<<<", idx):
                     idx += 3
                     continue
@@ -1237,8 +1243,8 @@ def audit_guards(
     if emit_touched_telemetry:
         _emit_touched_event("error" if not cmp_ok else ("deny" if matched_touched else "allow"), cmp_ok, base_ref)
 
-    changed_files = set(_git(root_dir, "diff", "--name-only", base_ref, "--").stdout.splitlines())
-    changed_files.update(_git(root_dir, "ls-files", "--others", "--exclude-standard").stdout.splitlines())
+    changed_files = set(_git(root_dir, "diff", "--name-only", "--no-renames", "-z", base_ref, "--").stdout.split("\0"))
+    changed_files.update(_git(root_dir, "ls-files", "-z", "--others", "--exclude-standard").stdout.split("\0"))
     changed_files.discard("")
 
     guard_refs: dict[str, set[str]] = {}
