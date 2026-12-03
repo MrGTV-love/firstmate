@@ -525,18 +525,16 @@ fm_janitor_endpoint_agent_gone() {  # <backend> <target> <meta>
 }
 
 fm_janitor_shell_awaits_tty() {  # <shell-pid>
-  local pid=$1 info tty stat input
+  local pid=$1 info tty stat files
   info=$(LC_ALL=C ps -p "$pid" -o tty=,stat= 2>/dev/null) || return 1
   read -r tty stat <<< "$info"
   case "$tty" in ''|'?'*) return 1 ;; esac
   case "$stat" in *+*) ;; *) return 1 ;; esac
-  input=$(lsof -a -p "$pid" -d 0 -Fn 2>/dev/null </dev/null | sed -n 's/^n//p') || return 1
-  [ "$input" = "/dev/$tty" ] || return 1
-  lsof -a -p "$pid" -Ffn 2>/dev/null </dev/null |
-    awk -v t="/dev/$tty" '
-      /^f/ { num = ($0 ~ /^f[0-9]+$/); next }
-      /^n/ && num { seen++; if (substr($0, 2) != t) bad = 1 }
-      END { exit (seen == 0 || bad) }'
+  files=$(lsof -a -p "$pid" -Ffn 2>/dev/null </dev/null) || return 1
+  printf '%s\n' "$files" | awk -v t="/dev/$tty" '
+    /^f/ { if (pending) bad = 1; num = ($0 ~ /^f[0-9]+$/); pending = num; fd = substr($0, 2); next }
+    /^n/ && num { pending = 0; if (substr($0, 2) != t) bad = 1; else if (fd == 0) in0 = 1; seen++ }
+    END { exit (pending || bad || !in0 || !seen) }'
 }
 
 fm_janitor_endpoint_shell_only() {  # <backend> <target> <meta>

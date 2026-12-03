@@ -314,6 +314,39 @@ SH
   pass "the locked pre-submit recheck verifies idle age as well as idle state"
 }
 
+test_shell_tty_proof_fails_closed_on_incomplete_lsof() {
+  local home spid tty mode rc
+  home=$(j_make_home lsof-partial)
+  spid=$(j_idle_shell "$home/shell.fifo")
+  J_SHELL_PIDS+=("$spid")
+  tty=$(ps -p "$spid" -o tty= | tr -d ' ')
+  mkdir "$home/lbin"
+  cat > "$home/lbin/lsof" <<'SH'
+#!/bin/sh
+printf 'p%s\nf0\nn/dev/%s\nf1\nn/dev/%s\n' "$STUB_PID" "$STUB_TTY" "$STUB_TTY"
+case "$STUB_MODE" in
+  ok) ;;
+  failed) printf 'f1000\nn/dev/%s\n' "$STUB_TTY"; exit 1 ;;
+  nameless) printf 'f1000\n' ;;
+esac
+exit 0
+SH
+  chmod +x "$home/lbin/lsof"
+  for mode in ok failed nameless; do
+    rc=0
+    (
+      # shellcheck source=bin/fm-session-janitor-lib.sh
+      . "$ROOT/bin/fm-session-janitor-lib.sh"
+      PATH="$home/lbin:$PATH" STUB_PID=$spid STUB_TTY=$tty STUB_MODE=$mode fm_janitor_shell_awaits_tty "$spid"
+    ) || rc=$?
+    case "$mode" in
+      ok) [ "$rc" -eq 0 ] || fail "complete lsof records must prove the tty wait" ;;
+      *) [ "$rc" -ne 0 ] || fail "lsof mode $mode must fail closed" ;;
+    esac
+  done
+  pass "the tty wait proof fails closed on a failed or incomplete lsof listing"
+}
+
 test_loading_janitor_preserves_lease_bookkeeping() {
   (
     # shellcheck source=bin/fm-lease-lib.sh
@@ -386,6 +419,7 @@ SH
 guards_cases=(
 test_herdr_shell_blocked_in_a_builtin_read_stays_open
 test_herdr_tty_shell_blocked_on_another_fd_stays_open
+test_shell_tty_proof_fails_closed_on_incomplete_lsof
 test_stage1_input_stays_on_the_bound_pane_after_a_late_split
 test_stage2_gate_refusal_and_lease_lock_contention
 test_stage1_refuses_split_window_and_keeps_override_context
