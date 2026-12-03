@@ -207,7 +207,7 @@ fm_busy_lock_break_dead() {  # <lock-dir>; succeeds only for the one caller that
   for owner in "$1"/owner.*; do
     pid=${owner##*.}
     case "$pid" in ''|*[!0-9]*) continue ;; esac
-    ! kill -0 "$pid" 2>/dev/null && ! ps -p "$pid" >/dev/null 2>&1 || continue
+    if kill -0 "$pid" 2>/dev/null || ps -p "$pid" >/dev/null 2>&1; then continue; fi
     rmdir "$owner" 2>/dev/null && rmdir "$1" 2>/dev/null && return 0
   done
   return 1

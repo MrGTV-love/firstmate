@@ -543,7 +543,10 @@ fm_janitor_tmux_pane_runs_launch() {  # <pane-pid> <spawn-gen> [meta]
   local p comm args agents=0 omp=0 active=0
   [ -z "${3:-}" ] || [ "$(fm_meta_get "$3" harness)" != omp ] || omp=1
   [ -n "$2" ] || return 1
-  declare -F fm_launch_proof_pid >/dev/null 2>&1 || . "$FM_SESSION_JANITOR_LIB_DIR/fm-launch-proof-lib.sh"
+  if ! declare -F fm_launch_proof_pid >/dev/null 2>&1; then
+    # shellcheck source=bin/fm-launch-proof-lib.sh
+    . "$FM_SESSION_JANITOR_LIB_DIR/fm-launch-proof-lib.sh"
+  fi
   fm_mp_read_pane_tree "$1" || return 1
   for p in ${FM_MP_TREE_PIDS[@]+"${FM_MP_TREE_PIDS[@]}"}; do
     comm=$(ps -o comm= -p "$p" 2>/dev/null) || return 1
