@@ -476,10 +476,10 @@
     {
       "id": "nested-copy-ignored-bytes-preserved",
       "version": "1",
-      "owner": "bin/fm-teardown-nested-lib.sh",
+      "owner": "bin/fm_copy_custody.py + bin/fm-copy-sweep.sh",
       "invariant": "Nested-copy removal preserves unique ignored content with verified hashes first.",
       "layer": "runtime-block",
-      "source": "the registered nested-copy inventory and verified preservation or post-release absence proof; existing decision points: site:bin/fm-copy-sweep.sh:e958600206, site:bin/fm-teardown-nested-lib.sh:bde0cf8dd6",
+      "source": "the registered nested-copy inventory and verified preservation or post-release absence proof in bin/fm_copy_custody.py and bin/fm-copy-sweep.sh",
       "trigger": "refuses to remove a nested (foreign or own) copy whose unique ignored files could not be copied with SHA-256 into data/<id>/nested-copy-preserved",
       "decision": "deny",
       "fail_direction": "closed",
@@ -500,14 +500,6 @@
         {
           "file": "bin/fm-copy-sweep.sh",
           "match": "echo \"REFUSED: the ignored files of $shown could not be preserved in $DATA_DIR/$3/nested-copy-preserved; it was not removed. human-only-exit: Which owner-approved storage or disposition preserves them? The next sweep run tries again; no removal or forced cleanup is authorized.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "teardown_refuse_copy ignored-bytes-preserved \"the ignored files of foreign copy $copy could not be preserved in $DATA/$ID/nested-copy-preserved; it was not removed.\" \"$copy\""
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "teardown_refuse_copy ignored-bytes-preserved \"the ignored files of own nested copy $copy could not be preserved in $DATA/$ID/nested-copy-preserved; it was not removed.\" \"$copy\""
         }
       ]
     },
@@ -517,7 +509,7 @@
       "owner": "bin/fm-copy-sweep.sh",
       "invariant": "Nested-copy release remains bound to the ownership and content proof taken immediately before execution.",
       "layer": "runtime-block",
-      "source": "the current copy classification, Git HEAD, creation-lock hash, preserved ignored content and closeout-driver result; existing decision points: site:bin/fm-copy-sweep.sh:6f5e8f66dc, site:bin/fm-teardown-nested-lib.sh:0537a2a132",
+      "source": "the current copy classification, Git HEAD, creation-lock hash, preserved ignored content and closeout-driver result in bin/fm_copy_custody.py and bin/fm-copy-sweep.sh",
       "trigger": "re-proves a nested copy (class, HEAD, Vernant lock bytes, preserved ignored content) right before release and refuses if anything changed since the plan or proof",
       "decision": "deny",
       "fail_direction": "closed",
@@ -546,15 +538,10 @@
         {
           "file": "bin/fm-copy-sweep.sh",
           "match": "echo \"REFUSED: the preservable ignored content of $shown changed after it was preserved, or could not be compared with its preserve; it was not released. $RETRY_PRESERVE; the next sweep run plans it again.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: an own nested copy in pool slot $slot is no longer provable; nothing was removed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "teardown_refuse_copy \"$TEARDOWN_FOREIGN_RULE\" \"foreign copy $copy in pool slot $slot is no longer provable: $TEARDOWN_FOREIGN_WHY; nothing was removed.\" \"$copy\""
         }
+      ],
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -563,7 +550,7 @@
       "owner": "bin/fm-copy-sweep.sh",
       "invariant": "A creation-locked copy is retained when its owning closeout driver declines release.",
       "layer": "runtime-block",
-      "source": "the current copy classification, Git HEAD, creation-lock hash, preserved ignored content and closeout-driver result; existing decision points: site:bin/fm-copy-sweep.sh:45d4351a99, site:bin/fm-teardown-nested-lib.sh:c919036e6e",
+      "source": "the current copy classification, Git HEAD, creation-lock hash, preserved ignored content and closeout-driver result in bin/fm_copy_custody.py and bin/fm-copy-sweep.sh",
       "trigger": "reports and stops when Vernant's closeout driver declines to release a creation-locked copy; the copy is kept and never force-removed",
       "decision": "deny",
       "fail_direction": "closed",
@@ -588,115 +575,10 @@
         {
           "file": "bin/fm-copy-sweep.sh",
           "match": "echo \"REFUSED: Vernant's closeout driver did not release $shown (exit $rc): $words; the driver names this refusal temporary and released nothing, so $RETRY_PRESERVE; the next sweep run plans it again.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "printf \"REFUSED: Vernant's closeout driver did not release %s copy %s (exit %s): full output could not be saved under %s\\n\" \\"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "printf \"REFUSED: Vernant's closeout driver did not release %s copy %s (exit %s): full output: %s\\n\" \\"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the state of own nested copy $(fm_refuse_text \"$copy\") could not be read, so it is not proved clean; the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") has uncommitted or untracked changes, so it is not clean and its work is not landed; the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the HEAD of own nested copy $(fm_refuse_text \"$copy\") cannot be resolved, so it is not proved landed; the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") has HEAD $head, which is not landed (a refs/fm/anchor ref alone does not land it) and is held by no recorded verified bundle; the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: Vernant's closeout driver kept own nested copy $(fm_refuse_text \"$copy\"), but its recorded answer does not name a restore-verified archive of every unique ignored file it lists (or lists an empty, uncovered or non-string path); its unique ignored files are not proved saved, and the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: Vernant's closeout driver's recorded answer keeps a tree other than own nested copy $(fm_refuse_text \"$copy\"); its unique ignored files are not proved saved, and the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the archive $(fm_refuse_text \"$archive\") that Vernant's closeout driver recorded for own nested copy $(fm_refuse_text \"$copy\") is not a regular file; its unique ignored files are not proved saved, and the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the archive $(fm_refuse_text \"$archive\") that Vernant's closeout driver recorded for own nested copy $(fm_refuse_text \"$copy\") is inside the copy; its unique ignored files are not proved saved apart from it, and the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the archive $(fm_refuse_text \"$archive\") that Vernant's closeout driver recorded for own nested copy $(fm_refuse_text \"$copy\") does not have the SHA-256 it recorded ($sha); its unique ignored files are not proved saved, and the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "printf 'teardown of task %s refused to close around this own nested copy because %s; the copy is not changed, and Vernant'\"'\"'s closeout driver is not asked again while the cause holds\\n' \"$ID\" \"$4\""
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") was kept by Vernant's closeout driver (record $(fm_refuse_text \"$TEARDOWN_RETAINED_RECORD\")), but the task's nested copies hold another Git repository or could not be scanned for one; the task was not closed, and a retry asks the driver nothing.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"${TEARDOWN_RETAINED[0]}\") was kept by Vernant's closeout driver (record $(fm_refuse_text \"$(teardown_retained_receipt \"$DATA\" \"${TEARDOWN_RETAINED[0]}\")\")) in pool slot $(fm_refuse_text \"${TEARDOWN_PEER_SLOT:-}\"), which another live task still works in, so this task cannot hold the slot under its lease; the copy, the slot and the record stay as they are, the task was not closed, and a retry asks the driver nothing.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: pool slot $(fm_refuse_text \"$TEARDOWN_RETURN_SLOT\") could not be durably leased, and a close that keeps own nested copy $(fm_refuse_text \"${TEARDOWN_RETAINED[0]}\") never leaves its slot without a durable lease, since a later treehouse get could reset it over the copy; the copy, the slot and the record stay as they are, and a retry asks the driver nothing.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the record $(fm_refuse_text \"${record:-of own nested copy}\") of own nested copy $(fm_refuse_text \"$copy\") cannot be read, so what Vernant's closeout driver already answered is unknown; the driver was not asked, and the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the unique ignored paths in the recorded answer of Vernant's closeout driver for own nested copy $(fm_refuse_text \"$copy\") could not be read; the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: Vernant's closeout driver names ignored path $(fm_refuse_text \"$raw\") of own nested copy $(fm_refuse_text \"$copy\"), which is not a plain path inside the copy, resolves outside it or nowhere, or no longer exists, so its bytes cannot be checked against the copy; the task was not closed, and a retry asks the driver nothing while the copy is unchanged.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") changed while Vernant's closeout driver ran (or its state could not be read again); the task was not closed, and a retry assesses the changed copy afresh.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the preserve $(fm_refuse_text \"${preserve:-$DATA/$ID/nested-copy-preserved}\") does not hold every ignored file of own nested copy $(fm_refuse_text \"$copy\") that preservation selects, that its payload holds or that the driver names, byte for byte (or one could not be read or copied in); the task was not closed, and a retry asks the driver nothing, keeps an earlier preserve that agrees with the unchanged copy and otherwise preserves it in the next free name beside it, never over an earlier preserve.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the record $(fm_refuse_text \"$TEARDOWN_RETAINED_RECORD\") of own nested copy $(fm_refuse_text \"$copy\") could not be updated to name its preserve $(fm_refuse_text \"$TEARDOWN_PRESERVE_DIR\"); the task was not closed, and a retry asks the driver nothing.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the identity, creation lock or state of own nested copy $(fm_refuse_text \"$copy\") cannot be read, so an answer of Vernant's closeout driver could not be recorded against it; the driver was not asked, and the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: neither the record $(fm_refuse_text \"$record\") nor the refusal record $(fm_refuse_text \"${refused:-of own nested copy}\") of own nested copy $(fm_refuse_text \"$copy\") is proved writable, so an answer of Vernant's closeout driver could not be recorded; the driver was not asked, and the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the record $(fm_refuse_text \"$record\") of own nested copy $(fm_refuse_text \"$copy\") cannot be written, so an answer of Vernant's closeout driver could not be recorded; the driver was not asked, the refusal is recorded in $(fm_refuse_text \"$refused\"), and the task was not closed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the ignored files of own nested copy $(fm_refuse_text \"$copy\") changed after they were preserved in $(fm_refuse_text \"${TEARDOWN_PRESERVE_DIR:-$DATA/$ID/nested-copy-preserved}\") (or could not be read again); the driver was not asked, the copy was not removed, and a retry keeps an earlier preserve that agrees with the copy and otherwise preserves it in the next free name beside it, never over an earlier preserve.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: Vernant's closeout driver kept own nested copy $(fm_refuse_text \"$copy\"), but its record $(fm_refuse_text \"$record\") could not be written; the refusal and the driver's answer are recorded in $(fm_refuse_text \"$refused\"), the task was not closed, and a retry asks the driver nothing while the record cannot be written.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: Vernant's closeout driver released own nested copy $(fm_refuse_text \"$copy\"), but its preserve $(fm_refuse_text \"$TEARDOWN_PRESERVE_DIR\") no longer holds the bytes the copy held when the driver was asked; the task was not closed.\" >&2"
         }
+      ],
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -722,23 +604,8 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: cannot classify the worktree holding no-mistakes launch agent $label's root $canon_root; preserving the launch agent and task $ID.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: cannot establish nested worktree ownership under $canon_wt; preserving the launch agents and task $ID.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: no-mistakes launch agent $label ($plist) has its daemon root $root inside $ID's copy, but no record of $ID proves the task created it, so teardown neither unloads nor archives it and keeps the copy. If it is this task's private agent, stop it yourself (launchctl bootout gui/$uid/$label, then move $plist aside) and rerun teardown; if it is another owner's service, leave it and move its root out of the copy first.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: no-mistakes launch agent plist $plist is a symbolic link to $(readlink \"$plist\" 2>/dev/null || printf '<unreadable>') whose target cannot be read or parsed, so whether its agent is rooted in $ID's copy cannot be decided; teardown neither unloads nor archives it and keeps the copy. Repair or remove the link $plist, then rerun teardown.\" >&2"
-        }
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -764,11 +631,8 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: no-mistakes run for $ID is still parked after axi abort; confirm it stopped (no-mistakes axi status) or abort it manually (no-mistakes axi abort --run <id>) before retrying teardown.\" >&2"
-        }
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -1010,10 +874,10 @@
     {
       "id": "pool-slot-allocation-live-copy",
       "version": "1",
-      "owner": "bin/fm-task-copy-lib.sh",
+      "owner": "bin/fm_copy_custody.py",
       "invariant": "Pool allocation never resets an unheld slot containing a live task's current copy.",
       "layer": "runtime-block",
-      "source": "the current pool-slot inventory, live task-copy records and durable hold/lease proof; existing decision points: site:bin/fm-task-copy-lib.sh:6df0fed844",
+      "source": "the current pool-slot inventory, live task-copy records and durable hold/lease proof in bin/fm_copy_custody.py",
       "trigger": "refuses treehouse get allocation while a pool slot holds a live task record's current copy and the slot is not durably held (the recovered-lease remedy string is also a mapped site)",
       "decision": "deny",
       "fail_direction": "closed",
@@ -1030,25 +894,19 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-task-copy-lib.sh",
-          "match": "echo \"error: Treehouse pool slot $slot contains task $id's current copy $copy and $FM_TASK_COPY_SLOT_REASON; refusing allocation before treehouse get\" >&2"
-        },
-        {
-          "file": "bin/fm-task-copy-lib.sh",
-          "match": "remedy=\"treehouse lease refuses a slot that is already leased; inspect it with: (cd '$project' && treehouse status)\""
-        }
+      "emitters": [
+        "bin/fm-spawn.sh",
+        "bin/fm-home-seed.sh"
       ]
     },
     {
       "id": "pooled-copy-no-discard",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
-      "invariant": "Refreshing a pooled launch base moves a copy only after a read-only proof that it is clean (submodules and index flags counted) and idle, and only by a fast-forward that git itself refuses to complete over lost work. A copy proved untouched by a known state (dirty, a holder, an ignored file in the way, HEAD not an ancestor, a stale submodule) is skipped, leased and recorded, and its record is read back before another copy is taken; a copy the pool hands out whose pool state, read before anything is written, already shows one consistent lease of another holder (ordinary or recovered) is passed over before any claim, lease or proof, so nothing is written to it, and is recorded under that holder, which teardown never returns; a copy is passed over or claimed only on a pool state file that first passes a strict read of the whole file exactly as written (every row's field types and literal forms as the installed Treehouse decodes them, no key twice, nothing coerced; bin/fm-task-copy-lib.sh fm_task_copy_pool_state_strict), and is classified from the rows of the document that read proved, never from a second, lenient reading; the file is proved and classified twice, and a state that fails the read on either reading or gives the copy a different row, holder or state on the second refuses the whole spawn before any claim (a change made and undone between two readings is seen by neither); a pool state that fails it anywhere or is not exactly one consistent row for the copy (unreadable, missing or symlinked for a copy not positively shown outside this project's pool by the pool directory Treehouse names, a second row by name or by physical path, a conflicting entry) refuses the whole spawn before any claim. Any unknown (an unreadable status, a holder row with no directory, a flagged path, a failed record write, a path that cannot be resolved) refuses the whole spawn and leases the copy where it stands. Once a move has begun, any later failed check stops the spawn, leaves HEAD, refs and files exactly as they are, holds the copy and refuses; no undo runs. The copy's own refs (HEAD, the branch it had at the first snapshot, the branch the move advances and the anchor its preparation created) are compared exactly from the first snapshot; a change to any other ref in the namespace the pool shares is reported as context, never a refusal. Ignored entries are compared by identity (type, size, mtime, inode) and read for content only at or under a path the target tracks. A fresh Orca worktree, created by the spawn and no pool slot, is moved by the same fast-forward without the idle proof. One window is not excluded and not detected: an ignored file or a holder that appears after the proof and before the merge is in neither inventory, so the second snapshot does not report it and the merge may overwrite it.",
+      "invariant": "Refreshing a pooled launch base moves a copy only after a read-only proof that it is clean (submodules and index flags counted) and idle, and only by a fast-forward that git itself refuses to complete over lost work. A copy proved untouched by a known state (dirty, a holder, an ignored file in the way, HEAD not an ancestor, a stale submodule) is skipped, leased and recorded, and its record is read back before another copy is taken; a copy the pool hands out whose pool state, read before anything is written, already shows one consistent lease of another holder (ordinary or recovered) is passed over before any claim, lease or proof, so nothing is written to it, and is recorded under that holder, which teardown never returns; a copy is passed over or claimed only on a pool state file that first passes a strict read of the whole file exactly as written (every row's field types and literal forms as the installed Treehouse decodes them, no key twice, nothing coerced; bin/fm_copy_custody.py parse_treehouse_state_strict), and is classified from the rows of the document that read proved, never from a second, lenient reading; the file is proved and classified twice, and a state that fails the read on either reading or gives the copy a different row, holder or state on the second refuses the whole spawn before any claim (a change made and undone between two readings is seen by neither); a pool state that fails it anywhere or is not exactly one consistent row for the copy (unreadable, missing or symlinked for a copy not positively shown outside this project's pool by the pool directory Treehouse names, a second row by name or by physical path, a conflicting entry) refuses the whole spawn before any claim. Any unknown (an unreadable status, a holder row with no directory, a flagged path, a failed record write, a path that cannot be resolved) refuses the whole spawn and leases the copy where it stands. Once a move has begun, any later failed check stops the spawn, leaves HEAD, refs and files exactly as they are, holds the copy and refuses; no undo runs. The copy's own refs (HEAD, the branch it had at the first snapshot, the branch the move advances and the anchor its preparation created) are compared exactly from the first snapshot; a change to any other ref in the namespace the pool shares is reported as context, never a refusal. Ignored entries are compared by identity (type, size, mtime, inode) and read for content only at or under a path the target tracks. A fresh Orca worktree, created by the spawn and no pool slot, is moved by the same fast-forward without the idle proof. One window is not excluded and not detected: an ignored file or a holder that appears after the proof and before the merge is in neither inventory, so the second snapshot does not report it and the merge may overwrite it.",
       "layer": "runtime-block",
       "source": "git status --porcelain and the checked-out submodule pins of the pooled copy; existing decision points: site:bin/fm-spawn.sh:6eceab4636",
-      "trigger": "refreshing a pooled worktree's base when it is dirty, holds commits the target lacks, has ignored work at a path the target tree tracks, has an index flag on a tracked file or inside a submodule, has a live holder (any process in it outside the spawn's own pane or launcher and, on a relaunch, outside the agent-free tree of the task's recorded endpoint (the holder rule in bin/fm-slot-provision-lib.sh), a lock, a lease, or a contention row, readable or not), or has a stale submodule checkout; skips or refuses it with nothing written to it, and leases a skipped copy in place; a copy whose pool state already shows another holder's lease is passed over instead, with nothing written to it and no lease from this home",
+      "trigger": "refreshing a pooled worktree's base when it is dirty, holds commits the target lacks, has ignored work at a path the target tree tracks, has an index flag on a tracked file or inside a submodule, has a live holder (any process in it outside the spawn's own pane or launcher and, on a relaunch, outside the agent-free tree of the task's recorded endpoint (the holder rule in bin/fm_copy_custody.py), a lock, a lease, or a contention row, readable or not), or has a stale submodule checkout; skips or refuses it with nothing written to it, and leases a skipped copy in place; a copy whose pool state already shows another holder's lease is passed over instead, with nothing written to it and no lease from this home",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "Preserve the task's current copy and endpoint; repair the named prerequisite with its owner, then retry bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off> without forcing or discarding work.",
@@ -1067,48 +925,11 @@
       "sites": [
         {
           "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: could not release this spawn's claim on skipped copy $skipped; refusing to take another copy\" >&2"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "echo \"error: git refused the move of pooled copy '$slot' to $target after this spawn had prepared it"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "fm_slot_skip \"$slot\" not_fast_forward \"git refused the move to $target and a second read shows no change"
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: origin/HEAD of pooled worktree '$worktree' cannot be read (git exit $head_rc) after the move"
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: skipped copy '$skipped' cannot be resolved to a real path"
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: could not write and read back the record of skipped copy $real"
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: copy '$passed' cannot be resolved to a real path"
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: could not write and read back the record of passed-over copy $real"
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: copy held and the spawn refused ($1); nothing more was written to it\" >&2"
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "spawn_hold_and_refuse \"${FM_SLOT_SKIP_REASON:-unknown}\""
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "if [ \"$SPAWN_APPLY_FAILED\" = 1 ]; then spawn_hold_and_refuse changed_during_move; fi"
+          "match": "echo \"error: origin/HEAD of pooled worktree '$worktree' cannot be read (git exit $head_rc) after the move, so its state is unknown; refusing to launch\" >&2"
         }
+      ],
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -1945,7 +1766,7 @@
       "owner": "bin/fm-teardown.sh",
       "invariant": "Cleanup signals only a process whose exact identity was durably recorded first.",
       "layer": "runtime-block",
-      "source": "the task's current metadata, ownership/copy/process inventory, pending outcomes and lock-bound cleanup proofs; existing decision points: site:bin/fm-teardown-nested-lib.sh:32113e701f, site:bin/fm-teardown.sh:1304b8f282",
+      "source": "the task's current metadata, ownership/copy/process inventory, pending outcomes and lock-bound cleanup proofs in bin/fm_copy_custody.py and bin/fm-teardown.sh",
       "trigger": "refuses to TERM/KILL a leaked or foreign process when its identity cannot first be durably recorded; preserves the worktree",
       "decision": "deny",
       "fail_direction": "closed",
@@ -1962,32 +1783,21 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: cannot durably record process $pid identity for $ID; preserving the worktree without signalling it.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: cannot durably record leaked process $pid identity for $ID; preserving the worktree/tasktmp without force-killing it.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: cannot durably record leaked process $pid identity for $ID; preserving the worktree/tasktmp without signalling it.\" >&2"
-        }
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
       "id": "slot-owner-claim",
       "version": "1",
-      "owner": "bin/fm-spawn.sh",
+      "owner": "bin/fm_copy_custody.py",
       "invariant": "Pool-slot mutation remains bound to a readable claim for the exact task and home.",
       "layer": "runtime-block",
-      "source": "the Treehouse pool slot owner marker task= and home= binding written and read under the shared project lock; existing decision points: site:bin/fm-spawn.sh:b25f6812ae, site:bin/fm-teardown.sh:8555b4b623",
-      "trigger": "launching or relocating onto a Treehouse pool slot whose owner claim for this task/home cannot be written / refuses (even --force) when the slot-owner claim file beside the worktree/shared slot cannot be read, so ownership cannot be proved",
+      "source": "the Treehouse pool state treehouse-state.json (read O_NOFOLLOW with strict JSON parsing) lease_holder `<canonical-home>:<task>` binding and legacy `.fm-slot-owner` read-only fallback under the shared project lock",
+      "trigger": "acquiring, reassociating, or tearing down a Treehouse pool slot whose treehouse-state.json lease_holder is missing, malformed, unreadable, or bound to another task/home (or whose legacy `.fm-slot-owner` fallback is unreadable or owned elsewhere)",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "Preserve the task's current copy and endpoint; repair the named prerequisite with its owner, then retry bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off> without forcing or discarding work.",
+      "remedy": "Preserve the task's current copy and endpoint; inspect treehouse-state.json (or treehouse status) and repair the named custody prerequisite before retrying bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off> or FM_HOME=<home> bash bin/fm-teardown.sh <task>.",
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
@@ -2000,23 +1810,10 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: could not claim Treehouse pool slot $RELAUNCH_WT for task $ID; refusing to relocate onto a slot that cannot later be proved to be its own\" >&2"
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: could not claim Treehouse pool slot $WT for task $ID; refusing to launch a worker whose slot cannot later be proved to be its own\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: shared pool slot $slot carries an unreadable owner claim at $marker; nothing was changed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: task $record_id's recorded worktree $worktree carries a slot-owner claim that cannot be read, so the slot cannot be proved to still be this task's; nothing was changed - not even with --force.\" >&2"
-        }
+      "emitters": [
+        "bin/fm-spawn.sh",
+        "bin/fm-teardown.sh",
+        "bin/fm-control.sh"
       ]
     },
     {
@@ -2045,10 +1842,6 @@
       "sites": [
         {
           "file": "bin/fm-teardown.sh",
-          "match": "echo \"Keep each listed copy and its records. For each one, run the completing-command or answer the human-only-exit question printed with its REFUSED line above, or, where an error: line was printed instead, fix what that line names and re-run; --force does not waive these proofs. Each listed copy may hold unlanded work. If an active task record owns a listed copy's work, reassociate that task to it first with FM_HOME=/path/to/owning-home bin/fm-control.sh <owning-task> reassociate --worktree <copy> --note <why>. If no active record owns a listed copy, inspect it by hand with git -C <copy> status --untracked-files=all and git -C <copy> log --oneline HEAD --not --remotes, confirm nothing there is unlanded, then remove it by hand with git -C $slot worktree remove <copy> (a copy locked by Vernant's creation lock is released by running scripts/git-stability/closeout_pr.py --cleanup-worktree <copy> --execute-cleanup from $slot, never by forcing the removal). Re-run this teardown afterwards.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
           "match": "echo \"REFUSED: cannot canonicalize pool slot $slot; retain its records and lease and inspect the slot path before retrying.\" >&2"
         },
         {
@@ -2058,11 +1851,10 @@
         {
           "file": "bin/fm-teardown.sh",
           "match": "echo \"REFUSED: pool slot $slot contains registered copy $(fm_refuse_text \"$copy\") that is not one of task $task's proven copies; its record and lease must stay in place, even with --force.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "teardown_refuse_copy registered-copy-proven \"pool slot $slot contains registered copy $copy that is not one of task $task's proven copies; its record and lease must stay in place, even with --force.\" \"$copy\""
         }
+      ],
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -2091,32 +1883,27 @@
       "sites": [
         {
           "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: $SPAWN_BASE_ERROR for project '$PROJ_ABS'; refusing to launch from a potentially stale base (no copy was acquired)\" >&2"
+          "match": "echo \"error: $SPAWN_BASE_ERROR for pooled worktree '$worktree'; refusing to launch from a potentially stale base\" >&2"
         },
         {
           "file": "bin/fm-spawn.sh",
-          "match": "fm_slot_skip \"$worktree\" unknown_base \"$SPAWN_BASE_ERROR for pooled worktree '$worktree'; refusing to launch from a potentially stale base\""
+          "match": "echo \"error: could not fetch origin for pooled worktree '$worktree'; refusing to launch from a potentially stale base\" >&2"
         },
         {
           "file": "bin/fm-spawn.sh",
-          "match": "fm_slot_skip \"$worktree\" unknown_base \"could not fetch 'origin/$default' for pooled worktree '$worktree'; refusing to launch from a potentially stale base\""
+          "match": "echo \"error: could not resolve origin's current default branch for pooled worktree '$worktree'; refusing to launch from a potentially stale base\" >&2"
         },
         {
           "file": "bin/fm-spawn.sh",
-          "match": "fm_slot_skip \"$worktree\" unknown_base \"could not fetch origin for pooled worktree '$worktree'; refusing to launch from a potentially stale base\""
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: could not move pooled worktree '$worktree' to '$SPAWN_MOVE_TARGET'; refusing to launch\" >&2"
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "fm_slot_skip \"$worktree\" unknown_base \"could not resolve origin's current default branch for pooled worktree '$worktree'; refusing to launch from a potentially stale base\""
+          "match": "echo \"error: could not fetch 'origin/$default' for pooled worktree '$worktree'; refusing to launch from a potentially stale base\" >&2"
         },
         {
           "file": "bin/fm-spawn.sh",
           "match": "echo \"error: pooled worktree '$worktree' is at '${actual:-unknown}', not current '$SPAWN_MOVE_TARGET' ('$SPAWN_MOVE_EXPECTED'); refusing to launch\" >&2"
         }
+      ],
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -2321,15 +2108,10 @@
         {
           "file": "bin/fm-teardown.sh",
           "match": "echo \"REFUSED: descendant task $task_id changed while forced teardown acquired its locks; forced teardown changed nothing\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: task $ID stopped naming a live Treehouse slot while teardown acquired its locks; nothing was changed\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: task $ID's Treehouse project identity changed while teardown acquired its locks; nothing was changed\" >&2"
         }
+      ],
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -2442,76 +2224,11 @@
       "sites": [
         {
           "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: cannot determine leaked processes under ${TASK_PIDS_FAILED_DIR:-<missing>} for $ID ($TASK_PIDS_ERROR); preserving the worktree/tasktmp for manual inspection or retry.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: cannot verify leaked process $pid identity for $ID; preserving the worktree/tasktmp for manual inspection or retry.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: leaked $label processes for $ID remain after $max_passes reap attempts; preserving the worktree/tasktmp for manual inspection or retry.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: process $pid ($identity) matched path $path beneath scan root $dir, whose ownership by $ID is not proven; preserving it and task $ID without signalling.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: process $pid ($identity) matched path $path inside registered nested worktree lane $lane, whose ownership by $ID is not proven; preserving it and task $ID without signalling.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: process $pid has its cwd at $dir but no readable birth identity, so its ownership by $ID cannot be proven; preserving it and task $ID without signalling.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: process $pid ($identity${command:+, $command}) has its cwd at $dir, but nothing proves it belongs to $ID: $TASK_ANCHOR_NOTE. It may be a shared service (a daemon that started in this copy), so teardown leaves it running and keeps the copy; if it is this task's own leftover, stop it and rerun teardown, otherwise rerun once it has exited or moved.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: leaked process $pid changed identity between its ownership proof and its signal for $ID; preserving the worktree/tasktmp for manual inspection or retry.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: lsof is unavailable, so the processes the forced return of $label $dir would end cannot be proved $ID's; nothing was returned.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: the processes in $label $dir cannot be listed, so the forced return could end one that is not $ID's; nothing was returned.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: process $pid ($identity${command:+, $command}) has its cwd at $path in $label $dir, which the forced return would end, but nothing proves it belongs to $ID: $TASK_ANCHOR_NOTE. Teardown leaves it running and returns nothing; if it is this task's own leftover, stop it and rerun teardown, otherwise rerun once it has exited or moved.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: cannot prove every process under ${TASK_PIDS_FAILED_DIR:-<missing>} belongs to $ID ($TASK_PIDS_ERROR); nothing was signalled and the worktree/tasktmp is preserved.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: process $pid ($identity) lost its proof of belonging to $ID before any signal; preserving the worktree without signalling anything.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: leaked process $pid has no recorded parent-chain proof that it belongs to $ID before its signal; preserving the worktree/tasktmp without signalling it.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: leaked process $pid has no recorded parent-chain proof that it belongs to $ID before its signal; preserving the worktree/tasktmp without force-killing it.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: the tasktmp sweep for $ID refused and $(if [ \"$TASK_ANCHOR_STATE\" != proven ]; then printf '%s' \"$TASK_ANCHOR_NOTE\"; else printf 'the refusal was not an unproven holder'; fi), so teardown stops before closing the endpoint; every durable task record is kept.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: the endpoint ${T:-<none>} of $1 cannot be closed safely: $TASK_ANCHOR_NOTE. Teardown closes and signals nothing; every durable task record is kept.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: the proof that process $pid ($identity) belongs to $ID rested on process ${anchor_pid:-<none>}, whose ownership proof has expired; signalling nothing further and preserving the worktree. Every remaining queued process is unproven.\" >&2"
+          "match": "echo \"REFUSED: the endpoint ${tgt:-<none>} of $label cannot be closed safely: $note. Teardown closes and signals nothing; every durable task record is kept.\" >&2"
         }
+      ],
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -2537,31 +2254,8 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: a foreign copy in pool slot $TEARDOWN_HELD_SLOT changed since the slot was proved, so the slot is not returned. $TEARDOWN_PROOF_OUTCOME.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: no other live task works in pool slot $TEARDOWN_PEER_SLOT any more, so task $ID's cleanup is no longer the peer route; re-run bin/fm-teardown.sh $ID. $TEARDOWN_PROOF_OUTCOME.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: the foreign copies held in pool slot $was changed since they were proved, so the held close no longer applies. $TEARDOWN_PROOF_OUTCOME.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: reserved pool slot $TEARDOWN_RETURN_SLOT lost its durable lease; retaining the task record and contents\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: no pool slot was resolved for task $ID's return, so no durable lease can be proved; retaining the task record and contents\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: task $ID's return-pending record names $(teardown_owed_slot_text \"$owed\"), and this run did not return it; the task record and the return-pending record are kept for a retry\" >&2"
-        }
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -2662,11 +2356,11 @@
       "sites": [
         {
           "file": "bin/fm-control.sh",
-          "match": "|| die \"another task copy allocation, return, or reassociation is in progress for ${RA_PREPROJECT[0]}; refusing to race it, nothing was changed\""
+          "match": "|| die \"cannot resolve the shared Treehouse project lock for $proj0; nothing was changed\""
         },
         {
-          "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: another Treehouse slot allocation or return is in progress for $PROJ_ABS; refusing to race it\" >&2"
+          "file": "bin/fm-control.sh",
+          "match": "|| die \"another operation holds the shared project lock for $reloc_proj; refusing to race relocation ownership\""
         },
         {
           "file": "bin/fm-spawn.sh",
@@ -2682,7 +2376,7 @@
         },
         {
           "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: cannot acquire the shared Treehouse project lock for $TEARDOWN_LOCK_PROJECT; the task record and slot are retained\" >&2"
+          "match": "echo \"REFUSED: cannot acquire the shared Treehouse project lock for $PROJ; the task record and slot are retained\" >&2"
         },
         {
           "file": "bin/fm-teardown.sh",
@@ -2690,12 +2384,13 @@
         },
         {
           "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: cannot resolve the shared Treehouse project lock for ${TEARDOWN_LOCK_PROJECT:-<missing>}; nothing was changed\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
           "match": "echo \"REFUSED: cannot resolve the shared Treehouse project lock for child $task_id; forced teardown changed nothing\" >&2"
         }
+      ],
+      "emitters": [
+        "bin/fm_copy_custody.py",
+        "bin/fm-spawn.sh",
+        "bin/fm-control.sh"
       ]
     },
     {
@@ -3328,7 +3023,7 @@
       "owner": "bin/fm-teardown.sh",
       "invariant": "A teardown refusal that the state at entry already decides changes nothing: no drop record, slot lease, return-pending record, endpoint close, or copy, tasktmp, record or slot removal comes before it.",
       "layer": "runtime-block",
-      "source": "the task's state records (pending-close, return-pending, task, busy-state, PR-poll, turn-end and status records), their file kinds and the operating system's delete permission, and the busy generation, as teardown_entry_preflight reads them",
+      "source": "the task's state records (pending-close, return-pending, task, busy-state, PR-poll, turn-end and status records), their file kinds and the operating system's delete permission, and the busy generation, as teardown_entry_checks_common reads them",
       "trigger": "refuses before any mutation when a record teardown later removes or replaces cannot be removed or replaced (a directory, a link to the wrong kind or place, an immutable or delete-denied entry), the busy generation would be rejected, or the PR-poll records are not retirable, or, before any protected step, a copy the release hands to Vernant's closeout driver has no driver or interpreter that can run, a copy to preserve cannot be listed or its preserve parent is unsafe, or a rename target's filesystem cannot be read or differs",
       "decision": "deny",
       "fail_direction": "closed",
@@ -3349,15 +3044,10 @@
         {
           "file": "bin/fm-teardown.sh",
           "match": "echo \"REFUSED: $TEARDOWN_PREFLIGHT_ERROR; nothing was changed and every task record is retained. Fix what is named and re-run.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "teardown_refuse_copy inspection-unavailable \"foreign copy $copy stays in pool slot $slot: $TEARDOWN_FOREIGN_WHY.\" \"$copy\""
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: foreign copy $(fm_refuse_text \"$copy\") in pool slot $(fm_refuse_text \"$slot\") cannot be released; nothing was removed.\" >&2"
         }
+      ],
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -3798,29 +3488,16 @@
           "match": "echo \"REFUSED: the copy-clearance scan for task $1 ran past its ${2}s scan deadline (FM_TEARDOWN_SCAN_DEADLINE_SECS) while holding the project lock, so it released the lock without changing anything; retry the teardown\" >&2"
         },
         {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: $2 ran past its ${1}s scan deadline (FM_TEARDOWN_SCAN_DEADLINE_SECS) while holding the project lock, so it stopped before the next step and released the lock; nothing more was changed; retry the teardown\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "[ \"$1\" -le 0 ] || [ \"$SECONDS\" -lt \"$1\" ] || teardown_scan_deadline_refuse \"$2\" \"$3\""
-        },
-        {
           "file": "bin/fm-teardown.sh",
           "match": "teardown_clearance_deadline_refuse \"$record_id\" \"$scan_limit\""
         },
         {
           "file": "bin/fm-teardown.sh",
-          "match": "[ \"$released\" != 3 ] || teardown_scan_deadline_refuse \"$scan_limit\" \"the peer walk for task $ID\""
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "3) teardown_scan_deadline_refuse \"$scan_limit\" \"the ownership walk for foreign copy $(fm_refuse_text \"$copy\") in task $ID's pool slot\" ;;"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
           "match": "echo \"REFUSED: task $record_id's copy-clearance scan could not create its scratch file under ${TMPDIR:-/tmp}, so no other holder of $canonical is proved absent; nothing was changed; fix the directory (or TMPDIR) and retry the teardown\" >&2"
         }
+      ],
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -4208,10 +3885,10 @@
     {
       "id": "copy-gone-before-slot-return",
       "version": "1",
-      "owner": "bin/fm-teardown-nested-lib.sh",
+      "owner": "bin/fm_copy_custody.py",
       "invariant": "A pool slot is returned only after each released nested copy is confirmed absent.",
       "layer": "runtime-block",
-      "source": "the registered nested-copy inventory and verified preservation or post-release absence proof; existing decision points: site:bin/fm-teardown-nested-lib.sh:a27cdc22cd",
+      "source": "the registered nested-copy inventory and verified post-release absence or returned-slot state in bin/fm_copy_custody.py",
       "trigger": "refuses to return the pool slot when a released foreign/own nested copy is still present or registered afterwards",
       "decision": "deny",
       "fail_direction": "closed",
@@ -4227,17 +3904,7 @@
       "precheck_gap": "",
       "exemptions": [],
       "instrumented": false,
-      "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: foreign copy $(fm_refuse_text \"$copy\") is still present or registered after its release; the pool slot was not returned.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") is still present or registered after its release; the pool slot was not returned.\" >&2"
-        }
-      ]
+      "status": "active"
     },
     {
       "id": "copy-release-recorded-first",
@@ -4271,6 +3938,9 @@
           "file": "bin/fm-copy-sweep.sh",
           "match": "echo \"REFUSED: cannot record the driver release of $shown; it was not executed.\" >&2"
         }
+      ],
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -4512,19 +4182,8 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "[ \"$KIND\" = secondmate ] || teardown_held_copies_record_or_refuse || exit 1"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "[ \"$KIND\" = secondmate ] || teardown_held_copies_record_or_refuse check || return 1"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: the held-copy record $DATA/held-foreign-copies.log could not be written, and a held close never closes without its inventory of the foreign copies it leaves; nothing was removed.\" >&2"
-        }
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -5617,48 +5276,8 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slot-provision-attestation",
-      "owner": "bin/fm-slot-provision-lib.sh",
+      "owner": "bin/fm_copy_custody.py + bin/fm-spawn.sh + bin/fm-control.sh",
       "sites": [
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "slot provisioning refused:"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "refused slot has an invalid prepared commit identity"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "refusing to reset or overwrite it"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "slot provisioner refused task"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "slot provisioner source changed after it was verified"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "slot provisioner source gained files after it was verified"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "error: slot adoption refused:"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "fm_slot_adopt_refuse "
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "a relaunch is not a new scope declaration"
-        },
-        {
-          "file": "bin/fm-task-copy-lib.sh",
-          "match": "so no other holder of $path is proved absent"
-        },
         {
           "file": "bin/fm-session-end-relaunch-lib.sh",
           "match": "s/.*slot adoption refused: "
@@ -5676,10 +5295,6 @@
           "match": "could not record the refused slot checkpoint"
         },
         {
-          "file": "bin/fm-spawn.sh",
-          "match": "could not be confirmed stopped"
-        },
-        {
           "file": "bin/fm-control.sh",
           "match": "refused invalid --owned-path"
         },
@@ -5690,14 +5305,14 @@
       ],
       "invariant": "a governed assigned copy never admits a worker or ship transition without a matching PASS attestation from the project provisioner",
       "layer": "runtime-block",
-      "source": "on the provisioning route, the report and manifest of the copy's scripts/git-stability/provision_existing_slot.py, plus the copy's git status, operation markers, common dir and task branch; on the adoption route of a same-task relaunch, the slot manifest the task record names, the copy's repository, branch and base, the copy-custody owners, and the copy's own out-of-scope commits and edits for the drift report",
-      "trigger": "the assigned copy is not isolated, belongs to another repository, is dirty, has an operation in progress, has a task or prepared branch that moved, the provisioner exits nonzero or reports anything but a PASS whose manifest matches the copy, owner, branch, base and owned paths, or the acquired shell does not start the provisioner within the no-progress budget or it reaches the absolute extreme; or, on the adoption route, the recorded manifest is missing, unreadable, not this task's own, or disagrees with the copy, owner, branch, base or scope, the copy is not isolated or belongs to another repository, or a copy-custody owner refuses (fm_slot_adopt_check refuses with `error: slot adoption refused: <reason>`)",
+      "source": "on the provisioning route, the report and manifest of the copy's scripts/git-stability/provision_existing_slot.py, plus the copy's git status, operation markers, common dir and task branch; on the adoption route of a same-task relaunch, the slot manifest the task record names, the copy's repository, branch and base, the copy-custody owners in bin/fm_copy_custody.py, and the copy's own out-of-scope commits and edits for the drift report",
+      "trigger": "the assigned copy is not isolated, belongs to another repository, is dirty, has an operation in progress, has a task or prepared branch that moved, the provisioner exits nonzero or reports anything but a PASS whose manifest matches the copy, owner, branch, base and owned paths, or the acquired shell does not start the provisioner within the no-progress budget or it reaches the absolute extreme; or, on the adoption route, the recorded manifest is missing, unreadable, not this task's own, or disagrees with the copy, owner, branch, base or scope, the copy is not isolated or belongs to another repository, or a copy-custody owner refuses (bin/fm_copy_custody.py's _check_slot_adopt refuses with `error: slot adoption refused: <reason>`)",
       "remedy": "preserve and reconcile the assigned copy's scratch state, then bin/fm-control.sh <task> relaunch --note <reason>, or bin/fm-spawn.sh <task> <project-clone> --mode <mode> --yolo <on|off> --owned-path <tracked-path>",
       "budget": 1,
       "test": "tests/fm-slot-adopt.test.sh",
       "tier": "C",
       "harm": "irreversible",
-      "layer_note": "deny without a guard event: bin/fm-spawn.sh and bin/fm-promote.sh stop before admission and print the refusal and the provisioner report on stderr, and bin/fm-control.sh refuses an unattestable governed relaunch before stopping the running agent; a refused spawn keeps the copy and records recovery=slot-provision-refused; on the adoption route bin/fm-control.sh runs fm_slot_adopt_check before the stop, and bin/fm-spawn.sh runs it again at launch and a last time after the stop, the wiring rewrite and the record publish, just before delivery, so a last-check refusal leaves the wiring and task record already written while the recorded manifest and scope stay unchanged; a relaunch never runs the provisioner on this route and prints own out-of-scope paths as a drift report instead of refusing; the provisioning route is also covered by tests/fm-spawn-dispatch-profile.test.sh and the adoption route by tests/fm-control-relaunch-adopt.test.sh"
+      "layer_note": "deny without a guard event: bin/fm-spawn.sh and bin/fm-promote.sh stop before admission and print the refusal and the provisioner report on stderr, and bin/fm-control.sh refuses an unattestable governed relaunch before stopping the running agent; a refused spawn keeps the copy and records recovery=slot-provision-refused; on the adoption route bin/fm-control.sh runs bin/fm_copy_custody.py's _check_slot_adopt before the stop, and bin/fm-spawn.sh runs it again at launch and a last time after the stop, the wiring rewrite and the record publish, just before delivery, so a last-check refusal leaves the wiring and task record already written while the recorded manifest and scope stay unchanged; a relaunch never runs the provisioner on this route and prints own out-of-scope paths as a drift report instead of refusing; the provisioning route is also covered by tests/fm-spawn-dispatch-profile.test.sh and the adoption route by tests/fm-control-relaunch-adopt.test.sh"
     },
     {
       "decision": "deny",
@@ -5712,12 +5327,6 @@
       "version": "1",
       "id": "slot-adopt-kept-wiring",
       "owner": "bin/fm-spawn.sh",
-      "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "could not keep the worker's edited launch artifacts for task $ID; refusing to replace them"
-        }
-      ],
       "invariant": "an adopted relaunch never replaces a launch artifact the worker edited since the last launch until a byte-for-byte kept copy of it is written and verified",
       "layer": "runtime-block",
       "source": "the per-task wiring record state/<id>.wiring-sha and the bytes of each harness launch artifact in the adopted copy",
@@ -5727,7 +5336,10 @@
       "test": "tests/fm-control-relaunch-adopt.test.sh",
       "tier": "C",
       "harm": "irreversible",
-      "layer_note": "deny without a guard event: bin/fm-spawn.sh stops the adopted relaunch before the old wiring is retired and prints the refusal on stderr"
+      "layer_note": "deny without a guard event: bin/fm-spawn.sh stops the adopted relaunch before the old wiring is retired and prints the refusal on stderr",
+      "emitters": [
+        "bin/fm_copy_custody.py"
+      ]
     },
     {
       "decision": "deny",
@@ -5741,59 +5353,20 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slot-rerecord-identity",
-      "owner": "bin/fm-slot-provision-lib.sh",
-      "sites": [
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "error: slot rerecord refused:"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "refuse(\""
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "could not be closed as refused"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "adoption refuses the published record"
-        },
-        {
-          "file": "bin/fm-slot-provision-lib.sh",
-          "match": "fm_slot_rerecord_step_refuse "
-        },
-        {
-          "file": "bin/fm-control.sh",
-          "match": "fm_slot_rerecord_refuse "
-        },
-        {
-          "file": "bin/fm-control.sh",
-          "match": "|| rerecord_refuse"
-        },
-        {
-          "file": "bin/fm-control.sh",
-          "match": "*) rerecord_refuse ;;"
-        },
-        {
-          "file": "bin/fm-control.sh",
-          "match": "would=\"refuse:"
-        },
-        {
-          "file": "bin/fm-control.sh",
-          "match": "rerecord-slot refuses to race it"
-        }
-      ],
+      "owner": "bin/fm_copy_custody.py",
       "invariant": "no task record is published whose slot identity names a manifest that is not this task's own durable record for its copy, branch and owner, whose base is anything but a forward move of the recorded base to the copy's current merge-base with the project default branch, or whose scope exceeds the previously recorded scope plus the minimal cover of every path changed on the branch, and a write is published only when the record, manifest and copy HEAD it was judged on are unchanged",
       "layer": "runtime-block",
       "source": "the task record and the renewed manifest (snapshotted and fingerprinted), the provisioner's durable and legacy record paths, the copy's refs, history, operation markers and working-copy status, the copy-custody owners, the relaunch journal, the backlog-close marker, the endpoint's agent state and the per-task spawn lock",
-      "trigger": "fm-control <task> rerecord-slot finds the renewed manifest not this task's own lease, a base that is not the copy's current merge-base reached by a forward move, a scope entry outside the recorded scope and the branch's changes or an uncovered changed path, a release that strands uncommitted work, an agent not proven stopped, a live spawn-lock holder, an in-flight or unreadable relaunch journal, a pending backlog close, a missing note, a manifest digest the operator did not name, or an input that changed before publish (fm_slot_rerecord_refuse prints `error: slot rerecord refused: <reason>`)",
+      "trigger": "fm-control <task> rerecord-slot (delegating to bin/fm_copy_custody.py) finds the renewed manifest not this task's own lease, a base that is not the copy's current merge-base reached by a forward move, a scope entry outside the recorded scope and the branch's changes or an uncovered changed path, a release that strands uncommitted work, an agent not proven stopped, a live spawn-lock holder, an in-flight or unreadable relaunch journal, a pending backlog close, a missing note, a manifest digest the operator did not name, or an input that changed before publish (`error: slot rerecord refused: <reason>`)",
       "remedy": "renew the durable slot record at its source with the canonical scope against the current merge-base, stop the agent with bin/fm-control.sh <task> exit, then bin/fm-control.sh <task> rerecord-slot --check and bin/fm-control.sh <task> rerecord-slot --manifest-sha <sha256> --note <ruling>",
       "budget": 1,
       "test": "tests/fm-control-rerecord-slot.test.sh",
       "tier": "C",
       "harm": "irreversible",
-      "layer_note": "deny without a guard event: bin/fm-control.sh refuses before any write and prints the refusal on stderr; a failure after publish restores the prior record from its archive and the audit record under data/<task>/slot-rerecord/ names the outcome"
+      "layer_note": "deny without a guard event: bin/fm-control.sh refuses before any write and prints the refusal on stderr; a failure after publish restores the prior record from its archive and the audit record under data/<task>/slot-rerecord/ names the outcome",
+      "emitters": [
+        "bin/fm-control.sh"
+      ]
     },
     {
       "decision": "deny",
@@ -6150,15 +5723,12 @@
       "trigger": "the resolved launch target resolves to the primary checkout of the project",
       "remedy": "bin/fm-spawn.sh <task> <project-clone> --mode <mode> --yolo <on|off> (a fresh spawn allocates its isolated copy through the treehouse lease; use bin/fm-control.sh <task> reassociate --worktree <replacement-copy> for an existing task)",
       "budget": 1,
-      "test": "tests/fm-spawn-acquisition-cleanup.test.sh",
+      "test": "tests/fm-copy-custody-pool.test.sh",
       "tier": "C",
       "harm": "irreversible",
       "remedy_verified": "fixture",
-      "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: $source did not yield an isolated worktree (resolved '$WT'; worktree root '${FM_TASK_COPY_TOP:-none}'; spawning project '$PROJ_ABS'); refusing to launch to avoid tangling the primary checkout. Inspect target $inspect_target\" >&2"
-        }
+      "emitters": [
+        "bin/fm_copy_custody.py"
       ]
     },
     {
@@ -6720,6 +6290,9 @@
       "tier": "C",
       "harm": "irreversible",
       "remedy_verified": "fixture",
+      "emitters": [
+        "bin/fm_copy_custody.py"
+      ],
       "sites": [
         {
           "file": "bin/fm-teardown-nested-lib.sh",
@@ -6728,58 +6301,6 @@
         {
           "file": "bin/fm-teardown.sh",
           "match": "holds bundle-preserved commits that only its data/ keeps"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "during cleanup admitted by recorded bundle $bundle"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: $dir changed to HEAD $head after its landing proof; retain the lease and task record and retry for a fresh proof\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: cannot inspect worktree $WT for commits not on a remote.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: cannot inspect worktree $WT for uncommitted changes.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, which $FM_TASK_COPY_REASON; $TEARDOWN_PROOF_OUTCOME.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, whose HEAD $FM_TASK_COPY_HEAD is neither landed nor held by a refs/fm/anchor/$ID-<sha> preservation anchor; $TEARDOWN_PROOF_OUTCOME.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: task $ID has no recorded Git worktree; completion requires a recorded GitHub PR confirmed merged by the forge.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: task $ID shares pool slot $TEARDOWN_SHARED_SLOT, but its recorded PR is not confirmed merged and its own branch $branch is not proved landed; its record and slot claim stay in place.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: task $ID's nested copy $WT is already removed and its branch is not landed; a pushed branch alone is not completion.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: task $ID's recorded copy $WT was reassigned to task $TEARDOWN_SLOT_REASSIGNED_TO, but its recorded PR is not confirmed merged and its own branch $branch is not proved landed; its records stay in place.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: worktree $WT has uncommitted changes.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "teardown_refuse_removed_nested_copy"
         },
         {
           "file": "bin/fm-slot-manifest-retire.py",
@@ -6804,12 +6325,6 @@
       "version": "1",
       "id": "teardown-superseded-slot-lease",
       "owner": "bin/fm-teardown.sh",
-      "sites": [
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "is in a superseded Treehouse pool folder and keeps copies, so it must be leased by its exact path"
-        }
-      ],
       "invariant": "a teardown never leases a slot in a superseded Treehouse pool folder by its slot name",
       "layer": "runtime-block",
       "source": "treehouse pool-dir from the project, or, when it is missing or its output is not one absolute path, treehouse status --json from the project, which lists only the current pool folder; and treehouse lease --help for --path",
@@ -6820,7 +6335,10 @@
       "tier": "C",
       "harm": "irreversible",
       "remedy_verified": "fixture",
-      "layer_note": "deny without a guard event: the refusal prints the REFUSED: line, exits 1, and changes no lease; a lease by slot name would hold a same-named copy of the current pool instead"
+      "layer_note": "deny without a guard event: the refusal prints the REFUSED: line, exits 1, and changes no lease; a lease by slot name would hold a same-named copy of the current pool instead",
+      "emitters": [
+        "bin/fm_copy_custody.py"
+      ]
     },
     {
       "decision": "deny",
@@ -8160,10 +7678,10 @@
     {
       "id": "teardown-by-path",
       "version": "1",
-      "owner": "bin/fm-teardown-nested-lib.sh",
+      "owner": "bin/fm_copy_custody.py",
       "invariant": "A nested worktree that no task record names is removed by path only when the ownership, process, cleanliness and landing proofs of the ordinary foreign-copy release all hold, and the held-task exception its bundle route takes is judged again, row by row, where it is granted.",
       "layer": "runtime-block",
-      "source": "the copy's registration in its project clone or Treehouse slot, the task records and slot claims of every local home, the projects folder, the process table and the ps read of a creation lock's launcher, the copy's Git status and ignored files, locks, registered worktrees and any other Git repository inside it (a nested clone, another project's worktree or a bare repository not held as tracked, unmodified content), the landed-work and recorded-bundle proofs, and the open captain-held rows, as teardown_by_path_run reads them",
+      "source": "the copy's registration in its project clone or Treehouse slot, the task records and slot claims of every local home, the projects folder, kernel process ancestry and creation-lock launcher proof, the copy's Git status and ignored files, locks, registered worktrees and any other Git repository inside it, the landed-work and recorded-bundle proofs, and the open captain-held rows in bin/fm_copy_custody.py",
       "trigger": "teardown --copy <path> refuses when the path is not exactly a registered nested worktree of this home or a registration list or the projects folder cannot be read, a live record or slot claim names it (a claim naming its own record id included), a process holds it as cwd or open file or the scan cannot run, it is dirty, locked by anything but Vernant's creation lock or by that lock with a launcher ps does not prove gone, holds another registered worktree, any other Git repository (a nested clone, another project's worktree or a bare repository whose files are not all tracked and unmodified) or an ignored file that exists nowhere else outside .claude and .opencode (which the removal preserves whole), its HEAD is neither landed nor held by a verified bundle with the captain's call filed, the audit record or the preserve cannot be written, or another run holds the path",
       "decision": "deny",
       "fail_direction": "closed",
@@ -8180,19 +7698,8 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: $1; nothing was removed.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "teardown_by_path_refuse \"$TEARDOWN_BY_PATH_WHY\""
-        },
-        {
-          "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "teardown_refuse_copy \"$TEARDOWN_FOREIGN_RULE\" \"copy $copy is not removed: $TEARDOWN_FOREIGN_WHY.\" \"$copy\""
-        }
+      "emitters": [
+        "bin/fm-teardown.sh"
       ]
     },
     {

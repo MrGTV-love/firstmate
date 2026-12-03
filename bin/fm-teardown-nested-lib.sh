@@ -70,13 +70,20 @@
 # the final project-lock wait, so the driver never runs while the lock is held,
 # except when teardown keeps project custody through the return.
 #
-# Requires bin/fm-task-copy-lib.sh, bin/fm-lock-lib.sh and bin/fm-refuse-lib.sh first,
-# and runs inside bin/fm-teardown.sh, whose globals (PROJ, ID, DATA, META,
+# Sources bin/fm-task-copy-compat-lib.sh (backed by bin/fm_copy_custody.py) for the
+# fm_task_copy_* isolation, overlap, and preservation predicates. Requires
+# bin/fm-lock-lib.sh and bin/fm-refuse-lib.sh first when sourced directly,
+# and expects the bin/fm-teardown.sh globals (PROJ, ID, DATA, META,
 # STATE, WT, TASK_TMP, FORCE, KIND, LEGACY_RECORD_GIVEN, TEARDOWN_NESTED_COPIES,
 # TEARDOWN_RETURN_SLOT, TEARDOWN_PEER_SLOT, TEARDOWN_HELD_SLOT) and functions
 # (teardown_landed, pids_with_cwd_under, task_process_identity,
 # task_process_identity_matches, task_pid_proved_own, task_record_process_signal)
-# it uses.
+# when invoked from teardown.
+_FM_TEARDOWN_NESTED_LIB_DIR=${BASH_SOURCE[0]%/*}
+[ "$_FM_TEARDOWN_NESTED_LIB_DIR" != "${BASH_SOURCE[0]}" ] || _FM_TEARDOWN_NESTED_LIB_DIR=.
+# shellcheck source=bin/fm-task-copy-compat-lib.sh
+. "${_FM_TEARDOWN_NESTED_LIB_DIR:-/}/fm-task-copy-compat-lib.sh"
+unset _FM_TEARDOWN_NESTED_LIB_DIR
 # bin/fm-copy-sweep.sh also calls teardown_preserve_ignored, with DATA set to its
 # data directory and ID to a per-release id, for a copy it proved on its own, and
 # teardown_run_closeout for such a copy that is locked.
@@ -3382,7 +3389,7 @@ teardown_by_path_inner() {  # <copy>
 teardown_by_path_claim() {
   local task state_dir
   fm_treehouse_pool_slot "$PROJ" "$TEARDOWN_BY_PATH_CLONE" || return 0
-  fm_treehouse_slot_owner_state "$TEARDOWN_BY_PATH_CLONE" "$ID"
+  fm_task_copy_slot_lease_state "$PROJ" "$TEARDOWN_BY_PATH_CLONE" "$ID"
   case "$FM_TREEHOUSE_SLOT_OWNER" in
     absent) return 0 ;;
     unsafe)

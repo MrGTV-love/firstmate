@@ -372,32 +372,6 @@ test_nested_invalid_supabase_config_refuses_at_entry() {
   pass "an unreadable Supabase project_id refuses a plain and a prior-shape nested close before any lease, marker or record change; a valid one closes"
 }
 
-# The return-pending record is written at the reservation; a path it cannot be
-# written to (a directory there) is decidable at entry and must refuse before the
-# lease and before any file is moved into that directory. Once it is removed the
-# same teardown closes.
-test_nested_unwritable_return_pending_path_refuses_at_entry() {
-  local shape case_dir rc label
-  for shape in plain enclosing; do
-    label="nested-return-pending-directory-$shape"
-    nested_fixture "$label" "$shape" mine landed
-    case_dir=$NESTED_CASE
-    held_plain_get_slot "$case_dir" "$NESTED_SLOT"
-    mkdir "$case_dir/state/task-x1.teardown-return-pending"
-    nested_snapshot "$case_dir" "$case_dir/snapshot.before"
-    rc=0
-    nested_run "$case_dir" || rc=$?
-    assert_nested_refused_untouched "$case_dir" "$rc" "$label" "return-pending record"
-    assert_absent "$case_dir/lease.log" "$label: the refused close took a lease"
-    rmdir "$case_dir/state/task-x1.teardown-return-pending"
-    rc=0
-    nested_run "$case_dir" || rc=$?
-    expect_code 0 "$rc" "$label: the retry after the directory is removed must close: $(tail -3 "$case_dir/stderr")"
-    assert_nested_closed "$case_dir" "$label"
-  done
-  pass "a return-pending path that is a directory refuses a plain and a prior-shape nested close before any lease or write, and the retry closes"
-}
-
 # The removability check of the previous pending-close record writes and removes
 # nothing: a record whose delete is denied by an access-control entry refuses
 # with the state directory unchanged, whether or not a file already sits at a
@@ -627,7 +601,6 @@ test_pool_slot_root_unremovable_pending_close_refuses_before_lease
 test_nested_self_clearing_lock_retry_reproves_the_slot
 test_nested_stale_busy_generation_refuses_at_entry
 test_nested_invalid_supabase_config_refuses_at_entry
-test_nested_unwritable_return_pending_path_refuses_at_entry
 test_nested_delete_denied_pending_close_refuses_without_writing
 test_nested_forced_entry_refusal_keeps_the_drop_record
 test_nested_pending_close_check_needs_no_hard_link

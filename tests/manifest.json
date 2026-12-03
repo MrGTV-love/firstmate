@@ -147,7 +147,6 @@
   ],
   "moved_treehouse_scripts": {
     "fm-spawn-pool-base-freshen.test.sh": "fm-spawn-real-treehouse.test.sh",
-    "fm-spawn-acquisition-cleanup.test.sh": "fm-spawn-acquisition-real-treehouse.test.sh",
     "fm-control-relaunch-backends.test.sh": "fm-control-relaunch-real-treehouse.test.sh",
     "fm-teardown-pool.test.sh": "fm-teardown-pool-real-treehouse.test.sh"
   },
@@ -1006,6 +1005,28 @@
       "portable_parallel_sublane": null,
       "extra_triggers": []
     },
+    "tests/fm-copy-custody-pool.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 20000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm_copy_custody.py",
+        "bin/fm-spawn.sh",
+        "bin/fm-teardown.sh"
+      ]
+    },
+    "tests/fm-copy-custody.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 25000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm_copy_custody.py"
+      ]
+    },
     "tests/fm-copy-sweep-orphan.test.sh": {
       "family": "unclassified",
       "weight_ms": 55522,
@@ -1689,6 +1710,17 @@
       "proven_isolated": false,
       "portable_parallel_sublane": null,
       "extra_triggers": []
+    },
+    "tests/fm-idle-session-reap-pool.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 15000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-idle-session-reap.sh",
+        "bin/fm_copy_custody.py"
+      ]
     },
     "tests/fm-idle-session-reap.test.sh": {
       "family": "pr-forge",
@@ -2663,14 +2695,6 @@
         "bin/fm-control-lib.sh"
       ]
     },
-    "tests/fm-record-paths-scan.test.sh": {
-      "family": "unclassified",
-      "weight_ms": 57896,
-      "lint_weight_ms": null,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
     "tests/fm-remote-backlog-handoff.test.sh": {
       "family": "secondmate",
       "weight_ms": 143271,
@@ -3346,38 +3370,6 @@
       "portable_parallel_sublane": null,
       "extra_triggers": []
     },
-    "tests/fm-spawn-acquisition-cleanup.test.sh": {
-      "family": "backend-dispatch",
-      "weight_ms": 663681,
-      "lint_weight_ms": 71683,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
-    "tests/fm-spawn-acquisition-herdr-e2e.test.sh": {
-      "family": "real-herdr-gated",
-      "weight_ms": 632425,
-      "lint_weight_ms": 114,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
-    "tests/fm-spawn-acquisition-herdr-on-e2e.test.sh": {
-      "family": "real-herdr-gated",
-      "weight_ms": 655671,
-      "lint_weight_ms": null,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
-    "tests/fm-spawn-acquisition-real-treehouse.test.sh": {
-      "family": "real-treehouse",
-      "weight_ms": 15000,
-      "lint_weight_ms": null,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
     "tests/fm-spawn-batch.test.sh": {
       "family": "backend-dispatch",
       "weight_ms": 8416,
@@ -3480,14 +3472,6 @@
       "family": "backend-dispatch",
       "weight_ms": 41760,
       "lint_weight_ms": 17409,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
-    "tests/fm-spawn-slot-move.test.sh": {
-      "family": "unclassified",
-      "weight_ms": 76098,
-      "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
       "extra_triggers": []
@@ -3790,14 +3774,6 @@
       "portable_parallel_sublane": null,
       "extra_triggers": []
     },
-    "tests/fm-teardown-kept-helper.test.sh": {
-      "family": "pr-forge",
-      "weight_ms": 497000,
-      "lint_weight_ms": null,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
     "tests/fm-teardown-locks.test.sh": {
       "family": "pr-forge",
       "weight_ms": 336000,
@@ -3817,14 +3793,6 @@
     "tests/fm-teardown-pool-nested.test.sh": {
       "family": "pr-forge",
       "weight_ms": 566910,
-      "lint_weight_ms": null,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
-    "tests/fm-teardown-pool-ownership.test.sh": {
-      "family": "unclassified",
-      "weight_ms": null,
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
@@ -3870,33 +3838,9 @@
       "portable_parallel_sublane": null,
       "extra_triggers": []
     },
-    "tests/fm-teardown-reaper-ownership.test.sh": {
-      "family": "unclassified",
-      "weight_ms": null,
-      "lint_weight_ms": null,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
-    "tests/fm-teardown-reaper-refusals.test.sh": {
-      "family": "unclassified",
-      "weight_ms": null,
-      "lint_weight_ms": null,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
     "tests/fm-teardown-retained.test.sh": {
       "family": "pr-forge",
       "weight_ms": 394731,
-      "lint_weight_ms": null,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
-    "tests/fm-teardown-scan-bounds.test.sh": {
-      "family": "unclassified",
-      "weight_ms": 229251,
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
@@ -4438,7 +4382,6 @@
     "bin/fm-config-push.sh": 12094,
     "bin/fm-contributions.sh": 11089,
     "bin/fm-control-lib.sh": 365,
-    "bin/fm-control-worktree-lib.sh": 417,
     "bin/fm-control.sh": 39808,
     "bin/fm-cpu-pass.sh": 167,
     "bin/fm-crew-state.sh": 30829,
@@ -4598,7 +4541,6 @@
     "bin/fm-supervision-lib.sh": 165,
     "bin/fm-supervisor-target-lib.sh": 116,
     "bin/fm-tangle-lib.sh": 165,
-    "bin/fm-task-copy-lib.sh": 867,
     "bin/fm-task-docker-lib.sh": 616,
     "bin/fm-task-inbox-lib.sh": 467,
     "bin/fm-tasks-axi-lib.sh": 215,
@@ -5688,14 +5630,6 @@
       ]
     },
     {
-      "glob": "bin/fm-teardown-nested-lib.sh",
-      "action": "families",
-      "targets": [
-        "pr-forge",
-        "real-treehouse"
-      ]
-    },
-    {
       "glob": "bin/fm-idle-session-reap.sh",
       "action": "families",
       "targets": [
@@ -5754,9 +5688,10 @@
       ]
     },
     {
-      "glob": "bin/fm-task-copy-lib.sh",
+      "glob": "bin/fm_copy_custody.py",
       "action": "families",
       "targets": [
+        "pure-contract-unit",
         "backend-dispatch",
         "pr-forge",
         "session-bootstrap",

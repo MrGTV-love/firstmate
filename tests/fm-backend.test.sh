@@ -871,7 +871,9 @@ esac
 exit 0
 SH
   chmod +x "$fb/tmux"
-  fm_fake_exit0 "$fb" treehouse
+  fm_fake_exit0 "$fb" treehouse && mv "$fb/treehouse" "$fb/treehouse-inner"
+  printf '#!/usr/bin/env bash\nexport FM_FAKE_PANE_PATH="%s"\nexec "%s/treehouse-inner" "$@"\n' "$wt" "$fb" > "$fb/treehouse"
+  chmod +x "$fb/treehouse"
   printf '%s\n' "$fb"
 }
 
@@ -888,36 +890,9 @@ run_spawn_case() {  # <bin-root> <fakebin> <log> <state> <data> <config> <proj> 
     "$bin/bin/fm-spawn.sh" "$@"
 }
 
-# NOTE: the old-vs-new spawn command-log conformance test that used to live here
-# was retired. It asserted the P1 backend refactor was a byte-for-byte pure
-# extraction of the spawn window-creation/targeting sequence, but that sequence
-# is now DELIBERATELY changed: fm-spawn drives the tmux backend to capture a
-# stable window id, pin the window name (automatic-rename/allow-rename off), and
-# target that id for the rename-critical spawn steps (robustness under a
-# captain's non-default tmux config). A byte-identical old-vs-new diff can no
-# longer hold there by design. That intended sequence is now authoritatively and
-# comprehensively verified - via a recording fake-tmux - by
-# tests/fm-tangle-guard.test.sh ("fm-spawn: appends windows by session-colon,
-# pins the name, and targets the window id"), and the real tmux create/kill path
-# by tests/fm-backend-tmux-smoke.test.sh. The send/peek/teardown conformance
-# tests below remain pure extractions and stay. (make_spawn_fakebin and
-# run_spawn_case are retained: test_spawn_default_backend_writes_no_meta_field
-# uses make_spawn_fakebin, and #294's run_spawn_symlink_case uses run_spawn_case.)
-
+# Note: old-vs-new spawn sequence conformance moved to tests/fm-tangle-guard.test.sh and tests/fm-backend-tmux-smoke.test.sh.
 # --- symlinked project prefix must not false-refuse the isolation guard -----
-#
-# docs/herdr-backend.md "Known gaps": a real backend's pane_current_path read
-# (tmux, herdr) reports the OS-level PHYSICALLY-resolved cwd. When the project
-# itself lives under a symlinked prefix (e.g. macOS's /tmp -> /private/tmp),
-# fm-spawn.sh's PROJ_ABS - a logical `cd && pwd` - differs string-for-string
-# from that physical read even before treehouse moves the pane at all, so the
-# worktree-discovery poll used to mistake an UNMOVED pane for one that had
-# already left the project, handing validate_spawn_worktree the project's own
-# directory as "the worktree" and tripping its false isolation refusal.
-# make_spawn_symlink_fakebin's tmux stub returns an unmoved project path on the
-# first pane_current_path poll, then the real worktree path from the second poll
-# onward, so this test fails loudly if the physical project comparison in
-# bin/fm-task-copy-lib.sh's fm_task_copy_isolated ever regresses.
+# Returning an unmoved project path on poll 1 and the real worktree from poll 2 catches physical-vs-logical comparison regressions in bin/fm_copy_custody.py.
 make_spawn_symlink_fakebin() {  # <dir> <initial-project-path> <worktree-path> -> echoes fakebin dir
   local dir=$1 initial_path=$2 wt=$3 fb="$1/fakebin" counter="$1/poll-count"
   mkdir -p "$fb"
@@ -943,7 +918,9 @@ esac
 exit 0
 SH
   chmod +x "$fb/tmux"
-  fm_fake_exit0 "$fb" treehouse
+  fm_fake_exit0 "$fb" treehouse && mv "$fb/treehouse" "$fb/treehouse-inner"
+  printf '#!/usr/bin/env bash\nexport FM_FAKE_PANE_PATH="%s"\nexec "%s/treehouse-inner" "$@"\n' "$wt" "$fb" > "$fb/treehouse"
+  chmod +x "$fb/treehouse"
   printf '%s\n' "$fb"
 }
 
@@ -1045,7 +1022,8 @@ test_teardown_conformance_old_vs_new() {
   # build_old_bin uses BASE_REF for entrypoints; the permissive historical tmux
   # adapter is appended to the current one, so its kill-window wins and newer helpers stay.
   saved_base_ref=$BASE_REF
-  BASE_REF=$(git -C "$ROOT" rev-parse HEAD)
+  BASE_REF=$(resolve_base_ref) \
+    || fail "unable to resolve base ref for historical teardown fixture"
   old_tmux_ref=$(resolve_permissive_tmux_kill_ref) \
     || { BASE_REF=$saved_base_ref; fail "unable to locate a historical bin/backends/tmux.sh with permissive kill-window selectors"; }
   old_bin=$(build_old_bin teardown-old)

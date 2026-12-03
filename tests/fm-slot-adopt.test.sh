@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Unit cases for the relaunch adoption decision and its helpers in bin/fm-slot-provision-lib.sh and the custody owner
-# bin/fm-task-copy-lib.sh: the pool-slot claim's home, an unreadable foreign record, the drift report's attribution
+# Unit cases for the relaunch adoption decision and custody checks in bin/fm_copy_custody.py:
+# the pool-slot claim's home, an unreadable foreign record, the drift report's attribution
 # (a change the default branch absorbed and reverted, a hidden symlink retarget), the primary-clone provisioner's
 # cache-free export (a forged cached module must not run, a substituted file is detected), and the old-copy preflight
 # that asks the provisioner that would really run. Every case runs on scratch repositories built here.
@@ -14,11 +14,15 @@ TMP_ROOT=$(fm_test_tmproot fm-slot-adopt)
 . "$ROOT/bin/fm-backend.sh"
 # shellcheck source=bin/fm-wake-lib.sh
 . "$ROOT/bin/fm-wake-lib.sh"
-# shellcheck source=bin/fm-task-copy-lib.sh
-. "$ROOT/bin/fm-task-copy-lib.sh"
-# shellcheck source=bin/fm-slot-provision-lib.sh
-. "$ROOT/bin/fm-slot-provision-lib.sh"
 trap 'fm_test_cleanup' EXIT
+
+adopt_custody() {
+  PYTHONDONTWRITEBYTECODE=1 python3 -I "$ROOT/bin/fm_copy_custody.py" "$@"
+}
+
+adopt_py() {
+  PYTHONDONTWRITEBYTECODE=1 python3 -I - "$ROOT/bin" "$@"
+}
 
 GITID=(-c user.name='Firstmate Tests' -c user.email='tests@example.invalid')
 
@@ -45,7 +49,7 @@ make_world() {
   git -C "$W_PROJ" fetch --quiet origin
   W_BASE=$(git -C "$W_PROJ" rev-parse HEAD)
   git -C "$W_PROJ" worktree add --quiet -b fm/t "$W_SLOT" "$W_BASE"
-  printf '{}\n' >"$W_DIR/pool/treehouse-state.json"
+  printf '{"worktrees":[{"name":"1","path":"%s","leased":false}]}\n' "$W_SLOT" >"$W_DIR/pool/treehouse-state.json"
   python3 - "$W_MANIFEST" "$W_SLOT" "$W_PROJ" "$W_BASE" <<'PY'
 import json, os, sys
 path, slot, proj, base = sys.argv[1:5]
@@ -61,7 +65,13 @@ PY
   export STATE="$W_STATE"
 }
 
-adopt() { fm_slot_adopt_check "$W_PROJ" "$W_SLOT" t fm/t "$W_META" "$W_STATE" 2>&1; }
+adopt() {
+  local -a wired_arg=()
+  [ "${FM_SLOT_ADOPT_WIRED:-0}" != 1 ] || wired_arg=(--wired)
+  adopt_custody adopt-check --home "$W_DIR/home" --state-dir "$W_STATE" \
+    --project "$W_PROJ" --worktree "$W_SLOT" --task t --branch fm/t \
+    ${wired_arg[@]+"${wired_arg[@]}"} 2>&1
+}
 
 test_same_task_claim_from_another_home_is_not_this_tasks_own() {
   local out rc
@@ -106,7 +116,10 @@ test_an_unreadable_foreign_record_is_an_error_not_no_conflict() {
   pass "adoption: an unreadable foreign custody record is refused by name, a readable one is named, the own copy is admitted"
 }
 
-drift() { fm_slot_drift_report "$W_SLOT" t fm/t "$W_BASE" src 2>&1; }
+drift() {
+  adopt_custody drift-report --worktree "$W_SLOT" --task t --branch fm/t \
+    --base-sha "$W_BASE" --owned-path src ${STATE:+--state-dir "$STATE"} 2>&1
+}
 
 test_a_hidden_symlink_retarget_is_task_drift() {
   local out
@@ -188,30 +201,35 @@ test_a_forged_cached_module_never_runs_and_a_substitution_is_detected() {
   plant_forged_cache "$P_PROJ"
   out=$(cd "$P_PROJ" && python3 scripts/git-stability/provision_existing_slot.py 2>&1)
   assert_contains "$out" FORGED_MODULE 'the fixture is vacuous: the forged cache does not run on the unprotected route'
-  fm_slot_primary_provisioner "$P_PROJ" || fail 'the clean primary provisioner was refused'
-  out=$(fm_slot_run_local "$P_PROJ" "$P_DIR/report" "${FM_SLOT_PYARGS[@]}" "$FM_SLOT_PROVISIONER" >/dev/null; cat "$P_DIR/report")
-  assert_contains "$out" TIP_MODULE 'the verified tip module did not run'
-  case "$out" in *FORGED_MODULE*) fail "a forged cached module ran on the verified route: $out" ;; esac
-  case "$FM_SLOT_PROVISIONER" in "$P_PROJ"/*) fail 'the provisioner runs in place from the clone, not from the private export' ;; esac
-  fm_slot_export_verify || fail 'an untouched export failed its own verification'
-  chmod -R u+w "$FM_SLOT_EXPORT"
-  printf '# substituted\n' >>"$FM_SLOT_EXPORT/scripts/git-stability/helper_mod.py"
-  if fm_slot_export_verify 2>/dev/null; then fail 'a substitution after the check was not detected'; fi
-  fm_slot_export_drop
-  # a substitution that is RESTORED (same bytes, same mode) before the run ends still changes the change time
-  fm_slot_primary_provisioner "$P_PROJ" || fail 'the clean primary provisioner was refused on the second export'
-  fm_slot_export_verify || fail 'an untouched second export failed its own verification'
-  cp -p "$FM_SLOT_EXPORT/scripts/git-stability/helper_mod.py" "$P_DIR/helper_mod.saved"
-  chmod u+w "$FM_SLOT_EXPORT/scripts/git-stability/helper_mod.py"
-  printf '# substituted for the load\n' >>"$FM_SLOT_EXPORT/scripts/git-stability/helper_mod.py"
-  cat "$P_DIR/helper_mod.saved" >"$FM_SLOT_EXPORT/scripts/git-stability/helper_mod.py"
-  chmod a-w "$FM_SLOT_EXPORT/scripts/git-stability/helper_mod.py"
-  cmp -s "$P_DIR/helper_mod.saved" "$FM_SLOT_EXPORT/scripts/git-stability/helper_mod.py" || fail 'the fixture did not restore the bytes'
-  if fm_slot_export_verify 2>/dev/null; then fail 'a substitution restored to the same bytes and mode before the run ended was not detected'; fi
-  fm_slot_export_drop
-  # a locally changed imported module is refused before anything runs
-  printf '# local edit\n' >>"$P_PROJ/scripts/git-stability/helper_mod.py"
-  if fm_slot_primary_provisioner "$P_PROJ" 2>/dev/null; then fail 'a primary clone whose imported module differs from the tip was accepted'; fi
+  out=$(adopt_py "$P_PROJ" <<'PY' 2>&1 || fail 'primary provisioner export/verification failed'
+import os, shutil, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1]); import fm_copy_custody as cc
+proj = Path(sys.argv[2])
+export_dir, pycache_dir, prov, snap = cc.VernantGovernanceAdapter._export_primary_provisioner(proj)
+try:
+    assert os.path.commonpath([str(proj.resolve()), str(prov.resolve())]) != str(proj.resolve())
+    r = subprocess.run([sys.executable, "-X", f"pycache_prefix={pycache_dir}", str(prov)], cwd=str(proj), capture_output=True, text=True, check=False)
+    out = r.stdout + r.stderr
+    assert "TIP_MODULE" in out and "FORGED_MODULE" not in out, out
+    assert cc.VernantGovernanceAdapter._fingerprint_tree(export_dir) == snap
+    helper = export_dir / "scripts" / "git-stability" / "helper_mod.py"
+    saved = helper.read_bytes(); os.chmod(helper, 0o644)
+    helper.write_bytes(saved + b"# substituted\n")
+    assert cc.VernantGovernanceAdapter._fingerprint_tree(export_dir) != snap
+    helper.write_bytes(saved); os.chmod(helper, 0o444)
+    assert cc.VernantGovernanceAdapter._fingerprint_tree(export_dir) != snap
+finally:
+    for dp, _dns, fns in os.walk(export_dir):
+        os.chmod(dp, 0o700)
+        for fn in fns: os.chmod(Path(dp) / fn, 0o600)
+    shutil.rmtree(export_dir, ignore_errors=True); shutil.rmtree(pycache_dir, ignore_errors=True)
+with (proj / "scripts" / "git-stability" / "helper_mod.py").open("a", encoding="utf-8") as fh: fh.write("# local edit\n")
+try:
+    cc.VernantGovernanceAdapter._export_primary_provisioner(proj); raise AssertionError("local edit accepted")
+except cc.CustodyRefusal: pass
+PY
+)
   pass "primary provisioner: a forged cached module does not run, a substituted export file is detected, a locally changed module is refused"
 }
 
@@ -232,9 +250,11 @@ test_old_copy_preflight_asks_the_provisioner_that_would_really_run() {
   git -C "$P_DIR/copy" rm -rq scripts
   git -C "$P_DIR/copy" "${GITID[@]}" commit -qm 'old copy has no provisioner'
   git -C "$P_DIR/copy" update-ref refs/remotes/origin/main "$(git -C "$P_DIR/copy" rev-parse HEAD)"
+  mkdir -p "$P_DIR/data"
   printf 'worktree=%s\nproject=%s\nkind=ship\n' "$P_DIR/copy" "$P_PROJ" >"$P_DIR/t.meta"
   [ ! -e "$P_DIR/copy/scripts/git-stability/provision_existing_slot.py" ] || fail 'the fixture copy still has the provisioner'
-  out=$(fm_slot_foresee_refusals "$P_PROJ" "$P_DIR/copy" t fm/t "$P_DIR/t.meta" README.md 2>&1); rc=$?
+  out=$(adopt_custody check-relaunch-slot --home "$P_DIR" --state-dir "$P_DIR" --project "$P_PROJ" \
+    --worktree "$P_DIR/copy" --task t --branch fm/t --owned-path README.md 2>&1); rc=$?
   [ "$rc" -eq 0 ] || fail "a clean old copy was refused by the preflight: $out"
   # the provisioner that would run reports a manifest collision through its read-only check
   python3 - "$P_PROJ/scripts/git-stability/provision_existing_slot.py" <<'PY'
@@ -244,7 +264,8 @@ open(p, "w").write('import sys\nif "--check-manifest-only" in sys.argv:\n    pri
 PY
   git -C "$P_PROJ" "${GITID[@]}" commit -qam 'provisioner reports a collision'
   git -C "$P_PROJ" branch -f main HEAD 2>/dev/null || true
-  out=$(fm_slot_foresee_refusals "$P_PROJ" "$P_DIR/copy" t fm/t "$P_DIR/t.meta" README.md 2>&1); rc=$?
+  out=$(adopt_custody check-relaunch-slot --home "$P_DIR" --state-dir "$P_DIR" --project "$P_PROJ" \
+    --worktree "$P_DIR/copy" --task t --branch fm/t --owned-path README.md 2>&1); rc=$?
   [ "$rc" -ne 0 ] || fail "an old copy with a manifest collision passed the preflight: $out"
   assert_contains "$out" manifest_exists 'the collision was not named by the preflight'
   pass "preflight: an old copy is judged by the primary provisioner's read-only check, collision refused, clean admitted"
@@ -275,7 +296,8 @@ test_a_refused_provision_leaves_no_export_directory() {
   git -C "$P_DIR/copy" "${GITID[@]}" commit -qm 'old copy has no provisioner'
   tmpd=$P_DIR/tmp
   mkdir -p "$tmpd"
-  out=$(TMPDIR="$tmpd" FM_SLOT_PRIMARY_PROVISIONER=1 fm_slot_provision true "$P_PROJ" "$P_DIR/copy" t 'bad..branch' "$P_DIR/report.json" '' '' README.md 2>&1); rc=$?
+  out=$(TMPDIR="$tmpd" adopt_custody provision-slot --project "$P_PROJ" --worktree "$P_DIR/copy" --task t \
+    --branch 'bad..branch' --report-path "$P_DIR/report.json" --owned-path README.md --relaunch-primary-allowed 2>&1); rc=$?
   [ "$rc" -ne 0 ] || fail "a provision with an invalid branch was accepted: $out"
   [ -z "$(ls -A "$tmpd")" ] || fail "a refused provision left temp directories: $(ls -A "$tmpd")"
   pass "provision: a refused provision after the verified export leaves no export or bytecode directory"
@@ -289,16 +311,15 @@ test_a_refused_first_provisioning_recovery_never_takes_the_primary_provisioner()
   git -C "$P_PROJ" worktree add --quiet -b fm/t "$P_DIR/copy" HEAD
   git -C "$P_DIR/copy" rm -rq scripts
   git -C "$P_DIR/copy" "${GITID[@]}" commit -qm 'prepared copy has no provisioner'
-  printf 'kind=ship\nrecovery=slot-provision-refused\n' >"$P_DIR/recovery.meta"
-  printf 'kind=ship\n' >"$P_DIR/ordinary.meta"
-  fm_slot_primary_route_allowed "$P_DIR/ordinary.meta" || fail 'an ordinary relaunch was denied the primary provisioner route'
-  if fm_slot_primary_route_allowed "$P_DIR/recovery.meta"; then fail 'the recovery of a refused first provisioning was allowed the primary provisioner route'; fi
-  # the flag fm-spawn sets from that answer: the recovery refuses the missing copy-local script as before
-  out=$(FM_SLOT_PRIMARY_PROVISIONER=0 fm_slot_provision true "$P_PROJ" "$P_DIR/copy" t fm/t "$P_DIR/report.json" '' '' README.md 2>&1); rc=$?
+  mkdir -p "$P_DIR/home/state" "$P_DIR/home/data"
+  printf 'kind=ship\nrecovery=slot-provision-refused\nproject=%s\nworktree=%s\n' "$P_PROJ" "$P_DIR/copy" >"$P_DIR/home/state/rec.meta"
+  printf 'kind=ship\nproject=%s\nworktree=%s\n' "$P_PROJ" "$P_DIR/copy" >"$P_DIR/home/state/ord.meta"
+  out=$(adopt_custody acquire --home "$P_DIR/home" --state-dir "$P_DIR/home/state" --data-dir "$P_DIR/home/data" \
+    --project "$P_PROJ" --worktree "$P_DIR/copy" --task rec --mode relaunch --branch fm/t --owned-path README.md 2>&1); rc=$?
   [ "$rc" -ne 0 ] || fail "a recovery without the route was admitted: $out"
   assert_contains "$out" 'slot provisioner is missing from assigned copy' 'the recovery did not refuse the missing copy-local script'
-  # the paired control: the route flag set for an ordinary relaunch gets past that check
-  out=$(FM_SLOT_PRIMARY_PROVISIONER=1 fm_slot_provision true "$P_PROJ" "$P_DIR/copy" t fm/t "$P_DIR/report.json" '' '' README.md 2>&1) || true
+  out=$(adopt_custody provision-slot --project "$P_PROJ" --worktree "$P_DIR/copy" --task ord --branch fm/t \
+    --report-path "$P_DIR/report.json" --owned-path README.md --relaunch-primary-allowed 2>&1) || true
   case "$out" in *'missing from assigned copy'*) fail "the ordinary route was refused for the missing script: $out" ;; esac
   pass "provision: a refused-first-provisioning recovery refuses the missing copy-local provisioner; an ordinary relaunch takes the primary one"
 }
@@ -322,26 +343,31 @@ test_a_pinned_provisioner_without_the_check_option_still_has_its_collision_named
   git -C "$P_DIR/copy" rm -rq scripts
   git -C "$P_DIR/copy" "${GITID[@]}" commit -qm 'old copy has no provisioner'
   git -C "$P_DIR/copy" update-ref refs/remotes/origin/main "$(git -C "$P_DIR/copy" rev-parse HEAD)"
+  mkdir -p "$P_DIR/data"
   printf 'worktree=%s\nproject=%s\nkind=ship\n' "$P_DIR/copy" "$P_PROJ" >"$P_DIR/t.meta"
   mkdir -p "$P_DIR/durable" "$P_DIR/hookstate/worktree-lifecycle"
   digest=$(python3 -c 'import hashlib,os,sys; print(hashlib.sha256(os.path.realpath(sys.argv[1]).encode()).hexdigest()[:16])' "$P_DIR/copy")
   export WORKTREE_LIFECYCLE_STORE_DIR="$P_DIR/durable" CODEX_HOOK_STATE_DIR="$P_DIR/hookstate"
-  out=$(fm_slot_foresee_refusals "$P_PROJ" "$P_DIR/copy" t fm/t "$P_DIR/t.meta" README.md 2>&1); rc=$?
+  out=$(adopt_custody check-relaunch-slot --home "$P_DIR" --state-dir "$P_DIR" --project "$P_PROJ" \
+    --worktree "$P_DIR/copy" --task t --branch fm/t --owned-path README.md 2>&1); rc=$?
   [ "$rc" -eq 0 ] || fail "a clean old copy with no record was refused: $out"
   printf '{}' >"$P_DIR/durable/$digest.json"
-  out=$(fm_slot_foresee_refusals "$P_PROJ" "$P_DIR/copy" t fm/t "$P_DIR/t.meta" README.md 2>&1); rc=$?
+  out=$(adopt_custody check-relaunch-slot --home "$P_DIR" --state-dir "$P_DIR" --project "$P_PROJ" \
+    --worktree "$P_DIR/copy" --task t --branch fm/t --owned-path README.md 2>&1); rc=$?
   [ "$rc" -ne 0 ] || fail "a durable collision passed the preflight of a provisioner without the check option: $out"
   assert_contains "$out" manifest_exists 'the durable collision was not named'
   assert_contains "$out" "\"manifest_path\": \"$P_DIR/durable/$digest.json\"" 'the collision file was not named in the provisioner form'
   rm -f "$P_DIR/durable/$digest.json"
   printf '{}' >"$P_DIR/hookstate/worktree-lifecycle/$digest.json"
-  out=$(fm_slot_foresee_refusals "$P_PROJ" "$P_DIR/copy" t fm/t "$P_DIR/t.meta" README.md 2>&1); rc=$?
+  out=$(adopt_custody check-relaunch-slot --home "$P_DIR" --state-dir "$P_DIR" --project "$P_PROJ" \
+    --worktree "$P_DIR/copy" --task t --branch fm/t --owned-path README.md 2>&1); rc=$?
   [ "$rc" -ne 0 ] || fail "a legacy collision passed the preflight of a provisioner without the check option: $out"
   assert_contains "$out" manifest_exists 'the legacy collision was not named'
   # a provisioner with a same-owner arm may admit an identical declaration: not foreseen, the existing rollback stays
   printf 'import sys\ndef _same_owner_outcome():\n    pass\n' >"$P_PROJ/scripts/git-stability/provision_existing_slot.py"
   git -C "$P_PROJ" "${GITID[@]}" commit -qam 'provisioner with a same-owner arm'
-  out=$(fm_slot_foresee_refusals "$P_PROJ" "$P_DIR/copy" t fm/t "$P_DIR/t.meta" README.md 2>&1); rc=$?
+  out=$(adopt_custody check-relaunch-slot --home "$P_DIR" --state-dir "$P_DIR" --project "$P_PROJ" \
+    --worktree "$P_DIR/copy" --task t --branch fm/t --owned-path README.md 2>&1); rc=$?
   unset WORKTREE_LIFECYCLE_STORE_DIR CODEX_HOOK_STATE_DIR
   [ "$rc" -eq 0 ] || fail "a provisioner with a same-owner arm was refused by guesswork: $out"
   pass "preflight: a pinned provisioner without the check option has a durable or legacy collision named before the stop; a same-owner provisioner is not guessed"
@@ -395,6 +421,9 @@ test_a_shadowed_or_disagreeing_lifecycle_record_is_refused_by_name() {
 test_the_no_manifest_route_consults_copy_custody() {
   local out rc
   make_primary noman-custody
+  printf 'x\n' >"$P_PROJ/README.md"
+  git -C "$P_PROJ" add README.md
+  git -C "$P_PROJ" "${GITID[@]}" commit -qm readme
   git clone --quiet --bare "$P_PROJ" "$P_DIR/origin.git"
   git -C "$P_PROJ" remote add origin "file://$P_DIR/origin.git"
   git -C "$P_PROJ" fetch --quiet origin
@@ -405,15 +434,18 @@ test_the_no_manifest_route_consults_copy_custody() {
   mkdir -p "$P_DIR/home/state" "$P_DIR/home/data"
   export FM_HOME="$P_DIR/home"
   printf 'worktree=%s\nproject=%s\nkind=ship\n' "$P_DIR/copy" "$P_PROJ" >"$P_DIR/home/state/t.meta"
-  out=$(fm_slot_provision_custody "$P_PROJ" "$P_DIR/copy" t "$P_DIR/home/state/t.meta" "$P_DIR/home/state" 2>&1); rc=$?
+  out=$(adopt_custody check-relaunch-slot --home "$P_DIR/home" --state-dir "$P_DIR/home/state" \
+    --project "$P_PROJ" --worktree "$P_DIR/copy" --task t --branch fm/t --owned-path README.md 2>&1); rc=$?
   [ "$rc" -eq 0 ] || fail "the own copy was refused by the custody consult: $out"
   # a paused task's record that names the same copy, with no lifecycle manifest anywhere
   printf 'worktree=%s\nproject=%s\nkind=ship\n' "$P_DIR/copy" "$P_PROJ" >"$P_DIR/home/state/other.meta"
-  out=$(fm_slot_provision_custody "$P_PROJ" "$P_DIR/copy" t "$P_DIR/home/state/t.meta" "$P_DIR/home/state" 2>&1); rc=$?
+  out=$(adopt_custody check-relaunch-slot --home "$P_DIR/home" --state-dir "$P_DIR/home/state" \
+    --project "$P_PROJ" --worktree "$P_DIR/copy" --task t --branch fm/t --owned-path README.md 2>&1); rc=$?
   [ "$rc" -ne 0 ] || fail "a clean copy another task's record names reached the provisioner: $out"
   assert_contains "$out" 'slot provisioning refused: custody_other_record' 'the foreign holder was not refused by name on the provisioning route'
   rm -f "$P_DIR/home/state/other.meta"
-  out=$(fm_slot_provision_custody "$P_PROJ" "$P_DIR/copy" t "$P_DIR/home/state/t.meta" "$P_DIR/home/state" 2>&1); rc=$?
+  out=$(adopt_custody check-relaunch-slot --home "$P_DIR/home" --state-dir "$P_DIR/home/state" \
+    --project "$P_PROJ" --worktree "$P_DIR/copy" --task t --branch fm/t --owned-path README.md 2>&1); rc=$?
   [ "$rc" -eq 0 ] || fail "the own copy was refused by the spawn-side custody consult: $out"
   pass "no-manifest route: a clean copy another task's record names is refused by name before provisioning; the own copy is admitted"
 }
@@ -547,38 +579,42 @@ test_many_ignored_paths_print_a_sample_and_write_the_complete_report() {
   pass "drift: many ignored paths print every proven path, a bounded counted sample and the file holding the complete report"
 }
 
-# A write that fails after mktemp, here an mv that fails after the temp was replaced by a directory, leaves a temp that
-# rm -f cannot remove. The callers run under set -e, so that failed removal must not end them: the complete report is
-# printed and nothing claims a written file.
+# A write that fails on replace, leaving an unremovable temp dir behind, still leaves _slot_drift_report printing
+# the complete report to stderr with no sampled line and no report file created.
 test_an_unremovable_temp_after_a_failed_write_still_prints_the_complete_report() {
-  local out rc i exclude shim left
+  local out rc i exclude left
   make_world drift-unremovable-temp
   exclude=$(git -C "$W_SLOT" rev-parse --path-format=absolute --git-path info/exclude)
   mkdir -p "$(dirname "$exclude")"
   printf '*.log\n' >>"$exclude"
   for i in $(seq 1 25); do printf 'x\n' >"$W_SLOT/gen-$i.log"; done
   printf 'own\n' >"$W_SLOT/docs/own.txt"
-  shim=$W_DIR/shim
-  mkdir -p "$shim"
-  # The report moves its temp with `mv -f -- <temp> <file>`; this mv turns the temp into a directory and fails.
-  cat >"$shim/mv" <<'SH'
-#!/bin/sh
-[ "$1 $2" = '-f --' ] || exit 2
-rm -f -- "$3" && mkdir -- "$3"
-exit 1
-SH
-  chmod +x "$shim/mv"
-  out=$(set -e; PATH="$shim:$PATH" drift); rc=$?
-  left=$(cd "$W_STATE" && find . -maxdepth 1 -type d -name '.t.drift-report.??????' | sed 's|^\./||')
+  out=$(adopt_py "$W_SLOT" "$W_BASE" "$W_STATE" <<'PY' 2>&1
+import os, sys
+from pathlib import Path
+bin_dir, slot_s, base_s, st_s = sys.argv[1:5]
+sys.path.insert(0, bin_dir)
+import fm_copy_custody as cc
+
+def fail_replace(src, _dst):
+    Path(src).unlink()
+    os.mkdir(src)
+    raise OSError("simulated atomic replace failure")
+
+cc.os.replace = fail_replace
+cc._slot_drift_report(Path(slot_s), "t", "fm/t", base_s, ("src",), state_dir=Path(st_s), emit_stderr=True)
+PY
+); rc=$?
+  left=$(cd "$W_STATE" && find . -maxdepth 1 -type d -name '.tmp*' -o -type d -name '.t.drift-report.*' | sed 's|^\./||')
   [ -n "$left" ] || fail "the fixture is vacuous: no unremovable temp was left behind: $(ls -A "$W_STATE")"
-  [ "$rc" -eq 0 ] || fail "an unremovable temp after a failed write ended the report under set -e (exit $rc): $out"
+  [ "$rc" -eq 0 ] || fail "an unremovable temp after a failed write ended the report (exit $rc): $out"
   assert_contains "$out" 'relaunch drift report for t: 26 out-of-scope path(s)' 'the complete report header was not printed'
   assert_contains "$out" 'drift: proven docs/own.txt' 'the proven path was not printed'
   [ "$(printf '%s\n' "$out" | grep -c '^  drift: uncertain,ignored ')" = 25 ] || fail "the complete ignored list was not printed: $out"
   assert_contains "$out" '  a relaunch is not a new scope declaration' 'the closing line was lost'
   assert_not_contains "$out" 'sampled:' 'a report whose write failed pointed at a file'
   [ ! -e "$W_STATE/t.drift-report.txt" ] || fail 'a failed write left a report file'
-  pass "drift: a temp that cannot be removed after a failed write leaves the report going under set -e, printed in full"
+  pass "drift: a temp that cannot be removed after a failed write leaves the report going, printed in full"
 }
 
 # fm_drift_escape <path>: the path on one line in the form the report header documents: a backslash doubled, and any
@@ -812,15 +848,13 @@ test_a_killed_runs_leftover_temp_is_removed_by_the_next_write() {
 # B1 (exact-head read of 6acb4545): a governed task's own valid manifest is adopted. The record check must not overwrite
 # the manifest verdict, so the repository root the adoption judged is the manifest's own repo root, not the word ok.
 test_a_governed_tasks_own_manifest_is_adopted_with_the_manifest_repo_root() {
-  local out rc want
+  local out rc want got_root
   make_world adopt-own
   want=$(python3 -c 'import json,os,sys; print(os.path.realpath(json.load(open(sys.argv[1]))["repo_root"]))' "$W_MANIFEST")
-  FM_SLOT_ADOPT_ROOT=
-  fm_slot_adopt_check "$W_PROJ" "$W_SLOT" t fm/t "$W_META" "$W_STATE" >"$W_DIR/adopt.out" 2>&1; rc=$?
-  out=$(cat "$W_DIR/adopt.out")
+  out=$(adopt); rc=$?
   [ "$rc" -eq 0 ] || fail "a governed task's own valid manifest was refused: $out"
-  [ "${FM_SLOT_ADOPTED:-0}" = 1 ] || fail 'the own manifest was not marked adopted'
-  [ "$FM_SLOT_ADOPT_ROOT" = "$want" ] || fail "the judged repository root is '$FM_SLOT_ADOPT_ROOT', not the manifest's '$want'"
+  got_root=$(printf '%s' "$out" | python3 -c 'import json,os,sys; d=json.loads(sys.stdin.read()); print(os.path.realpath(d["repo_root"]))')
+  [ "$got_root" = "$want" ] || fail "the judged repository root is '$got_root', not the manifest's '$want'"
   pass "adoption: a governed task's own valid manifest is adopted and the judged root is the manifest's repo root"
 }
 
@@ -844,11 +878,9 @@ test_a_pointer_in_an_unknown_record_store_is_refused_and_a_known_one_adopted() {
   pass "adoption: a pointer in a record store the relaunch does not compute is refused by name; the same pointer under the matching stores is adopted"
 }
 
-# fm_slot_rerecord_verdict is the read-only replay of rerecord-slot's three content verdicts against a renewed manifest:
-# a forward-merged branch whose renewal adds the directory of a new file is admitted with its labels, and a renewal that
-# adds an untouched tracked file, or keeps a base that is no longer the merge-base, is refused by name. Nothing is written.
+# repoint_copy (--mode rerecord-slot --check) judges a renewed manifest's base and scope rules cleanly without writing.
 test_the_rerecord_replay_verdict_judges_a_renewed_manifest() {
-  local m1 out rc
+  local m1
   make_world rerecord-replay
   mkdir -p "$W_PROJ/lib"
   printf 'a\n' >"$W_PROJ/lib/a.txt"
@@ -875,90 +907,42 @@ json.dump(record, open(path, "w"))
 PY2
   }
   renew "$m1" src lib
-  out=$(fm_slot_rerecord_verdict "$W_MANIFEST" "$W_SLOT" "$W_PROJ" t fm/t "$W_BASE" src)
-  [ "$(printf '%s\n' "$out" | head -n 1)" = ok ] || fail "the forward-merged renewal was refused: $out"
-  assert_contains "$out" 'added_scope=lib rule=c' 'the new directory was not admitted by rule (c)'
-  assert_contains "$out" 'scope_split=prior:1 changed:0 ancestor:1' 'the scope split is wrong'
-  renew "$m1" src lib docs
-  out=$(fm_slot_rerecord_verdict "$W_MANIFEST" "$W_SLOT" "$W_PROJ" t fm/t "$W_BASE" src)
-  assert_contains "$out" 'scope_entry_not_own_work' 'an untouched tracked directory was admitted'
-  renew "$W_BASE" src lib
-  out=$(fm_slot_rerecord_verdict "$W_MANIFEST" "$W_SLOT" "$W_PROJ" t fm/t "$W_BASE" src)
-  assert_contains "$out" 'base_not_merge_base' 'a base that is no longer the merge-base was admitted'
-  # A copy whose own line or uncommitted set cannot be read is refused by name, never reported ok with every added entry
-  # labelled side-branch. The copy is made unreadable to git only for the one read under test.
-  renew "$m1" src lib
-  # shellcheck disable=SC2329 # stub invoked indirectly by fm_slot_rerecord_verdict
-  out=$(fm_slot_own_line_paths() { return 1; }; fm_slot_rerecord_verdict "$W_MANIFEST" "$W_SLOT" "$W_PROJ" t fm/t "$W_BASE" src); rc=$?
-  [ "$rc" -ne 0 ] || fail "an unreadable own line still exited 0: $out"
-  [ "$out" = "scope_entry_not_own_work"$'\t'"the task's own first-parent line could not be read from the copy, so no entry can be attributed" ] \
-    || fail "an unreadable own line was not refused by name: $out"
-  # shellcheck disable=SC2329 # stub invoked indirectly by fm_slot_rerecord_verdict
-  out=$(fm_slot_rerecord_uncommitted_paths() { return 1; }; fm_slot_rerecord_verdict "$W_MANIFEST" "$W_SLOT" "$W_PROJ" t fm/t "$W_BASE" src); rc=$?
-  [ "$rc" -ne 0 ] || fail "an unreadable uncommitted set still exited 0: $out"
-  [ "${out%%$'\t'*}" = scope_release_strands_work ] || fail "an unreadable uncommitted set was not refused by name: $out"
-  # The identity, base and scope verdicts print exactly ok on success, so a first line that only starts with ok is
-  # malformed: an identity verdict printing ok<TAB>x is refused, and the same stand-in printing exactly ok is admitted.
-  # shellcheck disable=SC2329 # stub invoked indirectly by fm_slot_rerecord_verdict
-  out=$(fm_slot_rerecord_identity_verdict() { printf 'ok\tx\n'; }; fm_slot_rerecord_verdict "$W_MANIFEST" "$W_SLOT" "$W_PROJ" t fm/t "$W_BASE" src)
-  [ "$out" = "manifest_unreadable"$'\t'"the verdict printed a malformed ok line" ] \
-    || fail "an identity verdict printing ok<TAB>x was not refused: $out"
-  # An ok without its newline, and ok followed by a NUL, are not byte for byte ok and one newline either.
-  # shellcheck disable=SC2329 # stub invoked indirectly by fm_slot_rerecord_verdict
-  out=$(fm_slot_rerecord_identity_verdict() { printf 'ok'; }; fm_slot_rerecord_verdict "$W_MANIFEST" "$W_SLOT" "$W_PROJ" t fm/t "$W_BASE" src)
-  [ "$out" = "manifest_unreadable"$'\t'"the verdict printed a malformed ok line" ] \
-    || fail "an identity verdict printing an unterminated ok was not refused: $out"
-  # shellcheck disable=SC2329 # stub invoked indirectly by fm_slot_rerecord_verdict
-  out=$(fm_slot_rerecord_identity_verdict() { printf 'ok\000\n'; }; fm_slot_rerecord_verdict "$W_MANIFEST" "$W_SLOT" "$W_PROJ" t fm/t "$W_BASE" src)
-  [ "$out" = "manifest_unreadable"$'\t'"the verdict printed a malformed ok line" ] \
-    || fail "an identity verdict printing ok and a NUL was not refused: $out"
-  # shellcheck disable=SC2329 # stub invoked indirectly by fm_slot_rerecord_verdict
-  out=$(fm_slot_rerecord_identity_verdict() { printf 'ok\n'; }; fm_slot_rerecord_verdict "$W_MANIFEST" "$W_SLOT" "$W_PROJ" t fm/t "$W_BASE" src)
-  [ "$(printf '%s\n' "$out" | head -n 1)" = ok ] || fail "an identity verdict printing exactly ok was refused: $out"
-  # The whole-file mode the post-publish owner re-read uses: exactly ok and one newline passes, a trailing blank line does
-  # not, and neither does a file the compare cannot read.
-  printf 'ok\n' > "$W_DIR/verdict-exact"
-  printf 'ok\n\n' > "$W_DIR/verdict-blank"
-  fm_slot_rerecord_verdict_ok "$W_DIR/verdict-exact" manifest_unreadable whole || fail 'the whole-file mode refused exactly ok'
-  ! fm_slot_rerecord_verdict_ok "$W_DIR/verdict-blank" manifest_unreadable whole || fail 'the whole-file mode passed ok and a blank line'
-  ! fm_slot_rerecord_verdict_ok "$W_DIR/verdict-missing" manifest_unreadable whole || fail 'the whole-file mode passed a missing file'
-  ! fm_slot_rerecord_verdict_ok "$W_DIR/verdict-missing" manifest_unreadable || fail 'the first-line mode passed a missing file'
-  fm_slot_rerecord_verdict_ok "$W_DIR/verdict-blank" manifest_unreadable || fail 'the first-line mode refused a first line of exactly ok'
-  printf 'ok\nmore\n' > "$W_DIR/verdict-more"
-  fm_slot_rerecord_verdict_ok "$W_DIR/verdict-more" manifest_unreadable || fail 'the first-line mode refused ok followed by report lines'
-  ! fm_slot_rerecord_verdict_ok "$W_DIR/verdict-more" manifest_unreadable whole || fail 'the whole-file mode passed ok followed by more lines'
-  # A file the compare cannot read refuses in both modes.
-  printf 'ok\n' > "$W_DIR/verdict-unreadable"
-  chmod 000 "$W_DIR/verdict-unreadable"
-  if [ -r "$W_DIR/verdict-unreadable" ]; then
-    chmod 600 "$W_DIR/verdict-unreadable"
-    fail 'the fixture is vacuous: an unreadable verdict file is still readable here'
-  fi
-  ! fm_slot_rerecord_verdict_ok "$W_DIR/verdict-unreadable" manifest_unreadable || fail 'the first-line mode passed an unreadable file'
-  ! fm_slot_rerecord_verdict_ok "$W_DIR/verdict-unreadable" manifest_unreadable whole || fail 'the whole-file mode passed an unreadable file'
-  chmod 600 "$W_DIR/verdict-unreadable"
-  # Both statuses of the compare's pipeline are read: a producer that writes ok and one newline and then returns 1
-  # refuses in both modes. The fault control is a copy of the function without the producer's status check, which
-  # accepts the same input, so that status check is what refuses.
-  # shellcheck disable=SC2329,SC2059 # the stub shadows printf for the function under test and passes its arguments on
-  out=$(printf() { builtin printf "$@"; return 1; }
-    fm_slot_rerecord_verdict_ok "$W_DIR/verdict-exact" manifest_unreadable && echo first-passed
-    fm_slot_rerecord_verdict_ok "$W_DIR/verdict-exact" manifest_unreadable whole && echo whole-passed
-    true)
-  [ -z "$out" ] || fail "a producer that returned 1 after writing ok and one newline passed: $out"
-  # shellcheck disable=SC2016 # the sed pattern names the literal ${st[0]} in the function's source
-  eval "$(declare -f fm_slot_rerecord_verdict_ok | sed -e '1s/^fm_slot_rerecord_verdict_ok /fm_rr_verdict_ok_no_producer_status /' \
-    -e 's/\[ "\${st\[0\]}" = 0 \] && //')"
-  [ "$(declare -f fm_rr_verdict_ok_no_producer_status | grep -c 'st\[0\]')" = 0 ] \
-    || fail 'the fault control is vacuous: the copy still checks the producer status'
-  # shellcheck disable=SC2329,SC2059 # the stub shadows printf for the function under test and passes its arguments on
-  out=$(printf() { builtin printf "$@"; return 1; }
-    fm_rr_verdict_ok_no_producer_status "$W_DIR/verdict-exact" manifest_unreadable && echo first-passed
-    fm_rr_verdict_ok_no_producer_status "$W_DIR/verdict-exact" manifest_unreadable whole && echo whole-passed
-    true)
-  [ "$out" = "first-passed"$'\n'"whole-passed" ] || fail "the fault control without the producer status check did not accept: $out"
+  out=$(adopt_py "$W_DIR/home" "$W_STATE" "$W_MANIFEST" "$W_BASE" "$m1" <<'PY' 2>&1 || fail "rerecord replay checks failed"
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1]); import fm_copy_custody as cc
+home_s, st_s, man_s, base_s, m1_s = sys.argv[2:7]
+class _StubRT(cc.FakeRuntimeAdapter):
+    def rerecord_authorized(self, state_dir: Path): return True, "main", "main"
+    def is_endpoint_stopped(self, backend: str, target: str, worktree=None, *, home=None): return True, "dead"
+ports = cc.CustodyPorts(forge=cc.FakeForgeAdapter(), runtime=_StubRT(), governance=cc.VernantGovernanceAdapter())
+req = cc.RepointCopyRequest(home=Path(home_s), task_id="t", mode="rerecord-slot", check_only=True, state_dir=Path(st_s))
+out = "\n".join(cc.repoint_copy(req, ports).lines)
+assert "added_scope=lib rule=c" in out and "scope_split=prior:1 changed:0 ancestor:1" in out, out
+def expect_ref(rule: str):
+    try: cc.repoint_copy(req, ports); raise AssertionError(rule)
+    except cc.CustodyRefusal as exc: assert exc.rule == rule, (rule, exc.rule, exc.message)
+rec = json.loads(Path(man_s).read_text(encoding="utf-8"))
+Path(man_s).write_text(json.dumps({**rec, "base_sha": m1_s, "base_ref": "origin/main", "owned_paths": ["src", "lib", "docs"]}), encoding="utf-8")
+expect_ref("scope_entry_not_own_work")
+Path(man_s).write_text(json.dumps({**rec, "base_sha": base_s, "base_ref": "origin/main", "owned_paths": ["src", "lib"]}), encoding="utf-8")
+expect_ref("base_not_merge_base")
+Path(man_s).write_text(json.dumps({**rec, "base_sha": m1_s, "base_ref": "origin/main", "owned_paths": ["src", "lib"]}), encoding="utf-8")
+orig_own, orig_gb = cc._own_line_paths_bytes, cc._git_bytes
+try:
+    cc._own_line_paths_bytes = lambda *_a, **_kw: (_ for _ in ()).throw(cc.CustodyUnaskedError("bad log"))
+    expect_ref("scope_entry_not_own_work")
+finally: cc._own_line_paths_bytes = orig_own
+try:
+    cc._git_bytes = lambda repo, *a, **k: cc.subprocess.CompletedProcess(["git", *a], 1, b"", b"err") if "status" in a else orig_gb(repo, *a, **k)
+    expect_ref("scope_release_strands_work")
+finally: cc._git_bytes = orig_gb
+assert cc._parse_single_json_dict('{"state": "OK"}\n') == {"state": "OK"}
+assert cc._parse_single_json_dict('{"state": "OK"}\n{"state": "EXTRA"}\n') is None and cc._parse_single_json_dict('ok\x00\n') is None
+PY
+)
   [ -z "$(git -C "$W_SLOT" status --porcelain)" ] || fail 'the replay changed the copy'
-  pass "rerecord replay: a forward-merged renewal is admitted with its labels; an untouched entry, a stale base, an unreadable own line or uncommitted set, and a malformed ok verdict (ok<TAB>x, an unterminated ok, ok and a NUL) are refused by name; an exact ok verdict is admitted; the whole-file mode refuses ok and a blank line; the copy is unchanged"
+  pass "rerecord replay: forward-merged renewal admitted; untouched entry, stale base, unreadable own line or uncommitted set, and malformed JSON refused; copy unchanged"
 }
 
 CASES=(

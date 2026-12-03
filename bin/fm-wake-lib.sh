@@ -49,6 +49,10 @@ FM_LOCK_STALE_AFTER="${FM_LOCK_STALE_AFTER:-2}"
 . "$FM_WAKE_LIB_DIR/fm-path-lib.sh"
 # shellcheck source=bin/fm-secondmate-parent-lib.sh
 . "$FM_WAKE_LIB_DIR/fm-secondmate-parent-lib.sh"
+if ! declare -F secondmate_registry_parse_line >/dev/null 2>&1; then
+  # shellcheck source=bin/fm-secondmate-registry-lib.sh
+  . "$FM_WAKE_LIB_DIR/fm-secondmate-registry-lib.sh"
+fi
 # Resolved once at source time: fm_pid_identity and fm_path_mtime run inside 0.2s
 # confirm and 0.5s attach polls, and forking uname per call is a measurable cost on
 # the platform (Git Bash/MSYS) that already pays the highest fork price.
@@ -2065,175 +2069,9 @@ fm_treehouse_project_lock_path() {  # <project-dir>
   printf '%s/.treehouse-project-%s.lock\n' "$root/state" "$hash"
 }
 
-# A Treehouse slot has the managed pool's fixed <pool>/<slot>/<repo> layout.
-# Require both its pool state and the same Git common directory as the recorded
-# project; an ordinary linked worktree is not evidence that Treehouse owns it.
-fm_treehouse_pool_slot() {  # <project-dir> <worktree>
-  local project=$1 worktree=$2 slot pool state project_common slot_common
-  [ -d "$project" ] && [ -d "$worktree" ] || return 1
-  slot=$(CDPATH='' cd -- "$worktree" 2>/dev/null && pwd -P) || return 1
-  pool=$(dirname "$(dirname "$slot")")
-  state="$pool/treehouse-state.json"
-  [ -f "$state" ] && [ ! -L "$state" ] || return 1
-  project_common=$(git -C "$project" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-  slot_common=$(git -C "$slot" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-  project_common=$(CDPATH='' cd -- "$project_common" 2>/dev/null && pwd -P) || return 1
-  slot_common=$(CDPATH='' cd -- "$slot_common" 2>/dev/null && pwd -P) || return 1
-  [ "$project_common" = "$slot_common" ]
-}
-
-# Slot-owner claim: which task a Treehouse pool slot currently belongs to.
-#
-# Treehouse can record ownership durably: `treehouse get --lease --lease-holder`
-# reserves a slot under a label until `treehouse return --if-lease-holder`
-# releases it, and Firstmate uses exactly that for secondmate homes
-# (bin/fm-home-seed.sh). Crewmate spawns do not take that path: they acquire
-# their slot through the interactive pane-driven `treehouse get`, whose state
-# entry is a live process lease (owner_pid plus owner_started_at, and `treehouse
-# status` reports in-use from the processes actually running under the path).
-# That answers "is anything running here", never "which task owns this", and it
-# is released by the very event that makes a task record stale - the worker
-# exiting - so a slot whose lease has lapsed reads identical whether it is still
-# this task's or has since been handed to another one. Firstmate therefore keeps
-# its own claim on top: one file naming the task that took the slot, written by
-# bin/fm-spawn.sh under the same project lock that allocates the slot and
-# released by bin/fm-teardown.sh when the slot goes back to the pool. Moving
-# crewmate spawns onto the durable lease is separate follow-up work.
-#
-# The claim lives at <pool>/<slot>/.fm-slot-owner - a sibling of the repo
-# checkout rather than a file inside it - so claiming a slot can never dirty the
-# copy teardown's landed-work checks inspect, and a returned slot carries no
-# untracked leftover from it. A checkout path that no longer exists still names
-# the claim beside where it was, so a record of a vanished slot can release it.
-fm_treehouse_slot_owner_marker() {  # <worktree>
-  local worktree=$1 slot
-  if [ ! -e "$worktree" ] && [ ! -L "$worktree" ]; then
-    slot=$(CDPATH='' cd -- "$(dirname "$worktree")" 2>/dev/null && pwd -P) || return 1
-    printf '%s/.fm-slot-owner\n' "$slot"
-    return 0
-  fi
-  slot=$(CDPATH='' cd -- "$worktree" 2>/dev/null && pwd -P) || return 1
-  printf '%s/.fm-slot-owner\n' "$(dirname "$slot")"
-}
-
-# Claim a pool slot for a task, replacing whatever the previous holder left.
-# The rename is atomic, so a reader either sees the old claim or the new one.
-# A caller that passes a private directory of its own (on the claim's
-# filesystem) has the new claim written there first instead of at the shared,
-# pid-named path beside the claim.
-fm_treehouse_slot_owner_claim() {  # <worktree> <task-id> <home> [private-dir]
-  local worktree=$1 id=$2 home=$3 private=${4:-} marker tmp
-  [ -n "$id" ] || return 1
-  marker=$(fm_treehouse_slot_owner_marker "$worktree") || return 1
-  # Only a plain claim file may be replaced: renaming onto a directory would
-  # move the new claim inside it and leave the slot reading as unclaimable.
-  if { [ -e "$marker" ] || [ -L "$marker" ]; } \
-     && { [ ! -f "$marker" ] || [ -L "$marker" ]; }; then
-    return 1
-  fi
-  if [ -n "$private" ]; then
-    tmp="$private/slot-owner-claim"
-  else
-    tmp="$marker.tmp.${BASHPID:-$$}"
-  fi
-  rm -f "$tmp" || return 1
-  {
-    printf 'task=%s\n' "$id"
-    printf 'home=%s\n' "$home"
-  } > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
-  mv -f "$tmp" "$marker" 2>/dev/null || { rm -f "$tmp"; return 1; }
-}
-
-# Read the claim on a pool slot and compare it with a task id.
-# Sets FM_TREEHOUSE_SLOT_OWNER to one of:
-#   mine   - the claim names this task
-#   other  - the claim names a different task, so the slot was reassigned
-#   absent - no claim: the slot was taken before claims existed, or returned since
-#   unsafe - a claim file exists but cannot be read as a claim
-# FM_TREEHOUSE_SLOT_OWNER_ID and FM_TREEHOUSE_SLOT_OWNER_HOME carry the recorded
-# claimant as evidence. The home is reported, never matched: a home that moved
-# must not turn a task's own slot into a refusal.
-fm_treehouse_slot_owner_state() {  # <worktree> <task-id>
-  local worktree=$1 id=$2 marker line owner_id='' owner_home=''
-  FM_TREEHOUSE_SLOT_OWNER=unsafe
-  FM_TREEHOUSE_SLOT_OWNER_ID=
-  FM_TREEHOUSE_SLOT_OWNER_HOME=
-  marker=$(fm_treehouse_slot_owner_marker "$worktree") || return 0
-  if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
-    FM_TREEHOUSE_SLOT_OWNER=absent
-    return 0
-  fi
-  [ -f "$marker" ] && [ ! -L "$marker" ] || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-      task=*) owner_id=${line#task=} ;;
-      home=*) owner_home=${line#home=} ;;
-    esac
-  done < "$marker" || return 0
-  [ -n "$owner_id" ] || return 0
-  # shellcheck disable=SC2034 # Output globals, read by the sourcing caller.
-  FM_TREEHOUSE_SLOT_OWNER_ID=$owner_id
-  # shellcheck disable=SC2034 # Output globals, read by the sourcing caller.
-  FM_TREEHOUSE_SLOT_OWNER_HOME=$owner_home
-  if [ "$owner_id" = "$id" ]; then
-    FM_TREEHOUSE_SLOT_OWNER=mine
-  else
-    FM_TREEHOUSE_SLOT_OWNER=other
-  fi
-}
-
-# True when the claim just read by fm_treehouse_slot_owner_state names a home that is this home, by physical path
-# (so a home reached through a symlink or alias still counts, and a claim naming no home or a different one does not).
-# The one owner of "is this my own claim": a same-task-ID claim from another home is not mine.
-fm_treehouse_slot_claim_home_is_this_home() {
-  local owner_home this_home
-  [ -n "$FM_TREEHOUSE_SLOT_OWNER_HOME" ] || return 1
-  owner_home=$(cd "$FM_TREEHOUSE_SLOT_OWNER_HOME" 2>/dev/null && pwd -P) || return 1
-  this_home=$(cd "$FM_HOME" 2>/dev/null && pwd -P) || return 1
-  [ "$owner_home" = "$this_home" ]
-}
-
-# Teardown return-pending record: bin/fm-teardown.sh writes
-# <state>/<id>.teardown-return-pending, naming the task record's spawn_gen,
-# as soon as it reserves a pool task's slot and before any cleanup that can
-# fail, and removes it when teardown completes. While it names the current
-# record, the task's teardown is interrupted and the slot is still held for
-# it: the idle reaper selects it by this record unless its worker reads busy,
-# teardown's retry waits for project custody, session-start backlog replay
-# leaves its record to that retry, and the open-work ledger reports it.
-# A teardown that cannot write or rebind this record refuses at once rather
-# than continuing without it, so no task is closed while its held slot lacks
-# this record.
-fm_teardown_return_pending_gen() {  # <file>; prints the last spawn_gen= value
-  local line value=
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in spawn_gen=*) value=${line#spawn_gen=} ;; esac
-  done < "$1" || return 1
-  printf '%s' "$value"
-}
-
-# A marker that is a symbolic link, to any target, is not proof that the slot is
-# settled, so while the record exists it counts as pending.
-fm_teardown_return_pending() {  # <state-dir> <id>
-  local marker="$1/$2.teardown-return-pending" meta="$1/$2.meta" marked current
-  [ -f "$meta" ] && [ ! -L "$meta" ] || return 1
-  [ ! -L "$marker" ] || return 0
-  [ -f "$marker" ] || return 1
-  marked=$(fm_teardown_return_pending_gen "$marker") || return 1
-  current=$(fm_teardown_return_pending_gen "$meta") || return 1
-  [ "$marked" = "$current" ]
-}
-
-# Drop a task's own claim once its slot is back in the pool. Never removes
-# another task's claim, so a misdirected release cannot strip the evidence that
-# protects the slot's real owner.
-fm_treehouse_slot_owner_release() {  # <worktree> <task-id>
-  local worktree=$1 id=$2 marker
-  fm_treehouse_slot_owner_state "$worktree" "$id"
-  [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ] || return 0
-  marker=$(fm_treehouse_slot_owner_marker "$worktree") || return 0
-  rm -f "$marker" 2>/dev/null || true
-}
+# Pool-slot layout checks, durable slot-lease ownership, and interrupted-teardown
+# debt derivation live in bin/fm_copy_custody.py (`is_pool_slot`, `parse_lease_holder`,
+# `owes_slot_return`).
 
 fm_failure_episode_reset() {
   local state=$1 mode=${2:-acquire} lock current pid acquired=0 path

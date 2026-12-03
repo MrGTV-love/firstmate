@@ -67,8 +67,8 @@
 # local ship or scout's record at the replacement copy its work moved to
 # (worktree=, a ship's branch=, a Treehouse pool slot claim, and the brief's
 # Ship branch line), anchoring the copy it leaves, recording that copy as
-# prior_worktree= (or, when it is in a pool slot the task leaves entirely,
-# releasing the task's claim and recording it as released_worktree=), and
+# prior_worktree= (or, for a scout's vanished pool copy, releasing its lease
+# and recording it as released_worktree=), and
 # writing the note in the brief. A proven rolled-back relaunch journal is
 # archived beside itself under a unique UTC-dated name before reassociation
 # writes; the active journal is kept until publication succeeds and restored
@@ -106,13 +106,12 @@
 # transaction is in flight, no backlog close is pending, and --manifest-sha
 # names the manifest bytes now. The prior record is archived and an audit
 # record kept under data/<id>/slot-rerecord/; a failure after publish restores
-# the prior bytes. --check prints the same verdict, the advisory stopped,
+# pending. --check prints the same verdict, the advisory stopped,
 # journal and launch proofs, and the digest to bind, and writes nothing. On
 # Herdr, proving a missing endpoint absent may start the session server, as
-# relaunch's own proof does. bin/fm-slot-provision-lib.sh's fm_slot_rerecord_*
-# functions own the proofs and the transaction; docs/agent-control.md
-# "Re-recording a renewed slot identity" owns every refusal and the operator
-# contract.
+# relaunch's own proof does. bin/fm_copy_custody.py owns the proofs and transaction;
+# docs/agent-control.md "Re-recording a renewed slot identity" owns every
+# refusal and the operator contract.
 # adopt repairs only a local Herdr omp task's state/<id>.omp-session.json,
 # under the task's control and metadata locks. The lock-owning main Firstmate
 # alone may run it: a worker, the supervision branch, or a session that does
@@ -152,7 +151,7 @@
 # prepared absolute destination for a ship relaunch, and reassociate names the
 # replacement copy the record moves to.
 # docs/agent-control.md "Relocating a task whose worktree is gone" owns eligibility
-# and recovery guarantees; bin/fm-control-worktree-lib.sh owns their proof.
+# and recovery guarantees; bin/fm_copy_custody.py owns their proof.
 # The exit verb writes state/<id>.control-exit, bound to the current busy generation, before it types the exit command.
 # A completed exit retires the busy record, so the session-end tick already skips it; the marker covers an exit whose command was delivered but whose agent did not stop within the exit wait.
 # bin/fm-session-end-relaunch-lib.sh owns how that marker is read.
@@ -355,8 +354,6 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-busy-lib.sh"
 # shellcheck source=bin/fm-control-lib.sh
 . "$SCRIPT_DIR/fm-control-lib.sh"
-# shellcheck source=bin/fm-control-worktree-lib.sh
-. "$SCRIPT_DIR/fm-control-worktree-lib.sh"
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
 # shellcheck source=bin/fm-wake-lib.sh
@@ -365,10 +362,6 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
 # shellcheck source=bin/fm-project-lock-lib.sh
 . "$SCRIPT_DIR/fm-project-lock-lib.sh"
-# shellcheck source=bin/fm-task-copy-lib.sh
-. "$SCRIPT_DIR/fm-task-copy-lib.sh"
-# shellcheck source=bin/fm-slot-provision-lib.sh
-. "$SCRIPT_DIR/fm-slot-provision-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 # shellcheck source=bin/fm-worker-account-lib.sh
@@ -416,13 +409,6 @@ CONTROL_META_LOCK_HELD=0
 CONTROL_META_TMP=
 CONTROL_PROJECT_LOCK=
 CONTROL_PROJECT_LOCK_HELD=0
-REASSOCIATE_ACTIVE=0
-# rerecord-slot's transaction stage (the stage rules are fm_slot_rerecord_trap_action's), its private snapshot
-# directory, and the task spawn lock it holds to exit. Initialized here so an inherited value cannot select a trap action.
-RERECORD_STAGE=
-RERECORD_SNAP=
-CONTROL_SPAWN_LOCK=
-CONTROL_SPAWN_LOCK_HELD=0
 # The extra locks reassociate --also holds for its other tasks.
 RA_CONTROL_LOCKS=()
 RA_META_LOCKS=()
@@ -431,87 +417,12 @@ RELAUNCH_ACTIVE=0
 RELAUNCH_PHASE=start
 RELAUNCH_PAIR_DIR=
 
-# rerecord-slot write-mode exits after step 3. Every outcome line is stored (fm_slot_rerecord_report) and printed once,
-# by this trap, never printed by the step and then flagged; every line that says what the task record holds reads its
-# bytes at print time (fm_slot_rerecord_record_state: staged, prior, neither or unreadable). Each names the step 3
-# entries, and after this run's own publish also what the record and the audit record hold:
-# - do_rerecord_slot step 3 rc 1 (rerecord_audit_unreadable via rerecord_refuse): acts on no audit record first, so
-#   "error: slot rerecord refused: rerecord_audit_unreadable: ...; no record, manifest, copy or journal was changed".
-# - do_rerecord_slot step 3 rc 2: the restore's own error, then "error: before stopping, this run reconciled ..." when
-#   any audit record was closed or is named by the trap's closing entry, otherwise nothing more.
-# - rerecord_refuse (every proof, archive, rebind): "error: slot rerecord refused: <reason>: <detail>; before refusing, ...".
-# - rerecord_die (snapshot, stage, staged sha, note, audit body, failed publish): "error: <what failed>; before stopping, ...".
-# - do_rerecord_slot no-op exit 0: "already recorded", then "before finding it already recorded, ...".
-# - rerecord_die after a publish that reported failure but landed, fm_slot_rerecord_refuse adopt_postcheck_failed, and
-#   rerecord_die after the audit record could not be closed as published: "...; this run published ... and then restored
-#   the prior record ..." (fm_slot_rerecord_restored, after a rollback that succeeded).
-# - rerecord_rollback when the rollback fails: the rollback's own error, then "error: this run published ..." with what the
-#   record holds: restored (a restore publish that reported failure after its rename landed, named), not restored,
-#   neither, or that the record could not be read.
-# - do_rerecord_slot success return: the summary line, then "before publishing, ...".
-# - control_cleanup discard (a signal or error before publish): the final block's "error: before stopping, ...".
-# - control_cleanup rollback, this run's publish: "this run published ..." as rerecord_rollback reports it.
-# - control_cleanup rollback, a step 3 restore: closes that audit record into the entries, then the final block.
-# - control_cleanup keep (publishing, committing, restoring): "error: this run stopped while <stage> ... the record now
-#   holds ... (or could not be read); the audit record <file> ...". restoring is set before the restore is staged and
-#   copied, so keep also covers a signal there. After a failed restore RERECORD_STAGE stays restoring, and the trap adds
-#   nothing because that exit already stored its outcome.
-# - control_cleanup closing entry: a step 3 audit record whose rename landed before fm_slot_rerecord_closed recorded it
-#   (FM_RR_CLOSING) is read back and joins the entries, unless an entry for it is already recorded.
-# - control_cleanup final block: after this run's own publish "error: this run stopped after publishing ...", otherwise
-#   "error: before stopping, ..." (a signal before publish, or an error no message above reports); none when nothing acted.
 control_cleanup() {
-  local status=$? extra_lock published=0 named named_audit whose="the earlier interrupted run's"
-  if [ -n "$RERECORD_SNAP" ]; then
-    whose="this run's"
-    if [ -n "${FM_RR_S:-}" ] && [ -z "${FM_RR_STAGED:-}" ]; then published=1; fi
-  fi
+  local status=$? extra_lock
   if [ "$RELAUNCH_ACTIVE" = 1 ] \
      && declare -F relaunch_rollback >/dev/null 2>&1; then
     relaunch_rollback || true
   fi
-  if [ "$REASSOCIATE_ACTIVE" = 1 ] \
-     && declare -F reassociate_rollback >/dev/null 2>&1; then
-    reassociate_rollback || true
-  fi
-  if declare -F fm_slot_rerecord_reported >/dev/null 2>&1; then
-    named=0
-    if [ -n "$RERECORD_STAGE" ]; then
-      case "$(fm_slot_rerecord_trap_action "$RERECORD_STAGE")" in
-        discard) fm_slot_rerecord_discard_staged || true ;;
-        rollback)
-          if [ -z "$RERECORD_SNAP" ]; then
-            if fm_slot_rerecord_rollback; then
-              fm_slot_rerecord_closed "$FM_RR_AUDIT" rolled-back "$(fm_slot_rerecord_record_effect)" "$(fm_slot_rerecord_record_effect)"
-            fi
-          elif fm_slot_rerecord_rollback; then
-            fm_slot_rerecord_reported || { named=1; fm_slot_rerecord_report err "rerecord-slot $FM_RR_ID: $(fm_slot_rerecord_restored)"; }
-          else
-            fm_slot_rerecord_reported || { named=1; fm_slot_rerecord_report err "error: $(fm_slot_rerecord_restored)"; }
-          fi
-          ;;
-        keep)
-          fm_slot_rerecord_reported || { named=1; fm_slot_rerecord_report err "error: $(fm_slot_rerecord_kept "$RERECORD_STAGE" "$whose")"; }
-          ;;
-      esac
-    fi
-    # A line the trap stored above already names FM_RR_AUDIT, so a closing marker for that same audit adds no entry.
-    named_audit=
-    [ "$named" != 1 ] || named_audit=$FM_RR_AUDIT
-    fm_slot_rerecord_closing_entry "$named_audit"
-    if ! fm_slot_rerecord_reported; then
-      if [ "$published" = 1 ]; then
-        fm_slot_rerecord_report err "error: $(fm_slot_rerecord_kept '' "$whose")"
-      else
-        fm_slot_rerecord_report err "$(fm_slot_rerecord_changes_line 'error: ' stopping)"
-      fi
-    fi
-    # The one printer of a rerecord-slot run's outcome lines, which fills every stored marker from the step 3 entries
-    # recorded now, so an entry recorded after an outcome was stored is named in it, once.
-    [ -z "$FM_RR_FINAL_OUT" ] || fm_slot_rerecord_expand "$FM_RR_FINAL_OUT"
-    [ -z "$FM_RR_FINAL_ERR" ] || fm_slot_rerecord_expand "$FM_RR_FINAL_ERR" >&2
-  fi
-  [ -z "$RERECORD_SNAP" ] || rm -rf -- "$RERECORD_SNAP"
   [ -z "$CONTROL_META_TMP" ] || rm -f "$CONTROL_META_TMP"
   [ -z "$RELAUNCH_PAIR_DIR" ] || rm -rf -- "$RELAUNCH_PAIR_DIR"
   if [ "$CONTROL_META_LOCK_HELD" = 1 ]; then
@@ -529,10 +440,6 @@ control_cleanup() {
   if [ "$CONTROL_PROJECT_LOCK_HELD" = 1 ]; then
     CONTROL_PROJECT_LOCK_HELD=0
     fm_project_lock_release "$CONTROL_PROJECT_LOCK" || true
-  fi
-  if [ "$CONTROL_SPAWN_LOCK_HELD" = 1 ]; then
-    CONTROL_SPAWN_LOCK_HELD=0
-    fm_lock_release "$CONTROL_SPAWN_LOCK" || true
   fi
   if [ "$CONTROL_LOCK_HELD" = 1 ]; then
     CONTROL_LOCK_HELD=0
@@ -792,629 +699,38 @@ fi
 
 # --- reassociate: re-point the record at a replacement copy -----------------
 #
-# Nothing here stops, starts, deletes, resets, or returns anything.
-#
-# One call re-points the command's task or, with --also, several tasks whose
-# records leave one shared slot root, each at its own replacement copy, under
-# one set of locks. Every record is proved before anything is written, and
-# every write is undone if a later one fails. The per-record state lives in the
-# parallel RA_* arrays below, indexed by record: index 0 is the command's task.
+# Delegated to bin/fm_copy_custody.py (`repoint --mode reassociate`). This shell
+# retains per-task supervision lease & control/meta locks and the non-waiting
+# fair project lock before calling into CopyCustody.
 
-RA_IDS=()
-RA_METAS=()
-RA_REQUEST=()
-RA_NEWWT=()
-RA_PREWT=()
-RA_PREPROJECT=()
-RA_BRIEFS=()
-RA_PROJECT=()
-RA_OLDWT=()
-RA_OLDREAL=()
-RA_OLDSTATE=()
-RA_NEWBRANCH=()
-RA_OLDBRANCH=()
-RA_SETBRANCH=()
-RA_BRANCHCOUNT=()
-RA_OLDRELEASED=()
-RA_SLOTRESULT=()
-RA_ANCHOR=()
-RA_LEFT=()
-RA_NEWSLOTS=()
-RA_OWN=()
-RA_PROOFS=()
-RA_BRIEF_TMPS=()
-RA_BRIEF_BACKUPS=()
-RA_BRIEF_PUBLISHED=()
-RA_META_TMPS=()
-RA_META_BACKUPS=()
-RA_META_PUBLISHED=()
-RA_JOURNALS=()
-RA_JOURNAL_ARCHIVES=()
-RA_JOURNAL_MOVED=()
-REASSOCIATE_OWNER_PATHS=()
-REASSOCIATE_OWNER_BACKUPS=()
-REASSOCIATE_CLAIMED=0
 
-# Undo whatever this attempt published before it failed: every record's
-# instructions, record, and slot claim come back as they were. Records are
-# published last, so a failure before them never leaves one re-pointed.
-reassociate_rollback() {
-  local i marker backup
-  for ((i=${#RA_IDS[@]} - 1; i >= 0; i--)); do
-    [ -z "${RA_META_TMPS[i]:-}" ] || rm -f -- "${RA_META_TMPS[i]}"
-    [ -z "${RA_BRIEF_TMPS[i]:-}" ] || rm -f -- "${RA_BRIEF_TMPS[i]}"
-    # Archives are permanent evidence, even if this attempt fails. Until the
-    # final rename the original never moved; a joint call may have moved an
-    # earlier task's journal before a later rename failed, so restore its name.
-    if [ "${RA_JOURNAL_MOVED[i]:-0}" = 1 ]; then
-      cp -p -- "${RA_JOURNAL_ARCHIVES[i]}" "${RA_JOURNALS[i]}" \
-        || echo "error: task ${RA_IDS[i]}'s relaunch journal could not be restored; its archive is at ${RA_JOURNAL_ARCHIVES[i]}" >&2
-    fi
-    if [ "${RA_META_PUBLISHED[i]:-0}" = 1 ]; then
-      if fm_backlog_atomic_transition publish "${RA_META_BACKUPS[i]}" "${RA_METAS[i]}" "task record" "$STATE"; then
-        RA_META_BACKUPS[i]=
-      else
-        echo "error: task ${RA_IDS[i]}'s record could not be restored after the failed reassociation; the prior record is at ${RA_META_BACKUPS[i]}" >&2
-      fi
-    elif [ -n "${RA_META_BACKUPS[i]:-}" ]; then
-      rm -f -- "${RA_META_BACKUPS[i]}"
-    fi
-    if [ "${RA_BRIEF_PUBLISHED[i]:-0}" = 1 ] && [ -n "${RA_BRIEF_BACKUPS[i]:-}" ]; then
-      if mv -f -- "${RA_BRIEF_BACKUPS[i]}" "${RA_BRIEFS[i]}" 2>/dev/null; then
-        RA_BRIEF_BACKUPS[i]=
-      else
-        echo "error: task ${RA_IDS[i]}'s instructions could not be restored after the failed reassociation; the prior copy is at ${RA_BRIEF_BACKUPS[i]}" >&2
-      fi
-    elif [ -n "${RA_BRIEF_BACKUPS[i]:-}" ]; then
-      rm -f -- "${RA_BRIEF_BACKUPS[i]}"
-    fi
-  done
-  for ((i=${#REASSOCIATE_OWNER_PATHS[@]} - 1; i >= 0; i--)); do
-    marker=${REASSOCIATE_OWNER_PATHS[i]}
-    backup=${REASSOCIATE_OWNER_BACKUPS[i]}
-    if [ -n "$backup" ]; then
-      mv -f -- "$backup" "$marker" \
-        || echo "error: a slot claim could not be restored from $backup" >&2
-    else
-      rm -f -- "$marker"
-    fi
-  done
-}
 
-# Refuse when another task record names <path>, since then the copy has no
-# single owner and re-pointing either record would make two tasks' cleanup
-# reach the same bytes. The records re-pointed together in this call are
-# checked against each other by reassociate_group_check instead.
-reassociate_require_sole_record() {  # <path> <label>
-  local path=$1 label=$2 rc=0
-  fm_task_copy_other_record "$META" "$STATE" "$path" ${RA_METAS[@]+"${RA_METAS[@]}"} || rc=$?
-  case "$rc" in
-    0) die "the $label $path is also task $FM_TASK_COPY_OTHER_ID's recorded $FM_TASK_COPY_OTHER_FIELD, so it has no single owner; reconcile whichever record is wrong (bin/fm-crew-state.sh $ID; bin/fm-crew-state.sh $FM_TASK_COPY_OTHER_ID) before reassociating, or name that task with --also if it leaves this copy too" ;;
-    1) return 0 ;;
-    *) die "could not prove that no other task record names the $label $path; nothing was changed" ;;
-  esac
-}
 
-# Whether the pool slot claim just read belongs to another task re-pointed in
-# this same call, so the claim is not a foreign one.
-reassociate_slot_owner_is_sibling() {
-  local id
-  for id in ${RA_IDS[@]+"${RA_IDS[@]}"}; do
-    [ "$id" != "$ID" ] && [ "$id" = "$FM_TREEHOUSE_SLOT_OWNER_ID" ] || continue
-    [ -z "$FM_TREEHOUSE_SLOT_OWNER_HOME" ] || [ "$FM_TREEHOUSE_SLOT_OWNER_HOME" -ef "$FM_HOME" ] || return 1
-    return 0
-  done
-  return 1
-}
 
-# Refuse a pool slot whose owner claim does not leave it provably this task's.
-# Sets REASSOCIATE_SLOT_STATE to the claim state for the caller.
-reassociate_require_slot_claim() {  # <path> <label>
-  local path=$1 label=$2 marker
-  fm_treehouse_slot_owner_state "$path" "$ID"
-  REASSOCIATE_SLOT_STATE=$FM_TREEHOUSE_SLOT_OWNER
-  case "$FM_TREEHOUSE_SLOT_OWNER" in
-    mine|absent) return 0 ;;
-    other)
-      if reassociate_slot_owner_is_sibling; then
-        REASSOCIATE_SLOT_STATE=sibling
-        return 0
-      fi
-      die "the $label $path is a pool slot claimed by task $FM_TREEHOUSE_SLOT_OWNER_ID${FM_TREEHOUSE_SLOT_OWNER_HOME:+ (home $FM_TREEHOUSE_SLOT_OWNER_HOME)}, so it is not provably task $ID's; nothing was changed"
-      ;;
-  esac
-  marker=$(fm_treehouse_slot_owner_marker "$path" 2>/dev/null) || marker="beside $path"
-  die "the $label $path carries a pool slot owner claim that cannot be read ($marker), so its owner cannot be proved; nothing was changed"
-}
 
-# Claim the replacement copy's pool slot for this task, or release this task's
-# claim on a pool slot it leaves, after saving the claim for rollback. A claim
-# held by another task re-pointed in this call stays that task's to keep or
-# release.
-reassociate_publish_slot_claim() {  # <slot> <claim|release>
-  local slot=$1 action=$2 marker backup="" home=$FM_HOME
-  marker=$(fm_treehouse_slot_owner_marker "$slot") || die "cannot resolve pool slot claim for $slot"
-  fm_treehouse_slot_owner_state "$slot" "$ID"
-  if [ "$FM_TREEHOUSE_SLOT_OWNER" = other ] && reassociate_slot_owner_is_sibling; then
-    return 0
-  fi
-  if [ -f "$marker" ]; then
-    backup=$(mktemp "$DATA/$ID/.slot-owner.prior.XXXXXX") || die "could not preserve pool slot claim for $slot"
-    cp -p -- "$marker" "$backup" || { rm -f -- "$backup"; die "could not preserve pool slot claim for $slot"; }
-  fi
-  REASSOCIATE_OWNER_PATHS+=("$marker")
-  REASSOCIATE_OWNER_BACKUPS+=("$backup")
-  if [ "$action" = release ]; then
-    fm_treehouse_slot_owner_release "$slot" "$ID"
-    fm_treehouse_slot_owner_state "$slot" "$ID"
-    [ "$FM_TREEHOUSE_SLOT_OWNER" = absent ] \
-      || die "could not release task $ID's claim on pool slot $slot; nothing was changed"
-    return 0
-  fi
-  [ "$FM_TREEHOUSE_SLOT_OWNER" != mine ] || home=$FM_TREEHOUSE_SLOT_OWNER_HOME
-  [ "$FM_TREEHOUSE_SLOT_OWNER" != absent ] || REASSOCIATE_CLAIMED=1
-  fm_treehouse_slot_owner_claim "$slot" "$ID" "$home" \
-    || die "could not claim pool slot $slot for task $ID; nothing was changed"
-}
-
-# A recorded PR can follow its work into a new copy only when no published
-# history is lost. Check the recorded head and, when the forge answers, its
-# current head. A successful but malformed forge answer is not an outage.
-reassociate_require_pr_head() {  # <pr-url> <replacement-copy> <project>
-  local pr=$1 copy=$2 project=$3 recorded live="" head number
-  local -a heads=()
-  [ -n "$pr" ] || return 0
-  fm_pr_url_parse "$pr" || die "recorded PR $pr has no supported identity for a PR head proof; nothing was changed"
-  [ "$FM_PR_PROVIDER" = github ] \
-    || die "recorded PR $pr is not a GitHub PR; its PR head cannot be verified by reassociate; nothing was changed"
-  number=$FM_PR_NUMBER
-  if ! recorded=$(fm_backend_meta_exact_value "$META" pr_head); then
-    ! grep -q '^pr_head=' "$META" \
-      || die "task $ID has no single nonempty recorded PR head; reconcile its PR registration before reassociating; nothing was changed"
-    recorded=
-  fi
-  if [ -n "$recorded" ]; then
-    fm_pr_head_valid "$recorded" \
-      || die "recorded PR head '$recorded' is not a full commit SHA; nothing was changed"
-    heads+=("$recorded")
-  fi
-  if live=$(gh pr view "$pr" --json headRefOid -q .headRefOid 2>/dev/null); then
-    fm_pr_head_valid "$live" \
-      || die "the forge returned no valid PR head for $pr; nothing was changed"
-    [ "$live" = "$recorded" ] || heads+=("$live")
-  fi
-  [ "${#heads[@]}" -gt 0 ] \
-    || die "task $ID already records PR $pr, but no recorded PR head or reachable forge head proves its history; restore forge access or register the PR head with bin/fm-pr-check.sh $ID '$pr' before reassociating; nothing was changed"
-  for head in "${heads[@]}"; do
-    if ! git -C "$project" cat-file -e "$head^{commit}" 2>/dev/null; then
-      git -C "$project" fetch --quiet origin "refs/pull/$number/head" >/dev/null 2>&1 || true
-    fi
-    git -C "$project" cat-file -e "$head^{commit}" 2>/dev/null \
-      || die "PR head $head for $pr is missing from $project's Git objects; fetch that PR's history before reassociating; nothing was changed"
-    git -C "$copy" merge-base --is-ancestor "$head" HEAD \
-      || die "replacement copy $copy does not contain PR head $head for $pr; use the copy whose branch tip equals or descends from that head; nothing was changed"
-  done
-}
-
-# Make record <m> the current record: the globals every check and refusal reads.
-reassociate_select() {  # <record-index>
-  ID=${RA_IDS[$1]}
-  META=${RA_METAS[$1]}
-  DIE_PREFIX=
-  [ "${#RA_IDS[@]}" -le 1 ] || DIE_PREFIX="task $ID: "
-}
-
-# One list per line, so a record's slot and copy lists survive in RA_* arrays.
-reassociate_list() {
-  local item
-  for item in "$@"; do
-    printf '%s\n' "$item"
-  done
-}
-
-# Validate record <m> against the world and work out which pool slots it
-# claims and leaves and which of its copies a reset could reach. Writes nothing.
-reassociate_check() {  # <record-index>
-  local m=$1 old_wt project kind kind_count branch_count old_branch new_wt new_branch="" pr
-  local old_real="" old_state=present slot_result=none old_released=0 set_branch=0 brief_branch_other=0
-  local line slot registered prior_real j brief
-  local -a left_slots=() new_slots=() own_copies=() proofs=()
-  reassociate_select "$m"
-  new_wt=${RA_NEWWT[m]}
-  brief="$DATA/$ID/brief.md"
-
-  fm_backlog_record_present "$META" "task record" "$STATE" \
-    || die "$FM_BACKLOG_TRANSITION_ERROR"
-  [ -z "$(fm_meta_get "$META" remote_host)" ] \
-    || die "task $ID is a remotely placed secondmate; reassociation applies to a local ship or scout"
-  fm_backend_validate_task_endpoint "$META" "$ID" || exit 1
-  [ "$FM_BACKEND_VALIDATED_BACKEND" != orca ] \
-    || die "task $ID runs on Orca, whose recorded orca_worktree_id binds the copy Orca created; re-pointing worktree= would leave Orca and the record naming different copies"
-  old_wt=$(fm_backend_meta_exact_value "$META" worktree)
-  project=$(fm_backend_meta_exact_value "$META" project)
-  [ "$old_wt" = "${RA_PREWT[m]}" ] && [ "$project" = "${RA_PREPROJECT[m]}" ] \
-    || die "task $ID's record changed while reassociation acquired its locks; nothing was changed"
-  [ -d "$project" ] \
-    || die "task $ID's recorded project $project is not a directory; nothing was changed"
-
-  kind_count=$(grep -c '^kind=' "$META" 2>/dev/null || true)
-  [ "${kind_count:-0}" -le 1 ] || die "task $ID records more than one kind; nothing was changed"
-  kind=$(fm_meta_get "$META" kind)
-  [ -n "$kind" ] || kind=ship
-  case "$kind" in
-    ship|scout) ;;
-    *) die "reassociation applies to a ship or scout; task $ID is a $kind, whose home is its identity" ;;
-  esac
-
-  pr=$(fm_meta_get "$META" pr)
-  [ ! -e "$STATE/$ID.backlog-close" ] && [ ! -L "$STATE/$ID.backlog-close" ] \
-    || die "task $ID has a pending authoritative backlog close from an interrupted cleanup; finish or repair it before reassociating"
-  # A failed attempt is closed only if its prior incarnation remained the
-  # authoritative record. Those rollbacks need no liveness proof, as with no
-  # journal, except the two that left the old agent alive or unproven stopped:
-  # those still need the backend to prove it stopped or its endpoint missing.
-  # The classes are fm_control_relaunch_journal_verdict's (bin/fm-control-lib.sh).
-  local journal="$STATE/$ID.control-relaunch"
-  case "$(fm_control_relaunch_journal_verdict "$journal" "$ID")" in
-    absent|complete) ;;
-    failed-closed) RA_JOURNALS[m]=$journal ;;
-    failed-needs-stopped)
-      case "$(fm_backend_agent_state "$FM_BACKEND_VALIDATED_BACKEND" "$FM_BACKEND_VALIDATED_TARGET")" in
-        dead|missing) RA_JOURNALS[m]=$journal ;;
-        *) die "task $ID's agent is not proven stopped; reconcile it before archiving its rolled-back relaunch journal and reassociating" ;;
-      esac ;;
-    *) die "task $ID has an unfinished relaunch transaction at $journal; reconcile it before reassociating" ;;
-  esac
-
-  RA_BRIEFS[m]=$brief
-  [ -f "$brief" ] && [ ! -L "$brief" ] \
-    || die "task $ID has no regular instructions file at $brief; the replacement copy must be recorded there for any future worker, so nothing was changed"
-
-  # The replacement copy: an isolated worktree of this project's repository.
-  fm_task_copy_isolated "$new_wt" "$project" \
-    || die "replacement copy $new_wt is not an isolated worktree of $project: $FM_TASK_COPY_REASON; nothing was changed"
-  fm_task_copy_same_repository "$new_wt" "$project" \
-    || die "replacement copy $new_wt is not a checkout of task $ID's project repository ($project): it uses a different repository/ref store, even if it has the same origin; nothing was changed"
-
-  # The current copy. A scout's path that no longer exists has no bytes or
-  # owner left to protect and is recorded as it was; a ship's vanished copy is
-  # recovered only by relocation, whose lease proof this re-point does not run.
-  # Anything else that exists but is not a directory cannot be proved
-  # preserved, so it refuses.
-  if [ -e "$old_wt" ] || [ -L "$old_wt" ]; then
-    old_real=$(fm_task_copy_canonical_dir "$old_wt") \
-      || die "task $ID's recorded copy $old_wt exists but is not a directory, so it cannot be proved preserved; nothing was changed"
-  else
-    [ "$kind" != ship ] \
-      || die "task $ID's recorded copy $old_wt is gone; reassociation re-points a ship whose copy still exists, so recover a vanished copy by relocation instead: fm-control $ID relaunch --worktree <copy> --note <why>, which accepts only a pool slot the project's Treehouse lease allocated (docs/agent-control.md \"Relocating a task whose worktree is gone\"); nothing was changed"
-    old_state=absent
-  fi
-  [ "$old_real" != "$new_wt" ] \
-    || die "task $ID's record already names $new_wt; nothing to reassociate"
-
-  if [ "$kind" = ship ]; then
-    new_branch=$(git -C "$new_wt" symbolic-ref --quiet --short HEAD 2>/dev/null) \
-      || die "replacement copy $new_wt has a detached HEAD; a ship's record names the branch it delivers, so check that branch out there first"
-    git check-ref-format --branch "$new_branch" >/dev/null 2>&1 \
-      || die "replacement copy $new_wt is on '$new_branch', which is not a valid branch name"
-    branch_count=$(grep -c '^branch=' "$META" 2>/dev/null || true)
-    [ "${branch_count:-0}" -le 1 ] || die "task $ID records more than one branch; nothing was changed"
-    old_branch=$(fm_meta_get "$META" branch)
-    # The default every launch and landing path applies to a record without one.
-    [ -n "$old_branch" ] || old_branch="fm/$ID"
-    [ "$new_branch" = "$old_branch" ] || set_branch=1
-    while IFS= read -r line || [ -n "$line" ]; do
-      case "$line" in
-        "Ship branch: $old_branch") ;;
-        "Ship branch: "*) brief_branch_other=$((brief_branch_other + 1)) ;;
-      esac
-    done < "$brief"
-    [ "$brief_branch_other" = 0 ] \
-      || die "task $ID's instructions name a Ship branch other than its recorded branch $old_branch; reconcile the two before reassociating"
-    RA_OLDBRANCH[m]=$old_branch
-    RA_BRANCHCOUNT[m]=${branch_count:-0}
-  fi
-
-  reassociate_require_pr_head "$pr" "$new_wt" "$project"
-
-  # Ownership: neither copy may be named by another task record, and a pool
-  # slot either copy overlaps must be claimed by this task or by no one. A
-  # slot that overlaps the replacement copy stays the task's; one that overlaps
-  # only the copy it leaves is released to the pool, and no copy inside it
-  # stays prior custody, since its anchored commits are what is preserved.
-  reassociate_require_sole_record "$new_wt" "replacement copy"
-  [ -z "$old_real" ] || reassociate_require_sole_record "$old_real" "current copy"
-  registered=$(git -C "$project" worktree list --porcelain) \
-    || die "could not list $project's registered worktrees to find its pool slots; nothing was changed"
-  while IFS= read -r line; do
-    case "$line" in worktree\ *) ;; *) continue ;; esac
-    slot=$(fm_task_copy_canonical_dir "${line#worktree }") || continue
-    fm_treehouse_pool_slot "$project" "$slot" || continue
-    if fm_task_copy_paths_overlap "$slot" "$new_wt"; then
-      reassociate_require_slot_claim "$slot" "replacement copy's overlapping pool slot"
-      new_slots+=("$slot")
-      case "$REASSOCIATE_SLOT_STATE" in
-        mine) [ "$slot_result" = claimed ] || slot_result=kept ;;
-        sibling) [ "$slot_result" = claimed ] || slot_result=kept ;;
-        absent) slot_result=claimed ;;
-      esac
-    elif [ -n "$old_real" ] && fm_task_copy_paths_overlap "$slot" "$old_real"; then
-      reassociate_require_slot_claim "$slot" "current copy's overlapping pool slot"
-      left_slots+=("$slot")
-      case "$old_real" in "$slot"|"$slot"/*) old_released=1 ;; esac
-    fi
-  done <<< "$registered"
-
-  # A recorded copy that is gone but sat in Treehouse's <pool>/<slot>/<repo>
-  # layout is a slot path, not custody: recording it as a prior copy would make
-  # it block whichever task Treehouse later hands that slot to. It is history,
-  # and this task's claim on it, if any, is released.
-  if [ "$old_state" = absent ] && [ -f "${old_wt%/*/*}/treehouse-state.json" ] \
-     && [ ! -L "${old_wt%/*/*}/treehouse-state.json" ]; then
-    old_released=1
-    fm_treehouse_slot_owner_state "$old_wt" "$ID"
-    [ "$FM_TREEHOUSE_SLOT_OWNER" != mine ] || left_slots+=("$old_wt")
-  fi
-
-  if [ -n "$old_real" ]; then
-    fm_task_copy_same_repository "$old_real" "$project" \
-      || die "current copy $old_real does not share $project's Git ref store: it uses a different repository/ref store, even if it has the same origin; its commits cannot be anchored there; nothing was changed"
-  fi
-
-  # Every copy of this task a reset could reach once the record moves - the
-  # current copy, each pool slot it leaves, and each prior copy inside such a
-  # slot - must be clean and is anchored at refs/fm/anchor/<task>-<sha>
-  # (bin/fm-task-copy-lib.sh fm_task_copy_preserve). The task's own copies
-  # nested in one of them are proved or preserved on their own, so they are not
-  # its dirt; so are the copies of the tasks re-pointed together with it.
-  own_copies=("$new_wt")
-  [ -z "$old_real" ] || own_copies+=("$old_real")
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-      prior_worktree=?*)
-        prior_real=$(fm_task_copy_canonical_dir "${line#prior_worktree=}") || continue
-        own_copies+=("$prior_real")
-        ;;
-    esac
-  done < "$META"
-  for ((j=0; j<${#RA_IDS[@]}; j++)); do
-    [ "$j" != "$m" ] || continue
-    own_copies+=("${RA_NEWWT[j]}")
-    while IFS= read -r line || [ -n "$line" ]; do
-      case "$line" in
-        prior_worktree=?*)
-          prior_real=$(fm_task_copy_canonical_dir "${line#prior_worktree=}") || continue
-          own_copies+=("$prior_real")
-          ;;
-      esac
-    done < "${RA_METAS[j]}"
-  done
-  for slot in ${left_slots[@]+"${left_slots[@]}"}; do
-    [ ! -d "$slot" ] || proofs+=("$slot")
-    while IFS= read -r prior_real; do
-      proofs+=("$prior_real")
-    done < <(fm_task_copy_priors_inside "$META" "$slot")
-  done
-  [ -z "$old_real" ] || proofs=("$old_real" ${proofs[@]+"${proofs[@]}"})
-
-  RA_PROJECT[m]=$project
-  RA_OLDWT[m]=$old_wt
-  RA_OLDREAL[m]=$old_real
-  RA_OLDSTATE[m]=$old_state
-  RA_NEWBRANCH[m]=$new_branch
-  RA_SETBRANCH[m]=$set_branch
-  RA_OLDRELEASED[m]=$old_released
-  RA_SLOTRESULT[m]=$slot_result
-  RA_LEFT[m]=$(reassociate_list ${left_slots[@]+"${left_slots[@]}"})
-  RA_NEWSLOTS[m]=$(reassociate_list ${new_slots[@]+"${new_slots[@]}"})
-  RA_OWN[m]=$(reassociate_list "${own_copies[@]}")
-  RA_PROOFS[m]=$(reassociate_list ${proofs[@]+"${proofs[@]}"})
-}
-
-# Records re-pointed together may share one slot root and nothing else: each
-# one's current copy may be the root the others' current copies are, and each
-# replacement copy may sit inside that root, but no copy may be another
-# record's replacement, and no replacement may overlap anything else another
-# record names. Anything else would leave two tasks with the same bytes.
-reassociate_group_check() {
-  local i j k line field path real target label
-  local -a rec_lines=()
-  for ((i=0; i<${#RA_IDS[@]}; i++)); do
-    for ((j=0; j<${#RA_IDS[@]}; j++)); do
-      [ "$i" != "$j" ] || continue
-      reassociate_select "$i"
-      if [ "$i" -lt "$j" ] && fm_task_copy_paths_overlap "${RA_NEWWT[i]}" "${RA_NEWWT[j]}"; then
-        die "task ${RA_IDS[i]}'s replacement copy ${RA_NEWWT[i]} and task ${RA_IDS[j]}'s replacement copy ${RA_NEWWT[j]} overlap, so neither task would own its copy alone; give each task its own copy; nothing was changed"
-      fi
-      # Pure-bash read, no process substitution per ordered pair of records
-      # (bin/fm-task-copy-lib.sh, fm_task_copy_record_paths_to).
-      fm_task_copy_record_paths_to "${RA_METAS[j]}"
-      rec_lines=(${FM_TASK_COPY_RECORD_PATHS[@]+"${FM_TASK_COPY_RECORD_PATHS[@]}"})
-      for line in ${rec_lines[@]+"${rec_lines[@]}"}; do
-        field=${line%% *}
-        path=${line#* }
-        [ -n "$path" ] || continue
-        real=$(fm_task_copy_canonical_dir "$path") || continue
-        for k in new old; do
-          if [ "$k" = new ]; then
-            target=${RA_NEWWT[i]}
-            label="replacement copy"
-          else
-            target=${RA_OLDREAL[i]}
-            label="current copy"
-          fi
-          [ -n "$target" ] || continue
-          fm_task_copy_paths_overlap "$real" "$target" || continue
-          # The one overlap that is not a second owner: the root both records
-          # leave, which is this record's current copy.
-          if [ -n "${RA_OLDREAL[i]}" ] && [ "$real" = "${RA_OLDREAL[i]}" ]; then
-            [ "$k" = old ] && continue
-            case "$target" in "$real"/*) continue ;; esac
-          fi
-          die "the $label $target is also task ${RA_IDS[j]}'s recorded $field, so it has no single owner; reconcile whichever record is wrong (bin/fm-crew-state.sh ${RA_IDS[i]}; bin/fm-crew-state.sh ${RA_IDS[j]}) before reassociating"
-        done
-      done
-    done
-  done
-}
-
-# One proof pass over record <m>: every copy a reset could reach is clean, and
-# its HEAD is anchored (written only in the write pass).
-reassociate_prove() {  # <record-index> <write 0|1>
-  local m=$1 write=$2 slot prior rc label old_real
-  local -a own_copies=() proofs=() proved=()
-  old_real=${RA_OLDREAL[m]}
-  reassociate_select "$m"
-  while IFS= read -r slot; do
-    [ -z "$slot" ] || own_copies+=("$slot")
-  done <<< "${RA_OWN[m]}"
-  while IFS= read -r slot; do
-    [ -z "$slot" ] || proofs+=("$slot")
-  done <<< "${RA_PROOFS[m]}"
-  for slot in ${proofs[@]+"${proofs[@]}"}; do
-    rc=0
-    for prior in ${proved[@]+"${proved[@]}"}; do
-      [ "$prior" != "$slot" ] || rc=1
-    done
-    [ "$rc" = 0 ] || continue
-    proved+=("$slot")
-    label="current copy $slot"
-    [ "$slot" = "$old_real" ] || label="copy $slot, which this reassociation releases to the pool,"
-    fm_task_copy_preserve "${RA_PROJECT[m]}" "$ID" "$slot" "$write" "${own_copies[@]}" || rc=$?
-    case "$rc" in
-      0|2) ;;
-      *)
-        die "$label $FM_TASK_COPY_REASON; commit or carry its work over, or reassociate the task back to it, before reassociating; nothing was changed${FM_TASK_COPY_DIRTY:+:
-$FM_TASK_COPY_DIRTY}"
-        ;;
-    esac
-    [ "$slot" != "$old_real" ] || RA_ANCHOR[m]=$FM_TASK_COPY_ANCHOR
-  done
-}
-
-# Stage record <m>'s new instructions and record next to the originals.
-reassociate_stage() {  # <record-index> <timestamp>
-  local m=$1 stamp=$2 line prior prior_real slot brief_text meta_text
-  local new_wt=${RA_NEWWT[m]} new_branch=${RA_NEWBRANCH[m]} old_wt=${RA_OLDWT[m]} old_real=${RA_OLDREAL[m]}
-  local set_branch=${RA_SETBRANCH[m]} old_branch=${RA_OLDBRANCH[m]:-} old_released=${RA_OLDRELEASED[m]}
-  local anchor=${RA_ANCHOR[m]:-} branch_count=${RA_BRANCHCOUNT[m]:-0}
-  local -a priors_kept=() left_slots=()
-  reassociate_select "$m"
-  while IFS= read -r slot; do
-    [ -z "$slot" ] || left_slots+=("$slot")
-  done <<< "${RA_LEFT[m]}"
-
-  RA_BRIEF_TMPS[m]=$(mktemp "$DATA/$ID/.brief.reassociate.XXXXXX") \
-    || die "could not stage task $ID's instructions"
-  # Each staged write is checked, and each source is read whole first, so a
-  # failed read or write refuses instead of publishing a truncated file.
-  brief_text=$(cat -- "${RA_BRIEFS[m]}" && printf .) \
-    || die "could not read task $ID's instructions; nothing was changed"
-  brief_text=${brief_text%.}
-  (
-    while IFS= read -r line || [ -n "$line" ]; do
-      if [ "$set_branch" = 1 ] && [ "$line" = "Ship branch: $old_branch" ]; then
-        printf 'Ship branch: %s\n' "$new_branch" || exit 1
-      else
-        printf '%s\n' "$line" || exit 1
-      fi
-    done < <(printf '%s' "$brief_text")
-    line="Work only in $new_wt."
-    [ -z "$new_branch" ] || line="Work only in $new_wt, on branch $new_branch."
-    prior="It replaces $old_wt, which is preserved exactly as it was; do not change it."
-    [ "$old_released" != 1 ] \
-      || prior="It replaces $old_wt, whose pool slot was released for reuse${anchor:+; its commits are preserved at $anchor}."
-    printf '%s\n' "" "## Copy reassociation ($stamp)" "" \
-      "This task's work moved to a replacement local copy." "$line" "$prior" "" "$NOTE"
-  ) > "${RA_BRIEF_TMPS[m]}" || die "could not stage task $ID's instructions"
-
-  # Which recorded prior copies survive: one that IS the replacement copy is
-  # dropped (moving the task back undoes that hop), and the current copy joins
-  # them unless the record already names it. A copy inside a pool slot this hop
-  # releases is recorded as released_worktree= instead: history, not custody.
-  RA_META_TMPS[m]=$(mktemp "$STATE/.$ID.meta.reassociate.XXXXXX") \
-    || die "could not stage task $ID's record"
-  meta_text=$(cat -- "$META" && printf .) \
-    || die "could not read task $ID's record; nothing was changed"
-  meta_text=${meta_text%.}
-  (
-    while IFS= read -r line || [ -n "$line" ]; do
-      case "$line" in
-        worktree=*) printf 'worktree=%s\n' "$new_wt" || exit 1 ;;
-        branch=*)
-          if [ "$set_branch" = 1 ]; then
-            printf 'branch=%s\n' "$new_branch" || exit 1
-          else
-            printf '%s\n' "$line" || exit 1
-          fi
-          ;;
-        prior_worktree=*)
-          prior=${line#prior_worktree=}
-          prior_real=$(fm_task_copy_canonical_dir "$prior" 2>/dev/null) || prior_real=$prior
-          if [ "$prior_real" = "$new_wt" ]; then
-            continue
-          fi
-          for slot in ${left_slots[@]+"${left_slots[@]}"}; do
-            case "$prior_real" in
-              "$slot"|"$slot"/*)
-                printf 'released_worktree=%s\n' "$prior" || exit 1
-                continue 2
-                ;;
-            esac
-          done
-          priors_kept+=("$prior_real")
-          printf '%s\n' "$line" || exit 1
-          ;;
-        *) printf '%s\n' "$line" || exit 1 ;;
-      esac
-    done < <(printf '%s' "$meta_text")
-    if [ "$set_branch" = 1 ] && [ "$branch_count" = 0 ]; then
-      printf 'branch=%s\n' "$new_branch" || exit 1
-    fi
-    line=${old_real:-$old_wt}
-    if [ "$old_released" = 1 ]; then
-      printf 'released_worktree=%s\n' "$old_wt" || exit 1
-      line=
-    fi
-    for prior in ${priors_kept[@]+"${priors_kept[@]}"}; do
-      [ "$prior" != "$line" ] || line=
-    done
-    [ -z "$line" ] || printf 'prior_worktree=%s\n' "$old_wt" || exit 1
-  ) > "${RA_META_TMPS[m]}" || die "could not stage task $ID's record"
-}
 
 do_reassociate() {
-  local m slot stamp copy backup guard_keep archive_stamp archive_counter
-  local -a left_slots=()
+  local m x guard_keep proj0 proj_m rc=0
+  local -a ids=() metas=() also_args=()
 
   [ "$RELOCATE_SET" = 1 ] \
     || die "reassociate requires --worktree <replacement copy>"
   [ "$NOTE_SET" = 1 ] && [ -n "$NOTE" ] \
     || die "reassociate requires --note (or --note-file) saying why the work moved; it is recorded in the task's instructions"
 
-  # The command's task is record 0; each --also task follows it.
-  RA_IDS=("$ID")
-  RA_METAS=("$META")
-  RA_REQUEST=("$RELOCATE_TO")
+  ids=("$ID")
+  metas=("$META")
   for ((m=0; m<${#ALSO_IDS[@]}; m++)); do
-    RA_IDS+=("${ALSO_IDS[$m]}")
-    RA_METAS+=("$STATE/${ALSO_IDS[$m]}.meta")
-    RA_REQUEST+=("${ALSO_COPIES[$m]}")
-  done
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    reassociate_select "$m"
-    copy=$(fm_task_copy_canonical_dir "${RA_REQUEST[m]}") \
-      || die "$([ "$m" = 0 ] && printf -- '--worktree ' || printf -- '--also %s=' "${RA_IDS[m]}")'${RA_REQUEST[m]}' is not an existing directory"
-    RA_NEWWT[m]=$copy
+    x=${ALSO_IDS[$m]}
+    [ -f "$STATE/$x.meta" ] \
+      || die "no task '$x' in $STATE (fm-control resolves an exact task id only)"
+    ids+=("$x")
+    metas+=("$STATE/$x.meta")
+    also_args+=(--also "$x=${ALSO_COPIES[$m]}")
   done
 
-  # Each --also task is held exactly as the command's task is: the supervision
-  # lease guard, then its lifecycle lock.
-  for ((m=1; m<${#RA_IDS[@]}; m++)); do
-    reassociate_select "$m"
-    x=${RA_IDS[m]}
-    [ -f "${RA_METAS[m]}" ] \
-      || die "no task '$x' in $STATE (fm-control resolves an exact task id only)"
+  for ((m=1; m<${#ids[@]}; m++)); do
+    x=${ids[$m]}
     guard_keep=$FM_LEASE_GUARD_LOCK
     FM_LEASE_GUARD_LOCK=
     fm_lease_guard "$x" "task copy reassociation (fm-control)"
@@ -1425,153 +741,40 @@ do_reassociate() {
     RA_CONTROL_LOCKS+=("$STATE/.control-$x.lock")
   done
 
-  # Read only what decides the lock set; everything is re-read under the locks.
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    reassociate_select "$m"
-    RA_PREWT[m]=$(fm_meta_get "${RA_METAS[m]}" worktree)
-    RA_PREPROJECT[m]=$(fm_meta_get "${RA_METAS[m]}" project)
-    [ "${RA_PREPROJECT[m]}" = "${RA_PREPROJECT[0]}" ] \
-      || die "tasks ${RA_IDS[0]} and ${RA_IDS[m]} record different projects; one reassociation re-points tasks of a single project; nothing was changed"
+  proj0=$(fm_meta_get "${metas[0]}" project)
+  [ -d "$proj0" ] \
+    || die "task ${ids[0]}'s recorded project $proj0 is not a directory; nothing was changed"
+  for ((m=1; m<${#ids[@]}; m++)); do
+    proj_m=$(fm_meta_get "${metas[$m]}" project)
+    [ "$proj_m" = "$proj0" ] \
+      || die "tasks ${ids[0]} and ${ids[$m]} record different projects; one reassociation re-points tasks of a single project; nothing was changed"
   done
-  reassociate_select 0
-  CONTROL_PROJECT_LOCK=$(fm_treehouse_project_lock_path "${RA_PREPROJECT[0]}") \
-    || die "cannot resolve the shared Treehouse project lock for ${RA_PREPROJECT[0]}; nothing was changed"
+
+  CONTROL_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$proj0") \
+    || die "cannot resolve the shared Treehouse project lock for $proj0; nothing was changed"
   fm_project_lock_try "$CONTROL_PROJECT_LOCK" "reassociate $ID" \
-    || die "another task copy allocation, return, or reassociation is in progress for ${RA_PREPROJECT[0]}; refusing to race it, nothing was changed"
+    || die "another task copy allocation, return, or reassociation is in progress for $proj0; refusing to race it, nothing was changed"
   CONTROL_PROJECT_LOCK_HELD=1
   CONTROL_META_LOCK=$(fm_meta_lock_path "$META") || exit 1
   fm_lock_acquire_wait "$CONTROL_META_LOCK"
   CONTROL_META_LOCK_HELD=1
-  for ((m=1; m<${#RA_IDS[@]}; m++)); do
-    x=$(fm_meta_lock_path "${RA_METAS[m]}") || exit 1
+  for ((m=1; m<${#ids[@]}; m++)); do
+    x=$(fm_meta_lock_path "${metas[$m]}") || exit 1
     fm_lock_acquire_wait "$x"
     RA_META_LOCKS+=("$x")
   done
 
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    reassociate_check "$m"
-  done
-  if [ "${#RA_IDS[@]}" -gt 1 ]; then
-    reassociate_group_check
-  fi
-
-  # Every copy of every record is checked before writing anything. Preserve
-  # closed failed journals first, but keep the active names through publication
-  # so any failed staging/write still leaves ordinary recovery its evidence.
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    reassociate_prove "$m" 0
-  done
-  REASSOCIATE_ACTIVE=1
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    [ -n "${RA_JOURNALS[m]:-}" ] || continue
-    reassociate_select "$m"
-    archive_stamp=$(date -u +%Y-%m-%dT%H%M%SZ) \
-      || die "could not date task $ID's relaunch journal archive"
-    archive_counter=0
-    while :; do
-      RA_JOURNAL_ARCHIVES[m]="${RA_JOURNALS[m]}.archived-$archive_stamp.$archive_counter"
-      # Reserve exclusively: existing files, directories and symlinks are
-      # collisions, never destinations to overwrite or follow.
-      if [ ! -e "${RA_JOURNAL_ARCHIVES[m]}" ] && [ ! -L "${RA_JOURNAL_ARCHIVES[m]}" ] \
-         && (set -C; : > "${RA_JOURNAL_ARCHIVES[m]}") 2>/dev/null; then
-        break
-      fi
-      if [ ! -e "${RA_JOURNAL_ARCHIVES[m]}" ] && [ ! -L "${RA_JOURNAL_ARCHIVES[m]}" ]; then
-        die "could not reserve task $ID's dated relaunch journal archive"
-      fi
-      archive_counter=$((archive_counter + 1))
-    done
-    cp -p -- "${RA_JOURNALS[m]}" "${RA_JOURNAL_ARCHIVES[m]}" \
-      || die "could not archive task $ID's relaunch journal; its active journal is unchanged"
-  done
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    reassociate_prove "$m" 1
-  done
-
-  # Stage every write before publishing any of them.
-  stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    reassociate_stage "$m" "$stamp"
-  done
-
-  # Publish: the slot claims, then the instructions, then the records last, so
-  # every earlier failure rolls back to the records that were there. Each
-  # record is saved first, so a record that fails after another published
-  # restores that one too. Every release comes before any claim, so a slot one
-  # record leaves while another keeps it ends claimed by the one that keeps it.
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    reassociate_select "$m"
-    RA_META_BACKUPS[m]=$(mktemp "$STATE/.$ID.meta.prior.XXXXXX") \
-      || die "could not preserve task $ID's record"
-    cp -p -- "$META" "${RA_META_BACKUPS[m]}" \
-      || die "could not preserve task $ID's record"
-  done
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    reassociate_select "$m"
-    while IFS= read -r slot; do
-      [ -z "$slot" ] || reassociate_publish_slot_claim "$slot" release
-    done <<< "${RA_LEFT[m]}"
-  done
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    reassociate_select "$m"
-    REASSOCIATE_CLAIMED=0
-    while IFS= read -r slot; do
-      [ -z "$slot" ] || reassociate_publish_slot_claim "$slot" claim
-    done <<< "${RA_NEWSLOTS[m]}"
-    # A slot another record of this call already claimed is kept, not claimed.
-    if [ "${RA_SLOTRESULT[m]}" = claimed ] && [ "$REASSOCIATE_CLAIMED" = 0 ]; then
-      RA_SLOTRESULT[m]=kept
-    fi
-  done
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    reassociate_select "$m"
-    RA_BRIEF_BACKUPS[m]=$(mktemp "$DATA/$ID/.brief.prior.XXXXXX") \
-      || die "could not preserve task $ID's instructions"
-    cp -p "${RA_BRIEFS[m]}" "${RA_BRIEF_BACKUPS[m]}" \
-      || die "could not preserve task $ID's instructions"
-    mv -f -- "${RA_BRIEF_TMPS[m]}" "${RA_BRIEFS[m]}" \
-      || die "could not publish task $ID's instructions"
-    RA_BRIEF_TMPS[m]=
-    RA_BRIEF_PUBLISHED[m]=1
-  done
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    reassociate_select "$m"
-    fm_backlog_atomic_transition publish "${RA_META_TMPS[m]}" "$META" "task record" "$STATE" \
-      || die "$FM_BACKLOG_TRANSITION_ERROR"
-    RA_META_TMPS[m]=
-    RA_META_PUBLISHED[m]=1
-  done
-  # Only now retire the active journal names, by rename rather than deletion.
-  # Each destination is this attempt's exclusively reserved, byte-exact copy.
-  # A failed later rename in a joint call restores the earlier active names
-  # from these permanent archives alongside the ordinary record rollback.
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    [ -n "${RA_JOURNALS[m]:-}" ] || continue
-    mv -f -- "${RA_JOURNALS[m]}" "${RA_JOURNAL_ARCHIVES[m]}" \
-      || die "could not finalize task ${RA_IDS[m]}'s relaunch journal archive"
-    RA_JOURNAL_MOVED[m]=1
-  done
-  # Committed: nothing below may roll a record back. A published record's
-  # backup is spent, and its rollback flag is cleared so a late failure cannot
-  # restore it.
-  REASSOCIATE_ACTIVE=0
-  for backup in ${REASSOCIATE_OWNER_BACKUPS[@]+"${REASSOCIATE_OWNER_BACKUPS[@]}"}; do
-    [ -z "$backup" ] || rm -f -- "$backup"
-  done
-  REASSOCIATE_OWNER_PATHS=()
-  REASSOCIATE_OWNER_BACKUPS=()
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    rm -f -- "${RA_BRIEF_BACKUPS[m]}" "${RA_META_BACKUPS[m]}"
-    RA_BRIEF_BACKUPS[m]=
-    RA_META_BACKUPS[m]=
-  done
-  for ((m=0; m<${#RA_IDS[@]}; m++)); do
-    left_slots=()
-    while IFS= read -r slot; do
-      [ -z "$slot" ] || left_slots+=("$slot")
-    done <<< "${RA_LEFT[m]}"
-    echo "reassociated ${RA_IDS[m]} worktree=${RA_NEWWT[m]}${RA_NEWBRANCH[m]:+ branch=${RA_NEWBRANCH[m]}} prior=${RA_OLDWT[m]}$([ "${RA_OLDSTATE[m]}" = present ] || printf ' prior_state=%s' "${RA_OLDSTATE[m]}") slot=${RA_SLOTRESULT[m]}${left_slots[*]+ released_slot=${left_slots[*]}}"
-  done
+  python3 -I "$SCRIPT_DIR/fm_copy_custody.py" repoint \
+    --home "$FM_HOME" \
+    --state-dir "$STATE" \
+    --data-dir "$DATA" \
+    --task "$ID" \
+    --mode reassociate \
+    "--worktree=$RELOCATE_TO" \
+    "--note=$NOTE" \
+    --project-lock-held \
+    ${also_args[@]+"${also_args[@]}"} || rc=$?
+  [ "$rc" -eq 0 ] || exit "$rc"
 }
 
 if [ "$VERB" = reassociate ]; then
@@ -2414,7 +1617,7 @@ journal_write() {  # <phase> [extra-line]...
     # The relocation proof rides every rewrite, the failure journals included:
     # it is written here rather than passed by each caller, so no phase can
     # forget it. A later identical relocation is judged against it
-    # (fm_control_worktree_relocation reads relocation_head back).
+    # (bin/fm_copy_custody.py reads relocation_head back).
     if [ "$RELOCATING" = 1 ]; then
       echo "relocation_from=$RELOCATE_FROM"
       echo "relocation_to=$RELOCATE_DEST"
@@ -2748,19 +1951,41 @@ resolve_relaunch_profile() {
 # refuses outright when any of it cannot be established.
 CHECKPOINT_LINES=()
 safe_checkpoint() {
-  local wt_real wt_top wt_top_real head head_ref head_ref_status status_output dirty children marker child_meta check_wt
+  local wt_real wt_top wt_top_real head head_ref head_ref_status status_output dirty children marker child_meta check_wt reloc_proj reloc_kind reloc_json
   CHECKPOINT_LINES=()
   [ -n "$WT" ] || die "task $ID has no recorded worktree; refusing to relaunch without a recorded local copy to preserve"
   if [ "$RELOCATE_SET" = 1 ]; then
     # The recorded copy is gone, so there is nothing at $WT to account for. The
     # proof runs BEFORE the journal or anything else is written; the checkpoint
     # below then accounts for the fresh copy the replacement will start from.
-    fm_control_worktree_relocation "$META" "$ID" "$STATE" "$RELOCATE_TO" || exit 1
+    reloc_proj=$(fm_meta_get "$META" project)
+    CONTROL_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$reloc_proj") \
+      || die "cannot resolve the shared Treehouse project lock for $reloc_proj"
+    fm_project_lock_try "$CONTROL_PROJECT_LOCK" "relocate $ID" \
+      || die "another operation holds the shared project lock for $reloc_proj; refusing to race relocation ownership"
+    CONTROL_PROJECT_LOCK_HELD=1
+    reloc_kind=$(fm_meta_get "$META" kind)
+    reloc_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" acquire \
+      --home "$FM_HOME" \
+      --state-dir "$STATE" \
+      --data-dir "$DATA" \
+      --task "$ID" \
+      --project "$reloc_proj" \
+      --mode relocate \
+      --kind "${reloc_kind:-ship}" \
+      --check-only \
+      --worktree "$RELOCATE_TO" \
+      --branch "$(fm_meta_get "$META" branch)" \
+      --project-lock-held \
+      --json) || exit $?
+    CONTROL_PROJECT_LOCK_HELD=0
+    fm_project_lock_release "$CONTROL_PROJECT_LOCK" || true
+    CONTROL_PROJECT_LOCK=
     RELOCATING=1
-    RELOCATE_FROM=$FM_CONTROL_RELOCATION_FROM
-    RELOCATE_DEST=$FM_CONTROL_RELOCATION_PATH
-    RELOCATE_HEAD=$FM_CONTROL_RELOCATION_HEAD
-    RELOCATE_HEAD_SOURCE=$FM_CONTROL_RELOCATION_HEAD_SOURCE
+    RELOCATE_FROM=$(python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); print(d.get("relocation_from") or "")' "$reloc_json")
+    RELOCATE_DEST=$(python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); print(d.get("worktree") or "")' "$reloc_json")
+    RELOCATE_HEAD=$(python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); print(d.get("relocation_head") or "")' "$reloc_json")
+    RELOCATE_HEAD_SOURCE=$(python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); print(d.get("relocation_head_source") or "")' "$reloc_json")
     check_wt=$RELOCATE_DEST
   else
     check_wt=$WT
@@ -2963,8 +2188,11 @@ do_relaunch() {
   slot_copy=$WT
   [ "$RELOCATING" = 0 ] || slot_copy=$RELOCATE_DEST
   slot_project=$(fm_meta_get "$META" project)
-  if [ "$KIND" != secondmate ] &&
-    { grep -q '^slot_manifest=' "$META" || fm_slot_required "$slot_project" "$slot_copy"; }; then
+  if [ "$KIND" != secondmate ] && {
+    grep -q '^slot_manifest=' "$META" ||
+      [ -f "$slot_project/scripts/git-stability/provision_existing_slot.py" ] ||
+      [ -f "$slot_copy/scripts/git-stability/provision_existing_slot.py" ]
+  }; then
     slot_governed=1
   fi
   if [ "${#OWNED_PATHS[@]}" -gt 0 ]; then
@@ -2972,36 +2200,33 @@ do_relaunch() {
       || die "task $ID already records slot scope; --owned-path cannot override it; the running agent was not stopped"
     [ "$slot_governed" = 1 ] \
       || die "--owned-path only scopes a governed task with no recorded slot scope, and $ID is not one; the running agent was not stopped"
-    fm_slot_require_scope "${OWNED_PATHS[@]}" \
+    slot_scope=()
+    for owned_path in "${OWNED_PATHS[@]}"; do slot_scope+=(--owned-path "$owned_path"); done
+    python3 -I "$SCRIPT_DIR/fm_copy_custody.py" validate-scope "${slot_scope[@]}" \
       || die "refused invalid --owned-path for $ID; the running agent was not stopped"
   fi
   if [ "$slot_governed" = 1 ]; then
     [ "${#OWNED_PATHS[@]}" -gt 0 ] || grep -q '^slot_owned_path=' "$META" \
       || die "refused relaunch of governed task $ID: governed slot provisioning requires --owned-path <tracked-path> (repeatable); the running agent was not stopped"
-    if fm_slot_adopt_route "$META" "$RELOCATING"; then
-      # A relaunch is not a new scope declaration: the task's own recorded manifest is adopted, so the
-      # copy is judged by the record of what was admitted (lib header) and never by fresh-admission rules.
-      slot_branch=$(fm_meta_get "$META" branch)
-      [ -n "$slot_branch" ] || slot_branch=fm/$ID
-      slot_scope=()
-      while IFS= read -r owned_path; do slot_scope+=("$owned_path"); done < <(sed -n 's/^slot_owned_path=//p' "$META")
-      fm_slot_adopt_check "$slot_project" "$slot_copy" "$ID" "$slot_branch" "$META" "$STATE" \
+    slot_branch=$(fm_meta_get "$META" branch)
+    [ -n "$slot_branch" ] || slot_branch=fm/$ID
+    slot_scope=()
+    for owned_path in ${OWNED_PATHS[@]+"${OWNED_PATHS[@]}"}; do slot_scope+=(--owned-path "$owned_path"); done
+    if [ "${#slot_scope[@]}" -eq 0 ]; then
+      while IFS= read -r owned_path; do slot_scope+=(--owned-path "$owned_path"); done < <(sed -n 's/^slot_owned_path=//p' "$META")
+    fi
+    if [ "$RELOCATING" = 0 ] && [ -n "$(fm_meta_get "$META" slot_manifest)" ] && [ "$(fm_meta_get "$META" recovery)" != slot-provision-refused ]; then
+      python3 -I "$SCRIPT_DIR/fm_copy_custody.py" check-relaunch-slot \
+        --home "$FM_HOME" --state-dir "$STATE" --project "$slot_project" --worktree "$slot_copy" \
+        --task "$ID" --branch "$slot_branch" --adopt ${slot_scope[@]+"${slot_scope[@]}"} \
         || die "refused relaunch of governed task $ID: its recorded slot manifest cannot be adopted for $slot_copy; preserve and reconcile it first (a base_mismatch or scope_mismatch after the durable slot record was renewed is re-recorded with fm-control.sh $ID rerecord-slot --check, then without --check); the running agent was not stopped"
-      fm_slot_drift_report "$slot_copy" "$ID" "$slot_branch" "$(fm_meta_get "$META" slot_base_sha)" "${slot_scope[@]}"
     else
-      slot_branch=$(fm_meta_get "$META" branch)
-      [ -n "$slot_branch" ] || slot_branch=fm/$ID
-      slot_scope=(${OWNED_PATHS[@]+"${OWNED_PATHS[@]}"})
-      if [ "${#slot_scope[@]}" -eq 0 ]; then
-        while IFS= read -r owned_path; do slot_scope+=("$owned_path"); done < <(sed -n 's/^slot_owned_path=//p' "$META")
-      fi
-      # Creating a manifest on a copy is a provisioning act: a clean copy another task holds is named before the stop
-      # (a relocation's destination is judged by its own route), and again by fm-spawn.sh before the provisioner runs and
-      # before the launch is delivered, with the adoption's custody owner.
-      [ "$RELOCATING" != 0 ] || fm_slot_provision_custody "$slot_project" "$slot_copy" "$ID" "$META" "$STATE" \
-        || die "refused relaunch of governed task $ID: its assigned copy $slot_copy is held by another record or claim; preserve and reconcile it first; the running agent was not stopped"
-      fm_slot_foresee_refusals "$slot_project" "$slot_copy" "$ID" "$slot_branch" "$META" "${slot_scope[@]}" \
-        || die "refused relaunch of governed task $ID: its assigned copy $slot_copy cannot pass slot attestation; preserve and reconcile it first; the running agent was not stopped"
+      local -a reloc_args=()
+      [ "$RELOCATING" = 0 ] || reloc_args+=(--relocating)
+      python3 -I "$SCRIPT_DIR/fm_copy_custody.py" check-relaunch-slot \
+        --home "$FM_HOME" --state-dir "$STATE" --project "$slot_project" --worktree "$slot_copy" \
+        --task "$ID" --branch "$slot_branch" ${reloc_args[@]+"${reloc_args[@]}"} ${slot_scope[@]+"${slot_scope[@]}"} \
+        || die "refused relaunch of governed task $ID: its assigned copy $slot_copy cannot pass slot attestation or custody; preserve and reconcile it first; the running agent was not stopped"
     fi
   fi
   if [ "$KIND" = secondmate ]; then
@@ -3106,244 +2331,25 @@ do_relaunch() {
 
 # --- rerecord-slot: re-record a renewed slot identity -----------------------
 #
-# Metadata-only: the task record's slot_base_sha= and slot_owned_path= lines are
-# re-read from the task's own renewed durable slot record. Every proof, the
-# staging, the checks, the archive, the commit, the rollback and the stage
-# rules are bin/fm-slot-provision-lib.sh's fm_slot_rerecord_* functions; this
-# function only sequences them and takes the locks. Each is called directly,
-# never in a command substitution, so the whole run is this one shell.
-
-rerecord_refuse() {
-  fm_slot_rerecord_refuse "$FM_SLOT_RERECORD_REASON" "$FM_SLOT_RERECORD_DETAIL"
-  exit 1
-}
-
-rerecord_rollback() {
-  fm_slot_rerecord_rollback && return 0
-  fm_slot_rerecord_report err "error: $(fm_slot_rerecord_restored)"
-  exit 1
-}
-
-rerecord_die() { # <message naming the step 3 entries>: stored for the EXIT trap, which prints it as die would
-  fm_slot_rerecord_report err "error: ${DIE_PREFIX}$1"
-  exit 1
-}
+# Delegated to bin/fm_copy_custody.py (`repoint --mode rerecord-slot`), which
+# owns all proofs, staging, archive/audit handling, publish, postcheck, and
+# rollback under control/spawn/project/meta locks.
 
 do_rerecord_slot() {
-  local project copy branch manifest snap prior_sha manifest_sha head old_base new_base noop=0 line
-  local jclass launch_proof=ok journal_proof stopped_proof=ok backlog_proof=ok would=pass
-  local staged_sha added=0 released=0 side=0 entries note_json rc
-  local -a prior=() scope=()
-  local journal="$STATE/$ID.control-relaunch"
-
-  # 1. A1: the lock-owning main Firstmate only (one rule for the write and for --check).
-  # shellcheck source=bin/fm-session-lock-lib.sh
-  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
-  fm_slot_rerecord_authorized "$STATE" || rerecord_refuse
-
-  # 2. Locks: control (held), spawn (tried, never waited for), then project and meta.
-  if fm_slot_rerecord_prove_no_launch "$STATE" "$ID"; then
-    if [ -n "$FM_SLOT_RERECORD_SPAWN_LOCK" ]; then
-      CONTROL_SPAWN_LOCK=$FM_SLOT_RERECORD_SPAWN_LOCK
-      CONTROL_SPAWN_LOCK_HELD=1
-    fi
-  else
-    [ "$RERECORD_CHECK" = 1 ] || rerecord_refuse
-    launch_proof=$FM_SLOT_RERECORD_REASON
-  fi
-  if [ "$RERECORD_CHECK" = 1 ] && [ "$CONTROL_SPAWN_LOCK_HELD" = 1 ]; then
-    CONTROL_SPAWN_LOCK_HELD=0
-    fm_lock_release "$CONTROL_SPAWN_LOCK" || true
-  fi
-  project=$(fm_meta_get "$META" project)
-  if [ "$RERECORD_CHECK" = 0 ]; then
-    CONTROL_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$project") \
-      || die "cannot resolve the shared Treehouse project lock for $project; nothing was changed"
-    fm_project_lock_try "$CONTROL_PROJECT_LOCK" "rerecord-slot $ID" \
-      || die "another task copy allocation, return, or reassociation is in progress for $project; rerecord-slot refuses to race it, nothing was changed"
-    CONTROL_PROJECT_LOCK_HELD=1
-  fi
-  CONTROL_META_LOCK=$(fm_meta_lock_path "$META") || exit 1
-  fm_lock_acquire_wait "$CONTROL_META_LOCK"
-  CONTROL_META_LOCK_HELD=1
-
-  FM_RR_STATE=$STATE
-  FM_RR_ID=$ID
-  FM_RR_META=$META
-  FM_RR_DIR="$DATA/$ID/slot-rerecord"
-  copy=$(fm_meta_get "$META" worktree)
-  branch=$(fm_meta_get "$META" branch)
-  [ -n "$branch" ] || branch=fm/$ID
-
-  # 3. Earlier interrupted runs: swept and resolved (write) or reported (--check).
-  if [ "$RERECORD_CHECK" = 1 ]; then
-    fm_slot_rerecord_reconcile_pending check "$project" "$copy" "$branch" || rerecord_refuse
-  else
-    rc=0
-    fm_slot_rerecord_reconcile_pending write "$project" "$copy" "$branch" || rc=$?
-    case $rc in
-      0) ;;
-      2)
-        # The failed restore printed its own error; the run's line names the step 3 entries recorded when the trap
-        # prints, including one the trap adds for the audit record that restore was closing, or is dropped if none.
-        fm_slot_rerecord_report err "$(fm_slot_rerecord_changes_line 'error: ' stopping)"
-        exit 1
-        ;;
-      *) rerecord_refuse ;;
-    esac
-  fi
-
-  # 4. Fingerprint P, M and H, and snapshot the record and manifest bytes.
-  RERECORD_SNAP=$(mktemp -d "$STATE/.$ID.meta.rerecord-snap.XXXXXX") \
-    || rerecord_die "could not create the private snapshot for task $ID; $(fm_slot_rerecord_changes stopping 'nothing was changed')"
-  chmod 700 "$RERECORD_SNAP"
-  snap=$RERECORD_SNAP
-  cp -p -- "$META" "$snap/record" || rerecord_die "could not snapshot task $ID's record; $(fm_slot_rerecord_changes stopping 'nothing was changed')"
-  prior_sha=$(fm_slot_rerecord_sha "$snap/record") || rerecord_die "could not read task $ID's record; $(fm_slot_rerecord_changes stopping 'nothing was changed')"
-  manifest=$(fm_meta_get "$snap/record" slot_manifest)
-  manifest_sha=
-  if [ -n "$manifest" ] && [ -f "$manifest" ] && [ ! -L "$manifest" ] && cp -- "$manifest" "$snap/manifest.json" 2>/dev/null; then
-    manifest_sha=$(fm_slot_rerecord_sha "$snap/manifest.json") || manifest_sha=
-  else
-    : > "$snap/manifest.json"
-  fi
-  head=$(GIT_OPTIONAL_LOCKS=0 git -C "$copy" rev-parse --verify HEAD 2>/dev/null) || head=
-
-  # 5. Content and location proofs (1, 4, 5, 6, 7).
-  fm_slot_rerecord_prove_shape "$snap/record" || rerecord_refuse
-  fm_slot_rerecord_prove_records "$project" "$copy" "$manifest" || rerecord_refuse
-  fm_slot_rerecord_identity_step "$snap" "$snap/manifest.json" "$copy" "$branch" "$ID" || rerecord_refuse
-  fm_slot_rerecord_prove_copy "$project" "$copy" "$branch" "$ID" "$META" "$STATE" "$snap/manifest.json" || rerecord_refuse
-  old_base=$(fm_meta_get "$snap/record" slot_base_sha)
-  while IFS= read -r line; do prior+=("$line"); done < <(sed -n 's/^slot_owned_path=//p' "$snap/record")
-  fm_slot_rerecord_history_step "$snap" "$snap/manifest.json" "$copy" "$project" "$old_base" "$head" \
-    ${prior[@]+"${prior[@]}"} || rerecord_refuse
-  fm_slot_rerecord_prove_no_strand "$snap/uncommitted" "$snap/manifest.json" ${prior[@]+"${prior[@]}"} || rerecord_refuse
-
-  # The report lines, printed for every run that reached here.
-  sed -n '2,$p' "$snap/scope"
-  new_base=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["base_sha"])' "$snap/manifest.json")
-  while IFS= read -r line; do scope+=("$line"); done < <(python3 -I -c 'import json, sys
-for path in json.load(open(sys.argv[1], encoding="utf-8"))["owned_paths"]:
-    print(path)' "$snap/manifest.json")
-
-  # 6. No-op: the record already carries the manifest's base and scope.
-  if [ "$old_base" = "$new_base" ] \
-     && [ "$(printf '%s\n' "${prior[@]}" | LC_ALL=C sort)" = "$(printf '%s\n' "${scope[@]}" | LC_ALL=C sort)" ]; then
-    noop=1
-  fi
-  # A write first resolves every pending audit record (step 3), which can restore the prior record, so --check claims no no-op.
-  [ -z "$FM_RR_PENDING" ] || noop=0
-
-  # 7. Proof 3 (journal, backlog close), then proof 2 (agent stopped): refusing for a write, advisory otherwise.
-  jclass=$(fm_control_relaunch_journal_verdict "$journal" "$ID")
-  journal_proof=$jclass
-  if [ "$RERECORD_CHECK" = 1 ] || [ "$noop" = 1 ]; then
-    fm_slot_rerecord_journal_disposition "$jclass" "$journal" || { [ "$would" != pass ] || would="refuse:$FM_SLOT_RERECORD_REASON"; }
-    [ "$launch_proof" = ok ] || would="refuse:$launch_proof"
-    if ! fm_slot_rerecord_prove_no_backlog_close "$STATE" "$ID"; then
-      backlog_proof=$FM_SLOT_RERECORD_REASON
-      [ "$would" != pass ] || would="refuse:$backlog_proof"
-    fi
-    if ! fm_slot_rerecord_prove_stopped "$BACKEND" "$T" "$WT"; then
-      stopped_proof=$FM_SLOT_RERECORD_REASON
-      [ "$would" != pass ] || would="refuse:$stopped_proof"
-    fi
-    if [ "$noop" = 1 ]; then
-      fm_slot_rerecord_report out "rerecord-slot $ID: already recorded"$'\n'"$(fm_slot_rerecord_changes_line "rerecord-slot $ID: " 'finding it already recorded')"
-    else
-      echo "manifest_sha256=$manifest_sha"
-      echo "base=$old_base -> $new_base"
-    fi
-    echo "launch_proof=$launch_proof"
-    echo "journal_proof=$journal_proof"
-    echo "backlog_close_proof=$backlog_proof"
-    echo "stopped_proof=$stopped_proof"
-    if [ "$RERECORD_CHECK" = 1 ]; then
-      # A write on an already-recorded task stops at the no-op (step 6) and reads only the spawn lock before it, so the
-      # later advisory proofs never refuse it.
-      if [ "$noop" = 1 ] && [ "$launch_proof" = ok ]; then
-        would="already recorded"
-      fi
-      if [ -n "$FM_RR_PENDING" ]; then
-        echo "verdict_basis=pre-reconcile: the proof lines and the base and scope lines describe the current record before reconciliation; run --check again after a write run reconciles $FM_RR_PENDING to see the verdict it would then reach"
-        [ "$launch_proof" != ok ] || would="reconcile-pending:$FM_RR_PENDING"
-      fi
-      echo "write_would=$would"
-      [ "$noop" = 1 ] || echo "command: bin/fm-control.sh $ID rerecord-slot --manifest-sha $manifest_sha --note '<the ruling this carries out>'"
-    fi
-    exit 0
-  fi
-  fm_slot_rerecord_journal_disposition "$jclass" "$journal" || rerecord_refuse
-  fm_slot_rerecord_prove_no_backlog_close "$STATE" "$ID" || rerecord_refuse
-  fm_slot_rerecord_prove_stopped "$BACKEND" "$T" "$WT" || rerecord_refuse
-
-  # 8. The note and the reviewed manifest bytes.
-  fm_slot_rerecord_note_ok "$NOTE" || rerecord_refuse
-  fm_slot_rerecord_binding_ok "$manifest" "$RERECORD_MANIFEST_SHA" || rerecord_refuse
-
-  # 9. Stage, verify, archive, rebind, publish, verify, commit.
-  FM_RR_P=$prior_sha
-  FM_RR_STAGED=$(mktemp "$STATE/.$ID.meta.rerecord.XXXXXX") || rerecord_die "could not stage task $ID's record; $(fm_slot_rerecord_changes stopping 'nothing was changed')"
-  RERECORD_STAGE=staged
-  fm_slot_rerecord_stage "$snap/record" "$snap/manifest.json" "$FM_RR_STAGED" \
-    || rerecord_die "could not stage task $ID's record; $(fm_slot_rerecord_changes stopping 'nothing was changed')"
-  fm_slot_rerecord_precheck "$FM_RR_STAGED" "$snap/record" "$snap/manifest.json" \
-    "$(fm_task_copy_canonical_dir "$copy")" "$branch" || rerecord_refuse
-  staged_sha=$(fm_slot_rerecord_sha "$FM_RR_STAGED") || rerecord_die "could not read task $ID's staged record; $(fm_slot_rerecord_changes stopping 'nothing was changed')"
-  FM_RR_S=$staged_sha
-  note_json=$(python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$NOTE") \
-    || rerecord_die "could not encode the note; $(fm_slot_rerecord_changes stopping 'nothing was changed')"
-  (
-    echo "task=$ID"
-    echo "prior_sha256=$prior_sha"
-    echo "staged=$FM_RR_STAGED"
-    echo "staged_sha256=$staged_sha"
-    echo "prior_block_sha256=$(fm_slot_rerecord_block_sha "$snap/record")"
-    echo "staged_block_sha256=$(fm_slot_rerecord_block_sha "$FM_RR_STAGED")"
-    echo "manifest=$manifest"
-    echo "manifest_sha256=$manifest_sha"
-    echo "old_base=$old_base"
-    echo "new_base=$new_base"
-    echo "head=$head"
-    sed -n '2,$p' "$snap/scope"
-    echo "note=$note_json"
-  ) > "$snap/audit-body" || rerecord_die "could not prepare the audit record; $(fm_slot_rerecord_changes stopping 'nothing was changed')"
-  fm_slot_rerecord_archive "$FM_RR_DIR" "$snap/record" "$prior_sha" "$snap/audit-body" || rerecord_refuse
-  fm_slot_rerecord_inputs_unchanged "$META" "$prior_sha" "$manifest" "$manifest_sha" "$copy" "$head" || rerecord_refuse
-  fm_slot_rerecord_binding_ok "$manifest" "$RERECORD_MANIFEST_SHA" || rerecord_refuse
-  RERECORD_STAGE=publishing
-  if fm_backlog_atomic_transition publish "$FM_RR_STAGED" "$META" "task record" "$STATE"; then
-    RERECORD_STAGE=published
-    FM_RR_STAGED=
-  elif [ "$(fm_slot_rerecord_sha "$META")" = "$staged_sha" ]; then
-    # The rename reported failure but landed (N1): judge it published and restore the prior record.
-    RERECORD_STAGE=published
-    FM_RR_STAGED=
-    rerecord_rollback
-    rerecord_die "task $ID's record publish reported failure after it landed; $(fm_slot_rerecord_restored)"
-  else
-    RERECORD_STAGE=staged
-    rerecord_die "${FM_BACKLOG_TRANSITION_ERROR:-the task record could not be published}; $(fm_slot_rerecord_changes stopping "the record of task $ID is unchanged")"
-  fi
-  if ! fm_slot_rerecord_postcheck "$META" "$staged_sha" "$manifest" "$manifest_sha" "$copy" "$head" \
-    "$project" "$ID" "$branch" "$STATE" "$snap/adopt-err"; then
-    line=$FM_SLOT_RERECORD_DETAIL
-    rerecord_rollback
-    fm_slot_rerecord_refuse adopt_postcheck_failed "$line" "$(fm_slot_rerecord_restored)"
-    exit 1
-  fi
-  if ! fm_slot_rerecord_commit; then
-    rerecord_rollback
-    rerecord_die "the audit record $FM_RR_AUDIT could not be closed as published; $(fm_slot_rerecord_restored)"
-  fi
-
-  entries=${#scope[@]}
-  added=$(grep -c '^added_scope=' "$snap/scope" || true)
-  released=$(grep -c '^released_scope=' "$snap/scope" || true)
-  side=$(grep -c '^side_branch_' "$snap/scope" || true)
-  line="rerecord-slot $ID: base $old_base -> $new_base; scope $entries entries ($added added, $released released, $side side-branch); prior record archived at $FM_RR_ARCHIVE"
-  fm_slot_rerecord_report out "$line"$'\n'"$(fm_slot_rerecord_changes_line "rerecord-slot $ID: " publishing)"
+  local rc=0
+  local -a args=(
+    repoint
+    --home "$FM_HOME"
+    --state-dir "$STATE"
+    --data-dir "$DATA"
+    --task "$ID"
+    --mode rerecord-slot
+  )
+  [ "$RERECORD_CHECK" = 0 ] || args+=(--check)
+  [ "$RERECORD_MANIFEST_SHA_SET" = 0 ] || args+=("--manifest-sha=$RERECORD_MANIFEST_SHA")
+  [ "$NOTE_SET" = 0 ] || args+=("--note=$NOTE")
+  python3 -I "$SCRIPT_DIR/fm_copy_custody.py" "${args[@]}" || rc=$?
+  [ "$rc" -eq 0 ] || exit "$rc"
 }
 
 # --- verbs ------------------------------------------------------------------

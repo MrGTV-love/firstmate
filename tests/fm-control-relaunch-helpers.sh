@@ -421,14 +421,16 @@ run_control() {  # <case-dir> <args...>
 }
 
 run_spawn() {  # <case-dir> <args...>
-  local dir=$1; shift
+  local dir=$1 fake_pane="${FM_FAKE_PANE_PATH:-}"; shift
   # A claude spawn pre-registers workspace trust in the launching user's own
   # store (bin/fm-claude-trust.sh), so it runs against a throwaway HOME;
   # without it this suite would write the developer's real ~/.claude.json.
   mkdir -p "$dir/user-home"
+  [ -n "$fake_pane" ] || [ ! -f "$dir/fake/herdr-treehouse-worktree" ] || fake_pane=$(cat "$dir/fake/herdr-treehouse-worktree")
   env -u HERDR_ENV -u HERDR_PANE_ID -u HERDR_SESSION -u HERDR_SOCKET_PATH \
     -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID \
     PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_FAKE_DIR="$dir/fake" \
+    FM_FAKE_PANE_PATH="$fake_pane" \
     HERDR_SESSION="${FM_FAKE_SESSION:-}" \
     HOME="$dir/user-home" CLAUDE_CONFIG_DIR='' \
     FM_SPAWN_NO_GUARD=1 GROK_HOME="$dir/grokhome" \

@@ -98,11 +98,9 @@
 #   a compatible local OMP ship or scout: <tasktmp>/omp-codex-attempts.<spawn_gen>.jsonl.
 #   Canonical OMP launches without that opt-in clear an inherited journal path.
 #   A missing or interrupted journal is unknown, never a zero-call receipt.
-#   A fresh spawn's `treehouse get` wait is progress-based: it ends after ten
-#   minutes with no new pane path or changed output, or at an absolute
-#   thirty-minute extreme. docs/agent-control.md owns the rule, and
-#   docs/verification/runtime-backends.md "Treehouse get entry wait" records
-#   the earlier acquisition timings and their limits.
+#   A fresh non-Orca ship or scout acquires its Treehouse pool copy programmatically
+#   through `bin/fm_copy_custody.py acquire --mode fresh` (`treehouse get --lease`),
+#   bounded cleanly without typing interactive `treehouse get` into a pane.
 #        fm-spawn.sh <task-id> --relaunch [--harness <name>] [--model <name>] [--effort <level>] [--claude-debug] [--reconcile-only] [--worktree <path>] [--owned-path <tracked-path>]...
 #   --claude-debug is off by default and applies to --relaunch only; a fresh ship, scout, secondmate, or batch spawn refuses it. It adds Claude Code's own --debug to a claude launch and sets CLAUDE_CODE_DIAGNOSTICS_FILE to state/<id>.claude-diagnostics.jsonl, where Claude writes the shutdown_signal event that names the signal. It is refused unless the resolved harness is claude.
 #   --reconcile-only applies only to --relaunch; bin/fm-control.sh's header owns
@@ -148,7 +146,7 @@
 #   No worktree is allocated or torn down; a rebind is a recovery, never a teardown.
 #   --worktree <path> uses the control header's prepared-destination option.
 #   docs/agent-control.md "Relocating a task whose worktree is gone" owns the
-#   contract. bin/fm-control-worktree-lib.sh repeats the proof under this task's
+#   contract. bin/fm_copy_custody.py repeats the proof under this task's
 #   meta lock and the shared project lock, which is held through publication.
 #   Only a crewmate or scout rebinds:
 #   a secondmate whose endpoint is gone is respawned by its own owner
@@ -188,9 +186,9 @@
 #   then tmux.
 #   Spawn-capable backends are the reference tmux adapter, verified herdr
 #   adapter, and experimental zellij, orca, and cmux adapters. Orca owns both
-#   the task worktree and terminal, so ship/scout Orca spawns do not run
-#   treehouse get; cmux is a session provider only, exactly like herdr/zellij,
-#   so it does. Auto-detected herdr stays silent like tmux; auto-detected cmux
+#   the task worktree and terminal, so ship/scout Orca spawns do not acquire a
+#   Treehouse copy through fm_copy_custody.py; cmux is a session provider only,
+#   exactly like herdr/zellij, so it does. Auto-detected herdr stays silent like tmux; auto-detected cmux
 #   prints a loud stderr notice; zellij and orca are never auto-detected.
 #   codex-app is not a known backend yet; docs/codex-app-backend.md owns that
 #   blocked backend contract. Default tmux spawns do not write backend= to meta;
@@ -271,14 +269,9 @@
 #   root Firstmate home's state directory before slot allocation and holds it through
 #   task metadata publication. Teardown holds that same lock while proving and
 #   returning a slot, so allocation cannot reuse a slot before its owner record
-#   is published. Under that same lock it writes the slot's owner claim, which is
-#   what lets teardown leave a slot reassigned since untouched; bin/fm-wake-lib.sh
-#   owns the claim and bin/fm-teardown.sh owns what it protects. A slot that
-#   cannot be claimed refuses the spawn rather than launching a worker whose slot
-#   could later be released out from under its successor. A spawn that aborts
-#   while it still holds the allocation lock drops its own claim; an abort after
-#   metadata publication has released that lock leaves the claim in place, and
-#   the next spawn's claim replaces it.
+#   is published. The slot's owner claim is the `<canonical-home>:<task>`
+#   lease_holder that acquisition records under that lock; bin/fm_copy_custody.py
+#   owns it. A pool slot whose lease cannot be proved refuses the spawn.
 #   Before it queues for that lock, a fresh spawn discovers origin's default
 #   branch and fetches its tip, so no network call runs inside project custody.
 #   The tip lands in a ref private to this spawn process
@@ -531,17 +524,16 @@
 #   Ship/scout spawns refuse to launch unless the resolved task path is a real
 #   git worktree root distinct from both the spawning project and its repository's
 #   primary checkout, including when the spawning project is a linked worktree.
-#   On the backends that discover that path by reading the task pane's own cwd,
-#   the same isolation test screens every read: a pane still showing the project
-#   or the repository primary while `treehouse get` prepares the slot is waited
-#   out as a transient rather than adopted and then refused, so a home that is
-#   itself a linked worktree of the project repository still launches. A pane
-#   that never reaches an isolated worktree refuses at the end of that wait,
-#   naming the last path seen and why it was rejected.
+#   fm_copy_custody.py acquires and validates non-Orca copies programmatically
+#   through `treehouse get --lease` before creating the task endpoint pane,
+#   closing an unlaunched fresh endpoint if post-acquisition validation refuses.
+#   A fresh local-only ship without --base-branch defers that move until its
+#   endpoint exists.
 #   A pre-launch refusal of a fresh Treehouse-backed spawn closes only the
-#   endpoint created by this attempt, ending its get process lease even if
-#   allocation completes after the isolation deadline. Relaunches and adopted
-#   endpoints are untouched.
+#   endpoint created by this attempt. Its slot lease is returned, never forced,
+#   only when that closure is confirmed, the copy is clean, no task record was
+#   published and no provisioning ran or partially refused; otherwise the lease
+#   stays. Relaunches and adopted endpoints are untouched.
 #   That placement is proven only at launch. Every ship or scout pane therefore
 #   also receives `export FM_TASK_ID=<task-id>` before the launch command, on
 #   the same channel as GOTMPDIR, and bin/fm-test-run.sh refuses to execute the
@@ -555,52 +547,39 @@
 #   (before any copy is acquired: an origin that cannot be fetched or resolved refuses
 #   there, with no copy touched), resolves the current remote default branch (or uses
 #   --base-branch, described above), and advances the copy to its tip. The advance is
-#   never a reset: it is `git merge --ff-only` (bin/fm-slot-provision-lib.sh,
-#   fm_slot_apply_move), which git itself refuses unless the copy's HEAD is an ancestor of
+#   never a reset: it is `git merge --ff-only` (bin/fm_copy_custody.py),
+#   which git itself refuses unless the copy's HEAD is an ancestor of
 #   the tip, so no commit is dropped and no tracked or untracked change is overwritten.
-#   It is preceded by a read-only proof (fm_slot_prove_idle) that writes nothing to the
+#   It is preceded by a read-only proof that writes nothing to the
 #   copy, no ref and no file: one snapshot must show the tree clean, no process with its
-#   working directory in the copy (no age exemption; only the spawn's own pane or `treehouse`
-#   launcher is excused; on a relaunch, the tree rooted at the recorded endpoint's pane shell, but no agent in it),
+#   working directory in the copy (no age exemption; only the spawn's own pane or
+#   on a relaunch the agent-free tree rooted at the recorded endpoint's pane shell),
 #   no git worktree lock, no live project lease or recent or unreadable
 #   contention row, no ignored file at a path the target tree tracks (git overwrites ignored
 #   files silently), no index flag (assume-unchanged, skip-worktree) on any tracked file or
 #   inside any initialized submodule, and HEAD an ancestor of the target. Any doubt, an
 #   unreadable input included, is a doubt. A doubt that is a KNOWN state (dirty, a holder, an ignored
-#   file in the way, HEAD not an ancestor, a stale submodule) skips the copy: this spawn writes nothing to it, and
-#   it is leased durably in place to this home (`treehouse lease --path`, holder firstmate-skipped:<task>,
-#   because Treehouse resets a slot when its shell exits), recorded in $DATA/<task>/skipped-copies.tsv with the
-#   row read back, listed in the spawn output, and a second `treehouse get` in the same pane takes another copy.
+#   file in the way, HEAD not an ancestor, a stale submodule) skips the copy: this spawn writes nothing to it,
+#   it stays durably leased (the lease `treehouse get --lease` took; a copy outside a pool is leased
+#   with `treehouse lease --path` as firstmate-skipped:<home>:<task>),
+#   it is recorded in $DATA/<task>/skipped-copies.tsv with the
+#   row read back, and another copy is acquired cleanly.
 #   A copy the pool hands out that already carries another holder's lease (an ordinary lease of another holder or
 #   Treehouse's recovered lease), shown by one consistent row of Treehouse's pool state read before anything is written, is
-#   passed over before any claim, lease command or idle proof: nothing is written to it, the claim marker beside it is
-#   never created, replaced or removed, and this home takes no lease (the pool state already holds it). It is recorded in
-#   skipped-copies.tsv with the holder the pool names and the acquisition endpoint, which bin/fm-teardown.sh never returns,
-#   and listed as passed over. From the first pass-over to the end of the spawn, even after a clean copy is reached, the
-#   acquisition pane is never closed: the get that entered the passed-over copy opened a subshell inside it and every
-#   later get runs beneath that subshell, so an abort is settled and proved from the pane's own process table (closing
-#   the pane proves nothing about a get still running there), and nothing outside the record is left running. Closing
-#   the pane later (teardown closes the worker's window, which is this pane) does not release or reset a passed-over
-#   copy: Treehouse never prunes or resets a leased worktree, an ordinary or a recovered lease (`treehouse capabilities`
+#   passed over before any idle proof: nothing is written to it,
+#   and this home takes no lease (the pool state already holds it). It is recorded in
+#   skipped-copies.tsv with the holder the pool names, which bin/fm-teardown.sh never returns.
+#   Treehouse never prunes or resets a leased worktree, an ordinary or a recovered lease (`treehouse capabilities`
 #   reports persistent_recovered_leases), even with no process inside, until `treehouse return <path>` releases it.
-#   Slot 124 was handed out while it carried a recovered lease, so these callers still never prune, reset or return a
-#   held slot, and spawn checks every copy it is handed (the pass-over).
-#   An abort after a pass-over, before launch, instead interrupts any `treehouse get` in the pane's foreground and
-#   proves from the process table that those processes are gone and that the pane rests in a copy this spawn passed
-#   over or leased in place; anything else (a get still alive, a pane resting in another copy, a foreground the
-#   backend cannot read, which is interrupted all the same) is an error. Only tmux reads the foreground. Every other backend, Herdr flat or projected
-#   included, always reports the abort as not clean: Herdr pass-over settlement and the Herdr projection branch
-#   (HERDR_PROJECTION_ABORT_CLEANUP, which a pass-over turns off) are untested, so no Herdr abort is ever called clean.
-#   Either way the pane is recorded, read back, in $DATA/<task>/acquisition-pane.tsv. Treehouse never frees a recovered lease by
+#   Treehouse never frees a recovered lease by
 #   itself (`treehouse return --all` skips it): it stays until it is returned by name or acknowledged with
 #   `treehouse lease --recover`. Each passed-over copy is a distinct copy the acquisition never accepts again,
-#   so the loop ends by the one absolute bound below or by the copies the pool has, with the refusal naming each copy.
+#   so the loop ends by the skip limit or by the copies the pool has, with the refusal naming each copy.
 #   A pool state that cannot be read as exactly one consistent row for the copy (unreadable, a duplicate row by name or by
-#   physical path, a conflicting entry, a lease that is this task's own) refuses the whole spawn at that point, before any
-#   claim; only a copy whose one row is positively unleased goes on to the claim and the idle proof.
+#   physical path, a conflicting entry, no lease for this task's holder) refuses the whole spawn at that point;
+#   only a pool copy whose one row is leased to this task's holder goes on to the idle proof.
 #   A doubt that is an UNKNOWN (could not tell), a record that cannot be written and read back, or a path that
 #   cannot be resolved refuses the whole spawn: the copy is leased where it stands and nothing is launched.
-#   One absolute thirty-minute bound covers every get and is read before each get, after the custody scan.
 #   After the move a second snapshot is compared with the first. The copy's own refs (HEAD, the
 #   branch it had at the first snapshot, the branch the move advances, and the one anchor ref
 #   this task's own preparation creates) must show only the expected move: any other difference
@@ -647,25 +626,19 @@
 #   history; a non-clean or otherwise doubtful copy is skipped as described above.
 #   A project carrying scripts/git-stability/provision_existing_slot.py additionally
 #   requires repeatable --owned-path <tracked-path> flags: explicit task scope,
-#   never inferred from the brief. bin/fm-slot-provision-lib.sh calls that actual
+#   never inferred from the brief. bin/fm_copy_custody.py calls that actual
 #   provisioner before any harness admission, with origin/main's merge-base by
 #   default or the selected qualified local-default ref/SHA for unpublished local
 #   delivery. The latter requires the project's explicit --base-source local-default
 #   capability; an older project owner refuses rather than widening scope. Task id
-#   remains the owner. Spawn executes it through the acquired shell, retaining
-#   the primary-project Python cwd, so get/bash holders are actual ancestors;
-#   unrelated live holders remain the provisioner's refusal, not a PID allow-list.
-#   The shell must start that helper within the same ten-minute no-progress
-#   budget as treehouse get, and the attempt ends at the thirty-minute absolute
-#   extreme. Either stop, or a vanished endpoint, ends only that attempt's own
-#   provisioner process group before any lock release or refusal record,
-#   and a shell that starts late finds the attempt already claimed and runs nothing.
+#   remains the owner.
+#   Unrelated live holders remain the provisioner's refusal, not a PID allow-list.
 #   It uses the assigned copy, never another worktree. Governed
 #   scouts start on fm/<id> so default promotion can adopt the same declaration.
 #   A relaunch is not a new scope declaration. When the record names its slot
 #   manifest and the relaunch is neither a relocation nor the recovery of a refused
-#   first provisioning, it adopts that recorded manifest (bin/fm-slot-provision-lib.sh
-#   fm_slot_adopt_check) and never runs the provisioner: the manifest must belong to
+#   first provisioning, it adopts that recorded manifest (bin/fm_copy_custody.py
+#   check-relaunch-slot --adopt) and never runs the provisioner: the manifest must belong to
 #   this task's own copy, branch, base and scope and the copy-custody owners must
 #   agree, else it refuses by name with nothing changed. The task's own commits and
 #   uncommitted edits outside its recorded scope never block it and never change
@@ -681,7 +654,7 @@
 #   relaunch is refused, its valid explicit scope is still recorded, and later
 #   relaunches reuse it and refuse a different --owned-path. An admitted legacy
 #   record gains only that scope: no recovery marker, prepared commit or source pin.
-#   A fresh spawn's provisioner or
+#   A fresh spawn's governed preparation (including a failed detach), provisioner or
 #   dependency refusal retains the copy, lease, endpoint, branches and manifests,
 #   records recovery=slot-provision-refused, and prints the actual refusal/report.
 #   Once that cause clears on a backend with existing recovery-grade control
@@ -1189,6 +1162,8 @@ if [ -e "$STATE" ] || [ -L "$STATE" ]; then
     exit 1
   }
 fi
+# shellcheck source=bin/fm-secondmate-registry-lib.sh
+. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 # shellcheck source=bin/fm-ff-lib.sh
 . "$SCRIPT_DIR/fm-ff-lib.sh"
 # shellcheck source=bin/fm-wake-lib.sh
@@ -1197,10 +1172,6 @@ fi
 . "$SCRIPT_DIR/fm-status-cap-lib.sh"
 # shellcheck source=bin/fm-project-lock-lib.sh
 . "$SCRIPT_DIR/fm-project-lock-lib.sh"
-# shellcheck source=bin/fm-task-copy-lib.sh
-. "$SCRIPT_DIR/fm-task-copy-lib.sh"
-# shellcheck source=bin/fm-slot-provision-lib.sh
-. "$SCRIPT_DIR/fm-slot-provision-lib.sh"
 # shellcheck source=bin/fm-reconciled-source-lib.sh
 . "$SCRIPT_DIR/fm-reconciled-source-lib.sh"
 fm_backlog_directory_present "$STATE" "state directory" || {
@@ -1215,8 +1186,6 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-control-lib.sh"
 # shellcheck source=bin/fm-dsh-lib.sh
 . "$SCRIPT_DIR/fm-dsh-lib.sh"
-# shellcheck source=bin/fm-control-worktree-lib.sh
-. "$SCRIPT_DIR/fm-control-worktree-lib.sh"
 # shellcheck source=bin/fm-gate-refuse-lib.sh
 . "$SCRIPT_DIR/fm-gate-refuse-lib.sh"
 # shellcheck source=bin/fm-busy-lib.sh
@@ -2109,17 +2078,27 @@ SLOT_SOURCE_SHA=
 SPAWN_FRESH_SOURCE=0
 SPAWN_SOURCE_KIND=
 SPAWN_RS_ORIGIN_ID=
-# One owner for the acquired-pane budgets: ten minutes without progress and a
-# thirty-minute absolute extreme bound both treehouse get and slot provisioning.
-SPAWN_ACQUIRE_STALL=600
-SPAWN_ACQUIRE_CEILING=1800
-SPAWN_SLOT_UNQUIESCED=0
 SPAWN_BASE_DEFAULT=
 SPAWN_BASE_REF=
 SPAWN_BASE_ERROR=
 SPAWN_BASE_DISCOVERED=0
 SPAWN_BASE_DISCOVERED_AT=
-SPAWN_SLOT_CLAIMED=0
+SPAWN_ACQUIRE_DONE=0
+SPAWN_DEFER_MOVE=0
+SPAWN_ACQUIRE_PARTIAL_REFUSAL=0
+SPAWN_ACQUIRE_LEASED=0
+SPAWN_ACQUIRE_HOLDER=
+SPAWN_ACQUIRE_RESULT_FILE=
+SPAWN_BRANCH_CREATED=0
+SPAWN_SLOT_UNQUIESCED=0
+FM_SLOT_GOVERNED=0
+FM_SLOT_PROVISIONED=0
+FM_SLOT_ADOPTED=0
+FM_SLOT_MANIFEST=
+FM_SLOT_BASE_SHA=
+FM_SLOT_BASE_REF=
+FM_SLOT_PREPARED_HEAD=
+FM_SLOT_SKIP_REASON=
 RELAUNCH_REPLACEMENT_PENDING=0
 RELAUNCH_REPLACEMENT_BUSY_GEN=
 RELAUNCH_REPLACEMENT_HARNESS=
@@ -2133,9 +2112,10 @@ SPAWN_LAUNCH_SENT=0
 SPAWN_BRIEF_DELIVERED=0
 SPAWN_BRIEF_FAILURE_REASON=
 SPAWN_ENDPOINT_CLOSED=0
+SPAWN_ENDPOINT_CREATED=0
 SPAWN_TREEHOUSE_ABORT_TARGET=
-# The acquisition endpoint once a copy was passed over: never closed again; an abort settles it instead (spawn_settle_passed_over_pane).
-SPAWN_PASSED_OVER_PANE=
+SPAWN_RELOCATE_NEWLY_LEASED=0
+SPAWN_RELOCATE_LEASE_HOLDER=
 SPAWN_ROUTING_PAIR=
 
 spawn_fresh_commit_rollback() {
@@ -2166,7 +2146,7 @@ parse_orca_worktree_result() {
 }
 
 spawn_abort_cleanup() {
-  local status=$? skill_meta_tmp
+  local status=$? skill_meta_tmp endpoint_closed abort_ws abort_ses abort_pane check_json zj_sessions abort_wt_status relaunch_unpublished
   if [ -n "$SPAWN_BASE_REF" ]; then
     git -C "$PROJ_ABS" update-ref -d "$SPAWN_BASE_REF" >/dev/null 2>&1 || true
     SPAWN_BASE_REF=
@@ -2177,8 +2157,8 @@ spawn_abort_cleanup() {
     [ ! -e "$SPAWN_META_TMP" ] &&
     [ ! -L "$SPAWN_META_TMP" ]; then
     RELAUNCH_REPLACEMENT_PENDING=0
-    SPAWN_SLOT_CLAIMED=0
   fi
+  relaunch_unpublished=${RELAUNCH_REPLACEMENT_PENDING:-0}
   if [ "$RELAUNCH_REPLACEMENT_PENDING" = 1 ]; then
     RELAUNCH_REPLACEMENT_PENDING=0
     if ! clear_relaunch_harness_wiring \
@@ -2215,37 +2195,92 @@ spawn_abort_cleanup() {
     HERDR_PRESENTATION_ORDER_LOCK_HELD=0
     fm_lock_release "$HERDR_PRESENTATION_ORDER_LOCK" || true
   fi
-  # The get process owns the pool lease, not the cwd we happened to observe.
-  # Closing this attempt's endpoint also cancels a get still preparing a slot;
-  # returning a guessed path here could release somebody else's allocation.
-  # A projected endpoint belongs exclusively to the bounded exact cleanup above,
-  # even when custody or closure was refused; never queue a generic second close.
-  if [ -n "$SPAWN_TREEHOUSE_ABORT_TARGET" ] && [ "$KIND" != secondmate ] &&
-    { [ "$BACKEND" != herdr ] ||
-      [ "$SPAWN_TREEHOUSE_ABORT_TARGET" != "$HERDR_PROJECTION_ABORT_SESSION:$HERDR_PROJECTION_ABORT_TASK_PANE" ]; } &&
-    [ "$SPAWN_LAUNCH_SENT" = 0 ]; then
-    if [ "$BACKEND" = tmux ]; then
+  [ -z "$SPAWN_ACQUIRE_RESULT_FILE" ] || rm -f "$SPAWN_ACQUIRE_RESULT_FILE" 2>/dev/null || true
+  if [ "$SPAWN_ENDPOINT_CREATED" = 0 ]; then
+    endpoint_closed=1
+  else
+    endpoint_closed=0
+  fi
+  if [ -n "$SPAWN_TREEHOUSE_ABORT_TARGET" ] && [ "$KIND" != secondmate ] && [ "$SPAWN_LAUNCH_SENT" = 0 ]; then
+    if [ "$BACKEND" = herdr ] &&
+      [ "$SPAWN_TREEHOUSE_ABORT_TARGET" = "$HERDR_PROJECTION_ABORT_SESSION:$HERDR_PROJECTION_ABORT_TASK_PANE" ]; then
+      if fm_backend_herdr_endpoint_confirmed_gone "$SPAWN_TREEHOUSE_ABORT_TARGET"; then
+        endpoint_closed=1
+      fi
+    elif [ "$BACKEND" = tmux ]; then
       # Use the creation-time window id, never a name a later pane could reuse.
-      tmux kill-window -t "$SPAWN_TREEHOUSE_ABORT_TARGET" || {
-        echo "error: could not close this attempt's Treehouse acquisition window $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
+      if tmux kill-window -t "$SPAWN_TREEHOUSE_ABORT_TARGET"; then
+        endpoint_closed=1
+      else
+        echo "error: could not close this attempt's endpoint window $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
         status=1
-      }
+      fi
+    elif [ "$BACKEND" = herdr ]; then
+      if ! fm_backend_kill "$BACKEND" "$SPAWN_TREEHOUSE_ABORT_TARGET" "${ZELLIJ_TAB_ID:-}" "$W"; then
+        echo "error: could not close this attempt's endpoint $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
+        status=1
+      elif fm_backend_herdr_endpoint_confirmed_gone "$SPAWN_TREEHOUSE_ABORT_TARGET"; then
+        endpoint_closed=1
+      else
+        echo "error: endpoint pane $SPAWN_TREEHOUSE_ABORT_TARGET was not confirmed closed; reconcile this attempt before retrying" >&2
+        status=1
+      fi
+    elif [ "$BACKEND" = cmux ]; then
+      if ! fm_backend_kill "$BACKEND" "$SPAWN_TREEHOUSE_ABORT_TARGET" "" "$W"; then
+        echo "error: could not close this attempt's cmux endpoint $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
+        status=1
+      else
+        abort_ws=${SPAWN_TREEHOUSE_ABORT_TARGET%%:*}
+        if fm_backend_cmux_workspace_confirmed_gone "$abort_ws"; then
+          endpoint_closed=1
+        else
+          echo "error: cmux endpoint $SPAWN_TREEHOUSE_ABORT_TARGET was not positively confirmed closed; retaining any slot lease" >&2
+          status=1
+        fi
+      fi
+    elif [ "$BACKEND" = zellij ]; then
+      if ! fm_backend_kill "$BACKEND" "$SPAWN_TREEHOUSE_ABORT_TARGET" "${ZELLIJ_TAB_ID:-}" "$W"; then
+        echo "error: could not close this attempt's zellij endpoint $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
+        status=1
+      else
+        abort_ses=${SPAWN_TREEHOUSE_ABORT_TARGET%%:*}
+        abort_pane=${SPAWN_TREEHOUSE_ABORT_TARGET#*:}
+        if check_json=$(fm_backend_zellij_cli "$abort_ses" action list-panes --json 2>/dev/null) &&
+          printf '%s' "$check_json" | jq -e --arg p "$abort_pane" 'type == "array" and ([.[] | select((.id | tostring) == $p and .is_plugin == false)] | length == 0)' >/dev/null 2>&1; then
+          endpoint_closed=1
+        elif zj_sessions=$(zellij list-sessions -s 2>/dev/null) && ! printf '%s\n' "$zj_sessions" | grep -Fxq "$abort_ses"; then
+          endpoint_closed=1
+        else
+          echo "error: zellij endpoint $SPAWN_TREEHOUSE_ABORT_TARGET was not positively confirmed closed; retaining any slot lease" >&2
+          status=1
+        fi
+      fi
     else
-      if ! fm_backend_kill "$BACKEND" "$SPAWN_TREEHOUSE_ABORT_TARGET" \
-        "${ZELLIJ_TAB_ID:-}" "$W"; then
-        echo "error: could not close this attempt's Treehouse acquisition endpoint $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
-        status=1
-      elif [ "$BACKEND" = herdr ] &&
-        ! fm_backend_herdr_endpoint_confirmed_gone "$SPAWN_TREEHOUSE_ABORT_TARGET"; then
-        echo "error: Treehouse acquisition pane $SPAWN_TREEHOUSE_ABORT_TARGET was not confirmed closed; reconcile this attempt before retrying" >&2
+      if ! fm_backend_kill "$BACKEND" "$SPAWN_TREEHOUSE_ABORT_TARGET" "${ZELLIJ_TAB_ID:-}" "$W"; then
+        echo "error: could not close this attempt's endpoint $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
         status=1
       fi
     fi
   fi
-  # After a pass-over the pane is never closed by an abort: closing it proves nothing about a get still running there, so
-  # the get is interrupted in place and proved gone from the pane's process table instead. This never ends the cleanup early.
-  if [ -n "$SPAWN_PASSED_OVER_PANE" ] && [ "$KIND" != secondmate ] && [ "$SPAWN_LAUNCH_SENT" = 0 ]; then
-    spawn_settle_passed_over_pane || status=1
+  if [ "$endpoint_closed" = 0 ] && [ "$SPAWN_ACQUIRE_LEASED" = 1 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ] && [ "$SPAWN_ACQUIRE_PARTIAL_REFUSAL" = 0 ]; then
+    echo "warning: pool slot ${WT:-unknown} stays leased to ${SPAWN_ACQUIRE_HOLDER:-this task} because this attempt's endpoint was not proved closed; return it after the endpoint is gone" >&2
+  fi
+  if [ "${RELAUNCH_RELOCATING:-0}" = 1 ] && [ "${SPAWN_RELOCATE_NEWLY_LEASED:-0}" = 1 ] && [ "$relaunch_unpublished" = 1 ]; then
+    echo "warning: relocation destination ${WT:-unknown} stays durably leased to ${SPAWN_RELOCATE_LEASE_HOLDER:-this task} because relaunch failed before publishing $STATE/$ID.meta; resolve the refusal and retry --relocate-to or inspect with treehouse status" >&2
+  fi
+  # Return cleanly acquired unused pool slot if launch failed before metadata existed.
+  if [ "$endpoint_closed" = 1 ] &&
+    [ "$SPAWN_ACQUIRE_LEASED" = 1 ] && [ "$SPAWN_ACQUIRE_PARTIAL_REFUSAL" = 0 ] && [ "$FM_SLOT_PROVISIONED" = 0 ] &&
+    [ "$RELAUNCH" -eq 0 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ] && [ -n "${WT:-}" ] &&
+    [ -n "${SPAWN_ACQUIRE_HOLDER:-}" ] && [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ] &&
+    abort_wt_status=$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null) &&
+    [ -z "$abort_wt_status" ]; then
+    git -C "$WT" -c core.hooksPath=/dev/null checkout --quiet --detach >/dev/null 2>&1 || true
+    if [ "$SPAWN_BRANCH_CREATED" = 1 ] && [ -n "${BRANCH:-}" ]; then
+      git -C "$PROJ_ABS" branch -d "$BRANCH" >/dev/null 2>&1 || true
+    fi
+    (cd "$PROJ_ABS" && treehouse return "$WT" --if-lease-holder "$SPAWN_ACQUIRE_HOLDER" </dev/null >/dev/null 2>&1) || true
+    SPAWN_ACQUIRE_LEASED=0
   fi
   if [ "$ORCA_ABORT_CLEANUP" = 1 ]; then
     ORCA_ABORT_CLEANUP=0
@@ -2317,23 +2352,6 @@ spawn_abort_cleanup() {
   if [ "$SPAWN_META_LOCK_HELD" = 1 ]; then
     SPAWN_META_LOCK_HELD=0
     fm_lock_release "$SPAWN_META_LOCK" || true
-  fi
-  # A spawn that aborts after claiming its slot but before its record survives
-  # must not leave a claim naming a task no record describes. The release is a
-  # read-then-remove, so it runs only while the project lock that wrote the
-  # claim is still held (aborts before metadata publication); a later abort has
-  # already released that lock and leaves the claim for the next spawn's
-  # atomic replacement rather than racing it. The release itself never removes
-  # another task's claim.
-  if [ "$SPAWN_SLOT_CLAIMED" = 1 ] && [ -n "${WT:-}" ] &&
-    { [ "$RELAUNCH_RELOCATING" = 1 ] || { [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; }; } &&
-    fm_treehouse_pool_slot "$PROJ_ABS" "$WT"; then
-    SPAWN_SLOT_CLAIMED=0
-    if [ "$SPAWN_TREEHOUSE_PROJECT_LOCK_HELD" = 1 ]; then
-      fm_treehouse_slot_owner_release "$WT" "$ID" || true
-    else
-      echo "warning: leaving task $ID's slot claim on $WT in place; the Treehouse project lock is no longer held, so the next spawn's claim replaces it" >&2
-    fi
   fi
   if [ "$SPAWN_TASK_SET_LOCK_HELD" = 1 ]; then
     SPAWN_TASK_SET_LOCK_HELD=0
@@ -2899,12 +2917,20 @@ if [ "$RELAUNCH" -eq 1 ]; then
       echo "error: --worktree requires a value" >&2
       exit 1
     }
-    fm_control_worktree_relocation "$RELAUNCH_META" "$ID" "$STATE" "$RELOCATE_TO" || exit 1
-    RELAUNCH_WT=$FM_CONTROL_RELOCATION_PATH
+    if ! command -v jq >/dev/null 2>&1; then
+      echo "error: relocation needs jq, which is not installed; install jq and retry" >&2
+      exit 1
+    fi
+    rel_proj=$(fm_meta_get "$RELAUNCH_META" project)
+    rel_json=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" acquire --mode relocate --check-only \
+      --home "$FM_HOME" --state-dir "$STATE" --data-dir "$DATA" --config-dir "$CONFIG" \
+      --task "$ID" --project "$rel_proj" --kind "$KIND" --worktree "$RELOCATE_TO" --json) || exit 1
+    RELAUNCH_WT=$(printf '%s' "$rel_json" | jq -r '.worktree // empty')
+    [ -n "$RELAUNCH_WT" ] || RELAUNCH_WT=$RELOCATE_TO
     RELAUNCH_RELOCATING=1
   fi
   [ -n "$RELAUNCH_WT" ] && [ -d "$RELAUNCH_WT" ] || {
-    echo "error: task $ID's recorded worktree '${RELAUNCH_WT:-none}' is missing; refusing to relaunch without the local copy its work lives in (for a ship of a Treehouse project, pass --worktree with a pool slot that 'treehouse get' allocates and that is checked out on the task's branch; if 'treehouse get' enters the recorded path itself, check the branch out there and relaunch without --worktree; a ship of an Orca-backed project, or of a project with no Treehouse pool, has no in-place relocation, because no lease can prove its copy; continue its work on a new task from the surviving branch, and a detailed procedure for that is follow-up work)" >&2
+    echo "error: task $ID's recorded worktree '${RELAUNCH_WT:-none}' is missing; refusing to relaunch without the local copy its work lives in (for a ship of a Treehouse project, pass --worktree with a pool slot obtained from 'treehouse get --lease --lease-holder <holder>' that is checked out on the task's branch; if it matches the recorded path itself, check the branch out there and relaunch without --worktree; a ship of an Orca-backed project, or of a project with no Treehouse pool, has no in-place relocation, because no lease can prove its copy; continue its work on a new task from the surviving branch)" >&2
     exit 1
   }
   if [ "$KIND" = secondmate ]; then
@@ -5028,15 +5054,17 @@ if [ "$RELAUNCH_RELOCATING" = 1 ]; then
     exit 1
   fi
   SPAWN_TREEHOUSE_PROJECT_LOCK_HELD=1
-  fm_control_worktree_relocation "$RELAUNCH_META" "$ID" "$STATE" "$RELOCATE_TO" || exit 1
-  WT=$RELAUNCH_WT
-  if fm_treehouse_pool_slot "$PROJ_ABS" "$RELAUNCH_WT"; then
-    fm_treehouse_slot_owner_claim "$RELAUNCH_WT" "$ID" "$FM_HOME" || {
-      echo "error: could not claim Treehouse pool slot $RELAUNCH_WT for task $ID; refusing to relocate onto a slot that cannot later be proved to be its own" >&2
-      exit 1
-    }
-    [ "$FM_TREEHOUSE_SLOT_OWNER" != absent ] || SPAWN_SLOT_CLAIMED=1
+  rel_json=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" acquire --mode relocate \
+    --home "$FM_HOME" --state-dir "$STATE" --data-dir "$DATA" --config-dir "$CONFIG" \
+    --task "$ID" --project "$PROJ_ABS" --kind "$KIND" --worktree "$RELOCATE_TO" \
+    --project-lock-held --defer-provision --json) || exit 1
+  RELAUNCH_WT=$(printf '%s' "$rel_json" | jq -r '.worktree // empty')
+  [ -n "$RELAUNCH_WT" ] || RELAUNCH_WT=$RELOCATE_TO
+  if [ "$(printf '%s' "$rel_json" | jq -r '.newly_leased // false')" = true ]; then
+    SPAWN_RELOCATE_NEWLY_LEASED=1
+    SPAWN_RELOCATE_LEASE_HOLDER=$(printf '%s' "$rel_json" | jq -r '.lease_holder // empty')
   fi
+  WT=$RELAUNCH_WT
 fi
 [ -f "$BRIEF" ] || {
   echo "error: task $ID has no brief at inaccessible data path $BRIEF" >&2
@@ -5363,24 +5391,18 @@ real_path_or_raw() { # <path>
 # per-backend routing (fm_backend_resolve_selector).
 
 # True when <path> is an isolated worktree of the spawning project, as
-# bin/fm-task-copy-lib.sh's fm_task_copy_isolated defines it. That predicate
+# bin/fm_copy_custody.py isolated-check defines it. That predicate
 # compares physical paths: PROJ_ABS can still carry a symlinked component (e.g.
 # macOS's /tmp -> /private/tmp) when it came from the ship/scout branch's
 # logical `pwd` above, while every backend's own current-path read (tmux's
 # pane_current_path, herdr's foreground_cwd, zellij/cmux's active pwd probe)
 # can report the physically-resolved cwd (docs/herdr-backend.md "Known gaps").
-# The worktree-discovery poll below reads this same predicate, so it can never
-# adopt a path the guard would then refuse. That matters because a pane's cwd
-# read is a snapshot of whatever process is in the foreground: while `treehouse
-# get` is still fetching and checking a slot out, it reports the REPOSITORY's
-# primary checkout as its own cwd. That path differs from a linked spawning
-# project, so a poll comparing only against the project accepted it, and the
-# guard then refused a launch whose slot treehouse went on to create normally.
-# A read like that is a transient, not a destination: the poll keeps waiting.
+# The worktree-discovery read below checks this same predicate, so it can never
+# adopt a path the guard would then refuse.
 validate_spawn_worktree() { # <source> <inspect-target>
-  local source=$1 inspect_target=$2
-  if ! fm_task_copy_isolated "$WT" "$PROJ_ABS"; then
-    echo "error: $source did not yield an isolated worktree (resolved '$WT'; worktree root '${FM_TASK_COPY_TOP:-none}'; spawning project '$PROJ_ABS'); refusing to launch to avoid tangling the primary checkout. Inspect target $inspect_target" >&2
+  local source=$1 inspect_target=$2 iso_err
+  if ! iso_err=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" isolated-check --project "$PROJ_ABS" --worktree "$WT" 2>&1); then
+    echo "error: $source did not yield an isolated worktree (resolved '$WT'; $iso_err; spawning project '$PROJ_ABS'); refusing to launch to avoid tangling the primary checkout. Inspect target $inspect_target" >&2
     echo "error: repair: relaunch with the registered project clone and its exact flags: bin/fm-spawn.sh <task> <project-clone> --mode <mode> --yolo <on|off>; for an existing task, re-point its record at the replacement copy instead: bin/fm-control.sh <task> reassociate --worktree <replacement-copy>" >&2
     "$SCRIPT_DIR/fm-guard-event.sh" spawn-worktree-isolation deny --rule isolated-worktree --task "$ID" --source-ok true 2>/dev/null || true
     exit 1
@@ -5463,19 +5485,19 @@ spawn_resolve_move_target() { # <worktree> [<base-branch>]
   SPAWN_MOVE_EXPECTED='' SPAWN_MOVE_TARGET='' SPAWN_MOVE_ORIGIN_SHA='' SPAWN_MOVE_DEFAULT=''
   SPAWN_MOVE_REF_TODO=0 SPAWN_MOVE_DISCOVERED=0
   status=$(GIT_OPTIONAL_LOCKS=0 git -C "$worktree" -c core.quotePath=false status --porcelain) || {
-    fm_slot_skip "$worktree" unknown_git_read "git status failed before refreshing its base"
-    return
+    FM_SLOT_SKIP_REASON="unknown_git_read"
+    echo "error: git status failed before refreshing its base" >&2
+    return 1
   }
   if [ -n "$status" ]; then
     if describe_stale_submodule_pins "$worktree" "$status"; then
-      # Not uncommitted work, but not a copy to launch from either, and it may hold commits the pin check does not
-      # see: this spawn writes nothing to it, it is leased, and another copy is taken (never abandoned after one get).
       echo "error: pooled worktree '$worktree' has a stale submodule checkout, not uncommitted work" >&2
-      fm_slot_skip "$worktree" stale_submodule "its submodule checkout is behind the base it records; it is not touched"
-      return
+      FM_SLOT_SKIP_REASON="stale_submodule"
+      return 1
     fi
-    fm_slot_skip "$worktree" dirty_tree "it is not clean, it holds uncommitted work ($(printf '%s' "$status" | sed -n '1,3p' | tr '\n' ';'))"
-    return
+    FM_SLOT_SKIP_REASON="dirty_tree"
+    echo "error: pooled worktree '$worktree' holds uncommitted work" >&2
+    return 1
   fi
   spawn_validate_local_base "$worktree" || return 1
   if ! spawn_worktree_has_origin_config "$worktree"; then
@@ -5490,8 +5512,9 @@ spawn_resolve_move_target() { # <worktree> [<base-branch>]
     return 0
   fi
   if [ -n "$SPAWN_BASE_ERROR" ]; then
-    fm_slot_skip "$worktree" unknown_base "$SPAWN_BASE_ERROR for pooled worktree '$worktree'; refusing to launch from a potentially stale base"
-    return
+    FM_SLOT_SKIP_REASON="unknown_base"
+    echo "error: $SPAWN_BASE_ERROR for pooled worktree '$worktree'; refusing to launch from a potentially stale base" >&2
+    return 1
   fi
   if [ -n "$SPAWN_BASE_SHA" ] &&
     git -C "$worktree" rev-parse --verify --quiet "$SPAWN_BASE_SHA^{commit}" >/dev/null 2>&1; then
@@ -5500,23 +5523,22 @@ spawn_resolve_move_target() { # <worktree> [<base-branch>]
     SPAWN_MOVE_DISCOVERED=$SPAWN_BASE_DISCOVERED
   else
     if [ "$SPAWN_SOURCE_KIND" = reconciled-successor ]; then
-      # The reconciled path never fetches through a private store.
       echo "error: reconciled source refused: origin's default $SPAWN_BASE_SHA is not readable in assigned copy '$worktree'; refusing rather than fetching; preserving the assigned copy" >&2
       return 1
     fi
-    # No tip was fetched before this spawn queued. Ask origin what it advertises (read-only) and take the
-    # objects with no ref written: the tracking refs are recorded only after the copy is proven.
     if ! advertised=$(GIT_TERMINAL_PROMPT=0 git -C "$worktree" ls-remote --symref origin HEAD 'refs/heads/*' </dev/null 2>/dev/null); then
-      fm_slot_skip "$worktree" unknown_base "could not fetch origin for pooled worktree '$worktree'; refusing to launch from a potentially stale base"
-      return
+      FM_SLOT_SKIP_REASON="unknown_base"
+      echo "error: could not fetch origin for pooled worktree '$worktree'; refusing to launch from a potentially stale base" >&2
+      return 1
     fi
     if [ -n "$base" ]; then
       default=$base
     else
       default=$(printf '%s\n' "$advertised" | sed -n 's|^ref: refs/heads/\(.*\)[[:space:]]HEAD$|\1|p' | head -n 1)
       if [ -z "$default" ] || ! printf '%s\n' "$advertised" | awk -F'\t' -v b="refs/heads/$default" '$2 == b { found = 1 } END { exit !found }'; then
-        fm_slot_skip "$worktree" unknown_base "could not resolve origin's current default branch for pooled worktree '$worktree'; refusing to launch from a potentially stale base"
-        return
+        FM_SLOT_SKIP_REASON="unknown_base"
+        echo "error: could not resolve origin's current default branch for pooled worktree '$worktree'; refusing to launch from a potentially stale base" >&2
+        return 1
       fi
       SPAWN_MOVE_DISCOVERED=1
     fi
@@ -5524,8 +5546,9 @@ spawn_resolve_move_target() { # <worktree> [<base-branch>]
     if [ -z "$tip" ] ||
       ! GIT_TERMINAL_PROMPT=0 git -C "$worktree" fetch --quiet --no-write-fetch-head --refmap= origin "refs/heads/$default" </dev/null >/dev/null 2>&1 ||
       ! git -C "$worktree" rev-parse --verify --quiet "$tip^{commit}" >/dev/null 2>&1; then
-      fm_slot_skip "$worktree" unknown_base "could not fetch 'origin/$default' for pooled worktree '$worktree'; refusing to launch from a potentially stale base"
-      return
+      FM_SLOT_SKIP_REASON="unknown_base"
+      echo "error: could not fetch 'origin/$default' for pooled worktree '$worktree'; refusing to launch from a potentially stale base" >&2
+      return 1
     fi
     SPAWN_MOVE_EXPECTED=$tip
   fi
@@ -5577,44 +5600,27 @@ spawn_record_origin_refs() { # <worktree>
 # An Orca worktree is not a pool slot: this spawn created it, so the pool slot's idle proof does not run on it. It is
 # moved by the same fast-forward with hooks off, which git refuses over lost work, and any failure returns 1.
 freshen_spawn_worktree_base() { # <worktree> [<base-branch>]
-  local worktree=$1 base=${2:-} rc=0 actual
-  SPAWN_APPLY_FAILED=0
+  local worktree=$1 base=${2:-} actual
+  spawn_resolve_move_target "$worktree" "$base" || return 1
+  [ -n "$SPAWN_MOVE_EXPECTED" ] || return 0
   if [ "$BACKEND" = orca ]; then
-    spawn_resolve_move_target "$worktree" "$base" || return 1
-    [ -n "$SPAWN_MOVE_EXPECTED" ] || return 0
     if [ "$(git -C "$worktree" rev-parse --verify --quiet HEAD 2>/dev/null)" != "$SPAWN_MOVE_EXPECTED" ] &&
       ! git -C "$worktree" -c core.hooksPath=/dev/null merge --ff-only --quiet "$SPAWN_MOVE_EXPECTED" >/dev/null 2>&1; then
       echo "error: could not fast-forward Orca worktree '$worktree' to '$SPAWN_MOVE_TARGET'; no worker is launched" >&2
       return 1
     fi
   else
-    if [ "$SPAWN_PROVEN_COPY" != "$worktree" ]; then
-      spawn_resolve_move_target "$worktree" "$base" || return $?
-      fm_slot_prove_idle "$worktree" "$SPAWN_MOVE_EXPECTED" "${PROJ_ABS:-}" || return $?
-    fi
-    SPAWN_PROVEN_COPY=
-    # No ref is written between the proof and the move. The move compares this copy's own refs exactly (HEAD, its
-    # branch, and the anchor this task's own preparation created, fm_slot_prepare_base); other refs in the shared
-    # namespace are context only. Origin's tracking refs are recorded below, only after a move that succeeded.
-    if [ -z "$SPAWN_MOVE_EXPECTED" ]; then
-      fm_slot_proof_drop
-      return 0
-    fi
-    fm_slot_apply_move "$worktree" "$SPAWN_MOVE_EXPECTED" || {
-      rc=$?
-      [ "$rc" = "$FM_SLOT_SKIP_RC" ] || [ "$rc" = "$FM_SLOT_REFUSE_RC" ] && return "$rc"
-      SPAWN_APPLY_FAILED=1
-      echo "error: could not move pooled worktree '$worktree' to '$SPAWN_MOVE_TARGET'; refusing to launch" >&2
-      return 1
-    }
+    [ -n "${FM_SLOT_ENDPOINT_PID:-}" ] || FM_SLOT_ENDPOINT_PID=$(spawn_pane_pid)
+    python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+      --project "$PROJ_ABS" --worktree "$worktree" --task "$ID" --action move-forward \
+      --base-sha "$SPAWN_MOVE_EXPECTED" ${FM_SLOT_ENDPOINT_PID:+--allowed-pid "$FM_SLOT_ENDPOINT_PID"} || return 1
   fi
   actual=$(git -C "$worktree" rev-parse --verify --quiet HEAD 2>/dev/null || true)
   if [ "$actual" != "$SPAWN_MOVE_EXPECTED" ]; then
-    SPAWN_APPLY_FAILED=1
     echo "error: pooled worktree '$worktree' is at '${actual:-unknown}', not current '$SPAWN_MOVE_TARGET' ('$SPAWN_MOVE_EXPECTED'); refusing to launch" >&2
     return 1
   fi
-  spawn_record_origin_refs "$worktree" || { SPAWN_APPLY_FAILED=1; return 1; }
+  spawn_record_origin_refs "$worktree" || return 1
 }
 
 herdr_projection_meta_field_exact() { # <meta> <key>
@@ -5750,6 +5756,101 @@ if [ -e "$STATE/$ID.backlog-close" ] || [ -L "$STATE/$ID.backlog-close" ]; then
 fi
 
 W="fm-$ID"
+guard_policy=
+if [ "$KIND" != secondmate ]; then
+  guard_policy=FIRSTMATE_JEV_GUARD_V1
+  if [ "$RELAUNCH" -eq 1 ]; then
+    guard_policy=$(fm_meta_get "$RELAUNCH_META" jev_guard_policy)
+  fi
+fi
+
+# Fresh non-Orca crew/scout copy acquisition runs programmatically via fm_copy_custody.py
+# before opening any backend terminal pane, replacing interactive pane-typed `treehouse get`.
+if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
+  if [ -n "$SPAWN_BASE_ERROR" ] && spawn_worktree_has_origin_config "$PROJ_ABS"; then
+    echo "error: $SPAWN_BASE_ERROR for project '$PROJ_ABS'; refusing to launch from a potentially stale base (no copy was acquired)" >&2
+    exit 1
+  fi
+  SPAWN_ACQUIRE_RESULT_FILE="$DATA/$ID/.acquire-result.${BASHPID:-$$}.json"
+  rm -f -- "$SPAWN_ACQUIRE_RESULT_FILE"
+  acquire_args=(
+    acquire
+    --home "$FM_HOME"
+    --state-dir "$STATE"
+    --data-dir "$DATA"
+    --config-dir "$CONFIG"
+    --task "$ID"
+    --project "$PROJ_ABS"
+    --mode fresh
+    --kind "$KIND"
+    --delivery-mode "${MODE:-no-mistakes}"
+    --source-kind "$SPAWN_SOURCE_KIND"
+    --project-lock-held
+    --defer-provision
+    --result-file "$SPAWN_ACQUIRE_RESULT_FILE"
+  )
+  SPAWN_DEFER_MOVE=0
+  if [ "$KIND" = ship ] && [ "$MODE" = local-only ] && [ -z "$BASE_BRANCH" ]; then
+    SPAWN_DEFER_MOVE=1
+    acquire_args+=(--defer-move)
+  fi
+  [ -z "$BASE_BRANCH" ] || acquire_args+=(--base-branch "$BASE_BRANCH")
+  [ -z "${BRANCH:-}" ] || acquire_args+=(--branch "$BRANCH")
+  acquire_base_sha=${SPAWN_SELECTED_BASE_SHA:-$SPAWN_BASE_SHA}
+  [ -z "$acquire_base_sha" ] || acquire_args+=(--base-sha "$acquire_base_sha")
+  [ -z "$SLOT_SOURCE_REF" ] || acquire_args+=(--source-ref "$SLOT_SOURCE_REF")
+  [ -z "${FM_RS_DECL_SHA256:-}" ] || acquire_args+=(--source-declaration-sha256 "$FM_RS_DECL_SHA256")
+  [ -z "${FM_RS_EVIDENCE_SHA256:-}" ] || acquire_args+=(--source-evidence-sha256 "$FM_RS_EVIDENCE_SHA256")
+  for owned_path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
+    acquire_args+=(--owned-path "$owned_path")
+  done
+  acquire_rc=0
+  python3 "$SCRIPT_DIR/fm_copy_custody.py" "${acquire_args[@]}" >/dev/null || acquire_rc=$?
+  if [ "$acquire_rc" -eq 0 ] && [ -s "$SPAWN_ACQUIRE_RESULT_FILE" ]; then
+    WT=$(jq -r '.worktree // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    acq_br=$(jq -r '.branch // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    [ -z "$acq_br" ] || BRANCH=$acq_br
+    [ "$(jq -r '.governed // false' "$SPAWN_ACQUIRE_RESULT_FILE")" != true ] || FM_SLOT_GOVERNED=1
+    FM_SLOT_PREPARED_HEAD=$(jq -r '.prepared_head // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    SPAWN_ACQUIRE_HOLDER=$(jq -r '.lease_holder // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    [ "$(jq -r '.branch_created // false' "$SPAWN_ACQUIRE_RESULT_FILE")" != true ] || SPAWN_BRANCH_CREATED=1
+    if [ "$(jq -r '.pool_slot // false' "$SPAWN_ACQUIRE_RESULT_FILE")" = true ]; then
+      if [ -z "$SPAWN_ACQUIRE_HOLDER" ]; then
+        echo "error: copy custody returned pool slot '$WT' without a proved durable lease holder for task $ID" >&2
+        rm -f -- "$SPAWN_ACQUIRE_RESULT_FILE"
+        SPAWN_ACQUIRE_RESULT_FILE=
+        exit 1
+      fi
+      SPAWN_ACQUIRE_LEASED=1
+    fi
+    [ "$SPAWN_DEFER_MOVE" = 1 ] || SPAWN_ACQUIRE_DONE=1
+    rm -f -- "$SPAWN_ACQUIRE_RESULT_FILE"
+    SPAWN_ACQUIRE_RESULT_FILE=
+    [ -n "$WT" ] || { echo "error: copy custody returned empty worktree for task $ID" >&2; exit 1; }
+  elif [ -s "$SPAWN_ACQUIRE_RESULT_FILE" ] &&
+    [ "$(jq -r '.governed // false' "$SPAWN_ACQUIRE_RESULT_FILE" 2>/dev/null)" = true ] &&
+    [ -n "$(jq -r '.worktree // empty' "$SPAWN_ACQUIRE_RESULT_FILE" 2>/dev/null)" ]; then
+    WT=$(jq -r '.worktree // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    acq_br=$(jq -r '.branch // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    [ -z "$acq_br" ] || BRANCH=$acq_br
+    FM_SLOT_GOVERNED=1
+    FM_SLOT_PREPARED_HEAD=$(jq -r '.prepared_head // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    FM_SLOT_SKIP_REASON=$(jq -r '.refusal_reason // "provisioner_refused"' "$SPAWN_ACQUIRE_RESULT_FILE")
+    SPAWN_ACQUIRE_HOLDER=$(jq -r '.lease_holder // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    [ "$(jq -r '.branch_created // false' "$SPAWN_ACQUIRE_RESULT_FILE" 2>/dev/null)" != true ] || SPAWN_BRANCH_CREATED=1
+    if [ "$(jq -r '.pool_slot // false' "$SPAWN_ACQUIRE_RESULT_FILE")" = true ] && [ -n "$SPAWN_ACQUIRE_HOLDER" ]; then
+      SPAWN_ACQUIRE_LEASED=1
+    fi
+    SPAWN_ACQUIRE_PARTIAL_REFUSAL=1
+    rm -f -- "$SPAWN_ACQUIRE_RESULT_FILE"
+    SPAWN_ACQUIRE_RESULT_FILE=
+  else
+    rm -f -- "$SPAWN_ACQUIRE_RESULT_FILE"
+    SPAWN_ACQUIRE_RESULT_FILE=
+    exit "$acquire_rc"
+  fi
+fi
+
 if [ "$RELAUNCH" -eq 1 ]; then
   # A secondmate's home already resolved WT above through the same validation a
   # fresh secondmate spawn uses; every other kind takes the recorded worktree.
@@ -5839,11 +5940,9 @@ else
     T="$SES:$W"
     # #134 robustness (tmux): fm_backend_tmux_create_task captures a stable window
     # id and pins the window name (automatic-rename/allow-rename off) so a captain's
-    # non-default tmux config cannot rename the window away from fm-<id> once
-    # treehouse cd's into the worktree. WT_TARGET carries that stable id for the
-    # rename-critical worktree-detection steps below; the persisted window= handle
-    # stays $T (the name form), which is safe now that rename is disabled.
-    WID=$(fm_backend_tmux_create_task "$SES" "$W" "$PROJ_ABS") || exit 1
+    # non-default tmux config cannot rename the window away from fm-<id>.
+    SPAWN_ENDPOINT_CREATED=1
+    WID=$(fm_backend_tmux_create_task "$SES" "$W" "${WT:-$PROJ_ABS}") || exit 1
     WT_TARGET="$WID"
     SPAWN_TREEHOUSE_ABORT_TARGET=$WID
     ;;
@@ -5902,10 +6001,11 @@ else
           "$HERDR_SES" "$HERDR_PRESENTATION_JOURNAL" "$ID" || exit 1
         if [ "${HERDR_RECOVERY_BACKEND:-}" = herdr ]; then
           set +e
+          SPAWN_ENDPOINT_CREATED=1
           FM_HOME="$HERDR_LABEL_HOME" fm_backend_herdr_projection_reclaim_task \
             "$HERDR_SES" "$HERDR_PRESENTATION_JOURNAL" "$ID" "$HERDR_LABEL_HOME" \
             "$HERDR_RECOVERY_WORKSPACE_ID" "$HERDR_RECOVERY_TAB_ID" "$HERDR_RECOVERY_PANE_ID" \
-            "$HERDR_PARENT_LABEL" "$W" "$PROJ_ABS"
+            "$HERDR_PARENT_LABEL" "$W" "${WT:-$PROJ_ABS}"
           HERDR_RECLAIM_STATUS=$?
           set -e
           case "$HERDR_RECLAIM_STATUS" in
@@ -5967,8 +6067,9 @@ else
           else
             HERDR_PROJECTION_ID=$(fm_backend_herdr_projection_journal_create "$STATE" "$ID") || exit 1
             HERDR_PROJECTION_LABEL=$(fm_backend_herdr_projection_workspace_label "$ID" "$HERDR_PROJECTION_ID")
+            SPAWN_ENDPOINT_CREATED=1
             if ! FM_HOME="$HERDR_LABEL_HOME" fm_backend_herdr_projection_create_task \
-              "$PROJ_ABS" "$HERDR_PROJECTION_LABEL" "$W"; then
+              "${WT:-$PROJ_ABS}" "$HERDR_PROJECTION_LABEL" "$W"; then
               if [ "${FM_BACKEND_HERDR_PROJECTION_CLEANUP_SAFE:-0}" = 1 ]; then
                 HERDR_PROJECTION_ABORT_CLEANUP=1
                 HERDR_PROJECTION_ABORT_SESSION=$FM_BACKEND_HERDR_PROJECTION_SESSION
@@ -6023,11 +6124,14 @@ else
       HERDR_SEEDED_DEFAULT_TAB_ID=${HERDR_CONTAINER_RAW#*$'\t'}
       HERDR_SES=${CONTAINER%%:*}
       HERDR_WORKSPACE_ID=${CONTAINER#*:}
-      HERDR_TASK_IDS=$(FM_HOME="$HERDR_LABEL_HOME" fm_backend_herdr_create_task "$CONTAINER" "$W" "$PROJ_ABS" "$HERDR_SEEDED_DEFAULT_TAB_ID") || exit 1
+      SPAWN_ENDPOINT_CREATED=1
+      HERDR_TASK_IDS=$(FM_HOME="$HERDR_LABEL_HOME" fm_backend_herdr_create_task "$CONTAINER" "$W" "${WT:-$PROJ_ABS}" "$HERDR_SEEDED_DEFAULT_TAB_ID") || exit 1
       read -r HERDR_TAB_ID HERDR_PANE_ID <<EOF
 $HERDR_TASK_IDS
 EOF
-      SPAWN_TREEHOUSE_ABORT_TARGET="$HERDR_SES:$HERDR_PANE_ID"
+      if [ -n "$HERDR_TAB_ID" ] && [ -n "$HERDR_PANE_ID" ]; then
+        SPAWN_TREEHOUSE_ABORT_TARGET="$HERDR_SES:$HERDR_PANE_ID"
+      fi
     fi
     if [ -z "$HERDR_TAB_ID" ] || [ -z "$HERDR_PANE_ID" ]; then
       echo "error: herdr did not return a tab/pane id for $W" >&2
@@ -6037,7 +6141,11 @@ EOF
     ;;
   zellij)
     ZELLIJ_SES=$(fm_backend_zellij_container_ensure) || exit 1
-    ZELLIJ_TASK_IDS=$(fm_backend_zellij_create_task "$ZELLIJ_SES" "$W" "$PROJ_ABS") || exit 1
+    SPAWN_ENDPOINT_CREATED=1
+    # Deferred local-only moves run a shared idle proof before entering WT; start the shell in PROJ_ABS until after move-forward.
+    ZELLIJ_INIT_CWD=${WT:-$PROJ_ABS}
+    [ "$SPAWN_DEFER_MOVE" != 1 ] || ZELLIJ_INIT_CWD=$PROJ_ABS
+    ZELLIJ_TASK_IDS=$(fm_backend_zellij_create_task "$ZELLIJ_SES" "$W" "$ZELLIJ_INIT_CWD") || exit 1
     read -r ZELLIJ_TAB_ID ZELLIJ_PANE_ID <<EOF
 $ZELLIJ_TASK_IDS
 EOF
@@ -6050,7 +6158,10 @@ EOF
     ;;
   cmux)
     fm_backend_cmux_container_ensure || exit 1
-    CMUX_TASK_IDS=$(fm_backend_cmux_create_task "$W" "$PROJ_ABS") || exit 1
+    SPAWN_ENDPOINT_CREATED=1
+    CMUX_INIT_CWD=${WT:-$PROJ_ABS}
+    [ "$SPAWN_DEFER_MOVE" != 1 ] || CMUX_INIT_CWD=$PROJ_ABS
+    CMUX_TASK_IDS=$(fm_backend_cmux_create_task "$W" "$CMUX_INIT_CWD") || exit 1
     read -r CMUX_WORKSPACE_ID CMUX_SURFACE_ID <<EOF
 $CMUX_TASK_IDS
 EOF
@@ -6096,9 +6207,121 @@ fi
 # #134 robustness: only tmux needs a worktree-detection target distinct from $T -
 # its rename-safe stable window id, set as WT_TARGET=$WID in the tmux branch above.
 # Every other backend addresses its pane/surface by the id already in $T, so default
-# WT_TARGET to $T for them (and for any future backend) - the shared treehouse-get +
-# worktree-detection steps below must never reference an unbound WT_TARGET under set -u.
+# WT_TARGET to $T for them (and for any future backend) - the shared worktree
+# helpers below must never reference an unbound WT_TARGET under set -u.
 : "${WT_TARGET:=$T}"
+# A governed provisioner refusal retains this assigned copy and its endpoint:
+# ordinary acquisition-abort cleanup must not release its lease or remove it.
+spawn_slot_refused() {
+  local recovery="$STATE/.$ID.meta.slot-refused.${BASHPID:-$$}" window=$T owned_path update_recovery=0 fresh_ref='' adopt_scope=0 record_prepared=0
+  local -a scope_chk_args=()
+  for owned_path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
+    scope_chk_args+=(--owned-path "$owned_path")
+  done
+  [ "$BACKEND" != orca ] || window=$W
+  SPAWN_TREEHOUSE_ABORT_TARGET=
+  SPAWN_ENDPOINT_CREATED=0
+  SPAWN_ACQUIRE_LEASED=0
+  HERDR_PROJECTION_ABORT_CLEANUP=0
+  ORCA_ABORT_CLEANUP=0
+  if [ "$RELAUNCH" -eq 0 ] && [ "$SPAWN_DEFER_MOVE" = 1 ] && [ -n "${WT:-}" ] && [ -d "$WT" ] &&
+    { [ "$BACKEND" = zellij ] || [ "$BACKEND" = cmux ]; }; then
+    spawn_send_text_line "$WT_TARGET" "cd -- $(shell_quote "$WT")" >/dev/null 2>&1 || true
+  fi
+  if [ "$RELAUNCH" -eq 0 ]; then
+    {
+      echo "window=$window"
+      echo "endpoint_task_id=$ID"
+      echo "backend=$BACKEND"
+      echo "worktree=$WT"
+      echo "project=$PROJ_ABS"
+      echo "harness=$HARNESS"
+      echo "kind=$KIND"
+      echo 'recovery=slot-provision-refused'
+      echo "slot_refusal_reason=${FM_SLOT_SKIP_REASON:-provisioner_refused}"
+      echo "branch=${BRANCH:-fm/$ID}"
+      [ -z "$MODE" ] || echo "mode=$MODE"
+      [ -z "$YOLO" ] || echo "yolo=$YOLO"
+      [ -z "$BASE_BRANCH" ] || echo "base_branch=$BASE_BRANCH"
+      [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"
+      echo "model=${MODEL:-default}"
+      [ -z "${MODEL_STALE:-}" ] || echo "model_stale=$MODEL_STALE"
+      echo "effort=${EFFORT:-default}"
+      [ "$FIXED_FAMILY" = 0 ] || echo 'fixed_family=on'
+      [ "$OMP_NO_HELPERS" = 0 ] || echo 'omp_no_helpers=on'
+      [ "$ALLOW_API_KEY" = 0 ] || echo 'api_key=allow'
+      [ -z "$DISPATCH_RULE" ] || echo "dispatch_rule=$DISPATCH_RULE"
+      [ -z "$DISPATCH_ROUTE" ] || echo "dispatch_route=$DISPATCH_ROUTE"
+      [ -z "$WORKER_ACCOUNT" ] || echo "account=$WORKER_ACCOUNT_DECLARED"
+      [ -z "$WORKER_ACCOUNT_PROVIDER" ] || echo "account_provider=$WORKER_ACCOUNT_PROVIDER"
+      echo "jev_guard_policy=$guard_policy"
+      echo "egress=$TASK_EGRESS"
+      if [ "${#scope_chk_args[@]}" -gt 0 ] &&
+        python3 "$SCRIPT_DIR/fm_copy_custody.py" validate-scope "${scope_chk_args[@]}" >/dev/null 2>&1; then
+        for owned_path in "${SLOT_OWNED_PATHS[@]}"; do echo "slot_owned_path=$owned_path"; done
+      fi
+      [ -z "$FM_SLOT_PREPARED_HEAD" ] || echo "slot_prepared_head=$FM_SLOT_PREPARED_HEAD"
+      if [ -n "$SLOT_SOURCE_REF" ]; then
+        echo "slot_source_ref=$SLOT_SOURCE_REF"
+        echo "slot_base_sha=$SLOT_SOURCE_SHA"
+      fi
+      [ "$BACKEND" != orca ] || printf 'orca_worktree_id=%s\nterminal=%s\n' "$ORCA_WORKTREE_ID" "$ORCA_TERMINAL"
+      [ "$BACKEND" != herdr ] || printf 'herdr_session=%s\nherdr_workspace_id=%s\nherdr_tab_id=%s\nherdr_pane_id=%s\n' "$HERDR_SES" "$HERDR_WORKSPACE_ID" "$HERDR_TAB_ID" "$HERDR_PANE_ID"
+      [ "$BACKEND" != zellij ] || printf 'zellij_session=%s\nzellij_tab_id=%s\nzellij_pane_id=%s\n' "$ZELLIJ_SES" "$ZELLIJ_TAB_ID" "$ZELLIJ_PANE_ID"
+      [ "$BACKEND" != cmux ] || printf 'cmux_workspace_id=%s\ncmux_surface_id=%s\n' "$CMUX_WORKSPACE_ID" "$CMUX_SURFACE_ID"
+      :
+    } >"$recovery"
+    update_recovery=1
+  else
+    if [ -n "$FM_SLOT_PREPARED_HEAD" ] &&
+      [ "$(fm_meta_get "$RELAUNCH_META" recovery)" = slot-provision-refused ] &&
+      ! grep -q '^slot_prepared_head=' "$RELAUNCH_META"; then
+      record_prepared=1
+      [ "$SPAWN_FRESH_SOURCE" = 0 ] || fresh_ref=$SLOT_SOURCE_REF
+    fi
+    if ! grep -q '^slot_owned_path=' "$RELAUNCH_META" &&
+      [ "${#scope_chk_args[@]}" -gt 0 ] &&
+      python3 "$SCRIPT_DIR/fm_copy_custody.py" validate-scope "${scope_chk_args[@]}" >/dev/null 2>&1; then
+      adopt_scope=1
+    fi
+    if [ "$record_prepared" = 1 ] || [ "$adopt_scope" = 1 ]; then
+      if {
+        awk '1' "$RELAUNCH_META" &&
+          if [ "$record_prepared" = 1 ]; then
+            echo "slot_prepared_head=$FM_SLOT_PREPARED_HEAD"
+            [ -z "$fresh_ref" ] || printf 'slot_source_ref=%s\nslot_base_sha=%s\n' "$fresh_ref" "$SLOT_SOURCE_SHA"
+          fi &&
+          if [ "$adopt_scope" = 1 ]; then
+            for owned_path in "${SLOT_OWNED_PATHS[@]}"; do echo "slot_owned_path=$owned_path"; done
+          fi
+      } >"$recovery"; then
+        update_recovery=1
+      else
+        echo "error: could not record the refused slot checkpoint for retained copy $WT" >&2
+        rm -f -- "$recovery"
+      fi
+    fi
+  fi
+  if [ "$update_recovery" = 1 ]; then
+    fm_backlog_atomic_transition publish "$recovery" "$STATE/$ID.meta" "task record" "$STATE" || {
+      echo "error: could not record retained copy $WT: $FM_BACKLOG_TRANSITION_ERROR" >&2
+      rm -f -- "$recovery"
+    }
+  fi
+  if [ "$SLOT_ADOPT" = 1 ]; then
+    printf '%s\n' "$(status_stamp_line "blocked: slot adoption refused before admission; assigned copy and endpoint retained: $WT; see the spawn output for the refusal by name")" >>"$STATE/$ID.status"
+  else
+    printf '%s\n' "$(status_stamp_line "blocked: slot provisioning refused before admission; assigned copy and endpoint retained: $WT; see spawn output and $DATA/$ID/slot-provision-spawn.*.json")" >>"$STATE/$ID.status"
+  fi
+  echo "error: assigned copy $WT and endpoint $T retained; no worker admitted" >&2
+  exit 1
+}
+if [ "$SPAWN_ACQUIRE_PARTIAL_REFUSAL" = 1 ]; then
+  SLOT_GOVERNED=1
+  SLOT_ADOPT=0
+  BRANCH=${BRANCH:-fm/$ID}
+  spawn_slot_refused
+fi
 spawn_send_text_line() { # <target> <text>
   case "$BACKEND" in
   tmux) fm_backend_tmux_send_text_line "$1" "$2" ;;
@@ -6115,44 +6338,6 @@ spawn_current_path() { # <target>
   zellij) fm_backend_zellij_current_path "$1" "$W" ;;
   cmux) fm_backend_cmux_current_path "$1" "$W" ;;
   esac
-}
-spawn_acquisition_output() { # <target>
-  case "$BACKEND" in
-  tmux) fm_backend_tmux_capture "$1" 200 ;;
-  herdr) fm_backend_herdr_capture "$1" 200 ;;
-  zellij) fm_backend_zellij_capture "$1" 200 "$W" ;;
-  cmux) fm_backend_cmux_capture "$1" 200 "$W" ;;
-  esac
-}
-# What the pane's foreground says about the `treehouse get` just typed into it:
-# running (any foreground process is `treehouse get`), idle (only shells), or
-# unknown (the backend cannot say, the read failed, or a non-shell helper is
-# the only thing listed). zellij and cmux expose no foreground process, so they
-# always read unknown. Only the minute waiting line reads this; path/output
-# progress governs the wait.
-spawn_get_state() { # <target>
-  local lines line first shells=0 other=0
-  case "$BACKEND" in
-  tmux) lines=$(fm_backend_tmux_foreground_args "$1") ;;
-  herdr) lines=$(fm_backend_herdr_foreground_args "$1") ;;
-  *) lines='' ;;
-  esac
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    if [[ "$line" =~ (^|[/[:space:]])treehouse[[:space:]]+get([[:space:]]|$) ]]; then
-      printf 'running'
-      return 0
-    fi
-    first=${line%%[[:space:]]*}
-    if [ "$(fm_agent_process_classify_name "$first")" = shell ]; then
-      shells=$((shells + 1))
-    else
-      other=1
-    fi
-  done <<FOREGROUND
-$lines
-FOREGROUND
-  if [ "$other" = 0 ] && [ "$shells" -gt 0 ]; then printf 'idle'; else printf 'unknown'; fi
 }
 spawn_send_literal() { # <target> <text>
   case "$BACKEND" in
@@ -6662,20 +6847,10 @@ spawn_path_is_prior_copy() { # <path>
   return 1
 }
 
-# Take a pool slot into the pane: type `treehouse get`, wait for the pane to enter an isolated
-# worktree, validate it and claim it for this task. A fresh spawn runs it again after a skipped
-# copy (spawn_skip_copy); the pane then still sits in the skipped copy until the new get moves it.
-SPAWN_SKIPPED_SLOTS=()
-SPAWN_SKIPPED_INFO=()
-# The copies among SPAWN_SKIPPED_SLOTS that already carried another holder's lease: skipped without a lease of this home.
-SPAWN_REFUSED_INFO=()
-SPAWN_PROVEN_COPY=
-SPAWN_APPLY_FAILED=0
-SPAWN_ACQUIRE_T0=
-# The pid of the shell this spawn's pane was started with (tmux and herdr report it); nothing for a backend
-# that does not, which makes the holder rule fall back to the `treehouse` launcher (bin/fm-slot-provision-lib.sh).
+# The pid of the shell this spawn's pane was started with (tmux and herdr report it natively;
+# zellij and cmux probe the pre-launch shell via unique markers, mirroring current_path).
 spawn_pane_pid() {
-  local out pid=
+  local out pid='' marker_begin marker_end line in_block chunk last attempt
   case "$BACKEND" in
     tmux) pid=$(tmux display-message -p -t "$WT_TARGET" '#{pane_pid}' 2>/dev/null </dev/null) || pid= ;;
     herdr)
@@ -6684,481 +6859,43 @@ spawn_pane_pid() {
         _ "$SCRIPT_DIR" "${WT_TARGET%%:*}" "${WT_TARGET#*:}" 2>/dev/null </dev/null) || out=
       pid=$(printf '%s' "$out" | jq -r --arg pane "${WT_TARGET#*:}" 'select(.result.process_info.pane_id == $pane) | .result.process_info.shell_pid // empty' 2>/dev/null) || pid=
       ;;
+    zellij|cmux)
+      marker_begin="__FM_PANE_PID_BEGIN_${ID}_$$__"
+      marker_end="__FM_PANE_PID_END_${ID}_$$__"
+      if spawn_send_text_line "$WT_TARGET" "printf '%s\n' '$marker_begin'; sh -c 'echo \$PPID'; printf '%s\n' '$marker_end'" >/dev/null 2>&1; then
+        for attempt in 1 2 3; do
+          sleep 0.3
+          out=$(fm_backend_capture "$BACKEND" "$T" 200 "$W" 2>/dev/null || true)
+          in_block=0
+          chunk=
+          last=
+          while IFS= read -r line; do
+            if [ "$line" = "$marker_begin" ]; then
+              in_block=1
+              chunk=
+              continue
+            fi
+            if [ "$line" = "$marker_end" ]; then
+              case "$chunk" in ''|*[!0-9]*) ;; *) last=$chunk ;; esac
+              in_block=0
+              continue
+            fi
+            [ "$in_block" -eq 1 ] && chunk="$chunk$line"
+          done <<EOF
+$out
+EOF
+          if [ -n "$last" ]; then
+            pid=$last
+            break
+          fi
+          [ "$attempt" -lt 3 ] || break
+        done
+      fi
+      ;;
   esac
   case "$pid" in ''|*[!0-9]*) return 0 ;; esac
   [ "$pid" -gt 1 ] || return 0
   printf '%s' "$pid"
-}
-# The pids of <target>'s foreground process group, one per line, from the process table: on tmux the processes of the
-# pane's tty in the tty's foreground group. Nothing on every other backend. Herdr is deliberately absent: its pass-over
-# settlement and its projection branch are untested, so an empty read keeps every Herdr abort reported as not clean.
-spawn_foreground_pids() { # <target>
-  case "$BACKEND" in
-    tmux) fm_backend_tmux_foreground_pids "$1" 2>/dev/null || true ;;
-  esac
-}
-# Whether <pid> is a live process the kernel names `treehouse`: the launcher rule of bin/fm-slot-provision-lib.sh.
-spawn_pid_is_treehouse() { # <pid>
-  local comm
-  comm=$(LC_ALL=C ps -p "$1" -o comm= 2>/dev/null) || return 1
-  comm=${comm%"${comm##*[![:space:]]}"}
-  [ "${comm##*/}" = treehouse ]
-}
-# Settle the acquisition pane on an abort after a pass-over, without closing it (the header owns why). A `treehouse get`
-# in the pane's foreground is interrupted through the backend and must then be gone from the process table, and the pane
-# must rest in a copy this spawn passed over or leased in place; a get still alive, a pane resting anywhere else, or a
-# foreground or path the backend cannot read (interrupted all the same) is an error. Only tmux can be proved settled: on
-# Herdr (flat or projected), which is untested here, and on every other backend the outcome is always unobservable. The
-# outcome is recorded and read back in $DATA/<task>/acquisition-pane.tsv (endpoint, outcome, detail, epoch). Returns 1
-# unless the pane was proved settled and recorded. Never exits.
-spawn_settle_passed_over_pane() {
-  local target=$SPAWN_PASSED_OVER_PANE fg pid gets='' alive='' path='' outcome='' detail row i=0
-  fg=$(spawn_foreground_pids "$target")
-  for pid in $fg; do
-    ! spawn_pid_is_treehouse "$pid" || gets="${gets:+$gets }$pid"
-  done
-  # Before launch the foreground is a get or an interactive shell, which an interrupt leaves at its prompt, so a foreground
-  # that cannot be read is interrupted too; only the process table can say the get is gone, so that outcome stays unproved.
-  if [ -n "$gets" ] || [ -z "$fg" ]; then
-    spawn_send_key "$target" C-c >/dev/null 2>&1 || true
-  fi
-  if [ -n "$gets" ]; then
-    while :; do
-      alive=''
-      for pid in $gets; do
-        ! spawn_pid_is_treehouse "$pid" || alive="${alive:+$alive }$pid"
-      done
-      [ -n "$alive" ] && [ "$i" -lt 100 ] || break
-      i=$((i + 1))
-      sleep 0.1
-    done
-  fi
-  if [ -z "$fg" ]; then
-    outcome=unobservable
-    detail="the $BACKEND backend did not report the pane's foreground processes, so an interrupt was sent but no treehouse get in it is proved cancelled"
-  elif [ -n "$alive" ]; then
-    outcome=get-not-cancelled
-    detail="treehouse get process(es) $alive in its foreground were interrupted but are still running and can still take a copy no record names"
-  else
-    # Read again after the interrupt: the foreground must hold no get, and the pane must rest in a recorded copy.
-    fg=$(spawn_foreground_pids "$target")
-    alive=''
-    for pid in $fg; do
-      ! spawn_pid_is_treehouse "$pid" || alive="${alive:+$alive }$pid"
-    done
-    path=$(spawn_current_path "$target" 2>/dev/null) || path=
-    if [ -z "$fg" ] || [ -z "$path" ]; then
-      outcome=unobservable
-      detail="the pane's foreground or current path could not be read after the interrupt, so it is not proved to rest in a copy this spawn passed over or leased in place"
-    elif [ -n "$alive" ]; then
-      outcome=get-not-cancelled
-      detail="treehouse process(es) $alive are in its foreground after the interrupt and can still take a copy no record names"
-    elif ! spawn_slot_skipped "$path"; then
-      outcome=unrecorded-copy
-      if [ "$(fm_meta_get "$STATE/$ID.meta" recovery)" = slot-provision-refused ] &&
-        [ "$(real_path_or_raw "$(fm_meta_get "$STATE/$ID.meta" worktree)")" = "$(real_path_or_raw "$path")" ]; then
-        detail="it rests in $path, which is not a copy this spawn passed over or leased in place: that copy is recorded by the governed refusal in $STATE/$ID.meta, not in skipped-copies.tsv"
-      else
-        detail="it rests in $path, which is not a copy this spawn passed over or leased in place, so a shell there holds that copy outside skipped-copies.tsv"
-      fi
-    elif [ -n "$gets" ]; then
-      outcome=get-cancelled
-      detail="the treehouse get running in it (pid(s) $gets) was interrupted and is gone, and it rests in $path, a copy this spawn passed over or leased in place"
-    else
-      outcome=no-get
-      detail="no treehouse get was running in it, and it rests in $path, a copy this spawn passed over or leased in place"
-    fi
-  fi
-  row=$(printf '%s\t%s\t%s\t%s' "$target" "$outcome" "$(printf '%s' "$detail" | tr '\t\r\n' '   ')" "$(date +%s)")
-  if ! { mkdir -p "$DATA/$ID" && printf '%s\n' "$row" >>"$DATA/$ID/acquisition-pane.tsv" && grep -Fxq -- "$row" "$DATA/$ID/acquisition-pane.tsv"; } 2>/dev/null; then
-    echo "error: acquisition pane $target ($T) is left open after a pass-over and its record could not be written and read back in $DATA/$ID/acquisition-pane.tsv; $detail" >&2
-    return 1
-  fi
-  case "$outcome" in
-    get-cancelled | no-get)
-      echo "notice: acquisition pane $target ($T) is left open so the abort is proved from its process table; $detail (record: $DATA/$ID/acquisition-pane.tsv)" >&2
-      return 0
-      ;;
-  esac
-  echo "error: acquisition pane $target ($T) is left open after a pass-over and is not settled: $detail; this abort is not clean: inspect the pane and the copies it stands in (treehouse status) before closing it (record: $DATA/$ID/acquisition-pane.tsv)" >&2
-  return 1
-}
-# What this spawn left leased: each copy it skipped is leased in place to this home (holder
-# firstmate-skipped:<task>) and recorded in $DATA/<task>/skipped-copies.tsv. Nothing here releases a lease.
-spawn_report_leased_copies() {
-  local entry
-  if [ "${#SPAWN_SKIPPED_INFO[@]}" -gt 0 ]; then
-    echo "leased copies (owned by this home; release one only through bin/fm-teardown.sh's landed-work test, never automatically; record: $DATA/$ID/skipped-copies.tsv):"
-    for entry in "${SPAWN_SKIPPED_INFO[@]}"; do
-      echo "  ${entry%%|*} (${entry#*|}) held by firstmate-skipped:$ID"
-    done
-  fi
-  if [ "${#SPAWN_REFUSED_INFO[@]}" -gt 0 ]; then
-    echo "copies left untouched (each already carries another holder's lease, so this home holds no lease on it and wrote nothing to it; record: $DATA/$ID/skipped-copies.tsv):"
-    for entry in "${SPAWN_REFUSED_INFO[@]}"; do
-      echo "  ${entry%%|*} (${entry#*|})"
-    done
-  fi
-}
-spawn_slot_skipped() { # <path>: whether this spawn skipped that copy
-  local skipped real
-  real=$(real_path_or_raw "$1")
-  for skipped in ${SPAWN_SKIPPED_SLOTS[@]+"${SPAWN_SKIPPED_SLOTS[@]}"}; do
-    [ "$skipped" != "$real" ] || return 0
-  done
-  return 1
-}
-# No new get once the one absolute bound is spent: the copies skipped so far stay leased where they are.
-spawn_acquire_bound_check() {
-  if [ -n "$SPAWN_ACQUIRE_T0" ] && [ $((SECONDS - SPAWN_ACQUIRE_T0)) -ge "$SPAWN_ACQUIRE_CEILING" ]; then
-    echo "error: absolute extreme ${SPAWN_ACQUIRE_CEILING}s reached across every treehouse get of this spawn; no further copy is requested (spawning project '$PROJ_ABS'; copies skipped by this spawn: ${SPAWN_SKIPPED_SLOTS[*]:-none})" >&2
-    spawn_report_leased_copies >&2
-    exit 1
-  fi
-}
-spawn_acquire_pool_slot() {
-  spawn_acquire_bound_check
-  fm_task_copy_pool_slots_hold_no_current_copy "$PROJ_ABS" "$STATE" || exit 1
-  # The scan above takes time. The bound is read again immediately before the get is sent (Main 1886 N9).
-  spawn_acquire_bound_check
-  spawn_send_or_abort "treehouse get" spawn_send_text_line "$WT_TARGET" 'treehouse get'
-
-  # Wait for the treehouse subshell: the pane's cwd moves from the project to the worktree.
-  # Target the stable window id, not the name: if the name is ever lost (e.g. an
-  # automatic-rename slips through), display-message -t <bad-name> falls back to the
-  # active client's window, which would misread firstmate's OWN pane path as the
-  # worktree and tangle a hook into the primary checkout. The window id never lies.
-  # The project comparison is physical: fm_task_copy_isolated screens each
-  # read against the project's physical path, not PROJ_ABS, because a symlinked project prefix
-  # would otherwise make the pane's OS-level cwd read differ from PROJ_ABS on
-  # the very first poll, before the pane has actually moved.
-  #
-  # A single read that already looks isolated is not proof the pane settled
-  # there: on some tmux/WSL setups a brand-new window's pane_current_path
-  # transiently reports an unrelated stale path (seen live as another real git
-  # checkout entirely) before the shell catches up with treehouse get's cd. That
-  # stale path passes fm_task_copy_isolated too (it resolves to a real,
-  # distinct worktree top-level), so accepting it on one read alone silently
-  # records the wrong worktree= in state/<id>.meta. Require two consecutive
-  # reads to agree on the same isolated path before accepting it; a mismatch
-  # just becomes the new candidate rather than resetting the wait, so a pane
-  # that is already settled by the first real read only costs the one existing
-  # inter-poll sleep as confirmation, not a whole extra cycle on top.
-  #
-  # Every candidate is screened with the isolation guard's own predicate, so a
-  # read of the project itself or of the repository primary checkout is treated
-  # as the transient it is and the wait continues, instead of being adopted and
-  # then refused by the guard.
-  # A candidate the screen rejects is never adopted, so a host where the pane
-  # never reaches an isolated worktree waits out the no-progress limit before refusing.
-  # That wait is deliberate - telling a transient apart from a terminal
-  # misconfiguration would need machinery this path does not want - so the
-  # refusal has to be self-explaining instead: carry the last path seen and the
-  # reason it was rejected, and report both at the deadline.
-  #
-  # A loaded host can keep a live get queued for minutes. Refuse only after
-  # ten minutes with neither a new pane path nor changed output, or after the
-  # absolute runaway bound of thirty minutes. Foreground liveness explains
-  # the wait but is not itself progress: a hung get must still end eventually.
-  # The existing acquisition EXIT cleanup retains ownership of any lease.
-  # Sample output at most every five seconds; print a waiting line each minute.
-  acquire_stall=$SPAWN_ACQUIRE_STALL
-  acquire_ceiling=$SPAWN_ACQUIRE_CEILING
-  acquire_notice=60
-  # One absolute bound covers every get this spawn types, not each get alone.
-  [ -n "$SPAWN_ACQUIRE_T0" ] || SPAWN_ACQUIRE_T0=$SECONDS
-  acquire_start=$SPAWN_ACQUIRE_T0
-  acquire_progress=$SECONDS
-  acquire_next_output=$SECONDS
-  acquire_next_notice=$((SECONDS + acquire_notice))
-  acquire_output=''
-  acquire_stop=''
-  candidate=""
-  last_seen=""
-  last_reason="the pane reported no path"
-  tick=0
-  while :; do
-    tick=$((tick + 1))
-    # The one absolute bound is read before a copy can be accepted, so a long jump between two agreeing reads
-    # still ends the spawn instead of admitting that copy.
-    if [ $((SECONDS - acquire_start)) -ge "$acquire_ceiling" ]; then
-      acquire_stop="absolute extreme ${acquire_ceiling}s reached"
-      break
-    fi
-    p=$(spawn_current_path "$WT_TARGET" || true)
-    if [ -n "$p" ] && [ "$p" != "$last_seen" ]; then
-      acquire_progress=$SECONDS
-      last_seen="$p"
-    fi
-    p_skipped=0
-    [ -z "$p" ] || ! spawn_slot_skipped "$p" || p_skipped=1
-    if [ "$p_skipped" = 1 ]; then
-      candidate=""
-      last_reason="the pane is still in a copy this spawn skipped"
-    elif [ -n "$p" ] && fm_task_copy_isolated "$p" "$PROJ_ABS"; then
-      p_real=$(real_path_or_raw "$p")
-      last_reason="it is an isolated worktree, but no second read agreed with it"
-      if [ -n "$candidate" ] && [ "$p_real" = "$candidate" ]; then
-        # The bound is read once more, here, immediately before the copy is accepted (Main 1823 D-D).
-        if [ $((SECONDS - acquire_start)) -ge "$acquire_ceiling" ]; then
-          acquire_stop="absolute extreme ${acquire_ceiling}s reached"
-          break
-        fi
-        WT="$p"
-        break
-      fi
-      candidate="$p_real"
-    else
-      candidate=""
-      [ -z "$p" ] || last_reason=$FM_TASK_COPY_REASON
-    fi
-    if [ "$SECONDS" -ge "$acquire_next_output" ]; then
-      if output=$(spawn_acquisition_output "$WT_TARGET" 2>/dev/null) && [ "$output" != "$acquire_output" ]; then
-        acquire_output=$output
-        acquire_progress=$SECONDS
-      fi
-      acquire_next_output=$((SECONDS + 5))
-    fi
-    if [ $((SECONDS - acquire_start)) -ge "$acquire_ceiling" ]; then
-      acquire_stop="absolute extreme ${acquire_ceiling}s reached"
-      break
-    fi
-    if [ $((SECONDS - acquire_progress)) -ge "$acquire_stall" ]; then
-      acquire_stop="no path or output progress for ${acquire_stall}s"
-      break
-    fi
-    if [ "$SECONDS" -ge "$acquire_next_notice" ]; then
-      state=$(spawn_get_state "$WT_TARGET")
-      echo "waiting: treehouse get to enter an isolated worktree; foreground $state; elapsed $((SECONDS - acquire_start))s; no path/output progress for $((SECONDS - acquire_progress))s; last path '${last_seen:-none}' ($last_reason)" >&2
-      acquire_next_notice=$((SECONDS + acquire_notice))
-    fi
-    sleep 1
-  done
-  if [ -z "$WT" ]; then
-    echo "error: treehouse get did not enter an isolated worktree after ${tick} polls ($acquire_stop) (last seen '${last_seen:-none}': $last_reason; spawning project '$PROJ_ABS'; copies skipped by this spawn: ${SPAWN_SKIPPED_SLOTS[*]:-none}); aborting acquisition" >&2
-    spawn_report_leased_copies >&2
-    exit 1
-  fi
-
-  validate_spawn_worktree "treehouse get" "$T"
-
-  # The pool state decides before any claim is written: a copy that already carries another holder's lease is passed over; a
-  # copy whose state cannot be read as one consistent record is refused (the copy may hold work, so its endpoint stays open on
-  # it, untouched, exactly as for a lease that cannot be taken); only a positively unleased copy goes on to the claim.
-  if [ "$RELAUNCH" -eq 0 ]; then
-    spawn_classify_copy "$WT"
-    case "$SPAWN_COPY_LEASE_STATE" in
-      other)
-        spawn_pass_over_copy
-        spawn_acquire_pool_slot
-        return
-        ;;
-      unknown)
-        SPAWN_TREEHOUSE_ABORT_TARGET=
-        HERDR_PROJECTION_ABORT_CLEANUP=0
-        ORCA_ABORT_CLEANUP=0
-        spawn_report_leased_copies >&2
-        echo "error: the pool state does not show copy $WT as one consistent record (${FM_TASK_COPY_SLOT_REASON:-state ${FM_TASK_COPY_SLOT_STATE:-unknown}}, ${FM_TASK_COPY_SLOT_ROWS:-0} row(s) for it); nothing was written to it and no claim was made, its endpoint $T stays open on it because closing that endpoint would let Treehouse reset it; no worker admitted" >&2
-        exit 1
-        ;;
-    esac
-  fi
-
-  # Claim the pool slot for this task. The interactive `treehouse get` sent to
-  # the pane above records only a process lease (Treehouse's durable
-  # `get --lease --lease-holder`, which bin/fm-home-seed.sh uses for secondmate
-  # homes, is not this path), so Treehouse cannot say which task a slot belongs
-  # to once that task's worker exits - and that is exactly when the slot is
-  # handed on and this task's worktree= line goes stale. The claim is what lets
-  # bin/fm-teardown.sh leave a slot that has since been reassigned untouched, so
-  # a slot that cannot be claimed is refused here, at the cheapest point, rather
-  # than launching a worker whose slot teardown could later release out from
-  # under its successor.
-  # Written under the Treehouse project lock held from before slot allocation
-  # through metadata publication, so no other spawn or return sees a half-claim.
-  if fm_treehouse_pool_slot "$PROJ_ABS" "$WT"; then
-    if ! fm_treehouse_slot_owner_claim "$WT" "$ID" "$FM_HOME"; then
-      echo "error: could not claim Treehouse pool slot $WT for task $ID; refusing to launch a worker whose slot cannot later be proved to be its own" >&2
-      exit 1
-    fi
-    SPAWN_SLOT_CLAIMED=1
-  fi
-}
-# What Treehouse's own pool state, read now and read-only and before anything is written, says about pool copy <path>.
-# Sets SPAWN_COPY_LEASE_STATE to one of
-#   ordinary  the copy is positively NOT in this project's pool: Treehouse named the pool directory and the copy is not under
-#             it. Handled as before. No other proof is accepted: a lookup that fails is not a proof;
-#   unleased  the whole state file passed the strict proof, exactly one row is the copy and it is not leased: a normal
-#             candidate;
-#   other     the whole state file passed the strict proof, exactly one row is the copy, and it is leased by a holder other
-#             than this task's own firstmate-skipped:<id> (an ordinary lease or Treehouse's recovered lease);
-#             SPAWN_OTHER_LEASE_HOLDER holds that holder. Only this state passes a copy over;
-#   unknown   anything else: a copy that lies in the pool, or that cannot be shown to lie outside it, whose state is missing,
-#             a symlink or unreadable; a state that fails the strict proof in ANY row (fm_task_copy_pool_state_strict: one
-#             JSON document read exactly, every row's field types, nothing coerced); an escaped or relative path; no row for
-#             the copy; a row that is also another row by name or by physical identity (a differently spelled path or a
-#             symlink, whatever the names and holders, in either order); a conflicting entry; a lease that is this task's
-#             own; or a state that, read twice, does not give the copy the same row count, state, holder and name.
-# This is called for a copy the pool just handed this spawn, so it is a pool copy by construction; a pool-slot test that
-# fails therefore leaves it unknown unless the pool directory resolves and excludes it. The copy is classified from the rows
-# of the very document the strict proof read (the proof leaves them in fm_task_copy_pool_slot_held's cache), so the file is
-# never read leniently for a classification. Every physical alias and every duplicate name counts
-# (fm_task_copy_pool_slot_held counts them), so one row is never read out of several. No command's message is ever the
-# proof, and treehouse is not asked: its status command can rewrite state. Treehouse writes its state under its own lock,
-# which this spawn does not hold (the Firstmate project lock does not stop a treehouse command run elsewhere), so the file
-# is proved and classified a second time, and the copy is classified only when both readings pass the proof and agree for
-# it; a state that changed for the copy, or became one the proof refuses, between the two readings is unknown. This is a
-# sampling limit: "no corrupt state reaches a worker" holds for a corruption that a reading sees. A change made and undone
-# between two readings, or made after the second, is seen by no reading and can be seen by no read-only classifier; the copy
-# is then classified from a state that passed the proof twice, and a worker may be launched.
-spawn_classify_copy() { # <path>
-  local real pool_dir state reading first_rows='' first_state='' first_holder='' first_name=''
-  SPAWN_COPY_LEASE_STATE=unknown
-  SPAWN_OTHER_LEASE_HOLDER=
-  FM_TASK_COPY_SLOT_STATE=unknown
-  FM_TASK_COPY_SLOT_ROWS=0
-  FM_TASK_COPY_SLOT_REASON="the copy path cannot be resolved"
-  real=$(CDPATH='' cd -- "$1" 2>/dev/null && pwd -P) && [ -n "$real" ] || return 0
-  if ! fm_treehouse_pool_slot "$PROJ_ABS" "$real"; then
-    # Not a readable pool slot. That alone proves nothing: a pool copy whose state is missing, a symlink or unparseable looks
-    # the same. It is ordinary ONLY when Treehouse names this project's pool directory and the copy is not under it.
-    if pool_dir=$(fm_task_copy_treehouse_pool_dir "$PROJ_ABS") && pool_dir=$(CDPATH='' cd -- "$pool_dir" 2>/dev/null && pwd -P) && [ -n "$pool_dir" ]; then
-      case "$real" in
-        "$pool_dir"/*)
-          FM_TASK_COPY_SLOT_STATE=missing-state
-          FM_TASK_COPY_SLOT_REASON="lies in this project's pool $pool_dir whose state file cannot be used (missing, a symlink or not a Git-matching pool)"
-          ;;
-        *) SPAWN_COPY_LEASE_STATE=ordinary ;;
-      esac
-    else
-      FM_TASK_COPY_SLOT_STATE=missing-state
-      FM_TASK_COPY_SLOT_REASON="is not a readable pool slot and Treehouse did not name this project's pool directory, so it is not shown to lie outside the pool"
-    fi
-    return 0
-  fi
-  # Each reading proves the whole state file exactly as written and classifies the copy from the rows of that proved
-  # document; no row of a file that fails the proof is read as a classification.
-  state="${real%/*/*}/treehouse-state.json"
-  for reading in first second; do
-    if ! fm_task_copy_pool_state_strict "$state"; then
-      FM_TASK_COPY_SLOT_STATE=invalid
-      FM_TASK_COPY_SLOT_REASON="cannot be classified on the $reading reading of the pool state: $FM_TASK_COPY_STRICT_REASON"
-      return 0
-    fi
-    fm_task_copy_pool_slot_held "$real" || :
-    # No later reader in this spawn may take this reading's rows for a newer one.
-    FM_TASK_COPY_POOL_STATE_FILE=
-    FM_TASK_COPY_POOL_STATE_ENTRIES=
-    if [ "$reading" = first ]; then
-      first_rows=$FM_TASK_COPY_SLOT_ROWS first_state=$FM_TASK_COPY_SLOT_STATE first_holder=$FM_TASK_COPY_SLOT_HOLDER first_name=$FM_TASK_COPY_SLOT_NAME
-    elif [ "$first_rows" != "$FM_TASK_COPY_SLOT_ROWS" ] || [ "$first_state" != "$FM_TASK_COPY_SLOT_STATE" ] ||
-      [ "$first_holder" != "$FM_TASK_COPY_SLOT_HOLDER" ] || [ "$first_name" != "$FM_TASK_COPY_SLOT_NAME" ]; then
-      FM_TASK_COPY_SLOT_REASON="changed between two readings of the pool state $state (first $first_rows row(s), state ${first_state:-none}, holder '${first_holder}'; then $FM_TASK_COPY_SLOT_ROWS row(s), state ${FM_TASK_COPY_SLOT_STATE:-none}, holder '${FM_TASK_COPY_SLOT_HOLDER}')"
-      FM_TASK_COPY_SLOT_STATE=changed
-      return 0
-    fi
-  done
-  [ "$FM_TASK_COPY_SLOT_ROWS" = 1 ] || return 0
-  case "$FM_TASK_COPY_SLOT_STATE" in
-    unleased) SPAWN_COPY_LEASE_STATE=unleased ;;
-    held | recovered)
-      [ -n "$FM_TASK_COPY_SLOT_HOLDER" ] && [ "$FM_TASK_COPY_SLOT_HOLDER" != "firstmate-skipped:$ID" ] || return 0
-      SPAWN_OTHER_LEASE_HOLDER=$FM_TASK_COPY_SLOT_HOLDER
-      SPAWN_COPY_LEASE_STATE=other
-      ;;
-  esac
-  return 0
-}
-# A copy the pool handed this spawn that already carries another holder's lease is passed over before anything is written to
-# it: no claim (the claim marker beside the copy is never created, replaced or removed), no lease command, no idle proof.
-# The pool state already holds the copy's lease, so this home adds no lease of its own. The pane is not closed for the rest
-# of this spawn, and an abort settles it instead (the header owns why); a Herdr pass-over, and the Herdr projection cleanup
-# this turns off, are untested, so a Herdr abort here is always reported as not clean. It is recorded in $DATA/<task>/skipped-copies.tsv
-# with the lease holder the pool state names in the holder column, never a holder this home could own, so
-# bin/fm-teardown.sh never returns it, and with the acquisition endpoint in the fifth column. The record is read back; a
-# record that cannot be written and read back refuses the whole spawn.
-spawn_pass_over_copy() {
-  local passed=$WT real row reason
-  # From here an abort never closes the pane: it settles it from the pane's process table instead (the header owns why).
-  SPAWN_PASSED_OVER_PANE=$WT_TARGET
-  SPAWN_TREEHOUSE_ABORT_TARGET=
-  HERDR_PROJECTION_ABORT_CLEANUP=0
-  real=$(CDPATH='' cd -- "$passed" 2>/dev/null && pwd -P) && [ -n "$real" ] || {
-    echo "error: copy '$passed' cannot be resolved to a real path, so its record cannot be trusted; nothing was written to it and the spawn is refused (no worker admitted)" >&2
-    exit 1
-  }
-  reason=$(printf 'already carries another holder'"'"'s lease in the pool state (holder: %s); this spawn wrote nothing to it' "$SPAWN_OTHER_LEASE_HOLDER" | tr '\t\r\n' '   ')
-  row=$(printf '%s\t%s\t%s\t%s\t%s' "$real" "$reason" "$(printf '%s' "$SPAWN_OTHER_LEASE_HOLDER" | tr '\t\r\n' '   ')" "$(date +%s)" "$WT_TARGET")
-  if ! { mkdir -p "$DATA/$ID" && printf '%s\n' "$row" >>"$DATA/$ID/skipped-copies.tsv" && grep -Fxq -- "$row" "$DATA/$ID/skipped-copies.tsv"; } 2>/dev/null; then
-    echo "error: could not write and read back the record of passed-over copy $real in $DATA/$ID/skipped-copies.tsv; nothing was written to the copy and the spawn is refused (no worker admitted)" >&2
-    exit 1
-  fi
-  SPAWN_SKIPPED_SLOTS+=("$real")
-  SPAWN_REFUSED_INFO+=("$real|$reason")
-  echo "skipped: copy $real $reason; taking another copy" >&2
-  WT=
-}
-# A copy that is not plainly clean, idle and behind the target is never used and never touched
-# (bin/fm-slot-provision-lib.sh owns the rules). Treehouse resets a slot when its shell exits,
-# so the skipped copy is first leased durably, in place and without touching it: treehouse
-# then never prunes or resets it, and its owner can still find it. Only
-# the claim this spawn just wrote is released. Then a second `treehouse get` in the same pane
-# hands another slot. A relaunch keeps the copy its task's work lives in, so it never skips.
-spawn_skip_copy() {
-  local skipped=$WT lease_out
-  if [ "$SPAWN_SLOT_CLAIMED" = 1 ]; then
-    fm_treehouse_slot_owner_release "$skipped" "$ID" || {
-      echo "error: could not release this spawn's claim on skipped copy $skipped; refusing to take another copy" >&2
-      return 1
-    }
-    SPAWN_SLOT_CLAIMED=0
-  fi
-  if ! lease_out=$(treehouse lease --path "$skipped" --lease-holder "firstmate-skipped:$ID" 2>&1 >/dev/null); then
-    # Closing the pane would let Treehouse return, and so reset, a copy that holds work. Keep the
-    # endpoint open on that copy, as a refused governed slot does, and say where it is.
-    SPAWN_TREEHOUSE_ABORT_TARGET=
-    HERDR_PROJECTION_ABORT_CLEANUP=0
-    ORCA_ABORT_CLEANUP=0
-    echo "error: could not lease skipped copy $skipped durably ($lease_out); its endpoint $T stays open on it, untouched, because closing that endpoint would let Treehouse reset it; no worker admitted" >&2
-    return 1
-  fi
-  # Rule Q (Main 1886): a copy is skipped, and another taken, only when its record is written AND read back. A path that
-  # cannot be canonicalized, or a record that cannot be written or read back, refuses the whole spawn; the copy stays leased.
-  local real row
-  if ! real=$(CDPATH='' cd -- "$skipped" 2>/dev/null && pwd -P) || [ -z "$real" ]; then
-    echo "error: skipped copy '$skipped' cannot be resolved to a real path, so its record cannot be trusted; it stays leased as firstmate-skipped:$ID, its endpoint $T stays open, and the spawn is refused (no worker admitted)" >&2
-    exit 1
-  fi
-  row=$(printf '%s\t%s\tfirstmate-skipped:%s\t%s\t%s' "$real" "${FM_SLOT_SKIP_REASON:-unknown}" "$ID" "$(date +%s)" "$WT_TARGET")
-  if ! { mkdir -p "$DATA/$ID" && printf '%s\n' "$row" >>"$DATA/$ID/skipped-copies.tsv" && grep -Fxq -- "$row" "$DATA/$ID/skipped-copies.tsv"; } 2>/dev/null; then
-    echo "error: could not write and read back the record of skipped copy $real in $DATA/$ID/skipped-copies.tsv; the copy stays leased as firstmate-skipped:$ID, its endpoint $T stays open, and the spawn is refused (no worker admitted)" >&2
-    exit 1
-  fi
-  SPAWN_SKIPPED_SLOTS+=("$real")
-  SPAWN_SKIPPED_INFO+=("$real|${FM_SLOT_SKIP_REASON:-unknown}")
-  if [ "${SPAWN_SKIP_AND_CONTINUE:-1}" = 1 ]; then
-    echo "skipped: copy $real (${FM_SLOT_SKIP_REASON:-unknown}) is leased in place for its owner; this spawn wrote nothing to it; taking another copy" >&2
-  fi
-  FM_SLOT_PREPARED=0
-  FM_SLOT_PREPARE_DETACHED=0
-  FM_SLOT_EXPECT_REFS=
-  WT=
-}
-# A copy this spawn cannot hand to a worker and cannot prove untouched: lease it where it stands, record it, and refuse the
-# whole spawn (Main 1886 CUT and rule Q). Used when a move began and a later check failed, and for every doubt that is an
-# unknown rather than a known state. Never returns.
-spawn_hold_and_refuse() { # <reason>
-  FM_SLOT_SKIP_REASON=$1
-  SPAWN_SKIP_AND_CONTINUE=0
-  spawn_skip_copy || true
-  spawn_report_leased_copies >&2
-  echo "error: copy held and the spawn refused ($1); nothing more was written to it" >&2
-  exit 1
-}
-spawn_try_skip() { # <rc of the failed slot step>
-  [ "$1" = "$FM_SLOT_SKIP_RC" ] && [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ] || return 1
-  spawn_skip_copy || return 1
-  spawn_acquire_pool_slot
 }
 if [ "$RELAUNCH" -eq 1 ] && [ "$BACKEND" = orca ]; then
   [ "$KIND" = secondmate ] || validate_spawn_worktree "relaunch" "$T"
@@ -7195,135 +6932,37 @@ elif [ "$RELAUNCH" -eq 1 ]; then
     fi
   fi
   [ "$KIND" = secondmate ] || validate_spawn_worktree "relaunch" "$T"
-  # The recorded endpoint is agent-free and stands in the recorded worktree: the process tree rooted at its pane shell,
-  # read live from the recorded window with its start time, is this relaunch's own lineage in the idle proof
-  # (bin/fm-slot-provision-lib.sh holder rule). An unreadable pane pid or start time excuses nobody.
-  FM_SLOT_ENDPOINT_PID=$(spawn_pane_pid)
-  FM_SLOT_ENDPOINT_START=
-  [ -z "$FM_SLOT_ENDPOINT_PID" ] || FM_SLOT_ENDPOINT_START=$(fm_slot_probe start "$FM_SLOT_ENDPOINT_PID" 2>/dev/null) || FM_SLOT_ENDPOINT_PID=
-elif [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
-  # A base that could not be fetched or resolved is a fact about the project's origin, not about any copy, so
-  # it refuses here, before a copy is acquired: there is nothing in a copy to put at risk, and no copy is leased.
-  if [ -n "$SPAWN_BASE_ERROR" ] && spawn_worktree_has_origin_config "$PROJ_ABS"; then
-    echo "error: $SPAWN_BASE_ERROR for project '$PROJ_ABS'; refusing to launch from a potentially stale base (no copy was acquired)" >&2
-    exit 1
+  if [ "$KIND" != secondmate ] && [ "$RELAUNCH_RELOCATING" = 0 ]; then
+    python3 "$SCRIPT_DIR/fm_copy_custody.py" acquire --mode relaunch \
+      --home "$FM_HOME" --state-dir "$STATE" --data-dir "$DATA" --config-dir "$CONFIG" \
+      --task "$ID" --project "$PROJ_ABS" --kind "$KIND" --worktree "$WT" \
+      --defer-provision --json >/dev/null || exit 1
   fi
-  spawn_acquire_pool_slot
-fi
-# Select the unchanged guard policy before a pre-admission refusal can become
-# the task's only durable launch contract. Never turn that recovery into a
-# legacy unguarded relaunch merely because the harness was not yet armed.
-guard_policy=
-if [ "$KIND" != secondmate ]; then
-  guard_policy=FIRSTMATE_JEV_GUARD_V1
-  if [ "$RELAUNCH" -eq 1 ]; then
-    guard_policy=$(fm_meta_get "$RELAUNCH_META" jev_guard_policy)
-  fi
-fi
-# A governed provisioner refusal retains this assigned copy and its endpoint:
-# ordinary acquisition-abort cleanup must not release its lease or remove it.
-spawn_slot_refused() {
-  local recovery="$STATE/.$ID.meta.slot-refused.${BASHPID:-$$}" window=$T owned_path update_recovery=0 fresh_ref='' adopt_scope=0 record_prepared=0
-  [ "$BACKEND" != orca ] || window=$W
-  fm_slot_proof_drop
-  SPAWN_TREEHOUSE_ABORT_TARGET=
-  HERDR_PROJECTION_ABORT_CLEANUP=0
-  ORCA_ABORT_CLEANUP=0
-  SPAWN_SLOT_CLAIMED=0
-  # A refusal does nothing (Main 1886 CUT): the copy stays exactly where the refusal found it, on whatever branch or
-  # commit that is, and the refusal record names it. No checkout, no switch of HEAD, no deletion, no undo.
-  if [ "$RELAUNCH" -eq 0 ]; then
-    {
-      echo "window=$window"
-      echo "endpoint_task_id=$ID"
-      echo "backend=$BACKEND"
-      echo "worktree=$WT"
-      echo "project=$PROJ_ABS"
-      echo "harness=$HARNESS"
-      echo "kind=$KIND"
-      echo 'recovery=slot-provision-refused'
-      # Why the copy is held (Main 1925 O1): the reason the slot step gave, or the provisioner's own refusal.
-      echo "slot_refusal_reason=${FM_SLOT_SKIP_REASON:-provisioner_refused}"
-      echo "branch=${BRANCH:-fm/$ID}"
-      [ -z "$MODE" ] || echo "mode=$MODE"
-      [ -z "$YOLO" ] || echo "yolo=$YOLO"
-      [ -z "$BASE_BRANCH" ] || echo "base_branch=$BASE_BRANCH"
-      [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"
-      echo "model=${MODEL:-default}"
-      [ -z "${MODEL_STALE:-}" ] || echo "model_stale=$MODEL_STALE"
-      echo "effort=${EFFORT:-default}"
-      [ "$FIXED_FAMILY" = 0 ] || echo 'fixed_family=on'
-      [ "$OMP_NO_HELPERS" = 0 ] || echo 'omp_no_helpers=on'
-      [ "$ALLOW_API_KEY" = 0 ] || echo 'api_key=allow'
-      [ -z "$DISPATCH_RULE" ] || echo "dispatch_rule=$DISPATCH_RULE"
-      [ -z "$DISPATCH_ROUTE" ] || echo "dispatch_route=$DISPATCH_ROUTE"
-      [ -z "$WORKER_ACCOUNT" ] || echo "account=$WORKER_ACCOUNT_DECLARED"
-      [ -z "$WORKER_ACCOUNT_PROVIDER" ] || echo "account_provider=$WORKER_ACCOUNT_PROVIDER"
-      echo "jev_guard_policy=$guard_policy"
-      echo "egress=$TASK_EGRESS"
-      # Preserve the entire declared scope, never a valid-looking subset of
-      # malformed input that already failed the pre-admission scope check.
-      if fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} >/dev/null 2>&1; then
-        for owned_path in "${SLOT_OWNED_PATHS[@]}"; do echo "slot_owned_path=$owned_path"; done
-      fi
-      [ -z "$FM_SLOT_PREPARED_HEAD" ] || echo "slot_prepared_head=$FM_SLOT_PREPARED_HEAD"
-      if [ -n "$SLOT_SOURCE_REF" ]; then
-        echo "slot_source_ref=$SLOT_SOURCE_REF"
-        echo "slot_base_sha=$SLOT_SOURCE_SHA"
-      fi
-      [ "$BACKEND" != orca ] || printf 'orca_worktree_id=%s\nterminal=%s\n' "$ORCA_WORKTREE_ID" "$ORCA_TERMINAL"
-      [ "$BACKEND" != herdr ] || printf 'herdr_session=%s\nherdr_workspace_id=%s\nherdr_tab_id=%s\nherdr_pane_id=%s\n' "$HERDR_SES" "$HERDR_WORKSPACE_ID" "$HERDR_TAB_ID" "$HERDR_PANE_ID"
-      [ "$BACKEND" != zellij ] || printf 'zellij_session=%s\nzellij_tab_id=%s\nzellij_pane_id=%s\n' "$ZELLIJ_SES" "$ZELLIJ_TAB_ID" "$ZELLIJ_PANE_ID"
-      [ "$BACKEND" != cmux ] || printf 'cmux_workspace_id=%s\ncmux_surface_id=%s\n' "$CMUX_WORKSPACE_ID" "$CMUX_SURFACE_ID"
-      :
-    } >"$recovery"
-    update_recovery=1
-  else
-    # Relaunch already holds the metadata lock. Preparation may first finish
-    # on a refused recovery attempt; save that identity once, preserving the
-    # entire existing contract so newer upstream cannot change later retries.
-    if [ -n "$FM_SLOT_PREPARED_HEAD" ] &&
-      [ "$(fm_meta_get "$RELAUNCH_META" recovery)" = slot-provision-refused ] &&
-      ! grep -q '^slot_prepared_head=' "$RELAUNCH_META"; then
-      record_prepared=1
-      [ "$SPAWN_FRESH_SOURCE" = 0 ] || fresh_ref=$SLOT_SOURCE_REF
-    fi
-    if ! grep -q '^slot_owned_path=' "$RELAUNCH_META" &&
-      fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} >/dev/null 2>&1; then
-      adopt_scope=1
-    fi
-    if [ "$record_prepared" = 1 ] || [ "$adopt_scope" = 1 ]; then
-      if {
-        awk '1' "$RELAUNCH_META" &&
-          if [ "$record_prepared" = 1 ]; then
-            echo "slot_prepared_head=$FM_SLOT_PREPARED_HEAD"
-            [ -z "$fresh_ref" ] || printf 'slot_source_ref=%s\nslot_base_sha=%s\n' "$fresh_ref" "$SLOT_SOURCE_SHA"
-          fi &&
-          if [ "$adopt_scope" = 1 ]; then
-            for owned_path in "${SLOT_OWNED_PATHS[@]}"; do echo "slot_owned_path=$owned_path"; done
-          fi
-      } >"$recovery"; then
-        update_recovery=1
-      else
-        echo "error: could not record the refused slot checkpoint for retained copy $WT" >&2
-        rm -f -- "$recovery"
-      fi
-    fi
-  fi
-  if [ "$update_recovery" = 1 ]; then
-    fm_backlog_atomic_transition publish "$recovery" "$STATE/$ID.meta" "task record" "$STATE" || {
-      echo "error: could not record retained copy $WT: $FM_BACKLOG_TRANSITION_ERROR" >&2
-      rm -f -- "$recovery"
+elif [ "$SPAWN_ACQUIRE_DONE" = 1 ]; then
+  if [ -n "$SPAWN_BASE_SHA" ] && [ -n "$SPAWN_BASE_DEFAULT" ] && spawn_worktree_has_origin_config "$WT"; then
+    SPAWN_MOVE_REF_TODO=1
+    SPAWN_MOVE_ORIGIN_SHA=$SPAWN_BASE_SHA
+    SPAWN_MOVE_DEFAULT=$SPAWN_BASE_DEFAULT
+    SPAWN_MOVE_DISCOVERED=$SPAWN_BASE_DISCOVERED
+    spawn_record_origin_refs "$WT" || exit 1
+  elif [ -z "$SPAWN_BASE_SHA" ] && [ "$KIND" != secondmate ] && spawn_worktree_has_origin_config "$WT"; then
+    freshen_spawn_worktree_base "$WT" "$BASE_BRANCH" || {
+      [ "$FM_SLOT_GOVERNED" = 0 ] || spawn_slot_refused
+      exit 1
     }
   fi
-  if [ "$SLOT_ADOPT" = 1 ]; then
-    printf '%s\n' "$(status_stamp_line "blocked: slot adoption refused before admission; assigned copy and endpoint retained: $WT; see the spawn output for the refusal by name")" >>"$STATE/$ID.status"
-  else
-    printf '%s\n' "$(status_stamp_line "blocked: slot provisioning refused before admission; assigned copy and endpoint retained: $WT; see spawn output and $DATA/$ID/slot-provision-spawn.*.json")" >>"$STATE/$ID.status"
+  if [ -n "${SPAWN_SELECTED_BASE_SHA:-}" ] && [ -n "$SPAWN_BASE_DEFAULT" ]; then
+    local_target="origin/$SPAWN_BASE_DEFAULT"
+    if [ "$SPAWN_SOURCE_KIND" = reconciled-successor ]; then
+      local_target=$FM_RS_SOURCE_REF
+    elif [ "$SPAWN_SELECTED_BASE_SHA" != "$SPAWN_BASE_SHA" ]; then
+      local_target="refs/heads/$SPAWN_LOCAL_DEFAULT"
+    fi
+    printf 'local-only source: local=%s@%s origin=%s@%s selected=%s@%s%s\n' \
+      "$SPAWN_LOCAL_DEFAULT" "$SPAWN_LOCAL_SHA" "$SPAWN_BASE_DEFAULT" "$SPAWN_BASE_SHA" "$local_target" "$SPAWN_SELECTED_BASE_SHA" \
+      "${SPAWN_SOURCE_KIND:+ kind=$SPAWN_SOURCE_KIND}"
   fi
-  echo "error: assigned copy $WT and endpoint $T retained; no worker admitted" >&2
-  exit 1
-}
+fi
 if [ "$RELAUNCH" -eq 1 ]; then
   SLOT_SOURCE_REF=$(fm_meta_get "$RELAUNCH_META" slot_source_ref)
   if [ -n "$SLOT_SOURCE_REF" ]; then
@@ -7334,222 +6973,136 @@ if [ "$RELAUNCH" -eq 1 ]; then
     }
   fi
 fi
-FM_SLOT_SPAWN_PID=$$
-# A fresh spawn proves each copy idle BEFORE anything is written to it (no detach, no ref, no checkout: only
-# bin/fm-slot-provision-lib.sh fm_slot_prove_idle may decide to skip), and a copy it cannot prove is leased in
-# place, with nothing written to it, while another is taken. Only a proven copy is prepared and moved. A relaunch
-# keeps the copy its task's work lives in, so it never skips: a copy in doubt is refused and retained.
-while :; do
-spawn_validate_local_base "$WT" || exit 1
 SLOT_GOVERNED=0
 SLOT_FRESH_BASE=0
 SLOT_ADOPT=0
-if [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ]; then
-  if fm_slot_required "$PROJ_ABS" "$WT"; then
-    fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} >/dev/null 2>&1 || {
-      SLOT_GOVERNED=1
-      BRANCH=${BRANCH:-fm/$ID}
-      fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} || true
+[ "$KIND" = secondmate ] || spawn_validate_local_base "$WT" || exit 1
+if [ "$SPAWN_ACQUIRE_DONE" = 1 ]; then
+  SLOT_GOVERNED=$FM_SLOT_GOVERNED
+  [ "$SLOT_GOVERNED" = 0 ] || BRANCH=${BRANCH:-fm/$ID}
+elif [ "$KIND" != secondmate ]; then
+  if python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+    --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action check-required ||
+    { [ "$RELAUNCH" -eq 1 ] && grep -q '^slot_manifest=' "$RELAUNCH_META"; }; then
+    SLOT_GOVERNED=1
+    if [ "$RELAUNCH" -eq 1 ]; then
+      while IFS= read -r owned_path; do SLOT_OWNED_PATHS+=("$owned_path"); done < <(sed -n 's/^slot_owned_path=//p' "$RELAUNCH_META")
+    fi
+    if [ "${#SLOT_OWNED_PATHS[@]}" -eq 0 ]; then
+      echo 'error: governed slot provisioning requires --owned-path <tracked-path> (repeatable)' >&2
       spawn_slot_refused
+    fi
+    scope_args=()
+    for owned_path in "${SLOT_OWNED_PATHS[@]}"; do scope_args+=(--owned-path "$owned_path"); done
+    python3 "$SCRIPT_DIR/fm_copy_custody.py" validate-scope "${scope_args[@]}" || spawn_slot_refused
+    BRANCH=${BRANCH:-fm/$ID}
+    if [ "$RELAUNCH" -eq 0 ]; then
+      SLOT_FRESH_BASE=1
+      python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+        --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action prepare-base >/dev/null || spawn_slot_refused
+    elif [ "$RELAUNCH_RELOCATING" = 0 ] && grep -q '^slot_manifest=' "$RELAUNCH_META" &&
+      [ "$(fm_meta_get "$RELAUNCH_META" recovery)" != slot-provision-refused ]; then
+      SLOT_ADOPT=1
+    elif [ "$(fm_meta_get "$RELAUNCH_META" recovery)" = slot-provision-refused ]; then
+      prepared_head=$(fm_meta_get "$RELAUNCH_META" slot_prepared_head)
+      if [ -n "$prepared_head" ]; then
+        python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+          --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action resume-prepared \
+          --branch "$BRANCH" --prepared-head "$prepared_head" || spawn_slot_refused
+      else
+        SLOT_FRESH_BASE=1
+        if [ -z "$SLOT_SOURCE_REF" ]; then
+          SPAWN_FRESH_SOURCE=1
+          [ "$BACKEND" = orca ] || spawn_fetch_base_evidence
+          spawn_validate_local_base "$WT" || spawn_slot_refused
+        fi
+        python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+          --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action prepare-base >/dev/null || spawn_slot_refused
+        if [ "$SPAWN_FRESH_SOURCE" = 0 ]; then
+          [ -n "${FM_SLOT_ENDPOINT_PID:-}" ] || FM_SLOT_ENDPOINT_PID=$(spawn_pane_pid)
+          python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+            --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action move-forward \
+            --base-sha "$SLOT_SOURCE_SHA" ${FM_SLOT_ENDPOINT_PID:+--allowed-pid "$FM_SLOT_ENDPOINT_PID"} || spawn_slot_refused
+          SLOT_FRESH_BASE=0
+        fi
+      fi
+    fi
+  elif [ "$RELAUNCH" -eq 1 ] && [ "${#SLOT_OWNED_PATHS[@]}" -gt 0 ]; then
+    echo "error: --relaunch accepts --owned-path only to scope a governed task with no recorded slot scope" >&2
+    exit 1
+  fi
+  if [ "$RELAUNCH" -eq 0 ] || [ "$SLOT_FRESH_BASE" = 1 ]; then
+    freshen_spawn_worktree_base "$WT" "$BASE_BRANCH" || {
+      [ "$SLOT_GOVERNED" = 0 ] || spawn_slot_refused
+      exit 1
     }
   fi
-  SPAWN_PROVEN_COPY=
-  # The idle proof vets reuse of a Treehouse pool slot. A fresh Orca worktree was created by this spawn and is no pool
-  # slot, so the proof does not run on it (freshen_spawn_worktree_base moves it).
-  if [ "$BACKEND" != orca ]; then
-    FM_SLOT_PANE_PID=$(spawn_pane_pid)
-    spawn_proof_rc=0
-    spawn_resolve_move_target "$WT" "$BASE_BRANCH" &&
-      fm_slot_prove_idle "$WT" "$SPAWN_MOVE_EXPECTED" "$PROJ_ABS" || spawn_proof_rc=$?
-    if [ "$spawn_proof_rc" != 0 ]; then
-      spawn_try_skip "$spawn_proof_rc" && continue
-      if fm_slot_required "$PROJ_ABS" "$WT"; then
-        SLOT_GOVERNED=1
-        BRANCH=${BRANCH:-fm/$ID}
-        spawn_slot_refused
-      fi
-      # An unknown (could not tell) is never skipped past: the copy is leased where it stands and the spawn is refused.
-      spawn_hold_and_refuse "${FM_SLOT_SKIP_REASON:-unknown}"
-    fi
-    SPAWN_PROVEN_COPY=$WT
-  fi
-fi
-if [ "$KIND" != secondmate ] && { fm_slot_required "$PROJ_ABS" "$WT" || { [ "$RELAUNCH" -eq 1 ] && grep -q '^slot_manifest=' "$RELAUNCH_META"; }; }; then
-  SLOT_GOVERNED=1
-  if [ "$RELAUNCH" -eq 1 ]; then
-    while IFS= read -r owned_path; do SLOT_OWNED_PATHS+=("$owned_path"); done < <(sed -n 's/^slot_owned_path=//p' "$RELAUNCH_META")
-  fi
-  fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} || spawn_slot_refused
-  BRANCH=${BRANCH:-fm/$ID}
-  if [ "$RELAUNCH" -eq 0 ]; then
-    SLOT_FRESH_BASE=1
-    fm_slot_prepare_base "$PROJ_ABS" "$WT" "$ID" || spawn_slot_refused
-  elif fm_slot_adopt_route "$RELAUNCH_META" "$RELAUNCH_RELOCATING"; then
-    # The task's own recorded manifest is adopted, never re-provisioned (Main 115, rule S): nothing is
-    # prepared, moved or declared here, and the decision is taken once below.
-    SLOT_ADOPT=1
-  elif [ "$(fm_meta_get "$RELAUNCH_META" recovery)" = slot-provision-refused ]; then
-    prepared_head=$(fm_meta_get "$RELAUNCH_META" slot_prepared_head)
-    if [ -n "$prepared_head" ]; then
-      fm_slot_resume_prepared "$PROJ_ABS" "$WT" "$ID" "$BRANCH" "$prepared_head" || spawn_slot_refused
-    else
-      # No agent was admitted and preparation itself had not completed.
-      # Finish the original fresh-base contract without resetting old refs.
-      SLOT_FRESH_BASE=1
-      if [ -z "$SLOT_SOURCE_REF" ]; then
-        SPAWN_FRESH_SOURCE=1
-        [ "$BACKEND" = orca ] || spawn_fetch_base_evidence
-        spawn_validate_local_base "$WT" || spawn_slot_refused
-      fi
-      fm_slot_prepare_base "$PROJ_ABS" "$WT" "$ID" || spawn_slot_refused
-      if [ "$SPAWN_FRESH_SOURCE" = 0 ]; then
-        # No worker was admitted and no prepared branch existed. Finish that
-        # original immutable local plan, not a newly derived origin baseline.
-        fm_slot_move_forward "$WT" "$SLOT_SOURCE_SHA" "$PROJ_ABS" || spawn_slot_refused
-        SLOT_FRESH_BASE=0
-      fi
-    fi
-  fi
-elif [ "$RELAUNCH" -eq 1 ] && [ "${#SLOT_OWNED_PATHS[@]}" -gt 0 ]; then
-  echo "error: --relaunch accepts --owned-path only to scope a governed task with no recorded slot scope" >&2
-  exit 1
-fi
-if [ "$KIND" != secondmate ] && { [ "$RELAUNCH" -eq 0 ] || [ "$SLOT_FRESH_BASE" = 1 ]; }; then
-  freshen_spawn_worktree_base "$WT" "$BASE_BRANCH" || {
-    rc=$?
-    spawn_try_skip "$rc" && continue
-    if [ "$RELAUNCH" -eq 0 ] && [ "$SLOT_GOVERNED" = 0 ] && [ "$BACKEND" != orca ]; then
-      # The move began and a check failed, or the doubt is an unknown: the copy is leased where it stands, recorded, and
-      # the spawn is refused. It is never left for the pane close to return and reset (Main 1886 CUT).
-      if [ "$SPAWN_APPLY_FAILED" = 1 ]; then spawn_hold_and_refuse changed_during_move; fi
-      spawn_hold_and_refuse "${FM_SLOT_SKIP_REASON:-unknown}"
-    fi
-    [ "$SLOT_GOVERNED" = 0 ] || spawn_slot_refused
-    exit 1
-  }
-fi
-break
-done
-# Freshness can introduce the project owner after the initial classification.
-# Keep early governance sticky (including when freshness removes its owner),
-# but require the same explicit scope and preparation for a newly governed copy.
-if [ "$KIND" != secondmate ] && [ "$SLOT_GOVERNED" = 0 ] && fm_slot_required "$PROJ_ABS" "$WT"; then
-  SLOT_GOVERNED=1
-  fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} || spawn_slot_refused
-  BRANCH=${BRANCH:-fm/$ID}
-  fm_slot_prepare_base "$PROJ_ABS" "$WT" "$ID" || spawn_slot_refused
-fi
-# Stop this attempt's own helper before any checkout restore, lock release or
-# refusal record. The attempt directory is private to this spawn: the claim is
-# created exclusively, so a helper that has not started can never start, and a
-# started helper's provisioner runs in the process group it recorded itself.
-spawn_slot_cancel_helper() { # <attempt-dir>
-  local attempt=$1 job pid pgid target i
-  if (set -C; : >"$attempt/claim") 2>/dev/null; then
-    return 0
-  fi
-  : >"$attempt/cancel" || return 1
-  if IFS= read -r job <"$attempt/job" 2>/dev/null && [ -n "$job" ] && [ "${job#*[!0-9]}" = "$job" ]; then
-    pgid=$(ps -o pgid= -p "$job" 2>/dev/null | tr -d ' ')
-    target=-$job
-    [ -z "$pgid" ] || [ "$pgid" = "$job" ] || target=$job
-    if kill -0 -- "$target" 2>/dev/null; then
-      kill -TERM -- "$target" 2>/dev/null
-      for i in $(seq 1 50); do
-        kill -0 -- "$target" 2>/dev/null || break
-        sleep 0.1
-      done
-      kill -KILL -- "$target" 2>/dev/null
-      for i in $(seq 1 50); do
-        kill -0 -- "$target" 2>/dev/null || break
-        sleep 0.1
-      done
-      ! kill -0 -- "$target" 2>/dev/null || return 1
-    fi
-  fi
-  for i in $(seq 1 50); do
-    [ ! -f "$attempt/result" ] || return 0
-    if IFS= read -r pid <"$attempt/claim" 2>/dev/null && [ -n "$pid" ] && [ "${pid#*[!0-9]}" = "$pid" ] &&
-      ! kill -0 "$pid" 2>/dev/null; then
-      return 0
-    fi
-    sleep 0.1
-  done
-  return 1
-}
-spawn_slot_run_in_pane() { # <project> <report> <provisioner> <arg>...
-  local project=$1 report=$2 attempt script claim job cancel result rc started stop=
-  shift 2
-  attempt=$(umask 077; mktemp -d "$DATA/$ID/.slot-provision.XXXXXX") || return 1
-  script="$attempt/run" claim="$attempt/claim" job="$attempt/job" cancel="$attempt/cancel" result="$attempt/result"
-  {
-    # shellcheck disable=SC2016 # The acquired Bash records its own identity and status.
-    printf 'set +e\numask 077\nset -C\n{ printf '\''%%s\\n'\'' "$$" >%q; } 2>/dev/null || exit 0\nset +C -m\n' "$claim"
-    # shellcheck disable=SC2016 # The job's shell records its own process group and PATH.
-    printf '/bin/sh -c '\''printf "%%s\\n" "$$" >"$1.part" && mv -- "$1.part" "$1" && [ ! -e "$2" ] && cd -- "$3" && PATH="$4:$PATH" && shift 4 && PYTHONDONTWRITEBYTECODE=1 exec python3 "$@"'\'' sh %q %q %q %q' \
-      "$job" "$cancel" "$project" "$project/.venv/bin"
-    printf ' %q' "$@"
-    # shellcheck disable=SC2016 # The acquired Bash records its own exit status.
-    printf ' </dev/null >%q 2>&1 &\nslot_job=$!\nwait "$slot_job"\nslot_rc=$?\nprintf '\''%%s\\n'\'' "$slot_rc" >%q\nmv -- %q %q\n' \
-      "$report" "$result.part" "$result.part" "$result"
-  } >"$script" || return 1
-  # This is an agent-free acquired shell, not a lifecycle command to a worker.
-  # Running here makes its get/bash cwd holders real ancestors of the actual
-  # provisioner; no PID exclusions or ownership policy are changed. The shell
-  # must start the helper within the no-progress budget, and the attempt ends
-  # at the absolute extreme; either stop cancels only this attempt's helper.
-  started=$SECONDS
-  if spawn_send_text_line "$WT_TARGET" "bash -- $(shell_quote "$script")"; then
-    while [ ! -f "$result" ]; do
-      if ! fm_backend_target_exists "$BACKEND" "$T" "$W"; then
-        stop="assigned endpoint $T became unreadable before provisioning completed"
-      elif [ $((SECONDS - started)) -ge "$SPAWN_ACQUIRE_CEILING" ]; then
-        stop="provisioning reached the absolute extreme ${SPAWN_ACQUIRE_CEILING}s"
-      elif [ ! -e "$claim" ] && [ $((SECONDS - started)) -ge "$SPAWN_ACQUIRE_STALL" ]; then
-        stop="the acquired shell did not start provisioning within ${SPAWN_ACQUIRE_STALL}s"
-      fi
-      [ -z "$stop" ] || break
-      sleep 1
-    done
-  else
-    stop="could not submit assigned-copy provisioning to $T"
-  fi
-  if [ -n "$stop" ]; then
-    if ! spawn_slot_cancel_helper "$attempt"; then
-      SPAWN_SLOT_UNQUIESCED=1
-      echo "error: $stop, and its helper in $attempt could not be confirmed stopped; refused without restoring the assigned checkout; report: $report" >&2
+  if [ "$SLOT_GOVERNED" = 0 ] && python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+    --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action check-required; then
+    SLOT_GOVERNED=1
+    if [ "${#SLOT_OWNED_PATHS[@]}" -eq 0 ]; then
+      echo 'error: governed slot provisioning requires --owned-path <tracked-path> (repeatable)' >&2
       spawn_slot_refused
     fi
-    rm -rf -- "$attempt"
-    echo "error: $stop; its helper is stopped and no worker admitted; report: $report" >&2
-    return 1
+    scope_args=()
+    for owned_path in "${SLOT_OWNED_PATHS[@]}"; do scope_args+=(--owned-path "$owned_path"); done
+    python3 "$SCRIPT_DIR/fm_copy_custody.py" validate-scope "${scope_args[@]}" || spawn_slot_refused
+    BRANCH=${BRANCH:-fm/$ID}
+    python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+      --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action prepare-base >/dev/null || spawn_slot_refused
   fi
-  IFS= read -r rc <"$result" || rc=invalid
-  rm -rf -- "$attempt"
-  case "$rc" in
-    ''|*[!0-9]*) echo 'error: assigned-copy provisioner completion status is invalid' >&2; return 1 ;;
-  esac
-  [ "$rc" -le 255 ] || { echo 'error: assigned-copy provisioner completion status is out of range' >&2; return 1; }
-  return "$rc"
-}
-[ "$RELAUNCH" -eq 0 ] || ! fm_slot_primary_route_allowed "$RELAUNCH_META" || FM_SLOT_PRIMARY_PROVISIONER=1
+fi
+
 if [ "$SLOT_GOVERNED" = 1 ] && [ "$SLOT_ADOPT" = 1 ]; then
-  fm_slot_adopt_check "$PROJ_ABS" "$WT" "$ID" "$BRANCH" "$RELAUNCH_META" "$STATE" || spawn_slot_refused
-  fm_slot_drift_report "$WT" "$ID" "$BRANCH" "$FM_SLOT_BASE_SHA" "${SLOT_OWNED_PATHS[@]}"
+  adopt_json=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" check-relaunch-slot --home "$FM_HOME" --state-dir "$STATE" \
+    --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --branch "$BRANCH" --adopt --json) || spawn_slot_refused
+  FM_SLOT_MANIFEST=$(fm_meta_get "$RELAUNCH_META" slot_manifest)
+  FM_SLOT_BASE_SHA=$(printf '%s' "$adopt_json" | jq -r '.base_sha // empty')
+  FM_SLOT_BASE_REF=$(fm_meta_get "$RELAUNCH_META" slot_source_ref)
+  FM_SLOT_PROVISIONED=1
+  FM_SLOT_ADOPTED=1
   render_launch_brief || exit 1
 elif [ "$SLOT_GOVERNED" = 1 ]; then
-  # A relaunch that provisions a manifest on its own copy asks the adoption's custody owner first: a clean copy another
-  # task holds is refused by name and the provisioner is not run (D7 (e)). A fresh spawn and a relocation keep their routes.
-  [ "$RELAUNCH" -eq 0 ] || [ "$RELAUNCH_RELOCATING" = 1 ] ||
-    fm_slot_provision_custody "$PROJ_ABS" "$WT" "$ID" "$RELAUNCH_META" "$STATE" || spawn_slot_refused
-  if [ "$SPAWN_SOURCE_KIND" = reconciled-successor ]; then
-    # Fresh admission and retained relaunch both carry the same tuple.
-    FM_SLOT_SOURCE_KIND=reconciled-successor
-    FM_SLOT_SOURCE_DECLARATION_SHA256=$FM_RS_DECL_SHA256
-    FM_SLOT_SOURCE_EVIDENCE_SHA256=$FM_RS_EVIDENCE_SHA256
+  if [ "$RELAUNCH" -eq 1 ] && [ "$RELAUNCH_RELOCATING" != 1 ]; then
+    python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+      --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action check-custody || spawn_slot_refused
   fi
-  fm_slot_provision spawn_slot_run_in_pane "$PROJ_ABS" "$WT" "$ID" "$BRANCH" \
-    "$DATA/$ID/slot-provision-spawn.${BASHPID:-$$}.json" "$SLOT_SOURCE_REF" "$SLOT_SOURCE_SHA" "${SLOT_OWNED_PATHS[@]}" || spawn_slot_refused
+  prov_prepared_file="$DATA/$ID/.slot-prepared-head.${BASHPID:-$$}"
+  rm -f -- "$prov_prepared_file"
+  prov_args=(
+    provision-slot
+    --project "$PROJ_ABS"
+    --worktree "$WT"
+    --task "$ID"
+    --branch "${BRANCH:-fm/$ID}"
+    --report-path "$DATA/$ID/slot-provision-spawn.${BASHPID:-$$}.json"
+    --prepared-head-file "$prov_prepared_file"
+    --require-governed
+    --source-kind "${SPAWN_SOURCE_KIND:-local-default}"
+    --json
+  )
+  [ "$RELAUNCH" -eq 0 ] || [ "$(fm_meta_get "$RELAUNCH_META" recovery)" = slot-provision-refused ] || prov_args+=(--relaunch-primary-allowed)
+  [ -z "$BASE_BRANCH" ] || prov_args+=(--base-branch "$BASE_BRANCH")
+  if [ -n "$SLOT_SOURCE_REF" ]; then
+    prov_args+=(--source-ref "$SLOT_SOURCE_REF" --base-sha "$SLOT_SOURCE_SHA")
+    if [ "${SPAWN_SOURCE_KIND:-local-default}" = reconciled-successor ]; then
+      prov_args+=(--source-declaration-sha256 "$FM_RS_DECL_SHA256" --source-evidence-sha256 "$FM_RS_EVIDENCE_SHA256")
+    fi
+  fi
+  for owned_path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
+    prov_args+=(--owned-path "$owned_path")
+  done
+  prov_rc=0
+  prov_json=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" "${prov_args[@]}") || prov_rc=$?
+  if [ -s "$prov_prepared_file" ]; then
+    FM_SLOT_PREPARED_HEAD=$(cat "$prov_prepared_file" 2>/dev/null || true)
+  fi
+  rm -f -- "$prov_prepared_file"
+  [ "$prov_rc" -eq 0 ] || spawn_slot_refused
+  FM_SLOT_MANIFEST=$(printf '%s' "$prov_json" | jq -r '.manifest_path // empty')
+  FM_SLOT_BASE_SHA=$(printf '%s' "$prov_json" | jq -r '.base_sha // empty')
+  [ -z "$SLOT_SOURCE_REF" ] || FM_SLOT_BASE_REF=$SLOT_SOURCE_REF
+  FM_SLOT_PROVISIONED=1
   render_launch_brief || exit 1
 fi
 
@@ -7726,163 +7279,15 @@ exclude_path() {
   mkdir -p "$(dirname "$EXCL")"
   grep -qxF "$rel" "$EXCL" 2>/dev/null || echo "$rel" >>"$EXCL"
 }
-# The identity of a launch artifact for the edit check: a regular file by its bytes, a symlink by its target text.
-spawn_wiring_sha() { # <path>: type, mode and bytes (a symlink by its target text), so a mode-only edit is an edit
-  python3 - "$1" <<'PY'
-import hashlib, os, stat, sys
-path = sys.argv[1]
-info = os.lstat(path)
-if stat.S_ISLNK(info.st_mode):
-    body = b"link:" + os.fsencode(os.readlink(path))
-elif stat.S_ISREG(info.st_mode):
-    with open(path, "rb") as handle:
-        body = handle.read()
-else:
-    body = b"other"
-print("%s:%o:%o" % (hashlib.sha256(body).hexdigest(), stat.S_IFMT(info.st_mode), stat.S_IMODE(info.st_mode)))
-PY
-}
 SPAWN_KEPT_SETTINGS=
-# The worker's kept settings are not lost to the fresh wiring: their hook and permission entries stay effective beside it.
-# Firstmate's own previous entries (busy and guard hooks of this task) are dropped from the kept side so they do not
-# pile up; no other key of the worker's file is carried into the active file, so an override such as disableAllHooks
-# or an env entry is never applied, and the mode is restored. The kept copy itself stays byte for byte at its kept path.
-# A kept file that does not parse stays byte for byte at its kept path and the report says so; the base for the merge is then
-# the most recent parseable version the launch can establish: the version staged in the index, else the committed one, so a
-# protection of a tracked file stays effective beside the fresh wiring (D1); an ignored file has no such version, so the fresh
-# wiring is written without it and the protections that exist only in the unparseable bytes are not effective.
-spawn_merge_kept_settings() { # <kept-path> <active-path>
-  python3 - "$1" "$2" "$ID" "$WT" <<'PY' || return 1
-import json, os, stat, subprocess, sys
-kept, active, task, worktree = sys.argv[1:5]
-try:
-    with open(kept, encoding="utf-8") as handle:
-        old = json.load(handle)
-    if not isinstance(old, dict):
-        raise ValueError("not a JSON object")
-except (OSError, ValueError) as exc:
-    old = None
-    source = ""
-    rel = os.path.relpath(active, worktree)
-    for ref in (":" + rel, "HEAD:" + rel):
-        shown = subprocess.run(["git", "-C", worktree, "show", ref], capture_output=True, stdin=subprocess.DEVNULL)
-        if shown.returncode != 0:
-            continue
-        try:
-            candidate = json.loads(shown.stdout.decode("utf-8"))
-        except ValueError:
-            continue
-        if isinstance(candidate, dict):
-            old, source = candidate, ("the version staged in the index" if ref.startswith(":") else "the committed version")
-            break
-    if old is None:
-        print("the kept settings %s do not parse (%s): they stay byte for byte at that path, the fresh wiring is written without them, and protections that exist only in those bytes are NOT effective" % (kept, exc), file=sys.stderr)
-        sys.exit(0)
-    print("the kept settings %s do not parse (%s): they stay byte for byte at that path; the hook and permission entries of %s stay effective beside the fresh wiring, and protections that exist only in the unparseable bytes are NOT effective" % (kept, exc, source), file=sys.stderr)
-with open(active, encoding="utf-8") as handle:
-    fresh = json.load(handle)
-ours = ("fm-busy-event.sh", "fm-jev-guard-hook.sh")
-def foreign(entry):
-    hooks = entry.get("hooks") if isinstance(entry, dict) else None
-    if not isinstance(hooks, list):
-        return True
-    return not all(isinstance(h, dict) and any(m in str(h.get("command", "")) for m in ours) and task in str(h.get("command", "")) for h in hooks)
-merged = dict(fresh)
-merged_hooks = dict(old.get("hooks") if isinstance(old.get("hooks"), dict) else {})
-for event, entries in (fresh.get("hooks") or {}).items():
-    kept_entries = [e for e in merged_hooks.get(event, []) if foreign(e)] if isinstance(merged_hooks.get(event, []), list) else []
-    merged_hooks[event] = kept_entries + entries
-merged["hooks"] = merged_hooks
-rules = old.get("permissions") if isinstance(old.get("permissions"), dict) else {}
-rules = {k: rules[k] for k in ("allow", "deny", "ask") if k in rules}
-if rules:
-    merged["permissions"] = rules
-with open(active, "w", encoding="utf-8") as handle:
-    json.dump(merged, handle, separators=(",", ":"))
-    handle.write("\n")
-os.chmod(active, stat.S_IMODE(os.stat(kept).st_mode))
-print("merged the worker's kept hook and permission entries into the fresh wiring at %s; its other keys are not carried over" % active, file=sys.stderr)
-PY
-}
-# state/<id>.wiring-sha records each worktree launch artifact as it was written. A relaunch into the same copy that
-# finds one differing from its record, or with no record, keeps the original beside it under a collision-safe name,
-# excluded from Git, and says where; an artifact still equal to its record is regenerated without a kept copy.
-spawn_keep_edited_wiring() { # <prior-harness>
-  local harness path rel want got kept n
-  harness=$(fm_control_harness_family "$1") || return 0
-  while IFS= read -r path; do
-    case "$path" in "$WT"/*) ;; *) continue ;; esac
-    [ -e "$path" ] || [ -L "$path" ] || continue
-    rel=${path#"$WT"/}
-    got=$(spawn_wiring_sha "$path") || return 1
-    want=$(awk -v r="$rel" '$2 == r { v = $1 } END { print v }' "$STATE_REAL/$ID.wiring-sha" 2>/dev/null || true)
-    if [ -n "$want" ] && [ "$want" = "$got" ]; then
-      # Unchanged since written. A settings file that already carries the worker's merged entries is the base for
-      # the next merge, so those entries survive the regeneration; no new kept copy is needed (the first one stays).
-      if [ "$rel" = .claude/settings.local.json ] &&
-        [ "$(awk -v r="$rel" '$2 == r { v = $3 } END { print v }' "$STATE_REAL/$ID.wiring-sha" 2>/dev/null)" = merged ]; then
-        cp -p -- "$path" "$STATE_REAL/$ID.settings-merge-base" || return 1
-        SPAWN_KEPT_SETTINGS=$STATE_REAL/$ID.settings-merge-base
-      fi
-      continue
-    fi
-    n=0
-    kept="$path.fm-kept.$(date +%s).$n"
-    while [ -e "$kept" ] || [ -L "$kept" ]; do n=$((n + 1)); kept="$path.fm-kept.$(date +%s).$n"; done
-    cp -pP -- "$path" "$kept" || return 1
-    [ "$(spawn_wiring_sha "$kept")" = "$got" ] || return 1
-    [ "$rel" != .claude/settings.local.json ] || SPAWN_KEPT_SETTINGS=$kept
-    exclude_path "${kept#"$WT"/}"
-    echo "kept the worker's edited launch artifact $rel byte for byte at ${kept#"$WT"/}; the fresh wiring is written beside it" >&2
-    # Only the settings file is merged, so the edits of any other launch artifact are set aside and recoverable but not
-    # effective; say so once, loudly, so no edited protection is lost silently (Main 3659).
-    if [ "$rel" != .claude/settings.local.json ]; then
-      if [ -z "$want" ]; then
-        # No launch record exists to say whether the worker edited it, so no edit is claimed.
-        echo "kept aside; no prior launch record to compare: $rel is set aside at $kept and the regenerated $rel replaced it" >&2
-      else
-        echo "WARNING: the worker's edits to $rel are set aside at $kept and are no longer active; the regenerated $rel replaced them" >&2
-      fi
-    fi
-  done <<EOF
-$(fm_control_harness_wiring_paths "$harness" "$WT" "$STATE_REAL" "$ID" "$KIND")
-EOF
-}
-spawn_record_wiring() {
-  local path rel
-  : >"$STATE_REAL/$ID.wiring-sha.tmp" || return 0
-  while IFS= read -r path; do
-    case "$path" in "$WT"/*) ;; *) continue ;; esac
-    [ -e "$path" ] || [ -L "$path" ] || continue
-    rel=${path#"$WT"/}
-    # A merged settings file carries the worker's own entries: its record says so, so the next relaunch merges from it.
-    if [ -n "$SPAWN_KEPT_SETTINGS" ] && [ "$rel" = .claude/settings.local.json ]; then
-      printf '%s %s merged\n' "$(spawn_wiring_sha "$path")" "$rel" >>"$STATE_REAL/$ID.wiring-sha.tmp"
-      continue
-    fi
-    printf '%s %s\n' "$(spawn_wiring_sha "$path")" "$rel" >>"$STATE_REAL/$ID.wiring-sha.tmp"
-  done <<EOF
-$(fm_control_harness_wiring_paths "$(fm_control_harness_family "$HARNESS" 2>/dev/null || true)" "$WT" "$STATE_REAL" "$ID" "$KIND")
-EOF
-  mv -f -- "$STATE_REAL/$ID.wiring-sha.tmp" "$STATE_REAL/$ID.wiring-sha" 2>/dev/null || rm -f -- "$STATE_REAL/$ID.wiring-sha.tmp"
-}
 if [ "$RELAUNCH" -eq 1 ]; then
-  # The fresh copy of a relocation is not firstmate's yet: this is the one place
-  # that overwrites and deletes harness files in it, so the check that none of
-  # them is somebody else's runs here, at the mutation, not only when the proof
-  # first ran.
   if [ "$RELAUNCH_RELOCATING" = 1 ]; then
-    fm_control_worktree_wiring_free "$WT" "$STATE_REAL" "$ID" || exit 1
+    python3 "$SCRIPT_DIR/fm_copy_custody.py" wiring-free --worktree "$WT" --state-dir "$STATE_REAL" --task "$ID" || exit 1
   fi
-  # Retire the previous incarnation's per-task harness wiring before arming the
-  # new one. Without this, a harness switch would leave the old adapter's hook
-  # files and turn-end token registry entries behind, and even a same-harness
-  # relaunch would orphan the retired busy generation's token
-  # (bin/fm-control-lib.sh owns where those artifacts live).
-  # An adopted relaunch resumes the worker's own copy, so a launch artifact the worker edited since the last launch
-  # (its settings, its plugin) is kept byte for byte beside the fresh wiring instead of being deleted with it.
   if [ "$SLOT_ADOPT" = 1 ]; then
-    spawn_keep_edited_wiring "$RELAUNCH_PRIOR_HARNESS" || {
+    SPAWN_KEPT_SETTINGS=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" keep-edited-wiring \
+      --harness "$RELAUNCH_PRIOR_HARNESS" --worktree "$WT" --state-dir "$STATE_REAL" \
+      --task "$ID" --kind "$KIND") || {
       echo "error: could not keep the worker's edited launch artifacts for task $ID; refusing to replace them" >&2
       exit 1
     }
@@ -8185,7 +7590,9 @@ BUSY_GEN=
       printf '{%s}\n' "$hooks_json" >"$WT/.claude/settings.local.json"
       exclude_path '.claude/settings.local.json'
       if [ -n "$SPAWN_KEPT_SETTINGS" ]; then
-        spawn_merge_kept_settings "$SPAWN_KEPT_SETTINGS" "$WT/.claude/settings.local.json" || exit 1
+        python3 "$SCRIPT_DIR/fm_copy_custody.py" merge-kept-settings \
+          --kept "$SPAWN_KEPT_SETTINGS" --active "$WT/.claude/settings.local.json" \
+          --task "$ID" --worktree "$WT" || exit 1
       fi
     fi
     ;;
@@ -8596,7 +8003,9 @@ EOF
     fi
     ;;
   esac
-[ "$KIND" = secondmate ] || spawn_record_wiring
+[ "$KIND" = secondmate ] || python3 "$SCRIPT_DIR/fm_copy_custody.py" record-wiring \
+  --harness "$HARNESS" --worktree "$WT" --state-dir "$STATE_REAL" --task "$ID" --kind "$KIND" \
+  ${SPAWN_KEPT_SETTINGS:+--merged-settings}
 
 # Per-task Git hooks for local credential checks and AI trailer stripping.
 # Installed for every kind, including secondmate; keeping trailers disables
@@ -8885,7 +8294,7 @@ if [ "$RELAUNCH" -eq 1 ]; then
     exit 1
   fi
   RELAUNCH_REPLACEMENT_PENDING=0
-  SPAWN_SLOT_CLAIMED=0
+  SPAWN_RELOCATE_NEWLY_LEASED=0
   SPAWN_META_PUBLISH_STARTED=0
   SPAWN_META_TMP=
 fi
@@ -9651,11 +9060,12 @@ sleep 0.3
 # The copy that was checked is the copy the worker starts in: the adopted slot is judged once more after everything
 # slow (brief, skill selection, wiring) and immediately before the launch is delivered.
 if [ "$SLOT_ADOPT" = 1 ]; then
-  FM_SLOT_ADOPT_WIRED=1
-  fm_slot_adopt_check "$PROJ_ABS" "$WT" "$ID" "$BRANCH" "$RELAUNCH_META" "$STATE" || spawn_slot_refused
+  python3 "$SCRIPT_DIR/fm_copy_custody.py" check-relaunch-slot --home "$FM_HOME" --state-dir "$STATE" \
+    --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --branch "$BRANCH" --adopt --wired --json >/dev/null || spawn_slot_refused
 elif [ "$SLOT_GOVERNED" = 1 ] && [ "$RELAUNCH" -eq 1 ] && [ "$RELAUNCH_RELOCATING" != 1 ]; then
   # The provisioning route's custody, judged once more immediately before the launch is delivered (D7 (e)).
-  fm_slot_provision_custody "$PROJ_ABS" "$WT" "$ID" "$RELAUNCH_META" "$STATE" || spawn_slot_refused
+  python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+    --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action check-custody || spawn_slot_refused
 fi
 spawn_send_or_abort "launch command" spawn_send_literal "$T" ". $(shell_quote "$LAUNCH_FILE")"
 sleep 0.3
@@ -9845,5 +9255,4 @@ if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RELAUNCH" -eq 0 ]; then
     ) </dev/null >/dev/null 2>&1 &
   fi
 fi
-spawn_report_leased_copies
 echo "spawned $ID harness=$HARNESS kind=$KIND$SPAWN_DELIVERY window=$META_WINDOW worktree=$WT$SPAWN_ACCOUNT"

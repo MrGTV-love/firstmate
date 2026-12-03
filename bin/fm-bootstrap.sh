@@ -1337,7 +1337,7 @@ backlog_record_reconcile() {
       return 2
     fi
     label=$(basename "$marker" .backlog-close)
-    if fm_teardown_return_pending "$STATE" "$label"; then
+    if python3 -I "$SCRIPT_DIR/fm_copy_custody.py" owes-slot --home "$FM_HOME" --state-dir "$STATE" --task "$label" >/dev/null 2>&1; then
       echo "BACKLOG_RECONCILE: $label: its teardown still owes a pool slot return; leaving the recorded close for the teardown retry"
       continue
     fi

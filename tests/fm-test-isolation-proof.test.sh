@@ -295,7 +295,7 @@ test_family_pool_candidates_exclude_inherited_other_family_scripts() {
   local fam listed moved
   for fam in standalone pr-forge backend-dispatch; do
     listed=$(bash "$PROOF" --pool "$fam" --list) || fail "--pool $fam --list failed"
-    for moved in fm-spawn-real-treehouse.test.sh fm-spawn-acquisition-real-treehouse.test.sh fm-control-relaunch-real-treehouse.test.sh fm-teardown-pool-real-treehouse.test.sh; do
+    for moved in fm-spawn-real-treehouse.test.sh fm-control-relaunch-real-treehouse.test.sh fm-teardown-pool-real-treehouse.test.sh; do
       assert_not_contains "$listed" "tests/$moved" \
         "isolation proof pool $fam must not pull in inherited $moved from family real-treehouse"
     done

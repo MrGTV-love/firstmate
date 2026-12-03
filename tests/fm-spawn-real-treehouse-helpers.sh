@@ -41,6 +41,24 @@ make_real_pool_case() {
   install_real_treehouse
 }
 
+# assert_leased_to_task <slot> <id> <label>: the pool state shows <slot> leased to this home's task, under the holder
+# `<canonical-home>:<id>` the spawn asks the real treehouse for.
+assert_leased_to_task() {
+  local want got
+  want="$(CDPATH='' cd -- "$HOME_DIR" && pwd -P):$2"
+  got=$(state_entry "$1" | jq -r '.lease_holder // empty')
+  [ "$got" = "$want" ] || fail "$3 is not leased to this task (holder: '${got:-none}', wanted '$want')"
+}
+
+# assert_one_programmatic_get <label>: the spawn asked the treehouse for a copy exactly once, by program (`get --lease`
+# in the call log), and typed no `treehouse get` into the pane.
+assert_one_programmatic_get() {
+  local calls
+  calls=$(grep -c -- '^get --lease --lease-holder ' "$SKIP_LOG" || true)
+  [ "$calls" = 1 ] || fail "$1: the spawn asked the treehouse for a copy $calls times, not once: $(cat "$SKIP_LOG")"
+  [ "$(cat "$CASE_DIR/get-count")" = 0 ] || fail "$1: a treehouse get was typed into the pane"
+}
+
 # pool_state_file <slot>: the pool's state file for a slot.
 pool_state_file() { printf '%s/treehouse-state.json\n' "$(dirname "$(dirname "$1")")"; }
 
@@ -216,6 +234,15 @@ own_digest() {
   printf '%s\n' "$stat"
 }
 
+# passed_over_digest <slot> <id>: own_digest without the one shared file a spawn that takes ANOTHER copy by program must
+# update in the pool: the pool state file (the real treehouse rewrites it to lease the taken copy; the passed-over copy's own
+# entry is still compared byte for byte by assert_untouched).
+passed_over_digest() {
+  local all tab=$'\t'
+  all=$(own_digest "$1") || return 1
+  printf '%s\n' "$all" | grep -v -F -e "$(pool_state_file "$1")$tab" || [ "$?" = 1 ]
+}
+
 # assert_entry_unchanged <slot> <entry-file> <label>: the slot's raw state entry still equals the bytes kept in <entry-file>.
 assert_entry_unchanged() {
   state_entry "$1" > "$2.after" || fail "$3: the slot's state entry could not be read"
@@ -239,19 +266,10 @@ assert_untouched() {
   [ "$after_beside" = "$beside" ] || fail "$label: the slot folder's contents changed"
 }
 
-# run_marker_case_in <tmp-root> <bin-first-on-path> <spawn-bash-env>: the marker case, unchanged, in its own case root, with
-# <bin-first-on-path> ahead of PATH and <spawn-bash-env> as the spawn's BASH_ENV. Run it in a command substitution: a case
-# that fails exits.
-run_marker_case_in() {
-  # shellcheck disable=SC2034
-  local TMP_ROOT=$1 PATH="$2:$PATH" FM_TEST_MARKER_BASH_ENV=$3
-  test_a_foreign_claim_marker_beside_a_passed_over_copy_is_never_touched
-}
-
 # R2-1 and F3: the pool state must show ONE consistent row for the copy. A second row for it - the same name or path, or a
 # different name with a differently spelled path (a symlink) to the same directory, whatever the holders and their order -
 # means no row can be read out of it. On a DIRTY copy the spawn is refused before any claim, exactly as for a clean copy
-# (R2-2 below); the case asserts the refusal, that nothing launched, no get beyond the first, no claim marker and no record.
+# (R2-2 below); the case asserts the refusal, that nothing launched, no `treehouse get` ran, no claim marker and no record.
 # make_conflicting_state <variant>: edit the case's pool state (REAL_SLOTS[0] has its recovered lease) into the variant.
 make_conflicting_state() {
   local variant=$1 state alias_dir rows_before
@@ -280,7 +298,8 @@ assert_refused_before_any_claim() { # <out> <status> <label> <slot>
   [ "$status" -ne 0 ] || fail "$label: the spawn went on although the pool state is not one consistent record for the copy"$'\n'"$out"
   assert_contains "$out" "does not show copy" "$label: the refusal was not the pool-state refusal"$'\n'"$out"
   assert_no_launch "$CASE_DIR/launch.log"
-  [ "$(cat "$CASE_DIR/get-count")" = 1 ] || fail "$label: another copy was requested"
+  [ "$(cat "$CASE_DIR/get-count")" = 0 ] || fail "$label: a treehouse get was typed into the pane"
+  ! grep -q '^get ' "$SKIP_LOG" || fail "$label: treehouse get was called despite invalid pool state: $(cat "$SKIP_LOG")"
   [ ! -e "$(dirname "$slot")/.fm-slot-owner" ] || fail "$label: a claim marker was written beside the copy"
   [ ! -f "$HOME_DIR/data/$ID_FOR_STATE/skipped-copies.tsv" ] || fail "$label: a conflicting record was written up as a pass-over"
 }
@@ -305,7 +324,7 @@ make_conflicting_state_clean() {
 }
 
 # R4-1 / R4-5 mechanism A: no row of a state file is read as a classification (passed over OR claimed) unless the WHOLE file
-# passes the strict proof (bin/fm-task-copy-lib.sh fm_task_copy_pool_state_strict), which reads it exactly as written.
+# passes the strict proof (bin/fm_copy_custody.py parse_treehouse_state_strict), which reads it exactly as written.
 #
 # state_case_text <base-state-file> <spec>: the base state's text with one change, written as raw text so a number keeps its
 # literal form and a key can appear twice (a JSON tool would normalize both away). <spec> is one of
@@ -379,7 +398,7 @@ PY
 
 # strict_verdict <state-file>: valid or refused, from the strict proof itself.
 strict_verdict() {
-  if (. "$ROOT/bin/fm-task-copy-lib.sh"; fm_task_copy_pool_state_strict "$1") >/dev/null 2>&1; then echo valid; else echo refused; fi
+  if python3 -I "$ROOT/bin/fm_copy_custody.py" validate-pool-state --require-created-at --state-file "$1" >/dev/null 2>&1; then echo valid; else echo refused; fi
 }
 
 # cli_verdict <state-file> <base-file>: kept or corrupt, from the real treehouse CLI, which reads the state in the case's
@@ -423,108 +442,4 @@ if open(p, "rb").read() != data or after.st_mtime_ns != before.st_mtime_ns or af
 if after.st_ctime_ns == before.st_ctime_ns:
     sys.exit("inconclusive: the host did not change the ctime of %s on a write" % p)
 PY
-}
-
-# install_state_read_hook <slot>: a python3 on the spawn's PATH that counts in $CASE_DIR/state-reads each python3 run naming
-# <slot>'s pool state file as an argument (one reading of that file), and runs FM_TEST_STATE_READ_BEFORE and
-# FM_TEST_STATE_READ_AFTER as shell text, with that reading's number in $n, just before and just after it. Every other run is
-# the real python3, unchanged. It lets a case change the pool state between two of the spawn's own readings, as a treehouse
-# command run elsewhere can: Treehouse writes its state under its own lock, which the spawn does not hold.
-install_state_read_hook() {
-  local state real_py
-  state=$(pool_state_file "$1")
-  real_py=$(command -v python3) || fail "python3 is not installed"
-  echo 0 > "$CASE_DIR/state-reads"
-  cat > "$FAKEBIN_DIR/python3" <<SH
-#!/usr/bin/env bash
-for arg in "\$@"; do
-  [ "\$arg" = '$state' ] || continue
-  n=\$(( \$(cat '$CASE_DIR/state-reads') + 1 ))
-  echo "\$n" > '$CASE_DIR/state-reads'
-  [ -z "\${FM_TEST_STATE_READ_BEFORE:-}" ] || eval "\$FM_TEST_STATE_READ_BEFORE" </dev/null
-  rc=0
-  '$real_py' "\$@" || rc=\$?
-  [ -z "\${FM_TEST_STATE_READ_AFTER:-}" ] || eval "\$FM_TEST_STATE_READ_AFTER" </dev/null
-  exit "\$rc"
-done
-exec '$real_py' "\$@"
-SH
-  chmod +x "$FAKEBIN_DIR/python3"
-}
-
-# write_state_change <name> <jq-filter>: a script $CASE_DIR/<name> that rewrites the pool state of REAL_SLOTS in place with
-# <jq-filter> ($slot is the first slot's path), as a hook runs it.
-write_state_change() {
-  local state
-  state=$(pool_state_file "${REAL_SLOTS[0]}")
-  cat > "$CASE_DIR/$1" <<SH
-#!/usr/bin/env bash
-jq --arg slot '${REAL_SLOTS[0]}' '$2' '$state' > '$CASE_DIR/$1.next' && cat '$CASE_DIR/$1.next' > '$state'
-SH
-  chmod +x "$CASE_DIR/$1"
-}
-
-# install_window_log <log>: the case's tmux answers new-window with a window id and logs each new-window and kill-window
-# call and each interrupt key sent, so a case sees whether the spawn closed or interrupted the pane it created. Every other
-# call goes to the fixture's tmux stub.
-install_window_log() {
-  local log=$1 inner="$FAKEBIN_DIR/tmux.fixture"
-  mv "$FAKEBIN_DIR/tmux" "$inner" || fail "the tmux stub could not be wrapped"
-  cat > "$FAKEBIN_DIR/tmux" <<SH
-#!/usr/bin/env bash
-case "\${1:-}" in
-  new-window) printf '%s\\n' "\$*" >> '$log'; printf '@41\\n'; exit 0 ;;
-  kill-window) printf '%s\\n' "\$*" >> '$log'; exit 0 ;;
-  send-keys) [ "\${!#}" != C-c ] || printf '%s\\n' "\$*" >> '$log' ;;
-esac
-exec '$inner' "\$@"
-SH
-  chmod +x "$FAKEBIN_DIR/tmux"
-}
-
-# run_after_clean_copy_case <claim|base|hold>: a spawn whose pool hands it a copy with a recovered lease (passed over), then a
-# clean copy that is accepted and reached. The spawn then refuses at one point after that copy was reached: the claim (the
-# claim marker beside the copy is a directory), the base check (under local-only, the copy shows an origin the primary does
-# not) or the hold (the copy's idle proof cannot be read, so it is leased in place). The pane must stay open in each case.
-run_after_clean_copy_case() {
-  local kind=$1 id mode=no-mistakes out status log real_git
-  id="pool-pane-after-clean-$kind"
-  make_real_pool_case "after-clean-$kind" "$id" 2
-  make_recovered_lease "${REAL_SLOTS[0]}"
-  log="$CASE_DIR/window.log"; : > "$log"
-  install_window_log "$log"
-  real_git=$(command -v git)
-  case "$kind" in
-    claim) mkdir "$(dirname "${REAL_SLOTS[1]}")/.fm-slot-owner" || fail "the claim marker could not be made" ;;
-    base)
-      mode=local-only
-      cat > "$FAKEBIN_DIR/git" <<SH
-#!/usr/bin/env bash
-case "\$*" in *"${REAL_SLOTS[1]}"*' config '*) exit 1 ;; esac
-exec '$real_git' "\$@"
-SH
-      chmod +x "$FAKEBIN_DIR/git"
-      ;;
-    hold)
-      cat > "$FAKEBIN_DIR/git" <<SH
-#!/usr/bin/env bash
-case "\$*" in *"${REAL_SLOTS[1]}"*' status '*) exit 1 ;; esac
-exec '$real_git' "\$@"
-SH
-      chmod +x "$FAKEBIN_DIR/git"
-      ;;
-  esac
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" BASH_ENV="${FM_TEST_PANE_BASH_ENV:-/dev/null}" run_spawn "$id" --mode "$mode" --yolo off)
-  status=$?
-  [ "$status" -ne 0 ] || fail "$kind: a worker was admitted"
-  assert_no_launch "$CASE_DIR/launch.log"
-  [ "$(cat "$CASE_DIR/get-count")" = 2 ] || fail "$kind: treehouse get was not typed exactly twice"$'\n'"$out"
-  assert_grep "${REAL_SLOTS[0]}" "$HOME_DIR/data/$id/skipped-copies.tsv" "$kind: the passed-over copy was not recorded"
-  case "$kind" in
-    claim) assert_contains "$out" "could not claim Treehouse pool slot" "$kind: the spawn did not refuse at the claim" ;;
-    base) assert_contains "$out" "qualification disagree" "$kind: the spawn did not refuse at the base check" ;;
-    hold) assert_grep "firstmate-skipped:$id" "$HOME_DIR/data/$id/skipped-copies.tsv" "$kind: the reached copy was not held" ;;
-  esac
-  grep -Fq 'new-window' "$log" || fail "$kind: the spawn created no pane, so its close could not be observed"
-  ! grep -Fq 'kill-window' "$log" || fail "$kind: the spawn closed the pane after a clean copy was reached: $(cat "$log")"
 }

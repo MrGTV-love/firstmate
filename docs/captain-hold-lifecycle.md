@@ -248,7 +248,7 @@ It compares the project named by the task's `project=` metadata with the declara
 | 1 | No open hold declares it, or the task records no project. | Applies its other gates unchanged. |
 | 2 | The answer could not be established. | Parks the task, never reaps it. |
 
-[`bin/fm-idle-reap-lib.sh`](../bin/fm-idle-reap-lib.sh) asks `frozen` as the last gate before a reap verdict, for a finished task and for a task whose interrupted teardown left a return-pending record, so a task that another gate already keeps from teardown pays no backlog read.
+[`bin/fm-idle-reap-lib.sh`](../bin/fm-idle-reap-lib.sh) asks `frozen` as the last gate before a reap verdict, for a finished task and for a task whose interrupted teardown still owes a slot return, so a task that another gate already keeps from teardown pays no backlog read.
 The scan, the locked teardown admission, and the merge-prune check share that classifier, so all three refuse a frozen task.
 A parked row carries the reason in the scan output and in `state/idle-sessions.report`.
 No refusal memo is written, because a memo would outlive the release; the first sweep after the answer finds the task eligible again.

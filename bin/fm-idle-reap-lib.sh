@@ -86,6 +86,14 @@ fm_idle_reap_frozen() {  # <home> <state> <data> <id>
   return 0
 }
 
+fm_idle_reap_owes_slot_return() {  # <home> <state> <id>
+  local home=$1 state=$2 id=$3
+  [ -x "$FM_IDLE_REAP_LIB_DIR/fm_copy_custody.py" ] || [ -f "$FM_IDLE_REAP_LIB_DIR/fm_copy_custody.py" ] || return 1
+  FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+    python3 -I "$FM_IDLE_REAP_LIB_DIR/fm_copy_custody.py" owes-slot \
+      --home "$home" --state-dir "$state" --task "$id" >/dev/null 2>&1
+}
+
 fm_idle_reap_classify() {
   local home=$1 state=$2 data=$3 id=$4 meta="$2/$4.meta" pr remote busy verb note status declared msg evidence open age now hold_rc=0
   local grace=1800 memo_applies=1
@@ -122,7 +130,7 @@ fm_idle_reap_classify() {
   # A teardown admitted this task, reserved its slot and was interrupted; it
   # may already have retired the busy state and status read below. Only a
   # worker that reads busy again keeps it from the next sweep.
-  if fm_teardown_return_pending "$state" "$id"; then
+  if fm_idle_reap_owes_slot_return "$home" "$state" "$id"; then
     busy=$(fm_busy_classify_meta "$meta" "$id" "$state")
     if [ "${busy%% *}" = busy ]; then
       IDLE_REAP_DETAIL="busy state $busy"

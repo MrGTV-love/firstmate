@@ -2445,14 +2445,13 @@ start_window_fresh_allocator() {
       . "$root/bin/fm-project-lock-lib.sh" || exit 3
       fm_project_lock_acquire "$lock" "fresh spawn allocate" || exit 4
       wc -l < "$lock.holds" | tr -d " " > "$case_dir/holds-at-swap"
-      fm_treehouse_slot_owner_claim "$slot" live-task "$case_dir/primary-home" || exit 5
       cp "$case_dir/live-task.meta.new" "$case_dir/state/live-task.meta" || exit 5
       cp "$case_dir/live-task.status.new" "$case_dir/state/live-task.status" || exit 5
       jq --arg holder live-task \
         "(.worktrees[] | select(.name == \"1\")) |= (.leased = true | .lease_holder = \$holder)" \
         "$case_dir/pool/treehouse-state.json" > "$case_dir/pool/treehouse-state.json.next" || exit 6
       mv "$case_dir/pool/treehouse-state.json.next" "$case_dir/pool/treehouse-state.json" || exit 6
-      cp "${slot%/*}/.fm-slot-owner" "$case_dir/claim.after-swap" || exit 6
+      cp "$case_dir/pool/treehouse-state.json" "$case_dir/state.after-swap" || exit 6
       cp "$case_dir/state/live-task.meta" "$case_dir/live-meta.before" || exit 6
       cp "$case_dir/state/live-task.status" "$case_dir/live-status.before" || exit 6
       fm_project_lock_release "$lock" || exit 7
@@ -3063,7 +3062,7 @@ retained_observe() {  # <status> [env...]
   # (absolute paths cut to their last name).
   slot=held
   [ ! -s "$FOREIGN_CASE/treehouse.log" ] || slot=returned
-  ! grep -q '|return ' "$FOREIGN_CASE/treehouse.calls.log" 2>/dev/null || slot=returned
+  ! grep -Eq '\|(--root [^ ]+ )?return ' "$FOREIGN_CASE/treehouse.calls.log" 2>/dev/null || slot=returned
   survivors=none
   [ ! -d "$FOREIGN_COPY" ] || survivors=$(find "$FOREIGN_COPY" -mindepth 1 -maxdepth 1 ! -name .git -exec basename {} \; 2>/dev/null | LC_ALL=C sort | paste -sd, -)
   cause=none

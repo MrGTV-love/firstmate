@@ -1460,12 +1460,14 @@ test_a_receipt_that_cannot_be_written_keeps_no_preserve_and_retries() {
 # still describe the copy, so a fixture of a matching record carries the real values.
 complete_retained_fields() {  # <copy>
   local copy=$1
-  (
-    # shellcheck source=/dev/null
-    . "$ROOT/bin/fm-teardown-nested-lib.sh"
-    teardown_retained_snapshot "$copy" || exit 1
-    printf 'head=%s\nstatus-sha256=%s\npayload-sha256=%s\n' "$TEARDOWN_RET_HEAD" "$TEARDOWN_RET_STATUS" "$TEARDOWN_RET_PAYLOAD"
-  ) || return 1
+  PYTHONPATH="$ROOT/bin" python3 - "$copy" <<'PY' || return 1
+from pathlib import Path
+import sys
+import fm_copy_custody as cc
+
+head, status_sha, payload_sha = cc.retained_snapshot(Path(sys.argv[1]))
+print(f"head={head}\nstatus-sha256={status_sha}\npayload-sha256={payload_sha}")
+PY
 }
 
 # The record bin/fm-teardown.sh writes when it closes a task around an own copy
@@ -3257,7 +3259,7 @@ test_real_lsof_sees_a_process_inside_a_copy_with_an_escaped_name() {
 
 # Decoded tabs and newlines in lsof names must not truncate paths or split process-table rows.
 test_lsof_control_chars_preserve_process_table_boundaries() {
-  local copy got_tab got_nl
+  local copy tab_copy
   make_world lsof-ctrl
   add_copy busy
   copy=$(copy_path busy)
@@ -3271,18 +3273,19 @@ EOF
   assert_class busy HELD-LIVE-TASK
   assert_contains "$OUT" "process 22222 is running inside it" "newline-escaped row masked genuine holder"
   assert_present "$copy" "apply removed a copy held by process 22222"
-  got_tab=$(bash -eu -c '
-    eval "$(sed -n "/^fm_lsof_name_to()/,/^}/p" "$1")"
-    eval "$(sed -n "/^PROC_PIDS=/,/^}/p" "$2")"
-    eval "$(sed -n "/^process_inside()/,/^}/p" "$2")"
-    lsof() { printf "%s\n" p11111 "n/tmp/other\n\t/tmp/work\tcopy" p33333 "n/tmp/work\tcopy/sub" p44444 "n/tmp/line\ncopy/sub"; }
-    scan_processes
-    printf "%s:%s\n" "$(process_inside $'\''/tmp/work\tcopy'\'')" "$(process_inside $'\''/tmp/line\ncopy'\'')"
-  ' _ "$ROOT/bin/fm-teardown-nested-lib.sh" "$SWEEP")
-  got_nl=${got_tab#*:}
-  got_tab=${got_tab%%:*}
-  assert_equals "33333" "$got_tab" "tab in decoded lsof path was truncated"
-  assert_equals "44444" "$got_nl" "newline in decoded lsof path split the record"
+  add_copy tab-copy
+  tab_copy=$(copy_path tab-copy)
+  mkdir "$tab_copy/$(printf 'work\tcopy')"
+  cat > "$FAKEBIN/lsof" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' 'p11111' "n/tmp/other\\n\\t$tab_copy" 'p33333' "n$tab_copy/work\\tcopy"
+EOF
+  chmod +x "$FAKEBIN/lsof"
+  run_sweep --apply
+  [ "$RC" = 0 ] || fail "apply with backslash-escaped lsof path failed ($RC): $OUT"
+  assert_class tab-copy HELD-LIVE-TASK
+  assert_contains "$OUT" "process 33333 is running inside it" "tab-escaped lsof path did not find the holder"
+  assert_present "$tab_copy" "apply removed a copy held by process 33333"
   pass "decoded tabs and newlines in lsof paths preserve process-table record boundaries"
 }
 

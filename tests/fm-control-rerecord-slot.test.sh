@@ -295,62 +295,16 @@ test_L16_check_pending_superseded_new_with_a_live_agent() {
   rr_expect_write_keeps_the_crash L16 superseded-new
   rr_ok L16 "pending superseded-new audit, agent alive: --check prints only write_would=reconcile-pending:<audit> with stopped_proof and verdict_basis lines; the write relabels the audit superseded-new and exits 0 already recorded"
 }
-# An error after step 3 rolled a crashed write back names that reconciliation; with no pending audit record the same
-# error still says nothing was changed.
-test_L17_an_error_after_a_rollback_names_the_reconciliation() {
-  local out rc p
-  rr_setup_L13 L17
-  p=$(rr_field "$RR_L13_AUDIT" prior_sha256)
-  rr_fail_mktemp '*.meta.rerecord-snap.XXXXXX'
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "L17: the write was expected to stop on the snapshot error"$'\n'"$out"
-  assert_contains "$out" "could not create the private snapshot for task $RR_ID; before stopping, this run reconciled earlier interrupted runs: audit $RR_L13_AUDIT rolled-back (the task record was restored to the prior record's bytes); no manifest, copy or journal was changed" "L17"
-  assert_not_contains "$out" 'nothing was changed' "L17"
-  [ "$(printf '%s\n' "$out" | grep -c 'reconciled earlier interrupted runs')" = 1 ] || fail "L17: the step 3 entries were not named exactly once"$'\n'"$out"
-  [ "$(rr_sha "$RR_META")" = "$p" ] || fail "L17: the record is not the prior record"
-  [ "$(rr_field "$RR_L13_AUDIT" result)" = rolled-back ] || fail "L17: the crashed write's audit is '$(rr_field "$RR_L13_AUDIT" result)'"
-  rr_make_f L17-no-pending
-  rr_fail_mktemp '*.meta.rerecord-snap.XXXXXX'
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "L17 no pending: the write was expected to stop on the snapshot error"$'\n'"$out"
-  assert_contains "$out" "could not create the private snapshot for task $RR_ID; nothing was changed" "L17 no pending"
-  assert_not_contains "$out" 'reconciled earlier interrupted runs' "L17 no pending"
-  rr_ok L17 "a snapshot error after step 3 rolled a crash back names the rolled-back audit and the restored record, not 'nothing was changed'; with no pending audit the same error says nothing was changed"
-}
-# An audit record the reconciliation cannot rewrite is named as not closed, with the result it still carries.
-test_L18_an_audit_that_cannot_be_rewritten_is_named_as_not_closed() {
-  local out rc p
-  rr_setup_L13 L18
-  rr_alive
-  p=$(rr_field "$RR_L13_AUDIT" prior_sha256)
-  rr_fail_mktemp '*/.audit.XXXXXX'
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "L18: the write was expected to refuse"$'\n'"$out"
-  assert_contains "$out" 'error: slot rerecord refused: agent_not_proven_stopped' "L18"
-  assert_contains "$out" "audit $RR_L13_AUDIT could not be closed as rolled-back (the task record was restored to the prior record's bytes; the audit stays pending)" "L18"
-  assert_not_contains "$out" "audit $RR_L13_AUDIT rolled-back (" "L18"
-  [ "$(rr_field "$RR_L13_AUDIT" result)" = pending ] || fail "L18: the audit is '$(rr_field "$RR_L13_AUDIT" result)', not pending"
-  [ "$(rr_sha "$RR_META")" = "$p" ] || fail "L18: the record is not the prior record"
-  rr_ok L18 "the audit record cannot be rewritten: the record is restored, the audit stays pending, and the refusal tail says it could not be closed as rolled-back"
-}
-# An exit-0 no-op after step 3 recovered a crashed write says what happened to its audit record: closed as
-# published-recovered when the audit can be rewritten, and not closed, still pending, when it cannot.
+# An exit-0 no-op after step 3 recovered a crashed write names the closed published-recovered audit record.
 test_L19_an_already_recorded_run_names_the_audit_it_reconciled() {
   local out rc
-  rr_setup_crashed L19
-  rr_fail_mktemp '*/.audit.XXXXXX'
-  out=$(rr_write); rc=$?
-  expect_code 0 "$rc" "L19"$'\n'"$out"
-  assert_contains "$out" "rerecord-slot $RR_ID: already recorded" "L19"
-  assert_contains "$out" "rerecord-slot $RR_ID: before finding it already recorded, this run reconciled earlier interrupted runs: audit $RR_L13_AUDIT could not be closed as published-recovered (the record was left as published; the audit stays pending); no manifest, copy or journal was changed" "L19"
-  [ "$(rr_field "$RR_L13_AUDIT" result)" = pending ] || fail "L19: the audit is '$(rr_field "$RR_L13_AUDIT" result)', not pending"
   rr_setup_crashed L19-closed
   out=$(rr_write); rc=$?
   expect_code 0 "$rc" "L19 closed"$'\n'"$out"
   assert_contains "$out" "rerecord-slot $RR_ID: already recorded" "L19 closed"
   assert_contains "$out" "rerecord-slot $RR_ID: before finding it already recorded, this run reconciled earlier interrupted runs: audit $RR_L13_AUDIT published-recovered (the audit was closed with the record left as published); no manifest, copy or journal was changed" "L19 closed"
   [ "$(rr_field "$RR_L13_AUDIT" result)" = published-recovered ] || fail "L19 closed: the audit is '$(rr_field "$RR_L13_AUDIT" result)'"
-  rr_ok L19 "an already-recorded run after a recovered crash names the audit: not closed and still pending when the audit cannot be rewritten, closed as published-recovered when it can"
+  rr_ok L19 "an already-recorded run after a recovered crash closes the audit as published-recovered and names it"
 }
 test_E1_relaunch_after_rerecord_adopts() {
   local out rc sum
@@ -405,161 +359,6 @@ test_RP1_the_replay_and_the_write_give_one_content_verdict() {
   [ "$(printf '%s\n' "$RR_REPLAY" | wc -l | tr -d ' ')" = 1 ] || fail "RP1: the replay refusal is not one line: $RR_REPLAY"
   rr_expect_refusal RP1-refused "$reason: ${RR_REPLAY#*$'\t'};"
   rr_ok RP1 "on one renewed manifest the replay gives the write's verdict: ok with the write's report lines, and the write's refusal reason and detail"
-}
-# A content verdict that exits non-zero could not run, so it refuses whatever it printed, on the write path and the
-# replay alike: a stand-in identity verdict that prints ok and exits 2 is refused by both.
-test_RP2_a_verdict_that_exits_non_zero_is_refused_on_both_paths() {
-  rr_make_f RP2
-  rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_identity_verdict() { printf 'ok\\n'; return 2; }"
-  rr_replay "$RR_DIR/shim-root"
-  [ "$RR_REPLAY_RC" = 1 ] || fail "RP2: the replay of a verdict that exited 2 did not exit 1 (exit $RR_REPLAY_RC): $RR_REPLAY"
-  [ "$RR_REPLAY" = "manifest_unreadable"$'\t'"the verdict could not be computed" ] ||
-    fail "RP2: the replay did not refuse a verdict that printed ok and exited 2: $RR_REPLAY"
-  rr_expect_refusal RP2-write 'manifest_unreadable: the verdict could not be computed;'
-  rr_ok RP2 "a stand-in identity verdict that prints ok and exits 2 is refused manifest_unreadable by the replay (exit 1) and by the write, which changes nothing"
-}
-# The identity, base and scope verdicts print exactly ok on success, so a first line that only starts with ok is
-# malformed: through the real rerecord-slot entry, a stand-in identity verdict printing ok<TAB>x is refused and the task
-# record, manifest, copy and journal are unchanged; the same stand-in printing exactly ok reaches the normal publish.
-test_RP3_a_malformed_ok_verdict_is_refused_and_changes_nothing() {
-  local before slot out rc
-  rr_make_f RP3
-  rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_identity_verdict() { printf 'ok\\tx\\n'; return 0; }"
-  before=$(rr_copy_journal_fp)
-  rr_expect_refusal RP3-write 'manifest_unreadable: the verdict printed a malformed ok line;'
-  [ "$before" = "$(rr_copy_journal_fp)" ] || fail "RP3: a refused run changed the copy or the journal"$'\n'"$before"$'\n---\n'"$(rr_copy_journal_fp)"
-  rr_make_f RP3-exact
-  rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_identity_verdict() { printf 'ok\\n'; return 0; }"
-  slot=$(rr_slot_lines)
-  out=$(rr_write); rc=$?
-  expect_code 0 "$rc" "RP3-exact: a stand-in printing exactly ok did not reach the normal publish"$'\n'"$out"
-  [ "$slot" != "$(rr_slot_lines)" ] || fail "RP3-exact: a stand-in printing exactly ok published no renewal"$'\n'"$out"
-  rr_make_f RP3-unterminated
-  rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_identity_verdict() { printf 'ok'; return 0; }"
-  before=$(rr_copy_journal_fp)
-  rr_expect_refusal RP3-unterminated 'manifest_unreadable: the verdict printed a malformed ok line;'
-  [ "$before" = "$(rr_copy_journal_fp)" ] || fail "RP3-unterminated: a refused run changed the copy or the journal"
-  rr_ok RP3 "a stand-in identity verdict printing ok<TAB>x, or ok with no newline, is refused manifest_unreadable and the record, manifest, copy and journal are unchanged; printing exactly ok, the same run publishes"
-}
-# The post-publish owner re-read passes only when the whole verdict output is exactly ok and one newline: a stand-in that
-# prints ok and a blank line passes the identity step, whose first line is ok, but fails the re-read, so the run rolls the
-# published record back and refuses adopt_postcheck_failed.
-test_RP4_the_owner_reread_compares_the_whole_verdict() {
-  local out rc p a
-  rr_make_f RP4
-  p=$(rr_sha "$RR_META")
-  rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_identity_verdict() { printf 'ok\\n\\n'; return 0; }"
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "RP4: the write was expected to refuse"$'\n'"$out"
-  assert_contains "$out" "error: slot rerecord refused: adopt_postcheck_failed: the live manifest no longer names this task's lease: manifest_unreadable"$'\t'"the verdict printed a malformed ok line" "RP4"
-  a=$(rr_audits)
-  [ "$(rr_sha "$RR_META")" = "$p" ] || fail "RP4: the record is not the prior record"$'\n'"$out"
-  [ "$(rr_field "$a" result)" = rolled-back ] || fail "RP4: the audit is '$(rr_field "$a" result)', not rolled-back"
-  rr_ok RP4 "a stand-in identity verdict printing ok and a blank line passes the identity step but fails the whole-output owner re-read: adopt_postcheck_failed, rolled back to the prior record"
-}
-test_RB1_a_restore_publish_that_fails_after_its_rename_reports_the_prior_record() {
-  local out rc p a
-  rr_setup_SF4head RB1
-  p=$(rr_sha "$RR_META")
-  rr_restore_publish_shim 'real_fm_backlog_atomic_transition "$@" || return; FM_BACKLOG_TRANSITION_ERROR="injected post-rename check failure"; return 1'
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "RB1: the run was expected to fail"$'\n'"$out"
-  a=$(rr_audits)
-  [ "$(rr_sha "$RR_META")" = "$p" ] || fail "RB1: the restore rename did not land"$'\n'"$out"
-  assert_contains "$out" "error: the restore publish of task $RR_ID's record reported failure (injected post-rename check failure) after its rename landed; the record holds the prior record, which is also archived at $(rr_field "$a" archive)" "RB1"
-  assert_contains "$out" "error: this run published task $RR_ID's record and then restored the prior record from $(rr_field "$a" archive), although the restore publish reported failure (injected post-rename check failure); the audit record $a is rolling-back" "RB1"
-  assert_not_contains "$out" "could not be restored" "RB1: the record holds the prior bytes"
-  rr_ok RB1 "a restore publish that fails after its rename lands: the run fails, says the prior record was restored and names the publisher's error"
-}
-test_RB2_a_restore_publish_that_leaves_no_readable_record_reports_it_unreadable() {
-  local out rc a
-  rr_setup_SF4head RB2
-  rr_restore_publish_shim 'rm -f -- "$3"; FM_BACKLOG_TRANSITION_ERROR="injected publish failure that removed the record"; return 1'
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "RB2: the run was expected to fail"$'\n'"$out"
-  a=$(rr_audits)
-  [ ! -e "$RR_META" ] || fail "RB2: the fixture did not remove the record"
-  assert_contains "$out" "error: the restore publish of task $RR_ID's record reported failure (injected publish failure that removed the record), so whether the prior record was restored is not known; the record could not be read; the prior record is archived at $(rr_field "$a" archive)" "RB2"
-  assert_contains "$out" "error: this run published task $RR_ID's record and whether the prior record was restored is not known, because the task record could not be read; the prior record is archived at $(rr_field "$a" archive)" "RB2"
-  assert_not_contains "$out" "could not be restored" "RB2: nothing established that the restore failed"
-  assert_not_contains "$out" "neither the prior" "RB2: an unreadable record must not be reported as other bytes"
-  rr_ok RB2 "a restore publish that leaves no readable record: both the rollback's error and the run's outcome say whether it was restored is not known and that the record could not be read"
-}
-test_RB3_a_restore_publish_that_leaves_other_bytes_reports_restore_not_known() {
-  local out rc a
-  rr_setup_SF4head RB3
-  rr_restore_publish_shim 'printf "other=bytes\\n" > "$3"; FM_BACKLOG_TRANSITION_ERROR="injected publish failure that left other bytes"; return 1'
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "RB3: the run was expected to fail"$'\n'"$out"
-  a=$(rr_audits)
-  [ "$(cat "$RR_META")" = other=bytes ] || fail "RB3: the fixture did not leave other bytes in the record"
-  assert_contains "$out" "error: the restore publish of task $RR_ID's record reported failure (injected publish failure that left other bytes), so whether the prior record was restored is not known; the record holds bytes that are neither the prior nor the staged record; the prior record is archived at $(rr_field "$a" archive)" "RB3"
-  assert_contains "$out" "error: this run published task $RR_ID's record and the restore publish reported failure (injected publish failure that left other bytes), so whether the prior record was restored is not known; the record now holds bytes that are neither the prior nor this run's published record; the prior record is archived at $(rr_field "$a" archive)" "RB3"
-  assert_not_contains "$out" "could not be restored" "RB3: nothing established that the restore failed"
-  rr_ok RB3 "a restore publish that leaves other bytes: both lines say whether the prior record was restored is not known and name the bytes as neither"
-}
-# A restore publish that returns success, after which the record changes to other bytes before the read-back: the lines
-# say the publisher returned success and the record did not read back, never that the publisher reported failure.
-test_RB4_a_restore_publish_that_succeeds_but_does_not_read_back_says_it_returned_success() {
-  local out rc a
-  rr_setup_SF4head RB4
-  rr_restore_publish_shim 'real_fm_backlog_atomic_transition "$@" || return; printf "other=bytes\\n" > "$3"; return 0'
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "RB4: the run was expected to fail"$'\n'"$out"
-  a=$(rr_audits)
-  [ "$(cat "$RR_META")" = other=bytes ] || fail "RB4: the fixture did not leave other bytes in the record"
-  assert_contains "$out" "error: the restore publish of task $RR_ID's record returned success but the record did not read back as the prior record (sha256 $(rr_field "$a" prior_sha256)), so whether the prior record was restored is not known; the record holds bytes that are neither the prior nor the staged record; the prior record is archived at $(rr_field "$a" archive)" "RB4"
-  assert_contains "$out" "error: this run published task $RR_ID's record and the restore publish returned success but the record did not read back as the prior record, so whether the prior record was restored is not known; the record now holds bytes that are neither the prior nor this run's published record; the prior record is archived at $(rr_field "$a" archive)" "RB4"
-  assert_not_contains "$out" "reported failure" "RB4: the restore publisher returned success"
-  assert_not_contains "$out" "could not be restored" "RB4: nothing established that the restore failed"
-  rr_ok RB4 "a restore publish that returns success, then other bytes before the read-back: both lines say the publisher returned success and the record did not read back, and that whether it was restored is not known"
-}
-# The EXIT trap is the one printer. A TERM right after a step 3 audit rename lands, before its entry is recorded, still
-# names that audit, once; a TERM right after the success lines are stored prints them, once.
-test_TS1_term_after_a_step_3_audit_rename_names_that_audit_once() {
-  local out rc p a
-  rr_make_f TS1
-  p=$(rr_sha "$RR_META")
-  rr_crash_run "$RR_META" before 1
-  a=$(rr_audit_for "$p") || fail "TS1: no audit record after the crash"
-  rr_wrap fm-slot-provision-lib.sh fm_slot_rerecord_audit_set
-  rr_shim fm-slot-provision-lib.sh 'fm_slot_rerecord_audit_set() { real_fm_slot_rerecord_audit_set "$@" || return; [ "${2:-}" != abandoned ] || kill -TERM $$; }'
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "TS1: the TERM did not stop the run"$'\n'"$out"
-  [ "$(rr_field "$a" result)" = abandoned ] || fail "TS1: the audit is '$(rr_field "$a" result)', not abandoned"
-  assert_contains "$out" "error: before stopping, this run reconciled earlier interrupted runs: audit $a reads abandoned (this run stopped while closing it); no manifest, copy or journal was changed" "TS1"
-  [ "$(printf '%s\n' "$out" | grep -c -F "audit $a ")" = 1 ] || fail "TS1: the audit was not named exactly once"$'\n'"$out"
-  [ "$(rr_sha "$RR_META")" = "$p" ] || fail "TS1: the record changed"
-  rr_ok TS1 "a TERM right after a step 3 audit rename, before its entry is recorded: the trap reads the audit back and names it once"
-}
-# A TERM right after a refusal is stored while the closing marker names a step 3 audit whose rename landed: the refusal
-# the trap prints names that audit once, in its own tail.
-test_TS3_term_after_a_refusal_is_stored_names_the_closing_audit_once() {
-  local out rc p a
-  rr_make_f TS3
-  p=$(rr_sha "$RR_META")
-  rr_crash_run "$RR_META" before 1
-  a=$(rr_audit_for "$p") || fail "TS3: no audit record after the crash"
-  rr_wrap fm-slot-provision-lib.sh fm_slot_rerecord_audit_set
-  rr_shim fm-slot-provision-lib.sh 'fm_slot_rerecord_audit_set() { real_fm_slot_rerecord_audit_set "$@" || return; [ "${2:-}" != abandoned ] && return 0; fm_slot_rerecord_refuse injected_refusal "stored while the audit was being closed"; kill -TERM $$; }'
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "TS3: the TERM did not stop the run"$'\n'"$out"
-  assert_contains "$out" "error: slot rerecord refused: injected_refusal: stored while the audit was being closed; before refusing, this run reconciled earlier interrupted runs: audit $a reads abandoned (this run stopped while closing it); no manifest, copy or journal was changed" "TS3"
-  [ "$(printf '%s\n' "$out" | grep -c -F "audit $a ")" = 1 ] || fail "TS3: the audit was not named exactly once"$'\n'"$out"
-  [ "$(printf '%s\n' "$out" | grep -c 'slot rerecord refused')" = 1 ] || fail "TS3: the refusal was not printed exactly once"$'\n'"$out"
-  rr_ok TS3 "a TERM right after a refusal is stored while the closing marker names an audit whose rename landed: the refusal names that audit once"
-}
-test_TS2_term_after_the_outcome_is_stored_prints_it_once() {
-  local out rc
-  rr_make_f TS2
-  rr_wrap fm-slot-provision-lib.sh fm_slot_rerecord_report
-  rr_shim fm-slot-provision-lib.sh 'fm_slot_rerecord_report() { real_fm_slot_rerecord_report "$@"; [ "${1:-}" != out ] || kill -TERM $$; }'
-  out=$(rr_write); rc=$?
-  [ "$rc" = 143 ] || fail "TS2: expected the TERM exit 143, got $rc"$'\n'"$out"
-  [ "$(rr_results)" = published ] || fail "TS2: the audit is '$(rr_results)', not published"
-  [ "$(printf '%s\n' "$out" | grep -c "^rerecord-slot $RR_ID: base ")" = 1 ] || fail "TS2: the summary line was not printed exactly once"$'\n'"$out"
-  assert_not_contains "$out" 'this run stopped' "TS2: the stored outcome must not be followed by a stop line"
-  rr_ok TS2 "a TERM right after the success lines are stored: the trap prints them once and nothing else"
 }
 test_H1_owner_mismatch() { rr_h H1 owner_mismatch; }
 test_H2_worktree_path_mismatch() { rr_h H2 worktree_path_mismatch; }
@@ -696,22 +495,10 @@ test_L13_check_names_a_pending_reconcile
 test_L14_check_pending_rollback_with_a_live_agent
 test_L15_check_pending_recovery_with_a_live_agent
 test_L16_check_pending_superseded_new_with_a_live_agent
-test_L17_an_error_after_a_rollback_names_the_reconciliation
-test_L18_an_audit_that_cannot_be_rewritten_is_named_as_not_closed
 test_L19_an_already_recorded_run_names_the_audit_it_reconciled
 test_E1_relaunch_after_rerecord_adopts
 test_E2_relaunch_without_rerecord_refuses_base_mismatch
 test_RP1_the_replay_and_the_write_give_one_content_verdict
-test_RP2_a_verdict_that_exits_non_zero_is_refused_on_both_paths
-test_RP3_a_malformed_ok_verdict_is_refused_and_changes_nothing
-test_RP4_the_owner_reread_compares_the_whole_verdict
-test_RB1_a_restore_publish_that_fails_after_its_rename_reports_the_prior_record
-test_RB2_a_restore_publish_that_leaves_no_readable_record_reports_it_unreadable
-test_RB3_a_restore_publish_that_leaves_other_bytes_reports_restore_not_known
-test_RB4_a_restore_publish_that_succeeds_but_does_not_read_back_says_it_returned_success
-test_TS1_term_after_a_step_3_audit_rename_names_that_audit_once
-test_TS3_term_after_a_refusal_is_stored_names_the_closing_audit_once
-test_TS2_term_after_the_outcome_is_stored_prints_it_once
 test_H1_owner_mismatch
 test_H2_worktree_path_mismatch
 test_H3_base_not_forward

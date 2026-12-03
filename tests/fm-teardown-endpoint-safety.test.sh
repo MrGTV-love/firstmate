@@ -89,7 +89,7 @@ mark_case_as_treehouse_pool() {  # <case>
     commit --allow-empty -qm pool-fixture
   git -C "$dir/project" worktree add -q --detach "$dir/pool/1/project"
   ln -s "pool/1/project" "$dir/worktree"
-  printf '{"worktrees":[{"name":"1","path":"%s","leased":true,"lease_holder":"fixture"}]}\n' \
+  printf '{"worktrees":[{"name":"1","path":"%s","leased":false}]}\n' \
     "$dir/pool/1/project" > "$dir/pool/treehouse-state.json"
   : > "$dir/worktree/sentinel"
 }

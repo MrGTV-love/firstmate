@@ -671,7 +671,7 @@ test_closeout_driver_refusal_leaves_a_locked_own_copy_and_its_records() {
 }
 
 
-# --- Kept own copies (bin/fm-teardown-nested-lib.sh "Kept own copies") -----------------------
+# --- Kept own copies (bin/fm_copy_custody.py kept-own-copy handling) -----------------------
 #
 # When Vernant's closeout driver keeps an own nested copy (exit 3 with
 # cleanup_ignored_payload_archived_tree_retained), teardown runs no destructive step on it and

@@ -55,8 +55,6 @@ SUB_HOME_PARENT_MARKER=".fm-secondmate-parent"
 . "$SCRIPT_DIR/fm-project-lock-lib.sh"
 # shellcheck source=bin/fm-backend.sh
 . "$SCRIPT_DIR/fm-backend.sh"
-# shellcheck source=bin/fm-task-copy-lib.sh
-. "$SCRIPT_DIR/fm-task-copy-lib.sh"
 
 usage() {
   echo "usage: fm-home-seed.sh <id> <home|-> {<project>...|--no-projects}" >&2
@@ -401,7 +399,7 @@ acquire_treehouse_home() {
   # live process and is skipped by later get/prune, so the home survives restarts
   # until teardown or rollback returns it. treehouse prints only the worktree path
   # to stdout (banners go to stderr), so command substitution captures the path.
-  fm_task_copy_pool_slots_hold_no_current_copy "$FM_ROOT" "$STATE" || return 1
+  python3 -I "$SCRIPT_DIR/fm_copy_custody.py" check-pool-live-copies --home "$FM_HOME" --project "$FM_ROOT" --state-dir "$STATE" || return 1
   home=$(cd "$FM_ROOT" && treehouse get --lease --lease-holder "$id") || {
     echo "error: treehouse get --lease failed to lease a firstmate home" >&2
     return 1

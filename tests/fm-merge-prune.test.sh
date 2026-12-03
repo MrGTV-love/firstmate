@@ -211,7 +211,7 @@ case "$mode" in
   pipeline) echo "REFUSED: no-mistakes run for $1 is still parked after axi abort" >&2; exit 1 ;;
   false-positive|ship-not-landed|closeout-own)
     # The two refusal classes that reach the fallback, in the words of
-    # bin/fm-teardown.sh and bin/fm-teardown-nested-lib.sh; they stop once the
+    # bin/fm-teardown.sh and bin/fm_copy_custody.py; they stop once the
     # copy is gone.
     if [ -e "$copy" ]; then
       case "$mode" in
@@ -227,8 +227,8 @@ case "$mode" in
     done_ok "$1"
     ;;
   # An orphan nested copy refused for a HEAD that is not proved landed: teardown
-  # (bin/fm-teardown-nested-lib.sh teardown_foreign_copies_prove, then bin/
-  # fm-teardown.sh require_registered_slot_copies) always prints both lines.
+  # (bin/fm_copy_custody.py and bin/fm-teardown.sh)
+  # always prints both lines.
   foreign-head)
     echo "REFUSED: foreign copy $copy/.claude/worktrees/n1 stays in pool slot $copy: its HEAD 0123456789ab is not proved landed." >&2
     echo "REFUSED: pool slot $copy contains registered copy $copy/.claude/worktrees/n1 that is not one of task $1's proven copies; its record and lease must stay in place, even with --force." >&2
@@ -267,7 +267,7 @@ gen=$(cat "$FM_STATE_OVERRIDE/$1.busy-gen" 2>/dev/null || true)
 printf 'gen=%s\n' "${gen:--}" > "$FM_STATE_OVERRIDE/$1.control-exit"
 [ -z "$gen" ] || "$BUSY_EVENT_BIN" retire "$FM_STATE_OVERRIDE" "$1" --gen "$gen" >/dev/null 2>&1
 if [ -s "$STEAL_FILE" ]; then
-  printf 'task=%s\nhome=/elsewhere\n' "$(cat "$STEAL_FILE")" > "$SLOT_MARKER"
+  st="${SLOT_MARKER%/*/*}/treehouse-state.json"; tmp=$(mktemp "$st.XXXXXX") && jq --arg h "/elsewhere:$(cat "$STEAL_FILE")" '.worktrees |= map(.leased = true | .lease_holder = $h)' "$st" > "$tmp" && mv -f "$tmp" "$st"
 fi
 exit 0
 SH
@@ -781,9 +781,9 @@ scn_unignored_nested_clone_with_unpushed_work_is_kept() {
   return 0
 }
 
-# The prune must judge an ignored entry the way bin/fm-teardown-nested-lib.sh
+# The prune must judge an ignored entry the way bin/fm_copy_custody.py
 # does: for each entry below, the prune's classifier (fm_mp_prove_ignored) and
-# teardown's own (teardown_preservable_ignored) must agree on whether it blocks
+# custody's own (preservable_ignored_entries) must agree on whether it blocks
 # removal, so a name that one list learns and the other lacks fails here. Each
 # entry is the only ignored thing of its own throwaway repo; a trailing slash is
 # a directory holding one file. Other entries under .claude and .opencode are
@@ -836,7 +836,7 @@ make_ignored_entry_repo() {  # <dir> <entry>
 
 teardown_ignored_verdict() {  # <real-copy>: passes | blocks
   local out
-  out=$(bash -c 'set -u; . "$1/fm-teardown-nested-lib.sh" && teardown_preservable_ignored "$2"' _ "$ROOT/bin" "$1" 2>/dev/null) || { printf 'error'; return 0; }
+  out=$(python3 -I "$ROOT/bin/fm_copy_custody.py" preservable-ignored --worktree "$1" --mode default 2>/dev/null) || { printf 'error'; return 0; }
   if [ -z "$out" ]; then printf 'passes'; else printf 'blocks'; fi
 }
 
@@ -1111,7 +1111,7 @@ scn_unreadable_data_directory_keeps_the_copy() {
 # prune_git_verdict <copy> <pr-number-or-empty> <own|all>: runs the git proof
 # alone, as `verdict|reason`.
 prune_git_verdict() {
-  bash -c 'set -u; . "$1/fm-timeout-lib.sh"; . "$1/fm-backend.sh"; . "$1/fm-task-copy-lib.sh"; . "$1/fm-merge-prune-lib.sh"; fm_mp_prove_git "$2" "$3" nofetch "$4" >/dev/null 2>&1; printf "%s|%s" "$FM_MP_VERDICT" "$FM_MP_REASON"' _ "$BIN_DIR" "$1" "$2" "$3" 2>/dev/null
+  bash -c 'set -u; . "$1/fm-timeout-lib.sh"; . "$1/fm-backend.sh"; . "$1/fm-merge-prune-lib.sh"; fm_mp_prove_git "$2" "$3" nofetch "$4" >/dev/null 2>&1; printf "%s|%s" "$FM_MP_VERDICT" "$FM_MP_REASON"' _ "$BIN_DIR" "$1" "$2" "$3" 2>/dev/null
 }
 
 # An empty nested `git init` has no commit to compare and so carries nothing.
@@ -1355,7 +1355,7 @@ scn_non_pool_copy_is_kept() {
   mk_task t1 "$W/outside"
   go
   [ -e "$W/outside" ] && [ "$(destroy_calls)" = 0 ] || why "a copy outside the pool was destroyed" || return 1
-  [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
+  [ "$(wake_count)" = 1 ] && grep -F "$W/outside" "$STATE/.wake-queue" | grep -q 'not a Treehouse pool slot' || why "want one wake saying the copy is not a pool slot, got $(cat "$STATE/.wake-queue")" || return 1
   return 0
 }
 
@@ -1707,7 +1707,7 @@ scn_reassigned_slot_is_never_destroyed() {
   grep -F "$COPY" "$STATE/.wake-queue" | grep -q 't9' || why "the wake does not name the other task" || return 1
   [ ! -e "$(project_lock_path)" ] || why "the project lock outlived the attempt" || return 1
   rm -f "$W/steal"
-  : > "$POOL/pool1/1/.fm-slot-owner"
+  printf 'not json\n' > "$POOL/pool1/treehouse-state.json"
   set_rec t1 next_at 0
   prune run t1 >/dev/null 2>&1
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a slot with an unreadable claim was destroyed" || return 1
@@ -2863,13 +2863,13 @@ SH
 # that home's task, not this one.
 scn_slot_claimed_by_the_same_task_id_of_another_home_is_kept() {
   make_world
-  printf 'task=t1\nhome=%s/other-home\n' "$W" > "$POOL/pool1/1/.fm-slot-owner"
+  printf '{"worktrees":[{"name":"1","path":"%s","leased":true,"lease_holder":"%s/other-home:t1"}]}\n' "$COPY" "$W" > "$POOL/pool1/treehouse-state.json"
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a slot claimed by the same task id of another home was destroyed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
   grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'other-home' || why "the wake does not name the other home" || return 1
   make_world
-  printf 'task=t1\n' > "$POOL/pool1/1/.fm-slot-owner"
+  printf '{"worktrees":[{"name":"1","path":"%s","leased":true,"lease_holder":"fm-t1"}]}\n' "$COPY" > "$POOL/pool1/treehouse-state.json"
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a slot claim that names no home was destroyed" || return 1
   return 0
@@ -3097,7 +3097,7 @@ test_fallback_removes_an_unignored_clean_nested_clone_with_the_slot() { assert_s
 test_fallback_removes_an_unignored_clean_nested_worktree_with_the_slot() { assert_scenario scn_unignored_nested_worktree_goes_with_the_slot "a clean linked worktree of the project nested in the copy, which the project's .gitignore does not cover, is removed before the destroy so treehouse does not refuse the slot as dirty"; }
 test_fallback_keeps_an_untracked_file_beside_an_unignored_nested_clone() { assert_scenario scn_unignored_nested_clone_does_not_hide_an_untracked_file "an untracked file beside a nested clone still keeps the copy with one wake naming that file"; }
 test_fallback_keeps_an_unignored_nested_clone_with_unpushed_work() { assert_scenario scn_unignored_nested_clone_with_unpushed_work_is_kept "a nested clone that the project's .gitignore does not cover, with an unpushed commit, keeps the slot with one wake naming the clone"; }
-test_fallback_judges_ignored_entries_like_teardown() { assert_scenario scn_ignored_entries_get_teardowns_verdict "the prune and bin/fm-teardown-nested-lib.sh agree on whether each ignored entry blocks removal"; }
+test_fallback_judges_ignored_entries_like_teardown() { assert_scenario scn_ignored_entries_get_teardowns_verdict "the prune and bin/fm_copy_custody.py agree on whether each ignored entry blocks removal"; }
 test_fallback_counts_the_caches_of_a_wholly_ignored_tac_as_scratch() { assert_scenario scn_wholly_ignored_tac_caches_are_the_named_exception "the one named difference from teardown: a wholly ignored .tac/ holding .venv and node_modules passes the prune and blocks teardown, and state.json beside them still blocks both"; }
 test_fallback_counts_the_tooling_files_under_data_and_state_as_scratch() { assert_scenario scn_tooling_paths_under_data_and_state_are_the_second_named_exception "the second named difference from teardown: the exact tooling paths under an ignored data/ and state/ pass the prune and block teardown, and data/report.md or state/other.log beside them still blocks both"; }
 test_fallback_removes_a_copy_holding_only_tooling_files() { assert_scenario scn_copy_with_only_tooling_files_is_removed "a pool copy whose only ignored files are the exact tooling files under data/ and state/ is removed with no wake"; }
@@ -3276,7 +3276,7 @@ test_unsafe_mutations_are_caught() {
   [ -n "$table" ] || return 1
   tree=' '  table=$(ps -axo pid=,ppid= 2>/dev/null) || true
   tree=' scn_partial_process_table_proves_no_agent_gone "a partly read process table"
-  expect_caught claim-of-another-home-passes fm-merge-prune.sh '  if [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ] && ! same_home "$FM_TREEHOUSE_SLOT_OWNER_HOME"; then' '  if false; then' scn_slot_claimed_by_the_same_task_id_of_another_home_is_kept "home check of the slot claim"
+  expect_caught claim-of-another-home-passes fm-merge-prune.sh '    this-home|none) ;;' '    this-home|none|other-home) ;;' scn_slot_claimed_by_the_same_task_id_of_another_home_is_kept "home check of the slot claim"
   expect_caught failed-wake-is-sent fm-merge-prune.sh '  if fm_wake_append check "merge-prune:$ID" "$1"; then' '  fm_wake_append check "merge-prune:$ID" "$1" || true
   if true; then' scn_failed_wake_append_is_not_recorded_as_sent "recording a wake as sent only when appended"
   expect_caught no-process-check $lib "  out=\$(printf '%s\\n' \"\$out\" | sort -u | tr '\\n' ' ')" '  out=' scn_live_process_is_kept "live-process proof"
@@ -3291,8 +3291,8 @@ test_unsafe_mutations_are_caught() {
   expect_caught conformance-manifest-by-path-suffix $lib '    scripts/hooks/_conformance_manifest.json) return 0 ;;' '    *scripts/hooks/_conformance_manifest.json) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "exact path of the conformance manifest"
   expect_caught conformance-manifest-by-name-prefix $lib '    scripts/hooks/_conformance_manifest.json) return 0 ;;' '    scripts/hooks/_conformance_manifest.json*) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "exact name of the conformance manifest"
   expect_caught scratch-list-adds-a-name-teardown-lacks $lib '    .next|graphify-out|.import_linter_cache|*.tsbuildinfo) return 0 ;;' '    .next|graphify-out|.import_linter_cache|*.tsbuildinfo|build) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "scratch list kept equal to teardown's"
-  expect_caught no-pool-slot-check $orch '  if ! real=$(fm_mp_real "$wt") || ! fm_treehouse_pool_slot "$project" "$real"; then' '  if ! real=$(fm_mp_real "$wt"); then' scn_plain_git_tree_is_not_a_pool_copy "pool-slot proof"
-  expect_caught no-pool-slot-check-outside-the-pool $orch '  if ! real=$(fm_mp_real "$wt") || ! fm_treehouse_pool_slot "$project" "$real"; then' '  if ! real=$(fm_mp_real "$wt"); then' scn_non_pool_copy_is_kept "pool-slot proof (outside the pool)"
+  expect_caught no-pool-slot-check $orch '  if ! real=$(fm_mp_real "$wt") || ! python3 -I "$SCRIPT_DIR/fm_copy_custody.py" pool-slot-check --project "$project" --worktree "$real" >/dev/null 2>&1; then' '  if ! real=$(fm_mp_real "$wt"); then' scn_plain_git_tree_is_not_a_pool_copy "pool-slot proof"
+  expect_caught no-pool-slot-check-outside-the-pool $orch '  if ! real=$(fm_mp_real "$wt") || ! python3 -I "$SCRIPT_DIR/fm_copy_custody.py" pool-slot-check --project "$project" --worktree "$real" >/dev/null 2>&1; then' '  if ! real=$(fm_mp_real "$wt"); then' scn_non_pool_copy_is_kept "pool-slot proof (outside the pool)"
   expect_caught no-second-classification $orch '  if ! reapable; then
     fm_project_lock_release "$plock" || true' '  if false; then
     fm_project_lock_release "$plock" || true' scn_worker_steered_after_the_first_verdict "second idle classification under the project lock"
@@ -3361,9 +3361,9 @@ test_unsafe_mutations_are_caught() {
   expect_caught exit-accepted-with-an-unreadable-pane $lib '  pane=$(fm_mp_pane_pid "$1")
   [ -n "$pane" ] || return 1' '  pane=$(fm_mp_pane_pid "$1")
   [ -n "$pane" ] || return 0' scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune "failing closed on a pane that cannot be read"
-  expect_caught no-slot-owner-check $orch '    mine|absent) ;;' '    mine|absent|other) ;;' scn_reassigned_slot_is_never_destroyed "slot-owner re-read"
+  expect_caught no-slot-owner-check $orch '    this-home|none) ;;' '    this-home|none|other-home) ;;' scn_reassigned_slot_is_never_destroyed "slot-owner re-read"
   expect_caught no-project-lock $orch '  fm_project_lock_try "$plock" "merge-prune $ID" >/dev/null 2>&1 || rc=$?' '  :' scn_project_lock_busy_backs_off "project lock"
-  expect_caught returned-lease-not-read $orch '  case "$FM_TASK_COPY_SLOT_STATE" in' '  case unleased in' scn_slot_teardown_keeps_leased_is_left_alone "lease proof of a returned slot"
+  expect_caught returned-lease-not-read $orch '  case "$slot_state" in' '  case unleased in' scn_slot_teardown_keeps_leased_is_left_alone "lease proof of a returned slot"
   expect_caught unread-lease-is-kept $orch '  if [ "$RETURNED_STATE" = kept ]; then' '  if true; then' scn_unread_lease_after_teardown_retries_quietly "a lease read that failed after teardown"
   expect_caught returned-lease-not-reread $orch '  if returned_slot "$copy" "$project"; then' '  if RETURNED_REAL=$copy; then' scn_returned_copy_leased_again_before_the_retry_is_left "lease re-read under the project lock"
   expect_caught returned-ignored-not-proved $orch '  preserve_all "$real" "$dest" || return 1' '  :' scn_returned_copy_with_unique_ignored_file_is_kept "ignored-file proof of a returned copy"
@@ -3449,7 +3449,7 @@ test_over_strict_mutations_are_caught() {
 ' '' scn_pr_head_alone_proves_a_commit_the_default_branch_lacks "merged-PR-head landing rule"
   expect_caught landed-proof-needs-the-default-branch $lib '    && [ "${merged%%$'"'"'\n'"'"'*}" = "$tree" ]; then' '    && false; then' scn_squash_merged_copy_after_the_default_branch_moved_on "default-branch content landing rule"
   expect_caught probe-error-on-silent-exit-1 $lib '  if [ "$rc" -gt 1 ] || [ -n "$err" ]; then' '  if [ "$rc" -gt 0 ] || [ -n "$err" ]; then' scn_failed_process_probe_keeps_the_copy "silent exit 1 means nothing is open"
-  expect_caught every-claim-is-another-home fm-merge-prune.sh '  if [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ] && ! same_home "$FM_TREEHOUSE_SLOT_OWNER_HOME"; then' '  if [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ]; then' scn_scratch_copy_is_removed "own-home slot claim"
+  expect_caught every-claim-is-another-home fm-merge-prune.sh '    this-home|none) ;;' '    none) ;;' scn_scratch_copy_is_removed "own-home slot claim"
   expect_caught clone-under-claude-worktrees-kept $lib '      if [ -e "$copy/$rel/.git" ]; then' '      if false; then' scn_unique_data_under_claude_or_opencode_is_kept "clone under .claude/worktrees"
   expect_caught nested-never-passes fm-merge-prune.sh '    fm_mp_prove_git "$n" "" "$1" "$(proof_scope "$n" "$project")" || return 1' '    false || return 1' scn_clean_nested_copy_goes_with_the_slot "nested-copy removal"
   pass "mutation proof (over-strict direction): tightening any permission makes its removal case fail"

@@ -31,7 +31,7 @@
 # again. Any other failed outcome keeps the caps and wakes below. A relaunch that starts with, or refuses
 # because of, the task's own out-of-scope work carries the drift report in its wake line and in
 # state/<id>.relaunch-drift, so the observer sees every path or, for a long `uncertain,ignored` group, its count and the
-# file that lists every path (bin/fm-slot-provision-lib.sh owns the report).
+# file that lists every path (bin/fm_copy_custody.py owns slot adoption/provision reports).
 #
 # A completed fm-control exit retires the busy record, so its session-end
 # is never seen here. The control-exit marker covers the exit whose command

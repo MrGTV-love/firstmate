@@ -18,7 +18,7 @@
 # A copy passes only when ALL of these hold, for the task's own copy AND for
 # every nested copy found inside it, each checked one by one:
 #   - the task's own copy is a Treehouse pool slot of the task's project, by the
-#     repo's one test (fm_treehouse_pool_slot in bin/fm-wake-lib.sh, which
+#     repo's one test (`bin/fm_copy_custody.py pool-slot-check`, which
 #     bin/fm-merge-prune.sh runs before it calls these proofs): the pool's
 #     treehouse-state.json sits beside the slot and the slot shares the
 #     project's git directory;
@@ -54,10 +54,10 @@
 # (.venv, venv, node_modules, __pycache__, .pytest_cache, .ruff_cache,
 # .mypy_cache, .next, graphify-out, .import_linter_cache, *.tsbuildinfo,
 # .tac/tmp, .tac/uv-cache), .DS_Store, Firstmate's own hook files, graft's
-# generated output (teardown_graft_generated), and
-# scripts/hooks/_conformance_manifest.json: the disposable entries of
-# teardown_preservable_ignored in bin/fm-teardown-nested-lib.sh, which
-# tests/fm-merge-prune.test.sh holds to the same verdict, except two named
+# generated output (fm_mp_graft_generated), and
+# scripts/hooks/_conformance_manifest.json: the disposable entries that
+# bin/fm_copy_custody.py (`preservable_ignored_entries`) also treats as scratch,
+# except two named
 # shapes. First: when a project ignores the whole .tac/ directory, teardown
 # preserves its children other than tmp and uv-cache, and the prune counts
 # rebuildable cache children (.venv, node_modules) as scratch. Second: the prune
@@ -92,18 +92,37 @@
 # files) preserves other ignored files inside teardown's own nested-copy path;
 # this fallback is stricter by design and writes to its own preserve directory.
 #
-# Requires bin/fm-timeout-lib.sh, bin/fm-backend.sh and bin/fm-task-copy-lib.sh to be
-# sourced first; sources bin/fm-teardown-nested-lib.sh itself when the caller has
-# not.
+# Requires bin/fm-timeout-lib.sh and bin/fm-backend.sh to be sourced first.
 # Regression coverage: tests/fm-merge-prune.test.sh.
 
 FM_MP_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=bin/fm-agent-process-lib.sh
 . "$FM_MP_LIB_DIR/fm-agent-process-lib.sh"
-if ! declare -F teardown_graft_generated >/dev/null 2>&1; then
-  # shellcheck source=bin/fm-teardown-nested-lib.sh
-  . "$FM_MP_LIB_DIR/fm-teardown-nested-lib.sh"
-fi
+
+fm_mp_graft_generated() {  # <real-copy> <relative-path>
+  local copy=$1 rel=$2
+  case "$rel" in
+    .ignore)
+      [ -f "$copy/.ignore" ] && [ ! -L "$copy/.ignore" ] || return 1
+      local want="# graft's cards are gitignored but should stay greppable: ripgrep reads
+# .ignore before .gitignore, so this re-admits the tree to search only.
+!graft/
+graft/.cache/
+graft/.graph/
+"
+      [ "$(cat "$copy/.ignore" 2>/dev/null; printf x)" = "${want}x" ]
+      return
+      ;;
+    graft)
+      [ -d "$copy/graft" ] && [ ! -L "$copy/graft" ] || return 1
+      local found
+      found=$(find "$copy/graft" -name .git -print -quit 2>/dev/null) || return 1
+      [ -z "$found" ]
+      return
+      ;;
+  esac
+  return 1
+}
 # shellcheck disable=SC2034 # Output globals, read by bin/fm-merge-prune.sh.
 FM_MP_VERDICT=
 # shellcheck disable=SC2034 # Output globals, read by bin/fm-merge-prune.sh.
@@ -328,7 +347,7 @@ fm_mp_prove_landed() {  # <real-copy> <merged-pr-head-or-empty>
   if [ -n "$prsha" ] && git -C "$copy" merge-base --is-ancestor "$head" "$prsha" 2>/dev/null; then
     return 0
   fi
-  if name=$(fm_task_copy_default_branch "$copy") \
+  if name=$(python3 -I "$FM_MP_LIB_DIR/fm_copy_custody.py" default-branch --repo "$copy" 2>/dev/null) \
     && tree=$(git -C "$copy" rev-parse -q --verify "refs/remotes/origin/$name^{tree}" 2>/dev/null) \
     && merged=$(git -C "$copy" merge-tree --write-tree "refs/remotes/origin/$name" "$head" 2>/dev/null) \
     && [ "${merged%%$'\n'*}" = "$tree" ]; then
@@ -468,7 +487,7 @@ PY
 fm_mp_classify_entry() {  # <real-copy> <relative-path> [opened]
   local copy=$1 rel=$2 opened=${3:-} name child n children sub=
   name=${rel##*/}
-  if [ -L "$copy/$rel" ] || teardown_graft_generated "$copy" "$rel"; then
+  if [ -L "$copy/$rel" ] || fm_mp_graft_generated "$copy" "$rel"; then
     return 0
   fi
   case "$rel" in
@@ -684,9 +703,8 @@ EOF
 # Whether the task's terminal pane positively shows no live agent: its shell
 # pid is read (fm_mp_pane_pid, tmux and herdr) and every process in its tree is
 # a shell (fm_agent_process_classify), except at most one `treehouse get`, the
-# launcher that opened the slot's subshell (named treehouse, matched the way
-# bin/fm-spawn.sh spawn_get_state matches it). An agent, any other process, a
-# second launcher, a pane that cannot be read, a gone pane or a process that
+# launcher that opened the slot's subshell (named treehouse). An agent, any
+# other process, a second launcher, a pane that cannot be read, a gone pane or a process that
 # cannot be read proves nothing.
 fm_mp_pane_agent_gone() {  # <meta-file>
   local pane p comm args launcher=0 get='(^|[/[:space:]])treehouse[[:space:]]+get([[:space:]]|$)'

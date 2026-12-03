@@ -577,7 +577,7 @@ test_a_sampled_report_carries_its_count_and_full_list_file() {
   pass "a sampled drift report carries its count and the file listing every path in the wake, through the length cap, and the durable file"
 }
 
-# real_sampled_report <dir>: the drift report bin/fm-slot-provision-lib.sh prints for a copy with 25 changed git-ignored
+# real_sampled_report <dir>: the drift report bin/fm_copy_custody.py prints for a copy with 25 changed git-ignored
 # paths and a STATE directory, so its sample line is the one a relaunch really prints.
 real_sampled_report() {
   local dir=$1 copy=$1/copy base i
@@ -589,8 +589,7 @@ real_sampled_report() {
   printf '*.log\n' >>"$(git -C "$copy" rev-parse --path-format=absolute --git-path info/exclude)"
   for i in $(seq 1 25); do printf 'x\n' >"$copy/gen-$i.log"; done
   mkdir -p "$dir/report-state"
-  STATE="$dir/report-state" bash -c '. "$1/bin/fm-slot-provision-lib.sh"; fm_slot_drift_report "$2" lane main "$3" src 2>&1' \
-    _ "$ROOT" "$copy" "$base"
+  python3 -I "$ROOT/bin/fm_copy_custody.py" drift-report --worktree "$copy" --task lane --branch main --base-sha "$base" --owned-path src --state-dir "$dir/report-state" 2>&1
 }
 
 # The wake puts a sampled report's sample segment before its entries, so the sample line must not say its sample is

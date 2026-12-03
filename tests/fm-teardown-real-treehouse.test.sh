@@ -178,7 +178,7 @@ real_teardown() {  # <rc-var> [env...]
 
 real_returns() {  # the number of treehouse return calls teardown made
   if [ -f "$FOREIGN_CASE/treehouse.calls.log" ]; then
-    grep -c '|return ' "$FOREIGN_CASE/treehouse.calls.log" || true
+    grep -cE '\|(--root [^ ]+ )?return ' "$FOREIGN_CASE/treehouse.calls.log" || true
   else
     echo 0
   fi
@@ -278,7 +278,7 @@ test_a_real_pool_slot_is_returned_after_the_unique_file_is_preserved_and_the_con
   pl=$(grep -n 'teardown: preserved ignored files from' "$FOREIGN_CASE/stderr" | head -n 1 | cut -d: -f1)
   rl=$(grep -n 'teardown: removed ' "$FOREIGN_CASE/stderr" | head -n 1 | cut -d: -f1)
   { [ -n "$pl" ] && [ -n "$rl" ] && [ "$pl" -lt "$rl" ]; } || fail "a-released: the preserve line (${pl:-none}) does not come before the removal line (${rl:-none}): $(grep -v '^●\|^━' "$FOREIGN_CASE/stderr" | tail -6 | tr '\n' '|')"
-  assert_grep '|return ' "$FOREIGN_CASE/treehouse.calls.log" "a-released: the real binary was not asked to return the slot"
+  grep -Eq '\|(--root [^ ]+ )?return ' "$FOREIGN_CASE/treehouse.calls.log" || fail "a-released: the real binary was not asked to return the slot"
   [ "$(jq -r '.[0].status // "gone"' <<<"$(real_slot_entry)")" != leased ] || fail "a-released: the real slot is still leased after the return: $(real_slot_entry)"
   pass "a-released: the unique file is preserved with its hash, the control is gone with the copy and unpreserved, and the real binary returned the slot"
 }
@@ -309,7 +309,7 @@ test_a_copy_with_a_foreign_process_inside_it_is_kept_and_the_slot_stays_leased()
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   expect_code 1 "$rc" "b-process: a copy with a foreign process inside it must refuse: $(cat "$FOREIGN_CASE/stderr")"
-  assert_grep "process $pid is running in it" "$FOREIGN_CASE/stderr" "b-process: the refusal did not name the process"
+  assert_grep "REFUSED: process $pid " "$FOREIGN_CASE/stderr" "b-process: the refusal did not name the process"
   assert_equals 0 "$(retained_call_count)" "b-process: the driver was asked about a copy with a live user"
   real_assert_kept "b-process"
   pass "b-process: a copy with a foreign process inside it is refused naming the process, the process is left running, and the copy, the task and the real lease are unchanged"
@@ -607,7 +607,7 @@ test_a_leaked_child_of_the_real_task_pane_is_reaped_and_the_real_slot_is_returne
   for i in $(seq 50); do kill -0 "$leak" 2>/dev/null || break; sleep 0.1; done
   kill -0 "$leak" 2>/dev/null && fail "own-leak: the pane's leaked child survived teardown"
   assert_grep "	TERM	$leak	" "$FOREIGN_CASE/state/task-x1.teardown-processes" "own-leak: the leak's signal was not audited"
-  assert_grep '|return ' "$FOREIGN_CASE/treehouse.calls.log" "own-leak: the real binary was not asked to return the slot"
+  grep -Eq '\|(--root [^ ]+ )?return ' "$FOREIGN_CASE/treehouse.calls.log" || fail "own-leak: the real binary was not asked to return the slot"
   [ "$(jq -r '.[0].status // "gone"' <<<"$(real_slot_entry)")" != leased ] || fail "own-leak: the real slot is still leased: $(real_slot_entry)"
   assert_absent "$FOREIGN_CASE/state/task-x1.meta" "own-leak: the task record survived"
   pass "own-leak: a leaked child of the real task pane at the slot root is reaped and the real binary returns the slot"

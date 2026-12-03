@@ -436,7 +436,7 @@ SH
   pass "every skipped-copy notice says teardown does not check the acquisition window, in every world and on Herdr"
 }
 test_malformed_lease_alias_refuses_as_invalid() {
-  local case_dir pool slot
+  local case_dir pool slot json_out state_val
   case_dir=$(fm_test_tmproot fm-malformed-lease-alias)
   pool="$case_dir/pool"
   slot="$pool/1/repo"
@@ -449,21 +449,13 @@ test_malformed_lease_alias_refuses_as_invalid() {
   ]
 }
 JSON
-  (
-    # shellcheck source=bin/fm-task-copy-lib.sh
-    . "$ROOT/bin/fm-task-copy-lib.sh"
-    FM_TASK_COPY_POOL_STATE_FILE=
-    FM_TASK_COPY_POOL_STATE_ENTRIES=
-    if fm_task_copy_pool_slot_held "$slot"; then
-      printf 'unexpectedly passed as held (state=%s rows=%s)\n' "$FM_TASK_COPY_SLOT_STATE" "$FM_TASK_COPY_SLOT_ROWS" >&2
-      exit 1
-    fi
-    [ "$FM_TASK_COPY_SLOT_STATE" = invalid ] || {
-      printf 'expected invalid, got state=%s reason=%s\n' "$FM_TASK_COPY_SLOT_STATE" "$FM_TASK_COPY_SLOT_REASON" >&2
-      exit 1
-    }
-  ) || fail "a valid lease row paired with a malformed <slot>/. alias row must refuse as invalid, never return held"
-  pass "a malformed lease alias spelled <slot>/. refuses as invalid instead of bypassing fm_task_copy_pool_slot_held"
+  if python3 -I "$ROOT/bin/fm_copy_custody.py" validate-pool-state --state-file "$pool/treehouse-state.json" >/dev/null 2>&1; then
+    fail "validate-pool-state unexpectedly accepted a malformed <slot>/. alias row"
+  fi
+  json_out=$(python3 -I "$ROOT/bin/fm_copy_custody.py" pool-slot-check --project "$pool" --worktree "$slot" --json 2>/dev/null || true)
+  state_val=$(printf '%s\n' "$json_out" | jq -r '.state // empty')
+  [ "$state_val" = corrupt ] || fail "expected corrupt slot state for malformed <slot>/. alias row, got '$state_val' ($json_out)"
+  pass "a malformed lease alias spelled <slot>/. refuses as corrupt instead of returning held"
 }
 
 teardown_test_cases=(

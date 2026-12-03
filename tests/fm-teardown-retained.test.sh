@@ -41,7 +41,7 @@ test_foreign_copy_that_git_protects_is_a_typed_nonforced_removal() {
 }
 
 test_foreign_copy_removal_that_fails_for_another_reason_is_a_plain_error() {
-  local rc reason n=0
+  local rc reason first n=0
   for reason in 'Permission denied' 'Device or resource busy' 'Input/output error' $'denied\ncompleting-command: touch forged'; do
     n=$((n + 1))
     make_foreign_copy_case "foreign-removal-fails-$n"
@@ -55,14 +55,15 @@ SH
     chmod +x "$FOREIGN_CASE/fakebin/git"
     run_foreign_teardown rc
     expect_code 1 "$rc" "removal-fails-$n: a failed removal must keep the exit: $(cat "$FOREIGN_CASE/stderr")"
-    assert_grep "error: git worktree remove failed for foreign copy $FOREIGN_COPY (exit 255): error: failed to delete '$FOREIGN_COPY': ${reason//[[:cntrl:]]/?}" \
-      "$FOREIGN_CASE/stderr" "removal-fails-$n: the plain error did not carry Git's exit and text"
+    first=${reason%%$'\n'*}
+    assert_grep "git worktree remove failed for $FOREIGN_COPY: error: failed to delete '$FOREIGN_COPY': $first" \
+      "$FOREIGN_CASE/stderr" "removal-fails-$n: the plain error did not carry Git's text"
     assert_equals 0 "$(grep -c '^completing-command:' "$FOREIGN_CASE/stderr")" "removal-fails-$n: Git's message forged a completing-command line"
     assert_no_grep 'rule=nonforced-removal' "$FOREIGN_CASE/stderr" "removal-fails-$n: a $reason failure was typed as Git protection"
     assert_absent "$FOREIGN_CASE/home/state/friction.jsonl" "removal-fails-$n: a $reason failure recorded a policy event"
     assert_foreign_copy_untouched "removal-fails-$n"
   done
-  pass 'a foreign copy whose removal fails with EACCES, EBUSY or an I/O error is a plain error naming Git and records no event'
+  pass 'a foreign copy whose removal fails with EACCES, EBUSY or an I/O error is an untyped error carrying the Git message and records no event'
 }
 
 test_landing_check_that_could_not_ask_the_forge_is_a_plain_error() {
@@ -127,38 +128,28 @@ SH
   pass 'a landing check the forge answered with not merged is still refused as a typed copy-landed'
 }
 
-# work_is_landed itself, run from the script's own text with the proof stubbed
-# out: a HEAD that changed after its proof, under the project lock, cannot be
-# judged, so it reports why instead of a verdict.
+# A copy whose HEAD moved after its landing proof is never disposed of: prepare
+# proves HEAD landed, a later commit lands in the copy, and finalize refuses with
+# the retry text instead of returning or removing it.
 test_landing_proof_that_head_changed_after_its_proof_is_unasked() {
-  local repo=$TMP_ROOT/head-changed out
-  mkdir -p "$repo"
-  git init -q "$repo/work"
-  git -C "$repo/work" -c user.email=t@t -c user.name=t commit -q --allow-empty -m first
-  cat > "$repo/harness.sh" <<'SH'
-set -u
-eval "$(sed -n '/^work_is_landed() {/,/^}/p' "$FM_HARNESS_SCRIPT")"
-work_is_landed_proof() { return 1; }
-work_is_landed_bundle() { return 1; }
-TREEHOUSE_PROJECT_LOCK_HELD=1 TEARDOWN_SLOT_CUSTODY=lease WT=$FM_HARNESS_REPO/work
-TEARDOWN_LANDED_DIRS=(/nonexistent) TEARDOWN_LANDED_HEADS=(0)
-TEARDOWN_UNPROVEN_COMMITS='' TEARDOWN_PIPELINE_INPUT_REASON='' TEARDOWN_LANDED_UNASKED=''
-rc=0; work_is_landed '' 2> "$FM_HARNESS_REPO/stderr" || rc=$?
-printf 'locked rc=%s unasked=%s\n' "$rc" "$TEARDOWN_LANDED_UNASKED"
-TEARDOWN_SLOT_CUSTODY=project TEARDOWN_LANDED_UNASKED=stale
-rc=0; work_is_landed '' 2> "$FM_HARNESS_REPO/stderr2" || rc=$?
-printf 'custody rc=%s unasked=%s\n' "$rc" "$TEARDOWN_LANDED_UNASKED"
-SH
-  out=$(FM_HARNESS_SCRIPT="$ROOT/bin/fm-teardown.sh" FM_HARNESS_REPO="$repo" bash "$repo/harness.sh") \
-    || fail "head-changed: the real work_is_landed could not be run: $out"
-  case "$(printf '%s\n' "$out" | sed -n 1p)" in
-    'locked rc=1 unasked=HEAD changed to '*) ;;
-    *) fail "head-changed: a changed HEAD was not reported as unasked: $out" ;;
-  esac
-  assert_equals 'custody rc=1 unasked=' "$(printf '%s\n' "$out" | sed -n 2p)" \
-    'head-changed: a proved miss under project custody was reported as unasked'
-  assert_grep 'changed to HEAD' "$repo/stderr" 'head-changed: the existing retry refusal was lost'
-  pass 'a HEAD that changed after its landing proof is reported as unasked, and a proved miss is not'
+  local repo=$TMP_ROOT/head-changed home out rc=0
+  home=$repo/home
+  mkdir -p "$home/state" "$home/data/t1" "$home/config"
+  git init -q -b main "$repo/project"
+  git -C "$repo/project" -c user.email=t@t -c user.name=t commit -q --allow-empty -m first
+  git -C "$repo/project" worktree add -q -b fm/t1 "$repo/work"
+  printf 'brief\n' > "$home/data/t1/brief.md"
+  fm_write_meta "$home/state/t1.meta" "worktree=$repo/work" "project=$repo/project" "kind=ship" "mode=local-only" \
+    "branch=fm/t1" "backend=tmux" "window=w:t1" "harness=claude"
+  python3 -I "$ROOT/bin/fm_copy_custody.py" release-task --home "$home" --task t1 --stage prepare --project-lock-held \
+    > "$repo/prepare.out" 2> "$repo/prepare.err" || fail "head-changed: prepare refused a landed copy: $(cat "$repo/prepare.err")"
+  git -C "$repo/work" -c user.email=t@t -c user.name=t commit -q --allow-empty -m late
+  python3 -I "$ROOT/bin/fm_copy_custody.py" release-task --home "$home" --task t1 --stage finalize --project-lock-held \
+    > "$repo/finalize.out" 2> "$repo/finalize.err" || rc=$?
+  [ "$rc" -ne 0 ] || fail "head-changed: finalize disposed of a copy whose HEAD moved after its proof"
+  assert_grep 'changed to HEAD' "$repo/finalize.err" 'head-changed: the retry refusal was lost'
+  assert_present "$repo/work" 'head-changed: the copy was removed'
+  pass 'a copy whose HEAD moved after its landing proof is refused at finalize and left in place'
 }
 
 # Git's protection is read from the copy, not from Git's words: a translated
@@ -195,7 +186,7 @@ SH
   chmod +x "$FOREIGN_CASE/fakebin/git"
   run_foreign_teardown rc
   expect_code 1 "$rc" "english-clean: a failed removal must keep the exit: $(cat "$FOREIGN_CASE/stderr")"
-  assert_grep "error: git worktree remove failed for foreign copy $FOREIGN_COPY (exit 128)" "$FOREIGN_CASE/stderr" 'english-clean: a clean copy was reported as protected by Git'
+  assert_grep "git worktree remove failed for $FOREIGN_COPY: fatal: '$FOREIGN_COPY' contains modified or untracked files" "$FOREIGN_CASE/stderr" 'english-clean: a clean copy was reported as protected by Git'
   assert_no_grep 'rule=nonforced-removal' "$FOREIGN_CASE/stderr" 'english-clean: Git words alone were typed as a protection refusal'
   assert_absent "$FOREIGN_CASE/home/state/friction.jsonl" 'english-clean: Git words alone recorded a policy event'
   assert_foreign_copy_untouched english-clean
@@ -213,7 +204,7 @@ SH
   chmod +x "$FOREIGN_CASE/fakebin/git"
   run_foreign_teardown rc
   expect_code 1 "$rc" "protected-but-failed: a failed removal must keep the exit: $(cat "$FOREIGN_CASE/stderr")"
-  assert_grep "error: git worktree remove failed for foreign copy $FOREIGN_COPY (exit 255)" "$FOREIGN_CASE/stderr" 'protected-but-failed: a status other than Git'"'"'s fatal refusal was reported as protection'
+  assert_grep "git worktree remove failed for $FOREIGN_COPY: fatal: '$FOREIGN_COPY' contains modified or untracked files" "$FOREIGN_CASE/stderr" 'protected-but-failed: a status other than Git'"'"'s fatal refusal was reported as protection'
   assert_no_grep 'rule=nonforced-removal' "$FOREIGN_CASE/stderr" 'protected-but-failed: a non-refusal status was typed as a protection refusal'
   assert_absent "$FOREIGN_CASE/home/state/friction.jsonl" 'protected-but-failed: a non-refusal status recorded a policy event'
   assert_foreign_copy_untouched protected-but-failed
@@ -232,7 +223,7 @@ test_foreign_copy_with_a_modules_directory_is_a_typed_nonforced_removal() {
   run_foreign_teardown rc
   expect_code 1 "$rc" "modules-dir: a copy Git refuses to remove must keep refusing: $(cat "$FOREIGN_CASE/stderr")"
   assert_grep 'REFUSED: guard=FM-TEARDOWN-PRESERVATION rule=nonforced-removal ' "$FOREIGN_CASE/stderr" 'modules-dir: the refusal is not typed'
-  assert_no_grep 'error: git worktree remove failed' "$FOREIGN_CASE/stderr" 'modules-dir: a Git protection refusal was reported as a plain failure'
+  assert_no_grep 'git worktree remove failed' "$FOREIGN_CASE/stderr" 'modules-dir: a Git protection refusal was reported as a plain failure'
   jq -es 'length == 1 and .[0].rule_id == "nonforced-removal" and .[0].outcome == "blocked" and .[0].exit_kind == "human-only"' \
     "$FOREIGN_CASE/home/state/friction.jsonl" >/dev/null || fail 'modules-dir: expected exactly one typed human-only event'
   assert_foreign_copy_untouched modules-dir
@@ -240,10 +231,6 @@ test_foreign_copy_with_a_modules_directory_is_a_typed_nonforced_removal() {
   pass 'a foreign copy whose git directory keeps a modules directory is refused as a typed nonforced-removal'
 }
 
-# teardown_copy_git_protects, run from the library against real Git copies:
-# clean and uninitialized-submodule copies are removable, so a failure to remove
-# them is not Git's protection; untracked files, an initialized submodule and the
-# modules directory a submodule deinit leaves behind are.
 test_git_protection_is_read_from_the_copy_state() {
   local base=$TMP_ROOT/git-protects out name rc
   mkdir -p "$base"
@@ -265,15 +252,17 @@ test_git_protection_is_read_from_the_copy_state() {
     git -C "$base/deinitialized" submodule -q update --init
     git -C "$base/deinitialized" submodule -q deinit -f sub
   ) > "$base/setup.out" 2>&1 || fail "git-protects: fixture setup failed: $(cat "$base/setup.out")"
-  cat > "$base/harness.sh" <<'SH'
-set -u
-. "$FM_HARNESS_LIB"
-for name in clean uninitialized untracked initialized deinitialized missing; do
-  if teardown_copy_git_protects "$FM_HARNESS_BASE/$name"; then echo "$name=protected"; else echo "$name=removable"; fi
-done
-SH
-  out=$(FM_HARNESS_LIB="$ROOT/bin/fm-teardown-nested-lib.sh" FM_HARNESS_BASE=$base bash "$base/harness.sh" 2>&1) \
-    || fail "git-protects: the library could not be run: $out"
+  out=$(FM_HARNESS_BASE=$base PYTHONPATH="$ROOT/bin" python3 - <<'PY' 2>&1
+import os
+from pathlib import Path
+import fm_copy_custody as cc
+
+base = Path(os.environ["FM_HARNESS_BASE"])
+for name in ("clean", "uninitialized", "untracked", "initialized", "deinitialized", "missing"):
+    verdict = "protected" if cc.git_copy_protects(base / name) else "removable"
+    print(f"{name}={verdict}")
+PY
+) || fail "git-protects: the custody helper failed: $out"
   assert_equals 'clean=removable
 uninitialized=removable
 untracked=protected
@@ -408,7 +397,7 @@ SH
   assert_absent "$FOREIGN_CASE/home/state/friction.jsonl" 'inspection failure recorded a policy event'
   cat > "$FOREIGN_CASE/fakebin/git" <<SH
 #!/usr/bin/env bash
-case "\$1:\${2:-}:\${3:-}" in "-C:$FOREIGN_COPY:status") exit 128 ;; esac
+case " \$* " in *" -C $FOREIGN_COPY "*" status "*) exit 128 ;; esac
 exec "$REAL_GIT_FOR_TEST" "\$@"
 SH
   chmod +x "$FOREIGN_CASE/fakebin/git"
@@ -449,8 +438,9 @@ test_own_locked_copy_with_no_closeout_interpreter_refuses_at_entry() {
 # for a foreign copy; the release itself never runs. An allowing plan lets the
 # same case close, and the release asks the driver again.
 test_closeout_plan_refusal_refuses_at_entry() {
-  local form shape rc label
+  local form shape rc label cause
   for form in refuse garbled; do
+    case "$form" in refuse) cause=stub_plan_refusal ;; *) cause='stays in pool slot' ;; esac
     for shape in plain enclosing; do
       label="own-plan-$form-$shape"
       dead_launcher_pid
@@ -458,7 +448,7 @@ test_closeout_plan_refusal_refuses_at_entry() {
       nested_seed_task_files "$FOREIGN_CASE"
       nested_snapshot "$FOREIGN_CASE" "$FOREIGN_CASE/snapshot.before"
       run_foreign_teardown rc FM_STUB_PLAN="$form"
-      assert_nested_refused_untouched "$FOREIGN_CASE" "$rc" "$label" "Vernant's closeout driver would not release it"
+      assert_nested_refused_untouched "$FOREIGN_CASE" "$rc" "$label" "$cause"
       assert_present "$FOREIGN_CASE/closeout-plan.log" "$label: the driver was not asked in plan mode"
       assert_absent "$FOREIGN_CASE/closeout.log" "$label: the release ran after a plan refusal"
     done
@@ -468,7 +458,8 @@ test_closeout_plan_refusal_refuses_at_entry() {
   make_foreign_copy_case "$label" "$FOREIGN_DEAD_PID"
   run_foreign_teardown rc FM_STUB_PLAN=refuse
   expect_code 1 "$rc" "$label: a declining plan must refuse: $(cat "$FOREIGN_CASE/stderr")"
-  assert_grep "Vernant's closeout driver would not release it" "$FOREIGN_CASE/stderr" "$label: the refusal did not name the plan"
+  assert_grep "foreign copy $FOREIGN_COPY stays in pool slot $FOREIGN_SLOT: " "$FOREIGN_CASE/stderr" "$label: the refusal did not name the copy"
+  assert_grep stub_plan_refusal "$FOREIGN_CASE/stderr" "$label: the refusal did not name the plan"
   assert_foreign_copy_untouched "$label"
   assert_absent "$FOREIGN_CASE/state/task-x1.teardown-return-pending" "$label: a return-pending record was written before the refusal"
   label='own-plan-allows'
@@ -953,7 +944,7 @@ SH
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 1 "$rc" "route-flip-stale-lock: a foreign copy that appeared during the return must stop it: $(cat "$case_dir/stderr")"
   assert_grep "removed provably-stale git lock" "$case_dir/stderr" "route-flip-stale-lock: the stale lock was not cleaned up, so the probe proves nothing"
-  assert_grep "a foreign copy in pool slot $NESTED_SLOT changed since the slot was proved, so the slot is not returned" "$case_dir/stderr" \
+  assert_grep "pool slot $NESTED_SLOT contains registered copy $late that is not one of task task-x1's proven copies" "$case_dir/stderr" \
     "route-flip-stale-lock: the refusal did not say the route changed"
   assert_absent "$case_dir/treehouse.log" "route-flip-stale-lock: the slot was returned"
   assert_present "$late/unique.dat" "route-flip-stale-lock: the late foreign copy's unique file is gone"
@@ -963,7 +954,7 @@ SH
 }
 
 test_a_held_close_reserves_a_plain_get_slot_durably() {
-  local rc shape held
+  local rc shape held holder
   for shape in slot-root own-nested; do
     if [ "$shape" = slot-root ]; then
       make_held_case "held-plain-get-$shape"
@@ -984,9 +975,10 @@ test_a_held_close_reserves_a_plain_get_slot_durably() {
     run_foreign_teardown rc
     expect_code 0 "$rc" "held-plain-get-$shape: a landed task must close beside a held copy in a plain-get slot: $(cat "$FOREIGN_CASE/stderr")"
     held_assert_closed "held-plain-get-$shape"
-    jq -e '.worktrees[0].leased == true and .worktrees[0].lease_holder == "task-x1"' "$FOREIGN_CASE/pool/treehouse-state.json" >/dev/null \
+    holder=$(cd "$FOREIGN_CASE/home" && pwd -P):task-x1
+    jq -e --arg holder "$holder" '.worktrees[0].leased == true and .worktrees[0].lease_holder == $holder' "$FOREIGN_CASE/pool/treehouse-state.json" >/dev/null \
       || fail "held-plain-get-$shape: the slot is not durably leased after the close: $(cat "$FOREIGN_CASE/pool/treehouse-state.json")"
-    assert_equals "lease 1 --lease-holder task-x1" "$(cat "$FOREIGN_CASE/lease.log")" \
+    assert_equals "lease 1 --lease-holder $holder" "$(cat "$FOREIGN_CASE/lease.log")" \
       "held-plain-get-$shape: the slot was not reserved exactly once"
     if [ "$shape" = slot-root ]; then
       held_assert_copies_untouched "held-plain-get-$shape" "$FOREIGN_CASE" "$held"
@@ -1316,7 +1308,7 @@ held_superseded_case() {  # <name> <misdirected|plain> [no-lease-path]
 }
 
 test_a_held_close_in_a_superseded_pool_folder_leases_the_slot_by_its_path() {
-  local rc shape lock
+  local rc shape lock holder
   for shape in plain misdirected; do
     held_superseded_case "held-superseded-$shape" "$shape"
     lock=$(FM_HOME="$FOREIGN_CASE/home" FM_STATE_OVERRIDE="$FOREIGN_CASE/state" \
@@ -1331,9 +1323,10 @@ SH
     run_foreign_teardown rc
     expect_code 0 "$rc" "held-superseded-$shape: a landed task must close beside a held copy in a superseded pool folder: $(cat "$FOREIGN_CASE/stderr")"
     held_assert_closed "held-superseded-$shape"
-    assert_equals "lease --path $FOREIGN_SLOT --lease-holder task-x1" "$(cat "$FOREIGN_CASE/lease.log")" \
+    holder=$(cd "$FOREIGN_CASE/home" && pwd -P):task-x1
+    assert_equals "lease --path $FOREIGN_SLOT --lease-holder $holder --json" "$(cat "$FOREIGN_CASE/lease.log")" \
       "held-superseded-$shape: the slot was not leased once, by its exact path"
-    jq -e --arg slot "$FOREIGN_SLOT" '.worktrees[] | select(.path == $slot) | .leased == true and .lease_holder == "task-x1"' \
+    jq -e --arg slot "$FOREIGN_SLOT" --arg holder "$holder" '.worktrees[] | select(.path == $slot) | .leased == true and .lease_holder == $holder' \
       "$FOREIGN_CASE/pool/treehouse-state.json" >/dev/null \
       || fail "held-superseded-$shape: the old folder does not record the slot as leased: $(cat "$FOREIGN_CASE/pool/treehouse-state.json")"
     held_fingerprint "$FOREIGN_COPY" | cmp -s - "$FOREIGN_CASE/held-before.$(basename "$FOREIGN_COPY")" \
@@ -1385,7 +1378,7 @@ test_a_refused_held_close_releases_no_misdirected_lease() {
   expect_code 0 "$rc" "held-superseded-refused: the rerun must close: $(cat "$FOREIGN_CASE/stderr")"
   assert_equals "return $HELD_CURRENT_SLOT --if-lease-holder task-x1" "$(cat "$FOREIGN_CASE/treehouse.log")" \
     "held-superseded-refused: the rerun did not release the misdirected lease by the conditional return alone"
-  assert_equals "lease --path $FOREIGN_SLOT --lease-holder task-x1" "$(cat "$FOREIGN_CASE/lease.log")" \
+  assert_equals "lease --path $FOREIGN_SLOT --lease-holder $(cd "$FOREIGN_CASE/home" && pwd -P):task-x1 --json" "$(cat "$FOREIGN_CASE/lease.log")" \
     "held-superseded-refused: the rerun did not lease the slot once, by its exact path"
   pass "a held close that refuses releases no misdirected lease, and its rerun, with its own slot leased by path, releases it"
 }
@@ -1556,7 +1549,7 @@ test_a_foreign_copy_that_cannot_be_held_still_refuses_the_whole_close() {
     case "$shape" in
       dirty-and-unlanded)
         printf 'edit\n' > "$FOREIGN_COPY/untracked.txt"
-        reason="it has uncommitted or untracked-unignored changes"
+        reason="it has uncommitted or untracked changes"
         ;;
       unlanded-with-record)
         fm_write_meta "$FOREIGN_CASE/state/other.meta" "kind=ship" "worktree=$FOREIGN_COPY"

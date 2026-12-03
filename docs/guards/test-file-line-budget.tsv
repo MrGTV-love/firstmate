@@ -89,7 +89,6 @@ tests/fm-slack-watch-edge.test.sh	1136
 tests/fm-slack-watch-intake.test.sh	1085
 tests/fm-spawn-dispatch-profile.test.sh	2887
 tests/fm-spawn-pool-base-freshen.test.sh	2950
-tests/fm-spawn-slot-move.test.sh	2266
 tests/fm-spawn-worktree-settle.test.sh	1078
 tests/fm-status-runaway-guard.test.sh	2014
 tests/fm-supervision-host.test.sh	2292
@@ -101,7 +100,6 @@ tests/fm-teardown-docker.test.sh	2438
 tests/fm-teardown-endpoint-safety.test.sh	1652
 tests/fm-teardown-pool-nested.test.sh	2873
 tests/fm-teardown-retained.test.sh	1818
-tests/fm-teardown-scan-bounds.test.sh	1035
 tests/fm-tool-update-check.test.sh	1128
 tests/fm-turnend-guard.test.sh	3192
 tests/fm-voice-relay.test.sh	4785

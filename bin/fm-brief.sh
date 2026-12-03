@@ -136,7 +136,7 @@
 # Ship briefs begin with a worktree-isolation assertion before the branch step.
 # The branch step also forbids a second tree inside the pool slot: Vernant's
 # scripts/git-stability/start_task_worktree.py would nest a locked copy under
-# the slot that no one owns the release of (bin/fm-teardown-nested-lib.sh and
+# the slot that no one owns the release of (bin/fm_copy_custody.py and
 # bin/fm-copy-sweep.sh only clean up after it). A Vernant rule or guard that
 # demands a manifest or a second worktree becomes one blocked status line that
 # names the single firstmate route question and slot-manifest key, not a tree

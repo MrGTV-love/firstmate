@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fm-spawn.sh's pre-allocation gate for Treehouse pool slots a task left or
-# still works inside (bin/fm-task-copy-lib.sh
-# fm_task_copy_pool_slots_hold_no_current_copy):
+# still works inside (bin/fm_copy_custody.py
+# pool_slots_hold_no_current_copy / pool-slot-check):
 #   1. A slot Treehouse could hand out (not leased in its pool state) that
 #      contains a live task record's current copy (the nested replacement-copy
 #      case) refuses allocation before treehouse get, names the treehouse lease
@@ -9,8 +9,8 @@
 #      named entry, and changes nothing; once that record is retired the gate
 #      lets it through.
 #   2. A slot whose hold cannot be proved still refuses, without naming a lease
-#      as the remedy: a live owner process only, no state entry, an unreadable
-#      state file, missing jq, conflicting records (including an unleased or
+#      as the remedy: a live owner process only, no state entry, an unreadable or
+#      symlinked state file, conflicting records (including an unleased or
 #      recovered-lease alias of the slot's directory), a relative or
 #      TSV-escaped entry path, or Treehouse's recovered-state lease on a slot
 #      that is not a Firstmate home.
@@ -43,11 +43,44 @@ make_retained_case() {
   fm_test_spawn_home "$HOME_DIR" codex
   fm_test_spawn_brief "$HOME_DIR" "new-$name"
   mkdir -p "$HOME_DIR/user-home"
+  HOME_CANON=$(CDPATH='' cd -- "$HOME_DIR" && pwd -P)
   fm_git_worktree "$PROJECT_DIR" "$SLOT_DIR" "retained-$name"
   printf '{"worktrees":[{"name":"1","path":"%s","created_at":"2026-01-01T00:00:00Z","owner_pid":99999999,"owner_started_at":1}]}\n' "$SLOT_DIR" > "$CASE_DIR/pool/treehouse-state.json"
   PANE_DIR=$SLOT_DIR
   : > "$CASE_DIR/pane-log"
   : > "$CASE_DIR/launch-log"
+  : > "$CASE_DIR/treehouse.log"
+}
+
+slot_lease_holder_for() {  # <state-json> <slot-path>
+  python3 -I - "$1" "$2" <<'PY'
+import json, os, sys
+st, slot = sys.argv[1], os.path.realpath(sys.argv[2])
+try:
+    doc = json.loads(open(st, encoding="utf-8").read())
+except Exception:
+    sys.exit(0)
+for row in doc.get("worktrees") or ():
+    p = row.get("path") or ""
+    if p and os.path.realpath(p) == slot and row.get("leased"):
+        print(row.get("lease_holder") or "")
+        break
+PY
+}
+
+pool_slot_check_field() {  # <field> <pool-check args...>
+  local field=$1
+  shift
+  python3 -I - "$field" "$ROOT/bin/fm_copy_custody.py" "$@" <<'PY'
+import json, subprocess, sys
+field, script, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+p = subprocess.run([sys.executable, "-I", script, "pool-slot-check", *args, "--json"], capture_output=True, text=True, check=False)
+try:
+    data = json.loads(p.stdout)
+except ValueError:
+    sys.exit(p.returncode or 1)
+print(data.get(field, ""))
+PY
 }
 
 # A second, free slot of the same pool for the spawn's own treehouse get to land
@@ -87,6 +120,7 @@ retained_fingerprint() {
 
 run_retained_spawn() {
   FM_FAKE_PANE_LOG="$CASE_DIR/pane-log" FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch-log" \
+    FM_FAKE_TREEHOUSE_LOG="$CASE_DIR/treehouse.log" \
     fm_test_run_spawn "$HOME_DIR" "$PANE_DIR" "$FAKEBIN_DIR" \
     "new-$1" "$PROJECT_DIR" --scout
 }
@@ -100,10 +134,12 @@ assert_retained_refusal() {
   [ -z "$remedy" ] || assert_contains "$out" "$remedy" "allocation refusal did not name the command that clears it"
   [ -z "$forbidden" ] || assert_not_contains "$out" "$forbidden" "allocation refusal named a command that cannot clear it"
   assert_contains "$out" "before treehouse get" "allocation did not refuse at the pre-acquisition boundary"
-  ! grep -Fq 'treehouse get' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" || fail "refused allocation sent treehouse get"
-  ! grep -Eq 'reset|treehouse return' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" || fail "refused allocation sent a destructive command"
+  ! grep -Fq 'treehouse get' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" "$CASE_DIR/treehouse.log" || fail "refused allocation sent treehouse get"
+  ! grep -Eq 'reset|treehouse return' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" "$CASE_DIR/treehouse.log" || fail "refused allocation sent a destructive command"
   retained_fingerprint | cmp -s - "$CASE_DIR/before-copy" || fail "refused allocation changed the slot"
-  [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] || fail "refused allocation claimed the slot"
+  [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] || fail "refused allocation wrote legacy claim file"
+  [ "$(slot_lease_holder_for "$CASE_DIR/pool/treehouse-state.json" "$SLOT_DIR")" != "$HOME_CANON:new-$name" ] \
+    || fail "refused allocation claimed the slot"
   [ ! -e "$HOME_DIR/state/new-$name.meta" ] || fail "refused allocation published metadata"
 }
 
@@ -112,18 +148,16 @@ assert_retained_spawn() {
   out=$(run_retained_spawn "$name") || rc=$?
   expect_code 0 "$rc" "$msg"$'\n'"$out"
   assert_contains "$out" "spawned new-$name" "$msg: spawn did not launch"
-  grep -Fq 'treehouse get' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" || fail "$msg: spawn never acquired a slot"
-  assert_grep "task=new-$name" "$CASE_DIR/pool/1/.fm-slot-owner" "$msg: spawn did not claim the slot"
+  grep -Fq 'treehouse get' "$CASE_DIR/treehouse.log" || fail "$msg: spawn never acquired a slot"
+  assert_equals "$HOME_CANON:new-$name" "$(slot_lease_holder_for "$CASE_DIR/pool/treehouse-state.json" "$SLOT_DIR")" "$msg: spawn did not claim the slot"
+  [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] || fail "$msg: spawn wrote legacy claim file"
   assert_grep "worktree=$SLOT_DIR" "$HOME_DIR/state/new-$name.meta" "$msg: spawn did not publish the slot"
 }
 
 # A clean leased alias must not mask an entry that cannot be transported or
-# resolved safely. Build JSON through jq so the fixture preserves real bytes.
+# resolved safely. Build JSON through Python so the fixture preserves real bytes.
 test_unsupported_entry_paths_are_unproved() (
-  # shellcheck source=bin/fm-task-copy-lib.sh
-  . "$ROOT/bin/fm-task-copy-lib.sh"
-  local shape dir slot alias path character expected rc failed=0
-  command -v jq >/dev/null 2>&1 || fail "the jq regressions require jq"
+  local shape dir slot alias path character expected st rsn failed=0
   for shape in backslash tab newline relative; do
     dir="$TMP_ROOT/unsupported-$shape"
     character=
@@ -143,37 +177,37 @@ test_unsupported_entry_paths_are_unproved() (
       path=1/project
       expected=relative
     fi
-    jq -n --arg held "$alias" --arg unsafe "$path" \
-      '{worktrees: [{name: "1", path: $held, leased: true, lease_holder: "holder"}, {name: "1", path: $unsafe}]}' \
-      > "${slot%/*/*}/treehouse-state.json" || fail "$shape: cannot build the pool state fixture"
-    FM_TASK_COPY_POOL_STATE_FILE=
-    FM_TASK_COPY_POOL_STATE_ENTRIES=
+    python3 -I - "${slot%/*/*}/treehouse-state.json" "$alias" "$path" <<'PY' || fail "$shape: cannot build pool state fixture"
+import json, sys
+sf, held, unsafe = sys.argv[1:4]
+open(sf, "w", encoding="utf-8").write(json.dumps({"worktrees": [
+    {"name": "1", "path": held, "leased": True, "lease_holder": "holder"},
+    {"name": "1", "path": unsafe},
+]}))
+PY
     cd "$dir/unrelated" || fail "cannot enter unrelated working directory"
-    rc=0
-    fm_task_copy_pool_slot_held "$slot" || rc=$?
-    if [ "$rc" != 1 ] || [ "$FM_TASK_COPY_SLOT_STATE" != "$expected" ]; then
-      printf 'not ok - %s: unsupported conflicting entry counted as %s (exit %s)\n' \
-        "$shape" "$FM_TASK_COPY_SLOT_STATE" "$rc" >&2
+    st=$(pool_slot_check_field state --project "$dir" --worktree "$slot")
+    rsn=$(pool_slot_check_field reason --project "$dir" --worktree "$slot")
+    if [ "$st" != "$expected" ]; then
+      printf 'not ok - %s: unsupported conflicting entry counted as %s\n' "$shape" "$st" >&2
       failed=1
     fi
-    assert_contains "$FM_TASK_COPY_SLOT_REASON" "$expected entry path" "$shape: unsupported-path refusal lost its reason"
+    assert_contains "$rsn" "$expected entry path" "$shape: unsupported-path refusal lost its reason"
   done
   [ "$failed" = 0 ] || fail "unsupported state paths bypassed the lease proof"
   pass "escaped or relative entry paths cannot prove a slot held beside a clean leased alias"
 )
 
-# Conflicting entries must be judged by directory identity, not raw spelling.
-# Source before hiding PATH so the missing-jq case exercises the real fallback.
+# Conflicting entries must be judged by directory identity, not raw spelling, and
+# strict JSON parsing works even with jq removed from PATH.
 test_unleased_alias_beside_leased_entry_is_not_held() (
-  # shellcheck source=bin/fm-task-copy-lib.sh
-  . "$ROOT/bin/fm-task-copy-lib.sh"
-  local mode spelling dir slot alias rc failed=0
-  command -v jq >/dev/null 2>&1 || fail "the jq regressions require jq"
-  for mode in jq no-jq; do
+  local mode spelling dir slot alias st failed=0
+  for mode in stdlib no-jq; do
     for spelling in trailing-slash dot double-slash; do
       dir="$TMP_ROOT/conflicting-$mode-$spelling"
       slot="$dir/pool/1/project"
-      mkdir -p "$slot" "$dir/no-tools"
+      mkdir -p "$slot" "$dir/no-jq"
+      ln -sf "$(command -v python3)" "$dir/no-jq/python3"
       slot=$(cd "$slot" && pwd -P)
       case "$spelling" in
         trailing-slash) alias="$slot/" ;;
@@ -182,33 +216,23 @@ test_unleased_alias_beside_leased_entry_is_not_held() (
       esac
       printf '{"worktrees":[{"name":"1","path":"%s","leased":true,"lease_holder":"holder"},{"name":"1","path":"%s"}]}\n' \
         "$slot" "$alias" > "$dir/pool/treehouse-state.json"
-      FM_TASK_COPY_POOL_STATE_FILE=
-      FM_TASK_COPY_POOL_STATE_ENTRIES=
-      rc=0
       if [ "$mode" = no-jq ]; then
-        hash -r
-        PATH="$dir/no-tools" fm_task_copy_pool_slot_held "$slot" || rc=$?
-        expect_code 1 "$rc" "$mode/$spelling: an unproved slot must not count as held"
-        [ "$FM_TASK_COPY_SLOT_STATE" = missing-jq ] || fail "$mode/$spelling: missing jq must leave the lease unproved"
-        assert_contains "$FM_TASK_COPY_SLOT_REASON" "needs jq" "$mode/$spelling: missing-jq refusal lost its reason"
+        st=$(PATH="$dir/no-jq:/usr/bin:/bin" pool_slot_check_field state --project "$dir" --worktree "$slot")
       else
-        fm_task_copy_pool_slot_held "$slot" || rc=$?
-        if [ "$rc" != 1 ] || [ "$FM_TASK_COPY_SLOT_STATE" != conflicting ]; then
-          printf 'not ok - %s/%s: conflicting unleased alias counted as %s (exit %s)\n' \
-            "$mode" "$spelling" "$FM_TASK_COPY_SLOT_STATE" "$rc" >&2
-          failed=1
-        fi
+        st=$(pool_slot_check_field state --project "$dir" --worktree "$slot")
+      fi
+      if [ "$st" != conflicting ]; then
+        printf 'not ok - %s/%s: conflicting unleased alias counted as %s\n' "$mode" "$spelling" "$st" >&2
+        failed=1
       fi
     done
   done
   [ "$failed" = 0 ] || fail "noncanonical unleased entries bypassed the lease check"
-  pass "jq checks unleased aliases; without jq the check refuses before alias logic"
+  pass "strict Python JSON checks unleased aliases uniformly with or without jq on PATH"
 )
 
 test_prefiltered_leased_alias_still_needs_repair() (
-  # shellcheck source=bin/fm-task-copy-lib.sh
-  . "$ROOT/bin/fm-task-copy-lib.sh"
-  local order dir slot alias leased_name rc
+  local order dir slot alias leased_name st
   for order in leased-first unleased-first all-unleased leaf-leased-first leaf-unleased-first; do
     dir="$TMP_ROOT/prefiltered-$order"
     slot="$dir/pool/1/project"
@@ -222,49 +246,45 @@ test_prefiltered_leased_alias_still_needs_repair() (
         ln -s "$slot" "$alias"
         ;;
     esac
-    jq -n --arg slot "$slot" --arg alias "$alias" --arg leased_name "$leased_name" --arg order "$order" \
-      '{worktrees: ([{name: $leased_name, path: $alias, leased: ($order != "all-unleased"), lease_holder: "holder"}, {name: "1", path: $slot}] | if ($order | endswith("unleased-first")) then reverse else . end)}' \
-      > "$dir/pool/treehouse-state.json" || fail "cannot build duplicate-name fixture"
-    FM_TASK_COPY_POOL_STATE_FILE=
-    FM_TASK_COPY_POOL_STATE_ENTRIES=
-    rc=0
-    fm_task_copy_pool_slot_held "$slot" || rc=$?
-    expect_code 1 "$rc" "$order: duplicate-name slot cannot be proved held"
-    [ "$FM_TASK_COPY_SLOT_STATE" = conflicting ] || fail "$order: duplicate names must not suggest a first-entry-only lease"
+    python3 -I - "$dir/pool/treehouse-state.json" "$slot" "$alias" "$leased_name" "$order" <<'PY' || fail "cannot build duplicate-name fixture"
+import json, sys
+sf, slot, alias, lname, order = sys.argv[1:6]
+rows = [
+    {"name": lname, "path": alias, "leased": (order != "all-unleased"), "lease_holder": "holder"},
+    {"name": "1", "path": slot},
+]
+if order.endswith("unleased-first"):
+    rows.reverse()
+open(sf, "w", encoding="utf-8").write(json.dumps({"worktrees": rows}))
+PY
+    st=$(pool_slot_check_field state --project "$dir" --worktree "$slot")
+    [ "$st" = conflicting ] || fail "$order: duplicate names must not suggest a first-entry-only lease (got $st)"
   done
   pass "prefiltered leased aliases and duplicate unleased names require repair, not a lease"
 )
 
 test_missing_jq_refusal_names_install() (
-  local name=missing-jq tool out rc=0
+  local name=strict-corrupt tool out rc=0
   make_retained_case "$name"
   add_nested_record "$HOME_DIR/state/holder.meta" "$PROJECT_DIR" "$SLOT_DIR" "nested-$name"
-  FM_HOME=$HOME_DIR
-  # shellcheck source=bin/fm-backend.sh
-  . "$ROOT/bin/fm-backend.sh"
-  # shellcheck source=bin/fm-secondmate-parent-lib.sh
-  . "$ROOT/bin/fm-secondmate-parent-lib.sh"
-  # shellcheck source=bin/fm-wake-lib.sh
-  . "$ROOT/bin/fm-wake-lib.sh"
-  # shellcheck source=bin/fm-task-copy-lib.sh
-  . "$ROOT/bin/fm-task-copy-lib.sh"
+  # Without jq on PATH, strict JSON validation still rejects duplicate keys/corrupt state before allocation.
+  printf '{"worktrees":[{"name":"1","path":"%s","leased":true,"lease_holder":"holder","leased":false}]}\n' \
+    "$SLOT_DIR" > "$CASE_DIR/pool/treehouse-state.json"
   mkdir -p "$CASE_DIR/no-jq"
-  for tool in basename dirname git cat; do
+  for tool in basename dirname git cat python3; do
     ln -s "$(command -v "$tool")" "$CASE_DIR/no-jq/$tool"
   done
   hash -r
-  out=$(PATH="$CASE_DIR/no-jq" fm_task_copy_pool_slots_hold_no_current_copy "$PROJECT_DIR" "$HOME_DIR/state" 2>&1) || rc=$?
-  expect_code 1 "$rc" "missing jq must refuse before allocation"
-  assert_contains "$out" "Install jq" "missing-jq refusal omitted the actual remedy"
-  assert_not_contains "$out" "treehouse status" "missing-jq refusal must not substitute pool inspection for installation"
-  assert_not_contains "$out" "treehouse lease" "missing-jq refusal must not recommend a lease"
-  pass "the shared public allocation guard tells a jq-free caller to install jq"
+  out=$(PATH="$CASE_DIR/no-jq:/usr/bin:/bin" python3 -I "$ROOT/bin/fm_copy_custody.py" \
+    check-pool-live-copies --home "$HOME_DIR" --project "$PROJECT_DIR" --state-dir "$HOME_DIR/state" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "duplicate-key pool state must refuse before allocation"
+  assert_contains "$out" "cannot be read" "corrupt-state refusal omitted reason"
+  assert_not_contains "$out" "treehouse lease" "corrupt-state refusal must not recommend a lease"
+  pass "the shared public allocation guard rejects duplicate-key pool state without jq and never recommends a lease"
 )
 
 test_unleased_directory_identity_aliases_are_not_held() (
-  # shellcheck source=bin/fm-task-copy-lib.sh
-  . "$ROOT/bin/fm-task-copy-lib.sh"
-  local spelling dir slot alias rc
+  local spelling dir slot alias st
   for spelling in symlink case-variant; do
     dir="$TMP_ROOT/identity-$spelling"
     slot="$dir/pool/1/Project"
@@ -284,25 +304,24 @@ test_unleased_directory_identity_aliases_are_not_held() (
         ;;
     esac
     [ "$alias" -ef "$slot" ] || fail "$spelling: fixture does not name the same directory"
-    jq -n --arg held "$slot" --arg unleased "$alias" \
-      '{worktrees: [{name: "1", path: $held, leased: true, lease_holder: "holder"}, {name: "1", path: $unleased}]}' \
-      > "${slot%/*/*}/treehouse-state.json"
-    FM_TASK_COPY_POOL_STATE_FILE=
-    FM_TASK_COPY_POOL_STATE_ENTRIES=
-    rc=0
-    fm_task_copy_pool_slot_held "$slot" || rc=$?
-    expect_code 1 "$rc" "$spelling: unleased alias must not count as held"
-    [ "$FM_TASK_COPY_SLOT_STATE" = conflicting ] || fail "$spelling: directory identity was not recognized"
+    python3 -I - "${slot%/*/*}/treehouse-state.json" "$slot" "$alias" <<'PY'
+import json, sys
+sf, held, unleased = sys.argv[1:4]
+open(sf, "w", encoding="utf-8").write(json.dumps({"worktrees": [
+    {"name": "1", "path": held, "leased": True, "lease_holder": "holder"},
+    {"name": "1", "path": unleased},
+]}))
+PY
+    st=$(pool_slot_check_field state --project "$dir" --worktree "$slot")
+    [ "$st" = conflicting ] || fail "$spelling: directory identity was not recognized (got $st)"
     pass "$spelling unleased alias beside a leased entry prevents a held verdict"
   done
 )
 
 # A recovered-lease alias beside an ordinary lease is no durable hold either.
 test_recovered_alias_beside_leased_entry_is_not_held() (
-  # shellcheck source=bin/fm-task-copy-lib.sh
-  . "$ROOT/bin/fm-task-copy-lib.sh"
-  local spelling dir slot alias rc failed=0
-  command -v jq >/dev/null 2>&1 || fail "the jq regressions require jq"
+  local spelling dir slot alias st failed=0
+  local recovered='recovered: state file was corrupt or truncated; verify before reuse'
   for spelling in trailing-slash dot double-slash; do
     dir="$TMP_ROOT/recovered-alias-$spelling"
     slot="$dir/pool/1/project"
@@ -314,23 +333,15 @@ test_recovered_alias_beside_leased_entry_is_not_held() (
       double-slash) alias="${slot%/*}//${slot##*/}" ;;
     esac
     printf '{"worktrees":[{"name":"1","path":"%s","leased":true,"lease_holder":"holder"},{"name":"1","path":"%s","leased":true,"lease_holder":"%s"}]}\n' \
-      "$slot" "$alias" "$FM_TASK_COPY_TREEHOUSE_RECOVERED_HOLDER" > "$dir/pool/treehouse-state.json"
-    FM_TASK_COPY_POOL_STATE_FILE=
-    FM_TASK_COPY_POOL_STATE_ENTRIES=
-    rc=0
-    fm_task_copy_pool_slot_held "$slot" || rc=$?
-    if [ "$rc" != 1 ] || [ "$FM_TASK_COPY_SLOT_STATE" != recovered ]; then
-      printf 'not ok - %s: conflicting recovered-lease alias counted as %s (exit %s)\n' \
-        "$spelling" "$FM_TASK_COPY_SLOT_STATE" "$rc" >&2
+      "$slot" "$alias" "$recovered" > "$dir/pool/treehouse-state.json"
+    st=$(pool_slot_check_field state --project "$dir" --worktree "$slot")
+    if [ "$st" != recovered ]; then
+      printf 'not ok - %s: conflicting recovered-lease alias counted as %s\n' "$spelling" "$st" >&2
       failed=1
     fi
-    FM_TASK_COPY_POOL_STATE_FILE=
-    FM_TASK_COPY_POOL_STATE_ENTRIES=
-    rc=0
-    fm_task_copy_pool_slot_held "$slot" "$slot" || rc=$?
-    if [ "$rc" != 0 ] || [ "$FM_TASK_COPY_SLOT_STATE" != held ]; then
-      printf 'not ok - %s: recovered-lease alias on a Firstmate home counted as %s (exit %s)\n' \
-        "$spelling" "$FM_TASK_COPY_SLOT_STATE" "$rc" >&2
+    st=$(pool_slot_check_field state --project "$dir" --worktree "$slot" --known-home "$slot")
+    if [ "$st" != held ]; then
+      printf 'not ok - %s: recovered-lease alias on a Firstmate home counted as %s\n' "$spelling" "$st" >&2
       failed=1
     fi
   done
@@ -357,12 +368,14 @@ test_slot_holding_live_nested_current_copy_refuses() {
       "worktree=$nested" "prior_worktree=$SLOT_DIR" "project=$PROJECT_DIR" "kind=ship"
     cp "$HOME_DIR/state/holder.meta" "$CASE_DIR/before-meta"
     assert_retained_refusal "$name" "contains task holder's current copy" \
-      "(cd '$PROJECT_DIR' && treehouse lease '1' --lease-holder 'holder')"
+      "(cd '$PROJECT_DIR' && treehouse lease '1' --lease-holder '$HOME_CANON:holder')"
     cmp -s "$CASE_DIR/before-meta" "$HOME_DIR/state/holder.meta" || fail "refusal changed the holder's record"
     assert_grep 'nested unlanded commit' "$nested/nested-owned.txt" "refusal lost the nested work"
     rm "$HOME_DIR/state/holder.meta"
     : > "$CASE_DIR/pane-log"
     : > "$CASE_DIR/launch-log"
+    : > "$CASE_DIR/treehouse.log"
+    : > "$CASE_DIR/treehouse.log"
     # Slot 1 still holds the preserved nested copy, so it is not clean and
     # spawn rightly passes it over; offer a clean second slot to land in.
     add_free_second_slot ',"owner_pid":99999999,"owner_started_at":1'
@@ -372,10 +385,13 @@ test_slot_holding_live_nested_current_copy_refuses() {
     expect_code 0 "$rc" "$spelling: a retired record still stopped the spawn"$'\n'"$out"
     assert_not_contains "$out" "contains task holder's current copy" "a retired record still blocked allocation"
     assert_contains "$out" "spawned new-$name" "$spelling: spawn did not launch"
-    grep -Fq 'treehouse get' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" \
+    grep -Fq 'treehouse get' "$CASE_DIR/treehouse.log" \
       || fail "a slot whose nested copy no record names did not reach treehouse get: $out"
-    assert_grep "task=new-$name" "$CASE_DIR/pool/2/.fm-slot-owner" "$spelling: spawn did not claim the clean slot"
-    [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] || fail "$spelling: spawn claimed the slot holding the nested copy"
+    assert_equals "$HOME_CANON:new-$name" "$(slot_lease_holder_for "$CASE_DIR/pool/treehouse-state.json" "$PANE_DIR")" "$spelling: spawn did not claim the clean slot"
+    [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] && [ ! -e "$CASE_DIR/pool/2/.fm-slot-owner" ] \
+      || fail "$spelling: spawn wrote legacy claim file"
+    [ -z "$(slot_lease_holder_for "$CASE_DIR/pool/treehouse-state.json" "$SLOT_DIR")" ] \
+      || fail "$spelling: spawn claimed the slot holding the nested copy"
     retained_fingerprint | cmp -s - "$CASE_DIR/before-copy" || fail "$spelling: spawn changed the slot holding the nested copy"
     assert_grep 'nested unlanded commit' "$nested/nested-owned.txt" "$spelling: spawn lost the nested work"
   done
@@ -474,7 +490,7 @@ test_unprovable_slot_hold_still_refuses() {
         printf '{"worktrees":[{"name":"1","path":"%s","owner_pid":%s,"owner_started_at":1}]}\n' \
           "$SLOT_DIR" "$$" > "$CASE_DIR/pool/treehouse-state.json"
         reason="is not leased in Treehouse state"
-        remedy="(cd '$PROJECT_DIR' && treehouse lease '1' --lease-holder 'holder')"
+        remedy="(cd '$PROJECT_DIR' && treehouse lease '1' --lease-holder '$HOME_CANON:holder')"
         ;;
       no-entry)
         printf '{"worktrees":[{"name":"9","path":"%s/pool/9/project","leased":true,"lease_holder":"other"}]}\n' \
@@ -525,9 +541,11 @@ test_nested_copy_in_leased_slot_allows_allocation() {
     expect_code 0 "$rc" "$spelling: a nested copy in a leased slot stopped the spawn"$'\n'"$out"
     assert_not_contains "$out" "refusing allocation" "$spelling: a leased slot still blocked allocation"
     assert_contains "$out" "spawned new-$name" "$spelling: spawn did not launch"
-    grep -Fq 'treehouse get' "$CASE_DIR/pane-log" "$CASE_DIR/launch-log" || fail "$spelling: spawn never acquired a slot"
-    assert_grep "task=new-$name" "$CASE_DIR/pool/2/.fm-slot-owner" "$spelling: spawn did not claim the slot it acquired"
-    [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] || fail "$spelling: spawn claimed the leased slot"
+    grep -Fq 'treehouse get' "$CASE_DIR/treehouse.log" || fail "$spelling: spawn never acquired a slot"
+    assert_equals "$HOME_CANON:new-$name" "$(slot_lease_holder_for "$CASE_DIR/pool/treehouse-state.json" "$PANE_DIR")" "$spelling: spawn did not claim the slot it acquired"
+    assert_equals "holder" "$(slot_lease_holder_for "$CASE_DIR/pool/treehouse-state.json" "$SLOT_DIR")" "$spelling: spawn changed the leased slot holder"
+    [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] && [ ! -e "$CASE_DIR/pool/2/.fm-slot-owner" ] \
+      || fail "$spelling: spawn wrote legacy claim file"
     retained_fingerprint | cmp -s - "$CASE_DIR/before-copy" || fail "$spelling: spawn changed the leased slot"
     cmp -s "$CASE_DIR/before-meta" "$HOME_DIR/state/holder.meta" || fail "$spelling: spawn changed the holder's record"
     assert_grep 'nested unlanded commit' "$NESTED_COPY/nested-owned.txt" "$spelling: spawn lost the nested work"
@@ -559,9 +577,41 @@ test_nested_copy_in_superseded_slot_allows_allocation() {
     PANE_DIR=$current
     cat > "$FAKEBIN_DIR/treehouse" <<SH
 #!/usr/bin/env bash
+if [ "\${1:-}" = --root ] && [ "\$#" -ge 2 ]; then shift 2; fi
+[ -z "\${FM_FAKE_TREEHOUSE_LOG:-}" ] || printf 'treehouse %s\\n' "\$*" >> "\$FM_FAKE_TREEHOUSE_LOG"
 case "\${1:-}" in
   pool-dir) [ ! -f "$CASE_DIR/pool-dir" ] || cat "$CASE_DIR/pool-dir" ;;
   status) printf 'status\n' >> "$CASE_DIR/status-calls"; [ ! -f "$CASE_DIR/status.json" ] || cat "$CASE_DIR/status.json" ;;
+  get)
+    if [ -n "\${FM_FAKE_PANE_PATH:-}" ]; then
+      holder=
+      want_json=0
+      prev=
+      for a in "\$@"; do
+        if [ "\$prev" = --lease-holder ]; then holder=\$a; prev=; continue; fi
+        case "\$a" in --lease-holder) prev=\$a ;; --json) want_json=1 ;; esac
+      done
+      sf="\${FM_FAKE_PANE_PATH%/*/*}/treehouse-state.json"
+      if [ -f "\$sf" ] && [ -n "\$holder" ]; then
+        python3 -I - "\$sf" "\$FM_FAKE_PANE_PATH" "\$holder" <<'PY' >/dev/null 2>&1 || true
+import json, os, sys
+sf, target, holder = sys.argv[1], os.path.realpath(sys.argv[2]), sys.argv[3]
+doc = json.loads(open(sf, encoding="utf-8").read())
+for row in doc.get("worktrees") or ():
+    if row.get("path") and os.path.realpath(row["path"]) == target:
+        row["leased"] = True
+        row["lease_holder"] = holder
+        row["lease_id"] = row.get("lease_id") or "fake-1"
+open(sf, "w", encoding="utf-8").write(json.dumps(doc))
+PY
+      fi
+      if [ "\$want_json" = 1 ]; then
+        python3 -I -c 'import json,sys; print(json.dumps({"path":sys.argv[1],"lease_holder":sys.argv[2],"lease_id":"fake-1"}))' "\$FM_FAKE_PANE_PATH" "\$holder"
+      else
+        printf '%s\\n' "\$FM_FAKE_PANE_PATH"
+      fi
+    fi
+    ;;
 esac
 exit 0
 SH
@@ -577,9 +627,12 @@ SH
     expect_code 0 "$rc" "$mode: a nested copy in a superseded pool folder stopped the spawn"$'\n'"$out"
     assert_not_contains "$out" "refusing allocation" "$mode: a superseded slot still blocked allocation"
     assert_contains "$out" "spawned new-$name" "$mode: spawn did not launch"
-    assert_grep "task=new-$name" "$CASE_DIR/current-pool/1/.fm-slot-owner" "$mode: spawn did not claim the current-pool slot it acquired"
+    assert_equals "$HOME_CANON:new-$name" "$(slot_lease_holder_for "$CASE_DIR/current-pool/treehouse-state.json" "$current")" "$mode: spawn did not claim the current-pool slot it acquired"
     assert_grep "worktree=$current" "$HOME_DIR/state/new-$name.meta" "$mode: spawn did not record the current-pool slot"
-    [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] || fail "$mode: spawn claimed the superseded slot"
+    [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] && [ ! -e "$CASE_DIR/current-pool/1/.fm-slot-owner" ] \
+      || fail "$mode: spawn wrote legacy claim file"
+    [ -z "$(slot_lease_holder_for "$CASE_DIR/pool/treehouse-state.json" "$SLOT_DIR")" ] \
+      || fail "$mode: spawn claimed the superseded slot"
     retained_fingerprint | cmp -s - "$CASE_DIR/before-copy" || fail "$mode: spawn changed the superseded slot"
     cmp -s "$CASE_DIR/before-meta" "$HOME_DIR/state/holder.meta" || fail "$mode: spawn changed the holder's record"
     [ "$mode" = status ] || [ ! -e "$CASE_DIR/status-calls" ] || fail "$mode: the guard read a status listing although pool-dir answered"
@@ -593,8 +646,9 @@ SH
     PANE_DIR=$SLOT_DIR
     : > "$CASE_DIR/pane-log"
     : > "$CASE_DIR/launch-log"
+    : > "$CASE_DIR/treehouse.log"
     assert_retained_refusal "$name-again" "contains task holder's current copy" \
-      "(cd '$PROJECT_DIR' && treehouse lease '1' --lease-holder 'holder')"
+      "(cd '$PROJECT_DIR' && treehouse lease '1' --lease-holder '$HOME_CANON:holder')"
     assert_grep 'nested unlanded commit' "$NESTED_COPY/nested-owned.txt" "$mode: refusal lost the nested work"
   done
   pass "a spawn never receives a superseded slot holding a nested copy, and refuses before treehouse get once Treehouse names that folder current"
@@ -626,8 +680,9 @@ test_secondmate_home_slot_with_other_project_copy_allows_allocation() {
     expect_code 0 "$rc" "$lease: a secondmate home slot holding another project's copy stopped the spawn"$'\n'"$out"
     assert_not_contains "$out" "refusing allocation" "$lease: a leased secondmate home slot still blocked allocation"
     assert_contains "$out" "spawned new-$name" "$lease: spawn did not launch"
-    assert_grep "task=new-$name" "$CASE_DIR/pool/2/.fm-slot-owner" "$lease: spawn did not claim the slot it acquired"
-    [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] || fail "$lease: spawn claimed the secondmate home slot"
+    assert_equals "$HOME_CANON:new-$name" "$(slot_lease_holder_for "$CASE_DIR/pool/treehouse-state.json" "$PANE_DIR")" "$lease: spawn did not claim the slot it acquired"
+    [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] && [ ! -e "$CASE_DIR/pool/2/.fm-slot-owner" ] \
+      || fail "$lease: spawn wrote legacy claim file"
     cmp -s "$CASE_DIR/before-meta" "$sm_home/state/foreign.meta" || fail "$lease: spawn changed the foreign record"
     git -C "$NESTED_COPY" rev-parse HEAD | cmp -s - "$CASE_DIR/before-head" || fail "$lease: spawn moved the foreign copy"
     assert_grep 'nested unlanded commit' "$NESTED_COPY/nested-owned.txt" "$lease: spawn lost the foreign copy's work"
@@ -663,7 +718,8 @@ test_unreadable_local_home_warns_and_proceeds() {
   warnings=$(printf '%s\n' "$out" | grep -c "^warning: registered local Firstmate home is unavailable: $CASE_DIR/missing-home" || true)
   [ "$warnings" = 1 ] || fail "expected one warning line naming the unavailable home, got $warnings: $out"
   assert_contains "$out" "spawned new-$name" "the spawn did not launch past the unavailable home"
-  assert_grep "task=new-$name" "$CASE_DIR/pool/1/.fm-slot-owner" "the spawn did not claim the slot"
+  assert_equals "$HOME_CANON:new-$name" "$(slot_lease_holder_for "$CASE_DIR/pool/treehouse-state.json" "$SLOT_DIR")" "the spawn did not claim the slot"
+  [ ! -e "$CASE_DIR/pool/1/.fm-slot-owner" ] || fail "the spawn wrote legacy claim file"
   assert_grep "worktree=$SLOT_DIR" "$HOME_DIR/state/new-$name.meta" "the spawn did not publish the slot"
   pass "an unavailable registered local home is named in one warning and the spawn proceeds"
 }

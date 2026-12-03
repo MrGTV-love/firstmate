@@ -1121,7 +1121,7 @@ SH
       assert_grep 'no lease command' "$case_dir/stderr" "$shape: teardown did not say why it kept project custody"
     else
       assert_equals 1 "$leases" "$shape: the slot must be reserved exactly once"
-      assert_equals 1 "$(grep -c '^lease 1 --lease-holder task-x1$' "$case_dir/treehouse.log" || true)" \
+      assert_equals 1 "$(grep -c '^lease 1 --lease-holder [^ ]*/primary-home:task-x1$' "$case_dir/treehouse.log" || true)" \
         "$shape: the slot was reserved for the wrong holder"
     fi
     [ ! -e "$POOL_LOCK" ] || fail "$shape: teardown left the project lock held"
@@ -1353,7 +1353,7 @@ test_current_pool_copy_tears_down_without_a_status_listing() {
     expect_code 0 "$rc" "$shape: a landed copy must tear down: $(cat "$case_dir/stderr")"
     if [ "$shape" = current-pool ]; then
       assert_no_log_line '^status' "$case_dir/treehouse.log" "$shape: the common teardown read a treehouse status listing"
-      assert_equals 1 "$(grep -c '^lease 1 --lease-holder task-x1$' "$case_dir/treehouse.log" || true)" \
+      assert_equals 1 "$(grep -c '^lease 1 --lease-holder [^ ]*/primary-home:task-x1$' "$case_dir/treehouse.log" || true)" \
         "$shape: the current-pool slot was not reserved by its name exactly once"
     else
       assert_no_log_line '^lease ' "$case_dir/treehouse.log" "$shape: teardown leased a slot by name"
@@ -1386,6 +1386,7 @@ test_current_pool_proof_asks_treehouse() {
   git init -q "$other"
   cat > "$dir/fakebin/treehouse" <<SH
 #!/usr/bin/env bash
+if [ "\${1:-}" = --root ]; then shift 2; fi
 printf '%s %s\n' "\$PWD" "\$*" >> "$dir/treehouse.log"
 case "\${1:-}" in
   pool-dir)
@@ -1411,14 +1412,14 @@ SH
         expect='current superseded superseded superseded' ;;
     esac
     out=$(HOME="$dir/home" TREEHOUSE_ROOT="$dir/home" PATH="$dir/fakebin:$PATH" bash -c '
-      . "$1/bin/fm-task-copy-lib.sh"
-      shift
+      cust=$1; shift
+      pairs=()
       while [ "$#" -gt 0 ]; do
-        fm_task_copy_slot_in_current_pool "$1" "$2" 1 || true
-        printf "%s " "$FM_TASK_COPY_POOL_CURRENCY"
+        pairs+=(--pair "$1" "$2")
         shift 2
       done
-    ' _ "$ROOT" "$@")
+      python3 -I "$cust" pool-slot-currency "${pairs[@]}" || true
+    ' _ "$ROOT/bin/fm_copy_custody.py" "$@")
     assert_equals "$expect" "${out% }" "$shape: slots were placed against the wrong pool"
     case "$shape" in
       current-pool|other-volume)
@@ -2228,7 +2229,7 @@ PY
         rm "$case_dir/called"
         sweep=(env "CODEX_HOOK_STATE_DIR=$records" "WORKTREE_LIFECYCLE_STORE_DIR=$common/vernant-worktree-lifecycle"
           "FM_HOME=$case_dir/home" "FM_DATA_OVERRIDE=$case_dir/data" "FM_CONFIG_OVERRIDE=$case_dir/config"
-          "PATH=$case_dir/fakebin:$PATH" python3 "$ROOT/bin/fm-slot-manifest-retire.py"
+          "PATH=$case_dir/fakebin:$PATH" python3 -I "$ROOT/bin/fm_copy_custody.py" retire-slot-manifests
           --project "$case_dir/project" --firstmate-state "$case_dir/state")
         "${sweep[@]}" > "$case_dir/report"
         expect_code 0 "$?" 'report failed'
@@ -2270,7 +2271,7 @@ PY
           || fail "refused sweep retirement lost its rule or owner: $(cat "$case_dir/sweep-events.jsonl")"
         rm "$case_dir/called"
         rc=0
-        FM_GUARD_EVENT_LOG="$case_dir/sweep-outer-events.jsonl" python3 "$ROOT/bin/fm-slot-manifest-retire.py" \
+        FM_GUARD_EVENT_LOG="$case_dir/sweep-outer-events.jsonl" python3 -I "$ROOT/bin/fm_copy_custody.py" retire-slot-manifests \
           --project "$(mktemp -d)" --firstmate-state "$case_dir/state" > /dev/null 2> "$case_dir/sweep-outer.err" || rc=$?
         expect_code 1 "$rc" 'a sweep outside any repository should refuse'
         assert_grep 'next_step: verify Firstmate landing record' "$case_dir/sweep-outer.err" 'sweep outer refusal not reported'

@@ -109,12 +109,8 @@ SH
   ln -s "$ROOT/bin/fm-env-lib.sh" "$fake/bin/fm-env-lib.sh"
   ln -s "$ROOT/bin/fm-secondmate-registry-lib.sh" "$fake/bin/fm-secondmate-registry-lib.sh"
   ln -s "$ROOT/bin/fm-secondmate-parent-lib.sh" "$fake/bin/fm-secondmate-parent-lib.sh"
-  # fm-task-copy-lib.sh: teardown sources it for task-copy custody proofs.
-  ln -s "$ROOT/bin/fm-task-copy-lib.sh" "$fake/bin/fm-task-copy-lib.sh"
-  # fm-teardown-nested-lib.sh: teardown sources it to release foreign nested copies.
-  ln -s "$ROOT/bin/fm-teardown-nested-lib.sh" "$fake/bin/fm-teardown-nested-lib.sh"
-  # fm-slot-provision-lib.sh: teardown sources it for the index-flag check and pool-row validation.
-  ln -s "$ROOT/bin/fm-slot-provision-lib.sh" "$fake/bin/fm-slot-provision-lib.sh"
+  # fm_copy_custody.py: teardown calls it for copy custody proofs, nested closeout, and pool lease verification.
+  ln -s "$ROOT/bin/fm_copy_custody.py" "$fake/bin/fm_copy_custody.py"
   # fm-hold-reason-lib.sh: teardown sources it to read captain-hold reasons for the bundle route.
   ln -s "$ROOT/bin/fm-hold-reason-lib.sh" "$fake/bin/fm-hold-reason-lib.sh"
   # fm-branch-ref-dirs-lib.sh: teardown sources it to restore the branch-ref folder after a last-ref delete.

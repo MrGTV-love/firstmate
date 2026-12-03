@@ -79,6 +79,7 @@ exit 0
 SH
   cat > "$fakebin/treehouse" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = --root ] && [ "$#" -ge 2 ]; then shift 2; fi
 if [ "${1:-}" = lease ] && [ "${2:-}" = --help ]; then
   # Capability query only: an installed Treehouse that predates the lease
   # command rejects it as an unknown command.
@@ -91,6 +92,51 @@ if [ "${1:-}" = lease ] && [ "${2:-}" = --help ]; then
 fi
 printf 'treehouse %s\n' "$*" >> "$FM_FAKE_CALL_LOG"
 case "${1:-}" in
+  get)
+    if [ -n "${FM_SLOW_META:-}" ] && [ -f "$FM_SLOW_META" ]; then
+      jq -e '.worktrees[0].leased == true' "$FM_SLOW_CASE/pool/treehouse-state.json" >/dev/null || exit 1
+    fi
+    if [ -z "${FM_FAKE_PANE_PATH:-}" ]; then
+      echo "error: no pool slot available" >&2
+      exit 1
+    fi
+    holder=
+    want_json=0
+    prev=
+    for a in "$@"; do
+      if [ "$prev" = --lease-holder ]; then holder=$a; prev=; continue; fi
+      case "$a" in
+        --lease-holder) prev=$a ;;
+        --json) want_json=1 ;;
+      esac
+    done
+    sf="${FM_FAKE_PANE_PATH%/*/*}/treehouse-state.json"
+    if [ -f "$sf" ] && [ ! -L "$sf" ] && [ -n "$holder" ]; then
+      python3 -I - "$sf" "$FM_FAKE_PANE_PATH" "$holder" <<'PY' >/dev/null 2>&1 || true
+import json, os, sys
+sf, target, holder = sys.argv[1], os.path.realpath(sys.argv[2]), sys.argv[3]
+doc = json.loads(open(sf, encoding="utf-8").read())
+changed = False
+for row in doc.get("worktrees") or ():
+    p = row.get("path") or ""
+    if p and os.path.realpath(p) == target and not row.get("leased"):
+        row["leased"] = True
+        row["lease_holder"] = holder
+        row["lease_id"] = row.get("lease_id") or ("fake-" + str(row.get("name", "1")))
+        changed = True
+        break
+if changed:
+    tmp = sf + ".tmp." + str(os.getpid())
+    open(tmp, "w", encoding="utf-8").write(json.dumps(doc))
+    os.replace(tmp, sf)
+PY
+    fi
+    if [ "$want_json" = 1 ]; then
+      python3 -I -c 'import json,sys; print(json.dumps({"path":sys.argv[1],"lease_holder":sys.argv[2],"lease_id":"fake-lease"}))' "$FM_FAKE_PANE_PATH" "$holder"
+    else
+      printf '%s\n' "$FM_FAKE_PANE_PATH"
+    fi
+    ;;
   pool-dir)
     # The installed CLI always names the repository's pool folder: here the
     # folder of the pool state beside its registered slots, or, in a case with

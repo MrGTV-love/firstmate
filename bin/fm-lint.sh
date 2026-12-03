@@ -1296,7 +1296,7 @@ ROOT_GRACE=${FM_LINT_ROOT_GRACE:-5}
 ROOT_MEMORY_KIB=${FM_LINT_ROOT_MEMORY_KIB:-12582912}
 # 8 GiB of memory (resident size or footprint) per analysis tree on native macOS without the enforced envelope.
 # Native macOS has no ulimit -v, so a source-following root there could grow
-# without bound (tests/fm-spawn-acquisition-cleanup.test.sh reached 65 GB);
+# without bound (tests/fm-copy-custody-pool.test.sh bounds pool acquisition);
 # the resident-memory watch ends such a root and takes the memory retry.
 # The bound equals the ~8 GiB usable heap the 12 GiB address-space cap above
 # leaves a root, so it admits every root the enforced envelope admits.

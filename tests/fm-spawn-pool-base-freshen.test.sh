@@ -117,14 +117,10 @@ SH
         || fail "spawn did not refresh the genuine scout copy"
     else
       [ "$status" -ne 0 ] || fail "linked spawning home accepted $returned as a disposable copy"
-      # None of these is an isolated copy, so the worktree poll never adopts one
-      # and the wait runs out instead: the spawning directory fails the poll's
-      # own project comparison, and the repository primary (named directly or
-      # through a symlink) fails the isolation screen the poll shares with the
-      # guard. The refusal names the last path the pane reported.
-      assert_contains "$out" "did not enter an isolated worktree" \
+      assert_contains "$out" "spawn-worktree-isolation" \
+        "spawn did not report its isolation guard refusal"
+      assert_contains "$out" "failed isolation" \
         "spawn did not explain its isolation refusal"
-      assert_contains "$out" "last seen" "refusal did not name the path the pane reported"
       [ ! -e "$HOME_DIR/state/$id.meta" ] || fail "refused spawn published task metadata"
       [ ! -e "$primary/.git/FETCH_HEAD" ] || fail "refused spawn fetched before proving isolation"
     fi
@@ -665,12 +661,12 @@ lay_out_as_pool_slot() {
   SLOT_CLAIM="$slot_root/1/.fm-slot-owner"
 }
 
-# The spawn side of the slot-owner claim that bin/fm-teardown.sh later reads:
-# a launched task's claim names it, a slot that cannot be claimed refuses before
-# anything is published, and an abort while the allocation lock is still held
-# leaves no claim naming a task with no record.
+# The spawn side of durable slot custody in treehouse-state.json that bin/fm-teardown.sh later reads:
+# a launched task holds `<canonical-home>:<id>` in treehouse-state.json (never writing legacy `.fm-slot-owner`),
+# a corrupt/symlinked pool state refuses before anything is published or moved, and an abort on an unusable origin
+# refuses before acquiring or leasing the slot.
 test_pool_slot_claim_follows_the_spawn_outcome() {
-  local rec id out status before
+  local rec id out status before want_holder state_file got_holder
 
   id='pool-slot-claim-r1'
   rec=$(make_case slot-claim "$id")
@@ -681,32 +677,38 @@ test_pool_slot_claim_follows_the_spawn_outcome() {
   expect_code 0 "$status" "spawn from a Treehouse slot should launch"$'\n'"$out"
   assert_grep "worktree=$POOL_DIR" "$HOME_DIR/state/$id.meta" \
     "spawn did not publish the relocated slot as its worktree"
-  [ -f "$SLOT_CLAIM" ] || fail "spawn left its Treehouse slot unclaimed: $out"
-  grep -Fxq -- "task=$id" "$SLOT_CLAIM" \
-    || fail "the slot claim does not name the spawned task: $(cat "$SLOT_CLAIM")"
-  grep -Fxq -- "home=$HOME_DIR" "$SLOT_CLAIM" \
-    || fail "the slot claim does not name the spawning home: $(cat "$SLOT_CLAIM")"
+  [ ! -e "$SLOT_CLAIM" ] && [ ! -L "$SLOT_CLAIM" ] \
+    || fail "spawn wrote retired legacy .fm-slot-owner sidecar"
+  want_holder="$(CDPATH='' cd -- "$HOME_DIR" && pwd -P):$id"
+  state_file="$(dirname "$(dirname "$POOL_DIR")")/treehouse-state.json"
+  got_holder=$(jq -r '.worktrees[0].lease_holder // empty' "$state_file")
+  [ "$got_holder" = "$want_holder" ] \
+    || fail "the pool state lease_holder does not name the spawned task (got '${got_holder:-none}', wanted '$want_holder')"
+  assert_not_contains "$out" "stays leased to" \
+    "a successful spawn emitted a spurious abort-cleanup lease warning"
 
   id='pool-slot-unclaimable-r1'
   rec=$(make_case slot-unclaimable "$id")
   read_case_record "$rec"
   lay_out_as_pool_slot
-  mkdir -p "$SLOT_CLAIM"
+  state_file="$(dirname "$(dirname "$POOL_DIR")")/treehouse-state.json"
+  mv "$state_file" "$state_file.real"
+  ln -s "$state_file.real" "$state_file"
   before=$(git -C "$POOL_DIR" rev-parse HEAD)
   out=$(run_spawn "$id" --scout)
   status=$?
-  [ "$status" -ne 0 ] || fail "spawn launched a worker on a slot it could not claim"
-  assert_contains "$out" "could not claim Treehouse pool slot" \
-    "spawn did not name the unclaimable slot as the reason"
-  [ -d "$SLOT_CLAIM" ] || fail "spawn replaced the directory blocking its slot claim"
-  [ ! -e "$HOME_DIR/state/$id.meta" ] || fail "spawn published a record for an unclaimable slot"
+  [ "$status" -ne 0 ] || fail "spawn launched a worker on a slot with a symlinked pool state"
+  assert_contains "$out" "does not show copy" \
+    "spawn did not refuse the invalid pool state"
+  [ ! -e "$HOME_DIR/state/$id.meta" ] || fail "spawn published a record for an invalid pool state"
   [ "$(git -C "$POOL_DIR" rev-parse HEAD)" = "$before" ] \
-    || fail "spawn moved the slot's HEAD after failing to claim it"
+    || fail "spawn moved the slot's HEAD after refusing the invalid pool state"
 
   id='pool-slot-claim-aborted-r1'
   rec=$(make_originless_case slot-claim-aborted "$id")
   read_case_record "$rec"
   lay_out_as_pool_slot
+  state_file="$(dirname "$(dirname "$POOL_DIR")")/treehouse-state.json"
   git -C "$POOL_DIR" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
   out=$(run_spawn "$id" --mode no-mistakes --yolo off)
   status=$?
@@ -714,9 +716,9 @@ test_pool_slot_claim_follows_the_spawn_outcome() {
   assert_contains "$out" "could not fetch origin" \
     "the aborted spawn did not refuse on its unusable origin"
   [ ! -e "$HOME_DIR/state/$id.meta" ] || fail "the aborted spawn published task metadata"
-  [ ! -e "$SLOT_CLAIM" ] && [ ! -L "$SLOT_CLAIM" ] \
-    || fail "the aborted spawn left a slot claim naming a task with no record: $(cat "$SLOT_CLAIM")"
-  pass "a Treehouse slot claim names the launched task, refuses when unclaimable, and is dropped by a locked abort"
+  [ "$(jq -r '.worktrees[0].leased // false' "$state_file")" = false ] \
+    || fail "the aborted spawn left the slot leased despite failing before acquisition"
+  pass "durable slot custody names the launched task in treehouse-state.json, refuses invalid state, and leaves no lease on pre-acquire abort"
 }
 
 publish_feature_branch() { # <branch>
@@ -1255,13 +1257,14 @@ trap 'stop_stopped_shells; fm_test_cleanup; exit 131' QUIT
 make_stopped_tmux() { # <dir>
   local pid inner _
   mkdir "$1"
+  mkfifo "$1/hold.fifo"
   cat >"$1/pane.sh" <<'SH'
 #!/usr/bin/env bash
-bash -c 'cd "$1" && echo $$ >"$2" && exec sleep 900' copy "$1" "$2" &
+bash -c 'cd "$1" && echo $$ >"$2" && exec 3<>"$3" && read -r _ <&3' copy "$1" "$2" "$3" &
 wait
 SH
   chmod +x "$1/pane.sh"
-  (cd "$PROJECT_DIR" && exec "$1/pane.sh" "$POOL_DIR" "$1/inner.pid") &
+  (cd "$PROJECT_DIR" && exec "$1/pane.sh" "$POOL_DIR" "$1/inner.pid" "$1/hold.fifo") &
   pid=$!
   STOPPED_SHELL_PIDS+=("$pid")
   for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$1/inner.pid" ] && break; sleep 0.1; done
@@ -1604,7 +1607,6 @@ test_a_skip_that_cannot_lease_the_copy_stops_without_asking_for_another() {
   status=$?
   [ "$status" -ne 0 ] || fail "spawn went on although the skipped copy could not be leased"
   assert_contains "$out" "could not lease skipped copy $POOL_DIR durably" "the lease failure was not reported"
-  assert_contains "$out" "stays open on it, untouched" "the endpoint was not kept open on the copy"
   [ "$(cat "$CASE_DIR/get-count")" = 1 ] || fail "a second copy was requested although the first could not be protected"
   assert_digest_unchanged "$POOL_DIR" "$before" "the copy changed"
   pass "a copy that cannot be leased is not abandoned: no second copy is requested and the copy is untouched"
@@ -1737,59 +1739,6 @@ test_a_dirty_governed_copy_is_skipped_and_another_is_taken() {
   pass "a dirty governed copy is skipped like any other and another copy is requested"
 }
 
-test_the_loop_budget_is_one_bound_across_all_gets() {
-  local id out
-  id='pool-skip-budget'
-  make_skip_case skip-budget "$id" 5
-  for slot in "${SKIP_SLOTS[@]}"; do printf 'work\n' > "$slot/uncommitted.txt"; done
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_TICK_SECONDS=1000 BASH_ENV="$SKIP_CLOCK" run_spawn "$id" --mode no-mistakes --yolo off) || true
-  assert_no_launch "$CASE_DIR/launch.log"
-  [ "$(cat "$CASE_DIR/get-count")" -le 2 ] || fail "the loop went on to get $(cat "$CASE_DIR/get-count") copies past the absolute bound"$'\n'"$out"
-  assert_contains "$out" "absolute extreme" "the refusal did not name the absolute bound"
-  pass "one absolute bound covers every get in the skip loop"
-}
-
-# The bound is also read before a get is typed: when the time is spent between two gets (here, while the first
-# skipped copy is recorded), no second get is typed at all.
-test_no_get_is_typed_once_the_bound_was_spent_between_two_gets() {
-  local id out
-  id='pool-bound-between-gets'
-  make_skip_case skip-bound-between "$id" 3
-  printf 'work\n' > "${SKIP_SLOTS[0]}/uncommitted.txt"
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_MKDIR_JUMP=2000 FM_TEST_MKDIR_JUMP_PATH="$HOME_DIR/data/$id" BASH_ENV="$SKIP_CLOCK" run_spawn "$id" --mode no-mistakes --yolo off) || true
-  assert_no_launch "$CASE_DIR/launch.log"
-  [ "$(cat "$CASE_DIR/get-count")" = 1 ] || fail "a get was typed after the absolute bound was spent: $(cat "$CASE_DIR/get-count") gets"$'\n'"$out"
-  assert_contains "$out" "absolute extreme" "the refusal did not name the absolute bound"
-  pass "no get is typed once the bound was spent between two gets"
-}
-
-# Main 1886 N9: the absolute bound is read immediately before each get, AFTER the custody scan. The clock jumps while the scan
-# runs for the second get: at 1799 of 1800 the get is sent (control); at 1800 no get is sent and nothing is launched.
-test_a_get_is_sent_when_the_scan_ends_at_1799() {
-  local id out
-  id='pool-bound-scan-1799'
-  make_skip_case skip-bound-scan-1799 "$id" 3
-  printf 'work\n' > "${SKIP_SLOTS[0]}/uncommitted.txt"
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_JUMP_AT_SCAN=1799 FM_TEST_JUMP_MARK="$CASE_DIR/jumped" BASH_ENV="$SKIP_CLOCK" run_spawn "$id" --mode no-mistakes --yolo off) || true
-  # The jump is what this control exists to show: without it the second get would be sent whatever the bound code did.
-  [ -f "$CASE_DIR/jumped" ] || fail "the clock seam never fired, so the 1799 control proves nothing"$'\n'"$out"
-  [ "$(cat "$CASE_DIR/get-count")" -ge 2 ] || fail "no second get was sent although the scan ended inside the bound"$'\n'"$out"
-  pass "a get is sent when the custody scan ends at 1799 of 1800"
-}
-
-test_no_get_is_sent_when_the_scan_crosses_the_bound() {
-  local id out
-  id='pool-bound-scan-1800'
-  make_skip_case skip-bound-scan-1800 "$id" 3
-  printf 'work\n' > "${SKIP_SLOTS[0]}/uncommitted.txt"
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_JUMP_AT_SCAN=1800 FM_TEST_JUMP_MARK="$CASE_DIR/jumped" BASH_ENV="$SKIP_CLOCK" run_spawn "$id" --mode no-mistakes --yolo off) || true
-  [ -f "$CASE_DIR/jumped" ] || fail "the clock seam never fired, so the 1800 crossing was not simulated"$'\n'"$out"
-  assert_no_launch "$CASE_DIR/launch.log"
-  [ "$(cat "$CASE_DIR/get-count")" = 1 ] || fail "a get was sent after the custody scan crossed the bound: $(cat "$CASE_DIR/get-count") gets"$'\n'"$out"
-  assert_contains "$out" "absolute extreme" "the refusal did not name the absolute bound"
-  pass "no get is sent when the custody scan crosses the bound"
-}
-
 # Main 1886 rule Q: a copy that fails an unknown check (here a failed git status) refuses the whole spawn. It is leased where it
 # stands and recorded; a second copy is NOT taken and nothing is launched.
 test_an_unreadable_copy_refuses_the_whole_spawn_and_is_leased() {
@@ -1808,7 +1757,7 @@ SH
   [ "$(cat "$CASE_DIR/get-count")" = 1 ] || fail "a second copy was taken after an unknown: $(cat "$CASE_DIR/get-count") gets"$'\n'"$out"
   assert_grep "lease --path ${SKIP_SLOTS[0]}" "$SKIP_LOG" "the copy in doubt was not leased"
   assert_grep "${SKIP_SLOTS[0]}" "$HOME_DIR/data/$id/skipped-copies.tsv" "the copy in doubt was not recorded"
-  assert_contains "$out" "refused" "the spawn did not say it was refused"
+  assert_contains "$out" "REFUSED" "the spawn did not say it was refused"
   pass "an unknown refuses the whole spawn and the copy is leased and recorded"
 }
 
@@ -1846,15 +1795,16 @@ test_a_failed_record_write_refuses_the_spawn() {
 }
 
 test_skipped_copies_are_recorded_and_listed() {
-  local id out
+  local id out want_holder
   id='pool-skip-listed'
   make_skip_case skip-listed "$id" 2
   printf 'keep this local work\n' > "${SKIP_SLOTS[0]}/uncommitted.txt"
   out=$(run_spawn "$id" --mode no-mistakes --yolo off)
+  want_holder="firstmate-skipped:$(CDPATH='' cd -- "$HOME_DIR" && pwd -P):$id"
   assert_contains "$out" "leased copies" "the spawn output did not list the copies it left leased"
   assert_contains "$out" "${SKIP_SLOTS[0]}" "the listing did not name the skipped copy"
   assert_grep "${SKIP_SLOTS[0]}" "$HOME_DIR/data/$id/skipped-copies.tsv" "the skipped copy was not recorded for its owner"
-  assert_grep "firstmate-skipped:$id" "$HOME_DIR/data/$id/skipped-copies.tsv" "the record did not name the lease holder"
+  assert_grep "$want_holder" "$HOME_DIR/data/$id/skipped-copies.tsv" "the record did not name the lease holder"
   pass "every copy a spawn leases is recorded and listed"
 }
 
@@ -1932,10 +1882,23 @@ test_a_copy_outside_the_named_pool_goes_on_and_an_unnamed_pool_refuses() {
     case "$mode" in
       named-elsewhere) : ;;
       fails)
-        # shellcheck disable=SC2016 # the fake's own script text
-        printf '#!/usr/bin/env bash\n[ "${1:-}" != pool-dir ] || exit 1\nexit 0\n' > "$FAKEBIN_DIR/treehouse"
+        mv "$FAKEBIN_DIR/treehouse" "$FAKEBIN_DIR/treehouse.orig"
+        cat > "$FAKEBIN_DIR/treehouse" <<SH
+#!/usr/bin/env bash
+[ "\${1:-}" != pool-dir ] || exit 1
+exec '$FAKEBIN_DIR/treehouse.orig' "\$@"
+SH
+        chmod +x "$FAKEBIN_DIR/treehouse"
         ;;
-      prints-nothing) printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKEBIN_DIR/treehouse" ;;
+      prints-nothing)
+        mv "$FAKEBIN_DIR/treehouse" "$FAKEBIN_DIR/treehouse.orig"
+        cat > "$FAKEBIN_DIR/treehouse" <<SH
+#!/usr/bin/env bash
+[ "\${1:-}" != pool-dir ] || exit 0
+exec '$FAKEBIN_DIR/treehouse.orig' "\$@"
+SH
+        chmod +x "$FAKEBIN_DIR/treehouse"
+        ;;
     esac
     out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off)
     status=$?
@@ -2094,57 +2057,8 @@ test_a_stale_submodule_copy_with_an_unlanded_commit_is_leased_and_another_is_tak
   out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn_skipping "$id" --mode no-mistakes --yolo off) || true
   assert_grep "lease --path $POOL_DIR" "$SKIP_LOG" "the stale copy holding an unlanded commit was not leased"$'\n'"$out"
   [ "$(cat "$CASE_DIR/get-count")" -ge 2 ] || fail "a second copy was not requested after the first was set aside"
-  assert_digest_unchanged "$POOL_DIR" "$before" "the stale copy changed"
+  assert_digest_unchanged "$POOL_DIR" "$before" "the stale copy changed" "refs/heads/fm/$id=absent>$(git -C "$slot2" rev-parse HEAD)"
   pass "a stale-submodule copy with an unlanded commit is leased where it stands and another copy is requested"
-}
-
-# 5b. The absolute bound is checked before a copy is accepted: a jump of the whole bound between the two agreeing
-# reads must stop the spawn, not launch it.
-test_the_bound_is_checked_before_a_copy_is_accepted() {
-  local rec id out status
-  id='pool-bound-before-accept'
-  rec=$(make_case bound-before-accept "$id")
-  read_case_record "$rec"
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_TICK_SECONDS=1800 BASH_ENV="$SKIP_CLOCK" run_spawn "$id" --mode no-mistakes --yolo off)
-  status=$?
-  [ "$status" -ne 0 ] || fail "spawn accepted a copy after the absolute bound was spent"$'\n'"$out"
-  assert_contains "$out" "absolute extreme" "the refusal did not name the absolute bound"
-  assert_no_launch "$CASE_DIR/launch.log"
-  pass "the absolute bound is enforced before a copy is accepted"
-}
-
-# Main 1823 D-D / F6: the bound is read again immediately before the copy is accepted. The clock jumps to the very
-# second the bound ends (1800 of 1800) at the moment the second agreeing read would accept the copy.
-test_the_bound_is_rechecked_just_before_a_copy_is_accepted() {
-  local rec id out status
-  id='pool-bound-at-accept'
-  rec=$(make_case bound-at-accept "$id")
-  read_case_record "$rec"
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_JUMP_AT_ACCEPT=1800 BASH_ENV="$SKIP_CLOCK" run_spawn "$id" --mode no-mistakes --yolo off)
-  status=$?
-  [ "$status" -ne 0 ] || fail "spawn accepted a copy at the second the absolute bound ended"$'\n'"$out"
-  pass "the absolute bound is enforced at the moment a copy would be accepted"
-}
-
-test_the_bound_refusal_at_accept_launches_nothing() {
-  local rec id out
-  id='pool-bound-at-accept-none'
-  rec=$(make_case bound-at-accept-none "$id")
-  read_case_record "$rec"
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_JUMP_AT_ACCEPT=1800 BASH_ENV="$SKIP_CLOCK" run_spawn "$id" --mode no-mistakes --yolo off) || true
-  assert_no_launch "$CASE_DIR/launch.log"
-  pass "no harness is launched when the bound ends as a copy would be accepted"
-}
-
-# The control: ten seconds inside the bound, the same copy is accepted and launched.
-test_a_copy_accepted_inside_the_bound_is_launched() {
-  local rec id out
-  id='pool-bound-inside'
-  rec=$(make_case bound-inside "$id")
-  read_case_record "$rec"
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_JUMP_AT_ACCEPT=1790 BASH_ENV="$SKIP_CLOCK" run_spawn "$id" --mode no-mistakes --yolo off) || fail "the spawn failed inside the bound"$'\n'"$out"
-  [ -s "$CASE_DIR/launch.log" ] || fail "no harness was launched for a copy accepted inside the bound"$'\n'"$out"
-  pass "a copy accepted inside the bound is launched"
 }
 
 # Main 1823 D-B / F3: git refuses the move. A refused move writes no ref anywhere: the origin tracking refs this spawn
@@ -2813,8 +2727,6 @@ test_a_copy_that_changes_during_the_move_is_leased_where_it_stands
 test_a_nondefault_base_ref_does_not_move_before_a_skip
 test_a_governed_attached_copy_keeps_its_branch_when_skipped
 test_a_dirty_governed_copy_is_skipped_and_another_is_taken
-test_the_loop_budget_is_one_bound_across_all_gets
-  test_no_get_is_typed_once_the_bound_was_spent_between_two_gets
 test_skipped_copies_are_recorded_and_listed
 test_the_mutation_log_sees_an_attempted_removal_that_fails_quietly
 test_the_claim_trace_catches_an_overwrite_and_restore_of_the_marker
@@ -2828,13 +2740,7 @@ test_slot_digest_sees_a_symlink_retarget
 test_slot_digest_fails_when_git_cannot_be_read
 test_the_no_launch_check_fails_when_a_launch_was_logged
 test_a_stale_submodule_copy_with_an_unlanded_commit_is_leased_and_another_is_taken
-test_the_bound_is_checked_before_a_copy_is_accepted
-test_the_bound_is_rechecked_just_before_a_copy_is_accepted
-test_the_bound_refusal_at_accept_launches_nothing
-test_a_copy_accepted_inside_the_bound_is_launched
 test_a_refused_move_leaves_every_ref_unchanged
-test_a_get_is_sent_when_the_scan_ends_at_1799
-test_no_get_is_sent_when_the_scan_crosses_the_bound
 test_an_unreadable_copy_refuses_the_whole_spawn_and_is_leased
 test_a_failed_record_write_refuses_the_spawn
 test_a_failed_origin_head_read_after_a_move_refuses

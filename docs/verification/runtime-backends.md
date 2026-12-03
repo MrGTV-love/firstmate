@@ -630,6 +630,8 @@ Dropping the retention-is-not-durable line makes the refusal claim a retention t
 ## Fresh acquisition abort
 
 `bin/fm-spawn.sh`'s header owns abort cleanup for fresh Treehouse-backed launches.
+The record below is dated evidence for the pane-typed `treehouse get` acquisition.
+A fresh non-Orca ship or scout now acquires its copy through `bin/fm_copy_custody.py acquire --mode fresh`, and `tests/fm-spawn-acquisition-cleanup.test.sh` and `tests/fm-spawn-acquisition-herdr-e2e.test.sh` were removed with the pane-typed path, so the commands in this section no longer run, locally or in CI.
 Reverified on 2026-10-06 on macOS arm64:
 
 ```sh
@@ -741,7 +743,6 @@ What it leaves unproven:
 - What the starts refused on 2026-10-16 waited on. The longest wait in the table, 34.797 seconds, would have fit inside the 60-poll base window they were refused under.
 - How long a get takes on the Studio's Vernant pool under its real load. No run here used it. Only its `treehouse status --json` was timed there, read-only: 31.2 and 34.3 seconds at load 27 to 36 on a pool of 128 records.
 
-`tests/fm-spawn-acquisition-cleanup.test.sh` exercises late acquisition and abort cleanup with a private terminal and a fake process-leased get.
 `tests/fm-spawn-worktree-settle.test.sh` covers no-progress refusal, ongoing output progress and the absolute extreme with a scaled clock.
 
 ## TeamClaude launcher

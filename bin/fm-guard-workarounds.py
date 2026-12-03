@@ -8,7 +8,7 @@ The home scan inspects only local ship/scout metadata and the recorded branch
 The most recent 100 first-parent commits are inspected, excluding the recorded
 base lineage in a home scan; explicit --repo mode excludes nothing.
 A home-scan task's base is its recorded base_branch, else the default branch
-fm_task_copy_default_branch (bin/fm-task-copy-lib.sh) resolves for its copy.
+bin/fm_copy_custody.py (`default_branch`) resolves for its copy.
 A bare base name resolves to refs/remotes/origin/<name> first, then the local branch.
 A task whose base resolves to no commit is skipped with a stderr note, never
 scanned into the base's own history and never reported as a workaround.
@@ -58,8 +58,8 @@ def resolve_base(repo, ref):
 
 
 def default_branch(repo):
-    lib = Path(__file__).resolve().parent / 'fm-task-copy-lib.sh'
-    result = subprocess.run(['bash', '-c', '. "$1" && fm_task_copy_default_branch "$2"', '_', str(lib), str(repo)],
+    custody = Path(__file__).resolve().parent / 'fm_copy_custody.py'
+    result = subprocess.run([sys.executable, '-I', str(custody), 'default-branch', '--repo', str(repo)],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
     return result.stdout.strip() if result.returncode == 0 else ''
 

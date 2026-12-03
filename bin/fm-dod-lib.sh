@@ -1918,6 +1918,28 @@ fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state
   return 1
 }
 
+fm_slot_contract() {  # <branch>
+  cat <<EOF
+
+# Current assigned-copy lifecycle contract
+Firstmate has provisioned this exact assigned copy on branch \`$1\` before admission.
+This section supersedes earlier branch-creation or clean-base reset instructions: verify isolation and the existing branch, then continue in place; do not create the branch again or reset it.
+Do not create another worktree inside this copy, delete a lifecycle manifest, or force a replacement.
+The governed provisioner owns repeat/adoption decisions; a refused renewal, branch change, or wider scope must return to firstmate with the exact refusal, never to a nested-worktree fallback.
+EOF
+}
+
+fm_slot_contract_adopted() {  # <branch>
+  cat <<EOF
+
+# Current assigned-copy lifecycle contract
+This is a relaunch into the exact assigned copy and branch \`$1\` that this task already holds, with its slot manifest recorded.
+This section supersedes earlier branch-creation or clean-base reset instructions: verify isolation and the existing branch, then continue in place; do not create the branch again or reset it, and keep every uncommitted change.
+Do not create another worktree inside this copy, delete or edit the lifecycle manifest, or widen the recorded scope.
+Paths you changed outside the recorded scope stay your own work and are reported to firstmate, and the push-time owned_paths check decides what may be pushed; a refused push or a wider scope must return to firstmate with the exact refusal, never to a nested-worktree fallback.
+EOF
+}
+
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
     --verification-plan)
