@@ -623,12 +623,8 @@ window_is_busy() {  # <window> <tail40>
   [ "${verdict%% *}" = busy ]
 }
 
-window_kind_to() {  # <out-var> <window>
+_window_kind_fresh_to() {  # <out-var> <window>
   local _fm_wk_meta _fm_wk_kind
-  if fm_window_cache_lookup "$2" "$STATE"; then
-    printf -v "$1" '%s' "$_FM_WIN_HIT_KIND"
-    return 0
-  fi
   _fm_wk_meta=$(fm_backend_meta_for_window "$2" "$STATE" 2>/dev/null || true)
   if [ -n "$_fm_wk_meta" ]; then
     fm_meta_all_to _fm_wk_kind "$_fm_wk_meta" kind
@@ -637,6 +633,14 @@ window_kind_to() {  # <out-var> <window>
     return 0
   fi
   printf -v "$1" '%s' unknown
+}
+
+window_kind_to() {  # <out-var> <window>
+  if fm_window_cache_lookup "$2" "$STATE"; then
+    printf -v "$1" '%s' "$_FM_WIN_HIT_KIND"
+    return 0
+  fi
+  _window_kind_fresh_to "$1" "$2"
 }
 
 window_kind() {
@@ -648,12 +652,8 @@ window_kind() {
 # window_backend: the backend recorded in the meta whose window= matches <w>,
 # defaulting to tmux (absent backend= means tmux; the P1 compatibility
 # contract) when no matching meta carries the field, or none matches at all.
-window_backend_to() {  # <out-var> <window>
+_window_backend_fresh_to() {  # <out-var> <window>
   local _fm_wb_meta _fm_wb_backend
-  if fm_window_cache_lookup "$2" "$STATE"; then
-    printf -v "$1" '%s' "$_FM_WIN_HIT_BACKEND"
-    return 0
-  fi
   _fm_wb_meta=$(fm_backend_meta_for_window "$2" "$STATE" 2>/dev/null || true)
   if [ -n "$_fm_wb_meta" ]; then
     fm_meta_all_to _fm_wb_backend "$_fm_wb_meta" backend
@@ -662,6 +662,14 @@ window_backend_to() {  # <out-var> <window>
     return 0
   fi
   printf -v "$1" '%s' tmux
+}
+
+window_backend_to() {  # <out-var> <window>
+  if fm_window_cache_lookup "$2" "$STATE"; then
+    printf -v "$1" '%s' "$_FM_WIN_HIT_BACKEND"
+    return 0
+  fi
+  _window_backend_fresh_to "$1" "$2"
 }
 
 window_backend() {
@@ -2894,13 +2902,13 @@ event_wait_or_sleep() {
   local windows=()
   while IFS= read -r w; do
     watcher_beat
-    window_backend_to b "$w"
+    _window_backend_fresh_to b "$w"
     fm_backend_has_push "$b" || continue
     # Secondmate endpoints are supervised via status writes, not pane/agent
     # state (an idle or blocked secondmate agent pane is healthy by design), so
     # they are excluded from the fast escalation exactly as the stale loop skips
     # them.
-    window_kind_to kind "$w"
+    _window_kind_fresh_to kind "$w"
     [ "$kind" = secondmate ] && continue
     session=${w%%:*}
     if [ -z "$first_backend" ]; then first_backend=$b; first_session=$session; fi
@@ -4665,12 +4673,14 @@ while :; do
       if [ "$n" -ge 2 ] && [ "$busy_now" -ne 0 ]; then
         # The pane is idle/stale at hash $h. Triage decides whether this wakes
         # firstmate. Detection itself is unchanged from above.
+        window_to_task_to task "$w" "$STATE"
         if [ "$kind" = secondmate ]; then
           case "$(pause_state_class "$w" "$task")" in
             paused) handle_paused_stale "$w" "$task" "$h" ;;
             *)      clear_pause_tracking "$key" ;;
           esac
         elif afk_present; then
+          last=$(status_declared_wait_line "$STATE/$task.status")
           # Daemon owns triage: one-shot per distinct stale hash, as before,
           # except that a captain-held pane is never handed over while the
           # away-posture record exists (captain_held_silenced).
@@ -4683,6 +4693,7 @@ while :; do
             wake "stale: $w"
           fi
         elif stale_is_terminal "$w" "$STATE"; then
+          window_to_task_to task "$w" "$STATE"
           # The log's latest status event is captain-relevant - but that alone is not
           # proof the crew is actually done: a crew's own status log gets no
           # new entry once firstmate hands it to a no-mistakes validation
@@ -4756,6 +4767,7 @@ while :; do
           #     (it may be done via an interactive menu that wrote no done: status,
           #     waiting on a decision, or wedged) instead of leaving the finish to
           #     wait out the timer.
+          window_to_task_to task "$w" "$STATE"
           if [ "$(cat "$sf" 2>/dev/null || true)" != "$h" ]; then
             case "$(pause_state_class "$w" "$task")" in
               working)
@@ -4792,6 +4804,7 @@ while :; do
         # then route it through busy_turn_bound_check, which hands the crossed
         # bound to the same wedge timer unless the crew declared the wait itself.
         paused_bound=1
+        window_to_task_to task "$w" "$STATE"
         if [ "$busy_now" -eq 0 ] && busy_turn_over_age "$task"; then
           busy_turn_bound_check "$w" "$task" "$h" "$ssf" "$ewf" && paused_bound=0
         else
@@ -4810,6 +4823,7 @@ while :; do
       printf '%s' "$h" > "$hf"
       echo 0 > "$cf"
       paused_bound=1
+      window_to_task_to task "$w" "$STATE"
       if [ "$busy_now" -eq 0 ] && busy_turn_over_age "$task"; then
         busy_turn_bound_check "$w" "$task" "$h" "$ssf" "$ewf" && paused_bound=0
       else
