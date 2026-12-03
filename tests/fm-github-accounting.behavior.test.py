@@ -1263,6 +1263,48 @@ owner["run"](owner["private_root"](),duration=60.0,process_source=source)
                 self.assertEqual([row["action"] for row in owner_rows], ["start", "code-rollover"])
                 self.assertNotIn("code_sha256", owner_rows[0])
 
+    def test_code_executed_differs_from_disk_rolls_over_before_any_scan(self):
+        launcher = self.root / "executed-bytes.py"
+        launcher.write_text('''import sys
+g={"__name__":"x","__file__":sys.argv[1],"_EXECUTED_MAIN_SHA256":"0"*64}
+exec(compile(open(sys.argv[1],"rb").read(),sys.argv[1],"exec"),g)
+def source():
+    raise AssertionError("stale code scanned")
+g["run"](g["private_root"](),duration=60.0,process_source=source)
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        owner_rows = self.records("owner")
+        self.assertEqual([row["action"] for row in owner_rows], ["start", "code-rollover"])
+        self.assertNotIn("code_sha256", owner_rows[0])
+
+    def test_start_meeting_a_startup_rollover_launches_an_owner_for_current_code(self):
+        launcher = self.root / "start-with-stale-digest.py"
+        launcher.write_text('''import sys
+g={"__name__":"x","__file__":sys.argv[1]}
+exec(compile(open(sys.argv[1],"rb").read(),sys.argv[1],"exec"),g)
+real=g["code_digest"]
+calls=[]
+def digest():
+    calls.append(1)
+    return "0"*64 if len(calls)==1 else real()
+g["code_digest"]=digest
+sys.argv=[sys.argv[1],"start"]
+g["main"]()
+''')
+        try:
+            reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env,
+                                   capture_output=True, text=True, timeout=60)
+            self.assertEqual(reply.returncode, 0, reply.stderr)
+            status = json.loads(reply.stdout)
+            self.assertEqual(status["state"], "running")
+            self.assertRegex(status["code_sha256"], r"^[0-9a-f]{64}$")
+            self.assertEqual(json.loads(self.cli("status").stdout)["run_id"], status["run_id"])
+        finally:
+            self.cli("stop")
+        self.assertEqual([row["action"] for row in self.records("owner")], ["start", "code-rollover", "start", "stop"])
+
     def test_run_expecting_another_digest_rolls_over(self):
         self.cli("run", "--duration", "60", "--expected-digest", "0" * 64)
         self.assertEqual([row["action"] for row in self.records("owner")], ["start", "code-rollover"])

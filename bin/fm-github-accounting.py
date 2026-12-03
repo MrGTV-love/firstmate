@@ -273,7 +273,11 @@ def file_sha256(path):
         return ""
 
 
-_LOADED_SHA256 = {Path(__file__).resolve().name: file_sha256(Path(__file__).resolve())}
+_LOADED_SHA256 = {Path(__file__).resolve().name:
+                  globals().get("_EXECUTED_MAIN_SHA256") or file_sha256(Path(__file__).resolve())}
+RUN_BOOTSTRAP = ("import hashlib,sys;p=sys.argv[1];d=open(p,'rb').read();"
+                 "g={'__name__':'__main__','__file__':p,'_EXECUTED_MAIN_SHA256':hashlib.sha256(d).hexdigest()};"
+                 "sys.argv=sys.argv[1:];exec(compile(d,p,'exec'),g)")
 
 
 def loaded_code_is_stale():
@@ -752,7 +756,7 @@ def run(root, duration=None, ready=None, *, process_source=None, expected_digest
             record(db, "owner", dict(metadata, action="start", process_interval=PROCESS_INTERVAL, quota_interval=QUOTA_INTERVAL))
             db.commit()
             if ready is not None:
-                os.write(ready, b"ready\n")
+                os.write(ready, b"rollover\n" if rollover else b"ready\n")
                 os.close(ready)
                 ready = None
             while not stopped and not rollover:
@@ -889,25 +893,32 @@ def main():
                 if status["state"] != "stopped":
                     print(json.dumps(status))
                     return
-            expected = code_digest()
-            log = owner_log(root)
-            read_fd, write_fd = os.pipe()
-            try:
-                child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", "--ready-fd", str(write_fd),
-                                          *(["--expected-digest", expected] if expected else [])],
-                                         pass_fds=(write_fd,), start_new_session=True, stdin=subprocess.DEVNULL,
-                                         stdout=subprocess.DEVNULL, stderr=log)
-                os.close(write_fd)
-                write_fd = None
-                if os.read(read_fd, 32) != b"ready\n":
+            for _attempt in range(5):
+                expected = code_digest()
+                log = owner_log(root)
+                read_fd, write_fd = os.pipe()
+                try:
+                    child = subprocess.Popen([sys.executable, "-c", RUN_BOOTSTRAP, str(Path(__file__).resolve()),
+                                              "run", "--ready-fd", str(write_fd),
+                                              *(["--expected-digest", expected] if expected else [])],
+                                             pass_fds=(write_fd,), start_new_session=True, stdin=subprocess.DEVNULL,
+                                             stdout=subprocess.DEVNULL, stderr=log)
+                    os.close(write_fd)
+                    write_fd = None
+                    reply = os.read(read_fd, 32)
+                    if reply == b"ready\n":
+                        break
                     if child.wait() == BUSY:
                         raise OwnerLockHeld
-                    raise RuntimeError("observer failed to start")
-            finally:
-                os.close(log)
-                os.close(read_fd)
-                if write_fd is not None:
-                    os.close(write_fd)
+                    if reply != b"rollover\n":
+                        raise RuntimeError("observer failed to start")
+                finally:
+                    os.close(log)
+                    os.close(read_fd)
+                    if write_fd is not None:
+                        os.close(write_fd)
+            else:
+                raise RuntimeError("observer failed to start")
             print(json.dumps(owner_status(root)))
     elif args.command == "stop":
         status = owner_status(root)
