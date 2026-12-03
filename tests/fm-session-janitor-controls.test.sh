@@ -17,12 +17,12 @@ j_dp_tag() {  # <bin-dir>
 }
 
 assert_control_falsified() {  # <id> <fn>
-  local dp_id=$1 fn=$2 mut_dir="$TMP_ROOT/mut-$1"
+  local dp_id=$1 fn=$2 mut_dir="$TMP_ROOT/mut-$1" rc=0
   "$fn" "$ROOT/bin" || fail "$dp_id: intact check failed"
-  # Call fn against mutated bin dir via test setup wrapper "$fn"_mut -> returns 1/fails assertion.
-  if ( "$fn" "$mut_dir/bin" ) >/dev/null 2>&1; then
-    fail "$dp_id: control mutation failed to falsify invariant (masked!)"
-  fi
+  # A check returns 10 only for an observed invariant mismatch.
+  ( "$fn" "$mut_dir/bin" ) > "$mut_dir/mutant.log" 2>&1 || rc=$?
+  [ "$rc" -eq 10 ] \
+    || fail "$dp_id: mutant exited $rc instead of a behavioral mismatch (0=masked, else broken run): $(cat "$mut_dir/mutant.log")"
   pass "$dp_id: intact passes and single-fault control mutation falsifies invariant"
 }
 
@@ -35,8 +35,8 @@ check_dp_classify_gates() {
   j_mk_task "$home" t1 ship idle "done [at=$OLD]: awaiting" -- "project=$proj" "worktree=$wt" "branch=b1" "pr=https://github.com/acme/w/pull/1"
   printf 'v1 gen=g1.1.1 seq=1 state=idle source=claude-hook event=Stop ts=%s\n' "$((NOW - 60))" > "$home/state/t1.busy-state"
   fm_touch_epoch "$((NOW - 60))" "$home/state/t1.busy-state"
-  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$bin_dir/fm-idle-session-reap.sh" janitor-scan) || return 1
-  [ "$(j_row_class "$out" t1)" = janitor-keep ]
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$bin_dir/fm-idle-session-reap.sh" janitor-scan) || { printf '%s\n' "$out"; return 1; }
+  [ "$(j_row_class "$out" t1)" = janitor-keep ] || return 10
 }
 
 check_dp_frozen_fail_closed() {
@@ -47,8 +47,8 @@ check_dp_frozen_fail_closed() {
   workpair=$(j_git_worktree "$sm" p1 b1)
   proj=${workpair%%$'\t'*} wt=${workpair#*$'\t'}
   j_mk_task "$sm" t2 ship idle "done [at=$OLD]: awaiting" -- "project=$proj" "worktree=$wt" "branch=b1" "pr=https://github.com/acme/w/pull/1"
-  out=$(FM_HOME="$sm" FM_STATE_OVERRIDE="$sm/state" FM_DATA_OVERRIDE="$sm/data" "$bin_dir/fm-idle-session-reap.sh" janitor-scan) || return 1
-  [ "$(j_row_class "$out" t2)" = janitor-keep ]
+  out=$(FM_HOME="$sm" FM_STATE_OVERRIDE="$sm/state" FM_DATA_OVERRIDE="$sm/data" "$bin_dir/fm-idle-session-reap.sh" janitor-scan) || { printf '%s\n' "$out"; return 1; }
+  [ "$(j_row_class "$out" t2)" = janitor-keep ] || return 10
 }
 
 check_dp_nm_sqlite_active() {
@@ -64,8 +64,8 @@ check_dp_nm_sqlite_active() {
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/g3" "b3" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/w/pull/1" \
     '[{"step":"lint","status":"completed"},{"step":"ci","status":"running","last_activity":"no CI checks reported - still monitoring"}]'
   out=$(HOME="$home" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    "$bin_dir/fm-idle-session-reap.sh" janitor-scan) || return 1
-  [ "$(j_row_class "$out" t3)" = janitor-keep ]
+    "$bin_dir/fm-idle-session-reap.sh" janitor-scan) || { printf '%s\n' "$out"; return 1; }
+  [ "$(j_row_class "$out" t3)" = janitor-keep ] || return 10
 }
 
 check_dp_stage1_admission() {
@@ -103,7 +103,7 @@ SH
       # shellcheck source=bin/fm-backend.sh
       . "$ROOT/bin/fm-backend.sh"
       PATH="$J_TMUX_SHIM:$PATH" fm_backend_agent_state tmux fmses:fm-t4
-    )" = alive ]
+    )" = alive ] || { printf '%s\n' "$out"; return 10; }
 }
 
 check_dp_stage1_control_exit() {
@@ -129,9 +129,9 @@ SH
     export FM_IDLE_JANITOR_CONTROL_BIN="$stub"
     export FM_IDLE_JANITOR_CLOSE_PANE=0
     # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$bin_dir/fm-idle-reap-lib.sh"
-    fm_janitor_release_one "$home" "$home/state" "$home/data" t5 "$line"
-    [ "$FM_JANITOR_ACTION_CLASS" = janitor-refused ] && [ -f "$home/state/.idle-reap/t5.janitor-refused" ]
+    . "$bin_dir/fm-idle-reap-lib.sh" || exit 2
+    fm_janitor_release_one "$home" "$home/state" "$home/data" t5 "$line" || exit 2
+    [ "$FM_JANITOR_ACTION_CLASS" = janitor-refused ] && [ -f "$home/state/.idle-reap/t5.janitor-refused" ] || exit 10
   )
 }
 
@@ -158,9 +158,9 @@ SH
     export FM_IDLE_JANITOR_CONTROL_BIN="$stub"
     export FM_IDLE_JANITOR_CLOSE_PANE=0
     # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$bin_dir/fm-idle-reap-lib.sh"
-    fm_janitor_release_one "$home" "$home/state" "$home/data" t6 "$line"
-    [ "$FM_JANITOR_ACTION_CLASS" = janitor-refused ] && [ -f "$home/state/.idle-reap/t6.janitor-refused" ]
+    . "$bin_dir/fm-idle-reap-lib.sh" || exit 2
+    fm_janitor_release_one "$home" "$home/state" "$home/data" t6 "$line" || exit 2
+    [ "$FM_JANITOR_ACTION_CLASS" = janitor-refused ] && [ -f "$home/state/.idle-reap/t6.janitor-refused" ] || exit 10
   )
 }
 
@@ -183,12 +183,13 @@ check_dp_stage2_close_pane() {
   (
     PATH="$home/hbin:$PATH"
     # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$bin_dir/fm-idle-reap-lib.sh"
-    fm_janitor_close_pane_safe "$home" "$home/state" "$home/data" t7
-    [ "$FM_JANITOR_ACTION_CLASS" = janitor-keep ]
-  ) || rc=1
-  kill "$spid" 2>/dev/null || true
-  [ "$rc" -eq 0 ] && [ ! -e "$home/hstate/closed" ]
+    . "$bin_dir/fm-idle-reap-lib.sh" || exit 2
+    fm_janitor_close_pane_safe "$home" "$home/state" "$home/data" t7 || exit 2
+    [ "$FM_JANITOR_ACTION_CLASS" = janitor-keep ] || exit 10
+  ) || rc=$?
+  kill -KILL "$spid" 2>/dev/null || true
+  [ "$rc" -eq 0 ] || return "$rc"
+  [ ! -e "$home/hstate/closed" ] || return 10
 }
 
 check_dp_tmux_window_safe() {
@@ -208,17 +209,17 @@ check_dp_tmux_window_safe() {
   spid=$("$J_TMUX_SHIM/tmux" list-panes -t "fmses:fm-t8" -F '#{pane_pid}' | sed -n '2p')
   printf 'gen=g1\n' > "$home/state/t8.control-exit"
   printf 'task=t8\ngen=g1\nspawn_gen=sg-t8\nwindow=fmses:fm-t8\nstage=exited\nts=%s\n' "$OLD" > "$home/state/t8.janitor-exit"
-  local alive_ok=1
+  local verdict=0
   (
     PATH="$J_TMUX_SHIM:$PATH"
     # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$bin_dir/fm-idle-reap-lib.sh"
-    ! fm_janitor_endpoint_shell_only tmux fmses:fm-t8 "$home/state/t8.meta"
-  ) || alive_ok=0
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-t8 || alive_ok=0
-  kill -0 "$spid" 2>/dev/null || alive_ok=0
+    . "$bin_dir/fm-idle-reap-lib.sh" || exit 2
+    ! fm_janitor_endpoint_shell_only tmux fmses:fm-t8 "$home/state/t8.meta" || exit 10
+  ) || verdict=$?
+  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-t8 || verdict=10
+  kill -0 "$spid" 2>/dev/null || verdict=10
   kill "$spid" 2>/dev/null || true
-  [ "$alive_ok" = 1 ]
+  return "$verdict"
 }
 
 check_dp_endpoint_gone_ro() {
@@ -248,8 +249,8 @@ SH
   printf 'task=t9\ngen=g1\nspawn_gen=sg-9\nwindow=fm:p-9\nstage=pane-closed\nts=%s\n' "$OLD" > "$home/state/t9.janitor-exit"
   j_merge_marker "$home" t9 acme/w 1
   local out
-  out=$(PATH="$hdir:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$bin_dir/fm-idle-session-reap.sh" scan) || return 1
-  [ "$(j_row_class "$out" t9)" = active ]
+  out=$(PATH="$hdir:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$bin_dir/fm-idle-session-reap.sh" scan) || { printf '%s\n' "$out"; return 1; }
+  [ "$(j_row_class "$out" t9)" = active ] || return 10
 }
 
 check_dp_reap_janitor_exited() {
@@ -264,8 +265,8 @@ check_dp_reap_janitor_exited() {
   printf 'gen=g1\n' > "$home/state/t10.control-exit"
   printf 'task=t10\ngen=g1\nspawn_gen=sg-old\nwindow=fmses:fm-t10\nstage=pane-closed\nts=%s\n' "$OLD" > "$home/state/t10.janitor-exit"
   j_merge_marker "$home" t10 acme/w 1
-  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$bin_dir/fm-idle-session-reap.sh" scan) || return 1
-  [ "$(j_row_class "$out" t10)" = active ]
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$bin_dir/fm-idle-session-reap.sh" scan) || { printf '%s\n' "$out"; return 1; }
+  [ "$(j_row_class "$out" t10)" = active ] || return 10
 }
 
 check_dp_sweep_budget() {
@@ -292,14 +293,14 @@ SH
     j_mk_task "$home" "$id" ship idle "done [at=$OLD]: awaiting" -- "project=$proj" "worktree=$wt" "branch=b-$id" "pr=https://github.com/acme/w/pull/1"
   done
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    FM_IDLE_JANITOR_CONTROL_BIN="$stub" FM_IDLE_JANITOR_CLOSE_PANE=0 "$bin_dir/fm-idle-session-reap.sh" reap) || return 1
+    FM_IDLE_JANITOR_CONTROL_BIN="$stub" FM_IDLE_JANITOR_CLOSE_PANE=0 "$bin_dir/fm-idle-session-reap.sh" reap) || { printf '%s\n' "$out"; return 1; }
   local exited=0
   for id in s1 s2 s3 s4 s5; do
     [ "$(j_row_class "$out" "$id")" = janitor-exited ] || continue
-    [ -z "$(fm_meta_get "$home/state/$id.meta" busy_gen)" ] && [ -f "$home/state/$id.janitor-exit" ] || return 1
+    [ -z "$(fm_meta_get "$home/state/$id.meta" busy_gen)" ] && [ -f "$home/state/$id.janitor-exit" ] || return 10
     exited=$((exited + 1))
   done
-  [ "$exited" -eq 3 ]
+  [ "$exited" -eq 3 ] || { printf '%s\n' "$out"; return 10; }
 }
 
 check_dp_scan_dryrun() {
@@ -308,7 +309,7 @@ check_dp_scan_dryrun() {
   home="$TMP_ROOT/dp12-$tag"
   mkdir -p "$home"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/missing-state" FM_DATA_OVERRIDE="$home/data" "$bin_dir/fm-idle-session-reap.sh" janitor-scan 2>&1) || rc=$?
-  [ "$rc" -eq 2 ]
+  [ "$rc" -eq 2 ] || { printf '%s\n' "$out"; return 10; }
 }
 
 check_dp_teardown_runtime() {
@@ -328,7 +329,8 @@ check_dp_teardown_runtime() {
   printf '#!/usr/bin/env bash\nexit 0\n' > "$home/th-bin/treehouse"
   chmod +x "$home/th-bin/treehouse"
   out=$(PATH="$home/th-bin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$bin_dir/fm-teardown.sh" t13 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] && [[ "$out" == *"is a directory, which cleanup cannot remove"* ]] && [ -d "$home/state/t13.janitor-exit" ] && [ -f "$home/state/t13.meta" ]
+  [ "$rc" -ne 0 ] && [[ "$out" == *"is a directory, which cleanup cannot remove"* ]] && [ -d "$home/state/t13.janitor-exit" ] && [ -f "$home/state/t13.meta" ] \
+    || { printf '%s\n' "$out"; return 10; }
 }
 
 # Build each exact single-fault disposable mutation BEFORE running assertions.

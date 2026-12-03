@@ -614,8 +614,8 @@ test_state_hygiene_safety_races_and_moving_inputs() {
            "$w/home/state/rel.lock.owner.1" \
            "$w/home/state/livepid.lock.owner.1" \
            "$w/home/state/sympid.lock.owner.1" \
-           "$w/home/state/unexpected.lock.owner.1"
-  printf '999999\n' > "$w/home/state/dead.lock.owner.old1/pid"
+           "$w/home/state/unexpected.lock.owner.1" "$w/home/state/nopid.lock.owner.1" "$w/home/state/.home-summary-stage"
+  printf '999999\n' | tee "$w/home/state/x.lock.steal.owner.old2.reaped.999999/pid" > "$w/home/state/dead.lock.owner.old1/pid"
   printf 'worker\n' > "$w/home/state/dead.lock.owner.old1/role"
   ln -s "nowhere" "$w/home/state/x.lock.steal.owner.old2.reaped.999999/x.lock.steal.owner.stray"
   printf '999999\n' > "$w/home/state/tomb.lock.owner.t1.reaped.$$/pid"
@@ -639,12 +639,13 @@ test_state_hygiene_safety_races_and_moving_inputs() {
   mkdir -p "$w/sm/state/smdead.lock.owner.1"
   printf '999999\n' > "$w/sm/state/smdead.lock.owner.1/pid"
   printf '{}\n' > "$w/sm/state/.home-summary.json.smdead"
-  printf '{}\n' > "$w/outside-target/.home-summary.json.old1"
-
+  printf '{}\n' | tee "$w/home/state/.home-summary-stage/.home-input.json.stage1" > "$w/outside-target/.home-summary.json.old1"
+  ln -s "$w/outside-target" "$w/sm/state/.home-summary-stage"
   local f
   for f in "$w/home/state/dead.lock.owner.old1" "$w/home/state/dead.lock.owner.old1/"* \
            "$w/home/state/x.lock.steal.owner.old2.reaped.999999" \
-           "$w/home/state/x.lock.steal.owner.old2.reaped.999999/x.lock.steal.owner.stray" \
+           "$w/home/state/x.lock.steal.owner.old2.reaped.999999/x.lock.steal.owner.stray" "$w/home/state/x.lock.steal.owner.old2.reaped.999999/pid" \
+           "$w/home/state/nopid.lock.owner.1" "$w/home/state/.home-summary-stage/.home-input.json.stage1" \
            "$w/home/state/tomb.lock.owner.t1.reaped.$$" "$w/home/state/tomb.lock.owner.t1.reaped.$$/pid" \
            "$w/home/state/abs.lock.owner.1" "$w/home/state/abs.lock.owner.1/pid" \
            "$w/home/state/rel.lock.owner.1" "$w/home/state/rel.lock.owner.1/pid" \
@@ -684,6 +685,7 @@ test_state_hygiene_safety_races_and_moving_inputs() {
   assert_present "$w/home/state/livepid.lock.owner.1" "live pid owner kept"
   assert_present "$w/home/state/sympid.lock.owner.1" "unreadable/symlink pid owner kept"
   assert_present "$w/home/state/unexpected.lock.owner.1" "unexpected child owner kept"
+  assert_present "$w/home/state/nopid.lock.owner.1" "owner dir without a pid kept"
   assert_present "$w/home/state/home-summary.json" "live home-summary.json kept"
   assert_present "$w/home/state/.home-input.json.keep1" ".home-input.* excluded and kept"
   assert_present "$w/home/state/keep.txt" "unrelated regular file kept"
@@ -698,6 +700,7 @@ test_state_hygiene_safety_races_and_moving_inputs() {
   expect_code 0 "$rc" "state-hygiene unlocked pass failed: $out"
   assert_absent "$w/home/state/.home-summary.json.dead1" "unlocked summary temp removed"
   assert_absent "$w/home/state/.home-summary-error.dead1" "unlocked summary error temp removed"
+  assert_absent "$w/home/state/.home-summary-stage/.home-input.json.stage1" "orphaned staged input temp removed"
   assert_present "$w/home/state/home-summary.json" "home-summary.json still intact"
   assert_present "$w/home/state/.home-input.json.keep1" ".home-input.* still intact"
 
@@ -755,12 +758,12 @@ SH
 }
 
 check_hygiene_dp() {  # <id> <old> <new>
-  local id=$1 old=$2 new=$3 mdir="$TMP_ROOT/mut-$1"
-  mutate_tier1_copy "$mdir" "$old" "$new"
+  local id=$1 old=$2 new=$3 mdir="$TMP_ROOT/mut-$1" rc=0
+  mutate_tier1_copy "$mdir" "$old" "$new" || fail "$id: could not mutate"
+  bash -n "$mdir/bin/fm-tier1-reap.sh" || fail "$id: mutant does not parse"
   "run_$id" "$REAP" || fail "$id: intact check failed"
-  if ( "run_$id" "$mdir/bin/fm-tier1-reap.sh" ) >/dev/null 2>&1; then
-    fail "$id: control mutation failed to falsify invariant"
-  fi
+  ( "run_$id" "$mdir/bin/fm-tier1-reap.sh" ) > "$mdir/mutant.log" 2>&1 || rc=$?
+  [ "$rc" -eq 10 ] || fail "$id: mutant exited $rc instead of a behavioral mismatch (0=masked, else broken run): $(cat "$mdir/mutant.log")"
   pass "$id: intact passes and single-fault mutation falsifies invariant"
 }
 
@@ -769,8 +772,8 @@ run_dp_tier1_state_hygiene_candidate() {
   w=$(make_world "dpc-${s//\//_}")
   printf '{}\n' > "$w/home/state/.home-summary.json.young1"
   set_age_secs "$w/home/state/.home-summary.json.young1" 900
-  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || return 1
-  [ -f "$w/home/state/.home-summary.json.young1" ] && [[ "$out" == *"reason=young-or-unreadable"* ]]
+  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || { printf '%s\n' "$out"; return 1; }
+  [ -f "$w/home/state/.home-summary.json.young1" ] && [[ "$out" == *"reason=young-or-unreadable"* ]] || { printf '%s\n' "$out"; return 10; }
 }
 
 run_dp_tier1_state_hygiene_lock_owner() {
@@ -780,8 +783,8 @@ run_dp_tier1_state_hygiene_lock_owner() {
   printf '999999\n' > "$w/home/state/a.lock.owner.1.reaped.$$/pid"
   set_age_secs "$w/home/state/a.lock.owner.1.reaped.$$" 3600
   set_age_secs "$w/home/state/a.lock.owner.1.reaped.$$/pid" 3600
-  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || return 1
-  [ -d "$w/home/state/a.lock.owner.1.reaped.$$" ] && [[ "$out" == *"reason=live-reaper-pid"* ]]
+  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || { printf '%s\n' "$out"; return 1; }
+  [ -d "$w/home/state/a.lock.owner.1.reaped.$$" ] && [[ "$out" == *"reason=live-reaper-pid"* ]] || { printf '%s\n' "$out"; return 10; }
 }
 
 run_dp_tier1_state_hygiene_producer_lock() {
@@ -794,7 +797,7 @@ run_dp_tier1_state_hygiene_producer_lock() {
     kill "$hpid" 2>/dev/null || true; return 1
   }
   kill "$hpid" 2>/dev/null || true; wait "$hpid" 2>/dev/null || true
-  [[ "$out" == *"reason=active-producer-lock"* ]] && [[ "$out" != *"would-remove"* ]]
+  [[ "$out" == *"reason=active-producer-lock"* ]] && [[ "$out" != *"would-remove"* ]] || { printf '%s\n' "$out"; return 10; }
 }
 
 run_dp_tier1_state_hygiene_apply_producer_lock() {
@@ -812,10 +815,12 @@ fi
 printf 'n/unrelated\n'
 SH
   chmod +x "$w/bin/lsof-acq-race"
-  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "$w/bin/lsof-acq-race" --bucket state-hygiene --apply) || true
+  local rc=0
+  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "$w/bin/lsof-acq-race" --bucket state-hygiene --apply) || rc=$?
   lpid=$(cat "$w/rdy.pid" 2>/dev/null || true)
   [ -z "$lpid" ] || { kill "$lpid" 2>/dev/null || true; wait "$lpid" 2>/dev/null || true; }
-  [ -f "$w/home/state/.home-summary.json.tmp2" ] && [[ "$out" == *"reason=active-producer-lock"* ]]
+  [ "$rc" -eq 0 ] || { printf '%s\n' "$out"; return 1; }
+  [ -f "$w/home/state/.home-summary.json.tmp2" ] && [[ "$out" == *"reason=active-producer-lock"* ]] || { printf '%s\n' "$out"; return 10; }
 }
 
 run_dp_tier1_state_hygiene_remove() {
@@ -836,8 +841,8 @@ else
 fi
 SH
   chmod +x "$w/bin/racy-ps"
-  out=$(run_reap_script "$s" "$w" "$w/bin/racy-ps" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || return 1
-  [ -d "$w/home/state/dead.lock.owner.r1" ] && [[ "$out" == *"reason=active-ps"* ]]
+  out=$(run_reap_script "$s" "$w" "$w/bin/racy-ps" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || { printf '%s\n' "$out"; return 1; }
+  [ -d "$w/home/state/dead.lock.owner.r1" ] && [[ "$out" == *"reason=active-ps"* ]] || { printf '%s\n' "$out"; return 10; }
 }
 
 run_dp_tier1_state_hygiene_bucket() {
@@ -850,8 +855,8 @@ run_dp_tier1_state_hygiene_bucket() {
   printf -- '- sm-sym - mate (home: %s; scope: a; projects: p1; added 2026-11-01)\n' "$w/sm-sym" > "$w/home/data/secondmates.md"
   printf '{}\n' > "$w/outside-tgt/.home-summary.json.old1"
   set_age_secs "$w/outside-tgt/.home-summary.json.old1" 3600
-  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || return 1
-  [ -f "$w/outside-tgt/.home-summary.json.old1" ] && [[ "$out" == *"reason=symlinked-state-dir"* ]]
+  out=$(run_reap_script "$s" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) || { printf '%s\n' "$out"; return 1; }
+  [ -f "$w/outside-tgt/.home-summary.json.old1" ] && [[ "$out" == *"reason=symlinked-state-dir"* ]] || { printf '%s\n' "$out"; return 10; }
 }
 
 # shellcheck disable=SC2016 # Single-quoted code snippets match literal variable syntax in fm-tier1-reap.sh.

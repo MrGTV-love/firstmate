@@ -2231,12 +2231,6 @@ janitor_busy_lock_acquire() {
   return 0
 }
 
-janitor_pane_attributable() {  # <window-target> <bound-pane-id>
-  local lone
-  [ "$BACKEND" != tmux ] && return 0
-  lone=$(fm_janitor_tmux_lone_pane "$1") && [ "${lone%% *}" = "$2" ]
-}
-
 janitor_busy_lock_release() {
   rmdir "$1/$2.busy-state.lock" 2>/dev/null || true
 }
@@ -2249,9 +2243,8 @@ do_exit() {
   local janitor_window=$T janitor_pane=''
   require_state_verified_backend exit
   if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && [ "$BACKEND" = tmux ]; then
-    janitor_pane=$(fm_janitor_tmux_lone_pane "$janitor_window") \
-      || die "REFUSED: janitor exit requires a single-pane tmux window"
-    janitor_pane=${janitor_pane%% *}
+    janitor_pane=$(fm_janitor_tmux_task_pane "$janitor_window" "$WT") \
+      || die "REFUSED: janitor exit requires a single-pane tmux window standing in the task worktree"
     T=$janitor_window.$janitor_pane
   fi
   state=$(agent_state)
@@ -2416,10 +2409,6 @@ do_exit() {
         die "REFUSED: janitor exit aborted because steering ${janitor_recheck_msg##*/} arrived before submit"
       fi
     done
-    if ! janitor_pane_attributable "$janitor_window" "$janitor_pane"; then
-      janitor_busy_lock_release "$STATE" "$ID"
-      die "REFUSED: janitor exit aborted because the tmux window is no longer a single pane before submit"
-    fi
     janitor_pre_gen=${REQUIRE_IDLE_GEN:-$(control_exit_gen)}
     printf 'gen=%s\n' "$janitor_pre_gen" > "$STATE/$ID.control-exit" \
       || {

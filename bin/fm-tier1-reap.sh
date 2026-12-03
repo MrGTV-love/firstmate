@@ -24,7 +24,9 @@
 #   go-build-cache     ${FM_TIER1_GO_CACHE:-$HOME/Library/Caches/go-build}/[0-9a-f][0-9a-f] (default 48h)
 #   state-hygiene      Bounded top-level dead lock owners/tombs and orphaned
 #                      .home-summary.json.?*/.home-summary-error.?* temps in
-#                      local Firstmate state dirs (default 1800s; excludes .home-input.*)
+#                      local Firstmate state dirs and their .home-summary-stage/,
+#                      plus staged .home-input.json.?* temps there (default 1800s;
+#                      excludes top-level .home-input.*)
 #
 # Hard safety invariants (checked in order; every check fails closed):
 #   1. Control-character names are never touched (`control-character-name`).
@@ -787,17 +789,15 @@ state_hygiene_lock_owner_safe() { # <sdir> <entry>
       return 1
     fi
   fi
-  if [ -e "$entry/pid" ] || [ -L "$entry/pid" ]; then
-    if [ ! -f "$entry/pid" ] || [ -L "$entry/pid" ] || [ ! -r "$entry/pid" ]; then
-      CANDIDATE_REASON=live-or-unreadable-pid
-      return 1
-    fi
-    IFS= read -r owner_pid < "$entry/pid" 2>/dev/null || owner_pid=
-    owner_pid=${owner_pid%$'\r'}
-    if ! state_hygiene_pid_dead "$owner_pid"; then
-      CANDIDATE_REASON=live-or-unreadable-pid
-      return 1
-    fi
+  if [ ! -f "$entry/pid" ] || [ -L "$entry/pid" ] || [ ! -r "$entry/pid" ]; then
+    CANDIDATE_REASON=live-or-unreadable-pid
+    return 1
+  fi
+  IFS= read -r owner_pid < "$entry/pid" 2>/dev/null || owner_pid=
+  owner_pid=${owner_pid%$'\r'}
+  if ! state_hygiene_pid_dead "$owner_pid"; then
+    CANDIDATE_REASON=live-or-unreadable-pid
+    return 1
   fi
   for child in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
     { [ -e "$child" ] || [ -L "$child" ]; } || continue
@@ -902,7 +902,11 @@ state_hygiene_check_candidate() { # <sdir> <entry> <min-age-secs>
       STATE_HYGIENE_KIND='lock-owner'
       state_hygiene_lock_owner_safe "$sdir" "$entry" || return 1
       ;;
-    .home-summary.json.?*|.home-summary-error.?*)
+    .home-summary.json.?*|.home-summary-error.?*|.home-input.json.?*)
+      if [[ "$name" == .home-input.* && "$entry" != "$sdir/.home-summary-stage/"* ]]; then
+        CANDIDATE_REASON=non-hygiene-entry
+        return 1
+      fi
       if [ ! -f "$entry" ] || [ -d "$entry" ]; then
         CANDIDATE_REASON=not-a-regular-file
         return 1
@@ -1007,7 +1011,7 @@ state_hygiene_remove_entry() { # <sdir> <entry> <canon> <kind> <min-age-secs>
 }
 
 scan_state_hygiene_bucket() {
-  local sdir min_age entry seen_list='' bare
+  local sdir min_age entry seen_list='' bare stage
   min_age=$(state_hygiene_min_age_secs)
   for sdir in ${FM_LOCAL_FIRSTMATE_STATES[@]+"${FM_LOCAL_FIRSTMATE_STATES[@]}"}; do
     bare=$sdir
@@ -1024,10 +1028,18 @@ scan_state_hygiene_bucket() {
     fi
     [ -d "$sdir" ] || continue
     seen_list=$'\n'
+    stage="$sdir/.home-summary-stage"
+    if [ -L "$stage" ]; then
+      printf 'kept state-hygiene %s reason=symlinked-stage-dir\n' "$stage"
+      stage=
+    elif [ ! -d "$stage" ]; then
+      stage=
+    fi
     for entry in \
       "$sdir"/*.lock.owner.* "$sdir"/.*.lock.owner.* \
       "$sdir"/*.lock.steal.owner.* "$sdir"/.*.lock.steal.owner.* \
-      "$sdir"/.home-summary.json.?* "$sdir"/.home-summary-error.?*; do
+      "$sdir"/.home-summary.json.?* "$sdir"/.home-summary-error.?* \
+      ${stage:+"$stage"/.home-summary.json.?* "$stage"/.home-summary-error.?* "$stage"/.home-input.json.?*}; do
       { [ -e "$entry" ] || [ -L "$entry" ]; } || continue
       case "$seen_list" in
         *$'\n'"$entry"$'\n'*) continue ;;

@@ -22,10 +22,15 @@ J_TMUX_SHIM=""
 J_AGENT_BIN=""
 J_AGENT_C=""
 J_REAL_TMUX=""
+J_SYSTEM_TMUX=$(command -v tmux 2>/dev/null || true)
 
 j_cleanup_all() {
-  if [ -n "${J_TMUX_SOCKET:-}" ] && [ -n "${J_REAL_TMUX:-}" ]; then
-    "$J_REAL_TMUX" -L "$J_TMUX_SOCKET" kill-server >/dev/null 2>&1 || true
+  local socket
+  # A file, because sensitivity controls start servers from subshells.
+  if [ -f "${TMP_ROOT:-}/tmux-sockets" ]; then
+    while IFS= read -r socket; do
+      "$J_SYSTEM_TMUX" -L "$socket" kill-server >/dev/null 2>&1 || true
+    done < "$TMP_ROOT/tmux-sockets"
   fi
   fm_test_cleanup
 }
@@ -125,10 +130,11 @@ j_expect_class() {  # <out> <id> <class> <label>
 
 j_init_tmux() {  # <lab-dir>
   local lab=$1 cc_bin
-  J_REAL_TMUX=$(command -v tmux 2>/dev/null || true)
+  J_REAL_TMUX=$J_SYSTEM_TMUX
   [ -n "$J_REAL_TMUX" ] || return 1
   mkdir -p "$lab/shim" "$lab/agentbin"
   J_TMUX_SOCKET="fm-janitor-$$-${lab##*/}"
+  printf '%s\n' "$J_TMUX_SOCKET" >> "$TMP_ROOT/tmux-sockets"
   J_TMUX_SHIM="$lab/shim"
   cat > "$lab/shim/tmux" <<SH
 #!/usr/bin/env bash
@@ -311,7 +317,7 @@ j_mutate_bin_copy() {  # <dest-bin> <rel-file> <old> <new> [<old> <new>...]
   mkdir -p "$dest"
   cp -R "$ROOT/bin" "$dest/"
   shift 2
-  python3 - "$dest/bin/$rel" "$@" <<'PY'
+  python3 - "$dest/bin/$rel" "$@" <<'PY' || fail "could not mutate $rel"
 import sys
 path, pairs = sys.argv[1], sys.argv[2:]
 text = open(path, encoding="utf-8").read()
@@ -323,6 +329,7 @@ for old, new in zip(pairs[::2], pairs[1::2]):
     text = text.replace(old, new, 1)
 open(path, "w", encoding="utf-8").write(text)
 PY
+  bash -n "$dest/bin/$rel" || fail "mutated $rel does not parse"
 }
 
 j_setup_herdr_stub() {  # <bin-dir> <stopped-flag> <log-file> <ensure-log>
@@ -357,6 +364,8 @@ SH
 
 # A Herdr stub whose pane <pane> is present until `pane close`, whose shell is
 # the real process <shell-pid>, and whose close is recorded in <state-dir>/closed.
+# With <state-dir>/job-during-close, a foreground job starts once close planning
+# first lists workspaces.
 j_setup_herdr_pane_stub() {  # <bin-dir> <state-dir> <pane> <shell-pid>
   local bin_dir=$1 sdir=$2 pane=$3 shell_pid=$4
   mkdir -p "$bin_dir" "$sdir"
@@ -371,10 +380,11 @@ case "\$*" in
     if [ -f "$sdir/closed" ]; then printf '{"ok":false,"error":{"code":"pane_not_found"}}\n'; exit 1; fi
     printf '{"ok":true,"result":{"pane":{"pane_id":"$pane"}}}\n' ;;
   *pane\ process-info*)
+    if [ -f "$sdir/busy" ]; then printf '{"ok":true,"result":{"type":"pane_process_info","process_info":{"pane_id":"$pane","shell_pid":$shell_pid,"foreground_process_group_id":2,"foreground_processes":[]}}}\n'; exit 0; fi
     printf '{"ok":true,"result":{"type":"pane_process_info","process_info":{"pane_id":"$pane","shell_pid":$shell_pid,"foreground_process_group_id":$shell_pid,"foreground_processes":[{"pid":$shell_pid,"name":"bash","argv0":"bash"}]}}}\n' ;;
   *pane\ close*) : > "$sdir/closed"; printf '{"ok":true}\n' ;;
   *session\ list*) printf '{"sessions":[{"name":"fm","running":true,"socket_path":"$sdir/herdr.sock"}]}\n' ;;
-  *workspace\ list*) exit 1 ;;
+  *workspace\ list*) [ ! -f "$sdir/job-during-close" ] || : > "$sdir/busy"; exit 1 ;;
   *agent\ get*) printf '{"ok":false,"error":{"code":"agent_not_found"}}\n'; exit 1 ;;
 esac
 exit 0
@@ -382,16 +392,24 @@ SH
   chmod +x "$bin_dir/herdr"
 }
 
-# Prints the pid of a bash waiting for input on its own pseudo-terminal: a pane
-# shell with no agent and no children.
+# Prints the pid of a bash on its own pseudo-terminal: by default an interactive
+# shell at its prompt, a pane shell with no agent and no children; with a script,
+# a non-interactive `bash -c` running it.
 j_idle_shell() {  # <path-prefix> [<shell-script> <script-arg>]
   python3 -I -c 'import os, pty, resource, sys
+script = sys.argv[2]
 pid, fd = pty.fork()
 if pid == 0:
     soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
     limit = 65536 if soft == resource.RLIM_INFINITY or soft > 65536 else max(3, soft)
     os.closerange(3, limit)
-    os.execvp("bash", ["bash", "-c", sys.argv[2], "_", sys.argv[3]])
+    os.environ["HISTFILE"] = "/dev/null"
+    os.environ.pop("PS1", None)
+    argv = ["bash", "-c", script, "_", sys.argv[3]] if script else ["bash", "--norc", "--noprofile", "-i"]
+    os.execvp("bash", argv)
+seen = b""
+while not script and b"$ " not in seen and b"# " not in seen:
+    seen += os.read(fd, 1024)
 with open(sys.argv[1] + ".tmp", "w") as out:
     out.write("%d\n" % pid)
 os.rename(sys.argv[1] + ".tmp", sys.argv[1])
@@ -401,7 +419,7 @@ while True:
             break
     except OSError:
         break
-os.waitpid(pid, 0)' "$1.pid" "${2:-read -r _x}" "${3:-}" </dev/null >/dev/null 2>&1 &
+os.waitpid(pid, 0)' "$1.pid" "${2:-}" "${3:-}" </dev/null >/dev/null 2>&1 &
   # shellcheck disable=SC2031 # $! is the job started just above.
   local _jpid=$!
   fm_test_wait_until --while-alive "$_jpid" -- test -s "$1.pid" || return 1

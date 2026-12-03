@@ -501,6 +501,18 @@ fm_janitor_tmux_lone_pane() {  # <target> -> "<pane-id> <pane-pid>"
   printf '%s %s' "${rows%%$'\t'*}" "$pane_pid"
 }
 
+fm_janitor_tmux_task_pane() {  # <target> <worktree> -> "<pane-id>"
+  local lone pane cwd have want
+  lone=$(fm_janitor_tmux_lone_pane "$1") || return 1
+  pane=${lone%% *}
+  cwd=$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null </dev/null) || return 1
+  [ -n "$cwd" ] && [ -n "$2" ] || return 1
+  have=$(cd "$cwd" 2>/dev/null && pwd -P) || return 1
+  want=$(cd "$2" 2>/dev/null && pwd -P) || return 1
+  [ "$have" = "$want" ] || return 1
+  printf '%s' "$pane"
+}
+
 fm_janitor_tmux_window_all_panes_shell_only() {  # <target> <meta>
   local target=$1 meta=$2 pane_pid recorded_pid
   pane_pid=$(fm_janitor_tmux_lone_pane "$target") || return 1
@@ -525,15 +537,25 @@ fm_janitor_endpoint_agent_gone() {  # <backend> <target> <meta>
 }
 
 fm_janitor_shell_awaits_tty() {  # <shell-pid>
-  local pid=$1 info tty stat files
+  local pid=$1 info tty stat files args arg
+  local -a argv
   info=$(LC_ALL=C ps -p "$pid" -o tty=,stat= 2>/dev/null) || return 1
   read -r tty stat <<< "$info"
   case "$tty" in ''|'?'*) return 1 ;; esac
   case "$stat" in *+*) ;; *) return 1 ;; esac
+  args=$(LC_ALL=C ps -ww -p "$pid" -o args= 2>/dev/null) || return 1
+  read -r -a argv <<< "$args"
+  [ "${#argv[@]}" -gt 0 ] || return 1
+  for arg in "${argv[@]:1}"; do
+    case "$arg" in
+      -i|-l|-il|-li|--interactive|--login|--norc|--noprofile) ;;
+      *) return 1 ;;
+    esac
+  done
   files=$(lsof -a -p "$pid" -Ffn 2>/dev/null </dev/null) || return 1
   printf '%s\n' "$files" | awk -v t="/dev/$tty" '
     /^f/ { if (pending) bad = 1; num = ($0 ~ /^f[0-9]+$/); pending = num; fd = substr($0, 2); next }
-    /^n/ && num { pending = 0; if (substr($0, 2) != t) bad = 1; else if (fd == 0) in0 = 1; seen++ }
+    /^n/ && num { pending = 0; name = substr($0, 2); if (name != t && !(fd == 255 && name == "/dev/tty")) bad = 1; else if (fd == 0) in0 = 1; seen++ }
     END { exit (pending || bad || !in0 || !seen) }'
 }
 
@@ -892,7 +914,8 @@ _fm_janitor_close_pane_guarded() {  # <home> <state> <data> <id>
     FM_JANITOR_ACTION_DETAIL="endpoint failed final shell-only check"
     return 0
   fi
-  fm_backend_herdr_kill_serialized "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" >/dev/null 2>&1 || true
+  fm_backend_herdr_kill_serialized "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" \
+    fm_janitor_endpoint_shell_only "$backend" "$target" "$meta" >/dev/null 2>&1 || true
   if fm_janitor_endpoint_gone_readonly "$backend" "$target" "$wt"; then
     fm_janitor_write_exit_record "$state" "$id" "$ce_gen" "$sg" "$target" pane-closed || true
     _janitor_close_unlock

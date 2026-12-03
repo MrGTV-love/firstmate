@@ -3720,9 +3720,22 @@ fm_backend_herdr_send_text_submit() {  # <target> <text> <retries> <enter-sleep>
 # restore as the backstop. A close that empties the FOCUSED workspace moves
 # focus legitimately, and every in-lock planning ambiguity or failure falls
 # back to the plain close, matching the pre-hardening contract.
-fm_backend_herdr_kill_serialized() {  # <session> <pane>
+# An optional close proof command vetoes every removal step it fails before,
+# the plain close included, leaving the pane open.
+fm_backend_herdr_close_proof() {  # [proof-command...]
+  [ "$#" -eq 0 ] || "$@"
+}
+
+fm_backend_herdr_proven_explicit_close() {  # <session> <pane> [proof-command...]
+  local session=$1 pane=$2
+  shift 2
+  fm_backend_herdr_close_proof "$@" && fm_backend_herdr_explicit_close_pane_confirmed "$session" "$pane"
+}
+
+fm_backend_herdr_kill_serialized() {  # <session> <pane> [proof-command...]
   local session=$1 pane=$2
   local before active_tab info target_pane target_tab target_ws plan shell_pid plan_move_record close_failed workspace_presence
+  shift 2
   before=$(fm_backend_herdr_projection_focus_snapshot "$session") || before=
   if [ -n "$before" ]; then
     active_tab=${before#*$'\t'}
@@ -3743,13 +3756,14 @@ fm_backend_herdr_kill_serialized() {  # <session> <pane>
       case "$plan" in
         death\ *)
           shell_pid=${plan#death }
-          if ! fm_backend_herdr_death_close_pane "$session" "$pane" "$shell_pid" \
-            && ! fm_backend_herdr_explicit_close_pane_confirmed "$session" "$pane"; then
+          if ! { fm_backend_herdr_close_proof "$@" \
+              && fm_backend_herdr_death_close_pane "$session" "$pane" "$shell_pid"; } \
+            && ! fm_backend_herdr_proven_explicit_close "$session" "$pane" "$@"; then
             close_failed=1
           fi
           ;;
         *)
-          fm_backend_herdr_explicit_close_pane_confirmed "$session" "$pane" || close_failed=1
+          fm_backend_herdr_proven_explicit_close "$session" "$pane" "$@" || close_failed=1
           ;;
       esac
       if [ "$close_failed" = 0 ] && [ -n "$plan_move_record" ]; then
@@ -3766,7 +3780,7 @@ fm_backend_herdr_kill_serialized() {  # <session> <pane>
       return 0
     fi
   fi
-  fm_backend_herdr_explicit_close_pane_confirmed "$session" "$pane" || true
+  fm_backend_herdr_proven_explicit_close "$session" "$pane" "$@" || true
 }
 
 fm_backend_herdr_kill() {  # <target>

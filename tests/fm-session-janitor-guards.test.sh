@@ -13,7 +13,7 @@ J_SHELL_PIDS=()
 guards_cleanup() {
   local pid
   for pid in ${J_SHELL_PIDS[@]+"${J_SHELL_PIDS[@]}"}; do
-    kill "$pid" 2>/dev/null || true
+    kill -KILL "$pid" 2>/dev/null || true
   done
   j_cleanup_all
 }
@@ -99,7 +99,7 @@ test_stage1_input_stays_on_the_bound_pane_after_a_late_split() {
   j_spawn_tmux_claude "$home" t-bind "$wt" 1 0 fmses
   cat > "$lab/hook.sh" <<SH
 #!/usr/bin/env bash
-if [ "\${1:-}" = send-keys ] && [ ! -f "$home/split.fired" ]; then
+if [ "\${1:-}" = capture-pane ] && [ ! -f "$home/split.fired" ]; then
   : > "$home/split.fired"
   "$J_REAL_TMUX" -L "$J_TMUX_SOCKET" split-window -t fmses:fm-t-bind -- /bin/cat
 fi
@@ -113,7 +113,58 @@ SH
   assert_not_contains "$("$J_TMUX_SHIM/tmux" capture-pane -p -t fmses:fm-t-bind)" "/exit" \
     "exit input must not reach the new active pane"
   j_assert_line "window=fmses:fm-t-bind" "$home/state/t-bind.janitor-exit" "receipt keeps the recorded window"
-  pass "Stage 1 reads and submits to the verified pane even when the window is split mid-submit"
+  pass "Stage 1 reads and submits to the verified pane even when the window is split after binding"
+}
+
+test_stage1_refuses_a_same_named_window_outside_the_task_worktree() {
+  local lab home pair out rc=0
+  lab="$TMP_ROOT/tmux-foreign"
+  j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
+  home=$(j_make_home foreign)
+  pair=$(j_git_worktree "$home" p1 b-foreign)
+  j_mk_task "$home" t-foreign ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=${pair#*$'\t'}" "branch=b-foreign"
+  mkdir "$home/other-copy"
+  j_spawn_tmux_claude "$home" t-foreign "$home/other-copy" 1 0 fmses
+  out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    FM_IDLE_JANITOR_ADMISSION=1 "$ROOT/bin/fm-control.sh" t-foreign exit 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "another copy's window must refuse janitor exit: $out"
+  assert_contains "$out" "standing in the task worktree" "refused for pane attribution"
+  assert_not_contains "$("$J_TMUX_SHIM/tmux" capture-pane -p -t fmses:fm-t-foreign)" "/exit" "nothing typed"
+  assert_absent "$home/state/t-foreign.control-exit" "no deliberate-exit record written"
+  pass "Stage 1 sends nothing to a same-named window outside the task worktree"
+}
+
+test_herdr_tty_shell_running_a_script_stays_open() {
+  local home spid out
+  home=$(j_make_home herdr-script)
+  mk_exited_herdr "$home" t-script p-2
+  # shellcheck disable=SC2016 # $1 expands in the child bash.
+  spid=$(j_idle_shell "$home/shell.fifo" ': > "$1"; read -r _x' "$home/ready")
+  J_SHELL_PIDS+=("$spid")
+  fm_test_wait_until --while-alive "$spid" -- test -e "$home/ready" || fail "script shell never started"
+  j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-2 "$spid"
+  out=$(PATH="$home/hbin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    "$REAP" reap) || fail "reap with a tty bash -c script failed: $out"
+  assert_absent "$home/hstate/closed" "a tty shell running a -c script must stay open"
+  j_assert_line "stage=exited" "$home/state/t-script.janitor-exit" "receipt stays exited"
+  pass "a tty bash -c script blocked in read vetoes Herdr pane closure"
+}
+
+test_herdr_job_started_during_close_planning_vetoes_the_close() {
+  local home spid out
+  home=$(j_make_home herdr-late-job)
+  mk_exited_herdr "$home" t-late p-2
+  spid=$(j_idle_shell "$home/shell.fifo")
+  J_SHELL_PIDS+=("$spid")
+  j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-2 "$spid"
+  : > "$home/hstate/job-during-close"
+  out=$(PATH="$home/hbin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 "$REAP" reap) || fail "reap with a late job failed: $out"
+  assert_present "$home/hstate/busy" "close planning never started: $out"
+  assert_absent "$home/hstate/closed" "a failed final proof must not fall back to a plain close"
+  j_assert_line "stage=exited" "$home/state/t-late.janitor-exit" "receipt stays exited"
+  pass "a foreground job starting during close planning vetoes Herdr pane closure"
 }
 
 test_herdr_pane_with_background_shell_job_stays_open() {
@@ -421,6 +472,9 @@ test_herdr_shell_blocked_in_a_builtin_read_stays_open
 test_herdr_tty_shell_blocked_on_another_fd_stays_open
 test_shell_tty_proof_fails_closed_on_incomplete_lsof
 test_stage1_input_stays_on_the_bound_pane_after_a_late_split
+test_stage1_refuses_a_same_named_window_outside_the_task_worktree
+test_herdr_tty_shell_running_a_script_stays_open
+test_herdr_job_started_during_close_planning_vetoes_the_close
 test_stage2_gate_refusal_and_lease_lock_contention
 test_stage1_refuses_split_window_and_keeps_override_context
 test_herdr_pane_closure_and_foreign_lease_isolation
