@@ -1,0 +1,227 @@
+// Native Cordis zero-context per-turn skill picker plugin for dsh workers.
+//
+// Loaded only when config/zero-context-skills (or FM_ZERO_CONTEXT_SKILLS=1) opts
+// a dsh ship or scout worker in. Paired with bin/fm-dsh.py disabling
+// `skill-filesystem`, `tool-skill`, and `skill-search` in both root and preset
+// scope, this plugin hooks `agent/pre-step` to select and inject only the active
+// turn's SKILL.md bodies via bin/fm-skill-turn.mjs and orders compaction resets
+// before the next selection.
+import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import { resolve, join } from 'node:path';
+
+export const name = 'firstmate-zero-ctx-skill-picker';
+
+const INBOX_DOORBELL_RE = /^: Firstmate instruction waiting: '[^']*\/([0-9A-Za-z._-]+\.msg)' in "\$FM_TASK_INBOX"/;
+const COMPLETED_COMPACT_EVENTS = new Set([
+  'compaction/done',
+  'compaction/end',
+  'compaction/completed',
+  'compact/done',
+  'compact/end',
+]);
+
+function sha256Hex(text) {
+  return createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
+}
+
+function extractUserText(messages) {
+  if (!Array.isArray(messages)) return '';
+  const parts = [];
+  for (const msg of messages) {
+    if (!msg || msg.role !== 'user') continue;
+    if (msg.source?.kind && msg.source.kind !== 'user') continue;
+    if (typeof msg.content === 'string') {
+      parts.push(msg.content);
+    } else if (Array.isArray(msg.content)) {
+      for (const block of msg.content) {
+        if (block && block.type === 'text' && typeof block.text === 'string') {
+          parts.push(block.text);
+        }
+      }
+    }
+  }
+  return parts.join('\n').trim();
+}
+
+function expandTaskInboxDoorbells(prompt, taskInboxDir) {
+  if (!taskInboxDir || !prompt.includes('$FM_TASK_INBOX')) return prompt;
+  const lines = prompt.split('\n');
+  const out = [];
+  for (const line of lines) {
+    const m = line.match(INBOX_DOORBELL_RE);
+    if (m) {
+      const msgPath = join(taskInboxDir, m[1]);
+      try {
+        const raw = fs.readFileSync(msgPath, 'utf8');
+        const msgLines = raw.split('\n');
+        const sepIdx = msgLines.indexOf('--');
+        if (msgLines[0] === 'schema=fm-task-inbox.v1' && sepIdx > 0) {
+          out.push(msgLines.slice(sepIdx + 1).join('\n'));
+          continue;
+        }
+      } catch {
+        // Leave unreadable doorbell untouched
+      }
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+function reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, rawPrompt) {
+  return new Promise((accept) => {
+    const script = [
+      'set -euo pipefail',
+      'umask 077',
+      'mkdir -p "$3"',
+      'scratch=$(mktemp -d "$3/dsh-brief.XXXXXX")',
+      'trap "rm -rf -- \\"$scratch\\"" EXIT',
+      'cat >"$scratch/brief"',
+      '. "$1/bin/fm-typesafe-lib.sh"',
+      'if fm_typesafe_brief_task "$scratch/brief" "$2/dispatch-never-send" "$scratch/task" "$4" 2>/dev/null && [ "${FM_TYPESAFE_BRIEF_EXTRACTED:-0}" -eq 1 ] && grep -q "[^[:space:]]" "$scratch/task"; then',
+      '  cat "$scratch/task"',
+      'else',
+      '  exit 1',
+      'fi',
+    ].join('\n');
+    const child = spawn('bash', ['-c', script, '_', fmRoot, configDir, stateDir, workerKind || ''], {
+      cwd: fmRoot,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    child.stdout.on('data', (c) => { stdout += c; });
+    child.on('error', () => accept({ ok: false, text: '' }));
+    child.on('close', (code) => accept({ ok: code === 0 && stdout.trim().length > 0, text: stdout }));
+    child.stdin.on('error', () => {});
+    child.stdin.end(rawPrompt);
+  });
+}
+
+function runPicker(fmRoot, args, input, env) {
+  return new Promise((accept, reject) => {
+    const child = spawn('node', [join(fmRoot, 'bin', 'fm-skill-turn.mjs'), ...args], {
+      cwd: fmRoot,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', (code) => accept({ code, stdout, stderr }));
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+  });
+}
+
+function frozenSkillMessage(text) {
+  return Object.freeze({
+    id: randomUUID(),
+    role: 'user',
+    source: Object.freeze({ kind: 'system' }),
+    content: Object.freeze([Object.freeze({ type: 'text', text })]),
+  });
+}
+
+export function apply(ctx, config = {}) {
+  const fmRoot = resolve(String(config.fmRoot || process.cwd()));
+  const fmHome = resolve(String(config.fmHome || fmRoot));
+  const configDir = resolve(String(config.configDir || join(fmHome, 'config')));
+  const stateDir = resolve(String(config.stateDir || join(fmHome, 'state', 'skill-picker-dsh')));
+  const operatorHome = config.operatorHome ? resolve(String(config.operatorHome)) : '';
+  const taskInbox = config.taskInbox ? resolve(String(config.taskInbox)) : '';
+  const workerKind = String(config.workerKind || '');
+  const workspace = resolve(String(config.workspace || process.cwd()));
+  const taskId = String(config.taskId || 'dsh-default');
+  const cachePath = config.cachePath ? resolve(String(config.cachePath)) : '';
+  const extraRoots = Array.isArray(config.extraRoots) ? config.extraRoots : [];
+  const onlyRoots = config.onlyRoots === true;
+  const runPickerImpl = typeof config._runPicker === 'function' ? config._runPicker : runPicker;
+
+  let turnSeq = 0;
+  let pendingCompact = Promise.resolve();
+
+  ctx.on('agent/pre-step', async (payload, next) => {
+    const decision = await next();
+    if (!decision || decision.kind !== 'enter') return decision;
+    const header = payload?.agent?.session?.header;
+    if (header?.origin === 'subagent' || (header?.delegationDepth ?? 0) > 0) return decision;
+
+    const rawPrompt = extractUserText(decision.messages);
+    if (!rawPrompt) return decision;
+
+    // Ensure any completed compaction reset finishes before selecting skills for the next turn.
+    await pendingCompact;
+
+    let prompt = rawPrompt;
+    let forceDegraded = '';
+    if (/^FIRSTMATE_OP:\s*v1\s+launch-brief\b/.test(rawPrompt.trimStart())) {
+      const reduced = await reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, rawPrompt);
+      if (reduced.ok) {
+        prompt = reduced.text;
+      } else {
+        prompt = '';
+        forceDegraded = 'brief_extract_failed';
+      }
+    }
+    prompt = expandTaskInboxDoorbells(prompt, taskInbox);
+
+    turnSeq += 1;
+    const sessionId = String(payload?.agent?.id || taskId);
+    const firstMsgId = decision.messages?.[0]?.id;
+    const turnId = firstMsgId ? `dsh-${firstMsgId}` : `dsh-t${turnSeq}-${sha256Hex(rawPrompt).slice(0, 12)}`;
+
+    const args = [
+      'select',
+      '--session-id', sessionId,
+      '--turn-id', turnId,
+      '--workspace', workspace,
+      '--harness', 'dsh',
+      '--fm-home', fmHome,
+      '--fm-root', fmRoot,
+      '--config-dir', configDir,
+      '--state-dir', stateDir,
+    ];
+    if (operatorHome) args.push('--home', operatorHome);
+    if (forceDegraded) args.push('--force-privacy-degraded', forceDegraded);
+    if (cachePath) args.push('--cache', cachePath);
+    if (onlyRoots) args.push('--only-roots');
+    for (const spec of extraRoots) args.push('--root', String(spec));
+
+    const env = { ...process.env, FM_HOME: fmHome, FM_CONFIG_OVERRIDE: configDir };
+    const input = JSON.stringify({ prompt, assistant_summary: '' });
+
+    try {
+      const res = await runPickerImpl(fmRoot, args, input, env);
+      if (res.code === 2) {
+        const notice = '<skill-picker-notice status="conflict">\nSkill selection did not run for this turn: its turn id was already used for a different request. Check which skills apply before you act.\n</skill-picker-notice>';
+        return { kind: 'enter', messages: [frozenSkillMessage(notice), ...decision.messages] };
+      }
+      if (res.code !== 0 || !res.stdout.trim()) return decision;
+      const parsed = JSON.parse(res.stdout);
+      const rendered = typeof parsed?.rendered_context === 'string' ? parsed.rendered_context : '';
+      if (!rendered) return decision;
+      return { kind: 'enter', messages: [frozenSkillMessage(rendered), ...decision.messages] };
+    } catch {
+      return decision;
+    }
+  });
+
+  ctx.on('session/event', (session, event) => {
+    const type = String(event?.type || '').toLowerCase();
+    if (!COMPLETED_COMPACT_EVENTS.has(type)) return;
+    const sessionId = String(session?.header?.id || taskId);
+    const env = { ...process.env, FM_HOME: fmHome, FM_CONFIG_OVERRIDE: configDir };
+    pendingCompact = pendingCompact.then(() =>
+      runPickerImpl(
+        fmRoot,
+        ['compact', '--session-id', sessionId, '--state-dir', stateDir],
+        '',
+        env
+      ).catch(() => {})
+    );
+  });
+}

@@ -1,0 +1,371 @@
+#!/usr/bin/env bash
+# Slice 3-A verification suite for Firstmate's optional dsh zero-context
+# per-turn skill picker adapter:
+#   - .dsh/fm-zero-ctx-skill-picker.mjs:
+#       * agent/pre-step >14 KB inline delivery & subagent skip
+#       * FIRSTMATE_OP: v1 launch-brief reduction & fail-closed degraded fallback
+#       * operatorHome forwarding via --home
+#       * completed-only compaction reset ordered before next selection
+#       * authenticated schema=fm-task-inbox.v1 steering doorbell expansion
+#   - bin/fm-dsh.py:
+#       * launch_patch disabling skill-filesystem, tool-skill, skill-search & inserting picker
+#       * disable_preset_skills breaking hardlinks without mutating operator files
+#       * resume() rejecting skill_picker_enabled toggles to force fresh pristine generation
+set -eu
+
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
+# shellcheck source=tests/fm-skill-turn-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-skill-turn-helpers.sh"
+
+command -v node >/dev/null 2>&1 || { printf 'skip: node not found\n'; exit 0; }
+command -v python3 >/dev/null 2>&1 || { printf 'skip: python3 not found\n'; exit 0; }
+
+fm_skill_turn_init_fixtures fm-skill-turn-slice3
+
+WS="$TMP_ROOT/s3-ws"
+HOME_S3="$TMP_ROOT/s3-home"
+OP_HOME="$TMP_ROOT/s3-operator-home"
+FAKE_HOME="$TMP_ROOT/s3-fake-home"
+STATE_S3="$TMP_ROOT/s3-state"
+INBOX_S3="$TMP_ROOT/s3-inbox"
+mkdir -p "$WS/.agents/skills/tdd" "$WS/.agents/skills/big-s3" \
+  "$OP_HOME/.agents/skills/op-only" "$FAKE_HOME" "$HOME_S3/config" "$STATE_S3" "$INBOX_S3"
+
+cat >"$WS/.agents/skills/tdd/SKILL.md" <<'MD'
+---
+name: tdd
+description: Test driven development workflow.
+---
+# TDD
+Write a failing test first, then make it pass.
+MD
+
+node -e "const fs=require('node:fs'); fs.writeFileSync(process.argv[1], '---\nname: big-s3\ndescription: Oversized 14KB skill for dsh inline check.\n---\n# Big\n' + 'B'.repeat(14000) + '\n');" "$WS/.agents/skills/big-s3/SKILL.md"
+
+cat >"$OP_HOME/.agents/skills/op-only/SKILL.md" <<'MD'
+---
+name: op-only
+description: Operator home skill discovered via --home.
+---
+# Operator Only
+OPERATOR_HOME_SKILL_BODY_MARKER
+MD
+
+cat >"$INBOX_S3/001.msg" <<'MSG'
+schema=fm-task-inbox.v1
+--
+/tdd run inbox steering tests
+MSG
+
+cat >"$INBOX_S3/002-unauth.msg" <<'MSG'
+not-a-valid-schema
+--
+/tdd should not expand
+MSG
+
+# ---------------------------------------------------------------------------
+# 1. dsh Cordis plugin (.dsh/fm-zero-ctx-skill-picker.mjs) behavioral tests
+# ---------------------------------------------------------------------------
+HOME="$FAKE_HOME" node --input-type=module - "$ROOT" "$WS" "$HOME_S3" "$OP_HOME" "$STATE_S3" "$INBOX_S3" "$TMP_ROOT" <<'JS'
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const [root, ws, fmHome, opHome, stateDir, inboxDir, tmpRoot] = process.argv.slice(2);
+const mod = await import(pathToFileURL(path.join(root, '.dsh/fm-zero-ctx-skill-picker.mjs')).href);
+
+function mountPlugin(overrides = {}) {
+  const handlers = new Map();
+  const fakeCtx = {
+    on(event, fn) {
+      handlers.set(event, fn);
+    },
+  };
+  mod.apply(fakeCtx, {
+    fmRoot: root,
+    fmHome,
+    configDir: path.join(fmHome, 'config'),
+    stateDir: path.join(stateDir, 'dsh-main'),
+    operatorHome: opHome,
+    taskInbox: inboxDir,
+    workerKind: 'ship',
+    workspace: ws,
+    taskId: 'dsh-task-1',
+    cachePath: path.join(tmpRoot, 's3-idx.json'),
+    extraRoots: [`ws=${path.join(ws, '.agents/skills')}`],
+    onlyRoots: true,
+    ...overrides,
+  });
+  return handlers;
+}
+
+const handlers = mountPlugin();
+const preStep = handlers.get('agent/pre-step');
+const onEvent = handlers.get('session/event');
+assert.equal(typeof preStep, 'function');
+assert.equal(typeof onEvent, 'function');
+
+// 1a. Primary agent turn with /big-s3 prepends >14 KB inline skill message
+const userMsg = { id: 'msg-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '/big-s3 execute' }] };
+const res = await preStep(
+  { agent: { id: 'dsh-sess-1', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: [userMsg] },
+  async () => ({ kind: 'enter', messages: [userMsg] })
+);
+assert.equal(res.kind, 'enter');
+assert.equal(res.messages.length, 2, 'must prepend skill message before user message');
+assert.ok(res.messages[0].content[0].text.includes('B'.repeat(14000)), 'dsh delivers >14 KB skill inline');
+assert.equal(res.messages[1], userMsg);
+
+// 1b. Subagent turn is skipped untouched
+const subRes = await preStep(
+  { agent: { id: 'dsh-sub-1', session: { header: { origin: 'subagent', delegationDepth: 1 } } }, messages: [userMsg] },
+  async () => ({ kind: 'enter', messages: [userMsg] })
+);
+assert.equal(subRes.messages.length, 1, 'subagent turns must be skipped');
+
+// 1c. Authenticated task-inbox doorbell expands and delivers /tdd
+const inboxMsg = {
+  id: 'msg-inbox-1',
+  role: 'user',
+  source: { kind: 'user' },
+  content: [{ type: 'text', text: `: Firstmate instruction waiting: '${inboxDir}/001.msg' in "$FM_TASK_INBOX"` }],
+};
+const inboxRes = await preStep(
+  { agent: { id: 'dsh-sess-1', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: [inboxMsg] },
+  async () => ({ kind: 'enter', messages: [inboxMsg] })
+);
+assert.equal(inboxRes.messages.length, 2, 'authenticated inbox doorbell must inject skill');
+assert.ok(
+  inboxRes.messages[0].content[0].text.includes('Write a failing test first, then make it pass.'),
+  'inbox doorbell must deliver tdd SKILL.md'
+);
+
+// 1d. Unauthenticated task-inbox file is NOT expanded
+const unauthMsg = {
+  id: 'msg-inbox-2',
+  role: 'user',
+  source: { kind: 'user' },
+  content: [{ type: 'text', text: `: Firstmate instruction waiting: '${inboxDir}/002-unauth.msg' in "$FM_TASK_INBOX"` }],
+};
+const unauthRes = await preStep(
+  { agent: { id: 'dsh-sess-unauth', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: [unauthMsg] },
+  async () => ({ kind: 'enter', messages: [unauthMsg] })
+);
+const unauthInjected = unauthRes.messages.length > 1 ? unauthRes.messages[0].content[0].text : '';
+assert.ok(
+  !unauthInjected.includes('Write a failing test first, then make it pass.'),
+  'unauthenticated inbox file must not expand /tdd'
+);
+
+// 1e. operatorHome is forwarded via --home so skills in operatorHome are discovered even with fake HOME
+const opHandlers = mountPlugin({
+  stateDir: path.join(stateDir, 'dsh-ophome'),
+  cachePath: path.join(tmpRoot, 's3-ophome-idx.json'),
+  onlyRoots: false,
+  extraRoots: [],
+});
+const opPreStep = opHandlers.get('agent/pre-step');
+const opMsg = { id: 'msg-op-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '/op-only run' }] };
+const opRes = await opPreStep(
+  { agent: { id: 'dsh-sess-op', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: [opMsg] },
+  async () => ({ kind: 'enter', messages: [opMsg] })
+);
+assert.equal(opRes.messages.length, 2, 'operatorHome skill must be discovered via --home');
+assert.ok(
+  opRes.messages[0].content[0].text.includes('OPERATOR_HOME_SKILL_BODY_MARKER'),
+  'must deliver operatorHome skill body'
+);
+
+// 1f. Inline FIRSTMATE_OP: v1 launch-brief reduces to permitted task sections and fails closed on unextractable brief
+const spyCalls = [];
+const spyHandlers = mountPlugin({
+  stateDir: path.join(stateDir, 'dsh-spy'),
+  _runPicker: async (_fmRoot, args, input) => {
+    spyCalls.push({ args, input: input ? JSON.parse(input) : null });
+    return { code: 0, stdout: JSON.stringify({ rendered_context: '' }), stderr: '' };
+  },
+});
+const spyPreStep = spyHandlers.get('agent/pre-step');
+const spyOnEvent = spyHandlers.get('session/event');
+
+const validBrief = [
+  'FIRSTMATE_OP: v1 launch-brief',
+  '',
+  '# Worker role',
+  'PRIVATE_OPERATOR_CONTEXT_DO_NOT_LEAK',
+  '',
+  '# Task',
+  '',
+  "## Captain's intent",
+  'Use /tdd to implement the feature.',
+  '',
+  '## Firstmate spec',
+  'Write unit tests first.',
+].join('\n');
+await spyPreStep(
+  {
+    agent: { id: 'dsh-spy-1', session: { header: { origin: 'user', delegationDepth: 0 } } },
+    messages: [{ id: 'b1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: validBrief }] }],
+  },
+  async () => ({ kind: 'enter', messages: [{ id: 'b1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: validBrief }] }] })
+);
+assert.equal(spyCalls.length, 1);
+assert.ok(spyCalls[0].input.prompt.includes('/tdd'), 'reduced brief must retain task section');
+assert.ok(!spyCalls[0].input.prompt.includes('PRIVATE_OPERATOR_CONTEXT_DO_NOT_LEAK'), 'reduced brief must strip non-task sections');
+assert.ok(!spyCalls[0].args.includes('--force-privacy-degraded'), 'valid brief extraction must not force degraded');
+assert.ok(spyCalls[0].args.includes('--home') && spyCalls[0].args.includes(opHome), 'must pass --home operatorHome');
+
+const brokenBrief = 'FIRSTMATE_OP: v1 launch-brief\n\nNo task headings at all.\nSECRET_TOKEN_XYZ\n';
+await spyPreStep(
+  {
+    agent: { id: 'dsh-spy-1', session: { header: { origin: 'user', delegationDepth: 0 } } },
+    messages: [{ id: 'b2', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: brokenBrief }] }],
+  },
+  async () => ({ kind: 'enter', messages: [{ id: 'b2', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: brokenBrief }] }] })
+);
+assert.equal(spyCalls.length, 2);
+assert.equal(spyCalls[1].input.prompt, '', 'failed brief extraction must blank prompt');
+const degIdx = spyCalls[1].args.indexOf('--force-privacy-degraded');
+assert.ok(degIdx >= 0 && spyCalls[1].args[degIdx + 1] === 'brief_extract_failed', 'failed brief extraction must force privacy degraded');
+
+// 1g. Compaction ordering: compaction/start is ignored; compaction/done completes BEFORE next select starts
+const order = [];
+const compactHandlers = mountPlugin({
+  stateDir: path.join(stateDir, 'dsh-compact'),
+  _runPicker: async (_fmRoot, args) => {
+    const cmd = args[0];
+    order.push(`${cmd}:start`);
+    if (cmd === 'compact') {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    order.push(`${cmd}:end`);
+    return { code: 0, stdout: JSON.stringify({ rendered_context: '' }), stderr: '' };
+  },
+});
+const cPreStep = compactHandlers.get('agent/pre-step');
+const cOnEvent = compactHandlers.get('session/event');
+
+cOnEvent({ header: { id: 'dsh-c-1' } }, { type: 'compaction/start' });
+assert.deepEqual(order, [], 'compaction/start must not trigger compact reset');
+
+cOnEvent({ header: { id: 'dsh-c-1' } }, { type: 'compaction/done' });
+await cPreStep(
+  {
+    agent: { id: 'dsh-c-1', session: { header: { origin: 'user', delegationDepth: 0 } } },
+    messages: [{ id: 'c1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] }],
+  },
+  async () => ({ kind: 'enter', messages: [{ id: 'c1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] }] })
+);
+assert.deepEqual(order, ['compact:start', 'compact:end', 'select:start', 'select:end'], 'compact reset must complete before next select starts');
+JS
+pass "S3-A .dsh/fm-zero-ctx-skill-picker.mjs passes inline >14KB, subagent skip, brief reduction, --home, inbox doorbell, and compaction ordering"
+
+# ---------------------------------------------------------------------------
+# 2. bin/fm-dsh.py: launch_patch, disable_preset_skills (hardlink-safe), resume() guard
+# ---------------------------------------------------------------------------
+python3 - "$ROOT" "$WS" "$TMP_ROOT" <<'PY'
+import importlib.util, io, json, os, pathlib, sys
+from contextlib import redirect_stdout
+
+root, ws, tmp = sys.argv[1:4]
+tmp_p = pathlib.Path(tmp)
+spec = importlib.util.spec_from_file_location("fm_dsh", pathlib.Path(root) / "bin/fm-dsh.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+# 2a. launch_patch default vs opted-in
+base = mod.launch_patch("deepseek-chat", "default", ws, tmp_p / "dsh", "")
+assert not any(r.get("id") == "skill-filesystem" for r in base), "default dsh patch must stay unchanged"
+
+sp = {"fmRoot": root, "fmHome": root, "configDir": root + "/config", "stateDir": tmp + "/sp", "workspace": ws, "taskId": "t-dsh"}
+opted = mod.launch_patch("deepseek-chat", "default", ws, tmp_p / "dsh", "", skill_picker=sp)
+assert any(r == {"id": "skill-filesystem", "disabled": True} for r in opted)
+assert any(r == {"id": "tool-skill", "disabled": True} for r in opted)
+assert any(r == {"id": "skill-search", "disabled": True} for r in opted)
+inserts = [item for r in opted for item in r.get("insert", [])]
+assert any(i.get("id") == "firstmate-zero-ctx-skill-picker" and i.get("name", "").endswith(".dsh/fm-zero-ctx-skill-picker.mjs") for i in inserts)
+
+# 2b. disable_preset_skills patches preset agent.cordis.yml and breaks hardlinks
+orig_dir = tmp_p / "dsh-orig-nm" / "@dsh" / "preset"
+prof_dir = tmp_p / "dsh-prof-nm" / "@dsh" / "preset"
+orig_dir.mkdir(parents=True)
+prof_dir.mkdir(parents=True)
+orig_yml = orig_dir / "agent.cordis.yml"
+orig_text = (
+    "- id: skill-filesystem\n"
+    "  name: '@dsh/skill-filesystem'\n"
+    "- id: tool-skill\n"
+    "  name: '@dsh/tool-skill'\n"
+    "- id: skill-search\n"
+    "  name: '@dsh/skill-search'\n"
+    "- id: keep-me\n"
+    "  name: '@dsh/keep-me'\n"
+)
+orig_yml.write_text(orig_text, encoding="utf-8")
+prof_yml = prof_dir / "agent.cordis.yml"
+os.link(orig_yml, prof_yml)
+assert os.stat(orig_yml).st_ino == os.stat(prof_yml).st_ino
+
+patched = mod.disable_preset_skills(tmp_p / "dsh-prof-nm")
+assert patched == 1, f"expected 1 patched file, got {patched}"
+assert os.stat(orig_yml).st_ino != os.stat(prof_yml).st_ino, "must break hardlink before writing"
+assert orig_yml.read_text(encoding="utf-8") == orig_text, "operator file must remain untouched"
+prof_text = prof_yml.read_text(encoding="utf-8")
+assert prof_text.count("disabled: true") == 3, f"expected 3 disabled rows, got:\n{prof_text}"
+assert "keep-me\n  name: '@dsh/keep-me'\n" in prof_text, "unrelated plugin must stay enabled"
+assert mod.disable_preset_skills(tmp_p / "dsh-prof-nm") == 0, "second run must be idempotent"
+
+# 2c. resume() rejects skill_picker_enabled mode mismatch
+state_dir = tmp_p / "dsh-resume-state"
+gen_root = state_dir / "task1.dsh" / "gen1"
+sess_dir = gen_root / "dsh" / "sessions" / "p1" / "s1"
+sess_dir.mkdir(parents=True)
+ws_real = str(pathlib.Path(ws).resolve())
+sess_id = "11111111-1111-4111-8111-111111111111"
+(sess_dir / "session.v1.jsonl").write_text(
+    json.dumps({"type": "session", "id": sess_id, "delegationDepth": 0, "cwd": ws_real}) + "\n",
+    encoding="utf-8",
+)
+binding_path = state_dir / "task1.dsh-session"
+binding_path.write_text(json.dumps({
+    "root": str(gen_root),
+    "cwd": ws_real,
+    "generation": "gen1",
+    "model": "deepseek-chat",
+    "effort": "",
+    "primary_root": None,
+    "skill_picker_enabled": True,
+    "skill_picker": sp,
+}), encoding="utf-8")
+
+# Matching skill_picker_enabled=True resumes cleanly
+buf = io.StringIO()
+with redirect_stdout(buf):
+    mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=sp)
+assert buf.getvalue().strip() == str(gen_root), f"expected resume root, got {buf.getvalue()!r}"
+
+# Toggling skill_picker off refuses resume so caller prepares a fresh pristine generation
+buf2 = io.StringIO()
+with redirect_stdout(buf2):
+    mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=None)
+assert buf2.getvalue().strip() == "", f"toggling skill_picker off must refuse resume, got {buf2.getvalue()!r}"
+
+# Toggling skill_picker on from a non-picker binding also refuses resume
+binding_path.write_text(json.dumps({
+    "root": str(gen_root),
+    "cwd": ws_real,
+    "generation": "gen1",
+    "model": "deepseek-chat",
+    "effort": "",
+    "primary_root": None,
+    "skill_picker_enabled": False,
+}), encoding="utf-8")
+buf3 = io.StringIO()
+with redirect_stdout(buf3):
+    mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=sp)
+assert buf3.getvalue().strip() == "", f"toggling skill_picker on must refuse resume, got {buf3.getvalue()!r}"
+PY
+pass "S3-A bin/fm-dsh.py passes launch_patch, hardlink-safe disable_preset_skills, and resume skill_picker_enabled guard"
+
+printf '# all fm-skill-turn-slice3 tests passed\n'

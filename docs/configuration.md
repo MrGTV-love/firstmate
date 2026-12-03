@@ -3766,7 +3766,7 @@ The cookbook's published rates are external design context, not validated perfor
 
 This opt-in is off by default.
 Create `config/zero-context-skills` (any content), or set `FM_ZERO_CONTEXT_SKILLS=1`, to turn it on for this home.
-It applies to ship and scout launches and relaunches on the omp harness (without `--omp-no-helpers`) and on managed Claude Code workers when `config/claude-launcher` selects `teamclaude` and the running TeamClaude proxy advertises `zeroContextSkills`.
+It applies to ship and scout launches and relaunches on `omp` (without `--omp-no-helpers`), `dsh`, and managed Claude Code workers when `config/claude-launcher` selects `teamclaude` and the running TeamClaude proxy advertises `zeroContextSkills`.
 Every other launch, including every secondmate, raw launch commands, and managed Claude launches whose reachable TeamClaude proxy lacks `zeroContextSkills`, keeps the launch-time pick above (never silently falling back to `--disable-slash-commands` on managed workers).
 When `config/claude-launcher` selects `teamclaude` and the proxy is absent or does not answer its status check, the Claude launch is refused instead.
 An opted-in launch does not run `bin/fm-skill-pick.sh` and adds no skill-selection section to the launch instructions.
@@ -3776,6 +3776,9 @@ A skill that stays selected is delivered in full once and then continued by name
 - omp workers launch with `skills.manualSkills: ["*"]`, `skills.enableSkillCommands: true`, and [`extensions/omp-zero-ctx-skill-picker.ts`](../extensions/omp-zero-ctx-skill-picker.ts).
   omp's native `/skill:<name>` command keeps working and is not delivered a second time.
   Delivery history is kept per omp conversation, not per branch, so after a `/tree` rewind a skill that was delivered only on the abandoned branch can arrive as a continuation without its body; this is a written limit of this slice.
+- `dsh` workers launch with Cordis patch rows and launch-local preset overrides disabling `skill-filesystem`, `tool-skill`, and `skill-search`, plus [`.dsh/fm-zero-ctx-skill-picker.mjs`](../.dsh/fm-zero-ctx-skill-picker.mjs), which hooks `agent/pre-step` (reducing inline `FIRSTMATE_OP: v1 launch-brief` envelopes, expanding `fm-task-inbox.v1` steering doorbells, passing the real operator `HOME`, and ordering completed compaction resets before the next selection).
+  Opting out on a later `dsh` relaunch prepares a fresh pristine runtime generation without the picker plugin.
+  `agy` remains unadapted on native discovery until upstream adds global/built-in catalog suppression, a per-user-turn hook event, and a compaction hook.
 - Managed Claude Code workers opted in through TeamClaude launch without `--disable-slash-commands`, preserving `/exit`, `/compact`, `/clear`, and `bin/fm-control.sh` lifecycle control.
   The hook runs `bin/fm-skill-turn.mjs select --harness claude-proxy`, writes each turn's verified inline `SKILL.md` payload into a private `0700` per-task handoff directory, and emits a compact nonce marker that TeamClaude splices directly into the outbound `/v1/messages` turn after stripping Claude Code's native skill catalog and `Skill` tool schema, avoiding Claude Code's 10,000-character hook truncation cap.
   A handoff file is limited to 512 KiB (524,288 bytes): inline bodies that would exceed it become `delivery="read_required"` pointers, and a larger payload is refused rather than recorded as delivered.
@@ -3804,7 +3807,7 @@ Deterministic wake triggers are owned in [`triggers.json`](../.agents/skills/age
 Each session keeps replay state for its most recent 200 turns; reusing the id of an older, evicted turn is reported as a conflict and selects nothing.
 
 The script headers own the mechanics: [`bin/fm-skill-turn.mjs`](../bin/fm-skill-turn.mjs) for the selection pipeline, session locking, replay of a repeated turn id, and exit codes; [`bin/fm-skill-index.mjs`](../bin/fm-skill-index.mjs) for the skill roots it reads and the files it refuses; and `bin/fm-claude-skill-hook.sh` for turn ids and the environment overrides.
-[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh), [`tests/fm-skill-turn-security.test.sh`](../tests/fm-skill-turn-security.test.sh), [`tests/fm-skill-turn-adapters.test.sh`](../tests/fm-skill-turn-adapters.test.sh), and [`tests/fm-skill-turn-slice2.test.sh`](../tests/fm-skill-turn-slice2.test.sh) exercise the picker, security and payload bounds, both launch paths, TeamClaude proxy handoff, and the unchanged default launch.
+[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh), [`tests/fm-skill-turn-security.test.sh`](../tests/fm-skill-turn-security.test.sh), [`tests/fm-skill-turn-adapters.test.sh`](../tests/fm-skill-turn-adapters.test.sh), [`tests/fm-skill-turn-slice2.test.sh`](../tests/fm-skill-turn-slice2.test.sh), and [`tests/fm-skill-turn-slice3.test.sh`](../tests/fm-skill-turn-slice3.test.sh) exercise the picker, security and payload bounds, all launch paths (`omp`, TeamClaude Claude, and `dsh`), and the unchanged default launch.
 
 
 ## Toolchain

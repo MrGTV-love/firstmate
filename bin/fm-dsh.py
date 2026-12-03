@@ -137,13 +137,63 @@ def atomic_json(path, value):
         temporary.unlink(missing_ok=True)
 
 
-def launch_patch(model, effort, cwd, dsh, session_id, primary_root=None):
+PRESET_SKILL_IDS = {"skill-filesystem", "tool-skill", "skill-search"}
+
+
+def disable_preset_skills(profile_node_modules):
+    """Disable preset-scoped skill catalog/tool rows inside this launch's private
+    node_modules copy without mutating hardlinked operator files."""
+    if not profile_node_modules.is_dir():
+        return 0
+    patched = 0
+    for yml_path in profile_node_modules.rglob("agent.cordis.yml"):
+        if yml_path.is_symlink() or not yml_path.is_file():
+            continue
+        try:
+            text = yml_path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        lines = text.splitlines(keepends=True)
+        out = []
+        changed = False
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            out.append(line)
+            stripped = line.strip()
+            if stripped.startswith("- id:"):
+                row_id = stripped.split(":", 1)[1].strip().strip("'\"")
+                if row_id in PRESET_SKILL_IDS:
+                    indent = " " * (len(line) - len(line.lstrip()) + 2)
+                    # Collect body lines of this YAML list item to avoid duplicate disabled: true.
+                    j = i + 1
+                    has_disabled = False
+                    while j < len(lines) and (lines[j].strip() == "" or lines[j].startswith(indent)):
+                        if lines[j].strip().startswith("disabled:"):
+                            has_disabled = True
+                        j += 1
+                    if not has_disabled:
+                        out.append(f"{indent}disabled: true\n")
+                        changed = True
+            i += 1
+        if changed:
+            tmp = yml_path.with_name(yml_path.name + f".tmp.{os.getpid()}")
+            try:
+                tmp.write_text("".join(out), encoding="utf-8")
+                tmp.replace(yml_path)
+                patched += 1
+            finally:
+                tmp.unlink(missing_ok=True)
+    return patched
+
+
+def launch_patch(model, effort, cwd, dsh, session_id, primary_root=None, skill_picker=None):
     # JSON is valid YAML. A complete row config is required: overlays replace
     # config, not individual fields, and they also replace the profile patch
     # fields this row carries (preset, workspace, sessionId, backend). The
     # selected model is advertised exactly, and sessionId is what the launcher's
     # --resume env cannot supply once this row replaces the stock patch.
-    return [
+    rows = [
         {"id": "dsh-tui", "config": {"provider": "deepseek-official", "model": model,
             "cwd": str(Path(cwd).resolve()), "fullscreen": False, "launchpad": False,
             **({"effort": effort} if effort not in ("", "default") else {}),
@@ -153,6 +203,17 @@ def launch_patch(model, effort, cwd, dsh, session_id, primary_root=None):
         *([{"insert": [{"id": "firstmate-primary", "name": str(Path(primary_root) / ".dsh" / "fm-primary.mjs"),
             "config": {"root": primary_root, "home": str(Path(cwd).resolve())}}]}] if primary_root else []),
     ]
+    if skill_picker:
+        fm_root = str(Path(skill_picker["fmRoot"]).resolve())
+        rows.extend([
+            {"id": "skill-filesystem", "disabled": True},
+            {"id": "tool-skill", "disabled": True},
+            {"id": "skill-search", "disabled": True},
+            {"insert": [{"id": "firstmate-zero-ctx-skill-picker",
+                "name": str(Path(fm_root) / ".dsh" / "fm-zero-ctx-skill-picker.mjs"),
+                "config": skill_picker}]},
+        ])
+    return rows
 
 
 def resume_target(path):
@@ -164,7 +225,7 @@ def resume_target(path):
     return session
 
 
-def prepare(args, primary_root=None):
+def prepare(args, primary_root=None, skill_picker=None):
     state, task, generation, source_home, model, effort, cwd = args
     if primary_root is not None:
         primary_root = str(Path(primary_root).resolve())
@@ -207,6 +268,8 @@ def prepare(args, primary_root=None):
     except OSError:
         shutil.rmtree(profile / "node_modules", ignore_errors=True)
         shutil.copytree(original / "node_modules", profile / "node_modules", symlinks=True)
+    if skill_picker:
+        disable_preset_skills(profile / "node_modules")
     credentials = source / ".credentials.yaml"
     if credentials.is_file():
         shutil.copyfile(credentials, dsh / ".credentials.yaml")
@@ -214,13 +277,13 @@ def prepare(args, primary_root=None):
     atomic_json(prefs / "model.json", {"provider": "deepseek-official", "model": model})
     if effort not in ("", "default"):
         atomic_json(prefs / "effort.json", {"effort": effort})
-    atomic_json(root / "launch.yml", launch_patch(model, effort, cwd, dsh, "", primary_root))
+    atomic_json(root / "launch.yml", launch_patch(model, effort, cwd, dsh, "", primary_root, skill_picker))
     binding = Path(state) / f"{task}.dsh-session"
     try:
         previous = Path(json.loads(binding.read_text())["root"])
     except (OSError, ValueError, KeyError, TypeError):
         previous = None
-    atomic_json(binding, {"root": str(root), "cwd": str(Path(cwd).resolve()), "generation": generation, "model": model, "effort": effort, "primary_root": primary_root})
+    atomic_json(binding, {"root": str(root), "cwd": str(Path(cwd).resolve()), "generation": generation, "model": model, "effort": effort, "primary_root": primary_root, "skill_picker_enabled": bool(skill_picker), **({"skill_picker": skill_picker} if skill_picker else {})})
     if previous is not None and previous != root and previous.parent == root.parent:
         shutil.rmtree(previous, ignore_errors=True)
     print(root)
@@ -467,7 +530,7 @@ def position(state, task):
     return [str(path), fold(path)[1], offset]
 
 
-def resume(args, primary_root=None):
+def resume(args, primary_root=None, skill_picker=None):
     state, task, model, effort, cwd = args
     try:
         binding = json.loads((Path(state) / f"{task}.dsh-session").read_text())
@@ -477,6 +540,8 @@ def resume(args, primary_root=None):
     model = deepseek_id(model)
     effort = "" if effort in ("", "default") else effort
     if (binding.get("model"), binding.get("effort"), binding["cwd"]) != (model, effort, str(Path(cwd).resolve())):
+        return
+    if bool(binding.get("skill_picker_enabled")) != bool(skill_picker):
         return
     path = session_path(binding)
     if path is None:
@@ -489,7 +554,10 @@ def resume(args, primary_root=None):
             raise ValueError("dsh primary plugin is missing")
         binding["primary_root"] = primary_root
         atomic_json(Path(state) / f"{task}.dsh-session", binding)
-    atomic_json(root / "launch.yml", launch_patch(model, effort, cwd, root / "dsh", session, binding.get("primary_root")))
+    if skill_picker is not None:
+        binding["skill_picker"] = skill_picker
+        atomic_json(Path(state) / f"{task}.dsh-session", binding)
+    atomic_json(root / "launch.yml", launch_patch(model, effort, cwd, root / "dsh", session, binding.get("primary_root"), binding.get("skill_picker")))
     print(root)
 
 
@@ -542,12 +610,14 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("prepare")
     p.add_argument("values", nargs=7)
+    p.add_argument("--skill-picker-json")
     p = sub.add_parser("prepare-primary")
     p.add_argument("values", nargs=7)
     p.add_argument("primary_root")
     p = sub.add_parser("resume")
     p.add_argument("values", nargs=5)
     p.add_argument("--primary-root")
+    p.add_argument("--skill-picker-json")
     p = sub.add_parser("bound")
     p.add_argument("state")
     p.add_argument("task")
@@ -584,11 +654,13 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "prepare":
-            prepare(args.values)
+            sp = json.loads(args.skill_picker_json) if args.skill_picker_json else None
+            prepare(args.values, skill_picker=sp)
         elif args.command == "prepare-primary":
             prepare(args.values, args.primary_root)
         elif args.command == "resume":
-            resume(args.values, args.primary_root)
+            sp = json.loads(args.skill_picker_json) if args.skill_picker_json else None
+            resume(args.values, args.primary_root, skill_picker=sp)
         elif args.command == "bound":
             bound(args.state, args.task)
         elif args.command == "status-identity":
