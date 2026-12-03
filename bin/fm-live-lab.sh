@@ -99,13 +99,14 @@
 #   worker        --worker: its current crew state is paused on the gate.
 #   treehouse     ~/.treehouse gained no entry since up began.
 #
-# down refuses any path without the lab record up writes. It kills only the
-# lab's recorded private tmux server and launch pane PIDs, and their descendants;
-# runs bin/fm-lab-home.sh teardown; removes the task temp and launch dirs the
-# lab's spawns kept under /tmp, including a failed spawn's; removes every
-# project entry at or under <lab-root> from the recorded Claude store, following
-# a symlinked store to its target (compare-and-swap atomic replace, unrelated
-# entries kept); reports a changed Pi trust store or a new
+# down refuses any path without the lab record up writes. It kills the lab's
+# recorded private tmux server and launch pane PIDs, and their descendants;
+# removes the task temp and launch dirs the lab's spawns kept under /tmp,
+# including a failed spawn's; runs bin/fm-lab-home.sh teardown (whose header owns
+# what else that stops) while the home still records a private tmux directory;
+# removes every project entry at or under <lab-root> from the recorded Claude
+# store, following a symlinked store to its target (compare-and-swap atomic
+# replace, unrelated entries kept); reports a changed Pi trust store or a new
 # ~/.treehouse entry without touching either; and removes <lab-root>.
 # Transcripts under ~/.claude/projects are left as history. The lab never uses
 # Herdr.

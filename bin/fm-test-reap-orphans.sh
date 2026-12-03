@@ -98,7 +98,8 @@
 #
 # Prints one `reaped` line per process and nothing otherwise.
 # Exits 2 on misuse and 1 if scratch allocation or reading the process list fails,
-# or --require-proof is unmet; otherwise exits 0. Runner and fixture cleanup callers treat it as best-effort.
+# or --require-proof is unmet; otherwise exits 0. Runner and fixture cleanup
+# callers treat it as best-effort; lab-home teardown requires exit 0.
 #
 # Regression coverage: tests/fm-test-reap-orphans.test.sh exercises real-process
 # eligibility, cwd-attributed Go test binaries, lab runtime lifetimes, nested

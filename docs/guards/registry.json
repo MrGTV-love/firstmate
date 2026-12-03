@@ -5287,10 +5287,10 @@
       "invariant": "Lab socket storage remains until every possible private tmux server is confirmed stopped.",
       "layer": "runtime-block",
       "source": "the lab marker, canonical Git containment and the recorded tmux directory's mode, uid and socket liveness; existing decision points: site:bin/fm-lab-home.sh:4a1dae2267",
-      "trigger": "removing the lab tmux socket dir while a tmux server on it may still be running",
+      "trigger": "removing the lab tmux socket dir while a tmux server on it may still be running, or tearing down a lab whose ownership sweep did not complete",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "Create a fresh disposable home with bash bin/fm-lab-home.sh env; for an existing lab preserve its socket directory until its owner confirms private servers stopped, then retry bash bin/fm-lab-home.sh teardown <lab-home>.",
+      "remedy": "Create a fresh disposable home with bash bin/fm-lab-home.sh env; for an existing lab preserve its socket directory until its owner confirms private servers stopped, then retry bash bin/fm-lab-home.sh teardown <lab-home>. For a failed ownership sweep, keep the lab home, resolve the reason bin/fm-test-reap-orphans.sh reported, then retry that teardown.",
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
@@ -5307,6 +5307,10 @@
         {
           "file": "bin/fm-lab-home.sh",
           "match": "fm_lab_home_error \"refusing teardown: cannot confirm the lab tmux server has stopped (tmux probe exit=$probe_status)\""
+        },
+        {
+          "file": "bin/fm-lab-home.sh",
+          "match": "fm_lab_home_error \"refusing teardown: the lab's ownership sweep failed (reaper exit=$status)\""
         }
       ]
     },

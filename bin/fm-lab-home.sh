@@ -24,8 +24,8 @@
 # step then commits them. create refuses such a directory; use
 # mktemp -d "${TMPDIR:-/tmp}/fm-lab.XXXXXX".
 # A lab home is the stock layout only - state/, data/, config/, projects/ - and
-# callers remove it with ordinary rm -rf when done. Drive it with plain
-# FM_HOME=<dir>; any FM_*_OVERRIDE relocation defeats the allowance.
+# callers remove it with ordinary rm -rf after a successful teardown. Drive it
+# with plain FM_HOME=<dir>; any FM_*_OVERRIDE relocation defeats the allowance.
 # tmux-dir is the single owner of the short private socket directory: callers
 # use TMUX_TMPDIR=<printed-dir>, and every tmux server listening there is the
 # lab's.
@@ -57,7 +57,8 @@
 # bin/fm-herdr-lab.sh.
 # A server that cannot be confirmed stopped keeps the socket directory and its
 # record, and teardown reports the tmux probe's exit status and stderr. A sweep
-# that fails keeps them too, and teardown fails with the reaper's exit status.
+# that fails keeps them too, and teardown fails, reporting the reaper's exit
+# status.
 # Only a lab minted by env ends on its own. create and tmux-dir start no keeper:
 # their caller owns the lab and must run teardown, which stops its servers.
 # env makes the lab's owner a keeper process, detached into its own session,
@@ -65,7 +66,9 @@
 # not a shell, such as the agent whose tool shell evaluated the recipe. When
 # teardown runs, it asks the keeper to stop the lab and waits for it. When the
 # watched process ends first, the lab is abandoned: the keeper runs the same
-# teardown and then removes the lab home. The limit is that choice of ancestor:
+# teardown and then removes the lab home; if that teardown fails, the keeper
+# exits and leaves the home, with the reason in state/.fm-lab-keeper.log.
+# The limit is that choice of ancestor:
 # a lab minted from a shell whose non-shell ancestor outlives the agent ends
 # when that ancestor ends, or at explicit teardown. A lab home removed without
 # teardown leaves the keeper only its private socket directory, so it stops the
