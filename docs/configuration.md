@@ -1032,6 +1032,12 @@ A recorded PR head that is not a local object in the task's copy cannot be compa
 Commit inspection is limited to recorded ship copies; archive bundles, stashes, recovery refs, canonical-PR landing in another repository, captured-answer routing proofs, and cross-home aggregation are not covered.
 The collector does not establish slot ownership or merge-commit delivery; its nonmerge patch comparison cannot prove merge-only content.
 
+`--heartbeat` without `--check-in` first tries the home-input snapshot (`fm-fleet-home-input.v1`) that [`bin/fm-home-summary-refresh.sh`](../bin/fm-home-summary-refresh.sh) shares as `state/.home-input.json`; every other collection reads a fresh one.
+Reuse requires a valid regular non-symlink file for this home and its current backlog path, a `generated_epoch` that is not in the future and is at most `FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE` seconds old (default 360), and the same task IDs and spawn generations as the live `state/*.meta` records, none of them a symlink or unreadable; any miss falls back to a fresh read.
+A reused snapshot's backlog contents and worker observations can therefore be as old as that bound.
+Heartbeat JSON reports `home_input_source` (`cached` or `fresh`) and `home_input_generated_epoch`, which is `null` when a fresh read supplies no epoch.
+The refresh stages its files in the private `state/.home-summary-stage/` directory, and its script header owns publication and the cleanup of files left by a killed refresh.
+
 On each polling iteration, the watcher starts the reconciler as a detached helper when the ledger is missing and every `FM_OPEN_LOOPS_INTERVAL` seconds thereafter (default 600), before the ordinary signal and maintenance phases, so a slow scan cannot stall the liveness beacon.
 The ledger wake normally follows the signal scan.
 After three consecutive signal wakes defer maintenance, the watcher resumes maintenance first; `state/.prelude-progress` preserves the next stage across early wakes, and the deferral debt clears only after ledger surfacing, reconciliation, reply, liveness, relaunch, stall, process-event, recovery, inactive-outcome, and all due checks have run.
@@ -5249,6 +5255,7 @@ FM_POLL=15              # seconds between watcher poll cycles; unset means confi
 FM_STATUS_CAP_BYTES=33554432   # size a status log may reach through the sanctioned writer and the size at which the watcher raises its over-cap wake (docs/configuration.md "Status log size bounds"); FM_STATUS_CAP_RESERVE_BYTES is described there
 FM_HOME_SUMMARY_INTERVAL=300   # seconds before a live watcher refreshes this home's state/home-summary.json even without a status signal; invalid or zero values use 300
 FM_OPEN_LOOPS_INTERVAL=600   # seconds between the watcher's detached open-work ledger refreshes; invalid or zero values use 600
+FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE=360   # maximum age in seconds of state/.home-input.json that the open-work heartbeat reuses (docs/configuration.md "Open-work ledger"); empty or non-integer values use 360
 FM_OPEN_LOOPS_RESURFACE=21600   # seconds between periodic open-loop-ledger-resurface waiting-list wakes while overdue rows exist; invalid or zero values use 21600
 FM_OPEN_LOOPS_BIN=   # test seam: the reconciler the watcher launches instead of bin/fm-open-loops.sh
 FM_REVIEW_AGENT_SELECT_BIN=   # test seam: the dry-run selector the watcher's heartbeat launches instead of bin/fm-review-agent-select.sh
