@@ -1262,7 +1262,7 @@ EOF
 }
 
 fm_verification_plan_block() {  # <brief> [base-branch]
-  local root brief_q output_q builder_q memory_q home_q prepush_q base_flag="" base_q=""
+  local root brief_q output_q builder_q memory_q home_q prepush_q base_fetch="" base_flag="" base_q=""
   root=$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}/.." && pwd)
   printf -v builder_q '%q' "$root/bin/fm-dod-lib.sh"
   printf -v prepush_q '%q' "$root/bin/fm-prepush-check.sh"
@@ -1271,12 +1271,13 @@ fm_verification_plan_block() {  # <brief> [base-branch]
   printf -v memory_q '%q' "$root/bin/fm-mem-guard.sh"
   printf -v home_q '%q' "${FM_HOME:-$root}"
   if [ -n "${2:-}" ]; then
-    printf -v base_q '%q' "origin/$2"
-    base_flag=" --base $base_q"
+    printf -v base_q '%q' "refs/heads/$2"
+    base_fetch="git fetch --quiet --refmap= origin $base_q && "
+    base_flag=" --base FETCH_HEAD"
   fi
   cat <<EOF
 Before starting a new no-mistakes run, complete two fast local preflights so push-gate parks and unwired seams do not burn full pipeline rounds:
-1. Run \`bash $prepush_q$base_flag\` in this worktree to run any configured local \`pre-push\` hooks against \`merge-base..HEAD\`, and fix any failures locally before starting the run.
+1. Run \`${base_fetch}bash $prepush_q$base_flag\` in this worktree to run any configured local \`pre-push\` hooks against \`merge-base..HEAD\`, and fix any failures locally before starting the run.
 2. If your implementation spanned multiple layers or parallel subagent tracks, run a caller-wiring and boundary seam audit: verify every new writer, RPC or handler, schema field, and scope filter has a live production caller and an end-to-end boundary test exercising the seam, not just per-track unit tests.
 Then build the separate verification plan from the current durable task brief:
 \`bash $builder_q --verification-plan $brief_q > $output_q\`
