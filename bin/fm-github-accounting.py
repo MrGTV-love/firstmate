@@ -570,6 +570,10 @@ def wait_for_progress(child):
                                                                        api["NO_PROGRESS_LIMIT"]), on_proc=track)
 
 
+# measured: value=0.05 date=2026-12-03 host=Mac-Studio.local margin=37 (10 SIGKILL + wait trials on sleep children took 1.291 to 1.335 ms)
+SHUTDOWN_REAP_WAIT = 0.05
+
+
 def end_child(child, timeout=None):
     # The unreaped child owns a fresh session/group, so its numeric group cannot
     # be reused by an unrelated caller. Holding the wait lock keeps any thread
@@ -581,13 +585,13 @@ def end_child(child, timeout=None):
                 os.killpg(child.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
-    while True:
-        try:
-            child.wait(timeout=0.1 if timeout is None else timeout)
-            return
-        except subprocess.TimeoutExpired:
-            if timeout is not None:
-                return
+    if timeout is None:
+        child.wait()
+        return
+    try:
+        child.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def end_owned_children(table, threads, sample_error):
@@ -596,7 +600,7 @@ def end_owned_children(table, threads, sample_error):
         with _SPAWNED_LOCK:
             children = list(_SPAWNED)
         for child in children:
-            end_child(child, timeout=0.05)
+            end_child(child, timeout=SHUTDOWN_REAP_WAIT)
         if table is not None:
             try:
                 rows = table.read()
@@ -824,7 +828,7 @@ def stop_without_progress(child, expired):
         wait_for_progress(child)
     except subprocess.TimeoutExpired:
         expired.set()
-        end_child(child, timeout=0.05)
+        end_child(child, timeout=SHUTDOWN_REAP_WAIT)
 
 
 def quota_result(db, child, stream, began, run_id, timed_out):
@@ -1007,7 +1011,7 @@ def run(root, duration=None, ready=None, *, process_source=None, expected_digest
             if ready is not None:
                 os.close(ready)
             if child is not None:
-                end_child(child, timeout=0.05)
+                end_child(child, timeout=SHUTDOWN_REAP_WAIT)
                 stream.close()
             end_owned_children(table, (verdict, scan), tree["SampleError"])
             if scan is not None and scan.rows is not None:
