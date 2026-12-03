@@ -14,14 +14,6 @@ import { resolve, join } from 'node:path';
 export const name = 'firstmate-zero-ctx-skill-picker';
 
 const INBOX_DOORBELL_RE = /^: Firstmate instruction waiting: '[^']*\/([0-9A-Za-z._-]+\.msg)' in "\$FM_TASK_INBOX"/;
-const COMPLETED_COMPACT_EVENTS = new Set([
-  'compaction/done',
-  'compaction/end',
-  'compaction/completed',
-  'compact/done',
-  'compact/end',
-]);
-
 const PRESET_SKILL_IDS = new Set(['skill-filesystem', 'tool-skill', 'skill-search']);
 const PRESET_SKILL_NAMES = new Set([
   '@deepseek-ai/dsh-skill-filesystem',
@@ -202,9 +194,6 @@ export function apply(ctx, config = {}) {
   const workerKind = String(config.workerKind || '');
   const workspace = resolve(String(config.workspace || process.cwd()));
   const taskId = String(config.taskId || 'dsh-default');
-  const cachePath = config.cachePath ? resolve(String(config.cachePath)) : '';
-  const extraRoots = Array.isArray(config.extraRoots) ? config.extraRoots : [];
-  const onlyRoots = config.onlyRoots === true;
   const runPickerImpl = typeof config._runPicker === 'function' ? config._runPicker : runPicker;
 
   suppressPresetSkills(ctx);
@@ -308,9 +297,6 @@ export function apply(ctx, config = {}) {
     ];
     if (operatorHome) args.push('--home', operatorHome);
     if (forceDegraded) args.push('--force-privacy-degraded', forceDegraded);
-    if (cachePath) args.push('--cache', cachePath);
-    if (onlyRoots) args.push('--only-roots');
-    for (const spec of extraRoots) args.push('--root', String(spec));
 
     const env = { ...process.env, FM_HOME: fmHome, FM_CONFIG_OVERRIDE: configDir };
     const input = JSON.stringify({ prompt, assistant_summary: '' });
@@ -340,12 +326,12 @@ export function apply(ctx, config = {}) {
   });
 
   ctx.on('session/event', (session, event) => {
-    const type = String(event?.type || '').toLowerCase();
+    const type = event?.type;
     const sessionId = String(session?.header?.id || taskId);
     if (type === 'user/message' && event.data?.id === offeredMessages.get(sessionId)) {
       offeredMessages.delete(sessionId);
     }
-    if (COMPLETED_COMPACT_EVENTS.has(type)) {
+    if (type === 'compaction/end') {
       markStale(sessionId);
       resetDelivery(sessionId);
     }

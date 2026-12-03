@@ -24,6 +24,7 @@ set -eu
 
 command -v node >/dev/null 2>&1 || { printf 'skip: node not found\n'; exit 0; }
 command -v python3 >/dev/null 2>&1 || { printf 'skip: python3 not found\n'; exit 0; }
+command -v ruby >/dev/null 2>&1 || fail "ruby is required to parse the dsh preset YAML"
 
 fm_skill_turn_init_fixtures fm-skill-turn-slice3
 
@@ -97,9 +98,6 @@ function mountPlugin(overrides = {}) {
     workerKind: 'ship',
     workspace: ws,
     taskId: 'dsh-task-1',
-    cachePath: path.join(tmpRoot, 's3-idx.json'),
-    extraRoots: [`ws=${path.join(ws, '.agents/skills')}`],
-    onlyRoots: true,
     ...overrides,
   });
   return handlers;
@@ -164,12 +162,7 @@ assert.ok(
 );
 
 // 1e. operatorHome is forwarded via --home so skills in operatorHome are discovered even with fake HOME
-const opHandlers = mountPlugin({
-  stateDir: path.join(stateDir, 'dsh-ophome'),
-  cachePath: path.join(tmpRoot, 's3-ophome-idx.json'),
-  onlyRoots: false,
-  extraRoots: [],
-});
+const opHandlers = mountPlugin({ stateDir: path.join(stateDir, 'dsh-ophome') });
 const opPreStep = opHandlers.get('agent/pre-step');
 const opMsg = { id: 'msg-op-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '/op-only run' }] };
 const opRes = await opPreStep(
@@ -356,7 +349,7 @@ assert.deepEqual(offerCalls.splice(0), ['select'], 'admitted offer must not rese
 // 1f4. A failed compaction reset is retried, and never lets selection run on stale history
 for (const failure of [1, 'throw']) {
   compactResult = failure;
-  emit({ type: 'compaction/done' });
+  emit({ type: 'compaction/end' });
   const blocked = await offerTurn(`f-${failure}`);
   assert.deepEqual(offerCalls.splice(0), ['compact', 'compact'], 'failed reset is retried and select is withheld');
   assert.ok(blocked.messages[0].content[0].text.includes('status="degraded"'), 'degraded notice expected');
@@ -377,7 +370,7 @@ const queuedHandlers = mountPlugin({
   },
 });
 for (let i = 0; i < 2; i += 1) {
-  queuedHandlers.get('session/event')({ header: { id: 'dsh-q-1' } }, { type: 'compaction/done' });
+  queuedHandlers.get('session/event')({ header: { id: 'dsh-q-1' } }, { type: 'compaction/end' });
 }
 const queuedMsg = { id: 'q1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] };
 const queuedDecision = await queuedHandlers.get('agent/pre-step')(
@@ -405,7 +398,7 @@ for (const [label, result] of [
   assert.equal(failed.messages[1], failMsg, `${label}: original message preserved`);
 }
 
-// 1g. Compaction ordering: compaction/start is ignored; compaction/done completes BEFORE next select starts
+// 1g. Compaction ordering: compaction/start is ignored; compaction/end completes BEFORE next select starts
 const order = [];
 const compactHandlers = mountPlugin({
   stateDir: path.join(stateDir, 'dsh-compact'),
@@ -425,7 +418,7 @@ const cOnEvent = compactHandlers.get('session/event');
 cOnEvent({ header: { id: 'dsh-c-1' } }, { type: 'compaction/start' });
 assert.deepEqual(order, [], 'compaction/start must not trigger compact reset');
 
-cOnEvent({ header: { id: 'dsh-c-1' } }, { type: 'compaction/done' });
+cOnEvent({ header: { id: 'dsh-c-1' } }, { type: 'compaction/end' });
 await cPreStep(
   {
     agent: { id: 'dsh-c-1', session: { header: { origin: 'user', delegationDepth: 0 } } },
@@ -480,7 +473,7 @@ pass "S3-A .dsh/fm-zero-ctx-skill-picker.mjs passes inline >14KB, subagent skip,
 # 2. bin/fm-dsh.py: launch_patch, disable_preset_skills (hardlink-safe), resume() guard
 # ---------------------------------------------------------------------------
 python3 - "$ROOT" "$WS" "$TMP_ROOT" <<'PY'
-import importlib.util, io, json, os, pathlib, sys
+import importlib.util, io, json, os, pathlib, subprocess, sys
 from contextlib import redirect_stdout
 
 root, ws, tmp = sys.argv[1:4]
@@ -488,6 +481,11 @@ tmp_p = pathlib.Path(tmp)
 spec = importlib.util.spec_from_file_location("fm_dsh", pathlib.Path(root) / "bin/fm-dsh.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
+
+def load_yaml(path):
+    return json.loads(subprocess.check_output(
+        ["ruby", "-ryaml", "-rjson", "-e", "print JSON.generate(YAML.safe_load(File.read(ARGV[0])))", str(path)]
+    ))
 
 # 2a. launch_patch default vs opted-in
 base = mod.launch_patch("deepseek-chat", "default", ws, tmp_p / "dsh", "")
@@ -518,6 +516,10 @@ orig_text = (
     "  name: '@dsh/keep-me'\n"
 )
 orig_yml.write_text(orig_text, encoding="utf-8")
+disabled_rows = [
+    {**row, "disabled": True} if row["id"] in ("skill-filesystem", "tool-skill", "skill-search") else row
+    for row in load_yaml(orig_yml)
+]
 prof_yml = prof_dir / "agent.cordis.yml"
 os.link(orig_yml, prof_yml)
 assert os.stat(orig_yml).st_ino == os.stat(prof_yml).st_ino
@@ -526,9 +528,7 @@ patched = mod.disable_preset_skills(tmp_p / "dsh-prof-nm")
 assert patched == 1, f"expected 1 patched file, got {patched}"
 assert os.stat(orig_yml).st_ino != os.stat(prof_yml).st_ino, "must break hardlink before writing"
 assert orig_yml.read_text(encoding="utf-8") == orig_text, "operator file must remain untouched"
-prof_text = prof_yml.read_text(encoding="utf-8")
-assert prof_text.count("disabled: true") == 3, f"expected 3 disabled rows, got:\n{prof_text}"
-assert "keep-me\n  name: '@dsh/keep-me'\n" in prof_text, "unrelated plugin must stay enabled"
+assert load_yaml(prof_yml) == disabled_rows, "only the skill rows must be disabled"
 assert mod.disable_preset_skills(tmp_p / "dsh-prof-nm") == 0, "second run must be idempotent"
 
 # 2c. resume() toggles skill_picker in place
@@ -573,7 +573,7 @@ nm = gen_root / "dsh" / "profiles" / "dsh-tui" / "node_modules" / "@dsh" / "pres
 nm.mkdir(parents=True)
 (nm / "agent.cordis.yml").write_text(orig_text, encoding="utf-8")
 assert mod.disable_preset_skills(gen_root / "dsh" / "profiles" / "dsh-tui" / "node_modules") == 1
-assert (nm / "agent.cordis.yml").read_text(encoding="utf-8").count("disabled: true") == 3
+assert load_yaml(nm / "agent.cordis.yml") == disabled_rows
 
 buf2 = io.StringIO()
 with redirect_stdout(buf2):
@@ -590,7 +590,7 @@ buf3 = io.StringIO()
 with redirect_stdout(buf3):
     mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=sp)
 assert buf3.getvalue().strip() == str(gen_root), f"toggle on must resume in place, got {buf3.getvalue()!r}"
-assert (nm / "agent.cordis.yml").read_text(encoding="utf-8").count("disabled: true") == 3
+assert load_yaml(nm / "agent.cordis.yml") == disabled_rows
 assert (sess_dir / "session.v1.jsonl").is_file(), "session log must be preserved"
 on_binding = json.loads(binding_path.read_text())
 assert on_binding["skill_picker_enabled"] is True and on_binding["skill_picker"] == sp
@@ -626,7 +626,7 @@ assert (nm / "agent.cordis.yml").read_text(encoding="utf-8") == orig_text, "inte
 binding_path.write_text(json.dumps({**json.loads(binding_path.read_text()), "skill_picker_enabled": True, "skill_picker": sp, "preset_skills_reversible": True}), encoding="utf-8")
 with redirect_stdout(io.StringIO()):
     mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=sp)
-assert (nm / "agent.cordis.yml").read_text(encoding="utf-8").count("disabled: true") == 3
+assert load_yaml(nm / "agent.cordis.yml") == disabled_rows
 for backup in gen_root.rglob("*.fm-orig"):
     backup.unlink()
 
