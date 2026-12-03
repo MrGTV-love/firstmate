@@ -443,7 +443,11 @@ def end_owned_children(table, threads):
         for child in children:
             end_child(child)
         if table is not None:
-            for pid, row in table.read().items():
+            try:
+                rows = table.read()
+            except tree["SampleError"]:
+                rows = {}
+            for pid, row in rows.items():
                 if row[0] == os.getpid() and not row[3]:
                     try:
                         os.kill(pid, signal.SIGKILL)
@@ -787,10 +791,7 @@ def run(root, duration=None, ready=None, *, process_source=None):
             if child is not None:
                 end_child(child)
                 stream.close()
-            try:
-                end_owned_children(table, (verdict, scan))
-            except tree["SampleError"]:
-                pass
+            end_owned_children(table, (verdict, scan))
             if scan is not None and scan.rows is not None:
                 finish_scan()
             observed = time.time()
