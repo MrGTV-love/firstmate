@@ -496,6 +496,7 @@ const sessions = path.join(stateDir, 'skill-picker-sessions');
 const sessionFile = path.join(sessions, fs.readdirSync(sessions).find((f) => f.endsWith('.json')));
 const lowered = { FM_TEST_SEAM: '1', FM_SKILL_MAX_TURNS: '2' };
 assert.equal(select('u1', 'plain u1', [], lowered).status, 2, 'an over-window turn must not replay');
+assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(sessionFile, 'utf8')).turns_by_id), ['u2', 'u3'], 'a conflicting request must persist the trimmed window');
 assert.equal(select('u3', 'plain u3', [], lowered).status, 0);
 assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(sessionFile, 'utf8')).turns_by_id), ['u2', 'u3']);
 

@@ -328,6 +328,8 @@ function writeHandoffPayloadAtomic(handoffDir, renderedContext) {
   return `<!-- tc-zero-ctx-skill-inject:${nonce} -->`;
 }
 
+const trimmedSessions = new WeakSet();
+
 function trimReplayWindow(session) {
   while (session.turn_order.length > MAX_RETAINED_TURNS) {
     const evicted = session.turn_order.shift();
@@ -336,6 +338,7 @@ function trimReplayWindow(session) {
       session.evicted_turn_hashes[evicted] = oldRec.request_sha256;
     }
     delete session.turns_by_id[evicted];
+    trimmedSessions.add(session);
   }
 }
 
@@ -746,6 +749,7 @@ export async function selectTurn(req, opts = {}) {
           priorRecord.doorbell_sha256 === doorbellHash &&
           (priorRecord.record_unopened === true || req.request_identity_unopened === true)));
     if ((priorRecord && !matchesPrior) || evictedHash !== null) {
+      if (trimmedSessions.has(session)) writeSessionStateAtomic(sessionFile, session);
       return {
         status: 'conflict',
         reason: evictedHash !== null ? 'turn_id_evicted_from_replay_window' : 'turn_id_reused_with_modified_base_request',
