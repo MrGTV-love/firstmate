@@ -1,0 +1,63 @@
+== idempotent start with unchanged code
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 13621, "run_id": "f9d54d747f8648c7a19d8348c3e39492", "started_at": 1796274388.4581041, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 13621, "run_id": "f9d54d747f8648c7a19d8348c3e39492", "started_at": 1796274388.4581041, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 13621, "run_id": "f9d54d747f8648c7a19d8348c3e39492", "started_at": 1796274388.4581041, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 13621, "run_id": "f9d54d747f8648c7a19d8348c3e39492", "started_at": 1796274388.4581041, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+same owner kept
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 13621, "run_id": "f9d54d747f8648c7a19d8348c3e39492", "started_at": 1796274388.4581041, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+still running after a quota tick with unchanged code
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 13621, "run_id": "f9d54d747f8648c7a19d8348c3e39492", "started_at": 1796274388.4581041, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 13621, "run_id": "f9d54d747f8648c7a19d8348c3e39492", "started_at": 1796274388.4581041, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "stopped"} 
+fm-proc-info.py changed -> owner 13621 exited after 11.9s, owner actions ['start', 'code-rollover']
+$ fm-github-accounting.py status  -> rc=0 {"state": "stopped"} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 39972, "run_id": "a9024a9f91b94411a72cecbc66c31a9f", "started_at": 1796274418.9063208, "code_sha256": "91a67937fd018800497363a1e2460f57ac4df2be8f0ba35296e6e80567a2ea5b"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 39972, "run_id": "a9024a9f91b94411a72cecbc66c31a9f", "started_at": 1796274418.9063208, "code_sha256": "91a67937fd018800497363a1e2460f57ac4df2be8f0ba35296e6e80567a2ea5b"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "stopped"} 
+fm-github-accounting.py changed -> owner 39972 exited after 15.1s, owner actions ['start', 'code-rollover']
+$ fm-github-accounting.py status  -> rc=0 {"state": "stopped"} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 54809, "run_id": "fce8a8efc4614429bdc3d93b085c871f", "started_at": 1796274434.250728, "code_sha256": "31d57e1917871b86601b47b4f40b592e8c651988e0a8a7e3e41a663bde199e0a"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 54809, "run_id": "fce8a8efc4614429bdc3d93b085c871f", "started_at": 1796274434.250728, "code_sha256": "31d57e1917871b86601b47b4f40b592e8c651988e0a8a7e3e41a663bde199e0a"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "stopped"} 
+fm-proc-budget-tree.py changed -> owner 54809 exited after 15.1s, owner actions ['start', 'code-rollover']
+$ fm-github-accounting.py status  -> rc=0 {"state": "stopped"} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 67347, "run_id": "bea988ef0b144bb5b925d0afe2c3d638", "started_at": 1796274449.6571, "code_sha256": "035d2ae4fa99037547c2831ba3f1ff1ba72df79be88cfa7278f811277fea0d89"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 67347, "run_id": "bea988ef0b144bb5b925d0afe2c3d638", "started_at": 1796274449.6571, "code_sha256": "035d2ae4fa99037547c2831ba3f1ff1ba72df79be88cfa7278f811277fea0d89"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "stopped"} 
+fm-duration.py changed -> owner 67347 exited after 15.1s, owner actions ['start', 'code-rollover']
+
+== start replaces a live owner whose digest differs (before its tick)
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 85120, "run_id": "133a30385ff04a39bede7e8fe9d8698e", "started_at": 1796274464.9780748, "code_sha256": "7fabefed7f9c0f97f34b97ce77df381a80d0fbca90404970dc85cce687607d77"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 85120, "run_id": "133a30385ff04a39bede7e8fe9d8698e", "started_at": 1796274464.9780748, "code_sha256": "7fabefed7f9c0f97f34b97ce77df381a80d0fbca90404970dc85cce687607d77"} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 86334, "run_id": "c23f2d15707f49b280cbdd239d2ec491", "started_at": 1796274466.129354, "code_sha256": "de5d7ec2ad43b68fa598a97ebf00e83c9fca105fc03eb9f0326695474183ed99"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 86334, "run_id": "c23f2d15707f49b280cbdd239d2ec491", "started_at": 1796274466.129354, "code_sha256": "de5d7ec2ad43b68fa598a97ebf00e83c9fca105fc03eb9f0326695474183ed99"} 
+replaced: 85120 -> 86334 old owner actions ['start', 'stop']
+
+== sibling removed: skipped, owner rolls over; main script unreadable for a starter does not stop it
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+
+== synthetic owner.lock without code_sha256 held by another process is preserved
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 13588, "run_id": "synthetic"} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 13588, "run_id": "synthetic", "code_sha256": ""} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 13588, "run_id": "synthetic", "code_sha256": 5} 
+
+== foreground run with a leading option publishes the executed digest and rolls over
+$ fm-github-accounting.py status  -> rc=0 {"state": "stopped"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 87372, "run_id": "e19b0e09cba5461a8812f9aaf4ff9e3c", "started_at": 1796274467.442744, "code_sha256": "de5d7ec2ad43b68fa598a97ebf00e83c9fca105fc03eb9f0326695474183ed99"} 
+published digest matches executed files
+foreground owner exit 0 ['start', 'code-rollover']
+
+== runtime owner.log bounding on a live detached owner
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 2275, "run_id": "9a456627724a40bcb246f492b8651d58", "started_at": 1796274482.6479108, "code_sha256": "3c0f54a667a35e61e3cf3202174f945ed21349d94c17211efcc1ce96c1cdc9bc"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 2275, "run_id": "9a456627724a40bcb246f492b8651d58", "started_at": 1796274482.6479108, "code_sha256": "3c0f54a667a35e61e3cf3202174f945ed21349d94c17211efcc1ce96c1cdc9bc"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 2275, "run_id": "9a456627724a40bcb246f492b8651d58", "started_at": 1796274482.6479108, "code_sha256": "3c0f54a667a35e61e3cf3202174f945ed21349d94c17211efcc1ce96c1cdc9bc"} 
+owner.log 192014 -> 32768 bytes, newest kept, no NULs; owner fd 2 inode ['2660122520'], owner.log inode 2660122520, mode 0o600
+
+== adversarial: owner.log swapped for a symlink under a live owner
+owner exited, symlink target untouched (200000 bytes)
+$ fm-github-accounting.py start  -> rc=1  fm-github-accounting: operation unavailable (check owner status/state permissions)
+$ fm-github-accounting.py status  -> rc=1  fm-github-accounting: operation unavailable (check owner status/state permissions)
+$ fm-github-accounting.py start  -> rc=1  fm-github-accounting: operation unavailable (check owner status/state permissions)
+FIFO owner.log refused without hanging
+$ fm-github-accounting.py start  -> rc=1  fm-github-accounting: operation unavailable (check owner status/state permissions)
+PASS

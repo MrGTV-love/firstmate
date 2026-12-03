@@ -1,0 +1,10 @@
+round 0 native: 3.29s CPU incl. reaped children, 32 scans -> 102.8 ms/scan
+round 0 ps: 3.28s CPU incl. reaped children, 32 scans -> 102.6 ms/scan
+round 1 ps: 2.87s CPU incl. reaped children, 32 scans -> 89.7 ms/scan
+round 1 native: 3.02s CPU incl. reaped children, 32 scans -> 94.4 ms/scan
+round 2 native: 2.95s CPU incl. reaped children, 32 scans -> 92.2 ms/scan
+round 2 ps: 2.80s CPU incl. reaped children, 32 scans -> 87.6 ms/scan
+round 3 ps: 2.74s CPU incl. reaped children, 32 scans -> 85.5 ms/scan
+round 3 native: 2.84s CPU incl. reaped children, 32 scans -> 88.7 ms/scan
+native: median 93.3 ms CPU per scan over 4 rounds
+ps: median 88.6 ms CPU per scan over 4 rounds

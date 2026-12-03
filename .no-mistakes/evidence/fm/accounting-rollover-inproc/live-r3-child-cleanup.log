@@ -1,0 +1,29 @@
+== S9a hung custom ps (CPU sampler's ps hangs too): stop completes, no child left
+{"state": "stopped"}
+  stop took 0.19s
+  spawned 2 stuck process(es):
+  pid 27779 gone
+  pid 29550 gone
+== S9b ps leader exits, descendant holds its pipe (normal helpers)
+{"state": "stopped"}
+  stop took 0.12s
+  spawned 2 stuck process(es):
+  pid 37057 gone
+  pid 38436 gone
+== S9c same with fm-proc-info.py unloadable (ps fallback, no native table)
+{"state": "stopped"}
+  stop took 0.18s
+  spawned 2 stuck process(es):
+  pid 44806 gone
+  pid 46201 gone
+== S9d unloadable helper + system ps: owner still records callers via ps
+  rc=0
+  ['sh', 'gh-axi', 'issue'] ps-command-line-projection
+fm-github-accounting: operation unavailable (check owner status/state permissions)
+.nm-lab/s7.sh: line 36: 53187 Terminated: 15          ( exec $L/callers/gh-axi issue ) > /dev/null 2>&1
+== S9e hung gh-axi quota child (with descendant) is killed by stop
+{"state": "stopped"}
+  stop took 1.10s
+  spawned 2 stuck process(es):
+  pid 59080 gone
+  pid 59093 gone

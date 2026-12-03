@@ -1,0 +1,35 @@
+== host scope root selection
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 33210, "run_id": "0287641707204bed80d6b507bb9c7b78", "started_at": 1796274513.3376892, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+host scope + XDG_STATE_HOME -> xdg/firstmate/github-accounting
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 34233, "run_id": "021bddc2877149c08b42354cdadbab59", "started_at": 1796274514.525656, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+host scope, no XDG, empty override -> fakehome/.local/state/firstmate/github-accounting
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 35376, "run_id": "f6f65b5d338d4bd8a9c215a6ce352dce", "started_at": 1796274515.756997, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+host scope + FM_STATE_OVERRIDE wins -> ovr/github-accounting
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 36265, "run_id": "e1c2aeff9d844129b5243da3208de31d", "started_at": 1796274516.947828, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+default layout -> fmhome/state/github-accounting
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+
+== hung/exited ps leaves a descendant holding its pipe; stop must end it
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 37203, "run_id": "beac5f24478744bfad59bd5a6af965a6", "started_at": 1796274518.139772, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+normal helpers -> stop took 0.81s, descendant 37298 ended
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 38160, "run_id": "3852c3542da34391ad4e9e1614413567", "started_at": 1796274519.339537, "code_sha256": "edbe502b2690f2236efc3b869b89a70651afd9d0cd2950bf6d9e73229185c1ad"} 
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+unloadable fm-proc-info.py -> stop took 0.86s, descendant 38278 ended
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 39019, "run_id": "ff019b237b754e30b533511468944e7e", "started_at": 1796274520.553704, "code_sha256": "edbe502b2690f2236efc3b869b89a70651afd9d0cd2950bf6d9e73229185c1ad"} 
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+unloadable fm-proc-info.py and budget tree table -> stop took 0.80s, descendant 39125 ended
+
+== hung gh-axi quota request with a descendant; stop must end the group
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 40177, "run_id": "450b6cfa36d24fc78b0f429113dcba60", "started_at": 1796274521.70613, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+quota descendant alive after stop: True
+
+== unloadable helper: scans keep recording via ps
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 43673, "run_id": "096da2bcb90849d8bf4bef0e74b83670", "started_at": 1796274524.911337, "code_sha256": "edbe502b2690f2236efc3b869b89a70651afd9d0cd2950bf6d9e73229185c1ad"} 
+argv_source ps-command-line-projection ['bash', 'gh', 'pr', 'list']
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+PASS

@@ -1,0 +1,41 @@
+ps scan: 91.8 ms CPU/scan, 92.7 ms wall/scan, 1027 processes (mean of 30)
+in-process Darwin scan: 81.4 ms CPU/scan, 82.2 ms wall/scan, 1026 processes (mean of 30)
+parity on 1012 common live pids: ppid/start mismatches = 0
+ps scan: 93.9 ms CPU/scan, 94.2 ms wall/scan, 1022 processes (mean of 30)
+in-process Darwin scan: 83.8 ms CPU/scan, 86.3 ms wall/scan, 1029 processes (mean of 30)
+parity on 1019 common live pids: ppid/start mismatches = 0
+repeat 1 ps: 75.6 ms CPU/scan
+repeat 1 darwin: 99.5 ms CPU/scan
+repeat 2 ps: 91.8 ms CPU/scan
+repeat 2 darwin: 96.2 ms CPU/scan
+         5450486 function calls in 1.692 seconds
+
+   Ordered by: internal time
+   List reduced from 27 to 8 due to restriction <8>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+   740325    0.566    0.000    1.090    0.000 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X3F98A74CGE7GV9D57NKKX/bin/fm-proc-info.py:177(shown)
+       10    0.488    0.049    1.692    0.169 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X3F98A74CGE7GV9D57NKKX/bin/fm-github-accounting.py:593(darwin_process_table)
+   740415    0.304    0.000    0.411    0.000 /Users/charlesabrooker/.pyenv/versions/3.13.6/lib/python3.13/ctypes/__init__.py:49(create_string_buffer)
+   740325    0.077    0.000    0.077    0.000 {method 'decode' of 'bytes' objects}
+  1480830    0.074    0.000    0.074    0.000 {built-in method builtins.isinstance}
+    62833    0.042    0.000    0.042    0.000 {method 'split' of 'bytes' objects}
+   772056    0.039    0.000    0.039    0.000 {built-in method builtins.len}
+   740415    0.033    0.000    0.033    0.000 {built-in method sys.audit}
+
+
+
+== hung gh-axi (leader still running) with a descendant; stop ends the group
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 86584, "run_id": "125f850991074e93bbca67577b9a5d63", "started_at": 1796274563.163936, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+quota descendant 86720 ended by stop
+interleaved x60 ps: median 93.4 ms CPU/scan, mean 85.9
+interleaved x60 darwin: median 98.4 ms CPU/scan, mean 92.1
+1008 processes, 73764 projected argv words per scan; five largest argv: [10899, 10198, 9889, 9828, 9591]
+shown() alone on 73764 words: 49.3 ms CPU
+interleaved x60 ps: median 77.0 ms CPU/scan, mean 81.2
+interleaved x60 darwin (as committed): median 93.9 ms CPU/scan, mean 94.5
+interleaved x60 darwin (escape once per argument, scratch variant): median 54.6 ms CPU/scan, mean 54.6
+variant vs committed rows: 3039 identical, 1 different (live process churn included)
+live owner 40s, native: total CPU (owner + reaped children) 3.86s over 40 scans, failures 0
+live owner 40s, ps: total CPU (owner + reaped children) 3.44s over 40 scans, failures 0

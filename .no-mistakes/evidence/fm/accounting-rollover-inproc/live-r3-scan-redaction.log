@@ -1,0 +1,36 @@
+== S7 live Darwin in-process scan: gh callers under hostile ancestors
+db contains private/secret : False
+db contains secret-title : False
+db contains arg-secret : False
+db contains env-secret : False
+db contains secret-two : False
+db contains q-secret : False
+db contains secret-FIVE : False
+db contains secret.sh : False
+caller: ['sh', 'gh-axi', 'api', 'rate_limit', '--field', '[REDACTED]'] darwin-kern-procargs2
+   anc ['worker', '[REDACTED]', '[REDACTED]', '[REDACTED]']
+   anc ['Python', '[REDACTED]', '[REDACTED]']
+   anc ['bash', 's5.sh']
+caller: ['sh', 'gh-axi', 'api', 'graphql', '-f', '[REDACTED]'] darwin-kern-procargs2
+   anc ['sh', '-c', '[REDACTED]', '[REDACTED]', '[REDACTED]', '[REDACTED]']
+   anc ['Python', '[REDACTED]', '[REDACTED]']
+   anc ['bash', 's5.sh']
+caller: ['sh', 'gh-axi', 'pr', 'list', '--repo', '[REDACTED]', '--body', '[REDACTED]'] darwin-kern-procargs2
+   anc ['tab', '[REDACTED]', '[REDACTED]', '[REDACTED]', '[REDACTED]', '[REDACTED]']
+   anc ['Python', '[REDACTED]', '[REDACTED]']
+   anc ['bash', 's5.sh']
+caller: ['sh', 'gh-axi', 'issue', 'list'] darwin-kern-procargs2
+   anc []
+   anc ['Python', '[REDACTED]', '[REDACTED]']
+   anc ['bash', 's5.sh']
+caller: ['sh', 'gh-axi', 'run', 'list', '--json', '[REDACTED]'] darwin-kern-procargs2
+   anc ['bash', '[REDACTED]', '[REDACTED]', '[REDACTED]']
+   anc ['Python', '[REDACTED]', '[REDACTED]']
+   anc ['bash', 's5.sh']
+(1 unrelated host caller row omitted)
+foreign-uid ancestor pid 1 projected as ['(launchd)']
+ancestor with 120x1000-byte args: read in full -> argv entries 124 all redacted: {'[REDACTED]', '-c'}
+foreign-uid ancestor pid 1 projected as ['(launchd)']
+foreign-uid ancestor pid 1 projected as ['(launchd)']
+foreign-uid ancestor pid 1 projected as ['(launchd)']
+foreign-uid ancestor pid 1 projected as ['(launchd)']

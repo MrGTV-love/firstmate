@@ -1,0 +1,26 @@
+== S8 runtime owner.log bounding while the owner runs (no restart)
+before: 240000 bytes, inode 2660453816
+p76868 f2 n/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X3F98A74CGE7GV9D57NKKX/.nm-lab/e/state/github-accounting/owner.log 
+after 16s: 32768 bytes, inode 2660464580; NUL bytes:        0
+fd 2 of owner now:
+p76868 f2 i2660464580 
+owner still running
+== S9 symlink / non-regular owner.log refused at start (adversarial)
+fm-github-accounting: operation unavailable (check owner status/state permissions)
+start rc=1 victim size=0
+fm-github-accounting: operation unavailable (check owner status/state permissions)
+fifo start rc=1
+== S10 hung ps / ps whose leader exits leaving a descendant on its pipe: stop leaves nothing behind
+leaked before stop: 2
+{"state": "stopped"}
+leaked after stop: 0
+hung ps procs before stop: 4
+{"state": "stopped"}
+stop took 0s; remaining: 0
+== S11 host scope state root
+[XDG=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X3F98A74CGE7GV9D57NKKX/.nm-lab/e/xdg OV=]: xdg/firstmate/github-accounting/owner.lock
+[XDG= OV=]: home/.local/state/firstmate/github-accounting/owner.lock
+[XDG=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X3F98A74CGE7GV9D57NKKX/.nm-lab/e/xdg OV=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8X3F98A74CGE7GV9D57NKKX/.nm-lab/e/ov]: ov/github-accounting/owner.lock
+default (no host scope): fmhome/state/github-accounting/owner.lock
+== S12 main script unreadable at run start -> no digest; owner rolls over once readable
+(unreadable-at-start covered by test_script_unreadable_at_startup_rolls_over_once_readable)

@@ -9,13 +9,17 @@ test_concurrent_starts_share_one_owner (__main__.ObserverTests.test_concurrent_s
 test_darwin_argv_larger_than_the_scan_buffer_is_read_in_full (__main__.ObserverTests.test_darwin_argv_larger_than_the_scan_buffer_is_read_in_full) ... ok
 test_darwin_empty_argv0_never_exposes_the_environment (__main__.ObserverTests.test_darwin_empty_argv0_never_exposes_the_environment) ... ok
 test_darwin_exec_in_place_after_several_scans_is_recorded (__main__.ObserverTests.test_darwin_exec_in_place_after_several_scans_is_recorded) ... ok
+test_darwin_foreign_uid_falls_back_to_comm_even_for_root (__main__.ObserverTests.test_darwin_foreign_uid_falls_back_to_comm_even_for_root) ... ok
 test_darwin_inproc_process_table_parity_and_ps_fallback (__main__.ObserverTests.test_darwin_inproc_process_table_parity_and_ps_fallback) ... ok
 test_darwin_reused_pid_does_not_lend_its_argv_to_the_earlier_process (__main__.ObserverTests.test_darwin_reused_pid_does_not_lend_its_argv_to_the_earlier_process) ... ok
+test_darwin_tab_and_newline_argv_labels_are_redacted_in_ancestors (__main__.ObserverTests.test_darwin_tab_and_newline_argv_labels_are_redacted_in_ancestors) ... ok
 test_detached_failure_reaches_the_owner_log (__main__.ObserverTests.test_detached_failure_reaches_the_owner_log) ... ok
 test_diagnostics_written_during_a_runtime_log_trim_are_kept (__main__.ObserverTests.test_diagnostics_written_during_a_runtime_log_trim_are_kept) ... ok
 test_end_row_keeps_a_process_row_when_its_caller_is_short_lived (__main__.ObserverTests.test_end_row_keeps_a_process_row_when_its_caller_is_short_lived) ... ok
 test_end_row_keeps_a_process_row_when_its_last_row_would_expire_first (__main__.ObserverTests.test_end_row_keeps_a_process_row_when_its_last_row_would_expire_first) ... ok
 test_failing_table_read_still_completes_owner_cleanup (__main__.ObserverTests.test_failing_table_read_still_completes_owner_cleanup) ... ok
+test_foreground_run_executes_the_bytes_whose_digest_it_publishes (__main__.ObserverTests.test_foreground_run_executes_the_bytes_whose_digest_it_publishes) ... ok
+test_foreground_run_with_leading_option_executes_published_bytes (__main__.ObserverTests.test_foreground_run_with_leading_option_executes_published_bytes) ... ok
 test_helper_swapped_only_while_loading_rolls_over_before_any_scan (__main__.ObserverTests.test_helper_swapped_only_while_loading_rolls_over_before_any_scan) ... ok
 test_helper_swapped_only_while_reloading_rolls_over_on_the_next_tick (__main__.ObserverTests.test_helper_swapped_only_while_reloading_rolls_over_on_the_next_tick) ... ok
 test_helper_without_tree_rows_leaves_the_cpu_sample_to_ps (__main__.ObserverTests.test_helper_without_tree_rows_leaves_the_cpu_sample_to_ps) ... ok
@@ -25,6 +29,7 @@ test_injected_tables_filter_script_identity_and_ancestor_cycles (__main__.Observ
 test_interpreter_flags_keep_script_names_and_withhold_payloads (__main__.ObserverTests.test_interpreter_flags_keep_script_names_and_withhold_payloads) ... ok
 test_live_caller_keeps_joinable_rows_across_retention_and_departure (__main__.ObserverTests.test_live_caller_keeps_joinable_rows_across_retention_and_departure) ... ok
 test_malformed_quota_is_unavailable_not_zero (__main__.ObserverTests.test_malformed_quota_is_unavailable_not_zero) ... ok
+test_native_argument_labels_with_whitespace_are_redacted (__main__.ObserverTests.test_native_argument_labels_with_whitespace_are_redacted) ... ok
 test_non_regular_owner_log_is_refused (__main__.ObserverTests.test_non_regular_owner_log_is_refused) ... ok
 test_nonempty_non_database_file_is_refused_unchanged (__main__.ObserverTests.test_nonempty_non_database_file_is_refused_unchanged) ... ok
 test_normal_stop_writes_a_process_row_and_no_end_for_a_listed_caller (__main__.ObserverTests.test_normal_stop_writes_a_process_row_and_no_end_for_a_listed_caller) ... ok
@@ -33,6 +38,7 @@ test_owner_log_is_trimmed_to_its_newest_bytes_at_launch (__main__.ObserverTests.
 test_process_table_is_scanned_about_once_a_second (__main__.ObserverTests.test_process_table_is_scanned_about_once_a_second) ... ok
 test_prune_keeps_only_the_latest_process_row_of_the_same_ended_identity (__main__.ObserverTests.test_prune_keeps_only_the_latest_process_row_of_the_same_ended_identity) ... ok
 test_ps_hung_for_the_cpu_sampler_too_leaves_quota_and_stop_working (__main__.ObserverTests.test_ps_hung_for_the_cpu_sampler_too_leaves_quota_and_stop_working) ... ok
+test_ps_selection_follows_changes_inside_an_unchanged_path (__main__.ObserverTests.test_ps_selection_follows_changes_inside_an_unchanged_path) ... ok
 test_quiet_ps_is_killed_and_does_not_stop_the_quota_stream (__main__.ObserverTests.test_quiet_ps_is_killed_and_does_not_stop_the_quota_stream) ... ok
 test_quiet_quota_request_is_killed_and_the_next_tick_sends_a_new_one (__main__.ObserverTests.test_quiet_quota_request_is_killed_and_the_next_tick_sends_a_new_one) ... ok
 test_quota_request_still_using_cpu_is_not_killed (__main__.ObserverTests.test_quota_request_still_using_cpu_is_not_killed) ... ok
@@ -57,6 +63,7 @@ test_unloadable_proc_info_helper_still_ends_hung_children_at_exit (__main__.Obse
 test_zero_size_database_is_treated_as_new (__main__.ObserverTests.test_zero_size_database_is_treated_as_new) ... ok
 
 ----------------------------------------------------------------------
-Ran 57 tests in 126.100s
+Ran 63 tests in 135.402s
 
 OK
+exit=0

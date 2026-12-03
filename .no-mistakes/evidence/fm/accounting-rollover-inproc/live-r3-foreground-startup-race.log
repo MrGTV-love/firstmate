@@ -1,0 +1,12 @@
+== S4a foreground run, leading option order, script replaced right after Python loads it
+status after replace (owner should have exited/rolled): {"state": "stopped"}
+start 9603021bf772
+code-rollover -
+(old script digest was embedded? executed bytes were pre-swap; not published digest of new bytes)
+== S4b unreadable main script at run start: no code_sha256, run still works
+(python cannot execute an unreadable script directly; covered by test_script_unreadable_at_startup_rolls_over_once_readable)
+== S5 code changed during database setup before ready -> start retries, final owner has current digest
+start -> {"state": "running", "pid": 88394, "run_id": "4c6da91bc36846418005bc1daf6fe359", "started_at": 1796277043.0316968, "code_sha256": "f93b4c5d5de0c667266eeca54405a6b25ab82bf28e3a43baa950fa8691d6ca44"}
+FINAL_OWNER_RUNS_CURRENT_CODE
+fm-github-accounting: busy (owner lock held); retry
+{"state": "stopped"}

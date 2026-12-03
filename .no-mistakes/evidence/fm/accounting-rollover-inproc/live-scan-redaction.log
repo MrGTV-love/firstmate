@@ -1,0 +1,39 @@
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 56931, "run_id": "e0d065d26680463589a66be68e5af005", "started_at": 1796274324.7482932, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 56931, "run_id": "e0d065d26680463589a66be68e5af005", "started_at": 1796274324.7482932, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+digest matches independent SHA-256 over 4 files
+
+== plain gh caller on native scan, >64 KiB argv, secrets in arguments
+{"argv": ["bash", "gh", "pr", "view", "--body", "[REDACTED]", "[REDACTED]", "[REDACTED]"], "argv_source": "darwin-kern-procargs2"}
+
+== ancestor with spaced argv[0] containing a slash, and spaced script path
+spaced argv0 -> ancestor argv ['worker', '[REDACTED]', '-c', '[REDACTED]', '[REDACTED]', '[REDACTED]'] | caller ['bash', 'gh', 'api'] darwin-kern-procargs2
+spaced script -> ancestor argv ['bash', 'foo', '[REDACTED]'] | caller ['bash', 'gh', 'issue', 'list'] darwin-kern-procargs2
+tab/newline argv0 -> ancestor argv ['worker', '[REDACTED]', '[REDACTED]', '-c', '[REDACTED]', '[REDACTED]', '[REDACTED]', '[REDACTED]'] | caller ['bash', 'gh', 'repo', 'view'] darwin-kern-procargs2
+empty argv0 -> ancestor argv [] | caller ['bash', 'gh', 'run', 'list'] darwin-kern-procargs2
+no secret / free text / environment token present in any persisted process record
+
+== FORCE_PS and custom ps
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 61433, "run_id": "71fae14e255c4b8498cb75726d34d22a", "started_at": 1796274329.9585679, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 61433, "run_id": "71fae14e255c4b8498cb75726d34d22a", "started_at": 1796274329.9585679, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+FORCE_PS=1 -> ps-command-line-projection
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 64456, "run_id": "151ba94f22a146f5a594cb0983bd6eba", "started_at": 1796274333.2053492, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 64456, "run_id": "151ba94f22a146f5a594cb0983bd6eba", "started_at": 1796274333.2053492, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+FORCE_PS=0 -> darwin-kern-procargs2
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 66458, "run_id": "16fc81d6a37f4f86b4f2476b0f00b9df", "started_at": 1796274336.3949661, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+$ fm-github-accounting.py status  -> rc=0 {"state": "running", "pid": 66458, "run_id": "16fc81d6a37f4f86b4f2476b0f00b9df", "started_at": 1796274336.3949661, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+FORCE_PS empty -> darwin-kern-procargs2
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+
+== PATH changes under a live owner: earlier dir gains / loses a custom ps
+$ fm-github-accounting.py start  -> rc=0 {"state": "running", "pid": 69482, "run_id": "fed103fb9532417faebe3a8b81a720ff", "started_at": 1796274339.5556989, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"} 
+no custom ps -> darwin-kern-procargs2
+custom ps created -> ps-command-line-projection
+custom ps chmod -x -> darwin-kern-procargs2
+custom ps chmod +x -> ps-command-line-projection
+custom ps removed -> darwin-kern-procargs2
+$ fm-github-accounting.py stop  -> rc=0 {"state": "stopped"} 
+quota statuses: ['observed']
+PASS

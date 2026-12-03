@@ -1,0 +1,17 @@
+== S1 start idempotent, digest == independent sha
+{"state": "running", "pid": 2203, "run_id": "e46f5e959d4441df83ffa403d518903f", "started_at": 1796275376.6672251, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"}
+SAME_OWNER
+DIGEST_MATCHES_INDEPENDENT
+== S2 sibling edited under a live owner -> clean code-rollover within a 15s tick
+owner exited after ~16s
+{'action': 'start', 'run_id': 'e46f5e959d4441df83ffa403d518903f'}
+{'action': 'code-rollover', 'run_id': 'e46f5e959d4441df83ffa403d518903f'}
+== S3 start launches new owner for new code; synthetic lock w/o digest preserved
+{"state": "running", "pid": 21535, "run_id": "1ee9d75d8936446998bb1fefd74bc22f", "started_at": 1796275392.064147, "code_sha256": "11af9ba82a63f14e8dd88f30da17037e7170a403c7efddcbe5d8b327f1ae8c34"}
+NEW_DIGEST_PUBLISHED
+{"state": "running", "pid": 22832, "run_id": "10940c51e8494aad8ca32c6e8d979123", "started_at": 1796275393.206671, "code_sha256": "58c489f298e6ce2daa6f70eb38af43df448713f2f6773b57740f7e57a5ad3793"}
+REPLACED_ON_MAIN_EDIT
+{"state": "stopped"}
+== S4 option-order foreground run publishes executed digest; unreadable script
+{"state": "running", "pid": 23781, "run_id": "6468d85fdd284c82a2f4b7ed21436811", "started_at": 1796275394.38323, "code_sha256": "e7317f6b47e330a6519e325f78550279b02ebfe46721cf861b4829de682bf8b4"}
+-- rollover when script replaced right after load (foreground): publish digest only for executed bytes

@@ -1,0 +1,21 @@
+== S5 code changed during database setup, before ready: start retries; surviving owner runs current code
+digest before: 9603021bf7722ca9
+start -> {"state": "running", "pid": 21442, "run_id": "0e494e6e1b1e48f691686a779997ae4e", "started_at": 1796277064.241812, "code_sha256": "f93b4c5d5de0c667266eeca54405a6b25ab82bf28e3a43baa950fa8691d6ca44"}
+digest after edit: f93b4c5d5de0c667
+{"state": "stopped"}
+owner rows:
+  15a0a825 start 9603021bf7722ca9
+  15a0a825 code-rollover (no code_sha256)
+  0e494e6e start f93b4c5d5de0c667
+  0e494e6e stop (no code_sha256)
+== S4b main script unreadable when run() computes its digest -> no code_sha256, clean rollover once readable
+owner.lock while unreadable: {"state": "running", "pid": 25473, "run_id": "7740e8d0e92b45479ede167cbcbe6810", "started_at": 1796277067.619392}
+still running while unreadable? yes
+owner exited rc=0 after readable (+13s)
+  7740e8d0 start (no code_sha256)
+  7740e8d0 code-rollover (no code_sha256)
+== S4c helper swapped while the owner is loading it -> rolls over before any scan
+exited rc=0 in 1s
+  429daa75 start (no code_sha256)
+  429daa75 code-rollover (no code_sha256)
+{"failures": 0, "kind": "sampling", "max_gap_seconds": 0.0, "observed_at": 1796277098.0323288, "process_interval": 1.0, "run_id": "429daa7555384ea6a584fe7ab8f71b45", "scans": 0}

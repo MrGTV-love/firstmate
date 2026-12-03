@@ -1,0 +1,1 @@
+native caller 57000 ['bash', 'gh', 'pr', 'view', '--body', '[REDACTED]', '[REDACTED]', '[REDACTED]'] -> root-owned ancestor pid 1 recorded as ['(launchd)'] ancestor_end root

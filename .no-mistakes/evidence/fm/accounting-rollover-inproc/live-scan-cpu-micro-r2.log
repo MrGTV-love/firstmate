@@ -1,0 +1,2 @@
+interleaved x40 ps: median 66.4 ms CPU/scan (n=1010 procs)
+interleaved x40 native: median 66.2 ms CPU/scan (n=1010 procs)

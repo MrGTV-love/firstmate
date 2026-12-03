@@ -1,0 +1,20 @@
+== S6 runtime owner.log bounding on a live owner
+-rw-------@ 1 user  staff  0 Dec  2 23:51 .nm-lab/w/state/github-accounting/owner.log
+oversized: 183000 bytes, inode 2661424509
+after tick (+15s): 32768 bytes, inode 2661433901; first line: xxxxxxxxxx; last: diag-line-02999 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+owner fd2 -> p93838 f2 i2661433901 
+== now force the live owner to write to stderr: hold the DB locked past sqlite's wait
+owner exited? yes
+log: 32851 bytes; NUL bytes: 0; still holds trimmed tail: 1; tail:
+diag-line-02998 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+diag-line-02999 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+fm-github-accounting: operation unavailable (check owner status/state permissions)
+== S6b symlink / non-regular owner.log refused, target untouched
+fm-github-accounting: operation unavailable (check owner status/state permissions)
+start rc=1
+target: precious
+fm-github-accounting: operation unavailable (check owner status/state permissions)
+fifo start rc=1
+== S6c live owner whose owner.log is swapped for a symlink mid-run exits, target untouched
+owner alive after tick? no (+16s); target: precious
+fm-github-accounting: operation unavailable (check owner status/state permissions)

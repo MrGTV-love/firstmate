@@ -1,0 +1,18 @@
+== S1 start idempotent; code_sha256 == independent digest
+{"state": "running", "pid": 16503, "run_id": "33311c69f5cb4b27b674d527daaa9f7b", "started_at": 1796276987.964971, "code_sha256": "9603021bf7722ca9f3c32f1c53e602f17fee35e40acb2b5d579667590f18a866"}
+SAME_OWNER
+DIGEST_MATCHES_INDEPENDENT
+== S2 sibling edit under live owner -> code-rollover on next 15s tick
+owner gone after 15s: {"state": "stopped"}
+{'action': 'start'}
+{'action': 'code-rollover'}
+== S3 start launches new owner for current bytes; main edit replaces live owner
+{"state": "running", "pid": 35644, "run_id": "c7b3cfeb92eb4032bf194229ceed1079", "started_at": 1796277003.748759, "code_sha256": "f72489f492eb1b6d64456f9300302e647bc8b7f2f49bc8afdaae7b6a6fb57246"}
+NEW_OWNER_HAS_CURRENT_DIGEST
+{"state": "running", "pid": 37017, "run_id": "e13b7b351165496fadeadf8e8d27858e", "started_at": 1796277004.880182, "code_sha256": "84098772709ac70bbd094535788e5e7066a75210d5299c4b41cbee46f888aa8c"}
+REPLACED_ON_MAIN_EDIT
+REPLACEMENT_DIGEST_CURRENT
+{"state": "stopped"}
+== S3b synthetic owner.lock without code_sha256 is preserved
+{"state": "running", "pid": 38422, "run_id": "synthetic", "started_at": 1.0}
+rc=0

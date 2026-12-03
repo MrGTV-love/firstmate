@@ -1,0 +1,13 @@
+round 0 native: 1.55s CPU, 32 scans -> 48.4 ms/scan
+round 0 ps: 2.89s CPU, 32 scans -> 90.2 ms/scan
+round 1 ps: 3.20s CPU, 32 scans -> 99.9 ms/scan
+round 1 native: 1.76s CPU, 32 scans -> 55.0 ms/scan
+round 2 native: 1.85s CPU, 32 scans -> 58.0 ms/scan
+round 2 ps: 3.46s CPU, 32 scans -> 108.2 ms/scan
+round 3 ps: 3.43s CPU, 32 scans -> 107.2 ms/scan
+round 3 native: 1.74s CPU, 32 scans -> 54.4 ms/scan
+native: median 54.7 ms CPU per scan over 4 owners
+ps: median 103.5 ms CPU per scan over 4 owners
+micro interleaved x60 ps: median 94.7 ms, mean 95.1
+micro interleaved x60 darwin_process_table: median 47.3 ms, mean 47.6
+load: (18.99072265625, 16.1669921875, 16.2353515625)

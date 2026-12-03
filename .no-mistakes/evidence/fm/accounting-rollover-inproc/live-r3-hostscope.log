@@ -1,0 +1,48 @@
+== S10a host scope CLI: two homes share one owner under XDG_STATE_HOME
+{"state": "running", "pid": 95292, "run_id": "8a01b1f526184a8ea832489437579a7f", "started_at": 1796277536.7216609, "code_sha256": "9603021bf7722ca9f3c32f1c53e602f17fee35e40acb2b5d579667590f18a866"}
+{"state": "running", "pid": 95292, "run_id": "8a01b1f526184a8ea832489437579a7f", "started_at": 1796277536.7216609, "code_sha256": "9603021bf7722ca9f3c32f1c53e602f17fee35e40acb2b5d579667590f18a866"}
+observations.sqlite
+owner-log.lock
+owner.lock
+owner.log
+start.lock
+.nm-lab/w/homeA:
+
+.nm-lab/w/homeB:
+{"state": "stopped"}
+-- XDG unset -> ~/.local/state (disposable HOME)
+observations.sqlite
+owner-log.lock
+owner.lock
+owner.log
+start.lock
+{"state": "stopped"}
+-- FM_STATE_OVERRIDE wins over host scope
+observations.sqlite
+owner-log.lock
+owner.lock
+owner.log
+start.lock
+xdg2 untouched
+{"state": "stopped"}
+-- scope off (unset, and =0) -> per-home layout, prior files not migrated
+observations.sqlite
+owner-log.lock
+owner.lock
+owner.log
+start.lock
+{"state": "stopped"}
+observations.sqlite
+owner-log.lock
+owner.lock
+owner.log
+start.lock
+{"state": "stopped"}
+host-scope records start fresh: 2 owner rows (per-home DB still present: yes)
+== S10b real watcher + real owner under host scope (FM_STATE_OVERRIDE empty)
+owner under host-scope root: run=6419c85d pid=13053
+after several polls: run=6419c85d (unchanged=yes)
+per-home root created? no
+after kill -9: watcher restarted owner: run=164ba467 pid=27876
+wake queue: 0 lines
+{"state": "stopped"}

@@ -1,0 +1,10 @@
+== S8 process source selection (live owner scans a live gh-axi caller)
+default (system ps first on PATH) -> [('issue', 'darwin-kern-procargs2'), ('issue', 'darwin-kern-procargs2')]
+FORCE_PS=1 -> [('issue', 'ps-command-line-projection'), ('issue', 'ps-command-line-projection')]
+FORCE_PS=0 -> [('issue', 'darwin-kern-procargs2'), ('issue', 'darwin-kern-procargs2')]
+FORCE_PS='' -> [('issue', 'darwin-kern-procargs2'), ('issue', 'darwin-kern-procargs2')]
+custom ps first on PATH -> [('issue', 'ps-command-line-projection'), ('issue', 'ps-command-line-projection')]
+-- custom ps appears, then loses +x, in an earlier PATH dir while ONE owner keeps running (callers: issue=before, pr=after ps appears, run=after chmod -x)
+single owner -> [('issue', 'darwin-kern-procargs2'), ('pr', 'ps-command-line-projection'), ('run', 'darwin-kern-procargs2'), ('pr', 'ps-command-line-projection'), ('run', 'darwin-kern-procargs2'), ('issue', 'darwin-kern-procargs2')]
+
+(each caller shows two rows: first sighting + the normal-stop snapshot)
