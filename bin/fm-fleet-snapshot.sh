@@ -2395,6 +2395,7 @@ fi
 
 emit_home_input_file() {  # <dest-path> <backlog-json-file> <tasks-json-file>
   local dest=$1 backlog_file=$2 tasks_file=$3
+  case $dest in -*) dest=./$dest ;; esac
   if [ -L "$dest" ] || [ -d "$dest" ]; then
     echo "fm-fleet-snapshot: --emit-home-input target must not be a symlink or directory: $dest" >&2
     return 1

@@ -236,12 +236,17 @@ home_summary_refresh_once() {
   if [ "$producer_rc" -ne 0 ]; then
     producer_error=$(tail -n 1 "$HOME_SUMMARY_ERR_TMP" 2>/dev/null \
       | tr '\t\r\n' '   ' | cut -c1-500)
-    if [ -n "$producer_error" ]; then
+    if [ "$producer_error" = "fm-fleet-snapshot: emit home input failed" ]; then
+      rm -f -- "$HOME_INPUT_STAGE" 2>/dev/null || true
+      HOME_INPUT_STAGE=
+    elif [ -n "$producer_error" ]; then
       home_summary_fail "summary producer failed with exit $producer_rc: $producer_error"
     else
       home_summary_fail "summary producer failed with exit $producer_rc"
     fi
-    return 1
+    if [ -n "$HOME_SUMMARY_ERROR" ]; then
+      return 1
+    fi
   fi
   rm -f -- "$HOME_SUMMARY_ERR_TMP"
   HOME_SUMMARY_ERR_TMP=
@@ -283,7 +288,8 @@ home_summary_refresh_once() {
     return 1
   fi
   HOME_SUMMARY_TMP=
-  if [ -s "$HOME_INPUT_STAGE" ] && [ ! -L "$HOME_INPUT_STAGE" ] \
+  if [ -n "$HOME_INPUT_STAGE" ] && [ -f "$HOME_INPUT_STAGE" ] \
+    && [ -s "$HOME_INPUT_STAGE" ] && [ ! -L "$HOME_INPUT_STAGE" ] \
     && [ ! -L "$HOME_INPUT_DEST" ] && [ ! -d "$HOME_INPUT_DEST" ] \
     && chmod 600 "$HOME_INPUT_STAGE" 2>/dev/null \
     && mv -f -- "$HOME_INPUT_STAGE" "$HOME_INPUT_DEST" 2>/dev/null; then
