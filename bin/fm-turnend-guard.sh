@@ -376,19 +376,10 @@ repair_line() {
 }
 
 block_stop() {
-  local reason rule msg repeat source_ok max_blocks cur_blocks
-  if [ "$AGY_MODE" -eq 1 ]; then
-    max_blocks=${FM_TURNEND_MAX_BLOCKS:-3}
-    case "$max_blocks" in ''|*[!0-9]*|0) max_blocks=3 ;; esac
-    cur_blocks=$(cat "$STATE/.turnend-blocks" 2>/dev/null || printf '0')
-    case "$cur_blocks" in ''|*[!0-9]*) cur_blocks=0 ;; esac
-    if [ "$cur_blocks" -ge "$max_blocks" ]; then
-      printf '{}\n'
-      exit 0
-    fi
-    cur_blocks=$((cur_blocks + 1))
-    mkdir -p "$STATE" 2>/dev/null || true
-    printf '%s\n' "$cur_blocks" > "$STATE/.turnend-blocks"
+  local reason rule msg repeat source_ok
+  if [ "$AGY_MODE" -eq 1 ] && ! fm_agy_repair_budget_charge "$STATE"; then
+    printf '{}\n'
+    exit 0
   fi
   reason=$(repair_line)
   rule='━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'

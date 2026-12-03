@@ -82,9 +82,9 @@ for auth_file in antigravity-oauth-token installation_id jetski_state.pbtxt sett
   fi
 done
 
-(cd "$ROOT" && tar --exclude=.git --exclude=state --exclude=projects --exclude=node_modules -cf - .) \
+(cd "$ROOT" && git ls-files -z | tar --null -T - -cf -) \
   | (cd "$HOME_DIR" && tar -xf -) \
-  || fail "could not stage the working tree into the throwaway home"
+  || fail "could not stage the tracked source into the throwaway home"
 
 git init -q -b main "$HOME_DIR"
 git -C "$HOME_DIR" add -A >/dev/null 2>&1 || true

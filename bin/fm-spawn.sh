@@ -4612,6 +4612,11 @@ if [ "$KIND" = secondmate ]; then
   else
     echo "warning: secondmate $ID sync skipped before launch: primary default-branch commit cannot be resolved" >&2
   fi
+  if [ "$HARNESS" = agy ] && { [ ! -f "$PROJ_ABS/.agents/hooks.json" ] ||
+    [ ! -x "$PROJ_ABS/bin/fm-sessionstart-agy.sh" ] || [ ! -x "$PROJ_ABS/bin/fm-turnend-guard-agy.sh" ]; }; then
+    echo "error: secondmate home $PROJ_ABS lacks the tracked agy hooks (.agents/hooks.json, bin/fm-sessionstart-agy.sh, bin/fm-turnend-guard-agy.sh), so its supervision would never start; update that home to the primary's commit and retry" >&2
+    exit 1
+  fi
   mkdir -p "$PROJ_ABS/state" || {
     echo "error: could not create secondmate state directory for $PROJ_ABS" >&2
     exit 1

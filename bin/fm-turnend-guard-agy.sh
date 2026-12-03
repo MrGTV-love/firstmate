@@ -62,7 +62,7 @@ allow_stop() {
 }
 
 continue_turn() {  # <reason>
-  jq -cn --arg r "$1" '{decision:"continue",reason:$r}'
+  printf '%s' "$1" | jq -Rsc '{decision:"continue",reason:.}'
   exit 0
 }
 
@@ -130,10 +130,7 @@ if [ -e "$CONFIG/agy-async" ]; then
     printf 'async:%s\n' "$$" > "$STATE/.agy-park-owner" 2>/dev/null || true
     ENSURE_RC=0
     "$SCRIPT_DIR/fm-agy-rewake.sh" ensure "$CONV_ID" || ENSURE_RC=$?
-    if [ "$ENSURE_RC" -eq 0 ]; then
-      rm -f "$STATE/.turnend-blocks" 2>/dev/null || true
-      allow_stop
-    fi
+    [ "$ENSURE_RC" -ne 0 ] || allow_stop
     if [ "$ENSURE_RC" -eq 3 ]; then
       ASKED_FILE="$STATE/.agy-rewake-asked"
       ASKED=$(awk -v c="$CONV_ID" '$1 == c { print $2; exit }' "$ASKED_FILE" 2>/dev/null || true)

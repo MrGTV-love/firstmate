@@ -216,6 +216,9 @@ test_agents_hooks_json_registration_and_cwd_contract() {
   jq -e '[.[] | .Stop // empty | .[].timeout] | length > 0 and all(. == 28800)' "$reg" >/dev/null 2>&1 \
     || fail ".agents/hooks.json Stop must allow the park the 28800s hook budget Cursor and Claude use"
 
+  jq -e '[.[] | .SessionStart // empty | .[].timeout] | length > 0 and all(. > 120)' "$reg" >/dev/null 2>&1 \
+    || fail ".agents/hooks.json SessionStart must outlast the 120s default session-start digest budget"
+
   dir=$(make_primary_dir "$TMP_ROOT/hooks-cwd")
   install_digest_fixture "$dir"
 
@@ -243,6 +246,17 @@ test_agents_hooks_json_registration_and_cwd_contract() {
 }
 
 # --- 2. bin/fm-sessionstart-agy.sh -------------------------------------------
+
+test_sessionstart_agy_delivers_an_oversized_digest() {
+  local dir length
+  dir=$(make_primary_dir "$TMP_ROOT/oversized-digest")
+  printf '#!/usr/bin/env bash\nhead -c 2097152 /dev/zero | tr "\\0" x\n' > "$dir/bin/fm-session-start.sh"
+  chmod +x "$dir/bin/fm-session-start.sh"
+  length=$(FM_HOME="$dir" "$dir/bin/fm-sessionstart-agy.sh" --source startup </dev/null 2>/dev/null \
+    | jq -r '.injectSteps[0].systemMessage.systemMessage | length')
+  assert_equals "2097152" "$length" "a digest beyond the command-line argument limit must still be injected whole"
+  pass "fm-sessionstart-agy: an oversized digest is encoded from stdin"
+}
 
 test_sessionstart_agy_primary_secondmate_and_worktree_scope() {
   local dir out msg base sm wt
@@ -753,6 +767,34 @@ SH
   pass "fm-turnend-guard-agy: host-mode async rewake keeps supervision with the verified agy owner"
 }
 
+test_turnend_guard_agy_async_rewake_bounds_arm_failure_notices() {
+  local dir
+  dir=$(make_primary_dir "$TMP_ROOT/stop-async-arm-fail")
+  write_async_fixtures "$dir"
+  write_arm_fixture "$dir" failed
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/state/sent"\n' "$dir" > "$dir/fake-agentapi"
+  printf '2\n' > "$dir/state/.turnend-blocks"
+  AGY_CHILD_CMD='
+    printf "%s\n" "$$" > "$FM_HOME/state/.lock"
+    payload="{\"conversationId\":\"c-async\",\"executionNum\":0,\"terminationReason\":\"NO_TOOL_CALL\"}"
+    printf "%s" "$payload" | "$FM_HOME/bin/fm-turnend-guard-agy.sh" > /dev/null
+    ANTIGRAVITY_CONVERSATION_ID=c-async ANTIGRAVITY_LS_ADDRESS=localhost:1 ANTIGRAVITY_CSRF_TOKEN=tok \
+      ANTIGRAVITY_AGENTAPI_EXE="$FM_HOME/fake-agentapi" "$FM_HOME/bin/fm-agy-rewake.sh" register > /dev/null
+    for cycle in 1 2; do
+      printf "%s" "$payload" | "$FM_HOME/bin/fm-turnend-guard-agy.sh" > "$FM_HOME/state/out$cycle"
+      i=0
+      while [ -e "$FM_HOME/state/.agy-rewake.pid" ] && [ "$i" -lt 150 ]; do sleep 0.2; i=$((i + 1)); done
+    done
+  '
+  run_under_agy FM_HOME="$dir" FM_AGY_REWAKE_POLL=1 2>/dev/null </dev/null || fail "arm failure: the agy child failed"
+  assert_equals "{}" "$(cat "$dir/state/out2")" "arm failure: the second turn must end at once"
+  assert_equals "6" "$(wc -l < "$dir/state/arm-ran" | tr -d ' ')" "arm failure: each rewaker must make three arm attempts"
+  assert_equals "1" "$(grep -c 'agentapi send-message' "$dir/state/sent")" \
+    "arm failure: a restarted rewaker must not exceed the repair budget"
+  assert_equals "3" "$(cat "$dir/state/.turnend-blocks")" "arm failure: an unproven handoff must not reset the budget"
+  pass "fm-agy-rewake: arm-failure notices stay bounded across rewaker restarts"
+}
+
 # The host-mode delegate is reachable only in a config/agy-async home and only
 # with the registration's delegate secret on fd 8. The lock owner below is a
 # live process named agy whose pid and identity any local process can read, so
@@ -795,6 +837,19 @@ test_session_lock_agy_delegate_requires_secret_and_opt_in() {
   if agy_delegate_owned "$dir" "$owner" "$identity" FM_AGY_DELEGATE_SECRET="$secret" </dev/null; then
     fail "agy delegate: a secret preset in the environment must be ignored"
   fi
+  cp "$FAKE_AGY" "$TMP_ROOT/antigravity"
+  kill "$owner" 2>/dev/null; wait "$owner" 2>/dev/null
+  "$TMP_ROOT/antigravity" -c 'exec -a antigravity sleep 60' &
+  owner=$!
+  for i in $(seq 1 50); do
+    bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-session-lock-lib.sh"; fm_harness_pid_alive "$2"' _ "$ROOT" "$owner" && break
+    sleep 0.1
+  done
+  identity=$(bash -c '. "$1/bin/fm-wake-lib.sh"; fm_pid_identity "$2"' _ "$ROOT" "$owner")
+  printf '%s\n' "$owner" > "$dir/state/.lock"
+  (umask 077; printf 'conversation=c-1\nlock_pid=%s\ndelegate_secret=%s\n' "$owner" "$secret" > "$dir/state/.agy-rewake-channel")
+  agy_delegate_owned "$dir" "$owner" "$identity" 8<<<"$secret" \
+    || fail "agy delegate: an owner running under the antigravity process name must be accepted"
   rm -f "$dir/config/agy-async"
   if agy_delegate_owned "$dir" "$owner" "$identity" 8<<<"$secret"; then
     fail "agy delegate: without config/agy-async the delegation must not exist, even with the secret"
@@ -905,6 +960,7 @@ test_session_lock_agy_ancestry_and_supervision_model() {
 fm_test_run_cases \
   test_agents_hooks_json_registration_and_cwd_contract \
   test_sessionstart_agy_primary_secondmate_and_worktree_scope \
+  test_sessionstart_agy_delivers_an_oversized_digest \
   test_turnend_guard_agy_actionable_wake_followup \
   test_turnend_guard_agy_supervision_host_park \
   test_turnend_guard_agy_park_timeout_rearms \
@@ -916,6 +972,7 @@ fm_test_run_cases \
   test_turnend_guard_agy_async_rewake_delivery_retry_and_exhaustion \
   test_turnend_guard_agy_async_rewake_delivers_last_procevent_result \
   test_turnend_guard_agy_async_rewake_host_mode \
+  test_turnend_guard_agy_async_rewake_bounds_arm_failure_notices \
   test_session_lock_agy_delegate_requires_secret_and_opt_in \
   test_turnend_guard_agy_bounded_repair_nag \
   test_arm_pretool_check_agy \

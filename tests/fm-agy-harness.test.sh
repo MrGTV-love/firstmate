@@ -750,6 +750,21 @@ test_agy_missing_binary_refuses_before_pane_creation() {
   pass "fm-spawn: a missing agy executable refuses before pane creation"
 }
 
+run_agy_secondmate_spawn() {  # <id> <sm-home>; uses the current spawn case
+  local id=$1 sm_home=$2
+  HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
+    FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
+    FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$sm_home" TMUX="fake,1,0" \
+    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" \
+    FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" \
+    FM_FAKE_AGY_STATE="$CASE_DIR/agy.state" \
+    FM_FAKE_AGY_SETTINGS="$HOME_DIR/.gemini/antigravity-cli/settings.json" \
+    FM_AGY_READY_POLLS=4 FM_AGY_POLL_INTERVAL=0 FM_AGY_MODELS_TIMEOUT=1 \
+    PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    "$SPAWN" "$id" "$sm_home" --secondmate agy 2>&1
+}
+
 test_agy_secondmate_launch_pre_trusts_home_and_records_meta() {
   local id rec sm_home out rc store meta
   id="agy-secondmate-z6-$$"
@@ -763,17 +778,15 @@ test_agy_secondmate_launch_pre_trusts_home_and_records_meta() {
   printf 'projects/\nstate/\ndata/\nconfig/\n.no-mistakes/\n' > "$sm_home/.gitignore"
   git -C "$sm_home" init -q -b main
   rc=0
-  out=$(HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
-    FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
-    FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
-    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$sm_home" TMUX="fake,1,0" \
-    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" \
-    FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" \
-    FM_FAKE_AGY_STATE="$CASE_DIR/agy.state" \
-    FM_FAKE_AGY_SETTINGS="$HOME_DIR/.gemini/antigravity-cli/settings.json" \
-    FM_AGY_READY_POLLS=4 FM_AGY_POLL_INTERVAL=0 FM_AGY_MODELS_TIMEOUT=1 \
-    PATH="$FAKEBIN_DIR:$BASE_PATH" \
-    "$SPAWN" "$id" "$sm_home" --secondmate agy 2>&1) || rc=$?
+  out=$(run_agy_secondmate_spawn "$id" "$sm_home") || rc=$?
+  [ "$rc" -ne 0 ] || fail "a secondmate home without the agy hooks must not launch"
+  assert_contains "$out" "lacks the tracked agy hooks" "the refusal did not name the missing integration"
+  [ ! -s "$CASE_DIR/launch.log" ] || fail "a home without the agy hooks created a launch command"
+  mkdir -p "$sm_home/.agents"
+  cp "$ROOT/.agents/hooks.json" "$sm_home/.agents/hooks.json"
+  cp "$ROOT/bin/fm-sessionstart-agy.sh" "$ROOT/bin/fm-turnend-guard-agy.sh" "$sm_home/bin/"
+  rc=0
+  out=$(run_agy_secondmate_spawn "$id" "$sm_home") || rc=$?
   expect_code 0 "$rc" "agy secondmate spawn should succeed ($out)"
   store="$HOME_DIR/.gemini/antigravity-cli/settings.json"
   assert_agy_trusted "$store" "$sm_home" "agy secondmate home was not pre-trusted"

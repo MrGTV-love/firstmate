@@ -45,6 +45,9 @@
 # mode the supervision host receives the verified lock owner and, on file
 # descriptor 8, the channel's delegate_secret (fm_session_lock_agy_delegate),
 # because this detached rewaker runs outside agy's process ancestry.
+# Arm-failure notices share the Stop hook's repair budget
+# (fm_agy_repair_budget_charge) across rewaker restarts; only an actionable
+# close or a verified healthy watcher resets it here.
 # Opt in per home with config/agy-async; without it the Stop hook keeps the
 # synchronous park.
 set -u
@@ -345,6 +348,7 @@ cmd_run() {
     still_ours || exit 0
 
     if printf '%s\n' "$out" | grep -Eq "$actionable_re"; then
+      rm -f "$STATE/.turnend-blocks" 2>/dev/null || true
       if [ "$host_mode" -eq 1 ]; then
         wake=$(printf '%s\n' "$out" | awk '/^supervision-host:/ { print; next } /^(signal:|stale:|check:|heartbeat)/ && shown++ < 8')
       else
@@ -365,6 +369,7 @@ Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQ
       exit 0
     fi
     if fm_watcher_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"; then
+      rm -f "$STATE/.turnend-blocks" 2>/dev/null || true
       fails=0
       sleep 5
       continue
@@ -372,6 +377,10 @@ Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQ
     fails=$((fails + 1))
     log "run: arm closed without a wake (rc=$rc, failure $fails): $(printf '%s' "$out" | tail -1)"
     if [ "$fails" -ge 3 ]; then
+      if ! fm_agy_repair_budget_charge "$STATE"; then
+        log "run: arm-failure notice budget spent pid=$$"
+        exit 0
+      fi
       if deliver "firstmate turn-end-guard - background supervision could not establish a live watcher after 3 attempts (last: $(printf '%s' "$out" | tail -1)). Inspect the watcher startup path with bin/fm-watch-arm.sh output and docs/turnend-guard.md; the next turn end retries automatically."; then
         log "run: delivered arm-failure notice pid=$$"
       else

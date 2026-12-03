@@ -104,6 +104,20 @@ fm_supervision_status() {
   return 0
 }
 
+# fm_agy_repair_budget_charge <state-dir>
+# Charge one agy supervision repair continuation against state/.turnend-blocks.
+# Exit 1 when FM_TURNEND_MAX_BLOCKS (default 3) is spent or the charge cannot be
+# recorded.
+fm_agy_repair_budget_charge() {
+  local file=$1/.turnend-blocks max=${FM_TURNEND_MAX_BLOCKS:-3} spent
+  case "$max" in ''|*[!0-9]*|0) max=3 ;; esac
+  spent=$(cat "$file" 2>/dev/null || printf '0')
+  case "$spent" in ''|*[!0-9]*) spent=0 ;; esac
+  [ "$spent" -lt "$max" ] || return 1
+  mkdir -p "$1" 2>/dev/null || true
+  { printf '%s\n' "$((spent + 1))" > "$file"; } 2>/dev/null
+}
+
 # fm_supervision_needed <state-dir> [grace-seconds]
 # Exit 0 (true) exactly when the home needs a watcher.
 fm_supervision_needed() {
