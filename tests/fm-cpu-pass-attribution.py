@@ -101,12 +101,12 @@ def control(condition, *detail):
         raise AssertionError(('control: %r' % (detail,))[:1500])
 
 
-def kinfo(pid, parent, start_us, traced=False, uid=None):
+def kinfo(pid, parent, start_us, traced=False, uid=None, exiting=False):
     data = bytearray(proc.KINFO_SIZE)
     struct.pack_into('qq', data, proc.P_START, start_us // 1000000, start_us % 1000000)
     struct.pack_into('i', data, proc.P_PID, pid)
     struct.pack_into('i', data, proc.E_PPID, parent)
-    struct.pack_into('i', data, proc.P_FLAG, 0x800 if traced else 0)
+    struct.pack_into('i', data, proc.P_FLAG, (0x800 if traced else 0) | (proc.P_WEXIT if exiting else 0))
     struct.pack_into('I', data, proc.E_UID, os.geteuid() if uid is None else uid)  # a case process runs as this user unless told
     data[proc.P_STAT] = 2
     return bytes(data)
@@ -203,7 +203,8 @@ class World:
             for pid, (from_read, facts) in getattr(self, 'scheduled', {}).items():
                 if self.table_reads >= from_read:
                     self.processes[pid] = facts  # a process that exists from that census on
-            return b''.join(kinfo(pid, p['parent'], p['start'], p.get('traced', False), p.get('uid')) for pid, p in self.processes.items()) + self.tail
+            return b''.join(kinfo(pid, p['parent'], p['start'], p.get('traced', False), p.get('uid'), p.get('exiting', False))
+                            for pid, p in self.processes.items()) + self.tail
         if mib[:3] == (proc.CTL_KERN, proc.KERN_PROC, proc.KERN_PROC_PID) and mib[3] in self.processes:
             p = self.processes[mib[3]]
             confirm = p.get('confirm')
@@ -213,7 +214,8 @@ class World:
                 return b'X'
             if confirm == 'oversize':
                 return kinfo(mib[3], p['parent'], p['start']) + b'\0' * 16  # a longer answer than one record
-            return kinfo(mib[3], p['parent'], p['start'] + (1 if confirm == 'other' else 0), p.get('traced', False), p.get('uid'))
+            return kinfo(mib[3], p['parent'], p['start'] + (1 if confirm == 'other' else 0), p.get('traced', False), p.get('uid'),
+                         p.get('exiting', False))
         if mib[:2] == (proc.CTL_KERN, proc.KERN_PROCARGS2) and mib[2] in self.argv:
             argc, words = self.argv[mib[2]]
             return struct.pack('i', argc) + b'/bin/fake\0\0' + b''.join(w.encode() + b'\0' for w in words)
@@ -347,8 +349,13 @@ def case(name, body):
 # Worlds. X's attempt record has root pid 10 (start 100.1 s), t0 100 s, coalition 7; a possible orphan of X is pid 42,
 # parent launchd, started at 101 s, coalition 7. Each run also has an earlier launch shown ended (proved).
 
-def orphan_world(name, **kw):
-    return quiet_world(name, **kw).process(42)
+def orphan_world(name, available=9.5, **kw):
+    # X's live agent (its root, pid 10, joined at 0 GiB, so charged A = 1) and a possible orphan (pid 42) of it. Only a
+    # live attempt joins its possible processes (2026-12-03: a leftover attempt is charged by available memory), so the
+    # unreadable-fact cases built on this world exercise that join on a live attempt; a control admits at A + S = 9.
+    w = quiet_world(name, available=available, **kw).process(10, start=100100000).process(42)
+    w.own[10] = 0
+    return w
 
 
 def quiet_world(name, **kw):
@@ -372,7 +379,7 @@ def f6_unknown_launch_coalition():
     w = orphan_world('f6'); w.record('x', 'x', coalition=None)
     waits('f6-unknown-coalition', w, unknown="could be run x")
     w = orphan_world('f6-control'); w.processes[42]['coalition'] = 9
-    admits(w, 8)
+    admits(w, 9)
 
 
 def f7_queued_fix_keeps_unproven():
@@ -384,8 +391,9 @@ def f7_queued_fix_keeps_unproven():
 def f8_every_owner_kept():
     # X records pid 42 as a member; Y records it as its root. Both held: 3 + 3 + 8 = 14 against 12 waits; with only Y
     # (X never had it), 11 against 12 admits.
-    w = World('f8', available=12).run('x').run('y').proved('x').proved('y').process(42, start=200000000)
-    w.record('x', 'x', t0_us=100, members=[[42, 200000000]]).record('y', 'y', t0_us=150, root=[42, 200000000])
+    # Both agents live (2026-12-03: only a live attempt is charged): X's root (pid 10) and Y's (pid 42).
+    w = World('f8', available=12).run('x').run('y').proved('x').proved('y').process(42, start=200000000).process(10, start=110)
+    w.record('x', 'x', t0_us=100, root=[10, 110], members=[[42, 200000000]]).record('y', 'y', t0_us=150, root=[42, 200000000])
     out = waits('f8-every-owner', w, 14)
     # Each owner on its own (Main 1876 E): X's attempt and Y's are each charged R once, unseen, and neither history
     # adds a charge (S 8 + 3 + 3 = 14). A total of 14 from any other split fails here.
@@ -419,7 +427,8 @@ def item2_same_run():
 
 
 def item4_another_owner():
-    w = World('i4', available=11.5).run('x').run('y').proved('x').proved('y').process(42, start=200000000)
+    # X's agent lives (2026-12-03: only a live attempt joins its possible processes), so Y's root must join for X too.
+    w = World('i4', available=11.5).run('x').run('y').proved('x').proved('y').process(42, start=200000000).process(10, start=110)
     w.record('x', 'x', t0_us=100, root=[10, 110]).record('y', 'y', t0_us=150, root=[42, 200000000])
     waits('i4-possible-descendant', w, unknown="could be run x")
 
@@ -513,7 +522,7 @@ def m1759_short_coalition():
     w = orphan_world('m1759-coalition'); w.record('x', 'x', coalition=263); w.processes[42].update(coalition=263, coalition_len=1)
     waits('m1759-short-coalition', w, unknown="could be run x")
     w = orphan_world('m1759-coalition-control'); w.record('x', 'x', coalition=263); w.processes[42]['coalition'] = 7
-    admits(w, 8)
+    admits(w, 9)
 
 
 def m1759_missing_members():
@@ -522,8 +531,10 @@ def m1759_missing_members():
     w = quiet_world('m1759-members').process(42, coalition=9)
     w.record('x', 'x', members=[[42, 101000000]], drop=('members',))
     waits('m1759-missing-members', w, unknown='attempt-x.json')
+    # Control: the field reads. Its agent (root) is gone, so the live member is a leftover (2026-12-03): charged by
+    # available memory, not as an attempt, so 8 admits; the record stays held by its member.
     w = quiet_world('m1759-members-control').process(42, coalition=9).record('x', 'x', members=[[42, 101000000]])
-    waits('m1759-members-control', w, 11)
+    admits(w, 8)
 
 
 def m1759_root_exits_during_census():
@@ -570,6 +581,7 @@ def m1683_foreign_in_coalition():
     # Y's orphan (pid 43) inside the launch coalition outlives X and Y: both held, 3 + 3 + 8 = 14 against 12.
     w = World('m1683-foreign-in', available=12).run('x').run('y').proved('x').proved('y').row('x', 'key-x').row('y', 'key-y')
     w.record('x', 'x').record('y', 'y', t0_us=100500000, root=[11, 100600000]).process(43, start=101000000)
+    w.process(10, start=100100000).process(11, start=100600000)  # both agents live: only a live attempt joins its orphans
     out = waits('m1683-foreign-in-fact', w, unknown="could be run x")
     # Each owner on its own (Main 1876 E): the orphan is a possible process of X's attempt and of Y's, each named.
     control("could be run x's attempt" in out['line'] and "could be run y's attempt" in out['line'], 'each owner holds', out)
@@ -589,7 +601,7 @@ def m1683_p1f_own_live():
     # P1(f): X's launch, bound by its own key, left a live orphan: X holds at R (11 against 8.5); foreign control admits.
     waits('m1683-p1f-own-live-fact', orphan_world('m1683-p1f'), unknown="could be run x")
     w = orphan_world('m1683-p1f-foreign'); w.processes[42]['coalition'] = 9
-    admits(w, 8)
+    admits(w, 9)
 
 
 def m1656_key_binding():
@@ -799,11 +811,14 @@ def m1812_successive_censuses():
         if appears:
             w.scheduled = {42: (2, dict(parent=1, start=101000000, coalition=7))}
         out = w.decide()
+        on_disk = json.loads((w.pool / 'attempt-x.json').read_text())
         w.close()
+        # 2026-12-03: X's agent is gone, so X is a leftover and the start is admitted either way; the protection is the
+        # record's end, which needs two successive quiet censuses of this decision.
         if appears:
-            harm('m1812-non-successive-census', not out['admit'], out)
+            harm('m1812-non-successive-census', on_disk['ended_us'] is None, out, on_disk)
         else:
-            control(out['admit'] and out['projected'] == 8, out)
+            control(out['admit'] and out['projected'] == 8 and on_disk['ended_us'] is not None, out, on_disk)
 
 
 def m1812_partial_join():
@@ -1490,7 +1505,7 @@ def m1876_oversized_confirmation():
         if confirm:
             waits('m1876-oversized-confirmation', w, unknown='could be run x')
         else:
-            admits(w, 8)
+            admits(w, 9)
 
 
 def m1876_row_read_error():
@@ -1519,6 +1534,245 @@ def m1876_row_read_error():
             harm('m1876-row-read-error-escapes', out.get('admit') is False and out.get('line', '').startswith('unknown:'), out)
         else:
             control(out['admit'] is False and out['projected'] == 14, out)
+
+
+# 2026-12-03 (owner-approved rule change, data/gate-leftover-charge/design.md): a held attempt is charged as an attempt
+# only while its agent (its root) lives and is not exiting; a leftover attempt's processes are charged by available
+# memory, once. An exiting process (P_WEXIT) never holds an attempt and is never a possible process, but its lineage
+# still carries ownership to its children.
+
+def record_on_disk(w, name):
+    return json.loads((w.pool / ('attempt-%s.json' % name)).read_text())
+
+
+def stopped_x(w):
+    # A stopped run x whose launch history is not complete (a keyless row): charged R for it only while it holds a
+    # live attempt (Main 1908 as amended).
+    w.sql("INSERT INTO runs (id, status, repo_id, created_at) VALUES ('x', 'completed', 'repo', ?)", (NOW - 500,))
+    return w.row('x', None)
+
+
+def leftover_not_charged():
+    # L1: x's agent (root pid 10) is gone; a possible orphan (pid 42) joined at 0.2 GiB lives. Old rule: seen at A + its
+    # history R = 4, 12 against 11 waits. New: x is not charged, 8 admits, and the record stays held by its orphan.
+    w = stopped_x(World('l1-leftover', available=11).run('y').proved('y')).record('x', 'x').process(42)
+    w.own[42] = 0.2
+    out = settle(w)
+    harm('l1-leftover-charged', out['admit'] and abs(out['projected'] - 8) < 1e-6, out)
+    control(record_on_disk(w, 'x')['ended_us'] is None, 'the leftover attempt stays held', record_on_disk(w, 'x'))
+    w.close()
+    # L1c: the same world with x's agent alive: R (unjoined root) + history R + S = 14 against 11 waits.
+    w = stopped_x(World('l1-live', available=11).run('y').proved('y')).record('x', 'x').process(42).process(10, start=100100000)
+    w.own[42] = 0.2
+    waits('l1c-live-agent-charged', w, 14)
+
+
+def leftover_unreadable_orphan():
+    # L2: counted x waiting on CI, its agent gone, an orphan whose coalition and memory cannot be read: no unknown for a
+    # leftover; x is charged by its counted state (what it holds, 0), 8 admits. L2c: with x's agent alive the same orphan
+    # must join: the decision waits naming it.
+    w = quiet_world('l2-leftover').process(42, coalition=None, confirm='short')
+    out = settle(w)
+    w.close()
+    harm('l2-leftover-unknown-waits', out['admit'] and not out['line'].startswith('unknown:') and abs(out['projected'] - 8) < 1e-6, out)
+    w = quiet_world('l2c-live').process(10, start=100100000).process(42, coalition=None, confirm='short')
+    waits('l2c-live-unreadable-orphan', w, unknown='could be run x')
+
+
+def leftover_member_dead_root():
+    # L3: stopped x, agent gone, a recorded member (pid 42, outside the launch coalition) lives: a leftover. Old rule:
+    # unseen R + history R + S = 14 against 11 waits. New: 8 admits; the record stays held with its member.
+    w = stopped_x(World('l3-member', available=11).run('y').proved('y'))
+    w.record('x', 'x', members=[[42, 101000000]]).process(42, coalition=9)
+    out = settle(w)
+    harm('l3-leftover-member-charged', out['admit'] and abs(out['projected'] - 8) < 1e-6, out)
+    on_disk = record_on_disk(w, 'x')
+    control(on_disk['ended_us'] is None and [42, 101000000] in on_disk['members'], 'held by its member', on_disk)
+    w.close()
+
+
+def shared_key_one_live_root():
+    # L4: stopped x, two held records sharing one session key: a's agent gone, b's (pid 11) alive. One attempt, live:
+    # R + history R + S = 14 against 13 waits. Control: both agents gone: a leftover, 8 admits.
+    for label, live in (('one-live', True), ('none-live', False)):
+        w = stopped_x(World('l4-' + label, available=13).run('y').proved('y'))
+        w.record('a', 'x', session_key='s').record('b', 'x', session_key='s', root=[11, 100100000])
+        if live:
+            w.process(11, parent=200, start=100100000)
+            waits('l4-shared-key-live-root', w, 14)
+        else:
+            w.process(42)  # an orphan keeps both records held
+            admits(w, 8)
+
+
+def counted_run_leftover_kind():
+    # L5: counted x, its agent gone, an orphan joined at 0.2 GiB: x is charged by its counted state, never as a launched
+    # attempt. Old rule: x:launched at A = 1, 9 against 8.5 waits.
+    w = quiet_world('l5-kind').process(42)
+    w.own[42] = 0.2
+    out = settle(w)
+    w.close()
+    harm('l5-leftover-launched', out['admit'] and 'x:launched' not in out['line'] and abs(out['projected'] - 8) < 1e-6, out)
+
+
+def exiting_not_candidate():
+    # E1: x's agent lives (joined 0.5); pid 43 is exiting (P_WEXIT), its coalition and memory unreadable, started after
+    # x and in no older lineage. Exiting, it is no possible process: 1 + 8 = 9 against 9.5 + 0.5 admits. E1c: the same
+    # process not exiting must join: the decision waits naming it.
+    for label, exiting in (('exiting', True), ('running', False)):
+        w = quiet_world('e1-' + label, available=9.5).process(10, start=100100000).process(43, coalition=None, exiting=exiting)
+        w.own[10], w.rss['x'] = 0.5, 0.5
+        if exiting:
+            out = settle(w)
+            w.close()
+            harm('e1-exiting-candidate', out['admit'] and not out['line'].startswith('unknown:'), out)
+        else:
+            waits('e1c-running-orphan-joins', w, unknown='could be run x')
+
+
+def exiting_root_lineage():
+    # E2: x's agent (pid 10) is exiting and its child (pid 50, outside the launch coalition) lives. The child stays x's
+    # (lineage runs through the exiting root): recorded as a member, the attempt held, a leftover: 8 admits.
+    w = quiet_world('e2-lineage').process(10, start=100100000, exiting=True).process(50, parent=10, start=100200000, coalition=9)
+    out = settle(w)
+    on_disk = record_on_disk(w, 'x')
+    w.close()
+    harm('e2-exiting-root-charged', out['admit'] and abs(out['projected'] - 8) < 1e-6, out)
+    harm('e2-exiting-lineage-lost', on_disk['ended_us'] is None and [50, 100200000] in on_disk['members'], on_disk)
+
+
+def exiting_only_ends():
+    # E3: nothing of x is left but its exiting agent: x ends at two censuses (its end written to the record), 8 admits.
+    w = quiet_world('e3-ends').process(10, start=100100000, exiting=True)
+    out = settle(w)
+    on_disk = record_on_disk(w, 'x')
+    w.close()
+    harm('e3-exiting-holds', out['admit'] and on_disk['ended_us'] is not None, out, on_disk)
+
+
+def exiting_traced_snapshot():
+    # E4: a traced exiting process reads as exiting with no parent, and stays judged as today. E5: the real kernel's
+    # snapshot carries the exiting field for every process, false for this live one.
+    w = quiet_world('e4-traced', available=9.5).process(10, start=100100000).process(44, coalition=None, exiting=True, traced=True)
+    w.own[10] = 0
+    w.install()
+    try:
+        entry = engine.kernel_snapshot()[44]
+    finally:
+        proc.sysctl, proc.libc = REAL_SYSCTL, REAL_LIBC
+    harm('e4-traced-exiting-fields', entry[0] is None and entry[3] is True, entry)
+    # Traced, no lineage runs through it, so it is judged as today: a possible process of the live attempt whose
+    # memory does not join, and the decision waits naming it.
+    waits('e4-traced-exiting-judged', w, unknown='process 44 could be run x')
+    if sys.platform == 'darwin':
+        real = engine.kernel_snapshot()
+        control(all(len(e) == 4 and isinstance(e[3], bool) for e in real.values()) and real[os.getpid()][3] is False,
+                'the real snapshot carries a boolean exiting field', real.get(os.getpid()))
+
+
+def uncounted_requester_keeps_memory():
+    # B3: uncounted x, created before activation, requests a start; its only attempt is a leftover, and the reading
+    # attributes 2 GiB to it. Its repository comes from the run table: held 2, budget 11, x charged max(2, R) = 3,
+    # projected 3 + 8 = 11 admits. Without it x would hold nothing visible: 11 against 9 waits.
+    w = World('b3-requester', available=9).run('y').proved('y').run('x', counted=False, created=NOW - 2000)
+    w.record('x', 'x').process(42)
+    w.own[42], w.rss['x'] = 0, 2
+    out = admits(w, 11, self_run='x')
+    control('held=%d ' % (2 * GIB) in out['line'] and 'budget=%d ' % (11 * GIB) in out['line'], out)
+
+
+def stopped_waiter_keeps_memory():
+    # B3b: the same x has stopped running but its gate still waits in the queue: its repository comes from its held
+    # record, so it keeps the same memory credit.
+    w = World('b3b-stopped-waiter', available=9).run('y').proved('y')
+    w.sql("INSERT INTO runs (id, status, repo_id, created_at) VALUES ('x', 'completed', 'repo', ?)", (NOW - 2000,))
+    w.record('x', 'x').process(42)
+    w.own[42], w.rss['x'] = 0, 2
+    out = admits(w, 11, waiting=('x',))
+    control('held=%d ' % (2 * GIB) in out['line'] and 'budget=%d ' % (11 * GIB) in out['line'], out)
+
+
+def mixed_owner_leftover():
+    # M1: orphan 42 (joined at 1.5 GiB, above A) could be stopped z's (its agent gone) and the attempt of each of two
+    # live runs, x (agent 10) and v (agent 12), each joined at 0.5. Each live owner keeps the join (Main 1876 J, F8):
+    # max(0.5 + 1.5, A) = 2 each, z nothing: 2 + 2 + 8 = 12 against 10.5 + 1 waits; dropping the shared figure from the
+    # live owners would give 1 + 1 + 8 = 10, admitted. Twin: 42 does not join: waits naming x and v, never z.
+    for label, joined in (('joined', True), ('unjoined', False)):
+        # Each agent's parent (pid 200) is older than every attempt, so neither agent could be the other run's.
+        w = quiet_world('m1-' + label, available=10.5).process(10, parent=200, start=100100000)
+        w.process(12, parent=200, start=100100000).process(42)
+        w.run('v').proved('v').row('v', 'key-v').record('v', 'v', root=[12, 100100000])
+        w.sql("INSERT INTO runs (id, status, repo_id, created_at) VALUES ('z', 'completed', 'repo', ?)", (NOW - 500,))
+        w.record('z', 'z', root=[11, 100050000])
+        w.own[10], w.own[12], w.rss['x'], w.rss['v'] = 0.5, 0.5, 0.5, 0.5
+        if joined:
+            w.own[42] = 1.5
+            waits('m1-shared-leftover-joined', w, 12)
+        else:
+            out = waits('m1-shared-leftover-unjoined', w, unknown="could be run x's attempt")
+            control("could be run v's attempt" in out['line'] and "could be run z's" not in out['line'], 'each live owner, never the leftover', out)
+
+
+def traced_exiting_root():
+    # TR1: x's recorded root is traced and exiting with its own start: judged as today, so x's agent counts as live, and
+    # an unjoined possible process (pid 42) of it still makes the decision wait.
+    w = quiet_world('tr1-traced-root').process(10, start=100100000, traced=True, exiting=True).process(42)
+    waits('tr1-traced-exiting-root', w, unknown="could be run x's attempt")
+
+def census_two_descendant():
+    # E3b: x's agent is exiting; its child appears only at the decision's second table read. The attempt does not end:
+    # the child is recorded as its member.
+    w = quiet_world('e3b-census-two').process(10, start=100100000, exiting=True)
+    w.scheduled = {50: (2, dict(parent=10, start=100200000, coalition=9))}
+    w.decide()
+    on_disk = record_on_disk(w, 'x')
+    w.close()
+    harm('e3b-ended-at-one-census', on_disk['ended_us'] is None and [50, 100200000] in on_disk['members'], on_disk)
+
+
+def traced_exiting_intermediary():
+    # E6: x's agent (10) is exiting; its traced, exiting child 51 (no reported parent) in the launch coalition has a
+    # live child 52 outside it. 51 is judged as today, so x stays held while 52 lives.
+    w = quiet_world('e6-traced').process(10, start=100100000, exiting=True)
+    w.process(51, parent=10, start=100300000, traced=True, exiting=True).process(52, parent=51, start=100400000, coalition=9)
+    settle(w)
+    on_disk = record_on_disk(w, 'x')
+    w.close()
+    harm('e6-traced-intermediary-hides', on_disk['ended_us'] is None, on_disk)
+
+
+def dispatcher_died_agent_lives():
+    # R1, the owner-accepted residual: the recorded root (a dispatcher) is gone and its child, the agent below it, lives
+    # and is joined at 2 GiB. The attempt is a leftover: not charged as an attempt (its memory is in available), 8 admits,
+    # and the record stays held by the child.
+    w = stopped_x(World('r1-dispatcher', available=10).run('y').proved('y')).record('x', 'x', members=[[50, 100200000]])
+    w.process(50, start=100200000)
+    w.own[50] = 2
+    out = settle(w)
+    on_disk = record_on_disk(w, 'x')
+    w.close()
+    control(out['admit'] and abs(out['projected'] - 8) < 1e-6 and on_disk['ended_us'] is None, out, on_disk)
+
+
+def root_generation():
+    # R2: pid 10 now belongs to another generation: x's agent is gone (that process is only a possible orphan): counted
+    # x is charged by its state, 8 admits. R3: x's agent is listed with its own start but its confirming read fails:
+    # still live, unjoined at R: 11 waits.
+    w = quiet_world('r2-reused').process(10, start=100900000)
+    out = settle(w)
+    w.close()
+    harm('r2-reused-root-live', out['admit'] and abs(out['projected'] - 8) < 1e-6, out)
+    waits('r3-unconfirmed-root-live', quiet_world('r3-unconfirmed').process(10, start=100100000, confirm='gone'), 11)
+
+
+def one_start_minimum_leftovers():
+    # N1: nothing is counted and the only attempt is a leftover: the host is treated like one with nothing counted, so
+    # the one-start minimum admits even though 8 does not fit 7.
+    w = stopped_x(World('n1-minimum', available=7)).record('x', 'x').process(42)
+    w.own[42] = 0.1
+    out = settle(w)
+    w.close()
+    harm('n1-leftover-counted-as-start', out['admit'], out)
 
 
 # The perturbation generator (Main 1759): less evidence never admits, and never lowers the projected demand.
@@ -1734,7 +1988,25 @@ CASES = (('F1 an unreadable confirming read holds', f1_unreadable_confirming_rea
          ('Main 1683 a foreign in-coalition orphan delays admission (facts)', m1683_foreign_in_coalition),
          ('Main 1683 a reused pid never credits another generation (facts)', m1683_pid_reuse_join),
          ('Main 1683 P1(f) own-live waits, foreign admits (facts)', m1683_p1f_own_live),
-         ("Main 1656 only a row's own session key binds it (facts)", m1656_key_binding))
+         ("Main 1656 only a row's own session key binds it (facts)", m1656_key_binding),
+         ('L1 a leftover attempt is not charged; a live agent is', leftover_not_charged),
+         ('L2 a leftover needs no join; a live attempt still waits on one', leftover_unreadable_orphan),
+         ('L3 a live member of a gone agent is a leftover', leftover_member_dead_root),
+         ('L4 one live root keeps a shared-key attempt charged', shared_key_one_live_root),
+         ('L5 a counted run with only leftovers keeps its counted charge', counted_run_leftover_kind),
+         ('E1 an exiting process is no possible process', exiting_not_candidate),
+         ('E2 an exiting root still carries its lineage', exiting_root_lineage),
+         ('E3 an attempt with only an exiting agent ends', exiting_only_ends),
+         ('E4 a traced exiting process and the real snapshot', exiting_traced_snapshot),
+         ('B3 an uncounted requester keeps its memory', uncounted_requester_keeps_memory),
+         ('B3b a stopped queued run keeps its memory', stopped_waiter_keeps_memory),
+         ('M1 a leftover shared with a live attempt', mixed_owner_leftover),
+         ('E3b a descendant at the second census holds', census_two_descendant),
+         ('TR1 a traced exiting root is still a live agent', traced_exiting_root),
+         ('E6 a traced exiting intermediary holds', traced_exiting_intermediary),
+         ('R1 a dead dispatcher with a live agent below it (accepted residual)', dispatcher_died_agent_lives),
+         ('R2/R3 root generation and an unconfirmed root', root_generation),
+         ('N1 the one-start minimum with only leftovers', one_start_minimum_leftovers))
 for name, body in CASES:
     case(name, body)
 case('perturbation group', perturbation_group)
