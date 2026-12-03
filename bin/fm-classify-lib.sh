@@ -922,10 +922,12 @@ EOF
 # (fm_window_cache_clear). A single packed array iterated via "${arr[@]}" walks
 # macOS bash 3.2's C linked list in one O(n) pass without quadratic ${arr[$i]}
 # indexing, while a quoted literal newline-delimited seen-set checks membership
-# in a single literal substring check without globbing; first-match sorted
-# *.meta order is preserved, cache hits re-verify the cached *.meta file plus
-# any earlier record not older than the build stamp and rebuild once on binding
-# change, and any cache miss falls back to a fresh *.meta scan.
+# in a single literal substring check without globbing. Contract: the build
+# fixes first-match sorted *.meta candidate precedence for the whole pass, so a
+# record that claims a cached endpoint after the build does not displace the
+# cached one. A hit reads only the cached *.meta file and returns its live
+# fields; if that file is gone or no longer binds the endpoint, the cache is
+# rebuilt once. Any cache miss falls back to a fresh *.meta scan.
 _FM_WIN_CACHE_SEP=$'\037'
 _FM_WIN_CACHE_STATE=
 _FM_WIN_CACHE_SEEN=$'\n'
@@ -1014,7 +1016,6 @@ fm_window_cache_build() {  # <state-dir>
   local state=$1 meta
   fm_window_cache_clear
   [ -n "$state" ] && [ -d "$state" ] || return 0
-  { printf '\n' > "$state/.window-cache-stamp"; } 2>/dev/null || return 0
   for meta in "$state"/*.meta; do
     _fm_window_cache_read_meta "$meta" || continue
     _fm_window_cache_add "$_FM_WIN_META_MW" "$meta"
@@ -1024,28 +1025,22 @@ fm_window_cache_build() {  # <state-dir>
 }
 
 fm_window_cache_lookup() {  # <window> <state> [rebuilt]
-  local w=$1 state=$2 rebuilt=${3:-0} row meta current t
+  local w=$1 state=$2 rebuilt=${3:-0} row meta t
   [ -n "$w" ] || return 1
   [ -n "$_FM_WIN_CACHE_STATE" ] && [ "$state" = "$_FM_WIN_CACHE_STATE" ] || return 1
   [[ $_FM_WIN_CACHE_SEEN == *$'\n'"$w"$'\n'* ]] || return 1
   for row in "${_FM_WIN_CACHE_ROWS[@]+"${_FM_WIN_CACHE_ROWS[@]}"}"; do
     if [ "${row%%"$_FM_WIN_CACHE_SEP"*}" = "$w" ]; then
       meta=${row#*"$_FM_WIN_CACHE_SEP"}
-      if [ -f "$meta" ]; then
-        for current in "$state"/*.meta; do
-          [ "$current" = "$meta" ] || ! [ "$state/.window-cache-stamp" -nt "$current" ] || continue
-          if _fm_window_cache_read_meta "$current" \
-            && { [ "$_FM_WIN_META_MW" = "$w" ] || [ "$_FM_WIN_META_MT" = "$w" ]; }; then
-            t=${current##*/}
-            _FM_WIN_HIT_TASK=${t%.meta}
-            _FM_WIN_HIT_META=$current
-            _FM_WIN_HIT_KIND=$_FM_WIN_META_MK
-            _FM_WIN_HIT_BACKEND=$_FM_WIN_META_MB
-            _FM_WIN_HIT_HARNESS=$_FM_WIN_META_MH
-            return 0
-          fi
-          [ "$current" != "$meta" ] || break
-        done
+      if _fm_window_cache_read_meta "$meta" \
+        && { [ "$_FM_WIN_META_MW" = "$w" ] || [ "$_FM_WIN_META_MT" = "$w" ]; }; then
+        t=${meta##*/}
+        _FM_WIN_HIT_TASK=${t%.meta}
+        _FM_WIN_HIT_META=$meta
+        _FM_WIN_HIT_KIND=$_FM_WIN_META_MK
+        _FM_WIN_HIT_BACKEND=$_FM_WIN_META_MB
+        _FM_WIN_HIT_HARNESS=$_FM_WIN_META_MH
+        return 0
       fi
       if [ "$rebuilt" -eq 0 ]; then
         fm_window_cache_build "$state"

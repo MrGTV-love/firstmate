@@ -859,17 +859,6 @@ rm -f "$state/z-old.meta" "$state/z-new.meta"
   || printf 'reassigned cached endpoint mismatch: %s\n' "$re_task:$re_kind:$re_back"
 fm_window_cache_clear
 [ "$sym_task" = 'z-sym' ] || printf 'symlinked meta failed: %s\n' "$sym_task"
-printf 'window=sess:fm-other\n' > "$state/a-moved.meta"
-printf 'window=sess:fm-early\nkind=ship\n' > "$state/z-late.meta"
-fm_window_cache_build "$state"
-printf 'window=sess:fm-early\nkind=scout\n' > "$state/a-moved.meta"
-early="$(window_to_task sess:fm-early "$state"):$(window_kind sess:fm-early)"
-[ "$early" = 'a-moved:scout' ] || printf 'earlier reassigned record missed: %s\n' "$early"
-printf 'window=sess:fm-early\nkind=secondmate\n' > "$state/a-created.meta"
-early="$(window_to_task sess:fm-early "$state"):$(window_kind sess:fm-early)"
-[ "$early" = 'a-created:secondmate' ] || printf 'earlier new record missed: %s\n' "$early"
-rm -f "$state/a-created.meta" "$state/a-moved.meta" "$state/z-late.meta"
-fm_window_cache_clear
 SH
   run_everywhere "window pass cache" "$script" "$dir"
 
