@@ -27,6 +27,8 @@ fm-review-diff.test.sh
 fm-review-record.test.sh
 fm-review-record-calibrated.test.sh
 fm-session-janitor-controls.test.sh
+fm-session-janitor-guards.test.sh
+fm-session-janitor-relaunch.test.sh
 fm-session-janitor.test.sh
 fm-teardown-bundle-sweep.test.sh
 fm-teardown-bundle.test.sh

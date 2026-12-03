@@ -8273,7 +8273,7 @@
       "owner": "bin/fm-control.sh, bin/fm-session-janitor-lib.sh",
       "invariant": "Janitor-initiated exit stops only aged done idle unsteered local ship or scout workers with live attributed agents, verified locks, empty inbox, and a bound post-exit generation receipt.",
       "layer": "runtime-block",
-      "source": "fm_janitor_classify, FM_IDLE_JANITOR_ADMISSION=1 locked control and metadata checks, agent_state and busy_verdict, busy-state.lock pre-submit idle and empty-inbox recheck, retired busy state, and bound .control-exit/.janitor-exit receipts",
+      "source": "fm_janitor_classify, FM_IDLE_JANITOR_ADMISSION=1 locked control and metadata checks, agent_state and busy_verdict, busy-state.lock pre-submit idle, idle-age, and empty-inbox recheck, retired busy state, and bound .control-exit/.janitor-exit receipts",
       "trigger": "fm-control.sh exit under FM_IDLE_JANITOR_ADMISSION=1 refuses when janitor classification rejects, the endpoint agent is not alive, semantic busy is active before interrupt or inside busy-state.lock, steering arrives before submit, or post-exit bound receipt checks fail",
       "decision": "deny",
       "fail_direction": "closed",
@@ -8294,7 +8294,7 @@
         {
           "file": "bin/fm-control.sh",
           "match": "REFUSED: janitor exit",
-          "count": 8
+          "count": 9
         }
       ]
     },
@@ -8304,8 +8304,8 @@
       "owner": "bin/fm-tier1-reap.sh",
       "invariant": "State-hygiene reaping sweeps only aged dead lock owners or reclaimer tombs and unlocked orphaned home-summary temp files without interrupting a live home-summary refresh producer.",
       "layer": "runtime-block",
-      "source": "local state directories resolved by fm_local_firstmate_state_dirs, lock symlinks, owner/reaper pid files, .home-summary-refresh.lock and .reaped.* markers, candidate mtimes, and pre-remove ps/lsof snapshots",
-      "trigger": "scan_state_hygiene_bucket or state_hygiene_remove_entry skips a symlinked state dir, non-hygiene entry, young entry under 1800s, active symlink target, live/unreadable pid, live reaper pid, special child, or active/contended .home-summary-refresh.lock producer",
+      "source": "local state directories resolved by fm_local_firstmate_state_dirs, lock symlinks, owner/reaper pid files, .home-summary-refresh.lock presence and .reaped.* markers, candidate mtimes, and pre-remove ps/lsof snapshots",
+      "trigger": "scan_state_hygiene_bucket or state_hygiene_remove_entry skips a symlinked state dir, non-hygiene entry, young entry under 1800s, active symlink target, live/unreadable pid, live reaper pid, special child, or any existing or contended .home-summary-refresh.lock",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "Preserve kept state entries and run FM_HOME=<firstmate-home> bash bin/fm-tier1-reap.sh --bucket state-hygiene in dry-run mode before retrying --apply once live locks and refresh producers finish.",

@@ -334,7 +334,7 @@ test_stage2_close_pane_split_and_relaunch() {
   j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
   unset FM_IDLE_JANITOR_CONTROL_BIN FM_IDLE_JANITOR_CLOSE_PANE
 
-  # (a) Single-pane kill + (b) Split window + (c) Background sleep job + (d) CLOSE_PANE=0.
+  # (a) Single-pane tmux window retained + (b) Split window + (c) Background sleep job + (d) CLOSE_PANE=0.
   home=$(j_make_home s2)
   for sub in single split bgjob; do
     workpair=$(j_git_worktree "$home" "p-$sub" "b-$sub")
@@ -367,30 +367,33 @@ test_stage2_close_pane_split_and_relaunch() {
     fm_test_wait_until --while-alive "$bg_pid" -- j_tmux_ready fmses:fm-s2-bgjob
   ) || fail "bgjob pane fake claude failed to become ready"
 
-  # Budget = 3 handles bgjob, single, split in one reap pass.
+  # Budget = 3 handles bgjob, single, split in one reap pass; tmux windows are never closed.
   out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$REAP" reap) || fail "Stage 2 reap failed: $out"
-  j_expect_class "$out" s2-single janitor-pane-closed "single-pane agent+window closed"
+  j_expect_class "$out" s2-single janitor-exited "single-pane tmux window retained for relaunch"
   j_expect_class "$out" s2-split janitor-exited "split window kept after Stage 1"
   j_expect_class "$out" s2-bgjob janitor-exited "bgjob window kept after Stage 1"
-  ! "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-single || fail "s2-single window still open"
+  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-single || fail "s2-single tmux window must be retained"
+  j_assert_line "stage=exited" "$home/state/s2-single.janitor-exit" "s2-single retained window keeps stage=exited"
   "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-split || fail "s2-split window wrongly closed"
   "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-bgjob || fail "s2-bgjob window wrongly closed"
   kill -0 "$split_pid" 2>/dev/null || fail "split pane process killed"
   kill -0 "$bg_pid" 2>/dev/null || fail "background sleep process killed"
   kill "$split_pid" "$bg_pid" 2>/dev/null || true
 
+  local ko="s2-ko-$$-${TMP_ROOT##*.}"
+  J_OWNED_TMPS+=("/tmp/fm-$ko")
   # (d) CLOSE_PANE=0 leaves open shell + stage=exited .janitor-exit.
   workpair=$(j_git_worktree "$home" "p-keepopen" "b-keepopen")
   proj=${workpair%%$'\t'*} wt=${workpair#*$'\t'}
-  j_mk_task "$home" s2-keepopen ship idle "done [at=$OLD]: awaiting merge" -- \
+  j_mk_task "$home" $ko ship idle "done [at=$OLD]: awaiting merge" -- \
     "project=$proj" "worktree=$wt" "branch=b-keepopen" "pr=https://github.com/acme/w/pull/20" \
-    "endpoint_task_id=s2-keepopen" "mode=direct-PR" "yolo=off" "model=default" "effort=default" "tasktmp=$home/tmp-keepopen"
-  j_spawn_tmux_claude "$home" s2-keepopen "$wt" 1 0 fmses
+    "endpoint_task_id=$ko" "mode=direct-PR" "yolo=off" "model=default" "effort=default" "tasktmp=$home/tmp-keepopen"
+  j_spawn_tmux_claude "$home" $ko "$wt" 1 0 fmses
   out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_IDLE_JANITOR_CLOSE_PANE=0 "$REAP" reap) || fail "CLOSE_PANE=0 reap failed: $out"
-  j_expect_class "$out" s2-keepopen janitor-exited "CLOSE_PANE=0 stopped agent only"
-  j_assert_line "stage=exited" "$home/state/s2-keepopen.janitor-exit" "(d) janitor-exit stage=exited"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-keepopen || fail "(d) pane must stay open"
+  j_expect_class "$out" $ko janitor-exited "CLOSE_PANE=0 stopped agent only"
+  j_assert_line "stage=exited" "$home/state/$ko.janitor-exit" "(d) janitor-exit stage=exited"
+  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-$ko || fail "(d) pane must stay open"
 
   # (f) Semantic busy* (rendered grok-regex) with missing .busy-state & bound .janitor-exit refuses close-pane.
   j_mk_task "$home" s2-grok ship none "done [at=$OLD]: awaiting merge" -- \
@@ -419,17 +422,17 @@ test_stage2_close_pane_split_and_relaunch() {
 
   # (e) Relaunch restores worker, updates spawn_gen & arms new busy-gen invalidating stale .janitor-exit.
   mkdir -p "$home/.claude"
-  gen_old=$(sed -n 's/^spawn_gen=//p' "$home/state/s2-keepopen.janitor-exit")
+  gen_old=$(sed -n 's/^spawn_gen=//p' "$home/state/$ko.janitor-exit")
   rc=0
   out=$(HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" PATH="$J_TMUX_SHIM:$lab/agentbin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    "$ROOT/bin/fm-control.sh" s2-keepopen relaunch --note "post-janitor resume" 2>&1) || rc=$?
+    "$ROOT/bin/fm-control.sh" $ko relaunch --note "post-janitor resume" 2>&1) || rc=$?
   expect_code 0 "$rc" "(e) post-janitor relaunch failed: $out"
-  gen_new=$(fm_meta_get "$home/state/s2-keepopen.meta" spawn_gen)
+  gen_new=$(fm_meta_get "$home/state/$ko.meta" spawn_gen)
   [ -n "$gen_new" ] && [ "$gen_new" != "$gen_old" ] || fail "(e) spawn_gen not updated on relaunch"
-  assert_present "$home/state/s2-keepopen.busy-gen" "(e) fresh busy-gen armed"
+  assert_present "$home/state/$ko.busy-gen" "(e) fresh busy-gen armed"
   out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$REAP" janitor-scan) || fail "post-relaunch scan failed"
-  j_expect_class "$out" s2-keepopen janitor-keep "stale .janitor-exit invalidated by relaunch"
-  rm -rf /tmp/fm-s2-keepopen /tmp/fm-s2-keepopen+* 2>/dev/null || true
+  j_expect_class "$out" $ko janitor-keep "stale .janitor-exit invalidated by relaunch"
+  rm -rf -- "/tmp/fm-$ko" /tmp/fm-"$ko"+* 2>/dev/null || true
   pass "Stage 2 single-pane kill, split-pane/bg-job refusals, CLOSE_PANE=0, semantic busy close refusal, and relaunch work cleanly"
 }
 
@@ -498,15 +501,23 @@ test_nm_sqlite_gateclone_and_markers() {
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || fail "(e) competing two live runs must be active"
 
-  # (f) Held-green ci_ready_at (checks passed) & clean ci_ready_no_ci=1 -> idle.
+  # (f) Held-green completed ci step & clean ci_ready_no_ci=1 -> idle; any running ci step fails closed.
   rm -f "$db"
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f" "b-nm" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/r/pull/1" \
-    '[{"step":"lint","status":"completed"},{"step":"ci","status":"running","last_activity":"CI checks passed"}]'
+    '[{"step":"lint","status":"completed"},{"step":"ci","status":"completed"}]'
   (
     # shellcheck source=bin/fm-idle-reap-lib.sh
     . "$ROOT/bin/fm-idle-reap-lib.sh"
     ! HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
-  ) || fail "(f1) held green checks passed must be idle"
+  ) || fail "(f1) held green completed ci step must be idle"
+  rm -f "$db"
+  j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f1r" "b-nm" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/r/pull/1" \
+    '[{"step":"lint","status":"completed"},{"step":"ci","status":"running","last_activity":"CI checks passed"}]'
+  (
+    # shellcheck source=bin/fm-idle-reap-lib.sh
+    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
+  ) || fail "(f1r) a running ci step with green-looking markers must fail closed"
   rm -f "$db"
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f2" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" \
     '[{"step":"lint","status":"completed"}]'
@@ -515,6 +526,44 @@ test_nm_sqlite_gateclone_and_markers() {
     . "$ROOT/bin/fm-idle-reap-lib.sh"
     ! HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || fail "(f2) clean ci_ready_no_ci=1 must be idle"
+
+  # (f3) An invalid ci_ready_no_ci raises inside the reader: interpreter errors fail closed, never idle.
+  rm -f "$db"
+  j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f3" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" \
+    '[{"step":"lint","status":"completed"}]'
+  python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("UPDATE runs SET ci_ready_no_ci = ?", ("bogus",)); c.commit()' "$db"
+  rc=0
+  (
+    # shellcheck source=bin/fm-idle-reap-lib.sh
+    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
+  ) || rc=$?
+  expect_code 2 "$rc" "(f3) interpreter error must fail closed (rc=2)"
+
+  # (f4) A live run owning this exact worktree on the same branch without a matching repo registration is inconclusive.
+  rm -f "$db"
+  j_seed_nm_sqlite "$db" "/other/repo" "$wt" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" \
+    '[{"step":"lint","status":"completed"}]'
+  rc=0
+  (
+    # shellcheck source=bin/fm-idle-reap-lib.sh
+    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
+  ) || rc=$?
+  expect_code 2 "$rc" "(f4) worktree owner without matching repo must fail closed (rc=2)"
+
+  # (f5) NM_HOME with URI metacharacters opens the real database read-only and never creates a truncated sibling.
+  local odd_home="$TMP_ROOT/odd#home?x"
+  mkdir -p "$odd_home/.no-mistakes"
+  j_seed_nm_sqlite "$odd_home/.no-mistakes/state.sqlite" "$proj" "$nm_dir/worktrees/gate-f5" "b-nm" "running" "NULL" 0 "" "NULL" "" '[{"step":"ci","status":"running"}]'
+  rc=0
+  (
+    # shellcheck source=bin/fm-idle-reap-lib.sh
+    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    NM_HOME="$odd_home/.no-mistakes" HOME="$odd_home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
+  ) || rc=$?
+  expect_code 0 "$rc" "(f5) NM_HOME with # and ? must read the real database (active run)"
+  assert_absent "$TMP_ROOT/odd" "(f5) truncated URI path must not be created"
 
   # (g) Corrupt & symlinked DB fail closed (return 2).
   rm -f "$db"
@@ -549,7 +598,7 @@ db, proj, wtd = sys.argv[1:4]
 c = sqlite3.connect(db)
 c.executescript("""CREATE TABLE IF NOT EXISTS repos(id TEXT PRIMARY KEY, working_path TEXT);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, status TEXT, worktree_dir TEXT, ci_ready_at TEXT, ci_ready_no_ci INTEGER DEFAULT 0, ci_rerun_state TEXT, awaiting_agent_since TEXT, pr_url TEXT);
-CREATE TABLE IF NOT EXISTS step_results(run_id TEXT, step TEXT, status TEXT, last_activity TEXT, log_path TEXT);""")
+CREATE TABLE IF NOT EXISTS step_results(run_id TEXT, step_name TEXT, status TEXT, last_activity TEXT, log_path TEXT);""")
 c.execute("INSERT INTO repos VALUES ('r1', ?)", (proj,))
 c.execute("INSERT INTO runs VALUES ('run-h','r1','b-nm','running',?,NULL,0,'',NULL,'')", (wtd,))
 c.execute("INSERT INTO step_results VALUES ('run-h','lint','running','','')")
@@ -586,7 +635,7 @@ import sqlite3, sys
 c = sqlite3.connect(sys.argv[1])
 c.executescript("""CREATE TABLE IF NOT EXISTS repos(id TEXT PRIMARY KEY, working_path TEXT);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, status TEXT, worktree_dir TEXT, ci_ready_at TEXT, ci_ready_no_ci INTEGER DEFAULT 0, ci_rerun_state TEXT, awaiting_agent_since TEXT, pr_url TEXT);
-CREATE TABLE IF NOT EXISTS step_results(run_id TEXT, step TEXT, status TEXT, last_activity TEXT, log_path TEXT);""")
+CREATE TABLE IF NOT EXISTS step_results(run_id TEXT, step_name TEXT, status TEXT, last_activity TEXT, log_path TEXT);""")
 c.execute("INSERT OR IGNORE INTO repos VALUES ('r1', ?)", (sys.argv[2],))
 c.execute("INSERT INTO runs VALUES ('run-i','r1','b-nm','running',?,NULL,0,'',NULL,'')", (sys.argv[3],))
 c.commit()
@@ -729,6 +778,7 @@ for ok_id in ("nm-closed", "nm-open", "norun-closed", "norun-open"):
     assert ok_id not in miss, f"janitor done task {ok_id} wrongly raised missing_worker: {rows}"
 assert "work-gone" in miss, f"negative-control vanished working task did not raise missing_worker: {rows}"
 PY
+  [ $? -eq 0 ] || fail "fm_open_loops missing_worker assertions failed"
 
   # Semantic busy* with missing .busy-state & bound .janitor-exit stays active under BOTH MERGE_PRUNE=0 and =1.
   cat > "$lab/herdr-bin/herdr-busy" <<'SH'
@@ -872,7 +922,7 @@ test_scan_budget_lock_backoff_and_moving_inputs() {
   # Reordered .busy-state fields are accepted; unknown extra token fails closed cleanly.
   printf 'v1 ts=%s event=Stop source=claude-hook state=idle seq=12 gen=g1.1.1\n' "$OLD" > "$mv_home/state/t-mv.busy-state"
   j_seed_nm_sqlite "$mv_db" "$mv_proj" "$mv_wt" "b-mv" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/w/pull/1" \
-    '[{"step":"ci","status":"running","last_activity":"CI checks passed","extra_field":1}]' --legacy
+    '[{"step":"ci","status":"completed","last_activity":"CI checks passed","extra_field":1}]' --legacy
   out=$(PATH="${path_prefix}$PATH" HOME="$mv_home" FM_HOME="$mv_home" FM_STATE_OVERRIDE="$mv_home/state" FM_DATA_OVERRIDE="$mv_home/data" \
     "$REAP" janitor-scan) || fail "moving inputs janitor-scan failed: $out"
   j_expect_class "$out" t-mv janitor-exit "legacy DB + extended status/meta + reordered busy-state accepted"

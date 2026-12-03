@@ -118,7 +118,7 @@ check_dp_stage1_control_exit() {
   cat > "$stub" <<SH
 #!/usr/bin/env bash
 "$ROOT/bin/fm-busy-event.sh" retire "$home/state" t5 --gen "$gen" >/dev/null 2>&1
-python3 -c 'p="'"$home/state/t5.meta"'"; open(p,"w").writelines([l for l in open(p) if not l.startswith("busy_gen=")])'
+python3 -c 'import sys; p=sys.argv[1]; s=[l for l in open(p) if not l.startswith("busy_gen=")]; open(p,"w").writelines(s)' "$home/state/t5.meta"
 # Intentionally omit .control-exit while writing valid bound .janitor-exit!
 printf 'task=t5\ngen=%s\nspawn_gen=sg-t5\nwindow=fmses:fm-t5\nstage=exited\nts=%s\n' "$gen" "$OLD" > "$home/state/t5.janitor-exit"
 printf 'stopped\n'
@@ -147,7 +147,7 @@ check_dp_stage1_janitor_exit() {
   cat > "$stub" <<SH
 #!/usr/bin/env bash
 "$ROOT/bin/fm-busy-event.sh" retire "$home/state" t6 --gen "$gen" >/dev/null 2>&1
-python3 -c 'p="'"$home/state/t6.meta"'"; open(p,"w").writelines([l for l in open(p) if not l.startswith("busy_gen=")])'
+python3 -c 'import sys; p=sys.argv[1]; s=[l for l in open(p) if not l.startswith("busy_gen=")]; open(p,"w").writelines(s)' "$home/state/t6.meta"
 # Write valid .control-exit while intentionally omitting .janitor-exit!
 printf 'gen=%s\n' "$gen" > "$home/state/t6.control-exit"
 printf 'stopped\n'
@@ -165,29 +165,30 @@ SH
 }
 
 check_dp_stage2_close_pane() {
-  local bin_dir=$1 lab home workpair proj wt tag
+  local bin_dir=$1 home workpair proj wt tag spid rc=0
   tag=$(j_dp_tag "$bin_dir")
-  lab="$TMP_ROOT/dp7-$tag"
-  j_init_tmux "$lab" || fail "tmux/cc required for dp7"
   home=$(j_make_home "dp7h-$tag")
   workpair=$(j_git_worktree "$home" p1 b7)
   proj=${workpair%%$'\t'*} wt=${workpair#*$'\t'}
-  j_mk_task "$home" t7 ship none "done [at=$OLD]: awaiting" -- "project=$proj" "worktree=$wt" "branch=b7" "pr=https://github.com/acme/w/pull/1"
+  j_mk_task "$home" t7 ship none "done [at=$OLD]: awaiting" -- \
+    "project=$proj" "worktree=$wt" "branch=b7" "pr=https://github.com/acme/w/pull/1" "backend=herdr" "window=fm:p-7" \
+    "endpoint_task_id=t7" "herdr_session=fm" "herdr_workspace_id=ws-1" "herdr_tab_id=tab-1" "herdr_pane_id=p-7"
   sed -i.bak '/^busy_gen=/d' "$home/state/t7.meta"
-  "$J_TMUX_SHIM/tmux" has-session -t "=fmses" 2>/dev/null || "$J_TMUX_SHIM/tmux" new-session -d -s fmses -n _c -c "$home" -- /bin/sh
-  "$J_TMUX_SHIM/tmux" new-window -d -t "=fmses:" -n "fm-t7" -c "$wt" -- /bin/sh
+  spid=$(j_idle_shell "$home/shell.fifo")
+  j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-7 "$spid"
   printf 'gen=g1\n' > "$home/state/t7.control-exit"
-  printf 'task=t7\ngen=g1\nspawn_gen=sg-t7\nwindow=fmses:fm-t7\nstage=exited\nts=%s\n' "$OLD" > "$home/state/t7.janitor-exit"
+  printf 'task=t7\ngen=g1\nspawn_gen=sg-t7\nwindow=fm:p-7\nstage=exited\nts=%s\n' "$OLD" > "$home/state/t7.janitor-exit"
   mkdir -p "$home/state/t7.inbox"
   printf 'Order-B steer\n' > "$home/state/t7.inbox/008.msg"
   (
-    PATH="$J_TMUX_SHIM:$PATH"
+    PATH="$home/hbin:$PATH"
     # shellcheck source=bin/fm-idle-reap-lib.sh
     . "$bin_dir/fm-idle-reap-lib.sh"
     fm_janitor_close_pane_safe "$home" "$home/state" "$home/data" t7
     [ "$FM_JANITOR_ACTION_CLASS" = janitor-keep ]
-  ) || return 1
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-t7
+  ) || rc=1
+  kill "$spid" 2>/dev/null || true
+  [ "$rc" -eq 0 ] && [ ! -e "$home/hstate/closed" ]
 }
 
 check_dp_tmux_window_safe() {
@@ -207,13 +208,13 @@ check_dp_tmux_window_safe() {
   spid=$("$J_TMUX_SHIM/tmux" list-panes -t "fmses:fm-t8" -F '#{pane_pid}' | sed -n '2p')
   printf 'gen=g1\n' > "$home/state/t8.control-exit"
   printf 'task=t8\ngen=g1\nspawn_gen=sg-t8\nwindow=fmses:fm-t8\nstage=exited\nts=%s\n' "$OLD" > "$home/state/t8.janitor-exit"
+  local alive_ok=1
   (
     PATH="$J_TMUX_SHIM:$PATH"
     # shellcheck source=bin/fm-idle-reap-lib.sh
     . "$bin_dir/fm-idle-reap-lib.sh"
-    fm_janitor_close_pane_safe "$home" "$home/state" "$home/data" t8
-  )
-  local alive_ok=1
+    ! fm_janitor_endpoint_shell_only tmux fmses:fm-t8 "$home/state/t8.meta"
+  ) || alive_ok=0
   "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-t8 || alive_ok=0
   kill -0 "$spid" 2>/dev/null || alive_ok=0
   kill "$spid" 2>/dev/null || true
@@ -279,7 +280,7 @@ printf '%s\n' "\$1" >> "$clog"
 meta="$home/state/\$1.meta"
 gen=\$(cat "$home/state/\$1.busy-gen" 2>/dev/null || echo g1)
 "$ROOT/bin/fm-busy-event.sh" retire "$home/state" "\$1" --gen "\$gen" >/dev/null 2>&1 || true
-python3 -c 'p="'"$home/state/'"'"+sys.argv[1]+".meta"; import sys; open(p,"w").writelines([l for l in open(p) if not l.startswith("busy_gen=")])' "\$1"
+python3 -c 'import sys; p=sys.argv[1]; s=[l for l in open(p) if not l.startswith("busy_gen=")]; open(p,"w").writelines(s)' "$home/state/\$1.meta"
 printf 'gen=%s\n' "\$gen" > "$home/state/\$1.control-exit"
 printf 'task=%s\ngen=%s\nspawn_gen=sg-%s\nwindow=fmses:fm-%s\nstage=exited\nts=%s\n' "\$1" "\$gen" "\$1" "\$1" "$OLD" > "$home/state/\$1.janitor-exit"
 printf 'stopped\n'
@@ -292,7 +293,13 @@ SH
   done
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_IDLE_JANITOR_CONTROL_BIN="$stub" FM_IDLE_JANITOR_CLOSE_PANE=0 "$bin_dir/fm-idle-session-reap.sh" reap) || return 1
-  [ "$(wc -l < "$clog" | tr -d ' ')" -le 3 ]
+  local exited=0
+  for id in s1 s2 s3 s4 s5; do
+    [ "$(j_row_class "$out" "$id")" = janitor-exited ] || continue
+    [ -z "$(fm_meta_get "$home/state/$id.meta" busy_gen)" ] && [ -f "$home/state/$id.janitor-exit" ] || return 1
+    exited=$((exited + 1))
+  done
+  [ "$exited" -eq 3 ]
 }
 
 check_dp_scan_dryrun() {
@@ -339,11 +346,12 @@ orig_fm_janitor_frozen_blocked() {  # <home> <state> <data> <id>'
   assert_control_falsified dp_janitor_frozen_fail_closed check_dp_frozen_fail_closed
 
   j_mutate_bin_copy "$TMP_ROOT/mut-dp_janitor_nm_sqlite_active" fm-session-janitor-lib.sh \
-    '        for s in ci_steps:
-            if s["status"] not in ("completed", "skipped"):
-                print(f"nm-active: run {run['\''id'\'']} ci_ready_no_ci=1 but ci step status={s['\''status'\'']}")
-                sys.exit(0)' \
-    '        pass'
+    '    for s in steps:
+        if s["status"] not in ("completed", "skipped"):
+            print(f"nm-active: run {run['\''id'\'']} step {s['\''step_name'\'']} status={s['\''status'\'']}")
+            sys.exit(3)' \
+    '    for s in steps:
+        pass'
   assert_control_falsified dp_janitor_nm_sqlite_active check_dp_nm_sqlite_active
 
   j_mutate_bin_copy "$TMP_ROOT/mut-dp_janitor_stage1_admission" fm-control.sh \

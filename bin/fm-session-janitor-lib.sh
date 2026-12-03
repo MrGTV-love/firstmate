@@ -2,7 +2,7 @@
 # fm-session-janitor-lib.sh - Step 5a pre-landing finished-session janitor.
 #
 # Non-destructively releases aged, finished-idle worker processes (Stage 1) and
-# optionally closes proven single-pane shell-only terminal endpoints (Stage 2),
+# optionally closes proven shell-only Herdr panes (Stage 2; tmux windows are kept),
 # preserving worktree, branch, commits, metadata, and status log so
 # `fm-control.sh <id> relaunch` can restore the worker cleanly at any time.
 
@@ -26,7 +26,7 @@ FM_SESSION_JANITOR_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$FM_SESSION_JANITOR_LIB_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-lease-lib.sh
-. "$FM_SESSION_JANITOR_LIB_DIR/fm-lease-lib.sh"
+declare -F fm_lease_guard >/dev/null 2>&1 || . "$FM_SESSION_JANITOR_LIB_DIR/fm-lease-lib.sh"
 
 JANITOR_CLASS=
 JANITOR_REASON=
@@ -47,7 +47,7 @@ fm_janitor_grace_secs() {
   local g=${FM_IDLE_JANITOR_GRACE_SECS:-1800}
   case "$g" in
     ''|*[!0-9]*) printf '1800' ;;
-    *) printf '%s' "$g" ;;
+    *) if [ "$g" -gt 1800 ]; then printf '%s' "$g"; else printf '1800'; fi ;;
   esac
 }
 
@@ -159,7 +159,7 @@ fm_janitor_frozen_blocked() {  # <home> <state> <data> <id>
 
 # Read-only no-mistakes SQLite activity check for a worker worktree.
 # Return codes:
-#   0  active run executing / CI not green -> keep
+#   0  active run executing, including any running CI step -> keep
 #   1  idle (no DB, no matching live run, or valid held-green waiting on merge)
 #   2  unreadable, corrupt, symlinked DB, or branch/repo ambiguity -> fail closed
 fm_janitor_nm_branch_active() {  # <worktree> [meta-branch] [meta-project]
@@ -189,10 +189,10 @@ fm_janitor_nm_branch_active() {  # <worktree> [meta-branch] [meta-project]
   }
   out=$("$py_bin" - "$db" "$wt" "$common_dir" "$branch" "$meta_project" <<'PY' 2>&1
 import os
-import re
 import sqlite3
 import stat
 import sys
+from pathlib import Path
 
 db_path, wt, common_dir, target_branch, project_path = sys.argv[1:6]
 
@@ -236,53 +236,10 @@ try:
 finally:
     os.close(fd)
 
-MARKER_RE = re.compile(
-    r"CI checks passed|no CI checks reported - still monitoring|no CI checks reported yet|checks failed|issues detected|CI checks running"
-)
-
-def last_marker(text):
-    if not text:
-        return None
-    found = None
-    for line in str(text).splitlines():
-        m = MARKER_RE.search(line)
-        if m:
-            found = line.strip()
-    return found
-
-def is_green_marker(line):
-    if not line:
-        return False
-    return ("checks passed" in line) or ("no CI checks reported - still monitoring" in line)
-
-def read_ci_log_markers(log_path):
-    if not log_path:
-        return None, True
-    if os.path.islink(log_path):
-        return None, False
-    if not os.path.exists(log_path):
-        return None, True
-    try:
-        lfd = os.open(log_path, os.O_RDONLY | os.O_NOFOLLOW)
-    except OSError:
-        return None, False
-    try:
-        lst = os.fstat(lfd)
-        if not stat.S_ISREG(lst.st_mode):
-            return None, False
-        with os.fdopen(lfd, "r", encoding="utf-8", errors="replace") as fh:
-            lfd = -1
-            return last_marker(fh.read()), True
-    except OSError:
-        return None, False
-    finally:
-        if lfd >= 0:
-            os.close(lfd)
-
 conn = None
 try:
     # measured: value=2 date=2026-12-02 host=Mac-Studio.local margin=354.8x (10 live state.sqlite mode=ro schema, repos, and runs reads: p50 3.558ms, max 5.638ms)
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
+    conn = sqlite3.connect(Path(db_path).absolute().as_uri() + "?mode=ro", uri=True, timeout=2)
     conn.row_factory = sqlite3.Row
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     for req in ("repos", "runs", "step_results"):
@@ -304,9 +261,6 @@ try:
 
     run_cols = {r["name"] for r in conn.execute("PRAGMA table_info(runs)")}
     no_ci_col = "ci_ready_no_ci" if "ci_ready_no_ci" in run_cols else "0 AS ci_ready_no_ci"
-    step_cols = {r["name"] for r in conn.execute("PRAGMA table_info(step_results)")}
-    log_col = "log_path" if "log_path" in step_cols else "'' AS log_path"
-    act_col = "last_activity" if "last_activity" in step_cols else "'' AS last_activity"
 
     live_rows = conn.execute(
         f"SELECT id, repo_id, branch, status, worktree_dir, ci_ready_at, {no_ci_col}, ci_rerun_state, awaiting_agent_since, pr_url "
@@ -316,81 +270,60 @@ try:
     wt_canon = real(wt)
     for r in live_rows:
         r_wt = real(r["worktree_dir"])
-        if r_wt and r_wt == wt_canon and r["branch"] != target_branch:
+        if r_wt != wt_canon:
+            continue
+        if r["branch"] != target_branch:
             print(f"nm-active: live run {r['id']} owns worktree under branch {r['branch']}")
-            sys.exit(0)
+            sys.exit(3)
+        if not repo_ids or r["repo_id"] != repo_ids[0]:
+            print(f"nm-unreadable: live run {r['id']} owns worktree without a matching repo registration")
+            sys.exit(2)
 
     if not repo_ids:
-        sys.exit(1)
+        sys.exit(10)
 
     branch_runs = [r for r in live_rows if r["repo_id"] == repo_ids[0] and r["branch"] == target_branch]
     if not branch_runs:
-        sys.exit(1)
+        sys.exit(10)
     if len(branch_runs) > 1:
         print(f"nm-active: multiple live runs ({len(branch_runs)}) for branch {target_branch}")
-        sys.exit(0)
+        sys.exit(3)
 
     run = branch_runs[0]
     if run["status"] != "running":
         print(f"nm-active: run {run['id']} status={run['status']}")
-        sys.exit(0)
+        sys.exit(3)
     if run["ci_ready_at"] is None or str(run["ci_ready_at"]).strip() == "":
         print(f"nm-active: run {run['id']} ci_ready_at is null")
-        sys.exit(0)
+        sys.exit(3)
     if (run["ci_rerun_state"] or "").strip() != "":
         print(f"nm-active: run {run['id']} ci_rerun_state={run['ci_rerun_state']}")
-        sys.exit(0)
+        sys.exit(3)
     if run["awaiting_agent_since"] is not None and str(run["awaiting_agent_since"]).strip() != "":
         print(f"nm-active: run {run['id']} awaiting_agent_since set")
-        sys.exit(0)
+        sys.exit(3)
     if (run["pr_url"] or "").strip() == "":
         print(f"nm-active: run {run['id']} pr_url empty")
-        sys.exit(0)
+        sys.exit(3)
 
     steps = conn.execute(
-        f"SELECT step, status, {act_col}, {log_col} FROM step_results WHERE run_id = ?",
+        "SELECT step_name, status FROM step_results WHERE run_id = ?",
         (run["id"],),
     ).fetchall()
     if not steps:
         print(f"nm-active: run {run['id']} has empty step_results")
-        sys.exit(0)
+        sys.exit(3)
 
     for s in steps:
-        if s["step"] != "ci" and s["status"] not in ("completed", "skipped"):
-            print(f"nm-active: run {run['id']} step {s['step']} status={s['status']}")
-            sys.exit(0)
+        if s["status"] not in ("completed", "skipped"):
+            print(f"nm-active: run {run['id']} step {s['step_name']} status={s['status']}")
+            sys.exit(3)
 
-    ci_steps = [s for s in steps if s["step"] == "ci"]
-    no_ci_flag = int(run["ci_ready_no_ci"] or 0) == 1
-    if no_ci_flag:
-        for s in ci_steps:
-            if s["status"] not in ("completed", "skipped"):
-                print(f"nm-active: run {run['id']} ci_ready_no_ci=1 but ci step status={s['status']}")
-                sys.exit(0)
-        sys.exit(1)
-
-    if not ci_steps:
+    if int(run["ci_ready_no_ci"] or 0) != 1 and not any(s["step_name"] == "ci" for s in steps):
         print(f"nm-active: run {run['id']} missing ci step")
-        sys.exit(0)
+        sys.exit(3)
 
-    for s in ci_steps:
-        if s["status"] in ("completed", "skipped"):
-            continue
-        if s["status"] != "running":
-            print(f"nm-active: run {run['id']} ci step status={s['status']}")
-            sys.exit(0)
-        act_m = last_marker(s["last_activity"])
-        lp = (s["log_path"] or "").strip()
-        log_m, log_ok = read_ci_log_markers(lp)
-        if not log_ok:
-            print(f"nm-active: run {run['id']} unreadable/symlinked ci log_path")
-            sys.exit(0)
-        tails = [m for m in (act_m, log_m) if m]
-        if not tails or not all(is_green_marker(m) for m in tails):
-            print(f"nm-active: run {run['id']} ci marker not green")
-            sys.exit(0)
-
-    sys.exit(1)
+    sys.exit(10)
 except sqlite3.Error as exc:
     print(f"nm-unreadable: sqlite error: {exc}")
     sys.exit(2)
@@ -404,11 +337,11 @@ PY
 ) || rc=$?
   out=$(printf '%s' "$out" | tail -n 1)
   case "$rc" in
-    0)
+    3)
       JANITOR_REASON=${out:-nm-active}
       return 0
       ;;
-    1) return 1 ;;
+    10) return 1 ;;
     *)
       JANITOR_REASON=${out:-nm-unreadable}
       return 2
@@ -588,7 +521,7 @@ fm_janitor_busy_record_age_ok() {  # <state> <id> <grace> <now>
 
 fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
   local home=$1 state=$2 data=$3 id=$4 stage=${5:-any}
-  local meta="$state/$id.meta" kind backend target wt sg meta_branch grace now=0 done_at je ce_gen nm_rc=0 busy_live
+  local meta="$state/$id.meta" kind backend target wt sg meta_branch grace now=0 done_at je ce_gen nm_rc=0 busy_live bound
   JANITOR_CLASS=janitor-keep
   JANITOR_REASON="unclassified"
   JANITOR_AGE=-
@@ -655,22 +588,24 @@ fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
       JANITOR_REASON="semantic busy ($busy_live)"
       return 0
     fi
+    bound=1
     if [ "$(fm_busy_record_read "$state" "$id")" != missing ] \
       || [ -e "$state/$id.busy-gen" ] || [ -L "$state/$id.busy-gen" ] \
       || [ -n "$(fm_meta_get "$meta" busy_gen)" ]; then
       JANITOR_REASON="busy incarnation not fully retired"
-      return 0
+      bound=0
+    else
+      ce_gen=$(fm_janitor_kv_get "$state/$id.control-exit" gen) || ce_gen=
+      if [ -z "$ce_gen" ] \
+        || ! fm_janitor_verify_control_receipt "$state" "$id" "$ce_gen" \
+        || ! fm_janitor_verify_janitor_receipt "$state" "$id" "$ce_gen" "$sg" "$target"; then
+        [ -n "$ce_gen" ] || JANITOR_REASON="missing or unreadable control-exit gen"
+        bound=0
+      fi
     fi
-    ce_gen=$(fm_janitor_kv_get "$state/$id.control-exit" gen) || ce_gen=
-    if [ -z "$ce_gen" ] \
-      || ! fm_janitor_verify_control_receipt "$state" "$id" "$ce_gen" \
-      || ! fm_janitor_verify_janitor_receipt "$state" "$id" "$ce_gen" "$sg" "$target"; then
-      [ -n "$ce_gen" ] || JANITOR_REASON="missing or unreadable control-exit gen"
-      [ "$stage" = close-pane ] && return 0
-      # Stale unbound .janitor-exit from an earlier generation falls through to Stage 1 check.
-      je=stale
-    fi
-    if [ "$je" != stale ]; then
+    # A .janitor-exit not bound to the current incarnation is stale and falls through to the Stage 1 checks.
+    [ "$bound" = 1 ] || [ "$stage" != close-pane ] || return 0
+    if [ "$bound" = 1 ]; then
       if fm_janitor_frozen_blocked "$home" "$state" "$data" "$id"; then
         return 0
       fi
@@ -692,6 +627,10 @@ fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
       if fm_janitor_endpoint_gone_readonly "$backend" "$target" "$wt"; then
         JANITOR_CLASS=janitor-already-exited
         JANITOR_REASON="endpoint already absent after agent exit"
+        return 0
+      fi
+      if [ "$backend" != herdr ]; then
+        JANITOR_REASON="agent exited; $backend window retained for relaunch"
         return 0
       fi
       if fm_janitor_endpoint_shell_only "$backend" "$target" "$meta"; then
@@ -750,9 +689,25 @@ fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
 }
 
 fm_janitor_close_pane_safe() {  # <home> <state> <data> <id>
+  local out rc=0
+  out=$(_fm_janitor_close_pane_guarded "$@" && printf '\n%s\t%s' "$FM_JANITOR_ACTION_CLASS" "$FM_JANITOR_ACTION_DETAIL") || rc=$?
+  out=${out##*$'\n'}
+  if [ "$rc" -eq "$FM_LEASE_REFUSE_EXIT" ]; then
+    FM_JANITOR_ACTION_CLASS=janitor-lease-skipped
+    FM_JANITOR_ACTION_DETAIL="another supervision actor holds task lease"
+  elif [ "$rc" -ne 0 ]; then
+    FM_JANITOR_ACTION_CLASS=janitor-keep
+    FM_JANITOR_ACTION_DETAIL="pane closure failed with exit $rc"
+  else
+    FM_JANITOR_ACTION_CLASS=${out%%$'\t'*}
+    FM_JANITOR_ACTION_DETAIL=${out#*$'\t'}
+  fi
+}
+
+_fm_janitor_close_pane_guarded() {  # <home> <state> <data> <id>
   local home=$1 state=$2 data=$3 id=$4
   local meta="$state/$id.meta" lock_ctrl="$state/.control-$id.lock" lock_meta='' lease_held=0
-  local backend target wt ce_gen sg rc=0
+  local backend target wt ce_gen sg rc=0 lock_pane=''
   FM_JANITOR_ACTION_CLASS=janitor-keep
   FM_JANITOR_ACTION_DETAIL=
 
@@ -765,6 +720,7 @@ fm_janitor_close_pane_safe() {  # <home> <state> <data> <id>
   lease_held=1
 
   _janitor_close_unlock() {
+    [ -z "$lock_pane" ] || fm_lock_release "$lock_pane" || true
     [ -z "$lock_meta" ] || fm_lock_release "$lock_meta" || true
     fm_lock_release "$lock_ctrl" || true
     [ "$lease_held" = 0 ] || FM_LEASE_GUARD_LOCK=$FM_LEASE_GUARD_LOCK STATE=$state fm_lease_guard_release || true
@@ -808,19 +764,28 @@ fm_janitor_close_pane_safe() {  # <home> <state> <data> <id>
   ce_gen=$(fm_janitor_kv_get "$state/$id.control-exit" gen) || ce_gen=
   sg=$(fm_meta_get "$meta" spawn_gen)
 
-  if ! fm_janitor_endpoint_shell_only "$backend" "$target" "$meta"; then
-    _janitor_close_unlock
-    FM_JANITOR_ACTION_CLASS=janitor-keep
-    FM_JANITOR_ACTION_DETAIL="endpoint failed final shell-only check"
-    return 0
-  fi
   fm_backend_source "$backend" || {
     _janitor_close_unlock
     FM_JANITOR_ACTION_CLASS=janitor-keep
     FM_JANITOR_ACTION_DETAIL="could not load backend $backend"
     return 0
   }
-  fm_backend_kill "$backend" "$target" >/dev/null 2>&1 || true
+  fm_backend_herdr_parse_target "$target" \
+    && lock_pane=$(fm_backend_herdr_presentation_session_lock_path "$FM_BACKEND_HERDR_SESSION") \
+    && fm_lock_try_acquire "$lock_pane" || {
+    lock_pane=
+    _janitor_close_unlock
+    FM_JANITOR_ACTION_CLASS=janitor-lock-skipped
+    FM_JANITOR_ACTION_DETAIL="herdr presentation lock busy or unavailable"
+    return 0
+  }
+  if ! fm_janitor_endpoint_shell_only "$backend" "$target" "$meta"; then
+    _janitor_close_unlock
+    FM_JANITOR_ACTION_CLASS=janitor-keep
+    FM_JANITOR_ACTION_DETAIL="endpoint failed final shell-only check"
+    return 0
+  fi
+  fm_backend_herdr_kill_serialized "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" >/dev/null 2>&1 || true
   if fm_janitor_endpoint_gone_readonly "$backend" "$target" "$wt"; then
     fm_janitor_write_exit_record "$state" "$id" "$ce_gen" "$sg" "$target" pane-closed || true
     _janitor_close_unlock

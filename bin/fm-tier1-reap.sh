@@ -828,28 +828,11 @@ state_hygiene_lock_owner_safe() { # <sdir> <entry>
 }
 
 state_hygiene_producer_lock_active() { # <sdir>
-  local sdir=$1 lp pid m tm now tc min_age
+  local sdir=$1 lp pid m now min_age
   now=$(date +%s)
   min_age=$(state_hygiene_min_age_secs)
   for lp in "$sdir/.home-summary-refresh.lock" "$sdir/.home-summary-refresh.lock.steal"; do
     if [ -e "$lp" ] || [ -L "$lp" ]; then
-      if [ -f "$lp/pid" ] && [ ! -L "$lp/pid" ] && [ -r "$lp/pid" ]; then
-        IFS= read -r pid < "$lp/pid" 2>/dev/null || pid=
-        pid=${pid%$'\r'}
-        if state_hygiene_pid_dead "$pid"; then
-          m=$(state_hygiene_mtime "$lp" || true)
-          case "$m" in ''|*[!0-9]*) return 0 ;; esac
-          [ "$m" -le "$now" ] && [ $((now - m)) -ge "$min_age" ] || return 0
-          if [ -L "$lp" ]; then
-            tc=$(canon_path "$lp" 2>/dev/null || true)
-            [ -n "$tc" ] || return 0
-            tm=$(state_hygiene_mtime "$tc" || true)
-            case "$tm" in ''|*[!0-9]*) return 0 ;; esac
-            [ "$tm" -le "$now" ] && [ $((now - tm)) -ge "$min_age" ] || return 0
-          fi
-          continue
-        fi
-      fi
       return 0
     fi
   done
@@ -866,7 +849,15 @@ state_hygiene_producer_lock_active() { # <sdir>
 }
 
 state_hygiene_acquire_producer_lock() { # <sdir>
-  fm_lock_try_acquire "$1/.home-summary-refresh.lock"
+  fm_lock_try_create "$1/.home-summary-refresh.lock"
+}
+
+state_hygiene_release_producer_lock() { # <sdir>
+  fm_lock_release "$1/.home-summary-refresh.lock" || true
+  [ -e "$1/.home-summary-refresh.pending" ] || return 0
+  FM_HOME="${1%/*}" FM_STATE_OVERRIDE="$1" FM_DATA_OVERRIDE="${1%/*}/data" \
+    FM_CONFIG_OVERRIDE="${1%/*}/config" FM_PROJECTS_OVERRIDE="${1%/*}/projects" \
+    "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach >/dev/null 2>&1 || true
 }
 
 state_hygiene_check_candidate() { # <sdir> <entry> <min-age-secs>
@@ -963,21 +954,21 @@ state_hygiene_remove_entry() { # <sdir> <entry> <canon> <kind> <min-age-secs>
     lock_held=1
   fi
   if ! recheck_live_before_remove "$canon"; then
-    [ "$lock_held" -eq 0 ] || fm_lock_release "$sdir/.home-summary-refresh.lock" || true
+    [ "$lock_held" -eq 0 ] || state_hygiene_release_producer_lock "$sdir"
     printf 'kept state-hygiene %s reason=%s\n' "$entry" "$CANDIDATE_REASON"
     return 0
   fi
   if [ -L "$entry" ] || { [ ! -e "$entry" ]; }; then
-    [ "$lock_held" -eq 0 ] || fm_lock_release "$sdir/.home-summary-refresh.lock" || true
+    [ "$lock_held" -eq 0 ] || state_hygiene_release_producer_lock "$sdir"
     printf 'kept state-hygiene %s reason=changed-before-remove\n' "$entry"
     return 0
   fi
   if [ "$kind" = summary-temp ]; then
     if [ -f "$entry" ] && rm -f -- "$entry"; then
-      fm_lock_release "$sdir/.home-summary-refresh.lock" || true
+      state_hygiene_release_producer_lock "$sdir"
       printf 'removed state-hygiene %s age>=%ss\n' "$entry" "$min_age"
     else
-      fm_lock_release "$sdir/.home-summary-refresh.lock" || true
+      state_hygiene_release_producer_lock "$sdir"
       printf 'kept state-hygiene %s reason=remove-failed\n' "$entry"
     fi
     return 0

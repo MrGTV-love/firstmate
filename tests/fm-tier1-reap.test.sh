@@ -876,6 +876,44 @@ test_state_hygiene_sensitivity_controls() {
     '    if false; then'
 }
 
+test_state_hygiene_refresh_lock_protocol() {
+  local w out owner lock rbin
+  w=$(make_world state-lock-protocol)
+  owner="$w/home/state/.home-summary-refresh.lock.owner.dead01"
+  lock="$w/home/state/.home-summary-refresh.lock"
+  mkdir -p "$owner"
+  printf '999999\n' > "$owner/pid"
+  ln -s "$owner" "$lock"
+  printf '{}\n' > "$w/home/state/.home-summary.json.dead1"
+  set_age_secs "$owner/pid" 3600
+  set_age_secs "$owner" 3600
+  set_age_secs "$lock" 3600
+  set_age_secs "$w/home/state/.home-summary.json.dead1" 3600
+
+  # A dead but still published refresh lock is never reclaimed by the reaper: its owner and the temps stay.
+  out=$(run_reap_script "$REAP" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) \
+    || fail "state-hygiene apply failed: $out"
+  [ -L "$lock" ] && [ "$(readlink "$lock")" = "$owner" ] || fail "reaper reclaimed a published dead refresh lock"
+  assert_present "$owner/pid" "referenced lock owner kept"
+  assert_present "$w/home/state/.home-summary.json.dead1" "summary temp kept while the refresh lock exists"
+  assert_contains "$out" "kept state-hygiene $w/home/state/.home-summary.json.dead1 reason=active-producer-lock" "skip reported"
+
+  # A refresh trigger that lost to the reaper's hold left .pending; releasing the lock must re-run the refresh.
+  rm -rf "$lock" "$owner"
+  printf '' > "$w/home/state/.home-summary-refresh.pending"
+  rbin="$w/copy"
+  mkdir -p "$rbin"
+  cp -R "$ROOT/bin" "$rbin/"
+  printf '#!/usr/bin/env bash\nprintf "%%s|%%s\\n" "$*" "$FM_STATE_OVERRIDE" >> "%s"\n' "$w/refresh.log" > "$rbin/bin/fm-home-summary-refresh.sh"
+  chmod +x "$rbin/bin/fm-home-summary-refresh.sh"
+  out=$(run_reap_script "$rbin/bin/fm-tier1-reap.sh" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) \
+    || fail "state-hygiene apply with pending marker failed: $out"
+  assert_absent "$w/home/state/.home-summary.json.dead1" "unlocked summary temp removed"
+  assert_present "$w/refresh.log" "pending refresh was not re-triggered after the lock release"
+  assert_contains "$(cat "$w/refresh.log")" "--detach|$w/home/state" "refresh re-run targets the swept state dir"
+  pass "state-hygiene never reclaims a published refresh lock and re-triggers a refresh left pending behind its hold"
+}
+
 tier1_reap_test_cases=(
 test_dry_run_and_apply_across_all_buckets
 test_exact_path_boundary_ps_and_mid_run_lsof_recheck
@@ -883,6 +921,7 @@ test_active_meta_secondmate_and_hard_safety_invariants
 test_fail_closed_on_ps_lsof_and_invalid_age
 test_record_loading_fails_closed_and_spans_local_homes
 test_state_hygiene_safety_races_and_moving_inputs
+test_state_hygiene_refresh_lock_protocol
 test_state_hygiene_sensitivity_controls
 )
 

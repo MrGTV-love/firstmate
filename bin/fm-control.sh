@@ -2235,7 +2235,7 @@ janitor_busy_lock_release() {
 # `already-stopped`, `endpoint-gone`, or `stopped`.
 do_exit() {
   local state cmd hazard verdict composer_state cancel absence interrupt_result=not-needed dialog pre_busy idle_record
-  local janitor_pre_gen='' janitor_recheck_busy='' janitor_recheck_msg='' janitor_post_busy='' janitor_sg=''
+  local janitor_now=0 janitor_pre_gen='' janitor_recheck_busy='' janitor_recheck_msg='' janitor_post_busy='' janitor_sg=''
   require_state_verified_backend exit
   state=$(agent_state)
   if [ -n "$REQUIRE_IDLE_GEN" ]; then
@@ -2401,6 +2401,11 @@ do_exit() {
         die "REFUSED: janitor exit aborted because busy-state is '$janitor_recheck_busy' before submit"
         ;;
     esac
+    fm_epoch_seconds_to janitor_now
+    if ! fm_janitor_busy_record_age_ok "$STATE" "$ID" "$(fm_janitor_grace_secs)" "$janitor_now"; then
+      janitor_busy_lock_release "$STATE" "$ID"
+      die "REFUSED: janitor exit aborted because $JANITOR_REASON before submit"
+    fi
     for janitor_recheck_msg in "$STATE/$ID.inbox"/*.msg; do
       if [ -e "$janitor_recheck_msg" ]; then
         janitor_busy_lock_release "$STATE" "$ID"

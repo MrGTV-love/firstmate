@@ -22,11 +22,15 @@ J_TMUX_SHIM=""
 J_AGENT_BIN=""
 J_AGENT_C=""
 J_REAL_TMUX=""
+J_OWNED_TMPS=()
 
 j_cleanup_all() {
   if [ -n "${J_TMUX_SOCKET:-}" ] && [ -n "${J_REAL_TMUX:-}" ]; then
     "$J_REAL_TMUX" -L "$J_TMUX_SOCKET" kill-server >/dev/null 2>&1 || true
   fi
+  for _j_owned in ${J_OWNED_TMPS[@]+"${J_OWNED_TMPS[@]}"}; do
+    [ -n "$_j_owned" ] && rm -rf -- "$_j_owned"
+  done
   fm_test_cleanup
 }
 
@@ -262,7 +266,7 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE TABLE IF NOT EXISTS step_results (
   run_id TEXT,
-  step TEXT,
+  step_name TEXT,
   status TEXT,
   last_activity TEXT,
   log_path TEXT
@@ -295,7 +299,7 @@ else:
     )
 for s in steps:
     conn.execute(
-        "INSERT INTO step_results (run_id, step, status, last_activity, log_path) VALUES (?,?,?,?,?)",
+        "INSERT INTO step_results (run_id, step_name, status, last_activity, log_path) VALUES (?,?,?,?,?)",
         (run_id, s["step"], s["status"], s.get("last_activity", ""), s.get("log_path", "")),
     )
 conn.commit()
@@ -350,6 +354,40 @@ esac
 exit 0
 SH
   chmod +x "$bin_dir/herdr"
+}
+
+# A Herdr stub whose pane <pane> is present until `pane close`, whose shell is
+# the real process <shell-pid>, and whose close is recorded in <state-dir>/closed.
+j_setup_herdr_pane_stub() {  # <bin-dir> <state-dir> <pane> <shell-pid>
+  local bin_dir=$1 sdir=$2 pane=$3 shell_pid=$4
+  mkdir -p "$bin_dir" "$sdir"
+  cat > "$bin_dir/herdr" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$sdir/log"
+case "\$*" in
+  *version*) printf 'herdr 0.9.5\n' ;;
+  *--help*) printf 'agent\npane\nstatus\nworkspace\n' ;;
+  *status\ --json*) printf '{"ok":true,"server":{"running":true}}\n' ;;
+  *pane\ get*)
+    if [ -f "$sdir/closed" ]; then printf '{"ok":false,"error":{"code":"pane_not_found"}}\n'; exit 1; fi
+    printf '{"ok":true,"result":{"pane":{"pane_id":"$pane"}}}\n' ;;
+  *pane\ process-info*)
+    printf '{"ok":true,"result":{"process_info":{"pane_id":"$pane","shell_pid":$shell_pid}}}\n' ;;
+  *pane\ close*) : > "$sdir/closed"; printf '{"ok":true}\n' ;;
+  *session\ list*) printf '{"sessions":[{"name":"fm","running":true,"socket_path":"$sdir/herdr.sock"}]}\n' ;;
+  *workspace\ list*) exit 1 ;;
+  *agent\ get*) printf '{"ok":false,"error":{"code":"agent_not_found"}}\n'; exit 1 ;;
+esac
+exit 0
+SH
+  chmod +x "$bin_dir/herdr"
+}
+
+# Prints the pid of an idle bash blocked on a private fifo: a pane shell with no agent and no children.
+j_idle_shell() {  # <fifo-path>
+  mkfifo "$1"
+  bash -c 'exec 3<> "$1"; read -r -u 3 _x' _ "$1" </dev/null >/dev/null 2>&1 &
+  printf '%s\n' "$!"
 }
 
 j_setup_mp_pool() {  # <root> -> prints mp_home\tmp_pool\tmp_copy\tmp_w
