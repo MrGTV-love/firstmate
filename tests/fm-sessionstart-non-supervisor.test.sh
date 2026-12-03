@@ -169,7 +169,7 @@ EOF
 }
 
 test_dsh_primary_launcher_clears_non_supervisor_markers_and_establishes_supervisor() {
-  local p rc digest
+  local p rc digest child_out
   p="$TMP_ROOT/dsh-primary-launch"
   mkdir -p "$p/home/bin" "$p/home/state" "$p/home/data" "$p/home/config" \
     "$p/fake" "$p/user/.dsh/profiles/dsh-tui/node_modules" "$p/operator"
@@ -178,32 +178,39 @@ test_dsh_primary_launcher_clears_non_supervisor_markers_and_establishes_supervis
   git init -q -b main "$p/home"
   git -C "$p/home" commit -q --allow-empty -m init
 
+  make_run_primary "$p/child-home"
+
   cat > "$p/fake/dsh-tui" <<SH
 #!/usr/bin/env bash
 [ "\${1:-}" = version ] && exit 0
-if [ "\${FM_SUPERVISOR:-}" != 1 ]; then
-  echo "expected FM_SUPERVISOR=1, got '\${FM_SUPERVISOR:-}'" >&2
-  exit 11
-fi
-if [ -n "\${FM_NON_SUPERVISOR+x}" ] || [ -n "\${CLAUDE_BG_SESSION_CREDENTIAL+x}" ]; then
-  echo "inherited non-supervisor markers were not cleared" >&2
+if [ -n "\${FM_NON_SUPERVISOR+x}" ] || [ -n "\${CLAUDE_BG_SESSION_CREDENTIAL+x}" ] || [ -n "\${FM_SUPERVISOR+x}" ]; then
+  echo "inherited supervisor/non-supervisor markers were not cleared" >&2
   exit 12
 fi
-exec "$RUN" --source startup </dev/null > "\$FM_FAKE_DSH_DIGEST"
+"$RUN" --source startup </dev/null > "\$FM_FAKE_DSH_DIGEST" || exit \$?
+# A descendant background or marked non-supervisor job spawned from inside this DSH primary
+# must NOT inherit FM_SUPERVISOR=1 and must stand down cleanly with 0 bytes and 0 lock touch.
+FM_ROOT_OVERRIDE="$p/child-home" FM_HOME="$p/child-home" FM_NON_SUPERVISOR=1 \
+  "$RUN" --source startup </dev/null > "\$FM_FAKE_DSH_CHILD_OUT" 2>&1 || exit \$?
+FM_ROOT_OVERRIDE="$p/child-home" FM_HOME="$p/child-home" CLAUDE_BG_SESSION_CREDENTIAL=child-tok \
+  "$RUN" --source startup </dev/null >> "\$FM_FAKE_DSH_CHILD_OUT" 2>&1 || exit \$?
 SH
   printf '#!/bin/sh\nexit 0\n' > "$p/fake/dsh"
   chmod +x "$p/fake/dsh-tui" "$p/fake/dsh"
 
   rc=0
-  FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=bg-tok \
+  FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=bg-tok FM_SUPERVISOR=1 \
     FM_HOME="$p/home" HOME="$p/user" DSH_HOME='' FM_DSH_SOURCE_HOME='' FM_DSH_OPERATOR_HOME="$p/operator" \
-    FM_FAKE_DSH_DIGEST="$p/digest.out" PATH="$p/fake:$PATH" \
+    FM_FAKE_DSH_DIGEST="$p/digest.out" FM_FAKE_DSH_CHILD_OUT="$p/child.out" PATH="$p/fake:$PATH" \
     bash "$ROOT/bin/fm-dsh-primary.sh" --model deepseek/deepseek-v4-pro --effort high -- 'opening' || rc=$?
   expect_code 0 "$rc" "fm-dsh-primary.sh launched from non-supervisor shell must exit 0"
   digest=$(cat "$p/digest.out" 2>/dev/null || true)
-  assert_contains "$digest" "$FULL_BANNER$p/home" "fm-dsh-primary.sh must establish supervisor identity so SessionStart emits digest"
+  assert_contains "$digest" "$FULL_BANNER$p/home" "fm-dsh-primary.sh must clear markers so primary SessionStart emits digest"
+  child_out=$(cat "$p/child.out" 2>/dev/null || true)
+  [ -z "$child_out" ] || fail "descendant non-supervisor jobs inside DSH primary must emit 0 bytes, got: $child_out"
+  assert_absent "$p/child-home/state/.lock" "descendant non-supervisor jobs inside DSH primary must not acquire lock"
 
-  pass "fm-dsh-primary.sh clears inherited non-supervisor markers, exports FM_SUPERVISOR=1, and emits SessionStart digest"
+  pass "fm-dsh-primary.sh clears inherited markers for primary digest without leaking FM_SUPERVISOR=1 to descendants"
 }
 
 fm_test_run_cases \
