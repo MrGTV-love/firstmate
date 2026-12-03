@@ -865,6 +865,49 @@ PY
   pass "peer lease handoff lets the last surviving peer return the pool slot without stranding the lease"
 }
 
+test_leased_slot_stays_recorded_across_detach_refusal_and_missing_pool_state() {
+  local out rc res_json real_git state
+  make_pool_world detach-owed t-detach 1
+  mkdir -p "$W_PROJ/scripts/git-stability"
+  printf '#!/usr/bin/env python3\n' > "$W_PROJ/scripts/git-stability/provision_existing_slot.py"
+  git -C "$W_PROJ" add scripts/git-stability/provision_existing_slot.py
+  git -C "$W_PROJ" "${GITID[@]}" commit -qm governed-marker
+  git -C "$W_PROJ" push -q origin main
+  git -C "${W_SLOTS[0]}" checkout -q --detach "$(git -C "$W_PROJ" rev-parse HEAD)"
+  real_git=$(command -v git)
+  cat > "$W_FAKEBIN/git" <<SH
+#!/usr/bin/env bash
+case " \$* " in *" checkout --quiet --detach "*) echo "fatal: detach refused" >&2; exit 128 ;; esac
+exec "$real_git" "\$@"
+SH
+  chmod +x "$W_FAKEBIN/git"
+  res_json="$W_DIR/detach-res.json"
+  rc=0
+  out=$(FM_HOME="$W_HOME" FM_TEST_TH_POOL="$W_POOL" FM_TEST_TH_LOG="$W_LOG" PATH="$W_FAKEBIN:$PATH" \
+    python3 -I "$ROOT/bin/fm_copy_custody.py" acquire --home "$W_HOME" --project "$W_PROJ" \
+    --task t-detach --mode fresh --kind ship --owned-path README.md --defer-provision --result-file "$res_json" 2>&1) || rc=$?
+  rm -f "$W_FAKEBIN/git"
+  [ "$rc" -ne 0 ] || fail "a governed slot that cannot be detached was admitted: $out"
+  python3 - "$res_json" <<'PY' || fail "detach refusal did not publish the leased slot: $out"
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+assert doc["governed"] and doc["worktree"] and doc["lease_holder"].endswith(":t-detach"), doc
+PY
+  state="$W_HOME/state"
+  fm_write_meta "$state/t-detach.meta" "worktree=${W_SLOTS[0]}" "project=$W_PROJ" "kind=ship" "spawn_gen=g1"
+  printf '{"spawn_gen":"g1","route":"exclusive","finalize_started":true,"return_slot":"%s"}\n' "${W_SLOTS[0]}" > "$state/t-detach.custody-close"
+  mv "$W_POOL/treehouse-state.json" "$W_DIR/pool-state.away"
+  python3 - "$ROOT/bin" "$W_HOME" <<'PY' || fail "a recorded slot return was dropped while its pool state was unavailable"
+import pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import fm_copy_custody as cc
+home = pathlib.Path(sys.argv[2])
+owed = cc.owes_slot_return(home, home / "state", "t-detach")
+assert owed.owed, owed
+PY
+  pass "a leased slot stays recorded across a refused detach and an unavailable pool state"
+}
+
 test_spawn_worktree_isolation_refuses_primary_checkout
 test_programmatic_acquire_skips_dirty_slot_and_records_durable_lease_holder
 test_classify_pool_read_only_and_return_orphan_slot_authority
@@ -873,3 +916,4 @@ test_spawn_abort_keeps_uncreated_branch_and_deferred_move_uses_project_cwd
 test_teardown_reproves_late_own_copy_work_and_preserves_unproved_branch
 test_teardown_empty_worktree_missing_slot_and_ambiguous_endpoint
 test_peer_lease_handoff_allows_last_peer_to_return_slot
+test_leased_slot_stays_recorded_across_detach_refusal_and_missing_pool_state

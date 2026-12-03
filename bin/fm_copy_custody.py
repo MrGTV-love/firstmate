@@ -6428,31 +6428,32 @@ def owes_slot_return(home: Path, state_dir: Path, task_id: str) -> OwedSlotStatu
 
     state_json = slot_canon.parent.parent / "treehouse-state.json"
     if not os.path.lexists(state_json):
+        if plan_return_slot:
+            return OwedSlotStatus(True, str(slot_canon), None, "pool-state-unavailable", f"recorded return slot has no readable {state_json}")
         return OwedSlotStatus(False, None, None, source, "recorded copy has no sibling treehouse-state.json")
-    if is_pool_slot(Path(project), slot_canon):
-        try:
-            st = parse_treehouse_state_strict(state_json)
-            rows = _match_slot_rows(st, slot_canon)
-            if rows and any(r.leased for r in rows):
-                leased_row = next((r for r in rows if r.leased), None)
-                holder = leased_row.lease_holder if leased_row else None
-                own, _, tid, _ = parse_lease_holder(holder, this_home=home)
-                if (own == "this-home" and tid == task_id) or holder == task_id:
-                    return OwedSlotStatus(True, str(slot_canon), holder, source, f"slot still leased to {holder}")
-                if holder:
-                    inv_ow = enumerate_local_homes(home, state_dir, tolerant=True)
-                    matched_ho, _, _ = _find_matching_peer_handoff(
-                        inv_ow,
-                        slot=slot_canon,
-                        lease_holder=holder,
-                        lease_id=leased_row.lease_id if leased_row else None,
-                        target_home=home,
-                        target_task=task_id,
-                    )
-                    if matched_ho:
-                        return OwedSlotStatus(True, str(slot_canon), holder, source, f"slot still leased to handed-off holder {holder}")
-        except ValueError as exc:
-            return OwedSlotStatus(True, str(slot_canon), None, "corrupt-pool-state", str(exc))
+    try:
+        st = parse_treehouse_state_strict(state_json)
+        rows = _match_slot_rows(st, slot_canon)
+        if rows and any(r.leased for r in rows):
+            leased_row = next((r for r in rows if r.leased), None)
+            holder = leased_row.lease_holder if leased_row else None
+            own, _, tid, _ = parse_lease_holder(holder, this_home=home)
+            if (own == "this-home" and tid == task_id) or holder == task_id:
+                return OwedSlotStatus(True, str(slot_canon), holder, source, f"slot still leased to {holder}")
+            if holder:
+                inv_ow = enumerate_local_homes(home, state_dir, tolerant=True)
+                matched_ho, _, _ = _find_matching_peer_handoff(
+                    inv_ow,
+                    slot=slot_canon,
+                    lease_holder=holder,
+                    lease_id=leased_row.lease_id if leased_row else None,
+                    target_home=home,
+                    target_task=task_id,
+                )
+                if matched_ho:
+                    return OwedSlotStatus(True, str(slot_canon), holder, source, f"slot still leased to handed-off holder {holder}")
+    except ValueError as exc:
+        return OwedSlotStatus(True, str(slot_canon), None, "corrupt-pool-state", str(exc))
     leg_st, leg_task, _ = _read_legacy_slot_owner(slot_canon)
     if leg_st == "present" and leg_task == task_id:
         return OwedSlotStatus(True, str(slot_canon), None, source, "legacy .fm-slot-owner claim still held")
@@ -8436,7 +8437,11 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                         prepared_detached = True
                     det = _git(cand, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach")
                     if det.returncode != 0:
-                        raise CustodyRefusal("pooled-copy-no-discard", "prepare-detach-failed", f"cannot detach {cand} before move: {det.stderr.strip()}")
+                        dtl = f"cannot detach {cand} before move: {det.stderr.strip()}"
+                        raise _AcquirePartialRefusal(
+                            CustodyRefusal("pooled-copy-no-discard", "prepare-detach-failed", dtl),
+                            _partial_result(cand, eff_br=eff_branch, p_head=None, p_det=False, rsn="prepare_detach_failed", dtl=dtl),
+                        )
                     prepared = True
                     prepared_head = cur_head or None
 
@@ -8501,7 +8506,11 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                     if not prepared:
                         det2 = _git(cand, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach")
                         if det2.returncode != 0:
-                            raise CustodyRefusal("pooled-copy-no-discard", "prepare-detach-failed", f"cannot detach newly governed {cand}: {det2.stderr.strip()}")
+                            dtl = f"cannot detach newly governed {cand}: {det2.stderr.strip()}"
+                            raise _AcquirePartialRefusal(
+                                CustodyRefusal("pooled-copy-no-discard", "prepare-detach-failed", dtl),
+                                _partial_result(cand, eff_br=eff_branch, p_head=None, p_det=False, rsn="prepare_detach_failed", dtl=dtl),
+                            )
                         prepared = True
                         prepared_head = cur_head_post
 
