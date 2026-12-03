@@ -208,9 +208,9 @@
 # Family labels, the changed-file map, and production portable-shard composition
 # live in this script only (one owner). The proven-isolated candidate set remains
 # owned by bin/fm-test-isolation-proof.sh; portable parallel shards are a
-# duration-balanced partition of that exact set, packed from the measured hints
-# in portable_parallel_weight_hints (see docs/fm-test-portable-shards.md).
-# --check-coverage reports parallel_max_ms (the larger lane hint sum),
+# duration-balanced partition of that set minus PORTABLE_SERIAL_ONLY_TEST, packed
+# from portable_parallel_weight_hints (see docs/fm-test-portable-shards.md).
+# --check-coverage reports parallel_max_ms (the largest lane hint sum),
 # parallel_imbalance_ms (the largest minus the smallest sum), and
 # parallel_unhinted (the number of members missing a parallel hint).
 # These sums exclude unhinted members and are estimates, not measured job wall
@@ -335,9 +335,9 @@ PORTABLE_FAMILY_PARALLEL_JOBS=3
 REAL_HERDR_SHARDS=3
 
 # How many scripts each portable-parallel job is modeled to run at once. The
-# lane membership is exactly the proven-isolated set, whose recorded four-way
-# proof ran on a macOS host where tests/fm-pi-primary-types.test.sh gate-skipped
-# and tests/fm-pr-merge.test.sh failed (docs/fm-test-isolation-proof.md). Three
+# lane membership is the proven-isolated set minus PORTABLE_SERIAL_ONLY_TEST. That
+# set's four-way proof ran on macOS, where fm-pi-primary-types gate-skipped and
+# fm-pr-merge failed (docs/fm-test-isolation-proof.md). Three
 # leaves a core for the runner itself on the four-vCPU CI image. CI passes this
 # count as an explicit --jobs, which the proven-isolation admission accepts or
 # refuses like any other count; tests/fm-ci-workflow.test.sh holds the workflow
@@ -373,18 +373,18 @@ PORTABLE_PARALLEL_EFFECTIVE_JOBS=3
 # measured that spread and docs/fm-test-portable-shards.md records it. So
 # 1200000 ms bounds a real lane near 20 minutes, and a new member or a slow
 # path fails the coverage guard instead of quietly stretching the workflow.
-# The 2026-10-26 refresh measured every parallel hint, including the five the
-# fm-lint split had apportioned. Lane 1 is
-# fm-test-run, fm-lint, fm-captain-hold-lifecycle, fm-pr-merge, fm-captain-hold-archive,
-# fm-backend-herdr, fm-arm-pretool-check, fm-brief, fm-grok-harness,
-# fm-send-strict, fm-pi-primary-types, and fm-supervision-instructions;
-# fm-pi-primary-types stays in lane 1 because that is the job that installs the
-# Pi package and the TypeScript compiler it typechecks with. Lane 2 holds the
-# other nineteen. Their three-bin packings model at 1030514 ms and 1023089 ms, so
-# the reported parallel_makespan_ms is 1030514 ms, and replaying each run's own
-# durations through that membership puts a real lane between 958965 ms and
-# 1027567 ms. Like the serial target this is packing arithmetic, not an
-# execution timeout.
+# Lane membership is not listed here: portable_parallel_assignments derives it,
+# packing the proven-isolated set minus PORTABLE_SERIAL_ONLY_TEST
+# longest-hint-first into PORTABLE_PARALLEL_SHARDS lanes over the
+# portable-parallel hints. The group holding tests/fm-pi-primary-types.test.sh
+# is labelled shard 1, because that is the job that installs the Pi package and
+# the TypeScript compiler it typechecks with. Every member needs a
+# portable-parallel hint, the lane hint sums may differ by at most 5% of the
+# largest, and each lane's modeled makespan must fit this budget.
+# --list --lane portable-parallel-<k> prints current membership,
+# --check-coverage prints current figures, and docs/fm-test-portable-shards.md
+# owns the refresh. The record below is dated evidence for the budget value.
+# Like the serial target this is packing arithmetic, not an execution timeout.
 # measured: value=1200000 date=2026-10-26 host=github-ubuntu-26.04 margin=1.16 (run 40308410676 recorded lane walls of 1141598 ms and 836218 ms; the refreshed three-run model reads 1030749 ms, and that run's own durations replayed through the new membership read 991414 ms)
 PORTABLE_PARALLEL_MAX_MSPAN_MS=1200000
 
