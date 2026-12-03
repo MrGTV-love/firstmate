@@ -1,0 +1,8 @@
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead steal owner is reclaimed once without a nested steal marker
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead nested steal chain from an interrupted reclaim is recovered
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - a steal reap interrupted in this process is resumed from its own tombstone
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - a competing reaper cannot remove the successor's steal mutex

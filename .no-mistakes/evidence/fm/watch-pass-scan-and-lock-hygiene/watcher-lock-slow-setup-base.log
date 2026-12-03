@@ -1,0 +1,9 @@
+ok - disposable watcher refuses inherited state outside its marked lab
+not ok - dead link-lock owner did not publish its pid
+tests/lib.sh: line 541: 88405 Killed: 9               FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    shift
+    for lock do fm_lock_try_create "$lock" || exit 7; done
+    exec sleep 30
+  ' _ "$LIB" "$@" > /dev/null 2>&1
+exit=1

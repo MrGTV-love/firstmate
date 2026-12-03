@@ -1,0 +1,34 @@
+== [base] 12 workers x 40 acquire/release attempts on one lock
+successful holds: 17
+leftover owner dirs: 0  lock path still present: no
+== [base] contender passes the existence check, then a holder wins before the contender's ln runs
+right after contender ln - links inside holder dir: 1
+contender result rc=1
+after contender returned - links inside holder dir: 0
+holder owner dir survives release: no
+leftover owner dirs: 0
+== [base] release of an owner dir already polluted with nested contender symlinks
+owner dir survives: yes
+== [base] legacy plain-directory lock containing a stray link (remove_path and release)
+remove_path rc=1, dir survives: yes
+release: dir survives: yes
+== [base] adversarial: real files / foreign symlinks / symlink targets are not deleted
+rc=1 real file kept: yes; non-owner link kept: yes; symlink target kept: yes
+symlinked dir not traversed: yes
+== [target] 12 workers x 40 acquire/release attempts on one lock
+successful holds: 15
+leftover owner dirs: 0  lock path still present: no
+== [target] contender passes the existence check, then a holder wins before the contender's ln runs
+right after contender ln - links inside holder dir: 0
+contender result rc=1
+after contender returned - links inside holder dir: 0
+holder owner dir survives release: no
+leftover owner dirs: 0
+== [target] release of an owner dir already polluted with nested contender symlinks
+owner dir survives: no
+== [target] legacy plain-directory lock containing a stray link (remove_path and release)
+remove_path rc=0, dir survives: no
+release: dir survives: no
+== [target] adversarial: real files / foreign symlinks / symlink targets are not deleted
+rc=1 real file kept: yes; non-owner link kept: yes; symlink target kept: yes
+symlinked dir not traversed: yes

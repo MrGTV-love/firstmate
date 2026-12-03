@@ -1,0 +1,6 @@
+== base: leave_dead_link_locks with holder lock publication delayed 1.5s
+    exec sleep 30
+  ' _ "$LIB" "$@" > /dev/null 2>&1
+== target: leave_dead_link_locks with holder lock publication delayed 1.5s
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead nested steal chain from an interrupted reclaim is recovered

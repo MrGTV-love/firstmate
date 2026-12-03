@@ -1,0 +1,26 @@
+== [target] all wake lines:       20
+   5 check
+   1 signal
+  14 stale
+== [target] stale wakes the real watcher printed (sorted)
+stale: lab:fm-alpha
+stale: lab:fm-beta
+stale: lab:fm-dup
+stale: lab:fm-nokind
+stale: lab:fm-pause
+stale: lab:fm-shared
+stale: lab:fm-x1
+stale: lab:fm-x2
+stale: lab:fm-x3
+stale: lab:fm-x4
+stale: lab:fm-x5
+stale: lab:fm-x6
+stale: lab:fm-x7
+stale: lab:fm-x8
+== [target] stale markers persisted
+.stale-lab_fm-alpha .stale-lab_fm-beta .stale-lab_fm-dup .stale-lab_fm-nokind .stale-lab_fm-pause .stale-lab_fm-shared .stale-lab_fm-x1 .stale-lab_fm-x2 .stale-lab_fm-x3 .stale-lab_fm-x4 .stale-lab_fm-x5 .stale-lab_fm-x6 .stale-lab_fm-x7 .stale-lab_fm-x8 .stale-since-lab_fm-beta .stale-since-lab_fm-dup .stale-since-lab_fm-nokind .stale-since-lab_fm-shared .stale-since-lab_fm-x1 .stale-since-lab_fm-x2 .stale-since-lab_fm-x3 .stale-since-lab_fm-x4 .stale-since-lab_fm-x5 .stale-since-lab_fm-x6 .stale-since-lab_fm-x7 .stale-since-lab_fm-x8 
+== [target] steady state: 40s run rc=124 (124=stayed quiet); 15 windows, 16 records
+poll cycles=6  metadata grep=0  metadata cut=0  per cycle=0.0
+== [target] leftover *.owner.* entries under state:
+== [target] watcher stderr (tail):
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WYFXMBE4AC5SCF62T5YHE6/bin/fm-watch.sh: line 2443: 34201 Terminated: 15          fm_backend_capture "$@" < /dev/null > "$FM_CAPTURE_OUTPUT"

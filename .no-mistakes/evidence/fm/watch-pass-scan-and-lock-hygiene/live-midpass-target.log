@@ -1,0 +1,18 @@
+== [target] baseline wakes (two/three are secondmates, so exempt)
+stale: lab:fm-one
+  (watcher alive after 6s quiet: yes)
+== [target] A: two.meta flipped secondmate->ship between polls: rc=0 output: stale: lab:fm-two
+== [target] B: three.meta replaced by renamed.meta mid-pass (hook fired: swapped): rc=0 output: stale: lab:fm-three
+== [target] pane captures in order during B:
+capture lab:fm-one
+--- records swapped ---
+capture lab:fm-three
+capture lab:fm-two
+capture lab:fm-one
+capture lab:fm-three
+capture lab:fm-two
+capture lab:fm-one
+capture lab:fm-three
+== [target] follow-up wakes: 
+== [target] watcher stderr (tail):
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WYFXMBE4AC5SCF62T5YHE6/bin/fm-watch.sh: line 3783:  7075 Terminated: 15          sleep "$POLL"
