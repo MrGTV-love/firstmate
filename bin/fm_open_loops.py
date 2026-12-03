@@ -8,6 +8,7 @@ import fcntl
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -155,7 +156,8 @@ def _valid_cached_record(record):
             and all(_opt(record.get(key), str) for key in (
                 "hold_kind", "hold_bucket", "hold_set", "hold_reason", "hold_until", "pr_url", "title"))
             and all(_opt(record.get(key), bool) for key in ("requires_child_metadata", "captain_drop"))
-            and (since is None or (not isinstance(since, bool) and isinstance(since, (int, float, str))))
+            and (since is None or (not isinstance(since, bool) and isinstance(since, (int, float, str))
+                                   and (not isinstance(since, float) or math.isfinite(since))))
             and _opt_list(record.get("unresolved_blocker_ids"), lambda x: isinstance(x, str) and bool(x))
             and _opt_list(record.get("links"), lambda x: isinstance(x, str))
             and _opt_list(record.get("body_lines"), lambda x: isinstance(x, str)))
@@ -627,7 +629,7 @@ class Collector:
         if task.get("remote"):
             output = self.run([BIN / "fm-on.sh", task["id"], "fm-fleet-snapshot.sh", "--contribution-input"])
         else:
-            home = task.get("paths", {}).get("home", {}).get("path")
+            home = (task["paths"].get("home") or {}).get("path")
             if not home:
                 raise ValueError("secondmate home is unavailable")
             env = dict(self.env, FM_HOME=home)
@@ -786,7 +788,7 @@ class Collector:
             task["endpoint"]["agent_alive"] = alive
             if (task["current_state"].get("state") == "unknown" and not stopped
                     and not (alive in ("dead", "missing")
-                             and task["current_state"].get("detail", "").startswith("backend target gone:"))):
+                             and (task["current_state"].get("detail") or "").startswith("backend target gone:"))):
                 self.degraded.append("worker current state " + task["id"] + ": "
                                      + (task["current_state"].get("detail") or "observation unavailable"))
             if not stopped and (task["endpoint"].get("exists") is False or alive in ("dead", "missing")):

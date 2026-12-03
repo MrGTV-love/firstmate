@@ -577,6 +577,7 @@ try:
         ("bad-task-endpoint-exists", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, tasks=[dict(cached_doc["tasks"][0], endpoint={"exists": "yes"})])))),
         ("bad-task-worktree-path", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, tasks=[dict(cached_doc["tasks"][0], paths={"worktree": {"path": 123}})])))),
         ("bad-task-remote", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, tasks=[dict(cached_doc["tasks"][0], remote="bad")])))),
+        ("bad-record-since", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, backlog=dict(cached_doc["backlog"], records=[{"id": "x", "structured": True, "state": "queued", "since": float("inf")}]))))),
         ("corrupt-json", t0 + 60, {}, lambda p: p.write_text("{corrupt")),
         ("missing", t0 + 60, {}, lambda p: p.unlink(missing_ok=True)),
     ]
@@ -588,6 +589,16 @@ try:
         assert read_snap_log() == ["--home-input"], f"{label} did not fall back to fresh snapshot: {read_snap_log()}"
         assert res["home_input_source"] == "fresh" and res["complete"], (label, res)
         assert "cache-only-queued" not in {r["subject"] for r in res["rows"] if r["category"] == "ready_not_started"}
+
+    for label, change, gap in (
+        ("null-detail", dict(current_state={"state": "unknown", "detail": None}, endpoint={"exists": True, "agent_alive": "dead"}), "observation unavailable"),
+        ("null-home", dict(kind="secondmate", paths={"worktree": {}, "home": None}), "secondmate home is unavailable"),
+    ):
+        home_input_path.write_text(json.dumps(dict(cached_doc, tasks=[dict(cached_doc["tasks"][0], **change)])))
+        reset_snap_log()
+        res = run_open_loops(["--heartbeat", "--json"], t0 + 60)
+        assert read_snap_log() == [] and res["home_input_source"] == "cached", (label, res)
+        assert gap in json.dumps(res), (label, res)
 
     meta_path = shared_home / "state/live-task.meta"
     meta_text = meta_path.read_text()
