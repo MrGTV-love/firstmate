@@ -171,10 +171,12 @@
 # arm owns startup no-progress detection), FM_SUPERVISION_HOST_POLL (1).
 # Park duration uses Bash's process-relative SECONDS counter (including Bash
 # 3.2), while durable timestamps still use epoch time. This is not a portable
-# monotonic-clock guarantee. Arm exit probes use ordinary 0.5-second child
-# sleeps within the unchanged POLL-cadence maintenance and boundary checks;
-# close observation and a shell-only caught signal may wait that interval plus
-# work/scheduling time. No stop-signal disposition or cleanup bound changes.
+# monotonic-clock guarantee. Arm exit probes come half a second apart (one
+# second on Bash 3.2) within the unchanged POLL-cadence maintenance and
+# boundary checks, and the wait between them is a timed read that starts no
+# process (fm_nap_half, bin/fm-timeout-lib.sh); close observation may wait that
+# interval plus work/scheduling time. A caught signal lands inside the read at
+# once. No stop-signal disposition or cleanup bound changes.
 # FM_TEST_SUPERVISION_HOST_CLOCK names a file holding the park's elapsed
 # seconds, which the park and turn boundary checks read in place of SECONDS
 # only when FM_TEST_SEAM=1; tests/lib.sh arms the marker for isolated suites.
@@ -430,6 +432,11 @@ stop_engine_turn() {
 cleanup() {
   local rc=$? f
   trap - EXIT HUP TERM INT
+  # A stop that lands inside fm_nap_half's timed read runs this cleanup inside
+  # that read; its deadline must not end the cleanup (the same two lines, for
+  # the same reason, as watcher_cleanup in bin/fm-watch.sh).
+  read -r _ < /dev/null || true
+  trap '' ALRM
   if [ "$ENGINE_RUNNING" -eq 1 ]; then
     stop_engine_turn
   fi
@@ -557,6 +564,7 @@ stream_ready_line() {
 # rewrote nothing and cost each parked home a ps and an awk each second.
 await_close() {
   local i settled=0
+  [ -n "${FM_NAP_FD+set}" ] || fm_nap_open "$STATE" || true
   while kill -0 "$ARM_PID" 2>/dev/null; do
     if [ "$settled" -eq 0 ]; then
       # Settled only once the refresh reports the record holds the arm's present
@@ -567,12 +575,14 @@ await_close() {
     fi
     [ "$READY_PENDING" -eq 0 ] || stream_ready_line
     boundary_reached && return 1
-    # Probe the arm's exit twice a second between POLL-cadence checks, without
-    # changing the outer identity refresh, readiness, or boundary cadence.
+    # Probe the arm's exit twice a second between POLL-cadence checks (once a
+    # second on bash 3.2), without changing the outer identity refresh,
+    # readiness, or boundary cadence. The wait between probes starts no process
+    # (fm_nap_half).
     i=$((POLL * 2))
     while [ "$i" -gt 0 ] && kill -0 "$ARM_PID" 2>/dev/null; do
-      sleep 0.5
-      i=$((i - 1))
+      fm_nap_half
+      i=$((i - FM_NAP_HALVES))
     done
   done
   wait "$ARM_PID" 2>/dev/null || true

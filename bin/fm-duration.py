@@ -42,7 +42,9 @@ cleanup contract (no_progress or FM_DURATION_ABSOLUTE_SECS / 6h) governs SIGKILL
 Each nested runner keeps its own bound, so a hung inner read is stopped by its
 own owner and an outer owner sees an inner sampler's CPU only until then.
 Process-tree CPU comes from a readable FM_PROC_ROOT_OVERRIDE or /proc
-(/proc/<pid>/stat, as Git Bash/MSYS exposes it), otherwise ps (with libproc CPU
+(/proc/<pid>/stat, as Git Bash/MSYS exposes it), otherwise on Darwin from an
+in-process read of the tree (bin/fm-proc-info.py tree_rows) when the system ps is the
+ps on PATH and every tree member is live and readable, otherwise ps (with libproc CPU
 on Darwin, whose ps omits waited-child time). A failed native root read makes
 the sample blind; only non-root members may fall back to ps CPU. Where a
 confined worker's sandbox refuses to execute setuid ps, the process table, the
@@ -3061,6 +3063,47 @@ def kernel_tree_cpu(pid, observed):
     return None, False
 
 
+NATIVE_ROWS = {'module': None, 'unusable': False}
+
+
+def native_tree_rows(pid):
+    """PID's process-tree rows read in this process on macOS, or None when ps must give them.
+
+    A ps sample costs a process start: about 31 ms of CPU against under 1 ms for this read
+    (2026-12-01, Mac-Studio, 1190 processes), and every keep-going read and every run takes one a
+    cadence. bin/fm-proc-info.py's tree_rows owns when the read can stand in for ps (a whole table that
+    holds PID, every member live and readable by this user). A ps on PATH that is not the system's
+    (the rule native_snapshot_rows uses, cached for each PATH) or a set FM_PROC_ROOT_OVERRIDE is the
+    caller's own choice of source and is asked as before. A read that cannot be used leaves the sample
+    to ps, so no sample is lost and no stop moves.
+    """
+    if sys.platform != 'darwin' or NATIVE_ROWS['unusable'] or os.environ.get('FM_PROC_ROOT_OVERRIDE'):
+        return None
+    if not _is_system_ps_cached(os.environ.get('PATH')):
+        return None
+    if NATIVE_ROWS['module'] is None:
+        try:
+            spec = importlib.util.spec_from_file_location('fm_proc_info', PROC_INFO)
+            module = importlib.util.module_from_spec(spec)
+            # No bytecode file in the checkout's bin/ (the same rule as the pool module's load).
+            previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+            try:
+                spec.loader.exec_module(module)
+            finally:
+                sys.dont_write_bytecode = previous
+            module.tree_rows  # An older helper without the reader is unusable, not an error.
+            NATIVE_ROWS['module'] = module
+        except KeyboardInterrupt:
+            raise
+        except Exception:  # Any load failure means ps, as before this reader existed.
+            NATIVE_ROWS['unusable'] = True
+            return None
+    try:
+        return NATIVE_ROWS['module'].tree_rows(pid)
+    except (OSError, ValueError, LookupError, struct.error, IndexError):
+        return None
+
+
 def tree_cpu(pid, observed, on_proc=None):
     """(CPU high-water sum, runnable), or (None, False) without telemetry.
 
@@ -3071,6 +3114,9 @@ def tree_cpu(pid, observed, on_proc=None):
     table = proc_table(pid)
     native_cpu = None
     if table is None:
+        rows = native_tree_rows(pid)
+        if rows is not None:
+            return tree_cpu_from_table(pid, rows, observed, None)  # The rows already carry the libproc CPU.
         table = ps_table() if on_proc is None else ps_table(on_proc=on_proc)
         if sys.platform == 'darwin':
             try:

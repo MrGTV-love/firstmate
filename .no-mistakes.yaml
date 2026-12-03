@@ -18,6 +18,13 @@ disable_project_settings: true
 rebase:
   strategy: merge
 
+# Skip local Review, Test, and Document when a clean two-parent merge of newer
+# main matches git merge-tree --write-tree over an already-attested head, while
+# still running deterministic Lint, Push, PR re-attestation, and remote CI.
+# Trusted-only: honored only from the default-branch copy of this file.
+ci:
+  fast_clean_merge_reattest: true
+
 # Trusted documentation placement policy for the Document step.
 # The audience inventory and coding guideline own the detail; keep this as a
 # pointer so gate instructions cannot become a second prose policy.

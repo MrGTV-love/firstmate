@@ -1281,6 +1281,17 @@
         "bin/fm-duration-existing-limits.tsv"
       ]
     },
+    "tests/fm-duration-native-sample.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-proc-info.py"
+      ]
+    },
     "tests/fm-duration.test.sh": {
       "family": "pure-contract-unit",
       "weight_ms": 345804,
