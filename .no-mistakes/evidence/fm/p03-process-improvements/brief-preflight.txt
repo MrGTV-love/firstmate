@@ -1,0 +1,35 @@
+
+===== fm-brief.sh def demo --mode no-mistakes =====
+[exit 0]
+144:Before starting a new no-mistakes run, complete two fast local preflights so push-gate parks and unwired seams do not burn full pipeline rounds:
+145-1. Run `bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh` in this worktree to run any configured local `pre-push` hooks against `merge-base..HEAD`, and fix any failures locally before starting the run.
+146-2. If your implementation spanned multiple layers or parallel subagent tracks, run a caller-wiring and boundary seam audit: verify every new writer, RPC or handler, schema field, and scope filter has a live production caller and an end-to-end boundary test exercising the seam, not just per-track unit tests.
+147-Then build the separate verification plan from the current durable task brief:
+148-`bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-dod-lib.sh --verification-plan /Users/charlesabrooker/tmp/fm-p03.EQsexs/home/data/def/brief.md > /Users/charlesabrooker/tmp/fm-p03.EQsexs/home/data/def/verification-plan.md`
+
+===== fm-brief.sh stk demo --mode no-mistakes --base-branch feat/parent =====
+[exit 0]
+146:Before starting a new no-mistakes run, complete two fast local preflights so push-gate parks and unwired seams do not burn full pipeline rounds:
+147-1. Run `git fetch --quiet --refmap= origin refs/heads/feat/parent && bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh --base FETCH_HEAD` in this worktree to run any configured local `pre-push` hooks against `merge-base..HEAD`, and fix any failures locally before starting the run.
+148-2. If your implementation spanned multiple layers or parallel subagent tracks, run a caller-wiring and boundary seam audit: verify every new writer, RPC or handler, schema field, and scope filter has a live production caller and an end-to-end boundary test exercising the seam, not just per-track unit tests.
+149-Then build the separate verification plan from the current durable task brief:
+150-`bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-dod-lib.sh --verification-plan /Users/charlesabrooker/tmp/fm-p03.EQsexs/home/data/stk/brief.md > /Users/charlesabrooker/tmp/fm-p03.EQsexs/home/data/stk/verification-plan.md`
+
+===== fm-brief.sh gh demo --mode no-mistakes --forge gerrit =====
+[exit 0]
+146:Before starting a new no-mistakes run, complete two fast local preflights so push-gate parks and unwired seams do not burn full pipeline rounds:
+147-1. Run `bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh` in this worktree to run any configured local `pre-push` hooks against `merge-base..HEAD`, and fix any failures locally before starting the run.
+148-2. If your implementation spanned multiple layers or parallel subagent tracks, run a caller-wiring and boundary seam audit: verify every new writer, RPC or handler, schema field, and scope filter has a live production caller and an end-to-end boundary test exercising the seam, not just per-track unit tests.
+149-Then build the separate verification plan from the current durable task brief:
+150-`bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-dod-lib.sh --verification-plan /Users/charlesabrooker/tmp/fm-p03.EQsexs/home/data/gh/brief.md > /Users/charlesabrooker/tmp/fm-p03.EQsexs/home/data/gh/verification-plan.md`
+
+===== fm-brief.sh dpr demo --mode direct-PR =====
+[exit 0]
+(no preflight block)
+
+===== fm-brief.sh loc demo --mode local-only =====
+[exit 0]
+(no preflight block)
+
+===== scout =====
+0

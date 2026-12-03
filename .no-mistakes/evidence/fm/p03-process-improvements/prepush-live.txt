@@ -1,0 +1,166 @@
+warning: You appear to have cloned an empty repository.
+
+===== main tip, nothing to check =====
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh
+fm-prepush-check: HEAD matches merge-base 8aa22a10dd5dd93652e048c09800f8b91a2f5f1d (origin/main); nothing to check
+[exit 0]
+
+===== real runners, clean branch (brief's emitted default command) =====
+bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh
+$ bash -c bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh
+complexity-default-stage.................................................Passed
+- hook id: complexity
+- duration: 0.01s
+
+files: feature.txt
+from=8aa22a10dd5dd93652e048c09800f8b91a2f5f1d to=c8a5394748c99b53862fd17df1533c3b1a421974
+local=refs/heads/feat/clean remote=refs/heads/feat/clean name=origin url=/Users/charlesabrooker/tmp/fm-p03.EQsexs/origin.git
+
+[exit 0]
+
+===== violating commit blocks, from subdirectory =====
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh
+complexity-default-stage.................................................Failed
+- hook id: complexity
+- duration: 0.02s
+- exit code: 1
+
+files: bad.txt feature.txt
+from=8aa22a10dd5dd93652e048c09800f8b91a2f5f1d to=45807bdbed4c3ca6bacfc5437258a26a79e01f03
+local=refs/heads/feat/clean remote=refs/heads/feat/clean name=origin url=/Users/charlesabrooker/tmp/fm-p03.EQsexs/origin.git
+complexity violation in bad.txt
+
+[exit 1]
+
+===== same under /bin/bash 3.2 =====
+$ /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh
+complexity-default-stage.................................................Failed
+- hook id: complexity
+- duration: 0.02s
+- exit code: 1
+
+files: bad.txt feature.txt
+from=8aa22a10dd5dd93652e048c09800f8b91a2f5f1d to=45807bdbed4c3ca6bacfc5437258a26a79e01f03
+local=refs/heads/feat/clean remote=refs/heads/feat/clean name=origin url=/Users/charlesabrooker/tmp/fm-p03.EQsexs/origin.git
+complexity violation in bad.txt
+
+[exit 1]
+
+===== compare with a real git push through pre-commit's installed pre-push hook =====
+pre-commit installed at .git/hooks/pre-push
+$ git push origin feat/clean
+complexity-default-stage.................................................Passed
+- hook id: complexity
+- duration: 0.02s
+
+files: feature.txt
+from=8aa22a10dd5dd93652e048c09800f8b91a2f5f1d to=c8a5394748c99b53862fd17df1533c3b1a421974
+local=refs/heads/feat/clean remote=refs/heads/feat/clean name=origin url=/Users/charlesabrooker/tmp/fm-p03.EQsexs/origin.git
+
+To /Users/charlesabrooker/tmp/fm-p03.EQsexs/origin.git
+ * [new branch]      feat/clean -> feat/clean
+[exit 0]
+
+===== pre-commit only (no uv on PATH) =====
+$ /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh
+complexity-default-stage.................................................Passed
+- hook id: complexity
+- duration: 0.02s
+
+files: feature.txt
+from=8aa22a10dd5dd93652e048c09800f8b91a2f5f1d to=c8a5394748c99b53862fd17df1533c3b1a421974
+local=refs/heads/feat/clean remote=refs/heads/feat/clean name=origin url=/Users/charlesabrooker/tmp/fm-p03.EQsexs/origin.git
+
+[exit 0]
+
+===== no runner at all -> fail closed =====
+$ /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh
+fm-prepush-check: .pre-commit-config.yaml exists, but neither 'uv run pre-commit' nor 'pre-commit' is available
+[exit 1]
+
+===== uv present but cannot provide pre-commit, no pre-commit on PATH -> fail closed =====
+$ /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh
+fm-prepush-check: .pre-commit-config.yaml exists, but neither 'uv run pre-commit' nor 'pre-commit' is available
+[exit 1]
+
+===== uv preferred: project venv pre-commit (marker) vs PATH pre-commit =====
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh
+[via project .venv pre-commit, reached by uv run]
+complexity-default-stage.................................................Passed
+- hook id: complexity
+- duration: 0.02s
+
+files: feature.txt
+from=8aa22a10dd5dd93652e048c09800f8b91a2f5f1d to=c8a5394748c99b53862fd17df1533c3b1a421974
+local=refs/heads/feat/clean remote=refs/heads/feat/clean name=origin url=/Users/charlesabrooker/tmp/fm-p03.EQsexs/origin.git
+
+[exit 0]
+
+===== stacked: parent rewritten on origin, stale tracking ref; parent carries a violation that must not be re-checked =====
+stale origin/feat/parent=9c9b0f376864f4ed898cc8e8f6826f361c85e782
+fresh parent=deeabba260b8111c05562545944e39737d890c13
+git fetch --quiet --refmap= origin refs/heads/feat/parent && bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh --base FETCH_HEAD
+$ bash -c git fetch --quiet --refmap= origin refs/heads/feat/parent && bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh --base FETCH_HEAD
+complexity-default-stage.................................................Passed
+- hook id: complexity
+- duration: 0.01s
+
+files: child.txt
+from=deeabba260b8111c05562545944e39737d890c13 to=99adff01f06d510c544bd0cfbf20343ed07bfdc5
+local=refs/heads/feat/child remote=refs/heads/feat/child name=origin url=/Users/charlesabrooker/tmp/fm-p03.EQsexs/origin.git
+
+[exit 0]
+tracking ref after=9c9b0f376864f4ed898cc8e8f6826f361c85e782
+
+===== without --base, parent's violation is in range (control) =====
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh
+complexity-default-stage.................................................Failed
+- hook id: complexity
+- duration: 0.01s
+- exit code: 1
+
+files: child.txt parent.txt
+from=8aa22a10dd5dd93652e048c09800f8b91a2f5f1d to=99adff01f06d510c544bd0cfbf20343ed07bfdc5
+local=refs/heads/feat/child remote=refs/heads/feat/child name=origin url=/Users/charlesabrooker/tmp/fm-p03.EQsexs/origin.git
+complexity violation in parent.txt
+
+[exit 1]
+
+===== stacked child with violation =====
+$ bash -c git fetch --quiet --refmap= origin refs/heads/feat/parent && bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh --base FETCH_HEAD
+complexity-default-stage.................................................Failed
+- hook id: complexity
+- duration: 0.01s
+- exit code: 1
+
+files: c2.txt child.txt
+from=deeabba260b8111c05562545944e39737d890c13 to=033dae77e5a3c8d8c123bf798b0880f17062f1e0
+local=refs/heads/feat/child remote=refs/heads/feat/child name=origin url=/Users/charlesabrooker/tmp/fm-p03.EQsexs/origin.git
+complexity violation in c2.txt
+
+[exit 1]
+
+===== parent missing on origin -> fail closed =====
+$ bash -c git fetch --quiet --refmap= origin refs/heads/feat/parent && bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh --base FETCH_HEAD
+fatal: couldn't find remote ref refs/heads/feat/parent
+[exit 128]
+
+===== unresolvable --base / missing arg / removed flags =====
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh --base nope
+fm-prepush-check: unable to resolve base ref (tried explicit 'nope', origin/HEAD, origin/main, origin/master, main, master)
+[exit 1]
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh --base
+fm-prepush-check: --base requires an argument
+[exit 2]
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YDYETH8RVDSKZ7YRTBJ1EJ/bin/fm-prepush-check.sh --hook complexity
+fm-prepush-check: unknown argument: --hook
+Usage: fm-prepush-check.sh [--base <ref>] [-h|--help]
+
+Run the current worktree's local pre-push hooks against merge-base..HEAD before
+starting a new no-mistakes run.
+
+Options:
+  --base <ref>   Base ref for merge-base calculation (default: origin/HEAD, origin/main, origin/master, main, master)
+  -h, --help     Show this help message
+[exit 2]
+

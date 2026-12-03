@@ -1,0 +1,3 @@
+ok - --base-branch picks the copy's starting point and is recorded; a missing or local-only base refuses
+ok - no get is typed once the bound was spent between two gets
+# all fm-spawn-pool-base-freshen tests passed
