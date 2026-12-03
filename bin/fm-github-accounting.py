@@ -118,7 +118,6 @@ from contextlib import contextmanager
 import ctypes
 import errno
 import fcntl
-import functools
 import hashlib
 import json
 import os
@@ -289,12 +288,12 @@ def loaded_code_is_stale():
 
 def code_digest(loaded=None):
     here = Path(__file__).resolve()
-    main_sha256 = file_sha256(here)
-    if not main_sha256:
+    disk_sha256 = file_sha256(here)
+    if not disk_sha256:
         return ""
     hasher = hashlib.sha256()
     for name in (here.name, *WATCHED_CODE_FILES):
-        found = (loaded or {}).get(name) or (main_sha256 if name == here.name else file_sha256(here.with_name(name)))
+        found = (loaded or {}).get(name) or (disk_sha256 if name == here.name else file_sha256(here.with_name(name)))
         if found:
             hasher.update(f"{name}\0{found}\0".encode("utf-8"))
     return hasher.hexdigest()
@@ -400,14 +399,33 @@ def safe_argv(argv):
     return result
 
 
-@functools.lru_cache(maxsize=None)
+_SIBLING_CACHE = {}
+
+
 def sibling(name):
-    path = Path(__file__).resolve().with_name(name)
-    data = path.read_bytes()
-    namespace = {"__name__": "<run_path>", "__file__": str(path)}
-    _LOADED_SHA256[name] = hashlib.sha256(data).hexdigest()
-    exec(compile(data, str(path), "exec", dont_inherit=True), namespace)
-    return namespace
+    loaded = _SIBLING_CACHE.get(name)
+    if loaded is None:
+        path = Path(__file__).resolve().with_name(name)
+        try:
+            data = path.read_bytes()
+        except OSError as error:
+            _LOADED_SHA256[name] = ""
+            loaded = error
+        else:
+            _LOADED_SHA256[name] = hashlib.sha256(data).hexdigest()
+            namespace = {"__name__": "<run_path>", "__file__": str(path)}
+            try:
+                exec(compile(data, str(path), "exec", dont_inherit=True), namespace)
+                loaded = namespace
+            except Exception as error:
+                loaded = error
+        _SIBLING_CACHE[name] = loaded
+    if isinstance(loaded, BaseException):
+        raise loaded
+    return loaded
+
+
+sibling.cache_clear = _SIBLING_CACHE.clear
 
 
 def progress_api():
@@ -683,21 +701,27 @@ def run(root, duration=None, ready=None, *, process_source=None, expected_digest
     source = process_table_with_source if process_source is None else process_source
     progress = progress_api()
     tree = sibling("fm-proc-budget-tree.py")
+    table = None
     if sys.platform == "darwin":
         try:
-            progress["NATIVE_ROWS"]["module"] = SimpleNamespace(**sibling("fm-proc-info.py"))
+            info = SimpleNamespace(**sibling("fm-proc-info.py"))
         except Exception:
-            pass
-    info_path = Path(__file__).resolve().with_name("fm-proc-info.py")
-    info_before_table = file_sha256(info_path)
-    try:
-        table = tree["Table"]()
-    except Exception:
-        table = None
-    info_changed = len({info_before_table, file_sha256(info_path),
-                        _LOADED_SHA256.get(info_path.name, info_before_table)}) > 1
+            info = None
+        native = progress["NATIVE_ROWS"]
+        usable = info is not None and callable(getattr(info, "tree_rows", None))
+        native["module"], native["unusable"] = (info, False) if usable else (None, True)
+        if info is not None and all(hasattr(info, name) for name in (
+                "kinfos", "P_PID", "E_PPID", "E_PGID", "process_identity", "P_STAT", "SZOMB")):
+            table = tree["Table"].__new__(tree["Table"])
+            table.proc = info
+    else:
+        _LOADED_SHA256["fm-proc-info.py"] = file_sha256(Path(__file__).resolve().with_name("fm-proc-info.py"))
+        try:
+            table = tree["Table"]()
+        except Exception:
+            table = None
     startup_digest = code_digest(_LOADED_SHA256)
-    stale = info_changed or loaded_code_is_stale() or expected_digest not in (None, startup_digest)
+    stale = loaded_code_is_stale() or expected_digest not in (None, startup_digest)
     if stale:
         startup_digest = ""
     with ownership(root, fcntl.LOCK_EX) as lock:

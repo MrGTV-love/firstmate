@@ -1330,6 +1330,34 @@ g["run"](g["private_root"](),duration=60.0,process_source=source)
         self.assertEqual(helper.read_bytes(), OWNER.with_name("fm-duration.py").read_bytes())
         self.assertEqual(self.records("owner")[-1]["action"], "code-rollover")
 
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
+    def test_helper_without_tree_rows_leaves_the_cpu_sample_to_ps(self):
+        owner_copy = self.copy_owner_bundle()
+        with owner_copy.with_name("fm-proc-info.py").open("a") as helper:
+            helper.write("\ndel tree_rows\n")
+        launcher = self.root / "no-tree-rows.py"
+        launcher.write_text('''import json,sys
+g={"__name__":"x","__file__":sys.argv[1]}
+exec(compile(open(sys.argv[1],"rb").read(),sys.argv[1],"exec"),g)
+g["run"](g["private_root"](),duration=2.0,process_source=lambda:{})
+native=g["progress_api"]()["NATIVE_ROWS"]
+print(json.dumps({"module":native["module"] is None,"unusable":native["unusable"],
+                  "rows":g["progress_api"]()["native_tree_rows"](1)}))
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(owner_copy)], env=dict(self.env, PATH="/bin:/usr/bin"),
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertEqual(json.loads(reply.stdout), {"module": True, "unusable": True, "rows": None})
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
+    def test_run_loads_the_process_helper_once_for_every_consumer(self):
+        owner_copy = self.copy_owner_bundle()
+        with owner_copy.with_name("fm-proc-info.py").open("a") as helper:
+            helper.write('\nimport os\nopen(os.environ["FIXTURE_ROOT"] + "/helper-loads", "a").write("x")\n')
+        self.cli("run", "--duration", "2", owner_path=owner_copy, env={"PATH": "/bin:/usr/bin"})
+        self.assertEqual((self.root / "helper-loads").read_text(), "x")
+        self.assertEqual(self.records("owner")[-1]["action"], "stop")
+
     def test_start_meeting_a_startup_rollover_launches_an_owner_for_current_code(self):
         launcher = self.root / "start-with-stale-digest.py"
         launcher.write_text('''import sys
