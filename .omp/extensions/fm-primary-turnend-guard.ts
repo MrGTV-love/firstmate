@@ -541,7 +541,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   // A task worker is not a home: it publishes no home state and gets no home digest.
-  if (taskWorkerSession()) return;
+  if (taskWorkerSession() || isNonSupervisorSession()) return;
   let sessionstartGeneration: SessionstartGeneration | null = null;
   let sessionstartExitListenerRegistered = false;
   let sessionStarts = 0;

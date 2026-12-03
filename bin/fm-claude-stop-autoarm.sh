@@ -149,6 +149,12 @@ case "$AUTOARM_ATTEMPTS" in
   *) AUTOARM_ATTEMPTS=2 ;;
 esac
 
+# shellcheck source=bin/fm-hook-host-lib.sh
+. "$SCRIPT_DIR/fm-hook-host-lib.sh"
+if fm_is_non_supervisor_session; then
+  [ -t 0 ] || cat >/dev/null 2>&1 || true
+  exit 0
+fi
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
 # shellcheck source=bin/fm-supervision-lib.sh
@@ -163,12 +169,6 @@ else
   . "$SCRIPT_DIR/fm-session-lock-lib.sh"
   fm_claude_fast_owned_by_self() { fm_session_lock_owned_by_self "$@"; }
   fm_claude_fast_pid_alive() { fm_harness_pid_alive "$@"; }
-fi
-# shellcheck source=bin/fm-hook-host-lib.sh
-. "$SCRIPT_DIR/fm-hook-host-lib.sh"
-if fm_is_non_supervisor_session; then
-  [ -t 0 ] || cat >/dev/null 2>&1 || true
-  exit 0
 fi
 # shellcheck source=bin/fm-supervision-engine-lib.sh
 . "$SCRIPT_DIR/fm-supervision-engine-lib.sh"

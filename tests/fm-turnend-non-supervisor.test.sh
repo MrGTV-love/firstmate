@@ -167,6 +167,14 @@ test_claude_stop_autoarm_and_cursor_stop_preserve_stale_lock_for_non_supervisors
   assert_equals "9999999" "$(cat "$dir/state/.lock")" "Cursor non-supervisor stop must leave stale .lock untouched"
   assert_absent "$dir/state/arm-ran" "Cursor non-supervisor stop must not arm supervision"
 
+  rc=0
+  out=$(printf '%s\n' '{"session_id":"nonsup-retired","stop_hook_active":false}' \
+    | env -u FM_SUPERVISOR -u CLAUDE_BG_SESSION_CREDENTIAL FM_NON_SUPERVISOR=1 \
+      FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/retired-state" bash "$dir/bin/fm-claude-stop-autoarm.sh" 2>&1) || rc=$?
+  expect_code 0 "$rc" "fm-claude-stop-autoarm.sh must exit 0 for a non-supervisor with no state directory"
+  [ -z "$out" ] || fail "stand-down without a state directory must be silent, got: $out"
+  assert_absent "$dir/retired-state" "non-supervisor Stop auto-arm must not create the state directory"
+
   # 3. FM_SUPERVISOR=1 overrides CLAUDE_BG_SESSION_CREDENTIAL=tok and FM_NON_SUPERVISOR=1, reclaiming stale .lock and arming.
   rc=0
   # shellcheck disable=SC2016 # Expand inside FAKE_CLAUDE child process; trailing : prevents bash -c tail-exec replacing claude argv[0].

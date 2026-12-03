@@ -803,6 +803,34 @@ EOF
   pass ".omp turn-end guard: digest delivery, seatbelt block, one compelled continuation, flagged stop stands down"
 }
 
+test_turnend_guard_extension_publishes_nothing_for_a_non_supervisor() {
+  local repo home out status
+  repo="$TMP_ROOT/guard-nonsup/repo"; home="$TMP_ROOT/guard-nonsup/home"
+  install_omp_extension_fixture "$repo"
+  mkdir -p "$home/state"
+  out=$(FM_NON_SUPERVISOR=1 FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" EXT="$repo/.omp/extensions/fm-primary-turnend-guard.ts" node --input-type=module 2>&1 <<'EOF'
+import { pathToFileURL } from "node:url";
+import { readdirSync } from "node:fs";
+const handlers = new Map();
+const pi = { on(e, h) { handlers.set(e, [...(handlers.get(e) ?? []), h]); }, sendMessage() {} };
+(await import(pathToFileURL(process.env.EXT).href)).default(pi);
+const ctx = { model: { provider: "deepseek", id: "deepseek-v4-pro" }, sessionManager: { getSessionId: () => "s1" } };
+for (const name of ["session_start", "before_agent_start", "agent_start", "agent_end"]) {
+  for (const handler of handlers.get(name) ?? []) {
+    const result = await handler({ type: name }, ctx);
+    if (result?.message) throw new Error(`a non-supervisor received a session-start message: ${JSON.stringify(result)}`);
+  }
+}
+const written = readdirSync(`${process.env.FM_HOME}/state`);
+if (written.length) throw new Error(`a non-supervisor wrote home state: ${written.join(",")}`);
+EOF
+)
+  status=$?
+  expect_code 0 "$status" "omp non-supervisor guard extension: $out"
+  [ -z "$out" ] || fail "omp non-supervisor guard extension test printed output: $out"
+  pass ".omp turn-end guard: a non-supervisor session publishes no home state and gets no digest"
+}
+
 test_watch_extension_distinguishes_lock_loss_from_retry_exhaustion() {
   local kind repo home out status
   for kind in other missing exhausted; do
@@ -1481,6 +1509,7 @@ test_busy_extension_lifecycle
 test_control_composer_and_model_tables
 test_ownership_proof_is_omp_keyed
 test_turnend_guard_extension_compels_one_continuation
+test_turnend_guard_extension_publishes_nothing_for_a_non_supervisor
 test_watch_extension_arms_and_delivers
 test_primary_extensions_leave_a_task_worker_copy_clean
 test_watch_extension_reads_durable_payloads
