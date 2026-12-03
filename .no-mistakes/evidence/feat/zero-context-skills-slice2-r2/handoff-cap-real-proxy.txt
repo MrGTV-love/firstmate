@@ -1,0 +1,9 @@
+== /fits-skill: SKILL.md 512092 bytes
+  delivery mode=inline  handoff file=512174 bytes (cap 524288)  recorded as injected=True
+  real proxy HTTP 200; upstream got: full body=True  read_required pointer=False  marker left=False  native catalog=False  tools=['Read']  control headers upstream=[]
+== /mega-skill: SKILL.md 614492 bytes
+  delivery mode=read_required  handoff file=398 bytes (cap 524288)  recorded as injected=False
+  real proxy HTTP 200; upstream got: full body=False  read_required pointer=True  marker left=False  native catalog=False  tools=['Read']  control headers upstream=[]
+== /cjk-skill: SKILL.md 540088 bytes
+  delivery mode=read_required  handoff file=395 bytes (cap 524288)  recorded as injected=False
+  real proxy HTTP 200; upstream got: full body=False  read_required pointer=True  marker left=False  native catalog=False  tools=['Read']  control headers upstream=[]

@@ -1,0 +1,11 @@
+valid owner edit  'zebra-wake arrived' -> ['stuck-crewmate-recovery'] | 'check: result ready' -> ['check-result-handling', 'process-event-sources', 'ship-landing']
+duplicate id      'zebra-wake arrived' -> [] | 'check: result ready' -> ['check-result-handling', 'process-event-sources', 'ship-landing']
+broken JSON       'zebra-wake arrived' -> [] | 'check: result ready' -> ['check-result-handling', 'process-event-sources', 'ship-landing']
+missing file      'zebra-wake arrived' -> [] | 'check: result ready' -> ['check-result-handling', 'process-event-sources', 'ship-landing']
+
+after 203 turns: turns_by_id 200 oldest kept turn-4 evicted hashes ['turn-1', 'turn-2', 'turn-3']
+reuse turn-1    ('plain note 1'): exit=2 status=conflict reason=turn_id_evicted_from_replay_window replay=False
+reuse turn-2    ('a different request'): exit=2 status=conflict reason=turn_id_evicted_from_replay_window replay=False
+reuse turn-203  ('plain note 203'): exit=0 status=degraded_privacy reason=lab_local replay=True
+reuse turn-4    ('plain note 4'): exit=0 status=degraded_privacy reason=lab_local replay=True
+upgraded 201-turn session, first request retries oldest: exit=2 reason=turn_id_evicted_from_replay_window; on disk turns_by_id=200 evicted=['old-1']

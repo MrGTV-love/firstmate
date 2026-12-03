@@ -1,0 +1,6 @@
+== teardown with data/zc9 resolving into state/zc9.skill-picker (nested copy holds ignored secret.local)
+REFUSED: preservation directory ~/tmp/fm-lab.Bc2hBS/data/zc9/nested-copy-preserved resolves inside state ~/tmp/fm-lab.Bc2hBS/state/zc9.skill-picker, which this teardown removes; nothing was changed and every task record is retained. Fix what is named and re-run.
+== after restoring a real data/zc9
+teardown zc9 complete (window firstmate:fm-zc9, worktree ~/tmp/fm-lab-aux.IeLKy9/userhome/.treehouse/demo-5bf2fe/1/demo)
+preserved secret.local: keep me
+state/zc9.skill-picker: removed

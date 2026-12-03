@@ -1,0 +1,61 @@
+
+The default interactive shell is now zsh.
+To update your account to use zsh, please run `chsh -s /bin/zsh`.
+For more details, please visit https://support.apple.com/kb/HT208050.
+Mac-Studio:demo user$ treehouse get
+🌳 Setting up worktree...
+treehouse: checked ~/tmp/fm-lab-aux.IeLKy9/userhome/.treeho
+use/demo-5bf2fe/1/demo: accepted: clean reusable copy
+🌳 Entered worktree at ~/.treehouse/demo-5bf2fe/1/demo. Type 'exit' to return.
+
+The default interactive shell is now zsh.
+To update your account to use zsh, please run `chsh -s /bin/zsh`.
+For more details, please visit https://support.apple.com/kb/HT208050.
+Mac-Studio:demo user$ cd -- '~/tmp/fm-lab-aux.Ie
+LKy9/userhome/.treehouse/demo-5bf2fe/1/demo'
+Mac-Studio:demo user$ export GOTMPDIR=/tmp/fm-zc4/gotmp
+Mac-Studio:demo user$ export COMPACT_ADVISER_DISABLE=1
+Mac-Studio:demo user$ export FM_TASK_ID=zc4
+Mac-Studio:demo user$ . '/tmp/fm-zc4+12f003a6ebac0cc363ef88005e460905
+4e9ec46fbc4e0afb37834e4ceadba136/launch.s1796281377.6737.11831.sh'
+ ▐▛███▛█   Claude Code v2.1.335
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.treehouse/demo-5bf2fe/1/demo
+
+
+❯ : Firstmate operational input waiting: read '~/tmp/fm-la
+  b.Bc2hBS/state/operational-inbox/1796281377-d19c138d1ee5814f.msg' and handle
+  its contents as Firstmate operational input.
+
+⏺ LAB-MOCK-REPLY 71
+
+
+
+✻ Conversation compacted (ctrl+o for the summary)
+  Earlier messages are saved in
+  ~/.claude/projects/-Users-user-tmp-fm-lab-aux-IeLKy9-userhome--tree
+  house-demo-5bf2fe-1-demo/0d1bd93e-296d-4486-ad68-a3b8b2c642ad.jsonl
+
+
+⏺ LAB-MOCK-REPLY 75
+
+✻ Cogitated for 0s · done 1:04 AM
+
+❯ /compact
+  ⎿  Compacted (ctrl+o to see full summary)
+  ⎿  Read ../../../../../../../.claude/CLAUDE.md (1 line)
+  ⎿  Read ../../../../../../../.claude/rules/mcp-reference.md (42 lines)
+  ⎿  Read ../../../../../../../.claude/rules/gws-safety.md (15 lines)
+  ⎿  Skills restored (release-playbook)
+
+❯ continue with the release
+
+⏺ LAB-MOCK-REPLY 81
+
+✻ Baked for 0s · done 1:06 AM
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+

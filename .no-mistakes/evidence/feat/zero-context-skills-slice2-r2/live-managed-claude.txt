@@ -1,0 +1,22 @@
+# Live managed Claude worker (real fm-spawn.sh + real Claude Code 2.1.335 + TeamClaude feat/zero-context-skills + local mock upstream)
+## zc4, first turn (launch brief) - outbound /v1/messages as received upstream
+native Skill tool: absent; native skill catalog: absent; handoff marker left: no; x-teamclaude-* headers upstream: none
+inline <active-skill>: check-result-handling fmx-respond decision-hold-lifecycle firstmate-codexapp bootstrap-diagnostics ship-landing process-event-sources ask-user-authority captain-hold-lifecycle
+state/zc4.skill-picker/handoff/skill-inject-*.txt: mode 0600, 123389 bytes
+## zc4, steered '/release-playbook ...' via fm-send
+request 075.json
+full SKILL.md body (34584 chars) present verbatim in outbound request: True
+native catalog description line on wire: False
+tool names: ['Agent', 'Artifact', 'AskUserQuestion', 'Bash', 'Edit', 'ListAgents', 'Read', 'ReportFindings', 'ScheduleWakeup', 'ToolSearch', 'Workflow', 'DeferredToolPlaceholder', 'Write']
+skill-inject-eae075c8860c4bb01fa1e78c67f980c8.txt 35267 bytes mode 0o600 payload spliced: True
+skill-inject-7781727d1932a8655650b1480cde76a3.txt 123389 bytes mode 0o600 payload spliced: True
+## zc4, /compact typed in the live session, then next turn
+before: compaction_epoch=0, 10 skills recorded injected; after /compact: compaction_epoch=1, injected=[]
+next turn upstream: <active-skill name="release-playbook" mode="inline"> redelivered; injected=[release-playbook]
+## zc4, fm-control.sh exit then teardown
+stopped zc4 harness=claude backend=tmux endpoint=firstmate:fm-zc4 worktree=~/tmp/fm-lab-aux.IeLKy9/userhome/.treehouse/demo-5bf2fe/1/demo
+state/zc4.skill-picker after teardown: removed
+## zc8, exit, fm-send while stopped ('stale: the quota-axi report needs a look'), fm-control.sh relaunch
+active before relaunch: ["fmx-respond","decision-hold-lifecycle","firstmate-codexapp","ship-landing","bootstrap-diagnostics","ask-user-authority"]
+relaunched zc8 harness=claude from=claude model=default effort=default backend=tmux endpoint=firstmate:fm-zc8 worktree=~/tmp/fm-lab-aux.IeLKy9/userhome/.treehouse/demo-5bf2fe/1/demo
+119.json model claude-opus-5-5 bytes 229524 ntools 13 noSkillTool catalog= False marker= False head= 0 tail= 0 active= [('stuck-crewmate-recovery', 'mode', 'inline'), ('quota-array-dispatch', 'mode', 'inline'), ('fmx-respond', 'mode', 'inline'), ('decision-hold-lifecycle', 'mode', 'inline'), ('firstmate-codexapp', 'mode', 'inline'), ('bootstrap-diagnostics', 'mode', 'inline'), ('ship-landing', 'mode', 'inline'), ('captain-hold-lifecycle', 'mode', 'inline'), ('ask-user-authority', 'mode', 'inline')] ctl_hdrs= []

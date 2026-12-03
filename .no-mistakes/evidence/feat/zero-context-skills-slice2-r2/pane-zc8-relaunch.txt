@@ -1,0 +1,79 @@
+
+The default interactive shell is now zsh.
+To update your account to use zsh, please run `chsh -s /bin/zsh`.
+For more details, please visit https://support.apple.com/kb/HT208050.
+Mac-Studio:demo user$ treehouse get
+🌳 Setting up worktree...
+treehouse: checked ~/tmp/fm-lab-aux.IeLKy9/userhome/.treeho
+use/demo-5bf2fe/1/demo: accepted: clean reusable copy
+🌳 Entered worktree at ~/.treehouse/demo-5bf2fe/1/demo. Type 'exit' to return.
+
+The default interactive shell is now zsh.
+To update your account to use zsh, please run `chsh -s /bin/zsh`.
+For more details, please visit https://support.apple.com/kb/HT208050.
+Mac-Studio:demo user$ cd -- '~/tmp/fm-lab-aux.Ie
+LKy9/userhome/.treehouse/demo-5bf2fe/1/demo'
+Mac-Studio:demo user$ export GOTMPDIR=/tmp/fm-zc8/gotmp
+Mac-Studio:demo user$ export COMPACT_ADVISER_DISABLE=1
+Mac-Studio:demo user$ export FM_TASK_ID=zc8
+Mac-Studio:demo user$ . '/tmp/fm-zc8+12f003a6ebac0cc363ef88005e460905
+4e9ec46fbc4e0afb37834e4ceadba136/launch.s1796281866.80178.29220.sh'
+ ▐▛███▛█   Claude Code v2.1.335
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.treehouse/demo-5bf2fe/1/demo
+
+
+❯ : Firstmate operational input waiting: read '~/tmp/fm-la
+  b.Bc2hBS/state/operational-inbox/1796281866-b8cb64609a53e59d.msg' and handle
+  its contents as Firstmate operational input.
+
+⏺ LAB-MOCK-REPLY 103
+
+✻ Brewed for 0s · done 1:12 AM
+
+────────────────────────────────────────────────────────────────────────────────
+❯ /exit
+────────────────────────────────────────────────────────────────────────────────
+  ❯ /exit                       Exit the CLI
+    /context                    Show what fills the context
+
+
+
+
+
+
+
+
+
+
+
+Resume this session with:
+claude --resume c28da042-36f8-4827-8827-be0cc38d7395
+Mac-Studio:demo user$ cd -- '~/tmp/fm-lab-aux.Ie
+LKy9/userhome/.treehouse/demo-5bf2fe/1/demo'
+Mac-Studio:demo user$ export GOTMPDIR=/tmp/fm-zc8/gotmp
+Mac-Studio:demo user$ export COMPACT_ADVISER_DISABLE=1
+Mac-Studio:demo user$ export FM_TASK_ID=zc8
+Mac-Studio:demo user$ . '/tmp/fm-zc8+12f003a6ebac0cc363ef88005e460905
+4e9ec46fbc4e0afb37834e4ceadba136/launch.s1796281978.71336.4401.sh'
+ ▐▛███▛█   Claude Code v2.1.335
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.treehouse/demo-5bf2fe/1/demo
+
+
+❯ : Firstmate operational input waiting: read '~/tmp/fm-la
+  b.Bc2hBS/state/operational-inbox/1796281979-2ab0dc88a54deb9e.msg' and handle
+  its contents as Firstmate operational input.
+  : Firstmate instruction waiting: 'zc8.inbox/001.msg' in "$FM_TASK_INBOX" -
+  after earlier acks read only it, omp :raw - act, mv handled/.
+
+⏺ LAB-MOCK-REPLY 119
+
+✻ Baked for 0s · done 1:14 AM
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+
+

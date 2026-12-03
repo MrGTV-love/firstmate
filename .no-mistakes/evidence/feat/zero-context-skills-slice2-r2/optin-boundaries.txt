@@ -1,0 +1,33 @@
+Real Seatbelt profile of opted-in managed Claude worker zc4:
+ALLOWED state/zc4.skill-picker/handoff/probe
+DENIED  state/other.skill-picker/handoff/probe
+DENIED  state/other.skill-picker/probe
+DENIED  state/zc4.meta
+DENIED  state/zc4.new-record
+
+not opted in (no config/zero-context-skills), proxy advertises capability
+== zc5
+skill_selection=unavailable
+skill_selection_reason=typesafe HTTP 401. Check the TYPESAFE_API_KEY key.
+picker allow lines in Seatbelt profile: 0
+skill hook entries: 0 
+ls: state/zc5.skill-picker: No such file or directory
+FM_TC_ZERO_CTX_SKILLS in launch: 0
+
+opted in, reachable TeamClaude (trustLoopback=false) advertising zeroContextSkills=false
+skill selection for zc6: staying on legacy launch-time picker (managed Claude zero-context skills require config/claude-launcher=teamclaude with zeroContextSkills proxy capability)
+skill selection for zc6: unavailable - no TypeSafe or OpenRouter key
+== zc6
+skill_selection=unavailable
+skill_selection_reason=no TypeSafe or OpenRouter key
+picker allow lines in Seatbelt profile: 0
+skill hook entries: 0 
+ls: state/zc6.skill-picker: No such file or directory
+FM_TC_ZERO_CTX_SKILLS in launch: 0
+
+opted in, TeamClaude proxy stopped
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+error: TeamClaude proxy is not running or did not answer its status check (start it with: teamclaude server); refusing to launch Claude without it
+task meta exists: no
+skill-picker dir exists: no
