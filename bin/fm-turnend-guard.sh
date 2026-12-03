@@ -128,6 +128,11 @@ for arg in "$@"; do
   esac
 done
 
+# A task worker pane marked with FM_TASK_ID must stand down before the EXIT
+# trap below is armed, otherwise exiting 0 inside a secondmate checkout would
+# still write `idle` to the secondmate's parent busy record.
+[ -z "${FM_TASK_ID:-}" ] || exit 0
+
 # A Claude secondmate's home carries .fm-busy-stop (bin/fm-spawn.sh), and this
 # guard is then the only Stop writer of the parent home's busy record for that
 # gen: every exit records the Stop's outcome, busy when exit 2 blocks it into a
