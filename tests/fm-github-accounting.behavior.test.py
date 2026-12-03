@@ -107,6 +107,7 @@ printf '%s\n' "201 100 Sun Nov  1 13:00:$born 2026 /fixture/gh pr checks --body 
         self.assertEqual(first["argv"][:3], ["gh", "pr", "checks"])
         self.assertEqual(first["ancestors"][0]["pid"], 100)
         self.assertEqual(first["ancestor_end"], "root")
+        self.assertEqual(first["argv_source"], "ps-command-line-projection")
         missing = rows[1]
         self.assertEqual(missing["ancestors"], [])
         self.assertEqual(missing["ancestor_end"], "unobserved")
@@ -1015,30 +1016,42 @@ owner["run"](root,duration=60.0,process_source=source)
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             owner = runpy.run_path(str(OWNER))
-            # Native Darwin read without FM_GITHUB_ACCOUNTING_FORCE_PS ignores fakebin/ps.
-            native_rows = owner["process_table"]()
+            # Native Darwin read without FM_GITHUB_ACCOUNTING_FORCE_PS uses kinfo_table and ignores fakebin/ps.
+            info = owner["sibling"]("fm-proc-info.py")
+            real_kinfo = info["kinfo_table"]
+            kinfo_hits = []
+            info["kinfo_table"] = lambda: (kinfo_hits.append(1) or real_kinfo())
+            try:
+                native_rows, native_source = owner["process_table_with_source"]()
+            finally:
+                info["kinfo_table"] = real_kinfo
+            self.assertEqual(native_source, "darwin-kern-procargs2")
+            self.assertEqual(len(kinfo_hits), 1)
             self.assertIn(os.getpid(), native_rows)
             self.assertIn(child.pid, native_rows)
 
             saved_force = os.environ.get("FM_GITHUB_ACCOUNTING_FORCE_PS")
             os.environ["FM_GITHUB_ACCOUNTING_FORCE_PS"] = "1"
             try:
-                ps_rows = owner["process_table"]()
+                ps_rows, ps_source = owner["process_table_with_source"]()
             finally:
                 if saved_force is None:
                     os.environ.pop("FM_GITHUB_ACCOUNTING_FORCE_PS", None)
                 else:
                     os.environ["FM_GITHUB_ACCOUNTING_FORCE_PS"] = saved_force
 
+            self.assertEqual(ps_source, "ps-command-line-projection")
             self.assertEqual(native_rows[child.pid], ps_rows[child.pid])
             self.assertEqual(native_rows[os.getpid()][:2], ps_rows[os.getpid()][:2])
-            native_found, _ = owner["process_records"](native_rows, set())
-            ps_found, _ = owner["process_records"](ps_rows, set())
+            native_found, _ = owner["process_records"](native_rows, set(), argv_source=native_source)
+            ps_found, _ = owner["process_records"](ps_rows, set(), argv_source=ps_source)
             native_child = next(item for item in native_found if item["pid"] == child.pid)
             ps_child = next(item for item in ps_found if item["pid"] == child.pid)
             self.assertEqual(native_child["argv"], ["bash", "gh-axi", "pr", "list", "--body", "[REDACTED]"])
             self.assertEqual(native_child["argv"], ps_child["argv"])
             self.assertEqual(native_child["start"], ps_child["start"])
+            self.assertEqual(native_child["argv_source"], "darwin-kern-procargs2")
+            self.assertEqual(ps_child["argv_source"], "ps-command-line-projection")
         finally:
             child.kill()
             child.wait()
@@ -1149,7 +1162,18 @@ owner["run"](owner["private_root"](),duration=30.0,process_source=source)
         finally:
             child.communicate()
         self.assertIn(child.pid, [row["pid"] for row in self.records("process")])
+        self.assertEqual(self.records("process")[-1]["argv_source"], "ps-command-line-projection")
         self.assertEqual(self.records("owner")[-1]["action"], "stop")
+
+        # Conversely, a live Darwin run with system ps records darwin-kern-procargs2.
+        child2 = subprocess.Popen(["/bin/bash", str(fake_gh), "pr", "list"], stdin=subprocess.PIPE)
+        try:
+            self.cli("run", "--duration", "2.5", env={"PATH": "/bin:/usr/bin"})
+        finally:
+            child2.communicate()
+        native_rows = [row for row in self.records("process") if row["pid"] == child2.pid]
+        self.assertTrue(native_rows)
+        self.assertEqual(native_rows[-1]["argv_source"], "darwin-kern-procargs2")
 
     @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
     def test_unloadable_proc_info_helper_still_ends_hung_children_at_exit(self):
@@ -1169,6 +1193,13 @@ owner["run"](owner["private_root"](),duration=30.0,process_source=source)
         self.cli("run", "--duration", "3", owner_path=owner_copy)
         self.assertLess(time.monotonic() - begun, 30)
         self.assertGreaterEqual(len(self.assertHungPsEnded()), 2, "scan ps and CPU-sample ps descendants")
+
+    def test_normal_table_ends_descendant_holding_an_exited_ps_pipe(self):
+        self.tool("ps", 'sleep 60 &\nprintf \'%s\\n\' "$!" >> "$FIXTURE_ROOT/ps-pids"\nexit 0\n')
+        begun = time.monotonic()
+        self.cli("run", "--duration", "3")
+        self.assertLess(time.monotonic() - begun, 30)
+        self.assertGreaterEqual(len(self.assertHungPsEnded()), 1, "scan ps descendant")
 
     def test_non_regular_owner_log_is_refused(self):
         (self.state / "github-accounting" / "owner.log").mkdir(parents=True)

@@ -5,11 +5,9 @@ Usage: fm-github-accounting.py {start,run,status,stop,prune,records}
        fm-github-accounting.py run [--duration SECONDS]
        fm-github-accounting.py records [--kind KIND]
 
-A detached owner's stderr appends to owner.log, which start and periodic quota ticks
-trim to its newest bytes once it passes LOG_LIMIT (refusing symlinks). A running
-owner records its code_sha256 in owner.lock and exits cleanly on a periodic tick if
-the script or watched sibling helpers change on disk; start likewise replaces a live
-owner whose recorded code_sha256 differs from disk.
+A running owner records its code_sha256 in owner.lock and exits cleanly on a
+periodic tick if the script or watched sibling helpers change on disk; start
+likewise replaces a live owner whose recorded code_sha256 differs from disk.
 State: FM_STATE_OVERRIDE, else ~/.local/state/firstmate/github-accounting (or
 $XDG_STATE_HOME) when FM_GITHUB_ACCOUNTING_HOST_SCOPE=1, else <FM_HOME or
 FM_ROOT_OVERRIDE or code root>/state, under github-accounting/. Private observations.sqlite holds timestamped JSON
@@ -27,7 +25,8 @@ after its last ask whatever that probe says
 (github_accounting_tick in bin/fm-watch.sh), so a reboot, a crash or a plain stop
 recovers at its next cycle.
 A detached owner's stderr appends to owner.log, which start and periodic quota ticks
-trim to its newest bytes once it passes LOG_LIMIT.
+trim to its newest bytes once it passes LOG_LIMIT, refusing symlinks and
+non-regular files.
 Only run holds owner.lock exclusively, so an exclusive holder is a live owner;
 records and prune hold it shared. start, run, records and prune exit BUSY (75)
 when the lock they need is unavailable; a busy start started nothing and may
@@ -51,8 +50,10 @@ The owner inherits PATH: a gh-axi it cannot launch records unavailable with
 reason=command_unavailable on each tick, which fails neither start nor the owner.
 
 Process source: on Darwin (when system ps is first on PATH and
-FM_GITHUB_ACCOUNTING_FORCE_PS is unset), an in-process read via bin/fm-proc-info.py
-(falling back to ps on read or helper failure); otherwise one LC_ALL=C ps table every second in the root home's
+FM_GITHUB_ACCOUNTING_FORCE_PS is unset, empty, or "0"), an in-process read via
+bin/fm-proc-info.py (falling back to the kernel short name per unreadable
+process, and to ps on custom ps or any helper or table-read failure); otherwise
+one LC_ALL=C ps table every second in the root home's
 watcher context, not a confined worker. Each scan runs off the owner's loop and scans
 never overlap, so a slow or hung ps delays neither the quota stream nor stop. A ps
 with no output or CPU progress for the same interval is killed and counts as a
@@ -104,8 +105,10 @@ convention. Executable/script basenames, an interpreter's known no-value flags,
 command words and recognized option names are retained. A flag not known to take no
 value ends the script search, so -c, -e and -m payloads stay withheld. No
 environment, headers, prompts or free text is logged.
-ps does not preserve argv boundaries, so recorded argv is explicitly a sanitized
-command-line projection, not a lossless reconstruction. Missing, unreadable,
+ps does not preserve argv boundaries, so ps scans record argv_source as
+ps-command-line-projection while Darwin in-process scans record
+darwin-kern-procargs2; both record sanitized projections, not lossless
+diagnostics. Missing, unreadable,
 short-lived, non-gh and off-host callers remain unknown. Temporal correlation
 with a quota interval is not causal proof. Sampling summaries report actual scan
 counts/gaps and failures, not an assurance that every requested tick ran on time.
@@ -435,12 +438,11 @@ def end_child(child):
 def end_owned_children(table, threads):
     # bin/fm-proc-budget-tree.py reads the table natively, so a hung ps cannot block this.
     for _ in range(10):
-        if table is None:
-            with _SPAWNED_LOCK:
-                children = list(_SPAWNED)
-            for child in children:
-                end_child(child)
-        else:
+        with _SPAWNED_LOCK:
+            children = list(_SPAWNED)
+        for child in children:
+            end_child(child)
+        if table is not None:
             for pid, row in table.read().items():
                 if row[0] == os.getpid() and not row[3]:
                     try:
@@ -538,18 +540,23 @@ def darwin_process_table():
     return rows
 
 
-def process_table():
+def process_table_with_source():
     if (sys.platform == "darwin"
             and os.environ.get("FM_GITHUB_ACCOUNTING_FORCE_PS") in (None, "", "0")
             and system_ps_on_path()):
         try:
-            return darwin_process_table()
+            return darwin_process_table(), "darwin-kern-procargs2"
         except Exception:
             pass
-    return ps_process_table()
+    return ps_process_table(), "ps-command-line-projection"
 
 
-def process_records(rows, seen):
+def process_table():
+    rows, _argv_source = process_table_with_source()
+    return rows
+
+
+def process_records(rows, seen, *, argv_source="ps-command-line-projection"):
     current = set()
     found = []
     for pid, (ppid, start, argv) in rows.items():
@@ -567,7 +574,7 @@ def process_records(rows, seen):
             chain.append({"pid": parent, "ppid": ancestor, "start": born, "argv": safe_argv(args)})
             parent = ancestor
         found.append({"pid": pid, "ppid": ppid, "start": start, "argv": safe_argv(argv),
-                      "argv_source": "ps-command-line-projection", "ancestors": chain,
+                      "argv_source": argv_source, "ancestors": chain,
                       "ancestor_end": "root" if parent == 0 else "cycle" if parent in visited else "unobserved"})
     return found, current
 
@@ -592,18 +599,25 @@ class Scan(threading.Thread):
         super().__init__(daemon=True)
         self.source = source
         self.rows = self.error = None
+        self.argv_source = "ps-command-line-projection"
         self.read_at = None
 
     def run(self):
         rows = error = None
+        argv_source = "ps-command-line-projection"
         try:
-            rows = self.source()
+            result = self.source()
+            if self.source is process_table_with_source:
+                rows, argv_source = result
+            else:
+                rows = result
         except Exception as caught:
             error = caught
         # Stamped here, not when the loop next wakes and folds the result, so a
         # record's time is the time of the read whatever the scan pace is. The
         # stamp is published before the result, so whoever sees rows sees it.
         self.read_at = time.time()
+        self.argv_source = argv_source
         self.error = error
         self.rows = rows
 
@@ -639,7 +653,7 @@ def quota_result(db, child, stream, began, run_id, timed_out):
 def run(root, duration=None, ready=None, *, process_source=None):
     # Root-home execution uses ps; deterministic callers inject the same table
     # shape without changing filtering, ancestry, identity or storage behavior.
-    source = process_table if process_source is None else process_source
+    source = process_table_with_source if process_source is None else process_source
     progress_api()
     tree = sibling("fm-proc-budget-tree.py")
     try:
@@ -681,7 +695,7 @@ def run(root, duration=None, ready=None, *, process_source=None):
             elif finished.error is not None:
                 raise finished.error
             else:
-                found, current = process_records(finished.rows, seen)
+                found, current = process_records(finished.rows, seen, argv_source=finished.argv_source)
                 observed = finished.read_at
                 for pid, start in sorted(seen.keys() - current):
                     _stamp, item = seen.pop((pid, start))

@@ -1246,8 +1246,8 @@ Any other failed `start` raises one `check: github-accounting owner failed to st
 An owner that starts and then dies is restarted at the next cycle and raises no wake; `start` reports only a failure to reach readiness.
 A detached owner's stderr appends to `state/github-accounting/owner.log`, which `start` before a launch and the owner on its 15-second quota tick trim to the newest 32 KiB once it passes 64 KiB, and which is refused when it is a symlink or not a regular file.
 The owner records a SHA-256 of its code in `owner.lock` as `code_sha256`, exits cleanly with `action=code-rollover` when that digest changes, and `start` replaces a live owner whose non-empty recorded digest differs from the current one.
-On Darwin with the system `ps` first on `PATH` and `FM_GITHUB_ACCOUNTING_FORCE_PS` unset, the owner reads the process table in-process through `bin/fm-proc-info.py` and falls back to `ps` on a custom `ps` or on any helper error.
-Setting `FM_GITHUB_ACCOUNTING_HOST_SCOPE=1` with `FM_STATE_OVERRIDE` unset moves the state to `${XDG_STATE_HOME:-~/.local/state}/firstmate/github-accounting`.
+On Darwin with the system `ps` first on `PATH` and `FM_GITHUB_ACCOUNTING_FORCE_PS` unset, empty, or `0`, the owner reads the process table in-process through `bin/fm-proc-info.py` (falling back to the kernel short name per unreadable process, and to `ps` on a custom `ps` or on any helper or table-read error).
+Setting `FM_GITHUB_ACCOUNTING_HOST_SCOPE=1` with `FM_STATE_OVERRIDE` unset or empty selects `${XDG_STATE_HOME:-~/.local/state}/firstmate/github-accounting` as the state directory without migrating prior per-home files.
 Its selected quota source is the REST `rate_limit` endpoint's `resources.graphql` body through `gh-axi`, not the enforcing response headers used by the sweeps.
 That source was explicitly selected instead of the original GraphQL-query/header proposal; a returned REST counter does not establish agreement between counter shards.
 A `process` row holds a locally sampled caller chain at its first sighting; while successful scans still list that identity, the owner renews the saved sanitized projection in one fresh `process` row once the latest row is 24 hours old.
@@ -1272,7 +1272,7 @@ A hung scan counts as started and not as failed, and a failed scan in flight at 
 A SIGKILL or a power loss writes no such row, so that caller's latest `process` row can expire at 48 hours while a quota row it overlapped is retained.
 An observation gap longer than retention can remove the process row before an end is observed.
 Temporal coincidence cannot prove that a caller spent the points of a quota interval, and missed, non-`gh`, or off-host consumers remain unknown.
-Arguments are a sanitized `ps` command-line projection, not lossless argv; arbitrary values and shell payloads are withheld.
+Arguments are sanitized projections (`darwin-kern-procargs2` for Darwin in-process reads, `ps-command-line-projection` for `ps` reads), not lossless reconstructions; arbitrary values and shell payloads are withheld.
 Its own start/stop commands manage only its private owner, quota child group, and owned `ps` children, never a shared service.
 No wall-clock limit stops a quota request or a `ps`: each is killed only on `bin/fm-duration.py`'s no-progress verdict (15 quiet minutes by default, `FM_DURATION_NO_PROGRESS_SECS`), a killed request is recorded unavailable with `reason=timeout`, and a killed `ps` counts as a sampling failure.
 Each `ps` runs off the owner's loop, so a slow or hung one delays neither the quota stream nor `stop`.
