@@ -116,7 +116,7 @@ Each effective `FM_HOME` contains private operational directories.
 - The [pool-copy prune](#pool-copy-prune-after-a-merge-fm_merge_prune) record `state/<id>.merge-prune` with its locks, and the task's outcome log `data/<id>/merge-prune.log` with any preserved records under `data/<id>/merge-prune-preserved/`.
 - The automatic Lavish listener sweep's retirement record `state/lavish-auto-retire.log` and persistent watcher deadline `state/.lavish-auto-retire-next`.
 - The ready-PR registration pass's single-flight lock, rotating `state/.pr-ready-reconcile/cursor`, and per-task refusal markers `state/.pr-ready-reconcile/<id>.refused` are owned by `bin/fm-pr-ready-reconcile.sh`; `bin/fm-teardown.sh` removes each task's refusal marker, and deleting a marker only makes the next pass retry that task.
-- The [standing GitHub caller accounting](#standing-github-caller-accounting) owner's private directory `state/github-accounting/` and the watcher's failed-start marker `state/.github-accounting-start-failed`.
+- The [standing GitHub caller accounting](#standing-github-caller-accounting) owner's private directory `state/github-accounting/` (relocated under [host scope](#standing-github-caller-accounting)) and the watcher's failed-start marker `state/.github-accounting-start-failed`.
 - The [TypeSafe account-health](#typesafe-account-health) record `state/.typesafe-health` with its lock, and persistent watcher probe deadline `state/.typesafe-health-next`.
 - The [host memory admission](#host-memory-admission) readings `state/memory-readings.jsonl` and, in the root home only, the alarm episode marker `state/.memory-alarmed`, calibration record `state/.memory-calibration.json` and alarm baseline `state/.memory-baseline.json`, all owned by `bin/fm-mem-guard.sh`; `bin/fm-watch.sh` owns the persistent probe deadline `state/.memory-health-next` and surfaced-row marker `state/.seen-memory-health`.
 - Parent-owned secondmate pending-reply records under `state/pending-replies/` (`bin/fm-pending-reply-lib.sh`).
@@ -1247,7 +1247,8 @@ An owner that starts and then dies is restarted at the next cycle and raises no 
 A detached owner's stderr appends to `state/github-accounting/owner.log`, which `start` before a launch and the owner on its 15-second quota tick trim to the newest 32 KiB once it passes 64 KiB, and which is refused when it is a symlink or not a regular file.
 The owner records a SHA-256 of its code in `owner.lock` as `code_sha256`, exits cleanly with `action=code-rollover` when that digest changes, and `start` replaces a live owner whose non-empty recorded digest differs from the current one.
 On Darwin with the system `ps` first on `PATH` and `FM_GITHUB_ACCOUNTING_FORCE_PS` unset, empty, or `0`, the owner reads the process table in-process through `bin/fm-proc-info.py` (falling back to the kernel short name per unreadable process, and to `ps` on a custom `ps` or on any helper or table-read error).
-Setting `FM_GITHUB_ACCOUNTING_HOST_SCOPE=1` with `FM_STATE_OVERRIDE` unset or empty selects `${XDG_STATE_HOME:-~/.local/state}/firstmate/github-accounting` as the state directory without migrating prior per-home files.
+Setting `FM_GITHUB_ACCOUNTING_HOST_SCOPE=1` with `FM_STATE_OVERRIDE` unset or empty selects `${XDG_STATE_HOME:-~/.local/state}/firstmate/github-accounting` in place of `state/github-accounting/` for the observer's private files, including `owner.lock` and `owner.log`, without migrating prior per-home files.
+The watcher starts and probes the owner in that same directory, and its failed-start marker stays under `state/`.
 Its selected quota source is the REST `rate_limit` endpoint's `resources.graphql` body through `gh-axi`, not the enforcing response headers used by the sweeps.
 That source was explicitly selected instead of the original GraphQL-query/header proposal; a returned REST counter does not establish agreement between counter shards.
 A `process` row holds a locally sampled caller chain at its first sighting; while successful scans still list that identity, the owner renews the saved sanitized projection in one fresh `process` row once the latest row is 24 hours old.
@@ -5272,6 +5273,8 @@ FM_TYPESAFE_HEALTH_UNREACHABLE_PROBES=3   # consecutive failed probes before an 
 FM_TYPESAFE_HEALTH_BIN=   # test seam: the probe the watcher launches instead of bin/fm-typesafe-health.sh
 FM_MEMORY_GUARD_BIN=   # test seam: the guard the watcher's memory probe and bin/fm-spawn.sh's admission run instead of bin/fm-mem-guard.sh
 FM_GITHUB_ACCOUNTING=1   # 0 stops a primary home's watcher from keeping the standing GitHub accounting owner running (see "Standing GitHub caller accounting"); anything else leaves it on
+FM_GITHUB_ACCOUNTING_HOST_SCOPE=   # 1 moves the accounting owner's private directory to a host-wide path when FM_STATE_OVERRIDE is unset or empty (see "Standing GitHub caller accounting")
+FM_GITHUB_ACCOUNTING_FORCE_PS=   # any value other than empty or 0 makes the accounting owner read the process table with ps on Darwin (see "Standing GitHub caller accounting")
 FM_GITHUB_ACCOUNTING_BIN=   # test seam: the owner the watcher starts instead of bin/fm-github-accounting.py
 FM_GITHUB_ACCOUNTING_REASK_SECS=60   # test seam: the watcher's re-ask interval in seconds for the accounting owner start (default 60 seconds)
 FM_LAVISH_AUTO_RETIRE_INTERVAL=900   # seconds between the watcher's detached `bin/fm-procevent-lavish.sh sweep --auto` runs; 0 turns them off; a fresh watcher waits one full interval; invalid values use 900
