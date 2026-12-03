@@ -69,6 +69,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 CHUNK = 1024 * 1024
@@ -286,8 +287,7 @@ def prepare(args, primary_root=None, skill_picker=None):
     except OSError:
         shutil.rmtree(profile / "node_modules", ignore_errors=True)
         shutil.copytree(original / "node_modules", profile / "node_modules", symlinks=True)
-    if skill_picker:
-        disable_preset_skills(profile / "node_modules")
+    preset_patched = disable_preset_skills(profile / "node_modules") if skill_picker else 0
     credentials = source / ".credentials.yaml"
     if credentials.is_file():
         shutil.copyfile(credentials, dsh / ".credentials.yaml")
@@ -301,7 +301,7 @@ def prepare(args, primary_root=None, skill_picker=None):
         previous = Path(json.loads(binding.read_text())["root"])
     except (OSError, ValueError, KeyError, TypeError):
         previous = None
-    atomic_json(binding, {"root": str(root), "cwd": str(Path(cwd).resolve()), "generation": generation, "model": model, "effort": effort, "primary_root": primary_root, "skill_picker_enabled": bool(skill_picker), **({"skill_picker": skill_picker} if skill_picker else {})})
+    atomic_json(binding, {"root": str(root), "cwd": str(Path(cwd).resolve()), "generation": generation, "model": model, "effort": effort, "primary_root": primary_root, "skill_picker_enabled": bool(skill_picker), **({"skill_picker": skill_picker, "preset_skills_reversible": True, "preset_skills_patched": preset_patched} if skill_picker else {})})
     if previous is not None and previous != root and previous.parent == root.parent:
         shutil.rmtree(previous, ignore_errors=True)
     print(root)
@@ -565,10 +565,18 @@ def resume(args, primary_root=None, skill_picker=None):
     session = resume_target(path)
     root = Path(binding["root"])
     was_enabled = bool(binding.get("skill_picker_enabled"))
+    nm = root / "dsh" / "profiles" / "dsh-tui" / "node_modules"
     if not was_enabled and skill_picker:
-        disable_preset_skills(root / "dsh" / "profiles" / "dsh-tui" / "node_modules")
+        done = subprocess.run(
+            ["node", str(Path(skill_picker["fmRoot"]) / "bin" / "fm-skill-turn.mjs"), "compact",
+             "--session-id", session, "--state-dir", str(skill_picker["stateDir"])],
+            capture_output=True, text=True)
+        if done.returncode != 0:
+            raise ValueError(f"picker state reset failed: {done.stderr.strip()}")
+        binding["preset_skills_patched"] = disable_preset_skills(nm)
+        binding["preset_skills_reversible"] = True
     elif was_enabled and not skill_picker:
-        if restore_preset_skills(root / "dsh" / "profiles" / "dsh-tui" / "node_modules") == 0:
+        if restore_preset_skills(nm) == 0 and not binding.get("preset_skills_reversible"):
             return
         binding.pop("skill_picker", None)
     binding["skill_picker_enabled"] = bool(skill_picker)

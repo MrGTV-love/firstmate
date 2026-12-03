@@ -379,6 +379,11 @@ off_binding = json.loads(binding_path.read_text())
 assert off_binding["skill_picker_enabled"] is False and "skill_picker" not in off_binding
 
 # Toggling skill_picker back on patches the preset in place and keeps the session
+import hashlib
+picker_sessions = pathlib.Path(sp["stateDir"]) / "skill-picker-sessions"
+picker_sessions.mkdir(parents=True)
+picker_file = picker_sessions / ("s_" + hashlib.sha256(sess_id.encode()).hexdigest() + ".json")
+picker_file.write_text(json.dumps({"schema_version": 1, "active_skills": [], "injected_skills": {"stale-skill": {"hash": "x"}}, "prior_turns": [], "turns_by_id": {}, "turn_order": [], "evicted_turn_hashes": {}, "compaction_epoch": 0}), encoding="utf-8")
 buf3 = io.StringIO()
 with redirect_stdout(buf3):
     mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=sp)
@@ -387,10 +392,26 @@ assert (nm / "agent.cordis.yml").read_text(encoding="utf-8").count("disabled: tr
 assert (sess_dir / "session.v1.jsonl").is_file(), "session log must be preserved"
 on_binding = json.loads(binding_path.read_text())
 assert on_binding["skill_picker_enabled"] is True and on_binding["skill_picker"] == sp
+reset_state = json.loads(picker_file.read_text())
+assert reset_state["injected_skills"] == {} and reset_state["compaction_epoch"] == 1, "opt-in must reset picker delivery state"
+assert on_binding["preset_skills_reversible"] is True
 
-# Toggling off a legacy generation with no saved preset refuses resume
+# An already-disabled preset (nothing patched, no backup) still opts out in place
 for backup in gen_root.rglob("*.fm-orig"):
     backup.unlink()
+buf5 = io.StringIO()
+with redirect_stdout(buf5):
+    mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=None)
+assert buf5.getvalue().strip() == str(gen_root), f"no-change preset opt-out must resume in place, got {buf5.getvalue()!r}"
+assert (sess_dir / "session.v1.jsonl").is_file()
+binding_path.write_text(json.dumps({**json.loads(binding_path.read_text()), "skill_picker_enabled": True, "skill_picker": sp}), encoding="utf-8")
+
+# Toggling off a legacy generation with no saved preset refuses resume
+legacy = json.loads(binding_path.read_text())
+legacy.pop("preset_skills_reversible", None)
+legacy["skill_picker_enabled"] = True
+legacy["skill_picker"] = sp
+binding_path.write_text(json.dumps(legacy), encoding="utf-8")
 buf4 = io.StringIO()
 with redirect_stdout(buf4):
     mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=None)
