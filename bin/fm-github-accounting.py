@@ -114,7 +114,7 @@ with a quota interval is not causal proof. Sampling summaries report actual scan
 counts/gaps and failures, not an assurance that every requested tick ran on time.
 """
 import argparse
-from contextlib import contextmanager, redirect_stderr
+from contextlib import contextmanager, nullcontext, redirect_stderr
 import ctypes
 import errno
 import fcntl
@@ -272,25 +272,27 @@ def bound_owner_log(root):
 
 def _trim_owner_log_locked(root):
     log_path = root / "owner.log"
-    with _STDERR_LOCK:
-        try:
-            sys.stderr.flush()
-        except (OSError, ValueError, AttributeError):
-            pass
-        try:
-            st = os.lstat(log_path)
-        except FileNotFoundError:
-            return
-        if not stat.S_ISREG(st.st_mode):
+    try:
+        st = os.lstat(log_path)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(st.st_mode):
+        raise RuntimeError("unsafe observer state file")
+    old = os.open(log_path, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        opened = os.fstat(old)
+        if not stat.S_ISREG(opened.st_mode):
             raise RuntimeError("unsafe observer state file")
-        old = os.open(log_path, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK)
-        try:
-            opened = os.fstat(old)
-            if not stat.S_ISREG(opened.st_mode):
-                raise RuntimeError("unsafe observer state file")
-            cut = opened.st_size
-            if cut <= LOG_LIMIT:
-                return
+        cut = opened.st_size
+        if cut <= LOG_LIMIT:
+            return
+        with _STDERR_LOCK if same_open_file(2, opened) else nullcontext():
+            stderr_linked = same_open_file(2, opened)
+            if stderr_linked:
+                try:
+                    sys.stderr.flush()
+                except (OSError, ValueError, AttributeError):
+                    pass
             temporary = root / f".owner.log.{uuid.uuid4().hex}"
             new = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_APPEND | os.O_NOFOLLOW, 0o600)
             try:
@@ -298,7 +300,6 @@ def _trim_owner_log_locked(root):
                 current = os.lstat(log_path)
                 if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
                     raise RuntimeError("unsafe observer state file")
-                stderr_linked = same_open_file(2, opened)
                 os.replace(temporary, log_path)
                 if stderr_linked:
                     os.dup2(new, 2)
@@ -308,37 +309,37 @@ def _trim_owner_log_locked(root):
             finally:
                 os.close(new)
                 temporary.unlink(missing_ok=True)
-        finally:
-            os.close(old)
+    finally:
+        os.close(old)
 
 
 def _reattach_owner_log_if_replaced(root):
     log_path = root / "owner.log"
     with open_private(root / "owner-log.lock") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
-        with _STDERR_LOCK:
-            try:
-                fd2 = os.fstat(2)
-            except OSError:
-                return
-            if not stat.S_ISREG(fd2.st_mode):
-                return
-            try:
-                current = os.lstat(log_path)
-            except FileNotFoundError:
-                current = None
-            if current is not None and not stat.S_ISREG(current.st_mode):
+        try:
+            fd2 = os.fstat(2)
+        except OSError:
+            return
+        if not stat.S_ISREG(fd2.st_mode):
+            return
+        try:
+            current = os.lstat(log_path)
+        except FileNotFoundError:
+            current = None
+        if current is not None and not stat.S_ISREG(current.st_mode):
+            raise RuntimeError("unsafe observer state file")
+        if current is not None and (current.st_dev, current.st_ino) == (fd2.st_dev, fd2.st_ino):
+            return
+        descriptor = os.open(log_path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        try:
+            os.fchmod(descriptor, 0o600)
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                 raise RuntimeError("unsafe observer state file")
-            if current is not None and (current.st_dev, current.st_ino) == (fd2.st_dev, fd2.st_ino):
-                return
-            descriptor = os.open(log_path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-            try:
-                os.fchmod(descriptor, 0o600)
-                if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-                    raise RuntimeError("unsafe observer state file")
+            with _STDERR_LOCK:
                 os.dup2(descriptor, 2)
-            finally:
-                os.close(descriptor)
+        finally:
+            os.close(descriptor)
 
 
 def file_sha256(path):
@@ -569,7 +570,7 @@ def wait_for_progress(child):
                                                                        api["NO_PROGRESS_LIMIT"]), on_proc=track)
 
 
-def end_child(child):
+def end_child(child, timeout=None):
     # The unreaped child owns a fresh session/group, so its numeric group cannot
     # be reused by an unrelated caller. Holding the wait lock keeps any thread
     # from reaping an exited leader between the check and the kill, so a
@@ -580,7 +581,13 @@ def end_child(child):
                 os.killpg(child.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
-    child.wait()
+    while True:
+        try:
+            child.wait(timeout=0.1 if timeout is None else timeout)
+            return
+        except subprocess.TimeoutExpired:
+            if timeout is not None:
+                return
 
 
 def end_owned_children(table, threads, sample_error):
@@ -589,7 +596,7 @@ def end_owned_children(table, threads, sample_error):
         with _SPAWNED_LOCK:
             children = list(_SPAWNED)
         for child in children:
-            end_child(child)
+            end_child(child, timeout=0.05)
         if table is not None:
             try:
                 rows = table.read()

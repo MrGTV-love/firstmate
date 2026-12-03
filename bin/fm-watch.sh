@@ -3558,9 +3558,15 @@ case "${FM_GITHUB_ACCOUNTING_REASK_SECS:-}" in
   *) GITHUB_ACCOUNTING_REASK_SECS=$FM_GITHUB_ACCOUNTING_REASK_SECS ;;
 esac
 github_accounting_dir_to() {  # <out-var>
-  local _fm_gad_dir="$STATE/github-accounting"
+  local _fm_gad_dir="$STATE/github-accounting" _fm_gad_base _fm_gad_home
   if [ -z "${FM_STATE_OVERRIDE:-}" ] && [ "${FM_GITHUB_ACCOUNTING_HOST_SCOPE:-}" = 1 ]; then
-    _fm_gad_dir="${XDG_STATE_HOME:-$HOME/.local/state}/firstmate/github-accounting"
+    _fm_gad_base=${XDG_STATE_HOME:-}
+    if [ -z "$_fm_gad_base" ]; then
+      _fm_gad_home=${HOME:-}
+      [ -n "$_fm_gad_home" ] || _fm_gad_home=$(python3 -c 'from pathlib import Path; print(Path.home())')
+      _fm_gad_base="$_fm_gad_home/.local/state"
+    fi
+    _fm_gad_dir="$_fm_gad_base/firstmate/github-accounting"
   fi
   printf -v "$1" '%s' "$_fm_gad_dir"
 }

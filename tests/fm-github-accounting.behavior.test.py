@@ -1420,6 +1420,56 @@ print(bad, len(data)>0, data.endswith(b"newest"))
         self.assertEqual(reply.returncode, 0, reply.stderr)
         self.assertEqual(reply.stdout.split(), ["[]", "True", "True"])
 
+    def test_trim_of_a_log_that_is_not_stderr_does_not_wait_for_a_stalled_stderr_writer(self):
+        import runpy
+        import threading
+        owner = runpy.run_path(str(OWNER))
+        root = self.state / "github-accounting"
+        root.mkdir()
+        log = root / "owner.log"
+        log.write_bytes(b"x" * (128 * 1024))
+        trim = threading.Thread(target=owner["bound_owner_log"], args=(root,), daemon=True)
+        with owner["_STDERR_LOCK"]:
+            trim.start()
+            trim.join(10)
+            self.assertFalse(trim.is_alive(), "the trim waited for the stderr writer")
+        self.assertEqual(log.stat().st_size, 32 * 1024)
+
+    def test_unreapable_tracked_child_does_not_block_cleanup(self):
+        import runpy
+        import threading
+        owner = runpy.run_path(str(OWNER))
+        entered = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        class Unreapable:
+            pid = 999999999
+            returncode = None
+
+            def __init__(self):
+                self._waitpid_lock = threading.Lock()
+
+            def wait(self, timeout=None):
+                entered.set()
+                if timeout is None:
+                    with self._waitpid_lock:
+                        release.wait()
+                else:
+                    release.wait(timeout)
+                if not release.is_set():
+                    raise subprocess.TimeoutExpired("ps", timeout)
+
+        child = Unreapable()
+        owner["track"](child)
+        scan = threading.Thread(target=owner["end_child"], args=(child,), daemon=True)
+        scan.start()
+        self.assertTrue(entered.wait(10))
+        cleanup = threading.Thread(target=owner["end_owned_children"], args=(None, (scan,), OSError), daemon=True)
+        cleanup.start()
+        cleanup.join(30)
+        self.assertFalse(cleanup.is_alive(), "cleanup waited for an unreapable child")
+
     def test_replaced_owner_log_handoff_reattaches_child_stderr_to_live_inode(self):
         import runpy
         owner = runpy.run_path(str(OWNER))

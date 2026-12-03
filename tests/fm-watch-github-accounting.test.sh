@@ -407,7 +407,22 @@ test_host_scope_root_is_probed_launched_and_reported_with_override_precedence() 
   pass "the watcher probes, launches and reports the owner's selected state root"
 }
 
+test_host_scope_without_home_reports_the_account_home_root() {
+  local dir state pid root
+  dir=$(make_case host-scope-no-home); state="$dir/state"
+  root="$(env -u HOME python3 -c 'from pathlib import Path; print(Path.home())')/.local/state/firstmate/github-accounting"
+  install_fake_owner "$dir" 'exit 1'
+  start_watcher "$dir" -u HOME -u XDG_STATE_HOME FM_GITHUB_ACCOUNTING_BIN="$dir/fakebin/fake-owner" \
+    FM_STATE_OVERRIDE= FM_GITHUB_ACCOUNTING_HOST_SCOPE=1
+  pid=$!
+  wait_for_exit "$pid" 100 || { stop_owned_watcher "$pid"; fail "a failed start without HOME must wake"; }
+  grep -qF "owner stderr: $root/owner.log;" "$dir/watch.out" \
+    || fail "the watcher must resolve the account home without HOME: $(cat "$dir/watch.out" "$dir/watch.err")"
+  pass "host scope without HOME or XDG_STATE_HOME resolves the account home"
+}
+
 test_cycle_starts_absent_owner_leaves_running_one_and_recovers_a_crash
+test_host_scope_without_home_reports_the_account_home_root
 test_host_scope_root_is_probed_launched_and_reported_with_override_precedence
 test_live_owner_is_not_asked_to_start_again_each_cycle
 test_busy_start_behind_a_live_foreign_pid_is_asked_again_each_cycle
