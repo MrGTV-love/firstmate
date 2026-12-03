@@ -297,6 +297,37 @@ test_removed_lab_stops_its_tmux() {
   pass "fm-lab-home: a lab home removed without teardown still loses its tmux server"
 }
 
+# A sweep that cannot read the process list proves nothing was reaped, so
+# teardown must fail and keep what attributes the lab, whether the caller owns
+# the lab or its owner has ended.
+test_failed_sweep_keeps_the_lab() {
+  local out="$TMP_ROOT/sweep" form lab socket_dir
+  mkdir -p "$out/bin"
+  cat > "$out/bin/ps" <<'SH'
+#!/usr/bin/env bash
+for arg in "$@"; do [ "$arg" != -U ] || exit 1; done
+exec /bin/ps "$@"
+SH
+  chmod +x "$out/bin/ps"
+  for form in caller-owned owner-ended; do
+    if [ "$form" = caller-owned ]; then
+      "$LABHOME" create "$out/$form" > "$out/$form.path" || fail "sweep $form: create failed"
+    else
+      bash -c '"$1" create "$2"; :' owner "$LABHOME" "$out/$form" > "$out/$form.path" || fail "sweep $form: create failed"
+    fi
+    lab=$(cat "$out/$form.path")
+    socket_dir=$("$LABHOME" tmux-dir "$lab") || fail "sweep $form: tmux-dir failed"
+    ! PATH="$out/bin:$PATH" "$LABHOME" teardown "$lab" 2>"$out/$form.err" \
+      || fail "sweep $form: teardown succeeded although the sweep failed"
+    [ -f "$lab/.fm-lab-home" ] && [ -d "$socket_dir" ] && [ -f "$lab/state/.fm-lab-tmux-dir" ] \
+      || fail "sweep $form: a failed sweep dropped the lab's ownership evidence: $(cat "$out/$form.err")"
+    "$LABHOME" teardown "$lab" || fail "sweep $form: the retried teardown failed"
+    [ ! -e "$socket_dir" ] || fail "sweep $form: the private socket directory remains"
+  done
+  pass "fm-lab-home: a failed ownership sweep fails teardown and keeps the lab's ownership evidence"
+}
+
+test_failed_sweep_keeps_the_lab
 test_teardown_stops_the_lab
 test_abandoned_lab_is_stopped
 test_removed_lab_stops_its_tmux

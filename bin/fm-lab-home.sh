@@ -53,7 +53,8 @@
 #      has ended (--owners with this lab as the only candidate).
 #   4. The socket directory and its record are removed.
 # A server that cannot be confirmed stopped keeps the socket directory and its
-# record, and teardown reports the tmux probe's exit status and stderr.
+# record, and teardown reports the tmux probe's exit status and stderr. A sweep
+# that fails keeps them too, and teardown fails with the reaper's exit status.
 # env makes the lab's owner a keeper process, detached into its own session,
 # that watches the process that ran env's shell: the nearest ancestor that is
 # not a shell, such as the agent whose tool shell evaluated the recipe. When
@@ -207,8 +208,13 @@ fm_lab_home_sweep() {
   owner_pid=$(fm_lab_home_marker_value "$dir" owner_pid)
   case "$owner_pid" in ''|*[!0-9]*|0|1) return 0 ;; esac
   "$reaper" --owner-pid "$owner_pid" --root "$dir" >&2 2>/dev/null || status=$?
-  [ "$status" -eq 2 ] || return 0
-  "$reaper" --owners "$dir/state/.fm-lab-reap-owners" --candidate "$dir" >&2 2>/dev/null || true
+  if [ "$status" -eq 2 ]; then
+    status=0
+    "$reaper" --owners "$dir/state/.fm-lab-reap-owners" --candidate "$dir" >&2 || status=$?
+  fi
+  [ "$status" -eq 0 ] && return 0
+  fm_lab_home_error "refusing teardown: the lab's ownership sweep failed (reaper exit=$status)"
+  return 1
 }
 
 # fm_lab_home_stop_orphaned_tmux <socket-dir>: the lab home was removed without
@@ -355,7 +361,7 @@ case "${1:-}" in
     lab=$("$SCRIPT_DIR/fm-lab-home.sh" create "$dir") || exit 1
     "$SCRIPT_DIR/fm-lab-home.sh" tmux-dir "$lab" >/dev/null || { rm -rf "$lab"; exit 1; }
     (umask 077; printf 'keeper_pid=%s\nwatch_pid=%s\nwatch_identity=%s\n' "$$" "$watch" "$watch_identity" \
-      > "$(fm_lab_home_keeper_record "$lab")") || { "$SCRIPT_DIR/fm-lab-home.sh" teardown "$lab" >/dev/null 2>&1; rm -rf "$lab"; exit 1; }
+      > "$(fm_lab_home_keeper_record "$lab")") || { "$SCRIPT_DIR/fm-lab-home.sh" teardown "$lab" >/dev/null 2>&1 && rm -rf "$lab"; exit 1; }
     printf 'ready %s\n' "$lab"
     exec </dev/null >/dev/null 2>>"$lab/state/.fm-lab-keeper.log"
     fm_lab_home_keep "$lab" "$watch" "$watch_identity"
@@ -368,7 +374,7 @@ case "${1:-}" in
     fm_lab_home_finish_keeper "$dir" || exit 1
     fm_lab_home_stop_herdr "$dir" || exit 1
     record=$(fm_lab_home_tmux_record "$dir")
-    [ -f "$record" ] || { fm_lab_home_sweep "$dir"; exit 0; }
+    [ -f "$record" ] || { fm_lab_home_sweep "$dir" || exit 1; exit 0; }
     socket_dir=$(cat "$record")
     case "$socket_dir" in /tmp/fml.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ;; *) fm_lab_home_error "invalid recorded tmux directory"; exit 1 ;; esac
     [ -d "$socket_dir" ] && [ ! -L "$socket_dir" ] \
@@ -399,7 +405,7 @@ case "${1:-}" in
         exit 1
       done
     done
-    fm_lab_home_sweep "$dir"
+    fm_lab_home_sweep "$dir" || exit 1
     rm -rf "$socket_dir" && rm -f "$record"
     ;;
   *)
