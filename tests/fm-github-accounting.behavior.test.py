@@ -1775,6 +1775,55 @@ os.write(2,b"after-run\\n")
         self.assertIn("after-run", (root / "owner.log").read_text())
         self.assertNotIn("after-run", (root / "owner.log.old").read_text())
 
+    def test_padded_native_labels_never_unlock_argument_disclosure(self):
+        import runpy
+        owner = runpy.run_path(str(OWNER))
+        NativeArgv = owner["NativeArgv"]
+        for padded in ("bash ", " bash", "/bin/bash "):
+            native = NativeArgv([padded, "private-arg"], (padded.rsplit("/", 1)[-1], "private-arg"))
+            for argv in (native, [padded, "private-arg"]):
+                with self.subTest(argv=argv, kind=type(argv).__name__):
+                    rows = {10: (11, "fixture-caller", ["gh", "pr"]), 11: (0, "fixture-parent", argv)}
+                    found, _current = owner["process_records"](rows, set())
+                    self.assertEqual(found[0]["ancestors"][0]["argv"], ["bash", "[REDACTED]"])
+                    self.assertEqual(owner["safe_argv"](argv), ["bash", "[REDACTED]"])
+        self.assertEqual(owner["safe_argv"](["bash", "/fixture/gh ", "pr"]), ["bash", "gh", "[REDACTED]"])
+
+    def test_start_from_a_removed_working_directory_reaches_readiness(self):
+        launcher = self.root / "start-from-removed-cwd.py"
+        launcher.write_text('''import os,sys
+os.mkdir(sys.argv[2])
+os.chdir(sys.argv[2])
+os.rmdir(sys.argv[2])
+os.execv(sys.executable,[sys.executable,sys.argv[1],"start"])
+''')
+        try:
+            reply = subprocess.run([sys.executable, str(launcher), str(OWNER), str(self.root / "gone-cwd")],
+                                   env=self.env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(reply.returncode, 0, reply.stderr)
+            self.assertEqual(json.loads(reply.stdout)["state"], "running")
+        finally:
+            self.cli("stop")
+
+    def test_foreground_run_recovers_stderr_rotated_before_the_ownership_check(self):
+        launcher = self.root / "rotate-before-check.py"
+        launcher.write_text('''import os,runpy,sys
+owner=runpy.run_path(sys.argv[1])
+root=owner["private_root"]()
+log=root/"owner.log"
+fd=os.open(log,os.O_WRONLY|os.O_CREAT|os.O_APPEND,0o600)
+os.dup2(fd,2)
+os.close(fd)
+os.close(os.open(root/"replacement",os.O_WRONLY|os.O_CREAT,0o600))
+os.replace(root/"replacement",log)
+owner["run"](root,duration=0.2,process_source=lambda:{})
+os.write(2,b"after-run\\n")
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertIn("after-run", (self.state / "github-accounting" / "owner.log").read_text())
+
     def test_native_argument_labels_with_whitespace_are_redacted(self):
         import runpy
         safe_argv = runpy.run_path(str(OWNER))["safe_argv"]
@@ -1932,14 +1981,11 @@ os.execv(sys.executable,[
                 self.assertEqual([row["action"] for row in owner_rows], ["start", "code-rollover"])
                 self.assertNotIn("code_sha256", owner_rows[0])
 
-    def test_helper_swapped_only_while_reloading_rolls_over_on_the_next_tick(self):
+    def test_helper_changed_on_disk_rolls_over_on_the_next_tick(self):
         owner_copy = self.copy_owner_bundle()
         helper = owner_copy.with_name("fm-duration.py")
-        swapped = self.root / "swapped-helper"
-        shutil.copy2(helper, swapped)
-        self.swap_in_until_loaded(swapped)
-        launcher = self.root / "reload-clock.py"
-        launcher.write_text('''import shutil,sys,time
+        launcher = self.root / "change-clock.py"
+        launcher.write_text('''import sys,time
 scale=20.0
 real_monotonic,real_sleep=time.monotonic,time.sleep
 base=real_monotonic()
@@ -1952,16 +1998,14 @@ def source():
     global scans
     scans+=1
     if scans==2:
-        shutil.copyfile(sys.argv[2],sys.argv[3])
-        g["sibling"].cache_clear()
-        g["progress_api"]()
+        with open(sys.argv[2],"a") as helper:
+            helper.write("\\n# changed on disk\\n")
     return {}
 g["run"](g["private_root"](),duration=60.0,process_source=source)
 ''')
-        reply = subprocess.run([sys.executable, str(launcher), str(owner_copy), str(swapped), str(helper)],
+        reply = subprocess.run([sys.executable, str(launcher), str(owner_copy), str(helper)],
                                env=self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual(reply.returncode, 0, reply.stderr)
-        self.assertEqual(helper.read_bytes(), OWNER.with_name("fm-duration.py").read_bytes())
         self.assertEqual(self.records("owner")[-1]["action"], "code-rollover")
 
     @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")

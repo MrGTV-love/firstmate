@@ -321,10 +321,14 @@ def _trim_owner_log_locked(root):
 def _stderr_is_owner_log(root):
     try:
         fd2 = os.fstat(2)
+        if not stat.S_ISREG(fd2.st_mode):
+            return False
+        if fd2.st_nlink == 0:
+            return fd2.st_dev == os.stat(root).st_dev
         current = os.lstat(root / "owner.log")
     except OSError:
         return False
-    return stat.S_ISREG(fd2.st_mode) and (current.st_dev, current.st_ino) == (fd2.st_dev, fd2.st_ino)
+    return (current.st_dev, current.st_ino) == (fd2.st_dev, fd2.st_ino)
 
 
 def _reattach_owner_log_if_replaced(root):
@@ -392,7 +396,9 @@ RUN_BOOTSTRAP = (
     " finally: os.close(g)\n"
     "try:\n"
     " _re();p=sys.argv[1];s=os.path.dirname(os.path.abspath(p))\n"
-    " sys.path[:]=[s]+[e for e in sys.path if e not in (os.getcwd(),s)]\n"
+    " try: c=(os.getcwd(),s)\n"
+    " except OSError: c=(s,)\n"
+    " sys.path[:]=[s]+[e for e in sys.path if e not in c]\n"
     " d=open(p,'rb').read()\n"
     " g={'__name__':'__main__','__file__':p,'_EXECUTED_MAIN_SHA256':hashlib.sha256(d).hexdigest()}\n"
     " sys.argv=sys.argv[1:];exec(compile(d,p,'exec'),g)\n"
@@ -529,16 +535,18 @@ def safe_argv(argv):
     if not name:
         return []
     name_extra = split_label(argv[0])[1]
-    if name_extra:
+    if name_extra or argv[0] != argv[0].strip():
         return [name, *["[REDACTED]"] * (name_extra + len(argv) - 1)]
     result = [name, *flags]
     start = 1 + len(flags)
     script_extra = 0
+    script_padded = False
     if script:
+        script_padded = argv[start] != argv[start].strip()
         script_extra = split_label(argv[start])[1]
         result += [script, *["[REDACTED]"] * script_extra]
         start += 1
-    command_prefix = not script_extra and (script or name) in ("gh", "gh-axi")
+    command_prefix = not (script_extra or script_padded) and (script or name) in ("gh", "gh-axi")
     for word in argv[start:]:
         if command_prefix and word in COMMANDS:
             result.append(word)
@@ -577,9 +585,6 @@ def sibling(name):
     if not ok:
         raise RuntimeError(payload) from None
     return payload
-
-
-sibling.cache_clear = _SIBLING_CACHE.clear
 
 
 def progress_api():
