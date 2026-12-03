@@ -211,8 +211,15 @@ export function apply(ctx, config = {}) {
   const staleSessions = new Set();
   const offeredMessages = new Map();
 
-  const resetDelivery = (sessionId) => {
+  const compactSeq = new Map();
+
+  const markStale = (sessionId) => {
+    compactSeq.set(sessionId, (compactSeq.get(sessionId) || 0) + 1);
     staleSessions.add(sessionId);
+  };
+
+  const resetDelivery = (sessionId) => {
+    const seq = compactSeq.get(sessionId);
     pendingCompact = pendingCompact.then(async () => {
       try {
         const res = await runPickerImpl(
@@ -221,12 +228,20 @@ export function apply(ctx, config = {}) {
           '',
           { ...process.env, FM_HOME: fmHome, FM_CONFIG_OVERRIDE: configDir }
         );
-        if (res.code === 0) staleSessions.delete(sessionId);
+        if (res.code !== 0) staleSessions.add(sessionId);
+        else if (seq === compactSeq.get(sessionId)) staleSessions.delete(sessionId);
       } catch {
-        // The session stays stale, so the next pre-step retries before selecting.
+        staleSessions.add(sessionId);
       }
     });
-    return pendingCompact;
+  };
+
+  const drainResets = async () => {
+    let seen;
+    do {
+      seen = pendingCompact;
+      await seen;
+    } while (seen !== pendingCompact);
   };
 
   ctx.on('agent/pre-step', async (payload, next) => {
@@ -245,9 +260,10 @@ export function apply(ctx, config = {}) {
     };
 
     // Delivery history must match the conversation before this turn selects.
-    await pendingCompact;
+    await drainResets();
     if (offeredMessages.delete(sessionId) || staleSessions.has(sessionId)) {
-      await resetDelivery(sessionId);
+      resetDelivery(sessionId);
+      await drainResets();
       if (staleSessions.has(sessionId)) return degraded();
     }
 
@@ -298,7 +314,7 @@ export function apply(ctx, config = {}) {
 
     // A failed select may already have recorded bodies that never reach the conversation.
     const failed = () => {
-      staleSessions.add(sessionId);
+      markStale(sessionId);
       return degraded();
     };
     try {
@@ -326,6 +342,9 @@ export function apply(ctx, config = {}) {
     if (type === 'user/message' && event.data?.id === offeredMessages.get(sessionId)) {
       offeredMessages.delete(sessionId);
     }
-    if (COMPLETED_COMPACT_EVENTS.has(type)) resetDelivery(sessionId);
+    if (COMPLETED_COMPACT_EVENTS.has(type)) {
+      markStale(sessionId);
+      resetDelivery(sessionId);
+    }
   });
 }

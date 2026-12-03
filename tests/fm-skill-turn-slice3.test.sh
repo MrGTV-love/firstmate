@@ -7,6 +7,7 @@
 #       * operatorHome forwarding via --home
 #       * completed-only compaction reset ordered before next selection
 #       * reset after an unadmitted offer; retry and degraded notice on reset failure
+#       * a queued reset failure survives an earlier reset's success
 #       * authenticated schema=fm-task-inbox.v1 steering doorbell expansion
 #       * preset-declared skill plugin stripping and active preset re-activation
 #   - bin/fm-dsh.py:
@@ -292,6 +293,28 @@ for (const failure of [1, 'throw']) {
   assert.deepEqual(offerCalls.splice(0), ['compact', 'select'], 'recovered reset precedes select');
 }
 
+// 1f5. An earlier successful reset never clears a later queued reset's failure
+const queuedCodes = [0, 1, 1];
+const queuedCalls = [];
+const queuedHandlers = mountPlugin({
+  stateDir: path.join(stateDir, 'dsh-queued'),
+  _runPicker: async (_fmRoot, args) => {
+    queuedCalls.push(args[0]);
+    const code = args[0] === 'compact' ? queuedCodes.shift() ?? 0 : 0;
+    return { code, stdout: JSON.stringify({ rendered_context: '' }), stderr: '' };
+  },
+});
+for (let i = 0; i < 2; i += 1) {
+  queuedHandlers.get('session/event')({ header: { id: 'dsh-q-1' } }, { type: 'compaction/done' });
+}
+const queuedMsg = { id: 'q1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] };
+const queuedDecision = await queuedHandlers.get('agent/pre-step')(
+  { agent: { id: 'dsh-q-1', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: [queuedMsg] },
+  async () => ({ kind: 'enter', messages: [queuedMsg] })
+);
+assert.deepEqual(queuedCalls, ['compact', 'compact', 'compact'], 'later failure must retry the reset and withhold select');
+assert.ok(queuedDecision.messages[0].content[0].text.includes('status="degraded"'), 'degraded notice expected');
+
 // 1g. Picker process failure or invalid output surfaces a degraded notice instead of silently proceeding
 for (const [label, result] of [
   ['non-zero exit', async () => ({ code: 1, stdout: '', stderr: 'boom' })],
@@ -460,10 +483,18 @@ binding_path.write_text(json.dumps({
 }), encoding="utf-8")
 
 # Matching skill_picker_enabled=True resumes cleanly
+import hashlib
+picker_sessions = pathlib.Path(sp["stateDir"]) / "skill-picker-sessions"
+picker_sessions.mkdir(parents=True)
+picker_file = picker_sessions / ("s_" + hashlib.sha256(sess_id.encode()).hexdigest() + ".json")
+stale_state = json.dumps({"schema_version": 1, "active_skills": [], "injected_skills": {"stale-skill": {"hash": "x"}}, "prior_turns": [], "turns_by_id": {}, "turn_order": [], "evicted_turn_hashes": {}, "compaction_epoch": 0})
+picker_file.write_text(stale_state, encoding="utf-8")
 buf = io.StringIO()
 with redirect_stdout(buf):
     mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=sp)
 assert buf.getvalue().strip() == str(gen_root), f"expected resume root, got {buf.getvalue()!r}"
+resumed_state = json.loads(picker_file.read_text())
+assert resumed_state["injected_skills"] == {} and resumed_state["compaction_epoch"] == 1, "same-mode resume must reset picker delivery state"
 
 # Toggling skill_picker off restores the saved preset and keeps the session
 nm = gen_root / "dsh" / "profiles" / "dsh-tui" / "node_modules" / "@dsh" / "preset"
@@ -471,6 +502,7 @@ nm.mkdir(parents=True)
 (nm / "agent.cordis.yml").write_text(orig_text, encoding="utf-8")
 assert mod.disable_preset_skills(gen_root / "dsh" / "profiles" / "dsh-tui" / "node_modules") == 1
 assert (nm / "agent.cordis.yml").read_text(encoding="utf-8").count("disabled: true") == 3
+
 buf2 = io.StringIO()
 with redirect_stdout(buf2):
     mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=None)
@@ -481,11 +513,7 @@ off_binding = json.loads(binding_path.read_text())
 assert off_binding["skill_picker_enabled"] is False and "skill_picker" not in off_binding
 
 # Toggling skill_picker back on patches the preset in place and keeps the session
-import hashlib
-picker_sessions = pathlib.Path(sp["stateDir"]) / "skill-picker-sessions"
-picker_sessions.mkdir(parents=True)
-picker_file = picker_sessions / ("s_" + hashlib.sha256(sess_id.encode()).hexdigest() + ".json")
-picker_file.write_text(json.dumps({"schema_version": 1, "active_skills": [], "injected_skills": {"stale-skill": {"hash": "x"}}, "prior_turns": [], "turns_by_id": {}, "turn_order": [], "evicted_turn_hashes": {}, "compaction_epoch": 0}), encoding="utf-8")
+picker_file.write_text(stale_state, encoding="utf-8")
 buf3 = io.StringIO()
 with redirect_stdout(buf3):
     mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=sp)

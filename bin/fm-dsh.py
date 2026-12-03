@@ -568,13 +568,12 @@ def resume(args, primary_root=None, skill_picker=None):
     was_enabled = bool(binding.get("skill_picker_enabled"))
     nm = root / "dsh" / "profiles" / "dsh-tui" / "node_modules"
     if skill_picker:
-        if not was_enabled:
-            done = subprocess.run(
-                ["node", str(Path(skill_picker["fmRoot"]) / "bin" / "fm-skill-turn.mjs"), "compact",
-                 "--session-id", session, "--state-dir", str(skill_picker["stateDir"])],
-                capture_output=True, text=True)
-            if done.returncode != 0:
-                raise ValueError(f"picker state reset failed: {done.stderr.strip()}")
+        done = subprocess.run(
+            ["node", str(Path(skill_picker["fmRoot"]) / "bin" / "fm-skill-turn.mjs"), "compact",
+             "--session-id", session, "--state-dir", str(skill_picker["stateDir"])],
+            capture_output=True, text=True)
+        if done.returncode != 0:
+            raise ValueError(f"picker state reset failed: {done.stderr.strip()}")
         if not was_enabled or binding.get("preset_skills_reversible"):
             binding["preset_skills_patched"] = disable_preset_skills(nm)
             binding["preset_skills_reversible"] = True
