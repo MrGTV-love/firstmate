@@ -1,0 +1,9 @@
+ok - fm-prepush-check: parse and --help
+ok - fm-prepush-check: non-git directory fails closed
+ok - fm-prepush-check: missing .pre-commit-config.yaml skips cleanly
+ok - fm-prepush-check: HEAD matching merge-base skips cleanly
+ok - fm-prepush-check: missing runner fails closed for hooks with default stages
+ok - fm-prepush-check: push metadata and failure propagation
+ok - fm-prepush-check: uv run pre-commit is preferred
+ok - fm-prepush-check: explicit --base resolves stacked parent merge-base
+ok - fm-prepush-check: no-mistakes briefs include local pre-push check and seam audit

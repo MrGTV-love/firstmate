@@ -1,0 +1,166 @@
+=== S1 default-stage hook: failure surfaces locally, matches a real git push, then passes after fix
+$ /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh
+gate.....................................................................Failed
+- hook id: gate
+- duration: 0.01s
+- exit code: 1
+
+files: .pre-commit-config.yaml a.txt
+from=1a772b1cc9fd5d88f664f13fc903a529293c328e to=e52ebb808882d7756b46ab5023935a4037197764
+local=refs/heads/feat/x remote=refs/heads/feat/x name=origin url=/tmp/fmpp.viwKxu/s1.git
+BAD in a.txt
+
+[exit 1]
+$ git push origin feat/x
+gate.....................................................................Failed
+- hook id: gate
+- duration: 0.01s
+- exit code: 1
+
+files: .pre-commit-config.yaml a.txt
+from=1a772b1cc9fd5d88f664f13fc903a529293c328e to=e52ebb808882d7756b46ab5023935a4037197764
+local=refs/heads/feat/x remote=refs/heads/feat/x name=origin url=/tmp/fmpp.viwKxu/s1.git
+BAD in a.txt
+
+error: failed to push some refs to '/tmp/fmpp.viwKxu/s1.git'
+[exit 1]
+$ /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh
+gate.....................................................................Passed
+- hook id: gate
+- duration: 0.01s
+
+files: .pre-commit-config.yaml a.txt
+from=1a772b1cc9fd5d88f664f13fc903a529293c328e to=8a28b18e15aa94be1508d0916f28649b0a803a73
+local=refs/heads/feat/x remote=refs/heads/feat/x name=origin url=/tmp/fmpp.viwKxu/s1.git
+
+[exit 0]
+$ git push origin feat/x
+gate.....................................................................Passed
+- hook id: gate
+- duration: 0.01s
+
+files: .pre-commit-config.yaml a.txt
+from=1a772b1cc9fd5d88f664f13fc903a529293c328e to=8a28b18e15aa94be1508d0916f28649b0a803a73
+local=refs/heads/feat/x remote=refs/heads/feat/x name=origin url=/tmp/fmpp.viwKxu/s1.git
+
+To /tmp/fmpp.viwKxu/s1.git
+ * [new branch]      feat/x -> feat/x
+[exit 0]
+=== S2 range is merge-base..HEAD: advanced origin/main with BAD file is not checked
+$ /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh
+gate.....................................................................Passed
+- hook id: gate
+- duration: 0.01s
+
+files: mine.txt
+from=484f4aa087ea951602ced44ff447ade9a7e1402c to=bf8651127c8835598ffe1e75e2a2a57757a1d56a
+local=refs/heads/feat/y remote=refs/heads/feat/y name=origin url=/tmp/fmpp.viwKxu/s2.git
+
+[exit 0]
+=== S3 commit-only hook is not run at pre-push
+$ /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh
+[exit 0]
+=== S4 fail closed: no runner / bad base / bad arg; no config passes
+$ env PATH=/tmp/fmpp.viwKxu/nobin /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh
+fm-prepush-check: .pre-commit-config.yaml exists, but neither 'uv run pre-commit' nor 'pre-commit' is available
+[exit 1]
+$ /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh --base does/not-exist
+fm-prepush-check: unable to resolve base ref (tried explicit 'does/not-exist', origin/HEAD, origin/main, origin/master, main, master)
+[exit 1]
+$ /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh --hook gate
+fm-prepush-check: unknown argument: --hook
+Usage: fm-prepush-check.sh [--base <ref>] [-h|--help]
+
+Run the current worktree's local pre-push hooks against merge-base..HEAD before
+starting a new no-mistakes run.
+
+Options:
+  --base <ref>   Base ref for merge-base calculation (default: origin/HEAD, origin/main, origin/master, main, master)
+  -h, --help     Show this help message
+[exit 2]
+$ env PATH=/tmp/fmpp.viwKxu/nobin /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh
+fm-prepush-check: no .pre-commit-config.yaml in /private/tmp/fmpp.viwKxu/s2; nothing to run
+[exit 0]
+=== S5 real uv preferred; broken uv falls back to pre-commit
+$ env PATH=/tmp/fmpp.viwKxu/trace:/Users/charlesabrooker/.pyenv/versions/3.13.6/bin:/opt/homebrew/Cellar/pyenv/2.8.15/libexec:/opt/homebrew/Cellar/pyenv/2.8.15/plugins/python-build/bin:/opt/homebrew/Cellar/pyenv/2.8.15/plugins/pyenv-link/bin:/opt/homebrew/Cellar/pyenv/2.8.15/plugins/pyenv-binary/bin:/Users/charlesabrooker/.claude/bin:/Users/charlesabrooker/.npm-global/bin:/Users/charlesabrooker/.antigravity/antigravity/bin:/Users/charlesabrooker/.cargo/bin:/Users/charlesabrooker/.bun/bin:/Users/charlesabrooker/.pyenv/shims:/Users/charlesabrooker/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Users/charlesabrooker/go/bin:/Users/charlesabrooker/bin:/usr/local/sbin:/Users/charlesabrooker/.docker/bin:/Applications/Codex.app/Contents/Resources /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh
+gate.....................................................................Passed
+- hook id: gate
+- duration: 0.01s
+
+files: .pre-commit-config.yaml a
+from=310d311aa9177f69b136e9fbcb40b4df74b43dfd to=ea4f6f792ad955abcf9369278fa6e6fa507fb0c1
+local=refs/heads/f remote=refs/heads/f name=origin url=/tmp/fmpp.viwKxu/s5.git
+
+[exit 0]
+TRACE uv run pre-commit --version
+TRACE uv run pre-commit run --hook-stage pre-push --from-ref 310d311aa9177f69b136e9fbcb40b4df74b43dfd --to-ref ea4f6f792ad955abcf9369278fa6e6fa507fb0c1 --local-branch refs/heads/f --remote-branch refs/heads/f --remote-name origin --remote-url /tmp/fmpp.viwKxu/s5.git
+status:
+$ env PATH=/tmp/fmpp.viwKxu/trace:/Users/charlesabrooker/.pyenv/versions/3.13.6/bin:/opt/homebrew/Cellar/pyenv/2.8.15/libexec:/opt/homebrew/Cellar/pyenv/2.8.15/plugins/python-build/bin:/opt/homebrew/Cellar/pyenv/2.8.15/plugins/pyenv-link/bin:/opt/homebrew/Cellar/pyenv/2.8.15/plugins/pyenv-binary/bin:/Users/charlesabrooker/.claude/bin:/Users/charlesabrooker/.npm-global/bin:/Users/charlesabrooker/.antigravity/antigravity/bin:/Users/charlesabrooker/.cargo/bin:/Users/charlesabrooker/.bun/bin:/Users/charlesabrooker/.pyenv/shims:/Users/charlesabrooker/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Users/charlesabrooker/go/bin:/Users/charlesabrooker/bin:/usr/local/sbin:/Users/charlesabrooker/.docker/bin:/Applications/Codex.app/Contents/Resources /bin/bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh
+gate.....................................................................Passed
+- hook id: gate
+- duration: 0.01s
+
+files: .pre-commit-config.yaml a
+from=310d311aa9177f69b136e9fbcb40b4df74b43dfd to=ea4f6f792ad955abcf9369278fa6e6fa507fb0c1
+local=refs/heads/f remote=refs/heads/f name=origin url=/tmp/fmpp.viwKxu/s5.git
+
+[exit 0]
+TRACE broken uv run pre-commit --version
+=== S6 stacked brief: execute the emitted preflight; parent only on origin, parent BAD file excluded
+emitted: git fetch --quiet --refmap= origin refs/heads/feat/seam-1 && bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh --base FETCH_HEAD
+$ bash -c git fetch --quiet --refmap= origin refs/heads/feat/seam-1 && bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh --base FETCH_HEAD
+gate.....................................................................Passed
+- hook id: gate
+- duration: 0.01s
+
+files: child.txt
+from=e7170501e692f090d8313703b9bd38eb25882a5b to=d350889a27f724ec54b253356b9f23d99c26c816
+local=refs/heads/child remote=refs/heads/child name=origin url=/tmp/fmpp.viwKxu/s632231.git
+
+[exit 0]
+no injection
+tracking ref after: 0 (0 = untouched)
+$ bash -c git fetch --quiet --refmap= origin refs/heads/feat/seam-1 && bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh --base FETCH_HEAD
+gate.....................................................................Failed
+- hook id: gate
+- duration: 0.01s
+- exit code: 1
+
+files: child.txt
+from=e7170501e692f090d8313703b9bd38eb25882a5b to=b1d3b592c72a93a473fba9dec56e3d4f6def12b8
+local=refs/heads/child remote=refs/heads/child name=origin url=/tmp/fmpp.viwKxu/s632231.git
+BAD in child.txt
+
+[exit 1]
+emitted: git fetch --quiet --refmap= origin refs/heads/feat/a\;touch\$\{IFS\}PWNED && bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh --base FETCH_HEAD
+$ bash -c git fetch --quiet --refmap= origin refs/heads/feat/a\;touch\$\{IFS\}PWNED && bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh --base FETCH_HEAD
+gate.....................................................................Passed
+- hook id: gate
+- duration: 0.01s
+
+files: child.txt
+from=d64db99b9be57eb0474de69a933acf64666cc960 to=cc19444532d93db5afc57c88321969f2c4a1a37d
+local=refs/heads/child remote=refs/heads/child name=origin url=/tmp/fmpp.viwKxu/s620792.git
+
+[exit 0]
+no injection
+tracking ref after: 0 (0 = untouched)
+$ bash -c git fetch --quiet --refmap= origin refs/heads/feat/a\;touch\$\{IFS\}PWNED && bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YJ1MBT58BA4ZFTQG2790H9/bin/fm-prepush-check.sh --base FETCH_HEAD
+gate.....................................................................Failed
+- hook id: gate
+- duration: 0.01s
+- exit code: 1
+
+files: child.txt
+from=d64db99b9be57eb0474de69a933acf64666cc960 to=b118fd291715dfc3ab699810298d98efe5720b75
+local=refs/heads/child remote=refs/heads/child name=origin url=/tmp/fmpp.viwKxu/s620792.git
+BAD in child.txt
+
+[exit 1]
+=== S7 brief rendering per delivery shape
+nm (--mode no-mistakes) rc=0 preflight=1 seam=1
+gr (--mode no-mistakes --forge gerrit) rc=0 preflight=1 seam=1
+dp (--mode direct-PR) rc=0 preflight=0 seam=0
+lo (--mode local-only) rc=0 preflight=0 seam=0
+sc (--scout) rc=0 preflight=0 seam=0
+/tmp/fmpp.viwKxu/live.sh: line 76: $3: unbound variable
