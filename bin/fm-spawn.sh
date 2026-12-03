@@ -7572,6 +7572,8 @@ if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 0 ] &&
     if [ "$CLAUDE_LAUNCH_BIN" = "$SCRIPT_DIR/fm-teamclaude-launch.sh" ] &&
       "$SCRIPT_DIR/fm-teamclaude-launch.sh" --check-capability zeroContextSkills >/dev/null 2>&1; then
       ZERO_CONTEXT_SKILLS=1
+      mkdir -p -- "$STATE" || exit 1
+      STATE_REAL=$(cd "$STATE" && pwd -P) || exit 1
       CLAUDE_SKILL_HANDOFF_DIR="$STATE_REAL/$ID.skill-picker/handoff"
       (umask 077 && mkdir -p -- "$CLAUDE_SKILL_HANDOFF_DIR") || exit 1
     else

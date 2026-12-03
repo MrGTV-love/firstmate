@@ -64,6 +64,7 @@ HARNESS_HOMES = (".claude", ".claude.json", ".omp", ".codex", ".dsh", ".pi", ".g
 WORKER_RECORDS = (
     r"(status|turn-ended|busy-state|live-model|jev-guard\.jsonl|omp-session\.json|claude-diagnostics\.jsonl)",
     r"inbox(/.*)?",
+    r"skill-picker(/.*)?",
     r"busy-state\.lock(/.*)?",
     r"busy-state\.tmp\.[0-9]+",
     r"live-model\.[0-9]+\.tmp",

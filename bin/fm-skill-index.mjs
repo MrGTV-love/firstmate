@@ -433,6 +433,7 @@ export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
         return fallback('invalid_skills');
       }
       const skills = entry.skills.map((s) => s.trim());
+      if (compiled.some((c) => c.id === entry.id.trim())) return fallback('duplicate_id');
       compiled.push({ id: entry.id.trim(), pattern: entry.pattern, flags, skills });
     }
     return { path: triggerPath, content_sha256: sha256Text(raw), triggers: compiled };
