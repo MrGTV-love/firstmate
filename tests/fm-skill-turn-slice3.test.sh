@@ -4,6 +4,7 @@
 #   - .dsh/fm-zero-ctx-skill-picker.mjs:
 #       * agent/pre-step >14 KB inline delivery & subagent skip
 #       * FIRSTMATE_OP: v1 launch-brief reduction & fail-closed degraded fallback
+#       * never-send doorbell exclusion, scratch cleanup, split UTF-8 output decoding
 #       * operatorHome forwarding via --home
 #       * completed-only compaction reset ordered before next selection
 #       * reset after an unadmitted offer; retry and degraded notice on reset failure
@@ -72,6 +73,7 @@ MSG
 # ---------------------------------------------------------------------------
 HOME="$FAKE_HOME" node --input-type=module - "$ROOT" "$WS" "$HOME_S3" "$OP_HOME" "$STATE_S3" "$INBOX_S3" "$TMP_ROOT" <<'JS'
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -249,6 +251,67 @@ assert.ok(relaunchPrompt.includes('/tdd run inbox steering tests'), 'surviving s
 assert.ok(relaunchPrompt.includes('Write unit tests first.'), 'task sections retained');
 assert.ok(!relaunchPrompt.includes('PRIVATE_OPERATOR_CONTEXT_DO_NOT_LEAK'), 'privacy boundary retained');
 assert.ok(!relaunchPrompt.includes('should not expand') && !relaunchPrompt.includes('002-unauth'), 'unauthenticated doorbell dropped');
+
+// 1f2b. A doorbell inside a never-send region of the brief is never expanded
+const markedConfig = path.join(tmpRoot, 's3-marked-config');
+fs.mkdirSync(markedConfig, { recursive: true });
+fs.writeFileSync(path.join(markedConfig, 'dispatch-never-send'), '# dispatch-never-send marked-sections\n');
+fs.writeFileSync(path.join(inboxDir, '003.msg'), 'schema=fm-task-inbox.v1\n--\nPROTECTED_STEER_BODY\n');
+const markedCalls = [];
+const expansionStateDir = path.join(stateDir, 'dsh-$(true)-marked');
+const markedHandlers = mountPlugin({
+  configDir: markedConfig,
+  stateDir: expansionStateDir,
+  _runPicker: async (_fmRoot, _args, input) => {
+    markedCalls.push(JSON.parse(input));
+    return { code: 0, stdout: JSON.stringify({ rendered_context: '' }), stderr: '' };
+  },
+});
+const markedBrief = [
+  validBrief,
+  '',
+  '<!-- dispatch-never-send:start -->',
+  `: Firstmate instruction waiting: '${inboxDir}/003.msg' in "$FM_TASK_INBOX" - act`,
+  '<!-- dispatch-never-send:end -->',
+  `: Firstmate instruction waiting: '${inboxDir}/001.msg' in "$FM_TASK_INBOX" - act`,
+].join('\n');
+const markedMsg = { id: 'm1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: markedBrief }] };
+await markedHandlers.get('agent/pre-step')(
+  { agent: { id: 'dsh-marked-1', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: [markedMsg] },
+  async () => ({ kind: 'enter', messages: [markedMsg] })
+);
+assert.ok(!markedCalls[0].prompt.includes('PROTECTED_STEER_BODY'), 'protected doorbell must not be expanded');
+assert.ok(markedCalls[0].prompt.includes('/tdd run inbox steering tests'), 'unprotected doorbell retained');
+assert.deepEqual(
+  fs.readdirSync(expansionStateDir).filter((n) => n.startsWith('dsh-brief.')),
+  [],
+  'brief scratch must be removed when the state path holds shell syntax'
+);
+
+// 1f2c. Multibyte characters split across pipe chunks survive both subprocess readers
+const splitRoot = path.join(tmpRoot, 's3-split-root');
+fs.mkdirSync(path.join(splitRoot, 'bin'), { recursive: true });
+fs.writeFileSync(path.join(splitRoot, 'bin', 'fm-typesafe-lib.sh'), [
+  'fm_typesafe_brief_task() { printf "task\\n" >"$3"; FM_TYPESAFE_BRIEF_EXTRACTED=1; }',
+  'cat() { if [ "$#" -eq 0 ]; then command cat; else printf \'caf\\303\'; sleep 0.2; printf \'\\251\\n\'; fi; }',
+  '',
+].join('\n'));
+fs.writeFileSync(path.join(splitRoot, 'bin', 'fm-skill-turn.mjs'), [
+  "import fs from 'node:fs';",
+  "const input = JSON.parse(fs.readFileSync(0, 'utf8'));",
+  "const out = Buffer.from(JSON.stringify({ rendered_context: `\u00e9|${input.prompt}` }));",
+  'const cut = out.indexOf(0xc3) + 1;',
+  'process.stdout.write(out.subarray(0, cut));',
+  'setTimeout(() => process.stdout.write(out.subarray(cut)), 200);',
+  '',
+].join('\n'));
+const splitHandlers = mountPlugin({ fmRoot: splitRoot, stateDir: path.join(stateDir, 'dsh-split') });
+const splitMsg = { id: 's1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: validBrief }] };
+const splitDecision = await splitHandlers.get('agent/pre-step')(
+  { agent: { id: 'dsh-split-1', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: [splitMsg] },
+  async () => ({ kind: 'enter', messages: [splitMsg] })
+);
+assert.equal(splitDecision.messages[0].content[0].text, '\u00e9|caf\u00e9\n', 'split multibyte output must decode intact');
 
 // 1f3. An offered skill message that was never admitted resets delivery before the next select
 const offerCalls = [];

@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { resolve, join } from 'node:path';
+import { stripMarkedRegions } from '../bin/fm-skill-turn.mjs';
 
 export const name = 'firstmate-zero-ctx-skill-picker';
 
@@ -140,7 +141,7 @@ function reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, rawPrompt) {
       'umask 077',
       'mkdir -p "$3"',
       'scratch=$(mktemp -d "$3/dsh-brief.XXXXXX")',
-      'trap "rm -rf -- \\"$scratch\\"" EXIT',
+      'trap \'rm -rf -- "$scratch"\' EXIT',
       'cat >"$scratch/brief"',
       '. "$1/bin/fm-typesafe-lib.sh"',
       'if fm_typesafe_brief_task "$scratch/brief" "$2/dispatch-never-send" "$scratch/task" "$4" 2>/dev/null && [ "${FM_TYPESAFE_BRIEF_EXTRACTED:-0}" -eq 1 ] && grep -q "[^[:space:]]" "$scratch/task"; then',
@@ -154,6 +155,7 @@ function reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, rawPrompt) {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
+    child.stdout.setEncoding('utf8');
     child.stdout.on('data', (c) => { stdout += c; });
     child.on('error', () => accept({ ok: false, text: '' }));
     child.on('close', (code) => accept({ ok: code === 0 && stdout.trim().length > 0, text: stdout }));
@@ -171,6 +173,8 @@ function runPicker(fmRoot, args, input, env) {
     });
     let stdout = '';
     let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
     child.on('error', reject);
@@ -275,7 +279,9 @@ export function apply(ctx, config = {}) {
       const brief = lines.filter((line) => !INBOX_DOORBELL_RE.test(line)).join('\n');
       const reduced = await reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, brief);
       if (reduced.ok) {
-        const steers = [...new Set(lines.filter((line) => INBOX_DOORBELL_RE.test(line)))]
+        const visible = stripMarkedRegions(decodedPrompt, true);
+        const visibleLines = visible.ok ? visible.text.split('\n') : [];
+        const steers = [...new Set(visibleLines.filter((line) => INBOX_DOORBELL_RE.test(line)))]
           .map((line) => ({ line, text: expandTaskInboxDoorbells(line, taskInbox) }))
           .filter(({ line, text }) => text !== line)
           .map(({ text }) => text);
