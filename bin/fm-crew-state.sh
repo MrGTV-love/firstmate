@@ -32,8 +32,12 @@
 #
 #   state: <working|parked|done|blocked|paused|failed|unknown> · source: <run-step|pane|status-log|remote-endpoint|none> · <detail>
 #
+# fm-crew-state.sh <id> --ready-pr prints only the attributed checks-green
+# run's PR URL, or nothing if that evidence is absent or superseded.
+# This is a registration candidate, not a review or merge decision.
+#
 # An omp session that publishes a live-model record (bin/fm-omp-live-model.ts)
-# adds trailing components, after any detail, on every line this helper prints:
+# adds trailing components, after any detail, to the default state line:
 #   model-drift: <provider/id> live (recorded <provider/id>)
 #       the model serving the session differs from the model recorded at launch,
 #       for example after omp moved it down a fallback chain. A record is
@@ -224,7 +228,7 @@
 # of a finished run from being made again; every other read is made fresh (the
 # contract is owned by bin/fm-nm-read-cache-lib.sh; FM_CREW_STATE_NM_CACHE=off
 # reads everything fresh). Always exits 0 on a successful read regardless
-# of state; exit 2 only on a usage error (no id).
+# of state; exit 2 only on a usage error.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -254,7 +258,11 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 . "$SCRIPT_DIR/fm-dod-lib.sh"
 
 ID=${1:-}
-[ -n "$ID" ] || { echo "usage: fm-crew-state.sh <id>" >&2; exit 2; }
+OUTPUT=${2:-}
+if [ -z "$ID" ] || [ "$#" -gt 2 ] || { [ "$#" -eq 2 ] && [ "$OUTPUT" != --ready-pr ]; }; then
+  echo "usage: fm-crew-state.sh <id> [--ready-pr]" >&2
+  exit 2
+fi
 
 # Fleet snapshot composition supplies its captured metadata path here so every
 # state read resolves the same task generation selected by that snapshot.
@@ -292,8 +300,14 @@ nm_note_cut() {  # <exit-status>
   LIVE_NOTE="${LIVE_NOTE}${SEP}run-store: skipped (no output or CPU progress)"
 }
 
-# Emit the one canonical line and exit 0. Detail is optional.
-emit() {  # <state> <source> [detail]
+# Render the requested view of the resolved state. Detail and ready PR are optional.
+emit() {  # <state> <source> [detail] [ready-pr]
+  if [ "$OUTPUT" = --ready-pr ]; then
+    if [ "$1" = "done" ] && [ -n "${4:-}" ]; then
+      printf '%s\n' "$4"
+    fi
+    exit 0
+  fi
   local line="state: $1${SEP}source: $2"
   [ -n "${3:-}" ] && line="$line${SEP}$3"
   [ -z "$LIVE_NOTE" ] || line="$line$LIVE_NOTE"
@@ -1314,6 +1328,7 @@ fi
 if [ "$HAVE_RUN" = 1 ]; then
   RUN_STATE=working
   RUN_DETAIL=""
+  RUN_READY_PR=''
   CI_STEP_STATUS=""
   CI_LOG_STATE=""
   RUN_STATUS=""
@@ -1362,12 +1377,13 @@ if [ "$HAVE_RUN" = 1 ]; then
     gate_status=$(nm_gate_status)
     has_gate=0
     nm_has_gate && has_gate=1
+    ci_green=0
 
     if [ -n "$outcome" ]; then
       case "$outcome" in
         passed|passed-with-override) RUN_STATE="done"; RUN_DETAIL=$(passed_pr_detail) ;;
         passed-with-skips) RUN_STATE="done"; RUN_DETAIL="$(passed_pr_detail) (publication/CI verification skipped)" ;;
-        checks-passed) RUN_STATE="done"; RUN_DETAIL="checks green: PR ready for review" ;;
+        checks-passed) RUN_STATE="done"; ci_green=1 ;;
         failed)
           if nm_reclassify_failed_run_as_held_green; then :; else
             RUN_STATE=failed; RUN_DETAIL="run failed"
@@ -1427,11 +1443,7 @@ if [ "$HAVE_RUN" = 1 ]; then
             CI_LOG_STATE=$(nm_ci_checks_state) || nm_note_cut $?
             if [ "$CI_LOG_STATE" = green ]; then
               RUN_STATE="done"
-              RUN_DETAIL="checks green: PR ready for review (still monitoring for merge/close)"
-              # The run's own PR URL makes this reading actionable even when
-              # the worker never reported it and no pr= was recorded.
-              ci_pr_url=$(strip_quotes "$(nm_field pr)")
-              [ -z "$ci_pr_url" ] || RUN_DETAIL="$RUN_DETAIL: $ci_pr_url"
+              ci_green=1
             fi
             ;;
           fixing)
@@ -1439,6 +1451,12 @@ if [ "$HAVE_RUN" = 1 ]; then
             ;;
         esac
       fi
+    fi
+    if [ "$ci_green" -eq 1 ]; then
+      RUN_READY_PR=$(strip_quotes "$(nm_field pr)")
+      RUN_DETAIL="checks green: PR awaiting landing"
+      [ -n "$outcome" ] || RUN_DETAIL="$RUN_DETAIL (still monitoring for merge/close)"
+      [ -z "$RUN_READY_PR" ] || RUN_DETAIL="$RUN_DETAIL: $RUN_READY_PR"
     fi
     # A passing no-mistakes run is completion evidence, not a bare claim: the
     # run must expose the immutable verification-plan snapshot that axi status
@@ -1524,7 +1542,7 @@ if [ "$HAVE_RUN" = 1 ]; then
   esac
 
   [ -z "$SELECTED_RUN_ID" ] || RUN_DETAIL="$RUN_DETAIL${SEP}run: $SELECTED_RUN_ID"
-  emit "$RUN_STATE" run-step "$RUN_DETAIL"
+  emit "$RUN_STATE" run-step "$RUN_DETAIL" "$RUN_READY_PR"
 fi
 
 # --- fallback: no run attributed to this crew ------------------------------

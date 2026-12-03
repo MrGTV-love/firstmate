@@ -47,7 +47,9 @@ Every contract - a data format, a state machine, a decision procedure - is state
 Every other mention of it is a one-line cross-reference, never a restatement.
 A single deliberate one-line reinforcement at a genuine risk point is allowed, for example a "don't forget X" placed exactly where forgetting X is costly.
 Restating the contract's substance a second time is not allowed: the two copies will drift the moment only one is edited.
-When you touch a contract, patch, replace, or prune the owner's existing language rather than appending a new clause or paragraph wherever possible, then grep the repo for its other mentions and update the cross-references, not duplicate the change into a second full copy.
+When changing a contract, revise its owner in place and migrate or retire every active consumer in the same delivery, including code, installed instructions, templates, and active handoffs.
+Search from the old behavior and from the owner's callers so the delivery removes the obsolete action, not just one spelling of it.
+Keep historical records as evidence, not as instructions to execute.
 
 ## Inline-stub pattern
 

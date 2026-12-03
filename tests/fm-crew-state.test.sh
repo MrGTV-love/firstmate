@@ -1316,7 +1316,7 @@ EOF
   local out; out=$(run_crew_state "$d" feat-cirearm)
   assert_contains "$out" "state: done" "a base-advance re-arm after green keeps the PR green"
   assert_contains "$out" "source: run-step" "re-armed green monitoring stays run-step sourced"
-  assert_contains "$out" "checks green: PR ready for review" "re-armed green monitoring reads held for merge"
+  assert_contains "$out" "checks green: PR awaiting landing" "re-armed green monitoring is awaiting landing"
   assert_contains "$out" "https://github.com/o/r/pull/2" "the held-for-merge reading names the run's PR"
   assert_not_contains "$out" "state: working" "a re-arm line must not read as checks not ready"
   pass "base-advance re-arm after green stays checks green"
@@ -1343,7 +1343,7 @@ test_ci_monitoring_green_before_log_tail_stays_green() {
   local out; out=$(run_crew_state "$d" feat-citail)
   assert_contains "$out" "state: done" "a green marker older than the log tail still reads green"
   assert_contains "$out" "source: run-step" "the full-log green reading stays run-step sourced"
-  assert_contains "$out" "checks green: PR ready for review" "the full-log reading is held for merge"
+  assert_contains "$out" "checks green: PR awaiting landing" "the full-log reading is awaiting landing"
   assert_contains "$out" "https://github.com/o/r/pull/2" "the full-log reading names the run's PR"
   assert_not_contains "$out" "state: working" "a truncated ci log must not hide a green PR"
   pass "a green marker before the ci log tail still surfaces done"
@@ -4817,8 +4817,8 @@ EOF
   assert_not_contains "$out" 'state: unknown' 'a green PR in merge monitoring is never unknown'
   assert_contains "$out" 'state: done' 'a green PR in merge monitoring reads done'
   assert_contains "$out" 'source: run-step' 'the green reading comes from the selected run'
-  assert_contains "$out" 'checks green: PR ready for review' 'the reading is held for the merge decision'
-  assert_contains "$out" 'https://github.com/o/r/pull/2' 'the reading names the PR to ask about'
+  assert_contains "$out" 'checks green: PR awaiting landing' 'the reading is awaiting landing'
+  assert_contains "$out" 'https://github.com/o/r/pull/2' 'the reading names the PR to land'
   pass 'a linked worktree green PR in merge monitoring reads held for merge'
 }
 

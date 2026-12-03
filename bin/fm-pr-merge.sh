@@ -19,10 +19,10 @@
 # merge action; fetch full history with git fetch --unshallow in that task copy
 # before retrying. Only proven-unrelated copies keep the home-local merge path.
 # Other homes refuse before bookkeeping and hand the PR to Main: a landing-record
-# task spawned there lands it under its own task id and is torn down normally,
-# and its review names every source-home author model in --author-groups. The
-# refusal names a home only when that home's own role record proves the grant;
-# otherwise it names the grant to find, never a path or a remote. A remote or
+# task spawned there lands it under its own task id and is torn down normally;
+# .agents/skills/ship-landing/SKILL.md owns reuse of the PR's review evidence and
+# author attribution. The refusal names a home only when that home's own role
+# record proves the grant; otherwise it names the grant to find, never a path or a remote. A remote or
 # unreadable parent uses the parent channel, and an unreadable primary-worktree
 # record names its repair. One-task --upstream-consent authorizes a contribution
 # (push and PR), not a landing; the repository's maintainer lands it.
@@ -579,7 +579,7 @@ firstmate_landing_route() {
   elif [ -z "$landing_home" ]; then
     printf 'restore the primary worktree registration, confirm it with git -C %q worktree list --porcelain, then re-run this merge\n' "$FM_ROOT" >&2
   else
-    printf 'in that home, spawn a landing-record task, record the PR\047s exact-head review with bin/fm-review-record.py review and name every source-home author model in --author-groups, place it in Main\047s train order, merge with bin/fm-pr-merge.sh <landing-task> %q, then tear the task down normally\n' "$URL" >&2
+    printf 'in that home, spawn a landing-record task, follow the Firstmate train landing order in .agents/skills/ship-landing/SKILL.md for review evidence and order, merge with bin/fm-pr-merge.sh <landing-task> %q, then tear the task down normally\n' "$URL" >&2
   fi
   printf 'one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository\047s maintainer lands it\n' >&2
   exit 1
