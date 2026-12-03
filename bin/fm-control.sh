@@ -2231,8 +2231,10 @@ janitor_busy_lock_acquire() {
   return 0
 }
 
-janitor_pane_attributable() {
-  [ "$BACKEND" != tmux ] || fm_janitor_tmux_lone_pane_pid "$T" >/dev/null
+janitor_pane_attributable() {  # <window-target> <bound-pane-id>
+  local lone
+  [ "$BACKEND" != tmux ] && return 0
+  lone=$(fm_janitor_tmux_lone_pane "$1") && [ "${lone%% *}" = "$2" ]
 }
 
 janitor_busy_lock_release() {
@@ -2244,7 +2246,14 @@ janitor_busy_lock_release() {
 do_exit() {
   local state cmd hazard verdict composer_state cancel absence interrupt_result=not-needed dialog pre_busy idle_record
   local janitor_now=0 janitor_pre_gen='' janitor_recheck_busy='' janitor_recheck_msg='' janitor_sg=''
+  local janitor_window=$T janitor_pane=''
   require_state_verified_backend exit
+  if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && [ "$BACKEND" = tmux ]; then
+    janitor_pane=$(fm_janitor_tmux_lone_pane "$janitor_window") \
+      || die "REFUSED: janitor exit requires a single-pane tmux window"
+    janitor_pane=${janitor_pane%% *}
+    T=$janitor_window.$janitor_pane
+  fi
   state=$(agent_state)
   if [ -n "$REQUIRE_IDLE_GEN" ]; then
     if [ "$HARNESS" != omp ] || { [ "$KIND" != ship ] && [ "$KIND" != scout ]; }; then
@@ -2254,9 +2263,6 @@ do_exit() {
   fi
   if [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && [ "$state" != alive ]; then
     die "REFUSED: janitor exit requires a live agent (endpoint state: $state)"
-  fi
-  if [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && ! janitor_pane_attributable; then
-    die "REFUSED: janitor exit requires a single-pane tmux window"
   fi
   case "$state" in
     dead)
@@ -2410,7 +2416,7 @@ do_exit() {
         die "REFUSED: janitor exit aborted because steering ${janitor_recheck_msg##*/} arrived before submit"
       fi
     done
-    if ! janitor_pane_attributable; then
+    if ! janitor_pane_attributable "$janitor_window" "$janitor_pane"; then
       janitor_busy_lock_release "$STATE" "$ID"
       die "REFUSED: janitor exit aborted because the tmux window is no longer a single pane before submit"
     fi
@@ -2456,9 +2462,6 @@ do_exit() {
       die "exit-delivered $ID interrupt=$interrupt_result exit-command=delivered agent-state=$state exit=unconfirmed; the agent did not stop within ${EXIT_WAIT}s"
     fi
   }
-  if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && ! janitor_pane_attributable; then
-    die "task $ID tmux window is no longer a single pane after exit submission; the stop is unattributed and the busy generation was not retired"
-  fi
   # The incarnation is over: retire its busy wiring so no stale record or
   # orphaned generation survives the agent that produced it.
   retire_busy_incarnation
@@ -2483,7 +2486,7 @@ do_exit() {
       || die "REFUSED: janitor exit missing bound control receipt: $JANITOR_REASON"
     janitor_sg=$(fm_meta_get "$META" spawn_gen)
     [ -n "$janitor_sg" ] || die "task $ID spawn_gen missing when binding janitor receipt"
-    fm_janitor_write_exit_record "$STATE" "$ID" "$janitor_pre_gen" "$janitor_sg" "$T" exited \
+    fm_janitor_write_exit_record "$STATE" "$ID" "$janitor_pre_gen" "$janitor_sg" "$janitor_window" exited \
       || die "could not publish bound janitor-exit receipt for $ID"
   fi
   printf 'stopped'

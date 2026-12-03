@@ -55,6 +55,49 @@ test_herdr_pane_closure_and_foreign_lease_isolation() {
   pass "Stage 2 closes a shell-only Herdr pane and a foreign lease skips only its own task"
 }
 
+test_herdr_shell_blocked_in_a_builtin_read_stays_open() {
+  local home spid out
+  home=$(j_make_home herdr-read)
+  mk_exited_herdr "$home" t-read p-2
+  spid=$(j_fifo_read_shell "$home/read.fifo")
+  J_SHELL_PIDS+=("$spid")
+  j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-2 "$spid"
+  out=$(PATH="$home/hbin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    "$REAP" reap) || fail "reap with a shell blocked in read failed: $out"
+  assert_absent "$home/hstate/closed" "a shell blocked in a builtin read must stay open"
+  j_assert_line "stage=exited" "$home/state/t-read.janitor-exit" "receipt stays exited"
+  pass "a childless shell blocked in a builtin read vetoes Herdr pane closure"
+}
+
+test_stage1_input_stays_on_the_bound_pane_after_a_late_split() {
+  local lab home pair wt out rc=0
+  lab="$TMP_ROOT/tmux-bind"
+  j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
+  home=$(j_make_home bind)
+  pair=$(j_git_worktree "$home" p1 b-bind)
+  wt=${pair#*$'\t'}
+  j_mk_task "$home" t-bind ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=$wt" "branch=b-bind"
+  j_spawn_tmux_claude "$home" t-bind "$wt" 1 0 fmses
+  cat > "$lab/hook.sh" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = send-keys ] && [ ! -f "$home/split.fired" ]; then
+  : > "$home/split.fired"
+  "$J_REAL_TMUX" -L "$J_TMUX_SOCKET" split-window -t fmses:fm-t-bind -- /bin/cat
+fi
+SH
+  chmod +x "$lab/hook.sh"
+  out=$(FM_JANITOR_TMUX_HOOK="$lab/hook.sh" PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" \
+    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_IDLE_JANITOR_ADMISSION=1 \
+    "$ROOT/bin/fm-control.sh" t-bind exit 2>&1) || rc=$?
+  assert_present "$home/split.fired" "the late split did not happen: $out"
+  expect_code 0 "$rc" "exit stays bound to the worker pane: $out"
+  assert_not_contains "$("$J_TMUX_SHIM/tmux" capture-pane -p -t fmses:fm-t-bind)" "/exit" \
+    "exit input must not reach the new active pane"
+  j_assert_line "window=fmses:fm-t-bind" "$home/state/t-bind.janitor-exit" "receipt keeps the recorded window"
+  pass "Stage 1 reads and submits to the verified pane even when the window is split mid-submit"
+}
+
 test_herdr_pane_with_background_shell_job_stays_open() {
   local home spid out
   home=$(j_make_home herdr-job)
@@ -323,6 +366,8 @@ SH
 }
 
 guards_cases=(
+test_herdr_shell_blocked_in_a_builtin_read_stays_open
+test_stage1_input_stays_on_the_bound_pane_after_a_late_split
 test_stage2_gate_refusal_and_lease_lock_contention
 test_stage1_refuses_split_window_and_keeps_override_context
 test_herdr_pane_closure_and_foreign_lease_isolation

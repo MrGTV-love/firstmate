@@ -462,7 +462,7 @@ fm_janitor_verify_janitor_receipt() {  # <state> <id> <expected_gen> <expected_s
   return 0
 }
 
-fm_janitor_tmux_lone_pane_pid() {  # <target>
+fm_janitor_tmux_lone_pane() {  # <target> -> "<pane-id> <pane-pid>"
   local target=$1 session window out rows count pane_pid
   session=${target%%:*}
   session=${session#=}
@@ -479,7 +479,7 @@ fm_janitor_tmux_lone_pane_pid() {  # <target>
       if (n < 5) next
       wid = f[1]; widx = f[2]; pid_id = f[3]; ppid = f[4]
       wname = substr(raw, length(wid "|" widx "|" pid_id "|" ppid "|") + 1)
-      row[NR] = wid "\t" ppid
+      row[NR] = pid_id "\t" ppid
       row_wid[NR] = wid
       if (wname == w || wid == w || widx == w || pid_id == w) {
         if (target_wid == "") target_wid = wid
@@ -498,12 +498,13 @@ fm_janitor_tmux_lone_pane_pid() {  # <target>
   pane_pid=${rows##*$'\t'}
   case "$pane_pid" in ''|*[!0-9]*) return 1 ;; esac
   [ "$pane_pid" -gt 1 ] || return 1
-  printf '%s' "$pane_pid"
+  printf '%s %s' "${rows%%$'\t'*}" "$pane_pid"
 }
 
 fm_janitor_tmux_window_all_panes_shell_only() {  # <target> <meta>
   local target=$1 meta=$2 pane_pid recorded_pid
-  pane_pid=$(fm_janitor_tmux_lone_pane_pid "$target") || return 1
+  pane_pid=$(fm_janitor_tmux_lone_pane "$target") || return 1
+  pane_pid=${pane_pid#* }
   recorded_pid=$(fm_mp_pane_pid "$meta")
   [ -n "$recorded_pid" ] && [ "$recorded_pid" = "$pane_pid" ] || return 1
   fm_mp_pane_agent_gone "$meta"
@@ -523,10 +524,22 @@ fm_janitor_endpoint_agent_gone() {  # <backend> <target> <meta>
   esac
 }
 
+fm_janitor_shell_awaits_tty() {  # <shell-pid>
+  local pid=$1 info tty stat input
+  info=$(LC_ALL=C ps -p "$pid" -o tty=,stat= 2>/dev/null) || return 1
+  read -r tty stat <<< "$info"
+  case "$tty" in ''|'?'*) return 1 ;; esac
+  case "$stat" in *+*) ;; *) return 1 ;; esac
+  input=$(lsof -a -p "$pid" -d 0 -Fn 2>/dev/null </dev/null | sed -n 's/^n//p') || return 1
+  [ "$input" = "/dev/$tty" ]
+}
+
 fm_janitor_endpoint_shell_only() {  # <backend> <target> <meta>
+  local shell_pid
   fm_janitor_endpoint_agent_gone "$@" || return 1
-  [ "$1" != herdr ] \
-    || fm_backend_herdr_pane_idle_shell_pid "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" >/dev/null
+  [ "$1" = herdr ] || return 0
+  shell_pid=$(fm_backend_herdr_pane_idle_shell_pid "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE") || return 1
+  fm_janitor_shell_awaits_tty "$shell_pid"
 }
 
 fm_janitor_endpoint_gone_readonly() {  # <backend> <target> <worktree>

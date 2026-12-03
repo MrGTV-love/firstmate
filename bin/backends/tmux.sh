@@ -332,7 +332,7 @@ fm_backend_tmux_foreground_argv0s() {  # <target>
 # live worktree, while the foreground process group - when it is readable - is
 # authoritative for the negative verdicts, since it is the only source that can
 # distinguish a truly idle pane from a rewritten process title.
-fm_backend_tmux_agent_state() {  # <target>
+fm_backend_tmux_agent_state() {  # <target>; a `<session>:<window>.%<pane>` target reads that pane only
   local target=$1 comm session window windows inventory_status
   local foreground argv0s name pid fg_seen=0 fg_shell=0 fg_other=0
   case "$target" in
@@ -342,6 +342,7 @@ fm_backend_tmux_agent_state() {  # <target>
   esac
   session=${target%%:*}
   window=${target#*:}
+  case "$window" in *.%[0-9]*) window=${window%.%*} ;; esac
   windows=$(fm_backend_tmux_window_inventory "=${session#=}")
   inventory_status=$?
   if [ "$inventory_status" -ne 0 ]; then

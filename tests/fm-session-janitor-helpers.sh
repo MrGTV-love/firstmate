@@ -382,11 +382,31 @@ SH
   chmod +x "$bin_dir/herdr"
 }
 
-# Prints the pid of an idle bash blocked on a private fifo: a pane shell with no agent and no children.
-j_idle_shell() {  # <fifo-path>
+# Prints the pid of a bash waiting for input on its own pseudo-terminal: a pane
+# shell with no agent and no children.
+j_idle_shell() {  # <path-prefix>
+  python3 -I -c 'import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("bash", ["bash", "-c", "read -r _x"])
+with open(sys.argv[1] + ".tmp", "w") as out:
+    out.write("%d\n" % pid)
+os.rename(sys.argv[1] + ".tmp", sys.argv[1])
+while True:
+    try:
+        if not os.read(fd, 1024):
+            break
+    except OSError:
+        break
+os.waitpid(pid, 0)' "$1.pid" </dev/null >/dev/null 2>&1 &
+  fm_test_wait_until --while-alive "$!" -- test -s "$1.pid" || return 1
+  cat "$1.pid"
+}
+
+# Prints the pid of a childless bash blocked in a `read` builtin on a private fifo.
+j_fifo_read_shell() {  # <fifo-path>
   mkfifo "$1"
-  bash -c 'exec 3<> "$1"; read -r -u 3 _x' _ "$1" </dev/null >/dev/null 2>&1 &
-  # shellcheck disable=SC2031 # $! is the job started just above.
+  bash -c 'exec <> "$1"; read -r _x' _ "$1" </dev/null >/dev/null 2>&1 &
   printf '%s\n' "$!"
 }
 
