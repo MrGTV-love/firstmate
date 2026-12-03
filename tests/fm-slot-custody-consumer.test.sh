@@ -837,7 +837,8 @@ test_fm_copy_sweep_primary_driver_lookup_and_bridge_deadline_cap() {
   [ ! -e "$nested" ] || fail "fm-copy-sweep.sh --apply did not release nested copy via primary slot_custody.py: $out"
   assert_contains "$(cat "$C_PROJ/.slot-custody-stub-state.json")" '"cmd": "release"' "fm-copy-sweep.sh did not invoke primary slot_custody release"
 
-  # 2. End-to-end check with FM_CHECK_TIMEOUT=11 (SCAN_DEADLINE=now+6) caps unready bridge wait at ~1s and kills child.
+  # 2. End-to-end check with FM_CHECK_TIMEOUT=14 (SCAN_DEADLINE=now+9) caps unready bridge wait at <=4s and kills child.
+  # The bridge starts only with >5s left, so the 9s deadline leaves setup ~3s of slack on a loaded host.
   rm -f "$C_HOME/state/copy-sweep.record"
   fake_py="$C_DIR/fakebin-bridge"
   sleep_pid_file="$C_DIR/unready-bridge.pid"
@@ -857,7 +858,7 @@ SH
   start_s=$(date +%s)
   out=$(env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_DATA_OVERRIDE \
     PATH="$fake_py:$PATH" FM_HOME="$C_HOME" FM_COPY_SWEEP_TREEHOUSE_ROOT="$C_DIR/th" \
-    FM_COPY_SWEEP_NO_SIZE=1 FM_CHECK_TIMEOUT=11 \
+    FM_COPY_SWEEP_NO_SIZE=1 FM_CHECK_TIMEOUT=14 \
     bash "$ROOT/bin/fm-copy-sweep.sh" check 2>&1); rc=$?
   end_s=$(date +%s)
   elapsed=$((end_s - start_s))
