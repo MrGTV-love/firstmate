@@ -231,7 +231,9 @@ class SlackPlane:
         self.cap = config.answer_cap
         self.sweep_id = config.sweep_id or uuid.uuid4().hex
         self.authors = {a for a in config.allowed_authors if not self.without_authority(a)}
-        self.unverified_authors = set(config.allowed_authors) - self.authors - {self.second} if self.bookkeeping.recorded is None else set()
+        self.unverified_authors = {
+            a for a in config.allowed_authors if a not in self.authors and not self.bookkeeping.denial_known(a, second_id=self.second)
+        } if self.bookkeeping.recorded is None else set()
 
         if isinstance(self.api, Slack) and not self.api.scopes and self.owner.state.get('scopes'):
             self.api.scopes = set(self.owner.state['scopes'])
@@ -821,7 +823,7 @@ class SlackPlane:
     def _awaits_authority(self, record: Mapping[str, Any], messages: Sequence[Mapping[str, Any]], reactions: Sequence[Mapping[str, Any]]) -> bool:
         if not self.unverified_authors:
             return False
-        replies, _, signature, _, _ = extract_card_signals(
+        replies, taps, signature, _, _ = extract_card_signals(
             record,
             messages,
             reactions,
@@ -829,10 +831,10 @@ class SlackPlane:
             team=self.owner.state.get('team', ''),
             channel=self.owner.state.get('channel', ''),
             allowed_authors=self.unverified_authors,
-            is_human_reactor=lambda _user: True,
+            is_human_reactor=self._is_human_reactor,
             without_authority=lambda _user: False,
         )
-        return bool(replies or signature)
+        return bool(replies or taps or (record.get('blocked') is not None and signature))
 
     def read_thread(self, occurrence: str, record: dict[str, Any], remaining: int) -> int:
         key = record['key']
@@ -1245,8 +1247,11 @@ class SlackPlane:
     def _ready_followups(self, read: Sequence[tuple[str, Sequence[dict[str, Any]]]], *, second: bool = False) -> int:
         seen = self.second_journal.state['seen'] if second else self.owner.state['seen']
         candidates = None if second or not self.unverified_authors else (self.authors | self.unverified_authors)
+        journal = self.second_journal if second else self.owner
         total = 0
         for thread, msgs in read:
+            if any(row.get('thread') == thread and row.get('kind') == 'followup' for row in journal.state['pending']):
+                continue
             for msg in msgs:
                 row = self._classify_followup(thread, msg, second=second, allowed_authors=candidates)
                 if row and row['event'] not in seen:

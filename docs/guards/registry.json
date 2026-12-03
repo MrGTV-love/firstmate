@@ -4990,10 +4990,6 @@
         {
           "file": "bin/fm-captain-hold.sh",
           "match": "printf 'refused: %s (reconcile requests require a bound captured source)\\n' \"$key\""
-        },
-        {
-          "file": "bin/fm_slack_intake.py",
-          "match": "refused: {key} (reconcile requests require a bound captured source)"
         }
       ]
     },
@@ -7705,7 +7701,7 @@
       "test": "tests/fm-slack-watch-edge.test.sh",
       "tier": "C",
       "harm": "irreversible",
-      "layer_note": "added by the Slack watch activation-readiness change; deny without a guard event: retarget exits non-zero with slack: refused: dm_user_changed_with_pending_work (raised in SlackPlane.retarget in bin/fm_slack_watch.py) and changes the journal only by the rows its own read of the old threads staged; without the guard, answers pending on the old DM would be lost or misrouted after a retarget; the two bin/fm-slack-check.sh help lines document the refusal and its remedy; test X26 proves the refusal on a journal that already holds work and the retarget that succeeds once the journal is empty; test X41 proves the refusal after the retarget read stages an unread reply, that only that row is added, and the retarget that succeeds once it drains; retarget also exits non-zero with slack: refused: dm_user_changed_with_unread_requests (raised in SlackPlane.retarget through SlackPlane._unread_requests) while the old DM still holds an owner request newer than its starting point that no poll has taken in, and it only looks and never takes a request or a follow-up in itself; the INTAKE-5 drain scenario in tests/fm-slack-watch-intake.test.sh proves the refusal after a capped poll and the retarget that succeeds once polling has delivered every request, and the retarget unit tests in tests/fm_slack_watch_test.py prove that messages which are not requests do not block it"
+      "layer_note": "added by the Slack watch activation-readiness change; deny without a guard event: retarget exits non-zero with slack: refused: dm_user_changed_with_pending_work (raised in SlackPlane.retarget in bin/fm_slack_watch.py) and changes the journal only by the rows its own read of the old threads staged; without the guard, answers pending on the old DM would be lost or misrouted after a retarget; the two bin/fm-slack-check.sh help lines document the refusal and its remedy; test X26 in tests/fm-slack-watch-edge.test.sh proves the refusal on a journal that already holds work; retarget also exits non-zero with slack: refused: dm_user_changed_with_unread_requests (raised in SlackPlane.retarget through SlackPlane._unread_requests) while the old DM still holds an owner request newer than its starting point that no poll has taken in, and it only looks and never takes a request or a follow-up in itself; in tests/fm_slack_watch_test.py, test_retarget_refuses_while_the_old_dm_holds_unread_requests proves the refusal after a capped poll and the retarget that succeeds once polling has delivered every request, and test_retarget_ignores_what_is_not_a_request_and_never_takes_one_in_itself proves that messages which are not requests do not block it"
     },
     {
       "decision": "deny",

@@ -11079,6 +11079,19 @@ class Round12ReviewFindingsTest(InvariantScenario):
                 self.assertIn('conflicting signals', known.out)
                 self.assertEqual(answers(), [])
 
+    def test_a_recorded_former_second_person_never_defers_the_owner_while_history_is_unreadable(self):
+        former = 'U0DELEGATE01'
+        with self.home(scott=None, authors=','.join([INV_OWNER, former])) as home, self.held_cards(home) as answers:
+            home.add_member(former, 'D0DELEGATE01')
+            home.cli('poll')
+            ts = next(iter(home.state()['threads'].values()))['ts']
+            home.say('900.000100', '1', user=INV_OWNER, dm=INV_OWNER_DM, thread_ts=ts)
+            home.say('900.000200', '2', user=former, dm=INV_OWNER_DM, thread_ts=ts)
+            (home.state_dir / proto.SECOND_ID_FILE).write_text(id_hash(former) + '\n')
+            (home.state_dir / SECOND_FILE).write_text('{malformed')
+            self.assertEqual(home.cli('poll').rc, 0)
+            self.assertEqual(len(answers()), 1)
+
     def test_an_unstaged_delegate_follow_up_is_not_skipped_while_authority_is_unknown(self):
         delegate = 'U0DELEGATE01'
         with self.home(scott=None, authors=','.join([INV_OWNER, delegate])) as home:
@@ -11127,7 +11140,7 @@ class Round12ReviewFindingsTest(InvariantScenario):
 
             unreadable = home.state_dir / proto.SECOND_ID_FILE
             unreadable.mkdir()
-            capped = home.cli('poll', extra={'FM_SLACK_ANSWER_CAP': '1'})
+            capped = home.cli('poll', extra={'FM_SLACK_POLL_MAX_ANSWERS': '1'})
             self.assertEqual(capped.rc, 0, (capped.out, capped.err))
             self.assertIn('check: slack request 200.000200 from ' + INV_OWNER, capped.out)
 
@@ -11257,6 +11270,15 @@ class Round12ReviewFindingsTest(InvariantScenario):
                 out=res_out,
             )
             self.assertEqual((res_rc, res_out.sent['out']), (0, 'resolved: slack request 200.000100\n'))
+
+    def test_in_memory_intake_default_answer_releases_live_work_and_replays(self):
+        intake = InMemoryHoldIntake()
+        intake.add_hold('card-a', state='in_flight')
+        for _ in range(2):
+            outcome = intake.submit_answer('card-a', 'ship', 'Ship')
+            self.assertEqual((outcome.accepted, outcome.lines), (True, ['closed: card-a']))
+        record = intake.holds['card-a']
+        self.assertEqual((record.state, record.hold_kind, [r['mode'] for r in record.resolutions]), ('in_flight', '', ['release']))
 
     def test_slack_7_in_memory_intake_replays_exact_retry_after_delivery_fault(self):
         intake = InMemoryHoldIntake(holds=[{'id': 'card-a', 'title': 'Card A'}])

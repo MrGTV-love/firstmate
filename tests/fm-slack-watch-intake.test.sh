@@ -60,7 +60,10 @@ holder() {
   perl -e 'use Fcntl qw(:flock); open(my $d, "<", $ARGV[0]) or die; flock($d, LOCK_SH) or die; $| = 1; print "held\n"; select(undef, undef, undef, 0.05) until -e $ARGV[1] or !-d $ARGV[2]' \
     "$FM_STATE_OVERRIDE/decision-bindings" "$TMP/holder.release" "$TMP" > "$TMP/holder.out" &
   holder_pid=$!
-  until [ -s "$TMP/holder.out" ]; do sleep 0.1; done
+  until [ -s "$TMP/holder.out" ]; do
+    kill -0 "$holder_pid" 2>/dev/null || fail "INTAKE-6 binding lock holder exited before locking"
+    sleep 0.1
+  done
 }
 intake_home
 holder
@@ -79,7 +82,15 @@ holder
 rm -f "$TMP/clock.log"
 PATH="$FIX/fake-clock:$PATH" FM_REAL_PERL="$REAL_PERL" FM_FAKE_CLOCK_LOG="$TMP/clock.log" "$CAPTAIN" unbind slack-dm > "$TMP/unbind.out" 2> "$TMP/unbind.err" &
 unbind_pid=$!
-until grep -q 'unbind is slow' "$TMP/clock.log" 2>/dev/null || ! kill -0 "$unbind_pid" 2>/dev/null; do sleep 0.1; done
+waits=600
+until grep -q 'unbind is slow' "$TMP/clock.log" 2>/dev/null || ! kill -0 "$unbind_pid" 2>/dev/null; do
+  waits=$((waits - 1))
+  if [ "$waits" -le 0 ]; then
+    : > "$TMP/holder.release"
+    fail "INTAKE-6 [unbind slow] no alarm while the binding lock was held"
+  fi
+  sleep 0.1
+done
 : > "$TMP/holder.release"
 wait "$holder_pid" || true
 wait "$unbind_pid" || fail "INTAKE-6 [unbind slow] failed"

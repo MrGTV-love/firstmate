@@ -834,6 +834,7 @@ class SecondBookkeeping:
         self.io_runner = io_runner
         self.read_runner = read_runner
         self.clock = clock
+        self.known_denied: set[str] = set()
         self.recorded: set[str] | None = self.recorded_id_hashes()
 
     @staticmethod
@@ -848,6 +849,7 @@ class SecondBookkeeping:
 
     def recorded_id_hashes(self) -> set[str] | None:
         found: set[str] = set()
+        self.known_denied = found
         try:
             for name in (SECOND_ID_FILE, SECOND_ID_ALT, SECOND_FILE):
                 path = self.root / name
@@ -884,6 +886,9 @@ class SecondBookkeeping:
         if user == second_id or self.recorded is None:
             return True
         return id_hash(user) in self.recorded
+
+    def denial_known(self, user: Any, *, second_id: str) -> bool:
+        return user == second_id or (isinstance(user, str) and bool(user) and id_hash(user) in self.known_denied)
 
     def has_second_history(self, second_id: str) -> bool:
         return bool(second_id) or self.recorded is None or bool(self.recorded)

@@ -476,12 +476,13 @@ class InMemoryHoldIntake:
         if not rec.open or rec.hold_kind != 'captain':
             return AnswerOutcome(accepted=False, lines=[f'skipped: {key} not held'], stderr_note=note)
         rec.open = False
-        if mode == 'release':
-            rec.state = 'queued'
+        release = mode == 'release' or rec.state == 'in_flight'
+        if release:
+            rec.state = 'in_flight' if rec.state == 'in_flight' else 'queued'
             rec.hold_kind = ''
         else:
             rec.state = 'done'
-        rec.resolutions.append({'answer': norm_answer, 'label': norm_label, 'mode': 'release' if mode == 'release' else 'done'})
+        rec.resolutions.append({'answer': norm_answer, 'label': norm_label, 'mode': 'release' if release else 'done'})
         return AnswerOutcome(accepted=True, lines=[f'closed: {key}'], stderr_note=note)
 
 
