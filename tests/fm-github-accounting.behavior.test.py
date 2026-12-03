@@ -1468,6 +1468,9 @@ g["main"]()
                          fake_home / ".local" / "state" / "firstmate" / "github-accounting")
         self.assertEqual(eval_root({"FM_GITHUB_ACCOUNTING_HOST_SCOPE": "1", "XDG_STATE_HOME": str(fake_xdg)}),
                          fake_xdg / "firstmate" / "github-accounting")
+        self.assertEqual(eval_root({"FM_GITHUB_ACCOUNTING_HOST_SCOPE": "1", "FM_STATE_OVERRIDE": "",
+                                    "XDG_STATE_HOME": ""}),
+                         fake_home / ".local" / "state" / "firstmate" / "github-accounting")
         self.assertEqual(eval_root({"FM_GITHUB_ACCOUNTING_HOST_SCOPE": "1", "XDG_STATE_HOME": str(fake_xdg),
                                     "FM_STATE_OVERRIDE": str(fake_override)}),
                          fake_override / "github-accounting")
