@@ -28,7 +28,23 @@ test_relaunch_restores_a_janitor_closed_herdr_pane() {
   pass "relaunch restores a worker whose Herdr pane the janitor closed"
 }
 
+test_ordinary_exit_and_live_relaunch_never_call_janitor_helpers() {
+  local dir verb out rc
+  for verb in exit relaunch; do
+    set -- "$verb"
+    [ "$verb" = exit ] || set -- "$verb" --note "plain resume"
+    dir=$(new_case "plain-$verb" "rl91$verb")
+    add_ship_task "$dir" "rl91$verb" claude
+    rc=0
+    out=$(run_control "$dir" "rl91$verb" "$@") || rc=$?
+    expect_code 0 "$rc" "an ordinary $verb of a live worker must succeed"$'\n'"$out"
+    assert_not_contains "$out" "command not found" "an ordinary $verb must not call janitor-only helpers"
+  done
+  pass "ordinary exit and live relaunch succeed without the janitor library"
+}
+
 janitor_relaunch_test_cases=(
+  test_ordinary_exit_and_live_relaunch_never_call_janitor_helpers
   test_relaunch_restores_a_janitor_closed_herdr_pane
 )
 

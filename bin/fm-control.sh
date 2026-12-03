@@ -2439,7 +2439,9 @@ do_exit() {
   fi
   verdict=$(fm_backend_send_text_submit "$BACKEND" "$T" "$cmd" "$EXIT_RETRIES" "$POLL" 1.2 "$LABEL" 9<&-) \
     || verdict=send-failed
-  fm_janitor_status_lock_release
+  if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
+    fm_janitor_status_lock_release
+  fi
   if [ "$verdict" = send-failed ]; then
     [ "$VERB" != exit ] || rm -f -- "$STATE/$ID.control-exit"
     die "the exit command could not be sent to task $ID on $BACKEND"
