@@ -4,7 +4,7 @@
 # inside a live task's copy.
 #
 # Usage:
-#   fm-copy-sweep.sh                report every nested copy; its containment proof may add Git objects but changes no refs, worktrees or copies
+#   fm-copy-sweep.sh                report every nested copy; changes no refs, worktrees or copies
 #   fm-copy-sweep.sh --apply        also remove proven copies through their supported route
 #   fm-copy-sweep.sh check          the watcher's periodic entry (report only)
 #   fm-copy-sweep.sh arm            bind `check` to the existing watcher cadence
@@ -51,7 +51,7 @@
 #   HELD-DIRTY         git status shows any change or untracked file, an
 #                      operation (rebase, merge, cherry-pick, revert, bisect) is
 #                      in progress, it is not locked and holds an ignored file
-#                      that exists nowhere else (the teardown library's rule; a
+#                      that exists nowhere else (bin/fm_copy_custody.py's rule; a
 #                      locked copy's are preserved before its release), its
 #                      clone's registered copies cannot be listed, or
 #                      another registered copy with an existing directory is
@@ -175,11 +175,11 @@
 # process group of its own and the timeout kills that whole group, so neither the
 # driver nor anything it started outlives the sweep. A copy whose plan allows it
 # has its ignored entries, other than the regenerable class, preserved by the
-# teardown library's own preservation,
+# preservation in bin/fm_copy_custody.py,
 # then released and removed by the driver as bin/fm-teardown.sh does it.
 # Preserved entries land in
 # data/copy-sweep/<run-stamp>-<HEAD>/nested-copy-preserved/<sha256 of the path>/files
-# (the library's manifest beside them in meta/),
+# (the preservation manifest beside them in meta/),
 # so a new copy at the same path and HEAD never replaces earlier preserved bytes.
 # Before executing the driver, a durable receipt under
 # data/copy-sweep/retained/<sha256 of the path> protects the copy from later
@@ -228,7 +228,7 @@
 # removed or replaced.
 # Other execution failures exit 1, record the driver's text, and retain the copy.
 # Never a force flag, hand unlock, lock-file write, recursive deletion of a copy,
-# or Treehouse call. Only the preservation library cleans its own staging data;
+# or Treehouse call. Only the preservation code cleans its own staging data;
 # the sweep removes only its own run's preserve, as above.
 # The sweep prints its own REFUSED line: preservation failure ends in a human-only
 # question, changed proofs identify what no longer holds, and an execution refusal
@@ -250,8 +250,8 @@
 # `check` writes only the size cache and the record (budgets and live copies).
 # Report, check and --apply prove content by the same merge-tree rule
 # (`fm_copy_custody.py content-in-default`), so on the same refs a report line predicts
-# what --apply decides. That rule can add Git objects to the object store; it moves
-# no ref and touches no worktree.
+# what --apply decides. That rule writes its merge objects to a temporary object
+# directory that it discards; it moves no ref and touches no worktree.
 # Only the landed proof in --apply mode fetches the default branch (as the
 # teardown rule does); report and check use the refs already present, which can
 # only hold a copy back, never release one.
@@ -1261,7 +1261,7 @@ activity_fingerprint() {  # <copy> [all]
 }
 
 # The fingerprint of preserve <dir>: its files/ tree, which holds the preserved
-# bytes; the library's metadata sits beside it in meta/.
+# bytes; the preservation metadata sits beside it in meta/.
 preserve_fingerprint() {  # <dir>
   tree_fingerprint "$1/files" .
 }
@@ -1977,8 +1977,8 @@ retry_after_preserve() {  # <copy> <identity> <lock-sha256> <release-id>
 # driver, which is the only supported release for its creation lock. The
 # preservation lands under this sweep's data directory in <release-id>, keyed by
 # run stamp and HEAD; the preservation helper keys each copy by its path. Retained outcomes are never preserved again.
-# The library owns preservation and the driver run; the sweep prints its own
-# REFUSED line on stderr, because the library's envelope names a teardown command
+# bin/fm_copy_custody.py owns preservation and the driver run; the sweep prints its own
+# REFUSED line on stderr, because the helper's envelope names a teardown command
 # built from the release id, which is no task id. Returns 2 when it stopped
 # before the driver's execute ran.
 teardown_driver_release() {  # <clone> <copy> <release-id> <pool> <container> <HEAD> <lock-sha256>
@@ -2137,7 +2137,7 @@ apply_removals() {
       earlier=$CONTENT_PRESERVED
       # The copy is Vernant-locked with a launcher pid that is not running. Its
       # driver is the only supported release: it unlocks and removes, after the
-      # teardown library preserved every ignored entry it holds.
+      # custody helper preserved every ignored entry it holds.
       lock_hash=$(sweep_sha256 "$TEARDOWN_FOREIGN_LOCK_FILE") || {
         held="$held$copy"$'\t'"its creation-lock bytes could not be hashed"$'\n'
         continue
