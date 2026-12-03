@@ -1,0 +1,37 @@
+# Local pre-push hooks run by bin/fm-prepush-check.sh before a no-mistakes run.
+# They repeat the branch-attributable "Test coverage guard" steps from
+# .github/workflows/ci.yml so a cap, ratchet, or registry miss fails here in
+# about two minutes instead of after a full CI round.
+# The shard-coverage proof (bin/fm-test-run.sh --check-coverage) stays CI-only:
+# it takes minutes and its failures come from hint drift on main, not from a branch.
+repos:
+  - repo: local
+    hooks:
+      - id: fm-test-size-guard
+        name: test file cap and ratchet
+        entry: bin/fm-test-size-guard.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: fm-guard-refcheck
+        name: guard wiring and retirement references
+        entry: bin/fm-guard-refcheck.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: fm-guard-lint-enforce
+        name: guard registry contract and ratchet
+        entry: bin/fm-guard-lint.sh --mode enforce --counts
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: fm-guard-lint-new-or-touched
+        name: guard ratchet against the branch base
+        entry: bash -c 'exec bin/fm-guard-lint.sh --mode new-or-touched --base "${PRE_COMMIT_FROM_REF:?pre-push base ref missing}"'
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
