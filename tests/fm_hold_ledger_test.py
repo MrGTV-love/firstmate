@@ -1972,6 +1972,94 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertEqual(hl._status_open_decisions(status), [])
 
 
+class TestPredicateAndReplayFailures(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.ctx = _make_home(Path(self._tmp.name))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _env(self) -> dict[str, str]:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FM_")}
+        env["FM_HOME"] = str(self.ctx.fm_home)
+        return env
+
+    def test_predicates_without_tomllib_report_unreadable_not_negative(self) -> None:
+        script = (
+            "import runpy, sys; sys.modules['tomllib'] = None; path = sys.argv[1]; sys.argv = [path, *sys.argv[2:]]; "
+            "runpy.run_path(path, run_name='__main__')"
+        )
+        for args in (("open", "t1"), ("frozen", "t1"), ("open-bound", "src", "t1")):
+            proc = subprocess.run(
+                [sys.executable, "-I", "-c", script, str(BIN / "fm_hold_ledger.py"), *args],
+                capture_output=True, text=True, check=False, env=self._env(),
+            )
+            self.assertEqual(proc.returncode, 2, f"{args}: {proc.stderr}")
+
+    def test_refused_predicate_input_is_unreadable_not_negative(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-I", str(BIN / "fm_hold_ledger.py"), "frozen", "not/a/slug"],
+            capture_output=True, text=True, check=False, env=self._env(),
+        )
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+
+    def test_retention_of_a_vanished_row_is_refused(self) -> None:
+        ledger = hl.HoldLedger(self.ctx, backlog=hl.InMemoryBacklogAdapter())
+        with self.assertRaises(hl.HoldLedgerError):
+            ledger.record_deliverable_retention("gone", hl.RetainedDeliverable("note", "local main", "2026-12-01T00:00:00Z"))
+
+    def test_delay_append_preserves_malformed_history_and_frames_by_lf(self) -> None:
+        ledger = hl.HoldLedger(self.ctx, backlog=hl.InMemoryBacklogAdapter())
+        log = self.ctx.data_dir / "error-log.jsonl"
+        history = b'\xff broken\n{"kind":"other"}\r'
+        log.write_bytes(history)
+        event = {"kind": "delay", "hold_id": "t1", "at": "2026-12-01T00:00:00Z"}
+        ledger._append_delay_event("t1", event)
+        ledger._append_delay_event("t1", event)
+        written = log.read_bytes()
+        self.assertTrue(written.startswith(history + b"\n"))
+        self.assertEqual([json.loads(line) for line in written[len(history) + 1 :].split(b"\n") if line], [event])
+
+    def test_filed_event_names_the_canonical_row(self) -> None:
+        memory = hl.InMemoryBacklogAdapter()
+
+        class PrefixingAxi(hl.TasksAxiBacklogAdapter):
+            def probe(self, task_id: str) -> hl.BacklogRow | None:
+                return memory.probe(task_id if task_id.startswith("fm-") else f"fm-{task_id}")
+
+            def create_hold_task(self, task_id: str, title: str, repo: str, summary_body: str) -> None:
+                memory.create_hold_task(f"fm-{task_id}", title, repo, summary_body)
+
+            def hydrate_legacy(self, task_id: str, *args: object, **kwargs: object) -> None:
+                return None
+
+            def show_raw_body_and_state(self, task_id: str) -> tuple[hl.BacklogRow, str] | None:
+                return memory.show_raw_body_and_state(task_id)
+
+            def apply_hold(self, task_id: str, one_line_reason: str, until: str | None, summary_body: str) -> None:
+                memory.apply_hold(task_id, one_line_reason, until, summary_body)
+
+        ledger = hl.HoldLedger(self.ctx, backlog=PrefixingAxi(self.ctx))
+        with mock.patch.object(hl, "_append_fleet_ledger") as events:
+            entry = ledger.hold(
+                hl.HoldRequest(
+                    task_id="pick", title="Pick one", reason="Which?", category="spend",
+                    category_given=True, if_no="Wait", if_no_given=True,
+                )
+            )
+        self.assertEqual(entry.task_id, "fm-pick")
+        self.assertEqual([c.args[1:3] for c in events.call_args_list], [("filed", "fm-pick")])
+
+    def test_slack_treats_a_wedged_probe_as_unknown(self) -> None:
+        import fm_slack_watch
+
+        wedged = subprocess.CompletedProcess([], 124, "", "reached its no-progress bound")
+        with mock.patch.object(fm_slack_watch, "run", return_value=wedged):
+            watch = fm_slack_watch.Watch.__new__(fm_slack_watch.Watch)
+            self.assertEqual(watch.hold({"key": "t1", "identity": "#1"}), "unknown")
+
+
 class TestControlLockCustody(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()

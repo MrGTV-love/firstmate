@@ -569,4 +569,13 @@ assert_equals "https://github.com/example/repo/pull/99" \
   "$(jq -r '.entries["bad-pr-task"].retained_deliverable.value // ""' "$HOME_DIR/data/hold-ledger.json")" \
   "valid retry after refused retain-deliverable did not record the PR URL"
 
+# 11. A value spelled like a help request is stored as a value and the transition really happens
+"$ROOT/bin/fm-captain-hold.sh" hold help-valued --title "--help" --repo "demo" \
+  --reason "--help" --boundary spend --if-no "Keep open" >/dev/null
+help_shown=$(tasks-axi show help-valued --full --file "$HOME_DIR/data/backlog.md")
+assert_contains "$help_shown" 'title: "--help"' "a --help title did not create the row"
+assert_contains "$help_shown" 'held: yes' "a --help reason left the row unheld"
+"$ROOT/bin/fm-captain-hold.sh" retain-deliverable help-valued --note "--help" >/dev/null \
+  || fail "a --help retained note was refused"
+
 echo "ok: fm-captain-hold-e2e"

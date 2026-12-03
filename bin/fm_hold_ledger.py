@@ -21,8 +21,13 @@ import sys
 import tempfile
 import threading
 import time
-import tomllib
 from typing import Any, Iterator, Literal, Protocol, TextIO
+
+try:
+    import tomllib
+except ImportError:
+    sys.stderr.write("fm-captain-hold: python3 3.11 or newer with tomllib is required\n")
+    raise SystemExit(2)
 
 HoldCategory = Literal[
     "credential",
@@ -1988,7 +1993,7 @@ class TasksAxiBacklogAdapter:
 
     def create_hold_task(self, task_id: str, title: str, repo: str, summary_body: str) -> None:
         self._ensure_compatible()
-        args = ["add", task_id, title, "--kind", "captain", "--repo", repo]
+        args = ["add", task_id, f"--title={title}", "--kind", "captain", f"--repo={repo}"]
         if summary_body:
             args.extend(["--body", summary_body])
         proc = self._run_axi(args, extra_env={"BD_DUE_REQUIRED": "false"})
@@ -2020,7 +2025,7 @@ class TasksAxiBacklogAdapter:
         self._ensure_compatible()
         if summary_body:
             self._update_body(task_id, summary_body, archive_body=False)
-        args = ["hold", task_id, "--reason", one_line_reason, "--kind", "captain"]
+        args = ["hold", task_id, f"--reason={one_line_reason}", "--kind", "captain"]
         if until:
             args.extend(["--until", until])
         proc = self._run_axi(args)
@@ -2045,16 +2050,16 @@ class TasksAxiBacklogAdapter:
         if deliverable is not None:
             if deliverable.kind == "report":
                 if _artifact_supported(task_id, deliverable):
-                    self._run_axi(["update", task_id, "--report", deliverable.value])
-                    done_args.extend(["--report", deliverable.value])
+                    self._run_axi(["update", task_id, f"--report={deliverable.value}"])
+                    done_args.append(f"--report={deliverable.value}")
             elif deliverable.kind == "pr":
                 if _artifact_supported(task_id, deliverable):
-                    self._run_axi(["update", task_id, "--pr", deliverable.value])
-                done_args.extend(["--pr", deliverable.value])
+                    self._run_axi(["update", task_id, f"--pr={deliverable.value}"])
+                done_args.append(f"--pr={deliverable.value}")
             elif deliverable.kind == "gerrit":
-                done_args.extend(["--note", f"Gerrit change {deliverable.value}"])
+                done_args.append(f"--note=Gerrit change {deliverable.value}")
             else:
-                done_args.extend(["--note", deliverable.value])
+                done_args.append(f"--note={deliverable.value}")
         proc = self._run_axi(done_args)
         if proc.returncode != 0:
             err = _strip_ansi(proc.stderr or proc.stdout or "").strip()
@@ -2101,7 +2106,7 @@ class TasksAxiBacklogAdapter:
         self._ensure_compatible()
         if deliverable is not None and deliverable.kind in ("report", "pr") and _artifact_supported(task_id, deliverable):
             flag = "--report" if deliverable.kind == "report" else "--pr"
-            proc = self._run_axi(["update", task_id, flag, deliverable.value])
+            proc = self._run_axi(["update", task_id, f"{flag}={deliverable.value}"])
             if proc.returncode != 0:
                 err = _strip_ansi(proc.stderr or proc.stdout or "").strip()
                 raise HoldLedgerError(err or f"could not attach {deliverable.value} to {task_id}")
@@ -3318,11 +3323,12 @@ class HoldLedger:
                             repo = _meta_project_basename(meta_file)
                         repo = _validate_one_line("repo", repo or "firstmate")
                         self.backlog.create_hold_task(task_id, title, repo, "")
-                        if isinstance(self.backlog, TasksAxiBacklogAdapter):
-                            _append_fleet_ledger(self.context, "filed", task_id, repo, "captain", "")
                         row = self.backlog.probe(task_id)
-                        if row is not None and row.id and row.id != task_id:
-                            task_id = row.id
+                        canonical = row.id if row is not None and row.id else task_id
+                        if isinstance(self.backlog, TasksAxiBacklogAdapter):
+                            _append_fleet_ledger(self.context, "filed", canonical, repo, "captain", "")
+                        if canonical != task_id:
+                            task_id = canonical
                             custody.enter_context(_control_lock(self.context, task_id))
                             row = self.backlog.probe(task_id)
 
@@ -4447,14 +4453,14 @@ class HoldLedger:
         try:
             os.fchmod(fd, 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX)
-            with os.fdopen(fd, "r+", encoding="utf-8", closefd=False) as fh:
+            with os.fdopen(fd, "r+b", closefd=False) as fh:
                 content = fh.read()
-                for line in content.splitlines():
+                for line in content.split(b"\n"):
                     if not line.strip():
                         continue
                     try:
-                        row = json.loads(line)
-                    except json.JSONDecodeError:
+                        row = json.loads(line.decode("utf-8"))
+                    except ValueError:
                         continue
                     if (
                         isinstance(row, dict)
@@ -4465,9 +4471,9 @@ class HoldLedger:
                         if json.dumps(row, separators=(",", ":"), sort_keys=True, ensure_ascii=True) != encoded:
                             raise HoldLedgerError(f"conflicting delay event for {task_id}")
                         return
-                prefix = "" if (not content or content.endswith("\n")) else "\n"
+                prefix = b"" if (not content or content.endswith(b"\n")) else b"\n"
                 fh.seek(0, os.SEEK_END)
-                fh.write(f"{prefix}{encoded}\n")
+                fh.write(prefix + encoded.encode("ascii") + b"\n")
                 fh.flush()
                 os.fsync(fh.fileno())
         finally:
@@ -4954,7 +4960,7 @@ class HoldLedger:
                             hydrated = self.backlog.hydrate_legacy(task_id)
                             entry = hydrated[0] if hydrated else None
             if row is None:
-                return None
+                raise HoldLedgerError(f"task {task_id} not found; its deliverable retention was not applied")
 
             if clear_for_new_work:
                 if stored and entry is not None and entry.retained_deliverable is not None:
@@ -5654,6 +5660,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.write(_HELP_TEXT)
         return 0
     cmd, rest = args[0], args[1:]
+    predicate = cmd in ("open", "open-bound", "frozen")
     if cmd == "legacy-reasons":
         if len(rest) > 1 or (rest and rest[0] not in ("toon", "markdown", "json")):
             sys.stderr.write(_HELP_TEXT)
@@ -5667,11 +5674,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         typed = {k: e.reason for k, e in ledger_entries.items() if e.active and e.reason}
         _decode_legacy_reason_stream(fmt, sys.stdin, sys.stdout, typed, ledger_entries=ledger_entries)
         return 0
-    ctx = HomeContext.from_env()
-    ledger = HoldLedger(ctx)
-
     try:
-        return _dispatch_cli(ledger, cmd, rest)
+        return _dispatch_cli(HoldLedger(HomeContext.from_env()), cmd, rest)
     except UsageError as exc:
         if str(exc):
             sys.stderr.write(f"fm-captain-hold: {exc}\n")
@@ -5681,21 +5685,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     except BacklogWedgedError as exc:
         sys.stderr.write(f"fm-captain-hold: {exc}\n")
         return 124
-    except BacklogUnavailableError as exc:
-        if str(exc):
-            sys.stderr.write(f"fm-captain-hold: {exc}\n")
-        return exc.exit_code
     except HoldLedgerError as exc:
         if str(exc):
             sys.stderr.write(f"fm-captain-hold: {exc}\n")
-        return exc.exit_code
+        return 2 if predicate and exc.exit_code == 1 else exc.exit_code
     except _SignalTerminated as exc:
         signal.signal(exc.signum, signal.SIG_DFL)
         os.kill(os.getpid(), exc.signum)
         return 128 + exc.signum
     except Exception as exc:
         sys.stderr.write(f"fm-captain-hold: unexpected error: {exc}\n")
-        return 2 if cmd in ("open", "open-bound", "frozen") else 1
+        return 2 if predicate else 1
 
 
 def _dispatch_cli(ledger: HoldLedger, cmd: str, rest: list[str]) -> int:

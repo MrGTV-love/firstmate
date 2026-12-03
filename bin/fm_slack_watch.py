@@ -1867,11 +1867,12 @@ class Watch:
 
     def probe(self, key):
         result = run('fm-captain-hold.sh', 'open', key, '--identity')
-        if result.returncode not in (0, 1, 2):
+        rc = 2 if result.returncode == 124 else result.returncode
+        if rc not in (0, 1, 2):
             raise SlackError('open_probe_failed')
-        if result.returncode == 1 and ((result.stderr or '').strip() or (result.stdout or '').strip()):
+        if rc == 1 and ((result.stderr or '').strip() or (result.stdout or '').strip()):
             raise SlackError('open_probe_failed')
-        return result.returncode, result.stdout.strip() or 'unknown'
+        return rc, result.stdout.strip() or 'unknown'
 
     def hold(self, record):
         """live, replaced, closed, or unknown for the call a thread mirrors."""
