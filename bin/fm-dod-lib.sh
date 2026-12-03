@@ -1261,16 +1261,24 @@ fm_ask_user_escalation_block() {  # <data-dir> <task-id>
 EOF
 }
 
-fm_verification_plan_block() {  # <brief>
-  local root brief_q output_q builder_q memory_q home_q
+fm_verification_plan_block() {  # <brief> [base-branch]
+  local root brief_q output_q builder_q memory_q home_q prepush_q base_flag="" base_q=""
   root=$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}/.." && pwd)
   printf -v builder_q '%q' "$root/bin/fm-dod-lib.sh"
+  printf -v prepush_q '%q' "$root/bin/fm-prepush-check.sh"
   printf -v brief_q '%q' "$1"
   printf -v output_q '%q' "${1%/*}/verification-plan.md"
   printf -v memory_q '%q' "$root/bin/fm-mem-guard.sh"
   printf -v home_q '%q' "${FM_HOME:-$root}"
+  if [ -n "${2:-}" ]; then
+    printf -v base_q '%q' "$2"
+    base_flag=" --base $base_q"
+  fi
   cat <<EOF
-Before starting a new no-mistakes run, build the separate verification plan from the current durable task brief:
+Before starting a new no-mistakes run, complete two fast local preflights so push-gate parks and unwired seams do not burn full pipeline rounds:
+1. Run \`bash $prepush_q$base_flag\` in this worktree to run any configured local \`pre-push\` hooks against \`merge-base..HEAD\`, and fix any failures locally before starting the run.
+2. If your implementation spanned multiple layers or parallel subagent tracks, run a caller-wiring and boundary seam audit: verify every new writer, RPC or handler, schema field, and scope filter has a live production caller and an end-to-end boundary test exercising the seam, not just per-track unit tests.
+Then build the separate verification plan from the current durable task brief:
 \`bash $builder_q --verification-plan $brief_q > $output_q\`
 If plan construction fails, stop and report the error to firstmate; do not start a run with a partial plan.
 Pass BOTH \`--intent "<captain-intent>"\` and \`--verification-plan $output_q\` when starting the run.
@@ -1458,7 +1466,7 @@ Firstmate will then instruct you to run /no-mistakes to validate.
 That first \`done:\` is the handoff that starts the pipeline; it is not a request to publish.
 
 EOF
-      fm_verification_plan_block "$brief"
+      fm_verification_plan_block "$brief" "${base:-}"
       fm_nm_driving_block "$forge"
       cat <<EOF
 
@@ -1520,7 +1528,7 @@ Firstmate will then instruct you to run /no-mistakes to validate and ship a PR.
 That first \`done:\` is the handoff that starts the pipeline, which owns the push; it is not a request to push from this copy.
 ${closes_note_nm}${nm_base}
 EOF
-      fm_verification_plan_block "$brief"
+      fm_verification_plan_block "$brief" "${base:-}"
       fm_nm_driving_block "$forge"
       cat <<EOF
 
