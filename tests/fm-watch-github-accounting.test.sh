@@ -64,12 +64,12 @@ owner_runs() {  # <dir> <run-id-to-differ-from>
   id=$(published_run_id "$1") && [ -n "$id" ] && [ "$id" != "${2:-}" ]
 }
 
-# A stand-in owner that records each call: its subcommand, the home and state it
-# was given, and its own pid. A behavior may exec into a sleeper to stay alive.
+# A stand-in owner that records each call: its subcommand, the home and state
+# override it was given, and its own pid. A behavior may exec into a sleeper to stay alive.
 install_fake_owner() {  # <dir> <behavior>
   cat > "$1/fakebin/fake-owner" <<SH
 #!/usr/bin/env bash
-printf '%s|%s|%s|%s\n' "\${1:-}" "\${FM_HOME:-}" "\${FM_STATE_OVERRIDE:-}" "\$\$" >> "\$FM_STATE_OVERRIDE/.owner-calls"
+printf '%s|%s|%s|%s\n' "\${1:-}" "\${FM_HOME:-}" "\${FM_STATE_OVERRIDE:-}" "\$\$" >> "$1/state/.owner-calls"
 $2
 SH
   chmod +x "$1/fakebin/fake-owner"
@@ -363,7 +363,67 @@ test_busy_start_behind_a_live_foreign_pid_is_asked_again_each_cycle() {
   pass "a busy start is asked again on each cycle even when the lock file names a live process"
 }
 
+check_host_scope_root() {  # <label> <state-override, empty selects the host-scope root>
+  local label=$1 dir state pid other root override=
+  dir=$(make_case "$label"); state="$dir/state"
+  if [ -n "$2" ]; then
+    override=$state
+    root="$state/github-accounting"
+  else
+    root="$dir/xdg/firstmate/github-accounting"
+  fi
+  mkdir -p "$root"
+  sleep 300 &
+  other=$!
+  printf '{"state": "running", "pid": %s, "run_id": "seeded", "started_at": 1.0}' "$other" > "$root/owner.lock"
+  install_fake_owner "$dir" 'exit 0'
+  start_watcher "$dir" FM_GITHUB_ACCOUNTING_BIN="$dir/fakebin/fake-owner" FM_STATE_OVERRIDE="$override" \
+    FM_GITHUB_ACCOUNTING_HOST_SCOPE=1 XDG_STATE_HOME="$dir/xdg"
+  pid=$!
+  fm_test_wait_until --while-alive "$pid" --cycles 8 "$(watch_polls_file "$state" "$pid")" -- polled_at_least "$state" "$pid" 4 \
+    || { kill "$other"; stop_owned_watcher "$pid"; fail "$label: the watcher stopped polling: $(cat "$dir/watch.out")"; }
+  stop_owned_watcher "$pid"
+  [ "$(owner_calls "$state")" = 1 ] \
+    || { kill "$other"; fail "$label: a live owner in the selected root was asked $(owner_calls "$state") times"; }
+  case "$(head -n 1 "$state/.owner-calls")" in
+    "start|$dir|$override|"*) ;;
+    *) kill "$other"; fail "$label: wrong state override at launch: $(head -n 1 "$state/.owner-calls")" ;;
+  esac
+
+  clear_watcher_cycle "$state"
+  install_fake_owner "$dir" 'exit 1'
+  start_watcher "$dir" FM_GITHUB_ACCOUNTING_BIN="$dir/fakebin/fake-owner" FM_STATE_OVERRIDE="$override" \
+    FM_GITHUB_ACCOUNTING_HOST_SCOPE=1 XDG_STATE_HOME="$dir/xdg"
+  pid=$!
+  wait_for_exit "$pid" 100 || { kill "$other"; stop_owned_watcher "$pid"; fail "$label: a failed start must wake"; }
+  kill "$other"
+  grep -qF "owner stderr: $root/owner.log;" "$dir/watch.out" \
+    || fail "$label: the wake must name the selected root's log: $(cat "$dir/watch.out")"
+}
+
+test_host_scope_root_is_probed_launched_and_reported_with_override_precedence() {
+  check_host_scope_root host-scope ""
+  check_host_scope_root host-scope-override explicit
+  pass "the watcher probes, launches and reports the owner's selected state root"
+}
+
+test_host_scope_without_home_reports_the_account_home_root() {
+  local dir state pid root
+  dir=$(make_case host-scope-no-home); state="$dir/state"
+  root="$(env -u HOME python3 -c 'from pathlib import Path; print(Path.home())')/.local/state/firstmate/github-accounting"
+  install_fake_owner "$dir" 'exit 1'
+  start_watcher "$dir" -u HOME -u XDG_STATE_HOME FM_GITHUB_ACCOUNTING_BIN="$dir/fakebin/fake-owner" \
+    FM_STATE_OVERRIDE= FM_GITHUB_ACCOUNTING_HOST_SCOPE=1
+  pid=$!
+  wait_for_exit "$pid" 100 || { stop_owned_watcher "$pid"; fail "a failed start without HOME must wake"; }
+  grep -qF "owner stderr: $root/owner.log;" "$dir/watch.out" \
+    || fail "the watcher must resolve the account home without HOME: $(cat "$dir/watch.out" "$dir/watch.err")"
+  pass "host scope without HOME or XDG_STATE_HOME resolves the account home"
+}
+
 test_cycle_starts_absent_owner_leaves_running_one_and_recovers_a_crash
+test_host_scope_without_home_reports_the_account_home_root
+test_host_scope_root_is_probed_launched_and_reported_with_override_precedence
 test_live_owner_is_not_asked_to_start_again_each_cycle
 test_busy_start_behind_a_live_foreign_pid_is_asked_again_each_cycle
 test_a_live_pid_that_is_not_the_owner_cannot_hold_the_owner_down

@@ -116,7 +116,7 @@ Each effective `FM_HOME` contains private operational directories.
 - The [pool-copy prune](#pool-copy-prune-after-a-merge-fm_merge_prune) record `state/<id>.merge-prune` with its locks, and the task's outcome log `data/<id>/merge-prune.log` with any preserved records under `data/<id>/merge-prune-preserved/`.
 - The automatic Lavish listener sweep's retirement record `state/lavish-auto-retire.log` and persistent watcher deadline `state/.lavish-auto-retire-next`.
 - The ready-PR registration pass's single-flight lock, rotating `state/.pr-ready-reconcile/cursor`, and per-task refusal markers `state/.pr-ready-reconcile/<id>.refused` are owned by `bin/fm-pr-ready-reconcile.sh`; `bin/fm-teardown.sh` removes each task's refusal marker, and deleting a marker only makes the next pass retry that task.
-- The [standing GitHub caller accounting](#standing-github-caller-accounting) owner's private directory `state/github-accounting/` and the watcher's failed-start marker `state/.github-accounting-start-failed`.
+- The [standing GitHub caller accounting](#standing-github-caller-accounting) owner's private directory `state/github-accounting/` (relocated under [host scope](#standing-github-caller-accounting)) and the watcher's failed-start marker `state/.github-accounting-start-failed`.
 - The [TypeSafe account-health](#typesafe-account-health) record `state/.typesafe-health` with its lock, and persistent watcher probe deadline `state/.typesafe-health-next`.
 - The [host memory admission](#host-memory-admission) readings `state/memory-readings.jsonl` and, in the root home only, the alarm episode marker `state/.memory-alarmed`, calibration record `state/.memory-calibration.json` and alarm baseline `state/.memory-baseline.json`, all owned by `bin/fm-mem-guard.sh`; `bin/fm-watch.sh` owns the persistent probe deadline `state/.memory-health-next` and surfaced-row marker `state/.seen-memory-health`.
 - Parent-owned secondmate pending-reply records under `state/pending-replies/` (`bin/fm-pending-reply-lib.sh`).
@@ -1243,14 +1243,18 @@ Focused regressions are in [`tests/fm-gh-rest.test.sh`](../tests/fm-gh-rest.test
 
 [`bin/fm-github-accounting.py`](../bin/fm-github-accounting.py)'s header and `--help` own the observer's launch/stop commands, private state format, cadences, retention, and argument projection.
 It does not wrap, throttle, or change GitHub callers or the sweep quota floor above.
-A primary home's watcher runs the owner's idempotent `start` as a detached, single-flight helper (`github_accounting_tick` in `bin/fm-watch.sh`) on each cycle in which the process the owner published in `owner.lock` is not alive, so a reboot or a crash recovers at the next cycle and a running owner is left alone; a secondmate or disposable lab home never starts it.
+A primary home's watcher runs the owner's idempotent `start` as a detached, single-flight helper (`github_accounting_tick` in `bin/fm-watch.sh`) on each cycle in which the process the owner published in `owner.lock` is not alive, so a reboot or a crash recovers at the next cycle and a running owner is left alone unless its recorded code differs, as described below; a secondmate or disposable lab home never starts it.
 While that process is alive the watcher skips the `start`, which is a `python3` launch, and asks it anyway at the first cycle a minute or more after its last ask, because another process can take the owner's pid after a crash.
 A plain `stop` therefore lasts until the next cycle: set `FM_GITHUB_ACCOUNTING=0` in the watcher's environment first to keep the observer off.
 A `start` that meets a held lock, such as a running `records` or `prune` or another `start`, starts nothing and exits 75 (busy); the watcher raises no wake, leaves the marker below unchanged, and asks again at its next cycle.
 Any other failed `start` raises one `check: github-accounting owner failed to start` wake.
 `state/.github-accounting-start-failed` then holds further attempts to one per hour, without another wake, until a `start` succeeds and removes it.
 An owner that starts and then dies is restarted at the next cycle and raises no wake; `start` reports only a failure to reach readiness.
-A detached owner's stderr appends to `state/github-accounting/owner.log`, which `start` trims to its newest 32 KiB before a launch once it passes 64 KiB.
+A detached owner's stderr appends to `state/github-accounting/owner.log`, which `start` before a launch and the owner on its 15-second quota tick trim to the newest 32 KiB once it passes 64 KiB, and which is refused when it is a symlink or not a regular file.
+The owner records a SHA-256 of its code in `owner.lock` as `code_sha256`, exits cleanly with `action=code-rollover` when that digest changes, and `start` replaces a live owner whose non-empty recorded digest differs from the current one.
+On Darwin with the system `ps` first on `PATH` and `FM_GITHUB_ACCOUNTING_FORCE_PS` unset, empty, or `0`, the owner reads the process table in-process through `bin/fm-proc-info.py` (reporting only the kernel short name for another user's process (even when the owner runs as root), a zombie, or a process whose arguments or identity it cannot confirm, and falling back to `ps` on a custom `ps` or on any helper or table-read error).
+Setting `FM_GITHUB_ACCOUNTING_HOST_SCOPE=1` with `FM_STATE_OVERRIDE` unset or empty selects `${XDG_STATE_HOME:-~/.local/state}/firstmate/github-accounting` in place of `state/github-accounting/` for the observer's private files, including `owner.lock` and `owner.log`, without migrating prior per-home files.
+The watcher starts and probes the owner in that same directory, and its failed-start marker stays under `state/`.
 Its selected quota source is the REST `rate_limit` endpoint's `resources.graphql` body through `gh-axi`, not the enforcing response headers used by the sweeps.
 That source was explicitly selected instead of the original GraphQL-query/header proposal; a returned REST counter does not establish agreement between counter shards.
 A `process` row holds a locally sampled caller chain at its first sighting; while successful scans still list that identity, the owner renews the saved sanitized projection in one fresh `process` row once the latest row is 24 hours old.
@@ -1265,8 +1269,8 @@ Prune keeps each ended epoch's latest `process` row while its matching `process_
 That last `process` row can therefore outlive 48 hours by up to its 24-hour renewal interval, or by the failed-scan gap that delayed its end row, at most another 48 hours.
 No row is written per scan, and a failed scan ends nothing or renews nothing, so a `process_end` time can follow the real end by the failed or missing scans that `sampling` rows report.
 A caller still alive when the observer stops has no `process_end` row, nor has one that ends while no owner runs, so a retained `process` row with no matching end row shows a first sighting, a renewal or a stop, and not how long the caller lived afterward; a new owner records a caller it finds alive as a new `process` row.
-At a normal stop the owner writes one fresh `process` row for each caller it has not seen end, with the saved projection and `first_observed_at` and no `process_end` row, because a stop does not show that a caller departed.
-That row's `observed_at` is the stop time, not a new sighting: the same run's `owner` row with `action=stop` marks that time, and the caller may have ended unseen before it.
+At a normal stop or a code rollover the owner writes one fresh `process` row for each caller it has not seen end, with the saved projection and `first_observed_at` and no `process_end` row, because a stop does not show that a caller departed.
+That row's `observed_at` is the stop time, not a new sighting: the same run's `owner` row with `action=stop` or `action=code-rollover` marks that time, and the caller may have ended unseen before it.
 With no end row, every successful scan the owner read after `first_observed_at` in that run listed the caller.
 A `sampling` row counts scans when they start and failures when they finish, so successful completions in its interval equal scans minus failures, plus or minus one scan in flight at an interval edge.
 A surplus of 2 or more proves a successful completion in that interval; a surplus of 1 or less does not: 0 or 1 neither proves nor excludes one, and -1 excludes one.
@@ -1275,7 +1279,7 @@ A hung scan counts as started and not as failed, and a failed scan in flight at 
 A SIGKILL or a power loss writes no such row, so that caller's latest `process` row can expire at 48 hours while a quota row it overlapped is retained.
 An observation gap longer than retention can remove the process row before an end is observed.
 Temporal coincidence cannot prove that a caller spent the points of a quota interval, and missed, non-`gh`, or off-host consumers remain unknown.
-Arguments are a sanitized `ps` command-line projection, not lossless argv; arbitrary values and shell payloads are withheld.
+Arguments are sanitized projections (`darwin-kern-procargs2` for Darwin in-process reads, `ps-command-line-projection` for `ps` reads), not lossless reconstructions; arbitrary values and shell payloads are withheld.
 Its own start/stop commands manage only its private owner, quota child group, and owned `ps` children, never a shared service.
 No wall-clock limit stops a quota request or a `ps`: each is killed only on `bin/fm-duration.py`'s no-progress verdict (15 quiet minutes by default, `FM_DURATION_NO_PROGRESS_SECS`), a killed request is recorded unavailable with `reason=timeout`, and a killed `ps` counts as a sampling failure.
 Each `ps` runs off the owner's loop, so a slow or hung one delays neither the quota stream nor `stop`.
@@ -5283,6 +5287,8 @@ FM_TYPESAFE_HEALTH_UNREACHABLE_PROBES=3   # consecutive failed probes before an 
 FM_TYPESAFE_HEALTH_BIN=   # test seam: the probe the watcher launches instead of bin/fm-typesafe-health.sh
 FM_MEMORY_GUARD_BIN=   # test seam: the guard the watcher's memory probe and bin/fm-spawn.sh's admission run instead of bin/fm-mem-guard.sh
 FM_GITHUB_ACCOUNTING=1   # 0 stops a primary home's watcher from keeping the standing GitHub accounting owner running (see "Standing GitHub caller accounting"); anything else leaves it on
+FM_GITHUB_ACCOUNTING_HOST_SCOPE=   # 1 moves the accounting owner's private directory to a host-wide path when FM_STATE_OVERRIDE is unset or empty (see "Standing GitHub caller accounting")
+FM_GITHUB_ACCOUNTING_FORCE_PS=   # any value other than empty or 0 makes the accounting owner read the process table with ps on Darwin (see "Standing GitHub caller accounting")
 FM_GITHUB_ACCOUNTING_BIN=   # test seam: the owner the watcher starts instead of bin/fm-github-accounting.py
 FM_GITHUB_ACCOUNTING_REASK_SECS=60   # test seam: the watcher's re-ask interval in seconds for the accounting owner start (default 60 seconds)
 FM_LAVISH_AUTO_RETIRE_INTERVAL=900   # seconds between the watcher's detached `bin/fm-procevent-lavish.sh sweep --auto` runs; 0 turns them off; a fresh watcher waits one full interval; invalid values use 900
