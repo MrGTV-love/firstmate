@@ -7,7 +7,8 @@
 #   fm-remote-secondmate-control.sh state <id>
 #   fm-remote-secondmate-control.sh route <id>
 #   fm-remote-secondmate-control.sh stay <id>
-#   fm-remote-secondmate-control.sh send <id> <message> [fire-and-forget]
+#   fm-remote-secondmate-control.sh send <id> <message> [fire-and-forget] [--task=<task-id>]
+#   fm-remote-secondmate-control.sh task-ids <id>
 #   fm-remote-secondmate-control.sh key <id> <key>
 #   fm-remote-secondmate-control.sh capture <id> [lines]
 #   fm-remote-secondmate-control.sh observe <id>
@@ -70,7 +71,7 @@ CONTROL_DATA="$TARGET_HOME/data/.parent-route"
 REMOTE_HERDR_SESSION=fm-remote
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 validate_id() { case "$1" in ''|*[!A-Za-z0-9._-]*) die "invalid secondmate id: $1" ;; esac; }
 
 # Sourcing fm-wake-lib.sh through the libraries below creates "$FM_HOME/state",
@@ -83,6 +84,31 @@ if [ "${1:-}" = retire ] && [ ! -e "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ]; 
     *) usage ;;
   esac
 fi
+validate_home() { # <id>
+  local id=$1 marker
+  [ -d "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ] || die "remote secondmate home is unavailable or unsafe"
+  [ -f "$TARGET_HOME/.fm-secondmate-home" ] && [ ! -L "$TARGET_HOME/.fm-secondmate-home" ] \
+    || die "remote home is not a seeded secondmate home"
+  marker=$(cat "$TARGET_HOME/.fm-secondmate-home")
+  [ "$marker" = "$id" ] || die "remote home belongs to $marker, not $id"
+  [ -f "$TARGET_HOME/AGENTS.md" ] && [ -d "$TARGET_HOME/bin" ] || die "remote home is not a Firstmate checkout"
+}
+
+# The existing child task ids of this secondmate home, for the parent's
+# single-task send guard (bin/fm-send.sh), closed by the end-of-list line.
+# Read-only: it runs before the libraries below so it never creates state/.
+if [ "${1:-}" = task-ids ]; then
+  [ "$#" -eq 2 ] || usage
+  validate_id "$2"
+  validate_home "$2"
+  [ -d "$TARGET_HOME/state" ] || die "remote secondmate home has no state directory"
+  # shellcheck source=bin/fm-secondmate-registry-lib.sh
+  . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
+  secondmate_child_task_ids "$TARGET_HOME" \
+    || die "existing tasks under $TARGET_HOME/state and $TARGET_HOME/data/backlog.md could not be read"
+  printf '%s\n' "$SECONDMATE_CHILD_TASK_IDS_END"
+  exit 0
+fi
 
 # shellcheck source=bin/fm-backend.sh
 . "$SCRIPT_DIR/fm-backend.sh"
@@ -94,16 +120,6 @@ fi
 . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
 # shellcheck source=bin/fm-session-launch-policy-lib.sh
 . "$SCRIPT_DIR/fm-session-launch-policy-lib.sh"
-
-validate_home() { # <id>
-  local id=$1 marker
-  [ -d "$TARGET_HOME" ] && [ ! -L "$TARGET_HOME" ] || die "remote secondmate home is unavailable or unsafe"
-  [ -f "$TARGET_HOME/.fm-secondmate-home" ] && [ ! -L "$TARGET_HOME/.fm-secondmate-home" ] \
-    || die "remote home is not a seeded secondmate home"
-  marker=$(cat "$TARGET_HOME/.fm-secondmate-home")
-  [ "$marker" = "$id" ] || die "remote home belongs to $marker, not $id"
-  [ -f "$TARGET_HOME/AGENTS.md" ] && [ -d "$TARGET_HOME/bin" ] || die "remote home is not a Firstmate checkout"
-}
 
 meta_path() { printf '%s/%s.meta\n' "$CONTROL_STATE" "$1"; }
 
@@ -337,9 +353,21 @@ cmd_stay() {
 }
 
 cmd_send() {
-  local id=$1 message=$2 delivery_mode=${3:-} rec ring_rc=0 meta meta_lock
+  local id=$1 message=$2 delivery_mode='' header_task='' rec ring_rc=0 write_rc=0 meta meta_lock
+  shift 2
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      fire-and-forget) delivery_mode=fire-and-forget ;;
+      --task=*)
+        header_task=${1#--task=}
+        case "$header_task" in '' | .* | *[!A-Za-z0-9._-]*) die "invalid send task id" ;; esac
+        [ "${#header_task}" -le 64 ] || die "invalid send task id"
+        ;;
+      *) die "invalid send delivery mode" ;;
+    esac
+    shift
+  done
   validate_id "$id"
-  [ -z "$delivery_mode" ] || [ "$delivery_mode" = fire-and-forget ] || die "invalid send delivery mode"
   validate_home "$id"
   meta=$(meta_path "$id")
   meta_lock=$(fm_meta_lock_path "$meta") || die "remote secondmate metadata lock path is invalid"
@@ -358,8 +386,14 @@ cmd_send() {
   # the parent may safely repeat this leg. Exit 0 once the record durably
   # exists; no ring outcome changes it, because the parent transport owns any
   # retry or reply-tracking policy from here.
-  if ! rec=$(fm_task_inbox_write_idempotent "$CONTROL_STATE" "$id" "$message" "$delivery_mode"); then
+  rec=$(fm_task_inbox_write_idempotent "$CONTROL_STATE" "$id" "$message" "$delivery_mode" "$header_task") || write_rc=$?
+  if [ "$write_rc" -ne 0 ]; then
     fm_lock_release "$meta_lock"
+    if [ "$write_rc" -eq 2 ]; then
+      printf 'error: this exact request already has a steering-inbox record under %s bound to a different task; nothing was written\n' \
+        "$CONTROL_STATE/$id.inbox" >&2
+      exit 5
+    fi
     die "steering-inbox record could not be written under $CONTROL_STATE/$id.inbox"
   fi
   fm_lock_release "$meta_lock"
@@ -504,7 +538,7 @@ case "${1:-}" in
   state) shift; [ "$#" -eq 1 ] || usage; validate_id "$1"; validate_home "$1"; state_value "$1" ;;
   route) shift; [ "$#" -eq 1 ] || usage; cmd_route "$1" ;;
   stay) shift; [ "$#" -eq 1 ] || usage; cmd_stay "$1" ;;
-  send) shift; [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage; cmd_send "$@" ;;
+  send) shift; [ "$#" -ge 2 ] && [ "$#" -le 4 ] || usage; cmd_send "$@" ;;
   key) shift; [ "$#" -eq 2 ] || usage; cmd_key "$@" ;;
   capture) shift; [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage; cmd_capture "$@" ;;
   observe) shift; [ "$#" -eq 1 ] || usage; cmd_observe "$@" ;;

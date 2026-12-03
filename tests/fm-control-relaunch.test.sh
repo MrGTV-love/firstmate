@@ -1714,7 +1714,7 @@ test_promoted_scout_relaunch_receives_the_current_delivery_contract() {
       || fail "$mode: scout promotion should succeed: $out"
     assert_grep 'This is a SCOUT task' "$brief" \
       "$mode: the reproduction fixture lost the original scout delivery text"
-    assert_grep 'Never push to any remote and never open a PR' "$brief" \
+    assert_grep 'Never push to any remote and never open a PR' <(FM_HOME="$home" "$BRIEF" --render-launch "$brief") \
       "$mode: the reproduction fixture lost the stale scout prohibition"
 
     printf 'zsh' > "$dir/fake/command"

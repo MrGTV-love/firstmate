@@ -425,7 +425,7 @@ test_the_ask_is_delivered_to_a_mate_with_an_open_keyed_decision() {
   snap="$home/snapshot.json"
   write_snapshot "$snap" mate '{"kind":"orphan_in_flight","ids":["ghost"]}'
   printf 'needs-decision [key=shard-plan]: shard by team or by repo\n' > "$home/state/mate.status"
-  before=$(cat "$home/state/mate.status")
+  before=$(cat "$home/state/mate.status"); mkdir -p "$mate/data" && printf '%s\n' '- [ ] check - Slice' '- [ ] current - Slice' > "$mate/data/backlog.md"
   out=$(run_notify "$home" "$fakebin" open-key "$snap") || fail "the ask failed against a mate with an open decision: $out"
   assert_contains "$out" "sent: mate orphan_in_flight" "the ask was not sent: $out"
   [ "$(inbox_records "$home/state" mate)" -eq 1 ] \

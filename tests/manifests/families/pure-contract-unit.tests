@@ -4,6 +4,7 @@ fm-agy-harness.test.sh
 fm-arm-pretool-check.test.sh
 fm-ask-user-authority.test.sh
 fm-bearings-board.test.sh
+fm-brief-compact.test.sh
 fm-brief.test.sh
 fm-calm-claude-mod.test.sh
 fm-calm-pi-extension.test.sh

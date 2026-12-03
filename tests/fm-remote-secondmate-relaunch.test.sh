@@ -118,6 +118,10 @@ case "$action" in
     printf 'backend=herdr\n'
     exit 0
     ;;
+  task-ids)
+    FM_HOME="$FM_FAKE_DEST_HOME" FM_ROOT_OVERRIDE="$FM_FAKE_ROOT" \
+      exec "$FM_FAKE_ROOT/bin/fm-remote-secondmate-control.sh" task-ids "$id"
+    ;;
   send)
     printf '%s\n' "$id" >> "$FM_FAKE_SOURCE_HOME/../send-targets"
     if [ "${FM_FAKE_RELAUNCH_MODE:-}" = send-fail ]; then

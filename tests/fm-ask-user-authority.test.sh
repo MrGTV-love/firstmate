@@ -15,7 +15,9 @@ test_primary_and_secondmate_instruction_generation() {
 
   FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     "$BRIEF" authority-worker sample --mode no-mistakes >/dev/null 2>&1
-  ship="$home/data/authority-worker/brief.md"
+  ship="$TMP_ROOT/authority-worker-launch.md"
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
+    "$BRIEF" --render-launch "$home/data/authority-worker/brief.md" > "$ship"
   assert_grep 'ask-user findings are never yours to answer' "$ship" \
     "generated implementation brief lets the worker own an ask-user decision"
   assert_grep "Firstmate applies \`ask-user-authority\` and obtains any required captain decision" "$ship" \

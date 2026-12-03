@@ -361,7 +361,48 @@ PY
   pass "an inherited moved-case script runs in the serial phase under an explicit --jobs, and a directly named one is still refused"
 }
 
+# The lint and installer scripts stay with the bin/fm-brief.sh rule; the worker brief contract library has its own.
+test_changed_lint_scripts_keep_their_rule_beside_the_brief_contract_library() {
+  local tmp repo listed source
+  local -a lint=(fm-lint.sh fm-lint-workflows.sh fm-install-shellcheck.sh fm-install-actionlint.sh)
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-lint-selection.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  mkdir -p "$repo/docs/guards"
+  printf '[{"retirement_test": "tests/fm-retired-probe.test.sh"}]\n' >"$repo/docs/guards/retired.json"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf '# bin/%s\n' "${lint[@]}" fm-brief-contract-lib.sh
+  } >"$repo/tests/fm-retired-probe.test.sh"
+  chmod +x "$repo/tests/fm-retired-probe.test.sh"
+  for source in "${lint[@]}" fm-brief-contract-lib.sh; do
+    : >"$repo/bin/$source"
+  done
+  git -C "$repo" add bin docs tests
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm lint-selection-fixture
+
+  for source in "${lint[@]}"; do
+    printf '\n' >"$repo/bin/$source"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
+      || fail "$source changed selection failed"
+    assert_contains "$listed" "tests/fm-brief.test.sh" "$source selects pure contract coverage"
+    assert_contains "$listed" "tests/fm-retired-probe.test.sh" "$source selects the retirement test that names it"
+    assert_not_contains "$listed" "tests/fm-backend.test.sh" "$source does not select backend dispatch coverage"
+    : >"$repo/bin/$source"
+  done
+
+  printf '\n' >"$repo/bin/fm-brief-contract-lib.sh"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
+    || fail "fm-brief-contract-lib.sh changed selection failed"
+  assert_contains "$listed" "tests/fm-brief.test.sh" "brief contract library selects pure contract coverage"
+  assert_contains "$listed" "tests/fm-backend.test.sh" "brief contract library selects backend dispatch coverage"
+
+  rm -rf "$tmp"
+  pass "lint and installer scripts keep their own selection, and the brief contract library selects brief and spawn coverage"
+}
+
 test_changed_owners_of_the_moved_real_treehouse_cases_select_them
 test_moved_real_treehouse_cases_follow_their_former_host
 test_inherited_moved_script_runs_serially_under_explicit_jobs
 test_changed_selection_follows_a_really_sourced_helper
+test_changed_lint_scripts_keep_their_rule_beside_the_brief_contract_library

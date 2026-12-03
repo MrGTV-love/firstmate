@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Steer a task by durable record: write the message into the task's steering
 # inbox and ring its doorbell (bin/fm-task-inbox-lib.sh), best-effort.
-# Usage: fm-send.sh <target> [--resolve-key <key> [--resolve-key <key>]... | --answers-none] [--fire-and-forget <delivery-id>] [--] <text...>
+# Usage: fm-send.sh <target> [--resolve-key <key> [--resolve-key <key>]... | --answers-none] [--fire-and-forget <delivery-id>] [--task <task-id>] [--bulk-reconcile] [--] <text...>
 #   One key per --resolve-key flag: repeat the flag for each key the send
 #   answers. A lone -- ends the options, so a message that starts with -- (even
 #   --answers-none or --key) is sent as text.
@@ -253,6 +253,21 @@
 # with --key, with an explicit backend target (no task ledger in this home),
 # and with an empty message.
 #
+# Single-task secondmate send boundary: `--task <task-id>` binds the inbox
+# record header (`task=<task-id>`) to one task, on the local and the remote
+# inbox leg alike; a typed-plane send writes no record, so it refuses `--task`.
+# On every marked request to a local or remote secondmate (fire-and-forget,
+# reply-bearing, or a resend that reuses a pending-reply correlation),
+# `send-secondmate-single-task`
+# refuses messages larger than 4096 bytes or mentioning two or more distinct
+# existing child task IDs from that secondmate's `state/*.meta` and
+# `data/backlog.md` task rows, unless `--bulk-reconcile` explicitly
+# authorizes a multi-task reconciliation or triage sweep. A request first sent
+# with it records that choice in its pending-reply record, and only then does the
+# automatic recovery repost pass it again. The IDs are read in
+# the home that owns them (a remote home on its own host); a failed or
+# incomplete lookup refuses the send.
+#
 # After a successful TYPED-plane submit fm-send pauses FM_SEND_SETTLE seconds
 # (default 1, 0 disables) before returning: submit confirmation only proves the
 # text was accepted, but the harness needs a beat to spin up the turn before its
@@ -318,9 +333,27 @@ fm_send_tok_key() { # <key>
   esac
   FM_TOK_KEYS="${FM_TOK_KEYS}${FM_TOK_KEYS:+ }$k"
 }
+fm_send_tok_task() { # <task-id>
+  local t=$1
+  if [ -n "$FM_TOK_TASK" ]; then
+    fm_send_tok_error "error: duplicate --task"
+    return 0
+  fi
+  case "$t" in
+  '' | .* | *[!A-Za-z0-9._-]*)
+    fm_send_tok_error "error: --task '$t' is not a valid task id"
+    return 0
+    ;;
+  esac
+  if [ "${#t}" -gt 64 ]; then
+    fm_send_tok_error "error: --task '$t' exceeds 64 characters"
+    return 0
+  fi
+  FM_TOK_TASK=$t
+}
 fm_send_tokenize() { # <words after the target...>
   local n=0
-  FM_TOK_KEYS='' FM_TOK_NONE=0 FM_TOK_KEY_SEEN=0 FM_TOK_FAF='' FM_TOK_END=0 FM_TOK_ERROR=''
+  FM_TOK_KEYS='' FM_TOK_NONE=0 FM_TOK_KEY_SEEN=0 FM_TOK_FAF='' FM_TOK_TASK='' FM_TOK_BULK=0 FM_TOK_END=0 FM_TOK_ERROR=''
   while [ $# -gt 0 ]; do
     case "$1" in
     --resolve-key)
@@ -347,6 +380,27 @@ fm_send_tokenize() { # <words after the target...>
       ;;
     --answers-none)
       FM_TOK_NONE=1
+      shift
+      n=$((n + 1))
+      ;;
+    --task)
+      if [ $# -lt 2 ]; then
+        fm_send_tok_error "error: --task requires a task id"
+        shift
+        n=$((n + 1))
+      else
+        fm_send_tok_task "$2"
+        shift 2
+        n=$((n + 2))
+      fi
+      ;;
+    --task=*)
+      fm_send_tok_task "${1#--task=}"
+      shift
+      n=$((n + 1))
+      ;;
+    --bulk-reconcile)
+      FM_TOK_BULK=1
       shift
       n=$((n + 1))
       ;;
@@ -384,7 +438,7 @@ fm_send_tokenize() { # <words after the target...>
 # that grammar) is refused here, before any side effect: before the explicit-home allow,
 # the supervision warning, the lease guard and target resolution. Every other option
 # error is held for the base order below.
-FM_TOK_WORDS=0 FM_TOK_KEYS='' FM_TOK_NONE=0 FM_TOK_KEY_SEEN=0 FM_TOK_FAF='' FM_TOK_END=0 FM_TOK_ERROR=''
+FM_TOK_WORDS=0 FM_TOK_KEYS='' FM_TOK_NONE=0 FM_TOK_KEY_SEEN=0 FM_TOK_FAF='' FM_TOK_TASK='' FM_TOK_BULK=0 FM_TOK_END=0 FM_TOK_ERROR=''
 [ $# -eq 0 ] || fm_send_tokenize "${@:2}"
 if [ "$FM_TOK_NONE" = 1 ] && [ "$FM_TOK_KEY_SEEN" = 1 ]; then
   echo "error: --answers-none and --resolve-key contradict each other: a send either answers the named key(s) or answers none of the open decisions. Refusing the pair; nothing was sent." >&2
@@ -437,6 +491,8 @@ fi
 . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
+# shellcheck source=bin/fm-secondmate-registry-lib.sh
+. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 
 fm_send_id_from_meta() { # <meta-file>
   local base
@@ -663,6 +719,8 @@ fm_send_lease_guard() {
 # (see the lease guard above).
 RESOLVE_KEYS=$FM_TOK_KEYS
 FIRE_AND_FORGET_ID=$FM_TOK_FAF
+TASK_HEADER_ID=$FM_TOK_TASK
+BULK_RECONCILE=$FM_TOK_BULK
 ANSWERS_NONE=$FM_TOK_NONE
 END_OF_OPTIONS=$FM_TOK_END
 FM_SEND_OPTION_ERROR=$FM_TOK_ERROR
@@ -736,6 +794,79 @@ fm_send_known_undelivered_cleanup() {
     fm_pending_reply_reset_known_undelivered "$STATE" "$PENDING_REPLY_CORR"
   fi
 }
+# send-secondmate-single-task (docs/guards/registry.json): every marked
+# parent-to-secondmate request stays within 4096 bytes and names at most one
+# existing child task of the target secondmate home, unless --bulk-reconcile.
+# It runs for fire-and-forget, new reply-bearing, and correlation-reusing
+# sends alike, before any expectation is created or touched and before any
+# record exists. The task ids come from the home that owns
+# them: a local home is read here, a remote home on its own host. A lookup that
+# fails - including a local home that is unrecorded, missing, or unreachable,
+# and a remote list that arrives without its end-of-list line - refuses the
+# send; it is never read as a home with no tasks.
+# shellcheck disable=SC2016 # Python source, not shell.
+FM_SEND_TASK_MENTIONS_PY='
+import re, sys
+header, body = sys.argv[1], sys.argv[2]
+known = sorted({line.strip() for line in sys.stdin if line.strip()})
+spans = {}
+for tid in known:
+    for m in re.finditer(r"(?<![A-Za-z0-9._-])" + re.escape(tid) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])", body):
+        spans.setdefault(tid, []).append(m.span())
+def covered(s, e):
+    return any(a <= s and e <= b and (a, b) != (s, e) for fs in spans.values() for a, b in fs)
+hits = [header] if header in known else []
+for tid, found in spans.items():
+    if tid not in hits and any(not covered(s, e) for s, e in found):
+        hits.append(tid)
+if len(hits) >= 2:
+    print(", ".join(hits[:5]))
+'
+fm_send_single_task_guard() {
+  local send_msg_bytes send_bundle_reason='' send_source_ok=true send_sm_home send_task_ids='' send_matched_tasks=''
+  if [ "$BULK_RECONCILE" = 1 ]; then
+    "$SCRIPT_DIR/fm-guard-event.sh" send-secondmate-single-task allow --rule single-task --task "$TARGET_TASK_ID" --cleared-by bulk-reconcile 2>/dev/null || true
+    return 0
+  fi
+  send_msg_bytes=$(printf '%s' "$RESOLVE_ANSWER_TEXT" | LC_ALL=C wc -c | tr -d '[:space:]')
+  if [ "$send_msg_bytes" -gt 4096 ]; then
+    send_bundle_reason="message is ${send_msg_bytes} bytes (> 4096 byte single-task limit); write detailed context to data/ or split into one request per task, or pass --bulk-reconcile"
+  else
+    if [ "$TARGET_BACKEND" = remote ]; then
+      send_task_ids=$(fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" "$TARGET_REMOTE_ID" \
+        fm-remote-secondmate-control.sh task-ids "$TARGET_REMOTE_ID" </dev/null) || send_source_ok=false
+      case "$send_task_ids" in
+        "$SECONDMATE_CHILD_TASK_IDS_END") send_task_ids= ;;
+        *$'\n'"$SECONDMATE_CHILD_TASK_IDS_END") send_task_ids=${send_task_ids%$'\n'"$SECONDMATE_CHILD_TASK_IDS_END"} ;;
+        *) send_source_ok=false ;;
+      esac
+    else
+      send_sm_home=$(fm_meta_get "$TARGET_META" home)
+      if [ -z "$send_sm_home" ] && secondmate_registry_line_for_id "${FM_DATA_OVERRIDE:-$FM_HOME/data}/secondmates.md" "$TARGET_TASK_ID" 2>/dev/null &&
+        [ "$SECONDMATE_REGISTRY_REMOTE" -eq 0 ]; then
+        send_sm_home=$SECONDMATE_REGISTRY_HOME
+      fi
+      [ -n "$send_sm_home" ] || send_sm_home=$(fm_meta_get "$TARGET_META" worktree)
+      send_task_ids=$(secondmate_child_task_ids "$send_sm_home" 2>/dev/null) || send_source_ok=false
+    fi
+    if [ "$send_source_ok" = true ]; then
+      send_matched_tasks=$(printf '%s\n' "$send_task_ids" |
+        python3 -c "$FM_SEND_TASK_MENTIONS_PY" "$TASK_HEADER_ID" "$RESOLVE_ANSWER_TEXT") || send_source_ok=false
+    fi
+    if [ "$send_source_ok" = false ]; then
+      send_bundle_reason="the existing tasks of $TARGET_TASK_ID (its home's state/*.meta and data/backlog.md) could not be read, so the request cannot be checked against them; restore that lookup or pass --bulk-reconcile"
+    elif [ -n "$send_matched_tasks" ]; then
+      send_bundle_reason="references multiple existing tasks in $TARGET_TASK_ID ($send_matched_tasks); send one fm-send per task (--task <id>) or pass --bulk-reconcile"
+    fi
+  fi
+  if [ -n "$send_bundle_reason" ]; then
+    "$SCRIPT_DIR/fm-guard-event.sh" send-secondmate-single-task deny --rule single-task --task "$TARGET_TASK_ID" --source-ok "$send_source_ok" 2>/dev/null || true
+    echo "error: marked secondmate request to $TARGET_TASK_ID refused: $send_bundle_reason" >&2
+    exit 1
+  fi
+  "$SCRIPT_DIR/fm-guard-event.sh" send-secondmate-single-task allow --rule single-task --task "$TARGET_TASK_ID" --cleared-by proceed 2>/dev/null || true
+}
+
 if [ -n "$TARGET_SELECTOR" ] && [ -n "$TARGET_META" ] && [ "$(fm_meta_get "$TARGET_META" kind)" = secondmate ]; then
   MARK_FROM_FIRSTMATE=1
   TARGET_TASK_ID=$(fm_send_id_from_meta "$TARGET_META")
@@ -972,11 +1103,10 @@ fm_send_feed_resolved_holds() { # <answer-text>
 # error with the attempted resolution attached.
 
 if [ "${1:-}" = "--key" ] && [ "$END_OF_OPTIONS" = 0 ]; then
-  [ -z "$FIRE_AND_FORGET_ID" ] ||
-    {
-      echo "error: --fire-and-forget cannot accompany --key" >&2
-      exit 1
-    }
+  if [ -n "$FIRE_AND_FORGET_ID" ] || [ -n "$TASK_HEADER_ID" ] || [ "$BULK_RECONCILE" = 1 ]; then
+    echo "error: --fire-and-forget, --task, and --bulk-reconcile cannot accompany --key" >&2
+    exit 1
+  fi
   case "$*" in
   *--resolve-key*)
     echo "error: --resolve-key cannot accompany --key; answering a decision requires a text answer" >&2
@@ -1022,60 +1152,6 @@ else
   # The pre-marker answer text, kept for the closing resolved note so the
   # durable ledger records the plain answer without marker or corr bytes.
   RESOLVE_ANSWER_TEXT=$MESSAGE
-  if [ "$MARK_FROM_FIRSTMATE" = 1 ] && [ -n "$FIRE_AND_FORGET_ID" ]; then
-    fm_message_mark_from_firstmate "$MESSAGE" MESSAGE
-    MESSAGE="${FM_FROMFIRST_MARK}delivery=${FIRE_AND_FORGET_ID} ${MESSAGE#"$FM_FROMFIRST_MARK"}"
-    FM_SEND_IDEMPOTENT=1
-  elif [ "$MARK_FROM_FIRSTMATE" = 1 ]; then
-    # Reuse an existing correlation id for recovery resends; otherwise create a
-    # durable parent expectation before delivery. Transport success never
-    # resolves that expectation (see fm-pending-reply-lib.sh).
-    existing_corr_explicit=0
-    if [ "${FM_PENDING_REPLY_EXISTING_CORR+x}" = x ]; then
-      existing_corr_explicit=1
-      existing_corr=$FM_PENDING_REPLY_EXISTING_CORR
-    else
-      existing_corr=$(fm_pending_reply_extract_corr "$MESSAGE")
-    fi
-    if [ -n "$existing_corr" ] &&
-      fm_pending_reply_corr_reusable "$STATE" "$existing_corr" "$TARGET_TASK_ID"; then
-      PENDING_REPLY_CORR=$existing_corr
-    else
-      if [ "$existing_corr_explicit" = 1 ]; then
-        echo "error: explicitly requested pending-reply correlation '${existing_corr:-empty}' is not reusable for $TARGET_TASK_ID; refusing to mint a replacement correlation" >&2
-        exit 1
-      fi
-      if [ -z "$TARGET_TASK_ID" ]; then
-        echo "error: cannot create pending-reply expectation without a resolvable secondmate task id" >&2
-        exit 1
-      fi
-      PENDING_REPLY_CORR=$(fm_pending_reply_create "$FM_HOME" "$STATE" "$TARGET_TASK_ID" "$MESSAGE") ||
-        {
-          echo "error: failed to create parent pending-reply expectation for $TARGET_TASK_ID" >&2
-          exit 1
-        }
-      PENDING_REPLY_CREATED=1
-    fi
-    fm_pending_reply_embed_corr "$MESSAGE" "$PENDING_REPLY_CORR" MESSAGE
-    if [ "$PENDING_REPLY_CREATED" != 1 ] &&
-      fm_pending_reply_delivery_attempt_unresolved "$STATE" "$PENDING_REPLY_CORR"; then
-      if [ "$TARGET_BACKEND" = remote ]; then
-        if ! fm_pending_reply_reset_known_undelivered "$STATE" "$PENDING_REPLY_CORR"; then
-          echo "error: pending-reply delivery for $TARGET_TASK_ID could not be reset for an idempotent remote resend of correlation $PENDING_REPLY_CORR" >&2
-          exit 1
-        fi
-      else
-        echo "error: pending-reply delivery for $TARGET_TASK_ID is unresolved; refusing to resend correlation $PENDING_REPLY_CORR" >&2
-        exit 1
-      fi
-    fi
-    if ! fm_pending_reply_prepare_delivery "$STATE" "$PENDING_REPLY_CORR"; then
-      [ "$PENDING_REPLY_CREATED" != 1 ] ||
-        fm_pending_reply_discard_undelivered "$STATE" "$PENDING_REPLY_CORR" || true
-      echo "error: failed to durably prepare pending-reply delivery for $TARGET_TASK_ID" >&2
-      exit 1
-    fi
-  fi
   # Data-plane selection (see the header): text addressed to a task selector
   # resolved through this home's metadata rides the inbox plane, unless it is
   # a LOCAL harness-native invocation that must reach the harness's own parser
@@ -1100,6 +1176,65 @@ else
       \$*) [ "$TARGET_HARNESS" = codex ] || INBOX_PLANE=1 ;;
       *) INBOX_PLANE=1 ;;
       esac
+    fi
+  fi
+  if [ -n "$TASK_HEADER_ID" ] && [ "$INBOX_PLANE" = 0 ]; then
+    echo "error: --task binds a steering-inbox record, but this send is typed straight into the endpoint (an explicit backend target, a slash command, or a codex \$skill) and writes no record; drop --task or send inbox text to a task selector. Nothing was sent." >&2
+    exit 1
+  fi
+  if [ "$MARK_FROM_FIRSTMATE" = 1 ] && [ -n "$FIRE_AND_FORGET_ID" ]; then
+    fm_send_single_task_guard
+    fm_message_mark_from_firstmate "$MESSAGE" MESSAGE
+    MESSAGE="${FM_FROMFIRST_MARK}delivery=${FIRE_AND_FORGET_ID} ${MESSAGE#"$FM_FROMFIRST_MARK"}"
+    FM_SEND_IDEMPOTENT=1
+  elif [ "$MARK_FROM_FIRSTMATE" = 1 ]; then
+    # Reuse an existing correlation id for recovery resends; otherwise create a
+    # durable parent expectation before delivery. Transport success never
+    # resolves that expectation (see fm-pending-reply-lib.sh).
+    existing_corr_explicit=0
+    if [ "${FM_PENDING_REPLY_EXISTING_CORR+x}" = x ]; then
+      existing_corr_explicit=1
+      existing_corr=$FM_PENDING_REPLY_EXISTING_CORR
+    else
+      existing_corr=$(fm_pending_reply_extract_corr "$MESSAGE")
+    fi
+    if [ -n "$existing_corr" ] &&
+      fm_pending_reply_corr_reusable "$STATE" "$existing_corr" "$TARGET_TASK_ID"; then
+      PENDING_REPLY_CORR=$existing_corr
+    elif [ "$existing_corr_explicit" = 1 ]; then
+      echo "error: explicitly requested pending-reply correlation '${existing_corr:-empty}' is not reusable for $TARGET_TASK_ID; refusing to mint a replacement correlation" >&2
+      exit 1
+    elif [ -z "$TARGET_TASK_ID" ]; then
+      echo "error: cannot create pending-reply expectation without a resolvable secondmate task id" >&2
+      exit 1
+    fi
+    fm_send_single_task_guard
+    if [ -z "$PENDING_REPLY_CORR" ]; then
+      PENDING_REPLY_CORR=$(fm_pending_reply_create "$FM_HOME" "$STATE" "$TARGET_TASK_ID" "$MESSAGE" "$BULK_RECONCILE" "$TASK_HEADER_ID") ||
+        {
+          echo "error: failed to create parent pending-reply expectation for $TARGET_TASK_ID" >&2
+          exit 1
+        }
+      PENDING_REPLY_CREATED=1
+    fi
+    fm_pending_reply_embed_corr "$MESSAGE" "$PENDING_REPLY_CORR" MESSAGE
+    if [ "$PENDING_REPLY_CREATED" != 1 ] &&
+      fm_pending_reply_delivery_attempt_unresolved "$STATE" "$PENDING_REPLY_CORR"; then
+      if [ "$TARGET_BACKEND" = remote ]; then
+        if ! fm_pending_reply_reset_known_undelivered "$STATE" "$PENDING_REPLY_CORR"; then
+          echo "error: pending-reply delivery for $TARGET_TASK_ID could not be reset for an idempotent remote resend of correlation $PENDING_REPLY_CORR" >&2
+          exit 1
+        fi
+      else
+        echo "error: pending-reply delivery for $TARGET_TASK_ID is unresolved; refusing to resend correlation $PENDING_REPLY_CORR" >&2
+        exit 1
+      fi
+    fi
+    if ! fm_pending_reply_prepare_delivery "$STATE" "$PENDING_REPLY_CORR"; then
+      [ "$PENDING_REPLY_CREATED" != 1 ] ||
+        fm_pending_reply_discard_undelivered "$STATE" "$PENDING_REPLY_CORR" || true
+      echo "error: failed to durably prepare pending-reply delivery for $TARGET_TASK_ID" >&2
+      exit 1
     fi
   fi
   if [ "$INBOX_PLANE" = 1 ] && [ "$TARGET_BACKEND" = remote ]; then
@@ -1147,6 +1282,7 @@ else
     remote_completion_unknown=0
     REMOTE_SEND_ARGS=("$TARGET_REMOTE_ID" "$MESSAGE")
     [ -z "$FIRE_AND_FORGET_ID" ] || REMOTE_SEND_ARGS+=(fire-and-forget)
+    [ -z "$TASK_HEADER_ID" ] || REMOTE_SEND_ARGS+=("--task=$TASK_HEADER_ID")
     # Each transport attempt is bounded by FM_SEND_REMOTE_BUDGET seconds.
     # fm_run_timed's 124 means the attempt was killed at the bound with remote
     # completion unknown - the enqueue may have landed - so it exits through
@@ -1165,6 +1301,13 @@ else
         fm-remote-secondmate-control.sh send "${REMOTE_SEND_ARGS[@]}" </dev/null || remote_rc=$?
     fi
     fm_lock_release "$REMOTE_META_LOCK"
+    if [ "$remote_rc" -eq 5 ]; then
+      if [ -n "$PENDING_REPLY_CORR" ] && fm_pending_reply_delivery_attempt_unresolved "$STATE" "$PENDING_REPLY_CORR"; then
+        fm_pending_reply_mark_delivery_unknown "$STATE" "$PENDING_REPLY_CORR" || true
+      fi
+      echo "error: steer not sent to remote secondmate $TARGET_REMOTE_ID: this exact request already has a remote inbox record bound to a different --task than ${TASK_HEADER_ID:-none}. That record stays as it was delivered and any reply expectation is kept; resend with the original --task binding. Nothing new was written." >&2
+      exit 1
+    fi
     if [ "$remote_rc" -ne 0 ] && [ "$remote_completion_unknown" -eq 1 ]; then
       if [ -n "$FIRE_AND_FORGET_ID" ]; then
         echo "error: fire-and-forget steer to remote secondmate $TARGET_REMOTE_ID is unconfirmed (delivery-id=$FIRE_AND_FORGET_ID); retry only with the same delivery id" >&2
@@ -1271,10 +1414,10 @@ else
     fi
     if [ "${FM_SEND_IDEMPOTENT:-0}" = 1 ]; then
       INBOX_RECORD=$(fm_task_inbox_write_idempotent "$STATE" "$INBOX_TASK_ID" "$MESSAGE" \
-        "${FIRE_AND_FORGET_ID:+fire-and-forget}") || inbox_write_rc=$?
+        "${FIRE_AND_FORGET_ID:+fire-and-forget}" "$TASK_HEADER_ID") || inbox_write_rc=$?
     else
       INBOX_RECORD=$(fm_task_inbox_write "$STATE" "$INBOX_TASK_ID" "$MESSAGE" \
-        "${FIRE_AND_FORGET_ID:+fire-and-forget}") || inbox_write_rc=$?
+        "${FIRE_AND_FORGET_ID:+fire-and-forget}" "$TASK_HEADER_ID") || inbox_write_rc=$?
     fi
     if [ "${inbox_write_rc:-0}" -ne 0 ]; then
       fm_lock_release "$INBOX_META_LOCK"

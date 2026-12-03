@@ -33,6 +33,12 @@
 # Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo> [--shape squash]] [--herdr-lab]
 #        fm-brief.sh <task-id> <repo-name> --scout [--base-branch <branch>] [--herdr-lab]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
+#        fm-brief.sh --render-launch <brief-path>
+#   Ship and scout scaffolds keep data/<task-id>/brief.md compact (< 4 KB) with
+#   only task-specific sections; bin/fm-spawn.sh and `--render-launch` expand the
+#   fixed worker rules and mode Definition of done from bin/fm-brief-contract-lib.sh.
+#   The `Brief format: compact-v1` line under `# Setup` is what marks a brief as
+#   compact; a brief without it is a legacy pre-split brief and renders unchanged.
 #   --scout writes the scout contract instead: the deliverable is a report at
 #   data/<task-id>/report.md (no branch, no push, no PR) and the worktree is scratch.
 #   It offers the Lavish review loop only when `fm-bootstrap.sh lavish-compatible`
@@ -207,28 +213,8 @@ esac
 . "$SCRIPT_DIR/fm-dod-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
 . "$SCRIPT_DIR/fm-role-lib.sh"
-PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
-IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
-   Use \`$PAUSED_VERB: {why}\` - distinct from \`blocked:\` - when deliberately waiting for work or an external condition expected to clear on its own, including your own validation round.
-   Before ending your turn with your own background shell or monitor still running, or before waiting on your own pipeline run or a long foreground command, append \`$PAUSED_VERB [at=<epoch>]: {job and completion condition}\` to the status file.
-   Name what you are waiting for and what will let you resume; do not repeat the declaration on every poll.
-   Do not declare active implementation or reasoning as a wait.
-   Firstmate may still raise one first-sight alert; the declared wait then uses the existing long recheck cadence instead of repeated possible-wedge alarms.
-   When you know when the wait clears, include \`until <YYYY-MM-DDTHH:MMZ>\` (UTC) for a recheck at that time.
-   Follow the resolution rule below when the wait clears, then resume the task.
-   Use \`blocked:\` only for a concrete prerequisite firstmate must supply, never because a command or read wait exceeded your own time budget.
-   Run long lint and test commands in the background through \`python3 $SCRIPT_DIR/fm-duration.py run <stable-command-key> -- <command...>\`, preserving stdout and stderr in task-local logs.
-   Use stable keys: \`lint.full.whole\` for canonical lint, \`test.<script-path>\` for an individual suite, and \`no-mistakes.<step>\` for a wrapped pipeline drive call (the helper records imported per-step durations apart from it, under its own \`no-mistakes-step.<step>\` namespace, and they never set a limit); do not combine unrelated commands or scopes into one key.
-   The helper scopes every key to the repository you run it in, so keep the short keys and never add a repository name yourself.
-   The helper owns measured limits and explicit cold-start fallbacks; consult its \`--help\` rather than inventing a ceiling.
-   Only that helper may append the owning home's duration table and file repeated-timeout work through its backlog wrapper outside your task directory; do not hand-write those records.
-   Judge continued work by output growth and cumulative process-tree CPU time, not by how long your read waits.
-   A self-imposed read wait ending is never a failure or stop reason: retain the running job and reattach until its actual result arrives.
-   The helper stops a command only at a true extreme: 15 minutes with no output and no process-tree CPU progress, or 6 hours wall clock overall; a \`no-mistakes.<step>\` key is exempt from the no-progress stop, because its client waits quietly on the shared daemon, and keeps only the 6 hour stop. Measured p99 x 3 (once the helper holds five samples for that key on this host) is only a slower_than_usual report line and never stops work that keeps making progress; an explicit bound you set yourself stays authoritative.
-   A command run under that helper records its own timeout automatically, so never record it again by hand; use \`python3 $SCRIPT_DIR/fm-duration.py timeout <stable-command-key> <elapsed-ms> --event-id <unique-occurrence-id>\` only for a real limit that stopped a command outside the helper; a read wait of your own that expired while the command continues is not a timeout, so record nothing for it.
-   Reuse the occurrence id when retrying a recording and never change the running command's result to a failure.
-   The second timeout for that key automatically files owned backlog work with its measured lower bounds (for the repository's registered project when it has one, else for firstmate), and a recurrence after that work closes files new work; an expired read wait of your own never files work. Report the concrete repair obligation, never a final \`blocked: timeout\`.
-EOF
+# shellcheck source=bin/fm-brief-contract-lib.sh
+. "$SCRIPT_DIR/fm-brief-contract-lib.sh"
 
 resolve_directory_input() {
   local name=$1 path=$2 resolved
@@ -256,6 +242,21 @@ else
 fi
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 case "$CONFIG" in /*) ;; *) CONFIG="$PWD/$CONFIG" ;; esac
+
+if [ "${1:-}" = "--render-launch" ]; then
+  [ "$#" -eq 2 ] && [ -n "${2:-}" ] || {
+    echo "usage: fm-brief.sh --render-launch <brief-path>" >&2
+    exit 1
+  }
+  [ -f "$2" ] && [ -r "$2" ] || {
+    echo "error: --render-launch brief is not readable: $2" >&2
+    exit 1
+  }
+  FM_BRIEF_SCRIPT_DIR="$SCRIPT_DIR" fm_brief_render_worker_contract "$2" "" "$STATE" "$DATA" "$CONFIG" "$FM_ROOT"
+  exit $?
+fi
+PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
+
 KIND=ship
 HERDR_LAB=0
 NO_PROJECTS=0
@@ -378,13 +379,6 @@ if [ "$KIND" = ship ]; then
     echo "error: --shape applies only with --forge gerrit, where the worker publishes the change itself" >&2
     exit 1
   fi
-  # A Forgejo project's pull requests are handled with tea, so the ship brief's
-  # forge-CLI rule names it instead of gh-axi; every other forge keeps gh-axi.
-  if [ "$FORGE" = forgejo ]; then
-    FORGE_RULE_LINE="Use tea for Forgejo operations and chrome-devtools-axi for browser operations."
-  else
-    FORGE_RULE_LINE="Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations."
-  fi
 elif [ "$FORGE_SET" -eq 1 ] || [ "$SHAPE_SET" -eq 1 ]; then
   echo "error: --forge and --shape apply only to ship briefs; a scout delivers a report and a secondmate charter is not a delivery contract" >&2
   exit 1
@@ -411,6 +405,10 @@ if [ "$UPSTREAM_CONSENT_SET" -eq 1 ]; then
     echo "error: --upstream-consent requires a non-empty <host>/<owner>/<repo> value" >&2
     exit 1
   }
+  if [ "$MODE" = local-only ]; then
+    echo "error: --upstream-consent authorizes a publication that local-only never performs; drop it" >&2
+    exit 1
+  fi
   fm_role_scope_valid "$UPSTREAM_CONSENT" || {
     echo "error: --upstream-consent must be <host>/<owner>/<repo> (got '$UPSTREAM_CONSENT')" >&2
     exit 1
@@ -462,7 +460,6 @@ if ! git check-ref-format --branch "$BRANCH" >/dev/null 2>&1; then
   echo "error: --branch-prefix and task id must form a valid git branch (got '$BRANCH')" >&2
   exit 1
 fi
-printf -v BRANCH_Q '%q' "$BRANCH"
 
 # A review brief names the record of the reviewed work by the absolute path of
 # that task's durable brief, so the reviewer never has to locate or guess it.
@@ -529,11 +526,6 @@ BRIEF="$DATA/$ID/brief.md"
 [ -e "$BRIEF" ] && { echo "error: $BRIEF already exists" >&2; exit 1; }
 mkdir -p "$DATA/$ID"
 
-ASK_USER_BLOCK=
-if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
-  ASK_USER_BLOCK=$(fm_ask_user_escalation_block "$DATA" "$ID")
-fi
-
 shell_quote() {
   printf "'"
   printf '%s' "$1" | sed "s/'/'\\\\''/g"
@@ -541,26 +533,9 @@ shell_quote() {
 }
 
 STATUS_FILE=$(shell_quote "$STATE/$ID.status")
-# The worker's status command: the sanctioned capped append always carries the
-# line (bin/fm-status-append.sh owns the size bound, and
-# docs/configuration.md "Status log size bounds" the reason), then the opt-in fleet
-# ledger (docs/fleet-ledger.md) records it at once, costing one file test when the
-# flag is absent. A host without that flag, such as a remote second mate's, runs only
-# the append; the watcher capture is the backstop. A refused append (exit 75) skips
-# the ledger and says why on stderr.
 STATUS_APPEND="$(shell_quote "$FM_ROOT/bin/fm-status-append.sh") $STATUS_FILE \"{state} [at=<epoch>]: {one short line}\" && { [ ! -e $(shell_quote "$CONFIG/fleet-ledger") ] || $(shell_quote "$FM_ROOT/bin/fm-fleet-ledger.sh") appended $(shell_quote "$CONFIG") $STATUS_FILE >/dev/null 2>&1 || true; }"
 INBOX_DIR=$(shell_quote "$STATE/$ID.inbox")
 
-# The receive-and-ack half of the steering-inbox contract, included in every
-# scaffold kind. The record format, doorbell line, and re-ring ladder are
-# owned by bin/fm-task-inbox-lib.sh. The doorbell names the inbox as
-# "$FM_TASK_INBOX", which bin/fm-spawn.sh exports into every launch; the full
-# path here remains the fallback for a worker launched without that export.
-# The doorbell itself is self-describing, so this section is reinforcement
-# for the natural-checkpoint habit, not the only carrier of the instruction.
-# config/wait-no-turns (docs/configuration.md) adds the line that a waiting
-# worker does not poll the inbox: checkpoint checks happen during active work,
-# so waiting still spends no turns.
 IFS= read -r -d '' INBOX_SECTION <<EOF || true
 # Firstmate instruction inbox
 Firstmate steers you through durable message files in $INBOX_DIR.
@@ -571,31 +546,6 @@ if [ -e "$CONFIG/wait-no-turns" ]; then
   INBOX_SECTION+="Do not poll or list the inbox while waiting; a waiting instruction rings."$'\n'
 fi
 INBOX_SECTION=${INBOX_SECTION%$'\n'}
-
-# How a crewmate or scout waits. Every model turn resends the whole context, so
-# a wait must cost no turns: a decision wait ends the turn, and an external
-# wait sleeps in one bounded blocking shell command sized to the harness.
-# Emitted only when config/wait-no-turns is present.
-IFS= read -r -d '' WAIT_SECTION <<'EOF' || true
-# Waiting
-Every turn you take resends your whole context, so a wait must cost no turns.
-After you append `needs-decision:` or `blocked:`, end your turn at once: do not check the inbox, the status file, or anything else, because the answer arrives as a terminal message that starts your next turn.
-Wait on anything external - a pipeline gate, PR checks, a heavy-test slot - with ONE blocking shell command that returns when the state changes: `no-mistakes axi run` or `respond` with `--wait`, `gh pr checks <pr> --watch`, or `until <condition>; do sleep 30; done` for anything else.
-Never spend turns on `sleep` followed by a status check, and never background a command in order to poll it.
-In Claude Code that `until` loop in a single Bash call is the sanctioned foreground wait: when the harness refuses a sleep-then-check command and points you at backgrounding instead, reissue the wait as the loop rather than accepting the background.
-Bound that command by what your harness lets one command run: in Pi pass the bash tool a `timeout` of at most 2700 seconds, because Pi sets none by default; in Claude Code pass the Bash tool its maximum `timeout` of 600000 ms, because its default is 2 minutes; in Codex keep waiting on a still-running command with empty `write_stdin` polls of up to 300000 ms; elsewhere pass your shell tool its largest timeout and assume at most 10 minutes.
-Give any `--wait` a duration a little under that bound.
-When the bound passes with nothing changed, run the same blocking command again, with no status check in between.
-Long lint and test commands still run in the background under the measured-command instructions above; reattaching to such a job with one blocking read is waiting, not polling, and this waiting mode does not override their progress-based lifetime.
-When that bound or a tool's own read wait passes, the still-running job has not failed: reattach to it, never stop because of it, and never arm a guessed deadline as a substitute for observing completion.
-The one exception is `respond`: it sent its answer before it began waiting, so reattach with `no-mistakes axi run --wait` instead, and never send the same `respond` again, because it would answer whichever gate parks next without you reading it.
-A wait your shell can watch this way needs no `paused:` line, except your own pipeline run, a long foreground command, or your own validation round, which you declare once just before its blocking hold: append `paused:` once just before its first blocking command, then stay in the command, and never append it again as you reissue that command.
-EOF
-WAIT_SECTION=${WAIT_SECTION%$'\n'}
-WAIT_BLOCK=
-if [ -e "$CONFIG/wait-no-turns" ]; then
-  WAIT_BLOCK="$WAIT_SECTION"$'\n\n'
-fi
 
 if [ "$KIND" = secondmate ]; then
 SECONDMATE_PROJECTS=""
@@ -703,33 +653,7 @@ REPO=${POS[1]}
 # resolver validates this location against the registry before routing.
 DISPATCH_PROJECT=$(python3 "$SCRIPT_DIR/fm-dispatch-project.py" scaffold "$FM_HOME" "${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}" "$REPO") || exit 1
 
-if [ "$HERDR_LAB" -eq 1 ]; then
-HERDR_LAB_HELPER=$(shell_quote "$FM_ROOT/bin/fm-herdr-lab.sh")
-# shellcheck disable=SC2016  # single quotes are deliberate: these lines are literal brief text whose backtick-wrapped $(...) and "$HERDR_LAB_SESSION" snippets must reach the reading agent verbatim, not expand at scaffold time; only the '"$VAR"' break-outs interpolate.
-HERDR_SECTION=$(printf '%s\n' \
-'# Herdr isolation - HARD SAFETY CONTRACT' \
-'This brief was explicitly scaffolded with `--herdr-lab` because the task will drive Herdr lifecycle behavior.' \
-'On Herdr 0.7.3 the API socket is not relocatable by `HERDR_CONFIG_PATH`, `XDG_CONFIG_HOME`, or `HOME`.' \
-'A named non-`default` session plus an explicit `--session <name>` Herdr option on every call is the only viable local isolation.' \
-'' \
-'For tmux-based lab primaries, `bin/fm-lab-home.sh` owns the short private socket directory; do not place `TMUX_TMPDIR` under the lab home or worktree.' \
-'Use `LAB_HOME_HELPER='"$(shell_quote "$FM_ROOT/bin/fm-lab-home.sh")"'`, then `LAB_TMUX_DIR=$("$LAB_HOME_HELPER" tmux-dir "$FM_HOME")` and launch tmux with `TMUX_TMPDIR="$LAB_TMUX_DIR"`.' \
-'Your single EXIT cleanup trap must kill only the server addressed through that `TMUX_TMPDIR`, call `"$LAB_HOME_HELPER" teardown "$FM_HOME"`, and call the Herdr teardown below; do not install a second trap that replaces either cleanup.' \
-'' \
-'1. Set `HERDR_LAB_HELPER='"$HERDR_LAB_HELPER"'` and generate the session name with `HERDR_LAB_SESSION=$("$HERDR_LAB_HELPER" name '"$ID"')`.' \
-'   Install the combined EXIT cleanup before provisioning, then provision only with `"$HERDR_LAB_HELPER" provision "$HERDR_LAB_SESSION"`.' \
-'2. Run every task-specific non-lifecycle Herdr command through `"$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" <arguments...>`.' \
-'   The helper supplies the required `--session "$HERDR_LAB_SESSION"` as a Herdr option, before any `--` delimiter; `HERDR_SESSION` alone is never accepted as isolation.' \
-'3. Teardown only through `"$HERDR_LAB_HELPER" teardown "$HERDR_LAB_SESSION"`.' \
-'   It re-checks refuse-default immediately before stop and again immediately before delete, and fails closed on ambiguity.' \
-'4. If an experiment requires a deliberate mid-run session stop, use only `"$HERDR_LAB_HELPER" stop "$HERDR_LAB_SESSION"`; it performs the same immediate refuse-default check.' \
-'5. Forbidden commands: direct `herdr server stop`, every other server-global operation such as `herdr server live-handoff` or reload/update operations, direct `herdr session stop`, direct `herdr session delete`, and any Herdr call scoped only by ambient or inline `HERDR_SESSION`.' \
-'6. The helper records the live default session before provisioning and verifies the identical fleet state after teardown.' \
-'   A missing, stopped, or changed default session is a hard tripwire failure, never a cleanup warning to ignore.' \
-'' \
-'Never bypass the helper, even for a read-only lifecycle probe or cleanup after failure.' \
-'The captain fleet uses the running `default` session.')
-else
+if [ "$HERDR_LAB" -eq 0 ]; then
 IFS= read -r -d '' HERDR_SECTION <<'EOF' || true
 # Herdr lifecycle declaration - NOT ENABLED
 **HARD SAFETY GATE:** this scaffold cannot inspect the task text filled in above.
@@ -762,43 +686,6 @@ Egress needs: []
 EOF
 TASK_SECTION=${TASK_SECTION%$'\n'}
 
-# One shared string keeps the ship and scout infrastructure rule identical.
-# Rule 2 governs file edits, so it does not prohibit pool administration.
-# The secondmate charter deliberately omits this rule because a secondmate
-# legitimately allocates and returns slots for crewmates in its own home.
-IFS= read -r -d '' SHARED_INFRA_RULE <<'EOF' || true
-7. Never administer infrastructure that every lane shares. Two things are shared:
-   - The `no-mistakes` daemon - one instance serving every lane/home, so stopping, restarting, or
-     updating it kills other lanes' in-flight pipeline runs; only firstmate manages the daemon.
-     Before you append `blocked:` about the pipeline, run `no-mistakes daemon status` and
-     `no-mistakes axi status`. If the daemon socket refuses connections or is missing, append
-     `blocked [at=<epoch>]: {the daemon error}` and stop even when the local run record still says running or
-     fixing, because that record can be stale after the daemon exits. A run record failed with a
-     daemon error is also a real block.
-     Only after ruling out socket refusal, if the run is still running or fixing, reattach and keep
-     going. A drive-call error, timeout, slow read, or generic unreachability is NOT a daemon error:
-     the daemon accepts `respond` immediately and runs the round in the background, so a killed or
-     timed-out call was only waiting for a read while the run kept working.
-   - The worktree pool your own worktree came from, and the repository every lane's worktree
-     shares. Never create, remove, return, prune, move, or reassign a worktree or pool slot, and
-     never write into a sibling slot's directory. Rule 2 does not cover this: removing a worktree
-     is administration rather than an edit outside your directory, and it lands on lanes that are
-     running right now. The act is the rule and commands are only examples of it - `treehouse`
-     get/return/remove/prune, the equivalent operations on any other worktree provider or runtime
-     backend, and `git worktree add|remove|move|prune`. A slot that looks unused is not evidence
-     that it is free, and returning your own worktree is firstmate's job at cleanup, not yours.
-   The task copy is the isolation: do not create a second worktree inside it; a project flow requiring its own task worktree must create it outside the slot.
-   If you genuinely need a second checkout, another slot, or the daemon touched, append
-   `blocked [at=<epoch>]: {what you need}` and stop; firstmate arranges it.
-EOF
-SHARED_INFRA_RULE=${SHARED_INFRA_RULE%$'\n'}
-
-# One shared string keeps the ship and scout process-budget rule identical.
-# The kernel counts the user's whole process table, so one runaway scratch tree
-# starves every lane; bin/fm-proc-budget.sh owns the budget, this is the one
-# line that reaches ad-hoc scripts no runner wraps.
-SHARED_PROC_BUDGET_RULE="9. Run any shim, lab, or measurement script through \`$(shell_quote "$FM_ROOT/bin/fm-proc-budget.sh") -- <command...>\`: a runaway process tree then stops at its own limit instead of starving every lane of fork. When the task requires a memory stop, use \`$(shell_quote "$FM_ROOT/bin/fm-proc-budget.sh") --memory-kib <limit-in-KiB> -- <command...>\` (see the wrapper header for supported hosts and failure statuses)."
-
 if [ -n "$BASE_BRANCH" ]; then
   SETUP_BASE="You are in a disposable git worktree of $REPO, at a detached HEAD on a clean copy of its base branch.
 Base branch: $BASE_BRANCH"
@@ -806,102 +693,24 @@ else
   SETUP_BASE="You are in a disposable git worktree of $REPO, at a detached HEAD on a clean default branch."
 fi
 
-# Private services outlive the worker that started them: a launchd agent
-# survives reboots and restarts its daemon after every kill, so teardown cannot
-# prove custody of what it leaves running (fm-teardown.sh Fix 3 is the backstop,
-# this rule is the first line). Shared by the ship and scout scaffolds only; a
-# secondmate charter has its own lifecycle.
-IFS= read -r -d '' PRIVATE_SERVICE_RULE <<'EOF' || true
-8. Stop every private service you start. A private service is any daemon, server, or watcher that
-   only your task needs, including a `no-mistakes` home whose `NO_MISTAKES_HOME` sits inside your
-   worktree: that home installs its own launchd agent that keeps running and restarts after a kill
-   or a reboot. Before you append a `__PAUSED_VERB__`, `blocked`, `needs-decision`, `done`, or `failed`
-   line that ends your turn, stop each one and name it in that status line. Stop a launchd agent
-   with `launchctl bootout gui/$(id -u)/<label>` once its `--root` is confirmed to be inside your
-   worktree. Never use `no-mistakes daemon stop` for this: it stops the shared daemon (rule 7).
-EOF
-PRIVATE_SERVICE_RULE=${PRIVATE_SERVICE_RULE%$'\n'}
-PRIVATE_SERVICE_RULE=${PRIVATE_SERVICE_RULE//__PAUSED_VERB__/$PAUSED_VERB}
-
-# Explicit task markers avoid depending on the library's name/project/path
-# heuristics; bin/fm-task-docker-lib.sh owns attribution. FM_TASK_ID is exported
-# by bin/fm-spawn.sh.
-IFS= read -r -d '' DOCKER_MARKER_RULE <<'EOF' || true
-10. Mark every Docker object you start with your task id, so teardown removes it with your task:
-   pass `--label fm.task=$FM_TASK_ID` to `docker run`, `docker create`, `docker network create`, and
-   `docker volume create`. In Compose, add `fm.task: ${FM_TASK_ID}` to every service's labels and to
-   the labels of every declared network and volume. Use `docker compose -p "$FM_TASK_ID"` only when
-   the exact task id is a valid Compose project name: lowercase letters, digits, hyphens and
-   underscores, starting with a lowercase letter or digit. Do not substitute a task-id prefix.
-   For Supabase, use an isolated task-local `supabase/config.toml` with `project_id` set to the exact
-   task id, then run `supabase start` from that task-local project. Never edit or start the shared
-   project's Supabase configuration; configure the project id in the file, not a command-line flag.
-   A container with no task marker, no name starting with your task id (followed by - or _), and no
-   Compose project in your worktree cannot be attributed to you and outlives your task. Remove what
-   you finish with as you go; teardown only catches what is left, and never touches another task's stacks.
-EOF
-DOCKER_MARKER_RULE=${DOCKER_MARKER_RULE%$'\n'}
-DOCKER_MARKER_RULE+="
-   Start the stack through \`$(shell_quote "$FM_ROOT/bin/fm-stack-start.sh") -- <start command...>\`, which refuses with exit 75 while the disk holds less than the free-disk floor; on 75 free space on the volume and start again, never loop on it."
-
 if [ "$KIND" = scout ]; then
-if "$SCRIPT_DIR/fm-bootstrap.sh" lavish-compatible >/dev/null 2>&1; then
-  LAVISH_LINE='If your deliverable is a visual artifact the captain will review and iterate on, use the lavish-axi rule: arm your board with bin/fm-procevent-lavish.sh arm <artifact.html> --for <task-id>; never run lavish-axi poll yourself. Re-arm with the reply after each nonterminal round to acknowledge it, route the board feedback through your steering inbox, write needs-decision [key=board-review] with the live board URL when the captain owes a decision, and stop at session_ended or an empty End without re-arming - acknowledge that final round with bin/fm-procevent.sh handled <source-id> <sequence> to conclude and retire your board.'
+if [ "$HERDR_LAB" -eq 1 ]; then
+  HERDR_BRIEF_BLOCK=
+  HERDR_LIFECYCLE_LINE='Herdr lifecycle: enabled'
 else
-  LAVISH_LINE='Lavish is unavailable (lavish-axi is missing or below its supported version floor), so deliver your findings as a text report without Lavish, even for a visual deliverable.'
+  HERDR_BRIEF_BLOCK=$'\n'"$HERDR_SECTION"$'\n'
+  HERDR_LIFECYCLE_LINE='Herdr lifecycle: disabled'
 fi
 cat > "$BRIEF" <<EOF
 $DISPATCH_PROJECT
 
-You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.
-
 $TASK_SECTION
-
-$HERDR_SECTION
-
+$HERDR_BRIEF_BLOCK
 # Setup
 $SETUP_BASE
-This is a SCOUT task: the deliverable is a written report, not a PR.
-The worktree is your laboratory - install, run, edit, and make scratch commits freely; all of it is discarded at teardown.
-The report is the only thing that survives, so anything worth keeping must be in it.
-
-# Rules
-1. Never push to any remote and never open a PR.
-2. Stay inside this worktree; the only files you may write outside it are the report and the status file below.
-3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations.
-4. Report status by appending one line:
-   \`$STATUS_APPEND\`
-   States: working, needs-decision, blocked, $PAUSED_VERB, done, failed.
-   Substitute \`<epoch>\` with the current Unix time in seconds - run \`date +%s\` and write the number it printed; a stamp that is not plain digits records no time at all.
-   Each append wakes firstmate, so report sparingly: only phase changes a supervisor
-   would act on and the needs-decision/blocked/paused/done/failed states. No step-by-step
-   FYI progress lines; firstmate reads your pane for that.
-   Whenever you mention a PR anywhere - a status line, your terminal, a summary - write its full
-   https:// URL exactly as the forge printed it, never a bare number such as "PR 108"; firstmate
-   copies that URL from your line rather than assembling one.
-$CREWMATE_PAUSE_INSTRUCTIONS
-5. If you hit the same non-timeout prerequisite obstacle twice, append \`blocked [at=<epoch>]: {why}\` and stop; firstmate will help.
-   Timeout and elapsed-read events follow the measured-command instructions above, not this stop rule.
-6. If a decision belongs to a human (product choices, destructive actions),
-   append \`needs-decision [at=<epoch>]: {summary of options}\` and stop. Firstmate will reply with the decision.
-   Report readiness while any choice or blocker key remains open through its keyed \`needs-decision\` or \`blocked\` line, including the report path and inventory. Never follow it with \`done:\` or \`failed:\`: terminal scout status retires open keys in the existing fold.
-   Firstmate owns the durable hold/transfer or exact-key resolution. Its reply normally records that action; when an operational blocker or wait clears WITHOUT a firstmate reply, append \`resolved [at=<epoch>]: {how it cleared}\` yourself (same \`[key=<slug>]\` if you opened it with one) as you resume.
-$SHARED_INFRA_RULE
-$PRIVATE_SERVICE_RULE
-$SHARED_PROC_BUDGET_RULE
-$DOCKER_MARKER_RULE
-
-$WAIT_BLOCK$INBOX_SECTION
-
-# Definition of done
-Write your findings to \`$DATA/$ID/report.md\`.
-The report must stand alone: what you did, what you found, the evidence (commands run, output, file:line references), and what you recommend.
-$LAVISH_LINE
-Before reporting the findings ready, read \`$FM_ROOT/.agents/skills/captain-hold-lifecycle/SKILL.md\` and inventory the whole report and any visual review for genuine unresolved captain choices. Include each choice and its options in the report, or explicitly state that none remain; route any unresolved choice or operational blocker through the existing keyed status protocol.
-Do not invoke the captain-hold mutation commands or write protected task metadata from this worker. Send the report path and complete semantic inventory to the supervising firstmate through the status protocol.
-When the report and inventory are ready and no choice or blocker keys remain open, append \`done [at=<epoch>]: report ready at $DATA/$ID/report.md; {one-line conclusion and inventory}\` to the status file and stop. This is a report-ready signal for owner review, not self-certified task completion. Otherwise send the report path and inventory in the still-open keyed status and stop without a terminal status.
-The supervising firstmate must review the complete report and visual surface, register any genuine captain calls through the existing hold path, and reconcile operational keys through their existing owner before attesting. The firstmate, in the authoritative \`FM_HOME\`, must run \`bin/fm-captain-hold.sh complete $ID <captain-held-task-id>...\`, or \`bin/fm-captain-hold.sh complete $ID --none\` only when its reviewed inventory is empty. This normal completion gate remains mandatory before treating the investigation as complete or tearing it down.
-If your findings reveal work that should ship (e.g. you reproduced a bug and the fix is clear), say so in the report; firstmate may promote this task in place, and you would then receive mode-specific ship instructions as a follow-up message.
+$FM_BRIEF_SCOUT_LINE
+$FM_BRIEF_COMPACT_FORMAT_LINE
+$HERDR_LIFECYCLE_LINE
 
 $DOD_TASK
 EOF
@@ -910,86 +719,44 @@ echo "scaffolded: $BRIEF (scout; replace {TASK}, {FIRSTMATE_SPEC}, and the task 
 exit 0
 fi
 
-# Ship task: shape Setup / Rule 1 by this task's explicit delivery mode, validated
-# above, and render the Definition of done from its single owner, bin/fm-dod-lib.sh,
-# which bin/fm-promote.sh renders too so a promoted scout receives the same contract.
-# The block opens with the fixed "Delivery contract: mode=<mode>" line that
-# bin/fm-spawn.sh checks against its own explicit --mode and the project's
-# registered forge before launching.
-case "$MODE" in
-  direct-PR)
-    SETUP2=""
-    ;;
-  local-only)
-    SETUP2=""
-    ;;
-  *)  # no-mistakes
-    SETUP2="
-2. Run \`no-mistakes doctor\`; if it reports the repo is not initialized here, run \`no-mistakes init\`."
-    ;;
-esac
-RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exit 1
-DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$BRIEF" "$RECONCILED_SOURCE_SHA256") || exit 1
+# Ship task: record the machine-checked delivery contract, ship branch, and
+# Herdr lifecycle setting in the compact brief (< 4 KB); bin/fm-spawn.sh and
+# `bin/fm-brief.sh --render-launch` render the full worker rules and mode-specific
+# Definition of done from bin/fm-brief-contract-lib.sh and bin/fm-dod-lib.sh.
+if [ "$HERDR_LAB" -eq 1 ]; then
+  HERDR_BRIEF_BLOCK=
+  HERDR_LIFECYCLE_LINE='Herdr lifecycle: enabled'
+else
+  HERDR_BRIEF_BLOCK=$'\n'"$HERDR_SECTION"$'\n'
+  HERDR_LIFECYCLE_LINE='Herdr lifecycle: disabled'
+fi
+CONTRACT_FORGE_WORDS=
+if [ "$FORGE" = gerrit ]; then
+  CONTRACT_FORGE_WORDS=' forge=gerrit shape=squash'
+elif [ "$FORGE" = forgejo ]; then
+  CONTRACT_FORGE_WORDS=' forge=forgejo'
+fi
+CONTRACT_CONSENT_WORDS=
+[ -z "$UPSTREAM_CONSENT" ] || CONTRACT_CONSENT_WORDS=" upstream-consent=$UPSTREAM_CONSENT"
+CONTRACT_RECONCILED_WORDS=
+[ -z "$RECONCILED_SOURCE_SHA256" ] || CONTRACT_RECONCILED_WORDS=" reconciled-source=$RECONCILED_SOURCE_SHA256"
+if [ "$MODE" = local-only ]; then
+  DELIVERY_CONTRACT_LINE="Delivery contract: mode=local-only$CONTRACT_RECONCILED_WORDS"
+else
+  DELIVERY_CONTRACT_LINE="Delivery contract: mode=$MODE$CONTRACT_FORGE_WORDS$CONTRACT_CONSENT_WORDS"
+fi
 
 cat > "$BRIEF" <<EOF
 $DISPATCH_PROJECT
 
-You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.
-
 $TASK_SECTION
-
-$HERDR_SECTION
-
+$HERDR_BRIEF_BLOCK
 # Setup
 $SETUP_BASE
-
-**Verify isolation before anything else.** Run \`pwd -P\` and \`git rev-parse --show-toplevel\`; both must resolve to the disposable task worktree you were launched in, such as a treehouse pool path or an Orca-managed worktree, not the primary checkout firstmate operates from.
-The path check is authoritative: \`git rev-parse --git-dir\` and \`git rev-parse --git-common-dir\` can help inspect the repo, but they do not prove you are outside the primary checkout.
-If the top-level path is the primary checkout or not the worktree you were launched in, STOP - do not branch or commit here - append \`blocked [at=<epoch>]: launched in primary checkout, not an isolated worktree\` to the status file and stop.
-
-1. First action: create your branch: \`git checkout -b $BRANCH_Q --\`
-   You already sit in a pool slot, which is itself a worktree. Do not create a second tree with \`scripts/git-stability/start_task_worktree.py\` from inside this slot; that nested worktree has no owner.
-   If a Vernant rule or guard demands a lifecycle manifest, or reports \`manifest_exists\` on a reused slot, do not create a second tree and do not wait without a route. Append exactly one blocked line: \`blocked [at=<epoch>] [key=slot-manifest]: firstmate, which route should this slot use - run the existing-slot provisioner, retire or replace the manifest, or accept the existing one?\` and stop. Never run start_task_worktree.py from this slot.$SETUP2
-
-# Rules
-$RULE1
-2. Keep project edits inside this worktree; keep proof and scratch output outside it, under \`$DATA/$ID/\` or a temporary directory.
-   Outside the worktree, write only that task material and the status and steering-inbox records authorized below.
-   Leave the worktree clean before reporting done.
-3. $FORGE_RULE_LINE
-4. Report status by appending one line:
-   \`$STATUS_APPEND\`
-   States: working, needs-decision, blocked, $PAUSED_VERB, done, failed.
-   Substitute \`<epoch>\` with the current Unix time in seconds - run \`date +%s\` and write the number it printed; a stamp that is not plain digits records no time at all.
-   Each append wakes firstmate, so report sparingly: only phase changes a supervisor
-   would act on (setup done, bug reproduced, fix implemented, validation passed) and the
-   needs-decision/blocked/paused/done/failed states. No step-by-step FYI progress lines;
-   firstmate reads your pane for that.
-   Whenever you mention a PR anywhere - a status line, your terminal, a summary - write its full
-   https:// URL exactly as the forge printed it, never a bare number such as "PR 108"; firstmate
-   copies that URL from your line rather than assembling one.
-   A mid-task \`working:\` line (including setup complete) is nonterminal: do not end the
-   turn after it; continue the same stage until a defined \`done:\` gate under Definition of done.
-$CREWMATE_PAUSE_INSTRUCTIONS
-5. If you hit the same non-timeout prerequisite obstacle twice, append \`blocked [at=<epoch>]: {why}\` and stop; firstmate will help.
-   Timeout and elapsed-read events follow the measured-command instructions above, not this stop rule.
-6. If a decision belongs above the implementation worker (product choices, destructive actions),
-   append \`needs-decision [at=<epoch>]: {summary of options}\` and stop. Firstmate will reply with the decision.
-$ASK_USER_BLOCK
-   Keep each unresolved choice or blocker on its keyed \`needs-decision\` or \`blocked\` status, including any ready-work pointer. Never follow it with \`done:\` or \`failed:\`: terminal ship status retires open keys in the existing fold.
-   Firstmate owns the durable hold/transfer or exact-key resolution. Its reply normally records that action; when an operational blocker or wait clears WITHOUT a firstmate reply, append \`resolved [at=<epoch>]: {how it cleared}\` yourself (same \`[key=<slug>]\` if you opened it with one) as you resume. Report terminal completion only after the pending keys and the selected delivery gates are settled.
-$SHARED_INFRA_RULE
-$PRIVATE_SERVICE_RULE
-$SHARED_PROC_BUDGET_RULE
-$DOCKER_MARKER_RULE
-
-$WAIT_BLOCK$INBOX_SECTION
-
-# Project memory
-A project's \`AGENTS.md\` or \`CLAUDE.md\` is loaded into every agent session in that project, so edit it only to correct information that is factually wrong - including information your own change made wrong - and never to add knowledge because it is missing.
-A correction edits only the wrong text: do not run \`$FM_ROOT/bin/fm-ensure-agents-md.sh\`, create either file, or add sections, headings, or pointers alongside it.
-
-$DOD
+$DELIVERY_CONTRACT_LINE
+Ship branch: $BRANCH
+$FM_BRIEF_COMPACT_FORMAT_LINE
+$HERDR_LIFECYCLE_LINE
 
 $DOD_TASK
 EOF

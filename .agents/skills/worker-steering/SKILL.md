@@ -14,4 +14,5 @@ When a steer answers an open keyed decision or blocker, pass `fm-send`'s `--reso
 A text steer to a task that has open keyed decisions must state its choice, `--resolve-key <key>` or `--answers-none`, or `fm-send` refuses and lists the open keys (rule: `bin/fm-send.sh` header, "Decision closure").
 
 For the parent-owned correlation, recovery, and escalation contract on marked secondmate requests, see `bin/fm-pending-reply-lib.sh`.
+Keep every marked parent-to-secondmate `fm-send` to a single task (`--task <task-id>` writes `task=<task-id>` in the inbox record header) and at or below `4096` bytes; `bin/fm-send.sh` refuses messages over `4096` bytes or referencing two or more existing task IDs in the target secondmate home unless `--bulk-reconcile` is explicitly passed for a reconciliation sweep.
 When the captain adds or changes an ask mid-task, append the captain's words without added speaker labels or direct address to that brief's `## Captain's intent` and relay those words to the worker; Firstmate build constraints stay in `## Firstmate spec` or the steer.

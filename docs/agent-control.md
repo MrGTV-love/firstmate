@@ -138,6 +138,7 @@ The [verification record](verification/runtime-backends.md#claude-background-tas
 3. **Record the note.**
    A ship or scout relaunch requires `--note`, because the replacement inherits the local copy but none of the conversation; the note is appended to the instructions it reads.
    A secondmate relaunch does not require one and never rewrites its standing charter.
+   For a compact brief, the control plane first checks the brief with that note appended against the task record, so a mismatch, or a note that adds a second unfenced `# Setup` heading, refuses while the old agent and its instructions are untouched; `fm_brief_relaunch_admission` in [`bin/fm-brief-contract-lib.sh`](../bin/fm-brief-contract-lib.sh) owns the checks.
 4. **Stop the old agent** through the `exit` verb, with its postcondition.
    Before the stop, a Claude replacement must pass the [Claude API key guard](configuration.md#claude-api-key-guard), so a relaunch whose replacement an Anthropic credential would reach refuses while the old agent and its instructions are untouched.
    The exit verb writes `state/<id>.control-exit` bound to the busy generation before it types the exit command.

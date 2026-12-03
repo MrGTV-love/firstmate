@@ -44,6 +44,7 @@
 #   at=<utc timestamp>
 #   delivery=fire-and-forget   present only when the re-ring ladder must ignore it
 #                              (it still gets one retry ring; see below)
+#   task=<task-id>             present when fm-send --task binds the record to one task
 #   --
 #   <exact message text; newlines are legal; a marked secondmate request keeps
 #    its from-firstmate marker and corr token verbatim in this body>
@@ -212,8 +213,8 @@ fm_task_inbox_lock_acquire() {  # <lock-path>
 
 # Write one record into the next sequence slot: temp-write, then atomic
 # rename. Prints the record path. Caller must hold .seq.lock.
-_fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode]
-  local dir=$1 text=$2 delivery_mode=${3:-} seq tmp rec status=0
+_fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode] [header-task-id]
+  local dir=$1 text=$2 delivery_mode=${3:-} header_task=${4:-} seq tmp rec status=0
   seq=$(fm_task_inbox_next_seq "$dir")
   rec="$dir/$seq.msg"
   tmp=$(mktemp "$dir/.staging.XXXXXX") || return 1
@@ -221,6 +222,7 @@ _fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode]
     printf 'schema=%s\n' "$FM_TASK_INBOX_SCHEMA"
     printf 'at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     [ "$delivery_mode" != fire-and-forget ] || printf 'delivery=fire-and-forget\n'
+    [ -z "$header_task" ] || printf 'task=%s\n' "$header_task"
     printf -- '--\n'
     printf '%s' "$text"
   } > "$tmp" || status=1
@@ -233,13 +235,13 @@ _fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode]
 
 # Durably enqueue one steer: temp-write, then atomic rename into the next
 # sequence slot. Prints the record path. Fails without a partial record.
-fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode]
-  local state=$1 task=$2 text=$3 delivery_mode=${4:-} dir lock rec status=0
+fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode] [header-task-id]
+  local state=$1 task=$2 text=$3 delivery_mode=${4:-} header_task=${5:-} dir lock rec status=0
   dir=$(fm_task_inbox_dir "$state" "$task")
   mkdir -p "$dir/handled" || return 1
   lock="$dir/.seq.lock"
   fm_task_inbox_lock_acquire "$lock" || return 1
-  rec=$(_fm_task_inbox_write_record_locked "$dir" "$text" "$delivery_mode") || status=1
+  rec=$(_fm_task_inbox_write_record_locked "$dir" "$text" "$delivery_mode" "$header_task") || status=1
   fm_lock_release "$lock"
   [ "$status" -eq 0 ] || return 1
   printf '%s' "$rec"
@@ -306,9 +308,24 @@ _fm_task_inbox_file_equals() {  # <file> <want-text>
   [ "$got" = "$2" ]
 }
 
+# The task=<task-id> header binding of one record, or empty when it has none.
+_fm_task_inbox_header_task() {  # <record-path>
+  local line
+  [ ! -d "$1" ] || return 1
+  {
+    while IFS= read -r line || [ -n "$line" ]; do
+      [ "$line" != -- ] || break
+      case "$line" in task=*) printf '%s' "${line#task=}"; break ;; esac
+    done
+  } 2>/dev/null < "$1" || return 1
+}
+
 # Durably enqueue one steer at most once: when a record with the exact same
 # body already exists - unhandled or already acknowledged in handled/ - no new
 # record is written and the existing record's path is printed instead.
+# An existing record bound to a different task= header is a conflict: the
+# enqueue fails with status 2 (any other failure is 1) rather than
+# acknowledging a request bound to another task.
 # This is the enqueue primitive for a transport that can fail with completion
 # unknown (the remote steer leg over ssh): the caller's safe recovery is to run
 # the same enqueue again, and this dedup is what makes the re-run land on the
@@ -317,8 +334,8 @@ _fm_task_inbox_file_equals() {  # <file> <want-text>
 # secondmate request embeds a per-request correlation token in its body. The
 # local plane keeps plain fm_task_inbox_write: its outcome is synchronous, so
 # a repeated identical local steer is a deliberate new instruction.
-fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mode]
-  local state=$1 task=$2 text=$3 delivery_mode=${4:-} dir lock cand have f rec='' frc brc status=0
+fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mode] [header-task-id]
+  local state=$1 task=$2 text=$3 delivery_mode=${4:-} header_task=${5:-} dir lock cand have have_task f rec='' frc brc status=0
   local _fm_task_inbox_skip_nul=1 _fm_task_inbox_cands
   _fm_task_inbox_cands=()
   dir=$(fm_task_inbox_dir "$state" "$task")
@@ -353,7 +370,18 @@ fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mod
         [ "$brc" -eq 0 ] || continue
       fi
       _fm_task_inbox_file_equals "$have" "$text" || continue
+      if ! have_task=$(_fm_task_inbox_header_task "$f"); then
+        [ "${f%/*}" = "$dir" ] || continue
+        f="$dir/handled/${f##*/}"
+        have_task=$(_fm_task_inbox_header_task "$f") || continue
+      fi
       [ ! -e "$dir/handled/${f##*/}" ] || f="$dir/handled/${f##*/}"
+      if [ "$have_task" != "$header_task" ]; then
+        printf 'error: inbox record %s already holds this exact request under a different task binding than %s\n' \
+          "$f" "${header_task:-none}" >&2
+        status=2
+        break
+      fi
       rec=$f
       break
     done
@@ -363,10 +391,10 @@ fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mod
     status=1
   fi
   if [ "$status" -eq 0 ] && [ -z "$rec" ]; then
-    rec=$(_fm_task_inbox_write_record_locked "$dir" "$text" "$delivery_mode") || status=1
+    rec=$(_fm_task_inbox_write_record_locked "$dir" "$text" "$delivery_mode" "$header_task") || status=1
   fi
   fm_lock_release "$lock"
-  [ "$status" -eq 0 ] || return 1
+  [ "$status" -eq 0 ] || return "$status"
   printf '%s' "$rec"
 }
 

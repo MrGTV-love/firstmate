@@ -309,3 +309,78 @@ secondmate_registry_validate_bindings() {
   fi
   return 0
 }
+
+# Print each existing child task id of a secondmate home once, one per line:
+# every state/<id>.meta stem and every id a data/backlog.md task row carries.
+# A task row is a `-` or `*` bullet with a checkbox (`[ ]`, `[x]`, `[X]`, `[~]`)
+# or a `**<id>** - ` lead, the rows bin/fm-fleet-snapshot.sh reads. A checkbox
+# row carries an `[id: <id>]` tag, a leading `[<id>]`, or a leading `<id>` that
+# ends the row or is followed by a spaced `-`, `:`, or ` (`. A row that opens with
+# ordinary prose names no task. Fails when the
+# home, or a source in it, cannot be read, so a caller never mistakes a failed
+# scan for a home with no tasks.
+# SECONDMATE_CHILD_TASK_IDS_END is the line that closes the list when it crosses
+# a transport that can cut output short; it is outside the task-id grammar.
+SECONDMATE_CHILD_TASK_IDS_END='#end-of-task-ids'
+secondmate_child_task_ids() {  # <secondmate-home>
+  local home=$1 dir f id meta_ids=''
+  [ -n "$home" ] && [ -d "$home" ] && [ -r "$home" ] && [ -x "$home" ] || return 1
+  for dir in "$home/state" "$home/data"; do
+    [ -e "$dir" ] || [ -L "$dir" ] || continue
+    [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ] || return 1
+  done
+  for f in "$home/state"/*.meta; do
+    [ -e "$f" ] || continue
+    id=${f##*/}
+    meta_ids+="${id%.meta}"$'\n'
+  done
+  f="$home/data/backlog.md"
+  if [ -e "$f" ] || [ -L "$f" ]; then
+    [ -f "$f" ] && [ -r "$f" ] || return 1
+  else
+    f=/dev/null
+  fi
+  FM_SECONDMATE_META_IDS=$meta_ids awk '
+    function emit(id) {
+      if (id != "" && !(id in seen)) { seen[id] = 1; print id }
+    }
+    BEGIN {
+      n = split(ENVIRON["FM_SECONDMATE_META_IDS"], metas, "\n")
+      for (i = 1; i <= n; i++) emit(metas[i])
+    }
+    {
+      sub(/\r$/, "")
+      bold = match($0, /^[-*][ \t]+\*\*[A-Za-z0-9_-][A-Za-z0-9._-]*\*\*[ \t]+-[ \t]/)
+      bold_len = RLENGTH
+      if (!bold && $0 !~ /^[-*][ \t]+\[[ xX~]\][ \t]/) next
+      tagged = 0
+      tags = $0
+      while (match(tags, /\[id(:[ \t]*|=)[A-Za-z0-9_-][A-Za-z0-9._-]*\]|[ \t(]id=[A-Za-z0-9_-][A-Za-z0-9._-]*/)) {
+        id = substr(tags, RSTART, RLENGTH)
+        bracketed = sub(/\]$/, "", id)
+        sub(/^.*id[:=][ \t]*/, "", id)
+        if (!bracketed) sub(/\.+$/, "", id)
+        emit(id)
+        tagged = 1
+        tags = substr(tags, RSTART + RLENGTH)
+      }
+      if (tagged) next
+      if (bold) {
+        id = substr($0, 1, bold_len)
+        sub(/^[-*][ \t]+\*\*/, "", id)
+        sub(/\*\*.*$/, "", id)
+        emit(id)
+        next
+      }
+      rest = $0
+      sub(/^[-*][ \t]+\[[ xX~]\][ \t]+/, "", rest)
+      if (match(rest, /^\[[A-Za-z0-9_-][A-Za-z0-9._-]*\]/)) {
+        id = substr(rest, 2, RLENGTH - 2)
+        if (id != "x" && id != "X") emit(id)
+      } else if (match(rest, /^[A-Za-z0-9_-][A-Za-z0-9._-]*/)) {
+        after = substr(rest, RLENGTH + 1)
+        if (after == "" || after ~ /^([ \t]+-[ \t]|:| \()/) emit(substr(rest, 1, RLENGTH))
+      }
+    }
+  ' "$f"
+}

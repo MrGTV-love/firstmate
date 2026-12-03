@@ -35,7 +35,8 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-backlog-receive.sh`  | Idempotently ingest one confined remote handoff outbox through tasks-axi             |
 | `fm-captain-hold.sh`     | Hold tasks for the captain, record the captain's answers, withdraw a hold a recorded captain ruling made moot, gate investigation completion, and report record divergence between the status log and the backlog |
 | `fm-decision-hold.sh`    | One-release compatibility shim mapping the retired decision commands onto fm-captain-hold.sh |
-| [`fm-brief.sh`](../bin/fm-brief.sh) | Scaffold ship (explicit `--mode`, plus the project's registered `--forge`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout; emitted ship/scout briefs own the private-service cleanup rule |
+| [`fm-brief.sh`](../bin/fm-brief.sh) | Scaffold ship (explicit `--mode`, plus the project's registered `--forge`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout; `--render-launch` prints the launch contract a compact ship/scout brief expands to |
+| [`fm-brief-contract-lib.sh`](../bin/fm-brief-contract-lib.sh) | Render the fixed ship/scout worker rules and mode definition of done from a compact brief into the launch brief; the rendered rules own the private-service cleanup rule |
 | [`fm-dod-lib.sh`](../bin/fm-dod-lib.sh) | Own ship/scout worker role scope, ship definitions of done, the [task Definition of Done](configuration.md#task-definition-of-done-ship-and-scout-briefs) scaffold and its fresh-spawn placeholder check, the named-head reachability gate on ship `done:` acceptance, the no-mistakes `--intent` contract, and the separate no-mistakes verification plan (`--verification-plan <brief>`) |
 | [`fm-brief-heading-lib.sh`](../bin/fm-brief-heading-lib.sh) | Shared brief-section and legacy captain-provenance reader |
 | [`fm-skill-pick.sh`](../bin/fm-skill-pick.sh) | Pick the project skill a ship or scout worker loads at launch ([operator contract](configuration.md#worker-skill-selection)) |
@@ -240,6 +241,6 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 
 [`fm-task-docker-lib.sh`'s header](../bin/fm-task-docker-lib.sh) owns object attribution, protected-stack precedence, volume safety, retry metadata, and the Docker call timeout.
 [`fm-teardown.sh`'s header](../bin/fm-teardown.sh) owns cleanup ordering, forced-descendant cleanup, reassigned-slot handling, prerequisites, failure/retry behavior, and the live-producer residual.
-The worker Docker instructions rendered by [`fm-brief.sh`](../bin/fm-brief.sh) own how ship and scout workers mark resources and isolate Supabase configuration.
+The worker Docker instructions rendered by [`fm-brief-contract-lib.sh`](../bin/fm-brief-contract-lib.sh) own how ship and scout workers mark resources and isolate Supabase configuration.
 
 [`tests/fm-teardown-docker.test.sh`](../tests/fm-teardown-docker.test.sh) provides portable regression coverage; [`tests/fm-task-docker-live-e2e.test.sh`](../tests/fm-task-docker-live-e2e.test.sh) checks the library against a real Docker daemon and declares its prerequisites through [`fm_live_gate`](../tests/lib.sh).

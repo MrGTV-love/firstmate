@@ -89,7 +89,7 @@ SH
   cat > "$fb/fake-ssh" <<'SH'
 #!/usr/bin/env bash
 cat > /dev/null
-printf '%s\n' "$*" >> "$FM_SSH_LOG"
+! printf '%s' "${@: -1}" | base64 -d | tr '\0' ' ' | grep -q ' task-ids ' || { echo '#end-of-task-ids'; exit 0; }; printf '%s\n' "$*" >> "$FM_SSH_LOG"
 exit "${FM_FAKE_SSH_RC:-0}"
 SH
   chmod +x "$fb/fake-ssh"
