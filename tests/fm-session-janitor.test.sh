@@ -380,20 +380,18 @@ test_stage2_close_pane_split_and_relaunch() {
   kill -0 "$bg_pid" 2>/dev/null || fail "background sleep process killed"
   kill "$split_pid" "$bg_pid" 2>/dev/null || true
 
-  local ko="s2-ko-$$-${TMP_ROOT##*.}"
-  J_OWNED_TMPS+=("/tmp/fm-$ko")
   # (d) CLOSE_PANE=0 leaves open shell + stage=exited .janitor-exit.
   workpair=$(j_git_worktree "$home" "p-keepopen" "b-keepopen")
   proj=${workpair%%$'\t'*} wt=${workpair#*$'\t'}
-  j_mk_task "$home" $ko ship idle "done [at=$OLD]: awaiting merge" -- \
+  j_mk_task "$home" s2-keepopen ship idle "done [at=$OLD]: awaiting merge" -- \
     "project=$proj" "worktree=$wt" "branch=b-keepopen" "pr=https://github.com/acme/w/pull/20" \
-    "endpoint_task_id=$ko" "mode=direct-PR" "yolo=off" "model=default" "effort=default" "tasktmp=$home/tmp-keepopen"
-  j_spawn_tmux_claude "$home" $ko "$wt" 1 0 fmses
+    "endpoint_task_id=s2-keepopen" "mode=direct-PR" "yolo=off" "model=default" "effort=default" "tasktmp=$home/tmp-keepopen"
+  j_spawn_tmux_claude "$home" s2-keepopen "$wt" 1 0 fmses
   out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_IDLE_JANITOR_CLOSE_PANE=0 "$REAP" reap) || fail "CLOSE_PANE=0 reap failed: $out"
-  j_expect_class "$out" $ko janitor-exited "CLOSE_PANE=0 stopped agent only"
-  j_assert_line "stage=exited" "$home/state/$ko.janitor-exit" "(d) janitor-exit stage=exited"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-$ko || fail "(d) pane must stay open"
+  j_expect_class "$out" s2-keepopen janitor-exited "CLOSE_PANE=0 stopped agent only"
+  j_assert_line "stage=exited" "$home/state/s2-keepopen.janitor-exit" "(d) janitor-exit stage=exited"
+  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-keepopen || fail "(d) pane must stay open"
 
   # (f) Semantic busy* (rendered grok-regex) with missing .busy-state & bound .janitor-exit refuses close-pane.
   j_mk_task "$home" s2-grok ship none "done [at=$OLD]: awaiting merge" -- \
@@ -421,18 +419,22 @@ test_stage2_close_pane_split_and_relaunch() {
   "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-grok || fail "(f) pane must stay open"
 
   # (e) Relaunch restores worker, updates spawn_gen & arms new busy-gen invalidating stale .janitor-exit.
-  mkdir -p "$home/.claude"
-  gen_old=$(sed -n 's/^spawn_gen=//p' "$home/state/$ko.janitor-exit")
+  mkdir -p "$home/.claude" "$lab/tasktmp"
+  # fm-spawn roots task scratch in /tmp; relaunch through a copy that keeps it inside this fixture.
+  j_mutate_bin_copy "$lab/rl" fm-spawn.sh \
+    'TASK_TMP="/tmp/fm-$ID"' "TASK_TMP=\"$lab/tasktmp/fm-\$ID\"" \
+    'LAUNCH_DIR="/tmp/fm-$ID+$LAUNCH_HOME_TOKEN"' "LAUNCH_DIR=\"$lab/tasktmp/fm-\$ID+\$LAUNCH_HOME_TOKEN\""
+  gen_old=$(sed -n 's/^spawn_gen=//p' "$home/state/s2-keepopen.janitor-exit")
   rc=0
-  out=$(HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" PATH="$J_TMUX_SHIM:$lab/agentbin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    "$ROOT/bin/fm-control.sh" $ko relaunch --note "post-janitor resume" 2>&1) || rc=$?
+  out=$(HOME="$home" CLAUDE_CONFIG_DIR="$home/.claude" PATH="$J_TMUX_SHIM:$lab/agentbin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    "$lab/rl/bin/fm-control.sh" s2-keepopen relaunch --note "post-janitor resume" 2>&1) || rc=$?
   expect_code 0 "$rc" "(e) post-janitor relaunch failed: $out"
-  gen_new=$(fm_meta_get "$home/state/$ko.meta" spawn_gen)
+  gen_new=$(fm_meta_get "$home/state/s2-keepopen.meta" spawn_gen)
   [ -n "$gen_new" ] && [ "$gen_new" != "$gen_old" ] || fail "(e) spawn_gen not updated on relaunch"
-  assert_present "$home/state/$ko.busy-gen" "(e) fresh busy-gen armed"
+  assert_present "$home/state/s2-keepopen.busy-gen" "(e) fresh busy-gen armed"
+  assert_present "$lab/tasktmp/fm-s2-keepopen" "(e) relaunch scratch stays inside the fixture"
   out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$REAP" janitor-scan) || fail "post-relaunch scan failed"
-  j_expect_class "$out" $ko janitor-keep "stale .janitor-exit invalidated by relaunch"
-  rm -rf -- "/tmp/fm-$ko" /tmp/fm-"$ko"+* 2>/dev/null || true
+  j_expect_class "$out" s2-keepopen janitor-keep "stale .janitor-exit invalidated by relaunch"
   pass "Stage 2 single-pane kill, split-pane/bg-job refusals, CLOSE_PANE=0, semantic busy close refusal, and relaunch work cleanly"
 }
 

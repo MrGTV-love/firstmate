@@ -22,15 +22,11 @@ J_TMUX_SHIM=""
 J_AGENT_BIN=""
 J_AGENT_C=""
 J_REAL_TMUX=""
-J_OWNED_TMPS=()
 
 j_cleanup_all() {
   if [ -n "${J_TMUX_SOCKET:-}" ] && [ -n "${J_REAL_TMUX:-}" ]; then
     "$J_REAL_TMUX" -L "$J_TMUX_SOCKET" kill-server >/dev/null 2>&1 || true
   fi
-  for _j_owned in ${J_OWNED_TMPS[@]+"${J_OWNED_TMPS[@]}"}; do
-    [ -n "$_j_owned" ] && rm -rf -- "$_j_owned"
-  done
   fm_test_cleanup
 }
 
@@ -307,22 +303,25 @@ conn.close()
 PY
 }
 
-# Build a disposable bin/ copy under <dest>, apply one literal single-fault
-# mutation to <rel-file>, and abort loudly if the target text did not match once.
-j_mutate_bin_copy() {  # <dest-bin> <rel-file> <old> <new>
-  local dest=$1 rel=$2 old=$3 new=$4
+# Build a disposable bin/ copy under <dest>, apply literal replacements to
+# <rel-file>, and abort loudly if any target text did not match once.
+j_mutate_bin_copy() {  # <dest-bin> <rel-file> <old> <new> [<old> <new>...]
+  local dest=$1 rel=$2
   rm -rf "$dest"
   mkdir -p "$dest"
   cp -R "$ROOT/bin" "$dest/"
-  python3 - "$dest/bin/$rel" "$old" "$new" <<'PY'
+  shift 2
+  python3 - "$dest/bin/$rel" "$@" <<'PY'
 import sys
-path, old, new = sys.argv[1:4]
+path, pairs = sys.argv[1], sys.argv[2:]
 text = open(path, encoding="utf-8").read()
-count = text.count(old)
-if count != 1:
-    sys.stderr.write(f"mutation error in {path}: expected 1 match for {old!r}, got {count}\n")
-    sys.exit(2)
-open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+for old, new in zip(pairs[::2], pairs[1::2]):
+    count = text.count(old)
+    if count != 1:
+        sys.stderr.write(f"mutation error in {path}: expected 1 match for {old!r}, got {count}\n")
+        sys.exit(2)
+    text = text.replace(old, new, 1)
+open(path, "w", encoding="utf-8").write(text)
 PY
 }
 
@@ -387,6 +386,13 @@ SH
 j_idle_shell() {  # <fifo-path>
   mkfifo "$1"
   bash -c 'exec 3<> "$1"; read -r -u 3 _x' _ "$1" </dev/null >/dev/null 2>&1 &
+  printf '%s\n' "$!"
+}
+
+# Prints the pid of a pane shell that holds one background shell job.
+j_shell_with_job() {  # <fifo-path>
+  mkfifo "$1"
+  bash -c 'bash -c '\''exec 3<> "$1"; read -r -u 3 _x'\'' _ "$1" & wait' _ "$1" </dev/null >/dev/null 2>&1 &
   printf '%s\n' "$!"
 }
 

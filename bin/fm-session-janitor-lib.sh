@@ -159,7 +159,7 @@ fm_janitor_frozen_blocked() {  # <home> <state> <data> <id>
 
 # Read-only no-mistakes SQLite activity check for a worker worktree.
 # Return codes:
-#   0  active run executing, including any running CI step -> keep
+#   0  active run executing, any running CI step, or a non-green latest CI marker -> keep
 #   1  idle (no DB, no matching live run, or valid held-green waiting on merge)
 #   2  unreadable, corrupt, symlinked DB, or branch/repo ambiguity -> fail closed
 fm_janitor_nm_branch_active() {  # <worktree> [meta-branch] [meta-project]
@@ -189,6 +189,7 @@ fm_janitor_nm_branch_active() {  # <worktree> [meta-branch] [meta-project]
   }
   out=$("$py_bin" - "$db" "$wt" "$common_dir" "$branch" "$meta_project" <<'PY' 2>&1
 import os
+import re
 import sqlite3
 import stat
 import sys
@@ -236,6 +237,47 @@ try:
 finally:
     os.close(fd)
 
+MARKER_RE = re.compile(
+    r"CI checks passed|no CI checks reported - still monitoring|no CI checks reported yet|checks failed|issues detected|CI checks running"
+)
+
+def last_marker(text):
+    if not text:
+        return None
+    found = None
+    for line in str(text).splitlines():
+        m = MARKER_RE.search(line)
+        if m:
+            found = line.strip()
+    return found
+
+def is_green_marker(line):
+    return ("checks passed" in line) or ("no CI checks reported - still monitoring" in line)
+
+def read_ci_log_markers(log_path):
+    if not log_path:
+        return None, True
+    if os.path.islink(log_path):
+        return None, False
+    if not os.path.exists(log_path):
+        return None, True
+    try:
+        lfd = os.open(log_path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None, False
+    try:
+        lst = os.fstat(lfd)
+        if not stat.S_ISREG(lst.st_mode):
+            return None, False
+        with os.fdopen(lfd, "r", encoding="utf-8", errors="replace") as fh:
+            lfd = -1
+            return last_marker(fh.read()), True
+    except OSError:
+        return None, False
+    finally:
+        if lfd >= 0:
+            os.close(lfd)
+
 conn = None
 try:
     # measured: value=2 date=2026-12-02 host=Mac-Studio.local margin=354.8x (10 live state.sqlite mode=ro schema, repos, and runs reads: p50 3.558ms, max 5.638ms)
@@ -261,6 +303,10 @@ try:
 
     run_cols = {r["name"] for r in conn.execute("PRAGMA table_info(runs)")}
     no_ci_col = "ci_ready_no_ci" if "ci_ready_no_ci" in run_cols else "0 AS ci_ready_no_ci"
+
+    step_cols = {r["name"] for r in conn.execute("PRAGMA table_info(step_results)")}
+    log_col = "log_path" if "log_path" in step_cols else "'' AS log_path"
+    act_col = "last_activity" if "last_activity" in step_cols else "'' AS last_activity"
 
     live_rows = conn.execute(
         f"SELECT id, repo_id, branch, status, worktree_dir, ci_ready_at, {no_ci_col}, ci_rerun_state, awaiting_agent_since, pr_url "
@@ -307,7 +353,7 @@ try:
         sys.exit(3)
 
     steps = conn.execute(
-        "SELECT step_name, status FROM step_results WHERE run_id = ?",
+        f"SELECT step_name, status, {act_col}, {log_col} FROM step_results WHERE run_id = ?",
         (run["id"],),
     ).fetchall()
     if not steps:
@@ -317,6 +363,18 @@ try:
     for s in steps:
         if s["status"] not in ("completed", "skipped"):
             print(f"nm-active: run {run['id']} step {s['step_name']} status={s['status']}")
+            sys.exit(3)
+
+    for s in steps:
+        if s["step_name"] != "ci":
+            continue
+        log_m, log_ok = read_ci_log_markers((s["log_path"] or "").strip())
+        if not log_ok:
+            print(f"nm-active: run {run['id']} unreadable/symlinked ci log_path")
+            sys.exit(3)
+        tails = [m for m in (last_marker(s["last_activity"]), log_m) if m]
+        if not all(is_green_marker(m) for m in tails):
+            print(f"nm-active: run {run['id']} ci marker not green")
             sys.exit(3)
 
     if int(run["ci_ready_no_ci"] or 0) != 1 and not any(s["step_name"] == "ci" for s in steps):
@@ -430,6 +488,18 @@ fm_janitor_tmux_window_all_panes_shell_only() {  # <target> <meta>
   fm_mp_pane_agent_gone "$meta"
 }
 
+# Reads the tree fm_mp_pane_agent_gone just loaded: only the pane shell, or the
+# pane shell, its `treehouse get` launcher, and that launcher's one subshell.
+fm_janitor_pane_tree_has_no_jobs() {
+  local comm
+  [ "${#FM_MP_TREE_PIDS[@]}" -ne 1 ] || return 0
+  [ "${#FM_MP_TREE_PIDS[@]}" -eq 3 ] \
+    && [ "${FM_MP_TREE_PARENTS[1]}" = "${FM_MP_TREE_PIDS[0]}" ] \
+    && [ "${FM_MP_TREE_PARENTS[2]}" = "${FM_MP_TREE_PIDS[1]}" ] || return 1
+  comm=$(ps -o comm= -p "${FM_MP_TREE_PIDS[1]}" 2>/dev/null | tr -d '[:space:]') || return 1
+  [ "${comm##*/}" = treehouse ]
+}
+
 fm_janitor_endpoint_shell_only() {  # <backend> <target> <meta>
   local backend=$1 target=$2 meta=$3
   fm_backend_source "$backend" || return 1
@@ -438,7 +508,7 @@ fm_janitor_endpoint_shell_only() {  # <backend> <target> <meta>
     herdr)
       fm_backend_herdr_target_observable "$target" || return 1
       [ "$(fm_backend_herdr_pane_presence_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" = present ] || return 1
-      fm_mp_pane_agent_gone "$meta"
+      fm_mp_pane_agent_gone "$meta" && fm_janitor_pane_tree_has_no_jobs
       ;;
     *) return 1 ;;
   esac

@@ -904,13 +904,30 @@ test_state_hygiene_refresh_lock_protocol() {
   rbin="$w/copy"
   mkdir -p "$rbin"
   cp -R "$ROOT/bin" "$rbin/"
-  printf '#!/usr/bin/env bash\nprintf "%%s|%%s\\n" "$*" "$FM_STATE_OVERRIDE" >> "%s"\n' "$w/refresh.log" > "$rbin/bin/fm-home-summary-refresh.sh"
+  printf '#!/usr/bin/env bash\nprintf "%%s|%%s|%%s|%%s\\n" "$*" "$FM_HOME" "${FM_STATE_OVERRIDE:-}" "${FM_DATA_OVERRIDE:-}" >> "%s"\n' "$w/refresh.log" > "$rbin/bin/fm-home-summary-refresh.sh"
   chmod +x "$rbin/bin/fm-home-summary-refresh.sh"
   out=$(run_reap_script "$rbin/bin/fm-tier1-reap.sh" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) \
     || fail "state-hygiene apply with pending marker failed: $out"
   assert_absent "$w/home/state/.home-summary.json.dead1" "unlocked summary temp removed"
   assert_present "$w/refresh.log" "pending refresh was not re-triggered after the lock release"
-  assert_contains "$(cat "$w/refresh.log")" "--detach|$w/home/state" "refresh re-run targets the swept state dir"
+  assert_contains "$(cat "$w/refresh.log")" "--detach|$w/home|$w/home/state|$w/home/data" "refresh re-run targets the swept state dir"
+
+  # A state override outside the home keeps the supplied roots; another swept home resolves its own.
+  mkdir -p "$w/ext-state" "$w/sm/state" "$w/sm/data"
+  printf 'sm\n' > "$w/sm/.fm-secondmate-home"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$(cd "$w/home" && pwd -P)" > "$w/sm/.fm-secondmate-parent"
+  printf -- '- sm - mate (home: %s; scope: a; projects: p1; added 2026-11-01)\n' "$w/sm" > "$w/home/data/secondmates.md"
+  for out in "$w/ext-state" "$w/sm/state"; do
+    : > "$out/.home-summary-refresh.pending"
+    printf '{}\n' > "$out/.home-summary.json.dead2"
+    set_age_secs "$out/.home-summary.json.dead2" 3600
+  done
+  rm -f "$w/refresh.log"
+  out=$(FM_HOME="$w/home" FM_STATE_OVERRIDE="$w/ext-state" FM_DATA_OVERRIDE="$w/home/data" \
+    FM_TIER1_UID=999 FM_TIER1_TMPDIR="$w/tmp" FM_TIER1_PS_CMD="printf 'init\n'" FM_TIER1_LSOF_CMD="printf 'n/unrelated\n'" \
+    bash "$rbin/bin/fm-tier1-reap.sh" --bucket state-hygiene --apply 2>&1) || fail "external state apply failed: $out"
+  assert_contains "$(cat "$w/refresh.log")" "--detach|$w/home|$w/ext-state|$w/home/data" "supplied roots preserved for an external state dir"
+  assert_contains "$(cat "$w/refresh.log")" "--detach|$(cd "$w/sm" && pwd -P)||" "another swept home resolves its own roots"
   pass "state-hygiene never reclaims a published refresh lock and re-triggers a refresh left pending behind its hold"
 }
 

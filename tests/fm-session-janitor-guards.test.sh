@@ -55,6 +55,104 @@ test_herdr_pane_closure_and_foreign_lease_isolation() {
   pass "Stage 2 closes a shell-only Herdr pane and a foreign lease skips only its own task"
 }
 
+test_herdr_pane_with_background_shell_job_stays_open() {
+  local home spid out
+  home=$(j_make_home herdr-job)
+  mk_exited_herdr "$home" t-job p-2
+  spid=$(j_shell_with_job "$home/job.fifo")
+  J_SHELL_PIDS+=("$spid")
+  fm_test_wait_until --while-alive "$spid" -- sh -c 'ps -axo ppid= | tr -d " " | grep -qx "$1"' _ "$spid" \
+    || fail "background shell job did not start"
+  J_SHELL_PIDS+=("$(ps -axo pid=,ppid= | awk -v p="$spid" '$2 == p { print $1 }')")
+  j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-2 "$spid"
+  out=$(PATH="$home/hbin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    "$REAP" reap) || fail "reap with a background shell job failed: $out"
+  assert_absent "$home/hstate/closed" "a pane holding a background shell job must stay open"
+  j_assert_line "stage=exited" "$home/state/t-job.janitor-exit" "receipt stays exited"
+  pass "a background shell job vetoes Herdr pane closure"
+}
+
+test_pane_tree_job_proof_admits_only_the_launcher_chain() {
+  local fake="$TMP_ROOT/fake-ps" meta="$TMP_ROOT/fake-ps.meta" shape rows want rc
+  mkdir -p "$fake"
+  cat > "$fake/ps" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  '-axo pid=,ppid=') printf '%b' "$FAKE_PS_ROWS" ;;
+  '-o comm= -p 20') printf '%s\n' "$FAKE_PS_SECOND" ;;
+  '-o args= -p 20') [ "$FAKE_PS_SECOND" = treehouse ] && printf 'treehouse get\n' || printf '%s\n' "$FAKE_PS_SECOND" ;;
+  *) printf 'bash\n' ;;
+esac
+SH
+  chmod +x "$fake/ps"
+  : > "$meta"
+  while IFS='|' read -r shape want second rows; do
+    rc=0
+    (
+      # shellcheck source=bin/fm-idle-reap-lib.sh
+      . "$ROOT/bin/fm-idle-reap-lib.sh"
+      fm_mp_pane_pid() { printf '10'; }
+      export FAKE_PS_ROWS="$rows" FAKE_PS_SECOND="$second"
+      PATH="$fake:$PATH"
+      fm_mp_pane_agent_gone "$meta" && fm_janitor_pane_tree_has_no_jobs
+    ) || rc=1
+    expect_code "$want" "$rc" "pane tree shape '$shape'"
+  done <<'EOF'
+lone shell|0|bash|10 1\n
+launcher chain|0|treehouse|10 1\n20 10\n30 20\n
+background job|1|bash|10 1\n20 10\n
+job beside launcher|1|treehouse|10 1\n20 10\n30 10\n
+job inside subshell|1|treehouse|10 1\n20 10\n30 20\n40 30\n
+nested shells without launcher|1|bash|10 1\n20 10\n30 20\n
+EOF
+  pass "pane job proof admits only a lone shell or the treehouse launcher chain"
+}
+
+test_ci_running_marker_or_step_keeps_both_stages() {
+  local home out proj wt pair db shape steps stage id spid
+  home=$(j_make_home ci-marker)
+  # t-run is a live idle worker (Stage 1); t-ci has exited with a bound receipt (Stage 2).
+  mk_exited_herdr "$home" t-ci p-2
+  pair=$(j_git_worktree "$home" p-run b-run)
+  j_mk_task "$home" t-run ship idle "done [at=$OLD]: awaiting" -- \
+    "project=${pair%%$'\t'*}" "worktree=${pair#*$'\t'}" "branch=b-run" "pr=https://github.com/acme/w/pull/1"
+  spid=$(j_idle_shell "$home/shell.fifo")
+  J_SHELL_PIDS+=("$spid")
+  j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-2 "$spid"
+  db="$home/.no-mistakes/state.sqlite"
+  mkdir -p "$home/.no-mistakes"
+  printf 'CI checks passed\nCI checks running\n' > "$home/ci.log"
+  for shape in activity log step; do
+    case "$shape" in
+      activity) steps='[{"step":"ci","status":"completed","last_activity":"CI checks passed\nCI checks running"}]' ;;
+      log) steps="[{\"step\":\"ci\",\"status\":\"completed\",\"log_path\":\"$home/ci.log\"}]" ;;
+      step) steps='[{"step":"ci","status":"running","last_activity":"CI checks passed"}]' ;;
+    esac
+    for stage in exit close-pane; do
+      id=t-run
+      [ "$stage" = exit ] || id=t-ci
+      proj="$home/projects/p-run" wt="$home/wt-p-run-b-run"
+      [ "$id" = t-run ] || { proj="$home/projects/p-t-ci"; wt="$home/wt-p-t-ci-b-t-ci"; }
+      rm -f "$db"
+      j_seed_nm_sqlite "$db" "$proj" "$home/gate" "$(git -C "$wt" symbolic-ref --short HEAD)" running "2026-12-01T00:00:00Z" 0 "" NULL \
+        "https://github.com/acme/w/pull/1" "$steps"
+      out=$(
+        export HOME="$home" FM_HOME="$home" PATH="$home/hbin:$PATH"
+        # shellcheck source=bin/fm-idle-reap-lib.sh
+        . "$ROOT/bin/fm-idle-reap-lib.sh"
+        fm_janitor_classify "$home" "$home/state" "$home/data" "$id" "$stage"
+        printf '%s|%s' "$JANITOR_CLASS" "$JANITOR_REASON"
+      )
+      case "$out" in
+        'janitor-keep|nm-active:'*) ;;
+        *) fail "$shape marker must keep stage $stage, got $out" ;;
+      esac
+    done
+  done
+  assert_absent "$home/hstate/closed" "no pane closed while CI is running"
+  pass "a running CI step or a latest running CI marker keeps both janitor stages"
+}
+
 test_stale_receipt_and_grace_floor() {
   local home pair out
   home=$(j_make_home stale)
@@ -120,6 +218,9 @@ test_loading_janitor_preserves_lease_bookkeeping() {
 
 guards_cases=(
 test_herdr_pane_closure_and_foreign_lease_isolation
+test_herdr_pane_with_background_shell_job_stays_open
+test_pane_tree_job_proof_admits_only_the_launcher_chain
+test_ci_running_marker_or_step_keeps_both_stages
 test_stale_receipt_and_grace_floor
 test_locked_recheck_rejects_a_fresh_idle_turn
 test_loading_janitor_preserves_lease_bookkeeping

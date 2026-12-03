@@ -855,9 +855,12 @@ state_hygiene_acquire_producer_lock() { # <sdir>
 state_hygiene_release_producer_lock() { # <sdir>
   fm_lock_release "$1/.home-summary-refresh.lock" || true
   [ -e "$1/.home-summary-refresh.pending" ] || return 0
-  FM_HOME="${1%/*}" FM_STATE_OVERRIDE="$1" FM_DATA_OVERRIDE="${1%/*}/data" \
-    FM_CONFIG_OVERRIDE="${1%/*}/config" FM_PROJECTS_OVERRIDE="${1%/*}/projects" \
-    "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach >/dev/null 2>&1 || true
+  if [ "$1" = "$STATE_DIR" ]; then
+    FM_HOME="$FM_HOME_EFF" "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach >/dev/null 2>&1 || true
+  else
+    env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_PROJECTS_OVERRIDE \
+      FM_HOME="${1%/*}" "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach >/dev/null 2>&1 || true
+  fi
 }
 
 state_hygiene_check_candidate() { # <sdir> <entry> <min-age-secs>
