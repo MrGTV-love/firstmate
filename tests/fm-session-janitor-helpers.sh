@@ -384,11 +384,11 @@ SH
 
 # Prints the pid of a bash waiting for input on its own pseudo-terminal: a pane
 # shell with no agent and no children.
-j_idle_shell() {  # <path-prefix>
+j_idle_shell() {  # <path-prefix> [<shell-script> <script-arg>]
   python3 -I -c 'import os, pty, sys
 pid, fd = pty.fork()
 if pid == 0:
-    os.execvp("bash", ["bash", "-c", "read -r _x"])
+    os.execvp("bash", ["bash", "-c", sys.argv[2], "_", sys.argv[3]])
 with open(sys.argv[1] + ".tmp", "w") as out:
     out.write("%d\n" % pid)
 os.rename(sys.argv[1] + ".tmp", sys.argv[1])
@@ -398,7 +398,7 @@ while True:
             break
     except OSError:
         break
-os.waitpid(pid, 0)' "$1.pid" </dev/null >/dev/null 2>&1 &
+os.waitpid(pid, 0)' "$1.pid" "${2:-read -r _x}" "${3:-}" </dev/null >/dev/null 2>&1 &
   fm_test_wait_until --while-alive "$!" -- test -s "$1.pid" || return 1
   cat "$1.pid"
 }

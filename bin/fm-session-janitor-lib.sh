@@ -531,7 +531,9 @@ fm_janitor_shell_awaits_tty() {  # <shell-pid>
   case "$tty" in ''|'?'*) return 1 ;; esac
   case "$stat" in *+*) ;; *) return 1 ;; esac
   input=$(lsof -a -p "$pid" -d 0 -Fn 2>/dev/null </dev/null | sed -n 's/^n//p') || return 1
-  [ "$input" = "/dev/$tty" ]
+  [ "$input" = "/dev/$tty" ] || return 1
+  lsof -a -p "$pid" -d 0-999 -Fn 2>/dev/null </dev/null | sed -n 's/^n//p' |
+    awk -v t="/dev/$tty" '$0 != t { bad = 1 } END { exit (NR == 0 || bad) }'
 }
 
 fm_janitor_endpoint_shell_only() {  # <backend> <target> <meta>
