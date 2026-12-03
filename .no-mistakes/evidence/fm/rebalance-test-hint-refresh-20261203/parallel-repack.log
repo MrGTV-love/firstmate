@@ -1,0 +1,82 @@
+## determinism: three invocations of every parallel lane
+310ebde3679e55cedb245a80bbc7e9e0413d4172  -
+310ebde3679e55cedb245a80bbc7e9e0413d4172  -
+310ebde3679e55cedb245a80bbc7e9e0413d4172  -
+## locale independence
+5dfeeb8abb1a74159b9b6b34dfc3bf6d0230621d  -
+5dfeeb8abb1a74159b9b6b34dfc3bf6d0230621d  -
+## change hints: swap pi typecheck weight with the heaviest, and reorder rows
+-- lane 1
+1,6c1,7
+< tests/fm-captain-hold-lifecycle.test.sh
+< tests/fm-lint-report.test.sh
+< tests/fm-captain-hold-reconcile.test.sh
+< tests/fm-composer-lib.test.sh
+< tests/fm-arm-pretool-check.test.sh
+< tests/fm-lint-policy.test.sh
+---
+> tests/fm-pi-primary-types.test.sh
+> tests/fm-captain-hold-cleanup.test.sh
+> tests/fm-crew-state.test.sh
+> tests/fm-captain-hold-archive.test.sh
+> tests/fm-lint.test.sh
+> tests/fm-brief.test.sh
+> tests/fm-tmux-submit-busy.test.sh
+9,10c10
+< tests/fm-pi-primary-types.test.sh
+< tests/fm-transition-lib.test.sh
+---
+> tests/fm-ensure-agents-md.test.sh
+1
+-- lane 2
+1,4c1,5
+< tests/fm-lint.test.sh
+< tests/fm-captain-hold-cleanup.test.sh
+< tests/fm-crew-state.test.sh
+< tests/fm-captain-hold-archive.test.sh
+---
+> tests/fm-pr-merge.test.sh
+> tests/fm-captain-hold-sweep.test.sh
+> tests/fm-captain-hold-keyed-answers.test.sh
+> tests/fm-lint-slots.test.sh
+> tests/fm-backend-herdr.test.sh
+6,9c7,10
+< tests/fm-brief.test.sh
+< tests/fm-tmux-submit-busy.test.sh
+< tests/fm-spawn-batch.test.sh
+< tests/fm-send-strict.test.sh
+---
+> tests/fm-lint-policy.test.sh
+> tests/fm-send-popup-settle.test.sh
+> tests/fm-send-settle.test.sh
+> tests/fm-transition-lib.test.sh
+0
+-- lane 3
+1,5c1,5
+< tests/fm-pr-merge.test.sh
+< tests/fm-captain-hold-sweep.test.sh
+< tests/fm-captain-hold-keyed-answers.test.sh
+< tests/fm-lint-slots.test.sh
+< tests/fm-backend-herdr.test.sh
+---
+> tests/fm-captain-hold-lifecycle.test.sh
+> tests/fm-lint-report.test.sh
+> tests/fm-captain-hold-reconcile.test.sh
+> tests/fm-composer-lib.test.sh
+> tests/fm-arm-pretool-check.test.sh
+8,9c8,9
+< tests/fm-send-popup-settle.test.sh
+< tests/fm-send-settle.test.sh
+---
+> tests/fm-spawn-batch.test.sh
+> tests/fm-send-strict.test.sh
+11d10
+< tests/fm-ensure-agents-md.test.sh
+0
+FM_TEST_COVERAGE ok total=480 parallel=30 parallel_max_ms=2317833 parallel_imbalance_ms=630 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=242 serial_shards=19 serial_unhinted=0 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+exit=0
+       0
+      30
+lane 1 identical after row shuffle
+lane 2 identical after row shuffle
+lane 3 identical after row shuffle

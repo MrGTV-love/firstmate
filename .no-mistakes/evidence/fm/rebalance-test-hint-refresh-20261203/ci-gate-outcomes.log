@@ -1,0 +1,26 @@
+full run, all lanes success: gate exit=0
+parallel-1 failure: gate exit=1 ::error::tests-portable-parallel-1 finished failure | ::error::neither the PR changed behavior tests nor every full portable lane succeeded
+parallel-1 cancelled: gate exit=1 ::error::tests-portable-parallel-1 finished cancelled | ::error::neither the PR changed behavior tests nor every full portable lane succeeded
+parallel-1 skipped: gate exit=1 ::error::neither the PR changed behavior tests nor every full portable lane succeeded
+parallel-1 missing: gate exit=1 ::error::neither the PR changed behavior tests nor every full portable lane succeeded
+parallel-2 failure: gate exit=1 ::error::tests-portable-parallel-2 finished failure | ::error::neither the PR changed behavior tests nor every full portable lane succeeded
+parallel-2 cancelled: gate exit=1 ::error::tests-portable-parallel-2 finished cancelled | ::error::neither the PR changed behavior tests nor every full portable lane succeeded
+parallel-2 skipped: gate exit=1 ::error::neither the PR changed behavior tests nor every full portable lane succeeded
+parallel-2 missing: gate exit=1 ::error::neither the PR changed behavior tests nor every full portable lane succeeded
+parallel-3 failure: gate exit=1 ::error::tests-portable-parallel-3 finished failure | ::error::neither the PR changed behavior tests nor every full portable lane succeeded
+parallel-3 cancelled: gate exit=1 ::error::tests-portable-parallel-3 finished cancelled | ::error::neither the PR changed behavior tests nor every full portable lane succeeded
+parallel-3 skipped: gate exit=1 ::error::neither the PR changed behavior tests nor every full portable lane succeeded
+parallel-3 missing: gate exit=1 ::error::neither the PR changed behavior tests nor every full portable lane succeeded
+ci-gate needs parallel: tests-portable-parallel-1,tests-portable-parallel-2,tests-portable-parallel-3
+timing aggregate needs parallel: tests-portable-parallel-1,tests-portable-parallel-2,tests-portable-parallel-3
+required context name: CI gate
+nightly refresh permissions: {"contents"=>"read", "actions"=>"read"}
+## mutation: drop tests-portable-parallel-3 from ci-gate needs
+workflow test exit=1
+-:14:in `<main>': ci-gate must need every other job (RuntimeError)
+not ok - split PR/main CI predicates and CI gate
+## mutation: drop tests-portable-parallel-3 from the gate's full-lane loop
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+workflow test exit=1
+-:105:in `block in <main>': push with tests-portable-parallel-3 skipped: CI gate accepted {"pr-plan"=>"skipped", "test-coverage"=>"success", "invariants"=>"success", "lint-pr"=>"skipped", "tests-pr-changed"=>"skipped", "lint"=>"success", "cpu-pass-concurrency"=>"success", "tests-portable-parallel-1"
+not ok - split PR/main CI predicates and CI gate

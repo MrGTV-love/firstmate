@@ -1,0 +1,4 @@
+$ bash bin/fm-refresh-test-hints.sh --from-github --repo MrGTV-love/firstmate --runs 3   # tree: base
+error downloading fm-test-timing-herdr-1: HTTP 503: 503 Egress is over the account limit. (https://productionresultssa18.blob.core.windows.net/actions-results/8b920891-0880-88cc-9e7d-d0482dad1e2f/workflow-job-run-e932696d-47d9-59dd-8f97-e24d72c2ac22/artifacts/017337d28d7fffcf429146017faa53fc93ffc433e8423978a0a7dd9511dc2b58.zip?rscd=attachment%3B+filename%3D%22fm-test-timing-herdr-1.zip%22&rsct=application%2Fzip&se=2026-12-03T22%3A43%3A12Z&sig=PoO58E9REqFmQuhF4SbPOmuiLsjjDTv%2F%2BropDYblc80%3D&ske=2026-12-04T01%3A25%3A05Z&skoid=ca7593d4-ee42-46cd-af88-8b886a2f84eb&sks=b&skt=2026-12-03T21%3A25%3A05Z&sktid=398a6654-997b-47e9-b12b-9515b896b4de&skv=2025-11-05&sp=r&spr=https&sr=b&st=2026-12-03T22%3A33%3A07Z&sv=2025-11-05)
+fm-refresh-test-hints: failed to download timing artifacts for run 47207903066
+refresh_exit=2

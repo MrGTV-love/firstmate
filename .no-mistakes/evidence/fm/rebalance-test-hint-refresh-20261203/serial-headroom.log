@@ -1,0 +1,18 @@
+committed: serial members=242 total=20612577 shards=14 slack=-3812577 one_target_headroom=False
+committed: serial members=242 total=20612577 shards=18 slack=987423 one_target_headroom=False
+committed: serial members=242 total=20612577 shards=19 slack=2187423 one_target_headroom=True
+committed: largest=tests/fm-test-run.test.sh 1356235 runner_suite_hint=1356235
+-- 18 shards:
+FM_TEST_COVERAGE ok total=480 parallel=30 parallel_max_ms=2293416 parallel_imbalance_ms=2115 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=242 serial_shards=18 serial_unhinted=0 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+runs3: serial members=242 total=20918408 shards=14 slack=-4118408 one_target_headroom=False
+runs3: serial members=242 total=20918408 shards=18 slack=681592 one_target_headroom=False
+runs3: serial members=242 total=20918408 shards=19 slack=1881592 one_target_headroom=True
+runs3: largest=tests/fm-test-run.test.sh 1356235 runner_suite_hint=1356235
+-- 18 shards:
+FM_TEST_COVERAGE ok total=480 parallel=30 parallel_max_ms=2515844 parallel_imbalance_ms=1545 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=898212 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=242 serial_shards=18 serial_unhinted=0 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+runs6: serial members=242 total=21293789 shards=14 slack=-4493789 one_target_headroom=False
+runs6: serial members=242 total=21293789 shards=18 slack=306211 one_target_headroom=False
+runs6: serial members=242 total=21293789 shards=19 slack=1506211 one_target_headroom=True
+runs6: largest=tests/fm-test-run.test.sh 1356235 runner_suite_hint=1356235
+-- 18 shards:
+FM_TEST_COVERAGE ok total=480 parallel=30 parallel_max_ms=2606586 parallel_imbalance_ms=877 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=242 serial_shards=18 serial_unhinted=0 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3

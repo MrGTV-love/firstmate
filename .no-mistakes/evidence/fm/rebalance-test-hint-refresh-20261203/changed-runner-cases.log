@@ -1,0 +1,5 @@
+ok - proven-isolated scheduling ignores parallel hints
+ok - family, all, changed, and script selections ignore parallel hints
+ok - portable shard union, disjointness, and coverage guard hold
+ok - portable parallel lanes start their scripts in the order the makespan model packs
+ok - coverage guard still refuses a script that sits in two shards

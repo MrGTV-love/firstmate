@@ -1,0 +1,6 @@
+$ bin/fm-refresh-test-hints.sh --from-github --repo MrGTV-love/firstmate --runs 3   # target 364a7b52f
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=47183522286 47097342362 47073168897
+fm-refresh-test-hints: files=84 used=2450 skipped=369 total=657 added=0 updated=0 pruned=0
+fm-refresh-test-hints: candidate_written=true
+FM_TEST_COVERAGE ok total=480 parallel=30 parallel_max_ms=2293416 parallel_imbalance_ms=2115 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=242 serial_shards=19 serial_unhinted=0 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+exit=0

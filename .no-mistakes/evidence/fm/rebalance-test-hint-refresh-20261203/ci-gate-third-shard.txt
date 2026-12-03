@@ -1,0 +1,17 @@
+ci-gate needs parallel: tests-portable-parallel-1, tests-portable-parallel-2, tests-portable-parallel-3
+timing aggregate needs parallel: tests-portable-parallel-1, tests-portable-parallel-2, tests-portable-parallel-3
+--- full run, tests-portable-parallel-3=success: gate exit=0
+tests-portable-parallel-3: success
+--- full run, tests-portable-parallel-3=missing: gate exit=1
+::error::neither the PR changed behavior tests nor every full portable lane succeeded
+--- full run, tests-portable-parallel-3=skipped: gate exit=1
+tests-portable-parallel-3: skipped
+::error::neither the PR changed behavior tests nor every full portable lane succeeded
+--- full run, tests-portable-parallel-3=cancelled: gate exit=1
+tests-portable-parallel-3: cancelled
+::error::tests-portable-parallel-3 finished cancelled
+::error::neither the PR changed behavior tests nor every full portable lane succeeded
+--- full run, tests-portable-parallel-3=failure: gate exit=1
+tests-portable-parallel-3: failure
+::error::tests-portable-parallel-3 finished failure
+::error::neither the PR changed behavior tests nor every full portable lane succeeded

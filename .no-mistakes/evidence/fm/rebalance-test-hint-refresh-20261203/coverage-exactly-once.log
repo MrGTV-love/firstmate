@@ -1,0 +1,84 @@
+portable-parallel-1: 10
+portable-parallel-2: 9
+portable-parallel-3: 11
+portable-family-parallel-1of8: 22
+portable-family-parallel-2of8: 22
+portable-family-parallel-3of8: 19
+portable-family-parallel-4of8: 19
+portable-family-parallel-5of8: 34
+portable-family-parallel-6of8: 23
+portable-family-parallel-7of8: 37
+portable-family-parallel-8of8: 13
+portable-serial-1of19: 1
+portable-serial-2of19: 1
+portable-serial-3of19: 13
+portable-serial-4of19: 13
+portable-serial-5of19: 13
+portable-serial-6of19: 13
+portable-serial-7of19: 14
+portable-serial-8of19: 14
+portable-serial-9of19: 14
+portable-serial-10of19: 14
+portable-serial-11of19: 14
+portable-serial-12of19: 14
+portable-serial-13of19: 14
+portable-serial-14of19: 15
+portable-serial-15of19: 15
+portable-serial-16of19: 15
+portable-serial-17of19: 15
+portable-serial-18of19: 15
+portable-serial-19of19: 15
+real-herdr-gated-1of3: 6
+real-herdr-gated-2of3: 7
+real-herdr-gated-3of3: 6
+CI-invoked lanes=33 repo tests=480 covered=480 missing=0 extra=0 duplicated=0
+tests/fm-test-run.test.sh -> portable-serial-1of19
+tests/fm-pi-primary-types.test.sh -> portable-parallel-1
+
+FM_TEST_COVERAGE ok total=480 parallel=30 parallel_max_ms=2293416 parallel_imbalance_ms=2115 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=242 serial_shards=19 serial_unhinted=0 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+exit=0
+## portable-parallel-1
+tests/fm-captain-hold-lifecycle.test.sh
+tests/fm-lint-report.test.sh
+tests/fm-captain-hold-reconcile.test.sh
+tests/fm-composer-lib.test.sh
+tests/fm-arm-pretool-check.test.sh
+tests/fm-lint-policy.test.sh
+tests/fm-review-diff.test.sh
+tests/fm-composer-ghost.test.sh
+tests/fm-pi-primary-types.test.sh
+tests/fm-transition-lib.test.sh
+## portable-parallel-2
+tests/fm-lint.test.sh
+tests/fm-captain-hold-cleanup.test.sh
+tests/fm-crew-state.test.sh
+tests/fm-captain-hold-archive.test.sh
+tests/fm-x-mode.test.sh
+tests/fm-brief.test.sh
+tests/fm-tmux-submit-busy.test.sh
+tests/fm-spawn-batch.test.sh
+tests/fm-send-strict.test.sh
+## portable-parallel-3
+tests/fm-pr-merge.test.sh
+tests/fm-captain-hold-sweep.test.sh
+tests/fm-captain-hold-keyed-answers.test.sh
+tests/fm-lint-slots.test.sh
+tests/fm-backend-herdr.test.sh
+tests/fm-herdr-lab.test.sh
+tests/fm-grok-harness.test.sh
+tests/fm-send-popup-settle.test.sh
+tests/fm-send-settle.test.sh
+tests/fm-supervision-instructions.test.sh
+tests/fm-ensure-agents-md.test.sh
+## portable-parallel-4
+fm-test-run: unknown lane 'portable-parallel-4' (see --list-lanes)
+exit=2
+## portable-parallel-0
+fm-test-run: unknown lane 'portable-parallel-0' (see --list-lanes)
+exit=2
+## portable-parallel-01
+fm-test-run: unknown lane 'portable-parallel-01' (see --list-lanes)
+exit=2
+## portable-serial-1of14
+fm-test-run: lane 'portable-serial-1of14' asks for 14 portable serial shards but this runner is configured for 19 (see --list-lanes)
+exit=2

@@ -1,0 +1,12 @@
+Applied patch to 'tests/fm-ci-workflow.test.sh' cleanly.
+Applied patch to 'tests/fm-test-isolation-proof.test.sh' cleanly.
+Applied patch to 'tests/fm-test-manifests.test.sh' cleanly.
+Applied patch to 'tests/fm-test-run.test.sh' cleanly.
+Applied patch to 'tests/manifests/weight-hints.tsv' cleanly.
+FM_TEST_COVERAGE ok total=482 parallel=30 parallel_max_ms=2293416 parallel_imbalance_ms=2115 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=244 serial_shards=19 serial_unhinted=2 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+committed exit=0
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=47208878138 47207903066 47183522286
+fm-refresh-test-hints: files=84 used=2460 skipped=369 total=659 added=2 updated=345 pruned=0
+fm-refresh-test-hints: candidate_written=true
+FM_TEST_COVERAGE ok total=482 parallel=30 parallel_max_ms=2536289 parallel_imbalance_ms=1363 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=930087 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=244 serial_shards=19 serial_unhinted=0 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+refresh_exit=0

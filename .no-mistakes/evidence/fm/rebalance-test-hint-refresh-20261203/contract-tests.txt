@@ -1,0 +1,40 @@
+$ bash tests/fm-ci-workflow.test.sh
+ok - both pull_request workflows upload the actual checked merge tree and parent for the run attempt
+ok - CI matrices cover every executable serial lane and canonical lint root exactly once
+ok - job predicates select the fast PR gate or the full suite per event, and CI gate passes only when the chosen scope passed
+ok - pr-plan records the fast, full, Herdr, and macOS scope its fixture merges call for
+ok - every portable-family-parallel shard is single-family pure with zero cross-family barriers
+ok - bin/fm-lint.sh --changed-base scopes CI PR runs while preserving default CI full inventory
+ok - a newer push to one PR supersedes that PR's in-flight CI
+ok - distinct PRs get distinct concurrency groups
+ok - main pushes share one group per branch and never cancel the running run
+ok - every ci.yml job carries a finite timeout
+ok - every ci.yml job belongs to one of the three timeout tiers
+ok - fast tier jobs share one 5 minute tripwire
+ok - normal tier jobs share one 60 minute budget
+ok - Herdr keeps a 60 minute step tripwire under a 120 minute job backstop
+ok - portable parallel and family-parallel jobs pass the modeled concurrency
+ok - fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest
+exit=0
+$ bash tests/fm-test-manifests.test.sh
+ok - the checked-out manifests pass the coverage guard
+ok - the coverage guard refuses unhinted or unbalanced portable parallel lanes and admits a new unmeasured serial test
+ok - external manifests fail closed on missing, malformed, duplicate, missing-family, and unknown-family entries
+ok - per-family .paths and weight-hints.tsv drive --changed selection, and unresolved rule targets fail closed
+ok - bin/fm-refresh-test-hints.sh takes max green samples at the modeled concurrency, excludes failures and gate skips, reads only lane selections, prunes deleted tests, and fails with coverage
+ok - bin/fm-refresh-test-hints.sh --from-github reports provenance and requires usable timings from every selected run
+ok - family manifest lookup keeps distinct basenames distinct
+ok - test manifests are pinned to LF line endings
+exit=0
+$ bash tests/fm-test-isolation-proof.test.sh
+ok - unknown candidate pools are refused
+ok - family pool JSON scopes jobs admission to proven concurrency
+ok - candidate --list is non-empty, sorted, unique, and real
+ok - serial classes remain excluded from the parallel candidate set
+ok - audited fake-backend and stub-network extras are candidates
+ok - exclusion list documents serial reasons
+ok - isolation-proof contract test is family-mapped
+ok - parallel shards consume eligible proven tests only
+ok - fixture repositories pin their initial branch to main
+ok - family isolation proof pools stay within the named family and exclude inherited moved-case scripts
+exit=0

@@ -1,0 +1,9 @@
+$ bash bin/fm-refresh-test-hints.sh --from-github --repo MrGTV-love/firstmate --runs 6   # tree: base
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=47207903066 47183522286 47097342362 47073168897 47039118108 47000688969
+fm-refresh-test-hints: files=168 used=4898 skipped=738 total=656 added=32 updated=387 pruned=1
+fm-refresh-test-hints: candidate_written=true
+fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1423809ms above the 1200000ms target and beyond its own largest script (1152687ms), so the excess is packing
+fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+refresh_exit=1
+ tests/manifests/weight-hints.tsv | 805 ++++++++++++++++++++-------------------
+ 1 file changed, 418 insertions(+), 387 deletions(-)

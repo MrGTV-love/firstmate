@@ -1,0 +1,7 @@
+$ bin/fm-refresh-test-hints.sh --input-dir <artifacts of runs 47039118108 47000688969 46945848399, the set the failed nightly 47058863135 used>   # target
+fm-refresh-test-hints: files=84 used=2440 skipped=369 total=657 added=0 updated=416 pruned=0
+fm-refresh-test-hints: candidate_written=true
+FM_TEST_COVERAGE ok total=480 parallel=30 parallel_max_ms=2232801 parallel_imbalance_ms=1014 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=811528 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=242 serial_shards=19 serial_unhinted=0 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+exit=0
+ tests/manifests/weight-hints.tsv | 832 +++++++++++++++++++--------------------
+ 1 file changed, 416 insertions(+), 416 deletions(-)

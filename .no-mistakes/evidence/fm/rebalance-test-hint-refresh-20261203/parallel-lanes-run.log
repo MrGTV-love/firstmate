@@ -1,0 +1,36 @@
+## lane portable-parallel-1 --jobs 3
+exit=0
+FM_TEST_SUMMARY total=10 failed=0 skipped_gate=0 duration_ms=14181
+FM_TEST_SUMMARY_FAMILY family=pr-forge count=1 duration_ms=1493 failed=0
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=9 duration_ms=13680 failed=0
+selection: lane=portable-parallel-1;fail-on-gate-skip=Pi extension typecheck prerequisite not found;jobs=3 scripts: 10 nonzero: 0
+## lane portable-parallel-2 --jobs 3
+exit=0
+FM_TEST_SUMMARY total=9 failed=0 skipped_gate=0 duration_ms=12321
+FM_TEST_SUMMARY_FAMILY family=backend-dispatch count=2 duration_ms=2764 failed=0
+FM_TEST_SUMMARY_FAMILY family=pr-forge count=1 duration_ms=1378 failed=0
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=6 duration_ms=8236 failed=0
+selection: lane=portable-parallel-2;jobs=3 scripts: 9 nonzero: 0
+## lane portable-parallel-3 --jobs 3
+exit=0
+FM_TEST_SUMMARY total=11 failed=0 skipped_gate=0 duration_ms=12725
+FM_TEST_SUMMARY_FAMILY family=backend-dispatch count=1 duration_ms=1358 failed=0
+FM_TEST_SUMMARY_FAMILY family=pr-forge count=1 duration_ms=1385 failed=0
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=9 duration_ms=12230 failed=0
+selection: lane=portable-parallel-3;jobs=3 scripts: 11 nonzero: 0
+## aggregate
+FM_TEST_AGGREGATE lanes=3 total=30 failed=0 skipped_gate=0 critical_path_duration_ms=14181
+exit=0
+aggregate keys: ['kind', 'lanes', 'scripts', 'slowest', 'summary']
+{"kind": "aggregate", "lanes": [{"finished_at": "2026-12-03T22:49:34Z", "path": "/Users/charlesabrooker/tmp/fm-live.XM84xK/t1.json", "run_id": "fm-test-run-1796338160824-32333", "selection": "lane=portable-parallel-1;fail-on-gate-skip=Pi extension typecheck prerequisite not found;jobs=3", "started_at": "2026-12-03T22:49:20Z", "summary": {"duration_ms": 14181, "failed": 0, "skipped_gate": 0, "total": 10}}, {"finished_at": "2026-12-03T22:49:47Z", "path": "/Users/charlesabrooker/tmp/fm-live.XM84xK/t2.json", "run_id": "fm-test-run-1796338175467-47982", "selection": "lane=portable-parallel-2;jobs=3
+## refresh consumes the three shard artifacts
+fm-refresh-test-hints: files=3 used=30 skipped=0 total=657 added=0 updated=30 pruned=0
+fm-refresh-test-hints: candidate_written=true
+FM_TEST_COVERAGE ok total=480 parallel=30 parallel_max_ms=14210 parallel_imbalance_ms=54 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=5613 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=242 serial_shards=19 
+## shard 1 with Pi typecheck gate-skipping must fail
+exit=1
+FM_TEST_END 2026-12-03T22:50:45Z tests/fm-captain-hold-archive.test.sh exit=0 duration_ms=1388 gate_skip=false
+FM_TEST_END 2026-12-03T22:50:45Z tests/fm-send-popup-settle.test.sh exit=0 duration_ms=1371 gate_skip=false
+FM_TEST_SUMMARY total=10 failed=1 skipped_gate=0 duration_ms=12019
+FM_TEST_SUMMARY_FAMILY family=pr-forge count=2 duration_ms=2993 failed=0
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=8 duration_ms=10725 failed=1

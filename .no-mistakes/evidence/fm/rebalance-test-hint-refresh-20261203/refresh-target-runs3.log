@@ -1,0 +1,8 @@
+$ bash bin/fm-refresh-test-hints.sh --from-github --repo MrGTV-love/firstmate --runs 3   # tree: target f45a8215d (attempt 1)
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=47207903066 47183522286 47097342362
+fm-refresh-test-hints: files=84 used=2454 skipped=369 total=657 added=1 updated=266 pruned=1
+fm-refresh-test-hints: candidate_written=true
+FM_TEST_COVERAGE ok total=480 parallel=30 parallel_max_ms=2515844 parallel_imbalance_ms=1545 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=898212 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=242 serial_shards=19 serial_unhinted=0 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+refresh_exit=0
+ tests/manifests/weight-hints.tsv | 532 +++++++++++++++++++--------------------
+ 1 file changed, 266 insertions(+), 266 deletions(-)

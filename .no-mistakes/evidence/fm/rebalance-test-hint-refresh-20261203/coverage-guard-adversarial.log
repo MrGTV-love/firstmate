@@ -1,0 +1,38 @@
+### one portable-parallel hint removed
+fm-test-run: coverage guard: 1 portable parallel members have no portable-parallel hint, so the lanes are packed on a guess
+exit=1
+### hints file missing
+fm-test-run: coverage guard: missing weight hints manifest: /Users/charlesabrooker/tmp/fm-live.XM84xK/target/tests/manifests/weight-hints.tsv
+exit=1
+### malformed hints row
+bad column count on line 661
+fm-test-run: coverage guard: malformed weight hints manifest: /Users/charlesabrooker/tmp/fm-live.XM84xK/target/tests/manifests/weight-hints.tsv
+exit=1
+### empty hints file
+tests/fm-worker-account-live-e2e.test.sh
+tests/fm-worker-account.test.sh
+tests/fm-write-confinement.test.sh
+exit=1
+### all parallel hints doubled (over makespan budget)
+fm-test-run: coverage guard: portable parallel shard models a 2016136ms makespan packed into 3 bins, above the 1200000ms budget
+fm-test-run: move the heaviest member to the lighter lane, split the lane, or refresh the hints from CI measurements; a higher --jobs does not change the model: docs/fm-test-portable-shards.md
+exit=1
+### one oversized parallel suite (imbalance/budget)
+fm-test-run: coverage guard: portable parallel lanes differ by 5972272ms against a 9000000ms worst lane, more than 5%
+fm-test-run: rebalance the portable parallel lanes over the current hints: docs/fm-test-portable-shards.md
+exit=1
+### serial hints inflated 15% (over serial packing)
+fm-test-run: coverage guard: portable serial shard 3 of 19 packs 1226597ms above the 1200000ms target and beyond its own largest script (974825ms), so the excess is packing
+fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+exit=1
+### new unmeasured serial test (permitted)
+FM_TEST_COVERAGE ok total=481 parallel=30 parallel_max_ms=2293416 parallel_imbalance_ms=2115 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=243 serial_shards=19 serial_unhinted=1 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+exit=0
+### old 14-shard serial count with current hints
+fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1472384ms above the 1200000ms target and beyond its own largest script (1356235ms), so the excess is packing
+fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+exit=1
+### empty hints file (head)
+fm-test-run: coverage guard: 242 of 242 portable serial scripts have no measured duration hint (max 15%)
+fm-test-run: refresh the hints from a green run's timing artifacts: docs/fm-test-portable-shards.md
+tests/fm-test-run.test.sh

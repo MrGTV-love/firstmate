@@ -1,0 +1,131 @@
+### exactly-once: every lane CI runs vs tests/*.test.sh
+listed=     480 unique=     480 on_disk=     480
+identical sets
+serial-lane copies of runner suite: shard 1: tests/fm-test-run.test.sh
+### parallel assignment, current hints
+== portable-parallel-1
+tests/fm-captain-hold-lifecycle.test.sh
+tests/fm-lint-report.test.sh
+tests/fm-captain-hold-reconcile.test.sh
+tests/fm-composer-lib.test.sh
+tests/fm-arm-pretool-check.test.sh
+tests/fm-lint-policy.test.sh
+tests/fm-review-diff.test.sh
+tests/fm-composer-ghost.test.sh
+tests/fm-pi-primary-types.test.sh
+tests/fm-transition-lib.test.sh
+== portable-parallel-2
+tests/fm-lint.test.sh
+tests/fm-captain-hold-cleanup.test.sh
+tests/fm-crew-state.test.sh
+tests/fm-captain-hold-archive.test.sh
+tests/fm-x-mode.test.sh
+tests/fm-brief.test.sh
+tests/fm-tmux-submit-busy.test.sh
+tests/fm-spawn-batch.test.sh
+tests/fm-send-strict.test.sh
+== portable-parallel-3
+tests/fm-pr-merge.test.sh
+tests/fm-captain-hold-sweep.test.sh
+tests/fm-captain-hold-keyed-answers.test.sh
+tests/fm-lint-slots.test.sh
+tests/fm-backend-herdr.test.sh
+tests/fm-herdr-lab.test.sh
+tests/fm-grok-harness.test.sh
+tests/fm-send-popup-settle.test.sh
+tests/fm-send-settle.test.sh
+tests/fm-supervision-instructions.test.sh
+tests/fm-ensure-agents-md.test.sh
+### rerun is deterministic
+identical
+### row order of hints file does not matter
+identical
+### changed timings repack (hints-only edit), Pi typecheck stays on shard 1
+== portable-parallel-1
+tests/fm-send-strict.test.sh
+tests/fm-pi-primary-types.test.sh
+tests/fm-lint.test.sh
+tests/fm-grok-harness.test.sh
+tests/fm-ensure-agents-md.test.sh
+tests/fm-captain-hold-reconcile.test.sh
+tests/fm-captain-hold-lifecycle.test.sh
+tests/fm-tmux-submit-busy.test.sh
+tests/fm-captain-hold-archive.test.sh
+tests/fm-spawn-batch.test.sh
+== portable-parallel-2
+tests/fm-send-settle.test.sh
+tests/fm-pr-merge.test.sh
+tests/fm-lint-slots.test.sh
+tests/fm-herdr-lab.test.sh
+tests/fm-crew-state.test.sh
+tests/fm-captain-hold-sweep.test.sh
+tests/fm-x-mode.test.sh
+tests/fm-captain-hold-cleanup.test.sh
+tests/fm-brief.test.sh
+tests/fm-arm-pretool-check.test.sh
+== portable-parallel-3
+tests/fm-send-popup-settle.test.sh
+tests/fm-review-diff.test.sh
+tests/fm-lint-report.test.sh
+tests/fm-lint-policy.test.sh
+tests/fm-composer-lib.test.sh
+tests/fm-composer-ghost.test.sh
+tests/fm-captain-hold-keyed-answers.test.sh
+tests/fm-transition-lib.test.sh
+tests/fm-backend-herdr.test.sh
+tests/fm-supervision-instructions.test.sh
+membership changed
+FM_TEST_COVERAGE ok total=480 parallel=30 parallel_max_ms=1914554 parallel_imbalance_ms=7919 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=698897 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=242 serial_shards=19 serial_unhinted=0 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+exit=0
+### missing parallel hint
+fm-test-run: coverage guard: 1 portable parallel members have no portable-parallel hint, so the lanes are packed on a guess
+exit=1
+### hints file missing
+fm-test-run: coverage guard: missing weight hints manifest: /Users/charlesabrooker/tmp/fmval.HjS01A/adv/tests/manifests/weight-hints.tsv
+exit=1
+### hints file malformed
+bad column count on line 661
+fm-test-run: coverage guard: malformed weight hints manifest: /Users/charlesabrooker/tmp/fmval.HjS01A/adv/tests/manifests/weight-hints.tsv
+exit=1
+### one parallel hint over budget
+fm-test-run: coverage guard: portable parallel shard models a 5200000ms makespan packed into 3 bins, above the 1200000ms budget
+fm-test-run: move the heaviest member to the lighter lane, split the lane, or refresh the hints from CI measurements; a higher --jobs does not change the model: docs/fm-test-portable-shards.md
+exit=1
+### serial over-packed
+fm-test-run: coverage guard: portable serial shard 1 of 19 packs 1413517ms above the 1200000ms target and beyond its own largest script (1356235ms), so the excess is packing
+fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+exit=1
+### unmeasured new serial test is admitted
+FM_TEST_COVERAGE ok total=481 parallel=30 parallel_max_ms=2293416 parallel_imbalance_ms=2115 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=243 serial_shards=19 serial_unhinted=1 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+exit=0
+### bad lane names refused
+portable-parallel-0 exit=2 fm-test-run: unknown lane 'portable-parallel-0' (see --list-lanes)
+portable-parallel-4 exit=2 fm-test-run: unknown lane 'portable-parallel-4' (see --list-lanes)
+portable-parallel-01 exit=2 fm-test-run: unknown lane 'portable-parallel-01' (see --list-lanes)
+portable-parallel-x exit=2 fm-test-run: unknown lane 'portable-parallel-x' (see --list-lanes)
+portable-parallel- exit=2 fm-test-run: unknown lane 'portable-parallel-' (see --list-lanes)
+portable-serial-1of14 exit=2 fm-test-run: lane 'portable-serial-1of14' asks for 14 portable serial shards but this runner is configured for 19 (see --list-lanes)
+### serial totals / headroom
+shard 1 1356235ms
+shard 2 1124295ms
+shard 3 1066612ms
+shard 4 1066663ms
+shard 5 1066566ms
+shard 6 1066307ms
+shard 7 1066618ms
+shard 8 1066621ms
+shard 9 1066602ms
+shard 10 1066637ms
+shard 11 1066629ms
+shard 12 1066565ms
+shard 13 1066587ms
+shard 14 1066620ms
+shard 15 1066619ms
+shard 16 1066660ms
+shard 17 1066574ms
+shard 18 1066563ms
+shard 19 1066604ms
+total=20612577 slack19=2187423 slack18=987423 target=1200000
+with 18 serial shards:
+FM_TEST_COVERAGE ok total=480 parallel=30 parallel_max_ms=2293416 parallel_imbalance_ms=2115 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=189 family_parallel_shards=8 family_parallel_jobs=3 serial=242 serial_shards=18 serial_unhinted=0 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+exit=0

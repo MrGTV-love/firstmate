@@ -1,0 +1,6 @@
+Refresh test weight hints	UNKNOWN STEP	2026-12-03T07:33:20.3488592Z ^[[36;1mecho "refresh_exit=$refresh_rc" >> "$RUNNER_TEMP/fm-hints/refresh-provenance.txt"^[[0m
+Refresh test weight hints	UNKNOWN STEP	2026-12-03T07:33:56.0153346Z fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=47039118108 47000688969 46945848399
+Refresh test weight hints	UNKNOWN STEP	2026-12-03T07:33:56.0954996Z fm-refresh-test-hints: files=84 used=2440 skipped=369 total=654 added=29 updated=387 pruned=0
+Refresh test weight hints	UNKNOWN STEP	2026-12-03T07:33:56.1004670Z fm-refresh-test-hints: candidate_written=true
+Refresh test weight hints	UNKNOWN STEP	2026-12-03T07:34:11.6851881Z fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1348699ms above the 1200000ms target and beyond its own largest script (1250824ms), so the excess is packing
+Refresh test weight hints	UNKNOWN STEP	2026-12-03T07:34:11.7257893Z ^[[36;1mif ! grep -Fxq 'fm-refresh-test-hints: candidate_written=true' "$RUNNER_TEMP/fm-hints/refresh-provenance.txt"; then^[[0m
