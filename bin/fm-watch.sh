@@ -4653,8 +4653,7 @@ while :; do
   while IFS= read -r w; do
     watcher_beat
     status_cap_span_tick
-    window_kind_to kind "$w"
-    window_to_task_to task "$w" "$STATE"
+    window_task_and_kind_to task kind "$w"
     # Steering-inbox loss detection runs before the secondmate stale
     # exemption below, because a mate's steers land in an inbox too.
     [ -z "$task" ] || inbox_steer_check "$w" "$task"
