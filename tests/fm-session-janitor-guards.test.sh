@@ -61,6 +61,7 @@ test_herdr_pane_with_background_shell_job_stays_open() {
   mk_exited_herdr "$home" t-job p-2
   spid=$(j_shell_with_job "$home/job.fifo")
   J_SHELL_PIDS+=("$spid")
+  # shellcheck disable=SC2016 # $1 expands in the child sh.
   fm_test_wait_until --while-alive "$spid" -- sh -c 'ps -axo ppid= | tr -d " " | grep -qx "$1"' _ "$spid" \
     || fail "background shell job did not start"
   J_SHELL_PIDS+=("$(ps -axo pid=,ppid= | awk -v p="$spid" '$2 == p { print $1 }')")

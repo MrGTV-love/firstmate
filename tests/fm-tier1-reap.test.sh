@@ -904,7 +904,10 @@ test_state_hygiene_refresh_lock_protocol() {
   rbin="$w/copy"
   mkdir -p "$rbin"
   cp -R "$ROOT/bin" "$rbin/"
-  printf '#!/usr/bin/env bash\nprintf "%%s|%%s|%%s|%%s\\n" "$*" "$FM_HOME" "${FM_STATE_OVERRIDE:-}" "${FM_DATA_OVERRIDE:-}" >> "%s"\n' "$w/refresh.log" > "$rbin/bin/fm-home-summary-refresh.sh"
+  cat > "$rbin/bin/fm-home-summary-refresh.sh" <<SH
+#!/usr/bin/env bash
+printf '%s|%s|%s|%s\n' "\$*" "\$FM_HOME" "\${FM_STATE_OVERRIDE:-}" "\${FM_DATA_OVERRIDE:-}" >> "$w/refresh.log"
+SH
   chmod +x "$rbin/bin/fm-home-summary-refresh.sh"
   out=$(run_reap_script "$rbin/bin/fm-tier1-reap.sh" "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket state-hygiene --apply) \
     || fail "state-hygiene apply with pending marker failed: $out"

@@ -386,6 +386,7 @@ SH
 j_idle_shell() {  # <fifo-path>
   mkfifo "$1"
   bash -c 'exec 3<> "$1"; read -r -u 3 _x' _ "$1" </dev/null >/dev/null 2>&1 &
+  # shellcheck disable=SC2031 # $! is the job started just above.
   printf '%s\n' "$!"
 }
 
@@ -393,6 +394,7 @@ j_idle_shell() {  # <fifo-path>
 j_shell_with_job() {  # <fifo-path>
   mkfifo "$1"
   bash -c 'bash -c '\''exec 3<> "$1"; read -r -u 3 _x'\'' _ "$1" & wait' _ "$1" </dev/null >/dev/null 2>&1 &
+  # shellcheck disable=SC2031 # $! is the job started just above.
   printf '%s\n' "$!"
 }
 
@@ -408,6 +410,7 @@ bash -c 'exec 3<> fifo; printf "%s\n" "$$" > subshell; read -r -u 3 _x'
 SH
   mkfifo "$1/fifo"
   bash -c 'cd "$1" || exit 1; ./treehouse get & wait' _ "$1" </dev/null >/dev/null 2>&1 &
+  # shellcheck disable=SC2031 # $! is the job started just above.
   printf '%s\n' "$!"
 }
 

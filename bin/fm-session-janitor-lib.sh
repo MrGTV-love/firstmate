@@ -828,15 +828,15 @@ _fm_janitor_close_pane_guarded() {  # <home> <state> <data> <id>
     FM_JANITOR_ACTION_DETAIL="could not load backend $backend"
     return 0
   }
-  fm_backend_herdr_parse_target "$target" \
-    && lock_pane=$(fm_backend_herdr_presentation_session_lock_path "$FM_BACKEND_HERDR_SESSION") \
-    && fm_lock_try_acquire "$lock_pane" || {
+  if ! fm_backend_herdr_parse_target "$target" \
+    || ! lock_pane=$(fm_backend_herdr_presentation_session_lock_path "$FM_BACKEND_HERDR_SESSION") \
+    || ! fm_lock_try_acquire "$lock_pane"; then
     lock_pane=
     _janitor_close_unlock
     FM_JANITOR_ACTION_CLASS=janitor-lock-skipped
     FM_JANITOR_ACTION_DETAIL="herdr presentation lock busy or unavailable"
     return 0
-  }
+  fi
   if ! fm_janitor_endpoint_shell_only "$backend" "$target" "$meta"; then
     _janitor_close_unlock
     FM_JANITOR_ACTION_CLASS=janitor-keep

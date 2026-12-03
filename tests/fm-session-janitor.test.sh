@@ -421,6 +421,7 @@ test_stage2_close_pane_split_and_relaunch() {
   # (e) Relaunch restores worker, updates spawn_gen & arms new busy-gen invalidating stale .janitor-exit.
   mkdir -p "$home/.claude" "$lab/tasktmp"
   # fm-spawn roots task scratch in /tmp; relaunch through a copy that keeps it inside this fixture.
+  # shellcheck disable=SC2016 # The search strings are literal source text.
   j_mutate_bin_copy "$lab/rl" fm-spawn.sh \
     'TASK_TMP="/tmp/fm-$ID"' "TASK_TMP=\"$lab/tasktmp/fm-\$ID\"" \
     'LAUNCH_DIR="/tmp/fm-$ID+$LAUNCH_HOME_TOKEN"' "LAUNCH_DIR=\"$lab/tasktmp/fm-\$ID+\$LAUNCH_HOME_TOKEN\""
@@ -771,7 +772,7 @@ SH
   loops_out=$(HOME="$home" NM_HOME="$nm_dir" PATH="$lab/nm-bin:$J_TMUX_SHIM:$PATH" \
     FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     python3 "$ROOT/bin/fm_open_loops.py" --json 2>&1) || fail "fm_open_loops failed: $loops_out"
-  python3 - "$loops_out" <<'PY'
+  if ! python3 - "$loops_out" <<'PY'
 import json, sys
 doc = json.loads(sys.argv[1])
 rows = doc.get("rows", doc.get("items", []))
@@ -780,7 +781,9 @@ for ok_id in ("nm-closed", "nm-open", "norun-closed", "norun-open"):
     assert ok_id not in miss, f"janitor done task {ok_id} wrongly raised missing_worker: {rows}"
 assert "work-gone" in miss, f"negative-control vanished working task did not raise missing_worker: {rows}"
 PY
-  [ $? -eq 0 ] || fail "fm_open_loops missing_worker assertions failed"
+  then
+    fail "fm_open_loops missing_worker assertions failed"
+  fi
 
   # Semantic busy* with missing .busy-state & bound .janitor-exit stays active under BOTH MERGE_PRUNE=0 and =1.
   cat > "$lab/herdr-bin/herdr-busy" <<'SH'
