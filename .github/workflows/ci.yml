@@ -390,10 +390,10 @@ jobs:
             bin/fm-cpu-pass.sh run --passes 3 --label ci-cpu-pass-concurrency -- \
             bin/fm-proc-budget.sh -- python3 tests/fm-cpu-pass-concurrency.py "$PWD" "$RUNNER_TEMP/fm-conc" "$(command -v python3)"
 
-  # Two duration-balanced portable parallel shards of the Phase 2 proven-isolated
-  # set only. Composition owner: bin/fm-test-run.sh (docs/fm-test-portable-shards.md).
-  tests-portable-parallel-1:
-    name: Behavior portable parallel 1
+  # Duration-balanced shards of the proven-isolated set only.
+  # Composition owner: bin/fm-test-run.sh (docs/fm-test-portable-shards.md).
+  tests-portable-parallel:
+    name: Behavior portable parallel ${{ matrix.shard }}
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: >-
@@ -403,6 +403,10 @@ jobs:
       )
     # Normal tier (see the timeout policy above).
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -423,75 +427,29 @@ jobs:
           npm install -g tasks-axi
           tasks-axi --version
       - name: Install Pi and TypeScript for the Pi extension tests
+        if: matrix.shard == 1
         run: |
           set -eu
           npm install -g @earendil-works/pi-coding-agent typescript
           npm ls -g --depth 0 @earendil-works/pi-coding-agent typescript
           tsc --version
-      - name: Run portable parallel shard 1
+      - name: Run portable parallel shard ${{ matrix.shard }}
+        env:
+          FM_PARALLEL_SHARD: ${{ matrix.shard }}
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-test"
-          # Three scripts at a time: the lane is exactly the proven-isolated
-          # set, whose recorded four-way proof ran on macOS with two members
-          # not passing (docs/fm-test-isolation-proof.md). The first three-wide
-          # run on the 26.04 image passed; docs/fm-test-portable-shards.md
-          # cites it. --jobs must match PORTABLE_PARALLEL_JOBS, which the
-          # coverage guard packs into min(jobs, PORTABLE_PARALLEL_EFFECTIVE_JOBS)
-          # bins and tests/fm-ci-workflow.test.sh enforces.
-          bin/fm-test-run.sh --lane portable-parallel-1 --jobs 3 \
+          # Three scripts at a time, on separately proven-isolated shards.
+          # --jobs must match the runner's model; the workflow test checks it.
+          bin/fm-test-run.sh --lane "portable-parallel-${FM_PARALLEL_SHARD}" --jobs 3 \
             --fail-on-gate-skip 'Pi extension typecheck prerequisite not found' \
-            --json "$RUNNER_TEMP/fm-test/fm-test-timing-portable-parallel-1.json"
-      - name: Upload shard 1 timing artifact
+            --json "$RUNNER_TEMP/fm-test/fm-test-timing-portable-parallel-${FM_PARALLEL_SHARD}.json"
+      - name: Upload portable parallel shard ${{ matrix.shard }} timing artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fm-test-timing-portable-parallel-1
-          path: ${{ runner.temp }}/fm-test/fm-test-timing-portable-parallel-1.json
-          if-no-files-found: warn
-
-  tests-portable-parallel-2:
-    name: Behavior portable parallel 2
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
-    needs: [pr-plan]
-    if: >-
-      !cancelled() && (
-        github.event_name != 'pull_request' ||
-        (needs.pr-plan.result == 'success' && needs.pr-plan.outputs.run_full == 'true')
-      )
-    # Normal tier (see the timeout policy above).
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - name: Install pinned ShellCheck
-        run: |
-          set -eu
-          bin/fm-install-shellcheck.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Install pinned actionlint
-        run: |
-          set -eu
-          bin/fm-install-actionlint.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Install tasks-axi
-        run: |
-          set -eu
-          npm install -g tasks-axi
-          tasks-axi --version
-      - name: Run portable parallel shard 2
-        run: |
-          set -eu
-          mkdir -p "$RUNNER_TEMP/fm-test"
-          bin/fm-test-run.sh --lane portable-parallel-2 --jobs 3 \
-            --json "$RUNNER_TEMP/fm-test/fm-test-timing-portable-parallel-2.json"
-      - name: Upload shard 2 timing artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fm-test-timing-portable-parallel-2
-          path: ${{ runner.temp }}/fm-test/fm-test-timing-portable-parallel-2.json
+          name: fm-test-timing-portable-parallel-${{ matrix.shard }}
+          path: ${{ runner.temp }}/fm-test/fm-test-timing-portable-parallel-${{ matrix.shard }}.json
           if-no-files-found: warn
 
   # Concurrent-safe family remainder: scripts whose family carries a recorded
@@ -582,7 +540,7 @@ jobs:
       # Every shard reports so one failure never hides another shard's result.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -795,8 +753,7 @@ jobs:
     timeout-minutes: 5
     needs:
       - pr-plan
-      - tests-portable-parallel-1
-      - tests-portable-parallel-2
+      - tests-portable-parallel
       - tests-portable-family-parallel
       - tests-portable-serial
       - tests-herdr
@@ -935,8 +892,7 @@ jobs:
       - tests-pr-changed
       - lint
       - cpu-pass-concurrency
-      - tests-portable-parallel-1
-      - tests-portable-parallel-2
+      - tests-portable-parallel
       - tests-portable-family-parallel
       - tests-portable-serial
       - tests-herdr
@@ -968,7 +924,7 @@ jobs:
             fail=1
           fi
           full_tests=true
-          for job in tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-family-parallel tests-portable-serial; do
+          for job in tests-portable-parallel tests-portable-family-parallel tests-portable-serial; do
             [ "$(status "$job")" = success ] || full_tests=false
           done
           if [ "$(status tests-pr-changed)" != success ] && [ "$full_tests" = false ]; then

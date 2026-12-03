@@ -76,7 +76,7 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("timeout-minutes
 # must join a tier, and a job-level value outside these tiers is exactly the
 # one-off number the policy removed.
 FAST_TIER_JOBS='pr-plan ci-gate test-coverage invariants tests-timing-aggregate'
-NORMAL_TIER_JOBS='lint lint-pr tests-pr-changed tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-family-parallel tests-portable-serial cpu-pass-concurrency macos-stock-bash'
+NORMAL_TIER_JOBS='lint lint-pr tests-pr-changed tests-portable-parallel tests-portable-family-parallel tests-portable-serial cpu-pass-concurrency macos-stock-bash'
 HEAVY_TIER_JOBS='tests-herdr'
 
 # Print the one timeout every listed job shares; fail on any disagreement.
@@ -276,16 +276,30 @@ test_parallel_lanes_pass_the_modeled_job_count() {
   [ -n "$family_jobs" ] || fail "the runner did not report family_parallel_jobs, so CI cannot be checked against the model"
   [ "$jobs" -gt 1 ] || fail "parallel_jobs must be greater than one, got $jobs"
   [ "$family_jobs" -gt 1 ] || fail "family_parallel_jobs must be greater than one, got $family_jobs"
-  ruby -ryaml -rshellwords - "$CI_WORKFLOW" "$jobs" "$family_jobs" <<'RUBY' || fail "portable parallel CI job count"
+  ruby -ryaml -rshellwords -ropen3 - "$CI_WORKFLOW" "$jobs" "$family_jobs" "$ROOT" <<'RUBY' || fail "portable parallel CI job count"
 jobs = YAML.load_file(ARGV[0]).fetch("jobs")
 want = ARGV[1]
 want_family = ARGV[2]
-%w[1 2].each do |n|
-  job = "tests-portable-parallel-#{n}"
+job = "tests-portable-parallel"
+parallel = jobs.fetch(job)
+shards = parallel.fetch("strategy").fetch("matrix").fetch("shard")
+runner = File.join(ARGV[3], "bin/fm-test-run.sh")
+out, status = Open3.capture2(runner, "--list-lanes")
+expected = out.lines.map(&:strip).grep(/\Aportable-parallel-\d+\z/)
+raise "parallel matrix does not match executable lanes" \
+  unless status.success? && shards.map { |n| "portable-parallel-#{n}" }.sort == expected.sort
+shards.each do |n|
   lane = "portable-parallel-#{n}"
-  commands = jobs.fetch(job).fetch("steps").map { |s| s["run"] }.compact.flat_map do |run|
-    run.gsub(/\\\n/, " ").lines.reject { |l| l.strip.start_with?("#") }.map { |l| Shellwords.split(l) }
-  end.select { |words| words.first == "bin/fm-test-run.sh" }
+  commands = parallel.fetch("steps").flat_map do |step|
+    run = step["run"]
+    next [] unless run
+    env = step.fetch("env", {}).transform_values { |v| v.to_s.sub(/\$\{\{\s*matrix\.shard\s*\}\}/, n.to_s) }
+    run.gsub(/\\\n/, " ").lines.reject { |line| line.strip.start_with?("#") }.map do |line|
+      words = Shellwords.split(line)
+      next nil unless words.first == "bin/fm-test-run.sh"
+      words.map { |word| word.gsub(/\$\{(\w+)\}/) { |ref| env.fetch(Regexp.last_match(1), ref) } }
+    end.compact
+  end
   raise "#{job} must invoke bin/fm-test-run.sh exactly once, got #{commands.length}" unless commands.length == 1
   words = commands.first.drop(1)
   options = {}
@@ -304,6 +318,9 @@ want_family = ARGV[2]
   raise "#{job} must pass --jobs #{want}, the count CI runs and the model starts from, got #{options["jobs"].inspect}" \
     unless options["jobs"] == want
 end
+pi_lane, pi_status = Open3.capture2(runner, "--list", "--lane", "portable-parallel-1")
+raise "Pi typecheck must run on its provisioned shard" \
+  unless pi_status.success? && pi_lane.lines.map(&:strip).include?("tests/fm-pi-primary-types.test.sh")
 fam_cmds = jobs.fetch("tests-portable-family-parallel").fetch("steps").map { |s| s["run"] }.compact.flat_map do |run|
   run.gsub(/\\\n/, " ").lines.reject { |l| l.strip.start_with?("#") }.map { |l| Shellwords.split(l) }
 end.select { |words| words.first == "bin/fm-test-run.sh" }
@@ -460,7 +477,7 @@ run_gate = lambda do |results, ctx|
   status.success?
 end
 
-full = %w[lint cpu-pass-concurrency tests-portable-parallel-1 tests-portable-parallel-2
+full = %w[lint cpu-pass-concurrency tests-portable-parallel
           tests-portable-family-parallel tests-portable-serial tests-herdr macos-stock-bash
           tests-timing-aggregate]
 always = %w[test-coverage invariants ci-gate]
@@ -480,6 +497,9 @@ cases = {
     [{event: "pull_request", outputs: plan.call("false"), results: {"tests-pr-changed" => "failure"}}, always + fast, false],
   "escalated PR with a cancelled serial shard" =>
     [{event: "pull_request", outputs: plan.call("true"), results: {"tests-portable-serial" => "cancelled"}}, always + ["pr-plan"] + full, false],
+  "escalated PR with a failed parallel matrix" =>
+    [{event: "pull_request", outputs: plan.call("true"), results: {"tests-portable-parallel" => "failure"}}, always + ["pr-plan"] + full, false],
+  "push with a skipped parallel matrix" => [{event: "push", outputs: {}, results: {"tests-portable-parallel" => "skipped"}}, always + full, false],
   "push with no lint result" => [{event: "push", outputs: {}, results: {"lint" => "skipped"}}, always + full, false],
   "push with a skipped serial lane" => [{event: "push", outputs: {}, results: {"tests-portable-serial" => "skipped"}}, always + full, false],
   "push with a skipped coverage guard" => [{event: "push", outputs: {}, results: {"test-coverage" => "skipped"}}, always + full, false],
@@ -663,7 +683,7 @@ test_linux_runner_variables_and_fork_fallback() {
 jobs = YAML.load_file(ARGV[0]).fetch("jobs")
 pr_fast_linux = %w[lint-pr tests-pr-changed]
 full_linux = %w[
-  lint tests-portable-parallel-1 tests-portable-parallel-2
+  lint tests-portable-parallel
   tests-portable-family-parallel tests-portable-serial tests-herdr
 ]
 pinned_ubuntu = %w[pr-plan test-coverage invariants cpu-pass-concurrency tests-timing-aggregate ci-gate]

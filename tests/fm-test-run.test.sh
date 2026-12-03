@@ -2211,46 +2211,46 @@ test_list_scheduled_non_lane_selections_use_serial_weights() {
 }
 
 test_portable_shard_union_and_coverage_guard() {
-  local s1 s2 proven family_parallel serial herdr all_count union_count overlap out lane
-  s1=$("$RUNNER" --list --lane portable-parallel-1)
-  s2=$("$RUNNER" --list --lane portable-parallel-2)
+  local parallel='' selected proven family_parallel serial herdr all_count union_count out lane lanes
+  lanes=$("$RUNNER" --list-lanes | grep '^portable-parallel-[0-9][0-9]*$')
+  for lane in $lanes; do
+    selected=$("$RUNNER" --list --lane "$lane")
+    [ -n "$selected" ] || fail "$lane must be non-empty"
+    parallel="${parallel:+$parallel$'\n'}$selected"
+  done
   proven=$("$RUNNER" --list --proven-isolated)
   family_parallel=$("$RUNNER" --list --lane portable-family-parallel)
   serial=$("$RUNNER" --list --lane portable-serial)
   herdr=$("$RUNNER" --list --family real-herdr-gated)
-  [ -n "$s1" ] && [ -n "$s2" ] && [ -n "$family_parallel" ] || fail "portable parallel and family-parallel lanes must be non-empty"
-  # Shards disjoint.
-  overlap=$(comm -12 <(printf '%s\n' "$s1" | LC_ALL=C sort) <(printf '%s\n' "$s2" | LC_ALL=C sort) || true)
-  [ -z "$overlap" ] || fail "portable parallel shards overlap: $overlap"
-  # Union of shards equals proven-isolated.
-  [ "$(printf '%s\n' "$s1" "$s2" | LC_ALL=C sort -u)" = \
-    "$(printf '%s\n' "$proven" | LC_ALL=C sort -u)" ] \
-    || fail "shard union must equal proven-isolated set"
+  [ -n "$parallel" ] && [ -n "$family_parallel" ] || fail "portable parallel and family-parallel lanes must be non-empty"
+  [ "$(printf '%s\n' "$parallel" | LC_ALL=C sort -u)" = \
+    "$(printf '%s\n' "$proven" | grep -Fxv 'tests/fm-test-run.test.sh' | LC_ALL=C sort -u)" ] \
+    || fail "parallel shards must cover the proven set except the oversized runner suite"
+  printf '%s\n' "$serial" | grep -Fxq 'tests/fm-test-run.test.sh' \
+    || fail "the oversized runner suite must execute in the serial lane"
   # No herdr in portable lanes.
-  printf '%s\n' "$s1" "$s2" "$family_parallel" "$serial" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
+  printf '%s\n' "$parallel" "$family_parallel" "$serial" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
     && fail "portable lanes must not include real-herdr-gated smoke"
   printf '%s\n' "$herdr" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
     || fail "herdr family must include smoke"
   out=$("$RUNNER" --check-coverage)
   assert_contains "$out" "FM_TEST_COVERAGE ok" "coverage guard success marker"
   all_count=$("$RUNNER" --list --all | wc -l | tr -d ' ')
-  union_count=$(printf '%s\n' "$s1" "$s2" "$family_parallel" "$serial" "$herdr" | LC_ALL=C sort -u | wc -l | tr -d ' ')
+  union_count=$(printf '%s\n' "$parallel" "$family_parallel" "$serial" "$herdr" | LC_ALL=C sort -u | wc -l | tr -d ' ')
   [ "$union_count" = "$all_count" ] \
     || fail "union of lanes ($union_count) must equal --all ($all_count)"
   # No duplicates across the partitions.
-  [ "$(printf '%s\n' "$s1" "$s2" "$family_parallel" "$serial" "$herdr" | LC_ALL=C sort | uniq -d | wc -l | tr -d ' ')" = "0" ] \
+  [ "$(printf '%s\n' "$parallel" "$family_parallel" "$serial" "$herdr" | LC_ALL=C sort | uniq -d | wc -l | tr -d ' ')" = "0" ] \
     || fail "lanes must not duplicate scripts"
-  # The engine stores lane membership only. Hints refresh outside the engine, so
-  # the scheduled order may change with them while membership does not; the
-  # dispatch-order test below asserts execution follows --list-scheduled.
-  for lane in portable-parallel-1 portable-parallel-2; do
+  # Scheduled order and ordinary selection must cover the same assignment.
+  for lane in $lanes; do
     [ "$("$RUNNER" --list --lane "$lane" | LC_ALL=C sort)" = "$("$RUNNER" --list-scheduled --lane "$lane" | LC_ALL=C sort)" ] \
-      || fail "$lane --list-scheduled must reorder, not change, its stored membership"
+      || fail "$lane --list-scheduled must preserve its assignment"
   done
   pass "portable shard union, disjointness, and coverage guard hold"
 }
 
-# The two parallel lanes are only "duration-balanced" while every member has a
+# The parallel lanes are only "duration-balanced" while every member has a
 # measured hint and the packing over those hints stays even. Both halves went
 # unchecked until one lane grew past its CI job cap and was cancelled on every
 # run, so assert them through the guard's own reported numbers.
@@ -2333,7 +2333,7 @@ test_portable_parallel_lanes_run_bounded_and_concurrently() {
 # lane at the modeled job count in a fixture checkout and compare the order the
 # runner dispatched them in against its own --list-scheduled output.
 test_portable_parallel_run_order_matches_list_scheduled() {
-  local tmp repo runner jobs lane script
+  local tmp repo runner jobs lane script lanes
   tmp=$(fm_test_tmproot fm-test-run-parallel-order)
   repo="$tmp/repo"
   runner="$repo/bin/fm-test-run.sh"
@@ -2342,13 +2342,14 @@ test_portable_parallel_run_order_matches_list_scheduled() {
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$runner" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
-  for lane in portable-parallel-1 portable-parallel-2; do
+  lanes=$("$RUNNER" --list-lanes | grep '^portable-parallel-[0-9][0-9]*$')
+  for lane in $lanes; do
     while IFS= read -r script; do
       printf '#!/usr/bin/env bash\necho "ok - %s"\n' "$script" >"$repo/$script"
       chmod +x "$repo/$script"
     done < <("$RUNNER" --list --lane "$lane")
   done
-  for lane in portable-parallel-1 portable-parallel-2; do
+  for lane in $lanes; do
     "$runner" --list-scheduled --lane "$lane" >"$tmp/$lane.scheduled" \
       || fail "--list-scheduled --lane $lane failed"
     FM_TEST_KEY_SLOTS=0 "$runner" --lane "$lane" --jobs "$jobs" >"$tmp/$lane.out" 2>"$tmp/$lane.err" \
@@ -2676,11 +2677,10 @@ test_coverage_guard_still_refuses_a_true_duplicate() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-guard-dup.XXXXXX")
   dir="$tmp/fixture"
   shard_fixture_init "$dir"
-  # Put one script in both portable parallel shards, which is a real duplicate
-  # the guard must keep refusing whatever the shard-assignment code does.
+  # The last shard is not exempt from the duplicate check.
   dup=$("$dir/bin/fm-test-run.sh" --list --lane portable-parallel-1 | head -n 1)
   awk -v dup="$dup" '
-    /^list_portable_parallel_2\(\) \{/ { inside = 1 }
+    /^list_proven_isolated\(\) \{/ { inside = 1 }
     { print }
     inside && /^  cat <<.EOF.$/ { print dup; inside = 0 }
   ' "$dir/bin/fm-test-run.sh" >"$dir/bin/fm-test-run.sh.new"

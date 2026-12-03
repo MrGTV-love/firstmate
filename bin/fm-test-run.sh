@@ -8,7 +8,7 @@
 #   fm-test-run.sh --all
 #   fm-test-run.sh --family <name>
 #   fm-test-run.sh --changed [--base <git-ref>]
-#   fm-test-run.sh --lane portable-parallel-1|portable-parallel-2|portable-serial
+#   fm-test-run.sh --lane portable-parallel-<k>|portable-serial
 #   fm-test-run.sh --lane portable-serial-<k>of<n>   (one CI serial shard)
 #   fm-test-run.sh --lane portable-family-parallel[-<k>of<n>]   (concurrent-safe families)
 #   fm-test-run.sh --lane real-herdr-gated[-<k>of<n>]   (real-Herdr family)
@@ -49,11 +49,10 @@
 #   --list-scheduled
 #                   print selected paths longest-hint-first and exit 0.
 #                   A concurrent run starts its scripts in this order.
-#                   --lane portable-parallel-1 or portable-parallel-2 uses
-#                   parallel hints, and --lane portable-family-parallel* uses
-#                   family-parallel three-abreast hints, each falling back to
-#                   serial weights if missing. Every other selection uses serial
-#                   weights alone.
+#                   Portable parallel lanes use parallel hints; portable
+#                   family-parallel lanes use three-abreast family hints.
+#                   Both fall back to serial weights if missing. Every other
+#                   selection uses serial weights alone.
 #                   Equal weights are ordered by path under LC_ALL=C.
 #   --no-inherited  select no inherited-only script (add_inherited_script), so
 #                   --family and --changed do not add the real-Treehouse holder
@@ -212,7 +211,7 @@
 # duration-balanced partition of that exact set, packed from the measured hints
 # in portable_parallel_weight_hints (see docs/fm-test-portable-shards.md).
 # --check-coverage reports parallel_max_ms (the larger lane hint sum),
-# parallel_imbalance_ms (the absolute difference between the sums), and
+# parallel_imbalance_ms (the largest minus the smallest sum), and
 # parallel_unhinted (the number of members missing a parallel hint).
 # These sums exclude unhinted members and are estimates, not measured job wall
 # times. The guard refuses any member missing a parallel hint and any
@@ -220,7 +219,7 @@
 # It also reports parallel_jobs (PORTABLE_PARALLEL_JOBS, the count CI passes as
 # --jobs), parallel_effective_jobs (the bins the model packs: the smaller of
 # parallel_jobs and PORTABLE_PARALLEL_EFFECTIVE_JOBS), parallel_makespan_ms (the
-# larger lane's longest-first makespan over the parallel hints packed into that
+# worst lane's longest-first makespan over the parallel hints packed into that
 # many bins) and parallel_budget_ms (PORTABLE_PARALLEL_MAX_MSPAN_MS), refusing a
 # lane whose modeled makespan is above that budget. These are modeled, not
 # observed.
@@ -319,7 +318,11 @@ PROGRESS_GUARD=0
 
 # How many separate-runner shards the true-serial portable remainder splits into.
 # One owner: CI lane names carry this count and are refused when they disagree.
-PORTABLE_SERIAL_SHARDS=14
+PORTABLE_SERIAL_SHARDS=19
+PORTABLE_PARALLEL_SHARDS=3
+# This suite remains proven isolated, but its measured duration exceeds a
+# portable parallel job's packing budget. The serial lane can run it alone.
+PORTABLE_SERIAL_ONLY_TEST=tests/fm-test-run.test.sh
 
 # How many separate-runner shards the concurrent-safe family remainder splits
 # into, and the --jobs concurrency CI passes on each shard. Every member belongs
@@ -567,8 +570,9 @@ EOF
 
 list_known_lanes() {
   local i
-  printf '%s\n' portable-parallel-1
-  printf '%s\n' portable-parallel-2
+  for ((i=1; i<=PORTABLE_PARALLEL_SHARDS; i++)); do
+    printf 'portable-parallel-%s\n' "$i"
+  done
   printf '%s\n' portable-family-parallel
   i=1
   while [ "$i" -le "$PORTABLE_FAMILY_PARALLEL_SHARDS" ]; do
@@ -628,9 +632,8 @@ tests/fm-x-mode.test.sh
 EOF
 }
 
-# Per-script three-abreast wall hints, one "<path> <ms>" per line, used to
-# pack only the two portable parallel lanes. Measurement provenance and the
-# refresh procedure are owned by docs/fm-test-portable-shards.md.
+# Per-script three-abreast hints as "<path> <ms>" rows for portable parallel
+# lanes. See docs/fm-test-portable-shards.md for refresh instructions.
 weight_hints_file() {
   printf '%s/%s/weight-hints.tsv\n' "$ROOT" "$MANIFEST_DIR_REL"
 }
@@ -658,57 +661,24 @@ portable_parallel_lane_weight() {
   ' <(portable_parallel_weight_hints) members=1 -
 }
 
-# Portable parallel shard 1: LPT balance of the proven-isolated set over the
-# hints above. Only membership is stored here; --list-scheduled orders it.
-# tests/fm-pi-primary-types.test.sh belongs to this lane because
-# this is the parallel job that installs the Pi package and the TypeScript
-# compiler it typechecks with; moving it needs that workflow step moved with it.
-list_portable_parallel_1() {
-  cat <<'EOF'
-tests/fm-test-run.test.sh
-tests/fm-lint.test.sh
-tests/fm-captain-hold-lifecycle.test.sh
-tests/fm-pr-merge.test.sh
-tests/fm-captain-hold-archive.test.sh
-tests/fm-backend-herdr.test.sh
-tests/fm-arm-pretool-check.test.sh
-tests/fm-brief.test.sh
-tests/fm-grok-harness.test.sh
-tests/fm-send-strict.test.sh
-tests/fm-pi-primary-types.test.sh
-tests/fm-supervision-instructions.test.sh
-EOF
+list_portable_parallel_candidates() {
+  local script proven
+  proven=$(list_proven_isolated) || return 1
+  while IFS= read -r script; do
+    [ "$script" = "$PORTABLE_SERIAL_ONLY_TEST" ] || printf '%s\n' "$script" || return 1
+  done <<<"$proven"
 }
 
-# Portable parallel shard 2: the complementary LPT half of the proven set.
-list_portable_parallel_2() {
-  cat <<'EOF'
-tests/fm-captain-hold-cleanup.test.sh
-tests/fm-captain-hold-sweep.test.sh
-tests/fm-captain-hold-reconcile.test.sh
-tests/fm-composer-lib.test.sh
-tests/fm-captain-hold-keyed-answers.test.sh
-tests/fm-lint-report.test.sh
-tests/fm-crew-state.test.sh
-tests/fm-lint-slots.test.sh
-tests/fm-x-mode.test.sh
-tests/fm-herdr-lab.test.sh
-tests/fm-lint-policy.test.sh
-tests/fm-send-popup-settle.test.sh
-tests/fm-review-diff.test.sh
-tests/fm-tmux-submit-busy.test.sh
-tests/fm-spawn-batch.test.sh
-tests/fm-composer-ghost.test.sh
-tests/fm-send-settle.test.sh
-tests/fm-ensure-agents-md.test.sh
-tests/fm-transition-lib.test.sh
-EOF
+portable_parallel_assignments() {
+  # Give shard 1 the group containing the Pi/TypeScript prerequisite consumer.
+  balanced_script_shards "$PORTABLE_PARALLEL_SHARDS" portable_parallel_weight_hints \
+    list_portable_parallel_candidates tests/fm-pi-primary-types.test.sh
 }
 
 # Families whose scripts are proven safe to run concurrently WITH EACH OTHER
 # under the bounded scheduler. Deliberately separate from the proven-isolated
-# set, which must stay exactly equal to the portable CI shard union (see the
-# coverage guard); these families form the tests-portable-family-parallel CI
+# set whose eligible members form the portable parallel shard union.
+# These families form the tests-portable-family-parallel CI
 # lane, which runs them with --jobs 3, and also gain concurrency locally.
 #
 # Membership is empirical, never assumed:
@@ -792,11 +762,9 @@ list_portable_family_parallel() {
   list_portable_family_parallel_with_family | cut -f2-
 }
 
-# The portable serial remainder: every tests/*.test.sh that is neither
-# proven-isolated, in a concurrent-safe family, nor real-herdr-gated. Unproven
-# stateful suites, live-harness-optin, GUI-backend, and unclassified work stay
-# here. Derived rather than enumerated so a newly added test lands here by
-# default instead of falling out of every lane.
+# The portable serial remainder: keep the individually oversized proven
+# suite in a serial job, plus every test not already assigned to a portable
+# parallel, concurrent-safe family, or real-Herdr lane.
 list_portable_serial() {
   local s base fam proven_set safe_fams all
   proven_set=$(list_proven_isolated)
@@ -804,6 +772,10 @@ list_portable_serial() {
   all=$(all_repo_tests) || return 1
   while IFS= read -r s; do
     [ -n "$s" ] || continue
+    if [ "$s" = "$PORTABLE_SERIAL_ONLY_TEST" ]; then
+      printf '%s\n' "$s" || return 1
+      continue
+    fi
     base=${s##*/}
     fam=$(family_for_basename "$base")
     if [ "$fam" = "real-herdr-gated" ]; then
@@ -899,7 +871,7 @@ portable_parallel_lane_makespan() {  # <bins>
 # every other selection uses serial weights.
 scheduled_weight_for() {
   case "$MODE:$LANE" in
-    lane:portable-parallel-1|lane:portable-parallel-2) portable_parallel_weight_for "$1" ;;
+    lane:portable-parallel-*) portable_parallel_weight_for "$1" ;;
     lane:portable-family-parallel|lane:portable-family-parallel-*) portable_family_parallel_weight_for "$1" ;;
     *) portable_serial_weight_for "$1" ;;
   esac
@@ -1103,23 +1075,23 @@ parse_sharded_lane_index() {  # <lane> <prefix> <configured-shards>
   printf '%s\n' "$index"
 }
 
-# Longest-processing-time assignment of the serial remainder to
-# PORTABLE_SERIAL_SHARDS bins, printing "<shard>\t<script>" for every script.
-# Deterministic: candidates are ordered by hint descending then path, and ties
-# between equally loaded bins always take the lowest bin index.
-portable_serial_assignments() (
+# Longest-first assignment of candidate scripts, printing "<shard>\t<script>".
+# Order by descending hint then path. Resolve equal loads by member count,
+# then by shard number. An optional affinity only relabels the completed bins.
+balanced_script_shards() (
+  local shards=$1 hints=$2 candidates=$3 affinity=${4:-}
   # Keep pipeline failures visible without changing the caller's shell options.
   # Bash 3.2 builtin writes to an asynchronous pipe can fail with EINTR; let awk
   # own assignment output and require the complete producer to succeed.
   set -o pipefail
-  { portable_serial_weight_hints || return 1; printf '%s\n' '--' || return 1; list_portable_serial; } \
+  { "$hints" || return 1; printf '%s\n' '--' || return 1; "$candidates"; } \
     | awk -v def="$PORTABLE_SERIAL_DEFAULT_WEIGHT_MS" '
         $0 == "--" { scripts = 1; next }
         !scripts { if (NF && !($1 in w)) w[$1] = $2; next }
         NF { printf "%s\t%s\n", (($0 in w) ? w[$0] : def), $0 }
       ' \
     | LC_ALL=C sort -t$'\t' -k1,1nr -k2,2 \
-    | awk -F '\t' -v shards="$PORTABLE_SERIAL_SHARDS" '
+    | awk -F '\t' -v shards="$shards" -v affinity="$affinity" '
         BEGIN { for (i = 1; i <= shards; i++) { loads[i] = 0; counts[i] = 0 } }
         {
           best = 1
@@ -1127,10 +1099,30 @@ portable_serial_assignments() (
             if (loads[i] < loads[best] || (loads[i] == loads[best] && counts[i] < counts[best])) best = i
           loads[best] += $1
           counts[best]++
-          printf "%s\t%s\n", best, $2
+          if (affinity == "") {
+            printf "%s\t%s\n", best, $2
+          } else {
+            assigned[NR] = best
+            script[NR] = $2
+            if ($2 == affinity) affinity_shard = best
+          }
+        }
+        END {
+          if (affinity == "") exit
+          if (!affinity_shard) exit 1
+          for (i = 1; i <= NR; i++) {
+            shard = assigned[i]
+            if (shard == affinity_shard) shard = 1
+            else if (shard == 1) shard = affinity_shard
+            printf "%s\t%s\n", shard, script[i]
+          }
         }
       '
 )
+
+portable_serial_assignments() {
+  balanced_script_shards "$PORTABLE_SERIAL_SHARDS" portable_serial_weight_hints list_portable_serial
+}
 
 # Parse "<k>of<n>" from a portable-serial shard lane and echo <k>, refusing when
 # <n> disagrees with this script's configured count so a CI matrix built for a
@@ -1170,19 +1162,20 @@ select_proven_isolated() {
 select_lane() {
   local want=$1 s shard idx assignments found=0
   case "$want" in
-    portable-parallel-1)
-      while IFS= read -r s; do
-        [ -n "$s" ] || continue
+    portable-parallel-*)
+      shard=${want#portable-parallel-}
+      case "$shard" in
+        ''|0*|*[!0-9]*) die "unknown lane '$want' (see --list-lanes)" ;;
+      esac
+      [ "$shard" -le "$PORTABLE_PARALLEL_SHARDS" ] ||
+        die "unknown lane '$want' (see --list-lanes)"
+      assignments=$(portable_parallel_assignments) ||
+        die "could not generate complete portable parallel shard assignments"
+      while IFS=$'\t' read -r idx s; do
+        [ "$idx" = "$shard" ] || continue
         add_script "$s"
         found=1
-      done < <(list_portable_parallel_1)
-      ;;
-    portable-parallel-2)
-      while IFS= read -r s; do
-        [ -n "$s" ] || continue
-        add_script "$s"
-        found=1
-      done < <(list_portable_parallel_2)
+      done <<<"$assignments"
       ;;
     portable-family-parallel)
       while IFS= read -r s; do
@@ -1333,28 +1326,42 @@ run_coverage_guard() {
   validate_test_manifests || return 1
   local tmp missing extra a b shard unhinted serial_total serial_ms serial_max_ms=0
   local serial_largest_ms serial_indivisible_ms=0 serial_over=
-  local p1_ms p1_unhinted p2_ms p2_unhinted parallel_max_ms parallel_imbalance_ms
-  local p1_makespan_ms p2_makespan_ms parallel_makespan_ms parallel_effective_jobs
+  local parallel_ms parallel_unhinted=0 shard_unhinted parallel_min_ms parallel_max_ms=0 parallel_imbalance_ms
+  local shard_makespan_ms parallel_makespan_ms=0 parallel_effective_jobs
   local -a saved_scripts=()
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-coverage.XXXXXX")
 
   all_repo_tests | LC_ALL=C sort -u >"$tmp/all"
   list_proven_isolated | LC_ALL=C sort -u >"$tmp/proven"
-  list_portable_parallel_1 | LC_ALL=C sort -u >"$tmp/s1"
-  list_portable_parallel_2 | LC_ALL=C sort -u >"$tmp/s2"
+  list_portable_parallel_candidates | LC_ALL=C sort -u >"$tmp/parallel_candidates"
+  if ! portable_parallel_assignments >"$tmp/parallel_assignments"; then
+    log "coverage guard: could not generate complete portable parallel shard assignments"
+    rm -rf "$tmp"
+    return 1
+  fi
+  : >"$tmp/parallel_shards_raw"
+  for ((shard=1; shard<=PORTABLE_PARALLEL_SHARDS; shard++)); do
+    awk -F '\t' -v shard="$shard" '$1 == shard { print $2 }' "$tmp/parallel_assignments" >"$tmp/parallel_$shard"
+    if [ ! -s "$tmp/parallel_$shard" ]; then
+      log "coverage guard: portable parallel shard $shard is empty"
+      rm -rf "$tmp"
+      return 1
+    fi
+    cat "$tmp/parallel_$shard" >>"$tmp/parallel_shards_raw"
+  done
 
-  cat "$tmp/s1" "$tmp/s2" | LC_ALL=C sort | uniq -d >"$tmp/shard_dups"
+  LC_ALL=C sort "$tmp/parallel_shards_raw" | uniq -d >"$tmp/shard_dups"
   if [ -s "$tmp/shard_dups" ]; then
     log "coverage guard: portable parallel shards share scripts:"
     cat "$tmp/shard_dups" >&2
     rm -rf "$tmp"
     return 1
   fi
-  cat "$tmp/s1" "$tmp/s2" | LC_ALL=C sort -u >"$tmp/shards_union"
-  missing=$(comm -23 "$tmp/proven" "$tmp/shards_union" || true)
-  extra=$(comm -13 "$tmp/proven" "$tmp/shards_union" || true)
+  LC_ALL=C sort -u "$tmp/parallel_shards_raw" >"$tmp/shards_union"
+  missing=$(comm -23 "$tmp/parallel_candidates" "$tmp/shards_union" || true)
+  extra=$(comm -13 "$tmp/parallel_candidates" "$tmp/shards_union" || true)
   if [ -n "$missing" ] || [ -n "$extra" ]; then
-    log "coverage guard: portable shards must equal the proven-isolated set"
+    log "coverage guard: portable shards must equal the eligible proven-isolated set"
     [ -z "$missing" ] || { log "missing from shards:"; printf '%s\n' "$missing" >&2; }
     [ -z "$extra" ] || { log "extra beyond proven:"; printf '%s\n' "$extra" >&2; }
     rm -rf "$tmp"
@@ -1546,34 +1553,30 @@ run_coverage_guard() {
 
   # Keep these estimates derived from the membership and hint owners; see the
   # header for the distinction between packed weights and measured job time.
-  read -r p1_ms p1_unhinted <<<"$(list_portable_parallel_1 | portable_parallel_lane_weight)"
-  read -r p2_ms p2_unhinted <<<"$(list_portable_parallel_2 | portable_parallel_lane_weight)"
-  parallel_max_ms=$p1_ms
-  [ "$p2_ms" -le "$parallel_max_ms" ] || parallel_max_ms=$p2_ms
-  parallel_imbalance_ms=$((p1_ms - p2_ms))
-  [ "$parallel_imbalance_ms" -ge 0 ] || parallel_imbalance_ms=$((-parallel_imbalance_ms))
-  if [ "$((p1_unhinted + p2_unhinted))" -gt 0 ]; then
-    log "coverage guard: $((p1_unhinted + p2_unhinted)) portable parallel members have no portable-parallel hint, so the lanes are packed on a guess"
+  parallel_effective_jobs=$(portable_parallel_effective_jobs "$PORTABLE_PARALLEL_JOBS")
+  for ((shard=1; shard<=PORTABLE_PARALLEL_SHARDS; shard++)); do
+    read -r parallel_ms shard_unhinted <<<"$(portable_parallel_lane_weight <"$tmp/parallel_$shard")"
+    read -r shard_makespan_ms _ <<<"$(portable_parallel_lane_makespan "$parallel_effective_jobs" <"$tmp/parallel_$shard")"
+    parallel_unhinted=$((parallel_unhinted + shard_unhinted))
+    if [ "$shard" -eq 1 ] || [ "$parallel_ms" -lt "$parallel_min_ms" ]; then
+      parallel_min_ms=$parallel_ms
+    fi
+    [ "$parallel_ms" -le "$parallel_max_ms" ] || parallel_max_ms=$parallel_ms
+    [ "$shard_makespan_ms" -le "$parallel_makespan_ms" ] || parallel_makespan_ms=$shard_makespan_ms
+  done
+  parallel_imbalance_ms=$((parallel_max_ms - parallel_min_ms))
+  if [ "$parallel_unhinted" -gt 0 ]; then
+    log "coverage guard: $parallel_unhinted portable parallel members have no portable-parallel hint, so the lanes are packed on a guess"
     rm -rf "$tmp"
     return 1
   fi
   if [ "$((parallel_imbalance_ms * 20))" -gt "$parallel_max_ms" ]; then
     log "coverage guard: portable parallel lanes differ by ${parallel_imbalance_ms}ms against a ${parallel_max_ms}ms worst lane, more than 5%"
-    log "rebalance the two portable parallel lanes over the current hints: docs/fm-test-portable-shards.md"
+    log "rebalance the portable parallel lanes over the current hints: docs/fm-test-portable-shards.md"
     rm -rf "$tmp"
     return 1
   fi
 
-  # The serial target bounds a shard's hinted work. A parallel job runs several
-  # scripts beside each other, so its bound is a modeled makespan at the job
-  # count CI passes: without this the lanes carrying the proven set had no
-  # packing bound, only their job timeouts. The model packs
-  # min(PORTABLE_PARALLEL_JOBS, PORTABLE_PARALLEL_EFFECTIVE_JOBS) bins.
-  parallel_effective_jobs=$(portable_parallel_effective_jobs "$PORTABLE_PARALLEL_JOBS")
-  read -r p1_makespan_ms _ <<<"$(list_portable_parallel_1 | portable_parallel_lane_makespan "$parallel_effective_jobs")"
-  read -r p2_makespan_ms _ <<<"$(list_portable_parallel_2 | portable_parallel_lane_makespan "$parallel_effective_jobs")"
-  parallel_makespan_ms=$p1_makespan_ms
-  [ "$p2_makespan_ms" -le "$parallel_makespan_ms" ] || parallel_makespan_ms=$p2_makespan_ms
   if [ "$parallel_makespan_ms" -gt "$PORTABLE_PARALLEL_MAX_MSPAN_MS" ]; then
     log "coverage guard: portable parallel shard models a ${parallel_makespan_ms}ms makespan packed into ${parallel_effective_jobs} bins, above the ${PORTABLE_PARALLEL_MAX_MSPAN_MS}ms budget"
     log "move the heaviest member to the lighter lane, split the lane, or refresh the hints from CI measurements; a higher --jobs does not change the model: docs/fm-test-portable-shards.md"
@@ -1586,7 +1589,7 @@ run_coverage_guard() {
     "$(wc -l <"$tmp/shards_union" | tr -d ' ')" \
     "$parallel_max_ms" \
     "$parallel_imbalance_ms" \
-    "$((p1_unhinted + p2_unhinted))" \
+    "$parallel_unhinted" \
     "$PORTABLE_PARALLEL_JOBS" \
     "$parallel_effective_jobs" \
     "$parallel_makespan_ms" \
@@ -2855,7 +2858,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --proven-isolated)
       [ -z "$MODE" ] || die "only one selection mode is allowed"
-      MODE=proven-isolated
+      MODE='proven-isolated'
       shift
       ;;
     --changed)

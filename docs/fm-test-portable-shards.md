@@ -135,16 +135,17 @@ The session-start hint retains its pre-optimization maximum until CI measures th
 
 ## Parallel lanes
 
-The two parallel lanes use longest-processing-time assignment over those hints, with the Pi typecheck assigned to the job that explicitly installs its npm prerequisites and records their resolved versions rather than relying on image-global tools.
-The `portable-parallel` rows of [`tests/manifests/weight-hints.tsv`](../tests/manifests/weight-hints.tsv) hold the duration values, and [`bin/fm-test-run.sh`](../bin/fm-test-run.sh) holds the ordered memberships and lane-specific prerequisite constraints beside `list_portable_parallel_1` and `list_portable_parallel_2`.
+The portable parallel lanes are packed deterministically from the current `portable-parallel` hints in [`tests/manifests/weight-hints.tsv`](../tests/manifests/weight-hints.tsv), so refreshed timings rebalance the shards without an engine edit.
+The runner labels the group containing the Pi typecheck as shard 1, whose CI job installs the test's Pi and TypeScript prerequisites.
+The runner contract suite remains proven isolated but runs in the portable serial lane because its single measured duration exceeds the parallel budget.
 Read the derived packing estimates with that runner's `--check-coverage`; its header and `--help` own the output fields and the selection-specific `--list-scheduled` weight rules.
 The largest individual hint sets a lower bound on the estimated duration of any split, regardless of how evenly the remaining work is assigned.
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
 
-`--check-coverage` refuses a parallel member that has no `portable-parallel` hint and lane sums that differ by more than five percent of the larger sum, so a refreshed hints file and a hints-only PR on the fast gate meet the same contract as full CI.
-When a refresh trips the balance refusal, move scripts between `list_portable_parallel_1` and `list_portable_parallel_2` in `bin/fm-test-run.sh`; that engine edit runs full CI.
+`--check-coverage` refuses a parallel member that has no `portable-parallel` hint and an imbalance of more than five percent between the smallest and largest lane totals, so a hints-only PR on the fast gate meets the same contract as full CI.
+If repacking cannot fit the timing hints, review the measured outlier or add a shard rather than increasing the packing budget.
 `test_parallel_hint_contracts_fail_closed` in [`tests/fm-test-manifests.test.sh`](../tests/fm-test-manifests.test.sh) and `test_portable_parallel_lanes_stay_duration_balanced` in [`tests/fm-test-run.test.sh`](../tests/fm-test-run.test.sh) are the regressions.
-The scheduling regressions in `tests/fm-test-run.test.sh` also check that `--list-scheduled` reorders but does not change stored parallel lane membership, that execution follows that schedule, and that other selections keep serial-weight scheduling.
+The scheduling regressions check that `--list-scheduled` preserves the selected membership for the same hints, that execution follows that schedule, and that other selections keep serial-weight scheduling.
 These checks do not detect a script outgrowing an existing hint or establish measured job headroom.
 `bin/fm-refresh-test-hints.sh` refreshes these rows from `--jobs 3` samples only, by the procedure in [Portable serial CI shards](#portable-serial-ci-shards).
 These lanes run three abreast, so a concurrent artifact records each script's wall time under contention rather than its own cost.
@@ -536,7 +537,8 @@ macOS cannot exercise the CI address-space limit; required-bounds coverage must 
 
 The longer-term performance objective remains a complete green run under fifteen minutes including start delay; a passing packing model does not establish that latency.
 The immediate packing target is the runner's modeled script budget, not a claim that more shards alone can make an indivisible script faster.
-The full-suite layout uses thirty long-lived Linux jobs on `main` and full-CI PRs (fourteen serial, eight family-parallel, two parallel, three Herdr, three lint), plus short checks and macOS; ordinary PRs run the fast changed-file gate (`pr-plan`, `test-coverage`, `invariants`, `lint-pr`, `tests-pr-changed`, plus conditional Herdr and macOS jobs when relevant paths change), keeping runner fan-out low while rolling `main` maintains full-corpus coverage.
+The runner's `--list-lanes` and the matrices in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) enumerate the full-suite shards on `main` and full-CI PRs.
+Ordinary PRs use the fast changed-file gate, plus conditional Herdr and macOS jobs when relevant paths change.
 `pr-plan` escalates a PR to the full suite on the `full-ci` label, a core CI or runner file edit, more than sixty selected portable tests, or a modeled `tests-pr-changed` wall clock (`bin/fm-test-run.sh --modeled-lane-ms`) above 2100000 ms, which keeps 25 minutes of headroom under the 60-minute cap.
 That model packs the proven-isolated phase and each concurrent-safe family phase longest-first into `portable_parallel_effective_jobs` bins, as the automatic `--changed` scheduler runs them one phase after another, and adds the serial weight of every script that cannot run concurrently.
 On every run, `ci-gate` reads the results of all other jobs and is the single required CI context.

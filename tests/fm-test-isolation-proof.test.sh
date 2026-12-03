@@ -260,17 +260,19 @@ test_family_map_labels_this_contract() {
 }
 
 test_parallel_shards_consume_the_proven_set() {
-  local proven shards
+  local proven shards lane lanes
   proven=$("$PROOF" --list | LC_ALL=C sort -u)
+  lanes=$("$RUNNER" --list-lanes | grep '^portable-parallel-[0-9][0-9]*$')
   shards=$(
     {
-      "$RUNNER" --list --lane portable-parallel-1
-      "$RUNNER" --list --lane portable-parallel-2
+      for lane in $lanes; do
+        "$RUNNER" --list --lane "$lane"
+      done
     } | LC_ALL=C sort -u
   )
-  [ "$proven" = "$shards" ] \
-    || fail "portable parallel shards must equal isolation-proof --list exactly"
-  pass "parallel shards consume the proven-isolated set only"
+  [ "$(printf '%s\n' "$proven" | grep -Fxv 'tests/fm-test-run.test.sh')" = "$shards" ] \
+    || fail "portable parallel shards must equal the proven set except the oversized runner suite"
+  pass "parallel shards consume eligible proven tests only"
 }
 
 # A fixture repository names its branch, so a suite that resolves `main` gets
