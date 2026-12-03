@@ -169,3 +169,22 @@ test_missing_runner_with_default_stage_hooks_fails_closed
 test_runner_receives_push_metadata_and_propagates_status
 test_uv_runner_is_preferred_without_project_files
 test_explicit_base_ref
+
+test_no_mistakes_preflight_prepush_and_seam_audit() {
+  local brief_home="$TMP_ROOT/brief-home" default_brief stacked_brief
+  mkdir -p "$brief_home/data"
+  FM_HOME="$brief_home" bash "$ROOT/bin/fm-brief.sh" preflight-default demo --mode no-mistakes >/dev/null \
+    || fail "fm-brief.sh default no-mistakes scaffold failed"
+  default_brief="$brief_home/data/preflight-default/brief.md"
+  assert_contains "$(cat "$default_brief")" "fm-prepush-check.sh" "no-mistakes brief should require local pre-push check"
+  assert_contains "$(cat "$default_brief")" "caller-wiring and boundary seam audit" "no-mistakes brief should require multi-layer seam audit"
+
+  FM_HOME="$brief_home" bash "$ROOT/bin/fm-brief.sh" preflight-stacked demo --mode no-mistakes --base-branch feat/seam-1 >/dev/null \
+    || fail "fm-brief.sh stacked no-mistakes scaffold failed"
+  stacked_brief="$brief_home/data/preflight-stacked/brief.md"
+  assert_contains "$(cat "$stacked_brief")" "git fetch --quiet --refmap= origin refs/heads/feat/seam-1 && bash " "stacked no-mistakes brief should fetch its base before the pre-push check"
+  assert_contains "$(cat "$stacked_brief")" "fm-prepush-check.sh --base FETCH_HEAD" "stacked no-mistakes brief should check against the fetched base"
+  pass "fm-prepush-check: no-mistakes briefs include local pre-push check and seam audit"
+}
+
+test_no_mistakes_preflight_prepush_and_seam_audit

@@ -2114,21 +2114,3 @@ test_crewmate_scaffolds_forbid_pool_administration
 test_crewmate_scaffolds_require_stopping_private_services
 test_crewmate_scaffolds_teach_the_docker_task_marker
 test_ship_scaffolds_teach_the_closes_line
-
-test_no_mistakes_preflight_prepush_and_seam_audit() {
-  local default_brief stacked_brief
-  FM_HOME="$BRIEF_HOME" bash "$ROOT/bin/fm-brief.sh" preflight-default demo --mode no-mistakes >/dev/null \
-    || fail "fm-brief.sh default no-mistakes scaffold failed"
-  default_brief="$BRIEF_HOME/data/preflight-default/brief.md"
-  assert_contains "$(cat "$default_brief")" "fm-prepush-check.sh" "no-mistakes brief should require local pre-push check"
-  assert_contains "$(cat "$default_brief")" "caller-wiring and boundary seam audit" "no-mistakes brief should require multi-layer seam audit"
-
-  FM_HOME="$BRIEF_HOME" bash "$ROOT/bin/fm-brief.sh" preflight-stacked demo --mode no-mistakes --base-branch feat/seam-1 >/dev/null \
-    || fail "fm-brief.sh stacked no-mistakes scaffold failed"
-  stacked_brief="$BRIEF_HOME/data/preflight-stacked/brief.md"
-  assert_contains "$(cat "$stacked_brief")" "git fetch --quiet --refmap= origin refs/heads/feat/seam-1 && bash " "stacked no-mistakes brief should fetch its base before the pre-push check"
-  assert_contains "$(cat "$stacked_brief")" "fm-prepush-check.sh --base FETCH_HEAD" "stacked no-mistakes brief should check against the fetched base"
-  pass "fm-brief: no-mistakes scaffolds include local pre-push check and seam audit"
-}
-
-test_no_mistakes_preflight_prepush_and_seam_audit
