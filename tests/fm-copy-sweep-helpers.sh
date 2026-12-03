@@ -173,15 +173,16 @@ sweep_observe() {
   return 0
 }
 
-# add_copy <name>: a nested copy of the slot on branch fm/<name>, one commit,
-# pushed to the origin: clean, on a remote, nobody's.
+# add_copy <name> [branch-name]: a nested copy of the slot on branch
+# fm/<branch-name> (default <name>), one commit, pushed to the origin: clean, on
+# a remote, nobody's.
 add_copy() {
-  local name=$1 copy="$SLOT/.claude/worktrees/$1"
-  git -C "$SLOT" worktree add -q -b "fm/$name" "$copy"
-  printf '%s\n' "$name" > "$copy/$name.txt"
-  git -C "$copy" add "$name.txt"
-  git -C "$copy" commit -qm "$name"
-  git -C "$copy" push -q origin "fm/$name"
+  local name=$1 branch=${2:-$1} copy="$SLOT/.claude/worktrees/$1"
+  git -C "$SLOT" worktree add -q -b "fm/$branch" "$copy"
+  printf '%s\n' "$name" > "$copy/$branch.txt"
+  git -C "$copy" add "$branch.txt"
+  git -C "$copy" commit -qm "$branch"
+  git -C "$copy" push -q origin "fm/$branch"
 }
 
 copy_path() { printf '%s\n' "$SLOT/.claude/worktrees/$1"; }

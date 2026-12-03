@@ -439,6 +439,15 @@ for tid, cls, blocker in active_incidents:
     elif k_str in prior:
         next_map[k_str] = prior[k_str]
 
+unready = {
+    (sr.get("task_id") or f"slot:{sr.get('slot_name') or 'unknown'}", str(sr.get("slot_class") or ""))
+    for sr in slots
+    if sr.get("slot_class") in ("LIVE", "QUIET") or (sr.get("slot_class") == "FINISHED" and not sr.get("reap_ready"))
+}
+for k_str, ent in prior.items():
+    if isinstance(ent, dict) and ent.get("blocker") == "not-eligible" and (ent.get("id"), ent.get("class")) in unready:
+        next_map.setdefault(k_str, ent)
+
 if next_map or wakes_path.exists():
     reap_dir.mkdir(parents=True, exist_ok=True)
     tmp = reap_dir / f".pool-wakes.{os.getpid()}.json"

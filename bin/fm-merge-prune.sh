@@ -510,9 +510,10 @@ fallback_remove() {  # <real-copy> <pr-number>
     fm_lock_release "$LOCK_CONTROL" || true
     return 1
   fi
-  local slot_json slot_owner slot_home slot_id
+  local slot_json slot_owner slot_home slot_id slot_state
   slot_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" pool-slot-check --project "$R_PROJECT" --worktree "$real" --home "$FM_HOME" --task "$ID" --json 2>/dev/null || true)
   slot_owner=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('ownership','unverified'))" 2>/dev/null || echo unverified)
+  slot_state=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('state','corrupt'))" 2>/dev/null || echo corrupt)
   slot_id=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('owner_task') or '')" 2>/dev/null || echo "")
   slot_home=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('owner_home') or '')" 2>/dev/null || echo "")
   if [ "$slot_owner" = "this-home" ] && [ -n "$slot_id" ] && [ "$slot_id" != "$ID" ]; then
@@ -530,6 +531,14 @@ fallback_remove() {  # <real-copy> <pr-number>
     *)
       fm_lock_release "$LOCK_CONTROL" || true
       retain "$real" "the pool slot's lease/owner cannot be verified"
+      return 1
+      ;;
+  esac
+  case "$slot_state:$slot_owner" in
+    held:this-home|unleased:*) ;;
+    *)
+      fm_lock_release "$LOCK_CONTROL" || true
+      retain "$real" "the pool slot's lease state cannot be verified ($slot_state)"
       return 1
       ;;
   esac
@@ -772,9 +781,10 @@ remove_returned() {  # <copy> <project> <detail>
 }
 
 remove_returned_locked() {  # <real-copy> <detail>
-  local real=$1 detail=$2 out rc=0 waited=0 head dest slot_json slot_owner slot_id slot_home
+  local real=$1 detail=$2 out rc=0 waited=0 head dest slot_json slot_owner slot_id slot_home slot_state
   slot_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" pool-slot-check --project "$R_PROJECT" --worktree "$real" --home "$FM_HOME" --task "$ID" --json 2>/dev/null || true)
   slot_owner=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('ownership','unverified'))" 2>/dev/null || echo unverified)
+  slot_state=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('state','corrupt'))" 2>/dev/null || echo corrupt)
   slot_id=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('owner_task') or '')" 2>/dev/null || echo "")
   slot_home=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('owner_home') or '')" 2>/dev/null || echo "")
   case "$slot_owner" in
@@ -794,6 +804,10 @@ remove_returned_locked() {  # <real-copy> <detail>
       return 1
       ;;
   esac
+  if [ "$slot_state" != unleased ]; then
+    retain "$real" "the pool slot's lease state cannot be verified ($slot_state)"
+    return 1
+  fi
   fm_mp_find_nested "$real" || { record_verdict "$real"; return 1; }
   prove_nested_git nofetch || { record_verdict "$real"; return 1; }
   until fm_mp_prove_unused "$real" ""; do

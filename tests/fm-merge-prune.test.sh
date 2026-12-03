@@ -267,7 +267,8 @@ gen=$(cat "$FM_STATE_OVERRIDE/$1.busy-gen" 2>/dev/null || true)
 printf 'gen=%s\n' "${gen:--}" > "$FM_STATE_OVERRIDE/$1.control-exit"
 [ -z "$gen" ] || "$BUSY_EVENT_BIN" retire "$FM_STATE_OVERRIDE" "$1" --gen "$gen" >/dev/null 2>&1
 if [ -s "$STEAL_FILE" ]; then
-  printf 'task=%s\nhome=/elsewhere\n' "$(cat "$STEAL_FILE")" > "$SLOT_MARKER"
+  st="${SLOT_MARKER%/*/*}/treehouse-state.json"
+  tmp=$(mktemp "$st.XXXXXX") && jq --arg h "/elsewhere:$(cat "$STEAL_FILE")" '.worktrees |= map(.leased = true | .lease_holder = $h)' "$st" > "$tmp" && mv -f "$tmp" "$st"
 fi
 exit 0
 SH
@@ -1707,7 +1708,7 @@ scn_reassigned_slot_is_never_destroyed() {
   grep -F "$COPY" "$STATE/.wake-queue" | grep -q 't9' || why "the wake does not name the other task" || return 1
   [ ! -e "$(project_lock_path)" ] || why "the project lock outlived the attempt" || return 1
   rm -f "$W/steal"
-  : > "$POOL/pool1/1/.fm-slot-owner"
+  printf 'not json\n' > "$POOL/pool1/treehouse-state.json"
   set_rec t1 next_at 0
   prune run t1 >/dev/null 2>&1
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a slot with an unreadable claim was destroyed" || return 1
@@ -2863,13 +2864,13 @@ SH
 # that home's task, not this one.
 scn_slot_claimed_by_the_same_task_id_of_another_home_is_kept() {
   make_world
-  printf 'task=t1\nhome=%s/other-home\n' "$W" > "$POOL/pool1/1/.fm-slot-owner"
+  printf '{"worktrees":[{"name":"1","path":"%s","leased":true,"lease_holder":"%s/other-home:t1"}]}\n' "$COPY" "$W" > "$POOL/pool1/treehouse-state.json"
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a slot claimed by the same task id of another home was destroyed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
   grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'other-home' || why "the wake does not name the other home" || return 1
   make_world
-  printf 'task=t1\n' > "$POOL/pool1/1/.fm-slot-owner"
+  printf '{"worktrees":[{"name":"1","path":"%s","leased":true,"lease_holder":"fm-t1"}]}\n' "$COPY" > "$POOL/pool1/treehouse-state.json"
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a slot claim that names no home was destroyed" || return 1
   return 0

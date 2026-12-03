@@ -599,6 +599,18 @@ fm_backend_cmux_window_of_workspace() {  # <workspace_id> -> "<window_id> <count
   done < <(printf '%s' "$wins" | jq -r '.[]? | .id' 2>/dev/null)
 }
 
+# fm_backend_cmux_workspace_confirmed_gone: succeed only when every window was
+# listed and none of their scoped workspace lists holds <workspace_id>.
+fm_backend_cmux_workspace_confirmed_gone() {  # <workspace_id>
+  local wsid=$1 wins ids wid wss
+  wins=$(fm_backend_cmux_cli list-windows --json --id-format uuids 2>/dev/null) || return 1
+  ids=$(printf '%s' "$wins" | jq -er 'if type == "array" then .[] | .id else error("not a window list") end' 2>/dev/null) || return 1
+  while IFS= read -r wid; do
+    wss=$(fm_backend_cmux_cli workspace list --json --id-format uuids --window "$wid" 2>/dev/null) || return 1
+    printf '%s' "$wss" | jq -e --arg id "$wsid" '(.workspaces | type == "array") and ([.workspaces[] | select(.id == $id)] | length == 0)' >/dev/null 2>&1 || return 1
+  done <<< "$ids"
+}
+
 # fm_backend_cmux_kill: remove the task's whole workspace, best-effort (mirrors
 # every other backend's `kill` `|| true` contract). A cmux task owns one
 # workspace, so teardown reclaims that workspace and all of its surfaces.

@@ -543,7 +543,9 @@ class RuntimeObserverPort(Protocol):
 
     def process_snapshot(self, roots: Sequence[Path], include_open_files: bool = False) -> Sequence[ProcessEntry]: ...
 
-    def task_liveness(self, home: Path, task_id: str) -> TaskRuntimeFacts: ...
+    def task_liveness(
+        self, home: Path, task_id: str, *, state_dir: Path, data_dir: Path, config_dir: Path
+    ) -> TaskRuntimeFacts: ...
 
     def launch_agents_in_roots(self, roots: Sequence[Path]) -> Sequence[LaunchAgentHit]: ...
 
@@ -719,6 +721,40 @@ def _git(
         timeout=timeout,
         check=False,
     )
+
+
+def _locked_allocation_timeout() -> float:
+    # measured: value=120.0 date=2026-12-02 host=Mac-Studio.local margin=164 (three local treehouse get --no-fetch --lease runs, slowest 0.730s; 120s bounds git worktree reset/lock stalls)
+    default_timeout = 120.0
+    try:
+        parsed_to = float(os.environ.get("FM_TREEHOUSE_GET_TIMEOUT", ""))
+    except ValueError:
+        return default_timeout
+    return parsed_to if parsed_to > 0 else default_timeout
+
+
+def _run_group_bounded(args: Sequence[str], *, cwd: str, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.Popen(
+        args,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
+        raise
+    return subprocess.CompletedProcess(args, proc.returncode, out, err)
 
 
 def canonical_dir(path: Path | str) -> Path | None:
@@ -1586,19 +1622,7 @@ class _TreehouseRunner:
             cmd.extend(["--base", base_branch])
         if no_fetch:
             cmd.append("--no-fetch")
-        eff_timeout = timeout_secs
-        if eff_timeout is None:
-            # measured: value=120.0 date=2026-12-02 host=Mac-Studio.local margin=164 (three local treehouse get --no-fetch --lease runs, slowest 0.730s; 120s bounds git worktree reset/lock stalls)
-            default_timeout = 120.0
-            raw_to = os.environ.get("FM_TREEHOUSE_GET_TIMEOUT", "")
-            if raw_to:
-                try:
-                    parsed_to = float(raw_to)
-                    eff_timeout = parsed_to if parsed_to > 0 else default_timeout
-                except ValueError:
-                    eff_timeout = default_timeout
-            else:
-                eff_timeout = default_timeout
+        eff_timeout = timeout_secs if timeout_secs is not None else _locked_allocation_timeout()
         try:
             res = subprocess.run(
                 cmd,
@@ -2333,6 +2357,24 @@ def _project_lock(
         yield
     finally:
         _symlink_lock_release(lock_path, owner_dir, acquired=acquired)
+
+
+@contextlib.contextmanager
+def _task_meta_lock(state_dir: Path, task_id: str, operation: str) -> Iterator[None]:
+    """Hold the task metadata lock named by bin/fm-wake-lib.sh fm_meta_lock_path."""
+    lock_path = state_dir / f".meta-{task_id}.lock"
+    deadline = time.monotonic() + int(os.environ.get("FM_PROJECT_LOCK_SERVICE_SECS", "600"))
+    while True:
+        acquired, owner_dir, _ = _symlink_lock_try_acquire(lock_path, operation)
+        if acquired:
+            break
+        if time.monotonic() >= deadline:
+            raise _rerecord_refusal("metadata_lock_busy", f"the task metadata lock {lock_path} stayed held")
+        time.sleep(0.25)
+    try:
+        yield
+    finally:
+        _symlink_lock_release(lock_path, owner_dir, acquired=True)
 
 
 def _pid_alive(pid: int) -> bool:
@@ -3177,11 +3219,15 @@ class HostRuntimeAdapter:
             raise CustodyUnaskedError(f"lsof row for pid {cur_pid} has no readable working directory")
         return tuple(entries)
 
-    def task_liveness(self, home: Path, task_id: str) -> TaskRuntimeFacts:
+    def task_liveness(
+        self, home: Path, task_id: str, *, state_dir: Path, data_dir: Path, config_dir: Path
+    ) -> TaskRuntimeFacts:
         env = os.environ.copy()
         env["FM_HOME"] = str(home)
         env["FM_CREW_STATE_NO_FORGE"] = "1"
-        state_dir = Path(env.get("FM_STATE_OVERRIDE") or (home / "state"))
+        env["FM_STATE_OVERRIDE"] = str(state_dir)
+        env["FM_DATA_OVERRIDE"] = str(data_dir)
+        env["FM_CONFIG_OVERRIDE"] = str(config_dir)
 
         crew_state_bin = BIN_DIR / "fm-crew-state.sh"
         crew_state = "unknown"
@@ -4031,15 +4077,16 @@ class VernantGovernanceAdapter:
                 args.extend(["--owned-path", p])
             env = os.environ.copy()
             env["PYTHONDONTWRITEBYTECODE"] = "1"
-            res = subprocess.run(
-                args,
-                cwd=str(spec.project),
-                env=env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            bound = _locked_allocation_timeout()
+            try:
+                res = _run_group_bounded(args, cwd=str(spec.project), env=env, timeout=bound)
+            except subprocess.TimeoutExpired as exc:
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal(
+                    "slot-provision-attestation",
+                    "provisioner-timeout",
+                    f"slot provisioner timed out after {bound:g}s for task {spec.task_id}; no agent or ship transition admitted",
+                ) from exc
             if export_dir is not None and pre_snap is not None:
                 if self._fingerprint_tree(export_dir) != pre_snap:
                     if spec.report_path:
@@ -4447,7 +4494,9 @@ class FakeRuntimeAdapter:
                 out.append(p)
         return tuple(out)
 
-    def task_liveness(self, home: Path, task_id: str) -> TaskRuntimeFacts:
+    def task_liveness(
+        self, home: Path, task_id: str, *, state_dir: Path, data_dir: Path, config_dir: Path
+    ) -> TaskRuntimeFacts:
         if task_id in self.liveness:
             return self.liveness[task_id]
         return TaskRuntimeFacts("unknown", "unknown", "unknown", None, False, False, False, None, False)
@@ -5723,7 +5772,7 @@ def _discover_pool_dirs(req: ClassifyPoolRequest, *, eff_home: Path | None = Non
     return pools
 
 
-def _assess_slot_preservation(slot_path: Path, branch_hint: str | None = None, pr_url: str | None = None, state_dir: Path | None = None, task_id: str | None = None) -> Preservation:
+def _assess_slot_preservation(slot_path: Path) -> Preservation:
     """Strictly read-only (fetch=False) preservation check returning Preservation."""
     if not slot_path.is_dir() or slot_path.is_symlink():
         return "unverifiable"
@@ -5747,9 +5796,6 @@ def _assess_slot_preservation(slot_path: Path, branch_hint: str | None = None, p
             ok_c, _, _ = _prove_content_in_default(slot_path, ref, head)
             if ok_c:
                 return "clean"
-    # Local merge-poll notification marker counts as local merged proof (no network read)
-    if state_dir and task_id and (state_dir / f"{task_id}.pr-poll-merge-notified").exists():
-        return "clean"
     # Detached HEAD equal to origin/<default> already passed above; otherwise unpushed/unlanded commits exist.
     return "unlanded-unpushed"
 
@@ -5775,6 +5821,8 @@ def _compute_slot_report(
     inv: LocalHomeInventory,
     eff_home: Path,
     eff_state: Path,
+    eff_data: Path,
+    eff_config: Path,
     cfg: PoolLivenessConfig,
     ports: CustodyPorts,
     now: int,
@@ -5842,21 +5890,13 @@ def _compute_slot_report(
         except CustodyUnaskedError as exc:
             proc_err = str(exc)
 
-    task_meta = rec_match[2] if rec_match is not None else {}
-    task_state_dir = (Path(owner_home) / "state") if owner_home else eff_state
-    pres = _assess_slot_preservation(
-        slot_path,
-        branch_hint=task_meta.get("branch"),
-        pr_url=task_meta.get("pr"),
-        state_dir=task_state_dir if ownership == "this-home" else None,
-        task_id=task_id,
-    )
+    pres = _assess_slot_preservation(slot_path)
 
     # Determine TaskRuntimeFacts if this-home recorded task exists
     facts: TaskRuntimeFacts | None = None
     owed: OwedSlotStatus | None = None
     if ownership == "this-home" and task_id and rec_match is not None:
-        facts = ports.runtime.task_liveness(eff_home, task_id)
+        facts = ports.runtime.task_liveness(eff_home, task_id, state_dir=eff_state, data_dir=eff_data, config_dir=eff_config)
         owed = owes_slot_return(eff_home, eff_state, task_id)
 
     age_secs: int | None = None
@@ -5959,7 +5999,6 @@ def _compute_slot_report(
             detail = f"crew={facts.crew_state} busy={facts.busy_state} ep={facts.endpoint_alive}"
     elif ownership == "this-home" and task_id and rec_match is None:
         # Check if an active task in this home recorded this slot in data/<id>/skipped-copies.tsv.
-        eff_data = Path(os.environ.get("FM_DATA_OVERRIDE") or (eff_home / "data"))
         tsv = eff_data / task_id / "skipped-copies.tsv"
         is_recorded_skipped = False
         if (eff_state / f"{task_id}.meta").is_file() and tsv.is_file() and not tsv.is_symlink():
@@ -6030,7 +6069,7 @@ def _compute_slot_report(
 
 def classify_pool(req: ClassifyPoolRequest, ports: CustodyPorts) -> PoolClassificationReport:
     """Strictly read-only classification of all pool slots and single-snapshot heartbeat summary."""
-    eff_home, eff_state, _, eff_config = _resolve_dirs(req.home, req.state_dir, req.data_dir, req.config_dir)
+    eff_home, eff_state, eff_data, eff_config = _resolve_dirs(req.home, req.state_dir, req.data_dir, req.config_dir)
     cfg = read_pool_liveness_config(eff_config)
     now = ports.clock()
     inv = enumerate_local_homes(eff_home, eff_state, tolerant=True)
@@ -6184,6 +6223,8 @@ def classify_pool(req: ClassifyPoolRequest, ports: CustodyPorts) -> PoolClassifi
                 inv=inv,
                 eff_home=eff_home,
                 eff_state=eff_state,
+                eff_data=eff_data,
+                eff_config=eff_config,
                 cfg=cfg,
                 ports=ports,
                 now=now,
@@ -7118,14 +7159,17 @@ def _check_slot_custody(
     inv = enumerate_local_homes(home, state_dir, tolerant=False)
     if not inv.complete:
         return False, "custody_unreadable", "a registered home or task record could not be read, so no other holder is proved absent"
-    for hdir, otid, ompath, _ in inv.records:
+    for hdir, otid, ompath, ofields in inv.records:
         if same_path(hdir, home) and otid == task_id:
             continue
         for fk in ("worktree", "home", "prior_worktree"):
             for val in _read_meta_list(ompath, fk):
                 oc = canonical_dir(val)
-                if oc and same_path(oc, real_copy):
-                    return False, "custody_other_record", f"task {otid}'s record names this copy as its {fk}"
+                if oc is None or not paths_overlap(oc, real_copy):
+                    continue
+                if _is_secondmate_ancestor_current(ompath, ofields, state_dir, fk, oc, real_copy):
+                    continue
+                return False, "custody_other_record", f"task {otid}'s record names this copy as its {fk}"
 
     slot = real_copy if is_pool_slot(project, real_copy) else _enclosing_pool_slot(project, real_copy)
     if slot is not None:
@@ -9389,7 +9433,9 @@ def _execute_rerecord_slot(
         finally:
             _symlink_lock_release(spawn_lock_path, spawn_owner_dir, acquired=spawn_lock_held)
 
-    with _spawn_lock_guard(), _project_lock(eff_home, project, f"rerecord-slot {tid}", already_held=req.project_lock_held, wait=(not req.check_only)):
+    meta_guard = contextlib.nullcontext() if req.check_only else _task_meta_lock(eff_state, tid, f"rerecord-slot {tid}")
+
+    with _spawn_lock_guard(), meta_guard, _project_lock(eff_home, project, f"rerecord-slot {tid}", already_held=req.project_lock_held, wait=(not req.check_only)):
 
         rr_dir = eff_data / tid / "slot-rerecord"
 
@@ -9901,7 +9947,6 @@ def _execute_rerecord_slot(
         _atomic_write_text(mp, staged_bytes.decode("utf-8"), mode=0o600)
 
         def _rollback_published() -> str:
-            set_audit_result(audit_path, "rolling-back")
             _atomic_write_text(mp, _read_regular_bytes(archive_path).decode("utf-8"), mode=0o600)
             set_audit_result(audit_path, "rolled-back")
             return f"this run published task {tid}'s record and then restored the prior record from {archive_path}; the audit record {audit_path} is rolled-back; no manifest, copy or journal was changed"
@@ -9923,12 +9968,12 @@ def _execute_rerecord_slot(
                 _check_slot_adopt(project, copy, tid, branch, new_meta, eff_home, eff_state)
             except CustodyRefusal as exc:
                 raise _rerecord_refusal("adopt_postcheck_failed", f"adoption refuses the published record ({exc.rule})", _rollback_published()) from exc
+            set_audit_result(audit_path, "published")
         except CustodyRefusal:
             raise
         except Exception as exc:
             raise _rerecord_refusal("adopt_postcheck_failed", str(exc), _rollback_published()) from exc
 
-        set_audit_result(audit_path, "published")
         added_cnt = sum(1 for ln in report_lines if ln.startswith("added_scope="))
         rel_cnt = sum(1 for ln in report_lines if ln.startswith("released_scope="))
         side_cnt = sum(1 for ln in report_lines if ln.startswith("side_branch_"))
@@ -9962,7 +10007,7 @@ def _graft_generated(copy: Path, entry: str) -> bool:
         if not p.is_file() or p.is_symlink():
             return False
         with contextlib.suppress(OSError):
-            return p.read_text(encoding="utf-8") == GRAFT_IGNORE_CONTENT
+            return p.read_bytes() == GRAFT_IGNORE_CONTENT.encode("utf-8")
         return False
     if entry == "graft":
         gd = copy / "graft"
@@ -12237,8 +12282,24 @@ def _resolve_teardown_route_detail(
         if not any(same_path(canonical_dir(p) or p, enc_slot) for p in self_priors):
             enc_slot = None
     if not direct_slot and enc_slot is None:
-        has_prior = bool(meta.get("prior_worktree") or meta.get("released_worktree"))
-        return ("keep" if has_prior else "worktree"), None, None, None, None, None, ()
+        if meta.get("prior_worktree") or meta.get("released_worktree"):
+            return "keep", None, None, None, None, None, ()
+        plain_inv = enumerate_local_homes(eff_home, eff_state, tolerant=False)
+        if not plain_inv.complete:
+            # fm-guard: slot-owner-claim
+            raise CustodyRefusal("slot-owner-claim", "incomplete-home-inventory", "; ".join(plain_inv.notes))
+        for hdir, otid, ompath, _ofields in plain_inv.records:
+            if same_path(hdir, eff_home) and otid == task_id:
+                continue
+            for fk in ("worktree", "home", "prior_worktree"):
+                for val in _read_meta_list(ompath, fk):
+                    oc = canonical_dir(val)
+                    if oc is None or not is_at_or_under(oc, wt):
+                        continue
+                    msg_np = f"REFUSED: worktree {wt} is also task {otid}'s recorded {fk} {oc} (home {hdir}); nothing was removed."
+                    # fm-guard: slot-owner-claim
+                    raise CustodyRefusal("slot-owner-claim", "shared-worktree-collision", msg_np, raw_verbatim=msg_np)
+        return "worktree", None, None, None, None, None, ()
     slot = wt if direct_slot else enc_slot
     assert slot is not None
 
@@ -15444,7 +15505,7 @@ def _execute_treehouse_return_with_lock_retry(
     except ValueError:
         stale_age = 30
 
-    def _preflight(*, run_post_lock: bool = True) -> Path:
+    def _preflight() -> Path:
         canon = canonical_dir(slot_p)
         if canon is None:
             raise CustodyRefusal(
@@ -15475,11 +15536,11 @@ def _execute_treehouse_return_with_lock_retry(
                     "reassociate that task to it first with FM_HOME=/path/to/owning-home bin/fm-control.sh <owning-task> reassociate --worktree <copy> --note <why>."
                 )
                 raise CustodyRefusal("slot-registered-copies-proven", "registered-copy-remained", msg, raw_verbatim=msg, exit_code=custody_exit_code)
-        if run_post_lock and post_lock_check is not None:
+        if post_lock_check is not None:
             post_lock_check(canon)
         return canon
 
-    canon = _preflight(run_post_lock=True)
+    canon = _preflight()
     eff_holder = None if force else if_lease_holder
     eff_id = None if force else if_lease_id
     res = ports.treehouse.return_slot(
@@ -15510,8 +15571,9 @@ def _execute_treehouse_return_with_lock_retry(
         if lock_retry_wait > 0:
             time.sleep(lock_retry_wait)
         cur_idx_lock = _git_index_lock_path(canon)
-        lock_cleared = cur_idx_lock is None or not os.path.lexists(cur_idx_lock)
-        canon = _preflight(run_post_lock=lock_cleared)
+        if cur_idx_lock is not None and os.path.lexists(cur_idx_lock):
+            continue
+        canon = _preflight()
         res = ports.treehouse.return_slot(
             canon,
             if_lease_holder=eff_holder,
@@ -15809,6 +15871,22 @@ def _release_finalize(
 
     pr_rec_cached = _pr_record_from_plan(plan_obj)
     kind = plan_obj.get("kind") or meta.get("kind") or "ship"
+
+    def _prove_return_holders(c: Path) -> None:
+        _, foreign_ret = _prove_process_custody_ancestry(
+            [c],
+            lambda: ports.runtime.endpoint_anchor(meta.get("backend") or "tmux", meta.get("window") or ""),
+            ports,
+            task_id=tid,
+            project=proj if proj_raw else None,
+            home=eff_home,
+            state_dir=eff_state,
+            already_owned=already_owned,
+        )
+        if foreign_ret:
+            _fp, msg = foreign_ret[0]
+            # fm-guard: teardown-process-reap-custody
+            raise CustodyRefusal("teardown-process-reap-custody", "return-holder-unproved", msg, raw_verbatim=msg)
 
     def _emit_final_landed_event() -> None:
         if kind != "ship":
@@ -16610,6 +16688,10 @@ def _release_finalize(
                     )
                     if req.force or kind == "scout":
                         _git(wt, "clean", "-ffdq")
+                def _wt_return_proofs(c: Path) -> None:
+                    _wt_post_lock(c)
+                    _prove_return_holders(c)
+
                 res_wt = _execute_treehouse_return_with_lock_retry(
                     wt,
                     cwd=proj,
@@ -16620,7 +16702,7 @@ def _release_finalize(
                     force=True,
                     check_custody=True,
                     lock_exit_code=1,
-                    post_lock_check=_wt_post_lock,
+                    post_lock_check=_wt_return_proofs,
                     ports=ports,
                 )
                 if res_wt.returncode != 0:
@@ -16798,6 +16880,10 @@ def _release_finalize(
                     det_r = _git(slot_target, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach")
                     detached_for_return = det_r.returncode == 0
 
+                def _slot_return_proofs(c: Path) -> None:
+                    _slot_post_lock(c)
+                    _prove_return_holders(c)
+
                 res = _execute_treehouse_return_with_lock_retry(
                     slot_p,
                     cwd=proj,
@@ -16808,7 +16894,7 @@ def _release_finalize(
                     force=True,
                     check_custody=True,
                     lock_exit_code=1,
-                    post_lock_check=_slot_post_lock,
+                    post_lock_check=_slot_return_proofs,
                     ports=ports,
                 )
                 if res.returncode != 0:
@@ -17348,6 +17434,9 @@ def sweep_nested(req: SweepNestedRequest, ports: CustodyPorts) -> SweepNestedRes
     """Clean up unowned, clean, landed `.claude/worktrees/<name>` copies without touching pool slots."""
     eff_home, eff_state, eff_data, eff_config = _resolve_dirs(req.home, req.state_dir, req.data_dir, req.config_dir)
     inv = enumerate_local_homes(eff_home, eff_state, tolerant=False)
+    if req.mode == "apply" and not inv.complete:
+        # fm-guard: slot-owner-claim
+        raise CustodyRefusal("slot-owner-claim", "incomplete-home-inventory", "; ".join(inv.notes))
     items: list[SweepNestedItem] = []
     removed = retained = skipped = errors = 0
 
@@ -17376,9 +17465,9 @@ def sweep_nested(req: SweepNestedRequest, ports: CustodyPorts) -> SweepNestedRes
             rcopy = canonical_dir(copy) or copy
             # Skip any copy overlapping a recorded task in any home
             owned = False
-            for hdir, tid, _, fields in inv.records:
-                for fk in ("worktree", "home"):
-                    if fields.get(fk) and paths_overlap(fields[fk], rcopy):
+            for hdir, tid, mpath, _ in inv.records:
+                for fk in ("worktree", "home", "prior_worktree"):
+                    if any(paths_overlap(val, rcopy) for val in _read_meta_list(mpath, fk)):
                         owned = True
                         items.append(SweepNestedItem(str(rcopy), str(clone), "skipped", f"owned by {hdir}:{tid}"))
                         skipped += 1
@@ -17432,6 +17521,21 @@ def sweep_nested(req: SweepNestedRequest, ports: CustodyPorts) -> SweepNestedRes
             if not receipt_file.is_file():
                 # fm-guard: copy-release-recorded-first
                 raise CustodyRefusal("copy-release-recorded-first", "receipt-missing", f"failed to persist release receipt {receipt_file}")
+
+            try:
+                holders = [
+                    pr
+                    for pr in ports.runtime.process_snapshot([rcopy], include_open_files=True)
+                    if pr.pid != os.getpid() and pr.comm not in SYSTEM_INDEXER_COMMS
+                ]
+            except CustodyUnaskedError as exc:
+                items.append(SweepNestedItem(str(rcopy), str(clone), "error", f"processes unreadable: {exc}", preserved_dir))
+                errors += 1
+                continue
+            if holders:
+                items.append(SweepNestedItem(str(rcopy), str(clone), "skipped", f"process {holders[0].pid} holds it open", preserved_dir))
+                skipped += 1
+                continue
 
             if lock_kind == "vernant":
                 if drivers_run >= req.driver_limit:

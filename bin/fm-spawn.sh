@@ -2147,7 +2147,7 @@ parse_orca_worktree_result() {
 }
 
 spawn_abort_cleanup() {
-  local status=$? skill_meta_tmp endpoint_closed abort_ws abort_ses abort_pane check_json zj_sessions abort_wt_status
+  local status=$? skill_meta_tmp endpoint_closed abort_ws abort_ses abort_pane check_json zj_sessions abort_wt_status relaunch_unpublished
   if [ -n "$SPAWN_BASE_REF" ]; then
     git -C "$PROJ_ABS" update-ref -d "$SPAWN_BASE_REF" >/dev/null 2>&1 || true
     SPAWN_BASE_REF=
@@ -2159,6 +2159,7 @@ spawn_abort_cleanup() {
     [ ! -L "$SPAWN_META_TMP" ]; then
     RELAUNCH_REPLACEMENT_PENDING=0
   fi
+  relaunch_unpublished=${RELAUNCH_REPLACEMENT_PENDING:-0}
   if [ "$RELAUNCH_REPLACEMENT_PENDING" = 1 ]; then
     RELAUNCH_REPLACEMENT_PENDING=0
     if ! clear_relaunch_harness_wiring \
@@ -2231,8 +2232,7 @@ spawn_abort_cleanup() {
         status=1
       else
         abort_ws=${SPAWN_TREEHOUSE_ABORT_TARGET%%:*}
-        if check_json=$(fm_backend_cmux_cli workspace list --json --id-format uuids 2>/dev/null) &&
-          printf '%s' "$check_json" | jq -e --arg id "$abort_ws" '(.workspaces | type == "array") and ([.workspaces[] | select(.id == $id)] | length == 0)' >/dev/null 2>&1; then
+        if fm_backend_cmux_workspace_confirmed_gone "$abort_ws"; then
           endpoint_closed=1
         else
           echo "error: cmux endpoint $SPAWN_TREEHOUSE_ABORT_TARGET was not positively confirmed closed; retaining any slot lease" >&2
@@ -2266,7 +2266,7 @@ spawn_abort_cleanup() {
   if [ "$endpoint_closed" = 0 ] && [ "$SPAWN_ACQUIRE_LEASED" = 1 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ] && [ "$SPAWN_ACQUIRE_PARTIAL_REFUSAL" = 0 ]; then
     echo "warning: pool slot ${WT:-unknown} stays leased to ${SPAWN_ACQUIRE_HOLDER:-this task} because this attempt's endpoint was not proved closed; return it after the endpoint is gone" >&2
   fi
-  if [ "${RELAUNCH_RELOCATING:-0}" = 1 ] && [ "${SPAWN_RELOCATE_NEWLY_LEASED:-0}" = 1 ] && [ "${RELAUNCH_REPLACEMENT_PENDING:-0}" = 1 ]; then
+  if [ "${RELAUNCH_RELOCATING:-0}" = 1 ] && [ "${SPAWN_RELOCATE_NEWLY_LEASED:-0}" = 1 ] && [ "$relaunch_unpublished" = 1 ]; then
     echo "warning: relocation destination ${WT:-unknown} stays durably leased to ${SPAWN_RELOCATE_LEASE_HOLDER:-this task} because relaunch failed before publishing $STATE/$ID.meta; resolve the refusal and retry --relocate-to or inspect with treehouse status" >&2
   fi
   # Return cleanly acquired unused pool slot if launch failed before metadata existed.
