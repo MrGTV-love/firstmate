@@ -3753,6 +3753,7 @@ Every home requires:
 - gh, with GitHub authentication through `gh auth login`.
 - python3 3.11 or newer.
   Every ship and scout brief scaffold binds its project through `bin/fm-dispatch-project.py`, and every `bin/fm-captain-hold.sh` subcommand needs the standard-library `tomllib`, refusing with exit 2 without it.
+  Bootstrap detects only a missing `python3`, not one older than 3.11, so an older interpreter surfaces at the first hold, teardown, or merge check.
 - no-mistakes v1.46.0 or newer.
 - Compatible gh-axi.
 - chrome-devtools-axi.
