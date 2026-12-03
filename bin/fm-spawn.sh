@@ -4612,9 +4612,16 @@ if [ "$KIND" = secondmate ]; then
   else
     echo "warning: secondmate $ID sync skipped before launch: primary default-branch commit cannot be resolved" >&2
   fi
-  if [ "$HARNESS" = agy ] && { [ ! -f "$PROJ_ABS/.agents/hooks.json" ] ||
-    [ ! -x "$PROJ_ABS/bin/fm-sessionstart-agy.sh" ] || [ ! -x "$PROJ_ABS/bin/fm-turnend-guard-agy.sh" ]; }; then
-    echo "error: secondmate home $PROJ_ABS lacks the tracked agy hooks (.agents/hooks.json, bin/fm-sessionstart-agy.sh, bin/fm-turnend-guard-agy.sh), so its supervision would never start; update that home to the primary's commit and retry" >&2
+  if [ "$HARNESS" = agy ] && { [ ! -x "$PROJ_ABS/bin/fm-sessionstart-agy.sh" ] ||
+    [ ! -x "$PROJ_ABS/bin/fm-arm-pretool-check.sh" ] || [ ! -x "$PROJ_ABS/bin/fm-turnend-guard-agy.sh" ] ||
+    ! jq -es '
+      def runs($script): any(.[]; strings | contains($script));
+      .[0]
+      | ([.[].SessionStart[]?.command] | runs("fm-sessionstart-agy.sh"))
+        and ([.[].PreToolUse[]?.hooks[]?.command] | runs("fm-arm-pretool-check.sh --agy"))
+        and ([.[].Stop[]?.command] | runs("fm-turnend-guard-agy.sh"))
+    ' "$PROJ_ABS/.agents/hooks.json" >/dev/null 2>&1; }; then
+    echo "error: secondmate home $PROJ_ABS lacks the tracked agy hooks (.agents/hooks.json registering SessionStart, PreToolUse, and Stop with their executable bin/ scripts), so its supervision would never start; update that home to the primary's commit and retry" >&2
     exit 1
   fi
   mkdir -p "$PROJ_ABS/state" || {

@@ -766,7 +766,7 @@ run_agy_secondmate_spawn() {  # <id> <sm-home>; uses the current spawn case
 }
 
 test_agy_secondmate_launch_pre_trusts_home_and_records_meta() {
-  local id rec sm_home out rc store meta
+  local id rec sm_home out rc store meta event
   id="agy-secondmate-z6-$$"
   rec=$(make_agy_spawn_case secondmate-launch "$id")
   read_agy_spawn_record "$rec"
@@ -784,7 +784,17 @@ test_agy_secondmate_launch_pre_trusts_home_and_records_meta() {
   [ ! -s "$CASE_DIR/launch.log" ] || fail "a home without the agy hooks created a launch command"
   mkdir -p "$sm_home/.agents"
   cp "$ROOT/.agents/hooks.json" "$sm_home/.agents/hooks.json"
-  cp "$ROOT/bin/fm-sessionstart-agy.sh" "$ROOT/bin/fm-turnend-guard-agy.sh" "$sm_home/bin/"
+  cp "$ROOT/bin/fm-sessionstart-agy.sh" "$ROOT/bin/fm-arm-pretool-check.sh" \
+    "$ROOT/bin/fm-turnend-guard-agy.sh" "$sm_home/bin/"
+  for event in SessionStart PreToolUse Stop; do
+    jq --arg event "$event" 'map_values(del(.[$event]))' "$ROOT/.agents/hooks.json" > "$sm_home/.agents/hooks.json"
+    rc=0
+    out=$(run_agy_secondmate_spawn "$id" "$sm_home") || rc=$?
+    [ "$rc" -ne 0 ] || fail "a secondmate home without a registered $event hook must not launch"
+    assert_contains "$out" "lacks the tracked agy hooks" "the $event refusal did not name the missing integration"
+    [ ! -s "$CASE_DIR/launch.log" ] || fail "a home without a registered $event hook created a launch command"
+  done
+  cp "$ROOT/.agents/hooks.json" "$sm_home/.agents/hooks.json"
   rc=0
   out=$(run_agy_secondmate_spawn "$id" "$sm_home") || rc=$?
   expect_code 0 "$rc" "agy secondmate spawn should succeed ($out)"

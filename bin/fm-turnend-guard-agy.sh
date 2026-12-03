@@ -198,6 +198,7 @@ while [ "$attempt" -lt "$ARM_ATTEMPTS" ]; do
       ARM_PID=
       continue_turn "[supervision-park] No actionable wake arrived within ${PARK_TIMEOUT}s while supervision is still needed. End your turn briefly so the Antigravity Stop hook can re-park on the next turn boundary."
     fi
+    fm_agy_repair_budget_reset_if_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"
     sleep "$POLL"
     waited=$((waited + POLL))
   done

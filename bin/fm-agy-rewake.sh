@@ -336,6 +336,7 @@ cmd_run() {
         log "run: standing down pid=$$"
         exit 0
       fi
+      fm_agy_repair_budget_reset_if_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"
       sleep "$POLL"
     done
     rc=0

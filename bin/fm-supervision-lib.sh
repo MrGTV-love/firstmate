@@ -107,15 +107,28 @@ fm_supervision_status() {
 # fm_agy_repair_budget_charge <state-dir>
 # Charge one agy supervision repair continuation against state/.turnend-blocks.
 # Exit 1 when FM_TURNEND_MAX_BLOCKS (default 3) is spent or the charge cannot be
-# recorded.
+# recorded. Requires bin/fm-wake-lib.sh for its lock.
 fm_agy_repair_budget_charge() {
-  local file=$1/.turnend-blocks max=${FM_TURNEND_MAX_BLOCKS:-3} spent
+  local file=$1/.turnend-blocks max=${FM_TURNEND_MAX_BLOCKS:-3} spent rc=1
   case "$max" in ''|*[!0-9]*|0) max=3 ;; esac
+  mkdir -p "$1" 2>/dev/null || true
+  fm_lock_acquire_wait "$file.lock" || return 1
   spent=$(cat "$file" 2>/dev/null || printf '0')
   case "$spent" in ''|*[!0-9]*) spent=0 ;; esac
-  [ "$spent" -lt "$max" ] || return 1
-  mkdir -p "$1" 2>/dev/null || true
-  { printf '%s\n' "$((spent + 1))" > "$file"; } 2>/dev/null
+  if [ "$spent" -lt "$max" ] && { printf '%s\n' "$((spent + 1))" > "$file"; } 2>/dev/null; then
+    rc=0
+  fi
+  fm_lock_release "$file.lock"
+  return "$rc"
+}
+
+# fm_agy_repair_budget_reset_if_healthy <state-dir> <watch> <grace> <home>
+# Clear a charged agy repair budget once a healthy watcher is verified.
+# Requires bin/fm-wake-lib.sh.
+fm_agy_repair_budget_reset_if_healthy() {
+  [ -e "$1/.turnend-blocks" ] || return 0
+  fm_watcher_healthy "$@" || return 0
+  rm -f "$1/.turnend-blocks" 2>/dev/null || true
 }
 
 # fm_supervision_needed <state-dir> [grace-seconds]

@@ -101,100 +101,8 @@ SH
   chmod +x "$dir/bin/fm-session-start.sh"
 }
 
-# An arm fixture standing in for bin/fm-watch-arm.sh, speaking its real output
-# contract: a "watcher: ..." status line, then the watcher's reason line on an
-# actionable close, or a FAILED line and a nonzero exit.
-write_arm_fixture() {  # <dir> <kind>
-  local dir=$1 kind=$2
-  case "$kind" in
-    actionable)
-      cat > "$dir/bin/fm-watch-arm.sh" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$$" >> "$FM_HOME/state/arm-ran"
-printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
-printf 'signal: state/task1.status\n'
-exit 0
-SH
-      ;;
-    failed)
-      cat > "$dir/bin/fm-watch-arm.sh" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$$" >> "$FM_HOME/state/arm-ran"
-printf 'watcher: FAILED - no live watcher with a fresh beacon\n'
-exit 1
-SH
-      ;;
-    slow-failed)
-      cat > "$dir/bin/fm-watch-arm.sh" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$$" >> "$FM_HOME/state/arm-ran"
-sleep 1.5
-printf 'watcher: FAILED - cycle ended without an actionable reason\n'
-exit 1
-SH
-      ;;
-    attached-close)
-      cat > "$dir/bin/fm-watch-arm.sh" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$$" >> "$FM_HOME/state/arm-ran"
-printf 'watcher: attached pid=%s (beacon 1s)\n' "$$"
-exit 0
-SH
-      ;;
-    slow)
-      cat > "$dir/bin/fm-watch-arm.sh" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$$" >> "$FM_HOME/state/arm-ran"
-printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
-i=0
-while [ ! -e "$FM_HOME/state/arm-release" ] && [ "$i" -lt 600 ]; do
-  sleep 0.05
-  i=$((i + 1))
-done
-printf 'signal: state/task1.status\n'
-exit 0
-SH
-      ;;
-  esac
-  chmod +x "$dir/bin/fm-watch-arm.sh"
-}
-
-# A supervision host fixture standing in for bin/fm-supervision-host.sh: it
-# records its primary pin and arguments, then closes the way <kind> says.
-write_host_fixture() {  # <dir> <kind>
-  local dir=$1 kind=$2
-  {
-    printf '#!/usr/bin/env bash\n'
-    printf 'printf "%%s\\t%%s\\n" "${FM_SUPERVISION_HOST_PRIMARY:-}" "$*" >> "$FM_HOME/state/host-ran"\n'
-    case "$kind" in
-      handback)
-        printf 'printf "watcher: started pid=%%s (beacon fresh)\\n" "$$"\n'
-        printf 'printf "stale: fixture-win needs a look\\n"\n'
-        printf 'printf "supervision-host: the away session could not take this wake: fixture; this wake is yours\\n"\n'
-        ;;
-      stood-down)
-        printf 'printf "supervision-host stood down: this session no longer owns supervision\\n"\n'
-        ;;
-    esac
-    printf 'exit 0\n'
-  } > "$dir/bin/fm-supervision-host.sh"
-  chmod +x "$dir/bin/fm-supervision-host.sh"
-}
-
-make_healthy_watcher() {
-  local dir=$1 pid=${2:-$$} identity
-  mkdir -p "$dir/state/.watch.lock"
-  [ -f "$dir/bin/fm-watch.sh" ] || {
-    printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/bin/fm-watch.sh"
-    chmod +x "$dir/bin/fm-watch.sh"
-  }
-  identity=$(fm_test_pid_identity "$pid")
-  printf '%s\n' "$pid" > "$dir/state/.watch.lock/pid"
-  printf '%s\n' "$dir" > "$dir/state/.watch.lock/fm-home"
-  printf '%s\n' "$dir/bin/fm-watch.sh" > "$dir/state/.watch.lock/watcher-path"
-  printf '%s\n' "$identity" > "$dir/state/.watch.lock/pid-identity"
-  : > "$dir/state/.last-watcher-beat"
-}
+# shellcheck source=tests/fm-agy-primary-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-agy-primary-helpers.sh"
 
 # --- 1. .agents/hooks.json registration & CWD contract -----------------------
 
@@ -795,6 +703,58 @@ test_turnend_guard_agy_async_rewake_bounds_arm_failure_notices() {
   pass "fm-agy-rewake: arm-failure notices stay bounded across rewaker restarts"
 }
 
+test_turnend_guard_agy_running_recovery_resets_repair_budget() {
+  local dir watcher out payload
+  payload='{"conversationId":"c-async","executionNum":1,"terminationReason":"NO_TOOL_CALL"}'
+  sleep 120 &
+  watcher=$!
+
+  dir=$(make_primary_dir "$TMP_ROOT/stop-park-recovery")
+  : > "$dir/state/task1.meta"
+  printf '3\n' > "$dir/state/.turnend-blocks"
+  write_recovering_arm_fixture "$dir" "$watcher"
+  out=$(FM_AGY_PARK_POLL=1 run_agy_stop "$dir" "$payload")
+  assert_equals "continue" "$(printf '%s' "$out" | jq -r '.decision // empty')" \
+    "sync park: a recovery seen while the arm ran must allow a new repair nag"
+
+  dir=$(make_primary_dir "$TMP_ROOT/stop-async-recovery")
+  write_async_fixtures "$dir"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/state/sent"\n' "$dir" > "$dir/fake-agentapi"
+  printf '3\n' > "$dir/state/.turnend-blocks"
+  write_recovering_arm_fixture "$dir" "$watcher"
+  AGY_CHILD_CMD='
+    printf "%s\n" "$$" > "$FM_HOME/state/.lock"
+    payload="{\"conversationId\":\"c-async\",\"executionNum\":0,\"terminationReason\":\"NO_TOOL_CALL\"}"
+    printf "%s" "$payload" | "$FM_HOME/bin/fm-turnend-guard-agy.sh" > /dev/null
+    ANTIGRAVITY_CONVERSATION_ID=c-async ANTIGRAVITY_LS_ADDRESS=localhost:1 ANTIGRAVITY_CSRF_TOKEN=tok \
+      ANTIGRAVITY_AGENTAPI_EXE="$FM_HOME/fake-agentapi" "$FM_HOME/bin/fm-agy-rewake.sh" register > /dev/null
+    printf "%s" "$payload" | "$FM_HOME/bin/fm-turnend-guard-agy.sh" > /dev/null
+    i=0
+    while [ -e "$FM_HOME/state/.agy-rewake.pid" ] && [ "$i" -lt 200 ]; do sleep 0.2; i=$((i + 1)); done
+  '
+  run_under_agy FM_HOME="$dir" FM_AGY_REWAKE_POLL=1 2>/dev/null </dev/null || fail "async recovery: the agy child failed"
+  kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
+  assert_equals "1" "$(grep -c 'agentapi send-message' "$dir/state/sent")" \
+    "async: a recovery seen while the arm ran must allow a new failure notice"
+  pass "agy supervision: a watcher verified healthy during a running arm resets the repair budget"
+}
+
+test_agy_repair_budget_holds_under_concurrent_charges() {
+  local dir i
+  dir=$(make_primary_dir "$TMP_ROOT/budget-race")
+  for i in $(seq 1 24); do
+    FM_HOME="$dir" bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-supervision-lib.sh"
+      while [ ! -e "$1/state/go" ]; do sleep 0.02; done
+      fm_agy_repair_budget_charge "$1/state" && : > "$1/state/charged.$2"' _ "$dir" "$i" &
+  done
+  sleep 1
+  : > "$dir/state/go"
+  wait
+  assert_equals "3" "$(find "$dir/state" -name 'charged.*' | wc -l | tr -d ' ')" \
+    "concurrent repair charges must not exceed the budget"
+  pass "agy supervision: concurrent repair charges respect the shared budget"
+}
+
 # The host-mode delegate is reachable only in a config/agy-async home and only
 # with the registration's delegate secret on fd 8. The lock owner below is a
 # live process named agy whose pid and identity any local process can read, so
@@ -973,6 +933,8 @@ fm_test_run_cases \
   test_turnend_guard_agy_async_rewake_delivers_last_procevent_result \
   test_turnend_guard_agy_async_rewake_host_mode \
   test_turnend_guard_agy_async_rewake_bounds_arm_failure_notices \
+  test_turnend_guard_agy_running_recovery_resets_repair_budget \
+  test_agy_repair_budget_holds_under_concurrent_charges \
   test_session_lock_agy_delegate_requires_secret_and_opt_in \
   test_turnend_guard_agy_bounded_repair_nag \
   test_arm_pretool_check_agy \
