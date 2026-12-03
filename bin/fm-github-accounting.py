@@ -813,6 +813,8 @@ def quota_result(db, child, stream, began, run_id, timed_out):
 def run(root, duration=None, ready=None, *, process_source=None, expected_digest=None):
     # Root-home execution uses ps; deterministic callers inject the same table
     # shape without changing filtering, ancestry, identity or storage behavior.
+    if ready is not None:
+        _reattach_owner_log_if_replaced(root)
     source = process_table_with_source if process_source is None else process_source
     progress = progress_api()
     tree = sibling("fm-proc-budget-tree.py")
