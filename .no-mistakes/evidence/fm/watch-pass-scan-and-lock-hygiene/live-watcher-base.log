@@ -1,0 +1,34 @@
+== base: arm until the pre-existing fleet is quiet
+  settle: (watcher exited rc=0)
+  settle: signal: mate.status w1.status w2.status w3.status w4.status w5.status
+  settle: (watcher exited rc=0)
+  settle: stale: lab:fm-w1
+  settle: (watcher exited rc=0)
+  settle: stale: lab:fm-w2
+  settle: (watcher exited rc=0)
+  settle: stale: lab:fm-w3
+  settle: (watcher exited rc=0)
+  settle: stale: lab:fm-w4
+  settle: (watcher exited rc=0)
+  settle: stale: lab:fm-w5
+  settle: (no wake within 30s)
+== base: quiet fleet (5 paused ships + 1 idle secondmate with a done: status)
+(no wake within 30s)
+polls capturing w1=4 ; grep/cut execs over metadata=168
+  84 cut
+  84 grep
+secondmate pane captured 0 times
+== base: while ONE watcher is sleeping between polls, flip the mate record to kind=ship
+armed at 01:45:58
+ended at 01:46:59
+(watcher exited rc=0)
+stale: lab:fm-mate
+flipped at 01:46:10
+secondmate pane captures in that watcher: 3
+== base: new terminal-status ship appears (lexically first) with a stale idle pane
+(watcher exited rc=0)
+signal: aaa.status
+(watcher exited rc=0)
+stale: lab:fm-aaa
+leftover lock owner entries in state: 0
+window cache files written into state: 0

@@ -1,0 +1,33 @@
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead steal owner is reclaimed once without a nested steal marker
+test_lock_reclaims_dead_steal_owner_without_nested_markers rc=0
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead nested steal chain from an interrupted reclaim is recovered
+test_lock_recovers_dead_nested_steal_chain rc=0
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - a steal reap interrupted in this process is resumed from its own tombstone
+test_lock_resumes_own_interrupted_steal_reap rc=0
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - a competing reaper cannot remove the successor's steal mutex
+test_lock_steal_reap_cannot_remove_successor rc=0
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - concurrent fm_lock_try_acquire yields exactly one winner
+test_lock_single_winner_under_concurrency rc=0
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead-pid stale lock is reclaimed by a single acquirer
+test_lock_steals_dead_pid_lock rc=0
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - concurrent stale-lock steal yields exactly one winner
+test_lock_stale_steal_single_winner_under_concurrency rc=0
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - late original claimant cannot claim a recreated lock
+test_lock_late_claim_loses_after_recreate rc=0
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - simultaneous watcher starts leave exactly one live process
+test_singleton_start rc=0
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - killed watcher stale lock is reclaimed
+test_stale_watch_lock_reclaimed rc=0
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - watcher self-evicts when the lock pid no longer names it
+test_watcher_self_evicts_on_lock_takeover rc=0

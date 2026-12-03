@@ -1,0 +1,6 @@
+== run 1;  0:51  up 7 days, 15:01, 1 user, load averages: 12.19 15.72 16.47
+rc=0 ok=56
+== run 2;  0:54  up 7 days, 15:04, 1 user, load averages: 109.89 61.16 35.40
+rc=0 ok=56
+== run 3;  0:57  up 7 days, 15:06, 1 user, load averages: 89.44 73.74 45.26
+rc=0 ok=56

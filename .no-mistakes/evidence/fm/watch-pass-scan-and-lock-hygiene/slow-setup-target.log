@@ -1,0 +1,3 @@
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead steal owner is reclaimed once without a nested steal marker
+target rc=0 shim-fired=yes

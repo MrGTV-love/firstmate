@@ -1,0 +1,20 @@
+== base lookups (macOS /bin/bash 3.2)
+s:fm-a task=a kind=ship backend=tmux harness=claude label=fm-a
+s:old task=old kind=unknown backend=tmux harness='' label=fm-old
+s:fm-last task=c kind=scout backend=tmux harness='' label=fm-c
+s:fm-t task=d kind=ship backend=herdr harness=codex label=fm-d
+term-9 task=d kind=ship backend=herdr harness=codex label=fm-d
+s:\* task=e kind=glob backend=tmux harness='' label=fm-e
+s:fm-\[x\] task=f kind=brk backend=tmux harness=a=b label=fm-f
+s:fm-x task=x kind=unknown backend=tmux harness='' label=fm-x
+s:fm-sp\ ace task=g kind=two\ words backend=tmux harness='' label=fm-g
+s:fm-nonl task=h kind=$'ship\nscout' backend=tmux harness=pi label=fm-h
+$'s:fm-us\037x' task=i kind=us backend=tmux harness='' label=fm-i
+$'s:fm-crlf\r' task=j kind=$'ship\r' backend=tmux harness='' label=fm-j
+s:fm-crlf task=crlf kind=unknown backend=tmux harness='' label=fm-crlf
+s:fm-none task=none kind=unknown backend=tmux harness='' label=fm-none
+s:fm- task='' kind=unknown backend=tmux harness='' label=''
+s:fm-\? task=\? kind=unknown backend=tmux harness='' label=fm-\?
+bare task=bare kind=unknown backend=tmux harness='' label=fm-bare
+== diff base vs target cached: identical
+== diff base vs target uncached: identical

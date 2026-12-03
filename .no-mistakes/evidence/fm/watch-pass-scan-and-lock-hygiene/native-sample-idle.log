@@ -54,4 +54,3 @@ ok - a link to the system ps keeps the sample in-process
 ok - the idle tree still stops under that link
 ok - in-process rows equal the ps rows for a live tree (equal)
 ok - oracle tags exit-before-fallback as terminal and live fallback as live (terminal live )
-bash tests/fm-duration-native-sample.test.sh  26.03s user 12.46s system 22% cpu 2:53.68 total

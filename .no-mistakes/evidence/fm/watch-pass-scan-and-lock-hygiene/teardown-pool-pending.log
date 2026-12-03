@@ -1,0 +1,20 @@
+ok - a plain nested copy in the task's own claimed slot is removed and the slot returned
+ok - a plain nested copy in the task's own claimed slot is removed and the slot returned under --force --drop-file
+ok - an entry refusal for the slot root's unlanded commit or the nested copy's dirt changes nothing, for a prior and a plain record
+ok - a pending-close path that is a directory refuses a plain nested close before any lease or marker write, and the retry closes
+ok - a pending-close path that is a directory refuses a prior-shape nested close before any lease or marker write, and the retry closes
+ok - a pending-close path that is a dangling link refuses a plain nested close before any lease or marker write, and the retry closes
+ok - a pending-close path that is a dangling link refuses a prior-shape nested close before any lease or marker write, and the retry closes
+ok - an unremovable pending-close record refuses a plain nested close before any lease or marker write, with the return-pending marker absent, and the retry closes
+ok - an unremovable pending-close record refuses a plain nested close before any lease or marker write, with the return-pending marker present, and the retry closes
+ok - an unremovable pending-close record refuses a enclosing nested close before any lease or marker write, with the return-pending marker absent, and the retry closes
+ok - an unremovable pending-close record refuses a enclosing nested close before any lease or marker write, with the return-pending marker present, and the retry closes
+ok - a read-only but removable pending-close record lets a plain and a prior-shape nested close finish
+ok - a pool-slot-root close with an unremovable previous pending-close record (directory immutable) refuses before any lease or marker write, and the fixed retry closes
+ok - a self-clearing index-lock retry re-proves the slot: new unproved work refuses the return and is kept, a clean slot is returned once, for a plain and a prior-shape record
+ok - a stale busy generation refuses a plain and a prior-shape nested close before the endpoint close and any removal; matching generations close
+ok - an unreadable Supabase project_id refuses a plain and a prior-shape nested close before any lease, marker or record change; a valid one closes
+ok - a return-pending path that is a directory refuses a plain and a prior-shape nested close before any lease or write, and the retry closes
+ok - a delete-denied pending-close record refuses a plain and a prior-shape nested close with the state unchanged, and the retry closes
+ok - a forced plain or prior-shape nested close that refuses at entry neither creates nor replaces the captain's drop record
+ok - a removable pending-close record lets a plain and a prior-shape nested close finish where hard links fail

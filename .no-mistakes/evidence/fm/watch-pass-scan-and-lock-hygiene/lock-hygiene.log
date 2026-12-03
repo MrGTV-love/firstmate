@@ -1,0 +1,24 @@
+== base, bsd ln
+contention: acquisitions=27 leftover_owner_dirs=0 nested_links=0
+contender refused; links inside holder dir=0
+after release: lock_present=no holder_owner_dir_present=no
+legacy dir lock released: present=yes link_target_intact=yes
+unrelated content: regular_file_kept=yes unrelated_link_kept=yes
+== base, gnu ln
+contention: acquisitions=28 leftover_owner_dirs=0 nested_links=0
+contender refused; links inside holder dir=0
+after release: lock_present=no holder_owner_dir_present=no
+legacy dir lock released: present=yes link_target_intact=yes
+unrelated content: regular_file_kept=yes unrelated_link_kept=yes
+== target, bsd ln
+contention: acquisitions=21 leftover_owner_dirs=0 nested_links=0
+contender refused; links inside holder dir=0
+after release: lock_present=no holder_owner_dir_present=no
+legacy dir lock released: present=no link_target_intact=yes
+unrelated content: regular_file_kept=yes unrelated_link_kept=yes
+== target, gnu ln
+contention: acquisitions=24 leftover_owner_dirs=0 nested_links=0
+contender refused; links inside holder dir=0
+after release: lock_present=no holder_owner_dir_present=no
+legacy dir lock released: present=no link_target_intact=yes
+unrelated content: regular_file_kept=yes unrelated_link_kept=yes

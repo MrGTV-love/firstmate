@@ -1,0 +1,18 @@
+== base, bsd ln: holder releases while a contender is between its ln and its cleanup
+links nested inside holder's owner dir while contender is mid-acquire: 1
+contender: refused
+after holder release: lock=gone owner_dirs_leaked=1
+.race.lock.owner.hF5FBU
+== base, gnu ln: holder releases while a contender is between its ln and its cleanup
+links nested inside holder's owner dir while contender is mid-acquire: 1
+contender: refused
+after holder release: lock=gone owner_dirs_leaked=1
+.race.lock.owner.qijeZ2
+== target, bsd ln: holder releases while a contender is between its ln and its cleanup
+links nested inside holder's owner dir while contender is mid-acquire: 0
+contender: refused
+after holder release: lock=gone owner_dirs_leaked=0
+== target, gnu ln: holder releases while a contender is between its ln and its cleanup
+links nested inside holder's owner dir while contender is mid-acquire: 0
+contender: refused
+after holder release: lock=gone owner_dirs_leaked=0
