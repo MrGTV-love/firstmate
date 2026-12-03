@@ -56,6 +56,7 @@ case "$*" in
       printf '%s\n' "$$" > "$FM_READY_CASE/hung.pid"
       exec sleep 600
     fi
+    [ ! -x "$FM_READY_CASE/on-draft-read" ] || "$FM_READY_CASE/on-draft-read"
     if [ -f "$FM_READY_CASE/draft" ]; then printf '{"isDraft":true}\n';
     else printf '{"isDraft":false}\n'; fi ;;
   *'--json headRefOid'*)
@@ -69,6 +70,7 @@ SH
 case "${@: -1}" in
   *.status)
     printf '%s\n' "$*" >> "$FM_READY_CASE/tail.calls"
+    [ ! -x "$FM_READY_CASE/on-status-read" ] || "$FM_READY_CASE/on-status-read"
     [ "$1" = -c ] && [ "$2" = 65536 ] || exit 90 ;;
 esac
 # Ubuntu 26.04's uutils 0.10.0 tail reads a seekable file backwards in 64 KiB
@@ -82,6 +84,7 @@ SH
   cat > "$FAKEBIN/fm-crew-state" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FM_READY_CASE/crew-state.calls"
+[ ! -x "$FM_READY_CASE/on-run-read" ] || "$FM_READY_CASE/on-run-read"
 if [ -f "$FM_READY_CASE/crew-state-hang.$1" ]; then
   printf '%s\n' "$$" > "$FM_READY_CASE/crew-state-hung.pid"
   exec sleep 600
@@ -706,3 +709,153 @@ while IFS= read -r hung_pid; do
 done < "$CASE/review-hung.pids"
 assert_registered zz-new https://github.com/example/project/pull/44
 pass 'a hung review-step read is stopped at the pass limit and cannot starve a later ship'
+
+run_check() {  # <id> <url>
+  FM_READY_CASE="$CASE" FM_ROOT_OVERRIDE="$CASE/root" FM_HOME="$CASE/home" \
+    FM_STATE_OVERRIDE="$CASE/home/state" FM_CONFIG_OVERRIDE="$CASE/home/config" \
+    PATH="$FAKEBIN:$PATH" bash "$ROOT/bin/fm-pr-check.sh" "$@" 2>&1
+}
+
+# A no-mistakes run id (a ULID) for a run created at <epoch>.
+run_id_at() {  # <epoch>
+  local alphabet=0123456789ABCDEFGHJKMNPQRSTVWXYZ ms=$(($1 * 1000)) id='' i
+  for ((i = 0; i < 10; i++)); do
+    id=${alphabet:ms % 32:1}$id
+    ms=$((ms / 32))
+  done
+  printf '%s0000000000000000' "$id"
+}
+
+green_run() {  # <id> <run-epoch>
+  printf 'state: done · source: run-step · checks green: PR ready for review (still monitoring for merge/close): %s · run: %s\n' \
+    "$URL" "$(run_id_at "$2")" > "$CASE/crew-state.$1"
+}
+
+# A relaunched ship keeps its PR and holds a place again. Only a green run that
+# was created after the relaunch hands it off; where its HEAD sits proves nothing.
+make_case relaunched-handoff
+write_ship held
+printf 'pr_relaunched_gen=s1700000100.1.1\npr=%s\n' "$URL" >> "$CASE/home/state/held.meta"
+[ "$(occupancy)" -eq 1 ] || fail 'a relaunched PR-bearing ship must hold a place'
+green_run held 1700000000
+out=$(run_pass)
+[ "$(occupancy)" -eq 1 ] || fail "the earlier incarnation's green run and ready note released a relaunched ship: $out"
+git -C "$CASE/project" commit -q --allow-empty -m 'rework after relaunch'
+HEAD=$(git -C "$CASE/project" rev-parse HEAD)
+git -C "$CASE/project" update-ref refs/remotes/origin/main "$HEAD"
+out=$(run_pass)
+[ "$(occupancy)" -eq 1 ] || fail "a moved HEAD let the earlier incarnation's green run release a relaunched ship: $out"
+green_run held 1700000100
+out=$(run_pass)
+[ "$(occupancy)" -eq 1 ] || fail "a run created in the relaunch's own second is not provably later, yet it released the ship: $out"
+green_run held 1700000200
+out=$(run_pass)
+assert_registered held
+[ "$(occupancy)" -eq 0 ] || fail "a green run created after the relaunch, on an unchanged HEAD with no recorded head, did not hand the ship off: $out"
+pass 'a relaunched PR-bearing ship is handed off again only by a green run created after its relaunch'
+
+# A registration that started before a relaunch finishes after it.
+make_case stale-registration
+write_ship racer
+printf 'spawn_gen=s1800000100.1.1\npr=%s\npr_head=%s\n' "$URL" "$HEAD" >> "$CASE/home/state/racer.meta"
+cat > "$CASE/on-draft-read" <<SH
+#!/usr/bin/env bash
+meta="$CASE/home/state/racer.meta"
+{
+  grep -v -e '^spawn_gen=' -e '^pr=' -e '^pr_head=' "\$meta"
+  printf 'spawn_gen=s1800000200.2.2\npr_relaunched_gen=s1800000200.2.2\n'
+  grep -e '^pr=' -e '^pr_head=' "\$meta"
+} > "\$meta.next"
+mv "\$meta.next" "\$meta"
+rm -f "\$0"
+SH
+chmod +x "$CASE/on-draft-read"
+[ "$(occupancy)" -eq 0 ] || fail 'a registered ship must hold no place before its relaunch'
+rc=0
+out=$(run_check racer "$URL") || rc=$?
+[ ! -e "$CASE/on-draft-read" ] || fail 'the fixture relaunch did not run during the registration'
+[ "$rc" -eq 1 ] && [[ "$out" = *'spawn generation changed'* ]] || fail "a registration begun before the relaunch was not refused (rc=$rc): $out"
+[ "$(occupancy)" -eq 1 ] || fail "a registration begun before the relaunch released the relaunched ship's place: $out"
+out=$(run_check racer "$URL") || fail "second registration failed: $out"
+[ "$(occupancy)" -eq 0 ] || fail "a registration of the current incarnation did not release its place: $out"
+pass 'a registration that began before a relaunch is refused and leaves the relaunched ship counted; one for the current incarnation releases it'
+
+# A fixture relaunch of <id> that runs once, when the named read happens. A
+# relaunch marks the record only when it already carries a PR.
+relaunch_on() {  # <hook> <id> <new-gen>
+  cat > "$CASE/$1" <<SH
+#!/usr/bin/env bash
+meta="$CASE/home/state/$2.meta"
+{
+  grep -v -e '^spawn_gen=' -e '^pr_relaunched_gen=' -e '^pr=' -e '^pr_head=' "\$meta"
+  printf 'spawn_gen=%s\n' "$3"
+  ! grep -q '^pr=' "\$meta" || printf 'pr_relaunched_gen=%s\npr=%s\n' "$3" "$URL"
+} > "\$meta.next"
+mv "\$meta.next" "\$meta"
+rm -f "\$0"
+SH
+  chmod +x "$CASE/$1"
+}
+
+# The reconciler's evidence belongs to the incarnation it read. A relaunch that
+# lands after that read and before the registration keeps its own marker.
+make_case evidence-generation
+write_ship later
+printf 'spawn_gen=s1800000100.1.1\npr_relaunched_gen=s1800000100.1.1\npr=%s\n' "$URL" >> "$CASE/home/state/later.meta"
+green_run later 1800000150
+relaunch_on on-run-read later s1800000200.2.2
+out=$(run_pass)
+[ ! -e "$CASE/on-run-read" ] || fail 'the fixture relaunch did not run during the run reading'
+[ "$(occupancy)" -eq 1 ] || fail "a green run proved against one relaunch released the next relaunch's place: $out"
+pass 'a green run read for one relaunch does not release a later relaunch that lands before the registration'
+
+# The same race on a ship with no PR yet: the relaunch leaves no marker, so the
+# registration itself must be refused.
+make_case evidence-before-first-relaunch
+write_ship early
+relaunch_on on-status-read early s1800000100.1.1
+out=$(run_pass)
+[ ! -e "$CASE/on-status-read" ] || fail 'the fixture relaunch did not run during the status read'
+[[ "$out" = *'early: registration refused: error: task spawn generation changed'* ]] || fail "the stale first registration was not refused: $out"
+assert_unregistered early
+[ "$(occupancy)" -eq 1 ] || fail "a ready note read before the first relaunch released the relaunched ship's place: $out"
+pass 'a ready note read before a first relaunch registers nothing and does not release the relaunched ship'
+
+# An unregistered ship that was relaunched: what the earlier incarnation left
+# behind proves nothing about the worker that runs now. A record written before
+# the status offset existed (legacy-*) is held to its status stamps instead, and
+# a first launch (fresh) has no run-age bound.
+make_case relaunched-unregistered
+for id in old-note old-run no-offset new-note; do
+  write_ship "$id"
+  printf 'spawn_gen=s1800000100.1.1\nrelaunched_gen=s1800000100.1.1\nspawn_status_bytes=%s\n' \
+    "$(wc -c < "$CASE/home/state/$id.status" | tr -d ' ')" >> "$CASE/home/state/$id.meta"
+done
+sed -i.bak 's/^spawn_status_bytes=.*/spawn_status_bytes=unknown/' "$CASE/home/state/no-offset.meta"
+rm -f "$CASE/home/state/no-offset.meta.bak"
+for id in legacy-old legacy-nostamp legacy-new legacy-badgen fresh; do
+  write_ship "$id"
+  printf 'spawn_gen=s1800000100.1.1\n' >> "$CASE/home/state/$id.meta"
+done
+printf 'done: PR %s checks green at %s\n' "$URL" "$HEAD" > "$CASE/home/state/legacy-nostamp.status"
+sed -i.bak 's/^spawn_gen=.*/spawn_gen=s-legacy/' "$CASE/home/state/legacy-badgen.meta"
+rm -f "$CASE/home/state/legacy-badgen.meta.bak"
+printf 'done [at=1800000300]: PR %s checks green at %s\n' "$URL" "$HEAD" > "$CASE/home/state/legacy-badgen.status"
+printf 'spawn_status_bytes=0\n' >> "$CASE/home/state/fresh.meta"
+printf 'working [at=1800000110]: validating with /no-mistakes\n' > "$CASE/home/state/fresh.status"
+green_run old-run 1800000100
+out=$(run_pass)
+for id in old-note old-run no-offset new-note legacy-old legacy-nostamp legacy-new legacy-badgen fresh; do
+  assert_unregistered "$id"
+done
+[ "$(occupancy)" -eq 9 ] || fail "an earlier incarnation's ready note or green run released a ship: $out"
+for id in new-note legacy-new; do
+  printf 'done [at=1800000300]: PR %s checks green at %s\n' "$URL" "$HEAD" >> "$CASE/home/state/$id.status"
+done
+green_run old-run 1800000200
+green_run fresh 1800000100
+out=$(run_pass)
+for id in new-note old-run legacy-new fresh; do assert_registered "$id"; done
+for id in old-note no-offset legacy-old legacy-nostamp legacy-badgen; do assert_unregistered "$id"; done
+[ "$(occupancy)" -eq 5 ] || fail "only the four ships with evidence from the current incarnation should have left capacity: $out"
+pass 'an unregistered ship registers only on evidence from its current incarnation; a first launch accepts a run from its own spawn second'

@@ -3535,7 +3535,7 @@ test_split_suites_stay_selectable_in_their_families
 # file defines is registered by that file, and no case is registered by two
 # groups.
 test_pr_merge_groups_partition_one_inventory() {
-  assert_partition_exact fm-pr-merge array pr_merge_test_cases '' fm-pr-merge fm-pr-merge-forges fm-pr-merge-checks fm-guard-readiness-merge
+  assert_partition_exact fm-pr-merge array pr_merge_test_cases '' fm-pr-merge fm-pr-merge-forges fm-pr-merge-checks fm-guard-readiness-merge fm-pr-merge-designated-owner
   pass "the fm-pr-merge groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 

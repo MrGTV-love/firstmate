@@ -4660,21 +4660,40 @@ TASK_EGRESS='[]'
 # declaration, what holds a place, and why this is race-safe). A fresh worker
 # for a project whose declared capacity is already held is deferred here, before
 # any brief render, endpoint, worktree, record, or backlog move exists, so the
-# deferral leaves the task exactly as queued as it was. A relaunch replaces a
-# worker that already holds a place, and a secondmate is not a worker.
+# deferral leaves the task exactly as queued as it was. A relaunch of an active
+# worker replaces a worker that already holds a place, while a relaunch of a
+# record that holds no place (a pr= handoff no relaunch has reactivated, a
+# terminal `done:`/`failed:` event, or a `paused:` event whose recorded
+# endpoint is positively dead or missing; a live endpoint or missing `window=`
+# keeps its place on direct `--relaunch`) re-checks capacity before reclaiming
+# a place. A relaunch is classified under the project lock,
+# below; a secondmate is not a worker.
 SPAWN_PROJECT_CAPACITY=
 SPAWN_PROJECT_CAPACITY_ANY=
-if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ]; then
+spawn_relaunch_holds_no_place() {
+  local rc=0
+  fm_project_capacity_record_pr_released "$STATE/$ID.meta" && return 0
+  fm_project_capacity_record_inactive "$STATE/$ID.meta" "$STATE" || rc=$?
+  return "$rc"
+}
+if [ "$KIND" != secondmate ]; then
   SPAWN_CAPACITY_CONFIG=$(fm_project_capacity_config_dir "$FM_HOME" "$CONFIG") || {
     echo "error: could not resolve the root Firstmate home that declares project capacity for $PROJ_ABS" >&2
     exit 1
   }
-  if ! fm_project_capacity_lookup "$SPAWN_CAPACITY_CONFIG" "$(basename "$PROJ_ABS")"; then
-    echo "error: spawn refused: the project capacity declaration is unreadable ($FM_PROJECT_CAPACITY_ERROR); fix it so the captain's worker limits are known (docs/configuration.md \"Project capacity\")" >&2
-    exit 1
+  if fm_project_capacity_lookup "$SPAWN_CAPACITY_CONFIG" "$(basename "$PROJ_ABS")"; then
+    SPAWN_PROJECT_CAPACITY=$FM_PROJECT_CAPACITY
+    SPAWN_PROJECT_CAPACITY_ANY=$FM_PROJECT_CAPACITY_ANY
+  else
+    spawn_capacity_error=$FM_PROJECT_CAPACITY_ERROR
+    spawn_relaunch_place_rc=0
+    [ "$RELAUNCH" -eq 0 ] || spawn_relaunch_holds_no_place || spawn_relaunch_place_rc=$?
+    if [ "$spawn_relaunch_place_rc" -ne 1 ]; then
+      FM_PROJECT_CAPACITY_ERROR=$spawn_capacity_error
+      echo "error: spawn refused: the project capacity declaration is unreadable ($FM_PROJECT_CAPACITY_ERROR); fix it so the captain's worker limits are known (docs/configuration.md \"Project capacity\")" >&2
+      exit 1
+    fi
   fi
-  SPAWN_PROJECT_CAPACITY=$FM_PROJECT_CAPACITY
-  SPAWN_PROJECT_CAPACITY_ANY=$FM_PROJECT_CAPACITY_ANY
 fi
 spawn_worktree_has_origin_config() { # <worktree>
   # Resolved remote.origin.* variables cover Git's effective include/includeIf chain; raw headers are also detected in the worktree config and any included file Git names through another variable. Git cannot enumerate a variable-less included file, so an empty origin section that is its only content remains indistinguishable from absence and intentionally proceeds rather than reimplementing Git's config parser.
@@ -4964,15 +4983,37 @@ spawn_validate_local_base() {
     SLOT_SOURCE_SHA=$SPAWN_SELECTED_BASE_SHA
   fi
 }
-if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
-  { [ "$BACKEND" != orca ] || [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ]; }; then
+SPAWN_PARENT_ADMITTED=0
+spawn_project_lock_handed_off() {
+  local token='' current fd=${FM_SPAWN_PROJECT_LOCK_HANDOFF_FD:-}
+  case "$fd" in [3-9]) ;; *) return 1 ;; esac
+  [ "$SPAWN_CONTROL_PARENT" = 1 ] || return 1
+  IFS= read -r token <&"$fd" || token=
+  eval "exec $fd<&-"
+  [ "$token" = ok ] && fm_current_pid current &&
+    [ "$(cat "$SPAWN_TREEHOUSE_PROJECT_LOCK/pid" 2>/dev/null || true)" = "$current" ]
+}
+if [ "$KIND" != secondmate ] && {
+  { [ "$RELAUNCH" -eq 0 ] && { [ "$BACKEND" != orca ] || [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ]; }; } ||
+  { [ "$RELAUNCH" -eq 1 ] && { [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ] || [ -n "${FM_SPAWN_PROJECT_LOCK_HANDOFF_FD:-}" ]; }; }
+}; then
   SPAWN_TREEHOUSE_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$PROJ_ABS") || {
     echo "error: could not resolve the shared Treehouse project lock for $PROJ_ABS" >&2
     exit 1
   }
-  [ "$BACKEND" = orca ] || spawn_fetch_base_evidence
-  if ! fm_project_lock_acquire "$SPAWN_TREEHOUSE_PROJECT_LOCK" "spawn $ID"; then
-    if [ "$BACKEND" = orca ]; then
+  if [ "$RELAUNCH" -eq 0 ] && [ "$BACKEND" != orca ]; then
+    spawn_fetch_base_evidence
+  fi
+  spawn_project_lock_ok=1
+  if [ "$RELAUNCH" -eq 0 ]; then
+    fm_project_lock_acquire "$SPAWN_TREEHOUSE_PROJECT_LOCK" "spawn $ID" || spawn_project_lock_ok=0
+  elif spawn_project_lock_handed_off; then
+    SPAWN_PARENT_ADMITTED=1
+  else
+    fm_project_lock_try "$SPAWN_TREEHOUSE_PROJECT_LOCK" "relaunch $ID" || spawn_project_lock_ok=0
+  fi
+  if [ "$spawn_project_lock_ok" -eq 0 ]; then
+    if [ "$BACKEND" = orca ] || [ "$RELAUNCH" -eq 1 ]; then
       echo "error: another spawn or cleanup holds the shared project lock for $PROJ_ABS; refusing to race its capacity admission" >&2
     else
       echo "error: another Treehouse slot allocation or return is in progress for $PROJ_ABS; refusing to race it" >&2
@@ -4980,18 +5021,38 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
     exit 1
   fi
   SPAWN_TREEHOUSE_PROJECT_LOCK_HELD=1
-  spawn_validate_local_base || exit 1
+  if [ "$RELAUNCH" -eq 0 ]; then
+    spawn_validate_local_base || exit 1
+  fi
 fi
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ]; then
   spawn_take_task_set_lock
 fi
+SPAWN_COUNT_CAPACITY=0
 if [ -n "$SPAWN_PROJECT_CAPACITY" ]; then
+  if [ "$RELAUNCH" -eq 0 ]; then
+    SPAWN_COUNT_CAPACITY=1
+  elif [ "$SPAWN_PARENT_ADMITTED" -eq 0 ]; then
+    spawn_relaunch_place_rc=0
+    spawn_relaunch_holds_no_place || spawn_relaunch_place_rc=$?
+    if [ "$spawn_relaunch_place_rc" -eq 2 ]; then
+      echo "error: spawn refused: cannot inspect task $ID's status log for project capacity ($FM_PROJECT_CAPACITY_ERROR)" >&2
+      exit 1
+    fi
+    [ "$spawn_relaunch_place_rc" -ne 0 ] || SPAWN_COUNT_CAPACITY=1
+  fi
+fi
+if [ "$SPAWN_COUNT_CAPACITY" -eq 1 ]; then
   if ! fm_project_capacity_occupants "$SPAWN_TREEHOUSE_PROJECT_LOCK" "$PROJ_ABS" "$STATE" "$ID"; then
     echo "error: spawn refused: project $(basename "$PROJ_ABS") declares a capacity of $SPAWN_PROJECT_CAPACITY, but this machine's task records cannot all be read to count it ($FM_PROJECT_CAPACITY_ERROR)" >&2
     exit 1
   fi
   if [ "$FM_PROJECT_CAPACITY_OCCUPANTS" -ge "$SPAWN_PROJECT_CAPACITY" ]; then
-    echo "deferred: project $(basename "$PROJ_ABS") admits $SPAWN_PROJECT_CAPACITY worker(s) at once on this machine ($FM_PROJECT_CAPACITY_FILE) and $FM_PROJECT_CAPACITY_OCCUPANTS already hold a place ($FM_PROJECT_CAPACITY_OCCUPANT_IDS); task $ID was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up" >&2
+    if [ "$RELAUNCH" -eq 1 ]; then
+      echo "deferred: project $(basename "$PROJ_ABS") admits $SPAWN_PROJECT_CAPACITY worker(s) at once on this machine ($FM_PROJECT_CAPACITY_FILE) and $FM_PROJECT_CAPACITY_OCCUPANTS already hold a place ($FM_PROJECT_CAPACITY_OCCUPANT_IDS); task $ID was not relaunched and its current record stays untouched - relaunch it again once one of them records its ready PR, pauses, finishes, or is cleaned up" >&2
+    else
+      echo "deferred: project $(basename "$PROJ_ABS") admits $SPAWN_PROJECT_CAPACITY worker(s) at once on this machine ($FM_PROJECT_CAPACITY_FILE) and $FM_PROJECT_CAPACITY_OCCUPANTS already hold a place ($FM_PROJECT_CAPACITY_OCCUPANT_IDS); task $ID was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up" >&2
+    fi
     exit "$FM_PROJECT_CAPACITY_DEFER_EXIT"
   fi
 fi
@@ -5021,15 +5082,17 @@ if [ "$RELAUNCH" -eq 0 ] && { [ "$KIND" != secondmate ] || [ ! -e "$STATE/$ID.me
   [ "$disk_floor_rc" -eq 0 ] || exit "$disk_floor_rc"
 fi
 if [ "$RELAUNCH_RELOCATING" = 1 ]; then
-  SPAWN_TREEHOUSE_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$PROJ_ABS") || {
-    echo "error: could not resolve the shared Treehouse project lock for $PROJ_ABS" >&2
-    exit 1
-  }
-  if ! fm_project_lock_try "$SPAWN_TREEHOUSE_PROJECT_LOCK" "relocating relaunch $ID"; then
-    echo "error: another spawn or cleanup holds the shared project lock for $PROJ_ABS; refusing to race relocation ownership" >&2
-    exit 1
+  if [ "$SPAWN_TREEHOUSE_PROJECT_LOCK_HELD" != 1 ]; then
+    SPAWN_TREEHOUSE_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$PROJ_ABS") || {
+      echo "error: could not resolve the shared Treehouse project lock for $PROJ_ABS" >&2
+      exit 1
+    }
+    if ! fm_project_lock_try "$SPAWN_TREEHOUSE_PROJECT_LOCK" "relocating relaunch $ID"; then
+      echo "error: another spawn or cleanup holds the shared project lock for $PROJ_ABS; refusing to race relocation ownership" >&2
+      exit 1
+    fi
+    SPAWN_TREEHOUSE_PROJECT_LOCK_HELD=1
   fi
-  SPAWN_TREEHOUSE_PROJECT_LOCK_HELD=1
   fm_control_worktree_relocation "$RELAUNCH_META" "$ID" "$STATE" "$RELOCATE_TO" || exit 1
   WT=$RELAUNCH_WT
   if fm_treehouse_pool_slot "$PROJ_ABS" "$RELAUNCH_WT"; then
@@ -7222,6 +7285,21 @@ if [ "$KIND" != secondmate ]; then
 fi
 # A governed provisioner refusal retains this assigned copy and its endpoint:
 # ordinary acquisition-abort cleanup must not release its lease or remove it.
+spawn_status_bytes() {
+  local file="$STATE/$ID.status" size
+  if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+    printf '0\n'
+    return 0
+  fi
+  if [ -f "$file" ] && [ ! -L "$file" ] && _fm_status_file_size "$file" size 2>/dev/null; then
+    size=${size//[[:space:]]/}
+    case "$size" in
+      '' | *[!0-9]*) ;;
+      *) printf '%s\n' "$size"; return 0 ;;
+    esac
+  fi
+  printf 'unknown\n'
+}
 spawn_slot_refused() {
   local recovery="$STATE/.$ID.meta.slot-refused.${BASHPID:-$$}" window=$T owned_path update_recovery=0 fresh_ref='' adopt_scope=0 record_prepared=0
   [ "$BACKEND" != orca ] || window=$W
@@ -7242,6 +7320,7 @@ spawn_slot_refused() {
       echo "harness=$HARNESS"
       echo "kind=$KIND"
       echo 'recovery=slot-provision-refused'
+      echo "spawn_status_bytes=$(spawn_status_bytes)"
       # Why the copy is held (Main 1925 O1): the reason the slot step gave, or the provisioner's own refusal.
       echo "slot_refusal_reason=${FM_SLOT_SKIP_REASON:-provisioner_refused}"
       echo "branch=${BRANCH:-fm/$ID}"
@@ -7316,7 +7395,9 @@ spawn_slot_refused() {
       rm -f -- "$recovery"
     }
   fi
-  if [ "$SLOT_ADOPT" = 1 ]; then
+  if [ -L "$STATE/$ID.status" ]; then
+    echo "warning: task status log $STATE/$ID.status is a symlink; the slot refusal was not written to it" >&2
+  elif [ "$SLOT_ADOPT" = 1 ]; then
     printf '%s\n' "$(status_stamp_line "blocked: slot adoption refused before admission; assigned copy and endpoint retained: $WT; see the spawn output for the refusal by name")" >>"$STATE/$ID.status"
   else
     printf '%s\n' "$(status_stamp_line "blocked: slot provisioning refused before admission; assigned copy and endpoint retained: $WT; see spawn output and $DATA/$ID/slot-provision-spawn.*.json")" >>"$STATE/$ID.status"
@@ -8718,7 +8799,7 @@ SPAWN_META_PATH=$SPAWN_META_TMP
 preserve_relaunch_meta() {
   awk -F= '
     BEGIN {
-      split("window endpoint_task_id worktree project harness kind mode yolo branch tasktmp slot_manifest slot_base_sha slot_source_ref slot_owned_path slot_prepared_head base_branch upstream_consent model model_stale effort fixed_family omp_no_helpers dispatch_rule dispatch_route account account_provider api_key skill_selection skill_selection_reason skill_selection_picked write_confinement claude_session_id busy_gen spawn_gen launch_proof traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id home projects control_relaunch_tx recovery", keys, " ")
+      split("window endpoint_task_id worktree project harness kind mode yolo branch tasktmp slot_manifest slot_base_sha slot_source_ref slot_owned_path slot_prepared_head base_branch upstream_consent model model_stale effort fixed_family omp_no_helpers dispatch_rule dispatch_route account account_provider api_key skill_selection skill_selection_reason skill_selection_picked write_confinement claude_session_id busy_gen spawn_gen spawn_status_bytes relaunched_gen pr_relaunched_gen launch_proof traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id home projects control_relaunch_tx recovery", keys, " ")
       for (i in keys) owned[keys[i]] = 1
     }
     !($1 in owned)
@@ -8782,6 +8863,7 @@ preserve_relaunch_meta() {
   [ "$ALLOW_API_KEY" -eq 0 ] || echo "api_key=allow"
   [ -z "${BUSY_GEN:-}" ] || echo "busy_gen=$BUSY_GEN"
   echo "spawn_gen=$SPAWN_GEN"
+  echo "spawn_status_bytes=$(spawn_status_bytes)"
   [ "$BACKEND" != herdr ] || echo "launch_proof=env-v1"
   # Default-off writes no traceparent= line.
   # backend= is written only for a non-default (non-tmux) backend, so the
@@ -8820,6 +8902,8 @@ preserve_relaunch_meta() {
     echo "control_relaunch_tx=$FM_CONTROL_RELAUNCH_TX"
   fi
   if [ "$RELAUNCH" -eq 1 ]; then
+    echo "relaunched_gen=$SPAWN_GEN"
+    [ -z "$(fm_meta_get "$RELAUNCH_META" pr)" ] || echo "pr_relaunched_gen=$SPAWN_GEN"
     preserve_relaunch_meta
   fi
 } >"$SPAWN_META_PATH" || {

@@ -38,6 +38,12 @@
 # lock that cannot be taken with no live holder, returns 1 with a filesystem
 # error line.
 #
+# fm_project_lock_handoff <project-lock> <successor-pid>
+# Called by the live holder: gives its lock to the live process <successor-pid>
+# by replacing the owner record in one rename, so the lock is never unowned and
+# no other process ever writes a holder's record. The holder's own later release
+# is then a no-op. Returns 1, changing nothing, unless the caller holds the lock.
+#
 # fm_project_lock_release <project-lock>
 # Appends "start=<epoch> end=<epoch> seconds=<n> pid=<pid> operation=<label>"
 # to <project-lock>.holds before releasing, so production hold durations stay
@@ -311,6 +317,17 @@ fm_project_lock_try() {  # <lock> <operation>
   if ! printf '%s\n' "$operation" > "$lock/role"; then
     fm_lock_release "$lock"
     echo "fm-project-lock: filesystem error: cannot label acquired lock $lock; $operation was not admitted" >&2
+    return 1
+  fi
+}
+
+fm_project_lock_handoff() {  # <lock> <successor-pid>
+  local lock=$1 current tmp
+  fm_current_pid current || return 1
+  [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$current" ] && fm_pid_alive "$2" || return 1
+  tmp="$lock/pid.handoff.$current"
+  if ! printf '%s\n' "$2" > "$tmp" 2>/dev/null || ! mv -f "$tmp" "$lock/pid" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null || true
     return 1
   fi
 }

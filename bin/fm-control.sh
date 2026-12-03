@@ -371,6 +371,8 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-slot-provision-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
+# shellcheck source=bin/fm-project-capacity-lib.sh
+. "$SCRIPT_DIR/fm-project-capacity-lib.sh"
 # shellcheck source=bin/fm-worker-account-lib.sh
 . "$SCRIPT_DIR/fm-worker-account-lib.sh"
 # shellcheck source=bin/fm-api-key-guard-lib.sh
@@ -3008,6 +3010,39 @@ do_relaunch() {
     secondmate_home=$(fm_meta_get "$META" home)
     [ -n "$secondmate_home" ] || secondmate_home=$WT
     fm_session_launch_policy_converge_child "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" "$secondmate_home" "$ID" "$TARGET_HARNESS" || return 1
+  else
+    ctrl_proj=$(fm_meta_get "$META" project)
+    if [ -n "$ctrl_proj" ] && [ -d "$ctrl_proj" ]; then
+      ctrl_cap_cfg=$(fm_project_capacity_config_dir "$FM_HOME" "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}") \
+        || die "could not resolve root project capacity config before relaunching $ID; the running agent was not stopped"
+      ctrl_cap_ok=1
+      fm_project_capacity_lookup "$ctrl_cap_cfg" "$(basename "$ctrl_proj")" || ctrl_cap_ok=0
+      ctrl_cap_error=$FM_PROJECT_CAPACITY_ERROR
+      if [ "$ctrl_cap_ok" -eq 1 ] && [ -n "$FM_PROJECT_CAPACITY_ANY" ]; then
+        CONTROL_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$ctrl_proj") \
+          || die "could not resolve shared project lock before relaunching $ID; the running agent was not stopped"
+        fm_project_lock_try "$CONTROL_PROJECT_LOCK" "relaunch $ID" \
+          || die "another spawn or cleanup holds the shared project lock for $ctrl_proj; refusing to race its capacity admission; the running agent was not stopped"
+        CONTROL_PROJECT_LOCK_HELD=1
+      fi
+      if [ "$ctrl_cap_ok" -eq 0 ] || [ -n "$FM_PROJECT_CAPACITY" ]; then
+        ctrl_inact_rc=0
+        fm_project_capacity_record_pr_released "$META" \
+          || fm_project_capacity_record_inactive "$META" "$STATE" relaunch || ctrl_inact_rc=$?
+        [ "$ctrl_cap_ok" -eq 1 ] || [ "$ctrl_inact_rc" -eq 1 ] \
+          || die "project capacity declaration is unreadable ($ctrl_cap_error); the running agent was not stopped"
+        [ "$ctrl_inact_rc" -ne 2 ] \
+          || die "cannot inspect task $ID's status log before relaunching ($FM_PROJECT_CAPACITY_ERROR); the running agent was not stopped"
+        if [ "$ctrl_inact_rc" -eq 0 ]; then
+          fm_project_capacity_occupants "$CONTROL_PROJECT_LOCK" "$ctrl_proj" "$STATE" "$ID" \
+            || die "cannot count project capacity holders before relaunching $ID ($FM_PROJECT_CAPACITY_ERROR); the running agent was not stopped"
+          if [ "$FM_PROJECT_CAPACITY_OCCUPANTS" -ge "$FM_PROJECT_CAPACITY" ]; then
+            echo "deferred: project $(basename "$ctrl_proj") admits $FM_PROJECT_CAPACITY worker(s) at once on this machine ($FM_PROJECT_CAPACITY_FILE) and $FM_PROJECT_CAPACITY_OCCUPANTS already hold a place ($FM_PROJECT_CAPACITY_OCCUPANT_IDS); task $ID was not relaunched and its current state stays untouched" >&2
+            exit "$FM_PROJECT_CAPACITY_DEFER_EXIT"
+          fi
+        fi
+      fi
+    fi
   fi
   cp -p "$META" "$META_PRIOR" || die "could not preserve task $ID's durable record before relaunching"
   RELAUNCH_ACTIVE=1
@@ -3047,9 +3082,40 @@ do_relaunch() {
   if [ "$TARGET_API_KEY_ALLOW" = 1 ]; then
     spawn_args+=(--allow-api-key)
   fi
-  if FM_CONTROL_RELAUNCH_TX="$RELAUNCH_TX" \
+  spawn_rc=0
+  if [ "$CONTROL_PROJECT_LOCK_HELD" = 1 ]; then
+    if ! spawn_handoff=$(mktemp -d "$STATE/.control-$ID.project-lock-handoff.XXXXXX") \
+      || ! mkfifo -m 600 "$spawn_handoff/fifo"; then
+      die "could not prepare the project lock handoff for $ID's replacement launch"
+    fi
+    exec 7<>"$spawn_handoff/fifo"
+    exec 8>"$spawn_handoff/fifo"
+    exec 9<"$spawn_handoff/fifo"
+    exec 7>&-
+    rm -f "$spawn_handoff/fifo"
+    rmdir "$spawn_handoff" 2>/dev/null || true
+    FM_CONTROL_RELAUNCH_TX="$RELAUNCH_TX" \
+      FM_SPAWN_PROJECT_LOCK_HANDOFF_FD=9 \
       FM_CONFIG_INHERIT_PAIR_DIR="${RELAUNCH_PAIR_DIR:-${FM_CONFIG_INHERIT_PAIR_DIR:-}}" \
-      "$SCRIPT_DIR/fm-spawn.sh" "${spawn_args[@]}" >/dev/null; then
+      "$SCRIPT_DIR/fm-spawn.sh" "${spawn_args[@]}" 8>&- <&0 >/dev/null &
+    spawn_pid=$!
+    exec 9<&-
+    if fm_project_lock_handoff "$CONTROL_PROJECT_LOCK" "$spawn_pid"; then
+      CONTROL_PROJECT_LOCK_HELD=0
+      (echo ok >&8) 2>/dev/null || true
+    fi
+    exec 8>&-
+    wait "$spawn_pid" || spawn_rc=$?
+    if [ "$CONTROL_PROJECT_LOCK_HELD" = 1 ]; then
+      CONTROL_PROJECT_LOCK_HELD=0
+      fm_project_lock_release "$CONTROL_PROJECT_LOCK" || true
+    fi
+  else
+    FM_CONTROL_RELAUNCH_TX="$RELAUNCH_TX" \
+      FM_CONFIG_INHERIT_PAIR_DIR="${RELAUNCH_PAIR_DIR:-${FM_CONFIG_INHERIT_PAIR_DIR:-}}" \
+      "$SCRIPT_DIR/fm-spawn.sh" "${spawn_args[@]}" >/dev/null || spawn_rc=$?
+  fi
+  if [ "$spawn_rc" -eq 0 ]; then
     RELAUNCH_META_PUBLISHED=1
     # $T was resolved from the record before the launch. When the recorded
     # endpoint was gone, the launch owner created a fresh one and republished
