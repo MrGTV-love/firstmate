@@ -288,32 +288,45 @@ reap_one() {  # <task-id> <status-line>
 }
 
 emit_pool_wakes() {
-  local pool_json wakes_file emit_list failed_str='' key msg tid cls blk delivered_str=''
+  local wakes_file emit_list wake_dir row key msg tid cls blk delivered_str=''
   local -a only_ids=("$@")
-  local only_str=''
   wakes_file="$REAP_DIR/pool-wakes.json"
-  if [ "${#REAP_FAILED_IDS[@]}" -gt 0 ]; then
-    failed_str=$(printf '%s\n' "${REAP_FAILED_IDS[@]}")
-  fi
-  if [ "${#only_ids[@]}" -gt 0 ]; then
-    only_str=$(printf '%s\n' "${only_ids[@]}")
-  fi
-  pool_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" classify-pool \
+  mkdir -p "$REAP_DIR" 2>/dev/null || return 0
+  wake_dir=$(mktemp -d "$REAP_DIR/.wake.XXXXXX" 2>/dev/null) || return 0
+  python3 -I "$SCRIPT_DIR/fm_copy_custody.py" classify-pool \
       --home "$FM_HOME" --state-dir "$STATE" --data-dir "$DATA" --config-dir "$CONFIG" \
-      --format json 2>/dev/null) || return 0
-  emit_list=$(POOL_JSON="$pool_json" WAKES_FILE="$wakes_file" REAP_DIR="$REAP_DIR" \
-    NOW_EPOCH="$NOW" FAILED_IDS="$failed_str" ONLY_IDS="$only_str" \
+      --format json > "$wake_dir/pool.json" 2>/dev/null || { rm -rf -- "$wake_dir"; return 0; }
+  : > "$wake_dir/failed"
+  : > "$wake_dir/only"
+  : > "$wake_dir/refused"
+  : > "$wake_dir/eligible"
+  [ "${#REAP_FAILED_IDS[@]}" -eq 0 ] || printf '%s\n' "${REAP_FAILED_IDS[@]}" > "$wake_dir/failed"
+  [ "${#only_ids[@]}" -eq 0 ] || printf '%s\n' "${only_ids[@]}" > "$wake_dir/only"
+  [ "${#REAP_READY[@]}" -eq 0 ] || printf '%s\n' "${REAP_READY[@]}" > "$wake_dir/eligible"
+  for row in ${ROWS[@]+"${ROWS[@]}"}; do
+    case "$row" in refused$'\t'*) tid=${row#*$'\t'}; printf '%s\n' "${tid%%$'\t'*}" >> "$wake_dir/refused" ;; esac
+  done
+  emit_list=$(WAKES_FILE="$wakes_file" REAP_DIR="$REAP_DIR" WAKE_DIR="$wake_dir" NOW_EPOCH="$NOW" \
     python3 -I - <<'PY'
 import json, os, pathlib, re
 
-data = json.loads(os.environ.get("POOL_JSON") or "{}")
+wake_dir = pathlib.Path(os.environ["WAKE_DIR"])
+
+
+def id_set(name):
+    return {x.strip() for x in (wake_dir / name).read_text(encoding="utf-8").splitlines() if x.strip()}
+
+
+data = json.loads((wake_dir / "pool.json").read_text(encoding="utf-8") or "{}")
 slots = data.get("slots") or []
 wakes_path = pathlib.Path(os.environ["WAKES_FILE"])
 reap_dir = pathlib.Path(os.environ["REAP_DIR"])
 now = int(os.environ["NOW_EPOCH"])
 t_rewake = int(data.get("t_rewake") or 1800)
-failed_ids = {x.strip() for x in os.environ.get("FAILED_IDS", "").splitlines() if x.strip()}
-only_ids = {x.strip() for x in os.environ.get("ONLY_IDS", "").splitlines() if x.strip()}
+failed_ids = id_set("failed")
+only_ids = id_set("only")
+refused_ids = id_set("refused")
+eligible_ids = id_set("eligible")
 
 prior = {}
 if wakes_path.is_file() and not wakes_path.is_symlink():
@@ -337,11 +350,10 @@ for sr in slots:
     if cls in ("FAILED", "HELD", "HELD-UNVERIFIED", "ORPHAN", "DEAD"):
         emit = True
     elif cls == "FINISHED":
-        refused_file = reap_dir / f"{tid}.refused"
-        if tid in failed_ids or refused_file.is_file():
+        if tid in failed_ids or tid in refused_ids:
             blocker = "return-declined"
             emit = True
-        elif only_ids and tid in only_ids and not sr.get("reap_ready"):
+        elif only_ids and tid in only_ids and tid not in eligible_ids:
             blocker = "not-eligible"
             emit = True
     elif cls in ("LIVE", "QUIET") and only_ids and tid in only_ids:
@@ -368,7 +380,7 @@ for tid, cls, blocker, detail in incidents:
         clean_blk = blocker.replace("\t", " ").replace("\n", " ")
         print(f"{clean_tid}\t{clean_cls}\t{clean_blk}\t{wkey}\t{msg}")
 PY
-  ) || return 0
+  ) || { rm -rf -- "$wake_dir"; return 0; }
   if [ -n "$emit_list" ]; then
     while IFS=$'\t' read -r tid cls blk key msg; do
       [ -n "$key" ] || continue
@@ -379,19 +391,27 @@ PY
 $emit_list
 EOF
   fi
-  POOL_JSON="$pool_json" WAKES_FILE="$wakes_file" REAP_DIR="$REAP_DIR" \
-    NOW_EPOCH="$NOW" FAILED_IDS="$failed_str" ONLY_IDS="$only_str" \
+  WAKES_FILE="$wakes_file" REAP_DIR="$REAP_DIR" WAKE_DIR="$wake_dir" NOW_EPOCH="$NOW" \
     DELIVERED_KEYS="$delivered_str" \
     python3 -I - <<'PY' >/dev/null 2>&1 || true
 import json, os, pathlib
 
-data = json.loads(os.environ.get("POOL_JSON") or "{}")
+wake_dir = pathlib.Path(os.environ["WAKE_DIR"])
+
+
+def id_set(name):
+    return {x.strip() for x in (wake_dir / name).read_text(encoding="utf-8").splitlines() if x.strip()}
+
+
+data = json.loads((wake_dir / "pool.json").read_text(encoding="utf-8") or "{}")
 slots = data.get("slots") or []
 wakes_path = pathlib.Path(os.environ["WAKES_FILE"])
 reap_dir = pathlib.Path(os.environ["REAP_DIR"])
 now = int(os.environ["NOW_EPOCH"])
-failed_ids = {x.strip() for x in os.environ.get("FAILED_IDS", "").splitlines() if x.strip()}
-only_ids = {x.strip() for x in os.environ.get("ONLY_IDS", "").splitlines() if x.strip()}
+failed_ids = id_set("failed")
+only_ids = id_set("only")
+refused_ids = id_set("refused")
+eligible_ids = id_set("eligible")
 delivered = {ln for ln in os.environ.get("DELIVERED_KEYS", "").splitlines() if ln}
 
 prior = {}
@@ -415,11 +435,10 @@ for sr in slots:
     if cls in ("FAILED", "HELD", "HELD-UNVERIFIED", "ORPHAN", "DEAD"):
         emit = True
     elif cls == "FINISHED":
-        refused_file = reap_dir / f"{tid}.refused"
-        if tid in failed_ids or refused_file.is_file():
+        if tid in failed_ids or tid in refused_ids:
             blocker = "return-declined"
             emit = True
-        elif only_ids and tid in only_ids and not sr.get("reap_ready"):
+        elif only_ids and tid in only_ids and tid not in eligible_ids:
             blocker = "not-eligible"
             emit = True
     elif cls in ("LIVE", "QUIET") and only_ids and tid in only_ids:
@@ -442,7 +461,8 @@ for tid, cls, blocker in active_incidents:
 unready = {
     (sr.get("task_id") or f"slot:{sr.get('slot_name') or 'unknown'}", str(sr.get("slot_class") or ""))
     for sr in slots
-    if sr.get("slot_class") in ("LIVE", "QUIET") or (sr.get("slot_class") == "FINISHED" and not sr.get("reap_ready"))
+    if sr.get("slot_class") in ("LIVE", "QUIET")
+    or (sr.get("slot_class") == "FINISHED" and (sr.get("task_id") or f"slot:{sr.get('slot_name') or 'unknown'}") not in eligible_ids)
 }
 for k_str, ent in prior.items():
     if isinstance(ent, dict) and ent.get("blocker") == "not-eligible" and (ent.get("id"), ent.get("class")) in unready:
@@ -455,6 +475,7 @@ if next_map or wakes_path.exists():
     os.chmod(tmp, 0o600)
     os.replace(tmp, wakes_path)
 PY
+  rm -rf -- "$wake_dir"
 }
 
 cmd_scan() {

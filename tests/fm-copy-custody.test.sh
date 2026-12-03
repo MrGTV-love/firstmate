@@ -386,13 +386,7 @@ class TestClassifyPoolAndHeartbeatAndOrphan(unittest.TestCase):
         if status_line:
             (home / "state" / f"{tid}.status").write_text(status_line + "\n", encoding="utf-8")
 
-    def test_pool_liveness_validation_and_9_classes_plus_sum_invariants(self) -> None:
-        # Invalid t_dead < 2*t_quiet refuses cleanly
-        (self.home / "config" / "pool-liveness").write_text("t_quiet = 600\nt_dead = 1000\nt_rewake = 300\n", encoding="utf-8")
-        with self.assertRaises(cc.CustodyRefusal):
-            cc.classify_pool(cc.ClassifyPoolRequest(home=self.home, pool_roots=(self.pool,)), cc.CustodyPorts(cc.FakeForgeAdapter(), cc.FakeRuntimeAdapter(), cc.FakeGovernanceAdapter()))
-
-        (self.home / "config" / "pool-liveness").write_text("t_quiet = 600\nt_dead = 1200\nt_rewake = 300\n", encoding="utf-8")
+    def test_pool_9_classes_and_sum_invariants(self) -> None:
         now = 1_700_010_000
 
         s_other = self._add_slot("s1", "fm/s1")
@@ -407,12 +401,12 @@ class TestClassifyPoolAndHeartbeatAndOrphan(unittest.TestCase):
         s_avail = self._add_slot("s10")
 
         self._mk_meta(self.other, "t-other", s_other, "ship", "done: ok")
-        self._mk_meta(self.home, "t-fin", s_fin, "ship", f"done [at={now - 700}]: merged")
+        self._mk_meta(self.home, "t-fin", s_fin, "ship", f"done [at={now - 2000}]: merged")
         self._mk_meta(self.home, "t-fail", s_fail, "ship", f"failed [at={now - 100}]: nope")
         self._mk_meta(self.home, "t-held", s_held, "ship", f"blocked [at={now - 100}]: ask")
         self._mk_meta(self.home, "t-live", s_live, "ship", f"started [at={now - 30}]: run")
-        self._mk_meta(self.home, "t-quiet", s_quiet, "ship", f"started [at={now - 700}]: wait")
-        self._mk_meta(self.home, "t-dead", s_dead, "ship", f"started [at={now - 1300}]: stale")
+        self._mk_meta(self.home, "t-quiet", s_quiet, "ship", f"started [at={now - 2000}]: wait")
+        self._mk_meta(self.home, "t-dead", s_dead, "ship", f"started [at={now - 3700}]: stale")
         self._mk_meta(self.home, "t-unver", s_unver, "ship", f"started [at={now - 100}]: ?")
 
         sf = _write_state_json(
@@ -433,12 +427,12 @@ class TestClassifyPoolAndHeartbeatAndOrphan(unittest.TestCase):
         sf_before = sf.read_bytes()
 
         liveness = {
-            "t-fin": cc.TaskRuntimeFacts("done", "idle", "alive", now - 700, False, False, False, None, False),
+            "t-fin": cc.TaskRuntimeFacts("done", "idle", "alive", now - 2000, False, False, False, None, False),
             "t-fail": cc.TaskRuntimeFacts("failed", "idle", "alive", now - 100, False, False, False, None, False),
             "t-held": cc.TaskRuntimeFacts("working", "idle", "alive", now - 100, False, False, True, None, False),
             "t-live": cc.TaskRuntimeFacts("working", "busy", "alive", now - 30, False, False, False, None, False),
-            "t-quiet": cc.TaskRuntimeFacts("working", "idle", "alive", now - 700, False, False, False, None, False),
-            "t-dead": cc.TaskRuntimeFacts("working", "idle", "dead", now - 1300, False, False, False, None, False),
+            "t-quiet": cc.TaskRuntimeFacts("working", "idle", "alive", now - 2000, False, False, False, None, False),
+            "t-dead": cc.TaskRuntimeFacts("working", "idle", "dead", now - 3700, False, False, False, None, False),
             "t-unver": cc.TaskRuntimeFacts("unknown", "unknown", "unknown", None, False, False, False, None, False),
         }
         ports = cc.CustodyPorts(
@@ -484,9 +478,12 @@ class TestClassifyPoolAndHeartbeatAndOrphan(unittest.TestCase):
         self.assertEqual(len(lines), 3)
         self.assertTrue(lines[0].startswith("pool (treehouse): total=10 leased=9 available=1 in_use=9"))
 
-        # Without session lock return_orphan_slot refuses
+        # A caller that does not own the session lock is refused
+        stranger = cc.FakeRuntimeAdapter(authorized_session=(False, "session_lock_not_owned", "caller is not the lock owner"))
         with self.assertRaises(cc.CustodyRefusal):
-            custody.return_orphan_slot(cc.ReturnOrphanSlotRequest(home=self.home, slot=s_orphan, approved_id="s8"))
+            cc.CopyCustody(cc.CustodyPorts(ports.forge, stranger, ports.governance)).return_orphan_slot(
+                cc.ReturnOrphanSlotRequest(home=self.home, slot=s_orphan, approved_id="s8")
+            )
 
         # Incomplete home visibility downgrades ORPHAN -> HELD-UNVERIFIED and blocks return_orphan_slot
         missing_sec = self.case / "missing-sec"

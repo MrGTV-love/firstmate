@@ -929,11 +929,11 @@ Each outcome is one line in `data/<id>/merge-prune.log`; a pruned copy raises no
 The hourly `treehouse prune --all --yes` safety net is unchanged, and the prune does not alter what teardown itself preserves or refuses: the fallback acts only after teardown has refused, and the removal of a returned copy only after teardown has returned it.
 `bin/fm-merge-prune.sh`'s header owns the exact mechanics; `tests/fm-merge-prune.test.sh` covers them against a fake pool and a stand-in `treehouse`.
 
-## Pool custody and liveness (config/pool-liveness)
+## Pool custody and liveness
 
 [`bin/fm_copy_custody.py`](../bin/fm_copy_custody.py) owns Treehouse pool-slot custody, `<canonical-home>:<task>` `lease_holder` bindings in `treehouse-state.json`, landed-work proof, nested closeout, and explicit-ID orphan return.
 `classify-pool` is strictly read-only, parses `treehouse-state.json` through `O_NOFOLLOW` with strict duplicate-key and constant rejection, and reports per-slot classes and the `heartbeat` summary line.
-The optional local, gitignored `config/pool-liveness` file (TOML or `key=value`) sets `t_quiet` (default `1800`, environment override `FM_POOL_T_QUIET`), `t_dead` (default `3600`, environment override `FM_POOL_T_DEAD`), and `t_rewake` (default `14400`, environment override `FM_POOL_T_REWAKE`), requiring `t_dead >= 2 * t_quiet > 0` and `t_rewake > 0`.
+Liveness uses fixed thresholds: `t_quiet` 1800 seconds, `t_dead` 3600 seconds, and `t_rewake` 14400 seconds; nothing configures them.
 [`bin/fm-idle-session-reap.sh`](../bin/fm-idle-session-reap.sh) is the single writer of pool wakes in `state/.idle-reap/pool-wakes.json`, deduplicating keys `(id, class, blocker)` across wake acknowledgements until `t_rewake` elapses.
 Only `bin/fm-teardown.sh` (for recorded tasks) and explicit-ID `bin/fm_copy_custody.py return-orphan-slot` (for a slot classified `ORPHAN` and clean) may return a leased pool slot.
 

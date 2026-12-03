@@ -96,7 +96,17 @@ if sub == "lease" and "--help" in args:
     print("usage: treehouse lease [--path PATH | SLOT] --lease-holder HOLDER [--recover] [--if-lease-holder HOLDER] [--json]")
     sys.exit(0)
 if sub == "return":
-    slot = next((os.path.realpath(a) for a in reversed(args[1:]) if not a.startswith("-") and a != "--force" and "/" in a), None)
+    slot = None
+    rest = args[1:]
+    k = 0
+    while k < len(rest):
+        if rest[k] in ("--if-lease-holder", "--if-lease-id", "--if-head", "--if-reset-ref"):
+            k += 2
+        elif rest[k].startswith("-"):
+            k += 1
+        else:
+            slot = os.path.realpath(rest[k])
+            break
     doc = json.loads(sf.read_text(encoding="utf-8"))
     for row in doc.get("worktrees", []):
         if slot and os.path.realpath(row["path"]) == slot:

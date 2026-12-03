@@ -424,6 +424,18 @@ PY
     python3 -I "$ROOT/bin/fm_copy_custody.py" return-orphan-slot --home "$W_HOME" --slot "${W_SLOTS[0]}" --approved-id 1 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "return-orphan-slot allowed worker context"
 
+  # An unrelated shell that is not the session lock owner is refused.
+  rc=0
+  out=$(FM_HOME="$W_HOME" FM_SUPERVISION_ACTOR=main FM_TEST_TH_POOL="$W_POOL" FM_TEST_TH_LOG="$W_LOG" PATH="$W_FAKEBIN:$PATH" \
+    python3 -I "$ROOT/bin/fm_copy_custody.py" return-orphan-slot --home "$W_HOME" --slot "${W_SLOTS[0]}" --approved-id 1 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "return-orphan-slot allowed a caller that does not own the session lock"
+  cat > "$W_FAKEBIN/ps" <<SH
+#!/usr/bin/env bash
+[ "\$*" = "-o comm= -p $$" ] && { echo claude; exit 0; }
+exec $(command -v ps) "\$@"
+SH
+  chmod +x "$W_FAKEBIN/ps"
+
   # Clean ORPHAN with matching approved-id and primary session lock succeeds without prune or --force.
   rc=0
   out=$(FM_HOME="$W_HOME" FM_SUPERVISION_ACTOR=main FM_TEST_TH_POOL="$W_POOL" FM_TEST_TH_LOG="$W_LOG" PATH="$W_FAKEBIN:$PATH" \
@@ -690,7 +702,20 @@ PY
   cat > "$W_FAKEBIN/treehouse" <<SH
 #!/usr/bin/env bash
 if [ "\${1:-}" = return ]; then
-  slot=\${@: -1}
+  slot=
+  skip=0
+  for arg in "\${@:2}"; do
+    if [ "\$skip" = 1 ]; then skip=0; continue; fi
+    case "\$arg" in
+      --if-lease-holder|--if-lease-id|--if-head|--if-reset-ref) skip=1 ;;
+      -*) ;;
+      *) slot=\$arg; break ;;
+    esac
+  done
+  if ! git -C "\$slot" rev-parse --git-dir >/dev/null 2>&1; then
+    echo "ERROR: cannot inspect slot \$slot before treehouse return" >&2
+    exit 98
+  fi
   if git -C "\$slot" symbolic-ref -q HEAD >/dev/null 2>&1; then
     echo "ERROR: slot was not detached before treehouse return" >&2
     exit 99

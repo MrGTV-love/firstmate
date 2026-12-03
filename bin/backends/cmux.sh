@@ -604,10 +604,10 @@ fm_backend_cmux_window_of_workspace() {  # <workspace_id> -> "<window_id> <count
 fm_backend_cmux_workspace_confirmed_gone() {  # <workspace_id>
   local wsid=$1 wins ids wid wss
   wins=$(fm_backend_cmux_cli list-windows --json --id-format uuids 2>/dev/null) || return 1
-  ids=$(printf '%s' "$wins" | jq -er 'if type == "array" then .[] | .id else error("not a window list") end' 2>/dev/null) || return 1
+  ids=$(printf '%s' "$wins" | jq -er 'if type == "array" and all(.[]; (.id | type == "string" and length > 0)) then .[] | .id else error("not a window list") end' 2>/dev/null) || return 1
   while IFS= read -r wid; do
     wss=$(fm_backend_cmux_cli workspace list --json --id-format uuids --window "$wid" 2>/dev/null) || return 1
-    printf '%s' "$wss" | jq -e --arg id "$wsid" '(.workspaces | type == "array") and ([.workspaces[] | select(.id == $id)] | length == 0)' >/dev/null 2>&1 || return 1
+    printf '%s' "$wss" | jq -e --arg id "$wsid" '(.workspaces | type == "array") and all(.workspaces[]; (.id | type == "string" and length > 0)) and ([.workspaces[] | select(.id == $id)] | length == 0)' >/dev/null 2>&1 || return 1
   done <<< "$ids"
 }
 

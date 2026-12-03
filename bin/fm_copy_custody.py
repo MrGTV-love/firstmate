@@ -5675,44 +5675,6 @@ class PoolLivenessConfig:
     t_rewake: int = 14400
 
 
-def read_pool_liveness_config(config_dir: Path) -> PoolLivenessConfig:
-    """Parse optional regular config/pool-liveness (key=value or TOML), validating t_dead >= 2 * t_quiet."""
-    cfg_file = config_dir / "pool-liveness"
-    t_quiet = int(os.environ.get("FM_POOL_T_QUIET") or "1800")
-    t_dead = int(os.environ.get("FM_POOL_T_DEAD") or "3600")
-    t_rewake = int(os.environ.get("FM_POOL_T_REWAKE") or "14400")
-    if os.path.lexists(cfg_file):
-        raw = _read_regular_bytes(cfg_file, max_bytes=16384).decode("utf-8")
-        vals: dict[str, Any] = {}
-        try:
-            vals = tomllib.loads(raw)
-        except tomllib.TOMLDecodeError:
-            for ln in raw.splitlines():
-                s = ln.strip()
-                if not s or s.startswith("#") or "=" not in s:
-                    continue
-                k, v = s.split("=", 1)
-                vals[k.strip()] = v.strip()
-        for key, target in (("t_quiet", "q"), ("T_quiet", "q"), ("t_dead", "d"), ("T_dead", "d"), ("t_rewake", "r"), ("T_rewake", "r")):
-            if key in vals:
-                v_int = int(vals[key])
-                if target == "q":
-                    t_quiet = v_int
-                elif target == "d":
-                    t_dead = v_int
-                else:
-                    t_rewake = v_int
-    if t_quiet <= 0 or t_rewake <= 0 or t_dead < 2 * t_quiet:
-        # fm-guard: pooled-copy-no-discard
-        raise CustodyRefusal(
-            "pooled-copy-no-discard",
-            "invalid-pool-liveness",
-            f"invalid pool-liveness thresholds: t_quiet={t_quiet}, t_dead={t_dead} (requires t_dead >= 2 * t_quiet)",
-            remedy="Fix config/pool-liveness so t_dead >= 2 * t_quiet > 0.",
-        )
-    return PoolLivenessConfig(t_quiet=t_quiet, t_dead=t_dead, t_rewake=t_rewake)
-
-
 def _pool_belongs_to_home(pool_dir: Path, eff_home: Path, eff_state: Path) -> bool:
     """When falling back to global ~/.treehouse, include only pools linked to eff_home."""
     home_canon = canonical_dir(eff_home) or Path(normalize_nonexistent_path(eff_home))
@@ -6100,7 +6062,7 @@ def _compute_slot_report(
 def classify_pool(req: ClassifyPoolRequest, ports: CustodyPorts) -> PoolClassificationReport:
     """Strictly read-only classification of all pool slots and single-snapshot heartbeat summary."""
     eff_home, eff_state, eff_data, eff_config = _resolve_dirs(req.home, req.state_dir, req.data_dir, req.config_dir)
-    cfg = read_pool_liveness_config(eff_config)
+    cfg = PoolLivenessConfig()
     now = ports.clock()
     inv = enumerate_local_homes(eff_home, eff_state, tolerant=True)
     pools = _discover_pool_dirs(req, eff_home=eff_home, eff_state=eff_state)
@@ -7224,6 +7186,8 @@ def _check_slot_custody(
                     this_state_dir=state_dir,
                     known_state_dirs=inv.state_dirs,
                 )
+                if _holder_handed_to_task(inv, slot, r, home, task_id):
+                    continue
                 if own == "unverified":
                     return False, "custody_slot_claim", f"pool slot {slot} carries unverified lease holder {r.lease_holder}"
                 if own == "other-home":
@@ -7311,9 +7275,8 @@ def _foresee_refusals(
     pre_snap: dict[str, tuple[str, int, int]] | None = None
     extra_pyargs: list[str] = []
     if not script.is_file() and meta.get("recovery") != "slot-provision-refused":
-        with contextlib.suppress(CustodyRefusal):
-            export_dir, pycache_dir, script, pre_snap = VernantGovernanceAdapter._export_primary_provisioner(project)
-            extra_pyargs = ["-X", f"pycache_prefix={pycache_dir}"]
+        export_dir, pycache_dir, script, pre_snap = VernantGovernanceAdapter._export_primary_provisioner(project)
+        extra_pyargs = ["-X", f"pycache_prefix={pycache_dir}"]
     try:
         if script.is_file():
             stext = script.read_text(encoding="utf-8", errors="replace")
@@ -8713,7 +8676,8 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
             except ValueError as exc:
                 # fm-guard: slot-owner-claim
                 raise CustodyRefusal("slot-owner-claim", "corrupt-pool-state", str(exc)) from exc
-            if enc_row.leased:
+            enc_inv = enumerate_local_homes(eff_home, eff_state, tolerant=False)
+            if enc_row.leased and not (enc_inv.complete and _holder_handed_to_task(enc_inv, enc_slot, enc_row, eff_home, req.task_id)):
                 own, _, tid, _ = parse_lease_holder(enc_row.lease_holder, this_home=eff_home, this_state_dir=eff_state)
                 if own == "unverified" or own == "other-home":
                     # fm-guard: slot-owner-claim
@@ -9051,7 +9015,9 @@ def _execute_reassociate(
                             this_state_dir=eff_state,
                             known_state_dirs=inv.state_dirs,
                         )
-                        if own == "other-home" or (own == "this-home" and otid not in sibling_ids) or own == "unverified":
+                        if (own == "other-home" or (own == "this-home" and otid not in sibling_ids) or own == "unverified") and not any(
+                            _holder_handed_to_task(inv, s, r, eff_home, sid) for sid in sibling_ids
+                        ):
                             # fm-guard: slot-owner-claim
                             raise CustodyRefusal("slot-owner-claim", "slot-leased-other", f"pool slot {s} is claimed by {r.lease_holder}")
                         if is_vanished_s and r.lease_holder:
@@ -12258,6 +12224,28 @@ def _record_peer_lease_handoff(
             "peer-handoff-write-failed",
             f"REFUSED: could not write durable peer lease handoff {p}: {exc}; leaving {from_task}'s copy and record intact",
         ) from exc
+
+
+def _holder_handed_to_task(
+    inv: LocalHomeInventory,
+    slot: Path,
+    row: StrictStateRow,
+    home: Path,
+    task_id: str,
+) -> bool:
+    if not row.leased or not row.lease_holder:
+        return False
+    own, owner_home, owner_task, _ = parse_lease_holder(
+        row.lease_holder, this_home=home, known_homes=inv.homes, known_state_dirs=inv.state_dirs
+    )
+    if owner_task and any(
+        otid == owner_task and (not owner_home or same_path(hdir, owner_home)) for hdir, otid, _, _ in inv.records
+    ):
+        return False
+    ok, _, err = _find_matching_peer_handoff(
+        inv, slot=slot, lease_holder=row.lease_holder, lease_id=row.lease_id, target_home=home, target_task=task_id
+    )
+    return ok and err is None
 
 
 def _find_matching_peer_handoff(
@@ -15843,6 +15831,46 @@ def _detach_and_delete_task_branch(
         _strip_worktree_hook_artifacts(target)
 
 
+def _require_legacy_return_settled(
+    state_dir: Path,
+    task_id: str,
+    spawn_gen: str,
+    settles_slot: str | None,
+    home: Path,
+) -> None:
+    marker = state_dir / f"{task_id}.teardown-return-pending"
+    if not os.path.lexists(marker):
+        return
+    msg_pending = f"REFUSED: task {task_id} has a legacy return-pending record {marker} whose slot is not proved settled; its records stay in place"
+    if marker.is_symlink():
+        # fm-guard: copy-gone-before-slot-return
+        raise CustodyRefusal("copy-gone-before-slot-return", "legacy-return-pending", msg_pending, raw_verbatim=msg_pending)
+    try:
+        lmeta = _read_meta(marker)
+    except (OSError, UnicodeDecodeError) as exc:
+        # fm-guard: copy-gone-before-slot-return
+        raise CustodyRefusal("copy-gone-before-slot-return", "legacy-return-pending", msg_pending, raw_verbatim=msg_pending) from exc
+    if lmeta.get("spawn_gen", "") != spawn_gen:
+        return
+    slot_raw = lmeta.get("slot") or ""
+    if not slot_raw:
+        return
+    slot = canonical_dir(slot_raw) or Path(normalize_nonexistent_path(slot_raw))
+    if settles_slot and same_path(slot, canonical_dir(settles_slot) or Path(normalize_nonexistent_path(settles_slot))):
+        return
+    try:
+        st = parse_treehouse_state_strict(slot.parent.parent / "treehouse-state.json")
+        leased_to_task = any(
+            r.leased and (r.lease_holder == task_id or parse_lease_holder(r.lease_holder, this_home=home)[2:3] == (task_id,))
+            for r in _match_slot_rows(st, slot)
+        )
+    except ValueError:
+        leased_to_task = True
+    if leased_to_task:
+        # fm-guard: copy-gone-before-slot-return
+        raise CustodyRefusal("copy-gone-before-slot-return", "legacy-return-pending", msg_pending, raw_verbatim=msg_pending)
+
+
 def _release_finalize(
     req: ReleaseTaskRequest,
     eff_home: Path,
@@ -15887,6 +15915,13 @@ def _release_finalize(
 
     proj = Path(proj_raw) if proj_raw else Path()
     wt = canonical_dir(wt_raw) if wt_raw else None
+    _require_legacy_return_settled(
+        eff_state,
+        tid,
+        str(plan_obj.get("spawn_gen") or meta.get("spawn_gen") or ""),
+        return_slot_raw if route in ("exclusive", "enclosed", "held", "peer", "shared") else None,
+        eff_home,
+    )
 
     # 1. Reap owned processes BEFORE taking long project lock (max 3 passes).
     reaped_pids: list[int] = [int(p) for p in (plan_obj.get("reaped_pids") or [])]
@@ -16235,9 +16270,26 @@ def _release_finalize(
             if plan_obj.get("slot_custody") is None:
                 _ensure_durable_lease(eff_home, tid, slot_pre, format_lease_holder(eff_home, tid), ports, project=proj)
             ordered_foreign = sorted(dict.fromkeys(foreign_list), reverse=True)
+            foreign_inv = enumerate_local_homes(eff_home, eff_state, tolerant=False, deadline=scan_deadline())
+            if not foreign_inv.complete:
+                # fm-guard: slot-owner-claim
+                raise CustodyRefusal("slot-owner-claim", "incomplete-home-inventory", "; ".join(foreign_inv.notes))
             # Re-prove every foreign copy before changing any
             for fc_s in ordered_foreign:
                 fc_p = Path(fc_s)
+                for fo_home, fo_tid, fo_meta, _fo_fields in foreign_inv.records:
+                    if same_path(fo_home, eff_home) and fo_tid == tid:
+                        continue
+                    for fo_key in ("worktree", "home", "prior_worktree"):
+                        for fo_val in _read_meta_list(fo_meta, fo_key):
+                            fo_real = canonical_dir(fo_val)
+                            if fo_real is not None and paths_overlap(fo_real, fc_p):
+                                # fm-guard: slot-owner-claim
+                                raise CustodyRefusal(
+                                    "slot-owner-claim",
+                                    "foreign-copy-claimed",
+                                    f"foreign copy {fc_p} is now task {fo_tid}'s recorded {fo_key} (home {fo_home}); nothing was removed",
+                                )
                 if not os.path.lexists(fc_p):
                     if any(same_path(r, fc_p) for r in _find_registered_nested_copies(slot_pre)):
                         # fm-guard: nested-copy-reproof
@@ -17561,6 +17613,7 @@ def sweep_nested(req: SweepNestedRequest, ports: CustodyPorts) -> SweepNestedRes
                     clones.append(r.real_path)
 
     drivers_run = 0
+    retained_data_dirs = [eff_data, *(h / "data" for h in inv.homes)]
     for clone in clones:
         wt_dir = clone / ".claude" / "worktrees"
         if not wt_dir.is_dir():
@@ -17589,6 +17642,10 @@ def sweep_nested(req: SweepNestedRequest, ports: CustodyPorts) -> SweepNestedRes
                 skipped += 1
                 continue
 
+            if any(os.path.lexists(_retained_receipt_path(d, rcopy)) for d in retained_data_dirs):
+                items.append(SweepNestedItem(str(rcopy), str(clone), "retained", "a copy-sweep retained record holds it"))
+                retained += 1
+                continue
             try:
                 inner = _find_registered_nested_copies(rcopy)
             except CustodyUnaskedError as exc:
@@ -17700,54 +17757,18 @@ def sweep_nested(req: SweepNestedRequest, ports: CustodyPorts) -> SweepNestedRes
     )
 
 
-def _assert_primary_session_lock_held(state_dir: Path) -> None:
-    """Require live primary session lock before explicit orphan slot return."""
-    if os.environ.get("FM_TASK_ID"):
-        # fm-guard: slot-owner-claim
-        raise CustodyRefusal(
-            "slot-owner-claim",
-            "worker-forbidden",
-            "return_orphan_slot cannot run inside a worker (FM_TASK_ID is set)",
-        )
-    actor = os.environ.get("FM_SUPERVISION_ACTOR", "main")
-    if actor not in ("", "main"):
-        # fm-guard: slot-owner-claim
-        raise CustodyRefusal(
-            "slot-owner-claim",
-            "actor-not-main",
-            f"return_orphan_slot requires main supervision actor, not {actor!r}",
-        )
-    lock_file = state_dir / ".lock"
-    if not os.path.lexists(lock_file) or lock_file.is_symlink() or not lock_file.is_file():
-        # fm-guard: slot-owner-claim
-        raise CustodyRefusal(
-            "slot-owner-claim",
-            "session-lock-required",
-            f"return_orphan_slot requires held primary session lock at {lock_file}",
-            remedy="Run inside the primary lock-owning supervision session.",
-        )
-    try:
-        raw = _read_regular_bytes(lock_file).decode("utf-8", errors="replace").splitlines()[0].strip()
-    except (OSError, IndexError) as exc:
-        # fm-guard: slot-owner-claim
-        raise CustodyRefusal(
-            "slot-owner-claim",
-            "session-lock-unreadable",
-            f"primary session lock {lock_file} is unreadable: {exc}",
-        ) from exc
-    if not raw.isdigit() or not _pid_alive(int(raw)):
-        # fm-guard: slot-owner-claim
-        raise CustodyRefusal(
-            "slot-owner-claim",
-            "session-lock-dead",
-            f"primary session lock {lock_file} does not hold a live PID",
-        )
-
-
 def return_orphan_slot(req: ReturnOrphanSlotRequest, ports: CustodyPorts) -> ReturnOrphanSlotResult:
     """Explicit-ID approved return of a live-classified ORPHAN + clean pool slot. Never calls prune or --force."""
     eff_home, eff_state, eff_data, eff_config = _resolve_dirs(req.home, req.state_dir, req.data_dir, req.config_dir)
-    _assert_primary_session_lock_held(eff_state)
+    authorized, auth_reason, auth_detail = ports.runtime.rerecord_authorized(eff_state)
+    if not authorized:
+        # fm-guard: slot-owner-claim
+        raise CustodyRefusal(
+            "slot-owner-claim",
+            auth_reason,
+            f"return_orphan_slot requires the lock-owning main Firstmate: {auth_detail}",
+            remedy="Run inside the primary lock-owning supervision session.",
+        )
 
     slot_real = canonical_dir(req.slot)
     if slot_real is None:
@@ -18216,6 +18237,7 @@ def _cmd_prepare_slot_copy(args: argparse.Namespace, ports: CustodyPorts) -> int
         if not ok:
             # fm-guard: pooled-copy-no-discard
             raise CustodyRefusal("pooled-copy-no-discard", "move-forward-refused", rsn)
+        pre_move_head = _git(wt, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
         ff = _git(wt, "-c", "core.hooksPath=/dev/null", "merge", "--ff-only", target)
         if ff.returncode != 0:
             # fm-guard: pooled-copy-no-discard
@@ -18223,6 +18245,14 @@ def _cmd_prepare_slot_copy(args: argparse.Namespace, ports: CustodyPorts) -> int
         if _git(wt, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip() != target:
             # fm-guard: pooled-copy-no-discard
             raise CustodyRefusal("pooled-copy-no-discard", "move-head-mismatch", f"copy {wt} did not land on {target} after the fast-forward move")
+        post_dirty, post_err = _post_move_unexpected_dirt(wt, pre_move_head, target)
+        if post_err is not None or post_dirty:
+            # fm-guard: pooled-copy-no-discard
+            raise CustodyRefusal(
+                "pooled-copy-no-discard",
+                "move-dirty-after-ff",
+                f"copy {wt} changed during the fast-forward move to {target}: {post_err or ', '.join(post_dirty[:5])}",
+            )
         return 0
 
     raise ValueError(f"unknown prepare-slot-copy action {act!r}")

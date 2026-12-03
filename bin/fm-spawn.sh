@@ -6945,6 +6945,11 @@ elif [ "$SPAWN_ACQUIRE_DONE" = 1 ]; then
     SPAWN_MOVE_DEFAULT=$SPAWN_BASE_DEFAULT
     SPAWN_MOVE_DISCOVERED=$SPAWN_BASE_DISCOVERED
     spawn_record_origin_refs "$WT" || exit 1
+  elif [ -z "$SPAWN_BASE_SHA" ] && [ "$KIND" != secondmate ] && spawn_worktree_has_origin_config "$WT"; then
+    freshen_spawn_worktree_base "$WT" "$BASE_BRANCH" || {
+      [ "$FM_SLOT_GOVERNED" = 0 ] || spawn_slot_refused
+      exit 1
+    }
   fi
   if [ -n "${SPAWN_SELECTED_BASE_SHA:-}" ] && [ -n "$SPAWN_BASE_DEFAULT" ]; then
     local_target="origin/$SPAWN_BASE_DEFAULT"
