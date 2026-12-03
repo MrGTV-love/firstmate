@@ -2276,6 +2276,7 @@ The fresh ship/scout concrete-ask refusal is a mechanical minimum owned by the `
 The optional local, gitignored `config/brief-include.md` adds standing worker instructions to every ship and scout brief.
 This keeps private brief content out of tracked files.
 When the file exists, `bin/fm-brief.sh` appends its text verbatim as the scaffold's last section, `# Home brief additions`, which defers to every other section of the brief, including the ship contract a later scout promotion appends below it.
+The appended text counts toward the compact brief's size cap, which [`crew-brief-authoring`](../.agents/skills/crew-brief-authoring/SKILL.md) states.
 
 An absent or blank file changes nothing, while a present path that is not a readable regular file, or text carrying its own `Delivery contract: mode=` line, stops the scaffold before anything is written.
 The text is static and never executed or expanded; secondmate charters never take it, and the file is local to each home rather than part of secondmate inherited configuration.
