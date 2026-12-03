@@ -14,8 +14,9 @@
 #   fm-lab-home.sh create <dir>       make a marked lab home and print its
 #                                    canonical path
 #   fm-lab-home.sh tmux-dir <dir>     create or print its private tmux socket dir
-#   fm-lab-home.sh teardown <dir>     stop the lab's processes and remove its
-#                                    private tmux socket dir
+#   fm-lab-home.sh teardown <dir>     stop the lab's tmux servers and owned
+#                                    processes and remove its private tmux
+#                                    socket dir
 #   fm-lab-home.sh keep <dir> <pid>   internal: the keeper env starts
 #
 # A lab home must live outside every git work tree: an agent running inside a
@@ -37,24 +38,23 @@
 # the recipe the gate-context refusal names; never re-express it
 # in prose somewhere else.
 #
-# Process lifetime. tmux and Herdr servers detach from the shell that starts
-# them, and a pane process that ignores SIGHUP in its own process group outlives
-# its server, so neither the end of the agent's process nor removing the lab
-# directory stops them. teardown therefore stops every process the lab owns
-# before the marker that proves ownership can be removed:
-#   1. Herdr lab sessions that bin/fm-herdr-lab.sh provisioned with this lab as
-#      FM_HOME (recorded in state/.fm-lab-herdr-sessions) are stopped through
-#      its guarded stop and confirmed not running. A record whose session was
-#      since stopped or provisioned again is dropped and the session left alone.
-#   2. Every tmux server listening in the recorded private socket directory is
+# Process lifetime. tmux servers detach from the shell that starts them, and a
+# pane process that ignores SIGHUP in its own process group outlives its server,
+# so neither the end of the agent's process nor removing the lab directory stops
+# them. teardown therefore stops them before the marker that proves ownership
+# can be removed:
+#   1. Every tmux server listening in the recorded private socket directory is
 #      stopped with kill-server and confirmed gone.
-#   3. bin/fm-test-reap-orphans.sh, whose header owns the ownership proof, reaps
+#   2. bin/fm-test-reap-orphans.sh, whose header owns the ownership proof, reaps
 #      what the stopped servers left: as the marker's owner (--owner-pid) when
 #      the owner is the caller or an ancestor, otherwise only when the owner
 #      has ended (--owners with this lab as the only candidate). A lab that proof
 #      does not admit, such as one whose owner still lives elsewhere or whose
 #      marker names none, is not swept, so the sweep fails.
-#   4. The socket directory and its record are removed.
+#   3. The socket directory and its record are removed.
+# The limit: neither teardown nor the keeper stops a Herdr lab session, including
+# one provisioned with this lab as FM_HOME. Its owner stops it through
+# bin/fm-herdr-lab.sh.
 # A server that cannot be confirmed stopped keeps the socket directory and its
 # record, and teardown reports the tmux probe's exit status and stderr. A sweep
 # that fails keeps them too, and teardown fails with the reaper's exit status.
@@ -84,7 +84,6 @@ fm_lab_home_error() {
 }
 
 fm_lab_home_tmux_record() { printf '%s/state/.fm-lab-tmux-dir' "$1"; }
-fm_lab_home_herdr_record() { printf '%s/state/.fm-lab-herdr-sessions' "$1"; }
 fm_lab_home_keeper_record() { printf '%s/state/.fm-lab-keeper' "$1"; }
 fm_lab_home_marker_value() { sed -n "s/^$2=//p" "$1/.fm-lab-home" 2>/dev/null | head -n 1; }
 fm_lab_home_mode() {
@@ -177,39 +176,6 @@ fm_lab_home_finish_keeper() {
     sleep 0.1
     waited=$((waited + 1))
   done
-}
-
-# fm_lab_home_stop_herdr <dir>: stop every Herdr lab session provisioned under
-# this lab and confirm none still runs. Confirmed sessions leave the record.
-fm_lab_home_stop_herdr() {
-  local dir=$1 home record records session state_dir token running left='' failed=0
-  record=$(fm_lab_home_herdr_record "$dir")
-  [ -f "$record" ] || return 0
-  home=$(cd -P -- "$dir" && pwd -P) || return 1
-  records=$(cat "$record") || return 1
-  while IFS=$'\t' read -r session state_dir token; do
-    [ -n "$session" ] || continue
-    FM_HERDR_LAB_STATE_DIR=$state_dir "$SCRIPT_DIR/fm-herdr-lab.sh" owns "$session" "$home" "$token" || continue
-    FM_HERDR_LAB_STATE_DIR=$state_dir "$SCRIPT_DIR/fm-herdr-lab.sh" stop "$session" >/dev/null 2>&1 || true
-    running=$(FM_HERDR_LAB_STATE_DIR=$state_dir "$SCRIPT_DIR/fm-herdr-lab.sh" run "$session" session list --json 2>/dev/null \
-      | jq -r --arg name "$session" \
-        '[.sessions[]? | select(.name == $name) | .running] | if length == 0 then "absent" else (.[0] | tostring) end' 2>/dev/null) \
-      || running=
-    case "$running" in
-      false|absent) ;;
-      *)
-        fm_lab_home_error "cannot confirm the lab Herdr session $session has stopped (running=${running:-unreadable})"
-        left+="$session"$'\t'"$state_dir"$'\t'"$token"$'\n'
-        failed=1
-        ;;
-    esac
-  done <<< "$records"
-  if [ -n "$left" ]; then
-    printf '%s' "$left" > "$record"
-  else
-    rm -f "$record"
-  fi
-  return "$failed"
 }
 
 # fm_lab_home_sweep <dir>: reap what the lab's stopped servers left behind.
@@ -410,7 +376,6 @@ case "${1:-}" in
     [ -f "$dir/.fm-lab-home" ] && [ -d "$dir/state" ] \
       || { fm_lab_home_error "refusing '$dir': not a marked lab home"; exit 1; }
     fm_lab_home_finish_keeper "$dir" || exit 1
-    fm_lab_home_stop_herdr "$dir" || exit 1
     record=$(fm_lab_home_tmux_record "$dir")
     [ -f "$record" ] || { fm_lab_home_sweep "$dir" || exit 1; exit 0; }
     socket_dir=$(cat "$record")

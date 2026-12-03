@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Behavior tests for the process lifetime of a lab home minted by
 # bin/fm-lab-home.sh env: its teardown, and the abandonment of the process
-# that minted it, must stop every process the lab owns and nothing else.
+# that minted it, must stop the lab's tmux servers and owned processes and
+# nothing else.
 #
 # Contract (bin/fm-lab-home.sh header, "Process lifetime"):
 #   Invariant: after the printed teardown line, or after the process that ran
 #     the recipe's shell ends without teardown, the lab's tmux server, its pane
 #     processes (including a dsh-style tree that ignores SIGHUP in its own
-#     process group), its registered Herdr lab server and that server's panes,
-#     and its keeper are gone; a process that is not the lab's survives, even
-#     when its command line names the lab path or it runs its own tmux or Herdr
-#     server.
+#     process group) and its keeper are gone; a process that is not the lab's
+#     survives, even when its command line names the lab path or it runs its own
+#     tmux server, and so does a Herdr lab session, which only its owner stops.
 #   Authority: the lab-home header and bin/fm-test-reap-orphans.sh's ownership
 #     proof, which the lab's sweep must not loosen.
 #   Boundary: the real entry points (env, the printed teardown line,
@@ -109,7 +109,6 @@ SH
 
 AGENTS=()
 CONTROL_SOCKETS=()
-CONTROL_HERDR=()
 READERS=()
 cleanup_lifetime() {
   local pid socket session record label identity
@@ -125,7 +124,11 @@ cleanup_lifetime() {
     wait "$pid" 2>/dev/null || true
   done
   for socket in ${CONTROL_SOCKETS[@]+"${CONTROL_SOCKETS[@]}"}; do tmux -S "$socket" kill-server >/dev/null 2>&1 || true; done
-  for session in ${CONTROL_HERDR[@]+"${CONTROL_HERDR[@]}"}; do "$HERDR_LAB" teardown "$session" >/dev/null 2>&1 || true; done
+  for record in "$TMP_ROOT"/*/herdr-session; do
+    [ -f "$record" ] || continue
+    session=$(cat "$record")
+    "$HERDR_LAB" teardown "$session" >/dev/null 2>&1 || true
+  done
   for record in "$TMP_ROOT"/*/socket-dir; do
     [ -f "$record" ] || continue
     for socket in "$(cat "$record")"/tmux-*/*; do
@@ -189,7 +192,7 @@ start_lab() {
   lab=$(cat "$out/lab")
   socket_dir=$(cat "$out/socket-dir")
   session=$(cat "$out/herdr-session")
-  # The keeper exists only with the lifetime fix; the other six exist either way.
+  # The keeper exists only with the lifetime fix; the other four exist either way.
   [ ! -f "$lab/state/.fm-lab-keeper" ] || track "$out/lab-pids" keeper "$(sed -n 's/^keeper_pid=//p' "$lab/state/.fm-lab-keeper")"
   for sock in "$socket_dir"/tmux-*/*; do
     track "$out/lab-pids" tmux-server "$(tmux -S "$sock" display-message -p '#{pid}')"
@@ -200,15 +203,15 @@ start_lab() {
   track "$out/lab-pids" dsh-child "${line##* }"
   wait_file "$FM_FAKE_HERDR_STATE/$session.pids" || fail "$1: the Herdr lab server did not start"
   read -r line < "$FM_FAKE_HERDR_STATE/$session.pids"
-  track "$out/lab-pids" herdr-server "${line%% *}"
-  track "$out/lab-pids" herdr-pane "${line##* }"
-  [ "$(wc -l < "$out/lab-pids")" -ge 6 ] || fail "$1: expected at least 6 lab processes, tracked: $(cat "$out/lab-pids")"
+  track "$out/herdr-pids" herdr-server "${line%% *}"
+  track "$out/herdr-pids" herdr-pane "${line##* }"
+  [ "$(wc -l < "$out/lab-pids")" -ge 4 ] || fail "$1: expected at least 4 lab processes, tracked: $(cat "$out/lab-pids")"
   printf '%s\n' "$out"
 }
 
 # start_controls <dir> <lab>: processes that are not the lab's.
 start_controls() {
-  local out=$1 lab=$2 pid session line
+  local out=$1 lab=$2 pid
   # A reader whose command line names the lab, under a live parent.
   bash -c 'sleep 3600; :' reader "$lab/.fm-lab-home" 2>/dev/null &
   READERS+=("$!")
@@ -227,13 +230,6 @@ os.execvp("sleep", ["sleep", "3600"])')
   tmux -S "$out/control.sock" -f /dev/null new-session -d -s control 'sleep 3600' || fail "control tmux did not start"
   CONTROL_SOCKETS+=("$out/control.sock")
   track "$out/control-pids" other-tmux-server "$(tmux -S "$out/control.sock" display-message -p '#{pid}')"
-  # Another Herdr lab, provisioned without the lab as FM_HOME.
-  session=$(env -u FM_HOME "$HERDR_LAB" name control) || fail "control herdr name failed"
-  env -u FM_HOME "$HERDR_LAB" provision "$session" || fail "control herdr provision failed"
-  CONTROL_HERDR+=("$session")
-  wait_file "$FM_FAKE_HERDR_STATE/$session.pids" || fail "control herdr server did not start"
-  read -r line < "$FM_FAKE_HERDR_STATE/$session.pids"
-  track "$out/control-pids" other-herdr-server "${line%% *}"
 }
 
 test_teardown_stops_the_lab() {
@@ -250,7 +246,8 @@ test_teardown_stops_the_lab() {
   [ ! -e "$socket_dir" ] || fail "teardown: the private socket directory remains"
   [ ! -e "$lab" ] || fail "teardown: the lab home remains"
   assert_all_alive "$out/control-pids" "teardown: a process that is not the lab's was stopped"
-  pass "fm-lab-home: the printed teardown line stops the lab's tmux, dsh-style, Herdr and keeper processes and nothing else"
+  assert_all_alive "$out/herdr-pids" "teardown: a Herdr session its owner did not stop was stopped"
+  pass "fm-lab-home: the printed teardown line stops the lab's tmux, dsh-style and keeper processes and leaves Herdr sessions and others running"
 }
 
 test_abandoned_lab_is_stopped() {
@@ -273,6 +270,7 @@ test_abandoned_lab_is_stopped() {
   [ ! -e "$socket_dir" ] || fail "abandoned: the private socket directory remains"
   [ ! -e "$lab" ] || fail "abandoned: the abandoned lab home remains"
   assert_all_alive "$out/control-pids" "abandoned: a process that is not the lab's was stopped"
+  assert_all_alive "$out/herdr-pids" "abandoned: a Herdr session its owner did not stop was stopped"
   pass "fm-lab-home: when the process that minted a lab ends without teardown, its keeper stops the lab's processes and nothing else"
 }
 
@@ -365,34 +363,6 @@ time.sleep(3600)' "$LABHOME" "$out/$form" "$out/$form.path" &
   pass "fm-lab-home: teardown fails and keeps the lab's ownership evidence when the lab cannot be swept"
 }
 
-# A session stopped under one lab and provisioned again under another belongs to
-# the second: the first lab's teardown must leave its server running.
-test_reprovisioned_session_survives_first_lab() {
-  local out="$TMP_ROOT/reprovision" first second session line
-  mkdir -p "$out"
-  first=$("$LABHOME" create "$out/first") || fail "reprovision: create failed"
-  second=$("$LABHOME" create "$out/second") || fail "reprovision: create failed"
-  session=$(env -u FM_HOME "$HERDR_LAB" name reprovision) || fail "reprovision: name failed"
-  CONTROL_HERDR+=("$session")
-  FM_HOME=$first "$HERDR_LAB" provision "$session" || fail "reprovision: first provision failed"
-  wait_file "$FM_FAKE_HERDR_STATE/$session.pids" || fail "reprovision: the first server did not start"
-  cp "$first/state/.fm-lab-herdr-sessions" "$out/first-record"
-  "$HERDR_LAB" stop "$session" >/dev/null || fail "reprovision: stop failed"
-  [ ! -e "$first/state/.fm-lab-herdr-sessions" ] || fail "reprovision: a confirmed stop left the lab's session record"
-  rm -f "$FM_FAKE_HERDR_STATE/$session.pids"
-  FM_HOME=$second "$HERDR_LAB" provision "$session" || fail "reprovision: second provision failed"
-  wait_file "$FM_FAKE_HERDR_STATE/$session.pids" || fail "reprovision: the second server did not start"
-  read -r line < "$FM_FAKE_HERDR_STATE/$session.pids"
-  track "$out/lab-pids" herdr-server "${line%% *}"
-  cp "$out/first-record" "$first/state/.fm-lab-herdr-sessions"
-  "$LABHOME" teardown "$first" || fail "reprovision: the first lab's teardown failed"
-  assert_all_alive "$out/lab-pids" "reprovision: the first lab's teardown stopped the second lab's session"
-  [ ! -e "$first/state/.fm-lab-herdr-sessions" ] || fail "reprovision: the stale session record remains"
-  "$LABHOME" teardown "$second" || fail "reprovision: the second lab's teardown failed"
-  assert_all_gone "$out/lab-pids" "reprovision: the second lab's teardown left its session running"
-  pass "fm-lab-home: a lab's stale Herdr record cannot stop a session another lab provisioned later"
-}
-
 # While the tmux server of a removed lab cannot be confirmed stopped, its keeper
 # keeps the socket directory, and a later poll stops the server.
 test_removed_lab_retries_a_failed_tmux_stop() {
@@ -430,7 +400,6 @@ SH
 
 test_failed_sweep_keeps_the_lab
 test_unproven_sweep_keeps_the_lab
-test_reprovisioned_session_survives_first_lab
 test_teardown_stops_the_lab
 test_abandoned_lab_is_stopped
 test_removed_lab_stops_its_tmux
