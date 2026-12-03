@@ -301,7 +301,15 @@ function ownKeyMap(value) {
   return Object.assign(Object.create(null), value && typeof value === 'object' ? value : {});
 }
 
+const HANDOFF_MAGIC = 'FM-SKILL-INJECT-V1\n';
+const MAX_HANDOFF_BYTES = 512 * 1024;
+
 function writeHandoffPayloadAtomic(handoffDir, renderedContext) {
+  const payload = `${HANDOFF_MAGIC}${renderedContext}`;
+  const payloadBytes = Buffer.byteLength(payload, 'utf8');
+  if (payloadBytes > MAX_HANDOFF_BYTES) {
+    throw new Error(`Refusing handoff write exceeding ${MAX_HANDOFF_BYTES} bytes (${payloadBytes} bytes)`);
+  }
   const nonce = randomBytes(16).toString('hex');
   fs.mkdirSync(handoffDir, { recursive: true, mode: 0o700 });
   const dirStat = fs.lstatSync(handoffDir);
@@ -311,7 +319,7 @@ function writeHandoffPayloadAtomic(handoffDir, renderedContext) {
   const finalPath = path.join(handoffDir, `skill-inject-${nonce}.txt`);
   const tmpPath = path.join(handoffDir, `.skill-inject-${nonce}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`);
   try {
-    fs.writeFileSync(tmpPath, `FM-SKILL-INJECT-V1\n${renderedContext}`, { mode: 0o600, flag: 'wx' });
+    fs.writeFileSync(tmpPath, payload, { mode: 0o600, flag: 'wx' });
     fs.renameSync(tmpPath, finalPath);
   } catch (err) {
     try { fs.rmSync(tmpPath, { force: true }); } catch {}
@@ -791,7 +799,13 @@ export async function selectTurn(req, opts = {}) {
         return degraded ? degradedBannerText(fields.base_status, fields.reason, names, index.skills, unloadedShown, loadedShown) : null;
       };
       const render = () => summary?.text ?? renderDeliveries(deliveries, nearMiss, banner(), deactivated, unloadedShown !== Infinity, refused);
-      if (req.harness === 'claude') {
+      const needsHandoffBudget = Boolean(opts.handoffDir);
+      const overBudget = () => {
+        if (req.harness === 'claude' && render().length > CLAUDE_CONTEXT_BUDGET) return true;
+        if (needsHandoffBudget && Buffer.byteLength(`${HANDOFF_MAGIC}${render()}`, 'utf8') > MAX_HANDOFF_BYTES) return true;
+        return false;
+      };
+      if (req.harness === 'claude' || needsHandoffBudget) {
         // Each step makes the whole context smaller; a step repeats until the context fits or
         // the step has nothing left to do. Only a body that stays inline is recorded as injected.
         const inlineBlockLen = (d) => `<active-skill name="${d.name}" mode="inline">\n${d.body}\n</active-skill>`.length;
@@ -852,7 +866,7 @@ export async function selectTurn(req, opts = {}) {
           },
         ];
         for (const shrink of shrinkSteps) {
-          while (render().length > CLAUDE_CONTEXT_BUDGET && shrink()) {}
+          while (overBudget() && shrink()) {}
         }
       }
       const renderedContext = render();

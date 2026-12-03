@@ -8247,6 +8247,10 @@
         {
           "file": "bin/fm-skill-turn.mjs",
           "match": "Refusing handoff write into unsafe directory"
+        },
+        {
+          "file": "bin/fm-skill-turn.mjs",
+          "match": "Refusing handoff write exceeding"
         }
       ],
       "invariant": "bin/fm-skill-turn.mjs delivers a selected skill to the agent only when the skill is eligible for that invocation with a SKILL.md that still verifies inside an authorized skill root at delivery time, naming every withheld skill with its reason code in the rendered context (or, on bounded overflow turns, abbreviating names in rendered_context while recording every refused skill and reason code in the referenced 0600 overflow manifest).",

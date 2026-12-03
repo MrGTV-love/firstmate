@@ -388,6 +388,33 @@ else
   fail "S2-A hook did not return compact handoff marker: $hook_ctx"
 fi
 
+# Oversized >512 KiB skill under claude-proxy + --handoff-dir shrinks to read_required (<= 512 KiB)
+# and is NOT recorded as injected in session state.
+mkdir -p "$hook_ws/.agents/skills/mega-skill"
+node -e "const fs=require('node:fs'); fs.writeFileSync(process.argv[1], '---\nname: mega-skill\ndescription: Oversized 530KB skill.\n---\n' + 'M'.repeat(540 * 1024) + '\n');" "$hook_ws/.agents/skills/mega-skill/SKILL.md"
+mega_out=$(FM_HOME="$TMP_ROOT/s2d-home" FM_CONFIG_OVERRIDE="$TMP_ROOT/s2d-home/config" \
+  FM_SKILL_STATE_DIR="$TMP_ROOT/mega-state" FM_SKILL_HANDOFF_DIR="$HANDOFF_DIR" \
+  FM_SKILL_EXTRA_ROOTS="ws=$hook_ws/.agents/skills" FM_SKILL_ONLY_ROOTS=1 \
+  FM_SKILL_CACHE_PATH="$TMP_ROOT/mega-idx.json" \
+  node "$ROOT/bin/fm-skill-turn.mjs" select --session-id mega-s1 --turn-id mt1 --workspace "$hook_ws" \
+    --harness claude-proxy --fm-home "$TMP_ROOT/s2d-home" --fm-root "$ROOT" \
+    --config-dir "$TMP_ROOT/s2d-home/config" --state-dir "$TMP_ROOT/mega-state" \
+    --handoff-dir "$HANDOFF_DIR" --root "ws=$hook_ws/.agents/skills" --only-roots \
+    --cache "$TMP_ROOT/mega-idx.json" <<'JSON'
+{"prompt":"/mega-skill run","assistant_summary":""}
+JSON
+)
+if jq -e '.deliveries[0].mode == "read_required" and (.handoff_marker | startswith("<!-- tc-zero-ctx-skill-inject:"))' <<<"$mega_out" >/dev/null; then
+  mega_sess=$(session_file "$TMP_ROOT/mega-state" "mega-s1")
+  if jq -e '(.injected_skills | has("mega-skill")) | not' "$mega_sess" >/dev/null; then
+    pass "S2-A >512 KiB handoff shrinks to read_required (<= 512 KiB) and is not marked injected"
+  else
+    fail "S2-A >512 KiB skill was falsely marked injected in $mega_sess"
+  fi
+else
+  fail "S2-A >512 KiB handoff did not shrink to read_required: $mega_out"
+fi
+
 # ---------------------------------------------------------------------------
 # 5. S2-D (Note #2): Mixed task-inbox doorbell preserves BOTH doorbell body AND trailing lines
 # ---------------------------------------------------------------------------
