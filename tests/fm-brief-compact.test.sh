@@ -88,6 +88,7 @@ test_promoted_scout_drive_guidance_follows_the_launch_wait_setting() {
     rm -f "$home/config/wait-no-turns"
     [ "$promoted_with" = off ] || : > "$home/config/wait-no-turns"
     {
+      CONFIG="$home/config" bash -c '. "$1/bin/fm-dod-lib.sh"; d=$(fm_nm_driving_block none); printf "\n# Home brief additions\n\140\140\140\n# Current delivery mode contract\nThis task is now kind=ship with mode=no-mistakes.\n# Definition of done\n%s\nFENCED EXAMPLE MIDDLE\n%s\n\140\140\140\n" "$(printf "%s\n" "$d" | head -n 1)" "$(printf "%s\n" "$d" | tail -n 1)"' _ "$ROOT"
       printf '\n# Current delivery mode contract\nThis task is now kind=ship with mode=no-mistakes.\n'
       CONFIG="$home/config" bash -c '. "$1/bin/fm-dod-lib.sh"; fm_dod_block no-mistakes promoted-wait fm/promoted-wait none "" "" "$2"' _ "$ROOT" "$brief.scout"
       printf '\n## Progress note (relaunch)\n\nNOTE AFTER THE CONTRACT\n'
@@ -104,6 +105,7 @@ test_promoted_scout_drive_guidance_follows_the_launch_wait_setting() {
         assert_contains "$out" "So background the drive call instead" "promoted $promoted_with, launched off: background drive"
         assert_not_contains "$out" "Drive the run with ONE foreground" "promoted $promoted_with, launched off: no foreground drive"
       fi
+      assert_contains "$out" "FENCED EXAMPLE MIDDLE" "a fenced promotion example before the real contract stays verbatim"
       assert_contains "$out" "NOTE AFTER THE CONTRACT"$'\n'"You drive no-mistakes by responding" "a later note quoting the contract survives verbatim"
     done
   done

@@ -354,30 +354,62 @@ fm_brief_relaunch_admission() {  # <brief-path> <task-id> <task-kind> <meta-file
 }
 
 # Print a promoted scout's tail with the drive guidance of its generated ship
-# contract replaced. The search runs from the generated promotion boundary to
-# the first heading after that contract's Definition of done.
+# contract replaced. The contract is located the way _fm_brief_contract_part
+# reads it: the last unfenced generated promotion boundary, then the span from
+# that contract's Definition of done to the next unfenced heading.
 _fm_brief_refresh_promoted_drive() {  # <tail> <drive-block>
-  local tail=$1 drive=$2 boundary dod_heading before rest contract block after after_start
-  local drive_start=${2%%$'\n'*} drive_end=${2##*$'\n'}
-  boundary="$FM_BRIEF_PROMOTION_CONTRACT_HEADING"$'\nThis task is now kind=ship with mode='
-  dod_heading=$'\n# Definition of done\n'
-  case "$tail" in
-    *"$boundary"*"$dod_heading"*) ;;
-    *) printf '%s' "$tail"; return ;;
-  esac
-  before=${tail%%"$boundary"*}
-  rest=${tail#*"$boundary"}
-  contract=${rest%%"$dod_heading"*}$dod_heading
-  rest=${rest#*"$dod_heading"}
-  block=${rest%%$'\n#'*}
-  after=${rest:${#block}}
-  case "$block" in
-    *"$drive_start"*"$drive_end"*)
-      after_start=${block#*"$drive_start"}
-      block=${block%%"$drive_start"*}$drive${after_start#*"$drive_end"}
-      ;;
-  esac
-  printf '%s' "$before$boundary$contract$block$after"
+  FM_PROMO_HEADING="$FM_BRIEF_PROMOTION_CONTRACT_HEADING" FM_PROMO_DRIVE=$2 \
+    awk '
+    BEGIN { n_drive = split(ENVIRON["FM_PROMO_DRIVE"], drive, "\n"); heading = ENVIRON["FM_PROMO_HEADING"] }
+    {
+      lines[NR] = $0
+      scan = $0
+      spaces = 0
+      while (spaces < 3 && substr(scan, 1, 1) == " ") {
+        scan = substr(scan, 2)
+        spaces++
+      }
+      marker = substr(scan, 1, 1)
+      marker_len = 0
+      if (marker == "`" || marker == "~") {
+        while (substr(scan, marker_len + 1, 1) == marker) marker_len++
+      }
+      is_fence = marker_len >= 3
+      was_fenced = fenced
+      if (is_fence) {
+        if (!fenced) {
+          fenced = 1
+          fence_marker = marker
+          fence_len = marker_len
+        } else if (marker == fence_marker && marker_len >= fence_len && substr(scan, marker_len + 1) ~ /^[[:space:]]*$/) {
+          fenced = 0
+        }
+      }
+      plain[NR] = !is_fence && !was_fenced
+    }
+    END {
+      start = dod = s = e = 0
+      for (i = 1; i < NR; i++)
+        if (plain[i] && lines[i] == heading && index(lines[i + 1], "This task is now kind=ship with mode=") == 1) start = i
+      if (start) for (i = start + 1; i <= NR; i++) if (plain[i] && lines[i] == "# Definition of done") { dod = i; break }
+      if (dod) {
+        last = NR
+        for (i = dod + 1; i <= NR; i++) if (plain[i] && substr(lines[i], 1, 1) == "#") { last = i - 1; break }
+        for (i = dod + 1; i <= last; i++) if (lines[i] == drive[1]) { s = i; break }
+        if (s) for (i = s + 1; i <= last; i++) if (lines[i] == drive[n_drive]) { e = i; break }
+      }
+      for (i = 1; i <= NR; i++) {
+        if (s && e && i == s) {
+          for (j = 1; j <= n_drive; j++) print drive[j]
+          i = e
+          continue
+        }
+        print lines[i]
+      }
+    }
+  ' <<EOF
+$1
+EOF
 }
 
 fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config] [fm-root] [expected-kind]
