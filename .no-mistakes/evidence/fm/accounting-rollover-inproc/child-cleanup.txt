@@ -1,0 +1,17 @@
+## A: ps leader exits, descendant holds its pipe; stop
+while running:
+1 of 1 pipe-holding descendants alive
+{"state": "stopped"}
+stop took 0s
+0 of 1 pipe-holding descendants alive
+## B: same with the no-progress verdict (3s)
+while running:
+1 of 5 pipe-holding descendants alive
+{"state": "stopped"}
+0 of 5 pipe-holding descendants alive
+scans 5 failures 4
+## C: quota gh-axi leader exits, descendant holds nothing but its group; and hung quota child on stop
+while running:
+1 of 1 pipe-holding descendants alive
+{"state": "stopped"}
+0 of 1 pipe-holding descendants alive

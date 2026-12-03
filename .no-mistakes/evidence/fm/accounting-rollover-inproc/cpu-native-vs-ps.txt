@@ -1,0 +1,7 @@
+round 0 native: exit=0 scans=32 failures=0 cpu/scan=53.9 ms
+round 0 ps: exit=0 scans=32 failures=0 cpu/scan=89.3 ms
+round 1 native: exit=0 scans=32 failures=0 cpu/scan=52.1 ms
+round 1 ps: exit=0 scans=32 failures=0 cpu/scan=87.7 ms
+round 2 native: exit=0 scans=32 failures=0 cpu/scan=61.1 ms
+round 2 ps: exit=0 scans=32 failures=0 cpu/scan=116.1 ms
+{'native': 53.9, 'ps': 89.3}

@@ -1,0 +1,45 @@
+## A: helper change on disk -> running owner rolls over on its 15s tick
+{"state": "running", "pid": 1385, "run_id": "4ade96f0277c48cb8a4330492fa6bc9d", "started_at": 1796280793.8734589, "code_sha256": "591a2e0ffdaeb15cbd0d0265e8f38f838d6d8f3466503851492d27f734e14042"}
+owner.log before tick: 204809 bytes inode 2662469139
+owner.log after tick: 32768 bytes inode 2662470337; tail: xTAILMARK
+owner fd2: p1385 f2 i2662470337 n/private/tmp/fmga.vr6OQU/s3/github-accounting/owner.log 
+NUL bytes:        0
+# change helper
+status: {"state": "stopped"}
+start 4ade96f0 591a2e0ffdae
+code-rollover 4ade96f0 
+## B: start replaces a live owner whose recorded digest differs
+{"state": "running", "pid": 28515, "run_id": "a3c1dd013513402babe4e557b34194fe", "started_at": 1796280828.453988, "code_sha256": "66d463da00354083dc81d96ec909ae25f5fff2387865b896eef328fd6a7dce94"}
+# change main script
+{"state": "running", "pid": 29624, "run_id": "0c85da3c7b6a48d99f9f6508f1816296", "started_at": 1796280829.6508548, "code_sha256": "7dcfa9b9208a79ee8c7dcf9e0dc12ce0ebb7a12bd2efa3e658d21c0a4ba889b8"}
+{"state": "stopped"}
+start 4ade96f0 591a2e0ffdae
+code-rollover 4ade96f0 
+start a3c1dd01 66d463da0035
+stop a3c1dd01 
+start 0c85da3c 7dcfa9b9208a
+stop 0c85da3c 
+## C: owner.log symlink refused
+fm-github-accounting: operation unavailable (check owner status/state permissions)
+rc=1
+victim: precious
+## symlink planted while running
+victim: precious
+status: {"state": "stopped"}
+## D: host scope
+observations.sqlite
+owner-log.lock
+owner.lock
+owner.log
+start.lock
+ls: /tmp/fmga.vr6OQU/fmhome: No such file or directory
+{"state": "stopped"}
+{"removed": 0}
+observations.sqlite
+owner.lock
+{"removed": 0}
+observations.sqlite
+owner.lock
+{"removed": 0}
+observations.sqlite
+owner.lock

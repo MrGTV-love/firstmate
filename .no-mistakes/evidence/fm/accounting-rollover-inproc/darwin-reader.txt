@@ -1,0 +1,7 @@
+## in-process reader against live host table
+darwin-kern-procargs2 1299 rows
+pid 1 (foreign uid): ['(launchd)']
+empty argv[0] child: ['', '300']
+200KB-env child: ['/bin/sleep', '20']
+150KB-argv child: words 5 last len 150000
+zombie child: ['(true)']

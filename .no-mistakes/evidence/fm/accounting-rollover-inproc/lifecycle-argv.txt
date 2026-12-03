@@ -1,0 +1,32 @@
+## start
+{"state": "running", "pid": 96514, "run_id": "c812876725be47ac902f91256b63cbe9", "started_at": 1796280660.2681658, "code_sha256": "591a2e0ffdaeb15cbd0d0265e8f38f838d6d8f3466503851492d27f734e14042"}
+## start again (idempotent)
+{"state": "running", "pid": 96514, "run_id": "c812876725be47ac902f91256b63cbe9", "started_at": 1796280660.2681658, "code_sha256": "591a2e0ffdaeb15cbd0d0265e8f38f838d6d8f3466503851492d27f734e14042"}
+## owner.lock
+{"state": "running", "pid": 96514, "run_id": "c812876725be47ac902f91256b63cbe9", "started_at": 1796280660.2681658, "code_sha256": "591a2e0ffdaeb15cbd0d0265e8f38f838d6d8f3466503851492d27f734e14042"}
+## stop
+{"state": "stopped"}
+## process rows for test caller pid 96499
+{"argv": ["bash", "gh", "pr", "view", "--repo", "[REDACTED]", "[REDACTED]"], "argv_source": "darwin-kern-procargs2", "pid": 96499}
+ancestor argv0: [['bash', 's1.sh'], ['zsh', '-c'], ['claude', '[REDACTED]']]
+{"argv": ["bash", "gh", "pr", "view", "--repo", "[REDACTED]", "[REDACTED]"], "argv_source": "darwin-kern-procargs2", "pid": 96499}
+ancestor argv0: [['bash', 's1.sh'], ['zsh', '-c'], ['claude', '[REDACTED]']]
+## secret in records?
+0
+## FORCE_PS=1
+['bash', 'gh', 'pr', 'view', '--repo', '[REDACTED]', '[REDACTED]', '[REDACTED]'] ps-command-line-projection
+## custom ps on PATH
+['bash', 'gh', 'pr', 'view', '--repo', '[REDACTED]', '[REDACTED]', '[REDACTED]'] ps-command-line-projection
+/tmp/fmga.vr6OQU/s1.sh: line 25: 96499 Terminated: 15          $T/callers/gh pr view --repo secret/private-repo 'token ghp_SECRET'
+## in-process reader against live host table
+Traceback (most recent call last):
+  File "/tmp/fmga.vr6OQU/emptyargv.py", line 2, in <module>
+    os.execve("/bin/sleep", ["", "300"], {"SECRET_ENV_LEAK": "gh"})
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: execve: argv first element cannot be empty
+darwin-kern-procargs2 1107 rows
+pid 1 (foreign uid): ['(launchd)']
+Traceback (most recent call last):
+  File "<stdin>", line 6, in <module>
+KeyError: 7101
+/tmp/fmga.vr6OQU/s1.sh: line 36: kill: (7101) - No such process
