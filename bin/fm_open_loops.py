@@ -175,10 +175,24 @@ def try_read_cached_home_input(state, data, home, now, max_age):
         return None
     backlog = snap.get("backlog")
     tasks = snap.get("tasks")
-    if not isinstance(backlog, dict) or not isinstance(backlog.get("records"), list):
+    if not isinstance(backlog, dict) or not isinstance(backlog.get("present"), bool) \
+            or (not backlog["present"] and (data / "backlog.md").exists()) \
+            or not isinstance(backlog.get("records"), list):
         return None
-    if any(not isinstance(record, dict) for record in backlog["records"]):
-        return None
+    for record in backlog["records"]:
+        if not isinstance(record, dict):
+            return None
+        if record.get("structured"):
+            if not isinstance(record.get("id"), str) or not record["id"] \
+                    or not isinstance(record.get("state"), str):
+                return None
+            hold_until = record.get("hold_until")
+            since = record.get("since")
+            blockers = record.get("unresolved_blocker_ids")
+            if (hold_until is not None and not isinstance(hold_until, str)) \
+                    or (since is not None and (isinstance(since, bool) or not isinstance(since, (int, float, str)))) \
+                    or (blockers is not None and not isinstance(blockers, list)):
+                return None
     backlog_path = backlog.get("path")
     if not isinstance(backlog_path, str) or not backlog_path:
         return None
@@ -188,10 +202,15 @@ def try_read_cached_home_input(state, data, home, now, max_age):
     except (OSError, ValueError, RuntimeError):
         return None
     if not isinstance(tasks, list) or any(
-            not isinstance(task, dict) or not isinstance(task.get("id"), str)
+            not isinstance(task, dict) or not isinstance(task.get("id"), str) or not task["id"]
             or not isinstance(task.get("kind"), str)
             or not isinstance(task.get("current_state"), dict)
             or not isinstance(task.get("endpoint"), dict)
+            or not isinstance(task.get("pr"), dict)
+            or (task["pr"].get("url") is not None and not isinstance(task["pr"].get("url"), str))
+            or not isinstance(task.get("paths"), dict)
+            or not isinstance(task["paths"].get("worktree"), dict)
+            or (task.get("spawn_gen") is not None and not isinstance(task.get("spawn_gen"), str))
             for task in tasks):
         return None
     generations = live_task_generations(state)
@@ -491,30 +510,46 @@ class Collector:
     def read_state_inventory(self):
         self.state_files = sorted(self.state.iterdir())
 
-    def read_snapshot(self):
-        snap = None
-        if self.heartbeat:
-            snap = try_read_cached_home_input(self.state, self.data, self.home, self.now, home_input_max_age())
-        if snap is not None:
-            self.home_input_source = "cached"
-            self.home_input_generated_epoch = snap["generated_epoch"]
-        else:
-            if self.heartbeat:
-                self.home_input_source = "fresh"
-                self.home_input_generated_epoch = None
-            snap = json.loads(self.run([BIN / "fm-fleet-snapshot.sh", "--home-input"]))
-            if snap.get("schema") != "fm-fleet-home-input.v1":
-                raise ValueError("unsupported fleet snapshot")
-            if self.heartbeat and type(snap.get("generated_epoch")) is int:
-                self.home_input_generated_epoch = snap["generated_epoch"]
-        self.direct_reports = snap["tasks"]
-        self.tasks = [t for t in self.direct_reports if t["kind"] != "secondmate"]
-        self.backlog = [r for r in snap["backlog"]["records"] if r.get("structured")]
+    def _consume_snapshot(self, snap):
+        direct_reports = snap["tasks"]
+        tasks = [t for t in direct_reports if t["kind"] != "secondmate"]
+        records = snap["backlog"]["records"]
+        backlog = [r for r in records if r.get("structured")]
         if snap["backlog"].get("present") is False:
             raise ValueError("backlog is unavailable")
-        for record in snap["backlog"]["records"]:
-            if not record.get("structured") and record.get("state") != "done":
-                self.degraded.append("unstructured backlog row: " + str(record.get("raw", ""))[:100])
+        for record in backlog:
+            _ = record["id"], record["state"]
+        for task in tasks:
+            _ = task["pr"].get("url"), task["paths"]["worktree"].get("path")
+        unstructured = [
+            "unstructured backlog row: " + str(record.get("raw", ""))[:100]
+            for record in records
+            if not record.get("structured") and record.get("state") != "done"
+        ]
+        self.direct_reports = direct_reports
+        self.tasks = tasks
+        self.backlog = backlog
+        self.degraded.extend(unstructured)
+
+    def read_snapshot(self):
+        if self.heartbeat:
+            snap = try_read_cached_home_input(self.state, self.data, self.home, self.now, home_input_max_age())
+            if snap is not None:
+                try:
+                    self._consume_snapshot(snap)
+                    self.home_input_source = "cached"
+                    self.home_input_generated_epoch = snap["generated_epoch"]
+                    return
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    pass
+            self.home_input_source = "fresh"
+            self.home_input_generated_epoch = None
+        snap = json.loads(self.run([BIN / "fm-fleet-snapshot.sh", "--home-input"]))
+        if not isinstance(snap, dict) or snap.get("schema") != "fm-fleet-home-input.v1":
+            raise ValueError("unsupported fleet snapshot")
+        if self.heartbeat and type(snap.get("generated_epoch")) is int:
+            self.home_input_generated_epoch = snap["generated_epoch"]
+        self._consume_snapshot(snap)
 
     def reply_records(self, task_id):
         if self.reply_by_task is None:

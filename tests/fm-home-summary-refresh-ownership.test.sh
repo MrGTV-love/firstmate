@@ -562,6 +562,12 @@ try:
         ("wrong-schema", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, schema="wrong.v1")))),
         ("bool-epoch", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, generated_epoch=True)))),
         ("bad-tasks", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, tasks=["bad"])))),
+        ("missing-backlog-present", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, backlog={k: v for k, v in cached_doc["backlog"].items() if k != "present"})))),
+        ("missing-record-id", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, backlog=dict(cached_doc["backlog"], records=[{"structured": True, "state": "queued"}]))))),
+        ("bad-record-state", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, backlog=dict(cached_doc["backlog"], records=[{"id": "x", "structured": True, "state": 1}]))))),
+        ("bad-record-hold-until", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, backlog=dict(cached_doc["backlog"], records=[{"id": "x", "structured": True, "state": "queued", "hold_until": 123}]))))),
+        ("bad-task-pr", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, tasks=[dict(cached_doc["tasks"][0], pr="bad")])))),
+        ("bad-task-paths", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, tasks=[dict(cached_doc["tasks"][0], paths={})])))),
         ("corrupt-json", t0 + 60, {}, lambda p: p.write_text("{corrupt")),
         ("missing", t0 + 60, {}, lambda p: p.unlink(missing_ok=True)),
     ]
