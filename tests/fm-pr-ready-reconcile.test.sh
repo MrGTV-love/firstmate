@@ -81,7 +81,8 @@ exec "$REAL_TAIL" "$@"
 SH
   cat > "$FAKEBIN/fm-crew-state" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FM_READY_CASE/crew-state.calls"
+printf '%s\n' "$1" >> "$FM_READY_CASE/crew-state.calls"
+[ "${2:-}" = --ready-pr ] || exit 2
 if [ -f "$FM_READY_CASE/crew-state-hang.$1" ]; then
   printf '%s\n' "$$" > "$FM_READY_CASE/crew-state-hung.pid"
   exec sleep 600
@@ -91,8 +92,7 @@ if [ -f "$FM_READY_CASE/crew-state-burn.$1" ]; then
   end=$((SECONDS + 12))
   while [ "$SECONDS" -lt "$end" ]; do :; done
 fi
-if [ -f "$FM_READY_CASE/crew-state.$1" ]; then cat "$FM_READY_CASE/crew-state.$1";
-else printf 'state: working · source: run-step · validating (running) · run: 01RUN\n'; fi
+if [ -f "$FM_READY_CASE/crew-state.$1" ]; then cat "$FM_READY_CASE/crew-state.$1"; fi
 SH
   chmod +x "$FAKEBIN/gh" "$FAKEBIN/tail" "$FAKEBIN/fm-crew-state"
   : > "$CASE/gh.calls"
@@ -250,7 +250,7 @@ for id in ready busy direct; do
 done
 rm "$CASE/home/state/nolog.status"
 for pair in ready:180 nolog:181 direct:187; do
-  printf 'state: done · source: run-step · checks green: PR ready for review (still monitoring for merge/close): https://github.com/example/project/pull/%s · run: 01RUN\n' \
+  printf 'https://github.com/example/project/pull/%s\n' \
     "${pair#*:}" > "$CASE/crew-state.${pair%%:*}"
 done
 before=$(occupancy)
@@ -353,7 +353,7 @@ pass 'a silent run reading is stopped as unknown and the later ready ship regist
 make_case crew-state-slow
 write_ship a-slow
 printf 'working [at=1792479210]: validating with /no-mistakes\n' > "$CASE/home/state/a-slow.status"
-printf 'state: done · source: run-step · checks green: PR ready for review (still monitoring for merge/close): https://github.com/example/project/pull/193 · run: 01RUN\n' \
+printf 'https://github.com/example/project/pull/193\n' \
   > "$CASE/crew-state.a-slow"
 : > "$CASE/crew-state-burn.a-slow"
 rc=0

@@ -16,10 +16,9 @@
 # not a second status grammar, and the PR is the one the ready note declares as
 # `PR <url>`.
 # The newest ready declaration in that window wins, even when subsequent
-# resolution notes follow it. A no-mistakes ship with no ready declaration is
-# registered when fm-crew-state.sh reads its run as `checks green: PR ready for
-# review` naming the run's PR; otherwise a missing declaration is a no-op. That
-# read searches the run's full ci log for its newest checks marker, so a green
+# resolution notes follow it. For a no-mistakes ship with no ready declaration,
+# use the URL from fm-crew-state.sh <id> --ready-pr, if any.
+# That read searches the run's full ci log for its newest checks marker, so a green
 # PR stays green however often main advances. That read, and the completion
 # gate's run-status read inside it and inside fm-pr-check.sh, are stopped only when
 # they go silent for this pass's stall interval; a silent read is printed as
@@ -74,7 +73,6 @@ REFUSAL_RETRY_SECS=600
 
 CREW_STATE_BIN=${FM_CREW_STATE_BIN:-$SCRIPT_DIR/fm-crew-state.sh}
 AUTO_REVIEW_BIN=$SCRIPT_DIR/fm-pr-auto-review.py
-READY_DETAIL='checks green: PR ready for review'
 # Seconds the crew-state read of one ship may go silent before it is stopped. The
 # watcher hands down its own pass stall interval; a standalone run uses the
 # repo-wide quiet interval. The read searches a full ci log and asks a daemon that
@@ -86,16 +84,13 @@ case "$CREW_STATE_STALL_SECS" in ''|*[!0-9]*|0*) CREW_STATE_STALL_SECS=$(fm_prog
 # The PR URL fm-crew-state.sh names in its checks-green reading, if any; 124
 # when the read made no progress for its stall interval (unknown, not "no PR").
 crew_state_ready_url() {  # <id>
-  local line component rc=0
-  line=$(fm_run_progress "$CREW_STATE_STALL_SECS" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+  local url rc=0
+  url=$(fm_run_progress "$CREW_STATE_STALL_SECS" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     FM_CREW_STATE_NO_FORGE=1 FM_CREW_STATE_NM_TIMEOUT="$CREW_STATE_STALL_SECS" \
-    "$CREW_STATE_BIN" "$1" 2>/dev/null) || rc=$?
+    "$CREW_STATE_BIN" "$1" --ready-pr 2>/dev/null) || rc=$?
   ! fm_timed_out "$rc" || return 124
-  [ "$rc" -eq 0 ] || return 1
-  case "$line" in "state: done · "*" · $READY_DETAIL"*': '*) ;; *) return 1 ;; esac
-  component=${line#* · "$READY_DETAIL"}
-  component=${component%% · *}
-  printf '%s' "${component##*: }"
+  [ "$rc" -eq 0 ] && [ -n "$url" ] || return 1
+  printf '%s' "$url"
 }
 
 # Whether a pass has anything to do with a record: it is a ship in a PR mode, or

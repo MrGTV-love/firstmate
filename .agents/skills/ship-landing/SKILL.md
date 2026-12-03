@@ -9,7 +9,8 @@ metadata:
 # Ship landing
 
 For PR-based ship tasks, the ready signal depends on mode: `no-mistakes` reports `done [at=<epoch>]: PR <url> checks green` after CI is green, while `direct-PR` reports `done [at=<epoch>]: PR <url>` after opening the PR, each only for a non-draft PR; a lane that deliberately holds a draft declares a wait instead, and `bin/fm-pr-check.sh` refuses to arm merge monitoring on a draft.
-The watcher's bounded housekeeping pass automatically registers that ready signal, or a no-mistakes run that `fm-crew-state.sh` reads as `checks green: PR ready for review` naming its PR, through `bin/fm-pr-check.sh`, recording `pr=` and the forge's `pr_head=` when available in the task's meta and arming the merge poll; a refusal raises one `pr-ready-refused:<id>` check wake per distinct reason, so fix the cause it names, then let the ten-minute retry register it or run `bin/fm-pr-check.sh <id> <PR url>` by hand, which is also the step for a lane with neither reading, with the URL copied from the ready signal or resolved checks-green `fm-crew-state.sh` line.
+`bin/fm-pr-ready-reconcile.sh` registers the ready signal or the checks-green run's PR from `bin/fm-crew-state.sh <id> --ready-pr`.
+If registration is refused, clear the named reason and let the next retry register it, or run `bin/fm-pr-check.sh <id> <PR url>` by hand, which is also the step for a lane with neither automatic reading, such as a green run whose CI monitor has ended without a ready signal, with the PR URL from the ready signal or the resolved checks-green `bin/fm-crew-state.sh` line.
 `bin/fm-dod-lib.sh` owns the named-head gate on that ready signal: a ship `done:` whose named head exists only in the worker's disposable copy is not ready (`bin/fm-crew-state.sh` reports blocked, `bin/fm-pr-check.sh` refuses to register, and a secondmate does not publish that done upstream).
 That blocked reading is the gate working, not a stuck worker, so steer the worker on the commit the refusal names rather than waiting.
 A direct-PR worker pushes that commit to its PR branch, and a local-only worker commits it on its ship branch.
@@ -18,8 +19,8 @@ In no-mistakes mode the earlier `done [at=<epoch>]: {summary}` is the pipeline h
 Tell the captain the PR's full `https://...` URL copied from the worker's ready line, the resolved checks-green crew-state line, or the task's `pr=` metadata, a concise outcome summary, and the no-mistakes risk level when applicable.
 A captain instruction to merge is explicit authority; `yolo` (green, in-scope PRs only) and the standing merge rule in AGENTS.md section 7 are the standing routine merge authority.
 `bin/fm-pr-merge.sh` enforces commit/run-derived author-group coverage or the captain's recorded live-head merge words through `bin/fm-review-record.py`, whose header owns the rule and its harm-model rationale.
-On a green registered PR, `bin/fm-pr-auto-review.py` checks `bin/fm-review-record.py verify` first: when a passed cross-family `no-mistakes` run (or a carried PASS) already satisfies `verify` with `protected_class=no`, it calls `bin/fm-pr-merge.sh` directly with zero post-PR review reads.
-It requests external exact-head reads and records verdicts only when author families remain uncovered or on non-`no-mistakes` PRs, then calls `bin/fm-pr-merge.sh` once covered, so a PR the standing merge rule covers is never reported as awaiting the captain's merge word.
+For the next action on a registered PR, use `bin/fm-pr-auto-review.py`, whose header owns the decision from review evidence to guarded merge.
+An accepted independent PASS is a landing input, not a request for a new review or for the captain's approval.
 `bin/fm-pr-auto-review.py state <id>` reads the current state and `events <id>` the history (nothing is written to the task's status log), and [Automatic review and merge](../../../docs/configuration.md#automatic-review-and-merge-configreview-runner) owns the review runner setting and every state.
 A `fail` or `held:` reading carries a report path or reason for the task's owner, and a merge the pass refuses is retried after ten minutes.
 For any custom `state/<id>.check.sh` you write yourself, keep it an ordinary single-link mode-`0700` file, print one line only when firstmate should wake, print nothing otherwise, never sit silent and CPU-idle for `FM_CHECK_TIMEOUT` (the watcher stops such a check and treats that pass as unknown), then bind its current bytes with `bin/fm-check-register.sh <id>` before the watcher may execute it.
@@ -50,7 +51,9 @@ Main owns one landing order for this installation's Firstmate publication target
 Before running trains, record their PR URLs, exact heads, dependencies, and intended landing order in Main's durable task notes.
 Preparation, review, and CI may run for several trains in parallel; only landing is serial.
 Do not insert an unrelated ready PR ahead of an in-flight train without replanning that order and revalidating any affected train.
-Other homes, including a standalone repair clone, hand Main the ready PR; Main spawns a landing-record task in its own home, records the PR's exact-head review with `bin/fm-review-record.py review` and names every source-home author model in `--author-groups`, lands it in order with `bin/fm-pr-merge.sh <landing-task> <pr-url>`, and tears the task down normally.
+Other homes, including a standalone repair clone, hand Main the ready PR and its existing review evidence.
+Main spawns a landing-record task, reuses qualifying evidence, obtains only missing coverage, lands with `bin/fm-pr-merge.sh <landing-task> <pr-url>`, and tears the task down normally.
+When recording an external verdict, name every source-home author model in `bin/fm-review-record.py review --author-groups`.
 `bin/fm-pr-merge.sh` owns the mechanical home-routing and landing-lock rules in its header; a routing refusal is a handoff to Main, not a reason to merge directly at the forge.
 A single ready PR with no train uses the same Main merge path without creating a train.
 The live merge checks, exact-head review (or a PASS carried across a clean base update), and merge authority remain prerequisites, not consequences of a place in the order.
