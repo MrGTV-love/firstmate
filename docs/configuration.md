@@ -518,7 +518,7 @@ A home may instead select another tasks-axi adapter such as Beads through its ow
 Captain-hold row creation is owned by [`bin/fm-captain-hold.sh`](../bin/fm-captain-hold.sh) `hold`: when no work item exists, it creates an ordinary backlog row (`--kind captain` metadata; Beads native type `task`) and then applies the captain hold.
 Captain rows have no Beads due semantics, so that create path waives a Beads `due.required` setting rather than passing a synthetic `--due`; `--until` remains the optional hold deferral.
 
-New captain holds require a named authority boundary and a concrete if-no action, stored on the task and visible through `tasks-axi show <id> --full`; [`bin/fm-captain-hold.sh --help`](../bin/fm-captain-hold.sh) owns the flags and allowed names.
+New captain holds require a named authority boundary and a concrete if-no action, recorded in the hold ledger and shown on the task through `tasks-axi show <id> --full`; [`bin/fm-captain-hold.sh --help`](../bin/fm-captain-hold.sh) owns the flags and allowed names.
 A call without those facts is Main's to decide, not the captain's to hold.
 Existing holds remain readable and resolvable without the new fields, and an unresolved hold may be deferred again without supplying them.
 The answer path also accounts for an avoidable wait when the answer matches the hold's separately recorded exact recommendation; the script header owns that field and the home-local delay-log contract.

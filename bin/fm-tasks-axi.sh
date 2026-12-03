@@ -14,10 +14,10 @@
 # stores it verbatim as a link, which lifecycle transitions record relative to
 # that same root.
 #
-# `show` (including `view`) and `list` emit tasks-axi output; a pre-ledger
-# `fm-hold-v1:` hold reason is decoded for display through
-# `bin/fm_hold_ledger.py legacy-reasons`. Full hold details live in
-# `<data>/hold-ledger.json`.
+# `show` (including `view`) and `list` emit tasks-axi output; while
+# `<data>/hold-ledger.json` exists, an active hold shows its full typed reason,
+# and a pre-ledger `fm-hold-v1:` reason is decoded, both through
+# `bin/fm_hold_ledger.py legacy-reasons`. Full hold details live in the ledger.
 #
 # Supported completion grammar: an optional `task` noun, `done` or `close`,
 # exactly one ID, and --pr, --report, --note, --drop-file, --keep, --no-prune,
