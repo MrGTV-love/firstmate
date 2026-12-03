@@ -27,6 +27,7 @@ class ObserverTests(unittest.TestCase):
         self.env = dict(os.environ, PATH=str(self.fakebin) + os.pathsep + os.environ["PATH"],
                         FM_STATE_OVERRIDE=str(self.state), PYTHONDONTWRITEBYTECODE="1",
                         FIXTURE_ROOT=str(self.root))
+        self.env.pop("FM_GITHUB_ACCOUNTING_FORCE_PS", None)
         self.tool("ps", "printf '%s\\n' '100 0 Sun Nov  1 13:00:00 2026 /fixture/parent'\n")
         self.tool("gh-axi", "printf 'api_response:\\n  body: used=23 reset=1794000000 limit=5000 remaining=4977\\n'\n")
 
@@ -668,6 +669,69 @@ printf 'api_response:\\n  body: used=23 reset=1794000000 limit=5000 remaining=49
         self.assertGreaterEqual([row["status"] for row in rows].count("observed"), 3, rows)
         self.assertEqual(len(self.assertHungPsEnded()), 1, f"{requests} requests")
 
+    def test_sampler_ps_that_closed_its_pipes_does_not_block_exit(self):
+        self.tool("ps", '''printf '%s\\n' "$$" >> "$FIXTURE_ROOT/ps-pids"
+exec sleep 600 >/dev/null 2>&1
+''')
+        self.tool("gh-axi", "exec sleep 600\n")
+        reply = subprocess.run([sys.executable, str(OWNER), "run", "--duration", "3"], capture_output=True, text=True,
+                               timeout=60, env=dict(self.env, FM_PROC_ROOT_OVERRIDE=str(self.root / "no-proc")))
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertGreaterEqual(len(self.assertHungPsEnded()), 2, "scan ps and CPU-sample ps")
+        self.assertEqual(self.records("owner")[-1]["action"], "stop")
+
+    def test_start_does_not_import_from_the_callers_directory(self):
+        caller = self.root / "caller"
+        caller.mkdir()
+        (caller / "hashlib.py").write_text(
+            'import os\nopen(os.environ["FIXTURE_ROOT"] + "/poisoned", "w").close()\nraise ImportError("poisoned")\n')
+        try:
+            reply = subprocess.run([sys.executable, str(OWNER), "start"], env=self.env, cwd=caller,
+                                   capture_output=True, text=True, timeout=60)
+            self.assertEqual(reply.returncode, 0, reply.stderr)
+        finally:
+            self.cli("stop")
+        self.assertFalse((self.root / "poisoned").exists())
+
+    def test_diagnostics_written_during_a_runtime_log_trim_are_kept(self):
+        log = self.state / "github-accounting/owner.log"
+        log.parent.mkdir()
+        log.write_bytes(b"x" * (128 * 1024))
+        launcher = self.root / "write-during-trim.py"
+        launcher.write_text('''import os,runpy,sys,threading
+owner=runpy.run_path(sys.argv[1])
+original=sys.stderr
+real_pread=os.pread
+writers=[]
+blocked=[]
+def pread(*args):
+    data=real_pread(*args)
+    if not writers:
+        writers.append(threading.Thread(target=lambda: print("proxied-during-trim",file=sys.stderr,flush=True)))
+        os.write(2,b"direct-during-trim\\n")
+        writers[0].start()
+        writers[0].join(0.2)
+        blocked.append(writers[0].is_alive())
+    return data
+os.pread=pread
+owner["run"](owner["private_root"](),duration=1.0,process_source=lambda:{})
+writers[0].join()
+print(blocked==[True], sys.stderr is original)
+''')
+        descriptor = os.open(log, os.O_WRONLY | os.O_APPEND)
+        try:
+            reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env, stdout=subprocess.PIPE,
+                                   stderr=descriptor, text=True, timeout=60)
+        finally:
+            os.close(descriptor)
+        kept = log.read_bytes()
+        self.assertEqual(reply.returncode, 0, kept[-2000:])
+        self.assertEqual(reply.stdout.split(), ["True", "True"])
+        self.assertLessEqual(len(kept), 64 * 1024)
+        self.assertIn(b"direct-during-trim\n", kept)
+        self.assertIn(b"proxied-during-trim\n", kept)
+        self.assertEqual(sorted(path.name for path in log.parent.glob("owner.log*")), ["owner.log"])
+
     def test_malformed_quota_is_unavailable_not_zero(self):
         self.tool("gh-axi", "printf 'api_response:\\n  body: used=null reset=null limit=5000 remaining=0\\n'\n")
         # The owner reads a finished request at its next scan tick, so the window spans two.
@@ -1014,7 +1078,10 @@ owner["run"](root,duration=60.0,process_source=source)
         fake_gh.chmod(0o700)
         child = subprocess.Popen(["bash", str(fake_gh), "pr", "list", "--body", "fixture-secret-value"],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        saved_environ = os.environ.copy()
         try:
+            os.environ["PATH"] = "/bin:/usr/bin"
+            os.environ.pop("FM_GITHUB_ACCOUNTING_FORCE_PS", None)
             owner = runpy.run_path(str(OWNER))
             # Native Darwin read without FM_GITHUB_ACCOUNTING_FORCE_PS uses kinfo_table and ignores fakebin/ps.
             info = owner["sibling"]("fm-proc-info.py")
@@ -1030,15 +1097,8 @@ owner["run"](root,duration=60.0,process_source=source)
             self.assertIn(os.getpid(), native_rows)
             self.assertIn(child.pid, native_rows)
 
-            saved_force = os.environ.get("FM_GITHUB_ACCOUNTING_FORCE_PS")
             os.environ["FM_GITHUB_ACCOUNTING_FORCE_PS"] = "1"
-            try:
-                ps_rows, ps_source = owner["process_table_with_source"]()
-            finally:
-                if saved_force is None:
-                    os.environ.pop("FM_GITHUB_ACCOUNTING_FORCE_PS", None)
-                else:
-                    os.environ["FM_GITHUB_ACCOUNTING_FORCE_PS"] = saved_force
+            ps_rows, ps_source = owner["process_table_with_source"]()
 
             self.assertEqual(ps_source, "ps-command-line-projection")
             self.assertEqual(native_rows[child.pid], ps_rows[child.pid])
@@ -1053,6 +1113,8 @@ owner["run"](root,duration=60.0,process_source=source)
             self.assertEqual(native_child["argv_source"], "darwin-kern-procargs2")
             self.assertEqual(ps_child["argv_source"], "ps-command-line-projection")
         finally:
+            os.environ.clear()
+            os.environ.update(saved_environ)
             child.kill()
             child.wait()
 
@@ -1130,25 +1192,40 @@ owner["run"](owner["private_root"](),duration=30.0,process_source=source)
     def test_darwin_argv_larger_than_the_scan_buffer_is_read_in_full(self):
         import runpy
         owner = runpy.run_path(str(OWNER))
-        info = owner["sibling"]("fm-proc-info.py")
-        real_argv = info["argv"]
-        reads = []
-
-        def counted_argv(pid):
-            reads.append(pid)
-            return real_argv(pid)
-
-        info["argv"] = counted_argv
         fake_gh = self.root / "gh-axi"
         fake_gh.write_text("import sys\nsys.stdin.read()\n")
-        env = dict(self.env, **{f"FIXTURE_PADDING_{index}": "x" * 1024 for index in range(100)})
-        child = subprocess.Popen([sys.executable, str(fake_gh), "pr", "list"], env=env, stdin=subprocess.PIPE)
+        for kib in (100, 600):
+            with self.subTest(kib=kib):
+                env = dict(self.env, **{f"FIXTURE_PADDING_{index}": "x" * 1024 for index in range(kib)})
+                child = subprocess.Popen([sys.executable, str(fake_gh), "pr", "list"], env=env, stdin=subprocess.PIPE)
+                try:
+                    rows = owner["darwin_process_table"]()
+                finally:
+                    child.communicate()
+                self.assertEqual(rows[child.pid][2][1:], [str(fake_gh), "pr", "list"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
+    def test_darwin_empty_argv0_never_exposes_the_environment(self):
+        import runpy
+        owner = runpy.run_path(str(OWNER))
+        info = owner["sibling"]("fm-proc-info.py")
+        launcher = self.root / "empty-argv0.py"
+        launcher.write_text('''import ctypes
+argv=(ctypes.c_char_p*2)(b"",None)
+env=(ctypes.c_char_p*2)(b"FIXTURE_SENTINEL=sentinel-secret-value",None)
+ctypes.CDLL(None).execve(b"/bin/cat",argv,env)
+''')
+        child = subprocess.Popen([sys.executable, str(launcher)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         try:
+            child.stdin.write(b"ready\n")
+            child.stdin.flush()
+            self.assertEqual(child.stdout.readline(), b"ready\n")
+            raw = info["sysctl"](info["CTL_KERN"], info["KERN_PROCARGS2"], child.pid)
+            self.assertIn(b"sentinel-secret-value", raw)
             rows = owner["darwin_process_table"]()
         finally:
             child.communicate()
-        self.assertIn(child.pid, reads)
-        self.assertEqual(rows[child.pid][2][1:], [str(fake_gh), "pr", "list"])
+        self.assertEqual(rows[child.pid][2], [""])
 
     @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
     def test_unloadable_proc_info_helper_falls_back_to_ps(self):

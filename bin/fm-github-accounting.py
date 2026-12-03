@@ -114,10 +114,11 @@ with a quota interval is not causal proof. Sampling summaries report actual scan
 counts/gaps and failures, not an assurance that every requested tick ran on time.
 """
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
 import ctypes
 import errno
 import fcntl
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -148,6 +149,7 @@ PROCESS_INTERVAL = 1.0
 RETENTION = 48 * 60 * 60
 APPLICATION_ID = 0x464D4748
 LOG_LIMIT = 64 * 1024
+KERN_ARGMAX = 8
 BUSY = 75
 WATCHED_CODE_FILES = ("fm-duration.py", "fm-proc-budget-tree.py", "fm-proc-info.py")
 SAMPLE_ERRORS = (OSError, subprocess.SubprocessError, RuntimeError)
@@ -213,6 +215,35 @@ def same_open_file(fd, target_stat):
     return (fd_stat.st_dev, fd_stat.st_ino) == (target_stat.st_dev, target_stat.st_ino)
 
 
+def write_all(descriptor, data):
+    written = 0
+    while written < len(data):
+        written += os.write(descriptor, data[written:])
+
+
+_STDERR_LOCK = threading.RLock()
+
+
+class LockedStderr:
+    def __init__(self, stream):
+        self.stream = stream
+
+    def write(self, text):
+        with _STDERR_LOCK:
+            return self.stream.write(text)
+
+    def writelines(self, lines):
+        with _STDERR_LOCK:
+            self.stream.writelines(lines)
+
+    def flush(self):
+        with _STDERR_LOCK:
+            self.stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
 def owner_log(root):
     log_path = root / "owner.log"
     try:
@@ -232,9 +263,7 @@ def owner_log(root):
             newest = os.pread(descriptor, LOG_LIMIT // 2, size - LOG_LIMIT // 2)
             os.ftruncate(descriptor, 0)
             os.lseek(descriptor, 0, os.SEEK_SET)
-            written = 0
-            while written < len(newest):
-                written += os.write(descriptor, newest[written:])
+            write_all(descriptor, newest)
     except Exception:
         os.close(descriptor)
         raise
@@ -243,26 +272,43 @@ def owner_log(root):
 
 def bound_owner_log(root):
     log_path = root / "owner.log"
-    try:
-        st = os.lstat(log_path)
-    except FileNotFoundError:
-        return
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        raise RuntimeError("unsafe observer state file")
-    if st.st_size <= LOG_LIMIT:
-        return
-    stderr_linked = same_open_file(2, st)
-    if stderr_linked:
+    with _STDERR_LOCK:
         try:
             sys.stderr.flush()
         except (OSError, ValueError, AttributeError):
             pass
-    descriptor = owner_log(root)
-    try:
-        if stderr_linked:
-            os.dup2(descriptor, 2)
-    finally:
-        os.close(descriptor)
+        try:
+            st = os.lstat(log_path)
+        except FileNotFoundError:
+            return
+        if not stat.S_ISREG(st.st_mode):
+            raise RuntimeError("unsafe observer state file")
+        old = os.open(log_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            opened = os.fstat(old)
+            if not stat.S_ISREG(opened.st_mode):
+                raise RuntimeError("unsafe observer state file")
+            cut = opened.st_size
+            if cut <= LOG_LIMIT:
+                return
+            new, temporary = tempfile.mkstemp(prefix="owner.log.", dir=root)
+            try:
+                fcntl.fcntl(new, fcntl.F_SETFL, os.O_APPEND)
+                write_all(new, os.pread(old, LOG_LIMIT // 2, cut - LOG_LIMIT // 2))
+                if not stat.S_ISREG(os.lstat(log_path).st_mode):
+                    raise RuntimeError("unsafe observer state file")
+                stderr_linked = same_open_file(2, opened)
+                os.replace(temporary, log_path)
+                if stderr_linked:
+                    os.dup2(new, 2)
+                while late := os.pread(old, LOG_LIMIT, cut):
+                    write_all(new, late)
+                    cut += len(late)
+            finally:
+                os.close(new)
+                Path(temporary).unlink(missing_ok=True)
+        finally:
+            os.close(old)
 
 
 def file_sha256(path):
@@ -274,7 +320,9 @@ def file_sha256(path):
 
 _LOADED_SHA256 = {Path(__file__).resolve().name:
                   globals().get("_EXECUTED_MAIN_SHA256") or file_sha256(Path(__file__).resolve())}
-RUN_BOOTSTRAP = ("import hashlib,sys;p=sys.argv[1];d=open(p,'rb').read();"
+RUN_BOOTSTRAP = ("import os,sys;p=sys.argv[1];s=os.path.dirname(os.path.abspath(p));"
+                 "sys.path[:]=[s]+[e for e in sys.path if e not in ('',os.getcwd(),s)];"
+                 "import hashlib;d=open(p,'rb').read();"
                  "g={'__name__':'__main__','__file__':p,'_EXECUTED_MAIN_SHA256':hashlib.sha256(d).hexdigest()};"
                  "sys.argv=sys.argv[1:];exec(compile(d,p,'exec'),g)")
 
@@ -521,6 +569,16 @@ def system_ps_on_path():
         return False
 
 
+@lru_cache(maxsize=None)
+def argument_limit(libc, ctl_kern):
+    mib = (ctypes.c_int * 2)(ctl_kern, KERN_ARGMAX)
+    value = ctypes.c_int(0)
+    size = ctypes.c_size_t(ctypes.sizeof(value))
+    if libc.sysctl(mib, 2, ctypes.byref(value), ctypes.byref(size), None, 0) or value.value <= 0:
+        return 1048576
+    return value.value
+
+
 def darwin_process_table():
     info = sibling("fm-proc-info.py")
     records = info["kinfo_table"]()
@@ -534,9 +592,9 @@ def darwin_process_table():
     p_stat = info["P_STAT"]
     szomb = info["SZOMB"]
     lstart = info["lstart"]
-    read_argv = info["argv"]
     shown = info["shown"]
     libc = info["libc"]
+    arg_max = argument_limit(libc, info["CTL_KERN"])
     my_uid = os.geteuid()
     buf = ctypes.create_string_buffer(65536)
     mib = (ctypes.c_int * 3)(info["CTL_KERN"], info["KERN_PROCARGS2"], 0)
@@ -554,20 +612,25 @@ def darwin_process_table():
                 and record_bytes[p_stat] != szomb):
             try:
                 mib[2] = pid
-                size.value = len(buf)
-                rc = libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0)
-                if rc == 0 and size.value < len(buf):
-                    data = buf.raw[:size.value]
-                    argc = struct.unpack_from("i", data, 0)[0]
-                    rest = data[4:].split(b"\0", 1)[1].lstrip(b"\0")
-                    words_raw = rest.split(b"\0")[:argc]
-                    if argc < 1 or len(words_raw) < argc:
-                        raise LookupError(pid)
-                    args = [shown(word) for word in words_raw]
-                elif rc == 0 or ctypes.get_errno() == errno.ENOMEM:
-                    args = read_argv(pid)
-                else:
-                    raise OSError(ctypes.get_errno(), "sysctl")
+                full = buf
+                while True:
+                    size.value = len(full)
+                    rc = libc.sysctl(mib, 3, full, ctypes.byref(size), None, 0)
+                    if rc == 0 and (size.value < len(full) or len(full) >= arg_max):
+                        break
+                    if rc and (ctypes.get_errno() != errno.ENOMEM or len(full) >= arg_max):
+                        raise OSError(ctypes.get_errno(), "sysctl")
+                    full = ctypes.create_string_buffer(min(len(full) * 2, arg_max))
+                data = ctypes.string_at(full, size.value)
+                argc = struct.unpack_from("i", data, 0)[0]
+                exec_end = data.find(b"\0", 4)
+                argv_start = 4 + ((exec_end - 4 + 1 + 7) & ~7)
+                if exec_end < 4 or argv_start > len(data) or any(data[exec_end:argv_start]):
+                    raise LookupError(pid)
+                words_raw = data[argv_start:].split(b"\0")[:argc]
+                if argc < 1 or len(words_raw) < argc:
+                    raise LookupError(pid)
+                args = [shown(word) for word in words_raw]
             except (OSError, LookupError, struct.error, IndexError):
                 pass
         if args is not None:
@@ -721,7 +784,7 @@ def run(root, duration=None, ready=None, *, process_source=None, expected_digest
     stale = loaded_code_is_stale() or expected_digest not in (None, startup_digest)
     if stale:
         startup_digest = ""
-    with ownership(root, fcntl.LOCK_EX) as lock:
+    with redirect_stderr(LockedStderr(sys.stderr)), ownership(root, fcntl.LOCK_EX) as lock:
         lock.truncate(0)
         db = database(root)
         run_id = uuid.uuid4().hex
@@ -916,7 +979,8 @@ def main():
                 log = owner_log(root)
                 read_fd, write_fd = os.pipe()
                 try:
-                    child = subprocess.Popen([sys.executable, "-c", RUN_BOOTSTRAP, str(Path(__file__).resolve()),
+                    child = subprocess.Popen([sys.executable, *(["-P"] if sys.version_info >= (3, 11) else []),
+                                              "-c", RUN_BOOTSTRAP, str(Path(__file__).resolve()),
                                               "run", "--ready-fd", str(write_fd),
                                               *(["--expected-digest", expected] if expected else [])],
                                              pass_fds=(write_fd,), start_new_session=True, stdin=subprocess.DEVNULL,

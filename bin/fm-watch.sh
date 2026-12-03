@@ -3557,10 +3557,19 @@ case "${FM_GITHUB_ACCOUNTING_REASK_SECS:-}" in
   ''|*[!0-9]*) ;;
   *) GITHUB_ACCOUNTING_REASK_SECS=$FM_GITHUB_ACCOUNTING_REASK_SECS ;;
 esac
+github_accounting_dir_to() {  # <out-var>
+  local _fm_gad_dir="$STATE/github-accounting"
+  if [ -z "${FM_STATE_OVERRIDE:-}" ] && [ "${FM_GITHUB_ACCOUNTING_HOST_SCOPE:-}" = 1 ]; then
+    _fm_gad_dir="${XDG_STATE_HOME:-$HOME/.local/state}/firstmate/github-accounting"
+  fi
+  printf -v "$1" '%s' "$_fm_gad_dir"
+}
 # The pid in the owner's published record ({"state": "running", "pid": N, ...},
 # bin/fm-github-accounting.py run), or empty when there is none to read.
 github_accounting_owner_pid_to() {  # <out-var>
-  local _fm_ga_file="$STATE/github-accounting/owner.lock" _fm_ga_line='' _fm_ga_pid=''
+  local _fm_ga_dir='' _fm_ga_file _fm_ga_line='' _fm_ga_pid=''
+  github_accounting_dir_to _fm_ga_dir
+  _fm_ga_file="$_fm_ga_dir/owner.lock"
   if [ -f "$_fm_ga_file" ] && [ ! -L "$_fm_ga_file" ] && [ -r "$_fm_ga_file" ]; then
     IFS= read -r _fm_ga_line < "$_fm_ga_file" 2>/dev/null || true
     case "$_fm_ga_line" in
@@ -3570,7 +3579,7 @@ github_accounting_owner_pid_to() {  # <out-var>
   printf -v "$1" '%s' "$_fm_ga_pid"
 }
 github_accounting_tick() {
-  local status=0 failed="$STATE/.github-accounting-start-failed" reason owner_pid=''
+  local status=0 failed="$STATE/.github-accounting-start-failed" reason owner_pid='' owner_dir=''
   [ "${FM_GITHUB_ACCOUNTING:-1}" != 0 ] || return 0
   [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -e "$FM_HOME/.fm-lab-home" ] || return 0
   if [ -n "$GITHUB_ACCOUNTING_PID" ]; then
@@ -3586,7 +3595,8 @@ github_accounting_tick() {
     elif [ -e "$failed" ]; then
       touch -- "$failed"
     else
-      reason="check: github-accounting owner failed to start: exit=$status; owner stderr: $STATE/github-accounting/owner.log; retries every ${GITHUB_ACCOUNTING_RETRY_SECS}s without another wake"
+      github_accounting_dir_to owner_dir
+      reason="check: github-accounting owner failed to start: exit=$status; owner stderr: $owner_dir/owner.log; retries every ${GITHUB_ACCOUNTING_RETRY_SECS}s without another wake"
       fm_wake_append check github-accounting-start-failed "$reason" || exit 1
       : > "$failed"
       wake "$reason"
@@ -3601,7 +3611,11 @@ github_accounting_tick() {
     [ "$(age_of "$failed")" -ge "$GITHUB_ACCOUNTING_RETRY_SECS" ] || return 0
   fi
   GITHUB_ACCOUNTING_ASKED=$SECONDS
-  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$GITHUB_ACCOUNTING_BIN" start </dev/null >/dev/null 2>&1 &
+  if [ -z "${FM_STATE_OVERRIDE:-}" ] && [ "${FM_GITHUB_ACCOUNTING_HOST_SCOPE:-}" = 1 ]; then
+    FM_HOME="$FM_HOME" "$GITHUB_ACCOUNTING_BIN" start </dev/null >/dev/null 2>&1 &
+  else
+    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$GITHUB_ACCOUNTING_BIN" start </dev/null >/dev/null 2>&1 &
+  fi
   GITHUB_ACCOUNTING_PID=$!
 }
 
