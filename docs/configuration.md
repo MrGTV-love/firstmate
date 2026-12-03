@@ -3751,7 +3751,8 @@ Every home requires:
 - Node 24+ with native TypeScript loading enabled, and git.
   Worker skill selection capability-checks imports of its vendored TypeScript client; unsupported TypeScript loading is a runtime prerequisite, while other import failures report a client-loading error.
 - gh, with GitHub authentication through `gh auth login`.
-- python3, because every ship and scout brief scaffold binds its project through `bin/fm-dispatch-project.py`.
+- python3 3.11 or newer.
+  Every ship and scout brief scaffold binds its project through `bin/fm-dispatch-project.py`, and every `bin/fm-captain-hold.sh` subcommand needs the standard-library `tomllib`, refusing with exit 2 without it.
 - no-mistakes v1.46.0 or newer.
 - Compatible gh-axi.
 - chrome-devtools-axi.

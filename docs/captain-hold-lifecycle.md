@@ -140,7 +140,7 @@ A call recorded in the ledger also resolves from the done archive on the markdow
 When the home's `.tasks.toml` names no archive but `~/.tasks-axi/config.toml` does, that path is not read and the gate refuses rather than falling back to the default archive file.
 The archive setting is parsed by python3's `tomllib`, and the gate accepts only the plain `[markdown]` or `[ markdown ]` header with a plain quoted `archive` value.
 A file that does not parse, a value that is not one non-empty string, an escape, a triple quote, an inline table, a quoted table name, or a dotted key (which tasks-axi does not read) is refused the same way.
-A missing python3 or `tomllib` (3.11 or newer) is refused with its own reason.
+The [toolchain list](configuration.md#toolchain) owns the Python requirement.
 `complete` prints `[answered and archived: <ids>]` for the keys that passed only through the archive.
 [`bin/fm-captain-hold.sh --help`](../bin/fm-captain-hold.sh) owns the archive lookup and its limits.
 The origin is never its own inventory entry, so a hold that failed cannot be vouched for by the origin row.
