@@ -297,14 +297,22 @@ class HoldResolution:
         delay_raw = raw.get("delay_event")
         if delay_raw is not None and not isinstance(delay_raw, Mapping):
             raise TypeError("delay_event must be an object or null")
+        resolved_at = raw.get("resolved_at", "")
+        text = raw.get("text", "")
+        if not isinstance(resolved_at, str) or not isinstance(text, str):
+            raise TypeError("resolution resolved_at and text must be strings")
+        for opt_key in ("resolves_hold_set", "answered_by", "ruling_id", "filed_owner", "run_role"):
+            opt_val = raw.get(opt_key)
+            if opt_val is not None and not isinstance(opt_val, str):
+                raise TypeError(f"resolution {opt_key} must be a string or null")
         return cls(
             occurrence=occ,
             mode=mode,  # type: ignore[arg-type]
             digest=digest,
             resolves_hold_set=raw.get("resolves_hold_set"),
-            resolved_at=str(raw.get("resolved_at", "")),
+            resolved_at=resolved_at,
             answered_by=raw.get("answered_by"),
-            text=str(raw.get("text", "")),
+            text=text,
             verified_outcome=verified,  # type: ignore[arg-type]
             ruling_id=raw.get("ruling_id"),
             filed_owner=raw.get("filed_owner"),
@@ -334,13 +342,13 @@ class ReconcileNote:
     def from_dict(cls, raw: Mapping[str, Any]) -> ReconcileNote:
         if not isinstance(raw, Mapping):
             raise TypeError("reconcile note must be an object")
-        return cls(
-            at=str(raw.get("at", "")),
-            requested_at=str(raw.get("requested_at", "")),
-            source=str(raw.get("source", "")),
-            digest=str(raw.get("digest", "")),
-            text=str(raw.get("text", "")),
-        )
+        vals: dict[str, str] = {}
+        for k in ("at", "requested_at", "source", "digest", "text"):
+            v = raw.get(k, "")
+            if not isinstance(v, str):
+                raise TypeError(f"reconcile note {k} must be a string")
+            vals[k] = v
+        return cls(**vals)
 
 
 @dataclass(frozen=True)
@@ -403,6 +411,19 @@ class HoldEntry:
         owner = raw.get("owner", "unrecorded")
         if owner not in ("captain", "unrecorded"):
             raise ValueError(f"invalid hold entry owner: {owner!r}")
+        for req_key, default in (("title", ""), ("repo", "firstmate"), ("kind", "captain"), ("reason", "")):
+            val = raw.get(req_key, default)
+            if not isinstance(val, str):
+                raise TypeError(f"hold entry {req_key} must be a string")
+        if "reason" not in raw:
+            raise KeyError("reason")
+        for opt_key in ("hold_set", "until", "origin", "category", "if_no", "recommendation", "frozen_project"):
+            opt_val = raw.get(opt_key)
+            if opt_val is not None and not isinstance(opt_val, str):
+                raise TypeError(f"hold entry {opt_key} must be a string or null")
+        category = raw.get("category")
+        if category is not None and category not in _HOLD_CATEGORIES:
+            raise ValueError(f"invalid hold entry category: {category!r}")
         res_raw = raw.get("resolutions")
         if res_raw is None:
             res_raw = ()
@@ -423,16 +444,16 @@ class HoldEntry:
             raise TypeError("historical_deliverables must be a list")
         return cls(
             task_id=task_id,
-            title=str(raw.get("title", "")),
-            repo=str(raw.get("repo", "firstmate")),
-            kind=str(raw.get("kind", "captain")),
+            title=raw.get("title", ""),
+            repo=raw.get("repo", "firstmate"),
+            kind=raw.get("kind", "captain"),
             active=active,
             hold_set=raw.get("hold_set"),
             until=raw.get("until"),
-            reason=str(raw.get("reason", "")),
+            reason=raw["reason"],
             owner=owner,  # type: ignore[arg-type]
             origin=raw.get("origin"),
-            category=raw.get("category"),
+            category=category,  # type: ignore[arg-type]
             if_no=raw.get("if_no"),
             recommendation=raw.get("recommendation"),
             frozen_project=raw.get("frozen_project"),
@@ -1748,21 +1769,44 @@ class TasksAxiBacklogAdapter:
                 fields[m.group(1)] = _decode_toon_scalar(m.group(2))
         return fields
 
-    def _row_from_show(self, show_text: str) -> BacklogRow:
+    def _matches_requested_id(self, requested_id: str, returned_id: str) -> bool:
+        if returned_id == requested_id:
+            return True
+        root, backend, _ = self._addressing()
+        if backend != "beads":
+            return False
+        prefix = _read_beads_settings(root / ".tasks.toml").get("prefix", "")
+        if prefix:
+            prefixed = f"{prefix}{requested_id}" if prefix.endswith("-") else f"{prefix}-{requested_id}"
+            return returned_id == prefixed
+        suffix = f"-{requested_id}"
+        if not returned_id.endswith(suffix):
+            return False
+        head = returned_id[: -len(suffix)]
+        return bool(head and head not in (".", "..") and _SLUG_RE.match(head))
+
+    def _row_from_show(self, show_text: str, *, requested_id: str) -> BacklogRow:
         f = self._parse_show_fields(show_text)
         links = _decode_toon_list(f.get("links", ""))
         pr_url = next((l for l in links if "/pull/" in l or "/+/c/" in l or "gerrit" in l), None)
         report = next((l for l in links if l.endswith(".md") or "/report" in l), None)
+        returned_id = f.get("id", "")
         state = f.get("state", "")
         if (
-            not f.get("id")
+            not returned_id
+            or returned_id in (".", "..")
+            or not _SLUG_RE.match(returned_id)
             or state not in ("queued", "in_flight", "done")
             or f.get("held") not in ("yes", "no")
             or "hold_kind" not in f
         ):
             raise BacklogUnavailableError("incomplete tasks-axi show response")
+        if not self._matches_requested_id(requested_id, returned_id):
+            raise BacklogUnavailableError(
+                f"tasks-axi show returned mismatched task id {returned_id!r} for {requested_id!r}"
+            )
         return BacklogRow(
-            id=f["id"],
+            id=returned_id,
             title=f.get("title", ""),
             state=state,  # type: ignore[arg-type]
             kind=f.get("kind") or None,
@@ -1773,13 +1817,16 @@ class TasksAxiBacklogAdapter:
             blocked_by=_decode_toon_list(f.get("blocked_by", "")),
             pr_url=pr_url,
             report_path=report,
+            hold_reason=f.get("hold_reason", "") or "",
+            body=f.get("body", "") or "",
+            created=f.get("created", "") or "",
         )
 
     def probe(self, task_id: str) -> BacklogRow | None:
         raw = self._show_raw(task_id)
         if raw is None:
             return None
-        return self._row_from_show(raw)
+        return self._row_from_show(raw, requested_id=task_id)
 
     def _list_toon_dicts(self, fields: str, *, state_filter: str | None = None) -> list[dict[str, str]]:
         if self._markdown_backlog_absent():
@@ -1823,6 +1870,18 @@ class TasksAxiBacklogAdapter:
 
     def list_rows(self, *, include_deps: bool = False) -> Sequence[BacklogRow]:
         fields = "blocked_by,body,created,held,hold_kind,hold_reason,hold_until,links" + (",deps" if include_deps else "")
+        required_cols = (
+            "id",
+            "state",
+            "held",
+            "hold_kind",
+            "hold_reason",
+            "hold_until",
+            "blocked_by",
+            "body",
+            "created",
+            "links",
+        ) + (("deps",) if include_deps else ())
         by_id: dict[str, BacklogRow] = {}
         edges_by_id: dict[str, tuple[str, ...]] = {}
         order: list[str] = []
@@ -1831,7 +1890,12 @@ class TasksAxiBacklogAdapter:
             for r in raw_rows:
                 rid = r.get("id", "")
                 state = r.get("state", "")
-                if not rid or state not in ("queued", "in_flight", "done") or r.get("held") not in ("yes", "no"):
+                if (
+                    not all(col in r for col in required_cols)
+                    or not rid
+                    or state not in ("queued", "in_flight", "done")
+                    or r.get("held") not in ("yes", "no")
+                ):
                     raise BacklogUnavailableError("incomplete backlog listing")
                 links = _decode_toon_list(r.get("links", ""))
                 pr_url = next((l for l in links if "/pull/" in l), None)
@@ -1990,6 +2054,10 @@ class TasksAxiBacklogAdapter:
         notes: list[str] = []
         edge_tok = f"blocked-by:{task_id}"
         for r in rows:
+            if "id" not in r or "deps" not in r:
+                return (
+                    f"actionable: {task_id} is done, but the items it blocked could not be listed (incomplete backlog listing); clear them with tasks-axi unblock <item> --by {task_id}",
+                )
             dep_id = r.get("id", "")
             if not dep_id or dep_id == task_id:
                 continue
@@ -2014,14 +2082,14 @@ class TasksAxiBacklogAdapter:
         self, task_id: str, summary_body: str, deliverable: RetainedDeliverable | None
     ) -> None:
         self._ensure_compatible()
-        if summary_body:
-            self._update_body(task_id, summary_body, archive_body=False)
         if deliverable is not None and deliverable.kind in ("report", "pr") and _artifact_supported(task_id, deliverable):
             flag = "--report" if deliverable.kind == "report" else "--pr"
             proc = self._run_axi(["update", task_id, flag, deliverable.value])
             if proc.returncode != 0:
                 err = _strip_ansi(proc.stderr or proc.stdout or "").strip()
                 raise HoldLedgerError(err or f"could not attach {deliverable.value} to {task_id}")
+        if summary_body:
+            self._update_body(task_id, summary_body, archive_body=False)
         proc = self._run_axi(["reopen", task_id])
         if proc.returncode != 0:
             err = _strip_ansi(proc.stderr or proc.stdout or "").strip()
@@ -2031,9 +2099,8 @@ class TasksAxiBacklogAdapter:
         raw = self._show_raw(task_id)
         if raw is None:
             return None
-        row = self._row_from_show(raw)
-        fields = self._parse_show_fields(raw)
-        return row, fields.get("body", "")
+        row = self._row_from_show(raw, requested_id=task_id)
+        return row, row.body
 
     def update_raw_body(self, task_id: str, raw_body: str) -> None:
         self._update_body(task_id, raw_body, archive_body=False)
@@ -2053,8 +2120,7 @@ class TasksAxiBacklogAdapter:
         if not migrated_only:
             raw = self._show_raw(task_id)
             if raw is not None:
-                row = self._row_from_show(raw)
-                fields = self._parse_show_fields(raw)
+                row = self._row_from_show(raw, requested_id=task_id)
                 entry = _entry_from_legacy_fields(
                     task_id=row.id or task_id,
                     title=row.title,
@@ -2062,8 +2128,8 @@ class TasksAxiBacklogAdapter:
                     kind=row.kind or "captain",
                     active=(row.state != "done" and row.hold_kind == "captain"),
                     until=row.hold_until,
-                    raw_reason=fields.get("hold_reason", ""),
-                    raw_body=fields.get("body", ""),
+                    raw_reason=row.hold_reason,
+                    raw_body=row.body,
                 )
                 return entry, "direct"
 
@@ -2142,8 +2208,7 @@ class TasksAxiBacklogAdapter:
         if len(matched_ids) == 1:
             raw = self._show_raw(matched_ids[0])
             if raw is not None:
-                row = self._row_from_show(raw)
-                fields = self._parse_show_fields(raw)
+                row = self._row_from_show(raw, requested_id=matched_ids[0])
                 return (
                     _entry_from_legacy_fields(
                         task_id=row.id,
@@ -2152,30 +2217,30 @@ class TasksAxiBacklogAdapter:
                         kind=row.kind or "captain",
                         active=(row.state != "done" and row.hold_kind == "captain"),
                         until=row.hold_until,
-                        raw_reason=fields.get("hold_reason", ""),
-                        raw_body=fields.get("body", ""),
+                        raw_reason=row.hold_reason,
+                        raw_body=row.body,
                     ),
                     "migrated-note",
                 )
         # Prefixed id check under [beads] prefix in .tasks.toml
         prefix = settings.get("prefix", "")
         if prefix:
-            pref_matches: list[tuple[str, BacklogRow, dict[str, str]]] = []
+            pref_matches: list[tuple[str, BacklogRow]] = []
             for cand in candidates:
                 prefixed = f"{prefix}{cand}" if prefix.endswith("-") else f"{prefix}-{cand}"
                 raw = self._show_raw(prefixed)
                 if raw is None:
                     continue
-                row = self._row_from_show(raw)
+                row = self._row_from_show(raw, requested_id=prefixed)
                 if row.hold_kind == "captain":
-                    pref_matches.append((prefixed, row, self._parse_show_fields(raw)))
+                    pref_matches.append((prefixed, row))
             if len(pref_matches) > 1:
                 raise HoldLedgerError(
                     f"the migrated hold of {entry_key} is ambiguous: {len(pref_matches)} captain-held rows carry the configured prefix",
                     exit_code=2,
                 )
             if len(pref_matches) == 1:
-                pid, row, fields = pref_matches[0]
+                pid, row = pref_matches[0]
                 return (
                     _entry_from_legacy_fields(
                         task_id=row.id or pid,
@@ -2184,8 +2249,8 @@ class TasksAxiBacklogAdapter:
                         kind=row.kind or "captain",
                         active=(row.state != "done" and row.hold_kind == "captain"),
                         until=row.hold_until,
-                        raw_reason=fields.get("hold_reason", ""),
-                        raw_body=fields.get("body", ""),
+                        raw_reason=row.hold_reason,
+                        raw_body=row.body,
                     ),
                     "migrated-prefix",
                 )
@@ -2547,19 +2612,45 @@ def _typed_reason_field(raw: str, reason: str) -> str:
 
 
 def _decode_legacy_reason_stream(
-    fmt: str, source: TextIO, sink: TextIO, typed: Mapping[str, str] | None = None
+    fmt: str,
+    source: TextIO,
+    sink: TextIO,
+    typed: Mapping[str, str] | None = None,
+    ledger_entries: Mapping[str, HoldEntry] | None = None,
 ) -> None:
     """One-way display projection of hold reasons in tasks-axi output.
 
     A row whose task id has a typed reason in `typed` shows that reason verbatim;
-    every other row has a pre-ledger `fm-hold-v1:` reason decoded.
+    every other row has a pre-ledger `fm-hold-v1:` reason decoded. In `json`
+    format, validated `ledger_entries` are also overlaid onto structured rows.
     """
     typed = typed or {}
     if fmt == "json":
         snapshot = json.loads(source.read())
         for record in snapshot.get("records", []) if isinstance(snapshot, dict) else []:
-            if isinstance(record, dict) and "hold_reason" in record:
+            if not isinstance(record, dict):
+                continue
+            if "hold_reason" in record:
                 record["hold_reason"] = _decode_legacy_reason(record["hold_reason"])
+            if record.get("structured") and ledger_entries:
+                rid = record.get("id")
+                le = ledger_entries.get(rid) if isinstance(rid, str) else None
+                if le is not None:
+                    if record.get("hold_kind") == "captain":
+                        if le.active:
+                            if le.hold_set:
+                                record["hold_set"] = le.hold_set
+                            if le.reason:
+                                record["hold_reason"] = le.reason
+                            record["hold_until"] = le.until
+                        elif record.get("state") == "done":
+                            if le.hold_set:
+                                record["hold_set"] = le.hold_set
+                            if le.reason:
+                                record["hold_reason"] = le.reason
+                    record["captain_drop"] = bool(record.get("captain_drop")) or (
+                        le.retained_deliverable is not None and le.retained_deliverable.kind == "dropped"
+                    )
         sink.write(json.dumps(snapshot, ensure_ascii=False) + "\n")
         return
     markdown_re = re.compile(r"^([-*] .*\(hold:\s*)([^)]*)(\).*)$")
@@ -3024,14 +3115,31 @@ class HoldLedger:
         candidates: list[str] = [raw_entry]
         if origin and origin != _BINDING_ANY:
             candidates.append(f"{origin}-decision-{raw_entry}")
-        for archive_pass in (False, True) if allow_archive else (False,):
+        for cand in candidates:
+            entry = entries.get(cand)
+            if entry is not None:
+                return entry, ("ledger" if cand == raw_entry else "legacy")
+            hydrated = self.backlog.hydrate_legacy(
+                cand, origin=origin, allow_archive=False, allow_migrated=False
+            )
+            if hydrated is not None:
+                h_entry, how = hydrated
+                if h_entry.task_id:
+                    h_entry = entries.setdefault(h_entry.task_id, h_entry)
+                return h_entry, how
+        if allow_archive:
             for cand in candidates:
-                entry = entries.get(cand)
-                if entry is not None:
-                    return entry, ("ledger" if cand == raw_entry else "legacy")
-                hydrated = self.backlog.hydrate_legacy(
-                    cand, origin=origin, allow_archive=archive_pass, allow_migrated=False
-                )
+                if isinstance(self.backlog, TasksAxiBacklogAdapter):
+                    root, backend, _ = self.backlog._addressing()
+                    hydrated = (
+                        self.backlog._hydrate_markdown_archive(root, cand)
+                        if backend == "markdown"
+                        else None
+                    )
+                else:
+                    hydrated = self.backlog.hydrate_legacy(
+                        cand, origin=origin, allow_archive=True, allow_migrated=False
+                    )
                 if hydrated is not None:
                     h_entry, how = hydrated
                     if h_entry.task_id:
@@ -4720,16 +4828,42 @@ class HoldLedger:
             return self._record_deliverable_retention_locked(task_id, deliverable, clear_for_new_work=clear_for_new_work)
 
     def _record_deliverable_retention_locked(
-        self, task_id: str, deliverable: RetainedDeliverable | None, *, clear_for_new_work: bool
+        self,
+        task_id: str,
+        deliverable: RetainedDeliverable | None,
+        *,
+        clear_for_new_work: bool,
+        prefetched: tuple[BacklogRow, str] | None = None,
     ) -> HoldEntry | None:
         with self._ledger_tx() as entries:
             entry = entries.get(task_id)
             stored = entry is not None
-            with self._ledger_released(entries):
-                row = self.backlog.probe(task_id)
-                if row is not None and entry is None:
-                    hydrated = self.backlog.hydrate_legacy(task_id)
-                    entry = hydrated[0] if hydrated else None
+            raw_body = ""
+            if prefetched is not None:
+                row: BacklogRow | None = prefetched[0]
+                raw_body = prefetched[1]
+            else:
+                with self._ledger_released(entries):
+                    if isinstance(self.backlog, TasksAxiBacklogAdapter):
+                        raw_pair = self.backlog.show_raw_body_and_state(task_id)
+                        row = raw_pair[0] if raw_pair is not None else None
+                        raw_body = raw_pair[1] if raw_pair is not None else ""
+                        if row is not None and entry is None and (raw_body or row.hold_kind == "captain"):
+                            entry = _entry_from_legacy_fields(
+                                task_id=row.id or task_id,
+                                title=row.title,
+                                repo=row.repo or "firstmate",
+                                kind=row.kind or "captain",
+                                active=(row.state != "done" and row.hold_kind == "captain"),
+                                until=row.hold_until,
+                                raw_reason=row.hold_reason,
+                                raw_body=raw_body,
+                            )
+                    else:
+                        row = self.backlog.probe(task_id)
+                        if row is not None and entry is None:
+                            hydrated = self.backlog.hydrate_legacy(task_id)
+                            entry = hydrated[0] if hydrated else None
             if row is None:
                 return None
 
@@ -4741,10 +4875,11 @@ class HoldLedger:
                         retained_deliverable=None,
                     )
                     if isinstance(self.backlog, (TasksAxiBacklogAdapter, InMemoryBacklogAdapter)):
-                        prior_body: str | None = None
+                        prior_body: str | None = raw_body if prefetched is not None or isinstance(self.backlog, TasksAxiBacklogAdapter) else None
                         with self._ledger_released(entries):
-                            raw_pair = self.backlog.show_raw_body_and_state(task_id)
-                            prior_body = raw_pair[1] if raw_pair is not None else None
+                            if prior_body is None:
+                                raw_pair = self.backlog.show_raw_body_and_state(task_id)
+                                prior_body = raw_pair[1] if raw_pair is not None else None
                             new_body = _retire_legacy_deliverable_lines(self._project_body(task_id, updated, entry))
                             self.backlog.update_raw_body(task_id, new_body)
                         try:
@@ -4764,18 +4899,15 @@ class HoldLedger:
                         self._flush_entries(entries)
                     return updated
                 if isinstance(self.backlog, TasksAxiBacklogAdapter):
-                    with self._ledger_released(entries):
-                        raw_pair = self.backlog.show_raw_body_and_state(task_id)
-                        if raw_pair is not None:
-                            _, body = raw_pair
-                            retired_body = _retire_legacy_deliverable_lines(body)
-                            if retired_body != body:
-                                self.backlog.update_raw_body(task_id, retired_body)
+                    retired_body = _retire_legacy_deliverable_lines(raw_body)
+                    if retired_body != raw_body:
+                        with self._ledger_released(entries):
+                            self.backlog.update_raw_body(task_id, retired_body)
                 return entry
 
             prev_entry = entry
             if entry is None:
-                entry = HoldEntry(
+                new_entry = HoldEntry(
                     task_id=task_id,
                     title=row.title,
                     repo=row.repo or "firstmate",
@@ -4796,23 +4928,22 @@ class HoldLedger:
                     historical_deliverables=(),
                 )
             elif deliverable is not None:
-                entry = replace(entry, retained_deliverable=deliverable)
-            entries[task_id] = entry
-            self._flush_entries(entries)
+                new_entry = replace(entry, retained_deliverable=deliverable)
+            else:
+                new_entry = entry
 
+            body_updated = False
             if isinstance(self.backlog, TasksAxiBacklogAdapter):
                 with self._ledger_released(entries):
-                    raw_pair = self.backlog.show_raw_body_and_state(task_id)
-                    raw_body = raw_pair[1] if raw_pair is not None else ""
                     has_ledger_shape = bool(
                         _LEDGER_BODY_BEGIN in raw_body
-                        or entry.hold_set
-                        or entry.resolutions
-                        or entry.frozen_project
-                        or entry.historical_deliverables
+                        or new_entry.hold_set
+                        or new_entry.resolutions
+                        or new_entry.frozen_project
+                        or new_entry.historical_deliverables
                     )
                     if has_ledger_shape:
-                        cur_body = self._project_body(task_id, entry, prev_entry)
+                        cur_body = self._project_body(task_id, new_entry, prev_entry)
                     elif deliverable is not None:
                         d_line = f"Deliverable of the finished work: {_format_deliverable(deliverable)}"
                         if d_line not in _lf_lines(raw_body):
@@ -4821,14 +4952,30 @@ class HoldLedger:
                             cur_body = raw_body
                     else:
                         cur_body = raw_body
-                    if cur_body != raw_body:
-                        self.backlog.update_raw_body(task_id, cur_body)
-                    self.backlog.reopen_retained(task_id, cur_body, deliverable)
+                    summary_body = cur_body if cur_body != raw_body else ""
+                    body_updated = bool(summary_body)
+                    self.backlog.reopen_retained(task_id, summary_body, deliverable)
             else:
                 with self._ledger_released(entries):
-                    body = self._project_body(task_id, entry, prev_entry)
+                    body = self._project_body(task_id, new_entry, prev_entry)
                     self.backlog.reopen_retained(task_id, body, deliverable)
-            return entry
+
+            try:
+                entries[task_id] = new_entry
+                self._flush_entries(entries)
+            except Exception:
+                if stored and prev_entry is not None:
+                    entries[task_id] = prev_entry
+                else:
+                    entries.pop(task_id, None)
+                if body_updated and isinstance(self.backlog, TasksAxiBacklogAdapter):
+                    try:
+                        with self._ledger_released(entries):
+                            self.backlog.update_raw_body(task_id, raw_body)
+                    except Exception:
+                        pass
+                raise
+            return new_entry
 
     # --- 6. inspect() (unified typed read-only query engine) ---------------
 
@@ -5396,8 +5543,9 @@ retain-deliverable / prepare-new-work: the teardown and new-work transitions
 
 legacy-reasons: display filter for hold reasons in tasks-axi TOON (default),
   backlog markdown, or fleet-snapshot JSON. In TOON and markdown a row with an
-  active ledger entry shows that entry's full reason; every other row, and all
-  JSON, has a pre-ledger `fm-hold-v1:` reason decoded.
+  active ledger entry shows that entry's full reason; in JSON validated ledger
+  entries overlay hold_set, hold_reason, hold_until, and retained drop state;
+  every other row has a pre-ledger `fm-hold-v1:` reason decoded.
 
 Exit status: 0 success, 1 refusal, 2 usage or unreadable state, 124 when the
 backlog backend reached its no-progress bound.
@@ -5421,15 +5569,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stderr.write(_HELP_TEXT)
             return 2
         fmt = rest[0] if rest else "toon"
-        typed: dict[str, str] = {}
-        if fmt != "json":
-            try:
-                ledger_entries = HoldLedger(HomeContext.from_env())._read_entries_readonly()
-            except HoldLedgerError as exc:
-                sys.stderr.write(f"fm-captain-hold: {exc}\n")
-                return exc.exit_code
-            typed = {k: e.reason for k, e in ledger_entries.items() if e.active and e.reason}
-        _decode_legacy_reason_stream(fmt, sys.stdin, sys.stdout, typed)
+        try:
+            ledger_entries = HoldLedger(HomeContext.from_env())._read_entries_readonly()
+        except HoldLedgerError as exc:
+            sys.stderr.write(f"fm-captain-hold: {exc}\n")
+            return exc.exit_code
+        typed = {k: e.reason for k, e in ledger_entries.items() if e.active and e.reason}
+        _decode_legacy_reason_stream(fmt, sys.stdin, sys.stdout, typed, ledger_entries=ledger_entries)
         return 0
     ctx = HomeContext.from_env()
     ledger = HoldLedger(ctx)
@@ -5979,7 +6125,10 @@ def _prepare_new_work(
             snapshot_out.write_text("", encoding="utf-8")
             os.chmod(snapshot_out, 0o600)
     if needs_retire:
-        ledger._record_deliverable_retention_locked(tid, None, clear_for_new_work=True)
+        prefetched_pair = (prior_row_obj, prior_body) if prior_body is not None else None
+        ledger._record_deliverable_retention_locked(
+            tid, None, clear_for_new_work=True, prefetched=prefetched_pair
+        )
     return 0
 
 

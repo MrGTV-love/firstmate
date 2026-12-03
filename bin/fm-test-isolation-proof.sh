@@ -435,20 +435,130 @@ fi
 manifest_candidates() {
   local s found=0 selected
   command -v jq >/dev/null 2>&1 || die "listing candidates without python3 requires jq"
-  selected=$(jq -r --arg pool "$POOL" 'if .schema_version != 1 then error("unsupported manifest schema_version") else . end
-      | (.tests // {})
-      | if type != "object" then error("manifest tests must be a JSON object") else . end
-      | to_entries[]
-      | if (.key | test("^(tests/)?[A-Za-z0-9._-]+\\.test\\.sh$") | not) then error("invalid manifest test key \(.key)")
-        elif (.value | type) != "object" then error("manifest test entry \(.key) must be a JSON object")
-        elif (.value | has("proven_isolated")) and (.value.proven_isolated | type) != "boolean"
-          then error("manifest entry \(.key) proven_isolated must be a boolean")
-        elif .value.family != null and ((.value.family | type) != "string" or (.value.family | test("^\\s*$")))
-          then error("manifest entry \(.key) family must be a non-empty string")
-        else . end
-      | select(if $pool == "portable" then .value.proven_isolated == true else .value.family == $pool end)
-      | "tests/" + (.key | sub("^tests/"; ""))' "$ROOT/tests/manifest.json") \
-    || die "cannot select candidates from tests/manifest.json"
+  jq -n --stream '
+    reduce inputs as $ev ({seen: {}, active: {}};
+      ($ev[0]) as $p
+      | if ($ev | length) == 2 then
+          reduce range(0; ($p | length)) as $i (.;
+            ($p[$i]) as $seg
+            | if ($seg | type) == "string" then
+                (($p[0:$i]) | tojson) as $pk
+                | if $i < (($p | length) - 1) then
+                    if .seen[$pk][$seg] then error("duplicate JSON key \($seg) in manifest")
+                    elif .active[$pk] != null and .active[$pk] != $seg then
+                      .seen[$pk][.active[$pk]] = true | .active[$pk] = $seg
+                    else
+                      .active[$pk] = $seg
+                    end
+                  else
+                    if .seen[$pk][$seg] or .active[$pk] == $seg then error("duplicate JSON key \($seg) in manifest")
+                    else
+                      (if .active[$pk] != null then .seen[$pk][.active[$pk]] = true | del(.active[$pk]) else . end)
+                      | .seen[$pk][$seg] = true
+                    end
+                  end
+              else . end)
+        else
+          ($p[0:-1]) as $c
+          | ($c | tojson) as $ck
+          | del(.seen[$ck]) | del(.active[$ck])
+          | if ($c | length) >= 1 and ($c[-1] | type) == "string" then
+              (($c[0:-1]) | tojson) as $gp
+              | .seen[$gp][$c[-1]] = true | del(.active[$gp])
+            else . end
+        end)
+    | empty
+  ' "$ROOT/tests/manifest.json" || die "cannot select candidates from tests/manifest.json"
+  selected=$(jq -sr --arg pool "$POOL" '
+    def is_int: type == "number" and (. == floor) and (tostring | test("[.eE]") | not);
+    def nonblank: type == "string" and (test("^\\s*$") | not);
+    def valid_test_key: type == "string" and test("^(tests/)?[A-Za-z0-9._-]+\\.test\\.sh$");
+    if length != 1 or (.[0] | type) != "object" then error("manifest must be a single JSON object") else .[0] end
+    | if (.schema_version | is_int | not) or .schema_version != 1 then error("unsupported manifest schema_version") else . end
+    | (if has("families") and .families != null then
+         if (.families | type) != "object" then error("manifest families must be a JSON object") else . end
+         | (.families | to_entries | map(
+             if (.key | nonblank | not) then error("invalid empty family key")
+             elif (.value | type) != "object" then error("manifest family \(.key) must be a JSON object")
+             elif (.value | has("concurrent_safe")) and (.value.concurrent_safe | type) != "boolean"
+               then error("manifest family \(.key) concurrent_safe must be a boolean")
+             elif (.value | has("jobs_max")) and ((.value.jobs_max | is_int | not) or .value.jobs_max < 1)
+               then error("manifest family \(.key) jobs_max must be a positive integer")
+             elif (.value | has("phase")) and (.value.phase | is_int | not)
+               then error("manifest family \(.key) phase must be an integer")
+             elif .value.expected_gate_skip != null and (.value.expected_gate_skip | type) != "string"
+               then error("manifest family \(.key) expected_gate_skip must be a string")
+             else . end))
+       else null end) as $_fams
+    | (if has("lanes") and .lanes != null then
+         if (.lanes | type) != "object" then error("manifest lanes must be a JSON object") else . end
+         | (.lanes | to_entries | map(
+             if (.value | type) != "object" then error("manifest lane \(.key) must be a JSON object") else . end
+             | .key as $lane
+             | (.value | to_entries | map(
+                 (if .key == "shards" or .key == "jobs" or .key == "effective_jobs" then 1 else 0 end) as $min
+                 | if (.value | is_int | not) or .value < $min
+                     then error("manifest lane \($lane).\(.key) must be an integer >= \($min)")
+                   else . end))))
+       else null end) as $_lanes
+    | (if has("lint_weights") and .lint_weights != null then
+         if (.lint_weights | type) != "object" then error("manifest lint_weights must be a JSON object") else . end
+         | (.lint_weights | to_entries | map(
+             if (.key | nonblank | not) or (.value | is_int | not) or .value < 0
+               then error("manifest lint_weights[\(.key)] must be a nonnegative integer")
+             else . end))
+       else null end) as $_lw
+    | (if has("path_rules") and .path_rules != null then
+         if (.path_rules | type) != "array" then error("manifest path_rules must be a JSON array") else . end
+         | (.families // {}) as $fam_obj
+         | ($fam_obj | type == "object" and length > 0) as $check_fams
+         | (.path_rules | map(
+             if type != "object" then error("invalid path rule: expected object")
+             elif (.glob | nonblank | not) then error("invalid path rule: missing glob")
+             elif (.action != "ignore" and .action != "families" and .action != "tests" and .action != "escalate_portable")
+               then error("invalid path rule: unknown action \(.action)")
+             else
+               (if has("targets") then .targets else [] end) as $tgts
+               | if ($tgts | type) != "array" or ($tgts | all(nonblank) | not)
+                   then error("invalid path rule: targets must be non-empty strings")
+                 elif .action == "families" and $check_fams and ($tgts | all(. as $t | $fam_obj | has($t)) | not)
+                   then error("invalid path rule: unknown family target")
+                 elif .action == "tests" and ($tgts | all(valid_test_key) | not)
+                   then error("invalid path rule: invalid test target")
+                 else . end
+             end))
+       else null end) as $_rules
+    | (if has("tests") and .tests != null then
+         if (.tests | type) != "object" then error("manifest tests must be a JSON object") else .tests end
+       else {} end)
+    | reduce to_entries[] as $e ({};
+        if ($e.key | valid_test_key | not) then error("invalid manifest test key \($e.key)")
+        elif ($e.value | type) != "object" then error("manifest test entry \($e.key) must be a JSON object")
+        else
+          ($e.key | sub("^tests/"; "")) as $base
+          | if has($base) then error("duplicate manifest test key for \($base)")
+            elif ($e.value | has("proven_isolated")) and ($e.value.proven_isolated | type) != "boolean"
+              then error("manifest entry \($base) proven_isolated must be a boolean")
+            elif $e.value.portable_parallel_sublane != null
+                 and (($e.value.portable_parallel_sublane | is_int | not)
+                      or ($e.value.portable_parallel_sublane != 1 and $e.value.portable_parallel_sublane != 2))
+              then error("manifest entry \($base) portable_parallel_sublane must be 1, 2, or null")
+            elif $e.value.weight_ms != null and (($e.value.weight_ms | is_int | not) or $e.value.weight_ms < 0)
+              then error("manifest entry \($base) weight_ms must be a nonnegative integer or null")
+            elif $e.value.lint_weight_ms != null and (($e.value.lint_weight_ms | is_int | not) or $e.value.lint_weight_ms < 0)
+              then error("manifest entry \($base) lint_weight_ms must be a nonnegative integer or null")
+            elif $e.value.family != null and ($e.value.family | nonblank | not)
+              then error("manifest entry \($base) family must be a non-empty string")
+            elif $e.value.extra_triggers != null
+                 and (($e.value.extra_triggers | type) != "array"
+                      or ($e.value.extra_triggers | all(type == "string") | not))
+              then error("manifest entry \($base) extra_triggers must be a list of strings")
+            else .[$base] = $e.value end
+        end)
+    | to_entries[]
+    | select(if $pool == "portable" then .value.proven_isolated == true else .value.family == $pool end)
+    | "tests/" + .key
+  ' "$ROOT/tests/manifest.json") || die "cannot select candidates from tests/manifest.json"
   selected=$(printf '%s\n' "$selected" | LC_ALL=C sort) || die "cannot sort the selected candidates"
   while IFS= read -r s; do
     [ -n "$s" ] || continue

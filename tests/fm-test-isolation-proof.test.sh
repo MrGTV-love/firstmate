@@ -370,6 +370,27 @@ JSON
   PATH="$nopy" bash "$repo/bin/fm-test-isolation-proof.sh" --jobs 2 >"$tmp/typed-run.out" 2>"$tmp/typed-run.err" || rc=$?
   [ "$rc" -ne 0 ] || fail "without python3 a manifest the scheduler rejects must refuse the proof"
   grep -Fq 'FM_ISOLATION_SUMMARY' "$tmp/typed-run.out" && fail "a proof over a rejected manifest still reported a summary"
+  local bad_case bad_json
+  for bad_case in norm-dup raw-dup bad-sublane bad-weight float-weight bad-triggers bad-family bad-lane bad-lint-weight bad-rule-family bad-rule-test; do
+    case "$bad_case" in
+      norm-dup) bad_json='{"schema_version": 1, "tests": {"fm-np-a.test.sh": {"proven_isolated": true}, "tests/fm-np-a.test.sh": {"proven_isolated": false}}}' ;;
+      raw-dup) bad_json='{"schema_version": 1, "tests": {"tests/fm-np-a.test.sh": {"proven_isolated": true}, "tests/fm-np-a.test.sh": {"proven_isolated": false}}}' ;;
+      bad-sublane) bad_json='{"schema_version": 1, "tests": {"tests/fm-np-a.test.sh": {"proven_isolated": true, "portable_parallel_sublane": 3}}}' ;;
+      bad-weight) bad_json='{"schema_version": 1, "tests": {"tests/fm-np-a.test.sh": {"proven_isolated": true, "weight_ms": -1}}}' ;;
+      float-weight) bad_json='{"schema_version": 1, "tests": {"tests/fm-np-a.test.sh": {"proven_isolated": true, "lint_weight_ms": 1.5}}}' ;;
+      bad-triggers) bad_json='{"schema_version": 1, "tests": {"tests/fm-np-a.test.sh": {"proven_isolated": true, "extra_triggers": [1]}}}' ;;
+      bad-family) bad_json='{"schema_version": 1, "families": {"np-fam": {"jobs_max": 0}}, "tests": {"tests/fm-np-a.test.sh": {"family": "np-fam", "proven_isolated": true}}}' ;;
+      bad-lane) bad_json='{"schema_version": 1, "lanes": {"portable_parallel": {"shards": 0}}, "tests": {"tests/fm-np-a.test.sh": {"proven_isolated": true}}}' ;;
+      bad-lint-weight) bad_json='{"schema_version": 1, "lint_weights": {"bin/a.sh": -1}, "tests": {"tests/fm-np-a.test.sh": {"proven_isolated": true}}}' ;;
+      bad-rule-family) bad_json='{"schema_version": 1, "families": {"np-fam": {"jobs_max": 1}}, "path_rules": [{"glob": "bin/*", "action": "families", "targets": ["missing"]}], "tests": {"tests/fm-np-a.test.sh": {"family": "np-fam", "proven_isolated": true}}}' ;;
+      bad-rule-test) bad_json='{"schema_version": 1, "path_rules": [{"glob": "bin/*", "action": "tests", "targets": ["../bad.sh"]}], "tests": {"tests/fm-np-a.test.sh": {"proven_isolated": true}}}' ;;
+    esac
+    printf '%s\n' "$bad_json" >"$repo/tests/manifest.json"
+    rc=0
+    PATH="$nopy" bash "$repo/bin/fm-test-isolation-proof.sh" --list >"$tmp/$bad_case.out" 2>"$tmp/$bad_case.err" || rc=$?
+    [ "$rc" -ne 0 ] && [ ! -s "$tmp/$bad_case.out" ] \
+      || fail "without python3 manifest case $bad_case must be refused, got rc=$rc: $(cat "$tmp/$bad_case.out")"
+  done
 
   local nopy_nojq stub_repo stub_json
   nopy_nojq="$tmp/no-python-no-jq"

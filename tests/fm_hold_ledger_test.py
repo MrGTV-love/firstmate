@@ -1679,6 +1679,152 @@ class TestReviewRegressions(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 2, f"{label}: {proc.stdout}{proc.stderr}")
 
+    def test_mismatched_show_id_and_incomplete_list_are_unreadable_not_closed(self) -> None:
+        (self.ctx.data_dir / "backlog.md").write_text("# Backlog\n\n## Queued\n", encoding="utf-8")
+        stub_dir = self.base / "mismatch-bin"
+        stub_dir.mkdir()
+        fake_axi = stub_dir / "tasks-axi"
+        base_env = dict(os.environ, PATH=f"{stub_dir}:/usr/bin:/bin", FM_HOME=str(self.ctx.fm_home), FM_TASKS_AXI_COMPATIBLE="1")
+        for key in ("FM_DATA_OVERRIDE", "FM_STATE_OVERRIDE", "FM_CONFIG_OVERRIDE", "TASKS_AXI_BACKEND"):
+            base_env.pop(key, None)
+
+        def write_show(returned_id: str, held: str = "no", hold_kind: str = '"-"') -> None:
+            fake_axi.write_text(
+                f"#!/bin/sh\nprintf 'task:\\n  id: {returned_id}\\n  title: Other\\n  state: queued\\n  held: {held}\\n  hold_kind: {hold_kind}\\n'\n",
+                encoding="utf-8",
+            )
+            os.chmod(fake_axi, 0o755)
+
+        def run_open(tid: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, "-I", str(BIN / "fm_hold_ledger.py"), "open", tid],
+                env=base_env, capture_output=True, text=True, check=False,
+            )
+
+        # Markdown backend must reject both an unrelated task id and a prefixed id.
+        for returned in ("other-task", "fm-t1"):
+            write_show(returned)
+            proc = run_open("t1")
+            self.assertEqual(proc.returncode, 2, f"markdown {returned}: {proc.stdout}{proc.stderr}")
+
+        # Beads backend with configured prefix accepts exact/configured prefix and rejects other prefixes or tasks.
+        (self.ctx.fm_home / ".tasks.toml").write_text('backend = "beads"\n[beads]\nprefix = "fm"\n', encoding="utf-8")
+        write_show("fm-t1", held="yes", hold_kind="captain")
+        self.assertEqual(run_open("t1").returncode, 0)
+        for returned in ("other-task", "other-t1"):
+            write_show(returned)
+            proc = run_open("t1")
+            self.assertEqual(proc.returncode, 2, f"beads-prefixed {returned}: {proc.stdout}{proc.stderr}")
+
+        # Beads backend without explicit prefix accepts <slug>-<id> alias and rejects unrelated task id.
+        (self.ctx.fm_home / ".tasks.toml").write_text('backend = "beads"\n', encoding="utf-8")
+        write_show("fm-t1", held="yes", hold_kind="captain")
+        self.assertEqual(run_open("t1").returncode, 0)
+        write_show("other-task")
+        self.assertEqual(run_open("t1").returncode, 2)
+
+        # list_rows must reject listings that omit consumed hold fields such as hold_kind.
+        (self.ctx.fm_home / ".tasks.toml").unlink()
+        fake_axi.write_text(
+            "#!/bin/sh\nprintf 'count: 1\\ntasks[1]{id,state,held}:\\n  t1,queued,yes\\n'\n",
+            encoding="utf-8",
+        )
+        os.chmod(fake_axi, 0o755)
+        old_path = os.environ.get("PATH", "")
+        old_compat = os.environ.get("FM_TASKS_AXI_COMPATIBLE")
+        os.environ["PATH"] = f"{stub_dir}:/usr/bin:/bin"
+        os.environ["FM_TASKS_AXI_COMPATIBLE"] = "1"
+        try:
+            with self.assertRaises(hl.BacklogUnavailableError):
+                hl.TasksAxiBacklogAdapter(self.ctx).list_rows()
+        finally:
+            os.environ["PATH"] = old_path
+            if old_compat is None:
+                os.environ.pop("FM_TASKS_AXI_COMPATIBLE", None)
+            else:
+                os.environ["FM_TASKS_AXI_COMPATIBLE"] = old_compat
+
+    def test_retain_deliverable_failure_leaves_ledger_clean_for_valid_retry(self) -> None:
+        self._hold("ret-pr")
+        bad = hl.RetainedDeliverable("pr", "not-a-url", "2026-12-01T01:00:00Z")
+        good = hl.RetainedDeliverable("pr", "https://github.com/example/repo/pull/77", "2026-12-01T02:00:00Z")
+        self.adapter.fail_mutations.add("reopen_retained")
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.record_deliverable_retention("ret-pr", bad)
+        self.assertIsNone(self.ledger._read_entries_readonly()["ret-pr"].retained_deliverable)
+        self.adapter.fail_mutations.clear()
+        saved = self.ledger.record_deliverable_retention("ret-pr", good)
+        self.assertIsNotNone(saved)
+        assert saved is not None
+        self.assertEqual(saved.retained_deliverable, good)
+
+    def test_legacy_reasons_json_validates_entries_and_overlays_structured_rows(self) -> None:
+        env = {**os.environ, "FM_HOME": str(self.ctx.fm_home), "FM_DATA_OVERRIDE": str(self.ctx.data_dir)}
+        sample = json.dumps(
+            {
+                "records": [
+                    {
+                        "id": "t1",
+                        "structured": True,
+                        "state": "queued",
+                        "hold_kind": "captain",
+                        "hold_set": None,
+                        "hold_reason": "Short...",
+                        "hold_until": "2099-01-01",
+                        "captain_drop": False,
+                    }
+                ]
+            }
+        )
+        for label, bad_doc in (
+            ("missing-task-id", {"schema": "fm-hold-ledger.v1", "entries": {"t1": {"active": False}}}),
+            (
+                "bad-reason-type",
+                {
+                    "schema": "fm-hold-ledger.v1",
+                    "entries": {"t1": {"task_id": "t1", "active": True, "reason": 123}},
+                },
+            ),
+            (
+                "bad-retained",
+                {
+                    "schema": "fm-hold-ledger.v1",
+                    "entries": {
+                        "t1": {
+                            "task_id": "t1",
+                            "active": True,
+                            "reason": "Q?",
+                            "retained_deliverable": {"kind": "bogus", "value": "x"},
+                        }
+                    },
+                },
+            ),
+        ):
+            self.ledger.ledger_path.write_text(json.dumps(bad_doc), encoding="utf-8")
+            os.chmod(self.ledger.ledger_path, 0o600)
+            proc = subprocess.run(
+                [sys.executable, "-I", str(BIN / "fm_hold_ledger.py"), "legacy-reasons", "json"],
+                input=sample, capture_output=True, text=True, check=False, env=env,
+            )
+            self.assertEqual(proc.returncode, 2, f"{label}: {proc.stdout}{proc.stderr}")
+
+        self.ledger.ledger_path.unlink()
+        self.ledger.hold(
+            hl.HoldRequest(
+                task_id="t1", title="Call t1", reason="Full typed reason (with parens)",
+                category="spend", category_given=True, if_no="Wait", if_no_given=True,
+            )
+        )
+        self.ledger.record_deliverable_retention("t1", hl.RetainedDeliverable("dropped", "dropped", "2026-12-01T00:00:00Z"))
+        proc = subprocess.run(
+            [sys.executable, "-I", str(BIN / "fm_hold_ledger.py"), "legacy-reasons", "json"],
+            input=sample, capture_output=True, text=True, check=True, env=env,
+        )
+        rec = json.loads(proc.stdout)["records"][0]
+        self.assertEqual(rec["hold_reason"], "Full typed reason (with parens)")
+        self.assertIsNone(rec["hold_until"])
+        self.assertTrue(rec["captain_drop"])
+
 
 class TestControlLockCustody(unittest.TestCase):
     def setUp(self) -> None:

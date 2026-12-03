@@ -372,6 +372,20 @@ set -e
 [ "$corrupt_snapshot_rc" -ne 0 ] || fail "fleet snapshot must fail when hold-ledger.json exists but cannot be validated"
 assert_contains "$(cat "$TMP/corrupt-snapshot.err")" "hold ledger" "fleet snapshot must report the invalid hold ledger"
 
+# A schema-matching ledger with a corrupt entry (missing required fields) must also fail snapshot closed
+cat > "$corrupt_home/data/hold-ledger.json" <<'JSON'
+{"schema": "fm-hold-ledger.v1", "entries": {"legacy-q": {"active": false}}}
+JSON
+chmod 600 "$corrupt_home/data/hold-ledger.json"
+set +e
+FM_HOME="$corrupt_home" FM_DATA_OVERRIDE="$corrupt_home/data" FM_STATE_OVERRIDE="$corrupt_home/state" \
+  FM_CONFIG_OVERRIDE="$corrupt_home/config" "$ROOT/bin/fm-fleet-snapshot.sh" --contribution-input \
+  >"$TMP/corrupt-entry-snapshot.out" 2>"$TMP/corrupt-entry-snapshot.err"
+corrupt_entry_rc=$?
+set -e
+[ "$corrupt_entry_rc" -ne 0 ] || fail "fleet snapshot must fail when a hold-ledger entry fails schema validation"
+assert_contains "$(cat "$TMP/corrupt-entry-snapshot.err")" "hold ledger" "fleet snapshot must report the invalid hold-ledger entry"
+
 # A typed reason is shown in full whether or not another row in the listing carries a legacy reason
 "$ROOT/bin/fm-captain-hold.sh" hold typed-only --title "Typed only" --reason "$long_reason" \
   --boundary spend --if-no "Wait" >/dev/null
@@ -536,5 +550,23 @@ while [ "$i" -lt 40 ]; do
   i=$((i + 1))
 done
 [ "$wedge_alive" -eq 0 ] || { kill -9 "$wedge_pid" 2>/dev/null || true; fail "FM_TASKS_AXI_TIMEOUT left wedged tasks-axi show PID $wedge_pid orphaned"; }
+
+# 10. retain-deliverable with an invalid PR URL fails without polluting hold-ledger.json and allows a valid retry
+tasks-axi add bad-pr-task "Invalid PR retention test" --repo demo --kind ship --file "$HOME_DIR/data/backlog.md" >/dev/null
+tasks-axi start bad-pr-task --file "$HOME_DIR/data/backlog.md" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" hold bad-pr-task \
+  --reason "Confirm PR retention" --boundary spend --if-no "Keep open" >/dev/null
+set +e
+"$ROOT/bin/fm-captain-hold.sh" retain-deliverable bad-pr-task --pr "not-a-valid-pr-url" >"$TMP/bad-pr.out" 2>"$TMP/bad-pr.err"
+bad_pr_rc=$?
+set -e
+[ "$bad_pr_rc" -ne 0 ] || fail "retain-deliverable with an invalid PR URL must be refused"
+assert_equals "null" "$(jq -r '.entries["bad-pr-task"].retained_deliverable | tojson' "$HOME_DIR/data/hold-ledger.json")" \
+  "a refused retain-deliverable must not leave the invalid PR URL in hold-ledger.json"
+"$ROOT/bin/fm-captain-hold.sh" retain-deliverable bad-pr-task --pr "https://github.com/example/repo/pull/99" \
+  || fail "a valid retain-deliverable retry after an invalid PR URL must succeed"
+assert_equals "https://github.com/example/repo/pull/99" \
+  "$(jq -r '.entries["bad-pr-task"].retained_deliverable.value // ""' "$HOME_DIR/data/hold-ledger.json")" \
+  "valid retry after refused retain-deliverable did not record the PR URL"
 
 echo "ok: fm-captain-hold-e2e"

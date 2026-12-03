@@ -480,8 +480,7 @@ current_pr_url_in_file_to() {  # <file> <out-var>
 }
 
 backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
-  local backlog=${1:-$BACKLOG} ledger_file parsed
-  local -a ledger_args=()
+  local backlog=${1:-$BACKLOG} ledger_dir ledger_file parsed
   if [ ! -f "$backlog" ]; then
     jq -n --arg path "$backlog" '{path:$path,present:false,records:[]}'
     return 0
@@ -638,25 +637,23 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
           .captain_drop = any(.body_lines[]?; . == "dropped" or . == "Deliverable of the finished work: dropped")
         else . end)
   ' < "$backlog") || return $?
+  ledger_dir=$(dirname "$backlog")
+  ledger_file="$ledger_dir/hold-ledger.json"
   case "$parsed" in
     *fm-hold-v1:*)
-      parsed=$(printf '%s\n' "$parsed" | python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons json) || return $?
+      parsed=$(printf '%s\n' "$parsed" | FM_HOME="${FM_HOME:-$(dirname "$ledger_dir")}" FM_DATA_OVERRIDE="$ledger_dir" \
+        python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons json) || return $?
+      ;;
+    *)
+      if [ -e "$ledger_file" ] || [ -L "$ledger_file" ]; then
+        parsed=$(printf '%s\n' "$parsed" | FM_HOME="${FM_HOME:-$(dirname "$ledger_dir")}" FM_DATA_OVERRIDE="$ledger_dir" \
+          python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons json) || return $?
+      fi
       ;;
   esac
-  ledger_file="$(dirname "$backlog")/hold-ledger.json"
-  if [ ! -e "$ledger_file" ] && [ ! -L "$ledger_file" ]; then
-    ledger_args=(--argjson ledger '[{"entries":{}}]')
-  elif [ -f "$ledger_file" ] && [ ! -L "$ledger_file" ] && [ -r "$ledger_file" ] \
-    && jq -e '.schema == "fm-hold-ledger.v1" and (.entries | type == "object")' "$ledger_file" >/dev/null 2>&1; then
-    ledger_args=(--slurpfile ledger "$ledger_file")
-  else
-    echo "fm-fleet-snapshot: hold ledger cannot be read and validated: $ledger_file" >&2
-    return 1
-  fi
 
   printf '%s\n' "$parsed" | jq --arg today "$SNAPSHOT_TODAY" --arg now "$SNAPSHOT_NOW" \
-    --argjson age_days "$FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS" \
-    "${ledger_args[@]}" '
+    --argjson age_days "$FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS" '
     def timestamp_epoch($d):
       if ($d | type) != "string" then null
       elif ($d | test("T")) then try ($d | fromdateiso8601) catch null
@@ -666,27 +663,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
       | (timestamp_epoch($to)) as $b
       | if $a == null or $b == null then null
         else (($b - $a) / 86400 | floor) end;
-    ($ledger[0].entries // {}) as $ledger_entries
-    | .records |= map(
-        if .structured then
-          ($ledger_entries[.id] // null) as $le
-          | if $le == null then .
-            else
-              (if .hold_kind == "captain" then
-                 if ($le.active // false) then
-                   .hold_set = ($le.hold_set // .hold_set)
-                   | .hold_reason = (if ($le.reason // "") != "" then $le.reason else .hold_reason end)
-                   | .hold_until = (if ($le | has("until")) then $le.until else .hold_until end)
-                 elif .state == "done" then
-                   .hold_set = ($le.hold_set // .hold_set)
-                   | .hold_reason = (if ($le.reason // "") != "" then $le.reason else .hold_reason end)
-                 else . end
-               else . end)
-              | .captain_drop = ((.captain_drop // false)
-                  or ($le.retained_deliverable != null and $le.retained_deliverable.kind == "dropped"))
-            end
-        else . end)
-    | .records as $records
+    .records as $records
     | (reduce ($records[] | select(.structured)) as $record ({};
          .[$record.id] = ((.[$record.id] // true) and ($record.state == "done")))) as $resolved_ids
     | .records |= map(
