@@ -384,7 +384,7 @@ case "\$*" in
     printf '{"ok":true,"result":{"type":"pane_process_info","process_info":{"pane_id":"$pane","shell_pid":$shell_pid,"foreground_process_group_id":$shell_pid,"foreground_processes":[{"pid":$shell_pid,"name":"bash","argv0":"bash"}]}}}\n' ;;
   *pane\ close*) : > "$sdir/closed"; printf '{"ok":true}\n' ;;
   *session\ list*) printf '{"sessions":[{"name":"fm","running":true,"socket_path":"$sdir/herdr.sock"}]}\n' ;;
-  *workspace\ list*) [ ! -f "$sdir/job-during-close" ] || : > "$sdir/busy"; exit 1 ;;
+  *workspace\ list*) [ ! -f "$sdir/job-during-close" ] || : > "$sdir/busy"; [ ! -x "$sdir/on-close-plan" ] || "$sdir/on-close-plan"; exit 1 ;;
   *agent\ get*) printf '{"ok":false,"error":{"code":"agent_not_found"}}\n'; exit 1 ;;
 esac
 exit 0
@@ -534,4 +534,37 @@ SH
   printf 'task=t-mp\ngen=g1\nspawn_gen=sg-mp\nwindow=fmses:fm-t-mp\nstage=pane-closed\nts=%s\n' "$OLD" > "$mp_home/state/t-mp.janitor-exit"
   j_merge_marker "$mp_home" t-mp acme/w 77
   printf '%s\t%s\t%s\t%s\n' "$mp_home" "$mp_pool" "$mp_copy" "$mp_w"
+}
+
+# mk_exited_herdr <home> <id> <pane>: an exited Herdr worker with bound receipts.
+mk_exited_herdr() {
+  local home=$1 id=$2 pane=$3 pair
+  pair=$(j_git_worktree "$home" "p-$id" "b-$id")
+  j_mk_task "$home" "$id" ship none "done [at=$OLD]: PR https://github.com/acme/w/pull/1" -- \
+    "project=${pair%%$'\t'*}" "worktree=${pair#*$'\t'}" "branch=b-$id" "pr=https://github.com/acme/w/pull/1" \
+    "backend=herdr" "window=fm:$pane" "endpoint_task_id=$id" "herdr_session=fm" \
+    "herdr_workspace_id=ws-1" "herdr_tab_id=tab-1" "herdr_pane_id=$pane"
+  sed -i.bak '/^busy_gen=/d' "$home/state/$id.meta"
+  printf 'gen=g1\n' > "$home/state/$id.control-exit"
+  printf 'task=%s\ngen=g1\nspawn_gen=sg-%s\nwindow=fm:%s\nstage=exited\nts=%s\n' "$id" "$id" "$pane" "$OLD" \
+    > "$home/state/$id.janitor-exit"
+}
+
+nm_scan() {
+  env -u NM_HOME HOME="$1" FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" FM_DATA_OVERRIDE="$1/data" "$REAP" janitor-scan
+}
+
+# A FM_PYTHON_BIN stand-in that runs the isolated state.sqlite reader behind the
+# fault injection in $FM_TEST_PY_PRELUDE.
+j_python_wrapper() {  # <path>
+  cat > "$1" <<'SH'
+#!/bin/sh
+if [ "${1:-} ${2:-}" = "-I -" ]; then
+  shift 2
+  { cat "$FM_TEST_PY_PRELUDE"; cat; } | python3 -I - "$@"
+  exit
+fi
+exec python3 "$@"
+SH
+  chmod +x "$1"
 }

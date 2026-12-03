@@ -19,20 +19,6 @@ guards_cleanup() {
 }
 trap guards_cleanup EXIT
 
-# mk_exited_herdr <home> <id> <pane>: an exited Herdr worker with bound receipts.
-mk_exited_herdr() {
-  local home=$1 id=$2 pane=$3 pair
-  pair=$(j_git_worktree "$home" "p-$id" "b-$id")
-  j_mk_task "$home" "$id" ship none "done [at=$OLD]: PR https://github.com/acme/w/pull/1" -- \
-    "project=${pair%%$'\t'*}" "worktree=${pair#*$'\t'}" "branch=b-$id" "pr=https://github.com/acme/w/pull/1" \
-    "backend=herdr" "window=fm:$pane" "endpoint_task_id=$id" "herdr_session=fm" \
-    "herdr_workspace_id=ws-1" "herdr_tab_id=tab-1" "herdr_pane_id=$pane"
-  sed -i.bak '/^busy_gen=/d' "$home/state/$id.meta"
-  printf 'gen=g1\n' > "$home/state/$id.control-exit"
-  printf 'task=%s\ngen=g1\nspawn_gen=sg-%s\nwindow=fm:%s\nstage=exited\nts=%s\n' "$id" "$id" "$pane" "$OLD" \
-    > "$home/state/$id.janitor-exit"
-}
-
 test_herdr_pane_closure_and_foreign_lease_isolation() {
   local home spid out
   home=$(j_make_home herdr)
@@ -469,10 +455,6 @@ SH
 }
 
 # nm_scan <home>: a janitor-scan that reads the home's own no-mistakes database.
-nm_scan() {
-  env -u NM_HOME HOME="$1" FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" FM_DATA_OVERRIDE="$1/data" "$REAP" janitor-scan
-}
-
 test_detached_scout_is_eligible_unless_a_run_owns_its_worktree() {
   local home pair proj wt db out id kind
   home=$(j_make_home detached)
@@ -656,41 +638,36 @@ SH
 }
 
 test_sidecarless_sqlite_read_fails_closed_when_the_store_changes() {
-  local home pair proj wt db out hook
+  local home pair proj wt db out
   home=$(j_make_home sidecarless)
   db="$home/.no-mistakes/state.sqlite"
-  mkdir -p "$home/.no-mistakes"
-  hook="$home/pyhook"
-  mkdir -p "$hook"
-  cat > "$hook/sitecustomize.py" <<'PYHOOK'
+  mkdir -p "$home/.no-mistakes" "$home/shadow"
+  j_python_wrapper "$home/python"
+  cat > "$home/prelude.py" <<'PYHOOK'
 import os, sqlite3
 _connect = sqlite3.connect
 def connect(database, *args, **kwargs):
     conn = _connect(database, *args, **kwargs)
-    if "immutable=1" in str(database):
-        if os.environ.get("FM_TEST_NO_IMMUTABLE"):
-            raise sqlite3.OperationalError("immutable refused")
-        if os.environ.get("FM_TEST_SIDECAR"):
-            open(os.environ["FM_TEST_SIDECAR"], "w").close()
+    if "immutable=1" in str(database) and os.environ.get("FM_TEST_SIDECAR"):
+        open(os.environ["FM_TEST_SIDECAR"], "w").close()
     return conn
 sqlite3.connect = connect
 PYHOOK
+  printf 'open(%s, "w").close()\n' "'$home/shadowed'" > "$home/shadow/sqlite3.py"
   pair=$(j_git_worktree "$home" p-sc b-sc)
   proj=${pair%%$'\t'*} wt=${pair#*$'\t'}
   j_mk_task "$home" t-sc ship idle "done [at=$OLD]: finished" -- "project=$proj" "worktree=$wt" "branch=b-sc"
   j_seed_nm_sqlite "$db" /other/repo /other/wt b-sc running NULL 0 "" NULL "" '[{"step":"ci","status":"running"}]'
 
-  out=$(PYTHONPATH="$hook" nm_scan "$home") || fail "control scan failed: $out"
+  out=$(PYTHONPATH="$home/shadow" nm_scan "$home") || fail "shadowed scan failed: $out"
   j_expect_class "$out" t-sc janitor-exit "an unchanged sidecar-less store is read"
+  assert_absent "$home/shadowed" "the reader must not import caller modules"
 
-  out=$(PYTHONPATH="$hook" FM_TEST_SIDECAR="$db-wal" nm_scan "$home") || fail "sidecar scan failed: $out"
+  out=$(FM_PYTHON_BIN="$home/python" FM_TEST_PY_PRELUDE="$home/prelude.py" FM_TEST_SIDECAR="$db-wal" nm_scan "$home") \
+    || fail "sidecar scan failed: $out"
   j_expect_class "$out" t-sc janitor-keep "a write-ahead log appearing during the read keeps the task"
-  rm -f "$db-wal"
-
-  : > "$db-journal"
-  out=$(PYTHONPATH="$hook" FM_TEST_NO_IMMUTABLE=1 nm_scan "$home") || fail "journal scan failed: $out"
-  j_expect_class "$out" t-sc janitor-exit "a rollback journal beside the store is never read as immutable"
-  pass "a sidecar-less state.sqlite read is rejected when the store changes and never immutable beside a journal"
+  assert_contains "$(j_row_detail "$out" t-sc)" "changed during the read" "kept for the concurrent change"
+  pass "an isolated sidecar-less state.sqlite read is rejected when the store changes"
 }
 
 test_automatic_herdr_exit_requires_the_recorded_launch_incarnation() {
@@ -829,18 +806,21 @@ test_symlinked_exit_receipts_refuse_before_lifecycle_input() {
     "project=${pair%%$'\t'*}" "worktree=$wt" "branch=b-ln" "window=fmln:fm-t-ln"
   j_spawn_tmux_claude "$home" t-ln "$wt" 0 0 fmln
   printf 'precious\n' > "$home/target"
-  for name in control-exit:1 control-exit:0 janitor-exit:1; do
-    ln -s "$home/target" "$home/state/t-ln.${name%:*}"
+  for name in control-exit:1 control-exit:0 janitor-exit:1 janitor-exit/dir:1; do
+    case "$name" in
+      */dir:*) mkdir "$home/state/t-ln.janitor-exit"; name=janitor-exit:1 ;;
+      *) ln -s "$home/target" "$home/state/t-ln.${name%:*}" ;;
+    esac
     rc=0
     out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
       FM_DATA_OVERRIDE="$home/data" FM_IDLE_JANITOR_ADMISSION="${name#*:}" "$ROOT/bin/fm-control.sh" t-ln exit 2>&1) || rc=$?
     [ "$rc" -ne 0 ] || fail "a symlinked $name receipt must refuse: $out"
-    assert_contains "$out" "is a symlink" "refused for the symlinked $name receipt"
+    assert_contains "$out" "not a regular file" "refused for the unusable $name receipt"
     [ "$(cat "$home/target")" = precious ] || fail "the symlink target of $name was overwritten"
     assert_not_contains "$("$J_TMUX_SHIM/tmux" capture-pane -p -t fmln:fm-t-ln)" "/exit" "nothing typed for $name"
-    rm "$home/state/t-ln.${name%:*}"
+    rm -d "$home/state/t-ln.${name%:*}"
   done
-  pass "a pre-existing symlinked exit receipt refuses before any lifecycle input"
+  pass "a symlinked or directory exit receipt refuses before any lifecycle input"
 }
 
 test_fifo_ci_log_keeps_the_task_without_blocking() {

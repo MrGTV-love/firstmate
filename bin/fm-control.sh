@@ -1816,9 +1816,13 @@ control_exit_gen() {
   printf '%s' "${gen:--}"
 }
 
+exit_receipt_path_usable() {  # <path>
+  [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; }
+}
+
 write_control_exit_marker() {  # <gen>
   local marker=$STATE/$ID.control-exit tmp
-  [ ! -L "$marker" ] && [ ! -d "$marker" ] || return 1
+  exit_receipt_path_usable "$marker" || return 1
   tmp=$(mktemp "$STATE/.$ID.control-exit.XXXXXX") || return 1
   printf 'gen=%s\n' "$1" > "$tmp" && mv -f -- "$tmp" "$marker" && return 0
   rm -f -- "$tmp"
@@ -2220,25 +2224,6 @@ omp_idle_record_for_exit() {
   esac
 }
 
-janitor_status_lock_acquire() {  # <status-file>; holds descriptor 9 until released
-  local rc=0
-  [ -f "$1" ] && [ ! -L "$1" ] || return 1
-  exec 9<"$1" || return 1
-  perl -e 'use Fcntl qw(:flock); use Time::HiRes qw(sleep time);
-open(my $f, "<&=", 9) or exit 1;
-my @held = stat($f);
-my @path = lstat($ARGV[0]);
-exit 1 unless @path && !-l _ && $held[0] == $path[0] && $held[1] == $path[1];
-my $end = time + 2;
-until (flock($f, LOCK_EX | LOCK_NB)) { exit 76 if time >= $end; sleep 0.01 }' "$1" || rc=$?
-  [ "$rc" -eq 0 ] || exec 9<&-
-  return "$rc"
-}
-
-janitor_status_lock_release() {
-  exec 9<&-
-}
-
 # do_exit: stop the running agent, preserving endpoint and worktree. Prints
 # `already-stopped`, `endpoint-gone`, or `stopped`.
 do_exit() {
@@ -2314,7 +2299,8 @@ do_exit() {
   esac
   if [ "$VERB" = exit ]; then
     for marker in "$STATE/$ID.control-exit" "$STATE/$ID.janitor-exit"; do
-      [ ! -L "$marker" ] || die "task $ID's exit receipt $marker is a symlink; nothing was sent"
+      exit_receipt_path_usable "$marker" \
+        || die "task $ID's exit receipt $marker is a symlink or not a regular file; nothing was sent"
     done
   fi
   require_live_task_attribution alive \
@@ -2409,7 +2395,7 @@ do_exit() {
       || ! require_live_task_attribution alive; then
       die "REFUSED: janitor exit aborted because the live agent lost task attribution before submit"
     fi
-    janitor_status_lock_acquire "$STATE/$ID.status" || {
+    fm_janitor_status_lock_acquire "$STATE/$ID.status" || {
       janitor_rc=$?
       [ "$janitor_rc" -ne 76 ] || { echo "error: task $ID status log is locked by an active writer; no lifecycle input was sent" >&2; exit 76; }
       die "REFUSED: janitor exit aborted because the status log could not be locked"
@@ -2453,7 +2439,7 @@ do_exit() {
   fi
   verdict=$(fm_backend_send_text_submit "$BACKEND" "$T" "$cmd" "$EXIT_RETRIES" "$POLL" 1.2 "$LABEL" 9<&-) \
     || verdict=send-failed
-  janitor_status_lock_release
+  fm_janitor_status_lock_release
   if [ "$verdict" = send-failed ]; then
     [ "$VERB" != exit ] || rm -f -- "$STATE/$ID.control-exit"
     die "the exit command could not be sent to task $ID on $BACKEND"

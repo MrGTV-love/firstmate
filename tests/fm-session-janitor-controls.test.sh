@@ -431,7 +431,133 @@ orig_fm_janitor_verify_janitor_receipt() {  # <state> <id> <expected_gen> <expec
   assert_control_falsified dp_teardown_janitor_runtime check_dp_teardown_runtime
 }
 
+test_parked_or_unrecognized_runs_keep_the_task() {
+  local home pair proj wt db out status
+  home=$(j_make_home parked)
+  db="$home/.no-mistakes/state.sqlite"
+  mkdir -p "$home/.no-mistakes"
+  pair=$(j_git_worktree "$home" p-pk b-pk)
+  proj=${pair%%$'\t'*} wt=${pair#*$'\t'}
+  j_mk_task "$home" t-pk ship idle "done [at=$OLD]: finished" -- "project=$proj" "worktree=$wt" "branch=b-pk"
+  for status in awaiting_approval fix_review unheard_of completed; do
+    rm -f "$db"
+    j_seed_nm_sqlite "$db" "$proj" "$wt" b-pk "$status" NULL 0 "" NULL "" '[]'
+    out=$(nm_scan "$home") || fail "$status scan failed: $out"
+    case "$status" in
+      completed) j_expect_class "$out" t-pk janitor-exit "a settled run does not block release" ;;
+      *) j_expect_class "$out" t-pk janitor-keep "a $status run keeps the task" ;;
+    esac
+  done
+  pass "parked and unrecognized runs keep the task while a settled run does not"
+}
+
+test_state_sqlite_side_files_are_never_created_or_read_across_changes() {
+  local home pair proj wt db out holder
+  home=$(j_make_home sidefiles)
+  db="$home/.no-mistakes/state.sqlite"
+  mkdir -p "$home/.no-mistakes"
+  pair=$(j_git_worktree "$home" p-sf b-sf)
+  proj=${pair%%$'\t'*} wt=${pair#*$'\t'}
+  j_mk_task "$home" t-sf ship idle "done [at=$OLD]: finished" -- "project=$proj" "worktree=$wt" "branch=b-sf"
+  j_seed_nm_sqlite "$db" /other/repo /other/wt b-sf running NULL 0 "" NULL "" '[]'
+  python3 -I -c 'import sqlite3, sys
+c = sqlite3.connect(sys.argv[1]); c.execute("PRAGMA journal_mode=WAL"); c.close()' "$db"
+  rm -f "$db-wal" "$db-shm"
+
+  : > "$db-wal"
+  out=$(nm_scan "$home") || fail "lone -wal scan failed: $out"
+  j_expect_class "$out" t-sf janitor-keep "a -wal without -shm keeps the task"
+  assert_absent "$db-shm" "the read must not create a -shm file"
+  rm -f "$db-wal"
+  : > "$db-journal"
+  out=$(nm_scan "$home") || fail "journal scan failed: $out"
+  j_expect_class "$out" t-sf janitor-keep "a rollback journal keeps the task"
+  assert_absent "$db-shm" "the read must not create a -shm file beside a journal"
+  rm -f "$db-journal"
+
+  python3 -I -c 'import sqlite3, sys, time
+c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE held (v)"); c.commit()
+open(sys.argv[2], "w").close(); time.sleep(120)' "$db" "$home/held" &
+  holder=$!
+  fm_test_wait_until --while-alive "$holder" -- test -e "$home/held" || fail "WAL holder did not start"
+  out=$(nm_scan "$home") || fail "live WAL scan failed: $out"
+  j_expect_class "$out" t-sf janitor-exit "an unchanged live WAL store is read"
+
+  j_python_wrapper "$home/python"
+  cat > "$home/prelude.py" <<'PYHOOK'
+import os, sqlite3
+_connect = sqlite3.connect
+def connect(database, *args, **kwargs):
+    conn = _connect(database, *args, **kwargs)
+    writer = _connect(os.environ["FM_TEST_DB"])
+    writer.execute("INSERT INTO held VALUES (1)")
+    writer.commit()
+    writer.close()
+    return conn
+sqlite3.connect = connect
+PYHOOK
+  out=$(FM_PYTHON_BIN="$home/python" FM_TEST_PY_PRELUDE="$home/prelude.py" FM_TEST_DB="$db" nm_scan "$home") \
+    || fail "changing WAL scan failed: $out"
+  kill "$holder" 2>/dev/null || true
+  wait "$holder" 2>/dev/null || true
+  j_expect_class "$out" t-sf janitor-keep "a commit during the live WAL read keeps the task"
+  assert_contains "$(j_row_detail "$out" t-sf)" "changed during the read" "kept for the concurrent commit"
+  pass "state.sqlite side files are never created and a changing store is never read as idle"
+}
+
+test_stage2_holds_the_status_log_through_pane_closure() {
+  local mode home spid out holder
+  for mode in append raw contended; do
+    home=$(j_make_home "stage2-$mode")
+    mk_exited_herdr "$home" t-s2 p-2
+    spid=$(j_idle_shell "$home/shell.fifo") || fail "idle shell did not start"
+    j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-2 "$spid"
+    holder=
+    case "$mode" in
+      append) cat > "$home/hstate/on-close-plan" <<SH
+#!/bin/sh
+[ -f "$home/append.rc" ] && exit 0
+rc=0
+"$ROOT/bin/fm-status-append.sh" "$home/state/t-s2.status" "needs-decision [at=$NOW]: late" >/dev/null 2>&1 || rc=\$?
+printf '%s\n' "\$rc" > "$home/append.rc"
+SH
+        ;;
+      raw) cat > "$home/hstate/on-close-plan" <<SH
+#!/bin/sh
+printf 'needs-decision [at=$NOW]: late\n' >> "$home/state/t-s2.status"
+SH
+        ;;
+      contended)
+        perl -e 'use Fcntl qw(:flock); open(my $f, "<", $ARGV[0]) or die; flock($f, LOCK_EX) or die; open(my $r, ">", $ARGV[1]) or die; close $r; sleep 120' \
+          "$home/state/t-s2.status" "$home/locked" &
+        holder=$!
+        fm_test_wait_until --while-alive "$holder" -- test -e "$home/locked" || fail "status lock holder did not start"
+        ;;
+    esac
+    [ ! -f "$home/hstate/on-close-plan" ] || chmod +x "$home/hstate/on-close-plan"
+    out=$(PATH="$home/hbin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+      "$REAP" reap) || fail "$mode reap failed: $out"
+    [ -z "$holder" ] || { kill "$holder" 2>/dev/null || true; }
+    kill -KILL "$spid" 2>/dev/null || true
+    case "$mode" in
+      append)
+        [ "$(cat "$home/append.rc")" = 75 ] || fail "a status append during closure must be held off: $out"
+        assert_present "$home/hstate/closed" "the pane closes while the status writer is held off: $out"
+        ;;
+      raw) assert_absent "$home/hstate/closed" "a status event written during closure vetoes the close: $out" ;;
+      contended)
+        j_expect_class "$out" t-s2 janitor-lock-skipped "a contended status log is a retryable skip"
+        assert_absent "$home/hstate/closed" "a contended status log leaves the pane open"
+        ;;
+    esac
+  done
+  pass "Stage 2 holds and rechecks the status log through pane closure"
+}
+
 janitor_controls_cases=(
+test_parked_or_unrecognized_runs_keep_the_task
+test_state_sqlite_side_files_are_never_created_or_read_across_changes
+test_stage2_holds_the_status_log_through_pane_closure
 test_all_janitor_sensitivity_controls
 )
 

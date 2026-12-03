@@ -210,7 +210,7 @@ except OSError:
     return 2
   fi
   common_dir=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-  out=$("$py_bin" - "$db" "$wt" "$common_dir" "$branch" "$meta_project" <<'PY' 2>&1
+  out=$("$py_bin" -I - "$db" "$wt" "$common_dir" "$branch" "$meta_project" <<'PY' 2>&1
 import os
 import re
 import sqlite3
@@ -289,7 +289,7 @@ def read_ci_log_markers(log_path):
 
 def connect(query):
     # measured: value=2 date=2026-12-02 host=Mac-Studio.local margin=354.8x (10 live state.sqlite mode=ro schema, repos, and runs reads: p50 3.558ms, max 5.638ms)
-    return sqlite3.connect(Path(db_path).absolute().as_uri() + query, uri=True, timeout=2)
+    return sqlite3.connect(Path(db_path).absolute().as_uri() + query, uri=True, timeout=2, isolation_level=None)
 
 def store_sig():
     st = os.stat(db_path)
@@ -298,10 +298,13 @@ def store_sig():
         header = os.read(fd, 100)
     finally:
         os.close(fd)
-    return (st.st_ino, st.st_mtime_ns, st.st_size, header)
+    sides = sidecar_stats()
+    wal = sides.get("-wal")
+    wal_sig = (wal.st_ino, wal.st_mtime_ns, wal.st_size) if wal else None
+    return (st.st_ino, st.st_mtime_ns, st.st_size, header, tuple(sorted(sides)), wal_sig)
 
-def sidecars_present():
-    present = False
+def sidecar_stats():
+    found = {}
     for side in ("-wal", "-shm", "-journal"):
         try:
             side_st = os.lstat(db_path + side)
@@ -310,17 +313,19 @@ def sidecars_present():
         if not stat.S_ISREG(side_st.st_mode):
             print(f"nm-unreadable: {db_path}{side} is symlinked or not a regular file")
             sys.exit(2)
-        present = True
-    return present
+        found[side] = side_st
+    return found
 
 conn = None
-immutable = False
 before_sig = None
 try:
-    immutable = not sidecars_present()
-    if immutable:
-        before_sig = store_sig()
-    conn = connect("?mode=ro&immutable=1" if immutable else "?mode=ro")
+    before_sig = store_sig()
+    sides = before_sig[4]
+    if sides not in ((), ("-shm", "-wal")):
+        print(f"nm-unreadable: {db_path} side files {' '.join(sides)} cannot be read without writing")
+        sys.exit(2)
+    conn = connect("?mode=ro" if sides else "?mode=ro&immutable=1")
+    conn.execute("BEGIN")
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     conn.row_factory = sqlite3.Row
     for req in ("repos", "runs", "step_results"):
@@ -349,7 +354,7 @@ try:
 
     live_rows = conn.execute(
         f"SELECT id, repo_id, branch, status, worktree_dir, ci_ready_at, {no_ci_col}, ci_rerun_state, awaiting_agent_since, pr_url "
-        "FROM runs WHERE status IN ('pending', 'running', 'fixing', 'ci')"
+        "FROM runs WHERE COALESCE(status, '') NOT IN ('completed', 'failed', 'cancelled', 'ci_monitor_interrupted')"
     ).fetchall()
 
     wt_canon = real(wt)
@@ -431,13 +436,13 @@ except OSError as exc:
 finally:
     if conn is not None:
         conn.close()
-    if immutable:
+    if before_sig is not None:
         try:
-            changed = sidecars_present() or store_sig() != before_sig
+            changed = store_sig() != before_sig
         except OSError:
             changed = True
         if changed:
-            print("nm-unreadable: state.sqlite changed during a sidecar-less read")
+            print("nm-unreadable: state.sqlite changed during the read")
             sys.exit(2)
 PY
 ) || rc=$?
@@ -878,6 +883,31 @@ fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
   return 0
 }
 
+fm_janitor_status_lock_acquire() {  # <status-file>; holds descriptor 9 until released
+  local rc=0
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  exec 9<"$1" || return 1
+  perl -e 'use Fcntl qw(:flock); use Time::HiRes qw(sleep time);
+open(my $f, "<&=", 9) or exit 1;
+my @held = stat($f);
+my @path = lstat($ARGV[0]);
+exit 1 unless @path && !-l _ && $held[0] == $path[0] && $held[1] == $path[1];
+my $end = time + 2;
+until (flock($f, LOCK_EX | LOCK_NB)) { exit 76 if time >= $end; sleep 0.01 }' "$1" || rc=$?
+  [ "$rc" -eq 0 ] || exec 9<&-
+  return "$rc"
+}
+
+fm_janitor_status_lock_release() {
+  exec 9<&-
+}
+
+fm_janitor_close_proof() {  # <status-file> <status-line> <backend> <target> <meta>
+  [ "$(last_status_line "$1")" = "$2" ] || return 1
+  shift 2
+  fm_janitor_endpoint_shell_only "$@"
+}
+
 fm_janitor_close_pane_safe() {  # <home> <state> <data> <id>
   local out rc=0
   out=$(_fm_janitor_close_pane_guarded "$@" && printf '\n%s\t%s' "$FM_JANITOR_ACTION_CLASS" "$FM_JANITOR_ACTION_DETAIL") || rc=$?
@@ -897,7 +927,7 @@ fm_janitor_close_pane_safe() {  # <home> <state> <data> <id>
 _fm_janitor_close_pane_guarded() {  # <home> <state> <data> <id>
   local home=$1 state=$2 data=$3 id=$4
   local meta="$state/$id.meta" lock_ctrl="$state/.control-$id.lock" lock_meta='' lease_held=0
-  local backend target wt ce_gen sg rc=0 lock_pane=''
+  local backend target wt ce_gen sg rc=0 lock_pane='' status="$state/$id.status" status_line=''
   FM_JANITOR_ACTION_CLASS=janitor-keep
   FM_JANITOR_ACTION_DETAIL=
 
@@ -916,6 +946,7 @@ _fm_janitor_close_pane_guarded() {  # <home> <state> <data> <id>
   lease_held=1
 
   _janitor_close_unlock() {
+    fm_janitor_status_lock_release
     [ -z "$lock_pane" ] || fm_lock_release "$lock_pane" || true
     [ -z "$lock_meta" ] || fm_lock_release "$lock_meta" || true
     fm_lock_release "$lock_ctrl" || true
@@ -936,7 +967,21 @@ _fm_janitor_close_pane_guarded() {  # <home> <state> <data> <id>
     return 0
   fi
 
-  fm_janitor_classify "$home" "$state" "$data" "$id" close-pane
+  rc=0
+  fm_janitor_status_lock_acquire "$status" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    _janitor_close_unlock
+    FM_JANITOR_ACTION_CLASS=janitor-keep
+    FM_JANITOR_ACTION_DETAIL="status log could not be locked"
+    [ "$rc" -ne 76 ] || {
+      FM_JANITOR_ACTION_CLASS=janitor-lock-skipped
+      FM_JANITOR_ACTION_DETAIL="status log lock busy"
+    }
+    return 0
+  fi
+  status_line=$(last_status_line "$status")
+
+  fm_janitor_classify "$home" "$state" "$data" "$id" close-pane 9<&-
   if [ "$JANITOR_CLASS" = janitor-already-exited ]; then
     ce_gen=$(fm_janitor_kv_get "$state/$id.control-exit" gen) || ce_gen=
     sg=$(fm_meta_get "$meta" spawn_gen)
@@ -975,14 +1020,14 @@ _fm_janitor_close_pane_guarded() {  # <home> <state> <data> <id>
     FM_JANITOR_ACTION_DETAIL="herdr presentation lock busy or unavailable"
     return 0
   fi
-  if ! fm_janitor_endpoint_shell_only "$backend" "$target" "$meta"; then
+  if ! fm_janitor_close_proof "$status" "$status_line" "$backend" "$target" "$meta" 9<&-; then
     _janitor_close_unlock
     FM_JANITOR_ACTION_CLASS=janitor-keep
-    FM_JANITOR_ACTION_DETAIL="endpoint failed final shell-only check"
+    FM_JANITOR_ACTION_DETAIL="task status or endpoint failed the final shell-only check"
     return 0
   fi
   fm_backend_herdr_kill_serialized "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" \
-    fm_janitor_endpoint_shell_only "$backend" "$target" "$meta" >/dev/null 2>&1 || true
+    fm_janitor_close_proof "$status" "$status_line" "$backend" "$target" "$meta" >/dev/null 2>&1 9<&- || true
   if fm_janitor_endpoint_gone_readonly "$backend" "$target" "$wt"; then
     fm_janitor_write_exit_record "$state" "$id" "$ce_gen" "$sg" "$target" pane-closed || true
     _janitor_close_unlock
