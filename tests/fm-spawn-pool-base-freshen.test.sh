@@ -775,6 +775,7 @@ test_named_base_branch_starts_from_that_branch() {
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$CASE_DIR/prepush.log" > "$CASE_DIR/prepush-bin/pre-commit"
   printf '#!/usr/bin/env bash\nexit 1\n' > "$CASE_DIR/prepush-bin/uv"
   chmod +x "$CASE_DIR/prepush-bin/pre-commit" "$CASE_DIR/prepush-bin/uv"
+  # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
   preflight=$(sed -n 's/^1\. Run `\(.*fm-prepush-check\.sh.*\)` in this worktree.*/\1/p' "$HOME_DIR/data/$id/launch-brief.md")
   [ -n "$preflight" ] || fail "the launch brief emitted no preflight command"
   out=$(cd "$POOL_DIR" && PATH="$CASE_DIR/prepush-bin:$PATH" bash -c "$preflight" 2>&1)
