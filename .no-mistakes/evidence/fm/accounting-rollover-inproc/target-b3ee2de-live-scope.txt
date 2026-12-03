@@ -1,0 +1,7 @@
+=== E. host-wide state root
+default: rc 0 running db dirs ['fmhome/state/github-accounting'] | prior per-home file kept: True
+HOST_SCOPE=1: rc 0 running db dirs ['home/.local/state/firstmate/github-accounting'] | prior per-home file kept: True
+HOST_SCOPE=1 + XDG: rc 0 running db dirs ['xdg/firstmate/github-accounting'] | prior per-home file kept: True
+HOST_SCOPE=1 + empty override: rc 0 running db dirs ['home/.local/state/firstmate/github-accounting'] | prior per-home file kept: True
+HOST_SCOPE=1 + override: rc 0 running db dirs ['ovr/github-accounting'] | prior per-home file kept: True
+HOST_SCOPE=0: rc 0 running db dirs ['fmhome/state/github-accounting'] | prior per-home file kept: True

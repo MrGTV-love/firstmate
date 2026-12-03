@@ -1,0 +1,6 @@
+standalone status while watcher runs: {"state": "running", "pid": 84616, "run_id": "91bb48f6d0c14efa96c999a810d34f79", "started_at": 1796266807.954685, "code_sha256": "9de99e4eb6b364b8a8301cfa982e53c88d5a89730469ea5b4f3c3e38da410794"}
+per-home state/github-accounting exists: no
+same owner after more cycles: yes
+after SIGKILL, watcher recovered: {"state": "running", "pid": 16713, "run_id": "97daf429da5f46d6977baf10fededf8d", "started_at": 1796266830.557345, "code_sha256": "9de99e4eb6b364b8a8301cfa982e53c88d5a89730469ea5b4f3c3e38da410794"}
+watcher alive: yes; watch.err bytes:        0
+{"state": "stopped"}

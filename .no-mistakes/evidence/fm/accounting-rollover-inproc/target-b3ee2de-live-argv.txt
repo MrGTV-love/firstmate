@@ -1,0 +1,8 @@
+=== B. argv edges through the native scan
+200 kB argv: recorded True (['sh', 'gh', 'pr', 'list'], 206, 'darwin-kern-procargs2')
+700 kB argv: recorded True (['sh', 'gh', 'pr', 'list'], 13, 'darwin-kern-procargs2')
+caller ['sh', 'gh', 'api', 'rate_limit'] | parent argv recorded []
+caller ['sh', 'gh', 'issue', 'list'] | parent argv recorded []
+caller ['sh', 'gh', 'api', 'rate_limit'] | parent argv recorded []
+caller ['sh', 'gh', 'issue', 'list'] | parent argv recorded []
+env values leaked: False | AAA_SECRET name present: False

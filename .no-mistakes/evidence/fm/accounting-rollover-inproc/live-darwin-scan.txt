@@ -1,0 +1,28 @@
+--- native darwin default
+start rc 0
+stop rc 0 status {'state': 'stopped'}
+process row argv: ['sh', 'gh', 'pr', 'list', '--body', '[REDACTED]'] | argv_source: darwin-kern-procargs2 | ancestors: 8 root
+secret leaked? body: False env: False
+process_end rows for caller: 1
+quota first: [('observed', {'limit': 5000, 'remaining': 4999, 'reset': 1794000000, 'used': 1})]
+--- FM_GITHUB_ACCOUNTING_FORCE_PS=1
+start rc 0
+stop rc 0 status {'state': 'stopped'}
+process row argv: ['sh', 'gh', 'pr', 'list', '--body', '[REDACTED]'] | argv_source: ps-command-line-projection | ancestors: 7 root
+secret leaked? body: False env: False
+process_end rows for caller: 1
+quota first: [('observed', {'limit': 5000, 'remaining': 4999, 'reset': 1794000000, 'used': 1})]
+--- custom ps first on PATH
+start rc 0
+stop rc 0 status {'state': 'stopped'}
+process row argv: ['sh', 'gh', 'pr', 'list', '--body', '[REDACTED]'] | argv_source: ps-command-line-projection | ancestors: 7 root
+secret leaked? body: False env: False
+process_end rows for caller: 1
+quota first: [('observed', {'limit': 5000, 'remaining': 4999, 'reset': 1794000000, 'used': 1})]
+--- FM_GITHUB_ACCOUNTING_FORCE_PS=0
+start rc 0
+stop rc 0 status {'state': 'stopped'}
+process row argv: ['sh', 'gh', 'pr', 'list', '--body', '[REDACTED]'] | argv_source: darwin-kern-procargs2 | ancestors: 8 root
+secret leaked? body: False env: False
+process_end rows for caller: 1
+quota first: [('observed', {'limit': 5000, 'remaining': 4999, 'reset': 1794000000, 'used': 1})]

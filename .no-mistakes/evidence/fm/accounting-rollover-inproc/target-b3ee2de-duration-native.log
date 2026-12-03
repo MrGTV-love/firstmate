@@ -1,0 +1,50 @@
+ok - an idle tree stops at its limit
+ok - the idle tree was sampled without a ps start while it lived
+ok - a tree that burns CPU is not stopped
+ok - the busy tree was sampled without a ps start while it lived
+ok - control: with the reader off the idle tree still stops
+ok - control: with the reader off every sample starts ps
+ok - control: with the reader off a busy tree is not stopped
+ok - a member that cannot be read sends the sample to ps
+ok - the tree with an unreadable member still stops at its limit
+ok - a busy tree with an unreadable member is not stopped
+ok - a table read that is not whole sends the sample to ps
+ok - the idle tree still stops after a torn table read
+ok - a busy tree is not stopped after a torn table read
+ok - a helper that cannot be loaded sends the sample to ps
+ok - the idle tree still stops without the helper
+ok - a busy tree is not stopped without the helper
+ok - a zombie member sends the sample to ps
+ok - the tree with a zombie member still stops at its limit
+ok - a silent tree under run --max-silent-seconds stops at its limit
+ok - the sampler thread sampled it without a ps start while it lived
+ok - control: with the reader off the silent tree still stops at its limit
+ok - control: with the reader off the sampler thread starts ps for every sample
+ok - an unreadable member sends the sampler thread to ps
+ok - the silent tree with an unreadable member still stops at its limit
+ok - progress-check proves an idle tree made no progress
+ok - progress-check sampled the idle tree without a ps start
+ok - control: with the reader off progress-check gives the same verdict
+ok - control: with the reader off progress-check starts ps
+ok - progress-check proves an idle tree with an unreadable member made no progress
+ok - progress-check sampled the idle tree with an unreadable member through ps
+ok - progress-check does not call a busy tree stalled
+ok - progress-check sampled the busy tree without a ps start
+ok - progress-check (off) does not call a busy tree stalled
+ok - progress-check (off) sampled the busy tree through ps
+ok - progress-check (unreadable) does not call a busy tree stalled
+ok - progress-check (unreadable) sampled the busy tree through ps
+ok - progress-check (partial) does not call a busy tree stalled
+ok - progress-check (partial) sampled the busy tree through ps
+ok - progress-check (loadfail) does not call a busy tree stalled
+ok - progress-check (loadfail) sampled the busy tree through ps
+ok - progress-check under a ps of the caller does not call a busy tree stalled
+ok - progress-check under a ps of the caller sampled the busy tree through ps
+ok - the spinning child outlived its busy cases
+ok - a ps of the caller first on PATH is asked for the sample
+ok - that ps ran
+ok - the idle tree still stops under that ps
+ok - a busy tree is not stopped under that ps
+ok - a link to the system ps keeps the sample in-process
+ok - the idle tree still stops under that link
+ok - in-process rows equal the ps rows for a live tree (equal)

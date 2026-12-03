@@ -1,0 +1,7 @@
+=== D. runtime owner.log bounding
+inflated to 243012
+trimmed by running owner after 15.2 s; size 32768 | newest kept: True | NULs: 0 | mode 0o600 | temps: []
+owner fd2: ['p47865', 'f2', 'G0x1000b;0x0', 'i2654059237', 'n/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.6ivd5j6rAZ/logs2/log-sk7uhh6n/state/github-accounting/owner.log'] | log inode 2654059237
+log swapped for symlink; owner exited after 14.8 s | victim size 100000
+start with symlinked owner.log rc 1 fm-github-accounting: operation unavailable (check owner status/state permissions) | victim size 100000
+start with FIFO owner.log rc 1 fm-github-accounting: operation unavailable (check owner status/state permissions)

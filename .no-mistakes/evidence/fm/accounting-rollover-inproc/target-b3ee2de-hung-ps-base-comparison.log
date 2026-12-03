@@ -1,0 +1,20 @@
+== base a563ff627, python3 Python 3.15.2
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/charlesabrooker/tmp/fm-github-accounting-test-rdjgx7kf/ps-pids' FAILED (errors=1) 
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/charlesabrooker/tmp/fm-github-accounting-test-u85ulrpi/ps-pids' FAILED (errors=1) 
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/charlesabrooker/tmp/fm-github-accounting-test-_hv7k7fz/ps-pids' FAILED (errors=1) 
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/charlesabrooker/tmp/fm-github-accounting-test-in8yfnkh/ps-pids' FAILED (errors=1) 
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/charlesabrooker/tmp/fm-github-accounting-test-19rj007n/ps-pids' FAILED (errors=1) 
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/charlesabrooker/tmp/fm-github-accounting-test-723xgsxp/ps-pids' FAILED (errors=1) 
+/opt/homebrew/bin/python3
+/usr/bin/python3
+/Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+/Users/charlesabrooker/.pyenv/shims/python3
+Python 3.9.6
+== target b3ee2de01 under /usr/bin/python3
+OK 
+OK 
+OK 
+OK 
+OK 
+OK 
+['_try_wait', '_wait', '_wait_kqueue', '_wait_pidfd', 'wait']

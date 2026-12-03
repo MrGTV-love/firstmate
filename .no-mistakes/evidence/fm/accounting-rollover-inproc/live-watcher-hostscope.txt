@@ -1,0 +1,4 @@
+status (standalone, host scope): {"state": "running", "pid": 62044, "run_id": "b3fe734b78c94011927ec687aa5306dc", "started_at": 1796265506.915061, "code_sha256": "9de99e4eb6b364b8a8301cfa982e53c88d5a89730469ea5b4f3c3e38da410794"}
+per-home state/github-accounting exists: no
+wake queue bytes: 0
+stop: {"state": "stopped"}

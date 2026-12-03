@@ -1,0 +1,37 @@
+=== A. code rollover
+started pid 60339 code_sha256 9de99e4eb6b364b8
+start again, unchanged code -> same owner: True
+helper edited; owner exited by itself after 14.9 s
+owner rows: ['start', 'code-rollover']
+new owner digest differs: True
+start right after main-script edit rc 0 | replaced owner: True | old pid alive: False | digest differs: True
+replacement still running after a quota tick: True
+=== B. live lock holder without code_sha256 is preserved
+start rc 0 {"state": "running", "pid": 60240, "run_id": "legacy"} | stop marker written: False
+=== C. runtime owner.log bounding
+owner fd2 before: p81411 f2 G0xb;0x0 i2653008803 n/private/tmp/fmacct-log-hdfn6ztm/state/github-accounting/owner.log | log inode 2653008803
+inflated to 240000
+trimmed by running owner after 14.1 s; size 32768
+newest line kept: True | NUL bytes: 0 | mode 0o600
+owner fd2 after: p81411 f2 G0x1000b;0x0 i2653013147 n/private/tmp/fmacct-log-hdfn6ztm/state/github-accounting/owner.log | log inode 2653013147
+same owner still running: True | temp files left: []
+log swapped for symlink; owner exited after 14.8 s
+victim size unchanged: True
+start with symlinked owner.log rc 1 fm-github-accounting: operation unavailable (check owner status/state permissions) | victim unchanged: True | state no owner
+start with FIFO owner.log rc 1 fm-github-accounting: operation unavailable (check owner status/state permissions)
+=== D. host-wide state root
+default (no HOST_SCOPE) -> rc 0 running db dirs: ['fmhome/state/github-accounting']
+HOST_SCOPE=1 -> rc 0 running db dirs: ['home/.local/state/firstmate/github-accounting']
+HOST_SCOPE=1 + XDG_STATE_HOME -> rc 0 running db dirs: ['xdg/firstmate/github-accounting']
+HOST_SCOPE=1 + empty FM_STATE_OVERRIDE -> rc 0 running db dirs: ['home/.local/state/firstmate/github-accounting']
+HOST_SCOPE=1 + FM_STATE_OVERRIDE -> rc 0 running db dirs: ['ovr/github-accounting']
+=== E. child cleanup at stop
+hung ps | spawned 2 | stop rc 0 in 0.11 s | survivors: []
+exited ps leader, descendant holds pipe | spawned 2 | stop rc 0 in 0.11 s | survivors: []
+ps closes pipes but stays alive | spawned 2 | stop rc 0 in 0.1 s | survivors: []
+=== F. argv edges through the native scan
+child of empty-argv0 parent: ['sh', 'gh', 'issue', 'list'] parent argv: []
+200k-argv caller: ['sh', 'gh', 'pr', 'list', '[REDACTED]'] darwin-kern-procargs2
+child of empty-argv0 parent: ['sh', 'gh', 'issue', 'list'] parent argv: []
+200k-argv caller: ['sh', 'gh', 'pr', 'list', '[REDACTED]'] darwin-kern-procargs2
+env leaked: False

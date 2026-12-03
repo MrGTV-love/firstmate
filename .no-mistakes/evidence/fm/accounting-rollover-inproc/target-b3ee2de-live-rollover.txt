@@ -1,0 +1,15 @@
+=== C. code-digest self-rollover
+started pid 71436 code_sha256 9de99e4eb6b364b8
+start again, unchanged code -> same owner: True
+unchanged code after a quota tick -> still same owner: True
+helper edited; owner exited by itself after 13.1 s
+owner rows: ['start', 'code-rollover']
+new owner digest differs: True
+start right after main edit rc 0 | replaced: True | old pid alive: False | digest differs: True
+replacement still running after a quota tick: True
+--- deploy churn racing start (main script and helper rewritten in a loop)
+start during churn rc 1 fm-github-accounting: operation unavailable (check owner status/state permissions) | status stopped
+owner loaded mid-churn code exited within 0.1 s after churn ended; last owner row: code-rollover
+fresh start after churn stays up: True
+--- live lock holder without code_sha256 is preserved
+start rc 0 {"state": "running", "pid": 91172, "run_id": "legacy"} | stop marker written: False | holder alive: True

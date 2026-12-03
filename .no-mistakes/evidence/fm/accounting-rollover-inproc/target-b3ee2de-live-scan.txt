@@ -1,0 +1,16 @@
+=== A. process scan source selection (real start/stop, real gh-named caller)
+-- system ps default: start rc 0 stop rc 0 {"state": "stopped"}
+   caller argv ['sh', 'gh', 'pr', 'list', '--body', '[REDACTED]'] | argv_source darwin-kern-procargs2 | ancestors 8 root
+   process_end rows 1 | quota ('observed', 1) | secrets leaked: body False env False | owner.log bytes 0
+-- FORCE_PS=0: start rc 0 stop rc 0 {"state": "stopped"}
+   caller argv ['sh', 'gh', 'pr', 'list', '--body', '[REDACTED]'] | argv_source darwin-kern-procargs2 | ancestors 8 root
+   process_end rows 1 | quota ('observed', 1) | secrets leaked: body False env False | owner.log bytes 0
+-- FORCE_PS=1: start rc 0 stop rc 0 {"state": "stopped"}
+   caller argv ['sh', 'gh', 'pr', 'list', '--body', '[REDACTED]'] | argv_source ps-command-line-projection | ancestors 7 root
+   process_end rows 1 | quota ('observed', 1) | secrets leaked: body False env False | owner.log bytes 0
+-- custom ps first on PATH: start rc 0 stop rc 0 {"state": "stopped"}
+   caller argv ['sh', 'gh', 'pr', 'list', '--body', '[REDACTED]'] | argv_source ps-command-line-projection | ancestors 7 root
+   process_end rows 1 | quota ('observed', 1) | secrets leaked: body False env False | owner.log bytes 0
+-- broken fm-proc-info.py: start rc 0 stop rc 0 {"state": "stopped"}
+   caller argv ['sh', 'gh', 'pr', 'list', '--body', '[REDACTED]'] | argv_source ps-command-line-projection | ancestors 7 root
+   process_end rows 1 | quota ('observed', 1) | secrets leaked: body False env False | owner.log bytes 181

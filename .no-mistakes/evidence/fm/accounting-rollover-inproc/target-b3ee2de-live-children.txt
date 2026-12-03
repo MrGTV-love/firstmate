@@ -1,0 +1,10 @@
+=== F. owned child cleanup at stop
+hung ps (proc helper ok): spawned 4 | stop rc 0 in 0.13 s | survivors []
+hung ps (proc helper broken): spawned 4 | stop rc 0 in 0.24 s | survivors []
+exited ps leader, descendant holds pipe (proc helper ok): spawned 4 | stop rc 0 in 0.12 s | survivors []
+exited ps leader, descendant holds pipe (proc helper broken): spawned 4 | stop rc 0 in 0.2 s | survivors []
+ps closes pipes but stays alive (proc helper ok): spawned 4 | stop rc 0 in 0.19 s | survivors []
+ps closes pipes but stays alive (proc helper broken): spawned 4 | stop rc 0 in 0.18 s | survivors []
+--- older fm-proc-info.py lacking tree_rows, hung quota request
+quota rows: [('unavailable', 'timeout'), ('unavailable', 'timeout'), ('unavailable', 'timeout')]
+owner.log: (empty)
