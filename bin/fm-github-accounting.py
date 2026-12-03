@@ -192,7 +192,7 @@ def private_root():
         raise RuntimeError("unsafe observer state directory")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(root, 0o700)
-    for name in ("owner.lock", "observations.sqlite", "stop", "observations.sqlite-journal"):
+    for name in ("owner.lock", "owner-log.lock", "observations.sqlite", "stop", "observations.sqlite-journal"):
         if (root / name).is_symlink():
             raise RuntimeError("unsafe observer state file")
     try:
@@ -249,25 +249,12 @@ class LockedStderr:
 
 
 def owner_log(root):
-    log_path = root / "owner.log"
-    try:
-        st = os.lstat(log_path)
-    except FileNotFoundError:
-        st = None
-    if st is not None and (stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode)):
-        raise RuntimeError("unsafe observer state file")
-    descriptor = os.open(log_path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    bound_owner_log(root)
+    descriptor = os.open(root / "owner.log", os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     try:
         os.fchmod(descriptor, 0o600)
-        fst = os.fstat(descriptor)
-        if not stat.S_ISREG(fst.st_mode):
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise RuntimeError("unsafe observer state file")
-        size = fst.st_size
-        if size > LOG_LIMIT:
-            newest = os.pread(descriptor, LOG_LIMIT // 2, size - LOG_LIMIT // 2)
-            os.ftruncate(descriptor, 0)
-            os.lseek(descriptor, 0, os.SEEK_SET)
-            write_all(descriptor, newest)
     except Exception:
         os.close(descriptor)
         raise
@@ -276,44 +263,46 @@ def owner_log(root):
 
 def bound_owner_log(root):
     log_path = root / "owner.log"
-    with _STDERR_LOCK:
-        try:
-            sys.stderr.flush()
-        except (OSError, ValueError, AttributeError):
-            pass
-        try:
-            st = os.lstat(log_path)
-        except FileNotFoundError:
-            return
-        if not stat.S_ISREG(st.st_mode):
-            raise RuntimeError("unsafe observer state file")
-        old = os.open(log_path, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK)
-        try:
-            opened = os.fstat(old)
-            if not stat.S_ISREG(opened.st_mode):
-                raise RuntimeError("unsafe observer state file")
-            cut = opened.st_size
-            if cut <= LOG_LIMIT:
-                return
-            temporary = root / f".owner.log.{uuid.uuid4().hex}"
-            new = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    with open_private(root / "owner-log.lock") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        with _STDERR_LOCK:
             try:
-                write_all(new, os.pread(old, LOG_LIMIT // 2, cut - LOG_LIMIT // 2))
-                current = os.lstat(log_path)
-                if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                sys.stderr.flush()
+            except (OSError, ValueError, AttributeError):
+                pass
+            try:
+                st = os.lstat(log_path)
+            except FileNotFoundError:
+                return
+            if not stat.S_ISREG(st.st_mode):
+                raise RuntimeError("unsafe observer state file")
+            old = os.open(log_path, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                opened = os.fstat(old)
+                if not stat.S_ISREG(opened.st_mode):
                     raise RuntimeError("unsafe observer state file")
-                stderr_linked = same_open_file(2, opened)
-                os.replace(temporary, log_path)
-                if stderr_linked:
-                    os.dup2(new, 2)
-                while late := os.pread(old, LOG_LIMIT, cut):
-                    write_all(new, late)
-                    cut += len(late)
+                cut = opened.st_size
+                if cut <= LOG_LIMIT:
+                    return
+                temporary = root / f".owner.log.{uuid.uuid4().hex}"
+                new = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+                try:
+                    write_all(new, os.pread(old, LOG_LIMIT // 2, cut - LOG_LIMIT // 2))
+                    current = os.lstat(log_path)
+                    if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                        raise RuntimeError("unsafe observer state file")
+                    stderr_linked = same_open_file(2, opened)
+                    os.replace(temporary, log_path)
+                    if stderr_linked:
+                        os.dup2(new, 2)
+                    while late := os.pread(old, LOG_LIMIT, cut):
+                        write_all(new, late)
+                        cut += len(late)
+                finally:
+                    os.close(new)
+                    temporary.unlink(missing_ok=True)
             finally:
-                os.close(new)
-                temporary.unlink(missing_ok=True)
-        finally:
-            os.close(old)
+                os.close(old)
 
 
 def file_sha256(path):
@@ -867,6 +856,9 @@ def run(root, duration=None, ready=None, *, process_source=None, expected_digest
             record(db, "owner", dict(metadata, action="start", process_interval=PROCESS_INTERVAL, quota_interval=QUOTA_INTERVAL))
             db.commit()
             if ready is not None:
+                if not rollover:
+                    latest = code_digest()
+                    rollover = loaded_code_is_stale() or bool(latest) and latest != startup_digest
                 os.write(ready, b"rollover\n" if rollover else b"ready\n")
                 os.close(ready)
                 ready = None

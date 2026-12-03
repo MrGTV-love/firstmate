@@ -1361,6 +1361,65 @@ g["run"](g["private_root"](),duration=60.0,process_source=source)
         self.assertEqual([row["action"] for row in owner_rows], ["start", "code-rollover"])
         self.assertNotIn("code_sha256", owner_rows[0])
 
+    def test_code_changed_during_database_setup_reports_rollover_not_ready(self):
+        owner_copy = self.copy_owner_bundle()
+        launcher = self.root / "change-during-setup.py"
+        launcher.write_text('''import os,runpy,sys
+owner=runpy.run_path(sys.argv[1])
+real=owner["database"]
+def database(root):
+    db=real(root)
+    with open(sys.argv[2],"a") as fh:
+        fh.write("\\n# changed-during-setup\\n")
+    return db
+owner["run"].__globals__["database"]=database
+read_fd,write_fd=os.pipe()
+owner["run"](owner["private_root"](),duration=60.0,ready=write_fd,process_source=lambda:{})
+print(os.read(read_fd,32).decode().strip())
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(owner_copy),
+                                str(owner_copy.with_name("fm-duration.py"))],
+                               env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertEqual(reply.stdout.strip(), "rollover")
+        self.assertEqual(self.records("owner")[-1]["action"], "code-rollover")
+
+    def test_concurrent_start_and_runtime_log_trims_keep_the_newest_bytes(self):
+        root = self.state / "github-accounting"
+        root.mkdir()
+        log = root / "owner.log"
+        launcher = self.root / "concurrent-trims.py"
+        launcher.write_text('''import os,runpy,sys,threading
+owner=runpy.run_path(sys.argv[1])
+root=owner["private_root"]()
+log=root/"owner.log"
+bad=[]
+def reopen():
+    for _ in range(30):
+        os.close(owner["owner_log"](root))
+def bound():
+    for _ in range(30):
+        owner["bound_owner_log"](root)
+def refill():
+    for _ in range(30):
+        fd=os.open(log,os.O_WRONLY|os.O_APPEND)
+        os.write(fd,b"y"*(80*1024)+b"newest")
+        os.close(fd)
+        if log.stat().st_size==0:
+            bad.append(1)
+log.write_bytes(b"x"*(128*1024)+b"newest")
+threads=[threading.Thread(target=f) for f in (reopen,bound,refill)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+owner["bound_owner_log"](root)
+data=log.read_bytes()
+print(bad, len(data)>0, data.endswith(b"newest"))
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env,
+                               capture_output=True, text=True, timeout=120)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertEqual(reply.stdout.split(), ["[]", "True", "True"])
+
     def test_foreground_run_executes_the_bytes_whose_digest_it_publishes(self):
         self.foreground_replacement_case(("run", "--duration", "0.2"))
 
