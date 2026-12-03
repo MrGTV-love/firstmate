@@ -1,0 +1,38 @@
+# omp 19.4.1 TUI, base worker overlay, after one completed turn (local mock model)
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.1
+
+                         Tip: Did you know? Each kitty/tmux/cmux/zellij/wezterm split keeps its
+                                      own session — `omp -c` resumes the right one
+
+
+ say done
+
+
+ run the zebra tests
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Update Available
+ New version 19.4.2 is available. Run: omp update
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+❯ run the zebra tests
+ π · ◒ mock-1 · 📁 …/tmp/fm-ompq.Zlw3LX/base/cwd · ◫ 0.0%/200K ⟲
+
+
+
+
+
+
+
+
+
+
+
+
+# model requests received:        8
+# requests carrying the <composer-prediction> instruction: 1

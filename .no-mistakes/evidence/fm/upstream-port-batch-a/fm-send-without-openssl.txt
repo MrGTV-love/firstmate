@@ -1,0 +1,78 @@
+openssl on restricted PATH: absent
+===== BASE a486d33ed, openssl absent
+$ bin/fm-send.sh sm1 'please report status'
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.l9Cami
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs ~/tmp/fm-pr.ZFSSHM/base/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+fm-send: doorbell not typed because the agent in sm:0 has exited; the steer is durably recorded at ~/tmp/fm-lab.l9Cami/state/sm1.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+exit=0
+-- pending-reply records:
+66d004a763ec5554
+corr_id=66d004a763ec5554
+task_id=sm1
+request_summary=please report status
+phase=awaiting_report
+delivered_epoch=1796328676
+-- bytes received by the secondmate pane:
+
+===== TARGET 50eea830e, openssl absent (shasum fallback)
+$ bin/fm-send.sh sm1 'please report status'
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.l9Cami
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the agent in sm:0 has exited; the steer is durably recorded at ~/tmp/fm-lab.l9Cami/state/sm1.inbox/002.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+exit=0
+-- pending-reply records:
+8d80d1d9838fadfe
+corr_id=8d80d1d9838fadfe
+task_id=sm1
+request_summary=please report status
+phase=awaiting_report
+delivered_epoch=1796328677
+-- bytes received by the secondmate pane:
+
+===== TARGET, openssl and shasum absent (sha256sum fallback)
+$ bin/fm-send.sh sm1 'please report status'
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.l9Cami
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the agent in sm:0 has exited; the steer is durably recorded at ~/tmp/fm-lab.l9Cami/state/sm1.inbox/003.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+exit=0
+-- pending-reply records:
+2a9841a8a50abc0d
+corr_id=2a9841a8a50abc0d
+task_id=sm1
+request_summary=please report status
+phase=awaiting_report
+delivered_epoch=1796328678
+-- bytes received by the secondmate pane:
+
+===== TARGET adversarial: openssl, shasum, sha256sum all absent
+$ bin/fm-send.sh sm1 'please report status'
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.l9Cami
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: failed to create parent pending-reply expectation for sm1
+exit=1
+-- pending-reply records:
+-- bytes received by the secondmate pane:
+
+===== TARGET adversarial: openssl present but failing
+$ bin/fm-send.sh sm1 'please report status'
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.l9Cami
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the agent in sm:0 has exited; the steer is durably recorded at ~/tmp/fm-lab.l9Cami/state/sm1.inbox/004.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+exit=0
+-- pending-reply records:
+f55c76b264f53056
+corr_id=f55c76b264f53056
+task_id=sm1
+request_summary=please report status
+phase=awaiting_report
+delivered_epoch=1796328681
+-- bytes received by the secondmate pane:
+
+===== 200 ids via real shasum, no openssl, set -u
+valid=200 unique=200

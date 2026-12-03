@@ -1,0 +1,65 @@
+== BASE PATH-variant=full (openssl=yes shasum=no sha256sum=no)
+corr=d3a71e6ab400cb5e corr2=0deeb2ba168f65d3
+rc=0
+records on disk: 2
+corr_id=0deeb2ba168f65d3
+task_id=demo
+request_summary=second request
+phase=awaiting_report
+== BASE PATH-variant=shasum (openssl=no shasum=yes sha256sum=no)
+corr=3f3e882ff39eed1f corr2=509559a58a1eaa94
+rc=0
+records on disk: 2
+corr_id=509559a58a1eaa94
+task_id=demo
+request_summary=second request
+phase=awaiting_report
+== BASE PATH-variant=sha256 (openssl=no shasum=no sha256sum=yes)
+rc=1
+records on disk: 0
+== BASE PATH-variant=badssl (openssl=yes shasum=yes sha256sum=no)
+corr=97967b40f62459dc corr2=9c95e836ad202c20
+rc=0
+records on disk: 2
+corr_id=9c95e836ad202c20
+task_id=demo
+request_summary=second request
+phase=awaiting_report
+== BASE PATH-variant=none (openssl=no shasum=no sha256sum=no)
+rc=1
+records on disk: 0
+== TARGET PATH-variant=full (openssl=yes shasum=no sha256sum=no)
+corr=b210677a66f9a88e corr2=f80670eb7b28f0c0
+rc=0
+records on disk: 2
+corr_id=f80670eb7b28f0c0
+task_id=demo
+request_summary=second request
+phase=awaiting_report
+== TARGET PATH-variant=shasum (openssl=no shasum=yes sha256sum=no)
+corr=e6e2dcbc7fd853e2 corr2=bccf53d94117ec49
+rc=0
+records on disk: 2
+corr_id=e6e2dcbc7fd853e2
+task_id=demo
+request_summary=please report status
+phase=awaiting_report
+== TARGET PATH-variant=sha256 (openssl=no shasum=no sha256sum=yes)
+corr=814ca147a14f78c4 corr2=cdd2785c4d52938c
+rc=0
+records on disk: 2
+corr_id=cdd2785c4d52938c
+task_id=demo
+request_summary=second request
+phase=awaiting_report
+== TARGET PATH-variant=badssl (openssl=yes shasum=yes sha256sum=no)
+corr=bfccffd23abc404e corr2=c98e10f55bc2775d
+rc=0
+records on disk: 2
+corr_id=bfccffd23abc404e
+task_id=demo
+request_summary=please report status
+phase=awaiting_report
+== TARGET PATH-variant=none (openssl=no shasum=no sha256sum=no)
+rc=1
+records on disk: 0

@@ -1,0 +1,57 @@
+bash 5.2.21(1)-release on Linux
+openssl: absent
+
+===== BASE a486d33ed, openssl absent
+$ bin/fm-send.sh sm1 'please report status'
+/b/base/bin/fm-pending-reply-lib.sh: line 186: raw: unbound variable
+error: failed to create parent pending-reply expectation for sm1
+exit=1
+-- pending-reply records:
+(none)
+-- durable inbox message:
+
+===== TARGET 50eea830e, openssl absent (shasum fallback)
+$ bin/fm-send.sh sm1 'please report status'
+fm-send: doorbell not typed because the agent in sm:0 has exited; the steer is durably recorded at /tmp/lab/state/sm1.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+exit=0
+-- pending-reply records:
+corr_id=a76f25edec7fe53e
+task_id=sm1
+request_summary=please report status
+phase=awaiting_report
+-- durable inbox message:
+schema=fm-task-inbox.v1
+at=2026-12-03T20:12:00Z
+--
+[fm-from-firstmate]M-bM-^AM-#corr=a76f25edec7fe53e please report status
+===== TARGET, openssl and shasum absent (sha256sum fallback)
+$ bin/fm-send.sh sm1 'please report status'
+fm-send: doorbell not typed because the agent in sm:0 has exited; the steer is durably recorded at /tmp/lab/state/sm1.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane
+exit=0
+-- pending-reply records:
+corr_id=f686968af2d9bcc6
+task_id=sm1
+request_summary=please report status
+phase=awaiting_report
+-- durable inbox message:
+schema=fm-task-inbox.v1
+at=2026-12-03T20:12:01Z
+--
+[fm-from-firstmate]M-bM-^AM-#corr=f686968af2d9bcc6 please report status
+===== TARGET, openssl, shasum and sha256sum all absent
+$ bin/fm-send.sh sm1 'please report status'
+error: failed to create parent pending-reply expectation for sm1
+exit=1
+-- pending-reply records:
+(none)
+-- durable inbox message:
+
+===== tests/fm-upstream-port-fixes.test.sh: target
+ok - fm-pending-reply-lib: shasum fallback works under set -u without openssl
+ok - fm-pending-reply-lib: sha256sum fallback works when openssl and shasum are absent
+ok - fm-session-lock-lib: capitalized 'Claude' matches case-insensitively
+exit=0
+===== same test against base bin/
+/tmp/t/bin/fm-pending-reply-lib.sh: line 186: raw: unbound variable
+not ok - fm_pending_reply_new_id failed under set -u without openssl
+exit=1

@@ -1,0 +1,38 @@
+# omp 19.4.1 TUI, target worker overlay, after one completed turn (local mock model)
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.1
+
+                         Tip: No native tool_calling? Inference provider botches parsing them?
+                              `PI_DIALECT=glm|kimi|anthropic…` rolls it locally for them!
+
+
+ say done
+
+
+ run the zebra tests
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Update Available
+ New version 19.4.2 is available. Run: omp update
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+❯
+ π · ◒ mock-1 · 📁 …/tmp/fm-ompq.Zlw3LX/target/cwd · ◫ 0.0%/200K ⟲
+
+
+
+
+
+
+
+
+
+
+
+
+# model requests received:        7
+# requests carrying the <composer-prediction> instruction: 0

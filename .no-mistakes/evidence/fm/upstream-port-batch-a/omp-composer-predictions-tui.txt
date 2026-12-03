@@ -1,0 +1,39 @@
+== base overlay
+
+                                       ████████████
+                                          ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                          ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                          ▒▒  ██                  █
+                                              ██       v19.4.1
+
+                     Tip: Press ⌃R to search your prompt history and reuse a past message
+
+
+ hello worker
+
+
+ FAKE-REPLY done.
+
+ π > ◒ m1 > 🗑️ fm-omp.TZF7w9/cwd ▶─0.0%───────────────────────────────────────────────╎──────┃───────────100K─
+╰─ run the tests again please
+requests total:        8  prediction requests: 1
+== target overlay
+
+                                       ████████████
+                                          ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                          ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                          ▒▒  ██                  █
+                                              ██       v19.4.1
+
+                            Tip: Press ⇧⇥ to cycle through reasoning effort levels
+
+
+ hello worker
+
+
+ FAKE-REPLY done.
+
+ π > ◒ m1 > 🗑️ fm-omp.TZF7w9/cwd ▶─0.0%───────────────────────────────────────────────╎──────┃───────────100K─
+╰─
+requests total:        1  prediction requests: 0
+base rerun after target: total        2 requests, prediction 1

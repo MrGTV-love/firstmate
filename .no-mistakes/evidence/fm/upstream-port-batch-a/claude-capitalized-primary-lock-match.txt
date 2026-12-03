@@ -1,0 +1,9 @@
+live primary pid 90865: comm='Claude' args='Claude'
+BASE a486d33ed: fm_harness_pid_alive=NO
+TARGET 50eea830e: fm_harness_pid_alive=yes IS_CLAUDE=1
+-- control: lowercase 'claude' and a non-harness 'Clod'/'Bash'
+claude -> match IS_CLAUDE=1
+Claude -> match IS_CLAUDE=1
+CLAUDE -> match IS_CLAUDE=1
+Clod -> no match
+Bash -> no match

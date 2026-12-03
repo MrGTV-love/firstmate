@@ -1,0 +1,84 @@
+== BASE primary launched as 'Claude'
+primary pid=39757 ps comm=Claude ppid=1
+error: cannot locate harness process in ancestry
+acquire rc=1
+state/.lock line1=none
+lock: free
+== BASE primary launched as 'claude'
+primary pid=39992 ps comm=claude ppid=1
+lock acquired: harness pid 39992
+acquire rc=0
+state/.lock line1=39992
+lock: held by live harness pid 39992
+== BASE primary launched as '/opt/x/CLAUDE'
+primary pid=40355 ps comm=/opt/x/CLAUDE ppid=1
+error: cannot locate harness process in ancestry
+acquire rc=1
+state/.lock line1=none
+lock: free
+== BASE primary launched as 'Codex'
+primary pid=40638 ps comm=Codex ppid=1
+error: cannot locate harness process in ancestry
+acquire rc=1
+state/.lock line1=none
+lock: free
+== BASE primary launched as 'Terminal'
+primary pid=40901 ps comm=Terminal ppid=1
+error: cannot locate harness process in ancestry
+acquire rc=1
+state/.lock line1=none
+lock: free
+== BASE primary launched as 'Ompd'
+primary pid=41122 ps comm=Ompd ppid=1
+error: cannot locate harness process in ancestry
+acquire rc=1
+state/.lock line1=none
+lock: free
+== BASE primary launched as 'Comp'
+primary pid=41474 ps comm=Comp ppid=1
+error: cannot locate harness process in ancestry
+acquire rc=1
+state/.lock line1=none
+lock: free
+== TARGET primary launched as 'Claude'
+primary pid=41751 ps comm=Claude ppid=1
+lock acquired: harness pid 41751
+acquire rc=0
+state/.lock line1=41751
+lock: held by live harness pid 41751
+== TARGET primary launched as 'claude'
+primary pid=42345 ps comm=claude ppid=1
+lock acquired: harness pid 42345
+acquire rc=0
+state/.lock line1=42345
+lock: held by live harness pid 42345
+== TARGET primary launched as '/opt/x/CLAUDE'
+primary pid=42984 ps comm=/opt/x/CLAUDE ppid=1
+lock acquired: harness pid 42984
+acquire rc=0
+state/.lock line1=42984
+lock: held by live harness pid 42984
+== TARGET primary launched as 'Codex'
+primary pid=43668 ps comm=Codex ppid=1
+lock acquired: harness pid 43668
+acquire rc=0
+state/.lock line1=43668
+lock: held by live harness pid 43668
+== TARGET primary launched as 'Terminal'
+primary pid=44214 ps comm=Terminal ppid=1
+error: cannot locate harness process in ancestry
+acquire rc=1
+state/.lock line1=none
+lock: free
+== TARGET primary launched as 'Ompd'
+primary pid=44529 ps comm=Ompd ppid=1
+error: cannot locate harness process in ancestry
+acquire rc=1
+state/.lock line1=none
+lock: free
+== TARGET primary launched as 'Comp'
+primary pid=44842 ps comm=Comp ppid=1
+error: cannot locate harness process in ancestry
+acquire rc=1
+state/.lock line1=none
+lock: free

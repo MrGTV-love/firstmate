@@ -1,0 +1,28 @@
+
+ ▐▛███▛█   Claude Code v2.1.335
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/tmp/fm-pr.ZFSSHM/ccwd
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the
+▎ ones it assesses as lower-risk, and blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+! bash lock.sh
+  ⎿  == base: fm-lock.sh
+     error: cannot locate harness process in ancestry
+     exit=1
+     lock: free
+     lock line1:
+     == target: fm-lock.sh
+     lock acquired: harness pid 90865
+     exit=0
+     lock: held by live harness pid 90865
+     lock line1: 90865
+
+✻ Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED) · retrying in 1s · attempt 5/10
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt
