@@ -1138,24 +1138,25 @@ def wrapped_kinfo():
     return real_kinfo()
 info["kinfo_table"]=wrapped_kinfo
 rows=owner["process_table"]()
-print(json.dumps({"has_333": 333 in rows, "has_self": os.getpid() in rows, "kinfo_calls": kinfo_calls}))
+fixture=("Sun Nov 1 13:00:00 2026",["/fixture/gh","pr","view"])
+print(json.dumps({"has_fixture": any(row[1:]==fixture for row in rows.values()), "has_self": os.getpid() in rows, "kinfo_calls": kinfo_calls}))
 ''')
         custom_path = subprocess.run([sys.executable, str(probe), str(OWNER), "custom_path"],
                                      env=self.env, capture_output=True, text=True)
         self.assertEqual(custom_path.returncode, 0, custom_path.stderr)
-        self.assertEqual(json.loads(custom_path.stdout), {"has_333": True, "has_self": False, "kinfo_calls": 0})
+        self.assertEqual(json.loads(custom_path.stdout), {"has_fixture": True, "has_self": False, "kinfo_calls": 0})
 
         sys_env = dict(self.env, PATH="/bin:/usr/bin")
         forced = subprocess.run([sys.executable, str(probe), str(OWNER), "forced"],
                                 env=dict(sys_env, FM_GITHUB_ACCOUNTING_FORCE_PS="1"),
                                 capture_output=True, text=True)
         self.assertEqual(forced.returncode, 0, forced.stderr)
-        self.assertEqual(json.loads(forced.stdout), {"has_333": False, "has_self": True, "kinfo_calls": 0})
+        self.assertEqual(json.loads(forced.stdout), {"has_fixture": False, "has_self": True, "kinfo_calls": 0})
 
         errored = subprocess.run([sys.executable, str(probe), str(OWNER), "oserror"],
                                  env=sys_env, capture_output=True, text=True)
         self.assertEqual(errored.returncode, 0, errored.stderr)
-        self.assertEqual(json.loads(errored.stdout), {"has_333": False, "has_self": True, "kinfo_calls": 1})
+        self.assertEqual(json.loads(errored.stdout), {"has_fixture": False, "has_self": True, "kinfo_calls": 1})
 
     @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
     def test_darwin_exec_in_place_after_several_scans_is_recorded(self):
@@ -1175,7 +1176,7 @@ def source():
     if scans==3:
         child.stdin.write(b"exec\\n")
         child.stdin.flush()
-    elif scans>3 and gh in rows[child.pid][2]:
+    elif scans>3 and "-c" not in rows[child.pid][2] and rows[child.pid][2][1:4]==[gh,"pr","list"]:
         os.kill(os.getpid(),signal.SIGTERM)
     return rows
 owner["run"](owner["private_root"](),duration=30.0,process_source=source)
@@ -1321,14 +1322,15 @@ owner["run"](root,duration=60.0,process_source=source)
     def test_code_replaced_after_loading_rolls_over_before_any_scan(self):
         owner_copy = self.copy_owner_bundle()
         launcher = self.root / "replaced-after-load.py"
-        launcher.write_text('''import runpy,sys
+        launcher.write_text('''import os,runpy,sys
 owner=runpy.run_path(sys.argv[1])
 if sys.argv[3]=="helper":
     owner["progress_api"]()
 with open(sys.argv[2],"a") as fh:
     fh.write("\\n# replaced-after-load\\n")
 def source():
-    raise AssertionError("stale code scanned")
+    open(os.environ["FIXTURE_ROOT"]+"/scanned","w").close()
+    return {}
 owner["run"](owner["private_root"](),duration=60.0,process_source=source)
 ''')
         for mode, target in (("main", owner_copy), ("helper", owner_copy.with_name("fm-duration.py"))):
@@ -1336,25 +1338,63 @@ owner["run"](owner["private_root"](),duration=60.0,process_source=source)
                 reply = subprocess.run([sys.executable, str(launcher), str(owner_copy), str(target), mode],
                                        env=self.env, capture_output=True, text=True, timeout=60)
                 self.assertEqual(reply.returncode, 0, reply.stderr)
+                self.assertFalse((self.root / "scanned").exists(), "stale code scanned")
                 owner_rows = self.records("owner")[-2:]
                 self.assertEqual([row["action"] for row in owner_rows], ["start", "code-rollover"])
                 self.assertNotIn("code_sha256", owner_rows[0])
 
     def test_code_executed_differs_from_disk_rolls_over_before_any_scan(self):
         launcher = self.root / "executed-bytes.py"
-        launcher.write_text('''import sys
+        launcher.write_text('''import os,sys
 g={"__name__":"x","__file__":sys.argv[1],"_EXECUTED_MAIN_SHA256":"0"*64}
 exec(compile(open(sys.argv[1],"rb").read(),sys.argv[1],"exec"),g)
 def source():
-    raise AssertionError("stale code scanned")
+    open(os.environ["FIXTURE_ROOT"]+"/scanned","w").close()
+    return {}
 g["run"](g["private_root"](),duration=60.0,process_source=source)
 ''')
         reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env,
                                capture_output=True, text=True, timeout=60)
         self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertFalse((self.root / "scanned").exists(), "stale code scanned")
         owner_rows = self.records("owner")
         self.assertEqual([row["action"] for row in owner_rows], ["start", "code-rollover"])
         self.assertNotIn("code_sha256", owner_rows[0])
+
+    def test_foreground_run_executes_the_bytes_whose_digest_it_publishes(self):
+        owner_copy = self.copy_owner_bundle()
+        original = owner_copy.read_bytes()
+        marker = self.root / "replacement-executed"
+        entry = b'\nif __name__ == "__main__":'
+        self.assertEqual(original.count(entry), 1)
+        owner_copy.with_name("replacement").write_bytes(original.replace(
+            entry, b"\nif '_EXECUTED_MAIN_SHA256' in globals():\n    Path(" + repr(str(marker)).encode()
+            + b").touch()\n" + entry))
+        anchor = b"\ndef file_sha256(path):"
+        self.assertEqual(original.count(anchor), 1)
+        owner_copy.write_bytes(original.replace(
+            anchor, b"\nPath(__file__).write_bytes(Path(__file__).with_name('replacement').read_bytes())\n" + anchor))
+        self.cli("run", "--duration", "0.2", owner_path=owner_copy)
+        self.assertTrue(marker.exists())
+        self.assertEqual([row["action"] for row in self.records("owner")], ["start", "stop"])
+
+    def test_native_argument_labels_with_whitespace_are_redacted(self):
+        import runpy
+        safe_argv = runpy.run_path(str(OWNER))["safe_argv"]
+        self.assertEqual(safe_argv(["worker private-job-name"]), ["worker", "[REDACTED]"])
+        self.assertEqual(safe_argv(["/bin/bash", "/fixture/private job.sh", "x"]),
+                         ["bash", "private", "[REDACTED]", "[REDACTED]"])
+
+    def test_ps_selection_follows_changes_inside_an_unchanged_path(self):
+        import runpy
+        checker = runpy.run_path(str(OWNER))["progress_api"]()["_is_system_ps_cached"]
+        (self.fakebin / "ps").unlink()
+        path_env = str(self.fakebin) + os.pathsep + "/bin"
+        self.assertTrue(checker(path_env))
+        self.tool("ps", "exit 0\n")
+        self.assertFalse(checker(path_env))
+        (self.fakebin / "ps").unlink()
+        self.assertTrue(checker(path_env))
 
     def swap_in_until_loaded(self, helper):
         original = helper.read_bytes()

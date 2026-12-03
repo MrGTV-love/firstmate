@@ -406,10 +406,14 @@ def words(command):
     return command.split()
 
 
+def first_token(label):
+    return next(iter(words(label)), "")
+
+
 def executable(argv):
     if not argv:
         return "", [], None
-    name = Path(argv[0]).name
+    name = first_token(Path(argv[0]).name)
     flags, script = [], None
     allowed = NO_VALUE_FLAGS.get(re.sub(r"[\d.]+$", "", name.lower()))
     if allowed is not None:
@@ -418,7 +422,7 @@ def executable(argv):
                 flags.append(word)
                 continue
             if not word.startswith("-"):
-                script = Path(word).name
+                script = first_token(Path(word).name)
             break
     return name, flags, script
 
@@ -428,10 +432,10 @@ def safe_argv(argv):
     name, flags, script = executable(argv)
     if not name:
         return []
-    result = [name, *flags]
+    result = [name, *["[REDACTED]"] * len(words(Path(argv[0]).name)[1:]), *flags]
     start = 1 + len(flags)
     if script:
-        result.append(script)
+        result += [script, *["[REDACTED]"] * len(words(Path(argv[start]).name)[1:])]
         start += 1
     command_prefix = (script or name) in ("gh", "gh-axi")
     for word in argv[start:]:
@@ -1029,6 +1033,17 @@ def main():
 
 
 if __name__ == "__main__":
+    if "_EXECUTED_MAIN_SHA256" not in globals() and sys.argv[1:2] == ["run"]:
+        here = Path(__file__).resolve()
+        try:
+            raw = here.read_bytes()
+        except OSError:
+            _LOADED_SHA256[here.name] = ""
+        else:
+            exec(compile(raw, str(here), "exec", dont_inherit=True),
+                 {"__name__": "__main__", "__file__": str(here),
+                  "_EXECUTED_MAIN_SHA256": hashlib.sha256(raw).hexdigest()})
+            sys.exit(0)
     try:
         main()
     except OwnerLockHeld:

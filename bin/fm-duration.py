@@ -3234,16 +3234,28 @@ def format_clock_secs(total_secs, hundredths=False):
 _SYSTEM_PS_CACHE = {}
 
 
+def _file_stamp(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return os.path.realpath(path), st.st_dev, st.st_ino, st.st_mtime_ns
+
+
 def _is_system_ps_cached(path_env):
+    search = os.defpath if path_env is None else path_env
+    dirs = tuple(_file_stamp(entry) for entry in search.split(os.pathsep))
     cached = _SYSTEM_PS_CACHE.get(path_env)
     if cached is not None:
-        return cached
+        seen_dirs, ps_bin, seen_ps, res = cached
+        if seen_dirs == dirs and (ps_bin is None or _file_stamp(ps_bin) == seen_ps):
+            return res
     ps_bin = shutil.which('ps', path=path_env)
     default_bins = {os.path.realpath(p) for p in ('/bin/ps', '/usr/bin/ps') if os.path.exists(p)}
     res = bool(ps_bin and default_bins and os.path.realpath(ps_bin) in default_bins)
     if len(_SYSTEM_PS_CACHE) >= 16:
         _SYSTEM_PS_CACHE.clear()
-    _SYSTEM_PS_CACHE[path_env] = res
+    _SYSTEM_PS_CACHE[path_env] = (dirs, ps_bin, ps_bin and _file_stamp(ps_bin), res)
     return res
 
 
