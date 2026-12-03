@@ -1,0 +1,21 @@
+$ bin/fm-merge-local.sh land-1
+merged fm/land-1 into local main (3301bd4 -> 0d44451) in /Users/charlesabrooker/tmp/c08a-live.zT8szj/proj
+exit=0
+main tip: 0d444510876ed8f871f8f615ffdd6b5f82172707
+--- state/fleet-ledger.jsonl
+{"v":1,"ts":1796267019,"event":"task.merged","task":"land-1","via":"local","project":"/Users/charlesabrooker/tmp/c08a-live.zT8szj/proj","branch":"fm/land-1","commit":"0d444510876ed8f871f8f615ffdd6b5f82172707"}
+--- invalid commits coerce to null (direct CLI)
+input='' exit=0 row={"v":1,"commit":null}
+input=ABCDEF0123ABCDEF0123ABCDEF0123ABCDEF0123 exit=0 row={"v":1,"commit":null}
+input=abc exit=0 row={"v":1,"commit":null}
+input=$'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' exit=0 row={"v":1,"commit":null}
+input=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa exit=0 row={"v":1,"commit":null}
+input=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb exit=0 row={"v":1,"commit":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+--- legacy 3-arg form
+exit=0
+{"v":1,"ts":1796267021,"event":"task.merged","task":"legacy","via":"local","project":null,"branch":null,"commit":null}
+--- ledger write failure never blocks a merge
+merged fm/land-2 into local main (0d44451 -> f47cbe3) in /Users/charlesabrooker/tmp/c08a-live.zT8szj/proj
+exit=0
+fm-fleet-ledger: could not record merged for land-2; the ledger may be missing records
+main tip: f47cbe31e8015620da4466790236fc627ffb8a17 branch tip: f47cbe31e8015620da4466790236fc627ffb8a17

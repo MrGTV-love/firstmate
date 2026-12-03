@@ -1,0 +1,37 @@
+## detect-only bootstrap writes nothing
+bootstrap exit=0
+ls: /Users/charlesabrooker/tmp/c08a-live.zT8szj/lab-homes/state/homes-manifest.json: No such file or directory
+## mutating bootstrap, no data/secondmates.md
+bootstrap exit=0
+mode=600 {"schema":"fm-homes-manifest.v1","entries":[],"unparsed_lines":0}
+## unchanged sync keeps mtime/inode and repairs mode
+bootstrap exit=0
+before=1577858400 2654142933 after=1577858400 2654142933
+mode=600 {"schema":"fm-homes-manifest.v1","entries":[],"unparsed_lines":0}
+## real fm-home-seed.sh
+seed exit=0
+scaffolded: /Users/charlesabrooker/tmp/c08a-live.zT8szj/lab-homes/data/sm-local/brief.md (secondmate charter)
+home=/Users/charlesabrooker/tmp/c08a-live.zT8szj/sm-local
+registry: - sm-local - SECRET-PROSE charter (home: /Users/charlesabrooker/tmp/c08a-live.zT8szj/sm-local; scope: SECRET-PROSE scope; projects: ; added 2026-12-02)
+mode=600 {"schema":"fm-homes-manifest.v1","entries":[{"id":"sm-local","home":"/Users/charlesabrooker/tmp/c08a-live.zT8szj/sm-local","remote":false,"host":null}],"unparsed_lines":0}
+## corrupt rows: remote row, NUL row, free-text bullet
+bootstrap exit=0
+mode=600 {"schema":"fm-homes-manifest.v1","entries":[{"id":"sm-local","home":"/Users/charlesabrooker/tmp/c08a-live.zT8szj/sm-local","remote":false,"host":null},{"id":"sm-rem","home":"/srv/sm-rem","remote":true,"host":"box1"}],"unparsed_lines":2}
+prose occurrences in manifest: 0
+## symlinked registry / manifest are refused (last manifest preserved)
+bootstrap exit=0
+symlinked registry: manifest unchanged
+bootstrap exit=0
+symlinked target: victim=victim still-link=yes
+bootstrap exit=0
+mode=600 {"schema":"fm-homes-manifest.v1","entries":[{"id":"sm-local","home":"/Users/charlesabrooker/tmp/c08a-live.zT8szj/sm-local","remote":false,"host":null}],"unparsed_lines":0}
+## real fm-teardown.sh retires sm-local
+teardown exit=0
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WVCR1FMZ85FTF1NFWQPWZ6/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+teardown sm-local complete (window firstmate:fm-sm-local, worktree /Users/charlesabrooker/tmp/c08a-live.zT8szj/sm-local)
+registry: []
+mode=600 {"schema":"fm-homes-manifest.v1","entries":[],"unparsed_lines":0}
+ls: /Users/charlesabrooker/tmp/c08a-live.zT8szj/lab-homes/state/sm-local.meta: No such file or directory
+ls: /Users/charlesabrooker/tmp/c08a-live.zT8szj/sm-local: No such file or directory

@@ -1,0 +1,8 @@
+before: {"schema":"fm-homes-manifest.v1","entries":[{"id":"ios","home":"/srv/ios-home","remote":true,"host":"box1"},{"id":"keep","home":"/srv/keep","remote":true,"host":"box2"}],"unparsed_lines":0}
+teardown exit=0
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/c08a-live.zT8szj/lab-remote
+teardown ios complete (remote box1:/srv/ios-home)
+registry: - keep - Keep (host: box2; root: /srv/fm; home: /srv/keep; scope: k; projects: ; added 2026-12-01)
+after: {"schema":"fm-homes-manifest.v1","entries":[{"id":"keep","home":"/srv/keep","remote":true,"host":"box2"}],"unparsed_lines":0}
+ls: /Users/charlesabrooker/tmp/c08a-live.zT8szj/lab-remote/state/ios.meta: No such file or directory
+transport calls:        1

@@ -1,0 +1,11 @@
+## enforce with bad-cat
+VIOLATION R1 turnend-ask-gate: friction_category 'not_a_category' is not in ['dispatch_control', 'lab_harness', 'merge_delivery', 'pretool_guard', 'teardown_preservation']
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=
+## enforce with bad-alias
+VIOLATION R1 FM-JEV-GUARD: friction_aliases category 'bogus' is not in ['dispatch_control', 'lab_harness', 'merge_delivery', 'pretool_guard', 'teardown_preservation']
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=
+## downgrade vs base in new-or-touched: registry.json schema_version 2->1 in temp worktree copy
+error: cannot resolve base ref 'HEAD' for new-or-touched mode
+exit=

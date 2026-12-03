@@ -1,0 +1,25 @@
+## friction refusal events through real CLI, different guards
+rc=0 teardown-unlanded
+rc=0 jev-pretool-deny
+rc=0 FM-JEV-GUARD
+rc=0 merge-checks-green
+rc=0 not-a-registered-guard
+{"schema":"fm-friction.v1.1","guard_id":"teardown-unlanded","friction_category":"teardown_preservation","nkeys":24}
+{"schema":"fm-friction.v1.1","guard_id":"jev-pretool-deny","friction_category":"pretool_guard","nkeys":24}
+{"schema":"fm-friction.v1.1","guard_id":"FM-JEV-GUARD","friction_category":"pretool_guard","nkeys":24}
+{"schema":"fm-friction.v1.1","guard_id":"merge-checks-green","friction_category":"merge_delivery","nkeys":24}
+{"schema":"fm-friction.v1.1","guard_id":"not-a-registered-guard","friction_category":"unknown","nkeys":24}
+## mixed v1 + v1.1 history: legacy v1 row appended, then outcome correlates
+v1 keys 23
+fm-friction: invalid event category; guarded result unchanged
+rc=0
+["fm-friction.v1.1","blocked","op-merge-checks-green","merge_delivery"]
+["fm-friction.v1.1","blocked","op-not-a-registered-guard","unknown"]
+["fm-friction.v1","blocked","op-legacy","-"]
+## unreadable / FIFO registry degrades to unknown
+rc=0 (timeout would be 124)
+{"schema":"fm-friction.v1.1","guard_id":"teardown-unlanded","friction_category":"unknown"}
+## GUARD_VERSION default
+35:SYSTEM=firstmate GUARD_VERSION=2 SESSION='' LOG='' RULE=$GUARD TASK=${FM_TASK_ID:-}
+52:    --guard-version) GUARD_VERSION=$2 ;;
+96:  --arg version "$GUARD_VERSION" --arg system "$SYSTEM" --arg decision "$DECISION" \

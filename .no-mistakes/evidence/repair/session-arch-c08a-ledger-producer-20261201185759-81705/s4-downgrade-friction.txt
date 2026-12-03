@@ -1,0 +1,6 @@
+## downgrade v2->v1 vs base
+VIOLATION R1 inventory: registry schema_version downgraded from 2 to 1 against HEAD
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=
+## friction ledger v1.1 live via refusal path
+fm-friction: invalid event category; event_id=7646c038-b365-4faf-a92f-806b2799e559; guarded result unchanged

@@ -1,0 +1,4 @@
+outcome=abandoned
+rc=0
+["fm-friction.v1","blocked","op-legacy","-"]
+["fm-friction.v1.1","abandoned","op-legacy","teardown_preservation"]
