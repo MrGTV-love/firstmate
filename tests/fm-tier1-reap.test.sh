@@ -872,7 +872,7 @@ test_state_hygiene_sensitivity_controls() {
     $'  if ! recheck_live_before_remove "$canon"; then\n    [ "$lock_held" -eq 0 ]' \
     $'  if false; then\n    [ "$lock_held" -eq 0 ]'
   check_hygiene_dp dp_tier1_state_hygiene_bucket \
-    '    if [ -L "$sdir" ]; then' \
+    '    if [ -L "$bare" ]; then' \
     '    if false; then'
 }
 
@@ -949,6 +949,30 @@ SH
   expect_code 143 "$rc" "the interrupted reaper exits on TERM: $out"
   [ ! -L "$held" ] || fail "an interrupted apply left the refresh lock published"
   assert_present "$w/refresh.log" "an interrupted apply dropped the pending refresh"
+
+  printf '{}\n' > "$w/home/state/.home-summary.json.dead5"
+  set_age_secs "$w/home/state/.home-summary.json.dead5" 3600
+  : > "$w/home/state/.home-summary-refresh.pending"
+  rm -f "$w/refresh.log"
+  printf '#!/bin/sh\ncase "$*" in *refresh.lock) [ -f "%s/second" ] || { : > "%s/second"; kill -TERM "$PPID"; } ;; esac\nexec /bin/rm "$@"\n' "$w" "$w" > "$w/bin/rm"
+  chmod +x "$w/bin/rm"
+  rc=0
+  out=$(run_reap_script "$rbin/bin/fm-tier1-reap.sh" "$w" "printf 'init\n'" \
+    "if [ -L '$held' ]; then kill -TERM \"\$(cat '$held/pid')\"; fi; printf 'n/unrelated\n'" \
+    --bucket state-hygiene --apply) || rc=$?
+  assert_present "$w/second" "the second stop signal was not delivered during cleanup"
+  assert_present "$w/refresh.log" "a second stop signal aborted the pending-refresh retrigger"
+  rm -f "$w/bin/rm"
+
+  if [ "$(id -u)" -ne 0 ]; then
+    chmod 000 "$w/home/state"
+    rc=0
+    out=$(FM_HOME="$w/home" FM_STATE_OVERRIDE="$w/home/state/." FM_DATA_OVERRIDE="$w/home/data" \
+      FM_TIER1_UID=999 FM_TIER1_TMPDIR="$w/tmp" FM_TIER1_PS_CMD="printf 'init\n'" FM_TIER1_LSOF_CMD="printf 'n/unrelated\n'" \
+      bash "$rbin/bin/fm-tier1-reap.sh" --bucket state-hygiene --apply 2>&1) || rc=$?
+    chmod 700 "$w/home/state"
+    expect_code 2 "$rc" "an unsearchable state dir spelled with a trailing dot is refused: $out"
+  fi
 
   pass "state-hygiene never reclaims a published refresh lock and re-triggers a refresh left pending behind its hold"
 }

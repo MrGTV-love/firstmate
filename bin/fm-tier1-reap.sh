@@ -93,13 +93,6 @@ usage() { sed -n '2,/^set -u$/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//';
 SCRIPT_DIR=$(CDPATH='' cd -P -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 FM_HOME_EFF=${FM_HOME:-$(CDPATH='' cd -P -- "$SCRIPT_DIR/.." && pwd -P)}
 STATE_DIR=${FM_STATE_OVERRIDE:-$FM_HOME_EFF/state}
-while :; do
-  case "$STATE_DIR" in
-    ?*/) STATE_DIR=${STATE_DIR%/} ;;
-    ?*/.) STATE_DIR=${STATE_DIR%/.} ;;
-    *) break ;;
-  esac
-done
 DATA_DIR=${FM_DATA_OVERRIDE:-$FM_HOME_EFF/data}
 
 APPLY=0
@@ -858,12 +851,12 @@ state_hygiene_producer_lock_active() { # <sdir>
 STATE_HYGIENE_LOCK_SDIR=
 # shellcheck disable=SC2329
 state_hygiene_cleanup() {
+  trap '' HUP INT TERM
   [ -z "$STATE_HYGIENE_LOCK_SDIR" ] || state_hygiene_release_producer_lock "$STATE_HYGIENE_LOCK_SDIR"
 }
 trap state_hygiene_cleanup EXIT
-trap 'exit 129' HUP
+trap - HUP TERM
 trap 'exit 130' INT
-trap 'exit 143' TERM
 
 state_hygiene_acquire_producer_lock() { # <sdir>
   STATE_HYGIENE_LOCK_SDIR=$1
@@ -877,10 +870,10 @@ state_hygiene_release_producer_lock() { # <sdir>
     return 0
   fi
   if [ "$1" = "$STATE_DIR" ]; then
-    FM_HOME="$FM_HOME_EFF" "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach >/dev/null 2>&1 || true
+    (trap - HUP INT TERM; FM_HOME="$FM_HOME_EFF" exec "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach) >/dev/null 2>&1 || true
   else
-    env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_PROJECTS_OVERRIDE \
-      FM_HOME="${1%/*}" "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach >/dev/null 2>&1 || true
+    (trap - HUP INT TERM; exec env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_PROJECTS_OVERRIDE \
+      FM_HOME="${1%/*}" "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach) >/dev/null 2>&1 || true
   fi
   STATE_HYGIENE_LOCK_SDIR=
 }
@@ -1014,10 +1007,18 @@ state_hygiene_remove_entry() { # <sdir> <entry> <canon> <kind> <min-age-secs>
 }
 
 scan_state_hygiene_bucket() {
-  local sdir min_age entry seen_list=''
+  local sdir min_age entry seen_list='' bare
   min_age=$(state_hygiene_min_age_secs)
   for sdir in ${FM_LOCAL_FIRSTMATE_STATES[@]+"${FM_LOCAL_FIRSTMATE_STATES[@]}"}; do
-    if [ -L "$sdir" ]; then
+    bare=$sdir
+    while :; do
+      case "$bare" in
+        ?*/) bare=${bare%/} ;;
+        ?*/.) bare=${bare%/.} ;;
+        *) break ;;
+      esac
+    done
+    if [ -L "$bare" ]; then
       printf 'kept state-hygiene %s reason=symlinked-state-dir\n' "$sdir"
       continue
     fi

@@ -186,6 +186,10 @@ test_stale_receipt_and_grace_floor() {
     j_expect_class "$out" t-stale janitor-keep "an inaccessible state.sqlite must not read as absent"
   fi
 
+  out=$(NM_HOME="$home/$(printf 'x%.0s' {1..300})" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    "$REAP" janitor-scan)
+  j_expect_class "$out" t-stale janitor-keep "a failed state.sqlite lookup must not read as absent"
+
   mv "$home/state/t-stale.busy-state" "$home/busy-state.saved"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$REAP" janitor-scan) \
     || fail "recordless scan failed: $out"

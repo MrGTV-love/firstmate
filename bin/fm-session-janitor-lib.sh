@@ -163,7 +163,7 @@ fm_janitor_frozen_blocked() {  # <home> <state> <data> <id>
 #   1  idle (no DB, no matching live run, or valid held-green waiting on merge)
 #   2  unreadable, corrupt, symlinked DB, or branch/repo ambiguity -> fail closed
 fm_janitor_nm_branch_active() {  # <worktree> [meta-branch] [meta-project]
-  local wt=$1 meta_branch=${2:-} meta_project=${3:-} branch db common_dir py_bin out rc=0 dir
+  local wt=$1 meta_branch=${2:-} meta_project=${3:-} branch db common_dir py_bin out rc=0
   [ -d "$wt" ] && [ ! -L "$wt" ] || { JANITOR_REASON="nm-unreadable: missing worktree"; return 2; }
   branch=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null) || {
     JANITOR_REASON="nm-unreadable: detached or unreadable git branch"
@@ -174,26 +174,31 @@ fm_janitor_nm_branch_active() {  # <worktree> [meta-branch] [meta-project]
     return 2
   fi
   db=$(fm_nm_state_db "$wt")
-  if [ ! -e "$db" ] && [ ! -L "$db" ]; then
-    dir=${db%/*}
-    while [ -n "$dir" ] && [ ! -e "$dir" ] && [ ! -L "$dir" ]; do dir=${dir%/*}; done
-    dir=${dir:-/}
-    if [ -d "$dir" ] && [ -x "$dir" ]; then
-      return 1
-    fi
-    JANITOR_REASON="nm-unreadable: cannot confirm $db is absent"
-    return 2
-  fi
-  if [ -L "$db" ] || [ ! -f "$db" ] || [ ! -r "$db" ]; then
-    JANITOR_REASON="nm-unreadable: $db is missing, symlinked, or unreadable"
-    return 2
-  fi
-  common_dir=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
   py_bin=${FM_PYTHON_BIN:-python3}
   command -v "$py_bin" >/dev/null 2>&1 || {
     JANITOR_REASON="nm-unreadable: python3 unavailable"
     return 2
   }
+  "$py_bin" -I -c 'import os, sys
+try:
+    os.lstat(sys.argv[1])
+except (FileNotFoundError, NotADirectoryError):
+    sys.exit(10)
+except OSError:
+    sys.exit(2)' "$db" >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) ;;
+    10) return 1 ;;
+    *)
+      JANITOR_REASON="nm-unreadable: cannot confirm $db is absent"
+      return 2
+      ;;
+  esac
+  if [ -L "$db" ] || [ ! -f "$db" ] || [ ! -r "$db" ]; then
+    JANITOR_REASON="nm-unreadable: $db is missing, symlinked, or unreadable"
+    return 2
+  fi
+  common_dir=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
   out=$("$py_bin" - "$db" "$wt" "$common_dir" "$branch" "$meta_project" <<'PY' 2>&1
 import os
 import re
