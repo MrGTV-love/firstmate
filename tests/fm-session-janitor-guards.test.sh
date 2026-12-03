@@ -72,40 +72,33 @@ test_herdr_pane_with_background_shell_job_stays_open() {
   pass "a background shell job vetoes Herdr pane closure"
 }
 
-test_pane_tree_job_proof_admits_only_the_launcher_chain() {
-  local fake="$TMP_ROOT/fake-ps" meta="$TMP_ROOT/fake-ps.meta" shape rows want rc
-  mkdir -p "$fake"
-  cat > "$fake/ps" <<'SH'
-#!/usr/bin/env bash
-case "$*" in
-  '-axo pid=,ppid=') printf '%b' "$FAKE_PS_ROWS" ;;
-  '-o comm= -p 20') printf '%s\n' "$FAKE_PS_SECOND" ;;
-  '-o args= -p 20') [ "$FAKE_PS_SECOND" = treehouse ] && printf 'treehouse get\n' || printf '%s\n' "$FAKE_PS_SECOND" ;;
-  *) printf 'bash\n' ;;
-esac
-SH
-  chmod +x "$fake/ps"
-  : > "$meta"
-  while IFS='|' read -r shape want second rows; do
-    rc=0
-    (
-      # shellcheck source=bin/fm-idle-reap-lib.sh
-      . "$ROOT/bin/fm-idle-reap-lib.sh"
-      fm_mp_pane_pid() { printf '10'; }
-      export FAKE_PS_ROWS="$rows" FAKE_PS_SECOND="$second"
-      PATH="$fake:$PATH"
-      fm_mp_pane_agent_gone "$meta" && fm_janitor_pane_tree_has_no_jobs
-    ) || rc=1
-    expect_code "$want" "$rc" "pane tree shape '$shape'"
-  done <<'EOF'
-lone shell|0|bash|10 1\n
-launcher chain|0|treehouse|10 1\n20 10\n30 20\n
-background job|1|bash|10 1\n20 10\n
-job beside launcher|1|treehouse|10 1\n20 10\n30 10\n
-job inside subshell|1|treehouse|10 1\n20 10\n30 20\n40 30\n
-nested shells without launcher|1|bash|10 1\n20 10\n30 20\n
-EOF
-  pass "pane job proof admits only a lone shell or the treehouse launcher chain"
+test_treehouse_get_pane_stays_open_while_a_plain_shell_pane_closes() {
+  local plain backed spid launcher sub out
+  plain=$(j_make_home herdr-plain)
+  backed=$(j_make_home herdr-treehouse)
+  mk_exited_herdr "$plain" t-plain p-2
+  mk_exited_herdr "$backed" t-pool p-2
+  spid=$(j_idle_shell "$plain/shell.fifo")
+  J_SHELL_PIDS+=("$spid")
+  j_setup_herdr_pane_stub "$plain/hbin" "$plain/hstate" p-2 "$spid"
+  spid=$(j_treehouse_get_shell "$backed/th")
+  J_SHELL_PIDS+=("$spid")
+  fm_test_wait_until --while-alive "$spid" -- test -s "$backed/th/subshell" \
+    || fail "treehouse get subshell did not start"
+  read -r launcher < "$backed/th/launcher"
+  read -r sub < "$backed/th/subshell"
+  J_SHELL_PIDS+=("$launcher" "$sub")
+  j_setup_herdr_pane_stub "$backed/hbin" "$backed/hstate" p-2 "$spid"
+
+  out=$(PATH="$plain/hbin:$PATH" FM_HOME="$plain" FM_STATE_OVERRIDE="$plain/state" FM_DATA_OVERRIDE="$plain/data" \
+    "$REAP" reap) || fail "reap of a plain shell pane failed: $out"
+  j_expect_class "$out" t-plain janitor-pane-closed "plain shell pane closed"
+  out=$(PATH="$backed/hbin:$PATH" FM_HOME="$backed" FM_STATE_OVERRIDE="$backed/state" FM_DATA_OVERRIDE="$backed/data" \
+    "$REAP" reap) || fail "reap of a treehouse get pane failed: $out"
+  assert_absent "$backed/hstate/closed" "a treehouse get-backed pane must stay open"
+  j_assert_line "stage=exited" "$backed/state/t-pool.janitor-exit" "receipt stays exited"
+  kill -0 "$sub" 2>/dev/null || fail "the treehouse get subshell must survive the sweep"
+  pass "Stage 2 keeps a treehouse get-backed Herdr pane open and closes a plain shell pane"
 }
 
 test_ci_running_marker_or_step_keeps_both_stages() {
@@ -219,7 +212,7 @@ test_loading_janitor_preserves_lease_bookkeeping() {
 guards_cases=(
 test_herdr_pane_closure_and_foreign_lease_isolation
 test_herdr_pane_with_background_shell_job_stays_open
-test_pane_tree_job_proof_admits_only_the_launcher_chain
+test_treehouse_get_pane_stays_open_while_a_plain_shell_pane_closes
 test_ci_running_marker_or_step_keeps_both_stages
 test_stale_receipt_and_grace_floor
 test_locked_recheck_rejects_a_fresh_idle_turn

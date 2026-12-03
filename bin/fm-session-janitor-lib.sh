@@ -488,18 +488,6 @@ fm_janitor_tmux_window_all_panes_shell_only() {  # <target> <meta>
   fm_mp_pane_agent_gone "$meta"
 }
 
-# Reads the tree fm_mp_pane_agent_gone just loaded: only the pane shell, or the
-# pane shell, its `treehouse get` launcher, and that launcher's one subshell.
-fm_janitor_pane_tree_has_no_jobs() {
-  local comm
-  [ "${#FM_MP_TREE_PIDS[@]}" -ne 1 ] || return 0
-  [ "${#FM_MP_TREE_PIDS[@]}" -eq 3 ] \
-    && [ "${FM_MP_TREE_PARENTS[1]}" = "${FM_MP_TREE_PIDS[0]}" ] \
-    && [ "${FM_MP_TREE_PARENTS[2]}" = "${FM_MP_TREE_PIDS[1]}" ] || return 1
-  comm=$(ps -o comm= -p "${FM_MP_TREE_PIDS[1]}" 2>/dev/null | tr -d '[:space:]') || return 1
-  [ "${comm##*/}" = treehouse ]
-}
-
 fm_janitor_endpoint_shell_only() {  # <backend> <target> <meta>
   local backend=$1 target=$2 meta=$3
   fm_backend_source "$backend" || return 1
@@ -508,7 +496,7 @@ fm_janitor_endpoint_shell_only() {  # <backend> <target> <meta>
     herdr)
       fm_backend_herdr_target_observable "$target" || return 1
       [ "$(fm_backend_herdr_pane_presence_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" = present ] || return 1
-      fm_mp_pane_agent_gone "$meta" && fm_janitor_pane_tree_has_no_jobs
+      fm_mp_pane_agent_gone "$meta" && [ "${#FM_MP_TREE_PIDS[@]}" -eq 1 ]
       ;;
     *) return 1 ;;
   esac

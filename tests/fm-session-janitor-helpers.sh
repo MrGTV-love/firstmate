@@ -396,6 +396,21 @@ j_shell_with_job() {  # <fifo-path>
   printf '%s\n' "$!"
 }
 
+# Prints the pid of a pane shell running a `treehouse get` launcher and its idle
+# subshell, which record their pids in <dir>/launcher and <dir>/subshell.
+j_treehouse_get_shell() {  # <dir>
+  mkdir -p "$1"
+  ln -s "$(command -v bash)" "$1/treehouse"
+  cat > "$1/get" <<'SH'
+printf '%s\n' "$$" > launcher
+bash -c 'exec 3<> fifo; printf "%s\n" "$$" > subshell; read -r -u 3 _x'
+:
+SH
+  mkfifo "$1/fifo"
+  bash -c 'cd "$1" || exit 1; ./treehouse get & wait' _ "$1" </dev/null >/dev/null 2>&1 &
+  printf '%s\n' "$!"
+}
+
 j_setup_mp_pool() {  # <root> -> prints mp_home\tmp_pool\tmp_copy\tmp_w
   local mp_w=$1 mp_pool="$1/th" mp_origin="$1/origin.git"
   local mp_copy mp_home="$1/home" mp_head sq_sha
