@@ -1,0 +1,1 @@
+ok - the acceptance assertion rejects a raw index change that git reads the same, and an index that cannot be read

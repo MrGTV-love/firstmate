@@ -1,0 +1,33 @@
+### HEAD a6bf7390d
+A.state_dir_seen_by_slot_custody: /private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.3ljNxUfSVk/other/hook-state cwd=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.3ljNxUfSVk/projA
+A.expected: /private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.3ljNxUfSVk/other/hook-state
+B1.no_record:
+   rc=0
+   driver_calls=0
+B2.record_names_other_branch:
+   lifecycle record of /private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.3ljNxUfSVk/slotL stayed: record names branch fm/other; task records branch fm/t
+   rc=0
+   driver_calls=0
+B3.record_matches:
+   REFUSED: entry point returned success but active record remains (/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.3ljNxUfSVk/hs/worktree-lifecycle/005d11a56cae0203.json, /private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.3ljNxUfSVk/hs/worktree-lifecycle/005d11a56cae0203.json); branch preserved; next_step: verify Firstmate landing record and Vernant slot_custody output
+   {"status": "retired"}
+   rc=1
+   driver_calls=1
+
+### pre-fix 9eba8bb24 (contrast)
+A.state_dir_seen_by_slot_custody: hook-state cwd=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.A3vwQ4zTUD/projA
+A.expected: /private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.A3vwQ4zTUD/other/hook-state
+B1.no_record:
+   {"status": "retired"}
+   rc=0
+   driver_calls=1
+B2.record_names_other_branch:
+   REFUSED: entry point returned success but active record remains (/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.A3vwQ4zTUD/hs/worktree-lifecycle/dcf2818b7389b95c.json, /var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.A3vwQ4zTUD/hs/worktree-lifecycle/dcf2818b7389b95c.json); branch preserved; next_step: verify Firstmate landing record and Vernant slot_custody output
+   {"status": "retired"}
+   rc=1
+   driver_calls=2
+B3.record_matches:
+   REFUSED: entry point returned success but active record remains (/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.A3vwQ4zTUD/hs/worktree-lifecycle/dcf2818b7389b95c.json, /var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.A3vwQ4zTUD/hs/worktree-lifecycle/dcf2818b7389b95c.json); branch preserved; next_step: verify Firstmate landing record and Vernant slot_custody output
+   {"status": "retired"}
+   rc=1
+   driver_calls=3

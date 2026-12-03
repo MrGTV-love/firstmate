@@ -1,0 +1,1 @@
+not ok - the spawn read the pool state fewer than two times, so the change was never undone

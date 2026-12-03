@@ -1,0 +1,2 @@
+not ok - reason was lost
+bash tests/fm-teardown-pool-nested.test.sh   17.96s user 33.31s system 74% cpu 1:08.43 total

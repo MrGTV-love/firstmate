@@ -1,0 +1,7 @@
+not ok - clean copy, unreadable state: the spawn went on although the pool state is not one consistent record for the copy
+warning: task pool-clean-unreadable: /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.LB4hRS/clean-unreadable/home/data/pool-clean-unreadable/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.LB4hRS/clean-unreadable/home/data/pool-clean-unreadable/launch-brief.md records no ship branch; defaulting to legacy branch fm/pool-clean-unreadable
+warning: /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.LB4hRS/clean-unreadable/home/data/pool-clean-unreadable/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+skill selection for pool-clean-unreadable: unavailable - no TypeSafe or OpenRouter key
+confinement audit: harness=codex write_confinement=unconfined-macos-codex
+spawned pool-clean-unreadable harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-pool-clean-unreadable worktree=/Users/charlesabrooker/tmp/fm-spawn-real-treehouse.LB4hRS/clean-unreadable/th-root/.treehouse/project-1e10b3/1/project

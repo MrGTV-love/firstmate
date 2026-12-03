@@ -1,0 +1,9 @@
+
+OK
+FM_TEST_AGGREGATE lanes=1 total=2 failed=0 skipped_gate=1 critical_path_duration_ms=165
+Ran 7 tests in 1.290s
+
+OK
+Ran 9 tests in 15.477s
+
+OK

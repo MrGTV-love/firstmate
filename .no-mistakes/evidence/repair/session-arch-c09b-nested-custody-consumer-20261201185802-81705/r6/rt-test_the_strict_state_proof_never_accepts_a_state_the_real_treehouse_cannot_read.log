@@ -1,0 +1,29 @@
+note: the proof refuses row|0|name|null, which the real treehouse reads
+note: the proof refuses row|0|created_at|null, which the real treehouse reads
+note: the proof refuses row|0|created_at|"2026-11-18T06:38:47,5Z", which the real treehouse reads
+note: the proof refuses row|0|created_at|"0000-01-01T00:00:00Z", which the real treehouse reads
+note: the proof refuses row|0|leased|null, which the real treehouse reads
+note: the proof refuses row|0|lease_id|null, which the real treehouse reads
+note: the proof refuses row|0|lease_holder|null, which the real treehouse reads
+note: the proof refuses row|0|leased_at|null, which the real treehouse reads
+note: the proof refuses row|0|owner_pid|null, which the real treehouse reads
+note: the proof refuses row|0|owner_started_at|null, which the real treehouse reads
+note: the proof refuses row|0|destroying|null, which the real treehouse reads
+note: the proof refuses row|0|seed_auth_identity|null, which the real treehouse reads
+note: the proof refuses row|0|seed_backend|null, which the real treehouse reads
+note: the proof refuses row|0|seeded_paths|[null], which the real treehouse reads
+note: the proof refuses row|0|seeded_paths|null, which the real treehouse reads
+note: the proof refuses row|0|base_branch|null, which the real treehouse reads
+note: the proof refuses row|0|seed_inventory_known|null, which the real treehouse reads
+note: the proof refuses row|0|seed_inventory_digest|null, which the real treehouse reads
+note: the proof refuses row|0|Leased|true, which the real treehouse reads
+note: the proof refuses row|0|Lease_Holder|"x", which the real treehouse reads
+note: the proof refuses row|0|CREATED_AT|"2026-11-18T06:38:47Z", which the real treehouse reads
+note: the proof refuses row|0|ſeed_inventory_digest|"d", which the real treehouse reads
+note: the proof refuses row|0|zé|1, which the real treehouse reads
+note: the proof refuses top|version|null, which the real treehouse reads
+wrong verdict for rowdel|0|created_at: expected refused, got valid (the CLI: kept)
+note: the proof refuses rowdel|0|name, which the real treehouse reads
+note: the proof refuses dupafter|0|lease_holder|"y", which the real treehouse reads
+note: the proof refuses raw|badutf8, which the real treehouse reads
+not ok - 1 of 270 cases broke the proof's contract

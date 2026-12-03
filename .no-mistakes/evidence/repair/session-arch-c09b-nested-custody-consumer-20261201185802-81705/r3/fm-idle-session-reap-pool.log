@@ -1,0 +1,4 @@
+ok - reap --only isolates the requested task and emits a single not-eligible wake
+ok - pool wake dedupe survives ack, re-raises at T_rewake, and report/classify-pool stays strictly read-only
+ok - declined return wakes once per T_rewake, and real automatic teardown returns eligible finished pool slots
+ok - pool wake dedupe preserves still-current timestamps across ordinary sweeps and deduplicates within one sweep

@@ -1,0 +1,4 @@
+ok - relocation: a vanished copy rebinds to a fresh copy of its branch, keeping identity, endpoint, status and note
+not ok - relocation refused for the wrong reason (unreadable-ancestry) (missing: 'cannot be proven')
+--- output ---
+REFUSED [slot-owner-claim]: ancestor /Users/charlesabrooker/tmp/fm-control-relaunch.vzcszG/relocate-refuse-unreadable-ancestry-14894/locked of /Users/charlesabrooker/tmp/fm-control-relaunch.vzcszG/relocate-refuse-unreadable-ancestry-14894/locked/wt is unreadable

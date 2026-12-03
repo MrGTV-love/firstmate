@@ -1,0 +1,1 @@
+ok - the acceptance assertion accepts the untouched copy and rejects a rewrite of the pool state file that restores its bytes and mtime

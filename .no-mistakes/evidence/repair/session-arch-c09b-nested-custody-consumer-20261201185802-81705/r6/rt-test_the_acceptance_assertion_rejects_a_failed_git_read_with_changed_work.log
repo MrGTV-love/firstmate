@@ -1,0 +1,1 @@
+ok - own_digest and assert_untouched fail when git cannot be read, and when the copy's work changed

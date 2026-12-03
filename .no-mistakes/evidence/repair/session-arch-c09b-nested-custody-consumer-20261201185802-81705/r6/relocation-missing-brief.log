@@ -1,0 +1,16 @@
+### HEAD a6bf7390d (fm-spawn.sh --relaunch --worktree <free pool slot>, brief missing)
+relaunch rc=1
+output: error: task rl900miss has no brief at inaccessible data path /Users/charlesabrooker/tmp/fm-control-relaunch.10fYPs/relocate-missing-brief-367/home/data/rl900miss/brief.md
+task record unchanged: yes
+pool state leased flags: [{"name":"1","leased":false,"lease_holder":null}]
+claim marker present: no
+journal: 0 file(s)
+ok - driver done
+### pre-fix 9eba8bb24
+relaunch rc=1
+output: error: task rl900miss has no brief at inaccessible data path /Users/charlesabrooker/tmp/fm-control-relaunch.6Z8w5s/relocate-missing-brief-22809/home/data/rl900miss/brief.md
+task record unchanged: yes
+pool state leased flags: [{"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-control-relaunch.6Z8w5s/relocate-missing-brief-22809/home:rl900miss"}]
+claim marker present: no
+journal: 0 file(s)
+ok - driver done

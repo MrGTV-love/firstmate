@@ -1,0 +1,7 @@
+not ok - missing-and-no-pool-dir: the spawn went on although the pool state is not one consistent record for the copy
+warning: task pool-pooldir-missing-and-no-pool-dir: /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.HJPhHz/pooldir-missing-and-no-pool-dir/home/data/pool-pooldir-missing-and-no-pool-dir/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.HJPhHz/pooldir-missing-and-no-pool-dir/home/data/pool-pooldir-missing-and-no-pool-dir/launch-brief.md records no ship branch; defaulting to legacy branch fm/pool-pooldir-missing-and-no-pool-dir
+warning: /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.HJPhHz/pooldir-missing-and-no-pool-dir/home/data/pool-pooldir-missing-and-no-pool-dir/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+skill selection for pool-pooldir-missing-and-no-pool-dir: unavailable - no TypeSafe or OpenRouter key
+confinement audit: harness=codex write_confinement=unconfined-macos-codex
+spawned pool-pooldir-missing-and-no-pool-dir harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-pool-pooldir-missing-and-no-pool-dir worktree=/Users/charlesabrooker/tmp/fm-spawn-real-treehouse.HJPhHz/pooldir-missing-and-no-pool-dir/th-root/.treehouse/project-37cc00/2/project

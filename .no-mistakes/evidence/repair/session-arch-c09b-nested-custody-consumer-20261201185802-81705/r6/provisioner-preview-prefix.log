@@ -1,0 +1,6 @@
+warning: /Users/charlesabrooker/tmp/fm-control-relaunch.BzWkch/noman-drift-17986/home/data/nomandrift/launch-brief.md records no ship branch; defaulting to legacy branch fm/nomandrift
+warning: /Users/charlesabrooker/tmp/fm-control-relaunch.BzWkch/noman-drift-17986/home/data/nomandrift/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its def
+REFUSED [slot-provision-attestation]: error: slot provisioner source is not the primary clone's current main: scripts/git-stability/provision_existing_slot.py differs from main's tip in /Users/charlesabrooker/tmp/fm-control-relaunch.BzWkch/noman-drift-17986/pr
+error: assigned copy /Users/charlesabrooker/tmp/fm-control-relaunch.BzWkch/noman-drift-17986/wt and endpoint fmses:fm-nomandrift retained; no worker admitted
+error: the replacement agent for nomandrift could not be launched on claude
+error: nomandrift's agent was stopped but the replacement did not launch; no agent is running, and its work plus the recorded progress note are preserved at /Users/charlesabrooker/tmp/fm-control-relaunch.BzWkch/noman-drift-17986/wt

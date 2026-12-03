@@ -1,0 +1,19 @@
+== A: manifest owned by ANOTHER task (t2) must not be adopted by t1
+provision rc=1 (owner mismatch expected nonzero)
+{"status": "provisioned", "reason": null, "detail": "", "manifest": {"schema_version": "1.0.0", "lifecycle_state": "worktree_active", "repo_root": "/Users/charlesabrooker/tmp/c09b-adv.UN3ghl/project", "worktree_path": "/Users/charlesabrooker/tmp/c09b-adv.UN3ghl/slot", "branch": "fm/t1", "base_ref": 
+REFUSED [slot-provision-attestation]: slot_custody identity mismatch: owner_id
+t2 provision rc=0
+token=slot_custody:45fa18310b263b30
+-- python adopt-check as t1 (manifest owner is t2)
+REFUSED [slot-owner-claim]: error: slot adoption refused: owner_mismatch: manifest owner 't2' != 't1'
+rc=1
+-- shell adopt as t1
+error: slot adoption refused: owner_mismatch: manifest owner is 't2', the task is 't1'; no manifest, scope, record or copy was changed
+shell adopt rc=1 adopted=0
+-- same manifest adopted as t2 (owner) succeeds
+shell adopt(t2) rc=0 adopted=1
+== B: session-end fingerprint changes when native manifest is retired
+before retire: d7d507fe335a6724
+{"status": "retired", "reason": null, "detail": "", "receipt_path": "/tmp/retired.json"}
+after retire:  f537528fc8058264
+FINGERPRINT_CHANGED

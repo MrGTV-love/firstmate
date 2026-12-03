@@ -1,0 +1,1 @@
+ok - the acceptance assertion accepts the untouched copy and rejects each of: a direct overwrite that restores bytes and mode, a chmod only, a restore that also resets the mtime, a replacement by rename, a restored file in the checkout, a rewritten HEAD (no chflags involved)

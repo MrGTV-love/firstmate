@@ -1,0 +1,8 @@
+ok - the typed preservation refusal of an own copy and of a foreign copy inside it retains unique bytes, and its printed command completes cleanup after storage repair as one operation
+ok - the completing command of a default-home close carries no root override and completes the close when run as printed
+ok - a completing command names absolute folders for relative roots and completes the close from another directory
+ok - a held close refuses, with nothing removed, when an own nested copy holds a bare repository
+ok - a held close ignores a tracked, clean bare fixture and refuses one with an untracked ref, an untracked object, a modified file or an edit an index flag hides
+ok - teardown releases a skipped copy only when it is clean and landed, idle, and still this task's lease
+ok - every skipped-copy notice says teardown does not check the acquisition window, in every world and on Herdr
+ok - a malformed lease alias spelled <slot>/. refuses as corrupt instead of returning held

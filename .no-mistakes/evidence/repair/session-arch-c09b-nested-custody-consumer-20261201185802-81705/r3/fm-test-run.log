@@ -1,0 +1,14 @@
+............
+----------------------------------------------------------------------
+Ran 12 tests in 10.129s
+
+OK
+FM_TEST_AGGREGATE lanes=1 total=2 failed=0 skipped_gate=1 critical_path_duration_ms=165
+ok - fm_test_scheduler unit and parity suite passes
+ok - primary-checkout guard refuses task execution in primary checkout and allows linked worktree
+ok - all three unproven-concurrency guard refusal sites hold
+FM_TEST_AGGREGATE lanes=1 total=3 failed=1 skipped_gate=1 critical_path_duration_ms=877
+ok - runner emits lifecycle markers, keeps going past failures, detects gate skips, and writes JSON/JUnit/aggregate reports
+ok - concurrent workers run with private 0700 TMPDIR and clamp cleanly to FM_CPU_PASS_HELD
+ok - family batches honor their job cap and serial execution leases the inherited token
+ok - per-script timeout terminates hung scripts with 124 and no-Python --jobs 1 explicit fallback works

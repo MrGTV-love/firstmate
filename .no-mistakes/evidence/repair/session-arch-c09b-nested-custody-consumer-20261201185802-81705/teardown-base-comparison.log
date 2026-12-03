@@ -1,0 +1,17 @@
+a563ff627 test_closeout_refusal_and_foreign_locks_leave_the_copy_in_place rc=0 
+a563ff627 test_locked_own_nested_copy_is_released_by_the_closeout_driver rc=0 
+a563ff627 test_locked_own_nested_copy_that_is_not_proved_is_refused rc=0 
+a563ff627 test_closeout_refusal_reports_tail_and_preserves_complete_output rc=0 
+9373e712a test_closeout_refusal_and_foreign_locks_leave_the_copy_in_place rc=1 not ok - human-lock: the refusal did not name the foreign lock
+9373e712a test_locked_own_nested_copy_is_released_by_the_closeout_driver rc=1 not ok - own-locked-enclosing: the copy's branch moved (expected 'd149d5094a9c7281874e4e4d467ccfe62c04a875', got 'refs/heads/fm/task-x1-v2')
+9373e712a test_locked_own_nested_copy_that_is_not_proved_is_refused rc=1 not ok - own-locked-human-lock: the refusal did not name the foreign lock
+9373e712a test_closeout_refusal_reports_tail_and_preserves_complete_output rc=1 not ok - foreign-long: saved output is not byte-identical to the driver's complete output
+a563ff627 test_a_held_close_reserves_a_plain_get_slot_durably rc=0 
+2b13240be test_a_held_close_reserves_a_plain_get_slot_durably rc=1 not ok - held-plain-get-slot-root: the slot is not durably leased after the close: {
+9373e712a test_a_held_close_reserves_a_plain_get_slot_durably rc=1 not ok - held-plain-get-slot-root: the slot is not durably leased after the close: {
+a563ff627 test_closeout_plan_refusal_refuses_at_entry rc=0 
+2b13240be test_closeout_plan_refusal_refuses_at_entry rc=1 not ok - own-plan-refuse-plain: the refusal did not name its cause
+9373e712a test_closeout_plan_refusal_refuses_at_entry rc=1 not ok - own-plan-refuse-plain: the refusal did not name its cause
+a563ff627 test_creation_lock_owner_asks_the_same_question_at_proof_and_release_time rc=0 
+2b13240be test_creation_lock_owner_asks_the_same_question_at_proof_and_release_time rc=1 not ok - lock-question: the release-time refusal is not the one under test
+9373e712a test_creation_lock_owner_asks_the_same_question_at_proof_and_release_time rc=1 not ok - lock-question: the release-time refusal is not the one under test

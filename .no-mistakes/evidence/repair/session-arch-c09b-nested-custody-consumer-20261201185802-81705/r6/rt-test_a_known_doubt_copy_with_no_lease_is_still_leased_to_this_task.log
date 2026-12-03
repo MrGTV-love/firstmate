@@ -1,0 +1,7 @@
+not ok - the dirty copy was not leased to this task: {
+      "name": "1",
+      "path": "/Users/charlesabrooker/tmp/fm-spawn-real-treehouse.38fPMk/unleased-dirty/th-root/.treehouse/project-17f486/1/project",
+      "created_at": "2026-12-03T05:00:16.398784-06:00",
+      "seed_inventory_known": true,
+      "seed_inventory_digest": "709c50cea0516b7331371b9ab2f129e874a07c94ca321f95d9daa8af1114dcd7"
+    }

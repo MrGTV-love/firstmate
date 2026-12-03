@@ -1,0 +1,17 @@
+{"status": "refused", "reason": "fixture_refusal", "next_step": "retain_slot"}
+--- no-branch ship task: observed teardown behaviour
+exit=0
+task meta branch= lines before teardown: removed by fixture
+retirement entry point invoked with:
+{"action": "retire", "slot_path": "/Users/charlesabrooker/tmp/fm-teardown-tests.ss9tbO/vernant-manifest-no-branch/pool/1/project", "repo_root": "/Users/charlesabrooker/tmp/fm-teardown-tests.ss9tbO/vernant-manifest-no-branch/project", "owner_id": "task-x1", "owner_branch": "fm/task-x1", "proof_file": "/Users/charlesabrooker/tmp/fm-retire-proof-ty8ai8pv/proof.json", "state_dir": "/Users/charlesabrooker/tmp/fm-teardown-tests.ss9tbO/vernant-manifest-no-branch/lifecycle"}
+record DELETED: lifecycle/worktree-lifecycle/0fbb8588f5b331af.json
+record DELETED: project/.git/vernant-worktree-lifecycle/0fbb8588f5b331af.json
+stderr:
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-teardown-tests.ss9tbO/vernant-manifest-no-branch/code-root/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+not ok - no-branch called retirement

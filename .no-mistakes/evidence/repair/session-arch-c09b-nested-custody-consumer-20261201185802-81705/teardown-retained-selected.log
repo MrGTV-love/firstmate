@@ -1,0 +1,17 @@
+not ok - held-plain-get-slot-root: the slot is not durably leased after the close: {
+  "worktrees": [
+    {
+      "name": "1",
+      "path": "/Users/charlesabrooker/tmp/fm-teardown-tests.1a7Wku/held-plain-get-slot-root/pool/1/project",
+      "leased": true,
+      "lease_holder": "/Users/charlesabrooker/tmp/fm-teardown-tests.1a7Wku/held-plain-get-slot-root/home:task-x1"
+    }
+  ]
+}
+ok - held close entry check, close, enclosing record
+ok - a held close refused by a later step leaves its one record line, and the close that completes does not repeat it
+ok - held close entry check, no-backlog-pending-close-directory, enclosing record
+ok - an own Vernant-locked copy whose closeout interpreter cannot run refuses at entry for both record shapes, and closes once it can
+not ok - own-plan-refuse-plain: the refusal did not name its cause
+ok - an earlier preserve of a locked own copy is never removed: a failed copy, an identical one, a different one and an unwritable parent all keep it
+not ok - lock-question: the release-time refusal is not the one under test

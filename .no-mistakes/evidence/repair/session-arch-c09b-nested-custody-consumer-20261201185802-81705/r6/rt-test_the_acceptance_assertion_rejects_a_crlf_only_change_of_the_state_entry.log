@@ -1,0 +1,1 @@
+ok - the acceptance assertion rejects a CRLF-only change of the raw state entry and accepts the untouched one

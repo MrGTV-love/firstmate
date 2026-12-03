@@ -1,0 +1,7 @@
+origin/HEAD absent, local main + origin/main:
+  proof (default):  rc=1 out=''
+  --non-proof:      rc=0 out='main'
+no origin at all (local main only):
+  --non-proof:      rc=0 out='main'
+origin/HEAD set:
+  proof (default):  rc=0 out='main'

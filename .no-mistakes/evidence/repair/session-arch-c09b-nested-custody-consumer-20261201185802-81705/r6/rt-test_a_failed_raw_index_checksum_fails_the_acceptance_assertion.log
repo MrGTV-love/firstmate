@@ -1,0 +1,1 @@
+ok - a failed raw-index checksum fails own_digest and assert_untouched, with or without the index change

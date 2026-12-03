@@ -1,0 +1,10 @@
+ok - fm_copy_custody: provision-slot and adopt-check wire to slot_custody --json from primary clone and fail closed on disagreement/refusal/mismatch
+ok - fm-slot-provision-lib.sh: provisions/adopts/foresees via slot_custody --json and fails closed when module is absent
+ok - fm-slot-manifest-retire.py: retires via slot_custody --json, enforces post-retire verification, and fails closed on missing module/disagreement
+ok - fm_copy_custody: plan_closeout and execute_closeout route cleanly through slot_custody status/release --json
+ok - fm-teardown-nested-lib.sh: delegates Vernant status/release/archive-verify to slot_custody and preserves non-Vernant bytes via Python hashlib
+ok - fm-copy-sweep.sh: end-to-end --apply plans and releases a creation-locked nested copy via slot_custody --json
+ok - reconciled-successor: both fm_copy_custody.py and fm-slot-provision-lib.sh forward flags, attest fields, and fail closed when unsupported or unattested
+ok - rerecord-slot: consumes slot_custody:<hash16> tokens end-to-end across fm-control.sh, fm_copy_custody.py, and fm-slot-provision-lib.sh
+ok - FM_TEARDOWN_VERNANT_PYTHON: invalid override fails closed across fm_slot_run_local, fm_copy_custody.py, and FM_SLOT_PROBE_PY
+not ok - bridge startup was not exercised

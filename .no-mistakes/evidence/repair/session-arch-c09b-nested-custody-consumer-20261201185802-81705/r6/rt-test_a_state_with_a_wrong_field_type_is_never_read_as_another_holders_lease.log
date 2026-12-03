@@ -1,0 +1,7 @@
+not ok - other holder, row|0|lease_holder|123: the spawn went on although the pool state is not one consistent record for the copy
+warning: task pool-strict-other-1: /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.evra8J/strict-other-1/home/data/pool-strict-other-1/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.evra8J/strict-other-1/home/data/pool-strict-other-1/launch-brief.md records no ship branch; defaulting to legacy branch fm/pool-strict-other-1
+warning: /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.evra8J/strict-other-1/home/data/pool-strict-other-1/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+skill selection for pool-strict-other-1: unavailable - no TypeSafe or OpenRouter key
+confinement audit: harness=codex write_confinement=unconfined-macos-codex
+spawned pool-strict-other-1 harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-pool-strict-other-1 worktree=/Users/charlesabrooker/tmp/fm-spawn-real-treehouse.evra8J/strict-other-1/th-root/.treehouse/project-4e0ff9/3/project

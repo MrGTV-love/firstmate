@@ -1,0 +1,35 @@
+EEE
+======================================================================
+ERROR: test_fm_test_scheduler (unittest.loader._FailedTest.test_fm_test_scheduler)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_fm_test_scheduler
+Traceback (most recent call last):
+  File "/Users/charlesabrooker/.pyenv/versions/3.13.6/lib/python3.13/unittest/loader.py", line 137, in loadTestsFromName
+    module = __import__(module_name)
+ModuleNotFoundError: No module named 'tests.test_fm_test_scheduler'
+
+
+======================================================================
+ERROR: test_fm_cpu_semaphore (unittest.loader._FailedTest.test_fm_cpu_semaphore)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_fm_cpu_semaphore
+Traceback (most recent call last):
+  File "/Users/charlesabrooker/.pyenv/versions/3.13.6/lib/python3.13/unittest/loader.py", line 137, in loadTestsFromName
+    module = __import__(module_name)
+ModuleNotFoundError: No module named 'tests.test_fm_cpu_semaphore'
+
+
+======================================================================
+ERROR: test_fm_pipeline_admission (unittest.loader._FailedTest.test_fm_pipeline_admission)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_fm_pipeline_admission
+Traceback (most recent call last):
+  File "/Users/charlesabrooker/.pyenv/versions/3.13.6/lib/python3.13/unittest/loader.py", line 137, in loadTestsFromName
+    module = __import__(module_name)
+ModuleNotFoundError: No module named 'tests.test_fm_pipeline_admission'
+
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.000s
+
+FAILED (errors=3)

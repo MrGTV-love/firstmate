@@ -1,0 +1,9 @@
+(output: [(task, ..)] heartbeat.held heartbeat.live)
+### HEAD
+-- status line 'paused: waiting on external CI': [('t-wait', None, None)] 1 0
+-- status line 'working: busy': [('t-wait', None, None)] 0 0
+-- status line '': [('t-wait', None, None)] 0 0
+### pre-fix
+-- status line 'paused: waiting on external CI': [('t-wait', None, None)] 0 0
+-- status line 'working: busy': [('t-wait', None, None)] 0 0
+-- status line '': [('t-wait', None, None)] 0 0

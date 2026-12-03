@@ -1,0 +1,20 @@
+test_pool_liveness_validation_and_9_classes_plus_sum_invariants (__main__.TestClassifyPoolAndHeartbeatAndOrphan.test_pool_liveness_validation_and_9_classes_plus_sum_invariants) ... ok
+test_1_local_default_ancestor (__main__.TestLandedWorkFiveWays.test_1_local_default_ancestor) ... ok
+test_2_merged_pr_ancestor_and_patch_id_and_rebased (__main__.TestLandedWorkFiveWays.test_2_merged_pr_ancestor_and_patch_id_and_rebased) ... ok
+test_3_pipeline_submitted_input_busy_vs_landed (__main__.TestLandedWorkFiveWays.test_3_pipeline_submitted_input_busy_vs_landed) ... ok
+test_4_content_in_default_and_fail_closed_unreadable_forge (__main__.TestLandedWorkFiveWays.test_4_content_in_default_and_fail_closed_unreadable_forge) ... ok
+test_5_verified_bundle_attended_vs_disallowed_contexts (__main__.TestLandedWorkFiveWays.test_5_verified_bundle_attended_vs_disallowed_contexts) ... ok
+test_bounded_treehouse_get_lease_terminates_stalled_group (__main__.TestReleaseCustodyAndRepointAndOwed.test_bounded_treehouse_get_lease_terminates_stalled_group) ... ok
+test_default_branch_proof_skipped_receipt_and_legacy_manifest_validation (__main__.TestReleaseCustodyAndRepointAndOwed.test_default_branch_proof_skipped_receipt_and_legacy_manifest_validation) ... ok
+test_metadata_lf_parsing_and_launcher_state_unknown_on_ps_error (__main__.TestReleaseCustodyAndRepointAndOwed.test_metadata_lf_parsing_and_launcher_state_unknown_on_ps_error) ... ok
+test_release_prepare_refuses_foreign_process_and_launch_agent (__main__.TestReleaseCustodyAndRepointAndOwed.test_release_prepare_refuses_foreign_process_and_launch_agent) ... ok
+test_repoint_reassociate_rollback_and_owes_slot_return (__main__.TestReleaseCustodyAndRepointAndOwed.test_repoint_reassociate_rollback_and_owes_slot_return) ... ok
+test_rerecord_check_skips_project_lock_and_write_fails_fast (__main__.TestReleaseCustodyAndRepointAndOwed.test_rerecord_check_skips_project_lock_and_write_fails_fast) ... ok
+test_parse_and_format_lease_holder_with_symlink_home_alias (__main__.TestStrictPoolStateAndLeaseHolder.test_parse_and_format_lease_holder_with_symlink_home_alias) ... ok
+test_rejects_symlink_duplicate_keys_and_bad_rows (__main__.TestStrictPoolStateAndLeaseHolder.test_rejects_symlink_duplicate_keys_and_bad_rows) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 20.504s
+
+OK
+ok - fm_copy_custody unit contracts pass via CustodyPorts and scratch git/sqlite fixtures

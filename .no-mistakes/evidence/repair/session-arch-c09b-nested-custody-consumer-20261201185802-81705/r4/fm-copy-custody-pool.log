@@ -1,0 +1,3 @@
+ok - spawn-worktree-isolation refuses primary checkout without launching or publishing
+ok - programmatic acquire skips dirty slots, records <home>:<task> lease_holder, and landed teardown releases all slots
+ok - classify-pool is strictly read-only and return-orphan-slot enforces exact ID, clean, ORPHAN, and primary authority

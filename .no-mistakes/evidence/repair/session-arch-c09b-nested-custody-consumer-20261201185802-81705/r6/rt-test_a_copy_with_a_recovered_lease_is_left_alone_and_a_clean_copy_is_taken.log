@@ -1,0 +1,9 @@
+not ok - the recovered-lease copy: the copy changed
+3a4
+> refs/heads/fm/pool-skip-recovered-lease	77f0f7fb8d492a5839c4a215fd28ff7ff3c97336	
+21a23
+> /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.VKaXir/recovered-lease/project/.git/refs/heads/fm/pool-skip-recovered-lease	f	644	2669431461	41	1796295593001018748	1796295593002688548	8fcc01bf7f313c49ea5564abb45cc1eadc068d0ce72e58fd7baf6e7af17e5357
+37c39
+< /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.VKaXir/recovered-lease/th-root/.treehouse/project-0785ec/treehouse-state.json	f	644	2669431302	1501	1796295589815745759	1796295589819154609	3092a3644392ca1752f9925c97125fe924b0b8688d3751eb12a47813bbf20e56
+---
+> /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.VKaXir/recovered-lease/th-root/.treehouse/project-0785ec/treehouse-state.json	f	644	2669431400	1762	1796295592019058441	1796295592022858126	98c64ebfc9e7457b0f470f17091ef478fad743cfc6f21b6b5bfb30eb5e1e57e3

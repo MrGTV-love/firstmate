@@ -1,0 +1,9 @@
+not ok - the passed-over copy with a foreign marker: the copy changed
+3a4
+> refs/heads/fm/pool-skip-foreign-marker	fb0ef6f5f155e78a5a4941ff8e6e52b8c414f5cb	
+21a23
+> /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.R7KR7o/foreign-marker/project/.git/refs/heads/fm/pool-skip-foreign-marker	f	644	2669433607	41	1796295612680411455	1796295612681535877	6e5b9955043647cba33d61220a5bf90617b384cb2691deb6fbe6e69cab9e7039
+38c40
+< /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.R7KR7o/foreign-marker/th-root/.treehouse/project-d4db1c/treehouse-state.json	f	644	2669433467	1142	1796295609244058633	1796295609247472566	bb37ae8eedff9abf2d7f43c7e0db928086cb0463af99ec4e37cae871658b9ba5
+---
+> /Users/charlesabrooker/tmp/fm-spawn-real-treehouse.R7KR7o/foreign-marker/th-root/.treehouse/project-d4db1c/treehouse-state.json	f	644	2669433598	1401	1796295611980745506	1796295611984699275	359b1b273efe4856ccf67a43e43e9550713824cb7082401f0f71fc51a191f804

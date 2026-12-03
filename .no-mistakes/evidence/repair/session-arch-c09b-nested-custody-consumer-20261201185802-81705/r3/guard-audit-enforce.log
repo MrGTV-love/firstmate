@@ -1,0 +1,2 @@
+INFO guard-readiness-gate: exemptions=1
+AUDIT_SUMMARY mode=enforce guards=203 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0

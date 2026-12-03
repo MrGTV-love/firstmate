@@ -1,0 +1,8 @@
+ok - a closeout driver refusal leaves a locked own copy, the slot claim, the lease and the task record in place
+not ok - foreign-long: saved output is not byte-identical to the driver's complete output
+ok - a live lock launcher outside the task keeps a locked own copy and is named by pid
+ok - the closeout driver releases a locked own copy before the shared project lock is taken, and the slot return still runs under it
+ok - a foreign copy that is still refused keeps the locked own copy, the slot and the record in place
+not ok - own-locked-human-lock: the refusal did not name the foreign lock
+ok - an own copy whose lock names a pid that started after the lock was written is released by the same driver path
+ok - a locked own copy's unique ignored file is preserved with its SHA-256 and the copy is released

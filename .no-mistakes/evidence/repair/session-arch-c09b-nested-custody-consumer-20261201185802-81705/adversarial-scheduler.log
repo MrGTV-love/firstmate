@@ -1,0 +1,8 @@
+## scheduler conflicting shard
+fm-test-run: lane 'portable-serial-1of14' names shard 1/14, which conflicts with --shard 2/14
+rc=0
+usage: fm_test_scheduler.py [-h]
+                            {plan,check-coverage,lint-partition,format-report} ...
+
+positional arguments:
+  {plan,check-coverage,lint-partition,format-report}
