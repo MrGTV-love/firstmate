@@ -22,11 +22,15 @@ link_tools() {
 
 test_pending_reply_new_id_without_openssl_uses_shasum() {
   local fakebin="$TMP_ROOT/shasum-bin" id
-  link_tools "$fakebin" awk cksum cut date shasum tr
+  link_tools "$fakebin" awk cksum cut date tr
+  cat > "$fakebin/shasum" <<'SH'
+#!/bin/sh
+printf 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210  -\n'
+SH
+  chmod +x "$fakebin/shasum"
   id=$(PATH="$fakebin" "$(command -v bash)" -uc ". '$ROOT/bin/fm-pending-reply-lib.sh'; fm_pending_reply_new_id") \
     || fail "fm_pending_reply_new_id failed under set -u without openssl"
-  printf '%s' "$id" | grep -qE '^[a-f0-9]{16}$' \
-    || fail "expected 16 lowercase hex chars from shasum fallback, got '$id'"
+  assert_equals "fedcba9876543210" "$id" "shasum fallback should return 16 hex chars"
   pass "fm-pending-reply-lib: shasum fallback works under set -u without openssl"
 }
 
