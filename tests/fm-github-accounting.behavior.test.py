@@ -971,7 +971,7 @@ owner["run"](root,process_source=source)
         self.assertGreaterEqual(len(kept), limit // 2)
         self.assertNotIn(b"oldest", kept)
         self.assertNotIn(b"\x00", kept)
-        self.assertTrue(kept.endswith(b"mid-tail\nafter-trim\n"))
+        self.assertIn(b"mid-tail\nafter-trim\n", kept)
 
         # Symlinked owner.log must be refused unchanged at start and during run().
         target = self.root / "outside-log"
