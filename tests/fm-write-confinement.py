@@ -1008,7 +1008,7 @@ def launch_git_env(env):
     return dict(env, GIT_CONFIG_COUNT=str(count + 1), **{f"GIT_CONFIG_KEY_{count}": "fetch.prune", f"GIT_CONFIG_VALUE_{count}": "false"})
 
 
-def build_profile(repo, manifest, harness, profile, env, agent_dir=None, worktree=None):
+def build_profile(repo, manifest, harness, profile, env, agent_dir=None, worktree=None, skill_picker=False):
     home = Path(manifest["home"])
     command = [sys.executable, str(repo / "bin/fm-write-confinement.py"), "--worktree", worktree or manifest["worktree"],
                "--home", str(home), "--config", str(home / "config"), "--projects", str(home / "projects"),
@@ -1016,6 +1016,8 @@ def build_profile(repo, manifest, harness, profile, env, agent_dir=None, worktre
                "--harness", harness, "--protect", manifest["other_home"], "--profile", str(profile)]
     if harness == "claude":
         command += ["--claude-session", OWN_SESSION]
+    if skill_picker:
+        command += ["--skill-picker"]
     if agent_dir:
         command += ["--agent-dir", str(agent_dir)]
     subprocess.run(command, env=dict(env, NM_HOME=manifest["nm"]), check=True, capture_output=True, text=True)
@@ -1198,6 +1200,21 @@ def fresh_container(repo, manifest, base, mode, env):
                str(base / "temp/moved"), str(base / "temp")]
     result = subprocess.run(sandbox + command, capture_output=True, text=True, env=env)
     return {"session-folders-created": json.loads(folders.stdout), **json.loads(result.stdout)}
+
+
+def skill_picker_scope(repo, manifest, base, env):
+    state = Path(manifest["home"]) / "state"
+    probes = [state / f"{task}.skill-picker/probe" for task in ("task", "other")]
+    for probe in probes:
+        write(probe)
+    for opted_in in (False, True):
+        profile = base / f"skill-picker-{opted_in}.sb"
+        build_profile(repo, manifest, "claude", profile, env, skill_picker=opted_in)
+        written = [subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), sys.executable, "-c",
+                                   "import sys; open(sys.argv[1], 'a').close()", str(probe)],
+                                  capture_output=True, env=env).returncode == 0 for probe in probes]
+        assert written == [opted_in, False], (opted_in, written)
+    print("skill picker state: writable only by its own opted-in Claude task")
 
 
 def fresh_omp_session_owners(repo, manifest, base, mode, env):
@@ -1470,3 +1487,4 @@ for harness in ("claude", "omp"):
                 omp_session_owner_aliases(repo, manifest, base, env)
             if harness == "claude":
                 reftable_source(repo, manifest, base, env)
+                skill_picker_scope(repo, manifest, base, env)

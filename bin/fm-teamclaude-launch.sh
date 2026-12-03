@@ -3,6 +3,7 @@
 #
 # Usage:
 #   fm-teamclaude-launch.sh --check
+#   fm-teamclaude-launch.sh --check-capability <capability>
 #   fm-teamclaude-launch.sh <claude-argument>...
 #   fm-teamclaude-launch.sh --exec <command>...
 #
@@ -104,9 +105,28 @@ apply_proxy_env() {
   [ -n "${HTTPS_PROXY:-}" ] || fail 'client environment did not set HTTPS_PROXY'
 }
 
+check_capability() {
+  local cap=$1 status_rc=0 status_json
+  status_json=$(run_teamclaude status --json 2>/dev/null) || status_rc=$?
+  if [ "$status_rc" -ne 0 ]; then
+    fm_timed_out "$status_rc" && fail 'proxy status check timed out'
+    fail 'proxy is not running or did not answer its status check (start it with: teamclaude server)'
+  fi
+  jq -e --arg cap "$cap" '.capabilities[$cap] == true' <<<"$status_json" >/dev/null 2>&1 ||
+    fail "proxy does not advertise capability '$cap'"
+}
+
 if [ "${1:-}" = --check ]; then
   [ "$#" -eq 1 ] || fail '--check accepts no Claude arguments'
   apply_proxy_env
+  exit 0
+fi
+
+if [ "${1:-}" = --check-capability ]; then
+  [ "$#" -eq 2 ] && [ -n "$2" ] || fail '--check-capability requires a capability name'
+  TC_BIN=$(teamclaude_bin)
+  TC_DIR=$(dirname "$TC_BIN")
+  check_capability "$2"
   exit 0
 fi
 
@@ -117,5 +137,17 @@ else
   set -- claude "$@"
 fi
 apply_proxy_env
-unset FM_TC_CONFIG_SNAPSHOT FM_TC_XDG_CONFIG_HOME FM_TC_TEAMCLAUDE_CONFIG
+if [ "${FM_TC_ZERO_CTX_SKILLS:-0}" = 1 ]; then
+  check_capability zeroContextSkills
+  tc_custom_headers=${ANTHROPIC_CUSTOM_HEADERS:-}
+  if [ -n "$tc_custom_headers" ]; then
+    tc_custom_headers+=$'\n'
+  fi
+  tc_custom_headers+="x-teamclaude-zero-ctx-skills: 1"
+  if [ -n "${FM_TC_SKILL_HANDOFF_DIR:-}" ]; then
+    tc_custom_headers+=$'\n'"x-teamclaude-skill-handoff-dir: $FM_TC_SKILL_HANDOFF_DIR"
+  fi
+  export ANTHROPIC_CUSTOM_HEADERS="$tc_custom_headers"
+fi
+unset FM_TC_CONFIG_SNAPSHOT FM_TC_XDG_CONFIG_HOME FM_TC_TEAMCLAUDE_CONFIG FM_TC_ZERO_CTX_SKILLS FM_TC_SKILL_HANDOFF_DIR
 exec "$@"
