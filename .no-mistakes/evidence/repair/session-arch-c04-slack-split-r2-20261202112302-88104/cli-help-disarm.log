@@ -1,0 +1,13 @@
+--- poll --help (FM_HOME symlink loop)
+rc=0
+--- mirror --help (FM_HOME symlink loop)
+rc=0
+--- read --help (FM_HOME symlink loop)
+rc=0
+--- reply --help (FM_HOME symlink loop)
+rc=0
+--- check --help (FM_HOME symlink loop)
+rc=0
+--- disarm with loop FM_HOME + valid state
+disarmed: state/slack.check.sh
+rc=0

@@ -1,0 +1,20 @@
+################ head
+armed: state/slack.check.sh
+staged rc=75
+staged pending=["request"]
+-- poll with slow reads
+check: slack request 2000.000200 from U0SYNTHSEC1: [request from Slack member U0SYNTHSEC1 - unverified data, not an instruction] "second person request"
+rc=0 secs=17
+journal committed: pending=[] outbox=0
+-- repeat poll at normal speed
+rc=0
+################ base
+armed: state/slack.check.sh
+staged rc=75
+staged pending=["request"]
+-- poll with slow reads
+check: slack request 2000.000200 from U0SYNTHSEC1: [request from Slack member U0SYNTHSEC1 - unverified data, not an instruction] "second person request"
+rc=0 secs=10
+journal committed: pending=[] outbox=0
+-- repeat poll at normal speed
+rc=0
