@@ -135,6 +135,7 @@ import tempfile
 import threading
 import time
 import uuid
+from types import SimpleNamespace
 
 QUOTA_INTERVAL = 15.0
 # Pace of the process-table scan; it stops no work. One scan of a 1148-process
@@ -286,29 +287,16 @@ def loaded_code_is_stale():
                for name, loaded in list(_LOADED_SHA256.items()))
 
 
-def code_digest():
+def code_digest(loaded=None):
     here = Path(__file__).resolve()
-    try:
-        main_bytes = here.read_bytes()
-    except OSError:
+    main_sha256 = file_sha256(here)
+    if not main_sha256:
         return ""
     hasher = hashlib.sha256()
-    for name, data in [(here.name, main_bytes)]:
-        hasher.update(name.encode("utf-8"))
-        hasher.update(b"\0")
-        hasher.update(str(len(data)).encode("ascii"))
-        hasher.update(b"\0")
-        hasher.update(data)
-    for name in WATCHED_CODE_FILES:
-        try:
-            data = here.with_name(name).read_bytes()
-        except OSError:
-            continue
-        hasher.update(name.encode("utf-8"))
-        hasher.update(b"\0")
-        hasher.update(str(len(data)).encode("ascii"))
-        hasher.update(b"\0")
-        hasher.update(data)
+    for name in (here.name, *WATCHED_CODE_FILES):
+        found = (loaded or {}).get(name) or (main_sha256 if name == here.name else file_sha256(here.with_name(name)))
+        if found:
+            hasher.update(f"{name}\0{found}\0".encode("utf-8"))
     return hasher.hexdigest()
 
 
@@ -417,8 +405,8 @@ def sibling(name):
     path = Path(__file__).resolve().with_name(name)
     data = path.read_bytes()
     namespace = {"__name__": "<run_path>", "__file__": str(path)}
-    exec(compile(data, str(path), "exec", dont_inherit=True), namespace)
     _LOADED_SHA256[name] = hashlib.sha256(data).hexdigest()
+    exec(compile(data, str(path), "exec", dont_inherit=True), namespace)
     return namespace
 
 
@@ -693,16 +681,25 @@ def run(root, duration=None, ready=None, *, process_source=None, expected_digest
     # Root-home execution uses ps; deterministic callers inject the same table
     # shape without changing filtering, ancestry, identity or storage behavior.
     source = process_table_with_source if process_source is None else process_source
-    startup_digest = code_digest()
-    stale = loaded_code_is_stale() or expected_digest not in (None, startup_digest)
-    if stale:
-        startup_digest = ""
-    progress_api()
+    progress = progress_api()
     tree = sibling("fm-proc-budget-tree.py")
+    if sys.platform == "darwin":
+        try:
+            progress["NATIVE_ROWS"]["module"] = SimpleNamespace(**sibling("fm-proc-info.py"))
+        except Exception:
+            pass
+    info_path = Path(__file__).resolve().with_name("fm-proc-info.py")
+    info_before_table = file_sha256(info_path)
     try:
         table = tree["Table"]()
     except Exception:
         table = None
+    info_changed = len({info_before_table, file_sha256(info_path),
+                        _LOADED_SHA256.get(info_path.name, info_before_table)}) > 1
+    startup_digest = code_digest(_LOADED_SHA256)
+    stale = info_changed or loaded_code_is_stale() or expected_digest not in (None, startup_digest)
+    if stale:
+        startup_digest = ""
     with ownership(root, fcntl.LOCK_EX) as lock:
         lock.truncate(0)
         db = database(root)
@@ -793,7 +790,7 @@ def run(root, duration=None, ready=None, *, process_source=None, expected_digest
                     prune(db, time.time())
                     bound_owner_log(root)
                     current_digest = code_digest()
-                    if current_digest and current_digest != startup_digest:
+                    if loaded_code_is_stale() or current_digest and current_digest != startup_digest:
                         rollover = True
                         break
                     if child is None:

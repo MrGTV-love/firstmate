@@ -1279,6 +1279,57 @@ g["run"](g["private_root"](),duration=60.0,process_source=source)
         self.assertEqual([row["action"] for row in owner_rows], ["start", "code-rollover"])
         self.assertNotIn("code_sha256", owner_rows[0])
 
+    def swap_in_until_loaded(self, helper):
+        original = helper.read_bytes()
+        helper.write_bytes(original + b"\nfrom pathlib import Path as _Swap\n_Swap(__file__).write_bytes("
+                           + repr(original).encode() + b")\n")
+
+    def test_helper_swapped_only_while_loading_rolls_over_before_any_scan(self):
+        names = ["fm-duration.py", "fm-proc-budget-tree.py"]
+        if sys.platform == "darwin":
+            names.append("fm-proc-info.py")
+        for name in names:
+            with self.subTest(name):
+                owner_copy = self.copy_owner_bundle()
+                self.swap_in_until_loaded(owner_copy.with_name(name))
+                self.cli("run", "--duration", "60", owner_path=owner_copy)
+                self.assertEqual(owner_copy.with_name(name).read_bytes(), OWNER.with_name(name).read_bytes())
+                owner_rows = self.records("owner")[-2:]
+                self.assertEqual([row["action"] for row in owner_rows], ["start", "code-rollover"])
+                self.assertNotIn("code_sha256", owner_rows[0])
+
+    def test_helper_swapped_only_while_reloading_rolls_over_on_the_next_tick(self):
+        owner_copy = self.copy_owner_bundle()
+        helper = owner_copy.with_name("fm-duration.py")
+        swapped = self.root / "swapped-helper"
+        shutil.copy2(helper, swapped)
+        self.swap_in_until_loaded(swapped)
+        launcher = self.root / "reload-clock.py"
+        launcher.write_text('''import shutil,sys,time
+scale=20.0
+real_monotonic,real_sleep=time.monotonic,time.sleep
+base=real_monotonic()
+time.monotonic=lambda: base+(real_monotonic()-base)*scale
+time.sleep=lambda seconds: real_sleep(seconds/scale)
+g={"__name__":"x","__file__":sys.argv[1]}
+exec(compile(open(sys.argv[1],"rb").read(),sys.argv[1],"exec"),g)
+scans=0
+def source():
+    global scans
+    scans+=1
+    if scans==2:
+        shutil.copyfile(sys.argv[2],sys.argv[3])
+        g["sibling"].cache_clear()
+        g["progress_api"]()
+    return {}
+g["run"](g["private_root"](),duration=60.0,process_source=source)
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(owner_copy), str(swapped), str(helper)],
+                               env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertEqual(helper.read_bytes(), OWNER.with_name("fm-duration.py").read_bytes())
+        self.assertEqual(self.records("owner")[-1]["action"], "code-rollover")
+
     def test_start_meeting_a_startup_rollover_launches_an_owner_for_current_code(self):
         launcher = self.root / "start-with-stale-digest.py"
         launcher.write_text('''import sys
