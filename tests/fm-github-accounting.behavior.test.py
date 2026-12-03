@@ -1470,6 +1470,28 @@ print(bad, len(data)>0, data.endswith(b"newest"))
         cleanup.join(30)
         self.assertFalse(cleanup.is_alive(), "cleanup waited for an unreapable child")
 
+    def test_unreapable_quota_child_does_not_hold_the_owner_lock_at_shutdown(self):
+        self.tool("gh-axi", "exec sleep 600\n")
+        launcher = self.root / "unreapable-quota.py"
+        launcher.write_text('''import runpy,subprocess,sys
+real_wait=subprocess.Popen.wait
+def wait(self,timeout=None):
+    if self.args and self.args[0]=="gh-axi":
+        if timeout is None:
+            raise SystemExit("untimed wait on the quota child")
+        raise subprocess.TimeoutExpired(self.args,timeout)
+    return real_wait(self,timeout)
+subprocess.Popen.wait=wait
+owner=runpy.run_path(sys.argv[1])
+owner["run"](owner["private_root"](),duration=2,process_source=lambda:{})
+''')
+        begun = time.monotonic()
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertLess(time.monotonic() - begun, 30)
+        self.assertEqual(json.loads(self.cli("status").stdout)["state"], "stopped")
+
     def test_replaced_owner_log_handoff_reattaches_child_stderr_to_live_inode(self):
         import runpy
         owner = runpy.run_path(str(OWNER))

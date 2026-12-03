@@ -824,7 +824,7 @@ def stop_without_progress(child, expired):
         wait_for_progress(child)
     except subprocess.TimeoutExpired:
         expired.set()
-        end_child(child)
+        end_child(child, timeout=0.05)
 
 
 def quota_result(db, child, stream, began, run_id, timed_out):
@@ -1007,7 +1007,7 @@ def run(root, duration=None, ready=None, *, process_source=None, expected_digest
             if ready is not None:
                 os.close(ready)
             if child is not None:
-                end_child(child)
+                end_child(child, timeout=0.05)
                 stream.close()
             end_owned_children(table, (verdict, scan), tree["SampleError"])
             if scan is not None and scan.rows is not None:
