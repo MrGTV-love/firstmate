@@ -46,9 +46,10 @@
 # descriptor 8, the channel's delegate_secret (fm_session_lock_agy_delegate),
 # because this detached rewaker runs outside agy's process ancestry.
 # Arm-failure notices share the Stop hook's repair budget
-# (fm_agy_repair_budget_charge) across rewaker restarts; only an actionable
-# close, a started or attached line from the arm, or a verified healthy watcher
-# resets it here, and never over a charge newer than that observation.
+# (fm_agy_repair_budget_charge) across rewaker restarts. A healthy watcher
+# verified under the budget lock resets it, and so does an actionable close or a
+# started or attached line from the arm when no charge landed since that arm
+# launched.
 # Opt in per home with config/agy-async; without it the Stop hook keeps the
 # synchronous park.
 set -u
@@ -303,7 +304,7 @@ deliver() {  # <text>
 }
 
 cmd_run() {
-  local actionable_re out wake fails=0 host_mode=0 rc secret arm_verified health_seq
+  local actionable_re out wake fails=0 host_mode=0 rc secret arm_seq
   RUN_LOCK_PID=${1:-}
   RUN_CONV=${2:-}
   valid_id "$RUN_CONV" || exit 2
@@ -323,7 +324,7 @@ cmd_run() {
 
   while still_ours; do
     ARM_OUT=$(mktemp "$STATE/.agy-rewake-output.XXXXXX") || exit 1
-    arm_verified=0
+    arm_seq=$(fm_agy_repair_budget_seq "$STATE")
     if [ "$host_mode" -eq 1 ]; then
       secret=$(channel_get delegate_secret 2>/dev/null) || secret=
       FM_SUPERVISION_HOST_PRIMARY=agy FM_AGY_SESSION_OWNER_PID="$RUN_LOCK_PID" \
@@ -338,16 +339,14 @@ cmd_run() {
         log "run: standing down pid=$$"
         exit 0
       fi
-      if [ "$arm_verified" -eq 0 ] && fm_agy_repair_budget_reset_if_armed "$STATE" "$ARM_OUT"; then
-        arm_verified=1
-      fi
+      fm_agy_repair_budget_reset_if_armed "$STATE" "$arm_seq" "$ARM_OUT"
       fm_agy_repair_budget_reset_if_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"
       sleep "$POLL"
     done
     rc=0
     wait "$ARM_PID" 2>/dev/null || rc=$?
     ARM_PID=
-    [ "$arm_verified" -eq 1 ] || fm_agy_repair_budget_reset_if_armed "$STATE" "$ARM_OUT" || true
+    fm_agy_repair_budget_reset_if_armed "$STATE" "$arm_seq" "$ARM_OUT"
     out=$(cat "$ARM_OUT" 2>/dev/null || true)
     rm -f "$ARM_OUT" 2>/dev/null
     ARM_OUT=
@@ -355,7 +354,7 @@ cmd_run() {
     still_ours || exit 0
 
     if printf '%s\n' "$out" | grep -Eq "$actionable_re"; then
-      fm_agy_repair_budget_reset "$STATE" "$(fm_agy_repair_budget_seq "$STATE")"
+      fm_agy_repair_budget_reset_if_unchanged "$STATE" "$arm_seq"
       if [ "$host_mode" -eq 1 ]; then
         wake=$(printf '%s\n' "$out" | awk '/^supervision-host:/ { print; next } /^(signal:|stale:|check:|heartbeat)/ && shown++ < 8')
       else
@@ -375,9 +374,8 @@ Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQ
     if [ "$host_mode" -eq 1 ] && printf '%s\n' "$out" | grep -q '^supervision-host stood down:'; then
       exit 0
     fi
-    health_seq=$(fm_agy_repair_budget_seq "$STATE")
     if fm_watcher_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"; then
-      fm_agy_repair_budget_reset "$STATE" "$health_seq"
+      fm_agy_repair_budget_reset_if_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"
       fails=0
       sleep 5
       continue

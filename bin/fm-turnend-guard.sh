@@ -295,10 +295,10 @@ budget_reset() {
   fm_lock_release "$BUDGET_LOCK"
 }
 
-AGY_BUDGET_SEQ=$(fm_agy_repair_budget_seq "$STATE")
 if ! fm_supervision_in_flight "$STATE" "$GRACE"; then
   [ -e "$FAILURE_NOTICE" ] || budget_reset
-  [ "$AGY_MODE" -ne 1 ] || fm_agy_repair_budget_reset "$STATE" "$AGY_BUDGET_SEQ"
+  [ "$AGY_MODE" -ne 1 ] \
+    || fm_agy_repair_budget_reset_when "$STATE" fm_agy_not fm_supervision_in_flight "$STATE" "$GRACE"
   allow_exit
 fi
 SUP_EPISODE_UNHEALTHY=0
@@ -330,11 +330,16 @@ episode_reset_if_supervised() {  # [held]
   esac
 }
 
+supervision_is_live() {
+  fm_supervision_liveness "$STATE" "$GRACE" "$WATCH" "$FM_HOME"
+  [ "$FM_SUP_LIVE" = live ]
+}
+
 # One owner of the "supervision is on, let this turn end" exit contract, shared
 # by every proof of supervision below.
 allow_supervised_stop() {
   if [ "$AGY_MODE" -eq 1 ]; then
-    fm_agy_repair_budget_reset "$STATE" "$AGY_BUDGET_SEQ"
+    fm_agy_repair_budget_reset_when "$STATE" supervision_is_live
     printf '{}\n'
     exit 0
   fi

@@ -668,7 +668,7 @@ test_turnend_guard_agy_dead_verified_watcher_resets_repair_budget() {
   payload='{"conversationId":"c-1","executionNum":1,"terminationReason":"NO_TOOL_CALL"}'
   dir=$(make_primary_dir "$TMP_ROOT/stop-park-died")
   : > "$dir/state/task1.meta"
-  printf '2\n' > "$dir/state/.turnend-blocks"
+  printf '3\n' > "$dir/state/.turnend-blocks"
   write_arm_fixture "$dir" died
   out=$(run_agy_stop "$dir" "$payload")
   assert_equals "continue" "$(printf '%s' "$out" | jq -r '.decision // empty')" \
@@ -678,7 +678,7 @@ test_turnend_guard_agy_dead_verified_watcher_resets_repair_budget() {
   write_async_fixtures "$dir"
   write_arm_fixture "$dir" died
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/state/sent"\n' "$dir" > "$dir/fake-agentapi"
-  printf '2\n' > "$dir/state/.turnend-blocks"
+  printf '3\n' > "$dir/state/.turnend-blocks"
   AGY_CHILD_CMD='
     printf "%s\n" "$$" > "$FM_HOME/state/.lock"
     payload="{\"conversationId\":\"c-async\",\"executionNum\":0,\"terminationReason\":\"NO_TOOL_CALL\"}"
@@ -692,6 +692,13 @@ test_turnend_guard_agy_dead_verified_watcher_resets_repair_budget() {
   run_under_agy FM_HOME="$dir" FM_AGY_REWAKE_POLL=1 2>/dev/null </dev/null || fail "async died: the agy child failed"
   assert_equals "1" "$(grep -c 'agentapi send-message' "$dir/state/sent")" \
     "async: a watcher verified and dead between polls must allow a new failure notice"
+  dir=$(make_primary_dir "$TMP_ROOT/stop-park-late-charge")
+  : > "$dir/state/task1.meta"
+  printf '2\n' > "$dir/state/.turnend-blocks"
+  write_arm_fixture "$dir" died-then-charged
+  out=$(run_agy_stop "$dir" "$payload")
+  assert_equals "{}" "$out" "sync park: a buffered watcher record must not erase a charge that followed it"
+  assert_equals "3" "$(cat "$dir/state/.turnend-blocks")" "sync park: the later charge must stay spent"
   pass "agy supervision: a verified watcher that died between polls resets the repair budget"
 }
 
@@ -722,10 +729,10 @@ test_agy_repair_budget_reset_preserves_newer_charges() {
     s=$1/state
     fm_agy_repair_budget_charge "$s" || exit 1
     stale=$(fm_agy_repair_budget_seq "$s")
-    fm_agy_repair_budget_reset "$s" "$stale"
+    fm_agy_repair_budget_reset_if_unchanged "$s" "$stale"
     [ ! -e "$s/.turnend-blocks" ] || exit 2
     fm_agy_repair_budget_charge "$s" || exit 3
-    fm_agy_repair_budget_reset "$s" "$stale"
+    fm_agy_repair_budget_reset_if_unchanged "$s" "$stale"
     [ "$(cat "$s/.turnend-blocks")" = 1 ] || exit 4' _ "$dir" \
     || fail "a delayed recovery reset must not erase a newer charge (step $?)"
   pass "agy supervision: a stale recovery observation cannot erase a later charge"

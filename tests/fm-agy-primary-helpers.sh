@@ -38,6 +38,14 @@ SH
     died)
       cat > "$dir/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
+printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
+printf 'watcher: FAILED - watcher cycle exited 1 without an actionable reason\n'
+exit 1
+SH
+      ;;
+    died-then-charged)
+      cat > "$dir/bin/fm-watch-arm.sh" <<'SH'
+#!/usr/bin/env bash
 . "$FM_HOME/bin/fm-wake-lib.sh"
 . "$FM_HOME/bin/fm-supervision-lib.sh"
 if [ ! -e "$FM_HOME/state/arm-verified" ]; then
