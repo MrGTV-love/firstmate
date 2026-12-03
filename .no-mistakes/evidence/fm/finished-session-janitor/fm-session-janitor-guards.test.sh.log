@@ -1,0 +1,13 @@
+ok - a childless shell blocked in a builtin read vetoes Herdr pane closure
+ok - a tty shell blocked in read on a non-terminal fd vetoes Herdr pane closure
+ok - the tty wait proof fails closed on a failed or incomplete lsof listing
+ok - Stage 1 reads and submits to the verified pane even when the window is split mid-submit
+ok - Stage 2 refuses gate agents and skips a held lease lock without waiting
+ok - Stage 1 keeps the caller's override context and refuses a split tmux window
+ok - Stage 2 closes a shell-only Herdr pane and a foreign lease skips only its own task
+ok - a background shell job vetoes Herdr pane closure
+ok - Stage 2 keeps a treehouse get-backed Herdr pane open and closes a plain shell pane
+ok - a running CI step or a latest running CI marker keeps both janitor stages
+ok - stale receipts fall through to Stage 1 and the 1800s grace floor cannot be lowered
+ok - the locked pre-submit recheck verifies idle age as well as idle state
+ok - loading the janitor library preserves the caller's lease bookkeeping

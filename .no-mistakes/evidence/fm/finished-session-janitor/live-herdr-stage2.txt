@@ -1,0 +1,29 @@
+--- janitor-scan (dry-run)
+janitor-keep	t-job	ship	-	active: busy state unknown missing
+janitor-close-pane	t-plain	ship	-	single-pane shell-only endpoint ready for closure
+--- reap
+active	t-job	ship	-	busy state unknown missing
+awaiting-merge	t-plain	ship	-	done; https://github.com/acme/w/pull/1 not recorded merged
+janitor-pane-closed	t-plain	-	-	agent exited and single-pane shell endpoint fm-lab-jan-71571-12764:w1:p1 closed
+--- panes after
+w2:p1
+t-plain janitor-exit:
+task=t-plain
+gen=g1
+spawn_gen=sg-t-plain
+window=fm-lab-jan-71571-12764:w1:p1
+stage=pane-closed
+ts=1796273371
+t-plain meta/status/worktree preserved
+t-job janitor-exit:
+task=t-job
+gen=g1
+spawn_gen=sg-t-job
+window=fm-lab-jan-71571-12764:w2:p1
+stage=exited
+ts=1796266156
+t-job meta/status/worktree preserved
+--- second reap (idempotent)
+active	t-job	ship	-	busy state unknown missing
+awaiting-merge	t-plain	ship	-	done; https://github.com/acme/w/pull/1 not recorded merged
+HOME=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WY2XXRDNASR5BFXR89HA4K/live

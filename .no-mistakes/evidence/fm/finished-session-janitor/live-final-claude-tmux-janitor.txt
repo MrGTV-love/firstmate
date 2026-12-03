@@ -1,0 +1,61 @@
+REAL tmux 3.8 + REAL claude 2.1.335 (real hooks) launched by real fm-spawn.sh in disposable lab home; model endpoint = local fake server; busy-state/status timestamps back-dated 7200s; janitor driven from cwd outside the no-mistakes gate repo
+--- before
+c52b154 add note
+5d0aa47 base
+fm/jan-ship
+jan-ship.busy-gen jan-ship.busy-state jan-ship.control-relaunch jan-ship.control-relaunch.brief-prior jan-ship.control-relaunch.meta-prior jan-ship.control-relaunch.note jan-ship.git-hooks jan-ship.inbox jan-ship.launch-models jan-ship.meta jan-ship.status jan-ship.turn-ended jan-ship.wiring-sha jan-ship.write-confinement.sb 
+window=ctrl fg=bash
+window=fm-jan-ship fg=bash
+--- janitor-scan
+janitor-exit	jan-ship	ship	7236	finished idle >= 1800s; eligible for agent exit
+--- busy-state before
+v1 gen=g1796278937.66108.6230 seq=3 state=idle source=claude-hook event=stop ts=1796271804
+--- reap
+awaiting-pipeline	jan-ship	ship	-	done; no pull request recorded yet
+janitor-exited	jan-ship	-	-	agent stopped; agent exited; tmux window retained for relaunch
+--- after
+c52b154 add note
+5d0aa47 base
+fm/jan-ship
+jan-ship.control-exit jan-ship.control-relaunch jan-ship.control-relaunch.brief-prior jan-ship.control-relaunch.meta-prior jan-ship.control-relaunch.note jan-ship.git-hooks jan-ship.inbox jan-ship.janitor-exit jan-ship.launch-models jan-ship.meta jan-ship.status jan-ship.turn-ended jan-ship.wiring-sha jan-ship.write-confinement.sb 
+window=ctrl fg=bash
+window=fm-jan-ship fg=bash
+--- control-exit
+gen=g1796278937.66108.6230
+--- janitor-exit
+task=jan-ship
+gen=g1796278937.66108.6230
+spawn_gen=s1796278936.61448.14078
+window=fmlab:fm-jan-ship
+stage=exited
+ts=1796279037
+--- pane tail
+  ❯ /exit                       Exit the CLI
+    /context                    Show what fills the context
+Resume this session with:
+claude --resume 5b283da5-8c41-4115-9e1d-12dbc1333da9
+Mac-Studio:acme charlesabrooker$
+--- second reap (idempotent)
+awaiting-pipeline	jan-ship	ship	-	done; no pull request recorded yet
+=== relaunch (real fm-control.sh relaunch)
+relaunched jan-ship harness=claude from=claude model=default effort=default backend=tmux endpoint=fmlab:fm-jan-ship worktree=/Users/charlesabrooker/tmp/fm-labx.ZY6WSS/uhome/.treehouse/acme-b59195/1/acme
+CTL_EXIT=0
+--- pane
+  its contents as Firstmate operational input.
+⏺ Lab model: task work is complete.
+✻ Sautéed for 0s · done 12:24 AM
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and re…
+--- busy-state
+v1 gen=g1796279051.30325.5353 seq=3 state=idle source=claude-hook event=stop ts=1796279090
+--- worktree
+c52b154 add note
+5d0aa47 base
+fm/jan-ship
+note.txt
+--- reap after relaunch (journal phase=complete, fresh busy-state)
+janitor-keep	jan-ship	ship	7308	busy-state younger than grace (1800s)
+phase=complete

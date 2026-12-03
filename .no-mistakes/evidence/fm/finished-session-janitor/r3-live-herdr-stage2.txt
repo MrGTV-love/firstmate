@@ -1,0 +1,51 @@
+HEAD c4a3236ef; REAL herdr 0.9.5 lab session fm-lab-jan-64506-12036 via bin/fm-herdr-lab.sh; real panes with real shells (operator login shell zsh, plus bash); Stage-1 receipts seeded (agent exit itself is covered by the real-Claude tmux run)
+teardown line: fm-lab-home: teardown: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WY2XXRDNASR5BFXR89HA4K/bin/fm-lab-home.sh teardown /Users/charlesabrooker/tmp/fm-lab.ftpybZ && rm -rf /Users/charlesabrooker/tmp/fm-lab.ftpybZ
+== panes before: w1:p1 w8:p1 w9:p1 wA:p1 wB:p1 wC:p1 wD:p1
+t-zsh w8:p1: fg=["zsh"] shell=[ttys041 Ss+ -zsh] children=0 numeric-fds={0:ttys041 1:ttys041 2:ttys041 10:ttys041 }
+t-bash w9:p1: fg=["bash"] shell=[ttys042 Ss+ bash --norc] children=0 numeric-fds={0:ttys042 1:ttys042 2:ttys042 255:ttys042 }
+t-job wA:p1: fg=["zsh"] shell=[ttys045 Ss+ -zsh] children=1 numeric-fds={0:ttys045 1:ttys045 2:ttys045 10:ttys045 }
+t-read3 wB:p1: fg=["bash"] shell=[ttys047 Ss+ bash --norc] children=0 numeric-fds={0:ttys047 1:ttys047 2:ttys047 3:t-read3.fifo 255:ttys047 }
+t-fd1000 wC:p1: fg=["bash"] shell=[ttys048 Ss+ bash --norc] children=0 numeric-fds={0:ttys048 1:ttys048 2:ttys048 255:ttys048 1000:t-fd1000.fifo }
+t-readtty wD:p1: fg=["bash"] shell=[ttys049 Ss+ bash --norc] children=0 numeric-fds={0:ttys049 1:ttys049 2:ttys049 255:ttys049 }
+== janitor-scan (dry run: must not mutate)
+janitor-close-pane	t-bash	ship	-	single-pane shell-only endpoint ready for closure
+janitor-keep	t-fd1000	ship	-	endpoint not confirmed single-pane shell-only
+janitor-keep	t-job	ship	-	active: busy state unknown missing
+janitor-keep	t-read3	ship	-	endpoint not confirmed single-pane shell-only
+janitor-close-pane	t-readtty	ship	-	single-pane shell-only endpoint ready for closure
+janitor-close-pane	t-zsh	ship	-	single-pane shell-only endpoint ready for closure
+panes after dry scan: w1:p1 w8:p1 w9:p1 wA:p1 wB:p1 wC:p1 wD:p1
+== FM_IDLE_JANITOR_CLOSE_PANE=0 reap
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.ftpybZ
+panes: w1:p1 w8:p1 w9:p1 wA:p1 wB:p1 wC:p1 wD:p1
+== reap (CLOSE_PANE=1, budget 3 default)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.ftpybZ
+janitor-pane-closed	t-bash	-	-	agent exited and single-pane shell endpoint fm-lab-jan-64506-12036:w9:p1 closed
+janitor-pane-closed	t-readtty	-	-	agent exited and single-pane shell endpoint fm-lab-jan-64506-12036:wD:p1 closed
+janitor-pane-closed	t-zsh	-	-	agent exited and single-pane shell endpoint fm-lab-jan-64506-12036:w8:p1 closed
+panes: w1:p1 wA:p1 wB:p1 wC:p1
+== reap again (budget leftovers)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.ftpybZ
+panes: w1:p1 wA:p1 wB:p1 wC:p1
+== reap again
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.ftpybZ
+panes: w1:p1 wA:p1 wB:p1 wC:p1
+t-zsh: pane=w8:p1 stage=pane-closed meta=kept worktree=kept status=kept
+t-bash: pane=w9:p1 stage=pane-closed meta=kept worktree=kept status=kept
+t-job: pane=wA:p1 stage=exited meta=kept worktree=kept status=kept
+t-read3: pane=wB:p1 stage=exited meta=kept worktree=kept status=kept
+t-fd1000: pane=wC:p1 stage=exited meta=kept worktree=kept status=kept
+t-readtty: pane=wD:p1 stage=pane-closed meta=kept worktree=kept status=kept
+== stop the lab Herdr server, then janitor-scan + reap over the same home
+{"session":{"default":false,"name":"fm-lab-jan-64506-12036","running":false,"session_dir":"/Users/charlesabrooker/.config/herdr/sessions/fm-lab-jan-64506-12036","socket_path":"/Users/charlesabrooker/.config/herdr/sessions/fm-lab-jan-64506-12036/herdr.sock"},"stopped":true}
+{"name":"fm-lab-jan-64506-12036","running":false}
+janitor-keep	t-bash	ship	-	active: busy state unknown missing
+janitor-keep	t-fd1000	ship	-	active: busy state unknown missing
+janitor-keep	t-job	ship	-	active: busy state unknown missing
+janitor-keep	t-read3	ship	-	active: busy state unknown missing
+janitor-keep	t-readtty	ship	-	active: busy state unknown missing
+janitor-keep	t-zsh	ship	-	active: busy state unknown missing
+after reap:
+{"name":"fm-lab-jan-64506-12036","running":false}
+t-zsh stage=pane-closed
+t-job stage=exited

@@ -1,0 +1,20 @@
+HEAD c4a3236ef; real tmux+claude worker jan-ship: janitor release, then landing (local main fast-forward) and real fm-teardown.sh
+awaiting-pipeline	jan-ship	ship	-	done; no pull request recorded yet
+janitor-refused	jan-ship	-	-	error: REFUSED: janitor exit requires a single-pane tmux window
+jan-ship.control-exit
+jan-ship.janitor-exit
+--- legacy scan row while released:
+awaiting-pipeline	jan-ship	ship	-	done; no pull request recorded yet
+591fcd8 add note
+b70a645 base
+--- real fm-teardown.sh
+🌳 Leased worktree 1 at /Users/charlesabrooker/tmp/fm-labx.2Xuod9/uhome/.treehouse/acme-fa0403/1/acme. Run 'treehouse return /Users/charlesabrooker/tmp/fm-labx.2Xuod9/uhome/.treehouse/acme-fa0403/1/acme' to release it.
+/Users/charlesabrooker/tmp/fm-labx.2Xuod9/uhome/.treehouse/acme-fa0403/1/acme
+teardown: reaping leaked worktree process(es) for jan-ship: 12389 13283 16721 18412 18466 24734
+teardown: force-killing leaked worktree process(es) for jan-ship: 24734
+🌳 Worktree returned to pool.
+teardown jan-ship complete (window firstmate:fm-jan-ship, worktree /Users/charlesabrooker/tmp/fm-labx.2Xuod9/uhome/.treehouse/acme-fa0403/1/acme)
+TD_EXIT=0
+after:
+jan-ship.launch-models jan-ship.teardown-processes jan-ship.wiring-sha 
+bash 

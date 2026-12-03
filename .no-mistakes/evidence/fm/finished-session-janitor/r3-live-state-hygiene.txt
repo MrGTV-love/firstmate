@@ -1,0 +1,42 @@
+HEAD c4a3236ef; lab FM_HOME /Users/charlesabrooker/tmp/fm-lab.yqUHqg; real bin/fm-tier1-reap.sh --bucket state-hygiene
+/Users/charlesabrooker/tmp/fm-labx.2Xuod9/drv/hyg.sh: line 8: 27827 Killed: 9               FM_HOME=$H bash -c '. bin/fm-wake-lib.sh; fm_lock_try_acquire "$1/.orphan.lock" || exit 1; kill -9 $$' _ $ST 2> /dev/null
+== before
+.fm-lab-tmux-dir .home-input.json.AbC123 .home-input.json.keep .home-summary-error.Zz9 .home-summary.json.AbC123 .home-summary.json.isdir .home-summary.json.symlink .home-summary.json.young .live.lock .live.lock.owner.Ewj7FQ .lock-monitor.hold.f2BjXN .lock-monitor.hold.zjQghX .orphan.lock .orphan.lock.owner.2jOkzi 
+== dry-run
+kept state-hygiene <lab>/state/.live.lock.owner.Ewj7FQ reason=active-lock
+kept state-hygiene <lab>/state/.orphan.lock.owner.2jOkzi reason=active-lock
+would-remove state-hygiene <lab>/state/.home-summary.json.AbC123 age>=1800s
+kept state-hygiene <lab>/state/.home-summary.json.isdir reason=not-a-regular-file
+kept state-hygiene <lab>/state/.home-summary.json.symlink reason=special-file
+kept state-hygiene <lab>/state/.home-summary.json.young reason=young-or-unreadable
+would-remove state-hygiene <lab>/state/.home-summary-error.Zz9 age>=1800s
+== apply while a live process holds .home-summary-refresh.lock
+kept state-hygiene <lab>/state/.home-summary-refresh.lock.owner.PBRVAH reason=active-lock
+kept state-hygiene <lab>/state/.live.lock.owner.Ewj7FQ reason=active-lock
+kept state-hygiene <lab>/state/.orphan.lock.owner.2jOkzi reason=active-lock
+kept state-hygiene <lab>/state/.home-summary.json.AbC123 reason=active-producer-lock
+kept state-hygiene <lab>/state/.home-summary.json.isdir reason=not-a-regular-file
+kept state-hygiene <lab>/state/.home-summary.json.symlink reason=special-file
+kept state-hygiene <lab>/state/.home-summary.json.young reason=active-producer-lock
+kept state-hygiene <lab>/state/.home-summary-error.Zz9 reason=active-producer-lock
+aged summary temps still present: 2
+/Users/charlesabrooker/tmp/fm-labx.2Xuod9/drv/hyg.sh: line 19: 28658 Terminated: 15          FM_HOME=$H bash -c '. bin/fm-wake-lib.sh; fm_lock_try_acquire "$1/.home-summary-refresh.lock" || exit 1; sleep 600' _ $ST
+== apply (no producer lock)
+kept state-hygiene <lab>/state/.live.lock.owner.Ewj7FQ reason=active-lock
+kept state-hygiene <lab>/state/.orphan.lock.owner.2jOkzi reason=active-lock
+removed state-hygiene <lab>/state/.home-summary.json.AbC123 age>=1800s
+kept state-hygiene <lab>/state/.home-summary.json.isdir reason=not-a-regular-file
+kept state-hygiene <lab>/state/.home-summary.json.symlink reason=special-file
+kept state-hygiene <lab>/state/.home-summary.json.young reason=young-or-unreadable
+removed state-hygiene <lab>/state/.home-summary-error.Zz9 age>=1800s
+== after
+.fm-lab-tmux-dir .home-input.json.AbC123 .home-input.json.keep .home-summary.json.isdir .home-summary.json.symlink .home-summary.json.young .live.lock .live.lock.owner.Ewj7FQ .lock-monitor.hold.IwkuwO .lock-monitor.hold.f2BjXN .lock-monitor.hold.zjQghX .orphan.lock .orphan.lock.owner.2jOkzi 
+home-input temps kept:        2
+== supplementary: drop the dead owner's referencing lock dir (making the owner dir unreferenced), re-apply
+kept state-hygiene <lab>/state/.live.lock.owner.Ewj7FQ reason=active-lock
+kept state-hygiene <lab>/state/.orphan.lock.owner.2jOkzi reason=young-or-unreadable
+.fm-lab-tmux-dir .home-input.json.AbC123 .home-input.json.keep .home-summary.json.isdir .home-summary.json.symlink .home-summary.json.young .live.lock .live.lock.owner.Ewj7FQ .lock-monitor.hold.IwkuwO .lock-monitor.hold.f2BjXN .lock-monitor.hold.zjQghX .orphan.lock.owner.2jOkzi 
+== supplementary: age the owner dir's contents too (deep mtime floor), re-apply
+kept state-hygiene <lab>/state/.live.lock.owner.Ewj7FQ reason=active-lock
+removed state-hygiene <lab>/state/.orphan.lock.owner.2jOkzi age>=1800s
+.fm-lab-tmux-dir .home-input.json.AbC123 .home-input.json.keep .home-summary.json.isdir .home-summary.json.symlink .home-summary.json.young .live.lock .live.lock.owner.Ewj7FQ .lock-monitor.hold.IwkuwO .lock-monitor.hold.f2BjXN .lock-monitor.hold.zjQghX 

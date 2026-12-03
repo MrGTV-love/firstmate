@@ -1,0 +1,33 @@
+HEAD c4a3236ef; real tmux + real Claude worker restored by relaunch; adversarial Stage 1 guards (idle timestamps back-dated 7200s)
+== toggle FM_IDLE_JANITOR=0
+awaiting-pipeline	jan-ship	ship	-	done; no pull request recorded yet
+rc=0 worker still running:
+1
+== FM_IDLE_JANITOR_BUDGET=0
+awaiting-pipeline	jan-ship	ship	-	done; no pull request recorded yet
+1
+== grace env cannot lower floor (GRACE=1, busy-state 600s old)
+janitor-keep	jan-ship	ship	7405	busy-state younger than grace (1800s)
+== semantic busy (busy-state=busy)
+janitor-keep	jan-ship	ship	-	active: busy state busy claude-hook
+active	jan-ship	ship	-	busy state busy claude-hook
+== project freeze via captain hold
+jan-ship
+jan-ship
+janitor-keep	jan-ship	ship	-	parked: captain-held: waiting for captain answer
+parked	jan-ship	ship	-	captain-held: waiting for captain answer
+1
+== split window (second pane) must refuse Stage 1
+== (hold answered and released -> eligible again)
+       2
+== split window: janitor-scan / reap / direct control exit
+janitor-exit	jan-ship	ship	7441	finished idle >= 1800s; eligible for agent exit
+awaiting-pipeline	jan-ship	ship	-	done; no pull request recorded yet
+janitor-refused	jan-ship	-	-	error: REFUSED: janitor exit requires a single-pane tmux window
+error: REFUSED: janitor exit requires a single-pane tmux window
+claude still running:
+1
+1
+v1 gen=g1796288349.13867.29319 seq=3 state=idle source=claude-hook event=stop ts=1796281274
+== split removed
+janitor-refused	jan-ship	ship	7452	error: REFUSED: janitor exit requires a single-pane tmux window

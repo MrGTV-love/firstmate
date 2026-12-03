@@ -1,0 +1,35 @@
+=== real no-mistakes-created state.sqlite schema in lab HOME; rows seeded for fm/jan-local; replacement worker (after completed relaunch journal) aged 7200s
+--- running CI step
+janitor-keep	jan-local	ship	7292	nm-active: run run1 step ci status=running
+--- reap with running CI (must keep)
+awaiting-pipeline	jan-local	ship	-	done; no pull request recorded yet
+0
+--- stale green marker followed by running
+janitor-keep	jan-local	ship	7293	nm-active: run run1 ci marker not green
+--- corrupt DB
+janitor-keep	jan-local	ship	7294	nm-unreadable: sqlite error: file is not a database
+--- DB behind unsearchable dir (errno-aware lookup)
+janitor-keep	jan-local	ship	7295	nm-unreadable: cannot confirm /Users/charlesabrooker/tmp/fm-labx.ZY6WSS/uhome/.no-mistakes/state.sqlite is absent
+--- held green (completed CI, green marker)
+janitor-exit	jan-local	ship	7295	finished idle >= 1800s; eligible for agent exit
+--- reap held-green: release (relaunch journal is phase=complete)
+awaiting-pipeline	jan-local	ship	-	done; no pull request recorded yet
+janitor-exited	jan-local	-	-	agent stopped; agent exited; tmux window retained for relaunch
+
+=== landing after janitor release: local main fast-forwarded to fm/jan-local, then real fm-teardown.sh
+before:
+jan-local.control-exit jan-local.control-relaunch jan-local.control-relaunch.brief-prior jan-local.control-relaunch.meta-prior jan-local.control-relaunch.note jan-local.git-hooks jan-local.inbox jan-local.janitor-exit jan-local.launch-models jan-local.meta jan-local.status jan-local.turn-ended jan-local.wiring-sha jan-local.write-confinement.sb 
+/Users/charlesabrooker/tmp/fm-lab.8zQzUc/state/jan-local.janitor-exit
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+🌳 Leased worktree 2 at ~/.treehouse/acme-b59195/2/acme. Run 'treehouse return ~/.treehouse/acme-b59195/2/acme' to release it.
+/Users/charlesabrooker/tmp/fm-labx.ZY6WSS/uhome/.treehouse/acme-b59195/2/acme
+teardown: reaping leaked worktree process(es) for jan-local: 29300
+teardown: force-killing leaked worktree process(es) for jan-local: 29300
+🌳 Worktree returned to pool.
+teardown jan-local complete (window fmlab:fm-jan-local, worktree /Users/charlesabrooker/tmp/fm-labx.ZY6WSS/uhome/.treehouse/acme-b59195/2/acme)
+Backlog: jan-local just finished (this home keeps no markdown backlog at /Users/charlesabrooker/tmp/fm-lab.8zQzUc/data/backlog.md). Update /Users/charlesabrooker/tmp/fm-lab.8zQzUc/data/backlog.md - move jan-local to Done, keep Done to the 10 most rec
+TD_EXIT=0
+after:
+jan-local.launch-models jan-local.teardown-processes jan-local.wiring-sha 
+window=ctrl
+window=fm-jan-ship

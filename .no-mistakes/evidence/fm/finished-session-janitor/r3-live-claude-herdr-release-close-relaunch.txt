@@ -1,0 +1,48 @@
+HEAD c4a3236ef; REAL herdr 0.9.5 lab session + REAL Claude Code 2.1.335 spawned by real fm-spawn.sh --backend herdr; local fake model; idle timestamps back-dated 7200s
+== janitor-scan
+janitor-exit	jan-hd	ship	7201	finished idle >= 1800s; eligible for agent exit
+panes before: w1:p2
+unknown option: w1:p2
+== reap #1
+awaiting-pipeline	jan-hd	ship	-	done; no pull request recorded yet
+janitor-exited	jan-hd	-	-	agent stopped; endpoint not confirmed single-pane shell-only
+panes after: w1:p2
+unknown option: w1:p2
+janitor-exit: task=jan-hd gen=g1796288978.58547.18798 spawn_gen=s1796288977.54189.8971 window=fm-lab-jan-49261-20821:w1:p2 stage=exited ts=1796289099 
+fb56db2 add note
+b70a645 base
+fm/jan-hd
+== janitor-scan after release
+janitor-keep	jan-hd	ship	-	endpoint not confirmed single-pane shell-only
+== why Stage 2 kept the pane (process tree of the pane shell)
+{"shell_pid":56353,"fg":[{"pid":56597,"name":"zsh","argv":["/bin/zsh","-i","-l"]}]}
+56353 49398 Ss   -zsh
+56438 56353 S    treehouse get
+56597 56438 S+   /bin/zsh -i -l
+== real fm-control.sh relaunch of the janitor-released Herdr worker
+fallback: "330s existing caller limit"
+relaunched jan-hd harness=claude from=claude model=default effort=default backend=herdr endpoint=fm-lab-jan-49261-20821:w1:p2 worktree=/Users/charlesabrooker/tmp/fm-labx.2Xuod9/uhome/.treehouse/acme-fa0403/2/acme
+pane now: w1:p2 panes: w1:p2
+charlesabrooker@Mac-Studio acme % cd -- '/Users/charlesabrooker/tmp/fm-labx.2Xuod9/uhome/.treehouse/acme-fa0403/2/acme'
+charlesabrooker@Mac-Studio acme % export GOTMPDIR=/tmp/fm-jan-hd/gotmp
+charlesabrooker@Mac-Studio acme % export COMPACT_ADVISER_DISABLE=1
+charlesabrooker@Mac-Studio acme % export FM_TASK_ID=jan-hd
+charle
+v1 gen=g1796289131.68084.30114 seq=3 state=idle source=claude-hook event=stop ts=1796289190
+fb56db2 add note
+b70a645 base
+janitor-keep	jan-hd	ship	7336	busy-state younger than grace (1800s)
+== second cycle: age, real Stage-1 exit; the pane close is performed by the operator command (the janitor keeps treehouse-get panes) and the pane-closed receipt is seeded, then real relaunch must build a replacement pane
+awaiting-pipeline	jan-hd	ship	-	done; no pull request recorded yet
+janitor-exited	jan-hd	-	-	agent stopped; endpoint not confirmed single-pane shell-only
+{"id":"cli:pane:close","result":{"type":"ok"}}
+
+janitor-scan (pane gone):
+janitor-already-exited	jan-hd	ship	-	pane already closed and absent
+panes: 
+relaunched jan-hd harness=claude from=claude model=default effort=default backend=herdr endpoint=fm-lab-jan-49261-20821:w2:p2 worktree=/Users/charlesabrooker/tmp/fm-labx.2Xuod9/uhome/.treehouse/acme-fa0403/2/acme
+replacement pane: w2:p2; panes: w2:p2
+v1 gen=g1796289266.65518.23424 seq=3 state=idle source=claude-hook event=stop ts=1796289329
+fb56db2 add note
+b70a645 base
+fm/jan-hd

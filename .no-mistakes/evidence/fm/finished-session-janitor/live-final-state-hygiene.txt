@@ -1,0 +1,87 @@
+./hyg.sh: line 10: 73325 Killed: 9               FM_HOME=$H3 bash -c '. "$1/bin/fm-wake-lib.sh"; fm_lock_try_acquire "$2" || exit 1; kill -9 $$' _ "$ROOT" "$S/$1" 2> /dev/null
+./hyg.sh: line 10: 73533 Killed: 9               FM_HOME=$H3 bash -c '. "$1/bin/fm-wake-lib.sh"; fm_lock_try_acquire "$2" || exit 1; kill -9 $$' _ "$ROOT" "$S/$1" 2> /dev/null
+--- before
+.deadref.lock
+.deadref.lock.owner.bz0prM
+.home-input.json.keep
+.home-summary-error.Zz9
+.home-summary.json.AbC123
+.home-summary.json.young
+.live.lock
+.live.lock.owner.gmSK1N
+.lock-monitor.hold.3PwjIj
+.lock-monitor.hold.81kJGn
+.lock-monitor.hold.uc62kS
+.orphan.lock.owner.SlThR2
+--- dry run
+kept state-hygiene <lab>/state/.deadref.lock.owner.bz0prM reason=active-lock
+kept state-hygiene <lab>/state/.live.lock.owner.gmSK1N reason=active-lock
+would-remove state-hygiene <lab>/state/.orphan.lock.owner.SlThR2 age>=1800s
+would-remove state-hygiene <lab>/state/.home-summary.json.AbC123 age>=1800s
+kept state-hygiene <lab>/state/.home-summary.json.young reason=young-or-unreadable
+would-remove state-hygiene <lab>/state/.home-summary-error.Zz9 age>=1800s
+exit=0
+--- apply while a live process holds .home-summary-refresh.lock
+kept state-hygiene <lab>/state/.deadref.lock.owner.bz0prM reason=active-lock
+kept state-hygiene <lab>/state/.home-summary-refresh.lock.owner.sVVrYl reason=active-lock
+kept state-hygiene <lab>/state/.live.lock.owner.gmSK1N reason=active-lock
+removed state-hygiene <lab>/state/.orphan.lock.owner.SlThR2 age>=1800s
+kept state-hygiene <lab>/state/.home-summary.json.AbC123 reason=active-producer-lock
+kept state-hygiene <lab>/state/.home-summary.json.young reason=active-producer-lock
+kept state-hygiene <lab>/state/.home-summary-error.Zz9 reason=active-producer-lock
+exit=0
+--- apply
+kept state-hygiene <lab>/state/.deadref.lock.owner.bz0prM reason=active-lock
+kept state-hygiene <lab>/state/.live.lock.owner.gmSK1N reason=active-lock
+removed state-hygiene <lab>/state/.home-summary.json.AbC123 age>=1800s
+kept state-hygiene <lab>/state/.home-summary.json.young reason=young-or-unreadable
+removed state-hygiene <lab>/state/.home-summary-error.Zz9 age>=1800s
+exit=0
+--- after
+.deadref.lock
+.deadref.lock.owner.bz0prM
+.home-input.json.keep
+.home-summary.json.young
+.live.lock
+.live.lock.owner.gmSK1N
+.lock-monitor.hold.3PwjIj
+.lock-monitor.hold.81kJGn
+.lock-monitor.hold.uc62kS
+=== guard: symlinked state dir spelled with trailing slash and /.
+kept state-hygiene <labx>/statelink/ reason=symlinked-state-dir
+kept state-hygiene /Users/charlesabrooker/tmp/fm-lab.bftNRF/state/.deadref.lock.owner.bz0prM reason=active-lock
+kept state-hygiene /Users/charlesabrooker/tmp/fm-lab.bftNRF/state/.home-summary.json.young reason=young-or-unreadable
+link target still holds: .home-summary.json.victim
+kept state-hygiene <labx>/statelink/. reason=symlinked-state-dir
+kept state-hygiene /Users/charlesabrooker/tmp/fm-lab.bftNRF/state/.deadref.lock.owner.bz0prM reason=active-lock
+kept state-hygiene /Users/charlesabrooker/tmp/fm-lab.bftNRF/state/.home-summary.json.young reason=young-or-unreadable
+link target still holds: .home-summary.json.victim
+=== guard: unsearchable state dir spelled state/. refuses the run
+fm-tier1-reap: state dir <labx>/nosearch/. does not exist; refusing so active tasks stay protected (run from a Firstmate home or set FM_HOME)
+exit=2
+=== TERM while apply holds the refresh lock (slow lsof via FM_TIER1_LSOF_CMD seam)
+lock held at signal: yes
+reaper exit=143
+lock left behind: no; pending marker left: no
+aged temp still present: yes
+state dir:
+.deadref.lock
+.deadref.lock.owner.bz0prM
+.home-input.json.keep
+.home-summary.json.victim
+.lock-monitor.hold.81kJGn
+.lock-monitor.hold.uc62kS
+home-summary.json
+=== HUP while apply holds the refresh lock (slow lsof via FM_TIER1_LSOF_CMD seam)
+lock held at signal: yes
+reaper exit=129
+lock left behind: no; pending marker left: no
+aged temp still present: yes
+state dir:
+.deadref.lock
+.deadref.lock.owner.bz0prM
+.home-input.json.keep
+.home-summary.json.victim
+.lock-monitor.hold.81kJGn
+.lock-monitor.hold.uc62kS
+home-summary.json

@@ -1,0 +1,34 @@
+HEAD c4a3236ef; real herdr+claude worker jan-hd: janitor Stage-1 release, then landing (local main fast-forward) and real fm-teardown.sh
+awaiting-pipeline	jan-hd	ship	-	done; no pull request recorded yet
+janitor-pane-closed	jan-hd	-	-	agent exited and single-pane shell endpoint fm-lab-jan-49261-20821:w2:p2 closed
+receipts: jan-hd.control-exit jan-hd.janitor-exit 
+fm-herdr-lab: session name must start with 'fm-lab-' and contain only letters, digits, underscores, or dashes: /Users/charlesabrooker/tmp/fm-lab.B9IFl4/state
+panes: 
+hint: Diverging branches can't be fast-forwarded, you need to either:
+hint:
+hint: 	git merge --no-ff
+hint:
+hint: or:
+hint:
+hint: 	git rebase
+hint:
+hint: Disable this message with "git config set advice.diverging false"
+fatal: Not possible to fast-forward, aborting.
+--- real fm-teardown.sh
+unpushed commits:
+fb56db2 add note
+b70a645 base
+Merge the branch into local main first (bin/fm-merge-local.sh after the captain approves), land its PR, or get the captain's own words to drop it and pass --force --drop-file.
+after: jan-hd.control-exit jan-hd.control-relaunch jan-hd.control-relaunch.brief-prior jan-hd.control-relaunch.meta-prior jan-hd.control-relaunch.note jan-hd.git-hooks jan-hd.inbox jan-hd.janitor-exit jan-hd.launch-models jan-hd.meta jan-hd.status jan-hd.turn-ended jan-hd.wiring-sha jan-hd.write-confinement.sb 
+fm-herdr-lab: session name must start with 'fm-lab-' and contain only letters, digits, underscores, or dashes: /Users/charlesabrooker/tmp/fm-lab.B9IFl4/state
+panes: 
+--- (lab main had diverged from my earlier jan-ship landing; reset lab main to fm/jan-hd, then retry real teardown)
+fb56db2 add note
+--- real fm-teardown.sh after janitor release + pane close
+🌳 Leased worktree 2 at /Users/charlesabrooker/tmp/fm-labx.2Xuod9/uhome/.treehouse/acme-fa0403/2/acme. Run 'treehouse return /Users/charlesabrooker/tmp/fm-labx.2Xuod9/uhome/.treehouse/acme-fa0403/2/acme' to release it.
+/Users/charlesabrooker/tmp/fm-labx.2Xuod9/uhome/.treehouse/acme-fa0403/2/acme
+🌳 Worktree returned to pool.
+teardown jan-hd complete (window fm-lab-jan-49261-20821:w2:p2, worktree /Users/charlesabrooker/tmp/fm-labx.2Xuod9/uhome/.treehouse/acme-fa0403/2/acme)
+TD_EXIT=0
+after: jan-hd.launch-models jan-hd.wiring-sha 
+panes: 

@@ -1,0 +1,31 @@
+REAL herdr 0.9.5 lab session fm-lab-jan-7338-29540 (bin/fm-herdr-lab.sh); panes: plain=w2:p1 bg-job=w3:p1 treehouse-get=w5:p1 (real treehouse, lab pool). Agent-exit receipts are seeded fixtures.
+panes before: w1:p1 w2:p1 w3:p1 w4:p1 w5:p1
+--- supervision branch actor: reap
+error: idle-session-janitor pane closure refused - the supervision branch never performs this action; report the outcome and leave it to main (role partition: docs/pi-supervision-branch.md)
+active	t-job	ship	-	busy state unknown missing
+awaiting-merge	t-plain	ship	-	done; https://github.com/acme/w/pull/1 not recorded merged
+awaiting-merge	t-pool	ship	-	done; https://github.com/acme/w/pull/1 not recorded merged
+janitor-lease-skipped	t-plain	-	-	another supervision actor holds task lease
+panes: w1:p1 w2:p1 w3:p1 w4:p1 w5:p1
+--- FM_IDLE_JANITOR_CLOSE_PANE=0 reap
+active	t-job	ship	-	busy state unknown missing
+awaiting-merge	t-plain	ship	-	done; https://github.com/acme/w/pull/1 not recorded merged
+awaiting-merge	t-pool	ship	-	done; https://github.com/acme/w/pull/1 not recorded merged
+panes: w1:p1 w2:p1 w3:p1 w4:p1 w5:p1
+--- janitor-scan
+janitor-keep	t-job	ship	-	active: busy state unknown missing
+janitor-close-pane	t-plain	ship	-	single-pane shell-only endpoint ready for closure
+janitor-keep	t-pool	ship	-	endpoint not confirmed single-pane shell-only
+--- reap (main)
+active	t-job	ship	-	busy state unknown missing
+awaiting-merge	t-plain	ship	-	done; https://github.com/acme/w/pull/1 not recorded merged
+awaiting-merge	t-pool	ship	-	done; https://github.com/acme/w/pull/1 not recorded merged
+janitor-pane-closed	t-plain	-	-	agent exited and single-pane shell endpoint fm-lab-jan-7338-29540:w2:p1 closed
+panes after: w1:p1 w3:p1 w4:p1 w5:p1
+--- t-plain receipt stage: stage=pane-closed; meta=kept status=kept worktree=kept
+--- t-job receipt stage: stage=exited; meta=kept status=kept worktree=kept
+--- t-pool receipt stage: stage=exited; meta=kept status=kept worktree=kept
+--- second reap (idempotent)
+active	t-job	ship	-	busy state unknown missing
+awaiting-merge	t-plain	ship	-	done; https://github.com/acme/w/pull/1 not recorded merged
+awaiting-merge	t-pool	ship	-	done; https://github.com/acme/w/pull/1 not recorded merged

@@ -1,0 +1,65 @@
+--- before
+5a96406 unlanded work
+branch=b-k
+done [at=1796266237]: awaiting merge
+t-done.busy-gen
+t-done.busy-state
+t-done.meta
+t-done.status
+window=fm-t-done foreground=claude
+--- FM_IDLE_JANITOR=0 reap
+awaiting-merge	t-done	ship	-	done; https://github.com/acme/w/pull/20 not recorded merged
+window=fm-t-done foreground=claude
+--- queued steer present: reap
+steer-pending	t-done	ship	-	unhandled instruction 1.msg
+window=fm-t-done foreground=claude
+--- janitor-scan (read-only)
+janitor-exit	t-done	ship	7205	finished idle >= 1800s; eligible for agent exit
+--- reap
+awaiting-merge	t-done	ship	-	done; https://github.com/acme/w/pull/20 not recorded merged
+janitor-exited	t-done	-	-	agent stopped; agent exited; tmux window retained for relaunch
+--- after
+5a96406 unlanded work
+branch=b-k
+done [at=1796266237]: awaiting merge
+t-done.control-exit
+t-done.janitor-exit
+t-done.meta
+t-done.status
+window=fm-t-done foreground=bash
+--- control-exit
+gen=g1.1.1
+--- janitor-exit
+task=t-done
+gen=g1.1.1
+spawn_gen=sg-t-done
+window=fmses:fm-t-done
+stage=exited
+ts=1796273450
+--- relaunch
+notice: t-done ships branch=b-k while p-k registers the ship-branch prefix 'fm/' (branch fm/t-done) - the task's branch and PR will read as firstmate-authored; proceed only on a current explicit captain instruction or an intake judgment you can state
+skill selection for t-done: unavailable - no TypeSafe or OpenRouter key
+calibration: "0 of 5 samples for jev-guard.claude-hook on Mac-Studio.local"
+fallback: "330s existing caller limit"
+relaunched t-done harness=claude from=claude model=default effort=default backend=tmux endpoint=fmses:fm-t-done worktree=<lab>/s1/wt-p-k-b-k
+--- after relaunch
+5a96406 unlanded work
+branch=b-k
+done [at=1796266237]: awaiting merge
+t-done.busy-gen
+t-done.busy-state
+t-done.control-exit
+t-done.control-relaunch
+t-done.control-relaunch.brief-prior
+t-done.control-relaunch.meta-prior
+t-done.control-relaunch.note
+t-done.git-hooks
+t-done.inbox
+t-done.janitor-exit
+t-done.launch-models
+t-done.meta
+t-done.status
+t-done.wiring-sha
+t-done.write-confinement.sb
+window=fm-t-done foreground=bash
+janitor-keep	t-done	ship	-	control-relaunch journal present

@@ -1,0 +1,97 @@
+HEAD c4a3236ef; REAL tmux + REAL Claude Code 2.1.335 spawned by real fm-spawn.sh into a disposable lab home; model endpoint = local fake server; idle timestamps back-dated 7200s
+== reap output (first release, recorded)
+janitor-exit	jan-ship	eligible (janitor-scan)
+janitor-exited	jan-ship	agent stopped; agent exited; tmux window retained for relaunch
+== after release
+591fcd8 add note
+b70a645 base
+fm/jan-ship
+note.txt
+README.md
+jan-ship.control-exit jan-ship.control-relaunch jan-ship.control-relaunch.brief-prior jan-ship.control-relaunch.meta-prior jan-ship.control-relaunch.note jan-ship.git-hooks jan-ship.inbox jan-ship.janitor-exit jan-ship.launch-models jan-ship.meta jan-ship.status jan-ship.turn-ended jan-ship.wiring-sha jan-ship.write-confinement.sb 
+bash fg=bash panes=1
+fm-jan-ship fg=bash panes=1
+busy-state: <retired>
+done [at=1796281069]: note added and committed
+--- control-exit
+gen=g1796288179.32906.26
+--- janitor-exit
+task=jan-ship
+gen=g1796288179.32906.26
+spawn_gen=s1796288178.30076.12123
+window=firstmate:fm-jan-ship
+stage=exited
+ts=1796288290
+--- worker pane tail
+────────────────────────────────────────────────────────────────────────────────
+  ❯ /exit                       Exit the CLI
+    /context                    Show what fills the context
+Resume this session with:
+claude --resume db8d8b91-bd5e-4a66-a5c2-db1ade355841
+bash-3.2$
+--- second reap (idempotent)
+awaiting-pipeline	jan-ship	ship	-	done; no pull request recorded yet
+== real fm-control.sh relaunch
+error: backlog item jan-ship could not be read (not_found: )
+✻ Cooked for 0s · done 2:57 AM
+⏺ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+────────────────────────────────────────────────────────────────────────────────
+❯ /exit
+────────────────────────────────────────────────────────────────────────────────
+  ❯ /exit                       Exit the CLI
+    /context                    Show what fills the context
+Resume this session with:
+claude --resume db8d8b91-bd5e-4a66-a5c2-db1ade355841
+bash-3.2$
+591fcd8 add note
+b70a645 base
+fm/jan-ship
+note.txt
+README.md
+jan-ship.control-exit jan-ship.control-relaunch jan-ship.control-relaunch.brief-prior jan-ship.control-relaunch.meta-prior jan-ship.control-relaunch.note jan-ship.git-hooks jan-ship.inbox jan-ship.janitor-exit jan-ship.launch-models jan-ship.meta jan-ship.status jan-ship.turn-ended jan-ship.wiring-sha jan-ship.write-confinement.sb 
+bash fg=bash panes=1
+fm-jan-ship fg=bash panes=1
+busy-state: <retired>
+done [at=1796281069]: note added and committed
+--- reap right after relaunch
+janitor-keep	jan-ship	ship	-	agent exited; tmux window retained for relaunch
+(note: the first relaunch attempt above failed only because the lab backlog.md I added for a hold probe had no row for the task; row added, relaunch retried)
+  - Run `tasks-axi start jan-ship` to move it to in flight
+  - Run `tasks-axi block jan-ship --by <other>` to record a dependency
+help[1]:
+  - Run `tasks-axi done jan-ship --pr <url>` when it ships
+== real fm-control.sh relaunch
+relaunched jan-ship harness=claude from=claude model=default effort=default backend=tmux endpoint=firstmate:fm-jan-ship worktree=/Users/charlesabrooker/tmp/fm-labx.2Xuod9/uhome/.treehouse/acme-fa0403/1/acme
+ This directory is part of the repository at
+ /Users/charlesabrooker/.no-mistakes/repos/e2f2c2589455.git. Trusting it trusts
+ that whole repository, including its other worktrees and subdirectories.
+ This session hasn't worked here before. Is this a directory you created or one
+ you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills,
+ commands, and agents load and can run commands, and so can the git settings of
+ its repository. Your answer holds for this session.
+ Security guide
+ ❯ No, exit
+   Yes, add it
+ Enter to confirm · Esc to cancel
+591fcd8 add note
+b70a645 base
+fm/jan-ship
+note.txt
+README.md
+jan-ship.busy-gen jan-ship.busy-state jan-ship.control-exit jan-ship.control-relaunch jan-ship.control-relaunch.brief-prior jan-ship.control-relaunch.meta-prior jan-ship.control-relaunch.note jan-ship.git-hooks jan-ship.inbox jan-ship.janitor-exit jan-ship.launch-models jan-ship.meta jan-ship.status jan-ship.turn-ended jan-ship.wiring-sha jan-ship.write-confinement.sb 
+bash fg=bash panes=1
+fm-jan-ship fg=bash panes=1
+busy-state: v1 gen=g1796288349.13867.29319 seq=1 state=busy source=fm-spawn event=launch-brief ts=1796288349
+done [at=1796281069]: note added and committed
+--- janitor-scan right after relaunch
+janitor-keep	jan-ship	ship	-	active: busy state busy fm-spawn
+--- trust dialogs answered; settled worker after relaunch
+✻ Brewed for 0s · done 3:00 AM
+⏺ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+v1 gen=g1796288349.13867.29319 seq=3 state=idle source=claude-hook event=stop ts=1796288436
+janitor-keep	jan-ship	ship	7392	busy-state younger than grace (1800s)

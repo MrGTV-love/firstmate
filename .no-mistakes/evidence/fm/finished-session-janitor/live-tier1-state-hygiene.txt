@@ -1,0 +1,35 @@
+--- before
+.home-input.json.old
+.home-summary-error.old
+.home-summary.json.old
+.home-summary.json.young
+.x.lock.owner.dead
+.y.lock.owner.live
+.z.lock
+.z.lock.owner.ref
+--- dry-run
+would-remove state-hygiene <lab>/home/state/.x.lock.owner.dead age>=1800s
+kept state-hygiene <lab>/home/state/.y.lock.owner.live reason=live-or-unreadable-pid
+kept state-hygiene <lab>/home/state/.z.lock.owner.ref reason=active-lock
+would-remove state-hygiene <lab>/home/state/.home-summary.json.old age>=1800s
+kept state-hygiene <lab>/home/state/.home-summary.json.young reason=young-or-unreadable
+would-remove state-hygiene <lab>/home/state/.home-summary-error.old age>=1800s
+--- with .home-summary-refresh.lock present, --apply
+removed state-hygiene <lab>/home/state/.x.lock.owner.dead age>=1800s
+kept state-hygiene <lab>/home/state/.y.lock.owner.live reason=live-or-unreadable-pid
+kept state-hygiene <lab>/home/state/.z.lock.owner.ref reason=active-lock
+kept state-hygiene <lab>/home/state/.home-summary.json.old reason=active-producer-lock
+kept state-hygiene <lab>/home/state/.home-summary.json.young reason=active-producer-lock
+kept state-hygiene <lab>/home/state/.home-summary-error.old reason=active-producer-lock
+--- --apply
+kept state-hygiene <lab>/home/state/.y.lock.owner.live reason=live-or-unreadable-pid
+kept state-hygiene <lab>/home/state/.z.lock.owner.ref reason=active-lock
+removed state-hygiene <lab>/home/state/.home-summary.json.old age>=1800s
+kept state-hygiene <lab>/home/state/.home-summary.json.young reason=young-or-unreadable
+removed state-hygiene <lab>/home/state/.home-summary-error.old age>=1800s
+--- after
+.home-input.json.old
+.home-summary.json.young
+.y.lock.owner.live
+.z.lock
+.z.lock.owner.ref

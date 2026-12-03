@@ -1,0 +1,15 @@
+--- janitor-scan
+janitor-keep	t-pool	ship	-	active: busy state unknown missing
+--- reap
+active	t-pool	ship	-	busy state unknown missing
+--- pane list
+w1:p1 /private/tmp/fm-thlab.g1xT8K/home/.treehouse/repo-ca4e76/1/repo
+--- worktree
+e7e99ee unlanded work
+b-th
+task=t-pool
+gen=g1
+spawn_gen=sg-t-pool
+window=fm-lab-th-10881-9529:w1:p1
+stage=exited
+ts=1796266329
