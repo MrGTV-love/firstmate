@@ -1,5 +1,5 @@
-# Test scripts belonging to the watcher-wake-lock family (one basename per line).
 # Add new tests for this family here instead of editing bin/fm-test-run.sh.
+# Test scripts belonging to the watcher-wake-lock family (one basename per line).
 fm-cursor-primary.test.sh
 fm-daemon.test.sh
 fm-guard-stale-banner.test.sh
@@ -39,3 +39,4 @@ fm-watch-typesafe-health.test.sh
 fm-watchdog-check.test.sh
 fm-watcher-lock.test.sh
 fm-work-progress.test.sh
+fm-pi-watch-non-supervisor.test.sh
