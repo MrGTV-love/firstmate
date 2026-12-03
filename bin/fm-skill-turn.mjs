@@ -408,7 +408,7 @@ const NEVER_SEND_END = '<!-- dispatch-never-send:end -->';
  * The never-send marked-region rules of docs/configuration.md for one free text, with no
  * brief-section extraction: every other line, headings included, is kept as written.
  */
-export function stripMarkedRegions(text, markedSections) {
+function stripMarkedRegions(text, markedSections) {
   if (!NEVER_SEND_MARKER.test(text)) return { ok: true, text };
   if (!markedSections) return { ok: false, reason: 'never_send_markers_need_the_marked_sections_directive' };
   const malformed = { ok: false, reason: 'malformed_never_send_markers' };

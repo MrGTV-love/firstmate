@@ -10,7 +10,6 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { resolve, join } from 'node:path';
-import { stripMarkedRegions } from '../bin/fm-skill-turn.mjs';
 
 export const name = 'firstmate-zero-ctx-skill-picker';
 
@@ -276,16 +275,14 @@ export function apply(ctx, config = {}) {
     const decodedPrompt = rawPrompt.replace(/^[\s\u2063]+/, '');
     if (/^FIRSTMATE_OP:\s*v1\s+launch-brief\b/.test(decodedPrompt)) {
       const lines = decodedPrompt.split('\n');
-      const brief = lines.filter((line) => !INBOX_DOORBELL_RE.test(line)).join('\n');
-      const reduced = await reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, brief);
+      const appendedAt = lines.findLastIndex((line) => line.trim() && !INBOX_DOORBELL_RE.test(line)) + 1;
+      const reduced = await reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, lines.slice(0, appendedAt).join('\n'));
       if (reduced.ok) {
-        const visible = stripMarkedRegions(decodedPrompt, true);
-        const visibleLines = visible.ok ? visible.text.split('\n') : [];
-        const steers = [...new Set(visibleLines.filter((line) => INBOX_DOORBELL_RE.test(line)))]
+        const steers = [...new Set(lines.slice(appendedAt).filter((line) => INBOX_DOORBELL_RE.test(line)))]
           .map((line) => ({ line, text: expandTaskInboxDoorbells(line, taskInbox) }))
           .filter(({ line, text }) => text !== line)
           .map(({ text }) => text);
-        prompt = [reduced.text, ...steers].join('\n');
+        prompt = [expandTaskInboxDoorbells(reduced.text, taskInbox), ...steers].join('\n');
       } else {
         prompt = '';
         forceDegraded = 'brief_extract_failed';

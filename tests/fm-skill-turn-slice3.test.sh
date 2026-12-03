@@ -4,7 +4,7 @@
 #   - .dsh/fm-zero-ctx-skill-picker.mjs:
 #       * agent/pre-step >14 KB inline delivery & subagent skip
 #       * FIRSTMATE_OP: v1 launch-brief reduction & fail-closed degraded fallback
-#       * never-send doorbell exclusion, scratch cleanup, split UTF-8 output decoding
+#       * never-send and non-task doorbell exclusion, scratch cleanup, split UTF-8 output decoding
 #       * operatorHome forwarding via --home
 #       * completed-only compaction reset ordered before next selection
 #       * reset after an unadmitted offer; retry and degraded notice on reset failure
@@ -267,8 +267,15 @@ const markedHandlers = mountPlugin({
     return { code: 0, stdout: JSON.stringify({ rendered_context: '' }), stderr: '' };
   },
 });
+fs.writeFileSync(path.join(inboxDir, '004.msg'), 'schema=fm-task-inbox.v1\n--\nNON_TASK_STEER_BODY\n');
+fs.writeFileSync(path.join(inboxDir, '005.msg'), 'schema=fm-task-inbox.v1\n--\nTASK_SECTION_STEER_BODY\n');
 const markedBrief = [
   validBrief,
+  `: Firstmate instruction waiting: '${inboxDir}/005.msg' in "$FM_TASK_INBOX" - act`,
+  '',
+  '# Worker role',
+  `: Firstmate instruction waiting: '${inboxDir}/004.msg' in "$FM_TASK_INBOX" - act`,
+  'Role boilerplate.',
   '',
   '<!-- dispatch-never-send:start -->',
   `: Firstmate instruction waiting: '${inboxDir}/003.msg' in "$FM_TASK_INBOX" - act`,
@@ -281,7 +288,9 @@ await markedHandlers.get('agent/pre-step')(
   async () => ({ kind: 'enter', messages: [markedMsg] })
 );
 assert.ok(!markedCalls[0].prompt.includes('PROTECTED_STEER_BODY'), 'protected doorbell must not be expanded');
-assert.ok(markedCalls[0].prompt.includes('/tdd run inbox steering tests'), 'unprotected doorbell retained');
+assert.ok(markedCalls[0].prompt.includes('/tdd run inbox steering tests'), 'appended doorbell retained');
+assert.ok(markedCalls[0].prompt.includes('TASK_SECTION_STEER_BODY'), 'task-section doorbell retained');
+assert.ok(!markedCalls[0].prompt.includes('NON_TASK_STEER_BODY'), 'non-task doorbell must not be expanded');
 assert.deepEqual(
   fs.readdirSync(expansionStateDir).filter((n) => n.startsWith('dsh-brief.')),
   [],
