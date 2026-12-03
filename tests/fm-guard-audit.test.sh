@@ -642,6 +642,54 @@ assert any(f.rule == "E1" and f.subject_id == "gguard" for f in audit.audit_guar
 (kept / "bin/unlisted-helper.sh").write_text("#!/usr/bin/env bash\nfm_refuse gguard 'from helper'\necho unrelated\n", encoding="utf-8")
 rep_kept = audit.audit_guards(kept, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
 assert rep_kept.ok, f"an unchanged emission in an edited file ratcheted a pre-existing finding: {rep_kept.findings}"
+
+# --- (10) Nested shell substitutions, substitution comments, template interpolations, and renamed emitters ---
+sub_c = make_repo()
+(sub_c / "bin/gguard.sh").write_text(
+    "#!/usr/bin/env bash\n"
+    "note=\"$(printf '%s' \"a # b\")\"; fm_refuse gguard \"$note\"\n"
+    "note2=$(printf '%s' \"c # d\"); echo \"$note2\"\n"
+    "multi=\"$(printf x # fm_refuse unregistered-sub-comment 'ignored'\n"
+    "  printf y # REFUSED [unregistered-sub-refused]: ignored\n"
+    "  printf z # fm-guard-event.sh unregistered-sub-event deny\n"
+    ")\"\n",
+    encoding="utf-8",
+)
+rep_sub_ok = audit.audit_guards(sub_c)
+assert rep_sub_ok.ok, f"substitution comments or quoted hashes misparsed: {rep_sub_ok.findings}"
+(sub_c / "bin/sub-unreg.sh").write_text(
+    "#!/usr/bin/env bash\n"
+    "note=\"$(printf '%s' \"a # b\")\"; fm_refuse unregistered-after-sub \"$note\"\n",
+    encoding="utf-8",
+)
+rep_sub_e2 = audit.audit_guards(sub_c)
+assert any(f.rule == "E2" and f.subject_id == "unregistered-after-sub" for f in rep_sub_e2.findings), rep_sub_e2.findings
+(sub_c / "bin/sub-unreg.sh").unlink()
+
+(sub_c / "bin/interp.ts").write_text(
+    "export const msg = `line one\n"
+    "${cond ? fmRefuse('unregistered-interp', 'a') : 'ok'}\n"
+    "${`nested ${fmRefuse('unregistered-nested-interp', 'b')}`}\n"
+    "literal text fmRefuse('ignored-template-text', 'c')\n"
+    "`;\n",
+    encoding="utf-8",
+)
+interp_ids = {f.subject_id for f in audit.audit_guards(sub_c).findings if f.rule == "E2"}
+assert interp_ids == {"unregistered-interp", "unregistered-nested-interp"}, interp_ids
+(sub_c / "bin/interp.ts").unlink()
+
+ren = make_repo()
+(ren / "bin/gguard.sh").write_text("#!/usr/bin/env bash\necho wrapper\n", encoding="utf-8")
+(ren / "bin/old-emitter.sh").write_text("#!/usr/bin/env bash\nfm_refuse gguard 'from old'\n", encoding="utf-8")
+git(ren, "init", "-q")
+git(ren, "add", "-A")
+git(ren, "commit", "-qm", "base-rename")
+assert audit.audit_guards(ren).ok
+(ren / "bin/old-emitter.sh").rename(ren / "bin/new-emitter.sh")
+assert audit.audit_guards(ren, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False).ok
+(ren / "bin/new-emitter.sh").write_text("#!/usr/bin/env bash\necho dropped\n", encoding="utf-8")
+rep_ren = audit.audit_guards(ren, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_ren.ok and any(f.rule == "E1" and f.subject_id == "gguard" for f in rep_ren.findings), rep_ren.findings
 PY
 pass "In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, schema_version 2, and telemetry contracts"
 

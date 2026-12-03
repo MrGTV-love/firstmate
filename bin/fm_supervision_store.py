@@ -14,8 +14,10 @@ symlink-free) across six cohesive operational domains:
 from __future__ import annotations
 
 import argparse
+import ctypes
 import dataclasses
 import datetime
+import errno
 import fcntl
 import hashlib
 import json
@@ -24,6 +26,7 @@ import re
 import shlex
 import sqlite3
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -1076,8 +1079,164 @@ def _os_stat_facts_batch(paths: Sequence[str]) -> dict[str, tuple[str, int, int,
     return out
 
 
-def _ident_matches_stat(ident: str, st: os.stat_result) -> bool:
-    return ident.startswith(f"strong:{st.st_dev}:{st.st_ino}:") or ident == f"weak:{st.st_dev}:{st.st_ino}"
+_LINUX_STATX_FN: Any = None
+_LINUX_STATX_LOADED = False
+_AT_FDCWD = -100
+_AT_SYMLINK_NOFOLLOW = 0x100
+_STATX_BTIME = 0x00000800
+_STRONG_BIRTH_FLOAT_RE = re.compile(r"^(\d+)\.(\d+)$")
+_STRONG_BIRTH_ISO_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:\s*(Z|[+-]\d{2}:?\d{2}))?$"
+)
+
+
+def _linux_statx_birthtime(path: str) -> Optional[tuple[int, int]]:
+    """Return (tv_sec, tv_nsec) from Linux statx(2) in-process, (0, 0) if unsupported, or None on error."""
+    global _LINUX_STATX_FN, _LINUX_STATX_LOADED
+    if not sys.platform.startswith("linux"):
+        return None
+    if not _LINUX_STATX_LOADED:
+        _LINUX_STATX_LOADED = True
+        try:
+            libc = ctypes.CDLL(None)
+            fn = libc.statx
+            fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.c_void_p]
+            fn.restype = ctypes.c_int
+            _LINUX_STATX_FN = fn
+        except (OSError, AttributeError):
+            _LINUX_STATX_FN = None
+    if _LINUX_STATX_FN is None:
+        return None
+    buf = ctypes.create_string_buffer(256)
+    try:
+        rc = _LINUX_STATX_FN(_AT_FDCWD, os.fsencode(path), _AT_SYMLINK_NOFOLLOW, _STATX_BTIME, buf)
+    except OSError:
+        return None
+    if rc != 0:
+        return None
+    stx_mask = struct.unpack_from("=I", buf, 0)[0]
+    tv_sec, tv_nsec = struct.unpack_from("=qI", buf, 80)
+    if (stx_mask & _STATX_BTIME) and tv_sec > 0:
+        return int(tv_sec), int(tv_nsec)
+    return 0, 0
+
+
+def _parse_strong_birth(birth: str) -> Optional[tuple[int, Optional[int]]]:
+    """Parse a strong identity birth string into (epoch_sec, optional_nsec)."""
+    if not birth:
+        return None
+    if birth.isdigit():
+        return int(birth), None
+    m_flt = _STRONG_BIRTH_FLOAT_RE.match(birth)
+    if m_flt:
+        return int(m_flt.group(1)), int(m_flt.group(2).ljust(9, "0")[:9])
+    m_iso = _STRONG_BIRTH_ISO_RE.match(birth)
+    if m_iso:
+        date_s, time_s, frac_s, tz_s = m_iso.groups()
+        if tz_s == "Z":
+            tz_norm = "+00:00"
+        elif tz_s and ":" not in tz_s:
+            tz_norm = f"{tz_s[:3]}:{tz_s[3:]}"
+        else:
+            tz_norm = tz_s or ""
+        try:
+            dt_obj = datetime.datetime.fromisoformat(f"{date_s}T{time_s}{tz_norm}")
+        except ValueError:
+            return None
+        nsec = int(frac_s.ljust(9, "0")[:9]) if frac_s is not None else None
+        return int(dt_obj.timestamp()), nsec
+    return None
+
+
+def _birth_matches_in_process(birth: str, st: os.stat_result, *, path: Optional[str] = None) -> bool:
+    """Compare a strong identity's birth token against in-process stat/statx metadata."""
+    parsed = _parse_strong_birth(birth)
+    if parsed is None:
+        return False
+    p_sec, p_nsec = parsed
+    if hasattr(st, "st_birthtime"):
+        btime = getattr(st, "st_birthtime", None)
+        if btime is None or float(btime) <= 0.0:
+            return False
+        if p_nsec is None:
+            return int(btime) == p_sec
+        return abs((p_sec + p_nsec * 1e-9) - float(btime)) <= 1e-6
+    if sys.platform.startswith("linux") and path is not None:
+        bpair = _linux_statx_birthtime(path)
+        if bpair is None:
+            return False
+        tv_sec, tv_nsec = bpair
+        if tv_sec <= 0:
+            return False
+        if p_nsec is None:
+            return tv_sec == p_sec
+        return tv_sec == p_sec and tv_nsec == p_nsec
+    return False
+
+
+def _ident_matches_stat(
+    ident: str,
+    st: os.stat_result,
+    *,
+    path: Optional[str] = None,
+    allow_device_shift: bool = False,
+) -> bool:
+    if ident.startswith("weak:"):
+        return ident == f"weak:{st.st_dev}:{st.st_ino}"
+    if ident.startswith("strong:"):
+        parts = ident.split(":", 3)
+        if len(parts) != 4 or not parts[1].isdigit() or not parts[2].isdigit() or not parts[3]:
+            return False
+        if int(parts[2]) != st.st_ino:
+            return False
+        if not allow_device_shift and int(parts[1]) != st.st_dev:
+            return False
+        return _birth_matches_in_process(parts[3], st, path=path)
+    return False
+
+
+def _identity_reader_active() -> bool:
+    reader = os.environ.get("FM_STATUS_IDENTITY_READER", "").strip()
+    return bool(reader) and ("/" in reader or os.path.exists(reader))
+
+
+def _open_status_pin(path: str) -> Optional[tuple[Optional[int], os.stat_result]]:
+    """Pin a regular status file via O_RDONLY|O_NOFOLLOW|O_NONBLOCK so its inode cannot be reused."""
+    st_l = _lstat_regular_or_missing(path)
+    if st_l is None:
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EPERM):
+            return None, st_l
+        raise UnsafePathError(f"cannot open {path}: {exc}") from exc
+    try:
+        st_f = os.fstat(fd)
+    except OSError as exc:
+        os.close(fd)
+        raise UnsafePathError(f"cannot stat {path}: {exc}") from exc
+    if not stat.S_ISREG(st_f.st_mode):
+        os.close(fd)
+        raise UnsafePathError(f"non-regular path is not allowed: {path}")
+    return fd, st_f
+
+
+def _reader_identity_unchanged(path: str, ident: str) -> bool:
+    """When FM_STATUS_IDENTITY_READER is configured, re-verify identity outside any SQLite lock."""
+    if not _identity_reader_active():
+        return True
+    try:
+        seam_ident = _run_reader_seam("FM_STATUS_IDENTITY_READER", [path])
+    except StoreError:
+        return False
+    if seam_ident is None:
+        return True
+    current = seam_ident.strip()
+    return current == ident or device_shifted(ident, current)
 
 
 def file_identity_and_size(
@@ -1092,7 +1251,7 @@ def file_identity_and_size(
     if st is None:
         raise StoreError(f"status path does not exist: {path}")
     facts: Optional[tuple[str, int, int, str]] = None
-    if _cached is not None and _ident_matches_stat(_cached[0], st) and _cached[1] == int(st.st_size):
+    if _cached is not None and _ident_matches_stat(_cached[0], st, path=path) and _cached[1] == int(st.st_size):
         facts = _cached
     if seam_ident is not None:
         ident = seam_ident.strip()
@@ -1116,19 +1275,46 @@ def file_identity_and_size(
     return ident, size, int(st.st_mtime)
 
 
-def _status_file_is(path: str, ident: str) -> bool:
-    """True while path is still the file a scan identified as ident."""
-    if not os.environ.get("FM_STATUS_IDENTITY_READER", "").strip():
-        try:
-            st = _lstat_regular_or_missing(path)
-        except StoreError:
-            return False
-        return st is not None and _ident_matches_stat(ident, st)
+def _status_file_is(
+    path: str,
+    ident: str,
+    *,
+    pinned_fd: Optional[int] = None,
+    pinned_st: Optional[os.stat_result] = None,
+) -> bool:
+    """True while path is still the scanned file; runs strictly in-process without external readers."""
     try:
-        current, _, _ = file_identity_and_size(path)
+        cur_st = _lstat_regular_or_missing(path)
     except StoreError:
         return False
-    return current == ident or device_shifted(ident, current)
+    if cur_st is None:
+        return False
+    reader_active = _identity_reader_active()
+    if pinned_fd is not None and pinned_st is not None:
+        try:
+            fd_st = os.fstat(pinned_fd)
+        except OSError:
+            return False
+        if fd_st.st_nlink <= 0:
+            return False
+        if cur_st.st_dev != pinned_st.st_dev or cur_st.st_ino != pinned_st.st_ino:
+            return False
+        if hasattr(cur_st, "st_birthtime") and hasattr(pinned_st, "st_birthtime"):
+            if getattr(cur_st, "st_birthtime", 0) != getattr(pinned_st, "st_birthtime", 0):
+                return False
+        if not reader_active:
+            return _ident_matches_stat(ident, cur_st, path=path, allow_device_shift=True)
+        return True
+    if reader_active:
+        if pinned_st is None:
+            return False
+        if cur_st.st_dev != pinned_st.st_dev or cur_st.st_ino != pinned_st.st_ino:
+            return False
+        if hasattr(cur_st, "st_birthtime") and hasattr(pinned_st, "st_birthtime"):
+            if getattr(cur_st, "st_birthtime", 0) != getattr(pinned_st, "st_birthtime", 0):
+                return False
+        return True
+    return _ident_matches_stat(ident, cur_st, path=path, allow_device_shift=True)
 
 
 def device_shifted(recorded: str, current: str) -> bool:
@@ -1258,7 +1444,7 @@ def read_status_whole_bytes(path: str, cfg: ClassifyConfig) -> tuple[bytes, str,
                 f"{os.path.basename(path)} is past the read limits ({st.st_size} > {cfg.read_limit_bytes} bytes)",
             )
         facts = _os_stat_facts_single(path)
-        if facts is not None and _ident_matches_stat(facts[0], st):
+        if facts is not None and _ident_matches_stat(facts[0], st, path=path):
             ident = facts[0]
         else:
             btime = getattr(st, "st_birthtime", 0)
@@ -1334,7 +1520,7 @@ def compute_observed_signature(
         seam_ident = _run_reader_seam("FM_STATUS_IDENTITY_READER", [path]) if not ident_override else None
         seam_size = _run_reader_seam("FM_STATUS_SIZE_READER", [path]) if size_override is None else None
         facts: Optional[tuple[str, int, int, str]] = None
-        if _cached is not None and _ident_matches_stat(_cached[0], st_l) and _cached[1] == int(st_l.st_size):
+        if _cached is not None and _ident_matches_stat(_cached[0], st_l, path=path) and _cached[1] == int(st_l.st_size):
             facts = _cached
         if facts is None:
             facts = _os_stat_facts_single(path)
@@ -4326,100 +4512,106 @@ class SupervisionStore:
         resolved_kind = status_kind(status_path)
         fold_sig = cfg.fold_signature_for_kind(resolved_kind)
         task_id = self._task_id_for_path(status_path)
-        st = _lstat_regular_or_missing(status_path)
-        if st is None:
+        pin = _open_status_pin(status_path)
+        if pin is None:
             return []
+        pinned_fd, pinned_st = pin
         try:
-            ident, actual_size, _mtime = file_identity_and_size(status_path)
-        except StoreError:
-            cur = self._with_ro(lambda conn: self._load_status_cursor_tx(conn, task_id), default=None)
-            if cur and cur["fold_version"] == fold_sig:
-                return [DecisionState.from_dict(d) for d in cur["open_decisions"]]
-            return []
-        if not ident:
-            cur = self._with_ro(lambda conn: self._load_status_cursor_tx(conn, task_id), default=None)
-            if cur and cur["fold_version"] == fold_sig:
-                return [DecisionState.from_dict(d) for d in cur["open_decisions"]]
-            return []
-        if captured_end is not None:
-            if captured_end < 0 or captured_end > actual_size:
+            try:
+                ident, actual_size, _mtime = file_identity_and_size(status_path)
+            except StoreError:
                 cur = self._with_ro(lambda conn: self._load_status_cursor_tx(conn, task_id), default=None)
                 if cur and cur["fold_version"] == fold_sig:
                     return [DecisionState.from_dict(d) for d in cur["open_decisions"]]
                 return []
-            size = captured_end
-        else:
-            size = actual_size
-        cur = self._with_ro(lambda conn: self._load_status_cursor_tx(conn, task_id), default=None)
-
-        seed: Optional[dict[str, DecisionState]] = None
-        start_offset = 0
-        opening_seq = 0
-        cold = True
-        if cur and cur["fold_version"] == fold_sig:
-            rec_ident = cur["file_ident"]
-            rec_off = cur["fold_offset"]
-            same_file = bool(rec_ident) and (rec_ident == ident or device_shifted(rec_ident, ident))
-            if same_file and 0 <= rec_off <= size:
-                # Verify checkpoint boundary is at start or directly after newline.
-                boundary_ok = rec_off == 0
-                if not boundary_ok:
-                    try:
-                        prev_byte = read_status_span_bytes(status_path, rec_off - 1, 1, 0, cfg)
-                    except StoreError:
-                        # IO or limit failure checking boundary: keep retained open set unchanged.
+            if not ident:
+                cur = self._with_ro(lambda conn: self._load_status_cursor_tx(conn, task_id), default=None)
+                if cur and cur["fold_version"] == fold_sig:
+                    return [DecisionState.from_dict(d) for d in cur["open_decisions"]]
+                return []
+            can_save = _status_file_is(status_path, ident, pinned_fd=pinned_fd, pinned_st=pinned_st)
+            if captured_end is not None:
+                if captured_end < 0 or captured_end > actual_size:
+                    cur = self._with_ro(lambda conn: self._load_status_cursor_tx(conn, task_id), default=None)
+                    if cur and cur["fold_version"] == fold_sig:
                         return [DecisionState.from_dict(d) for d in cur["open_decisions"]]
-                    boundary_ok = prev_byte == b"\n"
-                if boundary_ok:
-                    start_offset = rec_off
-                    seed = {
-                        d["key"]: DecisionState.from_dict(d)
-                        for d in cur["open_decisions"]
-                    }
-                    opening_seq = max((d.opening + 1 for d in seed.values()), default=0)
-                    cold = False
+                    return []
+                size = captured_end
+            else:
+                size = actual_size
+            cur = self._with_ro(lambda conn: self._load_status_cursor_tx(conn, task_id), default=None)
 
-        if size == start_offset and seed is not None:
-            return list(seed.values())
+            seed: Optional[dict[str, DecisionState]] = None
+            start_offset = 0
+            opening_seq = 0
+            cold = True
+            if cur and cur["fold_version"] == fold_sig:
+                rec_ident = cur["file_ident"]
+                rec_off = cur["fold_offset"]
+                same_file = bool(rec_ident) and (rec_ident == ident or device_shifted(rec_ident, ident))
+                if same_file and 0 <= rec_off <= size:
+                    # Verify checkpoint boundary is at start or directly after newline.
+                    boundary_ok = rec_off == 0
+                    if not boundary_ok:
+                        try:
+                            prev_byte = read_status_span_bytes(status_path, rec_off - 1, 1, 0, cfg)
+                        except StoreError:
+                            # IO or limit failure checking boundary: keep retained open set unchanged.
+                            return [DecisionState.from_dict(d) for d in cur["open_decisions"]]
+                        boundary_ok = prev_byte == b"\n"
+                    if boundary_ok:
+                        start_offset = rec_off
+                        seed = {
+                            d["key"]: DecisionState.from_dict(d)
+                            for d in cur["open_decisions"]
+                        }
+                        opening_seq = max((d.opening + 1 for d in seed.values()), default=0)
+                        cold = False
 
-        try:
-            delta_bytes = read_status_span_bytes(status_path, start_offset, size - start_offset, 0, cfg)
-        except ReadLimitError as exc:
-            suffix_msg = (
-                f"fm-status: {status_path}: unread suffix bytes {start_offset}..{size} is past the read limits; the open set is incomplete (checkpoint at byte {start_offset} kept)"
-                if not cold
-                else str(exc)
+            if size == start_offset and seed is not None:
+                return list(seed.values())
+
+            try:
+                delta_bytes = read_status_span_bytes(status_path, start_offset, size - start_offset, 0, cfg)
+            except ReadLimitError as exc:
+                suffix_msg = (
+                    f"fm-status: {status_path}: unread suffix bytes {start_offset}..{size} is past the read limits; the open set is incomplete (checkpoint at byte {start_offset} kept)"
+                    if not cold
+                    else str(exc)
+                )
+                raise ReadLimitError(status_path, suffix_msg) from exc
+            except StoreError:
+                if not cold and cur and cur["fold_version"] == fold_sig:
+                    return [DecisionState.from_dict(d) for d in cur["open_decisions"]]
+                return []
+            if len(delta_bytes) > 0:
+                _record_open_decisions_probe(status_path, len(delta_bytes))
+            delta_lines = delta_bytes.decode("utf-8", errors="surrogateescape").splitlines()
+            new_map, _ = fold_decision_lines(
+                delta_lines,
+                cfg,
+                seed,
+                kind=resolved_kind,
+                opening_seq_start=opening_seq,
             )
-            raise ReadLimitError(status_path, suffix_msg) from exc
-        except StoreError:
-            if not cold and cur and cur["fold_version"] == fold_sig:
-                return [DecisionState.from_dict(d) for d in cur["open_decisions"]]
-            return []
-        if len(delta_bytes) > 0:
-            _record_open_decisions_probe(status_path, len(delta_bytes))
-        delta_lines = delta_bytes.decode("utf-8", errors="surrogateescape").splitlines()
-        new_map, _ = fold_decision_lines(
-            delta_lines,
-            cfg,
-            seed,
-            kind=resolved_kind,
-            opening_seq_start=opening_seq,
-        )
-        items = list(new_map.values())
+            items = list(new_map.values())
 
-        if not self.readonly:
-            def _save(conn: sqlite3.Connection) -> None:
-                if not _status_file_is(status_path, ident):
-                    return
-                c = self._load_status_cursor_tx(conn, task_id)
-                self._rebind_cursor_identity(c, ident)
-                c["fold_version"] = fold_sig
-                c["fold_offset"] = size
-                c["open_decisions"] = [d.to_dict() for d in items]
-                self._save_status_cursor_tx(conn, c)
+            if not self.readonly and can_save and _reader_identity_unchanged(status_path, ident):
+                def _save(conn: sqlite3.Connection) -> None:
+                    if not _status_file_is(status_path, ident, pinned_fd=pinned_fd, pinned_st=pinned_st):
+                        return
+                    c = self._load_status_cursor_tx(conn, task_id)
+                    self._rebind_cursor_identity(c, ident)
+                    c["fold_version"] = fold_sig
+                    c["fold_offset"] = size
+                    c["open_decisions"] = [d.to_dict() for d in items]
+                    self._save_status_cursor_tx(conn, c)
 
-            self._with_tx(_save)
-        return items
+                self._with_tx(_save)
+            return items
+        finally:
+            if pinned_fd is not None:
+                os.close(pinned_fd)
 
     def status_current_line(self, status_path: str, kind: str = "") -> str:
         cfg = ClassifyConfig.from_env()
@@ -4489,6 +4681,10 @@ class SupervisionStore:
         ident: str,
         size: int,
         cfg: ClassifyConfig,
+        *,
+        pinned_fd: Optional[int] = None,
+        pinned_st: Optional[os.stat_result] = None,
+        can_save: bool = True,
     ) -> Optional[tuple[str, int]]:
         if self.readonly:
             return None
@@ -4549,9 +4745,13 @@ class SupervisionStore:
                     continue
                 if v != verb or k != key:
                     return None
-            if delta.endswith(b"\n"):
+            if delta.endswith(b"\n") and can_save and _reader_identity_unchanged(status_path, ident):
                 def _upd(conn: sqlite3.Connection) -> None:
+                    if not _status_file_is(status_path, ident, pinned_fd=pinned_fd, pinned_st=pinned_st):
+                        return
                     c = self._load_status_cursor_tx(conn, task_id)
+                    if c["file_ident"] != fid:
+                        return
                     c["wait_identity"] = {
                         "fid": fid,
                         "end": size,
@@ -4570,12 +4770,12 @@ class SupervisionStore:
     def status_declared_wait_identity_with_ticks(self, status_path: str) -> tuple[Optional[str], int]:
         """Compute canonical `<key>:<cksum>:<offset>` identity and line-walk count."""
         cfg = ClassifyConfig.from_env()
-        st = _lstat_regular_or_missing(status_path)
-        if st is None:
-            return None, 0
         scan_tail = os.environ.get("FM_STATUS_EVENT_SCAN_TAIL", "0") == "1"
         task_id = self._task_id_for_path(status_path)
         if not scan_tail:
+            st = _lstat_regular_or_missing(status_path)
+            if st is None:
+                return None, 0
             whole_bytes, _ident, _mtime = read_status_whole_bytes(status_path, cfg)
             if not whole_bytes:
                 return None, 0
@@ -4625,125 +4825,143 @@ class SupervisionStore:
             ck = _posix_cksum(first_raw)
             return f"{want_key or '-'}:{ck}:{first_off}", walked
 
-        # FM_STATUS_EVENT_SCAN_TAIL=1: try cache first, then bounded backwards window walk.
-        ident, size, _mtime = file_identity_and_size(status_path)
-        if size == 0:
+        # FM_STATUS_EVENT_SCAN_TAIL=1: pin inode across scan + save, try cache first, then walk.
+        pin = _open_status_pin(status_path)
+        if pin is None:
             return None, 0
-        cached = self._try_cached_wait_identity(status_path, task_id, ident, size, cfg)
-        if cached is not None:
-            return cached
+        pinned_fd, pinned_st = pin
+        try:
+            ident, size, _mtime = file_identity_and_size(status_path)
+            if size == 0:
+                return None, 0
+            can_save = _status_file_is(status_path, ident, pinned_fd=pinned_fd, pinned_st=pinned_st)
+            cached = self._try_cached_wait_identity(
+                status_path,
+                task_id,
+                ident,
+                size,
+                cfg,
+                pinned_fd=pinned_fd,
+                pinned_st=pinned_st,
+                can_save=can_save,
+            )
+            if cached is not None:
+                return cached
 
-        floor = max(0, size - cfg.read_limit_bytes)
-        end = size
-        want_verb = ""
-        want_key = ""
-        first_off = -1
-        first_raw = b""
-        ended = False
-        closed = False
-        first_chunk = True
-        walked = 0
+            floor = max(0, size - cfg.read_limit_bytes)
+            end = size
+            want_verb = ""
+            want_key = ""
+            first_off = -1
+            first_raw = b""
+            ended = False
+            closed = False
+            first_chunk = True
+            walked = 0
 
-        while not closed and end > 0:
-            if end <= floor:
-                return None, walked
-            start = max(floor, end - cfg.window_bytes)
-            if start == 0:
-                chunk = read_status_span_bytes(status_path, 0, end, 0, cfg)
-                chunk_base = 0
-            else:
-                raw = read_status_span_bytes(status_path, start - 1, end - start + 1, 0, cfg)
-                nl = raw.find(b"\n")
-                if nl < 0:
-                    chunk = b""
-                    chunk_base = end
-                else:
-                    chunk = raw[nl + 1 :]
-                    chunk_base = (start - 1) + nl + 1
-
-            if first_chunk:
-                ended = chunk.endswith(b"\n")
-                decl_lines = chunk.decode("utf-8", errors="surrogateescape").splitlines()
-                tail_slice = decl_lines[-cfg.event_window_lines :]
-                walked += len(tail_slice)
-                decl, resolved = _declared_wait_from_lines(tail_slice, cfg)
-                if not resolved:
-                    walked += len(decl_lines)
-                    decl, _ = _declared_wait_from_lines(decl_lines, cfg)
-                if not decl:
+            while not closed and end > 0:
+                if end <= floor:
                     return None, walked
-                want_verb = status_line_verb(decl)
-                want_key = status_decision_key(decl, "") or ""
-                first_chunk = False
+                start = max(floor, end - cfg.window_bytes)
+                if start == 0:
+                    chunk = read_status_span_bytes(status_path, 0, end, 0, cfg)
+                    chunk_base = 0
+                else:
+                    raw = read_status_span_bytes(status_path, start - 1, end - start + 1, 0, cfg)
+                    nl = raw.find(b"\n")
+                    if nl < 0:
+                        chunk = b""
+                        chunk_base = end
+                    else:
+                        chunk = raw[nl + 1 :]
+                        chunk_base = (start - 1) + nl + 1
 
-            numbered_c: list[tuple[int, bytes, str]] = []
-            pos = chunk_base
-            for raw_line in chunk.splitlines(keepends=True):
-                raw_no_eol = raw_line[:-1] if raw_line.endswith(b"\n") else raw_line
-                line_s = raw_no_eol.decode("utf-8", errors="surrogateescape")
-                numbered_c.append((pos, raw_no_eol, line_s))
-                pos += len(raw_line)
-
-            for off, raw_b, line in reversed(numbered_c):
-                walked += 1
-                if not line.strip() or not status_line_is_event(line, cfg):
-                    continue
-                v = status_line_verb(line)
-                k = status_decision_key(line, "") or ""
-                if first_off < 0:
-                    if v == cfg.resolve_verb:
-                        continue
-                    if v != want_verb:
+                if first_chunk:
+                    ended = chunk.endswith(b"\n")
+                    decl_lines = chunk.decode("utf-8", errors="surrogateescape").splitlines()
+                    tail_slice = decl_lines[-cfg.event_window_lines :]
+                    walked += len(tail_slice)
+                    decl, resolved = _declared_wait_from_lines(tail_slice, cfg)
+                    if not resolved:
+                        walked += len(decl_lines)
+                        decl, _ = _declared_wait_from_lines(decl_lines, cfg)
+                    if not decl:
                         return None, walked
-                    first_off = off
-                    first_raw = raw_b
-                    if not want_key:
-                        closed = True
-                        break
-                    continue
-                if v == cfg.resolve_verb:
-                    if k == want_key:
-                        closed = True
-                        break
-                    continue
-                if v == want_verb and k == want_key:
-                    first_off = off
-                    first_raw = raw_b
-                    continue
-                closed = True
-                break
+                    want_verb = status_line_verb(decl)
+                    want_key = status_decision_key(decl, "") or ""
+                    first_chunk = False
 
-            next_end = chunk_base if chunk else start
-            if next_end == 0:
-                closed = True
-                break
-            end = next_end
+                numbered_c: list[tuple[int, bytes, str]] = []
+                pos = chunk_base
+                for raw_line in chunk.splitlines(keepends=True):
+                    raw_no_eol = raw_line[:-1] if raw_line.endswith(b"\n") else raw_line
+                    line_s = raw_no_eol.decode("utf-8", errors="surrogateescape")
+                    numbered_c.append((pos, raw_no_eol, line_s))
+                    pos += len(raw_line)
 
-        if first_off < 0 or not closed:
-            return None, walked
-        if size > cfg.read_limit_bytes and first_off <= size - cfg.read_limit_bytes:
-            return None, walked
-        ck = _posix_cksum(first_raw)
-        if not self.readonly and want_key and ended and ident:
-            def _save_wid(conn: sqlite3.Connection) -> None:
-                if not _status_file_is(status_path, ident):
-                    return
-                c = self._load_status_cursor_tx(conn, task_id)
-                self._rebind_cursor_identity(c, ident)
-                c["wait_identity"] = {
-                    "fid": ident,
-                    "end": size,
-                    "opener": first_off,
-                    "len": len(first_raw),
-                    "sum": ck,
-                    "verb": want_verb,
-                    "key": want_key,
-                    "row_sum": _wait_identity_row_sum(ident, size, first_off, len(first_raw), ck, want_verb, want_key),
-                }
-                self._save_status_cursor_tx(conn, c)
+                for off, raw_b, line in reversed(numbered_c):
+                    walked += 1
+                    if not line.strip() or not status_line_is_event(line, cfg):
+                        continue
+                    v = status_line_verb(line)
+                    k = status_decision_key(line, "") or ""
+                    if first_off < 0:
+                        if v == cfg.resolve_verb:
+                            continue
+                        if v != want_verb:
+                            return None, walked
+                        first_off = off
+                        first_raw = raw_b
+                        if not want_key:
+                            closed = True
+                            break
+                        continue
+                    if v == cfg.resolve_verb:
+                        if k == want_key:
+                            closed = True
+                            break
+                        continue
+                    if v == want_verb and k == want_key:
+                        first_off = off
+                        first_raw = raw_b
+                        continue
+                    closed = True
+                    break
 
-            self._with_tx(_save_wid)
-        return f"{want_key or '-'}:{ck}:{first_off}", walked
+                next_end = chunk_base if chunk else start
+                if next_end == 0:
+                    closed = True
+                    break
+                end = next_end
+
+            if first_off < 0 or not closed:
+                return None, walked
+            if size > cfg.read_limit_bytes and first_off <= size - cfg.read_limit_bytes:
+                return None, walked
+            ck = _posix_cksum(first_raw)
+            if not self.readonly and want_key and ended and ident and can_save and _reader_identity_unchanged(status_path, ident):
+                def _save_wid(conn: sqlite3.Connection) -> None:
+                    if not _status_file_is(status_path, ident, pinned_fd=pinned_fd, pinned_st=pinned_st):
+                        return
+                    c = self._load_status_cursor_tx(conn, task_id)
+                    self._rebind_cursor_identity(c, ident)
+                    c["wait_identity"] = {
+                        "fid": ident,
+                        "end": size,
+                        "opener": first_off,
+                        "len": len(first_raw),
+                        "sum": ck,
+                        "verb": want_verb,
+                        "key": want_key,
+                        "row_sum": _wait_identity_row_sum(ident, size, first_off, len(first_raw), ck, want_verb, want_key),
+                    }
+                    self._save_status_cursor_tx(conn, c)
+
+                self._with_tx(_save_wid)
+            return f"{want_key or '-'}:{ck}:{first_off}", walked
+        finally:
+            if pinned_fd is not None:
+                os.close(pinned_fd)
 
     def status_declared_wait_identity(self, status_path: str) -> Optional[str]:
         wid, _ = self.status_declared_wait_identity_with_ticks(status_path)

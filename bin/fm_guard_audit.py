@@ -225,12 +225,14 @@ def _hash_code_part(line: str) -> str:
                 continue
             if ch == "'":
                 squote = None
+                word_start = False
         elif stack and stack[-1] is None:
             if ch == "\\" and idx + 1 < n:
                 idx += 2
                 continue
             if ch == '"':
                 stack.pop()
+                word_start = False
             elif ch == "$" and line[idx + 1 : idx + 2] == "(":
                 stack.append([1])
                 word_start = True
@@ -246,19 +248,29 @@ def _hash_code_part(line: str) -> str:
                 word_start = False
                 idx += 2
                 continue
+            if ch == "$" and line[idx + 1 : idx + 2] == "(":
+                stack.append([1])
+                word_start = True
+                idx += 2
+                continue
             if ch == "'":
                 squote = "'"
+                word_start = False
             elif ch == '"':
                 stack.append(None)
+                word_start = False
+            elif ch == "#" and word_start:
+                return line[:idx]
             elif stack and ch == "(":
                 stack[-1][0] += 1  # type: ignore[index]
+                word_start = True
             elif stack and ch == ")":
                 stack[-1][0] -= 1  # type: ignore[index]
                 if stack[-1][0] == 0:  # type: ignore[index]
                     stack.pop()
-            elif ch == "#" and word_start and not stack:
-                return line[:idx]
-            word_start = ch in " \t;"
+                word_start = False
+            else:
+                word_start = ch in " \t;|&("
         idx += 1
     return line
 
@@ -275,15 +287,13 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
     call_lines: list[str] = []
     tags: list[tuple[str, int]] = []
     in_block = False
-    in_template = False
-    interp_depth = 0
+    template_stack: list[list[int]] = []
+    next_id = 1
     for lineno, raw in enumerate(lines, 1):
         out: list[str] = []
         call: list[tuple[str, int | None]] = []
-        quote: str | None = "`" if in_template and interp_depth == 0 else None
-        template_id: int | None = 0 if in_template else None
-        multiline: set[int] = {0} if in_template else set()
-        next_id = 1
+        quote: str | None = "`" if template_stack and template_stack[-1][1] == 0 else None
+        multiline: set[int] = {item[0] for item in template_stack}
         idx, n = 0, len(raw)
         while idx < n:
             if in_block:
@@ -298,16 +308,16 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
                 if quote == "`" and ch == "$" and raw[idx + 1 : idx + 2] == "{":
                     out.append("${")
                     call.append(("${", None))
-                    quote, interp_depth = None, 1
+                    template_stack[-1][1] = 1
+                    quote = None
                     idx += 2
                     continue
                 chunk = raw[idx : idx + step]
                 out.append(chunk)
-                call.append((chunk, template_id if quote == "`" else None))
+                call.append((chunk, template_stack[-1][0] if quote == "`" else None))
                 if step == 1 and ch == quote:
                     if quote == "`":
-                        template_id = None
-                        in_template = False
+                        template_stack.pop()
                     quote = None
                 idx += step
                 continue
@@ -315,9 +325,10 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
                 quote = ch
                 out.append(ch)
                 if ch == "`":
-                    template_id = next_id
+                    tid = next_id
                     next_id += 1
-                    call.append((ch, template_id))
+                    template_stack.append([tid, 0])
+                    call.append((ch, tid))
                 else:
                     call.append((ch, None))
             elif ch == "/" and idx + 1 < n and raw[idx + 1] == "*":
@@ -335,20 +346,17 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
             else:
                 out.append(ch)
                 call.append((ch, None))
-                if interp_depth:
+                if template_stack and template_stack[-1][1] > 0:
                     if ch == "{":
-                        interp_depth += 1
+                        template_stack[-1][1] += 1
                     elif ch == "}":
-                        interp_depth -= 1
-                        if interp_depth == 0:
+                        template_stack[-1][1] -= 1
+                        if template_stack[-1][1] == 0:
                             quote = "`"
                 idx += 1
                 continue
             idx += 1
-        if quote == "`" or interp_depth:
-            in_template = True
-            if template_id is not None:
-                multiline.add(template_id)
+        multiline.update(item[0] for item in template_stack)
         code_lines.append("".join(out))
         call_lines.append("".join(c for c, tid in call if tid is None or tid not in multiline))
     return code_lines, call_lines, tags

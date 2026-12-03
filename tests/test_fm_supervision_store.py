@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -1082,6 +1083,123 @@ class SupervisionStoreTests(unittest.TestCase):
         self.assertFalse(s.timers_away_overdue_forwarded("loop1", "id1", 300, "overdue open work: loop1"))
         self.assertTrue(s.timers_away_overdue_forwarded("loop1", "id1", 300, "overdue open work: loop1"))
         self.assertEqual([r["item"] for r in s.timers_away_escalate_prepare_flush()], ["overdue open work: loop1"])
+
+    def test_transactional_recheck_never_blocks_writers_on_stalled_reader(self) -> None:
+        s = self._store()
+        s.wake_append("check", "seed-init", "check: initialize store before scan")
+        st = self._legacy(
+            "stall.status",
+            "needs-decision [key=k1]: choose\npaused [at=100] [key=p1]: waiting until 2026-12-01T12:00:00Z\n",
+        )
+        arrived = os.path.join(self.tmp, "reader-arrived")
+        release = os.path.join(self.tmp, "reader-release")
+        calls_file = os.path.join(self.tmp, "reader-calls")
+        id_file = os.path.join(self.tmp, "reader-id")
+        with open(id_file, "w", encoding="utf-8") as fh:
+            fh.write("strong:11:22:1700000001\n")
+        reader = os.path.join(self.tmp, "slow-identity-reader")
+        with open(reader, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#!/usr/bin/env bash\n"
+                f"calls='{calls_file}'\n"
+                "n=0\n"
+                "[ -f \"$calls\" ] && read -r n < \"$calls\" || true\n"
+                "n=$((n + 1))\n"
+                "printf '%s\\n' \"$n\" > \"$calls\"\n"
+                "if [ \"$n\" -eq 2 ]; then\n"
+                f"  : > '{arrived}'\n"
+                "  i=0\n"
+                f"  while [ ! -f '{release}' ] && [ \"$i\" -lt 200 ]; do sleep 0.02; i=$((i + 1)); done\n"
+                "fi\n"
+                f"cat '{id_file}'\n"
+            )
+        os.chmod(reader, 0o700)
+
+        nowait_store = store_mod.SupervisionStore(
+            self.state, clock=self.clock, pid_inspector=self.pids, timeout_ms=0
+        )
+        for mode in ("incremental", "wait_identity"):
+            for p in (arrived, release, calls_file):
+                if os.path.exists(p):
+                    os.unlink(p)
+            errs: list[BaseException] = []
+            env = {"FM_STATUS_IDENTITY_READER": reader}
+            if mode == "wait_identity":
+                env["FM_STATUS_EVENT_SCAN_TAIL"] = "1"
+
+            def run_scan(m: str = mode) -> None:
+                try:
+                    if m == "incremental":
+                        s.status_open_decisions_incremental(st)
+                    else:
+                        s.status_declared_wait_identity(st)
+                except BaseException as exc:  # pragma: no cover
+                    errs.append(exc)
+
+            with mock.patch.dict(os.environ, env):
+                t = threading.Thread(target=run_scan)
+                t.start()
+                try:
+                    deadline = time.monotonic() + 5.0
+                    while not os.path.exists(arrived) and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue(os.path.exists(arrived), f"reader did not stall as expected in {mode}")
+                    # Concurrent zero-timeout writer MUST succeed immediately while reader is blocked.
+                    seq = nowait_store.wake_append("check", f"writer-{mode}", f"check: {mode}")
+                    self.assertGreater(seq, 0)
+                finally:
+                    with open(release, "w", encoding="utf-8") as fh:
+                        fh.write("go\n")
+                    t.join(timeout=5.0)
+                self.assertFalse(t.is_alive(), f"scan thread did not finish in {mode}")
+                self.assertEqual(errs, [])
+
+        # Mid-scan synthetic identity change skips stale save without holding the writer lock.
+        for p in (arrived, release, calls_file):
+            if os.path.exists(p):
+                os.unlink(p)
+        st2 = self._legacy("shift.status", "needs-decision [key=k2]: old\n")
+        flip_reader = os.path.join(self.tmp, "flip-identity-reader")
+        with open(flip_reader, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#!/usr/bin/env bash\n"
+                f"calls='{calls_file}'\n"
+                "n=0\n"
+                "[ -f \"$calls\" ] && read -r n < \"$calls\" || true\n"
+                "n=$((n + 1))\n"
+                "printf '%s\\n' \"$n\" > \"$calls\"\n"
+                "if [ \"$n\" -eq 1 ]; then printf 'strong:11:22:1700000001\\n'; else printf 'strong:11:22:1700009999\\n'; fi\n"
+            )
+        os.chmod(flip_reader, 0o700)
+        with mock.patch.dict(os.environ, {"FM_STATUS_IDENTITY_READER": flip_reader}):
+            s.status_open_decisions_incremental(st2)
+        self.assertEqual(s.status_open_decisions_cursor_offset(st2), 0)
+
+    def test_strong_identity_recheck_preserves_birth_time(self) -> None:
+        st_path = self._legacy("birth.status", "needs-decision [key=b1]: hold\n")
+        ident, _, _ = store_mod.file_identity_and_size(st_path)
+        self.assertTrue(store_mod._status_file_is(st_path, ident))
+        if ident.startswith("strong:"):
+            parts = ident.split(":", 3)
+            # Same dev and inode with a different birth time (simulating inode reuse) must fail.
+            stale_birth = f"strong:{parts[1]}:{parts[2]}:1"
+            self.assertFalse(store_mod._status_file_is(st_path, stale_birth))
+            # Device-only shift with matching inode and birth time remains accepted.
+            shifted = f"strong:{int(parts[1]) + 1}:{parts[2]}:{parts[3]}"
+            self.assertTrue(store_mod._status_file_is(st_path, shifted))
+        # Direct transactional recheck must never invoke configured external readers.
+        bad_reader = os.path.join(self.tmp, "must-not-run")
+        with open(bad_reader, "w", encoding="utf-8") as fh:
+            fh.write("#!/usr/bin/env bash\nexit 99\n")
+        os.chmod(bad_reader, 0o700)
+        st_res = os.lstat(st_path)
+        with mock.patch.dict(os.environ, {"FM_STATUS_IDENTITY_READER": bad_reader}):
+            self.assertTrue(store_mod._status_file_is(st_path, "weak:7:8", pinned_st=st_res))
+        # GNU stat %w ISO timestamps parse accurately with nanosecond precision.
+        self.assertEqual(
+            store_mod._parse_strong_birth("2026-12-02 18:49:29.172319014 -0600"),
+            (1796258969, 172319014),
+        )
 
 if __name__ == "__main__":
     unittest.main()
