@@ -188,6 +188,7 @@ export FM_GUARD_AUDIT_READER="$ROOT/bin/fm-jev-audit-read.mjs"
 
 fail() {
   printf 'not ok - %s\n' "$1" >&2
+  fm_test_dump_watcher_states || true
   exit 1
 }
 
@@ -441,6 +442,55 @@ FM_TEST_WATCHER_REGISTRY="$FM_TEST_SHELL_DIR/watcher"
 fm_test_track_watcher_state() {  # <state-dir>
   [ -n "${1:-}" ] || return 1
   printf '%s\n' "$1" >> "$FM_TEST_WATCHER_REGISTRY"
+}
+
+# Print where each tracked watcher's state directory ended up, so a failure that
+# looks like a stream-order or scheduling flake carries its own evidence.
+# A test's own output dump shows the wake line but not the recovery markers, the
+# prelude cursor, or the lock that decided to emit it, which is exactly what a
+# failure landing on the recovery path needs to be diagnosable. Only files that
+# track watcher state produce output, and only after a failure.
+fm_test_dump_watcher_states() {
+  local state entry marker seen=$'\n' total=0 start=0
+  local states=()
+  [ -f "$FM_TEST_WATCHER_REGISTRY" ] || return 0
+  [ -s "$FM_TEST_WATCHER_REGISTRY" ] || return 0
+  while IFS= read -r state; do
+    [ -n "$state" ] || continue
+    case "$seen" in *$'\n'"$state"$'\n'*) continue ;; esac
+    seen+="$state"$'\n'
+    states[${#states[@]}]=$state
+  done < "$FM_TEST_WATCHER_REGISTRY"
+  total=${#states[@]}
+  [ "$total" -gt 0 ] || return 0
+  # The case that failed is the most recently tracked one, so keep the tail of
+  # the list rather than its head.
+  if [ "$total" -gt 8 ]; then
+    start=$((total - 8))
+    printf -- '--- watcher fixture state at failure (%s earlier directories omitted) ---\n' "$start" >&2
+  else
+    printf '%s\n' '--- watcher fixture state at failure ---' >&2
+  fi
+  while [ "$start" -lt "$total" ]; do
+    state=${states[$start]}
+    start=$((start + 1))
+    printf 'state: %s\n' "$state" >&2
+    if [ ! -d "$state" ]; then
+      printf '  (directory is gone)\n' >&2
+      continue
+    fi
+    for entry in "$state"/* "$state"/.[!.]* "$state"/..?*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      printf '  entry: %s\n' "${entry##*/}" >&2
+    done
+    for marker in .watcher-down .prelude-progress .prelude-deferred .typesafe-health-next \
+      .memory-health-next .seen-memory-health .wake-queue .wake-queue.ack .wake-queue.seq \
+      .watch.lock/pid .watch.lock/fm-home; do
+      [ -f "$state/$marker" ] || continue
+      printf '  %s: %s\n' "$marker" "$(head -c 400 "$state/$marker" 2>/dev/null | tr '\n' '|')" >&2
+    done
+  done
+  printf '%s\n' '--- end watcher fixture state ---' >&2
 }
 
 fm_test_reap_watchers() {

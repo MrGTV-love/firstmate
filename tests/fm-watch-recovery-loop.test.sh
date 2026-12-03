@@ -223,5 +223,50 @@ test_handling_successor_does_not_go_blind() {
   pass "a resurfacing handling successor stays alive and supervises instead of going blind"
 }
 
+# T3: a watcher that resumes at the recovery step must present the queued
+# result it can still present instead of announcing recovery for it. Every
+# durable append publishes a recovery marker, so the recovery step used to win
+# with the generic `check: rearm-resurface` and drop the row's own reason - the
+# shape CI reported for this file's memory alarm, where the detached probe's
+# append landed after the pass had already presented its rows. Resuming at the
+# recovery step makes that ordering the only variable, so the case never depends
+# on where a detached producer's append happened to land.
+test_recovery_step_presents_a_queued_result_first() {
+  local dir home state fakebin out child rc=0
+  dir=$(make_case recovery-queued-result)
+  home="$dir/home"
+  state="$dir/state"
+  fakebin="$dir/fakebin"
+  out="$dir/watch.out"
+  mkdir -p "$home/data"
+  # Keep the memory probe off this case: the recovery step presents memory rows
+  # too, and a real probe's own row would compete with the fixture result.
+  printf '9999999999\n' > "$state/.memory-health-next"
+  append_wake "$state" check procevent:demo:1 'check: process-event result captured: procevent:demo:1 fixture' \
+    || fail "could not queue the fixture result"
+  printf 'pending:downtime:queued-result.fixture\n' > "$state/.watcher-down"
+  # Resume the prelude at the recovery step, as a watcher that died after the
+  # step that presents queued process-event results would.
+  printf '8\n' > "$state/.prelude-progress"
+  PATH="$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_HOME_SUMMARY_INTERVAL=999999 FM_OPEN_LOOPS_INTERVAL=999999 \
+    FM_SECONDMATE_LIVENESS_SECS=999999 FM_IDLE_REAP_INTERVAL=0 \
+    FM_TYPESAFE_HEALTH_INTERVAL=0 \
+    "$WATCH" > "$out" 2>&1 &
+  child=$!
+  fm_test_wait_until --while-alive "$child" --cycles 5 "$(watch_polls_file "$state" "$child")" \
+    -- grep -q 'procevent:demo:1' "$out" \
+    || { kill -TERM "$child" 2>/dev/null || true; fail "a resumed watcher announced recovery instead of presenting its queued result: $(cat "$out")"; }
+  wait "$child" || rc=$?
+  [ "$rc" -eq 0 ] || fail "the resumed watcher stopped with an error"
+  ! grep -F 'check: rearm-resurface' "$out" >/dev/null \
+    || fail "the resumed watcher announced generic recovery for a result it could present: $(cat "$out")"
+  grep "$(printf '\tcheck\tprocevent:demo:1\t')" "$state/.wake-queue" >/dev/null \
+    || fail "the presented result did not stay durable in the queue"
+  pass "a watcher resuming at the recovery step presents its queued result by name"
+}
+
 test_handling_successor_does_not_go_blind
 test_unacknowledged_recovery_is_announced_once_per_generation
+test_recovery_step_presents_a_queued_result_first

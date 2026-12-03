@@ -3580,6 +3580,17 @@ memory_health_surface() {
   wake "$reason"
 }
 
+# Present every queued row this watcher can still name by its own reason. The
+# recovery step calls this before it announces, so work that a producer appended
+# after its own presentation step ran in this pass - the detached memory probe is
+# that case - still reaches its owner instead of being replaced by the generic
+# recovery wake. A row no presenter here claims falls through to that wake. A
+# new queue presenter joins this list; it is the only place it must be added.
+present_queued_rows() {
+  procevent_surface_queued
+  memory_health_surface
+}
+
 memory_health_after_output() {
   [ "$1" -eq 0 ] || return 0
   printf '%s\n' "$MEMORY_HEALTH_SURFACED" > "$STATE/.seen-memory-health.tmp.$$" \
@@ -3935,6 +3946,16 @@ resurface_after_downtime() {
     fi
     [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || return 0
   fi
+  # Present the work before announcing the cycle as downtime recovery. Every
+  # durable append also publishes a recovery marker
+  # (bin/fm-wake-lib.sh _fm_wake_append_row_locked), so a producer that appends
+  # after its own presentation step already ran in this pass - the detached
+  # memory probe is one - leaves a marker this check would otherwise read as a
+  # predecessor's downtime. Announcing that generic reason replaced the row's
+  # own reason and exited before the row was ever presented by name, which is
+  # the failure CI reported for the memory alarm. Only work no presenter can
+  # claim reaches the recovery wake below.
+  present_queued_rows
   WATCHER_RECOVERY_PENDING=1
   wake "check: rearm-resurface"
 }

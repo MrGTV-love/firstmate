@@ -340,6 +340,9 @@ If an announced episode has durable rows, a non-successor start opens a fresh pe
 A handling successor skips this reopening transition and preserves the outstanding generation.
 A Codex foreground checkpoint also skips the announced-episode reopen transition, so an already-announced generation stays announced while the checkpoint continues its bounded supervision.
 Its ordinary arm check still announces a never-announced generation, including one made pending by a durable queue append during the checkpoint.
+A durable append opens a recovery generation immediately, and the recovery step lets `memory_health_surface` and `procevent_surface_queued` take one more look at the queue before it announces, so a producer that appends after its own presentation step has already run - the detached memory probe is that case - has its row presented by name when that append lands before the look.
+A row the look does not claim is still announced as recovery, and a row appended after it is presented by name on the next pass.
+A foreground checkpoint can therefore close with the named row as its reason while the generation is still announced and acknowledged through that wake's drain.
 
 ### Generation reuse
 
@@ -657,6 +660,7 @@ Its measured limit and calibration evidence are recorded beside the assertions r
 
 - The once-per-generation announcement bound with the real Pi extension against a refused handling handshake.
 - A handling successor that must surface a real crew event instead of going blind.
+- A watcher resuming at the recovery step that presents its queued result by name instead of announcing generic recovery for it.
 
 `tests/fm-watch-triage-waits.test.sh` proves an unbounded pane capture stops refreshing the beacon, and TERM stops that watcher while still releasing its lock and recording an acknowledgeable stop.
 It also exercises a single TERM with a live foreign downtime-marker lock holder, retained stale singleton and subsequent arm-style recovery, including decimal `08` and zero `00` cleanup bounds.
