@@ -44,7 +44,8 @@
 # before the marker that proves ownership can be removed:
 #   1. Herdr lab sessions that bin/fm-herdr-lab.sh provisioned with this lab as
 #      FM_HOME (recorded in state/.fm-lab-herdr-sessions) are stopped through
-#      its guarded stop and confirmed not running.
+#      its guarded stop and confirmed not running. A record whose session was
+#      since stopped or provisioned again is dropped and the session left alone.
 #   2. Every tmux server listening in the recorded private socket directory is
 #      stopped with kill-server and confirmed gone.
 #   3. bin/fm-test-reap-orphans.sh, whose header owns the ownership proof, reaps
@@ -57,14 +58,19 @@
 # A server that cannot be confirmed stopped keeps the socket directory and its
 # record, and teardown reports the tmux probe's exit status and stderr. A sweep
 # that fails keeps them too, and teardown fails with the reaper's exit status.
+# Only a lab minted by env ends on its own. create and tmux-dir start no keeper:
+# their caller owns the lab and must run teardown, which stops its servers.
 # env makes the lab's owner a keeper process, detached into its own session,
 # that watches the process that ran env's shell: the nearest ancestor that is
 # not a shell, such as the agent whose tool shell evaluated the recipe. When
 # teardown runs, it asks the keeper to stop the lab and waits for it. When the
 # watched process ends first, the lab is abandoned: the keeper runs the same
-# teardown and then removes the lab home. A lab home removed without teardown
-# leaves the keeper only its private socket directory, so it stops the tmux
-# servers there and removes it. The watched pid and identity are in
+# teardown and then removes the lab home. The limit is that choice of ancestor:
+# a lab minted from a shell whose non-shell ancestor outlives the agent ends
+# when that ancestor ends, or at explicit teardown. A lab home removed without
+# teardown leaves the keeper only its private socket directory, so it stops the
+# tmux servers there and removes the directory once each is confirmed gone,
+# retrying on every poll until then. The watched pid and identity are in
 # state/.fm-lab-keeper; FM_LAB_HOME_POLL_SECONDS (default 5) sets how often the
 # keeper looks.
 set -u
@@ -176,11 +182,14 @@ fm_lab_home_finish_keeper() {
 # fm_lab_home_stop_herdr <dir>: stop every Herdr lab session provisioned under
 # this lab and confirm none still runs. Confirmed sessions leave the record.
 fm_lab_home_stop_herdr() {
-  local dir=$1 record session state_dir running left='' failed=0
+  local dir=$1 home record records session state_dir token running left='' failed=0
   record=$(fm_lab_home_herdr_record "$dir")
   [ -f "$record" ] || return 0
-  while IFS=$'\t' read -r session state_dir; do
+  home=$(cd -P -- "$dir" && pwd -P) || return 1
+  records=$(cat "$record") || return 1
+  while IFS=$'\t' read -r session state_dir token; do
     [ -n "$session" ] || continue
+    FM_HERDR_LAB_STATE_DIR=$state_dir "$SCRIPT_DIR/fm-herdr-lab.sh" owns "$session" "$home" "$token" || continue
     FM_HERDR_LAB_STATE_DIR=$state_dir "$SCRIPT_DIR/fm-herdr-lab.sh" stop "$session" >/dev/null 2>&1 || true
     running=$(FM_HERDR_LAB_STATE_DIR=$state_dir "$SCRIPT_DIR/fm-herdr-lab.sh" run "$session" session list --json 2>/dev/null \
       | jq -r --arg name "$session" \
@@ -190,11 +199,11 @@ fm_lab_home_stop_herdr() {
       false|absent) ;;
       *)
         fm_lab_home_error "cannot confirm the lab Herdr session $session has stopped (running=${running:-unreadable})"
-        left+="$session"$'\t'"$state_dir"$'\n'
+        left+="$session"$'\t'"$state_dir"$'\t'"$token"$'\n'
         failed=1
         ;;
     esac
-  done < "$record"
+  done <<< "$records"
   if [ -n "$left" ]; then
     printf '%s' "$left" > "$record"
   else
@@ -206,10 +215,11 @@ fm_lab_home_stop_herdr() {
 # fm_lab_home_sweep <dir>: reap what the lab's stopped servers left behind.
 # bin/fm-test-reap-orphans.sh owns the ownership proof; this only picks its form.
 fm_lab_home_sweep() {
-  local dir owner_pid status=0 reaper="$SCRIPT_DIR/fm-test-reap-orphans.sh"
+  local dir owner_pid why status=0 reaper="$SCRIPT_DIR/fm-test-reap-orphans.sh"
   dir=$(cd -P -- "$1" && pwd -P) || return 1
   owner_pid=$(fm_lab_home_marker_value "$dir" owner_pid)
-  "$reaper" --require-proof --owner-pid "$owner_pid" --root "$dir" >&2 2>/dev/null || status=$?
+  { why=$("$reaper" --require-proof --owner-pid "$owner_pid" --root "$dir" 2>&1 >&3) || status=$?; } 3>&2
+  [ "$status" -eq 0 ] || [ "$status" -eq 2 ] || printf '%s\n' "$why" >&2
   if [ "$status" -eq 2 ]; then
     status=0
     "$reaper" --require-proof --owners "$dir/state/.fm-lab-reap-owners" --candidate "$dir" >&2 || status=$?
@@ -219,18 +229,44 @@ fm_lab_home_sweep() {
   return 1
 }
 
-# fm_lab_home_stop_orphaned_tmux <socket-dir>: the lab home was removed without
-# teardown, so only its private socket directory, outside the home, is left to
-# prove which tmux servers were the lab's; stop those and remove the directory.
-fm_lab_home_stop_orphaned_tmux() {
-  local socket_dir=$1 socket
-  case "$socket_dir" in /tmp/fml.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ;; *) return 0 ;; esac
-  [ -d "$socket_dir" ] && [ ! -L "$socket_dir" ] || return 0
-  [ "$(fm_lab_home_mode "$socket_dir")" = 700 ] && [ "$(fm_lab_home_owner "$socket_dir")" = "$(id -u)" ] || return 0
+# fm_lab_home_stop_tmux <socket-dir>: -L names its own socket (not "default");
+# every socket this private TMUX_TMPDIR could have hosted belongs to the lab, so
+# stop each server, then confirm each has gone.
+fm_lab_home_stop_tmux() {
+  local socket_dir=$1 socket attempts probe probe_status
   for socket in "$socket_dir/tmux-$(id -u)"/*; do
     [ -S "$socket" ] && [ ! -L "$socket" ] || continue
     tmux -S "$socket" kill-server >/dev/null 2>&1 || true
   done
+  for socket in "$socket_dir/tmux-$(id -u)"/*; do
+    [ -e "$socket" ] || [ -L "$socket" ] || continue
+    attempts=0
+    while :; do
+      if probe=$(tmux -S "$socket" list-sessions 2>&1 >/dev/null); then
+        probe_status=0
+      else
+        probe_status=$?
+      fi
+      [ "$probe_status" -eq 0 ] || [ "${probe#*no server running}" = "$probe" ] || break
+      attempts=$((attempts + 1))
+      [ "$attempts" -lt 30 ] && { sleep 0.1; continue; }
+      fm_lab_home_error "refusing teardown: cannot confirm the lab tmux server has stopped (tmux probe exit=$probe_status)"
+      [ -z "$probe" ] || printf '%s\n' "$probe" >&2
+      return 1
+    done
+  done
+}
+
+# fm_lab_home_stop_orphaned_tmux <socket-dir>: the lab home was removed without
+# teardown, so only its private socket directory, outside the home, is left to
+# prove which tmux servers were the lab's; stop those and remove the directory,
+# failing while any of them cannot be confirmed gone.
+fm_lab_home_stop_orphaned_tmux() {
+  local socket_dir=$1
+  case "$socket_dir" in /tmp/fml.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ;; *) return 0 ;; esac
+  [ -d "$socket_dir" ] && [ ! -L "$socket_dir" ] || return 0
+  [ "$(fm_lab_home_mode "$socket_dir")" = 700 ] && [ "$(fm_lab_home_owner "$socket_dir")" = "$(id -u)" ] || return 0
+  fm_lab_home_stop_tmux "$socket_dir" || return 1
   printf 'keeper: the lab home was removed without teardown; stopped the tmux servers in %s\n' "$socket_dir" >&2
   rm -rf "$socket_dir"
 }
@@ -249,18 +285,18 @@ fm_lab_home_keep() {
   trap '' HUP
   while [ "$stop" -eq 0 ]; do
     if [ ! -e "$lab/.fm-lab-home" ]; then
-      [ -z "$socket_dir" ] || fm_lab_home_stop_orphaned_tmux "$socket_dir"
-      return 0
-    fi
-    [ "$(fm_lab_home_marker_value "$lab" owner_pid)" = "$$" ] || return 0
-    if ! kill -0 "$watch_pid" 2>/dev/null; then
-      abandoned=1
-      break
-    fi
-    current=$(fm_pid_identity "$watch_pid" 2>/dev/null) || current=
-    if [ -n "$current" ] && [ "$current" != "$watch_identity" ]; then
-      abandoned=1
-      break
+      [ -n "$socket_dir" ] && ! fm_lab_home_stop_orphaned_tmux "$socket_dir" || return 0
+    else
+      [ "$(fm_lab_home_marker_value "$lab" owner_pid)" = "$$" ] || return 0
+      if ! kill -0 "$watch_pid" 2>/dev/null; then
+        abandoned=1
+        break
+      fi
+      current=$(fm_pid_identity "$watch_pid" 2>/dev/null) || current=
+      if [ -n "$current" ] && [ "$current" != "$watch_identity" ]; then
+        abandoned=1
+        break
+      fi
     fi
     sleep "$interval" &
     sleeper=$!
@@ -383,30 +419,7 @@ case "${1:-}" in
       || { fm_lab_home_error "recorded tmux directory is missing or unsafe"; exit 1; }
     [ "$(fm_lab_home_mode "$socket_dir")" = 700 ] && [ "$(fm_lab_home_owner "$socket_dir")" = "$(id -u)" ] \
       || { fm_lab_home_error "refusing to remove a non-private or non-user-owned tmux directory"; exit 1; }
-    # -L names its own socket (not "default"); every socket this private
-    # TMUX_TMPDIR could have hosted belongs to the lab, so stop each server, then
-    # confirm each has gone before reaping and removing the directory.
-    for socket in "$socket_dir/tmux-$(id -u)"/*; do
-      [ -S "$socket" ] && [ ! -L "$socket" ] || continue
-      tmux -S "$socket" kill-server >/dev/null 2>&1 || true
-    done
-    for socket in "$socket_dir/tmux-$(id -u)"/*; do
-      [ -e "$socket" ] || [ -L "$socket" ] || continue
-      attempts=0
-      while :; do
-        if probe=$(tmux -S "$socket" list-sessions 2>&1 >/dev/null); then
-          probe_status=0
-        else
-          probe_status=$?
-        fi
-        [ "$probe_status" -eq 0 ] || [ "${probe#*no server running}" = "$probe" ] || break
-        attempts=$((attempts + 1))
-        [ "$attempts" -lt 30 ] && { sleep 0.1; continue; }
-        fm_lab_home_error "refusing teardown: cannot confirm the lab tmux server has stopped (tmux probe exit=$probe_status)"
-        [ -z "$probe" ] || printf '%s\n' "$probe" >&2
-        exit 1
-      done
-    done
+    fm_lab_home_stop_tmux "$socket_dir" || exit 1
     fm_lab_home_sweep "$dir" || exit 1
     rm -rf "$socket_dir" && rm -f "$record"
     ;;

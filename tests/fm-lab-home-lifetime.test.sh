@@ -365,8 +365,73 @@ time.sleep(3600)' "$LABHOME" "$out/$form" "$out/$form.path" &
   pass "fm-lab-home: teardown fails and keeps the lab's ownership evidence when the lab cannot be swept"
 }
 
+# A session stopped under one lab and provisioned again under another belongs to
+# the second: the first lab's teardown must leave its server running.
+test_reprovisioned_session_survives_first_lab() {
+  local out="$TMP_ROOT/reprovision" first second session line
+  mkdir -p "$out"
+  first=$("$LABHOME" create "$out/first") || fail "reprovision: create failed"
+  second=$("$LABHOME" create "$out/second") || fail "reprovision: create failed"
+  session=$(env -u FM_HOME "$HERDR_LAB" name reprovision) || fail "reprovision: name failed"
+  CONTROL_HERDR+=("$session")
+  FM_HOME=$first "$HERDR_LAB" provision "$session" || fail "reprovision: first provision failed"
+  wait_file "$FM_FAKE_HERDR_STATE/$session.pids" || fail "reprovision: the first server did not start"
+  cp "$first/state/.fm-lab-herdr-sessions" "$out/first-record"
+  "$HERDR_LAB" stop "$session" >/dev/null || fail "reprovision: stop failed"
+  [ ! -e "$first/state/.fm-lab-herdr-sessions" ] || fail "reprovision: a confirmed stop left the lab's session record"
+  rm -f "$FM_FAKE_HERDR_STATE/$session.pids"
+  FM_HOME=$second "$HERDR_LAB" provision "$session" || fail "reprovision: second provision failed"
+  wait_file "$FM_FAKE_HERDR_STATE/$session.pids" || fail "reprovision: the second server did not start"
+  read -r line < "$FM_FAKE_HERDR_STATE/$session.pids"
+  track "$out/lab-pids" herdr-server "${line%% *}"
+  cp "$out/first-record" "$first/state/.fm-lab-herdr-sessions"
+  "$LABHOME" teardown "$first" || fail "reprovision: the first lab's teardown failed"
+  assert_all_alive "$out/lab-pids" "reprovision: the first lab's teardown stopped the second lab's session"
+  [ ! -e "$first/state/.fm-lab-herdr-sessions" ] || fail "reprovision: the stale session record remains"
+  "$LABHOME" teardown "$second" || fail "reprovision: the second lab's teardown failed"
+  assert_all_gone "$out/lab-pids" "reprovision: the second lab's teardown left its session running"
+  pass "fm-lab-home: a lab's stale Herdr record cannot stop a session another lab provisioned later"
+}
+
+# While the tmux server of a removed lab cannot be confirmed stopped, its keeper
+# keeps the socket directory, and a later poll stops the server.
+test_removed_lab_retries_a_failed_tmux_stop() {
+  local out="$TMP_ROOT/retry" real_tmux lab socket_dir keeper sock
+  mkdir -p "$out/bin" "$out/tmp"
+  real_tmux=$(command -v tmux)
+  cat > "$out/bin/tmux" <<SH
+#!/usr/bin/env bash
+[ ! -e "$out/broken" ] || exit 7
+exec "$real_tmux" "\$@"
+SH
+  chmod +x "$out/bin/tmux"
+  PATH="$out/bin:$PATH" TMPDIR="$out/tmp" "$LABHOME" env > "$out/exports" 2>"$out/env.err" \
+    || fail "retry: env failed: $(cat "$out/env.err")"
+  lab=$(eval "$(cat "$out/exports")" && printf '%s' "$FM_HOME")
+  socket_dir=$(eval "$(cat "$out/exports")" && printf '%s' "$TMUX_TMPDIR")
+  printf '%s\n' "$socket_dir" > "$out/socket-dir"
+  keeper=$(sed -n 's/^keeper_pid=//p' "$lab/state/.fm-lab-keeper")
+  track "$out/lab-pids" keeper "$keeper"
+  env -u TMUX TMUX_TMPDIR="$socket_dir" "$real_tmux" -f /dev/null new-session -d -s firstmate 'sleep 3600' \
+    || fail "retry: tmux did not start"
+  for sock in "$socket_dir"/tmux-*/*; do
+    track "$out/lab-pids" tmux-server "$("$real_tmux" -S "$sock" display-message -p '#{pid}')"
+  done
+  : > "$out/broken"
+  rm -rf "$lab" || fail "retry: cannot remove the lab home"
+  sleep 8
+  assert_all_alive "$out/lab-pids" "retry: the keeper or server ended while the stop was failing"
+  [ -d "$socket_dir" ] || fail "retry: the socket directory was removed before the server was confirmed gone"
+  rm -f "$out/broken"
+  assert_all_gone "$out/lab-pids" "retry: a later poll did not stop the server and end the keeper"
+  [ ! -e "$socket_dir" ] || fail "retry: the private socket directory remains"
+  pass "fm-lab-home: a removed lab whose tmux stop fails keeps its socket directory until a later poll stops the server"
+}
+
 test_failed_sweep_keeps_the_lab
 test_unproven_sweep_keeps_the_lab
+test_reprovisioned_session_survives_first_lab
 test_teardown_stops_the_lab
 test_abandoned_lab_is_stopped
 test_removed_lab_stops_its_tmux
+test_removed_lab_retries_a_failed_tmux_stop

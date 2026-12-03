@@ -11,6 +11,7 @@
 #   fm-herdr-lab.sh viewer stop <session>
 #   fm-herdr-lab.sh stop <session>
 #   fm-herdr-lab.sh teardown <session>
+#   fm-herdr-lab.sh owns <session> <lab-home> <token>   internal: lab teardown
 #
 # Session names must begin with "fm-lab-" and can never be "default".
 # The name command sanitizes the label, caps it at 16 characters, and appends
@@ -42,6 +43,10 @@
 # Provision with FM_HOME naming a marked lab home (bin/fm-lab-home.sh) records
 # the session in that home, so the lab's teardown, or its keeper once the
 # process that owns the lab ends, stops the session through guarded stop.
+# That record carries a token for this one provision, and the session's state
+# directory records the same token with the home; owns succeeds only while both
+# name the latest provision. A stop or teardown that confirms the session
+# stopped, and any later provision, clears both.
 set -u
 
 # shellcheck source=bin/fm-gate-refuse-lib.sh
@@ -66,15 +71,43 @@ fm_herdr_lab_state_dir() {
   printf '%s' "${FM_HERDR_LAB_STATE_DIR:-${TMPDIR:-/tmp}/fm-herdr-lab-${UID}}"
 }
 
-# Record <session> in the marked lab home FM_HOME names, if any, before its
-# server starts; bin/fm-lab-home.sh owns how the lab stops it.
-fm_herdr_lab_register_with_lab_home() { # <session>
-  local home=${FM_HOME:-} record state_dir
-  [ -n "$home" ] && fm_gate_lab_home "$home" && [ -d "$home/state" ] || return 0
-  state_dir=$(cd "$(fm_herdr_lab_state_dir)" && pwd -P) || return 1
+fm_herdr_lab_provision_path() { # <session>
+  printf '%s/%s.provision' "$(fm_herdr_lab_state_dir)" "$1"
+}
+
+fm_herdr_lab_clear_registration() { # <session>
+  local provision home token record rest
+  provision=$(fm_herdr_lab_provision_path "$1")
+  [ -f "$provision" ] || return 0
+  IFS=$'\t' read -r home token < "$provision" || return 1
   record="$home/state/.fm-lab-herdr-sessions"
-  ! grep -qxF "$1"$'\t'"$state_dir" "$record" 2>/dev/null || return 0
-  printf '%s\t%s\n' "$1" "$state_dir" >> "$record"
+  if [ -f "$record" ]; then
+    rest=$(awk -F '\t' -v token="$token" '$3 != token' "$record") || return 1
+    if [ -n "$rest" ]; then
+      printf '%s\n' "$rest" > "$record" || return 1
+    else
+      rm -f "$record" || return 1
+    fi
+  fi
+  rm -f "$provision"
+}
+
+# Record this provision of <session> in the marked lab home FM_HOME names, if
+# any, before its server starts; bin/fm-lab-home.sh owns how the lab stops it.
+fm_herdr_lab_register_with_lab_home() { # <session>
+  local home=${FM_HOME:-} state_dir token
+  fm_herdr_lab_clear_registration "$1" || return 1
+  [ -n "$home" ] && fm_gate_lab_home "$home" && [ -d "$home/state" ] || return 0
+  home=$(cd -P -- "$home" && pwd -P) || return 1
+  state_dir=$(cd "$(fm_herdr_lab_state_dir)" && pwd -P) || return 1
+  token="$(date +%s)-$$-$RANDOM$RANDOM"
+  printf '%s\t%s\n' "$home" "$token" > "$(fm_herdr_lab_provision_path "$1")" || return 1
+  printf '%s\t%s\t%s\n' "$1" "$state_dir" "$token" >> "$home/state/.fm-lab-herdr-sessions"
+}
+
+fm_herdr_lab_owns() { # <session> <lab-home> <token>
+  fm_herdr_lab_validate_name "$1" || return 1
+  [ "$(cat "$(fm_herdr_lab_provision_path "$1")" 2>/dev/null)" = "$2"$'\t'"$3" ]
 }
 
 fm_herdr_lab_tripwire_path() { # <session>
@@ -461,7 +494,7 @@ fm_herdr_lab_provision() { # <session>
     fi
   fi
   fm_herdr_lab_register_with_lab_home "$name" || {
-    fm_herdr_lab_error "cannot record '$name' in the lab home $FM_HOME"
+    fm_herdr_lab_error "cannot record the lab home registration for '$name'"
     return 1
   }
   HERDR_SESSION="$name" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-proc-budget.sh" -- herdr server --session "$name" >/dev/null 2>&1 &
@@ -506,6 +539,7 @@ fm_herdr_lab_check_tripwire() { # <session>
 fm_herdr_lab_verify_tripwire() { # <session>
   local name=$1 tripwire
   fm_herdr_lab_check_tripwire "$name" || return 1
+  fm_herdr_lab_clear_registration "$name" || return 1
   tripwire=$(fm_herdr_lab_tripwire_path "$name")
   rm -f "$tripwire"
 }
@@ -519,7 +553,10 @@ fm_herdr_lab_stop() { # <session>
     return 1
   }
   fm_herdr_lab_refuse_if_default "$name" || return 1
-  fm_herdr_lab_raw "$name" session stop "$name" --json
+  fm_herdr_lab_raw "$name" session stop "$name" --json || return
+  [ ! -f "$(fm_herdr_lab_provision_path "$name")" ] \
+    || ! fm_herdr_lab_viewer_session_stopped_or_absent "$name" \
+    || fm_herdr_lab_clear_registration "$name"
 }
 
 fm_herdr_lab_teardown() { # <session>
@@ -606,6 +643,10 @@ fm_herdr_lab_main() {
     teardown)
       [ "$#" -eq 2 ] || { fm_herdr_lab_usage >&2; return 2; }
       fm_herdr_lab_teardown "$2"
+      ;;
+    owns)
+      [ "$#" -eq 4 ] || { fm_herdr_lab_usage >&2; return 2; }
+      fm_herdr_lab_owns "$2" "$3" "$4"
       ;;
     -h|--help|help)
       fm_herdr_lab_usage
