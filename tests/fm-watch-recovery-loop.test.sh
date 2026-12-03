@@ -354,8 +354,37 @@ test_memory_wake_excludes_a_concurrent_append() {
   pass "a named memory wake excludes a concurrent append"
 }
 
+# T6: with nothing queued there is nothing to present, so the recovery wake is
+# the watcher's whole output, stderr included.
+test_recovery_step_without_a_queue_announces_quietly() {
+  local dir home state fakebin out child rc=0
+  dir=$(make_case recovery-no-queue)
+  home="$dir/home"
+  state="$dir/state"
+  fakebin="$dir/fakebin"
+  out="$dir/watch.out"
+  mkdir -p "$home/data"
+  printf '9999999999\n' > "$state/.memory-health-next"
+  printf 'pending:downtime:no-queue.fixture\n' > "$state/.watcher-down"
+  printf '8\n' > "$state/.prelude-progress"
+  PATH="$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_HOME_SUMMARY_INTERVAL=999999 FM_OPEN_LOOPS_INTERVAL=999999 \
+    FM_SECONDMATE_LIVENESS_SECS=999999 FM_IDLE_REAP_INTERVAL=0 \
+    FM_TYPESAFE_HEALTH_INTERVAL=0 \
+    "$WATCH" > "$out" 2>&1 &
+  child=$!
+  wait_for_exit "$child" 80 || fail "the watcher did not announce recovery: $(cat "$out")"
+  wait "$child" || rc=$?
+  [ "$rc" -eq 0 ] || fail "the announcing watcher stopped with an error"
+  [ "$(cat "$out")" = 'check: rearm-resurface' ] \
+    || fail "an absent queue added output to the recovery wake: $(cat "$out")"
+  pass "a recovery announcement with no queue adds no error output"
+}
+
 test_handling_successor_does_not_go_blind
 test_unacknowledged_recovery_is_announced_once_per_generation
 test_recovery_step_presents_a_queued_result_first
+test_recovery_step_without_a_queue_announces_quietly
 test_recovery_announcement_excludes_a_concurrent_append
 test_memory_wake_excludes_a_concurrent_append

@@ -3585,6 +3585,7 @@ memory_health_surface() {
 # claimed, and wakes under it when one is.
 memory_health_surface_locked() {
   local rows reason
+  [ -r "$FM_WAKE_QUEUE" ] && [ -s "$FM_WAKE_QUEUE" ] || return 0
   rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" && $4 ~ /^memory-health/ { print $2 "\t" $5 }' "$FM_WAKE_QUEUE")
   [ -n "$rows" ] || return 0
   reason=$(seen="$(cat "$STATE/.seen-memory-health" 2>/dev/null || true)" awk -F '\t' '
