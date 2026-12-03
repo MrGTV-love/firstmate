@@ -603,14 +603,16 @@ def darwin_process_table():
     p_start, kinfo_size = info["P_START"], info["KINFO_SIZE"]
     live = ctypes.create_string_buffer(kinfo_size)
     live_mib = (ctypes.c_int * 4)(info["CTL_KERN"], info["KERN_PROC"], info["KERN_PROC_PID"], 0)
+    def same_user_live(raw):
+        return struct.unpack_from("I", raw, e_uid)[0] == my_uid and raw[p_stat] != szomb
+
     for record_bytes in records:
         pid = struct.unpack_from("i", record_bytes, p_pid)[0]
         ppid = struct.unpack_from("i", record_bytes, e_ppid)[0]
         start = " ".join(lstart(record_bytes).split())
         comm_bytes = record_bytes[p_comm:p_comm + 17].split(b"\0", 1)[0]
         args = None
-        if (struct.unpack_from("I", record_bytes, e_uid)[0] == my_uid
-                and record_bytes[p_stat] != szomb):
+        if same_user_live(record_bytes):
             try:
                 mib[2] = pid
                 full = buf
@@ -640,7 +642,8 @@ def darwin_process_table():
             if (libc.sysctl(live_mib, 4, live, ctypes.byref(size), None, 0)
                     or size.value != kinfo_size
                     or struct.unpack_from("i", live, p_pid)[0] != pid
-                    or live.raw[p_start:p_start + 16] != record_bytes[p_start:p_start + 16]):
+                    or live.raw[p_start:p_start + 16] != record_bytes[p_start:p_start + 16]
+                    or not same_user_live(live.raw)):
                 args = None
         rows[pid] = (ppid, start, ["(" + shown(comm_bytes) + ")"] if args is None else args)
     return rows

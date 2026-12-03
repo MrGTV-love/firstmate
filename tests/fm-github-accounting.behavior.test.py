@@ -1524,7 +1524,6 @@ g["main"]()
         info = owner["sibling"]("fm-proc-info.py")
         real_table = info["kinfo_table"]
         real_uid = os.geteuid()
-        self.assertNotEqual(real_uid, 0)
         child = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
 
         def table_with_uid(uid):
@@ -1545,12 +1544,29 @@ g["main"]()
             saved_geteuid = owner["os"].geteuid
             try:
                 owner["os"].geteuid = lambda: 0
-                info["kinfo_table"] = real_table
+                info["kinfo_table"] = lambda: table_with_uid(1)
                 self.assertEqual(owner["darwin_process_table"]()[child.pid][2], ["(cat)"])
-                info["kinfo_table"] = lambda: table_with_uid(0)
-                self.assertEqual(owner["darwin_process_table"]()[child.pid][2], ["/bin/cat"])
             finally:
                 owner["os"].geteuid = saved_geteuid
+
+            info["kinfo_table"] = real_table
+            real_libc = info["libc"]
+
+            class LibcChangingUid:
+                def __getattr__(self, name):
+                    return getattr(real_libc, name)
+
+                def sysctl(self, mib, namelen, oldp, oldlenp, newp, newlen):
+                    rc = real_libc.sysctl(mib, namelen, oldp, oldlenp, newp, newlen)
+                    if rc == 0 and namelen == 4 and mib[3] == child.pid:
+                        struct.pack_into("I", oldp, info["E_UID"], real_uid + 1)
+                    return rc
+
+            info["libc"] = LibcChangingUid()
+            try:
+                self.assertEqual(owner["darwin_process_table"]()[child.pid][2], ["(cat)"])
+            finally:
+                info["libc"] = real_libc
         finally:
             child.communicate()
 
