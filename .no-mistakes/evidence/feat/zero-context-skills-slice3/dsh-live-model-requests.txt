@@ -1,0 +1,78 @@
+=== model request 001: opt-in OFF (control): fresh dsh ship launch
+skill tools offered: ['skill']  (tool count 27)
+native <available_skills> catalog added this turn: True
+
+=== model request 002: opt-in ON: fresh ship launch brief mentions zebra
+skill tools offered: []  (tool count 26)
+native <available_skills> catalog added this turn: False
+  injected: <active-skill name="zebra-procedure" mode="inline">\n---\nname: zebra-procedure\ndescription: Zebra counting procedure for zebra requests.\n---\n# Zebra\nZEBRA_BODY_MARKER\n\n</active-skill>
+
+=== model request 003: ON: second zebra turn
+skill tools offered: []  (tool count 26)
+native <available_skills> catalog added this turn: False
+  injected: <active-skill name="zebra-procedure" mode="continue">Continue applying active skill 'zebra-procedure' already loaded earlier in this session.</active-skill>
+  user: count the zebra again please
+
+=== model request 004: ON: otter turn (skill lives only in operator HOME)
+skill tools offered: []  (tool count 26)
+native <available_skills> catalog added this turn: False
+  injected: <active-skill name="zebra-procedure" mode="continue">Continue applying active skill 'zebra-procedure' already loaded earlier in this session.</active-skill>\n\n<active-skill name="op-only" mode="inline">\n---\nname: op-only\ndescription: Operator home otter handling procedure for otter requests.\n---\n# Otter\nOPERATOR_OTTER_BODY_MARKER\n\n</active-skill>
+  user: now there is an otter to handle
+
+=== model request 005: ON: fm-send mid-task steer (inbox doorbell)
+skill tools offered: []  (tool count 26)
+native <available_skills> catalog added this turn: False
+  injected: <active-skill name="zebra-procedure" mode="continue">Continue applying active skill 'zebra-procedure' already loaded earlier in this session.</active-skill>\n\n<active-skill name="op-only" mode="continue">Continue applying active skill 'op-only' already loaded earlier in this session.</active-skill>
+
+=== model request 007: ON: first turn after compaction
+skill tools offered: []  (tool count 26)
+native <available_skills> catalog added this turn: False
+  injected: <active-skill name="zebra-procedure" mode="inline">\n---\nname: zebra-procedure\ndescription: Zebra counting procedure for zebra requests.\n---\n# Zebra\nZEBRA_BODY_MARKER\n\n</active-skill>\n\n<active-skill name="op-only" mode="inline">\n---\nname: op-only\ndescription: Operator home otter handling procedure for otter requests.\n---\n# Otter\nOPERATOR_OTTER_BODY_MARKER\n\n</active-skill>
+  user: one more zebra after compaction
+
+=== model request 009: ON->ON relaunch, same session
+skill tools offered: []  (tool count 26)
+native <available_skills> catalog added this turn: False
+  injected: <active-skill name="zebra-procedure" mode="inline">\n---\nname: zebra-procedure\ndescription: Zebra counting procedure for zebra requests.\n---\n# Zebra\nZEBRA_BODY_MARKER\n\n</active-skill>\n\n<active-skill name="op-only" mode="inline">\n---\nname: op-only\ndescription: Operator home otter handling procedure for otter requests.\n---\n# Otter\nOPERATOR_OTTER_BODY_MARKER\n\n</active-skill>
+
+=== model request 011: ON->OFF relaunch, same session
+skill tools offered: ['skill']  (tool count 27)
+native <available_skills> catalog added this turn: True
+
+=== model request 013: OFF->ON relaunch, same session
+skill tools offered: []  (tool count 26)
+native <available_skills> catalog added this turn: False
+  injected: <active-skill name="zebra-procedure" mode="inline">\n---\nname: zebra-procedure\ndescription: Zebra counting procedure for zebra requests.\n---\n# Zebra\nZEBRA_BODY_MARKER\n\n</active-skill>\n\n<active-skill name="op-only" mode="inline">\n---\nname: op-only\ndescription: Operator home otter handling procedure for otter requests.\n---\n# Otter\nOPERATOR_OTTER_BODY_MARKER\n\n</active-skill>
+
+=== model request 014: ON: never-send literal in turn
+skill tools offered: []  (tool count 26)
+native <available_skills> catalog added this turn: False
+  injected: <skill-picker-notice status="degraded">\nLocal degraded skill selection (degraded_privacy: brief text matches /Users/<user>/tmp/fm-lab.QwiLdB/config/dispatch-never-send line 1). Prior active skills and mandatory candidates loaded locally: zebra-procedure, op-only.\nThese mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: agent-skill-trigger-index, ask-user-authority, away-quiet-supervision, backlog-maintenance, bootstrap-diagnostics, captain-facing-wording, captain-hold-lifecycle, check-result-handling, crew-brief-authoring, decision-hold-lifecycle, diagnostic-reasoning, dispatch-profile-intake, firstmate-codexapp, firstmate-coding-guidelines, firstmate-orca, firstmate-self-repo, fmx-respond, harness-adapters, knowledge-routing, operational-home-layout, process-event-sources, project-management, quota-array-dispatch, scout-com
+  user: zebra work with FORBIDDEN_LITERAL_XYZ inside
+
+=== model request 015: ON: picker state dir made unwritable
+skill tools offered: []  (tool count 26)
+native <available_skills> catalog added this turn: False
+  injected: <skill-picker-notice status="degraded">\nSkill selection failed for this turn and native skill discovery is disabled. Proceed without selected skills and tell the operator if a skill was expected.\n</skill-picker-notice>
+  user: zebra while picker state is broken
+
+=== model request 016: ON: turn after repair
+skill tools offered: []  (tool count 26)
+native <available_skills> catalog added this turn: False
+  injected: <active-skill name="zebra-procedure" mode="inline">\n---\nname: zebra-procedure\ndescription: Zebra counting procedure for zebra requests.\n---\n# Zebra\nZEBRA_BODY_MARKER\n\n</active-skill>\n\n<active-skill name="op-only" mode="inline">\n---\nname: op-only\ndescription: Operator home otter handling procedure for otter requests.\n---\n# Otter\nOPERATOR_OTTER_BODY_MARKER\n\n</active-skill>
+  user: zebra after repair
+
+=== model request 017: ON: scout launch
+skill tools offered: []  (tool count 26)
+native <available_skills> catalog added this turn: False
+  injected: <active-skill name="zebra-procedure" mode="inline">\n---\nname: zebra-procedure\ndescription: Zebra counting procedure for zebra requests.\n---\n# Zebra\nZEBRA_BODY_MARKER\n\n</active-skill>
+
+=== model request 201: ON: Liangshen preset session, first (minimal) step
+skill tools offered: []  (tool count 2)
+native <available_skills> catalog added this turn: False
+  injected: <active-skill name="zebra-procedure" mode="continue">Continue applying active skill 'zebra-procedure' already loaded earlier in this session.</active-skill>
+  user: CALLTOOL and count zebra
+
+=== model request 202: ON: Liangshen preset session, full catalog after first tool call
+skill tools offered: []  (tool count 26)
+native <available_skills> catalog added this turn: False

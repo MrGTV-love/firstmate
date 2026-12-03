@@ -1,0 +1,130 @@
+    `NOTE`, never `FAIL`, and never a reason to move a head that already passed.
+    - A change that lets a guard permit more than before, such as an added exception, allow-list entry, trust carve-out, relaxed threshold or widened
+    scope: block with verdict FAIL, even outside the DoD where the follow-up-note outcome would otherwise apply, unless the PR cites a recorded
+    reassessment of that guard's harm model, such as `data/<id>/report.md` or an explicit reassessment section in the PR body, and the change follows it.
+    - Removing a guard rule that such a recorded reassessment recommends: not a block.
+    - A fix that would add scope beyond the intent: escalate to Main for the owner; never build it silently.
+
+    ## Re-reviews (closure checks)
+
+    A pull request gets one full independent review; after a `FAIL`, each follow-up review is a closure check scoped to the prior blocking findings and
+    the incremental fix diff.
+
+    - Grade every prior blocking finding as `MET` or `NOT MET` against the new head with concrete evidence.
+    - Raise a new blocking finding during a closure check only when it is material and introduced by the fix diff itself.
+    - Do not re-audit unchanged code for fresh nits, wording, style, or paperwork.
+    - When every prior blocking finding is `MET` and the fix diff introduces no new material defect, return `VERDICT: PASS`.
+
+    ## PR body claims
+
+    - Every factual claim in a PR body must be backed by a record: the diff, a test, a check link, or a verification-plan row id.
+    - When a record does not prove a claim, report it as a non-blocking `NOTE` naming the overstatement so the author or Main can edit the PR description
+    directly on the forge.
+    - PR-body phrasing and missing citations are not part of the commit head; they never produce `FAIL`, never require a new commit, and never trigger a
+    code re-review.
+
+    ## Standing-merge rubric fields
+
+    Every independent review reports four standing-merge rubric fields as explicit `yes` or `no` answers alongside the verdict:
+
+    - `loosens_deny_allow_list`: whether the change loosens an existing deny list, allow list, or permission rule (`yes` or `no`).
+      `loosens_deny_allow_list` is recorded as a factual disclosure without blocking routine merge when the change is within the stated intent.
+    - `widens_guard`: whether the change lets any automated guard permit more than before (`yes` or `no`).
+      The guard-widening outcome in [Review outcomes](#review-outcomes) above owns when `widens_guard: yes` blocks.
+    - `customer_data_billing_spend`: whether the change touches customer data handling, billing, or monetary spend controls (`yes` or `no`).
+      `customer_data_billing_spend` is recorded as a factual disclosure without blocking routine merge when the change is within the stated intent.
+    - `protected_class`: whether the change falls into any protected class covering `destructive`, `irreversible`, or `security-sensitive` changes (`yes`
+    or `no`).
+      `protected_class: yes` holds the merge for explicit owner approval before landing even when the technical review passes.
+
+    # Worker role
+    PRIVATE_ROLE_MARKER boilerplate otter text.
+
+    # Task
+    ## Captain's intent
+    Count the zebra herd. TASK_INTENT_MARKER
+    ## Firstmate spec
+    Reply with a short acknowledgement. Do not edit files.
+
+    # Dispatch egress capabilities
+    Recorded destination classes: [].
+    Native semantic find is available only with semantic-search authorization and existing project/helper eligibility; otherwise it is absent.
+    Never write or enlarge the task grant from a worker.
+
+    : Firstmate instruction waiting: 'on-s3.inbox/001.msg' in "$FM_TASK_INBOX" - after earlier acks read only it, omp :raw - act, mv handled/.
+
+  ⏺ MOCKREPLY013 acknowledged.
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  ⌸ ❯                                                                                                                                                        ⛶
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                                                                 25/1.0M 0.0%
+   deepseek-v4-flash · high · cache 0.0% · ≈¥0.00 idle · copy                                                                              ctx 0.0% (25/1.0m)
+
+
+
+
+
+
+    - When every prior blocking finding is `MET` and the fix diff introduces no new material defect, return `VERDICT: PASS`.
+
+    ## PR body claims
+
+    - Every factual claim in a PR body must be backed by a record: the diff, a test, a check link, or a verification-plan row id.
+    - When a record does not prove a claim, report it as a non-blocking `NOTE` naming the overstatement so the author or Main can edit the PR description
+    directly on the forge.
+    - PR-body phrasing and missing citations are not part of the commit head; they never produce `FAIL`, never require a new commit, and never trigger a
+    code re-review.
+
+    ## Standing-merge rubric fields
+
+    Every independent review reports four standing-merge rubric fields as explicit `yes` or `no` answers alongside the verdict:
+
+    - `loosens_deny_allow_list`: whether the change loosens an existing deny list, allow list, or permission rule (`yes` or `no`).
+      `loosens_deny_allow_list` is recorded as a factual disclosure without blocking routine merge when the change is within the stated intent.
+    - `widens_guard`: whether the change lets any automated guard permit more than before (`yes` or `no`).
+      The guard-widening outcome in [Review outcomes](#review-outcomes) above owns when `widens_guard: yes` blocks.
+    - `customer_data_billing_spend`: whether the change touches customer data handling, billing, or monetary spend controls (`yes` or `no`).
+      `customer_data_billing_spend` is recorded as a factual disclosure without blocking routine merge when the change is within the stated intent.
+    - `protected_class`: whether the change falls into any protected class covering `destructive`, `irreversible`, or `security-sensitive` changes (`yes`
+    or `no`).
+      `protected_class: yes` holds the merge for explicit owner approval before landing even when the technical review passes.
+
+    # Worker role
+    PRIVATE_ROLE_MARKER boilerplate otter text.
+
+    # Task
+    ## Captain's intent
+    Count the zebra herd. TASK_INTENT_MARKER
+    ## Firstmate spec
+    Reply with a short acknowledgement. Do not edit files.
+
+    # Dispatch egress capabilities
+    Recorded destination classes: [].
+    Native semantic find is available only with semantic-search authorization and existing project/helper eligibility; otherwise it is absent.
+    Never write or enlarge the task grant from a worker.
+
+    : Firstmate instruction waiting: 'on-s3.inbox/001.msg' in "$FM_TASK_INBOX" - after earlier acks read only it, omp :raw - act, mv handled/.
+
+  ⏺ MOCKREPLY013 acknowledged.
+
+  ❯ zebra work with FORBIDDEN_LITERAL_XYZ inside
+
+  ⏺ MOCKREPLY014 acknowledged.
+
+  ❯ zebra while picker state is broken
+
+  ⏺ MOCKREPLY015 acknowledged.
+
+  ❯ zebra after repair
+
+  ⏺ MOCKREPLY016 acknowledged.
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  ⌸ ❯                                                                                                                                                        ⛶
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                                                                 25/1.0M 0.0%
+   deepseek-v4-flash · high · cache 0.0% · ≈¥0.00 idle · copy                                                                              ctx 0.0% (25/1.0m)
+
+
+

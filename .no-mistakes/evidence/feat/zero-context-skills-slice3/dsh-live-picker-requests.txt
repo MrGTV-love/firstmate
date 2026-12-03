@@ -1,0 +1,68 @@
+Requests captured by the local mock picker endpoint. The never-send turn itself produced no request (count was 7 before and 7 after).
+picker-008 contains FORBIDDEN_LITERAL only as prior-turn history, sent after the lab's never-send list had been removed.
+
+=== picker-001.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+## Captain's intent
+Count the zebra herd. TASK_INTENT_MARKER
+
+## Firstmate spec
+Reply with a short acknowledgement. Do not edit files.
+
+
+=== picker-002.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+count the zebra again please
+
+=== picker-003.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+now there is an otter to handle
+
+=== picker-004.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+STEER_MARKER please handle the zebra and otter steer
+
+=== picker-005.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+one more zebra after compaction
+
+=== picker-006.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+## Captain's intent
+Count the zebra herd. TASK_INTENT_MARKER
+
+## Firstmate spec
+Reply with a short acknowledgement. Do not edit files.
+
+STEER_MARKER please handle the zebra and otter steer
+
+=== picker-007.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+## Captain's intent
+Count the zebra herd. TASK_INTENT_MARKER
+
+## Firstmate spec
+Reply with a short acknowledgement. Do not edit files.
+
+STEER_MARKER please handle the zebra and otter steer
+
+=== picker-008.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: True
+zebra after repair
+
+=== picker-009.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+Brief kind: scout (report only)
+
+## Captain's intent
+Count the zebra herd. TASK_INTENT_MARKER
+
+## Firstmate spec
+Reply with a short acknowledgement. Do not edit files.
+
+
+=== picker-010.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+zebra under liangshen preset
+
+=== picker-011.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+zebra under the new preset
+
+=== picker-012.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+list nothing, zebra again
+
+=== picker-101.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+CALLTOOL then zebra
+
+=== picker-201.json  PRIVATE_ROLE_MARKER in request: False  FORBIDDEN_LITERAL in request: False
+CALLTOOL and count zebra

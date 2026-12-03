@@ -1,0 +1,3 @@
+ok - S3-A .dsh/fm-zero-ctx-skill-picker.mjs passes inline >14KB, subagent skip, brief reduction, --home, inbox doorbell, compaction ordering, and preset skill stripping
+ok - S3-A bin/fm-dsh.py passes launch_patch, hardlink-safe disable_preset_skills, and resume skill_picker_enabled guard
+# all fm-skill-turn-slice3 tests passed
