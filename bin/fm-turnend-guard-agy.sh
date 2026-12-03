@@ -20,7 +20,8 @@
 #     {"decision":"continue","reason":"[supervision-park] ..."} returned so the
 #     next turn boundary parks again.
 #   - An actionable close (a signal:/stale:/check:/heartbeat line, or a
-#     supervision-host: line in host mode) resets state/.turnend-blocks and
+#     supervision-host: line in host mode) resets state/.turnend-blocks (as does
+#     a watcher: started or attached line from the child) and
 #     returns {"decision":"continue","reason":"<wake>"} on stdout.
 #   - A non-actionable close beside a verified healthy watcher, or a host that
 #     stood down, ends the turn with {}.
@@ -109,8 +110,9 @@ if [ -n "$EXEC_NUM" ] && [ "$EXEC_NUM" -ge "$LOOP_CEILING" ]; then
   continue_turn "FIRSTMATE SUPERVISION FOLLOW-UP CEILING REACHED - this session has taken $EXEC_NUM consecutive hook-driven turns, so automatic wake delivery stops here to bound the loop. Queued wakes stay durable: run bin/fm-wake-drain.sh, handle them, and run its exact WAKE_ACK_REQUIRED command. Supervision resumes automatically at the next turn end after the captain's next message."
 fi
 
+NEED_SEQ=$(fm_agy_repair_budget_seq "$STATE")
 if ! fm_supervision_needed "$STATE" "$GRACE"; then
-  rm -f "$STATE/.turnend-blocks" 2>/dev/null || true
+  fm_agy_repair_budget_reset "$STATE" "$NEED_SEQ"
   allow_stop
 fi
 
@@ -163,6 +165,8 @@ park_still_ours() {
 
 ARM_OUT=
 ARM_PID=
+ARM_SEQ=0
+HEALTH_SEQ=0
 ACTIONABLE=0
 HEALTHY=0
 HOST_MODE=0
@@ -181,6 +185,7 @@ while [ "$attempt" -lt "$ARM_ATTEMPTS" ]; do
   [ "$PARK_TIMEOUT" -eq 0 ] || [ "$waited" -lt "$PARK_TIMEOUT" ] || break
   attempt=$((attempt + 1))
   ARM_OUT=$(mktemp "$STATE/.agy-park-output.XXXXXX") || { ARM_OUT=; break; }
+  ARM_SEQ=$(fm_agy_repair_budget_seq "$STATE")
   if [ "$HOST_MODE" -eq 1 ]; then
     FM_SUPERVISION_HOST_PRIMARY=agy "$SCRIPT_DIR/fm-supervision-host.sh" park >"$ARM_OUT" 2>&1 &
   else
@@ -198,6 +203,7 @@ while [ "$attempt" -lt "$ARM_ATTEMPTS" ]; do
       ARM_PID=
       continue_turn "[supervision-park] No actionable wake arrived within ${PARK_TIMEOUT}s while supervision is still needed. End your turn briefly so the Antigravity Stop hook can re-park on the next turn boundary."
     fi
+    fm_agy_repair_budget_reset_if_armed "$STATE" "$ARM_SEQ" "$ARM_OUT"
     fm_agy_repair_budget_reset_if_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"
     sleep "$POLL"
     waited=$((waited + POLL))
@@ -205,6 +211,7 @@ while [ "$attempt" -lt "$ARM_ATTEMPTS" ]; do
   HOST_RC=0
   wait "$ARM_PID" 2>/dev/null || HOST_RC=$?
   ARM_PID=
+  fm_agy_repair_budget_reset_if_armed "$STATE" "$ARM_SEQ" "$ARM_OUT"
 
   park_still_ours || allow_stop
   [ -e "$STATE/.afk" ] && allow_stop
@@ -228,6 +235,7 @@ while [ "$attempt" -lt "$ARM_ATTEMPTS" ]; do
 
   # A non-actionable close is benign when another verified watcher already owns
   # this home and is still beating inside the shared grace window.
+  HEALTH_SEQ=$(fm_agy_repair_budget_seq "$STATE")
   if fm_watcher_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"; then
     HEALTHY=1
     break
@@ -238,8 +246,9 @@ while [ "$attempt" -lt "$ARM_ATTEMPTS" ]; do
 done
 
 # The need may have vanished while parked: nothing left to supervise.
+NEED_SEQ=$(fm_agy_repair_budget_seq "$STATE")
 if ! fm_supervision_needed "$STATE" "$GRACE"; then
-  rm -f "$STATE/.turnend-blocks" 2>/dev/null || true
+  fm_agy_repair_budget_reset "$STATE" "$NEED_SEQ"
   allow_stop
 fi
 
@@ -249,7 +258,7 @@ if [ "$ACTIONABLE" -eq 1 ]; then
   else
     WAKE=$(grep -E '^(signal:|stale:|check:|heartbeat)' "$ARM_OUT" 2>/dev/null | head -8)
   fi
-  rm -f "$STATE/.turnend-blocks" 2>/dev/null || true
+  fm_agy_repair_budget_reset "$STATE" "$ARM_SEQ"
   continue_turn "firstmate watcher wake - one supervision event needs a handling turn now.
 $WAKE
 
@@ -257,7 +266,7 @@ Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQ
 fi
 
 if [ "$HEALTHY" -eq 1 ]; then
-  rm -f "$STATE/.turnend-blocks" 2>/dev/null || true
+  fm_agy_repair_budget_reset "$STATE" "$HEALTH_SEQ"
   allow_stop
 fi
 

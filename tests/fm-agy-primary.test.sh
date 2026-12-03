@@ -730,13 +730,61 @@ test_turnend_guard_agy_running_recovery_resets_repair_budget() {
       ANTIGRAVITY_AGENTAPI_EXE="$FM_HOME/fake-agentapi" "$FM_HOME/bin/fm-agy-rewake.sh" register > /dev/null
     printf "%s" "$payload" | "$FM_HOME/bin/fm-turnend-guard-agy.sh" > /dev/null
     i=0
-    while [ -e "$FM_HOME/state/.agy-rewake.pid" ] && [ "$i" -lt 200 ]; do sleep 0.2; i=$((i + 1)); done
+    while [ ! -s "$FM_HOME/state/sent" ] && [ "$i" -lt 300 ]; do sleep 0.2; i=$((i + 1)); done
   '
   run_under_agy FM_HOME="$dir" FM_AGY_REWAKE_POLL=1 2>/dev/null </dev/null || fail "async recovery: the agy child failed"
   kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
   assert_equals "1" "$(grep -c 'agentapi send-message' "$dir/state/sent")" \
     "async: a recovery seen while the arm ran must allow a new failure notice"
   pass "agy supervision: a watcher verified healthy during a running arm resets the repair budget"
+}
+
+test_turnend_guard_agy_dead_verified_watcher_resets_repair_budget() {
+  local dir out payload
+  payload='{"conversationId":"c-1","executionNum":1,"terminationReason":"NO_TOOL_CALL"}'
+  dir=$(make_primary_dir "$TMP_ROOT/stop-park-died")
+  : > "$dir/state/task1.meta"
+  printf '3\n' > "$dir/state/.turnend-blocks"
+  write_arm_fixture "$dir" died
+  out=$(run_agy_stop "$dir" "$payload")
+  assert_equals "continue" "$(printf '%s' "$out" | jq -r '.decision // empty')" \
+    "sync park: a watcher verified and dead between polls must allow a new repair nag"
+
+  dir=$(make_primary_dir "$TMP_ROOT/stop-async-died")
+  write_async_fixtures "$dir"
+  write_arm_fixture "$dir" died
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/state/sent"\n' "$dir" > "$dir/fake-agentapi"
+  printf '3\n' > "$dir/state/.turnend-blocks"
+  AGY_CHILD_CMD='
+    printf "%s\n" "$$" > "$FM_HOME/state/.lock"
+    payload="{\"conversationId\":\"c-async\",\"executionNum\":0,\"terminationReason\":\"NO_TOOL_CALL\"}"
+    printf "%s" "$payload" | "$FM_HOME/bin/fm-turnend-guard-agy.sh" > /dev/null
+    ANTIGRAVITY_CONVERSATION_ID=c-async ANTIGRAVITY_LS_ADDRESS=localhost:1 ANTIGRAVITY_CSRF_TOKEN=tok \
+      ANTIGRAVITY_AGENTAPI_EXE="$FM_HOME/fake-agentapi" "$FM_HOME/bin/fm-agy-rewake.sh" register > /dev/null
+    printf "%s" "$payload" | "$FM_HOME/bin/fm-turnend-guard-agy.sh" > /dev/null
+    i=0
+    while [ ! -s "$FM_HOME/state/sent" ] && [ "$i" -lt 300 ]; do sleep 0.2; i=$((i + 1)); done
+  '
+  run_under_agy FM_HOME="$dir" FM_AGY_REWAKE_POLL=1 2>/dev/null </dev/null || fail "async died: the agy child failed"
+  assert_equals "1" "$(grep -c 'agentapi send-message' "$dir/state/sent")" \
+    "async: a watcher verified and dead between polls must allow a new failure notice"
+  pass "agy supervision: a verified watcher that died between polls resets the repair budget"
+}
+
+test_agy_repair_budget_reset_preserves_newer_charges() {
+  local dir
+  dir=$(make_primary_dir "$TMP_ROOT/budget-stale-reset")
+  FM_HOME="$dir" bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-supervision-lib.sh"
+    s=$1/state
+    fm_agy_repair_budget_charge "$s" || exit 1
+    stale=$(fm_agy_repair_budget_seq "$s")
+    fm_agy_repair_budget_reset "$s" "$stale"
+    [ ! -e "$s/.turnend-blocks" ] || exit 2
+    fm_agy_repair_budget_charge "$s" || exit 3
+    fm_agy_repair_budget_reset "$s" "$stale"
+    [ "$(cat "$s/.turnend-blocks")" = 1 ] || exit 4' _ "$dir" \
+    || fail "a delayed recovery reset must not erase a newer charge (step $?)"
+  pass "agy supervision: a stale recovery observation cannot erase a later charge"
 }
 
 test_agy_repair_budget_holds_under_concurrent_charges() {
@@ -934,6 +982,8 @@ fm_test_run_cases \
   test_turnend_guard_agy_async_rewake_host_mode \
   test_turnend_guard_agy_async_rewake_bounds_arm_failure_notices \
   test_turnend_guard_agy_running_recovery_resets_repair_budget \
+  test_turnend_guard_agy_dead_verified_watcher_resets_repair_budget \
+  test_agy_repair_budget_reset_preserves_newer_charges \
   test_agy_repair_budget_holds_under_concurrent_charges \
   test_session_lock_agy_delegate_requires_secret_and_opt_in \
   test_turnend_guard_agy_bounded_repair_nag \

@@ -295,9 +295,10 @@ budget_reset() {
   fm_lock_release "$BUDGET_LOCK"
 }
 
+AGY_BUDGET_SEQ=$(fm_agy_repair_budget_seq "$STATE")
 if ! fm_supervision_in_flight "$STATE" "$GRACE"; then
   [ -e "$FAILURE_NOTICE" ] || budget_reset
-  [ "$AGY_MODE" -eq 1 ] && rm -f "$STATE/.turnend-blocks" 2>/dev/null || true
+  [ "$AGY_MODE" -ne 1 ] || fm_agy_repair_budget_reset "$STATE" "$AGY_BUDGET_SEQ"
   allow_exit
 fi
 SUP_EPISODE_UNHEALTHY=0
@@ -333,7 +334,7 @@ episode_reset_if_supervised() {  # [held]
 # by every proof of supervision below.
 allow_supervised_stop() {
   if [ "$AGY_MODE" -eq 1 ]; then
-    rm -f "$STATE/.turnend-blocks" 2>/dev/null || true
+    fm_agy_repair_budget_reset "$STATE" "$AGY_BUDGET_SEQ"
     printf '{}\n'
     exit 0
   fi

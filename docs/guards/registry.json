@@ -165,6 +165,7 @@
     "backlog-transition",
     "compact-adviser",
     "secondmate-inherit",
+    "secondmate-agy-hooks-present",
     "secondmate-sync",
     "send-states-its-choice",
     "check-event-output-integrity",
@@ -342,6 +343,36 @@
       "tier": "C",
       "harm": "reversible",
       "layer_note": "The refusal happens in the pane before the harness starts; fm-spawn reports it by failing the spawn with the recorded reason. A fresh spawn then closes its endpoint and the abort cleanup removes the hooks dir and unpublishes the task, leaving no status line; a relaunch keeps its pane and records a failed: status line. Uninstrumented: no guard event is appended."
+    },
+    {
+      "id": "secondmate-agy-hooks-present",
+      "version": "1",
+      "owner": "bin/fm-spawn.sh",
+      "invariant": "An agy secondmate launches only into a home whose agy hook configuration effectively registers the session-start, shell pre-tool, and Stop command handlers with executable scripts.",
+      "layer": "runtime-block",
+      "source": "the resolved secondmate home's .agents/hooks.json structure and its executable bin/ hook scripts after the tracked sync",
+      "trigger": "a --secondmate agy spawn whose home has a malformed or incomplete agy hook configuration or lacks a hook script",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Update the secondmate home to the primary's tracked commit, then retry bash bin/fm-spawn.sh <id> --secondmate --harness agy.",
+      "budget": 1,
+      "budget_reason": "One refused invocation before the home is updated; repeated invocations refuse again and nothing retries automatically.",
+      "telemetry": "Not instrumented under this family id; the refusal diagnostic remains in the caller output.",
+      "test": "tests/fm-agy-harness.test.sh",
+      "tier": "B",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "refusing to launch an agy secondmate"
+        }
+      ]
     },
     {
       "id": "secondmate-sync",

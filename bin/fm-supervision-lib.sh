@@ -115,20 +115,54 @@ fm_agy_repair_budget_charge() {
   fm_lock_acquire_wait "$file.lock" || return 1
   spent=$(cat "$file" 2>/dev/null || printf '0')
   case "$spent" in ''|*[!0-9]*) spent=0 ;; esac
-  if [ "$spent" -lt "$max" ] && { printf '%s\n' "$((spent + 1))" > "$file"; } 2>/dev/null; then
+  if [ "$spent" -lt "$max" ] \
+    && { printf '%s\n' "$(($(fm_agy_repair_budget_seq "$1") + 1))" > "$file.seq"; } 2>/dev/null \
+    && { printf '%s\n' "$((spent + 1))" > "$file"; } 2>/dev/null; then
     rc=0
   fi
   fm_lock_release "$file.lock"
   return "$rc"
 }
 
+# fm_agy_repair_budget_seq <state-dir>
+# Print the count of charges ever recorded. Capture it before observing a
+# recovery and pass it to fm_agy_repair_budget_reset.
+fm_agy_repair_budget_seq() {
+  local seq
+  seq=$(cat "$1/.turnend-blocks.seq" 2>/dev/null || printf '0')
+  case "$seq" in ''|*[!0-9]*) seq=0 ;; esac
+  printf '%s\n' "$seq"
+}
+
+# fm_agy_repair_budget_reset <state-dir> <seq>
+# Clear the agy repair budget unless a charge landed after <seq> was captured.
+# Requires bin/fm-wake-lib.sh for its lock.
+fm_agy_repair_budget_reset() {
+  local file=$1/.turnend-blocks
+  [ -e "$file" ] || return 0
+  fm_lock_acquire_wait "$file.lock" || return 0
+  [ "$(fm_agy_repair_budget_seq "$1")" != "$2" ] || rm -f "$file" 2>/dev/null || true
+  fm_lock_release "$file.lock"
+}
+
 # fm_agy_repair_budget_reset_if_healthy <state-dir> <watch> <grace> <home>
 # Clear a charged agy repair budget once a healthy watcher is verified.
 # Requires bin/fm-wake-lib.sh.
 fm_agy_repair_budget_reset_if_healthy() {
+  local seq
   [ -e "$1/.turnend-blocks" ] || return 0
+  seq=$(fm_agy_repair_budget_seq "$1")
   fm_watcher_healthy "$@" || return 0
-  rm -f "$1/.turnend-blocks" 2>/dev/null || true
+  fm_agy_repair_budget_reset "$1" "$seq"
+}
+
+# fm_agy_repair_budget_reset_if_armed <state-dir> <seq> <arm-output-file>
+# Clear the agy repair budget once the arm's output records a verified watcher,
+# even one that has since died. <seq> is captured before that arm launched.
+# Requires bin/fm-wake-lib.sh.
+fm_agy_repair_budget_reset_if_armed() {
+  grep -Eq '^watcher: (started|attached)' "$3" 2>/dev/null || return 0
+  fm_agy_repair_budget_reset "$1" "$2"
 }
 
 # fm_supervision_needed <state-dir> [grace-seconds]
