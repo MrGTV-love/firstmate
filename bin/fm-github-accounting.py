@@ -609,7 +609,7 @@ def darwin_process_table():
         start = " ".join(lstart(record_bytes).split())
         comm_bytes = record_bytes[p_comm:p_comm + 17].split(b"\0", 1)[0]
         args = None
-        if ((my_uid == 0 or struct.unpack_from("I", record_bytes, e_uid)[0] == my_uid)
+        if (struct.unpack_from("I", record_bytes, e_uid)[0] == my_uid
                 and record_bytes[p_stat] != szomb):
             try:
                 mib[2] = pid

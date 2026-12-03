@@ -1516,6 +1516,44 @@ g["main"]()
         finally:
             child.communicate()
 
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
+    def test_darwin_foreign_uid_falls_back_to_comm_even_for_root(self):
+        import runpy
+        import struct
+        owner = runpy.run_path(str(OWNER))
+        info = owner["sibling"]("fm-proc-info.py")
+        real_table = info["kinfo_table"]
+        real_uid = os.geteuid()
+        self.assertNotEqual(real_uid, 0)
+        child = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+
+        def table_with_uid(uid):
+            records = []
+            for record in real_table():
+                if struct.unpack_from("i", record, info["P_PID"])[0] == child.pid:
+                    copied = bytearray(record)
+                    struct.pack_into("I", copied, info["E_UID"], uid)
+                    record = bytes(copied)
+                records.append(record)
+            return records
+
+        try:
+            self.assertEqual(owner["darwin_process_table"]()[child.pid][2], ["/bin/cat"])
+            info["kinfo_table"] = lambda: table_with_uid(real_uid + 1)
+            self.assertEqual(owner["darwin_process_table"]()[child.pid][2], ["(cat)"])
+
+            saved_geteuid = owner["os"].geteuid
+            try:
+                owner["os"].geteuid = lambda: 0
+                info["kinfo_table"] = real_table
+                self.assertEqual(owner["darwin_process_table"]()[child.pid][2], ["(cat)"])
+                info["kinfo_table"] = lambda: table_with_uid(0)
+                self.assertEqual(owner["darwin_process_table"]()[child.pid][2], ["/bin/cat"])
+            finally:
+                owner["os"].geteuid = saved_geteuid
+        finally:
+            child.communicate()
+
     def test_host_scope_state_root_and_override_precedence(self):
         import runpy
         owner = runpy.run_path(str(OWNER))
