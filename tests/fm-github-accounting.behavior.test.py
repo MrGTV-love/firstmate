@@ -1358,6 +1358,29 @@ print(json.dumps({"module":native["module"] is None,"unusable":native["unusable"
         self.assertEqual((self.root / "helper-loads").read_text(), "x")
         self.assertEqual(self.records("owner")[-1]["action"], "stop")
 
+    def test_cached_helper_failure_retains_no_exception_or_caller_frames(self):
+        import runpy
+        owner_copy = self.copy_owner_bundle()
+        owner_copy.with_name("fm-proc-info.py").write_text("def broken(:\n")
+        owner_copy.with_name("fm-duration.py").unlink()
+        owner = runpy.run_path(str(owner_copy))
+        for name in ("fm-proc-info.py", "fm-duration.py"):
+            with self.subTest(name):
+                errors = []
+                for _attempt in range(3):
+                    try:
+                        owner["sibling"](name)
+                    except RuntimeError as error:
+                        errors.append(error)
+                self.assertEqual(len({id(error) for error in errors}), 3)
+                for error in errors:
+                    self.assertIsNone(error.__cause__)
+                    self.assertIsNone(error.__context__)
+                    raised_in = error.__traceback__.tb_next
+                    self.assertEqual(raised_in.tb_frame.f_code.co_name, "sibling")
+                    self.assertIsNone(raised_in.tb_next)
+                self.assertFalse([part for part in owner["_SIBLING_CACHE"][name] if isinstance(part, BaseException)])
+
     def test_start_meeting_a_startup_rollover_launches_an_owner_for_current_code(self):
         launcher = self.root / "start-with-stale-digest.py"
         launcher.write_text('''import sys

@@ -403,26 +403,27 @@ _SIBLING_CACHE = {}
 
 
 def sibling(name):
-    loaded = _SIBLING_CACHE.get(name)
-    if loaded is None:
+    entry = _SIBLING_CACHE.get(name)
+    if entry is None:
         path = Path(__file__).resolve().with_name(name)
         try:
             data = path.read_bytes()
         except OSError as error:
             _LOADED_SHA256[name] = ""
-            loaded = error
+            entry = (False, f"{name}: {type(error).__name__}")
         else:
             _LOADED_SHA256[name] = hashlib.sha256(data).hexdigest()
             namespace = {"__name__": "<run_path>", "__file__": str(path)}
             try:
                 exec(compile(data, str(path), "exec", dont_inherit=True), namespace)
-                loaded = namespace
+                entry = (True, namespace)
             except Exception as error:
-                loaded = error
-        _SIBLING_CACHE[name] = loaded
-    if isinstance(loaded, BaseException):
-        raise loaded
-    return loaded
+                entry = (False, f"{name}: {type(error).__name__}")
+        _SIBLING_CACHE[name] = entry
+    ok, payload = entry
+    if not ok:
+        raise RuntimeError(payload) from None
+    return payload
 
 
 sibling.cache_clear = _SIBLING_CACHE.clear
