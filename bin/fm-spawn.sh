@@ -582,8 +582,8 @@
 #   `treehouse lease --recover`. Each passed-over copy is a distinct copy the acquisition never accepts again,
 #   so the loop ends by the skip limit or by the copies the pool has, with the refusal naming each copy.
 #   A pool state that cannot be read as exactly one consistent row for the copy (unreadable, a duplicate row by name or by
-#   physical path, a conflicting entry, a lease that is this task's own) refuses the whole spawn at that point;
-#   only a copy whose one row is positively unleased goes on to the idle proof.
+#   physical path, a conflicting entry, or a row that is not leased to this spawn's own holder, which `get --lease` just took)
+#   refuses the whole spawn at that point; only a copy whose one row is leased to this spawn's holder goes on to the idle proof.
 #   A doubt that is an UNKNOWN (could not tell), a record that cannot be written and read back, or a path that
 #   cannot be resolved refuses the whole spawn: the copy is leased where it stands and nothing is launched.
 #   After the move a second snapshot is compared with the first. The copy's own refs (HEAD, the

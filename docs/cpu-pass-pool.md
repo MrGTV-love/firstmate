@@ -48,6 +48,7 @@ Every participant on a host follows these rules, so one pool is shared by every 
    With a positive inherited count, nested work never runs more concurrent CPU-bound workers than that count; a caller needing parallel nested work reserves enough passes before starting the outer work.
    Firstmate's reference holder also exports `FM_CPU_PASS_TOKENS`, a private directory that is a mini pool of that many tokens: a participant that starts a CPU-bound worker under a positive count leases the worker's passes from those tokens and waits while sibling work holds them, so workers started by independent descendants, such as two runners started by one test script, together never exceed the count.
    The leased worker gets a token directory of exactly the leased count, so every level of nesting stays within what the outermost holder took.
+   The reference holder also exports `FM_CPU_PASS_HELD_POOL`, the real path of the pool its passes came from: a `--dynamic` request above the inherited count must fit beside the held passes only when it targets that same pool, because a different pool's locks do not overlap them.
    A same-key nested request, whose slot belongs to an ancestor, leases its tokens like any other: the slot exemption never makes CPU work free.
    A holder that exports only the marker (an outside participant, or a hand-set marker) cannot be leased from and is trusted; a participant that runs several nested workers at once then gives each its share of the count, the count divided by the workers and rounded down, never the whole count.
    An explicit pass request above a positive inherited count is a usage error; the [`fm-test-run.sh` header](../bin/fm-test-run.sh) owns the runner's concurrency-reduction behavior.
@@ -160,7 +161,7 @@ While either signal reports an actual overload, or cannot be read, no new start 
 
 Nothing running is stopped, paused or reprioritised.
 This backstop covers the tail the reservation does not: a run that grows past what it reserves, memory used outside the runs, and process pile-ups.
-It only delays a start; a run database that cannot be opened at all, or an unreadable CPU count, still refuses with 125, and a failed read of a database that opens waits with a named reason.
+It only delays a start; a run database that cannot be opened at all, or an unreadable CPU count, still refuses with 125, and a failed read of a database that opens, including one that is only briefly locked or busy, waits with a named reason.
 
 ### Launch gate
 

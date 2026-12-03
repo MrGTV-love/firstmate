@@ -543,7 +543,7 @@ A peer that has left the root between the proof and the removal refuses with the
 
 Before a fresh spawn sends `treehouse get`, and before secondmate home seeding sends `treehouse get --lease`, each under the shared project lock used for allocation and return, [`bin/fm_copy_custody.py`](../bin/fm_copy_custody.py) checks whether a pool slot of the project strictly contains a task record's current copy (`worktree=`) in this home or any locally registered home.
 `treehouse get` resets and hands out only a slot its pool state file records as not leased, so such a slot (the nested replacement-copy case) refuses the allocation unless Treehouse's state durably holds it.
-A slot is held only when every state entry naming the same directory by device and inode identity is leased.
+A slot is held only when every state entry naming the same directory by device and inode identity is leased and every lease names the same holder; leases that name different holders conflict, and on a local Firstmate home Treehouse's recovered-state holder is not counted as a different one.
 An unleased entry spelled with trailing slashes, `/.` components, or repeated slashes still makes the slot unsafe even beside a leased entry.
 The same holds for an entry spelled that way that carries Treehouse's recovered-state holder on a slot that is not a local Firstmate home.
 The raw path-suffix prefilter skips only entries with an ordinary lease, so it cannot hide a conflicting unleased, recovered-lease, or invalid-lease alias (a `leased` value that is neither JSON `true` nor `false`, which refuses the slot as unproved); skipping an ordinary leased alias can still leave the slot unproved and refuse allocation.
@@ -556,7 +556,7 @@ The refusal names the offending entry and its path in TSV-escaped notation and a
 This includes a legitimate directory containing a backslash: its state is not corrupt, but the pool remains unsupported while that entry exists, so merely reporting it or adding a lease cannot clear the refusal.
 A nested copy inside a slot proved durably held, including another project's task copy under a leased secondmate home's `projects/` clone, does not stop an unrelated start.
 For a singly recorded unleased slot with a unique state name, the refusal names `treehouse lease <name> --lease-holder <task>`, run from the project once `treehouse status` there lists that slot, to hold it in place without touching its contents; teardown's `treehouse return` releases that lease with the slot.
-When an unleased entry's state name is duplicated or another entry names the same directory, the refusal instead requires `treehouse status` inspection and a repair report.
+When an unleased entry's state name is duplicated, another entry names the same directory, or the entries' leases name different holders, the refusal instead requires `treehouse status` inspection and a repair report.
 Treehouse leases only the first entry with the requested name, so a lease cannot reliably clear a duplicate-entry refusal in either entry order, and the refusal does not describe a partly leased slot as unleased.
 No other refusal names a lease as its remedy.
 A refusal for a recovered-state lease points to `treehouse status` instead, because `treehouse lease` refuses a slot that is already leased.
@@ -567,13 +567,10 @@ This check scans every local home it can read: a registered local home or regist
 A slot is recognized by the rule teardown uses: Treehouse's `<pool>/<slot>/<repo>` layout beside its pool state file, sharing the project's Git common directory.
 A slot a task merely left holds no record's current copy, so it never blocks allocation.
 
-After sending `treehouse get`, a fresh spawn polls the pane until two reads agree on an isolated worktree of the project.
-The wait ends only after ten minutes without a changed pane path or changed output, or at the absolute thirty-minute extreme.
-A live `treehouse get` does not expire at a short wall-clock window, but liveness alone does not reset the no-progress clock.
-The same rule applies when the foreground cannot be read, as on zellij and cmux.
-A waiting line every minute names the foreground evidence, elapsed time, idle time and last rejected path.
-A refusal names the no-progress or absolute limit, the poll count, the last path seen, why it was rejected, and the spawning project.
-Existing acquisition cleanup remains responsible for ending only the refused attempt and its process lease.
+A fresh spawn acquires its copy before opening any pane, through `treehouse get --lease` run by [`bin/fm_copy_custody.py`](../bin/fm_copy_custody.py) under the shared project lock, and accepts a pool copy only when Treehouse's pool state shows it leased to this task's holder; a copy leased to another holder is passed over as described in the spawn script header, and any other row refuses.
+A live `treehouse get` does not expire at a short wall-clock window, but liveness alone does not reset the no-progress clock: it is stopped after ten minutes without output or process-tree CPU growth (`FM_SPAWN_ACQUIRE_STALL_SECS`, else `FM_DURATION_NO_PROGRESS_SECS`), or at an absolute thirty-minute extreme counted across every `treehouse get` of the spawn (`FM_SPAWN_ACQUIRE_CEILING_SECS`).
+The refusal says whether the stall or the ceiling stopped the attempt.
+Acquisition cleanup remains responsible for ending only the refused attempt: it returns its lease, and deletes a task branch only when this attempt created it and the branch still names the commit the acquisition recorded.
 The [measurement record](verification/runtime-backends.md#treehouse-get-entry-wait) retains the earlier acquisition timings and their limitations; those timings did not justify the former short hard cutoff.
 The shared project-lock wait follows observed holder progress rather than total hold age; [`bin/fm-project-lock-lib.sh`](../bin/fm-project-lock-lib.sh) owns its sampling and idle allowance.
 
@@ -594,7 +591,7 @@ The changed slot lines also change the session-end refusal fingerprint, which pe
 
 The guarantees, at Strict tier for a cooperative actor:
 
-- the published identity names this task's own durable record for its recorded copy, branch, and owner (`owner_id` must equal the task id, which adoption does not compare);
+- the published identity names this task's own durable record for its recorded copy, branch, and owner (`owner_id` must equal the task id, as adoption also requires);
 - the published base is a forward move of the recorded base to `merge-base origin/<default> HEAD` in the copy;
 - the published scope is the recorded scope plus the minimal cover of every path the branch changed since the manifest base, every changed path is covered, and an entry whose covered changes reached the branch only through a merged side branch is reported, never refused;
 - the record, manifest, and copy `HEAD` are fingerprinted before the first proof and compared again at the rebind just before publish, the manifest and `HEAD` again after publish, the live manifest's owner is re-read, and the real adoption check must admit the published record;
