@@ -399,7 +399,8 @@ while True:
     except OSError:
         break
 os.waitpid(pid, 0)' "$1.pid" "${2:-read -r _x}" "${3:-}" </dev/null >/dev/null 2>&1 &
-  fm_test_wait_until --while-alive "$!" -- test -s "$1.pid" || return 1
+  local _jpid=$!
+  fm_test_wait_until --while-alive "$_jpid" -- test -s "$1.pid" || return 1
   cat "$1.pid"
 }
 
@@ -407,7 +408,8 @@ os.waitpid(pid, 0)' "$1.pid" "${2:-read -r _x}" "${3:-}" </dev/null >/dev/null 2
 j_fifo_read_shell() {  # <fifo-path>
   mkfifo "$1"
   bash -c 'exec <> "$1"; read -r _x' _ "$1" </dev/null >/dev/null 2>&1 &
-  printf '%s\n' "$!"
+  local _jpid=$!
+  printf '%s\n' "$_jpid"
 }
 
 # Prints the pid of a pane shell that holds one background shell job.
