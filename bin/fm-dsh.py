@@ -194,10 +194,11 @@ def disable_preset_skills(profile_node_modules):
             i += 1
         if changed:
             backup = yml_path.with_name(yml_path.name + PRESET_BACKUP_SUFFIX)
-            if not backup.exists():
-                backup.write_text(text, encoding="utf-8")
             tmp = yml_path.with_name(yml_path.name + f".tmp.{os.getpid()}")
             try:
+                if not backup.exists():
+                    tmp.write_text(text, encoding="utf-8")
+                    tmp.replace(backup)
                 tmp.write_text("".join(out), encoding="utf-8")
                 tmp.replace(yml_path)
                 patched += 1
@@ -566,17 +567,19 @@ def resume(args, primary_root=None, skill_picker=None):
     root = Path(binding["root"])
     was_enabled = bool(binding.get("skill_picker_enabled"))
     nm = root / "dsh" / "profiles" / "dsh-tui" / "node_modules"
-    if not was_enabled and skill_picker:
-        done = subprocess.run(
-            ["node", str(Path(skill_picker["fmRoot"]) / "bin" / "fm-skill-turn.mjs"), "compact",
-             "--session-id", session, "--state-dir", str(skill_picker["stateDir"])],
-            capture_output=True, text=True)
-        if done.returncode != 0:
-            raise ValueError(f"picker state reset failed: {done.stderr.strip()}")
-        binding["preset_skills_patched"] = disable_preset_skills(nm)
-        binding["preset_skills_reversible"] = True
-    elif was_enabled and not skill_picker:
-        if restore_preset_skills(nm) == 0 and not binding.get("preset_skills_reversible"):
+    if skill_picker:
+        if not was_enabled:
+            done = subprocess.run(
+                ["node", str(Path(skill_picker["fmRoot"]) / "bin" / "fm-skill-turn.mjs"), "compact",
+                 "--session-id", session, "--state-dir", str(skill_picker["stateDir"])],
+                capture_output=True, text=True)
+            if done.returncode != 0:
+                raise ValueError(f"picker state reset failed: {done.stderr.strip()}")
+        if not was_enabled or binding.get("preset_skills_reversible"):
+            binding["preset_skills_patched"] = disable_preset_skills(nm)
+            binding["preset_skills_reversible"] = True
+    else:
+        if restore_preset_skills(nm) == 0 and was_enabled and not binding.get("preset_skills_reversible"):
             return
         binding.pop("skill_picker", None)
     binding["skill_picker_enabled"] = bool(skill_picker)

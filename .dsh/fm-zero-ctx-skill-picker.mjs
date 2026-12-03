@@ -208,6 +208,26 @@ export function apply(ctx, config = {}) {
 
   let turnSeq = 0;
   let pendingCompact = Promise.resolve();
+  const staleSessions = new Set();
+  const offeredMessages = new Map();
+
+  const resetDelivery = (sessionId) => {
+    staleSessions.add(sessionId);
+    pendingCompact = pendingCompact.then(async () => {
+      try {
+        const res = await runPickerImpl(
+          fmRoot,
+          ['compact', '--session-id', sessionId, '--state-dir', stateDir],
+          '',
+          { ...process.env, FM_HOME: fmHome, FM_CONFIG_OVERRIDE: configDir }
+        );
+        if (res.code === 0) staleSessions.delete(sessionId);
+      } catch {
+        // The session stays stale, so the next pre-step retries before selecting.
+      }
+    });
+    return pendingCompact;
+  };
 
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next();
@@ -218,25 +238,41 @@ export function apply(ctx, config = {}) {
     const rawPrompt = extractUserText(decision.messages);
     if (!rawPrompt) return decision;
 
-    // Ensure any completed compaction reset finishes before selecting skills for the next turn.
-    await pendingCompact;
+    const sessionId = String(payload?.agent?.id || taskId);
+    const degraded = () => {
+      const notice = '<skill-picker-notice status="degraded">\nSkill selection failed for this turn and native skill discovery is disabled. Proceed without selected skills and tell the operator if a skill was expected.\n</skill-picker-notice>';
+      return { kind: 'enter', messages: [frozenSkillMessage(notice), ...decision.messages] };
+    };
 
-    let prompt = rawPrompt;
+    // Delivery history must match the conversation before this turn selects.
+    await pendingCompact;
+    if (offeredMessages.delete(sessionId) || staleSessions.has(sessionId)) {
+      await resetDelivery(sessionId);
+      if (staleSessions.has(sessionId)) return degraded();
+    }
+
+    let prompt = '';
     let forceDegraded = '';
     const decodedPrompt = rawPrompt.replace(/^[\s\u2063]+/, '');
     if (/^FIRSTMATE_OP:\s*v1\s+launch-brief\b/.test(decodedPrompt)) {
-      const reduced = await reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, decodedPrompt);
+      const lines = decodedPrompt.split('\n');
+      const brief = lines.filter((line) => !INBOX_DOORBELL_RE.test(line)).join('\n');
+      const reduced = await reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, brief);
       if (reduced.ok) {
-        prompt = reduced.text;
+        const steers = [...new Set(lines.filter((line) => INBOX_DOORBELL_RE.test(line)))]
+          .map((line) => ({ line, text: expandTaskInboxDoorbells(line, taskInbox) }))
+          .filter(({ line, text }) => text !== line)
+          .map(({ text }) => text);
+        prompt = [reduced.text, ...steers].join('\n');
       } else {
         prompt = '';
         forceDegraded = 'brief_extract_failed';
       }
+    } else {
+      prompt = expandTaskInboxDoorbells(rawPrompt, taskInbox);
     }
-    prompt = expandTaskInboxDoorbells(prompt, taskInbox);
 
     turnSeq += 1;
-    const sessionId = String(payload?.agent?.id || taskId);
     const firstMsgId = decision.messages?.[0]?.id;
     const turnId = firstMsgId ? `dsh-${firstMsgId}` : `dsh-t${turnSeq}-${sha256Hex(rawPrompt).slice(0, 12)}`;
 
@@ -260,9 +296,10 @@ export function apply(ctx, config = {}) {
     const env = { ...process.env, FM_HOME: fmHome, FM_CONFIG_OVERRIDE: configDir };
     const input = JSON.stringify({ prompt, assistant_summary: '' });
 
-    const degraded = () => {
-      const notice = '<skill-picker-notice status="degraded">\nSkill selection failed for this turn and native skill discovery is disabled. Proceed without selected skills and tell the operator if a skill was expected.\n</skill-picker-notice>';
-      return { kind: 'enter', messages: [frozenSkillMessage(notice), ...decision.messages] };
+    // A failed select may already have recorded bodies that never reach the conversation.
+    const failed = () => {
+      staleSessions.add(sessionId);
+      return degraded();
     };
     try {
       const res = await runPickerImpl(fmRoot, args, input, env);
@@ -270,29 +307,25 @@ export function apply(ctx, config = {}) {
         const notice = '<skill-picker-notice status="conflict">\nSkill selection did not run for this turn: its turn id was already used for a different request. Check which skills apply before you act.\n</skill-picker-notice>';
         return { kind: 'enter', messages: [frozenSkillMessage(notice), ...decision.messages] };
       }
-      if (res.code !== 0 || !res.stdout.trim()) return degraded();
+      if (res.code !== 0 || !res.stdout.trim()) return failed();
       const parsed = JSON.parse(res.stdout);
-      if (!parsed || typeof parsed !== 'object' || typeof parsed.rendered_context !== 'string') return degraded();
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.rendered_context !== 'string') return failed();
       const rendered = parsed.rendered_context;
       if (!rendered) return decision;
-      return { kind: 'enter', messages: [frozenSkillMessage(rendered), ...decision.messages] };
+      const offered = frozenSkillMessage(rendered);
+      offeredMessages.set(sessionId, offered.id);
+      return { kind: 'enter', messages: [offered, ...decision.messages] };
     } catch {
-      return degraded();
+      return failed();
     }
   });
 
   ctx.on('session/event', (session, event) => {
     const type = String(event?.type || '').toLowerCase();
-    if (!COMPLETED_COMPACT_EVENTS.has(type)) return;
     const sessionId = String(session?.header?.id || taskId);
-    const env = { ...process.env, FM_HOME: fmHome, FM_CONFIG_OVERRIDE: configDir };
-    pendingCompact = pendingCompact.then(() =>
-      runPickerImpl(
-        fmRoot,
-        ['compact', '--session-id', sessionId, '--state-dir', stateDir],
-        '',
-        env
-      ).catch(() => {})
-    );
+    if (type === 'user/message' && event.data?.id === offeredMessages.get(sessionId)) {
+      offeredMessages.delete(sessionId);
+    }
+    if (COMPLETED_COMPACT_EVENTS.has(type)) resetDelivery(sessionId);
   });
 }

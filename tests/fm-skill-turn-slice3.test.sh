@@ -6,12 +6,13 @@
 #       * FIRSTMATE_OP: v1 launch-brief reduction & fail-closed degraded fallback
 #       * operatorHome forwarding via --home
 #       * completed-only compaction reset ordered before next selection
+#       * reset after an unadmitted offer; retry and degraded notice on reset failure
 #       * authenticated schema=fm-task-inbox.v1 steering doorbell expansion
 #       * preset-declared skill plugin stripping and active preset re-activation
 #   - bin/fm-dsh.py:
 #       * launch_patch disabling skill-filesystem, tool-skill, skill-search & inserting picker
 #       * disable_preset_skills breaking hardlinks without mutating operator files
-#       * resume() rejecting skill_picker_enabled toggles to force fresh pristine generation
+#       * resume() toggling skill_picker in place and reconciling interrupted toggles
 set -eu
 
 # shellcheck source=tests/fixtures.sh
@@ -230,6 +231,67 @@ assert.equal(spyCalls[1].input.prompt, '', 'failed brief extraction must blank p
 const degIdx = spyCalls[1].args.indexOf('--force-privacy-degraded');
 assert.ok(degIdx >= 0 && spyCalls[1].args[degIdx + 1] === 'brief_extract_failed', 'failed brief extraction must force privacy degraded');
 
+// 1f2. Doorbells appended to a relaunch brief reach the picker without widening the brief
+const relaunchBrief = [
+  validBrief,
+  '',
+  `: Firstmate instruction waiting: '${inboxDir}/001.msg' in "$FM_TASK_INBOX" - act`,
+  `: Firstmate instruction waiting: '${inboxDir}/002-unauth.msg' in "$FM_TASK_INBOX" - act`,
+].join('\n');
+const relaunchMsg = { id: 'b3', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: relaunchBrief }] };
+await spyPreStep(
+  { agent: { id: 'dsh-spy-2', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: [relaunchMsg] },
+  async () => ({ kind: 'enter', messages: [relaunchMsg] })
+);
+const relaunchPrompt = spyCalls.at(-1).input.prompt;
+assert.ok(relaunchPrompt.includes('/tdd run inbox steering tests'), 'surviving steer must reach the picker');
+assert.ok(relaunchPrompt.includes('Write unit tests first.'), 'task sections retained');
+assert.ok(!relaunchPrompt.includes('PRIVATE_OPERATOR_CONTEXT_DO_NOT_LEAK'), 'privacy boundary retained');
+assert.ok(!relaunchPrompt.includes('should not expand') && !relaunchPrompt.includes('002-unauth'), 'unauthenticated doorbell dropped');
+
+// 1f3. An offered skill message that was never admitted resets delivery before the next select
+const offerCalls = [];
+let compactResult = 0;
+const offerHandlers = mountPlugin({
+  stateDir: path.join(stateDir, 'dsh-offer'),
+  _runPicker: async (_fmRoot, args) => {
+    offerCalls.push(args[0]);
+    if (args[0] === 'compact') {
+      if (compactResult === 'throw') throw new Error('spawn failed');
+      return { code: compactResult, stdout: '', stderr: '' };
+    }
+    return { code: 0, stdout: JSON.stringify({ rendered_context: 'BODY' }), stderr: '' };
+  },
+});
+const offerTurn = (id) => {
+  const msg = { id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '/tdd go' }] };
+  return offerHandlers.get('agent/pre-step')(
+    { agent: { id: 'dsh-o-1', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: [msg] },
+    async () => ({ kind: 'enter', messages: [msg] })
+  );
+};
+const emit = (event) => offerHandlers.get('session/event')({ header: { id: 'dsh-o-1' } }, event);
+const admit = (decision) => emit({ type: 'user/message', data: decision.messages[0] });
+await offerTurn('o1');
+await offerTurn('o2');
+assert.deepEqual(offerCalls.splice(0), ['select', 'compact', 'select'], 'unadmitted offer must reset before select');
+admit(await offerTurn('o3'));
+offerCalls.splice(0);
+admit(await offerTurn('o4'));
+assert.deepEqual(offerCalls.splice(0), ['select'], 'admitted offer must not reset');
+
+// 1f4. A failed compaction reset is retried, and never lets selection run on stale history
+for (const failure of [1, 'throw']) {
+  compactResult = failure;
+  emit({ type: 'compaction/done' });
+  const blocked = await offerTurn(`f-${failure}`);
+  assert.deepEqual(offerCalls.splice(0), ['compact', 'compact'], 'failed reset is retried and select is withheld');
+  assert.ok(blocked.messages[0].content[0].text.includes('status="degraded"'), 'degraded notice expected');
+  compactResult = 0;
+  admit(await offerTurn(`r-${failure}`));
+  assert.deepEqual(offerCalls.splice(0), ['compact', 'select'], 'recovered reset precedes select');
+}
+
 // 1g. Picker process failure or invalid output surfaces a degraded notice instead of silently proceeding
 for (const [label, result] of [
   ['non-zero exit', async () => ({ code: 1, stdout: '', stderr: 'boom' })],
@@ -447,6 +509,27 @@ assert (sess_dir / "session.v1.jsonl").is_file()
 binding_path.write_text(json.dumps({**json.loads(binding_path.read_text()), "skill_picker_enabled": True, "skill_picker": sp}), encoding="utf-8")
 
 # Toggling off a legacy generation with no saved preset refuses resume
+# Opting out reconciles an opt-in interrupted before the binding was written
+interrupted = {**json.loads(binding_path.read_text()), "skill_picker_enabled": False}
+interrupted.pop("skill_picker", None)
+interrupted.pop("preset_skills_reversible", None)
+binding_path.write_text(json.dumps(interrupted), encoding="utf-8")
+(nm / "agent.cordis.yml").write_text(orig_text, encoding="utf-8")
+assert mod.disable_preset_skills(gen_root / "dsh" / "profiles" / "dsh-tui" / "node_modules") == 1
+buf6 = io.StringIO()
+with redirect_stdout(buf6):
+    mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=None)
+assert buf6.getvalue().strip() == str(gen_root)
+assert (nm / "agent.cordis.yml").read_text(encoding="utf-8") == orig_text, "interrupted opt-in must be reconciled"
+
+# Retrying opt-in after an interrupted opt-out disables the restored preset again
+binding_path.write_text(json.dumps({**json.loads(binding_path.read_text()), "skill_picker_enabled": True, "skill_picker": sp, "preset_skills_reversible": True}), encoding="utf-8")
+with redirect_stdout(io.StringIO()):
+    mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=sp)
+assert (nm / "agent.cordis.yml").read_text(encoding="utf-8").count("disabled: true") == 3
+for backup in gen_root.rglob("*.fm-orig"):
+    backup.unlink()
+
 legacy = json.loads(binding_path.read_text())
 legacy.pop("preset_skills_reversible", None)
 legacy["skill_picker_enabled"] = True
