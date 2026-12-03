@@ -954,6 +954,7 @@ SH
   set_age_secs "$w/home/state/.home-summary.json.dead5" 3600
   : > "$w/home/state/.home-summary-refresh.pending"
   rm -f "$w/refresh.log"
+  # shellcheck disable=SC2016 # $* and $PPID expand in the generated rm shim, not here.
   printf '#!/bin/sh\ncase "$*" in *refresh.lock) [ -f "%s/second" ] || { : > "%s/second"; kill -TERM "$PPID"; } ;; esac\nexec /bin/rm "$@"\n' "$w" "$w" > "$w/bin/rm"
   chmod +x "$w/bin/rm"
   rc=0
