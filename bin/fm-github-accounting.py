@@ -1039,7 +1039,7 @@ def main():
 
 
 if __name__ == "__main__":
-    if "_EXECUTED_MAIN_SHA256" not in globals() and sys.argv[1:2] == ["run"]:
+    if "_EXECUTED_MAIN_SHA256" not in globals() and "run" in sys.argv[1:]:
         here = Path(__file__).resolve()
         try:
             raw = here.read_bytes()

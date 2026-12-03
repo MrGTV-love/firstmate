@@ -1362,6 +1362,12 @@ g["run"](g["private_root"](),duration=60.0,process_source=source)
         self.assertNotIn("code_sha256", owner_rows[0])
 
     def test_foreground_run_executes_the_bytes_whose_digest_it_publishes(self):
+        self.foreground_replacement_case(("run", "--duration", "0.2"))
+
+    def test_foreground_run_with_leading_option_executes_published_bytes(self):
+        self.foreground_replacement_case(("--duration", "0.2", "run"))
+
+    def foreground_replacement_case(self, arguments):
         owner_copy = self.copy_owner_bundle()
         original = owner_copy.read_bytes()
         marker = self.root / "replacement-executed"
@@ -1374,7 +1380,7 @@ g["run"](g["private_root"](),duration=60.0,process_source=source)
         self.assertEqual(original.count(anchor), 1)
         owner_copy.write_bytes(original.replace(
             anchor, b"\nPath(__file__).write_bytes(Path(__file__).with_name('replacement').read_bytes())\n" + anchor))
-        self.cli("run", "--duration", "0.2", owner_path=owner_copy)
+        self.cli(*arguments, owner_path=owner_copy)
         self.assertTrue(marker.exists())
         self.assertEqual([row["action"] for row in self.records("owner")], ["start", "stop"])
 
