@@ -1,0 +1,31 @@
+### FM_SUPERVISOR=1 FM_NON_SUPERVISOR=1
+claude rc=1
+hook SessionStart exit=0 stdout_bytes=0 stderr_bytes=0
+hook SessionStart exit=0 stdout_bytes=14846 stderr_bytes=0
+      | ================================================================================ | SESSION START - /private/tmp/fm-r2.3MNlRs/ovr | ================================================================================ |  | LOCK | ---------------------------------------------
+hook UserPromptSubmit exit=0 stdout_bytes=0 stderr_bytes=0
+hook UserPromptSubmit exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=2 stdout_bytes=0 stderr_bytes=480
+     firstmate watcher wake - one supervision event needs a handling turn now. | check: rearm-resurface | Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowledgement, interruption
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=2 stdout_bytes=0 stderr_bytes=748
+     firstmate watcher wake - one supervision event needs a handling turn now. | check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /private/tmp/fm-r2.3MNlRs/ovr/state/.memory-baseline.json); admission is unaffected. Record healthy readings
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=2 stdout_bytes=0 stderr_bytes=542
+     firstmate watcher wake - one supervision event needs a handling turn now. | check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json) | Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through c
+result: error_max_turns None
+hook env: CLAUDE_BG_SESSION_CREDENTIAL= CLAUDE_JOB_DIR= FM_NON_SUPERVISOR=1
+hook env: CLAUDE_BG_SESSION_CREDENTIAL= CLAUDE_JOB_DIR= FM_NON_SUPERVISOR=1
+hook env: CLAUDE_BG_SESSION_CREDENTIAL= CLAUDE_JOB_DIR= FM_NON_SUPERVISOR=1
+hook env: CLAUDE_BG_SESSION_CREDENTIAL= CLAUDE_JOB_DIR= FM_NON_SUPERVISOR=1
+state/.lock present
+state/.session-start-complete present
+state/.claude-autoarm-epoch present
+state/.last-watcher-beat present

@@ -1,0 +1,11 @@
+### real pi RPC, disposable primary home with in-flight task; ancestor holds session lock: True; env markers: {'FM_SUPERVISOR': '1', 'FM_NON_SUPERVISOR': '1'}
+alive: True
+lock: 84607 (driver ancestor pid 81728)
+state/.session-start-complete: present
+state/.pi-watch-extension-loaded: present
+state/.pi-turnend-extension-loaded: present
+state/.pi-branch-extension-loaded: present
+state/.last-watcher-beat: present
+state/.watch.lock: present
+firstmate extension commands: ['supervision-model', 'calm', 'fm-watch-arm-pi']
+operational injections: ['launch-brief', 'session-start']

@@ -1,0 +1,10 @@
+### real omp omp/19.4.1 RPC, disposable primary home with in-flight task; env: no markers (control)
+alive: True
+state: {'.lock': True, '.session-start-complete': True, '.omp-watch-extension-loaded': True, '.omp-turnend-extension-loaded': True, '.last-watcher-beat': False}
+extension-owned state files: ['.omp-live-model', '.omp-turnend-extension-loaded', '.omp-watch-extension-loaded', 'extensions']
+model requests: 43
+  user input: Compress into one routing hint of at most 12 words: WHEN to use; WHEN NOT only if it prevents confusion. Retain recognizable trigger words. Do not restate the skill name or market it. Output one line 
+  user input: What is 17 times 23? Answer with only the number. | 
+  user input: <system-reminder> | Today: 2026-12-03; current working directory: '/tmp/fm-live.0psl9x/omp-ctl'. Do not repeat this information in your reply. | </system-reminder> Reply with OK.
+  user input: ⁣FIRSTMATE_OP: v1 session-start: ================================================================================ | SESSION START - /private/tmp/fm-live.0psl9x/omp-ctl | ==================================
+  user input: ⁣FIRSTMATE_OP: v1 turn-end-guard: TURN WOULD END BLIND - supervision is off. The watcher cycle is missing, failed, or unhealthy. Follow the harness recovery instruction below before ending the turn. |  | 

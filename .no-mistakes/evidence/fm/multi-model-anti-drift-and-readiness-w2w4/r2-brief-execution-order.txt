@@ -1,0 +1,10 @@
+### real bin/fm-brief.sh output: '# Rules' tail for ship, scout, and secondmate
+--- ship
+112:10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+125:11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+126:12. Reset the plan on a steering redirect rather than patching rules onto superseded steps, and keep out-of-scope side findings parked behind the primary deliverable.
+--- scout
+98:10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+111:11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+112:12. Reset the plan on a steering redirect rather than patching rules onto superseded steps, and keep out-of-scope side findings parked behind the primary deliverable.
+--- secondmate rule-11 matches: 0

@@ -1,0 +1,11 @@
+### real pi RPC, disposable primary home with in-flight task; ancestor holds session lock: True; env markers: {'CLAUDE_BG_SESSION_CREDENTIAL': 'env-login'}
+alive: True
+lock: 36112 (driver ancestor pid 36112)
+state/.session-start-complete: absent
+state/.pi-watch-extension-loaded: absent
+state/.pi-turnend-extension-loaded: absent
+state/.pi-branch-extension-loaded: absent
+state/.last-watcher-beat: absent
+state/.watch.lock: absent
+firstmate extension commands: ['calm']
+operational injections: ['launch-brief']

@@ -1,0 +1,9 @@
+### real opencode 1.19.6 serve, disposable primary home with in-flight task; env: ['FM_NON_SUPERVISOR=1']
+state/.lock: absent
+state/.session-start-complete: absent
+state/.last-watcher-beat: absent
+state/.watch.lock: absent
+state/.wake-queue: absent
+session messages: 2
+  user : Reply with OK.
+  assistant : OK

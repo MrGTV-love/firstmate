@@ -1,0 +1,13 @@
+### real bin/fm-dsh-primary.sh launched from a shell exporting FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=bg-tok FM_SUPERVISOR=1 (dsh-tui replaced by a probe that records its env and runs the repo's SessionStart hook)
+launcher-provided env in primary process:
+  FM_NON_SUPERVISOR=<unset>
+  CLAUDE_BG_SESSION_CREDENTIAL=<unset>
+  FM_SUPERVISOR=<unset>
+primary SessionStart hook with launcher env:
+SESSION START - /private/tmp/fm-r2.3MNlRs/dsh/home
+  ls: /private/tmp/fm-r2.3MNlRs/dsh/home/state/.lock: No such file or directory
+  ls: /private/tmp/fm-r2.3MNlRs/dsh/home/state/.session-start-complete: No such file or directory
+descendants spawned from inside this primary (inherit its env), marked as non-supervisors:
+  FM_NON_SUPERVISOR=1 -> bytes=0 child-lock=absent
+  CLAUDE_BG_SESSION_CREDENTIAL=child-tok -> bytes=0 child-lock=absent
+FM_SUPERVISOR visible to a plain descendant: <unset>

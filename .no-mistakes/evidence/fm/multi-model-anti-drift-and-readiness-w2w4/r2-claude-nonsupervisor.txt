@@ -1,0 +1,17 @@
+### real Claude Code 2.1.335 -p, disposable primary home with in-flight task, FM_NON_SUPERVISOR=1
+claude rc=0
+hook SessionStart exit=0 stdout_bytes=0 stderr_bytes=0
+hook SessionStart exit=0 stdout_bytes=0 stderr_bytes=0
+hook UserPromptSubmit exit=0 stdout_bytes=0 stderr_bytes=0
+hook UserPromptSubmit exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+result: success 'OK'
+hook env: CLAUDE_BG_SESSION_CREDENTIAL= CLAUDE_JOB_DIR= FM_NON_SUPERVISOR=1
+hook env: CLAUDE_BG_SESSION_CREDENTIAL= CLAUDE_JOB_DIR= FM_NON_SUPERVISOR=1
+state/.lock absent
+state/.session-start-complete absent
+state/.claude-autoarm-epoch absent
+state/.last-watcher-beat absent

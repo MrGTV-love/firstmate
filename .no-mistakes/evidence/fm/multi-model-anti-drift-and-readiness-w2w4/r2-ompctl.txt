@@ -1,0 +1,11 @@
+### real omp RPC, disposable primary home with in-flight task; ancestor holds session lock: True; env markers: none
+alive: True
+lock: 43459 (driver ancestor pid 41415)
+state/.session-start-complete: present
+state/.omp-watch-extension-loaded: present
+state/.omp-turnend-extension-loaded: present
+state/.pi-branch-extension-loaded: absent
+state/.last-watcher-beat: absent
+state/.watch.lock: absent
+firstmate extension commands: []
+operational injections: ['session-start', 'turn-end-guard']

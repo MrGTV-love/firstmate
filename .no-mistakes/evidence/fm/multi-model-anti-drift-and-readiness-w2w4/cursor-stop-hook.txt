@@ -1,0 +1,3 @@
+FM_NON_SUPERVISOR=1: rc=0 stdout='' lock=9999999 arm_ran=False
+CLAUDE_BG_SESSION_CREDENTIAL=env-login: rc=0 stdout='' lock=9999999 arm_ran=False
+no markers (control): rc=0 stdout='{\n  "followup_message": "\u2063FIRSTMATE_OP: v1 turn-end-guard: TURN WOULD END BLIND - supervision is off. The hook-owned watcher park could not establish a live cycle after 2 bounded attempts (nag 1 of 3)' lock=23512 arm_ran=True

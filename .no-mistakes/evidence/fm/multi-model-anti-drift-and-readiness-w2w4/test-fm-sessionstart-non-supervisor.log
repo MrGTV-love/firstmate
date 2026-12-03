@@ -1,0 +1,4 @@
+ok - fm-sessionstart-run: CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1 stand down with zero digest output
+ok - fm-sessionstart-run: normal primaries, secondmates, and FM_SUPERVISOR=1 overrides run full digest
+ok - fm-sessionstart-nudge and OpenCode plugin: non-supervisors stay silent while FM_SUPERVISOR=1 nudges
+ok - fm-dsh-primary.sh clears inherited markers for primary digest without leaking FM_SUPERVISOR=1 to descendants

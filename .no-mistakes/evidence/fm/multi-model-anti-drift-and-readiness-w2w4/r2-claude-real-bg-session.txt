@@ -1,0 +1,30 @@
+### real 'claude --bg' (Claude Code 2.1.335), isolated HOME and CLAUDE_CONFIG_DIR, local fake model API, disposable primary home with in-flight task
+Starting background service…
+backgrounded · 70aa5d6c
+  claude agents             list sessions
+  claude attach 70aa5d6c    open in this terminal
+  claude logs 70aa5d6c      show recent output
+  claude stop 70aa5d6c      stop this session
+hook env: CLAUDE_BG_SESSION_CREDENTIAL= CLAUDE_JOB_DIR=SET FM_NON_SUPERVISOR=unset
+hook env: CLAUDE_BG_SESSION_CREDENTIAL= CLAUDE_JOB_DIR=SET FM_NON_SUPERVISOR=unset
+state/.lock present
+state/.session-start-complete present
+state/.claude-autoarm-epoch present
+state/.last-watcher-beat present
+--- lock holder
+72828
+
+72828 claude bg-spare --bg-spare /tmp/cc-daemon-501/bab3be8c/spare/60b66e82.claim.sock
+### same, launcher exports CLAUDE_BG_SESSION_CREDENTIAL=env-login
+Starting background service…
+backgrounded · b0ef825d
+  claude agents             list sessions
+  claude attach b0ef825d    open in this terminal
+  claude logs b0ef825d      show recent output
+  claude stop b0ef825d      stop this session
+hook env: CLAUDE_BG_SESSION_CREDENTIAL= CLAUDE_JOB_DIR=SET FM_NON_SUPERVISOR=unset
+hook env: CLAUDE_BG_SESSION_CREDENTIAL= CLAUDE_JOB_DIR=SET FM_NON_SUPERVISOR=unset
+state/.lock present
+state/.session-start-complete present
+state/.claude-autoarm-epoch present
+state/.last-watcher-beat present

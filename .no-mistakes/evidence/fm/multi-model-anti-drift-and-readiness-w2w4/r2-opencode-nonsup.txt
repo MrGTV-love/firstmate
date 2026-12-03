@@ -1,0 +1,6 @@
+### real opencode 1.19.6 serve, disposable primary home with in-flight task; session lock pre-held by the server's ancestor; env markers: {'FM_NON_SUPERVISOR': '1'}
+state/.session-start-complete: absent
+state/.last-watcher-beat: absent
+state/.watch.lock: absent
+  user : Reply with OK.
+  assistant : OK

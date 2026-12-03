@@ -1,0 +1,50 @@
+### CLI: direct reader recorded with `review`, then `verify` (ship author claude-opus-5-5 unless shown)
+author='claude-opus-5-5' reader='zai/glm-5.4': verify rc=0 ok=True reader_family=zhipu 
+author='claude-opus-5-5' reader='ZAI/GLM-5.4': verify rc=0 ok=True reader_family=zhipu 
+author='claude-opus-5-5' reader='z-ai/glm-5.4': verify rc=0 ok=True reader_family=zhipu 
+author='claude-opus-5-5' reader='zhipuai/glm-5.4': verify rc=0 ok=True reader_family=zhipu 
+author='claude-opus-5-5' reader='glm-5.4': verify rc=0 ok=True reader_family=zhipu 
+author='glm-5.4' reader='zai/glm-5.4': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'uncovered commit group ship, family zhipu; each author family needs an exact-head PASS reading this group whose reader_family is known and different fro
+author='zai/glm-5.4' reader='claude-opus-5-5': verify rc=0 ok=True reader_family=anthropic 
+author='claude-opus-5-5' reader='zai': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader zai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this grou
+author='claude-opus-5-5' reader='z-ai': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader z-ai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this gro
+author='claude-opus-5-5' reader='zhipuai': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader zhipuai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this 
+author='claude-opus-5-5' reader='zai/': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader zai/; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this gro
+author='claude-opus-5-5' reader='z-ai/mystery-1': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader z-ai/mystery-1; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS readin
+author='claude-opus-5-5' reader='zai/glm@@': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader zai/glm@@; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading thi
+author='claude-opus-5-5' reader='zai/gpt-5': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader zai/gpt-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading thi
+author='claude-opus-5-5' reader='z-ai/claude-sonnet-4': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader z-ai/claude-sonnet-4; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS 
+author='claude-opus-5-5' reader='zhipu/gpt-5': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader zhipu/gpt-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading t
+author='claude-opus-5-5' reader='zai/o3': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader zai/o3; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this g
+author='claude-opus-5-5' reader='zai/gpt-5/': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader zai/gpt-5/; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading th
+author='claude-opus-5-5' reader='zäi/gpt-5': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader zäi/gpt-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading thi
+author='claude-opus-5-5' reader='glm-5.4ſ': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader glm-5.4ſ; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this
+author='claude-opus-5-5' reader='gpt-5ſ': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader gpt-5ſ; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this g
+author='claude-opus-5-5' reader='openai/gpt-5é': verify rc=1 ok=False reader_family=None -> {'kind': 'not-qualified', 'message': 'model family unknown for newest reader openai/gpt-5é; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading
+author='claude-opus-5-5' reader='zai/gpt-5/glm-5': verify rc=0 ok=True reader_family=zhipu 
+reader='GLM-5.4 \u200b': review rc=2 
+
+### CLI: certified in-gate reader (pipeline database served_model / served_model_provider)
+served_model='zai/glm-5.4' provider='zai': rc=0 ok=True source=no-mistakes reader_family=zhipu 
+served_model='glm-5.4' provider='zhipuai': rc=0 ok=True source=no-mistakes reader_family=zhipu 
+served_model='mystery-12' provider='zai': rc=1 ok=False source=None reader_family=None -> {'kind': 'not-qualified', 'message': 'served model mystery-12 has unknown reader family in no-mistakes run run1 at fa6ecf111eb1c793fd7b911405fcc4f22300723b; obtain an ind
+served_model='zai/gpt-5' provider='zai': rc=1 ok=False source=None reader_family=None -> {'kind': 'not-qualified', 'message': 'served model zai/gpt-5 has unknown reader family in no-mistakes run run1 at fa6ecf111eb1c793fd7b911405fcc4f22300723b; obtain an inde
+served_model='zai/gpt-5' provider='openai': rc=1 ok=False source=None reader_family=None -> {'kind': 'not-qualified', 'message': 'served model zai/gpt-5 has unknown reader family in no-mistakes run run1 at fa6ecf111eb1c793fd7b911405fcc4f22300723b; obtain an inde
+served_model='zäi/gpt-5' provider='openai': rc=1 ok=False source=None reader_family=None -> {'kind': 'not-qualified', 'message': 'served model zäi/gpt-5 has unknown reader family in no-mistakes run run1 at fa6ecf111eb1c793fd7b911405fcc4f22300723b; obtain an inde
+served_model='gpt-5ſ' provider='openai': rc=1 ok=False source=None reader_family=None -> {'kind': 'not-qualified', 'message': 'served model gpt-5ſ has unknown reader family in no-mistakes run run1 at fa6ecf111eb1c793fd7b911405fcc4f22300723b; obtain an indepen
+served_model='zäi/glm-5.4' provider='zai': rc=1 ok=False source=None reader_family=None -> {'kind': 'not-qualified', 'message': 'served model zäi/glm-5.4 has unknown reader family in no-mistakes run run1 at fa6ecf111eb1c793fd7b911405fcc4f22300723b; obtain an in
+served_model='glm-5.4' provider='openai': rc=1 ok=False source=None reader_family=None -> {'kind': 'not-qualified', 'message': 'served model glm-5.4 has unknown reader family in no-mistakes run run1 at fa6ecf111eb1c793fd7b911405fcc4f22300723b; obtain an indepe
+served_model='zai' provider='zai': rc=1 ok=False source=None reader_family=None -> {'kind': 'not-qualified', 'message': 'served model zai has unknown reader family in no-mistakes run run1 at fa6ecf111eb1c793fd7b911405fcc4f22300723b; obtain an independen
+
+### CLI: `plan` author derivation from pipeline invocations (model, provider) -> family group
+model='' provider='zai': groups=['no-mistakes:zhipu']
+model='mystery-12' provider='z-ai': groups=['no-mistakes:zhipu']
+model='mystery-12' provider='zai': groups=['no-mistakes:zhipu']
+model='glm-5.4' provider='': groups=['no-mistakes:zhipu']
+model='glm---' provider='openai': groups=['no-mistakes:unknown']
+model='zai/gpt-5' provider='openai': groups=['no-mistakes:unknown']
+model='zai/mystery-1' provider='zai': groups=['no-mistakes:unknown']
+model='mystéry-12' provider='openai': groups=['no-mistakes:unknown']
+model='zäi/gpt-5' provider='': groups=['no-mistakes:unknown']
+model='opaque-alias' provider='openai': groups=['no-mistakes:openai']
+model='glm-5.4' provider='openai': groups=['no-mistakes:unknown']

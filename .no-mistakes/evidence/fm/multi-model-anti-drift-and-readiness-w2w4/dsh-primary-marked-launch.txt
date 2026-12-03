@@ -1,0 +1,58 @@
+### real dsh-tui primary (dsh 0.2.1-rc.2), disposable lab home, local fake model API
+launching shell exported FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=env-login
+--- session lock holder process env (marker/identity vars only)
+lock pid 34911 (node)
+FM_HOME=/Users/charlesabrooker/tmp/fm-lab.JuGj93
+FM_DSH_HARNESS=dsh
+--- native plugin events
+{"at":1796315104460,"pid":34911,"event":"startup","session":"f747ad97-4b12-4363-9ec4-844bb36c31f1"}
+{"at":1796315109166,"pid":34911,"event":"turnend-guard","code":2}
+{"at":1796315109552,"pid":34911,"event":"turn-end","seq":20}
+{"at":1796315110192,"pid":34911,"event":"turnend-guard","code":2}
+{"at":1796315110386,"pid":34911,"event":"watcher-ready","arm":39473}
+{"at":1796315110561,"pid":34911,"event":"turnend-guard","code":0}
+{"at":1796315126945,"pid":34911,"event":"watcher-close","code":0}
+{"at":1796315126987,"pid":34911,"event":"wake-delivery","rows":["1796315110\t1","1796315126\t2"]}
+--- state
+state/.lock present
+state/.session-start-complete present
+state/.last-watcher-beat present
+--- TUI pane tail
+    ABSENT
+    data/learnings.md
+    --------------------------------------------------------------------------------
+    ABSENT
+    ================================================================================
+    NEXT STEP
+    ================================================================================
+    Follow the supervision operating instructions block above for harness 'dsh'.
+    This script never starts supervision itself.
+    The digest above is complete for this session start. The READ-ONCE CONTRACT
+    section near the top of it governs what may still be read from disk.
+  ❯ Reply with OK.
+  ⏺ OK
+  ❯ Firstmate watcher notification: durable work may be waiting. Run bin/fm-wake-drain.sh first, handle every presented item, then run its exact
+    WAKE_ACK_REQUIRED command. Follow the emitted DSH protocol.
+  ⏺ OK
+  ❯ Firstmate supervision needs repair. The delivered wake still needs its generation-bound acknowledgement.
+    ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    ●  TURN WOULD END BLIND - SUPERVISION IS OFF
+    ●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 1s ago).
+    ●  repair missing watcher supervision through the native DSH primary plugin; diagnose its feedback, then let the recovery turn end recheck the
+    watcher, or have the launching owner restart bin/fm-dsh-primary.sh --resume if the plugin is missing.
+    ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    Run bin/fm-wake-drain.sh first, then follow the emitted DSH supervision protocol.
+  ⏺ OK
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  ⌸ ❯                                                                                                                                                        ⛶
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                                                                 10/1.0M 0.0%
+   deepseek-v4-pro · high · cache 0.0% · ≈ unpriced 6 tok · fm-lab.JuGj93                                                                  ctx 0.0% (10/1.0m)
+--- digest head as shown in the TUI
+    SESSION START - /Users/charlesabrooker/tmp/fm-lab.JuGj93
+    ================================================================================
+
+    LOCK
+    --------------------------------------------------------------------------------
+    lock acquired: harness pid 34911
+

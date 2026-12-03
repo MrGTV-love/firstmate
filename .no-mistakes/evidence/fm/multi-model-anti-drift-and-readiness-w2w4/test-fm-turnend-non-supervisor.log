@@ -1,0 +1,3 @@
+ok - fm-turnend-guard: CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1 stand down cleanly
+ok - fm-turnend-guard: normal sessions and FM_SUPERVISOR=1 overrides enforce supervision
+ok - fm-claude-stop-autoarm and cursor stop: non-supervisors leave stale locks untouched while FM_SUPERVISOR=1 reclaims and arms

@@ -1,0 +1,11 @@
+### real omp RPC, disposable primary home with in-flight task; ancestor holds session lock: True; env markers: {'FM_NON_SUPERVISOR': '1'}
+alive: True
+lock: 12611 (driver ancestor pid 12611)
+state/.session-start-complete: absent
+state/.omp-watch-extension-loaded: absent
+state/.omp-turnend-extension-loaded: absent
+state/.pi-branch-extension-loaded: absent
+state/.last-watcher-beat: absent
+state/.watch.lock: absent
+firstmate extension commands: []
+operational injections: none

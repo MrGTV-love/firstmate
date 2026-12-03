@@ -1,0 +1,15 @@
+### real opencode 1.19.6 serve, disposable primary home with in-flight task; env: no markers (control)
+state/.lock: absent
+state/.session-start-complete: absent
+state/.last-watcher-beat: absent
+state/.watch.lock: absent
+state/.wake-queue: absent
+session messages: 8
+  user : ⁣FIRSTMATE_OP: v1 session-start: Run `bin/fm-session-start.sh` now, exactly once, before executing any other instructions.
+  assistant : OK
+  user : ⁣FIRSTMATE_OP: v1 turn-end-guard: TURN WOULD END BLIND - supervision is off. The watcher cycle is missing, failed, or unhealthy. Follow the harness recovery instruction below before ending the turn. |  | ●━━━━━━━━━━━━━━━━━━━
+  assistant : OK
+  user : Reply with OK.
+  assistant : OK
+  user : ⁣FIRSTMATE_OP: v1 turn-end-guard: TURN WOULD END BLIND - supervision is off. The watcher cycle is missing, failed, or unhealthy. Follow the harness recovery instruction below before ending the turn. |  | ●━━━━━━━━━━━━━━━━━━━
+  assistant : OK

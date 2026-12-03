@@ -1,0 +1,24 @@
+### real bin/fm-review-record.py review+verify --review-only (exit 0 = reader covers ship author; reader_family shown; failures show refusal reason)
+## Zhipu/GLM spellings must classify as zhipu and cover an anthropic author
+reader=glm-5.4                  ship-author=claude-opus-5-5    exit=0 reader_family=zhipu ship_family=anthropic
+reader=GLM-5.4                  ship-author=claude-opus-5-5    exit=0 reader_family=zhipu ship_family=anthropic
+reader=zai/glm-5.4              ship-author=claude-opus-5-5    exit=0 reader_family=zhipu ship_family=anthropic
+reader=z-ai/glm-5.4             ship-author=claude-opus-5-5    exit=0 reader_family=zhipu ship_family=anthropic
+reader=zhipu/glm-4.5            ship-author=claude-opus-5-5    exit=0 reader_family=zhipu ship_family=anthropic
+reader=zhipuai/glm-5.4          ship-author=claude-opus-5-5    exit=0 reader_family=zhipu ship_family=anthropic
+## fail-closed: bare provider alias, non-ASCII, foreign-family tails, malformed
+reader=zai                      ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader zai; unco
+reader=z-ai                     ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader z-ai; unc
+reader=zhipuai                  ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader zhipuai; 
+reader=zäi/gpt-5               ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader z\u00e4i/
+reader=zäi/glm-5               ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader z\u00e4i/
+reader=glm-5é                  ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader glm-5\u00
+reader=zai/gpt-5                ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader zai/gpt-5
+reader=z-ai/claude-sonnet-4     ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader z-ai/clau
+reader=zhipu/gpt-5              ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader zhipu/gpt
+reader=zai/mystery-1            ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader zai/myste
+reader=zai/glm-5 x              ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"no independent review record at live head 4a56d0
+reader=zai/glm-5!               ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader zai/glm-5
+## self-review: a GLM reader cannot cover a GLM author
+reader=zai/glm-5.4              ship-author=glm-5.4            exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"uncovered commit group ship, family zhipu; each 
+reader=glm-5.4                  ship-author=zai/glm-5.4        exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"uncovered commit group ship, family zhipu; each 

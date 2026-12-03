@@ -1,0 +1,9 @@
+### (session lock held by the opencode server) real opencode 1.19.6 serve, disposable primary home with in-flight task; env: ['FM_NON_SUPERVISOR=1', 'CLAUDE_BG_SESSION_CREDENTIAL=env-login']
+state/.lock: present
+state/.session-start-complete: absent
+state/.last-watcher-beat: absent
+state/.watch.lock: absent
+state/.wake-queue: absent
+session messages: 2
+  user : Reply with OK.
+  assistant : OK

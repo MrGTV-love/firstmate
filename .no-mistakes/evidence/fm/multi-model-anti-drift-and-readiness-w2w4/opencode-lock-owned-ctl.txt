@@ -1,0 +1,13 @@
+### (session lock held by the opencode server) real opencode 1.19.6 serve, disposable primary home with in-flight task; env: no markers (control)
+state/.lock: present
+state/.session-start-complete: absent
+state/.last-watcher-beat: present
+state/.watch.lock: present
+state/.wake-queue: present
+session messages: 6
+  user : Reply with OK.
+  assistant : OK
+  user : ⁣FIRSTMATE_OP: v1 watcher: WATCHER FIRED - drain queued wakes with bin/fm-wake-drain.sh and handle the reported wake. Watcher continuity is plugin-owned. |  | check: open-loop-ledger (1 overdue assigned obligations; read sta
+  assistant : OK
+  user : ⁣FIRSTMATE_OP: v1 watcher: WATCHER FIRED - drain queued wakes with bin/fm-wake-drain.sh and handle the reported wake. Watcher continuity is plugin-owned. |  | check: memory-health: the non-fleet RSS alarm is uncalibrated (no
+  assistant : OK

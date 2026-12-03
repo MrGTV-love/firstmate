@@ -1,0 +1,19 @@
+### real Claude Code (local fake model API), FM_SUPERVISOR=1 + FM_NON_SUPERVISOR=1, in-flight task
+hook SessionStart exit=0 stdout_bytes=9682 stderr_bytes=0
+   stdout:  | ================================================================================ | SESSION START - /private/tmp/fm-live.0psl9x/c-ovr | ====================================================================
+hook UserPromptSubmit exit=0 stdout_bytes=0 stderr_bytes=0
+hook UserPromptSubmit exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=2 stdout_bytes=0 stderr_bytes=542
+   stderr: firstmate watcher wake - one supervision event needs a handling turn now. | check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json) | Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED 
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=2 stdout_bytes=0 stderr_bytes=480
+   stderr: firstmate watcher wake - one supervision event needs a handling turn now. | check: rearm-resurface | Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowledgemen
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
+state/.lock: present
+state/.session-start-complete: present
+state/.claude-autoarm-epoch: present
+state/.last-watcher-beat: present
