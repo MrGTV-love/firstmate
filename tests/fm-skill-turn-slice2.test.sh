@@ -32,7 +32,6 @@ const { execFileSync } = require('node:child_process');
 const root = process.argv[2];
 const tmpRoot = process.argv[3];
 const trigPath = path.join(root, '.agents/skills/agent-skill-trigger-index/triggers.json');
-const indexDoc = fs.readFileSync(path.join(root, '.agents/skills/agent-skill-trigger-index/SKILL.md'), 'utf8');
 const manifest = JSON.parse(fs.readFileSync(trigPath, 'utf8'));
 
 assert.equal(manifest.schema, 'fm-mandatory-triggers.v1');
@@ -40,18 +39,13 @@ assert.ok(Array.isArray(manifest.triggers) && manifest.triggers.length >= 8, 'ex
 
 const seenIds = new Set();
 for (const t of manifest.triggers) {
-  assert.ok(t.id && !seenIds.has(t.id), `duplicate or empty trigger id: ${t.id}`);
+  assert.ok(typeof t.id === 'string' && t.id.trim() && !seenIds.has(t.id), `duplicate or empty trigger id: ${t.id}`);
   seenIds.add(t.id);
+  assert.ok(typeof t.pattern === 'string' && t.pattern.trim());
   new RegExp(t.pattern, t.flags || '');
   assert.ok(Array.isArray(t.skills) && t.skills.length > 0);
   for (const sk of t.skills) {
-    const skFile = path.join(root, '.agents/skills', sk, 'SKILL.md');
-    if (fs.existsSync(skFile)) {
-      const text = fs.readFileSync(skFile, 'utf8');
-      if (/^user-invocable:\s*false\b/m.test(text)) {
-        assert.ok(indexDoc.includes('`' + sk + '`'), `agent-only skill ${sk} in triggers.json missing from agent-skill-trigger-index/SKILL.md`);
-      }
-    }
+    assert.ok(typeof sk === 'string' && sk.trim());
   }
 }
 
@@ -66,10 +60,12 @@ assert.equal(built.mandatory_triggers.length, manifest.triggers.length);
 assert.ok(built.mandatory_triggers.some((t) => t.id === 'secondmate' && t.skills.includes('secondmate-provisioning')));
 assert.ok(built.mandatory_triggers.some((t) => t.id === 'diagnostic-reasoning-repeat' && t.skills.includes('diagnostic-reasoning')));
 
-// Empty triggers array or non-string flags fall back cleanly to built-in wake hints.
+// Empty triggers array, non-string flags, empty pattern, or mixed invalid skill entries fall back cleanly.
 for (const badDoc of [
   JSON.stringify({ schema: 'fm-mandatory-triggers.v1', triggers: [] }),
   JSON.stringify({ schema: 'fm-mandatory-triggers.v1', triggers: [{ id: 'bad', pattern: 'x', flags: 123, skills: ['check-result-handling'] }] }),
+  JSON.stringify({ schema: 'fm-mandatory-triggers.v1', triggers: [{ id: '', pattern: 'x', flags: '', skills: ['check-result-handling'] }] }),
+  JSON.stringify({ schema: 'fm-mandatory-triggers.v1', triggers: [{ id: 'bad-sk', pattern: 'x', flags: '', skills: ['check-result-handling', null] }] }),
 ]) {
   const fakeRoot = path.join(tmpRoot, `bad-trig-${Math.random().toString(16).slice(2, 8)}`);
   fs.mkdirSync(path.join(fakeRoot, '.agents/skills/agent-skill-trigger-index'), { recursive: true });

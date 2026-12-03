@@ -421,7 +421,7 @@ export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
     }
     const compiled = [];
     for (const entry of parsed.triggers) {
-      if (!entry || typeof entry.id !== 'string' || typeof entry.pattern !== 'string' || !Array.isArray(entry.skills)) {
+      if (!entry || typeof entry.id !== 'string' || !entry.id.trim() || typeof entry.pattern !== 'string' || !entry.pattern.trim() || !Array.isArray(entry.skills) || entry.skills.length === 0) {
         return fallback('invalid_entry');
       }
       if (entry.flags !== undefined && typeof entry.flags !== 'string') {
@@ -429,9 +429,11 @@ export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
       }
       const flags = entry.flags ?? '';
       new RegExp(entry.pattern, flags);
-      const skills = entry.skills.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
-      if (!skills.length) return fallback('empty_skills');
-      compiled.push({ id: entry.id, pattern: entry.pattern, flags, skills });
+      if (entry.skills.some((s) => typeof s !== 'string' || !s.trim())) {
+        return fallback('invalid_skills');
+      }
+      const skills = entry.skills.map((s) => s.trim());
+      compiled.push({ id: entry.id.trim(), pattern: entry.pattern, flags, skills });
     }
     return { path: triggerPath, content_sha256: sha256Text(raw), triggers: compiled };
   } catch {

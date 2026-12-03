@@ -110,7 +110,14 @@ const ALIAS_EXPANSIONS = [
   [/\bkv\b/i, ' cloudflare kv '],
 ];
 
-const MAX_RETAINED_TURNS = Math.max(1, Number.parseInt(process.env.FM_SKILL_MAX_TURNS || '200', 10) || 200);
+const DEFAULT_MAX_RETAINED_TURNS = 200;
+const MAX_RETAINED_TURNS = (() => {
+  if (process.env.FM_TEST_SEAM === '1' && process.env.FM_SKILL_MAX_TURNS) {
+    const n = Number.parseInt(process.env.FM_SKILL_MAX_TURNS, 10);
+    if (Number.isInteger(n) && n >= 1 && n <= DEFAULT_MAX_RETAINED_TURNS) return n;
+  }
+  return DEFAULT_MAX_RETAINED_TURNS;
+})();
 
 function compileMandatoryTriggers(rawTriggers) {
   if (!Array.isArray(rawTriggers)) return [];
@@ -296,9 +303,13 @@ function ownKeyMap(value) {
 
 function writeHandoffPayloadAtomic(handoffDir, renderedContext) {
   const nonce = randomBytes(16).toString('hex');
+  fs.mkdirSync(handoffDir, { recursive: true, mode: 0o700 });
+  const dirStat = fs.lstatSync(handoffDir);
+  if (!dirStat.isDirectory() || dirStat.isSymbolicLink() || (dirStat.mode & 0o077) !== 0) {
+    throw new Error(`Refusing handoff write into unsafe directory: ${handoffDir}`);
+  }
   const finalPath = path.join(handoffDir, `skill-inject-${nonce}.txt`);
   const tmpPath = path.join(handoffDir, `.skill-inject-${nonce}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`);
-  fs.mkdirSync(handoffDir, { recursive: true, mode: 0o700 });
   try {
     fs.writeFileSync(tmpPath, `FM-SKILL-INJECT-V1\n${renderedContext}`, { mode: 0o600, flag: 'wx' });
     fs.renameSync(tmpPath, finalPath);

@@ -121,17 +121,8 @@ exec_interactive() {  # <claude|omp> [--] [args...]
       base=$(cat -- "$settings_file") || { echo "error: could not read the --settings file" >&2; exit 1; }
       ;;
   esac
-  # Prefer TeamClaude proxy wire stripping + direct handoff injection when
-  # config/claude-launcher=teamclaude and the live proxy advertises zeroContextSkills.
-  local use_tc_proxy=0
-  if [ -z "${CLAUDE_LAUNCH_BIN:-}" ] && [ -f "$config_dir/claude-launcher" ] &&
-    [ "$(tr -d '[:space:]' <"$config_dir/claude-launcher" 2>/dev/null || true)" = teamclaude ] &&
-    [ -x "$SCRIPT_DIR/fm-teamclaude-launch.sh" ] &&
-    "$SCRIPT_DIR/fm-teamclaude-launch.sh" --check-capability zeroContextSkills >/dev/null 2>&1; then
-    use_tc_proxy=1
-  fi
-  # Resolve state, home, config, and a fresh per-launch overflow/handoff directory to canonical
-  # absolute paths so mid-session cd cannot redirect files outside the grant and sessions stay isolated.
+  # Resolve state, home, config, and a fresh per-launch overflow directory to canonical absolute
+  # paths so mid-session cd cannot redirect manifests outside the grant and sessions stay isolated.
   (umask 077 && mkdir -p "$state_dir/skill-picker-overflow") || exit 1
   state_dir=$(cd "$state_dir" && pwd -P) || exit 1
   [ ! -d "$fm_home" ] || fm_home=$(cd "$fm_home" && pwd -P) || exit 1
@@ -159,13 +150,8 @@ exec_interactive() {  # <claude|omp> [--] [args...]
   trap 'forward_signal INT' INT
   trap 'forward_signal TERM' TERM
   trap 'forward_signal HUP' HUP
-  if [ "$use_tc_proxy" -eq 1 ]; then
-    hook_cmd=$(printf 'FM_HOME=%q FM_CONFIG_OVERRIDE=%q FM_SKILL_STATE_DIR=%q FM_SKILL_HANDOFF_DIR=%q %q' \
-      "$fm_home" "$config_dir" "$state_dir" "$SESSION_OVERFLOW_DIR" "$SCRIPT_DIR/fm-claude-skill-hook.sh")
-  else
-    hook_cmd=$(printf 'FM_HOME=%q FM_CONFIG_OVERRIDE=%q FM_SKILL_STATE_DIR=%q FM_SKILL_OVERFLOW_DIR=%q %q' \
-      "$fm_home" "$config_dir" "$state_dir" "$SESSION_OVERFLOW_DIR" "$SCRIPT_DIR/fm-claude-skill-hook.sh")
-  fi
+  hook_cmd=$(printf 'FM_HOME=%q FM_CONFIG_OVERRIDE=%q FM_SKILL_STATE_DIR=%q FM_SKILL_OVERFLOW_DIR=%q %q' \
+    "$fm_home" "$config_dir" "$state_dir" "$SESSION_OVERFLOW_DIR" "$SCRIPT_DIR/fm-claude-skill-hook.sh")
   hooks=$(jq -cn --arg cmd "$hook_cmd" '{
     UserPromptSubmit: [{hooks: [{type: "command", command: ($cmd + " --event submit")}]}],
     SessionStart: [{matcher: "compact", hooks: [{type: "command", command: ($cmd + " --event compact")}]}]
@@ -186,12 +172,7 @@ exec_interactive() {  # <claude|omp> [--] [args...]
   # Preserve original stdin across backgrounding so wait stays interruptible and INT/TERM/HUP
   # forward immediately to the child Claude process before cleanup.
   exec 3<&0
-  if [ "$use_tc_proxy" -eq 1 ]; then
-    FM_TC_ZERO_CTX_SKILLS=1 FM_TC_SKILL_HANDOFF_DIR="$SESSION_OVERFLOW_DIR" \
-      "$SCRIPT_DIR/fm-teamclaude-launch.sh" --settings "$effective_settings" ${args[@]+"${args[@]}"} <&3 &
-  else
-    "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --add-dir "$SESSION_OVERFLOW_DIR" --settings "$effective_settings" ${args[@]+"${args[@]}"} <&3 &
-  fi
+  "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --add-dir "$SESSION_OVERFLOW_DIR" --settings "$effective_settings" ${args[@]+"${args[@]}"} <&3 &
   CHILD_PID=$!
   exec 3<&-
   wait "$CHILD_PID" || rc=$?
