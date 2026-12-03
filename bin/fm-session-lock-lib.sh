@@ -179,12 +179,43 @@ EOF
 }
 
 # True if $1 is a live process that looks like a verified harness.
+# shellcheck disable=SC2034 # Populated by fm_harness_pid_alive for callers checking the live process name.
+FM_PROC_COMM=
+# shellcheck disable=SC2034 # Populated by fm_harness_pid_alive for callers checking the live process args.
+FM_PROC_ARGS=
 fm_harness_pid_alive() {
   local pid=$1 comm args
+  FM_PROC_COMM=
+  FM_PROC_ARGS=
   kill -0 "$pid" 2>/dev/null || return 1
   comm=$(fm_session_lock_proc comm "$pid") || return 1
   args=$(fm_session_lock_proc args "$pid")
+  # shellcheck disable=SC2034 # Read by delegate/process-name callers.
+  FM_PROC_COMM=$comm
+  # shellcheck disable=SC2034 # Read by callers inspecting live process args.
+  FM_PROC_ARGS=$args
   fm_harness_process_matches "$comm" "$args"
+}
+
+fm_session_pid_valid() {  # <value>
+  case "$1" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  return 0
+}
+
+fm_session_pid_alive() {  # <value>
+  fm_session_pid_valid "$1" || return 1
+  kill -0 "$1" 2>/dev/null
+}
+
+fm_session_pid_identity() {  # <value>
+  fm_session_pid_valid "$1" || return 1
+  if ! declare -F fm_pid_identity >/dev/null 2>&1; then
+    # shellcheck source=bin/fm-wake-lib.sh
+    . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-wake-lib.sh"
+  fi
+  fm_pid_identity "$1"
 }
 
 # --- trusted same-session identity -------------------------------------------
@@ -327,6 +358,49 @@ _fm_session_lock_owner_pids() {  # <ancestry-pids>
   printf '%s\n' "$parent"
 }
 
+# An agy primary's detached rewaker (bin/fm-agy-rewake.sh) runs the supervision
+# host outside agy's process ancestry, so in a config/agy-async home it hands the
+# host the lock owner its Stop hook verified (FM_AGY_SESSION_OWNER_PID and
+# FM_AGY_SESSION_OWNER_IDENTITY) plus the per-registration delegate secret the
+# owner minted into the 0600 channel file state/.agy-rewake-channel. The pid and
+# identity are discoverable by any local process, so they never suffice alone:
+# the secret travels on file descriptor 8, never in the environment, and only
+# fm_session_lock_agy_delegate_adopt reads it, into an unexported variable that
+# a caller's environment cannot preset.
+FM_AGY_DELEGATE_SECRET=
+export -n FM_AGY_DELEGATE_SECRET 2>/dev/null || true
+fm_session_lock_agy_delegate_adopt() {
+  FM_AGY_DELEGATE_SECRET=
+  [ -n "${FM_AGY_SESSION_OWNER_PID:-}" ] || return 0
+  { IFS= read -r FM_AGY_DELEGATE_SECRET <&8; } 2>/dev/null || FM_AGY_DELEGATE_SECRET=
+  exec 8<&-
+  return 0
+}
+
+# True only when the home of state dir $1 has config/agy-async, the adopted
+# secret is non-empty and equals the channel file's delegate_secret, the channel
+# names lock pid $2, the owner env names exactly that pid, it is still a live
+# process named agy, and its identity (fm_session_pid_identity) is unchanged.
+# A dead, reused, or replaced owner, a missing or foreign channel, a rotated
+# secret, or a home without config/agy-async fails closed, leaving ownership to
+# the ancestry test below.
+fm_session_lock_agy_delegate() {  # <state> <lock-pid>
+  local state=$1 lock_pid=$2 pid=${FM_AGY_SESSION_OWNER_PID:-} identity=${FM_AGY_SESSION_OWNER_IDENTITY:-}
+  local config channel recorded
+  config=${FM_CONFIG_OVERRIDE:-${FM_HOME:-${state%/*}}/config}
+  [ -e "$config/agy-async" ] || return 1
+  [ -n "$FM_AGY_DELEGATE_SECRET" ] && [ -n "$pid" ] && [ -n "$identity" ] && [ "$pid" = "$lock_pid" ] || return 1
+  channel=$state/.agy-rewake-channel
+  [ -f "$channel" ] && [ ! -L "$channel" ] && [ -O "$channel" ] || return 1
+  recorded=$(awk -F= '$1 == "lock_pid" { sub(/^[^=]*=/, ""); print; exit }' "$channel" 2>/dev/null)
+  [ "$recorded" = "$lock_pid" ] || return 1
+  recorded=$(awk -F= '$1 == "delegate_secret" { sub(/^[^=]*=/, ""); print; exit }' "$channel" 2>/dev/null)
+  [ -n "$recorded" ] && [ "$recorded" = "$FM_AGY_DELEGATE_SECRET" ] || return 1
+  fm_harness_pid_alive "$pid" || return 1
+  [ "$(basename -- "$FM_PROC_COMM")" = agy ] || return 1
+  [ "$(fm_session_pid_identity "$pid" 2>/dev/null)" = "$identity" ]
+}
+
 # True when state dir $1 holds a session lock that this process's session owns:
 # the recorded pid is ANY harness ancestor of the current process, or the lock
 # was recorded by this same trusted Claude session and its recorded pid is still
@@ -342,9 +416,8 @@ _fm_session_lock_owner_pids() {  # <ancestry-pids>
 fm_session_lock_owned_by_self() {
   local state=$1 lock_pid pids pid
   lock_pid=$(cat "$state/.lock" 2>/dev/null || true)
-  case "$lock_pid" in
-    ''|*[!0-9]*) return 1 ;;
-  esac
+  fm_session_pid_valid "$lock_pid" || return 1
+  fm_session_lock_agy_delegate "$state" "$lock_pid" && return 0
   pids=$(fm_harness_ancestry_pids) || return 1
   if fm_session_lock_requires_native_id "$state"; then
     fm_session_lock_same_session "$state" "$pids" || return 1

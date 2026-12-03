@@ -73,7 +73,7 @@ The host's header owns the output contract they read.
 | DSH | the native primary plugin, `.dsh/fm-primary.mjs`, which starts its next park after the turn that handles a close | the plugin's `watcher` follow-up |
 | Grok | the model's tracked background call, rendered as `bin/fm-supervision-host.sh park` at session start | the background task's completion notification |
 | Codex | the foreground checkpoint, `bin/fm-watch-checkpoint.sh`, in the watcher's place | the checkpoint's own output |
-| Antigravity (`agy`) | the Stop-hook park, `bin/fm-turnend-guard-agy.sh` | the park's `watcher` follow-up |
+| Antigravity (`agy`) | [the Stop hook](supervision-protocols/agy.md) | the park follow-up or opt-in rewaker message |
 
 Hook, extension, and checkpoint owners and the OpenCode plugin pass their harness as the primary pin.
 Grok's model-owned call and the DSH plugin rely on primary detection.

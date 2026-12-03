@@ -237,7 +237,13 @@ repair_line() {
       printf '%s%s%s%s\n' "$prefix" 'watcher supervision is owned by the stop-hook park: the park runs ' "$cursor_park" ' in the foreground and holds the turn open, so restore that same command for this home (restart cursor-agent if the stop hook is not loaded) instead of starting a background arm.'
       ;;
     agy)
-      if [ -n "$HOST_SNIPPET" ]; then
+      if [ -e "$CONFIG/agy-async" ]; then
+        if [ -n "$HOST_SNIPPET" ]; then
+          printf '%s%s\n' "$prefix" 'supervision is owned by the Stop hook (.agents/hooks.json -> bin/fm-turnend-guard-agy.sh running the supervision host); inspect the hook registration and supervision host startup path before ending the turn.'
+        else
+          printf '%s%s\n' "$prefix" 'watcher supervision is owned by the Stop hook (.agents/hooks.json -> bin/fm-turnend-guard-agy.sh); inspect the hook registration and watcher startup path before ending the turn.'
+        fi
+      elif [ -n "$HOST_SNIPPET" ]; then
         printf '%s%s\n' "$prefix" 'supervision is owned by the Stop-hook park (.agents/hooks.json -> bin/fm-turnend-guard-agy.sh running the supervision host); inspect the hook registration and supervision host startup path before ending the turn.'
       else
         printf '%s%s\n' "$prefix" 'watcher supervision is owned by the Stop-hook park (.agents/hooks.json -> bin/fm-turnend-guard-agy.sh); inspect the hook registration and watcher startup path before ending the turn.'
@@ -273,7 +279,11 @@ ordinary_wake_line() {
       printf '%s\n' '- Ordinary wake: the stop-hook park (bin/fm-turnend-guard-cursor.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.'
       ;;
     agy)
-      printf '%s\n' '- Ordinary wake: the Stop-hook park (bin/fm-turnend-guard-agy.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.'
+      if [ -e "$CONFIG/agy-async" ]; then
+        printf '%s\n' '- Ordinary wake: the Stop hook (bin/fm-turnend-guard-agy.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.'
+      else
+        printf '%s\n' '- Ordinary wake: the Stop-hook park (bin/fm-turnend-guard-agy.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.'
+      fi
       ;;
     *)
       printf '%s\n' '- Ordinary wake: follow the continuation in the harness protocol below; do not use shell &.'
