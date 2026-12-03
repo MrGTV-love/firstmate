@@ -43,6 +43,7 @@ fm-muse-harness.test.sh
 fm-omp-harness-extensions.test.sh
 fm-omp-harness-watch.test.sh
 fm-omp-harness.test.sh
+fm-omp-non-supervisor.test.sh
 fm-operational-input.test.sh
 fm-pi-primary-types.test.sh
 fm-project-mode.test.sh
