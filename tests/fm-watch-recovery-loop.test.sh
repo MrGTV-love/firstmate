@@ -267,6 +267,65 @@ test_recovery_step_presents_a_queued_result_first() {
   pass "a watcher resuming at the recovery step presents its queued result by name"
 }
 
+# T4: no append may commit between the recovery step's last look at the queue and
+# its generic announcement. The queue holds one already-surfaced memory row, so
+# nothing is claimable. The poll loop reads that row's surfaced marker once before
+# the recovery step does; a `cat` shim starts a competing append during the second
+# read and records whether it committed.
+test_recovery_announcement_excludes_a_concurrent_append() {
+  local dir home state fakebin out child rc=0 real_cat
+  dir=$(make_case recovery-concurrent-append)
+  home="$dir/home"
+  state="$dir/state"
+  fakebin="$dir/fakebin"
+  out="$dir/watch.out"
+  mkdir -p "$home/data"
+  printf '9999999999\n' > "$state/.memory-health-next"
+  append_wake "$state" check memory-health:early 'check: memory-health fixture early' \
+    || fail "could not queue the fixture row"
+  cut -f2 "$state/.wake-queue" > "$state/.seen-memory-health"
+  printf 'pending:downtime:concurrent-append.fixture\n' > "$state/.watcher-down"
+  printf '8\n' > "$state/.prelude-progress"
+  real_cat=$(command -v cat)
+  cat > "$fakebin/cat" <<SH
+#!/usr/bin/env bash
+if [ "\$*" = "$state/.seen-memory-health" ] && [ ! -e "$dir/loop.read" ]; then
+  : > "$dir/loop.read"
+elif [ "\$*" = "$state/.seen-memory-health" ] && [ ! -e "$dir/appender.started" ]; then
+  : > "$dir/appender.started"
+  (
+    FM_STATE_OVERRIDE="$state" bash -c '. "\$1" && fm_wake_append check memory-health:late "check: memory-health fixture late"' \\
+      _ "$ROOT/bin/fm-wake-lib.sh" && : > "$dir/appender.done"
+  ) </dev/null >/dev/null 2>&1 &
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [ ! -e "$dir/appender.done" ] || { : > "$dir/appender.early"; break; }
+    sleep 0.1
+  done
+fi
+exec "$real_cat" "\$@"
+SH
+  chmod +x "$fakebin/cat"
+  PATH="$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_HOME_SUMMARY_INTERVAL=999999 FM_OPEN_LOOPS_INTERVAL=999999 \
+    FM_SECONDMATE_LIVENESS_SECS=999999 FM_IDLE_REAP_INTERVAL=0 \
+    FM_TYPESAFE_HEALTH_INTERVAL=0 \
+    "$WATCH" > "$out" 2>&1 &
+  child=$!
+  fm_test_wait_until --while-alive "$child" --cycles 5 "$(watch_polls_file "$state" "$child")" \
+    -- grep -q '^check: rearm-resurface' "$out" \
+    || { kill -TERM "$child" 2>/dev/null || true; fail "the watcher did not announce recovery for unclaimable work: $(cat "$out")"; }
+  wait "$child" || rc=$?
+  [ "$rc" -eq 0 ] || fail "the recovering watcher stopped with an error"
+  [ -e "$dir/appender.started" ] || fail "the competing append never started"
+  [ ! -e "$dir/appender.early" ] \
+    || fail "an append committed between the recovery look and its generic announcement"
+  fm_test_wait_until --progress-file "$dir/appender.done" -- test -e "$dir/appender.done" \
+    || fail "the competing append did not commit after the announcement"
+  pass "the recovery announcement excludes a concurrent append"
+}
+
 test_handling_successor_does_not_go_blind
 test_unacknowledged_recovery_is_announced_once_per_generation
 test_recovery_step_presents_a_queued_result_first
+test_recovery_announcement_excludes_a_concurrent_append

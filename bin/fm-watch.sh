@@ -2333,7 +2333,7 @@ procevent_surfaced_marker() {  # <queue-key>
   printf '%s/.seen-procevent-%s' "$STATE" "$(printf '%s' "$1" | LC_ALL=C od -An -tx1 | tr -d ' \n')"
 }
 
-procevent_surface_after_output() {
+queue_locked_after_output() {
   local output_status=$1 key marker tmp status=0
   if [ "$output_status" -eq 0 ]; then
     for key in $PROCEVENT_SURFACED; do
@@ -2349,12 +2349,20 @@ procevent_surface_after_output() {
   return "$status"
 }
 
+PROCEVENT_SURFACED=
 procevent_surface_queued() {
-  local key reason captured="" stranded="" unstarted=""
-  PROCEVENT_SURFACED=
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   signal_phase_flush
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  procevent_surface_locked
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+}
+
+# Called with the queue lock held. Returns with it still held when no row is
+# claimed, and wakes under it when one is.
+procevent_surface_locked() {
+  local key reason captured="" stranded="" unstarted=""
+  PROCEVENT_SURFACED=
   while IFS= read -r key; do
     case "$key" in procevent:*) ;; *) continue ;; esac
     [ -e "$(procevent_surfaced_marker "$key")" ] && continue
@@ -2369,10 +2377,7 @@ procevent_surface_queued() {
       *) captured="$captured $key" ;;
     esac
   done < <(fm_wake_queued_keys_locked check)
-  if [ -z "$PROCEVENT_SURFACED" ]; then
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-    return 0
-  fi
+  [ -n "$PROCEVENT_SURFACED" ] || return 0
   reason="check:"
   [ -z "$captured" ] || reason="$reason process-event result captured:$captured"
   if [ -n "$stranded" ]; then
@@ -2384,7 +2389,7 @@ procevent_surface_queued() {
     reason="$reason process-event source failed to start:$unstarted"
   fi
   # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
-  FM_WAKE_POST_OUTPUT_ACTION=procevent_surface_after_output
+  FM_WAKE_POST_OUTPUT_ACTION=queue_locked_after_output
   wake "$reason"
 }
 
@@ -3564,31 +3569,36 @@ memory_health_tick() {
 # of waking again. The marker keeps only still-queued sequence numbers.
 MEMORY_HEALTH_SURFACED=
 memory_health_surface() {
-  local rows reason
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 1
-  rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" && $4 ~ /^memory-health/ { print $2 "\t" $5 }' "$FM_WAKE_QUEUE")
+  memory_health_surface_locked
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+}
+
+# Called with the queue lock held. Returns with it still held when no row is
+# claimed, and releases it before waking when one is.
+memory_health_surface_locked() {
+  local rows reason
+  rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" && $4 ~ /^memory-health/ { print $2 "\t" $5 }' "$FM_WAKE_QUEUE")
   [ -n "$rows" ] || return 0
   reason=$(seen="$(cat "$STATE/.seen-memory-health" 2>/dev/null || true)" awk -F '\t' '
     BEGIN { n = split(ENVIRON["seen"], list, "\n"); for (i = 1; i <= n; i++) done[list[i]] }
     !($1 in done) { printf "%s%s", sep, $2; sep = "; " }' <<<"$rows")
   [ -n "$reason" ] || return 0
   MEMORY_HEALTH_SURFACED=$(cut -f1 <<<"$rows")
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
   FM_WAKE_POST_OUTPUT_ACTION=memory_health_after_output
   wake "$reason"
 }
 
 # Present every queued row this watcher can still name by its own reason. The
-# recovery step calls this before it announces, so work that a producer appended
-# after its own presentation step ran in this pass - the detached memory probe is
-# that case - still reaches its owner instead of being replaced by the generic
-# recovery wake. A row no presenter here claims falls through to that wake. A
-# new queue presenter joins this list; it is the only place it must be added.
+# caller holds the queue lock, so no append can commit between this look and
+# whatever the caller announces under the same hold. A new queue presenter joins
+# this list; it is the only place it must be added.
 present_queued_rows() {
-  procevent_surface_queued
-  memory_health_surface
+  procevent_surface_locked
+  memory_health_surface_locked
 }
 
 memory_health_after_output() {
@@ -3955,8 +3965,12 @@ resurface_after_downtime() {
   # own reason and exited before the row was ever presented by name, which is
   # the failure CI reported for the memory alarm. Only work no presenter can
   # claim reaches the recovery wake below.
+  signal_phase_flush
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 1
   present_queued_rows
   WATCHER_RECOVERY_PENDING=1
+  # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
+  FM_WAKE_POST_OUTPUT_ACTION=queue_locked_after_output
   wake "check: rearm-resurface"
 }
 
@@ -4452,7 +4466,7 @@ signal_grace_linger() {
 signal_phase() {
   local reason pending files sf sig f file_reason surface_end surface_ident signal_actionable signal_commit_error
   local signal_append=fm_wake_append
-  if [ "$FM_WAKE_POST_OUTPUT_ACTION" = procevent_surface_after_output ]; then
+  if [ "$FM_WAKE_POST_OUTPUT_ACTION" = queue_locked_after_output ]; then
     signal_append=fm_wake_append_locked
   fi
   # On the first changed signal, linger one grace period and re-scan before
