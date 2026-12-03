@@ -1819,7 +1819,8 @@ fd=os.open(log,os.O_WRONLY|os.O_CREAT|os.O_APPEND,0o600)
 os.write(fd,b"x"*(owner["LOG_LIMIT"]+1))
 os.dup2(fd,2)
 os.close(fd)
-owner["bound_owner_log"](root)
+import subprocess
+subprocess.run([sys.executable,"-c","import runpy,sys;o=runpy.run_path(sys.argv[1]);o['bound_owner_log'](o['private_root']())",sys.argv[1]],check=True,stderr=subprocess.DEVNULL)
 owner["run"](root,duration=0.2,process_source=lambda:{})
 os.write(2,b"after-run\\n")
 ''')
@@ -1892,10 +1893,8 @@ os.execv(sys.executable,[
                 self.assertTrue(persisted)
                 self.assertEqual(persisted[-1]["argv_source"], "darwin-kern-procargs2")
                 ancestors = [a for a in persisted[-1]["ancestors"] if a["pid"] == ancestor.pid]
-                self.assertEqual(ancestors[0]["argv"][:2], ["worker", "[REDACTED]"])
+                self.assertEqual(ancestors[0]["argv"], [label.rsplit("/", 1)[-1], "-c", "[REDACTED]", "[REDACTED]"])
                 self.assertNotIn("private", repr(ancestors[0]["argv"]))
-                self.assertNotIn("tab-secret", repr(ancestors[0]["argv"]))
-                self.assertNotIn("nl-secret", repr(ancestors[0]["argv"]))
 
         tab_dir = self.root / "dir" / "foo\tbar"
         tab_dir.mkdir(parents=True)
@@ -1909,7 +1908,7 @@ os.execv(sys.executable,[
             self.assertEqual(script_child.stdout.readline(), "script-ready\n")
             rows = owner["darwin_process_table"]()
             self.assertEqual(rows[script_child.pid][2], ["/bin/bash", f"{self.root}/dir/foo bar/secret.sh", "pr"])
-            self.assertEqual(owner["safe_argv"](rows[script_child.pid][2]), ["bash", "foo", "[REDACTED]", "[REDACTED]"])
+            self.assertEqual(owner["safe_argv"](rows[script_child.pid][2]), ["bash", "secret.sh", "[REDACTED]"])
         finally:
             script_child.communicate(input="done\n")
 

@@ -305,12 +305,14 @@ def _trim_owner_log_locked(root):
                 current = os.lstat(log_path)
                 if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
                     raise RuntimeError("unsafe observer state file")
-                os.replace(temporary, log_path)
                 with open_private(root / "owner-log.rotated") as rotated:
-                    entries = rotated.read().split()[-31:] + [f"{opened.st_dev}:{opened.st_ino}"]
+                    entries = rotated.read().split()[-31:] + [file_identity(opened)]
                     rotated.seek(0)
                     rotated.truncate()
                     rotated.write("\n".join(entries) + "\n")
+                    rotated.flush()
+                    os.fsync(rotated.fileno())
+                os.replace(temporary, log_path)
                 if stderr_linked:
                     os.dup2(new, 2)
                 while late := os.pread(old, LOG_LIMIT, cut):
@@ -323,6 +325,13 @@ def _trim_owner_log_locked(root):
         os.close(old)
 
 
+def file_identity(st):
+    born = getattr(st, "st_birthtime_ns", None)
+    if born is None:
+        born = int(getattr(st, "st_birthtime", 0) * 1e9)
+    return f"{st.st_dev}:{st.st_ino}:{born}"
+
+
 def _stderr_is_owner_log(root):
     try:
         fd2 = os.fstat(2)
@@ -331,8 +340,10 @@ def _stderr_is_owner_log(root):
         current = os.lstat(root / "owner.log")
         if (current.st_dev, current.st_ino) == (fd2.st_dev, fd2.st_ino):
             return True
+        if fd2.st_nlink:
+            return False
         with open_private(root / "owner-log.rotated") as rotated:
-            return f"{fd2.st_dev}:{fd2.st_ino}" in rotated.read().split()
+            return file_identity(fd2) in rotated.read().split()
     except OSError:
         return False
 
@@ -541,13 +552,7 @@ def safe_argv(argv):
     name, flags, script = executable(argv, split_whitespace=not native)
     if not name:
         return []
-
-    def extra(value):
-        return split_label(value)[1] if not native or " " in value.strip() else 0
-
-    name_extra = extra(argv[0])
-    if name_extra and native:
-        name = split_label(argv[0])[0]
+    name_extra = 0 if native else split_label(argv[0])[1]
     if name_extra or not native and argv[0] != argv[0].strip():
         return [name, *["[REDACTED]"] * (name_extra + len(argv) - 1)]
     result = [name, *flags]
@@ -556,9 +561,7 @@ def safe_argv(argv):
     script_padded = False
     if script:
         script_padded = not native and argv[start] != argv[start].strip()
-        script_extra = extra(argv[start])
-        if script_extra and native:
-            script = split_label(argv[start])[0]
+        script_extra = 0 if native else split_label(argv[start])[1]
         result += [script, *["[REDACTED]"] * script_extra]
         start += 1
     command_prefix = not (script_extra or script_padded) and (script or name) in ("gh", "gh-axi")
