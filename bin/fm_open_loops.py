@@ -8,6 +8,7 @@ import fcntl
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -38,6 +39,7 @@ RED_CONCLUSIONS = {"failure", "timed_out", "cancelled", "action_required", "star
 GITHUB_PR = re.compile(r"https://github[.]com/([^/]+/[^/]+)/pull/(\d+)")
 DAY_SECONDS = int(dt.timedelta(days=1).total_seconds())  # policy: longest deferral, unseen-row retention
 RECEIPT_SECONDS = int(dt.timedelta(hours=4).total_seconds())  # policy: current-turn receipt answer bound
+DEFAULT_HOME_INPUT_MAX_AGE = 360  # seconds state/.home-input.json remains usable by --heartbeat (over HOME_SUMMARY_INTERVAL = 300s)
 RECORD_NAME = re.compile(r"[0-9]+[.]msg")
 # A return-pending record holds three short lines (spawn_gen=, slot=, child=); a linked one is
 # read only up to this many bytes, and a longer target gives no evidence.
@@ -113,6 +115,148 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def home_input_max_age():
+    raw = os.environ.get("FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE", "").strip()
+    if raw and re.fullmatch(r"[0-9]+", raw):
+        return int(raw)
+    return DEFAULT_HOME_INPUT_MAX_AGE
+
+
+def live_task_generations(state):
+    """Map each live state/*.meta task to its spawn_gen; None when any cannot be identified."""
+    generations = {}
+    try:
+        for meta in state.iterdir():
+            if meta.name.startswith(".") or not meta.name.endswith(".meta"):
+                continue
+            if not stat.S_ISREG(os.lstat(meta).st_mode):
+                return None
+            generations[meta.name[:-len(".meta")]] = Collector.spawn_gen(meta)
+    except (OSError, ValueError):
+        return None
+    return generations
+
+
+def _opt(value, kind):
+    return value is None or isinstance(value, kind)
+
+
+def _opt_list(value, check):
+    return value is None or (isinstance(value, list) and all(check(item) for item in value))
+
+
+def _valid_cached_record(record):
+    if not isinstance(record, dict) or not isinstance(record.get("structured"), bool):
+        return False
+    if not record["structured"]:
+        return _opt(record.get("raw"), str) and _opt(record.get("state"), str)
+    since = record.get("since")
+    return (isinstance(record.get("id"), str) and bool(record["id"])
+            and isinstance(record.get("state"), str)
+            and all(_opt(record.get(key), str) for key in (
+                "hold_kind", "hold_bucket", "hold_set", "hold_reason", "hold_until", "pr_url", "title"))
+            and all(_opt(record.get(key), bool) for key in ("requires_child_metadata", "captain_drop"))
+            and (since is None or (not isinstance(since, bool) and isinstance(since, (int, float, str))
+                                   and (not isinstance(since, float) or math.isfinite(since))))
+            and _opt_list(record.get("unresolved_blocker_ids"), lambda x: isinstance(x, str) and bool(x))
+            and _opt_list(record.get("links"), lambda x: isinstance(x, str))
+            and _opt_list(record.get("body_lines"), lambda x: isinstance(x, str)))
+
+
+def _valid_cached_task(task):
+    if not isinstance(task, dict) or not isinstance(task.get("id"), str) or not task["id"] \
+            or not isinstance(task.get("kind"), str):
+        return False
+    if not all(_opt(task.get(key), str) for key in ("project", "branch", "backend", "spawn_gen")):
+        return False
+    remote = task.get("remote")
+    if remote is not None and not (isinstance(remote, dict) and isinstance(remote.get("host"), str)
+                                   and isinstance(remote.get("root"), str)):
+        return False
+    shapes = (("current_state", (("state", str), ("source", str), ("detail", str))),
+              ("endpoint", (("exists", bool), ("agent_alive", str), ("target", str))),
+              ("pr", (("url", str), ("source", str), ("head", str))))
+    for name, fields in shapes:
+        section = task.get(name)
+        if not isinstance(section, dict) or not all(_opt(section.get(k), t) for k, t in fields):
+            return False
+    paths = task.get("paths")
+    if not isinstance(paths, dict) or not isinstance(paths.get("worktree"), dict):
+        return False
+    worktree = paths["worktree"]
+    if not _opt(worktree.get("path"), str) or not _opt(worktree.get("present"), bool):
+        return False
+    home = paths.get("home")
+    return home is None or (isinstance(home, dict) and _opt(home.get("path"), str))
+
+
+def _valid_cached_snapshot_shapes(snap):
+    backlog, tasks = snap.get("backlog"), snap.get("tasks")
+    return (isinstance(backlog, dict) and isinstance(backlog.get("records"), list)
+            and all(_valid_cached_record(record) for record in backlog["records"])
+            and isinstance(tasks, list) and all(_valid_cached_task(task) for task in tasks))
+
+
+def try_read_cached_home_input(state, data, home, now, max_age):
+    """Read and validate state/.home-input.json when fresh for this home; return None on any miss."""
+    path = state / ".home-input.json"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            fd = None
+            snap = json.load(stream)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if not isinstance(snap, dict) or snap.get("schema") != "fm-fleet-home-input.v1":
+        return None
+    fm_home = snap.get("fm_home")
+    if not isinstance(fm_home, str) or not fm_home:
+        return None
+    try:
+        if Path(fm_home).resolve() != home.resolve():
+            return None
+    except (OSError, ValueError, RuntimeError):
+        return None
+    generated_epoch = snap.get("generated_epoch")
+    if type(generated_epoch) is not int:
+        return None
+    age = now - generated_epoch
+    if age < 0 or age > max_age:
+        return None
+    backlog = snap.get("backlog")
+    tasks = snap.get("tasks")
+    if not isinstance(backlog, dict) or not isinstance(backlog.get("present"), bool) \
+            or (not backlog["present"] and (data / "backlog.md").exists()) \
+            or not isinstance(backlog.get("records"), list):
+        return None
+    if not _valid_cached_snapshot_shapes(snap):
+        return None
+    backlog_path = backlog.get("path")
+    if not isinstance(backlog_path, str) or not backlog_path:
+        return None
+    try:
+        if Path(backlog_path).resolve() != (data / "backlog.md").resolve():
+            return None
+    except (OSError, ValueError, RuntimeError):
+        return None
+    generations = live_task_generations(state)
+    if generations is None or len(generations) != len(tasks) \
+            or generations != {task["id"]: task.get("spawn_gen") or "" for task in tasks}:
+        return None
+    return snap
+
+
 COMPACT_DURATION = re.compile(r"^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
 AXI_ACTIVE_STEPS_HEADER = re.compile(r"^(\s*)active_steps\[\d+\]\{([^}]*)\}:\s*$")
 AXI_LAST_ACTIVITY = re.compile(r"^(?:quiet\s+)?([0-9dhms]+)\s+ago(?::\s*.*)?$")
@@ -180,9 +324,12 @@ def parse_axi_active_steps(toon_text):
 
 
 class Collector:
-    def __init__(self, home, now):
+    def __init__(self, home, now, heartbeat=False):
         self.home = Path(home).resolve()
         self.now = now
+        self.heartbeat = bool(heartbeat)
+        self.home_input_source = "fresh" if self.heartbeat else None
+        self.home_input_generated_epoch = None
         self.fixed_now = "FM_OPEN_LOOPS_NOW" in os.environ
         self.state = Path(os.environ.get("FM_STATE_OVERRIDE") or self.home / "state")
         self.data = Path(os.environ.get("FM_DATA_OVERRIDE") or self.home / "data")
@@ -400,18 +547,48 @@ class Collector:
     def read_state_inventory(self):
         self.state_files = sorted(self.state.iterdir())
 
-    def read_snapshot(self):
-        snap = json.loads(self.run([BIN / "fm-fleet-snapshot.sh", "--home-input"]))
-        if snap.get("schema") != "fm-fleet-home-input.v1":
-            raise ValueError("unsupported fleet snapshot")
-        self.direct_reports = snap["tasks"]
-        self.tasks = [t for t in self.direct_reports if t["kind"] != "secondmate"]
-        self.backlog = [r for r in snap["backlog"]["records"] if r.get("structured")]
+    def _consume_snapshot(self, snap, cached=False):
+        if cached and not _valid_cached_snapshot_shapes(snap):
+            raise ValueError("malformed cached home input")
+        direct_reports = snap["tasks"]
+        tasks = [t for t in direct_reports if t["kind"] != "secondmate"]
+        records = snap["backlog"]["records"]
+        backlog = [r for r in records if r.get("structured")]
         if snap["backlog"].get("present") is False:
             raise ValueError("backlog is unavailable")
-        for record in snap["backlog"]["records"]:
-            if not record.get("structured") and record.get("state") != "done":
-                self.degraded.append("unstructured backlog row: " + str(record.get("raw", ""))[:100])
+        for record in backlog:
+            _ = record["id"], record["state"]
+        for task in tasks:
+            _ = task["pr"].get("url"), task["paths"]["worktree"].get("path")
+        unstructured = [
+            "unstructured backlog row: " + str(record.get("raw", ""))[:100]
+            for record in records
+            if not record.get("structured") and record.get("state") != "done"
+        ]
+        self.direct_reports = direct_reports
+        self.tasks = tasks
+        self.backlog = backlog
+        self.degraded.extend(unstructured)
+
+    def read_snapshot(self):
+        if self.heartbeat:
+            snap = try_read_cached_home_input(self.state, self.data, self.home, self.now, home_input_max_age())
+            if snap is not None:
+                try:
+                    self._consume_snapshot(snap, cached=True)
+                    self.home_input_source = "cached"
+                    self.home_input_generated_epoch = snap["generated_epoch"]
+                    return
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    pass
+            self.home_input_source = "fresh"
+            self.home_input_generated_epoch = None
+        snap = json.loads(self.run([BIN / "fm-fleet-snapshot.sh", "--home-input"]))
+        if not isinstance(snap, dict) or snap.get("schema") != "fm-fleet-home-input.v1":
+            raise ValueError("unsupported fleet snapshot")
+        if self.heartbeat and type(snap.get("generated_epoch")) is int:
+            self.home_input_generated_epoch = snap["generated_epoch"]
+        self._consume_snapshot(snap)
 
     def reply_records(self, task_id):
         if self.reply_by_task is None:
@@ -452,7 +629,7 @@ class Collector:
         if task.get("remote"):
             output = self.run([BIN / "fm-on.sh", task["id"], "fm-fleet-snapshot.sh", "--contribution-input"])
         else:
-            home = task.get("paths", {}).get("home", {}).get("path")
+            home = (task["paths"].get("home") or {}).get("path")
             if not home:
                 raise ValueError("secondmate home is unavailable")
             env = dict(self.env, FM_HOME=home)
@@ -611,7 +788,7 @@ class Collector:
             task["endpoint"]["agent_alive"] = alive
             if (task["current_state"].get("state") == "unknown" and not stopped
                     and not (alive in ("dead", "missing")
-                             and task["current_state"].get("detail", "").startswith("backend target gone:"))):
+                             and (task["current_state"].get("detail") or "").startswith("backend target gone:"))):
                 self.degraded.append("worker current state " + task["id"] + ": "
                                      + (task["current_state"].get("detail") or "observation unavailable"))
             if not stopped and (task["endpoint"].get("exists") is False or alive in ("dead", "missing")):
@@ -1585,6 +1762,9 @@ class Collector:
         report = dict(schema="fm-open-loops.v1", generated_epoch=self.stale_generated or self.now,
                       home=str(self.home), complete=not self.degraded and not self.stale_reason,
                       rows=rows)
+        if self.heartbeat and self.home_input_source is not None:
+            report["home_input_source"] = self.home_input_source
+            report["home_input_generated_epoch"] = self.home_input_generated_epoch
         if self.stale_reason:
             report.update(stale=True, stale_reason=self.stale_reason,
                           stale_until_epoch=self.quota_reset())
@@ -2759,7 +2939,7 @@ def main():
         except (BlockingIOError, PermissionError):
             os.close(lock_fd)
             return 0
-        collector = Collector(home, now)
+        collector = Collector(home, now, heartbeat=bool(args.heartbeat and not args.check_in))
     except (OSError, ValueError) as error:
         print("error: " + json.dumps(str(error)))
         return 1
