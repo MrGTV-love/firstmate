@@ -138,6 +138,21 @@ def atomic_json(path, value):
 
 
 PRESET_SKILL_IDS = {"skill-filesystem", "tool-skill", "skill-search"}
+PRESET_BACKUP_SUFFIX = ".fm-orig"
+
+
+def restore_preset_skills(profile_node_modules):
+    """Restore preset files saved by disable_preset_skills; return the number restored."""
+    if not profile_node_modules.is_dir():
+        return 0
+    restored = 0
+    for backup in profile_node_modules.rglob("agent.cordis.yml" + PRESET_BACKUP_SUFFIX):
+        if backup.is_symlink() or not backup.is_file():
+            continue
+        target = backup.with_name("agent.cordis.yml")
+        backup.replace(target)
+        restored += 1
+    return restored
 
 
 def disable_preset_skills(profile_node_modules):
@@ -177,6 +192,9 @@ def disable_preset_skills(profile_node_modules):
                         changed = True
             i += 1
         if changed:
+            backup = yml_path.with_name(yml_path.name + PRESET_BACKUP_SUFFIX)
+            if not backup.exists():
+                backup.write_text(text, encoding="utf-8")
             tmp = yml_path.with_name(yml_path.name + f".tmp.{os.getpid()}")
             try:
                 tmp.write_text("".join(out), encoding="utf-8")
@@ -541,13 +559,20 @@ def resume(args, primary_root=None, skill_picker=None):
     effort = "" if effort in ("", "default") else effort
     if (binding.get("model"), binding.get("effort"), binding["cwd"]) != (model, effort, str(Path(cwd).resolve())):
         return
-    if bool(binding.get("skill_picker_enabled")) != bool(skill_picker):
-        return
     path = session_path(binding)
     if path is None:
         return
     session = resume_target(path)
     root = Path(binding["root"])
+    was_enabled = bool(binding.get("skill_picker_enabled"))
+    if not was_enabled and skill_picker:
+        disable_preset_skills(root / "dsh" / "profiles" / "dsh-tui" / "node_modules")
+    elif was_enabled and not skill_picker:
+        if restore_preset_skills(root / "dsh" / "profiles" / "dsh-tui" / "node_modules") == 0:
+            return
+        binding.pop("skill_picker", None)
+    binding["skill_picker_enabled"] = bool(skill_picker)
+    atomic_json(Path(state) / f"{task}.dsh-session", binding)
     if primary_root is not None:
         primary_root = str(Path(primary_root).resolve())
         if not (Path(primary_root) / ".dsh" / "fm-primary.mjs").is_file():

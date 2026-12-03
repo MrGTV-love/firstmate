@@ -158,8 +158,9 @@ export function apply(ctx, config = {}) {
 
     let prompt = rawPrompt;
     let forceDegraded = '';
-    if (/^FIRSTMATE_OP:\s*v1\s+launch-brief\b/.test(rawPrompt.trimStart())) {
-      const reduced = await reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, rawPrompt);
+    const decodedPrompt = rawPrompt.replace(/^[\s\u2063]+/, '');
+    if (/^FIRSTMATE_OP:\s*v1\s+launch-brief\b/.test(decodedPrompt)) {
+      const reduced = await reduceLaunchBrief(fmRoot, configDir, stateDir, workerKind, decodedPrompt);
       if (reduced.ok) {
         prompt = reduced.text;
       } else {
@@ -194,19 +195,24 @@ export function apply(ctx, config = {}) {
     const env = { ...process.env, FM_HOME: fmHome, FM_CONFIG_OVERRIDE: configDir };
     const input = JSON.stringify({ prompt, assistant_summary: '' });
 
+    const degraded = () => {
+      const notice = '<skill-picker-notice status="degraded">\nSkill selection failed for this turn and native skill discovery is disabled. Proceed without selected skills and tell the operator if a skill was expected.\n</skill-picker-notice>';
+      return { kind: 'enter', messages: [frozenSkillMessage(notice), ...decision.messages] };
+    };
     try {
       const res = await runPickerImpl(fmRoot, args, input, env);
       if (res.code === 2) {
         const notice = '<skill-picker-notice status="conflict">\nSkill selection did not run for this turn: its turn id was already used for a different request. Check which skills apply before you act.\n</skill-picker-notice>';
         return { kind: 'enter', messages: [frozenSkillMessage(notice), ...decision.messages] };
       }
-      if (res.code !== 0 || !res.stdout.trim()) return decision;
+      if (res.code !== 0 || !res.stdout.trim()) return degraded();
       const parsed = JSON.parse(res.stdout);
-      const rendered = typeof parsed?.rendered_context === 'string' ? parsed.rendered_context : '';
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.rendered_context !== 'string') return degraded();
+      const rendered = parsed.rendered_context;
       if (!rendered) return decision;
       return { kind: 'enter', messages: [frozenSkillMessage(rendered), ...decision.messages] };
     } catch {
-      return decision;
+      return degraded();
     }
   });
 

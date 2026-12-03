@@ -190,7 +190,7 @@ const spyPreStep = spyHandlers.get('agent/pre-step');
 const spyOnEvent = spyHandlers.get('session/event');
 
 const validBrief = [
-  'FIRSTMATE_OP: v1 launch-brief',
+  '\u2063FIRSTMATE_OP: v1 launch-brief: ',
   '',
   '# Worker role',
   'PRIVATE_OPERATOR_CONTEXT_DO_NOT_LEAK',
@@ -216,7 +216,7 @@ assert.ok(!spyCalls[0].input.prompt.includes('PRIVATE_OPERATOR_CONTEXT_DO_NOT_LE
 assert.ok(!spyCalls[0].args.includes('--force-privacy-degraded'), 'valid brief extraction must not force degraded');
 assert.ok(spyCalls[0].args.includes('--home') && spyCalls[0].args.includes(opHome), 'must pass --home operatorHome');
 
-const brokenBrief = 'FIRSTMATE_OP: v1 launch-brief\n\nNo task headings at all.\nSECRET_TOKEN_XYZ\n';
+const brokenBrief = '\u2063FIRSTMATE_OP: v1 launch-brief: \n\nNo task headings at all.\nSECRET_TOKEN_XYZ\n';
 await spyPreStep(
   {
     agent: { id: 'dsh-spy-1', session: { header: { origin: 'user', delegationDepth: 0 } } },
@@ -228,6 +228,24 @@ assert.equal(spyCalls.length, 2);
 assert.equal(spyCalls[1].input.prompt, '', 'failed brief extraction must blank prompt');
 const degIdx = spyCalls[1].args.indexOf('--force-privacy-degraded');
 assert.ok(degIdx >= 0 && spyCalls[1].args[degIdx + 1] === 'brief_extract_failed', 'failed brief extraction must force privacy degraded');
+
+// 1g. Picker process failure or invalid output surfaces a degraded notice instead of silently proceeding
+for (const [label, result] of [
+  ['non-zero exit', async () => ({ code: 1, stdout: '', stderr: 'boom' })],
+  ['empty stdout', async () => ({ code: 0, stdout: '', stderr: '' })],
+  ['invalid json', async () => ({ code: 0, stdout: 'not json', stderr: '' })],
+  ['spawn error', async () => { throw new Error('spawn failed'); }],
+]) {
+  const failHandlers = mountPlugin({ stateDir: path.join(stateDir, 'dsh-fail'), _runPicker: result });
+  const failMsg = { id: 'f1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '/tdd go' }] };
+  const failed = await failHandlers.get('agent/pre-step')(
+    { agent: { id: 'dsh-fail-1', session: { header: { origin: 'user', delegationDepth: 0 } } }, messages: [failMsg] },
+    async () => ({ kind: 'enter', messages: [failMsg] })
+  );
+  assert.equal(failed.messages.length, 2, `${label}: must prepend a notice`);
+  assert.ok(failed.messages[0].content[0].text.includes('status="degraded"'), `${label}: degraded notice expected`);
+  assert.equal(failed.messages[1], failMsg, `${label}: original message preserved`);
+}
 
 // 1g. Compaction ordering: compaction/start is ignored; compaction/done completes BEFORE next select starts
 const order = [];
@@ -316,7 +334,7 @@ assert prof_text.count("disabled: true") == 3, f"expected 3 disabled rows, got:\
 assert "keep-me\n  name: '@dsh/keep-me'\n" in prof_text, "unrelated plugin must stay enabled"
 assert mod.disable_preset_skills(tmp_p / "dsh-prof-nm") == 0, "second run must be idempotent"
 
-# 2c. resume() rejects skill_picker_enabled mode mismatch
+# 2c. resume() toggles skill_picker in place
 state_dir = tmp_p / "dsh-resume-state"
 gen_root = state_dir / "task1.dsh" / "gen1"
 sess_dir = gen_root / "dsh" / "sessions" / "p1" / "s1"
@@ -345,26 +363,38 @@ with redirect_stdout(buf):
     mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=sp)
 assert buf.getvalue().strip() == str(gen_root), f"expected resume root, got {buf.getvalue()!r}"
 
-# Toggling skill_picker off refuses resume so caller prepares a fresh pristine generation
+# Toggling skill_picker off restores the saved preset and keeps the session
+nm = gen_root / "dsh" / "profiles" / "dsh-tui" / "node_modules" / "@dsh" / "preset"
+nm.mkdir(parents=True)
+(nm / "agent.cordis.yml").write_text(orig_text, encoding="utf-8")
+assert mod.disable_preset_skills(gen_root / "dsh" / "profiles" / "dsh-tui" / "node_modules") == 1
+assert (nm / "agent.cordis.yml").read_text(encoding="utf-8").count("disabled: true") == 3
 buf2 = io.StringIO()
 with redirect_stdout(buf2):
     mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=None)
-assert buf2.getvalue().strip() == "", f"toggling skill_picker off must refuse resume, got {buf2.getvalue()!r}"
+assert buf2.getvalue().strip() == str(gen_root), f"toggle off must resume in place, got {buf2.getvalue()!r}"
+assert (nm / "agent.cordis.yml").read_text(encoding="utf-8") == orig_text, "toggle off must restore the original preset"
+assert (sess_dir / "session.v1.jsonl").is_file(), "session log must be preserved"
+off_binding = json.loads(binding_path.read_text())
+assert off_binding["skill_picker_enabled"] is False and "skill_picker" not in off_binding
 
-# Toggling skill_picker on from a non-picker binding also refuses resume
-binding_path.write_text(json.dumps({
-    "root": str(gen_root),
-    "cwd": ws_real,
-    "generation": "gen1",
-    "model": "deepseek-chat",
-    "effort": "",
-    "primary_root": None,
-    "skill_picker_enabled": False,
-}), encoding="utf-8")
+# Toggling skill_picker back on patches the preset in place and keeps the session
 buf3 = io.StringIO()
 with redirect_stdout(buf3):
     mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=sp)
-assert buf3.getvalue().strip() == "", f"toggling skill_picker on must refuse resume, got {buf3.getvalue()!r}"
+assert buf3.getvalue().strip() == str(gen_root), f"toggle on must resume in place, got {buf3.getvalue()!r}"
+assert (nm / "agent.cordis.yml").read_text(encoding="utf-8").count("disabled: true") == 3
+assert (sess_dir / "session.v1.jsonl").is_file(), "session log must be preserved"
+on_binding = json.loads(binding_path.read_text())
+assert on_binding["skill_picker_enabled"] is True and on_binding["skill_picker"] == sp
+
+# Toggling off a legacy generation with no saved preset refuses resume
+for backup in gen_root.rglob("*.fm-orig"):
+    backup.unlink()
+buf4 = io.StringIO()
+with redirect_stdout(buf4):
+    mod.resume([str(state_dir), "task1", "deepseek/deepseek-chat", "default", ws], skill_picker=None)
+assert buf4.getvalue().strip() == "", f"legacy toggle off must refuse resume, got {buf4.getvalue()!r}"
 PY
 pass "S3-A bin/fm-dsh.py passes launch_patch, hardlink-safe disable_preset_skills, and resume skill_picker_enabled guard"
 
