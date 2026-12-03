@@ -249,60 +249,96 @@ class LockedStderr:
 
 
 def owner_log(root):
-    bound_owner_log(root)
-    descriptor = os.open(root / "owner.log", os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-    try:
-        os.fchmod(descriptor, 0o600)
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise RuntimeError("unsafe observer state file")
-    except Exception:
-        os.close(descriptor)
-        raise
-    return descriptor
+    log_path = root / "owner.log"
+    with open_private(root / "owner-log.lock") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        _trim_owner_log_locked(root)
+        descriptor = os.open(log_path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        try:
+            os.fchmod(descriptor, 0o600)
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise RuntimeError("unsafe observer state file")
+        except Exception:
+            os.close(descriptor)
+            raise
+        return descriptor
 
 
 def bound_owner_log(root):
+    with open_private(root / "owner-log.lock") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        _trim_owner_log_locked(root)
+
+
+def _trim_owner_log_locked(root):
+    log_path = root / "owner.log"
+    with _STDERR_LOCK:
+        try:
+            sys.stderr.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            st = os.lstat(log_path)
+        except FileNotFoundError:
+            return
+        if not stat.S_ISREG(st.st_mode):
+            raise RuntimeError("unsafe observer state file")
+        old = os.open(log_path, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            opened = os.fstat(old)
+            if not stat.S_ISREG(opened.st_mode):
+                raise RuntimeError("unsafe observer state file")
+            cut = opened.st_size
+            if cut <= LOG_LIMIT:
+                return
+            temporary = root / f".owner.log.{uuid.uuid4().hex}"
+            new = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            try:
+                write_all(new, os.pread(old, LOG_LIMIT // 2, cut - LOG_LIMIT // 2))
+                current = os.lstat(log_path)
+                if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                    raise RuntimeError("unsafe observer state file")
+                stderr_linked = same_open_file(2, opened)
+                os.replace(temporary, log_path)
+                if stderr_linked:
+                    os.dup2(new, 2)
+                while late := os.pread(old, LOG_LIMIT, cut):
+                    write_all(new, late)
+                    cut += len(late)
+            finally:
+                os.close(new)
+                temporary.unlink(missing_ok=True)
+        finally:
+            os.close(old)
+
+
+def _reattach_owner_log_if_replaced(root):
     log_path = root / "owner.log"
     with open_private(root / "owner-log.lock") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
         with _STDERR_LOCK:
             try:
-                sys.stderr.flush()
-            except (OSError, ValueError, AttributeError):
-                pass
-            try:
-                st = os.lstat(log_path)
-            except FileNotFoundError:
+                fd2 = os.fstat(2)
+            except OSError:
                 return
-            if not stat.S_ISREG(st.st_mode):
-                raise RuntimeError("unsafe observer state file")
-            old = os.open(log_path, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK)
+            if not stat.S_ISREG(fd2.st_mode):
+                return
             try:
-                opened = os.fstat(old)
-                if not stat.S_ISREG(opened.st_mode):
+                current = os.lstat(log_path)
+            except FileNotFoundError:
+                current = None
+            if current is not None and not stat.S_ISREG(current.st_mode):
+                raise RuntimeError("unsafe observer state file")
+            if current is not None and (current.st_dev, current.st_ino) == (fd2.st_dev, fd2.st_ino):
+                return
+            descriptor = os.open(log_path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            try:
+                os.fchmod(descriptor, 0o600)
+                if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                     raise RuntimeError("unsafe observer state file")
-                cut = opened.st_size
-                if cut <= LOG_LIMIT:
-                    return
-                temporary = root / f".owner.log.{uuid.uuid4().hex}"
-                new = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-                try:
-                    write_all(new, os.pread(old, LOG_LIMIT // 2, cut - LOG_LIMIT // 2))
-                    current = os.lstat(log_path)
-                    if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
-                        raise RuntimeError("unsafe observer state file")
-                    stderr_linked = same_open_file(2, opened)
-                    os.replace(temporary, log_path)
-                    if stderr_linked:
-                        os.dup2(new, 2)
-                    while late := os.pread(old, LOG_LIMIT, cut):
-                        write_all(new, late)
-                        cut += len(late)
-                finally:
-                    os.close(new)
-                    temporary.unlink(missing_ok=True)
+                os.dup2(descriptor, 2)
             finally:
-                os.close(old)
+                os.close(descriptor)
 
 
 def file_sha256(path):
@@ -624,10 +660,10 @@ def darwin_process_table():
                 while True:
                     size.value = len(full)
                     rc = libc.sysctl(mib, 3, full, ctypes.byref(size), None, 0)
-                    if rc == 0 and (size.value < len(full) or len(full) >= arg_max):
+                    if rc == 0 and size.value < len(full):
                         break
-                    if rc and (ctypes.get_errno() != errno.ENOMEM or len(full) >= arg_max):
-                        raise OSError(ctypes.get_errno(), "sysctl")
+                    if (rc and ctypes.get_errno() != errno.ENOMEM) or len(full) >= arg_max:
+                        raise LookupError(pid)
                     full = ctypes.create_string_buffer(min(len(full) * 2, arg_max))
                 data = ctypes.string_at(full, size.value)
                 argc = unpack_i(data, 0)[0]
@@ -804,6 +840,8 @@ def run(root, duration=None, ready=None, *, process_source=None, expected_digest
     if stale:
         startup_digest = ""
     with redirect_stderr(LockedStderr(sys.stderr)), ownership(root, fcntl.LOCK_EX) as lock:
+        if ready is not None:
+            _reattach_owner_log_if_replaced(root)
         lock.truncate(0)
         db = database(root)
         run_id = uuid.uuid4().hex

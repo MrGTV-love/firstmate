@@ -1420,6 +1420,51 @@ print(bad, len(data)>0, data.endswith(b"newest"))
         self.assertEqual(reply.returncode, 0, reply.stderr)
         self.assertEqual(reply.stdout.split(), ["[]", "True", "True"])
 
+    def test_replaced_owner_log_handoff_reattaches_child_stderr_to_live_inode(self):
+        import runpy
+        owner = runpy.run_path(str(OWNER))
+        root = self.state / "github-accounting"
+        root.mkdir()
+        log = root / "owner.log"
+        log.write_bytes(b"a" * (48 * 1024))
+        handed = owner["owner_log"](root)
+        # Grow past LOG_LIMIT and replace owner.log while handed points at the old inode.
+        log.write_bytes(b"b" * (80 * 1024))
+        owner["bound_owner_log"](root)
+        self.assertNotEqual(os.fstat(handed).st_ino, log.stat().st_ino)
+        launcher = self.root / "handoff-stderr.py"
+        launcher.write_text('''import os,sys
+owner={"__name__":"x","__file__":sys.argv[1]}
+exec(compile(open(sys.argv[1],"rb").read(),sys.argv[1],"exec"),owner)
+root=owner["private_root"]()
+w=int(sys.argv[2])
+orig=owner["record"]
+def log_on_start(db,kind,payload,observed=None):
+    if kind=="owner" and payload.get("action")=="start":
+        print("handoff-live-marker",file=sys.stderr,flush=True)
+    return orig(db,kind,payload,observed)
+owner["record"]=log_on_start
+owner["run"](root,duration=0.2,ready=w,process_source=lambda:{})
+''')
+        r_fd, w_fd = os.pipe()
+        try:
+            proc = subprocess.Popen([sys.executable, str(launcher), str(OWNER), str(w_fd)],
+                                    pass_fds=(w_fd,), stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=handed, env=self.env)
+            os.close(w_fd)
+            w_fd = None
+            os.close(handed)
+            handed = None
+            self.assertEqual(os.read(r_fd, 32), b"ready\n")
+            self.assertEqual(proc.wait(timeout=30), 0)
+        finally:
+            os.close(r_fd)
+            if w_fd is not None:
+                os.close(w_fd)
+            if handed is not None:
+                os.close(handed)
+        self.assertIn("handoff-live-marker", log.read_text())
+
     def test_foreground_run_executes_the_bytes_whose_digest_it_publishes(self):
         self.foreground_replacement_case(("run", "--duration", "0.2"))
 
@@ -1509,6 +1554,32 @@ os.execv(sys.executable,[
         finally:
             script_child.communicate(input="done\n")
 
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
+    def test_darwin_full_buffer_at_arg_max_falls_back_to_comm(self):
+        import runpy
+        owner = runpy.run_path(str(OWNER))
+        info = owner["sibling"]("fm-proc-info.py")
+        real_libc = info["libc"]
+        child = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        owner["argument_limit"] = lambda *_args: 65536
+
+        class LibcFullAtLimit:
+            def __getattr__(self, name):
+                return getattr(real_libc, name)
+
+            def sysctl(self, mib, namelen, oldp, oldlenp, newp, newlen):
+                rc = real_libc.sysctl(mib, namelen, oldp, oldlenp, newp, newlen)
+                if rc == 0 and namelen == 3 and mib[1] == info["KERN_PROCARGS2"] and mib[2] == child.pid:
+                    oldlenp._obj.value = len(oldp)
+                return rc
+
+        info["libc"] = LibcFullAtLimit()
+        try:
+            self.assertEqual(owner["darwin_process_table"]()[child.pid][2], ["(cat)"])
+        finally:
+            info["libc"] = real_libc
+            child.communicate()
+
     def test_ps_selection_follows_changes_inside_an_unchanged_path(self):
         import runpy
         checker = runpy.run_path(str(OWNER))["progress_api"]()["_is_system_ps_cached"]
@@ -1535,6 +1606,25 @@ os.execv(sys.executable,[
         self.assertFalse(checker(relative))
         (self.fakebin / "ps").unlink()
         self.assertTrue(checker(relative))
+
+    def test_ps_cache_ignores_trailing_entries_after_executable_match(self):
+        import runpy
+        duration_mod = runpy.run_path(str(OWNER))["progress_api"]()
+        checker = duration_mod["_is_system_ps_cached"]
+        trailing = self.root / "unavailable-trailing"
+        seen_paths = []
+        real_stat = duration_mod["os"].stat
+
+        def spy_stat(path, *args, **kwargs):
+            seen_paths.append(str(path))
+            return real_stat(path, *args, **kwargs)
+
+        duration_mod["os"].stat = spy_stat
+        try:
+            self.assertTrue(checker("/bin" + os.pathsep + str(trailing)))
+        finally:
+            duration_mod["os"].stat = real_stat
+        self.assertFalse(any(str(trailing) in path for path in seen_paths))
 
     def swap_in_until_loaded(self, helper):
         original = helper.read_bytes()

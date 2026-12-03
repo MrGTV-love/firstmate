@@ -3244,15 +3244,26 @@ def _ps_search_stamp(entry):
         found = None
     try:
         st = os.stat(candidate)
-        ps = (st.st_dev, st.st_ino, st.st_mode, st.st_ctime_ns, st.st_mtime_ns, os.access(candidate, os.X_OK))
+        executable = not stat.S_ISDIR(st.st_mode) and os.access(candidate, os.X_OK)
+        ps = (st.st_dev, st.st_ino, st.st_mode, st.st_ctime_ns, st.st_mtime_ns, executable)
     except OSError:
         ps = None
     return found, ps
 
 
-def _is_system_ps_cached(path_env):
+def _ps_prefix_stamps(path_env):
     search = os.defpath if path_env is None else path_env
-    stamps = tuple(_ps_search_stamp(entry) for entry in search.split(os.pathsep))
+    stamps = []
+    for entry in search.split(os.pathsep):
+        dir_stamp, ps_stamp = _ps_search_stamp(entry)
+        stamps.append((dir_stamp, ps_stamp))
+        if ps_stamp is not None and ps_stamp[5]:
+            break
+    return tuple(stamps)
+
+
+def _is_system_ps_cached(path_env):
+    stamps = _ps_prefix_stamps(path_env)
     cached = _SYSTEM_PS_CACHE.get(path_env)
     if cached is not None and cached[0] == stamps:
         return cached[1]
