@@ -28,8 +28,8 @@ test_relaunch_restores_a_janitor_closed_herdr_pane() {
   pass "relaunch restores a worker whose Herdr pane the janitor closed"
 }
 
-control_relaunch_test_cases=(
+janitor_relaunch_test_cases=(
   test_relaunch_restores_a_janitor_closed_herdr_pane
 )
 
-control_relaunch_run "$@"
+fm_test_run_cases "${janitor_relaunch_test_cases[@]}" -- "$@"

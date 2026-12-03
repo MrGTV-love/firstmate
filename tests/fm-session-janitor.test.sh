@@ -769,6 +769,7 @@ SH
   assert_contains "$cs" "unknown" "no-run open-shell janitor task reports unknown"
   assert_contains "$cs" "harness state unavailable" "no-run open-shell janitor reports harness state unavailable"
 
+  printf '# Backlog\n\n## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
   local loops_out
   loops_out=$(HOME="$home" NM_HOME="$nm_dir" PATH="$lab/nm-bin:$J_TMUX_SHIM:$PATH" \
     FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
@@ -785,6 +786,7 @@ PY
   then
     fail "fm_open_loops missing_worker assertions failed"
   fi
+  rm -f "$home/data/backlog.md"
 
   # Semantic busy* with missing .busy-state & bound .janitor-exit stays active under BOTH MERGE_PRUNE=0 and =1.
   cat > "$lab/herdr-bin/herdr-busy" <<'SH'

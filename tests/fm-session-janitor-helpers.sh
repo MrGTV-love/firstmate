@@ -385,9 +385,12 @@ SH
 # Prints the pid of a bash waiting for input on its own pseudo-terminal: a pane
 # shell with no agent and no children.
 j_idle_shell() {  # <path-prefix> [<shell-script> <script-arg>]
-  python3 -I -c 'import os, pty, sys
+  python3 -I -c 'import os, pty, resource, sys
 pid, fd = pty.fork()
 if pid == 0:
+    soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    limit = 65536 if soft == resource.RLIM_INFINITY or soft > 65536 else max(3, soft)
+    os.closerange(3, limit)
     os.execvp("bash", ["bash", "-c", sys.argv[2], "_", sys.argv[3]])
 with open(sys.argv[1] + ".tmp", "w") as out:
     out.write("%d\n" % pid)
