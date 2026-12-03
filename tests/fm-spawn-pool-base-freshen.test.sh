@@ -733,7 +733,7 @@ brief_with_base() { # <id> <base> [<intent>]
 }
 
 test_named_base_branch_starts_from_that_branch() {
-  local rec id out status kind
+  local rec id out status kind stale parent preflight
   for kind in ship scout; do
     id="pool-named-base-$kind-r1"
     rec=$(make_case "named-base-$kind" "$id")
@@ -754,6 +754,36 @@ test_named_base_branch_starts_from_that_branch() {
     assert_grep 'base_branch=feature/hub' "$HOME_DIR/state/$id.meta" \
       "the $kind spawn did not record its base branch"
   done
+
+  id='pool-named-base-no-mistakes-r1'
+  rec=$(make_case named-base-no-mistakes "$id")
+  read_case_record "$rec"
+  publish_feature_branch feature/hub
+  git -C "$POOL_DIR" fetch --quiet origin
+  stale=$(git -C "$POOL_DIR" rev-parse origin/feature/hub)
+  git -C "$CASE_DIR/publisher" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -q --amend -m rewritten
+  git -C "$CASE_DIR/publisher" push --quiet --force origin feature/hub
+  parent=$(git -C "$CASE_DIR/publisher" rev-parse HEAD)
+  brief_with_base "$id" feature/hub
+  out=$(run_spawn "$id" --mode no-mistakes --yolo off --base-branch feature/hub)
+  status=$?
+  expect_code 0 "$status" "a no-mistakes spawn with a matching base branch should launch"$'\n'"$out"
+  printf 'repos: []\n' > "$POOL_DIR/.pre-commit-config.yaml"
+  git -C "$POOL_DIR" add .pre-commit-config.yaml
+  git -C "$POOL_DIR" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm child
+  mkdir -p "$CASE_DIR/prepush-bin"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$CASE_DIR/prepush.log" > "$CASE_DIR/prepush-bin/pre-commit"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$CASE_DIR/prepush-bin/uv"
+  chmod +x "$CASE_DIR/prepush-bin/pre-commit" "$CASE_DIR/prepush-bin/uv"
+  # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
+  preflight=$(sed -n 's/^1\. Run `\(.*fm-prepush-check\.sh.*\)` in this worktree.*/\1/p' "$HOME_DIR/data/$id/launch-brief.md")
+  [ -n "$preflight" ] || fail "the launch brief emitted no preflight command"
+  out=$(cd "$POOL_DIR" && PATH="$CASE_DIR/prepush-bin:$PATH" bash -c "$preflight" 2>&1)
+  expect_code 0 "$?" "the emitted preflight should pass"$'\n'"$out"
+  assert_contains "$(cat "$CASE_DIR/prepush.log")" "--from-ref $parent --to-ref $(git -C "$POOL_DIR" rev-parse HEAD)" \
+    "the preflight did not check against the rewritten parent"
+  [ "$(git -C "$POOL_DIR" rev-parse origin/feature/hub)" = "$stale" ] \
+    || fail "the preflight rewrote the shared tracking ref"
 
   id='pool-named-base-missing-r1'
   rec=$(make_case named-base-missing "$id")

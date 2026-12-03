@@ -5193,7 +5193,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
         { if [ "$FM_SLOT_ADOPTED" = 1 ]; then fm_slot_contract_adopted "$BRANCH"; elif [ "$FM_SLOT_PROVISIONED" = 1 ]; then fm_slot_contract "$BRANCH"; fi; } &&
         { [ -z "${1:-}" ] || cat "$1"; } &&
         if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
-          fm_brief_intent_overlay "$CAPTAIN_INTENT" "$SOURCE_BRIEF"
+          fm_brief_intent_overlay "$CAPTAIN_INTENT" "$SOURCE_BRIEF" "$BASE_BRANCH"
         fi
     } >"$tmp" || {
       rm -f -- "$tmp"
