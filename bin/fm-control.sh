@@ -1816,6 +1816,15 @@ control_exit_gen() {
   printf '%s' "${gen:--}"
 }
 
+write_control_exit_marker() {  # <gen>
+  local marker=$STATE/$ID.control-exit tmp
+  [ ! -L "$marker" ] && [ ! -d "$marker" ] || return 1
+  tmp=$(mktemp "$STATE/.$ID.control-exit.XXXXXX") || return 1
+  printf 'gen=%s\n' "$1" > "$tmp" && mv -f -- "$tmp" "$marker" && return 0
+  rm -f -- "$tmp"
+  return 1
+}
+
 # clear_cancelled_exit_marker: the exit picker was closed with Stay, so the exit
 # whose /exit opened it is cancelled and its deliberate-exit marker is stale. It
 # is removed only when it names the current busy generation: a marker from
@@ -1844,6 +1853,8 @@ dismiss_exit_picker() {
     || die "task $ID's $BACKEND backend cannot deliver $key; nothing was sent"
   exit_picker_visible \
     || die "task $ID does not show the recognised Claude background-task exit picker; nothing was sent, because the same key could answer a different dialog"
+  [ "$BACKEND" != tmux ] || fm_tmux_janitor_delivery_ok "$T" \
+    || die "task $ID's bound tmux pane lost task attribution; the exit picker key was not sent"
   fm_backend_send_key "$BACKEND" "$T" "$key" "$LABEL" \
     || die "the $key that closes the exit picker was not delivered to task $ID"
   wait_exit_picker_closed "$SETTLE_WAIT" \
@@ -1966,6 +1977,8 @@ confirm_exit_picker() {
     EXIT_PICKER_WHY="the screen changed before the key could be sent"
     refuse_exit_picker "$dialog"
   fi
+  [ "$BACKEND" != tmux ] || fm_tmux_janitor_delivery_ok "$T" \
+    || die "task $ID's bound tmux pane lost task attribution; the exit picker key was not sent"
   fm_backend_send_key "$BACKEND" "$T" "$key" "$LABEL" \
     || die "the $key that confirms the exit picker was not delivered to task $ID"
   printf 'note: task %s finished, so exit chose "Exit and stop tasks" on the background-task exit picker\n' "$ID" >&2
@@ -2231,14 +2244,21 @@ janitor_status_lock_release() {
 do_exit() {
   local state cmd hazard verdict composer_state cancel absence interrupt_result=not-needed dialog pre_busy idle_record
   local janitor_now=0 janitor_pre_gen='' janitor_recheck_busy='' janitor_recheck_msg='' janitor_sg=''
-  local janitor_window=$T janitor_pane='' janitor_pane_pid='' janitor_lone='' janitor_rc=0
+  local janitor_window=$T janitor_pane='' janitor_pane_pid='' janitor_lone='' janitor_rc=0 marker
+  # shellcheck disable=SC2034 # fm_tmux_janitor_delivery_ok reads these through dynamic scope.
+  local FM_IDLE_JANITOR_TMUX_WINDOW='' FM_IDLE_JANITOR_TMUX_PANE_PID='' FM_IDLE_JANITOR_SPAWN_GEN='' FM_IDLE_JANITOR_META=''
   require_state_verified_backend exit
+  # shellcheck disable=SC2034 # fm_tmux_janitor_delivery_ok reads these through dynamic scope.
   if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && [ "$BACKEND" = tmux ]; then
-    janitor_lone=$(fm_janitor_tmux_task_pane "$janitor_window" "$(fm_meta_get "$META" spawn_gen)") \
+    FM_IDLE_JANITOR_SPAWN_GEN=$(fm_meta_get "$META" spawn_gen)
+    janitor_lone=$(fm_janitor_tmux_task_pane "$janitor_window" "$FM_IDLE_JANITOR_SPAWN_GEN" "$META") \
       || die "REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation"
     janitor_pane=${janitor_lone%% *}
     janitor_pane_pid=${janitor_lone#* }
     T=$janitor_pane
+    FM_IDLE_JANITOR_TMUX_WINDOW=$janitor_window
+    FM_IDLE_JANITOR_TMUX_PANE_PID=$janitor_pane_pid
+    FM_IDLE_JANITOR_META=$META
   fi
   state=$(agent_state)
   if [ -n "$REQUIRE_IDLE_GEN" ]; then
@@ -2292,6 +2312,11 @@ do_exit() {
       ;;
     *) die "task $ID's endpoint reads '$state' rather than a positively classified state; refusing to send a lifecycle command into an unattributed endpoint" ;;
   esac
+  if [ "$VERB" = exit ]; then
+    for marker in "$STATE/$ID.control-exit" "$STATE/$ID.janitor-exit"; do
+      [ ! -L "$marker" ] || die "task $ID's exit receipt $marker is a symlink; nothing was sent"
+    done
+  fi
   require_live_task_attribution alive \
     || die "task $ID cannot positively attribute its live Herdr agent to this task; refusing lifecycle input"
   # A busy agent is interrupted first before the exit command is submitted.
@@ -2380,7 +2405,7 @@ do_exit() {
   fi
   if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
     if ! { [ "$BACKEND" != tmux ] \
-      || fm_janitor_tmux_pane_attributed "$janitor_window" "$janitor_pane" "$janitor_pane_pid" "$(fm_meta_get "$META" spawn_gen)"; } \
+      || fm_tmux_janitor_delivery_ok "$T"; } \
       || ! require_live_task_attribution alive; then
       die "REFUSED: janitor exit aborted because the live agent lost task attribution before submit"
     fi
@@ -2416,14 +2441,14 @@ do_exit() {
       fi
     done
     janitor_pre_gen=${REQUIRE_IDLE_GEN:-$(control_exit_gen)}
-    printf 'gen=%s\n' "$janitor_pre_gen" > "$STATE/$ID.control-exit" \
+    write_control_exit_marker "$janitor_pre_gen" \
       || {
         fm_busy_lock_release "$STATE/$ID.busy-state.lock"
         die "could not record that this exit of $ID was deliberate; nothing was typed"
       }
     fm_busy_lock_release "$STATE/$ID.busy-state.lock"
   elif [ "$VERB" = exit ]; then
-    printf 'gen=%s\n' "${REQUIRE_IDLE_GEN:-$(control_exit_gen)}" > "$STATE/$ID.control-exit" \
+    write_control_exit_marker "${REQUIRE_IDLE_GEN:-$(control_exit_gen)}" \
       || die "could not record that this exit of $ID was deliberate; nothing was typed"
   fi
   verdict=$(fm_backend_send_text_submit "$BACKEND" "$T" "$cmd" "$EXIT_RETRIES" "$POLL" 1.2 "$LABEL" 9<&-) \

@@ -246,19 +246,20 @@ if project_path:
     cand_roots.add(real(project_path))
 cand_roots.discard("")
 
+def open_regular(path):
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        raise OSError(f"{path} is not a regular file")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(f"{path} is not a regular file")
+    return fd
+
 try:
-    fd = os.open(db_path, os.O_RDONLY | os.O_NOFOLLOW)
+    os.close(open_regular(db_path))
 except OSError as exc:
     print(f"nm-unreadable: cannot open {db_path}: {exc}")
     sys.exit(2)
-
-try:
-    st = os.fstat(fd)
-    if not stat.S_ISREG(st.st_mode):
-        print(f"nm-unreadable: {db_path} is not a regular file")
-        sys.exit(2)
-finally:
-    os.close(fd)
 
 MARKER_RE = re.compile(
     r"CI checks passed|no CI checks reported - still monitoring|no CI checks reported yet|checks failed|issues detected|CI checks running"
@@ -279,27 +280,12 @@ def is_green_marker(line):
 
 def read_ci_log_markers(log_path):
     try:
-        os.lstat(log_path)
+        with os.fdopen(open_regular(log_path), "r", encoding="utf-8", errors="replace") as fh:
+            return last_marker(fh.read()), True
     except FileNotFoundError:
         return None, True
     except OSError:
         return None, False
-    try:
-        lfd = os.open(log_path, os.O_RDONLY | os.O_NOFOLLOW)
-    except OSError:
-        return None, False
-    try:
-        lst = os.fstat(lfd)
-        if not stat.S_ISREG(lst.st_mode):
-            return None, False
-        with os.fdopen(lfd, "r", encoding="utf-8", errors="replace") as fh:
-            lfd = -1
-            return last_marker(fh.read()), True
-    except OSError:
-        return None, False
-    finally:
-        if lfd >= 0:
-            os.close(lfd)
 
 def connect(query):
     # measured: value=2 date=2026-12-02 host=Mac-Studio.local margin=354.8x (10 live state.sqlite mode=ro schema, repos, and runs reads: p50 3.558ms, max 5.638ms)
@@ -307,7 +293,7 @@ def connect(query):
 
 def store_sig():
     st = os.stat(db_path)
-    fd = os.open(db_path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = open_regular(db_path)
     try:
         header = os.read(fd, 100)
     finally:
@@ -321,8 +307,8 @@ def sidecars_present():
             side_st = os.lstat(db_path + side)
         except FileNotFoundError:
             continue
-        if stat.S_ISLNK(side_st.st_mode):
-            print(f"nm-unreadable: {db_path}{side} is symlinked")
+        if not stat.S_ISREG(side_st.st_mode):
+            print(f"nm-unreadable: {db_path}{side} is symlinked or not a regular file")
             sys.exit(2)
         present = True
     return present
@@ -553,8 +539,9 @@ fm_janitor_tmux_lone_pane() {  # <target> -> "<pane-id> <pane-pid>"
   printf '%s %s' "${rows%%$'\t'*}" "$pane_pid"
 }
 
-fm_janitor_tmux_pane_runs_launch() {  # <pane-pid> <spawn-gen>
-  local p comm args agents=0
+fm_janitor_tmux_pane_runs_launch() {  # <pane-pid> <spawn-gen> [meta]
+  local p comm args agents=0 omp=0 active=0
+  [ -z "${3:-}" ] || [ "$(fm_meta_get "$3" harness)" != omp ] || omp=1
   [ -n "$2" ] || return 1
   declare -F fm_launch_proof_pid >/dev/null 2>&1 || . "$FM_SESSION_JANITOR_LIB_DIR/fm-launch-proof-lib.sh"
   fm_mp_read_pane_tree "$1" || return 1
@@ -564,24 +551,25 @@ fm_janitor_tmux_pane_runs_launch() {  # <pane-pid> <spawn-gen>
     [ "$(fm_agent_process_classify "$comm" "${args%% *}" "$args" "$p")" = agent ] || continue
     [ "$(fm_launch_proof_pid "$p" "$2")" = managed ] || return 1
     agents=$((agents + 1))
+    [ "$omp" = 0 ] || [ "$(fm_launch_proof_herdr_verdict "$3" "$p")" != managed ] || active=1
   done
-  [ "$agents" -gt 0 ]
+  [ "$agents" -gt 0 ] && [ "$active" = "$omp" ]
 }
 
-fm_janitor_tmux_task_pane() {  # <target> <spawn-gen> -> "<pane-id> <pane-pid>"
+fm_janitor_tmux_task_pane() {  # <target> <spawn-gen> [meta] -> "<pane-id> <pane-pid>"
   local lone
   lone=$(fm_janitor_tmux_lone_pane "$1") || return 1
-  fm_janitor_tmux_pane_runs_launch "${lone#* }" "$2" || return 1
+  fm_janitor_tmux_pane_runs_launch "${lone#* }" "$2" "${3:-}" || return 1
   printf '%s' "$lone"
 }
 
-fm_janitor_tmux_pane_attributed() {  # <target> <pane-id> <pane-pid> <spawn-gen>
+fm_janitor_tmux_pane_attributed() {  # <target> <pane-id> <pane-pid> <spawn-gen> [meta]
   local rows row
   rows=$(fm_janitor_tmux_window_rows "$1") || return 1
   while IFS= read -r row; do
     [ "${row%%$'\t'*}" = "$2" ] || continue
     [ "${row##*$'\t'}" = "$3" ] || return 1
-    fm_janitor_tmux_pane_runs_launch "$3" "$4"
+    fm_janitor_tmux_pane_runs_launch "$3" "$4" "${5:-}"
     return
   done <<EOF
 $rows

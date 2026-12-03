@@ -1350,10 +1350,12 @@ FMEOF
 # as its lone idle shell: SIGHUP relies on the proof taken just before, and
 # the SIGKILL escalation re-reads the pane's process information and refuses
 # unless the same pid is still the pane's strict bare idle shell, so an
-# exited or reused pid is never signaled.
+# exited or reused pid is never signaled. An optional close proof command
+# must also pass again before SIGKILL.
 # Returns 0 only when the pane is confirmed gone.
-fm_backend_herdr_death_close_pane() {  # <session> <pane-id> <shell-pid> [guard-tab-id]
+fm_backend_herdr_death_close_pane() {  # <session> <pane-id> <shell-pid> [guard-tab-id] [proof-command...]
   local session=$1 pane_id=$2 shell_pid=$3 guard_tab=${4:-} ps_bin attempt max_attempts presence resampled_pid
+  shift "$(($# < 4 ? $# : 4))"
   ps_bin=${FM_HERDR_PS_BIN:-ps}
   case "$shell_pid" in
     ''|*[!0-9]*) return 1 ;;
@@ -1377,6 +1379,7 @@ fm_backend_herdr_death_close_pane() {  # <session> <pane-id> <shell-pid> [guard-
   [ "$resampled_pid" = "$shell_pid" ] || return 1
   fm_backend_herdr_pid_is_bare_shell "$ps_bin" "$shell_pid" || return 1
   [ -z "$guard_tab" ] || fm_backend_herdr_projection_target_tab_mutation_allowed "$session" "$guard_tab" || return 1
+  fm_backend_herdr_close_proof "$@" || return 1
   kill -KILL "$shell_pid" 2>/dev/null || true
   attempt=0
   while [ "$attempt" -lt "$max_attempts" ]; do
@@ -3757,7 +3760,7 @@ fm_backend_herdr_kill_serialized() {  # <session> <pane> [proof-command...]
         death\ *)
           shell_pid=${plan#death }
           if ! { fm_backend_herdr_close_proof "$@" \
-              && fm_backend_herdr_death_close_pane "$session" "$pane" "$shell_pid"; } \
+              && fm_backend_herdr_death_close_pane "$session" "$pane" "$shell_pid" "" "$@"; } \
             && ! fm_backend_herdr_proven_explicit_close "$session" "$pane" "$@"; then
             close_failed=1
           fi

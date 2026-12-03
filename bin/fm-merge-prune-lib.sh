@@ -740,7 +740,8 @@ fm_mp_pane_pid() {  # <meta-file>
   target=$(fm_backend_target_of_meta "$meta") || return 0
   case "$(fm_backend_of_meta "$meta")" in
     tmux)
-      wid=$(fm_run_timed "$(fm_mp_limit merge-prune.pane-pid 15)" tmux list-windows -t "=${target%%:*}" -F '#{window_id}|#{window_name}' 2>/dev/null </dev/null \
+      out=$(fm_run_timed "$(fm_mp_limit merge-prune.pane-pid 15)" tmux list-windows -t "=${target%%:*}" -F '#{window_id}|#{window_name}' 2>/dev/null </dev/null) || out=
+      wid=$(printf '%s\n' "$out" \
         | awk -F'|' -v w="${target#*:}" '{ n = substr($0, length($1) + 2) } n == w || $1 == w { c++; id = $1 } END { if (c == 1) print id }') || wid=
       [ -z "$wid" ] || pid=$(fm_run_timed "$(fm_mp_limit merge-prune.pane-pid 15)" tmux display-message -p -t "$wid" '#{pane_pid}' 2>/dev/null </dev/null) || pid=
       ;;

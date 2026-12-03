@@ -546,9 +546,9 @@ test_record_loading_fails_closed_and_spans_local_homes() {
 }
 
 spawn_refresh_holder() {  # <lock-path> <ready-file> -> prints pid
-  local lp=$1 rf=$2 pid
+  local lp=$1 rf=$2 pid h=${1%/state/*}
   rm -f "$rf"
-  bash -c '. "$1"; fm_lock_try_acquire "$2" && { : > "$3"; sleep 60; }' _ \
+  FM_HOME="$h" FM_STATE_OVERRIDE="$h/state" FM_DATA_OVERRIDE="$h/data" FM_CONFIG_OVERRIDE="$h/config" bash -c '. "$1"; fm_lock_try_acquire "$2" && { : > "$3"; sleep 60; }' _ \
     "$ROOT/bin/fm-wake-lib.sh" "$lp" "$rf" >/dev/null 2>&1 &
   pid=$!
   local i=0

@@ -715,7 +715,183 @@ test_automatic_herdr_exit_requires_the_recorded_launch_incarnation() {
   pass "automatic Herdr exit refuses a record whose live agent lacks the recorded launch incarnation"
 }
 
+test_tmux_delivery_reproves_the_bound_pane_before_text_and_enter() {
+  local lab home pair lone pane pid out
+  lab="$TMP_ROOT/tmux-deliver"
+  j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
+  home=$(j_make_home deliver)
+  pair=$(j_git_worktree "$home" p-dl b-dl)
+  j_mk_task "$home" t-dl ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=${pair#*$'\t'}" "branch=b-dl" "window=fmdl:fm-t-dl"
+  j_spawn_tmux_claude "$home" t-dl "${pair#*$'\t'}" 0 0 fmdl
+  # shellcheck disable=SC2034 # The janitor binding is read by the sourced tmux library.
+  out=$(
+    export PATH="$J_TMUX_SHIM:$PATH"
+    # shellcheck source=bin/fm-session-janitor-lib.sh
+    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    fm_backend_source tmux
+    lone=$(fm_janitor_tmux_task_pane fmdl:fm-t-dl sg-t-dl "$home/state/t-dl.meta") || exit 1
+    pane=${lone%% *} pid=${lone#* }
+    FM_IDLE_JANITOR_TMUX_WINDOW=fmdl:fm-t-dl
+    FM_IDLE_JANITOR_TMUX_PANE_PID=$pid
+    FM_IDLE_JANITOR_SPAWN_GEN='sg-t-dl'
+    tmux respawn-pane -k -t "$pane" /bin/cat
+    printf 'text=%s\n' "$(fm_tmux_submit_core "$pane" /replaced-text 1 0.1 0.1)"
+    printf 'enter=%s\n' "$(fm_tmux_submit_enter_core "$pane" 1 0.1)"
+    printf 'screen=%s\n' "$(tmux capture-pane -p -t "$pane" | tr -d '\n')"
+    tmux send-keys -t "$pane" -l probe
+    sleep 0.2
+    printf 'after=%s\n' "$(tmux capture-pane -p -t "$pane" | tr '\n' '|')"
+  ) || fail "delivery probe failed: $out"
+  assert_contains "$out" "text=send-failed" "text delivery to a replaced pane process refuses"
+  assert_contains "$out" "enter=send-failed" "Enter delivery to a replaced pane process refuses"
+  assert_not_contains "$out" "/replaced-text" "nothing typed into the replacement"
+  assert_contains "$out" "after=probe|" "no Enter reached the replacement"
+  pass "tmux delivery re-proves the bound pane before literal text and before Enter"
+}
+
+test_omp_tmux_attribution_requires_the_active_task_session() {
+  local lab home pair meta
+  lab="$TMP_ROOT/tmux-omp"
+  j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
+  home=$(j_make_home omp-session)
+  pair=$(j_git_worktree "$home" p-omp b-omp)
+  j_mk_task "$home" t-omp ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=${pair#*$'\t'}" "branch=b-omp" "window=fmomp:fm-t-omp"
+  j_spawn_tmux_claude "$home" t-omp "${pair#*$'\t'}" 0 0 fmomp
+  meta="$home/state/t-omp.meta"
+  sed -i.bak 's/^harness=.*/harness=omp/' "$meta"
+  grep -q '^harness=omp$' "$meta" || printf 'harness=omp\n' >> "$meta"
+  printf '{}\n' > "$home/task.jsonl"
+  printf '{}\n' > "$home/other.jsonl"
+  (
+    export PATH="$J_TMUX_SHIM:$PATH"
+    # shellcheck source=bin/fm-session-janitor-lib.sh
+    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    lone=$(fm_janitor_tmux_lone_pane fmomp:fm-t-omp) || exit 10
+    apid=$(ps -axo pid=,ppid= | awk -v p="${lone#* }" '$2 == p { print $1 }')
+    record() {  # <current-session-file>
+      printf '{"version":1,"spawn_gen":"sg-t-omp","pid":%s,"task_session_file":"%s","current_session_file":"%s"}\n' \
+        "$apid" "$home/task.jsonl" "$1" > "$home/state/t-omp.omp-session.json"
+    }
+    attributed() { fm_janitor_tmux_pane_attributed fmomp:fm-t-omp "${lone%% *}" "${lone#* }" sg-t-omp "$meta"; }
+    ! attributed || exit 11
+    record "$home/task.jsonl"
+    attributed || exit 12
+    fm_janitor_tmux_task_pane fmomp:fm-t-omp sg-t-omp "$meta" >/dev/null || exit 13
+    record "$home/other.jsonl"
+    ! attributed || exit 14
+    ! fm_janitor_tmux_task_pane fmomp:fm-t-omp sg-t-omp "$meta" >/dev/null || exit 15
+  ) || fail "OMP session attribution check failed at step $?"
+  pass "tmux attribution of an OMP agent requires its active conversation to be the task session"
+}
+
+test_herdr_sigkill_escalation_requires_the_close_proof_again() {
+  local home spid rc=0
+  home=$(j_make_home herdr-escalate)
+  # shellcheck disable=SC2016 # $1 expands in the child shell.
+  spid=$(j_idle_shell "$home/shell.fifo" 'trap "" HUP; mkfifo "$1"; : > "$1.ready"; read -r _x <> "$1"' "$home/block.fifo")
+  J_SHELL_PIDS+=("$spid")
+  fm_test_wait_until --while-alive "$spid" -- test -e "$home/block.fifo.ready" || fail "shell did not block"
+  j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-2 "$spid"
+  sed -i.bak 's/"result":{"pane":{"pane_id":"p-2"}}/"result":{"pane":{"pane_id":"p-2","tab_id":"tab-1","workspace_id":"ws-1"}}/' "$home/hbin/herdr"
+  # shellcheck disable=SC2329 # The sourced kill path invokes these overrides.
+  (
+    export PATH="$home/hbin:$PATH"
+    # shellcheck source=bin/fm-session-janitor-lib.sh
+    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    fm_backend_source herdr
+    fm_backend_herdr_projection_focus_snapshot() { printf 'ws-0\ttab-0'; }
+    fm_backend_herdr_projection_focus_restore() { :; }
+    fm_backend_herdr_emptying_close_plan() { printf 'death %s' "$spid"; }
+    proof() {
+      [ ! -e "$home/proved" ] || { fm_janitor_shell_awaits_tty "$spid"; return; }
+      : > "$home/proved"
+    }
+    FM_BACKEND_HERDR_DEATH_CLOSE_POLLS=2 FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
+      fm_backend_herdr_kill_serialized fm p-2 proof
+  ) >/dev/null 2>&1 || rc=$?
+  expect_code 0 "$rc" "the serialized kill returns"
+  assert_present "$home/proved" "close proof never ran"
+  kill -0 "$spid" 2>/dev/null || fail "a shell that fails the close proof after SIGHUP must not be SIGKILLed"
+  assert_absent "$home/hstate/closed" "the pane must not be closed"
+  pass "Herdr SIGKILL escalation re-runs the close proof"
+}
+
+test_symlinked_exit_receipts_refuse_before_lifecycle_input() {
+  local lab home pair wt name out rc
+  lab="$TMP_ROOT/tmux-link"
+  j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
+  home=$(j_make_home linked-receipt)
+  pair=$(j_git_worktree "$home" p-ln b-ln)
+  wt=${pair#*$'\t'}
+  j_mk_task "$home" t-ln ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=$wt" "branch=b-ln" "window=fmln:fm-t-ln"
+  j_spawn_tmux_claude "$home" t-ln "$wt" 0 0 fmln
+  printf 'precious\n' > "$home/target"
+  for name in control-exit:1 control-exit:0 janitor-exit:1; do
+    ln -s "$home/target" "$home/state/t-ln.${name%:*}"
+    rc=0
+    out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+      FM_DATA_OVERRIDE="$home/data" FM_IDLE_JANITOR_ADMISSION="${name#*:}" "$ROOT/bin/fm-control.sh" t-ln exit 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "a symlinked $name receipt must refuse: $out"
+    assert_contains "$out" "is a symlink" "refused for the symlinked $name receipt"
+    [ "$(cat "$home/target")" = precious ] || fail "the symlink target of $name was overwritten"
+    assert_not_contains "$("$J_TMUX_SHIM/tmux" capture-pane -p -t fmln:fm-t-ln)" "/exit" "nothing typed for $name"
+    rm "$home/state/t-ln.${name%:*}"
+  done
+  pass "a pre-existing symlinked exit receipt refuses before any lifecycle input"
+}
+
+test_fifo_ci_log_keeps_the_task_without_blocking() {
+  local home pair proj wt db out
+  home=$(j_make_home ci-fifo)
+  db="$home/.no-mistakes/state.sqlite"
+  mkdir -p "$home/.no-mistakes/logs"
+  pair=$(j_git_worktree "$home" p-cf b-cf)
+  proj=${pair%%$'\t'*} wt=${pair#*$'\t'}
+  j_mk_task "$home" t-cf ship idle "done [at=$OLD]: finished" -- "project=$proj" "worktree=$wt" "branch=b-cf"
+  j_seed_nm_sqlite "$db" "$proj" /other/wt b-cf running "$OLD" 0 "" NULL "https://github.com/acme/w/pull/1" \
+    '[{"step":"ci","status":"completed","log_path":"logs/ci.fifo"}]'
+  mkfifo "$home/.no-mistakes/logs/ci.fifo"
+  out=$(nm_scan "$home") || fail "scan with a FIFO CI log failed: $out"
+  j_expect_class "$out" t-cf janitor-keep "a FIFO CI log fails closed"
+  assert_contains "$(j_row_detail "$out" t-cf)" "ci log_path" "kept for the unreadable CI log"
+  pass "a FIFO CI log keeps the task instead of blocking the scan"
+}
+
+test_failed_window_inventory_yields_no_pane_pid() {
+  local home out
+  home=$(j_make_home inventory)
+  mkdir "$home/tbin"
+  cat > "$home/tbin/tmux" <<'SH'
+#!/bin/sh
+case "$1" in
+  list-windows) printf '@1|fm-t-inv\n'; exit "${STUB_RC:-0}" ;;
+  display-message) printf '4242\n' ;;
+esac
+SH
+  chmod +x "$home/tbin/tmux"
+  printf 'window=fm:fm-t-inv\n' > "$home/state/t-inv.meta"
+  out=$(
+    export PATH="$home/tbin:$PATH"
+    # shellcheck source=bin/fm-session-janitor-lib.sh
+    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    printf 'ok=%s\n' "$(fm_mp_pane_pid "$home/state/t-inv.meta")"
+    printf 'failed=%s;\n' "$(STUB_RC=1 fm_mp_pane_pid "$home/state/t-inv.meta")"
+  )
+  assert_contains "$out" "ok=4242" "a successful inventory proves the pane pid"
+  assert_contains "$out" "failed=;" "a failed inventory proves no pane pid"
+  pass "a failed tmux window inventory is never parsed for a pane pid"
+}
+
 guards_cases=(
+test_tmux_delivery_reproves_the_bound_pane_before_text_and_enter
+test_omp_tmux_attribution_requires_the_active_task_session
+test_herdr_sigkill_escalation_requires_the_close_proof_again
+test_symlinked_exit_receipts_refuse_before_lifecycle_input
+test_fifo_ci_log_keeps_the_task_without_blocking
+test_failed_window_inventory_yields_no_pane_pid
 test_status_writer_is_held_off_until_the_exit_is_delivered
 test_sidecarless_sqlite_read_fails_closed_when_the_store_changes
 test_replaced_tmux_pane_with_a_reused_id_refuses_delivery

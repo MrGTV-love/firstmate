@@ -298,12 +298,19 @@ EOF
 # prove that Enter consumed the typed payload, so its unconfirmed verdict stays
 # `pending`, except that `unknown-draft` keeps its more specific draft-risk
 # signal so callers defer for the same reason.
+fm_tmux_janitor_delivery_ok() {  # <target>; passes unless a janitor release has bound a pane
+  [ -n "${FM_IDLE_JANITOR_TMUX_PANE_PID:-}" ] || return 0
+  fm_janitor_tmux_pane_attributed "${FM_IDLE_JANITOR_TMUX_WINDOW:-}" "$1" \
+    "$FM_IDLE_JANITOR_TMUX_PANE_PID" "${FM_IDLE_JANITOR_SPAWN_GEN:-}" "${FM_IDLE_JANITOR_META:-}"
+}
+
 fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle] [foreground-command]
   local target=$1 retries=$2 sleep_s=$3 baseline_idle=${4:-} harness=${5-} i=0 j state
   if [ "$#" -lt 5 ]; then
     harness=$(fm_tmux_submit_harness "$target")
   fi
   [ -n "$harness" ] || harness=unavailable
+  fm_tmux_janitor_delivery_ok "$target" || { printf 'send-failed'; return 0; }
   tmux send-keys -t "$target" Enter 2>/dev/null || true
   sleep "$sleep_s"
   state=$(fm_tmux_composer_state "$target")
@@ -351,6 +358,7 @@ fm_tmux_submit_enter_core() {  # <target> <retries> <enter-sleep> [baseline-idle
         *) printf '%s' "$state"; return 0 ;;
       esac
     fi
+    fm_tmux_janitor_delivery_ok "$target" || { printf 'send-failed'; return 0; }
     tmux send-keys -t "$target" Enter 2>/dev/null || true
     sleep "$sleep_s"
     state=$(fm_tmux_composer_state "$target")
@@ -375,6 +383,7 @@ fm_tmux_submit_core() {  # <target> <text> <retries> <enter-sleep> <settle>
   fi
   # A failed literal send replays tmux's stderr (for example "command too
   # long") so the caller can log why nothing was typed.
+  fm_tmux_janitor_delivery_ok "$target" || { printf 'send-failed'; return 0; }
   if ! err=$(tmux send-keys -t "$target" -l "$text" 2>&1 >/dev/null); then
     [ -z "$err" ] || printf '%s\n' "$err" >&2
     printf 'send-failed'
