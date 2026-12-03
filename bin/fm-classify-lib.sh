@@ -922,12 +922,19 @@ EOF
 # (fm_window_cache_clear). A single packed array iterated via "${arr[@]}" walks
 # macOS bash 3.2's C linked list in one O(n) pass without quadratic ${arr[$i]}
 # indexing, while a quoted literal newline-delimited seen-set checks membership
-# in O(1) without globbing; first-match sorted *.meta order is preserved, and
-# any cache miss falls back to a fresh *.meta scan.
+# in a single literal substring check without globbing; first-match sorted
+# *.meta order is preserved, cache hits re-verify the cached *.meta file and
+# rebuild once on binding change, and any cache miss falls back to a fresh
+# *.meta scan.
 _FM_WIN_CACHE_SEP=$'\037'
 _FM_WIN_CACHE_STATE=
 _FM_WIN_CACHE_SEEN=$'\n'
 _FM_WIN_CACHE_ROWS=()
+_FM_WIN_META_MW=
+_FM_WIN_META_MT=
+_FM_WIN_META_MK=
+_FM_WIN_META_MB=
+_FM_WIN_META_MH=
 _FM_WIN_HIT_TASK=
 _FM_WIN_HIT_META=
 _FM_WIN_HIT_KIND=
@@ -938,6 +945,11 @@ fm_window_cache_clear() {
   _FM_WIN_CACHE_STATE=
   _FM_WIN_CACHE_SEEN=$'\n'
   _FM_WIN_CACHE_ROWS=()
+  _FM_WIN_META_MW=
+  _FM_WIN_META_MT=
+  _FM_WIN_META_MK=
+  _FM_WIN_META_MB=
+  _FM_WIN_META_MH=
   _FM_WIN_HIT_TASK=
   _FM_WIN_HIT_META=
   _FM_WIN_HIT_KIND=
@@ -945,12 +957,42 @@ fm_window_cache_clear() {
   _FM_WIN_HIT_HARNESS=
 }
 
-_fm_window_cache_add() {  # <key> <task> <meta> <kind> <backend> <harness>
-  local key=$1
+_fm_window_cache_read_meta() {  # <meta-file>
+  local meta=$1 line mb_seen=0 mk_seen=0 mh_seen=0
+  _FM_WIN_META_MW=''; _FM_WIN_META_MT=''; _FM_WIN_META_MB=''; _FM_WIN_META_MK=''; _FM_WIN_META_MH=''
+  [ -f "$meta" ] || return 1
+  {
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        window=*) _FM_WIN_META_MW=${line#window=} ;;
+        terminal=*) _FM_WIN_META_MT=${line#terminal=} ;;
+        backend=*)
+          if [ "$mb_seen" -eq 0 ]; then _FM_WIN_META_MB=${line#backend=}; mb_seen=1
+          else _FM_WIN_META_MB="$_FM_WIN_META_MB"$'\n'"${line#backend=}"; fi ;;
+        kind=*)
+          if [ "$mk_seen" -eq 0 ]; then _FM_WIN_META_MK=${line#kind=}; mk_seen=1
+          else _FM_WIN_META_MK="$_FM_WIN_META_MK"$'\n'"${line#kind=}"; fi ;;
+        harness=*)
+          if [ "$mh_seen" -eq 0 ]; then _FM_WIN_META_MH=${line#harness=}; mh_seen=1
+          else _FM_WIN_META_MH="$_FM_WIN_META_MH"$'\n'"${line#harness=}"; fi ;;
+      esac
+    done < "$meta"
+  } 2>/dev/null || return 1
+  while [[ $_FM_WIN_META_MB == *$'\n' ]]; do _FM_WIN_META_MB=${_FM_WIN_META_MB%$'\n'}; done
+  while [[ $_FM_WIN_META_MK == *$'\n' ]]; do _FM_WIN_META_MK=${_FM_WIN_META_MK%$'\n'}; done
+  while [[ $_FM_WIN_META_MH == *$'\n' ]]; do _FM_WIN_META_MH=${_FM_WIN_META_MH%$'\n'}; done
+  [ -n "$_FM_WIN_META_MB" ] || _FM_WIN_META_MB=tmux
+  [ -n "$_FM_WIN_META_MK" ] || _FM_WIN_META_MK=ship
+}
+
+_fm_window_cache_add() {  # <key> <meta>
+  local key=$1 meta=$2
   [ -n "$key" ] || return 0
+  case "$key" in *"$_FM_WIN_CACHE_SEP"*) return 0 ;; esac
+  case "$meta" in *"$_FM_WIN_CACHE_SEP"*) return 0 ;; esac
   [[ $_FM_WIN_CACHE_SEEN == *$'\n'"$key"$'\n'* ]] && return 0
   _FM_WIN_CACHE_SEEN="${_FM_WIN_CACHE_SEEN}${key}"$'\n'
-  _FM_WIN_CACHE_ROWS+=("${key}${_FM_WIN_CACHE_SEP}${2}${_FM_WIN_CACHE_SEP}${3}${_FM_WIN_CACHE_SEP}${4}${_FM_WIN_CACHE_SEP}${5}${_FM_WIN_CACHE_SEP}${6}")
+  _FM_WIN_CACHE_ROWS+=("${key}${_FM_WIN_CACHE_SEP}${meta}")
 }
 
 fm_meta_all_to() {  # <out-var> <meta-file> <key>
@@ -969,60 +1011,41 @@ fm_meta_all_to() {  # <out-var> <meta-file> <key>
 }
 
 fm_window_cache_build() {  # <state-dir>
-  local state=$1 meta line mw mt mb mk mh mb_seen mk_seen mh_seen t
+  local state=$1 meta
   fm_window_cache_clear
   [ -n "$state" ] && [ -d "$state" ] || return 0
   for meta in "$state"/*.meta; do
-    [ -f "$meta" ] || continue
-    mw=''; mt=''; mb=''; mk=''; mh=''
-    mb_seen=0; mk_seen=0; mh_seen=0
-    {
-      while IFS= read -r line || [ -n "$line" ]; do
-        case "$line" in
-          window=*) mw=${line#window=} ;;
-          terminal=*) mt=${line#terminal=} ;;
-          backend=*)
-            if [ "$mb_seen" -eq 0 ]; then mb=${line#backend=}; mb_seen=1
-            else mb="$mb"$'\n'"${line#backend=}"; fi ;;
-          kind=*)
-            if [ "$mk_seen" -eq 0 ]; then mk=${line#kind=}; mk_seen=1
-            else mk="$mk"$'\n'"${line#kind=}"; fi ;;
-          harness=*)
-            if [ "$mh_seen" -eq 0 ]; then mh=${line#harness=}; mh_seen=1
-            else mh="$mh"$'\n'"${line#harness=}"; fi ;;
-        esac
-      done < "$meta"
-    } 2>/dev/null
-    while [[ $mb == *$'\n' ]]; do mb=${mb%$'\n'}; done
-    while [[ $mk == *$'\n' ]]; do mk=${mk%$'\n'}; done
-    while [[ $mh == *$'\n' ]]; do mh=${mh%$'\n'}; done
-    t=${meta##*/}
-    t=${t%.meta}
-    [ -n "$mb" ] || mb=tmux
-    [ -n "$mk" ] || mk=ship
-    _fm_window_cache_add "$mw" "$t" "$meta" "$mk" "$mb" "$mh"
-    _fm_window_cache_add "$mt" "$t" "$meta" "$mk" "$mb" "$mh"
+    _fm_window_cache_read_meta "$meta" || continue
+    _fm_window_cache_add "$_FM_WIN_META_MW" "$meta"
+    _fm_window_cache_add "$_FM_WIN_META_MT" "$meta"
   done
   _FM_WIN_CACHE_STATE=$state
 }
 
-fm_window_cache_lookup() {  # <window> <state>
-  local w=$1 state=$2 row rest
+fm_window_cache_lookup() {  # <window> <state> [rebuilt]
+  local w=$1 state=$2 rebuilt=${3:-0} row meta t
   [ -n "$w" ] || return 1
   [ -n "$_FM_WIN_CACHE_STATE" ] && [ "$state" = "$_FM_WIN_CACHE_STATE" ] || return 1
   [[ $_FM_WIN_CACHE_SEEN == *$'\n'"$w"$'\n'* ]] || return 1
   for row in "${_FM_WIN_CACHE_ROWS[@]+"${_FM_WIN_CACHE_ROWS[@]}"}"; do
     if [ "${row%%"$_FM_WIN_CACHE_SEP"*}" = "$w" ]; then
-      rest=${row#*"$_FM_WIN_CACHE_SEP"}
-      _FM_WIN_HIT_TASK=${rest%%"$_FM_WIN_CACHE_SEP"*}
-      rest=${rest#*"$_FM_WIN_CACHE_SEP"}
-      _FM_WIN_HIT_META=${rest%%"$_FM_WIN_CACHE_SEP"*}
-      rest=${rest#*"$_FM_WIN_CACHE_SEP"}
-      _FM_WIN_HIT_KIND=${rest%%"$_FM_WIN_CACHE_SEP"*}
-      rest=${rest#*"$_FM_WIN_CACHE_SEP"}
-      _FM_WIN_HIT_BACKEND=${rest%%"$_FM_WIN_CACHE_SEP"*}
-      _FM_WIN_HIT_HARNESS=${rest#*"$_FM_WIN_CACHE_SEP"}
-      return 0
+      meta=${row#*"$_FM_WIN_CACHE_SEP"}
+      if _fm_window_cache_read_meta "$meta" \
+        && { [ "$_FM_WIN_META_MW" = "$w" ] || [ "$_FM_WIN_META_MT" = "$w" ]; }; then
+        t=${meta##*/}
+        _FM_WIN_HIT_TASK=${t%.meta}
+        _FM_WIN_HIT_META=$meta
+        _FM_WIN_HIT_KIND=$_FM_WIN_META_MK
+        _FM_WIN_HIT_BACKEND=$_FM_WIN_META_MB
+        _FM_WIN_HIT_HARNESS=$_FM_WIN_META_MH
+        return 0
+      fi
+      if [ "$rebuilt" -eq 0 ]; then
+        fm_window_cache_build "$state"
+        fm_window_cache_lookup "$w" "$state" 1
+        return $?
+      fi
+      return 1
     fi
   done
   return 1

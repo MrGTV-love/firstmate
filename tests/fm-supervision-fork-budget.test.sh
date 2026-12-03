@@ -843,8 +843,21 @@ printf 'window=sess:fm-sym\nkind=ship\nbackend=tmux\n' > "$dir/sym-target.meta"
 ln -s "$dir/sym-target.meta" "$state/z-sym.meta"
 fm_window_cache_build "$state"
 sym_task=$(window_to_task sess:fm-sym "$state")
-fm_window_cache_clear
 rm -f "$state/z-sym.meta" "$dir/sym-target.meta"
+# Mid-pass reassignment: old record removed/replaced and endpoint assigned to another task.
+printf 'window=sess:fm-reassign\nkind=ship\nbackend=tmux\n' > "$state/z-old.meta"
+fm_window_cache_build "$state"
+[ "$(window_to_task sess:fm-reassign "$state")" = 'z-old' ] || printf 'pre-reassign mismatch\n'
+printf 'window=sess:fm-moved\nkind=ship\nbackend=tmux\n' > "$state/z-old.meta.tmp"
+mv "$state/z-old.meta.tmp" "$state/z-old.meta"
+printf 'window=sess:fm-reassign\nkind=secondmate\nbackend=herdr\n' > "$state/z-new.meta"
+re_task=$(window_to_task sess:fm-reassign "$state")
+re_kind=$(window_kind sess:fm-reassign)
+re_back=$(window_backend sess:fm-reassign)
+rm -f "$state/z-old.meta" "$state/z-new.meta"
+[ "$re_task:$re_kind:$re_back" = 'z-new:secondmate:herdr' ] \
+  || printf 'reassigned cached endpoint mismatch: %s\n' "$re_task:$re_kind:$re_back"
+fm_window_cache_clear
 [ "$sym_task" = 'z-sym' ] || printf 'symlinked meta failed: %s\n' "$sym_task"
 SH
   run_everywhere "window pass cache" "$script" "$dir"
