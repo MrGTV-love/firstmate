@@ -1201,6 +1201,13 @@ owner["run"](owner["private_root"](),duration=30.0,process_source=source)
         self.assertLess(time.monotonic() - begun, 30)
         self.assertGreaterEqual(len(self.assertHungPsEnded()), 1, "scan ps descendant")
 
+    def test_failing_table_read_still_completes_owner_cleanup(self):
+        owner_copy = self.copy_owner_bundle()
+        with owner_copy.with_name("fm-proc-budget-tree.py").open("a") as helper:
+            helper.write('\ndef _unreadable(self):\n    raise SampleError("fixture")\nTable.read = _unreadable\n')
+        self.cli("run", "--duration", "1", owner_path=owner_copy)
+        self.assertEqual(self.records("owner")[-1]["action"], "stop")
+
     def test_non_regular_owner_log_is_refused(self):
         (self.state / "github-accounting" / "owner.log").mkdir(parents=True)
         self.assertEqual(self.cli("status", check=False).returncode, 1)

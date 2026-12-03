@@ -435,7 +435,7 @@ def end_child(child):
     child.wait()
 
 
-def end_owned_children(table, threads):
+def end_owned_children(table, threads, sample_error):
     # bin/fm-proc-budget-tree.py reads the table natively, so a hung ps cannot block this.
     for _ in range(10):
         with _SPAWNED_LOCK:
@@ -445,7 +445,7 @@ def end_owned_children(table, threads):
         if table is not None:
             try:
                 rows = table.read()
-            except tree["SampleError"]:
+            except sample_error:
                 rows = {}
             for pid, row in rows.items():
                 if row[0] == os.getpid() and not row[3]:
@@ -791,7 +791,7 @@ def run(root, duration=None, ready=None, *, process_source=None):
             if child is not None:
                 end_child(child)
                 stream.close()
-            end_owned_children(table, (verdict, scan))
+            end_owned_children(table, (verdict, scan), tree["SampleError"])
             if scan is not None and scan.rows is not None:
                 finish_scan()
             observed = time.time()
