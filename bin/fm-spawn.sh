@@ -7981,6 +7981,7 @@ if [ "$KIND" != secondmate ]; then
       confinement_args=()
       [ -z "$confinement_agent" ] || confinement_args=(--agent-dir "$confinement_agent")
       [ -z "${BRANCH:-}" ] || confinement_args+=(--branch "$BRANCH")
+      [ -z "$CLAUDE_SKILL_HANDOFF_DIR" ] || confinement_args+=(--skill-picker)
       # Each Claude launch gets a fresh session id: Claude refuses to start a
       # new conversation under an id that is already in use.
       if [ "$HARNESS" = claude ]; then
