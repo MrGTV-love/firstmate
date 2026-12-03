@@ -64,19 +64,16 @@ The [required detection](#required-detection) below makes misfires visible; a fl
 ## Registry
 
 The machine-readable registry is `docs/guards/registry.json`.
-It is checked in, reviewed like code, and validated by `bin/fm-guard-lint.sh`.
-The retirement changelog is `docs/guards/retired.json`, owned by the same lint.
-The ratchet allowlist is `docs/guards/lint-allowlist.json`; it may only shrink.
-`bin/fm-guard-sites.py` is the discovery helper the lint calls for every refusal site in the runtime code; "Refusal sites" below owns what it finds.
-Guards registered after the audit are named in the registry's `beyond_audit_active` list, so `--counts` keeps the audited population arithmetic exact.
-An inventory family already represented by a registry id adds site mappings to that id rather than a duplicate registration.
+It is checked in, reviewed like code, and validated in-process by `bin/fm_guard_audit.py`.
+The retirement changelog is `docs/guards/retired.json`, owned by the same validator.
+The ratchet allowlist is `docs/guards/lint-allowlist.json`, and it may only shrink.
+Guards registered after the initial audit are named in the registry's `beyond_audit_active` list, so `bin/fm_guard_audit.py --counts` keeps the audited population arithmetic exact.
+An inventory family already represented by a registry id binds semantic emissions to that id rather than creating a duplicate registration.
 A separately named subpredicate can retain its own registry invariant even when its refusal already enforces a broader registered guard.
-Registration describes existing enforcement; it grants no runtime permission, adds no retry loop and does not imply new telemetry.
+Registration describes existing enforcement; it grants no runtime permission, adds no retry loop, and does not imply new telemetry.
 Entries for uninstrumented families explicitly distinguish their existing caller diagnostics and per-invocation refusal from an implemented event emitter or cross-invocation counter.
 
-`bin/fm-guard-refcheck.sh` owns the wiring proof: every hook registration
-resolves to a file that exists, every retired guard has zero live references,
-and no removed guard is silently resurrected.
+`bin/fm_guard_audit.py` also owns the wiring and retirement proofs: every hook registration resolves to a file that exists, every retired guard has zero live references, and no removed guard is silently resurrected.
 
 ## Fields
 
@@ -94,16 +91,10 @@ telemetry:     one event per rule decision, guard, rule, task, session, decision
 test:          the fixture that proves both the block and the pass; a comma-separated list when the proof spans files, naming at least one file; each item loses only its outer spaces and tabs and must exist exactly as written
 ```
 
-Registry-only fields carry what the audit scores: `tier`, `harm`,
-`exemptions`, `proxy`, `proxy_reason`, `precheck_gap`, `instrumented`, and
-`emitters`. `emitters` lists host files that take the guard's decision and emit
-its event when the invariant is defined in a library the host calls; the writer
-call is then proven in the emitter rather than in the owner.
-`sites` maps the guard to its refusal sites; see "Refusal sites".
-An active guard added after the audit is named in the registry's
-`beyond_audit_active`, and a retirement beyond the audit is listed in its
-`beyond_audit_retired`; both stay outside the audited inventory that
-`fm-guard-lint.sh --counts` balances against `audited`.
+Registry-only fields carry what the audit scores: `tier`, `harm`, `exemptions`, `proxy`, `proxy_reason`, `precheck_gap`, `instrumented`, and `emitters`.
+`emitters` lists host files that take the guard's decision and emit its event when the invariant is defined in a library the host calls; the writer call is then proven in the emitter rather than in the owner.
+Optional `sites` entries provide phased fallback selectors (`{file, match, within?}`) while runtime modules migrate to semantic `<guard_id>` emission; see [Refusal sites](#refusal-sites).
+An active guard added after the audit is named in the registry's `beyond_audit_active`, and a retirement beyond the audit is listed in its `beyond_audit_retired`; both stay outside the audited inventory that `bin/fm_guard_audit.py --counts` balances against `audited`.
 
 `retirement_decision` records the outcome, date and reason for the [bad-guard decision](#who-decides), in the form `<keep|redesign|cut> YYYY-MM-DD: <reason>` (`cut` is Remove).
 It is not limited to metrics nominations; any flag in that policy can require a decision.
@@ -137,76 +128,47 @@ because the captain or the runtime creates them per home.
 6. **No post-hoc guard where a pre-check exists.** A guard that runs after the
    write carries `precheck_gap` naming why the condition was not knowable
    earlier, or it does not carry `layer: runtime-warn-after-write`.
-7. **Wiring is tested.** The registry's spec path and every owner path, test
-   path, and hook registration resolve to an existing file; `bin/fm-guard-refcheck.sh` fails the build when
-   one does not.
-8. **Every Firstmate guard decision point emits one event per decision.** An instrumented guard that
-   emits no event, or that never fires across 30 real opportunities, enters the
-   cut list at the next threshold. A guard is not exempt because it was hard to
-   write.
-9. **Every exemption is a demotion candidate.** A path or case exemption
-   requires a derivation comment and an open demotion id. The lint reports the
-   count per guard, because a guard with many exemptions is admitting its
-   source is a proxy.
+7. **Wiring is tested.**
+   The registry's spec path and every owner path, test path, and hook registration resolve to an existing file; `bin/fm_guard_audit.py` fails the build when one does not.
+8. **Every Firstmate guard decision point emits one event per decision.**
+   An instrumented guard that emits no event, or that never fires across 30 real opportunities, enters the cut list at the next threshold.
+   A guard is not exempt because it was hard to write.
+9. **Every exemption is a demotion candidate.**
+   A path or case exemption requires a derivation comment and an open demotion id.
+   The validator reports the count per guard, because a guard with many exemptions is admitting its source is a proxy.
 
-Rules 1, 2, 3, 4, 5, 6, 7, 8 and 9 are mechanically checked. A rule that
-cannot be checked mechanically belongs in the reviewer's checklist, not here.
+Rules 1 through 9 are mechanically checked by `bin/fm_guard_audit.py`.
+A rule that cannot be checked mechanically belongs in the reviewer's checklist, not here.
 
 ## Refusal sites
 
-A guard that lives only inside a script never got these fields, because nothing noticed it existed.
-`bin/fm-guard-sites.py` therefore enumerates the refusal sites of the runtime code, and `bin/fm-guard-lint.sh` requires every one to map to a registry entry.
-The scan covers `bin/`, `.claude/`, `.codex/`, `.cursor/`, `.dsh/`, `.grok/`, `.omp/`, `.opencode/` and `.pi/` (skipping test directories), plus every owner file the registry names.
-In a git work tree it reads only the files git tracks or would track, so a git-ignored file is never a site.
-A site is one code line that matches a signature outside comments, heredoc bodies and docstrings.
-A docstring is a triple-quoted string that opens a block, as the first statement after a header line that ends in `:` (such as `def` or `class`) or at the top of a file; a triple-quoted string anywhere else, such as an exception message, is runtime text and is scanned line by line:
+Runtime modules bind guard refusals to `docs/guards/registry.json` by stable semantic `<guard_id>` tokens rather than exact prose substrings or per-file occurrence counts.
+`bin/fm_guard_audit.py` scans the runtime files git tracks or would track (`bin/`, `scripts/`, `.claude/`, `.codex/`, `.cursor/`, `.dsh/`, `.grok/`, `.omp/`, `.opencode/`, `.pi/`, `.kimi/`, plus registry `owner`, `emitters`, and `sites` files) in a single pass and recognizes three canonical refusal token forms:
 
-- `A` marker: the `REFUSED:` message marker that `bin/fm-refuse-lib.sh` prints.
-  The marker is a site even inside a heredoc body or a Python triple-quoted string.
-- `B` message: `refuse`, `refuses`, `refused` or `refusing` inside a string literal, as a whole word that is not part of a variable name or path.
-  A string compared with `==` or `!=`, passed to `startswith` or `endswith`, or used as a shell `case` pattern, tests a value and is not a message.
-- `C` helper call: a call to a function whose definition name has `refuse` as one of its underscore-separated words and does not end in `_text`, or is exactly `deny` or `block_stop`.
-  The scan derives these names from the definitions in the code and prints them under `helpers`.
-- `D` hook deny: a permission decision of deny, a decision field of deny or block, an object that sets `block: true` with a reason, `exit 2` alone on a line (or after `&&` or `||`) in a hook script outside a usage or argument-count check, or a `throw` in an opencode plugin.
-  A hook script is a script a hook registration file names, or one whose file name says hook, pretool, posttool or turnend.
-- `E` guard event: a call to `bin/fm-guard-event.sh` (or its `guard_event` wrappers) whose decision is not exactly `allow`.
-  The decision is the writer's second argument (`<guard-id> <decision>`), or the first argument of a wrapper that takes the decision first.
-  The call is split with shell quoting rules and ends at an unquoted `;`, `&`, `|`, `<`, `>`, parenthesis, lone closing brace, or `#` that starts a word.
-  A quoted `}` or `|`, and a `#` inside a word, are literal arguments, so the guard id, a later option and a following command never decide.
-  In Python source files, the scan also parses `subprocess.run` list or tuple arguments whose first element is a literal writer path, an `os.path.join` call that ends in one, or a module-level binding to either.
-  It follows one module-local function wrapper that forwards a positional decision parameter to that writer, including calls that supply the decision by keyword.
-  The call site, not the wrapper's forwarding statement, is enumerated; a conditional decision is excluded only when both branches are exactly `allow`.
-  Wrapper calls must resolve to the module's function in Python's symbol table; parameter, local-import, local-variable, closure and comprehension bindings that shadow its name are not event calls.
-  A lambda or comprehension without exactly one symbol table on its line (a comprehension Python 3.12 and later inlines, or two of one kind on one line) is judged by its own parameters, loop targets and assignment-expression targets, and then by the enclosing scope.
-  Assignment expressions in a nested lambda's defaults or in a comprehension bind in the enclosing lambda, unlike assignments in the nested lambda's body.
-  A call in a default argument, decorator, base class or a comprehension's first iterable belongs to the enclosing scope, and a class body binds no name for the functions, lambdas and comprehensions inside it.
-  Unrelated functions named `record`, comments, strings and allow-only events are not Python event sites.
-  Python event discovery does not execute the source or resolve imports, arbitrary path builders, additional wrapper layers or embedded heredoc code; if parsing fails, the existing line-based signatures still apply.
+- Helper calls: `fm_refuse <guard_id> <message> [remedy]` and `fm_refuse_format` in `bin/fm-refuse-lib.sh` (alongside the 7/8-argument friction-ledger overload), `fm_refuse(guard_id, message, *, remedy=None, file=sys.stderr)` in `bin/fm_refuse.py`, and `fmRefuse(guardId, message, options?)` in `bin/fm_refuse.mjs`.
+- Literal refusal markers: `REFUSED [<guard_id>]:` and `REFUSED: guard=<guard_id>` outside comments and docstrings.
+- Source-level semantic tags: `# fm-guard: <guard_id>[, <guard_id>...]` or `// fm-guard: <guard_id>[, <guard_id>...]` for exact-stderr-pinned legacy lines and declarative YAML configurations.
 
-A heredoc body is data unless its opener prints to stderr, in which case every body line is a message, or feeds `python`, `node`, `bun`, `deno` or `perl` (or is delimited by `PERL`), in which case the body is scanned as that language (a perl body with the shell rules, like a `.pl` file).
-A site that carries none of these is outside the scan: a bare exit code or vocabulary-free message without a recognized hook or guard event is not enumerated, and neither is a refusal inside a heredoc that writes a script to disk.
-That limit is deliberate, because every error exit would be a site, and it is why a new guard should use `fm_refuse` or the `REFUSED:` marker.
-The scan follows only Python triple-quoted strings across lines, so it does not reliably recognize the inner lines of a shell or JavaScript string that spans lines: some may be reported and others missed.
-A refusal message should therefore stay on one line, or carry the `REFUSED:` marker on a line the scan does not read as a comment (one that starts with `#` in shell and Python, or with `//`, `*` or `/*` in JavaScript).
+Guard telemetry (`bin/fm-guard-event.sh <guard_id> <decision>`, `fm_guard_event`, module-level `GUARDS` telemetry maps in Python, and a JavaScript or TypeScript process call whose arguments name the `fm-guard-event.sh` writer directly before a literal `<guard_id>`) is not a refusal site and never satisfies E1 through semantic discovery; its `<guard_id>` is still checked by E2.
+Inside a shell file, a heredoc fed to `python`, `node`, `bun`, or `deno` is scanned as that language, a heredoc fed to `bash`, `sh`, or `zsh` is scanned as shell, and any other heredoc body is data in which only the literal `REFUSED` markers count.
+String data is not a refusal site either: a helper call, telemetry call, or writer array that starts inside JavaScript or TypeScript string or template-literal text (outside a `${...}` expression) is ignored, and so is a `# fm-guard:` tag or a helper or telemetry command on a shell-file line that begins inside a multi-line quoted string, `${...}` expansion, or `((...))` arithmetic; the literal `REFUSED` markers still count in both places.
+Help text is not a refusal site either: a token of any form above, telemetry included, inside the file's own `usage`- or help-named function (including a JavaScript or TypeScript function expression or arrow function, block- or expression-bodied, bound to such a name), shell help-flag `case` arm, or Python help-flag `if` branch is neither E1 evidence nor an E2 finding; shell and JavaScript or TypeScript help boundaries are lexed with quotes, escapes, parameter expansions, command substitutions, comments, and heredocs respected so braces or terminators inside strings neither end a help range early nor mask executable code on the same or later lines, while embedded heredoc code has no help ranges of its own.
 
-A site maps to a registry entry through the entry's `sites` list.
-Each item names a `file` and a `match`, a fixed substring of the site's line, plus an optional `count` that defaults to 1.
-The lint requires the item to match exactly `count` sites, so a new site that a marker would silently absorb changes the count and fails until a reviewer updates it.
-An item may also name a site `key` to select the lines with that text, and a `within` substring of the line that opens the site's block (the nearest earlier code line indented less than the site) to tell identical lines apart; `file`, `match` and `count` still apply to the selected sites.
-A marker key is the site id without its `~n` suffix, because that suffix counts identical lines in file order and changes when code moves; identical lines that enforce different invariants are told apart by `within`, never by order.
-A moved block keeps its owner, and a new identical refusal changes a marker's count (S2) or matches no marker (S1).
-Two entries may not map the same site, and a marker that matches nothing is stale.
+Uppercase pilot friction-ledger family identifiers (`FM-[A-Z0-9-]+`) remain excluded from lowercase-kebab registry ID checks (`^[a-z0-9][a-z0-9-]*$`).
+During phased migration, a guard may still carry `sites` selectors (`{file, match, within?}`) in `docs/guards/registry.json`, with no per-file `count` or hash `key` pins; `bin/fm_guard_audit.py` checks `file` first and falls back only to the guard's own `owner` and `emitters` files that no selector of the guard names as its `file` when a monolith is split, while a selector that matches nothing there (or matches only comment, docstring, `--help`, or `usage` text) fails E1 as stale.
+A selector `file` must resolve inside the repository: an absolute or `..` path that leaves the root fails E1, and neither the audit nor `--auto-tag-sites` reads or rewrites a selector, `owner`, or `emitters` path outside it.
+The same boundary covers every scanned file: one whose resolved path leaves the repository, such as a symlink under `bin/` to an outside file, is not read, so its tags, helper calls, and markers are neither E1 evidence nor E2 findings, while a symlink to a file inside the repository is still read.
+Each selector is a separately required location, so one stale selector fails E1 even when another selector or a semantic token of the same guard still resolves.
+A selector that matches a telemetry line (a shell, Python, or JavaScript or TypeScript guard-event writer call, `fm_guard_event`, `guardEvent(`, `GUARD_EVENT_WRITER`, or a Python `GUARDS` telemetry map entry) still requires that telemetry site to remain present, while never counting toward E1's required live refusal site; an unrecognized custom wrapper helper that does not directly invoke the writer on the matched line still counts as a legacy site.
+`bin/fm_guard_audit.py --auto-tag-sites` deterministically inserts inline semantic tags at legacy sites and removes migrated `sites` blocks; a guard keeps its `sites` when it carries more than one selector, already has a semantic site, or has any selector matching a telemetry line, because a guard-wide tag would stop proving each required location, when the tag would land above a `#!` shebang on line 1, or when any target line sits inside a heredoc body, a multi-line string or command substitution, or a block comment, where a comment line would change or break the host code, or in a Perl, jq, YAML, TOML, JSON, or unrecognized file, where the codemod cannot prove a comment line safe (hand-written tags there are still recognized).
 
-A site's id is `site:<file>:<hash of its normalized line>`, so it survives line moves; the second and later identical lines in one file add `~2`, `~3` and so on in file order.
-The lint computes the unregistered count as the number of sites that map to nothing.
-A registry may carry a typed `unregistered_ids` list only if its length equals the computed count.
+Rules E1, E2, W1, X1, and S5 are mechanically checked alongside R1 through R9:
 
-Rules 10 to 13 are mechanically checked on top of the nine rules above:
-
-10. **S1** Every refusal site maps to a registry entry.
-11. **S2** A `sites` item matches exactly the sites it declares, and no site has two owners.
-12. **S4** A typed `unregistered_ids` list has the computed length.
-13. **S5** The allowlist does not grow against the base (new-or-touched mode only).
+- **E1** Every active non-prose guard in `docs/guards/registry.json` resolves to at least one live non-telemetry refusal site via semantic `<guard_id>` discovery or phased legacy `sites` fallback, and every declared `sites` selector remains matched (including preserved telemetry selectors, which must stay present without satisfying the live refusal-site requirement on their own).
+- **E2** Every explicit lowercase-kebab semantic `<guard_id>` emitted in runtime code, by a refusal or by telemetry, belongs to `docs/guards/registry.json`.
+- **W1** Every script path referenced by a harness hook registration resolves to an existing file under the repository root; only tracked registration files and those named by `--registrations` are read, so an untracked draft is ignored.
+- **X1** Every retired guard ID in `docs/guards/retired.json` has zero live references outside `retired.json` and its own `retirement_test` after masking literal occurrences of `retirement_test`.
+- **S5** A malformed `docs/guards/lint-allowlist.json`, including one whose `allowed` is missing or not an array, fails `enforce` and `new-or-touched`, and no allowlist entry can waive that finding; in `new-or-touched` mode, the allowlist at `schema_version` 2 may also only shrink against `--base`.
 
 ## Tiers
 
@@ -297,8 +259,7 @@ Heartbeat detection must stay read-only and must also flag:
 ### Lint
 
 The site-level remedy check must require the printed refusal to carry an executable next step.
-Shrink the S1 allowlist by registering families in batches.
-The refusal-site scanner must detect exit-code-only credential denials; the current scanner limits are described under [Refusal sites](#refusal-sites).
+Migrate remaining legacy `sites` selectors to semantic `fm_refuse` calls or `# fm-guard:` tags as runtime modules are refactored; the emission contract is described under [Refusal sites](#refusal-sites).
 
 ### Surfacing
 
@@ -330,28 +291,18 @@ conditions and never from the third.
 
 ## Cut procedure
 
-Every deletion ships a retirement test named for the guard id that asserts the
-previously blocked action now passes, one changelog line in
-`docs/guards/retired.json`, and one commit per guard inside a batched change.
-`bin/fm-guard-refcheck.sh` then proves the id has zero live references.
+Every deletion ships a retirement test named for the guard id that asserts the previously blocked action now passes, one changelog line in `docs/guards/retired.json`, and one commit per guard inside a batched change.
+`bin/fm_guard_audit.py` then proves the id has zero live references.
 
 ## Ratchet
 
-The lint runs in three modes:
+`bin/fm_guard_audit.py` runs in three modes:
 
 - `report` prints violations and always exits 0.
-- `new-or-touched --base <ref>` fails only for guards added or changed since
-  the base that carry an unallowlisted finding under their literal id, for
-  refusal-site violations the allowlist does not hold, for refusal sites on a
-  changed line, and for an allowlist that grew, so new work cannot add debt.
-- `enforce` fails on every violation not listed in the allowlist, and also fails
-  on an allowlisted entry whose violation no longer occurs, because that entry
-  is stale.
+- `new-or-touched --base <ref>` fails for guards added or changed since the base that carry an unallowlisted finding under their literal id, for deleted emission sites on changed runtime files, for unregistered semantic guard IDs (`E2`), for broken wiring or resurrected retired IDs (`W1`, `X1`), and for an allowlist that grew or is malformed (`S5`), so new work cannot add debt.
+- `enforce` fails on every violation not listed in the allowlist, on any missing wired path or resurrected retired guard, and on an allowlisted entry whose violation no longer occurs, because that entry is stale.
 
 The `guard-lint-touched-registry` registry entry owns the fail-closed contract for an unavailable base or unreadable current registry.
 
-The legacy refusal sites that map to nothing sit in the allowlist as `S1` entries, once, as the burn-down list.
-Once the base allowlist is at `schema_version` 2, the lint also fails an entry the base does not hold, so the allowlist cannot grow.
-The allowlist therefore only shrinks, and an empty allowlist is the end state.
-A site on a changed line must map even when the allowlist holds it, because touching a legacy site is the moment to give it a guard entry.
-CI runs `enforce` on every change and `new-or-touched` against the pull request base.
+Once the base allowlist is at `schema_version` 2, `bin/fm_guard_audit.py` fails any entry the base does not hold, so `docs/guards/lint-allowlist.json` can only shrink and stays empty at steady state.
+CI runs `enforce --counts` on every change and `new-or-touched` against the pull request base.

@@ -1497,7 +1497,9 @@ EOF
     # One event per merge rule that refused: a denial needs a definite source
     # it read, while a refusal whose source could not be read carries no verdict
     # to report.
+    # fm-guard: merge-checks-green
     [ -z "$uncovered" ] || FM_PR_CHECKS_BLOCKED=true
+    # fm-guard: merge-required-reported
     [ -z "$unreported" ] || FM_PR_REQUIRED_BLOCKED=true
     [ -z "$lacks_tip" ] || FM_PR_TREE_BLOCKED=true
     printf 'error: refusing to merge %s\n' "$URL" >&2
