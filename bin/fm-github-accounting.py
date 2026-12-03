@@ -473,10 +473,16 @@ def split_label(value):
     return (Path(parts[0]).name if parts else ""), max(len(parts) - 1, 0)
 
 
-def executable(argv):
+def label(value, split_whitespace):
+    if split_whitespace:
+        return split_label(value)[0]
+    return Path(value).name
+
+
+def executable(argv, *, split_whitespace=True):
     if not argv:
         return "", [], None
-    name, _extra = split_label(argv[0])
+    name = label(argv[0], split_whitespace)
     flags, script = [], None
     allowed = NO_VALUE_FLAGS.get(re.sub(r"[\d.]+$", "", name.lower()))
     if allowed is not None:
@@ -485,7 +491,7 @@ def executable(argv):
                 flags.append(word)
                 continue
             if not word.startswith("-"):
-                script, _extra = split_label(word)
+                script = label(word, split_whitespace)
             break
     return name, flags, script
 
@@ -760,7 +766,7 @@ def process_records(rows, seen, *, argv_source="ps-command-line-projection"):
     current = set()
     found = []
     for pid, (ppid, start, argv) in rows.items():
-        name, _flags, script = executable(argv)
+        name, _flags, script = executable(argv, split_whitespace=False)
         if (script or name) not in ("gh", "gh-axi"):
             continue
         identity = (pid, start)
@@ -935,10 +941,10 @@ def run(root, duration=None, ready=None, *, process_source=None, expected_digest
             prune(db, time.time())
             record(db, "owner", dict(metadata, action="start", process_interval=PROCESS_INTERVAL, quota_interval=QUOTA_INTERVAL))
             db.commit()
+            if not rollover:
+                latest = code_digest()
+                rollover = loaded_code_is_stale() or bool(latest) and latest != startup_digest
             if ready is not None:
-                if not rollover:
-                    latest = code_digest()
-                    rollover = loaded_code_is_stale() or bool(latest) and latest != startup_digest
                 os.write(ready, b"rollover\n" if rollover else b"ready\n")
                 os.close(ready)
                 ready = None

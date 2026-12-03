@@ -115,6 +115,27 @@ printf '%s\n' "201 100 Sun Nov  1 13:00:$born 2026 /fixture/gh pr checks --body 
         self.assertNotIn("fixture-secret", json.dumps(rows))
         self.assertEqual(self.records("quota")[0]["graphql"]["used"], 23)
 
+    def test_native_argument_whitespace_does_not_change_the_caller_name(self):
+        launcher = self.root / "whitespace-table.py"
+        launcher.write_text('''import runpy,sys
+owner=runpy.run_path(sys.argv[1])
+def source():
+    return {
+      31:(0,"fixture-worker",["/tmp/gh\\tworker","pr","checks"]),
+      32:(0,"fixture-worker-script",["/bin/sh","/tmp/gh\\tworker"]),
+      33:(34,"fixture-spaced",["/tmp/tools\\tlocal/gh","pr","checks"]),
+      34:(0,"fixture-spaced-script",["/bin/sh","/tmp/tools\\tlocal/gh","pr","checks"])}
+owner["run"](owner["private_root"](),duration=2*owner["PROCESS_INTERVAL"],process_source=source)
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env, capture_output=True, text=True)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        rows = {row["pid"]: row for row in self.records("process")}
+        self.assertEqual(sorted(rows), [33, 34])
+        self.assertEqual(rows[33]["argv"], ["tools", "[REDACTED]", "[REDACTED]", "[REDACTED]"])
+        self.assertEqual(rows[33]["ancestors"][0]["argv"], ["sh", "tools", "[REDACTED]", "[REDACTED]", "[REDACTED]"])
+        self.assertEqual(rows[34]["argv"], ["sh", "tools", "[REDACTED]", "[REDACTED]", "[REDACTED]"])
+        self.assertNotIn("local", json.dumps(rows))
+
     def test_injected_tables_filter_script_identity_and_ancestor_cycles(self):
         # Labeled table fixtures exercise the actual owner/filter/storage path,
         # not a subprocess stub claiming that these are observed OS processes.
@@ -1398,7 +1419,7 @@ g["run"](g["private_root"](),duration=60.0,process_source=source)
         self.assertEqual([row["action"] for row in owner_rows], ["start", "code-rollover"])
         self.assertNotIn("code_sha256", owner_rows[0])
 
-    def test_code_changed_during_database_setup_reports_rollover_not_ready(self):
+    def test_code_changed_during_database_setup_rolls_over_before_any_scan(self):
         owner_copy = self.copy_owner_bundle()
         launcher = self.root / "change-during-setup.py"
         launcher.write_text('''import os,runpy,sys
@@ -1410,16 +1431,23 @@ def database(root):
         fh.write("\\n# changed-during-setup\\n")
     return db
 owner["run"].__globals__["database"]=database
-read_fd,write_fd=os.pipe()
-owner["run"](owner["private_root"](),duration=60.0,ready=write_fd,process_source=lambda:{})
-print(os.read(read_fd,32).decode().strip())
+def source():
+    open(os.environ["FIXTURE_ROOT"]+"/scanned","w").close()
+    return {}
+read_fd,write_fd=os.pipe() if sys.argv[3]=="start" else (None,None)
+owner["run"](owner["private_root"](),duration=60.0,ready=write_fd,process_source=source)
+if read_fd is not None:
+    print(os.read(read_fd,32).decode().strip())
 ''')
-        reply = subprocess.run([sys.executable, str(launcher), str(owner_copy),
-                                str(owner_copy.with_name("fm-duration.py"))],
-                               env=self.env, capture_output=True, text=True, timeout=60)
-        self.assertEqual(reply.returncode, 0, reply.stderr)
-        self.assertEqual(reply.stdout.strip(), "rollover")
-        self.assertEqual(self.records("owner")[-1]["action"], "code-rollover")
+        for mode, expected in (("start", "rollover"), ("foreground", "")):
+            with self.subTest(mode):
+                reply = subprocess.run([sys.executable, str(launcher), str(owner_copy),
+                                        str(owner_copy.with_name("fm-duration.py")), mode],
+                                       env=self.env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(reply.returncode, 0, reply.stderr)
+                self.assertEqual(reply.stdout.strip(), expected)
+                self.assertFalse((self.root / "scanned").exists(), "stale code scanned")
+                self.assertEqual([row["action"] for row in self.records("owner")[-2:]], ["start", "code-rollover"])
 
     def test_concurrent_start_and_runtime_log_trims_keep_the_newest_bytes(self):
         root = self.state / "github-accounting"

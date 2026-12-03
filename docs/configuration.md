@@ -1269,8 +1269,8 @@ Prune keeps each ended epoch's latest `process` row while its matching `process_
 That last `process` row can therefore outlive 48 hours by up to its 24-hour renewal interval, or by the failed-scan gap that delayed its end row, at most another 48 hours.
 No row is written per scan, and a failed scan ends nothing or renews nothing, so a `process_end` time can follow the real end by the failed or missing scans that `sampling` rows report.
 A caller still alive when the observer stops has no `process_end` row, nor has one that ends while no owner runs, so a retained `process` row with no matching end row shows a first sighting, a renewal or a stop, and not how long the caller lived afterward; a new owner records a caller it finds alive as a new `process` row.
-At a normal stop the owner writes one fresh `process` row for each caller it has not seen end, with the saved projection and `first_observed_at` and no `process_end` row, because a stop does not show that a caller departed.
-That row's `observed_at` is the stop time, not a new sighting: the same run's `owner` row with `action=stop` marks that time, and the caller may have ended unseen before it.
+At a normal stop or a code rollover the owner writes one fresh `process` row for each caller it has not seen end, with the saved projection and `first_observed_at` and no `process_end` row, because a stop does not show that a caller departed.
+That row's `observed_at` is the stop time, not a new sighting: the same run's `owner` row with `action=stop` or `action=code-rollover` marks that time, and the caller may have ended unseen before it.
 With no end row, every successful scan the owner read after `first_observed_at` in that run listed the caller.
 A `sampling` row counts scans when they start and failures when they finish, so successful completions in its interval equal scans minus failures, plus or minus one scan in flight at an interval edge.
 A surplus of 2 or more proves a successful completion in that interval; a surplus of 1 or less does not: 0 or 1 neither proves nor excludes one, and -1 excludes one.
