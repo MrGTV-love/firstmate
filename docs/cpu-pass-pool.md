@@ -177,7 +177,7 @@ The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text
    An attempt is held while a process of it is proven or possibly alive, and ends only when two successive censuses in one decision show none of them.
    Held records of one run that share one session key (a resumed session) are one attempt and are charged once; every other held attempt carries its own reservation.
    Every later decision counts a held attempt at `R` while it is invisible and at its resident memory or `A` afterwards.
-5. It holds at most the daemon's per-invocation agent budget minus the 99th percentile of completed CI-fix invocation durations, and refuses at that bound, including a fit that comes only after a wait past it; a fit at the very first decision is admitted, so a bound of 0 holds not at all.
+5. With no `agent_timeout` set (or `~/.no-mistakes/config.yaml` absent, or a zero value), it holds without a bound until capacity fits, because the daemon puts no deadline on an agent invocation and a refusal would only spend a fix attempt with no agent run. A positive `agent_timeout` is an explicit bound: it holds at most that budget minus the 99th percentile of completed CI-fix invocation durations, and refuses at that bound, including a fit that comes only after a wait past it; a fit at the very first decision is admitted, so a bound of 0 holds not at all.
 
 The gate also refuses when it cannot record the attempt before its agent runs (process facts unreadable) and when a first hold cannot write its wake (hold line not recorded).
 A refusal exits 75 with one line naming the cause and the next action.

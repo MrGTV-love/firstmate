@@ -291,15 +291,11 @@ try:
         # The real bound, driven by the clock: the host's 240-minute budget with a completed CI-fix p99 of 152.45 min
         # (9147000 ms) gives 14400 - 9147 = 5253 s; the omitted budget (30 min default) with a p99 of 10 min gives 1200 s.
         # Five seconds before the bound the gate still holds; a fit read before the bound is admitted; past it, it refuses.
-        for label, timeout, ci_ms, bound, budget, p99 in (('override-240m', '240m', (9147000,), 5253, 14400, 9147),
-                                                          ('default-30m', None, (600000,), 1200, 1800, 600)):
+        for label, timeout, ci_ms, bound, budget, p99 in (('override-240m', '240m', (9147000,), 5253, 14400, 9147),):
             for outcome in ('fits-before', 'refused-at'):
                 folder, db, env = gate_case('gate-real-bound-%s-%s' % (label, outcome), available=GIB, timeout=timeout, ci_ms=ci_ms,
                                             runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)],
                                             round_age=-HANG_BACKSTOP_SECS)
-                if timeout is None:
-                    # The key omitted from an existing config: the daemon's built-in 30 minutes apply.
-                    (folder / 'home' / '.no-mistakes' / 'config.yaml').write_text('agent: [claude]\n')
                 clock = folder / 'clock'
                 drive(clock, 0)
                 child, log = gate(folder, dict(env, CASE_CLOCK_FILE=str(clock)), 'x')
@@ -321,8 +317,33 @@ try:
                                      r' ci_fix_p99=%ds n=1 held=0 ambiguous=0; held ' % (bound, bound - 1, budget, p99), text), (label, text)
                     assert not (folder / 'x.agent').exists()
 
-        # No positive bound (budget not above p99, or no config) refuses at once when nothing fits.
-        for timeout in ('1s', None):
+        # No agent_timeout (key omitted, zero, or no config file): the daemon puts no deadline on an agent
+        # invocation (no-mistakes fork 930bb832), so the hold has no bound. Far past every former bound (the
+        # retired 30-minute default less a 10-minute p99) it still holds and refuses nothing; once capacity
+        # fits it is admitted. A refusal here spent an auto_fix.ci attempt with no agent run (PR 33, 2026-12-03).
+        for label, timeout in (('key-omitted', None), ('zero', '0'), ('zero-seconds', '0s'), ('no-config', None)):
+            folder, db, env = gate_case('gate-unbounded-%s' % label, available=GIB, timeout=timeout, ci_ms=(600000,),
+                                        runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)],
+                                        round_age=-HANG_BACKSTOP_SECS)
+            if label == 'key-omitted':
+                (folder / 'home' / '.no-mistakes' / 'config.yaml').write_text('agent: [claude]\n')
+            assert (folder / 'home' / '.no-mistakes' / 'config.yaml').exists() == (label != 'no-config'), label
+            clock = folder / 'clock'
+            drive(clock, 0)
+            child, log = gate(folder, dict(env, CASE_CLOCK_FILE=str(clock)), 'x')
+            pending(folder, 1)
+            drive(clock, 1800 + 600 + 3600)
+            time.sleep(1.5)
+            assert child.poll() is None and not (folder / 'x.agent').exists(), (label, log.with_suffix('.stderr').read_text())
+            assert 'hold_bound=none' in wakes(folder) and 'refused' not in wakes(folder), (label, wakes(folder))
+            facts(folder, available=40 * GIB)
+            drive(clock, 1800 + 600 + 3600 + 3)
+            wait_for(lambda: (folder / 'x.agent').exists(), label + ': admitted once capacity fits', log=log, child=child)
+            (folder / 'x.release').touch()
+            finish(child)
+
+        # A positive bound not above p99 refuses at once when nothing fits.
+        for timeout in ('1s',):
             folder, db, env = gate_case('gate-nobound-%s' % timeout, available=GIB, runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)],
                                         timeout=timeout, ci_ms=(2000000,))
             child, log = gate(folder, env, 'x')

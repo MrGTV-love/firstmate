@@ -247,11 +247,16 @@ Launch gate:
     visible). A refusal also comes from an attempt that cannot be recorded
     (process facts unreadable) and a first hold whose wake cannot be written
     (hold line not recorded).
-  - Hold bound: the daemon's per-invocation budget (agent_timeout in
-    ~/.no-mistakes/config.yaml, else the daemon's 30-minute default) minus the
-    nearest-rank 99th percentile of completed (exit_status ok) agent_invocations
-    durations of step ci; no hold when that is not positive or either input is
-    unreadable. Only completed invocations count (Main 3210): the daemon also
+  - Hold bound: none when ~/.no-mistakes/config.yaml is absent or sets no
+    agent_timeout or a zero one, because the daemon then puts no deadline on
+    an agent invocation (no-mistakes fork 930bb832 retired elapsed-time agent
+    kills), so a hold cannot eat into any budget and a refusal would only spend
+    an auto_fix.ci attempt with no agent run; the launch waits for capacity
+    like any pool waiter, its hold still announced by its wake. A positive
+    agent_timeout is kept as the operator's explicit bound: that budget minus
+    the nearest-rank 99th percentile of completed (exit_status ok)
+    agent_invocations durations of step ci; no hold when that is not positive
+    or either input is unreadable. Only completed invocations count (Main 3210): the daemon also
     records refused and held launches and timed-out runs as step ci, and
     counting them would let holds shrink their own bound and pull it to zero
     (on this host 2026-11-03: ok rows p99 152.45 min, bound about 87.5 min of
@@ -3198,11 +3203,13 @@ def cmd_pipeline_start(args: argparse.Namespace) -> int:
 
 
 NO_MISTAKES_CONFIG = "~/.no-mistakes/config.yaml"
-# Not a limit of this gate: the daemon's own default budget when config.yaml sets no
-# agent_timeout, read from config.DefaultAgentTimeout in the no-mistakes fork
-# (internal/config/config.go:47; internal/pipeline/agent_run.go:23-27, fork commit 935aedf).
-# measured: value=30m date=2026-11-03 host=Mac-Studio.local margin=1
-DEFAULT_AGENT_TIMEOUT_SECS = 30 * 60
+# The daemon's own default when config.yaml sets no agent_timeout (or a zero one): no
+# per-invocation deadline at all. The no-mistakes fork set config.DefaultAgentTimeout to 0
+# in commit 930bb832 (2026-11-21, "Remove elapsed-time agent kills"), and
+# internal/pipeline/agent_run.go bindAgentDeadline applies no deadline for a timeout <= 0.
+# The earlier 30-minute default (fork commit 935aedf) no longer exists in any daemon this
+# gate fronts (0fba3065 and main both contain 930bb832).
+UNBOUNDED_AGENT_BUDGET = math.inf
 CI_FIX_QUANTILE = 0.99  # the contract's bound: budget minus the p99 of recorded CI-fix invocations
 
 
@@ -3225,14 +3232,23 @@ def go_duration_secs(text: str) -> float:
 
 
 def agent_budget_secs() -> Optional[float]:
-    """The daemon's per-invocation agent budget from config.yaml, its default when unset, None when unreadable."""
+    """The agent budget a hold must leave intact: a positive agent_timeout from config.yaml, UNBOUNDED_AGENT_BUDGET
+    when the file is absent or the key is unset or zero (the daemon's own default: no deadline), None when unreadable."""
     import re
     try:
         text = Path(NO_MISTAKES_CONFIG).expanduser().read_text()
-        match = re.search(r'^agent_timeout:[ \t]*["\']?([^"\'\s#]+)', text, re.MULTILINE)
-        return go_duration_secs(match.group(1)) if match else float(DEFAULT_AGENT_TIMEOUT_SECS)
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return UNBOUNDED_AGENT_BUDGET
+    except OSError:
         return None
+    match = re.search(r'^agent_timeout:[ \t]*["\']?([^"\'\s#]+)', text, re.MULTILINE)
+    if not match or match.group(1) == "0":
+        return UNBOUNDED_AGENT_BUDGET
+    try:
+        seconds = go_duration_secs(match.group(1))
+    except ValueError:
+        return None
+    return UNBOUNDED_AGENT_BUDGET if seconds == 0 else seconds
 
 
 HOLDS_RECORD = "launch-holds.jsonl"
@@ -3306,8 +3322,11 @@ def step_p99(step: str, holds: List[dict]) -> Tuple[Optional[float], int, int, i
     return p99, len(values), len(excluded), ambiguous
 
 
-def hold_bound(directory: str, step: str, round_started) -> Tuple[float, str]:
+def hold_bound(directory: str, step: str, round_started) -> Tuple[Optional[float], str]:
     """How long a launch may wait for capacity inside what remains of its agent's budget, and its inputs.
+
+    With no budget (UNBOUNDED_AGENT_BUDGET) the bound is None: the launch waits for capacity
+    without limit, because no daemon deadline can expire while it waits.
 
     The daemon's invocation deadline starts before the launcher runs and no earlier
     than the current round's start (step_results.round_started_at), so the remaining
@@ -3316,6 +3335,8 @@ def hold_bound(directory: str, step: str, round_started) -> Tuple[float, str]:
     unreadable input, or a difference that is not positive, holds not at all.
     """
     budget = agent_budget_secs()
+    if budget == UNBOUNDED_AGENT_BUDGET:
+        return None, "hold_bound=none budget=none (no daemon agent deadline)"
     elapsed = None if type(round_started) is not int else max(0.0, time.time() - round_started)
     try:
         p99, counted, held, ambiguous = step_p99(step, held_launches(directory))
