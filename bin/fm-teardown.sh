@@ -4827,14 +4827,15 @@ task_endpoint_shell_pid() {
         *$'\n'"$window"$'\n'*) ;;
         *) printf 'absent\n'; return 0 ;;
       esac
-      out=$(tmux list-panes -s -t "=$session" -F $'#{window_name}\t#{pane_id}\t#{pane_pid}' 2>/dev/null </dev/null) \
+      # A printable delimiter: tmux under LC_ALL=C rewrites a tab to '_'.
+      out=$(tmux list-panes -s -t "=$session" -F '#{window_name}|#{pane_id}|#{pane_pid}' 2>/dev/null </dev/null) \
         || { printf 'unreadable\n'; return 0; }
-      rows=$(printf '%s\n' "$out" | awk -F '\t' -v w="$window" 'NF == 3 && $1 == w')
+      rows=$(printf '%s\n' "$out" | awk -F '|' -v w="$window" 'NF == 3 && $1 == w')
       count=0
       [ -z "$rows" ] || count=$(printf '%s\n' "$rows" | wc -l | tr -d ' ')
       case "$count" in
         0) printf 'unreadable\n'; return 0 ;;
-        1) pid=${rows##*$'\t'} ;;
+        1) pid=${rows##*|} ;;
         *) printf 'ambiguous\n'; return 0 ;;
       esac
       ;;

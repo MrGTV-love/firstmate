@@ -275,7 +275,7 @@ SH
 #!/usr/bin/env bash
 # Stand-in for tmux: the pane's shell pid, its one-pane window fm-t1, and PANE_TAIL_FILE captures.
 case "$*" in list-windows*) [ -s "$PANE_PID_FILE" ] && printf 'fm-t1\n' ;;
-  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*) [ -s "$PANE_PID_FILE" ] && printf 'fm-t1\t%%1\t%s\n' "$(cat "$PANE_PID_FILE")" ;;
+  *'#{window_name}|#{pane_id}|#{pane_pid}'*) [ -s "$PANE_PID_FILE" ] && printf 'fm-t1|%%1|%s\n' "$(cat "$PANE_PID_FILE")" ;;
   *'#{pane_pid}'*) [ -s "$PANE_PID_FILE" ] && cat "$PANE_PID_FILE" ;;
   capture-pane*) [ -s "${PANE_TAIL_FILE:-}" ] && cat "$PANE_TAIL_FILE" ;;
 esac

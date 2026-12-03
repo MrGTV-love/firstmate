@@ -164,13 +164,22 @@ fm_janitor_frozen_blocked() {  # <home> <state> <data> <id>
 #   0  active run executing, any running CI step, or a non-green latest CI marker -> keep
 #   1  idle (no DB, no matching live run, or valid held-green waiting on merge)
 #   2  unreadable, corrupt, symlinked DB, or branch/repo ambiguity -> fail closed
-fm_janitor_nm_branch_active() {  # <worktree> [meta-branch] [meta-project]
-  local wt=$1 meta_branch=${2:-} meta_project=${3:-} branch db common_dir py_bin out rc=0
+# A scout works at a detached HEAD, so it has no branch to attribute by: any
+# live run owning its worktree keeps it.
+fm_janitor_nm_branch_active() {  # <worktree> [meta-branch] [meta-project] [meta-kind]
+  local wt=$1 meta_branch=${2:-} meta_project=${3:-} meta_kind=${4:-} branch db common_dir py_bin out rc=0
   [ -d "$wt" ] && [ ! -L "$wt" ] || { JANITOR_REASON="nm-unreadable: missing worktree"; return 2; }
-  branch=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null) || {
-    JANITOR_REASON="nm-unreadable: detached or unreadable git branch"
-    return 2
-  }
+  branch=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    # symbolic-ref -q exits 1 only for a detached HEAD.
+    if [ "$rc" -ne 1 ] || [ "$meta_kind" != scout ] \
+      || ! git -C "$wt" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+      JANITOR_REASON="nm-unreadable: detached or unreadable git branch"
+      return 2
+    fi
+    branch=
+    rc=0
+  fi
   if [ -n "$meta_branch" ] && [ "$branch" != "$meta_branch" ]; then
     JANITOR_REASON="nm-unreadable: git branch '$branch' mismatches metadata '$meta_branch'"
     return 2
@@ -292,12 +301,40 @@ def read_ci_log_markers(log_path):
         if lfd >= 0:
             os.close(lfd)
 
+def connect(query):
+    # measured: value=2 date=2026-12-02 host=Mac-Studio.local margin=354.8x (10 live state.sqlite mode=ro schema, repos, and runs reads: p50 3.558ms, max 5.638ms)
+    return sqlite3.connect(Path(db_path).absolute().as_uri() + query, uri=True, timeout=2)
+
+def table_names(c):
+    return {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
 conn = None
 try:
-    # measured: value=2 date=2026-12-02 host=Mac-Studio.local margin=354.8x (10 live state.sqlite mode=ro schema, repos, and runs reads: p50 3.558ms, max 5.638ms)
-    conn = sqlite3.connect(Path(db_path).absolute().as_uri() + "?mode=ro", uri=True, timeout=2)
+    for side in ("-wal", "-shm"):
+        try:
+            side_st = os.lstat(db_path + side)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(side_st.st_mode):
+            print(f"nm-unreadable: {db_path}{side} is symlinked")
+            sys.exit(2)
+    conn = connect("?mode=ro")
+    try:
+        tables = table_names(conn)
+    except sqlite3.OperationalError as exc:
+        # As in fm-cpu-pass.py: mode=ro cannot open a stopped WAL database with
+        # no side files. With no -wal file, the main file holds every committed row.
+        if str(exc) != "unable to open database file":
+            raise
+        try:
+            os.lstat(db_path + "-wal")
+            raise
+        except FileNotFoundError:
+            pass
+        conn.close()
+        conn = connect("?mode=ro&immutable=1")
+        tables = table_names(conn)
     conn.row_factory = sqlite3.Row
-    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     for req in ("repos", "runs", "step_results"):
         if req not in tables:
             print(f"nm-unreadable: state.sqlite missing table {req}")
@@ -332,7 +369,7 @@ try:
         r_wt = real(r["worktree_dir"])
         if r_wt != wt_canon:
             continue
-        if r["branch"] != target_branch:
+        if not target_branch or r["branch"] != target_branch:
             print(f"nm-active: live run {r['id']} owns worktree under branch {r['branch']}")
             sys.exit(3)
         if not repo_ids or r["repo_id"] != repo_ids[0]:
@@ -738,7 +775,7 @@ fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
       if fm_janitor_frozen_blocked "$home" "$state" "$data" "$id"; then
         return 0
       fi
-      if fm_janitor_nm_branch_active "$wt" "$meta_branch" "$(fm_meta_get "$meta" project)"; then
+      if fm_janitor_nm_branch_active "$wt" "$meta_branch" "$(fm_meta_get "$meta" project)" "$kind"; then
         return 0
       else
         nm_rc=$?
@@ -806,7 +843,7 @@ fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
   if fm_janitor_frozen_blocked "$home" "$state" "$data" "$id"; then
     return 0
   fi
-  if fm_janitor_nm_branch_active "$wt" "$meta_branch" "$(fm_meta_get "$meta" project)"; then
+  if fm_janitor_nm_branch_active "$wt" "$meta_branch" "$(fm_meta_get "$meta" project)" "$kind"; then
     return 0
   else
     nm_rc=$?

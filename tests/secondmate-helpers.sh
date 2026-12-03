@@ -52,9 +52,9 @@ fake_target_session() {
   done
 }
 case "$*" in
-  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+  *'#{window_name}|#{pane_id}|#{pane_pid}'*)
     fake_session_windows "$(fake_target_session "$@")" | while IFS= read -r name; do
-      printf '%s\t%%1\t%s\n' "$name" "$fake_pane_pid"
+      printf '%s|%%1|%s\n' "$name" "$fake_pane_pid"
     done
     exit 0
     ;;

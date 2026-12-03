@@ -466,7 +466,76 @@ SH
   pass "Stage 1 keeps the caller's override context and refuses a split tmux window"
 }
 
+# nm_scan <home>: a janitor-scan that reads the home's own no-mistakes database.
+nm_scan() {
+  env -u NM_HOME HOME="$1" FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" FM_DATA_OVERRIDE="$1/data" "$REAP" janitor-scan
+}
+
+test_detached_scout_is_eligible_unless_a_run_owns_its_worktree() {
+  local home pair proj wt db out id kind
+  home=$(j_make_home detached)
+  db="$home/.no-mistakes/state.sqlite"
+  mkdir -p "$home/.no-mistakes"
+  for id in t-scout t-ship; do
+    kind=${id#t-}
+    pair=$(j_git_worktree "$home" "p-$id" "b-$id")
+    git -C "${pair#*$'\t'}" checkout -q --detach
+    j_mk_task "$home" "$id" "$kind" idle "done [at=$OLD]: finished" -- \
+      "project=${pair%%$'\t'*}" "worktree=${pair#*$'\t'}"
+    [ "$id" != t-scout ] || { proj=${pair%%$'\t'*} wt=${pair#*$'\t'}; }
+  done
+
+  out=$(nm_scan "$home") || fail "detached scan failed: $out"
+  j_expect_class "$out" t-scout janitor-exit "a detached scout is eligible"
+  j_expect_class "$out" t-ship janitor-keep "a detached ship stays kept"
+
+  j_seed_nm_sqlite "$db" "$proj" "$wt" b-other running NULL 0 "" NULL "" '[{"step":"test","status":"running"}]'
+  out=$(nm_scan "$home") || fail "detached scan with an owning run failed: $out"
+  j_expect_class "$out" t-scout janitor-keep "a live run owning the scout worktree keeps it"
+
+  printf 'not sqlite\n' > "$db"
+  out=$(nm_scan "$home") || fail "detached scan with a corrupt database failed: $out"
+  j_expect_class "$out" t-scout janitor-keep "a corrupt database keeps a detached scout"
+  pass "a detached scout is releasable and still fails closed on an owning run or corrupt database"
+}
+
+test_stopped_wal_database_is_read_and_unsafe_side_files_fail_closed() {
+  local home pair proj wt db out
+  home=$(j_make_home stopped-wal)
+  db="$home/.no-mistakes/state.sqlite"
+  mkdir -p "$home/.no-mistakes"
+  pair=$(j_git_worktree "$home" p-wal b-wal)
+  proj=${pair%%$'\t'*} wt=${pair#*$'\t'}
+  j_mk_task "$home" t-wal ship idle "done [at=$OLD]: finished" -- "project=$proj" "worktree=$wt" "branch=b-wal"
+  close_as_wal() {
+    python3 -I -c 'import sqlite3, sys
+c = sqlite3.connect(sys.argv[1]); c.execute("PRAGMA journal_mode=WAL"); c.execute("PRAGMA wal_checkpoint(TRUNCATE)"); c.close()' "$db"
+    rm -f "$db-wal" "$db-shm"
+  }
+
+  j_seed_nm_sqlite "$db" /other/repo /other/wt b-wal running NULL 0 "" NULL "" '[{"step":"ci","status":"running"}]'
+  close_as_wal
+  out=$(nm_scan "$home") || fail "stopped WAL scan failed: $out"
+  j_expect_class "$out" t-wal janitor-exit "an idle stopped WAL database does not block release"
+  assert_absent "$db-wal" "the read must not create a -wal file"
+
+  j_seed_nm_sqlite "$db" "$proj" "$wt" b-wal running NULL 0 "" NULL "" '[{"step":"ci","status":"running"}]'
+  close_as_wal
+  out=$(nm_scan "$home") || fail "stopped WAL scan with a live run failed: $out"
+  j_expect_class "$out" t-wal janitor-keep "a live run in a stopped WAL database keeps the task"
+
+  rm -f "$db"
+  j_seed_nm_sqlite "$db" /other/repo /other/wt b-wal running NULL 0 "" NULL "" '[{"step":"ci","status":"running"}]'
+  close_as_wal
+  ln -s "$home/nowhere" "$db-wal"
+  out=$(nm_scan "$home") || fail "symlinked -wal scan failed: $out"
+  j_expect_class "$out" t-wal janitor-keep "a symlinked -wal file fails closed"
+  pass "a stopped WAL database is read, and its live runs or a symlinked -wal still keep the task"
+}
+
 guards_cases=(
+test_detached_scout_is_eligible_unless_a_run_owns_its_worktree
+test_stopped_wal_database_is_read_and_unsafe_side_files_fail_closed
 test_herdr_shell_blocked_in_a_builtin_read_stays_open
 test_herdr_tty_shell_blocked_on_another_fd_stays_open
 test_shell_tty_proof_fails_closed_on_incomplete_lsof

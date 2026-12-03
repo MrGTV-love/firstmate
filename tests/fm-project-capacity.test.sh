@@ -1717,7 +1717,7 @@ test_fresh_same_id_spawn_cannot_cycle_with_slow_teardown() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FM_FAKE_CALL_LOG"
 case "$*" in *'#{pane_current_path}'*) printf '%s\n' "${FM_FAKE_PANE_PATH:-}"; exit 0 ;; esac
-case "$*" in *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*) [ -f "$FM_SLOW_CASE/closed" ] || printf 'fm-retire\t%%1\t%s\n' "$FM_SLOW_PANE_PID"; exit 0 ;; esac
+case "$*" in *'#{window_name}|#{pane_id}|#{pane_pid}'*) [ -f "$FM_SLOW_CASE/closed" ] || printf 'fm-retire|%%1|%s\n' "$FM_SLOW_PANE_PID"; exit 0 ;; esac
 case "${1:-}" in
   list-windows) [ -f "$FM_SLOW_CASE/closed" ] || printf '%s\n' fm-retire; exit 0 ;;
   kill-window)

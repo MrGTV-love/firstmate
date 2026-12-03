@@ -296,11 +296,11 @@ test_teardown_ambiguous_window_refuses_before_any_close() {
     first=$OWN_PANE_PID
     ownership_pane "$case_dir"
     second=$OWN_PANE_PID
-    printf 'fm-task-x1\t%%1\t%s\nfm-task-x1\t%%2\t%s\n' "$first" "$second" > "$case_dir/pane-rows"
+    printf 'fm-task-x1|%%1|%s\nfm-task-x1|%%2|%s\n' "$first" "$second" > "$case_dir/pane-rows"
     cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
 case "\$*" in *'#{pane_pid}'*) cat "$case_dir/pane-rows" ;; esac
-case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -d'|' -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 case "\${1:-}" in kill-*) printf '%s\n' "\$*" >> "$case_dir/endpoint-close.log" ;; esac
 exit 0
 SH
@@ -366,16 +366,16 @@ test_teardown_window_membership_is_exact() {
     ownership_pane "$case_dir"
     second=$OWN_PANE_PID
     case "$shape" in
-      prefix) printf 'fm-task-x10\t%%1\t%s\nfm-task-x10\t%%2\t%s\n' "$first" "$second" > "$case_dir/pane-rows" ;;
-      suffix) printf 'prefix-fm-task-x1\t%%1\t%s\nprefix-fm-task-x1\t%%2\t%s\n' "$first" "$second" > "$case_dir/pane-rows" ;;
+      prefix) printf 'fm-task-x10|%%1|%s\nfm-task-x10|%%2|%s\n' "$first" "$second" > "$case_dir/pane-rows" ;;
+      suffix) printf 'prefix-fm-task-x1|%%1|%s\nprefix-fm-task-x1|%%2|%s\n' "$first" "$second" > "$case_dir/pane-rows" ;;
       # A listed name that is a glob pattern matching the recorded one.
-      glob) printf 'fm-task-*\t%%1\t%s\nfm-task-*\t%%2\t%s\n' "$first" "$second" > "$case_dir/pane-rows" ;;
-      exact) printf 'fm-task-x1\t%%1\t%s\nfm-task-x1\t%%2\t%s\n' "$first" "$second" > "$case_dir/pane-rows" ;;
+      glob) printf 'fm-task-*|%%1|%s\nfm-task-*|%%2|%s\n' "$first" "$second" > "$case_dir/pane-rows" ;;
+      exact) printf 'fm-task-x1|%%1|%s\nfm-task-x1|%%2|%s\n' "$first" "$second" > "$case_dir/pane-rows" ;;
     esac
     cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
 case "\$*" in *'#{pane_pid}'*) cat "$case_dir/pane-rows" ;; esac
-case "\${1:-}" in list-windows) cut -f1 "$case_dir/pane-rows" | sort -u ;; esac
+case "\${1:-}" in list-windows) cut -d'|' -f1 "$case_dir/pane-rows" | sort -u ;; esac
 case "\${1:-}" in kill-*) printf '%s\n' "\$*" >> "$case_dir/endpoint-close.log" ;; esac
 exit 0
 SH
@@ -424,7 +424,17 @@ PY
 [ -z "${FAKE_TMUX_FAIL:-}" ] || { echo "error connecting to /tmp/x (Permission denied)" >&2; exit 1; }
 case "${1:-}" in
   list-windows) printf '%s\n' control "$FAKE_TMUX_LISTED" ;;
-  list-panes) printf '%s\t%%1\t%s\n' control 1111 "$FAKE_TMUX_LISTED" 2222 ;;
+  list-panes)
+    # Render the caller's -F format; as tmux does under LC_ALL=C, turn a tab into '_'.
+    for row in "control 1111" "$FAKE_TMUX_LISTED 2222"; do
+      line=${!#}
+      line=${line//'#{window_name}'/"${row% *}"}
+      line=${line//'#{pane_id}'/%1}
+      line=${line//'#{pane_pid}'/"${row##* }"}
+      [ "${LC_ALL:-}" != C ] || line=${line//$'\t'/_}
+      printf '%s\n' "$line"
+    done
+    ;;
 esac
 SH
   chmod +x "$tmp/fakebin/tmux"
@@ -436,7 +446,7 @@ SH
       unreadable) window=fm-task-x1 listed=fm-task-x1 want=unreadable ;;
     esac
     got=$(FAKE_TMUX_LISTED=$listed FAKE_TMUX_FAIL=$([ "$shape" = unreadable ] && echo 1 || true) \
-      PATH="$tmp/fakebin:$PATH" ROOT=$ROOT F="$tmp/fn.sh" W="$window" bash -c '
+      PATH="$tmp/fakebin:$PATH" ROOT=$ROOT F="$tmp/fn.sh" W="$window" LC_ALL=C bash -c '
       . "$ROOT/bin/fm-backend.sh" >/dev/null 2>&1
       fm_backend_source tmux >/dev/null 2>&1 || exit 9
       . "$F"
@@ -532,8 +542,8 @@ test_teardown_tmux_anchor_needs_the_one_recorded_pane() {
     ownership_pane "$case_dir" "$case_dir/wt"
     pid=$OWN_LEAK_PID
     case "$shape" in
-      absent) printf 'fm-other-task\t%%7\t%s\n' "$OWN_PANE_PID" > "$case_dir/pane-rows" ;;
-      second) printf 'fm-task-x1\t%%1\t%s\nfm-task-x1\t%%2\t%s\n' "$$" "$OWN_PANE_PID" > "$case_dir/pane-rows" ;;
+      absent) printf 'fm-other-task|%%7|%s\n' "$OWN_PANE_PID" > "$case_dir/pane-rows" ;;
+      second) printf 'fm-task-x1|%%1|%s\nfm-task-x1|%%2|%s\n' "$$" "$OWN_PANE_PID" > "$case_dir/pane-rows" ;;
     esac
     rc=0
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
@@ -646,11 +656,11 @@ test_tasktmp_only_route_names_an_unproven_holder_and_continues() {
       first_pane=$OWN_PANE_PID
       ownership_pane "$case_dir" "$root"
       pid=$OWN_LEAK_PID
-      printf 'fm-task-x1\t%%1\t%s\nfm-task-x1\t%%2\t%s\n' "$first_pane" "$OWN_PANE_PID" > "$case_dir/pane-rows"
+      printf 'fm-task-x1|%%1|%s\nfm-task-x1|%%2|%s\n' "$first_pane" "$OWN_PANE_PID" > "$case_dir/pane-rows"
       cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
 case "\$*" in *'#{pane_pid}'*) cat "$case_dir/pane-rows" ;; esac
-case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -d'|' -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 case "\${1:-}" in kill-*) printf '%s\n' "\$*" >> "$case_dir/endpoint-close.log" ;; esac
 exit 0
 SH

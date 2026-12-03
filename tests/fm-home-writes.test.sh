@@ -118,8 +118,8 @@ printf 'claude\n' > "$FM_HOME_WRITE_PROCESS"
 cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
-  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
-    [ ! -e "$FM_HOME_WRITE_WINDOW" ] || printf 'fm-cwd-task\t%%1\t%s\n' "$FM_HOME_WRITE_PANE_PID"
+  *'#{window_name}|#{pane_id}|#{pane_pid}'*)
+    [ ! -e "$FM_HOME_WRITE_WINDOW" ] || printf 'fm-cwd-task|%%1|%s\n' "$FM_HOME_WRITE_PANE_PID"
     exit 0 ;;
   *cursor_y*) printf '1\n'; exit 0 ;;
   *'#{pane_current_path}'*) printf '%s\n' "$FM_HOME_WRITE_COPY"; exit 0 ;;

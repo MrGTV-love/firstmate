@@ -194,8 +194,8 @@ SH
 fake_tmux_head() {  # <case_dir>
   cat <<SH
 #!/usr/bin/env bash
-case "\$*" in *'#{pane_pid}'*) if [ -f "$1/pane-rows" ]; then cat "$1/pane-rows"; elif [ -f "$1/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$1/pane-pid")"; fi ;; esac
-case "\${1:-}" in list-windows) if [ -f "$1/pane-rows" ]; then cut -f1 "$1/pane-rows" | sort -u; elif [ -f "$1/pane-pid" ]; then echo fm-task-x1; fi ;; esac
+case "\$*" in *'#{pane_pid}'*) if [ -f "$1/pane-rows" ]; then cat "$1/pane-rows"; elif [ -f "$1/pane-pid" ]; then printf 'fm-task-x1|%%1|%s\n' "\$(cat "$1/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$1/pane-rows" ]; then cut -d'|' -f1 "$1/pane-rows" | sort -u; elif [ -f "$1/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 SH
 }
 
@@ -2292,8 +2292,8 @@ printf '%s\n' '{"ok":true}'
 EOF
   cat > "$case_dir/fakebin/tmux" <<EOF
 #!/usr/bin/env bash
-case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
-case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1|%%1|%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -d'|' -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 case "\${1:-}" in
   kill-window|kill-pane) exec "$case_dir/fakebin/child-boundary" "\$@" ;;
 esac
@@ -2537,8 +2537,8 @@ exit 0
 SH
   cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
-case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
-case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1|%%1|%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -d'|' -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 printf '%s\n' "\$*" >> "$case_dir/endpoint.log"
 exit 0
 SH
@@ -2658,8 +2658,8 @@ nested_seed_task_files() {
   printf 'tasktmp=%s\n' "$case_dir/tasktmp" >> "$case_dir/state/task-x1.meta"
   cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
-case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
-case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1|%%1|%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -d'|' -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 case "\${1:-}" in kill-*) printf '%s\n' "\$*" >> "$case_dir/endpoint.log" ;; esac
 exit 0
 SH
@@ -2856,8 +2856,8 @@ stuck_endpoint_tmux() {  # <case-dir>
   local case_dir=$1
   cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
-case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
-case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1|%%1|%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -d'|' -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 if [ -e "$case_dir/endpoint-stuck" ]; then
   case "\${1:-}" in
     kill-window) exit 1 ;;
@@ -3695,8 +3695,8 @@ make_idle_reap_pool_case() {  # <name>
   cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
-  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
-    [ -f "$FM_POOL_CASE/closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
+  *'#{window_name}|#{pane_id}|#{pane_pid}'*)
+    [ -f "$FM_POOL_CASE/closed" ] || printf 'fm-task-x1|%%1|%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
     exit 0 ;;
 esac
 case "${1:-}" in
@@ -3782,8 +3782,8 @@ recording_endpoint_tmux() {  # <case-dir>
   cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
-  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
-    [ -f "$FM_POOL_CASE/endpoint-closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
+  *'#{window_name}|#{pane_id}|#{pane_pid}'*)
+    [ -f "$FM_POOL_CASE/endpoint-closed" ] || printf 'fm-task-x1|%%1|%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
     exit 0 ;;
 esac
 case "${1:-}" in
