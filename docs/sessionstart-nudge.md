@@ -189,9 +189,10 @@ So a truncated digest does neither of these:
 
 ## Shared wrapper and safety
 
-`bin/fm-sessionstart-run.sh` and `bin/fm-sessionstart-nudge.sh` share the same two eligibility owners.
+`bin/fm-sessionstart-run.sh` and `bin/fm-sessionstart-nudge.sh` share the same three eligibility owners.
 
 - They source `bin/fm-gate-refuse-lib.sh` and stay silent for a no-mistakes gate agent identified by `NO_MISTAKES_GATE` or a `.no-mistakes/repos/*.git` git-common-dir.
+- They stay silent for a [non-supervisor session](turnend-guard.md#non-supervisor-sessions), and the run wrapper then creates no state directory.
 - They share `bin/fm-primary-scope-lib.sh` with `bin/fm-turnend-guard.sh`, so every hook uses one primary-detection owner.
 
 A fresh clone has no gitignored state directory yet.
@@ -381,6 +382,7 @@ A later in-process `clear` re-emits only when this lock owner completed a full s
 For launch-owned TUI sessions, `bin/fm-dsh-primary.sh` and DSH secondmate launches add the tracked `.dsh/fm-primary.mjs` Cordis plugin to a private launch patch.
 Explicit existing-conversation native Web attachment does not replay startup; [the DSH protocol](supervision-protocols/dsh.md) owns its activation and lifecycle.
 The launch passes its opening prompt or secondmate brief to `dsh-tui` positionally.
+`bin/fm-dsh-primary.sh` and the plugin clear inherited `FM_NON_SUPERVISOR`, `CLAUDE_BG_SESSION_CREDENTIAL`, and `FM_SUPERVISOR`, so a launched primary is not mistaken for a [non-supervisor session](turnend-guard.md#non-supervisor-sessions) and its descendants inherit no `FM_SUPERVISOR=1` opt-in.
 The installed DSH (the `dsh` CLI's own agent runtime) awaits the `agent/created` callback, which invokes `bin/fm-sessionstart-run.sh --source startup` from real DSH ancestry, before it publishes the session; no turn starts, and a spawn's start proof cannot pass, until the digest is ready.
 The plugin's awaited `agent/pre-step` waterfall then enters the digest ahead of the opening prompt in the first step, and would hold that step for the digest under a runtime that did not await the callback; DSH's own checkpoint runs first in that waterfall, so an open turn is durable during such a hold.
 A failed or empty startup is recorded in `state/.dsh-primary-events.jsonl` and enters that step as the supervision-failure notice instead of the digest.
