@@ -1759,7 +1759,7 @@ wedge_dead_record() {  # <window> <since-file> <triage-label> <idle-age> <pane-h
 # watcher restart between recording the hash and recording the timer), or
 # escalates once STALE_ESCALATE_SECS have elapsed. Shared by both places a hash
 # can be absorbed this way: the plain non-terminal path, and the
-# stale_is_terminal-overridden path (a captain-relevant status-log line that an
+# overridden-terminal-status path (a captain-relevant status-log line that an
 # active run/busy pane outranked).
 # The wait-evidence consult (wedge_wait_evidence), the worktree write probe, and
 # the dead-record probe (wedge_dead_record) run ONLY here, inside the
@@ -2173,10 +2173,9 @@ captain_call_stale_bound() {  # <window-key> <task>
 # Both records of an ordinary crew wait bound it (see task_captain_call_open
 # above): the status line the worker declared, and the backlog hold firstmate
 # recorded once the captain took the work in hand.
-surface_nonterminal_stale() {  # <window> <hash>
-  local win=$1 h=$2 key task last declared=1 bounded=1 throttled=1 until now
+surface_nonterminal_stale() {  # <window> <hash> <task>
+  local win=$1 h=$2 task=$3 key last declared=1 bounded=1 throttled=1 until now
   key=$(window_key "$win")
-  window_to_task_to task "$win" "$STATE"
   last=$(status_declared_wait_line "$STATE/$task.status")
   STALE_WAIT_DECLARATION=
   if status_is_paused "$last"; then
@@ -4648,7 +4647,7 @@ while :; do
     if [ "$kind" = secondmate ] && ! status_is_paused_or_captain_held "$last"; then
       continue
     fi
-    _w_backend=''; _w_label=''
+    _w_backend=''; _w_label=''; stale_last=''
     window_backend_to _w_backend "$w"
     window_label_to _w_label "$w"
     watcher_capture "$_w_backend" "$w" 40 "$_w_label" || continue
@@ -4673,7 +4672,13 @@ while :; do
       if [ "$n" -ge 2 ] && [ "$busy_now" -ne 0 ]; then
         # The pane is idle/stale at hash $h. Triage decides whether this wakes
         # firstmate. Detection itself is unchanged from above.
-        window_to_task_to task "$w" "$STATE"
+        if fm_window_cache_lookup "$w" "$STATE"; then
+          task=$_FM_WIN_HIT_TASK
+          kind=$_FM_WIN_HIT_KIND
+        else
+          window_kind_to kind "$w"
+          window_to_task_to task "$w" "$STATE"
+        fi
         if [ "$kind" = secondmate ]; then
           case "$(pause_state_class "$w" "$task")" in
             paused) handle_paused_stale "$w" "$task" "$h" ;;
@@ -4692,15 +4697,14 @@ while :; do
             printf '%s' "$h" > "$sf"
             wake "stale: $w"
           fi
-        elif stale_is_terminal "$w" "$STATE"; then
-          window_to_task_to task "$w" "$STATE"
+        elif stale_last=$(last_status_line "$STATE/$task.status") && [ -n "$stale_last" ] && status_is_captain_relevant "$stale_last"; then
           # The log's latest status event is captain-relevant - but that alone is not
           # proof the crew is actually done: a crew's own status log gets no
           # new entry once firstmate hands it to a no-mistakes validation
           # (AGENTS.md's sparse status-reporting contract), so the log can
           # keep showing a "done:"/needs-decision/blocked leftover from
           # BEFORE that validation started for the run's entire (possibly
-          # many-minutes) duration, while stale_is_terminal - which has no
+          # many-minutes) duration, while the status-log check - which has no
           # run-step awareness - keeps reporting it as still-current on every
           # poll. Root cause of the 2026-07 herdr false-surface incidents: a
           # validating crew was surfaced as stale every few minutes despite an
@@ -4767,7 +4771,6 @@ while :; do
           #     (it may be done via an interactive menu that wrote no done: status,
           #     waiting on a decision, or wedged) instead of leaving the finish to
           #     wait out the timer.
-          window_to_task_to task "$w" "$STATE"
           if [ "$(cat "$sf" 2>/dev/null || true)" != "$h" ]; then
             case "$(pause_state_class "$w" "$task")" in
               working)
@@ -4780,7 +4783,7 @@ while :; do
                 handle_paused_stale "$w" "$task" "$h"
                 ;;
               *)
-                surface_nonterminal_stale "$w" "$h"
+                surface_nonterminal_stale "$w" "$h" "$task"
                 ;;
             esac
           else
