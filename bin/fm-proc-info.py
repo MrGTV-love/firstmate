@@ -56,6 +56,9 @@ Facts come from sysctl KERN_PROC
 and KERN_PROCARGS2, and CPU and memory from libproc's proc_pid_rusage. A process or fact
 that cannot be read prints nothing and exits 1, so a caller never mistakes a
 failed read for an answer.
+
+tree_rows(root) is for a caller that loads this file as a module (bin/fm-duration.py): the process rows
+of one tree for a CPU sample, or None when only ps can give them.
 """
 import ctypes
 import json
@@ -264,6 +267,50 @@ def cpu_tree(root):
         except LookupError:
             continue
     return round(total * timebase.numer / timebase.denom / 1e7)
+
+
+def tree_rows(root):
+    """{pid: (ppid, CPU seconds, start identity, runnable)} for ROOT and its descendants, or None.
+
+    These are the rows bin/fm-duration.py's tree_cpu takes from
+    `ps -S -axo pid=,ppid=,time=,stat=,lstart=` plus its libproc CPU read, taken in the calling process
+    so that a sample starts none. CPU counts reaped children and is cut to ps's 0.01 s step. None says
+    this read cannot stand in for ps, and the caller then asks ps: the table read is not whole or does not
+    hold ROOT, or a member is a zombie, or a member's task info or CPU cannot be read (another user's
+    process, which only setuid ps can read, or a process that ended after the table read).
+    """
+    try:
+        records = kinfo_table()
+    except OSError:
+        return None
+    by_pid, children = {}, {}
+    for record in records:
+        pid, ppid = struct.unpack_from("i", record, P_PID)[0], struct.unpack_from("i", record, E_PPID)[0]
+        by_pid[pid] = (ppid, record)
+        children.setdefault(ppid, []).append(pid)
+    timebase = Timebase()
+    if root not in by_pid or libc.mach_timebase_info(ctypes.byref(timebase)) or not timebase.denom:
+        return None
+    rows, todo = {}, [root]
+    info = ctypes.create_string_buffer(TASKINFO_SIZE)
+    while todo:
+        pid = todo.pop()
+        if pid in rows:
+            continue
+        ppid, record = by_pid[pid]
+        if record[P_STAT] == SZOMB:
+            return None
+        if libc.proc_pidinfo(pid, PROC_PIDTASKINFO, ctypes.c_uint64(0), info, TASKINFO_SIZE) != TASKINFO_SIZE:
+            return None
+        try:
+            ticks = cpu_ticks(pid)
+        except LookupError:
+            return None
+        running = record[P_STAT] != SSTOP and struct.unpack_from("i", info.raw, PTI_NUMRUNNING)[0] > 0
+        seconds = ticks * timebase.numer // timebase.denom // 10_000_000 / 100
+        rows[pid] = (ppid, seconds, tuple(lstart(record).split()), running)
+        todo.extend(children.get(pid, ()))
+    return rows
 
 
 def memory(pid):

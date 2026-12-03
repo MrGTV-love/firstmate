@@ -432,6 +432,7 @@ def darwin_root_native_failure():
         return code, errors.getvalue()
 
     with patch.object(module, 'proc_table', return_value=None), \
+         patch.object(module, 'native_tree_rows', return_value=None), \
          patch.object(module, 'ps_table', return_value=table), \
          patch.object(module, 'darwin_cpu_reader', return_value=native), \
          patch.object(sys, 'platform', 'darwin'), \
@@ -480,6 +481,7 @@ def darwin_root_reaped_during_sample():
     tables = iter([{100: (1, 0.0, ('root-start',), False)}, {}])
     errors = io.StringIO()
     with patch.object(module, 'proc_table', return_value=None), \
+         patch.object(module, 'native_tree_rows', return_value=None), \
          patch.object(module, 'ps_table', side_effect=lambda: next(tables)), \
          patch.object(module, 'darwin_cpu_reader', return_value=lambda pid: None), \
          patch.object(sys, 'platform', 'darwin'), \
@@ -516,6 +518,7 @@ def default_run_root_native_failure():
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             with patch.object(module, 'proc_table', side_effect=proc_table), \
+                 patch.object(module, 'native_tree_rows', return_value=None), \
                  patch.object(module, 'darwin_cpu_reader', return_value=native), \
                  patch.object(sys, 'platform', 'darwin'), \
                  patch.object(sys, 'stderr', errors), \
