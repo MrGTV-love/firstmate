@@ -70,15 +70,18 @@ test_herdr_shell_blocked_in_a_builtin_read_stays_open() {
 }
 
 test_herdr_tty_shell_blocked_on_another_fd_stays_open() {
-  local home spid out script='exec 3<>"$1"; read -r -u 3 _x'
+  local home spid out
+  # shellcheck disable=SC2016
+  local script='ulimit -n 2048; exec 1000<>"$1"; : > "$1.ready"; read -r -u 1000 _x'
   home=$(j_make_home herdr-fd3)
   mk_exited_herdr "$home" t-fd3 p-2
   mkfifo "$home/fd3.fifo"
   spid=$(j_idle_shell "$home/shell.fifo" "$script" "$home/fd3.fifo")
   J_SHELL_PIDS+=("$spid")
+  fm_test_wait_until --while-alive "$spid" -- test -e "$home/fd3.fifo.ready" || fail "shell never opened fd 1000"
   j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-2 "$spid"
   out=$(PATH="$home/hbin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    "$REAP" reap) || fail "reap with a tty shell blocked on fd 3 failed: $out"
+    "$REAP" reap) || fail "reap with a tty shell blocked on fd 1000 failed: $out"
   assert_absent "$home/hstate/closed" "a tty shell blocked reading another fd must stay open"
   j_assert_line "stage=exited" "$home/state/t-fd3.janitor-exit" "receipt stays exited"
   pass "a tty shell blocked in read on a non-terminal fd vetoes Herdr pane closure"
