@@ -643,7 +643,7 @@ def darwin_process_table():
                 words_raw = data[argv_start:].split(b"\0")[:argc]
                 if argc < 1 or len(words_raw) < argc:
                     raise LookupError(pid)
-                args = [shown(word) for word in words_raw]
+                args = [shown(part) for word in words_raw for part in (word.split() or [b""])]
             except (OSError, LookupError, struct.error, IndexError):
                 pass
         if args is not None:

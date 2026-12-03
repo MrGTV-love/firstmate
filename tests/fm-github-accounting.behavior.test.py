@@ -1390,6 +1390,60 @@ g["run"](g["private_root"](),duration=60.0,process_source=source)
         self.assertEqual(safe_argv(["bash", "/fixture/gh private/secret", "pr"]),
                          ["bash", "gh", "[REDACTED]", "[REDACTED]"])
 
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
+    def test_darwin_tab_and_newline_argv_labels_are_redacted_in_ancestors(self):
+        import runpy
+        owner = runpy.run_path(str(OWNER))
+        fake_gh = self.root / "gh-axi"
+        fake_gh.write_text("printf 'gh-ready\\n'\nread -r _\n")
+        launcher = self.root / "tab-nl-ancestor.py"
+        launcher.write_text('''import os,sys
+os.execv(sys.executable,[
+    sys.argv[1],
+    "-c",
+    "import subprocess,sys; subprocess.run(['/bin/bash', sys.argv[1], 'pr', 'list'])",
+    sys.argv[2],
+])
+''')
+        for label in ("worker\tprivate/tab-secret", "worker\nprivate/nl-secret"):
+            with self.subTest(label=label):
+                ancestor = subprocess.Popen(
+                    [sys.executable, str(launcher), label, str(fake_gh)],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                )
+                try:
+                    self.assertEqual(ancestor.stdout.readline(), "gh-ready\n")
+                    rows = owner["darwin_process_table"]()
+                    self.assertEqual(rows[ancestor.pid][2][:2], ["worker", "private/" + ("tab-secret" if "\t" in label else "nl-secret")])
+                    self.cli("run", "--duration", "2.5", env={"PATH": "/bin:/usr/bin"})
+                finally:
+                    ancestor.communicate(input="done\n")
+                persisted = [row for row in self.records("process") if row["argv"] == ["bash", "gh-axi", "pr", "list"]
+                             and any(a["pid"] == ancestor.pid for a in row["ancestors"])]
+                self.assertTrue(persisted)
+                self.assertEqual(persisted[-1]["argv_source"], "darwin-kern-procargs2")
+                ancestors = [a for a in persisted[-1]["ancestors"] if a["pid"] == ancestor.pid]
+                self.assertEqual(ancestors[0]["argv"][:2], ["worker", "[REDACTED]"])
+                self.assertNotIn("private", repr(ancestors[0]["argv"]))
+                self.assertNotIn("tab-secret", repr(ancestors[0]["argv"]))
+                self.assertNotIn("nl-secret", repr(ancestors[0]["argv"]))
+
+        tab_dir = self.root / "dir" / "foo\tbar"
+        tab_dir.mkdir(parents=True)
+        tab_script = tab_dir / "secret.sh"
+        tab_script.write_text("printf 'script-ready\\n'\nread -r _\n")
+        script_child = subprocess.Popen(
+            ["/bin/bash", str(tab_script), "pr"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        try:
+            self.assertEqual(script_child.stdout.readline(), "script-ready\n")
+            rows = owner["darwin_process_table"]()
+            self.assertEqual(rows[script_child.pid][2], ["/bin/bash", f"{self.root}/dir/foo", "bar/secret.sh", "pr"])
+            self.assertEqual(owner["safe_argv"](rows[script_child.pid][2]), ["bash", "foo", "[REDACTED]", "[REDACTED]"])
+        finally:
+            script_child.communicate(input="done\n")
+
     def test_ps_selection_follows_changes_inside_an_unchanged_path(self):
         import runpy
         checker = runpy.run_path(str(OWNER))["progress_api"]()["_is_system_ps_cached"]
