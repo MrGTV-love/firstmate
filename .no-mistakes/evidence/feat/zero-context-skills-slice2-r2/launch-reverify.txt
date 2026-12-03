@@ -1,0 +1,9 @@
+## Launch-time re-verification in bin/fm-teamclaude-launch.sh (real wrapper, real TeamClaude proxies)
+$ proxy WITHOUT zeroContextSkills, FM_TC_ZERO_CTX_SKILLS=1 --exec
+error: TeamClaude proxy does not advertise capability 'zeroContextSkills'; refusing to launch Claude without it
+rc=1
+$ proxy WITH zeroContextSkills, same call (prints injected ANTHROPIC_CUSTOM_HEADERS)
+CLAUDE-STARTED
+x-teamclaude-zero-ctx-skills: 1
+x-teamclaude-skill-handoff-dir: /tmp/x
+rc=0

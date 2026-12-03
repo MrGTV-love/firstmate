@@ -1,0 +1,9 @@
+## fm-control.sh exit on opted-in managed worker lab-zc2 (slash commands are NOT disabled)
+claude pid before: 76325
+fm-gate-refuse: gate agent lifecycle permitted only against lab home $FM_HOME
+stopped lab-zc2 harness=claude backend=tmux endpoint=firstmate:fm-lab-zc2 worktree=/private/tmp/fm-lab-tc.vhv8by/home/.treehouse/demo-9fbf8b/1/demo
+claude alive after exit: no
+    /context                    Show what fills the context
+Resume this session with:
+claude --resume 6d3a6c13-9e6a-4a28-8d2e-0894fcd1bcad
+charlesabrooker@Mac-Studio demo %

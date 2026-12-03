@@ -1,0 +1,8 @@
+## Managed worker lab-zc4: native /compact is available, compact SessionStart hook resets delivery state, next turn re-delivers bodies
+state after the /compact + next turn: compaction_epoch=1 injected_skills=12  (before /compact: epoch=0 injected=12; right after: epoch=1 injected=0)
+pane:
+❯ /compact
+  ⎿  Compacted (ctrl+o to see full summary)
+❯ continue with the report
+⏺ FAKE-UPSTREAM-ACK 16
+upstream req-016.json: active-skill inline blocks=12 continue stubs=0 bytes=206734

@@ -1,0 +1,4 @@
+## S2-D: Claude 9,500-char budget, selected skills overflow even as read pointers -> bounded overflow summary
+turn t1: status=picked active=18 rendered_chars=622 overflow_manifest=true modes={"read_required":18}
+session injected_skills after turn: 0 ; active_skills=18
+turn t2: modes={"read_required":18} rendered_chars=774

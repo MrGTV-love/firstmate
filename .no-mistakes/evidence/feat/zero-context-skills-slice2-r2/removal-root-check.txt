@@ -1,0 +1,6 @@
+Real-consumer check of teardown_removal_root_of (canonical paths, as its callers pass them): state/<id>.skill-picker is now a removal root.
+REMOVAL-ROOT label=state root=state/t1.skill-picker  <- /private/tmp/fm-rootchk.EcbwIq/state/t1.skill-picker/handoff/payload.txt
+not-removal-root                       <- elsewhere/alias/handoff/payload.txt
+REMOVAL-ROOT label=state root=state/t1.dsh  <- state/t1.dsh/x
+not-removal-root                       <- state/t2.skill-picker/x
+not-removal-root                       <- elsewhere/other.txt

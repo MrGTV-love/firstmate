@@ -1,0 +1,39 @@
+## state/lab-zc1.* before teardown
+$FM_HOME/state/lab-zc1.skill-picker
+$FM_HOME/state/lab-zc1.skill-picker/handoff
+$FM_HOME/state/lab-zc1.skill-picker/skill-picker-sessions
+$FM_HOME/state/lab-zc1.skill-picker/handoff/skill-inject-110df8639048aedcd51b6b389306dee9.txt
+$FM_HOME/state/lab-zc1.skill-picker/handoff/skill-inject-0a4aae2ad5d59d34db69fd6e0756852a.txt
+$FM_HOME/state/lab-zc1.skill-picker/skill-picker-sessions/s_4cfeae8e2eeb1042ca52a3bab50b79fa4f36db0554765244ff42244b8df48b2c.lock.d
+$FM_HOME/state/lab-zc1.skill-picker/skill-picker-sessions/s_62bfd5e96798efb20880f226882c871b3baa3fd7ac7c31463f646189a13b8ad5.lock.d
+$FM_HOME/state/lab-zc1.skill-picker/skill-picker-sessions/s_62bfd5e96798efb20880f226882c871b3baa3fd7ac7c31463f646189a13b8ad5.json
+$FM_HOME/state/lab-zc1.skill-picker/skill-picker-sessions/s_4cfeae8e2eeb1042ca52a3bab50b79fa4f36db0554765244ff42244b8df48b2c.json
+
+## bin/fm-teardown.sh lab-zc1 --force --drop-file (tail)
+teardown: force-killing leaked worktree process(es) for lab-zc1: 44563
+🌳 Worktree returned to pool.
+teardown lab-zc1 complete (window firstmate:fm-lab-zc1, worktree /private/tmp/fm-lab-tc.vhv8by/home/.treehouse/demo-9fbf8b/1/demo)
+Backlog: lab-zc1 just finished (this home keeps no markdown backlog at $FM_HOME/data/backlog.md). Update $FM_HOME/data/backlog.md - move lab-zc1 to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due.
+
+## state/ entries matching lab-zc1 after teardown
+lab-zc1.claude-diagnostics.jsonl
+lab-zc1.launch-models
+lab-zc1.teardown-processes
+lab-zc1.wiring-sha
+
+## after bin/fm-teardown.sh of lab-zc2, lab-zc3, lab-nc1 (opted-in and legacy)
+skill-picker dirs left in state/: 0
+  .fm-lab-tmux-dir
+  lab-nc1.launch-models
+  lab-nc1.teardown-processes
+  lab-nc1.wiring-sha
+  lab-zc1.claude-diagnostics.jsonl
+  lab-zc1.launch-models
+  lab-zc1.teardown-processes
+  lab-zc1.wiring-sha
+  lab-zc2.launch-models
+  lab-zc2.teardown-processes
+  lab-zc2.wiring-sha
+  lab-zc3.launch-models
+  lab-zc3.teardown-processes
+  lab-zc3.wiring-sha

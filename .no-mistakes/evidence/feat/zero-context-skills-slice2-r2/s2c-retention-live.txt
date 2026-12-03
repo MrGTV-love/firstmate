@@ -1,0 +1,9 @@
+## S2-C: bounded retention (real fm-skill-turn.mjs): 205 turns, FM_SKILL_MAX_TURNS=3 set but FM_TEST_SEAM unset -> override ignored, cap stays 200
+retained turns_by_id=200 turn_order=200 evicted_turn_hashes=5 oldest-kept=r6
+reuse of evicted turn r1 with the identical prompt:
+{"status":"conflict","reason":"turn_id_evicted_from_replay_window","idempotent_replay":false}
+exit=
+idempotent replay of retained turn r205:
+{"status":"picked","idempotent_replay":true}
+same session, FM_TEST_SEAM=1 FM_SKILL_MAX_TURNS=3 lowers the cap:
+retained turns_by_id=3

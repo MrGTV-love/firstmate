@@ -1,0 +1,11 @@
+## Managed Claude spawn against a TeamClaude proxy that does NOT advertise zeroContextSkills (lab-nc1, config/zero-context-skills present)
+skill selection for lab-nc1: staying on legacy launch-time picker (managed Claude zero-context skills require config/claude-launcher=teamclaude with zeroContextSkills proxy capability)
+skill selection for lab-nc1: unavailable - no TypeSafe or OpenRouter key
+meta: skill_selection=unavailable skill_selection_reason=no TypeSafe or OpenRouter key 
+picker dir state/lab-nc1.skill-picker exists: no
+worker settings.local.json skill hooks: 0
+claude argv has --disable-slash-commands: no
+claude process ANTHROPIC_CUSTOM_HEADERS set: no
+upstream requests (native catalog and Skill tool are left untouched):
+req-001.json bytes=57584 model= claude-opus-5-5 ntools= 13 | SkillTool= True | nativeCatalog= True | marker= 0 | ctlHeadersForwarded= []
+req-002.json bytes=57740 model= claude-opus-5-5 ntools= 13 | SkillTool= True | nativeCatalog= True | marker= 0 | ctlHeadersForwarded= []

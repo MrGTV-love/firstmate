@@ -1,0 +1,10 @@
+== fm-guard-refcheck
+ok - a file naming the retirement test's path stays clean
+ok - the bare id beside the retirement test's path still fails
+ok - a missing registry is left to the lint
+ok - fm-guard-refcheck
+== fm-guard-lint
+ok - new-or-touched fails a new site that an existing marker absorbs
+ok - S5 fails an allowlist that grew against the base
+ok - S5 fails an allowlist that drops back below the sealed schema
+ok - fm-guard-lint

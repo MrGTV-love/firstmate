@@ -1,0 +1,22 @@
+## S2-B: bin/fm-skill-index.mjs build against disposable fm-roots (real consumer of triggers.json)
+repo triggers.json (single owner):
+node:1: command not found: _nvm_lazy_load
+{"n":12,"ids":["stale-wake","check-wake","procevent-wake","ask-user-finding"]}
+duplicate ids (equal after trim) -> built-in fallback:
+node:1: command not found: _nvm_lazy_load
+{"n":8,"ids":["stale-wake","check-wake","procevent-wake"],"cache_hit":false}
+valid custom table, cold:
+node:1: command not found: _nvm_lazy_load
+{"n":1,"ids":["only-one"],"cache_hit":false}
+valid custom table, warm cache:
+node:1: command not found: _nvm_lazy_load
+{"n":1,"ids":["only-one"],"cache_hit":true}
+after editing triggers.json (content-hash invalidation):
+node:1: command not found: _nvm_lazy_load
+{"n":2,"ids":["only-one","second"],"cache_hit":false}
+missing triggers.json:
+node:1: command not found: _nvm_lazy_load
+{"n":8,"first":"stale-wake"}
+malformed json:
+node:1: command not found: _nvm_lazy_load
+{"n":8,"ids":["stale-wake","check-wake","procevent-wake"],"cache_hit":false}

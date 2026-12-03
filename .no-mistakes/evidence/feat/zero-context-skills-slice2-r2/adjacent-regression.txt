@@ -1,0 +1,16 @@
+== fm-teamclaude-launch
+ok - --check validates the proxy without starting claude
+ok - --exec runs the given command unchanged with the TeamClaude proxy, and refuses without one
+ok - TeamClaude configuration paths reach only the launcher's teamclaude calls, never claude
+ok - a live TeamClaude proxy that answers status slowly still starts claude
+ok - the task Git hook rows reach claude through the TeamClaude launcher unchanged
+# all fm-teamclaude-launch tests passed
+rc=
+== fm-skill-turn-adapters
+ok - C1 wire-leak detector passes every real opted-in omp-plain request (system, tools, messages)
+ok - C1 wire-leak detector passes every real opted-in omp-tdd request (system, tools, messages)
+ok - the real opted-in omp-tdd request delivers the skill text
+ok - C5 disposable bin/fm-spawn.sh opts in canonical omp workers only: Claude, raw, and --omp-no-helpers launches stay unchanged
+ok - a Claude relaunch writes no picker hooks and strips stale ones from mixed kept UserPromptSubmit and compact SessionStart entries, keeping worker hooks
+# all fm-skill-turn-adapters tests passed
+rc=
