@@ -39,7 +39,13 @@
 # Stop signals only identity-matched recorded processes and retains its
 # ownership record until detach is confirmed or the session is stopped or
 # absent; teardown refuses when that stop cannot be confirmed.
+# Provision with FM_HOME naming a marked lab home (bin/fm-lab-home.sh) records
+# the session in that home, so the lab's teardown, or its keeper once the
+# process that owns the lab ends, stops the session through guarded stop.
 set -u
+
+# shellcheck source=bin/fm-gate-refuse-lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-gate-refuse-lib.sh"
 
 fm_herdr_lab_error() {
   echo "fm-herdr-lab: $*" >&2
@@ -58,6 +64,17 @@ fm_herdr_lab_validate_name() { # <session>
 
 fm_herdr_lab_state_dir() {
   printf '%s' "${FM_HERDR_LAB_STATE_DIR:-${TMPDIR:-/tmp}/fm-herdr-lab-${UID}}"
+}
+
+# Record <session> in the marked lab home FM_HOME names, if any, before its
+# server starts; bin/fm-lab-home.sh owns how the lab stops it.
+fm_herdr_lab_register_with_lab_home() { # <session>
+  local home=${FM_HOME:-} record state_dir
+  [ -n "$home" ] && fm_gate_lab_home "$home" && [ -d "$home/state" ] || return 0
+  state_dir=$(cd "$(fm_herdr_lab_state_dir)" && pwd -P) || return 1
+  record="$home/state/.fm-lab-herdr-sessions"
+  ! grep -qxF "$1"$'\t'"$state_dir" "$record" 2>/dev/null || return 0
+  printf '%s\t%s\n' "$1" "$state_dir" >> "$record"
 }
 
 fm_herdr_lab_tripwire_path() { # <session>
@@ -443,6 +460,10 @@ fm_herdr_lab_provision() { # <session>
       fm_herdr_lab_prepare "$name" || return 1
     fi
   fi
+  fm_herdr_lab_register_with_lab_home "$name" || {
+    fm_herdr_lab_error "cannot record '$name' in the lab home $FM_HOME"
+    return 1
+  }
   HERDR_SESSION="$name" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-proc-budget.sh" -- herdr server --session "$name" >/dev/null 2>&1 &
   server_pid=$!
   attempt=0
