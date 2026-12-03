@@ -19,7 +19,27 @@ FIX="$ROOT/tests/fixtures/slack"
 # The token holds an ampersand so that a request can deliver it as an entity the presentation decodes.
 SECRET=${FM_SLACK_TEST_SECRET:-"fixture&secret-$(date +%s)-$$"}
 SIGNING=${FM_SLACK_TEST_SIGNING:-"fixture-signing-$(date +%s)-$$"}
-HELPER="$ROOT/tests/fm_slack_watch_test.py"
+replay_file() {  # <state-dir>
+  local f
+  for f in "$1"/replay-state-*.json; do
+    [ -e "$f" ] && { printf '%s\n' "$f"; return 0; }
+  done
+  printf '\n'
+}
+append_msg() {  # <replay-file> <ts> <user> <text> [thread-ts] [extra-json]
+  python3 -c '
+import json, sys
+path, ts, user, text = sys.argv[1:5]
+thread_ts = sys.argv[5] if len(sys.argv) > 5 and sys.argv[5] else None
+extra = json.loads(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else {}
+msg = {"ts": ts, "user": user, "text": text, **extra}
+if thread_ts:
+    msg["thread_ts"] = thread_ts
+data = json.load(open(path))
+data["messages"].append(msg)
+json.dump(data, open(path, "w"), ensure_ascii=False)
+' "$@"
+}
 planted="$ROOT/tests/.fm-slack-secret-planted"
 cleanup() { rm -f "$planted"; }
 trap cleanup EXIT HUP INT TERM
@@ -46,19 +66,19 @@ run_plane "${HOMES[1]}" poll "$ROOT/bin/fm-slack-poll.sh" --replay "$FIX/unreach
 # The owner-request intake: arm, then two typed requests, one taken in by a poll and one by the standing check.
 INTAKE="$FIX/intake/transcript.json"
 run_plane "${HOMES[2]}" arm "$ROOT/bin/fm-slack-check.sh" arm --replay "$INTAKE"
-replay=$(python3 "$HELPER" replay-file "${HOMES[2]}/state/slack-watch")
-python3 "$HELPER" owner-message "$replay" 2000.000100 U0TESTOWNER 'a request typed while the plane is armed'
+replay=$(replay_file "${HOMES[2]}/state/slack-watch")
+append_msg "$replay" 2000.000100 U0TESTOWNER 'a request typed while the plane is armed'
 run_plane "${HOMES[2]}" request-poll "$ROOT/bin/fm-slack-poll.sh" --replay "$INTAKE"
-python3 "$HELPER" owner-message "$replay" 2000.000200 U0TESTOWNER 'a second request, taken in by the standing check'
+append_msg "$replay" 2000.000200 U0TESTOWNER 'a second request, taken in by the standing check'
 run_plane "${HOMES[2]}" request-check "$ROOT/bin/fm-slack-check.sh" check --replay "$INTAKE"
 
 # Requests that hold the plane's own values: the token, the signing secret, and the token as an entity that the
 # presentation decodes. Slack keeps what the owner typed (the replay state stands in for Slack and is not scanned);
 # the plane's state, outputs and records must hold the marker instead.
 joined=$(python3 -c 'import sys; print(sys.argv[1].replace("&", "&amp;"))' "$SECRET")
-python3 "$HELPER" owner-message "$replay" 2000.000300 U0TESTOWNER "a request that holds $SECRET"
-python3 "$HELPER" owner-message "$replay" 2000.000400 U0TESTOWNER "a request that holds $SIGNING"
-python3 "$HELPER" owner-message "$replay" 2000.000500 U0TESTOWNER "a request whose entity joins it: $joined"
+append_msg "$replay" 2000.000300 U0TESTOWNER "a request that holds $SECRET"
+append_msg "$replay" 2000.000400 U0TESTOWNER "a request that holds $SIGNING"
+append_msg "$replay" 2000.000500 U0TESTOWNER "a request whose entity joins it: $joined"
 run_plane "${HOMES[2]}" request-secrets "$ROOT/bin/fm-slack-poll.sh" --replay "$INTAKE"
 for ts in 2000.000300 2000.000400 2000.000500; do
   grep -q "^check: slack request $ts .*secret removed" "${HOMES[2]}/data/captured/request-secrets.out" || fail "the request $ts did not carry the marker and its flag"
@@ -69,10 +89,10 @@ SECOND="$FIX/second-person/transcript.json"
 run_second() { FM_SLACK_SECOND_USER=U0SYNTHSEC1 run_plane "$@"; }
 run_second "${HOMES[3]}" arm "$ROOT/bin/fm-slack-check.sh" arm --replay "$SECOND"
 run_second "${HOMES[3]}" start-poll "$ROOT/bin/fm-slack-poll.sh" --replay "$SECOND"
-second_replay=$(python3 "$HELPER" replay-file "${HOMES[3]}/state/slack-watch")
-python3 "$HELPER" owner-message "$second_replay" 3000.000100 U0SYNTHSEC1 "second person request that holds $SECRET" '{"channel": "D0SECONDDM1"}'
-python3 "$HELPER" owner-message "$second_replay" 3000.000200 U0SYNTHSEC1 "second person request that holds $SIGNING" '{"channel": "D0SECONDDM1"}'
-python3 "$HELPER" owner-message "$second_replay" 3000.000300 U0SYNTHSEC1 "second person request whose entity joins it: $joined" '{"channel": "D0SECONDDM1"}'
+second_replay=$(replay_file "${HOMES[3]}/state/slack-watch")
+append_msg "$second_replay" 3000.000100 U0SYNTHSEC1 "second person request that holds $SECRET" '' '{"channel": "D0SECONDDM1"}'
+append_msg "$second_replay" 3000.000200 U0SYNTHSEC1 "second person request that holds $SIGNING" '' '{"channel": "D0SECONDDM1"}'
+append_msg "$second_replay" 3000.000300 U0SYNTHSEC1 "second person request whose entity joins it: $joined" '' '{"channel": "D0SECONDDM1"}'
 run_second "${HOMES[3]}" request-secrets "$ROOT/bin/fm-slack-poll.sh" --replay "$SECOND"
 for ts in 3000.000100 3000.000200 3000.000300; do
   grep -q "^check: slack request $ts from U0SYNTHSEC1: .*secret removed" "${HOMES[3]}/data/captured/request-secrets.out" || fail "the second person request $ts did not carry the marker and its flag"
@@ -92,14 +112,14 @@ grep -q '^check: slack request 2000.000200 ' "${HOMES[2]}/data/captured/request-
 
 # The thread conversation: the owner replies inside the first request's thread, a poll wakes it as a follow-up,
 # and Firstmate's answer goes into the same thread through the reply command.
-python3 "$HELPER" reply "$replay" 2000.000100 2000.000300 U0TESTOWNER 'a follow-up typed in the first request thread'
+append_msg "$replay" 2000.000300 U0TESTOWNER 'a follow-up typed in the first request thread' 2000.000100
 run_plane "${HOMES[2]}" followup-poll "$ROOT/bin/fm-slack-poll.sh" --replay "$INTAKE"
 printf '%s' 'an answer for the first request' \
   | run_plane "${HOMES[2]}" reply "$ROOT/bin/fm-slack-reply.sh" --thread 2000.000100 --to 2000.000300 --replay "$INTAKE"
 grep -q '^check: slack follow-up 2000.000300 to request 2000.000100 ' "${HOMES[2]}/data/captured/followup-poll.out" || fail "the poll did not take the follow-up in"
 # A follow-up that holds the plane's own values, and an answer that Firstmate writes with them: the follow-up line carries the marker and its flag,
 # and the answer is refused before anything is sent (a value never leaves in a post).
-python3 "$HELPER" reply "$replay" 2000.000100 2000.000400 U0TESTOWNER "a follow-up that holds $SECRET and $SIGNING"
+append_msg "$replay" 2000.000400 U0TESTOWNER "a follow-up that holds $SECRET and $SIGNING" 2000.000100
 run_plane "${HOMES[2]}" followup-secrets "$ROOT/bin/fm-slack-poll.sh" --replay "$INTAKE"
 grep -q '^check: slack follow-up 2000.000400 to request 2000.000100 .*secret removed' "${HOMES[2]}/data/captured/followup-secrets.out" || fail "the follow-up did not carry the marker and its flag"
 printf '%s' "an answer that holds $SECRET" | run_plane "${HOMES[2]}" reply-secret "$ROOT/bin/fm-slack-reply.sh" --thread 2000.000100 --to 2000.000400 --replay "$INTAKE"

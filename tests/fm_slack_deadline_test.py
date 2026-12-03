@@ -75,7 +75,7 @@ def install():
         # Case A only (the watcher's no-progress stop of their check during a held call; Main 2813 (e)). Two things on a loaded host kept that stop from
         # ever coming, and neither is what the case is about:
         # - The clock of their time budget ran during the work before the held call (the entry shell, start-up, the binding checks, each 3 s on a loaded
-        #   host): the held call got 3.9 s and 7.5 s of its budget, or none (119 s, no call begun). Here that clock (fm_slack_watch.monotonic, the plane's
+        #   host): the held call got 3.9 s and 7.5 s of its budget, or none (119 s, no call begun). Here that clock (fm_slack_journal.SystemClock.monotonic, the plane's
         #   own name for it) moves only while a call of theirs is open, at the host clock's rate, and stands still between calls; every other reader of
         #   time.monotonic gets the host clock.
         # - Their call bound (10 s) ends a held call before the watcher can see it: the watcher marks progress at the sample that saw it, so it needs
@@ -85,23 +85,25 @@ def install():
         #   sampling interval under 27 s.
         host_monotonic, origin = time.monotonic, []
         import fm_slack
+        import fm_slack_journal
+        import fm_slack_protocol
         bounded_exchange = fm_slack.Slack._exchange
 
         def exchange(slack, request, timeout, opener=None, **more):
             return bounded_exchange(slack, request, max(timeout, slack.time_left()) if opener is not None else timeout, opener, **more)
         fm_slack.Slack._exchange = exchange
 
-        def budget_clock():
+        stall = float(os.environ['FM_TEST_SLACK_STALL'])
+        fm_slack_protocol.SECOND_CALL_BOUND = fm_slack_protocol.SECOND_BUDGET = stall
+        fm_slack_journal.SECOND_CALL_BOUND = fm_slack_journal.SECOND_BUDGET = stall
+
+        def budget_clock(_self):
             now = host_monotonic()
-            caller = sys._getframe(1)
-            if caller.f_code.co_name != 'monotonic' or caller.f_globals.get('__name__') != '__main__':
-                return now
             with guard:
                 if not origin:
                     origin.append(now)
-                    caller.f_globals['SECOND_CALL_BOUND'] = caller.f_globals['SECOND_BUDGET'] = float(os.environ['FM_TEST_SLACK_STALL'])
                 return origin[0] + calls_open[1] + (now - calls_open[2] if calls_open[0] else 0.0)
-        time.monotonic = budget_clock
+        fm_slack_journal.SystemClock.monotonic = budget_clock
 
     def their_call(opening):
         # Counts the open calls of theirs for the budget clock above (and nothing else).

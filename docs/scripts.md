@@ -226,7 +226,10 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-slack-lib.sh`        | Slack environment resolution and the Python entry point used by the Slack commands |
 | `fm_slack.py`            | Slack Web API client with bounded waits, classified errors, and token redaction |
 | `fm_slack_replay.py`     | Deterministic replay of the Slack methods the plane uses; opens no socket |
-| `fm_slack_watch.py`      | Mirror open captain calls into DM threads, deliver authorized replies to the keyed-answer intake, take in new DM messages of the owner and the optional second person as acknowledged, woken requests and thread follow-ups (the second person's named `to request <ts>@<member id>`), post Firstmate's answer into a request thread in the DM of the request's author, and journal pending publication |
+| `fm_slack_protocol.py`   | Pure configuration parsing, card rendering, message/signal classification, wake formatting, and egress secret redaction |
+| `fm_slack_journal.py`    | Transactional file custody (`PlaneCustody`), dual `ActorJournal` WAL state, rate/post-spacing budgets, and bounded I/O lanes |
+| `fm_slack_intake.py`     | Hold-intake and check-registration ports (`HoldIntake`, `CheckRegistrar`) with production subprocess and in-memory test adapters |
+| `fm_slack_watch.py`      | Thin `SlackPlane` orchestrator and CLI entry point composing protocol, journal, transport, and hold intake |
 | `fm-slack-mirror.sh`     | Mirror open captain calls into one owner-DM thread per call |
 | `fm-slack-poll.sh`       | Poll tracked DM threads and deliver authorized typed or reaction answers through `fm-captain-hold.sh answers`, and take in new DM messages of the owner and the optional second person as acknowledged, woken requests and the follow-ups in their threads (the second person's named `to request <ts>@<member id>`) |
 | `fm-slack-reply.sh`      | Post Firstmate's answer, read from standard input, into the thread of one request the plane took in (the second person's named `<ts>@<member id>`, posted only in their own DM and never holding the owner's requests, messages, replies, decisions, holds or credentials); the same answer event posts once |

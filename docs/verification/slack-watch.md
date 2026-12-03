@@ -10,9 +10,13 @@ Fixture homes were created with `tests/fixtures/slack/make-home.sh <scenario> <t
 
 ## Environment and commands
 
-The canonical suites are `tests/fm-slack-watch.test.sh` (DOD and S cases), `tests/fm-slack-watch-edge.test.sh` (X cases), and `tests/fm-slack-watch-intake.test.sh` (INTAKE cases), which share `tests/fm-slack-watch-helpers.sh`.
-The dated runs below predate that split and ran the combined `tests/fm-slack-watch.test.sh` as a single process under `nice -n 20`.
-Each suite invokes the real `fm-captain-hold.sh` intake and `tasks-axi` against each disposable home.
+The canonical suites are four shell entry points that share `tests/fm-slack-watch-helpers.sh`.
+`tests/fm-slack-watch.test.sh` runs `tests/fm_slack_protocol_test.py`, `tests/fm_slack_journal_test.py`, and `tests/fm_slack_watch_test.py`, then its own command-line checks (HELPERS, DOD-01/03, DOD-17/S2, SECOND-1), and ends with `ok - Slack watch core checks`.
+`tests/fm-slack-watch-edge.test.sh` holds the command-line checks X3, X8, X16, X17, and X26, and ends with `ok - Slack watch edge checks`.
+`tests/fm-slack-watch-intake.test.sh` holds the command-line checks INTAKE-1, INTAKE-3, INTAKE-6, and INTAKE-11, and ends with `ok - all Slack watch checks`.
+`tests/fm-slack-reply.test.sh` runs `tests/fm_slack_reply_test.py`, then the command-line checks REPLY-1/2 and REPLY-9, and ends with `ok - all Slack reply checks`.
+The dated runs below predate that layout: they ran the shell suites of their day, first the combined `tests/fm-slack-watch.test.sh` as a single process under `nice -n 20`, and every `ok - <case>` marker and closing line they quote is the output of those runs, not of the current suites.
+The shell command-line checks invoke the real `fm-captain-hold.sh` intake and `tasks-axi` against each disposable home.
 No repository-wide test run is claimed; each section below records the targeted command and observed result for one guarantee.
 The 2026-10-22 targeted replay refresh ran `bash /Users/charlesabrooker/firstmate/bin/fm-proc-budget.sh -- python3 /Users/charlesabrooker/firstmate/bin/fm-duration.py run test.tests/fm-slack-watch.test.sh -- nice -n 20 bash bin/fm-test-run.sh tests/fm-slack-watch.test.sh --jobs 1`.
 It printed `ok - all Slack watch checks` and `FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=1444534`.

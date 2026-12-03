@@ -3285,7 +3285,7 @@
     },
     "tests/fm-slack-reply.test.sh": {
       "family": "unclassified",
-      "weight_ms": 261246,
+      "weight_ms": 280550,
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
@@ -3307,7 +3307,7 @@
     },
     "tests/fm-slack-watch-edge.test.sh": {
       "family": "unclassified",
-      "weight_ms": 1060488,
+      "weight_ms": 275310,
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
@@ -3318,7 +3318,7 @@
     },
     "tests/fm-slack-watch-intake.test.sh": {
       "family": "unclassified",
-      "weight_ms": 277964,
+      "weight_ms": 38992,
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
@@ -3329,7 +3329,7 @@
     },
     "tests/fm-slack-watch.test.sh": {
       "family": "unclassified",
-      "weight_ms": 255647,
+      "weight_ms": 508580,
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
