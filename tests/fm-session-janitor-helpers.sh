@@ -371,7 +371,7 @@ case "\$*" in
     if [ -f "$sdir/closed" ]; then printf '{"ok":false,"error":{"code":"pane_not_found"}}\n'; exit 1; fi
     printf '{"ok":true,"result":{"pane":{"pane_id":"$pane"}}}\n' ;;
   *pane\ process-info*)
-    printf '{"ok":true,"result":{"process_info":{"pane_id":"$pane","shell_pid":$shell_pid}}}\n' ;;
+    printf '{"ok":true,"result":{"type":"pane_process_info","process_info":{"pane_id":"$pane","shell_pid":$shell_pid,"foreground_process_group_id":$shell_pid,"foreground_processes":[{"pid":$shell_pid,"name":"bash","argv0":"bash"}]}}}\n' ;;
   *pane\ close*) : > "$sdir/closed"; printf '{"ok":true}\n' ;;
   *session\ list*) printf '{"sessions":[{"name":"fm","running":true,"socket_path":"$sdir/herdr.sock"}]}\n' ;;
   *workspace\ list*) exit 1 ;;

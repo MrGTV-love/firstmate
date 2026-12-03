@@ -109,7 +109,7 @@ test_treehouse_get_pane_stays_open_while_a_plain_shell_pane_closes() {
 }
 
 test_ci_running_marker_or_step_keeps_both_stages() {
-  local home out proj wt pair db shape steps stage id spid
+  local home out proj wt pair db shape steps stage id spid run_status
   home=$(j_make_home ci-marker)
   # t-run is a live idle worker (Stage 1); t-ci has exited with a bound receipt (Stage 2).
   mk_exited_herdr "$home" t-ci p-2
@@ -122,11 +122,18 @@ test_ci_running_marker_or_step_keeps_both_stages() {
   db="$home/.no-mistakes/state.sqlite"
   mkdir -p "$home/.no-mistakes"
   printf 'CI checks passed\nCI checks running\n' > "$home/ci.log"
-  for shape in activity log step; do
+  mkdir -p "$home/.no-mistakes/logs"
+  cp "$home/ci.log" "$home/.no-mistakes/rel-ci.log"
+  for shape in activity log step fixing ci-status relative standard; do
+    run_status=running
+    rm -rf "$home/.no-mistakes/logs"
     case "$shape" in
       activity) steps='[{"step":"ci","status":"completed","last_activity":"CI checks passed\nCI checks running"}]' ;;
       log) steps="[{\"step\":\"ci\",\"status\":\"completed\",\"log_path\":\"$home/ci.log\"}]" ;;
       step) steps='[{"step":"ci","status":"running","last_activity":"CI checks passed"}]' ;;
+      fixing|ci-status) run_status=${shape%-status} steps='[{"step":"ci","status":"completed","last_activity":"CI checks passed"}]' ;;
+      relative) steps='[{"step":"ci","status":"completed","last_activity":"CI checks passed","log_path":"rel-ci.log"}]' ;;
+      standard) steps='[{"step":"ci","status":"completed","last_activity":"CI checks passed"}]' ;;
     esac
     for stage in exit close-pane; do
       id=t-run
@@ -134,7 +141,11 @@ test_ci_running_marker_or_step_keeps_both_stages() {
       proj="$home/projects/p-run" wt="$home/wt-p-run-b-run"
       [ "$id" = t-run ] || { proj="$home/projects/p-t-ci"; wt="$home/wt-p-t-ci-b-t-ci"; }
       rm -f "$db"
-      j_seed_nm_sqlite "$db" "$proj" "$home/gate" "$(git -C "$wt" symbolic-ref --short HEAD)" running "2026-12-01T00:00:00Z" 0 "" NULL \
+      if [ "$shape" = standard ]; then
+        mkdir -p "$home/.no-mistakes/logs/run-$(git -C "$wt" symbolic-ref --short HEAD)-1"
+        cp "$home/ci.log" "$home/.no-mistakes/logs/run-$(git -C "$wt" symbolic-ref --short HEAD)-1/ci.log"
+      fi
+      j_seed_nm_sqlite "$db" "$proj" "$home/gate" "$(git -C "$wt" symbolic-ref --short HEAD)" "$run_status" "2026-12-01T00:00:00Z" 0 "" NULL \
         "https://github.com/acme/w/pull/1" "$steps"
       out=$(
         export HOME="$home" FM_HOME="$home" PATH="$home/hbin:$PATH"
@@ -254,7 +265,66 @@ test_loading_janitor_preserves_lease_bookkeeping() {
   pass "loading the janitor library preserves the caller's lease bookkeeping"
 }
 
+test_stage2_gate_refusal_and_lease_lock_contention() {
+  local home spid out rc=0
+  home=$(j_make_home gate)
+  mk_exited_herdr "$home" t-gate p-2
+  spid=$(j_idle_shell "$home/shell.fifo")
+  J_SHELL_PIDS+=("$spid")
+  j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-2 "$spid"
+  out=$(env -u FM_GATE_REFUSE_BYPASS NO_MISTAKES_GATE=1 PATH="$home/hbin:$PATH" FM_HOME="$home" \
+    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$REAP" reap 2>&1) || rc=$?
+  expect_code 3 "$rc" "a gate agent must not drive the janitor against a real home: $out"
+  assert_absent "$home/hstate/closed" "gate refusal precedes pane closure"
+
+  sleep 60 &
+  spid=$!
+  J_SHELL_PIDS+=("$spid")
+  mkdir "$home/state/.fm-lease-command-t-gate.lock"
+  printf '%s\n' "$spid" > "$home/state/.fm-lease-command-t-gate.lock/pid"
+  out=$(PATH="$home/hbin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    "$REAP" reap) || fail "a held lease lock must not fail the sweep: $out"
+  j_expect_class "$out" t-gate janitor-lock-skipped "held lease lock is a retryable skip"
+  assert_absent "$home/hstate/closed" "no closure under a held lease lock"
+  pass "Stage 2 refuses gate agents and skips a held lease lock without waiting"
+}
+
+test_stage1_refuses_split_window_and_keeps_override_context() {
+  local lab home pair wt out rc=0
+  home=$(j_make_home override)
+  pair=$(j_git_worktree "$home" p1 b-ov)
+  j_mk_task "$home" t-ov ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=${pair#*$'\t'}" "branch=b-ov" "pr=https://github.com/acme/w/pull/1"
+  cat > "$home/ctl" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\${FM_DATA_OVERRIDE-unset}" > "$home/ctl.data"
+exit 75
+SH
+  chmod +x "$home/ctl"
+  out=$(env -u FM_DATA_OVERRIDE -u FM_STATE_OVERRIDE FM_HOME="$home" FM_IDLE_JANITOR_CONTROL_BIN="$home/ctl" "$REAP" reap) \
+    || fail "stock home reap failed: $out"
+  assert_equals unset "$(cat "$home/ctl.data")" "Stage 1 must not synthesize FM_DATA_OVERRIDE"
+
+  lab="$TMP_ROOT/tmux-split"
+  j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
+  home=$(j_make_home split)
+  pair=$(j_git_worktree "$home" p1 b-split)
+  wt=${pair#*$'\t'}
+  j_mk_task "$home" t-split ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=$wt" "branch=b-split"
+  j_spawn_tmux_claude "$home" t-split "$wt" 0 0 fmses
+  "$J_TMUX_SHIM/tmux" split-window -d -t fmses:fm-t-split -- /bin/sh
+  out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    FM_IDLE_JANITOR_ADMISSION=1 "$ROOT/bin/fm-control.sh" t-split exit 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a split window must refuse janitor exit: $out"
+  assert_contains "$out" "single-pane tmux window" "refused for ambiguous pane"
+  assert_absent "$home/state/t-split.control-exit" "no deliberate-exit record written"
+  pass "Stage 1 keeps the caller's override context and refuses a split tmux window"
+}
+
 guards_cases=(
+test_stage2_gate_refusal_and_lease_lock_contention
+test_stage1_refuses_split_window_and_keeps_override_context
 test_herdr_pane_closure_and_foreign_lease_isolation
 test_herdr_pane_with_background_shell_job_stays_open
 test_treehouse_get_pane_stays_open_while_a_plain_shell_pane_closes

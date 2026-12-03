@@ -370,7 +370,8 @@ test_stage2_close_pane_split_and_relaunch() {
   # Budget = 3 handles bgjob, single, split in one reap pass; tmux windows are never closed.
   out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$REAP" reap) || fail "Stage 2 reap failed: $out"
   j_expect_class "$out" s2-single janitor-exited "single-pane tmux window retained for relaunch"
-  j_expect_class "$out" s2-split janitor-exited "split window kept after Stage 1"
+  j_expect_class "$out" s2-split janitor-refused "split window refused before Stage 1 input"
+  assert_absent "$home/state/s2-split.control-exit" "split window gets no deliberate-exit record"
   j_expect_class "$out" s2-bgjob janitor-exited "bgjob window kept after Stage 1"
   "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-single || fail "s2-single tmux window must be retained"
   j_assert_line "stage=exited" "$home/state/s2-single.janitor-exit" "s2-single retained window keeps stage=exited"

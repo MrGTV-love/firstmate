@@ -6340,6 +6340,10 @@
           "match": "fm_refuse_if_gate_agent"
         },
         {
+          "file": "bin/fm-session-janitor-lib.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
           "file": "bin/fm-send.sh",
           "match": "fm_refuse_if_gate_agent"
         },
@@ -8271,16 +8275,16 @@
       "id": "session-janitor-exit-eligibility",
       "version": "1",
       "owner": "bin/fm-control.sh, bin/fm-session-janitor-lib.sh",
-      "invariant": "Janitor-initiated exit stops only aged done idle unsteered local ship or scout workers with live attributed agents, verified locks, empty inbox, and a bound post-exit generation receipt.",
+      "invariant": "Janitor-initiated exit sends lifecycle input only to aged done idle unsteered local ship or scout workers with live attributed agents (a single-pane window on tmux), verified locks, and an empty inbox, and reports success only with a retired busy generation and a bound post-exit generation receipt.",
       "layer": "runtime-block",
       "source": "fm_janitor_classify, FM_IDLE_JANITOR_ADMISSION=1 locked control and metadata checks, agent_state and busy_verdict, busy-state.lock pre-submit idle, idle-age, and empty-inbox recheck, retired busy state, and bound .control-exit/.janitor-exit receipts",
-      "trigger": "fm-control.sh exit under FM_IDLE_JANITOR_ADMISSION=1 refuses when janitor classification rejects, the endpoint agent is not alive, semantic busy is active before interrupt or inside busy-state.lock, steering arrives before submit, or post-exit bound receipt checks fail",
+      "trigger": "fm-control.sh exit under FM_IDLE_JANITOR_ADMISSION=1 refuses before input when janitor classification rejects, the endpoint agent is not alive, a tmux window is not a single pane, semantic busy is active before interrupt or inside busy-state.lock, or steering arrives before submit; after the agent has stopped it fails when the window gained panes, the busy generation does not retire, or a bound receipt cannot be verified or published",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "Preserve the live worker, inbox, and worktree; run FM_HOME=<home> bash bin/fm-idle-session-reap.sh janitor-scan to inspect eligibility or let supervision reconcile the task before retrying.",
+      "remedy": "A pre-input refusal preserves the live worker, inbox, and worktree; run FM_HOME=<home> bash bin/fm-idle-session-reap.sh janitor-scan to inspect eligibility. A post-exit failure leaves the agent already stopped with the worktree and endpoint preserved but no complete receipt; inspect the task and restore the worker with fm-control.sh <task> relaunch.",
       "budget": 1,
-      "budget_reason": "Each refused invocation preserves the worker and emits one refusal line while repeated refusal backoff keys on unchanged status lines.",
-      "telemetry": "Not instrumented under this family id; refusal diagnostics print to stderr and Stage 1 returns nonzero before terminating any live agent or pane.",
+      "budget_reason": "Each failed invocation emits one error line while repeated refusal backoff keys on unchanged status lines.",
+      "telemetry": "Not instrumented under this family id; diagnostics print to stderr and Stage 1 returns nonzero, before terminating the agent for pre-input refusals and after it has stopped for retirement or receipt failures.",
       "test": "tests/fm-session-janitor.test.sh",
       "tier": "B",
       "harm": "irreversible",
@@ -8294,7 +8298,7 @@
         {
           "file": "bin/fm-control.sh",
           "match": "REFUSED: janitor exit",
-          "count": 7
+          "count": 9
         }
       ]
     },

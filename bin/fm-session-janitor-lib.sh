@@ -27,6 +27,8 @@ FM_SESSION_JANITOR_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0
 . "$FM_SESSION_JANITOR_LIB_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-lease-lib.sh
 declare -F fm_lease_guard >/dev/null 2>&1 || . "$FM_SESSION_JANITOR_LIB_DIR/fm-lease-lib.sh"
+# shellcheck source=bin/fm-gate-refuse-lib.sh
+. "$FM_SESSION_JANITOR_LIB_DIR/fm-gate-refuse-lib.sh"
 
 JANITOR_CLASS=
 JANITOR_REASON=
@@ -267,8 +269,6 @@ def is_green_marker(line):
     return ("checks passed" in line) or ("no CI checks reported - still monitoring" in line)
 
 def read_ci_log_markers(log_path):
-    if not log_path:
-        return None, True
     try:
         os.lstat(log_path)
     except FileNotFoundError:
@@ -324,7 +324,7 @@ try:
 
     live_rows = conn.execute(
         f"SELECT id, repo_id, branch, status, worktree_dir, ci_ready_at, {no_ci_col}, ci_rerun_state, awaiting_agent_since, pr_url "
-        "FROM runs WHERE status IN ('pending', 'running')"
+        "FROM runs WHERE status IN ('pending', 'running', 'fixing', 'ci')"
     ).fetchall()
 
     wt_canon = real(wt)
@@ -382,7 +382,8 @@ try:
     for s in steps:
         if s["step_name"] != "ci":
             continue
-        log_m, log_ok = read_ci_log_markers((s["log_path"] or "").strip())
+        log_path = (s["log_path"] or "").strip() or os.path.join("logs", str(run["id"]), "ci.log")
+        log_m, log_ok = read_ci_log_markers(os.path.join(os.path.dirname(os.path.abspath(db_path)), log_path))
         if not log_ok:
             print(f"nm-active: run {run['id']} unreadable/symlinked ci log_path")
             sys.exit(3)
@@ -461,8 +462,8 @@ fm_janitor_verify_janitor_receipt() {  # <state> <id> <expected_gen> <expected_s
   return 0
 }
 
-fm_janitor_tmux_window_all_panes_shell_only() {  # <target> <meta>
-  local target=$1 meta=$2 session window out rows count pane_pid recorded_pid
+fm_janitor_tmux_lone_pane_pid() {  # <target>
+  local target=$1 session window out rows count pane_pid
   session=${target%%:*}
   session=${session#=}
   window=${target#*:}
@@ -497,6 +498,12 @@ fm_janitor_tmux_window_all_panes_shell_only() {  # <target> <meta>
   pane_pid=${rows##*$'\t'}
   case "$pane_pid" in ''|*[!0-9]*) return 1 ;; esac
   [ "$pane_pid" -gt 1 ] || return 1
+  printf '%s' "$pane_pid"
+}
+
+fm_janitor_tmux_window_all_panes_shell_only() {  # <target> <meta>
+  local target=$1 meta=$2 pane_pid recorded_pid
+  pane_pid=$(fm_janitor_tmux_lone_pane_pid "$target") || return 1
   recorded_pid=$(fm_mp_pane_pid "$meta")
   [ -n "$recorded_pid" ] && [ "$recorded_pid" = "$pane_pid" ] || return 1
   fm_mp_pane_agent_gone "$meta"
@@ -518,7 +525,8 @@ fm_janitor_endpoint_agent_gone() {  # <backend> <target> <meta>
 
 fm_janitor_endpoint_shell_only() {  # <backend> <target> <meta>
   fm_janitor_endpoint_agent_gone "$@" || return 1
-  [ "$1" != herdr ] || [ "${#FM_MP_TREE_PIDS[@]}" -eq 1 ]
+  [ "$1" != herdr ] \
+    || fm_backend_herdr_pane_idle_shell_pid "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" >/dev/null
 }
 
 fm_janitor_endpoint_gone_readonly() {  # <backend> <target> <worktree>
@@ -789,6 +797,11 @@ _fm_janitor_close_pane_guarded() {  # <home> <state> <data> <id>
   FM_JANITOR_ACTION_DETAIL=
 
   fm_lease_forbid_branch "idle-session-janitor pane closure"
+  if ! STATE=$state fm_lease_guard_try_lock "$id"; then
+    FM_JANITOR_ACTION_CLASS=janitor-lock-skipped
+    FM_JANITOR_ACTION_DETAIL="lease command lock busy"
+    return 0
+  fi
   STATE=$state fm_lease_guard "$id" "idle-session-janitor pane closure" >/dev/null 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     FM_JANITOR_ACTION_CLASS=janitor-lease-skipped
@@ -926,7 +939,7 @@ fm_janitor_release_one() {  # <home> <state> <data> <id> <status-line>
   target=$(fm_backend_target_of_meta "$meta")
   FM_JANITOR_ACTION_USED_BUDGET=1
 
-  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" \
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
     FM_IDLE_JANITOR_ADMISSION=1 \
     fm_run_progress "$ctl_stall" "$ctl_bin" "$id" exit </dev/null 2>&1) || rc=$?
 
@@ -1023,6 +1036,7 @@ fm_janitor_sweep() {  # <home> <state> <data> <task-id...>
   shift 3
   JANITOR_RESULTS=()
   [ "${FM_IDLE_JANITOR:-1}" = 1 ] || return 0
+  fm_refuse_if_gate_agent
   fm_janitor_prune_refusals "$state"
   budget=$(fm_janitor_budget)
   for id in "$@"; do

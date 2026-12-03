@@ -383,7 +383,7 @@ orig_fm_janitor_verify_janitor_receipt() {  # <state> <id> <expected_gen> <expec
   assert_control_falsified dp_janitor_stage2_close_pane check_dp_stage2_close_pane
 
   j_mutate_bin_copy "$TMP_ROOT/mut-dp_janitor_tmux_window_safe" fm-session-janitor-lib.sh \
-    '  [ "$count" -eq 1 ] || return 1' \
+    '  pane_pid=$(fm_janitor_tmux_lone_pane_pid "$target") || return 1' \
     '  fm_mp_pane_agent_gone "$meta"; return $?'
   assert_control_falsified dp_janitor_tmux_window_safe check_dp_tmux_window_safe
 

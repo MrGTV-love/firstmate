@@ -724,6 +724,10 @@ ID=$RAW_ID
 # live lease (contract: bin/fm-lease-lib.sh; no-op in homes without leases).
 # shellcheck source=bin/fm-lease-lib.sh
 . "$SCRIPT_DIR/fm-lease-lib.sh"
+if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && ! fm_lease_guard_try_lock "$ID"; then
+  echo "error: task $ID lease command lock is busy; no lifecycle input was sent" >&2
+  exit 76
+fi
 fm_lease_guard "$ID" "lifecycle control (fm-control)"
 CONTROL_LOCK="$STATE/.control-$ID.lock"
 trap control_cleanup EXIT
@@ -2227,6 +2231,10 @@ janitor_busy_lock_acquire() {
   return 0
 }
 
+janitor_pane_attributable() {
+  [ "$BACKEND" != tmux ] || fm_janitor_tmux_lone_pane_pid "$T" >/dev/null
+}
+
 janitor_busy_lock_release() {
   rmdir "$1/$2.busy-state.lock" 2>/dev/null || true
 }
@@ -2246,6 +2254,9 @@ do_exit() {
   fi
   if [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && [ "$state" != alive ]; then
     die "REFUSED: janitor exit requires a live agent (endpoint state: $state)"
+  fi
+  if [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && ! janitor_pane_attributable; then
+    die "REFUSED: janitor exit requires a single-pane tmux window"
   fi
   case "$state" in
     dead)
@@ -2399,6 +2410,10 @@ do_exit() {
         die "REFUSED: janitor exit aborted because steering ${janitor_recheck_msg##*/} arrived before submit"
       fi
     done
+    if ! janitor_pane_attributable; then
+      janitor_busy_lock_release "$STATE" "$ID"
+      die "REFUSED: janitor exit aborted because the tmux window is no longer a single pane before submit"
+    fi
     janitor_pre_gen=${REQUIRE_IDLE_GEN:-$(control_exit_gen)}
     printf 'gen=%s\n' "$janitor_pre_gen" > "$STATE/$ID.control-exit" \
       || {
@@ -2441,6 +2456,9 @@ do_exit() {
       die "exit-delivered $ID interrupt=$interrupt_result exit-command=delivered agent-state=$state exit=unconfirmed; the agent did not stop within ${EXIT_WAIT}s"
     fi
   }
+  if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && ! janitor_pane_attributable; then
+    die "task $ID tmux window is no longer a single pane after exit submission; the stop is unattributed and the busy generation was not retired"
+  fi
   # The incarnation is over: retire its busy wiring so no stale record or
   # orphaned generation survives the agent that produced it.
   retire_busy_incarnation
