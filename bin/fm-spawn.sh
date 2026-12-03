@@ -654,7 +654,7 @@
 #   relaunch is refused, its valid explicit scope is still recorded, and later
 #   relaunches reuse it and refuse a different --owned-path. An admitted legacy
 #   record gains only that scope: no recovery marker, prepared commit or source pin.
-#   A fresh spawn's provisioner or
+#   A fresh spawn's governed preparation (including a failed detach), provisioner or
 #   dependency refusal retains the copy, lease, endpoint, branches and manifests,
 #   records recovery=slot-provision-refused, and prints the actual refusal/report.
 #   Once that cause clears on a backend with existing recovery-grade control
