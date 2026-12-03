@@ -502,7 +502,7 @@ CANON_STATE="$canon_home/state" FM_HOME="$canon_home" FM_DATA_OVERRIDE="$canon_h
   "$ROOT/bin/fm-tasks-axi.sh" start bare >/dev/null \
   || fail "fm-tasks-axi.sh start bare must hold canonical .control-fm-bare.lock across transition"
 
-# 9. FM_TASKS_AXI_TIMEOUT reaps bounded tasks-axi child in its separate session
+# 9. The read no-progress bound reaps a wedged tasks-axi child in its separate session
 wedge_home="$TMP/wedge-home"
 mkdir -p "$wedge_home/data" "$wedge_home/state" "$wedge_home/config" "$TMP/wedge-bin"
 cat > "$wedge_home/data/backlog.md" <<'MD'
@@ -531,12 +531,12 @@ SH
 chmod +x "$TMP/wedge-bin/tasks-axi"
 set +e
 FM_HOME="$wedge_home" FM_DATA_OVERRIDE="$wedge_home/data" FM_STATE_OVERRIDE="$wedge_home/state" \
-  FM_CONFIG_OVERRIDE="$wedge_home/config" FM_TASKS_AXI_TIMEOUT=5 FM_TASKS_AXI_COMPATIBLE=1 PATH="$TMP/wedge-bin:$PATH" \
+  FM_CONFIG_OVERRIDE="$wedge_home/config" FM_BACKLOG_ROW_TIMEOUT_SECS=5 FM_TASKS_AXI_COMPATIBLE=1 PATH="$TMP/wedge-bin:$PATH" \
   bash -c 'set -u; . "$1/bin/fm-tasks-axi-lib.sh"; . "$1/bin/fm-backlog-transition-lib.sh"; fm_backlog_retain "$2" wedge-1 --note "local main"' \
   _ "$ROOT" "$wedge_home/data" >/dev/null 2>&1
 wedge_rc=$?
 set -e
-[ "$wedge_rc" -ne 0 ] || fail "fm_backlog_retain must fail when FM_TASKS_AXI_TIMEOUT expires"
+[ "$wedge_rc" -ne 0 ] || fail "fm_backlog_retain must fail when the read no-progress bound expires"
 [ -s "$wedge_pid_file" ] || fail "wedged tasks-axi show did not start"
 wedge_pid=$(cat "$wedge_pid_file")
 wedge_alive=1
@@ -549,7 +549,7 @@ while [ "$i" -lt 40 ]; do
   sleep 0.05
   i=$((i + 1))
 done
-[ "$wedge_alive" -eq 0 ] || { kill -9 "$wedge_pid" 2>/dev/null || true; fail "FM_TASKS_AXI_TIMEOUT left wedged tasks-axi show PID $wedge_pid orphaned"; }
+[ "$wedge_alive" -eq 0 ] || { kill -9 "$wedge_pid" 2>/dev/null || true; fail "the read bound left wedged tasks-axi show PID $wedge_pid orphaned"; }
 
 # 10. retain-deliverable with an invalid PR URL fails without polluting hold-ledger.json and allows a valid retry
 tasks-axi add bad-pr-task "Invalid PR retention test" --repo demo --kind ship --file "$HOME_DIR/data/backlog.md" >/dev/null

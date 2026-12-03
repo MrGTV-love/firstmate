@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import errno
@@ -957,7 +957,8 @@ def _render_summary_body(entry: HoldEntry, raw_legacy_notes: str = "") -> str:
         lines.append(f"Historical deliverable of the finished work: {_format_deliverable(hist)}")
     if entry.retained_deliverable is not None:
         lines.append(f"Deliverable of the finished work: {_format_deliverable(entry.retained_deliverable)}")
-    block = "\n".join([_LEDGER_BODY_BEGIN, *lines, _LEDGER_BODY_END]) if lines else ""
+    content = "\n".join(lines).replace("<!-- fm-hold-ledger:", "<!-- fm-hold-ledger\\:")
+    block = "\n".join([_LEDGER_BODY_BEGIN, content, _LEDGER_BODY_END]) if lines else ""
     notes = raw_legacy_notes.strip()
     if notes and block:
         return f"{block}\n\n{notes}"
@@ -969,17 +970,11 @@ def _preserved_user_body(raw_body: str, prev_entry: HoldEntry | None = None) -> 
     if not raw_body.strip():
         return ""
     lines = _lf_lines(raw_body)
-    # 1. Exact marker-delimited generated block written by HoldLedger.
-    for b_idx, ln in enumerate(lines):
-        if ln.strip() == _LEDGER_BODY_BEGIN:
-            for e_idx in range(b_idx + 1, len(lines)):
-                if lines[e_idx].strip() == _LEDGER_BODY_END:
-                    before = "\n".join(lines[:b_idx]).strip()
-                    after = "\n".join(lines[e_idx + 1 :]).strip()
-                    if before and after:
-                        return f"{before}\n\n{after}"
-                    return before or after
-            break
+    # 1. The generated block HoldLedger writes at the head of the body.
+    if lines[0].strip() == _LEDGER_BODY_BEGIN:
+        for e_idx in range(1, len(lines)):
+            if lines[e_idx].strip() == _LEDGER_BODY_END:
+                return "\n".join(lines[e_idx + 1 :]).strip()
     # 2. Unmarked body with no prior HoldEntry is 100% user-authored.
     if prev_entry is None:
         return raw_body.strip()
@@ -1225,6 +1220,20 @@ def _forbid_branch_if_needed(context: HomeContext, action_label: str) -> None:
         if msg:
             sys.stderr.write(msg + "\n")
         raise HoldLedgerError("", exit_code=proc.returncode)
+
+
+def _parent_channel_destination(context: HomeContext) -> Path | None:
+    if not os.path.lexists(context.fm_home / ".fm-secondmate-home"):
+        return None
+    cmd = '. "$3/fm-parent-channel-lib.sh"; fm_parent_channel_destination "$1" "$2"'
+    proc = subprocess.run(
+        ["bash", "-c", cmd, "_", str(context.fm_home), str(context.state_dir), str(_BIN_DIR)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    path = proc.stdout.rstrip("\n")
+    return Path(path) if proc.returncode == 0 and path else None
 
 
 def _publish_parent_channel(context: HomeContext, task_id: str, occurrence: int, verb: str, note: str) -> bool:
@@ -1660,7 +1669,10 @@ class TasksAxiBacklogAdapter:
         env.pop("TASKS_AXI_FILE", None)
         if extra_env:
             env.update(extra_env)
-        if not bounded:
+        deadline_raw = "" if bounded else os.environ.get("FM_TASKS_AXI_TIMEOUT", "").strip()
+        if deadline_raw and not re.fullmatch(r"[1-9][0-9]*", deadline_raw):
+            raise HoldLedgerError(f"FM_TASKS_AXI_TIMEOUT must be a positive integer: {deadline_raw}")
+        if not bounded and not deadline_raw:
             try:
                 return subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, text=True, check=False)
             except FileNotFoundError as exc:
@@ -1704,12 +1716,17 @@ class TasksAxiBacklogAdapter:
             spawning = False
             if pending_sig[0]:
                 raise _SignalTerminated(pending_sig[0])
-            out, err = self._duration().communicate_progress(child, inactivity)
+            if bounded:
+                out, err = self._duration().communicate_progress(child, inactivity)
+            else:
+                out, err = child.communicate(timeout=int(deadline_raw))
             return subprocess.CompletedProcess(cmd, child.returncode, out, err)
         except subprocess.TimeoutExpired as exc:
             if child is not None:
                 _reap_child_group(child)
             task_hint = args[1] if len(args) > 1 else ""
+            if not bounded:
+                raise HoldLedgerError(f"tasks-axi {' '.join(args[:2])} did not finish within {deadline_raw}s") from exc
             raise BacklogWedgedError(
                 f"tasks-axi {' '.join(args[:2])} reached its {exc.timeout}s no-progress bound reading {task_hint}".strip()
             ) from exc
@@ -2207,21 +2224,25 @@ class TasksAxiBacklogAdapter:
             )
         if len(matched_ids) == 1:
             raw = self._show_raw(matched_ids[0])
-            if raw is not None:
-                row = self._row_from_show(raw, requested_id=matched_ids[0])
-                return (
-                    _entry_from_legacy_fields(
-                        task_id=row.id,
-                        title=row.title,
-                        repo=row.repo or "firstmate",
-                        kind=row.kind or "captain",
-                        active=(row.state != "done" and row.hold_kind == "captain"),
-                        until=row.hold_until,
-                        raw_reason=row.hold_reason,
-                        raw_body=row.body,
-                    ),
-                    "migrated-note",
+            if raw is None:
+                raise HoldLedgerError(
+                    f"the migrated hold of {entry_key} is unresolvable: row {matched_ids[0]} carries its marker line but cannot be shown",
+                    exit_code=2,
                 )
+            row = self._row_from_show(raw, requested_id=matched_ids[0])
+            return (
+                _entry_from_legacy_fields(
+                    task_id=row.id,
+                    title=row.title,
+                    repo=row.repo or "firstmate",
+                    kind=row.kind or "captain",
+                    active=(row.state != "done" and row.hold_kind == "captain"),
+                    until=row.hold_until,
+                    raw_reason=row.hold_reason,
+                    raw_body=row.body,
+                ),
+                "migrated-note",
+            )
         # Prefixed id check under [beads] prefix in .tasks.toml
         prefix = settings.get("prefix", "")
         if prefix:
@@ -2788,6 +2809,17 @@ def _archived_answer_state(body: str) -> Literal["answer", "evidence", "withdraw
     return None
 
 
+def _body_records_resolution(body: str, res: HoldResolution) -> bool:
+    """True when this row incarnation's body carries the header of that resolution."""
+    header = [f"Resolution mode: {res.mode}"]
+    if res.resolves_hold_set:
+        header.append(f"Resolves hold set: {res.resolves_hold_set}")
+    if res.resolved_at:
+        header.append(f"Resolved at: {res.resolved_at}")
+    lines = _lf_lines(body)
+    return any(lines[i : i + len(header)] == header for i in range(len(lines)))
+
+
 def _entry_from_legacy_fields(
     *,
     task_id: str,
@@ -3115,10 +3147,15 @@ class HoldLedger:
         candidates: list[str] = [raw_entry]
         if origin and origin != _BINDING_ANY:
             candidates.append(f"{origin}-decision-{raw_entry}")
+        rowless: tuple[HoldEntry, str] | None = None
         for cand in candidates:
             entry = entries.get(cand)
             if entry is not None:
-                return entry, ("ledger" if cand == raw_entry else "legacy")
+                found = entry, ("ledger" if cand == raw_entry else "legacy")
+                if self.backlog.probe(cand) is not None:
+                    return found
+                rowless = rowless or found
+                continue
             hydrated = self.backlog.hydrate_legacy(
                 cand, origin=origin, allow_archive=False, allow_migrated=False
             )
@@ -3127,6 +3164,8 @@ class HoldLedger:
                 if h_entry.task_id:
                     h_entry = entries.setdefault(h_entry.task_id, h_entry)
                 return h_entry, how
+        if rowless is not None:
+            return rowless
         if allow_archive:
             for cand in candidates:
                 if isinstance(self.backlog, TasksAxiBacklogAdapter):
@@ -3257,25 +3296,49 @@ class HoldLedger:
         if req.until and not _DATE_RE.match(req.until):
             raise HoldLedgerError(f"--until must be a YYYY-MM-DD date: {req.until}")
 
-        with _control_lock(self.context, task_id):
+        with ExitStack() as custody:
+            custody.enter_context(_control_lock(self.context, task_id))
             hold_set = self.clock()
             if not _UTC_STAMP_RE.match(hold_set):
                 raise HoldLedgerError("FM_CAPTAIN_HOLD_NOW must be a UTC YYYY-MM-DDTHH:MM:SSZ timestamp")
 
             with self._ledger_tx() as entries:
-                entry = entries.get(task_id)
                 with self._ledger_released(entries):
                     row = self.backlog.probe(task_id)
-                    if entry is None and row is not None:
+                    created = row is None
+                    if created:
+                        if not req.category_given:
+                            _validate_hold_authority(req.category, req.if_no)
+                        if not req.title:
+                            raise HoldLedgerError(f"--title is required to create task {task_id}")
+                        title = _validate_one_line("title", req.title)
+                        repo = req.repo or ""
+                        if not repo and req.origin:
+                            meta_file = self.context.state_dir / f"{req.origin}.meta"
+                            repo = _meta_project_basename(meta_file)
+                        repo = _validate_one_line("repo", repo or "firstmate")
+                        self.backlog.create_hold_task(task_id, title, repo, "")
+                        if isinstance(self.backlog, TasksAxiBacklogAdapter):
+                            _append_fleet_ledger(self.context, "filed", task_id, repo, "captain", "")
+                        row = self.backlog.probe(task_id)
+                        if row is not None and row.id and row.id != task_id:
+                            task_id = row.id
+                            custody.enter_context(_control_lock(self.context, task_id))
+                            row = self.backlog.probe(task_id)
+
+                # A row this call created and nobody has held since starts with no history.
+                fresh = created and (row is None or row.hold_kind != "captain")
+                entry = None if fresh else entries.get(task_id)
+                if entry is None and row is not None and not fresh:
+                    with self._ledger_released(entries):
                         hydrated = self.backlog.hydrate_legacy(task_id)
-                        if hydrated is not None:
-                            entry = hydrated[0]
+                    entry = hydrated[0] if hydrated else None
 
                 preserve_hold_set = False
                 existing_freeze: str | None = None
                 prev_origin: str | None = entry.origin if entry else None
 
-                if row is not None:
+                if row is not None and not fresh:
                     if row.state == "done":
                         raise HoldLedgerError(f"task {task_id} is already closed; a new captain call needs its own task")
                     latest_resolved = entry.resolutions[-1].resolves_hold_set if (entry and entry.resolutions) else None
@@ -3290,24 +3353,6 @@ class HoldLedger:
                         _validate_hold_authority(req.category, req.if_no)
                     if req.title and row.title != req.title:
                         raise HoldLedgerError(f"existing task {task_id} has a different title")
-                else:
-                    if not req.category_given:
-                        _validate_hold_authority(req.category, req.if_no)
-                    if not req.title:
-                        raise HoldLedgerError(f"--title is required to create task {task_id}")
-                    title = _validate_one_line("title", req.title)
-                    repo = req.repo or ""
-                    if not repo and req.origin:
-                        meta_file = self.context.state_dir / f"{req.origin}.meta"
-                        repo = _meta_project_basename(meta_file)
-                    repo = _validate_one_line("repo", repo or "firstmate")
-                    with self._ledger_released(entries):
-                        self.backlog.create_hold_task(task_id, title, repo, "")
-                        if isinstance(self.backlog, TasksAxiBacklogAdapter):
-                            _append_fleet_ledger(self.context, "filed", task_id, repo, "captain", "")
-                        row = self.backlog.probe(task_id)
-                    if row is not None and row.id:
-                        task_id = row.id
 
                 latest_resolved = entry.resolutions[-1].resolves_hold_set if (entry and entry.resolutions) else None
                 if not preserve_hold_set or not (entry and entry.hold_set):
@@ -3364,8 +3409,11 @@ class HoldLedger:
                 self._flush_entries(entries)
 
                 one_line = _sanitize_one_line_reason(req.reason)
+                prior_body: str | None = None
                 try:
                     with self._ledger_released(entries):
+                        raw_pair = self.backlog.show_raw_body_and_state(task_id)
+                        prior_body = raw_pair[1] if raw_pair is not None else None
                         self.backlog.apply_hold(task_id, one_line, req.until, self._project_body(task_id, updated, entry))
                 except Exception:
                     if entry is not None:
@@ -3373,6 +3421,12 @@ class HoldLedger:
                     else:
                         entries.pop(task_id, None)
                     self._flush_entries(entries)
+                    if prior_body is not None:
+                        try:
+                            with self._ledger_released(entries):
+                                self._restore_body(task_id, prior_body)
+                        except Exception as restore_exc:
+                            sys.stderr.write(f"actionable: could not restore the body of {task_id}: {restore_exc}\n")
                     raise
 
             occ = self._occurrence_for_open_hold(updated)
@@ -3418,7 +3472,6 @@ class HoldLedger:
         decision_text, digest = self._load_text_and_digest(req.decision_file, req.text, label="decision")
 
         with _control_lock(self.context, task_id):
-            post_body_update: tuple[HoldEntry, HoldEntry | None] | None = None
             post_closed_deliv: tuple[bool, RetainedDeliverable | None] | None = None
             post_answered_source: str | None = None
             post_res: HoldResolution | None = None
@@ -3477,14 +3530,17 @@ class HoldLedger:
                                 f"task {task_id} records this answer with mode {latest_res.mode}; --release cannot reopen a closed task"
                             )
                         was_active = bool(entry is not None and entry.active)
-                        if entry is not None and (entry.active or entry.until is not None or entry.frozen_project is not None):
-                            entries[task_id] = replace(entry, active=False, until=None, frozen_project=None)
-                            self._flush_entries(entries)
+                        if entry is not None:
+                            final_entry = replace(entry, active=False, until=None, frozen_project=None)
+                            if latest_res.mode == "repaired" and task_id in entries:
+                                with self._ledger_released(entries):
+                                    self.backlog.update_raw_body(task_id, self._project_body(task_id, final_entry, entry))
+                            if final_entry != entry:
+                                entries[task_id] = final_entry
+                                self._flush_entries(entries)
                         if was_active and isinstance(self.backlog, TasksAxiBacklogAdapter):
                             post_closed_deliv = (True, entry.retained_deliverable if entry else None)
                             post_answered_source = _decision_source_from_text(decision_text) or ""
-                        if latest_res.mode == "repaired" and task_id in entries:
-                            post_body_update = (entries[task_id], entry)
                         post_res = latest_res
                         post_parent_note = (
                             "answered (repaired)"
@@ -3501,11 +3557,16 @@ class HoldLedger:
                         res_obj = self._build_resolution(
                             entry, task_id, occ, "repaired", digest, decision_text, answer_source=None
                         )
-                        updated = _append_resolution(entry, row, res_obj, active=False, clear_freeze=True)
+                        pending_entry = _append_resolution(entry, row, res_obj, active=True, clear_freeze=False)
+                        updated = replace(pending_entry, active=False, until=None, frozen_project=None)
+                        # Stays active until the body records it, so an exact retry still publishes the close.
+                        entries[task_id] = pending_entry
+                        self._flush_entries(entries)
+                        with self._ledger_released(entries):
+                            self.backlog.update_raw_body(task_id, self._project_body(task_id, updated, entry))
                         entries[task_id] = updated
                         self._flush_entries(entries)
                         if isinstance(self.backlog, TasksAxiBacklogAdapter):
-                            post_body_update = (updated, entry)
                             post_closed_deliv = (True, updated.retained_deliverable)
                             post_answered_source = _decision_source_from_text(decision_text) or ""
                         post_res = res_obj
@@ -3517,7 +3578,7 @@ class HoldLedger:
                     if (
                         latest_res is not None
                         and latest_res.digest == digest
-                        and _same_hold_opening(row.state, cur_set, latest_res)
+                        and (not latest_res.resolves_hold_set or _same_hold_opening(row.state, cur_set, latest_res))
                     ):
                         if latest_res.mode == "released":
                             if not release:
@@ -3556,12 +3617,7 @@ class HoldLedger:
                         # intact until the backend transition succeeds.
                         entries[task_id] = pending_entry
                         self._flush_entries(entries)
-                    final_entry = replace(
-                        pending_entry,
-                        active=False,
-                        until=None,
-                        frozen_project=pending_entry.frozen_project if release else None,
-                    )
+                    final_entry = replace(pending_entry, active=False, until=None, frozen_project=None)
                     unblock_notes = self._apply_answer_backend(entries, task_id, final_entry, entry, release=release)
                     entries[task_id] = final_entry
                     self._flush_entries(entries)
@@ -3585,8 +3641,12 @@ class HoldLedger:
                         raise HoldLedgerError(
                             f"task {task_id} records this answer with mode {latest_res.mode}; replay requires matching --release"
                         )
-                    if entry is not None and (entry.active or entry.until is not None):
-                        entries[task_id] = replace(entry, active=False, until=None)
+                    if entry is not None and (entry.active or entry.until is not None or entry.frozen_project is not None):
+                        final_entry = replace(entry, active=False, until=None, frozen_project=None)
+                        if entry.frozen_project is not None:
+                            with self._ledger_released(entries):
+                                self.backlog.update_raw_body(task_id, self._project_body(task_id, final_entry, entry))
+                        entries[task_id] = final_entry
                         self._flush_entries(entries)
                     post_res = latest_res
                     post_parent_note = "released"
@@ -3594,8 +3654,6 @@ class HoldLedger:
                 else:
                     raise HoldLedgerError(f"task {task_id} is not held for the captain; hold it first or name the right task")
 
-            if post_body_update is not None and isinstance(self.backlog, TasksAxiBacklogAdapter):
-                self.backlog.update_raw_body(task_id, self._project_body(task_id, post_body_update[0], post_body_update[1]))
             if post_closed_deliv is not None:
                 ev, pr = _deliverable_ledger_args(post_closed_deliv[1])
                 _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
@@ -3629,7 +3687,7 @@ class HoldLedger:
             if not answer:
                 continue
             label = _sanitize_field(row_tuple[2] if len(row_tuple) > 2 else "")
-            mode_str = row_tuple[3] if len(row_tuple) > 3 else ""
+            mode_str = "\t".join(row_tuple[3:])
 
             if answer == _RECONCILE_VALUE:
                 # fm-guard: hold-reconcile-needs-bound-source
@@ -3816,7 +3874,15 @@ class HoldLedger:
                                     if backend == "markdown"
                                     else None
                                 )
-                                if arch_r is None or "(hold-kind: captain)" not in arch_r[0]:
+                                if (
+                                    arch_r is None
+                                    or "(hold-kind: captain)" not in arch_r[0]
+                                    or not ruling_entry.resolutions
+                                    or not (
+                                        _archived_answer_state(arch_r[1]) == "answer"
+                                        or _body_records_resolution(arch_r[1], ruling_entry.resolutions[-1])
+                                    )
+                                ):
                                     ruling_entry = None
                             else:
                                 ruling_entry = None
@@ -4252,6 +4318,10 @@ class HoldLedger:
             delay_event=delay_event,
         )
 
+    def _restore_body(self, task_id: str, prior_body: str) -> None:
+        # tasks-axi cannot write an empty body, so an empty generated block stands for one.
+        self.backlog.update_raw_body(task_id, prior_body or f"{_LEDGER_BODY_BEGIN}\n{_LEDGER_BODY_END}")
+
     def _project_body(self, task_id: str, entry: HoldEntry, prev_entry: HoldEntry | None) -> str:
         preserved = ""
         if isinstance(self.backlog, (TasksAxiBacklogAdapter, InMemoryBacklogAdapter)):
@@ -4342,9 +4412,30 @@ class HoldLedger:
         if res.delay_event is not None:
             self._append_delay_event(task_id, res.delay_event)
         published = _publish_parent_channel(self.context, task_id, res.occurrence, "resolved", parent_note)
+        for alias in self._opened_parent_aliases(task_id, res.occurrence):
+            published = _publish_parent_channel(self.context, alias, res.occurrence, "resolved", parent_note) and published
         if not published and (require_parent or filed_ids):
             raise HoldLedgerError(f"could not publish captain-held task {task_id} resolution to its parent")
         self._retire_reconcile_request(task_id, filed_ids)
+
+    def _opened_parent_aliases(self, task_id: str, occurrence: int) -> list[str]:
+        """Bare ids of this row under which the parent channel holds this opening."""
+        destination = _parent_channel_destination(self.context)
+        if destination is None or not os.path.isfile(destination):
+            return []
+        opened = re.findall(
+            rf"^needs-decision \[key=captain-hold-([A-Za-z0-9._-]+)-{occurrence}\]",
+            _read_status_capped(destination) or "",
+            re.M,
+        )
+        aliases: list[str] = []
+        for alias in sorted(set(opened)):
+            if alias in (".", "..") or not task_id.endswith(f"-{alias}"):
+                continue
+            row = self.backlog.probe(alias)
+            if row is not None and row.id == task_id:
+                aliases.append(alias)
+        return aliases
 
     def _append_delay_event(self, task_id: str, event: dict[str, Any]) -> None:
         _ensure_secure_dir(self.context.data_dir, "data directory", self.context.data_dir, fm_home=self.context.fm_home)
@@ -4509,38 +4600,33 @@ class HoldLedger:
                     archived = self.backlog._find_markdown_archive_row(root, resolved_id)
                     if archived is not None:
                         arch_header, arch_body = archived
-                        newest = entry.resolutions[-1] if entry.resolutions else None
-                        released_durable = bool(
-                            not entry.active
-                            and newest is not None
-                            and newest.mode in ("released", "withdrawn")
-                            and newest.text.strip()
-                            and (not entry.hold_set or newest.resolves_hold_set == entry.hold_set)
-                        )
-                        if "(hold-kind: captain)" not in arch_header and not released_durable:
-                            raise HoldLedgerError(f"captain-held task {resolved_id} does not exist as a captain hold")
-                        if entry.resolutions:
-                            assert newest is not None
-                            if newest.mode == "reconciled":
-                                raise HoldLedgerError(
-                                    f"captain-held task {resolved_id} was closed by reconciliation evidence without a captain answer"
-                                )
-                            if not newest.text.strip():
-                                raise HoldLedgerError(
-                                    f"captain-held task {resolved_id} is archived without a recorded captain answer"
-                                )
-                            how = "archive-resolved" if newest.mode == "withdrawn" else "archive"
-                        else:
-                            arch_how = _archived_answer_state(arch_body)
-                            if arch_how == "evidence":
-                                raise HoldLedgerError(
-                                    f"captain-held task {resolved_id} was closed by reconciliation evidence without a captain answer"
-                                )
-                            if arch_how is None:
+                        arch_how = _archived_answer_state(arch_body)
+                        if arch_how is None:
+                            newest = entry.resolutions[-1] if entry.resolutions else None
+                            if newest is not None and not _body_records_resolution(arch_body, newest):
+                                newest = None
+                            released_durable = bool(
+                                not entry.active
+                                and newest is not None
+                                and newest.mode in ("released", "withdrawn")
+                                and newest.text.strip()
+                                and (not entry.hold_set or newest.resolves_hold_set == entry.hold_set)
+                            )
+                            if "(hold-kind: captain)" not in arch_header and not released_durable:
+                                raise HoldLedgerError(f"captain-held task {resolved_id} does not exist as a captain hold")
+                            if newest is not None and newest.mode == "reconciled":
+                                arch_how = "evidence"
+                            elif newest is None or not newest.text.strip():
                                 raise HoldLedgerError(
                                     f"captain-held task {resolved_id} is archived without a recorded captain answer"
                                 )
-                            how = "archive-resolved" if arch_how == "withdrawn" else "archive"
+                            else:
+                                arch_how = "withdrawn" if newest.mode == "withdrawn" else "answer"
+                        if arch_how == "evidence":
+                            raise HoldLedgerError(
+                                f"captain-held task {resolved_id} was closed by reconciliation evidence without a captain answer"
+                            )
+                        how = "archive-resolved" if arch_how == "withdrawn" else "archive"
                     else:
                         raise HoldLedgerError(f"captain-held task {resolved_id} does not exist as a captain hold")
                 else:
@@ -4555,6 +4641,9 @@ class HoldLedger:
                     or newest.mode not in ("released", "withdrawn")
                     or not newest.text.strip()
                     or (entry.hold_set and newest.resolves_hold_set != entry.hold_set)
+                    or not _body_records_resolution(
+                        (self.backlog.show_raw_body_and_state(resolved_id) or (row, ""))[1], newest
+                    )
                 ):
                     raise HoldLedgerError(f"captain-held task {resolved_id} does not exist as a captain hold")
             elif row.state == "done":
@@ -4890,7 +4979,7 @@ class HoldLedger:
                             if prior_body is not None:
                                 try:
                                     with self._ledger_released(entries):
-                                        self.backlog.update_raw_body(task_id, prior_body)
+                                        self._restore_body(task_id, prior_body)
                                 except Exception:
                                     pass
                             raise
@@ -4932,48 +5021,49 @@ class HoldLedger:
             else:
                 new_entry = entry
 
-            body_updated = False
-            if isinstance(self.backlog, TasksAxiBacklogAdapter):
+            # The ledger is written first: a failed flush changes nothing in the backlog.
+            entries[task_id] = new_entry
+            self._flush_entries(entries)
+            prior_body: str | None = None
+            try:
                 with self._ledger_released(entries):
-                    has_ledger_shape = bool(
-                        _LEDGER_BODY_BEGIN in raw_body
-                        or new_entry.hold_set
-                        or new_entry.resolutions
-                        or new_entry.frozen_project
-                        or new_entry.historical_deliverables
-                    )
-                    if has_ledger_shape:
-                        cur_body = self._project_body(task_id, new_entry, prev_entry)
-                    elif deliverable is not None:
-                        d_line = f"Deliverable of the finished work: {_format_deliverable(deliverable)}"
-                        if d_line not in _lf_lines(raw_body):
-                            cur_body = f"{raw_body}\n\n{d_line}" if raw_body else d_line
+                    if isinstance(self.backlog, TasksAxiBacklogAdapter):
+                        has_ledger_shape = bool(
+                            _LEDGER_BODY_BEGIN in raw_body
+                            or new_entry.hold_set
+                            or new_entry.resolutions
+                            or new_entry.frozen_project
+                            or new_entry.historical_deliverables
+                        )
+                        if has_ledger_shape:
+                            cur_body = self._project_body(task_id, new_entry, prev_entry)
+                        elif deliverable is not None:
+                            d_line = f"Deliverable of the finished work: {_format_deliverable(deliverable)}"
+                            if d_line not in _lf_lines(raw_body):
+                                cur_body = f"{raw_body}\n\n{d_line}" if raw_body else d_line
+                            else:
+                                cur_body = raw_body
                         else:
                             cur_body = raw_body
+                        summary_body = cur_body if cur_body != raw_body else ""
+                        prior_body = raw_body if summary_body else None
                     else:
-                        cur_body = raw_body
-                    summary_body = cur_body if cur_body != raw_body else ""
-                    body_updated = bool(summary_body)
+                        raw_pair = self.backlog.show_raw_body_and_state(task_id)
+                        prior_body = raw_pair[1] if raw_pair is not None else None
+                        summary_body = self._project_body(task_id, new_entry, prev_entry)
                     self.backlog.reopen_retained(task_id, summary_body, deliverable)
-            else:
-                with self._ledger_released(entries):
-                    body = self._project_body(task_id, new_entry, prev_entry)
-                    self.backlog.reopen_retained(task_id, body, deliverable)
-
-            try:
-                entries[task_id] = new_entry
-                self._flush_entries(entries)
             except Exception:
                 if stored and prev_entry is not None:
                     entries[task_id] = prev_entry
                 else:
                     entries.pop(task_id, None)
-                if body_updated and isinstance(self.backlog, TasksAxiBacklogAdapter):
+                self._flush_entries(entries)
+                if prior_body is not None:
                     try:
                         with self._ledger_released(entries):
-                            self.backlog.update_raw_body(task_id, raw_body)
-                    except Exception:
-                        pass
+                            self._restore_body(task_id, prior_body)
+                    except Exception as restore_exc:
+                        sys.stderr.write(f"actionable: could not restore the body of {task_id}: {restore_exc}\n")
                 raise
             return new_entry
 
@@ -6090,7 +6180,7 @@ def _prepare_new_work(
             else:
                 entries[tid] = HoldEntry.from_dict(snap["prior_entry"])
         if isinstance(ledger.backlog, TasksAxiBacklogAdapter) and snap.get("prior_body") is not None:
-            ledger.backlog.update_raw_body(tid, snap["prior_body"])
+            ledger._restore_body(tid, snap["prior_body"])
         return 0
 
     entries_ro = ledger._read_entries_readonly()

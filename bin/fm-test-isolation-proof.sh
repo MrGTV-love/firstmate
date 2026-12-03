@@ -433,7 +433,7 @@ fi
 # families passed. Membership stays empirical: a family that fails here is not
 # admitted, and this harness never retries a failure into green.
 manifest_candidates() {
-  local s found=0 selected
+  local s found=0 selected disk=''
   command -v jq >/dev/null 2>&1 || die "listing candidates without python3 requires jq"
   jq -n --stream '
     reduce inputs as $ev ({seen: {}, active: {}};
@@ -469,7 +469,10 @@ manifest_candidates() {
         end)
     | empty
   ' "$ROOT/tests/manifest.json" || die "cannot select candidates from tests/manifest.json"
-  selected=$(jq -sr --arg pool "$POOL" '
+  for s in "$ROOT"/tests/*.test.sh; do
+    [ ! -f "$s" ] || disk+="${s##*/}"$'\n'
+  done
+  selected=$(jq -sr --arg pool "$POOL" --arg disk "$disk" '
     def is_int: type == "number" and (. == floor) and (tostring | test("[.eE]") | not);
     def nonblank: type == "string" and (test("^\\s*$") | not);
     def valid_test_key: type == "string" and test("^(tests/)?[A-Za-z0-9._-]+\\.test\\.sh$");
@@ -555,9 +558,11 @@ manifest_candidates() {
               then error("manifest entry \($base) extra_triggers must be a list of strings")
             else .[$base] = $e.value end
         end)
-    | to_entries[]
-    | select(if $pool == "portable" then .value.proven_isolated == true else .value.family == $pool end)
-    | "tests/" + .key
+    | . as $tests
+    | if $pool == "portable" then to_entries[] | select(.value.proven_isolated == true) | .key
+      else $disk | split("\n")[] | select(. != "") | select(($tests[.].family // "unclassified") == $pool)
+      end
+    | "tests/" + .
   ' "$ROOT/tests/manifest.json") || die "cannot select candidates from tests/manifest.json"
   selected=$(printf '%s\n' "$selected" | LC_ALL=C sort) || die "cannot sort the selected candidates"
   while IFS= read -r s; do

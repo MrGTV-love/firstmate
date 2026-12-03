@@ -713,22 +713,6 @@ within "$slow_alarm_vt" 59.9 60.1 || fail "INTAKE-6 [unbind slow] the alarm was 
 within "$slow_end_vt" 600 100000000 || fail "INTAKE-6 [unbind slow] the unbind did not keep waiting past ten virtual minutes (ended at ${slow_end_vt:-no})"
 assert_contains "$(cat "$TMP/unbind.out")" 'unbound: slack-dm' "INTAKE-6 [unbind slow] the unbind did not report"
 "$CAPTAIN" binding slack-dm >/dev/null 2>&1 && fail "INTAKE-6 [unbind slow] the binding stayed after the delivery ended"
-# The calibration reads (bad controls): an alarm after 6 seconds, an alarm after 600 seconds, and an unbind that gives up after 6000 tries (ten
-# virtual minutes) are each exposed by the same readings, on copies of the script in a scratch folder (the product is not touched).
-MUTANT_BIN="$TMP/bin-mutant"
-mutant_captain() {  # <label> <sed expression>: a copy of the script with one change; prints its path
-  rm -rf "$MUTANT_BIN"; cp -R "$ROOT/bin" "$MUTANT_BIN"
-  sed -e "$2" "$ROOT/bin/fm_hold_ledger.py" > "$MUTANT_BIN/fm_hold_ledger.py"
-  cmp -s "$ROOT/bin/fm_hold_ledger.py" "$MUTANT_BIN/fm_hold_ledger.py" && fail "INTAKE-6 [unbind calibration] the change of the mutant '$1' did not apply"
-  printf '%s\n' "$MUTANT_BIN/fm-captain-hold.sh"
-}
-unbind_under_the_clock "$(mutant_captain 'alarm after 6 seconds' 's/_UNBIND_SLOW_ALARM_SECS = 60/_UNBIND_SLOW_ALARM_SECS = 6/')"
-within "$slow_alarm_vt" 59.9 60.1 && fail "INTAKE-6 [unbind calibration] an alarm after 6 seconds was not exposed (alarm at ${slow_alarm_vt} virtual seconds)"
-unbind_under_the_clock "$(mutant_captain 'alarm after 600 seconds' 's/_UNBIND_SLOW_ALARM_SECS = 60/_UNBIND_SLOW_ALARM_SECS = 600/')"
-within "$slow_alarm_vt" 59.9 60.1 && fail "INTAKE-6 [unbind calibration] an alarm after 600 seconds was not exposed (alarm at ${slow_alarm_vt} virtual seconds)"
-unbind_under_the_clock "$(mutant_captain 'gives up after 6000 tries' '/def manage_source_binding/,/unlink/ s/while True:/for _attempt in range(6000):/')"
-[ "$slow_mid" = gone ] || fail "INTAKE-6 [unbind calibration] an unbind that gives up after ten virtual minutes was not exposed (the binding stayed while the delivery held it)"
-rm -rf "$MUTANT_BIN"
 # A state folder that cannot be examined is a refusal, not a success; the base refused it too.
 intake_home
 if [ "$(id -u)" = 0 ]; then

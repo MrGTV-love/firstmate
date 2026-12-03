@@ -675,17 +675,15 @@ fm_backlog_mutate() {  # <data-dir> <verb> <id> [flag...]
   return "$command_status"
 }
 
-# Run bin/fm_hold_ledger.py under the same optional FM_TASKS_AXI_TIMEOUT bound
-# as fm_tasks_axi, because its callers hold a task lock across the call. Must be
-# the last command of a subshell. FM_BACKLOG_TRANSITION_ERROR names the failure
-# from the staged diagnostics file; only a wedge the ledger itself reported
-# latches FM_BACKLOG_ROW_SHOW_WEDGED, never the bound expiring.
+# Run bin/fm_hold_ledger.py with this shell's optional FM_TASKS_AXI_TIMEOUT,
+# because its callers hold a task lock across the call: the ledger applies that
+# bound to each backlog write and keeps its reads under their own no-progress
+# bound. Must be the last command of a subshell. FM_BACKLOG_TRANSITION_ERROR
+# names the failure from the staged diagnostics file; a wedge the ledger
+# reported latches FM_BACKLOG_ROW_SHOW_WEDGED.
 fm_backlog_hold_ledger() {  # <ledger-arg...>
-  local bound=${FM_TASKS_AXI_TIMEOUT:-}
-  if [ -z "$bound" ]; then
+  FM_TASKS_AXI_TIMEOUT=${FM_TASKS_AXI_TIMEOUT:-} \
     exec python3 -I "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm_hold_ledger.py" "$@"
-  fi
-  fm_exec_timed "$bound" "$bound" python3 -I "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm_hold_ledger.py" "$@"
 }
 
 fm_backlog_hold_ledger_error() {  # <status> <diagnostics-file> <verb> <id>
@@ -693,8 +691,6 @@ fm_backlog_hold_ledger_error() {  # <status> <diagnostics-file> <verb> <id>
   FM_BACKLOG_TRANSITION_ERROR=${FM_BACKLOG_TRANSITION_ERROR#fm-captain-hold: }
   if [ -n "$FM_BACKLOG_TRANSITION_ERROR" ]; then
     [ "$1" -ne 124 ] || FM_BACKLOG_ROW_SHOW_WEDGED=1
-  elif fm_tasks_axi_timeout_expired "$1" && [ -n "${FM_TASKS_AXI_TIMEOUT:-}" ]; then
-    FM_BACKLOG_TRANSITION_ERROR="$3 $4 did not finish within ${FM_TASKS_AXI_TIMEOUT}s"
   else
     FM_BACKLOG_TRANSITION_ERROR="$3 $4 failed"
   fi

@@ -1355,12 +1355,12 @@ class Collector:
             source["pr"] = observed_pr
         return source
 
-    def hold_source(self, record):
+    def hold_source(self, record, extra=()):
         # The canonical typed hold projection, never body prose, owns eligibility.
         return dict(self.source_context(), kind="captain_hold", task=record["id"],
                     decision=fingerprint({key: record.get(key) for key in
                         ("id", "state", "hold_kind", "hold_bucket", "hold_set", "hold_reason",
-                         "hold_until", "unresolved_blocker_ids")}))
+                         "hold_until", "unresolved_blocker_ids", *extra)}))
 
     def question_rows(self):
         for record in self.backlog:
@@ -2110,10 +2110,21 @@ class WaitVerifier:
             BIN, path, fields.get("worktree", ""), str(self.collector.timeout)).strip()
         return None if out == "?" else out
 
+    def same_source(self, bound, current):
+        """Whether a bound identity names the current one, including a hold bound with its body lines."""
+        if bound == current:
+            return True
+        if not isinstance(current, dict) or current.get("kind") != "captain_hold":
+            return False
+        try:
+            return bound == self.collector.hold_source(self.captain_hold(current["task"]), ("body_lines",))
+        except SOURCE_ERRORS:
+            return False
+
     def verify_source(self, source):
         if isinstance(source, dict) and source.get("kind") != "captain_hold" and not source.get("generation"):
             raise ValueError("waiting requires existing task metadata; recollect after assignment")
-        if self.current_source(source) != source:
+        if not self.same_source(source, self.current_source(source)):
             raise ValueError("prerequisite identity or evidence changed")
 
     def binding(self, row, prerequisite, task, evidence, boundary):
@@ -2175,7 +2186,7 @@ class WaitVerifier:
             return False
         try:
             binding = action["binding"]
-            if binding["source"] != row.get("source"):
+            if not self.same_source(binding["source"], row.get("source")):
                 return False
             self.verify_source(binding["source"])
             self.verify_source(binding["dependency"])
@@ -2184,7 +2195,7 @@ class WaitVerifier:
                 dependency = self.rows.get(prerequisite)
                 return bool(dependency and not dependency.get("stale") and not dependency.get("informational")
                             and self.actions.get(prerequisite, {}).get("kind") != "waiting"
-                            and dependency.get("source") == binding["dependency"]
+                            and self.same_source(binding["dependency"], dependency.get("source"))
                             and binding["digest"] == row_digest(dependency))
             if binding["dependency"].get("kind") == "task-live":
                 return bool(binding.get("reason"))

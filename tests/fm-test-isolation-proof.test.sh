@@ -346,6 +346,10 @@ JSON
   assert_grep 'FM_ISOLATION_SUMMARY total=2 failed=0 concurrency=1 ' "$tmp/run.out" \
     "without python3 the proof must run both proven candidates and claim no concurrency above one"
   grep -Fq 'tests/fm-np-serial.test.sh' "$tmp/run.out" && fail "without python3 the proof ran an unproven script"
+  printf '#!/usr/bin/env bash\necho "ok - unlisted"\n' >"$repo/tests/fm-np-unlisted.test.sh"
+  [ "$(PATH="$nopy" bash "$repo/bin/fm-test-isolation-proof.sh" --pool unclassified --list)" = tests/fm-np-unlisted.test.sh ] \
+    || fail "without python3 the unclassified pool must include a test the manifest does not list"
+  rm -f "$repo/tests/fm-np-unlisted.test.sh"
   rm -f "$repo/tests/fm-np-b.test.sh"
   rc=0
   PATH="$nopy" bash "$repo/bin/fm-test-isolation-proof.sh" --jobs 2 >"$tmp/gone.out" 2>"$tmp/gone.err" || rc=$?

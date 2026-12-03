@@ -562,6 +562,11 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
         elif $reported != null then {verb:"reported",date:$reported}
         elif $done != null then {verb:"done",date:$done}
         else {verb:null,date:null} end;
+    def outside_ledger_block:
+      if .[0] == "<!-- fm-hold-ledger:begin -->" then
+        index("<!-- fm-hold-ledger:end -->") as $end
+        | if $end == null then . else .[$end + 1:] end
+      else . end;
     def row_match($line):
       (($line | capture("^[-*][[:space:]]+\\[(?<check>[ xX])\\][[:space:]]+(?<id>[^[:space:]]+)[[:space:]]+-[[:space:]]+(?<rest>.*)$")?) //
        (($line | capture("^[-*][[:space:]]+\\*\\*(?<id>[^*]+)\\*\\*[[:space:]]+-[[:space:]]+(?<rest>.*)$")?)
@@ -634,7 +639,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
         else . end)
     | .records |= map(
         if .structured then
-          .captain_drop = any(.body_lines[]?; . == "dropped" or . == "Deliverable of the finished work: dropped")
+          .captain_drop = any((.body_lines | outside_ledger_block)[]; . == "dropped" or . == "Deliverable of the finished work: dropped")
         else . end)
   ' < "$backlog") || return $?
   ledger_dir=$(dirname "$backlog")

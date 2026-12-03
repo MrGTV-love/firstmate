@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "bin"
@@ -1824,6 +1825,151 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertEqual(rec["hold_reason"], "Full typed reason (with parens)")
         self.assertIsNone(rec["hold_until"])
         self.assertTrue(rec["captain_drop"])
+
+
+    def test_bare_id_filing_takes_custody_of_the_created_row(self) -> None:
+        ctx = self.ctx
+        locked: list[bool] = []
+
+        class PrefixingAdapter(hl.InMemoryBacklogAdapter):
+            def probe(self, task_id: str) -> hl.BacklogRow | None:
+                return super().probe(task_id if task_id.startswith("fm-") else f"fm-{task_id}")
+
+            def create_hold_task(self, task_id: str, title: str, repo: str, summary_body: str) -> None:
+                super().create_hold_task(f"fm-{task_id}", title, repo, summary_body)
+
+            def apply_hold(self, task_id: str, one_line_reason: str, until: str | None, summary_body: str) -> None:
+                locked.append(os.path.lexists(ctx.state_dir / f".control-{task_id}.lock"))
+                super().apply_hold(task_id, one_line_reason, until, summary_body)
+
+        self.ledger.backlog = self.adapter = PrefixingAdapter()
+        entry = self._hold("bare")
+        self.assertEqual(entry.task_id, "fm-bare")
+        self.assertEqual(locked, [True])
+
+    def test_unstamped_release_record_is_not_replayed_by_a_keyed_answer(self) -> None:
+        self._hold("card")
+        answer = (("card", "yes", "", ""),)
+        text = "Captain answered this call through slack-dm.\nTask: card\nAnswer: yes"
+        with self.ledger._ledger_tx() as entries:
+            entries["card"] = replace(
+                entries["card"],
+                resolutions=(
+                    hl.HoldResolution(1, "released", hl._sha256_text(text), None, "2026-11-01T00:00:00Z", None, text),
+                ),
+            )
+        batch = self.ledger.resolve(hl.ResolveRequest(mode="answers_batch", source="slack-dm", key_answers=answer))
+        self.assertEqual((batch.closed, batch.skipped), (0, 1))
+        self.assertEqual(self.adapter.rows["card"].hold_kind, "captain")
+
+    def test_surplus_keyed_answer_fields_close_nothing(self) -> None:
+        self._hold("card")
+        batch = self.ledger.resolve(
+            hl.ResolveRequest(mode="answers_batch", source="slack-dm", key_answers=(("card", "yes", "", "done", "drop"),))
+        )
+        self.assertEqual((batch.closed, batch.skipped), (0, 1))
+        self.assertEqual(self.adapter.rows["card"].hold_kind, "captain")
+
+    def test_release_ends_the_freeze(self) -> None:
+        self._hold("frz")
+        self.ledger.hold(hl.HoldRequest(task_id="frz", freeze_project="app"))
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="frz", text="Go", release=True))
+        self.assertIsNone(self.ledger._read_entries_readonly()["frz"].frozen_project)
+
+    def test_authored_markers_survive_and_reason_markers_do_not_end_the_block(self) -> None:
+        authored = f"Notes\n{hl._LEDGER_BODY_BEGIN}\nquoted\n{hl._LEDGER_BODY_END}"
+        self.adapter.rows["marked"] = _row("marked", title="Call marked")
+        self.adapter.bodies["marked"] = authored
+        for reason in (f"first\n{hl._LEDGER_BODY_END}\nleftover", "second"):
+            self.ledger.hold(
+                hl.HoldRequest(
+                    task_id="marked", reason=reason, category="spend", category_given=True,
+                    if_no="Wait", if_no_given=True,
+                )
+            )
+        body = self.adapter.bodies["marked"]
+        self.assertEqual(hl._preserved_user_body(body), authored)
+        self.assertNotIn("leftover", body)
+
+    def test_failed_rehold_restores_the_projected_body(self) -> None:
+        self._hold("re", origin="origin-a")
+        before = self.adapter.bodies["re"]
+        self.adapter.fail_mutations.add("apply_hold")
+
+        def partial(task_id: str, one_line: str, until: str | None, body: str) -> None:
+            self.adapter.bodies[task_id] = body
+            raise hl.HoldLedgerError("hold refused")
+
+        self.adapter.apply_hold = partial  # type: ignore[method-assign]
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.hold(hl.HoldRequest(task_id="re", reason="Changed", origin="origin-b"))
+        self.assertEqual(self.adapter.bodies["re"], before)
+
+    def test_repaired_answer_stays_pending_until_the_body_records_it(self) -> None:
+        self._hold("ext")
+        self.adapter.rows["ext"] = _row("ext", state="done", hold_kind="captain")
+        self.adapter.fail_mutations.add("update_raw_body")
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="ext", text="confirmed"))
+        self.assertTrue(self.ledger._read_entries_readonly()["ext"].active)
+        self.adapter.fail_mutations.clear()
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="ext", text="confirmed"))
+        self.assertFalse(self.ledger._read_entries_readonly()["ext"].active)
+        self.assertIn("confirmed", self.adapter.bodies["ext"])
+
+    def test_old_release_does_not_attest_a_reused_task_id(self) -> None:
+        self.adapter.rows["origin-task"] = _row("origin-task", kind="scout")
+        self._hold("call-1", origin="origin-task")
+        (self.ctx.state_dir / "origin-task.meta").write_text(
+            "decisions_reviewed=1\ndecision_keys=call-1\n", encoding="utf-8"
+        )
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="call-1", text="Go", release=True))
+        self.adapter.rows["call-1"] = _row("call-1", kind="ship")
+        self.adapter.bodies["call-1"] = "unrelated new work"
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.attest_origin("origin-task", verify_only=True)
+
+    def test_live_derived_call_wins_over_a_rowless_bare_ledger_entry(self) -> None:
+        self._hold("pick")
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="pick", text="done"))
+        del self.adapter.rows["pick"]
+        self._hold("scout-decision-pick")
+        entry, _ = self.ledger._resolve_entry_id(self.ledger._read_entries_readonly(), "scout", "pick")
+        self.assertEqual(entry.task_id, "scout-decision-pick")
+
+    def test_mutation_deadline_bounds_writes_and_not_productive_reads(self) -> None:
+        stub_dir = self.base / "deadline-bin"
+        stub_dir.mkdir()
+        axi = stub_dir / "tasks-axi"
+        axi.write_text(
+            "#!/usr/bin/env bash\n"
+            'if [ "$1" = show ]; then for i in 1 2 3 4; do echo "$i"; sleep 0.5; done; exit 0; fi\n'
+            "exec sleep 30\n",
+            encoding="utf-8",
+        )
+        os.chmod(axi, 0o755)
+        env = {"PATH": f"{stub_dir}:/usr/bin:/bin", "FM_TASKS_AXI_TIMEOUT": "1"}
+        with mock.patch.dict(os.environ, env):
+            adapter = hl.TasksAxiBacklogAdapter(self.ctx)
+            self.assertEqual(adapter._run_axi(["show", "t"], bounded=True).returncode, 0)
+            with self.assertRaisesRegex(hl.HoldLedgerError, "did not finish within 1s"):
+                adapter._run_axi(["reopen", "t"])
+
+
+    def test_resolution_closes_the_parent_key_opened_under_the_bare_id(self) -> None:
+        parent = _make_home(self.base, "parent-main")
+        mate = _make_home(self.base, "parent-mate", mate_id="mate-a", parent=parent.fm_home)
+
+        class PrefixedIds(hl.InMemoryBacklogAdapter):
+            def probe(self, task_id: str) -> hl.BacklogRow | None:
+                return super().probe(task_id if task_id.startswith("fm-") else f"fm-{task_id}")
+
+        adapter = PrefixedIds({"fm-old": _row("fm-old", held=True, hold_kind="captain")})
+        ledger = hl.HoldLedger(mate, backlog=adapter, clock=lambda: "2026-12-01T00:05:00Z")
+        status = parent.state_dir / "mate-a.status"
+        status.write_text("needs-decision [key=captain-hold-old-1] [at=1]: choose\n", encoding="utf-8")
+        ledger.resolve(hl.ResolveRequest(mode="answer", task_id="old", text="Go"))
+        self.assertEqual(hl._status_open_decisions(status), [])
 
 
 class TestControlLockCustody(unittest.TestCase):
