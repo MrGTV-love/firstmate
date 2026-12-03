@@ -773,12 +773,13 @@ test_named_base_branch_starts_from_that_branch() {
   git -C "$POOL_DIR" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm child
   mkdir -p "$CASE_DIR/prepush-bin"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$CASE_DIR/prepush.log" > "$CASE_DIR/prepush-bin/pre-commit"
-  chmod +x "$CASE_DIR/prepush-bin/pre-commit"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$CASE_DIR/prepush-bin/uv"
+  chmod +x "$CASE_DIR/prepush-bin/pre-commit" "$CASE_DIR/prepush-bin/uv"
   preflight=$(sed -n 's/^1\. Run `\(.*fm-prepush-check\.sh.*\)` in this worktree.*/\1/p' "$HOME_DIR/data/$id/launch-brief.md")
   [ -n "$preflight" ] || fail "the launch brief emitted no preflight command"
   out=$(cd "$POOL_DIR" && PATH="$CASE_DIR/prepush-bin:$PATH" bash -c "$preflight" 2>&1)
   expect_code 0 "$?" "the emitted preflight should pass"$'\n'"$out"
-  assert_contains "$(cat "$CASE_DIR/prepush.log")" "--from-ref $parent --to-ref HEAD" \
+  assert_contains "$(cat "$CASE_DIR/prepush.log")" "--from-ref $parent --to-ref $(git -C "$POOL_DIR" rev-parse HEAD)" \
     "the preflight did not check against the rewritten parent"
   [ "$(git -C "$POOL_DIR" rev-parse origin/feature/hub)" = "$stale" ] \
     || fail "the preflight rewrote the shared tracking ref"

@@ -28,6 +28,24 @@ add_branch_commit() {
   git -C "$dir" commit -q -m "feature commit"
 }
 
+run_check() {
+  local dir=$1 path=$2
+  shift 2
+  (cd "$dir" && PATH="$path" /bin/bash "$ROOT/bin/fm-prepush-check.sh" "$@" 2>&1)
+}
+
+make_runner_bin() {
+  local bin=$1 log=$2
+  mkdir -p "$bin"
+  cat > "$bin/pre-commit" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$log"
+exit "\${FAKE_PRECOMMIT_RC:-0}"
+EOF
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$bin/uv"
+  chmod +x "$bin/pre-commit" "$bin/uv"
+}
+
 test_help_and_parse() {
   local out rc
   out=$(bash -n "$ROOT/bin/fm-prepush-check.sh" 2>&1); rc=$?
@@ -41,7 +59,7 @@ test_help_and_parse() {
 test_non_git_dir_fails_closed() {
   local dir="$TMP_ROOT/not-a-repo" out rc
   mkdir -p "$dir"
-  out=$(bash "$ROOT/bin/fm-prepush-check.sh" --repo "$dir" 2>&1); rc=$?
+  out=$(GIT_CEILING_DIRECTORIES="$TMP_ROOT" run_check "$dir" "$PATH"); rc=$?
   expect_code 1 "$rc" "non-git directory must fail closed"
   assert_contains "$out" "not a git repository" "non-git diagnostic should be clear"
   pass "fm-prepush-check: non-git directory fails closed"
@@ -51,7 +69,7 @@ test_no_precommit_config_exits_zero() {
   local dir="$TMP_ROOT/no-config" out rc
   init_repo "$dir"
   add_branch_commit "$dir"
-  out=$(bash "$ROOT/bin/fm-prepush-check.sh" --repo "$dir" 2>&1); rc=$?
+  out=$(run_check "$dir" "$PATH"); rc=$?
   expect_code 0 "$rc" "repo without .pre-commit-config.yaml should exit 0 (got: $out)"
   assert_contains "$out" "no .pre-commit-config.yaml" "skip message should explain why"
   pass "fm-prepush-check: missing .pre-commit-config.yaml skips cleanly"
@@ -64,66 +82,60 @@ test_head_matches_base_exits_zero() {
   git -C "$dir" add .pre-commit-config.yaml
   git -C "$dir" commit -q -m "add config"
   git -C "$dir" update-ref refs/remotes/origin/main HEAD
-  out=$(bash "$ROOT/bin/fm-prepush-check.sh" --repo "$dir" 2>&1); rc=$?
+  out=$(run_check "$dir" "$PATH"); rc=$?
   expect_code 0 "$rc" "HEAD == base should exit 0 (got: $out)"
   assert_contains "$out" "HEAD matches merge-base" "clean-base message should be printed"
   pass "fm-prepush-check: HEAD matching merge-base skips cleanly"
 }
 
-test_missing_runner_with_prepush_hooks_fails_closed() {
+test_missing_runner_with_default_stage_hooks_fails_closed() {
   local dir="$TMP_ROOT/missing-runner" fakebin="$TMP_ROOT/empty-bin" out rc
   init_repo "$dir"
-  printf 'repos:\n  - repo: local\n    hooks:\n      - id: sample\n        stages: [pre-push]\n' > "$dir/.pre-commit-config.yaml"
-  git -C "$dir" add .pre-commit-config.yaml
-  git -C "$dir" commit -q -m "add pre-push config"
+  add_branch_commit "$dir"
+  printf 'repos:\n  - repo: local\n    hooks:\n      - id: sample\n        name: sample\n        entry: "true"\n        language: system\n' > "$dir/.pre-commit-config.yaml"
   mkdir -p "$fakebin"
   ln -s "$(command -v git)" "$fakebin/git"
-  ln -s "$(command -v grep)" "$fakebin/grep"
-  out=$(PATH="$fakebin" "$(command -v bash)" "$ROOT/bin/fm-prepush-check.sh" --repo "$dir" 2>&1); rc=$?
-  expect_code 1 "$rc" "missing pre-commit with pre-push hooks must fail closed (got: $out)"
+  out=$(run_check "$dir" "$fakebin"); rc=$?
+  expect_code 1 "$rc" "missing runner must fail closed (got: $out)"
   assert_contains "$out" "neither 'uv run pre-commit' nor 'pre-commit' is available" "missing runner diagnostic should name both"
-  pass "fm-prepush-check: missing pre-commit with pre-push hooks fails closed"
+  pass "fm-prepush-check: missing runner fails closed for hooks with default stages"
 }
 
-test_runner_receives_exact_range_and_propagates_status() {
+test_runner_receives_push_metadata_and_propagates_status() {
   local dir="$TMP_ROOT/with-runner" fakebin="$TMP_ROOT/fake-bin" log="$TMP_ROOT/runner.log"
-  local base_sha out rc
+  local base_sha head_sha out rc
   init_repo "$dir"
+  git -C "$dir" remote set-url --push origin "https://example.com/owner/push.git"
   base_sha=$(git -C "$dir" rev-parse HEAD)
   add_branch_commit "$dir"
-  printf 'repos:\n  - repo: local\n    hooks:\n      - id: complexity\n        stages: [pre-push]\n' > "$dir/.pre-commit-config.yaml"
-  git -C "$dir" add .pre-commit-config.yaml
-  git -C "$dir" commit -q -m "add pre-push config"
+  head_sha=$(git -C "$dir" rev-parse HEAD)
+  printf 'repos: []\n' > "$dir/.pre-commit-config.yaml"
+  make_runner_bin "$fakebin" "$log"
 
-  mkdir -p "$fakebin"
-  cat > "$fakebin/pre-commit" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$log"
-exit "\${FAKE_PRECOMMIT_RC:-0}"
-EOF
-  chmod +x "$fakebin/pre-commit"
-
-  # Dry-run should not invoke fake pre-commit.
-  out=$(PATH="$fakebin:$PATH" bash "$ROOT/bin/fm-prepush-check.sh" --repo "$dir" --dry-run 2>&1); rc=$?
-  expect_code 0 "$rc" "--dry-run must exit 0 (got: $out)"
-  assert_contains "$out" "dry-run base=$base_sha" "--dry-run must report merge-base SHA"
-  [ ! -f "$log" ] || fail "--dry-run must not execute pre-commit"
-
-  # Passing run forwards stage, range, branch, and remote metadata.
-  out=$(PATH="$fakebin:$PATH" bash "$ROOT/bin/fm-prepush-check.sh" --repo "$dir" 2>&1); rc=$?
+  out=$(run_check "$dir" "$fakebin:$PATH"); rc=$?
   expect_code 0 "$rc" "passing pre-commit must exit 0 (got: $out)"
-  local recorded
-  recorded=$(cat "$log")
-  assert_contains "$recorded" "run --hook-stage pre-push --from-ref $base_sha --to-ref HEAD --local-branch feature/test --remote-branch feature/test --remote-name origin --remote-url https://example.com/owner/repo.git" "runner must receive full pre-push args"
+  [ "$(cat "$log")" = "run --hook-stage pre-push --from-ref $base_sha --to-ref $head_sha --local-branch refs/heads/feature/test --remote-branch refs/heads/feature/test --remote-name origin --remote-url https://example.com/owner/push.git" ] \
+    || fail "runner must receive push-equivalent pre-push args once (got: $(cat "$log"))"
 
-  # Failing run propagates non-zero exit code.
-  rm -f "$log"
-  out=$(FAKE_PRECOMMIT_RC=1 PATH="$fakebin:$PATH" bash "$ROOT/bin/fm-prepush-check.sh" --repo "$dir" --hook h1 --hook h2 2>&1); rc=$?
-  expect_code 1 "$rc" "failing hook must exit 1"
-  recorded=$(cat "$log")
-  assert_contains "$recorded" "h1" "first --hook id should be forwarded"
-  assert_contains "$recorded" "h2" "second --hook id should be forwarded"
-  pass "fm-prepush-check: runner args, --dry-run, --hook, and failure propagation"
+  out=$(FAKE_PRECOMMIT_RC=1 run_check "$dir" "$fakebin:$PATH"); rc=$?
+  expect_code 1 "$rc" "failing hook must exit 1 (got: $out)"
+  pass "fm-prepush-check: push metadata and failure propagation"
+}
+
+test_uv_runner_is_preferred_without_project_files() {
+  local dir="$TMP_ROOT/uv-runner" fakebin="$TMP_ROOT/uv-bin" log="$TMP_ROOT/uv.log" direct="$TMP_ROOT/uv-direct.log"
+  local out rc
+  init_repo "$dir"
+  add_branch_commit "$dir"
+  printf 'repos: []\n' > "$dir/.pre-commit-config.yaml"
+  make_runner_bin "$fakebin" "$direct"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$log" > "$fakebin/uv"
+
+  out=$(run_check "$dir" "$fakebin:$PATH"); rc=$?
+  expect_code 0 "$rc" "uv runner must succeed (got: $out)"
+  assert_contains "$(cat "$log")" "run pre-commit run --hook-stage pre-push" "hooks must run through uv"
+  [ ! -f "$direct" ] || fail "direct pre-commit must not run when uv run pre-commit works"
+  pass "fm-prepush-check: uv run pre-commit is preferred"
 }
 
 test_explicit_base_ref() {
@@ -141,17 +153,11 @@ test_explicit_base_ref() {
   git -C "$dir" add .pre-commit-config.yaml
   git -C "$dir" commit -q -m "child seam"
 
-  mkdir -p "$fakebin"
-  cat > "$fakebin/pre-commit" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$log"
-exit 0
-EOF
-  chmod +x "$fakebin/pre-commit"
+  make_runner_bin "$fakebin" "$log"
 
-  out=$(PATH="$fakebin:$PATH" bash "$ROOT/bin/fm-prepush-check.sh" --repo "$dir" --base stacked/parent 2>&1); rc=$?
+  out=$(run_check "$dir" "$fakebin:$PATH" --base stacked/parent); rc=$?
   expect_code 0 "$rc" "--base stacked/parent must succeed (got: $out)"
-  assert_contains "$(cat "$log")" "--from-ref $parent_sha --to-ref HEAD" "--base must compute merge-base against explicit parent branch"
+  assert_contains "$(cat "$log")" "--from-ref $parent_sha --to-ref $(git -C "$dir" rev-parse HEAD)" "--base must compute merge-base against explicit parent branch"
   pass "fm-prepush-check: explicit --base resolves stacked parent merge-base"
 }
 
@@ -159,6 +165,7 @@ test_help_and_parse
 test_non_git_dir_fails_closed
 test_no_precommit_config_exits_zero
 test_head_matches_base_exits_zero
-test_missing_runner_with_prepush_hooks_fails_closed
-test_runner_receives_exact_range_and_propagates_status
+test_missing_runner_with_default_stage_hooks_fails_closed
+test_runner_receives_push_metadata_and_propagates_status
+test_uv_runner_is_preferred_without_project_files
 test_explicit_base_ref
