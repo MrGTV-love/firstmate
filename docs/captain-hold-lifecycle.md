@@ -196,7 +196,8 @@ It remains on the appropriate Captain's Call or Charted Next decision surface in
 
 The interrupted close/retention marker's publication and replay safety gates are owned by [`bin/fm-backlog-transition-lib.sh`](../bin/fm-backlog-transition-lib.sh)'s CRASH RECOVERY header.
 
-If a close reaches the row before replay and the ledger entry records no deliverable yet, the close validates that record and takes its artifact as the retained deliverable.
+If a close reaches the row before replay, the close validates that record and takes its artifact as the retained deliverable.
+When the ledger entry already records a different deliverable, the record's artifact replaces it and the earlier one moves to the historical list, so the close publishes the record's artifact; an identical artifact changes nothing.
 The closes that do this are `answer` without `--release`, `withdraw` when no worker owns the row, and `reconcile close`.
 The close copies any supported retained pull request or report into the row before closing it.
 A retained Gerrit change URL is instead recorded as a `Gerrit change <url>` note on that close.

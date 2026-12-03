@@ -3862,12 +3862,11 @@ run_captain_hold() {  # <case> <arg>...
     FM_CONFIG_OVERRIDE="$case_dir/config" PATH="$case_dir/fakebin:$PATH" "$ROOT/bin/fm-captain-hold.sh" "$@"
 }
 
-# The held backlog with typed ledger hold details followed by raw markdown backlog,
-# for assertions on what the captain is asked.
+# The typed ledger's held-call details (the authoritative query), for assertions on what the
+# captain is asked. A failed query fails the helper.
 decoded_backlog() {  # <case>
   FM_HOME="$1/home" FM_STATE_OVERRIDE="$1/state" FM_DATA_OVERRIDE="$1/data" \
-    FM_CONFIG_OVERRIDE="$1/config" "$ROOT/bin/fm-captain-hold.sh" query --view holds 2>/dev/null || true
-  cat "$1/data/backlog.md"
+    FM_CONFIG_OVERRIDE="$1/config" "$ROOT/bin/fm-captain-hold.sh" query --view holds
 }
 
 # kept_assert_lacks <text> <file> <message>: <file> is a readable regular file that does not

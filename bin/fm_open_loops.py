@@ -2121,6 +2121,17 @@ class WaitVerifier:
         except SOURCE_ERRORS:
             return False
 
+    def legacy_binding(self, binding):
+        legacy = dict(binding)
+        for name in ("source", "dependency"):
+            current = binding.get(name)
+            if isinstance(current, dict) and current.get("kind") == "captain_hold":
+                try:
+                    legacy[name] = self.collector.hold_source(self.captain_hold(current["task"]), ("body_lines",))
+                except SOURCE_ERRORS:
+                    pass
+        return legacy
+
     def verify_source(self, source):
         if isinstance(source, dict) and source.get("kind") != "captain_hold" and not source.get("generation"):
             raise ValueError("waiting requires existing task metadata; recollect after assignment")
@@ -2595,7 +2606,7 @@ def record_action(args, state, now, report, waits, waits_error):
             # A live-task wait re-proves its prerequisite's liveness at every record and presentation, so only a
             # wait resting on past evidence needs the renewal guard.
             proof = fingerprint(binding)
-            if proof in wait_history:
+            if proof in wait_history or fingerprint(waits.legacy_binding(binding)) in wait_history:
                 raise ValueError("unchanged dependency wait cannot be renewed; follow up on its prerequisite")
             wait_history = wait_history + [proof]
     elif args.prerequisite or args.prerequisite_task:

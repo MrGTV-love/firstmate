@@ -791,6 +791,7 @@ class TestReviewRegressions(unittest.TestCase):
             proc = subprocess.run(
                 [sys.executable, "-I", str(BIN / "fm_hold_ledger.py"), "legacy-reasons", fmt],
                 input=text, capture_output=True, text=True, check=True,
+                env={**os.environ, "FM_HOME": str(self.ctx.fm_home), "FM_DATA_OVERRIDE": str(self.ctx.data_dir)},
             )
             return proc.stdout
 
@@ -1847,6 +1848,42 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertEqual(entry.task_id, "fm-bare")
         self.assertEqual(locked, [True])
 
+    def test_alias_runtime_record_blocks_reconcile_close_of_the_canonical_row(self) -> None:
+        class AliasAdapter(hl.InMemoryBacklogAdapter):
+            def probe(self, task_id: str) -> hl.BacklogRow | None:
+                return super().probe(task_id) or super().probe(f"fm-{task_id}")
+
+        adapter = AliasAdapter()
+        adapter.rows["fm-bare"] = _row("fm-bare", title="Call fm-bare")
+        self.ledger.backlog = self.adapter = adapter
+        self._hold("fm-bare")
+        (self.ctx.state_dir / "bare.meta").write_text("kind=ship\n", encoding="utf-8")
+        with self.assertRaisesRegex(hl.HoldLedgerError, "still owns unfinished work"):
+            self.ledger.resolve(hl.ResolveRequest(mode="reconcile_close", task_id="bare", verified_outcome="moot", text="Obsolete"))
+        self.assertEqual(adapter.rows["fm-bare"].hold_kind, "captain")
+
+    def test_hold_reason_cannot_become_a_dependency_marker(self) -> None:
+        projected = hl._sanitize_one_line_reason("Waiting on blocked-by: api - confirm scope; parent:x")
+        self.assertNotRegex(projected, r"(blocked-by|parent|discovered-from):")
+
+    def test_authored_indentation_survives_projection(self) -> None:
+        body = f"{hl._LEDGER_BODY_BEGIN}\nHold set: x\n{hl._LEDGER_BODY_END}\n\n    indented code\nplain"
+        self.assertEqual(hl._preserved_user_body(body), "    indented code\nplain")
+        self.assertEqual(hl._preserved_user_body("    indented first\nsecond"), "    indented first\nsecond")
+
+    def test_holds_query_uses_the_current_row_title(self) -> None:
+        self._hold("renamed")
+        self.adapter.rows["renamed"] = replace(self.adapter.rows["renamed"], title="Current title")
+        holds = self.ledger.inspect(hl.LedgerQuery(view="holds")).payload["holds"]
+        self.assertEqual(holds[0]["title"], "Current title")
+        self.assertEqual(holds[0]["card_fields"]["title"], "Current title")
+
+    def test_reconcile_list_surfaces_an_invalid_request(self) -> None:
+        self.ledger._reconcile_dir.mkdir(parents=True, exist_ok=True)
+        (self.ledger._reconcile_dir / "broken.request").write_text("garbage\n", encoding="utf-8")
+        items = self.ledger.inspect(hl.LedgerQuery(view="reconcile_list")).payload["items"]
+        self.assertEqual([i["task_id"] for i in items if "error" in i], ["broken"])
+
     def test_unstamped_release_record_is_not_replayed_by_a_keyed_answer(self) -> None:
         self._hold("card")
         answer = (("card", "yes", "", ""),)
@@ -2028,8 +2065,9 @@ class TestPredicateAndReplayFailures(unittest.TestCase):
             def probe(self, task_id: str) -> hl.BacklogRow | None:
                 return memory.probe(task_id if task_id.startswith("fm-") else f"fm-{task_id}")
 
-            def create_hold_task(self, task_id: str, title: str, repo: str, summary_body: str) -> None:
+            def create_hold_task(self, task_id: str, title: str, repo: str, summary_body: str) -> str:
                 memory.create_hold_task(f"fm-{task_id}", title, repo, summary_body)
+                return f"fm-{task_id}"
 
             def hydrate_legacy(self, task_id: str, *args: object, **kwargs: object) -> None:
                 return None

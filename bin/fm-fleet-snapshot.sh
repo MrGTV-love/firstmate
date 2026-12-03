@@ -579,7 +579,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
       | if $m == null then
           {order:$order,state:$section,structured:false,id:null,raw:$line,body_lines:[],body_excerpt:null}
         else
-          ($m.rest | sub("[[:space:]]*\\(hold:[[:space:]]*[^)]*\\)"; "")) as $rest
+          ($m.rest | sub("^(?<pre>.*)[[:space:]]*\\(hold:[[:space:]]*[^)]*\\)"; "\(.pre)")) as $rest
           | {order:$order,
              state:$section,
              structured:true,

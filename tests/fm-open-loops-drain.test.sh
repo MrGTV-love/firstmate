@@ -423,7 +423,6 @@ ANSWERED = HELD.replace('- [ ] held-job', '- [x] held-job').replace('## In fligh
 DEFERRED = HELD.replace('(hold-kind: captain)', '(hold-kind: captain) (hold-until: 2999-01-01)')
 BLOCKED = HELD.replace('(hold-kind: captain)', '(hold-kind: captain) (blocked-by: unfinished-prerequisite)')
 REHELD = HELD.replace(iso(now - 7200), iso(now - 3600))
-# Answered hold closure reflected in typed hold ledger + backlog Done row.
 ANSWERED_WORDS = ANSWERED
 WAITING = 'escalated, waiting on the captain'
 NO_PROOF = 'escalated, no proof it reached the captain'
@@ -571,7 +570,7 @@ assert status_of(ok, row['id']) != WAITING and NO_PROOF in status_of(ok, row['id
 def changed_row(record):
     record['rows'][0]['evidence'] = 'blocked: the captain asked for a revised plan'
     return record
-transitions = (('changed', None), ('released', RELEASED), ('answered', ANSWERED), ('answered-words', ANSWERED_WORDS),
+transitions = (('changed', None), ('released', RELEASED), ('answered', ANSWERED), ('answered-typed', 'typed-answer'),
                ('blocked', BLOCKED), ('reheld', REHELD))
 for label, text in transitions:
     home, backlog, row, ledger, clock, publish, call, ok, drain, ack, act, stored = park('hold-' + label)
@@ -583,6 +582,12 @@ for label, text in transitions:
     assert status_of(ok, row['id']) == WAITING
     if text is None:
         ledger.write_text(json.dumps(changed_row(stored())))
+    elif text == 'typed-answer':
+        decision = home / 'captain-answer.txt'
+        decision.write_text('Approved: proceed with the recovery.\n')
+        ok(code / 'bin/fm-captain-hold.sh', 'answer', 'held-job', '--decision-file', decision)
+        typed = json.loads((home / 'data/hold-ledger.json').read_text())['entries']['held-job']
+        assert not typed['active'] and typed['resolutions'][-1]['mode'] == 'answered', (label, typed)
     else:
         backlog.write_text(text)
     result, boundary = drain('after-' + label)
