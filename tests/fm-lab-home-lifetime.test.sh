@@ -327,7 +327,46 @@ SH
   pass "fm-lab-home: a failed ownership sweep fails teardown and keeps the lab's ownership evidence"
 }
 
+# A lab the ownership proof does not admit is not swept: one whose owner still
+# lives outside the caller's ancestry, or whose marker names no owner.
+test_unproven_sweep_keeps_the_lab() {
+  local out="$TMP_ROOT/unproven" form lab socket_dir owner
+  mkdir -p "$out"
+  for form in live-owner no-owner; do
+    owner=
+    if [ "$form" = live-owner ]; then
+      python3 -I -c 'import subprocess, sys, time
+with open(sys.argv[3], "w") as path:
+    subprocess.run([sys.argv[1], "create", sys.argv[2]], stdout=path, check=True)
+open(sys.argv[3] + ".done", "w").close()
+time.sleep(3600)' "$LABHOME" "$out/$form" "$out/$form.path" &
+      owner=$!
+      AGENTS+=("$owner")
+      wait_file "$out/$form.path.done" || fail "unproven $form: create failed"
+      lab=$(cat "$out/$form.path")
+    else
+      lab=$("$LABHOME" create "$out/$form") || fail "unproven $form: create failed"
+      printf 'fm-lab-home v1\n' > "$lab/.fm-lab-home"
+    fi
+    socket_dir=$("$LABHOME" tmux-dir "$lab") || fail "unproven $form: tmux-dir failed"
+    ! "$LABHOME" teardown "$lab" 2>"$out/$form.err" \
+      || fail "unproven $form: teardown succeeded although the lab was not swept"
+    [ -f "$lab/.fm-lab-home" ] && [ -d "$socket_dir" ] && [ -f "$lab/state/.fm-lab-tmux-dir" ] \
+      || fail "unproven $form: teardown dropped the lab's ownership evidence: $(cat "$out/$form.err")"
+    if [ -n "$owner" ]; then
+      kill "$owner" || fail "unproven $form: cannot end the stand-in owner"
+      wait "$owner" 2>/dev/null || true
+      "$LABHOME" teardown "$lab" || fail "unproven $form: teardown failed after the owner ended"
+      [ ! -e "$socket_dir" ] || fail "unproven $form: the private socket directory remains"
+    else
+      rmdir "$socket_dir"
+    fi
+  done
+  pass "fm-lab-home: teardown fails and keeps the lab's ownership evidence when the lab cannot be swept"
+}
+
 test_failed_sweep_keeps_the_lab
+test_unproven_sweep_keeps_the_lab
 test_teardown_stops_the_lab
 test_abandoned_lab_is_stopped
 test_removed_lab_stops_its_tmux

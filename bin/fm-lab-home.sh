@@ -50,7 +50,9 @@
 #   3. bin/fm-test-reap-orphans.sh, whose header owns the ownership proof, reaps
 #      what the stopped servers left: as the marker's owner (--owner-pid) when
 #      the owner is the caller or an ancestor, otherwise only when the owner
-#      has ended (--owners with this lab as the only candidate).
+#      has ended (--owners with this lab as the only candidate). A lab that proof
+#      does not admit, such as one whose owner still lives elsewhere or whose
+#      marker names none, is not swept, so the sweep fails.
 #   4. The socket directory and its record are removed.
 # A server that cannot be confirmed stopped keeps the socket directory and its
 # record, and teardown reports the tmux probe's exit status and stderr. A sweep
@@ -204,13 +206,13 @@ fm_lab_home_stop_herdr() {
 # fm_lab_home_sweep <dir>: reap what the lab's stopped servers left behind.
 # bin/fm-test-reap-orphans.sh owns the ownership proof; this only picks its form.
 fm_lab_home_sweep() {
-  local dir=$1 owner_pid status=0 reaper="$SCRIPT_DIR/fm-test-reap-orphans.sh"
+  local dir owner_pid status=0 reaper="$SCRIPT_DIR/fm-test-reap-orphans.sh"
+  dir=$(cd -P -- "$1" && pwd -P) || return 1
   owner_pid=$(fm_lab_home_marker_value "$dir" owner_pid)
-  case "$owner_pid" in ''|*[!0-9]*|0|1) return 0 ;; esac
-  "$reaper" --owner-pid "$owner_pid" --root "$dir" >&2 2>/dev/null || status=$?
+  "$reaper" --require-proof --owner-pid "$owner_pid" --root "$dir" >&2 2>/dev/null || status=$?
   if [ "$status" -eq 2 ]; then
     status=0
-    "$reaper" --owners "$dir/state/.fm-lab-reap-owners" --candidate "$dir" >&2 || status=$?
+    "$reaper" --require-proof --owners "$dir/state/.fm-lab-reap-owners" --candidate "$dir" >&2 || status=$?
   fi
   [ "$status" -eq 0 ] && return 0
   fm_lab_home_error "refusing teardown: the lab's ownership sweep failed (reaper exit=$status)"

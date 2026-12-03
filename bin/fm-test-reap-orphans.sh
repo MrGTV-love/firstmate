@@ -5,6 +5,7 @@
 #   fm-test-reap-orphans.sh [--tmpdir DIR]...
 #   fm-test-reap-orphans.sh --owners DIR [--candidate ROOT]... [--tmpdir DIR]...
 #   fm-test-reap-orphans.sh --owner-pid PID --root DIR...
+#   fm-test-reap-orphans.sh --require-proof (one of the two forms above)
 #   fm-test-reap-orphans.sh --help
 #
 # Why it exists: a test fixture's stubs (a lock holder, a polling fake, a
@@ -88,13 +89,16 @@
 #                   under its own roots. Refused unless PID is this process or
 #                   one of its ancestors.
 #   --root DIR      a fixture root the owner made (repeatable, needs --owner-pid).
+#   --require-proof signal nothing and exit 1 unless the ownership proof admits
+#                   every --root and --candidate named, so that exit 0 means
+#                   those roots were swept. Give --candidate as a physical path.
 #
 # The default scan walks a whole temp dir, so run it once per runner start. A
 # per-script or per-shell sweep uses --owners.
 #
 # Prints one `reaped` line per process and nothing otherwise.
-# Exits 2 on misuse and 1 if scratch allocation or reading the process list fails;
-# otherwise exits 0. Runner and fixture cleanup callers treat it as best-effort.
+# Exits 2 on misuse and 1 if scratch allocation or reading the process list fails,
+# or --require-proof is unmet; otherwise exits 0. Runner and fixture cleanup callers treat it as best-effort.
 #
 # Regression coverage: tests/fm-test-reap-orphans.test.sh exercises real-process
 # eligibility, cwd-attributed Go test binaries, lab runtime lifetimes, nested
@@ -114,6 +118,7 @@ TMPDIRS=()
 OWNERS=()
 CANDIDATES=()
 ROOTS=()
+REQUIRE_PROOF=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --tmpdir) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; TMPDIRS+=("$2"); shift ;;
@@ -121,6 +126,7 @@ while [ "$#" -gt 0 ]; do
     --candidate) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; CANDIDATES+=("$2"); shift ;;
     --owner-pid) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; OWNER_PID=$2; shift ;;
     --root) [ "$#" -ge 2 ] || { usage >&2; exit 2; }; ROOTS+=("$2"); shift ;;
+    --require-proof) REQUIRE_PROOF=1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -380,6 +386,16 @@ else
       printf '%s\0' "$dir"/fmlab.*/.fm-live-lab
       scan_containers "$dir"
     )
+  done
+fi
+if [ "$REQUIRE_PROOF" -eq 1 ]; then
+  proven=$'\n'$(printf '%s\n' ${ROOT_LINES[@]+"${ROOT_LINES[@]}"})$'\n'
+  for root in ${ROOTS[@]+"${ROOTS[@]}"} ${CANDIDATES[@]+"${CANDIDATES[@]}"}; do
+    root=$(physical_dir "$root") || exit 1
+    case "$proven" in
+      *$'\t'"$root"$'\n'*) ;;
+      *) echo "fm-test-reap-orphans: no ownership proof for $root" >&2; exit 1 ;;
+    esac
   done
 fi
 [ "${#ROOT_LINES[@]}" -gt 0 ] || exit 0

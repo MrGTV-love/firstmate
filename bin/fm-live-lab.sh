@@ -824,7 +824,7 @@ cmd_down() {
       fi
     done
   done
-  if [ -f "$LAB/.fm-lab-home" ]; then
+  if [ -f "$LAB/state/.fm-lab-tmux-dir" ]; then
     "$LAB_HOME_HELPER" teardown "$LAB" || die "cannot remove the private tmux directory"
   fi
   removed=$(forget_claude_entries) || die "cannot remove the lab's Claude trust entries"

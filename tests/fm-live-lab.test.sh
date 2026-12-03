@@ -70,6 +70,7 @@ make_lab() {
   find "$HOME/.treehouse" -mindepth 1 -maxdepth 1 -exec basename {} \; | sort > "$root/.treehouse-before"
   {
     echo 'fm-live-lab v1'
+    printf 'owner_pid=%s\nowner_identity=ended lab creator\n' "$(sh -c 'echo $$')"
     echo "harness=$harness"
     echo "home=$home"
     echo "expect_host=yes"
@@ -555,6 +556,8 @@ if [ "${1:-}" = -o ] && [ "${2:-}" = 'stat=,lstart=' ] && [ "${4:-}" = "$(cat "$
   else
     "$REAL_PS" "$@"
   fi
+elif [ "${1:-}" = -o ] && [ "${2:-}" = 'lstart=' ] && [ "${4:-}" = "$(cat "$PS_TARGET")" ] && [ "$(cat "$PS_COUNT" 2>/dev/null || echo 0)" -gt 1 ]; then
+  echo 'Mon Jan 1 00:00:00 1990'
 else
   "$REAL_PS" "$@"
 fi
