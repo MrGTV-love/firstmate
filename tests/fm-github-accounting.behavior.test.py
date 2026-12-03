@@ -1241,6 +1241,60 @@ owner["run"](root,duration=60.0,process_source=source)
         self.assertNotIn("code_sha256", owner_rows[0])
         self.assertEqual(owner_rows[-1]["action"], "code-rollover")
 
+    def test_code_replaced_after_loading_rolls_over_before_any_scan(self):
+        owner_copy = self.copy_owner_bundle()
+        launcher = self.root / "replaced-after-load.py"
+        launcher.write_text('''import runpy,sys
+owner=runpy.run_path(sys.argv[1])
+if sys.argv[3]=="helper":
+    owner["progress_api"]()
+with open(sys.argv[2],"a") as fh:
+    fh.write("\\n# replaced-after-load\\n")
+def source():
+    raise AssertionError("stale code scanned")
+owner["run"](owner["private_root"](),duration=60.0,process_source=source)
+''')
+        for mode, target in (("main", owner_copy), ("helper", owner_copy.with_name("fm-duration.py"))):
+            with self.subTest(mode):
+                reply = subprocess.run([sys.executable, str(launcher), str(owner_copy), str(target), mode],
+                                       env=self.env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(reply.returncode, 0, reply.stderr)
+                owner_rows = self.records("owner")[-2:]
+                self.assertEqual([row["action"] for row in owner_rows], ["start", "code-rollover"])
+                self.assertNotIn("code_sha256", owner_rows[0])
+
+    def test_run_expecting_another_digest_rolls_over(self):
+        self.cli("run", "--duration", "60", "--expected-digest", "0" * 64)
+        self.assertEqual([row["action"] for row in self.records("owner")], ["start", "code-rollover"])
+        self.assertEqual(self.records("quota"), [])
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
+    def test_darwin_reused_pid_does_not_lend_its_argv_to_the_earlier_process(self):
+        import runpy
+        import struct
+        owner = runpy.run_path(str(OWNER))
+        info = owner["sibling"]("fm-proc-info.py")
+        real_table = info["kinfo_table"]
+        child = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        try:
+            self.assertEqual(owner["darwin_process_table"]()[child.pid][2], ["/bin/cat"])
+
+            def table_read_before_reuse():
+                records = []
+                for record in real_table():
+                    if struct.unpack_from("i", record, info["P_PID"])[0] == child.pid:
+                        earlier = bytearray(record)
+                        seconds = struct.unpack_from("q", record, info["P_START"])[0]
+                        struct.pack_into("q", earlier, info["P_START"], seconds - 60)
+                        record = bytes(earlier)
+                    records.append(record)
+                return records
+
+            info["kinfo_table"] = table_read_before_reuse
+            self.assertEqual(owner["darwin_process_table"]()[child.pid][2], ["(cat)"])
+        finally:
+            child.communicate()
+
     def test_host_scope_state_root_and_override_precedence(self):
         import runpy
         owner = runpy.run_path(str(OWNER))

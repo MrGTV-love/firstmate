@@ -124,7 +124,6 @@ import json
 import os
 from pathlib import Path
 import re
-import runpy
 import shutil
 import signal
 import sqlite3
@@ -267,6 +266,22 @@ def bound_owner_log(root):
         os.close(descriptor)
 
 
+def file_sha256(path):
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+_LOADED_SHA256 = {Path(__file__).resolve().name: file_sha256(Path(__file__).resolve())}
+
+
+def loaded_code_is_stale():
+    here = Path(__file__).resolve()
+    return any(file_sha256(here.with_name(name)) not in ("", loaded)
+               for name, loaded in list(_LOADED_SHA256.items()))
+
+
 def code_digest():
     here = Path(__file__).resolve()
     try:
@@ -395,7 +410,12 @@ def safe_argv(argv):
 
 @functools.lru_cache(maxsize=None)
 def sibling(name):
-    return runpy.run_path(str(Path(__file__).resolve().with_name(name)))
+    path = Path(__file__).resolve().with_name(name)
+    data = path.read_bytes()
+    namespace = {"__name__": "<run_path>", "__file__": str(path)}
+    exec(compile(data, str(path), "exec", dont_inherit=True), namespace)
+    _LOADED_SHA256[name] = hashlib.sha256(data).hexdigest()
+    return namespace
 
 
 def progress_api():
@@ -514,6 +534,9 @@ def darwin_process_table():
     buf = ctypes.create_string_buffer(65536)
     mib = (ctypes.c_int * 3)(info["CTL_KERN"], info["KERN_PROCARGS2"], 0)
     size = ctypes.c_size_t(0)
+    p_start, kinfo_size = info["P_START"], info["KINFO_SIZE"]
+    live = ctypes.create_string_buffer(kinfo_size)
+    live_mib = (ctypes.c_int * 4)(info["CTL_KERN"], info["KERN_PROC"], info["KERN_PROC_PID"], 0)
     for record_bytes in records:
         pid = struct.unpack_from("i", record_bytes, p_pid)[0]
         ppid = struct.unpack_from("i", record_bytes, e_ppid)[0]
@@ -540,6 +563,14 @@ def darwin_process_table():
                     raise OSError(ctypes.get_errno(), "sysctl")
             except (OSError, LookupError, struct.error, IndexError):
                 pass
+        if args is not None:
+            live_mib[3] = pid
+            size.value = kinfo_size
+            if (libc.sysctl(live_mib, 4, live, ctypes.byref(size), None, 0)
+                    or size.value != kinfo_size
+                    or struct.unpack_from("i", live, p_pid)[0] != pid
+                    or live.raw[p_start:p_start + 16] != record_bytes[p_start:p_start + 16]):
+                args = None
         rows[pid] = (ppid, start, ["(" + shown(comm_bytes) + ")"] if args is None else args)
     return rows
 
@@ -654,10 +685,14 @@ def quota_result(db, child, stream, began, run_id, timed_out):
     stream.close()
 
 
-def run(root, duration=None, ready=None, *, process_source=None):
+def run(root, duration=None, ready=None, *, process_source=None, expected_digest=None):
     # Root-home execution uses ps; deterministic callers inject the same table
     # shape without changing filtering, ancestry, identity or storage behavior.
     source = process_table_with_source if process_source is None else process_source
+    startup_digest = code_digest()
+    stale = loaded_code_is_stale() or expected_digest not in (None, startup_digest)
+    if stale:
+        startup_digest = ""
     progress_api()
     tree = sibling("fm-proc-budget-tree.py")
     try:
@@ -668,14 +703,13 @@ def run(root, duration=None, ready=None, *, process_source=None):
         lock.truncate(0)
         db = database(root)
         run_id = uuid.uuid4().hex
-        startup_digest = code_digest()
         metadata = {"state": "running", "pid": os.getpid(), "run_id": run_id, "started_at": time.time()}
         if startup_digest:
             metadata["code_sha256"] = startup_digest
         json.dump(metadata, lock)
         lock.flush()
         stopped = False
-        rollover = False
+        rollover = stale
 
         def stop_requested(_number, _frame):
             nonlocal stopped
@@ -721,7 +755,7 @@ def run(root, duration=None, ready=None, *, process_source=None):
                 os.write(ready, b"ready\n")
                 os.close(ready)
                 ready = None
-            while not stopped:
+            while not stopped and not rollover:
                 now = time.monotonic()
                 if duration is not None and now - started >= duration:
                     break
@@ -822,6 +856,7 @@ def main():
     parser.add_argument("--duration", type=float)
     parser.add_argument("--kind")
     parser.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--expected-digest", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.duration is not None and (args.command != "run" or not 0 < args.duration < float("inf")):
         parser.error("--duration must be finite, positive and used with run")
@@ -832,7 +867,7 @@ def main():
     if args.command == "status":
         print(json.dumps(owner_status(root)))
     elif args.command == "run":
-        run(root, args.duration, args.ready_fd)
+        run(root, args.duration, args.ready_fd, expected_digest=args.expected_digest)
     elif args.command == "start":
         with open_private(root / "start.lock") as starting:
             try:
@@ -854,10 +889,12 @@ def main():
                 if status["state"] != "stopped":
                     print(json.dumps(status))
                     return
+            expected = code_digest()
             log = owner_log(root)
             read_fd, write_fd = os.pipe()
             try:
-                child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", "--ready-fd", str(write_fd)],
+                child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", "--ready-fd", str(write_fd),
+                                          *(["--expected-digest", expected] if expected else [])],
                                          pass_fds=(write_fd,), start_new_session=True, stdin=subprocess.DEVNULL,
                                          stdout=subprocess.DEVNULL, stderr=log)
                 os.close(write_fd)
