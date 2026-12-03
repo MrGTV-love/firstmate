@@ -1369,7 +1369,10 @@ def _classify_slot_rows(
     if has_recovered:
         rec_row = next(r for r in rows if r.leased and r.lease_holder == RECOVERED_HOLDER)
         return "recovered", rows, rec_row.name, RECOVERED_HOLDER, rec_row.lease_id
-    r_leased = next(r for r in rows if r.leased)
+    holders = [r for r in rows if not (is_home and r.lease_holder == RECOVERED_HOLDER)] or rows
+    r_leased = holders[0]
+    if any(r.lease_holder != r_leased.lease_holder for r in holders):
+        return "conflicting", rows, r_leased.name, None, None
     return "held", rows, r_leased.name, r_leased.lease_holder, r_leased.lease_id
 
 
@@ -1481,19 +1484,18 @@ class _TreehouseRunner:
 
     @staticmethod
     def _terminate_process_group(proc: subprocess.Popen[str]) -> tuple[str, str]:
-        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-            os.killpg(proc.pid, signal.SIGTERM)
         # measured: value=2.0 date=2026-12-02 host=Mac-Studio.local margin=20 (SIGTERM grace before SIGKILL on local process group; normal exit <0.1s)
         grace_secs = 2.0
-        try:
-            return proc.communicate(timeout=grace_secs)
-        except subprocess.TimeoutExpired:
+        for sig in (signal.SIGTERM, signal.SIGTERM, signal.SIGKILL):
             with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-                os.killpg(proc.pid, signal.SIGKILL)
+                os.killpg(proc.pid, sig)
             try:
-                return proc.communicate()
+                return proc.communicate(timeout=grace_secs)
+            except subprocess.TimeoutExpired:
+                continue
             except OSError:
-                return "", ""
+                break
+        return "", ""
 
     def get_lease(
         self,
@@ -4686,7 +4688,7 @@ class VernantGovernanceAdapter:
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         try:
             res = subprocess.run(
-                [py, str(script), "--cleanup-worktree", str(copy), "--plan"],
+                [py, str(script), "--cleanup-worktree", str(copy)],
                 cwd=str(clone),
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -4719,6 +4721,9 @@ class VernantGovernanceAdapter:
     def execute_closeout(self, clone: Path, copy: Path) -> CloseoutOutcome:
         custody_root = self.slot_custody_root(clone, copy)
         if custody_root is not None:
+            pre = self.plan_closeout(clone, copy, timeout_secs=0)
+            if pre.verdict != "allowed":
+                return CloseoutOutcome(False, "refused", pre.reason, pre.detail, False, (), pre.raw, "", pre.detail, 1)
             try:
                 rc, data, stdout, stderr = self._run_slot_custody(
                     custody_root,
@@ -6668,7 +6673,7 @@ def owes_slot_return(home: Path, state_dir: Path, task_id: str) -> OwedSlotStatu
         with contextlib.suppress(OSError, ValueError):
             pdata = json.loads(plan_file.read_text(encoding="utf-8"))
             if isinstance(pdata, dict) and pdata.get("spawn_gen", "") == spawn_gen:
-                if pdata.get("route") in ("held", "shared", "keep", "reassigned"):
+                if pdata.get("route") in ("shared", "keep", "reassigned") or (pdata.get("route") == "held" and pdata.get("held_closeout_done")):
                     return OwedSlotStatus(False, None, None, "custody-plan", f"route={pdata.get('route')} retains/leaves slot intentionally")
                 if pdata.get("return_slot"):
                     plan_return_slot = str(pdata["return_slot"])
@@ -6687,26 +6692,21 @@ def owes_slot_return(home: Path, state_dir: Path, task_id: str) -> OwedSlotStatu
     slot_canon: Path | None = None
     if plan_return_slot:
         slot_canon = canonical_dir(plan_return_slot) or Path(normalize_nonexistent_path(plan_return_slot))
-    elif is_pool_slot(Path(project), wt_canon):
-        slot_canon = wt_canon
     else:
-        enc = _enclosing_pool_slot(Path(project), wt_canon)
-        slot_canon = enc if enc is not None else wt_canon
+        slot_canon = next((c for c in (wt_canon, *wt_canon.parents) if os.path.lexists(c.parent.parent / "treehouse-state.json")), wt_canon)
 
     state_json = slot_canon.parent.parent / "treehouse-state.json"
     if not os.path.lexists(state_json):
         return OwedSlotStatus(False, None, None, source, "recorded copy has no sibling treehouse-state.json")
-    if is_pool_slot(Path(project), slot_canon):
-        try:
-            st = parse_treehouse_state_strict(state_json)
-            rows = _match_slot_rows(st, slot_canon)
-            if rows and any(r.leased for r in rows):
-                holder = next((r.lease_holder for r in rows if r.leased), None)
-                own, _, tid, _ = parse_lease_holder(holder, this_home=home)
-                if (own == "this-home" and tid == task_id) or holder == task_id:
-                    return OwedSlotStatus(True, str(slot_canon), holder, source, f"slot still leased to {holder}")
-        except ValueError as exc:
-            return OwedSlotStatus(True, str(slot_canon), None, "corrupt-pool-state", str(exc))
+    try:
+        rows = _match_slot_rows(parse_treehouse_state_strict(state_json), slot_canon)
+    except ValueError as exc:
+        return OwedSlotStatus(True, str(slot_canon), None, "corrupt-pool-state", str(exc))
+    for r in rows:
+        if r.leased:
+            own, _, tid, _ = parse_lease_holder(r.lease_holder, this_home=home)
+            if (own == "this-home" and tid == task_id) or r.lease_holder == task_id:
+                return OwedSlotStatus(True, str(slot_canon), r.lease_holder, source, f"slot still leased to {r.lease_holder}")
     leg_st, leg_task, _ = _read_legacy_slot_owner(slot_canon)
     if leg_st == "present" and leg_task == task_id:
         return OwedSlotStatus(True, str(slot_canon), None, source, "legacy .fm-slot-owner claim still held")
@@ -6728,7 +6728,7 @@ def _legacy_return_pending_owed_slot(home: Path, state_dir: Path, task_id: str) 
     if leg_st == "present" and leg_task == task_id:
         return True, slot
     state_json = slot.parent.parent / "treehouse-state.json"
-    if state_json.is_file():
+    if os.path.lexists(state_json):
         try:
             rows = _match_slot_rows(parse_treehouse_state_strict(state_json), slot)
         except ValueError:
@@ -6811,7 +6811,7 @@ def pool_slots_hold_no_current_copy(
             raise CustodyRefusal(
                 "pool-slot-allocation-live-copy",
                 "conflicting-enclosing-slot",
-                f"Treehouse pool slot {enc} contains task {tid}'s current copy {copy_real} and has conflicting lease records in Treehouse state {state_file}, including an unleased entry, so its hold cannot be proved; refusing allocation before treehouse get",
+                f"Treehouse pool slot {enc} contains task {tid}'s current copy {copy_real} and has conflicting lease records in Treehouse state {state_file}, so its hold cannot be proved; refusing allocation before treehouse get",
                 remedy=f"Inspect the pool with: (cd '{project}' && treehouse status); report the conflicting entries for repair before retrying. A lease cannot reliably clear this conflict.",
             )
         if s_state == "recovered":
@@ -8447,6 +8447,13 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                         )
                         skipped_list.append(SkippedCopyRecord(str(cand), row.lease_holder, "foreign lease in pool state"))
                         continue
+                    if not row.leased or row.lease_holder != holder:
+                        # fm-guard: pooled-copy-no-discard
+                        raise CustodyRefusal(
+                            "pooled-copy-no-discard",
+                            "unproved-lease",
+                            f"Treehouse pool state {state_file} does not show {cand} leased to {holder}",
+                        )
                     cur_leased = row.leased
                     cur_lease_holder = row.lease_holder
                     cur_lease_id = row.lease_id or get_info.get("lease_id")
@@ -8624,7 +8631,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                 if req.mode == "fresh" and eff_branch:
                     chk = _git(cand, "rev-parse", "--verify", "--quiet", f"refs/heads/{eff_branch}^{{commit}}")
                     slot_head = _git(cand, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
-                    stale_branch = governed and chk.returncode == 0 and (not slot_head or chk.stdout.strip() != slot_head)
+                    stale_branch = chk.returncode == 0 and (not slot_head or chk.stdout.strip() != slot_head)
                     co_failed = stale_branch
                     co_err = ""
                     if not stale_branch:
@@ -8646,6 +8653,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                                 CustodyRefusal("pooled-copy-no-discard", "branch-checkout-failed", dtl),
                                 _partial_result(cand, eff_br=eff_branch, p_head=None, p_det=False, rsn="branch_checkout_failed", dtl=dtl),
                             )
+                        co_err = f"existing branch is not at the proved commit of {cand}" if stale_branch else co_err
                         raise _refuse_with_skipped_lease("branch-checkout-failed", f"cannot check out branch {eff_branch}: {co_err}")
 
                 chosen_slot = cand
@@ -8836,6 +8844,7 @@ def _execute_reassociate(
     eff_data: Path,
     ports: CustodyPorts,
 ) -> RepointCopyResult:
+    _assert_primary_session_lock_held(eff_state, "reassociate")
     if req.worktree is None:
         raise CustodyRefusal("pooled-copy-no-discard", "missing-worktree", "reassociate requires --worktree <replacement copy>")
     if not req.note or not req.note.strip():
@@ -14156,7 +14165,7 @@ def _release_prepare(
                     fc_lk, _, _ = _read_vernant_creation_lock(fc_p)
                     if fc_lk == "vernant" and return_slot is not None:
                         pl_f = ports.governance.plan_closeout(return_slot, fc_p, timeout_secs=plan_to)
-                        if not pl_f.eligible or pl_f.retains_tree:
+                        if (not pl_f.eligible and pl_f.reason != "cwd_occupied") or pl_f.retains_tree:
                             env_f = _emit_preservation_refusal(
                                 eff_home,
                                 eff_state,
@@ -14251,7 +14260,7 @@ def _release_prepare(
                             )
                 if slot_for_own is not None and route not in ("shared", "reassigned", "keep"):
                     pl_ow = ports.governance.plan_closeout(slot_for_own, ow, timeout_secs=own_plan_to)
-                    if not pl_ow.eligible and not (pl_ow.verdict == "allowed" and pl_ow.retains_tree):
+                    if not pl_ow.eligible and pl_ow.reason != "cwd_occupied" and not (pl_ow.verdict == "allowed" and pl_ow.retains_tree):
                         env_ow = _emit_preservation_refusal(
                             eff_home,
                             eff_state,
@@ -14396,6 +14405,7 @@ def _release_prepare(
         "head_sha": lv.head_sha if lv else "",
         "nested_copies": nested_copies,
         "own_nested_copies": [str(op) for op in own_nested_paths],
+        "own_nested_heads": {str(op): _git(op, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip() for op in own_nested_paths if op.is_dir()},
         "foreign_copies": foreign_copies,
         "held_copies": held_copies,
         "held_copy_details": [list(item) for item in held_copy_details],
@@ -15784,6 +15794,18 @@ def _release_finalize(
                 continue
             if str(canonical_dir(cp) or cp) in ret_set_fin:
                 continue
+            if kind != "scout" and not req.force:
+                clean, dirty, derr = _worktree_dirty_entries(cp, exempt_abs_paths=_find_registered_nested_copies(cp), allow_claude_untracked=True)
+                if derr or (not clean and not req.drop_file):
+                    fm_guard_event("teardown-unlanded", "deny", rule="dirty-worktree", task=tid, home=eff_home, state_dir=eff_state)
+                    # fm-guard: pooled-copy-no-discard
+                    raise CustodyRefusal("pooled-copy-no-discard", "dirty-under-lock", f"{cp} became dirty before removal: {derr or dirty[:4]}")
+                proved_head = (plan_obj.get("own_nested_heads") or {}).get(cp_str)
+                cur_head = _git(cp, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
+                if proved_head and cur_head != proved_head:
+                    fm_guard_event("teardown-unlanded", "deny", rule="landed-work", task=tid, head=cur_head, home=eff_home, state_dir=eff_state)
+                    # fm-guard: teardown-slot-route-reproof
+                    raise CustodyRefusal("teardown-slot-route-reproof", "head-moved", f"HEAD of {cp} moved from {proved_head} to {cur_head} after its landing proof")
             rm_own = _git(proj, "worktree", "remove", "--force", cp_str)
             if rm_own.returncode != 0:
                 raise CustodyRefusal("nested-copy-vernant-closeout", "own-remove-failed", f"could not remove {tid}'s nested copy {cp}: {rm_own.stderr.strip()}")
@@ -15812,6 +15834,7 @@ def _release_finalize(
             _held_copies_record_write(eff_data, tid, slot_held_p, held_copy_details_list)
         plan_obj["route"] = "held"
         plan_obj["finalize_started"] = False
+        plan_obj["held_closeout_done"] = True
         _atomic_write_text(plan_path, json.dumps(plan_obj, indent=2) + "\n", mode=0o600)
         if not req.skip_skipped_copies:
             _cleanup_skipped_copies(eff_home, eff_data, tid, ports, project=proj)
@@ -15998,8 +16021,8 @@ def _release_finalize(
             if return_slot_raw and (slot_target is None or not slot_target.is_dir()):
                 if plan_obj.get("slot_existed_at_prepare", True):
                     sf_gone = Path(return_slot_raw).parent.parent / "treehouse-state.json"
-                    if sf_gone.is_file():
-                        with contextlib.suppress(ValueError):
+                    if os.path.lexists(sf_gone):
+                        try:
                             st_gone = parse_treehouse_state_strict(sf_gone)
                             still = [r for r in _match_slot_rows(st_gone, Path(return_slot_raw)) if r.leased]
                             if still:
@@ -16026,6 +16049,14 @@ def _release_finalize(
                                     f"pool slot {return_slot_raw} disappeared before slot return",
                                     exit_code=4,
                                 )
+                        except ValueError as exc:
+                            # fm-guard: copy-gone-before-slot-return
+                            raise CustodyRefusal(
+                                "copy-gone-before-slot-return",
+                                "slot-state-unreadable",
+                                f"pool slot {return_slot_raw} is missing on disk and its Treehouse state cannot be read: {exc}",
+                                exit_code=4,
+                            ) from exc
             elif return_slot_raw and slot_target is not None and slot_target.is_dir():
                 if not held_copies and plan_obj.get("slot_custody") != "project" and not _slot_is_durably_leased(slot_target):
                     # fm-guard: pooled-copy-no-discard
@@ -16067,6 +16098,7 @@ def _release_finalize(
                     _held_copies_record_write(eff_data, tid, slot_target, held_copy_details_list)
                     plan_obj["route"] = "held"
                     plan_obj["finalize_started"] = False
+                    plan_obj["held_closeout_done"] = True
                     _atomic_write_text(plan_path, json.dumps(plan_obj, indent=2) + "\n", mode=0o600)
                     held_notices_s3 = tuple(
                         _held_copies_notices(proj, eff_data, slot_target, lh_h2, held_copy_details_list, ())
@@ -16569,9 +16601,9 @@ def sweep_nested(req: SweepNestedRequest, ports: CustodyPorts) -> SweepNestedRes
             rcopy = canonical_dir(copy) or copy
             # Skip any copy overlapping a recorded task in any home
             owned = False
-            for hdir, tid, _, fields in inv.records:
-                for fk in ("worktree", "home"):
-                    if fields.get(fk) and paths_overlap(fields[fk], rcopy):
+            for hdir, tid, mp, _ in inv.records:
+                for fk in ("worktree", "home", "prior_worktree"):
+                    if any(paths_overlap(val, rcopy) for val in _read_meta_list(mp, fk)):
                         owned = True
                         items.append(SweepNestedItem(str(rcopy), str(clone), "skipped", f"owned by {hdir}:{tid}"))
                         skipped += 1
@@ -16602,6 +16634,17 @@ def sweep_nested(req: SweepNestedRequest, ports: CustodyPorts) -> SweepNestedRes
             if lock_kind == "other" or lock_kind == "unreadable":
                 items.append(SweepNestedItem(str(rcopy), str(clone), "error", f"non-Vernant or unreadable lock ({lock_kind})"))
                 errors += 1
+                continue
+
+            try:
+                procs = [p for p in ports.runtime.process_snapshot([rcopy], include_open_files=False) if p.pid != os.getpid() and p.comm not in SYSTEM_INDEXER_COMMS]
+            except CustodyUnaskedError as exc:
+                items.append(SweepNestedItem(str(rcopy), str(clone), "error", f"processes could not be listed: {exc}"))
+                errors += 1
+                continue
+            if procs:
+                items.append(SweepNestedItem(str(rcopy), str(clone), "skipped", f"process {procs[0].pid} runs in it"))
+                skipped += 1
                 continue
 
             if req.mode in ("report", "check"):
@@ -16668,14 +16711,14 @@ def sweep_nested(req: SweepNestedRequest, ports: CustodyPorts) -> SweepNestedRes
     )
 
 
-def _assert_primary_session_lock_held(state_dir: Path) -> None:
-    """Require live primary session lock before explicit orphan slot return."""
+def _assert_primary_session_lock_held(state_dir: Path, action: str = "return_orphan_slot") -> None:
+    """Require live primary session lock before an action only the main session may take."""
     if os.environ.get("FM_TASK_ID"):
         # fm-guard: slot-owner-claim
         raise CustodyRefusal(
             "slot-owner-claim",
             "worker-forbidden",
-            "return_orphan_slot cannot run inside a worker (FM_TASK_ID is set)",
+            f"{action} cannot run inside a worker (FM_TASK_ID is set)",
         )
     actor = os.environ.get("FM_SUPERVISION_ACTOR", "main")
     if actor not in ("", "main"):
@@ -16683,7 +16726,7 @@ def _assert_primary_session_lock_held(state_dir: Path) -> None:
         raise CustodyRefusal(
             "slot-owner-claim",
             "actor-not-main",
-            f"return_orphan_slot requires main supervision actor, not {actor!r}",
+            f"{action} requires main supervision actor, not {actor!r}",
         )
     lock_file = state_dir / ".lock"
     if not os.path.lexists(lock_file) or lock_file.is_symlink() or not lock_file.is_file():
@@ -16691,7 +16734,7 @@ def _assert_primary_session_lock_held(state_dir: Path) -> None:
         raise CustodyRefusal(
             "slot-owner-claim",
             "session-lock-required",
-            f"return_orphan_slot requires held primary session lock at {lock_file}",
+            f"{action} requires held primary session lock at {lock_file}",
             remedy="Run inside the primary lock-owning supervision session.",
         )
     try:
@@ -17978,7 +18021,7 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
                     lease_holder = s_lh
                     lease_id = s_lid
                     if s_state == "conflicting":
-                        reason = f"has conflicting lease records in Treehouse state {state_file}, including an unleased entry"
+                        reason = f"has conflicting lease records in Treehouse state {state_file}"
                     elif s_state == "recovered":
                         reason = f"is not a Firstmate home and carries Treehouse's recovered-state lease in {state_file}"
                     elif s_state == "unleased":

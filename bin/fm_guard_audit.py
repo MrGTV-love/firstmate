@@ -480,7 +480,7 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[Emiss
                     for m in rx.finditer(raw):
                         add(m.group(1), lineno)
             if "fm_refuse" in raw:
-                for m in re.finditer(r"(?<!def\s)\bfm_refuse(?:_format)?\s*\(\s*(['\"])([a-z0-9][a-z0-9-]*)\1", raw):
+                for m in re.finditer(r"(?<!def\s)\bfm_refuse(?:_format)?\s*\(\s*(?:guard_id\s*=\s*)?(['\"])([a-z0-9][a-z0-9-]*)\1", raw):
                     add(m.group(2), lineno)
         return sites
 
@@ -530,9 +530,10 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[Emiss
                 continue
             if isinstance(child, ast.Call):
                 callee = child.func.id if isinstance(child.func, ast.Name) else (child.func.attr if isinstance(child.func, ast.Attribute) else None)
-                if callee in ("fm_refuse", "fm_refuse_format", "fm_guard_event") and child.args:
-                    if isinstance(child.args[0], ast.Constant) and isinstance(child.args[0].value, str):
-                        add(child.args[0].value, child.lineno)
+                gid_node = child.args[0] if child.args else next((kw.value for kw in child.keywords if kw.arg == "guard_id"), None)
+                if callee in ("fm_refuse", "fm_refuse_format", "fm_guard_event") and gid_node is not None:
+                    if isinstance(gid_node, ast.Constant) and isinstance(gid_node.value, str):
+                        add(gid_node.value, child.lineno)
                 elif (
                     isinstance(child.func, ast.Attribute) and isinstance(child.func.value, ast.Name)
                     and child.func.value.id == "subprocess" and child.func.attr in ("run", "Popen", "call", "check_call", "check_output")

@@ -174,6 +174,17 @@ def active_manifest_for(project, slot, state_dir=None):
     return status, status["active_manifest"]
 
 
+def legacy_active_records(project, slot, state_dir=None):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import fm_copy_custody
+
+    try:
+        paths = fm_copy_custody.VernantGovernanceAdapter.slot_record_paths(project, slot, state_dir)
+    except fm_copy_custody.CustodyUnaskedError as exc:
+        raise Refusal(f"lifecycle record stores cannot be read ({exc})") from exc
+    return [str(p) for p in paths if os.path.lexists(p)]
+
+
 def retire_record(args, slot, owner, branch, proof_file, use_custody):
     if use_custody:
         result, report = run_slot_custody(
@@ -205,6 +216,10 @@ def retire_record(args, slot, owner, branch, proof_file, use_custody):
         post = inspect_slot_status(args.project, slot, state_dir=args.state_dir)
         if post.get("manifest_state") not in ("absent", "retired"):
             raise Refusal(f"entry point returned success but manifest_state is {post.get('manifest_state')}")
+    else:
+        still = legacy_active_records(args.project, slot, args.state_dir)
+        if still:
+            raise Refusal(f"entry point returned success but active record remains ({', '.join(still)})")
 
 
 def prove_slot(args):

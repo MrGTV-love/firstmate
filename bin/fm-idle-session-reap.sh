@@ -288,7 +288,7 @@ reap_one() {  # <task-id> <status-line>
 }
 
 emit_pool_wakes() {
-  local pool_json wakes_file emit_list failed_str='' admitted_str='' key tid cls blocker msg queued=''
+  local pool_file wakes_file emit_list failed_str='' admitted_str='' key tid cls blocker msg queued=''
   local -a only_ids=("$@")
   local only_str=''
   wakes_file="$REAP_DIR/pool-wakes.json"
@@ -301,15 +301,17 @@ emit_pool_wakes() {
   if [ "${#REAP_READY[@]}" -gt 0 ]; then
     admitted_str=$(printf '%s\n' "${REAP_READY[@]}")
   fi
-  pool_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" classify-pool \
+  mkdir -p "$REAP_DIR" 2>/dev/null || return 0
+  pool_file=$(mktemp "$REAP_DIR/.pool-classify.XXXXXX" 2>/dev/null) || return 0
+  python3 -I "$SCRIPT_DIR/fm_copy_custody.py" classify-pool \
       --home "$FM_HOME" --state-dir "$STATE" --data-dir "$DATA" --config-dir "$CONFIG" \
-      --format json 2>/dev/null) || return 0
-  emit_list=$(POOL_JSON="$pool_json" WAKES_FILE="$wakes_file" REAP_DIR="$REAP_DIR" \
+      --format json >"$pool_file" 2>/dev/null || { rm -f "$pool_file"; return 0; }
+  emit_list=$(POOL_FILE="$pool_file" WAKES_FILE="$wakes_file" REAP_DIR="$REAP_DIR" \
     NOW_EPOCH="$NOW" FAILED_IDS="$failed_str" ONLY_IDS="$only_str" ADMITTED_IDS="$admitted_str" \
     python3 -I - <<'PY'
 import json, os, pathlib, re
 
-data = json.loads(os.environ.get("POOL_JSON") or "{}")
+data = json.loads(pathlib.Path(os.environ["POOL_FILE"]).read_text(encoding="utf-8") or "{}")
 slots = data.get("slots") or []
 wakes_path = pathlib.Path(os.environ["WAKES_FILE"])
 reap_dir = pathlib.Path(os.environ["REAP_DIR"])
@@ -395,7 +397,8 @@ if next_map or wakes_path.exists():
 for row in to_emit:
     print(row)
 PY
-  ) || return 0
+  ) || { rm -f "$pool_file"; return 0; }
+  rm -f "$pool_file"
   [ -n "$emit_list" ] || return 0
   while IFS=$'\t' read -r key tid cls blocker msg; do
     [ -n "$key" ] || continue

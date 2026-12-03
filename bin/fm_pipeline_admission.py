@@ -2323,6 +2323,7 @@ def evaluate_admission(
     waiting_runs: frozenset[str] = frozenset(),
     pool_dir: Path | None = None,
     pending: PendingCensus | None = None,
+    run_state: RunStateSnapshot | None = None,
 ) -> AdmissionVerdict:
     if telemetry is None:
         raise TypeError("evaluate_admission requires telemetry")
@@ -2334,7 +2335,8 @@ def evaluate_admission(
             pool_dir=pool_dir,
         )
     try:
-        run_state = telemetry.read_run_state()
+        if run_state is None:
+            run_state = telemetry.read_run_state()
     except SourceUnreadableError as exc:
         return AdmissionVerdict(
             action="refuse",
@@ -3106,6 +3108,7 @@ def _wait_for_admission(
                             ),
                             telemetry,
                             pending=pc,
+                            run_state=rs,
                         )
                         if verdict.action == "refuse":
                             raise SourceUnreadableError(verdict.reason)
@@ -3123,6 +3126,7 @@ def _wait_for_admission(
                                 ),
                                 telemetry,
                                 pending=pc_fresh,
+                                run_state=rs,
                             )
                             if verdict.action == "refuse":
                                 raise SourceUnreadableError(verdict.reason)

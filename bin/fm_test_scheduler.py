@@ -818,6 +818,10 @@ def _resolve_lane_selection(
             raise SchedulerError(
                 f"lane '{lane}' shard index is outside 1..{configured} (see --list-lanes)"
             )
+        if parsed_shard is not None and parsed_shard != (idx, cnt):
+            raise SchedulerError(
+                f"lane '{lane}' names shard {idx}/{cnt}, which conflicts with --shard {parsed_shard[0]}/{parsed_shard[1]}"
+            )
         return idx
 
     def validate_tuple_shard(s: tuple[int, int], configured: int) -> int:
@@ -842,6 +846,10 @@ def _resolve_lane_selection(
             sub = validate_tuple_shard(parsed_shard, pp_shards)
         else:
             sub = 1 if norm.endswith("-1") else 2
+            if parsed_shard is not None and parsed_shard != (sub, pp_shards):
+                raise SchedulerError(
+                    f"lane '{lane}' names shard {sub}/{pp_shards}, which conflicts with --shard {parsed_shard[0]}/{parsed_shard[1]}"
+                )
         candidates = [
             p
             for p in disk

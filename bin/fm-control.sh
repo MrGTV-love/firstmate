@@ -1970,7 +1970,9 @@ safe_checkpoint() {
       --data-dir "$DATA" \
       --task "$ID" \
       --project "$reloc_proj" \
+      --kind "$KIND" \
       --mode relocate \
+      --check-only \
       --worktree "$RELOCATE_TO" \
       --branch "$(fm_meta_get "$META" branch)" \
       --defer-provision \

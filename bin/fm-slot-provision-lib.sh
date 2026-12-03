@@ -640,34 +640,36 @@ if mode == "resolve":
     except OSError as exc:
         print("manifest_unreadable\tcannot write resolved manifest snapshot: %s" % exc); sys.exit(0)
     print("ok"); sys.exit(0)
-copy, branch, base = sys.argv[4:7]
-scope = sys.argv[7:]
+copy, branch, base, tid = sys.argv[4:8]
+scope = sys.argv[8:]
 field = lambda k: rec.get(k) if isinstance(rec.get(k), str) else ""
 if not field("worktree_path") or os.path.realpath(field("worktree_path")) != copy:
     print("worktree_path_mismatch\tmanifest names %r, the task copy is %r" % (field("worktree_path"), copy))
-elif field("lifecycle_state") not in ("", "worktree_active"):
+elif field("owner_id") != tid:
+    print("owner_mismatch\tmanifest owner is %r, the task is %r" % (field("owner_id"), tid))
+elif field("lifecycle_state") != "worktree_active":
     print("lifecycle_state_mismatch\tmanifest state is %r, not worktree_active" % field("lifecycle_state"))
 elif field("branch") != branch:
     print("branch_mismatch\tmanifest branch is %r, the task branch is %r" % (field("branch"), branch))
-elif field("base_sha") and field("base_sha") != base:
+elif field("base_sha") != base:
     print("base_mismatch\tmanifest base is %r, the recorded base is %r" % (field("base_sha"), base))
 elif not isinstance(rec.get("owned_paths"), list) or sorted(rec["owned_paths"]) != sorted(scope):
     print("scope_mismatch\tthe manifest scope differs from the recorded task scope")
-elif not (field("repo_root") or (isinstance(st.get("repo_root"), str) and st["repo_root"])):
+elif not field("repo_root"):
     print("repo_root_missing\tthe manifest names no repository root")
 else:
-    print("ok\t" + (field("repo_root") or st["repo_root"]))
+    print("ok\t" + field("repo_root"))
 FMCUSTODYPY
 )
 
-fm_slot_adopt_custody_verdict() { # <project> <real-copy> <pointer> <branch> <base-sha> <owned-path>...
-  local project=$1 copy=$2 pointer=$3 branch=$4 base=$5 status_json
-  shift 5
+fm_slot_adopt_custody_verdict() { # <project> <real-copy> <pointer> <branch> <base-sha> <task-id> <owned-path>...
+  local project=$1 copy=$2 pointer=$3 branch=$4 base=$5 id=$6 status_json
+  shift 6
   status_json=$(fm_slot_custody_status "$project" "$copy" 2>/dev/null) || {
     printf 'manifest_unreadable\tslot_custody status failed for %s\n' "$copy"
     return 0
   }
-  python3 -I -c "$FM_SLOT_CUSTODY_CHECK_PY" adopt "$status_json" "$pointer" "$copy" "$branch" "$base" "$@"
+  python3 -I -c "$FM_SLOT_CUSTODY_CHECK_PY" adopt "$status_json" "$pointer" "$copy" "$branch" "$base" "$id" "$@"
 }
 
 # The copy-custody decision, one for every route that provisions or adopts a manifest on a copy: the existing owners'
@@ -734,7 +736,7 @@ fm_slot_adopt_check() { # <project> <copy> <task-id> <branch> <meta> <state-dir>
   [ "$common" = "$slot_common" ] || { fm_slot_adopt_refuse repository_mismatch "$copy is not a checkout of $project's repository"; return 1; }
   real_copy=$(CDPATH='' cd -- "$copy" 2>/dev/null && pwd -P) || { fm_slot_adopt_refuse copy_unreadable "$copy"; return 1; }
   if fm_slot_custody_available "$project"; then
-    verdict=$(fm_slot_adopt_custody_verdict "$project" "$real_copy" "$manifest" "$branch" "$base" "${scope[@]}") ||
+    verdict=$(fm_slot_adopt_custody_verdict "$project" "$real_copy" "$manifest" "$branch" "$base" "$id" "${scope[@]}") ||
       { fm_slot_adopt_refuse manifest_unreadable "$manifest"; return 1; }
     if [ "${verdict%%$'\t'*}" != ok ]; then
       fm_slot_adopt_refuse "${verdict%%$'\t'*}" "${verdict#*$'\t'}"

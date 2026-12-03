@@ -209,6 +209,24 @@ fm_session_end_refusal_obstruction() {  # <control-output>
   printf '%s\n' "$1" | sed -n 's/.*"manifest_path": "\([^"]*\)".*/\1/p' | head -n 1
 }
 
+# The digest line of a manifest pointer: the bytes of a regular file, or the current slot_custody record for the copy
+# when the pointer is a slot_custody:<hash16> token.
+fm_session_end_pointer_digest() {  # <project> <copy> <pointer>
+  local status
+  case "$3" in
+    slot_custody:*)
+      status=$( ( . "$_FM_SESSION_END_DIR/fm-slot-provision-lib.sh"; fm_slot_custody_status "$1" "$2" ) 2>/dev/null) || { printf 'custody-status-unavailable\n'; return 0; }
+      printf '%s' "$status" | python3 -I -c 'import json, sys
+try:
+    d = json.load(sys.stdin)
+    print(json.dumps({"manifest_state": d.get("manifest_state"), "active_manifest": d.get("active_manifest")}, sort_keys=True, separators=(",", ":")))
+except Exception:
+    print("custody-status-unreadable")' | shasum -a 256 ;;
+    *)
+      if [ -f "$3" ]; then shasum -a 256 < "$3"; else printf 'no-manifest-file\n'; fi ;;
+  esac
+}
+
 # A digest of what the named refusal's arm reads: the task record's worktree, branch, project and slot lines, the
 # manifest's bytes, and the named obstruction file when one is named. A scope refusal adds the uncovered paths and the
 # tracked count of each scope path at the base; dirty_worktree and operation_in_progress add the copy's status and its
@@ -218,18 +236,22 @@ fm_session_end_refusal_obstruction() {  # <control-output>
 # and permits one new attempt. A refusal that depends on an undigested input is retried only by a manual fm-control
 # relaunch, which the D6(b) fallback accepts.
 fm_session_end_cause_fingerprint() {  # <state-dir> <id> <reason> [<obstruction-path>]
-  local state=$1 id=$2 reason=$3 obstruction=${4:-} meta wt manifest base path scope marker inside
+  local state=$1 id=$2 reason=$3 obstruction=${4:-} meta wt project manifest base path scope marker inside
   local -a scopes=()
   meta="$state/$id.meta"
   wt=$(fm_meta_get "$meta" worktree 2>/dev/null || true)
+  project=$(fm_meta_get "$meta" project 2>/dev/null || true)
   manifest=$(fm_meta_get "$meta" slot_manifest 2>/dev/null || true)
   while IFS= read -r scope; do scopes+=("$scope"); done < <(sed -n 's/^slot_owned_path=//p' "$meta" 2>/dev/null)
   {
     printf 'reason=%s\n' "$reason"
     grep -e '^worktree=' -e '^branch=' -e '^project=' -e '^slot_' "$meta" 2>/dev/null || true
-    if [ -n "$manifest" ] && [ -f "$manifest" ]; then shasum -a 256 < "$manifest"; else printf 'no-manifest-file\n'; fi
+    if [ -n "$manifest" ]; then fm_session_end_pointer_digest "$project" "$wt" "$manifest"; else printf 'no-manifest-file\n'; fi
     if [ -n "$obstruction" ]; then
-      if [ -e "$obstruction" ]; then printf 'obstruction=%s\n' "$obstruction"; shasum -a 256 < "$obstruction" 2>/dev/null || true; else printf 'obstruction-gone\n'; fi
+      case "$obstruction" in
+        slot_custody:*) printf 'obstruction=%s\n' "$obstruction"; fm_session_end_pointer_digest "$project" "$wt" "$obstruction" ;;
+        *) if [ -e "$obstruction" ]; then printf 'obstruction=%s\n' "$obstruction"; shasum -a 256 < "$obstruction" 2>/dev/null || true; else printf 'obstruction-gone\n'; fi ;;
+      esac
     fi
     case "$reason" in
       scope_mismatch|scope_not_tracked|scope_*)
