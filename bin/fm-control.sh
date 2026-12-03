@@ -2207,16 +2207,37 @@ omp_idle_record_for_exit() {
   esac
 }
 
+janitor_status_lock_acquire() {  # <status-file>; holds descriptor 9 until released
+  local rc=0
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  exec 9<"$1" || return 1
+  perl -e 'use Fcntl qw(:flock); use Time::HiRes qw(sleep time);
+open(my $f, "<&=", 9) or exit 1;
+my @held = stat($f);
+my @path = lstat($ARGV[0]);
+exit 1 unless @path && !-l _ && $held[0] == $path[0] && $held[1] == $path[1];
+my $end = time + 2;
+until (flock($f, LOCK_EX | LOCK_NB)) { exit 76 if time >= $end; sleep 0.01 }' "$1" || rc=$?
+  [ "$rc" -eq 0 ] || exec 9<&-
+  return "$rc"
+}
+
+janitor_status_lock_release() {
+  exec 9<&-
+}
+
 # do_exit: stop the running agent, preserving endpoint and worktree. Prints
 # `already-stopped`, `endpoint-gone`, or `stopped`.
 do_exit() {
   local state cmd hazard verdict composer_state cancel absence interrupt_result=not-needed dialog pre_busy idle_record
   local janitor_now=0 janitor_pre_gen='' janitor_recheck_busy='' janitor_recheck_msg='' janitor_sg=''
-  local janitor_window=$T janitor_pane=''
+  local janitor_window=$T janitor_pane='' janitor_pane_pid='' janitor_lone='' janitor_rc=0
   require_state_verified_backend exit
   if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && [ "$BACKEND" = tmux ]; then
-    janitor_pane=$(fm_janitor_tmux_task_pane "$janitor_window" "$(fm_meta_get "$META" spawn_gen)") \
+    janitor_lone=$(fm_janitor_tmux_task_pane "$janitor_window" "$(fm_meta_get "$META" spawn_gen)") \
       || die "REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation"
+    janitor_pane=${janitor_lone%% *}
+    janitor_pane_pid=${janitor_lone#* }
     T=$janitor_pane
   fi
   state=$(agent_state)
@@ -2358,6 +2379,19 @@ do_exit() {
       || die "task $ID's OMP idle or endpoint proof changed during exit preparation; nothing was typed"
   fi
   if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
+    if ! { [ "$BACKEND" != tmux ] \
+      || fm_janitor_tmux_pane_attributed "$janitor_window" "$janitor_pane" "$janitor_pane_pid" "$(fm_meta_get "$META" spawn_gen)"; } \
+      || ! require_live_task_attribution alive; then
+      die "REFUSED: janitor exit aborted because the live agent lost task attribution before submit"
+    fi
+    janitor_status_lock_acquire "$STATE/$ID.status" || {
+      janitor_rc=$?
+      [ "$janitor_rc" -ne 76 ] || { echo "error: task $ID status log is locked by an active writer; no lifecycle input was sent" >&2; exit 76; }
+      die "REFUSED: janitor exit aborted because the status log could not be locked"
+    }
+    if [ "$(last_status_line "$STATE/$ID.status")" != "$IDLE_REAP_LAST" ]; then
+      die "REFUSED: janitor exit aborted because the task status changed before submit"
+    fi
     fm_busy_lock_acquire "$STATE/$ID.busy-state.lock" || {
       echo "error: task $ID busy-state lock is held by an active writer; no lifecycle input was sent" >&2
       exit 76
@@ -2381,14 +2415,6 @@ do_exit() {
         die "REFUSED: janitor exit aborted because steering ${janitor_recheck_msg##*/} arrived before submit"
       fi
     done
-    if ! require_live_task_attribution alive; then
-      fm_busy_lock_release "$STATE/$ID.busy-state.lock"
-      die "REFUSED: janitor exit aborted because the live agent lost task attribution before submit"
-    fi
-    if [ "$(last_status_line "$STATE/$ID.status")" != "$IDLE_REAP_LAST" ]; then
-      fm_busy_lock_release "$STATE/$ID.busy-state.lock"
-      die "REFUSED: janitor exit aborted because the task status changed before submit"
-    fi
     janitor_pre_gen=${REQUIRE_IDLE_GEN:-$(control_exit_gen)}
     printf 'gen=%s\n' "$janitor_pre_gen" > "$STATE/$ID.control-exit" \
       || {
@@ -2400,8 +2426,9 @@ do_exit() {
     printf 'gen=%s\n' "${REQUIRE_IDLE_GEN:-$(control_exit_gen)}" > "$STATE/$ID.control-exit" \
       || die "could not record that this exit of $ID was deliberate; nothing was typed"
   fi
-  verdict=$(fm_backend_send_text_submit "$BACKEND" "$T" "$cmd" "$EXIT_RETRIES" "$POLL" 1.2 "$LABEL") \
+  verdict=$(fm_backend_send_text_submit "$BACKEND" "$T" "$cmd" "$EXIT_RETRIES" "$POLL" 1.2 "$LABEL" 9<&-) \
     || verdict=send-failed
+  janitor_status_lock_release
   if [ "$verdict" = send-failed ]; then
     [ "$VERB" != exit ] || rm -f -- "$STATE/$ID.control-exit"
     die "the exit command could not be sent to task $ID on $BACKEND"

@@ -305,22 +305,36 @@ def connect(query):
     # measured: value=2 date=2026-12-02 host=Mac-Studio.local margin=354.8x (10 live state.sqlite mode=ro schema, repos, and runs reads: p50 3.558ms, max 5.638ms)
     return sqlite3.connect(Path(db_path).absolute().as_uri() + query, uri=True, timeout=2)
 
-conn = None
-try:
-    query = "?mode=ro"
-    for side in ("-wal", "-shm"):
+def store_sig():
+    st = os.stat(db_path)
+    fd = os.open(db_path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        header = os.read(fd, 100)
+    finally:
+        os.close(fd)
+    return (st.st_ino, st.st_mtime_ns, st.st_size, header)
+
+def sidecars_present():
+    present = False
+    for side in ("-wal", "-shm", "-journal"):
         try:
             side_st = os.lstat(db_path + side)
         except FileNotFoundError:
-            if side == "-wal":
-                # As in fm-cpu-pass.py: with no -wal file the main file holds every
-                # committed row, and a plain mode=ro open may create side files.
-                query = "?mode=ro&immutable=1"
             continue
         if stat.S_ISLNK(side_st.st_mode):
             print(f"nm-unreadable: {db_path}{side} is symlinked")
             sys.exit(2)
-    conn = connect(query)
+        present = True
+    return present
+
+conn = None
+immutable = False
+before_sig = None
+try:
+    immutable = not sidecars_present()
+    if immutable:
+        before_sig = store_sig()
+    conn = connect("?mode=ro&immutable=1" if immutable else "?mode=ro")
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     conn.row_factory = sqlite3.Row
     for req in ("repos", "runs", "step_results"):
@@ -431,6 +445,14 @@ except OSError as exc:
 finally:
     if conn is not None:
         conn.close()
+    if immutable:
+        try:
+            changed = sidecars_present() or store_sig() != before_sig
+        except OSError:
+            changed = True
+        if changed:
+            print("nm-unreadable: state.sqlite changed during a sidecar-less read")
+            sys.exit(2)
 PY
 ) || rc=$?
   out=$(printf '%s' "$out" | tail -n 1)
@@ -487,8 +509,8 @@ fm_janitor_verify_janitor_receipt() {  # <state> <id> <expected_gen> <expected_s
   return 0
 }
 
-fm_janitor_tmux_lone_pane() {  # <target> -> "<pane-id> <pane-pid>"
-  local target=$1 session window out rows count pane_pid
+fm_janitor_tmux_window_rows() {  # <target> -> "<pane-id>\t<pane-pid>" rows of the exact window
+  local target=$1 session window out
   session=${target%%:*}
   session=${session#=}
   window=${target#*:}
@@ -497,7 +519,7 @@ fm_janitor_tmux_lone_pane() {  # <target> -> "<pane-id> <pane-pid>"
   case "$window" in *:*) return 1 ;; esac
   # Use printable '|' instead of tab so tmux under LC_ALL=C never rewrites delimiters to '_'.
   out=$(tmux list-panes -s -t "=$session" -F '#{window_id}|#{window_index}|#{pane_id}|#{pane_pid}|#{window_name}' 2>/dev/null </dev/null) || return 1
-  rows=$(printf '%s\n' "$out" | awk -v w="$window" '
+  printf '%s\n' "$out" | awk -v w="$window" '
     {
       raw = $0
       n = split(raw, f, "|")
@@ -516,7 +538,12 @@ fm_janitor_tmux_lone_pane() {  # <target> -> "<pane-id> <pane-pid>"
       for (i = 1; i <= NR; i++) {
         if (row_wid[i] == target_wid) print row[i]
       }
-    }' 2>/dev/null) || return 1
+    }' 2>/dev/null
+}
+
+fm_janitor_tmux_lone_pane() {  # <target> -> "<pane-id> <pane-pid>"
+  local rows count pane_pid
+  rows=$(fm_janitor_tmux_window_rows "$1") || return 1
   count=0
   [ -z "$rows" ] || count=$(printf '%s\n' "$rows" | wc -l | tr -d ' ')
   [ "$count" -eq 1 ] || return 1
@@ -526,13 +553,11 @@ fm_janitor_tmux_lone_pane() {  # <target> -> "<pane-id> <pane-pid>"
   printf '%s %s' "${rows%%$'\t'*}" "$pane_pid"
 }
 
-fm_janitor_tmux_task_pane() {  # <target> <spawn-gen> -> "<pane-id>"
-  local lone pane p comm args agents=0
-  lone=$(fm_janitor_tmux_lone_pane "$1") || return 1
-  pane=${lone%% *}
+fm_janitor_tmux_pane_runs_launch() {  # <pane-pid> <spawn-gen>
+  local p comm args agents=0
   [ -n "$2" ] || return 1
   declare -F fm_launch_proof_pid >/dev/null 2>&1 || . "$FM_SESSION_JANITOR_LIB_DIR/fm-launch-proof-lib.sh"
-  fm_mp_read_pane_tree "${lone#* }" || return 1
+  fm_mp_read_pane_tree "$1" || return 1
   for p in ${FM_MP_TREE_PIDS[@]+"${FM_MP_TREE_PIDS[@]}"}; do
     comm=$(ps -o comm= -p "$p" 2>/dev/null) || return 1
     args=$(ps -o args= -p "$p" 2>/dev/null) || return 1
@@ -540,8 +565,28 @@ fm_janitor_tmux_task_pane() {  # <target> <spawn-gen> -> "<pane-id>"
     [ "$(fm_launch_proof_pid "$p" "$2")" = managed ] || return 1
     agents=$((agents + 1))
   done
-  [ "$agents" -gt 0 ] || return 1
-  printf '%s' "$pane"
+  [ "$agents" -gt 0 ]
+}
+
+fm_janitor_tmux_task_pane() {  # <target> <spawn-gen> -> "<pane-id> <pane-pid>"
+  local lone
+  lone=$(fm_janitor_tmux_lone_pane "$1") || return 1
+  fm_janitor_tmux_pane_runs_launch "${lone#* }" "$2" || return 1
+  printf '%s' "$lone"
+}
+
+fm_janitor_tmux_pane_attributed() {  # <target> <pane-id> <pane-pid> <spawn-gen>
+  local rows row
+  rows=$(fm_janitor_tmux_window_rows "$1") || return 1
+  while IFS= read -r row; do
+    [ "${row%%$'\t'*}" = "$2" ] || continue
+    [ "${row##*$'\t'}" = "$3" ] || return 1
+    fm_janitor_tmux_pane_runs_launch "$3" "$4"
+    return
+  done <<EOF
+$rows
+EOF
+  return 1
 }
 
 fm_janitor_tmux_window_all_panes_shell_only() {  # <target> <meta>

@@ -736,11 +736,13 @@ fm_mp_indexer_pid() {  # <pid>
 # backends that report it (tmux, herdr); nothing for any other backend or when
 # the pane cannot be read, which exempts nothing.
 fm_mp_pane_pid() {  # <meta-file>
-  local meta=$1 target out pid=
+  local meta=$1 target out wid pid=
   target=$(fm_backend_target_of_meta "$meta") || return 0
   case "$(fm_backend_of_meta "$meta")" in
     tmux)
-      pid=$(fm_run_timed "$(fm_mp_limit merge-prune.pane-pid 15)" tmux display-message -p -t "$target" '#{pane_pid}' 2>/dev/null </dev/null) || pid=
+      wid=$(fm_run_timed "$(fm_mp_limit merge-prune.pane-pid 15)" tmux list-windows -t "=${target%%:*}" -F '#{window_id}|#{window_name}' 2>/dev/null </dev/null \
+        | awk -F'|' -v w="${target#*:}" '{ n = substr($0, length($1) + 2) } n == w || $1 == w { c++; id = $1 } END { if (c == 1) print id }') || wid=
+      [ -z "$wid" ] || pid=$(fm_run_timed "$(fm_mp_limit merge-prune.pane-pid 15)" tmux display-message -p -t "$wid" '#{pane_pid}' 2>/dev/null </dev/null) || pid=
       ;;
     herdr)
       # shellcheck disable=SC2016 # The single-quoted bash -c program expands its own positional arguments.

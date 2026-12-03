@@ -571,20 +571,126 @@ test_dotted_task_id_is_released_through_its_pane_id() {
   home=$(j_make_home dotted)
   pair=$(j_git_worktree "$home" p-dot b-dot)
   wt=${pair#*$'\t'}
-  j_mk_task "$home" fix.0 ship idle "done [at=$OLD]: awaiting merge" -- \
-    "project=${pair%%$'\t'*}" "worktree=$wt" "branch=b-dot" "window=fmdot:fm-fix.0"
-  j_spawn_tmux_claude "$home" fix.0 "$wt" 0 0 fmdot
+  j_mk_task "$home" fix.1 ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=$wt" "branch=b-dot" "window=fmdot:fm-fix.1"
+  j_spawn_tmux_claude "$home" fix.1 "$wt" 0 0 fmdot
   out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
-    FM_DATA_OVERRIDE="$home/data" FM_IDLE_JANITOR_ADMISSION=1 "$ROOT/bin/fm-control.sh" fix.0 exit 2>&1) \
+    FM_DATA_OVERRIDE="$home/data" FM_IDLE_JANITOR_ADMISSION=1 "$ROOT/bin/fm-control.sh" fix.1 exit 2>&1) \
     || fail "a dotted task ID must be releasable: $out"
-  j_assert_line "window=fmdot:fm-fix.0" "$home/state/fix.0.janitor-exit" "receipt keeps the recorded window"
+  j_assert_line "window=fmdot:fm-fix.1" "$home/state/fix.1.janitor-exit" "receipt keeps the recorded window"
+  (
+    export PATH="$J_TMUX_SHIM:$PATH"
+    # shellcheck source=bin/fm-session-janitor-lib.sh
+    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    fm_janitor_endpoint_agent_gone tmux "fmdot:fm-fix.1" "$home/state/fix.1.meta"
+  ) || fail "the dotted retained window must read as agent-gone"
   (
     export PATH="$J_TMUX_SHIM:$PATH"
     # shellcheck source=bin/fm-idle-reap-lib.sh
     . "$ROOT/bin/fm-idle-reap-lib.sh"
-    fm_idle_reap_janitor_exited "$home/state" fix.0
+    fm_idle_reap_janitor_exited "$home/state" fix.1
   ) || fail "the released dotted task must read as janitor-exited"
   pass "a dotted task ID is released through its verified pane ID"
+}
+
+test_replaced_tmux_pane_with_a_reused_id_refuses_delivery() {
+  local lab home pair wt out rc=0
+  lab="$TMP_ROOT/tmux-replaced"
+  j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
+  home=$(j_make_home replaced)
+  pair=$(j_git_worktree "$home" p-rp b-rp)
+  wt=${pair#*$'\t'}
+  j_mk_task "$home" t-rp ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=$wt" "branch=b-rp" "window=fmrp:fm-t-rp"
+  j_spawn_tmux_claude "$home" t-rp "$wt" 0 0 fmrp
+  cat > "$lab/hook.sh" <<SH
+#!/usr/bin/env bash
+case " \$* " in *" list-panes -s "*)
+  n=\$(cat "$home/panes.n" 2>/dev/null || echo 0)
+  printf '%s\n' \$((n + 1)) > "$home/panes.n"
+  if [ "\$((n + 1))" = 2 ]; then
+    "$J_REAL_TMUX" -L "$J_TMUX_SOCKET" kill-server
+    "$J_REAL_TMUX" -L "$J_TMUX_SOCKET" new-session -d -s fmrp -n _ctrl -c "$home" -- /bin/sh
+    "$J_REAL_TMUX" -L "$J_TMUX_SOCKET" new-window -d -n fm-t-rp -c "$wt" -- /bin/sh
+  fi ;;
+esac
+SH
+  chmod +x "$lab/hook.sh"
+  out=$(FM_JANITOR_TMUX_HOOK="$lab/hook.sh" PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" \
+    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_IDLE_JANITOR_ADMISSION=1 \
+    "$ROOT/bin/fm-control.sh" t-rp exit 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a replaced pane must refuse delivery: $out"
+  assert_contains "$out" "lost task attribution" "refused for the replaced pane"
+  assert_absent "$home/state/t-rp.control-exit" "no deliberate-exit record written"
+  pass "a pane replaced under the same ID by a restarted tmux server refuses lifecycle input"
+}
+
+test_status_writer_is_held_off_until_the_exit_is_delivered() {
+  local lab home pair wt out rc=0
+  lab="$TMP_ROOT/tmux-status-lock"
+  j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
+  home=$(j_make_home status-lock)
+  pair=$(j_git_worktree "$home" p-sl b-sl)
+  wt=${pair#*$'\t'}
+  j_mk_task "$home" t-sl ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=$wt" "branch=b-sl"
+  j_spawn_tmux_claude "$home" t-sl "$wt" 0 0 fmsl
+  sed -i.bak 's/^window=.*/window=fmsl:fm-t-sl/' "$home/state/t-sl.meta"
+  cat > "$lab/hook.sh" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = capture-pane ] && [ -f "$home/state/t-sl.control-exit" ] && [ ! -f "$home/append.rc" ]; then
+  rc=0
+  "$ROOT/bin/fm-status-append.sh" "$home/state/t-sl.status" "needs-decision [at=$NOW]: late" >/dev/null 2>&1 || rc=\$?
+  printf '%s\n' "\$rc" > "$home/append.rc"
+fi
+SH
+  chmod +x "$lab/hook.sh"
+  out=$(FM_JANITOR_TMUX_HOOK="$lab/hook.sh" PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" \
+    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_IDLE_JANITOR_ADMISSION=1 \
+    "$ROOT/bin/fm-control.sh" t-sl exit 2>&1) || rc=$?
+  expect_code 0 "$rc" "the exit proceeds while the status writer is held off: $out"
+  [ "$(cat "$home/append.rc")" = 75 ] || fail "a status append during delivery must be refused at the lock, got $(cat "$home/append.rc")"
+  assert_not_contains "$(cat "$home/state/t-sl.status")" "needs-decision" "the held-off append wrote nothing"
+  assert_present "$home/state/t-sl.janitor-exit" "the exit was delivered and receipted"
+  pass "a status append is held off by the status-log lock until the exit has been delivered"
+}
+
+test_sidecarless_sqlite_read_fails_closed_when_the_store_changes() {
+  local home pair proj wt db out hook
+  home=$(j_make_home sidecarless)
+  db="$home/.no-mistakes/state.sqlite"
+  mkdir -p "$home/.no-mistakes"
+  hook="$home/pyhook"
+  mkdir -p "$hook"
+  cat > "$hook/sitecustomize.py" <<'PYHOOK'
+import os, sqlite3
+_connect = sqlite3.connect
+def connect(database, *args, **kwargs):
+    conn = _connect(database, *args, **kwargs)
+    if "immutable=1" in str(database):
+        if os.environ.get("FM_TEST_NO_IMMUTABLE"):
+            raise sqlite3.OperationalError("immutable refused")
+        if os.environ.get("FM_TEST_SIDECAR"):
+            open(os.environ["FM_TEST_SIDECAR"], "w").close()
+    return conn
+sqlite3.connect = connect
+PYHOOK
+  pair=$(j_git_worktree "$home" p-sc b-sc)
+  proj=${pair%%$'\t'*} wt=${pair#*$'\t'}
+  j_mk_task "$home" t-sc ship idle "done [at=$OLD]: finished" -- "project=$proj" "worktree=$wt" "branch=b-sc"
+  j_seed_nm_sqlite "$db" /other/repo /other/wt b-sc running NULL 0 "" NULL "" '[{"step":"ci","status":"running"}]'
+
+  out=$(PYTHONPATH="$hook" nm_scan "$home") || fail "control scan failed: $out"
+  j_expect_class "$out" t-sc janitor-exit "an unchanged sidecar-less store is read"
+
+  out=$(PYTHONPATH="$hook" FM_TEST_SIDECAR="$db-wal" nm_scan "$home") || fail "sidecar scan failed: $out"
+  j_expect_class "$out" t-sc janitor-keep "a write-ahead log appearing during the read keeps the task"
+  rm -f "$db-wal"
+
+  : > "$db-journal"
+  out=$(PYTHONPATH="$hook" FM_TEST_NO_IMMUTABLE=1 nm_scan "$home") || fail "journal scan failed: $out"
+  j_expect_class "$out" t-sc janitor-exit "a rollback journal beside the store is never read as immutable"
+  pass "a sidecar-less state.sqlite read is rejected when the store changes and never immutable beside a journal"
 }
 
 test_automatic_herdr_exit_requires_the_recorded_launch_incarnation() {
@@ -610,6 +716,9 @@ test_automatic_herdr_exit_requires_the_recorded_launch_incarnation() {
 }
 
 guards_cases=(
+test_status_writer_is_held_off_until_the_exit_is_delivered
+test_sidecarless_sqlite_read_fails_closed_when_the_store_changes
+test_replaced_tmux_pane_with_a_reused_id_refuses_delivery
 test_status_appended_during_exit_preparation_refuses_before_input
 test_dotted_task_id_is_released_through_its_pane_id
 test_automatic_herdr_exit_requires_the_recorded_launch_incarnation
