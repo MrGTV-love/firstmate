@@ -451,6 +451,7 @@ By default, each outcome requires both the pending board-created request and the
   A later request with the same finding still receives its own dated note.
 
 `reconcile list` is the read-only enumeration of pending requests filed by board answers.
+A request record that is incompatible or does not match its task is listed as `invalid=<reason>` and makes the command exit 1, so an incomplete list is never reported as complete.
 A successful normal answer also retires any pending request, because an answered call has no remaining re-check obligation.
 `withdraw` retires it too, because it releases the captain-kind hold the request was filed against, and a stale request would otherwise let a later `reconcile close` pass for a new call on the same task.
 
