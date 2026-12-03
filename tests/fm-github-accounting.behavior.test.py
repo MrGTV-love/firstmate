@@ -1701,6 +1701,59 @@ runpy.run_path(target,run_name="__main__")
         self.assertTrue(marker.exists())
         self.assertEqual([row["action"] for row in self.records("owner")], ["start", "stop"])
 
+    def test_escaped_nonascii_byte_is_not_a_path_separator_for_caller_classification(self):
+        import runpy
+        process_records = runpy.run_path(str(OWNER))["process_records"]
+        rows = {
+            41: (0, "fixture-escaped", ["/tmp/report M-/gh", "pr"]),
+            42: (0, "fixture-escaped-script", ["/bin/sh", "/tmp/report M-/gh-axi"]),
+            43: (0, "fixture-real", ["/usr/local/bin/gh", "pr"]),
+            44: (0, "fixture-real-script", ["/bin/sh", "/opt/M-/gh-axi"]),
+        }
+        found, _current = process_records(rows, {})
+        self.assertEqual(sorted(item["pid"] for item in found), [43, 44])
+
+    def test_removed_cwd_with_empty_path_entry_does_not_break_system_ps_lookup(self):
+        launcher = self.root / "removed-cwd.py"
+        launcher.write_text('''import os,runpy,sys
+duration=runpy.run_path(sys.argv[1])
+gone=sys.argv[2]
+os.mkdir(gone)
+os.chdir(gone)
+os.rmdir(gone)
+print(duration["_is_system_ps_cached"](os.pathsep+"/bin:/usr/bin"))
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER.with_name("fm-duration.py")),
+                                str(self.root / "gone-cwd")], env=self.env, capture_output=True, text=True,
+                               cwd=str(self.root))
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertIn(reply.stdout.strip(), ("True", "False"))
+
+    def test_foreground_run_keeps_writing_to_the_live_owner_log_after_launch_rotation(self):
+        launcher = self.root / "rotate-before-ownership.py"
+        launcher.write_text('''import os,runpy,sys
+owner=runpy.run_path(sys.argv[1])
+root=owner["private_root"]()
+log=root/"owner.log"
+fd=os.open(log,os.O_WRONLY|os.O_CREAT|os.O_APPEND,0o600)
+os.dup2(fd,2)
+os.close(fd)
+real=owner["ownership"]
+def ownership(*args):
+    os.replace(log,root/"owner.log.old")
+    os.close(os.open(log,os.O_WRONLY|os.O_CREAT,0o600))
+    return real(*args)
+owner["run"].__globals__["ownership"]=ownership
+owner["run"](root,duration=0.2,process_source=lambda:{})
+os.write(2,b"after-run\\n")
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        root = self.state / "github-accounting"
+        self.assertIn("after-run", (root / "owner.log").read_text())
+        self.assertNotIn("after-run", (root / "owner.log.old").read_text())
+
     def test_native_argument_labels_with_whitespace_are_redacted(self):
         import runpy
         safe_argv = runpy.run_path(str(OWNER))["safe_argv"]

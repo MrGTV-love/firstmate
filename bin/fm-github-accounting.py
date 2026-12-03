@@ -155,6 +155,7 @@ WATCHED_CODE_FILES = ("fm-duration.py", "fm-proc-budget-tree.py", "fm-proc-info.
 # Bytes outside these are the only ones vis(3) escaping or whitespace translation changes.
 _PLAIN_ARG_BLOCK = re.compile(rb"[^\x00\x20-\x7e]")
 _PLAIN_COMM = re.compile(rb"[^\x20-\x7e]")
+_ESCAPED_SLASH_SPLIT = re.compile(r"(?<![^/]M-)/")
 _WS_TO_SPACE = bytes.maketrans(b"\t\n\r\x0b\x0c", b"     ")
 SAMPLE_ERRORS = (OSError, subprocess.SubprocessError, RuntimeError)
 CALLER_FIELDS = ("pid", "start", "run_id", "epoch")
@@ -311,6 +312,15 @@ def _trim_owner_log_locked(root):
                 temporary.unlink(missing_ok=True)
     finally:
         os.close(old)
+
+
+def _stderr_is_owner_log(root):
+    try:
+        fd2 = os.fstat(2)
+        current = os.lstat(root / "owner.log")
+    except OSError:
+        return False
+    return stat.S_ISREG(fd2.st_mode) and (current.st_dev, current.st_ino) == (fd2.st_dev, fd2.st_ino)
 
 
 def _reattach_owner_log_if_replaced(root):
@@ -476,7 +486,7 @@ def split_label(value):
 def label(value, split_whitespace):
     if split_whitespace:
         return split_label(value)[0]
-    return Path(value).name
+    return _ESCAPED_SLASH_SPLIT.split(value.rstrip("/"))[-1]
 
 
 def executable(argv, *, split_whitespace=True):
@@ -859,8 +869,13 @@ def quota_result(db, child, stream, began, run_id, timed_out):
 def run(root, duration=None, ready=None, *, process_source=None, expected_digest=None):
     # Root-home execution uses ps; deterministic callers inject the same table
     # shape without changing filtering, ancestry, identity or storage behavior.
-    if ready is not None:
+    reattach_log = ready is not None
+    if reattach_log:
         _reattach_owner_log_if_replaced(root)
+    else:
+        with open_private(root / "owner-log.lock") as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX)
+            reattach_log = _stderr_is_owner_log(root)
     source = process_table_with_source if process_source is None else process_source
     progress = progress_api()
     tree = sibling("fm-proc-budget-tree.py")
@@ -888,7 +903,7 @@ def run(root, duration=None, ready=None, *, process_source=None, expected_digest
     if stale:
         startup_digest = ""
     with redirect_stderr(LockedStderr(sys.stderr)), ownership(root, fcntl.LOCK_EX) as lock:
-        if ready is not None:
+        if reattach_log:
             _reattach_owner_log_if_replaced(root)
         lock.truncate(0)
         db = database(root)

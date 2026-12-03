@@ -3235,7 +3235,10 @@ _SYSTEM_PS_CACHE = {}
 
 
 def _ps_search_stamp(entry):
-    directory = entry or os.path.realpath('.')
+    try:
+        directory = entry or os.path.realpath('.')
+    except OSError:
+        return None, None
     candidate = os.path.join(directory, 'ps')
     try:
         st = os.stat(directory)
