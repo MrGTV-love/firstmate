@@ -69,6 +69,7 @@ _VALID_LAYERS = frozenset({"impossible-by-construction", "machine-check", "runti
 _VALID_DECISIONS = frozenset({"deny", "warn", "allow"})
 _VALID_FAIL_DIRECTIONS = frozenset({"closed", "open"})
 _EVENT_DECISIONS = frozenset({"deny", "warn", "allow", "error", "bypass"})
+FRICTION_CATEGORIES_REGISTRY = frozenset({"teardown_preservation", "pretool_guard", "merge_delivery", "dispatch_control", "lab_harness"})
 _PY_FAST_TOKENS = ("fm-guard:", "fm_refuse", "fm_guard_event", "fm-guard-event.sh", "REFUSED", "GUARDS")
 _OTHER_FAST_TOKENS = ("fm-guard:", "fm_refuse", "fmRefuse", "fm_guard_event", "guardEvent", "fm-guard-event.sh", "REFUSED")
 
@@ -211,39 +212,105 @@ def _runtime_files(cache: _RepoCache, extra_owners: Sequence[str]) -> list[str]:
     return sorted(selected)
 
 
-def _extract_hash_comment_tail(line: str) -> str | None:
-    quote: str | None = None
+def _cfg_code_part(line: str) -> str:
+    quote = ""
+    for idx, ch in enumerate(line):
+        if quote:
+            if quote == '"' and ch == "\\" and idx + 1 < len(line):
+                continue
+            if ch == quote and not (quote == '"' and idx > 0 and line[idx - 1] == "\\"):
+                quote = ""
+        elif ch in "'\"" and (idx == 0 or line[idx - 1] in " \t-:[{,"):
+            quote = ch
+        elif ch == "#" and (idx == 0 or line[idx - 1] in " \t"):
+            return line[:idx]
+    return line
+
+
+def _hash_code_part(line: str, kind: str = "sh") -> str:
+    if kind == "cfg":
+        return _cfg_code_part(line)
+    squote: str | None = None
+    stack: list[list[int] | None] = []
+    word_start = True
     idx, n = 0, len(line)
     while idx < n:
         ch = line[idx]
-        if quote == "'":
+        if squote is not None:
+            if squote == "$'" and ch == "\\" and idx + 1 < n:
+                idx += 2
+                continue
             if ch == "'":
-                quote = None
-        elif quote == '"':
+                squote = None
+                word_start = False
+        elif stack and stack[-1] is None:
             if ch == "\\" and idx + 1 < n:
                 idx += 2
                 continue
             if ch == '"':
-                quote = None
-        else:
-            if ch == "\\" and idx + 1 < n:
+                stack.pop()
+                word_start = False
+            elif ch == "$" and line[idx + 1 : idx + 2] == "(":
+                stack.append([1])
+                word_start = True
                 idx += 2
                 continue
-            if ch in ("'", '"'):
-                quote = ch
-            elif ch == "#" and (idx == 0 or line[idx - 1] in " \t;"):
-                return line[idx + 1 :].strip()
+        else:
+            if ch == "\\" and idx + 1 < n:
+                word_start = False
+                idx += 2
+                continue
+            if ch == "$" and line[idx + 1 : idx + 2] == "'":
+                squote = "$'"
+                word_start = False
+                idx += 2
+                continue
+            if ch == "$" and line[idx + 1 : idx + 2] == "(":
+                stack.append([1])
+                word_start = True
+                idx += 2
+                continue
+            if ch == "'":
+                squote = "'"
+                word_start = False
+            elif ch == '"':
+                stack.append(None)
+                word_start = False
+            elif ch == "#" and word_start:
+                return line[:idx]
+            elif stack and ch == "(":
+                stack[-1][0] += 1  # type: ignore[index]
+                word_start = True
+            elif stack and ch == ")":
+                stack[-1][0] -= 1  # type: ignore[index]
+                if stack[-1][0] == 0:  # type: ignore[index]
+                    stack.pop()
+                word_start = False
+            else:
+                word_start = ch in " \t;|&("
         idx += 1
+    return line
+
+
+def _extract_hash_comment_tail(line: str, kind: str = "sh") -> str | None:
+    code = _hash_code_part(line, kind)
+    if len(code) < len(line):
+        return line[len(code) + 1 :].strip()
     return None
 
 
-def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], list[tuple[str, int]]]:
+def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], list[str], list[tuple[str, int]]]:
     code_lines: list[str] = []
+    call_lines: list[str] = []
     tags: list[tuple[str, int]] = []
     in_block = False
+    template_stack: list[list[int]] = []
+    next_id = 1
     for lineno, raw in enumerate(lines, 1):
         out: list[str] = []
-        quote: str | None = None
+        call: list[tuple[str, int | None]] = []
+        quote: str | None = "`" if template_stack and template_stack[-1][1] == 0 else None
+        multiline: set[int] = {item[0] for item in template_stack}
         idx, n = 0, len(raw)
         while idx < n:
             if in_block:
@@ -254,21 +321,36 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
                 continue
             ch = raw[idx]
             if quote is not None:
-                out.append(ch)
-                if ch == "\\" and idx + 1 < n:
-                    out.append(raw[idx + 1])
+                step = 2 if ch == "\\" and idx + 1 < n else 1
+                if quote == "`" and ch == "$" and raw[idx + 1 : idx + 2] == "{":
+                    out.append("${")
+                    call.append(("${", None))
+                    template_stack[-1][1] = 1
+                    quote = None
                     idx += 2
                     continue
-                if ch == quote:
+                chunk = raw[idx : idx + step]
+                out.append(chunk)
+                call.append((chunk, template_stack[-1][0] if quote == "`" else None))
+                if step == 1 and ch == quote:
+                    if quote == "`":
+                        template_stack.pop()
                     quote = None
-                idx += 1
+                idx += step
                 continue
             if ch in ("'", '"', "`"):
                 quote = ch
                 out.append(ch)
-                idx += 1
+                if ch == "`":
+                    tid = next_id
+                    next_id += 1
+                    template_stack.append([tid, 0])
+                    call.append((ch, tid))
+                else:
+                    call.append((ch, None))
             elif ch == "/" and idx + 1 < n and raw[idx + 1] == "*":
                 in_block, idx = True, idx + 2
+                continue
             elif ch == "/" and idx + 1 < n and raw[idx + 1] == "/":
                 body = raw[idx + 2 :].strip()
                 m = _HASH_TAG_RE.match(body)
@@ -280,9 +362,21 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
                 break
             else:
                 out.append(ch)
+                call.append((ch, None))
+                if template_stack and template_stack[-1][1] > 0:
+                    if ch == "{":
+                        template_stack[-1][1] += 1
+                    elif ch == "}":
+                        template_stack[-1][1] -= 1
+                        if template_stack[-1][1] == 0:
+                            quote = "`"
                 idx += 1
+                continue
+            idx += 1
+        multiline.update(item[0] for item in template_stack)
         code_lines.append("".join(out))
-    return code_lines, tags
+        call_lines.append("".join(c for c, tid in call if tid is None or tid not in multiline))
+    return code_lines, call_lines, tags
 
 
 def _shell_words(text: str) -> list[tuple[str, bool]]:
@@ -379,15 +473,16 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[Emiss
 
     if tree is None:
         for lineno, raw in enumerate(lines, 1):
-            stripped = raw.strip()
-            if not stripped or stripped.startswith("#"):
+            code = _hash_code_part(raw)
+            stripped = code.strip()
+            if not stripped:
                 continue
-            if "REFUSED" in raw:
+            if "REFUSED" in code:
                 for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
-                    for m in rx.finditer(raw):
+                    for m in rx.finditer(code):
                         add(m.group(1), lineno)
-            if "fm_refuse" in raw:
-                for m in re.finditer(r"(?<!def\s)\bfm_refuse(?:_format)?\s*\(\s*(['\"])([a-z0-9][a-z0-9-]*)\1", raw):
+            if "fm_refuse" in code:
+                for m in re.finditer(r"(?<!def\s)\bfm_refuse(?:_format)?\s*\(\s*(['\"])([a-z0-9][a-z0-9-]*)\1", code):
                     add(m.group(2), lineno)
         return sites
 
@@ -483,54 +578,58 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
             sites.append(EmissionSite(gid, rel, lineno, "semantic", lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
 
     if kind == "js":
-        code_lines, tags = _strip_js_comments_and_extract_tags(lines)
+        code_lines, call_lines, tags = _strip_js_comments_and_extract_tags(lines)
         for gid, lineno in tags:
             add(gid, lineno)
         has_writer = "fm-guard-event.sh" in source
-        for lineno, code in enumerate(code_lines, 1):
-            if not code or not any(t in code for t in ("fmRefuse", "fm_refuse", "fm_guard_event", "guardEvent", "REFUSED", "fm-guard-event.sh", "GUARD_EVENT_WRITER")):
-                continue
-            for m in _JS_REFUSE_CALL_RE.finditer(code):
-                add(m.group(2), lineno)
-            for m in _JS_EVENT_CALL_RE.finditer(code):
+        joined = "\n".join(call_lines)
+        if any(t in joined for t in ("fmRefuse", "fm_refuse")):
+            for m in _JS_REFUSE_CALL_RE.finditer(joined):
+                add(m.group(2), joined.count("\n", 0, m.start()) + 1)
+        if any(t in joined for t in ("fm_guard_event", "guardEvent")):
+            for m in _JS_EVENT_CALL_RE.finditer(joined):
                 if m.group(0).lstrip().startswith("fm_guard_event") or has_writer:
-                    add(m.group(2), lineno)
-            for m in _JS_WRITER_ARR_RE.finditer(code):
-                add(m.group(2), lineno)
-            if "REFUSED" in code:
-                for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
-                    for m in rx.finditer(code):
-                        add(m.group(1), lineno)
+                    add(m.group(2), joined.count("\n", 0, m.start()) + 1)
+        if any(t in joined for t in ("fm-guard-event.sh", "GUARD_EVENT_WRITER")):
+            for m in _JS_WRITER_ARR_RE.finditer(joined):
+                add(m.group(2), joined.count("\n", 0, m.start()) + 1)
+        if "REFUSED" in source:
+            for lineno, code in enumerate(code_lines, 1):
+                if "REFUSED" in code:
+                    for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
+                        for m in rx.finditer(code):
+                            add(m.group(1), lineno)
         return sites
 
     for lineno, raw in enumerate(lines, 1):
         if not raw:
             continue
         if kind != "json" and "fm-guard:" in raw:
-            comment = _extract_hash_comment_tail(raw)
+            comment = _extract_hash_comment_tail(raw, kind)
             m = _HASH_TAG_RE.match(comment) if comment else None
             if m:
                 for part in m.group(1).split(","):
                     add(part.strip(), lineno)
         if not any(t in raw for t in ("REFUSED", "fm_refuse", "fm-guard-event.sh", "fm_guard_event")):
             continue
-        stripped = raw.strip()
+        code = raw if kind == "json" else _hash_code_part(raw, kind)
+        stripped = code.strip()
         if not stripped or _is_comment_line(stripped, kind):
             continue
-        if "REFUSED" in raw:
+        if "REFUSED" in code:
             for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
-                for m in rx.finditer(raw):
+                for m in rx.finditer(code):
                     add(m.group(1), lineno)
         if kind == "sh":
-            if "fm_refuse" in raw:
-                for m in _SH_REFUSE_CALL_RE.finditer(raw):
-                    words = _shell_words(raw[m.end() :])
+            if "fm_refuse" in code:
+                for m in _SH_REFUSE_CALL_RE.finditer(code):
+                    words = _shell_words(code[m.end() :])
                     if words and not words[0][1]:
                         add(words[0][0], lineno)
-            if "fm-guard-event.sh" in raw or "fm_guard_event" in raw:
-                for m in _SH_EVENT_CALL_RE.finditer(raw):
-                    if not re.search(r"\b(?:grep|egrep|fgrep|sed|awk)\b", raw[: m.start()]):
-                        words = _shell_words(raw[m.end() :])
+            if "fm-guard-event.sh" in code or "fm_guard_event" in code:
+                for m in _SH_EVENT_CALL_RE.finditer(code):
+                    if not re.search(r"\b(?:grep|egrep|fgrep|sed|awk)\b", code[: m.start()]):
+                        words = _shell_words(code[m.end() :])
                         if len(words) >= 2 and not words[0][1] and (words[1][1] or words[1][0] in _EVENT_DECISIONS):
                             add(words[0][0], lineno)
     return sites
@@ -722,6 +821,23 @@ def audit_guards(
     if len(guards) != guards_count:
         violations.append(Finding("R1", "inventory", "registry guards array contains a non-object entry"))
 
+    raw_reg_schema = registry_obj.get("schema_version", 1)
+    if isinstance(raw_reg_schema, bool) or not isinstance(raw_reg_schema, int) or raw_reg_schema < 1:
+        violations.append(Finding("R1", "inventory", f"registry schema_version '{raw_reg_schema}' must be a positive integer"))
+        reg_schema_version = 1
+    else:
+        reg_schema_version = raw_reg_schema
+    if reg_schema_version >= 2 and "friction_aliases" in registry_obj:
+        aliases_raw = registry_obj.get("friction_aliases")
+        if not isinstance(aliases_raw, dict):
+            violations.append(Finding("R1", "inventory", "friction_aliases must be a JSON object mapping guard id to friction_category"))
+        else:
+            for alias_id, alias_cat in sorted(aliases_raw.items()):
+                if not isinstance(alias_id, str) or not alias_id:
+                    violations.append(Finding("R1", "inventory", "friction_aliases contains an empty guard id"))
+                elif not isinstance(alias_cat, str) or alias_cat not in FRICTION_CATEGORIES_REGISTRY:
+                    violations.append(Finding("R1", alias_id, f"friction_aliases category '{alias_cat}' is not in {sorted(FRICTION_CATEGORIES_REGISTRY)}"))
+
     spec_rel = registry_obj.get("spec")
     if isinstance(spec_rel, str) and spec_rel and not (root_dir / spec_rel).exists():
         registry_missing_count += 1
@@ -797,6 +913,13 @@ def audit_guards(
             violations.append(Finding("R3", gid, "trigger is empty"))
         if decision not in _VALID_DECISIONS:
             violations.append(Finding("R4", gid, f"decision '{decision}' is not deny, warn, or allow"))
+
+        if reg_schema_version >= 2:
+            fcat = entry.get("friction_category")
+            if not isinstance(fcat, str) or not fcat:
+                violations.append(Finding("R1", gid, "friction_category is not declared (required for schema_version >= 2)"))
+            elif fcat not in FRICTION_CATEGORIES_REGISTRY:
+                violations.append(Finding("R1", gid, f"friction_category '{fcat}' is not in {sorted(FRICTION_CATEGORIES_REGISTRY)}"))
 
         if not isinstance(remedy, str) or not remedy:
             violations.append(Finding("R2", gid, "remedy is empty"))
@@ -1052,6 +1175,11 @@ def audit_guards(
     reg_rel = _rel_under_root(root_dir, reg_file) or "docs/guards/registry.json"
     base_proc = _git(root_dir, "show", f"{base_ref}:{reg_rel}")
     touched_ids: set[str] = set()
+    base_reg_schema = 1
+    reg_schema_downgraded = False
+    reg_schema_upgraded = False
+    aliases_changed = False
+    schema_invalid_changed = False
     cmp_ok = base_proc.returncode == 0
     if cmp_ok:
         try:
@@ -1059,6 +1187,16 @@ def audit_guards(
             if not isinstance(b_obj, dict) or not isinstance(b_obj.get("guards"), list):
                 cmp_ok = False
             else:
+                raw_base_sv = b_obj.get("schema_version", 1)
+                if isinstance(raw_base_sv, int) and not isinstance(raw_base_sv, bool):
+                    base_reg_schema = raw_base_sv
+                if reg_schema_version < base_reg_schema:
+                    reg_schema_downgraded = True
+                if base_reg_schema < 2 <= reg_schema_version:
+                    reg_schema_upgraded = True
+                if json.dumps(raw_reg_schema) != json.dumps(raw_base_sv) and (isinstance(raw_reg_schema, bool) or not isinstance(raw_reg_schema, int) or raw_reg_schema < 1):
+                    schema_invalid_changed = True
+                aliases_changed = json.dumps(["friction_aliases" in b_obj, b_obj.get("friction_aliases")], sort_keys=True) != json.dumps(["friction_aliases" in registry_obj, registry_obj.get("friction_aliases")], sort_keys=True)
                 was_map: dict[str, list[str]] = {}
                 now_map: dict[str, list[str]] = {}
                 for row in b_obj["guards"]:
@@ -1077,12 +1215,20 @@ def audit_guards(
         except json.JSONDecodeError:
             cmp_ok = False
 
-    matched_touched = any(f.subject_id in touched_ids for f in unallowlisted)
+    def _is_v2_schema_finding(finding: Finding) -> bool:
+        return "friction_category" in finding.message or "friction_aliases" in finding.message
+
+    matched_touched = reg_schema_downgraded or schema_invalid_changed or any(
+        f.subject_id in touched_ids
+        or (aliases_changed and "friction_aliases" in f.message)
+        or (reg_schema_upgraded and _is_v2_schema_finding(f))
+        for f in unallowlisted
+    )
     if emit_touched_telemetry:
         _emit_touched_event("error" if not cmp_ok else ("deny" if matched_touched else "allow"), cmp_ok, base_ref)
 
-    changed_files = set(_git(root_dir, "diff", "--name-only", base_ref, "--").stdout.splitlines())
-    changed_files.update(_git(root_dir, "ls-files", "--others", "--exclude-standard").stdout.splitlines())
+    changed_files = set(_git(root_dir, "diff", "--name-only", "-z", "--no-renames", base_ref, "--").stdout.split("\0"))
+    changed_files.update(_git(root_dir, "ls-files", "-z", "--others", "--exclude-standard").stdout.split("\0"))
     changed_files.discard("")
 
     guard_refs: dict[str, set[str]] = {}
@@ -1093,11 +1239,48 @@ def audit_guards(
             refs.update(m["file"] for m in (entry.get("sites") or []) if isinstance(m, dict) and isinstance(m.get("file"), str))
             guard_refs[gid] = refs
 
+    base_removed_cache: set[str] | None = None
+
+    def base_removed() -> set[str]:
+        nonlocal base_removed_cache
+        if base_removed_cache is not None:
+            return base_removed_cache
+        now_emitted = {(site.file, site.guard_id) for site in all_semantic_sites}
+        now_guard_ids = {site.guard_id for site in all_semantic_sites}
+        found: set[str] = set()
+        for rel in sorted(changed_files):
+            parts = rel.split("/")
+            if not parts or parts[0] not in _RUNTIME_DIRS or _SKIP_DIRS.intersection(parts[:-1]):
+                continue
+            ext = os.path.splitext(rel)[1].lower()
+            if ext and ext not in _RUNTIME_EXTS:
+                continue
+            proc = _git(root_dir, "show", f"{base_ref}:{rel}")
+            if proc.returncode != 0 or "\x00" in proc.stdout[:4096]:
+                continue
+            b_lines = proc.stdout.split("\n")
+            if not ext and not (b_lines and b_lines[0].startswith("#!")):
+                continue
+            for site in _scan_semantic_file(rel, b_lines, proc.stdout):
+                if (rel, site.guard_id) not in now_emitted and (site.guard_id not in now_guard_ids or (root_dir / rel).exists()):
+                    found.add(site.guard_id)
+        base_removed_cache = found
+        return found
+
     scoped: list[Finding] = []
     if not cmp_ok:
         scoped.append(Finding("R1", "guard-lint-touched-registry", f"touched-registry comparison against '{base_ref}' failed; no touched guard is cleared"))
+    if reg_schema_downgraded:
+        scoped.append(Finding("R1", "inventory", f"registry schema_version downgraded from {base_reg_schema} to {reg_schema_version} against {base_ref}"))
     for f in unallowlisted:
-        if f.rule == "E2" or f.subject_id in touched_ids or (f.rule == "E1" and bool(guard_refs.get(f.subject_id, set()) & changed_files)):
+        if (
+            f.rule == "E2"
+            or f.subject_id in touched_ids
+            or (f.rule == "E1" and (bool(guard_refs.get(f.subject_id, set()) & changed_files) or f.subject_id in base_removed()))
+            or (aliases_changed and "friction_aliases" in f.message)
+            or (reg_schema_upgraded and _is_v2_schema_finding(f))
+            or (schema_invalid_changed and "registry schema_version" in f.message)
+        ):
             scoped.append(f)
 
     allow_rel = _rel_under_root(root_dir, allow_file) or "docs/guards/lint-allowlist.json"
@@ -1119,6 +1302,25 @@ def audit_guards(
     scoped.extend(resurrected_findings)
     ok_t = cmp_ok and not scoped
     return AuditReport(mode, ok_t, 0 if ok_t else 1, guards_count, tuple(scoped), allowlisted_count, (), emissions_by_guard, registrations_count, wired_paths_count, wiring_missing_count, registry_missing_count, retired_count, resurrected_count, inventory)
+
+
+def _confined_target_path(root_dir: Path, rel: str) -> Path | None:
+    if not rel or Path(rel).is_absolute():
+        return None
+    parts = Path(rel).parts
+    if any(p == ".." for p in parts):
+        return None
+    cand = root_dir / rel
+    if cand.is_symlink():
+        return None
+    try:
+        resolved = cand.resolve(strict=True)
+        resolved.relative_to(root_dir)
+    except (OSError, ValueError):
+        return None
+    if resolved == root_dir or not resolved.is_file():
+        return None
+    return resolved
 
 
 def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: bool = False) -> dict[str, int]:
@@ -1158,10 +1360,13 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
                 can_migrate = False
                 break
             hits = _resolve_legacy_marker(cache, m, module_files)
-            if not hits and not existing_sem.get(gid):
+            if not hits:
                 can_migrate = False
                 break
             for h in hits:
+                if _confined_target_path(root_dir, h.file) is None:
+                    can_migrate = False
+                    break
                 flines = cache.lines(h.file)
                 ins = h.line
                 while ins > 1 and flines[ins - 2].rstrip().endswith("\\"):
@@ -1186,14 +1391,20 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
         guards_migrated += 1
 
     if not dry_run:
+        resolved_writes: list[tuple[str, Path, dict[int, list[str]]]] = []
         for rel, lmap in sorted(pending.items()):
+            target = _confined_target_path(root_dir, rel)
+            if target is None:
+                raise ValueError(f"refusing to write auto-tag outside root: {rel}")
+            resolved_writes.append((rel, target, lmap))
+        for rel, target, lmap in resolved_writes:
             orig = list(cache.lines(rel))
             prefix = "//" if _file_kind(rel, orig[0] if orig else "") == "js" else "#"
             for ln in sorted(lmap.keys(), reverse=True):
                 ref = orig[ln - 1]
                 indent = ref[: len(ref) - len(ref.lstrip(" \t"))]
                 orig.insert(ln - 1, f"{indent}{prefix} fm-guard: {', '.join(lmap[ln])}")
-            (root_dir / rel).write_text("\n".join(orig), encoding="utf-8")
+            target.write_text("\n".join(orig), encoding="utf-8")
         reg_file.write_text(json.dumps(registry_obj, indent=2) + "\n", encoding="utf-8")
     return {"guards_migrated": guards_migrated, "tags_inserted": tags_inserted, "files_modified": len(pending)}
 

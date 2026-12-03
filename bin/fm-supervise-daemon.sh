@@ -285,7 +285,7 @@ _daemon_kv_age() {  # <state> <key>
 
 _daemon_kv_touch() {  # <state> <key> [<value>]
   if [ "$#" -ge 3 ]; then
-    _fm_daemon_store timers kv-touch --state "$1" "$2" "$3" >/dev/null
+    printf '%s' "$3" | _fm_daemon_store timers kv-touch --value-stdin --state "$1" "$2" >/dev/null
   else
     _fm_daemon_store timers kv-touch --state "$1" "$2" >/dev/null
   fi
@@ -908,15 +908,14 @@ escalate_flush() {  # <state>
   }
   [ -n "$items_json" ] && [ "$items_json" != "[]" ] || return 0
   buf=$(mktemp "$state/.subsuper-esc-buf.XXXXXX" 2>/dev/null) || return 1
-  max_id=$(python3 - "$buf" 3<<<"$items_json" <<'PY' 2>/dev/null
+  max_id=$(printf '%s' "$items_json" | python3 -c '
 import json, sys
-items = json.loads(open(3, encoding="utf-8", errors="surrogateescape").read() or "[]")
+items = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogateescape") or "[]")
 with open(sys.argv[1], "w", encoding="utf-8", errors="surrogateescape") as fh:
     for r in items:
         fh.write(str(r.get("item", "")) + "\n")
 print(max((int(r.get("id", 0)) for r in items), default=0))
-PY
-) || { rm -f "$buf"; return 1; }
+' "$buf" 2>/dev/null) || { rm -f "$buf"; return 1; }
   if [ ! -s "$buf" ]; then
     rm -f "$buf"
     return 0
@@ -1213,10 +1212,10 @@ inject_wedge_alarm() {  # <state> <age-seconds>
     log "ERROR: away-mode escalation undelivered ${age}s; last delivery failure: ${INJECT_LAST_FAILURE:-not recorded}. Buffer + wake-queue preserved; alarm marker written."
   fi
   items_json=$(_fm_daemon_store timers away --readonly --state "$state" escalate-prepare-flush 2>/dev/null || echo '[]')
-  wedge_body=$(python3 - "$age" "$(date '+%Y-%m-%dT%H:%M:%S%z')" "${INJECT_LAST_FAILURE:-not recorded}" 3<<<"$items_json" <<'PY' 2>/dev/null || true
+  wedge_body=$(printf '%s' "$items_json" | python3 -c '
 import json, sys
 age, ts, last_fail = sys.argv[1:4]
-raw = open(3, encoding="utf-8", errors="surrogateescape").read()
+raw = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
 lines = [
     f"fm away-mode inject WEDGED: {age}s undelivered as of {ts}",
     f"Last delivery failure: {last_fail}",
@@ -1225,8 +1224,7 @@ lines = [
 for r in json.loads(raw or "[]"):
     lines.append(str(r.get("item", "")))
 print("\n".join(lines))
-PY
-)
+' "$age" "$(date '+%Y-%m-%dT%H:%M:%S%z')" "${INJECT_LAST_FAILURE:-not recorded}" 2>/dev/null || true)
   _daemon_kv_touch "$state" subsuper_inject_wedged "${wedge_body:-fm away-mode inject WEDGED}" >/dev/null 2>&1 || true
   target="${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}"
   backend="${FM_SUPERVISOR_BACKEND:-$FM_SUPERVISOR_BACKEND_DEFAULT}"
@@ -1252,15 +1250,15 @@ _escalation_oldest_age() {  # <state> -> seconds since oldest buffered escalatio
   json=$(_fm_daemon_store timers away --readonly --state "$1" escalate-prepare-flush 2>/dev/null || echo '[]')
   [ -n "$json" ] && [ "$json" != "[]" ] || { echo 999999; return; }
   now=$(_now)
-  python3 - "$json" "$now" <<'PY' 2>/dev/null || echo 999999
+  printf '%s' "$json" | python3 -c '
 import json, sys
-items = json.loads(sys.argv[1] or "[]")
-now = int(sys.argv[2])
+items = json.loads(sys.stdin.read() or "[]")
+now = int(sys.argv[1])
 if not items:
     print(999999)
 else:
     print(now - int(items[0].get("created_at", now)))
-PY
+' "$now" 2>/dev/null || echo 999999
 }
 
 _escalations_present() {  # <state>
@@ -1303,13 +1301,14 @@ housekeeping() {  # <state>
   fi
 
   pause_all_json=$(_fm_daemon_store timers away --readonly --state "$state" pause-all 2>/dev/null || echo '{}')
-  stale_list=$(python3 - 3<<<"$pause_all_json" <<'PY' 2>/dev/null || true
-import json
-for k, r in sorted((json.loads(open(3, encoding="utf-8").read() or "{}")).items()):
+  stale_list=$(printf '%s' "$pause_all_json" | python3 -c '
+import json, sys
+for k, r in sorted((json.loads(sys.stdin.read() or "{}")).items()):
     if r.get("stale_since") is not None:
-        print(f"{k}\x1f{r['stale_since']}\x1f{'' if r.get('paused_since') is None else r['paused_since']}\x1f{'' if r.get('pause_until_due') is None else r['pause_until_due']}")
-PY
-)
+        ps = "" if r.get("paused_since") is None else str(r["paused_since"])
+        pu = "" if r.get("pause_until_due") is None else str(r["pause_until_due"])
+        print("\x1f".join((str(k), str(r["stale_since"]), ps, pu)))
+' 2>/dev/null || true)
   # (2) stale persistence recheck
   while IFS=$'\037' read -r key s_val p_val u_val; do
     [ -n "$key" ] || continue
@@ -1340,13 +1339,14 @@ EOF
 
   # (2b) pause re-surface recheck.
   pause_all_json=$(_fm_daemon_store timers away --readonly --state "$state" pause-all 2>/dev/null || echo '{}')
-  paused_list=$(python3 - 3<<<"$pause_all_json" <<'PY' 2>/dev/null || true
-import json
-for k, r in sorted((json.loads(open(3, encoding="utf-8").read() or "{}")).items()):
+  paused_list=$(printf '%s' "$pause_all_json" | python3 -c '
+import json, sys
+for k, r in sorted((json.loads(sys.stdin.read() or "{}")).items()):
     if r.get("paused_since") is not None:
-        print(f"{k}\x1f{'' if r.get('stale_since') is None else r['stale_since']}\x1f{r['paused_since']}\x1f{'' if r.get('pause_until_due') is None else r['pause_until_due']}")
-PY
-)
+        ss = "" if r.get("stale_since") is None else str(r["stale_since"])
+        pu = "" if r.get("pause_until_due") is None else str(r["pause_until_due"])
+        print("\x1f".join((str(k), ss, str(r["paused_since"]), pu)))
+' 2>/dev/null || true)
   pause_secs=${FM_PAUSE_RESURFACE_SECS:-$FM_PAUSE_RESURFACE_SECS_DEFAULT}
   while IFS=$'\037' read -r key s_val p_val u_val; do
     [ -n "$key" ] || continue

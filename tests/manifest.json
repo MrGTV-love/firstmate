@@ -3050,6 +3050,20 @@
       "portable_parallel_sublane": null,
       "extra_triggers": []
     },
+    "tests/fm-secondmate-registry.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 5000,
+      "lint_weight_ms": 1500,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-secondmate-registry-lib.sh",
+        "bin/fm-home-seed.sh",
+        "bin/fm-remote-home-seed.sh",
+        "bin/fm-bootstrap.sh",
+        "bin/fm-teardown.sh"
+      ]
+    },
     "tests/fm-secondmate-restart.test.sh": {
       "family": "secondmate",
       "weight_ms": 90141,
@@ -3941,6 +3955,14 @@
       "family": "pure-contract-unit",
       "weight_ms": 5234,
       "lint_weight_ms": 917,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-test-manifests.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": null,
+      "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
       "extra_triggers": []

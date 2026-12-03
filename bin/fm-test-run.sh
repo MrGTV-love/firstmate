@@ -473,6 +473,7 @@ ITEM_EXPECTED=()
 CONCURRENT_SCRIPTS=()
 SERIAL_TAIL_SCRIPTS=()
 CONCURRENT_PHASE_BREAK=__fm_test_concurrent_phase_break__
+CONCURRENT_PHASE_BREAK_PREFIX=__fm_test_concurrent_phase_break__:
 PLAN_STATUS=ok
 PLAN_DETAIL=
 
@@ -572,7 +573,15 @@ else
         log "$f1"
         ;;
       BATCH)
-        [ "$f1" = "100" ] || CONCURRENT_SCRIPTS+=("$CONCURRENT_PHASE_BREAK$f3")
+        # f1=phase f2=family f3=batch_jobs
+        if [ "$f1" != "100" ]; then
+          batch_jobs=$f3
+          case "$batch_jobs" in
+            ''|*[!0-9]*|0) batch_jobs=$JOBS ;;
+          esac
+          [ "$batch_jobs" -le "$JOBS" ] || batch_jobs=$JOBS
+          CONCURRENT_SCRIPTS+=("${CONCURRENT_PHASE_BREAK_PREFIX}${batch_jobs}")
+        fi
         ;;
       ITEM)
         # f1=phase f2=path f3=basename f4=family f5=weight_ms f6=expected_gate_skip
@@ -1080,18 +1089,29 @@ else
     done
   }
 
+  batch_limit=$JOBS
   for script in "${CONCURRENT_SCRIPTS[@]+"${CONCURRENT_SCRIPTS[@]}"}"; do
     case "$script" in
-      "$CONCURRENT_PHASE_BREAK"*)
+      "$CONCURRENT_PHASE_BREAK_PREFIX"*)
         while [ "$active_workers" -gt 0 ]; do
           wait_one_completed_job_worker
         done
-        batch_jobs=${script#"$CONCURRENT_PHASE_BREAK"}
-        [ "$batch_jobs" -le "$JOBS" ] || batch_jobs=$JOBS
+        batch_limit=${script#"$CONCURRENT_PHASE_BREAK_PREFIX"}
+        case "$batch_limit" in
+          ''|*[!0-9]*|0) batch_limit=$JOBS ;;
+        esac
+        [ "$batch_limit" -le "$JOBS" ] || batch_limit=$JOBS
+        continue
+        ;;
+      "$CONCURRENT_PHASE_BREAK")
+        while [ "$active_workers" -gt 0 ]; do
+          wait_one_completed_job_worker
+        done
+        batch_limit=$JOBS
         continue
         ;;
     esac
-    while [ "$active_workers" -ge "$batch_jobs" ]; do
+    while [ "$active_workers" -ge "$batch_limit" ]; do
       wait_one_completed_job_worker
     done
     worker_n=$((worker_n + 1))

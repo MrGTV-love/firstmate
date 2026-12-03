@@ -141,7 +141,7 @@ The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
 
 [`tests/test_fm_test_scheduler.py`](../tests/test_fm_test_scheduler.py), in `test_live_validate_coverage_passes`, requires every parallel member to have a hint and the modeled makespan to fit within the configured parallel budget, which `bin/fm-test-run.sh --check-coverage` also refuses to exceed.
 These checks do not detect a script outgrowing an existing hint or establish measured job headroom.
-Refresh the parallel members' `weight_ms` in `tests/manifest.json` with the slowest completed `duration_ms` per script from several green CI runs' `fm-test-timing-portable-parallel-*` artifacts whenever the parallel set gains scripts or a member grows materially.
+Refresh the parallel members' `weight_ms` in `tests/manifest.json` with `bin/fm-refresh-test-hints.sh`, whose header owns the sample rules, from several green CI runs' `fm-test-timing-portable-parallel-*` artifacts whenever the parallel set gains scripts or a member grows materially.
 These lanes run three abreast, so a concurrent artifact records each script's wall time under contention rather than its own cost.
 From 2026-10-24 the hint stores that measured wall directly and `effective_jobs` equals the job count, so the model packs three effective bins and applies no second contention factor.
 The earlier serial-era samples with two effective bins were retired because they under-predicted a real lane by 24 percent (run 40121241146); the 2026-10-22 refresh below is history.
@@ -363,11 +363,11 @@ Membership is derived from each entry's family rather than enumerated, and `--ch
 
 `portable-family-parallel` holds the remaining scripts of the `concurrent_safe` families, each admitted by a family proof in [fm-test-isolation-proof.md](fm-test-isolation-proof.md#family-concurrency-proofs).
 The CI job `tests-portable-family-parallel` splits that lane into `portable-family-parallel-<k>of<n>` shards and runs each shard with `--jobs 3`.
-`tests/manifest.json` stores the measured three-abreast durations for those scripts in `weight_ms` (first populated on 2026-11-28 from green run [46192544400](https://github.com/MrGTV-love/firstmate/actions/runs/46192544400)).
-Because `bin/fm-test-run.sh` executes distinct families in separate concurrent phases, `bin/fm_test_scheduler.py` uses family-pure slice allocation whenever the configured shard count is at least the number of non-empty concurrent-safe families: each family receives one or more dedicated shards proportional to its measured three-abreast weight, and its scripts are LPT-packed across only those shards so no runner pays cross-family serial barriers.
+`tests/manifest.json` stores the measured three-abreast durations for those scripts in each entry's `weight_ms` field (first populated on 2026-11-28 from green run [46192544400](https://github.com/MrGTV-love/firstmate/actions/runs/46192544400)).
+Because `bin/fm-test-run.sh` executes distinct families in separate concurrent phases, `bin/fm_test_scheduler.py` uses family-pure slice allocation whenever `lanes.portable_family_parallel.shards` is at least the number of non-empty concurrent-safe families: each family receives one or more dedicated shards proportional to its measured three-abreast weight, and its scripts are LPT-packed across only those shards so no runner pays cross-family serial barriers.
 On the run 46192544400 measurements across eight shards (`pr-forge`: 2, `watcher-wake-lock`: 2, `standalone`: 1, `secondmate`: 1, `pure-contract-unit`: 1, `session-bootstrap`: 1), family-pure allocation drops the slowest shard's modeled three-abreast makespan from 40.7 minutes (mixed families) to 20.1 minutes with zero additional runners.
-Refresh those `weight_ms` values using the same `fm-test-timing-aggregate.json` extraction as the [serial refresh](#portable-serial-ci-shards), filtering `lane_selection` on `portable-family-parallel-` and retaining the slowest successful (`exit == 0`) `duration_ms` per script across green runs.
-The real-Herdr `weight_ms` values were refreshed from the same green run's `fm-test-timing-herdr-1` through `fm-test-timing-herdr-3` artifacts (19 scripts across 3 shards at 11.9 to 12.3 minutes).
+Refresh `weight_ms` hints in `tests/manifest.json` with the [serial refresh](#portable-serial-ci-shards) script.
+Real-Herdr `weight_ms` hints in `tests/manifest.json` were refreshed from the same green run's `fm-test-timing-herdr-1` through `fm-test-timing-herdr-3` artifacts (19 scripts across 3 shards at 11.9 to 12.3 minutes).
 
 ## Portable serial CI shards
 
@@ -376,7 +376,7 @@ On [PR 1495](https://github.com/kunchenguid/firstmate/pull/1495), its main step 
 `portable-serial-<k>of<n>` splits it across `n` separate CI runners.
 Each shard is still strictly serial in itself, and separate runners mean no two of these stateful scripts ever share a machine, so the split needs no concurrency isolation proof.
 
-`bin/fm-test-run.sh` owns `n` and refuses any lane whose `of<n>` disagrees with it.
+`tests/manifest.json` (`lanes.portable_serial.shards`) owns `n` and `bin/fm-test-run.sh` refuses any lane whose `of<n>` disagrees with it.
 `.github/workflows/ci.yml` derives the same `n` from `strategy.job-total` rather than a literal, so changing the shard count in either file without the other fails the lane loudly instead of leaving part of the required suite unrun.
 
 Assignment is longest-processing-time bin packing over the per-script `weight_ms` duration hints in `tests/manifest.json`.
@@ -388,7 +388,7 @@ An unfinished or failed invocation is not a healthy duration sample.
 On 2026-10-07, 32 previously missing hints were added from successful completed per-script records in the portable-serial timing artifacts of [run 37619080376](https://github.com/MrGTV-love/firstmate/actions/runs/37619080376).
 That run was not green: its successful records supplement the retained baseline, while failed and unfinished invocations supply no hints.
 Capability skips measure only the portable gate path, not the opt-in live scenario.
-A script with no hint gets the conservative `lanes.portable_serial.default_weight_ms` default.
+A script with no `weight_ms` hint gets the conservative `lanes.portable_serial.default_weight_ms` default.
 Hints only affect balance: the coverage guard keeps the partition complete and disjoint whatever they say, so a stale hint costs a slower shard rather than lost coverage.
 [`tests/test_fm_test_scheduler.py`](../tests/test_fm_test_scheduler.py), in `test_live_lanes_partition_corpus_disjointly`, requires the parallel lanes and every family-parallel, serial, and real-Herdr shard to be non-empty, disjoint, and together equal to `tests/*.test.sh`.
 Balance is still worth keeping current, because enough unmeasured scripts let one shard carry more than twice another shard's real work and reach the job cap while another runner sits idle.
@@ -436,17 +436,8 @@ Even so, maxima from five runs do not establish a P95 or guarantee future headro
 Job timeouts remain hang tripwires under the policy in [Timeouts](#timeouts) below; they are not the desired healthy duration.
 `tests/fm-ci-workflow.test.sh` compares the parsed CI matrix to the executable runner lanes, and the runner rejects parallel `--jobs` on a serial lane even when that shard has only one member.
 
-Refresh the CI-derived hints by downloading the per-shard timing artifacts from several green CI runs and updating each entry's `weight_ms` field in `tests/manifest.json` with the slowest measured `duration_ms` per `path`:
-
-```sh
-for run in <run-id> <run-id> <run-id>; do
-  gh-axi run download "$run" -R kunchenguid/firstmate --dir "/tmp/fm-serial/$run"
-done
-jq -r '.scripts[] | select(.exit == 0) | [.path, .duration_ms] | @tsv' /tmp/fm-serial/*/fm-test-timing-portable-serial-*/*.json \
-  | awk -F'\t' '$2 > m[$1] { m[$1] = $2 } END { for (p in m) print p, m[p] }' \
-  | LC_ALL=C sort
-bin/fm-test-run.sh --check-coverage
-```
+Refresh the CI-derived hints from several green CI runs with [`bin/fm-refresh-test-hints.sh`](../bin/fm-refresh-test-hints.sh), whose header owns the invocation and sample rules.
+[`refresh-test-hints.yml`](../.github/workflows/refresh-test-hints.yml) runs it daily or on demand and uploads the candidate manifest as an artifact without committing it.
 
 A timed-out shard may upload no artifact, so include a complete green run or the slowest scripts go unmeasured in exactly the shard that needs them most.
 Completed shards from a partial run can supplement that complete baseline, but never treat missing tail scripts or the timeout duration as successful samples.

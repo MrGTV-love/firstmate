@@ -53,6 +53,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-herdr-ci-cleanup.sh` | Snapshot and tear down only job-owned `fm-lab-*` sessions in the Herdr CI lane       |
 | `fm-test-run.sh`         | Behavior-test runner: bounded concurrent execution, budgets, and timing markers over the plan `fm_test_scheduler.py` computes; refuses to execute in the repository primary checkout when `FM_TASK_ID` marks a task worker |
 | `fm_test_scheduler.py`   | Selection, portable lanes, changed-file dependency scan, coverage guard, lint partitioning, and timing/JSON reports computed from `tests/manifest.json`, behind `fm-test-run.sh` and `fm-lint.sh` |
+| [`fm-refresh-test-hints.sh`](../bin/fm-refresh-test-hints.sh) | Refresh `weight_ms` hints in `tests/manifest.json` from green CI timing artifacts, then rerun the coverage guard; its header owns the flags and sample rules |
 | [`fm-test-reap-orphans.sh`](../bin/fm-test-reap-orphans.sh) | Reap processes provably owned by an ended lab or test run; its header owns the safety contract |
 | [`fm-scratch-legacy-reap.sh`](../bin/fm-scratch-legacy-reap.sh) | One-time removal of old unowned scratch entries from before `fm-scratch-lib.sh` in the directory named by the required `--tmpdir`; dry run unless `--apply` |
 | `fm-test-isolation-proof.sh` | Concurrent isolation harness over the proven-isolated set that `tests/manifest.json` declares |
@@ -72,7 +73,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | [`fm-drift-check.sh`](../bin/fm-drift-check.sh) | Read-only repository drift audit for primary-checkout state, local branches too far ahead or stale without an origin ref, and stray or prunable worktrees; its header owns the flags |
 | [`fm-main-checkout-hook.sh`](../bin/fm-main-checkout-hook.sh) | Opt-in Git `pre-commit` and `pre-merge-commit` guard blocking direct commits or merges in the primary checkout while permitting linked worktrees; its header owns `install`, `remove`, `status`, and the override |
 | [`fm_guard_audit.py`](../bin/fm_guard_audit.py) | Unified in-process validator for `docs/guards/registry.json` rules R1-R9, semantic and legacy live emission sites (`E1`/`E2`), harness hook wiring (`W1`), retired-guard non-resurrection (`X1`), and the shrink-only allowlist ratchet ([spec](guard-spec.md)) |
-| [`fm-refuse-lib.sh`](../bin/fm-refuse-lib.sh) | Zero-fork lightweight semantic guard refusal formatter (`fm_refuse <id> <msg> [remedy]`) and `fm-friction.v1` envelope publisher for Bash |
+| [`fm-refuse-lib.sh`](../bin/fm-refuse-lib.sh) | Zero-fork lightweight semantic guard refusal formatter (`fm_refuse <id> <msg> [remedy]`) and `fm-friction.v1.1` envelope publisher for Bash |
 | [`fm_refuse.py`](../bin/fm_refuse.py) | Semantic guard refusal formatting helper for Python runtime modules |
 | [`fm_refuse.mjs`](../bin/fm_refuse.mjs) | Semantic guard refusal formatting helper for Node ESM runtime modules |
 | `fm-guard-event.sh`      | Append one guard decision event per call, never influencing the decision it records |

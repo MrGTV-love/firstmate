@@ -34,7 +34,7 @@ Readers must ignore members and events they do not recognize, so later versions 
 | `task.status`      | `state`, `key`, `text`                         | A complete, nonblank line in the task's status log is captured. |
 | `task.status.skipped` | `bytes`                                     | A status log grew by more than 4 MiB or more than 256 lines since the last capture, so the capture took only its last whole lines. `bytes` is how much it skipped ([`configuration.md`](configuration.md#status-log-size-bounds-fm_status_cap_bytes) owns the bounds). |
 | `task.pr_ready`    | `pr`                                           | Firstmate records the task's PR as ready for review. |
-| `task.merged`      | `via` (`"pr"` or `"local"`), plus `pr` when `via` is `"pr"` | The task's PR merge is recorded, or its local-only branch landed. |
+| `task.merged`      | `via` (`"pr"` or `"local"`), plus `pr` when `via` is `"pr"`, or `project`, `branch`, and `commit` when `via` is `"local"` | The task's PR merge is recorded, or its local-only branch landed. |
 | `task.cleaned_up`  | none                                           | The task's worker and local copy were removed. |
 | `task.filed`       | `at`, `repo`, `kind`, `priority`               | `bin/fm-tasks-axi.sh add` or `bin/fm-captain-hold.sh hold` created a backlog item. |
 | `task.closed`      | `at`, `evidence`, `pr`                         | A task's backlog item moved to Done on proof of its deliverable, through `bin/fm-teardown.sh`, the next session start's replay of a close teardown recorded, `bin/fm-tasks-axi.sh done`, or `bin/fm-captain-hold.sh` closing a captain-held item that teardown had kept open. |
@@ -44,6 +44,10 @@ Readers must ignore members and events they do not recognize, so later versions 
 
 `task.pr_ready` members: `pr` is the PR's full URL.
 It is written each time firstmate records a PR for the task, so registering a replacement PR, or the same PR again, writes another record; recording the PR again as part of merging it writes none.
+
+`task.merged` members: when `via` is `"pr"`, `pr` is the merged PR's full URL.
+When `via` is `"local"`, `project` is the absolute project directory path (or `null`), `branch` is the merged ship branch name (or `null`), and `commit` is the full 40-hex SHA-1 or 64-hex SHA-256 hash of the default branch tip, read immediately after the fast-forward while the merge lock is still held (or `null` when absent or invalid).
+These additive local-landing members keep `v` at `1` under the open-extensible record contract above so existing readers ignore members they do not recognize.
 
 `task.status` members: `state` is the status line's leading word, such as `working`, `needs-decision`, `blocked`, `paused`, `done`, `failed`, or `resolved`, or `null` when the line has none.
 `key` is the line's `[key=...]` decision key, or `null`.

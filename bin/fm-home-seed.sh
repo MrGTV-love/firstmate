@@ -567,6 +567,7 @@ SEED_HOME_BACKED_UP=0
 SEED_BACKUP_DIR=
 SEED_CREATED_PROJECTS_FILE=
 SEED_PARENT_REG_EXISTED=0
+SEED_REG_MODIFIED=0
 SEED_PARENT_BRIEF=
 SEED_PARENT_BRIEF_CREATED=0
 SEED_PARENT_BRIEF_DIR_CREATED=0
@@ -702,6 +703,10 @@ seed_rollback() {
 
   if [ -n "${SEED_BACKUP_DIR:-}" ]; then
     restore_seed_file "$SEED_PARENT_REG_EXISTED" "$SEED_BACKUP_DIR/parent-secondmates.md" "$REG"
+    if [ "${SEED_REG_MODIFIED:-0}" = 1 ]; then
+      secondmate_registry_sync_manifest "$REG" "$STATE" \
+        || printf 'error: homes manifest was not restored after rollback (rerun bin/fm-bootstrap.sh): %s\n' "$SECONDMATE_REGISTRY_ERROR" >&2
+    fi
     rm -rf -- "$SEED_BACKUP_DIR" 2>/dev/null || true
   fi
 }
@@ -800,6 +805,7 @@ write_registry() {
     : > "$tmp"
   fi
   printf -- '- %s - %s (home: %s; scope: %s; projects: %s; added %s)\n' "$id" "$summary" "$home" "$scope" "$projects_csv" "$today" >> "$tmp"
+  SEED_REG_MODIFIED=1
   mv "$tmp" "$REG"
 }
 
@@ -913,6 +919,7 @@ seed_home() {
   SEED_CREATED_PROJECTS_FILE="$SEED_BACKUP_DIR/created-projects"
   : > "$SEED_CREATED_PROJECTS_FILE"
   SEED_PARENT_REG_EXISTED=0
+  SEED_REG_MODIFIED=0
   SEED_PARENT_BRIEF="$DATA/$id/brief.md"
   SEED_PARENT_BRIEF_CREATED=0
   SEED_PARENT_BRIEF_DIR_CREATED=0
@@ -1030,6 +1037,10 @@ seed_home() {
   mv -f -- "$home/$SUB_HOME_MARKER.tmp.$$" "$home/$SUB_HOME_MARKER"
   write_registry "$id" "$home" "$projects_csv" "$SEED_PARENT_BRIEF"
   validate_registry
+  secondmate_registry_sync_manifest "$REG" "$STATE" || {
+    printf 'error: %s\n' "$SECONDMATE_REGISTRY_ERROR" >&2
+    return 1
+  }
   SEED_COMMITTED=1
   seed_treehouse_project_lock_release
   seed_registry_lock_release

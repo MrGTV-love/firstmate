@@ -471,6 +471,7 @@ def start_guard_for_fds(
     token_dir: Path | str | None = None,
     source: str = "host",
     parent_owns_fds: bool = True,
+    held: int | None = None,
 ) -> GuardHandle:
     fault = _test_fault()
     if fault == "guard-fail":
@@ -521,7 +522,7 @@ def start_guard_for_fds(
     return GuardHandle(
         child,
         write_fd,
-        held=len(fds),
+        held=held if held is not None else len(fds),
         source=source,
         parent_fds=list(fds) if not parent_owns_fds else [],
         token_dir=Path(tokens_str) if tokens_str else None,
@@ -617,6 +618,7 @@ def start_guard(
             token_dir=tok_dir,
             source=source,
             parent_owns_fds=False,
+            held=passes,
         )
     except BaseException:
         release_fds(fds)
@@ -838,7 +840,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     guard: GuardHandle | None = None
     try:
         tokens_dir = make_tokens_dir()
-        guard = start_guard_for_fds(held_fds, token_dir=tokens_dir, source="host")
+        guard = start_guard_for_fds(held_fds, token_dir=tokens_dir, source="host", held=passes)
     except OSError as exc:
         release_fds(held_fds)
         drop_tokens_dir(tokens_dir)

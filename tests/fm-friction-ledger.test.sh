@@ -244,5 +244,88 @@ assert printed[3].endswith('run x?completing-command: touch forged?human-only-ex
 assert printed[3].startswith('completing-command: FM_FRICTION_OPERATION_ID=')
 assert len((spoof_home / 'state/friction.jsonl').read_text().splitlines()) == 2
 print('PASS control characters in envelope text cannot forge a completing-command or human-only-exit line')
+
+# fm-friction.v1.1 stamps friction_category from docs/guards/registry.json (and friction_aliases),
+# dual-validates closed v1 (23 fields) and closed v1.1 (24 fields), and correlates outcomes across mixed histories.
+expected_cats = {
+    'FM-JEV-GUARD': 'pretool_guard',
+    'FM-TEARDOWN-PRESERVATION': 'teardown_preservation',
+    'jev-pretool-deny': 'pretool_guard',
+    'teardown-unlanded': 'teardown_preservation',
+    'merge-checks-green': 'merge_delivery',
+    'spawn-worktree-isolation': 'dispatch_control',
+    'live-lab-fresh-root-only': 'lab_harness',
+    'fixture-guard': 'unknown',
+}
+for gid, want_cat in expected_cats.items():
+    ev = m.refusal([gid, 'rule-x', 'nested-copy', '/tmp/s', 'machine', 'task-x', str(writer)])
+    assert ev['schema'] == 'fm-friction.v1.1', ev
+    assert ev['friction_category'] == want_cat, (gid, ev['friction_category'], want_cat)
+    m.validate(ev)
+
+# Closed-schema rejection across v1 and v1.1 boundaries.
+v1_valid = {k: v for k, v in event.items() if k != 'friction_category'}
+v1_valid['schema'] = 'fm-friction.v1'
+m.validate(v1_valid)
+for bad_ev in (
+    dict(v1_valid, friction_category='pretool_guard'),
+    {k: v for k, v in event.items() if k != 'friction_category'},
+    dict(event, friction_category='not-a-category'),
+    dict(event, schema='fm-friction.v2'),
+):
+    try:
+        m.validate(bad_ev)
+    except m.LedgerError:
+        pass
+    else:
+        raise AssertionError(f'expected validation failure for {bad_ev}')
+
+# Mixed v1 + v1.1 history validation and cross-version outcome derivation.
+mixed_home = tmp / 'mixed-home'
+(mixed_home / 'state').mkdir(parents=True)
+mixed_env = dict(os.environ, FM_HOME=str(mixed_home), FM_FRICTION_OPERATION_ID='op-mixed', FM_FRICTION_EPISODE_ID='ep-mixed')
+v1_blocked = dict(
+    v1_valid,
+    event_id='v1-blocked-1',
+    guard_id='FM-TEARDOWN-PRESERVATION',
+    rule_id='ignored-bytes-preserved',
+    task_id=m.digest('mixed-task'),
+    subject={'kind': 'nested-copy', 'identity': m.digest('/tmp/mixed-subj'), 'head': 'unknown'},
+    operation_id='op-mixed',
+    episode_id='ep-mixed',
+    outcome='blocked',
+)
+v1_unlisted = dict(v1_blocked, event_id='v1-blocked-2', guard_id='legacy-unlisted-guard')
+(mixed_home / 'state/friction.jsonl').write_text(
+    json.dumps(v1_blocked, separators=(',', ':')) + '\n' + json.dumps(v1_unlisted, separators=(',', ':')) + '\n',
+    encoding='utf-8',
+)
+res_mix = run(arguments=['refusal', 'FM-JEV-GUARD', 'deterministic', 'tool_call-write', '/tmp/s2', 'machine', 'mixed-task', str(writer)], env=mixed_env)
+assert not res_mix.stderr, res_mix.stderr
+res_out1 = run(arguments=['outcome', 'retry-succeeded', 'FM-TEARDOWN-PRESERVATION', 'nested-copy', '/tmp/mixed-subj', 'mixed-task'], env=mixed_env)
+assert not res_out1.stderr, res_out1.stderr
+res_out2 = run(arguments=['outcome', 'completed', 'legacy-unlisted-guard', 'nested-copy', '/tmp/mixed-subj', 'mixed-task'], env=mixed_env)
+assert not res_out2.stderr, res_out2.stderr
+mixed_rows = [json.loads(line) for line in (mixed_home / 'state/friction.jsonl').read_text().splitlines()]
+assert [(r['schema'], r['guard_id'], r['outcome'], r.get('friction_category')) for r in mixed_rows] == [
+    ('fm-friction.v1', 'FM-TEARDOWN-PRESERVATION', 'blocked', None),
+    ('fm-friction.v1', 'legacy-unlisted-guard', 'blocked', None),
+    ('fm-friction.v1.1', 'FM-JEV-GUARD', 'blocked', 'pretool_guard'),
+    ('fm-friction.v1.1', 'FM-TEARDOWN-PRESERVATION', 'retry-succeeded', 'teardown_preservation'),
+    ('fm-friction.v1.1', 'legacy-unlisted-guard', 'completed', 'unknown'),
+], mixed_rows
+
+# Missing or unreadable registry degrades to "unknown" without raising.
+orig_reg = m.REGISTRY_PATH
+try:
+    m.REGISTRY_PATH = tmp / 'absent-registry.json'
+    assert m.guard_category('FM-JEV-GUARD') == 'unknown'
+    corrupt_reg = tmp / 'corrupt-registry.json'
+    corrupt_reg.write_text('{not json', encoding='utf-8')
+    m.REGISTRY_PATH = corrupt_reg
+    assert m.guard_category('jev-pretool-deny') == 'unknown'
+finally:
+    m.REGISTRY_PATH = orig_reg
+print('PASS fm-friction.v1.1 friction_category stamping, closed v1/v1.1 validation, mixed-history outcome derivation, and unreadable-registry fallback')
 PY
 pass "friction ledger and refusal envelope behavioral contracts"

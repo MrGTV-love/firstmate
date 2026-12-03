@@ -65,6 +65,7 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   pipeline-spend.jsonl  optional per-task no-mistakes pipeline spend, written only when config/pipeline-spend is present; bin/fm-pipeline-spend.sh owns the schema
 projects/            cloned repos; gitignored; read-only except under hard rule 1's concrete captain-approved project operation exception
 state/               runtime records and signals; gitignored
+  homes-manifest.json  machine-readable index of registered secondmate homes derived from data/secondmates.md; never hand-edit; see docs/configuration.md "Secondmate routes"
   <id>.status        append-only wake events, not current-state truth; bin/fm-classify-lib.sh and bin/fm_supervision_store.py own line parsing and fold semantics and bin/fm-status-record-lib.sh owns emission metadata; append only through bin/fm-status-append.sh, which bounds its size (docs/configuration.md "Status log size bounds")
   .status-cap-alerted.<name>  per-file marker holding the identity, path and size at which a status log or sidecar last raised the over-cap wake; written by bin/fm-status-cap-guard.sh mark, retired by bin/fm-status-cap-lib.sh once the file is gone, replaced or back under the cap, and safe to delete (that file then alarms again)
   <id>.turn-ended    touched by turn-end hooks

@@ -2083,7 +2083,7 @@ fm_test_wake_lines() {  # <state>
 }
 
 fm_test_wake_count() {  # <state>
-  fm_test_store "$1" wake count --readonly 2>/dev/null || printf '0'
+  fm_test_store "$1" wake count --readonly
 }
 
 fm_test_wake_ack_all() {  # <state> [cutoff]
@@ -2149,12 +2149,19 @@ conn.close()
 }
 
 fm_test_wake_has() {  # <state> <substring>
-  fm_test_wake_lines "$1" | grep -Fq -- "$2"
+  local lines
+  lines=$(fm_test_wake_lines "$1") || fail "fm_test_wake_has: failed to read wake queue in $1"
+  printf '%s\n' "$lines" | grep -Fq -- "$2"
 }
 
 fm_test_wake_count_grep() {  # <state> <substring>
-  local out
-  out=$(fm_test_wake_lines "$1" | grep -Fc -- "$2" || true)
+  local lines out
+  lines=$(fm_test_wake_lines "$1") || return 1
+  if [ -z "$lines" ]; then
+    printf '0\n'
+    return 0
+  fi
+  out=$(printf '%s\n' "$lines" | grep -Fc -- "$2" || true)
   printf '%s\n' "${out:-0}"
 }
 

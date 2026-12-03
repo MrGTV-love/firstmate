@@ -339,6 +339,22 @@ class TestSyntheticCoverageValidation(unittest.TestCase):
             self.assertFalse(rep_ret.ok)
             self.assertRegex("\n".join(rep_ret.errors), "retired guard test")
 
+    def test_changed_dotfile_path_is_not_stripped_to_absent_path(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._create_valid_repo(root)
+            dot_ext = root / ".pi" / "extensions" / "new.ts"
+            dot_ext.parent.mkdir(parents=True, exist_ok=True)
+            dot_ext.write_text("export const x = 1;\n", encoding="utf-8")
+            with self.assertRaisesRegex(
+                SchedulerError,
+                r"no changed-test mapping for source path: \.pi/extensions/new\.ts",
+            ):
+                build_plan(
+                    PlanRequest(changed=True, changed_paths=(".pi/extensions/new.ts",), query_mode="list"),
+                    repo_root=root,
+                )
+
 
 class TestDependencyScannerAndChangedDiff(unittest.TestCase):
     def test_multi_language_reverse_dependencies_and_manifest_key_diff(self) -> None:

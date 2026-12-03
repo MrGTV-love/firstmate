@@ -529,6 +529,7 @@ base = git.call("rev-parse", "HEAD")
   ["full-ci label", "README.md", ["full-ci"], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "false"}, "label:full-ci"],
   ["unrelated label", "README.md", ["docs"], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["core infra", ".github/workflows/ci.yml", [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "false"}, "core-infra:.github/workflows/ci.yml"],
+  ["core runner engine", "bin/fm-test-run.sh", [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "core-infra:bin/fm-test-run.sh"],
   ["long serial tail", ["bin/backends/tmux.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
   ["heavy concurrent phases", ["bin/fm-pr-merge.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
   ["Herdr suite", "tests/fm-backend-herdr-smoke.test.sh", [], {"run_full" => "false", "run_herdr" => "true", "run_macos" => "true"}, "changed-gate"],

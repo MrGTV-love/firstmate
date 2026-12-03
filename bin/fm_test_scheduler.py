@@ -160,8 +160,11 @@ class LintPartition:
         return self.selected_paths
 
 
-def _strip_dot_slash(path: str) -> str:
-    return path[2:] if path.startswith("./") else path
+def _strip_dot_slash(raw: str) -> str:
+    s = raw
+    while s.startswith("./"):
+        s = s[2:]
+    return s
 
 
 def _compile_glob(pattern: str) -> re.Pattern[str]:

@@ -2148,17 +2148,16 @@ $queued_keys
 EOF
   [ "${#pe_keys[@]}" -gt 0 ] || return 0
   seen_json=$(_fm_wake_store timers kv-get-batch --readonly --state "$STATE" "${kv_keys[@]}" 2>/dev/null || echo '{}')
-  PROCEVENT_SURFACED=$(python3 - "${kv_keys[@]}" 3<<<"$seen_json" <<'PY'
+  PROCEVENT_SURFACED=$(printf '%s' "$seen_json" | python3 -c '
 import json, sys
-seen = json.loads(open(3, encoding="utf-8").read() or "{}")
+seen = json.loads(sys.stdin.read() or "{}")
 out = []
-for i, kv in enumerate(sys.argv[1:]):
+for kv in sys.argv[1:]:
     if seen.get(kv) is None:
         hx = kv[len("seen_procevent:"):]
         out.append(bytes.fromhex(hx).decode("utf-8", "surrogateescape"))
 print(" ".join(out))
-PY
-)
+' "${kv_keys[@]}")
   [ -n "$PROCEVENT_SURFACED" ] || return 0
   for key in $PROCEVENT_SURFACED; do
     case "$key" in
@@ -3344,19 +3343,22 @@ memory_health_surface() {
   queue_json=$(_fm_wake_store wake list --readonly --state "$STATE" --json 2>/dev/null || echo '[]')
   [ "$queue_json" != "[]" ] || return 0
   seen_vals=$(kv_get seen_memory_health || true)
-  res=$(FM_MH_SEEN="$seen_vals" python3 - 3<<<"$queue_json" <<'PY' 2>/dev/null || true
-import json, os
-rows = json.loads(open(3, encoding="utf-8", errors="surrogateescape").read() or "[]")
+  res=$(printf '%s' "$queue_json" | python3 -c '
+import json, os, sys
+rows = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogateescape") or "[]")
 mh = [r for r in rows if r.get("kind") == "check" and str(r.get("wake_key", "")).startswith("memory-health")]
 if not mh:
     raise SystemExit(0)
-seen = set(x.strip() for x in os.environ.get("FM_MH_SEEN", "").splitlines() if x.strip())
+with os.fdopen(3, "r", encoding="utf-8", errors="surrogateescape") as fh:
+    seen = set(x.strip() for x in fh.read().splitlines() if x.strip())
 reasons = [str(r.get("payload", "")) for r in mh if str(r.get("seq", "")) not in seen]
 if not reasons:
     raise SystemExit(0)
 print(" ".join(str(r.get("seq", "")) for r in mh))
 print("; ".join(reasons))
-PY
+' 3<<EOF 2>/dev/null || true
+$seen_vals
+EOF
 )
   [ -n "$res" ] || return 0
   seq_line=${res%%$'\n'*}

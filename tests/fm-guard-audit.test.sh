@@ -523,7 +523,174 @@ assert audit.main(["--root", str(clean), "--mode", "bogus"]) == 2
 assert audit.main(["--root", str(clean), "--no-such-flag"]) == 2
 assert audit.main(["--root", str(clean), "--dry-run"]) == 2
 assert audit.main(["--root", str(tmp / "no-such-root")]) == 2
+
+# --- (8) Registry schema_version 2 closed friction_category, friction_aliases, and downgrade refusal ---
+v2 = make_repo(git_init=True)
+edit_reg(v2, lambda r: r.update({"schema_version": 2}))
+rep_v2_missing = audit.audit_guards(v2)
+assert not rep_v2_missing.ok and any(f.rule == "R1" and f.subject_id == "gguard" and "friction_category" in f.message for f in rep_v2_missing.findings)
+
+for bad_cat in ("unknown", "other", "", 42):
+    edit_reg(v2, lambda r, bc=bad_cat: r["guards"][0].update({"friction_category": bc}))
+    rep_bad_cat = audit.audit_guards(v2)
+    assert not rep_bad_cat.ok and any(f.rule == "R1" and f.subject_id == "gguard" and "friction_category" in f.message for f in rep_bad_cat.findings)
+
+for good_cat in ("teardown_preservation", "pretool_guard", "merge_delivery", "dispatch_control", "lab_harness"):
+    edit_reg(v2, lambda r, gc=good_cat: r["guards"][0].update({"friction_category": gc}))
+    assert audit.audit_guards(v2).ok, f"expected valid friction_category {good_cat} to pass"
+
+# Upgrading 1 -> 2 passes new-or-touched when all touched guards carry valid friction_category.
+assert audit.audit_guards(v2, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False).ok
+
+# Valid friction_aliases passes; invalid alias category fails R1.
+edit_reg(v2, lambda r: r.update({"friction_aliases": {"FM-JEV-GUARD": "pretool_guard", "FM-TEARDOWN-PRESERVATION": "teardown_preservation"}}))
+assert audit.audit_guards(v2).ok
+git(v2, "commit", "-qam", "registry-v2")
+
+edit_reg(v2, lambda r: r.update({"friction_aliases": {"FM-JEV-GUARD": "unknown"}}))
+rep_bad_alias = audit.audit_guards(v2)
+assert not rep_bad_alias.ok and any(f.rule == "R1" and f.subject_id == "FM-JEV-GUARD" for f in rep_bad_alias.findings)
+rep_bad_alias_nt = audit.audit_guards(v2, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_bad_alias_nt.ok and any(f.rule == "R1" and "friction_aliases" in f.message for f in rep_bad_alias_nt.findings)
+
+# Downgrading schema_version 2 -> 1 against --base is refused by new-or-touched.
+edit_reg(v2, lambda r: (r.update({"schema_version": 1}), r.pop("friction_aliases", None)))
+rep_down = audit.audit_guards(v2, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_down.ok and any(f.rule == "R1" and f.subject_id == "inventory" and "downgraded" in f.message for f in rep_down.findings)
+
+# Adding a null friction_aliases member to a v2 base that had none is a refused change.
+v2n = make_repo(git_init=True)
+edit_reg(v2n, lambda r: (r.update({"schema_version": 2}), r["guards"][0].update({"friction_category": "pretool_guard"})))
+git(v2n, "commit", "-qam", "registry-v2-no-aliases")
+edit_reg(v2n, lambda r: r.update({"friction_aliases": None}))
+rep_null_alias = audit.audit_guards(v2n, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_null_alias.ok and any(f.rule == "R1" and "friction_aliases" in f.message for f in rep_null_alias.findings)
+
+# Replacing schema_version 1 with a JSON value Python equates to 1 is a refused change.
+for bad_sv in (True, 1.0):
+    sv_repo = make_repo(git_init=True)
+    edit_reg(sv_repo, lambda r, sv=bad_sv: r.update({"schema_version": sv}))
+    rep_sv = audit.audit_guards(sv_repo, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+    assert not rep_sv.ok and any(f.rule == "R1" and "registry schema_version" in f.message for f in rep_sv.findings), bad_sv
+
+# --- (9) Guard scanner multiline JS & shell comment tails, auto-tag boundary & unresolved, schema upgrade & emission ratchet ---
+sc = make_repo()
+(sc / "bin/multi.ts").write_text("fmRefuse(\n  'unregistered-multi',\n  'reason'\n);\n", encoding="utf-8")
+rep_multi = audit.audit_guards(sc)
+assert not rep_multi.ok and any(f.rule == "E2" and f.subject_id == "unregistered-multi" and "bin/multi.ts:1" in f.message for f in rep_multi.findings)
+(sc / "bin/multi.ts").unlink()
+(sc / "bin/ansi.sh").write_text("#!/usr/bin/env bash\nprintf '%s\\n' $'it\\'s # literal'; fm_refuse unregistered-ansi 'denied'\n", encoding="utf-8")
+rep_ansi = audit.audit_guards(sc)
+assert not rep_ansi.ok and any(f.rule == "E2" and f.subject_id == "unregistered-ansi" for f in rep_ansi.findings)
+(sc / "bin/ansi.sh").unlink()
+(sc / "bin/escaped.sh").write_text("#!/usr/bin/env bash\nprintf '%s\\n' foo\\ #literal; fm_refuse unregistered-escaped 'denied'\n", encoding="utf-8")
+rep_escaped = audit.audit_guards(sc)
+assert not rep_escaped.ok and any(f.rule == "E2" and f.subject_id == "unregistered-escaped" for f in rep_escaped.findings)
+(sc / "bin/escaped.sh").unlink()
+(sc / "bin/template.ts").write_text("export const doc = `call fmRefuse(\n  'template-only-guard', 'reason')\n`;\nfmRefuse(`unregistered-after-template`, 'x');\n", encoding="utf-8")
+template_ids = {f.subject_id for f in audit.audit_guards(sc).findings if f.rule == "E2"}
+assert template_ids == {"unregistered-after-template"}, template_ids
+(sc / "bin/template.ts").unlink()
+
+(sc / "bin/gguard.sh").write_text("#!/usr/bin/env bash\necho ok # fm_refuse gguard 'commented'\n", encoding="utf-8")
+rep_ctail = audit.audit_guards(sc)
+assert not rep_ctail.ok and any(f.rule == "E1" and f.subject_id == "gguard" for f in rep_ctail.findings)
+(sc / "bin/gguard.sh").write_text("#!/usr/bin/env bash\nfm_refuse gguard 'live' # fm_refuse bogus-tail 'ignored'\n", encoding="utf-8")
+rep_live_ctail = audit.audit_guards(sc)
+assert rep_live_ctail.ok, f"trailing comment interfered with live call: {rep_live_ctail.findings}"
+
+unres = make_repo()
+edit_reg(unres, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "never-matches"}]}))
+assert audit.tag_legacy_sites(unres) == {"guards_migrated": 0, "tags_inserted": 0, "files_modified": 0}
+assert "sites" in json.loads((unres / "docs/guards/registry.json").read_text())["guards"][0]
+assert not audit.audit_guards(unres).ok
+
+outside_file = tmp / "outside-target.sh"
+outside_orig = "#!/usr/bin/env bash\necho 'outside refusal'\n"
+outside_file.write_text(outside_orig, encoding="utf-8")
+bnd = make_repo()
+(bnd / "bin/sym-out.sh").symlink_to(outside_file)
+for bad_path in (str(outside_file), f"../{outside_file.name}", "bin/sym-out.sh"):
+    edit_reg(bnd, lambda r, bp=bad_path: r["guards"][0].update({"sites": [{"file": bp, "match": "outside refusal"}]}))
+    assert audit.tag_legacy_sites(bnd) == {"guards_migrated": 0, "tags_inserted": 0, "files_modified": 0}
+    assert outside_file.read_text(encoding="utf-8") == outside_orig
+
+v2_bare = make_repo(git_init=True)
+edit_reg(v2_bare, lambda r: r.update({"schema_version": 2}))
+rep_bare_nt = audit.audit_guards(v2_bare, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_bare_nt.ok and any(f.rule == "R1" and f.subject_id == "gguard" and "friction_category" in f.message for f in rep_bare_nt.findings)
+
+ratchet = make_repo()
+(ratchet / "bin/gguard.sh").write_text("#!/usr/bin/env bash\necho wrapper\n", encoding="utf-8")
+(ratchet / "bin/unlisted-helper.sh").write_text("#!/usr/bin/env bash\nfm_refuse gguard 'from helper'\n", encoding="utf-8")
+git(ratchet, "init", "-q")
+git(ratchet, "add", "-A")
+git(ratchet, "commit", "-qm", "base-helper")
+assert audit.audit_guards(ratchet).ok
+(ratchet / "bin/unlisted-helper.sh").unlink()
+rep_ratchet = audit.audit_guards(ratchet, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_ratchet.ok and any(f.rule == "E1" and f.subject_id == "gguard" for f in rep_ratchet.findings)
+
+kept = make_repo()
+(kept / "bin/gguard.sh").write_text("#!/usr/bin/env bash\necho wrapper\n", encoding="utf-8")
+(kept / "bin/unlisted-helper.sh").write_text("#!/usr/bin/env bash\nfm_refuse gguard 'from helper'\n", encoding="utf-8")
+edit_reg(kept, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "never-matches"}]}))
+git(kept, "init", "-q")
+git(kept, "add", "-A")
+git(kept, "commit", "-qm", "base-stale-marker")
+assert any(f.rule == "E1" and f.subject_id == "gguard" for f in audit.audit_guards(kept).findings)
+(kept / "bin/unlisted-helper.sh").write_text("#!/usr/bin/env bash\nfm_refuse gguard 'from helper'\necho unrelated\n", encoding="utf-8")
+rep_kept = audit.audit_guards(kept, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert rep_kept.ok, f"an unchanged emission in an edited file ratcheted a pre-existing finding: {rep_kept.findings}"
+
+# --- (10) Nested shell substitutions, substitution comments, template interpolations, and renamed emitters ---
+sub_c = make_repo()
+(sub_c / "bin/gguard.sh").write_text(
+    "#!/usr/bin/env bash\n"
+    "note=\"$(printf '%s' \"a # b\")\"; fm_refuse gguard \"$note\"\n"
+    "note2=$(printf '%s' \"c # d\"); echo \"$note2\"\n"
+    "multi=\"$(printf x # fm_refuse unregistered-sub-comment 'ignored'\n"
+    "  printf y # REFUSED [unregistered-sub-refused]: ignored\n"
+    "  printf z # fm-guard-event.sh unregistered-sub-event deny\n"
+    ")\"\n",
+    encoding="utf-8",
+)
+rep_sub_ok = audit.audit_guards(sub_c)
+assert rep_sub_ok.ok, f"substitution comments or quoted hashes misparsed: {rep_sub_ok.findings}"
+(sub_c / "bin/sub-unreg.sh").write_text(
+    "#!/usr/bin/env bash\n"
+    "note=\"$(printf '%s' \"a # b\")\"; fm_refuse unregistered-after-sub \"$note\"\n",
+    encoding="utf-8",
+)
+rep_sub_e2 = audit.audit_guards(sub_c)
+assert any(f.rule == "E2" and f.subject_id == "unregistered-after-sub" for f in rep_sub_e2.findings), rep_sub_e2.findings
+(sub_c / "bin/sub-unreg.sh").unlink()
+
+(sub_c / "bin/interp.ts").write_text(
+    "export const msg = `line one\n"
+    "${cond ? fmRefuse('unregistered-interp', 'a') : 'ok'}\n"
+    "${`nested ${fmRefuse('unregistered-nested-interp', 'b')}`}\n"
+    "literal text fmRefuse('ignored-template-text', 'c')\n"
+    "`;\n",
+    encoding="utf-8",
+)
+interp_ids = {f.subject_id for f in audit.audit_guards(sub_c).findings if f.rule == "E2"}
+assert interp_ids == {"unregistered-interp", "unregistered-nested-interp"}, interp_ids
+(sub_c / "bin/interp.ts").unlink()
+
+ren = make_repo()
+(ren / "bin/gguard.sh").write_text("#!/usr/bin/env bash\necho wrapper\n", encoding="utf-8")
+(ren / "bin/old-emitter.sh").write_text("#!/usr/bin/env bash\nfm_refuse gguard 'from old'\n", encoding="utf-8")
+git(ren, "init", "-q")
+git(ren, "add", "-A")
+git(ren, "commit", "-qm", "base-rename")
+assert audit.audit_guards(ren).ok
+(ren / "bin/old-emitter.sh").rename(ren / "bin/new-emitter.sh")
+assert audit.audit_guards(ren, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False).ok
+(ren / "bin/new-emitter.sh").write_text("#!/usr/bin/env bash\necho dropped\n", encoding="utf-8")
+rep_ren = audit.audit_guards(ren, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_ren.ok and any(f.rule == "E1" and f.subject_id == "gguard" for f in rep_ren.findings), rep_ren.findings
 PY
-pass "In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, and telemetry contracts"
+pass "In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, schema_version 2, and telemetry contracts"
 
 printf 'ok - fm-guard-audit\n'

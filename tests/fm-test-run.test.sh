@@ -357,9 +357,107 @@ SH
   pass "per-script timeout terminates hung scripts with 124 and no-Python --jobs 1 explicit fallback works"
 }
 
+test_auto_concurrency_applies_each_family_batch_worker_limit() {
+  local tmp repo out active_dir max_file peak
+  tmp=$(fm_test_tmproot fm-test-run-batch-limit)
+  repo="$tmp/repo"
+  active_dir="$tmp/active"
+  max_file="$tmp/max-concurrent"
+  mkdir -p "$repo/bin" "$repo/tests" "$active_dir"
+  cp "$RUNNER" \
+    "$ROOT/bin/fm_test_scheduler.py" \
+    "$ROOT/bin/fm-cpu-pass.sh" \
+    "$ROOT/bin/fm-cpu-pass.py" \
+    "$ROOT/bin/fm_cpu_semaphore.py" \
+    "$ROOT/bin/fm_pipeline_admission.py" \
+    "$ROOT/bin/fm-timeout-lib.sh" \
+    "$repo/bin/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm-cpu-pass.sh"
+
+  cat >"$repo/tests/manifest.json" <<'JSON'
+{
+  "schema_version": 1,
+  "lanes": {
+    "portable_parallel": { "shards": 2, "jobs": 3, "effective_jobs": 3, "max_makespan_ms": 1200000 },
+    "portable_serial": { "shards": 1, "default_weight_ms": 45000, "max_weight_ms": 1200000, "max_unhinted_percent": 15 },
+    "portable_family_parallel": { "shards": 1, "jobs": 4, "default_weight_ms": 15000 },
+    "real_herdr": { "shards": 1, "default_weight_ms": 30000 },
+    "lint": { "default_weight_ms": 1000 }
+  },
+  "families": {
+    "narrow-fam": {
+      "concurrent_safe": true,
+      "jobs_max": 2,
+      "phase": 1,
+      "expected_gate_skip": "none",
+      "default_lane": "portable_family_parallel"
+    },
+    "wide-fam": {
+      "concurrent_safe": true,
+      "jobs_max": 4,
+      "phase": 2,
+      "expected_gate_skip": "none",
+      "default_lane": "portable_family_parallel"
+    }
+  },
+  "moved_treehouse_cases": [],
+  "moved_treehouse_scripts": {},
+  "tests": {
+    "tests/fm-n1.test.sh": { "family": "narrow-fam", "weight_ms": 1000, "lint_weight_ms": 100, "proven_isolated": false, "portable_parallel_sublane": null, "extra_triggers": [] },
+    "tests/fm-n2.test.sh": { "family": "narrow-fam", "weight_ms": 1000, "lint_weight_ms": 100, "proven_isolated": false, "portable_parallel_sublane": null, "extra_triggers": [] },
+    "tests/fm-n3.test.sh": { "family": "narrow-fam", "weight_ms": 1000, "lint_weight_ms": 100, "proven_isolated": false, "portable_parallel_sublane": null, "extra_triggers": [] },
+    "tests/fm-n4.test.sh": { "family": "narrow-fam", "weight_ms": 1000, "lint_weight_ms": 100, "proven_isolated": false, "portable_parallel_sublane": null, "extra_triggers": [] },
+    "tests/fm-w1.test.sh": { "family": "wide-fam", "weight_ms": 1000, "lint_weight_ms": 100, "proven_isolated": false, "portable_parallel_sublane": null, "extra_triggers": [] },
+    "tests/fm-w2.test.sh": { "family": "wide-fam", "weight_ms": 1000, "lint_weight_ms": 100, "proven_isolated": false, "portable_parallel_sublane": null, "extra_triggers": [] }
+  },
+  "lint_weights": {},
+  "path_rules": []
+}
+JSON
+
+  for n in 1 2 3 4; do
+    cat >"$repo/tests/fm-n$n.test.sh" <<SH
+#!/usr/bin/env bash
+set -eu
+marker="$active_dir/n$n"
+: >"\$marker"
+active() { find "$active_dir" -maxdepth 1 -type f | wc -l | tr -d ' '; }
+tries=0
+while [ "\$(active)" -lt 2 ] && [ "\$tries" -lt 50 ]; do
+  sleep 0.1
+  tries=\$((tries + 1))
+done
+sleep 0.3
+count=\$(active)
+printf '%s\n' "\$count" >>"$max_file"
+rm -f "\$marker"
+echo "ok - n$n count=\$count"
+SH
+    chmod +x "$repo/tests/fm-n$n.test.sh"
+  done
+  for w in 1 2; do
+    printf '#!/usr/bin/env bash\necho "ok - w%s"\n' "$w" >"$repo/tests/fm-w$w.test.sh"
+    chmod +x "$repo/tests/fm-w$w.test.sh"
+  done
+
+  mkdir -p "$tmp/cpus"
+  printf '#!/usr/bin/env bash\necho 4\n' >"$tmp/cpus/getconf"
+  chmod +x "$tmp/cpus/getconf"
+  out=$(cd "$repo" && PATH="$tmp/cpus:$PATH" FM_CPU_PASS_HELD=4 bin/fm-test-run.sh \
+    tests/fm-n1.test.sh tests/fm-n2.test.sh tests/fm-n3.test.sh tests/fm-n4.test.sh \
+    tests/fm-w1.test.sh tests/fm-w2.test.sh 2>&1) \
+    || fail "auto-concurrency batch-limit run failed: $out"
+  assert_contains "$out" "FM_TEST_SUMMARY total=6 failed=0" "batch-limit run summary wrong"
+  peak=$(sort -rn "$max_file" | head -n 1)
+  assert_equals "2" "$peak" "narrow-fam must overlap up to exactly its jobs_max=2 workers ($out)"
+  pass "auto-concurrency applies each family batch's emitted worker limit"
+}
+
 test_python_scheduler_unit_suite
 test_primary_checkout_guard_refuses_task_and_allows_linked_worktree
 test_unproven_concurrency_guard_refusals
 test_markers_keep_going_gate_skip_and_reports
 test_concurrent_worker_tmpdir_isolation_and_cpu_pass_clamping
 test_per_script_timeout_and_no_python_fallback
+test_auto_concurrency_applies_each_family_batch_worker_limit

@@ -230,11 +230,14 @@ Unknown landing, lock ownership or retained disposition remains an explicit ques
 
 The single [writer](../bin/fm-friction-ledger.py) accepts one complete JSON event on stdin or constructs a blocked event through its `refusal` interface; its header and `--help` own exact invocation mechanics.
 Only an explicit absolute `FM_HOME` selects the ledger; cwd and `FM_STATE_OVERRIDE` do not redirect it.
-The `fm-friction.v1` schema has exactly these fields:
+The `fm-friction.v1.1` schema has exactly these 24 fields:
 
 ```json
-{"schema":"fm-friction.v1","event_id":"unique-event","at":"2026-10-18T00:00:00.000Z","guard_id":"stable-owner","rule_id":"specific-predicate","guard_revision":"unknown","task_id":"unknown","actor":"unknown","execution_kind":"live","subject":{"kind":"nested-copy","identity":"unknown","head":"unknown"},"attempt_id":"one-attempt","operation_id":"one-intended-action","episode_id":"one-continuous-block","outcome":"blocked","reason":"typed-reason","exit_printed":true,"exit_kind":"machine","proof_digest":"unknown","theater":"unknown","new_information":"unknown","first_block_at":"2026-10-18T00:00:00.000Z","elapsed_ms":null,"adjudication":"unknown"}
+{"schema":"fm-friction.v1.1","event_id":"unique-event","at":"2026-10-18T00:00:00.000Z","guard_id":"stable-owner","friction_category":"unknown","rule_id":"specific-predicate","guard_revision":"unknown","task_id":"unknown","actor":"unknown","execution_kind":"live","subject":{"kind":"nested-copy","identity":"unknown","head":"unknown"},"attempt_id":"one-attempt","operation_id":"one-intended-action","episode_id":"one-continuous-block","outcome":"blocked","reason":"typed-reason","exit_printed":true,"exit_kind":"machine","proof_digest":"unknown","theater":"unknown","new_information":"unknown","first_block_at":"2026-10-18T00:00:00.000Z","elapsed_ms":null,"adjudication":"unknown"}
 ```
+
+`friction_category` is one of `teardown_preservation`, `pretool_guard`, `merge_delivery`, `dispatch_control`, `lab_harness`, or `unknown`, resolved from `docs/guards/registry.json` by `bin/fm-friction-ledger.py` on `refusal` and carried forward or resolved from history on `outcome`.
+The writer validates both exact 23-field `fm-friction.v1` rows and exact 24-field `fm-friction.v1.1` rows so existing mixed-version histories stay append-only and outcome correlation crosses versions without rewriting prior lines.
 
 Identifiers, `actor`, `reason`, `subject.kind` and `new_information` are bounded typed tokens, never free-form descriptions.
 Source revision, task identity, subject identity/content head and accepted-proof identity are `sha256:<64 lowercase hex>` digests or `unknown`.
@@ -1846,6 +1849,7 @@ A remote route adds `host:` and `root:` before the existing fields and places th
 
 Use `fm-home-seed.sh validate` to check the complete operational registry contract documented by the command itself.
 The main first mate routes by reading those scopes with judgment; the project list is provisioning data, not exclusive ownership.
+Machine readers that discover registered secondmate homes, local and remote, use `state/homes-manifest.json` (`fm-homes-manifest.v1`, containing only `{id, home, remote, host}` entries and `unparsed_lines`, with no prose fields), which `bin/fm-secondmate-registry-lib.sh` materializes atomically on secondmate seed, rollback, retirement, and idempotently during `bin/fm-bootstrap.sh` startup.
 
 ### Provision a local home
 

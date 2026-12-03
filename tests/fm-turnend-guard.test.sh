@@ -2629,6 +2629,26 @@ test_hook_claude_mode_budget_does_not_require_failure_bookkeeping() {
   pass "fm-turnend-guard --claude: missing failure bookkeeping cannot extend the block budget"
 }
 
+test_hook_claude_mode_undecodable_budget_allows_stop() {
+  local dir fake_store out status
+  dir=$(make_primary_dir "$TMP_ROOT/hook-claude-bad-budget")
+  : > "$dir/state/task1.meta"
+  fake_store="$dir/bad-store.py"
+  cat > "$fake_store" <<PY
+import runpy, sys
+if "budget-account" in sys.argv:
+    print("not-valid-json")
+    raise SystemExit(0)
+sys.argv[0] = "$ROOT/bin/fm_supervision_store.py"
+runpy.run_path("$ROOT/bin/fm_supervision_store.py", run_name="__main__")
+PY
+  out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 FM_SUPERVISION_STORE_PY="$fake_store" run_hook_claude "$dir" true); status=$?
+  expect_code 0 "$status" "undecodable budget output must exit 0 and allow stop"
+  assert_not_contains "$out" '"decision":"block"' "undecodable budget output must not re-block with count=0"
+  assert_contains "$out" 'turn-end block budget cannot be locked or written' "undecodable budget output must emit the fail-open warning"
+  pass "fm-turnend-guard --claude: undecodable budget output fails open instead of re-blocking"
+}
+
 test_hook_claude_mode_away_mode_never_uses_stop_autoarm_fail_open() {
   local dir out status
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-alarm-afk")
@@ -3118,6 +3138,7 @@ test_hook_claude_mode_stale_rewake_epoch_blocks
 test_hook_claude_stop_path_absent_recovery_obeys_budget
 test_hook_claude_mode_verified_failure_stays_loud_after_budget
 test_hook_claude_mode_budget_does_not_require_failure_bookkeeping
+test_hook_claude_mode_undecodable_budget_allows_stop
 test_hook_claude_mode_away_mode_never_uses_stop_autoarm_fail_open
 test_hook_claude_mode_idle_verdict_keeps_failure_episode
 test_hook_claude_mode_allow_resets_budget

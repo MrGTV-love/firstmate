@@ -151,7 +151,7 @@ test_failed_start_is_reported_once_not_looped() {
   [ "$(owner_calls "$state")" = 1 ] || { stop_owned_watcher "$pid"; fail "a failed start must not be retried each cycle"; }
   [ "$(wake_rows "$state")" = 0 ] || { stop_owned_watcher "$pid"; fail "a failed start must not wake again"; }
 
-  touch -t 200001010000 "$state/.github-accounting-start-failed"
+  fm_test_kv_set_mtime "$state" github_accounting_start_failed 946684800
   fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- owner_called_at_least "$state" 2 \
     || { stop_owned_watcher "$pid"; fail "the retry interval must allow another attempt"; }
   base=$(cat "$(watch_polls_file "$state" "$pid")" 2>/dev/null || printf 0)
@@ -161,30 +161,31 @@ test_failed_start_is_reported_once_not_looped() {
   [ "$(wake_rows "$state")" = 0 ] || { stop_owned_watcher "$pid"; fail "a repeat failure of one episode must stay silent"; }
 
   install_fake_owner "$dir" 'exit 0'
-  touch -t 200001010000 "$state/.github-accounting-start-failed"
-  fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- test ! -e "$state/.github-accounting-start-failed" \
+  fm_test_kv_set_mtime "$state" github_accounting_start_failed 946684800
+  hold_absent() { [ -z "$(fm_test_kv_get "$1" github_accounting_start_failed)" ]; }
+  fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- hold_absent "$state" \
     || { stop_owned_watcher "$pid"; fail "a successful start must end the failure episode"; }
   stop_owned_watcher "$pid"
   pass "a failed start wakes once, retries only on the long interval, and clears on success"
 }
 
 test_busy_start_retries_next_cycle_with_no_wake_and_no_marker_change() {
-  local dir state pid marker before calls
-  dir=$(make_case busy-start); state="$dir/state"; marker="$state/.github-accounting-start-failed"
+  local dir state pid before calls
+  dir=$(make_case busy-start); state="$dir/state"
   install_fake_owner "$dir" 'exit 75'
   start_watcher "$dir" FM_GITHUB_ACCOUNTING_BIN="$dir/fakebin/fake-owner"
   pid=$!
   fm_test_wait_until --while-alive "$pid" --cycles 8 "$(watch_polls_file "$state" "$pid")" -- owner_called_at_least "$state" 3 \
     || { stop_owned_watcher "$pid"; fail "a busy start must be retried at the next cycles: $(cat "$dir/watch.out")"; }
   [ "$(fm_test_wake_count "$state")" = 0 ] || { stop_owned_watcher "$pid"; fail "a busy start must not wake firstmate: $(fm_test_wake_lines "$state")"; }
-  [ ! -e "$marker" ] || { stop_owned_watcher "$pid"; fail "a busy start must not start a hold"; }
+  [ -z "$(fm_test_kv_get "$state" github_accounting_start_failed)" ] || { stop_owned_watcher "$pid"; fail "a busy start must not start a hold"; }
 
-  touch -t 200001010000 "$marker"
-  before=$(mtime_ns "$marker")
+  fm_test_kv_touch "$state" github_accounting_start_failed 1 -86400
+  before=$(fm_test_kv_mtime "$state" github_accounting_start_failed)
   calls=$(owner_calls "$state")
   fm_test_wait_until --while-alive "$pid" --cycles 8 "$(watch_polls_file "$state" "$pid")" -- owner_called_at_least "$state" "$((calls + 3))" \
     || { stop_owned_watcher "$pid"; fail "a busy retry must not end at an old marker"; }
-  [ "$(mtime_ns "$marker")" = "$before" ] \
+  [ "$(fm_test_kv_mtime "$state" github_accounting_start_failed)" = "$before" ] \
     || { stop_owned_watcher "$pid"; fail "a busy start must leave an existing marker unchanged"; }
   [ "$(fm_test_wake_count "$state")" = 0 ] || { stop_owned_watcher "$pid"; fail "a busy retry must not wake firstmate"; }
   stop_owned_watcher "$pid"
@@ -212,7 +213,7 @@ time.sleep(300)' "$state/github-accounting/owner.lock" "$dir/holding" &
     || { kill "$holder"; stop_owned_watcher "$pid"; fail "the watcher stopped polling behind a held lock: $(cat "$dir/watch.out")"; }
   [ "$(published_run_id "$dir")" = "$first" ] \
     || { kill "$holder"; stop_owned_watcher "$pid"; owner "$dir" stop >/dev/null; fail "no owner may start behind a held lock"; }
-  [ ! -e "$state/.github-accounting-start-failed" ] \
+  [ -z "$(fm_test_kv_get "$state" github_accounting_start_failed)" ] \
     || { kill "$holder"; stop_owned_watcher "$pid"; fail "a held lock must not start a hold"; }
   [ "$(fm_test_wake_count "$state")" = 0 ] \
     || { kill "$holder"; stop_owned_watcher "$pid"; fail "a held lock must not wake firstmate: $(fm_test_wake_lines "$state")"; }

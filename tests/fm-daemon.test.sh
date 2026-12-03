@@ -3216,6 +3216,34 @@ test_inject_wedge_alarm_throttles_when_marker_cannot_be_written() {
   pass "in-process wedge throttle prevents alert spam when the marker cannot persist"
 }
 
+test_escalate_flush_and_wedge_alarm_handle_large_buffer() {
+  local dir state fakebin sent digest wedge_bytes
+  dir=$(make_bordered_case large-esc-buffer)
+  state="$dir/state"; fakebin="$dir/fakebin"; sent="$dir/sent.log"; : > "$sent"
+  "$FM_TEST_REAL_PYTHON3" -c '
+import os, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from fm_supervision_store import SupervisionStore
+store = SupervisionStore(sys.argv[2])
+pad = "x" * 100000
+for i in range(1, 21):
+    store.timers_away_escalate_add(f"big-{i}: {pad}")
+' "$ROOT/bin/fm_supervision_store.py" "$state" || fail "failed to seed large escalation buffer"
+  WEDGE_ALARM_LAST_EPOCH=0
+  LOG="$dir/daemon.log" FM_WEDGE_ALARM_LOG="$dir/alert.log" FM_MAX_DEFER_SECS=600 \
+    FM_WEDGE_ALARM_CHANNEL=osascript FM_SUPERVISOR_BACKEND=herdr \
+    inject_wedge_alarm "$state" 30600 || fail "inject_wedge_alarm failed on >2MB buffer"
+  wedge_bytes=$(fm_test_kv_get "$state" subsuper_inject_wedged | LC_ALL=C wc -c | tr -d ' ')
+  [ "${wedge_bytes:-0}" -ge 2000000 ] || fail "subsuper_inject_wedged truncated or missing ($wedge_bytes bytes)"
+  afk_enter "$state"
+  LOG="$dir/daemon.log" PATH="$fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$sent" \
+    FM_INJECT_CONFIRM_SLEEP=0.05 escalate_flush "$state" || fail "escalate_flush failed on >2MB buffer"
+  digest=$(delivered_digest "$sent" | grep -F 'Supervisor escalate')
+  assert_contains "$digest" 'Supervisor escalate (20 event(s)): big-1: x' "large buffer digest missing header"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "large escalation buffer not cleared after flush"
+  pass "escalate_flush and inject_wedge_alarm handle >2MB escalation buffer without argv overflow"
+}
+
 test_fm_send_reports_delivered_unconfirmed_submit() {
   # When typed-plane text was typed and Enter sent but the submit read-back
   # remains pending, fm-send must return its documented delivered-unconfirmed status and prevent
@@ -3623,6 +3651,7 @@ test_wedge_alarm_hung_override_times_out_and_falls_through
 test_wedge_alarm_shutdown_stops_active_notifier_group
 test_inject_wedge_alarm_fires_active_alert_on_non_tmux_backend
 test_inject_wedge_alarm_throttles_when_marker_cannot_be_written
+test_escalate_flush_and_wedge_alarm_handle_large_buffer
 test_fm_send_reports_delivered_unconfirmed_submit
 test_fm_send_exits_nonzero_on_initial_send_failure
 test_fm_send_exits_nonzero_on_unproven_submit

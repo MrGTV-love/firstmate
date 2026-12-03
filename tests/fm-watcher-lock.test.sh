@@ -2130,6 +2130,43 @@ test_stale_watch_reclaim_publishes_before_clear() {
   pass "stale watcher reclaim publishes durable recovery evidence before clear"
 }
 
+test_stale_watch_reclaim_refused_when_publication_fails() {
+  local dir state lockdir rc token
+  dir=$(make_case stale-watch-publish-fails)
+  state="$dir/state"
+  lockdir="$state/.watch.lock"
+  mkdir -p "$lockdir" "$state/supervision.sqlite"
+  printf '99999999\n' > "$lockdir/pid"
+
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_try_acquire "$2"
+  ' _ "$LIB" "$lockdir" >/dev/null 2>&1
+  rc=$?
+  [ "$rc" -ne 0 ] || fail "stale watcher reclaim succeeded despite recovery publication failure"
+  [ "$(cat "$lockdir/pid" 2>/dev/null || true)" = 99999999 ] \
+    || fail "stale watcher lock was modified after recovery publication failed"
+
+  rmdir "$state/supervision.sqlite"
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_try_acquire "$2" || exit 1
+    fm_lock_release "$2"
+  ' _ "$LIB" "$lockdir" \
+    || fail "successor could not reclaim watcher lock once store became writable"
+  token=$(FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_recovery_marker_read "$2" || exit 1
+    printf "%s\n" "$FM_RECOVERY_MARKER_TOKEN"
+  ' _ "$LIB" "$state/.watcher-down") \
+    || fail "reclaim after store recovery left no durable recovery evidence"
+  case "$token" in
+    pending:downtime:*) ;;
+    *) fail "reclaim published invalid recovery evidence: $token" ;;
+  esac
+  pass "stale watcher reclaim fails closed when recovery publication fails"
+}
+
 test_msys_pid_identity_uses_proc() {
   local live identity
   case "$(uname)" in
@@ -3196,6 +3233,7 @@ test_proc_pid_identity_ignores_wall_clock_and_detects_pid_reuse
 test_msys_pid_identity_uses_proc
 test_stale_watch_lock_reclaimed
 test_stale_watch_reclaim_publishes_before_clear
+test_stale_watch_reclaim_refused_when_publication_fails
 test_live_stale_watch_lock_is_actionable
 test_check_wait_has_no_per_tick_processes
 test_group_cleanup_without_perl_uses_one_sleep_per_wait

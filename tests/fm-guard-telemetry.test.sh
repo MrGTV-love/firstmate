@@ -89,10 +89,13 @@ row=$(cat "$LOG")
 for field in ts guard version system session decision source_ok elapsed_ms cleared_by repeat override; do
   printf '%s' "$row" | jq -e --arg f "$field" 'has($f)' >/dev/null || fail "row is missing $field: $row"
 done
+[ "$(printf '%s' "$row" | jq -r .version)" = 2 ] || fail "default guard version must be 2: $row"
 [ "$(printf '%s' "$row" | jq -r .elapsed_ms)" = 14 ] || fail "elapsed_ms not recorded"
 [ "$(printf '%s' "$row" | jq -r .cleared_by)" = retry ] || fail "cleared_by not recorded"
 [ "$(printf '%s' "$row" | jq -r .repeat)" = 2 ] || fail "repeat not recorded"
 [ "$(printf '%s' "$row" | jq -r .override)" = true ] || fail "override not recorded"
+"$EVENT" gschema allow --log "$TMP/v1.jsonl" --guard-version 1
+[ "$(jq -r .version "$TMP/v1.jsonl")" = 1 ] || fail "explicit --guard-version override not respected"
 pass "the writer appends one schema-complete row per decision"
 
 # --- writer never fails the caller -----------------------------------------

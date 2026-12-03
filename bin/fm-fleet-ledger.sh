@@ -31,7 +31,7 @@
 #   fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model>
 #   fm-fleet-ledger.sh pr_ready <task> <url>
 #   fm-fleet-ledger.sh merged <task> pr <url>
-#   fm-fleet-ledger.sh merged <task> local
+#   fm-fleet-ledger.sh merged <task> local [<project> [<branch> [<commit>]]]
 #   fm-fleet-ledger.sh cleaned_up <task>
 #   fm-fleet-ledger.sh filed <task> <repo> <kind> <priority>
 #   fm-fleet-ledger.sh closed <task> <evidence> <pr>
@@ -97,7 +97,7 @@ LOCK="$STATE/.fleet-ledger.lock"
 TEXT_MAX_CHARS=2000
 
 usage() {
-  echo "usage: fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> | pr_ready <task> <url> | merged <task> pr <url> | merged <task> local | cleaned_up <task> | filed <task> <repo> <kind> <priority> | closed <task> <evidence> <pr> | answered <task> send <key> | answered <task> hold <key> <source> | capture [--try-lock] | appended <config> <state>/<task>.status" >&2
+  echo "usage: fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> | pr_ready <task> <url> | merged <task> pr <url> | merged <task> local [<project> [<branch> [<commit>]]] | cleaned_up <task> | filed <task> <repo> <kind> <priority> | closed <task> <evidence> <pr> | answered <task> send <key> | answered <task> hold <key> <source> | capture [--try-lock] | appended <config> <state>/<task>.status" >&2
   exit 2
 }
 
@@ -112,7 +112,11 @@ case "$cmd" in
   pr_ready) { [ "$#" -eq 3 ] && task_ok "$2" && [ -n "$3" ]; } || usage ;;
   merged)
     task_ok "${2:-}" || usage
-    case "$#:${3:-}" in 4:pr) [ -n "$4" ] || usage ;; 3:local) ;; *) usage ;; esac
+    case "$#:${3:-}" in
+      4:pr) [ -n "$4" ] || usage ;;
+      3:local|4:local|5:local|6:local) ;;
+      *) usage ;;
+    esac
     ;;
   cleaned_up) { [ "$#" -eq 2 ] && task_ok "$2"; } || usage ;;
   filed) { [ "$#" -eq 5 ] && task_ok "$2"; } || usage ;;
@@ -343,7 +347,9 @@ case "$cmd" in
     if [ "$3" = pr ]; then
       append task.merged "$2" '{via: "pr", pr: $pr}' --arg pr "$4" || rc=1
     else
-      append task.merged "$2" '{via: "local"}' || rc=1
+      append task.merged "$2" \
+        '{via: "local", project: ($project | n), branch: ($branch | n), commit: (if ($commit | test("\\A[0-9a-f]{40}([0-9a-f]{24})?\\z")) then $commit else null end)}' \
+        --arg project "${4:-}" --arg branch "${5:-}" --arg commit "${6:-}" || rc=1
     fi
     ;;
   filed)

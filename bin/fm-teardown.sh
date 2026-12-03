@@ -2126,7 +2126,7 @@ remote_outbox_cleanup() {
 }
 
 remote_secondmate_teardown() {
-  local remote_host remote_root remote_home kind route_host route_root route_home out rc tmp
+  local remote_host remote_root remote_home kind route_host route_root route_home out rc
   remote_host=$(fm_meta_get "$META" remote_host)
   [ -n "$remote_host" ] || return 3
   kind=$(fm_meta_get "$META" kind)
@@ -2187,9 +2187,10 @@ remote_secondmate_teardown() {
     || { echo "error: remote pending-reply cleanup failed; preserving the local route for retry" >&2; return 1; }
   handoff_wake_retire \
     || { echo "error: remote receiver wake cleanup failed; preserving the local route for retry" >&2; return 1; }
-  tmp="$SECONDMATE_REG.tmp.$$"
-  grep -vE "^- $ID( |$)" "$SECONDMATE_REG" > "$tmp" || true
-  mv -f -- "$tmp" "$SECONDMATE_REG"
+  if [ ! -f "$SECONDMATE_REG" ] || ! remove_secondmate_registry_entry "$ID" "$SECONDMATE_REG" "$STATE"; then
+    echo "error: remote home retired but secondmate registry update failed; preserving the local route for retry" >&2
+    return 1
+  fi
   [ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" cleaned_up "$ID" || true
   status_retire_presentation_task "$STATE" "$ID" || return 1
   fm_backlog_atomic_transition remove "$STATE/$ID.meta" "task record" "$STATE" || return 1
@@ -7551,7 +7552,7 @@ cleanup_firstmate_home_children() {
           cleanup_firstmate_home_children "$child_home" || return $?
           remove_firstmate_home "$child_home" "child firstmate home" "$child_id" "$home/data/secondmates.md" || return $?
         fi
-        remove_secondmate_registry_entry "$child_id" "$home/data/secondmates.md" || return 1
+        remove_secondmate_registry_entry "$child_id" "$home/data/secondmates.md" "$sub_state" || return 1
         ;;
       orca)
         if [ -n "$child_wt" ] && [ -d "$child_wt" ]; then
@@ -7683,14 +7684,6 @@ cleanup_firstmate_home_children() {
     chmod u+w "$sub_state/$child_id.git-hooks" 2>/dev/null || true
     rm -rf "$sub_state/$child_id.git-hooks"
   done
-}
-
-remove_secondmate_registry_entry() {
-  local id=$1 reg=$2 tmp
-  [ -f "$reg" ] || return 0
-  tmp="$reg.tmp.$$"
-  grep -vE "^- $id( |$)" "$reg" > "$tmp" || true
-  mv "$tmp" "$reg"
 }
 
 teardown_launch_home_token() {
@@ -8260,7 +8253,7 @@ if [ "$KIND" = secondmate ]; then
     pending_replies_cleanup_for_task "$STATE/pending-replies" "$PENDING_REPLIES_DIR_REAL" \
       || { echo "error: local pending-reply cleanup failed; preserving the secondmate route for retry" >&2; exit 1; }
   fi
-  remove_secondmate_registry_entry "$ID" "$SECONDMATE_REG" || exit 1
+  remove_secondmate_registry_entry "$ID" "$SECONDMATE_REG" "$STATE" || exit 1
 fi
 remove_grok_turnend_auth "$STATE" "$ID" || exit 1
 remove_kimi_turnend_auth "$STATE" "$ID" || exit 1

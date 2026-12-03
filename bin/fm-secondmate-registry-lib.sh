@@ -309,3 +309,194 @@ secondmate_registry_validate_bindings() {
   fi
   return 0
 }
+
+# Materialize the closed fm-homes-manifest.v1 JSON file at
+# <state_dir>/homes-manifest.json using secondmate_registry_parse_line as the
+# single parser of data/secondmates.md. Emits only {id, home, remote, host} and
+# unparsed_lines (zero prose summary, scope, or projects). Atomic 0600 publish
+# skipped via cmp -s when byte-identical so mtime stays stable.
+secondmate_registry_sync_manifest() {
+  local reg=${1:-} state_dir=${2:-} target tmp entries_tmp line reg_body unparsed=0 rc=0
+  SECONDMATE_REGISTRY_ERROR=
+  if [ "$#" -ne 2 ] || [ -z "$reg" ] || [ -z "$state_dir" ]; then
+    SECONDMATE_REGISTRY_ERROR="usage: secondmate_registry_sync_manifest <reg_path> <state_dir>"
+    return 1
+  fi
+  while :; do
+    case "$state_dir" in
+      ?*/) state_dir=${state_dir%/} ;;
+      ?*/.) state_dir=${state_dir%/.} ;;
+      *) break ;;
+    esac
+  done
+  while [ "${#reg}" -gt 1 ] && [ "${reg%/}" != "$reg" ]; do
+    reg=${reg%/}
+  done
+  if [ -L "$state_dir" ]; then
+    SECONDMATE_REGISTRY_ERROR="state directory must not be a symlink: $state_dir"
+    return 1
+  fi
+  if [ -e "$state_dir" ] && [ ! -d "$state_dir" ]; then
+    SECONDMATE_REGISTRY_ERROR="state path is not a directory: $state_dir"
+    return 1
+  fi
+  if [ ! -d "$state_dir" ]; then
+    mkdir -p "$state_dir" 2>/dev/null || {
+      SECONDMATE_REGISTRY_ERROR="cannot create state directory: $state_dir"
+      return 1
+    }
+  fi
+  if [ -L "$state_dir" ] || [ ! -d "$state_dir" ]; then
+    SECONDMATE_REGISTRY_ERROR="state directory is unavailable or unsafe: $state_dir"
+    return 1
+  fi
+  target="$state_dir/homes-manifest.json"
+  if [ -L "$target" ] || { [ -e "$target" ] && [ ! -f "$target" ]; }; then
+    SECONDMATE_REGISTRY_ERROR="homes manifest target must be a regular file: $target"
+    return 1
+  fi
+  if [ -L "$reg" ] || { [ -e "$reg" ] && [ ! -f "$reg" ]; }; then
+    SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
+    return 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    SECONDMATE_REGISTRY_ERROR="python3 is required to sync homes manifest"
+    return 1
+  fi
+  if [ ! -f "$reg" ] && ! python3 -c '
+import os
+import sys
+
+try:
+    os.lstat(sys.argv[1])
+except FileNotFoundError:
+    sys.exit(0)
+except OSError:
+    pass
+sys.exit(1)
+' "$reg" 2>/dev/null; then
+    SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
+    return 1
+  fi
+  tmp=$(mktemp "$state_dir/.homes-manifest.json.tmp.XXXXXX" 2>/dev/null) || {
+    SECONDMATE_REGISTRY_ERROR="cannot create homes manifest temp file in $state_dir"
+    return 1
+  }
+  entries_tmp=$(mktemp "${TMPDIR:-/tmp}/fm-homes-manifest-entries.XXXXXX" 2>/dev/null) || {
+    rm -f -- "$tmp"
+    SECONDMATE_REGISTRY_ERROR="cannot create homes manifest staging file"
+    return 1
+  }
+  chmod 600 "$tmp" 2>/dev/null || {
+    rm -f -- "$tmp" "$entries_tmp"
+    SECONDMATE_REGISTRY_ERROR="cannot set permissions on homes manifest temp file"
+    return 1
+  }
+  if [ -f "$reg" ]; then
+    if [ ! -r "$reg" ]; then
+      rm -f -- "$tmp" "$entries_tmp"
+      SECONDMATE_REGISTRY_ERROR="secondmate registry is unreadable: $reg"
+      return 1
+    fi
+    reg_body=$(LC_ALL=C tr '\0' '\001' < "$reg" 2>/dev/null) || {
+      rm -f -- "$tmp" "$entries_tmp"
+      SECONDMATE_REGISTRY_ERROR="secondmate registry is unreadable: $reg"
+      return 1
+    }
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        "- "*)
+          if [[ "$line" != *$'\001'* ]] && secondmate_registry_parse_line "$line"; then
+            if ! printf '%s\n%s\n%s\n%s\n' \
+              "$SECONDMATE_REGISTRY_ID" \
+              "$SECONDMATE_REGISTRY_HOME" \
+              "$SECONDMATE_REGISTRY_REMOTE" \
+              "$SECONDMATE_REGISTRY_HOST" >> "$entries_tmp"; then
+              rm -f -- "$tmp" "$entries_tmp"
+              SECONDMATE_REGISTRY_ERROR="failed to stage homes manifest entry"
+              return 1
+            fi
+          else
+            unparsed=$((unparsed + 1))
+          fi
+          ;;
+      esac
+    done <<< "$reg_body"
+  fi
+  if ! python3 -c '
+import json
+import sys
+
+lines = sys.stdin.buffer.read().split(b"\n")
+entries = []
+unparsed = int(sys.argv[1])
+for i in range(0, len(lines) - 1, 4):
+    try:
+        ident, home, remote, host = (field.decode("utf-8") for field in lines[i : i + 4])
+    except UnicodeDecodeError:
+        unparsed += 1
+        continue
+    entries.append({"id": ident, "home": home, "remote": remote == "1", "host": host if remote == "1" else None})
+manifest = {"schema": "fm-homes-manifest.v1", "entries": entries, "unparsed_lines": unparsed}
+encoded = json.dumps(manifest, separators=(",", ":"), ensure_ascii=False) + "\n"
+sys.stdout.buffer.write(encoded.encode("utf-8"))
+sys.stdout.buffer.flush()
+' "$unparsed" < "$entries_tmp" > "$tmp" 2>/dev/null; then
+    rm -f -- "$tmp" "$entries_tmp"
+    SECONDMATE_REGISTRY_ERROR="failed to encode homes manifest JSON"
+    return 1
+  fi
+  rm -f -- "$entries_tmp"
+  if command -v cmp >/dev/null 2>&1 && [ -f "$target" ] && [ ! -L "$target" ] && cmp -s "$tmp" "$target" 2>/dev/null; then
+    if ! chmod 600 "$target" 2>/dev/null; then
+      rm -f -- "$tmp"
+      SECONDMATE_REGISTRY_ERROR="cannot set permissions on homes manifest: $target"
+      return 1
+    fi
+    rm -f -- "$tmp"
+    return 0
+  fi
+  if [ -L "$target" ] || { [ -e "$target" ] && [ ! -f "$target" ]; }; then
+    rm -f -- "$tmp"
+    SECONDMATE_REGISTRY_ERROR="homes manifest target must be a regular file: $target"
+    return 1
+  fi
+  mv -f -- "$tmp" "$target" 2>/dev/null || {
+    rc=$?
+    rm -f -- "$tmp"
+    SECONDMATE_REGISTRY_ERROR="failed to publish homes manifest: $target"
+    return "$rc"
+  }
+  return 0
+}
+
+remove_secondmate_registry_entry() {
+  local id=$1 reg=$2 state_dir=$3 tmp rc=0
+  if [ -L "$reg" ]; then
+    echo "error: secondmate registry must not be a symlink; secondmate $id stays registered for retry: $reg" >&2
+    return 1
+  fi
+  if [ ! -f "$reg" ]; then
+    [ -d "$state_dir" ] || return 0
+    secondmate_registry_sync_manifest "$reg" "$state_dir" && return 0
+    echo "error: homes manifest sync failed for secondmate $id: $SECONDMATE_REGISTRY_ERROR" >&2
+    return 1
+  fi
+  tmp="$reg.tmp.$$"
+  grep -vE "^- $id( |$)" "$reg" > "$tmp" || rc=$?
+  if [ "$rc" -gt 1 ] || [ ! -f "$tmp" ]; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if ! secondmate_registry_sync_manifest "$tmp" "$state_dir"; then
+    rm -f -- "$tmp"
+    echo "error: homes manifest sync failed; secondmate $id stays registered for retry: $SECONDMATE_REGISTRY_ERROR" >&2
+    return 1
+  fi
+  if ! mv -f -- "$tmp" "$reg"; then
+    rm -f -- "$tmp"
+    secondmate_registry_sync_manifest "$reg" "$state_dir" \
+      || echo "error: homes manifest no longer lists registered secondmate $id: $SECONDMATE_REGISTRY_ERROR" >&2
+    return 1
+  fi
+}

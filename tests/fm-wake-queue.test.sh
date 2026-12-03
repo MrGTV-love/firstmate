@@ -554,12 +554,14 @@ SH
     || fail "a foreign queue with no progress did not alert: $(cat "$out")"
   stall_count=$(fm_test_wake_count_grep "$state" 'secondmate-wake-loop-mate-')
   [ "$stall_count" -eq 1 ] || fail "the stalled episode did not publish exactly one parent notification"
-  # shellcheck disable=SC2015 # fail exits, so it never runs after a passing check
-  cmp -s "$row_before" "$sub/state/supervision.sqlite" \
-    && [ ! -s "$sub/state/supervision.sqlite-wal" ] \
-    && { [ ! -e "$dir/foreign-wal-before" ] && [ ! -e "$sub/state/supervision.sqlite-wal" ] \
-      || cmp -s "$dir/foreign-wal-before" "$sub/state/supervision.sqlite-wal"; } \
-    || fail "foreign queue changed or grew WAL during read-only stall detection"
+  if ! cmp -s "$row_before" "$sub/state/supervision.sqlite" \
+    || [ -s "$sub/state/supervision.sqlite-wal" ]; then
+    fail "foreign queue changed or grew WAL during read-only stall detection"
+  fi
+  if [ -e "$dir/foreign-wal-before" ] || [ -e "$sub/state/supervision.sqlite-wal" ]; then
+    cmp -s "$dir/foreign-wal-before" "$sub/state/supervision.sqlite-wal" \
+      || fail "foreign queue changed or grew WAL during read-only stall detection"
+  fi
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/drain.out" 2> "$dir/drain.err" \
     || fail "parent drain failed after the stall notification"
   ack_drain_err "$state" "$dir/drain.err" \
@@ -2333,9 +2335,9 @@ test_main_reclaims_a_grant_whose_branch_owner_exited() {
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/main.out" 2> "$dir/main.err" || fail "main reclaim drain failed"
   grep -Fq "$(printf '\tsignal\ttask-a.status\t')" "$dir/main.out" \
     || fail "main did not reclaim the dead branch owner's row"
-  # shellcheck disable=SC2015 # fail exits, so it never runs after a passing check
-  ! fm_test_branch_grant_present "$state" && ! fm_test_branch_owner_present "$state" \
-    || fail "dead branch ownership evidence survived reclaim"
+  if fm_test_branch_grant_present "$state" || fm_test_branch_owner_present "$state"; then
+    fail "dead branch ownership evidence survived reclaim"
+  fi
   sequence=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through \([0-9][0-9]*\) --recovery-generation [A-Za-z0-9._-][A-Za-z0-9._-]*$/\1/p' "$dir/main.err")
   generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through [0-9][0-9]* --recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$dir/main.err")
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "$sequence" --recovery-generation "$generation" \
@@ -3833,6 +3835,29 @@ test_wake_queue_prune_task() {
   pass "fm_wake_queue_prune_task: prunes wakes for target task without touching other tasks"
 }
 
+test_drain_handles_large_queue_without_argv_overflow() {
+  local dir state rc
+  dir=$(make_case large-queue-drain)
+  state="$dir/state"
+  "$FM_TEST_REAL_PYTHON3" -c '
+import os, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from fm_supervision_store import SupervisionStore
+store = SupervisionStore(sys.argv[2])
+pad = "x" * 100000
+for i in range(1, 25):
+    store.wake_append("check", f"big-{i}", f"check: big-{i}: {pad}")
+' "$ROOT/bin/fm_supervision_store.py" "$state" || fail "failed to seed large wake queue"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" >"$dir/drain.out" 2>"$dir/drain.err"; rc=$?
+  [ "$rc" -eq 0 ] || fail "fm-wake-drain failed on >2MB queue (rc=$rc): $(cat "$dir/drain.err")"
+  grep -F 'fm-wake-drain.sh --ack-through 24' "$dir/drain.err" >/dev/null \
+    || fail "large queue drain output missing ack-through 24"
+  ack_drain_err "$state" "$dir/drain.err" \
+    || fail "fm-wake-drain --ack-through failed on >2MB queue"
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || fail "large queue still has unacknowledged rows"
+  pass "fm-wake-drain handles >2MB wake queue via stdin without argv overflow"
+}
+
 # An interrupted ack-prepare leaves a stale ack_batches row (and any added
 # main claim) behind; the next drain reaps dead owners while preserving live ones.
 test_drain_rotates_orphaned_scratch() {
@@ -4518,6 +4543,7 @@ test_branch_stale_ack_that_consumes_nothing_names_its_granted_wake
 test_recovery_ack_failure_is_reported
 test_interruption_before_and_after_raw_commit
 test_wake_queue_prune_task
+test_drain_handles_large_queue_without_argv_overflow
 test_drain_rotates_orphaned_scratch
 test_secondmate_liveness_tick_relaunches_dead_endpoint_once
 test_secondmate_liveness_tick_launch_policy_preserves_recovery_records

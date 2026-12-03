@@ -34,7 +34,7 @@ test_typed_preservation_exit_completes_cleanup() {
   assert_no_grep 'human-only-exit:' "$FOREIGN_CASE/stderr" 'an unforced run must keep its printed completing command'
   assert_grep 'it was not removed. Restore readable source and writable preservation storage, then run the completing command.' "$FOREIGN_CASE/stderr" \
     'an unforced run lost the guidance that names its completing command'
-  jq -es 'length == 1 and .[0].schema == "fm-friction.v1" and .[0].rule_id == "ignored-bytes-preserved" and .[0].exit_kind == "machine" and .[0].execution_kind == "test"' \
+  jq -es 'length == 1 and .[0].schema == "fm-friction.v1.1" and .[0].friction_category == "teardown_preservation" and .[0].rule_id == "ignored-bytes-preserved" and .[0].exit_kind == "machine" and .[0].execution_kind == "test"' \
     "$FOREIGN_CASE/home/state/friction.jsonl" >/dev/null || fail 'preservation refusal was absent or counted twice'
   while IFS= read -r line; do
     case "$line" in 'completing-command: '*) route=${line#completing-command: } ;; esac

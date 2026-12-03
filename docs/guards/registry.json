@@ -1,7 +1,11 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "system": "firstmate",
   "spec": "docs/guard-spec.md",
+  "friction_aliases": {
+    "FM-JEV-GUARD": "pretool_guard",
+    "FM-TEARDOWN-PRESERVATION": "teardown_preservation"
+  },
   "audited": 30,
   "beyond_audit_active": [
     "turnend-ask-gate",
@@ -184,6 +188,7 @@
   "guards": [
     {
       "id": "turnend-ask-gate",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-turnend-guard.sh",
       "invariant": "An in-scope Claude primary's first Stop cannot settle after an unquoted final-text ask fails the authority-boundary and if-no form.",
@@ -210,6 +215,7 @@
     },
     {
       "id": "backlog-transition",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-backlog-transition-lib.sh",
       "invariant": "automatic backlog transitions defer to the configured manual backend",
       "source": "config/backlog-backend",
@@ -234,6 +240,7 @@
     },
     {
       "id": "compact-adviser",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-compact-adviser-lib.sh",
       "invariant": "compact adviser emergency disable remains an explicit operator input",
       "source": "FM_COMPACT_ADVISER_DISABLE",
@@ -258,6 +265,7 @@
     },
     {
       "id": "secondmate-inherit",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-spawn.sh",
       "invariant": "secondmate launch normally propagates primary inheritance",
       "source": "FM_SKIP_SECONDMATE_INHERIT at the host-local launch or convergence boundary",
@@ -282,6 +290,7 @@
     },
     {
       "id": "spawn-git-hook-carrier",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-spawn.sh",
       "invariant": "no worker starts in a pane whose git honours neither task Git hook carrier, or whose GIT_CONFIG_COUNT or GIT_CONFIG_PARAMETERS is malformed",
       "source": "the launch's own carrier selector (fm_launch_git_hooks in the staged launch text) run in the pane shell and again after env -i, which records a refusal reason in the task temp root",
@@ -312,6 +321,7 @@
     },
     {
       "id": "secondmate-sync",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-spawn.sh",
       "invariant": "secondmate launch normally attempts the primary tracked sync",
       "source": "FM_SKIP_SECONDMATE_SYNC at the host-local launch boundary",
@@ -336,6 +346,7 @@
     },
     {
       "id": "live-lab-processes-stopped-before-remove",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-live-lab.sh",
       "invariant": "Live lab removal waits until its owned processes have stopped.",
@@ -366,6 +377,7 @@
     },
     {
       "id": "merge-local-ff-only",
+      "friction_category": "merge_delivery",
       "version": "1",
       "owner": "bin/fm-merge-local.sh",
       "invariant": "Local landing never introduces an untested non-fast-forward merge tree.",
@@ -396,6 +408,7 @@
     },
     {
       "id": "merge-unproved-outcome",
+      "friction_category": "merge_delivery",
       "version": "1",
       "owner": "bin/fm-pr-merge.sh",
       "invariant": "A merge request is not reported landed or queued without the forge proving that outcome.",
@@ -430,6 +443,7 @@
     },
     {
       "id": "close-at-merge-body-refused",
+      "friction_category": "merge_delivery",
       "version": "1",
       "owner": "bin/fm-pr-close-items.sh",
       "invariant": "A merged pull request body closes backlog items, reads train members or changes blocked-by edges only when its closes block is proven exact; any doubt refuses the whole body.",
@@ -468,6 +482,7 @@
     },
     {
       "id": "nested-copy-ignored-bytes-preserved",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown-nested-lib.sh",
       "invariant": "Nested-copy removal preserves unique ignored content with verified hashes first.",
@@ -506,6 +521,7 @@
     },
     {
       "id": "nested-copy-reproof",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-copy-sweep.sh",
       "invariant": "Nested-copy release remains bound to the ownership and content proof taken immediately before execution.",
@@ -552,6 +568,7 @@
     },
     {
       "id": "nested-copy-vernant-closeout",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-copy-sweep.sh",
       "invariant": "A creation-locked copy is retained when its owning closeout driver declines release.",
@@ -694,6 +711,7 @@
     },
     {
       "id": "nm-launch-agent-unloaded-first",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Task-copy removal never proceeds while a no-mistakes launch agent is rooted in the copy, and never unloads or archives one no task record proves the task created.",
@@ -736,6 +754,7 @@
     },
     {
       "id": "nm-run-stopped-first",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Task teardown preserves a copy while its no-mistakes run is still proven parked.",
@@ -766,6 +785,7 @@
     },
     {
       "id": "no-duplicate-launch",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "One task copy never receives a second agent while an existing endpoint may still own it.",
@@ -868,6 +888,7 @@
     },
     {
       "id": "no-write-into-project-tree",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-duration.py",
       "invariant": "Duration accounting never writes operational state into a foreign project checkout.",
@@ -902,6 +923,7 @@
     },
     {
       "id": "omp-adopt-launch-proof",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-launch-proof-lib.sh",
       "invariant": "Omp adoption changes a session binding only after proving the exact unpinned replacement process.",
@@ -972,6 +994,7 @@
     },
     {
       "id": "pi-branch-independent-model",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": ".pi/extensions/fm-branch-supervision.ts",
       "invariant": "A native-main Pi supervision branch builds only with an explicitly pinned independent model.",
@@ -1002,6 +1025,7 @@
     },
     {
       "id": "pool-slot-allocation-live-copy",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-task-copy-lib.sh",
       "invariant": "Pool allocation never resets an unheld slot containing a live task's current copy.",
@@ -1036,6 +1060,7 @@
     },
     {
       "id": "pooled-copy-no-discard",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "Refreshing a pooled launch base moves a copy only after a read-only proof that it is clean (submodules and index flags counted) and idle, and only by a fast-forward that git itself refuses to complete over lost work. A copy proved untouched by a known state (dirty, a holder, an ignored file in the way, HEAD not an ancestor, a stale submodule) is skipped, leased and recorded, and its record is read back before another copy is taken; a copy the pool hands out whose pool state, read before anything is written, already shows one consistent lease of another holder (ordinary or recovered) is passed over before any claim, lease or proof, so nothing is written to it, and is recorded under that holder, which teardown never returns; a copy is passed over or claimed only on a pool state file that first passes a strict read of the whole file exactly as written (every row's field types and literal forms as the installed Treehouse decodes them, no key twice, nothing coerced; bin/fm-task-copy-lib.sh fm_task_copy_pool_state_strict), and is classified from the rows of the document that read proved, never from a second, lenient reading; the file is proved and classified twice, and a state that fails the read on either reading or gives the copy a different row, holder or state on the second refuses the whole spawn before any claim (a change made and undone between two readings is seen by neither); a pool state that fails it anywhere or is not exactly one consistent row for the copy (unreadable, missing or symlinked for a copy not positively shown outside this project's pool by the pool directory Treehouse names, a second row by name or by physical path, a conflicting entry) refuses the whole spawn before any claim. Any unknown (an unreadable status, a holder row with no directory, a flagged path, a failed record write, a path that cannot be resolved) refuses the whole spawn and leases the copy where it stands. Once a move has begun, any later failed check stops the spawn, leaves HEAD, refs and files exactly as they are, holds the copy and refuses; no undo runs. The copy's own refs (HEAD, the branch it had at the first snapshot, the branch the move advances and the anchor its preparation created) are compared exactly from the first snapshot; a change to any other ref in the namespace the pool shares is reported as context, never a refusal. Ignored entries are compared by identity (type, size, mtime, inode) and read for content only at or under a path the target tracks. A fresh Orca worktree, created by the spawn and no pool slot, is moved by the same fast-forward without the idle proof. One window is not excluded and not detected: an ignored file or a holder that appears after the proof and before the merge is in neither inventory, so the second snapshot does not report it and the merge may overwrite it.",
@@ -1106,6 +1131,7 @@
     },
     {
       "id": "procevent-binding-in-use",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-extension.mjs",
       "invariant": "Extension binding retirement preserves registrations and unhandled results still owned by that binding.",
@@ -1136,6 +1162,7 @@
     },
     {
       "id": "procevent-stranded-claim-preserve",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-procevent.sh",
       "invariant": "Reconciliation starts no replacement while a stranded runner claim may still own live group members.",
@@ -1166,6 +1193,7 @@
     },
     {
       "id": "procevent-when-trust-binding",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-procevent-when.sh",
       "invariant": "A condition-triggered action executes only the bytes authorized by its recorded trust binding.",
@@ -1196,6 +1224,7 @@
     },
     {
       "id": "project-capacity-admission",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "Worker admission requires a readable project-capacity declaration and occupant inventory.",
@@ -1230,6 +1259,7 @@
     },
     {
       "id": "project-local-only-no-forge",
+      "friction_category": "merge_delivery",
       "version": "1",
       "owner": "bin/fm-project-mode.sh",
       "invariant": "A local-only project never claims a forge-reviewed delivery path.",
@@ -1260,6 +1290,7 @@
     },
     {
       "id": "public-reply-owed",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Task cleanup preserves the records needed to deliver outstanding public replies.",
@@ -1294,6 +1325,7 @@
     },
     {
       "id": "quiet-blocked-by-live-away",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-afk-launch.sh",
       "invariant": "Entering quiet posture never skips the catch-up gate of a live away posture.",
@@ -1324,6 +1356,7 @@
     },
     {
       "id": "relaunch-proven-agent-free",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "Agent replacement or reported stop requires a recovery-grade proof of the old endpoint's state.",
@@ -1362,6 +1395,7 @@
     },
     {
       "id": "remote-herdr-owner-proof",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-remote-herdr-guard.sh",
       "invariant": "Remote Herdr server startup requires an executable ownership-proof reader on the launch environment's PATH.",
@@ -1392,6 +1426,7 @@
     },
     {
       "id": "remote-secondmate-route-binding",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Remote secondmate retirement uses only a complete route agreeing with the registered secondmate binding.",
@@ -1438,6 +1473,7 @@
     },
     {
       "id": "resolve-key-effective-close",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-send.sh",
       "invariant": "A resolution send records only a close note the owning decision fold will accept.",
@@ -1472,6 +1508,7 @@
     },
     {
       "id": "send-states-its-choice",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-send.sh",
       "invariant": "A text send to a task with open keyed decisions states whether it answers one or answers none.",
@@ -1510,6 +1547,7 @@
     },
     {
       "id": "safe-rm-rf-target",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Recursive home cleanup never removes a protected or unproved target.",
@@ -1636,6 +1674,7 @@
     },
     {
       "id": "scout-captain-call-gate",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "An investigation remains open until its captain-call completion gate passes.",
@@ -1666,6 +1705,7 @@
     },
     {
       "id": "scout-report-required",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "A scout's durable report exists before non-forced teardown removes its task records.",
@@ -1696,6 +1736,7 @@
     },
     {
       "id": "secondmate-home-not-active-home",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-home-seed.sh",
       "invariant": "Secondmate seeding never overwrites the active home or repository tree.",
@@ -1730,6 +1771,7 @@
     },
     {
       "id": "secondmate-in-flight-work",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Non-forced secondmate retirement retains a home that still owns task records.",
@@ -1760,6 +1802,7 @@
     },
     {
       "id": "secondmate-undelivered-replies",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Non-forced secondmate retirement preserves unresolved routed replies and captured results.",
@@ -1806,6 +1849,7 @@
     },
     {
       "id": "seed-no-mutate-preexisting-clone",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-home-seed.sh",
       "invariant": "Home seeding initializes no-mistakes only on project clones that seeding created.",
@@ -1836,6 +1880,7 @@
     },
     {
       "id": "seed-no-projects-on-populated-home",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-home-seed.sh",
       "invariant": "Projectless seeding never orphans existing project data.",
@@ -1866,6 +1911,7 @@
     },
     {
       "id": "session-launch-policy",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-session-launch-policy-lib.sh",
       "invariant": "Automatic and explicit launches retain the configured canonical-adapter policy.",
@@ -1904,6 +1950,7 @@
     },
     {
       "id": "session-lock-single-owner",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-lock.sh",
       "invariant": "Only one verified live primary session mutates a home's fleet.",
@@ -1934,6 +1981,7 @@
     },
     {
       "id": "signal-only-recorded-process",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Cleanup signals only a process whose exact identity was durably recorded first.",
@@ -1972,6 +2020,7 @@
     },
     {
       "id": "slot-owner-claim",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "Pool-slot mutation remains bound to a readable claim for the exact task and home.",
@@ -2014,6 +2063,7 @@
     },
     {
       "id": "slot-registered-copies-proven",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "A slot return preserves every registered copy not proven to belong to this task's cleanup.",
@@ -2060,6 +2110,7 @@
     },
     {
       "id": "spawn-fresh-base",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "A pooled worker starts only from the proven current selected base.",
@@ -2114,6 +2165,7 @@
     },
     {
       "id": "spawn-lock-no-race",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "Task creation or relocation never races a task-set mutation or presentation-lock owner.",
@@ -2160,6 +2212,7 @@
     },
     {
       "id": "spawn-stale-model",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-control.sh",
       "invariant": "Worker admission honors the freshness verdict except for an already admitted or explicitly pinned model.",
@@ -2194,6 +2247,7 @@
     },
     {
       "id": "state-record-home-containment",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-bootstrap.sh",
       "invariant": "Operational record mutation never follows a redirected record outside its owning home.",
@@ -2261,6 +2315,7 @@
     },
     {
       "id": "task-record-changed-under-lock",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "A locked lifecycle operation retains the task identity and incarnation proved before lock acquisition.",
@@ -2327,6 +2382,7 @@
     },
     {
       "id": "teamclaude-launcher-required",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-claude-launcher-lib.sh",
       "invariant": "A TeamClaude-configured launch never starts Claude without its verified proxy prerequisites.",
@@ -2361,6 +2417,7 @@
     },
     {
       "id": "teardown-exact-incarnation",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Automatic teardown names one exact task incarnation before performing cleanup.",
@@ -2411,6 +2468,7 @@
     },
     {
       "id": "teardown-process-reap-custody",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Process reaping preserves any process whose task-copy custody cannot be proved.",
@@ -2509,6 +2567,7 @@
     },
     {
       "id": "teardown-slot-route-reproof",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "A proved held-close or slot-return route cannot silently change before removal.",
@@ -2559,6 +2618,7 @@
     },
     {
       "id": "test-run-primary-checkout",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-test-run.sh",
       "invariant": "A task's behavior suite never runs in the repository's primary checkout.",
@@ -2593,6 +2653,7 @@
     },
     {
       "id": "test-run-unproven-concurrency",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-test-run.sh",
       "invariant": "Concurrent test execution uses only individually or family-proven isolated selections within their proven limits.",
@@ -2631,6 +2692,7 @@
     },
     {
       "id": "treehouse-slot-lock-serialization",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Copy allocation, return and reassociation share the same project serialization lock.",
@@ -2693,6 +2755,7 @@
     },
     {
       "id": "trust-import-consent",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-claude-trust.sh",
       "invariant": "Trust registration never reverses a recorded refusal of external imports.",
@@ -2723,6 +2786,7 @@
     },
     {
       "id": "trust-scope-isolated-worktree",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-claude-trust.sh",
       "invariant": "Task-worktree trust is limited to a proven isolated root of the named project.",
@@ -2849,6 +2913,7 @@
     },
     {
       "id": "trust-scope-lab-home",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-claude-trust.sh",
       "invariant": "Lab-home trust is limited to a user-owned disposable home with the required checkout shape.",
@@ -2901,6 +2966,7 @@
     },
     {
       "id": "trust-scope-secondmate-home",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-claude-trust.sh",
       "invariant": "Secondmate-home trust is limited to a user-owned seed matching the named id and contained operational directories.",
@@ -2973,6 +3039,7 @@
     },
     {
       "id": "trust-store-integrity",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-claude-trust.sh",
       "invariant": "Trust-store updates preserve ownership and concurrent edits of the resolved settings file.",
@@ -3031,6 +3098,7 @@
     },
     {
       "id": "typesafe-never-send",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-model-picker-jev.sh",
       "invariant": "TypeSafe requests are withheld when the never-send policy rejects them or cannot be checked.",
@@ -3061,6 +3129,7 @@
     },
     {
       "id": "wake-branch-grant-snapshot",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-wake-drain.sh",
       "invariant": "A branch consumes only wake rows in its nonempty granted snapshot.",
@@ -3091,6 +3160,7 @@
     },
     {
       "id": "wake-ack-unacked-inbox-note",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-wake-drain.sh",
       "invariant": "A wake acknowledgement never retires the row of a captain inbox note that is not demonstrably acked.",
@@ -3143,6 +3213,7 @@
     },
     {
       "id": "worker-in-recorded-worktree",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "A worker starts only after its endpoint is proven to be in the recorded task copy.",
@@ -3189,6 +3260,7 @@
     },
     {
       "id": "x-reply-followup-context",
+      "friction_category": "merge_delivery",
       "version": "1",
       "owner": "bin/fm-x-reply.sh",
       "invariant": "A public follow-up uses an authoritatively recovered platform and explicit budget.",
@@ -3219,6 +3291,7 @@
     },
     {
       "id": "away-branch-queued-only",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "An away supervision branch dispatches only queued unblocked backlog work.",
@@ -3249,6 +3322,7 @@
     },
     {
       "id": "away-spend-cap",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "Unattended ordinary worker admission stays within the recorded away spend cap.",
@@ -3283,6 +3357,7 @@
     },
     {
       "id": "backlog-close-recorded-first",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Destructive teardown retains a replayable backlog transition before removing task records.",
@@ -3317,6 +3392,7 @@
     },
     {
       "id": "teardown-entry-preflight",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "A teardown refusal that the state at entry already decides changes nothing: no drop record, slot lease, return-pending record, endpoint close, or copy, tasktmp, record or slot removal comes before it.",
@@ -3355,6 +3431,7 @@
     },
     {
       "id": "backlog-dispatch-admission",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "Every dispatched worker has a backlog item whose current state authorizes that dispatch.",
@@ -3390,6 +3467,7 @@
     },
     {
       "id": "branch-ack-within-presented",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": ".pi/extensions/fm-branch-supervision.ts",
       "invariant": "The Pi branch acknowledges only outcome sequences presented in its active processing request.",
@@ -3420,6 +3498,7 @@
     },
     {
       "id": "branch-lock-ownership",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": ".pi/extensions/fm-branch-supervision.ts",
       "invariant": "Only the current Pi supervision session holding the fleet lock acts as the branch owner.",
@@ -3458,6 +3537,7 @@
     },
     {
       "id": "branch-no-force-discard",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "The supervision branch never discards assigned work through forced teardown.",
@@ -3488,6 +3568,7 @@
     },
     {
       "id": "branch-outcome-ack-unprocessed-captain",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-branch-outcome.sh",
       "invariant": "The processed outcome marker advances only to a presented unprocessed captain outcome.",
@@ -3526,6 +3607,7 @@
     },
     {
       "id": "branch-relaunch-via-control",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "A supervision branch relaunches a worker only inside the control owner's lifecycle transaction.",
@@ -3556,6 +3638,7 @@
     },
     {
       "id": "branch-report-live-branch-turn",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-branch-report.sh",
       "invariant": "A shell branch report belongs to the currently active supervision branch turn.",
@@ -3598,6 +3681,7 @@
     },
     {
       "id": "branch-report-task-scope",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-branch-report.sh",
       "invariant": "A shell branch report names a task owned by the wake being handled.",
@@ -3628,6 +3712,7 @@
     },
     {
       "id": "branch-report-wake-scope",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": ".pi/extensions/fm-branch-supervision.ts",
       "invariant": "A Pi branch report names a task in the dispatched wake's task scope.",
@@ -3658,6 +3743,7 @@
     },
     {
       "id": "branch-role-partition",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-lease-lib.sh",
       "invariant": "A supervision branch performs only actions authorized by its current role and posture.",
@@ -3688,6 +3774,7 @@
     },
     {
       "id": "brief-stack-shape-unsupported",
+      "friction_category": "merge_delivery",
       "version": "1",
       "owner": "bin/fm-brief.sh",
       "invariant": "A delivery brief describes only a change shape the merge watcher can track completely.",
@@ -3718,6 +3805,7 @@
     },
     {
       "id": "captain-word-not-while-away",
+      "friction_category": "merge_delivery",
       "version": "1",
       "owner": "bin/fm-review-record.py",
       "invariant": "A captain-word merge record never derives authority from an away posture.",
@@ -3756,6 +3844,7 @@
     },
     {
       "id": "cleanup-target-custody-overlap",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Cleanup leaves another task's recorded copy or shared Git storage untouched.",
@@ -3818,6 +3907,7 @@
     },
     {
       "id": "control-attributed-endpoint",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-control.sh",
       "invariant": "Lifecycle input targets a live agent positively attributed to this task.",
@@ -3864,6 +3954,7 @@
     },
     {
       "id": "control-exit-composer-safety",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-control.sh",
       "invariant": "An exit command is typed only when the composer cannot reinterpret it as pending text or a revert action.",
@@ -3902,6 +3993,7 @@
     },
     {
       "id": "control-interrupt-key-delivery",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-control.sh",
       "invariant": "An interrupt uses only verified keys and screen observations the selected backend can deliver.",
@@ -3940,6 +4032,7 @@
     },
     {
       "id": "control-journal-evidence",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-control.sh",
       "invariant": "Relaunch preserves existing unreadable or redirected recovery journals.",
@@ -3970,6 +4063,7 @@
     },
     {
       "id": "control-no-keys-into-dialog",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-control.sh",
       "invariant": "Lifecycle control types no key into an unproved blocking dialog.",
@@ -4028,6 +4122,7 @@
     },
     {
       "id": "control-relaunch-checkpoint",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-control.sh",
       "invariant": "Relaunch preserves a readable checkpoint of the task's existing work before stopping its agent.",
@@ -4098,6 +4193,7 @@
     },
     {
       "id": "control-relaunch-omp-no-helpers",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-control.sh",
       "invariant": "A replacement worker retains the recorded omp helper-confinement posture.",
@@ -4132,6 +4228,7 @@
     },
     {
       "id": "control-relaunch-verified-target",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-control.sh",
       "invariant": "Relaunch selects a verified replacement adapter before stopping the current worker.",
@@ -4170,6 +4267,7 @@
     },
     {
       "id": "control-verified-harness",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-control.sh",
       "invariant": "Lifecycle control never guesses mechanics for an unverified recorded harness.",
@@ -4200,6 +4298,7 @@
     },
     {
       "id": "copy-gone-before-slot-return",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown-nested-lib.sh",
       "invariant": "A pool slot is returned only after each released nested copy is confirmed absent.",
@@ -4234,6 +4333,7 @@
     },
     {
       "id": "copy-release-recorded-first",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-copy-sweep.sh",
       "invariant": "A driver release has a durable copy identity and retention record before execution.",
@@ -4268,6 +4368,7 @@
     },
     {
       "id": "discard-needs-captain-words",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Discard of assigned work retains the captain's explicit words before any destructive action.",
@@ -4302,6 +4403,7 @@
     },
     {
       "id": "exclude-tools-unhideable",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-exclude-tools-lib.sh",
       "invariant": "A worker launch never exposes tools the configured exclusion requires it to hide.",
@@ -4332,6 +4434,7 @@
     },
     {
       "id": "explicit-home-fail-closed",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-control.sh",
       "invariant": "Control and secondmate restart resolve their target only against an explicitly supplied home.",
@@ -4366,6 +4469,7 @@
     },
     {
       "id": "forced-teardown-quiesce-locks",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Forced secondmate teardown operates only after concurrent child-home mutation is excluded by locks.",
@@ -4412,6 +4516,7 @@
     },
     {
       "id": "gerrit-no-yolo",
+      "friction_category": "merge_delivery",
       "version": "1",
       "owner": "bin/fm-promote.sh",
       "invariant": "Autonomous delivery never manufactures an attributed human Gerrit approval.",
@@ -4454,6 +4559,7 @@
     },
     {
       "id": "handoff-no-unresolved-resend",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-backlog-handoff.sh",
       "invariant": "A secondmate receiver wake is not resent while its prior correlated delivery remains unresolved.",
@@ -4484,6 +4590,7 @@
     },
     {
       "id": "held-close-inventory-first",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "A held close records the foreign copies it preserves before removing its own task records.",
@@ -4522,6 +4629,7 @@
     },
     {
       "id": "herdr-captain-focus-preservation",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/backends/herdr.sh",
       "invariant": "Herdr presentation mutation preserves the foreground viewer's proven focus.",
@@ -4596,6 +4704,7 @@
     },
     {
       "id": "herdr-kill-session-lock",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/backends/herdr.sh",
       "invariant": "A Herdr task pane close is serialized by its session presentation lock.",
@@ -4626,6 +4735,7 @@
     },
     {
       "id": "herdr-lab-never-default-session",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-herdr-lab.sh",
       "invariant": "Lab lifecycle operations never target Herdr's live default session.",
@@ -4676,6 +4786,7 @@
     },
     {
       "id": "herdr-lab-no-reprovision-running",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-herdr-lab.sh",
       "invariant": "A lab session is reprovisioned only after it is proven stopped.",
@@ -4706,6 +4817,7 @@
     },
     {
       "id": "herdr-lab-ownership-tripwire",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-herdr-lab.sh",
       "invariant": "Herdr lab mutation requires its own unchanged fleet-state tripwire.",
@@ -4760,6 +4872,7 @@
     },
     {
       "id": "herdr-lab-viewer-detached-before-teardown",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-herdr-lab.sh",
       "invariant": "Herdr lab teardown preserves the session until its private viewer is confirmed stopped.",
@@ -4790,6 +4903,7 @@
     },
     {
       "id": "herdr-launcher-parent-identity",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/backends/herdr.sh",
       "invariant": "A Herdr worker is placed only under a proven same-session launcher identity.",
@@ -4860,6 +4974,7 @@
     },
     {
       "id": "herdr-pane-gone-before-records",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Herdr task records survive until the exact recorded pane is confirmed gone.",
@@ -4890,6 +5005,7 @@
     },
     {
       "id": "herdr-projection-journal-exclusive",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/backends/herdr.sh",
       "invariant": "A task's Herdr presentation journal is created exclusively without replacing an existing journal.",
@@ -4924,6 +5040,7 @@
     },
     {
       "id": "hold-origin-not-own-inventory",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-captain-hold.sh",
       "invariant": "An investigation's origin task cannot stand in for its separate captain-call inventory.",
@@ -4958,6 +5075,7 @@
     },
     {
       "id": "hold-reconcile-needs-bound-source",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-captain-hold.sh",
       "invariant": "A reconciliation request derives from a bound captured source rather than an answer token.",
@@ -4988,6 +5106,7 @@
     },
     {
       "id": "home-procevent-sweep-first",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "A retiring secondmate home preserves and retires its process-event sources before removal.",
@@ -5038,6 +5157,7 @@
     },
     {
       "id": "idle-reap-eligibility",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
       "invariant": "Automatic teardown acts only on a task the current idle-reap classifier admits.",
@@ -5068,6 +5188,7 @@
     },
     {
       "id": "inbox-no-duplicate-announce",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-inbox.sh",
       "invariant": "An inbox note with unknown prior announcement state is not announced again.",
@@ -5098,6 +5219,7 @@
     },
     {
       "id": "lab-home-marked-only",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-lab-home.sh",
       "invariant": "Lab home operations target only a directory carrying the lab marker and state directory.",
@@ -5128,6 +5250,7 @@
     },
     {
       "id": "lab-home-marker-fresh-dir-only",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-lab-home.sh",
       "invariant": "A disposable gate-lab marker is stamped only on a fresh empty directory.",
@@ -5158,6 +5281,7 @@
     },
     {
       "id": "lab-home-outside-repo",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-lab-home.sh",
       "invariant": "Disposable lab homes are created outside Git worktrees.",
@@ -5188,6 +5312,7 @@
     },
     {
       "id": "lab-home-tmux-dir-private-only",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-lab-home.sh",
       "invariant": "Lab socket cleanup removes only the current user's private tmux directory.",
@@ -5218,6 +5343,7 @@
     },
     {
       "id": "lab-home-tmux-stopped-before-remove",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-lab-home.sh",
       "invariant": "Lab socket storage remains until every possible private tmux server is confirmed stopped.",
@@ -5248,6 +5374,7 @@
     },
     {
       "id": "launch-staging-private-dir",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "Worker launch commands are staged only in private user-owned directories without replacing a launch file.",
@@ -5286,6 +5413,7 @@
     },
     {
       "id": "lease-actor-impersonation",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-lease.sh",
       "invariant": "A supervision actor claims or releases leases only under its own injected identity.",
@@ -5324,6 +5452,7 @@
     },
     {
       "id": "lease-cross-actor",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-lease-lib.sh",
       "invariant": "A task leased to one supervision actor is not handled concurrently by the other actor.",
@@ -5362,6 +5491,7 @@
     },
     {
       "id": "lint-require-bounds",
+      "friction_category": "merge_delivery",
       "version": "1",
       "owner": "bin/fm-lint.sh",
       "invariant": "A bounds-required lint run never starts uncapped analysis.",
@@ -5392,6 +5522,7 @@
     },
     {
       "id": "live-lab-fresh-root-only",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-live-lab.sh",
       "invariant": "Live lab creation never adopts an existing root directory.",
@@ -5422,6 +5553,7 @@
     },
     {
       "id": "live-lab-own-record-only",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-live-lab.sh",
       "invariant": "Live lab control acts only on a root bearing its own owner-written lab record.",
@@ -5452,6 +5584,7 @@
     },
     {
       "id": "jev-block-renderer",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-jev-guard.ts",
       "invariant": "The shared Jev renderer preserves a block or review decision as a tool refusal.",
@@ -5490,6 +5623,7 @@
     },
     {
       "id": "spawn-write-confinement-raw-parse",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-raw-launch.py",
       "invariant": "Confinement admission never evaluates raw shell text whose program and options cannot be read statically.",
@@ -5610,6 +5744,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slot-provision-attestation",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-slot-provision-lib.sh",
       "sites": [
         {
@@ -5704,6 +5839,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slot-adopt-kept-wiring",
+      "friction_category": "teardown_preservation",
       "owner": "bin/fm-spawn.sh",
       "sites": [
         {
@@ -5734,6 +5870,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slot-rerecord-identity",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-slot-provision-lib.sh",
       "sites": [
         {
@@ -5800,6 +5937,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "spawn-local-source-selection",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-spawn.sh",
       "sites": [
         {
@@ -5824,6 +5962,7 @@
     },
     {
       "id": "spawn-confinement-coverage",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "invariant": "every task worker launch names its actual OS confinement coverage",
@@ -5847,6 +5986,7 @@
     },
     {
       "id": "spawn-shell-startup-confinement",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-write-confinement.py",
       "emitters": [
@@ -5875,6 +6015,7 @@
     },
     {
       "id": "spawn-write-confinement",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-write-confinement.py",
       "emitters": [
@@ -5912,6 +6053,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "turnend-supervision-block",
+      "friction_category": "pretool_guard",
       "owner": "bin/fm-turnend-guard.sh",
       "invariant": "on the Claude Stop-hook path, a primary without live supervision receives at most three charged blocks per failure episode, then an attended failure diagnostic, and a budget that cannot be locked or written never blocks: it allows with one repair warning and a reasoned warn event; other harnesses keep their per-turn loop suppression and have no per-episode budget; live supervision never blocks on episode bookkeeping",
       "layer": "runtime-block",
@@ -5943,6 +6085,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "guard-watcher-down-warning",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-guard.sh",
       "emitters": [
         "bin/fm-spawn.sh"
@@ -5971,6 +6114,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "queued-wakes-warning",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-guard.sh",
       "invariant": "unread wake rows are drained before anything else",
       "layer": "runtime-warn",
@@ -6001,6 +6145,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "cursor-park-turnend",
+      "friction_category": "pretool_guard",
       "owner": "bin/fm-turnend-guard-cursor.sh",
       "invariant": "a Cursor primary never ends a turn with supervision off",
       "layer": "runtime-warn",
@@ -6031,6 +6176,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "primary-tangle-warning",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-guard.sh",
       "invariant": "firstmate-on-itself work never strands the primary checkout on a feature branch",
       "layer": "runtime-warn",
@@ -6061,6 +6207,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "spawn-worktree-isolation",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-spawn.sh",
       "invariant": "a worker launch never targets the primary checkout",
       "layer": "runtime-block",
@@ -6085,6 +6232,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "spawn-brief-placeholders",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-dod-lib.sh",
       "invariant": "a dispatch refuses a brief whose Captain's intent or Firstmate spec is still a scaffold placeholder",
       "layer": "runtime-block",
@@ -6115,6 +6263,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "spawn-brief-dod-placeholders",
+      "friction_category": "merge_delivery",
       "retirement_decision": "keep 2026-10-26: 0 denies and 0 warns across 104 opportunities is the designed state for a fail-closed refusal, not evidence it is dead weight; every spawn in the window carried a complete brief, and cutting it would widen what a fresh spawn accepts without a reassessment of that guard's harm model",
       "owner": "bin/fm-dod-lib.sh",
       "invariant": "a dispatch refuses a brief whose Definition of Done still holds scaffold tokens",
@@ -6143,6 +6292,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "spawn-brief-review-record",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-dod-lib.sh",
       "invariant": "a fresh dispatch refuses a review brief whose Reviewed task record line names a record that cannot be opened",
       "layer": "runtime-block",
@@ -6170,6 +6320,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "verification-plan-dod-shape",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-dod-lib.sh",
       "sites": [
         {
@@ -6200,6 +6351,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "verification-plan-dod-absent",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-dod-lib.sh",
       "sites": [
         {
@@ -6230,6 +6382,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "dod-file-directive-conflict",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-dod-lib.sh",
       "invariant": "a brief whose DoD file directive is malformed or names more than one file is refused rather than guessed",
       "layer": "runtime-block",
@@ -6257,6 +6410,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "gate-agent-containment",
+      "friction_category": "lab_harness",
       "owner": "bin/fm-gate-refuse-lib.sh",
       "invariant": "a no-mistakes gate agent never drives the real fleet",
       "layer": "runtime-block",
@@ -6281,6 +6435,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "upstream-publish-role",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-role-lib.sh",
       "invariant": "a home without publication authority never pushes, opens a PR, or files an issue against firstmate upstream",
       "layer": "runtime-block",
@@ -6305,6 +6460,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "merge-checks-green",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-pr-merge.sh",
       "invariant": "every unwaived reported check at the exact head is green",
       "layer": "runtime-block",
@@ -6329,6 +6485,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "merge-required-reported",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-pr-merge.sh",
       "invariant": "every unwaived check required by the base branch has reported at the exact head",
       "layer": "runtime-block",
@@ -6353,6 +6510,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "merge-landing-tree-tested",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-pr-merge.sh",
       "invariant": "a GitHub merge lands only a tree that verified CI tree records prove tested, or one the ancestry or proven merge-queue rule covers; GitLab and Forgejo merges have no base-tip containment yet, a known gap that refuses nothing, owned by backlog task fm-pr-merge-tip-containment-gitlab-forgejo, which must land before any such project is registered",
       "layer": "runtime-block",
@@ -6377,6 +6535,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "merge-auto-not-armed",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-pr-merge.sh",
       "invariant": "off-queue auto-merge cannot remain armed to land later on an unverified tip",
       "layer": "runtime-block",
@@ -6401,6 +6560,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "merge-away-waiver",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-pr-merge.sh",
       "invariant": "an away session never waives a check or queues an unattended merge",
       "layer": "runtime-block",
@@ -6425,6 +6585,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "merge-held-task",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-pr-merge.sh",
       "invariant": "a merge never runs while its task is still held for the captain",
       "layer": "runtime-block",
@@ -6449,6 +6610,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "merge-single-owner",
+      "friction_category": "merge_delivery",
       "owner": "bin/fm-pr-merge.sh",
       "invariant": "a landing that can be Firstmate's own repository runs only in the unseeded primary home whose local maintainer scope records that publication target",
       "layer": "runtime-block",
@@ -6473,6 +6635,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "send-home-fail-closed",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-send.sh",
       "invariant": "a steer never resolves task targets against the wrong firstmate home",
       "layer": "runtime-block",
@@ -6503,6 +6666,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "teardown-unlanded",
+      "friction_category": "teardown_preservation",
       "owner": "bin/fm-teardown.sh",
       "invariant": "cleanup never discards uncommitted, unlanded, or unpushed work",
       "layer": "runtime-block",
@@ -6527,6 +6691,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "teardown-superseded-slot-lease",
+      "friction_category": "teardown_preservation",
       "owner": "bin/fm-teardown.sh",
       "sites": [
         {
@@ -6558,6 +6723,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "claude-api-billing",
+      "friction_category": "lab_harness",
       "owner": "bin/fm-api-key-guard-lib.sh",
       "invariant": "a worker never silently bills an Anthropic or third-party API instead of the subscription login",
       "layer": "runtime-block",
@@ -6582,6 +6748,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "api-billing-preflight",
+      "friction_category": "lab_harness",
       "owner": "bin/fm-api-key-guard-lib.sh",
       "invariant": "a launcher refuses an inherited credential that would silently bill an API",
       "layer": "runtime-block",
@@ -6612,6 +6779,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "dispatch-profile-resolution",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-dispatch-resolve.sh",
       "invariant": "a launch never uses a profile picked from malformed rules or an unpermitted candidate",
       "layer": "runtime-block",
@@ -6642,6 +6810,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "watcher-arm-pretool",
+      "friction_category": "pretool_guard",
       "owner": "bin/fm-arm-pretool-check.sh",
       "sites": [
         {
@@ -6700,6 +6869,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "proc-pileup-watch",
+      "friction_category": "lab_harness",
       "owner": "bin/fm-proc-guard.py",
       "invariant": "a fork-exhausting process tree never starves every other process on the host",
       "layer": "runtime-warn",
@@ -6730,6 +6900,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "mem-pressure-check",
+      "friction_category": "lab_harness",
       "owner": "bin/fm-mem-guard.py",
       "sites": [
         {
@@ -6760,6 +6931,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "disk-free-floor",
+      "friction_category": "lab_harness",
       "owner": "bin/fm-disk-floor-lib.sh",
       "invariant": "a new spawn, no-mistakes run or brief-named stack start never starts while the volume it writes to has less free disk than the floor",
       "layer": "runtime-block",
@@ -6774,6 +6946,7 @@
     },
     {
       "id": "tier1-reap-active-records",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-tier1-reap.sh",
       "sites": [
@@ -6818,6 +6991,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "kimi-hook-install-refusal",
+      "friction_category": "pretool_guard",
       "sites": [
         {
           "file": "bin/fm-kimi-turnend-hook.sh",
@@ -6916,6 +7090,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "jev-pretool-deny",
+      "friction_category": "pretool_guard",
       "sites": [
         {
           "file": "bin/fm-jev-guard-claude.ts",
@@ -6950,6 +7125,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "jev-write-path-gate",
+      "friction_category": "pretool_guard",
       "owner": "bin/fm-jev-guard.ts",
       "sites": [
         {
@@ -7004,6 +7180,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "lavish-reply-notice",
+      "friction_category": "pretool_guard",
       "owner": "bin/fm-procevent-posttool-check.sh",
       "invariant": "a captured Lavish reply is never left unhandled",
       "layer": "runtime-warn",
@@ -7034,6 +7211,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "spawn-backend-capability",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-spawn.sh",
       "invariant": "a launch never targets a backend that cannot hold a task endpoint",
       "layer": "runtime-block",
@@ -7064,6 +7242,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "jev-tool-coverage",
+      "friction_category": "pretool_guard",
       "owner": "bin/fm-jev-guard.ts",
       "invariant": "a worker host tool with no row in the tool policy table never runs",
       "layer": "runtime-block",
@@ -7090,6 +7269,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "jev-egress-grant",
+      "friction_category": "pretool_guard",
       "owner": "bin/fm-jev-guard.ts",
       "invariant": "a tool whose policy row names a destination class, or a memory operation whose local effect the live worker settings do not prove, never runs without a task grant for that class; xd://report_issue and xd://github remain denied under every grant, under every spelling omp write routes to them, including a [PATH] or [PATH#XXXX] hashline header, scheme case and surrounding whitespace",
       "layer": "runtime-block",
@@ -7116,6 +7296,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "jev-github-write-op",
+      "friction_category": "pretool_guard",
       "owner": "bin/fm-jev-guard.ts",
       "invariant": "an omp github call whose op is not one of omp's read ops never runs under any task grant",
       "layer": "runtime-block",
@@ -7142,6 +7323,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "omp-worker-url-reads-off",
+      "friction_category": "pretool_guard",
       "owner": ".omp/fm-worker-overlay.yml",
       "invariant": "an omp worker's read, grep or ast-grep call never fetches a URL path",
       "layer": "impossible-by-construction",
@@ -7175,6 +7357,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "git-commit-credential-shapes",
+      "friction_category": "pretool_guard",
       "retirement_decision": "keep 2026-10-31: zero fires in 109 opportunities is the desired credential-screening state; the task pre-commit scan remains necessary because shared-pipeline pushes do not establish task-local pre-push coverage (data/fm-guard-policy-20261031/report.md action 9)",
       "owner": "bin/fm-git-secrets.py",
       "invariant": "a task commit never adds a line holding a known credential shape",
@@ -7201,6 +7384,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "git-push-credential-shapes",
+      "friction_category": "pretool_guard",
       "owner": "bin/fm-git-secrets.py",
       "invariant": "a task push never sends a commit that adds a line holding a known credential shape",
       "layer": "runtime-block",
@@ -7226,6 +7410,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "status-log-size-cap",
+      "friction_category": "lab_harness",
       "owner": "bin/fm-status-cap-lib.sh",
       "sites": [
         {
@@ -7262,6 +7447,7 @@
     },
     {
       "id": "open-loops-one-deferral",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm_open_loops.py",
       "sites": [
@@ -7302,6 +7488,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "captain-hold-withdraw-ruling",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-captain-hold.sh",
       "sites": [
         {
@@ -7333,6 +7520,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slack-dm-retarget-pending-work",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm_slack_watch.py",
       "sites": [
         {
@@ -7367,6 +7555,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slack-request-resolve-failed-only",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm_slack_watch.py",
       "sites": [
         {
@@ -7401,6 +7590,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slack-request-secret-collides-with-marker",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm_slack_watch.py",
       "sites": [
         {
@@ -7463,6 +7653,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slack-call-fields-hold-a-plane-value",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm_slack.py",
       "sites": [
         {
@@ -7509,6 +7700,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slack-command-refusal-line",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm_slack_watch.py",
       "sites": [
         {
@@ -7563,6 +7755,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slack-dm-unbind-refuses-an-unreadable-folder",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm-captain-hold.sh",
       "sites": [
         {
@@ -7593,6 +7786,7 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slack-thread-reply-read-boundary",
+      "friction_category": "dispatch_control",
       "owner": "bin/fm_slack_watch.py",
       "sites": [
         {
@@ -7617,6 +7811,7 @@
     },
     {
       "id": "pipeline-start-unreadable-source",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm_pipeline_admission.py",
       "sites": [
@@ -7651,6 +7846,7 @@
     },
     {
       "id": "launch-gate-capacity-before-agent",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm_pipeline_admission.py",
       "sites": [
@@ -7689,6 +7885,7 @@
     },
     {
       "id": "gate-activation-once",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm_pipeline_admission.py",
       "sites": [
@@ -7719,6 +7916,7 @@
     },
     {
       "id": "github-accounting-foreign-database",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-github-accounting.py",
       "sites": [
@@ -7750,6 +7948,7 @@
     },
     {
       "id": "check-event-output-integrity",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-check-lib.sh",
       "invariant": "Malformed fm-check-event lines are refused before event or ordinary-payload delivery.",
@@ -7781,6 +7980,7 @@
     },
     {
       "id": "guard-lint-touched-registry",
+      "friction_category": "merge_delivery",
       "version": "1",
       "owner": "bin/fm_guard_audit.py",
       "invariant": "An unallowlisted finding on an added or edited registry entry blocks new-or-touched lint by that entry's literal ID.",
@@ -7807,6 +8007,7 @@
     },
     {
       "id": "teardown-by-path",
+      "friction_category": "teardown_preservation",
       "version": "1",
       "owner": "bin/fm-teardown-nested-lib.sh",
       "invariant": "A nested worktree that no task record names is removed by path only when the ownership, process, cleanliness and landing proofs of the ordinary foreign-copy release all hold, and the held-task exception its bundle route takes is judged again, row by row, where it is granted.",
@@ -7845,6 +8046,7 @@
     },
     {
       "id": "home-state-write",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-home-write.py",
       "emitters": [
@@ -7872,6 +8074,7 @@
     },
     {
       "id": "spawn-reconciled-source",
+      "friction_category": "dispatch_control",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
       "sites": [
@@ -7914,6 +8117,7 @@
     },
     {
       "id": "backpass-core-role-inputs",
+      "friction_category": "lab_harness",
       "version": "1",
       "owner": "bin/fm-backpass.mjs",
       "sites": [
@@ -7945,6 +8149,7 @@
     },
     {
       "id": "main-checkout-commit",
+      "friction_category": "pretool_guard",
       "version": "1",
       "owner": "bin/fm-main-checkout-hook.sh",
       "emitters": [
@@ -7972,6 +8177,7 @@
     },
     {
       "id": "guard-readiness-gate",
+      "friction_category": "merge_delivery",
       "version": "1",
       "owner": "bin/fm-guard-readiness.py",
       "emitters": [

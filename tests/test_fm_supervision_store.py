@@ -12,8 +12,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from unittest import mock
 
 BIN_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "bin"))
 if BIN_DIR not in sys.path:
@@ -354,6 +356,7 @@ class SupervisionStoreTests(unittest.TestCase):
 
         ev1 = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
         self.assertEqual(ev1["action"], "active")
+        self.assertIsNone(ev1["stale_since"])
         ev2 = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
         self.assertEqual(ev2["action"], "aging")
         self.assertIsNone(ev2["stale_since"])
@@ -361,6 +364,10 @@ class SupervisionStoreTests(unittest.TestCase):
         self.clock.advance(65)
         ev3 = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
         self.assertEqual(ev3["action"], "stale")
+        s.timers_window_mark("win1", "t1", {"stale_since": None})
+        ev3b = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
+        self.assertIsNone(ev3b["stale_since"])
+        self.assertEqual(ev3b["action"], "aging")
         s.timers_window_mark("win1", "t1", {"stale_since": None})
         self.clock.advance(65)
         ev_cleared = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
@@ -666,6 +673,210 @@ class SupervisionStoreTests(unittest.TestCase):
             s.status_checkpoint_carry(st_path, copy_path, "strong:0:0:wrong")
             self.assertEqual(copy_store.status_open_decisions_cursor_offset(copy_path), 0)
 
+    def test_legacy_import_spills_sequence_checkpoint_ranges_and_timer(self) -> None:
+        st_match = os.path.join(self.state, "task-a.status")
+        with open(st_match, "w", encoding="utf-8") as fh:
+            fh.write("needs-decision [key=k1]: pick one\n")
+        ident_a, sz_a, _ = store_mod.file_identity_and_size(st_match)
+        st_rot = os.path.join(self.state, "task-b.status")
+        with open(st_rot, "w", encoding="utf-8") as fh:
+            fh.write("working: new file\n")
+
+        with open(os.path.join(self.state, ".wake-queue"), "w", encoding="utf-8") as fh:
+            fh.write("100\t3\tcheck\tk-old\tcheck: old row\n")
+        with open(os.path.join(self.state, ".wake-queue.seq"), "w", encoding="utf-8") as fh:
+            fh.write("10\n")
+        with open(os.path.join(self.state, ".wake-spill.0000000002"), "w", encoding="utf-8") as fh:
+            fh.write("check\nk-sp2\ncheck: spill two\n")
+        with open(os.path.join(self.state, ".wake-spill.0000000001"), "w", encoding="utf-8") as fh:
+            fh.write("signal\nk-sp1\nworking: spill one\n")
+
+        cfg = store_mod.ClassifyConfig.from_env()
+        fold_sig = cfg.fold_signature_for_kind("unknown")
+        with open(os.path.join(self.state, ".task-a.open-decisions-cursor"), "w", encoding="utf-8") as fh:
+            fh.write(f"version={fold_sig}\noffset={sz_a}\nident={ident_a}\nk1\tneeds-decision\tpick one\n")
+        with open(os.path.join(self.state, ".task-a.home-appends"), "w", encoding="utf-8") as fh:
+            fh.write(f"v1\nident={ident_a}\n0\t{sz_a}\n")
+        with open(os.path.join(self.state, ".task-b.home-appends"), "w", encoding="utf-8") as fh:
+            fh.write("v1\nident=strong:999:999:stale\n0\t10\n")
+        with open(os.path.join(self.state, ".subsuper-pause-until-due-task-a"), "w", encoding="utf-8") as fh:
+            fh.write("5555\n")
+
+        s = self._store()
+        new_seq = s.wake_append("check", "k-after", "check: after import")
+        self.assertGreater(new_seq, 12)
+        rows = s.wake_list()
+        self.assertEqual([r["wake_key"] for r in rows], ["k-old", "k-sp1", "k-sp2", "k-after"])
+        self.assertFalse(os.path.exists(os.path.join(self.state, ".wake-spill.0000000001")))
+
+        conn = sqlite3.connect(s.db_path)
+        try:
+            seq_rows = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'wake_queue'").fetchall()
+            self.assertEqual(len(seq_rows), 1)
+            timer_row = conn.execute("SELECT pause_until_due FROM away_daemon_timers WHERE task_key = 'task-a'").fetchone()
+            self.assertEqual(timer_row, (5555,))
+        finally:
+            conn.close()
+
+        self.assertEqual(s.status_open_decisions_cursor_offset(st_match), sz_a)
+        self.assertEqual([(d.key, d.verb) for d in s.status_open_decisions_incremental(st_match)], [("k1", "needs-decision")])
+        self.assertTrue(s.status_home_appends_covers(st_match, 0, sz_a))
+        self.assertFalse(s.status_home_appends_covers(st_rot, 0, 10))
+
+    def test_legacy_sources_survive_a_failed_import_commit(self) -> None:
+        q_path = os.path.join(self.state, ".wake-queue")
+        with open(q_path, "w", encoding="utf-8") as fh:
+            fh.write("100\t1\tcheck\tk1\tcheck: durable\n")
+        note_dir = os.path.join(self.state, ".subsuper-note-wakes")
+        os.makedirs(note_dir, exist_ok=True)
+        note_file = os.path.join(note_dir, "n1")
+        with open(note_file, "w", encoding="utf-8") as fh:
+            fh.write("1\n")
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        for stmt in store_mod.SCHEMA_SQL.split(";"):
+            if stmt.strip():
+                conn.execute(stmt)
+        imported = store_mod._import_legacy_dotfiles_once(conn, self.state, 1000, lambda _conn: None)
+        conn.rollback()
+        conn.close()
+        self.assertTrue(os.path.exists(q_path), "import helper must not unlink before commit")
+        self.assertTrue(os.path.exists(note_file), "import helper must not unlink note files before commit")
+        self.assertIn(q_path, imported)
+        self.assertIn(note_file, imported)
+        self.assertIn(note_dir, imported)
+
+    def test_readonly_views_read_legacy_queue_before_first_write(self) -> None:
+        with open(os.path.join(self.state, ".wake-queue"), "w", encoding="utf-8") as fh:
+            fh.write("100\t1\tcheck\tk1\tcheck: branch owned\n100\t2\tcheck\tk2\tcheck: main owned\n")
+        with open(os.path.join(self.state, ".branch-eligible-owner"), "w", encoding="utf-8") as fh:
+            fh.write("fm-branch-eligible-owner-v1\n4242\nid-4242\ngen-1\n")
+        with open(os.path.join(self.state, ".branch-eligible-rows"), "w", encoding="utf-8") as fh:
+            fh.write("1\n")
+        self.pids.set(4242, "id-4242")
+        ro = self._store(readonly=True)
+        self.assertEqual(ro.wake_count(), 2)
+        self.assertEqual([r["seq"] for r in ro.wake_list()], [1, 2])
+        self.assertEqual(ro.wake_queued_keys("check"), ["k1", "k2"])
+        self.assertEqual(ro.wake_rows_queued([1, 2, 9]), [1, 2])
+        self.assertEqual([r["seq"] for r in ro.drain_queued_rows()], [2])
+        self.assertEqual(ro.drain_pending_count("main"), 1)
+        self.assertEqual(ro.drain_pending_count("branch"), 1)
+        self.assertTrue(ro.drain_main_unpresented())
+        self.assertFalse(os.path.exists(ro.db_path))
+
+    def test_prune_matches_check_event_prefix_literally(self) -> None:
+        s = self._store()
+        s.wake_append("check", f"{self.state}/lane_a.check.sh#event:1", "check: lane_a")
+        s.wake_append("check", f"{self.state}/laneXa.check.sh#event:1", "check: laneXa")
+        s.wake_append("check", f"{self.state}/LANE_A.check.sh#event:1", "check: LANE_A")
+        deleted = s.wake_prune_task("lane_a")
+        self.assertEqual(deleted, 1)
+        remaining = [r["wake_key"] for r in s.wake_list()]
+        self.assertEqual(
+            remaining,
+            [f"{self.state}/laneXa.check.sh#event:1", f"{self.state}/LANE_A.check.sh#event:1"],
+        )
+
+    def test_branch_ack_cannot_consume_rows_after_its_grant_is_released(self) -> None:
+        self.pids.set(7001, "branch-7001")
+        s = self._store()
+        s1 = s.wake_append("check", "k1", "check: item 1")
+        s.grant_activate(7001, "gen-a", pid_identity="branch-7001")
+        s.grant_publish("gen-a", [s1])
+        prep = s.drain_ack_prepare("branch", s1, owner_pid=7001)
+        self.assertEqual(prep["status"], "ok")
+        s.grant_release("gen-a")
+        # Main now claims and owns s1; old branch batch must not delete it.
+        main_prep = s.drain_ack_prepare("main", s1, owner_pid=os.getpid())
+        self.assertEqual(main_prep["status"], "ok")
+        res = s.drain_ack_commit(prep["batch_id"], "")
+        self.assertEqual(res["status"], "missing_branch_grant")
+        self.assertEqual(s.wake_count(), 1)
+
+    def test_status_rotation_resets_other_consumers_cursor_state(self) -> None:
+        s = self._store()
+        st = os.path.join(self.state, "rot.status")
+        with open(st, "w", encoding="utf-8") as fh:
+            fh.write("needs-decision [key=old]: before rotate\n")
+        s.status_open_decisions_incremental(st)
+        prep1 = s.status_presentation_prepare(actor="main", raw_rows=[])
+        s.status_presentation_commit(prep1["cursor_updates"])
+        self.assertGreater(s.status_open_decisions_cursor_offset(st), 0)
+
+        # Replace status file with a new inode and new decision.
+        tmp_st = st + ".new"
+        with open(tmp_st, "w", encoding="utf-8") as fh:
+            fh.write("needs-decision [key=new]: after rotate\n")
+        os.replace(tmp_st, st)
+        new_ident, new_sz, _ = store_mod.file_identity_and_size(st)
+        s.status_commit_signal(st, consumer="watcher", endpoint=new_sz, file_ident=new_ident)
+
+        # Watcher commit must have reset presentation & fold offsets so drain sees the new decision.
+        self.assertEqual(s.status_open_decisions_cursor_offset(st), 0)
+        prep2 = s.status_presentation_prepare(actor="main", raw_rows=[])
+        self.assertEqual([(d["task"], d["key"]) for d in prep2["open_decisions"]], [("rot", "new")])
+
+
+    def test_wait_identity_scan_does_not_rebind_cursor_after_rotation(self) -> None:
+        s = self._store()
+        st = os.path.join(self.state, "race.status")
+        with open(st, "w", encoding="utf-8") as fh:
+            fh.write("paused [at=100] [key=p1]: waiting until 2026-12-01T12:00:00Z\n")
+        real_cksum = store_mod._posix_cksum
+        rotated: list[int] = []
+
+        def rotate_then_cksum(data: bytes) -> int:
+            if not rotated:
+                rotated.append(1)
+                tmp_st = st + ".new"
+                with open(tmp_st, "w", encoding="utf-8") as fh:
+                    fh.write("needs-decision [key=new]: after rotate\n")
+                os.replace(tmp_st, st)
+                s.status_open_decisions_incremental(st)
+            return real_cksum(data)
+
+        with mock.patch.dict(os.environ, {"FM_STATUS_EVENT_SCAN_TAIL": "1"}), mock.patch.object(
+            store_mod, "_posix_cksum", side_effect=rotate_then_cksum
+        ):
+            s.status_declared_wait_identity(st)
+        self.assertEqual(rotated, [1])
+        self.assertEqual(s.status_open_decisions_cursor_offset(st), os.path.getsize(st))
+
+    def test_overlapping_main_ack_batches_keep_the_claim_they_share(self) -> None:
+        s = self._store()
+        gen = s.recovery_snapshot().rsplit(":", 1)[-1]
+
+        # First batch aborts: the second still consumes the row both prepared against.
+        seq = s.wake_append("check", "k-abort-commit", "check: abort then commit")
+        first = s.drain_ack_prepare("main", seq)
+        second = s.drain_ack_prepare("main", seq)
+        s.drain_ack_abort(first["batch_id"])
+        res = s.drain_ack_commit(second["batch_id"], gen)
+        self.assertEqual((res["status"], res["removed"]), ("ok", 1))
+        self.assertEqual(s.wake_rows_queued([seq]), [])
+
+        # Both batches abort: the row stays queued and unpresented to main.
+        seq = s.wake_append("check", "k-abort-abort", "check: abort then abort")
+        first = s.drain_ack_prepare("main", seq)
+        second = s.drain_ack_prepare("main", seq)
+        s.drain_ack_abort(first["batch_id"])
+        s.drain_ack_abort(second["batch_id"])
+        self.assertEqual(s.wake_rows_queued([seq]), [seq])
+        conn = sqlite3.connect(s.db_path)
+        try:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM actor_claims").fetchone(), (0,))
+        finally:
+            conn.close()
+
+        # Both batches commit: the row the first consumed is a clean skip for the second.
+        first = s.drain_ack_prepare("main", seq)
+        second = s.drain_ack_prepare("main", seq)
+        self.assertEqual(s.drain_ack_commit(first["batch_id"], gen)["removed"], 1)
+        res = s.drain_ack_commit(second["batch_id"], gen)
+        self.assertEqual((res["status"], res["removed"]), ("ok", 0))
+        self.assertEqual(s.wake_count(), 0)
 
     def _legacy(self, name: str, content: str) -> str:
         path = os.path.join(self.state, name)
@@ -872,6 +1083,123 @@ class SupervisionStoreTests(unittest.TestCase):
         self.assertFalse(s.timers_away_overdue_forwarded("loop1", "id1", 300, "overdue open work: loop1"))
         self.assertTrue(s.timers_away_overdue_forwarded("loop1", "id1", 300, "overdue open work: loop1"))
         self.assertEqual([r["item"] for r in s.timers_away_escalate_prepare_flush()], ["overdue open work: loop1"])
+
+    def test_transactional_recheck_never_blocks_writers_on_stalled_reader(self) -> None:
+        s = self._store()
+        s.wake_append("check", "seed-init", "check: initialize store before scan")
+        st = self._legacy(
+            "stall.status",
+            "needs-decision [key=k1]: choose\npaused [at=100] [key=p1]: waiting until 2026-12-01T12:00:00Z\n",
+        )
+        arrived = os.path.join(self.tmp, "reader-arrived")
+        release = os.path.join(self.tmp, "reader-release")
+        calls_file = os.path.join(self.tmp, "reader-calls")
+        id_file = os.path.join(self.tmp, "reader-id")
+        with open(id_file, "w", encoding="utf-8") as fh:
+            fh.write("strong:11:22:1700000001\n")
+        reader = os.path.join(self.tmp, "slow-identity-reader")
+        with open(reader, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#!/usr/bin/env bash\n"
+                f"calls='{calls_file}'\n"
+                "n=0\n"
+                "[ -f \"$calls\" ] && read -r n < \"$calls\" || true\n"
+                "n=$((n + 1))\n"
+                "printf '%s\\n' \"$n\" > \"$calls\"\n"
+                "if [ \"$n\" -eq 2 ]; then\n"
+                f"  : > '{arrived}'\n"
+                "  i=0\n"
+                f"  while [ ! -f '{release}' ] && [ \"$i\" -lt 200 ]; do sleep 0.02; i=$((i + 1)); done\n"
+                "fi\n"
+                f"cat '{id_file}'\n"
+            )
+        os.chmod(reader, 0o700)
+
+        nowait_store = store_mod.SupervisionStore(
+            self.state, clock=self.clock, pid_inspector=self.pids, timeout_ms=0
+        )
+        for mode in ("incremental", "wait_identity"):
+            for p in (arrived, release, calls_file):
+                if os.path.exists(p):
+                    os.unlink(p)
+            errs: list[BaseException] = []
+            env = {"FM_STATUS_IDENTITY_READER": reader}
+            if mode == "wait_identity":
+                env["FM_STATUS_EVENT_SCAN_TAIL"] = "1"
+
+            def run_scan(m: str = mode) -> None:
+                try:
+                    if m == "incremental":
+                        s.status_open_decisions_incremental(st)
+                    else:
+                        s.status_declared_wait_identity(st)
+                except BaseException as exc:  # pragma: no cover
+                    errs.append(exc)
+
+            with mock.patch.dict(os.environ, env):
+                t = threading.Thread(target=run_scan)
+                t.start()
+                try:
+                    deadline = time.monotonic() + 5.0
+                    while not os.path.exists(arrived) and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue(os.path.exists(arrived), f"reader did not stall as expected in {mode}")
+                    # Concurrent zero-timeout writer MUST succeed immediately while reader is blocked.
+                    seq = nowait_store.wake_append("check", f"writer-{mode}", f"check: {mode}")
+                    self.assertGreater(seq, 0)
+                finally:
+                    with open(release, "w", encoding="utf-8") as fh:
+                        fh.write("go\n")
+                    t.join(timeout=5.0)
+                self.assertFalse(t.is_alive(), f"scan thread did not finish in {mode}")
+                self.assertEqual(errs, [])
+
+        # Mid-scan synthetic identity change skips stale save without holding the writer lock.
+        for p in (arrived, release, calls_file):
+            if os.path.exists(p):
+                os.unlink(p)
+        st2 = self._legacy("shift.status", "needs-decision [key=k2]: old\n")
+        flip_reader = os.path.join(self.tmp, "flip-identity-reader")
+        with open(flip_reader, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#!/usr/bin/env bash\n"
+                f"calls='{calls_file}'\n"
+                "n=0\n"
+                "[ -f \"$calls\" ] && read -r n < \"$calls\" || true\n"
+                "n=$((n + 1))\n"
+                "printf '%s\\n' \"$n\" > \"$calls\"\n"
+                "if [ \"$n\" -eq 1 ]; then printf 'strong:11:22:1700000001\\n'; else printf 'strong:11:22:1700009999\\n'; fi\n"
+            )
+        os.chmod(flip_reader, 0o700)
+        with mock.patch.dict(os.environ, {"FM_STATUS_IDENTITY_READER": flip_reader}):
+            s.status_open_decisions_incremental(st2)
+        self.assertEqual(s.status_open_decisions_cursor_offset(st2), 0)
+
+    def test_strong_identity_recheck_preserves_birth_time(self) -> None:
+        st_path = self._legacy("birth.status", "needs-decision [key=b1]: hold\n")
+        ident, _, _ = store_mod.file_identity_and_size(st_path)
+        self.assertTrue(store_mod._status_file_is(st_path, ident))
+        if ident.startswith("strong:"):
+            parts = ident.split(":", 3)
+            # Same dev and inode with a different birth time (simulating inode reuse) must fail.
+            stale_birth = f"strong:{parts[1]}:{parts[2]}:1"
+            self.assertFalse(store_mod._status_file_is(st_path, stale_birth))
+            # Device-only shift with matching inode and birth time remains accepted.
+            shifted = f"strong:{int(parts[1]) + 1}:{parts[2]}:{parts[3]}"
+            self.assertTrue(store_mod._status_file_is(st_path, shifted))
+        # Direct transactional recheck must never invoke configured external readers.
+        bad_reader = os.path.join(self.tmp, "must-not-run")
+        with open(bad_reader, "w", encoding="utf-8") as fh:
+            fh.write("#!/usr/bin/env bash\nexit 99\n")
+        os.chmod(bad_reader, 0o700)
+        st_res = os.lstat(st_path)
+        with mock.patch.dict(os.environ, {"FM_STATUS_IDENTITY_READER": bad_reader}):
+            self.assertTrue(store_mod._status_file_is(st_path, "weak:7:8", pinned_st=st_res))
+        # GNU stat %w ISO timestamps parse accurately with nanosecond precision.
+        self.assertEqual(
+            store_mod._parse_strong_birth("2026-12-02 18:49:29.172319014 -0600"),
+            (1796258969, 172319014),
+        )
 
 if __name__ == "__main__":
     unittest.main()
