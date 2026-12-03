@@ -1,0 +1,18 @@
+watcher started owner: {"state": "running", "pid": 19337, "run_id": "fdbb6633cc1c44b6afad1fbc06c1fe55", "started_at": 1796295377.864033, "code_sha256": "2d865234f3642cedc580dc612bb6dc5a2f1ca378e71fd05354051f642bab401a"}
+host-scope dir: wxdg2/firstmate/github-accounting
+observations.sqlite
+owner-log.lock
+owner.lock
+owner.log
+start.lock
+after 5s same owner pid: 19337 19337
+(watcher delivered a wake and exited; re-arming)
+(watcher delivered a wake and exited; re-arming)
+after SIGKILL of owner, watcher recovered: {"state": "running", "pid": 24289, "run_id": "3126f75ed4c64a4b9a62325f94f91ceb", "started_at": 1796295385.329685, "code_sha256": "2d865234f3642cedc580dc612bb6dc5a2f1ca378e71fd05354051f642bab401a"}
+per-home accounting dir present? no
+{"state": "stopped"}
+watcher output:
+check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /private/tmp/fmacct-live.UULrgG/whome2/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /private/tmp/fmacct-live.UULrgG/whome2.
+check: rearm-resurface
+rc=0

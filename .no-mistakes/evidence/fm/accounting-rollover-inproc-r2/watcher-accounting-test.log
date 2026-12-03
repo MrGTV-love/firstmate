@@ -1,0 +1,12 @@
+ok - a cycle starts an absent owner, leaves a running one alone, and recovers a crash
+ok - host scope without HOME or XDG_STATE_HOME resolves the account home
+ok - the watcher probes, launches and reports the owner's selected state root
+ok - a live owner is not asked to start again on each cycle
+ok - a busy start is asked again on each cycle even when the lock file names a live process
+ok - a live process that is not the owner cannot hold the owner down past the re-ask interval
+ok - a failed start wakes once, retries only on the long interval, and clears on success
+ok - a busy start retries at the next cycle with no wake, no hold, and no marker change
+ok - a real lock holder reads as busy, and the next cycle starts the owner once it is free
+ok - a real failed start is reported and its stderr reaches the bounded log
+ok - a secondmate home, a lab home, and FM_GITHUB_ACCOUNTING=0 never start the owner
+ok - a start still running is never doubled, and the poll keeps running

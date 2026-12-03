@@ -1,0 +1,55 @@
+
+=== SCENARIO darwin-native-scan
+default {"ancestor_end": "root", "ancestors": [{"argv": [], "pid": 81983, "ppid": 81723, "start": "Thu Dec 3 04:51:23 2026"}, {"argv": ["python3", "-I", "live.py", "[REDACTED]", "[REDACTED]"], "pid": 81723, "ppid": 81702, "start": "Thu Dec 3 04:51:23 2026"}], "argv": ["bash", "gh", "pr", "view", "--body", "[REDACTED]"], "argv_source": "darwin-kern-procargs2", "epoch": 5, "first_observed_at": 1796295084.544085, "kind": "process", "observed_at": 1796295084.544085, "pid": 81993, "ppid": 81983, "run_id": "2a4b0f1957f9452387d1c07eb9a32a31", "start": "Thu Dec 3 04:51:23 2026"}
+default {"ancestor_end": "root", "ancestors": [{"argv": ["python3", "-I", "live.py", "[REDACTED]", "[REDACTED]"], "pid": 81723, "ppid": 81702, "start": "Thu Dec 3 04:51:23 2026"}, {"argv": ["zsh", "-c", "[REDACTED]"], "pid": 81702, "ppid": 98707, "start": "Thu Dec 3 04:51:23 2026"}], "argv": ["bash", "gh", "issue", "list", "[REDACTED]", "[REDACTED]", "--json", "[REDACTED]"], "argv_source": "darwin-kern-procargs2", "epoch": 6, "first_observed_at": 1796295084.544085, "kind": "process", "observed_at": 1796295084.544085, "pid": 81991, "ppid": 81723, "run_id": "2a4b0f1957f9452387d1c07eb9a32a31", "start": "Thu Dec 3 04:51:23 2026"}
+PASS default source darwin-kern-procargs2 process_end rows 2
+force-ps-0 {"ancestor_end": "root", "ancestors": [{"argv": [], "pid": 87250, "ppid": 81723, "start": "Thu Dec 3 04:51:34 2026"}, {"argv": ["python3", "-I", "live.py", "[REDACTED]", "[REDACTED]"], "pid": 81723, "ppid": 81702, "start": "Thu Dec 3 04:51:23 2026"}], "argv": ["bash", "gh", "pr", "view", "--body", "[REDACTED]"], "argv_source": "darwin-kern-procargs2", "epoch": 4, "first_observed_at": 1796295095.864991, "kind": "process", "observed_at": 1796295095.864991, "pid": 87253, "ppid": 87250, "run_id": "6028d682fde540a0a1a20a0dec0abbca", "start": "Thu Dec 3 04:51:34 2026"}
+force-ps-0 {"ancestor_end": "root", "ancestors": [{"argv": ["python3", "-I", "live.py", "[REDACTED]", "[REDACTED]"], "pid": 81723, "ppid": 81702, "start": "Thu Dec 3 04:51:23 2026"}, {"argv": ["zsh", "-c", "[REDACTED]"], "pid": 81702, "ppid": 98707, "start": "Thu Dec 3 04:51:23 2026"}], "argv": ["bash", "gh", "issue", "list", "[REDACTED]", "[REDACTED]", "--json", "[REDACTED]"], "argv_source": "darwin-kern-procargs2", "epoch": 5, "first_observed_at": 1796295095.864991, "kind": "process", "observed_at": 1796295095.864991, "pid": 87252, "ppid": 81723, "run_id": "6028d682fde540a0a1a20a0dec0abbca", "start": "Thu Dec 3 04:51:34 2026"}
+PASS force-ps-0 source darwin-kern-procargs2 process_end rows 2
+force-ps-1 {"ancestor_end": "root", "ancestors": [{"argv": ["python3", "-I", "live.py", "[REDACTED]", "[REDACTED]"], "pid": 81723, "ppid": 81702, "start": "Thu Dec 3 04:51:23 2026"}, {"argv": ["zsh", "-c", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "-f", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "-f", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDAC
+force-ps-1 {"ancestor_end": "root", "ancestors": [{"argv": ["-c", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]", "--body", "[REDACTED]", "[REDACTED]", "[REDACTED]", "[REDACTED]"], "pid": 94807, "ppid": 81723, "start": "Thu Dec 3 04:51:46 2026"}, {"argv": ["python3", "-I", "live.py", "[REDACTED]", "[REDACTED]"], "pid": 81723, "ppid": 81702, "start": "Thu Dec 3 04:51:23 2026"}], "argv": ["bash", "gh", "pr", "view", "--body", "[REDACTED]"], "argv_source": "ps-command-line-projection", "epoch": 2, "first_observed_at": 1796295107.204561, "kind": "process", "observed_at": 1796295107.204561, "pid": 94809, "ppid": 94807, "run_id": "9932a444d3e04316b7146494bb177331", "start": "Thu Dec 3 04:51:46 2026"}
+PASS force-ps-1 source ps-command-line-projection process_end rows 2
+custom ps rows [(4242, ['gh', 'pr', 'list'], 'ps-command-line-projection'), (4242, ['gh', 'pr', 'list'], 'ps-command-line-projection')]
+PASS custom-ps fallback
+
+=== SCENARIO cpu comparison (owner run --duration 30, children included)
+darwin-inproc rc 0 real 30.12 user 0.53 sys 0.67  scans 30 failures 0
+forced-ps rc 0 real 30.13 user 0.91 sys 1.53  scans 30 failures 0
+
+=== SCENARIO code-digest rollover
+started {'state': 'running', 'pid': 25669, 'run_id': '9698ce8f50784eaba4ccae58fb3287a6', 'started_at': 1796295181.0609002, 'code_sha256': '2d865234f3642cedc580dc612bb6dc5a2f1ca378e71fd05354051f642bab401a'}
+repeat start idempotent
+owner exited 15.1s after sibling edit
+[('start', '9698ce'), ('code-rollover', '9698ce')]
+restart digest changed 2d865234f364 -> ee8b3495279d
+start after main edit {'state': 'running', 'pid': 32864, 'run_id': '2fe38156af214391af21486a3819707f', 'started_at': 1796295197.4063418, 'code_sha256': 'e0c5410293e47cd696ac980db3bf580eb1dffadaf73b4e5332a0502839833553'}
+after 17s with main unreadable: {'state': 'running', 'pid': 32864, 'run_id': '2fe38156af214391af21486a3819707f', 'started_at': 1796295197.4063418, 'code_sha256': 'e0c5410293e47cd696ac980db3bf580eb1dffadaf73b4e5332a0502839833553'}
+restored identical bytes: owner kept
+legacy lock start: 0 {"state": "running", "pid": 81723, "run_id": "abc"}
+PASS rollover
+
+=== SCENARIO runtime owner.log bounding
+inflated to 232000 inode 2669353105
+trimmed size 32768 inode 2669353985 owner fd2 {'p': '48150', 'f': '2', 'i': '2669353985', 'n': '/private/tmp/fmacct-live.UULrgG/logs/github-accounting/owner.log'} ends b'\nline 007999 ................\n' NULs 0
+owner exited on symlinked log; victim size 100000 intact True
+stderr appended after trimmed bytes: fm-github-accounting: operation unavailable (check owner status/state permissions)
+ NULs 0
+start with symlink log: rc 1 fm-github-accounting: operation unavailable (check owner status/state permissions)
+start with FIFO log: rc 1 fm-github-accounting: operation unavailable (check owner status/state permissions)
+start with directory log: rc 1
+PASS log
+
+=== SCENARIO child cleanup on stop
+before stop alive {'ps': False, 'grand': True, 'q': True, 'qgrand': True}
+stop took 0.10s
+after stop alive {'ps': False, 'grand': False, 'q': False, 'qgrand': False}
+PASS children
+
+=== SCENARIO host-scope state root
+host+HOME -> $T/acct/.local/state/firstmate/github-accounting/owner.lock pid 61634
+host+XDG -> $T/xdg/firstmate/github-accounting/owner.lock pid 62156
+override wins -> $T/ovr/github-accounting/owner.lock pid 62777
+default -> $T/fmhome/state/github-accounting/owner.lock pid 63152
+PASS scope
+
+FAILED: []
