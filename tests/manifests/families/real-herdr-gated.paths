@@ -1,0 +1,24 @@
+# Declarative changed-path triggers: <glob>, a tab, then a family or __script__:<test>.
+# bin/fm-test-run.sh --changed selects the union of every matching row in
+# every *.paths file, together with any curated code arm for the same path.
+# A row lives in the file of the family it triggers.
+tests/fm-backend-herdr-eventwait.test.py	real-herdr-gated
+bin/backends/herdr*	real-herdr-gated
+bin/fm-herdr-lab.sh	real-herdr-gated
+tests/herdr-test-safety.sh	real-herdr-gated
+tests/herdr-client-pair-fixture.sh	real-herdr-gated
+bin/fm-herdr-session-cleanup.sh	real-herdr-gated
+bin/fm-backend.sh	real-herdr-gated
+bin/fm-backend-hometag-lib.sh	real-herdr-gated
+# The shared harness-process classifier feeds both the tmux and Herdr
+# liveness verdicts, so a change to it is proven by both backends' suites.
+bin/fm-agent-process-lib.sh	real-herdr-gated
+bin/fm-afk*	real-herdr-gated
+bin/fm-supervisor-target-lib.sh	real-herdr-gated
+# Pin or cleanup changes also select the real-Herdr family so the required
+# lane's contract coverage re-runs.
+bin/fm-install-herdr.sh	real-herdr-gated
+bin/fm-install-treehouse.sh	real-herdr-gated
+bin/fm-herdr-ci-cleanup.sh	real-herdr-gated
+.github/workflows/ci.yml	real-herdr-gated
+.no-mistakes.yaml	real-herdr-gated

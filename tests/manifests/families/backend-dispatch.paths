@@ -1,0 +1,47 @@
+# Declarative changed-path triggers: <glob>, a tab, then a family or __script__:<test>.
+# bin/fm-test-run.sh --changed selects the union of every matching row in
+# every *.paths file, together with any curated code arm for the same path.
+# A row lives in the file of the family it triggers.
+tests/fm-backend-herdr-eventwait.test.py	backend-dispatch
+bin/backends/herdr*	backend-dispatch
+bin/fm-herdr-lab.sh	backend-dispatch
+tests/herdr-test-safety.sh	backend-dispatch
+tests/herdr-client-pair-fixture.sh	backend-dispatch
+bin/fm-herdr-session-cleanup.sh	backend-dispatch
+bin/backends/zellij*	backend-dispatch
+tests/zellij-test-safety.sh	backend-dispatch
+bin/backends/cmux*	backend-dispatch
+tests/cmux-test-safety.sh	backend-dispatch
+bin/backends/orca*	backend-dispatch
+bin/backends/tmux.sh	backend-dispatch
+bin/fm-backend.sh	backend-dispatch
+bin/fm-backend-hometag-lib.sh	backend-dispatch
+# The shared harness-process classifier feeds both the tmux and Herdr
+# liveness verdicts, so a change to it is proven by both backends' suites.
+bin/fm-agent-process-lib.sh	backend-dispatch
+bin/fm-dispatch-capacity*	__script__:fm-control-relaunch.test.sh
+bin/fm-dispatch-capacity*	__script__:fm-control-relaunch-recovery.test.sh
+bin/fm-dispatch-capacity*	__script__:fm-control-relaunch-backends.test.sh
+bin/fm-model-index.sh	__script__:fm-spawn-dispatch-profile.test.sh
+bin/fm-model-index.sh	__script__:fm-worker-account.test.sh
+bin/fm-model-index.sh	__script__:fm-control-relaunch.test.sh
+bin/fm-model-index.sh	__script__:fm-control-relaunch-recovery.test.sh
+bin/fm-model-index.sh	__script__:fm-control-relaunch-backends.test.sh
+# Which local copy a task record may name: fm-spawn's isolation guard
+# (tangle guard), fm-teardown's record scan, and fm-control reassociate.
+bin/fm-task-copy-lib.sh	backend-dispatch
+bin/fm-control-lib.sh	backend-dispatch
+bin/fm-launch-proof-lib.sh	backend-dispatch
+bin/fm-reboot-recover.sh	backend-dispatch
+# The shared shape catalogue is vendor-rendered signal; a change to it
+# re-selects the live guard (fm-composer-matrix-live-e2e) alongside the
+# portable families.
+bin/fm-composer-lib.sh	backend-dispatch
+bin/fm-spawn.sh	backend-dispatch
+bin/fm-send.sh	backend-dispatch
+bin/fm-harness.sh	backend-dispatch
+bin/fm-peek.sh	backend-dispatch
+bin/fm-composer*	backend-dispatch
+# The TeamClaude launcher reads the installed TeamClaude CLI's exports, so
+# a change re-selects its live guard alongside the launch-path suites.
+bin/fm-teamclaude-launch.sh	backend-dispatch

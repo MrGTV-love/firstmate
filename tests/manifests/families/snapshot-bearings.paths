@@ -1,0 +1,13 @@
+# Declarative changed-path triggers: <glob>, a tab, then a family or __script__:<test>.
+# bin/fm-test-run.sh --changed selects the union of every matching row in
+# every *.paths file, together with any curated code arm for the same path.
+# A row lives in the file of the family it triggers.
+# The HTTP-faithful gh double behind fm_gh_http_shim.
+tests/assets/gh-http-shim.sh	snapshot-bearings
+# The conditional-read helper serves every REST reader.
+bin/fm-gh-rest.sh	__script__:fm-gh-rest.test.sh
+bin/fm-gh-rest.sh	snapshot-bearings
+# The shared hard bound: session start's runtime bound, the fleet/bearings
+# snapshots, the vendor auth probe, the stow cascade's per-home step, and
+# the wedge detector's worktree write probe all depend on it.
+bin/fm-timeout-lib.sh	snapshot-bearings

@@ -1,0 +1,68 @@
+# Declarative changed-path triggers: <glob>, a tab, then a family or __script__:<test>.
+# bin/fm-test-run.sh --changed selects the union of every matching row in
+# every *.paths file, together with any curated code arm for the same path.
+# A row lives in the file of the family it triggers.
+tests/omp_wake_turns.py	__script__:fm-omp-stale-wake-live-e2e.test.sh
+tests/fm-jev-guard-native-assert.py	__script__:fm-jev-guard-omp-live-e2e.test.sh
+tests/fm-jev-guard-native-assert.py	__script__:fm-jev-guard-claude-live-e2e.test.sh
+tests/fm-jev-guard-native-fixture.py	__script__:fm-jev-guard-omp-live-e2e.test.sh
+tests/fm-jev-guard-native-fixture.py	__script__:fm-jev-guard-claude-live-e2e.test.sh
+tests/fm-git-hook-carrier-live-provider.py	__script__:fm-git-hook-carrier-live-e2e.test.sh
+tests/fm-pi-watch-loader-live.test.mjs	__script__:fm-pi-watch-loader-live.test.sh
+bin/fm-supervisor-target-lib.sh	live-harness-optin
+bin/fm-model-index.sh	__script__:fm-model-index-live-e2e.test.sh
+.dsh/fm-primary.mjs	__script__:fm-dsh-primary-live-e2e.test.sh
+.dsh/fm-primary.mjs	__script__:fm-dsh-live-e2e.test.sh
+bin/fm-dsh-primary.sh	__script__:fm-dsh-primary-live-e2e.test.sh
+bin/fm-dsh-primary.sh	__script__:fm-dsh-live-e2e.test.sh
+bin/fm-dsh.py	__script__:fm-dsh-primary-live-e2e.test.sh
+bin/fm-dsh.py	__script__:fm-dsh-live-e2e.test.sh
+bin/fm-dsh-lib.sh	__script__:fm-dsh-primary-live-e2e.test.sh
+bin/fm-dsh-lib.sh	__script__:fm-dsh-live-e2e.test.sh
+# The portable suites that actually load these files, named one by one.
+# Left unmapped, a Pi extension library resolves through the reference
+# scan, which widens to each referencing suite's WHOLE family - and
+# these suites sit in four different families, so that pulls in dozens
+# of suites with nothing to do with Pi.
+# Whether an arriving outcome still lets the captain type is a fact only
+# a real Pi TUI can answer, so the live guards are selected too.
+.pi/extensions/fm-branch-supervision.ts	live-harness-optin
+.pi/extensions/lib/fm-async-exec.ts	live-harness-optin
+.pi/extensions/lib/fm-branch-dispatch.ts	live-harness-optin
+.pi/extensions/lib/fm-native-contract.ts	live-harness-optin
+# The primary watcher extensions' shared lifecycle record and instance
+# registry: the suites that load either watcher extension, plus the Pi
+# typecheck and the live guards that load the real harness.
+.pi/extensions/lib/fm-watch-lifecycle.ts	live-harness-optin
+# The same rule for the operational-input library, whose reach is wider:
+# every Pi extension that classifies or encodes operational text.
+.pi/extensions/lib/fm-operational-input.ts	live-harness-optin
+# The Claude Code Calm mod and the sprite core it shares with the Pi Calm
+# extension: the portable Node checks, the Pi suites that draw the shared
+# sprite, the Pi typecheck, and the Claude-dependent guards.
+.claude/mods/firstmate-calm/*	live-harness-optin
+.pi/extensions/lib/fm-calm-working-ship.ts	live-harness-optin
+.pi/extensions/lib/fm-calm-working-ship-sprite.ts	live-harness-optin
+# The run tier's two harness-supplied facts (source vocabulary and
+# context-reset stdout injection) only show up against a real harness.
+bin/fm-sessionstart-run.sh	live-harness-optin
+.claude/settings.json	live-harness-optin
+.codex/hooks.json	live-harness-optin
+.pi/extensions/fm-primary-turnend-guard.ts	live-harness-optin
+# The task-owned Docker ownership rules, sourced by bin/fm-teardown.sh
+# (pr-forge) and proven against a real Docker by its live guard.
+bin/fm-task-docker-lib.sh	live-harness-optin
+bin/fm-launch-proof-lib.sh	__script__:fm-omp-reboot-live-e2e.test.sh
+bin/fm-launch-proof-lib.sh	__script__:fm-omp-composer-box-live-e2e.test.sh
+bin/fm-reboot-recover.sh	__script__:fm-omp-reboot-live-e2e.test.sh
+bin/fm-reboot-recover.sh	__script__:fm-omp-composer-box-live-e2e.test.sh
+# The shared shape catalogue is vendor-rendered signal; a change to it
+# re-selects the live guard (fm-composer-matrix-live-e2e) alongside the
+# portable families.
+bin/fm-composer-lib.sh	live-harness-optin
+# The TeamClaude launcher reads the installed TeamClaude CLI's exports, so
+# a change re-selects its live guard alongside the launch-path suites.
+bin/fm-teamclaude-launch.sh	live-harness-optin
+.agents/skills/quota-array-dispatch/SKILL.md	live-harness-optin
+.agents/skills/harness-adapters/SKILL.md	live-harness-optin
+.agents/skills/harness-adapters/references/*	live-harness-optin

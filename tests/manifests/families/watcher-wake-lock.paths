@@ -1,0 +1,52 @@
+# Declarative changed-path triggers: <glob>, a tab, then a family or __script__:<test>.
+# bin/fm-test-run.sh --changed selects the union of every matching row in
+# every *.paths file, together with any curated code arm for the same path.
+# A row lives in the file of the family it triggers.
+tests/watch-lifecycle-expiry.mjs	__script__:fm-pi-watch-extension.test.sh
+bin/fm-open-loops-validate-lib.sh	watcher-wake-lock
+bin/fm-open-loops.sh	__script__:fm-watch-open-loops.test.sh
+bin/fm_open_loops.py	__script__:fm-watch-open-loops.test.sh
+bin/fm-supervisor-target-lib.sh	watcher-wake-lock
+bin/fm-github-accounting.py	__script__:fm-watch-github-accounting.test.sh
+tests/fm-github-accounting.behavior.test.py	__script__:fm-watch-github-accounting.test.sh
+bin/fm-typesafe-health.sh	__script__:fm-watch-typesafe-health.test.sh
+# The portable suites that actually load these files, named one by one.
+# Left unmapped, a Pi extension library resolves through the reference
+# scan, which widens to each referencing suite's WHOLE family - and
+# these suites sit in four different families, so that pulls in dozens
+# of suites with nothing to do with Pi.
+# Whether an arriving outcome still lets the captain type is a fact only
+# a real Pi TUI can answer, so the live guards are selected too.
+.pi/extensions/fm-branch-supervision.ts	__script__:fm-pi-watch-extension.test.sh
+.pi/extensions/fm-branch-supervision.ts	__script__:fm-watch-recovery-loop.test.sh
+.pi/extensions/fm-branch-supervision.ts	__script__:fm-wake-queue.test.sh
+.pi/extensions/lib/fm-async-exec.ts	__script__:fm-pi-watch-extension.test.sh
+.pi/extensions/lib/fm-async-exec.ts	__script__:fm-watch-recovery-loop.test.sh
+.pi/extensions/lib/fm-async-exec.ts	__script__:fm-wake-queue.test.sh
+.pi/extensions/lib/fm-branch-dispatch.ts	__script__:fm-pi-watch-extension.test.sh
+.pi/extensions/lib/fm-branch-dispatch.ts	__script__:fm-watch-recovery-loop.test.sh
+.pi/extensions/lib/fm-branch-dispatch.ts	__script__:fm-wake-queue.test.sh
+.pi/extensions/lib/fm-native-contract.ts	__script__:fm-pi-watch-extension.test.sh
+.pi/extensions/lib/fm-native-contract.ts	__script__:fm-watch-recovery-loop.test.sh
+.pi/extensions/lib/fm-native-contract.ts	__script__:fm-wake-queue.test.sh
+# The primary watcher extensions' shared lifecycle record and instance
+# registry: the suites that load either watcher extension, plus the Pi
+# typecheck and the live guards that load the real harness.
+.pi/extensions/lib/fm-watch-lifecycle.ts	__script__:fm-pi-watch-extension.test.sh
+.pi/extensions/lib/fm-watch-lifecycle.ts	__script__:fm-watch-recovery-loop.test.sh
+# The same rule for the operational-input library, whose reach is wider:
+# every Pi extension that classifies or encodes operational text.
+.pi/extensions/lib/fm-operational-input.ts	__script__:fm-pi-watch-extension.test.sh
+.pi/extensions/lib/fm-operational-input.ts	__script__:fm-watch-recovery-loop.test.sh
+.pi/extensions/lib/fm-operational-input.ts	__script__:fm-turnend-guard.test.sh
+# The shared hard bound: session start's runtime bound, the fleet/bearings
+# snapshots, the vendor auth probe, the stow cascade's per-home step, and
+# the wedge detector's worktree write probe all depend on it.
+bin/fm-timeout-lib.sh	watcher-wake-lock
+bin/fm-launch-proof-lib.sh	__script__:fm-supervision-events.test.sh
+bin/fm-reboot-recover.sh	__script__:fm-supervision-events.test.sh
+# The shared shape catalogue is vendor-rendered signal; a change to it
+# re-selects the live guard (fm-composer-matrix-live-e2e) alongside the
+# portable families.
+bin/fm-composer-lib.sh	__script__:fm-task-inbox.test.sh
+bin/fm-composer-lib.sh	__script__:fm-wake-queue.test.sh

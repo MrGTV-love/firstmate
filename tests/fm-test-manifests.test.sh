@@ -196,7 +196,21 @@ test_manifest_paths_and_changed_selection() {
     || fail "curated mapping selection with a .paths rule failed"
   assert_contains "$out" "tests/fm-tier1-reap.test.sh" "a .paths rule must not suppress the curated mapping"
 
-  for script in fm-misspelled-family fm-missing-script fm-helper-target; do
+  # A row naming a test this checkout lacks selects nothing at selection time,
+  # the way a curated code arm skips a missing script, and the coverage guard
+  # still refuses the row.
+  printf '# tweak\n' >>"$repo/bin/fm-missing-script.sh"
+  git -C "$repo" commit -q -am "touch fm-missing-script"
+  out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>&1) \
+    || fail "a .paths row naming an absent test must select nothing, not refuse: $out"
+  assert_not_contains "$out" "fm-absent.test.sh" "an absent test must not be selected"
+  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "the coverage guard must refuse a .paths row naming an absent test: $out"
+  fi
+  assert_contains "$out" "invalid path rule in $repo/tests/manifests/families/pure-contract-unit.paths: bin/fm-missing-script.sh" \
+    "the coverage guard refusal must name the absent-test row"
+
+  for script in fm-misspelled-family fm-helper-target; do
     printf '# tweak\n' >>"$repo/bin/$script.sh"
     git -C "$repo" commit -q -am "touch $script"
     if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>&1); then

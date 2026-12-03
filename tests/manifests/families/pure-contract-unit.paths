@@ -1,0 +1,139 @@
+# Declarative changed-path triggers: <glob>, a tab, then a family or __script__:<test>.
+# bin/fm-test-run.sh --changed selects the union of every matching row in
+# every *.paths file, together with any curated code arm for the same path.
+# A row lives in the file of the family it triggers.
+tests/watch-lifecycle-expiry.mjs	__script__:fm-omp-harness.test.sh
+tests/watch-lifecycle-expiry.mjs	__script__:fm-omp-harness-watch.test.sh
+bin/fm-test-size-guard.sh	__script__:fm-test-size-guard.test.sh
+docs/guards/test-file-line-budget.tsv	__script__:fm-test-size-guard.test.sh
+# Deliberately the WHOLE family, not just the two contract tests. This
+# runner executes every pure-contract-unit script, so a change to it is
+# only proven by running them: its own contract test passing says the
+# runner's logic is right, not that the suite it drives still runs.
+# Only this script wraps each suite in run_script_bounded's fixture Git
+# isolation, and only a standalone-family script proves it.
+bin/fm-test-run.sh	pure-contract-unit
+# Same reason as the runner above: the proof drives every
+# pure-contract-unit script. It runs each candidate directly, never
+# through run_script_bounded, so it cannot regress fixture Git isolation.
+bin/fm-test-isolation-proof.sh	pure-contract-unit
+bin/backends/herdr*	pure-contract-unit
+bin/fm-herdr-lab.sh	pure-contract-unit
+tests/herdr-test-safety.sh	pure-contract-unit
+tests/herdr-client-pair-fixture.sh	pure-contract-unit
+# The shared harness-process classifier feeds both the tmux and Herdr
+# liveness verdicts, so a change to it is proven by both backends' suites.
+bin/fm-agent-process-lib.sh	pure-contract-unit
+bin/fm-bootstrap.sh	__script__:fm-brief.test.sh
+bin/fm-dispatch-capacity*	__script__:fm-dispatch-capacity.test.sh
+bin/fm-dispatch-capacity*	__script__:fm-omp-harness.test.sh
+bin/fm-dispatch-project.py	__script__:fm-brief.test.sh
+# The portable suites that actually load these files, named one by one.
+# Left unmapped, a Pi extension library resolves through the reference
+# scan, which widens to each referencing suite's WHOLE family - and
+# these suites sit in four different families, so that pulls in dozens
+# of suites with nothing to do with Pi.
+# Whether an arriving outcome still lets the captain type is a fact only
+# a real Pi TUI can answer, so the live guards are selected too.
+.pi/extensions/fm-branch-supervision.ts	__script__:fm-calm-pi-extension.test.sh
+.pi/extensions/fm-branch-supervision.ts	__script__:fm-pi-primary-types.test.sh
+.pi/extensions/lib/fm-async-exec.ts	__script__:fm-calm-pi-extension.test.sh
+.pi/extensions/lib/fm-async-exec.ts	__script__:fm-pi-primary-types.test.sh
+.pi/extensions/lib/fm-branch-dispatch.ts	__script__:fm-calm-pi-extension.test.sh
+.pi/extensions/lib/fm-branch-dispatch.ts	__script__:fm-pi-primary-types.test.sh
+.pi/extensions/lib/fm-native-contract.ts	__script__:fm-calm-pi-extension.test.sh
+.pi/extensions/lib/fm-native-contract.ts	__script__:fm-pi-primary-types.test.sh
+# The primary watcher extensions' shared lifecycle record and instance
+# registry: the suites that load either watcher extension, plus the Pi
+# typecheck and the live guards that load the real harness.
+.pi/extensions/lib/fm-watch-lifecycle.ts	__script__:fm-omp-harness.test.sh
+.pi/extensions/lib/fm-watch-lifecycle.ts	__script__:fm-omp-harness-watch.test.sh
+.pi/extensions/lib/fm-watch-lifecycle.ts	__script__:fm-calm-pi-extension.test.sh
+.pi/extensions/lib/fm-watch-lifecycle.ts	__script__:fm-pi-primary-types.test.sh
+# The same rule for the operational-input library, whose reach is wider:
+# every Pi extension that classifies or encodes operational text.
+.pi/extensions/lib/fm-operational-input.ts	__script__:fm-calm-pi-extension.test.sh
+.pi/extensions/lib/fm-operational-input.ts	__script__:fm-pi-primary-types.test.sh
+# The Claude Code Calm mod and the sprite core it shares with the Pi Calm
+# extension: the portable Node checks, the Pi suites that draw the shared
+# sprite, the Pi typecheck, and the Claude-dependent guards.
+.claude/mods/firstmate-calm/*	__script__:fm-calm-claude-mod.test.sh
+.claude/mods/firstmate-calm/*	__script__:fm-calm-pi-extension.test.sh
+.claude/mods/firstmate-calm/*	__script__:fm-pi-primary-types.test.sh
+.pi/extensions/lib/fm-calm-working-ship.ts	__script__:fm-calm-claude-mod.test.sh
+.pi/extensions/lib/fm-calm-working-ship.ts	__script__:fm-calm-pi-extension.test.sh
+.pi/extensions/lib/fm-calm-working-ship.ts	__script__:fm-pi-primary-types.test.sh
+.pi/extensions/lib/fm-calm-working-ship-sprite.ts	__script__:fm-calm-claude-mod.test.sh
+.pi/extensions/lib/fm-calm-working-ship-sprite.ts	__script__:fm-calm-pi-extension.test.sh
+.pi/extensions/lib/fm-calm-working-ship-sprite.ts	__script__:fm-pi-primary-types.test.sh
+bin/fm-duration.py	__script__:fm-dod-contract.test.sh
+bin/fm-duration.py	__script__:fm-duration.test.sh
+bin/fm-duration.py	__script__:fm-test-wait-until.test.sh
+bin/fm-duration.py	__script__:fm-timeout-lib.test.sh
+bin/fm-duration.py	__script__:fm-lint.test.sh
+bin/fm-duration.py	__script__:fm-lint-policy.test.sh
+bin/fm-duration.py	__script__:fm-lint-slots.test.sh
+bin/fm-duration.py	__script__:fm-lint-report.test.sh
+bin/fm-duration.py	__script__:fm-test-run.test.sh
+bin/fm-duration.py	__script__:fm-test-run-moved-treehouse.test.sh
+bin/fm-duration-lib.sh	__script__:fm-dod-contract.test.sh
+bin/fm-duration-lib.sh	__script__:fm-duration.test.sh
+bin/fm-duration-lib.sh	__script__:fm-test-wait-until.test.sh
+bin/fm-duration-lib.sh	__script__:fm-timeout-lib.test.sh
+bin/fm-duration-lib.sh	__script__:fm-lint.test.sh
+bin/fm-duration-lib.sh	__script__:fm-lint-policy.test.sh
+bin/fm-duration-lib.sh	__script__:fm-lint-slots.test.sh
+bin/fm-duration-lib.sh	__script__:fm-lint-report.test.sh
+bin/fm-duration-lib.sh	__script__:fm-test-run.test.sh
+bin/fm-duration-lib.sh	__script__:fm-test-run-moved-treehouse.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-dod-contract.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-duration.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-test-wait-until.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-timeout-lib.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-lint.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-lint-policy.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-lint-slots.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-lint-report.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-test-run.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-test-run-moved-treehouse.test.sh
+# The shared hard bound: session start's runtime bound, the fleet/bearings
+# snapshots, the vendor auth probe, the stow cascade's per-home step, and
+# the wedge detector's worktree write probe all depend on it.
+bin/fm-timeout-lib.sh	pure-contract-unit
+# Shared no-mistakes run-attribution primitives, sourced by both
+# bin/fm-crew-state.sh (pure-contract-unit) and bin/fm-teardown.sh's
+# pre-teardown run abort (pr-forge).
+bin/fm-nm-run-lib.sh	pure-contract-unit
+# The shared shape catalogue is vendor-rendered signal; a change to it
+# re-selects the live guard (fm-composer-matrix-live-e2e) alongside the
+# portable families.
+bin/fm-composer-lib.sh	pure-contract-unit
+bin/fm-spawn.sh	pure-contract-unit
+bin/fm-send.sh	pure-contract-unit
+bin/fm-harness.sh	pure-contract-unit
+bin/fm-peek.sh	pure-contract-unit
+bin/fm-composer*	pure-contract-unit
+# Pin or cleanup changes also select the real-Herdr family so the required
+# lane's contract coverage re-runs.
+bin/fm-install-herdr.sh	pure-contract-unit
+bin/fm-install-treehouse.sh	pure-contract-unit
+bin/fm-herdr-ci-cleanup.sh	pure-contract-unit
+.agents/skills/quota-array-dispatch/SKILL.md	pure-contract-unit
+.agents/skills/harness-adapters/SKILL.md	pure-contract-unit
+.agents/skills/harness-adapters/references/*	pure-contract-unit
+.agents/skills/*/SKILL.md	pure-contract-unit
+.github/workflows/ci.yml	pure-contract-unit
+.no-mistakes.yaml	pure-contract-unit
+docs/fm-test-portable-shards.md	pure-contract-unit
+docs/fm-test-isolation-proof.md	pure-contract-unit
+docs/fm-test-isolation-proof.json	pure-contract-unit
+.github/*	pure-contract-unit
+.gitattributes	pure-contract-unit
+.tasks.toml	pure-contract-unit
+AGENTS.md	pure-contract-unit
+CLAUDE.md	pure-contract-unit
+CONTRIBUTING.md	pure-contract-unit
+docs/configuration.md	pure-contract-unit
+docs/supervision-protocols/*	pure-contract-unit
+tests/fixtures/omp-bordered-empty.ansi	__script__:fm-composer-lib.test.sh
+tests/fixtures/omp-bordered-pending.ansi	__script__:fm-composer-lib.test.sh

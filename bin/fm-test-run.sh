@@ -1947,6 +1947,8 @@ families_for_unmapped_bin() {
 }
 
 # Conservative path → family map. Over-selects rather than under-selects.
+# Plain glob → target triggers live in tests/manifests/families/*.paths;
+# only triggers that need logic or arm order stay as code arms here.
 # Never expands to the complete suite.
 path_rule_is_valid() {
   local pattern=${1%%$'\t'*} target=${1#*$'\t'}
@@ -1972,12 +1974,19 @@ families_for_manifest_paths() {
       # shellcheck disable=SC2254
       case "$path" in
         $pattern)
+          matched=1
+          case "$target" in
+            __script__:*)
+              # A row naming a test this checkout lacks selects nothing, as a
+              # code arm's script did; --check-coverage still refuses the row.
+              [ -e "$ROOT/tests/${target#__script__:}" ] || continue
+              ;;
+          esac
           path_rule_is_valid "$line" || {
             log "invalid path rule in $f: $line"
             target="__invalid_rule__:$path"
           }
           printf '%s\n' "$target"
-          matched=1
           ;;
       esac
     done <"$f"
@@ -2003,26 +2012,13 @@ families_for_changed_path() {
       return 0
       ;;
   esac
+  # Declarative rows in tests/manifests/families/*.paths add to, and never
+  # replace, the curated code arms below: a path gets the union of both.
+  local manifest_hit=0
+  if families_for_manifest_paths "$path"; then
+    manifest_hit=1
+  fi
   case "$path" in
-    tests/fm-backend-herdr-eventwait.test.py)
-      printf '%s\n' real-herdr-gated
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
-      ;;
-    tests/omp_wake_turns.py)
-      printf '%s\n' "__script__:fm-omp-wake-turns.test.sh"
-      printf '%s\n' "__script__:fm-omp-stale-wake-live-e2e.test.sh"
-      ;;
-    tests/fm-jev-guard-native-assert.py|tests/fm-jev-guard-native-fixture.py)
-      printf '%s\n' "__script__:fm-jev-guard-omp-live-e2e.test.sh"
-      printf '%s\n' "__script__:fm-jev-guard-claude-live-e2e.test.sh"
-      ;;
-    tests/fm-git-hook-carrier-live-provider.py)
-      printf '%s\n' "__script__:fm-git-hook-carrier-live-e2e.test.sh"
-      ;;
-    bin/fm-tier1-reap.sh)
-      printf '%s\n' "__script__:fm-tier1-reap.test.sh"
-      ;;
     tests/*.test.sh)
       # A single test file change selects only that script via basename family
       # resolution in the caller; emit a marker family of __script__
@@ -2044,20 +2040,6 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-jev-guard-audit.test.sh"
       retirement_tests_for_reference 'bin/ten-levels/' || true
       ;;
-    tests/fm-pi-watch-loader-live.test.mjs)
-      printf '%s\n' __script__:fm-pi-watch-loader-live.test.sh
-      ;;
-    tests/watch-lifecycle-expiry.mjs)
-      printf '%s\n' __script__:fm-pi-watch-extension.test.sh
-      printf '%s\n' __script__:fm-omp-harness.test.sh
-      printf '%s\n' __script__:fm-omp-harness-watch.test.sh
-      ;;
-    bin/fm-open-loops-validate-lib.sh)
-      printf '%s\n' watcher-wake-lock
-      ;;
-    bin/fm-test-size-guard.sh|docs/guards/test-file-line-budget.tsv)
-      printf '%s\n' __script__:fm-test-size-guard.test.sh
-      ;;
     .omp/*)
       printf '%s\n' __script__:fm-omp-harness.test.sh
       printf '%s\n' __script__:fm-omp-harness-extensions.test.sh
@@ -2076,66 +2058,6 @@ families_for_changed_path() {
       if [ -e "$path" ]; then
         families_for_unmapped_bin "$path" || true
       fi
-      ;;
-    tests/assets/gh-http-shim.sh)
-      # The HTTP-faithful gh double behind fm_gh_http_shim.
-      printf '%s\n' snapshot-bearings
-      ;;
-    bin/fm-test-run.sh)
-      # Deliberately the WHOLE family, not just the two contract tests. This
-      # runner executes every pure-contract-unit script, so a change to it is
-      # only proven by running them: its own contract test passing says the
-      # runner's logic is right, not that the suite it drives still runs.
-      printf '%s\n' pure-contract-unit
-      # Only this script wraps each suite in run_script_bounded's fixture Git
-      # isolation, and only a standalone-family script proves it.
-      printf '%s\n' "__script__:fm-test-fixtures.test.sh"
-      ;;
-    bin/fm-test-isolation-proof.sh)
-      # Same reason as the runner above: the proof drives every
-      # pure-contract-unit script. It runs each candidate directly, never
-      # through run_script_bounded, so it cannot regress fixture Git isolation.
-      printf '%s\n' pure-contract-unit
-      ;;
-    bin/backends/herdr*|bin/fm-herdr-lab.sh|tests/herdr-test-safety.sh|tests/herdr-client-pair-fixture.sh)
-      printf '%s\n' real-herdr-gated
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
-      printf '%s\n' pure-contract-unit
-      ;;
-    bin/fm-herdr-session-cleanup.sh)
-      printf '%s\n' session-bootstrap
-      printf '%s\n' real-herdr-gated
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
-      ;;
-    bin/backends/zellij*|tests/zellij-test-safety.sh)
-      printf '%s\n' zellij
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
-      ;;
-    bin/backends/cmux*|tests/cmux-test-safety.sh)
-      printf '%s\n' cmux
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
-      ;;
-    bin/backends/orca*|bin/backends/tmux.sh)
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
-      printf '%s\n' orca
-      ;;
-    bin/fm-backend.sh|bin/fm-backend-hometag-lib.sh)
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
-      printf '%s\n' real-herdr-gated
-      ;;
-    bin/fm-agent-process-lib.sh)
-      # The shared harness-process classifier feeds both the tmux and Herdr
-      # liveness verdicts, so a change to it is proven by both backends' suites.
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
-      printf '%s\n' real-herdr-gated
-      printf '%s\n' pure-contract-unit
       ;;
     bin/fm-status-record-lib.sh|bin/fm-status-decision-lib.sh|\
     bin/fm-status-event-lib.sh|bin/fm-status-wake-lib.sh|bin/fm-status-io-lib.sh|bin/fm-file-identity-lib.sh|bin/fm-utc-lib.sh|\
@@ -2158,32 +2080,9 @@ families_for_changed_path() {
         printf '%s\n' "__script__:fm-afk-launch.test.sh"
       fi
       ;;
-    bin/fm-open-loops.sh|bin/fm_open_loops.py)
-      printf '%s\n' "__script__:fm-open-loops-calibrated.test.sh"
-      printf '%s\n' "__script__:fm-open-loops-nm-activity.test.sh"
-      printf '%s\n' "__script__:fm-open-loops-steer-result.test.sh"
-      printf '%s\n' "__script__:fm-open-loops-episodes.test.sh"
-      printf '%s\n' "__script__:fm-open-loops.test.sh"
-      printf '%s\n' "__script__:fm-open-loops-silence.test.sh"
-      printf '%s\n' "__script__:fm-open-loops-inbox.test.sh"
-      printf '%s\n' "__script__:fm-open-loops-drain.test.sh"
-      printf '%s\n' "__script__:fm-open-loops-batch.test.sh"
-      printf '%s\n' "__script__:fm-open-loops-delivery.test.sh"
-      printf '%s\n' "__script__:fm-watch-open-loops.test.sh"
-      ;;
-    bin/fm-gh-rest.sh)
-      # The conditional-read helper serves every REST reader.
-      printf '%s\n' "__script__:fm-gh-rest.test.sh"
-      printf '%s\n' "__script__:fm-open-loops.test.sh"
-      printf '%s\n' snapshot-bearings
-      ;;
     bin/fm-watch*|bin/fm-wake*|bin/fm-inactive-reconcile.sh|\
     bin/fm-classify-lib.sh|bin/fm-daemon*|bin/fm-turnend-guard*|bin/fm-guard.sh|bin/fm-supervision-lib.sh)
       printf '%s\n' watcher-wake-lock
-      ;;
-    bin/fm-afk*)
-      printf '%s\n' afk
-      printf '%s\n' real-herdr-gated
       ;;
     bin/fm-supervision-host.sh|bin/fm-supervision-engine-lib.sh|\
     bin/fm-branch-report.sh|bin/fm-branch-dispatch.mjs)
@@ -2191,298 +2090,6 @@ families_for_changed_path() {
       # the Claude Stop hook that runs it.
       printf '%s\n' afk
       printf '%s\n' "__script__:fm-claude-stop-autoarm.test.sh"
-      printf '%s\n' live-harness-optin
-      ;;
-    bin/fm-supervisor-target-lib.sh)
-      printf '%s\n' watcher-wake-lock
-      printf '%s\n' real-herdr-gated
-      printf '%s\n' live-harness-optin
-      printf '%s\n' afk
-      ;;
-    bin/fm-startup-memory-budget.sh|bin/fm-startup-memory-budget-lib.sh)
-      printf '%s\n' secondmate
-      printf '%s\n' session-bootstrap
-      ;;
-    bin/fm-config-inherit-lib.sh|bin/fm-remote-inherit-push.sh|bin/fm-config-push.sh)
-      printf '%s\n' secondmate
-      printf '%s\n' "__script__:fm-model-index.test.sh"
-      ;;
-    bin/fm-secondmate*|bin/fm-remote*|bin/fm-on.sh|bin/fm-home-seed.sh|\
-    bin/fm-backlog-handoff.sh|bin/fm-backlog-receive.sh|bin/fm-procevent-remote-reply.sh|\
-    bin/fm-shared*|\
-    bin/fm-stow-cascade.sh)
-      printf '%s\n' secondmate
-      ;;
-    bin/fm-session-start.sh|bin/fm-fleet-sync.sh|\
-    bin/fm-sessionstart-nudge.sh|bin/fm-startup-network.sh|bin/fm-tangle*|bin/fm-update.sh|\
-    bin/fm-gate-refuse*|bin/fm-lock*)
-      printf '%s\n' session-bootstrap
-      ;;
-    bin/fm-bootstrap.sh)
-      printf '%s\n' session-bootstrap
-      printf '%s\n' "__script__:fm-brief.test.sh"
-      ;;
-    bin/fm-dispatch-capacity*)
-      printf '%s\n' "__script__:fm-dispatch-capacity.test.sh"
-      printf '%s\n' "__script__:fm-review-agent-select.test.sh"
-      printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
-      printf '%s\n' "__script__:fm-quota-choose.test.sh"
-      printf '%s\n' "__script__:fm-omp-harness.test.sh"
-      printf '%s\n' "__script__:fm-control-relaunch.test.sh"
-      printf '%s\n' "__script__:fm-control-relaunch-recovery.test.sh"
-      printf '%s\n' "__script__:fm-control-relaunch-backends.test.sh"
-      printf '%s\n' "__script__:fm-control-relaunch-real-treehouse.test.sh"
-      printf '%s\n' "__script__:fm-session-end-relaunch.test.sh"
-      ;;
-    bin/fm-quota-axi-lib.sh)
-      printf '%s\n' session-bootstrap
-      printf '%s\n' "__script__:fm-procevent-quota.test.sh"
-      printf '%s\n' "__script__:fm-review-agent-select.test.sh"
-      printf '%s\n' "__script__:fm-quota-choose.test.sh"
-      printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
-      ;;
-    bin/fm-procevent-quota.sh)
-      printf '%s\n' "__script__:fm-procevent-quota.test.sh"
-      ;;
-    bin/fm-github-accounting.py|tests/fm-github-accounting.behavior.test.py)
-      printf '%s\n' "__script__:fm-github-accounting.test.sh"
-      printf '%s\n' "__script__:fm-watch-github-accounting.test.sh"
-      ;;
-    bin/fm-proc-guard.*|bin/fm-procevent-proc.sh|tests/fm-proc-guard.behavior.test.py)
-      printf '%s\n' "__script__:fm-proc-guard.test.sh"
-      printf '%s\n' "__script__:fm-procevent-proc.test.sh"
-      ;;
-    bin/fm-quota-choose.sh)
-      printf '%s\n' "__script__:fm-quota-choose.test.sh"
-      ;;
-    bin/fm-review-agent-select.sh)
-      printf '%s\n' "__script__:fm-review-agent-select.test.sh"
-      ;;
-    bin/fm-dispatch-project.py)
-      printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
-      printf '%s\n' "__script__:fm-brief.test.sh"
-      printf '%s\n' "__script__:fm-bootstrap.test.sh"
-      ;;
-    bin/fm-dispatch-resolve.sh|bin/fm-dispatch-level5.ts)
-      printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
-      ;;
-    bin/fm-typesafe-lib.sh)
-      printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
-      printf '%s\n' "__script__:fm-skill-pick.test.sh"
-      printf '%s\n' "__script__:fm-typesafe-key-source.test.sh"
-      printf '%s\n' "__script__:fm-typesafe-health.test.sh"
-      ;;
-    bin/fm-typesafe-health.sh)
-      printf '%s\n' "__script__:fm-typesafe-health.test.sh"
-      printf '%s\n' "__script__:fm-watch-typesafe-health.test.sh"
-      ;;
-    bin/fm-skill-pick.sh|bin/fm-skill-pick.mjs|\
-    .agents/skills/hyper-jev/templates/starter/src/core/*.ts)
-      # The picker imports the vendored hyper-jev client unchanged.
-      printf '%s\n' "__script__:fm-skill-pick.test.sh"
-      ;;
-    bin/fm-model-index.sh)
-      printf '%s\n' "__script__:fm-model-index.test.sh"
-      printf '%s\n' "__script__:fm-model-index-live-e2e.test.sh"
-      printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
-      printf '%s\n' "__script__:fm-spawn-dispatch-profile.test.sh"
-      printf '%s\n' "__script__:fm-worker-account.test.sh"
-      printf '%s\n' "__script__:fm-control-relaunch.test.sh"
-      printf '%s\n' "__script__:fm-control-relaunch-recovery.test.sh"
-      printf '%s\n' "__script__:fm-control-relaunch-backends.test.sh"
-      printf '%s\n' "__script__:fm-control-relaunch-real-treehouse.test.sh"
-      printf '%s\n' "__script__:fm-review-agent-select.test.sh"
-      printf '%s\n' session-bootstrap
-      ;;
-    .dsh/fm-primary.mjs|bin/fm-dsh-primary.sh|bin/fm-dsh.py|bin/fm-dsh-lib.sh)
-      printf '%s\n' __script__:fm-dsh-primary.test.sh
-      printf '%s\n' __script__:fm-dsh-harness.test.sh
-      printf '%s\n' __script__:fm-dsh-spawn.test.sh
-      printf '%s\n' __script__:fm-dsh-primary-live-e2e.test.sh
-      printf '%s\n' __script__:fm-dsh-live-e2e.test.sh
-      ;;
-    bin/fm-env-lib.sh)
-      # The one .env accessor, sourced by bin/fm-x-lib.sh (Relay token) and
-      # bin/fm-typesafe-lib.sh (dispatch and skill-pick TypeSafe and OpenRouter keys).
-      printf '%s\n' pr-forge
-      printf '%s\n' real-treehouse
-      printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
-      printf '%s\n' "__script__:fm-skill-pick.test.sh"
-      ;;
-    .pi/extensions/fm-branch-supervision.ts|.pi/extensions/lib/fm-async-exec.ts|\
-    .pi/extensions/lib/fm-branch-dispatch.ts|.pi/extensions/lib/fm-native-contract.ts)
-      # The portable suites that actually load these files, named one by one.
-      # Left unmapped, a Pi extension library resolves through the reference
-      # scan, which widens to each referencing suite's WHOLE family - and
-      # these suites sit in four different families, so that pulls in dozens
-      # of suites with nothing to do with Pi.
-      printf '%s\n' __script__:fm-pi-branch-extension.test.sh
-      printf '%s\n' __script__:fm-pi-watch-extension.test.sh
-      printf '%s\n' __script__:fm-calm-pi-extension.test.sh
-      printf '%s\n' __script__:fm-watch-recovery-loop.test.sh
-      printf '%s\n' __script__:fm-wake-queue.test.sh
-      printf '%s\n' __script__:fm-pi-primary-types.test.sh
-      printf '%s\n' __script__:fm-supervision-host.test.sh
-      printf '%s\n' __script__:fm-supervision-host-hook.test.sh
-      # Whether an arriving outcome still lets the captain type is a fact only
-      # a real Pi TUI can answer, so the live guards are selected too.
-      printf '%s\n' live-harness-optin
-      ;;
-    .pi/extensions/lib/fm-watch-lifecycle.ts)
-      # The primary watcher extensions' shared lifecycle record and instance
-      # registry: the suites that load either watcher extension, plus the Pi
-      # typecheck and the live guards that load the real harness.
-      printf '%s\n' __script__:fm-pi-watch-extension.test.sh
-      printf '%s\n' __script__:fm-omp-harness.test.sh
-      printf '%s\n' __script__:fm-omp-harness-watch.test.sh
-      printf '%s\n' __script__:fm-watch-recovery-loop.test.sh
-      printf '%s\n' __script__:fm-calm-pi-extension.test.sh
-      printf '%s\n' __script__:fm-pi-primary-types.test.sh
-      printf '%s\n' live-harness-optin
-      ;;
-    .pi/extensions/lib/fm-operational-input.ts)
-      # The same rule for the operational-input library, whose reach is wider:
-      # every Pi extension that classifies or encodes operational text.
-      printf '%s\n' __script__:fm-pi-windows-shell-invocation.test.sh
-      printf '%s\n' __script__:fm-pi-branch-extension.test.sh
-      printf '%s\n' __script__:fm-pi-watch-extension.test.sh
-      printf '%s\n' __script__:fm-calm-pi-extension.test.sh
-      printf '%s\n' __script__:fm-watch-recovery-loop.test.sh
-      printf '%s\n' __script__:fm-turnend-guard.test.sh
-      printf '%s\n' __script__:fm-sessionstart-nudge.test.sh
-      printf '%s\n' __script__:fm-pi-primary-types.test.sh
-      printf '%s\n' live-harness-optin
-      ;;
-    .claude/mods/firstmate-calm/*|.pi/extensions/lib/fm-calm-working-ship.ts|\
-    .pi/extensions/lib/fm-calm-working-ship-sprite.ts)
-      # The Claude Code Calm mod and the sprite core it shares with the Pi Calm
-      # extension: the portable Node checks, the Pi suites that draw the shared
-      # sprite, the Pi typecheck, and the Claude-dependent guards.
-      printf '%s\n' __script__:fm-calm-claude-mod.test.sh
-      printf '%s\n' __script__:fm-calm-pi-extension.test.sh
-      printf '%s\n' __script__:fm-pi-primary-types.test.sh
-      printf '%s\n' live-harness-optin
-      ;;
-    bin/fm-sessionstart-run.sh|.claude/settings.json|.codex/hooks.json|\
-    .pi/extensions/fm-primary-turnend-guard.ts)
-      # The run tier's two harness-supplied facts (source vocabulary and
-      # context-reset stdout injection) only show up against a real harness.
-      printf '%s\n' __script__:fm-pi-windows-shell-invocation.test.sh
-      printf '%s\n' session-bootstrap
-      printf '%s\n' live-harness-optin
-      ;;
-    bin/fm-extension.mjs|bin/fm-extension.sh|docs/examples/process-event-extension/*)
-      printf '%s\n' __script__:fm-extension-binding.test.sh
-      ;;
-    bin/fm-procevent.sh|bin/fm-procevent-lib.sh|bin/fm-procevent-extension-capture.pl)
-      printf '%s\n' __script__:fm-extension-binding.test.sh
-      printf '%s\n' __script__:fm-procevent.test.sh
-      printf '%s\n' __script__:fm-procevent-when.test.sh
-      printf '%s\n' __script__:fm-remote-reply.test.sh
-      ;;
-    bin/fm-duration.py|bin/fm-duration-lib.sh|bin/fm-duration-existing-limits.tsv)
-      printf '%s\n' __script__:fm-cpu-pass.test.sh
-      printf '%s\n' __script__:fm-dod-contract.test.sh
-      printf '%s\n' __script__:fm-duration.test.sh
-      printf '%s\n' __script__:fm-duration-max-silent.test.sh
-      printf '%s\n' __script__:fm-duration-max-silent-relay.test.sh
-      printf '%s\n' __script__:fm-test-wait-until.test.sh
-      printf '%s\n' __script__:fm-timeout-lib.test.sh
-      printf '%s\n' __script__:fm-lint.test.sh
-      printf '%s\n' __script__:fm-lint-policy.test.sh
-      printf '%s\n' __script__:fm-lint-slots.test.sh
-      printf '%s\n' __script__:fm-lint-report.test.sh
-      printf '%s\n' __script__:fm-test-run.test.sh
-      printf '%s\n' __script__:fm-test-run-moved-treehouse.test.sh
-      ;;
-    bin/fm-timeout-lib.sh)
-      # The shared hard bound: session start's runtime bound, the fleet/bearings
-      # snapshots, the vendor auth probe, the stow cascade's per-home step, and
-      # the wedge detector's worktree write probe all depend on it.
-      printf '%s\n' session-bootstrap
-      printf '%s\n' snapshot-bearings
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' secondmate
-      printf '%s\n' watcher-wake-lock
-      printf '%s\n' "__script__:fm-procevent-quota.test.sh"
-      ;;
-    bin/fm-merge-prune.sh|bin/fm-merge-prune-lib.sh)
-      # The pool-copy prune after a merge, proven against a fake pool.
-      printf '%s\n' "__script__:fm-merge-prune.test.sh"
-      ;;
-    bin/fm-pr-*|bin/fm-guard-readiness.py|bin/fm-merge-local.sh|bin/fm-teardown.sh|bin/fm-teardown-nested-lib.sh|bin/fm-idle-session-reap.sh|bin/fm-review-diff.sh|\
-    bin/fm-x-*|bin/fm-check*|bin/fm-pipeline-spend.sh)
-      printf '%s\n' pr-forge
-      printf '%s\n' real-treehouse
-      ;;
-    bin/fm-task-docker-lib.sh)
-      # The task-owned Docker ownership rules, sourced by bin/fm-teardown.sh
-      # (pr-forge) and proven against a real Docker by its live guard.
-      printf '%s\n' pr-forge
-      printf '%s\n' real-treehouse
-      printf '%s\n' live-harness-optin
-      ;;
-    bin/fm-nm-run-lib.sh)
-      # Shared no-mistakes run-attribution primitives, sourced by both
-      # bin/fm-crew-state.sh (pure-contract-unit) and bin/fm-teardown.sh's
-      # pre-teardown run abort (pr-forge).
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' pr-forge
-      printf '%s\n' real-treehouse
-      ;;
-    bin/fm-task-copy-lib.sh)
-      # Which local copy a task record may name: fm-spawn's isolation guard
-      # (tangle guard), fm-teardown's record scan, and fm-control reassociate.
-      printf '%s\n' backend-dispatch
-      printf '%s\n' pr-forge
-      printf '%s\n' session-bootstrap
-      printf '%s\n' secondmate
-      printf '%s\n' real-treehouse
-      ;;
-    bin/fm-control-lib.sh)
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
-      printf '%s\n' session-bootstrap
-      printf '%s\n' "__script__:fm-quota-choose.test.sh"
-      ;;
-    bin/fm-launch-proof-lib.sh|bin/fm-reboot-recover.sh)
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
-      printf '%s\n' session-bootstrap
-      printf '%s\n' "__script__:fm-supervision-events.test.sh"
-      printf '%s\n' "__script__:fm-omp-reboot-live-e2e.test.sh"
-      printf '%s\n' "__script__:fm-omp-composer-box-live-e2e.test.sh"
-      ;;
-    bin/fm-composer-lib.sh)
-      # The shared shape catalogue is vendor-rendered signal; a change to it
-      # re-selects the live guard (fm-composer-matrix-live-e2e) alongside the
-      # portable families.
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' live-harness-optin
-      printf '%s\n' "__script__:fm-composer-native-band.test.sh"
-      printf '%s\n' "__script__:fm-composer-native-continuation.test.sh"
-      printf '%s\n' "__script__:fm-composer-native-idle-hint.test.sh"
-      printf '%s\n' "__script__:fm-task-inbox.test.sh"
-      printf '%s\n' "__script__:fm-wake-queue.test.sh"
-      ;;
-    bin/fm-spawn.sh)
-      printf '%s\n' backend-dispatch
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' real-treehouse
-      printf '%s\n' "__script__:fm-skill-pick.test.sh"
-      ;;
-    bin/fm-send.sh|bin/fm-harness.sh|bin/fm-peek.sh|bin/fm-composer*)
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
-      printf '%s\n' pure-contract-unit
-      ;;
-    bin/fm-teamclaude-launch.sh)
-      # The TeamClaude launcher reads the installed TeamClaude CLI's exports, so
-      # a change re-selects its live guard alongside the launch-path suites.
-      printf '%s\n' backend-dispatch
-      printf '%s\n' real-treehouse
       printf '%s\n' live-harness-optin
       ;;
     bin/fm-task-inbox-lib.sh)
@@ -2507,12 +2114,6 @@ families_for_changed_path() {
         printf '%s\n' __script__:fm-open-loops-delivery.test.sh
       fi
       ;;
-    bin/fm-install-herdr.sh|bin/fm-install-treehouse.sh|bin/fm-herdr-ci-cleanup.sh)
-      printf '%s\n' pure-contract-unit
-      # Pin or cleanup changes also select the real-Herdr family so the required
-      # lane's contract coverage re-runs.
-      printf '%s\n' real-herdr-gated
-      ;;
     bin/fm-lint.sh|bin/fm-lint-workflows.sh|bin/fm-install-shellcheck.sh|\
     bin/fm-install-actionlint.sh|\
     bin/fm-brief.sh|bin/fm-ensure-agents-md.sh|bin/fm-crew-state.sh|\
@@ -2524,33 +2125,10 @@ families_for_changed_path() {
       printf '%s\n' pure-contract-unit
       retirement_tests_for_reference "$path" || true
       ;;
-    .agents/skills/quota-array-dispatch/SKILL.md)
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' live-harness-optin
-      ;;
-    .agents/skills/harness-adapters/SKILL.md|.agents/skills/harness-adapters/references/*)
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' live-harness-optin
-      ;;
-    .agents/skills/*/SKILL.md)
-      printf '%s\n' pure-contract-unit
-      ;;
     .agents/skills/hyper-jev/*)
       # Other vendored upstream skill files (see SOURCE.md there) have no
       # firstmate test consumer, so they select no suite instead of refusing
       # as unmapped.
-      ;;
-    .github/workflows/ci.yml|.no-mistakes.yaml)
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' real-herdr-gated
-      ;;
-    docs/fm-test-portable-shards.md|docs/fm-test-isolation-proof.md|\
-    docs/fm-test-isolation-proof.json)
-      printf '%s\n' pure-contract-unit
-      ;;
-    .github/*|.gitattributes|.tasks.toml|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|\
-    docs/configuration.md|docs/supervision-protocols/*)
-      printf '%s\n' pure-contract-unit
       ;;
     tests/git-config-helpers.sh)
       # The reference scan does not follow the base library (tests/lib.sh and
@@ -2559,13 +2137,6 @@ families_for_changed_path() {
       families_for_test_reference git-config-helpers.sh lib.sh herdr-test-safety.sh \
         || printf '%s\n' "__unmapped__:$path"
       ;;
-    tests/fixtures/omp-bordered-empty.ansi|tests/fixtures/omp-bordered-pending.ansi)
-      printf '%s\n' "__script__:fm-composer-lib.test.sh"
-      ;;
-    tests/fixtures/omp-native-band-empty.ansi|tests/fixtures/omp-native-band-pending.ansi|\
-    tests/fixtures/omp-native-band-18.8.1-empty.ansi|tests/fixtures/omp-native-band-18.8.1-worktree-empty.ansi)
-      printf '%s\n' "__script__:fm-composer-native-band.test.sh"
-      ;;
     tests/fixtures/*/*)
       # A fixture belongs to whichever suite reads its directory, found by the
       # same reference scan used for shared helpers. Keyed on the directory
@@ -2573,7 +2144,7 @@ families_for_changed_path() {
       # A removed fixture directory has no consuming suite left to select.
       fixture_ref=${path#tests/fixtures/}
       fixture_ref=${fixture_ref%%/*}
-      if families_for_manifest_paths "$path"; then
+      if [ "$manifest_hit" -eq 1 ]; then
         :
       elif [ -d "tests/fixtures/$fixture_ref" ]; then
         families_for_test_reference "fixtures/$fixture_ref" \
@@ -2597,7 +2168,7 @@ families_for_changed_path() {
       # tests/*-fixture.sh would otherwise swallow a nested
       # tests/fixtures/<dir>/<name>-fixture.sh and scan for its basename
       # instead of the fixture directory its readers actually name.
-      families_for_manifest_paths "$path" \
+      [ "$manifest_hit" -eq 1 ] \
         || families_for_test_reference "$(basename "$path")" \
         || printf '%s\n' "__unmapped__:$path"
       ;;
@@ -2605,7 +2176,7 @@ families_for_changed_path() {
       # A deleted script has no consuming suite left to select, the same rule
       # the fixture case above applies. Refusing on its absent mapping would
       # make every retirement branch unable to select its changed tests.
-      if families_for_manifest_paths "$path"; then
+      if [ "$manifest_hit" -eq 1 ]; then
         :
       elif [ -e "$path" ]; then
         families_for_unmapped_bin "$path" \
@@ -2615,7 +2186,7 @@ families_for_changed_path() {
     README.md|LICENSE|assets/*|docs/*|.gitignore)
       ;;
     *)
-      if families_for_manifest_paths "$path"; then
+      if [ "$manifest_hit" -eq 1 ]; then
         :
       elif [ -e "$path" ]; then
         families_for_test_reference "$path" \

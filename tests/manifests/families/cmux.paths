@@ -1,0 +1,6 @@
+# Declarative changed-path triggers: <glob>, a tab, then a family or __script__:<test>.
+# bin/fm-test-run.sh --changed selects the union of every matching row in
+# every *.paths file, together with any curated code arm for the same path.
+# A row lives in the file of the family it triggers.
+bin/backends/cmux*	cmux
+tests/cmux-test-safety.sh	cmux

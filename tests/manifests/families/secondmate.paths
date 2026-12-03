@@ -1,0 +1,28 @@
+# Declarative changed-path triggers: <glob>, a tab, then a family or __script__:<test>.
+# bin/fm-test-run.sh --changed selects the union of every matching row in
+# every *.paths file, together with any curated code arm for the same path.
+# A row lives in the file of the family it triggers.
+bin/fm-startup-memory-budget.sh	secondmate
+bin/fm-startup-memory-budget-lib.sh	secondmate
+bin/fm-config-inherit-lib.sh	secondmate
+bin/fm-remote-inherit-push.sh	secondmate
+bin/fm-config-push.sh	secondmate
+bin/fm-secondmate*	secondmate
+bin/fm-remote*	secondmate
+bin/fm-on.sh	secondmate
+bin/fm-home-seed.sh	secondmate
+bin/fm-backlog-handoff.sh	secondmate
+bin/fm-backlog-receive.sh	secondmate
+bin/fm-procevent-remote-reply.sh	secondmate
+bin/fm-shared*	secondmate
+bin/fm-stow-cascade.sh	secondmate
+bin/fm-procevent.sh	__script__:fm-remote-reply.test.sh
+bin/fm-procevent-lib.sh	__script__:fm-remote-reply.test.sh
+bin/fm-procevent-extension-capture.pl	__script__:fm-remote-reply.test.sh
+# The shared hard bound: session start's runtime bound, the fleet/bearings
+# snapshots, the vendor auth probe, the stow cascade's per-home step, and
+# the wedge detector's worktree write probe all depend on it.
+bin/fm-timeout-lib.sh	secondmate
+# Which local copy a task record may name: fm-spawn's isolation guard
+# (tangle guard), fm-teardown's record scan, and fm-control reassociate.
+bin/fm-task-copy-lib.sh	secondmate

@@ -1,0 +1,127 @@
+# Declarative changed-path triggers: <glob>, a tab, then a family or __script__:<test>.
+# bin/fm-test-run.sh --changed selects the union of every matching row in
+# every *.paths file, together with any curated code arm for the same path.
+# A row lives in the file of the family it triggers.
+tests/omp_wake_turns.py	__script__:fm-omp-wake-turns.test.sh
+bin/fm-tier1-reap.sh	__script__:fm-tier1-reap.test.sh
+# Deliberately the WHOLE family, not just the two contract tests. This
+# runner executes every pure-contract-unit script, so a change to it is
+# only proven by running them: its own contract test passing says the
+# runner's logic is right, not that the suite it drives still runs.
+# Only this script wraps each suite in run_script_bounded's fixture Git
+# isolation, and only a standalone-family script proves it.
+bin/fm-test-run.sh	__script__:fm-test-fixtures.test.sh
+bin/fm-config-inherit-lib.sh	__script__:fm-model-index.test.sh
+bin/fm-remote-inherit-push.sh	__script__:fm-model-index.test.sh
+bin/fm-config-push.sh	__script__:fm-model-index.test.sh
+bin/fm-dispatch-capacity*	__script__:fm-review-agent-select.test.sh
+bin/fm-dispatch-capacity*	__script__:fm-dispatch-resolve.test.sh
+bin/fm-dispatch-capacity*	__script__:fm-quota-choose.test.sh
+bin/fm-dispatch-capacity*	__script__:fm-session-end-relaunch.test.sh
+bin/fm-quota-axi-lib.sh	__script__:fm-procevent-quota.test.sh
+bin/fm-quota-axi-lib.sh	__script__:fm-review-agent-select.test.sh
+bin/fm-quota-axi-lib.sh	__script__:fm-quota-choose.test.sh
+bin/fm-quota-axi-lib.sh	__script__:fm-dispatch-resolve.test.sh
+bin/fm-procevent-quota.sh	__script__:fm-procevent-quota.test.sh
+bin/fm-github-accounting.py	__script__:fm-github-accounting.test.sh
+tests/fm-github-accounting.behavior.test.py	__script__:fm-github-accounting.test.sh
+bin/fm-proc-guard.*	__script__:fm-proc-guard.test.sh
+bin/fm-proc-guard.*	__script__:fm-procevent-proc.test.sh
+bin/fm-procevent-proc.sh	__script__:fm-proc-guard.test.sh
+bin/fm-procevent-proc.sh	__script__:fm-procevent-proc.test.sh
+tests/fm-proc-guard.behavior.test.py	__script__:fm-proc-guard.test.sh
+tests/fm-proc-guard.behavior.test.py	__script__:fm-procevent-proc.test.sh
+bin/fm-quota-choose.sh	__script__:fm-quota-choose.test.sh
+bin/fm-review-agent-select.sh	__script__:fm-review-agent-select.test.sh
+bin/fm-dispatch-project.py	__script__:fm-dispatch-resolve.test.sh
+bin/fm-dispatch-resolve.sh	__script__:fm-dispatch-resolve.test.sh
+bin/fm-dispatch-level5.ts	__script__:fm-dispatch-resolve.test.sh
+bin/fm-typesafe-lib.sh	__script__:fm-dispatch-resolve.test.sh
+bin/fm-typesafe-lib.sh	__script__:fm-skill-pick.test.sh
+bin/fm-typesafe-lib.sh	__script__:fm-typesafe-key-source.test.sh
+bin/fm-typesafe-lib.sh	__script__:fm-typesafe-health.test.sh
+bin/fm-typesafe-health.sh	__script__:fm-typesafe-health.test.sh
+# The picker imports the vendored hyper-jev client unchanged.
+bin/fm-skill-pick.sh	__script__:fm-skill-pick.test.sh
+bin/fm-skill-pick.mjs	__script__:fm-skill-pick.test.sh
+.agents/skills/hyper-jev/templates/starter/src/core/*.ts	__script__:fm-skill-pick.test.sh
+bin/fm-model-index.sh	__script__:fm-model-index.test.sh
+bin/fm-model-index.sh	__script__:fm-dispatch-resolve.test.sh
+bin/fm-model-index.sh	__script__:fm-review-agent-select.test.sh
+.dsh/fm-primary.mjs	__script__:fm-dsh-primary.test.sh
+.dsh/fm-primary.mjs	__script__:fm-dsh-harness.test.sh
+.dsh/fm-primary.mjs	__script__:fm-dsh-spawn.test.sh
+bin/fm-dsh-primary.sh	__script__:fm-dsh-primary.test.sh
+bin/fm-dsh-primary.sh	__script__:fm-dsh-harness.test.sh
+bin/fm-dsh-primary.sh	__script__:fm-dsh-spawn.test.sh
+bin/fm-dsh.py	__script__:fm-dsh-primary.test.sh
+bin/fm-dsh.py	__script__:fm-dsh-harness.test.sh
+bin/fm-dsh.py	__script__:fm-dsh-spawn.test.sh
+bin/fm-dsh-lib.sh	__script__:fm-dsh-primary.test.sh
+bin/fm-dsh-lib.sh	__script__:fm-dsh-harness.test.sh
+bin/fm-dsh-lib.sh	__script__:fm-dsh-spawn.test.sh
+# The one .env accessor, sourced by bin/fm-x-lib.sh (Relay token) and
+# bin/fm-typesafe-lib.sh (dispatch and skill-pick TypeSafe and OpenRouter keys).
+bin/fm-env-lib.sh	__script__:fm-dispatch-resolve.test.sh
+bin/fm-env-lib.sh	__script__:fm-skill-pick.test.sh
+# The portable suites that actually load these files, named one by one.
+# Left unmapped, a Pi extension library resolves through the reference
+# scan, which widens to each referencing suite's WHOLE family - and
+# these suites sit in four different families, so that pulls in dozens
+# of suites with nothing to do with Pi.
+# Whether an arriving outcome still lets the captain type is a fact only
+# a real Pi TUI can answer, so the live guards are selected too.
+.pi/extensions/fm-branch-supervision.ts	__script__:fm-pi-branch-extension.test.sh
+.pi/extensions/lib/fm-async-exec.ts	__script__:fm-pi-branch-extension.test.sh
+.pi/extensions/lib/fm-branch-dispatch.ts	__script__:fm-pi-branch-extension.test.sh
+.pi/extensions/lib/fm-native-contract.ts	__script__:fm-pi-branch-extension.test.sh
+# The same rule for the operational-input library, whose reach is wider:
+# every Pi extension that classifies or encodes operational text.
+.pi/extensions/lib/fm-operational-input.ts	__script__:fm-pi-windows-shell-invocation.test.sh
+.pi/extensions/lib/fm-operational-input.ts	__script__:fm-pi-branch-extension.test.sh
+# The run tier's two harness-supplied facts (source vocabulary and
+# context-reset stdout injection) only show up against a real harness.
+bin/fm-sessionstart-run.sh	__script__:fm-pi-windows-shell-invocation.test.sh
+.claude/settings.json	__script__:fm-pi-windows-shell-invocation.test.sh
+.codex/hooks.json	__script__:fm-pi-windows-shell-invocation.test.sh
+.pi/extensions/fm-primary-turnend-guard.ts	__script__:fm-pi-windows-shell-invocation.test.sh
+bin/fm-extension.mjs	__script__:fm-extension-binding.test.sh
+bin/fm-extension.sh	__script__:fm-extension-binding.test.sh
+docs/examples/process-event-extension/*	__script__:fm-extension-binding.test.sh
+bin/fm-procevent.sh	__script__:fm-extension-binding.test.sh
+bin/fm-procevent.sh	__script__:fm-procevent.test.sh
+bin/fm-procevent.sh	__script__:fm-procevent-when.test.sh
+bin/fm-procevent-lib.sh	__script__:fm-extension-binding.test.sh
+bin/fm-procevent-lib.sh	__script__:fm-procevent.test.sh
+bin/fm-procevent-lib.sh	__script__:fm-procevent-when.test.sh
+bin/fm-procevent-extension-capture.pl	__script__:fm-extension-binding.test.sh
+bin/fm-procevent-extension-capture.pl	__script__:fm-procevent.test.sh
+bin/fm-procevent-extension-capture.pl	__script__:fm-procevent-when.test.sh
+bin/fm-duration.py	__script__:fm-cpu-pass.test.sh
+bin/fm-duration.py	__script__:fm-duration-max-silent.test.sh
+bin/fm-duration.py	__script__:fm-duration-max-silent-relay.test.sh
+bin/fm-duration-lib.sh	__script__:fm-cpu-pass.test.sh
+bin/fm-duration-lib.sh	__script__:fm-duration-max-silent.test.sh
+bin/fm-duration-lib.sh	__script__:fm-duration-max-silent-relay.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-cpu-pass.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-duration-max-silent.test.sh
+bin/fm-duration-existing-limits.tsv	__script__:fm-duration-max-silent-relay.test.sh
+# The shared hard bound: session start's runtime bound, the fleet/bearings
+# snapshots, the vendor auth probe, the stow cascade's per-home step, and
+# the wedge detector's worktree write probe all depend on it.
+bin/fm-timeout-lib.sh	__script__:fm-procevent-quota.test.sh
+# The pool-copy prune after a merge, proven against a fake pool.
+bin/fm-merge-prune.sh	__script__:fm-merge-prune.test.sh
+bin/fm-merge-prune-lib.sh	__script__:fm-merge-prune.test.sh
+bin/fm-control-lib.sh	__script__:fm-quota-choose.test.sh
+# The shared shape catalogue is vendor-rendered signal; a change to it
+# re-selects the live guard (fm-composer-matrix-live-e2e) alongside the
+# portable families.
+bin/fm-composer-lib.sh	__script__:fm-composer-native-band.test.sh
+bin/fm-composer-lib.sh	__script__:fm-composer-native-continuation.test.sh
+bin/fm-composer-lib.sh	__script__:fm-composer-native-idle-hint.test.sh
+bin/fm-spawn.sh	__script__:fm-skill-pick.test.sh
+tests/fixtures/omp-native-band-empty.ansi	__script__:fm-composer-native-band.test.sh
+tests/fixtures/omp-native-band-pending.ansi	__script__:fm-composer-native-band.test.sh
+tests/fixtures/omp-native-band-18.8.1-empty.ansi	__script__:fm-composer-native-band.test.sh
+tests/fixtures/omp-native-band-18.8.1-worktree-empty.ansi	__script__:fm-composer-native-band.test.sh
