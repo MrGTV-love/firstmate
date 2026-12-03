@@ -93,6 +93,13 @@ usage() { sed -n '2,/^set -u$/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//';
 SCRIPT_DIR=$(CDPATH='' cd -P -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 FM_HOME_EFF=${FM_HOME:-$(CDPATH='' cd -P -- "$SCRIPT_DIR/.." && pwd -P)}
 STATE_DIR=${FM_STATE_OVERRIDE:-$FM_HOME_EFF/state}
+while :; do
+  case "$STATE_DIR" in
+    ?*/) STATE_DIR=${STATE_DIR%/} ;;
+    ?*/.) STATE_DIR=${STATE_DIR%/.} ;;
+    *) break ;;
+  esac
+done
 DATA_DIR=${FM_DATA_OVERRIDE:-$FM_HOME_EFF/data}
 
 APPLY=0
@@ -848,19 +855,34 @@ state_hygiene_producer_lock_active() { # <sdir>
   return 1
 }
 
+STATE_HYGIENE_LOCK_SDIR=
+# shellcheck disable=SC2329
+state_hygiene_cleanup() {
+  [ -z "$STATE_HYGIENE_LOCK_SDIR" ] || state_hygiene_release_producer_lock "$STATE_HYGIENE_LOCK_SDIR"
+}
+trap state_hygiene_cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 state_hygiene_acquire_producer_lock() { # <sdir>
-  fm_lock_try_create "$1/.home-summary-refresh.lock"
+  STATE_HYGIENE_LOCK_SDIR=$1
+  fm_lock_try_create "$1/.home-summary-refresh.lock" || { STATE_HYGIENE_LOCK_SDIR=; return 1; }
 }
 
 state_hygiene_release_producer_lock() { # <sdir>
   fm_lock_release "$1/.home-summary-refresh.lock" || true
-  [ -e "$1/.home-summary-refresh.pending" ] || return 0
+  if [ ! -e "$1/.home-summary-refresh.pending" ]; then
+    STATE_HYGIENE_LOCK_SDIR=
+    return 0
+  fi
   if [ "$1" = "$STATE_DIR" ]; then
     FM_HOME="$FM_HOME_EFF" "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach >/dev/null 2>&1 || true
   else
     env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_PROJECTS_OVERRIDE \
       FM_HOME="${1%/*}" "$SCRIPT_DIR/fm-home-summary-refresh.sh" --detach >/dev/null 2>&1 || true
   fi
+  STATE_HYGIENE_LOCK_SDIR=
 }
 
 state_hygiene_check_candidate() { # <sdir> <entry> <min-age-secs>

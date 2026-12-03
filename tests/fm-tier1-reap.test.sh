@@ -931,6 +931,25 @@ SH
     bash "$rbin/bin/fm-tier1-reap.sh" --bucket state-hygiene --apply 2>&1) || fail "external state apply failed: $out"
   assert_contains "$(cat "$w/refresh.log")" "--detach|$w/home|$w/ext-state|$w/home/data" "supplied roots preserved for an external state dir"
   assert_contains "$(cat "$w/refresh.log")" "--detach|$(cd "$w/sm" && pwd -P)||" "another swept home resolves its own roots"
+  ln -s "$w/ext-state" "$w/linked"
+  printf '{}\n' > "$w/ext-state/.home-summary.json.dead3"
+  set_age_secs "$w/ext-state/.home-summary.json.dead3" 3600
+  out=$(FM_HOME="$w/home" FM_STATE_OVERRIDE="$w/linked/" FM_DATA_OVERRIDE="$w/home/data" \
+    FM_TIER1_UID=999 FM_TIER1_TMPDIR="$w/tmp" FM_TIER1_PS_CMD="printf 'init\n'" FM_TIER1_LSOF_CMD="printf 'n/unrelated\n'" \
+    bash "$rbin/bin/fm-tier1-reap.sh" --bucket state-hygiene --apply 2>&1) || fail "symlinked state apply failed: $out"
+  assert_present "$w/ext-state/.home-summary.json.dead3" "a symlinked state dir with a trailing slash is never swept"
+
+  local held="$w/home/state/.home-summary-refresh.lock" rc=0
+  printf '{}\n' > "$w/home/state/.home-summary.json.dead4"
+  set_age_secs "$w/home/state/.home-summary.json.dead4" 3600
+  rm -f "$w/refresh.log"
+  out=$(run_reap_script "$rbin/bin/fm-tier1-reap.sh" "$w" "printf 'init\n'" \
+    "if [ -L '$held' ]; then : > '$w/home/state/.home-summary-refresh.pending'; kill -TERM \"\$(cat '$held/pid')\"; fi; printf 'n/unrelated\n'" \
+    --bucket state-hygiene --apply) || rc=$?
+  expect_code 143 "$rc" "the interrupted reaper exits on TERM: $out"
+  [ ! -L "$held" ] || fail "an interrupted apply left the refresh lock published"
+  assert_present "$w/refresh.log" "an interrupted apply dropped the pending refresh"
+
   pass "state-hygiene never reclaims a published refresh lock and re-triggers a refresh left pending behind its hold"
 }
 

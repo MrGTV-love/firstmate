@@ -92,6 +92,12 @@ test_treehouse_get_pane_stays_open_while_a_plain_shell_pane_closes() {
   j_setup_herdr_pane_stub "$backed/hbin" "$backed/hstate" p-2 "$spid"
 
   out=$(PATH="$plain/hbin:$PATH" FM_HOME="$plain" FM_STATE_OVERRIDE="$plain/state" FM_DATA_OVERRIDE="$plain/data" \
+    FM_SUPERVISION_ACTOR=branch "$REAP" reap 2>&1) || fail "branch reap of a plain shell pane failed: $out"
+  assert_absent "$plain/hstate/closed" "the supervision branch must not close a pane"
+  out=$(PATH="$backed/hbin:$PATH" FM_HOME="$backed" FM_STATE_OVERRIDE="$backed/state" FM_DATA_OVERRIDE="$backed/data" \
+    "$REAP" scan) || fail "scan of a treehouse get pane failed: $out"
+  j_expect_class "$out" t-pool awaiting-merge "a stopped treehouse get worker stays eligible for landed cleanup"
+  out=$(PATH="$plain/hbin:$PATH" FM_HOME="$plain" FM_STATE_OVERRIDE="$plain/state" FM_DATA_OVERRIDE="$plain/data" \
     "$REAP" reap) || fail "reap of a plain shell pane failed: $out"
   j_expect_class "$out" t-plain janitor-pane-closed "plain shell pane closed"
   out=$(PATH="$backed/hbin:$PATH" FM_HOME="$backed" FM_STATE_OVERRIDE="$backed/state" FM_DATA_OVERRIDE="$backed/data" \
@@ -160,6 +166,32 @@ test_stale_receipt_and_grace_floor() {
     || fail "stale receipt scan failed: $out"
   j_expect_class "$out" t-stale janitor-exit "a stale .janitor-exit must not block Stage 1 for a new incarnation"
 
+  local phase want
+  for phase in complete:janitor-exit running:janitor-keep; do
+    want=${phase#*:}
+    printf 'task=t-stale\nphase=%s\n' "${phase%:*}" > "$home/state/t-stale.control-relaunch"
+    out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$REAP" janitor-scan) \
+      || fail "relaunch journal scan failed: $out"
+    j_expect_class "$out" t-stale "$want" "relaunch journal phase ${phase%:*}"
+  done
+  rm -f "$home/state/t-stale.control-relaunch"
+
+  if [ "$(id -u)" -ne 0 ]; then
+    mkdir -p "$home/locked/nm"
+    : > "$home/locked/nm/state.sqlite"
+    chmod 000 "$home/locked"
+    out=$(NM_HOME="$home/locked/nm" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+      "$REAP" janitor-scan)
+    chmod 700 "$home/locked"
+    j_expect_class "$out" t-stale janitor-keep "an inaccessible state.sqlite must not read as absent"
+  fi
+
+  mv "$home/state/t-stale.busy-state" "$home/busy-state.saved"
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" "$REAP" janitor-scan) \
+    || fail "recordless scan failed: $out"
+  j_expect_class "$out" t-stale janitor-keep "a worker without a .busy-state record is never released"
+  mv "$home/busy-state.saved" "$home/state/t-stale.busy-state"
+
   printf 'v1 gen=g1.1.1 seq=2 state=idle source=claude-hook event=Stop ts=%s\n' "$((NOW - 120))" \
     > "$home/state/t-stale.busy-state"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
@@ -195,6 +227,14 @@ SH
   [ "$rc" -ne 0 ] || fail "a fresh idle record must refuse before submit: $out"
   assert_contains "$out" "younger than grace" "refused for idle age"
   assert_absent "$home/state/t-age.control-exit" "no deliberate-exit record written"
+
+  printf 'v1 gen=%s seq=9 state=idle source=claude-hook event=Stop ts=%s\n' "$gen" "$OLD" > "$home/state/t-age.busy-state"
+  mkdir "$home/state/t-age.busy-state.lock"
+  rc=0
+  out=$(FM_BUSY_LOCK_STALE_SECS=9999 PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    FM_DATA_OVERRIDE="$home/data" FM_IDLE_JANITOR_ADMISSION=1 "$ROOT/bin/fm-control.sh" t-age exit 2>&1) || rc=$?
+  expect_code 76 "$rc" "a held busy-state lock is a retryable lock skip: $out"
+  rmdir "$home/state/t-age.busy-state.lock"
   pass "the locked pre-submit recheck verifies idle age as well as idle state"
 }
 

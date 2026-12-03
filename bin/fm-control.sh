@@ -2235,7 +2235,7 @@ janitor_busy_lock_release() {
 # `already-stopped`, `endpoint-gone`, or `stopped`.
 do_exit() {
   local state cmd hazard verdict composer_state cancel absence interrupt_result=not-needed dialog pre_busy idle_record
-  local janitor_now=0 janitor_pre_gen='' janitor_recheck_busy='' janitor_recheck_msg='' janitor_post_busy='' janitor_sg=''
+  local janitor_now=0 janitor_pre_gen='' janitor_recheck_busy='' janitor_recheck_msg='' janitor_sg=''
   require_state_verified_backend exit
   state=$(agent_state)
   if [ -n "$REQUIRE_IDLE_GEN" ]; then
@@ -2376,26 +2376,13 @@ do_exit() {
       || die "task $ID's OMP idle or endpoint proof changed during exit preparation; nothing was typed"
   fi
   if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
-    janitor_busy_lock_acquire "$STATE" "$ID" \
-      || die "task $ID busy-state lock is held by an active writer; no lifecycle input was sent"
+    janitor_busy_lock_acquire "$STATE" "$ID" || {
+      echo "error: task $ID busy-state lock is held by an active writer; no lifecycle input was sent" >&2
+      exit 76
+    }
     janitor_recheck_busy=$(fm_busy_record_read "$STATE" "$ID") || true
     case "$janitor_recheck_busy" in
       idle|idle\ *) ;;
-      missing)
-        janitor_post_busy=$(fm_busy_classify_meta "$META" "$ID" "$STATE")
-        case "$pre_busy:$janitor_post_busy" in
-          "idle grok-regex:idle grok-regex"|"idle muse-session-log:idle muse-session-log")
-            if [ -e "$STATE/$ID.busy-gen" ] || [ -L "$STATE/$ID.busy-gen" ] || [ -n "$(fm_meta_get "$META" busy_gen)" ]; then
-              janitor_busy_lock_release "$STATE" "$ID"
-              die "REFUSED: janitor exit aborted because busy-state is '$janitor_recheck_busy' before submit"
-            fi
-            ;;
-          *)
-            janitor_busy_lock_release "$STATE" "$ID"
-            die "REFUSED: janitor exit aborted because busy-state is '$janitor_recheck_busy' before submit"
-            ;;
-        esac
-        ;;
       *)
         janitor_busy_lock_release "$STATE" "$ID"
         die "REFUSED: janitor exit aborted because busy-state is '$janitor_recheck_busy' before submit"

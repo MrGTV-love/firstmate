@@ -81,7 +81,7 @@ fm_idle_reap_janitor_exited() {  # <state> <id>
   [ -n "$backend" ] && [ -n "$target" ] && [ -n "$wt" ] || return 1
   fm_janitor_verify_janitor_receipt "$state" "$id" "$ce_gen" "$sg" "$target" || return 1
   fm_janitor_endpoint_gone_readonly "$backend" "$target" "$wt" \
-    || fm_janitor_endpoint_shell_only "$backend" "$target" "$meta"
+    || fm_janitor_endpoint_agent_gone "$backend" "$target" "$meta"
 }
 
 # A captain hold that declares this task's project frozen, in this home or in

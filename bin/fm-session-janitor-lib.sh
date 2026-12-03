@@ -163,7 +163,7 @@ fm_janitor_frozen_blocked() {  # <home> <state> <data> <id>
 #   1  idle (no DB, no matching live run, or valid held-green waiting on merge)
 #   2  unreadable, corrupt, symlinked DB, or branch/repo ambiguity -> fail closed
 fm_janitor_nm_branch_active() {  # <worktree> [meta-branch] [meta-project]
-  local wt=$1 meta_branch=${2:-} meta_project=${3:-} branch db common_dir py_bin out rc=0
+  local wt=$1 meta_branch=${2:-} meta_project=${3:-} branch db common_dir py_bin out rc=0 dir
   [ -d "$wt" ] && [ ! -L "$wt" ] || { JANITOR_REASON="nm-unreadable: missing worktree"; return 2; }
   branch=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null) || {
     JANITOR_REASON="nm-unreadable: detached or unreadable git branch"
@@ -175,7 +175,14 @@ fm_janitor_nm_branch_active() {  # <worktree> [meta-branch] [meta-project]
   fi
   db=$(fm_nm_state_db "$wt")
   if [ ! -e "$db" ] && [ ! -L "$db" ]; then
-    return 1
+    dir=${db%/*}
+    while [ -n "$dir" ] && [ ! -e "$dir" ] && [ ! -L "$dir" ]; do dir=${dir%/*}; done
+    dir=${dir:-/}
+    if [ -d "$dir" ] && [ -x "$dir" ]; then
+      return 1
+    fi
+    JANITOR_REASON="nm-unreadable: cannot confirm $db is absent"
+    return 2
   fi
   if [ -L "$db" ] || [ ! -f "$db" ] || [ ! -r "$db" ]; then
     JANITOR_REASON="nm-unreadable: $db is missing, symlinked, or unreadable"
@@ -257,10 +264,12 @@ def is_green_marker(line):
 def read_ci_log_markers(log_path):
     if not log_path:
         return None, True
-    if os.path.islink(log_path):
-        return None, False
-    if not os.path.exists(log_path):
+    try:
+        os.lstat(log_path)
+    except FileNotFoundError:
         return None, True
+    except OSError:
+        return None, False
     try:
         lfd = os.open(log_path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError:
@@ -488,7 +497,7 @@ fm_janitor_tmux_window_all_panes_shell_only() {  # <target> <meta>
   fm_mp_pane_agent_gone "$meta"
 }
 
-fm_janitor_endpoint_shell_only() {  # <backend> <target> <meta>
+fm_janitor_endpoint_agent_gone() {  # <backend> <target> <meta>
   local backend=$1 target=$2 meta=$3
   fm_backend_source "$backend" || return 1
   case "$backend" in
@@ -496,10 +505,15 @@ fm_janitor_endpoint_shell_only() {  # <backend> <target> <meta>
     herdr)
       fm_backend_herdr_target_observable "$target" || return 1
       [ "$(fm_backend_herdr_pane_presence_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" = present ] || return 1
-      fm_mp_pane_agent_gone "$meta" && [ "${#FM_MP_TREE_PIDS[@]}" -eq 1 ]
+      fm_mp_pane_agent_gone "$meta"
       ;;
     *) return 1 ;;
   esac
+}
+
+fm_janitor_endpoint_shell_only() {  # <backend> <target> <meta>
+  fm_janitor_endpoint_agent_gone "$@" || return 1
+  [ "$1" != herdr ] || [ "${#FM_MP_TREE_PIDS[@]}" -eq 1 ]
 }
 
 fm_janitor_endpoint_gone_readonly() {  # <backend> <target> <worktree>
@@ -554,9 +568,8 @@ fm_janitor_record_refusal() {  # <state> <id> <status-line> <reason> <now>
 
 fm_janitor_busy_record_age_ok() {  # <state> <id> <grace> <now>
   local rec=$1/$2.busy-state grace=$3 now=$4 line ts
-  [ -e "$rec" ] || [ -L "$rec" ] || return 0
   [ -f "$rec" ] && [ ! -L "$rec" ] && [ -r "$rec" ] || {
-    JANITOR_REASON="busy-state unreadable or symlinked"
+    JANITOR_REASON="busy-state missing, unreadable, or symlinked"
     return 1
   }
   IFS= read -r line < "$rec" 2>/dev/null || line=
@@ -579,7 +592,7 @@ fm_janitor_busy_record_age_ok() {  # <state> <id> <grace> <now>
 
 fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
   local home=$1 state=$2 data=$3 id=$4 stage=${5:-any}
-  local meta="$state/$id.meta" kind backend target wt sg meta_branch grace now=0 done_at je ce_gen nm_rc=0 busy_live bound
+  local meta="$state/$id.meta" kind backend target wt sg meta_branch grace now=0 done_at je ce_gen nm_rc=0 busy_live bound journal
   JANITOR_CLASS=janitor-keep
   JANITOR_REASON="unclassified"
   JANITOR_AGE=-
@@ -625,10 +638,11 @@ fm_janitor_classify() {  # <home> <state> <data> <id> [any|exit|close-pane]
     JANITOR_REASON="missing spawn_gen"
     return 0
   }
-  if [ -e "$state/$id.control-relaunch" ] || [ -L "$state/$id.control-relaunch" ]; then
-    JANITOR_REASON="control-relaunch journal present"
-    return 0
-  fi
+  journal=$(fm_control_relaunch_journal_verdict "$state/$id.control-relaunch" "$id")
+  case "$journal" in
+    absent|complete) ;;
+    *) JANITOR_REASON="control-relaunch journal $journal"; return 0 ;;
+  esac
 
   FM_IDLE_REAP_MERGE_PRUNE=0 fm_idle_reap_classify "$home" "$state" "$data" "$id"
 
@@ -769,6 +783,7 @@ _fm_janitor_close_pane_guarded() {  # <home> <state> <data> <id>
   FM_JANITOR_ACTION_CLASS=janitor-keep
   FM_JANITOR_ACTION_DETAIL=
 
+  fm_lease_forbid_branch "idle-session-janitor pane closure"
   STATE=$state fm_lease_guard "$id" "idle-session-janitor pane closure" >/dev/null 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     FM_JANITOR_ACTION_CLASS=janitor-lease-skipped
@@ -902,11 +917,6 @@ fm_janitor_release_one() {  # <home> <state> <data> <id> <status-line>
 
   pre_gen=$(fm_busy_current_gen "$state" "$id" 2>/dev/null || true)
   [ -n "$pre_gen" ] || pre_gen=$(fm_meta_get "$meta" busy_gen)
-  if [ -z "$pre_gen" ] && [ ! -e "$state/$id.busy-gen" ] && [ ! -L "$state/$id.busy-gen" ]; then
-    case "$(fm_busy_classify_meta "$meta" "$id" "$state")" in
-      "idle grok-regex"|"idle muse-session-log") pre_gen=- ;;
-    esac
-  fi
   sg=$(fm_meta_get "$meta" spawn_gen)
   target=$(fm_backend_target_of_meta "$meta")
   FM_JANITOR_ACTION_USED_BUDGET=1
@@ -924,14 +934,14 @@ fm_janitor_release_one() {  # <home> <state> <data> <id> <status-line>
   if [ "$rc" -eq 75 ] || [ "$rc" -eq 76 ]; then
     FM_JANITOR_ACTION_USED_BUDGET=0
     FM_JANITOR_ACTION_CLASS=janitor-lock-skipped
-    FM_JANITOR_ACTION_DETAIL="control or metadata lock busy"
+    FM_JANITOR_ACTION_DETAIL="control, metadata, or busy-state lock busy"
     return 0
   fi
   case "$out" in
     *"another lifecycle action is already running"*|*"metadata could not be locked"*)
       FM_JANITOR_ACTION_USED_BUDGET=0
       FM_JANITOR_ACTION_CLASS=janitor-lock-skipped
-      FM_JANITOR_ACTION_DETAIL="control or metadata lock busy"
+      FM_JANITOR_ACTION_DETAIL="control, metadata, or busy-state lock busy"
       return 0
       ;;
   esac
