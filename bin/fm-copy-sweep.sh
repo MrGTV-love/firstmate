@@ -392,10 +392,13 @@ sweep_bridge_stop() {
 }
 
 sweep_bridge_start() {
-  local ticks=0
+  local ticks=0 max_ticks=150 rem=0 wait_limit=0 kill_ticks=0
   [ -z "${SWEEP_BRIDGE_PID:-}" ] || return 0
-  if [ "${SCAN_DEADLINE:-0}" -gt 0 ] && [ $((SCAN_DEADLINE - $(date +%s))) -le 5 ]; then
-    return 0
+  if [ "${SCAN_DEADLINE:-0}" -gt 0 ]; then
+    rem=$((SCAN_DEADLINE - $(date +%s)))
+    [ "$rem" -gt 5 ] || return 0
+    wait_limit=$(( (rem - 5) * 10 ))
+    [ "$wait_limit" -ge "$max_ticks" ] || max_ticks=$wait_limit
   fi
   SWEEP_BRIDGE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-sweep-bridge.XXXXXX" 2>/dev/null) || {
     SWEEP_BRIDGE_DIR=
@@ -407,7 +410,10 @@ sweep_bridge_start() {
   fi
   command python3 -I "$CUSTODY_BIN" bridge --dir "$SWEEP_BRIDGE_DIR" </dev/null >/dev/null 2>&1 &
   SWEEP_BRIDGE_PID=$!
-  while [ ! -e "$SWEEP_BRIDGE_DIR/listening" ] && [ "$ticks" -lt 150 ]; do
+  while [ ! -e "$SWEEP_BRIDGE_DIR/listening" ] && [ "$ticks" -lt "$max_ticks" ]; do
+    if [ "${SCAN_DEADLINE:-0}" -gt 0 ] && [ $((SCAN_DEADLINE - $(date +%s))) -le 5 ]; then
+      break
+    fi
     if ! kill -0 "$SWEEP_BRIDGE_PID" 2>/dev/null; then
       wait "$SWEEP_BRIDGE_PID" 2>/dev/null || true
       SWEEP_BRIDGE_PID=
@@ -419,6 +425,13 @@ sweep_bridge_start() {
   done
   if [ ! -e "$SWEEP_BRIDGE_DIR/listening" ]; then
     kill "$SWEEP_BRIDGE_PID" 2>/dev/null || true
+    while [ "$kill_ticks" -lt 5 ] && kill -0 "$SWEEP_BRIDGE_PID" 2>/dev/null; do
+      sleep 0.1
+      kill_ticks=$((kill_ticks + 1))
+    done
+    if kill -0 "$SWEEP_BRIDGE_PID" 2>/dev/null; then
+      kill -KILL "$SWEEP_BRIDGE_PID" 2>/dev/null || true
+    fi
     wait "$SWEEP_BRIDGE_PID" 2>/dev/null || true
     SWEEP_BRIDGE_PID=
     sweep_bridge_cleanup
@@ -652,18 +665,38 @@ sweep_slot_custody_python() {  # <checkout>
   type -P python3
 }
 
+sweep_slot_custody_root() {  # <checkout>
+  local checkout=${1:-} common='' primary=''
+  [ -n "$checkout" ] && [ -d "$checkout" ] || return 1
+  if common=$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+    case "$common" in
+      */.git) primary=${common%/.git} ;;
+    esac
+  fi
+  if [ -n "$primary" ] && [ -f "$primary/scripts/git_management/slot_custody.py" ]; then
+    printf '%s\n' "$primary"
+    return 0
+  fi
+  if [ -f "$checkout/scripts/git_management/slot_custody.py" ]; then
+    printf '%s\n' "$checkout"
+    return 0
+  fi
+  return 1
+}
+
 sweep_run_closeout() {
-  local slot=$1 copy=$2 mode=${3:-execute} capture=${4:-} driver py rc=0 own_capture=0 use_custody=0 status_val reason_val
+  local slot=$1 copy=$2 mode=${3:-execute} capture=${4:-} driver py rc=0 own_capture=0 use_custody=0 status_val reason_val custody_root='' run_dir=$1
   local -a cmd=()
   TEARDOWN_CLOSEOUT_STDOUT=
   TEARDOWN_CLOSEOUT_OUT=
-  if [ -f "$slot/scripts/git_management/slot_custody.py" ]; then
+  if custody_root=$(sweep_slot_custody_root "$slot"); then
     use_custody=1
-    py=$(sweep_slot_custody_python "$slot") && [ -x "$py" ] || return 127
+    run_dir=$custody_root
+    py=$(sweep_slot_custody_python "$custody_root") && [ -x "$py" ] || return 127
     if [ "$mode" = plan ]; then
-      cmd=("$py" -m scripts.git_management.slot_custody status --worktree "$copy" --repo-root "$slot" --json)
+      cmd=("$py" -m scripts.git_management.slot_custody status --worktree "$copy" --repo-root "$custody_root" --json)
     else
-      cmd=("$py" -m scripts.git_management.slot_custody release --worktree "$copy" --repo-root "$slot" --json)
+      cmd=("$py" -m scripts.git_management.slot_custody release --worktree "$copy" --repo-root "$custody_root" --json)
     fi
   else
     driver=$slot/scripts/git-stability/closeout_pr.py
@@ -682,7 +715,7 @@ sweep_run_closeout() {
   TEARDOWN_CLOSEOUT_OUT=$(
     set -o pipefail
     local status=0
-    { ( cd "$slot" && PYTHONPATH="$slot${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1 "${cmd[@]}" ) | tee "$capture"; } 2>&1 || status=$?
+    { ( cd "$run_dir" && PYTHONPATH="$run_dir${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1 "${cmd[@]}" ) | tee "$capture"; } 2>&1 || status=$?
     printf '.'
     exit "$status"
   ) || rc=$?
@@ -1387,7 +1420,7 @@ content_quiet() {  # <copy>
 # <container>. A clone under a Firstmate home other than this one is judged as
 # that home would judge it.
 classify() {  # <copy> <clone> <pool> <container>
-  local copy=$1 clone=$2 pool=$3 container=$4 top rc admin status count name pid unique pending inner nested
+  local copy=$1 clone=$2 pool=$3 container=$4 top rc admin status count name pid unique pending inner nested custody_root=''
   local home=$FM_HOME state=$STATE locked=0 launcher=
   CLASS=
   REASON=
@@ -1455,7 +1488,7 @@ classify() {  # <copy> <clone> <pool> <container>
           ;;
       esac
       REASON="$REASON (launcher $pid is gone; only Vernant's closeout driver releases it)"
-      if ! { [ -f "$clone/scripts/git_management/slot_custody.py" ] && sweep_slot_custody_python "$clone" >/dev/null 2>&1; } \
+      if ! { custody_root=$(sweep_slot_custody_root "$clone") && sweep_slot_custody_python "$custody_root" >/dev/null 2>&1; } \
         && { [ ! -f "$clone/scripts/git-stability/closeout_pr.py" ] \
           || [ ! -x "${FM_TEARDOWN_VERNANT_PYTHON:-$clone/.venv/bin/python}" ]; }; then
         REASON="$REASON; closeout driver or interpreter unavailable"

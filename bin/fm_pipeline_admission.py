@@ -529,6 +529,16 @@ class _SQLiteRunStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
 
+    @staticmethod
+    def _is_transient_lock_error(exc: sqlite3.Error) -> bool:
+        if not isinstance(exc, sqlite3.OperationalError):
+            return False
+        code = getattr(exc, "sqlite_errorcode", None)
+        if isinstance(code, int) and (code & 0xFF) in (5, 6):
+            return True
+        msg = str(exc).lower()
+        return "locked" in msg or "busy" in msg
+
     def database_opens(self) -> bool:
         try:
             resolved = self.db_path.expanduser().resolve()
@@ -541,8 +551,15 @@ class _SQLiteRunStore:
             with suppress(FileNotFoundError):
                 with open(wal_path, "rb"):
                     pass
-            # Confirm SQLite URI opens read-only (or immutable=1 when -wal absent)
-            self._connect_and_query("PRAGMA schema_version")
+            # Confirm SQLite URI opens read-only (or immutable=1 when -wal absent).
+            # A transient SQLITE_BUSY/SQLITE_LOCKED (e.g. BEGIN EXCLUSIVE on a rollback-journal
+            # database) proves the database exists and is readable, so admission queues instead of exiting.
+            try:
+                self._connect_and_query("PRAGMA schema_version")
+            except sqlite3.OperationalError as exc:
+                if self._is_transient_lock_error(exc):
+                    return True
+                return False
             return True
         except (OSError, sqlite3.Error, ValueError):
             return False

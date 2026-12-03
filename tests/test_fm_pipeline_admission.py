@@ -406,6 +406,22 @@ class TestLiveHostTelemetrySQLiteContract(unittest.TestCase):
             with self.assertRaises(SourceUnreadableError):
                 tel_corrupt.read_run_state()
 
+    def test_exclusively_locked_database_is_a_census_error_not_unreadable(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            db_path = tmp / "state.sqlite"
+            self._create_state_db(db_path, wal=False)
+            locker = sqlite3.connect(db_path, isolation_level=None)
+            try:
+                locker.execute("BEGIN EXCLUSIVE")
+                tel = LiveHostTelemetry(db_path=db_path, config_path=tmp / "config.yaml", fm_home=tmp / "fmhome")
+                snap = tel.read_run_state()
+                self.assertIsNotNone(snap.census_error)
+                self.assertIn("locked", (snap.census_error or "").lower())
+            finally:
+                locker.execute("ROLLBACK")
+                locker.close()
+
 
 if __name__ == "__main__":
     unittest.main()

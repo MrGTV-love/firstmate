@@ -510,14 +510,29 @@ fallback_remove() {  # <real-copy> <pr-number>
     fm_lock_release "$LOCK_CONTROL" || true
     return 1
   fi
-  local slot_json slot_owner slot_home slot_id
+  local slot_json fb_slot_state fb_slot_reason slot_owner slot_home slot_id
   slot_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" pool-slot-check --project "$R_PROJECT" --worktree "$real" --home "$FM_HOME" --task "$ID" --json 2>/dev/null || true)
+  fb_slot_state=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('state','corrupt'))" 2>/dev/null || echo corrupt)
+  fb_slot_reason=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('reason') or '')" 2>/dev/null || echo "")
   slot_owner=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('ownership','unverified'))" 2>/dev/null || echo unverified)
   slot_id=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('owner_task') or '')" 2>/dev/null || echo "")
   slot_home=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('owner_home') or '')" 2>/dev/null || echo "")
-  if [ "$slot_owner" = "this-home" ] && [ -n "$slot_id" ] && [ "$slot_id" != "$ID" ]; then
+  case "$fb_slot_state" in
+    unleased|held) ;;
+    *)
+      fm_lock_release "$LOCK_CONTROL" || true
+      retain "$real" "the pool slot's lease/owner cannot be verified ($fb_slot_state${fb_slot_reason:+: $fb_slot_reason})"
+      return 1
+      ;;
+  esac
+  if [ "$fb_slot_state" = "held" ] && [ "$slot_owner" = "none" ]; then
     fm_lock_release "$LOCK_CONTROL" || true
-    retain "$real" "the pool slot is claimed by task $slot_id, not by $ID"
+    retain "$real" "the pool slot's lease/owner cannot be verified ($fb_slot_state${fb_slot_reason:+: $fb_slot_reason})"
+    return 1
+  fi
+  if [ "$slot_owner" = "this-home" ] && { [ -z "$slot_id" ] || [ "$slot_id" != "$ID" ]; }; then
+    fm_lock_release "$LOCK_CONTROL" || true
+    retain "$real" "the pool slot is claimed by task ${slot_id:-unknown}, not by $ID"
     return 1
   fi
   case "$slot_owner" in

@@ -1354,8 +1354,8 @@ scn_non_pool_copy_is_kept() {
   git -C "$W/outside" checkout -q -b fm/t1 origin/fm/t1
   mk_task t1 "$W/outside"
   go
-  [ -e "$W/outside" ] && [ "$(destroy_calls)" = 0 ] || why "a copy outside the pool was destroyed" || return 1
-  [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
+  [ -e "$W/outside" ] && [ "$(destroy_calls)" = 0 ] && [ ! -s "$W/control.log" ] || why "a copy outside the pool was destroyed or its worker stopped" || return 1
+  [ "$(wake_count)" = 1 ] && grep -F "$W/outside" "$STATE/.wake-queue" | grep -q 'not a Treehouse pool slot' || why "want one not-a-pool-slot wake, got $(wake_count)" || return 1
   return 0
 }
 

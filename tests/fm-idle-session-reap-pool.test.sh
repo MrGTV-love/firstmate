@@ -96,10 +96,29 @@ if sub == "lease" and "--help" in args:
     print("usage: treehouse lease [--path PATH | SLOT] --lease-holder HOLDER [--recover] [--if-lease-holder HOLDER] [--json]")
     sys.exit(0)
 if sub == "return":
-    slot = next((os.path.realpath(a) for a in reversed(args[1:]) if not a.startswith("-") and a != "--force" and "/" in a), None)
+    slot = None
+    want_holder = None
+    i = 1
+    while i < len(args):
+        tok = args[i]
+        if tok == "--if-lease-holder" and i + 1 < len(args):
+            want_holder = args[i + 1]
+            i += 2
+            continue
+        if tok.startswith("--if-lease-holder="):
+            want_holder = tok.split("=", 1)[1]
+            i += 1
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        slot = os.path.realpath(tok)
+        i += 1
     doc = json.loads(sf.read_text(encoding="utf-8"))
     for row in doc.get("worktrees", []):
         if slot and os.path.realpath(row["path"]) == slot:
+            if want_holder is not None and row.get("lease_holder") != want_holder:
+                sys.exit(1)
             row["leased"] = False
             row.pop("lease_holder", None)
             row.pop("lease_id", None)
@@ -264,6 +283,38 @@ PY
   pass "declined return wakes once per T_rewake, and real automatic teardown returns eligible finished pool slots"
 }
 
+test_pool_wake_dedupe_survives_ordinary_sweep_and_dedups_within_sweep() {
+  local out count1 count2 count_dup
+  make_pool_reap_world targeted-and-dup-dedupe 3
+  lease_slot_for_task 0 "$W_CANON_HOME:live-ship"
+  seed_pool_task live-ship "${W_SLOTS[0]}" ship busy "working [at=$T_BASE]: active" "$T_BASE"
+  # Two skipped slots for the same task produce identical (id, HELD, skipped-preservation) keys in one sweep.
+  lease_slot_for_task 1 "$W_CANON_HOME:live-ship"
+  lease_slot_for_task 2 "$W_CANON_HOME:live-ship"
+  mkdir -p "$W_HOME/data/live-ship"
+  printf '%s\tdirty\t%s:live-ship\t%s\n%s\tdirty\t%s:live-ship\t%s\n' \
+    "${W_SLOTS[1]}" "$W_CANON_HOME" "$T_OLD" \
+    "${W_SLOTS[2]}" "$W_CANON_HOME" "$T_OLD" > "$W_HOME/data/live-ship/skipped-copies.tsv"
+
+  # Targeted reap emits LIVE:not-eligible once, and the two skipped slots emit HELD:skipped-preservation only once.
+  out=$(run_pool_reap "$T_BASE" reap --only live-ship) || fail "targeted reap 1 failed: $out"
+  count1=$(grep -c 'pool:live-ship:LIVE:not-eligible' "$W_HOME/state/.wake-queue" || true)
+  assert_equals 1 "$count1" "expected 1 LIVE:not-eligible wake on targeted reap"
+  count_dup=$(grep -c 'pool:live-ship:HELD:skipped-preservation' "$W_HOME/state/.wake-queue" || true)
+  assert_equals 1 "$count_dup" "two skipped slots for the same task duplicated wake in one sweep"
+
+  # Intervening ordinary reap omits LIVE:not-eligible but must preserve its still-current dedupe timestamp.
+  rm -f "$W_HOME/state/.wake-queue"
+  out=$(run_pool_reap "$((T_BASE + 60))" reap) || fail "ordinary reap failed: $out"
+  out=$(run_pool_reap "$((T_BASE + 120))" reap --only live-ship) || fail "targeted reap 2 failed: $out"
+  if [ -e "$W_HOME/state/.wake-queue" ]; then
+    count2=$(grep -c 'pool:live-ship:LIVE:not-eligible' "$W_HOME/state/.wake-queue" || true)
+    assert_equals 0 "$count2" "ordinary reap dropped LIVE:not-eligible dedupe timestamp before T_rewake"
+  fi
+  pass "pool wake dedupe preserves still-current timestamps across ordinary sweeps and deduplicates within one sweep"
+}
+
 test_pool_reap_only_isolates_named_task_and_emits_not_eligible_once
 test_pool_wake_dedupe_survives_ack_and_rewakes_at_t_rewake
 test_pool_wake_single_emission_on_return_declined_and_real_teardown_return
+test_pool_wake_dedupe_survives_ordinary_sweep_and_dedups_within_sweep

@@ -29,6 +29,7 @@ except ImportError:  # pragma: no cover
 
 HELD_ENV = "FM_CPU_PASS_HELD"
 TOKENS_ENV = "FM_CPU_PASS_TOKENS"
+HELD_POOL_ENV = "FM_CPU_PASS_HELD_POOL"
 ALLOW_FIXTURE_ENV = "FM_CPU_PASS_ALLOW_TEST_FIXTURE"
 TEST_CPUS_ENV = "FM_CPU_PASS_TEST_CPUS"
 
@@ -71,6 +72,7 @@ class PassLease:
     source: Literal["host", "nested"]
     slots: tuple[int, ...]
     token_dir: Path | None
+    pool_dir: Path | None = None
 
     def child_env(self, base_env: Mapping[str, str] | None = None) -> dict[str, str]:
         out = dict(os.environ if base_env is None else base_env)
@@ -79,6 +81,8 @@ class PassLease:
             out[TOKENS_ENV] = str(self.token_dir)
         else:
             out.pop(TOKENS_ENV, None)
+        if self.pool_dir is not None:
+            out[HELD_POOL_ENV] = os.path.realpath(str(self.pool_dir))
         return out
 
 
@@ -360,7 +364,18 @@ def release_fds(fds: Sequence[int]) -> None:
             os.close(fd)
 
 
-def _beside_held_error(passes: int, held: int, size: int) -> str | None:
+def _beside_held_error(
+    passes: int,
+    held: int,
+    size: int,
+    *,
+    target_pool: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    if env is not None and target_pool is not None:
+        held_pool = env.get(HELD_POOL_ENV, "").strip()
+        if held_pool and os.path.realpath(held_pool) != os.path.realpath(str(target_pool)):
+            return None
     if passes + held <= size:
         return None
     return (
@@ -476,6 +491,8 @@ def acquire_passes(
         raise ValueError(f"--passes must be between 1 and the pool size ({size})")
 
     inherited = _parse_inherited_held(effective_env)
+    inherited_pool_raw = effective_env.get(HELD_POOL_ENV, "").strip()
+    inherited_pool = Path(inherited_pool_raw) if inherited_pool_raw else None
     tokens_raw = effective_env.get(TOKENS_ENV, "")
     eff_label = label or "python-caller"
 
@@ -498,6 +515,7 @@ def acquire_passes(
                     source="nested",
                     slots=slots,
                     token_dir=Path(sub_tokens),
+                    pool_dir=inherited_pool,
                 )
             finally:
                 drop_tokens_dir(sub_tokens)
@@ -511,19 +529,21 @@ def acquire_passes(
                 source="nested",
                 slots=tuple(range(passes)),
                 token_dir=sub_tokens,
+                pool_dir=inherited_pool,
             )
         finally:
             drop_tokens_dir(str(sub_tokens))
         return
 
+    resolved_target = resolve_pool_dir(pool_dir=pool_dir, env=effective_env)
     if inherited is not None and inherited > 0 and passes > inherited:
         if not dynamic:
             raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
-        unfit = _beside_held_error(passes, inherited, size)
+        unfit = _beside_held_error(passes, inherited, size, target_pool=resolved_target, env=effective_env)
         if unfit:
             raise ValueError(unfit)
 
-    directory = ensure_pool_dir(resolve_pool_dir(pool_dir=pool_dir, env=effective_env))
+    directory = ensure_pool_dir(resolved_target)
     fds, slots = acquire_raw_fds(
         str(directory),
         size,
@@ -541,6 +561,7 @@ def acquire_passes(
             source="host",
             slots=slots,
             token_dir=Path(tok_dir),
+            pool_dir=directory,
         )
     finally:
         drop_tokens_dir(tok_dir)
@@ -569,13 +590,14 @@ def start_guard(
         fds, _ = acquire_raw_fds(tokens_raw, inherited, passes, eff_label)
         source = "nested"
     else:
+        resolved_target = resolve_pool_dir(pool_dir=pool_dir, env=effective_env)
         if inherited is not None and inherited > 0 and passes > inherited:
             if not dynamic:
                 raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
-            unfit = _beside_held_error(passes, inherited, size)
+            unfit = _beside_held_error(passes, inherited, size, target_pool=resolved_target, env=effective_env)
             if unfit:
                 raise ValueError(unfit)
-        directory = ensure_pool_dir(resolve_pool_dir(pool_dir=pool_dir, env=effective_env))
+        directory = ensure_pool_dir(resolved_target)
         fds, _ = acquire_raw_fds(str(directory), size, passes, eff_label)
         source = "host"
 
@@ -773,7 +795,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
             if not args.dynamic:
                 _write_notice(log_fd, None, f"--passes must not exceed {HELD_ENV} ({held_count})")
                 return 125
-            unfit = _beside_held_error(passes, held_count, size)
+            try:
+                target_pool = resolve_pool_dir(env=env)
+            except PoolUnavailable:
+                target_pool = None
+            unfit = _beside_held_error(passes, held_count, size, target_pool=target_pool, env=env)
             if unfit:
                 _write_notice(log_fd, None, unfit)
                 return 125
@@ -792,6 +818,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         _write_notice(log_fd, None, f"running {label} without a CPU pass: {exc}")
         env[HELD_ENV] = "0"
         env.pop(TOKENS_ENV, None)
+        env.pop(HELD_POOL_ENV, None)
         _write_wait_ms(args.wait_file, time.monotonic())
         return exec_direct(command, env, log_fd)
 
@@ -806,6 +833,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         _write_notice(log_fd, None, f"running {label} without a CPU pass: {exc}")
         env[HELD_ENV] = "0"
         env.pop(TOKENS_ENV, None)
+        env.pop(HELD_POOL_ENV, None)
         _write_wait_ms(args.wait_file, queued_at)
         return exec_direct(command, env, log_fd)
 
@@ -821,10 +849,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
         _write_notice(log_fd, None, f"running {label} without a CPU pass: cannot set up what keeps it: {exc}")
         env[HELD_ENV] = "0"
         env.pop(TOKENS_ENV, None)
+        env.pop(HELD_POOL_ENV, None)
         return exec_direct(command, env, log_fd)
 
     env[HELD_ENV] = str(passes)
     env[TOKENS_ENV] = tokens_dir
+    env[HELD_POOL_ENV] = os.path.realpath(str(directory))
     try:
         return run_guarded_child(command, env, log_fd, guard=guard)
     finally:

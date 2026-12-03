@@ -615,6 +615,20 @@ class TestConcurrencyAdmissionAndReporting(unittest.TestCase):
             self.assertEqual(agg_data["summary"]["total"], 2)
             self.assertEqual(agg_data["scripts"][0]["cpu_ms"], 80)
 
+    def test_fm_lint_partition_rejects_newline_root_path(self) -> None:
+        import subprocess
+        lint_sh = ROOT / "bin" / "fm-lint.sh"
+        bad_path = "bin/a\nbin/b"
+        for extra in (["--print-partition", "2", bad_path], ["--shard", "1/2", bad_path]):
+            res = subprocess.run(
+                ["bash", str(lint_sh), *extra],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 2, (extra, res.stdout, res.stderr))
+            self.assertIn("tabs or newlines are not supported", res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -408,6 +408,69 @@ for host in ("bin/gguard.sh", "bin/gquoted.sh"):
     assert node_run.returncode == 0, node_run.stderr
 assert audit.audit_guards(emb).ok
 
+# JS template with quoted backtick inside interpolation must refuse auto-tag; plain ${name} still migrates.
+js_interp = make_repo()
+tpl_tricky = "export const s = `head ${\"`\"} mid\nlegacy interp refusal\n`;\n"
+tpl_plain = "export const ok = `hi ${name}`;\nexport function f() { return 'legacy plain refusal'; }\n"
+(js_interp / "bin/gtricky.mjs").write_text(tpl_tricky, encoding="utf-8")
+(js_interp / "bin/gplain.mjs").write_text(tpl_plain, encoding="utf-8")
+(js_interp / "tests/gtricky.test.sh").write_text("", encoding="utf-8")
+(js_interp / "tests/gplain.test.sh").write_text("", encoding="utf-8")
+gt_entry, gp_entry = base_guard("gtricky"), base_guard("gplain")
+gt_entry["owner"] = gt_entry["remedy"] = "bin/gtricky.mjs"
+gt_entry["sites"] = [{"file": "bin/gtricky.mjs", "match": "legacy interp refusal"}]
+gp_entry["owner"] = gp_entry["remedy"] = "bin/gplain.mjs"
+gp_entry["sites"] = [{"file": "bin/gplain.mjs", "match": "legacy plain refusal"}]
+edit_reg(js_interp, lambda r: r["guards"].extend([gt_entry, gp_entry]))
+assert audit.audit_guards(js_interp).ok
+assert audit.tag_legacy_sites(js_interp) == {"guards_migrated": 1, "tags_inserted": 1, "files_modified": 1}
+kept_ji = {g["id"]: g for g in json.loads((js_interp / "docs/guards/registry.json").read_text())["guards"]}
+assert "sites" in kept_ji["gtricky"] and "sites" not in kept_ji["gplain"]
+assert (js_interp / "bin/gtricky.mjs").read_text(encoding="utf-8") == tpl_tricky
+assert audit.audit_guards(js_interp).ok
+
+# Trailing shell comments do not emit refusals/calls (explicit fm-guard tags still do),
+# and multiline JS doc templates do not emit executable fmRefuse calls.
+trail = make_repo()
+(trail / "bin/gguard.sh").write_text(
+    "#!/usr/bin/env bash\n"
+    "true # REFUSED [comment-only-guard]: illustration\n"
+    "true # fm_refuse gguard 'commented out'\n",
+    encoding="utf-8",
+)
+rep_trail = audit.audit_guards(trail)
+assert not rep_trail.ok
+assert any(f.rule == "E1" and f.subject_id == "gguard" for f in rep_trail.findings), rep_trail.findings
+assert not any(f.rule == "E2" and f.subject_id == "comment-only-guard" for f in rep_trail.findings), rep_trail.findings
+(trail / "bin/gguard.sh").write_text("#!/usr/bin/env bash\ntrue # fm-guard: gguard\n", encoding="utf-8")
+assert audit.audit_guards(trail).ok
+
+js_tpl = make_repo()
+(js_tpl / "bin/doc.mjs").write_text(
+    "export const docs = `\n  fmRefuse(\n    'doc-only-guard',\n    'example'\n  );\n`;\n",
+    encoding="utf-8",
+)
+rep_jt = audit.audit_guards(js_tpl)
+assert rep_jt.ok, rep_jt.findings
+(js_tpl / "bin/real.mjs").write_text(
+    "export const s = `err ${fmRefuse(\n  'real-interp-guard'\n)}`;\n",
+    encoding="utf-8",
+)
+rep_ji = audit.audit_guards(js_tpl)
+assert not rep_ji.ok and any(f.rule == "E2" and f.subject_id == "real-interp-guard" for f in rep_ji.findings), rep_ji.findings
+
+# Removing a guard's sole semantic emission from an unregistered runtime helper triggers E1 in new-or-touched mode.
+unreg_helper = make_repo()
+(unreg_helper / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n. bin/helper.sh\n", encoding="utf-8")
+(unreg_helper / "bin/helper.sh").write_text("#!/usr/bin/env bash\nfm_refuse gguard 'denied'\n", encoding="utf-8")
+git(unreg_helper, "init", "-q")
+git(unreg_helper, "add", "-A")
+git(unreg_helper, "commit", "-qm", "base-helper")
+assert audit.audit_guards(unreg_helper, mode="enforce").ok
+(unreg_helper / "bin/helper.sh").write_text("#!/usr/bin/env bash\ntrue\n", encoding="utf-8")
+rep_uh = audit.audit_guards(unreg_helper, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_uh.ok and any(f.rule == "E1" and f.subject_id == "gguard" for f in rep_uh.findings), rep_uh.findings
+
 # --- (4) W1 harness hook wiring & JSON-vs-JS boundary ---
 w1 = make_repo()
 (w1 / ".claude/settings.json").write_text(

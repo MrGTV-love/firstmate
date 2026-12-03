@@ -15,14 +15,17 @@ trap 'fm_test_cleanup' EXIT
 PYTHONDONTWRITEBYTECODE=1 python3 -I - "$ROOT" "$TMP_ROOT" <<'PY' || fail "fm_copy_custody unit suite failed"
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import time
 import unittest
 
 ROOT = Path(sys.argv[1])
@@ -218,7 +221,7 @@ class TestLandedWorkFiveWays(unittest.TestCase):
         (pub / "extra.txt").write_text("ctx\n", encoding="utf-8")
         _git(pub, "add", "extra.txt")
         _git(pub, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "prior main move")
-        _git(pub, "cherry-pick", "--allow-empty", self.head1)
+        _git(pub, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "cherry-pick", "--allow-empty", self.head1)
         pr_head = _git(pub, "rev-parse", "HEAD").stdout.strip()
         _git(self.wt, "fetch", "-q", str(pub), f"{pr_head}:refs/heads/pr-9-head")
 
@@ -504,7 +507,7 @@ class TestReleaseCustodyAndRepointAndOwed(unittest.TestCase):
         self.case = TMP_ROOT / f"rel_{self._testMethodName}"
         self.case.mkdir(parents=True, exist_ok=True)
         self.home = _make_home(self.case, "home")
-        self.proj, _ = _init_project(self.case)
+        self.proj, self.bare = _init_project(self.case)
         self.wt = self.case / "wt"
         _git(self.proj, "worktree", "add", "-q", "-b", "fm/rel", str(self.wt), "main")
 
@@ -604,6 +607,153 @@ class TestReleaseCustodyAndRepointAndOwed(unittest.TestCase):
             )
         self.assertEqual(meta1.read_text(encoding="utf-8"), meta1_orig)
         self.assertEqual(meta2.read_text(encoding="utf-8"), meta2_orig)
+
+    def test_metadata_lf_parsing_and_launcher_state_unknown_on_ps_error(self) -> None:
+        # Carriage return inside a recorded worktree path must not split the record line in other-record.
+        cr_wt = self.case / "wt\rcr"
+        cr_wt.mkdir()
+        (self.home / "state" / "t-cr.meta").write_bytes(
+            f"worktree={cr_wt}\nproject={self.proj}\nbranch=fm/t-cr\nkind=ship\n".encode("utf-8")
+        )
+        out_buf = io.StringIO()
+        with contextlib.redirect_stdout(out_buf):
+            rc = cc.main(
+                [
+                    "other-record",
+                    "--home",
+                    str(self.home),
+                    "--state-dir",
+                    str(self.home / "state"),
+                    "--copy",
+                    str(cr_wt),
+                ]
+            )
+        self.assertEqual(rc, 0, out_buf.getvalue())
+        self.assertEqual(out_buf.getvalue().strip(), "t-cr\tworktree")
+
+        # When ps cannot be started, launcher-state must return 2 (unknown), never 1 (absent).
+        saved_path = os.environ.get("PATH")
+        empty_bin = self.case / "no-ps-bin"
+        empty_bin.mkdir()
+        os.environ["PATH"] = str(empty_bin)
+        try:
+            rc_ps = cc.main(["launcher-state", "--pid", str(os.getpid())])
+        finally:
+            if saved_path is None:
+                os.environ.pop("PATH", None)
+            else:
+                os.environ["PATH"] = saved_path
+        self.assertEqual(rc_ps, 2)
+
+    def test_bounded_treehouse_get_lease_terminates_stalled_group(self) -> None:
+        # A stalled fake treehouse that spawns a background grandchild must hit ceiling and kill the group.
+        fake_th = self.case / "fake-treehouse"
+        child_pid_file = self.case / "grandchild.pid"
+        fake_th.write_text(
+            "#!/usr/bin/env bash\n"
+            f"sleep 60 &\n"
+            f"echo $! > {str(child_pid_file)!r}\n"
+            "wait\n",
+            encoding="utf-8",
+        )
+        fake_th.chmod(0o755)
+        saved_bin = os.environ.get("FM_TREEHOUSE_BIN")
+        saved_ceil = os.environ.get("FM_SPAWN_ACQUIRE_CEILING_SECS")
+        saved_stall = os.environ.get("FM_SPAWN_ACQUIRE_STALL_SECS")
+        os.environ["FM_TREEHOUSE_BIN"] = str(fake_th)
+        os.environ["FM_SPAWN_ACQUIRE_CEILING_SECS"] = "1"
+        os.environ["FM_SPAWN_ACQUIRE_STALL_SECS"] = "60"
+        try:
+            runner = cc._TreehouseRunner()
+            with self.assertRaises(cc.CustodyUnaskedError) as ctx:
+                runner.get_lease(self.proj, lease_holder="test:t1")
+            self.assertIn("ceiling", str(ctx.exception))
+        finally:
+            for k, v in (
+                ("FM_TREEHOUSE_BIN", saved_bin),
+                ("FM_SPAWN_ACQUIRE_CEILING_SECS", saved_ceil),
+                ("FM_SPAWN_ACQUIRE_STALL_SECS", saved_stall),
+            ):
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        if child_pid_file.is_file():
+            gpid = int(child_pid_file.read_text(encoding="utf-8").strip())
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and cc._pid_alive(gpid):
+                time.sleep(0.05)
+            self.assertFalse(cc._pid_alive(gpid), f"grandchild {gpid} survived get_lease timeout")
+
+    def test_default_branch_proof_skipped_receipt_and_legacy_manifest_validation(self) -> None:
+        # 1. With an origin remote and no origin/HEAD, proven_default_branch must return None even if local main exists.
+        no_oh = self.case / "no-origin-head"
+        no_oh.mkdir()
+        _git(no_oh, "init", "-q", "-b", "main")
+        (no_oh / "f.txt").write_text("a\n", encoding="utf-8")
+        _git(no_oh, "add", "f.txt")
+        _git(no_oh, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "init")
+        _git(no_oh, "remote", "add", "origin", str(self.bare))
+        self.assertIsNone(cc.proven_default_branch(no_oh))
+
+        # 2. A slot recorded in data/<id>/skipped-copies.tsv without state/<id>.meta must classify as HELD, not ORPHAN.
+        pool = self.case / "skip-pool"
+        slot = pool / "1" / "repo"
+        slot.parent.mkdir(parents=True, exist_ok=True)
+        _git(self.proj, "worktree", "add", "-q", "--detach", str(slot), "main")
+        lh = cc.format_lease_holder(self.home, "t-skip-nometa")
+        _write_state_json(pool, [{"name": "1", "path": slot, "leased": True, "lease_holder": lh, "lease_id": "LS1"}])
+        cc._record_skipped_copy(self.home / "data", "t-skip-nometa", slot, lh, reason="checkout failed", epoch=1_700_000_000)
+        reps = cc.classify_pool(
+            cc.ClassifyPoolRequest(home=self.home, pool_roots=(pool,)),
+            cc.CustodyPorts(forge=cc.FakeForgeAdapter(), runtime=cc.FakeRuntimeAdapter(), governance=cc.FakeGovernanceAdapter(), clock=lambda: 1_700_000_100),
+        )
+        self.assertEqual(len(reps.slots), 1)
+        self.assertEqual(reps.slots[0].slot_class, cc.SlotClass.HELD)
+        self.assertEqual(reps.slots[0].blocker, "skipped-preservation")
+
+        # 3. Legacy manifest validation refuses a wrong-hash pointer in a valid store and a companion JSON array.
+        wt_head = _git(self.wt, "rev-parse", "HEAD").stdout.strip()
+        durable, legacy = cc.VernantGovernanceAdapter.slot_record_paths(self.proj, self.wt)
+        durable.parent.mkdir(parents=True, exist_ok=True)
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        wrong_ptr = durable.parent / "0000000000000000.json"
+        wrong_ptr.write_text(json.dumps({"owner_id": "t1"}), encoding="utf-8")
+        try:
+            code_w, _ = cc.validate_legacy_manifest_records(self.proj, self.wt, str(wrong_ptr))
+            self.assertEqual(code_w, "manifest_shadowed")
+            durable.write_text(json.dumps({"repo_root": str(self.proj), "worktree_path": str(self.wt), "branch": "fm/rel", "base_sha": wt_head, "owner_id": "t1"}), encoding="utf-8")
+            legacy.write_text("[]\n", encoding="utf-8")
+            code_arr, _ = cc.validate_legacy_manifest_records(self.proj, self.wt, str(durable))
+            self.assertEqual(code_arr, "manifest_unreadable")
+        finally:
+            for p in (wrong_ptr, durable, legacy):
+                p.unlink(missing_ok=True)
+
+    def test_rerecord_check_skips_project_lock_and_write_fails_fast(self) -> None:
+        # Hold the project lock as a live actor: rerecord-slot --check must not block/fail on project-lock-busy,
+        # while a write run must try once and fail immediately with project-lock-busy.
+        plock = cc.project_lock_path(self.home, self.proj)
+        held, owner_dir, _ = cc._symlink_lock_try_acquire(plock, "unrelated-op")
+        self.assertTrue(held)
+        meta = self.home / "state" / "t-rr.meta"
+        meta.write_text(
+            f"worktree={self.wt}\nproject={self.proj}\nbranch=fm/work\nkind=ship\nspawn_gen=g1\n",
+            encoding="utf-8",
+        )
+        ports = cc.CustodyPorts(forge=cc.FakeForgeAdapter(), runtime=cc.FakeRuntimeAdapter(), governance=cc.FakeGovernanceAdapter())
+        try:
+            with self.assertRaises(cc.CustodyRefusal) as ctx_chk:
+                cc.repoint_copy(cc.RepointCopyRequest(home=self.home, task_id="t-rr", mode="rerecord-slot", check_only=True), ports)
+            # Reached shape/recorded proof rather than failing on project-lock-busy.
+            self.assertNotEqual(ctx_chk.exception.rule, "project-lock-busy")
+
+            with self.assertRaises(cc.CustodyRefusal) as ctx_wr:
+                cc.repoint_copy(cc.RepointCopyRequest(home=self.home, task_id="t-rr", mode="rerecord-slot", check_only=False, note="go"), ports)
+            self.assertEqual(ctx_wr.exception.rule, "project-lock-busy")
+            self.assertEqual(ctx_wr.exception.exit_code, 75)
+        finally:
+            cc._symlink_lock_release(plock, owner_dir, acquired=True)
 
 
 suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])

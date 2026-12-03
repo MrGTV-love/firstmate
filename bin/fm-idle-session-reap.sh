@@ -348,7 +348,7 @@ for sr in slots:
         elif tid in only_ids and tid not in admitted_ids:
             blocker = "not-eligible"
             emit = True
-    elif cls in ("LIVE", "QUIET") and tid in only_ids:
+    elif cls in ("LIVE", "QUIET") and tid in only_ids and tid not in admitted_ids:
         blocker = "not-eligible"
         emit = True
     if not emit:
@@ -356,21 +356,34 @@ for sr in slots:
     incidents.append((tid, cls, blocker, detail))
 
 # Dedupe keyed strictly by (id, class, blocker), persisting across queue acks and re-raising at T_rewake.
-next_map = {}
+# Preserve still-current prior timestamps across sweeps and deduplicate repeated keys within one sweep.
+def _last_epoch(entry):
+    if not isinstance(entry, dict):
+        return 0
+    try:
+        return int(entry.get("last_wake_epoch", 0))
+    except (TypeError, ValueError):
+        return 0
+
+next_map = {
+    k: v
+    for k, v in prior.items()
+    if isinstance(v, dict) and (now - _last_epoch(v) < t_rewake)
+}
+seen_keys = set()
 to_emit = []
 for tid, cls, blocker, detail in incidents:
     k_str = f"{tid}\t{cls}\t{blocker}"
-    prev = prior.get(k_str)
-    last_at = int(prev.get("last_wake_epoch", 0)) if isinstance(prev, dict) else 0
-    if not prev or (now - last_at >= t_rewake):
+    if k_str in seen_keys:
+        continue
+    seen_keys.add(k_str)
+    if k_str not in next_map:
         safe_id = re.sub(r"[^A-Za-z0-9._:-]+", "_", tid)
         safe_cls = re.sub(r"[^A-Za-z0-9._:-]+", "_", cls)
         safe_blk = re.sub(r"[^A-Za-z0-9._:-]+", "_", blocker)
         wkey = f"pool:{safe_id}:{safe_cls}:{safe_blk}"
         msg = f"check: {wkey} - {detail}".replace("\t", " ").replace("\n", " ")[:220]
         to_emit.append(f"{wkey}\t{tid}\t{cls}\t{blocker}\t{msg}")
-    else:
-        next_map[k_str] = prev
 
 if next_map or wakes_path.exists():
     reap_dir.mkdir(parents=True, exist_ok=True)

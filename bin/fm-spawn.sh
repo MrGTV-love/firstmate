@@ -2093,9 +2093,8 @@ SPAWN_ACQUIRE_PARTIAL_REFUSAL=0
 SPAWN_ACQUIRE_LEASED=0
 SPAWN_ACQUIRE_HOLDER=
 SPAWN_ACQUIRE_RESULT_FILE=
-SPAWN_ACQUIRE_BRANCHES_KNOWN=0
-SPAWN_ACQUIRE_BRANCHES_BEFORE=
-SPAWN_SLOT_UNQUIESCED=0
+SPAWN_ACQUIRE_CREATED_BRANCH=
+SPAWN_ACQUIRE_CREATED_BRANCH_SHA=
 FM_SLOT_GOVERNED=0
 FM_SLOT_PROVISIONED=0
 FM_SLOT_ADOPTED=0
@@ -2233,11 +2232,8 @@ spawn_abort_cleanup() {
     { [ -z "$projected_endpoint" ] || fm_backend_herdr_endpoint_confirmed_gone "$projected_endpoint"; } &&
     wt_status=$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null) && [ -z "$wt_status" ]; then
     git -C "$WT" -c core.hooksPath=/dev/null checkout --quiet --detach >/dev/null 2>&1 || true
-    if [ -n "${BRANCH:-}" ] && [ "$SPAWN_ACQUIRE_BRANCHES_KNOWN" = 1 ] &&
-      ! grep -Fxq -- "refs/heads/$BRANCH" <<<"$SPAWN_ACQUIRE_BRANCHES_BEFORE" &&
-      [ "$(git -C "$PROJ_ABS" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)" = \
-        "$(git -C "$WT" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" ]; then
-      git -C "$PROJ_ABS" branch -d "$BRANCH" >/dev/null 2>&1 || true
+    if [ -n "${SPAWN_ACQUIRE_CREATED_BRANCH:-}" ] && [ -n "${SPAWN_ACQUIRE_CREATED_BRANCH_SHA:-}" ]; then
+      git -C "$PROJ_ABS" update-ref -d "refs/heads/$SPAWN_ACQUIRE_CREATED_BRANCH" "$SPAWN_ACQUIRE_CREATED_BRANCH_SHA" >/dev/null 2>&1 || true
     fi
     (cd "$PROJ_ABS" && treehouse return "$WT" --if-lease-holder "$SPAWN_ACQUIRE_HOLDER" </dev/null >/dev/null 2>&1) || true
     SPAWN_ACQUIRE_LEASED=0
@@ -2852,7 +2848,7 @@ if [ "$RELAUNCH" -eq 1 ]; then
   # A retained reconciled-successor admission keeps its recorded identities, so
   # the brief binding and a governed owner see the same kind, never local-default.
   if [ "$(fm_meta_get "$RELAUNCH_META" source_kind)" = reconciled-successor ]; then
-    SPAWN_SOURCE_KIND=reconciled-successor
+    SPAWN_SOURCE_KIND='reconciled-successor'
     FM_RS_DECL_SHA256=$(fm_meta_get "$RELAUNCH_META" source_declaration_sha256)
     FM_RS_EVIDENCE_SHA256=$(fm_meta_get "$RELAUNCH_META" source_evidence_sha256)
     FM_RS_SOURCE_REF=$(fm_meta_get "$RELAUNCH_META" source_ref)
@@ -4739,7 +4735,7 @@ spawn_rs_origin_identity() {
 # locked checkpoint, after the refusals that already precede it.
 spawn_plan_reconciled_source() {
   local advertised default
-  SPAWN_SOURCE_KIND=reconciled-successor
+  SPAWN_SOURCE_KIND='reconciled-successor'
   SPAWN_BASE_HAS_ORIGIN=1
   if ! fm_reconciled_source_capture "$RECONCILED_SOURCE" "$ID" "$PROJ_ABS"; then
     SPAWN_BASE_ERROR=$FM_RS_ERROR
@@ -5746,9 +5742,6 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ];
   for owned_path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
     acquire_args+=(--owned-path "$owned_path")
   done
-  if SPAWN_ACQUIRE_BRANCHES_BEFORE=$(git -C "$PROJ_ABS" for-each-ref --format='%(refname)' refs/heads 2>/dev/null); then
-    SPAWN_ACQUIRE_BRANCHES_KNOWN=1
-  fi
   acquire_rc=0
   python3 "$SCRIPT_DIR/fm_copy_custody.py" "${acquire_args[@]}" >/dev/null || acquire_rc=$?
   if [ "$acquire_rc" -eq 0 ] && [ -s "$SPAWN_ACQUIRE_RESULT_FILE" ]; then
@@ -5758,6 +5751,8 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ];
     [ "$(jq -r '.governed // false' "$SPAWN_ACQUIRE_RESULT_FILE")" != true ] || FM_SLOT_GOVERNED=1
     FM_SLOT_PREPARED_HEAD=$(jq -r '.prepared_head // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
     SPAWN_ACQUIRE_HOLDER=$(jq -r '.lease_holder // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    SPAWN_ACQUIRE_CREATED_BRANCH=$(jq -r '.created_branch // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    SPAWN_ACQUIRE_CREATED_BRANCH_SHA=$(jq -r '.created_branch_sha // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
     if [ "$(jq -r '.pool_slot // false' "$SPAWN_ACQUIRE_RESULT_FILE")" = true ]; then
       SPAWN_ACQUIRE_LEASED=1
     fi
@@ -5775,6 +5770,8 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ];
     FM_SLOT_PREPARED_HEAD=$(jq -r '.prepared_head // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
     FM_SLOT_SKIP_REASON=$(jq -r '.refusal_reason // "provisioner_refused"' "$SPAWN_ACQUIRE_RESULT_FILE")
     SPAWN_ACQUIRE_HOLDER=$(jq -r '.lease_holder // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    SPAWN_ACQUIRE_CREATED_BRANCH=$(jq -r '.created_branch // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
+    SPAWN_ACQUIRE_CREATED_BRANCH_SHA=$(jq -r '.created_branch_sha // empty' "$SPAWN_ACQUIRE_RESULT_FILE")
     [ "$(jq -r '.pool_slot // false' "$SPAWN_ACQUIRE_RESULT_FILE")" != true ] || SPAWN_ACQUIRE_LEASED=1
     SPAWN_ACQUIRE_PARTIAL_REFUSAL=1
     rm -f -- "$SPAWN_ACQUIRE_RESULT_FILE"
@@ -6160,6 +6157,20 @@ spawn_slot_refused() {
       [ -z "$YOLO" ] || echo "yolo=$YOLO"
       [ -z "$BASE_BRANCH" ] || echo "base_branch=$BASE_BRANCH"
       [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"
+      if [ "$SPAWN_SOURCE_KIND" = reconciled-successor ]; then
+        echo "source_kind=reconciled-successor"
+        echo "source_ref=$FM_RS_SOURCE_REF"
+        echo "source_sha=$FM_RS_SOURCE_SHA"
+        echo "source_tree=$FM_RS_SOURCE_TREE"
+        echo "source_declaration_sha256=$FM_RS_DECL_SHA256"
+        echo "source_evidence_sha256=$FM_RS_EVIDENCE_SHA256"
+        echo "source_local_default=refs/heads/$SPAWN_LOCAL_DEFAULT"
+        echo "source_local_sha=$SPAWN_LOCAL_SHA"
+        echo "source_origin_default=refs/heads/$SPAWN_BASE_DEFAULT"
+        echo "source_origin_sha=$SPAWN_BASE_SHA"
+        echo "source_origin_identity_sha256=$SPAWN_RS_ORIGIN_ID"
+        echo "source_observed_at=$SPAWN_BASE_DISCOVERED_AT"
+      fi
       echo "model=${MODEL:-default}"
       [ -z "${MODEL_STALE:-}" ] || echo "model_stale=$MODEL_STALE"
       echo "effort=${EFFORT:-default}"
@@ -6986,7 +6997,7 @@ SKILL_SELECTION_BOUND=30
 SKILL_SELECTION_STATUS='' SKILL_SELECTION_REASON='' SKILL_SELECTION_PICKED=''
 SKILL_SELECTION_GEN=''
 if [ "$ZERO_CONTEXT_SKILLS" = 1 ]; then
-  SKILL_SELECTION_STATUS=zero-context-per-turn
+  SKILL_SELECTION_STATUS='zero-context-per-turn'
   SKILL_SELECTION_REASON="per-turn zero-context skill picker enabled via config/zero-context-skills"
 elif { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 1 ] && [[ "$LAUNCH" != *'__BRIEF__'* ]] && [[ "$LAUNCH" != *'__BRIEFDOORBELL__'* ]] && [ "$HARNESS" != kimi ] && [ "$HARNESS" != rovo ]; then
   SKILL_SELECTION_STATUS=undelivered

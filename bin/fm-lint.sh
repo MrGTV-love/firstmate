@@ -1229,10 +1229,25 @@ fm_lint_root_weights() {
   done
 }
 
+fm_lint_validate_partition_roots() {
+  local path
+  for path in "${ROOTS[@]+"${ROOTS[@]}"}"; do
+    case "$path" in
+      *"$TAB"*|*$'\n'*)
+        printf 'fm-lint.sh: paths containing tabs or newlines are not supported: %s\n' "$path" >&2
+        return 2
+        ;;
+    esac
+  done
+}
+
 if [ "$PRINT_PARTITION" -eq 1 ]; then
   command -v python3 >/dev/null 2>&1 || { printf 'fm-lint.sh: python3 is required for --print-partition.\n' >&2; exit 2; }
   [ -r "$SELF_DIR/fm_test_scheduler.py" ] || { printf 'fm-lint.sh: bin/fm_test_scheduler.py is required for --print-partition.\n' >&2; exit 2; }
-  printf '%s\n' "${ROOTS[@]+${ROOTS[@]}}" | python3 "$SELF_DIR/fm_test_scheduler.py" lint-partition \
+  fm_lint_validate_partition_roots || exit $?
+  if [ "${#ROOTS[@]}" -gt 0 ]; then
+    printf '%s\n' "${ROOTS[@]}"
+  fi | python3 "$SELF_DIR/fm_test_scheduler.py" lint-partition \
     --repo-root "$ROOT" --shards "$PRINT_SHARDS" --print-partition
   exit $?
 fi
@@ -1241,9 +1256,14 @@ active_shard=${SHARD_SPEC:-$PARTITION}
 if [ -n "$active_shard" ]; then
   command -v python3 >/dev/null 2>&1 || { printf 'fm-lint.sh: python3 is required for lint partitioning.\n' >&2; exit 2; }
   [ -r "$SELF_DIR/fm_test_scheduler.py" ] || { printf 'fm-lint.sh: bin/fm_test_scheduler.py is required for lint partitioning.\n' >&2; exit 2; }
+  fm_lint_validate_partition_roots || exit $?
   PARTITION_ROOTS=()
-  partition_out=$(printf '%s\n' "${ROOTS[@]+${ROOTS[@]}}" | python3 "$SELF_DIR/fm_test_scheduler.py" lint-partition \
-    --repo-root "$ROOT" --shard "$active_shard") || exit $?
+  partition_out=$(
+    if [ "${#ROOTS[@]}" -gt 0 ]; then
+      printf '%s\n' "${ROOTS[@]}"
+    fi | python3 "$SELF_DIR/fm_test_scheduler.py" lint-partition \
+      --repo-root "$ROOT" --shard "$active_shard"
+  ) || exit $?
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     PARTITION_ROOTS+=("$path")

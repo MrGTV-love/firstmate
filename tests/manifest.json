@@ -3285,6 +3285,48 @@
         "bin/fm-spawn.sh"
       ]
     },
+    "tests/fm-skill-turn-adapters.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-claude-skill-hook.sh",
+        "bin/fm-skill-index.mjs",
+        "bin/fm-skill-turn.mjs",
+        "extensions/omp-zero-ctx-skill-picker.ts",
+        "tests/fm-skill-turn-helpers.sh"
+      ]
+    },
+    "tests/fm-skill-turn-security.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-claude-skill-hook.sh",
+        "bin/fm-skill-index.mjs",
+        "bin/fm-skill-turn.mjs",
+        "extensions/omp-zero-ctx-skill-picker.ts",
+        "tests/fm-skill-turn-helpers.sh"
+      ]
+    },
+    "tests/fm-skill-turn.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-claude-skill-hook.sh",
+        "bin/fm-skill-index.mjs",
+        "bin/fm-skill-turn.mjs",
+        "extensions/omp-zero-ctx-skill-picker.ts",
+        "tests/fm-skill-turn-helpers.sh"
+      ]
+    },
     "tests/fm-slack-deadline.test.sh": {
       "family": "unclassified",
       "weight_ms": 106312,

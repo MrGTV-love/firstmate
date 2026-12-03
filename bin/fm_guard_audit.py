@@ -199,6 +199,14 @@ def _block_opener(lines: list[str], lineno: int, kind: str) -> str:
     return ""
 
 
+def _is_runtime_path(rel: str, first_line: str = "") -> bool:
+    parts = rel.split("/")
+    if not parts or parts[0] not in _RUNTIME_DIRS or _SKIP_DIRS.intersection(parts[:-1]):
+        return False
+    ext = os.path.splitext(rel)[1].lower()
+    return ext in _RUNTIME_EXTS or (not ext and first_line.startswith("#!"))
+
+
 def _runtime_files(cache: _RepoCache, extra_owners: Sequence[str]) -> list[str]:
     selected: set[str] = set()
     for rel in cache.all_files:
@@ -213,7 +221,7 @@ def _runtime_files(cache: _RepoCache, extra_owners: Sequence[str]) -> list[str]:
     return sorted(selected)
 
 
-def _extract_hash_comment_tail(line: str) -> str | None:
+def _hash_comment_start(line: str) -> int | None:
     quote: str | None = None
     idx, n = 0, len(line)
     while idx < n:
@@ -233,19 +241,32 @@ def _extract_hash_comment_tail(line: str) -> str | None:
                 continue
             if ch in ("'", '"'):
                 quote = ch
-            elif ch == "#" and (idx == 0 or line[idx - 1] in " \t;"):
-                return line[idx + 1 :].strip()
+            elif ch == "#" and (idx == 0 or line[idx - 1] in " \t;&|()"):
+                return idx
         idx += 1
     return None
 
 
-def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], list[tuple[str, int]]]:
+def _extract_hash_comment_tail(line: str) -> str | None:
+    pos = _hash_comment_start(line)
+    return line[pos + 1 :].strip() if pos is not None else None
+
+
+def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], list[str], list[tuple[str, int]]]:
+    """Strip JS comments, extract `// fm-guard:` tags, and produce (code_lines, exec_lines, tags).
+
+    `code_lines` preserves string/template contents for REFUSED text patterns while excluding comments.
+    `exec_lines` blanks template literal bodies (except simple single-line literal arguments and `${...}`
+    interpolations) and call-like string literals so documentation text cannot match executable calls.
+    """
     code_lines: list[str] = []
+    exec_lines: list[str] = []
     tags: list[tuple[str, int]] = []
     in_block = False
+    mode_stack: list[tuple[str, int]] = []
     for lineno, raw in enumerate(lines, 1):
-        out: list[str] = []
-        quote: str | None = None
+        code_out: list[str] = []
+        exec_out: list[str] = []
         idx, n = 0, len(raw)
         while idx < n:
             if in_block:
@@ -254,21 +275,74 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
                     break
                 in_block, idx = False, end + 2
                 continue
-            ch = raw[idx]
-            if quote is not None:
-                out.append(ch)
+            if mode_stack and mode_stack[-1][0] == "tpl":
+                ch = raw[idx]
                 if ch == "\\" and idx + 1 < n:
-                    out.append(raw[idx + 1])
+                    code_out.append(raw[idx : idx + 2])
+                    exec_out.append("  ")
                     idx += 2
-                    continue
-                if ch == quote:
-                    quote = None
-                idx += 1
+                elif ch == "$" and idx + 1 < n and raw[idx + 1] == "{":
+                    code_out.append("${")
+                    exec_out.append("  ")
+                    mode_stack.append(("interp", 1))
+                    idx += 2
+                elif ch == "`":
+                    code_out.append("`")
+                    exec_out.append(" ")
+                    mode_stack.pop()
+                    idx += 1
+                else:
+                    code_out.append(ch)
+                    exec_out.append(" ")
+                    idx += 1
                 continue
-            if ch in ("'", '"', "`"):
-                quote = ch
-                out.append(ch)
+            ch = raw[idx]
+            if ch in ("'", '"'):
+                q = ch
+                start = idx
                 idx += 1
+                while idx < n:
+                    c2 = raw[idx]
+                    if c2 == "\\" and idx + 1 < n:
+                        idx += 2
+                        continue
+                    idx += 1
+                    if c2 == q:
+                        break
+                lit = raw[start:idx]
+                code_out.append(lit)
+                if "(" in lit or "[" in lit:
+                    exec_out.append(" " * len(lit))
+                else:
+                    exec_out.append(lit)
+            elif ch == "`":
+                # Check for a simple single-line template literal argument (no ${, (, [).
+                j = idx + 1
+                simple_end = -1
+                while j < n:
+                    c2 = raw[j]
+                    if c2 == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if c2 == "$" and j + 1 < n and raw[j + 1] == "{":
+                        break
+                    if c2 == "`":
+                        simple_end = j
+                        break
+                    j += 1
+                if simple_end >= 0:
+                    lit = raw[idx : simple_end + 1]
+                    code_out.append(lit)
+                    if "(" in lit or "[" in lit:
+                        exec_out.append(" " * len(lit))
+                    else:
+                        exec_out.append(lit)
+                    idx = simple_end + 1
+                else:
+                    code_out.append("`")
+                    exec_out.append(" ")
+                    mode_stack.append(("tpl", 0))
+                    idx += 1
             elif ch == "/" and idx + 1 < n and raw[idx + 1] == "*":
                 in_block, idx = True, idx + 2
             elif ch == "/" and idx + 1 < n and raw[idx + 1] == "/":
@@ -280,11 +354,28 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
                         if _SEMANTIC_ID_RE.match(gid):
                             tags.append((gid, lineno))
                 break
-            else:
-                out.append(ch)
+            elif mode_stack and mode_stack[-1][0] == "interp" and ch == "{":
+                mode_stack[-1] = ("interp", mode_stack[-1][1] + 1)
+                code_out.append("{")
+                exec_out.append("{")
                 idx += 1
-        code_lines.append("".join(out))
-    return code_lines, tags
+            elif mode_stack and mode_stack[-1][0] == "interp" and ch == "}":
+                depth = mode_stack[-1][1]
+                code_out.append("}")
+                if depth == 1:
+                    mode_stack.pop()
+                    exec_out.append(" ")
+                else:
+                    mode_stack[-1] = ("interp", depth - 1)
+                    exec_out.append("}")
+                idx += 1
+            else:
+                code_out.append(ch)
+                exec_out.append(ch)
+                idx += 1
+        code_lines.append("".join(code_out))
+        exec_lines.append("".join(exec_out))
+    return code_lines, exec_lines, tags
 
 
 def _shell_words(text: str) -> list[tuple[str, bool]]:
@@ -485,21 +576,21 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
             sites.append(EmissionSite(gid, rel, lineno, "semantic", lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
 
     if kind == "js":
-        code_lines, tags = _strip_js_comments_and_extract_tags(lines)
+        code_lines, exec_lines, tags = _strip_js_comments_and_extract_tags(lines)
         for gid, lineno in tags:
             add(gid, lineno)
         has_writer = "fm-guard-event.sh" in source
-        code_text = "\n".join(code_lines)
+        exec_text = "\n".join(exec_lines)
 
         def line_of(offset: int) -> int:
-            return code_text.count("\n", 0, offset) + 1
+            return exec_text.count("\n", 0, offset) + 1
 
-        for m in _JS_REFUSE_CALL_RE.finditer(code_text):
+        for m in _JS_REFUSE_CALL_RE.finditer(exec_text):
             add(m.group(2), line_of(m.start(2)))
-        for m in _JS_EVENT_CALL_RE.finditer(code_text):
+        for m in _JS_EVENT_CALL_RE.finditer(exec_text):
             if m.group(0).lstrip().startswith("fm_guard_event") or has_writer:
                 add(m.group(2), line_of(m.start(2)))
-        for m in _JS_WRITER_ARR_RE.finditer(code_text):
+        for m in _JS_WRITER_ARR_RE.finditer(exec_text):
             add(m.group(2), line_of(m.start(2)))
         for lineno, code in enumerate(code_lines, 1):
             if "REFUSED" in code:
@@ -519,23 +610,25 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
                     add(part.strip(), lineno)
         if not any(t in raw for t in ("REFUSED", "fm_refuse", "fm-guard-event.sh", "fm_guard_event")):
             continue
-        stripped = raw.strip()
+        cpos = _hash_comment_start(raw) if kind != "json" else None
+        code = raw[:cpos] if cpos is not None else raw
+        stripped = code.strip()
         if not stripped or _is_comment_line(stripped, kind):
             continue
-        if "REFUSED" in raw:
+        if "REFUSED" in code:
             for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
-                for m in rx.finditer(raw):
+                for m in rx.finditer(code):
                     add(m.group(1), lineno)
         if kind == "sh":
-            if "fm_refuse" in raw:
-                for m in _SH_REFUSE_CALL_RE.finditer(raw):
-                    words = _shell_words(raw[m.end() :])
+            if "fm_refuse" in code:
+                for m in _SH_REFUSE_CALL_RE.finditer(code):
+                    words = _shell_words(code[m.end() :])
                     if words and not words[0][1]:
                         add(words[0][0], lineno)
-            if "fm-guard-event.sh" in raw or "fm_guard_event" in raw:
-                for m in _SH_EVENT_CALL_RE.finditer(raw):
-                    if not re.search(r"\b(?:grep|egrep|fgrep|sed|awk)\b", raw[: m.start()]):
-                        words = _shell_words(raw[m.end() :])
+            if "fm-guard-event.sh" in code or "fm_guard_event" in code:
+                for m in _SH_EVENT_CALL_RE.finditer(code):
+                    if not re.search(r"\b(?:grep|egrep|fgrep|sed|awk)\b", code[: m.start()]):
+                        words = _shell_words(code[m.end() :])
                         if len(words) >= 2 and not words[0][1] and (words[1][1] or words[1][0] in _EVENT_DECISIONS):
                             add(words[0][0], lineno)
     return sites
@@ -609,15 +702,20 @@ def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
     safe: list[bool] = []
     quote: str | None = None
     in_block = False
+    interp_depth = 0
+    unsafe_rest = False
     pending: list[tuple[str, bool]] = []
     body: tuple[str, bool] | None = None
     for raw in lines:
+        if unsafe_rest:
+            safe.append(False)
+            continue
         if body is not None:
             safe.append(False)
             if (raw.lstrip("\t") if body[1] else raw) == body[0]:
                 body = pending.pop(0) if pending else None
             continue
-        safe.append(quote is None and not in_block)
+        safe.append(quote is None and not in_block and interp_depth == 0)
         idx, n = 0, len(raw)
         while idx < n:
             ch = raw[idx]
@@ -626,6 +724,19 @@ def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
                 if end < 0:
                     break
                 in_block, idx = False, end + 2
+                continue
+            if kind == "js" and interp_depth > 0:
+                if ch in ("'", '"', "`", "/", "\\"):
+                    # Fail closed: cannot safely distinguish quoted/regex/nested template boundaries inside ${...}.
+                    unsafe_rest = True
+                    break
+                if ch == "{":
+                    interp_depth += 1
+                elif ch == "}":
+                    interp_depth -= 1
+                    if interp_depth == 0:
+                        quote = "`"
+                idx += 1
                 continue
             if kind == "sh" and quote != "'" and raw.startswith("<<", idx):
                 if raw.startswith("<<<", idx):
@@ -641,6 +752,11 @@ def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
                 if ch == "\\" and (quote != "'" or kind == "js"):
                     idx += 2
                     continue
+                if kind == "js" and quote == "`" and raw.startswith("${", idx):
+                    quote = None
+                    interp_depth = 1
+                    idx += 2
+                    continue
                 if ch == quote:
                     quote = None
             elif ch == "\\":
@@ -653,7 +769,7 @@ def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
                 continue
             elif kind == "js" and raw.startswith("//", idx):
                 break
-            elif kind == "sh" and ch == "#" and (idx == 0 or raw[idx - 1] in " \t;"):
+            elif kind == "sh" and ch == "#" and (idx == 0 or raw[idx - 1] in " \t;&|()"):
                 break
             idx += 1
         if kind == "js" and quote in ("'", '"'):
@@ -1095,6 +1211,31 @@ def audit_guards(
             refs = set(_guard_module_files(entry))
             refs.update(m["file"] for m in (entry.get("sites") or []) if isinstance(m, dict) and isinstance(m.get("file"), str))
             guard_refs[gid] = refs
+
+    # Include runtime files that emitted a guard in base_ref so removing a guard's sole
+    # emission from an unregistered runtime helper still scopes its E1 finding.
+    unscoped_e1_ids = {
+        f.subject_id
+        for f in unallowlisted
+        if f.rule == "E1" and f.subject_id not in touched_ids and not (guard_refs.get(f.subject_id, set()) & changed_files)
+    }
+    if unscoped_e1_ids:
+        for rel in sorted(changed_files):
+            parts = rel.split("/")
+            if not parts or parts[0] not in _RUNTIME_DIRS or _SKIP_DIRS.intersection(parts[:-1]):
+                continue
+            ext = os.path.splitext(rel)[1].lower()
+            if ext and ext not in _RUNTIME_EXTS:
+                continue
+            b_src = _git(root_dir, "show", f"{base_ref}:{rel}")
+            if b_src.returncode != 0 or "\x00" in b_src.stdout[:4096]:
+                continue
+            b_lines = b_src.stdout.split("\n")
+            if not _is_runtime_path(rel, b_lines[0] if b_lines else ""):
+                continue
+            for site in _scan_semantic_file(rel, b_lines, b_src.stdout):
+                if site.guard_id in unscoped_e1_ids:
+                    guard_refs.setdefault(site.guard_id, set()).add(rel)
 
     scoped: list[Finding] = []
     if not cmp_ok:

@@ -304,9 +304,25 @@ def test_passthrough_signals_hold_and_bound() -> None:
     assert live_entries(f_bnd) == 0
 
 
+def test_unsupported_host_refuses() -> None:
+    # Off macOS the gate has no kernel identity/coalition facts: a mapped ci launch refuses with exit 75
+    # before starting the agent and records a durable wake.
+    folder, _, env = make_gate_case("gate-no-kernel-facts")
+    c_ref, log_ref = run_gate(folder, env, "x", mode="exit-0")
+    finish(c_ref, 75)
+    err_ref = Path(str(log_ref) + ".stderr").read_text(encoding="utf-8")
+    assert "launch-gate refused: process facts unreadable: run x" in err_ref, err_ref
+    assert not (folder / "x.agent").exists()
+    no_retry_phrase(err_ref)
+    assert "process facts unreadable" in wakes(folder), wakes(folder)
+
+
 try:
-    test_mapping_step_and_wake_spill_refusals()
-    test_passthrough_signals_hold_and_bound()
+    if sys.platform != "darwin":
+        test_unsupported_host_refuses()
+    else:
+        test_mapping_step_and_wake_spill_refusals()
+        test_passthrough_signals_hold_and_bound()
     print(json.dumps({"result": "pass", "artifacts": str(root)}), flush=True)
 finally:
     cleanup()

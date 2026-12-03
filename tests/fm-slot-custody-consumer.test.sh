@@ -812,6 +812,63 @@ test_invalid_vernant_python_override_fails_closed() {
   pass "FM_TEARDOWN_VERNANT_PYTHON: invalid override fails closed across fm_slot_run_local, fm_copy_custody.py, and FM_SLOT_PROBE_PY"
 }
 
+test_fm_copy_sweep_primary_driver_lookup_and_bridge_deadline_cap() {
+  local out rc pool_slot nested elapsed start_s end_s fake_py real_py sleep_pid_file bpid
+  make_custody_repo sweep-primary-and-bridge
+  # Pool slot sits on $C_OLD_SHA (lacking scripts/git_management/slot_custody.py and closeout_pr.py),
+  # while its primary clone ($C_PROJ) has scripts/git_management/slot_custody.py.
+  pool_slot="$C_DIR/th/pool1/1/repo"
+  mkdir -p "$C_DIR/th/pool1/1" "$C_HOME/projects" "$C_HOME/config"
+  git -C "$C_PROJ" worktree add -q --detach "$pool_slot" "$C_OLD_SHA"
+  printf '{"worktrees":[{"name":"1","path":"%s","leased":false}]}\n' "$(CDPATH='' cd -- "$pool_slot" && pwd -P)" >"$C_DIR/th/pool1/treehouse-state.json"
+  [ ! -f "$pool_slot/scripts/git_management/slot_custody.py" ] || fail "fixture error: old pool slot unexpectedly has slot_custody.py"
+  [ -f "$C_PROJ/scripts/git_management/slot_custody.py" ] || fail "fixture error: primary missing slot_custody.py"
+  nested="$pool_slot/.claude/worktrees/n-old"
+  mkdir -p "$(dirname "$nested")"
+  git -C "$C_PROJ" worktree add -q -b fm/old-nested "$nested" origin/main
+  git -C "$C_PROJ" worktree lock --reason 'vernant-session-active owner=launcher:999999 launcher=999999' "$nested"
+  set_stub_behavior "$C_PROJ" '{"cwd_occupancy": "clear", "preservable_ignored_paths": [], "release_mode": "released", "really_remove": true}'
+
+  # 1. End-to-end --apply classifies and releases the creation-locked nested copy using primary's slot_custody.py.
+  out=$(env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_DATA_OVERRIDE \
+    FM_HOME="$C_HOME" FM_COPY_SWEEP_TREEHOUSE_ROOT="$C_DIR/th" FM_COPY_SWEEP_NO_SIZE=1 \
+    bash "$ROOT/bin/fm-copy-sweep.sh" --apply 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || fail "fm-copy-sweep.sh --apply failed to use primary slot_custody.py for older pool slot (rc=$rc): $out"
+  [ ! -e "$nested" ] || fail "fm-copy-sweep.sh --apply did not release nested copy via primary slot_custody.py: $out"
+  assert_contains "$(cat "$C_PROJ/.slot-custody-stub-state.json")" '"cmd": "release"' "fm-copy-sweep.sh did not invoke primary slot_custody release"
+
+  # 2. End-to-end check with FM_CHECK_TIMEOUT=11 (SCAN_DEADLINE=now+6) caps unready bridge wait at ~1s and kills child.
+  rm -f "$C_HOME/state/copy-sweep.record"
+  fake_py="$C_DIR/fakebin-bridge"
+  sleep_pid_file="$C_DIR/unready-bridge.pid"
+  real_py=$(python3 -c 'import sys; print(sys.executable)')
+  mkdir -p "$fake_py"
+  cat >"$fake_py/python3" <<SH
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [ "\$arg" = bridge ]; then
+    echo \$\$ >"$sleep_pid_file"
+    exec sleep 60
+  fi
+done
+exec "$real_py" "\$@"
+SH
+  chmod +x "$fake_py/python3"
+  start_s=$(date +%s)
+  out=$(env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_DATA_OVERRIDE \
+    PATH="$fake_py:$PATH" FM_HOME="$C_HOME" FM_COPY_SWEEP_TREEHOUSE_ROOT="$C_DIR/th" \
+    FM_COPY_SWEEP_NO_SIZE=1 FM_CHECK_TIMEOUT=11 \
+    bash "$ROOT/bin/fm-copy-sweep.sh" check 2>&1); rc=$?
+  end_s=$(date +%s)
+  elapsed=$((end_s - start_s))
+  [ "$rc" -eq 0 ] || fail "fm-copy-sweep.sh check with unready bridge failed (rc=$rc): $out"
+  [ -s "$sleep_pid_file" ] || fail "bridge startup was not exercised"
+  [ "$elapsed" -lt 12 ] || fail "fm-copy-sweep.sh check waited ${elapsed}s instead of capping bridge startup before SCAN_DEADLINE - 5s"
+  bpid=$(cat "$sleep_pid_file")
+  ! kill -0 "$bpid" 2>/dev/null || fail "unready bridge child $bpid survived sweep_bridge_start cleanup"
+  pass "fm-copy-sweep.sh: resolves primary slot_custody.py from older pool slots and bounds unready bridge startup to deadline reserve"
+}
+
 CASES=(
   test_fm_copy_custody_provision_and_adopt_via_slot_custody_json
   test_fm_slot_provision_lib_shell_consumer_and_missing_refusal
@@ -822,6 +879,7 @@ CASES=(
   test_reconciled_successor_forwarding_and_fail_closed
   test_rerecord_slot_with_slot_custody_token
   test_invalid_vernant_python_override_fails_closed
+  test_fm_copy_sweep_primary_driver_lookup_and_bridge_deadline_cap
 )
 
 fm_test_run_cases "${CASES[@]}" -- "$@"

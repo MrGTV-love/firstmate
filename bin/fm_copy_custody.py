@@ -306,6 +306,8 @@ class AcquireCopyResult:
     refusal_reason: str | None = None
     refusal_detail: str | None = None
     warnings: tuple[str, ...] = ()
+    created_branch: str | None = None
+    created_branch_sha: str | None = None
 
 
 @dataclass(frozen=True)
@@ -844,11 +846,36 @@ def _atomic_write_text(path: Path, content: str, mode: int = 0o600) -> None:
         raise
 
 
+def _split_lf_lines(raw: str) -> list[str]:
+    """Split text strictly on physical LF boundaries so CR or Unicode separators inside values stay intact."""
+    if not raw:
+        return []
+    lines = raw.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def _split_lf_bytes(raw: bytes) -> list[bytes]:
+    """Split bytes strictly on physical LF boundaries while keeping each line's trailing LF byte."""
+    if not raw:
+        return []
+    parts = raw.split(b"\n")
+    out: list[bytes] = []
+    last_idx = len(parts) - 1
+    for idx, part in enumerate(parts):
+        if idx < last_idx:
+            out.append(part + b"\n")
+        elif part:
+            out.append(part)
+    return out
+
+
 def _read_meta(meta_path: Path) -> dict[str, str]:
     """Read key=value lines from a regular non-symlink meta file (last value wins like fm_meta_get)."""
     raw = _read_regular_bytes(meta_path).decode("utf-8", errors="replace")
     result: dict[str, str] = {}
-    for line in raw.splitlines():
+    for line in _split_lf_lines(raw):
         if "=" in line:
             k, v = line.split("=", 1)
             result[k] = v
@@ -858,7 +885,7 @@ def _read_meta(meta_path: Path) -> dict[str, str]:
 def _read_meta_list(meta_path: Path, key: str) -> list[str]:
     raw = _read_regular_bytes(meta_path).decode("utf-8", errors="replace")
     prefix = f"{key}="
-    return [line[len(prefix) :] for line in raw.splitlines() if line.startswith(prefix) and line[len(prefix) :]]
+    return [line[len(prefix) :] for line in _split_lf_lines(raw) if line.startswith(prefix) and line[len(prefix) :]]
 
 
 def _resolve_dirs(
@@ -884,24 +911,28 @@ def proven_default_branch(repo: Path) -> str | None:
     p = _git(repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
     if p.returncode == 0 and p.stdout.strip().startswith("origin/"):
         return p.stdout.strip()[len("origin/") :]
-    p2 = _git(repo, "config", "--get", "init.defaultBranch")
-    cand = p2.stdout.strip() if p2.returncode == 0 else ""
-    if cand:
-        c = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{cand}^{{commit}}")
-        if c.returncode == 0:
-            return cand
-    for name in ("main", "master"):
-        c = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}^{{commit}}")
-        if c.returncode == 0:
-            return name
+    # When an origin remote exists, local refs or init.defaultBranch do not prove origin's default branch.
+    if _git(repo, "remote", "get-url", "origin").returncode == 0:
+        return None
+    local_hits = [
+        name
+        for name in ("main", "master")
+        if _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}^{{commit}}").returncode == 0
+    ]
+    if len(local_hits) == 1:
+        return local_hits[0]
     return None
 
 
 def default_branch(repo: Path) -> str:
-    """Resolve the repository's default branch name without guessing across unrelated refs."""
+    """Resolve the repository's default branch name for non-landing-proof consumers."""
     proven = proven_default_branch(repo)
     if proven:
         return proven
+    for name in ("main", "master"):
+        c = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}^{{commit}}")
+        if c.returncode == 0:
+            return name
     cur = _git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
     if cur.returncode == 0 and cur.stdout.strip():
         return cur.stdout.strip()
@@ -1397,9 +1428,8 @@ class _TreehouseRunner:
 
     def _base_cmd(self, extra_root: Path | None = None) -> list[str]:
         cmd = [os.environ.get("FM_TREEHOUSE_BIN", "treehouse")]
-        root = extra_root or os.environ.get("TREEHOUSE_ROOT")
-        if root:
-            cmd.extend(["--root", str(root)])
+        if extra_root:
+            cmd.extend(["--root", str(extra_root)])
         return cmd
 
     def pool_dir(self, project: Path) -> Path | None:
@@ -1421,6 +1451,50 @@ class _TreehouseRunner:
         p = Path(lines[0])
         return p if p.is_dir() else None
 
+    @staticmethod
+    def _acquire_bounds() -> tuple[int, float]:
+        def _pos_float(raw: str | None) -> float | None:
+            if not raw:
+                return None
+            try:
+                val = float(raw)
+            except ValueError:
+                return None
+            return val if val > 0 else None
+
+        def _pos_int(raw: str | None) -> int | None:
+            if not raw or not raw.isdigit():
+                return None
+            val = int(raw)
+            return val if val > 0 else None
+
+        # Pre-C01 acquired-pane budgets: 10 min without progress (stall) and 30 min absolute ceiling.
+        # measured: value=600 date=2026-12-02 host=Mac-Studio.local margin=10 (local treehouse get --lease completes in <5s; 600s inactivity matches pre-C01 SPAWN_ACQUIRE_STALL)
+        stall_secs = (
+            _pos_int(os.environ.get("FM_SPAWN_ACQUIRE_STALL_SECS"))
+            or _pos_int(os.environ.get("FM_DURATION_NO_PROGRESS_SECS"))
+            or 600
+        )
+        # measured: value=1800 date=2026-12-02 host=Mac-Studio.local margin=10 (30m absolute acquisition ceiling matches pre-C01 SPAWN_ACQUIRE_CEILING)
+        ceiling_secs = _pos_float(os.environ.get("FM_SPAWN_ACQUIRE_CEILING_SECS")) or float(max(stall_secs, 1800))
+        return stall_secs, ceiling_secs
+
+    @staticmethod
+    def _terminate_process_group(proc: subprocess.Popen[str]) -> tuple[str, str]:
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(proc.pid, signal.SIGTERM)
+        # measured: value=2.0 date=2026-12-02 host=Mac-Studio.local margin=20 (SIGTERM grace before SIGKILL on local process group; normal exit <0.1s)
+        grace_secs = 2.0
+        try:
+            return proc.communicate(timeout=grace_secs)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            try:
+                return proc.communicate()
+            except OSError:
+                return "", ""
+
     def get_lease(
         self,
         project: Path,
@@ -1428,34 +1502,59 @@ class _TreehouseRunner:
         lease_holder: str,
         base_branch: str | None = None,
         no_fetch: bool = False,
+        stall_secs: int | None = None,
+        ceiling_secs: float | None = None,
     ) -> dict[str, Any]:
         cmd = [*self._base_cmd(), "get", "--lease", "--lease-holder", lease_holder, "--json"]
         if base_branch:
             cmd.extend(["--base", base_branch])
         if no_fetch:
             cmd.append("--no-fetch")
-        res = subprocess.run(
-            cmd,
+        def_stall, def_ceiling = self._acquire_bounds()
+        eff_stall = stall_secs if (stall_secs is not None and stall_secs > 0) else def_stall
+        eff_ceiling = ceiling_secs if (ceiling_secs is not None and ceiling_secs > 0) else def_ceiling
+        dur = BIN_DIR / "fm-duration.py"
+        run_cmd = [sys.executable, str(dur), "keep-going", str(eff_stall), "--", *cmd] if (os.name == "posix" and dur.is_file()) else cmd
+        proc = subprocess.Popen(
+            run_cmd,
             cwd=str(project),
             env=_clean_git_env(),
             stdin=subprocess.DEVNULL,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            check=False,
+            start_new_session=True,
         )
-        if res.returncode != 0:
+        try:
+            stdout_s, stderr_s = proc.communicate(timeout=eff_ceiling)
+        except subprocess.TimeoutExpired as exc:
+            self._terminate_process_group(proc)
             raise CustodyUnaskedError(
-                f"treehouse get --lease failed (exit {res.returncode}): {(res.stderr or res.stdout).strip()}"
+                f"treehouse get --lease exceeded {eff_ceiling:g}s ceiling; process group terminated"
+            ) from exc
+        except BaseException:
+            self._terminate_process_group(proc)
+            raise
+        if proc.returncode != 0:
+            # Ensure no stray descendant in the session outlives a stalled/failed treehouse get.
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            if proc.returncode == 124:
+                raise CustodyUnaskedError(
+                    f"treehouse get --lease stalled with no output or CPU progress for {eff_stall}s: {(stderr_s or stdout_s).strip()}"
+                )
+            raise CustodyUnaskedError(
+                f"treehouse get --lease failed (exit {proc.returncode}): {(stderr_s or stdout_s).strip()}"
             )
         try:
-            data = json.loads(res.stdout)
+            data = json.loads(stdout_s)
         except ValueError:
             # Older builds printing only the path on stdout fail cleanly when JSON requested,
             # or fall back if bare path returned.
-            out = res.stdout.strip()
+            out = stdout_s.strip()
             if out.startswith("/") and Path(out).is_dir():
                 return {"path": out, "lease_holder": lease_holder, "lease_id": None}
-            raise CustodyUnaskedError(f"unexpected treehouse get --lease output: {res.stdout.strip()!r}")
+            raise CustodyUnaskedError(f"unexpected treehouse get --lease output: {stdout_s.strip()!r}")
         if not isinstance(data, dict) or not data.get("path"):
             raise CustodyUnaskedError(f"treehouse get --lease --json lacked path: {data!r}")
         return data
@@ -1697,7 +1796,7 @@ def _read_legacy_slot_owner(slot: Path) -> tuple[str, str | None, str | None]:
         return "unreadable", None, None
     task = None
     home = None
-    for line in raw.splitlines():
+    for line in _split_lf_lines(raw):
         if line.startswith("task="):
             task = line[5:]
         elif line.startswith("home="):
@@ -1759,7 +1858,7 @@ def _parse_secondmate_parent_record(marker: Path) -> tuple[str, str] | None:
         return None
     schema_cnt = route_cnt = phome_cnt = phost_cnt = 0
     schema = route = parent_home = ""
-    for line in text.splitlines():
+    for line in _split_lf_lines(text):
         if line.startswith("schema="):
             schema_cnt += 1
             schema = line[len("schema=") :]
@@ -2058,9 +2157,85 @@ def project_lock_path(home: Path, project: Path) -> Path:
     return root / "state" / f".treehouse-project-{digest}.lock"
 
 
-def _symlink_lock_try_acquire(lock_path: Path, operation: str) -> tuple[bool, Path | None, str | None]:
-    """Acquire a symlink-to-ownerdir lock compatible with fm_lock_try_acquire."""
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
+def _discard_lock_owner_dir(owner_dir: Path) -> None:
+    for fname in ("pid", "pid-identity", "role"):
+        with contextlib.suppress(OSError):
+            (owner_dir / fname).unlink()
+    with contextlib.suppress(OSError):
+        for extra in owner_dir.iterdir():
+            with contextlib.suppress(OSError):
+                extra.unlink()
+    with contextlib.suppress(OSError):
+        owner_dir.rmdir()
+
+
+def _resolve_link_owner_dir(lock_path: Path, target: str) -> Path:
+    tpath = Path(target)
+    return tpath if tpath.is_absolute() else (lock_path.parent / tpath)
+
+
+def _lock_owner_is_stale(lock_path: Path, owner_dir: Path | None) -> bool:
+    """True only when the observed owner is provably dead (or missing pid and aged >= 2s)."""
+    try:
+        if owner_dir is None or not owner_dir.is_dir():
+            st = os.lstat(lock_path)
+            return (time.time() - st.st_mtime) >= 2.0
+        pid_file = owner_dir / "pid"
+        if not pid_file.exists():
+            st = os.lstat(lock_path)
+            return (time.time() - st.st_mtime) >= 2.0
+        raw_pid = pid_file.read_text(encoding="utf-8").strip()
+        if not raw_pid.isdigit():
+            st = os.lstat(lock_path)
+            return (time.time() - st.st_mtime) >= 2.0
+        pid = int(raw_pid)
+        if _pid_alive(pid):
+            ident_file = owner_dir / "pid-identity"
+            if ident_file.is_file():
+                rec = ident_file.read_text(encoding="utf-8").strip()
+                cur = _query_pid_identity(pid)
+                if cur and rec and cur != rec:
+                    return True
+            return False
+        return True
+    except OSError:
+        return False
+
+
+def _reap_dead_link_lock(lock_path: Path) -> bool:
+    """Atomically elect one reaper via owner-dir tombstone rename before unlinking a dead link lock."""
+    try:
+        if not os.path.islink(lock_path):
+            return False
+        target = os.readlink(lock_path)
+        owner_dir = _resolve_link_owner_dir(lock_path, target)
+        if owner_dir.is_dir():
+            if not _lock_owner_is_stale(lock_path, owner_dir):
+                return False
+            tomb = Path(f"{owner_dir}.reaped.{os.getpid()}")
+            try:
+                os.rename(str(owner_dir), str(tomb))
+            except OSError:
+                return False
+            try:
+                if os.path.islink(lock_path) and os.readlink(lock_path) == target:
+                    os.unlink(lock_path)
+                else:
+                    return False
+            finally:
+                _discard_lock_owner_dir(tomb)
+            return True
+        if not _lock_owner_is_stale(lock_path, None):
+            return False
+        if os.path.islink(lock_path) and os.readlink(lock_path) == target:
+            os.unlink(lock_path)
+            return True
+        return False
+    except OSError:
+        return False
+
+
+def _make_lock_owner_dir(lock_path: Path, operation: str) -> tuple[Path, int]:
     owner_dir = Path(tempfile.mkdtemp(prefix=f"{lock_path.name}.owner.", dir=str(lock_path.parent)))
     pid = os.getpid()
     try:
@@ -2069,16 +2244,57 @@ def _symlink_lock_try_acquire(lock_path: Path, operation: str) -> tuple[bool, Pa
         ident = _query_pid_identity(pid)
         if ident:
             (owner_dir / "pid-identity").write_text(f"{ident}\n", encoding="utf-8")
+    except OSError:
+        _discard_lock_owner_dir(owner_dir)
+        raise
+    return owner_dir, pid
+
+
+def _try_acquire_steal_mutex(steal_path: Path, operation: str) -> tuple[bool, Path | None]:
+    """Acquire `<lock>.steal` matching fm_lock_try_acquire_steal_mutex in bin/fm-wake-lib.sh."""
+    try:
+        steal_owner, _ = _make_lock_owner_dir(steal_path, f"steal {operation}")
+    except OSError:
+        return False, None
+    try:
         try:
-            os.symlink(str(owner_dir), str(lock_path))
-            return True, owner_dir, str(pid)
+            os.symlink(str(steal_owner), str(steal_path))
+            if os.path.islink(steal_path) and os.readlink(steal_path) == str(steal_owner):
+                return True, steal_owner
         except FileExistsError:
-            if _try_reclaim_stale_lock(lock_path):
+            if _reap_dead_link_lock(steal_path):
                 try:
-                    os.symlink(str(owner_dir), str(lock_path))
-                    return True, owner_dir, str(pid)
+                    os.symlink(str(steal_owner), str(steal_path))
+                    if os.path.islink(steal_path) and os.readlink(steal_path) == str(steal_owner):
+                        return True, steal_owner
                 except OSError:
                     pass
+    except OSError:
+        pass
+    _symlink_lock_release(steal_path, steal_owner, acquired=True)
+    return False, None
+
+
+def _symlink_lock_try_acquire(lock_path: Path, operation: str) -> tuple[bool, Path | None, str | None]:
+    """Acquire a symlink-to-ownerdir lock compatible with fm_lock_try_acquire and its .steal protocol."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    steal_path = Path(f"{lock_path}.steal")
+    try:
+        owner_dir, pid = _make_lock_owner_dir(lock_path, operation)
+    except OSError:
+        return False, None, None
+    try:
+        try:
+            os.symlink(str(owner_dir), str(lock_path))
+            if os.path.lexists(steal_path):
+                # Yield if a competing actor holds the steal mutex while reclaiming.
+                _symlink_lock_release(lock_path, owner_dir, acquired=True)
+                return False, None, None
+            if os.path.islink(lock_path) and os.readlink(lock_path) == str(owner_dir):
+                return True, owner_dir, str(pid)
+        except FileExistsError:
+            if _try_reclaim_stale_lock(lock_path, owner_dir, operation):
+                return True, owner_dir, str(pid)
     except OSError:
         _symlink_lock_release(lock_path, owner_dir, acquired=False)
         return False, None, None
@@ -2097,11 +2313,7 @@ def _symlink_lock_release(lock_path: Path, owner_dir: Path | None, *, acquired: 
             if os.path.islink(lock_path) and os.readlink(lock_path) == str(owner_dir):
                 os.unlink(lock_path)
     if owner_dir is not None:
-        for fname in ("pid", "pid-identity", "role"):
-            with contextlib.suppress(OSError):
-                (owner_dir / fname).unlink()
-        with contextlib.suppress(OSError):
-            owner_dir.rmdir()
+        _discard_lock_owner_dir(owner_dir)
 
 
 @contextlib.contextmanager
@@ -2307,42 +2519,63 @@ def _collect_proc_audit_fields(pid: int, birth_identity: str, comm_hint: str) ->
     return exe, st_val, sha, cmd_val
 
 
-def _try_reclaim_stale_lock(lock_path: Path) -> bool:
-    """Reclaim lock only when owner PID is provably dead and lock dir is aged >= 2s."""
+def _try_reclaim_stale_lock(lock_path: Path, new_owner_dir: Path, operation: str) -> bool:
+    """Reclaim a stale lock under `<lock>.steal` and atomically hand it to `new_owner_dir`.
+
+    Never unlinks `lock_path` unless `<lock>.steal` is held and `lock_path` is proved to still
+    refer to the exact stale owner verified inside the steal critical section (matching
+    `fm_lock_try_acquire` in bin/fm-wake-lib.sh).
+    """
+    steal_path = Path(f"{lock_path}.steal")
+    # Fast read-only precheck so live holders never contend on `.steal`.
     try:
-        pid_file = lock_path / "pid"
-        if not pid_file.exists():
-            st = os.lstat(lock_path)
-            if time.time() - st.st_mtime >= 2.0 and os.path.islink(lock_path):
-                os.unlink(lock_path)
-                return True
-            return False
-        raw_pid = pid_file.read_text(encoding="utf-8").strip()
-        if not raw_pid.isdigit():
-            return False
-        pid = int(raw_pid)
-        if _pid_alive(pid):
-            ident_file = lock_path / "pid-identity"
-            if ident_file.is_file():
-                rec = ident_file.read_text(encoding="utf-8").strip()
-                cur = _query_pid_identity(pid)
-                if cur and rec and cur == rec:
-                    return False
-            else:
-                return False
-        target = os.readlink(lock_path) if os.path.islink(lock_path) else None
         if os.path.islink(lock_path):
-            os.unlink(lock_path)
-        if target:
-            tpath = Path(target)
-            for fname in ("pid", "pid-identity", "role"):
-                with contextlib.suppress(OSError):
-                    (tpath / fname).unlink()
-            with contextlib.suppress(OSError):
-                tpath.rmdir()
-        return True
+            pre_owner = _resolve_link_owner_dir(lock_path, os.readlink(lock_path))
+            if not _lock_owner_is_stale(lock_path, pre_owner):
+                return False
+        elif lock_path.is_dir():
+            if not _lock_owner_is_stale(lock_path, lock_path):
+                return False
+        elif not os.path.lexists(lock_path):
+            pass
+        else:
+            return False
     except OSError:
         return False
+
+    steal_held, steal_owner = _try_acquire_steal_mutex(steal_path, operation)
+    if not steal_held or steal_owner is None:
+        return False
+    try:
+        if not (os.path.islink(steal_path) and os.readlink(steal_path) == str(steal_owner)):
+            return False
+        if os.path.islink(lock_path):
+            if not _reap_dead_link_lock(lock_path):
+                return False
+        elif lock_path.is_dir():
+            if not _lock_owner_is_stale(lock_path, lock_path):
+                return False
+            tomb = Path(f"{lock_path}.reaped.{os.getpid()}")
+            try:
+                os.rename(str(lock_path), str(tomb))
+            except OSError:
+                return False
+            _discard_lock_owner_dir(tomb)
+        elif os.path.lexists(lock_path):
+            return False
+        if not (os.path.islink(steal_path) and os.readlink(steal_path) == str(steal_owner)):
+            return False
+        try:
+            os.symlink(str(new_owner_dir), str(lock_path))
+        except OSError:
+            return False
+        if os.path.islink(lock_path) and os.readlink(lock_path) == str(new_owner_dir):
+            return True
+        return False
+    except OSError:
+        return False
+    finally:
+        _symlink_lock_release(steal_path, steal_owner, acquired=True)
 
 
 # ---------------------------------------------------------------------------
@@ -5545,27 +5778,32 @@ def prove_landed(
         return LandedVerdict(False, None, "", f"cannot resolve {ref_target} commit", unasked_reason=f"{ref_target} unreadable")
     head = head_res.stdout.strip()
 
-    def_br = base_branch or default_branch(project)
-    target_ref = f"refs/remotes/origin/{def_br}"
-    local_def_ref = f"refs/heads/{def_br}"
+    def_br = base_branch or proven_default_branch(project)
     has_origin = _git(copy, "remote", "get-url", "origin").returncode == 0
-
-    # 1. Local default ancestor proof (local-only repos or repos without origin)
-    if _git(copy, "rev-parse", "--verify", "--quiet", f"{local_def_ref}^{{commit}}").returncode == 0:
-        anc_local = _git(copy, "merge-base", "--is-ancestor", head, local_def_ref)
-        if anc_local.returncode == 0 and (delivery_mode == "local-only" or not has_origin):
-            return LandedVerdict(True, "local_default_ancestor", head, f"{head[:12]} is in {local_def_ref}")
-
     fetch_unasked: str | None = None
-    if fetch and has_origin:
-        f_res = _git(copy, "fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{def_br}:{target_ref}")
-        if f_res.returncode != 0:
-            fetch_unasked = f"origin/{def_br} could not be fetched"
+    if def_br:
+        target_ref = f"refs/remotes/origin/{def_br}"
+        local_def_ref = f"refs/heads/{def_br}"
 
-    if fetch_unasked is None and _git(copy, "rev-parse", "--verify", "--quiet", f"{target_ref}^{{commit}}").returncode == 0:
-        anc_rem = _git(copy, "merge-base", "--is-ancestor", head, target_ref)
-        if anc_rem.returncode == 0:
-            return LandedVerdict(True, "local_default_ancestor", head, f"{head[:12]} is in {target_ref}")
+        # 1. Local default ancestor proof (local-only repos or repos without origin)
+        if _git(copy, "rev-parse", "--verify", "--quiet", f"{local_def_ref}^{{commit}}").returncode == 0:
+            anc_local = _git(copy, "merge-base", "--is-ancestor", head, local_def_ref)
+            if anc_local.returncode == 0 and (delivery_mode == "local-only" or not has_origin):
+                return LandedVerdict(True, "local_default_ancestor", head, f"{head[:12]} is in {local_def_ref}")
+
+        if fetch and has_origin:
+            f_res = _git(copy, "fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{def_br}:{target_ref}")
+            if f_res.returncode != 0:
+                fetch_unasked = f"origin/{def_br} could not be fetched"
+
+        if fetch_unasked is None and _git(copy, "rev-parse", "--verify", "--quiet", f"{target_ref}^{{commit}}").returncode == 0:
+            anc_rem = _git(copy, "merge-base", "--is-ancestor", head, target_ref)
+            if anc_rem.returncode == 0:
+                return LandedVerdict(True, "local_default_ancestor", head, f"{head[:12]} is in {target_ref}")
+    else:
+        target_ref = ""
+        local_def_ref = ""
+        fetch_unasked = "the default branch cannot be proved"
 
     # 2. Merged PR lineage (direct ancestor, unpushed patch-id, or rebased/squashed tree/patches)
     pr_rec: PrRecord | None = None
@@ -6116,17 +6354,21 @@ def _compute_slot_report(
             blocker = "unknown-liveness"
             detail = f"crew={facts.crew_state} busy={facts.busy_state} ep={facts.endpoint_alive}"
     elif ownership == "this-home" and task_id and rec_match is None:
-        # Check if an active task in this home recorded this slot in data/<id>/skipped-copies.tsv.
+        # Check if this home recorded a preservation receipt for this slot in data/<id>/skipped-copies.tsv
+        # (including when spawn exited after preserving the copy and before creating state/<id>.meta).
         eff_data = Path(os.environ.get("FM_DATA_OVERRIDE") or (eff_home / "data"))
         tsv = eff_data / task_id / "skipped-copies.tsv"
         is_recorded_skipped = False
-        if (eff_state / f"{task_id}.meta").is_file() and tsv.is_file() and not tsv.is_symlink():
+        if tsv.is_file() and not tsv.is_symlink():
             with contextlib.suppress(OSError, UnicodeDecodeError):
-                for ln in tsv.read_text(encoding="utf-8", errors="replace").splitlines():
-                    sp = ln.split("\t", 1)[0]
+                for ln in _split_lf_lines(tsv.read_text(encoding="utf-8", errors="replace")):
+                    cols = ln.split("\t")
+                    sp = cols[0] if cols else ""
+                    rec_holder = cols[2] if len(cols) >= 3 else ""
                     if sp and same_path(canonical_dir(sp) or sp, slot_path):
-                        is_recorded_skipped = True
-                        break
+                        if not rec_holder or rec_holder == (row.lease_holder or ""):
+                            is_recorded_skipped = True
+                            break
         if is_recorded_skipped:
             slot_class = SlotClass.HELD
             blocker = "skipped-preservation"
@@ -7469,6 +7711,86 @@ def _validate_owned_scope(owned_paths: Sequence[str]) -> None:
             )
 
 
+def _validate_legacy_manifest_records(
+    project: Path,
+    copy: Path,
+    pointer: str,
+    *,
+    want_obj: dict[str, Any] | None = None,
+) -> tuple[str, str, dict[str, Any] | None]:
+    """Validate legacy dual-store manifest identity and companion agreement (single owner for adopt, rerecord, and shell)."""
+    try:
+        durable, legacy = VernantGovernanceAdapter.slot_record_paths(project, copy)
+    except Exception as exc:
+        return "manifest_store_unknown", f"the repository of {project} cannot be read, so the record stores cannot be computed: {exc}", None
+    existing = [p for p in (durable, legacy) if os.path.lexists(p)]
+    mp = Path(pointer)
+    if re.fullmatch(r"[0-9a-f]{16}\.json", mp.name):
+        if not any(same_path(mp.parent, store.parent) for store in (durable, legacy)):
+            return (
+                "manifest_store_unknown",
+                f"the recorded pointer {pointer} is in a record store outside ({durable.parent}, {legacy.parent}); relaunch with the CODEX_HOOK_STATE_DIR and WORKTREE_LIFECYCLE_STORE_DIR the task was provisioned with",
+                None,
+            )
+        if not any(same_path(mp, store) for store in (durable, legacy)):
+            return (
+                "manifest_shadowed",
+                f"the recorded pointer {pointer} does not match the copy's lifecycle record {durable.name}",
+                None,
+            )
+    if os.path.lexists(durable) and not same_path(mp, durable):
+        return "manifest_shadowed", f"the recorded pointer {pointer} is not the authoritative durable record {durable}", None
+    if existing and not any(same_path(mp, ex) for ex in existing):
+        return "manifest_shadowed", f"the recorded pointer {pointer} is not the provisioner's record {existing[0]}", None
+    if want_obj is None:
+        if not os.path.lexists(mp) or mp.is_symlink() or not mp.is_file():
+            return "manifest_missing", f"{pointer} is not a regular file", None
+        try:
+            loaded = json.loads(_read_regular_bytes(mp).decode("utf-8"))
+        except (OSError, ValueError) as exc:
+            return "manifest_unreadable", str(exc), None
+        if not isinstance(loaded, dict):
+            return "manifest_unreadable", f"{pointer} does not hold a JSON object", None
+        want = loaded
+    else:
+        want = want_obj
+    for other in existing:
+        if same_path(other, mp):
+            continue
+        if other.is_symlink() or not other.is_file():
+            return "manifest_unreadable", f"companion record {other} is not a regular file", None
+        try:
+            other_rec = json.loads(_read_regular_bytes(other).decode("utf-8"))
+        except (OSError, ValueError) as exc:
+            return "manifest_unreadable", f"companion record {other} unreadable: {exc}", None
+        if not isinstance(other_rec, dict):
+            return "manifest_unreadable", f"companion record {other} does not hold a JSON object", None
+        for key in ("repo_root", "worktree_path", "branch", "base_sha", "owner_id"):
+            in_want = key in want
+            in_other = key in other_rec
+            if in_want != in_other:
+                return "manifest_records_disagree", f"the recorded pointer {mp} and {other} disagree on {key}", None
+            if in_want:
+                a, b = want[key], other_rec[key]
+                if key in ("repo_root", "worktree_path") and isinstance(a, str) and isinstance(b, str):
+                    a, b = os.path.realpath(a), os.path.realpath(b)
+                if a != b:
+                    return "manifest_records_disagree", f"the recorded pointer {mp} and {other} differ in {key}", None
+        for key in ("base_ref", "owned_paths"):
+            if key in want and key in other_rec:
+                a, b = want[key], other_rec[key]
+                if key == "owned_paths" and isinstance(a, list) and isinstance(b, list):
+                    a, b = sorted(a), sorted(b)
+                if a != b:
+                    return "manifest_records_disagree", f"the recorded pointer {mp} and {other} differ in {key}", None
+    return "ok", "", want
+
+
+def validate_legacy_manifest_records(project: Path, copy: Path, pointer: str) -> tuple[str, str]:
+    code, detail, _ = _validate_legacy_manifest_records(project, copy, pointer)
+    return code, detail
+
+
 def _check_slot_adopt(
     project: Path,
     copy: Path,
@@ -7582,66 +7904,15 @@ def _check_slot_adopt(
                 "manifest_store_unknown",
                 f"error: slot adoption refused: manifest_store_unknown: {manifest_ptr} requires scripts/git_management/slot_custody.py in {project}; {tail}",
             )
-        durable, legacy = VernantGovernanceAdapter.slot_record_paths(project, copy)
-        existing = [p for p in (durable, legacy) if os.path.lexists(p)]
-        mp = Path(manifest_ptr)
-        if re.fullmatch(r"[0-9a-f]{16}\.json", mp.name):
-            if not any(same_path(mp.parent, store.parent) for store in (durable, legacy)):
-                # fm-guard: slot-provision-attestation
-                raise CustodyRefusal(
-                    "slot-provision-attestation",
-                    "manifest_store_unknown",
-                    f"error: slot adoption refused: manifest_store_unknown: {manifest_ptr} is outside current lifecycle stores; {tail}",
-                )
-        if os.path.lexists(durable) and not same_path(mp, durable):
+        leg_code, leg_detail, leg_want = _validate_legacy_manifest_records(project, copy, manifest_ptr)
+        if leg_code != "ok" or leg_want is None:
             # fm-guard: slot-provision-attestation
             raise CustodyRefusal(
                 "slot-provision-attestation",
-                "manifest_shadowed",
-                f"error: slot adoption refused: manifest_shadowed: {manifest_ptr} is not the authoritative durable record {durable}; {tail}",
+                leg_code,
+                f"error: slot adoption refused: {leg_code}: {leg_detail}; {tail}",
             )
-        if existing and not any(same_path(mp, ex) for ex in existing):
-            # fm-guard: slot-provision-attestation
-            raise CustodyRefusal(
-                "slot-provision-attestation",
-                "manifest_shadowed",
-                f"error: slot adoption refused: manifest_shadowed: {manifest_ptr} is not {existing[0]}; {tail}",
-            )
-        if not os.path.lexists(mp) or mp.is_symlink() or not mp.is_file():
-            # fm-guard: slot-provision-attestation
-            raise CustodyRefusal(
-                "slot-provision-attestation",
-                "manifest_missing",
-                f"error: slot adoption refused: manifest_missing: {manifest_ptr}; {tail}",
-            )
-        try:
-            want = json.loads(_read_regular_bytes(mp).decode("utf-8"))
-        except (OSError, ValueError) as exc:
-            # fm-guard: slot-provision-attestation
-            raise CustodyRefusal(
-                "slot-provision-attestation",
-                "manifest_unreadable",
-                f"error: slot adoption refused: manifest_unreadable: {exc}; {tail}",
-            ) from exc
-        if not isinstance(want, dict):
-            # fm-guard: slot-provision-attestation
-            raise CustodyRefusal("slot-provision-attestation", "manifest_unreadable", "error: slot adoption refused: manifest_unreadable")
-        for other in existing:
-            if same_path(other, mp):
-                continue
-            other_rec = json.loads(_read_regular_bytes(other).decode("utf-8"))
-            for key in ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths"):
-                if key in want and key in other_rec:
-                    a, b = want[key], other_rec[key]
-                    if key == "owned_paths" and isinstance(a, list) and isinstance(b, list):
-                        a, b = sorted(a), sorted(b)
-                    if a != b:
-                        # fm-guard: slot-provision-attestation
-                        raise CustodyRefusal(
-                            "slot-provision-attestation",
-                            "manifest_records_disagree",
-                            f"error: slot adoption refused: manifest_records_disagree: {mp} and {other} differ in {key}",
-                        )
+        want = leg_want
     real_copy = str(canonical_dir(copy) or os.path.realpath(copy))
     base_sha = meta.get("slot_base_sha") or ""
     if not base_sha:
@@ -8108,14 +8379,28 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
             chosen_branch: str | None = req.branch if req.kind == "ship" else None
             prepared_head: str | None = None
             prepared_detached = False
+            created_branch: str | None = None
+            created_branch_sha: str | None = None
+            acq_stall, acq_ceiling = _TreehouseRunner._acquire_bounds()
+            acq_deadline = time.monotonic() + acq_ceiling
 
             for _ in range(max_tries):
+                remaining_ceiling = acq_deadline - time.monotonic()
+                if remaining_ceiling <= 0:
+                    # fm-guard: pool-slot-allocation-live-copy
+                    raise CustodyRefusal(
+                        "pool-slot-allocation-live-copy",
+                        "treehouse-get-failed",
+                        f"acquisition ceiling ({acq_ceiling:g}s) exceeded across pool retries",
+                    )
                 try:
                     get_info = ports.treehouse.get_lease(
                         req.project,
                         lease_holder=holder,
                         base_branch=req.base_branch,
                         no_fetch=(req.mode == "seed-home"),
+                        stall_secs=acq_stall,
+                        ceiling_secs=remaining_ceiling,
                     )
                 except CustodyUnaskedError as exc:
                     # fm-guard: pool-slot-allocation-live-copy
@@ -8287,7 +8572,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                                 raise _AcquirePartialRefusal(
                                     # fm-guard: pooled-copy-no-discard
                                     CustodyRefusal("pooled-copy-no-discard", "refused_after_preparation", dtl),
-                                    _partial_result(cand, eff_br=eff_branch, p_head=prepared_head, p_det=prepared_detached, rsn="refused_after_preparation", dtl=dtl),
+                                    _partial_result(cand, eff_br=eff_branch, p_head=None, p_det=False, rsn="refused_after_preparation", dtl=dtl),
                                 )
                             skip_holder = _keep_skipped_lease()
                             skip_rsn = f"fast-forward refused: {ff.stderr.strip()}"
@@ -8309,7 +8594,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                             raise _AcquirePartialRefusal(
                                 # fm-guard: pooled-copy-no-discard
                                 CustodyRefusal("pooled-copy-no-discard", "refused_after_preparation", dtl),
-                                _partial_result(cand, eff_br=eff_branch, p_head=prepared_head, p_det=prepared_detached, rsn="refused_after_preparation", dtl=dtl),
+                                _partial_result(cand, eff_br=eff_branch, p_head=None, p_det=False, rsn="refused_after_preparation", dtl=dtl),
                             )
                         skip_holder = _keep_skipped_lease()
                         _record_skipped_copy(eff_data, req.task_id, cand, skip_holder, reason=post_rsn, epoch=ports.clock(), endpoint=req.acquisition_endpoint)
@@ -8343,9 +8628,13 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                     co_failed = stale_branch
                     co_err = ""
                     if not stale_branch:
-                        co = _git(cand, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", *(() if chk.returncode == 0 else ("-b",)), eff_branch, "--")
+                        creating = chk.returncode != 0
+                        co = _git(cand, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", *(() if not creating else ("-b",)), eff_branch, "--")
                         co_failed = co.returncode != 0
                         co_err = co.stderr.strip()
+                        if not co_failed and creating:
+                            created_branch = eff_branch
+                            created_branch_sha = _git(cand, "rev-parse", "--verify", "--quiet", f"refs/heads/{eff_branch}^{{commit}}").stdout.strip() or slot_head or None
                     if co_failed:
                         if prepared or governed:
                             dtl = (
@@ -8355,7 +8644,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                             )
                             raise _AcquirePartialRefusal(
                                 CustodyRefusal("pooled-copy-no-discard", "branch-checkout-failed", dtl),
-                                _partial_result(cand, eff_br=eff_branch, p_head=prepared_head, p_det=prepared_detached, rsn="branch_checkout_failed", dtl=dtl),
+                                _partial_result(cand, eff_br=eff_branch, p_head=None, p_det=False, rsn="branch_checkout_failed", dtl=dtl),
                             )
                         raise _refuse_with_skipped_lease("branch-checkout-failed", f"cannot check out branch {eff_branch}: {co_err}")
 
@@ -8415,6 +8704,8 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                         refusal_reason=exc.rule,
                         refusal_detail=exc.message,
                         warnings=acq_warnings,
+                        created_branch=created_branch,
+                        created_branch_sha=created_branch_sha,
                     )
                     raise _AcquirePartialRefusal(exc, partial) from exc
             return AcquireCopyResult(
@@ -8431,6 +8722,8 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                 prepared_head=final_head,
                 prepared_detached=prepared_detached,
                 warnings=acq_warnings,
+                created_branch=created_branch,
+                created_branch_sha=created_branch_sha,
             )
 
         # Relaunch / Relocate mode
@@ -8584,7 +8877,7 @@ def _execute_reassociate(
         # Phase 1: read-only validation of all tasks & PR head proof
         for (tid, _), new_wt, meta in zip(tasks, new_wts, metas):
             mp = eff_state / f"{tid}.meta"
-            meta_raw_lines = _read_regular_bytes(mp).decode("utf-8", errors="replace").splitlines()
+            meta_raw_lines = _split_lf_lines(_read_regular_bytes(mp).decode("utf-8", errors="replace"))
             kind_count = sum(1 for ln in meta_raw_lines if ln.startswith("kind="))
             if kind_count > 1:
                 raise CustodyRefusal("slot-owner-claim", "multiple-kinds", f"task {tid} records more than one kind")
@@ -8917,7 +9210,7 @@ def _execute_reassociate(
                 meta_lines: list[str] = []
                 seen_branch = False
                 kept_priors: set[str] = set()
-                for ln in old_meta.decode("utf-8").splitlines():
+                for ln in _split_lf_lines(old_meta.decode("utf-8")):
                     if ln.startswith("worktree="):
                         meta_lines.append(f"worktree={item['new_wt']}")
                     elif ln.startswith("branch=") and item["set_branch"] and item["new_branch"]:
@@ -9081,18 +9374,23 @@ def _execute_rerecord_slot(
         finally:
             _symlink_lock_release(meta_lock_path, meta_owner_dir, acquired=True)
 
-    with _spawn_lock_guard(), _project_lock(eff_home, project, f"rerecord-slot {tid}", already_held=req.project_lock_held, wait=(not req.check_only)), _meta_lock_guard():
+    proj_lock_ctx = (
+        contextlib.nullcontext()
+        if req.check_only
+        else _project_lock(eff_home, project, f"rerecord-slot {tid}", already_held=req.project_lock_held, wait=False)
+    )
+    with _spawn_lock_guard(), proj_lock_ctx, _meta_lock_guard():
 
         rr_dir = eff_data / tid / "slot-rerecord"
 
         def block_sha(b: bytes) -> str:
-            blk = b"".join(ln for ln in b.splitlines(keepends=True) if ln.startswith((b"slot_base_sha=", b"slot_owned_path=")))
+            blk = b"".join(ln for ln in _split_lf_bytes(b) if ln.startswith((b"slot_base_sha=", b"slot_owned_path=")))
             return hashlib.sha256(blk).hexdigest()
 
         def read_audit_fields(apath: Path) -> dict[str, str]:
             out_f: dict[str, str] = {}
             text = _read_regular_bytes(apath).decode("utf-8")
-            for ln in text.splitlines():
+            for ln in _split_lf_lines(text):
                 if "=" in ln:
                     k, v = ln.split("=", 1)
                     out_f[k] = v
@@ -9101,7 +9399,7 @@ def _execute_rerecord_slot(
             return out_f
 
         def set_audit_result(apath: Path, new_res: str) -> None:
-            lines_a = apath.read_text(encoding="utf-8").splitlines()
+            lines_a = _split_lf_lines(apath.read_text(encoding="utf-8"))
             replaced = False
             new_lns: list[str] = []
             for ln in lines_a:
@@ -9209,7 +9507,7 @@ def _execute_rerecord_slot(
         # Step 4 & Proof 1: snapshot & prove shape
         prior_bytes = _read_regular_bytes(mp)
         prior_sha = hashlib.sha256(prior_bytes).hexdigest()
-        snap_lines = prior_bytes.decode("utf-8").splitlines()
+        snap_lines = _split_lf_lines(prior_bytes.decode("utf-8"))
         kind_vals = [ln[5:] for ln in snap_lines if ln.startswith("kind=")]
         if len(kind_vals) != 1 or kind_vals[0] not in ("ship", "scout"):
             raise _rerecord_refusal("not_ship_or_scout", f"record has kind={kind_vals!r}", changes_suffix)
@@ -9295,29 +9593,9 @@ def _execute_rerecord_slot(
                         if va != vb:
                             raise _rerecord_refusal("manifest_records_disagree", f"manifest records differ in {k}", changes_suffix)
             else:
-                try:
-                    durable, legacy = VernantGovernanceAdapter.slot_record_paths(project, copy)
-                except CustodyUnaskedError as exc:
-                    raise _rerecord_refusal("manifest_store_unknown", str(exc), changes_suffix) from exc
-                if re.fullmatch(r"[0-9a-f]{16}\.json", mpath.name):
-                    if not any(same_path(mpath.parent, stp.parent) for stp in (durable, legacy)):
-                        raise _rerecord_refusal("manifest_store_unknown", f"{manifest_ptr} outside stores", changes_suffix)
-                if os.path.lexists(durable) and not same_path(mpath, durable):
-                    raise _rerecord_refusal("manifest_shadowed", f"{manifest_ptr} is not durable {durable}", changes_suffix)
-                for other in (durable, legacy):
-                    if not os.path.lexists(other) or same_path(other, mpath):
-                        continue
-                    try:
-                        other_obj = json.loads(_read_regular_bytes(other).decode("utf-8"))
-                    except (OSError, ValueError) as exc:
-                        raise _rerecord_refusal("manifest_unreadable", str(exc), changes_suffix) from exc
-                    for k in ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths"):
-                        if k in manifest_obj and k in other_obj:
-                            va, vb = manifest_obj[k], other_obj[k]
-                            if k == "owned_paths" and isinstance(va, list) and isinstance(vb, list):
-                                va, vb = sorted(va), sorted(vb)
-                            if va != vb:
-                                raise _rerecord_refusal("manifest_records_disagree", f"manifest records differ in {k}", changes_suffix)
+                leg_code, leg_detail, _ = _validate_legacy_manifest_records(project, copy, manifest_ptr, want_obj=manifest_obj)
+                if leg_code != "ok":
+                    raise _rerecord_refusal(leg_code, leg_detail, changes_suffix)
 
         # Proof 5a: Manifest identity fields
         if manifest_obj.get("lifecycle_state") != "worktree_active":
@@ -9572,7 +9850,7 @@ def _execute_rerecord_slot(
         staged_block = f"slot_base_sha={new_base}\n" + "".join(f"slot_owned_path={s}\n" for s in new_scope_raw)
         staged_out: list[bytes] = []
         block_written = False
-        for raw_ln in prior_bytes.splitlines(keepends=True):
+        for raw_ln in _split_lf_bytes(prior_bytes):
             if raw_ln.startswith((b"slot_base_sha=", b"slot_owned_path=")):
                 if not block_written:
                     staged_out.append(staged_block.encode("utf-8"))
@@ -9581,8 +9859,8 @@ def _execute_rerecord_slot(
             staged_out.append(raw_ln)
         staged_bytes = b"".join(staged_out)
         if (
-            [ln for ln in staged_bytes.splitlines(keepends=True) if not ln.startswith((b"slot_base_sha=", b"slot_owned_path="))]
-            != [ln for ln in prior_bytes.splitlines(keepends=True) if not ln.startswith((b"slot_base_sha=", b"slot_owned_path="))]
+            [ln for ln in _split_lf_bytes(staged_bytes) if not ln.startswith((b"slot_base_sha=", b"slot_owned_path="))]
+            != [ln for ln in _split_lf_bytes(prior_bytes) if not ln.startswith((b"slot_base_sha=", b"slot_owned_path="))]
         ):
             raise _rerecord_refusal("adopt_precheck_failed", "staged record differs outside slot lines", changes_suffix)
         staged_sha = hashlib.sha256(staged_bytes).hexdigest()
@@ -10864,15 +11142,23 @@ def _emit_preservation_outcome(eff_home: Path, outcome: str, copy_str: str, task
 
 def _check_lock_launcher_live(pid: int, lock_file: Path) -> tuple[Literal["live", "gone", "unproved"], str]:
     """Fail-closed Vernant creation-lock launcher liveness check (mirrors teardown_lock_launcher_may_be_live)."""
-    ps_res = subprocess.run(["ps", "-p", str(pid), "-o", "pid="], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
-    if ps_res.returncode == 1 and not ps_res.stderr.strip():
+    unproved_msg = (
+        f"; ps could not show that it is gone, so the copy is kept: run this teardown again where ps can answer for pid {pid}; "
+        f"end that process only after you confirm pid {pid} is the launcher named by the lock (a pid can be reused)"
+    )
+    try:
+        ps_res = subprocess.run(["ps", "-p", str(pid), "-o", "pid="], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    except OSError:
+        return "unproved", unproved_msg
+    obs = ps_observation_state(pid, ps_res.returncode, ps_res.stdout, ps_res.stderr)
+    if obs == 1:
         return "gone", ""
-    if ps_res.returncode != 0 or ps_res.stdout.strip() != str(pid):
-        return (
-            "unproved",
-            f"; ps could not show that it is gone, so the copy is kept: run this teardown again where ps can answer for pid {pid}; end that process only after you confirm pid {pid} is the launcher named by the lock (a pid can be reused)",
-        )
-    et_res = subprocess.run(["ps", "-p", str(pid), "-o", "etime="], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    if obs != 0:
+        return "unproved", unproved_msg
+    try:
+        et_res = subprocess.run(["ps", "-p", str(pid), "-o", "etime="], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    except OSError:
+        return "live", ""
     if et_res.returncode != 0 or not et_res.stdout.strip():
         return "live", ""
     et_raw = "".join(et_res.stdout.split())
@@ -13261,9 +13547,9 @@ def _release_prepare(
                     raise CustodyRefusal(
                         "teardown-unlanded",
                         "removed-nested-copy-unlanded",
-                        f"REFUSED: task {tid}'s copy {wt_raw} is already removed and its branch {branch} is not landed.",
+                        f"REFUSED: task {tid}'s nested copy {wt_raw} is already removed and its branch is not landed; a pushed branch alone is not completion.",
                         remedy=lv.detail,
-                        raw_verbatim=f"REFUSED: task {tid}'s copy {wt_raw} is already removed and its branch {branch} is not landed.",
+                        raw_verbatim=f"REFUSED: task {tid}'s nested copy {wt_raw} is already removed and its branch is not landed; a pushed branch alone is not completion.",
                     )
                 if lv.method == "verified_bundle":
                     any_bundle_admitted = True
@@ -13280,6 +13566,13 @@ def _release_prepare(
                     recorded_pr_only = True
                 else:
                     fm_guard_event("teardown-unlanded", "deny", rule="landed-work", task=tid, home=eff_home, state_dir=eff_state)
+                    if enc_slot is not None and not (wt is not None and wt.is_dir()):
+                        raise CustodyRefusal(
+                            "teardown-unlanded",
+                            "removed-nested-copy-unlanded",
+                            f"REFUSED: task {tid}'s nested copy {wt_raw} is already removed and its branch is not landed; a pushed branch alone is not completion.",
+                            raw_verbatim=f"REFUSED: task {tid}'s nested copy {wt_raw} is already removed and its branch is not landed; a pushed branch alone is not completion.",
+                        )
                     raise CustodyRefusal(
                         "teardown-unlanded",
                         "no-worktree-unlanded",
@@ -14088,6 +14381,7 @@ def _release_prepare(
         "branch": branch,
         "route": route,
         "return_slot": str(return_slot) if return_slot else None,
+        "slot_existed_at_prepare": bool(return_slot is not None and return_slot.is_dir()),
         "enclosing_slot": str(enc_slot) if enc_slot else None,
         "lease_id": lease_id,
         "lease_holder": lease_holder,
@@ -15702,35 +15996,36 @@ def _release_finalize(
         else:
             slot_target = Path(return_slot_raw) if return_slot_raw else wt
             if return_slot_raw and (slot_target is None or not slot_target.is_dir()):
-                sf_gone = Path(return_slot_raw).parent.parent / "treehouse-state.json"
-                if sf_gone.is_file():
-                    with contextlib.suppress(ValueError):
-                        st_gone = parse_treehouse_state_strict(sf_gone)
-                        still = [r for r in _match_slot_rows(st_gone, Path(return_slot_raw)) if r.leased]
-                        if still:
-                            res_g = ports.treehouse.return_slot(
-                                Path(return_slot_raw),
-                                if_lease_holder=live_lease_holder or plan_obj.get("lease_holder"),
-                                if_lease_id=live_lease_id or plan_obj.get("lease_id"),
-                                cwd=proj,
-                            )
-                            if res_g.returncode != 0:
+                if plan_obj.get("slot_existed_at_prepare", True):
+                    sf_gone = Path(return_slot_raw).parent.parent / "treehouse-state.json"
+                    if sf_gone.is_file():
+                        with contextlib.suppress(ValueError):
+                            st_gone = parse_treehouse_state_strict(sf_gone)
+                            still = [r for r in _match_slot_rows(st_gone, Path(return_slot_raw)) if r.leased]
+                            if still:
+                                res_g = ports.treehouse.return_slot(
+                                    Path(return_slot_raw),
+                                    if_lease_holder=live_lease_holder or plan_obj.get("lease_holder"),
+                                    if_lease_id=live_lease_id or plan_obj.get("lease_id"),
+                                    cwd=proj,
+                                )
+                                if res_g.returncode != 0:
+                                    # fm-guard: copy-gone-before-slot-return
+                                    raise CustodyRefusal(
+                                        "copy-gone-before-slot-return",
+                                        "slot-dir-missing",
+                                        f"pool slot {return_slot_raw} is missing on disk and treehouse return failed",
+                                        exit_code=4,
+                                    )
+                                returned_slot_str = return_slot_raw
+                            else:
                                 # fm-guard: copy-gone-before-slot-return
                                 raise CustodyRefusal(
                                     "copy-gone-before-slot-return",
-                                    "slot-dir-missing",
-                                    f"pool slot {return_slot_raw} is missing on disk and treehouse return failed",
+                                    "slot-gone-unreturned",
+                                    f"pool slot {return_slot_raw} disappeared before slot return",
                                     exit_code=4,
                                 )
-                            returned_slot_str = return_slot_raw
-                        else:
-                            # fm-guard: copy-gone-before-slot-return
-                            raise CustodyRefusal(
-                                "copy-gone-before-slot-return",
-                                "slot-gone-unreturned",
-                                f"pool slot {return_slot_raw} disappeared before slot return",
-                                exit_code=4,
-                            )
             elif return_slot_raw and slot_target is not None and slot_target.is_dir():
                 if not held_copies and plan_obj.get("slot_custody") != "project" and not _slot_is_durably_leased(slot_target):
                     # fm-guard: pooled-copy-no-discard
@@ -17698,8 +17993,12 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
                         state_val = "corrupt"
                     reason = err_s
             home_p = Path(args.home) if args.home else None
+            st_ov = os.environ.get("FM_STATE_OVERRIDE")
+            st_p = Path(st_ov) if st_ov else None
             if lease_holder:
-                ownership, owner_home, owner_task, _ = parse_lease_holder(lease_holder, this_home=home_p, known_homes=known_homes)
+                ownership, owner_home, owner_task, _ = parse_lease_holder(
+                    lease_holder, this_home=home_p, known_homes=known_homes, this_state_dir=st_p
+                )
             lst, ltask, lhome = _read_legacy_slot_owner(canon)
             if lst == "unreadable":
                 ownership = "unverified"
@@ -18001,13 +18300,16 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
             pid_s = args.pid
             if not pid_s.isdigit() or int(pid_s) <= 0:
                 return 2
-            ps_res = subprocess.run(
-                ["ps", "-p", pid_s, "-o", "pid="],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            try:
+                ps_res = subprocess.run(
+                    ["ps", "-p", pid_s, "-o", "pid="],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            except OSError:
+                return 2
             return ps_observation_state(pid_s, ps_res.returncode, ps_res.stdout, ps_res.stderr)
         if cmd == "other-record":
             st_dir = Path(args.state_dir)

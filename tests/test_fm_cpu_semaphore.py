@@ -141,23 +141,22 @@ class TestCpuSemaphore(unittest.TestCase):
                     ):
                         pass
 
-                # dynamic=True refuses a request the pool cannot hold beside the inherited passes
+                # dynamic=True refuses a request the SAME pool cannot hold beside the inherited passes
                 with self.assertRaisesRegex(ValueError, "pool size"):
                     with acquire_passes(
-                        3, label="inner-unfit", pool_dir=other_pool, cpu_count=4, env=nested_env, dynamic=True
+                        3, label="inner-unfit", pool_dir=host_pool, cpu_count=4, env=nested_env, dynamic=True
                     ):
                         pass
                 with self.assertRaisesRegex(ValueError, "pool size"):
-                    start_guard(3, label="guard-unfit", pool_dir=other_pool, cpu_count=4, env=nested_env)
-                self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=4, env={}).held, 0)
+                    start_guard(3, label="guard-unfit", pool_dir=host_pool, cpu_count=4, env=nested_env)
 
-                # dynamic=True escalates cleanly to host slots
+                # dynamic=True escalates cleanly to a DIFFERENT pool even when inherited + passes > size
                 with acquire_passes(
-                    3, label="inner-escalated", pool_dir=other_pool, cpu_count=5, env=nested_env, dynamic=True
+                    3, label="inner-escalated", pool_dir=other_pool, cpu_count=4, env=nested_env, dynamic=True
                 ) as esc:
                     self.assertEqual(esc.source, "host")
                     self.assertEqual(esc.held, 3)
-                    self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=5, env={}).held, 3)
+                    self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=4, env={}).held, 3)
 
     def test_token_setup_failure_releases_acquired_passes(self) -> None:
         fault = {"FM_CPU_PASS_ALLOW_TEST_FIXTURE": "1", "FM_CPU_PASS_TEST_FAULT": "token-fail"}

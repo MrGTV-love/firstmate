@@ -299,9 +299,11 @@ SH
     tests/fm-fam-c.test.sh tests/fm-fam-d.test.sh tests/fm-fam-e.test.sh tests/fm-fam-f.test.sh 2>&1) \
     || fail "family batch run failed: $out"
   assert_contains "$out" "FM_TEST_SUMMARY total=4 failed=0" "family batch summary wrong"
-  for n in $(cat "$probe"/seen.*); do
+  while IFS= read -r n; do
+    n=${n//[[:space:]]/}
+    [ -n "$n" ] || continue
     [ "$n" -le "$peak" ] || peak=$n
-  done
+  done < <(cat "$probe"/seen.*)
   [ "$peak" -ge 1 ] && [ "$peak" -le 2 ] \
     || fail "family proven up to 2 workers ran $peak members at once"
 
