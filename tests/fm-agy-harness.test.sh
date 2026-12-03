@@ -152,8 +152,7 @@ test_agy_control_mechanics_are_the_verified_ones() {
   [ "$(fm_control_harness_family agy)" = agy ] || fail "agy must map to its own family"
   fm_control_harness_supports_kind agy scout || fail "agy must run scouts"
   fm_control_harness_supports_kind agy ship || fail "agy must run ships"
-  fm_control_harness_supports_kind agy secondmate \
-    && fail "agy must refuse secondmates" || true
+  fm_control_harness_supports_kind agy secondmate || fail "agy must run secondmates"
   [ "$(fm_control_interrupt_key agy)" = Escape ] || fail "agy must interrupt on Escape"
   [ "$(fm_control_interrupt_repeat agy)" = 1 ] || fail "agy must interrupt on a single press"
   [ -z "$(fm_control_interrupt_clear_key agy)" ] || fail "agy must need no clear key"
@@ -452,156 +451,8 @@ test_agy_trust_refuses_out_of_scope_paths() {
   pass "fm-agy-trust.sh: refuses every out-of-scope path and never rewrites a broken store"
 }
 
-# The fake tmux renders an agy-shaped screen that advances through
-# launched -> (trust dialog ->) busy as the real spawn drives it, so the launch
-# command, the pre-registration, the single Enter that answers a dialog, and
-# the readiness gate are exercised through their real code paths. Whether the
-# dialog renders is decided the way agy decides it: the pane path is looked up
-# in the trustedWorkspaces array of the store the spawn just wrote.
-# FM_FAKE_AGY_IGNORE_TRUST=1 models a vendor that stopped honouring the store;
-# FM_FAKE_AGY_ASSUME_TRUSTED=1 models a pane that never shows the dialog even
-# though firstmate could not register the path (a busy verdict with no proof
-# of where the turn runs);
-# FM_FAKE_AGY_RACE=1 models Herdr's native busy verdict rendering one capture
-# before the dialog paints; FM_FAKE_AGY_ANSWER=stuck models a dialog whose
-# answer never turns into a busy turn.
-make_agy_fakebin() {
-  local dir=$1 fakebin
-  fakebin=$(fm_fakebin "$dir")
-  cat > "$fakebin/tmux" <<'SH'
-#!/usr/bin/env bash
-set -u
-printf '%s\n' "$*" >> "$FM_FAKE_TMUX_CALL_LOG"
-state=$(cat "$FM_FAKE_AGY_STATE" 2>/dev/null || true)
-fake_screen() {
-  case "$state" in
-    dialog)
-      printf 'Accessing workspace:\n\n%s\n\nDo you trust the contents of this project?\n\nAntigravity CLI requires permission to read, edit, and execute files here.\n\n> Yes, I trust this folder\n  No, exit\n' "$FM_FAKE_PANE_PATH"
-      ;;
-    busy)
-      printf 'Generating...\n└ Tip: press f to see the full diff.\n\nesc to cancel                                Gemini 3.8 Flash · low\n'
-      ;;
-    racing)
-      printf 'esc to cancel                                Gemini 3.8 Flash · low\n'
-      printf 'dialog\n' > "$FM_FAKE_AGY_STATE"
-      ;;
-    *)
-      printf 'shell starting\n$ \n'
-      ;;
-  esac
-}
-fake_path_trusted() {
-  [ "${FM_FAKE_AGY_ASSUME_TRUSTED:-0}" = 1 ] && return 0
-  [ "${FM_FAKE_AGY_IGNORE_TRUST:-0}" = 1 ] && return 1
-  node -e 'const fs=require("node:fs");let j={};try{j=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));}catch(e){process.exit(1);}process.exit(Array.isArray(j.trustedWorkspaces)&&j.trustedWorkspaces.includes(process.argv[2])?0:1);' \
-    "$FM_FAKE_AGY_SETTINGS" "$FM_FAKE_PANE_PATH"
-}
-case "$*" in
-  *"#{pane_current_path}"*) printf '%s\n' "$FM_FAKE_PANE_PATH"; exit 0 ;;
-  *"#{cursor_y}"*) printf '1\n'; exit 0 ;;
-esac
-case "${1:-}" in
-  display-message) printf 'firstmate\n'; exit 0 ;;
-  list-windows) exit 0 ;;
-  has-session|new-session|new-window|kill-window) exit 0 ;;
-  send-keys)
-    literal=
-    prev=
-    for arg in "$@"; do
-      if [ "$prev" = -l ]; then literal=$arg; break; fi
-      prev=$arg
-    done
-    if [ -n "$literal" ]; then
-      case "$literal" in
-        ". '"*"'") staged=${literal#". '"}; staged=${staged%"'"}; [ ! -f "$staged" ] || literal=$(cat "$staged") ;;
-      esac
-      case "$literal" in
-        *--prompt-interactive*)
-          printf '%s\n' "$literal" >> "$FM_FAKE_LAUNCH_LOG"
-          printf 'launched\n' > "$FM_FAKE_AGY_STATE"
-          ;;
-      esac
-      exit 0
-    fi
-    case " $* " in
-      *' Enter '*)
-        case "$state" in
-          launched)
-            if fake_path_trusted; then
-              printf 'busy\n' > "$FM_FAKE_AGY_STATE"
-            elif [ "${FM_FAKE_AGY_RACE:-0}" = 1 ]; then
-              printf 'racing\n' > "$FM_FAKE_AGY_STATE"
-            else
-              printf 'dialog\n' > "$FM_FAKE_AGY_STATE"
-            fi
-            ;;
-          dialog)
-            if [ "${FM_FAKE_AGY_ANSWER:-works}" = works ]; then
-              printf 'busy\n' > "$FM_FAKE_AGY_STATE"
-            fi
-            ;;
-        esac
-        ;;
-    esac
-    exit 0
-    ;;
-  capture-pane) fake_screen; exit 0 ;;
-esac
-exit 0
-SH
-  chmod +x "$fakebin/tmux"
-  cat > "$fakebin/agy" <<'SH'
-#!/usr/bin/env bash
-set -u
-if [ "${1:-}" = models ]; then
-  if [ "${FM_FAKE_AGY_MODELS_FAIL:-0}" = 1 ]; then exit 3; fi
-  if [ "${FM_FAKE_AGY_MODELS_HANG:-0}" = 1 ]; then cat > /dev/null; sleep 30; exit 0; fi
-  printf 'gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n'
-  printf 'gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\n'
-  printf 'gemini-3.8-flash-low\tGemini 3.8 Flash (Low)\n'
-  exit 0
-fi
-echo "fake agy must never execute" >&2
-exit 9
-SH
-  chmod +x "$fakebin/agy"
-  fm_fake_exit0 "$fakebin" treehouse gh-axi gh
-  printf '%s\n' "$fakebin"
-}
-
-make_agy_spawn_case() {
-  local name=$1 id=$2 case_dir home proj wt fakebin
-  case_dir="$TMP_ROOT/$name"
-  home="$case_dir/home"
-  proj="$case_dir/project"
-  wt="$case_dir/wt"
-  fakebin=$(make_agy_fakebin "$case_dir/fake")
-  mkdir -p "$home/data/$id" "$home/projects" "$home/state" "$home/config"
-  cat > "$home/data/$id/brief.md" <<'EOF'
-# Task
-## Captain's intent
-Exercise Antigravity dispatch.
-
-## Firstmate spec
-Verify launch and delivery behavior.
-EOF
-  printf 'agy\n' > "$home/config/crew-harness"
-  mkdir -p "$home/.gemini/antigravity-cli"
-  printf '%s\n' '{"model":"Gemini 3.8 Flash (High)","trustedWorkspaces":["/home/someone/elsewhere"]}' \
-    > "$home/.gemini/antigravity-cli/settings.json"
-  fm_git_worktree "$proj" "$wt" "wt-$name"
-  touch "$home/state/.last-watcher-beat"
-  : > "$case_dir/launch.log"
-  : > "$case_dir/tmux-calls.log"
-  : > "$case_dir/agy.state"
-  printf '%s\n' "$case_dir|$home|$proj|$wt|$fakebin"
-}
-
-read_agy_spawn_record() {
-  IFS='|' read -r CASE_DIR HOME_DIR PROJ_DIR WT_DIR FAKEBIN_DIR <<EOF
-$1
-EOF
-}
+# shellcheck source=tests/fm-agy-harness-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-agy-harness-helpers.sh"
 
 # The spawn drives the real bin/fm-agy-trust.sh and the fake tmux's trust
 # lookup under this base PATH, and both read agy's settings store with node,
@@ -874,21 +725,38 @@ test_agy_missing_binary_refuses_before_pane_creation() {
   pass "fm-spawn: a missing agy executable refuses before pane creation"
 }
 
-test_agy_secondmate_is_refused() {
-  local id rec out rc
+test_agy_secondmate_launch_pre_trusts_home_and_records_meta() {
+  local id rec sm_home out rc store meta
   id="agy-secondmate-z6-$$"
-  rec=$(make_agy_spawn_case secondmate-refuse "$id")
+  rec=$(make_agy_spawn_case secondmate-launch "$id")
   read_agy_spawn_record "$rec"
+  sm_home="$CASE_DIR/sm-home"
+  mkdir -p "$sm_home/bin" "$sm_home/data" "$sm_home/state" "$sm_home/config" "$sm_home/projects"
+  : > "$sm_home/AGENTS.md"
+  printf '%s\n' "$id" > "$sm_home/.fm-secondmate-home"
+  printf '# Charter\n\nSecondmate charter for %s.\n' "$id" > "$sm_home/data/charter.md"
+  printf 'projects/\nstate/\ndata/\nconfig/\n.no-mistakes/\n' > "$sm_home/.gitignore"
+  git -C "$sm_home" init -q -b main
   rc=0
   out=$(HOME="$HOME_DIR" FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" \
     FM_STATE_OVERRIDE="$HOME_DIR/state" FM_DATA_OVERRIDE="$HOME_DIR/data" \
     FM_PROJECTS_OVERRIDE="$HOME_DIR/projects" FM_CONFIG_OVERRIDE="$HOME_DIR/config" \
-    FM_SPAWN_NO_GUARD=1 PATH="$FAKEBIN_DIR:$BASE_PATH" \
-    "$SPAWN" "$id" --secondmate agy 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "an agy secondmate spawn should be refused"
-  assert_contains "$out" "agy is a verified crewmate/scout adapter only" \
-    "agy secondmate refusal lacked its concrete reason"
-  pass "fm-spawn: agy cannot be launched as a secondmate"
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$sm_home" TMUX="fake,1,0" \
+    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" \
+    FM_FAKE_TMUX_CALL_LOG="$CASE_DIR/tmux-calls.log" \
+    FM_FAKE_AGY_STATE="$CASE_DIR/agy.state" \
+    FM_FAKE_AGY_SETTINGS="$HOME_DIR/.gemini/antigravity-cli/settings.json" \
+    FM_AGY_READY_POLLS=4 FM_AGY_POLL_INTERVAL=0 FM_AGY_MODELS_TIMEOUT=1 \
+    PATH="$FAKEBIN_DIR:$BASE_PATH" \
+    "$SPAWN" "$id" "$sm_home" --secondmate agy 2>&1) || rc=$?
+  expect_code 0 "$rc" "agy secondmate spawn should succeed ($out)"
+  store="$HOME_DIR/.gemini/antigravity-cli/settings.json"
+  assert_agy_trusted "$store" "$sm_home" "agy secondmate home was not pre-trusted"
+  meta="$HOME_DIR/state/$id.meta"
+  [ -f "$meta" ] || fail "agy secondmate spawn wrote no state/$id.meta"
+  grep -Fq 'kind=secondmate' "$meta" || fail "agy secondmate meta missing kind=secondmate"
+  grep -Fq 'harness=agy' "$meta" || fail "agy secondmate meta missing harness=agy"
+  pass "fm-spawn: agy secondmate pre-trusts the secondmate home and records kind=secondmate"
 }
 
 test_agy_spawn_arms_no_busy_wiring() {
@@ -1011,5 +879,5 @@ test_agy_unregistered_path_ignores_busy_until_the_dialog_is_answered
 test_agy_unregistered_path_without_a_dialog_fails_the_spawn
 test_agy_pre_trusted_path_that_never_turns_busy_fails_the_spawn
 test_agy_missing_binary_refuses_before_pane_creation
-test_agy_secondmate_is_refused
+test_agy_secondmate_launch_pre_trusts_home_and_records_meta
 test_agy_spawn_arms_no_busy_wiring

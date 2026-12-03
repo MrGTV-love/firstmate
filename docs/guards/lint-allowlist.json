@@ -121,16 +121,6 @@
       "text": "refuse() { echo \"error: refusing to pre-register agy trust: $1\" >&2; exit 1; }"
     },
     {
-      "id": "site:bin/fm-agy-trust.sh:25416bd2bc",
-      "rule": "S1",
-      "text": "[ -n \"$WT_REAL\" ] || refuse \"worktree '$WT_ARG' is not an accessible directory\""
-    },
-    {
-      "id": "site:bin/fm-agy-trust.sh:32457142e8",
-      "rule": "S1",
-      "text": "[ -n \"$PROJ_REAL\" ] || refuse \"project '$PROJ_ARG' is not an accessible directory\""
-    },
-    {
       "id": "site:bin/fm-agy-trust.sh:ed735e59d7",
       "rule": "S1",
       "text": "[ -n \"${HOME:-}\" ] || refuse \"HOME is not set, so agy's settings store cannot be located\""

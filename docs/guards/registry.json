@@ -2803,7 +2803,19 @@
         },
         {
           "file": "bin/fm-agy-trust.sh",
-          "match": "[ \"$WT_REAL\" != \"$HOME_REAL\" ] || refuse \"'$WT_REAL' is the home directory, not a task worktree\""
+          "match": "[ \"$WT_REAL\" != \"$HOME_REAL\" ] || refuse \"'$WT_REAL' is the home directory, not a $SCOPE_NOUN\""
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "[ \"$WT_REAL\" != / ] || refuse \"'/' is the filesystem root, not a $SCOPE_NOUN\""
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "[ -n \"$WT_REAL\" ] || refuse \"$SCOPE_NOUN '$WT_ARG' is not an accessible directory\""
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "[ -n \"$PROJ_REAL\" ] || refuse \"project '$PROJ_ARG' is not an accessible directory\""
         },
         {
           "file": "bin/fm-agy-trust.sh",
@@ -2973,6 +2985,50 @@
       "instrumented": false,
       "status": "active",
       "sites": [
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "*) refuse \"'$sub_dir' resolves to '$sub_dir_real', outside the home, so '$WT_REAL' is not a safe secondmate home\" ;;"
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "[ ! -L \"$SUB_MARKER\" ] || refuse \"'$SUB_MARKER' is a symlink; a seeded secondmate home carries the marker as a regular file\""
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "[ \"$SUB_MARKER_ID\" = \"$SUB_ID\" ] || refuse \"'$WT_REAL' is marked for secondmate '${SUB_MARKER_ID:-unknown}', not '$SUB_ID'\""
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "[ -O \"$SUB_MARKER\" ] || refuse \"'$SUB_MARKER' is not owned by this user\""
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "[ -d \"$WT_REAL/bin\" ] || refuse \"'$WT_REAL' has no bin/, so it is not a firstmate home\""
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "[ -d \"$sub_dir\" ] || refuse \"'$sub_dir' is not a directory, so '$WT_REAL' is not a seeded secondmate home\""
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "[ -f \"$SUB_MARKER\" ] || refuse \"'$WT_REAL' carries no .fm-secondmate-home marker, so it is not a seeded secondmate home\""
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "[ -f \"$WT_REAL/AGENTS.md\" ] || refuse \"'$WT_REAL' has no AGENTS.md, so it is not a firstmate home\""
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "[ -n \"$SUB_ID\" ] || refuse \"no secondmate id was supplied, so '$WT_REAL' cannot be matched against its seed marker\""
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "[ -n \"$sub_dir_real\" ] || refuse \"'$sub_dir' cannot be resolved\""
+        },
+        {
+          "file": "bin/fm-agy-trust.sh",
+          "match": "refuse \"'$sub_dir' is a broken symlink, so this home's $sub_dir_name directory cannot be shown to stay inside it\""
+        },
         {
           "file": "bin/fm-claude-trust.sh",
           "match": "*) refuse \"'$sub_dir' resolves to '$sub_dir_real', outside the home, so '$TARGET_REAL' is not a safe secondmate home\" ;;"
@@ -6876,7 +6932,12 @@
         },
         {
           "file": "bin/fm-arm-pretool-check.sh",
-          "match": "\"decision\":\"deny\""
+          "match": "\"decision\":\"deny\"",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-arm-pretool-check.sh",
+          "match": "jq -cn --arg r \"$DETAIL\" '{decision:\"deny\",reason:$r}'"
         },
         {
           "file": "bin/fm-arm-pretool-check.sh",

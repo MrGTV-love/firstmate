@@ -39,6 +39,8 @@ portable-serial	tests/fm-afk-pi-herdr-return-e2e.test.sh	1027
 portable-serial	tests/fm-afk-return.test.sh	65752
 portable-serial	tests/fm-agy-composer-live-e2e.test.sh	1036
 portable-serial	tests/fm-agy-harness.test.sh	82503
+portable-serial	tests/fm-agy-primary-live-e2e.test.sh	75
+portable-serial	tests/fm-agy-primary.test.sh	45000
 portable-serial	tests/fm-agy-signals-live-e2e.test.sh	911
 portable-serial	tests/fm-api-key-guard-lib.test.sh	2938
 portable-serial	tests/fm-ask-user-authority.test.sh	1093
@@ -436,6 +438,7 @@ portable-serial	tests/fm-worker-account-live-e2e.test.sh	3501
 portable-serial	tests/fm-worker-account.test.sh	231490
 portable-serial	tests/fm-write-confinement.test.sh	970
 portable-family-parallel	tests/fm-agy-harness.test.sh	90016
+portable-family-parallel	tests/fm-agy-primary.test.sh	45000
 portable-family-parallel	tests/fm-ask-user-authority.test.sh	1083
 portable-family-parallel	tests/fm-backlog-atomicity.test.sh	346382
 portable-family-parallel	tests/fm-backlog-handoff.test.sh	71664

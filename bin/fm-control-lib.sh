@@ -130,7 +130,7 @@ fm_control_omp_launch_check() {
   return 1
 }
 
-# Which task kinds an adapter is verified to run. muse, gemini, rovo, agy, and
+# Which task kinds an adapter is verified to run. muse, gemini, rovo, and
 # devin are crewmate/scout adapters only: none has a primary supervision
 # protocol, and bin/fm-spawn.sh refuses a --secondmate launch on any of them.
 # The control plane asks this BEFORE it stops anything, so an incompatible
@@ -140,7 +140,7 @@ fm_control_harness_supports_kind() {  # <harness> <kind>
   local harness=${1-} kind=${2-}
   fm_control_harness_supported "$harness" || return 1
   case "$harness" in
-    muse|gemini|rovo|agy|devin) [ "$kind" != secondmate ] || return 1 ;;
+    muse|gemini|rovo|devin) [ "$kind" != secondmate ] || return 1 ;;
   esac
   return 0
 }

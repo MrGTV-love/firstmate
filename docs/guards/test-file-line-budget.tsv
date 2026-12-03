@@ -1,7 +1,6 @@
 # Grandfathered test-file line ceilings (>1000 lines). Burn-down ratchet: files may shrink, never grow.
 tests/fm-afk-launch.test.sh	1787
 tests/fm-afk-return.test.sh	1391
-tests/fm-agy-harness.test.sh	1015
 tests/fm-backend-cmux.test.sh	1203
 tests/fm-backend-herdr-presentation-e2e.test.sh	1733
 tests/fm-backend-herdr.test.sh	6823

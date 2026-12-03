@@ -2,6 +2,7 @@
 # Add new tests for this family here instead of editing bin/fm-test-run.sh.
 fm-afk-pi-herdr-return-e2e.test.sh
 fm-agy-composer-live-e2e.test.sh
+fm-agy-primary-live-e2e.test.sh
 fm-agy-signals-live-e2e.test.sh
 fm-bearings-board-lavish-live-e2e.test.sh
 fm-calm-claude-mod-live-e2e.test.sh
