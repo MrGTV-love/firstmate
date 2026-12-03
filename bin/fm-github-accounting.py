@@ -406,14 +406,15 @@ def words(command):
     return command.split()
 
 
-def first_token(label):
-    return next(iter(words(label)), "")
+def split_label(value):
+    parts = words(value)
+    return (Path(parts[0]).name if parts else ""), max(len(parts) - 1, 0)
 
 
 def executable(argv):
     if not argv:
         return "", [], None
-    name = first_token(Path(argv[0]).name)
+    name, _extra = split_label(argv[0])
     flags, script = [], None
     allowed = NO_VALUE_FLAGS.get(re.sub(r"[\d.]+$", "", name.lower()))
     if allowed is not None:
@@ -422,7 +423,7 @@ def executable(argv):
                 flags.append(word)
                 continue
             if not word.startswith("-"):
-                script = first_token(Path(word).name)
+                script, _extra = split_label(word)
             break
     return name, flags, script
 
@@ -432,12 +433,17 @@ def safe_argv(argv):
     name, flags, script = executable(argv)
     if not name:
         return []
-    result = [name, *["[REDACTED]"] * len(words(Path(argv[0]).name)[1:]), *flags]
+    name_extra = split_label(argv[0])[1]
+    if name_extra:
+        return [name, *["[REDACTED]"] * (name_extra + len(argv) - 1)]
+    result = [name, *flags]
     start = 1 + len(flags)
+    script_extra = 0
     if script:
-        result += [script, *["[REDACTED]"] * len(words(Path(argv[start]).name)[1:])]
+        script_extra = split_label(argv[start])[1]
+        result += [script, *["[REDACTED]"] * script_extra]
         start += 1
-    command_prefix = (script or name) in ("gh", "gh-axi")
+    command_prefix = not script_extra and (script or name) in ("gh", "gh-axi")
     for word in argv[start:]:
         if command_prefix and word in COMMANDS:
             result.append(word)

@@ -1384,6 +1384,11 @@ g["run"](g["private_root"](),duration=60.0,process_source=source)
         self.assertEqual(safe_argv(["worker private-job-name"]), ["worker", "[REDACTED]"])
         self.assertEqual(safe_argv(["/bin/bash", "/fixture/private job.sh", "x"]),
                          ["bash", "private", "[REDACTED]", "[REDACTED]"])
+        self.assertEqual(safe_argv(["worker private/secret", "pr"]), ["worker", "[REDACTED]", "[REDACTED]"])
+        self.assertEqual(safe_argv(["python3", "dir/foo bar/secret.py", "x"]),
+                         ["python3", "foo", "[REDACTED]", "[REDACTED]"])
+        self.assertEqual(safe_argv(["bash", "/fixture/gh private/secret", "pr"]),
+                         ["bash", "gh", "[REDACTED]", "[REDACTED]"])
 
     def test_ps_selection_follows_changes_inside_an_unchanged_path(self):
         import runpy
@@ -1395,6 +1400,22 @@ g["run"](g["private_root"](),duration=60.0,process_source=source)
         self.assertFalse(checker(path_env))
         (self.fakebin / "ps").unlink()
         self.assertTrue(checker(path_env))
+        self.tool("ps", "exit 0\n")
+        (self.fakebin / "ps").chmod(0o600)
+        self.assertTrue(checker(path_env))
+        (self.fakebin / "ps").chmod(0o700)
+        self.assertFalse(checker(path_env))
+        (self.fakebin / "ps").chmod(0o600)
+        self.assertTrue(checker(path_env))
+        (self.fakebin / "ps").unlink()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.fakebin)
+        relative = os.pathsep + "/bin"
+        self.assertTrue(checker(relative))
+        self.tool("ps", "exit 0\n")
+        self.assertFalse(checker(relative))
+        (self.fakebin / "ps").unlink()
+        self.assertTrue(checker(relative))
 
     def swap_in_until_loaded(self, helper):
         original = helper.read_bytes()
