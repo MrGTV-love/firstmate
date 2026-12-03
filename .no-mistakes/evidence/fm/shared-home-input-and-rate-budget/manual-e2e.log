@@ -1,0 +1,37 @@
+## refresh
+rc=0
+  /tmp/fmhome.vAa8Gh/state:
+  total 16
+  drwxr-xr-x@ 5 charlesabrooker  wheel  160 Dec  2 21:53 .
+  drwx------@ 6 charlesabrooker  wheel  192 Dec  2 21:53 ..
+  -rw-------@ 1 charlesabrooker  wheel  233 Dec  2 21:53 .home-input.json
+  drwx------@ 2 charlesabrooker  wheel   64 Dec  2 21:53 .home-summary-stage
+  -rw-------@ 1 charlesabrooker  wheel  980 Dec  2 21:53 home-summary.json
+  
+  /tmp/fmhome.vAa8Gh/state/.home-summary-stage:
+  total 0
+  drwx------@ 2 charlesabrooker  wheel   64 Dec  2 21:53 .
+  drwxr-xr-x@ 5 charlesabrooker  wheel  160 Dec  2 21:53 ..
+600 /tmp/fmhome.vAa8Gh/state/.home-input.json
+700 /tmp/fmhome.vAa8Gh/state/.home-summary-stage
+{"schema":"fm-fleet-home-input.v1","generated_epoch":1796270037,"keys":["backlog","fm_home","generated_epoch","schema","tasks"]}
+## heartbeat (cached expected)
+{"home_input_source":"cached","home_input_generated_epoch":1796270037}
+## --json (no field expected)
+{"has":false}
+## stale via MAX_AGE=0 after sleep
+{"home_input_source":"fresh"}
+## malformed nested blocker
+{"home_input_source":"fresh"}
+## symlink cache
+{"home_input_source":"fresh"}
+## emit flag misuse
+rc=2
+## emit to missing parent
+mktemp: mkstemp failed on /tmp/fmhome.vAa8Gh/nope/f.json.KiGETA: No such file or directory
+fm-fleet-snapshot: emit home input failed
+"fm-secondmate-home-summary.v1"
+rc=
+## dash path
+rc=0
+-dash.json

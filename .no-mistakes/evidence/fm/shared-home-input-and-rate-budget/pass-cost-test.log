@@ -1,0 +1,4 @@
+ok - a quiet pass grows in step with its task records (1171 events with 10, 2552 with 25, 3932 with 40; bend -1, limit 110; the control pass bends 225)
+ok - a quiet pass costs 251 events with no task record (budget 369) and 2552 with 25 (budget 2920)
+ok - reported quiet-home process-start rates on Darwin (55.99/s quiet [954 in 17.04s: B=6,S=588,X=360,sleep=2,py=2], 99.12/s control [1688 in 17.03s: B=14,S=1067,X=607,sleep=3,py=11]; Linux budget <= 120/s enforced on Linux)
+bash tests/fm-watch-pass-cost.test.sh  67.93s user 151.73s system 76% cpu 4:48.48 total

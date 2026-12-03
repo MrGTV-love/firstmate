@@ -1,0 +1,12 @@
+ok - parent cancellation fences both acquisition paths after validation
+ok - reclaim waits for publication, accounting, and release critical sections
+ok - three acquired failures escalate and release despite blocked logging
+ok - a refresh never re-creates a removed state directory
+ok - fm-wake-lib.sh FM_WAKE_REQUIRE_EXISTING_STATE=1 prevents state resurrection and preserves existing-state callers
+ok - mid-startup state disappearance cannot resurrect a removed home or state directory
+ok - detached refresh never re-creates a removed state directory
+ok - SIGKILL staging sweep stays inside the private stage directory and trips sensitivity control
+ok - shared home-input producer avoids snapshot forks on heartbeat and falls back safely on all invalid/bypass paths
+ok - fm_posix_python exports PATH-keyed cache across child shells and invalidates on PATH changes
+ok - refresh publishes the summary when only the home-input write fails and refuses bad targets
+bash tests/fm-home-summary-refresh-ownership.test.sh  31.21s user 66.92s system 62% cpu 2:37.29 total
