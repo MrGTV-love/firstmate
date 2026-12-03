@@ -1,0 +1,20 @@
+== B. a real orphaned process stuck mid-exit beside a live attempt
+   ps: 61155     1 ?Es  (python3.13)
+   [BASE] fm-cpu-pass: pipeline-start waiting: unknown: process 61155 could be run x's attempt and its memory is not joined; counted=1 priority=other (a decision waits until every fact reads) checkout=/Users/charlesabrooker/tmp/fmlive.awt4Ov/base pool=/Users/charlesabrooker/tmp/fmlive.awt4Ov/b-BASE/pool start_repo=unknown start_branch=unknown
+   orphan after decision: stat=?Es
+   x record held: [True]
+   ps: 75666     1 ?Es  (python3.13)
+   [new] fm-cpu-pass: pipeline-start admitted: counted=1 projected=249255690 budget=37607653376 available=37369135104 held=238518272 reservation=10737418 active_term=10737418 slack=10737418 runs_measured=4 readings_measured=0 reserved=[x:launched:238518272] holding_only=[y:ci-waiting:0:unseen] counted_runs=[y:0] base_need=none base_budget=none priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z1EVB67ZHK7476W6H4Y3TS pool=/Users/charlesabrooker/tmp/fmlive.awt4Ov/b-new/pool start_repo=unknown start_branch=unknown
+   orphan after decision: stat=?Es
+   x record held: [True]
+== C. the agent itself stuck mid-exit: its attempt is not charged and ends, though the kernel still lists it
+   [new, agent alive (control)] fm-cpu-pass: pipeline-start waiting: counted=1 projected=44740198400 budget=33620852736 available=33553760256 held=67092480 reservation=22345310208 active_term=22345310208 slack=22345310208 runs_measured=4 readings_measured=0 reserved=[x:launched:22394888192] holding_only=[y:ci-waiting:0:unseen] counted_runs=[y:0] base_need=none base_budget=none priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z1EVB67ZHK7476W6H4Y3TS pool=/Users/charlesabrooker/tmp/fmlive.awt4Ov/c/pool start_repo=unknown start_branch=unknown
+   agent stat=?E gate running=True
+   [BASE, agent mid-exit] fm-cpu-pass: pipeline-start waiting: counted=1 projected=44740198400 budget=36556783616 available=36507205632 held=49577984 reservation=22345310208 active_term=22345310208 slack=22345310208 runs_measured=4 readings_measured=0 reserved=[x:launched:22394888192] holding_only=[y:ci-waiting:0:unseen] counted_runs=[y:0] base_need=none base_budget=none priority=other checkout=/Users/charlesabrooker/tmp/fmlive.awt4Ov/base pool=/Users/charlesabrooker/tmp/fmlive.awt4Ov/c/pool start_repo=unknown start_branch=unknown
+   [new, agent mid-exit] fm-cpu-pass: pipeline-start admitted: counted=1 projected=22345310208 budget=36028727296 available=36028727296 held=0 reservation=22345310208 active_term=22345310208 slack=22345310208 runs_measured=4 readings_measured=0 reserved=[none] holding_only=[y:ci-waiting:0:unseen] counted_runs=[y:0] base_need=none base_budget=none priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z1EVB67ZHK7476W6H4Y3TS pool=/Users/charlesabrooker/tmp/fmlive.awt4Ov/c/pool start_repo=unknown start_branch=unknown
+   read-only judge of x now: agent=79894 proven=[] reason=process 2629 could be its (its coalition unknown)
+   members=[] t0=1796341344304453
+   [new again, agent mid-exit] fm-cpu-pass: pipeline-start admitted: counted=1 projected=22345310208 budget=36043833344 available=36043833344 held=0 reservation=22345310208 active_term=22345310208 slack=22345310208 runs_measured=4 readings_measured=0 reserved=[none] holding_only=[y:ci-waiting:0:unseen] counted_runs=[y:0] base_need=none base_budget=none priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z1EVB67ZHK7476W6H4Y3TS pool=/Users/charlesabrooker/tmp/fmlive.awt4Ov/c/pool start_repo=unknown start_branch=unknown
+   after admission: agent stat=?E record ended_us=[1796341360088527]
+   gate rc after the pty drained: 0
+ALL OK: midexit_orphan midexit_agent

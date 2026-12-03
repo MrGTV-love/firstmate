@@ -1,0 +1,14 @@
+
+=== S2 live agent keeps full charge; after it exits the queued start admits by itself
+(A is set equal to R, since a visible live agent is charged the larger of its memory and A)
+available=36.3 GiB; R=16.3 S=27.2: a start fits beside nothing and not beside one live attempt
+  [NEW engine] while-agent-lives -> waiting
+    fm-cpu-pass: pipeline-start waiting: counted=0 projected=46806348595 budget=38999162880 available=38999162880 held=0 reservation=17552380723 active_term=17552380723 slack=29253967872 runs_measured=13 readings_measured=1 reserved=[x:launched:17552380723] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other start_repo=unknown start_branch=unknown
+    queued: fm-cpu-pass: pipeline-start waiting: counted=0 projected=46806348595 budget=38998540288 available=38998540288 held=0 reservation=17552380723 active_term=17552380723 slack=29253967872 runs_measured=13 readings_measured=1 reserved=[x:launched:17552380723] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other start_repo=unknown start_branch=unknown
+    queued: fm-cpu-pass: pipeline-start admitted: counted=0 projected=29253967872 budget=37329027072 available=37329027072 held=0 reservation=17552380723 active_term=17552380723 slack=29253967872 runs_measured=13 readings_measured=1 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other start_repo=unknown start_branch=unknown
+agent exited -> queued start admitted by itself; orphan 93169 still alive and unsignalled; record still held
+=== S2 live agent keeps full charge; after it exits the queued start admits by itself: pass
+
+{
+ "S2 live agent keeps full charge; after it exits the queued start admits by itself": "pass"
+}

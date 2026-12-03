@@ -1,0 +1,14 @@
+
+=== S5 live attempt still waits on an unjoinable running process; leftover does not
+live agent of run x; running setuid orphan: 43409     1 S      6672 top
+  [NEW engine] new-start-agent-alive -> waiting
+    fm-cpu-pass: pipeline-start waiting: unknown: process 43409 could be run x's attempt and its memory is not joined; counted=0 priority=other (a decision waits until every fact reads) start_repo=unknown start_branch=unknown
+  [NEW engine] new-start-agent-gone -> admitted
+    fm-cpu-pass: pipeline-start admitted: counted=0 projected=8589934592 budget=40252882944 available=40252882944 held=0 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other start_repo=unknown start_branch=unknown
+orphan still running, record still held: 43409     1 S      6832 top
+orphan ended by itself: True
+=== S5 live attempt still waits on an unjoinable running process; leftover does not: pass
+
+{
+ "S5 live attempt still waits on an unjoinable running process; leftover does not": "pass"
+}

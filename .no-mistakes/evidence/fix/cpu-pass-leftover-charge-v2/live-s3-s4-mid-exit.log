@@ -1,0 +1,17 @@
+=== S3 real orphan shell stuck mid-exit beside a live attempt
+live agent of run x; real orphan shell stuck mid-exit: 88255     1 ?Es       0 (python3.13)
+  [BASE engine] base-start -> waiting
+    fm-cpu-pass: pipeline-start waiting: unknown: process 88255 could be run x's attempt and its memory is not joined; counted=0 priority=other (a decision waits until every fact reads) start_repo=unknown start_branch=unknown
+  [NEW engine] new-start -> admitted
+    fm-cpu-pass: pipeline-start admitted: counted=0 projected=9663676416 budget=37901533184 available=37901533184 held=0 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[x:launched:1073741824] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other start_repo=unknown start_branch=unknown
+mid-exit process still present afterwards: 88255     1 ?Es       0 (python3.13)
+=== S3 real orphan shell stuck mid-exit beside a live attempt: pass
+
+=== S4 attempt agent itself stuck mid-exit
+the attempt's own agent stuck mid-exit: 71447 70870 ?Es       0 (python3.13) ; gate still waiting on it: True
+  [BASE engine] base-start -> waiting
+    fm-cpu-pass: pipeline-start waiting: counted=0 projected=47158296576 budget=36739710976 available=36739710976 held=0 reservation=17684361216 active_term=1073741824 slack=29473935360 runs_measured=13 readings_measured=1 reserved=[x:launched:17684361216:unseen] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other start_repo=unknown start_branch=unknown
+  [NEW engine] new-start -> admitted
+    fm-cpu-pass: pipeline-start admitted: counted=0 projected=29473935360 budget=35966451712 available=35966451712 held=0 reservation=17684361216 active_term=1073741824 slack=29473935360 runs_measured=13 readings_measured=1 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other start_repo=unknown start_branch=unknown
+record ended_us='removed' (nothing but the exiting agent remains); process still present: 71447 70870 ?Es       0 (python3.13)
+=== S4 attempt agent itself stuck mid-exit: pass

@@ -1,0 +1,5 @@
+== D. no measured record (count fallback): leftovers take no start slot
+   cpus=18 fallback limit=6 leftover attempts=7
+   [BASE] fm-cpu-pass: pipeline-start waiting: counted=1 limit=6 basis=fallback launched=1 pending=0 starts=8 priority=other checkout=/Users/charlesabrooker/tmp/fmlive.awt4Ov/base pool=/Users/charlesabrooker/tmp/fmlive.awt4Ov/d/pool start_repo=unknown start_branch=unknown
+   [new] fm-cpu-pass: pipeline-start admitted: counted=1 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z1EVB67ZHK7476W6H4Y3TS pool=/Users/charlesabrooker/tmp/fmlive.awt4Ov/d/pool start_repo=unknown start_branch=unknown
+ALL OK: fallback

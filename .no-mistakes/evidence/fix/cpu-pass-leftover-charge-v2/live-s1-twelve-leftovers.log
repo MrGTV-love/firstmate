@@ -1,0 +1,17 @@
+
+=== S1 twelve leftover orphans: base gate waits, new gate admits, nothing signalled
+host available=35.5 GiB; R=3 S=8 A=3.2 GiB (twelve charged leftovers cannot fit; none charged fits)
+12 real launch-gate attempts each exited, leaving a live ~30 MiB orphan
+orphans total RSS=426 MiB; first: 53427     1 Ss    36352 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+  [BASE engine] base-start -> waiting
+    fm-cpu-pass: pipeline-start waiting: counted=0 projected=49861718828 budget=36366663680 available=36366663680 held=0 reservation=3221225472 active_term=3439315353 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[left00:launched:3439315353,left01:launched:3439315353,left02:launched:3439315353,left03:launched:3439315353,left04:launched:3439315353,left05:launched:3439315353,left06:launched:3439315353,left07:launched:3439315353,left08:launched:3439315353,left09:launched:3439315353,left10:launched:3439315353,left11:launched:3439315353] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other start_repo=unknown start_branch=unknown
+  [NEW engine] new-start -> admitted
+    fm-cpu-pass: pipeline-start admitted: counted=0 projected=8589934592 budget=37955633152 available=37955633152 held=0 reservation=3221225472 active_term=3439315353 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other start_repo=unknown start_branch=unknown
+after both decisions: 12/12 orphans alive, 0 signals recorded by them, 12/12 attempt records still held
+  [NEW engine] after-exit -> admitted
+    fm-cpu-pass: pipeline-start admitted: counted=0 projected=8589934592 budget=38008700928 available=38008700928 held=0 reservation=3221225472 active_term=3439315353 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other start_repo=unknown start_branch=unknown
+=== S1 twelve leftover orphans: base gate waits, new gate admits, nothing signalled: pass
+
+{
+ "S1 twelve leftover orphans: base gate waits, new gate admits, nothing signalled": "pass"
+}
