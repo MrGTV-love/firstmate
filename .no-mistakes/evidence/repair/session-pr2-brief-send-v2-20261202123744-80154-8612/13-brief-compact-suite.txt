@@ -1,0 +1,10 @@
+ok - ship and scout scaffolds stay < 4 KB on disk while rendering the complete worker contract
+ok - a promoted scout's drive guidance follows the launch-time wait-no-turns setting
+ok - compact detection follows the Setup format line, not authored Markdown or line endings
+ok - the render reads metadata only from unfenced Setup and keeps authored task and Setup text
+ok - the render resolves relative brief, home, and override paths, keeps legacy bytes, and fails when the brief cannot be read
+ok - fm-spawn enforces 4096-byte default and 8192-byte --high-stakes-brief ceilings on fresh compact briefs
+ok - the render refuses a compact brief whose Setup kind, mode, forge, shape, branch, Herdr lifecycle, or promoted ship contract shape is missing or invalid
+ok - fm-spawn admits a compact brief on the same unfenced Setup metadata the render reads and refuses a kind mismatch
+ok - fm-brief.sh refuses --upstream-consent on a local-only brief
+ok - fm-spawn --relaunch and fm-control relaunch: a compact brief must still record the base branch the task was admitted on, checked before the worker stops

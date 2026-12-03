@@ -1,0 +1,90 @@
+=== wait=off --mode no-mistakes: size on disk old=32433 new=2711 rendered=31273
+22a23,25
+> Delivery contract: mode=no-mistakes
+> Ship branch: fm/s1
+> Herdr lifecycle: disabled
+71d73
+< 
+=== wait=off --mode direct-PR: size on disk old=21557 new=2709 rendered=20867
+22a23,25
+> Delivery contract: mode=direct-PR
+> Ship branch: fm/s2
+> Herdr lifecycle: disabled
+70d72
+< 
+=== wait=off --mode local-only: size on disk old=18169 new=2710 rendered=17480
+22a23,25
+> Delivery contract: mode=local-only
+> Ship branch: fm/s3
+> Herdr lifecycle: disabled
+70d72
+< 
+=== wait=off --scout: size on disk old=17830 new=2725 rendered=17043
+23a24
+> Herdr lifecycle: disabled
+60d60
+< 
+=== wait=off --mode direct-PR --herdr-lab: size on disk old=23818 new=2345 rendered=23045
+40a41,43
+> Delivery contract: mode=direct-PR
+> Ship branch: fm/s5
+> Herdr lifecycle: enabled
+88d90
+< 
+=== wait=off --mode no-mistakes --base-branch release/1: size on disk old=32746 new=2743 rendered=31586
+23a24,26
+> Delivery contract: mode=no-mistakes
+> Ship branch: fm/s6
+> Herdr lifecycle: disabled
+72d74
+< 
+=== wait=off --scout --herdr-lab: size on disk old=20091 new=2361 rendered=19221
+41a42
+> Herdr lifecycle: enabled
+78d78
+< 
+=== wait=on --mode no-mistakes: size on disk old=35130 new=2711 rendered=33970
+22a23,25
+> Delivery contract: mode=no-mistakes
+> Ship branch: fm/s1
+> Herdr lifecycle: disabled
+71d73
+< 
+=== wait=on --mode direct-PR: size on disk old=24231 new=2709 rendered=23541
+22a23,25
+> Delivery contract: mode=direct-PR
+> Ship branch: fm/s2
+> Herdr lifecycle: disabled
+70d72
+< 
+=== wait=on --mode local-only: size on disk old=20843 new=2710 rendered=20154
+22a23,25
+> Delivery contract: mode=local-only
+> Ship branch: fm/s3
+> Herdr lifecycle: disabled
+70d72
+< 
+=== wait=on --scout: size on disk old=20504 new=2725 rendered=19717
+23a24
+> Herdr lifecycle: disabled
+60d60
+< 
+=== wait=on --mode direct-PR --herdr-lab: size on disk old=26492 new=2345 rendered=25719
+40a41,43
+> Delivery contract: mode=direct-PR
+> Ship branch: fm/s5
+> Herdr lifecycle: enabled
+88d90
+< 
+=== wait=on --mode no-mistakes --base-branch release/1: size on disk old=35443 new=2743 rendered=34283
+23a24,26
+> Delivery contract: mode=no-mistakes
+> Ship branch: fm/s6
+> Herdr lifecycle: disabled
+72d74
+< 
+=== wait=on --scout --herdr-lab: size on disk old=22765 new=2361 rendered=21895
+41a42
+> Herdr lifecycle: enabled
+78d78
+< 

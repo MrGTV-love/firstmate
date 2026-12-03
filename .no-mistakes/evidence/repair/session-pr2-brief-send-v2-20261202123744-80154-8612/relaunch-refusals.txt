@@ -1,0 +1,15 @@
+== fm-control relaunch with brief defect: two-setup
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.ia65Vb
+error: /Users/charlesabrooker/tmp/fm-relaunch-brief.H1r4p4 is a compact brief with 2 unfenced '# Setup' sections; it must have exactly one, so re-scaffold it with bin/fm-brief.sh
+error: task big1 was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped
+fm-big1 pid=60591 cmd=sleep
+== fm-control relaunch with brief defect: mode
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.ia65Vb
+error: delivery mismatch for big1: the brief says mode=direct-PR but task big1 records mode=local-only
+error: task big1 was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped
+fm-big1 pid=60591 cmd=sleep
+== fm-control relaunch with brief defect: kind
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.ia65Vb
+error: /Users/charlesabrooker/tmp/fm-relaunch-brief.SAx2ki is a compact brief whose # Setup must carry exactly one kind line - 'Delivery contract: mode=<mode>' for a ship or 'This is a SCOUT task: the deliverable is a written report, not a PR.' for a scout (found 1 and 1); re-scaffold it with bin/fm-brief.sh
+error: task big1 was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped
+fm-big1 pid=60591 cmd=sleep

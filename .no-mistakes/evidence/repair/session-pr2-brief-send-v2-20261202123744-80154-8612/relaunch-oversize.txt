@@ -1,0 +1,6 @@
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WMJ6XV2W9W01D34VBKQBAN/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+notice: big1 ships mode=local-only while the standing posture for fm-lab-proj is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+skill selection for big1: undelivered - raw launch command has no supported brief transport
+confinement audit: harness=sleep write_confinement=unconfined-macos-sleep
+spawned big1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-big1 worktree=/Users/charlesabrooker/.treehouse/fm-lab-proj-b8749a/1/fm-lab-proj

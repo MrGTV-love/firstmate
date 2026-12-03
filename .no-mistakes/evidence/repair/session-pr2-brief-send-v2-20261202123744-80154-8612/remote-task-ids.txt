@@ -1,0 +1,13 @@
+$ task-ids (seeded home)
+task-alpha
+task-beta
+task-gamma
+task-delta.
+#end-of-task-ids
+rc=0
+$ task-ids (no state dir)
+error: remote secondmate home has no state directory
+rc=1
+AGENTS.md
+bin
+data

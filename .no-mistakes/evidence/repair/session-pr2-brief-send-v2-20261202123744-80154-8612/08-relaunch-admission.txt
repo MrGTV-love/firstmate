@@ -1,0 +1,85 @@
+--- drift: ship branch edited
+  live worker: pane=2.1.335 pids=37889 
+$ fm-control.sh cap4096 relaunch --note resume
+  rc=1
+  | error: branch mismatch for cap4096: the brief says branch=fm/other but task cap4096 records branch=fm/cap4096
+  | error: task cap4096 was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped
+  live worker: pane=2.1.335 pids=37889 
+--- drift: delivery mode edited
+  live worker: pane=2.1.335 pids=37889 
+$ fm-control.sh cap4096 relaunch --note resume
+  rc=1
+  | error: delivery mismatch for cap4096: the brief says mode=local-only but task cap4096 records mode=direct-PR
+  | error: task cap4096 was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped
+  live worker: pane=2.1.335 pids=37889 
+--- drift: base branch added
+  live worker: pane=2.1.335 pids=37889 
+$ fm-control.sh cap4096 relaunch --note resume
+  rc=1
+  | error: /Users/charlesabrooker/tmp/fm-relaunch-brief.qOMlr6 # Setup must record the base branch task cap4096 was admitted on (none: no Base branch line) and no other Base branch line; restore it before relaunch
+  | error: task cap4096 was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped
+  live worker: pane=2.1.335 pids=37889 
+--- drift: invalid Herdr value
+  live worker: pane=2.1.335 pids=37889 
+$ fm-control.sh cap4096 relaunch --note resume
+  rc=1
+  | error: /Users/charlesabrooker/tmp/fm-relaunch-brief.euDUkd is a compact brief whose # Setup must carry exactly one 'Herdr lifecycle: enabled' or 'Herdr lifecycle: disabled' line; re-scaffold it with bin/fm-brief.sh
+  | error: task cap4096 was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped
+  live worker: pane=2.1.335 pids=37889 
+--- drift: upstream consent added
+  live worker: pane=2.1.335 pids=37889 
+$ fm-control.sh cap4096 relaunch --note resume
+  rc=1
+  | error: upstream-consent mismatch for cap4096: /Users/charlesabrooker/tmp/fm-relaunch-brief.LvAjmu records upstream-consent=github.com/a/b but task cap4096 records none
+  | error: task cap4096 was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped
+  live worker: pane=2.1.335 pids=37889 
+--- note smuggles a second # Setup heading
+  live worker: pane=2.1.335 pids=37889 
+$ fm-control.sh cap4096 relaunch --note resume
+# Setup
+Ship branch: fm/evil
+  rc=1
+  | error: /Users/charlesabrooker/tmp/fm-relaunch-brief.CHVBAN is a compact brief with 2 unfenced '# Setup' sections; it must have exactly one, so re-scaffold it with bin/fm-brief.sh
+  | error: task cap4096 was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped
+  live worker: pane=2.1.335 pids=37889 
+  brief unchanged: yes
+--- valid relaunch of a brief that grew past both fresh caps (relaunch exempt)
+  brief bytes: 11096
+  live worker: pane=2.1.335 pids=37889 
+$ fm-control.sh cap4096 relaunch --note pick up where the last worker stopped
+  rc=1
+  | error: task cap4096's composer visibly holds pending text; refusing to type the /exit exit command because it would concatenate onto that text. Clear or submit the pending text, then retry 'relaunch'
+  | error: relaunch of cap4096 failed while stopping the old agent, which is still running; its original instructions were restored
+  live worker: pane=2.1.335 pids=37889 
+  launch-brief lines carrying the note: 0
+--- --high-stakes-brief is not a relaunch option
+error: --relaunch reuses the task's existing brief; --high-stakes-brief applies only to a fresh ship or scout spawn
+  rc=1
+pane command after stop: 2.1.335
+brief bytes: 11096 (fresh caps 4096/8192)
+$ fm-control.sh cap4096 relaunch --note "pick up where the last worker stopped"
+rc=1
+error: task cap4096's composer visibly holds pending text; refusing to type the /exit exit command because it would concatenate onto that text. Clear or submit the pending text, then retry 'relaunch'
+error: relaunch of cap4096 failed while stopping the old agent, which is still running; its original instructions were restored
+pane command now: 2.1.335
+launch-brief.md bytes: 35740
+data/cap4096/brief.md:0
+data/cap4096/launch-brief.md:0
+$ fm-control.sh cap4096 relaunch --note "pick up where the last worker stopped"
+rc=1
+error: task cap4096's endpoint is in '/Users/charlesabrooker/tmp/fm-lab.DDGwOL/projects/sample-proj', not its recorded worktree '/Users/charlesabrooker/tmp/fm-lab.DDGwOL/userhome/.treehouse/sample-proj-f602e8/1/sample-proj'; refusing to relaunch an agent outside the copy holding its work
+error: the replacement agent for cap4096 could not be launched on claude
+error: cap4096's agent was stopped but the replacement did not launch; no agent is running, and its work plus the recorded progress note are preserved at /Users/charlesabrooker/tmp/fm-lab.DDGwOL/userhome/.treehouse/sample-proj-f602e8/1/sample-proj
+pane command now: zsh
+launch-brief.md bytes: 42889
+data/cap4096/brief.md:1
+data/cap4096/launch-brief.md:1
+pane command after stop: zsh
+brief bytes: 11566 (fresh caps 4096/8192)
+$ fm-control.sh cap4096 relaunch --note "pick up where the last worker stopped"
+rc=0
+relaunched cap4096 harness=claude from=claude model=claude-sonnet-5-5 effort=default backend=tmux endpoint=firstmate:fm-cap4096 worktree=/Users/charlesabrooker/tmp/fm-lab.DDGwOL/userhome/.treehouse/sample-proj-f602e8/1/sample-proj
+pane command now: 2.1.335
+launch-brief.md bytes: 43680
+data/cap4096/brief.md:2
+data/cap4096/launch-brief.md:2

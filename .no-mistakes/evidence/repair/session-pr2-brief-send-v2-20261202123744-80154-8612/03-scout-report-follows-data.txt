@@ -1,0 +1,2 @@
+118:Write your findings to `/Users/charlesabrooker/tmp/fm-lab.DDGwOL/moved/lab-scout/report.md`.
+123:When the report and inventory are ready and no choice or blocker keys remain open, append `done [at=<epoch>]: report ready at /Users/charlesabrooker/tmp/fm-lab.DDGwOL/moved/lab-scout/report.md; {one-line conclusion and inventory}` to the status file and stop. This is a report-ready signal for owner review, not self-certified task completion. Otherwise send the report path and inventory in the still-open keyed status and stop without a terminal status.

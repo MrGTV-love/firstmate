@@ -1,0 +1,24 @@
+$ fm-spawn.sh cap4097 --model claude-sonnet-5-5 
+  brief bytes: 4097
+  rc=1
+  | fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.DDGwOL
+  | error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/cap4097/brief.md is 4097 bytes (> 4096 byte brief cap); keep task briefs concise (< 4 KB) and put large references in a task doc or DoD file, or pass --high-stakes-brief (8192 byte ceiling)
+  task record: none
+$ fm-spawn.sh cap8193 --high-stakes-brief --model claude-sonnet-5-5 
+  brief bytes: 8193
+  rc=1
+  | fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.DDGwOL
+  | error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/cap8193/brief.md is 8193 bytes (> 8192 byte brief cap); keep task briefs concise (< 4 KB) and put large references in a task doc or DoD file, or pass --high-stakes-brief (8192 byte ceiling)
+  task record: none
+$ fm-spawn.sh cap4096 --model claude-sonnet-5-5 
+  brief bytes: 4096
+  rc=0
+  | calibration: "0 of 5 samples for jev-guard.claude-hook on Mac-Studio.local"
+  | fallback: "330s existing caller limit"
+  | /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WMJ6XV2W9W01D34VBKQBAN/bin/fm-home-summary-refresh.sh: child setpgid (54790 to 54790): Operation not permitted
+  | spawned cap4096 harness=claude kind=ship mode=direct-PR yolo=off window=firstmate:fm-cap4096 worktree=/Users/charlesabrooker/tmp/fm-lab.DDGwOL/userhome/.treehouse/sample-proj-f602e8/1/sample-proj
+  task record: yes
+
+$ tmux list-windows -a
+firstmate:zsh zsh
+firstmate:fm-cap4096 2.1.335

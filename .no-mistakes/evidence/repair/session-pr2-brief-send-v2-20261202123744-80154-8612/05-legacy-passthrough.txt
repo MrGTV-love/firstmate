@@ -1,0 +1,3 @@
+legacy-lf.md: bytes in=24231 rendered=24231 rc=0 cmp=identical
+legacy-crlf.md: bytes in=24420 rendered=24420 rc=0 cmp=identical
+legacy-fenced.md: bytes in=24290 rendered=24290 rc=0 cmp=identical

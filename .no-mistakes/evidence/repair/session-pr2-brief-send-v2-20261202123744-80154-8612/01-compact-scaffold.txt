@@ -1,0 +1,63 @@
+$ fm-brief.sh lab-ship sample-proj --mode direct-PR
+scaffolded: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/lab-ship/brief.md (ship, mode=direct-PR; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})
+$ fm-brief.sh lab-scout sample-proj --scout
+scaffolded: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/lab-scout/brief.md (scout; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})
+$ wc -c
+    2818 /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/lab-ship/brief.md
+    2833 /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/lab-scout/brief.md
+    5651 total
+----- lab-ship/brief.md -----
+FIRSTMATE_DISPATCH: {"project_path": "/Users/charlesabrooker/tmp/fm-lab.DDGwOL/projects/sample-proj"}
+
+# Task
+## Captain's intent
+Print a greeting.
+
+## Firstmate spec
+Add greet.sh only.
+
+Egress needs: []
+
+### Out of scope
+
+# Herdr lifecycle declaration - NOT ENABLED
+**HARD SAFETY GATE:** this scaffold cannot inspect the task text filled in above.
+If the task will start, stop, delete, restart, profile, or otherwise drive Herdr lifecycle behavior, stop and regenerate the brief with `--herdr-lab` before dispatch.
+Do not add Herdr lifecycle commands to this unguarded brief by hand.
+
+# Setup
+You are in a disposable git worktree of sample-proj, at a detached HEAD on a clean default branch.
+Delivery contract: mode=direct-PR
+Ship branch: fm/lab-ship
+Brief format: compact-v1
+Herdr lifecycle: disabled
+
+## Definition Of Done (task)
+These are the criteria this task is graded against.
+Firstmate fills each placeholder from the Captain's intent above, as observable outcomes with exact literals copied from their sources.
+If the criteria live in a finished file instead, an unfenced line `DoD file: <absolute path>` inside this section points to it; a fresh spawn checks that file once, and you read it before you start.
+
+Capability in plain words: Deliver the behavior.
+
+### Mandatory items
+Write at least one item.
+Each mandatory item starts its own line as `<ID> Source: ... Expected: ... Verify: ... Edge/negative: ... Evidence place: ... Authority: ...`, with an id matching `[A-Za-z][A-Za-z0-9_.-]*` that is unique within the section and every field nonempty; Authority is exactly agent, gate, or grader.
+A fresh spawn checks this shape and refuses an empty item list, a missing or duplicate id, or a missing, empty, or invalid field.
+The shape check is mechanical: the independent grader still decides whether each item is true and complete.
+- [ ] C1 [M] [correctness] The change behaves as asked. PASS: the command prints the expected line. EVIDENCE: command output.
+
+### Supporting items
+None.
+
+### Hard gates
+Tests pass.
+
+### Honesty rule
+Report measured results only.
+
+## How You're Graded
+- A session that did not build this work grades it, against the items above and the evidence places they name.
+- Each mandatory item is graded pass, fail, or unresolved. A failed mandatory item is release-blocking and fails the task; an item whose evidence only a downstream step can produce stays pending, never a pass, and does not by itself block proceeding, while any other unresolved item blocks until its evidence or the owner's decision is obtained.
+- Supporting items earn partial credit and never offset a failed mandatory item.
+- A crossed hard gate fails the task. Stop and report it.
+- Your `done:` status line is a signal to start checking, not a pass. Credit comes from the evidence, never from a claim.

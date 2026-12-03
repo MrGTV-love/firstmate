@@ -1,0 +1,6 @@
+##### tests/fm-send-single-task.test.sh
+bash: tests/fm-send-single-task.test.sh: No such file or directory
+exit=
+##### tests/fm-brief-compact.test.sh
+bash: tests/fm-brief-compact.test.sh: No such file or directory
+exit=

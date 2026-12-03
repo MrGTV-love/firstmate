@@ -1,0 +1,50 @@
+=== A. single task with --task header
+$ fm-send.sh fm-machinery --task task-alpha --fire-and-forget 0000000000000001 Please ship the task-alpha slice.
+  rc=0  inbox records: 1
+  | fm-send: doorbell not typed because the agent in firstmate:fm-machinery has exited; the steer is durably recorded at /Users/charlesabrooker/tmp/fm-lab.DDGwOL/state/fm-machinery.inbox/001.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-r
+  record:
+  | schema=fm-task-inbox.v1
+  | at=2026-12-03T01:45:19Z
+  | delivery=fire-and-forget
+  | task=task-alpha
+  | --
+  | [fm-from-firstmate]⁣delivery=0000000000000001 Please ship the task-alpha slice.=== B. two existing tasks in one message is refused
+$ fm-send.sh fm-machinery --task task-alpha --fire-and-forget 0000000000000002 Do task-alpha and also task-beta.
+  rc=1  inbox records: 1
+  | error: marked secondmate request to fm-machinery refused: references multiple existing tasks in fm-machinery (task-alpha, task-beta); send one fm-send per task (--task <id>) or pass --bulk-reconcile
+=== C. oversized (> 4096 B) is refused
+$ fm-send.sh fm-machinery --task task-alpha --fire-and-forget 0000000000000003 task-alpha zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+  rc=1  inbox records: 1
+  | error: marked secondmate request to fm-machinery refused: message is 4211 bytes (> 4096 byte single-task limit); write detailed context to data/ or split into one request per task, or pass --bulk-reconcile
+=== D. --bulk-reconcile authorizes the multi-task sweep
+$ fm-send.sh fm-machinery --bulk-reconcile --fire-and-forget 0000000000000004 Reconcile task-alpha and task-beta.
+  rc=0  inbox records: 2
+  | fm-send: doorbell not typed because the agent in firstmate:fm-machinery has exited; the steer is durably recorded at /Users/charlesabrooker/tmp/fm-lab.DDGwOL/state/fm-machinery.inbox/002.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-r
+=== E. explicit [id: x] / [id=x] tag beats the title heuristic; refuses real second task
+$ fm-send.sh fm-machinery --task task-delta --fire-and-forget 0000000000000005 For task-delta, fix the timeout.
+  rc=0  inbox records: 3
+  | fm-send: doorbell not typed because the agent in firstmate:fm-machinery has exited; the steer is durably recorded at /Users/charlesabrooker/tmp/fm-lab.DDGwOL/state/fm-machinery.inbox/003.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-r
+$ fm-send.sh fm-machinery --task task-eps --fire-and-forget 0000000000000006 task-eps and task-alpha both need work.
+  rc=1  inbox records: 3
+  | error: marked secondmate request to fm-machinery refused: references multiple existing tasks in fm-machinery (task-eps, task-alpha); send one fm-send per task (--task <id>) or pass --bulk-reconcile
+=== F. bracketed ID with trailing period preserved exactly
+$ fm-send.sh fm-machinery --task task-dot. --fire-and-forget 0000000000000007 Finish task-dot. and task-beta.
+  rc=1  inbox records: 3
+  | error: marked secondmate request to fm-machinery refused: references multiple existing tasks in fm-machinery (task-dot., task-beta); send one fm-send per task (--task <id>) or pass --bulk-reconcile
+=== G. ordinary prose row names no task
+$ fm-send.sh fm-machinery --task task-alpha --fire-and-forget 0000000000000008 Update the docs for task-alpha.
+  rc=0  inbox records: 4
+  | fm-send: doorbell not typed because the agent in firstmate:fm-machinery has exited; the steer is durably recorded at /Users/charlesabrooker/tmp/fm-lab.DDGwOL/state/fm-machinery.inbox/004.msg for recovery (stuck-crewmate-recovery), and the watcher will not re-r
+=== H. typed plane refuses --task
+$ fm-send.sh fm-machinery --task task-alpha /status
+  rc=1  inbox records: 4
+  | error: --task binds a steering-inbox record, but this send is typed straight into the endpoint (an explicit backend target, a slash command, or a codex $skill) and writes no record; drop --task or send inbox text to a task selector. Nothing was sent.
+=== guard events
+"guard":"send-secondmate-single-task","rule":"single-task","task":"fm-machinery","version":"1","system":"firstmate","session":"fm-machinery","decision":"allow","source_ok":true,"elapsed_ms":0,"cleared
+"guard":"send-secondmate-single-task","rule":"single-task","task":"fm-machinery","version":"1","system":"firstmate","session":"fm-machinery","decision":"deny","source_ok":true,"elapsed_ms":0,"cleared_
+"guard":"send-secondmate-single-task","rule":"single-task","task":"fm-machinery","version":"1","system":"firstmate","session":"fm-machinery","decision":"deny","source_ok":true,"elapsed_ms":0,"cleared_
+"guard":"send-secondmate-single-task","rule":"single-task","task":"fm-machinery","version":"1","system":"firstmate","session":"fm-machinery","decision":"allow","source_ok":true,"elapsed_ms":0,"cleared
+"guard":"send-secondmate-single-task","rule":"single-task","task":"fm-machinery","version":"1","system":"firstmate","session":"fm-machinery","decision":"allow","source_ok":true,"elapsed_ms":0,"cleared
+"guard":"send-secondmate-single-task","rule":"single-task","task":"fm-machinery","version":"1","system":"firstmate","session":"fm-machinery","decision":"deny","source_ok":true,"elapsed_ms":0,"cleared_
+"guard":"send-secondmate-single-task","rule":"single-task","task":"fm-machinery","version":"1","system":"firstmate","session":"fm-machinery","decision":"deny","source_ok":true,"elapsed_ms":0,"cleared_
+"guard":"send-secondmate-single-task","rule":"single-task","task":"fm-machinery","version":"1","system":"firstmate","session":"fm-machinery","decision":"allow","source_ok":true,"elapsed_ms":0,"cleared

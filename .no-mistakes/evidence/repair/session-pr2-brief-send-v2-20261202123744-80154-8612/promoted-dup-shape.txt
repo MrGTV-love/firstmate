@@ -1,0 +1,1 @@
+error: /Users/charlesabrooker/tmp/fm-lab.ia65Vb/data/scout-a/brief.md is a promoted compact scout brief whose Delivery contract carries multiple shape= tokens; only a single shape=squash is supported; re-scaffold it with bin/fm-brief.sh

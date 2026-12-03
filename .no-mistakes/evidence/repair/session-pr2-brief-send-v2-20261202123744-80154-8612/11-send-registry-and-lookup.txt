@@ -1,0 +1,25 @@
+=== I. meta without home=: registry is read from FM_DATA_OVERRIDE, not $FM_HOME/data
+  (registry only under FM_DATA_OVERRIDE; multi-task message) ->
+  rc=3  error: no-mistakes gate agent must not drive the fleet (NO_MISTAKES_GATE set)
+error: the one permitted escape is a disposable lab home: run `eval "$(bin/fm-lab-home.sh env)"`, then re-run this call with that FM_HOME
+  (same send, no registry reachable at all: lookup fails closed) ->
+  rc=1  error: marked secondmate request to fm-machinery refused: the existing tasks of fm-machinery (its home's state/*.meta and data/backlog.md) could not be read, so the request cannot be checked against them; restore that lookup or pass --bulk-
+=== J. unreadable home (lookup failure) refuses instead of allowing
+  rc=1  error: marked secondmate request to fm-machinery refused: the existing tasks of fm-machinery (its home's state/*.meta and data/backlog.md) could not be read, so the request cannot be checked against them; restore that lookup or pass --bulk-
+=== K. reply-bearing send, then a correlation-reusing resend with two tasks is still guarded
+  first send rc=0 ; pending records: 0
+f7aace90dd3a2a94
+  corr=f7aace90dd3a2a94
+f7aace90dd3a2a94
+=== K. correlation-reusing resend naming two existing tasks is refused (no reuse bypass)
+  rc=1  error: marked secondmate request to fm-machinery refused: references multiple existing tasks in fm-machinery (task-alpha, task-beta); send one fm-send per task (--task <id>) or pass --bulk-reconcile
+  inbox records still: 5
+=== L. same reuse resend with --bulk-reconcile passes
+  rc=0  
+  pending record bulk_reconcile flag: 
+=== M. fresh reply-bearing --bulk-reconcile send records the authorization; plain one does not
+  rc=0  
+  rc=0  
+  9b357d72f3b76cd1: 0
+  eea2549487743f6b: 1
+  f7aace90dd3a2a94: 0

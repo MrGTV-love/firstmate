@@ -1,0 +1,58 @@
+=== legacy (pre-split, base-commit scaffold) brief over 8 KB is exempt
+  brief bytes: 32634
+$ fm-spawn.sh lg32 --mode no-mistakes
+  rc=0
+  | spawned lg32 harness=claude kind=ship mode=no-mistakes yolo=off window=firstmate:fm-lg32 worktree=/Users/charlesabrooker/tmp/fm-lab.DDGwOL/userhome/.treehouse/sample-proj-f602e8/3/sample-proj
+  task record: yes
+  launch-brief.md contains the legacy brief bytes verbatim: True | '# Rules' sections: 1
+
+=== malformed compact Setup metadata
+--- second unfenced # Setup section
+$ fm-spawn.sh bad1 --mode no-mistakes
+  rc=1
+  | error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad1/brief.md is a compact brief with 2 unfenced '# Setup' sections; it must have exactly one, so re-scaffold it with bin/fm-brief.sh
+  | error: could not render current launch contract for /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad1/brief.md
+  task record: none
+  render-launch: error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad1/brief.md is a compact brief with 2 unfenced '# Setup' sections; it must have exactly one, so re-scaffold it with bin/fm-brief.sh
+--- duplicate shape= tokens
+$ fm-spawn.sh bad2 --mode no-mistakes
+  rc=1
+  | error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad2/brief.md is a compact ship brief whose Delivery contract carries multiple shape= tokens; only a single shape=squash is supported; re-scaffold it with bin/fm-brief.sh
+  | error: could not render current launch contract for /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad2/brief.md
+  task record: none
+  render-launch: error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad2/brief.md is a compact ship brief whose Delivery contract carries multiple shape= tokens; only a single shape=squash is supported; re-scaffold it with bin/fm-brief.sh
+--- empty shape= token
+$ fm-spawn.sh bad3 --mode no-mistakes
+  rc=1
+  | error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad3/brief.md is a compact ship brief whose Delivery contract carries shape=; only shape=squash is supported; re-scaffold it with bin/fm-brief.sh
+  | error: could not render current launch contract for /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad3/brief.md
+  task record: none
+  render-launch: error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad3/brief.md is a compact ship brief whose Delivery contract carries shape=; only shape=squash is supported; re-scaffold it with bin/fm-brief.sh
+--- invalid shape=stack
+$ fm-spawn.sh bad4 --mode no-mistakes
+  rc=1
+  | error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad4/brief.md is a compact ship brief whose Delivery contract carries shape=stack; only shape=squash is supported; re-scaffold it with bin/fm-brief.sh
+  | error: could not render current launch contract for /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad4/brief.md
+  task record: none
+  render-launch: error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad4/brief.md is a compact ship brief whose Delivery contract carries shape=stack; only shape=squash is supported; re-scaffold it with bin/fm-brief.sh
+--- shape= without forge=gerrit
+$ fm-spawn.sh bad5 --mode no-mistakes
+  rc=1
+  | error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad5/brief.md is a compact ship brief whose Delivery contract carries shape= without forge=gerrit; shape applies only to forge=gerrit; re-scaffold it with bin/fm-brief.sh
+  | error: could not render current launch contract for /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad5/brief.md
+  task record: none
+  render-launch: error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad5/brief.md is a compact ship brief whose Delivery contract carries shape= without forge=gerrit; shape applies only to forge=gerrit; re-scaffold it with bin/fm-brief.sh
+--- invalid Herdr lifecycle value
+$ fm-spawn.sh bad6 --mode no-mistakes
+  rc=1
+  | error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad6/brief.md is a compact brief whose # Setup must carry exactly one 'Herdr lifecycle: enabled' or 'Herdr lifecycle: disabled' line; re-scaffold it with bin/fm-brief.sh
+  | error: could not render current launch contract for /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad6/brief.md
+  task record: none
+  render-launch: error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad6/brief.md is a compact brief whose # Setup must carry exactly one 'Herdr lifecycle: enabled' or 'Herdr lifecycle: disabled' line; re-scaffold it with bin/fm-brief.sh
+--- two Ship branch lines
+$ fm-spawn.sh bad7 --mode no-mistakes
+  rc=1
+  | error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad7/brief.md is a compact ship brief whose # Setup must carry exactly one 'Ship branch: <valid git branch>' line; re-scaffold it with bin/fm-brief.sh
+  | error: could not render current launch contract for /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad7/brief.md
+  task record: none
+  render-launch: error: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/bad7/brief.md is a compact ship brief whose # Setup must carry exactly one 'Ship branch: <valid git branch>' line; re-scaffold it with bin/fm-brief.sh

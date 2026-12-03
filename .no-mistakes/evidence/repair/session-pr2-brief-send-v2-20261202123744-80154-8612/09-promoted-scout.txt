@@ -1,0 +1,34 @@
+scout spawn rc=0
+spawned lab-scout harness=claude kind=scout window=firstmate:fm-lab-scout worktree=/Users/charlesabrooker/tmp/fm-lab.DDGwOL/userhome/.treehouse/sample-proj-f602e8/4/sample-proj
+promote rc=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+promoted lab-scout to ship mode=no-mistakes yolo=off (teardown protection restored)
+wrote ship instructions for mode=no-mistakes: /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/lab-scout/ship-instructions.md
+next: FM_HOME=/Users/charlesabrooker/tmp/fm-lab.DDGwOL bin/fm-send.sh fm-lab-scout "$(cat /Users/charlesabrooker/tmp/fm-lab.DDGwOL/data/lab-scout/ship-instructions.md)"
+choice: when fm-lab-scout has open keyed decisions, fm-send stops that send and lists them; add --resolve-key <key> after the target (one key per flag) when it answers one, or --answers-none when it answers none (rule: bin/fm-send.sh header, "Decision closure")
+17:kind=ship
+18:mode=no-mistakes
+20:branch=fm/lab-scout
+promoted while wait-no-turns=on; render after toggling:
+  config/wait-no-turns=on -> foreground-drive lines: 1, background-drive lines: 0, '# Waiting' sections: 1
+  config/wait-no-turns=off -> foreground-drive lines: 0, background-drive lines: 1, '# Waiting' sections: 0
+  config/wait-no-turns=on -> foreground-drive lines: 1, background-drive lines: 0, '# Waiting' sections: 1
+--- promoted scout whose appended contract was edited: live-worker relaunch must refuse
+edited: Delivery contract: mode=no-mistakes forge=gerrit shape=stack
+  before: 2.1.335 pid=13766
+  rc=1
+  | error: /Users/charlesabrooker/tmp/fm-relaunch-brief.cVI1Xs is a promoted compact scout brief whose Delivery contract carries shape=stack; only shape=squash is supported; re-scaffold it with bin/fm-brief.sh
+  | error: task lab-scout was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped
+  after:  2.1.335 pid=13766
+edited: Delivery contract: mode=no-mistakes forge=gerrit shape=squash shape=squash
+  before: 2.1.335 pid=13766
+  rc=1
+  | error: /Users/charlesabrooker/tmp/fm-relaunch-brief.aubCEM is a promoted compact scout brief whose Delivery contract carries multiple shape= tokens; only a single shape=squash is supported; re-scaffold it with bin/fm-brief.sh
+  | error: task lab-scout was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped
+  after:  2.1.335 pid=13766
+edited: Delivery contract: mode=direct-PR
+  before: 2.1.335 pid=13766
+  rc=1
+  | error: delivery mismatch for lab-scout: the brief says mode=direct-PR but task lab-scout records mode=no-mistakes
+  | error: task lab-scout was not relaunched: its brief with the progress note no longer matches the task as admitted (reason above); the running agent was not stopped
+  after:  2.1.335 pid=13766
