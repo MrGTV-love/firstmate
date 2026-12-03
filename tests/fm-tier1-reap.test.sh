@@ -614,8 +614,8 @@ test_state_hygiene_safety_races_and_moving_inputs() {
            "$w/home/state/rel.lock.owner.1" \
            "$w/home/state/livepid.lock.owner.1" \
            "$w/home/state/sympid.lock.owner.1" \
-           "$w/home/state/unexpected.lock.owner.1" "$w/home/state/nopid.lock.owner.1" "$w/home/state/.home-summary-stage"
-  printf '999999\n' | tee "$w/home/state/x.lock.steal.owner.old2.reaped.999999/pid" > "$w/home/state/dead.lock.owner.old1/pid"
+           "$w/home/state/build.reaped.docs.lock.owner.1" "$w/home/state/unexpected.lock.owner.1" "$w/home/state/nopid.lock.owner.1" "$w/home/state/.home-summary-stage"
+  printf '999999\n' | tee "$w/home/state/build.reaped.docs.lock.owner.1/pid" "$w/home/state/x.lock.steal.owner.old2.reaped.999999/pid" > "$w/home/state/dead.lock.owner.old1/pid"
   printf 'worker\n' > "$w/home/state/dead.lock.owner.old1/role"
   ln -s "nowhere" "$w/home/state/x.lock.steal.owner.old2.reaped.999999/x.lock.steal.owner.stray"
   printf '999999\n' > "$w/home/state/tomb.lock.owner.t1.reaped.$$/pid"
@@ -645,6 +645,7 @@ test_state_hygiene_safety_races_and_moving_inputs() {
   for f in "$w/home/state/dead.lock.owner.old1" "$w/home/state/dead.lock.owner.old1/"* \
            "$w/home/state/x.lock.steal.owner.old2.reaped.999999" \
            "$w/home/state/x.lock.steal.owner.old2.reaped.999999/x.lock.steal.owner.stray" "$w/home/state/x.lock.steal.owner.old2.reaped.999999/pid" \
+           "$w/home/state/build.reaped.docs.lock.owner.1" "$w/home/state/build.reaped.docs.lock.owner.1/pid" \
            "$w/home/state/nopid.lock.owner.1" "$w/home/state/.home-summary-stage/.home-input.json.stage1" \
            "$w/home/state/tomb.lock.owner.t1.reaped.$$" "$w/home/state/tomb.lock.owner.t1.reaped.$$/pid" \
            "$w/home/state/abs.lock.owner.1" "$w/home/state/abs.lock.owner.1/pid" \
@@ -676,6 +677,7 @@ test_state_hygiene_safety_races_and_moving_inputs() {
   rm -rf "$w/home/state/.home-summary-refresh.lock"*
 
   assert_absent "$w/home/state/dead.lock.owner.old1" "dead owner removed"
+  assert_absent "$w/home/state/build.reaped.docs.lock.owner.1" "dead owner of a task ID containing .reaped. removed"
   assert_absent "$w/home/state/x.lock.steal.owner.old2.reaped.999999" "dead reaper tomb removed"
   assert_absent "$w/sm/state/smdead.lock.owner.1" "secondmate dead owner removed"
   assert_absent "$w/sm/state/.home-summary.json.smdead" "secondmate unlocked summary temp removed"

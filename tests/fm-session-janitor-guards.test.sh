@@ -356,10 +356,12 @@ SH
 
   printf 'v1 gen=%s seq=9 state=idle source=claude-hook event=Stop ts=%s\n' "$gen" "$OLD" > "$home/state/t-age.busy-state"
   mkdir "$home/state/t-age.busy-state.lock"
+  fm_touch_epoch "$OLD" "$home/state/t-age.busy-state.lock"
   rc=0
-  out=$(FM_BUSY_LOCK_STALE_SECS=9999 PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+  out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     FM_DATA_OVERRIDE="$home/data" FM_IDLE_JANITOR_ADMISSION=1 "$ROOT/bin/fm-control.sh" t-age exit 2>&1) || rc=$?
   expect_code 76 "$rc" "a held busy-state lock is a retryable lock skip: $out"
+  assert_present "$home/state/t-age.busy-state.lock" "an aged unproven lock is never stolen"
   rmdir "$home/state/t-age.busy-state.lock"
   pass "the locked pre-submit recheck verifies idle age as well as idle state"
 }
@@ -518,6 +520,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("PRAGMA journal_mode=WAL"); c.execut
   out=$(nm_scan "$home") || fail "stopped WAL scan failed: $out"
   j_expect_class "$out" t-wal janitor-exit "an idle stopped WAL database does not block release"
   assert_absent "$db-wal" "the read must not create a -wal file"
+  assert_absent "$db-shm" "the read must not create a -shm file"
 
   j_seed_nm_sqlite "$db" "$proj" "$wt" b-wal running NULL 0 "" NULL "" '[{"step":"ci","status":"running"}]'
   close_as_wal
@@ -533,7 +536,83 @@ c = sqlite3.connect(sys.argv[1]); c.execute("PRAGMA journal_mode=WAL"); c.execut
   pass "a stopped WAL database is read, and its live runs or a symlinked -wal still keep the task"
 }
 
+test_status_appended_during_exit_preparation_refuses_before_input() {
+  local lab home pair wt out rc=0
+  lab="$TMP_ROOT/tmux-status"
+  j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
+  home=$(j_make_home late-status)
+  pair=$(j_git_worktree "$home" p-st b-st)
+  wt=${pair#*$'\t'}
+  j_mk_task "$home" t-st ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=$wt" "branch=b-st"
+  j_spawn_tmux_claude "$home" t-st "$wt" 0 0 fmst
+  sed -i.bak 's/^window=.*/window=fmst:fm-t-st/' "$home/state/t-st.meta"
+  cat > "$lab/hook.sh" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = capture-pane ] && [ ! -f "$home/status.fired" ]; then
+  : > "$home/status.fired"
+  printf 'needs-decision [at=%s]: which base?\n' "$NOW" >> "$home/state/t-st.status"
+fi
+SH
+  chmod +x "$lab/hook.sh"
+  out=$(FM_JANITOR_TMUX_HOOK="$lab/hook.sh" PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" \
+    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_IDLE_JANITOR_ADMISSION=1 \
+    "$ROOT/bin/fm-control.sh" t-st exit 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a status appended before submit must refuse: $out"
+  assert_contains "$out" "task status changed" "refused for the new status event"
+  assert_absent "$home/state/t-st.control-exit" "no deliberate-exit record written"
+  pass "a status event appended during exit preparation refuses before lifecycle input"
+}
+
+test_dotted_task_id_is_released_through_its_pane_id() {
+  local lab home pair wt out
+  lab="$TMP_ROOT/tmux-dot"
+  j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
+  home=$(j_make_home dotted)
+  pair=$(j_git_worktree "$home" p-dot b-dot)
+  wt=${pair#*$'\t'}
+  j_mk_task "$home" fix.0 ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=$wt" "branch=b-dot" "window=fmdot:fm-fix.0"
+  j_spawn_tmux_claude "$home" fix.0 "$wt" 0 0 fmdot
+  out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    FM_DATA_OVERRIDE="$home/data" FM_IDLE_JANITOR_ADMISSION=1 "$ROOT/bin/fm-control.sh" fix.0 exit 2>&1) \
+    || fail "a dotted task ID must be releasable: $out"
+  j_assert_line "window=fmdot:fm-fix.0" "$home/state/fix.0.janitor-exit" "receipt keeps the recorded window"
+  (
+    export PATH="$J_TMUX_SHIM:$PATH"
+    # shellcheck source=bin/fm-idle-reap-lib.sh
+    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    fm_idle_reap_janitor_exited "$home/state" fix.0
+  ) || fail "the released dotted task must read as janitor-exited"
+  pass "a dotted task ID is released through its verified pane ID"
+}
+
+test_automatic_herdr_exit_requires_the_recorded_launch_incarnation() {
+  local home pair wt out rc=0 apid
+  home=$(j_make_home herdr-legacy)
+  pair=$(j_git_worktree "$home" p-hl b-hl)
+  wt=${pair#*$'\t'}
+  j_mk_task "$home" t-hl ship idle "done [at=$OLD]: awaiting merge" -- \
+    "project=${pair%%$'\t'*}" "worktree=$wt" "branch=b-hl" "backend=herdr" "window=fm:p-7" \
+    "endpoint_task_id=t-hl" "herdr_session=fm" "herdr_workspace_id=ws-1" "herdr_tab_id=tab-1" "herdr_pane_id=p-7"
+  env FM_SPAWN_GEN=sg-replacement sleep 60 >/dev/null 2>&1 &
+  apid=$!
+  J_SHELL_PIDS+=("$apid")
+  j_setup_herdr_pane_stub "$home/hbin" "$home/hstate" p-7 "$apid"
+  sed -i.bak 's/"name":"bash","argv0":"bash"/"name":"claude","argv0":"claude"/; s/\*agent\\ get\*) .*/*agent\\ get*) printf '"'"'{"result":{"agent":{"agent_status":"idle"}}}\\n'"'"' ;;/' "$home/hbin/herdr"
+  out=$(PATH="$home/hbin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    FM_IDLE_JANITOR_ADMISSION=1 "$ROOT/bin/fm-control.sh" t-hl exit 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "an unattributed Herdr agent must refuse: $out"
+  assert_contains "$out" "cannot positively attribute" "refused for missing launch attribution"
+  assert_absent "$home/state/t-hl.control-exit" "no deliberate-exit record written"
+  if grep -Eq 'pane (send|run)' "$home/hstate/log"; then fail "input reached an unattributed pane"; fi
+  pass "automatic Herdr exit refuses a record whose live agent lacks the recorded launch incarnation"
+}
+
 guards_cases=(
+test_status_appended_during_exit_preparation_refuses_before_input
+test_dotted_task_id_is_released_through_its_pane_id
+test_automatic_herdr_exit_requires_the_recorded_launch_incarnation
 test_detached_scout_is_eligible_unless_a_run_owns_its_worktree
 test_stopped_wal_database_is_read_and_unsafe_side_files_fail_closed
 test_herdr_shell_blocked_in_a_builtin_read_stays_open

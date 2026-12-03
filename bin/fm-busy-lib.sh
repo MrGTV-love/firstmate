@@ -187,6 +187,32 @@ fm_busy_codex_semantic_source() {
 
 # The path helpers have assigning forms so the per-task cycle scans can build a
 # path without a command substitution (one process) around a printf.
+fm_busy_lock_acquire() {  # <lock-dir>
+  local lock=$1 tries=0
+  until mkdir "$lock" 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 40 ] || return 1
+    sleep 0.05
+  done
+  mkdir "$lock/owner.$$" 2>/dev/null || { rmdir "$lock" 2>/dev/null; return 1; }
+}
+
+fm_busy_lock_release() {  # <lock-dir>
+  rmdir "$1/owner.$$" 2>/dev/null && rmdir "$1" 2>/dev/null
+  return 0
+}
+
+fm_busy_lock_break_dead() {  # <lock-dir>; succeeds only for the one caller that retires a dead owner
+  local owner pid
+  for owner in "$1"/owner.*; do
+    pid=${owner##*.}
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    ! kill -0 "$pid" 2>/dev/null && ! ps -p "$pid" >/dev/null 2>&1 || continue
+    rmdir "$owner" 2>/dev/null && rmdir "$1" 2>/dev/null && return 0
+  done
+  return 1
+}
+
 fm_busy_record_path_to() {  # <out-var> <state-dir> <id>
   printf -v "$1" '%s/%s.busy-state' "$2" "$3"
 }

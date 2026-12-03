@@ -305,35 +305,23 @@ def connect(query):
     # measured: value=2 date=2026-12-02 host=Mac-Studio.local margin=354.8x (10 live state.sqlite mode=ro schema, repos, and runs reads: p50 3.558ms, max 5.638ms)
     return sqlite3.connect(Path(db_path).absolute().as_uri() + query, uri=True, timeout=2)
 
-def table_names(c):
-    return {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-
 conn = None
 try:
+    query = "?mode=ro"
     for side in ("-wal", "-shm"):
         try:
             side_st = os.lstat(db_path + side)
         except FileNotFoundError:
+            if side == "-wal":
+                # As in fm-cpu-pass.py: with no -wal file the main file holds every
+                # committed row, and a plain mode=ro open may create side files.
+                query = "?mode=ro&immutable=1"
             continue
         if stat.S_ISLNK(side_st.st_mode):
             print(f"nm-unreadable: {db_path}{side} is symlinked")
             sys.exit(2)
-    conn = connect("?mode=ro")
-    try:
-        tables = table_names(conn)
-    except sqlite3.OperationalError as exc:
-        # As in fm-cpu-pass.py: mode=ro cannot open a stopped WAL database with
-        # no side files. With no -wal file, the main file holds every committed row.
-        if str(exc) != "unable to open database file":
-            raise
-        try:
-            os.lstat(db_path + "-wal")
-            raise
-        except FileNotFoundError:
-            pass
-        conn.close()
-        conn = connect("?mode=ro&immutable=1")
-        tables = table_names(conn)
+    conn = connect(query)
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     conn.row_factory = sqlite3.Row
     for req in ("repos", "runs", "step_results"):
         if req not in tables:

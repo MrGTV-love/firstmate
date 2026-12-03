@@ -751,17 +751,16 @@ state_hygiene_lock_owner_safe() { # <sdir> <entry>
   local sdir=$1 entry=$2 base=${2##*/} reaper lock_base lock_name lock_path owner_pid child cname old_canon
   [ -d "$entry" ] && [ ! -L "$entry" ] || { CANDIDATE_REASON=not-a-directory; return 1; }
   [ -r "$entry" ] && [ -x "$entry" ] || { CANDIDATE_REASON=unreadable-owner-dir; return 1; }
-  case "$base" in
-    *.reaped.*)
-      reaper=${base##*.reaped.}
+  lock_base=$base
+  reaper=${base##*.reaped.}
+  case "$reaper" in
+    "$base"|''|*[!0-9]*) ;;
+    *)
       if ! state_hygiene_pid_dead "$reaper"; then
         CANDIDATE_REASON=live-reaper-pid
         return 1
       fi
       lock_base=${base%.reaped.*}
-      ;;
-    *)
-      lock_base=$base
       ;;
   esac
   case "$lock_base" in

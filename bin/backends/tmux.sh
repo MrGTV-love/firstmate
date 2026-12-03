@@ -144,8 +144,12 @@ fm_backend_tmux_send_literal() {  # <target> <text>
 # requires the exact recorded session asks for `=session` and still gets the
 # same classification.
 fm_backend_tmux_window_inventory() {  # <session-target>
+  fm_backend_tmux_inventory list-windows -t "$1" -F '#{window_name}'
+}
+
+fm_backend_tmux_inventory() {  # <tmux list command...>
   local windows
-  if windows=$(LC_ALL=C tmux list-windows -t "$1" -F '#{window_name}' 2>&1); then
+  if windows=$(LC_ALL=C tmux "$@" 2>&1); then
     printf '%s\n' "$windows"
     return 0
   fi
@@ -332,19 +336,24 @@ fm_backend_tmux_foreground_argv0s() {  # <target>
 # live worktree, while the foreground process group - when it is readable - is
 # authoritative for the negative verdicts, since it is the only source that can
 # distinguish a truly idle pane from a rewritten process title.
-fm_backend_tmux_agent_state() {  # <target>; a `<session>:<window>.%<pane>` target reads that pane only
+fm_backend_tmux_agent_state() {  # <target>; a bare `%<pane>` target reads that pane only
   local target=$1 comm session window windows inventory_status
   local foreground argv0s name pid fg_seen=0 fg_shell=0 fg_other=0
   case "$target" in
     *:*:*|'':*|*:'') printf 'unreadable'; return 0 ;;
-    *:*) ;;
+    *:*)
+      session=${target%%:*}
+      window=${target#*:}
+      windows=$(fm_backend_tmux_window_inventory "=${session#=}")
+      inventory_status=$?
+      ;;
+    %[0-9]*)
+      window=$target
+      windows=$(fm_backend_tmux_inventory list-panes -a -F '#{pane_id}')
+      inventory_status=$?
+      ;;
     *) printf 'unreadable'; return 0 ;;
   esac
-  session=${target%%:*}
-  window=${target#*:}
-  case "$window" in *.%[0-9]*) window=${window%.%*} ;; esac
-  windows=$(fm_backend_tmux_window_inventory "=${session#=}")
-  inventory_status=$?
   if [ "$inventory_status" -ne 0 ]; then
     if [ "$inventory_status" -eq 2 ]; then
       printf 'missing'

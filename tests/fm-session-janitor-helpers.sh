@@ -6,7 +6,7 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-unset FM_HOME
+unset FM_HOME NM_HOME
 # shellcheck source=bin/fm-backend.sh
 . "$ROOT/bin/fm-backend.sh"
 
@@ -213,13 +213,13 @@ j_tmux_ready() {  # <target>
 
 j_spawn_tmux_claude() {  # <home> <id> <wt> [retire_on_exit=0] [hold_alive=0] [session=fmses] [spawn-gen-pin=sg-<id>]
   local home=$1 id=$2 wt=$3 retire=${4:-0} hold=${5:-0} session=${6:-fmses}
-  local pane_target="$session:fm-$id" launch_cmd="" retire_arg="" pane_pid=""
+  local pane_target launch_cmd="" retire_arg="" pane_pid=""
   PATH="$J_TMUX_SHIM:$PATH"
   export PATH
   "$J_TMUX_SHIM/tmux" has-session -t "=$session" 2>/dev/null \
     || "$J_TMUX_SHIM/tmux" new-session -d -s "$session" -n _ctrl -c "$home" -- /bin/sh
-  "$J_TMUX_SHIM/tmux" new-window -d -t "=$session:" -n "fm-$id" -c "$wt" \
-    -- /usr/bin/env -i HOME="$home" PATH="${J_AGENT_BIN%/*}:/opt/homebrew/bin:/usr/bin:/bin" TERM=xterm-256color PS1='$ ' /bin/sh
+  pane_target=$("$J_TMUX_SHIM/tmux" new-window -d -P -F '#{pane_id}' -t "=$session:" -n "fm-$id" -c "$wt" \
+    -- /usr/bin/env -i HOME="$home" PATH="${J_AGENT_BIN%/*}:/opt/homebrew/bin:/usr/bin:/bin" TERM=xterm-256color PS1='$ ' /bin/sh)
   "$J_TMUX_SHIM/tmux" set-window-option -t "$pane_target" automatic-rename off 2>/dev/null || true
   "$J_TMUX_SHIM/tmux" set-window-option -t "$pane_target" allow-rename off 2>/dev/null || true
   pane_pid=$("$J_TMUX_SHIM/tmux" display-message -p -t "$pane_target" '#{pane_pid}')

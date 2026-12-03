@@ -1736,6 +1736,10 @@ require_live_task_attribution() {
     alive) ;;
     *) return 1 ;;
   esac
+  if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
+    [ "$(fm_launch_proof_herdr "$META")" = managed ]
+    return
+  fi
   fm_launch_proof_herdr_authorizes "$META"
 }
 
@@ -2203,38 +2207,6 @@ omp_idle_record_for_exit() {
   esac
 }
 
-janitor_busy_lock_mtime() {
-  if [ "$(uname)" = Darwin ]; then
-    /usr/bin/stat -f %m "$1" 2>/dev/null
-  else
-    stat -c %Y "$1" 2>/dev/null
-  fi
-}
-
-janitor_busy_lock_acquire() {
-  local lock="$1/$2.busy-state.lock" tries=0 now mtime age
-  while ! mkdir "$lock" 2>/dev/null; do
-    tries=$((tries + 1))
-    if [ "$tries" -ge 40 ]; then
-      now=$(date +%s)
-      mtime=$(janitor_busy_lock_mtime "$lock" || true)
-      case "$mtime" in ''|*[!0-9]*) mtime=$now ;; esac
-      age=$((now - mtime))
-      if [ "$age" -ge "${FM_BUSY_LOCK_STALE_SECS:-5}" ]; then
-        rmdir "$lock" 2>/dev/null || rm -rf "$lock" 2>/dev/null || true
-        mkdir "$lock" 2>/dev/null && return 0
-      fi
-      return 1
-    fi
-    sleep 0.05
-  done
-  return 0
-}
-
-janitor_busy_lock_release() {
-  rmdir "$1/$2.busy-state.lock" 2>/dev/null || true
-}
-
 # do_exit: stop the running agent, preserving endpoint and worktree. Prints
 # `already-stopped`, `endpoint-gone`, or `stopped`.
 do_exit() {
@@ -2245,7 +2217,7 @@ do_exit() {
   if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && [ "$BACKEND" = tmux ]; then
     janitor_pane=$(fm_janitor_tmux_task_pane "$janitor_window" "$(fm_meta_get "$META" spawn_gen)") \
       || die "REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation"
-    T=$janitor_window.$janitor_pane
+    T=$janitor_pane
   fi
   state=$(agent_state)
   if [ -n "$REQUIRE_IDLE_GEN" ]; then
@@ -2386,7 +2358,7 @@ do_exit() {
       || die "task $ID's OMP idle or endpoint proof changed during exit preparation; nothing was typed"
   fi
   if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
-    janitor_busy_lock_acquire "$STATE" "$ID" || {
+    fm_busy_lock_acquire "$STATE/$ID.busy-state.lock" || {
       echo "error: task $ID busy-state lock is held by an active writer; no lifecycle input was sent" >&2
       exit 76
     }
@@ -2394,28 +2366,36 @@ do_exit() {
     case "$janitor_recheck_busy" in
       idle|idle\ *) ;;
       *)
-        janitor_busy_lock_release "$STATE" "$ID"
+        fm_busy_lock_release "$STATE/$ID.busy-state.lock"
         die "REFUSED: janitor exit aborted because busy-state is '$janitor_recheck_busy' before submit"
         ;;
     esac
     fm_epoch_seconds_to janitor_now
     if ! fm_janitor_busy_record_age_ok "$STATE" "$ID" "$(fm_janitor_grace_secs)" "$janitor_now"; then
-      janitor_busy_lock_release "$STATE" "$ID"
+      fm_busy_lock_release "$STATE/$ID.busy-state.lock"
       die "REFUSED: janitor exit aborted because $JANITOR_REASON before submit"
     fi
     for janitor_recheck_msg in "$STATE/$ID.inbox"/*.msg; do
       if [ -e "$janitor_recheck_msg" ]; then
-        janitor_busy_lock_release "$STATE" "$ID"
+        fm_busy_lock_release "$STATE/$ID.busy-state.lock"
         die "REFUSED: janitor exit aborted because steering ${janitor_recheck_msg##*/} arrived before submit"
       fi
     done
+    if ! require_live_task_attribution alive; then
+      fm_busy_lock_release "$STATE/$ID.busy-state.lock"
+      die "REFUSED: janitor exit aborted because the live agent lost task attribution before submit"
+    fi
+    if [ "$(last_status_line "$STATE/$ID.status")" != "$IDLE_REAP_LAST" ]; then
+      fm_busy_lock_release "$STATE/$ID.busy-state.lock"
+      die "REFUSED: janitor exit aborted because the task status changed before submit"
+    fi
     janitor_pre_gen=${REQUIRE_IDLE_GEN:-$(control_exit_gen)}
     printf 'gen=%s\n' "$janitor_pre_gen" > "$STATE/$ID.control-exit" \
       || {
-        janitor_busy_lock_release "$STATE" "$ID"
+        fm_busy_lock_release "$STATE/$ID.busy-state.lock"
         die "could not record that this exit of $ID was deliberate; nothing was typed"
       }
-    janitor_busy_lock_release "$STATE" "$ID"
+    fm_busy_lock_release "$STATE/$ID.busy-state.lock"
   elif [ "$VERB" = exit ]; then
     printf 'gen=%s\n' "${REQUIRE_IDLE_GEN:-$(control_exit_gen)}" > "$STATE/$ID.control-exit" \
       || die "could not record that this exit of $ID was deliberate; nothing was typed"

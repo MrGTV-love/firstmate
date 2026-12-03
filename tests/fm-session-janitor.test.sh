@@ -455,7 +455,7 @@ test_nm_sqlite_gateclone_and_markers() {
   (
     # shellcheck source=bin/fm-idle-reap-lib.sh
     . "$ROOT/bin/fm-idle-reap-lib.sh"
-    ! HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
+    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
   ) || fail "absent DB must treat branch as idle"
 
   # (a) Running CI-polling run pointing to gate clone -> active.
@@ -492,7 +492,7 @@ test_nm_sqlite_gateclone_and_markers() {
   (
     # shellcheck source=bin/fm-idle-reap-lib.sh
     . "$ROOT/bin/fm-idle-reap-lib.sh"
-    ! HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
+    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
   ) || fail "(d) another repo same branch must be idle"
 
   # (e) Two competing live runs -> active.
@@ -512,7 +512,7 @@ test_nm_sqlite_gateclone_and_markers() {
   (
     # shellcheck source=bin/fm-idle-reap-lib.sh
     . "$ROOT/bin/fm-idle-reap-lib.sh"
-    ! HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
+    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
   ) || fail "(f1) held green completed ci step must be idle"
   rm -f "$db"
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f1r" "b-nm" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/r/pull/1" \
@@ -528,7 +528,7 @@ test_nm_sqlite_gateclone_and_markers() {
   (
     # shellcheck source=bin/fm-idle-reap-lib.sh
     . "$ROOT/bin/fm-idle-reap-lib.sh"
-    ! HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
+    HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
   ) || fail "(f2) clean ci_ready_no_ci=1 must be idle"
 
   # (f3) An invalid ci_ready_no_ci raises inside the reader: interpreter errors fail closed, never idle.
