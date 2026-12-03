@@ -350,11 +350,41 @@ def file_sha256(path):
 
 _LOADED_SHA256 = {Path(__file__).resolve().name:
                   globals().get("_EXECUTED_MAIN_SHA256") or file_sha256(Path(__file__).resolve())}
-RUN_BOOTSTRAP = ("import os,sys;p=sys.argv[1];s=os.path.dirname(os.path.abspath(p));"
-                 "sys.path[:]=[s]+[e for e in sys.path if e not in ('',os.getcwd(),s)];"
-                 "import hashlib;d=open(p,'rb').read();"
-                 "g={'__name__':'__main__','__file__':p,'_EXECUTED_MAIN_SHA256':hashlib.sha256(d).hexdigest()};"
-                 "sys.argv=sys.argv[1:];exec(compile(d,p,'exec'),g)")
+RUN_BOOTSTRAP = (
+    "import fcntl,hashlib,os,stat,sys,traceback\n"
+    "r=os.environ.pop('_FM_OWNER_LOG_ROOT','') or (os.path.join(os.environ['FM_STATE_OVERRIDE'],'github-accounting') if os.environ.get('FM_STATE_OVERRIDE') else '')\n"
+    "def _re():\n"
+    " if not r: return\n"
+    " lf=os.path.join(r,'owner-log.lock');lp=os.path.join(r,'owner.log')\n"
+    " g=os.open(lf,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)\n"
+    " try:\n"
+    "  os.fchmod(g,0o600)\n"
+    "  if not stat.S_ISREG(os.fstat(g).st_mode): raise RuntimeError('unsafe observer state file')\n"
+    "  fcntl.flock(g,fcntl.LOCK_EX);f2=os.fstat(2)\n"
+    "  if not stat.S_ISREG(f2.st_mode): return\n"
+    "  try: cur=os.lstat(lp)\n"
+    "  except FileNotFoundError: cur=None\n"
+    "  if cur is not None and not stat.S_ISREG(cur.st_mode): raise RuntimeError('unsafe observer state file')\n"
+    "  if cur is not None and (cur.st_dev,cur.st_ino)==(f2.st_dev,f2.st_ino): return\n"
+    "  fd=os.open(lp,os.O_RDWR|os.O_CREAT|os.O_APPEND|os.O_NOFOLLOW,0o600)\n"
+    "  try:\n"
+    "   os.fchmod(fd,0o600)\n"
+    "   if not stat.S_ISREG(os.fstat(fd).st_mode): raise RuntimeError('unsafe observer state file')\n"
+    "   os.dup2(fd,2)\n"
+    "  finally: os.close(fd)\n"
+    " finally: os.close(g)\n"
+    "try:\n"
+    " _re();p=sys.argv[1];s=os.path.dirname(os.path.abspath(p))\n"
+    " sys.path[:]=[s]+[e for e in sys.path if e not in ('',os.getcwd(),s)]\n"
+    " d=open(p,'rb').read()\n"
+    " g={'__name__':'__main__','__file__':p,'_EXECUTED_MAIN_SHA256':hashlib.sha256(d).hexdigest()}\n"
+    " sys.argv=sys.argv[1:];exec(compile(d,p,'exec'),g)\n"
+    "except SystemExit: raise\n"
+    "except BaseException:\n"
+    " try: _re()\n"
+    " except BaseException: pass\n"
+    " traceback.print_exc();sys.exit(1)\n"
+)
 
 
 def loaded_code_is_stale():
@@ -1045,6 +1075,7 @@ def main():
                                               "-c", RUN_BOOTSTRAP, str(Path(__file__).resolve()),
                                               "run", "--ready-fd", str(write_fd),
                                               *(["--expected-digest", expected] if expected else [])],
+                                             env=dict(os.environ, _FM_OWNER_LOG_ROOT=str(root)),
                                              pass_fds=(write_fd,), start_new_session=True, stdin=subprocess.DEVNULL,
                                              stdout=subprocess.DEVNULL, stderr=log)
                     os.close(write_fd)

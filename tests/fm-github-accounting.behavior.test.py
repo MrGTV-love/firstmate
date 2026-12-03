@@ -1499,6 +1499,42 @@ owner["run"](root,duration=0.2,ready=w,process_source=lambda:{})
                 os.close(handed)
         self.assertIn("fm-github-accounting: operation unavailable", log.read_text())
 
+    def test_replaced_owner_log_handoff_reattaches_before_bootstrap_failure(self):
+        import runpy
+        owner_copy = self.copy_owner_bundle()
+        owner = runpy.run_path(str(owner_copy))
+        root = self.state / "github-accounting"
+        root.mkdir()
+        log = root / "owner.log"
+        log.write_bytes(b"a" * (48 * 1024))
+        handed = owner["owner_log"](root)
+        log.write_bytes(b"b" * (80 * 1024))
+        owner["bound_owner_log"](root)
+        self.assertNotEqual(os.fstat(handed).st_ino, log.stat().st_ino)
+        owner_copy.unlink()
+        r_fd, w_fd = os.pipe()
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, "-c", owner["RUN_BOOTSTRAP"], str(owner_copy),
+                 "run", "--ready-fd", str(w_fd)],
+                pass_fds=(w_fd,), stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=handed,
+                env=dict(self.env, _FM_OWNER_LOG_ROOT=str(root)),
+            )
+            os.close(w_fd)
+            w_fd = None
+            os.close(handed)
+            handed = None
+            self.assertEqual(os.read(r_fd, 32), b"")
+            self.assertEqual(proc.wait(timeout=30), 1)
+        finally:
+            os.close(r_fd)
+            if w_fd is not None:
+                os.close(w_fd)
+            if handed is not None:
+                os.close(handed)
+        self.assertIn("FileNotFoundError", log.read_text())
+
     def test_foreground_run_executes_the_bytes_whose_digest_it_publishes(self):
         self.foreground_replacement_case(("run", "--duration", "0.2"))
 
