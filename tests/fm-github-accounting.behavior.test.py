@@ -1701,17 +1701,38 @@ runpy.run_path(target,run_name="__main__")
         self.assertTrue(marker.exists())
         self.assertEqual([row["action"] for row in self.records("owner")], ["start", "stop"])
 
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
     def test_escaped_nonascii_byte_is_not_a_path_separator_for_caller_classification(self):
         import runpy
-        process_records = runpy.run_path(str(OWNER))["process_records"]
-        rows = {
-            41: (0, "fixture-escaped", ["/tmp/report M-/gh", "pr"]),
-            42: (0, "fixture-escaped-script", ["/bin/sh", "/tmp/report M-/gh-axi"]),
-            43: (0, "fixture-real", ["/usr/local/bin/gh", "pr"]),
-            44: (0, "fixture-real-script", ["/bin/sh", "/opt/M-/gh-axi"]),
-        }
-        found, _current = process_records(rows, {})
-        self.assertEqual(sorted(item["pid"] for item in found), [43, 44])
+        owner = runpy.run_path(str(OWNER))
+        launcher = self.root / "raw-0xaf-argv.py"
+        launcher.write_text('''import ctypes,sys
+argv=(ctypes.c_char_p*3)(sys.argv[1].encode("latin-1"),b"30",None)
+env=(ctypes.c_char_p*1)(None)
+ctypes.CDLL(None).execve(b"/bin/sleep",argv,env)
+''')
+        cases = (
+            ("/tmp/report \xafgh", False),
+            ("/tmp/\xaf/gh", True),
+            ("/opt/toolM-/gh", True),
+        )
+        for raw_arg0, expect_gh in cases:
+            with self.subTest(raw_arg0=raw_arg0):
+                child = subprocess.Popen(
+                    [sys.executable, str(launcher), raw_arg0],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                try:
+                    for _ in range(50):
+                        rows = owner["darwin_process_table"]()
+                        if child.pid in rows and rows[child.pid][2][1:] == ["30"]:
+                            break
+                        time.sleep(0.05)
+                    found, _current = owner["process_records"]({child.pid: rows[child.pid]}, set())
+                    self.assertEqual(bool(found), expect_gh, rows[child.pid])
+                finally:
+                    child.kill()
+                    child.communicate()
 
     def test_removed_cwd_with_empty_path_entry_does_not_break_system_ps_lookup(self):
         launcher = self.root / "removed-cwd.py"
@@ -2147,6 +2168,40 @@ g["main"]()
         reply = subprocess.run([sys.executable, str(OWNER), "prune"], env=cli_env, capture_output=True, text=True)
         self.assertEqual(reply.returncode, 0, reply.stderr)
         self.assertTrue((fake_xdg / "firstmate" / "github-accounting" / "observations.sqlite").exists())
+
+    def test_unset_path_selects_native_scan_and_owner_log_respects_live_owner_lock(self):
+        import runpy
+        owner = runpy.run_path(str(OWNER))
+        saved_path = os.environ.pop("PATH", None)
+        try:
+            self.assertTrue(owner["system_ps_on_path"]())
+        finally:
+            if saved_path is not None:
+                os.environ["PATH"] = saved_path
+        root = self.state / "github-accounting"
+        root.mkdir()
+        (root / "owner.log").write_bytes(b"x" * (80 * 1024))
+        # Hold exclusive owner.lock to prove owner_log() refuses to rotate out from under an active owner.
+        import fcntl
+        with owner["open_private"](root / "owner.lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaises(owner["OwnerLockHeld"]):
+                owner["owner_log"](root)
+        self.assertEqual((root / "owner.log").stat().st_size, 80 * 1024)
+
+    def test_native_argv_caller_basenames_distinguish_literal_m_slash_from_escaped_0xaf(self):
+        import runpy
+        owner = runpy.run_path(str(OWNER))
+        NativeArgv = owner["NativeArgv"]
+        literal_dir_gh = NativeArgv(["/opt/toolM-/gh", "pr"], ("gh", "pr"))
+        escaped_af_gh = NativeArgv(["/opt/M-/gh", "pr"], ("M-/gh", "pr"))
+        rows = {
+            10: (1, "Thu Jan 1 00:00:00 1970", literal_dir_gh),
+            11: (1, "Thu Jan 1 00:00:00 1970", escaped_af_gh),
+        }
+        found, current = owner["process_records"](rows, set())
+        self.assertEqual({item["pid"] for item in found}, {10})
+        self.assertEqual(current, {(10, "Thu Jan 1 00:00:00 1970")})
 
 
 if __name__ == "__main__":

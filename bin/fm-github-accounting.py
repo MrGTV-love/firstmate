@@ -155,7 +155,6 @@ WATCHED_CODE_FILES = ("fm-duration.py", "fm-proc-budget-tree.py", "fm-proc-info.
 # Bytes outside these are the only ones vis(3) escaping or whitespace translation changes.
 _PLAIN_ARG_BLOCK = re.compile(rb"[^\x00\x20-\x7e]")
 _PLAIN_COMM = re.compile(rb"[^\x20-\x7e]")
-_ESCAPED_SLASH_SPLIT = re.compile(r"(?<![^/]M-)/")
 _WS_TO_SPACE = bytes.maketrans(b"\t\n\r\x0b\x0c", b"     ")
 SAMPLE_ERRORS = (OSError, subprocess.SubprocessError, RuntimeError)
 CALLER_FIELDS = ("pid", "start", "run_id", "epoch")
@@ -253,16 +252,21 @@ def owner_log(root):
     log_path = root / "owner.log"
     with open_private(root / "owner-log.lock") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
-        _trim_owner_log_locked(root)
-        descriptor = os.open(log_path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-        try:
-            os.fchmod(descriptor, 0o600)
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-                raise RuntimeError("unsafe observer state file")
-        except Exception:
-            os.close(descriptor)
-            raise
-        return descriptor
+        with open_private(root / "owner.lock") as owner_lock:
+            try:
+                fcntl.flock(owner_lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise OwnerLockHeld from None
+            _trim_owner_log_locked(root)
+            descriptor = os.open(log_path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            try:
+                os.fchmod(descriptor, 0o600)
+                if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                    raise RuntimeError("unsafe observer state file")
+            except Exception:
+                os.close(descriptor)
+                raise
+            return descriptor
 
 
 def bound_owner_log(root):
@@ -483,25 +487,38 @@ def split_label(value):
     return (Path(parts[0]).name if parts else ""), max(len(parts) - 1, 0)
 
 
-def label(value, split_whitespace):
+class NativeArgv(list):
+    """Escaped native argv tokens paired with unescaped caller basenames."""
+
+    __slots__ = ("basenames",)
+
+    def __init__(self, items, basenames=()):
+        super().__init__(items)
+        self.basenames = basenames
+
+
+def label(argv, index, split_whitespace):
+    value = argv[index]
     if split_whitespace:
         return split_label(value)[0]
-    return _ESCAPED_SLASH_SPLIT.split(value.rstrip("/"))[-1]
+    if isinstance(argv, NativeArgv) and index < len(argv.basenames):
+        return argv.basenames[index]
+    return Path(value).name
 
 
 def executable(argv, *, split_whitespace=True):
     if not argv:
         return "", [], None
-    name = label(argv[0], split_whitespace)
+    name = label(argv, 0, split_whitespace)
     flags, script = [], None
     allowed = NO_VALUE_FLAGS.get(re.sub(r"[\d.]+$", "", name.lower()))
     if allowed is not None:
-        for word in argv[1:]:
+        for index, word in enumerate(argv[1:], 1):
             if allowed.fullmatch(word):
                 flags.append(word)
                 continue
             if not word.startswith("-"):
-                script = label(word, split_whitespace)
+                script = label(argv, index, split_whitespace)
             break
     return name, flags, script
 
@@ -660,7 +677,7 @@ def ps_process_table():
 def system_ps_on_path():
     try:
         checker = progress_api().get("_is_system_ps_cached")
-        return callable(checker) and bool(checker(os.environ.get("PATH", "")))
+        return callable(checker) and bool(checker(os.environ.get("PATH")))
     except (OSError, RuntimeError):
         return False
 
@@ -736,7 +753,11 @@ def darwin_process_table():
                 if _PLAIN_ARG_BLOCK.search(data, argv_start, argv_end) is None:
                     args = [word.decode("ascii") for word in words_raw]
                 else:
-                    args = [shown(word.translate(_WS_TO_SPACE)) for word in words_raw]
+                    args = NativeArgv(
+                        (shown(word.translate(_WS_TO_SPACE)) for word in words_raw),
+                        tuple(shown(word.translate(_WS_TO_SPACE).rstrip(b"/").rsplit(b"/", 1)[-1]) if word else ""
+                              for word in words_raw),
+                    )
             except (OSError, LookupError, struct.error, IndexError):
                 pass
         if args is not None:
