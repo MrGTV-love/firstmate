@@ -262,7 +262,9 @@
 # refuses messages larger than 4096 bytes or mentioning two or more distinct
 # existing child task IDs from that secondmate's `state/*.meta` and
 # `data/backlog.md` task rows, unless `--bulk-reconcile` explicitly
-# authorizes a multi-task reconciliation or triage sweep. The IDs are read in
+# authorizes a multi-task reconciliation or triage sweep. A request first sent
+# with it records that choice in its pending-reply record, and only then does the
+# automatic recovery repost pass it again. The IDs are read in
 # the home that owns them (a remote home on its own host); a failed or
 # incomplete lookup refuses the send.
 #
@@ -1208,7 +1210,7 @@ else
     fi
     fm_send_single_task_guard
     if [ -z "$PENDING_REPLY_CORR" ]; then
-      PENDING_REPLY_CORR=$(fm_pending_reply_create "$FM_HOME" "$STATE" "$TARGET_TASK_ID" "$MESSAGE") ||
+      PENDING_REPLY_CORR=$(fm_pending_reply_create "$FM_HOME" "$STATE" "$TARGET_TASK_ID" "$MESSAGE" "$BULK_RECONCILE") ||
         {
           echo "error: failed to create parent pending-reply expectation for $TARGET_TASK_ID" >&2
           exit 1

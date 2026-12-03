@@ -320,8 +320,8 @@ fm_pending_reply_embed_corr() {  # <message> <corr_id> <result-var>
 
 # Create a durable pending-reply expectation. Prints corr_id on success.
 # Does not deliver anything. Fails if parent paths cannot be prepared.
-fm_pending_reply_create() {  # <parent-home> <state-dir> <task_id> <request-text>
-  local parent_home=$1 state=$2 task_id=$3 request_text=$4
+fm_pending_reply_create() {  # <parent-home> <state-dir> <task_id> <request-text> [bulk-reconcile 0|1]
+  local parent_home=$1 state=$2 task_id=$3 request_text=$4 bulk_reconcile=${5:-0}
   local dir rec corr now summary status_path tmp
   [ -n "$parent_home" ] && [ -n "$state" ] && [ -n "$task_id" ] || return 2
   dir=$(fm_pending_reply_dir "$state")
@@ -378,6 +378,9 @@ wrong_home_sightings=
 wrong_home_scan_signature=
 grace_secs=$(fm_pending_reply_grace_secs)
 EOF
+  if [ "$bulk_reconcile" = 1 ]; then
+    printf 'bulk_reconcile=1\n' >> "$tmp" || return 1
+  fi
   chmod 600 "$tmp" 2>/dev/null || true
   mv -f "$tmp" "$rec" || return 1
   printf '%s' "$corr"
@@ -973,7 +976,7 @@ fm_pending_reply_recovery_message() {  # <record-path>
 fm_pending_reply_send_recovery() {  # <state-dir> <corr_id>
   local state=$1 corr=$2
   local rec phase completed delivered attempted grace now age task_id msg parent_home send_status=0
-  local sender_pid sender_identity status_file lock own_open
+  local sender_pid sender_identity status_file lock own_open bulk_reconcile
   local STATE FM_WAKE_QUEUE FM_WAKE_QUEUE_LOCK
   rec=$(fm_pending_reply_path "$state" "$corr")
   [ -f "$rec" ] || return 1
@@ -1008,6 +1011,8 @@ fm_pending_reply_send_recovery() {  # <state-dir> <corr_id>
   status_file=$(fm_pending_reply_get "$rec" parent_status)
   parent_home=$(fm_pending_reply_get "$rec" parent_home)
   msg=$(fm_pending_reply_recovery_message "$rec")
+  bulk_reconcile=
+  [ "$(fm_pending_reply_get "$rec" bulk_reconcile)" != 1 ] || bulk_reconcile=1
   sender_pid=${BASHPID:-$$}
   sender_identity=$(fm_pending_reply_pid_identity "$sender_pid") || return 1
   # One fresh, uncached read immediately before firing, under the same
@@ -1040,7 +1045,7 @@ fm_pending_reply_send_recovery() {  # <state-dir> <corr_id>
     if [ -z "$parent_home" ] || [ ! -d "$parent_home" ]; then
       send_status=1
     elif ! env FM_HOME="$parent_home" FM_PENDING_REPLY_EXISTING_CORR="$corr" \
-      "$_FM_PENDING_REPLY_LIB_DIR/fm-send.sh" "$task_id" --answers-none "$msg"; then
+      "$_FM_PENDING_REPLY_LIB_DIR/fm-send.sh" "$task_id" --answers-none ${bulk_reconcile:+--bulk-reconcile} "$msg"; then
       send_status=1
     fi
   fi

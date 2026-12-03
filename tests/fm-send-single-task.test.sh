@@ -338,6 +338,36 @@ test_guard_checks_a_send_that_reuses_a_correlation() {
   pass "a send that reuses a correlation meets the guard like any other marked request"
 }
 
+test_recovery_repost_keeps_only_the_original_bulk_authorization() {
+  local case_dir fb rc bulk corr rec expected
+  for bulk in 1 0; do
+    case_dir=$(setup_parent_and_secondmate "recovery-bulk-$bulk")
+    fb=$(make_tmux_stub "$case_dir")
+    rm -f "$case_dir/sm/state/"*.meta
+    : > "$case_dir/sm/data/backlog.md"
+    if [ "$bulk" = 1 ]; then
+      rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none --bulk-reconcile "Reconcile task-alpha and task-beta.")
+    else
+      rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Reconcile task-alpha and task-beta.")
+    fi
+    expect_code 0 "$rc" "the original request must be admitted: $(cat "$case_dir/err")"
+    printf '%s\n' '- [ ] [task-alpha] Alpha' '- [ ] [task-beta] Beta' > "$case_dir/sm/data/backlog.md"
+    corr=$(find "$case_dir/main/state/pending-replies" -maxdepth 1 -type f ! -name '.*' | head -1)
+    corr=${corr##*/}
+    rec="$case_dir/main/state/pending-replies/$corr"
+    PATH="$fb:$PATH" FM_SEND_SETTLE=0 bash -c '
+      . "$1/bin/fm-pending-reply-lib.sh"
+      fm_pending_reply_set "$3" request_turn_completed_epoch 1
+      fm_pending_reply_set "$3" grace_secs 0
+      fm_pending_reply_send_recovery "$2" "$4"
+    ' _ "$ROOT" "$case_dir/main/state" "$rec" "$corr" > "$case_dir/out" 2> "$case_dir/err" || true
+    expected=$((1 + bulk))
+    [ "$(inbox_count "$case_dir")" = "$expected" ] \
+      || fail "bulk=$bulk recovery left $(inbox_count "$case_dir") records, expected $expected: $(cat "$case_dir/err")"
+  done
+  pass "a recovery repost passes --bulk-reconcile only when the original send did"
+}
+
 test_task_binding_is_refused_on_the_typed_plane() {
   local case_dir fb rc
   case_dir=$(setup_parent_and_secondmate typed)
@@ -558,6 +588,7 @@ test_backlog_rows_yield_only_their_task_ids
 test_registry_lookup_follows_the_configured_data_directory
 test_child_named_like_the_secondmate_and_every_task_row_form_count
 test_guard_checks_a_send_that_reuses_a_correlation
+test_recovery_repost_keeps_only_the_original_bulk_authorization
 test_task_binding_is_refused_on_the_typed_plane
 test_idempotent_enqueue_refuses_a_conflicting_task_binding
 test_idempotent_enqueue_keeps_the_binding_check_across_a_mid_scan_ack

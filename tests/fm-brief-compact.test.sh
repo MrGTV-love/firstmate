@@ -76,6 +76,39 @@ test_compact_ship_and_scout_scaffolds_stay_under_4kb_and_render_full_contract() 
   pass "ship and scout scaffolds stay < 4 KB on disk while rendering the complete worker contract"
 }
 
+test_promoted_scout_drive_guidance_follows_the_launch_wait_setting() {
+  local home="$TMP_ROOT/promoted-wait-home" brief out promoted_with flag
+  mkdir -p "$home/data" "$home/config" "$home/state"
+  FM_HOME="$home" "$BRIEF_BIN" promoted-wait sample-proj --scout >/dev/null
+  brief="$home/data/promoted-wait/brief.md"
+  fill_compact_brief "$brief" "Investigate then ship." "Write findings."
+  cp "$brief" "$brief.scout"
+  for promoted_with in off on; do
+    cp "$brief.scout" "$brief"
+    rm -f "$home/config/wait-no-turns"
+    [ "$promoted_with" = off ] || : > "$home/config/wait-no-turns"
+    {
+      printf '\n# Current delivery mode contract\n'
+      CONFIG="$home/config" bash -c '. "$1/bin/fm-dod-lib.sh"; fm_dod_block no-mistakes promoted-wait fm/promoted-wait none "" "" "$2"' _ "$ROOT" "$brief.scout"
+      printf '\nNOTE AFTER THE CONTRACT\n'
+    } >> "$brief"
+    for flag in off on; do
+      rm -f "$home/config/wait-no-turns"
+      [ "$flag" = off ] || : > "$home/config/wait-no-turns"
+      out=$(FM_HOME="$home" "$BRIEF_BIN" --render-launch "$brief") || fail "promoted scout must render"
+      if [ "$flag" = on ]; then
+        assert_contains "$out" "Drive the run with ONE foreground" "promoted $promoted_with, launched on: foreground drive"
+        assert_not_contains "$out" "So background the drive call instead" "promoted $promoted_with, launched on: no background drive"
+      else
+        assert_contains "$out" "So background the drive call instead" "promoted $promoted_with, launched off: background drive"
+        assert_not_contains "$out" "Drive the run with ONE foreground" "promoted $promoted_with, launched off: no foreground drive"
+      fi
+      assert_contains "$out" "NOTE AFTER THE CONTRACT" "text after the promoted contract survives"
+    done
+  done
+  pass "a promoted scout's drive guidance follows the launch-time wait-no-turns setting"
+}
+
 test_spawn_enforces_4kb_default_and_8kb_high_stakes_brief_cap() {
   local home="$TMP_ROOT/cap-home" proj="$TMP_ROOT/cap-home/projects/sample-proj" brief rc pad5k pad9k
   mkdir -p "$home/data" "$home/config" "$home/state" "$home/projects"
@@ -440,6 +473,7 @@ ROWS
 }
 
 test_compact_ship_and_scout_scaffolds_stay_under_4kb_and_render_full_contract
+test_promoted_scout_drive_guidance_follows_the_launch_wait_setting
 test_compact_detection_ignores_authored_markdown_and_line_endings
 test_render_reads_only_unfenced_setup_and_keeps_authored_text
 test_render_resolves_a_relative_brief_and_reports_read_failure
