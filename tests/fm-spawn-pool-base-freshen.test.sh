@@ -755,6 +755,17 @@ test_named_base_branch_starts_from_that_branch() {
       "the $kind spawn did not record its base branch"
   done
 
+  id='pool-named-base-no-mistakes-r1'
+  rec=$(make_case named-base-no-mistakes "$id")
+  read_case_record "$rec"
+  publish_feature_branch feature/hub
+  brief_with_base "$id" feature/hub
+  out=$(run_spawn "$id" --mode no-mistakes --yolo off --base-branch feature/hub)
+  status=$?
+  expect_code 0 "$status" "a no-mistakes spawn with a matching base branch should launch"$'\n'"$out"
+  assert_contains "$(cat "$HOME_DIR/data/$id/launch-brief.md")" "fm-prepush-check.sh --base origin/feature/hub" \
+    "the launch brief's preflight did not check against the task's base branch"
+
   id='pool-named-base-missing-r1'
   rec=$(make_case named-base-missing "$id")
   read_case_record "$rec"

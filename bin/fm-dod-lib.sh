@@ -1112,7 +1112,7 @@ fm_brief_task_dod_problem() {  # <brief>
   fm_dod_criteria_text_problem "$span" inline
 }
 
-fm_brief_intent_overlay() {  # <captain-intent> <brief>
+fm_brief_intent_overlay() {  # <captain-intent> <brief> [base-branch]
   cat <<'EOF'
 
 # Current no-mistakes intent contract
@@ -1123,7 +1123,7 @@ Firstmate-authored constraints, acceptance criteria, implementation details, dec
 The Definition of done's rule that `--intent` must be self-sufficient still governs the string you pass: resolve any report, decision, or PR the intent below refers to into its substance rather than passing the pointer.
 
 EOF
-  fm_verification_plan_block "$2"
+  fm_verification_plan_block "$2" "${3:-}"
   printf '## Captain intent authorized for --intent\n'
   printf '%s\n' "$1"
 }
@@ -1271,7 +1271,7 @@ fm_verification_plan_block() {  # <brief> [base-branch]
   printf -v memory_q '%q' "$root/bin/fm-mem-guard.sh"
   printf -v home_q '%q' "${FM_HOME:-$root}"
   if [ -n "${2:-}" ]; then
-    printf -v base_q '%q' "$2"
+    printf -v base_q '%q' "origin/$2"
     base_flag=" --base $base_q"
   fi
   cat <<EOF

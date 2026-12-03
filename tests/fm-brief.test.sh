@@ -2126,7 +2126,7 @@ test_no_mistakes_preflight_prepush_and_seam_audit() {
   FM_HOME="$BRIEF_HOME" bash "$ROOT/bin/fm-brief.sh" preflight-stacked demo --mode no-mistakes --base-branch feat/seam-1 >/dev/null \
     || fail "fm-brief.sh stacked no-mistakes scaffold failed"
   stacked_brief="$BRIEF_HOME/data/preflight-stacked/brief.md"
-  assert_contains "$(cat "$stacked_brief")" "fm-prepush-check.sh --base feat/seam-1" "stacked no-mistakes brief should pass --base to fm-prepush-check.sh"
+  assert_contains "$(cat "$stacked_brief")" "fm-prepush-check.sh --base origin/feat/seam-1" "stacked no-mistakes brief should pass --base to fm-prepush-check.sh"
   pass "fm-brief: no-mistakes scaffolds include local pre-push check and seam audit"
 }
 
