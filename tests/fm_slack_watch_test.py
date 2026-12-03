@@ -11095,6 +11095,53 @@ class Round12ReviewFindingsTest(InvariantScenario):
             self.assertEqual(known.rc, 0)
             self.assertIn('check: slack follow-up 200.000105 to request 200.000100 from ' + delegate, known.out)
 
+    def test_a_non_follow_up_from_an_unverified_delegate_never_stalls_owner_follow_ups_or_retarget(self):
+        delegate, new_owner, new_dm = 'U0DELEGATE01', 'U0NEWOWNER01', 'D0NEWOWNER01'
+        with self.home(scott=None, authors=','.join([INV_OWNER, delegate, new_owner])) as home:
+            home.add_member(new_owner, new_dm)
+            home.say('200.000100', 'owner req', user=INV_OWNER, dm=INV_OWNER_DM)
+            self.assertEqual(home.cli('poll').rc, 0)
+            home.say('200.000105', '', user=delegate, dm=INV_OWNER_DM, thread_ts='200.000100', files=[{'id': 'F1'}])
+            home.say('200.000106', 'owner follow-up', user=INV_OWNER, dm=INV_OWNER_DM, thread_ts='200.000100')
+
+            unreadable = home.state_dir / proto.SECOND_ID_FILE
+            unreadable.mkdir()
+            unknown = home.cli('poll')
+            self.assertEqual(unknown.rc, 0, (unknown.out, unknown.err))
+            self.assertIn('check: slack follow-up 200.000106 to request 200.000100 from ' + INV_OWNER, unknown.out)
+
+            home.say('200.000107', '', user=delegate, dm=INV_OWNER_DM, thread_ts='200.000100', files=[{'id': 'F2'}])
+            with temp_env(FM_SLACK_DM_USER=new_owner):
+                retarget = home.cli('check', action='retarget')
+            self.assertEqual(retarget.rc, 0, (retarget.out, retarget.err))
+
+    def test_an_unseen_unverified_delegate_follow_up_still_blocks_retarget_and_does_not_starve_requests(self):
+        delegate, new_owner, new_dm = 'U0DELEGATE01', 'U0NEWOWNER01', 'D0NEWOWNER01'
+        with self.home(scott=None, authors=','.join([INV_OWNER, delegate, new_owner])) as home:
+            home.add_member(new_owner, new_dm)
+            home.say('200.000100', 'owner req', user=INV_OWNER, dm=INV_OWNER_DM)
+            self.assertEqual(home.cli('poll').rc, 0)
+            home.say('200.000105', 'delegate follow-up', user=delegate, dm=INV_OWNER_DM, thread_ts='200.000100')
+            home.say('200.000106', 'owner follow-up', user=INV_OWNER, dm=INV_OWNER_DM, thread_ts='200.000100')
+            home.say('200.000200', 'fresh owner req', user=INV_OWNER, dm=INV_OWNER_DM)
+
+            unreadable = home.state_dir / proto.SECOND_ID_FILE
+            unreadable.mkdir()
+            capped = home.cli('poll', extra={'FM_SLACK_ANSWER_CAP': '1'})
+            self.assertEqual(capped.rc, 0, (capped.out, capped.err))
+            self.assertIn('check: slack request 200.000200 from ' + INV_OWNER, capped.out)
+
+            with temp_env(FM_SLACK_DM_USER=new_owner):
+                retarget = home.cli('check', action='retarget')
+            self.assertNotEqual(retarget.rc, 0)
+            self.assertIn('dm_user_changed_with_unread_requests', retarget.err)
+
+            unreadable.rmdir()
+            known = home.cli('poll')
+            self.assertEqual(known.rc, 0, (known.out, known.err))
+            self.assertIn('check: slack follow-up 200.000105 to request 200.000100 from ' + delegate, known.out)
+            self.assertIn('check: slack follow-up 200.000106 to request 200.000100 from ' + INV_OWNER, known.out)
+
     def test_help_and_disarm_never_resolve_an_unresolvable_home(self):
         with tempfile.TemporaryDirectory() as tmp:
             loop = Path(tmp) / 'loop'

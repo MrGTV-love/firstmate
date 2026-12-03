@@ -7,7 +7,7 @@ and fm_slack/fm_slack_replay transport behind SlackPlane and run_plane().
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterator, Mapping, Sequence
 import contextlib
 import hashlib
 import inspect
@@ -1176,7 +1176,15 @@ class SlackPlane:
             read_mark=self.read_mark,
         )
 
-    def _classify_followup(self, thread: str, message: Mapping[str, Any], *, second: bool = False, allowlisted: bool = True) -> dict[str, Any] | None:
+    def _classify_followup(
+        self,
+        thread: str,
+        message: Mapping[str, Any],
+        *,
+        second: bool = False,
+        allowlisted: bool = True,
+        allowed_authors: Container[str] | None = None,
+    ) -> dict[str, Any] | None:
         channel = self.second_journal.thread_channel() if second else self.owner.state.get('channel', '')
         return classify_thread_reply(
             thread,
@@ -1187,7 +1195,7 @@ class SlackPlane:
             second_user=self.second,
             window_user=self.second_journal.second_window().get('user', '') if second else '',
             owner_user=self.owner.state.get('user', ''),
-            allowed_authors=self.authors,
+            allowed_authors=self.authors if allowed_authors is None else allowed_authors,
             allowlisted=allowlisted,
             read_mark=self.read_mark,
         )
@@ -1236,7 +1244,16 @@ class SlackPlane:
 
     def _ready_followups(self, read: Sequence[tuple[str, Sequence[dict[str, Any]]]], *, second: bool = False) -> int:
         seen = self.second_journal.state['seen'] if second else self.owner.state['seen']
-        return sum(1 for thread, msgs in read for msg in msgs if (row := self._classify_followup(thread, msg, second=second)) and row['event'] not in seen)
+        candidates = None if second or not self.unverified_authors else (self.authors | self.unverified_authors)
+        total = 0
+        for thread, msgs in read:
+            for msg in msgs:
+                row = self._classify_followup(thread, msg, second=second, allowed_authors=candidates)
+                if row and row['event'] not in seen:
+                    if not second and row['author'] in self.unverified_authors:
+                        break
+                    total += 1
+        return total
 
     def _read_followups(self, budget: int) -> tuple[list[tuple[str, list[dict[str, Any]]]], BaseException | None]:
         if budget <= 0 or not self.owner.state.get('channel'):
@@ -1262,13 +1279,14 @@ class SlackPlane:
 
     def _take_followups(self, read: Sequence[tuple[str, Sequence[dict[str, Any]]]], limit: int, *, second: bool = False) -> None:
         journal = self.second_journal if second else self.owner
+        candidates = None if second or not self.unverified_authors else (self.authors | self.unverified_authors)
         for thread, msgs in read:
             moved, held = False, any(row.get('thread') == thread and row.get('kind') == 'followup' for row in journal.state['pending'])
             for msg in msgs:
-                if not second and msg.get('user') in self.unverified_authors:
-                    break
-                row = None if held else self._classify_followup(thread, msg, second=second)
+                row = None if held else self._classify_followup(thread, msg, second=second, allowed_authors=candidates)
                 if row and row['event'] not in journal.state['seen']:
+                    if not second and row['author'] in self.unverified_authors:
+                        break
                     if limit <= 0:
                         break
                     journal.set_followup_cursor(thread, msg['ts'])
@@ -2003,11 +2021,10 @@ class SlackPlane:
         if not threads:
             return False
         self.leaving_dm()
+        candidates = self.authors | self.unverified_authors
         for thread in threads:
             for message in self.new_replies(thread, self.owner.followup_cursor(thread)):
-                if message.get('user') in self.unverified_authors:
-                    return True
-                row = self._classify_followup(thread, message, allowlisted=False)
+                row = self._classify_followup(thread, message, allowlisted=False, allowed_authors=candidates)
                 if row and row['event'] not in self.owner.state['seen']:
                     return True
         return False
