@@ -1420,7 +1420,7 @@ os.execv(sys.executable,[
                 try:
                     self.assertEqual(ancestor.stdout.readline(), "gh-ready\n")
                     rows = owner["darwin_process_table"]()
-                    self.assertEqual(rows[ancestor.pid][2][:2], ["worker", "private/" + ("tab-secret" if "\t" in label else "nl-secret")])
+                    self.assertEqual(rows[ancestor.pid][2][0], label.replace("\t", " ").replace("\n", " "))
                     self.cli("run", "--duration", "2.5", env={"PATH": "/bin:/usr/bin"})
                 finally:
                     ancestor.communicate(input="done\n")
@@ -1445,7 +1445,7 @@ os.execv(sys.executable,[
         try:
             self.assertEqual(script_child.stdout.readline(), "script-ready\n")
             rows = owner["darwin_process_table"]()
-            self.assertEqual(rows[script_child.pid][2], ["/bin/bash", f"{self.root}/dir/foo", "bar/secret.sh", "pr"])
+            self.assertEqual(rows[script_child.pid][2], ["/bin/bash", f"{self.root}/dir/foo bar/secret.sh", "pr"])
             self.assertEqual(owner["safe_argv"](rows[script_child.pid][2]), ["bash", "foo", "[REDACTED]", "[REDACTED]"])
         finally:
             script_child.communicate(input="done\n")

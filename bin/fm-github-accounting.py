@@ -152,6 +152,10 @@ LOG_LIMIT = 64 * 1024
 KERN_ARGMAX = 8
 BUSY = 75
 WATCHED_CODE_FILES = ("fm-duration.py", "fm-proc-budget-tree.py", "fm-proc-info.py")
+# Bytes outside these are the only ones vis(3) escaping or whitespace translation changes.
+_PLAIN_ARG_BLOCK = re.compile(rb"[^\x00\x20-\x7e]")
+_PLAIN_COMM = re.compile(rb"[^\x20-\x7e]")
+_WS_TO_SPACE = bytes.maketrans(b"\t\n\r\x0b\x0c", b"     ")
 SAMPLE_ERRORS = (OSError, subprocess.SubprocessError, RuntimeError)
 CALLER_FIELDS = ("pid", "start", "run_id", "epoch")
 SAME_CALLER = " AND ".join(f"json_extract(other.payload,'$.{field}')=json_extract(observations.payload,'$.{field}')"
@@ -613,14 +617,16 @@ def darwin_process_table():
     p_start, kinfo_size = info["P_START"], info["KINFO_SIZE"]
     live = ctypes.create_string_buffer(kinfo_size)
     live_mib = (ctypes.c_int * 4)(info["CTL_KERN"], info["KERN_PROC"], info["KERN_PROC_PID"], 0)
+    unpack_i = struct.Struct("i").unpack_from
+    unpack_I = struct.Struct("I").unpack_from
+
     def same_user_live(raw):
-        return struct.unpack_from("I", raw, e_uid)[0] == my_uid and raw[p_stat] != szomb
+        return unpack_I(raw, e_uid)[0] == my_uid and raw[p_stat] != szomb
 
     for record_bytes in records:
-        pid = struct.unpack_from("i", record_bytes, p_pid)[0]
-        ppid = struct.unpack_from("i", record_bytes, e_ppid)[0]
+        pid = unpack_i(record_bytes, p_pid)[0]
+        ppid = unpack_i(record_bytes, e_ppid)[0]
         start = " ".join(lstart(record_bytes).split())
-        comm_bytes = record_bytes[p_comm:p_comm + 17].split(b"\0", 1)[0]
         args = None
         if same_user_live(record_bytes):
             try:
@@ -635,15 +641,21 @@ def darwin_process_table():
                         raise OSError(ctypes.get_errno(), "sysctl")
                     full = ctypes.create_string_buffer(min(len(full) * 2, arg_max))
                 data = ctypes.string_at(full, size.value)
-                argc = struct.unpack_from("i", data, 0)[0]
+                argc = unpack_i(data, 0)[0]
                 exec_end = data.find(b"\0", 4)
                 argv_start = 4 + ((exec_end - 4 + 1 + 7) & ~7)
                 if exec_end < 4 or argv_start > len(data) or any(data[exec_end:argv_start]):
                     raise LookupError(pid)
-                words_raw = data[argv_start:].split(b"\0")[:argc]
-                if argc < 1 or len(words_raw) < argc:
+                # maxsplit leaves the environment block as one unsplit remainder.
+                split = data[argv_start:].split(b"\0", argc)
+                if argc < 1 or len(split) <= argc:
                     raise LookupError(pid)
-                args = [shown(part) for word in words_raw for part in (word.split() or [b""])]
+                words_raw = split[:argc]
+                argv_end = max(argv_start, len(data) - len(split[argc]) - 1)
+                if _PLAIN_ARG_BLOCK.search(data, argv_start, argv_end) is None:
+                    args = [word.decode("ascii") for word in words_raw]
+                else:
+                    args = [shown(word.translate(_WS_TO_SPACE)) for word in words_raw]
             except (OSError, LookupError, struct.error, IndexError):
                 pass
         if args is not None:
@@ -651,11 +663,15 @@ def darwin_process_table():
             size.value = kinfo_size
             if (libc.sysctl(live_mib, 4, live, ctypes.byref(size), None, 0)
                     or size.value != kinfo_size
-                    or struct.unpack_from("i", live, p_pid)[0] != pid
+                    or unpack_i(live, p_pid)[0] != pid
                     or live.raw[p_start:p_start + 16] != record_bytes[p_start:p_start + 16]
                     or not same_user_live(live.raw)):
                 args = None
-        rows[pid] = (ppid, start, ["(" + shown(comm_bytes) + ")"] if args is None else args)
+        if args is None:
+            comm_bytes = record_bytes[p_comm:p_comm + 17].split(b"\0", 1)[0]
+            comm = comm_bytes.decode("ascii") if _PLAIN_COMM.search(comm_bytes) is None else shown(comm_bytes)
+            args = ["(" + comm + ")"]
+        rows[pid] = (ppid, start, args)
     return rows
 
 
