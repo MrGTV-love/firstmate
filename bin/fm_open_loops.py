@@ -136,6 +136,65 @@ def live_task_generations(state):
     return generations
 
 
+def _opt(value, kind):
+    return value is None or isinstance(value, kind)
+
+
+def _opt_list(value, check):
+    return value is None or (isinstance(value, list) and all(check(item) for item in value))
+
+
+def _valid_cached_record(record):
+    if not isinstance(record, dict) or not isinstance(record.get("structured"), bool):
+        return False
+    if not record["structured"]:
+        return _opt(record.get("raw"), str) and _opt(record.get("state"), str)
+    since = record.get("since")
+    return (isinstance(record.get("id"), str) and bool(record["id"])
+            and isinstance(record.get("state"), str)
+            and all(_opt(record.get(key), str) for key in (
+                "hold_kind", "hold_bucket", "hold_set", "hold_reason", "hold_until", "pr_url", "title"))
+            and all(_opt(record.get(key), bool) for key in ("requires_child_metadata", "captain_drop"))
+            and (since is None or (not isinstance(since, bool) and isinstance(since, (int, float, str))))
+            and _opt_list(record.get("unresolved_blocker_ids"), lambda x: isinstance(x, str) and bool(x))
+            and _opt_list(record.get("links"), lambda x: isinstance(x, str))
+            and _opt_list(record.get("body_lines"), lambda x: isinstance(x, str)))
+
+
+def _valid_cached_task(task):
+    if not isinstance(task, dict) or not isinstance(task.get("id"), str) or not task["id"] \
+            or not isinstance(task.get("kind"), str):
+        return False
+    if not all(_opt(task.get(key), str) for key in ("project", "branch", "backend", "spawn_gen")):
+        return False
+    remote = task.get("remote")
+    if remote is not None and not (isinstance(remote, dict) and isinstance(remote.get("host"), str)
+                                   and isinstance(remote.get("root"), str)):
+        return False
+    shapes = (("current_state", (("state", str), ("source", str), ("detail", str))),
+              ("endpoint", (("exists", bool), ("agent_alive", str), ("target", str))),
+              ("pr", (("url", str), ("source", str), ("head", str))))
+    for name, fields in shapes:
+        section = task.get(name)
+        if not isinstance(section, dict) or not all(_opt(section.get(k), t) for k, t in fields):
+            return False
+    paths = task.get("paths")
+    if not isinstance(paths, dict) or not isinstance(paths.get("worktree"), dict):
+        return False
+    worktree = paths["worktree"]
+    if not _opt(worktree.get("path"), str) or not _opt(worktree.get("present"), bool):
+        return False
+    home = paths.get("home")
+    return home is None or (isinstance(home, dict) and _opt(home.get("path"), str))
+
+
+def _valid_cached_snapshot_shapes(snap):
+    backlog, tasks = snap.get("backlog"), snap.get("tasks")
+    return (isinstance(backlog, dict) and isinstance(backlog.get("records"), list)
+            and all(_valid_cached_record(record) for record in backlog["records"])
+            and isinstance(tasks, list) and all(_valid_cached_task(task) for task in tasks))
+
+
 def try_read_cached_home_input(state, data, home, now, max_age):
     """Read and validate state/.home-input.json when fresh for this home; return None on any miss."""
     path = state / ".home-input.json"
@@ -179,20 +238,8 @@ def try_read_cached_home_input(state, data, home, now, max_age):
             or (not backlog["present"] and (data / "backlog.md").exists()) \
             or not isinstance(backlog.get("records"), list):
         return None
-    for record in backlog["records"]:
-        if not isinstance(record, dict):
-            return None
-        if record.get("structured"):
-            if not isinstance(record.get("id"), str) or not record["id"] \
-                    or not isinstance(record.get("state"), str):
-                return None
-            hold_until = record.get("hold_until")
-            since = record.get("since")
-            blockers = record.get("unresolved_blocker_ids")
-            if (hold_until is not None and not isinstance(hold_until, str)) \
-                    or (since is not None and (isinstance(since, bool) or not isinstance(since, (int, float, str)))) \
-                    or (blockers is not None and not isinstance(blockers, list)):
-                return None
+    if not _valid_cached_snapshot_shapes(snap):
+        return None
     backlog_path = backlog.get("path")
     if not isinstance(backlog_path, str) or not backlog_path:
         return None
@@ -200,18 +247,6 @@ def try_read_cached_home_input(state, data, home, now, max_age):
         if Path(backlog_path).resolve() != (data / "backlog.md").resolve():
             return None
     except (OSError, ValueError, RuntimeError):
-        return None
-    if not isinstance(tasks, list) or any(
-            not isinstance(task, dict) or not isinstance(task.get("id"), str) or not task["id"]
-            or not isinstance(task.get("kind"), str)
-            or not isinstance(task.get("current_state"), dict)
-            or not isinstance(task.get("endpoint"), dict)
-            or not isinstance(task.get("pr"), dict)
-            or (task["pr"].get("url") is not None and not isinstance(task["pr"].get("url"), str))
-            or not isinstance(task.get("paths"), dict)
-            or not isinstance(task["paths"].get("worktree"), dict)
-            or (task.get("spawn_gen") is not None and not isinstance(task.get("spawn_gen"), str))
-            for task in tasks):
         return None
     generations = live_task_generations(state)
     if generations is None or len(generations) != len(tasks) \
@@ -510,7 +545,9 @@ class Collector:
     def read_state_inventory(self):
         self.state_files = sorted(self.state.iterdir())
 
-    def _consume_snapshot(self, snap):
+    def _consume_snapshot(self, snap, cached=False):
+        if cached and not _valid_cached_snapshot_shapes(snap):
+            raise ValueError("malformed cached home input")
         direct_reports = snap["tasks"]
         tasks = [t for t in direct_reports if t["kind"] != "secondmate"]
         records = snap["backlog"]["records"]
@@ -536,7 +573,7 @@ class Collector:
             snap = try_read_cached_home_input(self.state, self.data, self.home, self.now, home_input_max_age())
             if snap is not None:
                 try:
-                    self._consume_snapshot(snap)
+                    self._consume_snapshot(snap, cached=True)
                     self.home_input_source = "cached"
                     self.home_input_generated_epoch = snap["generated_epoch"]
                     return
