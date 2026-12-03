@@ -383,6 +383,65 @@ export function defaultCachePath(homeDir = os.homedir()) {
   return path.join(homeDir, '.cache', 'fm-skills', 'index.v1.json');
 }
 
+const FALLBACK_MANDATORY_TRIGGERS = [
+  { id: 'stale-wake', pattern: '\\bstale:', flags: 'i', skills: ['stuck-crewmate-recovery'] },
+  { id: 'check-wake', pattern: '\\bcheck:', flags: 'i', skills: ['check-result-handling'] },
+  { id: 'procevent-wake', pattern: '\\bprocevent\\b', flags: 'i', skills: ['process-event-sources'] },
+  { id: 'ask-user-finding', pattern: '\\bask-user\\b', flags: 'i', skills: ['ask-user-authority', 'validation-supervision'] },
+  { id: 'secondmate', pattern: '\\bsecondmate\\b', flags: 'i', skills: ['secondmate-provisioning'] },
+  {
+    id: 'bootstrap-diagnostics',
+    pattern: '\\b(MISSING|MISSING_MANUAL|NEEDS_GH_AUTH|FLEET_SYNC|SECONDMATE_SYNC|STARTUP_MEMORY_BUDGET)\\b',
+    flags: '',
+    skills: ['bootstrap-diagnostics'],
+  },
+  { id: 'no-mistakes', pattern: '\\bno-mistakes\\b', flags: 'i', skills: ['no-mistakes'] },
+  { id: 'quota-array-dispatch', pattern: '\\b(quota-axi|spendPriority)\\b', flags: 'i', skills: ['quota-axi', 'quota-array-dispatch'] },
+];
+
+export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
+  const triggerPath = path.join(path.resolve(fmRoot), '.agents', 'skills', 'agent-skill-trigger-index', 'triggers.json');
+  const fallback = (reason) => ({
+    path: triggerPath,
+    content_sha256: `fallback:${reason}`,
+    triggers: FALLBACK_MANDATORY_TRIGGERS.map((t) => ({ ...t, skills: [...t.skills] })),
+  });
+  let st;
+  try {
+    st = fs.lstatSync(triggerPath);
+    if (!st.isFile() || st.isSymbolicLink()) return fallback('absent');
+  } catch {
+    return fallback('absent');
+  }
+  try {
+    const raw = fs.readFileSync(triggerPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.schema !== 'fm-mandatory-triggers.v1' || !Array.isArray(parsed.triggers) || parsed.triggers.length === 0) {
+      return fallback('invalid_schema');
+    }
+    const compiled = [];
+    for (const entry of parsed.triggers) {
+      if (!entry || typeof entry.id !== 'string' || !entry.id.trim() || typeof entry.pattern !== 'string' || !entry.pattern.trim() || !Array.isArray(entry.skills) || entry.skills.length === 0) {
+        return fallback('invalid_entry');
+      }
+      if (entry.flags !== undefined && typeof entry.flags !== 'string') {
+        return fallback('invalid_flags');
+      }
+      const flags = entry.flags ?? '';
+      new RegExp(entry.pattern, flags);
+      if (entry.skills.some((s) => typeof s !== 'string' || !s.trim())) {
+        return fallback('invalid_skills');
+      }
+      const skills = entry.skills.map((s) => s.trim());
+      if (compiled.some((c) => c.id === entry.id.trim())) return fallback('duplicate_id');
+      compiled.push({ id: entry.id.trim(), pattern: entry.pattern, flags, skills });
+    }
+    return { path: triggerPath, content_sha256: sha256Text(raw), triggers: compiled };
+  } catch {
+    return fallback('parse_error');
+  }
+}
+
 /**
  * Builds or loads a fresh compiled skill index for the resolved roots.
  */
@@ -404,14 +463,15 @@ export function buildSkillIndex({
     : defaultSkillRoots({ workspace, fmRoot, fmHome, homeDir, extraRoots });
 
   const authorizedRealRoots = [...new Set(roots.map((r) => r.realpath).filter(Boolean))];
-  const signature = computeRootsSignature(roots);
+  const triggerTable = loadMandatoryTriggerTable(fmRoot);
+  const signature = sha256Text(`${computeRootsSignature(roots)}\ntriggers:${triggerTable.path}:${triggerTable.content_sha256}`);
   const resolvedCachePath = cachePath || defaultCachePath(homeDir);
 
   if (useCache && resolvedCachePath && fs.existsSync(resolvedCachePath)) {
     try {
       const cached = JSON.parse(fs.readFileSync(resolvedCachePath, 'utf8'));
       if (cached && cached.schema_version === 1 && cached.signature === signature && Array.isArray(cached.skills)) {
-        return { ...cached, authorized_skill_roots: authorizedRealRoots, roots, cache_hit: true };
+        return { ...cached, mandatory_triggers: triggerTable.triggers, authorized_skill_roots: authorizedRealRoots, roots, cache_hit: true };
       }
     } catch {
       // Rebuild cleanly on corrupt cache
@@ -488,6 +548,7 @@ export function buildSkillIndex({
     roots,
     skill_count: skills.length,
     refused_count: refused.length,
+    mandatory_triggers: triggerTable.triggers,
     skills,
     refused,
     cache_hit: false,

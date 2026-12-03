@@ -320,6 +320,7 @@ def build(args):
     # Every task's metadata and relaunch records decide its next launch's
     # confinement, so they stay protected whenever the task was created.
     lines.append("(deny file-write* " + under(state, r"[^/]+\.(meta|control-relaunch)(\.[^/]*)?(/.*)?") + ")")
+    lines.append("(deny file-write* " + under(state, r"[^/]+\.skill-picker(/.*)?") + ")")
     lines.append("(deny file-write* " + under(state, re.escape(args.task) + r"\..*") + ")")
     lines.append(f"(deny file-write* (literal {quoted(state + '/jev-guard.jsonl')}))")
     # The standalone landing loop stores its durable state and per-run update
@@ -399,7 +400,7 @@ def build(args):
     # The home duration ledger, its lock and its compaction scratch file.
     for name in ("", ".lock", ".compact"):
         lines.append(f"(allow file-write* (literal {quoted(data_root + '/command-durations.jsonl' + name)}))")
-    for record in WORKER_RECORDS:
+    for record in WORKER_RECORDS + ((r"skill-picker(/.*)?",) if args.skill_picker else ()):
         lines.append("(allow file-write* " + under(state, re.escape(args.task + ".") + record) + ")")
     # A task's declared branch and its atomic lock/reflog are separate from
     # other tasks' branches in the same shared refs directory.
@@ -479,6 +480,7 @@ def main():
     parser.add_argument("--agent-dir")
     parser.add_argument("--branch", default="")
     parser.add_argument("--claude-session")
+    parser.add_argument("--skill-picker", action="store_true")
     parser.add_argument("--protect", action="append", default=[])
     args = parser.parse_args()
     try:
