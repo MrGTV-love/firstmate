@@ -267,8 +267,7 @@ gen=$(cat "$FM_STATE_OVERRIDE/$1.busy-gen" 2>/dev/null || true)
 printf 'gen=%s\n' "${gen:--}" > "$FM_STATE_OVERRIDE/$1.control-exit"
 [ -z "$gen" ] || "$BUSY_EVENT_BIN" retire "$FM_STATE_OVERRIDE" "$1" --gen "$gen" >/dev/null 2>&1
 if [ -s "$STEAL_FILE" ]; then
-  st="${SLOT_MARKER%/*/*}/treehouse-state.json"
-  tmp=$(mktemp "$st.XXXXXX") && jq --arg h "/elsewhere:$(cat "$STEAL_FILE")" '.worktrees |= map(.leased = true | .lease_holder = $h)' "$st" > "$tmp" && mv -f "$tmp" "$st"
+  st="${SLOT_MARKER%/*/*}/treehouse-state.json"; tmp=$(mktemp "$st.XXXXXX") && jq --arg h "/elsewhere:$(cat "$STEAL_FILE")" '.worktrees |= map(.leased = true | .lease_holder = $h)' "$st" > "$tmp" && mv -f "$tmp" "$st"
 fi
 exit 0
 SH
