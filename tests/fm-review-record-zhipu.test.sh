@@ -6,6 +6,8 @@ set -u
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+unset FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE
+
 RECORD="$ROOT/bin/fm-review-record.py"
 JQ_BIN=$(command -v jq) || fail "test needs jq"
 TMP_ROOT=$(fm_test_tmproot fm-review-record-zhipu)

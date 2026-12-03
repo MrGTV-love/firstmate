@@ -5,6 +5,8 @@ set -u
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+unset FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE
+
 TMP_ROOT=$(fm_test_tmproot fm-pi-watch-non-supervisor)
 EXT="$ROOT/.pi/extensions/fm-primary-pi-watch.ts"
 export NODE_NO_WARNINGS=1
