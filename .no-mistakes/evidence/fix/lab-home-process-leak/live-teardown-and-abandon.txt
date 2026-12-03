@@ -1,0 +1,79 @@
+## Scenario A: printed teardown line, beside a neighbour lab, unrelated processes and a real Herdr lab session
+lab=/private/tmp/fmlive.JJlXFm/fm-lab.2SDAGD socket_dir=/tmp/fml.kCBn1B
+fm-lab-home: teardown: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YTV3Y8JDKVEC2580Z58BZ8/bin/fm-lab-home.sh teardown /private/tmp/fmlive.JJlXFm/fm-lab.2SDAGD && rm -rf /private/tmp/fmlive.JJlXFm/fm-lab.2SDAGD
+--- before: lab
+  keeper                       pid=87095   RUNNING
+  tmux-server(default)         pid=87440   RUNNING
+  tmux-pane(default)           pid=87445   RUNNING
+  tmux-server(fm-lab)          pid=87397   RUNNING
+  tmux-pane(fm-lab)            pid=87410   RUNNING
+  sighup-ignoring-worker       pid=87452   RUNNING
+  worker-child                 pid=87467   RUNNING
+--- before: neighbour lab
+  keeper                       pid=87965   RUNNING
+  tmux-server(default)         pid=88297   RUNNING
+  tmux-pane(default)           pid=88302   RUNNING
+  tmux-server(fm-lab)          pid=88266   RUNNING
+  tmux-pane(fm-lab)            pid=88277   RUNNING
+  sighup-ignoring-worker       pid=88314   RUNNING
+  worker-child                 pid=88334   RUNNING
+--- before: controls
+  other-tmux-server            pid=88593   RUNNING
+  reader-naming-lab-path       pid=88632   RUNNING
+  detached-unrelated           pid=88754   RUNNING
+{"name":"default","default":true,"running":true}
+{"name":"fm-lab-leakcheck-88788-4567","default":false,"running":true}
+printed teardown line exit=0
+--- after: lab (must be gone)
+  keeper                       pid=87095   gone
+  tmux-server(default)         pid=87440   gone
+  tmux-pane(default)           pid=87445   gone
+  tmux-server(fm-lab)          pid=87397   gone
+  tmux-pane(fm-lab)            pid=87410   gone
+  sighup-ignoring-worker       pid=87452   gone
+  worker-child                 pid=87467   gone
+  lab home removed; socket dir removed
+--- after: neighbour lab (must be RUNNING)
+  keeper                       pid=87965   RUNNING
+  tmux-server(default)         pid=88297   RUNNING
+  tmux-pane(default)           pid=88302   RUNNING
+  tmux-server(fm-lab)          pid=88266   RUNNING
+  tmux-pane(fm-lab)            pid=88277   RUNNING
+  sighup-ignoring-worker       pid=88314   RUNNING
+  worker-child                 pid=88334   RUNNING
+--- after: controls (must be RUNNING)
+  other-tmux-server            pid=88593   RUNNING
+  reader-naming-lab-path       pid=88632   RUNNING
+  detached-unrelated           pid=88754   RUNNING
+--- after: Herdr lab session provisioned with FM_HOME=the lab (left to its owner)
+{"name":"default","default":true,"running":true}
+{"name":"fm-lab-leakcheck-88788-4567","default":false,"running":true}
+owner 'fm-herdr-lab.sh teardown' exit=0
+{"name":"default","default":true,"running":true}
+
+## Scenario B: agent ends without teardown (neighbour lab; its tool shell already exited)
+--- agent alive, 12s+ after its tool shell ended (lab must be RUNNING)
+  agent-stand-in               pid=87659   RUNNING
+  keeper                       pid=87965   RUNNING
+  tmux-server(default)         pid=88297   RUNNING
+  tmux-pane(default)           pid=88302   RUNNING
+  tmux-server(fm-lab)          pid=88266   RUNNING
+  tmux-pane(fm-lab)            pid=88277   RUNNING
+  sighup-ignoring-worker       pid=88314   RUNNING
+  worker-child                 pid=88334   RUNNING
+agent stand-in dies by SIGKILL
+/tmp/fmlive.JJlXFm/a.sh: line 30: 87659 Killed: 9               LABHOME=$LABHOME REPO=$REPO python3 -I $S/agent.py $S/tool2.sh $1 > $1/agent.log 2>&1
+--- 15s after the agent ended
+  agent-stand-in               pid=87659   gone
+  keeper                       pid=87965   gone
+  tmux-server(default)         pid=88297   gone
+  tmux-pane(default)           pid=88302   gone
+  tmux-server(fm-lab)          pid=88266   gone
+  tmux-pane(fm-lab)            pid=88277   gone
+  sighup-ignoring-worker       pid=88314   gone
+  worker-child                 pid=88334   gone
+  lab home removed; socket dir removed
+--- controls (must be RUNNING)
+  other-tmux-server            pid=88593   RUNNING
+  reader-naming-lab-path       pid=88632   RUNNING
+  detached-unrelated           pid=88754   RUNNING

@@ -1,0 +1,10 @@
+## G: lab minted in a real agent tool shell; checked from a later tool call after that shell exited
+lab=/Users/charlesabrooker/tmp/fm-lab.BpB7qw watched pid=30476 comm=claude
+before teardown:
+72160     1 bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YTV3Y8JDKVEC2580Z58BZ8/bin/fm-lab-home.sh keep /Users/charlesabrooker/tmp/fm-lab.BpB7qw 30476
+72483     1 tmux -f /dev/null new-session -d -s primary -c /Users/charlesabrooker/tmp/fm-lab.BpB7qw sleep 600
+teardown exit=0
+after teardown (keeper/tmux):
+none
+socket dir exists: no
+lab home exists: no

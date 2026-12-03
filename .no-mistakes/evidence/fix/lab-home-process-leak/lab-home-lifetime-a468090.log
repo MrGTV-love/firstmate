@@ -1,0 +1,6 @@
+ok - fm-lab-home: a failed ownership sweep fails teardown and keeps the lab's ownership evidence
+ok - fm-lab-home: teardown fails and keeps the lab's ownership evidence when the lab cannot be swept
+ok - fm-lab-home: the printed teardown line stops the lab's tmux, dsh-style and keeper processes and leaves Herdr sessions and others running
+ok - fm-lab-home: when the process that minted a lab ends without teardown, its keeper stops the lab's processes and nothing else
+ok - fm-lab-home: a lab home removed without teardown still loses its tmux server
+ok - fm-lab-home: a removed lab whose tmux stop fails keeps its socket directory until a later poll stops the server

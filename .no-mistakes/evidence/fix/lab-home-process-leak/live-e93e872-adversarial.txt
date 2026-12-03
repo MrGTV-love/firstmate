@@ -1,0 +1,29 @@
+## E: adversarial - teardown by a caller outside a still-live owner (worker orphaned to init, cwd in lab)
+fm-test-reap-orphans: no ownership proof for /Users/charlesabrooker/tmp/fmdrive.mtVhu6/ef/lab
+fm-lab-home: refusing teardown: the lab's ownership sweep failed (reaper exit=1)
+teardown exit=1 (expect nonzero)
+--- worker (expect RUNNING)
+  worker-in-lab              pid=60241   RUNNING
+kept: /Users/charlesabrooker/tmp/fmdrive.mtVhu6/ef/lab/.fm-lab-home
+kept: /Users/charlesabrooker/tmp/fmdrive.mtVhu6/ef/lab/state/.fm-lab-tmux-dir
+kept: /tmp/fml.vfguZR
+reaped pid=60241 root=/Users/charlesabrooker/tmp/fmdrive.mtVhu6/ef/lab cmd=python3 -I -c import os,time\012if os.fork(): os._exit(0)\012os.setsid(); print(os.getpid(),flush=Tr...
+teardown after owner ended exit=0
+--- worker (expect gone)
+  worker-in-lab              pid=60241   gone
+--- unrelated orphan (expect RUNNING)
+  unrelated-orphan           pid=60330   RUNNING
+socket dir removed
+
+## F: adversarial - forged socket record and unmarked directory pointing at a foreign tmux server
+--- before
+  foreign-tmux-server        pid=66007   RUNNING
+fm-lab-home: invalid recorded tmux directory
+forged record teardown exit=1 (expect nonzero)
+--- foreign (expect RUNNING)
+  foreign-tmux-server        pid=66007   RUNNING
+fm-lab-home: refusing '/Users/charlesabrooker/tmp/fmdrive.mtVhu6/ef/plain': not a marked lab home
+unmarked dir teardown exit=1 (expect nonzero)
+--- foreign (expect RUNNING)
+  foreign-tmux-server        pid=66007   RUNNING
+clean teardown exit=0

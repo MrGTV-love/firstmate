@@ -1,0 +1,18 @@
+## G: env evaluated in a real agent's tool shell (this Claude Code test agent)
+export FM_HOME=/Users/charlesabrooker/tmp/fm-lab.LGnPu7
+export TMUX_TMPDIR=/tmp/fml.zegEz6
+fm-lab-home: teardown: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YTV3Y8JDKVEC2580Z58BZ8/bin/fm-lab-home.sh teardown /Users/charlesabrooker/tmp/fm-lab.LGnPu7 && rm -rf /Users/charlesabrooker/tmp/fm-lab.LGnPu7
+keeper_pid=71282
+watch_pid=4068
+watched comm: claude
+tool shell pid: 70946
+tmux server pid 71752
+--- later tool call (minting shell has exited)
+before teardown:
+71282 bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YTV3Y8JDKVEC2580Z58BZ8/bin/fm-lab-home.sh keep /Users/charlesabrooker/tmp/fm-lab.LGnPu7 4068
+71752 tmux -f /dev/null new-session -d -s primary -c /Users/charlesabrooker/tmp/fm-lab.LGnPu7 sleep 600
+teardown exit=0
+after teardown (processes with those pids):
+none
+socket dir removed
+lab home removed

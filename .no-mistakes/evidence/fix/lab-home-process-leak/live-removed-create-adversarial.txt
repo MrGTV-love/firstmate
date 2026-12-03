@@ -1,0 +1,53 @@
+## Scenario C: lab home removed with rm -rf, no teardown (agent still alive)
+--- before
+  keeper                       pid=23802   RUNNING
+  tmux-server(default)         pid=24117   RUNNING
+  tmux-pane(default)           pid=24128   RUNNING
+  tmux-server(fm-lab)          pid=24077   RUNNING
+  tmux-pane(fm-lab)            pid=24092   RUNNING
+  sighup-ignoring-worker       pid=24143   RUNNING
+  worker-child                 pid=24210   RUNNING
+rm -rf /private/tmp/fmlive.JJlXFm/fm-lab.Y5YzIa
+--- 15s after (keeper and tmux servers/panes must be gone)
+  keeper                       pid=23802   gone
+  tmux-server(default)         pid=24117   gone
+  tmux-pane(default)           pid=24128   gone
+  tmux-server(fm-lab)          pid=24077   gone
+  tmux-pane(fm-lab)            pid=24092   gone
+  sighup-ignoring-worker       pid=24143   RUNNING
+  worker-child                 pid=24210   RUNNING
+  socket dir removed
+/tmp/fmlive.JJlXFm/c.sh: line 9: 23724 Killed: 9               LABHOME=$LABHOME REPO=$REPO python3 -I $S/agent.py $S/tool2.sh $1 > $1/agent.log 2>&1
+--- after releasing my stand-in worker and agent
+  keeper                       pid=23802   gone
+  tmux-server(default)         pid=24117   gone
+  tmux-pane(default)           pid=24128   gone
+  tmux-server(fm-lab)          pid=24077   gone
+  tmux-pane(fm-lab)            pid=24092   gone
+  sighup-ignoring-worker       pid=24143   gone
+  worker-child                 pid=24210   gone
+
+## Scenario D: create/tmux-dir lab: teardown stops its running server
+  tmux-server                  pid=40910   RUNNING
+teardown exit=0
+  tmux-server                  pid=40910   gone
+  socket dir removed
+
+## Scenario E (adversarial): symlink in the lab socket dir pointing at an outside tmux server
+fm-lab-home: refusing teardown: cannot confirm the lab tmux server has stopped (tmux probe exit=0)
+teardown exit=1
+  outside-server               pid=44310   RUNNING
+  marker present; socket dir present
+retry after removing link exit=0
+  outside-server               pid=44310   RUNNING
+  socket dir removed
+
+## Scenario F (adversarial): teardown of a lab whose owner still lives elsewhere
+fm-test-reap-orphans: no ownership proof for /private/tmp/fmlive.JJlXFm/fm-lab.TbjiNx
+fm-lab-home: refusing teardown: the lab's ownership sweep failed (reaper exit=1)
+teardown (foreign owner alive) exit=1
+  lab-tmux-server              pid=50437   gone
+  foreign-owner                pid=50015   RUNNING
+  marker present; socket dir present
+teardown (owner ended) exit=0
+  socket dir removed

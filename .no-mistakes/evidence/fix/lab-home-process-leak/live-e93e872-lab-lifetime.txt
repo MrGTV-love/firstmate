@@ -1,0 +1,139 @@
+## A: printed teardown line; neighbour lab, unrelated processes, real Herdr lab sessions
+lab=/Users/charlesabrooker/tmp/fmdrive.mtVhu6/a/tmp/fm-lab.HkbTaF socket=/tmp/fml.J7FZ8L
+fm-lab-home: teardown: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8YTV3Y8JDKVEC2580Z58BZ8/bin/fm-lab-home.sh teardown /Users/charlesabrooker/tmp/fmdrive.mtVhu6/a/tmp/fm-lab.HkbTaF && rm -rf /Users/charlesabrooker/tmp/fmdrive.mtVhu6/a/tmp/fm-lab.HkbTaF
+--- lab A before
+  keeper                     pid=77923   RUNNING
+  tmux-server(default)       pid=78249   RUNNING
+  tmux-pane(default)         pid=78262   RUNNING
+  tmux-server(fm-lab)        pid=78286   RUNNING
+  tmux-pane(fm-lab)          pid=78297   RUNNING
+  sighup-ignoring-worker     pid=78319   RUNNING
+  worker-child               pid=78352   RUNNING
+  herdr-from-inside-lab      pid=81007   RUNNING
+--- neighbour before
+  keeper                     pid=79069   RUNNING
+  tmux-server(default)       pid=79472   RUNNING
+  tmux-pane(default)         pid=79483   RUNNING
+  tmux-server(fm-lab)        pid=79512   RUNNING
+  tmux-pane(fm-lab)          pid=79530   RUNNING
+  sighup-ignoring-worker     pid=79550   RUNNING
+  worker-child               pid=79585   RUNNING
+--- controls before
+  other-tmux-server          pid=80071   RUNNING
+  reader-naming-lab-path     pid=80149   RUNNING
+  unrelated                  pid=80167   RUNNING
+  herdr-from-outside         pid=80502   RUNNING
+{"name":"default","default":true,"running":true}
+{"name":"fm-lab-gatecheck-in-80244-13744","default":false,"running":true}
+{"name":"fm-lab-gatecheck-out-80189-5142","default":false,"running":true}
+printed teardown line exit=0
+--- lab A after (expect gone)
+  keeper                     pid=77923   gone
+  tmux-server(default)       pid=78249   gone
+  tmux-pane(default)         pid=78262   gone
+  tmux-server(fm-lab)        pid=78286   gone
+  tmux-pane(fm-lab)          pid=78297   gone
+  sighup-ignoring-worker     pid=78319   gone
+  worker-child               pid=78352   gone
+  herdr-from-inside-lab      pid=81007   gone
+--- neighbour after (expect RUNNING)
+  keeper                     pid=79069   RUNNING
+  tmux-server(default)       pid=79472   RUNNING
+  tmux-pane(default)         pid=79483   RUNNING
+  tmux-server(fm-lab)        pid=79512   RUNNING
+  tmux-pane(fm-lab)          pid=79530   RUNNING
+  sighup-ignoring-worker     pid=79550   RUNNING
+  worker-child               pid=79585   RUNNING
+--- controls after (expect RUNNING)
+  other-tmux-server          pid=80071   RUNNING
+  reader-naming-lab-path     pid=80149   RUNNING
+  unrelated                  pid=80167   RUNNING
+  herdr-from-outside         pid=80502   RUNNING
+{"name":"default","default":true,"running":true}
+{"name":"fm-lab-gatecheck-in-80244-13744","default":false,"running":false}
+{"name":"fm-lab-gatecheck-out-80189-5142","default":false,"running":true}
+lab exists: no; socket dir exists: no
+owner herdr teardown fm-lab-gatecheck-out-80189-5142 exit=0
+owner herdr teardown fm-lab-gatecheck-in-80244-13744 exit=0
+{"name":"default","default":true,"running":true}
+
+## B: agent ends without teardown (neighbour lab, whose minting tool shell already exited)
+keeper record:
+keeper_pid=79069
+watch_pid=78701
+watch_identity=Thu Dec  3 15:50:35 2026     python3 -I -c import subprocess,sys,time; subprocess.run(["bash"]+sys.argv[1:]); time.sleep(3600) /Users/charlesabrooker/tmp/fmdrive.mtVhu6/scripts/mint.sh /Users/charlesabrooker/tmp/fmdrive.mtVhu6/n
+agent pid=78701
+--- agent alive (expect RUNNING)
+  keeper                     pid=79069   RUNNING
+  tmux-server(default)       pid=79472   RUNNING
+  tmux-pane(default)         pid=79483   RUNNING
+  tmux-server(fm-lab)        pid=79512   RUNNING
+  tmux-pane(fm-lab)          pid=79530   RUNNING
+  sighup-ignoring-worker     pid=79550   RUNNING
+  worker-child               pid=79585   RUNNING
+killed agent
+/Users/charlesabrooker/tmp/fmdrive.mtVhu6/scripts/main.sh: line 40: 78701 Killed: 9               TMPDIR=$o/tmp python3 -I -c 'import subprocess,sys,time; subprocess.run(["bash"]+sys.argv[1:]); time.sleep(3600)' $D/scripts/mint.sh $o > $o/agent.log 2>&1
+--- after agent death (expect gone)
+  keeper                     pid=79069   gone
+  tmux-server(default)       pid=79472   gone
+  tmux-pane(default)         pid=79483   gone
+  tmux-server(fm-lab)        pid=79512   gone
+  tmux-pane(fm-lab)          pid=79530   gone
+  sighup-ignoring-worker     pid=79550   gone
+  worker-child               pid=79585   gone
+--- controls (herdr-from-outside already torn down by owner)
+  other-tmux-server          pid=80071   RUNNING
+  reader-naming-lab-path     pid=80149   RUNNING
+  unrelated                  pid=80167   RUNNING
+  herdr-from-outside         pid=80502   gone
+lab exists: no; socket dir exists: no
+
+## C: lab home removed with rm -rf, no teardown
+--- before
+  keeper                     pid=2081    RUNNING
+  tmux-server(default)       pid=2621    RUNNING
+  tmux-pane(default)         pid=2639    RUNNING
+  tmux-server(fm-lab)        pid=2672    RUNNING
+  tmux-pane(fm-lab)          pid=2686    RUNNING
+  sighup-ignoring-worker     pid=2717    RUNNING
+  worker-child               pid=2759    RUNNING
+--- after rm -rf (keeper/tmux expect gone; own-group worker has no marker left to prove it)
+  keeper                     pid=2081    gone
+  tmux-server(default)       pid=2621    gone
+  tmux-pane(default)         pid=2639    gone
+  tmux-server(fm-lab)        pid=2672    gone
+  tmux-pane(fm-lab)          pid=2686    gone
+  sighup-ignoring-worker     pid=2717    RUNNING
+  worker-child               pid=2759    RUNNING
+socket dir exists: no
+--- controls
+  other-tmux-server          pid=80071   RUNNING
+  reader-naming-lab-path     pid=80149   RUNNING
+  unrelated                  pid=80167   RUNNING
+  herdr-from-outside         pid=80502   gone
+
+## D: create + tmux-dir lab torn down by its owner
+--- before
+  tmux-server(default)       pid=5531    RUNNING
+  tmux-pane(default)         pid=5544    RUNNING
+  tmux-server(fm-lab)        pid=5560    RUNNING
+  tmux-pane(fm-lab)          pid=5577    RUNNING
+  sighup-ignoring-worker     pid=5593    RUNNING
+  worker-child               pid=5625    RUNNING
+reaped pid=5593 root=/Users/charlesabrooker/tmp/fmdrive.mtVhu6/d/lab cmd=python3 -I -c import os,signal,subprocess,time; signal.signal(signal.SIGHUP,signal.SIG_IGN); os.setp...
+reaped pid=5625 root=/Users/charlesabrooker/tmp/fmdrive.mtVhu6/d/lab cmd=sleep 3600
+teardown exit=0
+--- after (expect gone)
+  tmux-server(default)       pid=5531    gone
+  tmux-pane(default)         pid=5544    gone
+  tmux-server(fm-lab)        pid=5560    gone
+  tmux-pane(fm-lab)          pid=5577    gone
+  sighup-ignoring-worker     pid=5593    gone
+  worker-child               pid=5625    gone
+--- controls
+  other-tmux-server          pid=80071   RUNNING
+  reader-naming-lab-path     pid=80149   RUNNING
+  unrelated                  pid=80167   RUNNING
+  herdr-from-outside         pid=80502   gone
+socket dir exists: no
+
