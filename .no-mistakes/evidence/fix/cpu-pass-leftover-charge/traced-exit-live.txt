@@ -1,0 +1,11 @@
+=== real /bin/sh stuck mid-exit, untraced
+ps 60111 60011 ?Es  (bash)
+snapshot entry (parent,start,coalition,exiting): (60011, 1796334173774700, None, True) -> engine treats as ending: True
+attempt whose root is this process: proven=[] root-counted-live=False
+=== real /bin/sh stuck mid-exit, traced
+trace stop True 5
+continue rc 0 3
+ further stop signal 5
+ps 67878 60011 ?Es  (bash)
+snapshot entry (parent,start,coalition,exiting): (60011, 1796334177903223, None, True) -> engine treats as ending: True
+attempt whose root is this process: proven=[] root-counted-live=False

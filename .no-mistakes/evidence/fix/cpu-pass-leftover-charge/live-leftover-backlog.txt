@@ -1,0 +1,35 @@
+host: available=32.8 GiB pressure=1; recorded R=S=A=16.4 GiB (half of available)
+
+S1 five stopped runs, each agent exited leaving a 120 MiB process alive:
+61003     1 S    131888 Thu Dec  3 15:05:00 2026     ~/.pyenv/versions/3.13.6/bin/python3
+63744     1 S    131936 Thu Dec  3 15:05:02 2026     ~/.pyenv/versions/3.13.6/bin/python3
+66890     1 S    131952 Thu Dec  3 15:05:03 2026     ~/.pyenv/versions/3.13.6/bin/python3
+69619     1 S    131888 Thu Dec  3 15:05:05 2026     ~/.pyenv/versions/3.13.6/bin/python3
+72413     1 S    131936 Thu Dec  3 15:05:06 2026     ~/.pyenv/versions/3.13.6/bin/python3
+  [BASE gate] pipeline-start: WAITING after 12s (12.0s)
+      fm-cpu-pass: pipeline-start waiting: counted=1 projected=105810001920 budget=35389882368 available=34714451968 held=675430400 reservation=17635000320 active_term=17635000320 slack=17635000320 runs_measured=2 readings_measured=1 reserved=[left1:launched:17635000320,left2:launched:17635000320,left3:launched:17635000320,left4:launched:17635000320,left5:launched:17635000320] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+  [TARGET gate] pipeline-start: ADMITTED, command ran (1.1s)
+      fm-cpu-pass: pipeline-start admitted: counted=1 projected=17635000320 budget=34225553408 available=34225553408 held=0 reservation=17635000320 active_term=17635000320 slack=17635000320 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      decision: counted=1 projected=17635000320 budget=34534965248 available=34534965248 held=0 reservation=17635000320 active_term=17635000320 slack=17635000320 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      decision (BASE): admit=False counted=1 projected=105810001920 budget=35044671488 available=34369241088 held=675430400 reservation=17635000320 active_term=17635000320 slack=17635000320 runs_measured=2 readings_measured=1 reserved=[left1:launched:17635000320,left2:launched:17635000320,left3:launched:17635000320,left4:launched:17635000320,left5:launched:17635000320] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none
+      decision (TARGET): admit=True counted=1 projected=17635000320 budget=34287583232 available=34287583232 held=0 reservation=17635000320 active_term=17635000320 slack=17635000320 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none
+
+S1 records stay held while leftovers live:
+      record left1: root=60713 members=[] ended=False
+      record left2: root=63544 members=[] ended=False
+      record left3: root=66655 members=[] ended=False
+      record left4: root=69427 members=[] ended=False
+      record left5: root=72185 members=[] ended=False
+
+S5 nothing reaped or signalled: same pid+start before/after = True ; signals logged = []
+
+S2 same host plus ONE run whose agent is still alive (it also has an orphan):
+  [TARGET gate] pipeline-start: WAITING after 12s (12.0s)
+      fm-cpu-pass: pipeline-start waiting: unknown: process 649 could be run alive's attempt and its memory is not joined; counted=2 priority=other (a decision waits until every fact reads)
+      decision (TARGET): admit=False counted=2 projected=35270000640 budget=34523480064 available=34315632640 held=207847424 reservation=17635000320 active_term=17635000320 slack=17635000320 runs_measured=2 readings_measured=1 reserved=[alive:launched:17635000320] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[alive:207847424,peer:0] base_need=none base_budget=none
+   agent exits, its orphan stays:
+  [TARGET gate] pipeline-start: ADMITTED, command ran (1.3s)
+      fm-cpu-pass: pipeline-start admitted: counted=1 projected=17635000320 budget=34408333312 available=34408333312 held=0 reservation=17635000320 active_term=17635000320 slack=17635000320 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      decision: counted=1 projected=17635000320 budget=34385756160 available=34385756160 held=0 reservation=17635000320 active_term=17635000320 slack=17635000320 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+
+(S1, S2, S5 above. The record-lifecycle step of this script stopped on records held by unrelated processes on this shared host; it is driven as S6 in live-growth-lifecycle-unreadable.txt.)

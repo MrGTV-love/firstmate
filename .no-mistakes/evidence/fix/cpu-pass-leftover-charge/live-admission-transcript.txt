@@ -1,0 +1,80 @@
+memory reading: live host sysctl/vm_stat/process memory refreshed every 0.4s; the ONLY altered fact is pressure level -> 1 (this loaded host oscillates to 2, which defers every start)
+host reading; available now 15.9 GiB, native pressure level 2
+host memory total: 128 GiB
+
+=== A. eight finished launches leave ~365 MiB of live processes behind
+leftovers before:
+    77381     1 Ss    61856 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    78611     1 Ss    61840 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    79588     1 Ss    61808 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    80429     1 Ss    61776 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    81228     1 Ss    61728 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    82051     1 Ss    61712 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    82951     1 Ss    61760 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    83768     1 Ss    61728 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+attempt records: [('l6', 'held', 82748), ('l5', 'held', 81835), ('l3', 'held', 80213), ('l1', 'held', 78312), ('l7', 'held', 83528), ('l2', 'held', 79353), ('l0', 'held', 77126), ('l4', 'held', 81042)]
+disposable calibration for the decision: R = S = 2 GiB, active-run term A = 8 GiB
+--- A-base [base engine]: still waiting after 20s (interrupted, exit 130); command ran: False
+    fm-cpu-pass: pipeline-start waiting: counted=0 projected=70866960384 budget=16710074368 available=16710074368 held=0 reservation=2147483648 active_term=8589934592 slack=2147483648 runs_measured=10 readings_measured=1 reserved=[l0:launched:8589934592,l1:launched:8589934592,l2:launched:8589934592,l3:launched:8589934592,l4:launched:8589934592,l5:launched:8589934592,l6:launched:8589934592,l7:launched:8589934592] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other
+--- A-target [target engine]: exit 0; command ran: True
+    fm-cpu-pass: pipeline-start admitted: counted=0 projected=2147483648 budget=17263230976 available=17263230976 held=0 reservation=2147483648 active_term=8589934592 slack=2147483648 runs_measured=10 readings_measured=1 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other
+leftovers after:
+    77381     1 Ss     7680 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    78611     1 Ss     7680 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    79588     1 Ss     7680 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    80429     1 Ss     7680 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    81228     1 Ss     7680 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    82051     1 Ss     7696 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    82951     1 Ss     7680 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+    83768     1 Ss     7696 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+target records after: [('l6', 'held', 82748), ('l5', 'held', 81835), ('l3', 'held', 80213), ('l1', 'held', 78312), ('l7', 'held', 83528), ('l2', 'held', 79353), ('l0', 'held', 77126), ('l4', 'held', 81042)]
+RESULT A: PASS
+
+=== A2. same pool, no calibration records (count fallback)
+--- A2-base [base engine]: still waiting after 12s (interrupted, exit 130); command ran: False
+    fm-cpu-pass: pipeline-start waiting: counted=0 limit=6 basis=fallback launched=8 pending=0 starts=8 priority=other
+--- A2-target [target engine]: exit 0; command ran: True
+    fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other
+RESULT A2: PASS
+
+=== B. an attempt whose agent is still alive keeps its charge; once the agent exits it is a leftover
+disposable calibration for the decision: R = S = 2 GiB, active-run term A = 80 GiB
+    diag unjoined 99701 gone
+--- B-live-base [base engine]: still waiting after 20s (interrupted, exit 130); command ran: False
+    fm-cpu-pass: pipeline-start waiting: unknown: process 99701 could be run live1's attempt and its memory is not joined; counted=0 priority=other (a decision waits until every fact reads)
+--- B-live-target [target engine]: still waiting after 20s (interrupted, exit 130); command ran: False
+    fm-cpu-pass: pipeline-start waiting: counted=0 projected=88046829568 budget=13774340096 available=13774340096 held=0 reservation=2147483648 active_term=85899345920 slack=2147483648 runs_measured=10 readings_measured=1 reserved=[live1:launched:85899345920] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other
+agent 94590 94389 S     12112 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+child 94754 94590 Ss    17184 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+agent after release: gone | child: 94754     1 Ss    17184 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+--- B-exited-target [target engine]: exit 0; command ran: True
+    fm-cpu-pass: pipeline-start admitted: counted=0 projected=2147483648 budget=13928202240 available=13928202240 held=0 reservation=2147483648 active_term=85899345920 slack=2147483648 runs_measured=10 readings_measured=1 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other
+RESULT B: PASS
+
+=== C. a shell stuck mid-exit (real untraced P_WEXIT process) left by a finished launch
+holder 74658     1 Ss    13760 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+stuck shell 74711 74658 ?Es       0 (bash)
+    diag unjoined 74711 74711 74658 ?Es  Thu Dec  3 15:40:51 2026     (bash)
+--- C-base [base engine]: still waiting after 15s (interrupted, exit 130); command ran: False
+    fm-cpu-pass: pipeline-start waiting: unknown: process 74711 could be run stk's attempt and its memory is not joined; counted=0 priority=other (a decision waits until every fact reads)
+--- C-target [target engine]: exit 0; command ran: True
+    fm-cpu-pass: pipeline-start admitted: counted=0 projected=1073741824 budget=11303976960 available=11303976960 held=0 reservation=1073741824 active_term=1073741824 slack=1073741824 runs_measured=10 readings_measured=1 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other
+stuck shell after: 74711 74658 ?Es       0 (bash)
+holder after: 74658     1 Ss     7760 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3
+RESULT C: PASS
+
+=== D. the stuck shell is the only process left of a finished attempt
+launch-gate exit 0
+stuck shell 50525     1 ?Es       0 (bash)
+records before: [('only', 'held', 50340)]
+    diag unjoined 50525 50525     1 ?Es  Thu Dec  3 15:41:41 2026     (bash)
+--- D-base [base engine]: still waiting after 15s (interrupted, exit 130); command ran: False
+    fm-cpu-pass: pipeline-start waiting: unknown: process 50525 could be run only's attempt and its memory is not joined; counted=0 priority=other (a decision waits until every fact reads)
+--- D-target [target engine]: exit 0; command ran: True
+    fm-cpu-pass: pipeline-start admitted: counted=0 projected=1073741824 budget=10222321664 available=10222321664 held=0 reservation=1073741824 active_term=1073741824 slack=1073741824 runs_measured=10 readings_measured=1 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other
+stuck shell after: 50525     1 ?Es       0 (bash)
+base records after: [('only', 'held', 50340)]
+target records after: []
+RESULT D: PASS
+
+cleanup: still present: []

@@ -1,0 +1,48 @@
+
+S3 live agent + an orphaned shell stuck mid-exit (real Darwin process, terminal output never drained):
+50872     1 S      6496 Thu Dec  3 15:06:45 2026     ~/.pyenv/versions/3.13.6/bin/python3
+50876 50872 ?Es       0 Thu Dec  3 15:06:45 2026     (bash)
+  [BASE gate] pipeline-start: WAITING after 12s (12.0s)
+      fm-cpu-pass: pipeline-start waiting: unknown: process 50876 could be run x's attempt and its memory is not joined; counted=1 priority=other (a decision waits until every fact reads)
+  [TARGET gate] pipeline-start: ADMITTED, command ran (0.6s)
+      fm-cpu-pass: pipeline-start admitted: counted=1 projected=1123303424 budget=34482487296 available=34409005056 held=73482240 reservation=536870912 active_term=536870912 slack=536870912 runs_measured=2 readings_measured=1 reserved=[x:launched:586432512] holding_only=[none] counted_runs=[x:73482240] base_need=none base_budget=none priority=other
+      decision: counted=1 projected=1123303424 budget=34480177152 available=34406694912 held=73482240 reservation=536870912 active_term=536870912 slack=536870912 runs_measured=2 readings_measured=1 reserved=[x:launched:586432512] holding_only=[none] counted_runs=[x:73482240] base_need=none base_budget=none priority=other
+      decision (TARGET): admit=True counted=1 projected=1123303424 budget=34431451136 available=34357968896 held=73482240 reservation=536870912 active_term=536870912 slack=536870912 runs_measured=2 readings_measured=1 reserved=[x:launched:586432512] holding_only=[none] counted_runs=[x:73482240] base_need=none base_budget=none
+50872     1 S      6496 Thu Dec  3 15:06:45 2026     ~/.pyenv/versions/3.13.6/bin/python3
+50876 50872 ?Es       0 Thu Dec  3 15:06:45 2026     (bash)
+      stuck shell still present, still mid-exit, same start; signals logged: True []
+RESULT shell PASS
+
+S4 (rootstuck) the attempt's own agent is a shell stuck mid-exit and nothing else is left:
+81409 80723 ?Es       0 Thu Dec  3 15:08:41 2026     (bash)
+      recorded R=S=A=19.0 GiB
+  [BASE gate] pipeline-start: WAITING after 12s (12.0s)
+      fm-cpu-pass: pipeline-start waiting: unknown: process 84717 could be run x's attempt and its memory is not joined; counted=1 priority=other (a decision waits until every fact reads)
+      decision (BASE): admit=False counted=1 projected=40842685644 budget=35042918400 available=34993012736 held=49905664 reservation=20421342822 active_term=20421342822 slack=20421342822 runs_measured=2 readings_measured=1 reserved=[x:launched:20421342822] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none
+  [TARGET gate] pipeline-start: ADMITTED, command ran (0.8s)
+      fm-cpu-pass: pipeline-start admitted: counted=1 projected=20421342822 budget=35116580864 available=35116580864 held=0 reservation=20421342822 active_term=20421342822 slack=20421342822 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      decision: counted=1 projected=20421342822 budget=34618933248 available=34618933248 held=0 reservation=20421342822 active_term=20421342822 slack=20421342822 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      decision (TARGET): admit=True counted=1 projected=20421342822 budget=34656010240 available=34656010240 held=0 reservation=20421342822 active_term=20421342822 slack=20421342822 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none
+      record x: root=81409 members=[] ended=False
+      still held by unrelated host process: x process 92911 (~/tmp/nm-e2e-bin-1204960848/no-mistakes daemon log-sink; parent 92886) could be its (launch coalition, started after it, no older ancestor) [] [(92886, 1796332134461041), (92911, 1796332134485
+      record of x: ended and removed - while its agent is still listed mid-exit:
+81409 80723 ?Es       0 Thu Dec  3 15:08:41 2026     (bash)
+      processes untouched (same pid+start, no signals)
+      terminal drained -> the real launch gate exits with status 0
+RESULT root PASS
+
+S4 (rootstuck-child) the attempt's own agent is a shell stuck mid-exit, with a child it left running:
+ 5511  5099 ?Es       0 Thu Dec  3 15:07:18 2026     (bash)
+ 5590  5511 Ss    27376 Thu Dec  3 15:07:18 2026     ~/.pyenv/versions/3.13.6/bin/python3
+      recorded R=S=A=20.9 GiB
+  [BASE gate] pipeline-start: WAITING after 12s (12.0s)
+      fm-cpu-pass: pipeline-start waiting: counted=1 projected=44859798322 budget=34787934208 available=34710339584 held=77594624 reservation=22405118361 active_term=22405118361 slack=22405118361 runs_measured=2 readings_measured=1 reserved=[x:launched:22454679961] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      decision (BASE): admit=False counted=1 projected=44859798322 budget=34650619904 available=34573025280 held=77594624 reservation=22405118361 active_term=22405118361 slack=22405118361 runs_measured=2 readings_measured=1 reserved=[x:launched:22454679961] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none
+  [TARGET gate] pipeline-start: ADMITTED, command ran (0.7s)
+      fm-cpu-pass: pipeline-start admitted: counted=1 projected=22405118361 budget=34533376000 available=34533376000 held=0 reservation=22405118361 active_term=22405118361 slack=22405118361 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      decision: counted=1 projected=22405118361 budget=34624864256 available=34624864256 held=0 reservation=22405118361 active_term=22405118361 slack=22405118361 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      decision (TARGET): admit=True counted=1 projected=22405118361 budget=34698330112 available=34698330112 held=0 reservation=22405118361 active_term=22405118361 slack=22405118361 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none
+      record x: root=5511 members=[5590] ended=False
+      processes untouched (same pid+start, no signals)
+      terminal drained -> the real launch gate exits with status 0
+RESULT rootchild PASS

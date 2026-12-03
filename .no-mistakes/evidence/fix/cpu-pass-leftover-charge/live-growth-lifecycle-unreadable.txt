@@ -1,0 +1,39 @@
+(Lines before S5 are child-process output flushed early: while S6 ran, the engine briefly named an unrelated host process as possibly belonging to x.)
+x process 16412 could be its (its coalition unknown) [] [(11275, 1796332151620552), (11358, 1796332151720272), (16412, 1796332154940407)]
+  PID  PPID STAT STARTED                      COMMAND
+11275     1 Rs   Thu Dec  3 15:09:11 2026     ~/tmp/nm-e2e-bin-1204960848/no-mistakes daemon run --root ~/tmp/nm-e2e-692982803/nmhome
+11358 11275 S    Thu Dec  3 15:09:11 2026     ~/tmp/nm-e2e-bin-1204960848/no-mistakes daemon log-sink --root ~/tmp/nm-e2e-692982803/nmhome
+
+
+S5 counted run whose agent exited; its leftover grows by 600 MiB between decisions:
+      decision (TARGET): admit=True counted=1 projected=671973376 budget=32912359424 available=32777256960 held=135102464 reservation=536870912 active_term=16777216 slack=536870912 runs_measured=2 readings_measured=1 reserved=[x:active:135102464] holding_only=[none] counted_runs=[x:135102464] base_need=none base_budget=none
+ 4922     1 S    131936 Thu Dec  3 15:09:04 2026     ~/.pyenv/versions/3.13.6/bin/python3
+      decision (TARGET): admit=True counted=1 projected=1314570240 budget=33421164544 available=32643465216 held=777699328 reservation=536870912 active_term=16777216 slack=536870912 runs_measured=2 readings_measured=1 reserved=[x:active:777699328] holding_only=[none] counted_runs=[x:777699328] base_need=none base_budget=none
+ 4922     1 S    759472 Thu Dec  3 15:09:04 2026     ~/.pyenv/versions/3.13.6/bin/python3
+      charge for x re-measured: 129 MiB -> 742 MiB (no reservation of R=512 MiB on top, never x:launched)
+RESULT growth PASS
+
+S6 record of a stopped run: held while its leftover lives, ended and removed after it exits:
+  [TARGET gate] pipeline-start: ADMITTED, command ran (0.9s)
+      fm-cpu-pass: pipeline-start admitted: counted=1 projected=536870912 budget=33998323712 available=33998323712 held=0 reservation=536870912 active_term=536870912 slack=536870912 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      decision: counted=1 projected=536870912 budget=34219491328 available=34219491328 held=0 reservation=536870912 active_term=536870912 slack=536870912 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      record x: root=10860 members=[] ended=False
+  [TARGET gate] pipeline-start: ADMITTED, command ran (0.8s)
+      fm-cpu-pass: pipeline-start admitted: counted=1 projected=536870912 budget=34280226816 available=34280226816 held=0 reservation=536870912 active_term=536870912 slack=536870912 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      decision: counted=1 projected=536870912 budget=34123431936 available=34123431936 held=0 reservation=536870912 active_term=536870912 slack=536870912 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+  [TARGET gate] pipeline-start: ADMITTED, command ran (1.1s)
+      fm-cpu-pass: pipeline-start admitted: counted=1 projected=536870912 budget=33556676608 available=33556676608 held=0 reservation=536870912 active_term=536870912 slack=536870912 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      decision: counted=1 projected=536870912 budget=33593114624 available=33593114624 held=0 reservation=536870912 active_term=536870912 slack=536870912 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[peer:ci-waiting:0:unseen] counted_runs=[peer:0] base_need=none base_budget=none priority=other
+      record of x removed: True
+RESULT life PASS
+
+S7 adversarial: a LIVE agent with an orphan whose task memory this user cannot read (setuid-root top):
+20503     1 R      5568 Thu Dec  3 15:09:19 2026     /usr/bin/top
+  [TARGET gate] pipeline-start: WAITING after 12s (12.1s)
+      fm-cpu-pass: pipeline-start waiting: unknown: process 20503 could be run x's attempt and its memory is not joined; counted=1 priority=other (a decision waits until every fact reads)
+      top joined by memory reading? False
+  [TARGET gate] pipeline-start: ADMITTED, command ran (1.3s)
+      fm-cpu-pass: pipeline-start admitted: counted=1 projected=536870912 budget=34534555648 available=34534555648 held=0 reservation=536870912 active_term=536870912 slack=536870912 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[x:ci-waiting:0:unseen] counted_runs=[x:0] base_need=none base_budget=none priority=other
+      decision: counted=1 projected=536870912 budget=34220736512 available=34220736512 held=0 reservation=536870912 active_term=536870912 slack=536870912 runs_measured=2 readings_measured=1 reserved=[none] holding_only=[x:ci-waiting:0:unseen] counted_runs=[x:0] base_need=none base_budget=none priority=other
+20503     1 R      8688 Thu Dec  3 15:09:19 2026     /usr/bin/top
+RESULT unread PASS
