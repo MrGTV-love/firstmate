@@ -1,0 +1,13 @@
+== base a563ff627
+watcher rc=124 (124 = still polling) output='' elapsed=30s
+metadata key lookups forked: grep ^kind/^backend/^harness = 97
+all grep execs=97 cut execs=97
+top grep/cut shapes:
+  97 cut -d= -f2-
+  56 grep ^backend= $FM_HOME/state/cN.meta
+  41 grep ^kind= $FM_HOME/state/cN.meta
+== target 51defbf18
+watcher rc=124 (124 = still polling) output='' elapsed=30s
+metadata key lookups forked: grep ^kind/^backend/^harness = 0
+all grep execs=0 cut execs=0
+top grep/cut shapes:

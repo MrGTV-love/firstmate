@@ -1,0 +1,49 @@
+19:27  up 7 days,  9:36, 1 user, load averages: 66.75 69.26 75.38
+== round 1 test_lock_reclaims_dead_steal_owner_without_nested_markers
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead steal owner is reclaimed once without a nested steal marker
+rc=0
+== round 1 test_lock_recovers_dead_nested_steal_chain
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead nested steal chain from an interrupted reclaim is recovered
+rc=0
+== round 1 test_lock_resumes_own_interrupted_steal_reap
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - a steal reap interrupted in this process is resumed from its own tombstone
+rc=0
+== round 1 test_lock_steal_reap_cannot_remove_successor
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - a competing reaper cannot remove the successor's steal mutex
+rc=0
+== round 2 test_lock_reclaims_dead_steal_owner_without_nested_markers
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead steal owner is reclaimed once without a nested steal marker
+rc=0
+== round 2 test_lock_recovers_dead_nested_steal_chain
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead nested steal chain from an interrupted reclaim is recovered
+rc=0
+== round 2 test_lock_resumes_own_interrupted_steal_reap
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - a steal reap interrupted in this process is resumed from its own tombstone
+rc=0
+== round 2 test_lock_steal_reap_cannot_remove_successor
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - a competing reaper cannot remove the successor's steal mutex
+rc=0
+== round 3 test_lock_reclaims_dead_steal_owner_without_nested_markers
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead steal owner is reclaimed once without a nested steal marker
+rc=0
+== round 3 test_lock_recovers_dead_nested_steal_chain
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - dead nested steal chain from an interrupted reclaim is recovered
+rc=0
+== round 3 test_lock_resumes_own_interrupted_steal_reap
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - a steal reap interrupted in this process is resumed from its own tombstone
+rc=0
+== round 3 test_lock_steal_reap_cannot_remove_successor
+ok - disposable watcher refuses inherited state outside its marked lab
+ok - a competing reaper cannot remove the successor's steal mutex
+rc=0

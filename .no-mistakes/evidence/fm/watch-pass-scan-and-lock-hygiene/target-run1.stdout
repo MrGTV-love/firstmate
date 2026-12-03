@@ -1,0 +1,24 @@
+check: rearm-resurface
+rc=0 run=1
+check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-lab.bXsxr4/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm-lab.bXsxr4.
+rc=0 run=2
+check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+rc=0 run=3
+check: rearm-resurface
+rc=0 run=4
+check: rearm-resurface
+rc=0 run=5
+stale: firstmate:fm-rep
+rc=0 run=6
+check: rearm-resurface
+rc=0 run=7
+stale: firstmate:fm-ship1
+rc=0 run=8
+check: rearm-resurface
+rc=0 run=9
+stale: firstmate:fm-rep (idle 5s, possible wedge, escalation 1)
+rc=0 run=10
+check: rearm-resurface
+rc=0 run=11
+stale: firstmate:fm-ship2
+rc=0 run=12

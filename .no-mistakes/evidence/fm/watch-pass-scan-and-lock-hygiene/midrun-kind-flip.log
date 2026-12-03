@@ -1,0 +1,6 @@
+settle run=1 rc=0 check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+settle run=2 rc=0 check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-lab.bXsxr4/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm-lab.bXsxr4.
+settle run=3 rc=124 
+19:21:51 watcher pid 88865 alive after 15s with only a secondmate record; no wake: ''
+19:21:51 rewrote sm1.meta kind=secondmate -> kind=ship while watcher running
+19:22:00 watcher exit rc=0 output: stale: firstmate:fm-sm1

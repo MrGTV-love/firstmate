@@ -1,0 +1,16 @@
+bsd ln | base | contention 6x60: acquisitions=26 leaked owner dirs=0 lock left=no
+  bsd ln | base | contender ln against held lock nested a link in holder dir: 1
+  bsd ln | base | after release: holder owner dir exists=yes lock exists=no
+bsd ln | target | contention 6x60: acquisitions=22 leaked owner dirs=0 lock left=no
+  bsd ln | target | contender ln against held lock nested a link in holder dir: 0
+  bsd ln | target | after release: holder owner dir exists=no lock exists=no
+gnu ln | base | contention 6x60: acquisitions=29 leaked owner dirs=0 lock left=no
+  gnu ln | base | contender ln against held lock nested a link in holder dir: 1
+  gnu ln | base | after release: holder owner dir exists=yes lock exists=no
+gnu ln | target | contention 6x60: acquisitions=23 leaked owner dirs=0 lock left=no
+  gnu ln | target | contender ln against held lock nested a link in holder dir: 0
+  gnu ln | target | after release: holder owner dir exists=no lock exists=no
+== adversarial (target): legacy directory lock and guard boundaries
+remove_path legacy dir lock rc=0 gone=yes link target intact=yes
+release legacy dir lock rc=0 gone=yes
+remove_path with foreign content rc=1 (nonzero expected) kept: real.owner.file unrelated-link user-file 
