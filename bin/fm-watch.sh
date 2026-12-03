@@ -635,6 +635,32 @@ _window_kind_fresh_to() {  # <out-var> <window>
   printf -v "$1" '%s' unknown
 }
 
+_window_task_and_kind_fresh_to() {  # <out-task> <out-kind> <window>
+  local _wtk_meta _wtk_task _wtk_kind
+  _wtk_meta=$(fm_backend_meta_for_window "$3" "$STATE" 2>/dev/null || true)
+  if [ -n "$_wtk_meta" ]; then
+    _wtk_task=${_wtk_meta##*/}
+    _wtk_task=${_wtk_task%.meta}
+    fm_meta_all_to _wtk_kind "$_wtk_meta" kind
+    [ -n "$_wtk_kind" ] || _wtk_kind=ship
+  else
+    _wtk_task=${3##*:}
+    _wtk_task=${_wtk_task#fm-}
+    _wtk_kind=unknown
+  fi
+  printf -v "$1" '%s' "$_wtk_task"
+  printf -v "$2" '%s' "$_wtk_kind"
+}
+
+window_task_and_kind_to() {  # <out-task> <out-kind> <window>
+  if fm_window_cache_lookup "$3" "$STATE"; then
+    printf -v "$1" '%s' "$_FM_WIN_HIT_TASK"
+    printf -v "$2" '%s' "$_FM_WIN_HIT_KIND"
+    return 0
+  fi
+  _window_task_and_kind_fresh_to "$1" "$2" "$3"
+}
+
 window_kind_to() {  # <out-var> <window>
   if fm_window_cache_lookup "$2" "$STATE"; then
     printf -v "$1" '%s' "$_FM_WIN_HIT_KIND"
@@ -1989,8 +2015,8 @@ clear_pause_tracking() {  # <window-key>
 # After fm-crew-state has fallen back to stopped or unknown, paused classification is
 # recovered only for a confidently dead ordinary crew, or for a secondmate, whose
 # endpoint liveness this function deliberately never reads.
-pause_state_class() {  # <window> <task>
-  local win=$1 task=$2 key last recheck_file class agent_alive kind backend
+pause_state_class() {  # <window> <task> [kind]
+  local win=$1 task=$2 kind=${3:-} key last recheck_file class agent_alive backend
   key=$(window_key "$win")
   last=$(status_declared_wait_line "$STATE/$task.status")
   recheck_file="$STATE/.paused-rechecked-$key"
@@ -2002,7 +2028,7 @@ pause_state_class() {  # <window> <task>
   # Read once past the declared-wait gate and reused by both liveness gates below,
   # so a mate's stale poll costs one metadata scan rather than one per gate, and the
   # far more common no-declaration path above still costs none.
-  window_kind_to kind "$win"
+  [ -n "$kind" ] || window_kind_to kind "$win"
   if [ -e "$STATE/.paused-$key" ] && [ "$(age_of "$recheck_file")" -lt "$STALE_ESCALATE_SECS" ]; then
     if [ "$kind" != secondmate ]; then
       window_backend_to backend "$win"
@@ -4672,15 +4698,9 @@ while :; do
       if [ "$n" -ge 2 ] && [ "$busy_now" -ne 0 ]; then
         # The pane is idle/stale at hash $h. Triage decides whether this wakes
         # firstmate. Detection itself is unchanged from above.
-        if fm_window_cache_lookup "$w" "$STATE"; then
-          task=$_FM_WIN_HIT_TASK
-          kind=$_FM_WIN_HIT_KIND
-        else
-          window_kind_to kind "$w"
-          window_to_task_to task "$w" "$STATE"
-        fi
+        window_task_and_kind_to task kind "$w"
         if [ "$kind" = secondmate ]; then
-          case "$(pause_state_class "$w" "$task")" in
+          case "$(pause_state_class "$w" "$task" "$kind")" in
             paused) handle_paused_stale "$w" "$task" "$h" ;;
             *)      clear_pause_tracking "$key" ;;
           esac
@@ -4772,7 +4792,7 @@ while :; do
           #     waiting on a decision, or wedged) instead of leaving the finish to
           #     wait out the timer.
           if [ "$(cat "$sf" 2>/dev/null || true)" != "$h" ]; then
-            case "$(pause_state_class "$w" "$task")" in
+            case "$(pause_state_class "$w" "$task" "$kind")" in
               working)
                 clear_pause_tracking "$key"
                 printf '%s' "$h" > "$sf"
@@ -4788,7 +4808,7 @@ while :; do
             esac
           else
             if [ -e "$pf" ] || status_is_paused_or_captain_held "$(status_declared_wait_line "$STATE/$task.status")"; then
-              case "$(pause_state_class "$w" "$task")" in
+              case "$(pause_state_class "$w" "$task" "$kind")" in
                 paused)  handle_paused_stale "$w" "$task" "$h" ;;
                 working) clear_pause_state "$key"
                          printf '%s' "$h" > "$sf"
@@ -4826,7 +4846,7 @@ while :; do
       printf '%s' "$h" > "$hf"
       echo 0 > "$cf"
       paused_bound=1
-      window_to_task_to task "$w" "$STATE"
+      window_task_and_kind_to task kind "$w"
       if [ "$busy_now" -eq 0 ] && busy_turn_over_age "$task"; then
         busy_turn_bound_check "$w" "$task" "$h" "$ssf" "$ewf" && paused_bound=0
       else
@@ -4834,7 +4854,7 @@ while :; do
         clear_write_tracking "$key"
       fi
       if ! afk_present && status_is_paused_or_captain_held "$(status_declared_wait_line "$STATE/$task.status")" && [ "$busy_now" -ne 0 ]; then
-        case "$(pause_state_class "$w" "$task")" in
+        case "$(pause_state_class "$w" "$task" "$kind")" in
           paused) handle_paused_stale "$w" "$task" "$h" ;;
           # Inconclusive, but the declared wait itself still stands, so only the
           # per-hash bookkeeping resets. The re-surface throttle bounds the
