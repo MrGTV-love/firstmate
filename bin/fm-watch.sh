@@ -2344,12 +2344,18 @@ queue_locked_after_output() {
         status=1
       fi
     done
+    if [ -n "$MEMORY_HEALTH_SURFACED" ]; then
+      printf '%s\n' "$MEMORY_HEALTH_SURFACED" > "$STATE/.seen-memory-health.tmp.$$" \
+        && mv -f "$STATE/.seen-memory-health.tmp.$$" "$STATE/.seen-memory-health" \
+        || status=1
+    fi
   fi
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   return "$status"
 }
 
 PROCEVENT_SURFACED=
+MEMORY_HEALTH_SURFACED=
 procevent_surface_queued() {
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   signal_phase_flush
@@ -3567,16 +3573,16 @@ memory_health_tick() {
 # procevent_surface_queued, a row whose wake was output is recorded as surfaced,
 # so a handling successor or a re-arm before acknowledgement supervises instead
 # of waking again. The marker keeps only still-queued sequence numbers.
-MEMORY_HEALTH_SURFACED=
 memory_health_surface() {
   [ -s "$FM_WAKE_QUEUE" ] || return 0
+  signal_phase_flush
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 1
   memory_health_surface_locked
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
 }
 
 # Called with the queue lock held. Returns with it still held when no row is
-# claimed, and releases it before waking when one is.
+# claimed, and wakes under it when one is.
 memory_health_surface_locked() {
   local rows reason
   rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" && $4 ~ /^memory-health/ { print $2 "\t" $5 }' "$FM_WAKE_QUEUE")
@@ -3586,9 +3592,8 @@ memory_health_surface_locked() {
     !($1 in done) { printf "%s%s", sep, $2; sep = "; " }' <<<"$rows")
   [ -n "$reason" ] || return 0
   MEMORY_HEALTH_SURFACED=$(cut -f1 <<<"$rows")
-  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
-  FM_WAKE_POST_OUTPUT_ACTION=memory_health_after_output
+  FM_WAKE_POST_OUTPUT_ACTION=queue_locked_after_output
   wake "$reason"
 }
 
@@ -3599,12 +3604,6 @@ memory_health_surface_locked() {
 present_queued_rows() {
   procevent_surface_locked
   memory_health_surface_locked
-}
-
-memory_health_after_output() {
-  [ "$1" -eq 0 ] || return 0
-  printf '%s\n' "$MEMORY_HEALTH_SURFACED" > "$STATE/.seen-memory-health.tmp.$$" \
-    && mv -f "$STATE/.seen-memory-health.tmp.$$" "$STATE/.seen-memory-health"
 }
 
 # The Lavish sweep is detached and single-flight like the sweeps above: it reads

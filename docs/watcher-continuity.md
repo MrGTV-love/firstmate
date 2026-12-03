@@ -341,7 +341,7 @@ A handling successor skips this reopening transition and preserves the outstandi
 A Codex foreground checkpoint also skips the announced-episode reopen transition, so an already-announced generation stays announced while the checkpoint continues its bounded supervision.
 Its ordinary arm check still announces a never-announced generation, including one made pending by a durable queue append during the checkpoint.
 A durable append opens a recovery generation immediately, so the recovery step lets `procevent_surface_locked` and `memory_health_surface_locked` look at the queue before it announces, and a producer that appends after its own presentation step has already run - the detached memory probe is that case - has its row presented by name.
-That look and the generic recovery output share one wake-queue lock hold, so no row can commit between them.
+That look and the wake output it leads to, named or generic recovery, share one wake-queue lock hold, so no row can commit between them.
 A row the look does not claim is still announced as recovery, and a row appended after that output is left for a later pass.
 A foreground checkpoint can therefore close with the named row as its reason while the generation is still announced and acknowledged through that wake's drain.
 
