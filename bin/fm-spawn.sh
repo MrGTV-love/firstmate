@@ -9473,7 +9473,7 @@ if [ "$KIND" != secondmate ]; then
   LAUNCH="export FM_DURATION_HOME=$(shell_quote "$FM_HOME"); $LAUNCH"
 fi
 LAUNCH="export COMPACT_ADVISER_DISABLE=$COMPACT_ADVISER_SWITCH; $COMPACT_ADVISER_HOOKS$LAUNCH"
-if [ "$BACKEND" = herdr ]; then
+if [ "$BACKEND" = herdr ] || [ "$BACKEND" = tmux ]; then
   LAUNCH="(export FM_SPAWN_GEN=$(shell_quote "$SPAWN_GEN"); $LAUNCH
 )"
 fi

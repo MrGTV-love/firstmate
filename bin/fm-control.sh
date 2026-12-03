@@ -2243,8 +2243,8 @@ do_exit() {
   local janitor_window=$T janitor_pane=''
   require_state_verified_backend exit
   if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && [ "$BACKEND" = tmux ]; then
-    janitor_pane=$(fm_janitor_tmux_task_pane "$janitor_window" "$WT") \
-      || die "REFUSED: janitor exit requires a single-pane tmux window standing in the task worktree"
+    janitor_pane=$(fm_janitor_tmux_task_pane "$janitor_window" "$(fm_meta_get "$META" spawn_gen)") \
+      || die "REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation"
     T=$janitor_window.$janitor_pane
   fi
   state=$(agent_state)

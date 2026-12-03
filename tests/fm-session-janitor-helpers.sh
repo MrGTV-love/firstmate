@@ -211,7 +211,7 @@ j_tmux_ready() {  # <target>
     && [ "$(fm_backend_composer_state tmux "$1" 2>/dev/null || true)" = empty ]
 }
 
-j_spawn_tmux_claude() {  # <home> <id> <wt> [retire_on_exit=0] [hold_alive=0] [session=fmses]
+j_spawn_tmux_claude() {  # <home> <id> <wt> [retire_on_exit=0] [hold_alive=0] [session=fmses] [spawn-gen-pin=sg-<id>]
   local home=$1 id=$2 wt=$3 retire=${4:-0} hold=${5:-0} session=${6:-fmses}
   local pane_target="$session:fm-$id" launch_cmd="" retire_arg="" pane_pid=""
   PATH="$J_TMUX_SHIM:$PATH"
@@ -227,8 +227,8 @@ j_spawn_tmux_claude() {  # <home> <id> <wt> [retire_on_exit=0] [hold_alive=0] [s
   if [ "$retire" = 1 ]; then
     retire_arg="$ROOT/bin/fm-busy-event.sh"
   fi
-  printf -v launch_cmd 'FM_FAKE_AGENT_HOLD_ALIVE=%q FM_FAKE_AGENT_RETIRE_CMD=%q FM_FAKE_AGENT_STATE=%q FM_FAKE_AGENT_ID=%q %q' \
-    "$hold" "$retire_arg" "$home/state" "$id" "$J_AGENT_BIN"
+  printf -v launch_cmd 'FM_SPAWN_GEN=%q FM_FAKE_AGENT_HOLD_ALIVE=%q FM_FAKE_AGENT_RETIRE_CMD=%q FM_FAKE_AGENT_STATE=%q FM_FAKE_AGENT_ID=%q %q' \
+    "${7:-sg-$id}" "$hold" "$retire_arg" "$home/state" "$id" "$J_AGENT_BIN"
   "$J_TMUX_SHIM/tmux" send-keys -t "$pane_target" "$launch_cmd" Enter
 
   (

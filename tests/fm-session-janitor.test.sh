@@ -354,7 +354,7 @@ test_stage2_close_pane_split_and_relaunch() {
     -- /bin/bash -c "set -m; /bin/sleep 300 </dev/null >/dev/null 2>&1 & echo \$! > '$home/bg.pid'; exec /usr/bin/env -i HOME='$home' PATH='/usr/bin:/bin' TERM=xterm-256color PS1='\$ ' /bin/sh"
   bg_pane_pid=$("$J_TMUX_SHIM/tmux" display-message -p -t "fmses:fm-s2-bgjob" '#{pane_pid}')
   fm_test_wait_until --while-alive "$bg_pane_pid" -- test -s "$home/bg.pid" || fail "bg sleep pid not recorded"
-  "$J_TMUX_SHIM/tmux" send-keys -t "fmses:fm-s2-bgjob" "$J_AGENT_BIN" Enter
+  "$J_TMUX_SHIM/tmux" send-keys -t "fmses:fm-s2-bgjob" "FM_SPAWN_GEN=sg-s2-bgjob $J_AGENT_BIN" Enter
   bg_pid=$(cat "$home/bg.pid" 2>/dev/null || true)
   if [ -z "$bg_pid" ] || ! kill -0 "$bg_pid" 2>/dev/null; then
     fail "bg sleep not started"

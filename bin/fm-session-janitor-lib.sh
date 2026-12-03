@@ -501,15 +501,21 @@ fm_janitor_tmux_lone_pane() {  # <target> -> "<pane-id> <pane-pid>"
   printf '%s %s' "${rows%%$'\t'*}" "$pane_pid"
 }
 
-fm_janitor_tmux_task_pane() {  # <target> <worktree> -> "<pane-id>"
-  local lone pane cwd have want
+fm_janitor_tmux_task_pane() {  # <target> <spawn-gen> -> "<pane-id>"
+  local lone pane p comm args agents=0
   lone=$(fm_janitor_tmux_lone_pane "$1") || return 1
   pane=${lone%% *}
-  cwd=$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null </dev/null) || return 1
-  [ -n "$cwd" ] && [ -n "$2" ] || return 1
-  have=$(cd "$cwd" 2>/dev/null && pwd -P) || return 1
-  want=$(cd "$2" 2>/dev/null && pwd -P) || return 1
-  [ "$have" = "$want" ] || return 1
+  [ -n "$2" ] || return 1
+  declare -F fm_launch_proof_pid >/dev/null 2>&1 || . "$FM_SESSION_JANITOR_LIB_DIR/fm-launch-proof-lib.sh"
+  fm_mp_read_pane_tree "${lone#* }" || return 1
+  for p in ${FM_MP_TREE_PIDS[@]+"${FM_MP_TREE_PIDS[@]}"}; do
+    comm=$(ps -o comm= -p "$p" 2>/dev/null) || return 1
+    args=$(ps -o args= -p "$p" 2>/dev/null) || return 1
+    [ "$(fm_agent_process_classify "$comm" "${args%% *}" "$args" "$p")" = agent ] || continue
+    [ "$(fm_launch_proof_pid "$p" "$2")" = managed ] || return 1
+    agents=$((agents + 1))
+  done
+  [ "$agents" -gt 0 ] || return 1
   printf '%s' "$pane"
 }
 

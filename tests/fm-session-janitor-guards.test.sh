@@ -116,7 +116,7 @@ SH
   pass "Stage 1 reads and submits to the verified pane even when the window is split after binding"
 }
 
-test_stage1_refuses_a_same_named_window_outside_the_task_worktree() {
+test_stage1_refuses_a_replacement_session_with_another_launch_incarnation() {
   local lab home pair out rc=0
   lab="$TMP_ROOT/tmux-foreign"
   j_init_tmux "$lab" || { echo "skip: tmux or cc unavailable"; return 0; }
@@ -124,15 +124,14 @@ test_stage1_refuses_a_same_named_window_outside_the_task_worktree() {
   pair=$(j_git_worktree "$home" p1 b-foreign)
   j_mk_task "$home" t-foreign ship idle "done [at=$OLD]: awaiting merge" -- \
     "project=${pair%%$'\t'*}" "worktree=${pair#*$'\t'}" "branch=b-foreign"
-  mkdir "$home/other-copy"
-  j_spawn_tmux_claude "$home" t-foreign "$home/other-copy" 1 0 fmses
+  j_spawn_tmux_claude "$home" t-foreign "${pair#*$'\t'}" 1 0 fmses sg-replacement
   out=$(PATH="$J_TMUX_SHIM:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_IDLE_JANITOR_ADMISSION=1 "$ROOT/bin/fm-control.sh" t-foreign exit 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "another copy's window must refuse janitor exit: $out"
-  assert_contains "$out" "standing in the task worktree" "refused for pane attribution"
+  [ "$rc" -ne 0 ] || fail "a replacement session must refuse janitor exit: $out"
+  assert_contains "$out" "launch incarnation" "refused for pane attribution"
   assert_not_contains "$("$J_TMUX_SHIM/tmux" capture-pane -p -t fmses:fm-t-foreign)" "/exit" "nothing typed"
   assert_absent "$home/state/t-foreign.control-exit" "no deliberate-exit record written"
-  pass "Stage 1 sends nothing to a same-named window outside the task worktree"
+  pass "Stage 1 sends nothing to a replacement session with another launch incarnation in the same worktree"
 }
 
 test_herdr_tty_shell_running_a_script_stays_open() {
@@ -472,7 +471,7 @@ test_herdr_shell_blocked_in_a_builtin_read_stays_open
 test_herdr_tty_shell_blocked_on_another_fd_stays_open
 test_shell_tty_proof_fails_closed_on_incomplete_lsof
 test_stage1_input_stays_on_the_bound_pane_after_a_late_split
-test_stage1_refuses_a_same_named_window_outside_the_task_worktree
+test_stage1_refuses_a_replacement_session_with_another_launch_incarnation
 test_herdr_tty_shell_running_a_script_stays_open
 test_herdr_job_started_during_close_planning_vetoes_the_close
 test_stage2_gate_refusal_and_lease_lock_contention
