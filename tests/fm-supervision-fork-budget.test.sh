@@ -936,6 +936,8 @@ test_lock_concurrent_try_create_release_leaves_no_owner_dirs() {
   done
   leaked=$(find "$state" -maxdepth 1 -name '*.owner.*' -print)
   [ -z "$leaked" ] || fail "concurrent try_create/release leaked owner dirs: $leaked"
+  [ ! -e "$state/.contend.lock" ] && [ ! -L "$state/.contend.lock" ] \
+    || fail "concurrent try_create/release left lock behind"
   pass "concurrent fm_lock_try_create and fm_lock_release leave zero owner directories"
 }
 
