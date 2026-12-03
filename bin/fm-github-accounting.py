@@ -123,7 +123,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import signal
 import sqlite3
 import stat
@@ -517,12 +516,9 @@ def ps_process_table():
 def system_ps_on_path():
     try:
         checker = progress_api().get("_is_system_ps_cached")
-        if callable(checker):
-            return bool(checker(os.environ.get("PATH", "")))
+        return callable(checker) and bool(checker(os.environ.get("PATH", "")))
     except (OSError, RuntimeError):
-        pass
-    ps_bin = shutil.which("ps")
-    return bool(ps_bin and os.path.exists("/bin/ps") and os.path.realpath(ps_bin) == os.path.realpath("/bin/ps"))
+        return False
 
 
 def darwin_process_table():
