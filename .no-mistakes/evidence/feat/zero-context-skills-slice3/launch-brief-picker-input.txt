@@ -1,0 +1,6 @@
+## Captain's intent
+INTENT-INSIDE-TASK-MARKER add a feature.
+
+## Firstmate spec
+Reply briefly.
+

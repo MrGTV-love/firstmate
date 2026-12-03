@@ -1,0 +1,18 @@
+## launch.yml rows (opted in)
+["dsh-tui","llm-deepseek","session-persistence-jsonl","skill-filesystem(disabled)","tool-skill(disabled)","skill-search(disabled)","insert:firstmate-zero-ctx-skill-picker"]
+## binding
+{"skill_picker_enabled":true,"preset_skills_reversible":true,"preset_skills_patched":1,"skill_picker":{"workerKind":"ship","operatorHome":"/Users/charlesabrooker/tmp/s3lab.o7zERs/ophome","taskInbox":"/Users/charlesabrooker/tmp/fm-lab.XNL24z/state/s3b.inbox"}}
+## launch-private liangshen preset
+- id: skill-filesystem
+  disabled: true
+  name: '@deepseek-ai/dsh-skill-filesystem'
+
+- id: skill-search
+  disabled: true
+## source profile it was prepared from (unchanged)
+- id: skill-filesystem
+  name: '@deepseek-ai/dsh-skill-filesystem'
+
+- id: skill-search
+  name: ./skill-search.mjs
+

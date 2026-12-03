@@ -1,0 +1,4 @@
+<skill-picker-notice status="degraded">
+Skill selection failed for this turn and native skill discovery is disabled. Proceed without selected skills and tell the operator if a skill was expected.
+</skill-picker-notice>
+⁣FIRSTMATE_OP: v1 launch-brief: # Current worker role contract

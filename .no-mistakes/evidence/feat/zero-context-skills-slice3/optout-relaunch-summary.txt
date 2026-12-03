@@ -1,0 +1,10 @@
+== req-009.json model deepseek-v4-flash messages 5
+  tools: ['ask_user_question', 'bash', 'create_goal', 'edit', 'exit_plan_mode', 'get_goal', 'glob', 'grep', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'present', 'read', 'read_image', 'send_message', 'skill', 'subagent', 'subagent_fork', 'todo_write', 'update_goal', 'web_fetch', 'web_search', 'workflow', 'working_directory', 'write']
+  markers (whole request): {'<available_skills>': 1, 'CATALOGDESC-TDD': 2, 'CATALOGDESC-UNRELATED': 1, 'CATALOGDESC-OPONLY': 1, 'BODYMARK-TDD': 4, 'BODYMARK-UNRELATED': 2}
+  new this turn: {'BODYMARK-TDD': 1, 'BODYMARK-UNRELATED': 1}
+   tag: <skill_content name="unrelated-skill">
+   tag: <skill_resources>
+   tag: <skill_instructions>
+   tag: <skill_content name="tdd">
+   tag: <skill_resources>
+   tag: <skill_instructions>

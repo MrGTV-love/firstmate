@@ -1,0 +1,40 @@
+## selector input for opted-in ship launch brief
+## Captain's intent
+PICK-tdd Add a greeting feature test first. INTENT-INSIDE-TASK-MARKER
+
+## Firstmate spec
+Reply briefly without running tools.
+
+Egress needs: []
+
+### Out of scope
+
+## selector input for same-mode relaunch (surviving inbox steer appended after the task sections)
+## Captain's intent
+PICK-tdd Add a greeting feature test first. INTENT-INSIDE-TASK-MARKER
+
+## Firstmate spec
+Reply briefly without running tools.
+
+Egress needs: []
+
+### Out of scope
+
+PICK-unrelated-skill SURVIVING-STEER-MARKER keep knitting
+## selector input for scout brief containing a never-send region (CONFIDENTIAL-REGION-MARKER)
+Brief kind: scout (report only)
+
+## Captain's intent
+PICK-tdd Add a greeting feature test first. INTENT-INSIDE-TASK-MARKER
+
+## Firstmate spec
+Reply briefly without running tools.
+
+Egress needs: []
+
+### Out of scope
+
+## brief on disk for that scout (marked lines)
+8:<!-- dispatch-never-send:start -->
+9:CONFIDENTIAL-REGION-MARKER
+10:<!-- dispatch-never-send:end -->

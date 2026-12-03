@@ -1,0 +1,41 @@
+Presets selected through the dsh-tui row; launch prepared by bin/fm-dsh.py prepare (picker off / on). First model request of each:
+### ptc picker=off
+ tools(1): run_code
+ skill tool offered: False | <available_skills> in request: True | <skill_content in request: True
+ new-turn skill blocks: ['<skill_content>']
+ new-turn markers: {'CATALOGDESC-UNRELATED': 1, 'CATALOGDESC-OPONLY': 1}
+### ptc picker=on
+ tools(1): run_code
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="tdd" mode="inline">']
+ new-turn markers: {'BODYMARK-TDD': 1}
+### cordis picker=off
+ tools(30): ask_user_question,bash,cordis_inspect_list,cordis_inspect_query,create_goal,edit,exit_plan_mode,get_goal,glob,grep,interrupt_agent,job_kill,job_list,job_output,list_agents,plugin_manager,present,read,read_image,send_message,skill,subagent,subagent_fork,todo_write,update_goal,web_fetch,web_search,workflow,working_directory,write
+ skill tool offered: True | <available_skills> in request: True | <skill_content in request: True
+ new-turn skill blocks: ['<skill_content>']
+ new-turn markers: {'CATALOGDESC-UNRELATED': 1, 'CATALOGDESC-OPONLY': 1}
+### cordis picker=on
+ tools(29): ask_user_question,bash,cordis_inspect_list,cordis_inspect_query,create_goal,edit,exit_plan_mode,get_goal,glob,grep,interrupt_agent,job_kill,job_list,job_output,list_agents,plugin_manager,present,read,read_image,send_message,subagent,subagent_fork,todo_write,update_goal,web_fetch,web_search,workflow,working_directory,write
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="tdd" mode="inline">']
+ new-turn markers: {'BODYMARK-TDD': 1}
+### liangshen picker=off
+ tools(2): bash,str_replace_editor
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: []
+ new-turn markers: {}
+### liangshen picker=on
+ tools(2): bash,str_replace_editor
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="tdd" mode="inline">']
+ new-turn markers: {'BODYMARK-TDD': 1}
+### standard picker=off
+ tools(27): ask_user_question,bash,create_goal,edit,exit_plan_mode,get_goal,glob,grep,interrupt_agent,job_kill,job_list,job_output,list_agents,present,read,read_image,send_message,skill,subagent,subagent_fork,todo_write,update_goal,web_fetch,web_search,workflow,working_directory,write
+ skill tool offered: True | <available_skills> in request: True | <skill_content in request: True
+ new-turn skill blocks: ['<skill_content>']
+ new-turn markers: {'CATALOGDESC-UNRELATED': 1, 'CATALOGDESC-OPONLY': 1}
+### standard picker=on
+ tools(26): ask_user_question,bash,create_goal,edit,exit_plan_mode,get_goal,glob,grep,interrupt_agent,job_kill,job_list,job_output,list_agents,present,read,read_image,send_message,subagent,subagent_fork,todo_write,update_goal,web_fetch,web_search,workflow,working_directory,write
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="tdd" mode="inline">']
+ new-turn markers: {'BODYMARK-TDD': 1}

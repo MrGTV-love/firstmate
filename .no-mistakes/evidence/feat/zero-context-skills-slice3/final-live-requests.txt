@@ -1,0 +1,98 @@
+Live run at 3946b368c: real fm-spawn.sh / fm-send.sh / fm-control.sh -> real dsh-tui (dsh 0.2.1-rc.2, disposable copy of the profile) -> local mock model and selector endpoints; external network denied for the lab tmux server.
+Each block summarises a request body the real dsh sent to the model endpoint.
+
+## 1 opted-in ship spawn, first request
+== req-001.json messages 1
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="tdd" mode="inline">']
+ new-turn markers: {'BODYMARK-TDD': 1}
+
+## 2 doorbell steer selecting the same skill (expect continuation)
+== req-002.json messages 3
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="tdd" mode="continue">']
+ new-turn markers: {}
+ excerpt: <active-skill name="tdd" mode="continue">Continue applying active skill 'tdd' already loaded earlier in this session.</active-skill> | : Firstmate instruction waiting: 's3b.inbox/001.msg' in "$FM_TASK_INBOX" - after earlier acks read only it, omp :raw - act, mv handled/.
+
+## 3 doorbell steer '/op-only ...' (operator-HOME skill)
+== req-003.json messages 5
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<deactivated-skills names="tdd">', '<active-skill name="op-only" mode="inline">']
+ new-turn markers: {'BODYMARK-OPONLY': 1, 'CATALOGDESC-OPONLY': 1}
+
+## 4 tdd selected again
+== req-004.json messages 7
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<deactivated-skills names="op-only">', '<active-skill name="tdd" mode="continue">']
+ new-turn markers: {}
+ excerpt: <active-skill name="tdd" mode="continue">Continue applying active skill 'tdd' already loaded earlier in this session.</active-skill> | : Firstmate instruction waiting: 's3b.inbox/002.msg' in "$FM_TASK_INBOX" - after earlier acks read only it, omp :raw - act, mv handled/.
+
+## 5 first steer after typing /compact in the TUI (state epoch 0->1)
+== req-006.json messages 3
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="tdd" mode="inline">']
+ new-turn markers: {'BODYMARK-TDD': 1}
+
+## 6 following steer
+== req-007.json messages 5
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="tdd" mode="continue">']
+ new-turn markers: {}
+ excerpt: <active-skill name="tdd" mode="continue">Continue applying active skill 'tdd' already loaded earlier in this session.</active-skill> | : Firstmate instruction waiting: 's3b.inbox/004.msg' in "$FM_TASK_INBOX" - after earlier acks read only it, omp :raw - act, mv handled/.
+
+## 7 steer while the picker state dir was unwritable
+== req-008.json messages 7
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<skill-picker-notice status="degraded">']
+ new-turn markers: {}
+
+## 8 steer after restoring it
+== req-009.json messages 9
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="tdd" mode="inline">']
+ new-turn markers: {'BODYMARK-TDD': 1}
+
+## 9 steer after Escape cancelled a 'PICK-unrelated-skill' turn during selection (body never admitted)
+== req-010.json messages 11
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="unrelated-skill" mode="inline">']
+ new-turn markers: {'BODYMARK-UNRELATED': 1, 'CATALOGDESC-UNRELATED': 1}
+
+## 10 steer before relaunch (unrelated-skill continued)
+== req-011.json messages 13
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="unrelated-skill" mode="continue">']
+ new-turn markers: {}
+ excerpt: <active-skill name="unrelated-skill" mode="continue">Continue applying active skill 'unrelated-skill' already loaded earlier in this session.</active-skill> | : Firstmate instruction waiting: 's3b.inbox/009.msg' in "$FM_TASK_INBOX" - after earlier acks read only it, omp :raw - act, mv handled/.
+
+## 11 same-mode opt-in relaunch with that steer still unacked (same session)
+== req-013.json messages 15
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="unrelated-skill" mode="inline">', '<active-skill name="tdd" mode="inline">']
+ new-turn markers: {'BODYMARK-TDD': 1, 'BODYMARK-UNRELATED': 1, 'CATALOGDESC-UNRELATED': 1}
+
+## 12 opt-OUT relaunch (same session) and native /unrelated-skill steer
+== req-015.json messages 17
+ skill tool offered: True | <available_skills> in request: True | <skill_content in request: True
+ new-turn skill blocks: ['<skill_content>', '<skill_content name="unrelated-skill">']
+ new-turn markers: {'BODYMARK-UNRELATED': 1, 'CATALOGDESC-UNRELATED': 1, 'CATALOGDESC-OPONLY': 1}
+== req-016.json messages 19
+ skill tool offered: True | <available_skills> in request: True | <skill_content in request: True
+ new-turn skill blocks: ['<skill_content name="unrelated-skill">']
+ new-turn markers: {'BODYMARK-UNRELATED': 1}
+
+## 13 opt-IN relaunch (same session) and /unrelated-skill steer; native catalog text left in the request is the opt-out-era history only (message 16 of 23)
+== req-018.json messages 21
+ skill tool offered: False | <available_skills> in request: True | <skill_content in request: True
+ new-turn skill blocks: ['<deactivated-skills names="unrelated-skill">', '<active-skill name="tdd" mode="inline">']
+ new-turn markers: {'BODYMARK-TDD': 1}
+== req-019.json messages 23
+ skill tool offered: False | <available_skills> in request: True | <skill_content in request: True
+ new-turn skill blocks: ['<deactivated-skills names="tdd">', '<active-skill name="unrelated-skill" mode="inline">']
+ new-turn markers: {'BODYMARK-UNRELATED': 1, 'CATALOGDESC-UNRELATED': 1}
+
+## 14 opted-in scout spawn
+== req-020.json messages 1
+ skill tool offered: False | <available_skills> in request: False | <skill_content in request: False
+ new-turn skill blocks: ['<active-skill name="tdd" mode="inline">']
+ new-turn markers: {'BODYMARK-TDD': 1}

@@ -1,0 +1,16 @@
+Excerpt of the first model request from a real opted-in dsh ship worker (config/zero-context-skills present).
+Still offered: tool 'skill' =
+true
+
+<available_skills>
+- `dsh-tui-guide`: Use when the user asks about dsh-tui itself (usage, shortcuts, config, themes, migration, VS Code). Load before answering; skip for normal coding tasks.
+- `op-only`: CATALOGDESC-OPONLY operator home skill.
+- `tdd`: CATALOGDESC-TDD test driven development.
+- `unrelated-skill`: CATALOGDESC-UNRELATED never selected.
+</available_skills>
+
+Native slash expansion also still present:
+<skill_content name="unrelated-skill">
+BODYMARK-UNRELATED
+<skill_content name="tdd">
+BODYMARK-TDD write a failing test first.

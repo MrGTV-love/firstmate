@@ -1,0 +1,7 @@
+"dsh-tui"
+"llm-deepseek"
+"session-persistence-jsonl"
+"skill-filesystem"
+"tool-skill"
+"skill-search"
+["firstmate-zero-ctx-skill-picker"]
