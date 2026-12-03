@@ -568,8 +568,55 @@ test_unproven_relaunch_journal_refuses_unchanged() {
   done
 }
 
+# inject_repoint_fault <case-dir>: the next fm-control.sh reassociate runs the
+# real custody `repoint` with a filesystem fault injected into it. stdin is Python
+# defining fault(op, path), called before each os.replace (path is the target
+# being published) and os.unlink; a true result fails that call with EIO and
+# leaves <case-dir>/fault-fired. remove_repoint_fault <case-dir> ends it.
+inject_repoint_fault() {  # <case-dir>
+  local dir=$1 real
+  real=$(python3 -c 'import sys; print(sys.executable)')
+  cat > "$dir/fault.py"
+  cat > "$dir/inject.py" <<'PY'
+import errno, os, runpy, sys
+
+marker, fault_file = sys.argv[1] + "/fault-fired", sys.argv[1] + "/fault.py"
+rules = {}
+exec(open(fault_file).read(), rules)
+
+
+def guarded(op, real, index):
+    def call(*args, **kwargs):
+        path = os.path.realpath(args[index])
+        if rules["fault"](op, path):
+            open(marker, "a").write(f"{op} {path}\n")
+            raise OSError(errno.EIO, "injected write failure", path)
+        return real(*args, **kwargs)
+
+    return call
+
+
+os.replace = guarded("replace", os.replace, 1)
+os.unlink = guarded("unlink", os.unlink, 0)
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+  cat > "$dir/fakebin/python3" <<SH
+#!/usr/bin/env bash
+case "\${1:-} \${2:-} \${3:-}" in
+  "-I "*"/fm_copy_custody.py repoint") shift; exec '$real' -I '$dir/inject.py' '$dir' "\$@" ;;
+esac
+exec '$real' "\$@"
+SH
+  chmod +x "$dir/fakebin/python3"
+}
+
+remove_repoint_fault() {  # <case-dir>
+  rm "$1/fakebin/python3"
+}
+
 test_journal_archive_precedes_writes_and_survives_failure() {
-  local id=reassoc-archive-failure dir new out rc real_mv
+  local id=reassoc-archive-failure dir new out rc
   dir=$(new_case archive-failure "$id")
   new="$dir/new"
   add_copy "$dir" "$new" "fm/$id-v2"
@@ -578,24 +625,18 @@ test_journal_archive_precedes_writes_and_survives_failure() {
   printf 'rollback=prior-record-kept\n' >> "$dir/home/state/$id.control-relaunch"
   cp "$dir/home/state/$id.control-relaunch" "$dir/journal.before"
   snapshot_case "$dir"
-  real_mv=$(command -v mv)
-  cat > "$dir/fakebin/mv" <<SH
-#!/usr/bin/env bash
-for arg in "\$@"; do
-  case "\$arg" in
-    */.$id.meta.reassociate.*)
-      for archive in '$dir/home/state/$id.control-relaunch'.archived-*; do
-        [ -f "\$archive" ] || continue
-        cmp -s '$dir/journal.before' "\$archive" || exit 2
-        cmp -s '$dir/journal.before' '$dir/home/state/$id.control-relaunch' || exit 2
-        printf 'archived-before-publication\n' > '$dir/order-proof'
-      done
-      exit 1 ;;
-  esac
-done
-exec '$real_mv' "\$@"
-SH
-  chmod +x "$dir/fakebin/mv"
+  inject_repoint_fault "$dir" <<PY
+import glob
+def fault(op, path):
+    if op != "replace" or path != "$dir/home/state/$id.meta":
+        return False
+    before = open("$dir/journal.before", "rb").read()
+    journal = "$dir/home/state/$id.control-relaunch"
+    archives = glob.glob(journal + ".archived-*")
+    if archives and all(open(a, "rb").read() == before for a in archives + [journal]):
+        open("$dir/order-proof", "w").write("archived-before-publication\\n")
+    return True
+PY
   rc=0
   out=$(run_control "$dir" "$id" reassociate --worktree "$new" --note moved) || rc=$?
   expect_code 1 "$rc" "failed metadata publication must refuse"$'\n'"$out"
@@ -605,7 +646,7 @@ SH
   cmp -s "$dir/before/state/$id.meta" "$dir/home/state/$id.meta" || fail "failure changed the task record"
   cmp -s "$dir/before/data/$id/brief.md" "$dir/home/data/$id/brief.md" || fail "failure changed the instructions"
   # Stop injecting the write failure; the same active journal remains recoverable.
-  rm "$dir/fakebin/mv"
+  remove_repoint_fault "$dir"
   out=$(run_control "$dir" "$id" reassociate --worktree "$new" --note retry) \
     || fail "retry after the failed reassociation was blocked: $out"
   [ ! -e "$dir/home/state/$id.control-relaunch" ] || fail "retry did not close the active journal"
@@ -613,9 +654,8 @@ SH
 }
 
 test_journal_archive_failure_boundaries() {
-  local boundary id dir new out rc real_git real_mv
+  local boundary id dir new out rc real_git
   real_git=$(command -v git)
-  real_mv=$(command -v mv)
   for boundary in ${FM_TEST_ARCHIVE_BOUNDARY:-anchor finalize}; do
     id=reassoc-archive-boundary
     dir=$(new_case "archive-boundary-$boundary" "$id")
@@ -641,16 +681,13 @@ exec '$real_git' "\$@"
 SH
       chmod +x "$dir/fakebin/git"
     else
-      cat > "$dir/fakebin/mv" <<SH
-#!/usr/bin/env bash
-for arg in "\$@"; do
-  case "\$arg" in
-    '$dir/home/state/$id.control-relaunch') printf 'finalize-attempted\n' > '$dir/order-proof'; exit 1 ;;
-  esac
-done
-exec '$real_mv' "\$@"
-SH
-      chmod +x "$dir/fakebin/mv"
+      inject_repoint_fault "$dir" <<PY
+def fault(op, path):
+    if op != "unlink" or path != "$dir/home/state/$id.control-relaunch":
+        return False
+    open("$dir/order-proof", "w").write("finalize-attempted\\n")
+    return True
+PY
     fi
     rc=0
     out=$(run_control "$dir" "$id" reassociate --worktree "$new" --note moved) || rc=$?
@@ -660,7 +697,7 @@ SH
     cmp -s "$dir/journal.before" "$dir/home/state/$id.control-relaunch" || fail "$boundary failure lost the active journal"
     cmp -s "$dir/before/state/$id.meta" "$dir/home/state/$id.meta" || fail "$boundary failure changed metadata"
     cmp -s "$dir/before/data/$id/brief.md" "$dir/home/data/$id/brief.md" || fail "$boundary failure changed instructions"
-    rm -f "$dir/fakebin/git" "$dir/fakebin/mv"
+    rm -f "$dir/fakebin/git" "$dir/fakebin/python3"
     out=$(run_control "$dir" "$id" reassociate --worktree "$new" --note retry) \
       || fail "$boundary failure blocked retry: $out"
     pass "$boundary failure retains the archived and active journal and a retry succeeds"
@@ -668,7 +705,7 @@ SH
 }
 
 test_joint_journal_finalization_failure_restores_active_paths() {
-  local ida=journal-joint-a idb=journal-joint-b id dir slot na nb out rc real_mv archive count
+  local ida=journal-joint-a idb=journal-joint-b id dir slot na nb out rc archive count
   dir=$(new_joint_case journal-joint "$ida" "$idb")
   slot=$(joint_slot "$dir")
   na="$slot/.claude/worktrees/$ida"
@@ -679,17 +716,13 @@ test_joint_journal_finalization_failure_restores_active_paths() {
     printf 'rollback=prior-record-kept\n' >> "$dir/home/state/$id.control-relaunch"
   done
   snapshot_case "$dir"
-  real_mv=$(command -v mv)
-  cat > "$dir/fakebin/mv" <<SH
-#!/usr/bin/env bash
-for arg in "\$@"; do
-  case "\$arg" in
-    '$dir/home/state/$idb.control-relaunch') printf 'second-journal-finalize\n' > '$dir/order-proof'; exit 1 ;;
-  esac
-done
-exec '$real_mv' "\$@"
-SH
-  chmod +x "$dir/fakebin/mv"
+  inject_repoint_fault "$dir" <<PY
+def fault(op, path):
+    if op != "unlink" or path != "$dir/home/state/$idb.control-relaunch":
+        return False
+    open("$dir/order-proof", "w").write("second-journal-finalize\\n")
+    return True
+PY
   rc=0
   out=$(run_control "$dir" "$ida" reassociate --worktree "$na" --also "$idb=$nb" --note moved) || rc=$?
   expect_code 1 "$rc" "second journal finalization failure must refuse"$'\n'"$out"
@@ -706,7 +739,7 @@ SH
     done
     assert_equals 1 "$count" "$id archive was lost"
   done
-  rm "$dir/fakebin/mv"
+  remove_repoint_fault "$dir"
   out=$(run_control "$dir" "$ida" reassociate --worktree "$na" --also "$idb=$nb" --note retry) \
     || fail "joint finalization failure blocked retry: $out"
   pass "a second journal finalization failure restores both active journals, records and instructions; retry succeeds"
@@ -743,28 +776,32 @@ SH
 }
 
 test_failed_publication_keeps_brief_recovery_until_restored() {
-  local restore id dir new out rc real_mv backup count
-  real_mv=$(command -v mv)
+  local restore id dir new out rc backup count
   for restore in success failure; do
     id="reassoc-rollback-$restore"
     dir=$(new_case "rollback-$restore" "$id")
     new="$dir/new"
     add_copy "$dir" "$new" "fm/$id-v2"
     snapshot_case "$dir"
-    cat > "$dir/fakebin/mv" <<SH
-#!/usr/bin/env bash
-for arg in "\$@"; do
-  case "\$arg" in
-    */.$id.meta.reassociate.*) exit 1 ;;
-    */.brief.prior.*) [ '$restore' != failure ] || exit 1 ;;
-  esac
-done
-exec "$real_mv" "\$@"
-SH
-    chmod +x "$dir/fakebin/mv"
+    # The record publication fails once; in the failure shape so does the
+    # second write of the instructions, which is their restoration.
+    inject_repoint_fault "$dir" <<PY
+seen = {"meta": 0, "brief": 0}
+def fault(op, path):
+    if op != "replace":
+        return False
+    if path == "$dir/home/state/$id.meta":
+        seen["meta"] += 1
+        return seen["meta"] == 1
+    if path == "$dir/home/data/$id/brief.md":
+        seen["brief"] += 1
+        return "$restore" == "failure" and seen["brief"] == 2
+    return False
+PY
     rc=0
     out=$(run_control "$dir" "$id" reassociate --worktree "$new" --note moved) || rc=$?
-    expect_code 1 "$rc" "failed metadata publication must refuse"
+    expect_code 1 "$rc" "failed metadata publication must refuse"$'\n'"$out"
+    assert_present "$dir/fault-fired" "the publication fault never fired"
     cmp -s "$dir/before/state/$id.meta" "$dir/home/state/$id.meta" \
       || fail "failed publication changed the task record"
     copy_fingerprint "$dir/old" | cmp -s - "$dir/before/old.fp" \
@@ -2194,39 +2231,38 @@ test_joint_options_are_checked_before_anything_is_read() {
 # A failed write anywhere in a joint call restores every record, instructions
 # file, and slot claim that call had already published, in both records.
 test_joint_failure_rolls_both_records_back() {
-  local shape claim ida idb dir slot na nb out rc real_mv pattern
-  real_mv=$(command -v mv)
+  local shape claim ida idb dir slot na nb out rc target
   for shape in second-record first-record second-instructions first-instructions second-record-claimed; do
     ida="joint-a-$shape"
     idb="joint-b-$shape"
     claim=absent
-    pattern=
+    target=
     case "$shape" in
-      second-record) pattern="*/.$idb.meta.reassociate.*" ;;
-      first-record) pattern="*/.$ida.meta.reassociate.*" ;;
-      second-instructions) pattern="*/data/$idb/.brief.reassociate.*" ;;
-      first-instructions) pattern="*/data/$ida/.brief.reassociate.*" ;;
-      second-record-claimed) pattern="*/.$idb.meta.reassociate.*"; claim=a ;;
+      second-record) target="state/$idb.meta" ;;
+      first-record) target="state/$ida.meta" ;;
+      second-instructions) target="data/$idb/brief.md" ;;
+      first-instructions) target="data/$ida/brief.md" ;;
+      second-record-claimed) target="state/$idb.meta"; claim=a ;;
     esac
     dir=$(new_joint_case "rollback-$shape" "$ida" "$idb" "$claim")
     slot=$(joint_slot "$dir")
     na="$slot/.claude/worktrees/$ida"
     nb="$slot/.claude/worktrees/$idb"
-    cat > "$dir/fakebin/mv" <<SH
-#!/usr/bin/env bash
-for arg in "\$@"; do
-  case "\$arg" in
-    $pattern) exit 1 ;;
-  esac
-done
-exec "$real_mv" "\$@"
-SH
-    chmod +x "$dir/fakebin/mv"
+    # Only the first publication of the target fails, so the restoration writes work.
+    inject_repoint_fault "$dir" <<PY
+failed = []
+def fault(op, path):
+    if op != "replace" or path != "$dir/home/$target" or failed:
+        return False
+    failed.append(path)
+    return True
+PY
     joint_note_state "$dir" "$ida" "$idb"
     snapshot_case "$dir"
     rc=0
     out=$(run_control "$dir" "$ida" reassociate --worktree "$na" --also "$idb=$nb" --note "Both leave the root.") || rc=$?
     expect_code 1 "$rc" "$shape: a failed write must refuse"$'\n'"$out"
+    assert_present "$dir/fault-fired" "$shape: the write fault never fired"
     assert_case_unchanged "$dir" "$shape: after the rollback"
     cmp -s "$dir/before/state/$ida.meta" "$dir/home/state/$ida.meta" || fail "$shape: task a's record changed"
     cmp -s "$dir/before/state/$idb.meta" "$dir/home/state/$idb.meta" || fail "$shape: task b's record changed"
