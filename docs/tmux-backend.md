@@ -71,7 +71,7 @@ The same scoping covers multi-process launchers without a special case, so the P
 Direct executable identities `pi`, `pi-signed`, and `Pi` remain accepted exactly, and similar or prefixed process names are not accepted through those exact Pi-family entries.
 Muse is likewise anchored to the exact `muse` launcher identity or the installed `muse-bin-<version>` prefix, so unrelated names such as `musescore` and `amuse` remain ambiguous.
 omp is anchored to the exact `omp` identity for the same reason, so `ompd` and `comp` remain ambiguous.
-AGY and Devin are anchored to the exact `agy` and `devin` identities for the same reason, so unrelated names containing either fragment remain ambiguous.
+AGY and Devin are anchored to the exact `agy` or `antigravity` and `devin` identities for the same reason, so unrelated names containing any of those fragments remain ambiguous.
 dsh is anchored to the exact `dsh` and `dsh-tui` identities, and a bare `node` counts only when its argv names a recognized DSH launcher script, whose identity the [dsh adapter reference](../.agents/skills/harness-adapters/references/harness/dsh.md) owns, so an unrelated `node` or a name containing the fragment remains ambiguous.
 Cursor is identified from its exact `cursor-agent` identity or versioned install tree in the foreground process path or structured argv[0]; a bare `node` or unrelated `agent` remains ambiguous.
 
