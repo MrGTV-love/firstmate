@@ -53,8 +53,8 @@ test_primary_provisioner_must_match_the_default_tip() {
   printf '# locally modified\n' >> "$ADOPT_DIR/proj/scripts/git-stability/provision_existing_slot.py"
   before=$(cat "$ADOPT_META")
   out=$(run_adopt_control "$ADOPT_DIR" "$id"); rc=$?
-  expect_code 1 "$rc" "a modified primary provisioner must be refused: $out"
-  assert_contains "$out" "is not the primary clone's current main" 'the refusal did not name the provisioner source'
+  # The refusal is foreseen: it comes before the running agent is stopped and leaves the record and journal alone.
+  assert_refused_before_stop "$ADOPT_DIR" "$id" "is not the primary clone's current main" 'a modified primary provisioner' "$out" "$rc" "$before"
   [ ! -s "$ADOPT_SENTINEL" ] || fail 'the modified provisioner ran'
   [ ! -e "$ADOPT_MANIFEST" ] || fail 'a manifest was created from a modified provisioner'
   pass "fm-control relaunch: a primary provisioner that differs from the default tip is refused by name"
