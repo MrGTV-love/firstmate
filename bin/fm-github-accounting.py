@@ -306,6 +306,11 @@ def _trim_owner_log_locked(root):
                 if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
                     raise RuntimeError("unsafe observer state file")
                 os.replace(temporary, log_path)
+                with open_private(root / "owner-log.rotated") as rotated:
+                    entries = rotated.read().split()[-31:] + [f"{opened.st_dev}:{opened.st_ino}"]
+                    rotated.seek(0)
+                    rotated.truncate()
+                    rotated.write("\n".join(entries) + "\n")
                 if stderr_linked:
                     os.dup2(new, 2)
                 while late := os.pread(old, LOG_LIMIT, cut):
@@ -323,12 +328,13 @@ def _stderr_is_owner_log(root):
         fd2 = os.fstat(2)
         if not stat.S_ISREG(fd2.st_mode):
             return False
-        if fd2.st_nlink == 0:
-            return fd2.st_dev == os.stat(root).st_dev
         current = os.lstat(root / "owner.log")
+        if (current.st_dev, current.st_ino) == (fd2.st_dev, fd2.st_ino):
+            return True
+        with open_private(root / "owner-log.rotated") as rotated:
+            return f"{fd2.st_dev}:{fd2.st_ino}" in rotated.read().split()
     except OSError:
         return False
-    return (current.st_dev, current.st_ino) == (fd2.st_dev, fd2.st_ino)
 
 
 def _reattach_owner_log_if_replaced(root):
@@ -531,19 +537,28 @@ def executable(argv, *, split_whitespace=True):
 
 def safe_argv(argv):
     """Withhold arbitrary values, including unknown options and shell fragments."""
-    name, flags, script = executable(argv)
+    native = isinstance(argv, NativeArgv)
+    name, flags, script = executable(argv, split_whitespace=not native)
     if not name:
         return []
-    name_extra = split_label(argv[0])[1]
-    if name_extra or argv[0] != argv[0].strip():
+
+    def extra(value):
+        return split_label(value)[1] if not native or " " in value.strip() else 0
+
+    name_extra = extra(argv[0])
+    if name_extra and native:
+        name = split_label(argv[0])[0]
+    if name_extra or not native and argv[0] != argv[0].strip():
         return [name, *["[REDACTED]"] * (name_extra + len(argv) - 1)]
     result = [name, *flags]
     start = 1 + len(flags)
     script_extra = 0
     script_padded = False
     if script:
-        script_padded = argv[start] != argv[start].strip()
-        script_extra = split_label(argv[start])[1]
+        script_padded = not native and argv[start] != argv[start].strip()
+        script_extra = extra(argv[start])
+        if script_extra and native:
+            script = split_label(argv[start])[0]
         result += [script, *["[REDACTED]"] * script_extra]
         start += 1
     command_prefix = not (script_extra or script_padded) and (script or name) in ("gh", "gh-axi")

@@ -1775,18 +1775,22 @@ os.write(2,b"after-run\\n")
         self.assertIn("after-run", (root / "owner.log").read_text())
         self.assertNotIn("after-run", (root / "owner.log.old").read_text())
 
-    def test_padded_native_labels_never_unlock_argument_disclosure(self):
+    def test_padded_native_labels_keep_exact_identity_and_redact_arguments(self):
         import runpy
         owner = runpy.run_path(str(OWNER))
         NativeArgv = owner["NativeArgv"]
         for padded in ("bash ", " bash", "/bin/bash "):
             native = NativeArgv([padded, "private-arg"], (padded.rsplit("/", 1)[-1], "private-arg"))
-            for argv in (native, [padded, "private-arg"]):
-                with self.subTest(argv=argv, kind=type(argv).__name__):
-                    rows = {10: (11, "fixture-caller", ["gh", "pr"]), 11: (0, "fixture-parent", argv)}
-                    found, _current = owner["process_records"](rows, set())
-                    self.assertEqual(found[0]["ancestors"][0]["argv"], ["bash", "[REDACTED]"])
-                    self.assertEqual(owner["safe_argv"](argv), ["bash", "[REDACTED]"])
+            with self.subTest(argv=native):
+                rows = {10: (11, "fixture-caller", ["gh", "pr"]), 11: (0, "fixture-parent", native)}
+                found, _current = owner["process_records"](rows, set())
+                expected = [padded.rsplit("/", 1)[-1], "[REDACTED]"]
+                self.assertEqual(found[0]["ancestors"][0]["argv"], expected)
+                self.assertEqual(owner["safe_argv"](native), expected)
+            with self.subTest(argv=[padded, "private-arg"]):
+                self.assertEqual(owner["safe_argv"]([padded, "private-arg"]), ["bash", "[REDACTED]"])
+        self.assertEqual(owner["safe_argv"](NativeArgv(["/bin/bash", "/fixture/gh ", "pr"], ("bash", "gh ", "pr"))),
+                         ["bash", "gh ", "[REDACTED]"])
         self.assertEqual(owner["safe_argv"](["bash", "/fixture/gh ", "pr"]), ["bash", "gh", "[REDACTED]"])
 
     def test_start_from_a_removed_working_directory_reaches_readiness(self):
@@ -1812,10 +1816,10 @@ owner=runpy.run_path(sys.argv[1])
 root=owner["private_root"]()
 log=root/"owner.log"
 fd=os.open(log,os.O_WRONLY|os.O_CREAT|os.O_APPEND,0o600)
+os.write(fd,b"x"*(owner["LOG_LIMIT"]+1))
 os.dup2(fd,2)
 os.close(fd)
-os.close(os.open(root/"replacement",os.O_WRONLY|os.O_CREAT,0o600))
-os.replace(root/"replacement",log)
+owner["bound_owner_log"](root)
 owner["run"](root,duration=0.2,process_source=lambda:{})
 os.write(2,b"after-run\\n")
 ''')
@@ -1823,6 +1827,25 @@ os.write(2,b"after-run\\n")
                                capture_output=True, text=True, timeout=60)
         self.assertEqual(reply.returncode, 0, reply.stderr)
         self.assertIn("after-run", (self.state / "github-accounting" / "owner.log").read_text())
+
+    def test_foreground_run_keeps_an_unrelated_unlinked_stderr_capture(self):
+        launcher = self.root / "temporary-stderr.py"
+        launcher.write_text('''import os,runpy,sys,tempfile
+owner=runpy.run_path(sys.argv[1])
+root=owner["private_root"]()
+with tempfile.TemporaryFile() as capture:
+    os.dup2(capture.fileno(),2)
+    owner["run"](root,duration=0.2,process_source=lambda:{})
+    os.write(2,b"after-run\\n")
+    capture.seek(0)
+    print(capture.read().decode())
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertIn("after-run", reply.stdout)
+        log = self.state / "github-accounting" / "owner.log"
+        self.assertNotIn("after-run", log.read_text() if log.exists() else "")
 
     def test_native_argument_labels_with_whitespace_are_redacted(self):
         import runpy
