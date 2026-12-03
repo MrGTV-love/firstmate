@@ -178,7 +178,7 @@ The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text
    A process that has begun its exit (and is not traced) neither holds an attempt nor could be one's, though its children are still judged through it.
    Held records of one run that share one session key (a resumed session) are one attempt and are charged once.
    Every later decision counts each held attempt whose agent lives (the root the gate started is still present and not an untraced exiting process) on its own, at `R` while it is invisible and at its resident memory or `A` afterwards.
-   A held attempt whose agent has exited is a leftover: its processes are ordinary host processes, counted once at their measured size through available memory, with no reservation, however many attempts they could belong to; its record stays held until they exit.
+   A held attempt whose agent has exited is a leftover: its processes are ordinary host processes, counted once at their measured size through available memory, with no reservation for the attempt, however many attempts they could belong to; its run, if the projection still charges it, is charged by the [admission rule](#admission-rule), and the record stays held until they exit.
    The accepted limit: a leftover that keeps growing, such as an agent left running after its dispatcher died, is reserved only at its current size, measured again at every decision.
 5. It holds at most the daemon's per-invocation agent budget minus the 99th percentile of completed CI-fix invocation durations, and refuses at that bound, including a fit that comes only after a wait past it; a fit at the very first decision is admitted, so a bound of 0 holds not at all.
 
