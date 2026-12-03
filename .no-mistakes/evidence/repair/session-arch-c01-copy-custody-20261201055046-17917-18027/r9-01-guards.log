@@ -1,0 +1,8 @@
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+guard rc=0
+FM_TEST_SIZE_GUARD ok total=463 max_lines=1000 grandfathered=109
+size rc=0

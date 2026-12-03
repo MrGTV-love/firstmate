@@ -1,0 +1,25 @@
+## HEAD 5897e949d
+real pi harness pid=83156 comm=pi
+## orphan (lease with no record) classification
+1	ORPHAN	this-home	clean	orphan-ready	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.hNkp1z/work/th-root/.treehouse/proj-493981/1/proj	lease /Users/charlesabrooker/tmp/fm-lab.hNkp1z:o1 has no matching active record in visible hom
+## pool wake: two reap passes queue one orphan wake
+pass 1 rc=0 orphan wake lines in queue: 1
+pass 2 rc=0 orphan wake lines in queue: 1
+## ADVERSARIAL: unrelated shell (not a descendant of the live lock-owning harness) tries the return
+REFUSED [slot-owner-claim]: return_orphan_slot requires the lock-owning main Firstmate: re-recording slot identity requires the actual lock-owning main Firstmate
+remedy: Run inside the primary lock-owning supervision session.
+rc=1
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.hNkp1z:o1"} 
+## ADVERSARIAL: wrong approved id from the real harness session
+REFUSED [pooled-copy-no-discard]: slot /Users/charlesabrooker/tmp/fm-lab.hNkp1z/work/th-root/.treehouse/proj-493981/1/proj (approved id '99') not found in pool classification
+rc=0
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.hNkp1z:o1"} 
+## ADVERSARIAL: dirty orphan from the real harness session
+REFUSED [teardown-unlanded]: refusing return_orphan_slot for /Users/charlesabrooker/tmp/fm-lab.hNkp1z/work/th-root/.treehouse/proj-493981/1/proj: preservation=unlanded-dirty
+rc=0
+## exact approved id (slot name), clean, from the lock-owning harness session
+returned clean ORPHAN slot 1
+rc=0
+pool: {"name":"1","leased":null,"lease_holder":null} 
+rm: /Users/charlesabrooker/tmp/fm-lab.hNkp1z: Directory not empty
+lab removed

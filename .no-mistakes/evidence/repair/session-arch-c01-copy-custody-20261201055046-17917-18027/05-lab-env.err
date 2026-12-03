@@ -1,0 +1,3 @@
+export FM_HOME=/Users/charlesabrooker/tmp/fm-lab.2jAtSc
+export TMUX_TMPDIR=/tmp/fml.mdSJJO
+fm-lab-home: teardown: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WMMREZSG6DTYMNCD5NXBBK/bin/fm-lab-home.sh teardown /Users/charlesabrooker/tmp/fm-lab.2jAtSc && rm -rf /Users/charlesabrooker/tmp/fm-lab.2jAtSc

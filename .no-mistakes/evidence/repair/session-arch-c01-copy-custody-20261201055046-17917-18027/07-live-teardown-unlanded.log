@@ -1,0 +1,21 @@
+## S3a teardown refuses unlanded work
+(eval):2: not a directory: .git/info/exclude
+dfb404112dd813f79e9ebadb2b2bdd91b604b94a
+1	LIVE	this-home	unlanded-dirty	none	reap=no	age=19	/Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj	active worker (unknown no-target)
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WMMREZSG6DTYMNCD5NXBBK/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+REFUSED: worktree /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj has uncommitted changes present (untracked-only leftovers)
+untracked paths (up to 10):
+  ignored.local
+remedy: Commit, push, and land work before teardown.
+rc=
+state:
+{"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2jAtSc:t1"}
+/Users/charlesabrooker/tmp/fm-lab.2jAtSc/state/t1.meta
+dfb4041 feature work
+0fdd5a5 init
+README.md
+feature.txt
+ignored.local

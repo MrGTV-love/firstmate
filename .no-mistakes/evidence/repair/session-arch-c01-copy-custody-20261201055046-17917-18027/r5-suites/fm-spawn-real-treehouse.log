@@ -1,0 +1,39 @@
+ok - a recovered-lease copy is passed over untouched and the task runs in the next clean copy
+ok - a copy leased by another holder is passed over untouched too
+ok - a foreign marker beside a passed-over copy keeps its bytes; the rm and mv log never names it, and the next clean copy is leased
+ok - a dirty unleased copy keeps its local work untouched while programmatic acquisition leases the next clean copy
+ok - a second row for one copy - same name or path, or a symlink alias under another name, with either holder in either order - refuses the whole spawn before any claim
+ok - an unreadable state (clean or dirty copy), two rows by name, an own-and-other pair and a symlink alias each refuse before any claim
+ok - a clean copy whose one pool row is positively unleased is claimed and used, as before
+ok - a row whose leased value is the JSON false is unleased and its copy is claimed and used
+note: the proof refuses row|0|name|null, which the real treehouse reads
+note: the proof refuses row|0|created_at|null, which the real treehouse reads
+note: the proof refuses row|0|created_at|"2026-11-18T06:38:47,5Z", which the real treehouse reads
+note: the proof refuses row|0|created_at|"0000-01-01T00:00:00Z", which the real treehouse reads
+note: the proof refuses row|0|leased|null, which the real treehouse reads
+note: the proof refuses row|0|lease_id|null, which the real treehouse reads
+note: the proof refuses row|0|lease_holder|null, which the real treehouse reads
+note: the proof refuses row|0|leased_at|null, which the real treehouse reads
+note: the proof refuses row|0|owner_pid|null, which the real treehouse reads
+note: the proof refuses row|0|owner_started_at|null, which the real treehouse reads
+note: the proof refuses row|0|destroying|null, which the real treehouse reads
+note: the proof refuses row|0|seed_auth_identity|null, which the real treehouse reads
+note: the proof refuses row|0|seed_backend|null, which the real treehouse reads
+note: the proof refuses row|0|seeded_paths|[null], which the real treehouse reads
+note: the proof refuses row|0|seeded_paths|null, which the real treehouse reads
+note: the proof refuses row|0|base_branch|null, which the real treehouse reads
+note: the proof refuses row|0|seed_inventory_known|null, which the real treehouse reads
+note: the proof refuses row|0|seed_inventory_digest|null, which the real treehouse reads
+note: the proof refuses row|0|Leased|true, which the real treehouse reads
+note: the proof refuses row|0|Lease_Holder|"x", which the real treehouse reads
+note: the proof refuses row|0|CREATED_AT|"2026-11-18T06:38:47Z", which the real treehouse reads
+note: the proof refuses row|0|ſeed_inventory_digest|"d", which the real treehouse reads
+note: the proof refuses row|0|zé|1, which the real treehouse reads
+note: the proof refuses top|version|null, which the real treehouse reads
+note: the proof refuses rowdel|0|created_at, which the real treehouse reads
+note: the proof refuses rowdel|0|name, which the real treehouse reads
+note: the proof refuses dupafter|0|lease_holder|"y", which the real treehouse reads
+note: the proof refuses raw|badutf8, which the real treehouse reads
+ok - of 270 state cases (151 asked of the real treehouse, 90 of them states it cannot read as written), the proof gives each its expected verdict and accepts none the CLI cannot read (28 refused where the CLI is more lenient); a missing file, a symlink and a folder are refused
+ok - a copy with another holder's lease in a state that fails the strict proof (18 forms: wrong types in its row or another, 1.0 or 1e3 for a whole number, a number past its range, a key twice, a key in another case, an unread version, text after the document, a byte-order mark) is never passed over: the whole spawn is refused before any claim
+ok - a clean, unleased copy in a state that fails the strict proof (7 forms, in its own row, in another row or in the document) is not claimed: the whole spawn is refused before any claim

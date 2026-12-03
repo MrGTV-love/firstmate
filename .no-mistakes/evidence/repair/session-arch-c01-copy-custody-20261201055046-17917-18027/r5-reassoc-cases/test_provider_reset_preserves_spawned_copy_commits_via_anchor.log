@@ -1,0 +1,4 @@
+fatal: ambiguous argument 'refs/fm/anchor/reassoc-release-ae11935': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+not ok - anchor did not resolve to copy A's old HEAD (expected 'ae1193507b8af5228b7141273f2897e9ed0c5e14', got 'refs/fm/anchor/reassoc-release-ae11935')

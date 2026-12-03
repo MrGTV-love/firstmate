@@ -1,0 +1,1 @@
+ok - a foreign copy whose removal fails with EACCES, EBUSY or an I/O error is an untyped error carrying the Git message and records no event

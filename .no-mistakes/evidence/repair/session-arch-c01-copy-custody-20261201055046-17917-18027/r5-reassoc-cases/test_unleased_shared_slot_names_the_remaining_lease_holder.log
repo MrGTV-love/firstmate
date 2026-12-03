@@ -1,0 +1,10 @@
+not ok - nested-finished: the lease remedy must name the remaining root record (missing: 'treehouse lease '42' --lease-holder 'parked')')
+--- output ---
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  3 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-control-reassociate.yP0U6T/shared-holder-nested-finished/code-root/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+REFUSED: pool slot /Users/charlesabrooker/tmp/fm-control-reassociate.yP0U6T/shared-holder-nested-finished/pool/42/repo is also task parked's recorded worktree (home /Users/charlesabrooker/tmp/fm-control-reassociate.yP0U6T/shared-holder-nested-finished/home); nothing was removed.

@@ -1,0 +1,14 @@
+spawned nest2 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-nest2 worktree=/Users/charlesabrooker/tmp/fm-lab.1x01tJ/work/th-root/.treehouse/proj-51ae09/3/proj
+nest2 record: worktree=/Users/charlesabrooker/tmp/fm-lab.1x01tJ/work/th-root/.treehouse/proj-51ae09/1/proj/.claude/worktrees/nest2
+git status in copy:
+ M README.md
+## teardown nest2 (uncommitted tracked edit; must refuse)
+teardown rc=0
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.1x01tJ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+warning: task nest2's recorded worktree /Users/charlesabrooker/tmp/fm-lab.1x01tJ/work/th-root/.treehouse/proj-51ae09/1/proj was reassigned to task parked (home /Users/charlesabrooker/tmp/fm-lab.1x01tJ), which claimed that pool slot after this record was written; that slot is no longer nest2's, so its processes, copy, and claim are left untouched and only nest2's own cleanup runs.
+teardown nest2 complete (window firstmate:fm-nest2; pool slot /Users/charlesabrooker/tmp/fm-lab.1x01tJ/work/th-root/.treehouse/proj-51ae09/1/proj/.claude/worktrees/nest2 left to task parked (home /Users/charlesabrooker/tmp/fm-lab.1x01tJ), which it was reassigned to)
+Backlog: nest2 just finished (this home keeps no markdown backlog at /Users/charlesabrooker/tmp/fm-lab.1x01tJ/data/backlog.md). Update /Users/charlesabrooker/tmp/fm-lab.1x01tJ/data/backlog.md - move nest2 to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due.
+nest2 record present? NO-RETIRED
+git status after:
+ M README.md

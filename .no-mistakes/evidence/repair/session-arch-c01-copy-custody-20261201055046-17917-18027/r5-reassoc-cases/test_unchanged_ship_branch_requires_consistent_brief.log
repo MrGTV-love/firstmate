@@ -1,0 +1,3 @@
+not ok - an unchanged branch with inconsistent instructions: the refusal lost its reason (missing: 'name a Ship branch other than')
+--- output ---
+REFUSED [slot-owner-claim]: task reassoc-same-branch's brief names conflicting 'Ship branch: fm/unrelated' != fm/reassoc-same-branch

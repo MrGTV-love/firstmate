@@ -1,0 +1,60 @@
+ok - a shared-root local-only ship without a PR retires using its own landed branch, not the parked root
+ok - a non-GitHub recorded PR cannot reassociate even with a contained recorded head
+journal-sha256=e4fc2d76cc3b1d1299b9b1e66c76b8e1cfc2fe2cc8531aebc6b26cda246ab14b  - archive-sha256=e4fc2d76cc3b1d1299b9b1e66c76b8e1cfc2fe2cc8531aebc6b26cda246ab14b  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063907Z.0
+journal-sha256=e4fc2d76cc3b1d1299b9b1e66c76b8e1cfc2fe2cc8531aebc6b26cda246ab14b  - archive-sha256=e4fc2d76cc3b1d1299b9b1e66c76b8e1cfc2fe2cc8531aebc6b26cda246ab14b  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063907Z.0
+ok - restored journal prior-record-kept is archived byte-exact and does not block another reassociation
+journal-sha256=8b9c2ff42491f671ae85b7c3b3bdf3f82cf84024b255a7c53bd77879f39f567a  - archive-sha256=8b9c2ff42491f671ae85b7c3b3bdf3f82cf84024b255a7c53bd77879f39f567a  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063910Z.0
+journal-sha256=8b9c2ff42491f671ae85b7c3b3bdf3f82cf84024b255a7c53bd77879f39f567a  - archive-sha256=8b9c2ff42491f671ae85b7c3b3bdf3f82cf84024b255a7c53bd77879f39f567a  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063910Z.0
+ok - restored journal prior-record-kept-agent-dead is archived byte-exact and does not block another reassociation
+journal-sha256=c7573d9d74bcfbc1ac02c41c1dd73fbe60cd98b6b0df1ee9927d7bd353685b81  - archive-sha256=c7573d9d74bcfbc1ac02c41c1dd73fbe60cd98b6b0df1ee9927d7bd353685b81  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063912Z.0
+journal-sha256=c7573d9d74bcfbc1ac02c41c1dd73fbe60cd98b6b0df1ee9927d7bd353685b81  - archive-sha256=c7573d9d74bcfbc1ac02c41c1dd73fbe60cd98b6b0df1ee9927d7bd353685b81  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063912Z.0
+ok - restored journal instructions-restored is archived byte-exact and does not block another reassociation
+journal-sha256=a12deddf0b245d4daf6b488b5c09b90474962d2e759f534fa08ebf79cfe99bb6  - archive-sha256=a12deddf0b245d4daf6b488b5c09b90474962d2e759f534fa08ebf79cfe99bb6  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063916Z.0
+journal-sha256=a12deddf0b245d4daf6b488b5c09b90474962d2e759f534fa08ebf79cfe99bb6  - archive-sha256=a12deddf0b245d4daf6b488b5c09b90474962d2e759f534fa08ebf79cfe99bb6  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063916Z.0
+ok - restored journal instructions-restored-agent-alive is archived byte-exact and does not block another reassociation
+journal-sha256=bef28778a79a56ec1d5cb7bf67f05176fde05a4badfd448b0bcd411d4009f53b  - archive-sha256=bef28778a79a56ec1d5cb7bf67f05176fde05a4badfd448b0bcd411d4009f53b  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063921Z.0
+journal-sha256=bef28778a79a56ec1d5cb7bf67f05176fde05a4badfd448b0bcd411d4009f53b  - archive-sha256=bef28778a79a56ec1d5cb7bf67f05176fde05a4badfd448b0bcd411d4009f53b  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063921Z.0
+ok - restored journal instructions-restored-agent-state-ambiguous is archived byte-exact and does not block another reassociation
+journal-sha256=c5ec0de53896ff0528d33c222e7df9809d3109e9c1d7b0eff54352f882a4efab  - archive-sha256=c5ec0de53896ff0528d33c222e7df9809d3109e9c1d7b0eff54352f882a4efab  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063924Z.0
+journal-sha256=c5ec0de53896ff0528d33c222e7df9809d3109e9c1d7b0eff54352f882a4efab  - archive-sha256=c5ec0de53896ff0528d33c222e7df9809d3109e9c1d7b0eff54352f882a4efab  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063924Z.0
+ok - restored journal instructions-restored-agent-state-unreadable is archived byte-exact and does not block another reassociation
+journal-sha256=ebf90c98af82c48a21b9c9dcc96f6b5a831c77cfadb105b8af2e5e3cd727544b  - archive-sha256=ebf90c98af82c48a21b9c9dcc96f6b5a831c77cfadb105b8af2e5e3cd727544b  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063927Z.0
+journal-sha256=ebf90c98af82c48a21b9c9dcc96f6b5a831c77cfadb105b8af2e5e3cd727544b  - archive-sha256=ebf90c98af82c48a21b9c9dcc96f6b5a831c77cfadb105b8af2e5e3cd727544b  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063927Z.0
+ok - restored journal instructions-restored-agent-state-unverified is archived byte-exact and does not block another reassociation
+journal-sha256=dcdf5a2a4d1a2e47090207cf7821d832b740e3550766a4543ef118c49e94b84c  - archive-sha256=dcdf5a2a4d1a2e47090207cf7821d832b740e3550766a4543ef118c49e94b84c  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063931Z.0
+journal-sha256=dcdf5a2a4d1a2e47090207cf7821d832b740e3550766a4543ef118c49e94b84c  - archive-sha256=dcdf5a2a4d1a2e47090207cf7821d832b740e3550766a4543ef118c49e94b84c  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063931Z.0
+ok - restored journal instructions-restored-agent-state-missing is archived byte-exact and does not block another reassociation
+journal-sha256=c426af30ae9e52dd72f2489284aab3b499f026256bd50fb489d7ce8147dea8ad  - archive-sha256=c426af30ae9e52dd72f2489284aab3b499f026256bd50fb489d7ce8147dea8ad  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063934Z.0
+journal-sha256=c426af30ae9e52dd72f2489284aab3b499f026256bd50fb489d7ce8147dea8ad  - archive-sha256=c426af30ae9e52dd72f2489284aab3b499f026256bd50fb489d7ce8147dea8ad  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T063934Z.0
+ok - restored journal instructions-restored-agent-state-unknown is archived byte-exact and does not block another reassociation
+ok - no-journal with a live worker reassociates without a liveness gate
+journal-sha256=3fd14699499ee4364dcac7c8e26bfd199f293e5c71b5d3a3dc58ec7e3df97cc1  - archive-sha256=3fd14699499ee4364dcac7c8e26bfd199f293e5c71b5d3a3dc58ec7e3df97cc1  - archive=reassoc-live-restored.control-relaunch.archived-2026-12-03T063938Z.0
+ok - prior-record-kept with a live worker reassociates without a liveness gate
+journal-sha256=67c80ce62d2e9d2d8883297bcaf9fdfcb8209348204d021c4b1793c9f848f5d4  - archive-sha256=67c80ce62d2e9d2d8883297bcaf9fdfcb8209348204d021c4b1793c9f848f5d4  - archive=reassoc-live-restored.control-relaunch.archived-2026-12-03T063940Z.0
+ok - prior-record-kept-agent-dead with a live worker reassociates without a liveness gate
+journal-sha256=1d08beb7924d14f1f0886c972c03066d57839db6eb20fe1bcf6ec6d217e46a21  - archive-sha256=1d08beb7924d14f1f0886c972c03066d57839db6eb20fe1bcf6ec6d217e46a21  - archive=reassoc-live-restored.control-relaunch.archived-2026-12-03T063941Z.0
+ok - instructions-restored with a live worker reassociates without a liveness gate
+ok - unproven journal none-new-agent-confirmed refuses without changing or archiving state
+ok - unproven journal none-new-record-kept refuses without changing or archiving state
+ok - unproven journal missing refuses without changing or archiving state
+ok - unproven journal unreadable refuses without changing or archiving state
+ok - unproven journal symlink refuses without changing or archiving state
+ok - unproven journal foreign refuses without changing or archiving state
+ok - unproven journal complete-foreign refuses without changing or archiving state
+ok - unproven journal unknown-rollback refuses without changing or archiving state
+ok - unproven journal malformed-prior refuses without changing or archiving state
+ok - unproven journal malformed-instructions refuses without changing or archiving state
+ok - unproven journal empty-state refuses without changing or archiving state
+ok - unproven journal invalid-state refuses without changing or archiving state
+ok - unproven journal invalid-state-tail refuses without changing or archiving state
+ok - unproven journal directory refuses without changing or archiving state
+ok - unproven journal empty-task refuses without changing or archiving state
+ok - unproven journal launching refuses without changing or archiving state
+ok - unproven journal stopping refuses without changing or archiving state
+ok - unproven journal live-agent refuses without changing or archiving state
+ok - unproven journal live-state-agent refuses without changing or archiving state
+ok - unproven journal unreadable-agent refuses without changing or archiving state
+ok - unproven journal unreadable-state-agent refuses without changing or archiving state
+ok - unproven journal backlog-close refuses without changing or archiving state
+not ok - failed metadata publication must refuse
+reassociated reassoc-archive-failure worktree=/Users/charlesabrooker/tmp/fm-control-reassociate.vVR6t2/archive-failure/new branch=fm/reassoc-archive-failure-v2 prior=/Users/charlesabrooker/tmp/fm-control-reassociate.vVR6t2/archive-failure/old slot=none: expected exit 1, got 0

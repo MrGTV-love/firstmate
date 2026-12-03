@@ -1,0 +1,13 @@
+## R3 control: x2 -> disjoint branch copy outside the pool
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2LoTP7:x1"} {"name":"2","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2LoTP7:x2"} 
+x1 worktree=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/1/proj branch=fm/x1 prior= released=
+x2 worktree=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/2/proj branch=fm/x2 prior= released=
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.2LoTP7
+reassociated x2 worktree=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/rep branch=fm/x2 prior=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/2/proj slot=none
+rc=0
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2LoTP7:x1"} {"name":"2","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2LoTP7:x2"} 
+x1 worktree=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/1/proj branch=fm/x1 prior= released=
+x2 worktree=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/rep branch=fm/x2 prior=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/2/proj released=
+pool slot 2 is leased to nobody now?
+old slot 2 still exists: /Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/2/proj
+## R4 reassociate x1 (branch fm/x1) onto x2's old pool slot root (unclaimed) with a real branch

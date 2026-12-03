@@ -1,0 +1,2 @@
+journal-sha256=76549ec53ab33b8cf5bf6bd7080842464b877fcf0eba28a46246edcd3e02f26a  - archive-sha256=76549ec53ab33b8cf5bf6bd7080842464b877fcf0eba28a46246edcd3e02f26a  - archive=reassoc-archive-failure.control-relaunch.archived-2026-12-03T075610Z.0
+ok - journal is archived before publication, retained on failure, and a retry succeeds

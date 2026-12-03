@@ -1,0 +1,3 @@
+not ok - a ship whose recorded copy vanished must not be re-pointed: the refusal lost its reason (missing: 'fm-control reassoc-absent-slot-ship relaunch --worktree <copy> --note <why>')
+--- output ---
+REFUSED [pooled-copy-no-discard]: recorded copy /Users/charlesabrooker/tmp/fm-control-reassociate.sabeqP/absent-slot-ship/pool/1/repo is gone; use relaunch --worktree instead

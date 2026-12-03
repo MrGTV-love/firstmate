@@ -1,0 +1,10 @@
+not ok - the lease refusal must name the state-only remedy (missing: 'treehouse lease '42' --lease-holder 'parked')')
+--- output ---
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-control-reassociate.WLYSqr/shared-unleased-shared-unleased/code-root/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+REFUSED: pool slot /Users/charlesabrooker/tmp/fm-control-reassociate.WLYSqr/shared-unleased-shared-unleased/pool/42/repo is also task parked's recorded worktree (home /Users/charlesabrooker/tmp/fm-control-reassociate.WLYSqr/shared-unleased-shared-unleased/home); nothing was removed.

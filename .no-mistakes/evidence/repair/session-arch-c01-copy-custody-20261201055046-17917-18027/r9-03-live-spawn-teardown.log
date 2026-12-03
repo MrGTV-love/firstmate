@@ -1,0 +1,29 @@
+## HEAD 5897e949d  treehouse v3.1.7-fm.b8ea2fd.slot-return-r3
+## S1 spawn (real fm-spawn.sh, real tmux, real treehouse)
+spawn rc=0
+spawned t1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-t1 worktree=/Users/charlesabrooker/tmp/fm-lab.0ypMyV/work/th-root/.treehouse/proj-f65dee/1/proj
+pool state:
+{"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.0ypMyV:t1"}
+retired sidecars:
+(none)
+## S2 classify-pool is read-only
+1	LIVE	this-home	clean	none	reap=no	age=1	/Users/charlesabrooker/tmp/fm-lab.0ypMyV/work/th-root/.treehouse/proj-f65dee/1/proj	active worker (unknown no-target)
+pool (treehouse): total=1 leased=1 available=0 in_use=1 destroying=0
+pool (this home and visible, lifecycle): finished=0 failed=0 held=0 live=1 quiet=0 dead=0 orphan=0 other_home=0 unverified=0
+pool (this home, blockers): clean=1 unlanded_dirty=0 unlanded_unpushed=0 unverifiable=0
+pool state, state/ and data/ unchanged
+## S3 teardown of unlanded ship work
+fm/t1
+teardown rc=1
+REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion.
+record kept: /Users/charlesabrooker/tmp/fm-lab.0ypMyV/state/t1.meta  HEAD intact: yes
+{"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.0ypMyV:t1"}
+## S4 after local merge, teardown completes and releases the lease
+merge-local rc=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+merged fm/t1 into local main (ef6c28a -> 05bc03a) in /Users/charlesabrooker/tmp/fm-lab.0ypMyV/projects/proj
+teardown rc=0
+teardown t1 complete (window firstmate:fm-t1, worktree /Users/charlesabrooker/tmp/fm-lab.0ypMyV/work/th-root/.treehouse/proj-f65dee/1/proj)
+record present: no  main has commit: yes
+{"name":"1","leased":null,"lease_holder":null}
+lab removed

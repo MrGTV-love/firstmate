@@ -1,0 +1,21 @@
+## approved id is the slot name (2). classify:
+1	HELD	this-home	unlanded-unpushed	prior-worktree-preserved	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/1/proj	preserved prior_worktree of task y1
+2	ORPHAN	this-home	clean	orphan-ready	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/2/proj	lease /Users/charlesabrooker/tmp/fm-lab.nQgqSS:o1 has no matchin
+## wrong approved id
+REFUSED [pooled-copy-no-discard]: slot /Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/2/proj (approved id '1') not found in pool classification
+rc=1
+## dirty orphan
+REFUSED [teardown-unlanded]: refusing return_orphan_slot for /Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/2/proj: preservation=unlanded-dirty
+rc=1
+## primary lock absent
+REFUSED [slot-owner-claim]: return_orphan_slot requires held primary session lock at /Users/charlesabrooker/tmp/fm-lab.nQgqSS/state/.lock
+remedy: Run inside the primary lock-owning supervision session.
+rc=1
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.nQgqSS:y1"} {"name":"2","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.nQgqSS:o1"} 
+## exact id, clean, primary
+returned clean ORPHAN slot 2
+rc=0
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.nQgqSS:y1"} {"name":"2","leased":null,"lease_holder":null} 
+## HELD slot 1 (preserved prior copy) cannot be returned as orphan
+REFUSED [pooled-copy-no-discard]: refusing return_orphan_slot for /Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/1/proj: task y1 in /Users/charlesabrooker/tmp/fm-lab.nQgqSS records overlapping prior_worktree=/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/1/proj
+rc=1

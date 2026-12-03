@@ -1,0 +1,1 @@
+ok - an earlier preserve of a locked own copy is never removed: a failed copy, an identical one, a different one and an unwritable parent all keep it

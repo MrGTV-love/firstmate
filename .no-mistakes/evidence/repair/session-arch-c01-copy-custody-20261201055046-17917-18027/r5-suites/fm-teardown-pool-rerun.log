@@ -1,0 +1,16 @@
+ok - a forced plain or prior-shape nested close whose lease fails leaves no drop record, and the working retry retains the words and closes
+ok - a record naming the nested copy through an alias recovers like its physical path, with and without a recorded merged PR
+ok - a shared status manifest that is a directory refuses a plain and a prior-shape nested close before any mutation, and the retry closes
+ok - a busy-state path with no generation does not stop a prior-shape ship or a scout
+ok - with the pool on another filesystem, a peer nested teardown closes cleanly without writing a sidecar into the pool and leaves the peer untouched
+ok - a data folder on another filesystem does not stop a clean nested close that writes nothing there
+ok - a plain nested record gets the prior shape's result for every claim state and fixture
+ok - a scout with a plain nested copy in its claimed slot keeps its own route: ordinary copy cleanup, claim kept, no slot returned
+ok - the recorded gate-409 case tears down, returns the slot and clears both leftover files
+ok - the recorded gate-409 case refuses naming the slot root and its HEAD, with every file left as it was
+ok - a removed nested copy is judged by its own branch ref: unlanded refuses, content landed by squash passes
+ok - a removed nested copy whose branch is gone is settled by its recorded PR: merged finishes as landed, otherwise it refuses
+ok - the enclosing slot is measured at its own HEAD, not proven by the nested copy's pipeline-input record
+ok - a removed nested copy whose branch was the merged run's input is proven by the run record
+ok - an endpoint-refused retry keeps the reservation until closure and records the nested ship landed
+ok - the post-lock proof does not refuse over nested copies teardown itself already removed

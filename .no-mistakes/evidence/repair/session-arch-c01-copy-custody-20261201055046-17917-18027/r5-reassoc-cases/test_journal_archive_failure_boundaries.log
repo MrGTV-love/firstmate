@@ -1,0 +1,4 @@
+journal-sha256=97b725f93a39382eba6244e24855de5edb014d7e72bcbc236d9b3b6d92db49f7  - archive-sha256=97b725f93a39382eba6244e24855de5edb014d7e72bcbc236d9b3b6d92db49f7  - archive=reassoc-archive-boundary.control-relaunch.archived-2026-12-03T075610Z.0
+ok - anchor failure retains the archived and active journal and a retry succeeds
+journal-sha256=267044a2ad6a58950881a21a4ce9ee17430bd2939d67eec35f06f32fadd0f299  - archive-sha256=267044a2ad6a58950881a21a4ce9ee17430bd2939d67eec35f06f32fadd0f299  - archive=reassoc-archive-boundary.control-relaunch.archived-2026-12-03T075619Z.0
+ok - finalize failure retains the archived and active journal and a retry succeeds

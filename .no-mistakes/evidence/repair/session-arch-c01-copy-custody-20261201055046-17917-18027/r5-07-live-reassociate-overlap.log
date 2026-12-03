@@ -1,0 +1,26 @@
+spawned x1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-x1 worktree=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/1/proj
+spawned x2 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-x2 worktree=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/2/proj
+## R1 reassociate x2 onto x1's slot root must refuse and change nothing
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.2LoTP7
+REFUSED [pooled-copy-no-discard]: replacement copy /Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/1/proj has detached HEAD
+rc=1
+UNCHANGED
+## R2 reassociate x2 onto a nested copy inside x1's enclosing pool slot must refuse and change nothing
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.2LoTP7
+REFUSED [slot-owner-claim]: /Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/1/proj/.claude/n2 overlaps task x1 (worktree)
+rc=1
+UNCHANGED
+/Users/charlesabrooker/tmp/fm-lab.2LoTP7/projects/proj                                         433fa21 [main]
+/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/1/proj            433fa21 (detached HEAD)
+/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/1/proj/.claude/n2 433fa21 [fm/x2-nested]
+/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/2/proj            433fa21 (detached HEAD)
+## R3 control: reassociate x2 onto a disjoint copy outside the pool is accepted
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2LoTP7:x1"} {"name":"2","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2LoTP7:x2"} 
+x1 worktree=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/1/proj branch=fm/x1
+x2 worktree=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/2/proj branch=fm/x2
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.2LoTP7
+REFUSED [pooled-copy-no-discard]: replacement copy /Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/rep has detached HEAD
+rc=1
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2LoTP7:x1"} {"name":"2","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2LoTP7:x2"} 
+x1 worktree=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/1/proj branch=fm/x1
+x2 worktree=/Users/charlesabrooker/tmp/fm-lab.2LoTP7/work/th-root/.treehouse/proj-3524d5/2/proj branch=fm/x2

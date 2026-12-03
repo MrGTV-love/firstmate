@@ -1,0 +1,5 @@
+watcher fixture: owned child 52115 wait returned status 143
+watcher fixture output: /Users/charlesabrooker/tmp/fm-watch-open-loops-tests.9QpVa5/consumer-result-settled/watch.out
+watcher fixture output: /Users/charlesabrooker/tmp/fm-watch-open-loops-tests.9QpVa5/consumer-result-settled/watch.out.err
+ok - same-generation unavailability notifies before its separate age deadline and can notify again after recovery
+Terminated: 15

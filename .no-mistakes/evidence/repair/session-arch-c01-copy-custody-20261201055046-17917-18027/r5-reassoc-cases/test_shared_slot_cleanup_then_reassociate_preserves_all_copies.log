@@ -1,0 +1,9 @@
+not ok - two records: finished cleanup must retire only its record
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-control-reassociate.Rv5Us2/shared-two/code-root/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+REFUSED [slot-owner-claim]: pool slot /Users/charlesabrooker/tmp/fm-control-reassociate.Rv5Us2/shared-two/pool/139/repo is held by parked and is also task shared-parked-two's recorded worktree (home /Users/charlesabrooker/tmp/fm-control-reassociate.Rv5Us2/shared-two/home): expected exit 0, got 1

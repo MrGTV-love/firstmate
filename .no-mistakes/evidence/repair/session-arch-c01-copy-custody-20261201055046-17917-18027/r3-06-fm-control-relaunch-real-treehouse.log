@@ -1,0 +1,2 @@
+ok - herdr spawn refuses before opening any pane when all real pool slots carry another holder's lease
+ok - herdr spawn programmatically skips a dirty real pool slot into a clean leased slot without pane-typed treehouse get

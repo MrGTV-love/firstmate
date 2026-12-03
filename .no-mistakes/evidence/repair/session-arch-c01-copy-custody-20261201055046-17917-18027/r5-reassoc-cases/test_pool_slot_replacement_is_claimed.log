@@ -1,0 +1,2 @@
+not ok - a replacement pool slot with no claim should be accepted
+REFUSED [slot-owner-claim]: treehouse lease did not mark replacement pool slot /Users/charlesabrooker/tmp/fm-control-reassociate.xyRJt5/pool/pool/3/repo leased for reassoc-pool: expected exit 0, got 1

@@ -1,0 +1,15 @@
+## HEAD 5897e949d
+spawned p1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-p1 worktree=/Users/charlesabrooker/tmp/fm-lab.fCvNZ5/work/th-root/.treehouse/proj-3fb443/1/proj
+merged fm/p1 into local main (4df7dfa -> a4315d9) in /Users/charlesabrooker/tmp/fm-lab.fCvNZ5/projects/proj
+ignored file sha256=aa34b9b4cf3fe0086f401e4038bc43ab2d10a99953c1ab77da07ec6e31cf9447
+## sweep-nested report and check (must not remove anything)
+skipped	/Users/charlesabrooker/tmp/fm-lab.fCvNZ5/work/th-root/.treehouse/proj-3fb443/1/proj/.claude/worktrees/side	owned by /Users/charlesabrooker/tmp/fm-lab.fCvNZ5:p1
+/Users/charlesabrooker/tmp/fm-lab.fCvNZ5/work/th-root/.treehouse/proj-3fb443/1/proj/.claude/worktrees/side/keep.secret
+## teardown p1 with a landed own nested copy holding an ignored file
+teardown rc=0
+notice: next step for the owner of /Users/charlesabrooker/tmp/fm-lab.fCvNZ5/work/th-root/.treehouse/proj-3fb443/1/proj/.claude/worktrees/side: review its ignored files with git -C /Users/charlesabrooker/tmp/fm-lab.fCvNZ5/work/th-root/.treehouse/proj-3fb443/1/proj/.claude/worktrees/side status --ignored and save the ones you need, with any commits only it holds (git -C /Users/charlesabrooker/tmp/fm-lab.fCvNZ5/work/th-root/.treehouse/proj-3fb443/1/proj/.claude/worktrees/side log --oneline HEAD --not --remotes), before the copy is removed in any way, and when no copy is left in the slot return it with (cd /Users/charlesabrooker/tmp/fm-lab.fCvNZ5/projects/proj && treehouse return /Users/charlesabrooker/tmp/fm-lab.fCvNZ5/work/th-root/.treehouse/proj-3fb443/1/proj --if-lease-holder /Users/charlesabrooker/tmp/fm-lab.fCvNZ5:p1 </dev/null).
+notice: pool slot /Users/charlesabrooker/tmp/fm-lab.fCvNZ5/work/th-root/.treehouse/proj-3fb443/1/proj is reserved under a durable lease and stays claimed, and nothing returns it automatically; a held copy is removed only on the owner's word naming it.
+teardown p1 complete (window firstmate:fm-p1; the task's own work is landed and its record is closed, but pool slot /Users/charlesabrooker/tmp/fm-lab.fCvNZ5/work/th-root/.treehouse/proj-3fb443/1/proj is reserved under a durable lease and unreturned, with every foreign copy in it exactly as it was)
+nested copy present? /Users/charlesabrooker/tmp/fm-lab.fCvNZ5/work/th-root/.treehouse/proj-3fb443/1/proj/.claude/worktrees/side
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.fCvNZ5:p1"} 
+lab removed

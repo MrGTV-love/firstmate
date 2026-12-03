@@ -1,0 +1,27 @@
+## HEAD 93d2e169a  treehouse v3.1.7-fm.b8ea2fd.slot-return-r3
+## S1 spawn (real fm-spawn.sh, real tmux, real treehouse)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.CrqrQk
+notice: t1 ships mode=local-only while the standing posture for proj is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+local-only source: local=main@61e94d8da5702bb168c88a54976dede3cb929398 origin=main@61e94d8da5702bb168c88a54976dede3cb929398 selected=origin/main@61e94d8da5702bb168c88a54976dede3cb929398
+skill selection for t1: undelivered - raw launch command has no supported brief transport
+confinement audit: harness=sleep write_confinement=unconfined-macos-sleep
+spawned t1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-t1 worktree=/Users/charlesabrooker/tmp/fm-lab.CrqrQk/work/th-root/.treehouse/proj-220d1c/1/proj
+spawn rc=0
+pool state:
+{"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.CrqrQk:t1"}
+meta worktree=/Users/charlesabrooker/tmp/fm-lab.CrqrQk/work/th-root/.treehouse/proj-220d1c/1/proj
+retired sidecars:
+(none)
+## classify-pool (state hash must not change)
+usage: fm_copy_custody.py classify-pool [-h] --home HOME
+                                        [--pool-root POOL_ROOT]
+                                        [--format {table,heartbeat,reap-scan,json}]
+                                        [--json] [--only-if-pools]
+                                        [--state-dir STATE_DIR]
+                                        [--data-dir DATA_DIR]
+                                        [--config-dir CONFIG_DIR]
+
+options:
+  -h, --help            show this help message and exit
+  --home HOME
+  --pool-root POOL_ROOT

@@ -1,0 +1,21 @@
+## S3b clean but unlanded commit -> refuse
+REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion.
+remedy: missing preservation record (regular nonsymlink file required): /Users/charlesabrooker/tmp/fm-lab.2jAtSc/data/t1/preservation-bundles.tsv. Create a self-contained external bundle with git -C <copy> bundle create <external-bundle> --all, then record its path, SHA-256 and advertised tips in /Users/charlesabrooker/tmp/fm-lab.2jAtSc/data/t1/preservation-bundles.tsv using bin/fm-teardown.sh's header recipe; retry ordinary teardown.
+lease: {"leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2jAtSc:t1"}
+meta kept
+## S3c land work in main (local+origin), teardown succeeds and returns lease
+dfb4041 feature work
+0fdd5a5 init
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.2jAtSc
+WARNING: watcher still down (same stale episode; last beat: 58s ago, grace 300s) - full banner already printed this episode.
+teardown: reaping leaked worktree process(es) for t1: 52972 62868
+teardown: force-killing leaked worktree process(es) for t1: 52972
+teardown t1 complete (window firstmate:fm-t1, worktree /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj)
+Backlog: t1 just finished (this home keeps no markdown backlog at /Users/charlesabrooker/tmp/fm-lab.2jAtSc/data/backlog.md). Update /Users/charlesabrooker/tmp/fm-lab.2jAtSc/data/backlog.md - move t1 to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due.
+rc=
+state:
+{"name":"1","leased":null,"lease_holder":null}
+meta retired
+firstmate: 1 windows (created Wed Dec  2 21:07:52 2026)
+0: primary* (1 panes) [80x24] [layout {"V":2,"L":{"t":"p","w":80,"h":24,"x":0,"y":0,"a":true,"i":0,"I":"%0"}}] @0 (active)
+{"owed": false, "slot_path": null, "lease_holder": null, "source": "no-meta", "reason": "no regular meta record"}

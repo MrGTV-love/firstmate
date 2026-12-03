@@ -1,0 +1,2 @@
+not ok - a claude nested replacement copy inside the task's own claimed slot should be accepted
+REFUSED [slot-owner-claim]: treehouse lease did not mark replacement pool slot /Users/charlesabrooker/tmp/fm-control-reassociate.lFB2SP/oldpool-claude/pool/1/repo leased for reassoc-oldpool-claude: expected exit 0, got 1

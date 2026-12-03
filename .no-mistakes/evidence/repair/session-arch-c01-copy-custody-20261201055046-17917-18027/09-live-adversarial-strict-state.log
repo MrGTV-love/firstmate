@@ -1,0 +1,33 @@
+## S5a: row lease_holder wrong type
+168e92b6fdfca2b4953508223edea76f6092d97d53c457d0d81703d9b06d27de  /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/treehouse-state.json
+error: row 0 field 'lease_holder' has invalid type or format
+vrc=1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.2jAtSc
+REFUSED [pooled-copy-no-discard]: Treehouse pool state /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/treehouse-state.json does not show copy consistently before allocation: row 0 field 'lease_holder' has invalid type or format
+remedy: Repair treehouse-state.json before retrying allocation.
+spawn rc=
+168e92b6fdfca2b4953508223edea76f6092d97d53c457d0d81703d9b06d27de  /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/treehouse-state.json
+ls: /Users/charlesabrooker/tmp/fm-lab.2jAtSc/state/t2.meta: No such file or directory
+## S5b: cut-off JSON
+8b257ec1b8d2497e05722f5e14804c0b6564eabab77857148b98d96878f36b03  /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/treehouse-state.json
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.2jAtSc
+REFUSED [pooled-copy-no-discard]: Treehouse pool state /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/treehouse-state.json does not show copy consistently before allocation: Treehouse state /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/treehouse-state.json is not valid single-document JSON (Unterminated string starting at: line 6 column 15 (char 74))
+remedy: Repair treehouse-state.json before retrying allocation.
+spawn rc=
+8b257ec1b8d2497e05722f5e14804c0b6564eabab77857148b98d96878f36b03  /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/treehouse-state.json
+ls: /Users/charlesabrooker/tmp/fm-lab.2jAtSc/state/t2.meta: No such file or directory
+## S5c: symlink state
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.2jAtSc
+REFUSED [pooled-copy-no-discard]: Treehouse pool state /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/treehouse-state.json does not show copy consistently before allocation: cannot read Treehouse state /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/treehouse-state.json: /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/treehouse-state.json is not a regular file (symlink, directory, or special file)
+remedy: Repair treehouse-state.json before retrying allocation.
+spawn rc=
+still symlink
+7e683ed10fddd9d7511b8343e1d5e9c1f9aa11067f9f6d7c8f8fa09bf41f3a4f  /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/real.json
+ls: /Users/charlesabrooker/tmp/fm-lab.2jAtSc/state/t2.meta: No such file or directory
+## control: restored good state spawns
+local-only source: local=main@dfb404112dd813f79e9ebadb2b2bdd91b604b94a origin=main@dfb404112dd813f79e9ebadb2b2bdd91b604b94a selected=origin/main@dfb404112dd813f79e9ebadb2b2bdd91b604b94a
+skill selection for t2: undelivered - raw launch command has no supported brief transport
+confinement audit: harness=sleep write_confinement=unconfined-macos-sleep
+spawned t2 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-t2 worktree=/Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj
+spawn rc=
+{"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2jAtSc:t2"}

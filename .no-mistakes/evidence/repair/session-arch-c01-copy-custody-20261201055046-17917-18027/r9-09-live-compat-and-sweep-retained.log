@@ -1,0 +1,14 @@
+## HEAD 5897e949d
+## compat: the retained libraries load and the shared pool-slot predicate resolves
+fm_treehouse_pool_slot is a function
+libs sourced rc=0
+usage: fm-slot-manifest-retire.py [-h] --project PROJECT
+                                  --firstmate-state FIRSTMATE_STATE
+                                  [--state-dir STATE_DIR] [--apply]
+## sweep-nested honors a copy-sweep retained record
+-- before receipt: report
+eligible	/Users/charlesabrooker/tmp/fm-lab.UcY30J/projects/proj/.claude/worktrees/stray	landed via local_default_ancestor
+-- with receipt: apply
+retained	/Users/charlesabrooker/tmp/fm-lab.UcY30J/projects/proj/.claude/worktrees/stray	a copy-sweep retained record holds it
+copy still present: yes
+lab removed

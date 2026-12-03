@@ -1,0 +1,1 @@
+ok - a stale-lock cleanup refuses when the slot gained a copy holding unique ignored files, instead of turning the close into a held close

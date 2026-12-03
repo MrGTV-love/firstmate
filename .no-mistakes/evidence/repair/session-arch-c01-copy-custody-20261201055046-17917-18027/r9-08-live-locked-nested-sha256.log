@@ -1,0 +1,22 @@
+## HEAD 5897e949d
+spawned q1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-q1 worktree=/Users/charlesabrooker/tmp/f
+## reassociate q1 to its nested copy (from the lock-owning harness)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0GJJPz
+reassociated q1 worktree=/Users/charlesabrooker/tmp/fm-lab.0GJJPz/work/th-root/.treehouse/proj-69aea0/1/proj/.claude/worktrees/q1-nested branch=fm/q1-v2 prior=/Users/charlesabrooker/tmp/fm-lab.0GJJPz/work/th-root/.treehouse/proj-69aea0/1/proj slot=kept
+rc=0
+## reassociate back to the slot root; nested copy becomes prior_worktree
+reassociated q1 worktree=/Users/charlesabrooker/tmp/fm-lab.0GJJPz/work/th-root/.treehouse/proj-69aea0/1/proj branch=fm/q1-root prior=/Users/charlesabrooker/tmp/fm-lab.0GJJPz/work/th-root/.treehouse/proj-69aea0/1/proj/.claude/worktrees/q1-nested slot=kept
+rc=0
+record: worktree=/Users/charlesabrooker/tmp/fm-lab.0GJJPz/work/th-root/.treehouse/proj-69aea0/1/proj prior=/Users/charlesabrooker/tmp/fm-lab.0GJJPz/work/th-root/.treehouse/proj-69aea0/1/proj/.claude/worktrees/q1-nested
+sha256 before teardown: aa34b9b4cf3fe0086f401e4038bc43ab2d10a99953c1ab77da07ec6e31cf9447
+merged fm/q1-root into local main (7b17a7c -> df67cec) in /Users/charlesabrooker/tmp/fm-lab.0GJJPz/projects/proj
+teardown rc=0
+teardown: preserved ignored files from /Users/charlesabrooker/tmp/fm-lab.0GJJPz/work/th-root/.treehouse/proj-69aea0/1/proj/.claude/worktrees/q1-nested in /Users/charlesabrooker/tmp/fm-lab.0GJJPz/data/q1/nested-copy-preserved/772f62b3ce26816318cc8c998426820360ffa3b1271b0857be0cab25da54530a
+teardown q1 complete (window firstmate:fm-q1, worktree /Users/charlesabrooker/tmp/fm-lab.0GJJPz/work/th-root/.treehouse/proj-69aea0/1/proj)
+nested copy present? removed
+preserved: /Users/charlesabrooker/tmp/fm-lab.0GJJPz/data/q1/nested-copy-preserved/772f62b3ce26816318cc8c998426820360ffa3b1271b0857be0cab25da54530a/files/keep.secret sha256: aa34b9b4cf3fe0086f401e4038bc43ab2d10a99953c1ab77da07ec6e31cf9447
+SHA256SUMS:
+aa34b9b4cf3fe0086f401e4038bc43ab2d10a99953c1ab77da07ec6e31cf9447  keep.secret
+pool: {"name":"1","leased":null,"lease_holder":null} 
+rm: /Users/charlesabrooker/tmp/fm-lab.0GJJPz: Directory not empty
+lab removed

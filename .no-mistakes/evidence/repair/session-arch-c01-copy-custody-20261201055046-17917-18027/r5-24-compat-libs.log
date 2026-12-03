@@ -1,0 +1,10 @@
+-rwxr-xr-x@ bin/fm-slot-manifest-retire.py
+-rwxr-xr-x@ bin/fm-slot-provision-lib.sh
+-rw-r--r--@ bin/fm-teardown-nested-lib.sh
+usage: fm-slot-manifest-retire.py [-h] --project PROJECT
+                                  --firstmate-state FIRSTMATE_STATE
+                                  [--state-dir STATE_DIR] [--apply]
+                                  [--slot SLOT] [--owner-id OWNER_ID]
+fm_treehouse_pool_slot is a function
+fm_treehouse_pool_slot () 
+sourced rc=0

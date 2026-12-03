@@ -1,0 +1,1 @@
+ok - a landing check that cannot fetch or compare with the default branch is a plain error naming why, not a copy-landed refusal

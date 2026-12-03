@@ -1,0 +1,29 @@
+HEAD 887c44cb6c26f6b629fd004292fe5a72b111f4a3
+## A1 acquire fresh (real treehouse v3.1.7-fm.b8ea2fd.slot-return-r3)
+{"worktree": "/Users/charlesabrooker/tmp/fm-lab.GfjIUj/work/th-root/.treehouse/proj-473b2a/1/proj", "branch": null, "pool_slot": true, "lease_id": "e4d287aaa7abdf4baf64cc37b5c1c28b", "lease_holder": "/Users/charlesabrooker/tmp/fm-lab.GfjIUj:t1", "slot_manifest": null, "slot_base_sha": null, "slot_source_ref": null, "skipped_copies": [], "governed": false, "prepared_head": null, "prepared_detached": false, "relocation_from": null, "relocation_head": null, "relocation_head_source": null, "refusal_reason": null, "refusal_detail": null, "warnings": [], "newly_leased": false, "branch_created": false}
+rc=0
+state=/Users/charlesabrooker/tmp/fm-lab.GfjIUj/work/th-root/.treehouse/proj-473b2a/treehouse-state.json
+{"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.GfjIUj:t1"}
+slot=/Users/charlesabrooker/tmp/fm-lab.GfjIUj/work/th-root/.treehouse/proj-473b2a/1/proj
+## A2 classify-pool
+1	ORPHAN	this-home	clean	orphan-ready	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.GfjIUj/work/th-root/.treehouse/proj-473b2a/1/proj	lease /Users/charlesabrooker/tmp/fm-lab.GfjIUj:t1 has no matching active record in visible homes (clean)
+rc=0
+state before=f464b73d9714babe after=f464b73d9714babe
+## A3 ambiguous state: duplicate row with a foreign holder for same slot
+1	HELD-UNVERIFIED	unverified	clean	unverified-ownership	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.GfjIUj/work/th-root/.treehouse/proj-473b2a/1/proj	preservation=clean ownership=unverified
+rc=0
+## A4 preservable-ignored --nul with a newline in an ignored filename
+0000000    o   d   d  \n   n   a   m   e   .   s   e   c   r   e   t  \0
+0000020
+rc=0
+## A5 sweep-nested report
+{
+  "mode": "report",
+  "items": [],
+  "removed_count": 0,
+  "retained_count": 0,
+  "skipped_count": 0,
+  "error_count": 0
+}
+rc=0
+lab removed: /Users/charlesabrooker/tmp/fm-lab.GfjIUj

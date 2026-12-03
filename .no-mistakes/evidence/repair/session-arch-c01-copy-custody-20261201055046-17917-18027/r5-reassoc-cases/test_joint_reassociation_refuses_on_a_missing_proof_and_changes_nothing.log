@@ -1,0 +1,3 @@
+not ok - second-pr-head: the refusal lost its reason (missing: 'does not contain PR head b2b5a9f4ffac27e768c532367a3435a4fc12c20e')
+--- output ---
+REFUSED [slot-owner-claim]: pool slot /Users/charlesabrooker/tmp/fm-control-reassociate.qqDXPQ/refuse-second-pr-head/pool/139/repo is claimed by parked

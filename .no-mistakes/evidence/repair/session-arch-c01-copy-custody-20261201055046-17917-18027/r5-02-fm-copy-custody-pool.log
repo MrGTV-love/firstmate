@@ -1,0 +1,8 @@
+ok - spawn-worktree-isolation refuses primary checkout without launching or publishing
+ok - programmatic acquire skips dirty slots, records <home>:<task> lease_holder, and landed teardown releases all slots
+ok - classify-pool is strictly read-only and return-orphan-slot enforces exact ID, clean, ORPHAN, and primary authority
+ok - acquire guards prove fresh leases, refuse stale branches without prepared_head, pass --no-fetch, bound get timeouts, and keep compat slot check
+ok - abort preserves uncreated branches and deferred local-only zellij spawn starts pane outside the pool slot before move-forward
+ok - finalize reproves late own-copy work, detaches pool slot before return, and never deletes an unproved recorded branch
+ok - empty worktree refuses, failed missing-slot return keeps record, ambiguous multi-pane endpoint refuses close, and interrupted-teardown age tracks close marker
+ok - peer lease handoff lets the last surviving peer return the pool slot without stranding the lease

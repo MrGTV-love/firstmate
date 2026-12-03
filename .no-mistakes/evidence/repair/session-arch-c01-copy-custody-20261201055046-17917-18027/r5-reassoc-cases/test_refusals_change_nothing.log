@@ -1,0 +1,3 @@
+not ok - a plain directory: the refusal lost its reason (missing: 'not inside a git worktree')
+--- output ---
+REFUSED [spawn-worktree-isolation]: replacement copy /Users/charlesabrooker/tmp/fm-control-reassociate.7MZNTN/refuse/plain: /Users/charlesabrooker/tmp/fm-control-reassociate.7MZNTN/refuse/plain is not inside a Git worktree

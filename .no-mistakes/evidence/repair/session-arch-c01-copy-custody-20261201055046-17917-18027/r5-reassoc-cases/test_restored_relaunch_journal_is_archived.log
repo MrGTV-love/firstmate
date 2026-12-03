@@ -1,0 +1,27 @@
+journal-sha256=db922b3040f5104ed55e72747080959007e3c4f08d230235945ec8cc1464e7f6  - archive-sha256=db922b3040f5104ed55e72747080959007e3c4f08d230235945ec8cc1464e7f6  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075637Z.0
+journal-sha256=db922b3040f5104ed55e72747080959007e3c4f08d230235945ec8cc1464e7f6  - archive-sha256=db922b3040f5104ed55e72747080959007e3c4f08d230235945ec8cc1464e7f6  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075637Z.0
+ok - restored journal prior-record-kept is archived byte-exact and does not block another reassociation
+journal-sha256=8e2dc83d2ae73f31e72d0c1bf085dff82d97b5be3e284d25f41a14e0a2079a0d  - archive-sha256=8e2dc83d2ae73f31e72d0c1bf085dff82d97b5be3e284d25f41a14e0a2079a0d  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075643Z.0
+journal-sha256=8e2dc83d2ae73f31e72d0c1bf085dff82d97b5be3e284d25f41a14e0a2079a0d  - archive-sha256=8e2dc83d2ae73f31e72d0c1bf085dff82d97b5be3e284d25f41a14e0a2079a0d  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075643Z.0
+ok - restored journal prior-record-kept-agent-dead is archived byte-exact and does not block another reassociation
+journal-sha256=4a66986199663b5077b81fdd0779bb56462dc2eec9ba7f693e095369b07b30fe  - archive-sha256=4a66986199663b5077b81fdd0779bb56462dc2eec9ba7f693e095369b07b30fe  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075648Z.0
+journal-sha256=4a66986199663b5077b81fdd0779bb56462dc2eec9ba7f693e095369b07b30fe  - archive-sha256=4a66986199663b5077b81fdd0779bb56462dc2eec9ba7f693e095369b07b30fe  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075648Z.0
+ok - restored journal instructions-restored is archived byte-exact and does not block another reassociation
+journal-sha256=ab876f602b5ba173f8e5b625159925f778fed9899483968b6e01b7f43971655c  - archive-sha256=ab876f602b5ba173f8e5b625159925f778fed9899483968b6e01b7f43971655c  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075653Z.0
+journal-sha256=ab876f602b5ba173f8e5b625159925f778fed9899483968b6e01b7f43971655c  - archive-sha256=ab876f602b5ba173f8e5b625159925f778fed9899483968b6e01b7f43971655c  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075653Z.0
+ok - restored journal instructions-restored-agent-alive is archived byte-exact and does not block another reassociation
+journal-sha256=49e02f73e416a7b7d745b8e32d48ae19ef8d186e3acc20f0e01621927b7c780a  - archive-sha256=49e02f73e416a7b7d745b8e32d48ae19ef8d186e3acc20f0e01621927b7c780a  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075702Z.0
+journal-sha256=49e02f73e416a7b7d745b8e32d48ae19ef8d186e3acc20f0e01621927b7c780a  - archive-sha256=49e02f73e416a7b7d745b8e32d48ae19ef8d186e3acc20f0e01621927b7c780a  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075702Z.0
+ok - restored journal instructions-restored-agent-state-ambiguous is archived byte-exact and does not block another reassociation
+journal-sha256=0fed1fbb964349e6be3d86500515467dba406fbe3cfc13a407cf2a2c94953c21  - archive-sha256=0fed1fbb964349e6be3d86500515467dba406fbe3cfc13a407cf2a2c94953c21  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075705Z.0
+journal-sha256=0fed1fbb964349e6be3d86500515467dba406fbe3cfc13a407cf2a2c94953c21  - archive-sha256=0fed1fbb964349e6be3d86500515467dba406fbe3cfc13a407cf2a2c94953c21  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075705Z.0
+ok - restored journal instructions-restored-agent-state-unreadable is archived byte-exact and does not block another reassociation
+journal-sha256=f2f53852f0b5b8e5e1680d7dd4ca0f31a5c0b3f7c115a70f80981f81036f9b7e  - archive-sha256=f2f53852f0b5b8e5e1680d7dd4ca0f31a5c0b3f7c115a70f80981f81036f9b7e  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075712Z.0
+journal-sha256=f2f53852f0b5b8e5e1680d7dd4ca0f31a5c0b3f7c115a70f80981f81036f9b7e  - archive-sha256=f2f53852f0b5b8e5e1680d7dd4ca0f31a5c0b3f7c115a70f80981f81036f9b7e  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075712Z.0
+ok - restored journal instructions-restored-agent-state-unverified is archived byte-exact and does not block another reassociation
+journal-sha256=7daa6742877c2e39362c7e2710bb89d9a53e4f9f1b0ff76f2bc6de5a4604cae7  - archive-sha256=7daa6742877c2e39362c7e2710bb89d9a53e4f9f1b0ff76f2bc6de5a4604cae7  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075716Z.0
+journal-sha256=7daa6742877c2e39362c7e2710bb89d9a53e4f9f1b0ff76f2bc6de5a4604cae7  - archive-sha256=7daa6742877c2e39362c7e2710bb89d9a53e4f9f1b0ff76f2bc6de5a4604cae7  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075716Z.0
+ok - restored journal instructions-restored-agent-state-missing is archived byte-exact and does not block another reassociation
+journal-sha256=756ddc7823efa2f4553eecc665e85d7ad688d1049cfc6f336ccc9186083f6a4a  - archive-sha256=756ddc7823efa2f4553eecc665e85d7ad688d1049cfc6f336ccc9186083f6a4a  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075719Z.0
+journal-sha256=756ddc7823efa2f4553eecc665e85d7ad688d1049cfc6f336ccc9186083f6a4a  - archive-sha256=756ddc7823efa2f4553eecc665e85d7ad688d1049cfc6f336ccc9186083f6a4a  - archive=reassoc-restored.control-relaunch.archived-2026-12-03T075719Z.0
+ok - restored journal instructions-restored-agent-state-unknown is archived byte-exact and does not block another reassociation

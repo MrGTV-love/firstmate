@@ -1,0 +1,3 @@
+not ok - the staging failure was not reported (missing: 'could not stage task reassoc-stage-write's record')
+--- output ---
+REFUSED [slot-owner-claim]: reassociate record publication failed ([Errno 27] File too large) and these records could NOT be restored: /Users/charlesabrooker/tmp/fm-control-reassociate.eCW7OT/stage-write/home/state/reassoc-stage-write.meta: [Errno 27] File too large

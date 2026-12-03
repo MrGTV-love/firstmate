@@ -1,0 +1,33 @@
+## S2 classify-pool: reports LIVE, writes nothing to the pool state
+1	LIVE	this-home	clean	none	reap=no	age=13	/Users/charlesabrooker/tmp/fm-lab.CrqrQk/work/th-root/.treehouse/proj-220d1c/1/proj	active worker (unknown no-target)
+rc=0
+state hash before=0414a14dd006 after=0414a14dd006
+## S3 teardown refuses unlanded work
+b74fa4b feature work
+61e94d8 init
+teardown rc=1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.CrqrQk
+teardown: bundle preservation unavailable: missing preservation record (regular nonsymlink file required): /Users/charlesabrooker/tmp/fm-lab.CrqrQk/data/t1/preservation-bundles.tsv. Create a self-contained external bundle with git -C <copy> bundle create <external-bundle> --all, then record its path, SHA-256 and advertised tips in /Users/charlesabrooker/tmp/fm-lab.CrqrQk/data/t1/preservation-bundles.tsv using bin/fm-teardown.sh's header recipe; retry ordinary teardown.
+REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion.
+remedy: missing preservation record (regular nonsymlink file required): /Users/charlesabrooker/tmp/fm-lab.CrqrQk/data/t1/preservation-bundles.tsv. Create a self-contained external bundle with git -C <copy> bundle create <external-bundle> --all, then record its path, SHA-256 and advertised tips in /Users/charlesabrooker/tmp/fm-lab.CrqrQk/data/t1/preservation-bundles.tsv using bin/fm-teardown.sh's header recipe; retry ordinary teardown.
+after refusal: meta=/Users/charlesabrooker/tmp/fm-lab.CrqrQk/state/t1.meta
+{"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.CrqrQk:t1"}
+b74fa4b feature work
+README.md
+feature.txt
+keep.local
+## S4 land (local-only merge) then teardown releases the slot
+merge rc=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+merged fm/t1 into local main (61e94d8 -> b74fa4b) in /Users/charlesabrooker/tmp/fm-lab.CrqrQk/projects/proj
+b74fa4b feature work
+61e94d8 init
+teardown rc=0
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.CrqrQk
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+teardown: reaping leaked worktree process(es) for t1: 6206 6244 97242
+teardown: force-killing leaked worktree process(es) for t1: 97242
+teardown t1 complete (window firstmate:fm-t1, worktree /Users/charlesabrooker/tmp/fm-lab.CrqrQk/work/th-root/.treehouse/proj-220d1c/1/proj)
+Backlog: t1 just finished (this home keeps no markdown backlog at /Users/charlesabrooker/tmp/fm-lab.CrqrQk/data/backlog.md). Update /Users/charlesabrooker/tmp/fm-lab.CrqrQk/data/backlog.md - move t1 to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due.
+after landed teardown: meta present? no
+{"name":"1","leased":null,"lease_holder":null}

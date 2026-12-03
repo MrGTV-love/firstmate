@@ -1,0 +1,11 @@
+93d2e169a3860d92798082fa67a2aa14a8b6b4c4
+$ python3 ./bin/fm_guard_audit.py --mode enforce
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+rc=0
+$ ./bin/fm-test-size-guard.sh
+FM_TEST_SIZE_GUARD ok total=463 max_lines=1000 grandfathered=109
+rc=0

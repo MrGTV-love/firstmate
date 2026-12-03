@@ -1,0 +1,2 @@
+not ok - equal: a replacement containing the PR head must reassociate
+REFUSED [teardown-unlanded]: forge returned invalid PR head for https://github.com/example/repo/pull/7: expected exit 0, got 1

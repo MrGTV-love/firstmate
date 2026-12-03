@@ -1,0 +1,3 @@
+not ok - same-origin current linked copy must be refused: the refusal lost its reason (missing: 'different repository/ref store, even if it has the same origin')
+--- output ---
+REFUSED [spawn-worktree-isolation]: current copy /Users/charlesabrooker/tmp/fm-control-reassociate.RJWYdO/ref-store-current-linked/foreign-pool/1/sibling does not share /Users/charlesabrooker/tmp/fm-control-reassociate.RJWYdO/ref-store-current-linked/proj's ref store

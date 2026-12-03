@@ -1,0 +1,3 @@
+not ok - ancestor prior copy stays protected: the refusal lost its reason (missing: 'task supervisor's recorded prior_worktree')
+--- output ---
+REFUSED [slot-owner-claim]: /Users/charlesabrooker/tmp/fm-control-reassociate.YImpFn/subordinate/supervisor/mate/projects/P/.claude/worktrees/B overlaps task supervisor (worktree)

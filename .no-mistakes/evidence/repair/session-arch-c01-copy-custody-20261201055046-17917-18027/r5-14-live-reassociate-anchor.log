@@ -1,0 +1,10 @@
+## HEAD 93d2e169a
+spawned y1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-y1 worktree=/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/1/proj
+## reassociate y1 away from its pool slot (old HEAD 929ae1153c3b is unlanded)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.nQgqSS
+reassociated y1 worktree=/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/rep branch=fm/y1-v2 prior=/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/1/proj slot=none
+rc=0
+record: worktree=/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/rep prior=/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/1/proj
+anchors:
+refs/fm/anchor/y1-929ae1153c3b 929ae1153c3b
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.nQgqSS:y1"} 

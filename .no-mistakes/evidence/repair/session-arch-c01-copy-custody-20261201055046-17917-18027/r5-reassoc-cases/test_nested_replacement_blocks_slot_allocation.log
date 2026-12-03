@@ -1,0 +1,2 @@
+grep: /Users/charlesabrooker/tmp/fm-control-reassociate.0GkEHO/nested-spawn/pool/1/.fm-slot-owner: No such file or directory
+not ok - the slot holding the nested copy lost its claim

@@ -1,0 +1,59 @@
+## S6 orphan: kill task window, retire meta; classify
+1	ORPHAN	this-home	clean	orphan-ready	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/pro
+--- classify read-only: state hash
+d251c9a9072e62289e862a3d7f6eba853cdadb2d6f3cd100acd28715691fa3c9  /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/treehouse-state.json
+d251c9a9072e62289e862a3d7f6eba853cdadb2d6f3cd100acd28715691fa3c9  /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/treehouse-state.json
+--- wrong approved id
+REFUSED [slot-owner-claim]: return_orphan_slot requires held primary session lock at /Users/charlesabrooker/tmp/fm-lab.2jAtSc/state/.lock
+remedy: Run inside the primary lock-owning supervision session.
+rc=
+{"leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2jAtSc:t2"}
+--- dirty orphan with untracked file
+?? private.file
+REFUSED [slot-owner-claim]: return_orphan_slot requires held primary session lock at /Users/charlesabrooker/tmp/fm-lab.2jAtSc/state/.lock
+remedy: Run inside the primary lock-owning supervision session.
+rc=
+{"leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2jAtSc:t2"}
+/Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj/private.file
+--- clean orphan, exact id
+1	ORPHAN	this-home	clean	orphan-ready	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/pro
+id=480921f405d5c1f7dcdfda8fc3921ed4
+REFUSED [slot-owner-claim]: return_orphan_slot requires held primary session lock at /Users/charlesabrooker/tmp/fm-lab.2jAtSc/state/.lock
+remedy: Run inside the primary lock-owning supervision session.
+rc=
+{"leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2jAtSc:t2"}
+1	ORPHAN	this-home	clean	orphan-ready	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/pro
+## S6b with a held primary lock (live pid)
+1	ORPHAN	this-home	clean	orphan-ready	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.tre
+--- wrong approved id
+REFUSED [pooled-copy-no-discard]: slot /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj (approved id 'wrong-id') not found in pool classification
+rc=
+{"leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2jAtSc:t2"}
+--- worker env refused
+REFUSED [slot-owner-claim]: return_orphan_slot cannot run inside a worker (FM_TASK_ID is set)
+--- dirty orphan
+REFUSED [pooled-copy-no-discard]: slot /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj (approved id '480921f405d5c1f7dcdfda8fc3921ed4') not found in pool classification
+rc=
+{"leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2jAtSc:t2"}
+/Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj/private.file
+--- clean orphan, exact id
+REFUSED [pooled-copy-no-discard]: slot /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj (approved id '480921f405d5c1f7dcdfda8fc3921ed4') not found in pool classification
+rc=
+{"leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2jAtSc:t2"}
+1	ORPHAN	this-home	clean	orphan-ready	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.tre
+## S6c approved id = slot name
+--- dirty orphan (untracked file) refused
+returned clean ORPHAN slot 1
+rc=
+{"leased":null,"lease_holder":null}
+ls: /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj/private.file: No such file or directory
+--- clean orphan, exact id
+REFUSED [pooled-copy-no-discard]: slot /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj (approved id '1') not found in pool classification
+rc=
+{"leased":null,"lease_holder":null}
+## S6d dirty orphan refused, work kept
+1	ORPHAN	this-home	unlanded-dirty	unlanded-dirty	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.2jA
+REFUSED [teardown-unlanded]: refusing return_orphan_slot for /Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj: preservation=unlanded-dirty
+rc=
+{"leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.2jAtSc:t3"}
+/Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj/private.file

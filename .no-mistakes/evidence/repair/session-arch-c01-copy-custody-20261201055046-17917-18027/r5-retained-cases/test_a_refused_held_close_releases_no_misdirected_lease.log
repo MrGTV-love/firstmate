@@ -1,0 +1,2 @@
+cat: /Users/charlesabrooker/tmp/fm-teardown-tests.c4ksFa/held-superseded-refused/treehouse.log: No such file or directory
+not ok - held-superseded-refused: the rerun did not release the misdirected lease by the conditional return alone (expected 'return /Users/charlesabrooker/tmp/fm-teardown-tests.c4ksFa/held-superseded-refused/current-pool/1/project --if-lease-holder task-x1', got '')

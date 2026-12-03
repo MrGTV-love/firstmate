@@ -1,0 +1,26 @@
+## code: 93d2e169a no-mistakes(test): Neither suite passes; park for 
+spawned q1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-q1 worktree=/Users/charlesabrooker/tmp/fm-lab.prfZyh/work/th-root/.treehouse/proj-9867f7/1/proj
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.prfZyh
+reassociated q1 worktree=/Users/charlesabrooker/tmp/fm-lab.prfZyh/work/th-root/.treehouse/proj-9867f7/1/proj/.claude/worktrees/q1-nested branch=fm/q1-v2 prior=/Users/charlesabrooker/tmp/fm-lab.prfZyh/work/th-root/.treehouse/proj-9867f7/1/proj slot=kept
+ignored file written: /Users/charlesabrooker/tmp/fm-lab.prfZyh/work/th-root/.treehouse/proj-9867f7/1/proj/.claude/worktrees/q1-nested/keep.secret
+merged fm/q1-v2 into local main (965b96c -> 66ec2f8) in /Users/charlesabrooker/tmp/fm-lab.prfZyh/projects/proj
+teardown rc=0
+teardown q1 complete (window firstmate:fm-q1; nested reassociated worktree /Users/charlesabrooker/tmp/fm-lab.prfZyh/work/th-root/.treehouse/proj-9867f7/1/proj/.claude/worktrees/q1-nested removed and its pool slot /Users/charlesabrooker/tmp/fm-lab.prfZyh/work/th-root/.treehouse/proj-9867f7/1/proj returned)
+nested copy present? removed
+files under the lab home holding the payload:
+NONE - the ignored file no longer exists anywhere
+lab removed
+
+######## BASE
+## code: bc33f40 base
+spawned q1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-q1 worktree=/Users/charlesabrooker/tmp/fm-lab.NW4tFx/work/th-root/.treehouse/proj-aef665/1/proj
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.NW4tFx
+reassociated q1 worktree=/Users/charlesabrooker/tmp/fm-lab.NW4tFx/work/th-root/.treehouse/proj-aef665/1/proj/.claude/worktrees/q1-nested branch=fm/q1-v2 prior=/Users/charlesabrooker/tmp/fm-lab.NW4tFx/work/th-root/.treehouse/proj-aef665/1/proj slot=kept
+ignored file written: /Users/charlesabrooker/tmp/fm-lab.NW4tFx/work/th-root/.treehouse/proj-aef665/1/proj/.claude/worktrees/q1-nested/keep.secret
+merged fm/q1-v2 into local main (ae2261b -> 7a15f73) in /Users/charlesabrooker/tmp/fm-lab.NW4tFx/projects/proj
+teardown rc=0
+teardown q1 complete (window firstmate:fm-q1; nested reassociated worktree /Users/charlesabrooker/tmp/fm-lab.NW4tFx/work/th-root/.treehouse/proj-aef665/1/proj/.claude/worktrees/q1-nested removed and its pool slot /Users/charlesabrooker/tmp/fm-lab.NW4tFx/work/th-root/.treehouse/proj-aef665/1/proj returned)
+nested copy present? removed
+files under the lab home holding the payload:
+NONE - the ignored file no longer exists anywhere
+lab removed

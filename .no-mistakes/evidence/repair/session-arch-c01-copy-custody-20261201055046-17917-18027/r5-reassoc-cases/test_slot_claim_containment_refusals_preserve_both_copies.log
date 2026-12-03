@@ -1,0 +1,2 @@
+not ok - current overlaps another task's enclosing pool slot
+reassociated reassoc-slot-current-enclosing worktree=/Users/charlesabrooker/tmp/fm-control-reassociate.UGVxnW/slot-current-enclosing/new branch=fm/reassoc-slot-current-enclosing-v2 prior=/Users/charlesabrooker/tmp/fm-control-reassociate.UGVxnW/slot-current-enclosing/pool/1/repo/.claude/worktrees/nested slot=none: expected exit 1, got 0

@@ -1,0 +1,18 @@
+ok - a held copy keeps its unique ignored files in place: nothing of it is copied, moved or removed, and the record has one line
+ok - a task whose own copy landed closes beside a foreign copy with commits on no remote, which stays byte-identical, with the slot still reserved
+ok - each held foreign copy gets one record line with UTC time, closing task, slot, copy and its exact reason
+ok - a held close removes the task's own nested copy, through the driver when it is locked, and leaves the slot, its lease and claim and the held foreign copy alone
+ok - a held close refuses, with nothing removed, when an own nested copy holds a separate repository or another project's worktree
+ok - a submodule of the task's own repository does not stop a held close
+ok - a foreign copy inside the own nested copy is never held or swept away: the close refuses and every copy, the slot, its lease and claim stay as they were
+ok - a stale-lock cleanup refuses when the slot gained a copy holding unique ignored files, instead of turning the close into a held close
+not ok - held-plain-get-slot-root: the slot is not durably leased after the close: {
+  "worktrees": [
+    {
+      "name": "1",
+      "path": "/Users/charlesabrooker/tmp/fm-teardown-tests.ZlZqZA/held-plain-get-slot-root/pool/1/project",
+      "leased": true,
+      "lease_holder": "/Users/charlesabrooker/tmp/fm-teardown-tests.ZlZqZA/held-plain-get-slot-root/home:task-x1"
+    }
+  ]
+}

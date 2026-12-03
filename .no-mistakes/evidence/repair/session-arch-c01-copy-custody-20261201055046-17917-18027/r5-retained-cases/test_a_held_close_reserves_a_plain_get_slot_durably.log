@@ -1,0 +1,1 @@
+ok - a held close reserves a plain-get slot under a durable lease before it removes anything and leaves the held copy byte-identical

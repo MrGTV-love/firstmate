@@ -1,0 +1,32 @@
+## A1 truncated JSON state
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.CrqrQk
+notice: a1 ships mode=local-only while the standing posture for proj is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+REFUSED [pooled-copy-no-discard]: Treehouse pool state /Users/charlesabrooker/tmp/fm-lab.CrqrQk/work/th-root/.treehouse/proj-220d1c/treehouse-state.json does not show copy consistently before allocation: Treehouse state /Users/charlesabrooker/tmp/fm-lab.CrqrQk/work/th-root/.treehouse/proj-220d1c/treehouse-state.json is not valid single-document JSON (Expecting property name enclosed in double quotes: line 4 column 6 (char 40))
+remedy: Repair treehouse-state.json before retrying allocation.
+spawn rc=1
+state now: {   "version": 4,   "worktrees": [     {
+meta a1 present? no
+## A2 state file replaced by a symlink
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.CrqrQk
+notice: a2 ships mode=local-only while the standing posture for proj is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+REFUSED [pooled-copy-no-discard]: Treehouse pool state /Users/charlesabrooker/tmp/fm-lab.CrqrQk/work/th-root/.treehouse/proj-220d1c/treehouse-state.json does not show copy consistently before allocation: cannot read Treehouse state /Users/charlesabrooker/tmp/fm-lab.CrqrQk/work/th-root/.treehouse/proj-220d1c/treehouse-state.json: /Users/charlesabrooker/tmp/fm-lab.CrqrQk/work/th-root/.treehouse/proj-220d1c/treehouse-state.json is not a regular file (symlink, directory, or special file)
+remedy: Repair treehouse-state.json before retrying allocation.
+spawn rc=1
+lrwxr-xr-x@ 
+## A3 lease_holder with wrong type
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.CrqrQk
+notice: a3 ships mode=local-only while the standing posture for proj is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+REFUSED [pooled-copy-no-discard]: Treehouse pool state /Users/charlesabrooker/tmp/fm-lab.CrqrQk/work/th-root/.treehouse/proj-220d1c/treehouse-state.json does not show copy consistently before allocation: row 0 field 'lease_holder' has invalid type or format
+remedy: Repair treehouse-state.json before retrying allocation.
+spawn rc=1
+## A4 control: restored good state spawns
+local-only source: local=main@b74fa4bd921ff1c0ef2b3e044fc4bdee9687d354 origin=main@61e94d8da5702bb168c88a54976dede3cb929398 selected=refs/heads/main@b74fa4bd921ff1c0ef2b3e044fc4bdee9687d354
+skill selection for a4: undelivered - raw launch command has no supported brief transport
+confinement audit: harness=sleep write_confinement=unconfined-macos-sleep
+spawned a4 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-a4 worktree=/Users/charlesabrooker/tmp/fm-lab.CrqrQk/work/th-root/.treehouse/proj-220d1c/1/proj
+spawn rc=0
+{"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.CrqrQk:a4"}
+validate-pool-state on corrupt:
+usage: fm_copy_custody.py validate-pool-state [-h] --state-file STATE_FILE
+                                              [--require-created-at]
+

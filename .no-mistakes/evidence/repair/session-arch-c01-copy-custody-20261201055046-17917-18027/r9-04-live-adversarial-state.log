@@ -1,0 +1,25 @@
+## HEAD 5897e949d
+a1 spawned rc=0
+good state:
+{"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.PAvB0i:a1"}
+## adversarial 1: wrong field type (lease_holder=123 on row 0)
+[wrong-type] spawn a2 rc=1; REFUSED [pooled-copy-no-discard]: Treehouse pool state /Users/charlesabrooker/tmp/fm-lab.PAvB0i/work/th-root/.treehouse/proj-011335/treehouse-state.json does not show copy consistently before allocation: row 0 field 'lease_holder' has invalid type or format
+remedy: Repair treehouse-state.json before retrying allocation.
+   a2 meta: absent; slots in pool dir: 1
+## adversarial 2: cut-off JSON
+error: /Users/charlesabrooker/tmp/fm-lab.PAvB0i/data/a2/brief.md already exists
+[truncated] spawn a2 rc=1; REFUSED [pooled-copy-no-discard]: Treehouse pool state /Users/charlesabrooker/tmp/fm-lab.PAvB0i/work/th-root/.treehouse/proj-011335/treehouse-state.json does not show copy consistently before allocation: Treehouse state /Users/charlesabrooker/tmp/fm-lab.PAvB0i
+remedy: Repair treehouse-state.json before retrying allocation.
+   a2 meta: absent; slots in pool dir: 1
+## adversarial 3: state file replaced by a symlink
+error: /Users/charlesabrooker/tmp/fm-lab.PAvB0i/data/a2/brief.md already exists
+[symlink] spawn a2 rc=1; REFUSED [pooled-copy-no-discard]: Treehouse pool state /Users/charlesabrooker/tmp/fm-lab.PAvB0i/work/th-root/.treehouse/proj-011335/treehouse-state.json does not show copy consistently before allocation: cannot read Treehouse state /Users/charlesabrooker/tmp/f
+remedy: Repair treehouse-state.json before retrying allocation.
+   a2 meta: absent; slots in pool dir: 1
+   symlink still a symlink (untouched)
+## control: restored state still spawns
+error: /Users/charlesabrooker/tmp/fm-lab.PAvB0i/data/a2/brief.md already exists
+spawn a2 rc=0
+{"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.PAvB0i:a1"}
+{"name":"2","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.PAvB0i:a2"}
+lab removed

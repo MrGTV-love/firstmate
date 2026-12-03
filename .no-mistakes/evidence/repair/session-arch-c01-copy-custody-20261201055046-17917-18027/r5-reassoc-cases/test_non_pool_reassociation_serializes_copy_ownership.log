@@ -1,0 +1,3 @@
+not ok - retry did not recognize the physical copy's owner (missing: 'recorded worktree')
+--- output ---
+REFUSED [slot-owner-claim]: /Users/charlesabrooker/tmp/fm-control-reassociate.fMV2gH/ownership-direct/new overlaps task reassoc-owner-direct (worktree)

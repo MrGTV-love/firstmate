@@ -1,0 +1,2 @@
+not ok - command-task-first: the call never reached its anchoring
+REFUSED [slot-owner-claim]: pool slot /Users/charlesabrooker/tmp/fm-control-reassociate.DSlWoW/locks-command-task-first/pool/139/repo is claimed by parked

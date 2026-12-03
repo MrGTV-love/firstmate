@@ -1,0 +1,5 @@
+base e7d7dbe39: test_nested_shared_ship_keeps_own_copy_proof
+ok - a nested shared ship keeps its own dirty and landed proof under a merged PR, and no outcome touches its copy
+rc=0
+target 93d2e169a:
+not ok - local-commit: a merged PR must not waive the nested copy's own proof

@@ -1,0 +1,21 @@
+spawned o1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-o1 worktree=/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/2/proj
+## orphan: lease without a record
+1	HELD	this-home	unlanded-unpushed	prior-worktree-preserved	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/1/proj	preserved prior_worktree of task y1
+2	ORPHAN	this-home	clean	orphan-ready	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/2/proj	lease /Users/charlesabrooker/tmp/fm-lab.nQgqSS:o1 has no matching active record in visible homes (clean)
+## pool wake: two reap passes queue one orphan wake
+pass 1 rc=0 queued o1/orphan wake lines: 1
+pass 2 rc=0 queued o1/orphan wake lines: 1
+1796284841	2	check	pool:o1:ORPHAN:orphan-ready	check: pool:o1:ORPHAN:orphan-ready - lease /Users/charlesabrooker/tmp/fm-lab.nQgqSS:o1 has no matching active record in visible homes (clean)
+## wrong approved id
+REFUSED [pooled-copy-no-discard]: slot /Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/2/proj (approved id 'wrong-id') not found in pool classification
+rc=1
+## dirty orphan
+REFUSED [pooled-copy-no-discard]: slot /Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/2/proj (approved id 'o1') not found in pool classification
+rc=1
+## as a worker (FM_TASK_ID set)
+REFUSED [slot-owner-claim]: return_orphan_slot cannot run inside a worker (FM_TASK_ID is set)
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.nQgqSS:y1"} {"name":"2","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.nQgqSS:o1"} 
+## exact id, clean
+REFUSED [pooled-copy-no-discard]: slot /Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/2/proj (approved id 'o1') not found in pool classification
+rc=1
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.nQgqSS:y1"} {"name":"2","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.nQgqSS:o1"} 

@@ -1,0 +1,7 @@
+ok - no-journal with a live worker reassociates without a liveness gate
+journal-sha256=527e5150dbf44543101a36a7a1c27fbcd8a5e463133cda8ce3e9b2f46800aebb  - archive-sha256=527e5150dbf44543101a36a7a1c27fbcd8a5e463133cda8ce3e9b2f46800aebb  - archive=reassoc-live-restored.control-relaunch.archived-2026-12-03T075640Z.0
+ok - prior-record-kept with a live worker reassociates without a liveness gate
+journal-sha256=d81e90ddf931ddbfee8fb8484ce6c8df3d2bd1395a0953f0f8937d932feaaead  - archive-sha256=d81e90ddf931ddbfee8fb8484ce6c8df3d2bd1395a0953f0f8937d932feaaead  - archive=reassoc-live-restored.control-relaunch.archived-2026-12-03T075643Z.0
+ok - prior-record-kept-agent-dead with a live worker reassociates without a liveness gate
+journal-sha256=9df7595644f09aa3f4b69cfe9cda488c2f4bd074291ef09472be45b8705d7056  - archive-sha256=9df7595644f09aa3f4b69cfe9cda488c2f4bd074291ef09472be45b8705d7056  - archive=reassoc-live-restored.control-relaunch.archived-2026-12-03T075646Z.0
+ok - instructions-restored with a live worker reassociates without a liveness gate

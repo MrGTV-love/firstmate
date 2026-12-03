@@ -1,0 +1,10 @@
+$ python3 ./bin/fm_guard_audit.py --mode enforce
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+$ ./bin/fm-test-size-guard.sh
+fm-test-size-guard: tests/fm-merge-prune.test.sh: 3979 lines exceeds grandfathered ceiling 3978 (split the file instead of growing legacy debt)
+exit=1

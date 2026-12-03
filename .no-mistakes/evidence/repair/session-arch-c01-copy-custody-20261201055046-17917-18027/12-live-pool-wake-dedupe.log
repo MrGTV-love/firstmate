@@ -1,0 +1,14 @@
+## S8 pool wake dedupe via real fm-idle-session-reap.sh
+--- reap pass 1
+wake rows: 1
+1796267486	1	check	pool:t3:ORPHAN:unlanded-dirty	check: pool:t3:ORPHAN:unlanded-dirty - lease /Users/charlesabrooker/tmp/fm-lab.2jAtSc:t3 has no matching active record in visible homes (unlanded-dirty)
+--- reap pass 2
+wake rows: 1
+1796267486	1	check	pool:t3:ORPHAN:unlanded-dirty	check: pool:t3:ORPHAN:unlanded-dirty - lease /Users/charlesabrooker/tmp/fm-lab.2jAtSc:t3 has no matching active record in visible homes (unlanded-dirty)
+--- report is read-only
+# fm-idle-session-reap 1796267486
+1	ORPHAN	this-home	unlanded-dirty	unlanded-dirty	reap=no	age=-	/Users/charlesabrooker/tmp/fm-lab.2jAtSc/work/th-root/.treehouse/proj-d9a7a1/1/proj	lease /Users/charlesabrooker/tmp/fm-lab.2jAtSc:t3 has no matching active record in visible homes (unlanded-dirty)
+pool (treehouse): total=2 leased=1 available=1 in_use=1 destroying=0
+pool (this home and visible, lifecycle): finished=0 failed=0 held=0 live=0 quiet=0 dead=0 orphan=1 other_home=0 unverified=0
+pool (this home, blockers): clean=0 unlanded_dirty=1 unlanded_unpushed=0 unverifiable=0
+state + wake queue unchanged

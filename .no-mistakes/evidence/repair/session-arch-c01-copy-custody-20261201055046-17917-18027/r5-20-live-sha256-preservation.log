@@ -1,0 +1,14 @@
+## code: 93d2e169a no-mistakes(test): Neither suite passes; park for 
+spawned q1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-q1 worktree=/Users/charlesabrooker/tmp/fm-lab.xYlpAs/work/th-root/.treehouse/proj-67b94f/1/proj
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.xYlpAs
+reassociated q1 worktree=/Users/charlesabrooker/tmp/fm-lab.xYlpAs/work/th-root/.treehouse/proj-67b94f/1/proj/.claude/worktrees/q1-nested branch=fm/q1-v2 prior=/Users/charlesabrooker/tmp/fm-lab.xYlpAs/work/th-root/.treehouse/proj-67b94f/1/proj slot=kept
+reassociated q1 worktree=/Users/charlesabrooker/tmp/fm-lab.xYlpAs/work/th-root/.treehouse/proj-67b94f/1/proj branch=fm/q1-root prior=/Users/charlesabrooker/tmp/fm-lab.xYlpAs/work/th-root/.treehouse/proj-67b94f/1/proj/.claude/worktrees/q1-nested slot=kept
+record: worktree=/Users/charlesabrooker/tmp/fm-lab.xYlpAs/work/th-root/.treehouse/proj-67b94f/1/proj prior=/Users/charlesabrooker/tmp/fm-lab.xYlpAs/work/th-root/.treehouse/proj-67b94f/1/proj/.claude/worktrees/q1-nested
+sha256 before teardown: aa34b9b4cf3fe0086f401e4038bc43ab2d10a99953c1ab77da07ec6e31cf9447
+ignored file written: /Users/charlesabrooker/tmp/fm-lab.xYlpAs/work/th-root/.treehouse/proj-67b94f/1/proj/.claude/worktrees/q1-nested/keep.secret
+merged fm/q1-root into local main (91010e3 -> 7c30537) in /Users/charlesabrooker/tmp/fm-lab.xYlpAs/projects/proj
+teardown rc=0
+teardown q1 complete (window firstmate:fm-q1, worktree /Users/charlesabrooker/tmp/fm-lab.xYlpAs/work/th-root/.treehouse/proj-67b94f/1/proj)
+nested copy present? removed
+preserved files:
+lab removed

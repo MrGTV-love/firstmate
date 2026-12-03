@@ -1,0 +1,3 @@
+not ok - anchor failure was not reported (missing: 'could not')
+--- output ---
+REFUSED [pooled-copy-no-discard]: failed to anchor left copy at refs/fm/anchor/reassoc-anchor-write-bf69b1359298: 

@@ -1,0 +1,12 @@
+usage: fm-slot-manifest-retire.py [-h] --project PROJECT
+                                  --firstmate-state FIRSTMATE_STATE
+                                  [--state-dir STATE_DIR] [--apply]
+                                  [--slot SLOT] [--owner-id OWNER_ID]
+                                  [--owner-branch OWNER_BRANCH] [--keep KEEP]
+                                  [--prove-to PROVE_TO]
+                                  [--proof-file PROOF_FILE]
+
+source fm-wake-lib.sh rc=0
+source fm-slot-provision-lib.sh rc=0
+source fm-teardown-nested-lib.sh rc=0
+function

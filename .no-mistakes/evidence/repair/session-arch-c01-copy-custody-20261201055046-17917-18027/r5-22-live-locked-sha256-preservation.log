@@ -1,0 +1,46 @@
+## code: 93d2e169a no-mistakes(test): Neither suite passes; park for 
+spawned q1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-q1 worktree=/Users/charlesabrooker/tmp/fm-lab.GfBat1/work/th-root/.treehouse/proj-3c6d91/1/proj
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.GfBat1
+reassociated q1 worktree=/Users/charlesabrooker/tmp/fm-lab.GfBat1/work/th-root/.treehouse/proj-3c6d91/1/proj/.claude/worktrees/q1-nested branch=fm/q1-v2 prior=/Users/charlesabrooker/tmp/fm-lab.GfBat1/work/th-root/.treehouse/proj-3c6d91/1/proj slot=kept
+reassociated q1 worktree=/Users/charlesabrooker/tmp/fm-lab.GfBat1/work/th-root/.treehouse/proj-3c6d91/1/proj branch=fm/q1-root prior=/Users/charlesabrooker/tmp/fm-lab.GfBat1/work/th-root/.treehouse/proj-3c6d91/1/proj/.claude/worktrees/q1-nested slot=kept
+record: worktree=/Users/charlesabrooker/tmp/fm-lab.GfBat1/work/th-root/.treehouse/proj-3c6d91/1/proj prior=/Users/charlesabrooker/tmp/fm-lab.GfBat1/work/th-root/.treehouse/proj-3c6d91/1/proj/.claude/worktrees/q1-nested
+sha256 before teardown: aa34b9b4cf3fe0086f401e4038bc43ab2d10a99953c1ab77da07ec6e31cf9447
+ignored file written: /Users/charlesabrooker/tmp/fm-lab.GfBat1/work/th-root/.treehouse/proj-3c6d91/1/proj/.claude/worktrees/q1-nested/keep.secret
+merged fm/q1-root into local main (58ec9fa -> 2dbd253) in /Users/charlesabrooker/tmp/fm-lab.GfBat1/projects/proj
+teardown rc=0
+teardown: preserved ignored files from /Users/charlesabrooker/tmp/fm-lab.GfBat1/work/th-root/.treehouse/proj-3c6d91/1/proj/.claude/worktrees/q1-nested in /Users/charlesabrooker/tmp/fm-lab.GfBat1/data/q1/nested-copy-preserved/21720ee70c784e2bcbba51c0dcb6d29d92b90763e8e028af793cf5fe08781501
+teardown: removed landed own nested copy /Users/charlesabrooker/tmp/fm-lab.GfBat1/work/th-root/.treehouse/proj-3c6d91/1/proj/.claude/worktrees/q1-nested from pool slot /Users/charlesabrooker/tmp/fm-lab.GfBat1/work/th-root/.treehouse/proj-3c6d91/1/proj
+teardown q1 complete (window firstmate:fm-q1, worktree /Users/charlesabrooker/tmp/fm-lab.GfBat1/work/th-root/.treehouse/proj-3c6d91/1/proj)
+nested copy present? removed
+preserved files:
+/Users/charlesabrooker/tmp/fm-lab.GfBat1/data/q1/nested-copy-preserved/21720ee70c784e2bcbba51c0dcb6d29d92b90763e8e028af793cf5fe08781501/meta/copy-path
+/Users/charlesabrooker/tmp/fm-lab.GfBat1/data/q1/nested-copy-preserved/21720ee70c784e2bcbba51c0dcb6d29d92b90763e8e028af793cf5fe08781501/meta/SHA256SUMS
+/Users/charlesabrooker/tmp/fm-lab.GfBat1/data/q1/nested-copy-preserved/21720ee70c784e2bcbba51c0dcb6d29d92b90763e8e028af793cf5fe08781501/files/keep.secret
+sha256 preserved: aa34b9b4cf3fe0086f401e4038bc43ab2d10a99953c1ab77da07ec6e31cf9447
+SHA256SUMS:
+aa34b9b4cf3fe0086f401e4038bc43ab2d10a99953c1ab77da07ec6e31cf9447  keep.secret
+lab removed
+
+######## BASE
+## code: bc33f40 base
+spawned q1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-q1 worktree=/Users/charlesabrooker/tmp/fm-lab.azFx9e/work/th-root/.treehouse/proj-d2d7a2/1/proj
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.azFx9e
+reassociated q1 worktree=/Users/charlesabrooker/tmp/fm-lab.azFx9e/work/th-root/.treehouse/proj-d2d7a2/1/proj/.claude/worktrees/q1-nested branch=fm/q1-v2 prior=/Users/charlesabrooker/tmp/fm-lab.azFx9e/work/th-root/.treehouse/proj-d2d7a2/1/proj slot=kept
+reassociated q1 worktree=/Users/charlesabrooker/tmp/fm-lab.azFx9e/work/th-root/.treehouse/proj-d2d7a2/1/proj branch=fm/q1-root prior=/Users/charlesabrooker/tmp/fm-lab.azFx9e/work/th-root/.treehouse/proj-d2d7a2/1/proj/.claude/worktrees/q1-nested slot=kept
+record: worktree=/Users/charlesabrooker/tmp/fm-lab.azFx9e/work/th-root/.treehouse/proj-d2d7a2/1/proj prior=/Users/charlesabrooker/tmp/fm-lab.azFx9e/work/th-root/.treehouse/proj-d2d7a2/1/proj/.claude/worktrees/q1-nested
+sha256 before teardown: aa34b9b4cf3fe0086f401e4038bc43ab2d10a99953c1ab77da07ec6e31cf9447
+ignored file written: /Users/charlesabrooker/tmp/fm-lab.azFx9e/work/th-root/.treehouse/proj-d2d7a2/1/proj/.claude/worktrees/q1-nested/keep.secret
+merged fm/q1-root into local main (444eea3 -> 2d4f5a6) in /Users/charlesabrooker/tmp/fm-lab.azFx9e/projects/proj
+teardown rc=0
+teardown: preserved ignored files from /Users/charlesabrooker/tmp/fm-lab.azFx9e/work/th-root/.treehouse/proj-d2d7a2/1/proj/.claude/worktrees/q1-nested in /Users/charlesabrooker/tmp/fm-lab.azFx9e/data/q1/nested-copy-preserved/a139d6fcfe0bc2f763f94a8027cd775b78f24b6ac9b3d2997a6e713286df951e
+teardown: removed landed own nested copy /Users/charlesabrooker/tmp/fm-lab.azFx9e/work/th-root/.treehouse/proj-d2d7a2/1/proj/.claude/worktrees/q1-nested from pool slot /Users/charlesabrooker/tmp/fm-lab.azFx9e/work/th-root/.treehouse/proj-d2d7a2/1/proj
+teardown q1 complete (window firstmate:fm-q1, worktree /Users/charlesabrooker/tmp/fm-lab.azFx9e/work/th-root/.treehouse/proj-d2d7a2/1/proj)
+nested copy present? removed
+preserved files:
+/Users/charlesabrooker/tmp/fm-lab.azFx9e/data/q1/nested-copy-preserved/a139d6fcfe0bc2f763f94a8027cd775b78f24b6ac9b3d2997a6e713286df951e/meta/copy-path
+/Users/charlesabrooker/tmp/fm-lab.azFx9e/data/q1/nested-copy-preserved/a139d6fcfe0bc2f763f94a8027cd775b78f24b6ac9b3d2997a6e713286df951e/meta/SHA256SUMS
+/Users/charlesabrooker/tmp/fm-lab.azFx9e/data/q1/nested-copy-preserved/a139d6fcfe0bc2f763f94a8027cd775b78f24b6ac9b3d2997a6e713286df951e/files/keep.secret
+sha256 preserved: aa34b9b4cf3fe0086f401e4038bc43ab2d10a99953c1ab77da07ec6e31cf9447
+SHA256SUMS:
+aa34b9b4cf3fe0086f401e4038bc43ab2d10a99953c1ab77da07ec6e31cf9447  keep.secret
+lab removed

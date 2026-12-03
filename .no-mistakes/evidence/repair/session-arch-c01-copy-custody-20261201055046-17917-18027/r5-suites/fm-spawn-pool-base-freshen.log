@@ -1,0 +1,163 @@
+ok - local-only source selection: local
+ok - local-only source selection: equal
+ok - local-only source selection: remote
+ok - local-only source selection: diverged
+ok - local-only source selection: missing
+ok - local-only source selection: alias
+ok - local-only source selection: moved
+ok - local-only source selection: feature
+ok - local-only source selection: dirty
+ok - local-only source selection: dirty-copy
+ok - local-only source selection: publish
+ok - local-only source selection: scout
+ok - local-only source selection: no-origin
+ok - local-only source selection: named
+ok - qualified local source is bound to provisioner arguments, refusal metadata and relaunch
+ok - unprepared refused retry preserves local evidence and work without origin fallback
+ok - origin-equal refused retry after local advance: advanced
+ok - origin-equal refused retry after local advance: diverged
+ok - origin-equal refused retry after local advance: adopted-scope
+ok - origin-equal refused retry after local advance: invalid-ref
+ok - legacy relaunch refuses inferred scope, retains refused explicit scope, adopts it, and never overrides it
+origin_control=origin-early task=pool-local-origin-early-1796285374-57685 exit=1 expected_local=1bb7dea580877b40f2f70585dfc82a7ec113d819 assigned_before=8259c0d13a3c9af79cc262fb72efb3c72fac65ee assigned_after=8259c0d13a3c9af79cc262fb72efb3c72fac65ee
+A_FILE_MISSING
+error: local-only origin qualification changed since source planning; preserving the assigned copy
+ok - local-only source selection: origin-early
+origin_control=origin-late task=pool-local-origin-late-1796285376-57685 exit=1 expected_local=d15741867b60be200d41762c275fdcfd378f9ddd assigned_before=0947621fe19c8b78badb27fa57b55d1caef0afd6 assigned_after=0947621fe19c8b78badb27fa57b55d1caef0afd6
+A_FILE_MISSING
+warning: task pool-local-origin-late-1796285376-57685: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-local-origin-late-1796285376-57685/home/data/pool-local-origin-late-1796285376-57685/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-local-origin-late-1796285376-57685/home/data/pool-local-origin-late-1796285376-57685/launch-brief.md records no ship branch; defaulting to legacy branch fm/pool-local-origin-late-1796285376-57685
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-local-origin-late-1796285376-57685/home/data/pool-local-origin-late-1796285376-57685/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode local-only - confirm its definition of done matches
+notice: pool-local-origin-late-1796285376-57685 ships mode=local-only while the standing posture for project is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+error: local-only origin qualification changed since source planning; preserving the assigned copy
+ok - local-only source selection: origin-late
+origin_control=origin-freshness task=pool-local-origin-freshness-1796285381-57685 exit=1 expected_local=3e3234b707a6c445895ea15d335ee7a4c88fb8a1 assigned_before=400458eccaf57e42e04e5ad662dbefcb784c6a56 assigned_after=400458eccaf57e42e04e5ad662dbefcb784c6a56
+A_FILE_MISSING
+warning: task pool-local-origin-freshness-1796285381-57685: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-local-origin-freshness-1796285381-57685/home/data/pool-local-origin-freshness-1796285381-57685/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-local-origin-freshness-1796285381-57685/home/data/pool-local-origin-freshness-1796285381-57685/launch-brief.md records no ship branch; defaulting to legacy branch fm/pool-local-origin-freshness-1796285381-57685
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-local-origin-freshness-1796285381-57685/home/data/pool-local-origin-freshness-1796285381-57685/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode local-only - confirm its definition of done matches
+notice: pool-local-origin-freshness-1796285381-57685 ships mode=local-only while the standing posture for project is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+error: planned local-only origin qualification vanished at freshness; preserving the assigned copy
+ok - local-only source selection: origin-freshness
+origin_control=origin-copy-missing task=pool-local-origin-copy-missing-1796285388-57685 exit=1 expected_local=7c8bb41349677896d8bfd4b32a33d982ebfcbcc9 assigned_before=ca4c2f65a24cb59857e137e9d24ba8adc504b09f assigned_after=ca4c2f65a24cb59857e137e9d24ba8adc504b09f
+A_FILE_MISSING
+warning: task pool-local-origin-copy-missing-1796285388-57685: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-local-origin-copy-missing-1796285388-57685/home/data/pool-local-origin-copy-missing-1796285388-57685/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-local-origin-copy-missing-1796285388-57685/home/data/pool-local-origin-copy-missing-1796285388-57685/launch-brief.md records no ship branch; defaulting to legacy branch fm/pool-local-origin-copy-missing-1796285388-57685
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-local-origin-copy-missing-1796285388-57685/home/data/pool-local-origin-copy-missing-1796285388-57685/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode local-only - confirm its definition of done matches
+notice: pool-local-origin-copy-missing-1796285388-57685 ships mode=local-only while the standing posture for project is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+error: local-only primary and assigned-copy origin qualification disagree; preserving the assigned copy
+ok - local-only source selection: origin-copy-missing
+origin_control=origin-primary-missing task=pool-local-origin-primary-missing-1796285392-57685 exit=1 expected_local=01529177006343c244d1e2500090559f66f17eef assigned_before=641068a57240623ceafa6fa089a5bfe604af213a assigned_after=641068a57240623ceafa6fa089a5bfe604af213a
+A_FILE_MISSING
+warning: task pool-local-origin-primary-missing-1796285392-57685: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-local-origin-primary-missing-1796285392-57685/home/data/pool-local-origin-primary-missing-1796285392-57685/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-local-origin-primary-missing-1796285392-57685/home/data/pool-local-origin-primary-missing-1796285392-57685/launch-brief.md records no ship branch; defaulting to legacy branch fm/pool-local-origin-primary-missing-1796285392-57685
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-local-origin-primary-missing-1796285392-57685/home/data/pool-local-origin-primary-missing-1796285392-57685/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode local-only - confirm its definition of done matches
+notice: pool-local-origin-primary-missing-1796285392-57685 ships mode=local-only while the standing posture for project is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+error: local-only primary and assigned-copy origin qualification disagree; preserving the assigned copy
+ok - local-only source selection: origin-primary-missing
+ok - reconciled source: omitted input refuses divergence; the approved successor is selected with L, R, provenance and no fetch
+ok - reconciled source refuses: missing-r
+ok - reconciled source refuses: missing-l
+ok - reconciled source refuses: task
+ok - reconciled source refuses: project
+ok - reconciled source refuses: declined
+ok - reconciled source refuses: unclear
+ok - reconciled source refuses: conflicting
+ok - reconciled source refuses: engineering
+ok - reconciled source refuses: wrong-tree
+ok - reconciled source refuses: referent
+ok - reconciled source refuses: hash
+ok - reconciled source refuses: version
+ok - reconciled source refuses: short-sha
+ok - reconciled source refuses: duplicate-key
+ok - reconciled source refuses: extra-key
+ok - reconciled source refuses: default-ref
+ok - reconciled source refuses: remote-ref
+ok - reconciled source refuses: symbolic-ref
+ok - reconciled source refuses: ref-moved-before
+ok - reconciled source refuses: no-origin
+ok - reconciled source refuses: origin-ahead
+ok - reconciled source refuses: origin-renamed
+ok - reconciled source refuses: brief-missing
+ok - reconciled source refuses: brief-other
+ok - reconciled source refuses: declaration-moved
+ok - reconciled source refuses: response-moved
+ok - reconciled source refuses: ref-moved-after-plan
+ok - reconciled source refuses: local-moved-after-plan
+ok - reconciled source refuses: origin-swapped
+ok - reconciled source refuses: rewrite-changed
+ok - reconciled source refuses: read-error
+ok - reconciled source refuses: repeated
+ok - reconciled source refuses: with-base
+ok - reconciled source refuses: publish
+ok - reconciled source refuses: scout
+ok - reconciled source refuses: batch
+ok - reconciled source: stable effective-origin rewrite admitted; the sentinel reaches the identity input but no output or record
+ok - reconciled source: TERM at the locked checkpoint leaves no blocking state; the same task then progresses
+ok - reconciled source: KILL at the locked checkpoint leaves no blocking state; the same task then progresses
+ok - reconciled source: a source moved after the first locked checkpoint is refused at the second, before the copy is prepared
+ok - reconciled source: a corrected same-task declaration progresses after planning and locked refusals
+ok - reconciled source: an old governed project owner refuses through its own argparse channel, with no local-default fallback
+ok - reconciled source: the task lands into local main only through the normal fast-forward guard
+case=introduced kind=ship task=pool-owner-introduced-ship-1796285635-57685 root=/Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-introduced-ship-1796285635-57685 before=514b4e885b6d7890dd12d76c022609502481b409 advanced=393bcf6b623a1ab2fd3ae638184b39a88b5fea22 temp=/tmp/fm-pool-owner-introduced-ship-1796285635-57685 staging=/tmp/fm-pool-owner-introduced-ship-1796285635-57685+da3ae5a6764ebb36dec3541cc2494fa8e1c51f488122b97c89519a4f2b9e6bd8
+spawn_exit=1 after=393bcf6b623a1ab2fd3ae638184b39a88b5fea22
+warning: task pool-owner-introduced-ship-1796285635-57685: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-introduced-ship-1796285635-57685/home/data/pool-owner-introduced-ship-1796285635-57685/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-introduced-ship-1796285635-57685/home/data/pool-owner-introduced-ship-1796285635-57685/launch-brief.md records no ship branch; defaulting to legacy branch fm/pool-owner-introduced-ship-1796285635-57685
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-introduced-ship-1796285635-57685/home/data/pool-owner-introduced-ship-1796285635-57685/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode local-only - confirm its definition of done matches
+notice: pool-owner-introduced-ship-1796285635-57685 ships mode=local-only while the standing posture for project is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+local-only source: local=main@514b4e885b6d7890dd12d76c022609502481b409 origin=main@393bcf6b623a1ab2fd3ae638184b39a88b5fea22 selected=origin/main@393bcf6b623a1ab2fd3ae638184b39a88b5fea22
+{"state": "BLOCKED", "reason": "fixture_provisioner_must_refuse"}
+REFUSED [slot-provision-attestation]: slot provisioner refused task pool-owner-introduced-ship-1796285635-57685 (exit 2); no agent or ship transition admitted
+error: assigned copy /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-introduced-ship-1796285635-57685/pool and endpoint firstmate:fm-pool-owner-introduced-ship-1796285635-57685 retained; no worker admitted
+ok - final revision governance: introduced ship
+case=introduced kind=scout task=pool-owner-introduced-scout-1796285643-57685 root=/Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-introduced-scout-1796285643-57685 before=51ea6f2175e8289875d9ac04ddd9b53aff7d1abf advanced=cba67e22bfccde6d2b52878d1ecd99d0c7a90858 temp=/tmp/fm-pool-owner-introduced-scout-1796285643-57685 staging=/tmp/fm-pool-owner-introduced-scout-1796285643-57685+1996ea694a2227200188a2ba3aabdba353b0c54d01c9960997701c5ba241c3a1
+spawn_exit=1 after=cba67e22bfccde6d2b52878d1ecd99d0c7a90858
+warning: task pool-owner-introduced-scout-1796285643-57685: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-introduced-scout-1796285643-57685/home/data/pool-owner-introduced-scout-1796285643-57685/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+{"state": "BLOCKED", "reason": "fixture_provisioner_must_refuse"}
+REFUSED [slot-provision-attestation]: slot provisioner refused task pool-owner-introduced-scout-1796285643-57685 (exit 2); no agent or ship transition admitted
+error: assigned copy /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-introduced-scout-1796285643-57685/pool and endpoint firstmate:fm-pool-owner-introduced-scout-1796285643-57685 retained; no worker admitted
+ok - final revision governance: introduced scout
+case=missing-scope kind=ship task=pool-owner-missing-scope-ship-1796285651-57685 root=/Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-missing-scope-ship-1796285651-57685 before=0591b072a7b4a7e1ddc5817d181d502aa5832a42 advanced=f1a635dc6082c9ef04a71d20c02bad54fbf6832e temp=/tmp/fm-pool-owner-missing-scope-ship-1796285651-57685 staging=/tmp/fm-pool-owner-missing-scope-ship-1796285651-57685+44790bb29fca9ff1e813e45e1ada83725163ad2b33772884e6619580499adeb7
+spawn_exit=1 after=f1a635dc6082c9ef04a71d20c02bad54fbf6832e
+warning: task pool-owner-missing-scope-ship-1796285651-57685: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-missing-scope-ship-1796285651-57685/home/data/pool-owner-missing-scope-ship-1796285651-57685/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-missing-scope-ship-1796285651-57685/home/data/pool-owner-missing-scope-ship-1796285651-57685/launch-brief.md records no ship branch; defaulting to legacy branch fm/pool-owner-missing-scope-ship-1796285651-57685
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-missing-scope-ship-1796285651-57685/home/data/pool-owner-missing-scope-ship-1796285651-57685/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode local-only - confirm its definition of done matches
+notice: pool-owner-missing-scope-ship-1796285651-57685 ships mode=local-only while the standing posture for project is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+local-only source: local=main@0591b072a7b4a7e1ddc5817d181d502aa5832a42 origin=main@f1a635dc6082c9ef04a71d20c02bad54fbf6832e selected=origin/main@f1a635dc6082c9ef04a71d20c02bad54fbf6832e
+error: governed slot provisioning requires --owned-path <tracked-path> (repeatable)
+error: assigned copy /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-missing-scope-ship-1796285651-57685/pool and endpoint firstmate:fm-pool-owner-missing-scope-ship-1796285651-57685 retained; no worker admitted
+ok - final revision governance: missing-scope ship
+case=present kind=ship task=pool-owner-present-ship-1796285660-57685 root=/Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-present-ship-1796285660-57685 before=dd6085b5a9dda4ad475b6396917cd32d71da5edb advanced=771fa2567b044b084e6f761f063c5428bd8af354 temp=/tmp/fm-pool-owner-present-ship-1796285660-57685 staging=/tmp/fm-pool-owner-present-ship-1796285660-57685+b76c995540c39df0e96fd603a617255d611bb78666f347115946880f317feafa
+spawn_exit=1 after=771fa2567b044b084e6f761f063c5428bd8af354
+warning: task pool-owner-present-ship-1796285660-57685: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-present-ship-1796285660-57685/home/data/pool-owner-present-ship-1796285660-57685/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-present-ship-1796285660-57685/home/data/pool-owner-present-ship-1796285660-57685/launch-brief.md records no ship branch; defaulting to legacy branch fm/pool-owner-present-ship-1796285660-57685
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-present-ship-1796285660-57685/home/data/pool-owner-present-ship-1796285660-57685/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode local-only - confirm its definition of done matches
+notice: pool-owner-present-ship-1796285660-57685 ships mode=local-only while the standing posture for project is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+local-only source: local=main@dd6085b5a9dda4ad475b6396917cd32d71da5edb origin=main@771fa2567b044b084e6f761f063c5428bd8af354 selected=origin/main@771fa2567b044b084e6f761f063c5428bd8af354
+{"state": "BLOCKED", "reason": "fixture_provisioner_must_refuse"}
+REFUSED [slot-provision-attestation]: slot provisioner refused task pool-owner-present-ship-1796285660-57685 (exit 2); no agent or ship transition admitted
+error: assigned copy /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-present-ship-1796285660-57685/pool and endpoint firstmate:fm-pool-owner-present-ship-1796285660-57685 retained; no worker admitted
+ok - final revision governance: present ship
+case=absent kind=ship task=pool-owner-absent-ship-1796285670-57685 root=/Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-absent-ship-1796285670-57685 before=82a4080996390448f8091d9b9531c2d38db8d936 advanced=c4dae403cef939a69434f8310932d263b0e8e26a temp=/tmp/fm-pool-owner-absent-ship-1796285670-57685 staging=/tmp/fm-pool-owner-absent-ship-1796285670-57685+fb17f21a979f24dda07fa2af18a3628dd6f53662e879d11a74850d9e9c01b24e
+spawn_exit=0 after=c4dae403cef939a69434f8310932d263b0e8e26a
+warning: task pool-owner-absent-ship-1796285670-57685: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-absent-ship-1796285670-57685/home/data/pool-owner-absent-ship-1796285670-57685/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-absent-ship-1796285670-57685/home/data/pool-owner-absent-ship-1796285670-57685/launch-brief.md records no ship branch; defaulting to legacy branch fm/pool-owner-absent-ship-1796285670-57685
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-absent-ship-1796285670-57685/home/data/pool-owner-absent-ship-1796285670-57685/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode local-only - confirm its definition of done matches
+notice: pool-owner-absent-ship-1796285670-57685 ships mode=local-only while the standing posture for project is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+local-only source: local=main@82a4080996390448f8091d9b9531c2d38db8d936 origin=main@c4dae403cef939a69434f8310932d263b0e8e26a selected=origin/main@c4dae403cef939a69434f8310932d263b0e8e26a
+skill selection for pool-owner-absent-ship-1796285670-57685: unavailable - no TypeSafe or OpenRouter key
+confinement audit: harness=codex write_confinement=unconfined-macos-codex
+spawned pool-owner-absent-ship-1796285670-57685 harness=codex kind=ship mode=local-only yolo=off window=firstmate:fm-pool-owner-absent-ship-1796285670-57685 worktree=/Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-absent-ship-1796285670-57685/pool
+ok - final revision governance: absent ship
+case=removed kind=ship task=pool-owner-removed-ship-1796285681-57685 root=/Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-removed-ship-1796285681-57685 before=c75a0d367fab76c6507ad46835ee8f68198c66c6 advanced=3cf7aaa167bd3982de22f2f78f9f7fd70a9b0c1d temp=/tmp/fm-pool-owner-removed-ship-1796285681-57685 staging=/tmp/fm-pool-owner-removed-ship-1796285681-57685+8ae2c76ad198f8b3603f36208b61119853001855cf45189e11662226d2a84de5
+spawn_exit=1 after=3cf7aaa167bd3982de22f2f78f9f7fd70a9b0c1d
+warning: task pool-owner-removed-ship-1796285681-57685: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-removed-ship-1796285681-57685/home/data/pool-owner-removed-ship-1796285681-57685/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-removed-ship-1796285681-57685/home/data/pool-owner-removed-ship-1796285681-57685/launch-brief.md records no ship branch; defaulting to legacy branch fm/pool-owner-removed-ship-1796285681-57685
+warning: /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-removed-ship-1796285681-57685/home/data/pool-owner-removed-ship-1796285681-57685/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode local-only - confirm its definition of done matches
+notice: pool-owner-removed-ship-1796285681-57685 ships mode=local-only while the standing posture for project is no-mistakes - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state
+local-only source: local=main@c75a0d367fab76c6507ad46835ee8f68198c66c6 origin=main@3cf7aaa167bd3982de22f2f78f9f7fd70a9b0c1d selected=origin/main@3cf7aaa167bd3982de22f2f78f9f7fd70a9b0c1d
+REFUSED [slot-provision-attestation]: slot provisioner is missing from assigned copy /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-removed-ship-1796285681-57685/pool
+remedy: Use a base branch carrying scripts/git-stability/provision_existing_slot.py.
+error: assigned copy /Users/charlesabrooker/tmp/fm-spawn-pool-base-freshen.xxg9Ya/pool-owner-removed-ship-1796285681-57685/pool and endpoint firstmate:fm-pool-owner-removed-ship-1796285681-57685 retained; no worker admitted
+ok - final revision governance: removed ship
+ok - a remote-seeded secondmate home allocates and launches from its Treehouse pool

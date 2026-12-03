@@ -1,0 +1,12 @@
+spawned q1 harness=sleep kind=ship mode=local-only yolo=off window=firstmate:fm-q1 worktree=/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/3/proj
+## reassociate q1 into its own nested copy
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.nQgqSS
+reassociated q1 worktree=/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/3/proj/.claude/worktrees/q1-nested branch=fm/q1-v2 prior=/Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/3/proj slot=kept
+rc=0
+ignored file sha256=aa34b9b4cf3fe0086f401e4038bc43ab2d10a99953c1ab77da07ec6e31cf9447
+merged fm/q1-v2 into local main (a095534 -> a3d77af) in /Users/charlesabrooker/tmp/fm-lab.nQgqSS/projects/proj
+## teardown q1: landed own nested copy holds an ignored file
+teardown rc=0
+teardown q1 complete (window firstmate:fm-q1; nested reassociated worktree /Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/3/proj/.claude/worktrees/q1-nested removed and its pool slot /Users/charlesabrooker/tmp/fm-lab.nQgqSS/work/th-root/.treehouse/proj-d71e1d/3/proj returned)
+nested copy present? removed
+pool: {"name":"1","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.nQgqSS:y1"} {"name":"2","leased":true,"lease_holder":"/Users/charlesabrooker/tmp/fm-lab.nQgqSS:p1"} {"name":"3","leased":null,"lease_holder":null} 

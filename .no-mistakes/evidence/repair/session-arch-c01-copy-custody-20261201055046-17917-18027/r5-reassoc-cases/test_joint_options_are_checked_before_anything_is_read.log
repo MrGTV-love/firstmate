@@ -1,0 +1,3 @@
+not ok - --also naming a missing copy: the refusal lost its reason (missing: 'error: task joint-args-b: --also joint-args-b='/Users/charlesabrooker/tmp/fm-control-reassociate.y2W2X2/joint-args/nowhere' is not an existing directory')
+--- output ---
+REFUSED [spawn-worktree-isolation]: replacement copy /Users/charlesabrooker/tmp/fm-control-reassociate.y2W2X2/joint-args/nowhere is not an existing directory

@@ -1,0 +1,1 @@
+ok - a copy whose HEAD moved after its landing proof is refused at finalize and left in place

@@ -1,0 +1,3 @@
+not ok - current overlaps another task's enclosing worktree: the refusal lost its reason (missing: 'also task other's recorded worktree')
+--- output ---
+REFUSED [slot-owner-claim]: /Users/charlesabrooker/tmp/fm-control-reassociate.dCJPdw/record-current-enclosing-worktree/new overlaps task other (worktree)
