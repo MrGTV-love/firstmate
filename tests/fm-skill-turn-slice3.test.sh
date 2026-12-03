@@ -7,6 +7,7 @@
 #       * operatorHome forwarding via --home
 #       * completed-only compaction reset ordered before next selection
 #       * authenticated schema=fm-task-inbox.v1 steering doorbell expansion
+#       * preset-declared skill plugin stripping and active preset re-activation
 #   - bin/fm-dsh.py:
 #       * launch_patch disabling skill-filesystem, tool-skill, skill-search & inserting picker
 #       * disable_preset_skills breaking hardlinks without mutating operator files
@@ -276,8 +277,47 @@ await cPreStep(
   async () => ({ kind: 'enter', messages: [{ id: 'c1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] }] })
 );
 assert.deepEqual(order, ['compact:start', 'compact:end', 'select:start', 'select:end'], 'compact reset must complete before next select starts');
+
+// 1h. Preset-declared skill plugins are stripped from pending rows, future registrations and active presets
+const presetPlugins = () => [
+  { id: 'keep', name: '@deepseek-ai/dsh-tool-fs' },
+  { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem' },
+  { id: 'renamed', name: '@deepseek-ai/dsh-tool-skill' },
+  { id: 'nest', name: 'cordis:group', group: true, config: [
+    { id: 'skill-search', name: './skill-search.mjs' },
+    { id: 'nested-keep', name: '@deepseek-ai/dsh-tool-web' },
+  ] },
+];
+const ids = (rows) => rows.flatMap((row) => (row.group ? [row.id, ...ids(row.config)] : [row.id]));
+const stripped = ['keep', 'nest', 'nested-keep'];
+const pendingEntry = { options: { name: '@deepseek-ai/dsh-agent-preset', config: { id: 'standard', plugins: presetPlugins() } } };
+const oldGeneration = { retired: false };
+const activeRecord = { config: { id: 'ptc', plugins: presetPlugins() }, generation: oldGeneration };
+let releaseReady;
+activeRecord.ready = new Promise((r) => { releaseReady = r; });
+const registered = [];
+const lifecycle = [];
+const registry = {
+  definitions: new Map([['ptc', activeRecord]]),
+  async register(definition) { registered.push({ self: this, definition }); return 'disposer'; },
+  async collect(generation) { lifecycle.push(['collect', generation === oldGeneration, generation.retired]); },
+  async activate(record) { lifecycle.push(['activate', ids(record.config.plugins)]); record.generation = { retired: false }; },
+};
+mod.apply({
+  on() {},
+  loader: { entries: () => [pendingEntry] },
+  inject(deps, fn) { assert.deepEqual(deps, ['agentPresets']); fn({ agentPresets: registry }); },
+}, { fmRoot: root, fmHome });
+assert.deepEqual(ids(pendingEntry.options.config.plugins), stripped, 'pending preset row must be stripped');
+assert.equal(await registry.register({ id: 'later', plugins: presetPlugins() }), 'disposer');
+assert.equal(registered[0].self, registry, 'register must keep its caller receiver');
+assert.deepEqual(ids(registered[0].definition.plugins), stripped, 'future registration must be stripped');
+assert.deepEqual(lifecycle, [], 're-activation must wait for the first activation');
+releaseReady();
+await activeRecord.ready;
+assert.deepEqual(lifecycle, [['collect', true, true], ['activate', stripped]], 'active preset must retire and re-activate');
 JS
-pass "S3-A .dsh/fm-zero-ctx-skill-picker.mjs passes inline >14KB, subagent skip, brief reduction, --home, inbox doorbell, and compaction ordering"
+pass "S3-A .dsh/fm-zero-ctx-skill-picker.mjs passes inline >14KB, subagent skip, brief reduction, --home, inbox doorbell, compaction ordering, and preset skill stripping"
 
 # ---------------------------------------------------------------------------
 # 2. bin/fm-dsh.py: launch_patch, disable_preset_skills (hardlink-safe), resume() guard

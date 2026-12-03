@@ -1,11 +1,11 @@
 // Native Cordis zero-context per-turn skill picker plugin for dsh workers.
 //
 // Loaded only when config/zero-context-skills (or FM_ZERO_CONTEXT_SKILLS=1) opts
-// a dsh ship or scout worker in. Paired with bin/fm-dsh.py disabling
-// `skill-filesystem`, `tool-skill`, and `skill-search` in both root and preset
-// scope, this plugin hooks `agent/pre-step` to select and inject only the active
-// turn's SKILL.md bodies via bin/fm-skill-turn.mjs and orders compaction resets
-// before the next selection.
+// a dsh ship or scout worker in. This plugin strips `skill-filesystem`,
+// `tool-skill`, and `skill-search` from every agent preset (bin/fm-dsh.py also
+// disables the root and launch-private preset rows), hooks `agent/pre-step` to
+// select and inject only the active turn's SKILL.md bodies via
+// bin/fm-skill-turn.mjs, and orders compaction resets before the next selection.
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -21,6 +21,69 @@ const COMPLETED_COMPACT_EVENTS = new Set([
   'compact/done',
   'compact/end',
 ]);
+
+const PRESET_SKILL_IDS = new Set(['skill-filesystem', 'tool-skill', 'skill-search']);
+const PRESET_SKILL_NAMES = new Set([
+  '@deepseek-ai/dsh-skill-filesystem',
+  '@deepseek-ai/dsh-tool-skill',
+  './skill-search.mjs',
+]);
+
+// Returns the input array itself when nothing needs stripping.
+function stripSkillPlugins(rows) {
+  if (!Array.isArray(rows)) return rows;
+  let changed = false;
+  const out = [];
+  for (const row of rows) {
+    if (PRESET_SKILL_IDS.has(row?.id) || PRESET_SKILL_NAMES.has(row?.name)) {
+      changed = true;
+      continue;
+    }
+    const nested = row?.group === true ? stripSkillPlugins(row.config) : row?.config;
+    if (row?.group === true && nested !== row.config) {
+      changed = true;
+      out.push({ ...row, config: nested });
+    } else {
+      out.push(row);
+    }
+  }
+  return changed ? out : rows;
+}
+
+// Presets declared inside the dsh install mount their own plugin trees, which
+// launch.yml rows cannot reach, so strip their skill plugins in the live host.
+function suppressPresetSkills(ctx) {
+  for (const entry of ctx.loader?.entries?.() ?? []) {
+    if (entry.options?.name !== '@deepseek-ai/dsh-agent-preset') continue;
+    const config = entry.options.config;
+    if (config?.plugins) config.plugins = stripSkillPlugins(config.plugins);
+  }
+  ctx.inject?.(['agentPresets'], (child) => {
+    const registry = child.agentPresets;
+    const register = registry.register;
+    registry.register = function (definition) {
+      return register.call(this, { ...definition, plugins: stripSkillPlugins(definition.plugins) });
+    };
+    for (const record of registry.definitions.values()) {
+      const plugins = stripSkillPlugins(record.config.plugins);
+      if (plugins === record.config.plugins) continue;
+      const previous = record.ready;
+      // Replaced synchronously so a session opened from now on waits for the stripped revision.
+      record.ready = (async () => {
+        await previous;
+        record.config = { ...record.config, plugins };
+        const old = record.generation;
+        record.generation = undefined;
+        record.broken = undefined;
+        if (old) {
+          old.retired = true;
+          await registry.collect(old);
+        }
+        await registry.activate(record);
+      })();
+    }
+  });
+}
 
 function sha256Hex(text) {
   return createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
@@ -140,6 +203,8 @@ export function apply(ctx, config = {}) {
   const extraRoots = Array.isArray(config.extraRoots) ? config.extraRoots : [];
   const onlyRoots = config.onlyRoots === true;
   const runPickerImpl = typeof config._runPicker === 'function' ? config._runPicker : runPicker;
+
+  suppressPresetSkills(ctx);
 
   let turnSeq = 0;
   let pendingCompact = Promise.resolve();
