@@ -453,4 +453,100 @@ else
   fail "S2-D mixed task-inbox doorbell did not match expected combined prompt: $mixed_replay"
 fi
 
+# ---------------------------------------------------------------------------
+# 6. Review regressions: owner-validated triggers on cache hits, upgraded replay window,
+#    byte-ranked handoff shrink, and doorbell prompts (relaunch steering, away kind)
+# ---------------------------------------------------------------------------
+node - "$ROOT" "$TMP_ROOT" <<'JS'
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync, spawnSync } = require('node:child_process');
+
+const root = process.argv[2];
+const tmpRoot = path.join(process.argv[3], 'regress');
+const ws = path.join(tmpRoot, 'ws');
+const skills = path.join(ws, '.agents/skills');
+const cache = path.join(tmpRoot, 'idx.json');
+for (const [name, body] of [['ascii-skill', 'A'.repeat(300000)], ['cjk-skill', '漢'.repeat(120000)]]) {
+  fs.mkdirSync(path.join(skills, name), { recursive: true });
+  fs.writeFileSync(path.join(skills, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${name} playbook.\n---\n${body}\n`);
+}
+
+const build = () => JSON.parse(execFileSync('node', [
+  path.join(root, 'bin/fm-skill-index.mjs'), 'build', '--workspace', ws, '--fm-root', root,
+  '--home', tmpRoot, '--cache', cache, '--json',
+], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
+const fresh = build();
+fs.writeFileSync(cache, JSON.stringify({ ...JSON.parse(fs.readFileSync(cache, 'utf8')), mandatory_triggers: [] }));
+const hit = build();
+assert.equal(hit.cache_hit, true);
+assert.deepEqual(hit.mandatory_triggers, fresh.mandatory_triggers, 'a cache hit must use the owner trigger table');
+
+const stateDir = path.join(tmpRoot, 'state');
+const select = (turnId, prompt, extra = [], env = {}) => spawnSync('node', [
+  path.join(root, 'bin/fm-skill-turn.mjs'), 'select', '--session-id', 'up', '--turn-id', turnId,
+  '--workspace', ws, '--harness', 'claude-proxy', '--fm-home', tmpRoot, '--fm-root', root,
+  '--state-dir', stateDir, '--root', `ws=${skills}`, '--only-roots', '--cache', cache,
+  '--force-privacy-degraded', 'test_local', ...extra,
+], { input: JSON.stringify({ prompt }), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...env } });
+
+for (const id of ['u1', 'u2', 'u3']) assert.equal(select(id, `plain ${id}`).status, 0);
+const sessions = path.join(stateDir, 'skill-picker-sessions');
+const sessionFile = path.join(sessions, fs.readdirSync(sessions).find((f) => f.endsWith('.json')));
+const lowered = { FM_TEST_SEAM: '1', FM_SKILL_MAX_TURNS: '2' };
+assert.equal(select('u1', 'plain u1', [], lowered).status, 2, 'an over-window turn must not replay');
+assert.equal(select('u3', 'plain u3', [], lowered).status, 0);
+assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(sessionFile, 'utf8')).turns_by_id), ['u2', 'u3']);
+
+const handoff = path.join(tmpRoot, 'handoff');
+fs.mkdirSync(handoff, { mode: 0o700 });
+for (const name of ['ascii-skill', 'cjk-skill']) assert.equal(select(`seed-${name}`, `/${name}`, ['--session-id', `solo-${name}`]).status, 0);
+const prior = path.join(stateDir, 'skill-picker-sessions');
+assert.ok(fs.existsSync(prior));
+const { createHash } = require('node:crypto');
+const both = path.join(prior, `s_${createHash('sha256').update('both').digest('hex')}.json`);
+fs.writeFileSync(both, JSON.stringify({ active_skills: ['ascii-skill', 'cjk-skill'] }));
+const ranked = select('b1', 'continue', ['--session-id', 'both', '--handoff-dir', handoff]);
+assert.equal(ranked.status, 0, ranked.stderr);
+const modes = Object.fromEntries(JSON.parse(ranked.stdout).deliveries.map((d) => [d.name, d.mode]));
+assert.deepEqual(modes, { 'ascii-skill': 'inline', 'cjk-skill': 'read_required' });
+JS
+pass "review regressions: cached triggers, upgraded replay window, and byte-ranked handoff shrink"
+
+REG_STATE="$TMP_ROOT/doorbell-state"
+mkdir -p "$REG_STATE" "$hook_ws/.agents/skills/away-quiet-supervision"
+printf '%s\n' '---' 'name: away-quiet-supervision' 'description: Zzz.' 'user-invocable: false' '---' 'Away.' \
+  >"$hook_ws/.agents/skills/away-quiet-supervision/SKILL.md"
+doorbell_select() {  # <session> <prompt>
+  jq -cn --arg s "$1" --arg p "$2" --arg cwd "$hook_ws" '{session_id: $s, prompt_id: "d1", cwd: $cwd, prompt: $p}' |
+    FM_HOME="$TMP_ROOT/s2d-home" FM_CONFIG_OVERRIDE="$TMP_ROOT/s2d-home/config" FM_STATE_OVERRIDE="$REG_STATE" \
+      FM_SKILL_STATE_DIR="$TMP_ROOT/doorbell-picker" FM_TASK_INBOX="$INBOX_DIR" \
+      FM_SKILL_EXTRA_ROOTS="ws=$hook_ws/.agents/skills" FM_SKILL_ONLY_ROOTS=1 \
+      FM_SKILL_CACHE_PATH="$TMP_ROOT/doorbell-idx.json" \
+      FM_TEST_SEAM=1 FM_TYPESAFE_TEST_ENDPOINT=http://127.0.0.1:1/ts FM_OPENROUTER_TEST_ENDPOINT=http://127.0.0.1:1/or \
+      bash "$ROOT/bin/fm-claude-skill-hook.sh" --event submit
+}
+away_bell=$(printf '%s\n' 'Escalation without any command word' |
+  FM_STATE_OVERRIDE="$REG_STATE" bash "$ROOT/bin/fm-operational-input.sh" record away-supervisor)
+away_reg=$(doorbell_select reg-away "$away_bell")
+if jq -e '.hookSpecificOutput.additionalContext | contains("<active-skill name=\"away-quiet-supervision\"")' <<<"$away_reg" >/dev/null; then
+  pass "away-supervisor record keeps its verified kind for the mandatory wake"
+else
+  fail "away-supervisor doorbell missed its wake: $away_reg"
+fi
+brief_bell=$(printf '%s\n' '# Task' '' "## Captain's intent" 'Plain work.' '' '## Firstmate spec' 'Plain work.' |
+  FM_STATE_OVERRIDE="$REG_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
+printf '%s\n' 'schema=fm-task-inbox.v1' '--' '/quiet until further notice' >"$INBOX_DIR/002.msg"
+steer_line=": Firstmate instruction waiting: 'x.inbox/002.msg' in \"\$FM_TASK_INBOX\""
+for case_name in readable unopened; do
+  [ "$case_name" = readable ] || brief_bell=${brief_bell/.msg/-gone.msg}
+  relaunch_out=$(doorbell_select "reg-$case_name" "$brief_bell"$'\n'"$steer_line")
+  if jq -e '.hookSpecificOutput.additionalContext | contains("<active-skill name=\"away-quiet-supervision\"")' <<<"$relaunch_out" >/dev/null; then
+    pass "relaunch steering after a $case_name launch-brief doorbell reaches selection"
+  else
+    fail "relaunch steering after a $case_name launch-brief doorbell was dropped: $relaunch_out"
+  fi
+done
+
 printf '# all fm-skill-turn-slice2 tests passed\n'

@@ -15,7 +15,7 @@
 //
 // --force-privacy-degraded <reason> makes the turn local only: no provider request is built or
 // sent, and the turn takes the degraded_privacy path with the given reason. The caller uses it
-// when it could not prepare safe prompt text, and then passes an empty prompt.
+// when it could not prepare safe text for part of the prompt, and leaves that part out.
 //
 // --request-identity-sha256 <64-hex> stands for the prompt in the idempotency hash. The caller
 // gives the digest of the original host input when the prompt text it passes can differ between
@@ -328,6 +328,17 @@ function writeHandoffPayloadAtomic(handoffDir, renderedContext) {
   return `<!-- tc-zero-ctx-skill-inject:${nonce} -->`;
 }
 
+function trimReplayWindow(session) {
+  while (session.turn_order.length > MAX_RETAINED_TURNS) {
+    const evicted = session.turn_order.shift();
+    const oldRec = session.turns_by_id[evicted];
+    if (oldRec && typeof oldRec.request_sha256 === 'string') {
+      session.evicted_turn_hashes[evicted] = oldRec.request_sha256;
+    }
+    delete session.turns_by_id[evicted];
+  }
+}
+
 function readSessionState(sessionFile) {
   if (!fs.existsSync(sessionFile)) {
     return {
@@ -346,7 +357,7 @@ function readSessionState(sessionFile) {
   const turnOrder = Array.isArray(parsed.turn_order)
     ? parsed.turn_order.filter((k) => typeof k === 'string' && Object.hasOwn(turnsById, k))
     : Object.keys(turnsById);
-  return {
+  const session = {
     schema_version: 1,
     active_skills: Array.isArray(parsed.active_skills) ? parsed.active_skills : [],
     injected_skills: ownKeyMap(parsed.injected_skills),
@@ -356,6 +367,8 @@ function readSessionState(sessionFile) {
     evicted_turn_hashes: ownKeyMap(parsed.evicted_turn_hashes),
     compaction_epoch: Number.isInteger(parsed.compaction_epoch) ? parsed.compaction_epoch : 0,
   };
+  trimReplayWindow(session);
+  return session;
 }
 
 function writeSessionStateAtomic(sessionFile, session) {
@@ -808,14 +821,16 @@ export async function selectTurn(req, opts = {}) {
       if (req.harness === 'claude' || needsHandoffBudget) {
         // Each step makes the whole context smaller; a step repeats until the context fits or
         // the step has nothing left to do. Only a body that stays inline is recorded as injected.
-        const inlineBlockLen = (d) => `<active-skill name="${d.name}" mode="inline">\n${d.body}\n</active-skill>`.length;
-        const readReqBlockLen = (d) =>
-          `<active-skill name="${d.name}" delivery="read_required" path="${d.realpath}">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at ${d.realpath} with the Read tool before acting.</active-skill>`.length;
+        // Savings are measured in the unit of the budget: characters for Claude, bytes for a handoff.
+        const size = (text) => (req.harness === 'claude' ? text.length : Buffer.byteLength(text, 'utf8'));
+        const inlineSaving = (d) =>
+          size(`<active-skill name="${d.name}" mode="inline">\n${d.body}\n</active-skill>`) -
+          size(`<active-skill name="${d.name}" delivery="read_required" path="${d.realpath}">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at ${d.realpath} with the Read tool before acting.</active-skill>`);
         const shrinkSteps = [
           () => {
             const largest = deliveries
-              .filter((d) => d.mode === 'inline' && inlineBlockLen(d) > readReqBlockLen(d))
-              .sort((a, b) => (inlineBlockLen(b) - readReqBlockLen(b)) - (inlineBlockLen(a) - readReqBlockLen(a)))[0];
+              .filter((d) => d.mode === 'inline' && inlineSaving(d) > 0)
+              .sort((a, b) => inlineSaving(b) - inlineSaving(a))[0];
             if (largest) largest.mode = 'read_required';
             return Boolean(largest);
           },
@@ -938,21 +953,8 @@ export async function selectTurn(req, opts = {}) {
         targets: targets.map(({ name, entry_path, realpath, content_sha256, refusal }) => ({ name, entry_path, realpath, content_sha256, refusal })),
         fields: { ...fields, deactivated_skills: result.deactivated_skills },
       };
-      const turnOrder = Array.isArray(session.turn_order)
-        ? session.turn_order.filter((k) => Object.hasOwn(session.turns_by_id, k))
-        : Object.keys(session.turns_by_id);
-      if (!turnOrder.includes(req.turn_id)) turnOrder.push(req.turn_id);
-      while (turnOrder.length > MAX_RETAINED_TURNS) {
-        const evicted = turnOrder.shift();
-        if (evicted !== undefined && evicted !== req.turn_id) {
-          const oldRec = session.turns_by_id[evicted];
-          if (oldRec && typeof oldRec.request_sha256 === 'string') {
-            session.evicted_turn_hashes[evicted] = oldRec.request_sha256;
-          }
-          delete session.turns_by_id[evicted];
-        }
-      }
-      session.turn_order = turnOrder;
+      session.turn_order.push(req.turn_id);
+      trimReplayWindow(session);
       writeSessionStateAtomic(sessionFile, session);
       return { ...result, idempotent_replay: false };
     };

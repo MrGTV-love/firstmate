@@ -25,8 +25,8 @@
 #     this home's state/operational-inbox (FM_STATE_OVERRIDE, else FM_HOME/state) is
 #     opened: launch-brief records are reduced to their non-empty task sections via
 #     fm_typesafe_brief_task (with the worker's current kind), while other operational
-#     record kinds (such as away-supervisor or watcher wakes) pass their opened body
-#     to the picker for privacy filtering and wake matching.
+#     record kinds (such as away-supervisor or watcher wakes) pass their typed envelope
+#     to the picker for privacy filtering and wake matching. Other prompt lines stay.
 #   - Each Firstmate task-inbox doorbell line in a prompt is replaced in place by the
 #     body of the "$FM_TASK_INBOX" record it names; every other line stays. The records
 #     are only read here.
@@ -267,8 +267,8 @@ fi
 # The brief's own task sections, as the launch-time picker sends them. When no non-empty
 # recognized task section can be extracted (never falling back to the whole brief, and never
 # accepting an empty promoted extraction), or the record cannot be opened, the launch record is
-# not passed on: the picker gets an empty prompt and --force-privacy-degraded, so it sends
-# nothing and gives its local degraded notice. Readable records pass both the record body digest
+# not passed on: its doorbell line becomes empty and the picker gets --force-privacy-degraded,
+# so it sends nothing and gives its local degraded notice. Readable records pass both the record body digest
 # (--request-identity-sha256) and the doorbell prompt digest (--doorbell-identity-sha256); an
 # unopenable record also passes --request-identity-unopened so a transient open failure replays
 # on retry while replacing a readable record's content at the same path still conflicts.
@@ -296,7 +296,6 @@ brief_task_text() {  # <brief-body>
 
 record_path=''
 record_kind=''
-steered=0
 steered_prompt=''
 force_degraded=''
 request_identity=''
@@ -304,38 +303,34 @@ doorbell_identity=''
 request_unopened=0
 inbox_doorbell="^: Firstmate instruction waiting: '[^']*/([0-9A-Za-z._-]+\\.msg)' in \"\\\$FM_TASK_INBOX\""
 while IFS= read -r prompt_line; do
-  if fm_operational_doorbell_path "$prompt_line" record_path; then
+  if [ -z "$doorbell_identity" ] && fm_operational_doorbell_path "$prompt_line" record_path; then
     doorbell_identity=$(sha256_of "$prompt")
     if fm_operational_doorbell_kind "$prompt_line" "$(fm_operational_home_state)" record_kind &&
       record_body=$(fm_operational_main open "$record_path" && printf x); then
       local_body=${record_body%x}
       request_identity=$(sha256_of "$(printf '%s:%s|%s:%s|%s:%s' "${#prompt}" "$prompt" "${#record_kind}" "$record_kind" "${#local_body}" "$local_body")")
       if [ "$record_kind" = launch-brief ]; then
-        prompt=$(brief_task_text "$local_body") || {
-          prompt=''
+        prompt_line=$(brief_task_text "$local_body") || {
+          prompt_line=''
           force_degraded=brief_extract_failed
         }
       else
-        prompt=$local_body
+        fm_operational_input_encode "$record_kind" "$local_body" prompt_line
       fi
     else
       request_identity=$doorbell_identity
       request_unopened=1
-      prompt=''
+      prompt_line=''
       force_degraded=brief_open_failed
     fi
-    steered=0
-    break
-  fi
-  if [[ "$prompt_line" =~ $inbox_doorbell ]] && [ -r "${FM_TASK_INBOX:-}/${BASH_REMATCH[1]}" ] &&
+  elif [[ "$prompt_line" =~ $inbox_doorbell ]] && [ -r "${FM_TASK_INBOX:-}/${BASH_REMATCH[1]}" ] &&
     [ "$(head -n 1 "$FM_TASK_INBOX/${BASH_REMATCH[1]}")" = 'schema=fm-task-inbox.v1' ] &&
     grep -qx -e '--' "$FM_TASK_INBOX/${BASH_REMATCH[1]}"; then
     prompt_line=$(awk 'body { print } !body && $0 == "--" { body = 1 }' "$FM_TASK_INBOX/${BASH_REMATCH[1]}")
-    steered=1
   fi
   steered_prompt+=$prompt_line$'\n'
 done <<<"$prompt"
-[ "$steered" -eq 0 ] || prompt=${steered_prompt%$'\n'}
+prompt=${steered_prompt%$'\n'}
 
 assistant_summary=$(jq -r '.assistant_summary // ""' <<<"$payload" 2>/dev/null || true)
 

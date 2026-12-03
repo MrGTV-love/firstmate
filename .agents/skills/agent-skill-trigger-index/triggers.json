@@ -64,7 +64,7 @@
     },
     {
       "id": "away-quiet-command",
-      "pattern": "(^|\\s)/(afk|quiet)\\b|\\bFM_INJECT_MARK\\b",
+      "pattern": "(^|\\s)/(afk|quiet)\\b|\\bFIRSTMATE_OP: v1 away-supervisor:",
       "flags": "",
       "skills": ["away-quiet-supervision"]
     },
