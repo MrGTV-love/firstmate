@@ -1,0 +1,196 @@
+===== S1 qualifying in-gate PASS, green run, no done line: register -> guarded merge, zero external review =====
+$ fm-crew-state.sh task-x1
+state: done · source: run-step · checks green: PR awaiting landing (still monitoring for merge/close): https://github.com/example/repo/pull/9
+[exit 0]
+$ fm-crew-state.sh task-x1 --ready-pr
+[https://github.com/example/repo/pull/9] [exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+pr-ready: task-x1: registered https://github.com/example/repo/pull/9
+[exit 0]
+meta: pr=https://github.com/example/repo/pull/9 pr_head=d97bc9f9982ef7a4ef2dd5651e89b0568684fa2c 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: idle
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: pr=https://github.com/example/repo/pull/9 pr_head=d97bc9f9982ef7a4ef2dd5651e89b0568684fa2c 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 1
+pr merge 9 --repo example/repo --match-head-commit d97bc9f9982ef7a4ef2dd5651e89b0568684fa2c --squash
+review lane: merged https://github.com/example/repo/pull/9
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: pr=https://github.com/example/repo/pull/9 pr_head=d97bc9f9982ef7a4ef2dd5651e89b0568684fa2c 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 1
+pr merge 9 --repo example/repo --match-head-commit d97bc9f9982ef7a4ef2dd5651e89b0568684fa2c --squash
+review lane: merged https://github.com/example/repo/pull/9
+events:
+1796286103 d97bc9f9982e merged: https://github.com/example/repo/pull/9 at d97bc9f9982e
+
+===== S2 same-family in-gate review: only the missing different-family read is dispatched =====
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+pr-ready: task-x1: registered https://github.com/example/repo/pull/9
+[exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: pr=https://github.com/example/repo/pull/9 pr_head=8e1341ad52a63ad0707e434b98f46b938934f200 
+external runner calls: 1   recorded external verdicts: 1   forge merge calls: 1
+pr merge 9 --repo example/repo --match-head-commit 8e1341ad52a63ad0707e434b98f46b938934f200 --squash
+review lane: merged https://github.com/example/repo/pull/9
+runner reader models: openai-codex/gpt-6.1-terra 
+events:
+1796286109 8e1341ad52a6 reading 8e1341ad52a6 by openai-codex/gpt-6.1-terra for anthropic
+1796286110 8e1341ad52a6 verdict recorded: PASS for 8e1341ad52a6 by openai-codex/gpt-6.1-terra, report <tmp>/auto-s2/state/.pr-auto-review/task-x1.d/8e1341ad52a6-openai-codex_gpt-6.1-terra/review.md
+1796286115 8e1341ad52a6 merged: https://github.com/example/repo/pull/9 at 8e1341ad52a6
+
+===== S3 adversarial: qualifying review but required CI red: no merge, no read =====
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+pr-ready: task-x1: registered https://github.com/example/repo/pull/9
+[exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: pr=https://github.com/example/repo/pull/9 pr_head=5543b5f9dba8afc70ffa53d6dc0f401b55f6c35d 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: waiting: check ci is not green
+
+===== S4 adversarial: busy / relapsed / unverified / failed / direct-PR runs never register =====
+--- variant: pending
+$ fm-crew-state.sh task-x1
+state: working · source: run-step · validating (running)
+[exit 0]
+$ fm-crew-state.sh task-x1 --ready-pr
+[] [exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: idle
+--- variant: relapse
+$ fm-crew-state.sh task-x1
+state: working · source: run-step · validating (running)
+[exit 0]
+$ fm-crew-state.sh task-x1 --ready-pr
+[] [exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: idle
+--- variant: fixing
+$ fm-crew-state.sh task-x1
+state: working · source: run-step · validating (fixing)
+[exit 0]
+$ fm-crew-state.sh task-x1 --ready-pr
+[] [exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: idle
+--- variant: noplan
+$ fm-crew-state.sh task-x1
+state: unknown · source: run-step · run evidence unverified: the run exposes no verification-plan snapshot, so its review coverage cannot be accounted for
+[exit 0]
+$ fm-crew-state.sh task-x1 --ready-pr
+[] [exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: idle
+--- variant: failed
+$ fm-crew-state.sh task-x1
+state: failed · source: run-step · run failed
+[exit 0]
+$ fm-crew-state.sh task-x1 --ready-pr
+[] [exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: idle
+--- variant: directpr
+$ fm-crew-state.sh task-x1
+state: done · source: run-step · checks green: PR awaiting landing (still monitoring for merge/close): https://github.com/example/repo/pull/9
+[exit 0]
+$ fm-crew-state.sh task-x1 --ready-pr
+[https://github.com/example/repo/pull/9] [exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: idle
+
+===== S5 outcome: checks-passed (finished run) registers through --ready-pr =====
+$ fm-crew-state.sh task-x1
+state: done · source: run-step · checks green: PR awaiting landing: https://github.com/example/repo/pull/9
+[exit 0]
+$ fm-crew-state.sh task-x1 --ready-pr
+[https://github.com/example/repo/pull/9] [exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+pr-ready: task-x1: registered https://github.com/example/repo/pull/9
+[exit 0]
+meta: pr=https://github.com/example/repo/pull/9 pr_head=fd5cdf3e5f2f140e0124123f0e1281442a37579e 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: idle
+
+===== S6 draft refusal: one wake, retained, then manual registration after the cause is cleared =====
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+pr-ready: task-x1: registration refused: error: https://github.com/example/repo/pull/9 is a draft pull request; a draft cannot be merged, so merge monitoring would wait for an event that cannot occur - mark it ready for review and arm again, or declare a wait instead of done if the draft is deliberate
+[exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: idle
+wake queue:
+1796286153	1	check	pr-ready-refused:task-x1	check: pr-ready task-x1: registration of https://github.com/example/repo/pull/9 refused: error: https://github.com/example/repo/pull/9 is a draft pull request; a draft cannot be merged, so merge monitoring would wait for an event that cannot occur - mark it ready for review and arm again, or declare a wait instead of done if the draft is deliberate
+$ fm-pr-check.sh task-x1 https://github.com/example/repo/pull/9
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+armed: state/task-x1.check.sh
+[exit 0]
+meta: pr=https://github.com/example/repo/pull/9 pr_head=e7a876cf81d266ae67f6a433db69474556d79c9f 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: idle
+
+===== S7 green run whose CI monitor ended, no ready signal: nothing automatic; documented manual fallback works =====
+$ fm-crew-state.sh task-x1
+state: done · source: run-step · checks green: PR held for merge (ci monitor ended): https://github.com/example/repo/pull/9
+[exit 0]
+$ fm-crew-state.sh task-x1 --ready-pr
+[] [exit 0]
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: idle
+$ fm-pr-check.sh task-x1 https://github.com/example/repo/pull/9
+armed: state/task-x1.check.sh
+[exit 0]
+meta: pr=https://github.com/example/repo/pull/9 pr_head=a6d461160bd7fc3f364428fcf8c13d58d77c046b 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 0
+review lane: idle
+$ fm-pr-ready-reconcile.sh   # real fm-crew-state / fm-pr-check / fm-pr-auto-review / fm-review-record / fm-pr-merge
+[exit 0]
+meta: pr=https://github.com/example/repo/pull/9 pr_head=a6d461160bd7fc3f364428fcf8c13d58d77c046b 
+external runner calls: 0   recorded external verdicts: 0   forge merge calls: 1
+pr merge 9 --repo example/repo --match-head-commit a6d461160bd7fc3f364428fcf8c13d58d77c046b --squash
+review lane: merged https://github.com/example/repo/pull/9
+
+===== S8 --ready-pr argument guard =====
+$ fm-crew-state.sh task-x1 --bogus
+usage: fm-crew-state.sh <id> [--ready-pr]
+[exit 2]
+$ fm-crew-state.sh task-x1 --ready-pr extra
+usage: fm-crew-state.sh <id> [--ready-pr]
+[exit 2]
+
+===== S9 non-Main home refusal hands off to Main without ordering a new review =====
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   # from a home that is not Main
+error: refusing a firstmate landing outside its Main home, <tmp>/s9/wt; in that home, spawn a landing-record task, follow the Firstmate train landing order in .agents/skills/ship-landing/SKILL.md for review evidence and order, merge with bin/fm-pr-merge.sh <landing-task> https://github.com/example/repo/pull/9, then tear the task down normally
+one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+[exit 1]  forge merge calls: 0

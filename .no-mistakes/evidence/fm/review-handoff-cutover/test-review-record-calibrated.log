@@ -1,0 +1,5 @@
+ok - C7: agent_invocations.role excludes reader/observer while preserving writer, legacy NULL, minimal schema, and canonical worktree lookup
+ok - C7: in-gate reader alone never earns unknown pipeline-writer relief; a second known-family external read covers it
+ok - C8: in-gate no-mistakes certification passes verify, plan, and clean base-merge carry-over
+ok - C9: calibrated gate fails closed across same-family, protected_class, widens_guard, served_model, DB integrity, lifecycle, and standing external FAIL
+ok - C10: PR-bound certification, unreadable author schema, protected precedence, newest live-head triggers, and carried R evidence

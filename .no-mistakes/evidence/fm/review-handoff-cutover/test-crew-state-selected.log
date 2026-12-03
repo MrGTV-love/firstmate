@@ -1,0 +1,60 @@
+ok - ci-ready status log beats monitoring run
+ok - ci-monitoring run with checks already green surfaces done
+ok - top-level ci status uses ci log green marker
+ok - terminal no-checks ci-monitor marker surfaces done
+ok - base-advance re-arm after green stays checks green
+ok - a green marker before the ci log tail still surfaces done
+ok - pending no-checks ci-monitor marker stays working
+ok - ci-monitoring run with checks not yet green stays working
+ok - a fresh issue after an earlier green reading is not masked
+ok - stale checks-green status log does not mask CI relapse
+ok - ci fixing is not overridden by an earlier green marker
+ok - top-level fixing is not overridden by a stale ci running row
+ok - terminal passed run is authoritative
+ok - no-mistakes completion consumes revision-bound verification-plan evidence
+ok - orphaned ci monitor after green reads as held-for-merge done
+ok - status-only failed orphaned ci monitor after green reads done
+ok - genuinely failing CI keeps the failed verdict
+ok - a second failed step disqualifies the orphaned-monitor reclassification
+ok - outcome/merged: ci_monitor_interrupted with every step completed reads done
+ok - outcome/open: ci_monitor_interrupted with every step completed reads done
+ok - status-only/merged: ci_monitor_interrupted with every step completed reads done
+ok - status-only/open: ci_monitor_interrupted with every step completed reads done
+ok - inventory/merged: ci_monitor_interrupted with every step completed reads done
+ok - inventory/open: ci_monitor_interrupted with every step completed reads done
+ok - outcome/closed: ci_monitor_interrupted with no live PR does not read done
+ok - outcome/unreadable: ci_monitor_interrupted with no live PR does not read done
+ok - outcome/no-identity: ci_monitor_interrupted with no live PR does not read done
+ok - outcome/skipped: ci_monitor_interrupted with no live PR does not read done
+ok - status-only/closed: ci_monitor_interrupted with no live PR does not read done
+ok - status-only/unreadable: ci_monitor_interrupted with no live PR does not read done
+ok - status-only/no-identity: ci_monitor_interrupted with no live PR does not read done
+ok - status-only/skipped: ci_monitor_interrupted with no live PR does not read done
+ok - inventory/closed: ci_monitor_interrupted with no live PR does not read done
+ok - inventory/unreadable: ci_monitor_interrupted with no live PR does not read done
+ok - inventory/no-identity: ci_monitor_interrupted with no live PR does not read done
+ok - inventory/skipped: ci_monitor_interrupted with no live PR does not read done
+ok - outcome/lint-pending: ci_monitor_interrupted with a non-completed step does not read done
+ok - outcome/lint-failed: ci_monitor_interrupted with a non-completed step does not read done
+ok - outcome/lint-skipped: ci_monitor_interrupted with a non-completed step does not read done
+ok - outcome/intent-skipped: ci_monitor_interrupted with a non-completed step does not read done
+ok - outcome/rebase-skipped: ci_monitor_interrupted with a non-completed step does not read done
+ok - status-only/lint-pending: ci_monitor_interrupted with a non-completed step does not read done
+ok - status-only/lint-failed: ci_monitor_interrupted with a non-completed step does not read done
+ok - status-only/lint-skipped: ci_monitor_interrupted with a non-completed step does not read done
+ok - status-only/intent-skipped: ci_monitor_interrupted with a non-completed step does not read done
+ok - status-only/rebase-skipped: ci_monitor_interrupted with a non-completed step does not read done
+ok - inventory/lint-pending: ci_monitor_interrupted with a non-completed step does not read done
+ok - inventory/lint-failed: ci_monitor_interrupted with a non-completed step does not read done
+ok - inventory/lint-skipped: ci_monitor_interrupted with a non-completed step does not read done
+ok - inventory/intent-skipped: ci_monitor_interrupted with a non-completed step does not read done
+ok - inventory/rebase-skipped: ci_monitor_interrupted with a non-completed step does not read done
+ok - outcome: ci_monitor_interrupted with no recorded PR does not read done
+ok - status-only: ci_monitor_interrupted with no recorded PR does not read done
+ok - inventory: ci_monitor_interrupted with no recorded PR does not read done
+ok - ci_monitor_interrupted outranks stale and newer worker declarations
+ok - coarse run does not probe another branch's ci log
+ok - a linked worktree green PR in merge monitoring reads held for merge
+ok - legacy surface binds a fixing run at a rebased head
+ok - legacy surface binds a ci run at a rebased head
+ok - omp live-model record adds model-drift and run-error only on positive evidence
