@@ -143,6 +143,8 @@ The largest individual hint sets a lower bound on the estimated duration of any 
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
 
 `--check-coverage` refuses a parallel member that has no `portable-parallel` hint and an imbalance of more than five percent between the smallest and largest lane totals, so a hints-only PR on the fast gate meets the same contract as full CI.
+The missing-hint refusal applies to portable parallel members, and a missing or malformed hints file also refuses coverage.
+A new unmeasured serial test needs no timing sample first: it packs at the [default weight](#portable-serial-ci-shards) within the serial missing-hint percentage.
 If repacking cannot fit the timing hints, review the measured outlier or add a shard rather than increasing the packing budget.
 `test_parallel_hint_contracts_fail_closed` in [`tests/fm-test-manifests.test.sh`](../tests/fm-test-manifests.test.sh) and `test_portable_parallel_lanes_stay_duration_balanced` in [`tests/fm-test-run.test.sh`](../tests/fm-test-run.test.sh) are the regressions.
 The scheduling regressions check that `--list-scheduled` preserves the selected membership for the same hints, that execution follows that schedule, and that other selections keep serial-weight scheduling.
@@ -537,7 +539,7 @@ macOS cannot exercise the CI address-space limit; required-bounds coverage must 
 
 The longer-term performance objective remains a complete green run under fifteen minutes including start delay; a passing packing model does not establish that latency.
 The immediate packing target is the runner's modeled script budget, not a claim that more shards alone can make an indivisible script faster.
-The runner's `--list-lanes` and the matrices in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) enumerate the full-suite shards on `main` and full-CI PRs.
+The runner's `--list-lanes` and the jobs and matrices in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) enumerate the full-suite shards on `main` and full-CI PRs.
 Ordinary PRs use the fast changed-file gate, plus conditional Herdr and macOS jobs when relevant paths change.
 `pr-plan` escalates a PR to the full suite on the `full-ci` label, a core CI or runner file edit, more than sixty selected portable tests, or a modeled `tests-pr-changed` wall clock (`bin/fm-test-run.sh --modeled-lane-ms`) above 2100000 ms, which keeps 25 minutes of headroom under the 60-minute cap.
 That model packs the proven-isolated phase and each concurrent-safe family phase longest-first into `portable_parallel_effective_jobs` bins, as the automatic `--changed` scheduler runs them one phase after another, and adds the serial weight of every script that cannot run concurrently.

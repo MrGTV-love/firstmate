@@ -23,7 +23,7 @@ test_checked_out_manifests_pass_coverage() {
 }
 
 test_parallel_hint_contracts_fail_closed() {
-  local tmp repo name out first
+  local tmp repo name out first unhinted
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-parallel-contract.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
@@ -57,7 +57,17 @@ test_parallel_hint_contracts_fail_closed() {
   fi
   assert_contains "$out" "more than 5%" "imbalance refusal must explain why"
 
-  pass "the coverage guard refuses unhinted or unbalanced portable parallel lanes"
+  awk -F '\t' 'BEGIN { OFS = "\t" } $1 == "portable-serial" { $3 = 1 } { print }' \
+    "$ROOT/tests/manifests/weight-hints.tsv" >"$repo/tests/manifests/weight-hints.tsv"
+  out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1) \
+    || fail "the serial comparison baseline must pass --check-coverage: $out"
+  unhinted=$(printf '%s\n' "$out" | sed -n 's/.* serial_unhinted=\([0-9][0-9]*\).*/\1/p')
+  : >"$repo/tests/fm-zz-unmeasured-serial.test.sh"
+  out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1) \
+    || fail "a new unmeasured serial test must still pass --check-coverage: $out"
+  assert_contains "$out" "serial_unhinted=$((unhinted + 1)) " "the new serial test must be admitted as unmeasured"
+
+  pass "the coverage guard refuses unhinted or unbalanced portable parallel lanes and admits a new unmeasured serial test"
 }
 
 test_manifest_validation_fails_closed() {
