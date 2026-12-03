@@ -269,14 +269,9 @@
 #   root Firstmate home's state directory before slot allocation and holds it through
 #   task metadata publication. Teardown holds that same lock while proving and
 #   returning a slot, so allocation cannot reuse a slot before its owner record
-#   is published. Under that same lock it writes the slot's owner claim, which is
-#   what lets teardown leave a slot reassigned since untouched; bin/fm-wake-lib.sh
-#   owns the claim and bin/fm-teardown.sh owns what it protects. A slot that
-#   cannot be claimed refuses the spawn rather than launching a worker whose slot
-#   could later be released out from under its successor. A spawn that aborts
-#   while it still holds the allocation lock drops its own claim; an abort after
-#   metadata publication has released that lock leaves the claim in place, and
-#   the next spawn's claim replaces it.
+#   is published. The slot's owner claim is the `<canonical-home>:<task>`
+#   lease_holder that acquisition records under that lock; bin/fm_copy_custody.py
+#   owns it. A pool slot whose lease cannot be proved refuses the spawn.
 #   Before it queues for that lock, a fresh spawn discovers origin's default
 #   branch and fetches its tip, so no network call runs inside project custody.
 #   The tip lands in a ref private to this spawn process
@@ -532,10 +527,13 @@
 #   fm_copy_custody.py acquires and validates non-Orca copies programmatically
 #   through `treehouse get --lease` before creating the task endpoint pane,
 #   closing an unlaunched fresh endpoint if post-acquisition validation refuses.
+#   A fresh local-only ship without --base-branch defers that move until its
+#   endpoint exists.
 #   A pre-launch refusal of a fresh Treehouse-backed spawn closes only the
-#   endpoint created by this attempt, ending its get process lease even if
-#   allocation completes after the isolation deadline. Relaunches and adopted
-#   endpoints are untouched.
+#   endpoint created by this attempt. Its slot lease is returned, never forced,
+#   only when that closure is confirmed, the copy is clean, no task record was
+#   published and no provisioning ran or partially refused; otherwise the lease
+#   stays. Relaunches and adopted endpoints are untouched.
 #   That placement is proven only at launch. Every ship or scout pane therefore
 #   also receives `export FM_TASK_ID=<task-id>` before the launch command, on
 #   the same channel as GOTMPDIR, and bin/fm-test-run.sh refuses to execute the
@@ -561,9 +559,10 @@
 #   files silently), no index flag (assume-unchanged, skip-worktree) on any tracked file or
 #   inside any initialized submodule, and HEAD an ancestor of the target. Any doubt, an
 #   unreadable input included, is a doubt. A doubt that is a KNOWN state (dirty, a holder, an ignored
-#   file in the way, HEAD not an ancestor, a stale submodule) skips the copy: this spawn writes nothing to it, and
-#   it is leased durably in place (`treehouse lease --path`, holder firstmate-skipped:<home_id>:<task>,
-#   because Treehouse resets an unleased slot), recorded in $DATA/<task>/skipped-copies.tsv with the
+#   file in the way, HEAD not an ancestor, a stale submodule) skips the copy: this spawn writes nothing to it,
+#   it stays durably leased (the lease `treehouse get --lease` took; a copy outside a pool is leased
+#   with `treehouse lease --path` as firstmate-skipped:<home>:<task>),
+#   it is recorded in $DATA/<task>/skipped-copies.tsv with the
 #   row read back, and another copy is acquired cleanly.
 #   A copy the pool hands out that already carries another holder's lease (an ordinary lease of another holder or
 #   Treehouse's recovered lease), shown by one consistent row of Treehouse's pool state read before anything is written, is
@@ -577,8 +576,8 @@
 #   `treehouse lease --recover`. Each passed-over copy is a distinct copy the acquisition never accepts again,
 #   so the loop ends by the skip limit or by the copies the pool has, with the refusal naming each copy.
 #   A pool state that cannot be read as exactly one consistent row for the copy (unreadable, a duplicate row by name or by
-#   physical path, a conflicting entry, a lease that is this task's own) refuses the whole spawn at that point;
-#   only a copy whose one row is positively unleased goes on to the idle proof.
+#   physical path, a conflicting entry, no lease for this task's holder) refuses the whole spawn at that point;
+#   only a pool copy whose one row is leased to this task's holder goes on to the idle proof.
 #   A doubt that is an UNKNOWN (could not tell), a record that cannot be written and read back, or a path that
 #   cannot be resolved refuses the whole spawn: the copy is leased where it stands and nothing is launched.
 #   After the move a second snapshot is compared with the first. The copy's own refs (HEAD, the

@@ -906,7 +906,7 @@ The task's Treehouse project lock is held from the worker stop to the destroy.
 The finished-session check is asked again once that lock is held, right before the worker is stopped.
 A worker that was steered or became busy since the first answer backs off, and nothing is stopped, signalled, or destroyed.
 The proof that is repeated while that lock and the task control lock are held makes no fetch and reuses the remote refs fetched before them, so a hung remote never holds either lock.
-The slot's lease holder is read again right before the signal: a slot whose `treehouse-state.json` `lease_holder` names another home or task, or whose claim cannot be read or fails strict parsing, stays untouched.
+The slot's lease holder is read again right before the signal: a slot whose `treehouse-state.json` `lease_holder` names another home or task, or whose claim or lease state cannot be read or fails strict parsing, stays untouched.
 Then each nested copy that the project's `.gitignore` does not cover, already proved on its own, is removed: `treehouse destroy` counts its untracked directory as dirt and refuses the slot, and the pane's `treehouse get` would stop at its "uncommitted changes" prompt when its idle shell ends.
 An independent clone goes with its directory and a linked worktree with a plain `git worktree remove`, never forced; a linked worktree that git refuses to remove, such as a locked one, or any nested copy that does not go, keeps the copy with one wake.
 When every proof holds, the fallback runs `treehouse destroy <copy> --include-leased --yes`, the call the reaper makes, and then runs teardown again so it can finish the task's records.
@@ -5343,6 +5343,8 @@ FM_FLEET_SYNC_BOOTSTRAP_TIMEOUT=     # optional seconds allowed for bootstrap's 
 FM_FLEET_PRUNE=1        # set to 0 to skip pruning local branches whose upstream is gone
 FM_PROJECT_LOCK_SERVICE_SECS=     # optional idle-progress allowance override, not holder age; bin/fm-project-lock-lib.sh owns default sizing and the 30-minute telemetry-uncertainty extreme
 FM_PROJECT_LOCK_POLL_SECS=        # optional project-lock sampling cadence override (positive seconds, decimals allowed); bin/fm-project-lock-lib.sh owns the default and holder progress messages
+FM_TREEHOUSE_GET_TIMEOUT=120   # wall-clock seconds bin/fm_copy_custody.py allows each `treehouse get --lease` call, and each governed slot provisioner run during fresh acquisition, relaunch or provision-slot; nonpositive or invalid values use 120
+FM_POOL_SKIP_MAX=12   # copies one acquisition may take from the pool, skipped ones included, before it refuses
 FM_STALE_WORKTREE_LOCK_AGE_SECS=30       # min mtime age before fm-teardown.sh treats a leftover worktree git index.lock as provably stale
 FM_TREEHOUSE_RETURN_LOCK_RETRIES=3        # retries after a treehouse return fails on the transient git index.lock signature
 FM_TREEHOUSE_RETURN_LOCK_RETRY_WAIT_SECS=1 # seconds fm-teardown.sh waits before each retry after that signature
