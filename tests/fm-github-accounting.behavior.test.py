@@ -730,7 +730,7 @@ print(blocked==[True], sys.stderr is original)
         self.assertLessEqual(len(kept), 64 * 1024)
         self.assertIn(b"direct-during-trim\n", kept)
         self.assertIn(b"proxied-during-trim\n", kept)
-        self.assertEqual(sorted(path.name for path in log.parent.glob("owner.log*")), ["owner.log"])
+        self.assertEqual(sorted(path.name for path in log.parent.glob("*owner.log*")), ["owner.log"])
 
     def test_malformed_quota_is_unavailable_not_zero(self):
         self.tool("gh-axi", "printf 'api_response:\\n  body: used=null reset=null limit=5000 remaining=0\\n'\n")

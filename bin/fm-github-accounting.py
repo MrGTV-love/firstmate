@@ -283,7 +283,7 @@ def bound_owner_log(root):
             return
         if not stat.S_ISREG(st.st_mode):
             raise RuntimeError("unsafe observer state file")
-        old = os.open(log_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        old = os.open(log_path, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
             opened = os.fstat(old)
             if not stat.S_ISREG(opened.st_mode):
@@ -291,11 +291,12 @@ def bound_owner_log(root):
             cut = opened.st_size
             if cut <= LOG_LIMIT:
                 return
-            new, temporary = tempfile.mkstemp(prefix="owner.log.", dir=root)
+            temporary = root / f".owner.log.{uuid.uuid4().hex}"
+            new = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_APPEND | os.O_NOFOLLOW, 0o600)
             try:
-                fcntl.fcntl(new, fcntl.F_SETFL, os.O_APPEND)
                 write_all(new, os.pread(old, LOG_LIMIT // 2, cut - LOG_LIMIT // 2))
-                if not stat.S_ISREG(os.lstat(log_path).st_mode):
+                current = os.lstat(log_path)
+                if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
                     raise RuntimeError("unsafe observer state file")
                 stderr_linked = same_open_file(2, opened)
                 os.replace(temporary, log_path)
@@ -306,7 +307,7 @@ def bound_owner_log(root):
                     cut += len(late)
             finally:
                 os.close(new)
-                Path(temporary).unlink(missing_ok=True)
+                temporary.unlink(missing_ok=True)
         finally:
             os.close(old)
 
