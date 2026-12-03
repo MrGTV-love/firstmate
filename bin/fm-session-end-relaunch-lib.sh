@@ -215,6 +215,7 @@ fm_session_end_pointer_digest() {  # <project> <copy> <pointer>
   local status
   case "$3" in
     slot_custody:*)
+      # shellcheck source=/dev/null
       status=$( ( . "$_FM_SESSION_END_DIR/fm-slot-provision-lib.sh"; fm_slot_custody_status "$1" "$2" ) 2>/dev/null) || { printf 'custody-status-unavailable\n'; return 0; }
       printf '%s' "$status" | python3 -I -c 'import json, sys
 try:
