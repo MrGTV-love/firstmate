@@ -1,0 +1,11 @@
+{"state": "running", "pid": 70275, "run_id": "6a3032449223405ebb252f206487d0e4", "started_at": 1796261225.3100312, "code_sha256": "29c915e5680edcafbc738bfa084a4f236fc0f3bf85c069ba0ce96a39be703d13"}
+{"state": "running", "pid": 70275, "run_id": "6a3032449223405ebb252f206487d0e4", "started_at": 1796261225.3100312, "code_sha256": "29c915e5680edcafbc738bfa084a4f236fc0f3bf85c069ba0ce96a39be703d13"}
+{"state": "stopped"}
+total 96
+drwx------@ 7 charlesabrooker  staff    224 Dec  2 19:27 .
+drwx------@ 3 charlesabrooker  staff     96 Dec  2 19:27 ..
+-rw-------@ 1 charlesabrooker  staff  40960 Dec  2 19:27 observations.sqlite
+-rw-------@ 1 charlesabrooker  staff    197 Dec  2 19:27 owner.lock
+-rw-------@ 1 charlesabrooker  staff      0 Dec  2 19:27 owner.log
+-rw-------@ 1 charlesabrooker  staff      0 Dec  2 19:27 start.lock
+-rw-------@ 1 charlesabrooker  staff     32 Dec  2 19:27 stop
