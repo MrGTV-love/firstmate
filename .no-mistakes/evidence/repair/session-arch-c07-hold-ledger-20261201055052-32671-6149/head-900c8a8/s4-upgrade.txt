@@ -1,0 +1,157 @@
+$ [base e7d7dbe] fm-captain-hold.sh hold u1 --title Legacy open --reason Ship (phase A)?; "quoted" --boundary spend --if-no stop --recommendation yes, go
+u1
+  [exit 0]
+$ [base e7d7dbe] fm-captain-hold.sh hold u2 --title Legacy answered --reason q2? --boundary spend --if-no stop --origin sc1
+u2
+  [exit 0]
+$ [base e7d7dbe] fm-captain-hold.sh answer u2 --decision-file olddec
+answered: u2
+  [exit 0]
+$ [base e7d7dbe] fm-captain-hold.sh hold u3 --title Legacy frozen --reason freeze? --boundary destructive --if-no keep
+u3
+  [exit 0]
+$ [base e7d7dbe] fm-captain-hold.sh freeze u3 --project demo
+u3
+  [exit 0]
+$ [base e7d7dbe] fm-captain-hold.sh hold u4 --title Legacy archived --reason q4? --boundary spend --if-no stop --origin sc2
+u4
+  [exit 0]
+$ [base e7d7dbe] fm-captain-hold.sh answer u4 --decision-file olddec
+answered: u4
+  [exit 0]
+u4 rows in done-archive: 1
+ledger before upgrade: absent
+== HEAD ==
+$ bin/fm-tasks-axi.sh list --fields hold_kind,hold_reason --state queued
+count: 2
+tasks[2]{id,state,kind,repo,title,hold_kind,hold_reason}:
+  u1,queued,captain,firstmate,Legacy open,captain,"Ship (phase A)?; \"quoted\""
+  u3,queued,captain,firstmate,Legacy frozen,captain,"freeze?"
+help[1]:
+  - Run `tasks-axi show <id>` for full notes on a task
+  [exit 0]
+$ bin/fm-captain-hold.sh open u1
+  [exit 0]
+$ bin/fm-captain-hold.sh query --view holds
+{
+  "holds": [
+    {
+      "active": true,
+      "body_lines": [
+        "Captain hold set: 2026-12-03T06:02:18Z",
+        "Captain hold boundary: spend",
+        "Captain hold if-no: \"stop\"",
+        "Captain hold recommendation: \"yes, go\""
+      ],
+      "captain_actionable": true,
+      "card_fields": {
+        "boundary": "spend",
+        "if_no": "stop",
+        "origin": "",
+        "reason": "Ship (phase A)?; \"quoted\"",
+        "recommendation": "yes, go",
+        "task_id": "u1",
+        "title": "Legacy open"
+      },
+      "category": "spend",
+      "frozen_project": null,
+      "historical_deliverables": [],
+      "hold_age_days": 0,
+      "hold_bucket": "live",
+      "hold_kind": "captain",
+      "hold_set": "2026-12-03T06:02:18Z",
+      "if_no": "stop",
+      "kind": "captain",
+      "origin": null,
+      "owner": "unrecorded",
+      "reason": "Ship (phase A)?; \"quoted\"",
+      "recommendation": "yes, go",
+      "reconcile_notes": [],
+      "repo": "firstmate",
+      "resolutions": [],
+      "retained_deliverable": null,
+      "state": "queued",
+      "task_id": "u1",
+      "title": "Legacy open",
+      "unresolved_blocker_ids": [],
+      "until": null
+    },
+    {
+      "active": true,
+      "body_lines": [
+        "Captain hold set: 2026-12-03T06:02:28Z",
+        "Captain hold boundary: destructive",
+        "Captain hold if-no: \"keep\"",
+        "Captain hold freezes project: demo"
+      ],
+      "captain_actionable": true,
+      "card_fields": {
+        "boundary": "destructive",
+        "if_no": "keep",
+        "origin": "",
+        "reason": "freeze?",
+        "recommendation": "",
+        "task_id": "u3",
+        "title": "Legacy frozen"
+      },
+      "category": "destructive",
+      "frozen_project": "demo",
+      "historical_deliverables": [],
+      "hold_age_days": 0,
+      "hold_bucket": "live",
+      "hold_kind": "captain",
+      "hold_set": "2026-12-03T06:02:28Z",
+      "if_no": "keep",
+      "kind": "captain",
+      "origin": null,
+      "owner": "unrecorded",
+      "reason": "freeze?",
+      "recommendation": null,
+      "reconcile_notes": [],
+      "repo": "firstmate",
+      "resolutions": [],
+      "retained_deliverable": null,
+      "state": "queued",
+      "task_id": "u3",
+      "title": "Legacy frozen",
+      "unresolved_blocker_ids": [],
+      "until": null
+    }
+  ],
+  "schema": "fm-hold-query.v1",
+  "view": "holds"
+}
+  [exit 0]
+$ bin/fm-captain-hold.sh frozen work1
+u3
+  [exit 0]
+$ bin/fm-captain-hold.sh open u2
+  [exit 1]
+$ bin/fm-captain-hold.sh complete sc1 u2
+complete: sc1 captain-call inventory reviewed (u2) [answered and archived: u2]
+  [exit 0]
+$ bin/fm-captain-hold.sh complete sc2 u4
+complete: sc2 captain-call inventory reviewed (u4) [answered and archived: u4]
+  [exit 0]
+$ bin/fm-captain-hold.sh answer u2 --decision-file olddec
+fm-captain-hold: captain-held task u2 is absent from this home's configured backlog (data directory /Users/charlesabrooker/tmp/fm-lab.4D7ocO/data)
+  [exit 1]
+$ bin/fm-captain-hold.sh answer u2 --decision-file dec
+fm-captain-hold: captain-held task u2 is absent from this home's configured backlog (data directory /Users/charlesabrooker/tmp/fm-lab.4D7ocO/data)
+  [exit 1]
+$ bin/fm-captain-hold.sh answer u1 --decision-file dec
+answered: u1
+  [exit 0]
+$ bin/fm-captain-hold.sh open u1
+  [exit 1]
+$ bin/fm-captain-hold.sh answer u3 --decision-file dec
+answered: u3
+  [exit 0]
+$ bin/fm-captain-hold.sh frozen work1
+  [exit 1]
+ledger: mode 600
+{"id":"u1","active":false,"origin":null,"reason":"Ship (phase A)?; \"quoted\"","modes":["answered"]}
+{"id":"u2","active":false,"origin":"sc1","reason":"q2?","modes":["answered"]}
+{"id":"u3","active":false,"origin":null,"reason":"freeze?","modes":["answered"]}
+{"id":"u4","active":false,"origin":"sc2","reason":"q4?","modes":["answered"]}
+{"answer":"yes, go","at":"2026-12-03T06:02:50.276114Z","hold_id":"u1","hours_open":0.01,"kind":"delay"}

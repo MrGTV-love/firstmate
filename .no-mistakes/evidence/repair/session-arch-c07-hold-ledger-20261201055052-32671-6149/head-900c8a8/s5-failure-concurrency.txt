@@ -1,0 +1,50 @@
+bin/fm-hold-reason-lib.sh present: no; delegator lines:       10
+== corrupt / unreadable / symlinked ledger fails closed ==
+$ bin/fm-captain-hold.sh hold z1 --title T z1 --reason q-z1? --boundary spend --if-no wait
+z1
+  [exit 0]
+$ bin/fm-captain-hold.sh open z1
+fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-lab.fq1D0z/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+  [exit 2]
+$ bin/fm-captain-hold.sh query --view holds
+fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-lab.fq1D0z/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+  [exit 2]
+$ bin/fm-captain-hold.sh answer z1 --decision-file dec
+fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-lab.fq1D0z/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+  [exit 2]
+$ bin/fm-captain-hold.sh hold z2 --title T z2 --reason q-z2? --boundary spend --if-no wait
+fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-lab.fq1D0z/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+  [exit 2]
+-- snapshot with corrupt ledger
+  [exit 1] fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-lab.fq1D0z/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+fm-fleet-sna
+$ bin/fm-captain-hold.sh open z1
+  [exit 0]
+$ bin/fm-captain-hold.sh open z1
+fm-captain-hold: hold ledger cannot be read: /Users/charlesabrooker/tmp/fm-lab.fq1D0z/data/hold-ledger.json: [Errno 13] Permission denied: '/Users/charlesabrooker/tmp/fm-lab.fq1D0z/data/hold-ledger.json'
+  [exit 2]
+$ bin/fm-captain-hold.sh open z1
+fm-captain-hold: hold ledger is unsafe: /Users/charlesabrooker/tmp/fm-lab.fq1D0z/data/hold-ledger.json
+  [exit 2]
+$ bin/fm-captain-hold.sh answer z1 --decision-file dec
+fm-captain-hold: hold ledger is unsafe: /Users/charlesabrooker/tmp/fm-lab.fq1D0z/data/hold-ledger.json
+  [exit 2]
+$ bin/fm-captain-hold.sh open z1
+  [exit 0]
+== wrong schema version ==
+$ bin/fm-captain-hold.sh open z1
+fm-captain-hold: hold ledger has incompatible schema at /Users/charlesabrooker/tmp/fm-lab.fq1D0z/data/hold-ledger.json
+  [exit 2]
+== concurrency: 12 parallel holds then 12 parallel answers ==
+entries: 13 (expect 13: z1+p1..p12 ; z2 refused? see above) valid-json: yes  active: 13
+still active: 1; answered p*: 12
+0
+== same-task concurrent answers: one resolution recorded ==
+$ bin/fm-captain-hold.sh hold race --title T race --reason q-race? --boundary spend --if-no wait
+race
+  [exit 0]
+{"active":false,"n":1}
+== atomic write: no temp litter, lock files ==
+.hold-ledger.lock
+hold-ledger.json
+hold-ledger.json.bak

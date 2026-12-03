@@ -1,0 +1,50 @@
+== D. release keeps the work item; authored body indentation survives ==
+$ bin/fm-captain-hold.sh hold w1 --reason q-w1? --boundary spend --if-no wait
+w1
+  [exit 0]
+$ bin/fm-captain-hold.sh answer w1 --decision-file dec --release
+released: w1
+  [exit 0]
+$ bin/fm-captain-hold.sh open w1
+  [exit 1]
+task:
+  id: w1
+  title: Work item
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: demo
+  priority: "-"
+  created: 2026-12-03
+  closed: "-"
+  deps: none
+  links: none
+  body: "<!-- fm-hold-ledger:begin -->\nHold set: 2026-12-03T06:01:57Z\nDecision owner: captain\nBoundary: spend\nIf no: wait\n\nq-w1?\n\nResolution recorded by fm-captain-hold.\nResolution mode: released\nResolves hold set: 2026-12-03T06:01:57Z\nResolved at: 2026-12-03T06:01:59Z\n\ncontinue\n<!-- fm-hold-ledger:end -->\n\n    indented code block\nplain note"
+== F. live worker: reconcile close refuses, keyed auto answer releases ==
+$ bin/fm-captain-hold.sh hold live1 --reason q-live1? --boundary spend --if-no wait
+live1
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile close live1 --verified-outcome moot --evidence-file ev
+fm-captain-hold: task live1 still owns unfinished work; use answer --release with the captain's words rather than completing it
+  [exit 1]
+$ fm-captain-hold.sh answers --any-origin --source chat < "live1<TAB>go ahead"
+closed: live1
+answers: closed=1 skipped=0
+  [exit 0]
+  state: queued
+  held: no
+== G. dependents unblocked on answer ==
+$ bin/fm-captain-hold.sh hold gate1 --title T gate1 --reason q? --boundary spend --if-no wait
+gate1
+  [exit 0]
+$ bin/fm-captain-hold.sh answer gate1 --decision-file dec
+unblocked: dep1 no longer waits on gate1; no stored blocked-by edge remains
+answered: gate1
+  [exit 0]
+  blocked: no
+  blocked_by: none

@@ -1,0 +1,188 @@
+== A. keyed answers via bound source ==
+$ bin/fm-captain-hold.sh hold k1 --title T k1 --reason q-k1? --boundary spend --if-no wait
+k1
+  [exit 0]
+$ bin/fm-captain-hold.sh hold k2 --title T k2 --reason q-k2? --boundary spend --if-no wait
+k2
+  [exit 0]
+$ bin/fm-captain-hold.sh hold k3 --title T k3 --reason q-k3? --boundary spend --if-no wait
+k3
+  [exit 0]
+$ bin/fm-captain-hold.sh hold k4 --title T k4 --reason q-k4? --boundary spend --if-no wait
+k4
+  [exit 0]
+$ bin/fm-captain-hold.sh bind board-1
+bound: board-1 -> (any)
+  [exit 0]
+$ bin/fm-captain-hold.sh binding board-1
+(any)
+  [exit 0]
+$ bin/fm-captain-hold.sh open-bound board-1 k1
+  [exit 0]
+$ bin/fm-captain-hold.sh open-bound board-1 missing-key
+fm-captain-hold: captain-held task missing-key is absent
+  [exit 2]
+k1	approve	Approve
+k2	reconcile	Re-check
+k3	go	Go	bogus
+zz	x	y
+k4	fine	Fine	release
+$ fm-captain-hold.sh answers --any-origin --source "test board" < keys
+closed: k1
+refused: k2 (reconcile requests require a bound captured source)
+skipped: k3 (unknown close mode bogus)
+skipped: zz (no captain-held task with that id)
+closed: k4
+answers: closed=2 skipped=3
+  [exit 1]
+$ bin/fm-captain-hold.sh open k1
+  [exit 1]
+$ bin/fm-captain-hold.sh open k2
+  [exit 0]
+$ bin/fm-captain-hold.sh open k3
+  [exit 0]
+$ bin/fm-captain-hold.sh open k4
+  [exit 1]
+$ bin/fm-captain-hold.sh open-bound board-1 k1
+  [exit 1]
+$ bin/fm-captain-hold.sh unbind board-1
+unbound: board-1
+  [exit 0]
+$ bin/fm-captain-hold.sh binding board-1
+  [exit 1]
+== B. board reconcile request -> note -> close ==
+$ bin/fm-captain-hold.sh bind board-2
+bound: board-2 -> (any)
+  [exit 0]
+$ reconcile-requests <<< k2
+reconcile: k2
+reconcile-requests: created=1 skipped=0
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile list
+k2	requested=2026-12-03T06:01:16Z	source=board two
+reconcile-requests: 1
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile note k2 --note-file ev
+still-open: k2
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile list
+reconcile-requests: 0
+  [exit 0]
+$ reconcile-requests <<< k2
+reconcile: k2
+reconcile-requests: created=1 skipped=0
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile close k3 --evidence-file ev
+fm-captain-hold: task k3 has no pending board-created reconcile request; verify the recorded answers or moot premise and supply --verified-outcome answered|moot
+  [exit 1]
+$ bin/fm-captain-hold.sh reconcile close k2 --evidence-file ev
+reconciled: k2
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile list
+reconcile-requests: 0
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile close k2 --evidence-file ev
+fm-captain-hold: task k2 has no pending board-created reconcile request; verify the recorded answers or moot premise and supply --verified-outcome answered|moot
+  [exit 1]
+$ bin/fm-captain-hold.sh open k2
+  [exit 1]
+-- invalid request record must not be hidden
+k3.request
+$ bin/fm-captain-hold.sh reconcile list
+k3	invalid=reconcile request has an incompatible schema: /Users/charlesabrooker/tmp/fm-lab.N38I5n/state/reconcile-requests/k3.request
+reconcile-requests: 1
+  [exit 1]
+== C. close-key ==
+$ bin/fm-captain-hold.sh reconcile close-key own1 --key api-shape --verified-outcome moot --evidence-file ev
+reconciled-key: own1 api-shape
+evidence: /Users/charlesabrooker/tmp/fm-lab.N38I5n/state/reconcile-evidence/own1/api-shape-d9a3bd5ea944069577a1a34d7c101f68d90dd69802d9efceab43d064261b9d08.txt
+  [exit 0]
+needs-decision [key=api-shape]: pick a shape
+resolved [key=api-shape] [at=1796277682]: reconciled: outcome=moot evidence-sha256=d9a3bd5ea944069577a1a34d7c101f68d90dd69802d9efceab43d064261b9d08
+api-shape-d9a3bd5ea944069577a1a34d7c101f68d90dd69802d9efceab43d064261b9d08.opening
+api-shape-d9a3bd5ea944069577a1a34d7c101f68d90dd69802d9efceab43d064261b9d08.txt
+== D. withdraw --ruling ==
+$ bin/fm-captain-hold.sh hold moot --title T moot --reason q-moot? --boundary spend --if-no wait
+moot
+  [exit 0]
+$ bin/fm-captain-hold.sh hold rule-good --title T rule-good --reason captain: rule on moot? --boundary spend --if-no wait
+rule-good
+  [exit 0]
+$ bin/fm-captain-hold.sh hold unrelated --title T unrelated --reason q-unrelated? --boundary spend --if-no wait
+unrelated
+  [exit 0]
+$ bin/fm-captain-hold.sh answer unrelated --decision-file dec
+answered: unrelated
+  [exit 0]
+$ bin/fm-captain-hold.sh answer rule-good --decision-file rd
+answered: rule-good
+  [exit 0]
+$ bin/fm-captain-hold.sh withdraw moot --evidence-file ev --ruling nonexist
+fm-captain-hold: nonexist is not a recorded captain ruling in this home (a closed captain call carrying the captain's words); refusing to withdraw moot
+  [exit 1]
+$ bin/fm-captain-hold.sh withdraw moot --evidence-file ev --ruling unrelated
+fm-captain-hold: ruling unrelated does not name moot in its title, its hold reason, or its recorded captain answer, so nothing shows the captain ruled on this hold; origin and owner lines, and a name written only at withdraw time, never count; refusing to withdraw moot
+  [exit 1]
+$ bin/fm-captain-hold.sh withdraw moot --evidence-file ev --ruling rule-good
+withdrawn: moot
+  [exit 0]
+$ bin/fm-captain-hold.sh withdraw moot --evidence-file ev --ruling rule-good
+withdrawn: moot
+  [exit 0]
+$ bin/fm-captain-hold.sh open moot
+  [exit 1]
+[{"answered_by":null,"delay_event":null,"digest":"51f0462b7e153f04e8e5461b26596048a2e2ffd8b0891acbd7e6a2077504cf76","filed_owner":"captain","mode":"withdrawn","occurrence":1,"resolved_at":"2026-12-03T06:01:32Z","resolves_hold_set":"2026-12-03T06:01:22Z","ruling_id":"rule-good","run_role":"main","text":"no choice remains; verified elsewhere","verified_outcome":null}]
+== E. origin attestation ==
+$ bin/fm-captain-hold.sh verify s1
+fm-captain-hold: origin s1 has no completed captain-call inventory
+  [exit 1]
+$ bin/fm-captain-hold.sh hold o1 --title T o1 --reason o? --boundary spend --if-no wait --origin s1
+o1
+  [exit 0]
+$ bin/fm-captain-hold.sh complete s1 s1
+fm-captain-hold: origin s1 cannot be its own captain-call inventory entry; hold a separate captain task for the call and list that task
+  [exit 1]
+$ bin/fm-captain-hold.sh complete s1 --none
+complete: s1 captain-call inventory reviewed
+  [exit 0]
+$ bin/fm-captain-hold.sh complete s1 o1
+complete: s1 captain-call inventory reviewed (o1)
+  [exit 0]
+$ bin/fm-captain-hold.sh verify s1
+verified: s1 captain-call inventory
+  [exit 0]
+decisions_reviewed=1
+decision_keys=o1
+$ bin/fm-captain-hold.sh complete s2 --none
+fm-captain-hold: origin s2 still has open captain decisions in its status stream; hold a captain task for what remains, or answer them, before attesting --none
+  [exit 1]
+$ bin/fm-captain-hold.sh hold o2 --title T o2 --reason o? --boundary spend --if-no wait --origin s2
+o2
+  [exit 0]
+-- close outside the wrapper must not attest
+ok: done o2 -> Done
+help[1]:
+  - Run `tasks-axi ready --file=data/backlog.md` to dispatch work unblocked by this
+$ bin/fm-captain-hold.sh complete s2 o2
+fm-captain-hold: captain-held task o2 is closed without a recorded captain answer
+  [exit 1]
+$ bin/fm-captain-hold.sh complete s1 o2
+fm-captain-hold: captain-held task o2 is closed without a recorded captain answer
+  [exit 1]
+$ bin/fm-captain-hold.sh answer o2 --decision-file dec
+repaired: o2
+  [exit 0]
+$ bin/fm-captain-hold.sh complete s2 o2
+complete: s2 captain-call inventory reviewed (o2)
+  [exit 0]
+needs-decision [key=choose-a]: pick A or B
+captain-held [key=choose-a] [at=1796277703]: tracked by o2
+$ bin/fm-captain-hold.sh verify s2
+verified: s2 captain-call inventory
+  [exit 0]
+-- archived answered call still attests
+94
+1
+$ bin/fm-captain-hold.sh verify s2
+verified: s2 captain-call inventory
+  [exit 0]

@@ -1,0 +1,261 @@
+== upgrade: state created by base e7d7dbe39 script, now read by target script ==
+$ bin/fm-captain-hold.sh open leg-open --identity
+2026-12-03T02:50:00Z#0
+  [exit 0]
+$ bin/fm-captain-hold.sh open leg-ans
+  [exit 1]
+$ bin/fm-captain-hold.sh open leg-rel
+  [exit 1]
+$ bin/fm-captain-hold.sh query --view holds
+{
+  "holds": [
+    {
+      "active": true,
+      "body_lines": [
+        "Captain hold set: 2026-12-03T02:50:00Z",
+        "Decision owner: captain",
+        "Captain hold boundary: irreversible",
+        "Captain hold if-no: \"Pause\""
+      ],
+      "captain_actionable": true,
+      "card_fields": {
+        "boundary": "irreversible",
+        "if_no": "Pause",
+        "origin": "",
+        "reason": "Ship v1 (blue) now? long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-\nsecond line",
+        "recommendation": "",
+        "task_id": "leg-open",
+        "title": "Legacy open call"
+      },
+      "category": "irreversible",
+      "frozen_project": null,
+      "historical_deliverables": [],
+      "hold_age_days": 0,
+      "hold_bucket": "live",
+      "hold_kind": "captain",
+      "hold_set": "2026-12-03T02:50:00Z",
+      "if_no": "Pause",
+      "kind": "captain",
+      "origin": null,
+      "owner": "captain",
+      "reason": "Ship v1 (blue) now? long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-\nsecond line",
+      "recommendation": null,
+      "reconcile_notes": [],
+      "repo": "firstmate",
+      "resolutions": [],
+      "retained_deliverable": null,
+      "state": "queued",
+      "task_id": "leg-open",
+      "title": "Legacy open call",
+      "unresolved_blocker_ids": [],
+      "until": null
+    },
+    {
+      "active": false,
+      "body_lines": [
+        "Resolution recorded by fm-captain-hold.",
+        "Decision digest: aa4c208bc803a12a8833e2d007ce82c9fe466d689e4bfd6ffe05d3f0ee95a205",
+        "Resolution mode: answered",
+        "Resolves hold set: 2026-12-03T02:50:05Z",
+        "Resolved at: 2026-12-03T02:50:15Z",
+        "Answered by: main",
+        "",
+        "Captain decision:",
+        "vendor A",
+        "",
+        "Captain hold origin: scout-old",
+        "Captain hold boundary: spend",
+        "Captain hold if-no: \"Wait\"",
+        "",
+        "Origin: scout-old"
+      ],
+      "captain_actionable": false,
+      "card_fields": {
+        "boundary": "",
+        "if_no": "",
+        "origin": "scout-old",
+        "reason": "Pick vendor",
+        "recommendation": "",
+        "task_id": "leg-ans",
+        "title": "Legacy answered"
+      },
+      "category": null,
+      "frozen_project": null,
+      "historical_deliverables": [],
+      "hold_age_days": null,
+      "hold_bucket": null,
+      "hold_kind": "captain",
+      "hold_set": null,
+      "if_no": null,
+      "kind": "captain",
+      "origin": "scout-old",
+      "owner": "unrecorded",
+      "reason": "Pick vendor",
+      "recommendation": null,
+      "reconcile_notes": [],
+      "repo": "firstmate",
+      "resolutions": [
+        {
+          "answered_by": "main",
+          "delay_event": null,
+          "digest": "aa4c208bc803a12a8833e2d007ce82c9fe466d689e4bfd6ffe05d3f0ee95a205",
+          "filed_owner": null,
+          "mode": "answered",
+          "occurrence": 1,
+          "resolved_at": "2026-12-03T02:50:15Z",
+          "resolves_hold_set": "2026-12-03T02:50:05Z",
+          "ruling_id": null,
+          "run_role": null,
+          "text": "vendor A",
+          "verified_outcome": null
+        }
+      ],
+      "retained_deliverable": null,
+      "state": "done",
+      "task_id": "leg-ans",
+      "title": "Legacy answered",
+      "unresolved_blocker_ids": [],
+      "until": null
+    }
+  ],
+  "schema": "fm-hold-query.v1",
+  "view": "holds"
+}
+  [exit 0]
+$ bin/fm-tasks-axi.sh show leg-open
+task:
+  id: leg-open
+  title: Legacy open call
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: yes
+  hold_reason: "Ship v1 (blue) now? long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-\nsecond line"
+  hold_kind: captain
+  hold_until: "-"
+  kind: captain
+  repo: firstmate
+  priority: "-"
+  created: 2026-12-02
+  closed: "-"
+  deps: none
+  links: none
+  body: "Captain hold set: 2026-12-03T02:50:00Z\nDecision owner: captain\nCaptain hold boundary: irreversible\nCaptain hold if-no: \"Pause\""
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile list
+leg-open	requested=2026-12-03T02:50:31Z	source=old board; captain note: please recheck
+reconcile-requests: 1
+  [exit 0]
+$ bin/fm-captain-hold.sh binding legsrc
+(any)
+  [exit 0]
+$ bin/fm-captain-hold.sh answer leg-ans --decision-file /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/dec-a.txt
+answered: leg-ans
+  [exit 0]
+$ bin/fm-captain-hold.sh answer leg-ans --decision-file /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/dec-b.txt
+fm-captain-hold: captain-held task leg-ans records a different captain decision
+  [exit 1]
+$ bin/fm-captain-hold.sh answer leg-rel --decision-file /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/dec-a.txt --release
+released: leg-rel
+  [exit 0]
+$ bin/fm-captain-hold.sh verify scout-old
+fm-captain-hold: origin metadata is absent: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/home/state/scout-old.meta
+  [exit 1]
+$ bin/fm-captain-hold.sh complete scout-old leg-ans
+complete: scout-old captain-call inventory reviewed (leg-ans)
+  [exit 0]
+$ bin/fm-captain-hold.sh verify scout-old
+verified: scout-old captain-call inventory
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile note leg-open --note-file /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/note.txt
+still-open: leg-open
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile list
+reconcile-requests: 0
+  [exit 0]
+$ bin/fm-captain-hold.sh answer leg-open --decision-file /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/ship.txt
+answered: leg-open
+  [exit 0]
+$ bin/fm-captain-hold.sh open leg-open
+  [exit 1]
+$ ls -l data/hold-ledger.json
+-rw-------@ 1 charlesabrooker  staff  2654 Dec  2 20:50 data/hold-ledger.json
+  [exit 0]
+$ jq ledger summary
+{
+  "schema": "fm-hold-ledger.v1",
+  "entries": {
+    "leg-ans": {
+      "active": false,
+      "hold_set": null,
+      "reason": "Pick vendor",
+      "res": [
+        "answered"
+      ]
+    },
+    "leg-open": {
+      "active": false,
+      "hold_set": "2026-12-03T02:50:00Z",
+      "reason": "Ship v1 (blue) now? long-long-long-long-",
+      "res": [
+        "answered"
+      ]
+    }
+  }
+}
+== backlog projection ==
+## In flight
+
+## Queued
+- [ ] leg-rel - Legacy released (repo: firstmate) (kind: captain) (since 2026-12-02)
+  Resolution recorded by fm-captain-hold.
+  Decision digest: aa4c208bc803a12a8833e2d007ce82c9fe466d689e4bfd6ffe05d3f0ee95a205
+  Resolution mode: released
+  Resolves hold set: 2026-12-03T02:50:19Z
+  Resolved at: 2026-12-03T02:50:28Z
+  Answered by: main
+
+  Captain decision:
+  vendor A
+
+  Captain hold boundary: spend
+  Captain hold if-no: "Wait"
+
+## Done
+- [x] leg-open - Legacy open call (repo: firstmate) (kind: captain) (done 2026-12-02) (hold: fm-hold-v1:U2hpcCB2MSAoYmx1ZSkgbm93PyBsb25nLWxvbmctbG9uZy1sb25nLWxvbmctbG9uZy1sb25nLWxvbmctbG9uZy1sb25nLWxvbmctbG9uZy1sb25nLWxvbmctbG9uZy1sb25nLWxvbmctbG9uZy1sb25nLWxvbmctbG9uZy1sb25nLWxvbmctbG9uZy1sb25nLWxvbmctbG9uZy1sb25nLWxvbmctbG9uZy1sb25nLWxvbmctbG9uZy1sb25nLWxvbmctbG9uZy1sb25nLWxvbmctbG9uZy1sb25nLQpzZWNvbmQgbGluZQ==) (hold-kind: captain)
+  <!-- fm-hold-ledger:begin -->
+  Hold set: 2026-12-03T02:50:00Z
+  Decision owner: captain
+  Boundary: irreversible
+  If no: Pause
+
+  Ship v1 (blue) now? long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-long-
+  second line
+
+  Resolution recorded by fm-captain-hold.
+  Resolution mode: answered
+  Resolves hold set: 2026-12-03T02:50:00Z
+  Resolved at: 2026-12-03T02:50:52Z
+
+  ship it
+
+  Reconciled (2026-12-03T02:50:51Z | old board; captain note: please recheck):
+  Rechecked; still open.
+  <!-- fm-hold-ledger:end -->
+- [x] leg-ans - Legacy answered (repo: firstmate) (kind: captain) (done 2026-12-02) (hold: fm-hold-v1:UGljayB2ZW5kb3I=) (hold-kind: captain)
+  Resolution recorded by fm-captain-hold.
+  Decision digest: aa4c208bc803a12a8833e2d007ce82c9fe466d689e4bfd6ffe05d3f0ee95a205
+  Resolution mode: answered
+  Resolves hold set: 2026-12-03T02:50:05Z
+  Resolved at: 2026-12-03T02:50:15Z
+  Answered by: main
+
+  Captain decision:
+  vendor A
+
+  Captain hold origin: scout-old
+  Captain hold boundary: spend
+  Captain hold if-no: "Wait"
+
+  Origin: scout-old
+

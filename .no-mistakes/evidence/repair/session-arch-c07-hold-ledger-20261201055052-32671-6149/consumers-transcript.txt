@@ -1,0 +1,28 @@
+== fleet snapshot: typed reasons & buckets (ledger-backed) ==
+{"id":"db","hold_bucket":"live","hold_reason":"Which db?","state":"queued"}
+{"id":"par-1","hold_bucket":"live","hold_reason":"Concurrent 1?","state":"queued"}
+== fm-tasks-axi list shows full typed reason ==
+count: 28
+tasks[28]{id,state,kind,repo,title,hold_kind,hold_reason}:
+  k4,queued,captain,firstmate,Call k4,"-","-"
+  db,queued,captain,x,DB,captain,Which db?
+  par-4,queued,captain,firstmate,Par 4,captain,Concurrent 4?
+  par-6,queued,captain,firstmate,Par 6,captain,Concurrent 6?
+  par-13,queued,captain,firstmate,Par 13,captain,Concurrent 13?
+  par-12,queued,captain,firstmate,Par 12,captain,Concurrent 12?
+== query bundle/diverged/frozen views ==
+{
+  "items": [],
+  "schema": "fm-hold-query.v1",
+  "view": "diverged"
+}
+[exit 0]
+== open loops python imports ledger & runs ==
+usage: fm_open_loops.py [-h] [--json] [--heartbeat] [--check-in TASK_ID]
+                        [--present-overdue] [--include-standing]
+                        [--check-actions] [--report] [--complete-actions]
+                        [--digest]
+                        {action} ...
+== old files gone ==
+ls: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/bin/fm-hold-reason-lib.sh: No such file or directory
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/tests/fm-captain-hold-e2e.test.sh

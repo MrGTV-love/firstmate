@@ -1,0 +1,11 @@
+fm-open-loops-drain: not completed (exceeded 560s; all PASS lines printed before cutoff)
+fm-slack-watch-intake rc=124 172s
+ok - INTAKE-1
+ok - INTAKE-2
+fm-afk-return rc=1 21s
+ok - return catch-up owns live blocker remediation, reports itself to Bearings as content, preserves evidence once, and clears idempotently
+ok - tmux and Herdr blockers require the same explicit durable reclassification before ordinary work
+ok - needs-decision remains reportable without masquerading as a firstmate-actionable blocker
+not ok - evidence publication failure should retain catch-up (rc=1)
+fm-backlog-read-bound rc=0 98s
+fm-slack-watch-intake rc=124 542s

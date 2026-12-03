@@ -1,0 +1,5 @@
+fm-guard-audit rc=0 14s :: ok - fm-guard-audit
+fm-backlog-read-bound rc=0 90s :: # fm-backlog-read-bound.test.sh: all assertions passed
+fm-afk-return rc=1 14s :: not ok - evidence publication failure should retain catch-up (rc=1)
+fm-open-loops-drain rc=124 281s :: Terminated: 15
+fm-slack-watch-intake rc=124 281s :: ok - INTAKE-5

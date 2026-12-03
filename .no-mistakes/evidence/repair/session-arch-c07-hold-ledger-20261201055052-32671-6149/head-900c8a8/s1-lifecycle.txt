@@ -1,0 +1,229 @@
+== A. hold guards ==
+$ bin/fm-captain-hold.sh hold c1 --title Rotate key --reason Rotate prod key?
+fm-captain-hold: Main decides: a new captain hold requires --boundary credential, spend, destructive, irreversible, tool-denial, or owner-rule-change
+  [exit 1]
+$ bin/fm-captain-hold.sh hold c1 --title Rotate key --reason Rotate? --boundary whatever --if-no x
+fm-captain-hold: Main decides: a new captain hold requires --boundary credential, spend, destructive, irreversible, tool-denial, or owner-rule-change
+  [exit 1]
+ledger exists: no
+== B. typed ledger + projection ==
+$ bin/fm-captain-hold.sh hold c1 --title Rotate key --reason Rotate prod key (all hosts); "now"?
+Second line: blocked-by: ghost detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail- --boundary credential --if-no keep old --recommendation yes, rotate
+c1
+  [exit 0]
+ledger mode: 600  schema: fm-hold-ledger.v1
+{"active":true,"category":"credential","if_no":"keep old","recommendation":"yes, rotate","reason":"Rotate prod key (all hosts); \"now\"?\nSecond line: blocked-by: ghost detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-"}
+task:
+  id: c1
+  title: Rotate key
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: yes
+  hold_reason: "Rotate prod key [all hosts]; \"now\"?; Second line: blocked-by - ghost detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-deta..."
+  hold_kind: captain
+  hold_until: "-"
+  kind: captain
+  repo: firstmate
+  priority: "-"
+  created: 2026-12-03
+  closed: "-"
+  deps: none
+  links: none
+  body: "<!-- fm-hold-ledger:begin -->\nHold set: 2026-12-03T06:00:41Z\nDecision owner: captain\nBoundary: credential\nIf no: keep old\nRecommendation: yes, rotate\n\nRotate prod key (all hosts); \"now\"?\nSecond line: blocked-by: ghost detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-\n<!-- fm-hold-ledger:end -->"
+$ bin/fm-tasks-axi.sh list --fields hold_kind,hold_reason
+count: 1
+tasks[1]{id,state,kind,repo,title,hold_kind,hold_reason}:
+  c1,queued,captain,firstmate,Rotate key,captain,"Rotate prod key (all hosts); \"now\"?\nSecond line: blocked-by: ghost detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-"
+help[2]:
+  - Run `tasks-axi show <id>` for full notes on a task
+  - Run `tasks-axi ready` to see unblocked queued work
+  [exit 0]
+$ bin/fm-captain-hold.sh query --view holds
+{
+  "holds": [
+    {
+      "active": true,
+      "body_lines": [],
+      "captain_actionable": true,
+      "card_fields": {
+        "boundary": "credential",
+        "if_no": "keep old",
+        "origin": "",
+        "reason": "Rotate prod key (all hosts); \"now\"?\nSecond line: blocked-by: ghost detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-",
+        "recommendation": "yes, rotate",
+        "task_id": "c1",
+        "title": "Rotate key"
+      },
+      "category": "credential",
+      "frozen_project": null,
+      "historical_deliverables": [],
+      "hold_age_days": 0,
+      "hold_bucket": "live",
+      "hold_kind": "captain",
+      "hold_set": "2026-12-03T06:00:41Z",
+      "if_no": "keep old",
+      "kind": "captain",
+      "origin": null,
+      "owner": "captain",
+      "reason": "Rotate prod key (all hosts); \"now\"?\nSecond line: blocked-by: ghost detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-",
+      "recommendation": "yes, rotate",
+      "reconcile_notes": [],
+      "repo": "firstmate",
+      "resolutions": [],
+      "retained_deliverable": null,
+      "state": "queued",
+      "task_id": "c1",
+      "title": "Rotate key",
+      "unresolved_blocker_ids": [],
+      "until": null
+    }
+  ],
+  "schema": "fm-hold-query.v1",
+  "view": "holds"
+}
+  [exit 0]
+$ bin/fm-captain-hold.sh open c1 --identity
+2026-12-03T06:00:41Z#0
+  [exit 0]
+$ bin/fm-captain-hold.sh open nope --distinguish-absent
+  [exit 3]
+== C. answer: empty refused, closes, exact replay, changed refused, closed task not re-held ==
+$ bin/fm-captain-hold.sh answer c1 --decision-file empty
+fm-captain-hold: decision file must not be empty
+  [exit 1]
+$ bin/fm-captain-hold.sh answer c1 --decision-file dec
+answered: c1
+  [exit 0]
+$ bin/fm-captain-hold.sh answer c1 --decision-file dec
+answered: c1
+  [exit 0]
+$ bin/fm-captain-hold.sh answer c1 --decision-file other
+fm-captain-hold: captain-held task c1 records a different captain decision
+  [exit 1]
+$ bin/fm-captain-hold.sh open c1
+  [exit 1]
+{"active":false,"resolutions":[{"answered_by":null,"delay_event":{"answer":"yes, rotate","at":"2026-12-03T06:00:46.840869Z","hold_id":"c1","hours_open":0.0,"kind":"delay"},"digest":"f39a52422d275cbe72273df72d62aab67952da26828c485d3721d4870ca9a44a","filed_owner":"captain","mode":"answered","occurrence":1,"resolved_at":"2026-12-03T06:00:46Z","resolves_hold_set":"2026-12-03T06:00:41Z","ruling_id":null,"run_role":"main","text":"yes, rotate","verified_outcome":null}]}
+-- delay log
+{"answer":"yes, rotate","at":"2026-12-03T06:00:46.840869Z","hold_id":"c1","hours_open":0.0,"kind":"delay"}
+
+$ bin/fm-captain-hold.sh hold c1 --title T c1 --reason q-c1? --boundary spend --if-no wait
+fm-captain-hold: task c1 is already closed; a new captain call needs its own task
+  [exit 1]
+== D. release keeps work, authored body preserved with indentation ==
+ok: added w1 (ship, repo demo) -> Queued
+task:
+  id: w1
+  title: Work item
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: demo
+  priority: "-"
+  created: 2026-12-03
+  closed: "-"
+  deps: none
+  links: none
+  body: "    indented code block\nplain note"
+help[2]:
+  - Run `tasks-axi start w1 --file=data/backlog.md` to move it to in flight
+  - Run `tasks-axi block w1 --by <other> --file=data/backlog.md` to record a dependency
+$ bin/fm-captain-hold.sh hold w1 --title T w1 --reason q-w1? --boundary spend --if-no wait
+fm-captain-hold: existing task w1 has a different title
+  [exit 1]
+$ bin/fm-captain-hold.sh answer w1 --decision-file dec3 --release
+fm-captain-hold: task w1 is not held for the captain; hold it first or name the right task
+  [exit 1]
+$ bin/fm-captain-hold.sh open w1
+  [exit 1]
+task:
+  id: w1
+  title: Work item
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: demo
+  priority: "-"
+  created: 2026-12-03
+  closed: "-"
+  deps: none
+  links: none
+  body: "    indented code block\nplain note"
+== E. freeze ==
+$ bin/fm-captain-hold.sh hold f1 --title T f1 --reason Delete repo? --boundary spend --if-no wait
+f1
+  [exit 0]
+$ bin/fm-captain-hold.sh freeze f1 --project demo
+f1
+  [exit 0]
+$ bin/fm-captain-hold.sh frozen work1
+f1
+  [exit 0]
+$ bin/fm-captain-hold.sh frozen work2
+  [exit 1]
+$ bin/fm-captain-hold.sh answer f1 --decision-file dec3
+answered: f1
+  [exit 0]
+$ bin/fm-captain-hold.sh frozen work1
+  [exit 1]
+== F. live worker: auto answer releases, reconcile close refuses ==
+ok: added live1 (ship, repo demo) -> Queued
+task:
+  id: live1
+  title: Live work
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: demo
+  priority: "-"
+  created: 2026-12-03
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start live1 --file=data/backlog.md` to move it to in flight
+  - Run `tasks-axi block live1 --by <other> --file=data/backlog.md` to record a dependency
+$ bin/fm-captain-hold.sh hold live1 --title T live1 --reason q-live1? --boundary spend --if-no wait
+fm-captain-hold: existing task live1 has a different title
+  [exit 1]
+$ bin/fm-captain-hold.sh reconcile close live1 --verified-outcome moot --evidence-file ev
+fm-captain-hold: task live1 is not held for the captain; there is no captain call to reconcile
+  [exit 1]
+$ answers < live1 line
+skipped: live1 (not held for the captain)
+answers: closed=0 skipped=1
+  [exit 1]
+task:
+  id: live1
+  title: Live work
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: demo
+  priority: "-"
+  created: 2026-12-03
+  closed: "-"
+  deps: none
+  links: none
+  body: ""

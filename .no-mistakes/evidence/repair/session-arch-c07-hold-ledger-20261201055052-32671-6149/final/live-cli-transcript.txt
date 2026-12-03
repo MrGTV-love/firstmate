@@ -1,0 +1,244 @@
+== 1 hold guards ==
+$ bin/fm-captain-hold.sh hold c1 --title Rotate key --reason Rotate prod key?
+fm-captain-hold: Main decides: a new captain hold requires --boundary credential, spend, destructive, irreversible, tool-denial, or owner-rule-change
+  [exit 1]
+$ bin/fm-captain-hold.sh hold c1 --title Rotate key --reason Rotate prod key? --boundary whatever --if-no x
+fm-captain-hold: Main decides: a new captain hold requires --boundary credential, spend, destructive, irreversible, tool-denial, or owner-rule-change
+  [exit 1]
+$ bin/fm-captain-hold.sh hold c1 --title Rotate key --reason Rotate prod key?
+second line (parens) --help --boundary credential --if-no keep old --recommendation yes, rotate
+c1
+  [exit 0]
+ledger mode: 600  schema: fm-hold-ledger.v1
+{"active":true,"reason":"Rotate prod key?\nsecond line (parens) --help"}
+$ bin/fm-captain-hold.sh open c1 --identity
+2026-12-03T04:04:22Z#0
+  [exit 0]
+$ bin/fm-captain-hold.sh open nope --distinguish-absent
+  [exit 3]
+task:
+  id: c1
+  title: Rotate key
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: yes
+  hold_reason: "Rotate prod key?; second line [parens] --help"
+  hold_kind: captain
+  hold_until: "-"
+  kind: captain
+  repo: firstmate
+  priority: "-"
+  created: 2026-12-02
+  closed: "-"
+  deps: none
+  links: none
+  body: "<!-- fm-hold-ledger:begin -->\nHold set: 2026-12-03T04:04:22Z\nDecision owner: captain\nBoundary: credential\nIf no: keep old\nRecommendation: yes, rotate\n\nRotate prod key?\nsecond line (parens) --help\n<!-- fm-hold-ledger:end -->"
+count: 1
+tasks[1]{id,state,kind,repo,title,hold_kind,hold_reason}:
+  c1,queued,captain,firstmate,Rotate key,captain,"Rotate prod key?; second line [parens] --help"
+help[2]:
+  - Run `tasks-axi show <id> --file=data/backlog.md` for full notes on a task
+  - Run `tasks-axi ready --file=data/backlog.md` to see unblocked queued work
+== 2 answer: empty file refused, answer closes, replay ok, changed decision refused ==
+$ bin/fm-captain-hold.sh answer c1 --decision-file empty
+fm-captain-hold: decision file must not be empty
+  [exit 1]
+$ bin/fm-captain-hold.sh answer c1 --decision-file dec1
+answered: c1
+  [exit 0]
+$ bin/fm-captain-hold.sh answer c1 --decision-file dec1
+answered: c1
+  [exit 0]
+$ bin/fm-captain-hold.sh answer c1 --decision-file dec2
+fm-captain-hold: captain-held task c1 records a different captain decision
+  [exit 1]
+$ bin/fm-captain-hold.sh open c1
+  [exit 1]
+{"active":false,"resolution":null}
+$ bin/fm-captain-hold.sh hold c1 --title x --reason y --boundary spend --if-no z
+fm-captain-hold: task c1 is already closed; a new captain call needs its own task
+  [exit 1]
+== 3 release mode ==
+$ bin/fm-captain-hold.sh hold w1 --title Work call --reason Pause work? --boundary spend --if-no stop
+w1
+  [exit 0]
+$ bin/fm-captain-hold.sh answer w1 --decision-file dec3 --release
+released: w1
+  [exit 0]
+$ bin/fm-captain-hold.sh open w1
+  [exit 1]
+task:
+  id: w1
+  title: Work call
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+== 4 freeze ==
+$ bin/fm-captain-hold.sh hold f1 --title Freeze call --reason Delete repo? --boundary destructive --if-no keep
+f1
+  [exit 0]
+$ bin/fm-captain-hold.sh freeze f1 --project demo
+f1
+  [exit 0]
+$ bin/fm-captain-hold.sh frozen work1
+f1
+  [exit 0]
+$ bin/fm-captain-hold.sh frozen work2
+  [exit 1]
+$ bin/fm-captain-hold.sh answer f1 --decision-file fz --release
+released: f1
+  [exit 0]
+$ bin/fm-captain-hold.sh frozen work1
+  [exit 1]
+$ bin/fm-captain-hold.sh frozen f1
+  [exit 1]
+== 5 keyed answers via bound source ==
+$ bin/fm-captain-hold.sh hold k1 --title K1 --reason q1? --boundary spend --if-no a
+k1
+  [exit 0]
+$ bin/fm-captain-hold.sh hold k4 --title K4 --reason q4? --boundary spend --if-no a
+k4
+  [exit 0]
+$ bin/fm-captain-hold.sh hold k2 --title K2 --reason q2? --boundary spend --if-no a
+k2
+  [exit 0]
+$ bin/fm-captain-hold.sh bind board-1
+bound: board-1 -> (any)
+  [exit 0]
+$ bin/fm-captain-hold.sh open-bound board-1 k1
+  [exit 0]
+$ bin/fm-captain-hold.sh open-bound board-1 missing-key
+fm-captain-hold: captain-held task missing-key is absent
+  [exit 2]
+$ answers (stdin)
+closed: k1
+refused: k2 (reconcile requests require a bound captured source)
+skipped: k3 (unknown close mode bogus)
+skipped: zz (no captain-held task with that id)
+closed: k4
+answers: closed=2 skipped=3
+  [exit 1]
+$ bin/fm-captain-hold.sh open k1
+  [exit 1]
+$ bin/fm-captain-hold.sh open k2
+  [exit 0]
+$ bin/fm-captain-hold.sh open k4
+  [exit 1]
+$ bin/fm-captain-hold.sh open-bound board-1 k1
+  [exit 1]
+== 6 withdraw ==
+$ bin/fm-captain-hold.sh hold moot --title Moot call --reason Do thing? --boundary spend --if-no x
+moot
+  [exit 0]
+$ bin/fm-captain-hold.sh hold rule-good --title Ruling on moot --reason captain rules on moot? --boundary spend --if-no x
+rule-good
+  [exit 0]
+$ bin/fm-captain-hold.sh answer rule-good --decision-file rd
+answered: rule-good
+  [exit 0]
+$ bin/fm-captain-hold.sh withdraw moot --evidence-file ev --ruling nonexist
+fm-captain-hold: nonexist is not a recorded captain ruling in this home (a closed captain call carrying the captain's words); refusing to withdraw moot
+  [exit 1]
+$ bin/fm-captain-hold.sh withdraw moot --evidence-file ev --ruling rule-good
+withdrawn: moot
+  [exit 0]
+$ bin/fm-captain-hold.sh withdraw moot --evidence-file ev --ruling rule-good
+withdrawn: moot
+  [exit 0]
+$ bin/fm-captain-hold.sh open moot
+  [exit 1]
+== 7 reconcile ==
+$ bin/fm-captain-hold.sh hold r1 --title R1 --reason r1? --boundary spend --if-no x
+r1
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile list
+reconcile-requests: 0
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile note r1 --note-file ev
+fm-captain-hold: task r1 has no pending board-created reconcile request
+  [exit 1]
+$ bin/fm-captain-hold.sh reconcile close r1 --evidence-file rev
+fm-captain-hold: task r1 has no pending board-created reconcile request; verify the recorded answers or moot premise and supply --verified-outcome answered|moot
+  [exit 1]
+$ bin/fm-captain-hold.sh reconcile close r1 --verified-outcome moot --evidence-file rev
+reconciled: r1
+  [exit 0]
+$ bin/fm-captain-hold.sh open r1
+  [exit 1]
+$ bin/fm-captain-hold.sh reconcile close r1 --verified-outcome moot --evidence-file ev
+fm-captain-hold: task r1 records a different resolution; it cannot be reconciled again
+  [exit 1]
+== 8 origin attestation/complete/verify ==
+$ bin/fm-captain-hold.sh complete scout-1 --none
+fm-captain-hold: origin scout-1 is not owned by the active home /Users/charlesabrooker/tmp/fm-lab.UlWYP3
+  [exit 1]
+$ bin/fm-captain-hold.sh verify scout-1
+fm-captain-hold: origin metadata is absent: /Users/charlesabrooker/tmp/fm-lab.UlWYP3/state/scout-1.meta
+  [exit 1]
+$ bin/fm-captain-hold.sh hold o1 --title O1 --reason o? --boundary spend --if-no x --origin scout-2
+o1
+  [exit 0]
+$ bin/fm-captain-hold.sh complete scout-2 --none
+fm-captain-hold: origin scout-2 is not owned by the active home /Users/charlesabrooker/tmp/fm-lab.UlWYP3
+  [exit 1]
+$ bin/fm-captain-hold.sh complete scout-2 o1
+fm-captain-hold: origin scout-2 is not owned by the active home /Users/charlesabrooker/tmp/fm-lab.UlWYP3
+  [exit 1]
+$ bin/fm-captain-hold.sh verify scout-2
+fm-captain-hold: origin metadata is absent: /Users/charlesabrooker/tmp/fm-lab.UlWYP3/state/scout-2.meta
+  [exit 1]
+$ bin/fm-captain-hold.sh answer o1 --decision-file dec3
+answered: o1
+  [exit 0]
+$ bin/fm-captain-hold.sh verify scout-2
+fm-captain-hold: origin metadata is absent: /Users/charlesabrooker/tmp/fm-lab.UlWYP3/state/scout-2.meta
+  [exit 1]
+$ bin/fm-captain-hold.sh complete scout-2 o1
+fm-captain-hold: origin scout-2 is not owned by the active home /Users/charlesabrooker/tmp/fm-lab.UlWYP3
+  [exit 1]
+$ bin/fm-captain-hold.sh verify scout-2
+fm-captain-hold: origin metadata is absent: /Users/charlesabrooker/tmp/fm-lab.UlWYP3/state/scout-2.meta
+  [exit 1]
+== 9 ledger corrupt fails closed ==
+$ bin/fm-captain-hold.sh hold z1 --title Z --reason z? --boundary spend --if-no x
+z1
+  [exit 0]
+$ bin/fm-captain-hold.sh open z1
+fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-lab.UlWYP3/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+  [exit 2]
+$ bin/fm-captain-hold.sh query --view holds
+fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-lab.UlWYP3/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+  [exit 2]
+$ bin/fm-captain-hold.sh answer z1 --decision-file dec3
+fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-lab.UlWYP3/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+  [exit 2]
+$ bin/fm-captain-hold.sh open z1
+  [exit 0]
+$ bin/fm-captain-hold.sh open z1
+fm-captain-hold: hold ledger cannot be read: /Users/charlesabrooker/tmp/fm-lab.UlWYP3/data/hold-ledger.json: [Errno 13] Permission denied: '/Users/charlesabrooker/tmp/fm-lab.UlWYP3/data/hold-ledger.json'
+  [exit 2]
+$ bin/fm-captain-hold.sh open z1
+  [exit 0]
+== 10 concurrency: 12 parallel holds and answers ==
+ledger entries: 23 json valid: yes
+still active: 2 ; open p1..p12 not-open count: 12
+count: 15
+tasks[15]{id,state,kind,repo,title,hold_kind}:
+  w1,queued,captain,firstmate,Work call,"-"
+  f1,queued,captain,firstmate,Freeze call,"-"
+  k4,queued,captain,firstmate,K4,"-"
+== 11 delay log ==
+$ bin/fm-captain-hold.sh hold d1 --title D --reason d? --boundary spend --if-no x --recommendation ship it
+d1
+  [exit 0]
+$ bin/fm-captain-hold.sh answer d1 --decision-file dd
+answered: d1
+  [exit 0]
+{"answer":"yes, rotate","at":"2026-12-03T04:04:25.840290Z","hold_id":"c1","hours_open":0.0,"kind":"delay"}
+{"answer":"ship it","at":"2026-12-03T04:06:01.701145Z","hold_id":"d1","hours_open":0.0,"kind":"delay"}
+LAB=/Users/charlesabrooker/tmp/fm-lab.UlWYP3

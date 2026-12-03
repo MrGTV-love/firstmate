@@ -1,0 +1,147 @@
+== A origin attestation / complete / verify ==
+$ bin/fm-captain-hold.sh verify scout-2
+fm-captain-hold: origin scout-2 has no completed captain-call inventory
+  [exit 1]
+$ bin/fm-captain-hold.sh hold o1 --title O1 --reason o? --boundary spend --if-no x --origin scout-2
+o1
+  [exit 0]
+$ bin/fm-captain-hold.sh complete scout-2 o1
+complete: scout-2 captain-call inventory reviewed (o1)
+  [exit 0]
+$ bin/fm-captain-hold.sh verify scout-2
+verified: scout-2 captain-call inventory
+  [exit 0]
+$ bin/fm-captain-hold.sh answer o1 --decision-file dec
+answered: o1
+  [exit 0]
+$ bin/fm-captain-hold.sh verify scout-2
+verified: scout-2 captain-call inventory
+  [exit 0]
+$ bin/fm-captain-hold.sh complete scout-3 --none
+fm-captain-hold: origin scout-3 still has open captain decisions in its status stream; hold a captain task for what remains, or answer them, before attesting --none
+  [exit 1]
+$ bin/fm-captain-hold.sh hold o2 --title O2 --reason o? --boundary spend --if-no x --origin scout-3
+o2
+  [exit 0]
+-- close outside the wrapper must not attest
+$ bin/fm-captain-hold.sh complete scout-3 o2
+fm-captain-hold: captain-held task o2 is closed without a recorded captain answer
+  [exit 1]
+$ bin/fm-captain-hold.sh answer o2 --decision-file dec
+repaired: o2
+  [exit 0]
+$ bin/fm-captain-hold.sh complete scout-3 o2
+complete: scout-3 captain-call inventory reviewed (o2)
+  [exit 0]
+$ bin/fm-captain-hold.sh verify scout-3
+verified: scout-3 captain-call inventory
+  [exit 0]
+== B board reconcile requests ==
+$ bin/fm-captain-hold.sh hold r1 --title R1 --reason r1? --boundary spend --if-no x
+r1
+  [exit 0]
+$ bin/fm-captain-hold.sh bind board-9
+bound: board-9 -> (any)
+  [exit 0]
+$ reconcile-requests (stdin r1, nope)
+reconcile: r1
+refused: nope (absent)
+reconcile-requests: created=1 skipped=1
+  [exit 1]
+$ bin/fm-captain-hold.sh reconcile list
+r1	requested=2026-12-03T04:16:54Z	source=test board; captain note: please re-check
+reconcile-requests: 1
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile note r1 --note-file note
+still-open: r1
+  [exit 0]
+$ bin/fm-captain-hold.sh open r1
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile list
+reconcile-requests: 0
+  [exit 0]
+reconcile: r1
+reconcile-requests: created=1 skipped=0
+$ bin/fm-captain-hold.sh reconcile close r1 --evidence-file rev
+reconciled: r1
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile close r1 --evidence-file rev --verified-outcome moot
+fm-captain-hold: task r1 records a different resolution; it cannot be reconciled again
+  [exit 1]
+$ bin/fm-captain-hold.sh open r1
+  [exit 1]
+$ bin/fm-captain-hold.sh reconcile list
+reconcile-requests: 0
+  [exit 0]
+-- old evidence never closes a reopened hold
+$ bin/fm-captain-hold.sh hold r1 --reason r1 again? --boundary spend --if-no x
+r1
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile close r1 --evidence-file rev --verified-outcome moot
+fm-captain-hold: task r1 records a different resolution for this hold; an interrupted close retries only with the same evidence and verified outcome
+  [exit 1]
+$ bin/fm-captain-hold.sh open r1
+  [exit 0]
+$ bin/fm-captain-hold.sh unbind board-9
+unbound: board-9
+  [exit 0]
+$ bin/fm-captain-hold.sh binding board-9
+  [exit 1]
+== C a reason that is literally --help still applies the hold (head commit fix) ==
+$ bin/fm-captain-hold.sh hold hh --title HH --reason --help --boundary spend --if-no x
+hh
+  [exit 0]
+  held: yes
+  hold_reason: "--help"
+  hold_kind: captain
+$ bin/fm-captain-hold.sh open hh
+  [exit 0]
+== D malformed historical byte / bare CR in delay log (head commit fix) ==
+$ bin/fm-captain-hold.sh hold dl --title DL --reason d? --boundary spend --if-no x --recommendation go
+dl
+  [exit 0]
+$ bin/fm-captain-hold.sh answer dl --decision-file go
+answered: dl
+  [exit 0]
+b'\xff\xfe junk\r\n{"answer":"go","at":"2026-12-03T04:17:04.510618Z","hold_id":"dl","hours_open":0.0,"kind":"delay"}\n'
+== E old interpreter cannot read predicate as 'not held' ==
+$ bin/fm-captain-hold.sh hold py1 --title P --reason p? --boundary spend --if-no x
+py1
+  [exit 0]
+$ PATH=<no-tomllib python> fm-captain-hold.sh open py1
+fm-captain-hold: python3 3.11 or newer with tomllib is required
+  [exit 2]
+== F retention refuses when the row has vanished (head commit fix) ==
+$ bin/fm-captain-hold.sh retain-deliverable ghost-row --report data/ghost/report.md
+fm-captain-hold: task ghost-row not found; its deliverable retention was not applied
+  [exit 1]
+== G consumers ==
+$ bin/fm-captain-hold.sh hold long1 --title Long --reason Should we ship (phase A) now? detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail- --boundary irreversible --if-no Pause
+long1
+  [exit 0]
+$ fm-tasks-axi.sh show long1 (hold_reason)
+  hold_reason: "Should we ship (phase A) now? detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-"
+$ tasks-axi show long1 (backend projection)
+  hold_reason: "Should we ship [phase A] now? detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-detail-d..."
+$ fleet snapshot
+{"hold_bucket":"live","len":240}
+$ fm-open-loops.py
+usage: fm_open_loops.py [-h] [--json] [--heartbeat] [--check-in TASK_ID]
+                        [--present-overdue] [--include-standing]
+                        [--check-actions] [--report] [--complete-actions]
+                        [--digest]
+                        {action} ...
+$ bin/fm-captain-hold.sh diverged
+  [exit 0]
+-- corrupt ledger entry: snapshot must not silently show truncated reason
+  [snapshot exit 1]
+fm-captain-hold: hold ledger has an unreadable entry at /Users/charlesabrooker/tmp/fm-lab.ZarTc7/data/hold-ledger.json: 'task_id'
+fm-fleet-snapshot: backlog read failed
+  [tasks-axi wrapper exit 2]
+fm-captain-hold: hold ledger has an unreadable entry at /Users/charlesabrooker/tmp/fm-lab.ZarTc7/data/hold-ledger.json: 'task_id'
+== H wedged backend reports 124 ==
+$ PATH=<wedged tasks-axi> fm-captain-hold.sh open long1 (row timeout 3s)
+fm-captain-hold: tasks-axi show long1 reached its 3.0s no-progress bound reading long1
+  [exit 124]
+
+real	0m4.347s

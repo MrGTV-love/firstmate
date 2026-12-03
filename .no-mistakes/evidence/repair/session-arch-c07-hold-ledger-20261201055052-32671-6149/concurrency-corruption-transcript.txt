@@ -1,0 +1,30 @@
+== 16 concurrent hold filings in one home ==
+exit codes:   16 0 
+ledger entries par-*: 16
+open per backlog: 16
+== two conflicting answers race on one call, 6 rounds ==
+round 1: A=1 B=0 ledger=["B"] loser: fm-captain-hold: captain-held task race-1 records a different captain decision
+round 2: A=1 B=0 ledger=["B"] loser: fm-captain-hold: captain-held task race-2 records a different captain decision
+round 3: A=0 B=1 ledger=["A"] loser: fm-captain-hold: captain-held task race-3 records a different captain decision
+round 4: A=0 B=1 ledger=["A"] loser: fm-captain-hold: captain-held task race-4 records a different captain decision
+round 5: A=1 B=0 ledger=["B"] loser: fm-captain-hold: captain-held task race-5 records a different captain decision
+round 6: A=0 B=1 ledger=["A"] loser: fm-captain-hold: captain-held task race-6 records a different captain decision
+leftover locks:
+.hold-ledger.lock
+ledger mode: 600
+== corrupt ledger fails closed and is left untouched ==
+$ fm-captain-hold.sh open k3  -> exit 1: 
+$ fm-captain-hold.sh open par-1  -> exit 2: fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/home/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+$ fm-captain-hold.sh query --view holds  -> exit 2: fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/home/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+$ fm-captain-hold.sh frozen work1  -> exit 2: fm-captain-hold: the captain holds of this home cannot be read: hold ledger is corrupt JSON at /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/home/data/hold-ledger.json: Expecting property name enclosed in doubl
+$ fm-captain-hold.sh open-bound board-1 par-1  -> exit 2: fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/home/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+$ fm-captain-hold.sh hold fresh --title t --reason r --boundary spend --if-no w  -> exit 2: fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/home/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+$ fm-captain-hold.sh answer par-1 --decision-file .lab-hold/ra  -> exit 2: fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/home/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+$ fm-captain-hold.sh complete sc db  -> exit 2: fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/home/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+$ fm-captain-hold.sh verify sc  -> exit 2: fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/home/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+ledger bytes after: {broken
+== symlinked ledger is refused ==
+$ fm-captain-hold.sh open par-1  -> exit 2: fm-captain-hold: hold ledger is unsafe: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/home/data/hold-ledger.json
+$ fm-captain-hold.sh answer par-1 --decision-file .lab-hold/ra  -> exit 2: fm-captain-hold: hold ledger is unsafe: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WQD8Q81NNQTKGR12MCM4E5/.lab-hold/home/data/hold-ledger.json
+symlink target unchanged
+$ fm-captain-hold.sh open par-1  -> exit 0: 

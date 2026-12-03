@@ -1,0 +1,41 @@
+== upgrade: state written by BASE (e7d7dbe39) script, read/driven by TARGET ==
+$ /tmp/nmx/base/bin/fm-captain-hold.sh hold leg-open --title Legacy open --reason Ship v1?
+second line --boundary irreversible --if-no Pause
+leg-open
+  [exit 0]
+$ /tmp/nmx/base/bin/fm-captain-hold.sh hold leg-ans --title Legacy answered --reason Ans? --boundary spend --if-no x
+leg-ans
+  [exit 0]
+$ /tmp/nmx/base/bin/fm-captain-hold.sh answer leg-ans --decision-file d
+answered: leg-ans
+  [exit 0]
+$ /tmp/nmx/base/bin/fm-captain-hold.sh hold leg-rel --title Legacy released --reason Rel? --boundary spend --if-no x
+leg-rel
+  [exit 0]
+$ /tmp/nmx/base/bin/fm-captain-hold.sh answer leg-rel --decision-file d --release
+released: leg-rel
+  [exit 0]
+backlog.md note-archive.md 
+ls: data/hold-ledger.json: No such file or directory
+$ bin/fm-captain-hold.sh open leg-open --identity
+2026-12-03T04:17:32Z#0
+  [exit 0]
+$ bin/fm-captain-hold.sh open leg-ans
+  [exit 1]
+$ bin/fm-captain-hold.sh open leg-rel
+  [exit 1]
+{"task_id":"leg-open","active":true,"reason":"Ship v1?\nsecond line","resolutions":0}
+{"task_id":"leg-ans","active":false,"reason":"Ans?","resolutions":1}
+ledger present after read-only queries? no
+$ bin/fm-captain-hold.sh answer leg-open --decision-file d
+answered: leg-open
+  [exit 0]
+$ bin/fm-captain-hold.sh open leg-open
+  [exit 1]
+-- legacy answered row is attestable via origin
+$ bin/fm-captain-hold.sh verify scout-L
+fm-captain-hold: origin scout-L has no completed captain-call inventory
+  [exit 1]
+-- base script still reading target-written state is not required; target legacy-reasons filter decodes fm-hold-v1:
+$ fm-tasks-axi.sh show lq
+  hold_reason: "Old (q)\nline2"

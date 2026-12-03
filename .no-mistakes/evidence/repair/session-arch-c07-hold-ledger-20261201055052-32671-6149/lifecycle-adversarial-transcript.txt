@@ -1,0 +1,137 @@
+== hold guards ==
+$ bin/fm-captain-hold.sh hold c1 --title Rotate key --reason Rotate prod key?
+fm-captain-hold: Main decides: a new captain hold requires --boundary credential, spend, destructive, irreversible, tool-denial, or owner-rule-change
+  [exit 1]
+$ bin/fm-captain-hold.sh hold c1 --title Rotate key --reason Rotate prod key? --boundary whatever --if-no x
+fm-captain-hold: Main decides: a new captain hold requires --boundary credential, spend, destructive, irreversible, tool-denial, or owner-rule-change
+  [exit 1]
+$ bin/fm-captain-hold.sh hold c1 --title Rotate key --reason Rotate prod key? --boundary credential --if-no keep old key --recommendation yes, rotate
+c1
+  [exit 0]
+$ bin/fm-captain-hold.sh open c1 --identity
+2026-12-03T02:51:16Z#0
+  [exit 0]
+$ bin/fm-captain-hold.sh open nope --distinguish-absent
+  [exit 3]
+$ bin/fm-captain-hold.sh answer c1 --decision-file .lab-hold/empty
+fm-captain-hold: decision file must not be empty
+  [exit 1]
+== freeze ==
+$ bin/fm-captain-hold.sh freeze c1 --project demo
+c1
+  [exit 0]
+$ bin/fm-captain-hold.sh frozen work1
+c1
+  [exit 0]
+== keyed answers through a bound source ==
+$ bin/fm-captain-hold.sh bind board-1
+bound: board-1 -> (any)
+  [exit 0]
+$ bin/fm-captain-hold.sh open-bound board-1 k1
+  [exit 0]
+$ bin/fm-captain-hold.sh open-bound board-1 missing-key
+fm-captain-hold: captain-held task missing-key is absent
+  [exit 2]
+$ printf 'k1	approve	Approve
+k2	reconcile	Re-check
+k3	go	Go	bogus
+zz	x	y
+k4	fine	Fine	release
+' | bin/fm-captain-hold.sh answers --any-origin --source test board
+closed: k1
+refused: k2 (reconcile requests require a bound captured source)
+skipped: k3 (unknown close mode bogus)
+skipped: zz (no captain-held task with that id)
+closed: k4
+answers: closed=2 skipped=3
+  [exit 1]
+$ bin/fm-captain-hold.sh open k1
+  [exit 1]
+$ bin/fm-captain-hold.sh open k2
+  [exit 0]
+$ bin/fm-captain-hold.sh open k3
+  [exit 0]
+$ bin/fm-captain-hold.sh open-bound board-1 k1
+  [exit 1]
+== withdraw needs a real ruling that names the call ==
+$ bin/fm-captain-hold.sh withdraw moot --evidence-file .lab-hold/ev --ruling rule-bad
+fm-captain-hold: ruling rule-bad does not name moot in its title, its hold reason, or its recorded captain answer, so nothing shows the captain ruled on this hold; origin and owner lines, and a name written only at withdraw time, never count; refusing to withdraw moot
+  [exit 1]
+$ bin/fm-captain-hold.sh withdraw moot --evidence-file .lab-hold/ev --ruling k2
+fm-captain-hold: k2 is not a recorded captain ruling in this home (a closed captain call carrying the captain's words); refusing to withdraw moot
+  [exit 1]
+$ bin/fm-captain-hold.sh withdraw moot --evidence-file .lab-hold/ev --ruling rule-good
+withdrawn: moot
+  [exit 0]
+$ bin/fm-captain-hold.sh withdraw moot --evidence-file .lab-hold/ev --ruling rule-good
+withdrawn: moot
+  [exit 0]
+$ bin/fm-captain-hold.sh open moot
+  [exit 1]
+== reconcile close / replay / reopened hold ==
+$ bin/fm-captain-hold.sh reconcile close k2 --evidence-file .lab-hold/ev
+fm-captain-hold: task k2 has no pending board-created reconcile request; verify the recorded answers or moot premise and supply --verified-outcome answered|moot
+  [exit 1]
+$ printf 'k3	look again
+' | bin/fm-captain-hold.sh reconcile-requests --source-id board-1 --source test board
+reconcile: k3
+reconcile-requests: created=1 skipped=0
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile list
+k3	requested=2026-12-03T02:51:59Z	source=test board; captain note: look again
+reconcile-requests: 1
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile close k3 --evidence-file .lab-hold/ev
+reconciled: k3
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile close k2 --evidence-file .lab-hold/ev --verified-outcome moot
+reconciled: k2
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile close k2 --evidence-file .lab-hold/ev --verified-outcome moot
+reconciled: k2
+  [exit 0]
+$ bin/fm-captain-hold.sh reconcile close k2 --evidence-file .lab-hold/d2 --verified-outcome moot
+fm-captain-hold: task k2 records a different resolution; it cannot be reconciled again
+  [exit 1]
+== completion gate ==
+$ bin/fm-captain-hold.sh complete sc --none
+fm-captain-hold: origin sc still has open captain decisions in its status stream; hold a captain task for what remains, or answer them, before attesting --none
+  [exit 1]
+$ bin/fm-captain-hold.sh verify sc
+fm-captain-hold: origin sc has no completed captain-call inventory
+  [exit 1]
+$ bin/fm-captain-hold.sh complete sc db
+complete: sc captain-call inventory reviewed (db)
+  [exit 0]
+$ bin/fm-captain-hold.sh verify sc
+verified: sc captain-call inventory
+  [exit 0]
+$ bin/fm-captain-hold.sh diverged
+  [exit 0]
+== interrupted close: backend 'done' fails once, ledger keeps the ruling ==
+$ bin/fm-captain-hold.sh answer c1 --decision-file .lab-hold/d1
+fm-captain-hold: simulated backend outage
+  [exit 1]
+$ bin/fm-captain-hold.sh open c1
+  [exit 0]
+$ bin/fm-captain-hold.sh frozen work1
+c1
+  [exit 0]
+$ bin/fm-captain-hold.sh answer c1 --decision-file .lab-hold/d2
+fm-captain-hold: task c1 records a different resolution for this hold; an interrupted answer retries only with the same decision and close mode
+  [exit 1]
+$ bin/fm-captain-hold.sh answer c1 --decision-file .lab-hold/d1 --release
+fm-captain-hold: task c1 records this answer as a close; retry without --release
+  [exit 1]
+$ bin/fm-captain-hold.sh answer c1 --decision-file .lab-hold/d1
+answered: c1
+  [exit 0]
+$ bin/fm-captain-hold.sh answer c1 --decision-file .lab-hold/d1
+answered: c1
+  [exit 0]
+$ bin/fm-captain-hold.sh open c1
+  [exit 1]
+$ bin/fm-captain-hold.sh frozen work1
+  [exit 1]
+delay events:
+{"answer":"yes, rotate","at":"2026-12-03T02:52:13.853837Z","hold_id":"c1","hours_open":0.02,"kind":"delay"}
