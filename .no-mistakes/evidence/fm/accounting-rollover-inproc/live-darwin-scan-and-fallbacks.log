@@ -1,0 +1,24 @@
+$ fm-github-accounting.py start  -> exit 0 (0.23s)
+{"state": "running", "pid": 41142, "run_id": "a2fd81f22bd142c2a33b12f08e796a7d", "started_at": 1796268450.775575, "code_sha256": "2d1296266f41ccccecd96508258dfa7f4eab69dc74f150d8b4bdb2a2adca551d"}
+status code_sha256 present: True
+
+[plain caller] {"pid": 41382, "argv": ["bash", "gh", "api", "[REDACTED]", "-H", "[REDACTED]", "--field", "[REDACTED]"], "argv_source": "darwin-kern-procargs2"}
+[empty-argv0 ancestor] {"argv": [], "pid": 41393, "ppid": 40952, "start": "Wed Dec 2 21:27:30 2026"}
+[large-argv caller] argv words: 13 head ['bash', 'gh', 'issue', 'list'] tail ['[REDACTED]', '--repo', '[REDACTED]'] darwin-kern-procargs2
+[root-owned ancestor pid 1] [{'argv': ['(launchd)'], 'pid': 1, 'ppid': 0, 'start': 'Wed Nov 25 09:51:02 2026'}]
+secret 'ENVSECRET' in persisted records: False
+secret 'ARGSECRET' in persisted records: False
+secret 'acme/' in persisted records: False
+process_end recorded for departed large caller
+quota: {'limit': 5000, 'remaining': 4977, 'reset': 1794000000, 'used': 23}
+sampling: {'failures': 0, 'kind': 'sampling', 'max_gap_seconds': 0.0, 'observed_at': 1796268450.7808619, 'process_interval': 1.0, 'run_id': 'a2fd81f22bd142c2a33b12f08e796a7d', 'scans': 1}
+$ fm-github-accounting.py stop  -> exit 0 (0.88s)
+{"state": "stopped"}
+[FORCE_PS=1] argv_source=ps-command-line-projection argv=['bash', 'gh', 'run', 'list']
+[FORCE_PS=0] argv_source=darwin-kern-procargs2 argv=['bash', 'gh', 'run', 'list']
+[custom ps first on PATH] argv_source=ps-command-line-projection argv=['bash', 'gh', 'run', 'list']
+custom ps invocations: 2
+[broken fm-proc-info.py] argv_source= ps-command-line-projection
+$ fm-github-accounting.py stop  -> exit 0 (1.01s)
+{"state": "stopped"}
+S1 PASS

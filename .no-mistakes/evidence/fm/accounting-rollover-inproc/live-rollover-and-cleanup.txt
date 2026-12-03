@@ -1,0 +1,36 @@
+== S3 code-digest self-rollover
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 48942, "run_id": "92fd7f6dfc64462fb3ff892c9c666bd5", "started_at": 1796271852.555808, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  PASS owner.lock records code_sha256 1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050
+  PASS unchanged code: no rollover after a quota tick 
+  PASS changing fm-proc-info.py: running owner exits itself after 13.1s
+  PASS changing fm-proc-info.py: action=code-rollover recorded 
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 82366, "run_id": "238cb5757b984b5f8ca1a270fb8bed98", "started_at": 1796271883.052705, "code_sha256": "4ba774f3598240cc6d29b5f77d52decd35f2d431887401b844dc61e164de79b5"}
+  PASS changing fm-duration.py: running owner exits itself after 15.0s
+  PASS changing fm-duration.py: action=code-rollover recorded 
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 89836, "run_id": "fad16508f4344da9ad0044a9f524af99", "started_at": 1796271898.3462, "code_sha256": "6908802a602109a734cb27e287db0529d4229caab76aa765e8d781baba1707f0"}
+  PASS changing fm-proc-budget-tree.py: running owner exits itself after 15.0s
+  PASS changing fm-proc-budget-tree.py: action=code-rollover recorded 
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 1149, "run_id": "06f84fc4dfd649628f3c0767e60838f9", "started_at": 1796271913.675679, "code_sha256": "9571a85679db562c329a22addaa5a285a2d145aa83290e1338aa2ce457caf9af"}
+  PASS changing fm-github-accounting.py: running owner exits itself after 15.1s
+  PASS changing fm-github-accounting.py: action=code-rollover recorded 
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 9126, "run_id": "54c2f19e9c5742079219c2fbb1a2c418", "started_at": 1796271928.957979, "code_sha256": "aacd95ad1d056074624e82ed4cf6bbde4de283c8f18ce08491dcefac41fd1053"}
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 9570, "run_id": "97c7fe63cb33434b9b1f37e9abb983f9", "started_at": 1796271930.085406, "code_sha256": "9c61e9253483809fce507f26a30ab09c01cefbea0fb1456d70f50a2b8ee062b4"}
+  PASS start replaces a live owner with a stale digest 
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  PASS foreground run rolls over and exits 0 0
+
+== S7 stop with misbehaving ps children leaves nothing behind
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 54939, "run_id": "faa95ccc9fd54c03becbf46f1f3eafef", "started_at": 1796271988.501146, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  PASS closed-pipes-but-alive: stop completes 0.16s
+  PASS closed-pipes-but-alive: no leftover ps processes spawned=2 left=[]
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 60724, "run_id": "56516bf18f9d4d1d8ffb9a8f0813c403", "started_at": 1796271993.2029262, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  PASS exited-leader-descendant-holds-pipe: stop completes 0.12s
+  PASS exited-leader-descendant-holds-pipe: no leftover ps processes spawned=2 left=[]
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 67619, "run_id": "404e8d55bc1943d9b6171e62764c6774", "started_at": 1796271997.840001, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  PASS hung: stop completes 0.17s
+  PASS hung: no leftover ps processes spawned=2 left=[]
+
+(S4 and S6 are in live-log-and-watcher.txt; their first attempt hit test-driver errors and was re-run.)

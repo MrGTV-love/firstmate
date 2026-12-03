@@ -1,0 +1,11 @@
+[s5-sampler-closed-pipes-stop] stop returned in 0.19s
+[s5-sampler-closed-pipes-stop] owner gone; spawned children recorded=2 still alive=[]
+[s5-sampler-closed-pipes-rollover] rollover: owner exited 12.1s, action=code-rollover
+[s5-sampler-closed-pipes-rollover] owner gone; spawned children recorded=2 still alive=[]
+[s5-main-ps-closed-pipes] stop returned in 0.35s
+[s5-main-ps-closed-pipes] owner gone; spawned children recorded=2 still alive=[]
+[s5-exited-ps-leader-descendant] stop returned in 0.22s
+[s5-exited-ps-leader-descendant] owner gone; spawned children recorded=2 still alive=[]
+[s5-hung-quota-with-system-ps] stop returned in 0.84s
+[s5-hung-quota-with-system-ps] owner gone; spawned children recorded=2 still alive=[]
+S5 PASS

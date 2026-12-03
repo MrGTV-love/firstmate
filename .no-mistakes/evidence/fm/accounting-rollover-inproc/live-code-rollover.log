@@ -1,0 +1,33 @@
+$ fm-github-accounting.py start  -> exit 0 (0.45s)
+{"state": "running", "pid": 79107, "run_id": "f3b4a8b01104403ca22afcd53d611529", "started_at": 1796268559.5697238, "code_sha256": "2d1296266f41ccccecd96508258dfa7f4eab69dc74f150d8b4bdb2a2adca551d"}
+unchanged code: same owner still running after a quota tick
+$ fm-github-accounting.py start  -> exit 0 (0.17s)
+{"state": "running", "pid": 79107, "run_id": "f3b4a8b01104403ca22afcd53d611529", "started_at": 1796268559.5697238, "code_sha256": "2d1296266f41ccccecd96508258dfa7f4eab69dc74f150d8b4bdb2a2adca551d"}
+start on unchanged code keeps owner
+edited fm-proc-info.py: owner exited after 17.7s, last owner record action=code-rollover
+$ fm-github-accounting.py start  -> exit 0 (0.46s)
+{"state": "running", "pid": 25895, "run_id": "8a4e6de56c9a4166a6d615b63c09a249", "started_at": 1796268595.532206, "code_sha256": "a65620cbbf6951d304d3a63d73b22a598900f26dac0d01abd56fef2d729b0b22"}
+edited fm-duration.py: owner exited after 15.2s, last owner record action=code-rollover
+$ fm-github-accounting.py start  -> exit 0 (0.23s)
+{"state": "running", "pid": 45965, "run_id": "c1cdca847b414a43acc34b271f2793fd", "started_at": 1796268611.1064498, "code_sha256": "438b73b0f5f65bc561dfd74333c788559ab195507f9dd0a472f0a7b936d22c1f"}
+edited fm-proc-budget-tree.py: owner exited after 15.4s, last owner record action=code-rollover
+$ fm-github-accounting.py start  -> exit 0 (0.63s)
+{"state": "running", "pid": 66568, "run_id": "d327537ced0a4f83b047ef891e8deaef", "started_at": 1796268627.328531, "code_sha256": "9798758ec162f7ab0738c5096c7fc7f135c2e9616562024759f218caa2d07ec6"}
+edited fm-github-accounting.py: owner exited after 14.9s, last owner record action=code-rollover
+$ fm-github-accounting.py start  -> exit 0 (0.53s)
+{"state": "running", "pid": 87801, "run_id": "37ec1c4d67b848839b9ce59120a6e483", "started_at": 1796268643.001516, "code_sha256": "3993f519bb921270551a233390b79ee5844dad043c0e809508200cad18f0d274"}
+$ fm-github-accounting.py start  -> exit 0 (1.10s)
+{"state": "running", "pid": 90401, "run_id": "474b0a6a890a436fa040a1296b5c53f4", "started_at": 1796268644.3311381, "code_sha256": "9f2047f4b7b6cd8f0d2eb90ff52464de4ab532ace3e97c3eab397b5ae914687c"}
+start after edit replaced live owner: 87801 -> 90401
+$ fm-github-accounting.py stop  -> exit 0 (0.85s)
+{"state": "stopped"}
+$ fm-github-accounting.py start  -> exit 0 (0.45s)
+{"state": "running", "pid": 93033, "run_id": "a763825f03fd41ee8458ec77e97fe8aa", "started_at": 1796268645.83889, "code_sha256": "df23a7de434296775e4ea50731104c86d63441a239417a180bce1928cc889b6e"}
+missing sibling fm-proc-info.py: owner starts and stays up across a tick
+$ fm-github-accounting.py stop  -> exit 0 (0.95s)
+{"state": "stopped"}
+preserved holder {'state': 'running', 'pid': 78219, 'run_id': 'synthetic'}
+preserved holder {'state': 'running', 'pid': 78219, 'run_id': 'synthetic', 'code_sha256': ''}
+preserved holder {'state': 'running', 'pid': 78219, 'run_id': 'synthetic', 'code_sha256': 7}
+preserved holder {'state': 'running', 'pid': 78219, 'code_sha256': 'abc'}
+S3 PASS

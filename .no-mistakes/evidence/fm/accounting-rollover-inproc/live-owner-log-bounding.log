@@ -1,0 +1,15 @@
+$ fm-github-accounting.py start  -> exit 1 (0.08s)
+fm-github-accounting: operation unavailable (check owner status/state permissions)
+symlinked owner.log refused at start, victim untouched
+$ fm-github-accounting.py start  -> exit 1 (0.09s)
+fm-github-accounting: operation unavailable (check owner status/state permissions)
+FIFO owner.log refused at start (no hang)
+$ fm-github-accounting.py start  -> exit 0 (0.25s)
+{"state": "running", "pid": 67093, "run_id": "8dfa57ded37f41418306a8baadd164e9", "started_at": 1796268701.7116349, "code_sha256": "2d1296266f41ccccecd96508258dfa7f4eab69dc74f150d8b4bdb2a2adca551d"}
+owner.log before tick: 232500 bytes
+owner.log after tick: 32768 bytes (limit 65536, keep 32768)
+python3.1 67093 charlesabrooker    2u   REG R,W,AP,0x10000   1,17    32768 2655272532 /private/tmp/fm-acct-lab.KD5mwP/s4b/state/github-accounting/owner.log
+after owner error log size 32851 has NUL bytes: False | ends with: fm-github-accounting: operation unavailable (check owner status/state permissions)
+post-trim stderr appended right after trimmed tail, no sparse holes
+owner.log swapped to symlink at runtime: owner exits at next tick, victim untouched
+fm-github-accounting: operation unavailable (check owner status/state permissions)

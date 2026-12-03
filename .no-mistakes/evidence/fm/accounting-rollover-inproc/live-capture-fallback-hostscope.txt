@@ -1,0 +1,79 @@
+
+== S1 capture + redaction through the real detached owner
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 66022, "run_id": "9add5af81b8e4f379e2671b78b57f1ce", "started_at": 1796271784.361303, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 66022, "run_id": "9add5af81b8e4f379e2671b78b57f1ce", "started_at": 1796271784.361303, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  PASS repeat start keeps same owner 
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  PASS plain gh: process row recorded 
+    argv_source=darwin-kern-procargs2 argv=['sh', 'gh', 'pr', 'list', '--repo', '[REDACTED]', '[REDACTED]'] parent_argv=['python3', 'drive.py', '[REDACTED]', '[REDACTED]', '[REDACTED]', '[REDACTED]']
+  PASS plain gh: darwin-kern-procargs2 
+  PASS plain gh: process_end row 
+  PASS plain gh: no secret text 
+  PASS under 'worker private/secret': process row recorded 
+    argv_source=darwin-kern-procargs2 argv=['sh', 'gh', 'api', 'rate_limit'] parent_argv=['worker', '[REDACTED]']
+  PASS under 'worker private/secret': darwin-kern-procargs2 
+  PASS under 'worker private/secret': process_end row 
+  PASS under 'worker private/secret': no secret text 
+  PASS under empty argv0: process row recorded 
+    argv_source=darwin-kern-procargs2 argv=['sh', 'gh', 'api', 'rate_limit'] parent_argv=[]
+  PASS under empty argv0: darwin-kern-procargs2 
+  PASS under empty argv0: process_end row 
+  PASS under empty argv0: no secret text 
+  PASS under spaced script path: process row recorded 
+    argv_source=darwin-kern-procargs2 argv=['sh', 'gh', 'api', '[REDACTED]'] parent_argv=['sh', 'foo', '[REDACTED]']
+  PASS under spaced script path: darwin-kern-procargs2 
+  PASS under spaced script path: process_end row 
+  PASS under spaced script path: no secret text 
+  PASS 200k argv: process row recorded 
+    argv_source=darwin-kern-procargs2 argv=['sh', 'gh', 'api', '[REDACTED]'] parent_argv=['python3', 'drive.py', '[REDACTED]', '[REDACTED]', '[REDACTED]', '[REDACTED]']
+  PASS 200k argv: darwin-kern-procargs2 
+  PASS 200k argv: process_end row 
+  PASS 200k argv: no secret text 
+  PASS env marker absent from whole database 
+  PASS quota row observed 
+
+== S2 ps fallback: FORCE_PS, and a custom ps toggled on PATH while the owner runs
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 78524, "run_id": "a47228b7619549b6875b5a9f79159972", "started_at": 1796271794.6714299, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  PASS FORCE_PS='1' -> ps-command-line-projection ps-command-line-projection
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 85273, "run_id": "6482c09cdd274d7fa143b95d15abab6d", "started_at": 1796271799.981794, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  PASS FORCE_PS='0' -> darwin-kern-procargs2 darwin-kern-procargs2
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 91607, "run_id": "105863e417d9488bb35f902c7825ad11", "started_at": 1796271805.225742, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  PASS FORCE_PS='' -> darwin-kern-procargs2 darwin-kern-procargs2
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 96486, "run_id": "ddeaa24b773147c5ba15585f8bcc4983", "started_at": 1796271810.497104, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 4904, "run_id": "f7603b90858d47b296b153c6a4c920bf", "started_at": 1796271818.764394, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  PASS custom ps mode 0o644 -> darwin-kern-procargs2 darwin-kern-procargs2
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 13419, "run_id": "21253248adc5472986103670954920a9", "started_at": 1796271827.018552, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  PASS custom ps mode 0o755 -> ps-command-line-projection ps-command-line-projection
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 26367, "run_id": "161f82e35ce9437b8d6a8065e2e20708", "started_at": 1796271835.315815, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  PASS custom ps mode 0o644 -> darwin-kern-procargs2 darwin-kern-procargs2
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 28416, "run_id": "dadd7b7bc82840caa44af6ec28308a8d", "started_at": 1796271836.564363, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  PASS non-executable custom ps never invoked 
+  PASS same running owner picks up custom ps 
+  PASS same running owner drops custom ps after chmod -x 
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+
+== S8 CPU cost per scan, product functions against the live process table
+    {"process_table_with_source": [0.0372, "darwin-kern-procargs2", 948], "ps_process_table": [0.0625, "ps", 954]} 
+  PASS default scan is native and cheaper than ps 0.0372s vs 0.0625s CPU/scan
+
+== S5 host-scope state root and precedence
+  $ fm-github-accounting.py prune -> rc=0 {"removed": 0}
+  PASS default layout is <FM_HOME>/state/github-accounting 
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 45089, "run_id": "a7470a9ca2c64f5bbbbe9af4f07fcb1a", "started_at": 1796271849.021846, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 45089, "run_id": "a7470a9ca2c64f5bbbbe9af4f07fcb1a", "started_at": 1796271849.021846, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  PASS two homes share one host owner 
+  PASS state under XDG_STATE_HOME/firstmate/github-accounting 
+  PASS prior per-home files not migrated or altered 
+  PASS FM_STATE_OVERRIDE wins over host scope 
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  $ fm-github-accounting.py prune -> rc=0 {"removed": 0}
+  PASS without XDG_STATE_HOME uses ~/.local/state 
+
+FAILURES: []

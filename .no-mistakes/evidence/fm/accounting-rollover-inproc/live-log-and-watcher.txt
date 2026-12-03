@@ -1,0 +1,33 @@
+
+== S4 runtime owner.log bounding and refusal of symlink / non-regular files
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 5838, "run_id": "2f28aaa0e6484600b17e499e0d548944", "started_at": 1796272027.91089, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  PASS running owner trims owner.log within one tick 136000 -> 32768 bytes
+  PASS newest 32 KiB retained 
+    lsof fd2: ['p5838', 'f2', 'G0x1000b;0x0', 'i2657763213'] log inode: 2657763213
+  PASS owner stderr follows the new owner.log 
+  PASS no NUL holes, owner still the same 
+  PASS running owner refuses the planted symlink and exits 
+  PASS symlink planted at runtime: target untouched 
+  $ fm-github-accounting.py start -> rc=1 fm-github-accounting: operation unavailable (check owner status/state permissions)
+  PASS start refuses symlinked owner.log 
+  $ fm-github-accounting.py start -> rc=1 fm-github-accounting: operation unavailable (check owner status/state permissions)
+  PASS start refuses FIFO owner.log without hanging 
+  $ fm-github-accounting.py start -> rc=0 {"state": "running", "pid": 39153, "run_id": "1bdbf329faee40acb311f1b5f9b5e00a", "started_at": 1796272058.4095192, "code_sha256": "1dadc2d3c73ef79f27123831ed5c3fb5ecfa06273271b92ebb675d012e76e050"}
+  PASS starts again once repaired 
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+
+== S6 real bin/fm-watch.sh with host scope
+  PASS s6host: watcher started owner in expected dir <worktree>/.lab-acct/run/s6x/firstmate/github-accounting
+  PASS s6host: standalone status sees same owner after more cycles 
+  PASS s6host: watcher recovers a killed owner 
+    watcher arms: 3
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  PASS no per-home owner dir created 
+  PASS s6override: watcher started owner in expected dir <worktree>/.lab-acct/run/s6ov/github-accounting
+  PASS s6override: standalone status sees same owner after more cycles 
+  PASS s6override: watcher recovers a killed owner 
+    watcher arms: 3
+  $ fm-github-accounting.py stop -> rc=0 {"state": "stopped"}
+  PASS override: nothing under XDG 
+
+FAILURES: []

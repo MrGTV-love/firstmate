@@ -1,0 +1,7 @@
+source darwin-kern-procargs2 rows 1239 ps rows 1239
+foreign-UID processes: 214  with more than [(comm)]: 0 []
+own process argv read: ['python3', 's2.py']
+zombie row argv: ['(sleep)']
+[in-process Darwin scan] 40s owner CPU: self=3.843s children=0.016s total=3.860s scans=39 failures=0 
+[forced ps scan] 40s owner CPU: self=0.927s children=3.648s total=4.575s scans=39 failures=0 cpu_telemetry_unavailable: "cannot sample complete process-tree CPU on darwin; hung work cannot be recovered here, so nothing is stopped for inactivity while CPU cannot be sampled"
+

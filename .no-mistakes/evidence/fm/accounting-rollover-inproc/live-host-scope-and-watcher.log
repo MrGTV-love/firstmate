@@ -1,0 +1,18 @@
+[default layout] owner.lock under: ['fmhome/state/github-accounting']
+[HOST_SCOPE=1, no XDG] owner.lock under: ['fmhome/state/github-accounting', 'home/.local/state/firstmate/github-accounting']
+[HOST_SCOPE=1 + XDG_STATE_HOME] owner.lock under: ['xdg/firstmate/github-accounting']
+[HOST_SCOPE=1 + empty FM_STATE_OVERRIDE] owner.lock under: ['xdg/firstmate/github-accounting']
+[HOST_SCOPE=1 + FM_STATE_OVERRIDE wins] owner.lock under: ['ovr/github-accounting']
+[HOST_SCOPE=0 ignored] owner.lock under: ['fmhome/state/github-accounting', 'ovr/github-accounting']
+[watcher host-scope] owner.lock created under ['xdg/firstmate/github-accounting']
+[watcher host-scope] owner pid 54489 alive=True
+[watcher host-scope] not restarted after several poll cycles
+[watcher default] owner.lock created under ['fmhome/state/github-accounting']
+[watcher default] owner pid 63417 alive=True
+[watcher default] not restarted after several poll cycles
+[watcher host-scope+explicit-override] owner.lock created under ['ovr/github-accounting']
+[watcher host-scope+explicit-override] owner pid 76474 alive=True
+[watcher host-scope+explicit-override] not restarted after several poll cycles
+legacy per-home files left in place, not migrated
+[watcher failed start, host scope] check: github-accounting owner failed to start: exit=1; owner stderr: /private/tmp/fm-acct-lab.KD5mwP/w-fail/xdg/firstmate/github-accounting/owner.log; retries every 3600s without another wake
+S6 PASS
