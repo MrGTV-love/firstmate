@@ -953,24 +953,49 @@ _fm_window_cache_add() {  # <key> <task> <meta> <kind> <backend> <harness>
   _FM_WIN_CACHE_ROWS+=("${key}${_FM_WIN_CACHE_SEP}${2}${_FM_WIN_CACHE_SEP}${3}${_FM_WIN_CACHE_SEP}${4}${_FM_WIN_CACHE_SEP}${5}${_FM_WIN_CACHE_SEP}${6}")
 }
 
+fm_meta_all_to() {  # <out-var> <meta-file> <key>
+  local _fm_ma_line _fm_ma_value='' _fm_ma_seen=0
+  if [ -f "$2" ]; then
+    while IFS= read -r _fm_ma_line || [ -n "$_fm_ma_line" ]; do
+      case "$_fm_ma_line" in
+        "$3="*)
+          if [ "$_fm_ma_seen" -eq 0 ]; then _fm_ma_value=${_fm_ma_line#*=}; _fm_ma_seen=1
+          else _fm_ma_value="$_fm_ma_value"$'\n'"${_fm_ma_line#*=}"; fi ;;
+      esac
+    done < "$2" 2>/dev/null || true
+  fi
+  while [[ $_fm_ma_value == *$'\n' ]]; do _fm_ma_value=${_fm_ma_value%$'\n'}; done
+  printf -v "$1" '%s' "$_fm_ma_value"
+}
+
 fm_window_cache_build() {  # <state-dir>
-  local state=$1 meta line mw mt mb mk mh t
+  local state=$1 meta line mw mt mb mk mh mb_seen mk_seen mh_seen t
   fm_window_cache_clear
   [ -n "$state" ] && [ -d "$state" ] || return 0
   for meta in "$state"/*.meta; do
     [ -f "$meta" ] || continue
     mw=''; mt=''; mb=''; mk=''; mh=''
+    mb_seen=0; mk_seen=0; mh_seen=0
     {
       while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
           window=*) mw=${line#window=} ;;
           terminal=*) mt=${line#terminal=} ;;
-          backend=*) mb=${line#backend=} ;;
-          kind=*) mk=${line#kind=} ;;
-          harness=*) mh=${line#harness=} ;;
+          backend=*)
+            if [ "$mb_seen" -eq 0 ]; then mb=${line#backend=}; mb_seen=1
+            else mb="$mb"$'\n'"${line#backend=}"; fi ;;
+          kind=*)
+            if [ "$mk_seen" -eq 0 ]; then mk=${line#kind=}; mk_seen=1
+            else mk="$mk"$'\n'"${line#kind=}"; fi ;;
+          harness=*)
+            if [ "$mh_seen" -eq 0 ]; then mh=${line#harness=}; mh_seen=1
+            else mh="$mh"$'\n'"${line#harness=}"; fi ;;
         esac
       done < "$meta"
     } 2>/dev/null
+    while [[ $mb == *$'\n' ]]; do mb=${mb%$'\n'}; done
+    while [[ $mk == *$'\n' ]]; do mk=${mk%$'\n'}; done
+    while [[ $mh == *$'\n' ]]; do mh=${mh%$'\n'}; done
     t=${meta##*/}
     t=${t%.meta}
     [ -n "$mb" ] || mb=tmux

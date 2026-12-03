@@ -180,6 +180,7 @@ check 'control: with the reader off every sample starts ps' [ "$PS_CALLS" -ge 1 
 
 keep_going off 3 python3 -c "$BUSY"
 check 'control: with the reader off a busy tree is not stopped' [ "$RC" = 0 ]
+check 'the busy tree with the reader off was sampled through ps while it lived' [ "$PS_CALLS" -ge 1 ]
 
 keep_going unreadable 3 /bin/sleep 30
 check 'a member that cannot be read sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
@@ -187,6 +188,7 @@ check 'the tree with an unreadable member still stops at its limit' [ "$RC" = 12
 
 keep_going unreadable 3 python3 -c "$BUSY"
 check 'a busy tree with an unreadable member is not stopped' [ "$RC" = 0 ]
+check 'the busy tree with an unreadable member was sampled through ps while it lived' [ "$PS_CALLS" -ge 1 ]
 
 keep_going partial 3 /bin/sleep 30
 check 'a table read that is not whole sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
@@ -194,6 +196,7 @@ check 'the idle tree still stops after a torn table read' [ "$RC" = 124 ]
 
 keep_going partial 3 python3 -c "$BUSY"
 check 'a busy tree is not stopped after a torn table read' [ "$RC" = 0 ]
+check 'the busy tree after a torn table read was sampled through ps while it lived' [ "$PS_CALLS" -ge 1 ]
 
 keep_going loadfail 3 /bin/sleep 30
 check 'a helper that cannot be loaded sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
@@ -201,6 +204,7 @@ check 'the idle tree still stops without the helper' [ "$RC" = 124 ]
 
 keep_going loadfail 3 python3 -c "$BUSY"
 check 'a busy tree is not stopped without the helper' [ "$RC" = 0 ]
+check 'the busy tree without the helper was sampled through ps while it lived' [ "$PS_CALLS" -ge 1 ]
 
 # The zombie fixture is idle by construction (its live member only sleeps), so it has no busy twin.
 keep_going '' 3 python3 -c "$ZOMBIE"
@@ -270,6 +274,7 @@ check 'that ps ran' [ -s "$TMP_ROOT/shim-calls" ]
 check 'the idle tree still stops under that ps' [ "$RC" = 124 ]
 PATH="$TMP_ROOT/shim:$PATH" keep_going '' 3 python3 -c "$BUSY"
 check 'a busy tree is not stopped under that ps' [ "$RC" = 0 ]
+check 'the busy tree under that ps was sampled through ps while it lived' [ "$PS_CALLS" -ge 1 ]
 # A link to the system ps first on PATH is still the system ps: the reader takes the sample.
 mkdir -p "$TMP_ROOT/link"
 ln -s /bin/ps "$TMP_ROOT/link/ps"

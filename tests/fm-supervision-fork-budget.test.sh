@@ -829,6 +829,16 @@ rm -f "$state/z-midpass.meta"
 fm_window_cache_clear
 [ "$mid_task:$mid_kind:$mid_backend:$mid_harness" = 'z-midpass:scout:herdr:codex' ] \
   || printf 'midpass miss failed: %s\n' "$mid_task:$mid_kind:$mid_backend:$mid_harness"
+printf 'window=sess:fm-rep\nkind=ship\nkind=secondmate\nkind=\nbackend=\nbackend=herdr\nharness=pi\nharness=omp\n' \
+  > "$state/z-rep.meta"
+want_rep=$'ship\nsecondmate|\nherdr|pi\nomp'
+got_rep="$(window_kind sess:fm-rep)|$(window_backend sess:fm-rep)|$(window_harness sess:fm-rep)"
+[ "$got_rep" = "$want_rep" ] || printf 'uncached repeated keys: %q\n' "$got_rep"
+fm_window_cache_build "$state"
+got_rep="$(window_kind sess:fm-rep)|$(window_backend sess:fm-rep)|$(window_harness sess:fm-rep)"
+fm_window_cache_clear
+rm -f "$state/z-rep.meta"
+[ "$got_rep" = "$want_rep" ] || printf 'cached repeated keys: %q\n' "$got_rep"
 printf 'window=sess:fm-sym\nkind=ship\nbackend=tmux\n' > "$dir/sym-target.meta"
 ln -s "$dir/sym-target.meta" "$state/z-sym.meta"
 fm_window_cache_build "$state"
@@ -918,6 +928,7 @@ test_lock_concurrent_try_create_release_leaves_no_owner_dirs() {
         fi
       done
     ' _ "$ROOT/bin/fm-wake-lib.sh" "$state/.contend.lock" &
+    # shellcheck disable=SC2031 # $! is read in the shell that started the job.
     pids+=("$!")
   done
   for p in "${pids[@]}"; do

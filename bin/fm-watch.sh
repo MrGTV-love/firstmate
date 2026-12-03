@@ -631,7 +631,7 @@ window_kind_to() {  # <out-var> <window>
   fi
   _fm_wk_meta=$(fm_backend_meta_for_window "$2" "$STATE" 2>/dev/null || true)
   if [ -n "$_fm_wk_meta" ]; then
-    fm_meta_get_to _fm_wk_kind "$_fm_wk_meta" kind
+    fm_meta_all_to _fm_wk_kind "$_fm_wk_meta" kind
     [ -n "$_fm_wk_kind" ] || _fm_wk_kind=ship
     printf -v "$1" '%s' "$_fm_wk_kind"
     return 0
@@ -656,7 +656,7 @@ window_backend_to() {  # <out-var> <window>
   fi
   _fm_wb_meta=$(fm_backend_meta_for_window "$2" "$STATE" 2>/dev/null || true)
   if [ -n "$_fm_wb_meta" ]; then
-    fm_meta_get_to _fm_wb_backend "$_fm_wb_meta" backend
+    fm_meta_all_to _fm_wb_backend "$_fm_wb_meta" backend
     [ -n "$_fm_wb_backend" ] || _fm_wb_backend=tmux
     printf -v "$1" '%s' "$_fm_wb_backend"
     return 0
@@ -677,7 +677,7 @@ window_harness_to() {  # <out-var> <window>
     return 0
   fi
   _fm_wh_meta=$(fm_backend_meta_for_window "$2" "$STATE" 2>/dev/null || true)
-  [ -n "$_fm_wh_meta" ] && fm_meta_get_to _fm_wh_harness "$_fm_wh_meta" harness
+  [ -n "$_fm_wh_meta" ] && fm_meta_all_to _fm_wh_harness "$_fm_wh_meta" harness
   printf -v "$1" '%s' "$_fm_wh_harness"
 }
 
