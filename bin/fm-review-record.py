@@ -220,11 +220,13 @@ family by a known reader of a different family as above; otherwise only fresh
 exact-head captain words appended after it clear it. Reviews of other heads never
 clear it. A no-mistakes:<family> group the FAIL read is followed by its recorded
 model ids into the derived pipeline groups that now hold them, so a family
-reclassification does not strand the FAIL; the old group name stays owed while
-any of those ids is in no derived pipeline group. Without captain words, a review must name the live head (a
-later row for another head does not hide it), and the newest review of the
-live head must have a known reader family. Trigger answers remain required, recorded
-and printed by latest, but yes answers alone do not require captain words.
+reclassification does not strand the FAIL; any of those ids in no derived
+pipeline group stays owed as an author under the group name the FAIL recorded,
+also when the FAIL read all. Without captain words, a review must name the live
+head (a later row for another head does not hide it), and the newest review of
+the live head must have a known reader family. Trigger answers remain required,
+recorded and printed by latest, but yes answers alone do not require captain
+words.
 Captain words waive no existing forge/hold guard. The caller records as captain-word only a
 current explicit captain merge instruction naming the concrete PR, given in the
 captain's own turn. captain-word itself refuses (exit 2) while the state directory
@@ -1288,14 +1290,28 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     def unknown_reader_placeholder(group):
         return "OUTSIDE_SHIP_FAMILY_MODEL" if group == "no-mistakes:unknown" and pipeline_relief else "SECOND_KNOWN_FAMILY_MODEL"
 
-    def current_groups(group, authors):
-        if not group.startswith("no-mistakes:"):
-            return [group]
-        read = {a["model"] for a in authors}
-        holders = {name: read & {a["model"] for a in values} for name, values in derived.items()
-                   if name.startswith("no-mistakes:")}
-        found = [name for name, models in holders.items() if models]
-        return found if found and read <= set().union(*holders.values()) else sorted({group, *found})
+    def fail_scope(failed):
+        named = failed.get("covered_groups", list(failed["author_groups"]))
+        scope = {}
+        if "all" in named:
+            scope = {group: list(groups[group]) for group in sorted(groups)}
+            named = [group for group in failed["author_groups"] if group.startswith("no-mistakes:")]
+        pipeline = {group: {a["model"] for a in values} for group, values in derived.items()
+                    if group.startswith("no-mistakes:")}
+        for name in named:
+            recorded = failed["author_groups"].get(name, [])
+            if not name.startswith("no-mistakes:"):
+                scope.setdefault(name, groups.get(name) or declared(name, recorded))
+                continue
+            read = {a["model"] for a in recorded}
+            for group, models in pipeline.items():
+                if read & models:
+                    scope.setdefault(group, list(groups[group]))
+            unlocated = [a for a in recorded if a["model"] not in set().union(*pipeline.values())]
+            if unlocated:
+                owed = scope.setdefault(name, list(groups.get(name, [])))
+                owed.extend(a for a in declared(name, unlocated) if a not in owed)
+        return scope
 
     relief_used = []
     unknown_outside = {}
@@ -1384,12 +1400,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     for index in ([] if plan else fails + extra_fails):
         failed = rows[index]
         failed_head = failed["head"]
-        named = failed.get("covered_groups", list(failed["author_groups"]))
-        owed_groups = ([(group, group) for group in sorted(groups)] if "all" in named else
-                       [(current, group) for group in named
-                        for current in current_groups(group, failed["author_groups"].get(group, []))])
-        for group, read_as in owed_groups:
-            authors = groups.get(group) or declared(group, failed["author_groups"].get(read_as, []))
+        for group, authors in fail_scope(failed).items():
             missing = uncovered(group, authors, passes_at(rows[index + 1:], failed_head))
             if not missing:
                 continue

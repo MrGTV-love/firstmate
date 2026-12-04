@@ -38,7 +38,7 @@ record_review() {  # <case_dir> <head> <verdict> <reader> <authors-json>
   FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$head" --verdict "$verdict" \
     --reader-model "$reader" --author-groups "$authors" \
     --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
-    --report "$case_dir/report.md"
+    --report "$case_dir/report.md" "${@:6}"
 }
 
 run_verify() {  # <case_dir> <head> [flags...]
@@ -238,6 +238,30 @@ PY
   expect_code 1 "$rc" "FAIL with an id in no derived pipeline group must not be dropped: $out"
   "$JQ_BIN" -e '.error.message | contains("verdict is FAIL") and contains("group no-mistakes:unknown")' \
     <<<"$out" >/dev/null || fail "unlocated FAIL id must stay owed under its recorded group: $out"
+
+  local covered reader both
+  both='{"ship":["claude-opus-5-5"],"no-mistakes:unknown":["glm-5.4","mystery-9"],"no-mistakes:zhipu":["glm-5.4"]}'
+  for covered in '["no-mistakes:unknown"]' '["all"]'; do
+    case_dir=$(make_case "partial-fail-$(printf '%s' "$covered" | tr -cd 'a-z')" claude-opus-5-5)
+    record_review "$case_dir" "$HEAD1" FAIL gpt-5 \
+      '{"ship":["claude-opus-5-5"],"no-mistakes:unknown":["glm-5.4","mystery-9"]}' \
+      --covered-groups "$covered" >/dev/null || fail "record partially located FAIL covering $covered"
+    record_review "$case_dir" "$HEAD1" PASS gpt-5 \
+      '{"ship":["claude-opus-5-5"],"no-mistakes:unknown":["glm-5.4"],"no-mistakes:zhipu":["glm-5.4"]}' >/dev/null \
+      || fail "record PASS omitting the unlocated id"
+    rc=0; out=$(NM_HOME="$nm_db" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" \
+      --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+    expect_code 1 "$rc" "PASS omitting the unlocated id must not clear FAIL covering $covered: $out"
+    "$JQ_BIN" -e '.error.message | contains("verdict is FAIL") and contains("group no-mistakes:unknown") and contains("unknown")' \
+      <<<"$out" >/dev/null || fail "unlocated author must stay owed for FAIL covering $covered: $out"
+
+    for reader in gpt-5 gemini-3; do
+      record_review "$case_dir" "$HEAD1" PASS "$reader" "$both" >/dev/null || fail "record $reader PASS of every FAIL author"
+    done
+    rc=0; out=$(NM_HOME="$nm_db" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" \
+      --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+    expect_code 0 "$rc" "two reader families reading every author must clear FAIL covering $covered: $out"
+  done
 
   pass "fm-review-record: a FAIL follows its pipeline authors across a family reclassification without being dropped"
 }
