@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -u
+W=$1; T=$2
+unset $(env | awk -F= '/^(FM_|NM_|NO_MISTAKES)/{print $1}')
+mkdir -p $T/nongit
+export FM_OPEN_LOOPS_BIN=/usr/bin/true FM_GITHUB_ACCOUNTING=0 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+  FM_HOME_SUMMARY_INTERVAL=999999 FM_OPEN_LOOPS_INTERVAL=999999 FM_SECONDMATE_LIVENESS_SECS=999999 \
+  FM_IDLE_REAP_INTERVAL=0 FM_TYPESAFE_HEALTH_INTERVAL=0 FM_LAVISH_AUTO_RETIRE_INTERVAL=0 FM_WEDGE_ALARM_EXEC=/usr/bin/true
+
+new_home() {
+  H=$T/h/$1; S=$H/state; FB=$H/fakebin; NATIVE=$H/native
+  mkdir -p $S $H/config $H/data $FB $NATIVE
+  printf '#!/bin/sh\nexit 0\n' > $FB/tmux; chmod +x $FB/tmux
+}
+memory_facts() {
+  printf '34359738368\n1\ntotal = 3072.00M used = 1565.88M free = 1506.12M\n' > $NATIVE/sysctl
+  printf 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000.\nPages speculative: 100.\nAnonymous pages: 1048576.\nFile-backed pages: 500000.\nPages purgeable: 1000.\nPages occupied by compressor: 32768.\n' > $NATIVE/vm_stat
+  jq -n --arg host "$(python3 -c 'import socket; print(socket.gethostname())')" '{schema:"fm-memory-baseline.v1",host:$host,total_bytes:34359738368,non_fleet_max_bytes:1073741824,smallest_reading_max_bytes:536870912,samples:2,derivation:"live fixture"}' > $S/.memory-baseline.json
+  printf '[{"pid":101,"ppid":1,"comm":"xprotectd","started":"start-101","rss_bytes":8589934592,"fleet":false,"run":null}]\n' > $NATIVE/processes.json
+}
+# run the real watcher of tree $1; waits up to $2 seconds. OUT/RC/ALIVE
+watch() {
+  local tree=$1 secs=$2; shift 2
+  env PATH="$FB:$PATH" FM_ROOT_OVERRIDE=$T/nongit FM_HOME=$H FM_STATE_OVERRIDE=$S FM_MEMORY_FIXTURE_DIR=$NATIVE \
+    FM_MEMORY_GUARD_BIN=$tree/bin/fm-mem-guard.sh "$@" $tree/bin/fm-watch.sh > $H/out 2> $H/err & P=$!
+  local i=0; while kill -0 $P 2>/dev/null && [ $i -lt $((secs*10)) ]; do sleep 0.1; i=$((i+1)); done
+  if kill -0 $P 2>/dev/null; then ALIVE=1; kill $P; wait $P 2>/dev/null; RC=-; else ALIVE=0; wait $P; RC=$?; fi
+  OUT=$(cat $H/out)
+}
+show() { echo "  stdout: ${OUT:-<none>}"; echo "  exited=$((1-ALIVE)) rc=$RC  marker=$(cat $S/.watcher-down 2>/dev/null)"; [ -s $H/err ] && echo "  stderr: $(head -c 600 $H/err)"; [ -e $S/.wake-queue.lock ] && echo "  !! queue lock left behind"; true; }
+queue() { echo "  queue:"; sed 's/^/    /' $S/.wake-queue 2>/dev/null | cut -c1-200; }
+
+# gate: hold the watcher right before prelude step 8 until the detached probe has appended
+gate_before_step8() {
+  cat > $FB/mv <<SH
+#!/usr/bin/env bash
+if [ "\${3:-}" = "$S/.prelude-progress" ] && [ "\$(cat "\$2")" = 8 ]; then
+  grep -q memory-health "$S/.wake-queue" 2>/dev/null && echo "row-present-at-step7-commit" >> "$H/gate" || echo "queue-empty-at-step7-commit" >> "$H/gate"
+  for i in \$(seq 200); do grep -q memory-health "$S/.wake-queue" 2>/dev/null && break; sleep 0.1; done
+fi
+exec /bin/mv "\$@"
+SH
+  chmod +x $FB/mv
+}
+
+echo "=== A. CI ordering: real detached memory probe appends after the pass presented rows, before the recovery step"
+for v in base target; do
+  tree=$W; [ $v = base ] && tree=$T/base
+  new_home race-$v; memory_facts; gate_before_step8
+  watch $tree 40
+  echo "[$v]"; cat $H/gate 2>/dev/null | sed 's/^/  gate: /'; show; queue
+done
+
+echo; echo "=== B. after the named memory wake (target): successor, drain+ack, re-arm"
+rm $FB/mv
+watch $W 6 FM_WATCH_HANDLING_SUCCESSOR=1; echo "[handling successor before ack]"; show
+env FM_ROOT_OVERRIDE=$T/nongit FM_HOME=$H FM_STATE_OVERRIDE=$S $W/bin/fm-wake-drain.sh > $H/drain 2>&1
+echo "[drain]"; grep -E 'memory-health|WAKE_ACK' $H/drain | cut -c1-260 | sed 's/^/  /'
+ack=$(grep -o -- '--ack-through [0-9]* --recovery-generation [^ ]*' $H/drain | head -1)
+env FM_ROOT_OVERRIDE=$T/nongit FM_HOME=$H FM_STATE_OVERRIDE=$S $W/bin/fm-wake-drain.sh $ack > $H/ack 2>&1; echo "[ack $ack] rc=$? queue bytes=$(wc -c < $S/.wake-queue 2>/dev/null)"
+watch $W 6; echo "[re-arm after ack]"; show
+
+echo; echo "=== C. unacknowledged named wake: ordinary re-arms must not loop"
+new_home noack; memory_facts; gate_before_step8; watch $W 40; echo "[arm1]"; show; rm $FB/mv
+for n in 2 3 4; do watch $W 6; echo "[arm$n]"; show; done
+
+echo; echo "=== D. natural timing, no gate, fresh home each time (20 runs per tree)"
+for v in base target; do
+  tree=$W; [ $v = base ] && tree=$T/base
+  : > $T/nat.$v
+  for n in $(seq 20); do new_home nat-$v-$n; memory_facts; watch $tree 30
+    case "$OUT" in *"xprotectd PID 101"*) echo named;; "check: rearm-resurface") echo generic;; *) echo "other: $OUT";; esac >> $T/nat.$v; done
+  echo "[$v]"; sort $T/nat.$v | uniq -c
+done
+
+echo; echo "=== E. watcher resumes at the recovery step with a real captured process-event result"
+for v in base target; do
+  tree=$W; [ $v = base ] && tree=$T/base
+  new_home pe-$v
+  cat > $H/source.sh <<'SH'
+#!/usr/bin/env bash
+printf 'session:\n  status: feedback\n  session_ended: true\nprompts[1]{tag,prompt}:\n  feedback,"real review result"\n'
+SH
+  chmod +x $H/source.sh
+  pe() { env FM_ROOT_OVERRIDE=$tree FM_HOME=$H FM_STATE_OVERRIDE=$S FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=2 $tree/bin/fm-procevent.sh "$@"; }
+  pe register lavish live-demo -- $H/source.sh >/dev/null && pe reconcile >/dev/null
+  for i in $(seq 150); do grep -q procevent:live-demo $S/.wake-queue 2>/dev/null && break; sleep 0.1; done
+  echo 8 > $S/.prelude-progress; date +%s | awk '{print $1+99999}' > $S/.memory-health-next
+  echo "[$v] marker before: $(cat $S/.watcher-down 2>/dev/null)"; queue
+  watch $tree 30; show
+  pe sweep-home >/dev/null 2>&1 || true
+done
+
+echo; echo "=== F. unclaimed work at the recovery step is still announced (target)"
+quiet() { echo 9999999999 > $S/.memory-health-next; echo 8 > $S/.prelude-progress; }
+app() { env FM_STATE_OVERRIDE=$S bash -c '. "$1" && fm_wake_append "$2" "$3" "$4"' _ $W/bin/fm-wake-lib.sh "$@"; }
+new_home empty; quiet; echo 'pending:downtime:empty.fixture' > $S/.watcher-down; watch $W 20; echo "[pending marker, empty queue]"; show
+new_home steer; quiet; app check inbox:fixture 'check: captain inbox note fixture'; watch $W 20; echo "[external steer row no presenter claims]"; show; queue
+new_home seen; quiet; app check memory-health:a 'check: memory-health fixture old'; cut -f2 $S/.wake-queue > $S/.seen-memory-health; watch $W 20; echo "[already-surfaced memory row]"; show
+new_home both; quiet; app check memory-health:a 'check: memory-health fixture A'; app check inbox:x 'check: captain inbox note x'
+app check procevent:demo:1 'check: process-event result captured: procevent:demo:1 fixture'
+echo "[procevent + memory + steer rows together: successive arms]"
+for n in 1 2 3 4; do watch $W 8; echo " arm$n"; show; done; queue
+
+echo; echo "=== G. live announced watcher is nudged by an external append (target)"
+new_home live; echo 9999999999 > $S/.memory-health-next; echo 'pending:downtime:live.fixture' > $S/.watcher-down
+watch $W 20; echo "[arm1]"; show
+env PATH="$FB:$PATH" FM_ROOT_OVERRIDE=$T/nongit FM_HOME=$H FM_STATE_OVERRIDE=$S $W/bin/fm-watch.sh > $H/out 2>$H/err & P=$!
+sleep 4; kill -0 $P && echo "  arm2 alive and quiet after 4s: '$(cat $H/out)'"
+env FM_STATE_OVERRIDE=$S bash -c '. "$1" && fm_wake_append check inbox:late "check: captain inbox note late"' _ $W/bin/fm-wake-lib.sh
+for i in $(seq 100); do kill -0 $P 2>/dev/null || break; sleep 0.1; done
+kill -0 $P 2>/dev/null && { echo "  !! still running"; kill $P; }; wait $P; echo "  arm2 rc=$? stdout: $(cat $H/out)"

@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# usage: driver.sh <worktree-at-target> <scratch-dir-holding-base/>
+set -u
+W=$1; T=$2; BASE=$T/base
+for v in $(env | awk -F= '/^FM_/{print $1}'); do unset $v; done; unset TMUX TMUX_PANE
+export FM_OPEN_LOOPS_BIN=/usr/bin/true FM_GITHUB_ACCOUNTING=0 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+  FM_HOME_SUMMARY_INTERVAL=999999 FM_OPEN_LOOPS_INTERVAL=999999 FM_SECONDMATE_LIVENESS_SECS=999999 \
+  FM_IDLE_REAP_INTERVAL=0 FM_TYPESAFE_HEALTH_INTERVAL=0 FM_LAVISH_AUTO_RETIRE_INTERVAL=0 FM_WEDGE_ALARM_EXEC=/usr/bin/true
+TMUXDIRS=()
+new_home() {
+  H=$($W/bin/fm-lab-home.sh create "$(mkdir -p $T/h && mktemp -d $T/h/$1.XXXXXX)") || exit 1
+  S=$H/state; FB=$H/fakebin; NATIVE=$H/native; mkdir -p $FB $NATIVE
+  TD=$($W/bin/fm-lab-home.sh tmux-dir $H) || exit 1; TMUXDIRS+=("$H")
+}
+memory_facts() {
+  printf '34359738368\n1\ntotal = 3072.00M used = 1565.88M free = 1506.12M\n' > $NATIVE/sysctl
+  printf 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000.\nPages speculative: 100.\nAnonymous pages: 1048576.\nFile-backed pages: 500000.\nPages purgeable: 1000.\nPages occupied by compressor: 32768.\n' > $NATIVE/vm_stat
+  jq -n --arg host "$(python3 -c 'import socket; print(socket.gethostname())')" '{schema:"fm-memory-baseline.v1",host:$host,total_bytes:34359738368,non_fleet_max_bytes:1073741824,smallest_reading_max_bytes:536870912,samples:2,derivation:"live fixture"}' > $S/.memory-baseline.json
+  printf '[{"pid":101,"ppid":1,"comm":"xprotectd","started":"start-101","rss_bytes":8589934592,"fleet":false,"run":null}]\n' > $NATIVE/processes.json
+}
+in_home() { env PATH="$FB:$PATH" FM_HOME=$H TMUX_TMPDIR=$TD FM_MEMORY_FIXTURE_DIR=$NATIVE "$@"; }
+watch() { # <tree> <max-seconds> [env...]
+  local tree=$1 secs=$2; shift 2
+  env PATH="$FB:$PATH" FM_HOME=$H TMUX_TMPDIR=$TD FM_MEMORY_FIXTURE_DIR=$NATIVE FM_MEMORY_GUARD_BIN=$tree/bin/fm-mem-guard.sh "$@" $tree/bin/fm-watch.sh > $H/out 2> $H/err & P=$!
+  local i=0; while kill -0 $P 2>/dev/null && [ $i -lt $((secs*10)) ]; do sleep 0.1; i=$((i+1)); done
+  if kill -0 $P 2>/dev/null; then ALIVE=1; kill $P; wait $P 2>/dev/null; RC=-; else ALIVE=0; wait $P; RC=$?; fi
+  OUT=$(cat $H/out)
+}
+show() { echo "  stdout: ${OUT:-<none: still supervising>}"; echo "  exited=$((1-ALIVE)) rc=$RC marker=$(cat $S/.watcher-down 2>/dev/null)"; [ -s $H/err ] && echo "  stderr: $(head -c 600 $H/err)"; [ -e $S/.wake-queue.lock ] && echo "  note: queue lock path present after stop"; true; }
+queue() { echo "  queue:"; sed 's/^/    /' $S/.wake-queue 2>/dev/null | cut -c1-190; }
+quiet() { echo 9999999999 > $S/.memory-health-next; echo 8 > $S/.prelude-progress; }
+app() { in_home bash -c '. "$1" && fm_wake_append "$2" "$3" "$4"' _ $W/bin/fm-wake-lib.sh "$@"; }
+pe_setup() { # real lavish process-event source
+  cat > $H/source.sh <<'SH'
+#!/usr/bin/env bash
+printf 'session:\n  status: feedback\n  session_ended: true\nprompts[1]{tag,prompt}:\n  feedback,"real review result"\n'
+SH
+  chmod +x $H/source.sh
+}
+pe() { local tree=$1; shift; in_home FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=2 $tree/bin/fm-procevent.sh "$@"; }
+pe_produce() { pe $1 register lavish live-demo -- $H/source.sh >/dev/null && pe $1 reconcile >/dev/null; for i in $(seq 150); do grep -q procevent:live-demo $S/.wake-queue 2>/dev/null && return 0; sleep 0.1; done; echo "  !! no procevent row"; }
+gate_before_step8() { # [extra command run inside the window]
+  cat > $FB/mv <<SH
+#!/usr/bin/env bash
+if [ "\${3:-}" = "$S/.prelude-progress" ] && [ "\$(cat "\$2")" = 8 ] && [ ! -e "$H/gate" ]; then
+  grep -q memory-health "$S/.wake-queue" 2>/dev/null && echo "memory row present when step 7 committed" >> "$H/gate" || echo "no memory row yet when step 7 committed" >> "$H/gate"
+  ${1:-:}
+  for i in \$(seq 200); do grep -q memory-health "$S/.wake-queue" 2>/dev/null && break; sleep 0.1; done
+fi
+exec /bin/mv "\$@"
+SH
+  chmod +x $FB/mv
+}
+drain_ack() { # <tree>
+  in_home $1/bin/fm-wake-drain.sh > $H/drain 2>&1; echo "[drain]"; grep -E 'memory-health|procevent|WAKE_ACK' $H/drain | cut -c1-220 | sed 's/^/  /'
+  ack=$(grep -o -- '--ack-through [0-9]* --recovery-generation [^ ]*' $H/drain | head -1)
+  in_home $1/bin/fm-wake-drain.sh $ack > $H/ack 2>&1; echo "[ack $ack] rc=$? queue bytes=$(cat $S/.wake-queue 2>/dev/null | wc -c | tr -d ' ')"
+}
+
+PRE=$T/pre
+echo "=== L. wake named after arming (episode opened mid-cycle), NOT yet acknowledged: next foreground checkpoint must not repeat it as recovery"
+for kind in memory procevent; do for v in pre target; do tree=$W; [ $v = pre ] && tree=$PRE
+  new_home once-$kind-$v; memory_facts
+  if [ $kind = memory ]; then echo $(( $(date +%s) + 6 )) > $S/.memory-health-next; watch $tree 60
+  else echo 9999999999 > $S/.memory-health-next; pe_setup; ( sleep 6; pe_produce $tree ) >/dev/null 2>&1 & PR=$!; watch $tree 60; wait $PR; fi
+  echo "[$kind / $v] wake: $(echo "$OUT" | cut -c1-120)"; echo "  marker: $(cat $S/.watcher-down)"
+  echo 9999999999 > $S/.memory-health-next
+  in_home $tree/bin/fm-watch-checkpoint.sh --seconds 8 >$H/cp.out 2>$H/cp.err; echo "  next checkpoint (no ack): rc=$? out: $(cut -c1-150 $H/cp.out)"
+  [ $kind = procevent ] && pe $tree sweep-home >/dev/null 2>&1; true
+done; done
+
+status_gate() { # <generator-script>: runs inside the locked queue look of a memory presentation
+  cat > $FB/awk <<SH
+#!/usr/bin/env bash
+case "\$*" in *'^memory-health'*"$S/.wake-queue"*) mkdir "$H/injected" 2>/dev/null && { $1; : > "$H/ready"; } ;; esac
+exec /usr/bin/awk "\$@"
+SH
+  chmod +x $FB/awk
+}
+now() { python3 -I -c 'import time; print("%.2f"%time.time())'; }
+probe_run() { # <tree> [env...] : start watcher, time a real durable append issued right after the wake line appears
+  local tree=$1; shift
+  env PATH="$FB:$PATH" FM_HOME=$H TMUX_TMPDIR=$TD FM_MEMORY_FIXTURE_DIR=$NATIVE "$@" $tree/bin/fm-watch.sh > $H/out 2>$H/err & P=$!
+  for i in $(seq 1200); do [ -d $H/injected ] && [ -e $H/ready ] && break; sleep 0.05; done
+  t0=$(now); alive0=$(kill -0 $P 2>/dev/null && echo yes || echo no)
+  in_home bash -c '. "$1" && fm_wake_append check inbox:probe "check: probe append"' _ $W/bin/fm-wake-lib.sh; arc=$?
+  t1=$(now); alive1=$(kill -0 $P 2>/dev/null && echo yes || echo no)
+  for i in $(seq 1800); do kill -0 $P 2>/dev/null || break; sleep 0.1; done
+  kill -0 $P 2>/dev/null && { echo "  !! watcher still running after 180s"; kill $P; }
+  wait $P; RC=$?; t2=$(now)
+  echo "  status log landed during the locked queue look; watcher alive then=$alive0"
+  echo "  concurrent durable append rc=$arc took $(echo "$t1 - $t0" | bc)s; watcher still scanning when append returned=$alive1; watcher exited rc=$RC $(echo "$t2 - $t0" | bc)s after the log landed; wake line: $(cut -c1-80 $H/out)"
+}
+
+echo; echo "=== M. a large actionable status log lands while a presentation holds the queue lock"
+for v in pre target; do tree=$W; [ $v = pre ] && tree=$PRE
+  new_home late-$v; quiet; app check memory-health:early 'check: memory-health fixture early'
+  cat > $H/gen.sh <<SH
+#!/usr/bin/env bash
+{ for i in \$(seq 6000); do echo "working: step \$i of a long run"; done; echo 'done: late fixture finished'; } > $H/big.tmp && /bin/mv $H/big.tmp $S/big.status
+SH
+  chmod +x $H/gen.sh; status_gate $H/gen.sh
+  echo "[$v]"; probe_run $tree
+  echo "  stdout: $(cat $H/out | cut -c1-200)"; [ -s $H/err ] && echo "  stderr: $(head -c 400 $H/err)"
+  echo "  marker=$(cat $S/.watcher-down)"; queue; echo "  lock=$([ -e $S/.wake-queue.lock ] && echo present || echo released)"
+  if [ $v = target ]; then
+    /bin/rm -f $FB/awk
+    watch $W 30 FM_WATCH_HANDLING_SUCCESSOR=1; echo "[target handling successor]"; show
+    in_home $W/bin/fm-wake-drain.sh > $H/drain 2>&1; echo "[target drain]"; grep -E 'big.status|memory-health|probe|WAKE_ACK' $H/drain | grep -v 'wake annotation' | cut -c1-200 | sed 's/^/  /'
+  fi
+done
+
+echo; echo "=== N. an over-cap status log lands while a presentation holds the queue lock (target): contained after release, no deadlock, no second wake"
+new_home cap; quiet; app check memory-health:early 'check: memory-health fixture early'
+cat > $H/gen.sh <<SH
+#!/usr/bin/env bash
+{ for i in \$(seq 6000); do echo "working: step \$i of a runaway run"; done; } > $H/big.tmp && /bin/mv $H/big.tmp $S/run.status
+SH
+chmod +x $H/gen.sh; status_gate $H/gen.sh
+probe_run $W FM_STATUS_CAP_BYTES=100000
+echo "  stdout ($(wc -l < $H/out | tr -d ' ') line): $(cut -c1-250 $H/out)"; [ -s $H/err ] && echo "  stderr: $(head -c 400 $H/err)"
+echo "  log bytes=$(wc -c < $S/run.status | tr -d ' ') lock=$([ -e $S/.wake-queue.lock ] && echo present || echo released)"; queue
+/bin/rm -f $FB/awk
+watch $W 30 FM_STATUS_CAP_BYTES=100000; echo "[next arm]"; show; queue
+for h in "${TMUXDIRS[@]}"; do [ -d $h/state/.watch.lock ] && env FM_HOME=$h $W/bin/fm-watch-arm.sh --stop >/dev/null 2>&1; $W/bin/fm-lab-home.sh teardown $h >/dev/null 2>&1; done

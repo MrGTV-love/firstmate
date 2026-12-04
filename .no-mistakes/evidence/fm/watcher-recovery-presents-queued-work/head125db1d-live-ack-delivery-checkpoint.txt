@@ -1,0 +1,73 @@
+head 125db1d4a804c5224c1fe1c8f1ffdb1bd9e5161a  pre 0ba7150d3  base 299d3e355
+=== I. wake delivered, drained and acknowledged by the real drain BEFORE watcher cleanup, then re-arm
+[memory-live / base]
+  stdout: check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1
+  watcher rc=0 marker at ack: NOT-ACKED
+  marker after cleanup: pending:downtime:13512.1796353901.xC56Jf
+  next arm: stdout='check: rearm-resurface' exited=1
+[memory-live / pre]
+  stdout: check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1
+  watcher rc=0 marker at ack: acked:handling:20499.1796353911.f3qugD
+  marker after cleanup: acked:handling:20499.1796353911.f3qugD
+  next arm: stdout='' exited=0
+[memory-live / target]
+  stdout: check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1
+  watcher rc=0 marker at ack: acked:handling:35820.1796353932.BFU94K
+  marker after cleanup: acked:handling:35820.1796353932.BFU94K
+  next arm: stdout='' exited=0
+[procevent-live / base]
+  stdout: check: process-event result captured: procevent:live-demo:1
+  watcher rc=0 marker at ack: acked:handling:58417.1796353956.YaKUt8
+  marker after cleanup: pending:downtime:52329.1796353960.1m9OP7
+  next arm: stdout='check: rearm-resurface' exited=1
+[procevent-live / pre]
+  stdout: check: process-event result captured: procevent:live-demo:1
+  watcher rc=0 marker at ack: acked:handling:74757.1796353970.0mKxuC
+  marker after cleanup: acked:handling:74757.1796353970.0mKxuC
+  next arm: stdout='check: rearm-resurface' exited=1
+[procevent-live / target]
+  stdout: check: process-event result captured: procevent:live-demo:1
+  watcher rc=0 marker at ack: acked:handling:96316.1796353988.ok1cuB
+  marker after cleanup: acked:handling:96316.1796353988.ok1cuB
+  next arm: stdout='check: rearm-resurface' exited=1
+[memory-startup / base]
+  stdout: check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1
+  watcher rc=0 marker at ack: NOT-ACKED
+  marker after cleanup: pending:downtime:9849.1796354001.bHKcX9
+  next arm: stdout='check: rearm-resurface' exited=1
+[memory-startup / pre]
+  stdout: check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1
+  watcher rc=0 marker at ack: acked:handling:13757.1796354005.12xttS
+  marker after cleanup: acked:handling:13757.1796354005.12xttS
+  next arm: stdout='' exited=0
+[memory-startup / target]
+  stdout: check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1
+  watcher rc=0 marker at ack: acked:handling:26774.1796354018.07xoKo
+  marker after cleanup: acked:handling:26774.1796354018.07xoKo
+  next arm: stdout='' exited=0
+
+=== J. failed delivery (watcher stdout is a pipe with no reader): nothing is marked surfaced and the next arm re-presents by name
+  rc 1 stderr: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z04X1QRSY20YKKMG4D97MG/bin/fm-push-transition-lib.sh: line 106: echo: write error: Broken pipe
+  seen-memory=none procevent-markers=0 marker=announced:downtime:36321.1796354030.qm19PG lock=present delivery-log=empty
+[next arm]
+  stdout: check: memory-health fixture A; check: process-event result captured: procevent:demo:1
+  exited=1 rc=0 marker=announced:downtime:38062.1796354033.s33wOK
+  delivery-log: 38062	Thu Dec  3 21:13:52 2026     bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z04X1QRSY20YKKMG4D97MG/bin/fm-watch.sh	check: memory-health fixture A; check: process-event resul
+
+=== K. real foreground checkpoint (bin/fm-watch-checkpoint.sh)
+[base, alarm queued] rc=0 out: check: memory-health fixture A
+  marker: announced:downtime:39517.1796354034.D6zdFc
+[drain]
+  1796354034	1	check	memory-health:a	check: memory-health fixture A
+  WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 39517.1796354034.D6zdFc
+[ack --ack-through 1 --recovery-generation 39517.1796354034.D6zdFc] rc=0 queue bytes=0
+[base, next checkpoint after ack] rc=124 out: checkpoint: no actionable wake within 8s
+[base, unclaimed append during checkpoint] rc=0 out: check: rearm-resurface
+[target, alarm queued] rc=0 out: check: memory-health fixture A
+  marker: announced:downtime:52335.1796354052.cDdjuo
+[drain]
+  1796354051	1	check	memory-health:a	check: memory-health fixture A
+  WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 52335.1796354052.cDdjuo
+[ack --ack-through 1 --recovery-generation 52335.1796354052.cDdjuo] rc=0 queue bytes=0
+[target, next checkpoint after ack] rc=124 out: checkpoint: no actionable wake within 8s
+[target, unclaimed append during checkpoint] rc=0 out: check: rearm-resurface

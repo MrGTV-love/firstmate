@@ -1,0 +1,41 @@
+=== H. lifecycle after a named memory wake, 30s windows, base vs target for the same steps
+[base arm1]
+  stdout: check: memory-health fixture A
+  exited=1 rc=0  marker=announced:downtime:18825.1796340053.dGBC0H
+[base handling successor, unacknowledged]
+  stdout: <none>
+  exited=0 rc=-  marker=announced:downtime:18825.1796340053.dGBC0H
+[base ordinary re-arm, unacknowledged]
+  stdout: check: rearm-resurface
+  exited=1 rc=0  marker=announced:downtime:74021.1796340091.fqEve7
+[base drain + ack --ack-through 1 --recovery-generation 74021.1796340091.fqEve7] rc=0 queue bytes=0
+[base re-arm after ack]
+  stdout: <none>
+  exited=0 rc=-  marker=pending:downtime:83655.1796340128.DFICVP
+[target arm1]
+  stdout: check: memory-health fixture A
+  exited=1 rc=0  marker=announced:downtime:32796.1796340128.k4tAmJ
+[target handling successor, unacknowledged]
+  stdout: <none>
+  exited=0 rc=-  marker=announced:downtime:32796.1796340128.k4tAmJ
+  !! queue lock left behind
+[target ordinary re-arm, unacknowledged]
+  stdout: check: rearm-resurface
+  exited=1 rc=0  marker=announced:downtime:89183.1796340164.Mrb6OA
+[target drain + ack --ack-through 1 --recovery-generation 89183.1796340164.Mrb6OA] rc=0 queue bytes=0
+[target re-arm after ack]
+  stdout: <none>
+  exited=0 rc=-  marker=pending:downtime:245.1796340202.KNxlGg
+
+=== I. empty pending recovery through the real arm command (what the supervising harness reads), base vs target
+[base] arm rc=0
+  stdout:
+    watcher: started pid=56104 (beacon fresh)
+    check: rearm-resurface
+  stderr:
+[target] arm rc=1
+  stdout:
+    watcher: FAILED - refusing to arm from a disposable validation checkout: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z04X1QRSY20YKKMG4D97MG/bin
+  stderr:
+
+NOTE: section I target run used the gate worktree, which the arm command refuses by design; live-arm-and-termination.txt repeats it from a copy of the target commit.

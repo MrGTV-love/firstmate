@@ -1,0 +1,57 @@
+ok - a resurfacing handling successor stays alive and supervises instead of going blind
+ok - unacknowledged recovery is announced at most once per generation and the successor stays alive
+fm_test_wait_until: condition unmet (3, pid=13715)
+not ok - a resumed watcher announced recovery instead of presenting its queued result: check: rearm-resurface
+--- watcher fixture state at failure ---
+state: /Users/charlesabrooker/tmp/fm-watch-recovery-loop.b2ZjLi/recovery-gap-successor/state
+  entry: crew.meta
+  entry: crew.status
+  entry: home-summary.json
+  entry: terminal-outcomes
+  entry: .hb-surfaced-crew
+  entry: .heartbeat-streak
+  entry: .home-input.json
+  entry: .home-summary-stage
+  entry: .idle-reap-next
+  entry: .inactive-outcome-reconcile
+  entry: .last-check
+  entry: .last-heartbeat
+  entry: .last-watcher-beat
+  entry: .lavish-auto-retire-next
+  entry: .lock-monitor
+  entry: .memory-health-next
+  entry: .open-loops-started
+  entry: .secondmate-liveness-tick
+  entry: .seen-crew_status
+  entry: .typesafe-health-next
+  entry: .wake-queue
+  entry: .wake-queue.seq
+  entry: .watch-deliveries.log
+  entry: .watcher-down
+  .watcher-down: pending:downtime:74548.1796341772.I10DWH|
+  .typesafe-health-next: 1796342371|
+  .memory-health-next: 1797341770|
+  .wake-queue: 1796341772	1	signal	crew.status	signal: /Users/charlesabrooker/tmp/fm-watch-recovery-loop.b2ZjLi/recovery-gap-successor/state/crew.status|
+  .wake-queue.seq: 1|
+state: /Users/charlesabrooker/tmp/fm-watch-recovery-loop.b2ZjLi/recovery-queued-result/state
+  entry: home-summary.json
+  entry: .heartbeat-streak
+  entry: .home-input.json
+  entry: .home-summary-stage
+  entry: .last-heartbeat
+  entry: .last-watcher-beat
+  entry: .lavish-auto-retire-next
+  entry: .lock-monitor
+  entry: .memory-health-next
+  entry: .open-loops-started
+  entry: .prelude-progress
+  entry: .wake-queue
+  entry: .wake-queue.seq
+  entry: .watch-deliveries.log
+  entry: .watcher-down
+  .watcher-down: announced:downtime:queued-result.fixture|
+  .prelude-progress: 9|
+  .memory-health-next: 9999999999|
+  .wake-queue: 1796341831	1	check	procevent:demo:1	check: process-event result captured: procevent:demo:1 fixture|
+  .wake-queue.seq: 1|
+--- end watcher fixture state ---

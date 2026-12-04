@@ -1,0 +1,83 @@
+=== I2. live process-event wake acked before cleanup: what is on disk before and after the next arm
+[base run 1] stdout: check: process-event result captured: procevent:live-demo:1
+  marker at ack: acked:handling:71556.1796348282.veF4Ft
+  marker after cleanup: pending:downtime:65229.1796348290.aB0BlI
+  queue:
+  next arm: stdout='check: rearm-resurface' exited=1 marker=announced:downtime:65229.1796348290.aB0BlI
+  queue:
+[base run 2] stdout: check: process-event result captured: procevent:live-demo:1
+  marker at ack: acked:handling:89174.1796348306.vncaX3
+  marker after cleanup: pending:downtime:83019.1796348313.gTGUm5
+  queue:
+  next arm: stdout='check: rearm-resurface' exited=1 marker=announced:downtime:83019.1796348313.gTGUm5
+  queue:
+[pre run 1] stdout: check: process-event result captured: procevent:live-demo:1
+  marker at ack: acked:handling:6462.1796348325.cmxLlc
+  marker after cleanup: pending:downtime:129.1796348331.itLzHX
+  queue:
+  next arm: stdout='check: rearm-resurface' exited=1 marker=announced:downtime:129.1796348331.itLzHX
+  queue:
+[pre run 2] stdout: check: process-event result captured: procevent:live-demo:1
+  marker at ack: acked:handling:20596.1796348344.JaurGp
+  marker after cleanup: pending:downtime:15680.1796348348.2df1AQ
+  queue:
+  next arm: stdout='check: rearm-resurface' exited=1 marker=announced:downtime:15680.1796348348.2df1AQ
+  queue:
+[target run 1] stdout: check: process-event result captured: procevent:live-demo:1
+  marker at ack: acked:handling:34579.1796348361.5Y1YXh
+  marker after cleanup: acked:handling:34579.1796348361.5Y1YXh
+  queue:
+  next arm: stdout='check: rearm-resurface' exited=0 marker=announced:downtime:47609.1796348371.QYmZC5
+  queue:
+    1796348371	2	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+[target run 2] stdout: check: process-event result captured: procevent:live-demo:1
+  marker at ack: acked:handling:59689.1796348388.Mhg8LW
+  marker after cleanup: acked:handling:59689.1796348388.Mhg8LW
+  queue:
+  next arm: stdout='check: rearm-resurface' exited=1 marker=announced:downtime:74869.1796348402.x2R1C8
+  queue:
+    1796348402	2	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+
+=== J2. failed delivery, base vs target, queue lock owner after exit
+  rc 1
+[base run 1] stderr: fm-push-transition-lib.sh: line 106: echo: write error: Broken pipe 
+  lock released
+  seen-memory=none marker=announced:downtime:80534.1796348407.nof6Qp delivery-log=empty
+  next arm: check: memory-health fixture A
+  drain rc=0 in 4s
+  rc 1
+[base run 2] stderr: fm-push-transition-lib.sh: line 106: echo: write error: Broken pipe 
+  lock released
+  seen-memory=none marker=announced:downtime:90377.1796348420.WniwI0 delivery-log=empty
+  next arm: check: memory-health fixture A
+  drain rc=0 in 2s
+  rc 1
+[base run 3] stderr: fm-push-transition-lib.sh: line 106: echo: write error: Broken pipe 
+  lock released
+  seen-memory=none marker=announced:downtime:99326.1796348428.vADlCT delivery-log=empty
+  next arm: check: memory-health fixture A
+  drain rc=0 in 3s
+  rc 1
+[target run 1] stderr: fm-push-transition-lib.sh: line 106: echo: write error: Broken pipe 
+lrwxr-xr-x@ 1 charlesabrooker  staff  99 Dec  3 19:40 /Users/charlesabrooker/tmp/fm-ev.yPs8mH/h/epipe-target-1.PvZi1T/state/.wake-queue.lock -> /Users/charlesabrooker/tmp/fm-ev.yPs8mH/h/epipe-target-1
+  lock owner=10426 
+  after 3s: present
+  seen-memory=none marker=announced:downtime:9597.1796348441.hHTTKn delivery-log=empty
+  next arm: check: memory-health fixture A; check: process-event result captured: procevent:demo:1
+  drain rc=0 in 3s
+  rc 1
+[target run 2] stderr: fm-push-transition-lib.sh: line 106: echo: write error: Broken pipe 
+lrwxr-xr-x@ 1 charlesabrooker  staff  99 Dec  3 19:40 /Users/charlesabrooker/tmp/fm-ev.yPs8mH/h/epipe-target-2.ckwh7C/state/.wake-queue.lock -> /Users/charlesabrooker/tmp/fm-ev.yPs8mH/h/epipe-target-2
+  lock owner=22902 
+  after 3s: present
+  seen-memory=none marker=announced:downtime:21860.1796348455.fKnJaL delivery-log=empty
+  next arm: check: memory-health fixture A; check: process-event result captured: procevent:demo:1
+  drain rc=0 in 2s
+  rc 1
+[target run 3] stderr: fm-push-transition-lib.sh: line 106: echo: write error: Broken pipe 
+lrwxr-xr-x@ 1 charlesabrooker  staff  99 Dec  3 19:41 /Users/charlesabrooker/tmp/fm-ev.yPs8mH/h/epipe-target-3.O03OHL/state/.wake-queue.lock -> /Users/charlesabrooker/tmp/fm-ev.yPs8mH/h/epipe-target-3
+  lock owner=33973 
+  after 3s: present
+  seen-memory=none marker=announced:downtime:33076.1796348467.8avtkk delivery-log=empty
+  next arm: check: memory-health fixture A; check: process-event result captured: procevent:demo:1
+  drain rc=0 in 3s

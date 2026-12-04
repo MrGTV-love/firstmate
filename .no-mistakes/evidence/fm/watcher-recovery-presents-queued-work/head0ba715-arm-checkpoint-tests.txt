@@ -1,0 +1,24 @@
+=== tests/fm-watch-arm.test.sh :: test_append_wakes_live_announced_watcher
+ok - watch-arm: appending work reopens an announced empty recovery
+exit=
+=== tests/fm-watch-arm.test.sh :: test_idle_lavish_source_stays_quiet_until_result
+ok - watch-arm: an idle Lavish source stays quiet and its real result wakes promptly
+exit=
+=== tests/fm-watch-arm.test.sh :: test_rearm_resurfaces_durable_queue_and_remote_open_decision
+ok - watch-arm: re-arm surfaces every queued wake and an open remote decision after downtime
+exit=
+=== tests/fm-watch-arm.test.sh :: test_recovery_consumption_serializes_queue_publication
+ok - watch-arm: publication after recovery handoff is surfaced
+exit=
+=== tests/fm-watch-arm.test.sh :: test_delivery_gap_wake_is_recovered_once
+ok - watch-arm: a wake queued after handling drain is recovered once at successor arm
+exit=
+=== tests/fm-watch-checkpoint.test.sh :: test_queue_append_during_checkpoint_still_resurfaces
+ok - a queue append during a foreground checkpoint still resurfaces
+exit=
+=== tests/fm-watch-checkpoint.test.sh :: test_announced_recovery_is_not_reannounced_by_next_checkpoint
+ok - an announced recovery is not reannounced by the next foreground checkpoint
+exit=
+=== tests/fm-watch-checkpoint.test.sh :: test_never_announced_recovery_is_announced_once
+ok - a never-announced recovery still surfaces once from a foreground checkpoint
+exit=

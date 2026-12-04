@@ -1,0 +1,117 @@
+=== unpatched watcher (299d3e355) :: test_recovery_step_presents_a_queued_result_first
+fm_test_wait_until: condition unmet (3, pid=6156)
+not ok - a resumed watcher announced recovery instead of presenting its queued result: check: rearm-resurface
+--- watcher fixture state at failure ---
+state: /Users/charlesabrooker/tmp/fm-watch-recovery-loop.taqJx8/recovery-queued-result/state
+  entry: home-summary.json
+  entry: .heartbeat-streak
+  entry: .home-input.json
+  entry: .home-summary-stage
+  entry: .last-heartbeat
+  entry: .last-watcher-beat
+  entry: .lavish-auto-retire-next
+  entry: .lock-monitor
+  entry: .memory-health-next
+  entry: .open-loops-started
+  entry: .prelude-progress
+  entry: .wake-queue
+  entry: .wake-queue.seq
+  entry: .watch-deliveries.log
+  entry: .watcher-down
+  .watcher-down: announced:downtime:queued-result.fixture|
+  .prelude-progress: 9|
+  .memory-health-next: 9999999999|
+  .wake-queue: 1796344078	1	check	procevent:demo:1	check: process-event result captured: procevent:demo:1 fixture|
+  .wake-queue.seq: 1|
+--- end watcher fixture state ---
+exit=1
+=== unpatched watcher (299d3e355) :: test_recovery_step_without_a_queue_announces_quietly
+ok - a recovery announcement with no queue adds no error output
+exit=0
+=== unpatched watcher (299d3e355) :: test_recovery_announcement_excludes_a_concurrent_append
+not ok - the watcher never released the queue lock after its look
+--- watcher fixture state at failure ---
+state: /Users/charlesabrooker/tmp/fm-watch-recovery-loop.aEDWkJ/recovery-concurrent-append/state
+  entry: .heartbeat-streak
+  entry: .home-summary-refresh.lock
+  entry: .home-summary-refresh.lock.owner.PHHqLl
+  entry: .home-summary-stage
+  entry: .last-heartbeat
+  entry: .last-watcher-beat
+  entry: .lavish-auto-retire-next
+  entry: .lock-monitor
+  entry: .lock-monitor.hold.ZaVAWb
+  entry: .memory-health-next
+  entry: .open-loops-started
+  entry: .prelude-progress
+  entry: .seen-memory-health
+  entry: .wake-queue
+  entry: .wake-queue.seq
+  entry: .watch-deliveries.log
+  entry: .watcher-down
+  .watcher-down: announced:downtime:concurrent-append.fixture|
+  .prelude-progress: 9|
+  .memory-health-next: 9999999999|
+  .seen-memory-health: 1|
+  .wake-queue: 1796344085	1	check	memory-health:early	check: memory-health fixture early|
+  .wake-queue.seq: 1|
+--- end watcher fixture state ---
+exit=1
+=== unpatched watcher (299d3e355) :: test_memory_wake_excludes_a_concurrent_append
+ok - a named memory wake excludes a concurrent append
+exit=0
+=== unpatched watcher (299d3e355) :: test_poll_loop_wake_names_result_and_alarm
+not ok - one wake did not name both the result and the alarm: check: memory-health fixture early
+--- watcher fixture state at failure ---
+state: /Users/charlesabrooker/tmp/fm-watch-recovery-loop.Z84RIK/mixed-queue-poll-loop/state
+  entry: .heartbeat-streak
+  entry: .home-summary-refresh.lock
+  entry: .home-summary-refresh.lock.owner.0dYSGG
+  entry: .home-summary-stage
+  entry: .last-heartbeat
+  entry: .last-watcher-beat
+  entry: .lock-monitor
+  entry: .lock-monitor.hold.03UU1o
+  entry: .memory-health-next
+  entry: .open-loops-started
+  entry: .prelude-progress
+  entry: .seen-memory-health
+  entry: .wake-queue
+  entry: .wake-queue.seq
+  entry: .watch-deliveries.log
+  entry: .watcher-down
+  .watcher-down: announced:downtime:mixed-queue.fixture|
+  .prelude-progress: 8|
+  .memory-health-next: 9999999999|
+  .seen-memory-health: 2|
+  .wake-queue: 1796344102	1	check	procevent:demo:1	check: process-event result captured: procevent:demo:1 fixture|1796344102	2	check	memory-health:early	check: memory-health fixture early|
+  .wake-queue.seq: 2|
+--- end watcher fixture state ---
+exit=1
+=== unpatched watcher (299d3e355) :: test_recovery_wake_names_result_and_alarm
+not ok - one wake did not name both the result and the alarm: check: rearm-resurface
+--- watcher fixture state at failure ---
+state: /Users/charlesabrooker/tmp/fm-watch-recovery-loop.3JFwm8/mixed-queue-recovery/state
+  entry: .heartbeat-streak
+  entry: .home-summary-refresh.lock
+  entry: .home-summary-refresh.lock.owner.WjEsjT
+  entry: .home-summary-stage
+  entry: .last-heartbeat
+  entry: .last-watcher-beat
+  entry: .lavish-auto-retire-next
+  entry: .lock-monitor
+  entry: .lock-monitor.hold.llpS0z
+  entry: .memory-health-next
+  entry: .open-loops-started
+  entry: .prelude-progress
+  entry: .wake-queue
+  entry: .wake-queue.seq
+  entry: .watch-deliveries.log
+  entry: .watcher-down
+  .watcher-down: announced:downtime:mixed-queue.fixture|
+  .prelude-progress: 9|
+  .memory-health-next: 9999999999|
+  .wake-queue: 1796344105	1	check	procevent:demo:1	check: process-event result captured: procevent:demo:1 fixture|1796344105	2	check	memory-health:early	check: memory-health fixture early|
+  .wake-queue.seq: 2|
+--- end watcher fixture state ---
+exit=1

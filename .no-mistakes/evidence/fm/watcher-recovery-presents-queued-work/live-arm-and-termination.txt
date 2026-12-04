@@ -1,0 +1,28 @@
+[base] arm rc=0
+  stdout:
+    watcher: started pid=26259 (beacon fresh)
+    check: rearm-resurface
+  stderr:
+[target] arm rc=0
+  stdout:
+    watcher: started pid=31993 (beacon fresh)
+    check: rearm-resurface
+  stderr:
+    awk: can't open file /Users/charlesabrooker/tmp/fm-live.hfIPxI/h/arm2-target/state/.wake-queue
+     source line number 1
+--- leftover queue lock after TERM of a quiet handling successor holding a surfaced memory row
+[base] 0 of 6 TERMs left .wake-queue.lock behind
+[base] next ordinary arm over the last home:
+  stdout: check: rearm-resurface
+  exited=1 rc=0  marker=announced:downtime:12554.1796340329.RGQLmu
+[target] 2 of 6 TERMs left .wake-queue.lock behind
+[target] next ordinary arm over the last home:
+  stdout: check: rearm-resurface
+  exited=1 rc=0  marker=announced:downtime:13429.1796340419.9G1f4k
+leftover lock after TERM: /Users/charlesabrooker/tmp/fm-live.hfIPxI/h/lk-3/state/.wake-queue.lock
+drain over leftover lock rc=0 after 2s
+1796340491	1	check	memory-health:a	check: memory-health fixture A
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 52686.1796340492.tcyEfj
+next ordinary arm:
+  stdout: check: rearm-resurface
+  exited=1 rc=0  marker=announced:downtime:76489.1796340507.7Ln7Fi

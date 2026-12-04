@@ -1,0 +1,63 @@
+head 125db1d4a804c5224c1fe1c8f1ffdb1bd9e5161a  pre 0ba7150d3
+=== L. wake named after arming (episode opened mid-cycle), NOT yet acknowledged: next foreground checkpoint must not repeat it as recovery
+[memory / pre] wake: check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observe
+  marker: pending:downtime:28282.1796354225.S1GXir
+  next checkpoint (no ack): rc=0 out: check: rearm-resurface
+[memory / target] wake: check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observe
+  marker: announced:downtime:38936.1796354234.c7QQF5
+  next checkpoint (no ack): rc=124 out: checkpoint: no actionable wake within 8s
+[procevent / pre] wake: check: process-event result captured: procevent:live-demo:1
+  marker: pending:downtime:56857.1796354252.TskTFF
+  next checkpoint (no ack): rc=0 out: check: rearm-resurface
+[procevent / target] wake: check: process-event result captured: procevent:live-demo:1
+  marker: announced:downtime:70590.1796354264.FLbKP1
+  next checkpoint (no ack): rc=124 out: checkpoint: no actionable wake within 8s
+
+=== M. a large actionable status log lands while a presentation holds the queue lock
+[pre]
+  status log landed during the locked queue look; watcher alive then=yes
+  concurrent durable append rc=0 took 11.06s; watcher still scanning when append returned=yes; watcher exited rc=0 11.28s after the log landed; wake line: check: memory-health fixture early
+  stdout: check: memory-health fixture early
+  marker=pending:downtime:85034.1796354287.XC8YAL
+  queue:
+    1796354275	1	check	memory-health:early	check: memory-health fixture early
+    1796354287	2	signal	big.status	signal: /private/tmp/fmrec.kLVKJS/h/late-pre.IUVXPG/state/big.status
+    1796354287	3	check	inbox:probe	check: probe append
+  lock=released
+[target]
+  status log landed during the locked queue look; watcher alive then=yes
+  concurrent durable append rc=0 took .34s; watcher still scanning when append returned=yes; watcher exited rc=0 14.03s after the log landed; wake line: check: memory-health fixture early
+  stdout: check: memory-health fixture early
+  marker=pending:downtime:6225.1796354289.XEOmUf
+  queue:
+    1796354288	1	check	memory-health:early	check: memory-health fixture early
+    1796354289	2	check	inbox:probe	check: probe append
+    1796354302	3	signal	big.status	signal: /private/tmp/fmrec.kLVKJS/h/late-target.6aguRq/state/big.status
+  lock=released
+[target handling successor]
+  stdout: signal: /private/tmp/fmrec.kLVKJS/h/late-target.6aguRq/state/big.status
+  exited=1 rc=0 marker=announced:downtime:6225.1796354289.XEOmUf
+[target drain]
+  1796354288	1	check	memory-health:early	check: memory-health fixture early
+  1796354289	2	check	inbox:probe	check: probe append
+  1796354302	3	signal	big.status	signal: /private/tmp/fmrec.kLVKJS/h/late-target.6aguRq/state/big.status
+  WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 6225.1796354289.XEOmUf
+
+=== N. an over-cap status log lands while a presentation holds the queue lock (target): contained after release, no deadlock, no second wake
+  status log landed during the locked queue look; watcher alive then=yes
+  concurrent durable append rc=0 took .37s; watcher still scanning when append returned=yes; watcher exited rc=0 12.83s after the log landed; wake line: check: memory-health fixture early
+  stdout (1 line): check: memory-health fixture early
+  log bytes=214893 lock=released
+  queue:
+    1796354306	1	check	memory-health:early	check: memory-health fixture early
+    1796354307	2	check	inbox:probe	check: probe append
+    1796354309	3	check	status-log-over-cap-2637897064	check: status-log-over-cap: file=run.status size=214893 bytes (cap 100000) growth=0 bytes/s writer=none found (lsof listed no process ho
+    1796354319	4	signal	run.status	signal: /private/tmp/fmrec.kLVKJS/h/cap.TnMUq7/state/run.status
+[next arm]
+  stdout: signal: /private/tmp/fmrec.kLVKJS/h/cap.TnMUq7/state/run.status
+  exited=1 rc=0 marker=announced:downtime:29919.1796354307.JkZZVX
+  queue:
+    1796354306	1	check	memory-health:early	check: memory-health fixture early
+    1796354307	2	check	inbox:probe	check: probe append
+    1796354309	3	check	status-log-over-cap-2637897064	check: status-log-over-cap: file=run.status size=214893 bytes (cap 100000) growth=0 bytes/s writer=none found (lsof listed no process ho
+    1796354319	4	signal	run.status	signal: /private/tmp/fmrec.kLVKJS/h/cap.TnMUq7/state/run.status

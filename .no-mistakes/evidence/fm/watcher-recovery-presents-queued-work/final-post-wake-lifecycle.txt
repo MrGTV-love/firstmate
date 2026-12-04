@@ -1,0 +1,116 @@
+=== I. after a mixed wake: successor, drain+ack, re-arm, with the queue and recovery marker shown (base vs target, 3 runs each)
+--- [base run 1]
+[first wake]
+  stdout: check: memory-health fixture A
+  exited=1 rc=0 marker=announced:downtime:5004.1796343620.fpIyx5
+[handling successor]
+  stdout: check: process-event result captured: procevent:live-demo:1
+  exited=1 rc=0 marker=announced:downtime:5004.1796343620.fpIyx5
+[drain]
+  1796343620	1	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+  1796343620	2	check	memory-health:a	check: memory-health fixture A
+  WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 5004.1796343620.fpIyx5
+[ack --ack-through 2 --recovery-generation 5004.1796343620.fpIyx5] rc=0 queue bytes=0
+  queue:
+  marker after ack: acked:handling:5004.1796343620.fpIyx5
+[re-arm after ack]
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:24295.1796343631.AErvXU
+  queue:
+    1796343631	3	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+--- [base run 2]
+[first wake]
+  stdout: check: memory-health fixture A
+  exited=1 rc=0 marker=announced:downtime:31670.1796343634.JzHw5G
+[handling successor]
+  stdout: check: process-event result captured: procevent:live-demo:1
+  exited=1 rc=0 marker=announced:downtime:31670.1796343634.JzHw5G
+[drain]
+  1796343634	1	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+  1796343635	2	check	memory-health:a	check: memory-health fixture A
+  WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 31670.1796343634.JzHw5G
+[ack --ack-through 2 --recovery-generation 31670.1796343634.JzHw5G] rc=0 queue bytes=0
+  queue:
+  marker after ack: acked:handling:31670.1796343634.JzHw5G
+[re-arm after ack]
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:47497.1796343641.p42qTA
+  queue:
+    1796343641	3	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+--- [base run 3]
+[first wake]
+  stdout: check: memory-health fixture A
+  exited=1 rc=0 marker=announced:downtime:54536.1796343648.oJEZ0B
+[handling successor]
+  stdout: check: process-event result captured: procevent:live-demo:1
+  exited=1 rc=0 marker=announced:downtime:54536.1796343648.oJEZ0B
+[drain]
+  1796343648	1	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+  1796343649	2	check	memory-health:a	check: memory-health fixture A
+  WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 54536.1796343648.oJEZ0B
+[ack --ack-through 2 --recovery-generation 54536.1796343648.oJEZ0B] rc=0 queue bytes=0
+  queue:
+  marker after ack: acked:handling:54536.1796343648.oJEZ0B
+[re-arm after ack]
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:77576.1796343657.OJsWMs
+  queue:
+    1796343657	3	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+--- [target run 1]
+[first wake]
+  stdout: check: memory-health fixture A; check: process-event result captured: procevent:live-demo:1
+  exited=1 rc=0 marker=announced:downtime:86713.1796343664.Tb7g2l
+[handling successor]
+  stdout: <none: still supervising>
+  exited=0 rc=- marker=announced:downtime:86713.1796343664.Tb7g2l
+[drain]
+  1796343664	1	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+  1796343665	2	check	memory-health:a	check: memory-health fixture A
+  WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 86713.1796343664.Tb7g2l
+[ack --ack-through 2 --recovery-generation 86713.1796343664.Tb7g2l] rc=0 queue bytes=0
+  queue:
+  marker after ack: acked:handling:86713.1796343664.Tb7g2l
+[re-arm after ack]
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:22594.1796343679.YVq13x
+  queue:
+    1796343679	3	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+--- [target run 2]
+[first wake]
+  stdout: check: memory-health fixture A; check: process-event result captured: procevent:live-demo:1
+  exited=1 rc=0 marker=announced:downtime:32397.1796343688.INL6Dq
+[handling successor]
+  stdout: <none: still supervising>
+  exited=0 rc=- marker=announced:downtime:32397.1796343688.INL6Dq
+[drain]
+  1796343688	1	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+  1796343689	2	check	memory-health:a	check: memory-health fixture A
+  WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 32397.1796343688.INL6Dq
+[ack --ack-through 2 --recovery-generation 32397.1796343688.INL6Dq] rc=0 queue bytes=0
+  queue:
+  marker after ack: acked:handling:32397.1796343688.INL6Dq
+[re-arm after ack]
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:72389.1796343704.rXCurL
+  note: queue lock path present after stop
+  queue:
+    1796343704	3	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+--- [target run 3]
+[first wake]
+  stdout: check: memory-health fixture A; check: process-event result captured: procevent:live-demo:1
+  exited=1 rc=0 marker=announced:downtime:81591.1796343712.cMNaa1
+[handling successor]
+  stdout: <none: still supervising>
+  exited=0 rc=- marker=announced:downtime:81591.1796343712.cMNaa1
+[drain]
+  1796343711	1	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+  1796343712	2	check	memory-health:a	check: memory-health fixture A
+  WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 81591.1796343712.cMNaa1
+[ack --ack-through 2 --recovery-generation 81591.1796343712.cMNaa1] rc=0 queue bytes=0
+  queue:
+  marker after ack: acked:handling:81591.1796343712.cMNaa1
+[re-arm after ack]
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:17195.1796343728.qtqRIH
+  queue:
+    1796343728	3	check	procevent:live-demo:1	check: procevent lavish live-demo 1

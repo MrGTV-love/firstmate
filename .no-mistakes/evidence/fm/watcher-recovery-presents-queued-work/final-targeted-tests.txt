@@ -1,0 +1,58 @@
+=== tests/fm-watch-recovery-loop.test.sh
+ok - a resurfacing handling successor stays alive and supervises instead of going blind
+ok - unacknowledged recovery is announced at most once per generation and the successor stays alive
+ok - a watcher resuming at the recovery step presents its queued result by name
+ok - a recovery announcement with no queue adds no error output
+ok - the recovery announcement excludes a concurrent append
+ok - a named memory wake excludes a concurrent append
+ok - a poll-loop wake names a queued result and alarm together
+ok - a recovery-step wake names a queued result and alarm together
+exit=0
+=== tests/fm-watch-typesafe-health.test.sh
+ok - the real watcher presents its named non-fleet alarm once through the existing durable wake queue
+ok - the watcher presents two queued memory rows, then only a third new row
+ok - the poll loop starts the probe detached, on its interval, for this home, without a wake
+ok - a fresh watcher leaves session start alone: the first probe waits one full interval
+ok - FM_TYPESAFE_HEALTH_INTERVAL=0 turns the probe off
+ok - a failing probe is retried quietly and never stops the poll
+ok - a probe still running is never started twice, and the poll keeps running
+exit=0
+=== fm-watch-checkpoint: queue append during checkpoint
+test_queue_append_during_checkpoint_still_resurfaces
+=== tests/fm-watch-checkpoint.test.sh :: test_queue_append_during_checkpoint_still_resurfaces
+ok - a queue append during a foreground checkpoint still resurfaces
+exit=0
+=== tests/fm-watch-checkpoint.test.sh :: test_announced_recovery_is_not_reannounced_by_next_checkpoint
+ok - an announced recovery is not reannounced by the next foreground checkpoint
+exit=0
+=== tests/fm-watch-arm.test.sh :: test_append_wakes_live_announced_watcher
+ok - watch-arm: appending work reopens an announced empty recovery
+exit=0
+=== tests/fm-watch-arm.test.sh :: test_idle_lavish_source_stays_quiet_until_result
+ok - watch-arm: an idle Lavish source stays quiet and its real result wakes promptly
+exit=0
+=== tests/fm-watch-arm.test.sh :: test_rearm_resurfaces_durable_queue_and_remote_open_decision
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z04X1QRSY20YKKMG4D97MG/bin/fm-watch-arm.sh: line 860: 13888 Killed: 9               "$WATCH" > "$child_out"
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 17056.1796344037.Ktt5VH
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  Unread wake(s) queued, but no live watcher process holds this home lock (last beat: 3s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.DujtE3/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+ok - watch-arm: re-arm surfaces every queued wake and an open remote decision after downtime
+exit=0
+=== tests/fm-watch-arm.test.sh :: test_recovery_consumption_serializes_queue_publication
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 77631.1796344066.tOKXes
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  Unread wake(s) queued, but no live watcher process holds this home lock (last beat: 2s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.B7qua5/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+ok - watch-arm: publication after recovery handoff is surfaced
+exit=0

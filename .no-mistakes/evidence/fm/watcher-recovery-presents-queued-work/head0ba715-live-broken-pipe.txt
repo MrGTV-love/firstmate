@@ -1,0 +1,49 @@
+Watcher stdout is a pipe whose reader is already gone; state left after the failed delivery, then the next watcher and drain
+[base, resume step 7, procevent row]
+  rc 1 watcher pid 9960
+  lock LEFT owner=9960
+  watcher singleton: retained seen-memory=none procevent-markers=0
+  next watcher: check: process-event result captured: procevent:demo:1
+  drain rc=0 in 3s rows=1
+[base, resume step 7, memory row]
+  rc 1 watcher pid 18866
+  lock released
+  watcher singleton: retained seen-memory=none procevent-markers=0
+  next watcher: check: memory-health fixture A
+  drain rc=0 in 1s rows=1
+[base, resume step 8, procevent row]
+  rc -13 watcher pid 26789
+  lock released
+  watcher singleton: retained seen-memory=none procevent-markers=0
+  next watcher: check: rearm-resurface
+  drain rc=0 in 3s rows=1
+[base, resume step 8, memory row]
+  rc 1 watcher pid 34924
+  lock released
+  watcher singleton: retained seen-memory=none procevent-markers=0
+  next watcher: check: memory-health fixture A
+  drain rc=0 in 2s rows=1
+[target, resume step 7, procevent row]
+  rc 1 watcher pid 42256
+  lock LEFT owner=42256
+  watcher singleton: retained seen-memory=none procevent-markers=0
+  next watcher: check: process-event result captured: procevent:demo:1
+  drain rc=0 in 3s rows=1
+[target, resume step 7, memory row]
+  rc 1 watcher pid 51171
+  lock LEFT owner=51171
+  watcher singleton: retained seen-memory=none procevent-markers=0
+  next watcher: check: memory-health fixture A
+  drain rc=0 in 2s rows=1
+[target, resume step 8, procevent row]
+  rc 1 watcher pid 58443
+  lock LEFT owner=58443
+  watcher singleton: retained seen-memory=none procevent-markers=0
+  next watcher: check: process-event result captured: procevent:demo:1
+  drain rc=0 in 2s rows=1
+[target, resume step 8, memory row]
+  rc 1 watcher pid 66687
+  lock LEFT owner=66687
+  watcher singleton: retained seen-memory=none procevent-markers=0
+  next watcher: check: memory-health fixture A
+  drain rc=0 in 3s rows=1

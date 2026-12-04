@@ -1,0 +1,26 @@
+fm_test_wait_until: condition unmet (3, pid=85571)
+not ok - a resumed watcher announced recovery instead of presenting its queued result: check: rearm-resurface
+--- watcher fixture state at failure ---
+state: /Users/charlesabrooker/tmp/fm-watch-recovery-loop.Zwa8YG/recovery-queued-result/state
+  entry: home-summary.json
+  entry: .heartbeat-streak
+  entry: .home-input.json
+  entry: .home-summary-stage
+  entry: .last-heartbeat
+  entry: .last-watcher-beat
+  entry: .lavish-auto-retire-next
+  entry: .lock-monitor
+  entry: .memory-health-next
+  entry: .open-loops-started
+  entry: .prelude-progress
+  entry: .wake-queue
+  entry: .wake-queue.seq
+  entry: .watch-deliveries.log
+  entry: .watcher-down
+  .watcher-down: announced:downtime:queued-result.fixture|
+  .prelude-progress: 9|
+  .memory-health-next: 9999999999|
+  .wake-queue: 1796348632	1	check	procevent:demo:1	check: process-event result captured: procevent:demo:1 fixture|
+  .wake-queue.seq: 1|
+--- end watcher fixture state ---
+exit=1

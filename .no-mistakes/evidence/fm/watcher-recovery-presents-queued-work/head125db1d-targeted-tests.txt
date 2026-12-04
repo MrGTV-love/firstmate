@@ -1,0 +1,82 @@
+head 125db1d4a804c5224c1fe1c8f1ffdb1bd9e5161a
+ok - a resurfacing handling successor stays alive and supervises instead of going blind
+ok - unacknowledged recovery is announced at most once per generation and the successor stays alive
+ok - a watcher resuming at the recovery step presents its queued result by name
+ok - a recovery announcement with no queue adds no error output
+ok - the recovery announcement excludes a concurrent append
+ok - a named memory wake excludes a concurrent append
+ok - a poll-loop wake names a queued result and alarm together
+ok - a recovery-step wake names a queued result and alarm together
+ok - an acknowledged poll-loop memory presentation stays retired
+ok - an acknowledged process-event presentation stays retired
+ok - an acknowledged recovery-step presentation stays retired
+ok - an acknowledged memory presentation queued after arming stays retired
+ok - an acknowledged process-event presentation queued after arming stays retired
+ok - a live memory presentation is not announced again as recovery
+ok - a live process-event presentation is not announced again as recovery
+ok - a status arriving during a presentation is classified outside the queue lock
+rc=0 secs=135
+=== tests/fm-watch-arm.test.sh :: test_append_wakes_live_announced_watcher
+ok - watch-arm: appending work reopens an announced empty recovery
+exit=0
+=== tests/fm-watch-arm.test.sh :: test_idle_lavish_source_stays_quiet_until_result
+ok - watch-arm: an idle Lavish source stays quiet and its real result wakes promptly
+exit=0
+=== tests/fm-watch-arm.test.sh :: test_recovery_consumption_serializes_queue_publication
+ok - watch-arm: publication after recovery handoff is surfaced
+exit=0
+=== tests/fm-watch-arm.test.sh :: test_delivery_gap_wake_is_recovered_once
+ok - watch-arm: a wake queued after handling drain is recovered once at successor arm
+exit=0
+=== tests/fm-watch-checkpoint.test.sh :: test_queue_append_during_checkpoint_still_resurfaces
+ok - a queue append during a foreground checkpoint still resurfaces
+exit=0
+=== tests/fm-watch-checkpoint.test.sh :: test_announced_recovery_is_not_reannounced_by_next_checkpoint
+ok - an announced recovery is not reannounced by the next foreground checkpoint
+exit=0
+=== tests/fm-watch-checkpoint.test.sh :: test_never_announced_recovery_is_announced_once
+ok - a never-announced recovery still surfaces once from a foreground checkpoint
+exit=0
+=== tests/fm-watch-triage.test.sh :: test_late_signal_follow_up_filters_drained_rows
+ok - follow-ups filter drained rows and marker-store failures preserve one-shot check results in successor posture
+exit=0
+=== tests/fm-watch-triage.test.sh :: test_late_signal_output_failure_retries
+ok - follow-up and end-of-prelude output failures preserve signal markers until one successful successor ring
+exit=0
+=== tests/fm-watch-triage.test.sh :: test_late_signal_marker_failure_before_procevent
+ok - late marker failures deliver signals and leave interrupted process-event wakes owed
+exit=0
+=== tests/fm-watch-triage.test.sh :: test_procevent_wake_never_lingers_under_the_queue_lock
+ok - a process-event wake never holds the queue lock across the signal grace and still delivers the signal
+exit=0
+=== tests/fm-watch-triage.test.sh :: test_signal_not_held_behind_a_blocked_check
+ok - done and keyed decision signals appended during quiet and actionable checks are delivered
+exit=0
+=== tests/fm-watch-triage.test.sh :: test_flushed_signals_preserve_main_owned_routing
+ok - late signals keep original stale routing and wake once independently, including Main-owned stale rows
+exit=0
+=== tests/fm-watch-triage.test.sh :: test_procevent_captured_result_surfaces_proactively
+ok - a captured process-event result wakes a healthy watcher proactively, with no manual drain
+exit=0
+=== tests/fm-watch-triage.test.sh :: test_recovery_discovered_during_poll_preserves_acknowledgement
+ok - poll-discovered recovery preserves acknowledgement completed before cleanup and leaves its successor quiet
+exit=0
+=== tests/fm-watch-triage.test.sh :: test_procevent_surface_serializes_with_drain
+ok - queue revalidation, proactive output, and marker commit serialize with drain
+exit=0
+=== tests/fm-watch-triage.test.sh :: test_procevent_surface_crash_boundaries
+ok - surfacing failures replay until post-handling acknowledgement
+exit=0
+=== tests/fm-watch-triage.test.sh :: test_procevent_marker_failure_exits_and_replays
+ok - marker failure exits through the shared wake owner, releases its lock, and replays later
+exit=0
+=== tests/fm-watch-typesafe-health.test.sh
+ok - the real watcher presents its named non-fleet alarm once through the existing durable wake queue
+ok - the watcher presents two queued memory rows, then only a third new row
+ok - the poll loop starts the probe detached, on its interval, for this home, without a wake
+ok - a fresh watcher leaves session start alone: the first probe waits one full interval
+ok - FM_TYPESAFE_HEALTH_INTERVAL=0 turns the probe off
+ok - a failing probe is retried quietly and never stops the poll
+ok - a probe still running is never started twice, and the poll keeps running
+exit=
+tests/fm-watch-typesafe-health.test.sh rerun exit=0

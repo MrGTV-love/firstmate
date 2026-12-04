@@ -1,0 +1,125 @@
+head 125db1d4a804c5224c1fe1c8f1ffdb1bd9e5161a  base 299d3e355
+=== A. CI ordering: real detached memory probe appends after the presentation steps, before the recovery step
+[base]
+  gate: no memory row yet when step 7 committed
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:48074.1796353711.gi4703
+  queue:
+    1796353710	1	check	memory-health	check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1073
+[target]
+  gate: no memory row yet when step 7 committed
+  stdout: check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1073741824 bytes); see /private/tmp/fmrec.kLVKJS/h/race-target.XAruvb/state/memory-readings.jsonl. This is an observation, not a leak diagnosis; restarting any system daemon requires the captain's decision.
+  exited=1 rc=0 marker=announced:downtime:49337.1796353712.0TAOIR
+  queue:
+    1796353712	1	check	memory-health	check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1073
+
+=== B. after that named wake (target): handling successor, drain+ack, re-arm
+[handling successor before ack]
+  stdout: <none: still supervising>
+  exited=0 rc=- marker=announced:downtime:49337.1796353712.0TAOIR
+[drain]
+  1796353712	1	check	memory-health	check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1073741824 bytes); see /private/tmp/fm
+  WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 49337.1796353712.0TAOIR
+[ack --ack-through 1 --recovery-generation 49337.1796353712.0TAOIR] rc=0 queue bytes=0
+[re-arm after ack]
+  stdout: <none: still supervising>
+  exited=0 rc=- marker=pending:downtime:60096.1796353733.jvFWMz
+
+=== C. watcher resumes at the recovery step with a real captured process-event result
+[base] marker before: pending:downtime:66285.1796353735.CWd0Ps
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:66285.1796353735.CWd0Ps
+  queue:
+    1796353735	1	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+[target] marker before: pending:downtime:69535.1796353738.Em2uqB
+  stdout: check: process-event result captured: procevent:live-demo:1
+  exited=1 rc=0 marker=announced:downtime:69535.1796353738.Em2uqB
+  queue:
+    1796353738	1	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+
+=== D. both real producers append after their presentation steps: process-event result AND memory alarm
+[base]
+  gate: no memory row yet when step 7 committed
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:73417.1796353741.bFHi16
+  queue:
+    1796353741	1	check	memory-health	check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1073
+    1796353744	2	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+[target]
+  gate: no memory row yet when step 7 committed
+  stdout: check: process-event result captured: procevent:live-demo:1; check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1073741824 bytes); see /private/tmp/fmrec.kLVKJS/h/mix-target.GwuLWR/state/memory-readings.jsonl. This is an observation, not a leak diagnosis; restarting any system daemon requires the captain's decision.
+  exited=1 rc=0 marker=announced:downtime:78052.1796353747.89fQ0s
+  queue:
+    1796353747	1	check	memory-health	check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1073
+    1796353748	2	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+[target handling successor]
+  stdout: <none: still supervising>
+  exited=0 rc=- marker=announced:downtime:78052.1796353747.89fQ0s
+[drain]
+  1796353747	1	check	memory-health	check: memory-health: non-fleet process xprotectd PID 101 RSS 8589934592 bytes exceeds the largest non-fleet RSS observed across 2 healthy readings (1073741824 bytes); see /private/tmp/fm
+  1796353748	2	check	procevent:live-demo:1	check: procevent lavish live-demo 1
+  WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 78052.1796353747.89fQ0s
+[ack --ack-through 2 --recovery-generation 78052.1796353747.89fQ0s] rc=0 queue bytes=0
+[target re-arm after ack]
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:88267.1796353762.QjUku5
+
+=== E. unclaimed work at the recovery step is still announced (target)
+[pending marker, no queue file]
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:empty.fixture
+[pending marker, empty queue file]
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:zero.fixture
+[external steer row no presenter claims]
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:92712.1796353768.lwHKlQ
+  queue:
+    1796353768	1	check	inbox:fixture	check: captain inbox note fixture
+[already-surfaced memory row]
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:96795.1796353770.LJryJ4
+[procevent + memory + steer rows, successive ordinary arms]
+ arm1
+  stdout: check: memory-health fixture A; check: process-event result captured: procevent:demo:1
+  exited=1 rc=0 marker=announced:downtime:99297.1796353771.p2eeFB
+ arm2
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:1571.1796353773.be4yyS
+ arm3
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:4307.1796353774.QjAvIE
+ arm4
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:7014.1796353777.izuUa1
+  queue:
+    1796353771	1	check	memory-health:a	check: memory-health fixture A
+    1796353771	2	check	inbox:x	check: captain inbox note x
+    1796353771	3	check	procevent:demo:1	check: process-event result captured: procevent:demo:1 fixture
+
+=== F. live announced watcher is nudged by an external append (target)
+[arm1]
+  stdout: check: rearm-resurface
+  exited=1 rc=0 marker=announced:downtime:live.fixture
+  arm2 alive after 5s, stdout=''
+  arm2 rc=0 stdout: check: rearm-resurface
+
+=== G. what a supervising harness reads from the real arm command
+[base, alarm + result queued] rc=0
+  out: watcher: started pid=16096 (beacon fresh)
+  out: check: memory-health fixture A
+[base, nothing queued] rc=0
+  out: watcher: started pid=17474 (beacon fresh)
+  out: check: rearm-resurface
+[target, alarm + result queued] rc=0
+  out: watcher: started pid=19762 (beacon fresh)
+  out: check: memory-health fixture A; check: process-event result captured: procevent:demo:1
+[target, nothing queued] rc=0
+  out: watcher: started pid=20771 (beacon fresh)
+  out: check: rearm-resurface
+
+=== H. natural timing, no gate, fresh home per run (15 per tree)
+[base]
+  15 named alarm
+[target]
+  15 named alarm

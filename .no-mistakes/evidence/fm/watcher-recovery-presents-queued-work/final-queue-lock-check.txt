@@ -1,0 +1,11 @@
+=== J. queue lock after the re-arm wake with a live process-event source (target, 10 runs)
+run 1: wake='check: rearm-resurface' no lock left
+run 2: wake='check: rearm-resurface' lock present at exit; owner=4754 watcher=99720 cmd=bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z04X1QRSY20YKKMG4D97MG/bin/fm-procevent.sh reconcile; still present after 3s: no
+run 3: wake='check: rearm-resurface' no lock left
+run 4: wake='check: rearm-resurface' no lock left
+run 5: wake='check: rearm-resurface' no lock left
+run 6: wake='check: rearm-resurface' no lock left
+run 7: wake='check: rearm-resurface' no lock left
+run 8: wake='check: rearm-resurface' no lock left
+run 9: wake='check: rearm-resurface' no lock left
+run 10: wake='check: rearm-resurface' no lock left
