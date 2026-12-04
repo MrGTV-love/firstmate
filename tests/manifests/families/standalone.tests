@@ -21,11 +21,13 @@ fm-procevent.test.sh
 fm-project-origin.test.sh
 fm-public-followup.test.sh
 fm-quota-choose.test.sh
+fm-release-skipped-copies.test.sh
 fm-remote-entrypoint.test.sh
 fm-remote-secondmate-parent-binding.test.sh
 fm-send-remote-delivery.test.sh
 fm-skill-pick.test.sh
 fm-spawn-pool-base-freshen.test.sh
+fm-spawn-skipped-copy-release.test.sh
 fm-test-fixture-cleanup.test.sh
 fm-test-fixtures.test.sh
 fm-typesafe-health.test.sh
