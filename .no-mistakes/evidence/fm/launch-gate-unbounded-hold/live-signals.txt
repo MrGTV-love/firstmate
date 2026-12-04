@@ -1,0 +1,8 @@
+## An unbounded hold can still be cancelled
+SIGINT to held gate: exit=130 agent_started=False
+  next launch in same pool once capacity fits: exit=7 admitted
+SIGTERM to held gate: exit=-15 agent_started=False
+  next launch in same pool once capacity fits: exit=7 admitted
+SIGKILL to held gate: exit=-9 agent_started=False
+  next launch in same pool once capacity fits: exit=7 admitted
+RESULTS {"cancel": true}

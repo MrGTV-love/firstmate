@@ -1,0 +1,14 @@
+## Remaining refusal causes still refuse (exit 75, agent never started)
+no-open-step: exit=75 agent_started=False
+fm-cpu-pass: launch-gate refused: step not established: no open step for run x: run x; no running or fixing step row; next action: check the run's step state in no-mistakes; a launch whose step cannot be established is never started
+
+unmapped: exit=75 agent_started=False
+fm-cpu-pass: launch-gate refused: unmapped worktree: worktree $LAB/cases/unmapped/elsewhere, attempt 71096:1796347306316565000; no run records $LAB/cases/unmapped/elsewhere; next action: launch the agent from a run worktree; a launch outside any run is not gated work
+
+hold-unrecordable: exit=75 agent_started=False
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=71734:1796347306690746000
+fm-cpu-pass: check not recorded (Command '['bash', '-c', '. "$1" && FM_WAKE_PENDING_KIND=check FM_WAKE_PENDING_KEY=$2 FM_WAKE_PENDING_PAYLOAD=$3 && fm_wake_pending_settle', 'bash', '/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z5JS9ZQWEQ3QYP1ZQKEC86/bin/fm-wake-lib.sh', 'launch-gate-x', 'check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.20s so far: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other']' returned non-zero exit status 1.): launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.20s so far: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other
+fm-cpu-pass: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again
+fm-cpu-pass: check not recorded (Command '['bash', '-c', '. "$1" && FM_WAKE_PENDING_KIND=check FM_WAKE_PENDING_KEY=$2 FM_WAKE_PENDING_PAYLOAD=$3 && fm_wake_pending_settle', 'bash', '/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z5JS9ZQWEQ3QYP1ZQKEC86/bin/fm-wake-lib.sh', 'launch-gate-x', "check: launch-gate: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again"]' returned non-zero exit status 1.): launch-gate: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again
+
+RESULTS {"no-open-step": true, "unmapped": true, "hold-unrecordable": true}

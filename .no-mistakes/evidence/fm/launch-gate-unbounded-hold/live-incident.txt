@@ -1,0 +1,32 @@
+## Incident reproduction: config.yaml without agent_timeout, CI fix p99 9461s, no capacity (60 counted runs)
+--- BASE 299d3e355: after 45s exit=75 agent_started=False
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=2877:1796347048349014000
+fm-cpu-pass: launch-gate refused: hold bound reached: run x; hold_bound=0s budget=1800s round_elapsed=7s ci_fix_p99=9461s n=20 held=0 ambiguous=0; held 0s; last reading: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other; next action: this fix attempt ends and the run keeps its CI step; the daemon retries while auto_fix.ci allows, then parks the CI findings as an ask-user decision; answer it once capacity has returned
+
+wake queue:
+1796347048	1	check	launch-gate-x	check: launch-gate: launch-gate refused: hold bound reached: run x; hold_bound=0s budget=1800s round_elapsed=7s ci_fix_p99=9461s n=20 held=0 ambiguous=0; held 0s; last reading: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other; next action: this fix attempt ends and the run keeps its CI step; the daemon retries while auto_fix.ci allows, then parks the CI findings as an ask-user decision; answer it once capacity has returned
+
+--- TARGET 9449f40a9: after 45s exit=None agent_started=False
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=41197:1796347093390574000
+fm-cpu-pass: launch-gate waiting: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z5JS9ZQWEQ3QYP1ZQKEC86 pool=$LAB/cases/incident-TARGET/pool start_repo=repo start_branch=fm/x
+
+wake queue:
+1796347093	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.23s so far: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other
+
+--- capacity partly returned (6 counted runs left, limit 6): exit=None agent_started=False
+--- capacity returned: gate exit=7 (agent exits 7) after 54.0s total
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=41197:1796347093390574000
+fm-cpu-pass: launch-gate waiting: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z5JS9ZQWEQ3QYP1ZQKEC86 pool=$LAB/cases/incident-TARGET/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z5JS9ZQWEQ3QYP1ZQKEC86 pool=$LAB/cases/incident-TARGET/pool start_repo=repo start_branch=fm/x admitted_ns=1796347146873090000 published_ns=1796347146944389000 agent_started_ns=1796347146946005000 unlocked_ns=1796347146946009000
+
+agent saw:
+argv=-p flag
+cwd=$LAB/cases/incident-TARGET/wt
+stdin=prompt text
+
+agent stdout via gate: agent-stdout
+wake queue:
+1796347093	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.23s so far: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other
+1796347147	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 53.48s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+
+RESULTS {"base-reproduces": true, "incident": true, "no-fit-no-start": true}

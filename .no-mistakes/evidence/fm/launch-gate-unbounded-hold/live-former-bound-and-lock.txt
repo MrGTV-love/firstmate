@@ -1,0 +1,26 @@
+## Former finite bound in real time: agent_timeout "10s", completed p99 1s (base bound about 9s)
+BASE   exit=75
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=40972:1796347192548182000
+fm-cpu-pass: launch-gate waiting: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other checkout=$LAB/base pool=$LAB/cases/bound-base/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate refused: hold bound reached: run x; hold_bound=8s budget=10s round_elapsed=0s ci_fix_p99=1s n=20 held=0 ambiguous=0; held 8s; last reading: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other; next action: this fix attempt ends and the run keeps its CI step; the daemon retries while auto_fix.ci allows, then parks the CI findings as an ask-user decision; answer it once capacity has returned
+
+TARGET after 75s exit=None
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=40977:1796347192546267000
+fm-cpu-pass: launch-gate waiting: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z5JS9ZQWEQ3QYP1ZQKEC86 pool=$LAB/cases/bound-new/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate waiting: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z5JS9ZQWEQ3QYP1ZQKEC86 pool=$LAB/cases/bound-new/pool start_repo=repo start_branch=fm/x
+
+TARGET after capacity returned exit=7
+1796347192	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.20s so far: counted=60 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other
+1796347268	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 75.28s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+
+## Start-lock contention 20s with capacity free, agent_timeout "1s"
+while lock held: exit=None agent_started=False
+after unlock: exit=7
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=22869:1796347268438339000
+fm-cpu-pass: launch-gate waiting: another start is registering checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z5JS9ZQWEQ3QYP1ZQKEC86 pool=$LAB/cases/lock/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z5JS9ZQWEQ3QYP1ZQKEC86 pool=$LAB/cases/lock/pool start_repo=repo start_branch=fm/x admitted_ns=1796347289152879000 published_ns=1796347289226608000 agent_started_ns=1796347289229937000 unlocked_ns=1796347289229940000
+
+1796347268	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.00s so far: another start is registering
+1796347289	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 20.71s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+
+RESULTS {"bound-base": true, "past-bound": true, "lock": true}

@@ -1,0 +1,24 @@
+## Config shapes on TARGET: round started 7 days ago, no capacity, held 40s, then capacity returns
+no-file          after 40s: still holding=True
+key-omitted      after 40s: still holding=True
+zero             after 40s: still holding=True
+zero-seconds     after 40s: still holding=True
+legacy-240m      after 40s: still holding=True
+positive-1s      after 40s: still holding=True
+indented-key     after 40s: still holding=True
+quoted-key       after 40s: still holding=True
+flow-style       after 40s: still holding=True
+invalid-utf8     after 40s: still holding=True
+unreadable-0000  after 40s: still holding=True
+no-file          after capacity returned: exit=7 admitted=True | check: launch-gate: run x (fm/x) admitted after 40.97s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+key-omitted      after capacity returned: exit=7 admitted=True | check: launch-gate: run x (fm/x) admitted after 40.56s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+zero             after capacity returned: exit=7 admitted=True | check: launch-gate: run x (fm/x) admitted after 40.93s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+zero-seconds     after capacity returned: exit=7 admitted=True | check: launch-gate: run x (fm/x) admitted after 40.40s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+legacy-240m      after capacity returned: exit=7 admitted=True | check: launch-gate: run x (fm/x) admitted after 40.75s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+positive-1s      after capacity returned: exit=7 admitted=True | check: launch-gate: run x (fm/x) admitted after 41.24s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+indented-key     after capacity returned: exit=7 admitted=True | check: launch-gate: run x (fm/x) admitted after 40.95s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+quoted-key       after capacity returned: exit=7 admitted=True | check: launch-gate: run x (fm/x) admitted after 40.62s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+flow-style       after capacity returned: exit=7 admitted=True | check: launch-gate: run x (fm/x) admitted after 40.90s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+invalid-utf8     after capacity returned: exit=7 admitted=True | check: launch-gate: run x (fm/x) admitted after 40.67s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+unreadable-0000  after capacity returned: exit=7 admitted=True | check: launch-gate: run x (fm/x) admitted after 40.66s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other
+RESULTS {"no-file": true, "key-omitted": true, "zero": true, "zero-seconds": true, "legacy-240m": true, "positive-1s": true, "indented-key": true, "quoted-key": true, "flow-style": true, "invalid-utf8": true, "unreadable-0000": true}

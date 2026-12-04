@@ -1,0 +1,7 @@
+## pipeline-start (shares the waiter) still holds without capacity and admits when it returns
+after 15s: exit=None started=False
+after capacity returned: exit=7
+fm-cpu-pass: pipeline-start waiting: counted=61 limit=6 basis=fallback launched=0 pending=0 starts=61 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z5JS9ZQWEQ3QYP1ZQKEC86 pool=$LAB/cases/pstart/pool start_repo=unknown start_branch=unknown
+fm-cpu-pass: pipeline-start admitted: counted=1 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8Z5JS9ZQWEQ3QYP1ZQKEC86 pool=$LAB/cases/pstart/pool start_repo=unknown start_branch=unknown
+
+RESULTS {"pipeline": true}
