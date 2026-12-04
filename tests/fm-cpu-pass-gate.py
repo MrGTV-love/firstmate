@@ -250,7 +250,7 @@ try:
             change(db, "INSERT INTO agent_invocations (id, run_id, step_name, purpose, started_at, completed_at, duration_ms,"
                        " exit_status, session_key, agent) VALUES (?, ?, 'review', 'review', 1, 2, 1, 'ok', ?, 'acp:omp')",
                    ('omp-' + run, run, 'omp-key-' + run))
-        leftover = subprocess.Popen(['sleep', '600'])
+        leftover = subprocess.Popen(['sleep', '600'], start_new_session=True)
         children.append(leftover)
         stray = ('repo', 'b', tenth, leftover.pid, start_us(leftover.pid))
         facts(folder, available=9 * GIB, runs=[stray])
@@ -740,7 +740,7 @@ os.waitpid(child, 0)
         # record, so X counts as created before it). While the census attributes a leftover of it to X beside X's queued
         # gate, the launch waits (R + 8 = 11 against 8.5); once only X's own gate is X's, it starts (8 against 8.5).
         folder, db, env = gate_case('m1712-same-run-unproven', available=int(8.5 * GIB), runs=[('x', 'ci', 'running', None)], proven=False)
-        leftover = subprocess.Popen(['sleep', '600'])
+        leftover = subprocess.Popen(['sleep', '600'], start_new_session=True)
         children.append(leftover)
         facts(folder, available=int(8.5 * GIB), runs=[('repo', 'x', 0, leftover.pid, start_us(leftover.pid))])
         child, log = gate(folder, env, 'x')
