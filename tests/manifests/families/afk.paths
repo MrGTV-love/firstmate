@@ -4,13 +4,11 @@
 # A row lives in the file of the family it triggers.
 bin/fm-afk*	afk
 bin/fm-supervisor-target-lib.sh	afk
-# The portable suites that actually load these files, named one by one.
-# Left unmapped, a Pi extension library resolves through the reference
-# scan, which widens to each referencing suite's WHOLE family - and
-# these suites sit in four different families, so that pulls in dozens
+# The portable suites that actually load these Pi extension files, named one
+# by one. Left unmapped, a Pi extension library resolves through the
+# reference scan, which widens to each referencing suite's WHOLE family -
+# and these suites sit in four different families, so that pulls in dozens
 # of suites with nothing to do with Pi.
-# Whether an arriving outcome still lets the captain type is a fact only
-# a real Pi TUI can answer, so the live guards are selected too.
 .pi/extensions/fm-branch-supervision.ts	__script__:fm-supervision-host.test.sh
 .pi/extensions/fm-branch-supervision.ts	__script__:fm-supervision-host-hook.test.sh
 .pi/extensions/lib/fm-async-exec.ts	__script__:fm-supervision-host.test.sh

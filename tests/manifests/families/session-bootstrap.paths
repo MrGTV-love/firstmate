@@ -17,18 +17,15 @@ bin/fm-bootstrap.sh	session-bootstrap
 bin/fm-quota-axi-lib.sh	session-bootstrap
 bin/fm-dispatch-project.py	__script__:fm-bootstrap.test.sh
 bin/fm-model-index.sh	session-bootstrap
-# The same rule for the operational-input library, whose reach is wider:
-# every Pi extension that classifies or encodes operational text.
+# The operational-input library reaches every Pi extension that classifies
+# or encodes operational text; the session-start nudge suite covers it.
 .pi/extensions/lib/fm-operational-input.ts	__script__:fm-sessionstart-nudge.test.sh
-# The run tier's two harness-supplied facts (source vocabulary and
-# context-reset stdout injection) only show up against a real harness.
+# The session-start run tier and the harness hook wiring.
 bin/fm-sessionstart-run.sh	session-bootstrap
 .claude/settings.json	session-bootstrap
 .codex/hooks.json	session-bootstrap
 .pi/extensions/fm-primary-turnend-guard.ts	session-bootstrap
-# The shared hard bound: session start's runtime bound, the fleet/bearings
-# snapshots, the vendor auth probe, the stow cascade's per-home step, and
-# the wedge detector's worktree write probe all depend on it.
+# The shared hard bound: session start's runtime bound depends on it.
 bin/fm-timeout-lib.sh	session-bootstrap
 # Which local copy a task record may name: fm-spawn's isolation guard
 # (tangle guard), fm-teardown's record scan, and fm-control reassociate.

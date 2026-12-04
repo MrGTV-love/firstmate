@@ -33,15 +33,12 @@ bin/fm-task-copy-lib.sh	backend-dispatch
 bin/fm-control-lib.sh	backend-dispatch
 bin/fm-launch-proof-lib.sh	backend-dispatch
 bin/fm-reboot-recover.sh	backend-dispatch
-# The shared shape catalogue is vendor-rendered signal; a change to it
-# re-selects the live guard (fm-composer-matrix-live-e2e) alongside the
-# portable families.
+# The shared shape catalogue is vendor-rendered signal.
 bin/fm-composer-lib.sh	backend-dispatch
 bin/fm-spawn.sh	backend-dispatch
 bin/fm-send.sh	backend-dispatch
 bin/fm-harness.sh	backend-dispatch
 bin/fm-peek.sh	backend-dispatch
 bin/fm-composer*	backend-dispatch
-# The TeamClaude launcher reads the installed TeamClaude CLI's exports, so
-# a change re-selects its live guard alongside the launch-path suites.
+# The TeamClaude launcher.
 bin/fm-teamclaude-launch.sh	backend-dispatch

@@ -24,8 +24,7 @@ bin/fm_open_loops.py	__script__:fm-open-loops-batch.test.sh
 bin/fm_open_loops.py	__script__:fm-open-loops-delivery.test.sh
 # The conditional-read helper serves every REST reader.
 bin/fm-gh-rest.sh	__script__:fm-open-loops.test.sh
-# The one .env accessor, sourced by bin/fm-x-lib.sh (Relay token) and
-# bin/fm-typesafe-lib.sh (dispatch and skill-pick TypeSafe and OpenRouter keys).
+# The one .env accessor, sourced by bin/fm-x-lib.sh (Relay token).
 bin/fm-env-lib.sh	pr-forge
 bin/fm-pr-*	pr-forge
 bin/fm-guard-readiness.py	pr-forge
@@ -37,8 +36,7 @@ bin/fm-review-diff.sh	pr-forge
 bin/fm-x-*	pr-forge
 bin/fm-check*	pr-forge
 bin/fm-pipeline-spend.sh	pr-forge
-# The task-owned Docker ownership rules, sourced by bin/fm-teardown.sh
-# (pr-forge) and proven against a real Docker by its live guard.
+# The task-owned Docker ownership rules, sourced by bin/fm-teardown.sh.
 bin/fm-task-docker-lib.sh	pr-forge
 # Shared no-mistakes run-attribution primitives, sourced by both
 # bin/fm-crew-state.sh (pure-contract-unit) and bin/fm-teardown.sh's

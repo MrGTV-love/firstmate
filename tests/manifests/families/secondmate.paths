@@ -19,9 +19,7 @@ bin/fm-stow-cascade.sh	secondmate
 bin/fm-procevent.sh	__script__:fm-remote-reply.test.sh
 bin/fm-procevent-lib.sh	__script__:fm-remote-reply.test.sh
 bin/fm-procevent-extension-capture.pl	__script__:fm-remote-reply.test.sh
-# The shared hard bound: session start's runtime bound, the fleet/bearings
-# snapshots, the vendor auth probe, the stow cascade's per-home step, and
-# the wedge detector's worktree write probe all depend on it.
+# The shared hard bound: the stow cascade's per-home step depends on it.
 bin/fm-timeout-lib.sh	secondmate
 # Which local copy a task record may name: fm-spawn's isolation guard
 # (tangle guard), fm-teardown's record scan, and fm-control reassociate.

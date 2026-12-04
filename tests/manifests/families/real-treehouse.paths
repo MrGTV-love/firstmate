@@ -21,8 +21,7 @@ bin/fm-backend-hometag-lib.sh	real-treehouse
 bin/fm-agent-process-lib.sh	real-treehouse
 bin/fm-dispatch-capacity*	__script__:fm-control-relaunch-real-treehouse.test.sh
 bin/fm-model-index.sh	__script__:fm-control-relaunch-real-treehouse.test.sh
-# The one .env accessor, sourced by bin/fm-x-lib.sh (Relay token) and
-# bin/fm-typesafe-lib.sh (dispatch and skill-pick TypeSafe and OpenRouter keys).
+# The one .env accessor, sourced by bin/fm-x-lib.sh (Relay token).
 bin/fm-env-lib.sh	real-treehouse
 bin/fm-pr-*	real-treehouse
 bin/fm-guard-readiness.py	real-treehouse
@@ -34,8 +33,7 @@ bin/fm-review-diff.sh	real-treehouse
 bin/fm-x-*	real-treehouse
 bin/fm-check*	real-treehouse
 bin/fm-pipeline-spend.sh	real-treehouse
-# The task-owned Docker ownership rules, sourced by bin/fm-teardown.sh
-# (pr-forge) and proven against a real Docker by its live guard.
+# The task-owned Docker ownership rules, sourced by bin/fm-teardown.sh.
 bin/fm-task-docker-lib.sh	real-treehouse
 # Shared no-mistakes run-attribution primitives, sourced by both
 # bin/fm-crew-state.sh (pure-contract-unit) and bin/fm-teardown.sh's
@@ -47,15 +45,12 @@ bin/fm-task-copy-lib.sh	real-treehouse
 bin/fm-control-lib.sh	real-treehouse
 bin/fm-launch-proof-lib.sh	real-treehouse
 bin/fm-reboot-recover.sh	real-treehouse
-# The shared shape catalogue is vendor-rendered signal; a change to it
-# re-selects the live guard (fm-composer-matrix-live-e2e) alongside the
-# portable families.
+# The shared shape catalogue is vendor-rendered signal.
 bin/fm-composer-lib.sh	real-treehouse
 bin/fm-spawn.sh	real-treehouse
 bin/fm-send.sh	real-treehouse
 bin/fm-harness.sh	real-treehouse
 bin/fm-peek.sh	real-treehouse
 bin/fm-composer*	real-treehouse
-# The TeamClaude launcher reads the installed TeamClaude CLI's exports, so
-# a change re-selects its live guard alongside the launch-path suites.
+# The TeamClaude launcher.
 bin/fm-teamclaude-launch.sh	real-treehouse

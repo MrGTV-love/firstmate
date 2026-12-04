@@ -7,7 +7,5 @@ tests/assets/gh-http-shim.sh	snapshot-bearings
 # The conditional-read helper serves every REST reader.
 bin/fm-gh-rest.sh	__script__:fm-gh-rest.test.sh
 bin/fm-gh-rest.sh	snapshot-bearings
-# The shared hard bound: session start's runtime bound, the fleet/bearings
-# snapshots, the vendor auth probe, the stow cascade's per-home step, and
-# the wedge detector's worktree write probe all depend on it.
+# The shared hard bound: the fleet/bearings snapshots depend on it.
 bin/fm-timeout-lib.sh	snapshot-bearings
