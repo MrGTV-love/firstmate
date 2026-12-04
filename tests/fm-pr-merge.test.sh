@@ -7,7 +7,8 @@
 # order, not exact themes, so a few cases sit with their neighbors.
 # The other forges, reporting, and the remaining argument/URL and multi-PR
 # edges live in tests/fm-pr-merge-forges.test.sh; the check-run, rollup,
-# waiver, and away-authority cases live in tests/fm-pr-merge-checks.test.sh.
+# waiver, and away-authority cases live in tests/fm-pr-merge-checks.test.sh,
+# and the tested-tree proof cases in tests/fm-pr-merge-tested-tree.test.sh.
 # Shared fixtures: tests/fm-pr-merge-helpers.sh.
 
 # shellcheck source=tests/fm-pr-merge-helpers.sh

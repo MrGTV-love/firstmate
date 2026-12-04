@@ -6613,9 +6613,9 @@
       "layer": "runtime-block",
       "source": "live compare API, check runs at the head, Actions attempt-scoped artifacts, git merge-tree and queue rules",
       "trigger": "github_landing_tree_safe or the live base or queue read cannot prove the landing tree safe",
-      "remedy": "push a new head commit, first updating the branch to contain the base tip when it lacks it, so CI tests the tree the merge would land, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; no waiver applies",
+      "remedy": "for a Firstmate landing whose verified records prove a different tested tree, first close and reopen the unchanged PR once (not Re-run jobs) unless it already had a fresh CI attempt, then re-run bin/fm-pr-merge.sh <task-id> <pr-url> when the fresh checks pass; if that does not clear the refusal, or for any other landing, push a new head commit, first updating the branch to contain the base tip when it lacks it, so CI tests the tree the merge would land, revalidate that head, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; no waiver applies",
       "budget": 1,
-      "test": "tests/fm-pr-merge-checks.test.sh",
+      "test": "tests/fm-pr-merge-checks.test.sh, tests/fm-pr-merge-tested-tree.test.sh",
       "tier": "C",
       "harm": "reversible",
       "remedy_verified": "fixture"
