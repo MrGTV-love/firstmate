@@ -1,0 +1,17 @@
+rev fc51997350820c2502d23c1811e3c9f0bdb87f5c (target)
+Fri Dec  4 16:46:42 UTC 2026
+permissions: {"contents"=>"read", "actions"=>"read"}
+=== step: Refresh weight hints from recent green main CI runs
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=47302331986 47296539407 47290077786
+fm-refresh-test-hints: files=84 used=2486 skipped=373 total=668 added=8 updated=419 pruned=0
+fm-refresh-test-hints: candidate_written=true
+FM_TEST_COVERAGE ok total=490 parallel=30 parallel_max_ms=2727887 parallel_imbalance_ms=1304 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1098161 parallel_budget_ms=1200000 family_parallel=194 family_parallel_shards=8 family_parallel_jobs=3 serial=247 serial_shards=19 serial_unhinted=0 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+=== step exit: 0
+=== step: Report weight-hint diff
+ tests/manifests/weight-hints.tsv | 846 ++++++++++++++++++++-------------------
+ 1 file changed, 427 insertions(+), 419 deletions(-)
+=== step exit: 0
+artifact dir: ["refresh-provenance.txt", "weight-hints.patch", "weight-hints.tsv"]
+workflow exit=0
+--- git status of disposable checkout after refresh:
+ M tests/manifests/weight-hints.tsv

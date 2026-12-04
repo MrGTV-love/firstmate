@@ -1,0 +1,18 @@
+rev 9c0c338317925b293f2b147a4793b699d4f1a326 (base)
+Fri Dec  4 16:48:02 UTC 2026
+permissions: {"contents"=>"read", "actions"=>"read"}
+=== step: Refresh weight hints from recent green main CI runs
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=47302331986 47296539407 47290077786
+fm-refresh-test-hints: files=84 used=2486 skipped=373 total=667 added=39 updated=388 pruned=0
+fm-refresh-test-hints: candidate_written=true
+fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1378241ms above the 1200000ms target and beyond its own largest script (1001275ms), so the excess is packing
+fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+=== step exit: 1
+=== step: Report weight-hint diff
+ tests/manifests/weight-hints.tsv | 815 ++++++++++++++++++++-------------------
+ 1 file changed, 427 insertions(+), 388 deletions(-)
+=== step exit: 0
+artifact dir: ["refresh-provenance.txt", "weight-hints.patch", "weight-hints.tsv"]
+workflow exit=1
+--- git status of disposable checkout after refresh:
+ M tests/manifests/weight-hints.tsv

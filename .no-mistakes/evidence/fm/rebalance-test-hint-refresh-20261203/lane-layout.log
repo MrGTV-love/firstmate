@@ -1,0 +1,34 @@
+== HEAD committed hints
+lanes: 3 parallel, 19 serial
+portable-parallel-1: 10 scripts; pi-types=1; runner-suite=0
+portable-parallel-2: 9 scripts; pi-types=0; runner-suite=0
+portable-parallel-3: 11 scripts; pi-types=0; runner-suite=0
+portable-serial-1of19 holds runner suite with 1 script(s)
+assignment digest 5dfeeb8abb1a74159b9b6b34dfc3bf6d0230621d  -
+repeat digest     5dfeeb8abb1a74159b9b6b34dfc3bf6d0230621d  -
+stale 14-shard lane:
+fm-test-run: lane 'portable-serial-1of14' asks for 14 portable serial shards but this runner is configured for 19 (see --list-lanes)
+exit=2
+fourth parallel lane:
+fm-test-run: unknown lane 'portable-parallel-4' (see --list-lanes)
+exit=2
+
+== refreshed candidate from live green-main artifacts
+lanes: 3 parallel, 19 serial
+portable-parallel-1: 10 scripts; pi-types=1; runner-suite=0
+portable-parallel-2: 11 scripts; pi-types=0; runner-suite=0
+portable-parallel-3: 9 scripts; pi-types=0; runner-suite=0
+portable-serial-1of19 holds runner suite with 1 script(s)
+assignment digest 8a081736837573786aad24afe015216afed25813  -
+repeat digest     8a081736837573786aad24afe015216afed25813  -
+stale 14-shard lane:
+fm-test-run: lane 'portable-serial-1of14' asks for 14 portable serial shards but this runner is configured for 19 (see --list-lanes)
+exit=2
+fourth parallel lane:
+fm-test-run: unknown lane 'portable-parallel-4' (see --list-lanes)
+exit=2
+
+main-added hint rows present:
+portable-serial	tests/fm-agy-primary-live-e2e.test.sh	75
+portable-serial	tests/fm-agy-primary.test.sh	45000
+portable-family-parallel	tests/fm-agy-primary.test.sh	45000

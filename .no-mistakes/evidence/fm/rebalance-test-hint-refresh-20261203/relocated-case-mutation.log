@@ -1,0 +1,6 @@
+mutation: proven-isolated selection uses parallel hints
+not ok - proven-isolated scheduling must use serial hints and path-ordered default ties
+exit=1
+unmutated HEAD, same single case:
+ok - proven-isolated scheduling ignores parallel hints
+exit=0

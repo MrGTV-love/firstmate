@@ -1,0 +1,10 @@
+$ size guard on f45a8215d (before the relocation)
+fm-test-size-guard: tests/fm-test-run.test.sh: 3577 lines exceeds grandfathered ceiling 3552 (split the file instead of growing legacy debt)
+exit=1
+$ size guard on HEAD fc5199735
+FM_TEST_SIZE_GUARD ok total=490 max_lines=1000 grandfathered=111
+exit=0
+
+--- relocated function body: pre-fix runner suite vs HEAD runner-independent diff
+function identical (29 lines)
+definition+invocation count in runner suite: 0

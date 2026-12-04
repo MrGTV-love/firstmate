@@ -1,0 +1,21 @@
+$ bash tests/fm-test-manifests.test.sh   (HEAD fc5199735)
+ok - the checked-out manifests pass the coverage guard
+ok - proven-isolated scheduling ignores parallel hints
+ok - the coverage guard refuses unhinted or unbalanced portable parallel lanes and admits a new unmeasured serial test
+ok - external manifests fail closed on missing, malformed, duplicate, missing-family, and unknown-family entries
+ok - per-family .paths and weight-hints.tsv drive --changed selection, and unresolved rule targets fail closed
+ok - bin/fm-refresh-test-hints.sh takes max green samples at the modeled concurrency, excludes failures and gate skips, reads only lane selections, prunes deleted tests, and fails with coverage
+ok - bin/fm-refresh-test-hints.sh --from-github reports provenance and requires usable timings from every selected run
+ok - family manifest lookup keeps distinct basenames distinct
+ok - test manifests are pinned to LF line endings
+exit=0
+
+$ bin/fm-test-size-guard.sh
+FM_TEST_SIZE_GUARD ok total=490 max_lines=1000 grandfathered=111
+exit=0
+    3546 tests/fm-test-run.test.sh
+tests/fm-test-run.test.sh	3552
+
+$ bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=490 parallel=30 parallel_max_ms=2293416 parallel_imbalance_ms=2115 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=194 family_parallel_shards=8 family_parallel_jobs=3 serial=247 serial_shards=19 serial_unhinted=4 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+exit=0

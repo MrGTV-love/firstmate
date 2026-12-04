@@ -1,0 +1,34 @@
+HEAD fc5199735
+$ bash tests/fm-ci-workflow.test.sh
+ok - both pull_request workflows upload the actual checked merge tree and parent for the run attempt
+ok - CI matrices cover every executable serial lane and canonical lint root exactly once
+ok - job predicates select the fast PR gate or the full suite per event, and CI gate passes only when the chosen scope passed
+ok - pr-plan records the fast, full, Herdr, and macOS scope its fixture merges call for
+ok - every portable-family-parallel shard is single-family pure with zero cross-family barriers
+ok - bin/fm-lint.sh --changed-base scopes CI PR runs while preserving default CI full inventory
+ok - a newer push to one PR supersedes that PR's in-flight CI
+ok - distinct PRs get distinct concurrency groups
+ok - main pushes share one group per branch and never cancel the running run
+ok - every ci.yml job carries a finite timeout
+ok - every ci.yml job belongs to one of the three timeout tiers
+ok - fast tier jobs share one 5 minute tripwire
+ok - normal tier jobs share one 60 minute budget
+ok - Herdr keeps a 60 minute step tripwire under a 120 minute job backstop
+ok - portable parallel and family-parallel jobs pass the modeled concurrency
+ok - fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest
+exit=0
+$ FM_TEST_ONLY=test_list_scheduled_non_lane_selections_use_serial_weights tests/fm-test-run.test.sh
+ok - family, all, changed, and script selections ignore parallel hints
+exit=0
+$ FM_TEST_ONLY=test_portable_shard_union_and_coverage_guard tests/fm-test-run.test.sh
+ok - portable shard union, disjointness, and coverage guard hold
+exit=0
+$ FM_TEST_ONLY=test_portable_parallel_lanes_stay_duration_balanced tests/fm-test-run.test.sh
+ok - portable parallel lanes are fully hinted and packed within 5% of each other
+exit=0
+$ FM_TEST_ONLY=test_portable_parallel_run_order_matches_list_scheduled tests/fm-test-run.test.sh
+ok - portable parallel lanes start their scripts in the order the makespan model packs
+exit=0
+$ FM_TEST_ONLY=test_coverage_guard_still_refuses_a_true_duplicate tests/fm-test-run.test.sh
+ok - coverage guard still refuses a script that sits in two shards
+exit=0
