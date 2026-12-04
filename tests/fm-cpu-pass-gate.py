@@ -275,6 +275,27 @@ try:
         facts(folder, available=12 * GIB, runs=own[1:])
         finish(queued['b'])
 
+        # The same rule on the real process census, which the deciding gate reads by spawning its own child in the run
+        # worktree: that reader is never counted as the run's, while a leftover beside the gate still is. S = 8, R = 3,
+        # budget 8.5 + what the run holds: charged, x waits; holding only its gate, x starts.
+        folder, db, env = gate_case('gate-queued-census', available=int(8.5 * GIB), runs=[('x', 'ci', 'fixing', 4242)])
+        change(db, "INSERT INTO agent_invocations (id, run_id, step_name, purpose, started_at, completed_at, duration_ms,"
+                   " exit_status, session_key, agent) VALUES ('omp-x', 'x', 'review', 'review', 1, 2, 1, 'ok', 'omp-key-x', 'acp:omp')")
+        nm_home = os.path.realpath(folder) + '/nm'
+        worktree = os.path.join(nm_home, 'worktrees', 'repo', 'x')
+        os.makedirs(worktree)
+        change(db, "UPDATE runs SET worktree_dir = ? WHERE id = 'x'", (worktree,))
+        leftover = subprocess.Popen(['sleep', '600'], cwd=worktree, start_new_session=True)
+        children.append(leftover)
+        child, log = gate(folder, dict(env, CASE_REAL_CENSUS='1', NM_HOME=nm_home), 'x', cwd=worktree)
+        wait_for(lambda: 'x:ci-unproven:' in log.with_suffix('.stderr').read_text(), 'a leftover keeps the queued run charged',
+                 log=log, child=child)
+        assert not (folder / 'x.agent').exists(), 'x started while it kept a leftover'
+        leftover.kill(); leftover.wait()
+        wait_for(lambda: (folder / 'x.agent').exists(), 'x starts once the real census holds only its gate', log=log, child=child)
+        (folder / 'x.release').touch()
+        finish(child)
+
         # Ended attempts and retries: an attempt record whose root no longer lives, and no process of which could
         # remain, reserves nothing; each live attempt of one run reserves its own R.
         folder, db, env = gate_case('gate-holders', available=12 * GIB, runs=[('x', 'ci', 'running', None)])

@@ -467,6 +467,8 @@ def mem_watch(root, reader=mem_tree):
 def memory_processes():
     """Kernel RSS census, including other users; never exports argv or environment.
 
+    The census process itself has no row, so no consumer counts the reader.
+
     Fleet attribution needs paired task/inbox markers or a kernel cwd inside
     the declared home, never a name such as node or python. Descendants inherit
     ownership in the consumer even when they clear their own environment.
@@ -495,7 +497,9 @@ def memory_processes():
     vnode = VnodePathInfo()
     for record in kinfos():
         pid = struct.unpack_from("i", record, P_PID)[0]
-        if pid <= 0:
+        # The reader inherits its caller's cwd and parent, so it would count as
+        # the caller's run; its own pid names exactly this live process.
+        if pid <= 0 or pid == os.getpid():
             continue
         info = ctypes.create_string_buffer(TASKINFO_SIZE)
         readable = libc.proc_pidinfo(pid, PROC_PIDTASKINFO, ctypes.c_uint64(0), info, TASKINFO_SIZE) == TASKINFO_SIZE
