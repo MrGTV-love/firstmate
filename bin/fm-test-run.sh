@@ -2010,6 +2010,8 @@ families_for_manifest_paths() {
 
 families_for_changed_path() {
   local path=$1 fixture_ref
+  # These early-return arms own their paths: they are never consulted against
+  # tests/manifests/families/*.paths.
   case "$path" in
     tests/manifests/weight-hints.tsv)
       printf '%s\n' "__script__:fm-test-manifests.test.sh"
@@ -2026,8 +2028,8 @@ families_for_changed_path() {
       return 0
       ;;
   esac
-  # Declarative rows in tests/manifests/families/*.paths add to, and never
-  # replace, the curated code arms below: a path gets the union of both.
+  # For every other path, declarative rows in tests/manifests/families/*.paths
+  # add to, and never replace, the curated code arms below: it gets the union.
   local manifest_hit=0
   if families_for_manifest_paths "$path"; then
     manifest_hit=1

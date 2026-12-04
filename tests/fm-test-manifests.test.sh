@@ -170,7 +170,8 @@ test_manifest_paths_and_changed_selection() {
   git -C "$repo" config user.email test@example.invalid
   printf '%s\t%s\n' \
     bin/fm-custom-manifest.sh __script__:fm-brief.test.sh \
-    bin/fm-tier1-reap.sh __script__:fm-brief.test.sh \
+    bin/ten-levels/src/core/fixture.ts __script__:fm-brief.test.sh \
+    tests/manifests/weight-hints.tsv __script__:fm-brief.test.sh \
     bin/fm-misspelled-family.sh pure-contract-unt \
     bin/fm-missing-script.sh __script__:fm-absent.test.sh \
     bin/fm-helper-target.sh __script__:git-config-helpers.sh \
@@ -184,8 +185,10 @@ test_manifest_paths_and_changed_selection() {
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-helper-target.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-absent-helper.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-extra-tab.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-tier1-reap.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-tier1-reap.test.sh"
+  mkdir -p "$repo/bin/ten-levels/src/core"
+  printf '// fixture\n' >"$repo/bin/ten-levels/src/core/fixture.ts"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-jev-guard.test.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-dispatch-resolve.test.sh"
   git -C "$repo" add -A
   git -C "$repo" commit -q -m init
 
@@ -195,11 +198,13 @@ test_manifest_paths_and_changed_selection() {
     || fail "custom .paths manifest selection failed"
   assert_contains "$out" "tests/fm-brief.test.sh" "custom .paths rule must select mapped script"
 
-  printf '# tweak\n' >>"$repo/bin/fm-tier1-reap.sh"
-  git -C "$repo" commit -q -am "touch curated script"
+  printf '// tweak\n' >>"$repo/bin/ten-levels/src/core/fixture.ts"
+  git -C "$repo" commit -q -am "touch curated source"
   out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list) \
     || fail "curated mapping selection with a .paths rule failed"
-  assert_contains "$out" "tests/fm-tier1-reap.test.sh" "a .paths rule must not suppress the curated mapping"
+  assert_contains "$out" "tests/fm-jev-guard.test.sh" "a .paths rule must not suppress the curated code arm"
+  assert_contains "$out" "tests/fm-dispatch-resolve.test.sh" "a .paths rule must not suppress the curated code arm"
+  assert_contains "$out" "tests/fm-brief.test.sh" "a curated code arm must not suppress the .paths rule"
 
   # A row naming a test this checkout lacks selects nothing at selection time,
   # the way a curated code arm skips a missing script, and the coverage guard
@@ -229,8 +234,9 @@ test_manifest_paths_and_changed_selection() {
   git -C "$repo" commit -q -am "touch hints"
   out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list) \
     || fail "weight-hints.tsv --changed selection failed"
-  assert_contains "$out" "tests/fm-test-manifests.test.sh" "weight-hints change must select manifest suite"
-  assert_contains "$out" "tests/fm-ci-workflow.test.sh" "weight-hints change must select CI workflow suite"
+  assert_equals "tests/fm-ci-workflow.test.sh
+tests/fm-test-manifests.test.sh" "$(printf '%s\n' "$out" | LC_ALL=C sort)" \
+    "weight-hints change must select only its early arm's suites despite a matching .paths row"
 
   pass "per-family .paths and weight-hints.tsv drive --changed selection, and unresolved rule targets fail closed"
 }

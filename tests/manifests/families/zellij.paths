@@ -1,6 +1,7 @@
 # Declarative changed-path triggers: <glob>, a tab, then a family or __script__:<test>.
 # bin/fm-test-run.sh --changed selects the union of every matching row in
 # every *.paths file, together with any curated code arm for the same path.
+# Paths owned by the runner's early-return arms are never consulted against rows.
 # A row lives in the file of the family it triggers.
 bin/backends/zellij*	zellij
 tests/zellij-test-safety.sh	zellij
