@@ -444,6 +444,71 @@ test_recovery_wake_names_result_and_alarm() {
   pass "a recovery-step wake names a queued result and alarm together"
 }
 
+# T9: a recovery presentation that is drained and acknowledged after its output
+# but before the watcher's cleanup stays retired. An `rm` shim runs that drain at
+# the watcher's first queue-lock release after the wake line is printed.
+assert_named_recovery_ack_stays_retired() {  # <case> <queue-key> <prelude-step>
+  local name=$1 key=$2 step=$3
+  local dir home state fakebin out child rc=0 real_rm
+  dir=$(make_case "$name")
+  home="$dir/home"
+  state="$dir/state"
+  fakebin="$dir/fakebin"
+  out="$dir/watch.out"
+  mkdir -p "$home/data"
+  printf '9999999999\n' > "$state/.memory-health-next"
+  append_wake "$state" check "$key" "check: $key fixture" || fail "could not queue the fixture row"
+  printf 'pending:downtime:named-ack.fixture\n' > "$state/.watcher-down"
+  printf '%s\n' "$step" > "$state/.prelude-progress"
+  real_rm=$(command -v rm)
+  cat > "$fakebin/rm" <<SH
+#!/usr/bin/env bash
+if [ "\$*" = "-f $state/.wake-queue.lock" ] && grep -q '^check: ' "$out" \\
+  && mkdir "$dir/drained" 2>/dev/null; then
+  "$real_rm" "\$@"
+  export FM_HOME="$home" FM_STATE_OVERRIDE="$state"
+  "$ROOT/bin/fm-wake-drain.sh" > "$dir/drain.out" 2> "$dir/drain.err" || exit 0
+  ack=\$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through \([0-9]*\) --recovery-generation \([A-Za-z0-9._-]*\)\$/\1 \2/p' "$dir/drain.err")
+  "$ROOT/bin/fm-wake-drain.sh" --ack-through "\${ack% *}" --recovery-generation "\${ack#* }" \\
+    >> "$dir/drain.out" 2>> "$dir/drain.err" && : > "$dir/acked"
+  exit 0
+fi
+exec "$real_rm" "\$@"
+SH
+  chmod +x "$fakebin/rm"
+  PATH="$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_HOME_SUMMARY_INTERVAL=999999 FM_OPEN_LOOPS_INTERVAL=999999 \
+    FM_SECONDMATE_LIVENESS_SECS=999999 FM_IDLE_REAP_INTERVAL=0 \
+    FM_TYPESAFE_HEALTH_INTERVAL=0 \
+    "$WATCH" > "$out" 2>&1 &
+  child=$!
+  wait_for_exit "$child" 150 || fail "the watcher did not present the queued row: $(cat "$out")"
+  wait "$child" || rc=$?
+  [ "$rc" -eq 0 ] || fail "the presenting watcher stopped with an error: $(cat "$out")"
+  grep -F "$key" "$out" >/dev/null || fail "the wake did not name the queued row: $(cat "$out")"
+  [ -e "$dir/acked" ] || fail "the wake was not acknowledged before cleanup: $(cat "$dir/drain.err" 2>/dev/null)"
+  case "$(cat "$state/.watcher-down")" in
+    acked:*) ;;
+    *) fail "cleanup replaced the acknowledged recovery episode: $(cat "$state/.watcher-down")" ;;
+  esac
+}
+
+test_poll_loop_memory_presentation_keeps_its_acknowledgement() {
+  assert_named_recovery_ack_stays_retired ack-poll-loop memory-health:early 8
+  pass "an acknowledged poll-loop memory presentation stays retired"
+}
+
+test_procevent_step_presentation_keeps_its_acknowledgement() {
+  assert_named_recovery_ack_stays_retired ack-procevent-step procevent:demo:1 7
+  pass "an acknowledged process-event presentation stays retired"
+}
+
+test_recovery_step_presentation_keeps_its_acknowledgement() {
+  assert_named_recovery_ack_stays_retired ack-recovery-step procevent:demo:1 8
+  pass "an acknowledged recovery-step presentation stays retired"
+}
+
 test_handling_successor_does_not_go_blind
 test_unacknowledged_recovery_is_announced_once_per_generation
 test_recovery_step_presents_a_queued_result_first
@@ -452,3 +517,6 @@ test_recovery_announcement_excludes_a_concurrent_append
 test_memory_wake_excludes_a_concurrent_append
 test_poll_loop_wake_names_result_and_alarm
 test_recovery_wake_names_result_and_alarm
+test_poll_loop_memory_presentation_keeps_its_acknowledgement
+test_procevent_step_presentation_keeps_its_acknowledgement
+test_recovery_step_presentation_keeps_its_acknowledgement

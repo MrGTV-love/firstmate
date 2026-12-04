@@ -105,7 +105,6 @@ wake() {
   [ -z "$FM_WAKE_POST_OUTPUT_ACTION" ] || trap '' PIPE
   if echo "$1"; then
     output_status=0
-    watch_delivery_publish "$1" || true
     # shellcheck disable=SC2034 # Read by bin/fm-watch.sh's EXIT cleanup.
     FM_WATCH_DELIVERED_REASON=$1
   else
@@ -114,6 +113,7 @@ wake() {
   if [ -n "$FM_WAKE_POST_OUTPUT_ACTION" ]; then
     "$FM_WAKE_POST_OUTPUT_ACTION" "$output_status" || post_output_status=$?
   fi
+  [ "$output_status" -ne 0 ] || watch_delivery_publish "$1" || true
   if [ -n "$FM_WAKE_AFTER_OUTPUT_ACTION" ]; then
     "$FM_WAKE_AFTER_OUTPUT_ACTION" "$output_status" "$post_output_status" || true
   fi
