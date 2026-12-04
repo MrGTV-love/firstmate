@@ -14,16 +14,14 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS
     MaxAppends,      \* how many wakes the producer appends in one behavior
-    MaxCrashes,      \* how many times the producer may die mid-append
-    AtomicSeqWrite   \* FALSE = current code (printf > seq_file);
-                     \* TRUE  = tmp + rename, so a crash never empties the file
+    MaxCrashes       \* how many times the producer may die mid-append
 
 VARIABLES
-    seqFile,     \* state/.wake-queue.seq; an empty file reads as 0
+    seqFile,     \* state/.wake-queue.seq
     queue,       \* rows of state/.wake-queue, as [id |-> ghost, seq |-> Nat]
     mainClaim,   \* seqs in state/.main-eligible-rows
-    producer,    \* "idle" | "truncated": fm_wake_append between truncate and write
-    pendingSeq,  \* the seq fm_wake_append computed and is about to write
+    producer,    \* "idle" | "renamed": fm_wake_append between seq rename and row append
+    pendingSeq,  \* the seq fm_wake_append wrote and is about to append
     main,        \* "idle" | "drained" | "fixed": where main is in drain then ack
     cutoff,      \* the --ack-through value the last drain printed
     ackRows,     \* ACK_ROWS_TMP: the seqs this acknowledgement consumes
@@ -58,40 +56,36 @@ Init ==
 LockFree == producer = "idle"
 
 ---------------------------------------------------------------------------
-(* Producer: fm_wake_append, bin/fm-wake-lib.sh:2892-2900 under the queue   *)
-(* lock.  seq=$(cat seq_file); seq=$((seq+1)); printf > seq_file; >> row.  *)
+(* Producer: fm_wake_append, bin/fm-wake-lib.sh under the queue lock.    *)
+(* Read the counter (an unreadable one fails the append and changes      *)
+(* nothing), write seq+1 to a temp file and mv it over the counter, then  *)
+(* append the row with >>.                                                *)
 
-\* Read the counter and truncate it.  The shell redirection `> "$seq_file"`
-\* empties the file before printf writes the new value.
+\* The rename replaces the counter in one step: a crash leaves the old or
+\* the new value, never an empty file.
 AppendBegin ==
     /\ LockFree
     /\ NextId <= MaxAppends
     /\ pendingSeq' = seqFile + 1
-    /\ IF AtomicSeqWrite
-         THEN /\ seqFile' = seqFile + 1
-              /\ queue' = queue \cup {[id |-> NextId, seq |-> seqFile + 1]}
-              /\ appended' = appended \cup {NextId}
-              /\ producer' = "idle"
-         ELSE /\ seqFile' = 0
-              /\ producer' = "truncated"
-              /\ UNCHANGED <<queue, appended>>
-    /\ UNCHANGED <<mainClaim, main, cutoff, ackRows, presented, consumed, crashes>>
+    /\ seqFile' = seqFile + 1
+    /\ producer' = "renamed"
+    /\ UNCHANGED <<queue, mainClaim, main, cutoff, ackRows, appended,
+                   presented, consumed, crashes>>
 
-\* printf writes the value, then `>>` appends the row; the lock is released.
+\* `>>` appends the row; the lock is released.
 AppendFinish ==
-    /\ producer = "truncated"
-    /\ seqFile' = pendingSeq
+    /\ producer = "renamed"
     /\ queue' = queue \cup {[id |-> NextId, seq |-> pendingSeq]}
     /\ appended' = appended \cup {NextId}
     /\ producer' = "idle"
-    /\ UNCHANGED <<pendingSeq, mainClaim, main, cutoff, ackRows, presented,
-                   consumed, crashes>>
+    /\ UNCHANGED <<seqFile, pendingSeq, mainClaim, main, cutoff, ackRows,
+                   presented, consumed, crashes>>
 
-\* The appending process dies (kill, OOM, power loss) after the truncate.
-\* Its lock is reclaimed as a dead owner's (fm_lock_try_acquire), the file
-\* stays empty, and this wake never reached the queue.
+\* The appending process dies (kill, OOM, power loss) after the rename.
+\* Its lock is reclaimed as a dead owner's (fm_lock_try_acquire), the seq
+\* is skipped, and this wake never reached the queue.
 AppendCrash ==
-    /\ producer = "truncated"
+    /\ producer = "renamed"
     /\ crashes < MaxCrashes
     /\ crashes' = crashes + 1
     /\ producer' = "idle"
@@ -165,8 +159,8 @@ NoUnseenConsumption == consumed \subseteq presented
 EveryWakeConsumed == \A i \in Ids : (i \in appended) ~> (i \in consumed)
 
 TypeOK ==
-    /\ seqFile \in 0..MaxAppends
-    /\ producer \in {"idle", "truncated"}
+    /\ seqFile \in 0..(MaxAppends + MaxCrashes)
+    /\ producer \in {"idle", "renamed"}
     /\ main \in {"idle", "drained", "fixed"}
     /\ consumed \subseteq appended
 =============================================================================
