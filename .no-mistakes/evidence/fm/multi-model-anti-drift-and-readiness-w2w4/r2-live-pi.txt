@@ -1,0 +1,57 @@
+== pi pi-nonsup [FM_NON_SUPERVISOR=1]
+model requests=1 requests containing a Firstmate digest=0
+state/ (1 entries): lab-task.meta 
+watcher processes: 0
+pane (tail):
+captain-facing-wording, captain-hold-lifecycle, check-result-handling, crew-brief-authoring, decision-hold-lifecycle, diagnostic-reasoning,
+dispatch-profile-intake, firstmate-codexapp, firstmate-coding-guidelines, firstmate-orca, firstmate-self-repo, fmx-respond, harness-adapters, hyper-je
+knowledge-routing, operational-home-layout, process-event-sources, project-management, quiet, quota-array-dispatch, scout-completion, secondmate-provi
+session-start-recovery, ship-landing, stow, stuck-crewmate-recovery, task-delivery, updatefirstmate, validation-supervision, worker-steering
+[Extensions]
+  fm-branch-supervision.ts, fm-calm.ts, fm-primary-pi-watch.ts, fm-primary-turnend-guard.ts
+ Warning: fd not found. Offline mode enabled, skipping download.
+ Warning: ripgrep not found. Offline mode enabled, skipping download.
+ Reply OK
+ MOCK-REPLY-OK
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/Users/charlesabrooker/tmp/fm-lab.k5A6WV/pi-nonsup (main)
+↑1 ↓1 0.0%/128k (auto)                                                                                                                                
+== pi pi-bgcred [CLAUDE_BG_SESSION_CREDENTIAL=env-login]
+model requests=1 requests containing a Firstmate digest=0
+state/ (1 entries): lab-task.meta 
+watcher processes: 0
+pane (tail):
+captain-facing-wording, captain-hold-lifecycle, check-result-handling, crew-brief-authoring, decision-hold-lifecycle, diagnostic-reasoning,
+dispatch-profile-intake, firstmate-codexapp, firstmate-coding-guidelines, firstmate-orca, firstmate-self-repo, fmx-respond, harness-adapters, hyper-je
+knowledge-routing, operational-home-layout, process-event-sources, project-management, quiet, quota-array-dispatch, scout-completion, secondmate-provi
+session-start-recovery, ship-landing, stow, stuck-crewmate-recovery, task-delivery, updatefirstmate, validation-supervision, worker-steering
+[Extensions]
+  fm-branch-supervision.ts, fm-calm.ts, fm-primary-pi-watch.ts, fm-primary-turnend-guard.ts
+ Warning: fd not found. Offline mode enabled, skipping download.
+ Warning: ripgrep not found. Offline mode enabled, skipping download.
+ Reply OK
+ MOCK-REPLY-OK
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/Users/charlesabrooker/tmp/fm-lab.k5A6WV/pi-bgcred (main)
+↑1 ↓1 0.0%/128k (auto)                                                                                                                                
+== pi pi-control []
+model requests=2 requests containing a Firstmate digest=2
+state/ (25 entries): .branch-eligible-owner .branch-outcome-index-ready .guard-watcher-stale-banner .lock .pi-branch-extension-loaded .pi-turnend-extension-loaded .pi-watch-extension-loaded .session-start-complete extensions lab-task.meta 
+watcher processes: 0
+pane (tail):
+ ⁣FIRSTMATE_OP: v1 turn-end-guard: TURN WOULD END BLIND - supervision is off. The watcher cycle is missing, failed, or unhealthy. Follow the harness r
+ instruction below before ending the turn.
+ ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ ●  TURN WOULD END BLIND - SUPERVISION IS OFF
+ ●  1 task(s) in flight, but no live watcher holds this home lock (last beat: never).
+ ●  repair a missing or failed watcher cycle with the Pi tool fm_watch_arm_pi, or restart Pi with -e
+ /Users/charlesabrooker/tmp/fm-lab.k5A6WV/pi-control/.pi/extensions/fm-primary-turnend-guard.ts -e
+ /Users/charlesabrooker/tmp/fm-lab.k5A6WV/pi-control/.pi/extensions/fm-primary-pi-watch.ts if the extensions are not loaded.
+ ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ MOCK-REPLY-OK
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/Users/charlesabrooker/tmp/fm-lab.k5A6WV/pi-control (main)
+↑2 ↓2 0.0%/128k (auto)                                                                                                                                

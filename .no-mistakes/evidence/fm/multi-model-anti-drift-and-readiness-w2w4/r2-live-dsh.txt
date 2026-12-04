@@ -1,0 +1,28 @@
+launcher inherited: FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=inherited-tok FM_SUPERVISOR=1
+.lock=16002 session-start-complete=present
+lock holder: node ; markers in lock holder env: 
+model requests=4 with digest=4
+tool result from the session's bash: {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": [{"type": "text", "text": "MARKERS-IN-DESCENDANT:\nnone\n"}], "is_error": false}]}
+pane:
+  ❯ go
+  • Bash(echo MARKERS-IN-DESCENDANT:; env | grep -E '^(FM_SUPERVISOR|FM_NON_SUPERVISOR|CLAUDE_BG_SESSION_CREDENTIAL)=' || echo none) · 0s
+   ⎿ MARKERS-IN-DESCENDANT:
+     none
+  ⏺ MOCK-REPLY-OK
+  ❯ Firstmate watcher notification: durable work may be waiting. Run bin/fm-wake-drain.sh first, handle every presented item, then run its exact
+    WAKE_ACK_REQUIRED command. Follow the emitted DSH protocol.
+  ⏺ MOCK-REPLY-OK
+  ❯ Firstmate supervision needs repair. The delivered wake still needs its generation-bound acknowledgement.
+    ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    ●  TURN WOULD END BLIND - SUPERVISION IS OFF
+    ●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 3s ago).
+    ●  repair missing watcher supervision through the native DSH primary plugin; diagnose its feedback, then let the recovery turn end recheck the
+    watcher, or have the launching owner restart bin/fm-dsh-primary.sh --resume if the plugin is missing.
+    ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    Run bin/fm-wake-drain.sh first, then follow the emitted DSH supervision protocol.
+  ⏺ MOCK-REPLY-OK
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  ⌸ ❯                                                                                                                                                        ⛶
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                                                                 13/1.0M 0.0%
+   deepseek-v4-pro · high · cache 0.0% · ≈ unpriced 8 tok · dsh1                                                                           ctx 0.0% (13/1.0m)

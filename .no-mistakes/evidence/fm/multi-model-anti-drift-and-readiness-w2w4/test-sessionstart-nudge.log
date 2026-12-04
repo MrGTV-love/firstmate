@@ -11,9 +11,7 @@ ok - run wrapper: startup runs the full digest and never also nudges
 ok - run wrapper: clear and compact re-emit the digest without repeating startup sweeps
 ok - run wrapper forwards only stale-cache rebuild sources to immutable-baseline instruction refresh
 ok - run wrapper refreshes a compact even when startup completion is unproven
-/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8Y83NFVF823VVPCJHZ7SMSB/bin/fm-home-summary-refresh.sh: child setpgid (73541 to 73541): Operation not permitted
 ok - run wrapper: clear falls back to full startup when completion is unproven
-/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8Y83NFVF823VVPCJHZ7SMSB/bin/fm-home-summary-refresh.sh: child setpgid (80880 to 80880): Operation not permitted
 ok - run wrapper: clear accepts completion only from the current harness
 ok - run wrapper: resume delegates to the nudge instead of re-running the digest
 ok - run wrapper: the hook payload's source field drives routing with no explicit argument

@@ -1,0 +1,3 @@
+ok - fm-review-record: a FAIL follows its pipeline authors across a family reclassification without being dropped
+ok - fm-review-record: zai/glm-5.4 classifies as zhipu, blocks self-review, and rejects foreign-family or non-ASCII Zhipu IDs as unknown
+ok - fm-review-record: zai/z-ai/zhipu/zhipuai provider resolution credits valid GLM runs and bounds foreign/malformed IDs

@@ -1,0 +1,38 @@
+== omp omp-nonsup [FM_NON_SUPERVISOR=1]
+model requests=47 requests containing a Firstmate digest=0
+state/ (1 entries): lab-task.meta 
+watcher processes: 0
+pane (tail):
+                                                                   ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                                                   ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                                                   ▒▒  ██                  █
+                                                                       ██       v19.4.1
+                                              Tip: `/force read` pins the next turn to one specific tool when the
+                                                             model keeps reaching for the wrong one
+ Reply OK
+ MOCK-REPLY-OK
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Update Available
+ New version 19.4.2 is available. Run: omp update
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ π > ◒ mock-model > 🗑️ fm-lab.6asJJW/omp-nonsup > ⑂ main ▶──────────────15%───────────────────────────────────────────────────────╎─────────┃─────────
+╰─ MOCK-REPLY-OK
+== omp omp-control []
+model requests=48 requests containing a Firstmate digest=3
+state/ (23 entries): .guard-watcher-stale-banner .lock .omp-live-model .omp-turnend-extension-loaded .omp-watch-extension-loaded .session-start-complete extensions lab-task.meta 
+watcher processes: 0
+pane (tail):
+                                                                   ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                                                   ▒▒  ██                  █
+                                                                       ██       v19.4.1
+                                            Tip: Need a cheap nested model call? Use `completion(x...)`. Have a big
+                                                             batch of tasks? Ask clanker to use it!
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Update Available
+ New version 19.4.2 is available. Run: omp update
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Reply OK
+ MOCK-REPLY-OK
+ MOCK-REPLY-OK
+ π > ◒ mock-model > 🗑️ fm-lab.6asJJW/omp-control > ⑂ main ▶───────────────16%─────────────────────────────────────────────────────╎──────────┃────────
+╰─ MOCK-REPLY-OK

@@ -1,0 +1,42 @@
+== opencode oc-nonsup2 [FM_NON_SUPERVISOR=1]
+model requests=3 requests containing a Firstmate digest=1
+state/ (18 entries): .guard-watcher-stale-banner .lock .session-start-complete lab-task.meta 
+watcher processes: 0
+pane (tail):
+  ┃  HOME ROLE
+  ┃  --------------------------------------------------------------------------------
+  ┃  …
+  ┃
+  ┃  Click to expand
+  ┃
+     MOCK-REPLY-OK
+     ▣  Build · mock-model · 14.6s
+  ┃
+  ┃
+  ┃                                                                                                                     /Users/charlesabrooker/tmp/fm-
+  ┃  Build · mock-model mock                                                                                            k5A6WV/oc-nonsup2:main
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /Users/charlesabrooker/tmp/fm-lab.k5A6WV/oc-nonsup2                                            2  ctrl+p commands    • OpenCode 1.19.6
+requests carrying the session-start nudge: 0
+== opencode oc-control2 []
+model requests=5 requests containing a Firstmate digest=3
+state/ (47 entries): .guard-watcher-stale-banner .heartbeat-streak .last-heartbeat .last-watcher-beat .lock .lock-monitor .lock-monitor.hold.RLcecz .open-loops.lock .session-start-complete .watch-arm-output.opCsVc .watch-arm-output.opCsVc.progress .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.MrZPsA .watcher-down lab-task.meta 
+watcher processes: 2
+  14485 71044 bash /Users/charlesabrooker/tmp/fm-lab.k5A6WV/oc-control2/bin/fm-watch-arm.sh --restart
+  14594 14485 bash /Users/charlesabrooker/tmp/fm-lab.k5A6WV/oc-control2/bin/fm-watch.sh
+pane (tail):
+  ┃  ⁣
+  ┃  ⁣check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-
+  ┃  lab.k5A6WV/oc-control2/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then
+  ┃  read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm-lab.k5A6WV/oc-
+  ┃  control2.
+  ┃
+     MOCK-REPLY-OK
+     ▣  Build · mock-model · 190ms
+  ┃
+  ┃
+  ┃                                                                                                                     /Users/charlesabrooker/tmp/fm-
+  ┃  Build · mock-model mock                                                                                            k5A6WV/oc-control2:main
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /Users/charlesabrooker/tmp/fm-lab.k5A6WV/oc-control2                                           2  ctrl+p commands    • OpenCode 1.19.6
+requests carrying the session-start nudge: 3

@@ -1,0 +1,41 @@
+== nested child with [FM_NON_SUPERVISOR=1]
+primary pi state before nested child:
+/Users/charlesabrooker/tmp/fm-lab.k5A6WV/child.sh: line 4: /Users/charlesabrooker/tmp/fm-lab.k5A6WV/nest-nonsup/state/.pi-branch-extension-loaded: No such file or directory
+.lock=3564  mtime=1796348149.522420712
+.pi-watch-extension-loaded=sha256:0d594f46032c2118ee89f86d3a10443237f1968910267588b7b597ada33c9aa4 3564 generation=1 phase=active  mtime=1796348146.786824512
+.pi-turnend-extension-loaded=sha256:d87c1e8d3599658716ab89516bb96f614fe20021454bf06f0d57e7e11ace92f3 3564  mtime=1796348146.865065313
+.pi-branch-extension-loaded= mtime=
+child exit=0 output: MOCK-REPLY-OK
+state after nested child:
+/Users/charlesabrooker/tmp/fm-lab.k5A6WV/child.sh: line 4: /Users/charlesabrooker/tmp/fm-lab.k5A6WV/nest-nonsup/state/.pi-branch-extension-loaded: No such file or directory
+.lock=3564  mtime=1796348149.522420712
+.pi-watch-extension-loaded=sha256:0d594f46032c2118ee89f86d3a10443237f1968910267588b7b597ada33c9aa4 3564 generation=1 phase=active  mtime=1796348146.786824512
+.pi-turnend-extension-loaded=sha256:d87c1e8d3599658716ab89516bb96f614fe20021454bf06f0d57e7e11ace92f3 3564  mtime=1796348146.865065313
+.pi-branch-extension-loaded= mtime=
+--- diff:
+(lock and extension markers untouched)
+child model requests=1 with digest=0
+== nested child with [FM_UNUSED=1]
+primary pi state before nested child:
+/Users/charlesabrooker/tmp/fm-lab.k5A6WV/child.sh: line 4: /Users/charlesabrooker/tmp/fm-lab.k5A6WV/nest-control/state/.pi-branch-extension-loaded: No such file or directory
+.lock=12508  mtime=1796348229.680994523
+.pi-watch-extension-loaded=sha256:0d594f46032c2118ee89f86d3a10443237f1968910267588b7b597ada33c9aa4 12508 generation=1 phase=active  mtime=1796348226.133547099
+.pi-turnend-extension-loaded=sha256:d87c1e8d3599658716ab89516bb96f614fe20021454bf06f0d57e7e11ace92f3 12508  mtime=1796348226.244212000
+.pi-branch-extension-loaded= mtime=
+child exit=0 output: MOCK-REPLY-OK
+state after nested child:
+/Users/charlesabrooker/tmp/fm-lab.k5A6WV/child.sh: line 4: /Users/charlesabrooker/tmp/fm-lab.k5A6WV/nest-control/state/.pi-watch-extension-loaded: No such file or directory
+.lock=12508  mtime=1796348229.680994523
+.pi-watch-extension-loaded= mtime=
+.pi-turnend-extension-loaded=sha256:d87c1e8d3599658716ab89516bb96f614fe20021454bf06f0d57e7e11ace92f3 12508  mtime=1796348226.244212000
+.pi-branch-extension-loaded=37461  mtime=1796348245.898196237
+--- diff:
+2c2
+< .pi-watch-extension-loaded=sha256:0d594f46032c2118ee89f86d3a10443237f1968910267588b7b597ada33c9aa4 12508 generation=1 phase=active  mtime=1796348226.133547099
+---
+> .pi-watch-extension-loaded= mtime=
+4c4
+< .pi-branch-extension-loaded= mtime=
+---
+> .pi-branch-extension-loaded=37461  mtime=1796348245.898196237
+child model requests=1 with digest=1

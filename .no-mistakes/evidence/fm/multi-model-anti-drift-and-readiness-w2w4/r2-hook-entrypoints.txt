@@ -1,0 +1,35 @@
+[FM_NON_SUPERVISOR=1] fm-sessionstart-run.sh --source startup -> writer/hook rc=141 0 bytes=0 state_unchanged=yes :: 
+[FM_NON_SUPERVISOR=1] fm-sessionstart-nudge.sh -> writer/hook rc=141 0 bytes=0 state_unchanged=yes :: 
+[FM_NON_SUPERVISOR=1] fm-turnend-guard.sh --claude -> writer/hook rc=0 0 bytes=0 state_unchanged=yes :: 
+[FM_NON_SUPERVISOR=1] fm-claude-stop-autoarm.sh -> writer/hook rc=0 0 bytes=0 state_unchanged=yes :: 
+[FM_NON_SUPERVISOR=1] fm-turnend-guard-cursor.sh -> writer/hook rc=0 0 bytes=0 state_unchanged=yes :: 
+[FM_NON_SUPERVISOR=1] no-state-dir fm-sessionstart-run.sh --source startup -> bytes=0 state_dir_created=no
+[FM_NON_SUPERVISOR=1] no-state-dir fm-sessionstart-nudge.sh -> bytes=0 state_dir_created=no
+[FM_NON_SUPERVISOR=1] no-state-dir fm-turnend-guard.sh --claude -> bytes=0 state_dir_created=no
+[FM_NON_SUPERVISOR=1] no-state-dir fm-claude-stop-autoarm.sh -> bytes=0 state_dir_created=no
+[FM_NON_SUPERVISOR=1] no-state-dir fm-turnend-guard-cursor.sh -> bytes=0 state_dir_created=no
+[CLAUDE_BG_SESSION_CREDENTIAL=env-login] fm-sessionstart-run.sh --source startup -> writer/hook rc=141 0 bytes=0 state_unchanged=yes :: 
+[CLAUDE_BG_SESSION_CREDENTIAL=env-login] fm-sessionstart-nudge.sh -> writer/hook rc=141 0 bytes=0 state_unchanged=yes :: 
+[CLAUDE_BG_SESSION_CREDENTIAL=env-login] fm-turnend-guard.sh --claude -> writer/hook rc=0 0 bytes=0 state_unchanged=yes :: 
+[CLAUDE_BG_SESSION_CREDENTIAL=env-login] fm-claude-stop-autoarm.sh -> writer/hook rc=0 0 bytes=0 state_unchanged=yes :: 
+[CLAUDE_BG_SESSION_CREDENTIAL=env-login] fm-turnend-guard-cursor.sh -> writer/hook rc=0 0 bytes=0 state_unchanged=yes :: 
+[CLAUDE_BG_SESSION_CREDENTIAL=env-login] no-state-dir fm-sessionstart-run.sh --source startup -> bytes=0 state_dir_created=no
+[CLAUDE_BG_SESSION_CREDENTIAL=env-login] no-state-dir fm-sessionstart-nudge.sh -> bytes=0 state_dir_created=no
+[CLAUDE_BG_SESSION_CREDENTIAL=env-login] no-state-dir fm-turnend-guard.sh --claude -> bytes=0 state_dir_created=no
+[CLAUDE_BG_SESSION_CREDENTIAL=env-login] no-state-dir fm-claude-stop-autoarm.sh -> bytes=0 state_dir_created=no
+[CLAUDE_BG_SESSION_CREDENTIAL=env-login] no-state-dir fm-turnend-guard-cursor.sh -> bytes=0 state_dir_created=no
+[FM_SUPERVISOR=1 FM_NON_SUPERVISOR=1] fm-sessionstart-run.sh --source startup -> writer/hook rc=141 0 bytes=14196 state_unchanged=no :: ================================================================================ SESSION START - /Users/charlesabrooker/tmp/fm-lab.k5A6WV/hk21 
+[FM_SUPERVISOR=1 FM_NON_SUPERVISOR=1] fm-sessionstart-nudge.sh -> writer/hook rc=141 0 bytes=123 state_unchanged=yes :: ⁣FIRSTMATE_OP: v1 session-start: Run `bin/fm-session-start.sh` now, exactly once, before e 
+[FM_SUPERVISOR=1 FM_NON_SUPERVISOR=1] fm-turnend-guard.sh --claude -> writer/hook rc=0 2 bytes=632 state_unchanged=no :: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ●  TURN WOULD END BLIND - SUPERVISION IS OFF 
+[FM_SUPERVISOR=1 FM_NON_SUPERVISOR=1] fm-claude-stop-autoarm.sh -> writer/hook rc=0 2 bytes=542 state_unchanged=no :: firstmate watcher wake - one supervision event needs a handling turn now. check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json) 
+[FM_SUPERVISOR=1 FM_NON_SUPERVISOR=1] fm-turnend-guard-cursor.sh -> writer/hook rc=0 0 bytes=602 state_unchanged=no :: {   "followup_message": "⁣FIRSTMATE_OP: v1 watcher: firstmate watcher wake - one supervision 
+[FM_SUPERVISOR=0 FM_NON_SUPERVISOR=1] fm-sessionstart-run.sh --source startup -> writer/hook rc=141 0 bytes=0 state_unchanged=yes :: 
+[FM_SUPERVISOR=0 FM_NON_SUPERVISOR=1] fm-sessionstart-nudge.sh -> writer/hook rc=141 0 bytes=0 state_unchanged=yes :: 
+[FM_SUPERVISOR=0 FM_NON_SUPERVISOR=1] fm-turnend-guard.sh --claude -> writer/hook rc=0 0 bytes=0 state_unchanged=yes :: 
+[FM_SUPERVISOR=0 FM_NON_SUPERVISOR=1] fm-claude-stop-autoarm.sh -> writer/hook rc=0 0 bytes=0 state_unchanged=yes :: 
+[FM_SUPERVISOR=0 FM_NON_SUPERVISOR=1] fm-turnend-guard-cursor.sh -> writer/hook rc=0 0 bytes=0 state_unchanged=yes :: 
+[FM_NON_SUPERVISOR=0 CLAUDE_BG_SESSION_CREDENTIAL=] fm-sessionstart-run.sh --source startup -> writer/hook rc=141 0 bytes=14196 state_unchanged=no :: ================================================================================ SESSION START - /Users/charlesabrooker/tmp/fm-lab.k5A6WV/hk31 
+[FM_NON_SUPERVISOR=0 CLAUDE_BG_SESSION_CREDENTIAL=] fm-sessionstart-nudge.sh -> writer/hook rc=141 0 bytes=123 state_unchanged=yes :: ⁣FIRSTMATE_OP: v1 session-start: Run `bin/fm-session-start.sh` now, exactly once, before e 
+[FM_NON_SUPERVISOR=0 CLAUDE_BG_SESSION_CREDENTIAL=] fm-turnend-guard.sh --claude -> writer/hook rc=0 2 bytes=632 state_unchanged=no :: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ●  TURN WOULD END BLIND - SUPERVISION IS OFF 
+[FM_NON_SUPERVISOR=0 CLAUDE_BG_SESSION_CREDENTIAL=] fm-claude-stop-autoarm.sh -> writer/hook rc=0 2 bytes=542 state_unchanged=no :: firstmate watcher wake - one supervision event needs a handling turn now. check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json) 
+[FM_NON_SUPERVISOR=0 CLAUDE_BG_SESSION_CREDENTIAL=] fm-turnend-guard-cursor.sh -> writer/hook rc=0 0 bytes=602 state_unchanged=no :: {   "followup_message": "⁣FIRSTMATE_OP: v1 watcher: firstmate watcher wake - one supervision 

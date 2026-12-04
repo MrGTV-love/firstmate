@@ -1,0 +1,31 @@
+Hook entrypoints run from a disposable primary home (in-flight task, stale lock pid 999999, 2MB payload piped into the Stop/TurnEnd hooks)
+FM_NON_SUPERVISOR=1 fm-sessionstart-run.sh --source startup -> writer_rc=0 hook_rc=0 bytes=0 state_unchanged=yes busy_writer_called=no
+FM_NON_SUPERVISOR=1 fm-sessionstart-nudge.sh -> writer_rc=0 hook_rc=0 bytes=0 state_unchanged=yes busy_writer_called=no
+FM_NON_SUPERVISOR=1 fm-turnend-guard.sh --claude -> writer_rc=0 hook_rc=0 bytes=0 state_unchanged=yes busy_writer_called=no
+FM_NON_SUPERVISOR=1 fm-claude-stop-autoarm.sh -> writer_rc=0 hook_rc=0 bytes=0 state_unchanged=yes busy_writer_called=no
+FM_NON_SUPERVISOR=1 fm-turnend-guard-cursor.sh -> writer_rc=0 hook_rc=0 bytes=0 state_unchanged=yes busy_writer_called=no
+FM_NON_SUPERVISOR=1 no-state-dir fm-sessionstart-run.sh --source startup -> rc=0 bytes=0 state_dir_created=no
+FM_NON_SUPERVISOR=1 no-state-dir fm-turnend-guard.sh --claude -> rc=0 bytes=0 state_dir_created=no
+FM_NON_SUPERVISOR=1 no-state-dir fm-claude-stop-autoarm.sh -> rc=0 bytes=0 state_dir_created=no
+FM_NON_SUPERVISOR=1 no-state-dir fm-turnend-guard-cursor.sh -> rc=0 bytes=0 state_dir_created=no
+FM_NON_SUPERVISOR=1 --pi-prerequisite rc=3
+CLAUDE_BG_SESSION_CREDENTIAL=env-login fm-sessionstart-run.sh --source startup -> writer_rc=0 hook_rc=0 bytes=0 state_unchanged=yes busy_writer_called=no
+CLAUDE_BG_SESSION_CREDENTIAL=env-login fm-sessionstart-nudge.sh -> writer_rc=0 hook_rc=0 bytes=0 state_unchanged=yes busy_writer_called=no
+CLAUDE_BG_SESSION_CREDENTIAL=env-login fm-turnend-guard.sh --claude -> writer_rc=0 hook_rc=0 bytes=0 state_unchanged=yes busy_writer_called=no
+CLAUDE_BG_SESSION_CREDENTIAL=env-login fm-claude-stop-autoarm.sh -> writer_rc=0 hook_rc=0 bytes=0 state_unchanged=yes busy_writer_called=no
+CLAUDE_BG_SESSION_CREDENTIAL=env-login fm-turnend-guard-cursor.sh -> writer_rc=0 hook_rc=0 bytes=0 state_unchanged=yes busy_writer_called=no
+CLAUDE_BG_SESSION_CREDENTIAL=env-login no-state-dir fm-sessionstart-run.sh --source startup -> rc=0 bytes=0 state_dir_created=no
+CLAUDE_BG_SESSION_CREDENTIAL=env-login no-state-dir fm-turnend-guard.sh --claude -> rc=0 bytes=0 state_dir_created=no
+CLAUDE_BG_SESSION_CREDENTIAL=env-login no-state-dir fm-claude-stop-autoarm.sh -> rc=0 bytes=0 state_dir_created=no
+CLAUDE_BG_SESSION_CREDENTIAL=env-login no-state-dir fm-turnend-guard-cursor.sh -> rc=0 bytes=0 state_dir_created=no
+CLAUDE_BG_SESSION_CREDENTIAL=env-login --pi-prerequisite rc=3
+--- control: no marker
+turnend guard rc=2 busy_writer_called=yes
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  TURN WOULD END BLIND - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher holds this home lock (last beat: never).
+●  The Stop-owned auto-arm did not claim this h
+nudge: ⁣FIRSTMATE_OP: v1 session-start: Run `bin/fm-session-start.sh` now, exactly once, before executing any other instructions.
+--- boundaries
+FM_NON_SUPERVISOR=1 FM_SUPERVISOR=0 (not an opt-in) nudge bytes=0
+FM_NON_SUPERVISOR=0 CLAUDE_BG_SESSION_CREDENTIAL= (not markers) nudge bytes=125

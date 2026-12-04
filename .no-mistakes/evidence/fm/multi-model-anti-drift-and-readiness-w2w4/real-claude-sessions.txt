@@ -1,0 +1,32 @@
+Real Claude Code 2.1.336 (-p, project hooks only, haiku) in disposable primary homes, each with one in-flight task.
+
+== FM_NON_SUPERVISOR=1
+HOOK SessionStart exit=0 output_bytes=0 :: ''
+HOOK UserPromptSubmit exit=0 output_bytes=0 :: ''
+HOOK UserPromptSubmit exit=0 output_bytes=0 :: ''
+HOOK Stop exit=0 output_bytes=0 :: ''
+HOOK Stop exit=0 output_bytes=0 :: ''
+HOOK Stop exit=0 output_bytes=0 :: ''
+RESULT success 'OK'
+state files=1 .lock=absent session-start-complete=absent watch-deliveries=absent
+lab-task.meta
+
+== no markers (control)
+HOOK SessionStart exit=0 output_bytes=9732 :: '\n================================================================================\nSESSION START - /Users/charl'
+HOOK UserPromptSubmit exit=0 output_bytes=0 :: ''
+HOOK UserPromptSubmit exit=0 output_bytes=0 :: ''
+HOOK Stop exit=0 output_bytes=0 :: ''
+HOOK Stop exit=0 output_bytes=0 :: ''
+HOOK Stop exit=2 output_bytes=542 :: 'firstmate watcher wake - one supervision event needs a handling turn now.\ncheck: open-loop-ledger (1 overdue a'
+state files=46 .lock=present session-start-complete=present watch-deliveries=present
+
+== FM_SUPERVISOR=1 FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=env-login
+HOOK SessionStart exit=0 output_bytes=9734 :: '\n================================================================================\nSESSION START - /Users/charl'
+HOOK UserPromptSubmit exit=0 output_bytes=0 :: ''
+HOOK UserPromptSubmit exit=0 output_bytes=0 :: ''
+HOOK Stop exit=0 output_bytes=0 :: ''
+HOOK Stop exit=0 output_bytes=0 :: ''
+HOOK Stop exit=2 output_bytes=542 :: 'firstmate watcher wake - one supervision event needs a handling turn now.\ncheck: open-loop-ledger (1 overdue a'
+state files=46 .lock=present session-start-complete=present watch-deliveries=present
+
+(control/override: Stop exit=2 is the watcher wake holding the -p run open until the 150s alarm.)

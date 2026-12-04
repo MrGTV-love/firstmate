@@ -1,0 +1,41 @@
+== nested child with [FM_NON_SUPERVISOR=1]
+primary pi state before nested child:
+.lock=55274  mtime=1796343158.570297146
+.pi-watch-extension-loaded=sha256:0d594f46032c2118ee89f86d3a10443237f1968910267588b7b597ada33c9aa4 55274 generation=1 phase=active  mtime=1796343152.782485220
+.pi-turnend-extension-loaded=sha256:d87c1e8d3599658716ab89516bb96f614fe20021454bf06f0d57e7e11ace92f3 55274  mtime=1796343152.928916015
+.pi-branch-extension-loaded= mtime=
+.guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .pi-turnend-extension-loaded .pi-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json lab-task.meta procevent terminal-outcomes 
+child exit=0 output: MOCK-REPLY-OK
+state after nested child:
+.lock=55274  mtime=1796343158.570297146
+.pi-watch-extension-loaded=sha256:0d594f46032c2118ee89f86d3a10443237f1968910267588b7b597ada33c9aa4 55274 generation=1 phase=active  mtime=1796343152.782485220
+.pi-turnend-extension-loaded=sha256:d87c1e8d3599658716ab89516bb96f614fe20021454bf06f0d57e7e11ace92f3 55274  mtime=1796343152.928916015
+.pi-branch-extension-loaded= mtime=
+.guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .pi-turnend-extension-loaded .pi-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json lab-task.meta procevent terminal-outcomes 
+--- diff of lock/marker lines:
+(lock and extension markers untouched)
+model requests from child: total=1 with digest=0
+== nested child with [FM_UNUSED=1]
+primary pi state before nested child:
+.lock=14439  mtime=1796343231.784132685
+.pi-watch-extension-loaded=sha256:0d594f46032c2118ee89f86d3a10443237f1968910267588b7b597ada33c9aa4 14439 generation=1 phase=active  mtime=1796343228.581541397
+.pi-turnend-extension-loaded=sha256:d87c1e8d3599658716ab89516bb96f614fe20021454bf06f0d57e7e11ace92f3 14439  mtime=1796343228.645969007
+.pi-branch-extension-loaded= mtime=
+.guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .pi-turnend-extension-loaded .pi-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json lab-task.meta procevent terminal-outcomes 
+child exit=0 output: MOCK-REPLY-OK
+state after nested child:
+.lock=14439  mtime=1796343231.784132685
+.pi-watch-extension-loaded= mtime=
+.pi-turnend-extension-loaded=sha256:d87c1e8d3599658716ab89516bb96f614fe20021454bf06f0d57e7e11ace92f3 14439  mtime=1796343228.645969007
+.pi-branch-extension-loaded=35583  mtime=1796343240.067048195
+.branch-outcome-index-ready .guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-started .open-loops.lock .pi-branch-extension-loaded .pi-turnend-extension-loaded .secondmate-liveness-tick .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .typesafe-health-next .wake-queue .wake-queue.seq .watch-cycle-exits.log .watcher-down extensions guard-events.jsonl home-summary.json lab-task.meta memory-readings.jsonl open-loops.json procevent terminal-outcomes 
+--- diff of lock/marker lines:
+2c2
+< .pi-watch-extension-loaded=sha256:0d594f46032c2118ee89f86d3a10443237f1968910267588b7b597ada33c9aa4 14439 generation=1 phase=active  mtime=1796343228.581541397
+---
+> .pi-watch-extension-loaded= mtime=
+4c4
+< .pi-branch-extension-loaded= mtime=
+---
+> .pi-branch-extension-loaded=35583  mtime=1796343240.067048195
+model requests from child: total=1 with digest=1

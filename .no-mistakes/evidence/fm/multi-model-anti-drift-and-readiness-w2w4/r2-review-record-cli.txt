@@ -1,24 +1,117 @@
-### real bin/fm-review-record.py review+verify --review-only (exit 0 = reader covers ship author; reader_family shown; failures show refusal reason)
-## Zhipu/GLM spellings must classify as zhipu and cover an anthropic author
-reader=glm-5.4                  ship-author=claude-opus-5-5    exit=0 reader_family=zhipu ship_family=anthropic
-reader=GLM-5.4                  ship-author=claude-opus-5-5    exit=0 reader_family=zhipu ship_family=anthropic
-reader=zai/glm-5.4              ship-author=claude-opus-5-5    exit=0 reader_family=zhipu ship_family=anthropic
-reader=z-ai/glm-5.4             ship-author=claude-opus-5-5    exit=0 reader_family=zhipu ship_family=anthropic
-reader=zhipu/glm-4.5            ship-author=claude-opus-5-5    exit=0 reader_family=zhipu ship_family=anthropic
-reader=zhipuai/glm-5.4          ship-author=claude-opus-5-5    exit=0 reader_family=zhipu ship_family=anthropic
-## fail-closed: bare provider alias, non-ASCII, foreign-family tails, malformed
-reader=zai                      ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader zai; unco
-reader=z-ai                     ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader z-ai; unc
-reader=zhipuai                  ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader zhipuai; 
-reader=zäi/gpt-5               ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader z\u00e4i/
-reader=zäi/glm-5               ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader z\u00e4i/
-reader=glm-5é                  ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader glm-5\u00
-reader=zai/gpt-5                ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader zai/gpt-5
-reader=z-ai/claude-sonnet-4     ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader z-ai/clau
-reader=zhipu/gpt-5              ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader zhipu/gpt
-reader=zai/mystery-1            ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader zai/myste
-reader=zai/glm-5 x              ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"no independent review record at live head 4a56d0
-reader=zai/glm-5!               ship-author=claude-opus-5-5    exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"model family unknown for newest reader zai/glm-5
-## self-review: a GLM reader cannot cover a GLM author
-reader=zai/glm-5.4              ship-author=glm-5.4            exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"uncovered commit group ship, family zhipu; each 
-reader=glm-5.4                  ship-author=zai/glm-5.4        exit=1 reader_family=- ship_family=- :: {"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"uncovered commit group ship, family zhipu; each 
+# readers over an anthropic ship author
+- zai/glm-5.4
+  review PASS reader='zai/glm-5.4' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=0 ok reader_family=zhipu
+- ZAI/GLM-5.4
+  review PASS reader='ZAI/GLM-5.4' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=0 ok reader_family=zhipu
+- z-ai/glm-5.4
+  review PASS reader='z-ai/glm-5.4' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=0 ok reader_family=zhipu
+- zhipu/glm-4.5
+  review PASS reader='zhipu/glm-4.5' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=0 ok reader_family=zhipu
+- zhipuai/glm-5.4
+  review PASS reader='zhipuai/glm-5.4' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=0 ok reader_family=zhipu
+- glm-5.4
+  review PASS reader='glm-5.4' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=0 ok reader_family=zhipu
+- openrouter/z-ai/glm-4.5:free
+  review PASS reader='openrouter/z-ai/glm-4.5:free' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=0 ok reader_family=zhipu
+- openrouter/zai-org/GLM-4.6
+  review PASS reader='openrouter/zai-org/GLM-4.6' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=0 ok reader_family=zhipu
+- zai
+  review PASS reader='zai' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader zai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then reco
+- z-ai
+  review PASS reader='z-ai' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader z-ai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then rec
+- zhipuai
+  review PASS reader='zhipuai' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader zhipuai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then 
+- zai/
+  review PASS reader='zai/' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader zai/; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then rec
+- z-ai/mystery-1
+  review PASS reader='z-ai/mystery-1' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader z-ai/mystery-1; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report
+- zai/glm@@
+  review PASS reader='zai/glm@@' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader zai/glm@@; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, the
+- zai/glm-
+  review PASS reader='zai/glm-' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader zai/glm-; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then
+- zai/gpt-5
+  review PASS reader='zai/gpt-5' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader zai/gpt-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, the
+- zai/o3
+  review PASS reader='zai/o3' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader zai/o3; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then r
+- z-ai/claude-sonnet-4
+  review PASS reader='z-ai/claude-sonnet-4' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader z-ai/claude-sonnet-4; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local 
+- zhipuai/claude-opus-4-5
+  review PASS reader='zhipuai/claude-opus-4-5' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader zhipuai/claude-opus-4-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and loc
+- zhipu/gemini-3
+  review PASS reader='zhipu/gemini-3' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader zhipu/gemini-3; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report
+- glm-5.4/gpt-5
+  review PASS reader='glm-5.4/gpt-5' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader glm-5.4/gpt-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report,
+- openrouter/z-ai/llama-4
+  review PASS reader='openrouter/z-ai/llama-4' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader openrouter/z-ai/llama-4; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and loc
+- zäi/gpt-5
+  review PASS reader='zäi/gpt-5' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader zäi/gpt-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, the
+- glm-5.4ſ
+  review PASS reader='glm-5.4ſ' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader glm-5.4ſ; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then
+- gpt-5é
+  review PASS reader='gpt-5é' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader gpt-5é; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then r
+- zai/ｇlm-5
+  review PASS reader='zai/ｇlm-5' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new] rc=1 model family unknown for newest reader zai/ｇlm-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, the
+# zhipu self-review refused; anthropic reads a GLM author
+  review PASS reader='zai/glm-5.4' groups={"ship": ["glm-5.4"]}  -> rc=0 
+  verify[new] rc=1 uncovered commit group ship, family zhipu; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then record it with: FM_HOME=/Users/charlesabrooker/tmp/f
+  review PASS reader='claude-opus-5-5' groups={"ship": ["zai/glm-5.4"]}  -> rc=0 
+  verify[new] rc=0 ok reader_family=anthropic
+  plan[new] groups={'ship': [('zai/glm-5.4', 'zhipu')]} uncovered=[]
+# pipeline provider resolution
+  plan[new] groups={'ship': [('claude-opus-5-5', 'anthropic')], 'no-mistakes:zhipu': [('unknown', 'zhipu'), ('mystery-12', 'zhipu')], 'no-mistakes:unknown': [('glm---', 'unknown'), ('zai/gpt-5', 'unknown'), ('zäi/gpt-5', 'unknown'), ('mystery-3', 'unknown')]} uncovered=[{'group': 'no-mistakes:unknown', 'families': ['unknown'], 'reader_outside': []}, {'group': 'no-mistakes:zhipu', 'families': ['zhipu']}, {'group': 'ship', 'families': ['anthropic']}]
+# upgrade path: FAIL recorded by the BASE-commit tool, then cleared with the new tool
+  plan[base tool] groups={'ship': [('claude-opus-5-5', 'anthropic')], 'no-mistakes:unknown': [('glm-5.4', 'unknown')]} uncovered=[{'group': 'no-mistakes:unknown', 'families': ['unknown'], 'reader_outside': []}, {'group': 'ship', 'families': ['anthropic']}]
+  review FAIL reader='gpt-5' groups={"ship": ["claude-opus-5-5"], "no-mistakes:unknown": ["glm-5.4"]}  -> rc=0 
+  plan[new tool] groups={'ship': [('claude-opus-5-5', 'anthropic')], 'no-mistakes:zhipu': [('glm-5.4', 'zhipu')]} uncovered=[{'group': 'no-mistakes:zhipu', 'families': ['zhipu']}, {'group': 'ship', 'families': ['anthropic']}]
+  review PASS reader='gpt-5' groups={"ship": ["claude-opus-5-5"]}  -> rc=0 
+  verify[new, ship-only PASS] rc=1 verdict is FAIL at live head be1dac49532d730affdd9f35dfe0e76f360af9ff (reader gpt-5, report /Users/charlesabrooker/tmp/fm-lab.k5A6WV/rr/upgrade/report.md); no later exact-head PASS covers group no-mistakes:zhipu, family zhipu, that this FAIL read; record later exact-head PASS reads of that group from readers outside each of its 
+  review PASS reader='gpt-5' groups={"ship": ["claude-opus-5-5"], "no-mistakes:zhipu": ["glm-5.4"]}  -> rc=0 
+  plan[new tool after PASS] groups={'ship': [('claude-opus-5-5', 'anthropic')], 'no-mistakes:zhipu': [('glm-5.4', 'zhipu')]} uncovered=[]
+  verify[e1b8a327a tool, same records (pre-fix)] rc=1 verdict is FAIL at live head be1dac49532d730affdd9f35dfe0e76f360af9ff (reader gpt-5, report /Users/charlesabrooker/tmp/fm-lab.k5A6WV/rr/upgrade/report.md); no later exact-head PASS covers group no-mistakes:unknown, family zhipu, that this FAIL read; record later exact-head PASS reads of that group from readers outside each of it
+  verify[new tool] rc=0 ok reader_family=openai
+# GLM cannot clear the reclassified FAIL by reading its own family
+  review FAIL reader='gpt-5' groups={"ship": ["claude-opus-5-5"], "no-mistakes:unknown": ["glm-5.4"]}  -> rc=0 
+  review PASS reader='glm-5.4' groups={"ship": ["claude-opus-5-5"], "no-mistakes:zhipu": ["glm-5.4"]}  -> rc=0 
+  verify[new, zhipu reader] rc=1 verdict is FAIL at live head cf68fc99bd74fc3ead6376cb8d5148f0aa3ec929 (reader gpt-5, report /Users/charlesabrooker/tmp/fm-lab.k5A6WV/rr/selfclear/report.md); no later exact-head PASS covers group no-mistakes:zhipu, family zhipu, that this FAIL read; record later exact-head PASS reads of that group from readers outside each of it
+# FAIL naming an id the pipeline no longer shows is not dropped
+  review FAIL reader='gpt-5' groups={"ship": ["claude-opus-5-5"], "no-mistakes:unknown": ["glm-5.4", "mystery-9"]} --covered-groups ["no-mistakes:unknown"] -> rc=0 
+  review PASS reader='gpt-5' groups={"ship": ["claude-opus-5-5"], "no-mistakes:unknown": ["glm-5.4"], "no-mistakes:zhipu": ["glm-5.4"]}  -> rc=0 
+  verify[covers ["no-mistakes:unknown"], mystery-9 unread] rc=1 verdict is FAIL at live head 76cbfaf4ab9c0d2be0727c43f1ed3196dc664870 (reader gpt-5, report /Users/charlesabrooker/tmp/fm-lab.k5A6WV/rr/partial23/report.md); no later exact-head PASS covers group no-mistakes:unknown, family unknown,zhipu, that this FAIL read; model family unknown needs later exact-head PASS reads of that group f
+  review PASS reader='gpt-5' groups={"ship": ["claude-opus-5-5"], "no-mistakes:unknown": ["glm-5.4", "mystery-9"], "no-mistakes:zhipu": ["glm-5.4"]}  -> rc=0 
+  verify[one reader family read all] rc=1 verdict is FAIL at live head 76cbfaf4ab9c0d2be0727c43f1ed3196dc664870 (reader gpt-5, report /Users/charlesabrooker/tmp/fm-lab.k5A6WV/rr/partial23/report.md); no later exact-head PASS covers group no-mistakes:unknown, family unknown, that this FAIL read; model family unknown needs later exact-head PASS reads of that group from tw
+  review PASS reader='gemini-3' groups={"ship": ["claude-opus-5-5"], "no-mistakes:unknown": ["glm-5.4", "mystery-9"], "no-mistakes:zhipu": ["glm-5.4"]}  -> rc=0 
+  verify[two reader families read all] rc=0 ok reader_family=google
+  review FAIL reader='gpt-5' groups={"ship": ["claude-opus-5-5"], "no-mistakes:unknown": ["glm-5.4", "mystery-9"]} --covered-groups ["all"] -> rc=0 
+  review PASS reader='gpt-5' groups={"ship": ["claude-opus-5-5"], "no-mistakes:unknown": ["glm-5.4"], "no-mistakes:zhipu": ["glm-5.4"]}  -> rc=0 
+  verify[covers ["all"], mystery-9 unread] rc=1 verdict is FAIL at live head 376d375cf985a77d467d8fcad6f8a05b7e536abd (reader gpt-5, report /Users/charlesabrooker/tmp/fm-lab.k5A6WV/rr/partial7/report.md); no later exact-head PASS covers group no-mistakes:unknown, family unknown,zhipu, that this FAIL read; model family unknown needs later exact-head PASS reads of that group fr
+  review PASS reader='gpt-5' groups={"ship": ["claude-opus-5-5"], "no-mistakes:unknown": ["glm-5.4", "mystery-9"], "no-mistakes:zhipu": ["glm-5.4"]}  -> rc=0 
+  verify[one reader family read all] rc=1 verdict is FAIL at live head 376d375cf985a77d467d8fcad6f8a05b7e536abd (reader gpt-5, report /Users/charlesabrooker/tmp/fm-lab.k5A6WV/rr/partial7/report.md); no later exact-head PASS covers group no-mistakes:unknown, family unknown, that this FAIL read; model family unknown needs later exact-head PASS reads of that group from two
+  review PASS reader='gemini-3' groups={"ship": ["claude-opus-5-5"], "no-mistakes:unknown": ["glm-5.4", "mystery-9"], "no-mistakes:zhipu": ["glm-5.4"]}  -> rc=0 
+  verify[two reader families read all] rc=0 ok reader_family=google
+UNEXPECTED: []

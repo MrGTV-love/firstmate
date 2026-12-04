@@ -1,0 +1,18 @@
+== [FM_NON_SUPERVISOR=1] claude exit=0
+HOOK SessionStart exit=0 output_bytes=0 :: ''
+HOOK UserPromptSubmit exit=0 output_bytes=0 :: ''
+HOOK UserPromptSubmit exit=0 output_bytes=0 :: ''
+HOOK Stop exit=0 output_bytes=0 :: ''
+HOOK Stop exit=0 output_bytes=0 :: ''
+HOOK Stop exit=0 output_bytes=0 :: ''
+RESULT success 'OK'
+state files=1 .lock=absent session-start-complete=absent watch-deliveries=absent
+/Users/charlesabrooker/tmp/fm-lab.k5A6WV/claude.sh: line 8: 91942 Alarm clock: 14         env -i HOME="$HOME" USER="$USER" PATH="$RUNPATH" TMPDIR="$TMPDIR" TERM=dumb FM_HOME="$d" FM_ARM_CONFIRM_TIMEOUT=10 "$marks" perl -e 'alarm 150; exec @ARGV' claude -p 'Reply with only the word OK.' --model haiku --setting-sources project --strict-mcp-config --tools "" --output-format stream-json --verbose --include-hook-events < /dev/null > "$L/cl$n.jsonl" 2> "$L/cl$n.err"
+== [FM_UNUSED=1] claude exit=142
+HOOK SessionStart exit=0 output_bytes=14020 :: '\n================================================================================\nSESSION '
+HOOK UserPromptSubmit exit=0 output_bytes=0 :: ''
+HOOK UserPromptSubmit exit=0 output_bytes=0 :: ''
+HOOK Stop exit=0 output_bytes=0 :: ''
+HOOK Stop exit=0 output_bytes=0 :: ''
+HOOK Stop exit=2 output_bytes=542 :: 'firstmate watcher wake - one supervision event needs a handling turn now.\ncheck: open-loop'
+state files=49 .lock=present session-start-complete=present watch-deliveries=present

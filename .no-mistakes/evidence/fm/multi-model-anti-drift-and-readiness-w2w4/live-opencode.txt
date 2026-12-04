@@ -1,0 +1,16 @@
+== opencode oc-nonsup2 [FM_NON_SUPERVISOR=1]
+model requests=3 requests containing a Firstmate digest=1
+state/ (18 entries): .guard-watcher-stale-banner .lock .session-start-complete lab-task.meta 
+watcher processes: 0
+pane (tail):
+     MOCK-REPLY-OK
+requests with session-start nudge: 0
+.lock=91035 (mock model forced the direct bin/fm-session-start.sh command, so the session owns the lock)
+state: .guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue guard-events.jsonl home-summary.json lab-task.meta procevent terminal-outcomes 
+
+== oc-control2 (unmarked)
+requests with session-start nudge: 3
+.lock held; watcher processes while session was live:
+  85978 77267 bash /Users/charlesabrooker/tmp/fm-lab.6asJJW/oc-control2/bin/fm-watch-arm.sh --restart
+  86085 85978 bash /Users/charlesabrooker/tmp/fm-lab.6asJJW/oc-control2/bin/fm-watch.sh
+watch artifacts: .guard-watcher-stale-banner .heartbeat-streak .last-heartbeat .last-watcher-beat .watch-arm-output.vb5P14 .watch-arm-output.vb5P14.progress .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.yP39IE .watcher-down 

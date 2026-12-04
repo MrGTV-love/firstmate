@@ -1,0 +1,64 @@
+===== fm-brief.sh demo-nm demo-repo --mode no-mistakes
+scaffolded: /Users/charlesabrooker/tmp/fm-lab.k5A6WV/briefs/data/demo-nm/brief.md (ship, mode=no-mistakes; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})
+# Rules
+1. Never push to the default branch. Never merge a PR.
+2. Keep project edits inside this worktree; keep proof and scratch output outside it, under `/Users/charlesabrooker/tmp/fm-lab.k5A6WV/briefs/data/demo-nm/` or a temporary directory.
+3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations.
+4. Report status by appending one line:
+5. If you hit the same non-timeout prerequisite obstacle twice, append `blocked [at=<epoch>]: {why}` and stop; firstmate will help.
+6. If a decision belongs above the implementation worker (product choices, destructive actions),
+7. Never administer infrastructure that every lane shares. Two things are shared:
+8. Stop every private service you start. A private service is any daemon, server, or watcher that
+9. Run any shim, lab, or measurement script through `'/Users/charlesabrooker/tmp/fm-lab.k5A6WV/briefs/bin/fm-proc-budget.sh' -- <command...>`: a runaway process tree then stops at its own limit instea
+10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps.
+side-findings clause occurrences: 0
+===== fm-brief.sh demo-direct demo-repo --mode direct-PR
+scaffolded: /Users/charlesabrooker/tmp/fm-lab.k5A6WV/briefs/data/demo-direct/brief.md (ship, mode=direct-PR; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})
+# Rules
+1. Never push to the default branch (push only your `fm/demo-direct` branch). Never merge a PR.
+2. Keep project edits inside this worktree; keep proof and scratch output outside it, under `/Users/charlesabrooker/tmp/fm-lab.k5A6WV/briefs/data/demo-direct/` or a temporary directory.
+3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations.
+4. Report status by appending one line:
+5. If you hit the same non-timeout prerequisite obstacle twice, append `blocked [at=<epoch>]: {why}` and stop; firstmate will help.
+6. If a decision belongs above the implementation worker (product choices, destructive actions),
+7. Never administer infrastructure that every lane shares. Two things are shared:
+8. Stop every private service you start. A private service is any daemon, server, or watcher that
+9. Run any shim, lab, or measurement script through `'/Users/charlesabrooker/tmp/fm-lab.k5A6WV/briefs/bin/fm-proc-budget.sh' -- <command...>`: a runaway process tree then stops at its own limit instea
+10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps.
+side-findings clause occurrences: 0
+===== fm-brief.sh demo-local demo-repo --mode local-only
+scaffolded: /Users/charlesabrooker/tmp/fm-lab.k5A6WV/briefs/data/demo-local/brief.md (ship, mode=local-only; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})
+# Rules
+1. Never push to any remote and never open a PR. Work only on your `fm/demo-local` branch; firstmate handles the merge into local `main`.
+2. Keep project edits inside this worktree; keep proof and scratch output outside it, under `/Users/charlesabrooker/tmp/fm-lab.k5A6WV/briefs/data/demo-local/` or a temporary directory.
+3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations.
+4. Report status by appending one line:
+5. If you hit the same non-timeout prerequisite obstacle twice, append `blocked [at=<epoch>]: {why}` and stop; firstmate will help.
+6. If a decision belongs above the implementation worker (product choices, destructive actions),
+7. Never administer infrastructure that every lane shares. Two things are shared:
+8. Stop every private service you start. A private service is any daemon, server, or watcher that
+9. Run any shim, lab, or measurement script through `'/Users/charlesabrooker/tmp/fm-lab.k5A6WV/briefs/bin/fm-proc-budget.sh' -- <command...>`: a runaway process tree then stops at its own limit instea
+10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps.
+side-findings clause occurrences: 0
+===== fm-brief.sh demo-scout demo-repo --scout
+scaffolded: /Users/charlesabrooker/tmp/fm-lab.k5A6WV/briefs/data/demo-scout/brief.md (scout; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})
+# Rules
+1. Never push to any remote and never open a PR.
+2. Stay inside this worktree; the only files you may write outside it are the report and the status file below.
+3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations.
+4. Report status by appending one line:
+5. If you hit the same non-timeout prerequisite obstacle twice, append `blocked [at=<epoch>]: {why}` and stop; firstmate will help.
+6. If a decision belongs to a human (product choices, destructive actions),
+7. Never administer infrastructure that every lane shares. Two things are shared:
+8. Stop every private service you start. A private service is any daemon, server, or watcher that
+9. Run any shim, lab, or measurement script through `'/Users/charlesabrooker/tmp/fm-lab.k5A6WV/briefs/bin/fm-proc-budget.sh' -- <command...>`: a runaway process tree then stops at its own limit instea
+10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps.
+side-findings clause occurrences: 0

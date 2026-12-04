@@ -1,0 +1,33 @@
+# GLM readers over an anthropic author (expected: credited as zhipu)
+zai/glm-5.4                  author=claude-opus-5-5  verify_rc=0 ok reader_family=zhipu author_family=anthropic
+ZAI/GLM-5.4                  author=claude-opus-5-5  verify_rc=0 ok reader_family=zhipu author_family=anthropic
+z-ai/glm-5.4                 author=claude-opus-5-5  verify_rc=0 ok reader_family=zhipu author_family=anthropic
+zhipu/glm-4.5                author=claude-opus-5-5  verify_rc=0 ok reader_family=zhipu author_family=anthropic
+zhipuai/glm-5.4              author=claude-opus-5-5  verify_rc=0 ok reader_family=zhipu author_family=anthropic
+glm-5.4                      author=claude-opus-5-5  verify_rc=0 ok reader_family=zhipu author_family=anthropic
+openrouter/z-ai/glm-4.5:free author=claude-opus-5-5  verify_rc=0 ok reader_family=zhipu author_family=anthropic
+openrouter/zai-org/GLM-4.6   author=claude-opus-5-5  verify_rc=0 ok reader_family=zhipu author_family=anthropic
+# zhipu self-review (expected: refused)
+zai/glm-5.4                  author=glm-5.4          verify_rc=1 uncovered commit group ship, family zhipu; each author family needs an exact-head PASS reading this group whose reader_family is known and different f
+# GLM author, anthropic reader (expected: credited)
+claude-opus-5-5              author=zai/glm-5.4      verify_rc=0 ok reader_family=anthropic author_family=zhipu
+# fail-closed readers (expected: family unknown)
+zai                          author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader zai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this gr
+z-ai                         author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader z-ai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this g
+zhipuai                      author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader zhipuai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading thi
+zai/                         author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader zai/; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this g
+z-ai/mystery-1               author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader z-ai/mystery-1; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS read
+zai/glm@@                    author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader zai/glm@@; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading t
+zai/glm-                     author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader zai/glm-; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading th
+zai/gpt-5                    author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader zai/gpt-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading t
+zai/o3                       author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader zai/o3; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this
+z-ai/claude-sonnet-4         author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader z-ai/claude-sonnet-4; uncovered commit group ship, family anthropic; each author family needs an exact-head PAS
+zhipuai/claude-opus-4-5      author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader zhipuai/claude-opus-4-5; uncovered commit group ship, family anthropic; each author family needs an exact-head 
+glm-5.4/gpt-5                author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader glm-5.4/gpt-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS readi
+openrouter/z-ai/llama-4      author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader openrouter/z-ai/llama-4; uncovered commit group ship, family anthropic; each author family needs an exact-head 
+zäi/gpt-5                   author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader zäi/gpt-5; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading t
+glm-5.4ſ                    author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader glm-5.4ſ; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading th
+gpt-5é                      author=claude-opus-5-5  verify_rc=1 model family unknown for newest reader gpt-5é; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this
+# unchanged families
+openai/gpt-5                 author=claude-opus-5-5  verify_rc=0 ok reader_family=openai author_family=anthropic
+o3                           author=claude-opus-5-5  verify_rc=0 ok reader_family=openai author_family=anthropic
