@@ -196,7 +196,48 @@ test_claude_stop_autoarm_and_cursor_stop_preserve_stale_lock_for_non_supervisors
   pass "fm-claude-stop-autoarm and cursor stop: non-supervisors leave stale locks untouched while FM_SUPERVISOR=1 reclaims and arms"
 }
 
+test_non_supervisor_child_of_the_primary_takes_no_supervision_surface() {
+  local dir out rc
+  dir="$TMP_ROOT/child-surfaces"
+  mkdir -p "$dir/state" "$dir/config" "$dir/data"
+  git init -q "$dir"
+  git -C "$dir" commit -q --allow-empty -m init
+  : > "$dir/AGENTS.md"
+  : > "$dir/config/supervision-host"
+  ln -s "$ROOT/bin" "$dir/bin"
+  printf 'held\n' > "$dir/state/.main-eligible-rows.held"
+
+  rc=0
+  # shellcheck disable=SC2016 # Expand inside FAKE_CLAUDE child process.
+  out=$(env -u FM_SUPERVISOR -u CLAUDE_BG_SESSION_CREDENTIAL -u CURSOR_AGENT FM_HOME="$dir" "$FAKE_CLAUDE" -c '
+      printf "%s\n" "$$" > "$FM_HOME/state/.lock"
+      export FM_NON_SUPERVISOR=1
+      for event in UserPromptSubmit Stop; do
+        printf "{\"hook_event_name\":\"%s\",\"prompt\":\"child\",\"last_assistant_message\":\"child\"}" "$event" \
+          | "$FM_HOME/bin/fm-host-mirror.sh" hook claude || exit 1
+      done
+      printf "{}" | "$FM_HOME/bin/fm-claude-hold-release.sh" || exit 1
+      printf "{}" | "$FM_HOME/bin/fm-procevent-posttool-check.sh" || exit 1
+      :' 2>&1) || rc=$?
+  expect_code 0 "$rc" "non-supervisor child hooks must exit 0: $out"
+  [ -z "$out" ] || fail "non-supervisor child hooks must be silent, got: $out"
+  assert_absent "$dir/state/.host-mirror.jsonl" "a non-supervisor child must not append dialog to the primary mirror"
+  assert_equals "held" "$(cat "$dir/state/.main-eligible-rows.held")" "a non-supervisor child must not release the primary's hold"
+
+  rm -f "$dir/state/.lock" "$dir/state/.main-eligible-rows.held"
+  rc=0
+  # shellcheck disable=SC2016 # Expand inside FAKE_CLAUDE child process.
+  out=$(env -u FM_SUPERVISOR -u CLAUDE_BG_SESSION_CREDENTIAL FM_NON_SUPERVISOR=1 FM_HOME="$dir" \
+    "$FAKE_CLAUDE" -c '"$FM_HOME/bin/fm-session-start.sh"; rc=$?; :; exit "$rc"' 2>&1) || rc=$?
+  expect_code 0 "$rc" "a direct non-supervisor session start must still print its digest: $out"
+  assert_contains "$out" "READ-ONLY SESSION" "a direct non-supervisor session start must be read-only"
+  assert_absent "$dir/state/.lock" "a direct non-supervisor session start must not take the fleet lock"
+
+  pass "non-supervisor sessions take no mirror, hold, or session-lock surface from the primary"
+}
+
 fm_test_run_cases \
+  test_non_supervisor_child_of_the_primary_takes_no_supervision_surface \
   test_non_supervisor_sessions_stand_down_in_turnend_guard \
   test_normal_and_supervisor_override_still_block_unsupervised_stop \
   test_claude_stop_autoarm_and_cursor_stop_preserve_stale_lock_for_non_supervisors \

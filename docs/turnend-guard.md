@@ -140,6 +140,8 @@ Such a session stands down from these surfaces:
 - The [session-start run and nudge wrappers](sessionstart-nudge.md#shared-wrapper-and-safety).
 - The shared turn-end guard, which also skips the parent home's busy record, and the Cursor park.
 - The Claude Stop auto-arm, before it touches the state directory.
+- The Claude and Cursor [dialog mirror](supervision-host.md#the-dialog-mirror) writers, the Claude presentation-hold release, and the Claude Lavish reply check.
+- Session-lock acquisition in `bin/fm-lock.sh`, so a directly run `bin/fm-session-start.sh` stays read-only.
 - The Pi watcher and branch-supervision extensions, except the latter's renderers for saved transcript entries, and the Pi turn-end extension's loaded marker and session-start delivery.
 - The omp watcher extension, except a local secondmate's task-session proof, and the omp turn-end extension's loaded marker, session-start delivery, and live-model record.
 - The OpenCode watcher arm.

@@ -15,8 +15,8 @@
 # (docs/verification/supervision.md), so that turn's hold ends early, and the
 # cost is a duplicate wake that main handles idempotently.
 #
-# Only the genuine primary's session-lock owner releases it, and a home without
-# a hold is untouched. The hook is always silent and exits 0: its stdout would
+# Only the genuine primary's session-lock owner releases it, never a
+# non-supervisor session, and a home without a hold is untouched. The hook is always silent and exits 0: its stdout would
 # become prompt context, and it never blocks a prompt.
 set -u
 [ "$#" -eq 0 ] || exit 0
@@ -29,6 +29,9 @@ HOLD="$STATE/.main-eligible-rows.held"
 
 cat >/dev/null 2>&1 || true
 [ -e "$HOLD" ] || exit 0
+# shellcheck source=bin/fm-hook-host-lib.sh
+. "$SCRIPT_DIR/fm-hook-host-lib.sh"
+fm_is_non_supervisor_session && exit 0
 
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
