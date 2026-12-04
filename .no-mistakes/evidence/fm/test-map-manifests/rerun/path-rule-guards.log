@@ -1,0 +1,45 @@
+== absent test (selects nothing) ==
+row: bin/fm-zz.sh	__script__:fm-zz-absent.test.sh
+$ bin/fm-test-run.sh --changed --base HEAD~1 --list
+fm-test-run: no tests selected for changes vs HEAD~1 (map is conservative; use --all for the complete suite)
+exit=0
+-- coverage guard on same tree
+$ bin/fm-test-run.sh --check-coverage
+fm-test-run: coverage guard: invalid path rule in /Users/charlesabrooker/tmp/fm-eq.4QQYvI/g/tests/manifests/families/pure-contract-unit.paths: bin/fm-zz.sh	__script__:fm-zz-absent.test.sh
+exit=1
+== absent non-test helper ==
+row: bin/fm-zz.sh	__script__:missing-helper.sh
+$ bin/fm-test-run.sh --changed --base HEAD~1 --list
+fm-test-run: invalid path rule in /Users/charlesabrooker/tmp/fm-eq.4QQYvI/g/tests/manifests/families/pure-contract-unit.paths: bin/fm-zz.sh	__script__:missing-helper.sh
+fm-test-run: invalid path rule matched source path: bin/fm-zz.sh
+exit=2
+== present non-test helper ==
+row: bin/fm-zz.sh	__script__:git-config-helpers.sh
+$ bin/fm-test-run.sh --changed --base HEAD~1 --list
+fm-test-run: invalid path rule in /Users/charlesabrooker/tmp/fm-eq.4QQYvI/g/tests/manifests/families/pure-contract-unit.paths: bin/fm-zz.sh	__script__:git-config-helpers.sh
+fm-test-run: invalid path rule matched source path: bin/fm-zz.sh
+exit=2
+== extra tab ==
+row: bin/fm-zz.sh	__script__:fm-zz-absent.test.sh	extra.test.sh
+$ bin/fm-test-run.sh --changed --base HEAD~1 --list
+fm-test-run: invalid path rule in /Users/charlesabrooker/tmp/fm-eq.4QQYvI/g/tests/manifests/families/pure-contract-unit.paths: bin/fm-zz.sh	__script__:fm-zz-absent.test.sh	extra.test.sh
+fm-test-run: invalid path rule matched source path: bin/fm-zz.sh
+exit=2
+== unknown family ==
+row: bin/fm-zz.sh	pure-contract-unt
+$ bin/fm-test-run.sh --changed --base HEAD~1 --list
+fm-test-run: invalid path rule in /Users/charlesabrooker/tmp/fm-eq.4QQYvI/g/tests/manifests/families/pure-contract-unit.paths: bin/fm-zz.sh	pure-contract-unt
+fm-test-run: invalid path rule matched source path: bin/fm-zz.sh
+exit=2
+== empty target ==
+row: bin/fm-zz.sh	
+$ bin/fm-test-run.sh --changed --base HEAD~1 --list
+fm-test-run: invalid path rule in /Users/charlesabrooker/tmp/fm-eq.4QQYvI/g/tests/manifests/families/pure-contract-unit.paths: bin/fm-zz.sh	
+fm-test-run: invalid path rule matched source path: bin/fm-zz.sh
+exit=2
+== slash in absent test target ==
+row: bin/fm-zz.sh	__script__:../nowhere/x.test.sh
+$ bin/fm-test-run.sh --changed --base HEAD~1 --list
+fm-test-run: invalid path rule in /Users/charlesabrooker/tmp/fm-eq.4QQYvI/g/tests/manifests/families/pure-contract-unit.paths: bin/fm-zz.sh	__script__:../nowhere/x.test.sh
+fm-test-run: invalid path rule matched source path: bin/fm-zz.sh
+exit=2

@@ -1,0 +1,13 @@
+Real CLI '--changed --base HEAD --list' after touching one file: base-commit tree vs target tree
+bin/fm-tier1-reap.sh rc=0/0 selected=1/1 IDENTICAL
+bin/fm-test-run.sh rc=0/0 selected=63/63 IDENTICAL
+bin/fm-supervision-host.sh rc=0/0 selected=68/68 IDENTICAL
+bin/fm-supervision-lib.sh rc=0/0 selected=38/38 IDENTICAL
+bin/fm-supervision-engine-lib.sh rc=0/0 selected=68/68 IDENTICAL
+bin/ten-levels/src/core/client.ts rc=0/0 selected=2/2 IDENTICAL
+bin/fm-quota-axi-lib.sh rc=0/0 selected=17/17 IDENTICAL
+bin/fm-composer-lib.sh rc=0/0 selected=168/168 IDENTICAL
+tests/fixtures/omp-bordered-empty.ansi rc=0/0 selected=1/1 IDENTICAL
+.github/workflows/ci.yml rc=0/0 selected=81/81 IDENTICAL
+.agents/skills/harness-adapters/SKILL.md rc=0/0 selected=122/122 IDENTICAL
+README.md rc=0/0 selected=0/0 IDENTICAL

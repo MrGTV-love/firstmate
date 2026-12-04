@@ -1,0 +1,29 @@
+== union: ten-levels core code arm (control, no extra row) ==
+$ bin/fm-test-run.sh --changed --base HEAD --list
+tests/fm-jev-guard.test.sh
+tests/fm-dispatch-resolve.test.sh
+exit=0
+
+== union: same path plus an added row ==
+$ bin/fm-test-run.sh --changed --base HEAD --list
+tests/fm-brief.test.sh
+tests/fm-jev-guard.test.sh
+tests/fm-dispatch-resolve.test.sh
+exit=0
+
+== early-return arm: weight hints with a matching row (row must not be consulted) ==
+$ bin/fm-test-run.sh --changed --base HEAD --list
+tests/fm-test-manifests.test.sh
+tests/fm-ci-workflow.test.sh
+exit=0
+$ bin/fm-test-run.sh --changed --base HEAD --list
+tests/fm-test-manifests.test.sh
+exit=0
+
+== retired test still named by a row: delete tests/fm-tier1-reap.test.sh and edit bin/fm-tier1-reap.sh ==
+$ bin/fm-test-run.sh --changed --base HEAD --list
+fm-test-run: no tests selected for changes vs HEAD (map is conservative; use --all for the complete suite)
+exit=0
+$ bin/fm-test-run.sh --check-coverage
+fm-test-run: coverage guard: invalid path rule in tests/manifests/families/standalone.paths: bin/fm-tier1-reap.sh	__script__:fm-tier1-reap.test.sh
+exit=1

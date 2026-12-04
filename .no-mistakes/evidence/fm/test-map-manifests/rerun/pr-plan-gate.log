@@ -1,0 +1,32 @@
+== add a source file plus its trigger row in a .paths manifest ==
+$ --changed --base HEAD^1 --list
+tests/fm-brief.test.sh
+tests/fm-test-manifests.test.sh
+tests/fm-ci-workflow.test.sh
+exit=0
+fcc1474 manifest-row
+ bin/fm-zz-newtool.sh                              | 2 ++
+ tests/manifests/families/pure-contract-unit.paths | 1 +
+ 2 files changed, 3 insertions(+)
+pr-plan: run_full=false run_herdr=false run_macos=true changed_count=3 modeled_lane_ms=105428 reason=changed-gate
+exit=0
+run_full=false
+run_herdr=false
+run_macos=true
+== contrast: edit the runner ==
+4267c74 runner
+ bin/fm-test-run.sh | 1 +
+ 1 file changed, 1 insertion(+)
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=63 modeled_lane_ms=0 reason=core-infra:bin/fm-test-run.sh
+exit=0
+run_full=true
+run_herdr=false
+run_macos=true
+== retired test still named by rows: delete tests/fm-tier1-reap.test.sh, edit bin/fm-tier1-reap.sh ==
+bin/fm-tier1-reap.sh	__script__:fm-tier1-reap.test.sh
+$ --changed --base HEAD~1 --list
+fm-test-run: no tests selected for changes vs HEAD~1 (map is conservative; use --all for the complete suite)
+exit=0
+$ --check-coverage
+fm-test-run: coverage guard: invalid path rule in /Users/charlesabrooker/tmp/fm-eq.4QQYvI/g/tests/manifests/families/standalone.paths: bin/fm-tier1-reap.sh	__script__:fm-tier1-reap.test.sh
+exit=1

@@ -1,0 +1,6 @@
+Per-path trace of families_for_changed_path: base 90e00439f vs target 12c0ccc2d
+paths traced:     1635  paths selecting something:     1458  tracked bin/ paths: 558
+unmapped (both): 44/44  invalid-rule (target): 0
+differing lines: 0
+tracked paths in target not traced:        2
+the 2 symlink paths: IDENTICAL

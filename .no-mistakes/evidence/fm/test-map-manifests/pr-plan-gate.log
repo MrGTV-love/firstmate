@@ -1,0 +1,21 @@
+== Scenario A: PR adds one trigger row to a .paths manifest (new source file + row) ==
+ bin/fm-newtool.sh                                 | 2 ++
+ tests/manifests/families/pure-contract-unit.paths | 1 +
+ 2 files changed, 3 insertions(+)
+$ bin/fm-test-run.sh --changed --base HEAD^1 --list
+tests/fm-brief.test.sh
+tests/fm-test-manifests.test.sh
+tests/fm-ci-workflow.test.sh
+$ ci.yml pr-plan step 'Compute PR gate scope'
+pr-plan: run_full=false run_herdr=false run_macos=true changed_count=3 modeled_lane_ms=105428 reason=changed-gate
+exit=0
+run_full=false
+run_herdr=false
+run_macos=true
+
+== Contrast: the same trigger added by editing the runner ==
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=63 modeled_lane_ms=0 reason=core-infra:bin/fm-test-run.sh
+exit=0
+run_full=true
+run_herdr=false
+run_macos=true

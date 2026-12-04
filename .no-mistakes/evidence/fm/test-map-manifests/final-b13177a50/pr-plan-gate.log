@@ -1,0 +1,24 @@
+== PR adds a source file plus its trigger row in a .paths manifest ==
+$ --changed --base HEAD^1 --list
+tests/fm-brief.test.sh
+tests/fm-test-manifests.test.sh
+tests/fm-ci-workflow.test.sh
+d389741 manifest-row
+ bin/fm-zz-newtool.sh                              | 2 ++
+ tests/manifests/families/pure-contract-unit.paths | 1 +
+ 2 files changed, 3 insertions(+)
+pr-plan: run_full=false run_herdr=false run_macos=true changed_count=3 modeled_lane_ms=105428 reason=changed-gate
+exit=0
+run_full=false
+run_herdr=false
+run_macos=true
+
+== contrast: same trigger added by editing the runner ==
+8b94cad runner
+ bin/fm-test-run.sh | 1 +
+ 1 file changed, 1 insertion(+)
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=63 modeled_lane_ms=0 reason=core-infra:bin/fm-test-run.sh
+exit=0
+run_full=true
+run_herdr=false
+run_macos=true

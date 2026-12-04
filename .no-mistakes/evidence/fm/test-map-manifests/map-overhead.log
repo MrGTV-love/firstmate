@@ -1,0 +1,5 @@
+100 families_for_changed_path calls (5 paths x20; no reference scans). load: load averages: 107.02 86.55 74.03
+old: 0.020 user + 0.005 sys CPU seconds
+new: 1.212 user + 0.442 sys CPU seconds
+old: 0.021 user + 0.006 sys CPU seconds
+new: 1.210 user + 0.410 sys CPU seconds

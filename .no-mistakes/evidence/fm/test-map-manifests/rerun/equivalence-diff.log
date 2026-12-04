@@ -1,0 +1,61 @@
+old (90e00439f) vs new (5928edc6d) per-path selection, 1922 paths
+353c353
+< bin/backends/cmux-pretool-x.sh	backend-dispatch cmux real-treehouse 
+---
+> bin/backends/cmux-pretool-x.sh	backend-dispatch cmux pure-contract-unit real-treehouse 
+380c380
+< bin/backends/orca-pretool-x.sh	backend-dispatch orca real-treehouse 
+---
+> bin/backends/orca-pretool-x.sh	backend-dispatch orca pure-contract-unit real-treehouse 
+393c393
+< bin/backends/zellij-pretool-x.sh	backend-dispatch real-treehouse zellij 
+---
+> bin/backends/zellij-pretool-x.sh	backend-dispatch pure-contract-unit real-treehouse zellij 
+407c407
+< bin/fm-afk-pretool-x.sh	afk real-herdr-gated 
+---
+> bin/fm-afk-pretool-x.sh	afk pure-contract-unit real-herdr-gated 
+446c446
+< bin/fm-check-pretool-x.sh	pr-forge real-treehouse 
+---
+> bin/fm-check-pretool-x.sh	pr-forge pure-contract-unit real-treehouse 
+509c509
+< bin/fm-dispatch-capacity-pretool-x.sh	__script__:fm-control-relaunch-backends.test.sh __script__:fm-control-relaunch-real-treehouse.test.sh __script__:fm-control-relaunch-recovery.test.sh __script__:fm-control-relaunch.test.sh __script__:fm-dispatch-capacity.test.sh __script__:fm-dispatch-resolve.test.sh __script__:fm-omp-harness.test.sh __script__:fm-quota-choose.test.sh __script__:fm-review-agent-select.test.sh __script__:fm-session-end-relaunch.test.sh 
+---
+> bin/fm-dispatch-capacity-pretool-x.sh	__script__:fm-control-relaunch-backends.test.sh __script__:fm-control-relaunch-real-treehouse.test.sh __script__:fm-control-relaunch-recovery.test.sh __script__:fm-control-relaunch.test.sh __script__:fm-dispatch-capacity.test.sh __script__:fm-dispatch-resolve.test.sh __script__:fm-omp-harness.test.sh __script__:fm-quota-choose.test.sh __script__:fm-review-agent-select.test.sh __script__:fm-session-end-relaunch.test.sh pure-contract-unit 
+548c548
+< bin/fm-gate-refuse-pretool-x.sh	session-bootstrap 
+---
+> bin/fm-gate-refuse-pretool-x.sh	pure-contract-unit session-bootstrap 
+627c627
+< bin/fm-lock-pretool-x.sh	session-bootstrap 
+---
+> bin/fm-lock-pretool-x.sh	pure-contract-unit session-bootstrap 
+673c673
+< bin/fm-pr--pretool-x.sh	pr-forge real-treehouse 
+---
+> bin/fm-pr--pretool-x.sh	pr-forge pure-contract-unit real-treehouse 
+701c701
+< bin/fm-proc-guard.-pretool-x.sh	__script__:fm-proc-guard.test.sh __script__:fm-procevent-proc.test.sh 
+---
+> bin/fm-proc-guard.-pretool-x.sh	__script__:fm-proc-guard.test.sh __script__:fm-procevent-proc.test.sh pure-contract-unit 
+755c755
+< bin/fm-remote-pretool-x.sh	secondmate 
+---
+> bin/fm-remote-pretool-x.sh	pure-contract-unit secondmate 
+781c781
+< bin/fm-secondmate-pretool-x.sh	secondmate 
+---
+> bin/fm-secondmate-pretool-x.sh	pure-contract-unit secondmate 
+806c806
+< bin/fm-shared-pretool-x.sh	secondmate 
+---
+> bin/fm-shared-pretool-x.sh	pure-contract-unit secondmate 
+874c874
+< bin/fm-tangle-pretool-x.sh	session-bootstrap 
+---
+> bin/fm-tangle-pretool-x.sh	pure-contract-unit session-bootstrap 
+960c960
+< bin/fm-x--pretool-x.sh	pr-forge real-treehouse 
+---
+> bin/fm-x--pretool-x.sh	pr-forge pure-contract-unit real-treehouse 
