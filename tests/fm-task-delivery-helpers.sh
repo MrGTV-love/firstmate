@@ -98,4 +98,5 @@ fill_whole_dod() {  # <file>
     fill_dod_placeholder "$1" "$token" "Filled for the test."
   done
   fill_dod_placeholder "$1" '{DOD_MANDATORY_ITEMS}' "$(fm_test_dod_item M1)"
+  fill_dod_placeholder "$1" '{PR_SIZE_BUDGET}' 500
 }
