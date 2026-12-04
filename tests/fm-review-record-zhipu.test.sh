@@ -335,6 +335,46 @@ test_unlocated_fail_author_gets_no_absent_author_relief() {
   pass "fm-review-record: a FAIL's unlocated unknown author never takes absent-author relief"
 }
 
+test_fail_keeps_every_recorded_author_owed() {
+  local case_dir out rc spec name authors group
+  for spec in 'all|{"all":["claude-opus-5-5","mystery-9"]}|declared:all' \
+    'ship|{"ship":["claude-opus-5-5","mystery-9"]}|ship' \
+    'shipall|{"ship":["claude-opus-5-5","mystery-9"]}|ship'; do
+    IFS='|' read -r name authors group <<<"$spec"
+    case_dir=$(make_case "recorded-$name" claude-opus-5-5)
+    if [ "$name" = shipall ]; then
+      record_review "$case_dir" "$HEAD1" FAIL gpt-5 "$authors" --covered-groups '["all"]' >/dev/null || fail "record $name FAIL"
+    else
+      record_review "$case_dir" "$HEAD1" FAIL gpt-5 "$authors" >/dev/null || fail "record $name FAIL"
+    fi
+    record_review "$case_dir" "$HEAD1" PASS gpt-5 '{"ship":["claude-opus-5-5"]}' >/dev/null || fail "record narrow PASS"
+    rc=0; out=$(run_verify "$case_dir" "$HEAD1" --review-only --json) || rc=$?
+    expect_code 1 "$rc" "a PASS omitting a recorded FAIL author must not clear it ($name): $out"
+    "$JQ_BIN" -e --arg group "$group" '.error.message | contains("verdict is FAIL") and contains("group " + $group + ", family ") and contains("unknown")' \
+      <<<"$out" >/dev/null || fail "recorded FAIL author must stay owed in $group: $out"
+    for out in gpt-5 gemini-3; do
+      record_review "$case_dir" "$HEAD1" PASS "$out" \
+        "$(printf '%s' "$authors" | "$JQ_BIN" -c --arg group "$group" '{ship: ["claude-opus-5-5"]} + {($group): [.[][]]}')" >/dev/null \
+        || fail "record full PASS"
+    done
+    rc=0; out=$(run_verify "$case_dir" "$HEAD1" --review-only --json) || rc=$?
+    expect_code 0 "$rc" "two reader families reading every recorded author must clear the FAIL ($name): $out"
+  done
+  pass "fm-review-record: a FAIL keeps every author it recorded owed"
+}
+
+test_named_declaration_beside_all_covers_its_group() {
+  local case_dir out rc
+  case_dir=$(make_case mixed-all claude-opus-5-5)
+  make_pipeline_db "$case_dir/nm" "$case_dir/wt" 'glm-5.4|'
+  record_review "$case_dir" "$HEAD1" PASS gpt-5 \
+    '{"all":["claude-opus-5-5","glm-5.4"],"ship":["claude-opus-5-5"]}' >/dev/null || fail "record mixed PASS"
+  rc=0; out=$(NM_HOME="$case_dir/nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" \
+    --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+  expect_code 0 "$rc" "a named declaration beside all must cover its group: $out"
+  pass "fm-review-record: a named declaration beside all covers its own group"
+}
+
 test_fail_stays_on_its_group_while_the_alias_remains_there() {
   local case_dir out rc
   case_dir=$(make_case shared-alias claude-opus-5-5)
@@ -356,6 +396,8 @@ fm_test_run_cases \
   test_reclassified_pipeline_group_fail_clears_under_current_name \
   test_unlocated_fail_author_gets_no_absent_author_relief \
   test_fail_stays_on_its_group_while_the_alias_remains_there \
+  test_fail_keeps_every_recorded_author_owed \
+  test_named_declaration_beside_all_covers_its_group \
   test_zhipu_glm_reader_covers_cross_family_and_blocks_self_review \
   test_zhipu_provider_resolution_in_pipeline_and_certified_runs \
   -- "$@"
