@@ -1,0 +1,20 @@
+=== pi control env={}
+rc=0 model requests=2 session-start digest reached model=True nudge reached model=False
+state/.lock=True  new state entries=21: ['.branch-outcome-index-ready', '.guard-pass-checked', '.guard-watcher-stale-banner', '.home-input.json', '.home-summary-stage', '.inactive-outcome-reconcile', '.lock', '.pi-branch-extension-loaded', '.pi-turnend-extension-loaded', '.session-start-agents-baseline', '.session-start-complete', '.startup-network.delivered', '.startup-network.report', '.startup-network.status', '.startup-network.timings', '.trace-context-effective', '.wake-queue', 'extensions', 'guard-events.jsonl', 'home-summary.json', 't1.meta', 'terminal-outcomes']
+stdout tail: ok
+
+=== pi nonsup env={'FM_NON_SUPERVISOR': '1'}
+rc=0 model requests=1 session-start digest reached model=False nudge reached model=False
+state/.lock=False  new state entries=0: ['t1.meta']
+stdout tail: ok
+
+=== pi bgcred env={'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab'}
+rc=0 model requests=1 session-start digest reached model=False nudge reached model=False
+state/.lock=False  new state entries=0: ['t1.meta']
+stdout tail: ok
+
+=== pi optin env={'FM_NON_SUPERVISOR': '1', 'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab', 'FM_SUPERVISOR': '1'}
+rc=0 model requests=2 session-start digest reached model=True nudge reached model=False
+state/.lock=True  new state entries=22: ['.branch-outcome-index-ready', '.guard-pass-checked', '.guard-watcher-stale-banner', '.home-input.json', '.home-summary-stage', '.inactive-outcome-reconcile', '.lock', '.pi-branch-extension-loaded', '.pi-turnend-extension-loaded', '.session-start-agents-baseline', '.session-start-complete', '.startup-network.report', '.startup-network.status', '.startup-network.timings', '.trace-context-effective', '.wake-queue', '.wake-queue.seq', '.watcher-down', 'extensions', 'guard-events.jsonl', 'home-summary.json', 't1.meta', 'terminal-outcomes']
+stdout tail: ok
+

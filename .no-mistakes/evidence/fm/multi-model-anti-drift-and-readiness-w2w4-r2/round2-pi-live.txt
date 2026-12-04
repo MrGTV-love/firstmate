@@ -1,0 +1,24 @@
+Real pi sessions in a disposable primary checkout + lab FM_HOME, isolated agent dir, local mock model.
+=== pi control env={}
+rc=0 model requests=2 session-start digest reached model=True
+state after=['.branch-outcome-index-ready', '.fm-lab-tmux-dir', '.guard-pass-checked', '.guard-watcher-stale-banner', '.home-input.json', '.home-summary-stage', '.inactive-outcome-reconcile', '.lock', '.pi-branch-extension-loaded', '.pi-turnend-extension-loaded', '.session-start-agents-baseline', '.session-start-complete', '.startup-network.delivered', '.startup-network.report', '.startup-network.status', '.startup-network.timings', '.trace-context-effective', '.wake-queue', 'extensions', 'guard-events.jsonl', 'home-summary.json', 't1.meta', 'terminal-outcomes']
+stdout tail: ok
+stderr tail: 
+
+=== pi nonsup env={'FM_NON_SUPERVISOR': '1'}
+rc=0 model requests=1 session-start digest reached model=False
+state after=['.fm-lab-tmux-dir', 't1.meta']
+stdout tail: ok
+stderr tail: 
+
+=== pi bgcred env={'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab'}
+rc=0 model requests=1 session-start digest reached model=False
+state after=['.fm-lab-tmux-dir', 't1.meta']
+stdout tail: ok
+stderr tail: 
+
+=== pi optin env={'FM_NON_SUPERVISOR': '1', 'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab', 'FM_SUPERVISOR': '1'}
+rc=0 model requests=2 session-start digest reached model=True
+state after=['.branch-outcome-index-ready', '.fm-lab-tmux-dir', '.guard-pass-checked', '.guard-watcher-stale-banner', '.home-input.json', '.home-summary-stage', '.inactive-outcome-reconcile', '.lock', '.pi-branch-extension-loaded', '.pi-turnend-extension-loaded', '.session-start-agents-baseline', '.session-start-complete', '.startup-network.delivered', '.startup-network.report', '.startup-network.status', '.startup-network.timings', '.trace-context-effective', '.wake-queue', 'extensions', 'guard-events.jsonl', 'home-summary.json', 't1.meta', 'terminal-outcomes']
+stdout tail: ok
+stderr tail: 

@@ -1,0 +1,21 @@
+opencode 1.19.6 installed into the disposable lab; local mock model
+=== opencode control env={}
+[opencode run, unlocked home] rc=0 model requests=3 session-start nudge reached model=True
+  state after= ['t1.meta']
+[opencode serve holding state/.lock] model requests=3 watcher state files=['.last-watcher-beat', '.watch-arm-output.vsybyl', '.watch-arm-output.vsybyl.progress', '.watch-cycle-exits.log', '.watch-deliveries.log', '.watcher-down']
+  state after= ['.heartbeat-streak', '.home-input.json', '.home-summary-stage', '.idle-reap-next', '.inactive-outcome-reconcile', '.last-check', '.last-heartbeat', '.last-watcher-beat', '.lavish-auto-retire-next', '.lock', '.lock-monitor', '.memory-alarmed', '.memory-calibration.json', '.memory-health-next', '.open-loops-resurfaced', '.open-loops-started', '.open-loops-surfaced', '.open-loops.lock', '.prelude-progress', '.secondmate-liveness-tick', '.seen-memory-health', '.typesafe-health-next', '.wake-queue', '.wake-queue.seq', '.watch-cycle-exits.log', '.watch-deliveries.log', '.watcher-down', 'github-accounting', 'home-summary.json', 'memory-readings.jsonl', 'open-loops.json', 't1.meta', 'terminal-outcomes']
+=== opencode nonsup env={'FM_NON_SUPERVISOR': '1'}
+[opencode run, unlocked home] rc=0 model requests=2 session-start nudge reached model=False
+  state after= ['t1.meta']
+[opencode serve holding state/.lock] model requests=2 watcher state files=[]
+  state after= ['.lock', 't1.meta']
+=== opencode bgcred env={'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab'}
+[opencode run, unlocked home] rc=0 model requests=2 session-start nudge reached model=False
+  state after= ['t1.meta']
+[opencode serve holding state/.lock] model requests=2 watcher state files=[]
+  state after= ['.lock', 't1.meta']
+=== opencode optin env={'FM_NON_SUPERVISOR': '1', 'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab', 'FM_SUPERVISOR': '1'}
+[opencode run, unlocked home] rc=0 model requests=3 session-start nudge reached model=True
+  state after= ['t1.meta']
+[opencode serve holding state/.lock] model requests=4 watcher state files=['.last-watcher-beat', '.watch-arm-output.myGEs5', '.watch-arm-output.myGEs5.progress', '.watch-cycle-exits.log', '.watch-deliveries.log', '.watch.lock', '.watch.lock.owner.0hfRCM', '.watcher-down']
+  state after= ['.heartbeat-streak', '.home-input.json', '.home-summary-stage', '.idle-reap-next', '.inactive-outcome-reconcile', '.last-check', '.last-heartbeat', '.last-watcher-beat', '.lavish-auto-retire-next', '.lock', '.lock-monitor', '.lock-monitor.hold.fRe5KB', '.memory-alarmed', '.memory-calibration.json', '.memory-health-next', '.open-loops-resurfaced', '.open-loops-started', '.open-loops-surfaced', '.open-loops.lock', '.secondmate-liveness-tick', '.seen-memory-health', '.typesafe-health-next', '.wake-queue', '.wake-queue.seq', '.watch-cycle-exits.log', '.watch-deliveries.log', '.watch.lock', '.watch.lock.owner.0hfRCM', '.watcher-down', '.watcher-down.lock.owner.dWgzYz', 'github-accounting', 'home-summary.json', 'memory-readings.jsonl', 'open-loops.json', 't1.meta', 'terminal-outcomes']

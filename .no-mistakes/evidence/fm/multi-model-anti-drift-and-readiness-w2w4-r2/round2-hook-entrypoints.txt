@@ -1,0 +1,27 @@
+Real hook entrypoints run directly against a disposable primary checkout + lab FM_HOME (one in-flight task).
+no markers                           | sessionstart-nudge    | rc=0 stdout=125B stderr=0B new_state_entries=0 []
+no markers                           | turnend-guard         | rc=2 stdout=0B stderr=927B new_state_entries=2 ['.turnend-claude-blocks', 'guard-events.jsonl']
+FM_NON_SUPERVISOR=1                  | sessionstart-nudge    | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+FM_NON_SUPERVISOR=1                  | turnend-guard         | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+FM_NON_SUPERVISOR=1                  | turnend-guard-cursor  | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+FM_NON_SUPERVISOR=1                  | claude-stop-autoarm   | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+FM_NON_SUPERVISOR=1                  | sessionstart-run      | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+CLAUDE_BG_SESSION_CREDENTIAL=env-x   | sessionstart-nudge    | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+CLAUDE_BG_SESSION_CREDENTIAL=env-x   | turnend-guard         | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+CLAUDE_BG_SESSION_CREDENTIAL=env-x   | turnend-guard-cursor  | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+CLAUDE_BG_SESSION_CREDENTIAL=env-x   | claude-stop-autoarm   | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+CLAUDE_BG_SESSION_CREDENTIAL=env-x   | sessionstart-run      | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+both markers + FM_SUPERVISOR=1       | sessionstart-nudge    | rc=0 stdout=125B stderr=0B new_state_entries=0 []
+both markers + FM_SUPERVISOR=1       | turnend-guard         | rc=2 stdout=0B stderr=927B new_state_entries=2 ['.turnend-claude-blocks', 'guard-events.jsonl']
+empty credential                     | sessionstart-nudge    | rc=0 stdout=125B stderr=0B new_state_entries=0 []
+empty credential                     | turnend-guard         | rc=2 stdout=0B stderr=927B new_state_entries=2 ['.turnend-claude-blocks', 'guard-events.jsonl']
+FM_NON_SUPERVISOR=0                  | sessionstart-nudge    | rc=0 stdout=125B stderr=0B new_state_entries=0 []
+FM_NON_SUPERVISOR=0                  | turnend-guard         | rc=2 stdout=0B stderr=927B new_state_entries=2 ['.turnend-claude-blocks', 'guard-events.jsonl']
+FM_NON_SUPERVISOR=1 FM_SUPERVISOR=0  | sessionstart-nudge    | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+FM_NON_SUPERVISOR=1 FM_SUPERVISOR=0  | turnend-guard         | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+FM_NON_SUPERVISOR=1 FM_SUPERVISOR=0  | turnend-guard-cursor  | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+FM_NON_SUPERVISOR=1 FM_SUPERVISOR=0  | claude-stop-autoarm   | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+FM_NON_SUPERVISOR=1 FM_SUPERVISOR=0  | sessionstart-run      | rc=0 stdout=0B stderr=0B new_state_entries=0 []
+FM_NON_SUPERVISOR=1, 8MB piped into fm-turnend-guard.sh --claude: producer rc=0 hook rc=0
+FM_NON_SUPERVISOR=1, 8MB piped into fm-turnend-guard-cursor.sh: producer rc=0 hook rc=0
+FM_NON_SUPERVISOR=1, 8MB piped into fm-claude-stop-autoarm.sh: producer rc=0 hook rc=0

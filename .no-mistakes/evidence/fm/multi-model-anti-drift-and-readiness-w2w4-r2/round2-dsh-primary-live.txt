@@ -1,0 +1,131 @@
+### fm-dsh-primary.sh launched with inherited {'FM_NON_SUPERVISOR': '1', 'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab', 'FM_SUPERVISOR': '1'}
+marker variables in the launched process tree (names/values of the lab markers only):
+  66199 /bin/sh /Users/charlesabrooker/tmp/fm-v2.d9TqTC/scripts/dsh-sup.sh | {}
+  66208 node /opt/homebrew/bin/dsh-tui --patch /Users/charlesabrooker/tmp/fm-v2.d9TqTC/dshrepo-sup | {'FM_DSH_HARNESS': 'dsh'}
+  66631 /opt/homebrew/Cellar/node/26.13.1_4/bin/node /Users/charlesabrooker/tmp/fm-v2.d9TqTC/dshre | {'FM_DSH_HARNESS': 'dsh'}
+  66679 node /opt/homebrew/bin/dsh --profile dsh-tui --patch /Users/charlesabrooker/tmp/fm-v2.d9Tq | {'FM_DSH_HARNESS': 'dsh'}
+mock model requests=3 digest reached model=True
+state/.lock=66679 .session-start-complete=True
+--- state/.dsh-primary-events.jsonl
+{"at":1796375816448,"pid":66679,"event":"startup","session":"d475ad23-b957-49e1-bdc1-aeb90a298c15"}
+{"at":1796375821175,"pid":66679,"event":"turnend-guard","code":2}
+{"at":1796375821667,"pid":66679,"event":"turn-end","seq":20}
+{"at":1796375822075,"pid":66679,"event":"watcher-ready","arm":74595}
+{"at":1796375822210,"pid":66679,"event":"turnend-guard","code":2}
+{"at":1796375822215,"pid":66679,"event":"turnend-guard","code":0}
+{"at":1796375838887,"pid":66679,"event":"watcher-close","code":0}
+{"at":1796375838938,"pid":66679,"event":"wake-delivery","rows":["1796375822\t1","1796375838\t2"]}
+{"at":1796375838940,"pid":66679,"event":"followup","kind":"watcher","id":"1543c572-fdae-4a1b-8a38-c553bfe4e70e"}
+{"at":1796375839187,"pid":66679,"event":"turn-end","seq":29}
+{"at":1796375839673,"pid":66679,"event":"turnend-guard","code":2}
+{"at":1796375839675,"pid":66679,"event":"followup","kind":"guard","id":"e5f3f59d-5667-44af-8fb2-f1189e3d0aec"}
+{"at":1796375839911,"pid":66679,"event":"turn-end","seq":38}
+{"at":1796375840297,"pid":66679,"event":"turnend-guard","code":2}
+
+--- pane (head)
+✦ dsh-TUI  v0.16.1
+                                            ██████ ██████ ██████ ██████ ██████ ██████ ██████ ██  ██
+                                            ██  ██ ██     ██     ██  ██ ██     ██     ██     ██ ██
+                                            ██  ██ █████  █████  ██████  █████ █████  █████  ███
+                        ▄▀▄       ▄         ██  ██ ██     ██     ██         ██ ██     ██     ██ ██
+                        ▀▀▀▀▄  ▄▄▀▀▀        ██████ ██████ ██████ ██     ██████ ██████ ██████ ██  ██
+        ▄▄▄▄▄▄▄▄▄       ▀▀▀▀▀▀▀▀▀▀▀▀
+      ▄▀▀▀▀▀▀▀▀▀▀▀▀▄▄     ▀▀▀▀▀▀▀▀▀         ██  ██   ████   ██████  ██  ██  ██████  ██████  ██████
+    ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄  ▄▀▀▀▀▀            ██  ██  ██  ██  ██  ██  ███ ██  ██      ██      ██
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀            ██████  ██████  ██████  ██ ███  █████    █████   █████
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀             ██  ██  ██  ██  ██ ██   ██  ██  ██          ██      ██
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀              ██  ██  ██  ██  ██  ██  ██  ██  ██████  ██████  ██████
+     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀               deepseek-v4-pro · High effort
+       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄              /Users/charlesabrooker/tmp/fm-v2.d9TqTC/dshrepo-sup
+          ▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀              Tip: Trajectory and /settings take the mouse: row clicks jump/edit, the wheel moves cursor or focus · /tips more ti…
+
+          Explore the uncharted!
+
+  ❯ ================================================================================
+    SESSION START - /Users/charlesabrooker/tmp/fm-v2.d9TqTC/dshrepo-sup
+    ================================================================================
+
+    LOCK
+    --------------------------------------------------------------------------------
+    lock acquired: harness pid 66679
+
+    HOME ROLE
+    --------------------------------------------------------------------------------
+    fm-role: user (default)
+
+    BOOTSTRAP
+    --------------------------------------------------------------------------------
+    error: bootstrap cannot access configured backlog data directory /Users/charlesabrooker/tmp/fm-v2.d9TqTC/dshrepo-sup/data (data directory cannot be
+    resolved: /Users/charlesabrooker/tmp/fm-v2.d9TqTC/dshrepo-sup/data)
+
+    WAKE QUEUE
+    --------------------------------------------------------------------------------
+    ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    ●  WATCHER DOWN - SUPERVISION IS OFF
+    ●  1 task(s) in flight, but no watcher has 
+
+### fm-dsh-primary.sh launched with inherited {'FM_NON_SUPERVISOR': '1', 'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab'}
+marker variables in the launched process tree (names/values of the lab markers only):
+  3359 /bin/sh /Users/charlesabrooker/tmp/fm-v2.d9TqTC/scripts/dsh-nosup.sh | {}
+  3373 node /opt/homebrew/bin/dsh-tui --patch /Users/charlesabrooker/tmp/fm-v2.d9TqTC/dshrepo-nos | {'FM_DSH_HARNESS': 'dsh'}
+  4700 /opt/homebrew/Cellar/node/26.13.1_4/bin/node /Users/charlesabrooker/tmp/fm-v2.d9TqTC/dshre | {'FM_DSH_HARNESS': 'dsh'}
+  4728 node /opt/homebrew/bin/dsh --profile dsh-tui --patch /Users/charlesabrooker/tmp/fm-v2.d9Tq | {'FM_DSH_HARNESS': 'dsh'}
+mock model requests=3 digest reached model=True
+state/.lock=4728 .session-start-complete=True
+--- state/.dsh-primary-events.jsonl
+{"at":1796375881184,"pid":4728,"event":"startup","session":"48254309-4690-44ef-8b99-7f43e94b95cb"}
+{"at":1796375886253,"pid":4728,"event":"turnend-guard","code":2}
+{"at":1796375886764,"pid":4728,"event":"turn-end","seq":20}
+{"at":1796375887541,"pid":4728,"event":"watcher-ready","arm":9538}
+{"at":1796375887554,"pid":4728,"event":"turnend-guard","code":2}
+{"at":1796375887827,"pid":4728,"event":"turnend-guard","code":0}
+{"at":1796375904840,"pid":4728,"event":"watcher-close","code":0}
+{"at":1796375904904,"pid":4728,"event":"wake-delivery","rows":["1796375888\t1","1796375904\t2"]}
+{"at":1796375904908,"pid":4728,"event":"followup","kind":"watcher","id":"e0c4825d-3dbb-47c9-9d79-e97b8df16c5d"}
+{"at":1796375905169,"pid":4728,"event":"turn-end","seq":29}
+{"at":1796375905722,"pid":4728,"event":"turnend-guard","code":2}
+{"at":1796375905724,"pid":4728,"event":"followup","kind":"guard","id":"e23ab80e-3045-41ca-8dbc-0c8aed872c1a"}
+{"at":1796375905959,"pid":4728,"event":"turn-end","seq":38}
+{"at":1796375906463,"pid":4728,"event":"turnend-guard","code":2}
+
+--- pane (head)
+✦ dsh-TUI  v0.16.1
+                                            ██████ ██████ ██████ ██████ ██████ ██████ ██████ ██  ██
+                                            ██  ██ ██     ██     ██  ██ ██     ██     ██     ██ ██
+                                            ██  ██ █████  █████  ██████  █████ █████  █████  ███
+                        ▄▀▄       ▄         ██  ██ ██     ██     ██         ██ ██     ██     ██ ██
+                        ▀▀▀▀▄  ▄▄▀▀▀        ██████ ██████ ██████ ██     ██████ ██████ ██████ ██  ██
+        ▄▄▄▄▄▄▄▄▄       ▀▀▀▀▀▀▀▀▀▀▀▀
+      ▄▀▀▀▀▀▀▀▀▀▀▀▀▄▄     ▀▀▀▀▀▀▀▀▀         ██  ██   ████   ██████  ██  ██  ██████  ██████  ██████
+    ▄▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄  ▄▀▀▀▀▀            ██  ██  ██  ██  ██  ██  ███ ██  ██      ██      ██
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀            ██████  ██████  ██████  ██ ███  █████    █████   █████
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀             ██  ██  ██  ██  ██ ██   ██  ██  ██          ██      ██
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀              ██  ██  ██  ██  ██  ██  ██  ██  ██████  ██████  ██████
+     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀               deepseek-v4-pro · High effort
+       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▄              /Users/charlesabrooker/tmp/fm-v2.d9TqTC/dshrepo-nosup
+          ▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀              Tip: /provider adds, edits or deletes model providers interactively · /tips more tips
+
+          Explore the uncharted!
+
+  ❯ ================================================================================
+    SESSION START - /Users/charlesabrooker/tmp/fm-v2.d9TqTC/dshrepo-nosup
+    ================================================================================
+
+    LOCK
+    --------------------------------------------------------------------------------
+    lock acquired: harness pid 4728
+
+    HOME ROLE
+    --------------------------------------------------------------------------------
+    fm-role: user (default)
+
+    BOOTSTRAP
+    --------------------------------------------------------------------------------
+    error: bootstrap cannot access configured backlog data directory /Users/charlesabrooker/tmp/fm-v2.d9TqTC/dshrepo-nosup/data (data directory cannot be
+    resolved: /Users/charlesabrooker/tmp/fm-v2.d9TqTC/dshrepo-nosup/data)
+
+    WAKE QUEUE
+    --------------------------------------------------------------------------------
+    ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    ●  WATCHER DOWN - SUPERVISION IS OFF
+    ●  1 task(s) in flight, but no watcher has a fresh beacon (last bea

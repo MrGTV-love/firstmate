@@ -1,0 +1,19 @@
+=== bgnonsup claude --bg launch env={'FM_NON_SUPERVISOR': '1'}
+launch rc=0 backgrounded · 8ba43796
+  claude agents             list sessions
+  claude attach 8ba43796    open in this terminal
+  claude logs 8ba43796      show recent output
+  claude stop 8ba43796      stop this session
+Starting background service…
+job state: [{"state": "working", "detail": "ok", "needs": null}]
+job providerEnv CLAUDE_BG_SESSION_CREDENTIAL set: [True]
+bg worker processes carrying CLAUDE_BG_SESSION_CREDENTIAL: []
+model requests=3 session-start digest reached model=False supervision wake/guard text reached model=False
+hook env (names only):
+SessionStart CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=present FM_SUPERVISOR=absent CLAUDE_JOB_DIR=present 
+Stop CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=present FM_SUPERVISOR=absent CLAUDE_JOB_DIR=present
+state/.lock=None
+state before=['.fm-lab-tmux-dir', 't1.meta']
+state after (2 entries)=['.fm-lab-tmux-dir', 't1.meta']
+daemon stop: stopped (ended 2 background sessions)
+note: the next `claude agents` or `claude --bg` will start a new one

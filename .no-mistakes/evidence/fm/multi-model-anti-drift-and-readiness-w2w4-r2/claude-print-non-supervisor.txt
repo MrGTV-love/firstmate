@@ -1,0 +1,12 @@
+=== nonsup env={'FM_NON_SUPERVISOR': '1'}
+claude rc: 0 | model requests: 1
+digest (SESSION START -) in model context: False
+turn-end guard text fed back to model: False
+  hook ('SessionStart', 0, 0, '')
+  hook ('UserPromptSubmit', 0, 0, '')
+  hook ('UserPromptSubmit', 0, 0, '')
+  hook ('Stop', 0, 0, '')
+  hook ('Stop', 0, 0, '')
+  hook ('Stop', 0, 0, '')
+state before: ['.fm-lab-tmux-dir', 't1.meta']
+state after : ['.fm-lab-tmux-dir', 't1.meta']

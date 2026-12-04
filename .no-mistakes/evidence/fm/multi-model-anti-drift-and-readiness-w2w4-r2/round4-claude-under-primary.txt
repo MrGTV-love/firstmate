@@ -1,0 +1,113 @@
+Real claude 2.1.336 primary (local mock model) holding state/.lock; nested real 'claude -p' children launched from the primary's Bash tool.
+
+######## child: marked (FM_NON_SUPERVISOR=1)
+fm-session-start rc=0
+fm-lock rc=1
+fm-lock.sh: error: a non-supervisor session cannot take the session lock; operate read-only
+--- primary state before child
+lock=85279
+hold=tok-marked
+mirror:
+{"seq":1,"epoch":1796382889,"key":"85279:30596049:2352548529","id":"f460355d-09c5-4c28-a24f-a4cbbd88374a","tag":"captain","text":"FMLAB-RUN[bash /private/tmp/fm-r4.MsDO4Q/tools/nested.sh]"}
+--- primary state after child
+lock=85279
+hold=tok-marked
+mirror:
+{"seq":1,"epoch":1796382889,"key":"85279:30596049:2352548529","id":"f460355d-09c5-4c28-a24f-a4cbbd88374a","tag":"captain","text":"FMLAB-RUN[bash /private/tmp/fm-r4.MsDO4Q/tools/nested.sh]"}
+--- child's direct bin/fm-session-start.sh (LOCK section)
+
+================================================================================
+SESSION START - /private/tmp/fm-r4.MsDO4Q/nested
+================================================================================
+
+LOCK
+--------------------------------------------------------------------------------
+error: a non-supervisor session cannot take the session lock; operate read-only
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  READ-ONLY SESSION - FLEET LOCK OWNERSHIP WAS NOT VERIFIED
+●  error: a non-supervisor session cannot take the session lock; operate read-only
+●  Skipping every mutating step: stale Herdr child cleanup,
+●  secondmate convergence, secondmate liveness, pending remote handoff retry,
+●  X-mode artifacts, fleet sync, and wake-queue drain. Detect-only bootstrap
+●  diagnostics and the rest of this read-only-safe digest still ran below.
+●  Operate read-only until this resolves - do not spawn, steer, merge, or
+●  otherwise mutate fleet state from this session.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+HOME ROLE
+
+######## child: control (no marker)
+fm-session-start rc=0
+fm-lock rc=1
+fm-lock.sh: error: another live firstmate session holds the lock (pid 85279, session 15bc3ee7-75e9-495c-b04a-55fd61d78e7c); operate read-only until resolved
+--- primary state before child
+lock=85279
+hold=tok-control
+mirror:
+{"seq":1,"epoch":1796382889,"key":"85279:30596049:2352548529","id":"f460355d-09c5-4c28-a24f-a4cbbd88374a","tag":"captain","text":"FMLAB-RUN[bash /private/tmp/fm-r4.MsDO4Q/tools/nested.sh]"}
+--- primary state after child
+lock=85279
+hold=tok-control
+mirror:
+{"seq":1,"epoch":1796382889,"key":"85279:30596049:2352548529","id":"f460355d-09c5-4c28-a24f-a4cbbd88374a","tag":"captain","text":"FMLAB-RUN[bash /private/tmp/fm-r4.MsDO4Q/tools/nested.sh]"}
+--- child's direct bin/fm-session-start.sh (LOCK section)
+
+================================================================================
+SESSION START - /private/tmp/fm-r4.MsDO4Q/nested
+================================================================================
+
+LOCK
+--------------------------------------------------------------------------------
+error: another live firstmate session holds the lock (pid 85279, session 15bc3ee7-75e9-495c-b04a-55fd61d78e7c); operate read-only until resolved
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  READ-ONLY SESSION - FLEET LOCK OWNERSHIP WAS NOT VERIFIED
+●  error: another live firstmate session holds the lock (pid 85279, session 15bc3ee7-75e9-495c-b04a-55fd61d78e7c); operate read-only until resolved
+●  Skipping every mutating step: stale Herdr child cleanup,
+●  secondmate convergence, secondmate liveness, pending remote handoff retry,
+●  X-mode artifacts, fleet sync, and wake-queue drain. Detect-only bootstrap
+●  diagnostics and the rest of this read-only-safe digest still ran below.
+●  Operate read-only until this resolves - do not spawn, steer, merge, or
+●  otherwise mutate fleet state from this session.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+HOME ROLE
+
+Marked child model requests carried SessionStart hook output: no. Unmarked child: yes.
+
+=== Hook entrypoints run from inside the lock-owning primary's Bash tool (same lock ancestry and session env as the primary)
+######## nonsupervisor (FM_NON_SUPERVISOR=1)
+mirror(prompt) rc=0
+mirror(stop) rc=0
+mirror lines added:
+hold after release hook: tok-nonsupervisor
+posttool-check stdout: []
+error: a non-supervisor session cannot take the session lock; operate read-only
+fm-lock rc=1 lock=73959
+######## bgcredential (CLAUDE_BG_SESSION_CREDENTIAL=env-lab)
+mirror(prompt) rc=0
+mirror(stop) rc=0
+mirror lines added:
+hold after release hook: tok-bgcredential
+posttool-check stdout: []
+error: a non-supervisor session cannot take the session lock; operate read-only
+fm-lock rc=1 lock=73959
+######## optin (FM_NON_SUPERVISOR=1 FM_SUPERVISOR=1)
+mirror(prompt) rc=0
+mirror(stop) rc=0
+mirror lines added:
+{"seq":2,"epoch":1796382979,"key":"73959:3399432152:1211210981","id":"p-optin","tag":"captain","text":"CHILD PROMPT optin"}
+{"seq":3,"epoch":1796382980,"key":"73959:3399432152:1211210981","id":"s-optin","tag":"main","text":"CHILD ANSWER optin"}
+hold after release hook: RELEASED
+posttool-check stdout: [{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"A captured Lavish result is waiting:]
+lock acquired: harness pid 73959
+fm-lock rc=0 lock=73959
+######## unmarked (FM_LAB_UNMARKED=1)
+mirror(prompt) rc=0
+mirror(stop) rc=0
+mirror lines added:
+{"seq":4,"epoch":1796382981,"key":"73959:3399432152:1211210981","id":"p-unmarked","tag":"captain","text":"CHILD PROMPT unmarked"}
+{"seq":5,"epoch":1796382981,"key":"73959:3399432152:1211210981","id":"s-unmarked","tag":"main","text":"CHILD ANSWER unmarked"}
+hold after release hook: RELEASED
+posttool-check stdout: [{"hookSpecificOutput":{"additionalContext":"A captured Lavish result is waiting: lavish-labunmarked 1. Run `FM]
+lock acquired: harness pid 73959
+fm-lock rc=0 lock=73959

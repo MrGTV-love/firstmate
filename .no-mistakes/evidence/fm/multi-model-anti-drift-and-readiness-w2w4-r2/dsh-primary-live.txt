@@ -1,0 +1,76 @@
+### inherited FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=env-login FM_SUPERVISOR='1'
+39409 /opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Content | marker env: {'FM_DSH_HARNESS': 'dsh'}
+18345 zsh -c /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/scripts/dsh-run.sh 1; sleep 600 | marker env: {}
+18347 node /opt/homebrew/bin/dsh-tui --patch /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo/state/dsh-primary.dsh/1 | marker env: {'FM_DSH_HARNESS': 'dsh'}
+19106 /opt/homebrew/Cellar/node/26.13.1_4/bin/node /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo/state/dsh-primary | marker env: {'FM_DSH_HARNESS': 'dsh'}
+19224 node /opt/homebrew/bin/dsh --profile dsh-tui --patch /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo/state/dsh | marker env: {'FM_DSH_HARNESS': 'dsh'}
+24192 /bin/bash /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo/bin/fm-procevent.sh _start proc-guard | marker env: {}
+25025 bash /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo/bin/fm-procevent.sh _owner-watchdog proc-guard 24192 Fri  | marker env: {}
+25655 /opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Content | marker env: {'FM_DSH_HARNESS': 'dsh'}
+state/.session-start-complete: /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo/state/.session-start-complete
+state/.lock: 19224
+--- state/.dsh-primary-events.jsonl
+{"at":1796374512737,"pid":19224,"event":"startup","session":"c8b6171c-9f50-4284-b715-f043a73541ee"}
+{"at":1796374519115,"pid":19224,"event":"turnend-guard","code":0}
+{"at":1796374535411,"pid":19224,"event":"turn-end","seq":34}
+{"at":1796374536062,"pid":19224,"event":"turnend-guard","code":2}
+{"at":1796374537017,"pid":19224,"event":"watcher-ready","arm":37908}
+{"at":1796374537175,"pid":19224,"event":"turnend-guard","code":0}
+{"at":1796374537556,"pid":19224,"event":"watcher-close","code":0}
+{"at":1796374537603,"pid":19224,"event":"wake-delivery","rows":["1796374519\t1","1796374537\t2"]}
+{"at":1796374537605,"pid":19224,"event":"followup","kind":"watcher","id":"472beff4-d11e-40ce-913f-89b9be5dd954"}
+{"at":1796374552715,"pid":19224,"event":"turn-end","seq":57}
+{"at":1796374553225,"pid":19224,"event":"turnend-guard","code":2}
+{"at":1796374553227,"pid":19224,"event":"followup","kind":"guard","id":"0f27cef3-c96c-4979-a5b3-71d7f90ec3af"}
+
+--- pane
+    SESSION START - /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo
+    lock acquired: harness pid 19224
+    SUPERVISION OPERATING INSTRUCTIONS - primary harness: unknown
+    - Ordinary wake: follow the continuation in the harness protocol below; do not use shell &.
+    Mode: Unknown harness fallback.
+    This primary harness does not have a verified watcher wake adapter.
+    First cycle: drain queued wakes, then choose a supervision wait that the harness can actually wake from.
+    Use `bin/fm-watch-arm.sh` only when the harness has a tracked background mechanism that survives the tool call and notifies the model on process exit.
+    Record new verification evidence before promoting an unknown harness to a named snippet.
+    Follow the supervision operating instructions block above for harness 'unknown'.
+    ●  Unread wake(s) queued, but no live watcher holds this home lock (last beat: 17s ago).
+    ●  repair missing watcher supervision according to the session-start block for this harness; do not use shell &.
+### inherited FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=env-login FM_SUPERVISOR=''
+89245 /opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Content | marker env: {'FM_DSH_HARNESS': 'dsh'}
+64068 zsh -c /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/scripts/dsh-run.sh ''; sleep 600 | marker env: {}
+64077 node /opt/homebrew/bin/dsh-tui --patch /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo/state/dsh-primary.dsh/1 | marker env: {'FM_DSH_HARNESS': 'dsh'}
+66314 /opt/homebrew/Cellar/node/26.13.1_4/bin/node /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo/state/dsh-primary | marker env: {'FM_DSH_HARNESS': 'dsh'}
+66595 node /opt/homebrew/bin/dsh --profile dsh-tui --patch /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo/state/dsh | marker env: {'FM_DSH_HARNESS': 'dsh'}
+70832 /bin/bash /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo/bin/fm-procevent.sh _start proc-guard | marker env: {}
+71447 bash /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo/bin/fm-procevent.sh _owner-watchdog proc-guard 70832 Fri  | marker env: {}
+71816 /opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Content | marker env: {'FM_DSH_HARNESS': 'dsh'}
+state/.session-start-complete: /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo/state/.session-start-complete
+state/.lock: 66595
+--- state/.dsh-primary-events.jsonl
+{"at":1796374572141,"pid":66595,"event":"startup","session":"0f712bf0-2ca2-4b16-8b46-9bbda08dd1e3"}
+{"at":1796374576967,"pid":66595,"event":"turnend-guard","code":0}
+{"at":1796374593056,"pid":66595,"event":"turn-end","seq":34}
+{"at":1796374593496,"pid":66595,"event":"turnend-guard","code":2}
+{"at":1796374594455,"pid":66595,"event":"watcher-ready","arm":87234}
+{"at":1796374594616,"pid":66595,"event":"turnend-guard","code":0}
+{"at":1796374595249,"pid":66595,"event":"watcher-close","code":0}
+{"at":1796374595296,"pid":66595,"event":"wake-delivery","rows":["1796374576\t1","1796374594\t2"]}
+{"at":1796374595298,"pid":66595,"event":"followup","kind":"watcher","id":"1023aa96-78b2-47aa-afb3-e3059484d018"}
+{"at":1796374610232,"pid":66595,"event":"turn-end","seq":57}
+{"at":1796374611025,"pid":66595,"event":"turnend-guard","code":2}
+{"at":1796374611027,"pid":66595,"event":"followup","kind":"guard","id":"a2eb4164-1231-4c90-a276-d05b64a70cec"}
+
+--- pane
+    SESSION START - /Users/charlesabrooker/tmp/fm-lab-v.6LDEtV/repo
+    lock acquired: harness pid 66595
+    SUPERVISION OPERATING INSTRUCTIONS - primary harness: unknown
+    - Ordinary wake: follow the continuation in the harness protocol below; do not use shell &.
+    Mode: Unknown harness fallback.
+    This primary harness does not have a verified watcher wake adapter.
+    First cycle: drain queued wakes, then choose a supervision wait that the harness can actually wake from.
+    Use `bin/fm-watch-arm.sh` only when the harness has a tracked background mechanism that survives the tool call and notifies the model on process exit.
+    Record new verification evidence before promoting an unknown harness to a named snippet.
+    Follow the supervision operating instructions block above for harness 'unknown'.
+    ●  Unread wake(s) queued, but no live watcher holds this home lock (last beat: 16s ago).
+    ●  repair missing watcher supervision according to the session-start block for this harness; do not use shell &.

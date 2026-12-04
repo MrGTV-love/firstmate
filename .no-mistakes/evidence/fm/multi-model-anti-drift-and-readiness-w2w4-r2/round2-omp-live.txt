@@ -1,0 +1,24 @@
+Real omp sessions in a disposable primary checkout + lab FM_HOME, isolated agent dir, local mock model.
+=== omp control env={}
+rc=0 model requests=40 session-start digest reached model=True
+state after=['.fm-lab-tmux-dir', '.guard-pass-checked', '.guard-watcher-stale-banner', '.home-input.json', '.home-summary-stage', '.inactive-outcome-reconcile', '.lock', '.omp-live-model', '.omp-turnend-extension-loaded', '.omp-watch-extension-loaded', '.session-start-agents-baseline', '.session-start-complete', '.startup-network.delivered', '.startup-network.report', '.startup-network.status', '.startup-network.timings', '.trace-context-effective', '.wake-queue', 'extensions', 'guard-events.jsonl', 'home-summary.json', 't1.meta', 'terminal-outcomes']
+stdout tail: ok
+stderr tail: Working...
+
+=== omp nonsup env={'FM_NON_SUPERVISOR': '1'}
+rc=0 model requests=9 session-start digest reached model=False
+state after=['.fm-lab-tmux-dir', 't1.meta']
+stdout tail: ok
+stderr tail: Working...
+
+=== omp bgcred env={'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab'}
+rc=0 model requests=9 session-start digest reached model=False
+state after=['.fm-lab-tmux-dir', 't1.meta']
+stdout tail: ok
+stderr tail: Working...
+
+=== omp optin env={'FM_NON_SUPERVISOR': '1', 'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab', 'FM_SUPERVISOR': '1'}
+rc=0 model requests=40 session-start digest reached model=True
+state after=['.fm-lab-tmux-dir', '.guard-pass-checked', '.guard-watcher-stale-banner', '.home-input.json', '.home-summary-stage', '.inactive-outcome-reconcile', '.lock', '.omp-live-model', '.omp-turnend-extension-loaded', '.omp-watch-extension-loaded', '.session-start-agents-baseline', '.session-start-complete', '.startup-network.delivered', '.startup-network.report', '.startup-network.status', '.startup-network.timings', '.trace-context-effective', '.wake-queue', 'extensions', 'guard-events.jsonl', 'home-summary.json', 't1.meta', 'terminal-outcomes']
+stdout tail: ok
+stderr tail: Working...

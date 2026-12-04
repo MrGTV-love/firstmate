@@ -1,0 +1,28 @@
+=== omp control env={}
+rc=0 model requests=43 session-start digest reached model=True
+state/.lock=True new state entries=23: ['.guard-pass-checked', '.guard-watcher-stale-banner', '.home-input.json', '.home-summary-stage', '.inactive-outcome-reconcile', '.lock', '.omp-live-model', '.omp-turnend-extension-loaded', '.omp-watch-extension-loaded', '.session-start-agents-baseline', '.session-start-complete', '.startup-network.report', '.startup-network.status', '.startup-network.timings', '.trace-context-effective', '.wake-queue', '.wake-queue.seq', '.watcher-down', 'extensions', 'guard-events.jsonl', 'home-summary.json', 'procevent', 'terminal-outcomes']
+stdout tail: ok
+stderr tail: Working...
+=== omp nonsup env={'FM_NON_SUPERVISOR': '1'}
+rc=0 model requests=42 session-start digest reached model=False
+state/.lock=False new state entries=0: []
+stdout tail: ok
+stderr tail: Working...
+=== omp bgcred env={'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab'}
+rc=0 model requests=42 session-start digest reached model=False
+state/.lock=False new state entries=0: []
+stdout tail: ok
+stderr tail: Working...
+=== omp optin env={'FM_NON_SUPERVISOR': '1', 'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab', 'FM_SUPERVISOR': '1'}
+rc=0 model requests=43 session-start digest reached model=True
+state/.lock=True new state entries=23: ['.guard-pass-checked', '.guard-watcher-stale-banner', '.home-input.json', '.home-summary-stage', '.inactive-outcome-reconcile', '.lock', '.omp-live-model', '.omp-turnend-extension-loaded', '.omp-watch-extension-loaded', '.session-start-agents-baseline', '.session-start-complete', '.startup-network.report', '.startup-network.status', '.startup-network.timings', '.trace-context-effective', '.wake-queue', '.wake-queue.seq', '.watcher-down', 'extensions', 'guard-events.jsonl', 'home-summary.json', 'procevent', 'terminal-outcomes']
+stdout tail: ok
+stderr tail: Working...
+=== real omp in a local secondmate home, env={'FM_NON_SUPERVISOR': '1'}
+rc=0 digest reached model=False
+parent proof: {"version":1,"spawn_gen":"lab-gen","pid":24036,"task_session_file":"/private/tmp/fm-r4.MsDO4Q/userhome-sm-nonsup/.omp/agent/sessions/--private-tmp-fm-r4.MsDO4Q-sm-nonsup--/2026-12-04T11-19-08-520Z_01a240c7-89e8-715e-a1ba-584afcc1db68.jsonl","current_session_file":""}
+secondmate home state/ = []
+=== real omp in a local secondmate home, env={'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab'}
+rc=0 digest reached model=False
+parent proof: {"version":1,"spawn_gen":"lab-gen","pid":26020,"task_session_file":"/private/tmp/fm-r4.MsDO4Q/userhome-sm-bgcred/.omp/agent/sessions/--private-tmp-fm-r4.MsDO4Q-sm-bgcred--/2026-12-04T11-19-11-708Z_01a240c7-965c-7215-b3b3-679f7e1b4829.jsonl","current_session_file":""}
+secondmate home state/ = []

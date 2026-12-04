@@ -1,0 +1,9 @@
+=== nonsup claude -p launch env={'FM_NON_SUPERVISOR': '1'}
+rc=0 stdout=ok stderr=
+model requests=1 session-start digest reached model=False supervision wake/guard text reached model=False
+hook env (names only):
+SessionStart CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=present FM_SUPERVISOR=absent CLAUDE_JOB_DIR=absent 
+Stop CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=present FM_SUPERVISOR=absent CLAUDE_JOB_DIR=absent
+state/.lock=None
+state before=['.fm-lab-tmux-dir', 't1.meta']
+state after (2 entries)=['.fm-lab-tmux-dir', 't1.meta']

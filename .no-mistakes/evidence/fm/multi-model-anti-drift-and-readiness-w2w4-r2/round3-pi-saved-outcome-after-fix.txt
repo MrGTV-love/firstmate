@@ -1,0 +1,49 @@
+=== after-fix: pi TUI reopening a saved transcript, FM_NON_SUPERVISOR=1
+captain outcome rendered=True merge note rendered=True
+home state after=['t1.meta']
+--- pane
+
+ ▀▀█  v1.0.2
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+
+[Context]
+  AGENTS.md
+
+[Skills]
+  afk, agent-skill-trigger-index, ahoy, ask-user-authority, away-quiet-supervision, backlog-maintenance, bearings,
+bootstrap-diagnostics, captain-facing-wording, captain-hold-lifecycle, check-result-handling, crew-brief-authoring,
+decision-hold-lifecycle, diagnostic-reasoning, dispatch-profile-intake, firstmate-codexapp, firstmate-coding-guidelines,
+firstmate-orca, firstmate-self-repo, fmx-respond, harness-adapters, hyper-jev, knowledge-routing, operational-home-layout,
+process-event-sources, project-management, quiet, quota-array-dispatch, scout-completion, secondmate-provisioning,
+session-start-recovery, ship-landing, stow, stuck-crewmate-recovery, task-delivery, updatefirstmate, validation-supervision,
+worker-steering
+
+[Extensions]
+  fm-branch-supervision.ts, fm-calm.ts, fm-primary-pi-watch.ts, fm-primary-turnend-guard.ts
+
+
+ Warning: fd not found. Offline mode enabled, skipping download.
+ Warning: ripgrep not found. Offline mode enabled, skipping download.
+
+
+ say ok
+
+
+ ok
+
+ ⚓ [seq 7] task-x1: SAVED CAPTAIN OUTCOME: PR 9 needs your merge word
+
+ SAVED MERGE NOTE: crew task-x1 finished
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/fm-r3.6Jhk0T/repo (main)
+↑1 ↓1 0.0%/128k (auto)                                                                                                   lab-model

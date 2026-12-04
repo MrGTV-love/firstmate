@@ -1,0 +1,8 @@
+=== real omp in a local secondmate home, env={'FM_NON_SUPERVISOR': '1'}
+rc=0 omp pid=12490 model requests=41 digest reached model=False
+parent proof: {"version":1,"spawn_gen":"lab-gen","pid":12490,"task_session_file":"/private/tmp/fm-r3b.u7PMvN/u-nonsup/.omp/agent/sessions/-tmp-sm-nonsup/2026-12-04T10-21-24-389Z_01a24092-ae25-7065-aa2e-26f129553133.jsonl","current_session_file":""}
+secondmate home state/ = []
+=== real omp in a local secondmate home, env={'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab'}
+rc=0 omp pid=13598 model requests=22 digest reached model=False
+parent proof: {"version":1,"spawn_gen":"lab-gen","pid":13598,"task_session_file":"/private/tmp/fm-r3b.u7PMvN/u-bgcred/.omp/agent/sessions/-tmp-sm-bgcred/2026-12-04T10-21-25-907Z_01a24092-b413-772f-bb8a-90b6ce11396b.jsonl","current_session_file":""}
+secondmate home state/ = []

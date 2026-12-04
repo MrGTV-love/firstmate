@@ -1,0 +1,37 @@
+Real 'claude --bg' (Claude Code 2.1.336) in a disposable primary checkout + lab FM_HOME, isolated CLAUDE_CONFIG_DIR, local mock model API, repository's own .claude/settings.json hooks (plus an env-name probe hook).
+Only environment variable NAMES are recorded.
+
+process 43673 env names: ['CLAUDE_BG_BACKEND', 'CLAUDE_BG_CRASH_UPLOAD_JUDGED', 'CLAUDE_BG_GATEWAY_ROUTED', 'CLAUDE_BG_RENDEZVOUS_SOCK', 'CLAUDE_BG_SESSION_CREDENTIAL', 'CLAUDE_BG_SOCKET_TOKENS_PATH', 'CLAUDE_BG_SOURCE', 'CLAUDE_CODE_SESSION_KIND', 'CLAUDE_JOB_DIR', 'FM_HOME']
+process 43649 env names: ['CLAUDE_BG_BACKEND', 'CLAUDE_BG_CRASH_UPLOAD_JUDGED', 'CLAUDE_BG_GATEWAY_ROUTED', 'CLAUDE_BG_RENDEZVOUS_SOCK', 'CLAUDE_BG_SESSION_CREDENTIAL', 'CLAUDE_BG_SOCKET_TOKENS_PATH', 'CLAUDE_BG_SOURCE', 'CLAUDE_BG_TCC_DISCLAIMED', 'CLAUDE_CODE_SESSION_KIND', 'CLAUDE_JOB_DIR', 'FM_HOME']
+process 43604 env names: ['FM_HOME']
+--- probe
+SessionStart CLAUDE_BG_SESSION_CREDENTIAL ABSENT
+SessionStart FM_NON_SUPERVISOR ABSENT
+SessionStart FM_SUPERVISOR ABSENT
+SessionStart CLAUDE_PROJECT_DIR present len=18 vallen=      47
+SessionStart CONTROL_MARKER ABSENT
+CLAUDECODE CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_HOST_SHORT_TEMP_DIRS CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR CLAUDE_ENV_FILE CLAUDE_JOB_DIR CLAUDE_PID CLAUDE_PROJECT_DIR FM_HOME 
+Stop CLAUDE_BG_SESSION_CREDENTIAL ABSENT
+Stop FM_NON_SUPERVISOR ABSENT
+Stop FM_SUPERVISOR ABSENT
+Stop CLAUDE_PROJECT_DIR present len=18 vallen=      47
+Stop CONTROL_MARKER ABSENT
+CLAUDECODE CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_HOST_SHORT_TEMP_DIRS CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR CLAUDE_JOB_DIR CLAUDE_PID CLAUDE_PROJECT_DIR FM_HOME 
+Stop CLAUDE_BG_SESSION_CREDENTIAL ABSENT
+Stop FM_NON_SUPERVISOR ABSENT
+Stop FM_SUPERVISOR ABSENT
+Stop CLAUDE_PROJECT_DIR present len=18 vallen=      47
+Stop CONTROL_MARKER ABSENT
+CLAUDECODE CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_HOST_SHORT_TEMP_DIRS CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR CLAUDE_JOB_DIR CLAUDE_PID CLAUDE_PROJECT_DIR FM_HOME 
+Stop CLAUDE_BG_SESSION_CREDENTIAL ABSENT
+Stop FM_NON_SUPERVISOR ABSENT
+Stop FM_SUPERVISOR ABSENT
+Stop CLAUDE_PROJECT_DIR present len=18 vallen=      47
+Stop CONTROL_MARKER ABSENT
+CLAUDECODE CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_HOST_SHORT_TEMP_DIRS CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR CLAUDE_JOB_DIR CLAUDE_PID CLAUDE_PROJECT_DIR FM_HOME 
+
+model requests 9 digest in context: True
+state: ['.claude-autoarm-epoch', '.claude-autoarm-output.9FOvkb', '.fm-lab-tmux-dir', '.guard-pass-checked', '.guard-watcher-stale-banner', '.heartbeat-streak', '.home-input.json', '.home-summary-stage', '.host-mirror.jsonl', '.idle-reap-next', '.inactive-outcome-reconcile', '.last-heartbeat', '.last-watcher-beat', '.lavish-auto-retire-next', '.lock', '.lock-monitor', '.lock-session', '.memory-alarmed', '.memory-calibration.json', '.memory-health-next', '.open-loops-started', '.open-loops.lock', '.prelude-progress', '.secondmate-liveness-tick', '.seen-memory-health', '.session-start-agents-baseline', '.session-start-complete', '.startup-network.report', '.startup-network.status', '.startup-network.timings', '.supervision-host', '.supervision-host-arm.XX9QSm', '.supervision-host.log', '.trace-context-effective', '.typesafe-health-next', '.wake-queue', '.wake-queue.seq', '.watch-arm-output.EdIuzv', '.watch-arm-output.EdIuzv.progress', '.watch-cycle-exits.log', '.watch-deliveries.log', '.watcher-down', 'guard-events.jsonl', 'home-summary.json', 'memory-readings.jsonl', 'open-loops.json', 't1.meta', 'terminal-outcomes']
+daemon stop stopped (ended 2 background sessions)
+note: the next `claude agents` or `claude --bg` will start a new one
+ 

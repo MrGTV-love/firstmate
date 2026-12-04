@@ -1,0 +1,35 @@
+## Zhipu/GLM readers (real review + verify) over an anthropic ship author
+zai/glm-5.4                  rc=0 ok reader_family=zhipu author_groups={'ship': ['anthropic']}
+ZAI/GLM-5.4                  rc=0 ok reader_family=zhipu author_groups={'ship': ['anthropic']}
+z-ai/glm-5.4                 rc=0 ok reader_family=zhipu author_groups={'ship': ['anthropic']}
+zhipu/glm-4.5                rc=0 ok reader_family=zhipu author_groups={'ship': ['anthropic']}
+zhipuai/glm-5.4              rc=0 ok reader_family=zhipu author_groups={'ship': ['anthropic']}
+glm-5.4                      rc=0 ok reader_family=zhipu author_groups={'ship': ['anthropic']}
+openrouter/z-ai/glm-4.6      rc=0 ok reader_family=zhipu author_groups={'ship': ['anthropic']}
+GLM author, GLM reader       rc=1 uncovered commit group ship, family zhipu; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set it
+GLM author, anthropic reader rc=0 ok reader_family=anthropic author_groups={'ship': ['zhipu']}
+## must fail closed as unknown (as reader, and as ship author via plan)
+'zhipu'                              author family=unknown   reader: rc=1 model family unknown for newest reader zhipu; uncovered commit group s
+'zai'                                author family=unknown   reader: rc=1 model family unknown for newest reader zai; uncovered commit group shi
+'z-ai'                               author family=unknown   reader: rc=1 model family unknown for newest reader z-ai; uncovered commit group sh
+'zhipuai'                            author family=unknown   reader: rc=1 model family unknown for newest reader zhipuai; uncovered commit group
+'ZAI'                                author family=unknown   reader: rc=1 model family unknown for newest reader ZAI; uncovered commit group shi
+'zai/'                               author family=unknown   reader: rc=1 model family unknown for newest reader zai/; uncovered commit group sh
+'zai/gpt-5'                          author family=unknown   reader: rc=1 model family unknown for newest reader zai/gpt-5; uncovered commit gro
+'z-ai/claude-sonnet-4'               author family=unknown   reader: rc=1 model family unknown for newest reader z-ai/claude-sonnet-4; uncovered
+'zhipu/gemini-3'                     author family=unknown   reader: rc=1 model family unknown for newest reader zhipu/gemini-3; uncovered commi
+'zhipuai/o3'                         author family=unknown   reader: rc=1 model family unknown for newest reader zhipuai/o3; uncovered commit gr
+'ZhiPu/GPT-5'                        author family=unknown   reader: rc=1 model family unknown for newest reader ZhiPu/GPT-5; uncovered commit g
+'z-ai/mystery-1'                     author family=unknown   reader: rc=1 model family unknown for newest reader z-ai/mystery-1; uncovered commi
+'zai/glm-5.4\u017f'                  author family=unknown   reader: rc=1 model family unknown for newest reader zai/glm-5.4ſ; uncovered commit 
+'z\xe4i/glm-5.4'                     author family=unknown   reader: rc=1 model family unknown for newest reader zäi/glm-5.4; uncovered commit g
+'glm-5.4\xe9'                        author family=unknown   reader: rc=1 model family unknown for newest reader glm-5.4é; uncovered commit grou
+'zai/glm-5.4\u200b'                  author family=unknown   reader: rc=1 model family unknown for newest reader zai/glm-5.4​; uncovered commit 
+'zai/gpt-5/glm-'                     author family=unknown   reader: rc=1 model family unknown for newest reader zai/gpt-5/glm-; uncovered commi
+'openrouter/z-ai/gpt-5'              author family=unknown   reader: rc=1 model family unknown for newest reader openrouter/z-ai/gpt-5; uncovere
+'openrouter/z-ai/claude-opus-4-5'    author family=unknown   reader: rc=1 model family unknown for newest reader openrouter/z-ai/claude-opus-4-5
+## FAIL covering a placeholder "unknown" author; current ledger has a model-less provider=zai invocation
+named: one outside-family reader   rc=1 verdict is FAIL at live head c64f6d353ae051f0b9e2af171e40a74adf38d6ad (reader gpt-5, report /private/tmp/fm-r4.MsDO4Q/rr/c48/report.md); no later exact-head PASS covers group no-mistakes:unknown, family unknown, that this FAIL rea
+named: second reader family        rc=0 ok reader_family=google author_groups={'ship': ['anthropic'], 'no-mistakes:zhipu': ['zhipu'], 'no-mistakes:unknown': ['unknown']}
+all: one outside-family reader   rc=1 verdict is FAIL at live head c64f6d353ae051f0b9e2af171e40a74adf38d6ad (reader gpt-5, report /private/tmp/fm-r4.MsDO4Q/rr/c49/report.md); no later exact-head PASS covers group declared:all, family unknown, that this FAIL read; mode
+all: second reader family        rc=0 ok reader_family=google author_groups={'ship': ['anthropic'], 'no-mistakes:zhipu': ['zhipu'], 'declared:all': ['unknown']}

@@ -1,0 +1,29 @@
+## GLM readers must count as family zhipu against an anthropic author
+author=claude-opus-5-5 reader=zai/glm-5.4 -> verify rc=0 {"ok":true,"reader_family":"zhipu","author_family":"anthropic"}
+author=claude-opus-5-5 reader=ZAI/GLM-5.4 -> verify rc=0 {"ok":true,"reader_family":"zhipu","author_family":"anthropic"}
+author=claude-opus-5-5 reader=z-ai/glm-5.4 -> verify rc=0 {"ok":true,"reader_family":"zhipu","author_family":"anthropic"}
+author=claude-opus-5-5 reader=zhipu/glm-4.5 -> verify rc=0 {"ok":true,"reader_family":"zhipu","author_family":"anthropic"}
+author=claude-opus-5-5 reader=zhipuai/glm-5.4 -> verify rc=0 {"ok":true,"reader_family":"zhipu","author_family":"anthropic"}
+author=claude-opus-5-5 reader=glm-5.4 -> verify rc=0 {"ok":true,"reader_family":"zhipu","author_family":"anthropic"}
+## same family must not self-review
+author=glm-5.4 reader=zai/glm-5.4 -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"uncovered commit group ship, family zhipu; each author family needs an exact-head PASS reading this group whos"}
+## bare provider aliases, non-ASCII, foreign tails must stay unknown (reader)
+author=claude-opus-5-5 reader=zhipu -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader zhipu; uncovered commit group ship, family anthropic; each author famil"}
+author=claude-opus-5-5 reader=zai -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader zai; uncovered commit group ship, family anthropic; each author family "}
+author=claude-opus-5-5 reader=z-ai -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader z-ai; uncovered commit group ship, family anthropic; each author family"}
+author=claude-opus-5-5 reader=zhipuai -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader zhipuai; uncovered commit group ship, family anthropic; each author fam"}
+author=claude-opus-5-5 reader=zai/ -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader zai/; uncovered commit group ship, family anthropic; each author family"}
+author=claude-opus-5-5 reader=zai/gpt-5 -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader zai/gpt-5; uncovered commit group ship, family anthropic; each author f"}
+author=claude-opus-5-5 reader=z-ai/claude-opus-4-5 -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader z-ai/claude-opus-4-5; uncovered commit group ship, family anthropic; ea"}
+author=claude-opus-5-5 reader=zhipuai/claude-sonnet-4 -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader zhipuai/claude-sonnet-4; uncovered commit group ship, family anthropic;"}
+author=claude-opus-5-5 reader=zai/o3 -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader zai/o3; uncovered commit group ship, family anthropic; each author fami"}
+author=claude-opus-5-5 reader=z-ai/mystery-1 -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader z-ai/mystery-1; uncovered commit group ship, family anthropic; each aut"}
+author=claude-opus-5-5 reader=glm-5.4ſ -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader glm-5.4ſ; uncovered commit group ship, family anthropic; each author fa"}
+author=claude-opus-5-5 reader=zäi/glm-5.4 -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader zäi/glm-5.4; uncovered commit group ship, family anthropic; each author"}
+author=claude-opus-5-5 reader=zai/gpt-5ſ -> verify rc=1 {"ok":false,"kind":"not-qualified","message":"model family unknown for newest reader zai/gpt-5ſ; uncovered commit group ship, family anthropic; each author "}
+## same rejected ids as ship author: family reported by plan
+author=zai -> [{"model":"zai","family":"unknown"}]
+author=zai/gpt-5 -> [{"model":"zai/gpt-5","family":"unknown"}]
+author=z-ai/claude-sonnet-4 -> [{"model":"z-ai/claude-sonnet-4","family":"unknown"}]
+author=glm-5.4ſ -> [{"model":"glm-5.4ſ","family":"unknown"}]
+author=zai/glm-5.4 -> [{"model":"zai/glm-5.4","family":"zhipu"}]

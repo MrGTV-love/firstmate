@@ -1,0 +1,36 @@
+Real OpenCode 1.19.6 (installed into the disposable lab) with the repository .opencode plugins, lab FM_HOME with one in-flight task, local mock model.
+=== opencode control env={}
+[opencode run, unlocked home] rc=0 model requests=3 session-start nudge reached model=True
+  state after=['.fm-lab-tmux-dir', 't1.meta']
+  stderr tail: [0m
+> build · lab-model
+[0m
+[opencode serve holding state/.lock] model requests=4 watcher state files=['.heartbeat-streak', '.last-heartbeat', '.last-watcher-beat', '.watch-arm-output.n0DNQt', '.watch-arm-output.n0DNQt.progress', '.watch-cycle-exits.log', '.watch-deliveries.log', '.watch.lock', '.watch.lock.owner.F0MwhT', '.watcher-down'] lab watcher processes=2
+  state after=['.fm-lab-tmux-dir', '.heartbeat-streak', '.home-input.json', '.home-summary-stage', '.idle-reap-next', '.inactive-outcome-reconcile', '.last-check', '.last-heartbeat', '.last-watcher-beat', '.lavish-auto-retire-next', '.lock', '.lock-monitor', '.lock-monitor.hold.Aii5ee', '.memory-alarmed', '.memory-calibration.json', '.memory-health-next', '.open-loops-resurfaced', '.open-loops-started', '.open-loops-surfaced', '.open-loops.lock', '.secondmate-liveness-tick', '.seen-memory-health', '.typesafe-health-next', '.wake-queue', '.wake-queue.seq', '.watch-arm-output.n0DNQt', '.watch-arm-output.n0DNQt.progress', '.watch-cycle-exits.log', '.watch-deliveries.log', '.watch.lock', '.watch.lock.owner.F0MwhT', '.watcher-down', 'home-summary.json', 'memory-readings.jsonl', 'open-loops.json', 't1.meta', 'terminal-outcomes']
+
+=== opencode nonsup env={'FM_NON_SUPERVISOR': '1'}
+[opencode run, unlocked home] rc=0 model requests=2 session-start nudge reached model=False
+  state after=['.fm-lab-tmux-dir', 't1.meta']
+  stderr tail: [0m
+> build · lab-model
+[0m
+[opencode serve holding state/.lock] model requests=2 watcher state files=[] lab watcher processes=0
+  state after=['.fm-lab-tmux-dir', '.lock', 't1.meta']
+
+=== opencode bgcred env={'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab'}
+[opencode run, unlocked home] rc=0 model requests=2 session-start nudge reached model=False
+  state after=['.fm-lab-tmux-dir', 't1.meta']
+  stderr tail: [0m
+> build · lab-model
+[0m
+[opencode serve holding state/.lock] model requests=2 watcher state files=[] lab watcher processes=0
+  state after=['.fm-lab-tmux-dir', '.lock', 't1.meta']
+
+=== opencode optin env={'FM_NON_SUPERVISOR': '1', 'FM_SUPERVISOR': '1'}
+[opencode run, unlocked home] rc=0 model requests=3 session-start nudge reached model=True
+  state after=['.fm-lab-tmux-dir', 't1.meta']
+  stderr tail: [0m
+> build · lab-model
+[0m
+[opencode serve holding state/.lock] model requests=4 watcher state files=['.heartbeat-streak', '.last-heartbeat', '.last-watcher-beat', '.watch-arm-output.pLcQPU', '.watch-arm-output.pLcQPU.progress', '.watch-cycle-exits.log', '.watch-deliveries.log', '.watch.lock', '.watch.lock.owner.30aOhG', '.watcher-down'] lab watcher processes=2
+  state after=['.fm-lab-tmux-dir', '.heartbeat-streak', '.home-input.json', '.home-summary-stage', '.idle-reap-next', '.inactive-outcome-reconcile', '.last-check', '.last-heartbeat', '.last-watcher-beat', '.lavish-auto-retire-next', '.lock', '.lock-monitor', '.lock-monitor.hold.7cJtey', '.memory-alarmed', '.memory-calibration.json', '.memory-health-next', '.open-loops-resurfaced', '.open-loops-started', '.open-loops-surfaced', '.open-loops.lock', '.secondmate-liveness-tick', '.seen-memory-health', '.typesafe-health-next', '.wake-queue', '.wake-queue.seq', '.watch-arm-output.pLcQPU', '.watch-arm-output.pLcQPU.progress', '.watch-cycle-exits.log', '.watch-deliveries.log', '.watch.lock', '.watch.lock.owner.30aOhG', '.watcher-down', 'home-summary.json', 'memory-readings.jsonl', 'open-loops.json', 't1.meta', 'terminal-outcomes']

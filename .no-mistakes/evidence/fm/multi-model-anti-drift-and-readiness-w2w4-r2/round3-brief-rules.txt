@@ -1,0 +1,18 @@
+=== ship-nm --mode no-mistakes rc=0: generated brief.md rules 10-12
+10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps.
+=== ship-pr --mode direct-PR rc=0: generated brief.md rules 10-12
+10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps.
+=== ship-local --mode local-only rc=0: generated brief.md rules 10-12
+10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps.
+=== scout1 --scout rc=0: generated brief.md rules 10-12
+10. Mark every Docker object you start with your task id, so teardown removes it with your task:
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps.
+=== sm1 --secondmate --no-projects rc=0: generated brief.md rules 10-12
+(no rules 10-12)

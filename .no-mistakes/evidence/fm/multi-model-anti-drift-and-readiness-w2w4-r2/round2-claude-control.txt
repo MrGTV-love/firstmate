@@ -1,0 +1,16 @@
+=== control claude -p launch env={}
+still running after 60s (supervising)
+model requests=8 session-start digest reached model=True supervision wake/guard text reached model=True
+hook env (names only):
+SessionStart CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=absent FM_SUPERVISOR=absent CLAUDE_JOB_DIR=absent 
+Stop CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=absent FM_SUPERVISOR=absent CLAUDE_JOB_DIR=absent 
+Stop CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=absent FM_SUPERVISOR=absent CLAUDE_JOB_DIR=absent 
+Stop CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=absent FM_SUPERVISOR=absent CLAUDE_JOB_DIR=absent 
+Stop CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=absent FM_SUPERVISOR=absent CLAUDE_JOB_DIR=absent 
+Stop CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=absent FM_SUPERVISOR=absent CLAUDE_JOB_DIR=absent 
+Stop CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=absent FM_SUPERVISOR=absent CLAUDE_JOB_DIR=absent 
+Stop CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=absent FM_SUPERVISOR=absent CLAUDE_JOB_DIR=absent 
+Stop CLAUDE_BG_SESSION_CREDENTIAL=absent FM_NON_SUPERVISOR=absent FM_SUPERVISOR=absent CLAUDE_JOB_DIR=absent
+state/.lock=72441
+state before=['.fm-lab-tmux-dir', 't1.meta']
+state after (58 entries)=['.claude-autoarm-epoch', '.claude-autoarm-output.2pn8Ki', '.fm-lab-tmux-dir', '.guard-pass-checked', '.guard-watcher-stale-banner', '.heartbeat-streak', '.home-input.json', '.home-summary-stage', '.host-mirror.jsonl', '.idle-reap-next', '.inactive-outcome-reconcile', '.last-check', '.last-heartbeat', '.last-watcher-beat', '.lavish-auto-retire-next', '.lock', '.lock-monitor', '.lock-monitor.hold.CIAqzD', '.lock-session', '.memory-alarmed', '.memory-calibration.json', '.memory-health-next', '.open-loops-resurfaced', '.open-loops-started', '.open-loops-surfaced', '.open-loops.lock', '.prelude-progress', '.secondmate-liveness-tick', '.seen-memory-health', '.session-start-agents-baseline', '.session-start-complete', '.startup-network.delivered', '.startup-network.report', '.startup-network.status', '.startup-network.timings', '.supervision-host', '.supervision-host-arm.EvXwvb', '.supervision-host-left', '.supervision-host.log', '.trace-context-effective', '.typesafe-health-next', '.wake-queue', '.wake-queue.seq', '.watch-arm-output.Eq42RK', '.watch-arm-output.Eq42RK.progress', '.watch-cycle-exits.log', '.watch-deliveries.log', '.watch.lock', '.watch.lock.owner.L4ErPt', '.watcher-down', '.watcher-down.lock', '.watcher-down.lock.owner.aajWM2', 'guard-events.jsonl', 'home-summary.json', 'memory-readings.jsonl', 'open-loops.json', 't1.meta', 'terminal-outcomes']

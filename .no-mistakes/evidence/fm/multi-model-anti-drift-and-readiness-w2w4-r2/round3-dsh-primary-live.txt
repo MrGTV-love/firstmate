@@ -1,0 +1,102 @@
+### fm-dsh-primary.sh launched with inherited {'FM_NON_SUPERVISOR': '1', 'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab', 'FM_SUPERVISOR': '1'}
+marker variables in the launched process tree:
+  92094 node /opt/homebrew/bin/dsh-tui --patch /private/tmp/fm-r3.6Jhk0T/dshrepo-optin/state/dsh-p | {'FM_DSH_HARNESS': 'dsh'}
+  94923 /opt/homebrew/Cellar/node/26.13.1_4/bin/node /private/tmp/fm-r3.6Jhk0T/dshrepo-optin/state | {'FM_DSH_HARNESS': 'dsh'}
+  95178 node /opt/homebrew/bin/dsh --profile dsh-tui --patch /private/tmp/fm-r3.6Jhk0T/dshrepo-opt | {'FM_DSH_HARNESS': 'dsh'}
+mock model requests=3 digest reached model=True
+state/.lock=95178 .session-start-complete=True
+--- state/.dsh-primary-events.jsonl
+{"at":1796379482418,"pid":95178,"event":"startup","session":"619ff9b0-4e1e-4ea3-9052-7ca64dd19d48"}
+{"at":1796379488058,"pid":95178,"event":"turnend-guard","code":2}
+{"at":1796379489152,"pid":95178,"event":"watcher-ready","arm":7069}
+{"at":1796379489289,"pid":95178,"event":"turnend-guard","code":0}
+{"at":1796379489361,"pid":95178,"event":"turn-end","seq":20}
+{"at":1796379489676,"pid":95178,"event":"turnend-guard","code":0}
+{"at":1796379505286,"pid":95178,"event":"watcher-close","code":0}
+{"at":1796379505332,"pid":95178,"event":"wake-delivery","rows":["1796379489\t1","1796379504\t2"]}
+{"at":1796379505334,"pid":95178,"event":"followup","kind":"watcher","id":"8df12abd-beaa-4087-ad13-e35cb9cda0a4"}
+{"at":1796379506375,"pid":95178,"event":"turn-end","seq":29}
+{"at":1796379506767,"pid":95178,"event":"turnend-guard","code":2}
+{"at":1796379506768,"pid":95178,"event":"followup","kind":"guard","id":"59020f49-1e14-4245-83a7-2f9f7a4db0ff"}
+--- pane (tail)
+    ABSENT
+    data/learnings.md
+    --------------------------------------------------------------------------------
+    ABSENT
+    ================================================================================
+    NEXT STEP
+    ================================================================================
+    Follow the supervision operating instructions block above for harness 'dsh'.
+    This script never starts supervision itself.
+    The digest above is complete for this session start. The READ-ONCE CONTRACT
+    section near the top of it governs what may still be read from disk.
+  ❯ opening
+  ⏺ ok
+  ❯ Firstmate watcher notification: durable work may be waiting. Run bin/fm-wake-drain.sh first, handle every presented item, then run its exact
+    WAKE_ACK_REQUIRED command. Follow the emitted DSH protocol.
+  ⏺ ok
+  ❯ Firstmate supervision needs repair. The delivered wake still needs its generation-bound acknowledgement.
+    ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    ●  TURN WOULD END BLIND - SUPERVISION IS OFF
+    ●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 2s ago).
+    ●  repair missing watcher supervision through the native DSH primary plugin; diagnose its feedback, then let the recovery turn end recheck the
+    watcher, or have the launching owner restart bin/fm-dsh-primary.sh --resume if the plugin is missing.
+    ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    Run bin/fm-wake-drain.sh first, then follow the emitted DSH supervision protocol.
+  ⏺ ok
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  ⌸ ❯                                                                                                                                                        ⛶
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                                                                 10/1.0M 0.0%
+   deepseek-v4-pro · high · cache 0.0% · ≈ unpriced 6 tok · dshrepo-optin                                                                  ctx 0.0% (10/1.0m)
+### fm-dsh-primary.sh launched with inherited {'FM_NON_SUPERVISOR': '1', 'CLAUDE_BG_SESSION_CREDENTIAL': 'env-lab'}
+marker variables in the launched process tree:
+  26678 node /opt/homebrew/bin/dsh-tui --patch /private/tmp/fm-r3.6Jhk0T/dshrepo-nosup/state/dsh-p | {'FM_DSH_HARNESS': 'dsh'}
+  27342 /opt/homebrew/Cellar/node/26.13.1_4/bin/node /private/tmp/fm-r3.6Jhk0T/dshrepo-nosup/state | {'FM_DSH_HARNESS': 'dsh'}
+  27368 node /opt/homebrew/bin/dsh --profile dsh-tui --patch /private/tmp/fm-r3.6Jhk0T/dshrepo-nos | {'FM_DSH_HARNESS': 'dsh'}
+mock model requests=3 digest reached model=True
+state/.lock=27368 .session-start-complete=True
+--- state/.dsh-primary-events.jsonl
+{"at":1796379526985,"pid":27368,"event":"startup","session":"bed217d4-dcb1-4828-a636-3569f3ae7552"}
+{"at":1796379532571,"pid":27368,"event":"turnend-guard","code":2}
+{"at":1796379533877,"pid":27368,"event":"turn-end","seq":20}
+{"at":1796379534143,"pid":27368,"event":"watcher-ready","arm":34383}
+{"at":1796379534581,"pid":27368,"event":"turnend-guard","code":0}
+{"at":1796379534691,"pid":27368,"event":"turnend-guard","code":0}
+{"at":1796379551013,"pid":27368,"event":"watcher-close","code":0}
+{"at":1796379551059,"pid":27368,"event":"wake-delivery","rows":["1796379534\t1","1796379550\t2"]}
+{"at":1796379551061,"pid":27368,"event":"followup","kind":"watcher","id":"1819f5bc-a6f0-4445-9b4b-2674258288a8"}
+{"at":1796379552113,"pid":27368,"event":"turn-end","seq":29}
+{"at":1796379552810,"pid":27368,"event":"turnend-guard","code":2}
+{"at":1796379552812,"pid":27368,"event":"followup","kind":"guard","id":"b6fe4e86-0ff8-4a9c-9f5a-586a4ed0faa4"}
+--- pane (tail)
+    ABSENT
+    data/learnings.md
+    --------------------------------------------------------------------------------
+    ABSENT
+    ================================================================================
+    NEXT STEP
+    ================================================================================
+    Follow the supervision operating instructions block above for harness 'dsh'.
+    This script never starts supervision itself.
+    The digest above is complete for this session start. The READ-ONCE CONTRACT
+    section near the top of it governs what may still be read from disk.
+  ❯ opening
+  ⏺ ok
+  ❯ Firstmate watcher notification: durable work may be waiting. Run bin/fm-wake-drain.sh first, handle every presented item, then run its exact
+    WAKE_ACK_REQUIRED command. Follow the emitted DSH protocol.
+  ⏺ ok
+  ❯ Firstmate supervision needs repair. The delivered wake still needs its generation-bound acknowledgement.
+    ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    ●  TURN WOULD END BLIND - SUPERVISION IS OFF
+    ●  1 task(s) in flight, but no live watcher holds this home lock (last beat: 2s ago).
+    ●  repair missing watcher supervision through the native DSH primary plugin; diagnose its feedback, then let the recovery turn end recheck the
+    watcher, or have the launching owner restart bin/fm-dsh-primary.sh --resume if the plugin is missing.
+    ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    Run bin/fm-wake-drain.sh first, then follow the emitted DSH supervision protocol.
+  ⏺ ok
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  ⌸ ❯                                                                                                                                                        ⛶
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                                                                 10/1.0M 0.0%
+   deepseek-v4-pro · high · cache 0.0% · ≈ unpriced 6 tok · dshrepo-nosup                                                                  ctx 0.0% (10/1.0m)

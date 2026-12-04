@@ -1,0 +1,7 @@
+Real Cursor-shaped and Claude-shaped Stop entrypoints against a disposable primary home with one in-flight task and a stale session lock
+FM_NON_SUPERVISOR=1 | fm-turnend-guard.sh --claude | rc=0 stdout=0B stderr=0B lock=999999 state=.lock t1.meta 
+FM_NON_SUPERVISOR=1 | fm-turnend-guard-cursor.sh | rc=0 stdout=0B stderr=0B lock=999999 state=.lock t1.meta 
+CLAUDE_BG_SESSION_CREDENTIAL=env-lab | fm-turnend-guard.sh --claude | rc=0 stdout=0B stderr=0B lock=999999 state=.lock t1.meta 
+CLAUDE_BG_SESSION_CREDENTIAL=env-lab | fm-turnend-guard-cursor.sh | rc=0 stdout=0B stderr=0B lock=999999 state=.lock t1.meta 
+NONE=1 | fm-turnend-guard.sh --claude | rc=2 stdout=0B stderr=782B lock=999999 state=.lock .turnend-claude-blocks guard-events.jsonl t1.meta 
+NONE=1 | fm-turnend-guard-cursor.sh | rc=0 stdout=604B stderr=0B lock=7411 state=.cursor-park-owner .heartbeat-streak .home-input.json .home-summary-stage .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .prelude-progress .secondmate-liveness-tick .typesafe-health-next .wake-queue .wake-queue.seq .watch-cycle-exits.log .watch-deliveries.log .watcher-down github-accounting home-summary.json memory-readings.jsonl open-loops.json t1.meta terminal-outcomes 
