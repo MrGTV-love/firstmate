@@ -7,8 +7,8 @@
 // the worker session wrote the home's markers and the primary watch state into
 // the copy. The worker's own supervision comes from its per-task extension
 // (bin/fm-spawn.sh), so the primary extensions skip every home write, the home
-// watch, and the home digest for it; the watcher-arm seatbelt and the turn-end
-// guard stay registered, and their shell scripts stand down on this marker.
+// watch, and the home digest for it; the watcher-arm seatbelt stays active,
+// and the turn-end guard stands down on this marker.
 //
 // bin/fm-spawn.sh exports FM_TASK_ID into every ship and scout pane, keeps it
 // through the filtered launch environment, and never sets it for a primary or

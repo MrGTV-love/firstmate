@@ -52,10 +52,9 @@ test_primary_hooks_stand_down_under_fm_task_id() {
   expect_code 1 "$rc" "fm_primary_root_matches must return 1 when FM_TASK_ID is set"
 
   rc=0
-  out=$(FM_TASK_ID=worker-1 bash "$ROOT/bin/fm-arm-pretool-check.sh" --claude --command "bash bin/fm-watch.sh &" 2>&1) || rc=$?
-  expect_code 0 "$rc" "fm-arm-pretool-check.sh must ALLOW (exit 0) when FM_TASK_ID is set (got: $out)"
-  assert_equals "" "$out" "fm-arm-pretool-check.sh must emit no output when standing down for FM_TASK_ID"
-  pass "primary hooks: fm_primary_root_matches and fm-arm-pretool-check stand down under FM_TASK_ID"
+  out=$(FM_TASK_ID=worker-1 bash "$ROOT/bin/fm-arm-pretool-check.sh" --claude --command "bash bin/fm-watch-arm.sh &" 2>&1) || rc=$?
+  expect_code 2 "$rc" "fm-arm-pretool-check.sh must keep the watcher-arm seatbelt active under FM_TASK_ID (got: $out)"
+  pass "primary hooks: fm_primary_root_matches stands down under FM_TASK_ID while watcher-arm seatbelt stays active"
 }
 
 test_turnend_guard_does_not_write_parent_stop_state_under_fm_task_id() {
@@ -85,12 +84,9 @@ EOF
 }
 
 test_worker_stand_down_consumes_stdin_payload() {
-  local script
-  for script in fm-turnend-guard.sh fm-arm-pretool-check.sh; do
-    head -c 1048576 /dev/zero | tr '\0' x | FM_TASK_ID=worker-1 bash "$ROOT/bin/$script" --claude
-    assert_equals "0 0 0" "${PIPESTATUS[*]}" "$script must consume its stdin payload before standing down under FM_TASK_ID"
-  done
-  pass "primary hooks: FM_TASK_ID stand-down leaves the payload writer unbroken"
+  head -c 1048576 /dev/zero | tr '\0' x | FM_TASK_ID=worker-1 bash "$ROOT/bin/fm-turnend-guard.sh" --claude
+  assert_equals "0 0 0" "${PIPESTATUS[*]}" "fm-turnend-guard.sh must consume its stdin payload before standing down under FM_TASK_ID"
+  pass "primary hooks: fm-turnend-guard FM_TASK_ID stand-down leaves the payload writer unbroken"
 }
 
 test_antigravity_process_classified_as_agy_agent
