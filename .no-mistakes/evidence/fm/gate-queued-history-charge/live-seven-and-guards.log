@@ -1,0 +1,30 @@
+
+=== base-seven-runs: real available=18.1 GiB, calibrated R=S=5.4 GiB, activation record=True
+leftover (plain) pid 54644 started in run g worktree
+  agents started while a stray lives beside g: []
+  [gate a] launch-gate waiting counted=7 projected=46966069656 budget=18837766144 reservation=5835600691 slack=5835600691 reserved=[a:ci-unproven:5900464947,b:ci-unproven:5868876595,c:ci-unproven:5868860211,d:ci-unproven:5868958515,e:ci-unproven:5868958515,f:ci-unproven:5868974899,g:ci-unproven:5885375283] holding_only=[none] base_need=none
+RESULT PASS: base control: seven queued runs, nobody admitted
+
+=== target-seven-runs: real available=17.7 GiB, calibrated R=S=5.3 GiB, activation record=True
+leftover (plain) pid 7120 started in run g worktree
+  agents started while a stray lives beside g: ['a', 'b']
+  [gate a] launch-gate admitted counted=7 projected=11623982694 budget=18548457472 reservation=5685809971 slack=5685809971 reserved=[g:ci-unproven:5735011123] holding_only=[a:waiter:37552128,b:waiter:33226752,c:waiter:33210368,d:waiter:33128448,e:waiter:32964608,f:waiter:33079296] base_need=none
+  runs charged history in the admitting decision: ['g']
+RESULT PASS: target: a run is admitted (2 fit in all) and its admitting decision charges only the stray run g
+
+=== descendant-outside-cwd: real available=17.4 GiB, calibrated R=S=12.2 GiB, activation record=True
+leftover (tree) pid 13373 started in run x worktree
+  [gate x] launch-gate waiting counted=1 projected=26259338034 budget=18118230016 reservation=13102152089 slack=13102152089 reserved=[x:ci-unproven:13157185945] holding_only=[none] base_need=none
+RESULT PASS: leftover tree with a child outside the worktree keeps x waiting
+
+=== unknown-repo: real available=15.7 GiB, calibrated R=S=11.0 GiB, activation record=True
+  [gate x] launch-gate waiting counted=1 projected=23670915072 budget=17971347456 reservation=11835457536 slack=11835457536 reserved=[x:ci-unproven:11835457536:unseen] holding_only=[none] base_need=none
+RESULT PASS: unknown repository: gate-only run is still charged and waits
+
+=== not-queued-run: real available=17.1 GiB, calibrated R=S=11.9 GiB, activation record=True
+  [gate x] launch-gate waiting counted=2 projected=25689741720 budget=18371117056 reservation=12826717388 slack=12826717388 reserved=[a:ci-unproven:12826717388:unseen] holding_only=[x:waiter:36306944] base_need=none
+RESULT PASS: CI run a that is not queued keeps its history R, x waits
+
+=== empty-process-list: real available=17.3 GiB, calibrated R=S=12.1 GiB, activation record=True
+  fm-cpu-pass: launch-gate waiting: overload: memory: processes: no resident processes readable counted=2 priority=other
+RESULT PASS: empty process list: the gate rejects the reading and admits nobody

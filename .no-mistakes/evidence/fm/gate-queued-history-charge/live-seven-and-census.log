@@ -1,0 +1,21 @@
+
+=== base-seven-runs: real available=14.9 GiB, calibrated R=S=4.5 GiB, activation record=True
+leftover (plain) pid 80788 started in run g worktree
+  agents started while a stray lives beside g: []
+  [gate a] launch-gate waiting counted=7 projected=38674481152 budget=17107156992 reservation=4799053824 slack=4799053824 reserved=[a:ci-unproven:4864163840,b:ci-unproven:4832362496,c:ci-unproven:4832755712,d:ci-unproven:4832542720,e:ci-unproven:4832362496,f:ci-unproven:4832460800,g:ci-unproven:4848779264] holding_only=[none] base_need=none
+RESULT PASS: base control: seven queued runs, nobody admitted
+STILL RUNNING: [80792, 81013, 81353, 81610, 81907, 82190, 82407]
+
+=== target-seven-runs: real available=21.8 GiB, calibrated R=S=6.5 GiB, activation record=True
+leftover (plain) pid 71567 started in run g worktree
+  agents started while a stray lives beside g: ['a', 'b']
+  [gate a] launch-gate admitted counted=7 projected=14295043276 budget=23259545600 reservation=7017981542 slack=7017981542 reserved=[g:ci-unproven:7073572454] holding_only=[a:waiter:36782080,b:waiter:33374208,c:waiter:33292288,d:waiter:33439744,e:waiter:33013760,f:waiter:33587200] base_need=none
+  runs charged history in the admitting decision: ['g']
+RESULT FAIL: target: a run is admitted and only the stray run g is charged
+STILL RUNNING: [72270, 72596, 72936, 73253, 73521]
+
+=== census base: reader pid 26269, other pid 26265, rows attributed to run x: [(26269, 'python3.13'), (26265, 'python3.13')] (total rows 1107)
+RESULT PASS: base control: the census counts its own reader
+
+=== census target: reader pid 26405, other pid 26400, rows attributed to run x: [(26400, 'python3.13')] (total rows 1104)
+RESULT PASS: target: census omits only its own reader; the other process is still counted

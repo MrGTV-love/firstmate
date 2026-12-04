@@ -1,0 +1,2 @@
+real reading with its process list: admit=True a:waiter:0 b:waiter:0
+same reading, process list removed: admit=False a:ci-unproven:6442450944 b:ci-unproven:6442450944

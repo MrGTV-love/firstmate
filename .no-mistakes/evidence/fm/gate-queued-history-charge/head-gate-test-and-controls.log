@@ -1,0 +1,11 @@
+=== ctlA: HEAD tests on base bin/ (unfixed gate)
+exit 1
+Traceback (most recent call last):
+  File "/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.tQsSW2JAbZ/ctlA/tests/fm-cpu-pass-gate.py", line 265, in <module>
+AssertionError: fm-cpu-pass: launch-gate run=a branch=fm/a step=ci:fixing counted=yes agent_pid=4242 attempt=36468:1796408793498614000
+AssertionError: fm-cpu-pass: launch-gate run=a branch=fm/a step=ci:fixing counted=yes agent_pid=4242 attempt=36468:1796408793498614000
+=== ctlB: HEAD tests and engine, base fm-proc-info.py (census counts its reader)
+Observed: after more than 9 minutes the control was still blocked at the gate-queued-census wait 'x starts once the real census holds only its gate'.
+The leftover had been killed and reaped (the only remaining child of the test was x's own gate), x.agent was never written, and the gate's last decision was:
+fm-cpu-pass: launch-gate waiting: counted=1 projected=11859116032 budget=9174761472 available=9126805504 held=47955968 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[x:ci-unproven:3269181440] holding_only=[none] counted_runs=[x:47955968] base_need=none base_budget=none priority=other
+The control was then stopped. The same case passes on the unmodified HEAD tree.

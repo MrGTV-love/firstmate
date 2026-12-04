@@ -1,0 +1,19 @@
+
+=== base-two-runs: real available=15.0 GiB, calibrated R=S=10.5 GiB, activation record=True
+leftover (plain) pid 70613 started in run b worktree
+  [gate a] launch-gate waiting counted=2 projected=34005485156 budget=14051278848 reservation=11297811660 slack=11297811660 reserved=[a:ci-unproven:11360349388,b:ci-unproven:11347324108] holding_only=[none] base_need=none
+RESULT PASS: base: leftover beside b, nothing starts and b is charged history
+  leftover exited
+  [gate a] launch-gate waiting counted=2 projected=33989592676 budget=16048275456 reservation=11297811660 slack=11297811660 reserved=[a:ci-unproven:11360480460,b:ci-unproven:11331300556] holding_only=[none] base_need=none
+RESULT PASS: base control: gate-only runs stay deadlocked after the leftover is gone
+
+=== target-two-runs: real available=14.0 GiB, calibrated R=S=9.8 GiB, activation record=True
+leftover (plain) pid 53828 started in run b worktree
+  [gate a] launch-gate waiting counted=2 projected=21075984384 budget=16003284992 reservation=10493493248 slack=10493493248 reserved=[b:ci-unproven:10543136768] holding_only=[a:waiter:39354368] base_need=none
+RESULT PASS: target: leftover beside b, nothing starts and b is charged history
+  leftover exited
+  agents started once only gates remain: ['a']
+  [gate a] launch-gate admitted counted=2 projected=10566434816 budget=14409138176 reservation=10493493248 slack=10493493248 reserved=[none] holding_only=[a:waiter:39354368,b:waiter:33587200] base_need=none
+RESULT PASS: target: a run starts once each queued run holds only its gate (real census)
+  [gate b] launch-gate admitted counted=1 projected=10533994496 budget=14317420544 reservation=10493493248 slack=10493493248 reserved=[none] holding_only=[b:waiter:40501248] base_need=none
+RESULT PASS: after the first run completes, queued run b starts too

@@ -1,0 +1,33 @@
+
+=== preactivation-plain: real available=14.8 GiB, calibrated R=S=10.3 GiB, activation record=False
+leftover (plain) pid 14839 started in run x worktree
+  [gate x] launch-gate waiting counted=1 projected=22226236210 budget=15702409216 reservation=11113118105 slack=11113118105 reserved=[x:ci-unproven:11113118105] holding_only=[none] base_need=33339354315
+RESULT PASS: pre-activation, plain leftover keeps x charged and waiting
+  leftover exited
+  [gate x] launch-gate admitted counted=1 projected=11150555545 budget=16100687872 reservation=11113118105 slack=11113118105 reserved=[none] holding_only=[x:waiter:37437440] base_need=33339354315
+RESULT PASS: pre-activation, x starts once only its gate remains (plain)
+
+=== preactivation-lookalike-sampler: real available=14.9 GiB, calibrated R=S=10.4 GiB, activation record=False
+leftover (lookalike-sampler) pid 32151 started in run x worktree
+  [gate x] launch-gate waiting counted=1 projected=22380147506 budget=15765143552 reservation=11190073753 slack=11190073753 reserved=[x:ci-unproven:11190073753] holding_only=[none] base_need=33570221259
+RESULT PASS: pre-activation, lookalike-sampler leftover keeps x charged and waiting
+  leftover exited
+  [gate x] launch-gate admitted counted=1 projected=11228117401 budget=15627747328 reservation=11190073753 slack=11190073753 reserved=[none] holding_only=[x:waiter:38043648] base_need=33570221259
+RESULT PASS: pre-activation, x starts once only its gate remains (lookalike-sampler)
+
+=== descendant-outside-cwd: real available=14.5 GiB, calibrated R=S=10.2 GiB, activation record=True
+leftover (tree) pid 45791 started in run x worktree
+  [gate x] launch-gate waiting counted=1 projected=21881333350 budget=15669248000 reservation=10913182515 slack=10913182515 reserved=[x:ci-unproven:10968150835] holding_only=[none] base_need=none
+RESULT PASS: leftover tree with a child outside the worktree keeps x waiting
+
+=== unknown-repo: real available=14.5 GiB, calibrated R=S=10.1 GiB, activation record=True
+  [gate x] launch-gate waiting counted=1 projected=21727091096 budget=15504162816 reservation=10863545548 slack=10863545548 reserved=[x:ci-unproven:10863545548:unseen] holding_only=[none] base_need=none
+RESULT PASS: unknown repository: gate-only run is still charged and waits
+
+=== not-queued-run: real available=13.6 GiB, calibrated R=S=9.5 GiB, activation record=True
+  [gate x] launch-gate waiting counted=2 projected=20472699288 budget=15776415744 reservation=10218253516 slack=10218253516 reserved=[a:ci-unproven:10218253516:unseen] holding_only=[x:waiter:36192256] base_need=none
+RESULT PASS: CI run a that is not queued keeps its history R, x waits
+
+=== empty-process-list: real available=14.6 GiB, calibrated R=S=10.3 GiB, activation record=True
+  fm-cpu-pass: launch-gate waiting: overload: memory: processes: no resident processes readable counted=2 priority=other
+RESULT PASS: empty process list: the gate rejects the reading and admits nobody

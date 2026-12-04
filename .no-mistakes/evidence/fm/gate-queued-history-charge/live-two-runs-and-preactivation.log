@@ -1,0 +1,35 @@
+
+=== base-two-runs: real available=16.9 GiB, calibrated R=S=11.8 GiB, activation record=True
+leftover (plain) pid 56435 started in run b worktree
+  [gate a] launch-gate waiting counted=2 projected=38119573092 budget=17972002816 reservation=12669021388 slack=12669021388 reserved=[a:ci-unproven:12732050636,b:ci-unproven:12718501068] holding_only=[none] base_need=none
+RESULT PASS: base: leftover beside b, nothing starts and b is charged history
+  leftover exited
+  [gate a] launch-gate waiting counted=2 projected=38105220708 budget=17550409728 reservation=12669021388 slack=12669021388 reserved=[a:ci-unproven:12733443276,b:ci-unproven:12702756044] holding_only=[none] base_need=none
+RESULT PASS: base control: gate-only runs stay deadlocked after the leftover is gone
+
+=== target-two-runs: real available=16.0 GiB, calibrated R=S=11.2 GiB, activation record=True
+leftover (plain) pid 55432 started in run b worktree
+  [gate a] launch-gate waiting counted=2 projected=24107237376 budget=17247961088 reservation=12009037824 slack=12009037824 reserved=[b:ci-unproven:12058697728] holding_only=[a:waiter:39501824] base_need=none
+RESULT PASS: target: leftover beside b, nothing starts and b is charged history
+  leftover exited
+  agents started once only gates remain: ['a']
+  [gate a] launch-gate admitted counted=2 projected=12082176000 budget=17435082752 reservation=12009037824 slack=12009037824 reserved=[none] holding_only=[a:waiter:39518208,b:waiter:33619968] base_need=none
+RESULT PASS: target: a run starts once each queued run holds only its gate (real census)
+  [gate b] launch-gate admitted counted=1 projected=12049571840 budget=17491525632 reservation=12009037824 slack=12009037824 reserved=[none] holding_only=[b:waiter:40534016] base_need=none
+RESULT PASS: after the first run completes, queued run b starts too
+
+=== preactivation-plain: real available=16.4 GiB, calibrated R=S=11.5 GiB, activation record=False
+leftover (plain) pid 13444 started in run x worktree
+  [gate x] launch-gate waiting counted=1 projected=24725218918 budget=16615292928 reservation=12362609459 slack=12362609459 reserved=[x:ci-unproven:12362609459] holding_only=[none] base_need=37087828377
+RESULT PASS: pre-activation, plain leftover keeps x charged and waiting
+  leftover exited
+  [gate x] launch-gate admitted counted=1 projected=12399915827 budget=17394614272 reservation=12362609459 slack=12362609459 reserved=[none] holding_only=[x:waiter:37306368] base_need=37087828377
+RESULT PASS: pre-activation, x starts once only its gate remains (plain)
+
+=== preactivation-lookalike-sampler: real available=16.2 GiB, calibrated R=S=11.3 GiB, activation record=False
+leftover (lookalike-sampler) pid 27388 started in run x worktree
+  [gate x] launch-gate waiting counted=1 projected=24301400882 budget=16995909632 reservation=12150700441 slack=12150700441 reserved=[x:ci-unproven:12150700441] holding_only=[none] base_need=36452101323
+RESULT PASS: pre-activation, lookalike-sampler leftover keeps x charged and waiting
+  leftover exited
+  [gate x] launch-gate admitted counted=1 projected=12188121497 budget=16952655872 reservation=12150700441 slack=12150700441 reserved=[none] holding_only=[x:waiter:37421056] base_need=36452101323
+RESULT PASS: pre-activation, x starts once only its gate remains (lookalike-sampler)

@@ -1,0 +1,49 @@
+
+=== base-seven-runs: real available=26.6 GiB, calibrated R=S=8.0 GiB, activation record=True
+leftover (plain) pid 44967 started in run g worktree
+  agents started while a stray lives beside g: []
+  [gate a] launch-gate waiting counted=7 projected=68726449760 budget=23305027584 reservation=8567827660 slack=8567827660 reserved=[a:ci-unproven:8617864396,b:ci-unproven:8587029708,c:ci-unproven:8586964172,d:ci-unproven:8589290700,e:ci-unproven:8588176588,f:ci-unproven:8591584460,g:ci-unproven:8597712076] holding_only=[none] base_need=none
+RESULT PASS: base control: seven queued runs, nobody admitted
+
+=== target-seven-runs: real available=20.1 GiB, calibrated R=S=6.0 GiB, activation record=True
+leftover (plain) pid 88569 started in run g worktree
+  agents started while a stray lives beside g: ['a', 'b']
+  [gate a] launch-gate admitted counted=7 projected=19925588377 budget=22845718528 reservation=6483473203 slack=6483473203 reserved=[f:ci-unproven:6520517427,g:ci-unproven:6751908659] holding_only=[a:waiter:37076992,b:waiter:33357824,c:waiter:33079296,d:waiter:33177600,e:waiter:32997376] base_need=none
+  runs charged history in the admitting decision: ['f', 'g']
+RESULT FAIL: target: a run is admitted (2 fit in all) and its admitting decision charges only the stray run g
+
+=== preactivation-plain: real available=20.9 GiB, calibrated R=S=14.7 GiB, activation record=False
+leftover (plain) pid 93276 started in run x worktree
+  [gate x] launch-gate waiting counted=1 projected=31473414962 budget=21923725312 reservation=15736707481 slack=15736707481 reserved=[x:ci-unproven:15736707481] holding_only=[none] base_need=47210122443
+RESULT PASS: pre-activation, plain leftover keeps x charged and waiting
+  leftover exited
+  [gate x] launch-gate admitted counted=1 projected=15775357337 budget=22403596288 reservation=15736707481 slack=15736707481 reserved=[none] holding_only=[x:waiter:38649856] base_need=47210122443
+RESULT PASS: pre-activation, x starts once only its gate remains (plain)
+
+=== preactivation-lookalike-sampler: real available=21.1 GiB, calibrated R=S=14.8 GiB, activation record=False
+leftover (lookalike-sampler) pid 1675 started in run x worktree
+  [gate x] launch-gate waiting counted=1 projected=31711988940 budget=21745385472 reservation=15855994470 slack=15855994470 reserved=[x:ci-unproven:15855994470] holding_only=[none] base_need=47567983410
+RESULT PASS: pre-activation, lookalike-sampler leftover keeps x charged and waiting
+  leftover exited
+  [gate x] launch-gate admitted counted=1 projected=15894644326 budget=22303424512 reservation=15855994470 slack=15855994470 reserved=[none] holding_only=[x:waiter:38649856] base_need=47567983410
+RESULT PASS: pre-activation, x starts once only its gate remains (lookalike-sampler)
+
+=== descendant-outside-cwd: real available=20.2 GiB, calibrated R=S=14.1 GiB, activation record=True
+leftover (tree) pid 10483 started in run x worktree
+  [gate x] launch-gate waiting counted=1 projected=30427804466 budget=22828613632 reservation=15186377113 slack=15186377113 reserved=[x:ci-unproven:15241427353] holding_only=[none] base_need=none
+RESULT PASS: leftover tree with a child outside the worktree keeps x waiting
+
+=== unknown-repo: real available=20.8 GiB, calibrated R=S=14.6 GiB, activation record=True
+  [gate x] launch-gate waiting counted=1 projected=31280096870 budget=22397632512 reservation=15640048435 slack=15640048435 reserved=[x:ci-unproven:15640048435:unseen] holding_only=[none] base_need=none
+RESULT PASS: unknown repository: gate-only run is still charged and waits
+
+=== not-queued-run: real available=20.8 GiB, calibrated R=S=14.6 GiB, activation record=True
+  [gate x] launch-gate waiting counted=2 projected=31351531110 budget=22454468608 reservation=15657366323 slack=15657366323 reserved=[a:ci-unproven:15657366323:unseen] holding_only=[x:waiter:36798464] base_need=none
+RESULT PASS: CI run a that is not queued keeps its history R, x waits
+
+=== replay-no-process-list: real available=20.9 GiB, calibrated R=S=14.6 GiB, activation record=True
+  [gate a] (no waiting line) fm-cpu-pass: launch-gate run=a branch=fm/a step=ci:fixing counted=yes agent_pid=None attempt=49172:1796407106608920000
+fm-cpu-pass: launch-gate waiting: overload: memory: processes: no resident processes readable counted=2 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M912BZBPMBECRM65SPA9W7SW pool=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.Iev2tzm0Yt/replay-no-process-list/pool start_repo=repo start_branch=fm/a
+
+RESULT FAIL: replayed reading with no process list: gate-only runs stay charged
+STILL RUNNING: [49172, 49434]

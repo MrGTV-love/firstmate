@@ -1,0 +1,6 @@
+
+=== census base: reader pid 48401, other pid 48399, rows attributed to run x: [(48401, 'python3.13'), (48399, 'python3.13')] (total rows 1086)
+RESULT PASS: base control: the census counts its own reader
+
+=== census target: reader pid 48546, other pid 48543, rows attributed to run x: [(48543, 'python3.13')] (total rows 1090)
+RESULT PASS: target: census omits only its own reader; the other process is still counted
