@@ -1,0 +1,186 @@
+=== A. stale CI -> same-head refresh -> merge, one review record
+--- A1 old CI, base advanced: fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188  -> exit 1
+    head=4954d2c5bfd024a7a86b715edf6908601ab94a09 live-tip=44d63cf6c1e77aa754b19607cab2b47ddfc13f6d
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| ●  WATCHER DOWN - SUPERVISION IS OFF
+    stderr| ●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+    stderr| ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    stderr| ●  This is a supervision warning only; the guarded operation WILL still run.
+    stderr| ●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-pr-merge-tests.0ZpfHg/recover/home/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| error: refusing to merge https://github.com/example/repo/pull/188
+    stderr|   - head 4954d2c5bfd024a7a86b715edf6908601ab94a09 lacks the current tip 44d63cf6c1e77aa754b19607cab2b47ddfc13f6d of base branch main (2 commits behind): it was built on main at 8ea02873b5b5459165e623ba3d17e7334aa5a692, so no check ran on the tree this merge would land
+    stderr| Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M903WPRGQZS35TX6PA7K6141/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+    stderr| If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+    stdout| armed: state/task-x1.check.sh
+    forge merge calls: 0
+--- A2 fresh passing CI on unchanged head: fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188  -> exit 0
+    head=4954d2c5bfd024a7a86b715edf6908601ab94a09 live-tip=44d63cf6c1e77aa754b19607cab2b47ddfc13f6d
+    stderr| WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+    stderr| verified: https://github.com/example/repo/pull/188 at head 4954d2c5bfd024a7a86b715edf6908601ab94a09 lands tested tree 8f7cdaa5c0e252ac423e769295d4d0a1239b098a on current main tip 44d63cf6c1e77aa754b19607cab2b47ddfc13f6d
+    stderr| review: PASS
+    stdout| armed: state/task-x1.check.sh
+    stdout| verified: https://github.com/example/repo/pull/188 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+    forge merge calls: 1
+      gh pr merge 188 --repo example/repo --match-head-commit 4954d2c5bfd024a7a86b715edf6908601ab94a09 --squash
+    review records in state: 1; worktree HEAD unchanged: yes
+=== B. fresh CI cannot be linked (fork: empty pull_requests on every run)
+--- B fork-shaped runs after refresh: fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188  -> exit 1
+    head=353baae2b976c9cf39786bed43d1c41dbb52b7d7 live-tip=57ec4b8730cf2e6fc13134868aa284f6e60fc95c
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| ●  WATCHER DOWN - SUPERVISION IS OFF
+    stderr| ●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+    stderr| ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    stderr| ●  This is a supervision warning only; the guarded operation WILL still run.
+    stderr| ●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-pr-merge-tests.0ZpfHg/fork/home/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| error: refusing to merge https://github.com/example/repo/pull/188
+    stderr|   - head 353baae2b976c9cf39786bed43d1c41dbb52b7d7 lacks the current tip 57ec4b8730cf2e6fc13134868aa284f6e60fc95c of base branch main (2 commits behind): it was built on main at f707cf2fe96a6a7b620ef4f1c9c8665285221268, so no check ran on the tree this merge would land
+    stderr| Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M903WPRGQZS35TX6PA7K6141/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+    stderr| If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+    stdout| armed: state/task-x1.check.sh
+    forge merge calls: 0
+=== C. refreshed plan renamed the job; old name uncovered
+--- C renamed job: fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188  -> exit 1
+    head=52d9a28c5981a6baf70820d88cb7c85554d6c052 live-tip=fbfb41e50b00019c259d8510b534fd4e5cd9970b
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| ●  WATCHER DOWN - SUPERVISION IS OFF
+    stderr| ●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+    stderr| ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    stderr| ●  This is a supervision warning only; the guarded operation WILL still run.
+    stderr| ●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-pr-merge-tests.0ZpfHg/renamed/home/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| error: refusing to merge https://github.com/example/repo/pull/188
+    stderr|   - head 52d9a28c5981a6baf70820d88cb7c85554d6c052 lacks the current tip fbfb41e50b00019c259d8510b534fd4e5cd9970b of base branch main (2 commits behind): it was built on main at dc9049f2fa1cafd0aa4cb6210a49910acf91feda, so no check ran on the tree this merge would land
+    stderr| Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M903WPRGQZS35TX6PA7K6141/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+    stderr| If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+    stdout| armed: state/task-x1.check.sh
+    forge merge calls: 0
+=== D. base moves again between verification and final read
+--- D base moved at final read: fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188  -> exit 1
+    head=b0d9592c5db1bc26cfe791043a3eac0bbf0a81eb live-tip=e811169b87c17a343e33054d23aa1ea45750e09e
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| ●  WATCHER DOWN - SUPERVISION IS OFF
+    stderr| ●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+    stderr| ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    stderr| ●  This is a supervision warning only; the guarded operation WILL still run.
+    stderr| ●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-pr-merge-tests.0ZpfHg/moves/home/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| verified: https://github.com/example/repo/pull/188 at head b0d9592c5db1bc26cfe791043a3eac0bbf0a81eb lands tested tree 8f7cdaa5c0e252ac423e769295d4d0a1239b098a on current main tip 15f74189e8ee5dabd9e8edb52398e4eeb4b4cceb
+    stderr| review: PASS
+    stderr| error: refusing to merge https://github.com/example/repo/pull/188: base branch main is at e811169b87c17a343e33054d23aa1ea45750e09e, and the tree head b0d9592c5db1bc26cfe791043a3eac0bbf0a81eb would land there is not proven to be tested tree 8f7cdaa5c0e252ac423e769295d4d0a1239b098a, verified on tip 15f74189e8ee5dabd9e8edb52398e4eeb4b4cceb, so the tree this merge would land is not the one verified
+    stderr| Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M903WPRGQZS35TX6PA7K6141/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+    stderr| If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+    stdout| armed: state/task-x1.check.sh
+    forge merge calls: 0
+=== E. fresh CI passing but no independent review record
+--- E no review: fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188  -> exit 1
+    head=47f0a08d9b46571b9a5aa41139b44ca1b1aa00cd live-tip=f62b87193cd4c59e3d784f05a6c027f8110c53eb
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| ●  WATCHER DOWN - SUPERVISION IS OFF
+    stderr| ●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+    stderr| ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    stderr| ●  This is a supervision warning only; the guarded operation WILL still run.
+    stderr| ●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-pr-merge-tests.0ZpfHg/noreview/home/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| verified: https://github.com/example/repo/pull/188 at head 47f0a08d9b46571b9a5aa41139b44ca1b1aa00cd lands tested tree 8f7cdaa5c0e252ac423e769295d4d0a1239b098a on current main tip f62b87193cd4c59e3d784f05a6c027f8110c53eb
+    stderr| error: review record is missing; relay the review with fm-review-record.py review --pr URL, or record explicit captain merge words at the live head with fm-review-record.py captain-word (see --help), then retry the merge; inspect review-records.jsonl in the PR task home before retrying
+    stdout| armed: state/task-x1.check.sh
+    forge merge calls: 0
+=== F. review record bound to another head
+--- F review for other head: fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188  -> exit 1
+    head=fd163f4f9c719f571350b0072a51863ae19837e7 live-tip=4045333ed8028752e9621f23b147e4dfefbb056f
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| ●  WATCHER DOWN - SUPERVISION IS OFF
+    stderr| ●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+    stderr| ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    stderr| ●  This is a supervision warning only; the guarded operation WILL still run.
+    stderr| ●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-pr-merge-tests.0ZpfHg/otherhead/home/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| verified: https://github.com/example/repo/pull/188 at head fd163f4f9c719f571350b0072a51863ae19837e7 lands tested tree 8f7cdaa5c0e252ac423e769295d4d0a1239b098a on current main tip 4045333ed8028752e9621f23b147e4dfefbb056f
+    stderr| error: head mismatch: review names c5b8842036cc8422e63c5c9a8af56a3a89e61c1a, live head is fd163f4f9c719f571350b0072a51863ae19837e7; review the live head and record its PASS with fm-review-record.py review, then retry the merge (no carry-over: the live head's tree differs from the reviewed head merged with its base, so it holds changes no PASS read); inspect review-records.jsonl in the PR task home before retrying
+    stdout| armed: state/task-x1.check.sh
+    forge merge calls: 0
+=== G. fresh run red / pending
+--- G1 red: fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188  -> exit 1
+    head=5424440aa70a93284a4b53fad8d0d6c166eaa6da live-tip=7db020a9d806d8d13c226b1760134e19563044d5
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| ●  WATCHER DOWN - SUPERVISION IS OFF
+    stderr| ●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+    stderr| ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    stderr| ●  This is a supervision warning only; the guarded operation WILL still run.
+    stderr| ●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-pr-merge-tests.0ZpfHg/red/home/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| error: refusing to merge https://github.com/example/repo/pull/188
+    stderr|   - check 'ci' is not green: it failed, and it is not required by base branch main
+    stderr|   - head 5424440aa70a93284a4b53fad8d0d6c166eaa6da lacks the current tip 7db020a9d806d8d13c226b1760134e19563044d5 of base branch main (2 commits behind); whether its tested-tree records cover the tree this merge would land is checked once the refusals above clear
+    stderr| error: these checks are not green: ci
+    stderr| A failed check clears only when the same check passes on a later run, then re-run this merge: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M903WPRGQZS35TX6PA7K6141/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+    stderr| Attended only, waive one named check with: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M903WPRGQZS35TX6PA7K6141/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 --allow-red ci
+    stdout| armed: state/task-x1.check.sh
+    forge merge calls: 0
+--- G2 pending: fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188  -> exit 1
+    head=157ccc7b85f1e497d716e5ba802817df8e81b8bb live-tip=727bc2cc8bf533c7bd9cc0fa3bf4b3bedb33abdf
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| ●  WATCHER DOWN - SUPERVISION IS OFF
+    stderr| ●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+    stderr| ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    stderr| ●  This is a supervision warning only; the guarded operation WILL still run.
+    stderr| ●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-pr-merge-tests.0ZpfHg/pend/home/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| error: refusing to merge https://github.com/example/repo/pull/188
+    stderr|   - check 'ci' is not green: it is still running, and it is not required by base branch main
+    stderr|   - head 157ccc7b85f1e497d716e5ba802817df8e81b8bb lacks the current tip 727bc2cc8bf533c7bd9cc0fa3bf4b3bedb33abdf of base branch main (2 commits behind); whether its tested-tree records cover the tree this merge would land is checked once the refusals above clear
+    stderr| error: these checks are not green: ci
+    stderr| Wait for the pending or unreported check to report, then re-run this merge: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M903WPRGQZS35TX6PA7K6141/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+    stderr| Attended only, waive one named check with: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M903WPRGQZS35TX6PA7K6141/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 --allow-red ci
+    stdout| armed: state/task-x1.check.sh
+    forge merge calls: 0
+=== H. older run re-run later (higher attempt, old tree) cannot outrank the newer run, newer wrong tree not rescued
+--- H1 old run attempt 5 vs newer run_number: fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188  -> exit 0
+    head=41c3692e8a3b91f7e588aa23ecea564134d3c512 live-tip=b0b8d82e7d498f8ad704ba81336a81ee07bca6de
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| ●  WATCHER DOWN - SUPERVISION IS OFF
+    stderr| ●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+    stderr| ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    stderr| ●  This is a supervision warning only; the guarded operation WILL still run.
+    stderr| ●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-pr-merge-tests.0ZpfHg/rerun/home/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| verified: https://github.com/example/repo/pull/188 at head 41c3692e8a3b91f7e588aa23ecea564134d3c512 lands tested tree 8f7cdaa5c0e252ac423e769295d4d0a1239b098a on current main tip b0b8d82e7d498f8ad704ba81336a81ee07bca6de
+    stderr| review: PASS
+    stdout| armed: state/task-x1.check.sh
+    stdout| verified: https://github.com/example/repo/pull/188 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+    forge merge calls: 1
+      gh pr merge 188 --repo example/repo --match-head-commit 41c3692e8a3b91f7e588aa23ecea564134d3c512 --squash
+--- H2 only older run matches live tree: fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188  -> exit 1
+    head=9fda352fd298c795de8ae91260ddffd5b1deadb2 live-tip=a6f804c2fa26d837dcaa741356e34e45eb17eda4
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| ●  WATCHER DOWN - SUPERVISION IS OFF
+    stderr| ●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+    stderr| ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    stderr| ●  This is a supervision warning only; the guarded operation WILL still run.
+    stderr| ●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-pr-merge-tests.0ZpfHg/rerun2/home/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| error: refusing to merge https://github.com/example/repo/pull/188
+    stderr|   - head 9fda352fd298c795de8ae91260ddffd5b1deadb2 lacks the current tip a6f804c2fa26d837dcaa741356e34e45eb17eda4 of base branch main (2 commits behind): it was built on main at 76fc932da16b9a73168d4dcfe6a61a97f9f84a0d, so no check ran on the tree this merge would land
+    stderr| Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M903WPRGQZS35TX6PA7K6141/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+    stderr| If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+    stdout| armed: state/task-x1.check.sh
+    forge merge calls: 0
+=== I. real conflict with the base (not stale CI)
+--- I conflicting PR: fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188  -> exit 1
+    head=be477a844826682d16280ea814982a50449c3b46 live-tip=f2bd0fb55196d41f9a0afea035801a73c74e4548
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| ●  WATCHER DOWN - SUPERVISION IS OFF
+    stderr| ●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+    stderr| ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    stderr| ●  This is a supervision warning only; the guarded operation WILL still run.
+    stderr| ●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-pr-merge-tests.0ZpfHg/conflict/home/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+    stderr| ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr| note: tested-tree records unavailable (tip f2bd0fb55196d41f9a0afea035801a73c74e4548 and head be477a844826682d16280ea814982a50449c3b46 do not merge); the ancestry rule applies
+    stderr| error: refusing to merge https://github.com/example/repo/pull/188
+    stderr|   - head be477a844826682d16280ea814982a50449c3b46 lacks the current tip f2bd0fb55196d41f9a0afea035801a73c74e4548 of base branch main (3 commits behind): it was built on main at 83a6ac08a0beef204fcff4daf6b689fc9cdb8c30, so no check ran on the tree this merge would land
+    stderr|   - mergeable is "CONFLICTING", not MERGEABLE
+    stderr| Update the branch so its head contains main at f2bd0fb55196d41f9a0afea035801a73c74e4548 (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree; no waiver applies. When the new checks pass, re-run this merge: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M903WPRGQZS35TX6PA7K6141/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+    stdout| armed: state/task-x1.check.sh
+    forge merge calls: 0

@@ -1,0 +1,341 @@
+Read-only run of the shipped bin/fm-tested-tree.py against hosted GitHub (MrGTV-love/firstmate), live main tip 9c0c338317925b293f2b147a4793b699d4f1a326
+== PR 554 head 204eba80c4ae562ee5f551a78927786b73e1269e
+base-commit selector: exit 2
+target selector: exit 2
+target verdict cache: {"scope": ["mrgtv-love/firstmate", "204eba80c4ae562ee5f551a78927786b73e1269e", "554", "main"], "ids": ["144934653495", "144934653562", "144934653684", "144934654221", "144934656007", "144934681066", "144934698042", "144934874922", "144934874933", "144934874939", "144934874945", "144934874963", "144934874971", "144934875086", "144934875088", "144934875136", "144934875190", "144934875210", "144934875215", "144934875309", "144934875316", "144934875318", "144934875339", "144934875369", "144934875392", "144934875423", "144934875428", "144934875441", "144934875469", "144934875482", "144934875486", "144934875500", "144934875511", "144934875526", "144934875527", "144934875564", "144934875570", "144934875581", "144934875622", "144934876897", "144934877475"], "tree": "ea677e2ea00237d6c47540fddd1f36f7ba0a9e3e"}
+  check 144934877475 'Behavior tests (PR changed)' skipped 47301726138/job/144934877475
+  check 144934876897 'Lint (PR changed)' skipped 47301726138/job/144934876897
+  check 144934875622 'Behavior portable serial 6' None 47301726138/job/144934875622
+  check 144934875581 'Behavior portable serial 10' None 47301726138/job/144934875581
+  check 144934875570 'Behavior portable serial 4' None 47301726138/job/144934875570
+  check 144934875564 'Behavior portable serial 9' None 47301726138/job/144934875564
+  check 144934875527 'Behavior portable serial 13' None 47301726138/job/144934875527
+  check 144934875526 'Behavior portable serial 11' None 47301726138/job/144934875526
+  check 144934875511 'Behavior portable serial 7' None 47301726138/job/144934875511
+  check 144934875500 'Behavior portable serial 2' None 47301726138/job/144934875500
+  check 144934875486 'Behavior portable serial 14' None 47301726138/job/144934875486
+  check 144934875482 'Behavior portable serial 3' None 47301726138/job/144934875482
+  check 144934875469 'Behavior portable serial 5' None 47301726138/job/144934875469
+  check 144934875441 'Behavior portable family-parallel 8' success 47301726138/job/144934875441
+  check 144934875428 'Behavior portable serial 12' None 47301726138/job/144934875428
+  check 144934875423 'Behavior portable serial 8' None 47301726138/job/144934875423
+  check 144934875392 'Behavior portable family-parallel 5' None 47301726138/job/144934875392
+  check 144934875369 'Behavior portable family-parallel 7' success 47301726138/job/144934875369
+  check 144934875339 'Behavior portable serial 1' None 47301726138/job/144934875339
+  check 144934875318 'Behavior portable family-parallel 4' None 47301726138/job/144934875318
+  check 144934875316 'Behavior portable family-parallel 3' None 47301726138/job/144934875316
+  check 144934875309 'Behavior portable family-parallel 2' None 47301726138/job/144934875309
+  check 144934875215 'Behavior portable family-parallel 6' None 47301726138/job/144934875215
+  check 144934875210 'Behavior portable family-parallel 1' None 47301726138/job/144934875210
+  check 144934875190 'Behavior tests (Herdr 1)' success 47301726138/job/144934875190
+  check 144934875136 'CPU pass concurrency proofs' success 47301726138/job/144934875136
+  check 144934875088 'Behavior tests (Herdr 2)' success 47301726138/job/144934875088
+  check 144934875086 'Behavior tests (Herdr 3)' failure 47301726138/job/144934875086
+  check 144934874971 'Lint 1' success 47301726138/job/144934874971
+  check 144934874963 'Behavior portable parallel 2' None 47301726138/job/144934874963
+  check 144934874945 'Stock macOS Bash snapshot compatibility' success 47301726138/job/144934874945
+  check 144934874939 'Behavior portable parallel 1' None 47301726138/job/144934874939
+  check 144934874933 'Lint 3' None 47301726138/job/144934874933
+  check 144934874922 'Lint 2' success 47301726138/job/144934874922
+  check 144934698042 'PR must be raised via no-mistakes' success 47301739153/job/144934698042
+  check 144934681066 'Socket Security: Pull Request Alerts' success https://socket.dev
+  check 144934656007 'Socket Security: Project Report' success https://socket.dev/dashboard/org/gtv/sbom/64921bb7-77a2-44c8-87ba-877dd7c85511
+  check 144934654221 'PR must be raised via no-mistakes' success 47301726151/job/144934654221
+  check 144934653684 'Repo invariants' success 47301726138/job/144934653684
+  check 144934653562 'Plan PR gate' success 47301726138/job/144934653562
+  check 144934653495 'Test coverage guard' success 47301726138/job/144934653495
+  runs whose records the target selector requires: [(47301726138, 1), (47301739153, 1)] of 3 Actions runs
+== PR 534 head b62d428d8d79b48071929373209612363f73a672
+note: tested-tree records unavailable (tip 9c0c338317925b293f2b147a4793b699d4f1a326 and head b62d428d8d79b48071929373209612363f73a672 do not merge); the ancestry rule applies
+base-commit selector: exit 1
+note: tested-tree records unavailable (tip 9c0c338317925b293f2b147a4793b699d4f1a326 and head b62d428d8d79b48071929373209612363f73a672 do not merge); the ancestry rule applies
+target selector: exit 1
+target verdict cache: {"scope": ["mrgtv-love/firstmate", "b62d428d8d79b48071929373209612363f73a672", "534", "main"], "ids": ["144849201968", "144849204750", "144849205101", "144849205132", "144849205540", "144849222865", "144849257457", "144850042961", "144850042963", "144850042978", "144850043013", "144850043026", "144850043041", "144850043078", "144850043084", "144850043112", "144850043116", "144850043122", "144850043150", "144850043152", "144850043154", "144850043160", "144850043165", "144850043172", "144850043187", "144850043230", "144850043245", "144850043255", "144850043265", "144850043275", "144850043293", "144850043309", "144850043353", "144850043362", "144850043389", "144850043436", "144850043441", "144850043466", "144850043473", "144850045589", "144850045706", "144867888462", "144867974651"], "tree": "d9142e53bcd17aa2e9d344c5d0774dd5b9334dca"}
+  check 144867974651 'CI gate' success 47275825355/job/144867974651
+  check 144867888462 'Behavior timing aggregate' success 47275825355/job/144867888462
+  check 144850045706 'Behavior tests (PR changed)' skipped 47275825355/job/144850045706
+  check 144850045589 'Lint (PR changed)' skipped 47275825355/job/144850045589
+  check 144850043473 'Behavior portable serial 12' success 47275825355/job/144850043473
+  check 144850043466 'Behavior portable serial 13' success 47275825355/job/144850043466
+  check 144850043441 'Behavior portable serial 10' success 47275825355/job/144850043441
+  check 144850043436 'Behavior portable serial 14' success 47275825355/job/144850043436
+  check 144850043389 'Behavior portable serial 8' success 47275825355/job/144850043389
+  check 144850043362 'Behavior portable serial 11' success 47275825355/job/144850043362
+  check 144850043353 'Behavior portable serial 9' success 47275825355/job/144850043353
+  check 144850043309 'Behavior portable serial 6' success 47275825355/job/144850043309
+  check 144850043293 'Behavior portable serial 7' success 47275825355/job/144850043293
+  check 144850043275 'Behavior portable serial 4' success 47275825355/job/144850043275
+  check 144850043265 'Behavior portable serial 2' success 47275825355/job/144850043265
+  check 144850043255 'Behavior portable serial 1' success 47275825355/job/144850043255
+  check 144850043245 'Behavior portable serial 3' success 47275825355/job/144850043245
+  check 144850043230 'Behavior portable serial 5' success 47275825355/job/144850043230
+  check 144850043187 'Behavior tests (Herdr 1)' success 47275825355/job/144850043187
+  check 144850043172 'Behavior tests (Herdr 3)' success 47275825355/job/144850043172
+  check 144850043165 'Behavior portable family-parallel 5' success 47275825355/job/144850043165
+  check 144850043160 'Behavior portable family-parallel 4' success 47275825355/job/144850043160
+  check 144850043154 'Behavior portable family-parallel 7' success 47275825355/job/144850043154
+  check 144850043152 'Behavior portable family-parallel 3' success 47275825355/job/144850043152
+  check 144850043150 'Behavior portable family-parallel 8' success 47275825355/job/144850043150
+  check 144850043122 'Behavior portable family-parallel 2' success 47275825355/job/144850043122
+  check 144850043116 'Behavior tests (Herdr 2)' success 47275825355/job/144850043116
+  check 144850043112 'Behavior portable family-parallel 6' success 47275825355/job/144850043112
+  check 144850043084 'Behavior portable family-parallel 1' success 47275825355/job/144850043084
+  check 144850043078 'CPU pass concurrency proofs' success 47275825355/job/144850043078
+  check 144850043041 'Lint 2' success 47275825355/job/144850043041
+  check 144850043026 'Lint 1' success 47275825355/job/144850043026
+  check 144850043013 'Stock macOS Bash snapshot compatibility' success 47275825355/job/144850043013
+  check 144850042978 'Lint 3' success 47275825355/job/144850042978
+  check 144850042963 'Behavior portable parallel 1' success 47275825355/job/144850042963
+  check 144850042961 'Behavior portable parallel 2' success 47275825355/job/144850042961
+  check 144849257457 'PR must be raised via no-mistakes' success 47275840971/job/144849257457
+  check 144849222865 'Socket Security: Pull Request Alerts' success https://socket.dev
+  check 144849205540 'PR must be raised via no-mistakes' success 47275825324/job/144849205540
+  check 144849205132 'Repo invariants' success 47275825355/job/144849205132
+  check 144849205101 'Plan PR gate' success 47275825355/job/144849205101
+  check 144849204750 'Test coverage guard' success 47275825355/job/144849204750
+  check 144849201968 'Socket Security: Project Report' success https://socket.dev/dashboard/org/gtv/sbom/1b980af4-9927-404f-898f-af138fb1ea1a
+  runs whose records the target selector requires: [(47275825355, 1), (47275840971, 1)] of 3 Actions runs
+== PR 508 head f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+base-commit selector: exit 2
+target selector: exit 2
+target verdict cache: {"scope": ["mrgtv-love/firstmate", "f5e7e0e81e10d62f5bae3f687f4dec7fc8503311", "508", "main"], "ids": ["142929999090", "142929999804", "142930002600", "142930005226", "142930046875", "142930131339", "142930200312", "142930200394", "142930200442", "142930200506", "142930200559", "142930200565", "142930200581", "142930200653", "142930200663", "142930200673", "142930200719", "142930200722", "142930200752", "142930200852", "142930200874", "142930200919", "142930200993", "142930201030", "142930201036", "142930201139", "142930201171", "142930201173", "142930201186", "142930201188", "142930201210", "142930201228", "142930201259", "142930201261", "142930201303", "142930201334", "142930201344", "142930201430", "142930203878", "142930203939", "142949650216", "142949763291", "142951566155"], "tree": "5b071b61879323b9112932c2297a46edb3fa6736"}
+  check 142951566155 'PR must be raised via no-mistakes' success 46733664162/job/142951566155
+  check 142949763291 'CI gate' success 46727658460/job/142949763291
+  check 142949650216 'Behavior timing aggregate' success 46727658460/job/142949650216
+  check 142930203939 'Lint (PR changed)' skipped 46727658460/job/142930203939
+  check 142930203878 'Behavior tests (PR changed)' skipped 46727658460/job/142930203878
+  check 142930201430 'Behavior portable serial 7' success 46727658460/job/142930201430
+  check 142930201344 'Behavior portable serial 8' success 46727658460/job/142930201344
+  check 142930201334 'Behavior portable serial 14' success 46727658460/job/142930201334
+  check 142930201303 'Behavior portable serial 12' success 46727658460/job/142930201303
+  check 142930201261 'Behavior portable serial 2' success 46727658460/job/142930201261
+  check 142930201259 'Behavior portable serial 6' success 46727658460/job/142930201259
+  check 142930201228 'Lint 1' success 46727658460/job/142930201228
+  check 142930201210 'Behavior portable serial 4' success 46727658460/job/142930201210
+  check 142930201188 'Behavior portable serial 9' success 46727658460/job/142930201188
+  check 142930201186 'Behavior portable serial 13' success 46727658460/job/142930201186
+  check 142930201173 'Behavior portable serial 3' success 46727658460/job/142930201173
+  check 142930201171 'Behavior portable serial 5' success 46727658460/job/142930201171
+  check 142930201139 'Behavior portable serial 11' success 46727658460/job/142930201139
+  check 142930201036 'Behavior portable serial 10' success 46727658460/job/142930201036
+  check 142930201030 'Behavior portable serial 1' success 46727658460/job/142930201030
+  check 142930200993 'Behavior portable family-parallel 6' success 46727658460/job/142930200993
+  check 142930200919 'Stock macOS Bash snapshot compatibility' success 46727658460/job/142930200919
+  check 142930200874 'Behavior portable parallel 1' success 46727658460/job/142930200874
+  check 142930200852 'Behavior portable family-parallel 5' success 46727658460/job/142930200852
+  check 142930200752 'Behavior portable family-parallel 7' success 46727658460/job/142930200752
+  check 142930200722 'Lint 2' success 46727658460/job/142930200722
+  check 142930200719 'Behavior portable family-parallel 4' success 46727658460/job/142930200719
+  check 142930200673 'Behavior portable family-parallel 3' success 46727658460/job/142930200673
+  check 142930200663 'Behavior tests (Herdr 3)' success 46727658460/job/142930200663
+  check 142930200653 'Behavior tests (Herdr 1)' success 46727658460/job/142930200653
+  check 142930200581 'Behavior portable family-parallel 2' success 46727658460/job/142930200581
+  check 142930200565 'Lint 3' success 46727658460/job/142930200565
+  check 142930200559 'Behavior portable family-parallel 1' success 46727658460/job/142930200559
+  check 142930200506 'Behavior portable family-parallel 8' success 46727658460/job/142930200506
+  check 142930200442 'CPU pass concurrency proofs' success 46727658460/job/142930200442
+  check 142930200394 'Behavior tests (Herdr 2)' success 46727658460/job/142930200394
+  check 142930200312 'Behavior portable parallel 2' success 46727658460/job/142930200312
+  check 142930131339 'Socket Security: Pull Request Alerts' success https://socket.dev
+  check 142930046875 'Socket Security: Project Report' success https://socket.dev/dashboard/org/gtv/sbom/74846928-a96f-453a-98dd-114d57875233
+  check 142930005226 'Test coverage guard' success 46727658460/job/142930005226
+  check 142930002600 'PR must be raised via no-mistakes' success 46727658736/job/142930002600
+  check 142929999804 'Repo invariants' success 46727658460/job/142929999804
+  check 142929999090 'Plan PR gate' success 46727658460/job/142929999090
+  runs whose records the target selector requires: [(46727658460, 1), (46733664162, 1)] of 3 Actions runs
+== PR 507 head 9313f5fc3370f601abab183751799e8b5cec653c
+note: tested-tree records unavailable (run 46722822988 attempt 2 has no single tested-tree record); the ancestry rule applies
+base-commit selector: exit 1
+note: tested-tree records unavailable (run 46722822988 attempt 2 has no single tested-tree record); the ancestry rule applies
+target selector: exit 1
+  check 142966888443 'PR must be raised via no-mistakes' success 46737954094/job/142966888443
+  check 142962488541 'CI gate' success 46722822988/job/142962488541
+  check 142962360054 'Behavior timing aggregate' success 46722822988/job/142962360054
+  check 142945446035 'Behavior portable parallel 1' success 46722822988/job/142945446035
+  check 142945442937 'Test coverage guard' success 46722822988/job/142945442937
+  check 142945361055 'Behavior portable serial 12' success 46722822988/job/142945361055
+  check 142945360758 'Behavior portable serial 11' success 46722822988/job/142945360758
+  check 142945360727 'Behavior portable serial 9' success 46722822988/job/142945360727
+  check 142945360712 'Behavior portable serial 14' success 46722822988/job/142945360712
+  check 142945360523 'Behavior portable serial 10' success 46722822988/job/142945360523
+  check 142945360249 'Behavior portable serial 13' success 46722822988/job/142945360249
+  check 142945359657 'Behavior portable family-parallel 7' success 46722822988/job/142945359657
+  check 142945359377 'Behavior portable family-parallel 5' success 46722822988/job/142945359377
+  check 142945359331 'Behavior tests (Herdr 1)' success 46722822988/job/142945359331
+  check 142945359169 'Behavior portable family-parallel 8' success 46722822988/job/142945359169
+  check 142945359093 'Behavior portable family-parallel 3' success 46722822988/job/142945359093
+  check 142945359077 'Stock macOS Bash snapshot compatibility' success 46722822988/job/142945359077
+  check 142945359022 'Behavior portable family-parallel 1' success 46722822988/job/142945359022
+  check 142945359005 'Behavior tests (Herdr 3)' success 46722822988/job/142945359005
+  check 142945358935 'Behavior portable family-parallel 6' success 46722822988/job/142945358935
+  check 142945358910 'Behavior portable serial 8' success 46722822988/job/142945358910
+  check 142945358885 'Behavior portable serial 1' success 46722822988/job/142945358885
+  check 142945358866 'Behavior portable serial 3' success 46722822988/job/142945358866
+  check 142945358833 'Behavior portable family-parallel 2' success 46722822988/job/142945358833
+  check 142945358829 'Behavior portable serial 7' success 46722822988/job/142945358829
+  check 142945358557 'Lint 2' success 46722822988/job/142945358557
+  check 142945358338 'Behavior portable serial 2' success 46722822988/job/142945358338
+  check 142945358245 'Behavior portable family-parallel 4' success 46722822988/job/142945358245
+  check 142945358180 'Lint 3' success 46722822988/job/142945358180
+  check 142945358153 'Behavior tests (PR changed)' skipped 46722822988/job/142945358153
+  check 142945358051 'Behavior portable serial 6' success 46722822988/job/142945358051
+  check 142945358034 'Lint (PR changed)' skipped 46722822988/job/142945358034
+  check 142945358012 'Behavior portable serial 5' success 46722822988/job/142945358012
+  check 142945357926 'Lint 1' success 46722822988/job/142945357926
+  check 142945357919 'Behavior tests (Herdr 2)' success 46722822988/job/142945357919
+  check 142945357869 'CPU pass concurrency proofs' success 46722822988/job/142945357869
+  check 142945357850 'Behavior portable serial 4' success 46722822988/job/142945357850
+  check 142945357631 'Behavior portable parallel 2' success 46722822988/job/142945357631
+  check 142945357132 'Repo invariants' success 46722822988/job/142945357132
+  check 142945356255 'Plan PR gate' success 46722822988/job/142945356255
+  check 142912643860 'Socket Security: Pull Request Alerts' success https://socket.dev
+  check 142912591833 'Socket Security: Project Report' success https://socket.dev/dashboard/org/gtv/sbom/036f5b20-78cb-46ff-8866-eb4cc3f2dada
+  check 142912577861 'PR must be raised via no-mistakes' success 46722822847/job/142912577861
+  runs whose records the target selector requires: [(46722822988, 2), (46737954094, 1)] of 3 Actions runs
+== PR 505 head e64cb5782174fb49477214353afe39f9406fd043
+note: tested-tree records unavailable (tip 9c0c338317925b293f2b147a4793b699d4f1a326 and head e64cb5782174fb49477214353afe39f9406fd043 do not merge); the ancestry rule applies
+base-commit selector: exit 1
+note: tested-tree records unavailable (tip 9c0c338317925b293f2b147a4793b699d4f1a326 and head e64cb5782174fb49477214353afe39f9406fd043 do not merge); the ancestry rule applies
+target selector: exit 1
+target verdict cache: {"scope": ["mrgtv-love/firstmate", "e64cb5782174fb49477214353afe39f9406fd043", "505", "main"], "ids": ["143775486454", "143775489956", "143775491987", "143775492540", "143775492583", "143775528190", "143775673734", "143776213360", "143776213371", "143776213397", "143776213406", "143776213460", "143776213473", "143776213480", "143776213528", "143776213534", "143776213567", "143776213609", "143776213617", "143776213620", "143776213633", "143776213636", "143776213665", "143776213678", "143776213679", "143776213681", "143776213693", "143776213705", "143776213711", "143776213720", "143776213738", "143776213739", "143776213758", "143776213764", "143776213776", "143776213790", "143776213802", "143776213963", "143776214176", "143776216205", "143776217019", "143799342185", "143799453447"], "tree": "3e0e405f7fe7183d8ccb0985e1e7c85f37b4c4e7"}
+  check 143799453447 'CI gate' failure 46968319102/job/143799453447
+  check 143799342185 'Behavior timing aggregate' success 46968319102/job/143799342185
+  check 143776217019 'Behavior tests (PR changed)' skipped 46968319102/job/143776217019
+  check 143776216205 'Lint (PR changed)' skipped 46968319102/job/143776216205
+  check 143776214176 'Behavior portable serial 9' success 46968319102/job/143776214176
+  check 143776213963 'Behavior portable serial 2' success 46968319102/job/143776213963
+  check 143776213802 'Behavior portable family-parallel 3' success 46968319102/job/143776213802
+  check 143776213790 'Behavior portable family-parallel 5' success 46968319102/job/143776213790
+  check 143776213776 'Behavior portable serial 12' success 46968319102/job/143776213776
+  check 143776213764 'Behavior portable serial 7' success 46968319102/job/143776213764
+  check 143776213758 'Behavior portable serial 10' success 46968319102/job/143776213758
+  check 143776213739 'Behavior portable serial 8' success 46968319102/job/143776213739
+  check 143776213738 'Behavior portable serial 4' success 46968319102/job/143776213738
+  check 143776213720 'Behavior portable serial 6' success 46968319102/job/143776213720
+  check 143776213711 'Behavior portable family-parallel 7' failure 46968319102/job/143776213711
+  check 143776213705 'Behavior portable serial 11' success 46968319102/job/143776213705
+  check 143776213693 'Behavior portable family-parallel 8' success 46968319102/job/143776213693
+  check 143776213681 'Behavior portable serial 1' success 46968319102/job/143776213681
+  check 143776213679 'Behavior portable serial 3' success 46968319102/job/143776213679
+  check 143776213678 'Behavior portable serial 13' success 46968319102/job/143776213678
+  check 143776213665 'Behavior portable serial 5' success 46968319102/job/143776213665
+  check 143776213636 'Behavior portable serial 14' success 46968319102/job/143776213636
+  check 143776213633 'Behavior portable family-parallel 4' success 46968319102/job/143776213633
+  check 143776213620 'Behavior portable family-parallel 2' success 46968319102/job/143776213620
+  check 143776213617 'Behavior portable family-parallel 6' success 46968319102/job/143776213617
+  check 143776213609 'Behavior portable family-parallel 1' success 46968319102/job/143776213609
+  check 143776213567 'Behavior tests (Herdr 1)' success 46968319102/job/143776213567
+  check 143776213534 'Lint 2' success 46968319102/job/143776213534
+  check 143776213528 'Lint 1' success 46968319102/job/143776213528
+  check 143776213480 'Behavior tests (Herdr 3)' success 46968319102/job/143776213480
+  check 143776213473 'Behavior tests (Herdr 2)' success 46968319102/job/143776213473
+  check 143776213460 'Stock macOS Bash snapshot compatibility' success 46968319102/job/143776213460
+  check 143776213406 'Lint 3' success 46968319102/job/143776213406
+  check 143776213397 'Behavior portable parallel 1' success 46968319102/job/143776213397
+  check 143776213371 'Behavior portable parallel 2' success 46968319102/job/143776213371
+  check 143776213360 'CPU pass concurrency proofs' success 46968319102/job/143776213360
+  check 143775673734 'PR must be raised via no-mistakes' success 46968359221/job/143775673734
+  check 143775528190 'Socket Security: Pull Request Alerts' success https://socket.dev
+  check 143775492583 'Repo invariants' success 46968319102/job/143775492583
+  check 143775492540 'Test coverage guard' failure 46968319102/job/143775492540
+  check 143775491987 'Plan PR gate' success 46968319102/job/143775491987
+  check 143775489956 'PR must be raised via no-mistakes' success 46968318786/job/143775489956
+  check 143775486454 'Socket Security: Project Report' success https://socket.dev/dashboard/org/gtv/sbom/704ca931-e7e1-4fef-9138-0a21120d11d3
+  runs whose records the target selector requires: [(46968319102, 1), (46968359221, 1)] of 3 Actions runs
+== PR 463 head ca08aa8f76a669c59e75749666a4cee3f0649092
+note: tested-tree records unavailable (tip 9c0c338317925b293f2b147a4793b699d4f1a326 and head ca08aa8f76a669c59e75749666a4cee3f0649092 do not merge); the ancestry rule applies
+base-commit selector: exit 1
+note: tested-tree records unavailable (tip 9c0c338317925b293f2b147a4793b699d4f1a326 and head ca08aa8f76a669c59e75749666a4cee3f0649092 do not merge); the ancestry rule applies
+target selector: exit 1
+target verdict cache: {"scope": ["mrgtv-love/firstmate", "ca08aa8f76a669c59e75749666a4cee3f0649092", "463", "main"], "ids": ["141827261191", "141827261507", "141827261571", "141827262320", "141827270297", "141827297410", "141827495304", "141827495308", "141827495346", "141827495348", "141827495361", "141827495367", "141827495427", "141827495430", "141827495433", "141827495478", "141827495483", "141827495497", "141827495518", "141827495564", "141827495575", "141827495585", "141827495590", "141827495596", "141827495598", "141827495613", "141827495630", "141827495631", "141827495649", "141827495654", "141827495666", "141827495669", "141827495671", "141827495679", "141827495717", "141827495721", "141827495811", "141827497023", "141827497374", "141827498281", "141827582512", "141830556337", "141847572520", "141848071759"], "tree": "c0c52d6a1a07327198dbf2239a6d0028339ac3f3"}
+  check 141848071759 'CI gate' success 46412660298/job/141848071759
+  check 141847572520 'Behavior timing aggregate' success 46412660298/job/141847572520
+  check 141830556337 'PR must be raised via no-mistakes' success 46413605084/job/141830556337
+  check 141827582512 'PR must be raised via no-mistakes' success 46412752254/job/141827582512
+  check 141827498281 'Lint (PR changed)' skipped 46412660298/job/141827498281
+  check 141827497374 'Behavior tests (PR changed)' skipped 46412660298/job/141827497374
+  check 141827497023 'Behavior portable family-parallel 5' success 46412660298/job/141827497023
+  check 141827495811 'Behavior portable serial 14' success 46412660298/job/141827495811
+  check 141827495721 'Behavior portable serial 11' success 46412660298/job/141827495721
+  check 141827495717 'Behavior portable serial 13' success 46412660298/job/141827495717
+  check 141827495679 'Behavior portable serial 4' success 46412660298/job/141827495679
+  check 141827495671 'Behavior portable serial 6' success 46412660298/job/141827495671
+  check 141827495669 'Behavior portable serial 7' success 46412660298/job/141827495669
+  check 141827495666 'Behavior portable serial 9' success 46412660298/job/141827495666
+  check 141827495654 'Behavior portable serial 1' success 46412660298/job/141827495654
+  check 141827495649 'Behavior portable family-parallel 7' success 46412660298/job/141827495649
+  check 141827495631 'Behavior portable serial 8' success 46412660298/job/141827495631
+  check 141827495630 'Behavior portable serial 5' success 46412660298/job/141827495630
+  check 141827495613 'Behavior portable serial 3' success 46412660298/job/141827495613
+  check 141827495598 'Behavior portable serial 2' success 46412660298/job/141827495598
+  check 141827495596 'Behavior portable family-parallel 2' success 46412660298/job/141827495596
+  check 141827495590 'Behavior portable serial 12' success 46412660298/job/141827495590
+  check 141827495585 'Behavior portable serial 10' success 46412660298/job/141827495585
+  check 141827495575 'Behavior portable family-parallel 1' success 46412660298/job/141827495575
+  check 141827495564 'Behavior portable family-parallel 8' success 46412660298/job/141827495564
+  check 141827495518 'Behavior portable parallel 2' success 46412660298/job/141827495518
+  check 141827495497 'Behavior portable family-parallel 3' success 46412660298/job/141827495497
+  check 141827495483 'Behavior portable family-parallel 6' success 46412660298/job/141827495483
+  check 141827495478 'Behavior portable family-parallel 4' success 46412660298/job/141827495478
+  check 141827495433 'Stock macOS Bash snapshot compatibility' success 46412660298/job/141827495433
+  check 141827495430 'CPU pass concurrency proofs' success 46412660298/job/141827495430
+  check 141827495427 'Behavior tests (Herdr 1)' success 46412660298/job/141827495427
+  check 141827495367 'Lint 1' success 46412660298/job/141827495367
+  check 141827495361 'Behavior tests (Herdr 3)' success 46412660298/job/141827495361
+  check 141827495348 'Lint 3' success 46412660298/job/141827495348
+  check 141827495346 'Behavior tests (Herdr 2)' success 46412660298/job/141827495346
+  check 141827495308 'Behavior portable parallel 1' success 46412660298/job/141827495308
+  check 141827495304 'Lint 2' success 46412660298/job/141827495304
+  check 141827297410 'Socket Security: Pull Request Alerts' success https://socket.dev
+  check 141827270297 'Socket Security: Project Report' success https://socket.dev/dashboard/org/gtv/sbom/64c852c4-0e1f-4ddb-96d4-3c71a20db4a1
+  check 141827262320 'PR must be raised via no-mistakes' success 46412660291/job/141827262320
+  check 141827261571 'Repo invariants' success 46412660298/job/141827261571
+  check 141827261507 'Test coverage guard' success 46412660298/job/141827261507
+  check 141827261191 'Plan PR gate' success 46412660298/job/141827261191
+  runs whose records the target selector requires: [(46412660298, 1), (46413605084, 1)] of 4 Actions runs
+== PR 452 head 07842e61d5fb8d4ee6428e86077058842b0f7968
+base-commit selector: exit 2
+target selector: exit 2
+target verdict cache: {"scope": ["mrgtv-love/firstmate", "07842e61d5fb8d4ee6428e86077058842b0f7968", "452", "main"], "ids": ["140323272257", "140323272441", "140323272455", "140323272491", "140323272493", "140323272506", "140323272517", "140323272622", "140323272640", "140323272643", "140323272645", "140323272651", "140323272660", "140323272664", "140323272669", "140323272671", "140323272693", "140323272704", "140323272723", "140323272730", "140323272732", "140323272737", "140323272738", "140323272743", "140323272744", "140323272747", "140323272778", "140323272793", "140323272797", "140323272799", "140323272805", "140323272807", "140323272813", "140323272821", "140323272835", "140323273676", "140323283359", "140323299162", "140323384755", "140336026639", "140337002110"], "tree": "f056e6432fae17ca554243c56730652f5c4c0884"}
+  check 140337002110 'PR must be raised via no-mistakes' success 45947988883/job/140337002110
+  check 140336026639 'Behavior timing aggregate' success 45943633792/job/140336026639
+  check 140323384755 'PR must be raised via no-mistakes' success 45943671372/job/140323384755
+  check 140323299162 'Socket Security: Pull Request Alerts' success https://socket.dev
+  check 140323283359 'Socket Security: Project Report' success https://socket.dev/dashboard/org/gtv/sbom/2f0b000a-d052-411b-aa2e-6bab8b89ef72
+  check 140323273676 'PR must be raised via no-mistakes' success 45943633871/job/140323273676
+  check 140323272835 'Behavior portable serial 18' success 45943633792/job/140323272835
+  check 140323272821 'Behavior portable serial 5' success 45943633792/job/140323272821
+  check 140323272813 'Behavior portable serial 9' success 45943633792/job/140323272813
+  check 140323272807 'Behavior portable serial 23' success 45943633792/job/140323272807
+  check 140323272805 'Behavior portable serial 7' success 45943633792/job/140323272805
+  check 140323272799 'Behavior portable serial 1' success 45943633792/job/140323272799
+  check 140323272797 'Behavior portable serial 17' success 45943633792/job/140323272797
+  check 140323272793 'Behavior portable serial 13' success 45943633792/job/140323272793
+  check 140323272778 'Behavior portable serial 12' success 45943633792/job/140323272778
+  check 140323272747 'Lint 1' success 45943633792/job/140323272747
+  check 140323272744 'Behavior portable serial 6' success 45943633792/job/140323272744
+  check 140323272743 'Behavior portable serial 20' success 45943633792/job/140323272743
+  check 140323272738 'Behavior portable serial 10' success 45943633792/job/140323272738
+  check 140323272737 'Behavior portable serial 2' success 45943633792/job/140323272737
+  check 140323272732 'Behavior portable serial 25' success 45943633792/job/140323272732
+  check 140323272730 'Behavior portable serial 22' success 45943633792/job/140323272730
+  check 140323272723 'Behavior portable serial 16' success 45943633792/job/140323272723
+  check 140323272704 'Behavior portable serial 21' success 45943633792/job/140323272704
+  check 140323272693 'Behavior portable serial 8' success 45943633792/job/140323272693
+  check 140323272671 'Behavior portable serial 19' success 45943633792/job/140323272671
+  check 140323272669 'Behavior portable serial 11' success 45943633792/job/140323272669
+  check 140323272664 'Repo invariants' success 45943633792/job/140323272664
+  check 140323272660 'Behavior portable serial 4' success 45943633792/job/140323272660
+  check 140323272651 'Behavior portable serial 3' success 45943633792/job/140323272651
+  check 140323272645 'Behavior portable serial 15' success 45943633792/job/140323272645
+  check 140323272643 'Behavior portable serial 24' success 45943633792/job/140323272643
+  check 140323272640 'Behavior portable serial 14' success 45943633792/job/140323272640
+  check 140323272622 'Lint 3' success 45943633792/job/140323272622
+  check 140323272517 'CPU pass concurrency proofs' success 45943633792/job/140323272517
+  check 140323272506 'Behavior portable parallel 2' success 45943633792/job/140323272506
+  check 140323272493 'Lint 2' success 45943633792/job/140323272493
+  check 140323272491 'Test coverage guard' success 45943633792/job/140323272491
+  check 140323272455 'Behavior tests (Herdr)' success 45943633792/job/140323272455
+  check 140323272441 'Stock macOS Bash snapshot compatibility' success 45943633792/job/140323272441
+  check 140323272257 'Behavior portable parallel 1' success 45943633792/job/140323272257
+  runs whose records the target selector requires: [(45943633792, 1), (45947988883, 1)] of 4 Actions runs

@@ -1,0 +1,4 @@
+not ok - fresh CI on the unchanged head should land: WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: refusing to merge https://github.com/example/repo/pull/188
+  - head 63b597c386f1dd4894c0b1833c71a5439c2bb946 lacks the current tip 3b8b14253352ff98bf8c3357aaf9b8a176dcd3cd of base branch main (2 commits behind): it was built on main at 70e45feb1efc871d5a23791e24c754785c65c457, so no check ran on the tree this merge would land
+Update the branch so its head contains main at 3b8b14253352ff98bf8c3357aaf9b8a176dcd3cd (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree. Re-running the jobs or reopening the pull request does not change the tree, and no waiver applies. When the new checks pass, re-run this merge: /Users/charlesabrooker/tmp/fm-base.NPXpBz/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188: expected exit 0, got 1

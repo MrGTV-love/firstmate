@@ -1,0 +1,22 @@
+== PR 254 head 9a990d585f5e11fd34361e70f096069592179b4b (reopened in the past; now closed)
+workflow=369603611 run_number=1053 attempt=1 id=40392401448 success created=2026-10-26T20:04:36Z pull_requests= :: PR #254 body compliance - synchronize - event 1053 (run 40392401448)
+workflow=369603610 run_number=778 attempt=1 id=40392401977 success created=2026-10-26T20:04:36Z pull_requests= :: feat(bin): confine macOS omp and Claude worker writes with sandbox-exec
+workflow=369603611 run_number=1054 attempt=1 id=40392765561 success created=2026-10-26T20:07:05Z pull_requests= :: PR #254 body compliance - edited - event 1054 (run 40392765561)
+workflow=369603610 run_number=787 attempt=1 id=40446066565 cancelled created=2026-10-27T03:46:52Z pull_requests= :: feat(bin): confine macOS omp and Claude worker writes with sandbox-exec
+workflow=369603611 run_number=1061 attempt=1 id=40446066694 success created=2026-10-27T03:46:52Z pull_requests= :: PR #254 body compliance - reopened - event 1061 (run 40446066694)
+workflow=369603610 run_number=789 attempt=1 id=40446658076 success created=2026-10-27T03:53:21Z pull_requests= :: feat(bin): confine macOS omp and Claude worker writes with sandbox-exec
+workflow=369603611 run_number=1062 attempt=1 id=40446658139 success created=2026-10-27T03:53:21Z pull_requests= :: PR #254 body compliance - reopened - event 1062 (run 40446658139)
+  artifacts of run 40446658139: 
+  artifacts of run 40446658076: 
+  artifacts of run 40446066565: 
+  artifacts of run 40446066694: 
+  artifacts of run 40392765561: 
+  artifacts of run 40392401977: 
+  artifacts of run 40392401448: 
+== PR 372 head e663d2c64b0f28dcb317c5e9ff4a1a82144f3f63 (reopened in the past; now closed)
+workflow=369603610 run_number=1507 attempt=1 id=46190218692 success created=2026-11-28T21:10:35Z pull_requests= :: fix(bin): base pipeline-start admission on measured demand and gate fix-round launches
+workflow=369603611 run_number=2555 attempt=1 id=46190218694 success created=2026-11-28T21:10:35Z pull_requests= :: PR #372 body compliance - synchronize - event 2555 (run 46190218694)
+workflow=369603611 run_number=2557 attempt=1 id=46190553323 success created=2026-11-28T21:14:21Z pull_requests= :: PR #372 body compliance - edited - event 2557 (run 46190553323)
+  artifacts of run 46190553323: fm-tested-tree-635d484cc7af389ab53dc766d4d28edee6d7f8b6-base-679309c20e71f087cf4a32289b66a7b997a4261b-attempt-1 expired=false
+  artifacts of run 46190218694: fm-tested-tree-635d484cc7af389ab53dc766d4d28edee6d7f8b6-base-679309c20e71f087cf4a32289b66a7b997a4261b-attempt-1 expired=false
+  artifacts of run 46190218692: 
