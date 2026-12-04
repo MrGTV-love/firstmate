@@ -190,6 +190,12 @@ In primary and secondmate homes, watcher commands are classified by the shared a
 See the [Antigravity supervision protocol](../supervision-protocols/agy.md) for the Stop-hook handoff.
 Session lock verification recognizes `agy` process ancestry via `bin/fm-session-lock-lib.sh`.
 
+## Captain input during the synchronous park
+
+On agy 1.5.23 on macOS in the default blocking mode, a message typed while the Stop hook was parked stayed queued or at `Sending to agent...` for several minutes, including after alt+m, and the same park owner stayed in place.
+Pressing Esc returned the text to the composer, Enter then delivered it, and a new park started.
+With `config/agy-async`, the composer accepted typing while supervision waited.
+
 ## Interactive background supervision
 
 On 2026-11-30, `agy --version` printed `1.5.20` on macOS.

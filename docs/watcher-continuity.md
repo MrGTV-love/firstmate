@@ -19,7 +19,7 @@ In this document, an arm is one run of `bin/fm-watch-arm.sh`, which starts a wat
 
 ## Ownership
 
-On Pi, omp, OpenCode, Cursor, and Claude primaries, one component owns re-arming the watcher.
+On Pi, omp, OpenCode, Cursor, Antigravity (`agy`), and Claude primaries, one component owns re-arming the watcher.
 Codex and Grok keep their own protocols; see [Manual recovery and other harnesses](#manual-recovery-and-other-harnesses).
 
 | Harness | Re-arm owner |
@@ -28,6 +28,7 @@ Codex and Grok keep their own protocols; see [Manual recovery and other harnesse
 | omp | `.omp/extensions/fm-primary-omp-watch.ts` |
 | OpenCode | `.opencode/plugins/fm-primary-watch-arm.js` |
 | Cursor | `.cursor/hooks.json` `stop` hook (`bin/fm-turnend-guard-cursor.sh`) |
+| Antigravity (`agy`) | `.agents/hooks.json` `Stop` hook (`bin/fm-turnend-guard-agy.sh`); see [Antigravity park](turnend-guard.md#antigravity-park) |
 | Claude | `.claude/settings.json` Stop `asyncRewake` hook (`bin/fm-claude-stop-autoarm.sh`) |
 
 On a non-Pi primary, a home that runs the supervision host also changes what the owner runs; see [Supervision host](#supervision-host).
@@ -728,6 +729,7 @@ The other harnesses rely on these mechanisms:
 
 - Claude depends on the Stop `asyncRewake` rewake.
 - Cursor depends on its awaited stop-hook park.
+- Antigravity depends on its awaited Stop-hook park, or on the opt-in rewaker under [Antigravity park](turnend-guard.md#antigravity-park).
 - Grok retains native background-completion notifications.
 - Codex retains bounded foreground checkpoints.
 

@@ -609,6 +609,8 @@ Baton invalidation and the `preCompact` surface remain deferred.
 
 Antigravity runs Stop hooks synchronously.
 By default, `bin/fm-turnend-guard-agy.sh` parks the Stop hook on a tracked child (`bin/fm-watch-arm.sh`, or `bin/fm-supervision-host.sh park` on a home that runs the supervision host) under the 28800s hook timeout, following the [Cursor park](#cursor-park).
+Captain messages during that park do not behave as they do under Cursor; the [Antigravity supervision protocol](supervision-protocols/agy.md) owns that behavior.
+`fm_supervision_model` classifies agy as `autoarm`.
 When a home opts in with `config/agy-async` (see [`docs/configuration.md`](configuration.md#harness-restrictions-and-credentials)), `bin/fm-turnend-guard-agy.sh` returns promptly by handing watcher ownership to `bin/fm-agy-rewake.sh`, which delivers actionable wakes back into the same conversation through Antigravity's local agent API.
 Because only tool commands receive the API credentials, channel registration requires one tool command in the lock-owning conversation, stored under `state/` with mode 0600.
 Arm-failure notices share the park's bounded repair budget across rewaker restarts, and a successful handoff to the rewaker does not reset it; a verified healthy watcher does, including one verified while the arm is still running.
