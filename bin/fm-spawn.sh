@@ -892,7 +892,7 @@
 # source exists. Grok keeps its rendered-tail fallback and is not given a parent
 # turn-end hook. Cursor's transcript binding is written for a secondmate the same way
 # as for a crewmate, and a dsh secondmate's busy verdict reads its bound session log the
-# same way. Muse, gemini, agy, devin, and rovo are refused as secondmates.
+# same way. Muse, gemini, devin, and rovo are refused as secondmates.
 # A raw launch command for a claude, pi, pi-signed, or omp secondmate is not armed
 # and retires any arm an earlier launch of that mate left, so its verdict is unknown:
 # the raw command carries no --settings or -e flag to load the wiring.
@@ -914,7 +914,7 @@
 # plus a gitignored .fm-grok-turnend worktree pointer and a state token.
 # muse installs no hook at all - its plugin engine is off in the default build - so
 # it writes state/<id>.muse-session to bind the pane to muse's own session event
-# log; muse, gemini, agy, and devin are crewmate/scout only and are refused for --secondmate.
+# log; muse, gemini, and devin are crewmate/scout only and are refused for --secondmate.
 # rovo installs no hook either - its eventHooks fire at tool granularity only,
 # never turn-end - so it carries no busy-source wiring at all and no turn-end
 # hook. A positional brief is dead-on-arrival (rovo loads, never works, and drops
@@ -922,14 +922,15 @@
 # only after a TUI readiness gate, then a delivery-confirmation gate - the same
 # launch-then-send shape as kimi. Its busy state is a screen-scrape fallback like
 # grok. rovo is crewmate/scout only and is refused for --secondmate, like muse.
-# agy installs no hook either - it exposes no hook surface at all - so it
-# carries no busy-source wiring and no turn-end hook. Its brief rides the launch
-# command, but a fresh worktree would park it on a folder-trust dialog, so the
-# spawn pre-registers the worktree in agy's own trust store through
-# bin/fm-agy-trust.sh (the claude shape, but non-fatal) and then waits for a
-# busy turn - answering the dialog first if it renders anyway - before
-# reporting success (the rovo/kimi launch-then-confirm shape). Its busy state
-# is a screen-scrape fallback like grok and rovo, and it is crewmate/scout only.
+# agy installs no per-task worker hook; its brief rides the launch command, and a
+# fresh worktree or secondmate home would park it on a folder-trust dialog, so the
+# spawn pre-registers the worktree or secondmate home in agy's own trust store
+# through bin/fm-agy-trust.sh (the claude shape, but non-fatal) and then waits for
+# a busy turn - answering the dialog first if it renders anyway - before reporting
+# success (the rovo/kimi launch-then-confirm shape). Its busy state is a
+# screen-scrape fallback like grok and rovo, while an agy SECONDMATE runs the
+# tracked project-scope .agents/hooks.json in its own home, whose stop-hook park
+# owns that home's supervision (docs/supervision-protocols/agy.md).
 # cursor installs no per-task hook either: it writes state/<id>.cursor-session to
 # bind the pane to cursor's own conversation transcript (projects root, the exact
 # workspace path cursor records in .workspace-trusted, and the conversations that
@@ -3806,7 +3807,7 @@ if [ -n "$claude_capture_port" ]; then
   CLAUDE_ATTEMPT_ENV+="OTEL_LOG_TOOL_DETAILS=0 OTEL_LOG_TOOL_CONTENT=0 OTEL_LOG_RAW_API_BODIES=0 "
 fi
 
-# muse, gemini, agy, and devin are verified as CREWMATE/SCOUT adapters only. A secondmate is
+# muse, gemini, and devin are verified as CREWMATE/SCOUT adapters only. A secondmate is
 # a firstmate instance, so it needs a primary supervision protocol.
 # gemini has none: docs/supervision-protocols/ carries no gemini wake protocol
 # and this task verified only crewmate-side launch, busy state, interrupt, and
@@ -3816,11 +3817,9 @@ fi
 # asyncRewake handlers that firstmate's primary turn-end supervision is built on
 # (muse 0.1.0-R708.1). Refusing here keeps that gap loud instead of standing up a
 # secondmate whose supervision cycle could never be armed.
-# agy has none either: it exposes no hook surface for primary supervision and
-# docs/supervision-protocols/ carries no agy wake protocol (agy 1.2.0).
 # devin has none either: only its worker lifecycle hooks are verified, and
 # docs/supervision-protocols/ carries no devin wake protocol (devin 3000.11.1).
-if [ "$KIND" = secondmate ] && { [ "$HARNESS" = muse ] || [ "$HARNESS" = gemini ] || [ "$HARNESS" = agy ] || [ "$HARNESS" = devin ]; }; then
+if [ "$KIND" = secondmate ] && { [ "$HARNESS" = muse ] || [ "$HARNESS" = gemini ] || [ "$HARNESS" = devin ]; }; then
   echo "error: $HARNESS is a verified crewmate/scout adapter only and cannot run a secondmate; it has no primary supervision protocol. Select a harness verified for secondmates." >&2
   exit 1
 fi
@@ -4612,6 +4611,29 @@ if [ "$KIND" = secondmate ]; then
     esac
   else
     echo "warning: secondmate $ID sync skipped before launch: primary default-branch commit cannot be resolved" >&2
+  fi
+  if [ "$HARNESS" = agy ] && { [ ! -x "$PROJ_ABS/bin/fm-sessionstart-agy.sh" ] ||
+    [ ! -x "$PROJ_ABS/bin/fm-arm-pretool-check.sh" ] || [ ! -x "$PROJ_ABS/bin/fm-turnend-guard-agy.sh" ] ||
+    ! jq -es --slurpfile canonical "$FM_ROOT/.agents/hooks.json" '
+      def handlers: type == "array" and all(.[]; type == "object" and .type == "command" and (.command | type) == "string");
+      def groups: type == "array" and all(.[]; type == "object" and (.matcher | type) == "string" and (.hooks | handlers));
+      def spec: type == "object"
+        and ((has("SessionStart") | not) or (.SessionStart | handlers))
+        and ((has("PreToolUse") | not) or (.PreToolUse | groups))
+        and ((has("Stop") | not) or (.Stop | handlers));
+      def covers_shell: .matcher as $m | all(("run_command", "bash", "Bash"); test("^(?:" + $m + ")$"));
+      def commands($event): [.[][$event][]?.command];
+      def shell_commands: [.[].PreToolUse[]? | select(covers_shell) | .hooks[].command];
+      def includes($want): . as $have | ($want | length) > 0 and all($want[]; . as $w | any($have[]; . == $w));
+      $canonical[0] as $c
+      | length == 1 and (.[0]
+        | type == "object" and length > 0 and all(.[]; spec)
+          and (commands("SessionStart") | includes($c | commands("SessionStart")))
+          and (shell_commands | includes($c | shell_commands))
+          and (commands("Stop") | includes($c | commands("Stop"))))
+    ' "$PROJ_ABS/.agents/hooks.json" >/dev/null 2>&1; }; then
+    echo "error: refusing to launch an agy secondmate: home $PROJ_ABS lacks the tracked agy hooks (.agents/hooks.json registering SessionStart, PreToolUse, and Stop with their executable bin/ scripts), so its supervision would never start; update that home to the primary's commit and retry" >&2
+    exit 1
   fi
   mkdir -p "$PROJ_ABS/state" || {
     echo "error: could not create secondmate state directory for $PROJ_ABS" >&2
@@ -6486,7 +6508,7 @@ AGY_TRUST_DIALOG='Do you trust the contents of this project?'
 AGY_TRUST_ANSWERED=0
 
 agy_capture() {
-  fm_backend_capture "$BACKEND" "$T" 120 "$W" 2>/dev/null || true
+  fm_backend_rendered_capture "$BACKEND" "$T" 120 "$W" 2>/dev/null || true
 }
 
 agy_pane_shows_trust_dialog() {  # <plain-pane-capture>
@@ -6494,7 +6516,7 @@ agy_pane_shows_trust_dialog() {  # <plain-pane-capture>
 }
 
 agy_pane_is_working() {  # <plain-pane-capture>
-  case "$(fm_busy_classify "$BACKEND" "$T" agy "$ID" "$STATE" "$1")" in
+  case "$(fm_busy_classify "$BACKEND" "$T" agy "$ID" "$STATE" "$1" rendered)" in
     busy*) return 0 ;;
   esac
   return 1
@@ -7670,14 +7692,13 @@ fi
 # arm keeps this in the same class as the two worktree refusals just above: no
 # temp root, no retired relaunch wiring and no busy record exists yet to strand.
 # The header owns cleanup of a fresh acquisition endpoint on pre-launch refusal.
-# agy gates a fresh worktree behind its own folder-trust dialog and honours a
-# trustedWorkspaces entry written ahead of launch (bin/fm-agy-trust.sh), so the
-# same pre-registration removes the dialog for it. Unlike claude's dialog, agy's
-# preselects the safe answer, so a failed registration is not fatal here: the
-# post-launch gate (agy_wait_for_working) answers the dialog itself and, on a
-# path that was not pre-registered, refuses to count a busy turn as ready until
-# it has done so. agy is crewmate/scout only (refused above for secondmate), so
-# only the worktree shape applies.
+# agy gates a fresh worktree or secondmate home behind its own folder-trust
+# dialog and honours a trustedWorkspaces entry written ahead of launch
+# (bin/fm-agy-trust.sh), so the same pre-registration removes the dialog for it.
+# Unlike claude's dialog, agy's preselects the safe answer, so a failed
+# registration is not fatal here: the post-launch gate (agy_wait_for_working)
+# answers the dialog itself and, on a path that was not pre-registered, refuses
+# to count a busy turn as ready until it has done so.
 AGY_TRUST_PREREGISTERED=0
 case "$HARNESS" in
 claude*)
@@ -7698,12 +7719,15 @@ claude*)
   fi
   ;;
 agy)
-  if [ "$KIND" != secondmate ]; then
-    if "$FM_ROOT/bin/fm-agy-trust.sh" "$WT" "$PROJ_ABS" >/dev/null; then
-      AGY_TRUST_PREREGISTERED=1
-    else
-      echo "warning: could not pre-register agy workspace trust for $WT; the launch will answer the folder-trust dialog in window $T instead" >&2
-    fi
+  if [ "$KIND" = secondmate ]; then
+    spawn_trust_args=(--secondmate-home "$PROJ_ABS" "$ID")
+  else
+    spawn_trust_args=("$WT" "$PROJ_ABS")
+  fi
+  if "$FM_ROOT/bin/fm-agy-trust.sh" "${spawn_trust_args[@]}" >/dev/null; then
+    AGY_TRUST_PREREGISTERED=1
+  else
+    echo "warning: could not pre-register agy workspace trust for $WT; the launch will answer the folder-trust dialog in window $T instead" >&2
   fi
   ;;
 esac
@@ -9251,7 +9275,7 @@ if [ "$KIND" = secondmate ]; then
   # fm_supervision_model's own table, so their model-aware consumers treat the
   # extension hand-off exactly as a Pi primary's do.
   case "$HARNESS" in
-  claude | cursor) supervision_model=autoarm ;;
+  claude | cursor | agy) supervision_model=autoarm ;;
   pi | pi-signed | omp) supervision_model=extension ;;
   *) supervision_model=persistent ;;
   esac
