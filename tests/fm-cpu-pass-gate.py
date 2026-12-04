@@ -736,17 +736,21 @@ os.waitpid(child, 0)
         facts(folder, available=int(8.5 * GIB))
         (folder / 'x.release').touch()
         finish(gate(folder, env, 'x')[0])
-        # Main 1727: an earlier launch of X that is not shown ended (no row binds it) is no genuine first start either:
-        # the launch waits (3 + 8 = 11 against 8.5), and starts once that launch is shown ended (8 against 8.5).
+        # Main 1727 as narrowed by the owner decision of 2026-12-04: X's earlier launch is not shown ended (no activation
+        # record, so X counts as created before it). While the census attributes a leftover of it to X beside X's queued
+        # gate, the launch waits (R + 8 = 11 against 8.5); once only X's own gate is X's, it starts (8 against 8.5).
         folder, db, env = gate_case('m1712-same-run-unproven', available=int(8.5 * GIB), runs=[('x', 'ci', 'running', None)], proven=False)
-        facts(folder, available=int(8.5 * GIB))
+        leftover = subprocess.Popen(['sleep', '600'])
+        children.append(leftover)
+        facts(folder, available=int(8.5 * GIB), runs=[('repo', 'x', 0, leftover.pid, start_us(leftover.pid))])
         child, log = gate(folder, env, 'x')
         wait_for(lambda: 'waiting' in log.with_suffix('.stderr').read_text() or (folder / 'x.agent').exists(), 'the launch decides')
         time.sleep(1)
         harm('m1727-same-run-unproven', not (folder / 'x.agent').exists(), 'the launch passed its own unproven earlier launch', log.with_suffix('.stderr').read_text())
         wait_for(lambda: 'x:ci-unproven:%d' % (3 * GIB) in log.with_suffix('.stderr').read_text(), 'the unproven launch counted at R')
-        activate(folder, at=int(time.time()) - 1000)  # the activation record predates the run, and its launch is shown ended
-        prove(folder, db, 'x')
+        facts(folder, available=int(8.5 * GIB))  # the leftover is gone: nothing but X's own gate remains of X
+        wait_for(lambda: (folder / 'x.agent').exists(), 'the launch starts once only its own gate is left of X')
+        leftover.kill(); leftover.wait()
         (folder / 'x.release').touch()
         finish(child)
 
