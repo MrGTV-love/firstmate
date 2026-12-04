@@ -1,0 +1,43 @@
+### FM_IDLE_JANITOR=0
+scout-noreport  sct1  scout  -  done without a nonempty data/sct1/report.md
+awaiting-pipeline  shp1  ship  -  done; no pull request recorded yet
+
+  still running (composer empty, no /exit typed): True | control-exit: False | janitor-exit: False | refusal memo: False
+### steering message waiting in the inbox
+janitor-keep  sct1  scout  7566  busy-state younger than grace (1800s)
+janitor-keep  shp1  ship  -  steer-pending: unhandled instruction 9999999999-aaaa.msg
+
+scout-noreport  sct1  scout  -  done without a nonempty data/sct1/report.md
+steer-pending  shp1  ship  -  unhandled instruction 9999999999-aaaa.msg
+
+  still running (composer empty, no /exit typed): True | control-exit: False | janitor-exit: False | refusal memo: False
+### another process holds the status-log flock (a status writer mid-append)
+scout-noreport  sct1  scout  -  done without a nonempty data/sct1/report.md
+awaiting-pipeline  shp1  ship  -  done; no pull request recorded yet
+janitor-lock-skipped  shp1  -  -  control, metadata, or busy-state lock busy
+
+  still running (composer empty, no /exit typed): True | control-exit: False | janitor-exit: False | refusal memo: False
+### a live busy-state writer holds busy-state.lock
+scout-noreport  sct1  scout  -  done without a nonempty data/sct1/report.md
+awaiting-pipeline  shp1  ship  -  done; no pull request recorded yet
+janitor-lock-skipped  shp1  -  -  control, metadata, or busy-state lock busy
+
+  still running (composer empty, no /exit typed): True | control-exit: False | janitor-exit: False | refusal memo: False
+  holder lock left in place: True
+### needs-decision appended after done
+scout-noreport  sct1  scout  -  done without a nonempty data/sct1/report.md
+parked  shp1  ship  -  needs-decision: pick a wording
+
+  still running (composer empty, no /exit typed): True | control-exit: False | janitor-exit: False | refusal memo: False
+### user split the tmux window (second pane) before the sweep
+scout-noreport  sct1  scout  -  done without a nonempty data/sct1/report.md
+awaiting-pipeline  shp1  ship  -  done; no pull request recorded yet
+janitor-refused  shp1  -  -  error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+
+  still running (composer empty, no /exit typed): True | control-exit: False | janitor-exit: False | refusal memo: True
+  panes: %3 bash | %5 bash | 
+### same task on the next sweep: refusal backoff stands
+scout-noreport  sct1  scout  -  done without a nonempty data/sct1/report.md
+awaiting-pipeline  shp1  ship  -  done; no pull request recorded yet
+janitor-refused  shp1  -  -  error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+

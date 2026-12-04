@@ -1,0 +1,30 @@
+ok - tmux delivery re-proves the bound pane before literal text and before Enter
+ok - tmux attribution of an OMP agent requires its active conversation to be the task session
+ok - Herdr SIGKILL escalation re-runs the close proof
+ok - a symlinked or directory exit receipt refuses before any lifecycle input
+ok - a FIFO CI log keeps the task instead of blocking the scan
+ok - a failed tmux window inventory is never parsed for a pane pid
+ok - a status append is held off by the status-log lock until the exit has been delivered
+ok - an isolated sidecar-less state.sqlite read is rejected when the store changes
+ok - a pane replaced under the same ID by a restarted tmux server refuses lifecycle input
+ok - a status event appended during exit preparation refuses before lifecycle input
+ok - a dotted task ID is released through its verified pane ID
+ok - automatic Herdr exit refuses a record whose live agent lacks the recorded launch incarnation
+ok - a detached scout is releasable and still fails closed on an owning run or corrupt database
+ok - a stopped WAL database is read, and its live runs or a symlinked -wal still keep the task
+ok - a childless shell blocked in a builtin read vetoes Herdr pane closure
+ok - a tty shell blocked in read on a non-terminal fd vetoes Herdr pane closure
+ok - the tty wait proof fails closed on a failed or incomplete lsof listing
+ok - Stage 1 reads and submits to the verified pane even when the window is split after binding
+ok - Stage 1 sends nothing to a replacement session with another launch incarnation in the same worktree
+ok - a tty bash -c script blocked in read vetoes Herdr pane closure
+ok - a foreground job starting during close planning vetoes Herdr pane closure
+ok - Stage 2 refuses gate agents and skips a held lease lock without waiting
+ok - Stage 1 keeps the caller's override context and refuses a split tmux window
+ok - Stage 2 closes a shell-only Herdr pane and a foreign lease skips only its own task
+ok - a background shell job vetoes Herdr pane closure
+ok - Stage 2 keeps a treehouse get-backed Herdr pane open and closes a plain shell pane
+ok - a running CI step or a latest running CI marker keeps both janitor stages
+ok - stale receipts fall through to Stage 1 and the 1800s grace floor cannot be lowered
+ok - the locked pre-submit recheck verifies idle age as well as idle state
+ok - loading the janitor library preserves the caller's lease bookkeeping

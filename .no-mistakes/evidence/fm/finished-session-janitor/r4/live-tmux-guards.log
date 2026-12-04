@@ -1,0 +1,38 @@
+### 1. state/shp1.control-exit is a pre-planted symlink
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-refused	shp1	-	-	error: task shp1's exit receipt /Users/charlesabrooker/tmp/fm-lab.0TuZPe/state/shp1.control-exit is a symlink; nothing was sent
+  victim: victim-original
+  pane: %1 88146 bash;  agent-footer: 1
+  receipts: shp1.control-exit   memo: shp1.janitor-refused 
+### 2. state/shp1.janitor-exit is a pre-planted symlink
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-refused	shp1	-	-	error: task shp1's exit receipt /Users/charlesabrooker/tmp/fm-lab.0TuZPe/state/shp1.janitor-exit is a symlink; nothing was sent
+  victim: victim-original
+  pane: %1 88146 bash;  agent-footer: 1
+  receipts: shp1.janitor-exit   memo: shp1.janitor-refused 
+### 3. a live process holds state/shp1.busy-state.lock (retryable, no memo)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-lock-skipped	shp1	-	-	control, metadata, or busy-state lock busy
+  pane: %1 88146 bash;  agent-footer: 1
+  receipts:   memo: 
+### 4. another process holds the status log flock (retryable, no memo)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-lock-skipped	shp1	-	-	control, metadata, or busy-state lock busy
+  pane: %1 88146 bash;  agent-footer: 1
+  receipts:   memo: 
+### 5. window split into two panes before the release
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-refused	shp1	-	-	error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+  pane: %1 88146 bash;%3 80381 sleep;  agent-footer: 1
+  receipts:   memo: shp1.janitor-refused 
+### 6. live claude does not carry the recorded spawn_gen
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-refused	shp1	-	-	error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+  pane: %1 88146 bash;  agent-footer: 1
+  receipts:   memo: shp1.janitor-refused 
+### 7. semantic busy: busy-state record reads busy
+janitor-keep	shp1	ship	-	active: busy state busy claude-hook
+### 8. unmarked (non-lab) home inside a gate agent: janitor sweep refuses
+error: no-mistakes gate agent must not drive the fleet (NO_MISTAKES_GATE set)
+error: the one permitted escape is a disposable lab home: run `eval "$(bin/fm-lab-home.sh env)"`, then re-run this call with that FM_HOME
+error: a real home is intentionally unavailable to a gate agent, because a gate call against it would mutate the fleet it is reviewing.

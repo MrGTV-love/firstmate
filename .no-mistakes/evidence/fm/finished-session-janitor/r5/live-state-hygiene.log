@@ -1,0 +1,39 @@
+  state entries: .deadjob.lock.owner.aaaaaa .home-input.json .home-input.json.top .home-summary-error.def .home-summary-stage .home-summary.json.abc .home-summary.json.held .home-summary.json.sym .home-summary.json.young .livejob.lock .livejob.lock.owner.bbbbbb .tomb.lock.owner.cccccc.reaped.24595 .tomb2.lock.owner.dddddd.reaped.24601
+### dry run
+would-remove state-hygiene <home>/state/.deadjob.lock.owner.aaaaaa age>=1800s
+kept state-hygiene <home>/state/.livejob.lock.owner.bbbbbb reason=active-lock
+would-remove state-hygiene <home>/state/.tomb.lock.owner.cccccc.reaped.24595 age>=1800s
+kept state-hygiene <home>/state/.tomb2.lock.owner.dddddd.reaped.24601 reason=live-reaper-pid
+would-remove state-hygiene <home>/state/.home-summary.json.abc age>=1800s
+kept state-hygiene <home>/state/.home-summary.json.held reason=active-ps
+kept state-hygiene <home>/state/.home-summary.json.sym reason=special-file
+kept state-hygiene <home>/state/.home-summary.json.young reason=young-or-unreadable
+would-remove state-hygiene <home>/state/.home-summary-error.def age>=1800s
+  rc=0
+  state entries: .deadjob.lock.owner.aaaaaa .home-input.json .home-input.json.top .home-summary-error.def .home-summary-stage .home-summary.json.abc .home-summary.json.held .home-summary.json.sym .home-summary.json.young .livejob.lock .livejob.lock.owner.bbbbbb .tomb.lock.owner.cccccc.reaped.24595 .tomb2.lock.owner.dddddd.reaped.24601
+refresh lock: held
+### --apply while a live process holds .home-summary-refresh.lock
+removed state-hygiene <home>/state/.deadjob.lock.owner.aaaaaa age>=1800s
+kept state-hygiene <home>/state/.home-summary-refresh.lock.owner.feXRcR reason=active-lock
+kept state-hygiene <home>/state/.livejob.lock.owner.bbbbbb reason=active-lock
+removed state-hygiene <home>/state/.tomb.lock.owner.cccccc.reaped.24595 age>=1800s
+kept state-hygiene <home>/state/.tomb2.lock.owner.dddddd.reaped.24601 reason=live-reaper-pid
+kept state-hygiene <home>/state/.home-summary.json.abc reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary.json.held reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary.json.sym reason=special-file
+kept state-hygiene <home>/state/.home-summary.json.young reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary-error.def reason=active-producer-lock
+  rc=0
+  state entries: .home-input.json .home-input.json.top .home-summary-error.def .home-summary-refresh.lock .home-summary-refresh.lock.owner.feXRcR .home-summary-stage .home-summary.json.abc .home-summary.json.held .home-summary.json.sym .home-summary.json.young .livejob.lock .livejob.lock.owner.bbbbbb .tomb2.lock.owner.dddddd.reaped.24601
+### --apply with no refresh running
+kept state-hygiene <home>/state/.livejob.lock.owner.bbbbbb reason=active-lock
+kept state-hygiene <home>/state/.tomb2.lock.owner.dddddd.reaped.24601 reason=live-reaper-pid
+removed state-hygiene <home>/state/.home-summary.json.abc age>=1800s
+kept state-hygiene <home>/state/.home-summary.json.held reason=active-ps
+kept state-hygiene <home>/state/.home-summary.json.sym reason=special-file
+kept state-hygiene <home>/state/.home-summary.json.young reason=young-or-unreadable
+removed state-hygiene <home>/state/.home-summary-error.def age>=1800s
+  rc=0
+  state entries: .home-input.json .home-input.json.top .home-summary-stage .home-summary.json.held .home-summary.json.sym .home-summary.json.young .livejob.lock .livejob.lock.owner.bbbbbb .tomb2.lock.owner.dddddd.reaped.24601
+  refresh lock left behind: no
+  top-level .home-input temp preserved: True

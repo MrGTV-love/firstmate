@@ -1,0 +1,23 @@
+relaunch rc 0 reply seen True pane w8:p2
+### relaunched (from a closed pane) into w8:p2 ; release with FM_IDLE_JANITOR_CLOSE_PANE=0
+janitor-exited  hdr1  -  -  agent stopped; shell pane retained (FM_IDLE_JANITOR_CLOSE_PANE=0)
+pane present: True
+### a background job is running in the released shell
+janitor-keep  hdr1  ship  -  active: busy state unknown missing
+pane present: True
+### a command is blocked reading the terminal
+janitor-keep  hdr1  ship  -  endpoint not confirmed single-pane shell-only
+pane present: True
+### the shell itself is blocked in a builtin read on a non-tty fd
+janitor-keep  hdr1  ship  -  active: busy state unknown missing
+pane present: True
+### shell idle at its prompt again
+janitor-close-pane  hdr1  ship  -  single-pane shell-only endpoint ready for closure
+janitor-pane-closed  hdr1  -  -  agent exited and single-pane shell endpoint fm-lab-j3-17293-13336:w8:p2 closed
+pane present: False
+task=hdr1
+gen=g1796317913.59779.10449
+spawn_gen=s1796317913.57655.24463
+window=fm-lab-j3-17293-13336:w8:p2
+stage=pane-closed
+ts=1796318125

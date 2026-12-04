@@ -1,0 +1,15 @@
+### lab Herdr server stopped (guarded fm-herdr-lab stop); hdr1 holds a pane-closed receipt, hdr2/hdr3 exited receipts
+{"session":{"default":false,"name":"fm-lab-j3-17293-13336","running":false,"session_dir":"/Users/charlesabrooker/.config/herdr/sessions/fm-lab-j3-17293-13336","socket_path":"/Users/charlesabrooker/.config/herdr/sessions/fm-lab-j3-17293-13336/herdr.sock"},"stopped":true}
+fm-lab-j3-17293-13336 running=False
+### janitor-scan
+janitor-keep	hdr1	ship	-	active: busy state unknown missing
+janitor-keep	hdr2	ship	-	active: busy state unknown missing
+janitor-keep	hdr3	ship	-	active: busy state unknown missing
+### reap
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+active	hdr1	ship	-	busy state unknown missing
+active	hdr2	ship	-	busy state unknown missing
+active	hdr3	ship	-	busy state unknown missing
+### server afterwards (must not have been autostarted)
+fm-lab-j3-17293-13336 running=False
+{"id":"cli:pane:list","error":{"code":"server_not_running","message":"no herdr server is running at /Users/charlesabrooker/.config/herdr/sessions/fm-lab-j3-17293-13336/herdr.sock; run `herdr session a

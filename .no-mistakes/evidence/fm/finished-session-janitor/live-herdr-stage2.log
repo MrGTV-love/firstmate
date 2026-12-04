@@ -1,0 +1,70 @@
+hpdefault w2:p1 (pane shell exactly as herdr opened it)
+hpbash w3:p1 exec /bin/bash --norc --noprofile -i
+hpbg w4:p1 sleep 900 &
+hpfg w5:p1 sleep 900
+hpscript w6:p1 exec /bin/bash -c 'read -r x'
+hpfifo w7:p1 exec 3<>~/tmp/janwork.qyRSA3/rd.fifo; read -r -u 3 x
+
+### pane processes before
+w2:p1 {"shell_pid":67432,"fg":["-zsh"]}
+67432 Ss+  -zsh
+w3:p1 {"shell_pid":68069,"fg":["/bin/bash --norc --noprofile -i"]}
+68069 Ss+  /bin/bash --norc --noprofile -i
+w4:p1 {"shell_pid":68635,"fg":["-zsh"]}
+68635 Ss+  -zsh
+w5:p1 {"shell_pid":68729,"fg":["sleep 900"]}
+68729 Ss   -zsh
+w6:p1 {"shell_pid":71443,"fg":["/bin/bash -c read -r x"]}
+71443 Ss+  /bin/bash -c read -r x
+w7:p1 {"shell_pid":72126,"fg":["-zsh"]}
+72126 Ss+  -zsh
+
+### janitor-scan
+janitor-close-pane	hpbash	ship	-	single-pane shell-only endpoint ready for closure
+janitor-keep	hpbg	ship	-	active: busy state unknown missing
+janitor-close-pane	hpdefault	ship	-	single-pane shell-only endpoint ready for closure
+janitor-keep	hpfg	ship	-	active: busy state unknown missing
+janitor-keep	hpfifo	ship	-	endpoint not confirmed single-pane shell-only
+janitor-keep	hpscript	ship	-	endpoint not confirmed single-pane shell-only
+
+### FM_IDLE_JANITOR_CLOSE_PANE=0 reap: no pane closes
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+["w1:p2","w2:p1","w3:p1","w4:p1","w5:p1","w6:p1","w7:p1"]
+
+### default reap (Stage 2 enabled)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+awaiting-pipeline	hpbash	ship	-	done; no pull request recorded yet
+active	hpbg	ship	-	busy state unknown missing
+awaiting-pipeline	hpdefault	ship	-	done; no pull request recorded yet
+active	hpfg	ship	-	busy state unknown missing
+awaiting-pipeline	hpfifo	ship	-	done; no pull request recorded yet
+awaiting-pipeline	hpscript	ship	-	done; no pull request recorded yet
+janitor-pane-closed	hpbash	-	-	agent exited and single-pane shell endpoint fm-lab-janitor-10667-15563:w3:p1 closed
+janitor-pane-closed	hpdefault	-	-	agent exited and single-pane shell endpoint fm-lab-janitor-10667-15563:w2:p1 closed
+
+### panes after
+["w1:p2","w4:p1","w5:p1","w6:p1","w7:p1"]
+
+### receipts
+hpdefault stage=pane-closed
+hpbash stage=pane-closed
+hpbg stage=exited
+hpfg stage=exited
+hpscript stage=exited
+hpfifo stage=exited
+
+### worktree + records of a closed task preserved
+fm/hpbash
+~/tmp/fm-lab.sld4br/state/hpbash.control-exit
+~/tmp/fm-lab.sld4br/state/hpbash.janitor-exit
+~/tmp/fm-lab.sld4br/state/hpbash.meta
+~/tmp/fm-lab.sld4br/state/hpbash.status
+done [at=1796295951]: PR https://github.com/acme/demo/pull/2
+
+### second janitor-scan
+janitor-already-exited	hpbash	ship	-	pane already closed and absent
+janitor-keep	hpbg	ship	-	active: busy state unknown missing
+janitor-already-exited	hpdefault	ship	-	pane already closed and absent
+janitor-keep	hpfg	ship	-	active: busy state unknown missing
+janitor-keep	hpfifo	ship	-	endpoint not confirmed single-pane shell-only
+janitor-keep	hpscript	ship	-	endpoint not confirmed single-pane shell-only

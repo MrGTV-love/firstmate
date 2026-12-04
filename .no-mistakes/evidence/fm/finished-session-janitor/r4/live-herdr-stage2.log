@@ -1,0 +1,10 @@
+### hdr1: pane closed by hand, fm-control relaunch re-creates a plain Herdr pane
+panes: ['w2:p2', 'w3:p2']
+relaunched hdr1 harness=claude from=claude model=default effort=default backend=herdr endpoint=fm-lab-j4-64982-31338:w4:p2 worktree=/Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/1/demo
+hdr1: v1 gen=g1796326005.579.24273 seq=3 state=idle source=claude-hook event=stop ts=1796326047
+### release with FM_IDLE_JANITOR_CLOSE_PANE=0
+janitor-exit	hdr1	ship	7201	finished idle >= 1800s; eligible for agent exit
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-refused	hdr1	-	-	error: task hdr1's composer visibly holds pending text; refusing to type the /exit exit command because it would concatenate onto that text. Clear or submit the pending text, then retry 'exit'
+panes: ['w2:p2', 'w3:p2', 'w4:p2']
+{"id":"cli:pane:process_info","result":{"process_info":{"foreground_process_group_id":2983,"foreground_processes":[{"argv":["caffeinate","-i","-t","300"],"argv0":"caffeinate","cmdline":"caffeinate -i -t 300","cwd":"/Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/1/demo","name":"caffeinate","pid":28756},{"argv":["node","/Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.npm/_npx/b7f45974acf31384/node_modules/.bin/graft","mcp"],"argv0":"node","cmdline":"node /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.npm/_npx/b7f45974acf31384/node_modules/.bin/graft mcp","cwd":"/Users/charlesabrooker

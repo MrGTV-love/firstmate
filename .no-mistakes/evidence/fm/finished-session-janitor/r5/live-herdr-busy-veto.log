@@ -1,0 +1,41 @@
+hsc2 spawn rc=0
+spawned hsc2 harness=claude kind=scout window=fm-lab-j5-33047-3470:w3:p2 worktree=/Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/4/demo
+v1 gen=g1796345998.35679.2236 seq=3 state=idle source=claude-hook event=stop ts=1796346044
+### release (pane retained under treehouse get), land the report, attest captain calls
+janitor-exited	hsc2	-	-	agent stopped; endpoint not confirmed single-pane shell-only
+complete: hsc2 captain-call inventory reviewed
+/Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/hsc2.janitor-exit
+  busy-state: missing (retired)
+### start an agent mid-turn in that pane (model reply never finishes)
+❯ go
+✻ Osmosing…
+                                                                                                   ◐ medium · /effort
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents
+  herdr agent: [('w3:p2', 'claude', 'working')]
+  scan: active	hsc2	scout	-	busy state busy herdr-native
+### real reap while the pane's agent is working
+active	hsc2	scout	-	busy state busy herdr-native
+  records: hsc2.janitor-exit hsc2.meta 
+  herdr agent: [('w3:p2', 'claude', 'working')]
+### agent gone; next real sweep
+  herdr agent: [('w3:p2', 'claude', 'working')]
+active	hsc2	scout	-	busy state busy herdr-native
+  records: hsc2.control-exit hsc2.git-hooks hsc2.inbox hsc2.janitor-exit hsc2.launch-models hsc2.meta hsc2.status hsc2.turn-ended hsc2.wiring-sha hsc2.write-confinement.sb 
+  herdr agent: [('w3:p2', 'claude', 'working')]
+### (lab) interrupt and close the working agent, then sweep again
+❯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+  herdr agent: [('w3:p2', 'claude', 'idle')]
+active	hsc2	scout	-	busy state unknown missing
+  records: hsc2.control-exit hsc2.git-hooks hsc2.inbox hsc2.janitor-exit hsc2.launch-models hsc2.meta hsc2.status hsc2.turn-ended hsc2.wiring-sha hsc2.write-confinement.sb 
+  herdr agent: [('w3:p2', 'claude', 'idle')]
+IC_BASE_URL=http://127.0.0.1:61161 ANTHROPIC_API_KEY=<lab-dummy-key> claude go
+Resume this session with:
+claude --resume 50e4954b-ba40-45a9-b651-ac9938db13f8
+Mac-Studio:demo charlesabrooker$
+reaped	hsc2	-	-	teardown completed
+  records: hsc2.launch-models hsc2.teardown-processes hsc2.wiring-sha 

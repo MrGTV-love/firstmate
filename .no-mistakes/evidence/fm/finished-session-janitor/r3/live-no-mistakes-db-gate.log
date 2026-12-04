@@ -1,0 +1,60 @@
+### absent
+  db files before: (none)
+janitor-exit	sct1	scout	7501	finished idle >= 1800s; eligible for agent exit
+janitor-exit	shp1	ship	7503	finished idle >= 1800s; eligible for agent exit
+  db files after: (none)
+### checkpointed-wal-no-run (journal header bytes [2, 2], 2=WAL)
+  db files before: state.sqlite
+janitor-exit	sct1	scout	7505	finished idle >= 1800s; eligible for agent exit
+janitor-exit	shp1	ship	7507	finished idle >= 1800s; eligible for agent exit
+  db files after: state.sqlite
+### ci-running (journal header bytes [2, 2], 2=WAL)
+  db files before: state.sqlite
+janitor-exit	sct1	scout	7509	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7510	nm-active: run run1 ci_ready_at is null
+  db files after: state.sqlite
+### stale-green (journal header bytes [2, 2], 2=WAL)
+  db files before: state.sqlite
+janitor-exit	sct1	scout	7512	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7513	nm-active: run run1 ci marker not green
+  db files after: state.sqlite
+### fixing (journal header bytes [2, 2], 2=WAL)
+  db files before: state.sqlite
+janitor-exit	sct1	scout	7515	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7517	nm-active: run run1 status=fixing
+  db files after: state.sqlite
+### held-green (journal header bytes [2, 2], 2=WAL)
+  db files before: state.sqlite
+janitor-exit	sct1	scout	7520	finished idle >= 1800s; eligible for agent exit
+janitor-exit	shp1	ship	7522	finished idle >= 1800s; eligible for agent exit
+  db files after: state.sqlite
+### scout-owned (journal header bytes [2, 2], 2=WAL)
+  db files before: state.sqlite
+janitor-keep	sct1	scout	7524	nm-active: live run run1 owns worktree under branch some/branch
+janitor-exit	shp1	ship	7526	finished idle >= 1800s; eligible for agent exit
+  db files after: state.sqlite
+### corrupt
+  db files before: state.sqlite
+janitor-keep	sct1	scout	7528	nm-unreadable: sqlite error: file is not a database
+janitor-keep	shp1	ship	7530	nm-unreadable: sqlite error: file is not a database
+  db files after: state.sqlite
+### symlinked state.sqlite
+  db files before: state.sqlite
+janitor-keep	sct1	scout	7531	nm-unreadable: /Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.no-mistakes/state.sqlite is missing, symlinked, or unreadable
+janitor-keep	shp1	ship	7533	nm-unreadable: /Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.no-mistakes/state.sqlite is missing, symlinked, or unreadable
+  db files after: state.sqlite
+### symlinked -wal sidecar
+  db files before: state.sqlite state.sqlite-wal
+janitor-keep	sct1	scout	7535	nm-unreadable: /Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.no-mistakes/state.sqlite-wal is symlinked
+janitor-keep	shp1	ship	7537	nm-unreadable: /Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.no-mistakes/state.sqlite-wal is symlinked
+  db files after: state.sqlite state.sqlite-wal
+### ci-running database held open by a live writer
+  db files before: state.sqlite state.sqlite-shm state.sqlite-wal
+janitor-exit	sct1	scout	7540	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7542	nm-active: run run1 ci_ready_at is null
+  db files after: state.sqlite state.sqlite-shm state.sqlite-wal
+### uncommitted writer transaction (committed state still says CI running)
+  db files before: state.sqlite state.sqlite-shm state.sqlite-wal
+janitor-exit	sct1	scout	7544	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7546	nm-active: run run1 ci_ready_at is null
+  db files after: state.sqlite state.sqlite-shm state.sqlite-wal

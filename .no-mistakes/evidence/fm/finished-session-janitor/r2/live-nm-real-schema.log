@@ -1,0 +1,12 @@
+### lab no-mistakes database with the schema the installed product created; repo registered by main clone path; run branch = task branch, run worktree elsewhere (gate clone)
+--- none
+janitor-keep	htree	ship	-	endpoint not confirmed single-pane shell-only
+--- ci-running
+janitor-keep	htree	ship	-	nm-active: run run1 ci_ready_at is null
+--- green
+janitor-keep	htree	ship	-	endpoint not confirmed single-pane shell-only
+--- stale-green
+janitor-keep	htree	ship	-	nm-active: run run1 ci marker not green
+--- fixing
+janitor-keep	htree	ship	-	nm-active: run run1 status=fixing
+(for 'none' and 'green' the task passes the no-mistakes gate and is then kept only by the treehouse-get pane rule)

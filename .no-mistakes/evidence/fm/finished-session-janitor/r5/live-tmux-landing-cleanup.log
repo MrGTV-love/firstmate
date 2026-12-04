@@ -1,0 +1,39 @@
+### real janitor sweep releases the three aged workers (budget 3, tmux windows retained)
+janitor-exited	sct3	-	-	agent stopped; agent exited; tmux window retained for relaunch
+janitor-exited	shp2	-	-	agent stopped; agent exited; tmux window retained for relaunch
+janitor-exited	shp3	-	-	agent stopped; agent exited; tmux window retained for relaunch
+bash bash
+fm-shp2 bash
+fm-shp3 bash
+fm-sct3 bash
+### shp2: merged, pruned by fm-merge-prune (janitor-released, window retained)
+  merged fm/shp2
+  records: shp2.launch-models shp2.teardown-processes shp2.wiring-sha 
+bash bash
+fm-shp3 bash
+fm-sct3 bash
+### shp3 merged and sct3 report written: real sweep runs fm-teardown.sh under LC_ALL=C
+  merged fm/shp3
+teardown-refused	sct3	-	-	REFUSED: scout task sct3 has not passed the captain-call completion gate.
+reaped	shp3	-	-	teardown completed
+  records: sct3.control-exit sct3.git-hooks sct3.inbox sct3.janitor-exit sct3.launch-models sct3.meta sct3.status sct3.turn-ended sct3.wiring-sha sct3.write-confinement.sb shp3.launch-models shp3.teardown-processes shp3.wiring-sha 
+### scout: normal supervisor captain-call attestation, then sweep again
+complete: sct3 captain-call inventory reviewed
+refused	sct3	scout	7227	REFUSED: scout task sct3 has not passed the captain-call completion gate.
+  records: sct3.control-exit sct3.git-hooks sct3.inbox sct3.janitor-exit sct3.launch-models sct3.meta sct3.status sct3.turn-ended sct3.wiring-sha sct3.write-confinement.sb shp3.launch-models shp3.teardown-processes shp3.wiring-sha 
+bash bash
+fm-sct3 bash
+31d1163 merge fm/shp3
+f4ba2e4 merge fm/shp2
+2b6fc16 shp3 work
+b0f2bdd shp2 work
+9510574 init
+### refusal backoff memo held the scout back; expire it (lab) and sweep again
+fm-idle-reap-refused-v1
+1796344207
+done [at=1796336947]: lab work complete
+REFUSED: scout task sct3 has not passed the captain-call completion gate.
+reaped	sct3	-	-	teardown completed
+  records: sct3.launch-models sct3.teardown-processes sct3.wiring-sha 
+/Users/charlesabrooker/tmp/fm-lab.qCc4UA/data/sct3/report.md
+bash bash

@@ -1,0 +1,58 @@
+
+### workaround for the detached-HEAD defect: give the scout copy a branch so the janitor can release it
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+scout-noreport	jan3	scout	-	done without a nonempty data/jan3/report.md
+janitor-exited	jan3	-	-	agent stopped; agent exited; tmux window retained for relaunch
+task=jan3
+gen=g1796302809.52478.6180
+spawn_gen=s1796302808.51244.13240
+window=firstmate:fm-jan3
+stage=exited
+ts=1796302932
+
+### report lands and ages; captain-call completion gate satisfied; reap runs the real fm-teardown.sh
+complete: jan3 captain-call inventory reviewed
+reap	jan3	scout	7269	finished and idle
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+teardown-refused	jan3	-	-	REFUSED: the endpoint firstmate:fm-jan3 of task jan3 cannot be closed safely: no single live pane shell could be read from the task's endpoint firstmate:fm-jan3 (it cannot be read). Teardown closes and signals nothing; every durable task re...
+--- remaining jan3 state files:
+jan3.control-exit
+jan3.git-hooks
+jan3.inbox
+jan3.janitor-exit
+jan3.launch-models
+jan3.meta
+jan3.status
+jan3.teardown-return-pending
+jan3.turn-ended
+jan3.wiring-sha
+jan3.write-confinement.sb
+fm-idle-reap-refused-v1
+1796302934
+done [at=1796295657]: report ready
+REFUSED: the endpoint firstmate:fm-jan3 of task jan3 cannot be closed safely: no single live pane shell could be read from the task's endpoint firstmate:fm-jan3 (it cannot be read). Teardown closes and signals nothing; every durable task re...
+ctl
+fm-jan2
+fm-jan3
+
+### tmux tab-format read under the sweep's exported LC_ALL=C vs a UTF-8 caller
+fm-jan3_%4_51934
+fm-jan3	%4	51934
+6508f58927 (GreenTreeTherapeutics 2026-11-29 08:58:13 -0600 4830)       out=$(tmux list-panes -s -t "=$session" -F $'#{window_name}\t#{pane_id}\t#{pane_pid}' 2>/dev/null </dev/null) \
+98:LC_ALL=C
+99-export LC_ALL
+
+### same janitor-released scout, real fm-teardown.sh run from a UTF-8 shell
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+teardown: reaping leaked worktree process(es) for jan3: 52044
+teardown: force-killing leaked worktree process(es) for jan3: 52044
+🌳 Worktree returned to pool.
+teardown jan3 complete (window firstmate:fm-jan3, worktree ~/tmp/janwork.qyRSA3/home/.treehouse/demo-97872f/1/demo)
+Backlog: jan3 just finished (this home keeps no markdown backlog at ~/tmp/fm-lab.sld4br/data/backlog.md). Update ~/tmp/fm-lab.sld4br/data/backlog.md - move jan3 to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due.
+--- remaining jan3 state files:
+jan3.launch-models
+jan3.teardown-processes
+jan3.wiring-sha
+ctl
+fm-jan2

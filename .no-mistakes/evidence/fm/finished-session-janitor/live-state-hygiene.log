@@ -1,0 +1,86 @@
+
+### state before
+.
+./.home-input.json.top1
+./.home-summary-error.q1
+./.home-summary-stage
+./.home-summary-stage/.home-input.json.s2
+./.home-summary-stage/.home-summary.json.s1
+./.home-summary.json.abc123
+./.live.lock.owner.xqHBRb
+./.live.lock.owner.xqHBRb/monitor-record
+./.live.lock.owner.xqHBRb/pid
+./.nopid.lock.owner.wawSK3
+./.nopid.lock.owner.wawSK3/monitor-record
+./.orphan.lock.owner.HenC04
+./.orphan.lock.owner.HenC04/monitor-record
+./.orphan.lock.owner.HenC04/pid
+./.referenced.lock
+./.referenced.lock.owner.GSs0UI
+./.referenced.lock.owner.GSs0UI/monitor-record
+./.referenced.lock.owner.GSs0UI/pid
+./.young.lock.owner.6n7B1S
+./.young.lock.owner.6n7B1S/monitor-record
+./.young.lock.owner.6n7B1S/pid
+./home-summary.json
+./task.meta.keep
+
+### dry run (default)
+kept state-hygiene <home>/state/.live.lock.owner.xqHBRb reason=live-or-unreadable-pid
+kept state-hygiene <home>/state/.nopid.lock.owner.wawSK3 reason=live-or-unreadable-pid
+would-remove state-hygiene <home>/state/.orphan.lock.owner.HenC04 age>=1800s
+kept state-hygiene <home>/state/.referenced.lock.owner.GSs0UI reason=active-lock
+kept state-hygiene <home>/state/.young.lock.owner.6n7B1S reason=young-or-unreadable
+would-remove state-hygiene <home>/state/.home-summary.json.abc123 age>=1800s
+would-remove state-hygiene <home>/state/.home-summary-error.q1 age>=1800s
+would-remove state-hygiene <home>/state/.home-summary-stage/.home-summary.json.s1 age>=1800s
+would-remove state-hygiene <home>/state/.home-summary-stage/.home-input.json.s2 age>=1800s
+
+### state unchanged after dry run
+      24
+
+### refresh lock present: --apply must keep summary temps
+kept state-hygiene <home>/state/.live.lock.owner.xqHBRb reason=live-or-unreadable-pid
+kept state-hygiene <home>/state/.nopid.lock.owner.wawSK3 reason=live-or-unreadable-pid
+removed state-hygiene <home>/state/.orphan.lock.owner.HenC04 age>=1800s
+kept state-hygiene <home>/state/.referenced.lock.owner.GSs0UI reason=active-lock
+kept state-hygiene <home>/state/.young.lock.owner.6n7B1S reason=young-or-unreadable
+kept state-hygiene <home>/state/.home-summary.json.abc123 reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary-error.q1 reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary-stage/.home-summary.json.s1 reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary-stage/.home-input.json.s2 reason=active-producer-lock
+<home>/state/.home-summary-refresh.lock
+
+### --apply with no refresh lock
+kept state-hygiene <home>/state/.live.lock.owner.xqHBRb reason=live-or-unreadable-pid
+kept state-hygiene <home>/state/.nopid.lock.owner.wawSK3 reason=live-or-unreadable-pid
+kept state-hygiene <home>/state/.referenced.lock.owner.GSs0UI reason=active-lock
+kept state-hygiene <home>/state/.young.lock.owner.6n7B1S reason=young-or-unreadable
+removed state-hygiene <home>/state/.home-summary.json.abc123 age>=1800s
+removed state-hygiene <home>/state/.home-summary-error.q1 age>=1800s
+removed state-hygiene <home>/state/.home-summary-stage/.home-summary.json.s1 age>=1800s
+removed state-hygiene <home>/state/.home-summary-stage/.home-input.json.s2 age>=1800s
+
+### state after
+.
+./.home-input.json.top1
+./.home-summary-stage
+./.live.lock.owner.xqHBRb
+./.live.lock.owner.xqHBRb/monitor-record
+./.live.lock.owner.xqHBRb/pid
+./.nopid.lock.owner.wawSK3
+./.nopid.lock.owner.wawSK3/monitor-record
+./.referenced.lock
+./.referenced.lock.owner.GSs0UI
+./.referenced.lock.owner.GSs0UI/monitor-record
+./.referenced.lock.owner.GSs0UI/pid
+./.young.lock.owner.6n7B1S
+./.young.lock.owner.6n7B1S/monitor-record
+./.young.lock.owner.6n7B1S/pid
+./home-summary.json
+./task.meta.keep
+
+### symlinked state dir is refused
+kept state-hygiene ~/tmp/janwork.qyRSA3/hyg3.ZO2h4O/state reason=symlinked-state-dir
+rc=0
+.home-summary.json.zzz

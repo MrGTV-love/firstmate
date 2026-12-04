@@ -1,0 +1,14 @@
+### A. pane replaced (respawn-pane) after the final checks, before /exit is typed
+  before: %1 pid=88146
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-refused	shp1	-	-	error: the exit command could not be sent to task shp1 on tmux
+  hook fired: yes   after: %1 pid=93371 cat
+  bytes received by the replacement process: 0  []
+  receipts: 
+### B. pane replaced after /exit is typed, before Enter
+  before: %2 pid=10966
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-refused	sct1	-	-	error: the exit command could not be sent to task sct1 on tmux
+  hook fired: yes   after: %2 pid=99635 cat
+  bytes received by the replacement process: 0  []
+  receipts: 

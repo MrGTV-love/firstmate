@@ -1,0 +1,55 @@
+### entries (all backdated 2h except .home-summary.json.young1); live owner pid is a running sleep
+.deadjob.lock.owner.cOOmzy
+.home-input.json
+.home-input.json.top999
+.home-summary-error.def456
+.home-summary-stage
+.home-summary.json.abc123
+.home-summary.json.sym
+.home-summary.json.young1
+.livejob.lock
+.livejob.lock.owner.3uotnV
+.livejob.lock.up
+.tombjob.lock.owner.t0mb99.reaped.39191
+.tombjob2.lock.owner.t0mb98.reaped.39197
+.treehouse-project-bc2bd28f0f890d24bd8a73cc0eb2da92b3a965bb.lock.holds
+.treehouse-project-bc2bd28f0f890d24bd8a73cc0eb2da92b3a965bb.lock.queue
+### dry run
+would-remove state-hygiene <home>/state/.deadjob.lock.owner.cOOmzy age>=1800s
+kept state-hygiene <home>/state/.livejob.lock.owner.3uotnV reason=active-lock
+would-remove state-hygiene <home>/state/.tombjob.lock.owner.t0mb99.reaped.39191 age>=1800s
+kept state-hygiene <home>/state/.tombjob2.lock.owner.t0mb98.reaped.39197 reason=live-reaper-pid
+would-remove state-hygiene <home>/state/.home-summary.json.abc123 age>=1800s
+kept state-hygiene <home>/state/.home-summary.json.sym reason=special-file
+kept state-hygiene <home>/state/.home-summary.json.young1 reason=young-or-unreadable
+would-remove state-hygiene <home>/state/.home-summary-error.def456 age>=1800s
+would-remove state-hygiene <home>/state/.home-summary-stage/.home-summary.json.stg111 age>=1800s
+would-remove state-hygiene <home>/state/.home-summary-stage/.home-input.json.stg222 age>=1800s
+rc=0
+
+### --apply
+removed state-hygiene <home>/state/.deadjob.lock.owner.cOOmzy age>=1800s
+kept state-hygiene <home>/state/.livejob.lock.owner.3uotnV reason=active-lock
+removed state-hygiene <home>/state/.tombjob.lock.owner.t0mb99.reaped.39191 age>=1800s
+kept state-hygiene <home>/state/.tombjob2.lock.owner.t0mb98.reaped.39197 reason=live-reaper-pid
+removed state-hygiene <home>/state/.home-summary.json.abc123 age>=1800s
+kept state-hygiene <home>/state/.home-summary.json.sym reason=special-file
+kept state-hygiene <home>/state/.home-summary.json.young1 reason=young-or-unreadable
+removed state-hygiene <home>/state/.home-summary-error.def456 age>=1800s
+removed state-hygiene <home>/state/.home-summary-stage/.home-summary.json.stg111 age>=1800s
+removed state-hygiene <home>/state/.home-summary-stage/.home-input.json.stg222 age>=1800s
+rc=0
+
+### remaining
+.home-input.json
+.home-input.json.top999
+.home-summary-stage
+.home-summary.json.sym
+.home-summary.json.young1
+.livejob.lock
+.livejob.lock.owner.3uotnV
+.livejob.lock.up
+.tombjob2.lock.owner.t0mb98.reaped.39197
+.treehouse-project-bc2bd28f0f890d24bd8a73cc0eb2da92b3a965bb.lock.holds
+.treehouse-project-bc2bd28f0f890d24bd8a73cc0eb2da92b3a965bb.lock.queue
+### task records and logs untouched: True

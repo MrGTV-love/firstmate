@@ -1,0 +1,97 @@
+### BEFORE
+-- sct1 worktree: /Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.treehouse/demo-1dbea6/1/demo
+## HEAD (no branch)
+dd2eff7 init
+0d002cee2201347ae2da5ff2b87c8b09fbcdef1c  state/sct1.status
+2ecdaed2ef4b0d4058e288565104ea22c0bd5302  state/sct1.meta
+window=firstmate:fm-sct1
+busy_gen=g1796315521.21644.30776
+spawn_gen=s1796315520.15039.24511
+sct1.busy-gen sct1.busy-state sct1.git-hooks sct1.inbox sct1.launch-models sct1.meta sct1.status sct1.turn-ended sct1.wiring-sha sct1.write-confinement.sb 
+fm-sct1 bash
+-- shp1 worktree: /Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.treehouse/demo-1dbea6/3/demo
+## fm/shp1
+3291420 shp1 work
+dd2eff7 init
+0d002cee2201347ae2da5ff2b87c8b09fbcdef1c  state/shp1.status
+4a4cc83a5f8a3184700a4d0775c3dcfdfc1fb6f7  state/shp1.meta
+window=firstmate:fm-shp1
+busy_gen=g1796315215.85379.27518
+spawn_gen=s1796315215.79074.21775
+shp1.busy-gen shp1.busy-state shp1.git-hooks shp1.inbox shp1.launch-models shp1.meta shp1.status shp1.turn-ended shp1.wiring-sha shp1.write-confinement.sb 
+fm-shp1 bash
+--- shp1 pane before
+✻ Sautéed for 1s · done 10:37 AM
+⏺ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+### real reap with FM_IDLE_JANITOR_BUDGET=1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+scout-noreport	sct1	scout	-	done without a nonempty data/sct1/report.md
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+janitor-exited	sct1	-	-	agent stopped; agent exited; tmux window retained for relaunch
+### next real reap (default budget)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+scout-noreport	sct1	scout	-	done without a nonempty data/sct1/report.md
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+janitor-exited	shp1	-	-	agent stopped; agent exited; tmux window retained for relaunch
+--- shp1 pane after
+Mac-Studio:demo charlesabrooker$ export FM_TASK_ID=shp1
+Mac-Studio:demo charlesabrooker$ . '/tmp/fm-shp1+eb1b248b56e9cbccaf7448739da28a91d731a04fd9d7d4ed4418e6169cf32a33/launch
+.s1796315215.79074.21775.sh'
+Resume this session with:
+claude --resume 7604d0a3-ebc0-4686-a94b-4e82d2b67458
+Mac-Studio:demo charlesabrooker$
+--- sct1 pane after
+Mac-Studio:demo charlesabrooker$ export FM_TASK_ID=sct1
+Mac-Studio:demo charlesabrooker$ . '/tmp/fm-sct1+eb1b248b56e9cbccaf7448739da28a91d731a04fd9d7d4ed4418e6169cf32a33/launch
+.s1796315520.15039.24511.sh'
+Resume this session with:
+claude --resume 1bdcaee9-df8c-422c-ab76-73ae3b172dfb
+Mac-Studio:demo charlesabrooker$
+### AFTER
+-- sct1 worktree: /Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.treehouse/demo-1dbea6/1/demo
+## HEAD (no branch)
+dd2eff7 init
+0d002cee2201347ae2da5ff2b87c8b09fbcdef1c  state/sct1.status
+e413c61f35e30484119d509e953372753cab5698  state/sct1.meta
+window=firstmate:fm-sct1
+spawn_gen=s1796315520.15039.24511
+sct1.control-exit sct1.git-hooks sct1.inbox sct1.janitor-exit sct1.launch-models sct1.meta sct1.status sct1.turn-ended sct1.wiring-sha sct1.write-confinement.sb 
+fm-sct1 bash
+-- shp1 worktree: /Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.treehouse/demo-1dbea6/3/demo
+## fm/shp1
+3291420 shp1 work
+dd2eff7 init
+0d002cee2201347ae2da5ff2b87c8b09fbcdef1c  state/shp1.status
+a20883777e2e1e5a2511490e3aaa9f4fd607831c  state/shp1.meta
+window=firstmate:fm-shp1
+spawn_gen=s1796315215.79074.21775
+shp1.control-exit shp1.git-hooks shp1.inbox shp1.janitor-exit shp1.launch-models shp1.meta shp1.status shp1.turn-ended shp1.wiring-sha shp1.write-confinement.sb 
+fm-shp1 bash
+--- sct1.janitor-exit
+task=sct1
+gen=g1796315521.21644.30776
+spawn_gen=s1796315520.15039.24511
+window=firstmate:fm-sct1
+stage=exited
+ts=1796316287
+--- sct1.control-exit
+gen=g1796315521.21644.30776
+--- shp1.janitor-exit
+task=shp1
+gen=g1796315215.85379.27518
+spawn_gen=s1796315215.79074.21775
+window=firstmate:fm-shp1
+stage=exited
+ts=1796316305
+--- shp1.control-exit
+gen=g1796315215.85379.27518
+### third sweep + idle-sessions.report
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+scout-noreport	sct1	scout	-	done without a nonempty data/sct1/report.md
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+janitor-keep	sct1	scout	-	agent exited; tmux window retained for relaunch
+janitor-keep	shp1	ship	-	agent exited; tmux window retained for relaunch

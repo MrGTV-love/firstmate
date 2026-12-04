@@ -1,0 +1,61 @@
+### three real fm-spawn --backend herdr Claude workers, aged finished idle
+janitor-exit	hdr1	ship	7302	finished idle >= 1800s; eligible for agent exit
+janitor-exit	hdr2	ship	7303	finished idle >= 1800s; eligible for agent exit
+janitor-exit	hdr3	ship	7304	finished idle >= 1800s; eligible for agent exit
+['w1:p2', 'w2:p2', 'w3:p2']
+### real reap, FM_IDLE_JANITOR_CLOSE_PANE=0, budget 1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+awaiting-pipeline	hdr1	ship	-	done; no pull request recorded yet
+awaiting-pipeline	hdr2	ship	-	done; no pull request recorded yet
+awaiting-pipeline	hdr3	ship	-	done; no pull request recorded yet
+janitor-exited	hdr1	-	-	agent stopped; shell pane retained (FM_IDLE_JANITOR_CLOSE_PANE=0)
+### real reap, default Stage 2
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+awaiting-pipeline	hdr1	ship	-	done; no pull request recorded yet
+awaiting-pipeline	hdr2	ship	-	done; no pull request recorded yet
+awaiting-pipeline	hdr3	ship	-	done; no pull request recorded yet
+janitor-exited	hdr2	-	-	agent stopped; endpoint not confirmed single-pane shell-only
+janitor-exited	hdr3	-	-	agent stopped; endpoint not confirmed single-pane shell-only
+### panes afterwards
+['w1:p2', 'w2:p2', 'w3:p2']
+w1:p2: {"id":"cli:pane:process_info","result":{"process_info":{"foreground_process_group_id":42145,"foreground_processes":[{"argv":["/bin/zsh","-i","-l"],"argv0":"zsh","cmdline":"/bin/zsh -i -l","cwd":"/Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.treehouse/demo-1dbea6/1/demo","name":"zsh","pid":42145}],"pane_id":"w1:p2","shell_pid":41423},"type":"pane_process_info"}}
+w2:p2: {"id":"cli:pane:process_info","result":{"process_info":{"foreground_process_group_id":78489,"foreground_processes":[{"argv":["/bin/zsh","-i","-l"],"argv0":"zsh","cmdline":"/bin/zsh -i -l","cwd":"/Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.treehouse/demo-1dbea6/2/demo","name":"zsh","pid":78489}],"pane_id":"w2:p2","shell_pid":77250},"type":"pane_process_info"}}
+w3:p2: {"id":"cli:pane:process_info","result":{"process_info":{"foreground_process_group_id":19225,"foreground_processes":[{"argv":["/bin/zsh","-i","-l"],"argv0":"zsh","cmdline":"/bin/zsh -i -l","cwd":"/Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.treehouse/demo-1dbea6/4/demo","name":"zsh","pid":19225}],"pane_id":"w3:p2","shell_pid":17773},"type":"pane_process_info"}}
+--- hdr1
+task=hdr1
+gen=g1796316698.45803.6746
+spawn_gen=s1796316697.35595.11957
+window=fm-lab-j3-17293-13336:w1:p2
+stage=exited
+ts=1796316859
+cabcb1e hdr1 work
+       3
+--- hdr2
+task=hdr2
+gen=g1796316745.81084.160
+spawn_gen=s1796316744.73637.31729
+window=fm-lab-j3-17293-13336:w2:p2
+stage=exited
+ts=1796316874
+3740f29 hdr2 work
+       3
+--- hdr3
+task=hdr3
+gen=g1796316797.21193.28747
+spawn_gen=s1796316796.10169.20838
+window=fm-lab-j3-17293-13336:w3:p2
+stage=exited
+ts=1796316887
+c7fae3d hdr3 work
+       3
+--- w1 pane
+charlesabrooker@Mac-Studio demo % export FM_TASK_ID=hdr1
+charlesabrooker@Mac-Studio demo % . '/tmp/fm-hdr1+eb1b248b56e9cbccaf7448739da28a91d731a04fd9d7d4ed4418e6169cf32a33/laun
+ch.s1796316697.35595.11957.sh'
+Resume this session with:
+claude --resume 6beccdcd-a6f1-4d12-8d28-0e4968ad9893
+charlesabrooker@Mac-Studio demo %
+### scan
+janitor-keep	hdr1	ship	-	endpoint not confirmed single-pane shell-only
+janitor-keep	hdr2	ship	-	endpoint not confirmed single-pane shell-only
+janitor-keep	hdr3	ship	-	endpoint not confirmed single-pane shell-only

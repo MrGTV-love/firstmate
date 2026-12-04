@@ -1,0 +1,70 @@
+### relaunch the janitor-released worker
+relaunched jan1 harness=claude from=claude model=default effort=default backend=tmux endpoint=firstmate:fm-jan1 worktree=~/tmp/jlive.6RqzUh/home/.treehouse/demo-5770ce/1/demo
+ This session hasn't worked here before. Is this a directory you created or one
+ you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills,
+ commands, and agents load and can run commands, and so can the git settings of
+ its repository. Your answer holds for this session.
+ Security guide
+ ❯ No, exit
+   Yes, add it
+ Enter to confirm · Esc to cancel
+window=firstmate:fm-jan1
+worktree=~/tmp/jlive.6RqzUh/home/.treehouse/demo-5770ce/1/demo
+branch=fm/jan1
+busy_gen=g1796304095.77655.19017
+spawn_gen=s1796304095.76834.28528
+v1 gen=g1796304095.77655.19017 seq=1 state=busy source=fm-spawn event=launch-brief ts=1796304095
+6d76ecb jan1 work
+b3571d3 init
+fm/jan1
+### right after relaunch the janitor leaves it alone
+janitor-keep	jan1	ship	-	active: busy state busy fm-spawn
+### replacement worker finished its turn
+  its contents as Firstmate operational input.
+⏺ Task finished (mock model reply).
+✻ Cogitated for 0s · done 7:22 AM
+⏺ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+v1 gen=g1796304095.77655.19017 seq=3 state=idle source=claude-hook event=stop ts=1796304155
+### someone else's claude session now runs in the same window and worktree (launch incarnation s999.other.session)
+  · to use apiKeyHelper: Unset ANTHROPIC_API_KEY, or turn off "Use custom API
+  key" in /config.
+  · to use ANTHROPIC_API_KEY: Unset the apiKeyHelper setting.
+                                                            ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents
+v1 gen=g1796304095.77655.19017 seq=3 state=idle source=claude-hook event=stop ts=1796296979
+g1796304095.77655.19017
+janitor-keep	jan1	ship	7217	nm-unreadable: sqlite error: unable to open database file
+### reap
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.TSMkby
+awaiting-pipeline	jan1	ship	-	done; no pull request recorded yet
+scout-noreport	jan3	scout	-	done without a nonempty data/jan3/report.md
+### the replacement session after the sweep (nothing typed, still running)
+2.1.335
+  · to use ANTHROPIC_API_KEY: Unset the apiKeyHelper setting.
+  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and re…
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+~/tmp/fm-lab.TSMkby/state/jan1.control-exit
+~/tmp/fm-lab.TSMkby/state/jan1.janitor-exit
+### reap against the replacement session (DB readable via holder)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.TSMkby
+awaiting-pipeline	jan1	ship	-	done; no pull request recorded yet
+scout-noreport	jan3	scout	-	done without a nonempty data/jan3/report.md
+janitor-refused	jan1	-	-	error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+### replacement session afterwards
+2.1.335
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+v1 gen=g1796304095.77655.19017 seq=3 state=idle source=claude-hook event=stop ts=1796296979

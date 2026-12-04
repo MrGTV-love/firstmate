@@ -1,0 +1,72 @@
+### pane w3:p2 holds the released shell
+### 1. a background job is running in the released shell
+janitor-keep	hdr1	ship	-	active: busy state unknown missing
+  panes: ['w2:p2', 'w3:p2']
+### 2. a foreground command is running
+janitor-keep	hdr1	ship	-	active: busy state unknown missing
+  panes: ['w2:p2', 'w3:p2']
+### 3. the shell holds a non-tty descriptor (fd 9)
+janitor-keep	hdr1	ship	-	endpoint not confirmed single-pane shell-only
+  panes: ['w2:p2', 'w3:p2']
+relaunch rc=0
+relaunched hdr1 harness=claude from=claude model=default effort=default backend=herdr endpoint=fm-lab-j5-33047-3470:w5:p2 worktree=/Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/3/demo
+v1 gen=g1796345306.65984.4346 seq=3 state=idle source=claude-hook event=stop ts=1796345351
+janitor-exited	hdr1	-	-	agent stopped; shell pane retained (FM_IDLE_JANITOR_CLOSE_PANE=0)
+  panes: ['w2:p2', 'w5:p2']
+### pane w5:p2 holds the released shell
+### 4. shell blocked in a builtin read on an open non-terminal descriptor (read x <> fifo)
+janitor-keep	hdr1	ship	-	endpoint not confirmed single-pane shell-only
+  panes: ['w2:p2', 'w5:p2']
+### 5. another process holds the status log flock
+janitor-close-pane	hdr1	ship	-	single-pane shell-only endpoint ready for closure
+janitor-lock-skipped	hdr1	-	-	status log lock busy
+  panes: ['w2:p2', 'w5:p2']
+### 6. a new needs-decision status lands while Stage 2 holds its status lock (written past the lock)
+Traceback (most recent call last):
+  File "<stdin>", line 5, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/hdr1.busy-state'
+  dry run: janitor-close-pane	hdr1	ship	-	single-pane shell-only endpoint ready for closure
+  real reap rows for hdr1:
+    awaiting-pipeline	hdr1	ship	-	done; no pull request recorded yet
+  panes: ['w2:p2', 'w5:p2']
+  record stage: stage=exited
+  hook: fired while another process held the status flock; call: herdr pane process-info --pane w5:p2 --session fm-lab-j5-33047-3470
+  latest status: needs-decision [at=1796345527] [key=late]: arrived during closure
+### 7. shell traps SIGHUP, opens a non-tty descriptor and stays alive (SIGKILL escalation must re-prove)
+Traceback (most recent call last):
+  File "<stdin>", line 5, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/hdr1.busy-state'
+  dry run: janitor-close-pane	hdr1	ship	-	single-pane shell-only endpoint ready for closure
+  real reap rows for hdr1:
+    awaiting-pipeline	hdr1	ship	-	done; no pull request recorded yet
+  panes: ['w2:p2', 'w5:p2']
+  record stage: stage=exited
+  shell after: 62600 Ss+  -bash  fd9: p62600 f9 n/dev/null 
+### 8. idle shell, a real fm-status-append writer starts while Stage 2 holds its status lock
+Traceback (most recent call last):
+  File "<stdin>", line 5, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/hdr1.busy-state'
+  dry run: janitor-close-pane	hdr1	ship	-	single-pane shell-only endpoint ready for closure
+  real reap rows for hdr1:
+    awaiting-pipeline	hdr1	ship	-	done; no pull request recorded yet
+    janitor-pane-closed	hdr1	-	-	agent exited and single-pane shell endpoint fm-lab-j5-33047-3470:w5:p2 closed
+  panes: ['w2:p2']
+  record stage: stage=pane-closed
+  hook: fired while another process held the status flock; call: herdr pane process-info --pane w5:p2 --session fm-lab-j5-33047-3470
+  status tail 1s after the writer started, lock still held: done [at=1796338154]: lab work complete
+  fm-status-append: refused: /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/hdr1.status stayed locked by another writer for 10 s; nothing was written
+  writer rc=75 waited=10s
+  latest status: done [at=1796338154]: lab work complete
+### next sweep
+  janitor-already-exited	hdr1	ship	-	pane already closed and absent
+-- hdr1 worktree: /Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/3/demo
+## fm/hdr1
+d248b20 hdr1 work
+31d1163 merge fm/shp3
+f4ba2e4 merge fm/shp2
+7faf80117104fc1a0fba5beb8a9fa34e08c3c105  /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/hdr1.status
+window=fm-lab-j5-33047-3470:w5:p2
+branch=fm/hdr1
+spawn_gen=s1796345304.55376.14156
+hdr1.control-exit hdr1.control-relaunch hdr1.control-relaunch.brief-prior hdr1.control-relaunch.meta-prior hdr1.control-relaunch.note hdr1.git-hooks hdr1.inbox hdr1.janitor-exit hdr1.launch-models hdr1.meta hdr1.status hdr1.turn-ended hdr1.wiring-sha hdr1.write-confinement.sb 
+# note on case 8: the writer there was started by the lab shim inside the sweep's own process tree, so its 10s refusal is a lab artifact; see live-herdr-stage2-lock-timing.log (independent writer waited 5s and succeeded)

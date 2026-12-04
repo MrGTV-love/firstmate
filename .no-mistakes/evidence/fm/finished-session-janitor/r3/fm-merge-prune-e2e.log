@@ -1,0 +1,2 @@
+ok - end to end: a verified merge arms the prune, the detached run reaps the copy through the real teardown, the copy is gone, and the log says reaped with no wake
+ok - end to end: a worker stopped with the exit verb before its PR merged, whose pane holds only its treehouse get and idle shell, is pruned through the real teardown with no human step

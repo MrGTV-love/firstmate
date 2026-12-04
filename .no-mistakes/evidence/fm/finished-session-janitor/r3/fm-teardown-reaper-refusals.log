@@ -1,0 +1,13 @@
+ok - forced secondmate teardown holds every descendant lifecycle and metadata lock
+ok - a child spawned during grace whose proved parent then exits is refused unsignalled on the later pass
+ok - an ordinary close whose slot gains a copy holding unique ignored files during the project-lock wait refuses with nothing removed
+ok - a detached daemon at the slot root is no ownership anchor: its child launcher is not signalled and the copy is kept
+ok - an unproven daemon at the slot root beside a proved nested launcher refuses with nothing signalled
+ok - a queued nested process is not signalled when its support is only a shared group or carries a reused pid's stale identity, and is signalled when the step's own signal ended its support
+ok - an in-copy no-mistakes launch agent no record proves the task's refuses teardown with nothing booted out, archived or signalled
+ok - every equivalent spelling of an in-copy agent root is recognized and refuses with the agent left loaded
+ok - a forced teardown still refuses an in-copy agent no record proves the task's
+ok - an in-copy plist with no loaded service refuses with every plist left installed
+ok - a symlinked plist is judged through its target: rooted in the copy or unreadable, it refuses with nothing booted out or moved
+ok - a task on a reassigned slot with no merged PR and an unlanded own branch refuses and keeps its records
+ok - a refusal at the slot proof, the retire step, either proof before removal or the return is safe to re-run with a plain teardown

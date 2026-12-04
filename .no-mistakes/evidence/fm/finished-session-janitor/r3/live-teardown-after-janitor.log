@@ -1,0 +1,11 @@
+### report landed and aged; janitor-released scout with its retained tmux window
+state/sct1.control-exit state/sct1.janitor-exit state/sct1.launch-models state/sct1.meta state/sct1.status state/sct1.turn-ended state/sct1.wiring-sha state/sct1.write-confinement.sb  state/sct1.git-hooks: applypatch-msg commit-msg fm-scan-commit fm-scan-push fm-strip post-applypatch post-checkout post-commit post-merge post-rewrite pre-applypatch pre-auto-gc pre-commit pre-merge-commit pre-push pre-rebase prepare-commit-msg sendemail-validate  state/sct1.inbox: handled 
+ctl fm-shp1 fm-sct1 
+### real reap (sweep exports LC_ALL=C and runs the real fm-teardown.sh)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+reaped	sct1	-	-	teardown completed
+### after
+state/sct1.launch-models state/sct1.teardown-processes state/sct1.wiring-sha 
+ctl fm-shp1 
+/Users/charlesabrooker/tmp/fm-lab.VNTukn/data/sct1/report.md

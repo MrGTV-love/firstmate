@@ -1,0 +1,19 @@
+ok - a job in the task's terminal pane keeps the copy with one wake before a teardown that would end it
+ok - the finished worker's agent in its pane does not keep the copy: teardown runs
+ok - the idle shell the task's tmux pane keeps in the copy is ended with SIGHUP and the copy then goes, with the pane left open
+ok - the idle shell the task's herdr pane keeps in the copy is ended with SIGHUP and the copy then goes, with the pane left open
+ok - a build, editor or test started in the pane keeps the copy with exactly one wake
+ok - an agent still running in the pane after the exit verb keeps the copy with one wake and is never signalled
+ok - a pane shell with a child process keeps the copy with exactly one wake
+ok - an idle shell that is not the task's pane shell keeps the copy with exactly one wake
+ok - a pane shell with a file of the copy open but its working directory elsewhere keeps the copy and is left alone
+ok - a shell that is the pane's own shell keeps the copy with one wake and is left alone, so the pane stays open
+ok - a pane shell that ignores SIGHUP keeps the copy with one wake and is never forced
+ok - an exit verb that does not confirm the agent stopped leaves the pane shell alone and keeps the copy
+ok - a pane that cannot be read exempts no shell
+ok - a process probe that exits with an error, or prints a message, keeps the copy and retries; a silent exit 1 with nothing open does not
+ok - a process probe that lists a process and then fails keeps the copy and retries
+ok - a process table that is only partly read (ps fails after printing rows) never shows the agent gone, in the reap admission and in the check before teardown
+ok - end to end: a verified merge arms the prune, the detached run reaps the copy through the real teardown, the copy is gone, and the log says reaped with no wake
+ok - end to end: a worker stopped with the exit verb before its PR merged, whose pane holds only its treehouse get and idle shell, is pruned through the real teardown with no human step
+ok - mutation proof (unsafe direction): breaking any safety proof makes its keep case fail

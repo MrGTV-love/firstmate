@@ -1,0 +1,77 @@
+
+### jan2: real Claude Code worker idle after its own Stop hook
+v1 gen=g1796302531.68067.31632 seq=3 state=idle source=claude-hook event=stop ts=1796302571
+
+### fresh done -> janitor-scan
+janitor-keep	jan1	ship	-	idle-unreported: idle with no status event
+janitor-keep	jan2	ship	1	finished 1s ago; janitor grace is 1800s
+
+### done aged but .busy-state fresh -> janitor-scan
+janitor-keep	jan1	ship	-	idle-unreported: idle with no status event
+janitor-keep	jan2	ship	7200	busy-state younger than grace (1800s)
+
+### both aged (simulated 7200s) -> janitor-scan
+janitor-keep	jan1	ship	-	idle-unreported: idle with no status event
+janitor-keep	jan2	ship	7200	nm-unreadable: detached or unreadable git branch
+
+### done 900s old with FM_IDLE_JANITOR_GRACE_SECS=60 (floor must hold)
+janitor-keep	jan1	ship	-	idle-unreported: idle with no status event
+janitor-keep	jan2	ship	901	finished 901s ago; janitor grace is 1800s
+
+### unhandled steering message
+janitor-keep	jan1	ship	-	idle-unreported: idle with no status event
+janitor-keep	jan2	ship	-	steer-pending: unhandled instruction 0001.msg
+
+### open decision after done
+janitor-keep	jan1	ship	-	idle-unreported: idle with no status event
+janitor-keep	jan2	ship	-	parked: needs-decision: pick one
+
+### FM_IDLE_JANITOR=0 reap
+idle-unreported	jan1	ship	-	idle with no status event
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet
+ls: ~/tmp/fm-lab.sld4br/state/jan2.control-exit: No such file or directory
+ls: ~/tmp/fm-lab.sld4br/state/jan2.janitor-exit: No such file or directory
+
+### non-lab home from inside the gate
+error: no-mistakes gate agent must not drive the fleet (NO_MISTAKES_GATE set)
+error: the one permitted escape is a disposable lab home: run `eval "$(bin/fm-lab-home.sh env)"`, then re-run this call with that FM_HOME
+error: a real home is intentionally unavailable to a gate agent, because a gate call against it would mutate the fleet it is reviewing.
+rc=3
+
+### aged, finished, branch checked out -> janitor-scan
+janitor-exit	jan2	ship	7209	finished idle >= 1800s; eligible for agent exit
+
+### split window: refused before any input
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet
+janitor-refused	jan2	-	-	error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+ls: ~/tmp/fm-lab.sld4br/state/jan2.control-exit: No such file or directory
+ls: ~/tmp/fm-lab.sld4br/state/jan2.janitor-exit: No such file or directory
+
+### live agent carries a different launch incarnation than metadata: refused
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet
+janitor-refused	jan2	-	-	error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+ls: ~/tmp/fm-lab.sld4br/state/jan2.control-exit: No such file or directory
+
+### pane tail after refusal (nothing typed)
+⏺ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+
+### refusal memo backoff on next sweep
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet
+janitor-refused	jan2	-	-	error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+
+### contended busy-state.lock (live writer holding it)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet
+janitor-lock-skipped	jan2	-	-	control, metadata, or busy-state lock busy
+ls: ~/tmp/fm-lab.sld4br/state/.idle-reap/jan2.janitor-refused: No such file or directory
+ls: ~/tmp/fm-lab.sld4br/state/jan2.control-exit: No such file or directory
+
+### claude still alive after all refusals
+bash

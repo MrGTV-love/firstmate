@@ -1,0 +1,11 @@
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-exited	hdr3	-	-	agent stopped; shell pane retained (FM_IDLE_JANITOR_CLOSE_PANE=0)
+hdr3.janitor-exit:task=hdr3 hdr3.janitor-exit:gen=g1796326459.85786.28609 hdr3.janitor-exit:spawn_gen=s1796326459.80845.31183 hdr3.janitor-exit:window=fm-lab-j4-64982-31338:w5:p2 hdr3.janitor-exit:stage=exited hdr3.janitor-exit:ts=1796326512 
+{"session":{"default":false,"name":"fm-lab-j4-64982-31338","running":false,"session_dir":"/tmp/j4x.aJVl/herdr/sessions/fm-lab-j4-64982-31338","socket_path":"/tmp/j4x.aJVl/herdr/sessions/fm-lab-j4-64982-31338/herdr.sock"},"stopped":true}
+sessions after stop: {'default': True, 'fm-lab-j4-64982-31338': False}
+### janitor-scan and real reap against the stopped lab server
+janitor-keep	hdr3	ship	-	active: busy state unknown missing
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+active	hdr3	ship	-	busy state unknown missing
+sessions after sweep: {'default': True, 'fm-lab-j4-64982-31338': False}
+stage=exited

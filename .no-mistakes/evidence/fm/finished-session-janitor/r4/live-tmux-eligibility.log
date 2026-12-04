@@ -1,0 +1,36 @@
+### real fm-spawn tmux workers (real Claude Code 2.1.335 (Claude Code), local mock model API, throwaway HOME and lab FM_HOME)
+-- sct1 worktree: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/2/demo
+## HEAD (no branch)
+b4a4034 init
+ed0260e942a8775d22446a8f1dd3227977a211aa  state/sct1.status
+b6f338daaf0b48efd0ac6da1dea46266885c3c01  state/sct1.meta
+window=firstmate:fm-sct1
+busy_gen=g1796325055.89290.32380
+spawn_gen=s1796325054.87374.21715
+sct1.busy-gen sct1.busy-state sct1.control-relaunch sct1.control-relaunch.brief-prior sct1.control-relaunch.meta-prior sct1.control-relaunch.note sct1.git-hooks sct1.inbox sct1.launch-models sct1.meta sct1.status sct1.turn-ended sct1.wiring-sha sct1.write-confinement.sb 
+-- shp1 worktree: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/1/demo
+## fm/shp1
+2f98386 shp1 work
+b4a4034 init
+2fc2e77e1b9d6a31d917c81ff2ccdec2d04b420c  state/shp1.status
+d02b864dce52b63f0b7bbf070951de65742f0417  state/shp1.meta
+window=firstmate:fm-shp1
+branch=fm/shp1
+busy_gen=g1796325027.73173.21252
+spawn_gen=s1796325027.72316.4006
+shp1.busy-gen shp1.busy-state shp1.control-relaunch shp1.control-relaunch.brief-prior shp1.control-relaunch.meta-prior shp1.control-relaunch.note shp1.git-hooks shp1.inbox shp1.launch-models shp1.meta shp1.status shp1.turn-ended shp1.wiring-sha shp1.write-confinement.sb 
+### A: done aged 7200s, busy-state record only 5s old
+janitor-keep	sct1	scout	7200	busy-state younger than grace (1800s)
+janitor-keep	shp1	ship	7201	busy-state younger than grace (1800s)
+### B: done and busy-state 1700s old, FM_IDLE_JANITOR_GRACE_SECS=1 tries to lower the floor
+janitor-keep	sct1	scout	1700	finished 1700s ago; janitor grace is 1800s
+janitor-keep	shp1	ship	1700	finished 1700s ago; janitor grace is 1800s
+### C: both 7200s old
+janitor-exit	sct1	scout	7200	finished idle >= 1800s; eligible for agent exit
+janitor-exit	shp1	ship	7201	finished idle >= 1800s; eligible for agent exit
+### D: FM_IDLE_JANITOR=0 reap (disabled)
+scout-noreport	sct1	scout	-	done without a nonempty data/sct1/report.md
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+### E: unhandled steering message waits for sct1
+janitor-keep	sct1	scout	-	steer-pending: unhandled instruction 001.msg
+janitor-exit	shp1	ship	7202	finished idle >= 1800s; eligible for agent exit

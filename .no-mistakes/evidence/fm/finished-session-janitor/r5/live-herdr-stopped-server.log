@@ -1,0 +1,12 @@
+note: independent writer above succeeded; the earlier case 8 refusal came from a writer the lab shim started inside the sweep's own process tree
+### released hsc1 (pane retained), then the lab Herdr session is stopped
+stage=exited
+  sessions: {'default': True, 'fm-lab-j5-33047-3470': True}
+{"session":{"default":false,"name":"fm-lab-j5-33047-3470","running":false,"session_dir":"/tmp/j5x.sYDN/herdr/sessions/fm-lab-j5-33047-3470","socket_path":"/tmp/j5x.sYDN/herdr/sessions/fm-lab-j5-33047-3470/herdr.sock"},"stopped":true}
+  sessions: {'default': True, 'fm-lab-j5-33047-3470': False}
+### janitor-scan and two real reaps against the stopped server
+janitor-keep	hsc1	scout	-	active: busy state unknown missing
+active	hsc1	scout	-	busy state unknown missing
+active	hsc1	scout	-	busy state unknown missing
+  sessions: {'default': True, 'fm-lab-j5-33047-3470': False}
+  records kept: hsc1.control-exit hsc1.janitor-exit hsc1.meta 

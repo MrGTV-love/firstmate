@@ -1,0 +1,12 @@
+### real fm-spawn workers (real Claude Code 2.1.335, mock model API): scout checkout state and meta
+## HEAD (no branch)
+branch= lines in sct1.meta: 0
+### done aged, busy-state 5s old
+janitor-keep	sct1	scout	7419	busy-state younger than grace (1800s)
+janitor-keep	shp1	ship	7421	busy-state younger than grace (1800s)
+### busy-state 1700s old, FM_IDLE_JANITOR_GRACE_SECS=1 tries to lower the floor
+janitor-keep	sct1	scout	7422	busy-state younger than grace (1800s)
+janitor-keep	shp1	ship	7423	busy-state younger than grace (1800s)
+### aged, no no-mistakes database in the lab HOME
+janitor-keep	sct1	scout	7425	nm-unreadable: sqlite error: unable to open database file
+janitor-keep	shp1	ship	7428	nm-unreadable: sqlite error: unable to open database file

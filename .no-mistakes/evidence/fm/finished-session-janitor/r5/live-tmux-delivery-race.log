@@ -1,0 +1,12 @@
+### A. pane replaced after the final checks, before /exit is typed
+  before: %1 pid=36866
+janitor-refused	shp1	-	-	error: the exit command could not be sent to task shp1 on tmux
+  hook fired: yes   after: %1 pid=11971 bash
+  bytes received by the replacement process: 0  []
+  receipts: 
+### B. pane replaced after /exit is typed, before Enter
+  before: %2 pid=90424
+janitor-refused	sct1	-	-	error: the exit command could not be sent to task sct1 on tmux
+  hook fired: yes   after: %2 pid=34243 bash
+  bytes received by the replacement process: 0  []
+  receipts: 

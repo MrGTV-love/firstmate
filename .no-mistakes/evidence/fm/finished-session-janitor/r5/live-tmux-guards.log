@@ -1,0 +1,42 @@
+### 1. state/shp1.janitor-exit is a directory
+janitor-refused	shp1	-	-	error: task shp1's exit receipt /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/shp1.janitor-exit is a symlink or not a regular file; nothing was sent
+  panes: %1 bash;  claude-footer: 1
+  busy: v1 gen=g1796342926.43320.29962 seq=3 state=idle source=claude-hook event=stop
+  receipts: shp1.janitor-exit  memo: shp1.janitor-refused 
+### 2. state/shp1.control-exit is a directory
+janitor-refused	shp1	-	-	error: task shp1's exit receipt /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/shp1.control-exit is a symlink or not a regular file; nothing was sent
+  panes: %1 bash;  claude-footer: 1
+  busy: v1 gen=g1796342926.43320.29962 seq=3 state=idle source=claude-hook event=stop
+  receipts: shp1.control-exit  memo: shp1.janitor-refused 
+### 3. state/shp1.control-exit is a symlink
+janitor-refused	shp1	-	-	error: task shp1's exit receipt /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/shp1.control-exit is a symlink or not a regular file; nothing was sent
+  panes: %1 bash;  claude-footer: 1
+  busy: v1 gen=g1796342926.43320.29962 seq=3 state=idle source=claude-hook event=stop
+  receipts: shp1.control-exit  memo: shp1.janitor-refused 
+  victim: victim-original
+### 4. a live process holds state/shp1.busy-state.lock
+janitor-lock-skipped	shp1	-	-	control, metadata, or busy-state lock busy
+  panes: %1 bash;  claude-footer: 1
+  busy: v1 gen=g1796342926.43320.29962 seq=3 state=idle source=claude-hook event=stop
+  receipts:  memo: 
+### 5. another process holds the status log flock
+janitor-lock-skipped	shp1	-	-	control, metadata, or busy-state lock busy
+  panes: %1 bash;  claude-footer: 1
+  busy: v1 gen=g1796342926.43320.29962 seq=3 state=idle source=claude-hook event=stop
+  receipts:  memo: 
+### 6. window split into two panes
+janitor-refused	shp1	-	-	error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+  panes: %1 bash;%4 sleep;  claude-footer: 1
+  busy: v1 gen=g1796342926.43320.29962 seq=3 state=idle source=claude-hook event=stop
+  receipts:  memo: shp1.janitor-refused 
+### 7. live claude does not carry the recorded spawn_gen
+janitor-refused	shp1	-	-	error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+  panes: %1 bash;  claude-footer: 1
+  busy: v1 gen=g1796342926.43320.29962 seq=3 state=idle source=claude-hook event=stop
+  receipts:  memo: shp1.janitor-refused 
+### 8. semantic busy record
+janitor-keep	shp1	ship	-	active: busy state busy claude-hook
+### 9. unmarked (non-lab) home inside a gate agent
+error: no-mistakes gate agent must not drive the fleet (NO_MISTAKES_GATE set)
+error: the one permitted escape is a disposable lab home: run `eval "$(bin/fm-lab-home.sh env)"`, then re-run this call with that FM_HOME
+error: a real home is intentionally unavailable to a gate agent, because a gate call against it would mutate the fleet it is reviewing.

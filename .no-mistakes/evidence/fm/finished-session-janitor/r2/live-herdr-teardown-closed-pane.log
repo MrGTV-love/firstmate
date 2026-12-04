@@ -1,0 +1,12 @@
+### janitor-closed Herdr pane, task now has its aged report; sweep runs real fm-teardown.sh
+complete: hplain captain-call inventory reviewed
+teardown-refused	hplain	-	-	error: treehouse return failed for worktree ~/tmp/fm-lab.TSMkby/wt-hplain; teardown aborted
+### remaining state files
+hplain.control-exit
+hplain.janitor-exit
+hplain.meta
+hplain.status
+
+######## re-drive with a real treehouse slot as the task worktree (a hand-made git worktree above cannot be 'treehouse return'ed)
+reaped	hplain	-	-	teardown completed
+### remaining state files

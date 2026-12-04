@@ -1,0 +1,38 @@
+FM_TEST_BEGIN 2026-12-03T13:14:11Z tests/fm-session-janitor-controls.test.sh family=pr-forge expected_gate_skip=none
+ok - dp_janitor_classify_gates: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_frozen_fail_closed: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_nm_sqlite_active: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_stage1_admission: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_stage1_control_exit: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_stage1_janitor_exit: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_stage2_close_pane: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_tmux_window_safe: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_endpoint_gone_ro: intact passes and single-fault control mutation falsifies invariant
+ok - dp_idle_reap_janitor_exited: intact passes and single-fault control mutation falsifies invariant
+ok - dp_idle_reap_janitor_sweep: intact passes and single-fault control mutation falsifies invariant
+ok - dp_idle_janitor_scan_dryrun: intact passes and single-fault control mutation falsifies invariant
+ok - dp_teardown_janitor_runtime: intact passes and single-fault control mutation falsifies invariant
+FM_TEST_END 2026-12-03T13:14:45Z tests/fm-session-janitor-controls.test.sh exit=0 duration_ms=34303 gate_skip=false
+ledger: "~/.no-mistakes/worktrees/e2f2c2589455/01M8XTRGBF7BAQ8T68VTRY9XPA/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_BEGIN 2026-12-03T13:14:45Z tests/fm-tier1-reap.test.sh family=unclassified expected_gate_skip=none
+ok - dry-run and --apply enforce age floors, real-layout OMP retention, and shell-quoted advisory-only uv-cache across all Tier 1 buckets
+ok - exact-path-boundary ps check, shared pre-remove lsof, and post-lsof ps re-verification protect active and newly opened entries including OMP groups
+ok - primary/secondmate meta, nested daemons/symlinks/sqlite3, enclosing protected roots, and exact 6h rounding boundary are all enforced
+ok - invalid age floors exit 2 and failing ps/lsof fail closed with exit 3
+ok - record loading fails closed and spans the primary, sibling secondmates, and OMP session records
+ok - state-hygiene safety, races, secondmates, symlinked state dirs, and moving inputs pass
+ok - state-hygiene never reclaims a published refresh lock and re-triggers a refresh left pending behind its hold
+ok - dp_tier1_state_hygiene_candidate: intact passes and single-fault mutation falsifies invariant
+ok - dp_tier1_state_hygiene_lock_owner: intact passes and single-fault mutation falsifies invariant
+ok - dp_tier1_state_hygiene_producer_lock: intact passes and single-fault mutation falsifies invariant
+ok - dp_tier1_state_hygiene_apply_producer_lock: intact passes and single-fault mutation falsifies invariant
+ok - dp_tier1_state_hygiene_remove: intact passes and single-fault mutation falsifies invariant
+ok - dp_tier1_state_hygiene_bucket: intact passes and single-fault mutation falsifies invariant
+FM_TEST_END 2026-12-03T13:14:55Z tests/fm-tier1-reap.test.sh exit=0 duration_ms=9919 gate_skip=false
+ledger: "~/.no-mistakes/worktrees/e2f2c2589455/01M8XTRGBF7BAQ8T68VTRY9XPA/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_SUMMARY total=2 failed=0 skipped_gate=0 duration_ms=45624
+FM_TEST_SUMMARY_FAMILY family=pr-forge count=1 duration_ms=34303 failed=0
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=9919 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-session-janitor-controls.test.sh duration_ms=34303
+FM_TEST_SLOWEST rank=2 script=tests/fm-tier1-reap.test.sh duration_ms=9919
+ledger: "~/.no-mistakes/worktrees/e2f2c2589455/01M8XTRGBF7BAQ8T68VTRY9XPA/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"

@@ -1,0 +1,115 @@
+### young: done aged 2h but busy-state only seconds old
+janitor-keep	jan1	ship	7200	busy-state younger than grace (1800s)
+janitor-keep	jan3	scout	7201	busy-state younger than grace (1800s)
+### env tries to lower the floor (FM_IDLE_JANITOR_GRACE_SECS=1), busy record 1700s old
+janitor-keep	jan1	ship	7201	busy-state younger than grace (1800s)
+janitor-keep	jan3	scout	7201	busy-state younger than grace (1800s)
+### aged ship (jan1) and aged real scout (jan3)
+janitor-keep	jan1	ship	7201	nm-unreadable: detached or unreadable git branch
+janitor-keep	jan3	scout	7202	nm-unreadable: detached or unreadable git branch
+### scout checkout: detached HEAD; meta kind=scout; branch= lines in meta: 0
+### steering message waiting
+janitor-keep	jan1	ship	-	steer-pending: unhandled instruction zz.msg
+### the ship worker creates its brief branch (the mock model runs no tools)
+janitor-exit	jan1	ship	7211	finished idle >= 1800s; eligible for agent exit
+janitor-keep	jan3	scout	7211	nm-unreadable: detached or unreadable git branch
+### split window adversarial
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.TSMkby
+awaiting-pipeline	jan1	ship	-	done; no pull request recorded yet
+janitor-refused	jan1	-	-	error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+ls: ~/tmp/fm-lab.TSMkby/state/jan1.janitor-exit: No such file or directory
+fm-janitor-refused-v1
+1796304041
+done [at=1796296829]: PR https://github.com/acme/demo/pull/1
+error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+### BEFORE release
+6d76ecb jan1 work
+b3571d3 init
+fm/jan1
+358a45f3c308a787cde2500471f8074682cd6f1d  jan1.status
+c914095a00f9a9369c0ff3f1cf983d2bdaf99754  jan1.meta
+busy_gen=g1796303900.16064.31420
+spawn_gen=s1796303899.13925.31690
+--- pane
+⏺ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+### real reap
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.TSMkby
+awaiting-pipeline	jan1	ship	-	done; no pull request recorded yet
+scout-noreport	jan3	scout	-	done without a nonempty data/jan3/report.md
+janitor-refused	jan1	-	-	error: task jan1's composer state is 'unknown-draft', not proven empty; refusing to type the /exit exit command because it could concatenate onto existing text. Clear the composer, then retry 'exit'
+rc=0
+--- pane after
+ctl bash
+fm-jan1 bash
+fm-jan3 bash
+  contents as Firstmate operational input.
+⏺ Task finished (mock model reply).
+✻ Baked for 0s · done 7:19 AM
+⏺ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+### receipts
+cat: ~/tmp/fm-lab.TSMkby/state/jan1.control-exit: No such file or directory
+cat: ~/tmp/fm-lab.TSMkby/state/jan1.janitor-exit: No such file or directory
+~/tmp/fm-lab.TSMkby/state/jan1.busy-gen
+~/tmp/fm-lab.TSMkby/state/jan1.busy-state
+### AFTER
+6d76ecb jan1 work
+b3571d3 init
+fm/jan1
+358a45f3c308a787cde2500471f8074682cd6f1d  jan1.status
+### next sweep
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.TSMkby
+awaiting-pipeline	jan1	ship	-	done; no pull request recorded yet
+scout-noreport	jan3	scout	-	done without a nonempty data/jan3/report.md
+janitor-refused	jan1	-	-	error: task jan1's composer state is 'unknown-draft', not proven empty; refusing to type the /exit exit command because it could concatenate onto existing text. Clear the composer, then retry 'exit'
+janitor-refused	jan1	ship	7218	error: task jan1's composer state is 'unknown-draft', not proven empty; refusing to type the /exit exit command because it could concatenate onto existing text. Clear the composer, then retry 'exit'
+janitor-keep	jan3	scout	7218	nm-unreadable: detached or unreadable git branch
+### (lab note: refusals above came from a dead composer frame left in the tall pane by a lab-only restart; memos cleared, windows resized to 80x24)
+### real reap
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.TSMkby
+awaiting-pipeline	jan1	ship	-	done; no pull request recorded yet
+scout-noreport	jan3	scout	-	done without a nonempty data/jan3/report.md
+janitor-exited	jan1	-	-	agent stopped; agent exited; tmux window retained for relaunch
+rc=0
+--- windows and pane after
+ctl bash
+fm-jan1 bash
+fm-jan3 bash
+────────────────────────────────────────────────────────────────────────────────
+❯ /exit
+────────────────────────────────────────────────────────────────────────────────
+  ❯ /exit                       Exit the CLI
+    /context                    Show what fills the context
+Resume this session with:
+claude --resume 71af6f2a-badc-4c4b-bdc8-43fb4e5d09f6
+Mac-Studio:demo charlesabrooker$
+### receipts
+gen=g1796303900.16064.31420
+task=jan1
+gen=g1796303900.16064.31420
+spawn_gen=s1796303899.13925.31690
+window=firstmate:fm-jan1
+stage=exited
+ts=1796304084
+ls: ~/tmp/fm-lab.TSMkby/state/jan1.busy-gen: No such file or directory
+ls: ~/tmp/fm-lab.TSMkby/state/jan1.busy-state: No such file or directory
+### AFTER
+6d76ecb jan1 work
+b3571d3 init
+fm/jan1
+358a45f3c308a787cde2500471f8074682cd6f1d  jan1.status
+17d16
+< busy_gen=g1796303900.16064.31420
+### next sweeps
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.TSMkby
+awaiting-pipeline	jan1	ship	-	done; no pull request recorded yet
+scout-noreport	jan3	scout	-	done without a nonempty data/jan3/report.md
+janitor-keep	jan1	ship	-	agent exited; tmux window retained for relaunch
+janitor-keep	jan3	scout	7259	nm-unreadable: detached or unreadable git branch

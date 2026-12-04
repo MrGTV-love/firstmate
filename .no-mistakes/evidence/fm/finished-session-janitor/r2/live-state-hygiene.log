@@ -1,0 +1,82 @@
+### entries (all backdated except .home-summary.json.young1)
+~/tmp/jlive.6RqzUh/hyg/state:
+.deadjob.lock.owner.cOOmzy
+.home-input.json.top999
+.home-summary-error.def456
+.home-summary-stage
+.home-summary.json.abc123
+.home-summary.json.young1
+.livejob.lock
+.livejob.lock.owner.3uotnV
+.livejob.lock.up
+.lock-monitor.hold.5vURbB
+.lock-monitor.hold.8ICeAH
+keep.meta.notes
+
+~/tmp/jlive.6RqzUh/hyg/state/.home-summary-stage:
+.home-input.json.stg222
+.home-summary.json.stg111
+### dry run
+would-remove state-hygiene <home>/state/.deadjob.lock.owner.cOOmzy age>=1800s
+kept state-hygiene <home>/state/.livejob.lock.owner.3uotnV reason=active-lock
+would-remove state-hygiene <home>/state/.home-summary.json.abc123 age>=1800s
+kept state-hygiene <home>/state/.home-summary.json.young1 reason=young-or-unreadable
+would-remove state-hygiene <home>/state/.home-summary-error.def456 age>=1800s
+would-remove state-hygiene <home>/state/.home-summary-stage/.home-summary.json.stg111 age>=1800s
+would-remove state-hygiene <home>/state/.home-summary-stage/.home-input.json.stg222 age>=1800s
+rc=
+### --apply while a producer holds .home-summary-refresh.lock
+removed state-hygiene <home>/state/.deadjob.lock.owner.cOOmzy age>=1800s
+kept state-hygiene <home>/state/.home-summary-refresh.lock.owner.pOObPn reason=active-lock
+kept state-hygiene <home>/state/.livejob.lock.owner.3uotnV reason=active-lock
+kept state-hygiene <home>/state/.home-summary.json.abc123 reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary.json.young1 reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary-error.def456 reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary-stage/.home-summary.json.stg111 reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary-stage/.home-input.json.stg222 reason=active-producer-lock
+rc=
+~/tmp/jlive.6RqzUh/hyg/state:
+.home-input.json.top999
+.home-summary-error.def456
+.home-summary-refresh.lock
+.home-summary-refresh.lock.owner.pOObPn
+.home-summary-refresh.lock.up
+.home-summary-stage
+.home-summary.json.abc123
+.home-summary.json.young1
+.livejob.lock
+.livejob.lock.owner.3uotnV
+.livejob.lock.up
+.lock-monitor.hold.1KtYJF
+.lock-monitor.hold.5vURbB
+.lock-monitor.hold.8ICeAH
+keep.meta.notes
+
+~/tmp/jlive.6RqzUh/hyg/state/.home-summary-stage:
+.home-input.json.stg222
+.home-summary.json.stg111
+### --apply after the producer released
+kept state-hygiene <home>/state/.livejob.lock.owner.3uotnV reason=active-lock
+removed state-hygiene <home>/state/.home-summary.json.abc123 age>=1800s
+kept state-hygiene <home>/state/.home-summary.json.young1 reason=young-or-unreadable
+removed state-hygiene <home>/state/.home-summary-error.def456 age>=1800s
+removed state-hygiene <home>/state/.home-summary-stage/.home-summary.json.stg111 age>=1800s
+removed state-hygiene <home>/state/.home-summary-stage/.home-input.json.stg222 age>=1800s
+rc=
+~/tmp/jlive.6RqzUh/hyg/state:
+.home-input.json.top999
+.home-summary-refresh.lock.up
+.home-summary-stage
+.home-summary.json.young1
+.livejob.lock
+.livejob.lock.owner.3uotnV
+.livejob.lock.up
+.lock-monitor.hold.5vURbB
+.lock-monitor.hold.8ICeAH
+keep.meta.notes
+
+~/tmp/jlive.6RqzUh/hyg/state/.home-summary-stage:
+ls: <home>/state/.home-summary-refresh.lock: No such file or directory
+### symlinked state dir is refused
+kept state-hygiene <lab>/hyg3/state reason=symlinked-state-dir
+.home-summary.json.zzz

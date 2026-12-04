@@ -1,0 +1,16 @@
+ok - parked and unrecognized runs keep the task while a settled run does not
+ok - state.sqlite side files are never created and a changing store is never read as idle
+ok - Stage 2 holds and rechecks the status log through pane closure
+ok - dp_janitor_classify_gates: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_frozen_fail_closed: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_nm_sqlite_active: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_stage1_admission: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_stage1_control_exit: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_stage1_janitor_exit: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_stage2_close_pane: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_tmux_window_safe: intact passes and single-fault control mutation falsifies invariant
+ok - dp_janitor_endpoint_gone_ro: intact passes and single-fault control mutation falsifies invariant
+ok - dp_idle_reap_janitor_exited: intact passes and single-fault control mutation falsifies invariant
+ok - dp_idle_reap_janitor_sweep: intact passes and single-fault control mutation falsifies invariant
+ok - dp_idle_janitor_scan_dryrun: intact passes and single-fault control mutation falsifies invariant
+ok - dp_teardown_janitor_runtime: intact passes and single-fault control mutation falsifies invariant

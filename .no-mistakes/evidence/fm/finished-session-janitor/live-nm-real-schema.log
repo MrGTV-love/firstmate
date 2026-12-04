@@ -1,0 +1,9 @@
+
+### real no-mistakes schema (DB created by the product in the lab HOME): CI running
+janitor-keep	jan2	ship	-	nm-active: run run1 step ci status=running
+
+### real schema: held green, waiting on merge
+janitor-keep	jan2	ship	-	agent exited; tmux window retained for relaunch
+
+### real schema: run awaiting agent
+janitor-keep	jan2	ship	-	nm-active: run run1 awaiting_agent_since set

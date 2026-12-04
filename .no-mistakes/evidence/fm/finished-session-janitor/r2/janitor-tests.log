@@ -1,0 +1,36 @@
+ledger: "~/.no-mistakes/worktrees/e2f2c2589455/01M8XTRGBF7BAQ8T68VTRY9XPA/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_BEGIN 2026-12-03T13:10:58Z tests/fm-session-janitor-guards.test.sh family=pr-forge expected_gate_skip=none
+FM_TEST_BEGIN 2026-12-03T13:10:58Z tests/fm-session-janitor-relaunch.test.sh family=pr-forge expected_gate_skip=none
+FM_TEST_BEGIN 2026-12-03T13:10:58Z tests/fm-session-janitor.test.sh family=pr-forge expected_gate_skip=none
+ok - relaunch restores a worker whose Herdr pane the janitor closed
+FM_TEST_END 2026-12-03T13:11:06Z tests/fm-session-janitor-relaunch.test.sh exit=0 duration_ms=8363 gate_skip=false
+ok - a childless shell blocked in a builtin read vetoes Herdr pane closure
+ok - a tty shell blocked in read on a non-terminal fd vetoes Herdr pane closure
+ok - the tty wait proof fails closed on a failed or incomplete lsof listing
+ok - Stage 1 reads and submits to the verified pane even when the window is split after binding
+ok - Stage 1 sends nothing to a replacement session with another launch incarnation in the same worktree
+ok - a tty bash -c script blocked in read vetoes Herdr pane closure
+ok - a foreground job starting during close planning vetoes Herdr pane closure
+ok - Stage 2 refuses gate agents and skips a held lease lock without waiting
+ok - Stage 1 keeps the caller's override context and refuses a split tmux window
+ok - Stage 2 closes a shell-only Herdr pane and a foreign lease skips only its own task
+ok - a background shell job vetoes Herdr pane closure
+ok - Stage 2 keeps a treehouse get-backed Herdr pane open and closes a plain shell pane
+ok - a running CI step or a latest running CI marker keeps both janitor stages
+ok - stale receipts fall through to Stage 1 and the 1800s grace floor cannot be lowered
+ok - the locked pre-submit recheck verifies idle age as well as idle state
+ok - loading the janitor library preserves the caller's lease bookkeeping
+tests/fm-session-janitor-helpers.sh: line 27:  8605 Killed: 9               sleep 60
+FM_TEST_END 2026-12-03T13:12:04Z tests/fm-session-janitor-guards.test.sh exit=0 duration_ms=66595 gate_skip=false
+ok - admission matrix separates all eligible ship/scout tasks from excluded, held, frozen, and unbound-secondmate tasks
+ok - Stage 1 locks, busy-state.lock, Order-A/B steers, and (g1)/(g2) synchronized post-lock races behave per contract
+ok - Stage 2 single-pane kill, split-pane/bg-job refusals, CLOSE_PANE=0, semantic busy close refusal, and relaunch work cleanly
+ok - no-mistakes SQLite handles gate clones, held-green, active steps, corrupt/symlink fail-closed, and synchronized races
+ok - post-janitor teardown, Herdr stopped-server guard, semantic busy* veto, fm-crew-state, and fm_open_loops align with contract
+ok - dry-run scan, budget=3, lock skip, refusal backoff, legacy DB, and extended format inputs verified
+FM_TEST_END 2026-12-03T13:14:06Z tests/fm-session-janitor.test.sh exit=0 duration_ms=188889 gate_skip=false
+FM_TEST_SUMMARY total=3 failed=0 skipped_gate=0 duration_ms=190158
+FM_TEST_SUMMARY_FAMILY family=pr-forge count=3 duration_ms=263847 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-session-janitor.test.sh duration_ms=188889
+FM_TEST_SLOWEST rank=2 script=tests/fm-session-janitor-guards.test.sh duration_ms=66595
+FM_TEST_SLOWEST rank=3 script=tests/fm-session-janitor-relaunch.test.sh duration_ms=8363

@@ -1,0 +1,71 @@
+### entries (backdated 2h except .home-summary.json.young; one temp held open; live owner pid is a running sleep)
+.deadjob.lock.owner.aaaaaa
+.home-input.json
+.home-input.json.top
+.home-summary-error.def
+.home-summary-stage
+.home-summary.json
+.home-summary.json.abc
+.home-summary.json.held
+.home-summary.json.sym
+.home-summary.json.young
+.livejob.lock
+.livejob.lock.owner.bbbbbb
+.tomb.lock.owner.cccccc.reaped.61002
+.tomb2.lock.owner.dddddd.reaped.60999
+t1.meta
+t1.status
+### dry run
+would-remove state-hygiene <home>/state/.deadjob.lock.owner.aaaaaa age>=1800s
+kept state-hygiene <home>/state/.livejob.lock.owner.bbbbbb reason=active-lock
+would-remove state-hygiene <home>/state/.tomb.lock.owner.cccccc.reaped.61002 age>=1800s
+kept state-hygiene <home>/state/.tomb2.lock.owner.dddddd.reaped.60999 reason=live-reaper-pid
+would-remove state-hygiene <home>/state/.home-summary.json.abc age>=1800s
+kept state-hygiene <home>/state/.home-summary.json.held reason=active-ps
+kept state-hygiene <home>/state/.home-summary.json.sym reason=special-file
+kept state-hygiene <home>/state/.home-summary.json.young reason=young-or-unreadable
+would-remove state-hygiene <home>/state/.home-summary-error.def age>=1800s
+would-remove state-hygiene <home>/state/.home-summary-stage/.home-summary.json.stg age>=1800s
+rc=0
+### --apply while .home-summary-refresh.lock exists (a refresh is in progress)
+removed state-hygiene <home>/state/.deadjob.lock.owner.aaaaaa age>=1800s
+kept state-hygiene <home>/state/.livejob.lock.owner.bbbbbb reason=active-lock
+removed state-hygiene <home>/state/.tomb.lock.owner.cccccc.reaped.61002 age>=1800s
+kept state-hygiene <home>/state/.tomb2.lock.owner.dddddd.reaped.60999 reason=live-reaper-pid
+kept state-hygiene <home>/state/.home-summary.json.abc reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary.json.held reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary.json.sym reason=special-file
+kept state-hygiene <home>/state/.home-summary.json.young reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary-error.def reason=active-producer-lock
+kept state-hygiene <home>/state/.home-summary-stage/.home-summary.json.stg reason=active-producer-lock
+rc=0
+summary temps still present: 2/2
+### symlinked state dir
+kept state-hygiene <home>/h2/state reason=symlinked-state-dir
+summary temps still present: 2/2
+### --apply with a pending refresh recorded (reaper hands off to a refresh after releasing its lock)
+kept state-hygiene <home>/state/.livejob.lock.owner.bbbbbb reason=active-lock
+kept state-hygiene <home>/state/.tomb2.lock.owner.dddddd.reaped.60999 reason=live-reaper-pid
+removed state-hygiene <home>/state/.home-summary.json.abc age>=1800s
+kept state-hygiene <home>/state/.home-summary.json.held reason=active-ps
+kept state-hygiene <home>/state/.home-summary.json.sym reason=special-file
+kept state-hygiene <home>/state/.home-summary.json.young reason=young-or-unreadable
+kept state-hygiene <home>/state/.home-summary-error.def reason=active-producer-lock
+rc=0
+### remaining
+.home-input.json
+.home-input.json.top
+.home-summary-error.def
+.home-summary-stage
+.home-summary.json
+.home-summary.json.held
+.home-summary.json.sym
+.home-summary.json.young
+.livejob.lock
+.livejob.lock.owner.bbbbbb
+.tomb2.lock.owner.dddddd.reaped.60999
+home-summary.json
+t1.meta
+t1.status
+refresh lock left behind: no
+task records: kind=ship done: x 

@@ -1,0 +1,59 @@
+### (after closing the Claude popup) release the replacement
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-exited	shp1	-	-	agent stopped; agent exited; tmux window retained for relaunch
+task=shp1
+gen=g1796325606.53269.7222
+spawn_gen=s1796325605.51706.774
+window=firstmate:fm-shp1
+stage=exited
+ts=1796325694
+### land: scout report written; ship branch merged to local main with a merge-poll marker
+2f98386 shp1 work
+b4a4034 init
+firstmate:0: bash* (1 panes) [80x24] 
+firstmate:1: fm-shp1 (1 panes) [80x24] 
+firstmate:2: fm-sct1 (1 panes) [80x24] 
+### real sweep (reap runs fm-teardown.sh under LC_ALL=C on the janitor-released tasks)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+teardown-refused	sct1	-	-	REFUSED: scout task sct1 has not passed the captain-call completion gate.
+reaped	shp1	-	-	teardown completed
+firstmate:0: bash* (1 panes) [80x24] 
+firstmate:2: fm-sct1 (1 panes) [80x24] 
+sct1.control-exit
+sct1.control-relaunch
+sct1.control-relaunch.brief-prior
+sct1.control-relaunch.meta-prior
+sct1.control-relaunch.note
+sct1.git-hooks
+sct1.inbox
+sct1.janitor-exit
+sct1.launch-models
+sct1.meta
+sct1.status
+sct1.turn-ended
+sct1.wiring-sha
+sct1.write-confinement.sb
+shp1.launch-models
+shp1.teardown-processes
+shp1.wiring-sha
+fm-idle-reap-refused-v1
+1796325695
+done [at=1796318495]: scout complete
+REFUSED: scout task sct1 has not passed the captain-call completion gate.
+### scout: attest the captain-call inventory (normal supervisor step), then sweep again
+complete: sct1 captain-call inventory reviewed
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+reaped	sct1	-	-	teardown completed
+firstmate:0: bash* (1 panes) [80x24] 
+sct1.launch-models
+sct1.teardown-processes
+sct1.wiring-sha
+shp1.launch-models
+shp1.teardown-processes
+shp1.wiring-sha
+brief.md
+launch-brief.md
+report.md
+skill-selection-usage.s1796324899.9109.9759.json
+skill-selection-usage.s1796325054.87374.21715.json
+skill-selection-usage.s1796325520.91185.31202.json

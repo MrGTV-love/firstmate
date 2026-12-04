@@ -1,0 +1,84 @@
+### real fm-spawn tmux workers: real Claude Code 2.1.336 (Claude Code), local mock model API, throwaway HOME and lab FM_HOME; target ff21a7fd9
+-- sct1 worktree: /Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/2/demo
+## HEAD (no branch)
+9510574 init
+f58d704e6e8c285f6246bf1c08d3c2c995f7a7a0  /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/sct1.status
+window=firstmate:fm-sct1
+busy_gen=g1796342974.97537.24976
+spawn_gen=s1796342972.81650.29120
+sct1.busy-gen sct1.busy-state sct1.git-hooks sct1.inbox sct1.launch-models sct1.meta sct1.status sct1.turn-ended sct1.wiring-sha sct1.write-confinement.sb 
+-- shp1 worktree: /Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/1/demo
+## fm/shp1
+7d53502 shp1 work
+9510574 init
+f58d704e6e8c285f6246bf1c08d3c2c995f7a7a0  /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/shp1.status
+window=firstmate:fm-shp1
+branch=fm/shp1
+busy_gen=g1796342926.43320.29962
+spawn_gen=s1796342924.32200.29319
+shp1.busy-gen shp1.busy-state shp1.git-hooks shp1.inbox shp1.launch-models shp1.meta shp1.status shp1.turn-ended shp1.wiring-sha shp1.write-confinement.sb 
+### A: done aged 7200s, busy-state record only 5s old
+janitor-keep	sct1	scout	7201	busy-state younger than grace (1800s)
+janitor-keep	shp1	ship	7201	busy-state younger than grace (1800s)
+### B: 1700s, FM_IDLE_JANITOR_GRACE_SECS=1 tries to lower the floor
+janitor-keep	sct1	scout	1701	finished 1701s ago; janitor grace is 1800s
+janitor-keep	shp1	ship	1701	finished 1701s ago; janitor grace is 1800s
+### C: both 7200s old
+janitor-exit	sct1	scout	7200	finished idle >= 1800s; eligible for agent exit
+janitor-exit	shp1	ship	7201	finished idle >= 1800s; eligible for agent exit
+### D: FM_IDLE_JANITOR=0 reap
+scout-noreport	sct1	scout	-	done without a nonempty data/sct1/report.md
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+bash bash
+fm-shp1 bash
+fm-sct1 bash
+### E: unhandled steering message for sct1
+janitor-keep	sct1	scout	-	steer-pending: unhandled instruction 001.msg
+janitor-exit	shp1	ship	7202	finished idle >= 1800s; eligible for agent exit
+### F: real captain call opened on shp1, then released
+fm-captain-hold.sh - deterministic mechanics for tasks held for the captain.
+
+The semantic policy is owned once by
+.agents/skills/captain-hold-lifecycle/SKILL.md. This script never reads
+report, visual-review, chat, or terminal prose to guess whether the captain
+owes an answer. The invoking agent decides what is genuinely waiting on the
+captain; this script supplies guarded creation, a durable record of what the
+captain actually said, the investigation completion gate, and the one
+keyed-answer intake every channel feeds.
+
+There is no separate decision type. A captain call is an ordinary backlog
+task held for the captain through this script's mandatory `hold` subcommand,
+and its identity is simply the task id. Older installs created derived
+`<origin>-decision-<key>` identities through bin/fm-decision-hold.sh; those
+rows are already plain task ids, so they keep working here unchanged, and
+the legacy inputs noted below resolve them without a migration.
+All backlog reads and mutations address the active home's configured data
+directory the way bin/fm-backlog-transition-lib.sh does, which keeps main-home
+and secondmate-home ownership aligned with the work that discovered the call.
+
+Usage:
+  fm-captain-hold.sh hold <task-id> --reason <reason> \
+    --boundary <name> --if-no <action> [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD] \
+    [--owner captain] [--recommendation <exact-answer-text>]
+  fm-captain-hold.sh withdraw <task-id> --evidence-file <path> --ruling <ruling-task-id>
+  fm-captain-hold.sh freeze <task-id> --project <project>
+  fm-captain-hold.sh frozen <task-id>
+  fm-captain-hold.sh answer <task-id> --decision-file <path> [--release]
+  fm-captain-hold.sh answers [<legacy-origin> | --any-origin] --source <provenance>   (keyed answers on stdin)
+  fm-captain-hold.sh reconcile-requests --source-id <source-id> --source <provenance>   (task ids on stdin)
+### F: real fm-captain-hold.sh opens a captain call on shp1
+fm-captain-hold: Main decides: a new captain hold requires --boundary credential, spend, destructive, irreversible, tool-denial, or owner-rule-change
+janitor-exit	sct1	scout	7209	finished idle >= 1800s; eligible for agent exit
+janitor-exit	shp1	ship	7210	finished idle >= 1800s; eligible for agent exit
+### answered and released
+fm-captain-hold: captain-held task shp1 is absent from this home's configured backlog (data directory /Users/charlesabrooker/tmp/fm-lab.qCc4UA/data)
+janitor-exit	sct1	scout	7213	finished idle >= 1800s; eligible for agent exit
+janitor-exit	shp1	ship	7215	finished idle >= 1800s; eligible for agent exit
+### F: real fm-captain-hold.sh opens a captain call on shp1
+shp1
+janitor-exit	sct1	scout	7224	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	-	parked: captain-held: waiting for captain answer
+### answered and released
+released: shp1
+janitor-exit	sct1	scout	7235	finished idle >= 1800s; eligible for agent exit
+janitor-exit	shp1	ship	7237	finished idle >= 1800s; eligible for agent exit

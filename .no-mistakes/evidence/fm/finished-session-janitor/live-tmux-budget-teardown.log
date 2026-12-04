@@ -1,0 +1,46 @@
+
+### two aged finished workers, FM_IDLE_JANITOR_BUDGET=1: one release per sweep
+gen=g1796302531.68067.31632
+janitor-exit	jan2	ship	7257	finished idle >= 1800s; eligible for agent exit
+janitor-keep	jan3	scout	7201	nm-unreadable: detached or unreadable git branch
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet
+scout-noreport	jan3	scout	-	done without a nonempty data/jan3/report.md
+janitor-exited	jan2	-	-	agent stopped; agent exited; tmux window retained for relaunch
+
+### next sweep releases the second
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet
+scout-noreport	jan3	scout	-	done without a nonempty data/jan3/report.md
+task=jan2
+gen=g1796302749.30599.17009
+spawn_gen=s1796302748.29796.4389
+window=firstmate:fm-jan2
+stage=exited
+ts=1796302863
+cat: ~/tmp/fm-lab.sld4br/state/jan3.janitor-exit: No such file or directory
+
+### scout report lands (aged), reap runs real fm-teardown on the janitor-released scout
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet
+reap	jan3	scout	7201	finished and idle
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet
+teardown-refused	jan3	-	-	REFUSED: scout task jan3 has not passed the captain-call completion gate.
+--- state files for jan3 after reap
+jan3.busy-gen
+jan3.busy-state
+jan3.git-hooks
+jan3.inbox
+jan3.launch-models
+jan3.meta
+jan3.status
+jan3.turn-ended
+jan3.wiring-sha
+jan3.write-confinement.sb
+fm-idle-reap-refused-v1
+1796302866
+done [at=1796295657]: report ready
+REFUSED: scout task jan3 has not passed the captain-call completion gate.
+ctl
+fm-jan2
+fm-jan3

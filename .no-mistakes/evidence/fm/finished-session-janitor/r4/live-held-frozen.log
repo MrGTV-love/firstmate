@@ -1,0 +1,11 @@
+### three identical aged finished-idle ship records before any hold
+janitor-exit	frozen	ship	7201	finished idle >= 1800s; eligible for agent exit
+janitor-exit	held	ship	7202	finished idle >= 1800s; eligible for agent exit
+janitor-exit	plain	ship	7204	finished idle >= 1800s; eligible for agent exit
+### real fm-captain-hold.sh: open captain call on 'held'; freeze hold on project pc
+held
+freeze-p
+freeze-p
+janitor-keep	frozen	ship	7210	project pc frozen by hold freeze-p
+janitor-keep	held	ship	-	parked: captain-held: waiting for captain answer
+janitor-exit	plain	ship	7212	finished idle >= 1800s; eligible for agent exit

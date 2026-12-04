@@ -1,0 +1,16 @@
+v1 gen=g1796345625.31258.19748 seq=3 state=idle source=claude-hook event=stop ts=1796345670
+janitor-exited	hdr1	-	-	agent stopped; shell pane retained (FM_IDLE_JANITOR_CLOSE_PANE=0)
+  panes: ['w2:p2', 'w6:p2']
+### real Stage 2 closure with no shim: how long is the status log flock held?
+janitor-pane-closed	hdr1	-	-	agent exited and single-pane shell endpoint fm-lab-j5-33047-3470:w6:p2 closed
+  held 6.2s
+stage=pane-closed
+v1 gen=g1796345738.45311.155 seq=3 state=idle source=claude-hook event=stop ts=1796345786
+janitor-exited	hdr1	-	-	agent stopped; shell pane retained (FM_IDLE_JANITOR_CLOSE_PANE=0)
+  panes: ['w2:p2', 'w7:p2']
+### real Stage 2 closure with an independent fm-status-append writer (outside the sweep's process tree) started once the status flock is held
+janitor-pane-closed	hdr1	-	-	agent exited and single-pane shell endpoint fm-lab-j5-33047-3470:w7:p2 closed
+  writer rc=0 waited=5s
+done [at=1796338589]: lab work complete
+note [at=1796345817]: independent writer during closure
+stage=pane-closed

@@ -1,0 +1,111 @@
+### closed WAL database, no live run, no -wal/-shm
+  files: state.sqlite
+janitor-exit	sct1	scout	7202	finished idle >= 1800s; eligible for agent exit
+janitor-exit	shp1	ship	7204	finished idle >= 1800s; eligible for agent exit
+  elapsed=5s  files after: state.sqlite
+### held-green running run
+  files: state.sqlite
+janitor-exit	sct1	scout	7207	finished idle >= 1800s; eligible for agent exit
+janitor-exit	shp1	ship	7209	finished idle >= 1800s; eligible for agent exit
+  elapsed=4s  files after: state.sqlite
+### held-green, no CI checks configured
+  files: state.sqlite
+janitor-exit	sct1	scout	7210	finished idle >= 1800s; eligible for agent exit
+janitor-exit	shp1	ship	7212	finished idle >= 1800s; eligible for agent exit
+  elapsed=3s  files after: state.sqlite
+### running run with ci_ready_at null
+  files: state.sqlite
+janitor-exit	sct1	scout	7214	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7215	nm-active: run run1 ci_ready_at is null
+  elapsed=3s  files after: state.sqlite
+### stale green marker followed by running-CI marker
+  files: state.sqlite
+janitor-exit	sct1	scout	7217	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7220	nm-active: run run1 ci marker not green
+  elapsed=5s  files after: state.sqlite
+### green marker but ci step still running
+  files: state.sqlite
+janitor-exit	sct1	scout	7222	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7224	nm-active: run run1 step ci status=running
+  elapsed=4s  files after: state.sqlite
+### run status fixing
+  files: state.sqlite
+janitor-exit	sct1	scout	7226	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7227	nm-active: run run1 status=fixing
+  elapsed=3s  files after: state.sqlite
+### unrecognised run status 'paused'
+  files: state.sqlite
+janitor-exit	sct1	scout	7229	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7232	nm-active: run run1 status=paused
+  elapsed=5s  files after: state.sqlite
+### run status NULL
+  files: state.sqlite
+janitor-exit	sct1	scout	7235	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7237	nm-active: run run1 status=None
+  elapsed=4s  files after: state.sqlite
+### settled run status ci_monitor_interrupted
+  files: state.sqlite
+janitor-exit	sct1	scout	7238	finished idle >= 1800s; eligible for agent exit
+janitor-exit	shp1	ship	7240	finished idle >= 1800s; eligible for agent exit
+  elapsed=3s  files after: state.sqlite
+### two competing live runs
+  files: state.sqlite
+janitor-exit	sct1	scout	7241	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7243	nm-active: multiple live runs (2) for branch fm/shp1
+  elapsed=3s  files after: state.sqlite
+### two repo rows claim the project
+  files: state.sqlite
+janitor-keep	sct1	scout	7244	nm-unreadable: ambiguous matching repos in state.sqlite (2)
+janitor-keep	shp1	ship	7246	nm-unreadable: ambiguous matching repos in state.sqlite (2)
+  elapsed=4s  files after: state.sqlite
+### live run owns the detached scout worktree
+  files: state.sqlite
+janitor-keep	sct1	scout	7249	nm-active: live run run1 owns worktree under branch some/branch
+janitor-exit	shp1	ship	7251	finished idle >= 1800s; eligible for agent exit
+  elapsed=5s  files after: state.sqlite
+### corrupt database
+  files: state.sqlite
+janitor-keep	sct1	scout	7254	nm-unreadable: sqlite error: file is not a database
+janitor-keep	shp1	ship	7256	nm-unreadable: sqlite error: file is not a database
+  elapsed=5s  files after: state.sqlite
+### symlinked database
+  files: real.sqlite state.sqlite
+janitor-keep	sct1	scout	7258	nm-unreadable: <lab>/home/.no-mistakes/state.sqlite is missing, symlinked, or unreadable
+janitor-keep	shp1	ship	7259	nm-unreadable: <lab>/home/.no-mistakes/state.sqlite is missing, symlinked, or unreadable
+  elapsed=3s  files after: real.sqlite state.sqlite
+### lone -journal side file (cannot be read without writing)
+  files: state.sqlite state.sqlite-journal
+janitor-keep	sct1	scout	7261	nm-unreadable: <lab>/home/.no-mistakes/state.sqlite side files -journal cannot be read without writing
+janitor-keep	shp1	ship	7262	nm-unreadable: <lab>/home/.no-mistakes/state.sqlite side files -journal cannot be read without writing
+  elapsed=3s  files after: state.sqlite state.sqlite-journal
+### lone -wal side file (cannot be read without writing)
+  files: state.sqlite state.sqlite-wal
+janitor-keep	sct1	scout	7264	nm-unreadable: <lab>/home/.no-mistakes/state.sqlite side files -wal cannot be read without writing
+janitor-keep	shp1	ship	7266	nm-unreadable: <lab>/home/.no-mistakes/state.sqlite side files -wal cannot be read without writing
+  elapsed=4s  files after: state.sqlite state.sqlite-wal
+### lone -shm side file (cannot be read without writing)
+  files: state.sqlite state.sqlite-shm
+janitor-keep	sct1	scout	7269	nm-unreadable: <lab>/home/.no-mistakes/state.sqlite side files -shm cannot be read without writing
+janitor-keep	shp1	ship	7272	nm-unreadable: <lab>/home/.no-mistakes/state.sqlite side files -shm cannot be read without writing
+  elapsed=5s  files after: state.sqlite state.sqlite-shm
+### symlinked -wal
+  files: state.sqlite state.sqlite-wal
+janitor-keep	sct1	scout	7274	nm-unreadable: <lab>/home/.no-mistakes/state.sqlite-wal is symlinked or not a regular file
+janitor-keep	shp1	ship	7276	nm-unreadable: <lab>/home/.no-mistakes/state.sqlite-wal is symlinked or not a regular file
+  elapsed=4s  files after: state.sqlite state.sqlite-wal
+### FIFO in place of the database
+  files: state.sqlite
+janitor-keep	sct1	scout	7277	nm-unreadable: <lab>/home/.no-mistakes/state.sqlite is missing, symlinked, or unreadable
+janitor-keep	shp1	ship	7279	nm-unreadable: <lab>/home/.no-mistakes/state.sqlite is missing, symlinked, or unreadable
+  elapsed=3s  files after: state.sqlite
+### writer holds the database open; live run exists only in the WAL
+  files: state.sqlite state.sqlite-shm state.sqlite-wal
+janitor-exit	sct1	scout	7280	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7282	nm-active: run run1 ci_ready_at is null
+  elapsed=3s  files after: state.sqlite state.sqlite-shm state.sqlite-wal
+### planted sqlite3.py on PYTHONPATH and in the working directory, with a live run
+  files: state.sqlite
+janitor-exit	sct1	scout	7284	finished idle >= 1800s; eligible for agent exit
+janitor-keep	shp1	ship	7286	nm-active: run run1 ci_ready_at is null
+  elapsed=4s  files after: state.sqlite
+  planted module imported: False

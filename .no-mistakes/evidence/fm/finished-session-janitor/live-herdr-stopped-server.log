@@ -1,0 +1,14 @@
+
+### stop the lab Herdr server
+{"session":{"default":false,"name":"fm-lab-janitor-10667-15563","running":false,"session_dir":"~/.config/herdr/sessions/fm-lab-janitor-10667-15563","socket_path":"~/.config/herdr/sessions/fm-lab-janitor-10667-15563/herdr.sock"},"stopped":true}
+{"name":"fm-lab-janitor-10667-15563","running":false}
+
+### janitor-scan and reap against a stopped server: closed panes must not be called gone, nothing autostarts
+janitor-keep	hpbash	scout	-	active: busy state unknown missing
+janitor-keep	hpbg	ship	-	active: busy state unknown missing
+janitor-keep	hpdefault	ship	-	active: busy state unknown missing
+janitor-keep	hpfg	ship	-	active: busy state unknown missing
+janitor-keep	hpfifo	ship	-	active: busy state unknown missing
+janitor-keep	hpscript	ship	-	active: busy state unknown missing
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+{"name":"fm-lab-janitor-10667-15563","running":false}

@@ -1,0 +1,26 @@
+
+### real scout spawned by fm-spawn.sh --scout: brief and checkout
+You are in a disposable git worktree of demo, at a detached HEAD on a clean default branch.
+kind=scout
+Not currently on any branch.
+done [at=1796295657]: report ready
+v1 gen=g1796302809.52478.6180 seq=3 state=idle source=claude-hook event=stop ts=1796295657
+~/tmp/janwork.qyRSA3/home/.no-mistakes/state.sqlite
+
+### janitor-scan: aged, finished, idle scout (lab no-mistakes database holds no repos or runs)
+janitor-keep	jan3	scout	7235	nm-unreadable: detached or unreadable git branch
+
+### reap
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+scout-noreport	jan3	scout	-	done without a nonempty data/jan3/report.md
+ls: ~/tmp/fm-lab.sld4br/state/jan3.janitor-exit: No such file or directory
+
+### control experiment: same scout, only change = create a branch in its scratch copy
+janitor-exit	jan3	scout	7238	finished idle >= 1800s; eligible for agent exit
+
+### restored detached HEAD
+janitor-keep	jan3	scout	7239	nm-unreadable: detached or unreadable git branch
+
+### re-run with no no-mistakes database present at all
+ls: ~/tmp/janwork.qyRSA3/home/.no-mistakes/state.sqlite: No such file or directory
+janitor-keep	jan3	scout	7250	nm-unreadable: detached or unreadable git branch

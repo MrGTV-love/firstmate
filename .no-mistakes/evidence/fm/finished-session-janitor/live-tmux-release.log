@@ -1,0 +1,94 @@
+NOTE (test-harness error): the first three no-mistakes rows below (CI running, stale green, fixing) were seeded with an empty main-clone path, so they matched no repository and do not test the guard. Corrected runs are in live-tmux-relaunch.log and live-nm-real-schema.log. The corrupt, symlinked, held-green rows and the release itself are valid.
+
+### no-mistakes: live gate run (main-clone repo path + branch) with CI step running
+janitor-exit	jan2	ship	7270	finished idle >= 1800s; eligible for agent exit
+
+### no-mistakes: stale green marker followed by CI checks running
+janitor-exit	jan2	ship	7272	finished idle >= 1800s; eligible for agent exit
+
+### no-mistakes: fixing run
+janitor-exit	jan2	ship	7273	finished idle >= 1800s; eligible for agent exit
+
+### no-mistakes: corrupt state.sqlite
+janitor-keep	jan2	ship	7273	nm-unreadable: sqlite error: file is not a database
+
+### no-mistakes: symlinked state.sqlite
+janitor-keep	jan2	ship	7274	nm-unreadable: ~/tmp/janwork.qyRSA3/home/.no-mistakes/state.sqlite is missing, symlinked, or unreadable
+
+### no-mistakes: valid held-green waiting on merge (ci_ready_at set)
+janitor-exit	jan2	ship	7275	finished idle >= 1800s; eligible for agent exit
+
+### BEFORE release: worktree commits / branch / meta+status hashes / generations
+e046853 jan2 work
+c506e30 init
+fm/jan2
+bb78d070b3c7487b80f8261c436f1ea9e52d835d  ~/tmp/fm-lab.sld4br/state/jan2.meta
+09129671e7e211b5fb9cda2cc2983a3588732959  ~/tmp/fm-lab.sld4br/state/jan2.status
+busy_gen=g1796302531.68067.31632
+spawn_gen=s1796302531.66461.8772
+
+### pane before
+✻ Brewed for 0s · done 6:56 AM
+⏺ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+
+### real reap
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet
+janitor-exited	jan2	-	-	agent stopped; agent exited; tmux window retained for relaunch
+rc=0 elapsed=6s
+
+### pane after (window retained)
+0: ctl* (1 panes) [80x24] [layout {"V":2,"L":{"t":"p","w":80,"h":24,"x":0,"y":0,"a":true,"i":0,"I":"%0"}}] @0 (active)
+1: fm-jan2 (1 panes) [80x24] [layout {"V":2,"L":{"t":"p","w":80,"h":24,"x":0,"y":0,"a":true,"i":0,"I":"%2"}}] @2
+❯ : Firstmate operational input waiting: read '~/tmp/fm-la
+  b.sld4br/state/operational-inbox/1796302532-7c3b98db96bae716.msg' and handle
+  its contents as Firstmate operational input.
+⏺ Task finished (mock model reply).
+✻ Brewed for 0s · done 6:56 AM
+⏺ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+────────────────────────────────────────────────────────────────────────────────
+❯ /exit
+────────────────────────────────────────────────────────────────────────────────
+  ❯ /exit                       Exit the CLI
+    /context                    Show what fills the context
+Resume this session with:
+claude --resume 21a55f08-11e2-4103-91d0-8687f7c2926a
+host:demo user$
+
+### receipts and state files
+gen=g1796302531.68067.31632
+task=jan2
+gen=g1796302531.68067.31632
+spawn_gen=s1796302531.66461.8772
+window=firstmate:fm-jan2
+stage=exited
+ts=1796302722
+jan2.control-exit
+jan2.git-hooks
+jan2.inbox
+jan2.janitor-exit
+jan2.launch-models
+jan2.meta
+jan2.status
+jan2.turn-ended
+jan2.wiring-sha
+jan2.write-confinement.sb
+
+### AFTER: worktree commits / branch / status / meta diff
+e046853 jan2 work
+c506e30 init
+fm/jan2
+done [at=1796295442]: PR https://github.com/acme/demo/pull/1
+09129671e7e211b5fb9cda2cc2983a3588732959  ~/tmp/fm-lab.sld4br/state/jan2.status
+19d18
+< busy_gen=g1796302531.68067.31632
+
+### next sweeps
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet
+janitor-keep	jan2	ship	-	agent exited; tmux window retained for relaunch
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet

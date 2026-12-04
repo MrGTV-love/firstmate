@@ -1,0 +1,18 @@
+### hsc1 (spawned pane, treehouse get) and hsc2 (pane closed + relaunched into a plain pane), both aged scouts
+['w2:p2', 'w3:p2', 'w5:p2', 'w5:p3', 'w6:p2']
+janitor-exit	hsc1	scout	7308	finished idle >= 1800s; eligible for agent exit
+janitor-exit	hsc2	scout	7309	finished idle >= 1800s; eligible for agent exit
+### real reap
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+scout-noreport	hsc1	scout	-	done without a nonempty data/hsc1/report.md
+scout-noreport	hsc2	scout	-	done without a nonempty data/hsc2/report.md
+janitor-exited	hsc1	-	-	agent stopped; endpoint not confirmed single-pane shell-only
+janitor-pane-closed	hsc2	-	-	agent exited and single-pane shell endpoint fm-lab-j3-17293-13336:w5:p3 closed
+['w2:p2', 'w3:p2', 'w5:p2', 'w6:p2']
+### reports landed; second sweep (LC_ALL=C teardown of the janitor-released scouts)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+reaped	hsc1	-	-	teardown completed
+reaped	hsc2	-	-	teardown completed
+['w2:p2', 'w3:p2', 'w5:p2']
+--- hsc1 leftovers: hsc1.launch-models hsc1.teardown-processes hsc1.wiring-sha 
+--- hsc2 leftovers: hsc2.herdr-presentation hsc2.launch-models hsc2.wiring-sha 

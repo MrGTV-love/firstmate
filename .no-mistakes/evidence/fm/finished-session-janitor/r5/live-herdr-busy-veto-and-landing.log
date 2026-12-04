@@ -1,0 +1,26 @@
+complete: hsc1 captain-call inventory reviewed
+### landed scout with .janitor-exit and retired busy record; a working agent is then started in its pane
+/Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/hsc1.janitor-exit
+  busy-state: No such file or directory
+⏺ Task finished (mock model reply).
+✻ Cooked for 0s · done 6:57 PM
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+  herdr agent: [('w2:p2', 'claude', 'idle')]
+  scan: active	hsc1	scout	-	busy state unknown missing
+### real reap while the pane's agent is working
+active	hsc1	scout	-	busy state unknown missing
+hsc1.janitor-exit hsc1.meta 
+  herdr agent: [('w2:p2', 'claude', 'idle')]
+### agent exits; next real sweep
+  herdr agent: [('w2:p2', None, 'unknown')]
+reaped	hsc1	-	-	teardown completed
+  records: hsc1.launch-models hsc1.teardown-processes hsc1.wiring-sha 
+  herdr agent: []
+### hdr1 (janitor pane-closed): merged, pruned by fm-merge-prune
+stage=pane-closed
+  merged fm/hdr1
+  records: hdr1.launch-models hdr1.wiring-sha 
+ls: /Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/3/demo: No such file or directory

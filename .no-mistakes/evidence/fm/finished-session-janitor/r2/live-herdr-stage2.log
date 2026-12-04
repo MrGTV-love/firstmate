@@ -1,0 +1,108 @@
+### real Herdr lab session fm-lab-jan-51627-16562: p1 idle login shell, p2 shell with background job, p3 bash -c script blocked in read, p4 treehouse get subshell; each task carries a bound stage=exited receipt (fixture records). hstop points at a Herdr session that is not running.
+panes: ['w1:p1', 'w1:p2', 'w1:p3', 'w1:p4']
+  w1:p1 ['-zsh']
+  w1:p2 ['-zsh']
+  w1:p3 ['bash -c read -r _x']
+  w1:p4 ['/bin/zsh -i -l']
+### CLOSE_PANE=0 closes nothing
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.TSMkby
+active	hbg	ship	-	busy state unknown missing
+awaiting-pipeline	hplain	ship	-	done; no pull request recorded yet
+awaiting-pipeline	hread	ship	-	done; no pull request recorded yet
+active	hstop	ship	-	busy state unknown missing
+awaiting-pipeline	htree	ship	-	done; no pull request recorded yet
+panes: ['w1:p1', 'w1:p2', 'w1:p3', 'w1:p4']
+  w1:p1 ['-zsh']
+  w1:p2 ['-zsh']
+  w1:p3 ['bash -c read -r _x']
+  w1:p4 ['/bin/zsh -i -l']
+### janitor-scan (read only)
+janitor-keep	hbg	ship	-	active: busy state unknown missing
+janitor-keep	hplain	ship	-	nm-unreadable: sqlite error: unable to open database file
+janitor-keep	hread	ship	-	nm-unreadable: sqlite error: unable to open database file
+janitor-keep	hstop	ship	-	active: busy state unknown missing
+janitor-keep	htree	ship	-	nm-unreadable: sqlite error: unable to open database file
+### reap
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.TSMkby
+active	hbg	ship	-	busy state unknown missing
+awaiting-pipeline	hplain	ship	-	done; no pull request recorded yet
+awaiting-pipeline	hread	ship	-	done; no pull request recorded yet
+active	hstop	ship	-	busy state unknown missing
+awaiting-pipeline	htree	ship	-	done; no pull request recorded yet
+panes: ['w1:p1', 'w1:p2', 'w1:p3', 'w1:p4']
+  w1:p1 ['-zsh']
+  w1:p2 ['-zsh']
+  w1:p3 ['bash -c read -r _x']
+  w1:p4 ['/bin/zsh -i -l']
+### receipts
+hplain stage=exited
+~/tmp/fm-lab.TSMkby/wt-hplain
+hbg stage=exited
+~/tmp/fm-lab.TSMkby/wt-hbg
+hread stage=exited
+~/tmp/fm-lab.TSMkby/wt-hread
+htree stage=exited
+~/tmp/fm-lab.TSMkby/wt-htree
+### second sweep
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.TSMkby
+active	hbg	ship	-	busy state unknown missing
+awaiting-pipeline	hplain	ship	-	done; no pull request recorded yet
+awaiting-pipeline	hread	ship	-	done; no pull request recorded yet
+active	hstop	ship	-	busy state unknown missing
+awaiting-pipeline	htree	ship	-	done; no pull request recorded yet
+janitor-keep	hbg	ship	-	active: busy state unknown missing
+janitor-keep	hplain	ship	-	nm-unreadable: sqlite error: unable to open database file
+janitor-keep	hread	ship	-	nm-unreadable: sqlite error: unable to open database file
+janitor-keep	hstop	ship	-	active: busy state unknown missing
+janitor-keep	htree	ship	-	nm-unreadable: sqlite error: unable to open database file
+### the stopped session was not started
+0
+(eval):15: no matches found: ~/.config/herdr/sessions/fm-lab-never-started*
+
+######## re-drive with the lab no-mistakes database removed (it had been left WAL-closed and made every pane 'nm-unreadable', see live-nm-wal-db.log)
+(eval):9: no matches found: ~/tmp/jlive.6RqzUh/home/.no-mistakes/state.sqlite*
+### janitor-scan
+janitor-keep	hbg	ship	-	active: busy state unknown missing
+janitor-close-pane	hplain	ship	-	single-pane shell-only endpoint ready for closure
+janitor-keep	hread	ship	-	endpoint not confirmed single-pane shell-only
+janitor-keep	hstop	ship	-	active: busy state unknown missing
+janitor-keep	htree	ship	-	endpoint not confirmed single-pane shell-only
+db: no matches found: ~/tmp/jlive.6RqzUh/home/.no-mistakes/state.sqlite*
+db after janitor-scan: []
+### CLOSE_PANE=0
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.TSMkby
+active	hbg	ship	-	busy state unknown missing
+awaiting-pipeline	hplain	ship	-	done; no pull request recorded yet
+awaiting-pipeline	hread	ship	-	done; no pull request recorded yet
+active	hstop	ship	-	busy state unknown missing
+awaiting-pipeline	htree	ship	-	done; no pull request recorded yet
+panes: ['w1:p1', 'w1:p2', 'w1:p3', 'w1:p4']
+db: no matches found: ~/tmp/jlive.6RqzUh/home/.no-mistakes/state.sqlite*
+db after reap: []
+(eval):12: no matches found: ~/tmp/jlive.6RqzUh/home/.no-mistakes/state.sqlite*
+### reap (default closes proven shell-only panes)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.TSMkby
+active	hbg	ship	-	busy state unknown missing
+awaiting-pipeline	hplain	ship	-	done; no pull request recorded yet
+awaiting-pipeline	hread	ship	-	done; no pull request recorded yet
+active	hstop	ship	-	busy state unknown missing
+awaiting-pipeline	htree	ship	-	done; no pull request recorded yet
+janitor-pane-closed	hplain	-	-	agent exited and single-pane shell endpoint fm-lab-jan-51627-16562:w1:p1 closed
+panes: ['w1:p2', 'w1:p3', 'w1:p4']
+db: no matches found: ~/tmp/jlive.6RqzUh/home/.no-mistakes/state.sqlite*
+db after reap: []
+hplain stage=pane-closed worktree=kept branch=fm/hplain
+hbg stage=exited worktree=kept branch=fm/hbg
+hread stage=exited worktree=kept branch=fm/hread
+htree stage=exited worktree=kept branch=fm/htree
+p4 still running ['/bin/zsh -i -l']
+(eval):16: no matches found: ~/tmp/jlive.6RqzUh/home/.no-mistakes/state.sqlite*
+### janitor-scan after
+janitor-keep	hbg	ship	-	active: busy state unknown missing
+janitor-already-exited	hplain	ship	-	pane already closed and absent
+janitor-keep	hread	ship	-	endpoint not confirmed single-pane shell-only
+janitor-keep	hstop	ship	-	active: busy state unknown missing
+janitor-keep	htree	ship	-	endpoint not confirmed single-pane shell-only
+### stopped session still not started
+0
+0

@@ -1,0 +1,56 @@
+### replacement aged: the earlier receipts do not block a second release (dry run)
+Traceback (most recent call last):
+  File "<stdin>", line 5, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/sct1.busy-state'
+janitor-exit	shp1	ship	7205	finished idle >= 1800s; eligible for agent exit
+### ordinary fm-control relaunch of the LIVE worker (no janitor admission)
+  rc=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+relaunched shp1 harness=claude from=claude model=default effort=default backend=tmux endpoint=firstmate:fm-shp1 worktree=/Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/1/demo
+  'command not found' lines in full output: 0
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents
+v1 gen=g1796343675.11329.25067 seq=3 state=idle source=claude-hook event=stop ts=1796343718
+### ordinary fm-control exit of the live worker (no janitor admission)
+  rc=0
+stopped shp1 harness=claude backend=tmux endpoint=firstmate:fm-shp1 worktree=/Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/1/demo
+  'command not found' lines in full output: 0
+  panes: %1 bash;  claude-footer: 0
+  busy: 
+  receipts: shp1.control-exit shp1.janitor-exit  memo: 
+Resume this session with:
+claude --resume b48be10c-46d5-4507-ac55-cd44ff940845
+Mac-Studio:demo charlesabrooker$
+### relaunch after the plain exit
+  rc=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+relaunched shp1 harness=claude from=claude model=default effort=default backend=tmux endpoint=firstmate:fm-shp1 worktree=/Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/1/demo
+  'command not found' lines in full output: 0
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents
+v1 gen=g1796343731.25155.7524 seq=3 state=idle source=claude-hook event=stop ts=1796343774
+### relaunch the janitor-released detached scout
+  rc=1
+error: backlog item sct1 could not be read (not_found: )
+  'command not found' lines in full output: 0
+cat: /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/sct1.busy-state: No such file or directory
+Resume this session with:
+claude --resume 46b8369b-2e1b-4417-8148-9d36188130af
+Mac-Studio:demo charlesabrooker$
+  - Run `tasks-axi done sct1 --pr <url>` when it ships
+  - Run `tasks-axi block sct1 --by <other>` to record a dependency
+### relaunch the janitor-released detached scout (lab backlog now lists it)
+  rc=0
+relaunched sct1 harness=claude from=claude model=default effort=default backend=tmux endpoint=firstmate:fm-sct1 worktree=/Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/2/demo
+  'command not found' lines in full output: 0
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents
+v1 gen=g1796343872.8811.2814 seq=3 state=idle source=claude-hook event=stop ts=1796343915
+-- sct1 worktree: /Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/2/demo
+## HEAD (no branch)
+9510574 init
+20d7b0cb24a363fdfe962808d6afaf17dc75c418  /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/sct1.status
+window=firstmate:fm-sct1
+busy_gen=g1796343872.8811.2814
+spawn_gen=s1796343870.1300.15928
+sct1.busy-gen sct1.busy-state sct1.control-exit sct1.control-relaunch sct1.control-relaunch.brief-prior sct1.control-relaunch.meta-prior sct1.control-relaunch.note sct1.git-hooks sct1.inbox sct1.janitor-exit sct1.launch-models sct1.meta sct1.status sct1.turn-ended sct1.wiring-sha sct1.write-confinement.sb 

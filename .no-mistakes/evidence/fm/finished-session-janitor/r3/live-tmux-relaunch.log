@@ -1,0 +1,62 @@
+### relaunch of the janitor-released ship worker
+DONE-0
+-- shp1 worktree: /Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.treehouse/demo-1dbea6/3/demo
+## fm/shp1
+3291420 shp1 work
+dd2eff7 init
+0d002cee2201347ae2da5ff2b87c8b09fbcdef1c  state/shp1.status
+041872b05b8bb696c3219ac73ebb6392413877af  state/shp1.meta
+window=firstmate:fm-shp1
+busy_gen=g1796316373.93274.27969
+spawn_gen=s1796316373.87577.6678
+shp1.busy-gen shp1.busy-state shp1.control-exit shp1.control-relaunch shp1.control-relaunch.brief-prior shp1.control-relaunch.meta-prior shp1.control-relaunch.note shp1.git-hooks shp1.inbox shp1.janitor-exit shp1.launch-models shp1.meta shp1.status shp1.turn-ended shp1.wiring-sha shp1.write-confinement.sb 
+fm-shp1 bash
+--- pane
+  contents as Firstmate operational input.
+⏺ Task finished (mock model reply).
+✻ Crunched for 0s · done 10:46 AM
+⏺ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+### right after relaunch (fresh busy record)
+janitor-keep	shp1	ship	7766	busy-state younger than grace (1800s)
+status append after release succeeds
+### replacement aged: eligible again
+janitor-exit	shp1	ship	7302	finished idle >= 1800s; eligible for agent exit
+### adversarial: the window's live claude does not carry the task's recorded launch incarnation
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+janitor-refused	shp1	-	-	error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+⏺ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+receipts: /Users/charlesabrooker/tmp/fm-lab.VNTukn/state/shp1.control-exit
+/Users/charlesabrooker/tmp/fm-lab.VNTukn/state/shp1.janitor-exit
+### reap releases the replacement
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+janitor-exited	shp1	-	-	agent stopped; agent exited; tmux window retained for relaunch
+.s1796316373.87577.6678.sh'
+Resume this session with:
+claude --resume 1e77c9c4-8f64-4817-bcf6-2cd5aa364f31
+Mac-Studio:demo charlesabrooker$
+task=shp1
+gen=g1796316373.93274.27969
+spawn_gen=s1796316373.87577.6678
+window=firstmate:fm-shp1
+stage=exited
+ts=1796316446
+-- shp1 worktree: /Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.treehouse/demo-1dbea6/3/demo
+## fm/shp1
+3291420 shp1 work
+dd2eff7 init
+c33c0506279f61e6ab657c0c81fe52ca734a116a  state/shp1.status
+c34b1e31618ba749ff7938b69f9dc807db530771  state/shp1.meta
+window=firstmate:fm-shp1
+spawn_gen=s1796316373.87577.6678
+shp1.control-exit shp1.control-relaunch shp1.control-relaunch.brief-prior shp1.control-relaunch.meta-prior shp1.control-relaunch.note shp1.git-hooks shp1.inbox shp1.janitor-exit shp1.launch-models shp1.meta shp1.status shp1.turn-ended shp1.wiring-sha shp1.write-confinement.sb 
+fm-shp1 bash

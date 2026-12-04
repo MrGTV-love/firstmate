@@ -1,0 +1,66 @@
+### (after closing a Claude popup) release with FM_IDLE_JANITOR_CLOSE_PANE=0
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-exited	hdr1	-	-	agent stopped; shell pane retained (FM_IDLE_JANITOR_CLOSE_PANE=0)
+panes: ['w2:p2', 'w3:p2', 'w4:p2']
+task=hdr1
+gen=g1796326005.579.24273
+spawn_gen=s1796326005.99271.27352
+window=fm-lab-j4-64982-31338:w4:p2
+stage=exited
+ts=1796326104
+{"id":"cli:pane:process_info","result":{"process_info":{"foreground_process_group_id":213,"foreground_processes":[{"argv":["-bash"],"argv0":"bash","cmdline":"-bash","cwd":"/Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/1/demo","name":"bash","pid":213}],"pane_id":"w4:p2","shell_pid":213},"type":"pane_process_info"}}
+
+claude --resume 6e7776cd-7923-4275-a32d-cc9027b25341
+Mac-Studio:demo charlesabrooker$
+Mac-Studio:demo charlesabrooker$
+Mac-Studio:demo charlesabrooker$
+### a background job is running in the released shell
+janitor-keep	hdr1	ship	-	active: busy state unknown missing
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+panes: ['w2:p2', 'w3:p2', 'w4:p2']
+### a foreground command is running
+janitor-keep	hdr1	ship	-	active: busy state unknown missing
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+panes: ['w2:p2', 'w3:p2', 'w4:p2']
+### the shell holds a non-tty descriptor (fd 9)
+janitor-keep	hdr1	ship	-	endpoint not confirmed single-pane shell-only
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+panes: ['w2:p2', 'w3:p2', 'w4:p2']
+### the shell is blocked in a builtin read on a non-tty descriptor
+janitor-keep	hdr1	ship	-	active: busy state unknown missing
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+panes: ['w2:p2', 'w3:p2', 'w4:p2']
+### shell idle at its prompt, but on SIGHUP it opens a non-tty descriptor and stays alive (SIGKILL escalation must re-prove)
+shell pid 213
+janitor-close-pane	hdr1	ship	-	single-pane shell-only endpoint ready for closure
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+panes: ['w2:p2', 'w3:p2', 'w4:p2']
+shell:   213 Ss+  zsh -i
+fd9: p213 f9 n/dev/null 
+record: stage=exited
+charlesabrooker@Mac-Studio demo % echo SHELL-PID=$$
+SHELL-PID=213
+charlesabrooker@Mac-Studio demo %
+### shell idle at its prompt again: real reap closes the pane
+janitor-close-pane	hdr1	ship	-	single-pane shell-only endpoint ready for closure
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-pane-closed	hdr1	-	-	agent exited and single-pane shell endpoint fm-lab-j4-64982-31338:w4:p2 closed
+panes: ['w2:p2', 'w3:p2']
+task=hdr1
+gen=g1796326005.579.24273
+spawn_gen=s1796326005.99271.27352
+window=fm-lab-j4-64982-31338:w4:p2
+stage=pane-closed
+ts=1796326284
+-- hdr1 worktree: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/1/demo
+## fm/hdr1
+a514325 hdr1 work
+2f98386 shp1 work
+906f63d06cf123578cae4df19ba18a11a6584a46  state/hdr1.status
+17304c4eb6423bb9403d43cd708d7b41560364ff  state/hdr1.meta
+window=fm-lab-j4-64982-31338:w4:p2
+branch=fm/hdr1
+spawn_gen=s1796326005.99271.27352
+hdr1.control-exit hdr1.control-relaunch hdr1.control-relaunch.brief-prior hdr1.control-relaunch.meta-prior hdr1.control-relaunch.note hdr1.git-hooks hdr1.inbox hdr1.janitor-exit hdr1.launch-models hdr1.meta hdr1.status hdr1.turn-ended hdr1.wiring-sha hdr1.write-confinement.sb 
+### next sweep
+janitor-already-exited	hdr1	ship	-	pane already closed and absent

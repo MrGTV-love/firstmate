@@ -1,0 +1,69 @@
+janitor-exit	hdr1	ship	7200	finished idle >= 1800s; eligible for agent exit
+janitor-exit	hdr2	ship	7201	finished idle >= 1800s; eligible for agent exit
+janitor-exit	hsc1	scout	7201	finished idle >= 1800s; eligible for agent exit
+panes before: ['w1:p2', 'w2:p2', 'w3:p2']
+### real reap, FM_IDLE_JANITOR_CLOSE_PANE=0 FM_IDLE_JANITOR_BUDGET=1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+awaiting-pipeline	hdr1	ship	-	done; no pull request recorded yet
+awaiting-pipeline	hdr2	ship	-	done; no pull request recorded yet
+scout-noreport	hsc1	scout	-	done without a nonempty data/hsc1/report.md
+janitor-exited	hdr1	-	-	agent stopped; shell pane retained (FM_IDLE_JANITOR_CLOSE_PANE=0)
+panes: ['w1:p2', 'w2:p2', 'w3:p2']
+### real reap, default Stage 2 (spawned panes still sit under treehouse get)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+awaiting-pipeline	hdr1	ship	-	done; no pull request recorded yet
+awaiting-pipeline	hdr2	ship	-	done; no pull request recorded yet
+scout-noreport	hsc1	scout	-	done without a nonempty data/hsc1/report.md
+janitor-exited	hdr2	-	-	agent stopped; endpoint not confirmed single-pane shell-only
+janitor-exited	hsc1	-	-	agent stopped; endpoint not confirmed single-pane shell-only
+panes: ['w1:p2', 'w2:p2', 'w3:p2']
+--- hdr1
+task=hdr1
+gen=g1796325796.80573.13313
+spawn_gen=s1796325795.73938.22171
+window=fm-lab-j4-64982-31338:w1:p2
+stage=exited
+ts=1796325963
+-- hdr1 worktree: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/1/demo
+## fm/hdr1
+a514325 hdr1 work
+2f98386 shp1 work
+8fdc23a91df6944ef037ddfe2ac890a3a9284628  state/hdr1.status
+ad2bcc0f1cec7c52e23d57f12b5a4993b661eacd  state/hdr1.meta
+window=fm-lab-j4-64982-31338:w1:p2
+branch=fm/hdr1
+spawn_gen=s1796325795.73938.22171
+hdr1.control-exit hdr1.git-hooks hdr1.inbox hdr1.janitor-exit hdr1.launch-models hdr1.meta hdr1.status hdr1.turn-ended hdr1.wiring-sha hdr1.write-confinement.sb 
+--- hdr2
+task=hdr2
+gen=g1796325830.3828.11786
+spawn_gen=s1796325830.93906.15237
+window=fm-lab-j4-64982-31338:w2:p2
+stage=exited
+ts=1796325974
+-- hdr2 worktree: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/2/demo
+## fm/hdr2
+a445167 hdr2 work
+2f98386 shp1 work
+8fdc23a91df6944ef037ddfe2ac890a3a9284628  state/hdr2.status
+c3eea8b441fd0473e3ef1928d90d96c27be42cd5  state/hdr2.meta
+window=fm-lab-j4-64982-31338:w2:p2
+branch=fm/hdr2
+spawn_gen=s1796325830.93906.15237
+hdr2.control-exit hdr2.git-hooks hdr2.herdr-presentation hdr2.inbox hdr2.janitor-exit hdr2.launch-models hdr2.meta hdr2.status hdr2.turn-ended hdr2.wiring-sha hdr2.write-confinement.sb 
+--- hsc1
+task=hsc1
+gen=g1796325866.28032.14124
+spawn_gen=s1796325865.20208.19989
+window=fm-lab-j4-64982-31338:w3:p2
+stage=exited
+ts=1796325985
+-- hsc1 worktree: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/3/demo
+## HEAD (no branch)
+2f98386 shp1 work
+b4a4034 init
+8fdc23a91df6944ef037ddfe2ac890a3a9284628  state/hsc1.status
+ad5f7fd541b8a544622f27ba8afd4b0b719c21da  state/hsc1.meta
+window=fm-lab-j4-64982-31338:w3:p2
+spawn_gen=s1796325865.20208.19989
+hsc1.control-exit hsc1.git-hooks hsc1.herdr-presentation hsc1.inbox hsc1.janitor-exit hsc1.launch-models hsc1.meta hsc1.status hsc1.turn-ended hsc1.wiring-sha hsc1.write-confinement.sb 

@@ -1,0 +1,53 @@
+
+### real fm-spawn --backend herdr claude worker, aged finished idle
+{"shell_pid":13760,"fg":["caffeinate","node","node","2.1.335"]}
+janitor-exit	jan4	ship	7201	finished idle >= 1800s; eligible for agent exit
+
+### reap
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+awaiting-pipeline	jan4	ship	-	done; no pull request recorded yet
+janitor-exited	jan4	-	-	agent stopped; endpoint not confirmed single-pane shell-only
+task=jan4
+gen=g1796302999.14479.16127
+spawn_gen=s1796302998.12832.19533
+window=fm-lab-janitor-10667-15563:w1:p2
+stage=exited
+ts=1796303076
+
+### pane after release (treehouse get-backed pane must stay open)
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /exit
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ❯ /exit                       Exit the CLI
+    /context                    Show what fills the context
+Resume this session with:
+claude --resume 89be81de-f386-4695-b0e8-3071fe022a56
+user@host demo %
+{"shell_pid":13760,"fg":["zsh"]}
+janitor-keep	jan4	ship	-	endpoint not confirmed single-pane shell-only
+96c4c03 jan4 work
+fm/jan4
+
+### relaunch of the janitor-released herdr worker
+calibration: "0 of 5 samples for jev-guard.claude-hook on host.local"
+fallback: "330s existing caller limit"
+relaunched jan4 harness=claude from=claude model=default effort=default backend=herdr endpoint=fm-lab-janitor-10667-15563:w1:p2 worktree=~/tmp/janwork.qyRSA3/home/.treehouse/demo-97872f/1/demo
+window=fm-lab-janitor-10667-15563:w1:p2
+busy_gen=g1796303089.45404.32582
+spawn_gen=s1796303089.44527.29853
+user@host demo % . '/tmp/fm-jan4+e35b1f99b4ab01bbb04c4ea57cf63a6604c53bc58e7dfb8c9170d429606bec6f/laun
+ch.s1796303089.44527.29853.sh'
+ ▐▛███▛█   Claude Code v2.1.335
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.treehouse/demo-97872f/1/demo
+❯ : Firstmate operational input waiting: read
+  '~/tmp/fm-lab.sld4br/state/operational-inbox/1796303090-f4bf52392cbefee2.msg' and handle its
+  contents as Firstmate operational input.
+⏺ Task finished (mock model reply).
+✻ Cooked for 0s · done 7:05 AM
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents                                     ◐ medium · /effort
+v1 gen=g1796303089.45404.32582 seq=3 state=idle source=claude-hook event=stop ts=1796303130
+janitor-keep	jan4	ship	7273	busy-state younger than grace (1800s)

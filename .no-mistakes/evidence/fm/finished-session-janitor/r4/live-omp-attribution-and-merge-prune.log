@@ -1,0 +1,59 @@
+### real omp omp/18.15.0 worker (mock model), finished and aged
+pid=84611 task=2026-12-03T19-37-59-475Z_01a23d69-e3b3-72aa-a486-f4a336436db8.jsonl current=2026-12-03T19-37-59-475Z_01a23d69-e3b3-72aa-a486-f4a336436db8.jsonl
+### the operator switched the live omp to another session
+pid=84611 task=2026-12-03T19-37-59-475Z_01a23d69-e3b3-72aa-a486-f4a336436db8.jsonl current=2026-12-03T19-38-51-657Z_01a23d6a-af89-7721-aace-3a181fef0c18.jsonl
+v1 gen=g1796326676.82596.5060 seq=5 state=idle source=omp-ext event=agent-end ts=1796326740
+ a different conversation
+ Task finished (mock model reply).
+❯
+ π · ⬢ Lab Model · 🌳 demo/demo · ⑂ fm/omp1 · ◫ 0.0%/200K ⟲
+janitor-exit	omp1	ship	7201	finished idle >= 1800s; eligible for agent exit
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-refused	omp1	-	-	error: REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation
+receipts: 
+ a different conversation
+ Task finished (mock model reply).
+❯
+ π · ⬢ Lab Model · 🌳 demo/demo · ⑂ fm/omp1 · ◫ 0.0%/200K ⟲
+### fresh relaunch (live session matches the task session again), finished and aged
+relaunched omp1 harness=omp from=omp model=lab/lab-model effort=default backend=tmux endpoint=firstmate:fm-omp1 worktree=/Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/2/demo
+pid=80376 task=2026-12-03T19-39-23-924Z_01a23d6b-2d94-74a2-b851-642dfe3f1aab.jsonl current=2026-12-03T19-39-23-924Z_01a23d6b-2d94-74a2-b851-642dfe3f1aab.jsonl
+v1 gen=g1796326760.75579.17466 seq=3 state=idle source=omp-ext event=agent-end ts=1796326764
+janitor-exit	omp1	ship	7201	finished idle >= 1800s; eligible for agent exit
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-exited	omp1	-	-	agent stopped; agent exited; tmux window retained for relaunch
+task=omp1
+gen=g1796326760.75579.17466
+spawn_gen=s1796326760.72739.6536
+window=firstmate:fm-omp1
+stage=exited
+ts=1796326811
+ π · ⬢ Lab Model · 🌳 demo/demo · ⑂ fm/omp1 · ◫ 3.8%/200K ⟲
+Resume this session with
+omp --resume 01a23d6b-2d94-74a2-b851-642dfe3f1aab
+Mac-Studio:demo charlesabrooker$
+### merge, then fm-merge-prune on the janitor-released tmux task (window retained)
+firstmate:0: bash* (1 panes) [80x24] 
+firstmate:1: fm-omp1! (1 panes) [80x24] 
+firstmate:0: bash* (1 panes) [80x24] 
+firstmate:1: fm-omp1! (1 panes) [80x24] 
+state: omp1.control-exit omp1.control-relaunch omp1.control-relaunch.brief-prior omp1.control-relaunch.meta-prior omp1.control-relaunch.note omp1.git-hooks omp1.janitor-exit omp1.launch-models omp1.live-model omp1.merge-prune omp1.meta omp1.omp-ext.ts omp1.omp-fallback.yml omp1.omp-session.json omp1.pr-poll-merge-notified omp1.status omp1.turn-ended omp1.wiring-sha omp1.write-confinement.sb 
+/Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/2/demo
+version=fm-merge-prune-v1
+pr=https://github.com/lab/demo/pull/31
+attempts=1
+next_at=1796348412
+state=retained
+reason=REFUSED: shared pool slot /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/2/demo is not leased in Treehouse state /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/treehouse-state.json, so treehouse get may hand it out; prove a durable lease before retiring its clai...
+wake_sent=1
+copy=/Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/2/demo
+armed_at=1796326812
+project=/Users/charlesabrooker/tmp/fm-lab.0TuZPe/projects/demo
+returned=0
+branch=fm/omp1
+1796326815	1	check	merge-prune:omp1	check: merge-prune kept /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/2/demo for omp1: REFUSED: shared pool slot /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/2/demo is not leased in Treehouse state /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/treehouse-state.json, so treehouse get may hand it out; prove a durable lease before retiring its clai...
+### (lab note) the refusal above came from leftover hdr3 records sharing slot 2 after the Herdr lab session was deleted; set them aside and retry
+mv: rename /Users/charlesabrooker/tmp/fm-lab.0TuZPe/state/hdr3.git-hooks to /Users/charlesabrooker/tmp/jr4.Mmq1M2/aside/hdr3.git-hooks: Permission denied
+firstmate:0: bash* (1 panes) [80x24] 
+state: omp1.launch-models omp1.teardown-processes omp1.wiring-sha 
+ls: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/2/demo: No such file or directory

@@ -1,0 +1,75 @@
+complete: hsc1 captain-call inventory reviewed
+### landed scout with .janitor-exit, but a working agent now renders in its pane (herdr-native busy, busy-state retired)
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  New MCP server found in this project: graft
+  MCP servers may execute code or access system resources. All tool calls require approval. Learn more in the MCP
+  documentation.
+    Use this MCP server
+    Use this and all future MCP servers in this project
+  ❯ Continue without using this MCP server
+  Enter to confirm · Esc to reject
+/Users/charlesabrooker/tmp/fm-lab.0TuZPe/state/hsc1.janitor-exit
+busy-state: No such file or directory
+herdr agent: claude idle
+classified busy: unknown missing
+active	hsc1	scout	-	busy state unknown missing
+▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+❯ HANG-please-wait
+✢ Crafting…
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt
+herdr agent: claude working
+classified busy: busy herdr-native
+active	hsc1	scout	-	busy state busy herdr-native
+### real reap while the pane's agent reads busy herdr-native (scout report landed, .janitor-exit present)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+active	hsc1	scout	-	busy state busy herdr-native
+/Users/charlesabrooker/tmp/fm-lab.0TuZPe/state/hsc1.janitor-exit
+/Users/charlesabrooker/tmp/fm-lab.0TuZPe/state/hsc1.meta
+panes: ['w2:p2', 'w3:p2']
+❯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt
+### agent gone: next real reap tears the scout down (pane retained under treehouse get)
+active	hsc1	scout	-	busy state busy herdr-native
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+active	hsc1	scout	-	busy state busy herdr-native
+panes: ['w2:p2', 'w3:p2']
+hsc1.control-exit hsc1.git-hooks hsc1.herdr-presentation hsc1.inbox hsc1.janitor-exit hsc1.launch-models hsc1.meta hsc1.status hsc1.turn-ended hsc1.wiring-sha hsc1.write-confinement.sb 
+### hdr1 (janitor pane-closed): merged, pruned by fm-merge-prune
+state: hdr1.launch-models hdr1.wiring-sha 
+ls: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-*/1/demo: No such file or directory
+### hdr2 (janitor exited, treehouse pane retained): merged, torn down by the sweep
+Auto-merging README.md
+CONFLICT (content): Merge conflict in README.md
+Automatic merge failed; fix conflicts and then commit the result.
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+teardown-refused	hdr2	-	-	REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion.
+panes: ['w2:p2', 'w3:p2']
+state: hdr2.control-exit hdr2.git-hooks hdr2.herdr-presentation hdr2.inbox hdr2.janitor-exit hdr2.launch-models hdr2.meta hdr2.pr-poll-merge-notified hdr2.status hdr2.turn-ended hdr2.wiring-sha hdr2.write-confinement.sb 
+fm-idle-reap-refused-v1
+1796326406
+done [at=1796319206]: merged
+REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion.
+e-wait
+Resume this session with:
+claude --resume 3acdb1b5-42e3-4874-ab05-ac9f26d4d949
+Mac-Studio:demo charlesabrooker$
+### agent gone: next real reap tears the scout down (pane retained under treehouse get)
+reap	hsc1	scout	7306	finished and idle
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+reaped	hsc1	-	-	teardown completed
+panes: ['w2:p2']
+state: hsc1.launch-models hsc1.teardown-processes hsc1.wiring-sha 
+### hdr2 retry after resolving the lab merge conflict in the project clone
+Auto-merging README.md
+d2799a0 Merge branch 'fm/hdr2'
+a514325 hdr1 work
+a445167 hdr2 work
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+reaped	hdr2	-	-	teardown completed
+panes: []
+state: hdr2.launch-models hdr2.teardown-processes hdr2.wiring-sha 

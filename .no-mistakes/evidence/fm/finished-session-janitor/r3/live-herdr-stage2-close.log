@@ -1,0 +1,30 @@
+### hdr1: pane closed by hand, fm-control relaunch re-created a plain (non treehouse-get) Herdr pane; worker finished and aged
+window=fm-lab-j3-17293-13336:w4:p2
+janitor-exit	hdr1	ship	7302	finished idle >= 1800s; eligible for agent exit
+### panes before
+['w2:p2', 'w3:p2', 'w4:p2']
+### real reap (Stage 1 exit then Stage 2 close)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+awaiting-pipeline	hdr1	ship	-	done; no pull request recorded yet
+janitor-pane-closed	hdr1	-	-	agent exited and single-pane shell endpoint fm-lab-j3-17293-13336:w4:p2 closed
+### panes after
+['w2:p2', 'w3:p2']
+task=hdr1
+gen=g1796316920.88069.8962
+spawn_gen=s1796316920.86330.2130
+window=fm-lab-j3-17293-13336:w4:p2
+stage=pane-closed
+ts=1796317002
+-- hdr1 worktree: /Users/charlesabrooker/tmp/jr3.XkxJJ3/home/.treehouse/demo-1dbea6/1/demo
+## fm/hdr1
+cabcb1e hdr1 work
+dd2eff7 init
+db1cdb659e7b099972d46cded1646ee7d7f0f162  state/hdr1.status
+f5e0bd466ac6c8afeae1f12c419a6afec19bcc2d  state/hdr1.meta
+window=fm-lab-j3-17293-13336:w4:p2
+spawn_gen=s1796316920.86330.2130
+hdr1.control-exit hdr1.control-relaunch hdr1.control-relaunch.brief-prior hdr1.control-relaunch.meta-prior hdr1.control-relaunch.note hdr1.git-hooks hdr1.inbox hdr1.janitor-exit hdr1.launch-models hdr1.meta hdr1.status hdr1.turn-ended hdr1.wiring-sha hdr1.write-confinement.sb 
+### next sweep
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.VNTukn
+awaiting-pipeline	hdr1	ship	-	done; no pull request recorded yet
+janitor-already-exited	hdr1	ship	-	pane already closed and absent

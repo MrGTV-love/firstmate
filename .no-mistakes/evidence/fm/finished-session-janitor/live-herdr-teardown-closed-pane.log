@@ -1,0 +1,24 @@
+
+### closed-pane janitor task (turned into a scout with an aged report): sweep runs the real fm-teardown.sh
+complete: hpbash captain-call inventory reviewed
+reap	hpbash	scout	7201	finished and idle
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+teardown-refused	hpbash	-	-	error: treehouse return failed for worktree ~/tmp/janwork.qyRSA3/wt-hpbash; teardown aborted
+--- remaining state files:
+hpbash.control-exit
+hpbash.janitor-exit
+hpbash.meta
+hpbash.status
+
+### scout on a real treehouse leased copy, pane shell idle: reap closes the Herdr pane (no report yet = pre-landing)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+scout-noreport	hpth	scout	-	done without a nonempty data/hpth/report.md
+janitor-pane-closed	hpth	-	-	agent exited and single-pane shell endpoint fm-lab-janitor-10667-15563:w8:p1 closed
+stage=pane-closed
+
+### report lands and ages; reap runs real fm-teardown.sh on the closed-pane janitor task
+complete: hpth captain-call inventory reviewed
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+reaped	hpth	-	-	teardown completed
+--- remaining state files:
+(none)

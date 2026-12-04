@@ -1,0 +1,128 @@
+### BEFORE
+-- sct1 worktree: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/2/demo
+## HEAD (no branch)
+b4a4034 init
+81c2d7e09ccfe0b49239ad072557fdba998dad2f  state/sct1.status
+48fdbacc99a3e682a280373c2cfd52040d24db56  state/sct1.meta
+window=firstmate:fm-sct1
+busy_gen=g1796325521.95974.3871
+spawn_gen=s1796325520.91185.31202
+sct1.busy-gen sct1.busy-state sct1.control-relaunch sct1.control-relaunch.brief-prior sct1.control-relaunch.meta-prior sct1.control-relaunch.note sct1.git-hooks sct1.inbox sct1.launch-models sct1.meta sct1.status sct1.turn-ended sct1.wiring-sha sct1.write-confinement.sb 
+-- shp1 worktree: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/1/demo
+## fm/shp1
+2f98386 shp1 work
+b4a4034 init
+5466706cd59fd71a7e05ff72e0c5aad97b0bc125  state/shp1.status
+01035f6ac1f88ca200af4aae9003865403d03911  state/shp1.meta
+window=firstmate:fm-shp1
+branch=fm/shp1
+busy_gen=g1796325484.75413.17716
+spawn_gen=s1796325467.66317.27416
+shp1.busy-gen shp1.busy-state shp1.control-relaunch shp1.control-relaunch.brief-prior shp1.control-relaunch.meta-prior shp1.control-relaunch.note shp1.git-hooks shp1.inbox shp1.launch-models shp1.meta shp1.status shp1.turn-ended shp1.wiring-sha shp1.write-confinement.sb 
+--- shp1 pane before
+⏺ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+### real reap, FM_IDLE_JANITOR_BUDGET=1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+scout-noreport	sct1	scout	-	done without a nonempty data/sct1/report.md
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+janitor-exited	sct1	-	-	agent stopped; agent exited; tmux window retained for relaunch
+### next real reap (default budget)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+scout-noreport	sct1	scout	-	done without a nonempty data/sct1/report.md
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+janitor-exited	shp1	-	-	agent stopped; agent exited; tmux window retained for relaunch
+--- sct1 pane after
+    /context                    Show what fills the context
+Resume this session with:
+claude --resume d0a4d4e8-eff1-42cf-a354-a6ce415ad1f4
+Mac-Studio:demo charlesabrooker$
+--- shp1 pane after
+    /context                    Show what fills the context
+Resume this session with:
+claude --resume 207e5b41-075c-4d4a-a07c-ecd3ef3d082d
+Mac-Studio:demo charlesabrooker$
+### AFTER
+-- sct1 worktree: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/2/demo
+## HEAD (no branch)
+b4a4034 init
+81c2d7e09ccfe0b49239ad072557fdba998dad2f  state/sct1.status
+e92e0d048e2a81fd0718087435dcc1d800e68d45  state/sct1.meta
+window=firstmate:fm-sct1
+spawn_gen=s1796325520.91185.31202
+sct1.control-exit sct1.control-relaunch sct1.control-relaunch.brief-prior sct1.control-relaunch.meta-prior sct1.control-relaunch.note sct1.git-hooks sct1.inbox sct1.janitor-exit sct1.launch-models sct1.meta sct1.status sct1.turn-ended sct1.wiring-sha sct1.write-confinement.sb 
+-- shp1 worktree: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/1/demo
+## fm/shp1
+2f98386 shp1 work
+b4a4034 init
+5466706cd59fd71a7e05ff72e0c5aad97b0bc125  state/shp1.status
+3c30ee10d48e02eb4e3754987ec277b4316c8d13  state/shp1.meta
+window=firstmate:fm-shp1
+branch=fm/shp1
+spawn_gen=s1796325467.66317.27416
+shp1.control-exit shp1.control-relaunch shp1.control-relaunch.brief-prior shp1.control-relaunch.meta-prior shp1.control-relaunch.note shp1.git-hooks shp1.inbox shp1.janitor-exit shp1.launch-models shp1.meta shp1.status shp1.turn-ended shp1.wiring-sha shp1.write-confinement.sb 
+--- sct1.janitor-exit
+task=sct1
+gen=g1796325521.95974.3871
+spawn_gen=s1796325520.91185.31202
+window=firstmate:fm-sct1
+stage=exited
+ts=1796325588
+--- sct1.control-exit
+gen=g1796325521.95974.3871
+--- shp1.janitor-exit
+task=shp1
+gen=g1796325484.75413.17716
+spawn_gen=s1796325467.66317.27416
+window=firstmate:fm-shp1
+stage=exited
+ts=1796325598
+--- shp1.control-exit
+gen=g1796325484.75413.17716
+### third sweep
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+scout-noreport	sct1	scout	-	done without a nonempty data/sct1/report.md
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+### status append still works after release (status log lock released)
+note [at=1796325603]: appended after release
+### fm-control relaunch restores the released ship worker in its retained window
+relaunched shp1 harness=claude from=claude model=default effort=default backend=tmux endpoint=firstmate:fm-shp1 worktree=/Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/1/demo
+shp1: v1 gen=g1796325606.53269.7222 seq=3 state=idle source=claude-hook event=stop ts=1796325649
+-- shp1 worktree: /Users/charlesabrooker/tmp/jr4.Mmq1M2/home/.treehouse/demo-37c311/1/demo
+## fm/shp1
+2f98386 shp1 work
+b4a4034 init
+00d0aa91e72fd94cefe9c530a4b7b33471bc04e4  state/shp1.status
+687184e33ad3f32837dccdd030f6e0bc1e9524a2  state/shp1.meta
+window=firstmate:fm-shp1
+branch=fm/shp1
+busy_gen=g1796325606.53269.7222
+spawn_gen=s1796325605.51706.774
+shp1.busy-gen shp1.busy-state shp1.control-exit shp1.control-relaunch shp1.control-relaunch.brief-prior shp1.control-relaunch.meta-prior shp1.control-relaunch.note shp1.git-hooks shp1.inbox shp1.janitor-exit shp1.launch-models shp1.meta shp1.status shp1.turn-ended shp1.wiring-sha shp1.write-confinement.sb 
+⏺ Task finished (mock model reply).
+✻ Churned for 0s · done 1:20 PM
+────────────────────────────────────────────────────────────────────────────────
+  Autocompact now defaults to 400k tokens
+  Auto will now compact near 400k tokens instead of 1M. Quality should stay
+  the same for most tasks at lower usage and cost, especially on long
+  sessions. You can change your model's compaction threshold at any time with
+  /autocompact.
+  ❯ Apply (all models)
+    Apply (Opus 5.5 only)
+    Keep 1M
+  Enter to confirm · Esc to close
+### right after relaunch (fresh busy record)
+janitor-keep	shp1	ship	7201	busy-state younger than grace (1800s)
+### replacement aged: stale receipt does not block a second release
+janitor-exit	shp1	ship	7201	finished idle >= 1800s; eligible for agent exit
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.0TuZPe
+janitor-refused	shp1	-	-	error: task shp1's composer visibly holds pending text; refusing to type the /exit exit command because it would concatenate onto that text. Clear or submit the pending text, then retry 'exit'
+task=shp1
+gen=g1796325484.75413.17716
+spawn_gen=s1796325467.66317.27416
+window=firstmate:fm-shp1
+stage=exited
+ts=1796325598

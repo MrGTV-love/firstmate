@@ -1,0 +1,109 @@
+### BEFORE
+-- sct1 worktree: /Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/2/demo
+## HEAD (no branch)
+9510574 init
+20d7b0cb24a363fdfe962808d6afaf17dc75c418  /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/sct1.status
+window=firstmate:fm-sct1
+busy_gen=g1796342974.97537.24976
+spawn_gen=s1796342972.81650.29120
+sct1.busy-gen sct1.busy-state sct1.git-hooks sct1.inbox sct1.launch-models sct1.meta sct1.status sct1.turn-ended sct1.wiring-sha sct1.write-confinement.sb 
+-- shp1 worktree: /Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/1/demo
+## fm/shp1
+7d53502 shp1 work
+9510574 init
+20d7b0cb24a363fdfe962808d6afaf17dc75c418  /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/shp1.status
+window=firstmate:fm-shp1
+branch=fm/shp1
+busy_gen=g1796342926.43320.29962
+spawn_gen=s1796342924.32200.29319
+shp1.busy-gen shp1.busy-state shp1.git-hooks shp1.inbox shp1.launch-models shp1.meta shp1.status shp1.turn-ended shp1.wiring-sha shp1.write-confinement.sb 
+### real reap, FM_IDLE_JANITOR_BUDGET=1
+scout-noreport	sct1	scout	-	done without a nonempty data/sct1/report.md
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+janitor-exited	sct1	-	-	agent stopped; agent exited; tmux window retained for relaunch
+### next real reap (default budget)
+scout-noreport	sct1	scout	-	done without a nonempty data/sct1/report.md
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+janitor-exited	shp1	-	-	agent stopped; agent exited; tmux window retained for relaunch
+--- sct1 pane after
+a6edf76470a04dc806cb52565a50369a8/launch.s1796342972.81650.29120.sh'
+Resume this session with:
+claude --resume 46b8369b-2e1b-4417-8148-9d36188130af
+Mac-Studio:demo charlesabrooker$
+--- shp1 pane after
+a6edf76470a04dc806cb52565a50369a8/launch.s1796342924.32200.29319.sh'
+Resume this session with:
+claude --resume 55634e12-f80c-4f9e-b630-ca5f673741d3
+Mac-Studio:demo charlesabrooker$
+### AFTER
+-- sct1 worktree: /Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/2/demo
+## HEAD (no branch)
+9510574 init
+20d7b0cb24a363fdfe962808d6afaf17dc75c418  /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/sct1.status
+window=firstmate:fm-sct1
+spawn_gen=s1796342972.81650.29120
+sct1.control-exit sct1.git-hooks sct1.inbox sct1.janitor-exit sct1.launch-models sct1.meta sct1.status sct1.turn-ended sct1.wiring-sha sct1.write-confinement.sb 
+-- shp1 worktree: /Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/1/demo
+## fm/shp1
+7d53502 shp1 work
+9510574 init
+20d7b0cb24a363fdfe962808d6afaf17dc75c418  /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/shp1.status
+window=firstmate:fm-shp1
+branch=fm/shp1
+spawn_gen=s1796342924.32200.29319
+shp1.control-exit shp1.git-hooks shp1.inbox shp1.janitor-exit shp1.launch-models shp1.meta shp1.status shp1.turn-ended shp1.wiring-sha shp1.write-confinement.sb 
+--- sct1.janitor-exit
+task=sct1
+gen=g1796342974.97537.24976
+spawn_gen=s1796342972.81650.29120
+window=firstmate:fm-sct1
+stage=exited
+ts=1796343563
+--- sct1.control-exit
+gen=g1796342974.97537.24976
+--- shp1.janitor-exit
+task=shp1
+gen=g1796342926.43320.29962
+spawn_gen=s1796342924.32200.29319
+window=firstmate:fm-shp1
+stage=exited
+ts=1796343582
+--- shp1.control-exit
+gen=g1796342926.43320.29962
+### third sweep
+scout-noreport	sct1	scout	-	done without a nonempty data/sct1/report.md
+awaiting-pipeline	shp1	ship	-	done; no pull request recorded yet
+### status append still works after release (status lock released)
+note [at=1796343595]: appended after release
+### fm-control relaunch restores the released ship worker in its retained window
+skill selection for shp1: unavailable - no TypeSafe or OpenRouter key
+calibration: "0 of 5 samples for jev-guard.claude-hook on Mac-Studio.local"
+fallback: "330s existing caller limit"
+relaunched shp1 harness=claude from=claude model=default effort=default backend=tmux endpoint=firstmate:fm-shp1 worktree=/Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/1/demo
+== shp1
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/.treehouse/demo-6ade4f/1/demo
+❯ : Firstmate operational input waiting: read '/Users/charlesabrooker/tmp/fm-la
+  b.qCc4UA/state/operational-inbox/1796343603-c41a53482bf7126b.msg' and handle
+  its contents as Firstmate operational input.
+⏺ Task finished (mock model reply).
+✻ Brewed for 0s · done 6:20 PM
+                                                            ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents
+v1 gen=g1796343601.72165.6205 seq=3 state=idle source=claude-hook event=stop ts=1796343644
+-- shp1 worktree: /Users/charlesabrooker/tmp/jr5.4fOHwd/home/.treehouse/demo-6ade4f/1/demo
+## fm/shp1
+7d53502 shp1 work
+9510574 init
+792945b0bf3bbfdd36eb371239f0a9ae4d44f91a  /Users/charlesabrooker/tmp/fm-lab.qCc4UA/state/shp1.status
+window=firstmate:fm-shp1
+branch=fm/shp1
+busy_gen=g1796343601.72165.6205
+spawn_gen=s1796343600.62613.30085
+shp1.busy-gen shp1.busy-state shp1.control-exit shp1.control-relaunch shp1.control-relaunch.brief-prior shp1.control-relaunch.meta-prior shp1.control-relaunch.note shp1.git-hooks shp1.inbox shp1.janitor-exit shp1.launch-models shp1.meta shp1.status shp1.turn-ended shp1.wiring-sha shp1.write-confinement.sb 
+### right after relaunch (fresh busy record)
+janitor-keep	shp1	ship	-	idle-unreported: idle after note: appended after release

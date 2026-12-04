@@ -1,0 +1,20 @@
+### idle aged live worker; a busy-state writer died while holding the lock (dead owner)
+sweep 1:
+awaiting-pipeline  hdr1  ship  -  done; no pull request recorded yet
+janitor-lock-skipped  hdr1  -  -  control, metadata, or busy-state lock busy
+sweep 2:
+awaiting-pipeline  hdr1  ship  -  done; no pull request recorded yet
+janitor-lock-skipped  hdr1  -  -  control, metadata, or busy-state lock busy
+lock still present: True
+
+### lock directory with no owner entry (writer killed between the two mkdirs, or left by the previous lock format)
+error: busy-state lock timeout for hdr1 (/Users/charlesabrooker/tmp/fm-lab.VNTukn/state/hdr1.busy-state.lock)
+(rc=1)
+sweep:
+awaiting-pipeline  hdr1  ship  -  done; no pull request recorded yet
+janitor-lock-skipped  hdr1  -  -  control, metadata, or busy-state lock busy
+lock still present after 1h age: True
+
+### after removing the lock by hand the next sweep proceeds
+awaiting-pipeline  hdr1  ship  -  done; no pull request recorded yet
+janitor-pane-closed  hdr1  -  -  agent exited and single-pane shell endpoint fm-lab-j3-17293-13336:w5:p2 closed

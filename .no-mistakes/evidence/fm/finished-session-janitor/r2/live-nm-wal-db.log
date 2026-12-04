@@ -1,0 +1,21 @@
+### lab no-mistakes database: healthy, WAL journal, no process holding it (no -wal/-shm beside it)
+logs
+repos
+servers
+state.sqlite
+worktrees
+journal version bytes 2 2 (2 = WAL)
+python 3.13.6 sqlite 3.54.0
+files before: ['state.sqlite']
+mode=ro read: unable to open database file
+files after: ['state.sqlite']
+janitor-keep	jan1	ship	7241	nm-unreadable: sqlite error: unable to open database file
+### same database while another process holds it open (as a running daemon would)
+logs
+repos
+servers
+state.sqlite
+state.sqlite-shm
+state.sqlite-wal
+worktrees
+janitor-exit	jan1	ship	7244	finished idle >= 1800s; eligible for agent exit

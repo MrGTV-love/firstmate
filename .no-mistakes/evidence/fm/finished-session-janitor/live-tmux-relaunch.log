@@ -1,0 +1,49 @@
+
+### (close stage, agent already exited) CI step running
+~/tmp/fm-lab.sld4br/projects/demo
+janitor-keep	jan2	ship	-	nm-active: run run-fm/jan2-1 ci_ready_at is null
+
+### stale green marker followed by CI checks running
+janitor-keep	jan2	ship	-	nm-active: run run-fm/jan2-1 ci marker not green
+
+### valid held-green
+janitor-keep	jan2	ship	-	agent exited; tmux window retained for relaunch
+
+### fm-control relaunch of the janitor-released worker
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+skill selection for jan2: unavailable - no TypeSafe or OpenRouter key
+calibration: "0 of 5 samples for jev-guard.claude-hook on host.local"
+fallback: "330s existing caller limit"
+relaunched jan2 harness=claude from=claude model=default effort=default backend=tmux endpoint=firstmate:fm-jan2 worktree=~/tmp/janwork.qyRSA3/home/.treehouse/demo-97872f/2/demo
+  b.sld4br/state/operational-inbox/1796302750-dc325cbf393e3dbf.msg' and handle
+  its contents as Firstmate operational input.
+⏺ Task finished (mock model reply).
+✻ Brewed for 0s · done 6:59 AM
+────────────────────────────────────────────────────────────────────────────────
+  Autocompact now defaults to 400k tokens
+  Auto will now compact near 400k tokens instead of 1M. Quality should stay
+  the same for most tasks at lower usage and cost, especially on long
+  sessions. You can change your model's compaction threshold at any time with
+  /autocompact.
+  ❯ Apply (all models)
+    Apply (Opus 5.5 only)
+    Keep 1M
+  Enter to confirm · Esc to close
+busy_gen=g1796302749.30599.17009
+spawn_gen=s1796302748.29796.4389
+v1 gen=g1796302749.30599.17009 seq=3 state=idle source=claude-hook event=stop ts=1796302789
+janitor-keep	jan2	ship	7350	busy-state younger than grace (1800s)
+~/tmp/janwork.qyRSA3/home/.treehouse/demo-97872f/2/demo
+e046853 jan2 work
+c506e30 init
+fm/jan2
+
+### relaunched worker aged again, live gate run with CI step running
+fm-gate-refuse: gate agent lifecycle permitted only against lab home ~/tmp/fm-lab.sld4br
+awaiting-pipeline	jan2	ship	-	done; no pull request recorded yet
+janitor-keep	jan2	ship	7202	nm-active: run run-fm/jan2-1 step ci status=running
+~/tmp/fm-lab.sld4br/state/jan2.control-exit
+~/tmp/fm-lab.sld4br/state/jan2.janitor-exit
+v1 gen=g1796302749.30599.17009 seq=3 state=idle source=claude-hook event=stop ts=1796295601
