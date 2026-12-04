@@ -8,7 +8,7 @@
 # order, not exact themes.
 # The authority and GitHub outcome cases live in tests/fm-pr-merge.test.sh;
 # the check-run, rollup, waiver, and away-authority cases live in
-# tests/fm-pr-merge-checks.test.sh.
+# tests/fm-pr-merge-checks.test.sh; tested-tree: fm-pr-merge-tested-tree.test.sh.
 # Shared fixtures: tests/fm-pr-merge-helpers.sh.
 
 # shellcheck source=tests/fm-pr-merge-helpers.sh

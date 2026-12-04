@@ -7,7 +7,8 @@
 # order, not exact themes.
 # The authority and GitHub outcome cases live in tests/fm-pr-merge.test.sh;
 # the other forges, reporting, and the argument/URL and multi-PR edges that
-# landed there live in tests/fm-pr-merge-forges.test.sh.
+# landed there live in tests/fm-pr-merge-forges.test.sh; the tested-tree proof
+# cases, later split from this file, in tests/fm-pr-merge-tested-tree.test.sh.
 # Shared fixtures: tests/fm-pr-merge-helpers.sh.
 
 # shellcheck source=tests/fm-pr-merge-helpers.sh
