@@ -22,6 +22,36 @@ test_checked_out_manifests_pass_coverage() {
   pass "the checked-out manifests pass the coverage guard"
 }
 
+test_list_scheduled_proven_isolated_uses_serial_weights() {
+  local tmp repo script
+  tmp=$(fm_test_tmproot fm-test-run-proven-schedule)
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  while IFS= read -r script; do
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/$script"
+    chmod +x "$repo/$script"
+  done < <("$RUNNER" --list --proven-isolated)
+  printf '%s\t%s\t%s\n' \
+    portable-serial tests/fm-x-mode.test.sh 90000 \
+    portable-serial tests/fm-test-run.test.sh 80000 \
+    portable-serial tests/fm-arm-pretool-check.test.sh 1000 \
+    portable-parallel tests/fm-arm-pretool-check.test.sh 900000 \
+    portable-parallel tests/fm-brief.test.sh 800000 >"$repo/tests/manifests/weight-hints.tsv"
+  {
+    printf '%s\n' tests/fm-x-mode.test.sh tests/fm-test-run.test.sh
+    "$RUNNER" --list --proven-isolated \
+      | grep -Fxv -e tests/fm-x-mode.test.sh -e tests/fm-test-run.test.sh -e tests/fm-arm-pretool-check.test.sh \
+      | LC_ALL=C sort
+    printf '%s\n' tests/fm-arm-pretool-check.test.sh
+  } >"$tmp/expected"
+  "$repo/bin/fm-test-run.sh" --list-scheduled --proven-isolated >"$tmp/actual" \
+    || fail "--list-scheduled --proven-isolated failed"
+  cmp -s "$tmp/expected" "$tmp/actual" \
+    || fail "proven-isolated scheduling must use serial hints and path-ordered default ties"
+  pass "proven-isolated scheduling ignores parallel hints"
+}
+
 test_parallel_hint_contracts_fail_closed() {
   local tmp repo name out first
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-parallel-contract.XXXXXX")
@@ -445,7 +475,10 @@ test_manifests_check_out_with_lf() {
   pass "test manifests are pinned to LF line endings"
 }
 
+fm_test_only
+
 test_checked_out_manifests_pass_coverage
+test_list_scheduled_proven_isolated_uses_serial_weights
 test_parallel_hint_contracts_fail_closed
 test_manifest_validation_fails_closed
 test_manifest_paths_and_changed_selection
