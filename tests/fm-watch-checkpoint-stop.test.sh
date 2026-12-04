@@ -88,8 +88,10 @@ stop_checkpoint_at() {  # <home> <reached-command...>
   process_gone "$watcher_pid" || fail "the stopped watcher did not exit"
 }
 
+# An exited watcher that its bound has not reaped yet is gone too; kill -0 still
+# accepts that zombie.
 process_gone() {  # <pid>
-  ! kill -0 "$1" 2>/dev/null
+  ! is_live_non_zombie "$1"
 }
 
 assert_stopped_cleanly() {  # <state> <window>
