@@ -1,0 +1,19 @@
+== grandfathered tests/fm-agy-harness.test.sh (ceiling 1015) grows past it; plus a tracked harness registration naming a missing script ==
+    1015 tests/fm-agy-harness.test.sh
+    1016 tests/fm-agy-harness.test.sh
+test file cap and ratchet................................................Failed
+- hook id: fm-test-size-guard
+- exit code: 1
+
+fm-test-size-guard: tests/fm-agy-harness.test.sh: 1016 lines exceeds grandfathered ceiling 1015 (split the file instead of growing legacy debt)
+
+guard wiring and retirement references...................................Failed
+- hook id: fm-guard-refcheck
+- exit code: 1
+
+MISSING bin/fm-zz-missing-hook.sh registration=.codex/zz-probe.json
+REFCHECK_SUMMARY registrations=52 paths=107 missing=1 registry_missing=0 retired=16 resurrected=0
+
+guard registry contract and ratchet......................................Passed
+guard ratchet against the branch base....................................Passed
+exit=1

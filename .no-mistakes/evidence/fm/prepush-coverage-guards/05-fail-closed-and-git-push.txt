@@ -1,0 +1,27 @@
+== hooks invoked with no --from-ref: the base ratchet must fail closed ==
+guard ratchet against the branch base....................................Failed
+- hook id: fm-guard-lint-new-or-touched
+- exit code: 127
+
+/bin/bash: PRE_COMMIT_FROM_REF: pre-push base ref missing
+
+exit=1
+
+== plain commit-stage run must not trigger any of the slow guards ==
+exit=0
+
+== real 'git push' with the installed pre-push hook, oversize test branch (isolated git config) ==
+pre-commit installed at .git/hooks/pre-push
+test file cap and ratchet................................................Failed
+- hook id: fm-test-size-guard
+- exit code: 1
+
+fm-test-size-guard: tests/zz-probe.test.sh: 1006 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the branch base....................................Passed
+error: failed to push some refs to '/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8ZNV8H1TJ7DFYAZK5BNMKMV/.nm-sandbox/origin.git'
+exit=1
+remote branches:
+22ecd5cb46af79cb6d0bed9e5a9864bd65be0ea7	refs/heads/main

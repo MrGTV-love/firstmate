@@ -1,0 +1,12 @@
+== new 1006-line tests/zz-probe.test.sh committed on a branch ==
+    1006 tests/zz-probe.test.sh
+test file cap and ratchet................................................Failed
+- hook id: fm-test-size-guard
+- exit code: 1
+
+fm-test-size-guard: tests/zz-probe.test.sh: 1006 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the branch base....................................Passed
+exit=1

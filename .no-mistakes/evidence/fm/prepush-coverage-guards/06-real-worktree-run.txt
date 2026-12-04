@@ -1,0 +1,9 @@
+== real worktree at target commit: bin/fm-prepush-check.sh --base origin/main ==
+89035102eb04ca64026c8dab2885401f960f198b
+90e00439fcb19d7ae19e426d0825e0719e2fe98b
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the branch base....................................Passed
+exit=0
+wall=218s

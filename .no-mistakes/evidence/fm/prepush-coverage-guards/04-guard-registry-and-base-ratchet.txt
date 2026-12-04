@@ -1,0 +1,45 @@
+== new unmapped refusal site in bin/fm-zz-probe.sh, not allowlisted ==
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Failed
+- hook id: fm-guard-lint-enforce
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=203 retired=16 beyond_audit=13 excluded=1 unregistered=284 audited=30 beyond_audit_active=177 sites=1261 mapped=977
+VIOLATION S1 site:bin/fm-zz-probe.sh:7790db8474: bin/fm-zz-probe.sh:3 [B] echo "error: refusing to run without an argument" >&2 maps to no registry entry: add a sites marker to the guard that owns it
+LINT_SUMMARY mode=enforce guards=203 violations=284 allowlisted=283 stale=0 shown=1 sites=1261
+
+guard ratchet against the branch base....................................Failed
+- hook id: fm-guard-lint-new-or-touched
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+VIOLATION S1 site:bin/fm-zz-probe.sh:7790db8474: bin/fm-zz-probe.sh:3 [B] echo "error: refusing to run without an argument" >&2 maps to no registry entry: add a sites marker to the guard that owns it
+LINT_SUMMARY mode=new-or-touched guards=203 violations=284 allowlisted=283 stale=0 shown=1 sites=1261
+
+exit=1
+
+== same site, author grows lint-allowlist.json to excuse it ==
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the branch base....................................Failed
+- hook id: fm-guard-lint-new-or-touched
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+LINT_SUMMARY mode=new-or-touched guards=203 violations=284 allowlisted=284 stale=0 shown=0 sites=1261
+VIOLATION S1 site:bin/fm-zz-probe.sh:7790db8474: bin/fm-zz-probe.sh:3 [B] echo "error: refusing to run without an argument" >&2 is on a changed line and maps to no registry entry; the allowlist does not excuse a touched site
+VIOLATION S5 site:bin/fm-zz-probe.sh:7790db8474: allowlist entry S1 is not in 22ecd5cb46af79cb6d0bed9e5a9864bd65be0ea7; the allowlist may only shrink
+
+exit=1

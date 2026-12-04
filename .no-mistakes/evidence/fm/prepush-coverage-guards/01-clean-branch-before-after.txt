@@ -1,0 +1,11 @@
+== BEFORE: base tree (no .pre-commit-config.yaml), branch with one docs change ==
+fm-prepush-check: no .pre-commit-config.yaml in /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8ZNV8H1TJ7DFYAZK5BNMKMV/.nm-sandbox/repo; nothing to run
+exit=0
+
+== AFTER: branch adds the target .pre-commit-config.yaml (docs-only change besides) ==
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the branch base....................................Passed
+exit=0
+wall=58s
