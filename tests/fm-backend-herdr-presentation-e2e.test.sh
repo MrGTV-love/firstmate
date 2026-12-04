@@ -469,8 +469,7 @@ if [ "${1:-}" = --sandbox-only ]; then
     "$TMP_ROOT"/.treehouse/*) : ;;
     *) fail "allocator without controller environment escaped configured pool: $SANDBOX_WT" ;;
   esac
-  HOME="$SANDBOX_FALLBACK_HOME" "$ROOT/bin/fm-claude-trust.sh" \
-    "$SANDBOX_WT" "$SANDBOX_PROJECT" \
+  HOME="$SANDBOX_FALLBACK_HOME" "$ROOT/bin/fm-claude-trust.sh" "$SANDBOX_WT" "$SANDBOX_PROJECT" \
     || fail "sandbox pre-launch Claude trust registration failed"
   jq -e --arg wt "$SANDBOX_WT" --arg project "$SANDBOX_PROJECT" \
     '.projects[$wt].hasTrustDialogAccepted == true and .projects[$project].hasTrustDialogAccepted == true' \
@@ -494,6 +493,7 @@ $description
 Verify projected workspace behavior for $id.
 
 ## Definition Of Done (task)
+PR size budget: 500 changed lines
 Capability in plain words: The isolated Herdr fixture $id exhibits its scenario's expected workspace presentation and lifecycle behavior.
 
 ### Mandatory items
