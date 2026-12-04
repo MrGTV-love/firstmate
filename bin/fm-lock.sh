@@ -20,7 +20,9 @@
 # bin/fm-startup-network.sh compares that pid across its deferred sweeps; a dead
 # recorded pid is reclaimed and rewritten to this session's anchor.
 #
-# Usage: fm-lock.sh           acquire; exit 1 unless ownership is verified
+# Usage: fm-lock.sh           acquire; exit 1 unless ownership is verified,
+#                             and always for a non-supervisor session
+#                             (bin/fm-hook-host-lib.sh)
 #        fm-lock.sh release   release only this exact owned native Web lock
 #        fm-lock.sh status    print holder and liveness; always exits 0.
 #                             A held lock is not proof the holder is consuming
@@ -54,6 +56,13 @@ if [ "${1:-}" = "status" ]; then
     *) echo "lock: stale (pid $FM_LOCK_INSPECT_PID dead or not a harness)" ;;
   esac
   exit 0
+fi
+
+# shellcheck source=bin/fm-hook-host-lib.sh
+. "$SCRIPT_DIR/fm-hook-host-lib.sh"
+if fm_is_non_supervisor_session; then
+  echo "error: a non-supervisor session cannot take the session lock; operate read-only" >&2
+  exit 1
 fi
 
 me=$(fm_session_lock_anchor_pid) || { echo "error: cannot locate harness process in ancestry" >&2; exit 1; }

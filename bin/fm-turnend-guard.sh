@@ -135,6 +135,18 @@ allow_exit() {
   exit 0
 }
 
+# shellcheck source=bin/fm-hook-host-lib.sh
+. "$SCRIPT_DIR/fm-hook-host-lib.sh"
+
+# Standalone Claude background jobs (CLAUDE_BG_SESSION_CREDENTIAL non-empty) and
+# explicit FM_NON_SUPERVISOR=1 tasks running inside a home checkout are not
+# primary supervisors unless FM_SUPERVISOR=1 is set; drain piped hook input so
+# large payloads never trigger EPIPE, skip parent busy-state updates, and exit 0.
+if fm_is_non_supervisor_session; then
+  [ -t 0 ] || cat >/dev/null 2>&1 || true
+  allow_exit
+fi
+
 # A task worker pane marked with FM_TASK_ID must stand down before the EXIT
 # trap below is armed, otherwise exiting 0 inside a secondmate checkout would
 # still write `idle` to the secondmate's parent busy record.
@@ -171,8 +183,6 @@ trap record_parent_stop_state EXIT
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
-# shellcheck source=bin/fm-hook-host-lib.sh
-. "$SCRIPT_DIR/fm-hook-host-lib.sh"
 
 # Read the whole turn-end hook payload once; never block on unreadable/absent
 # stdin.

@@ -539,8 +539,14 @@ function spawnArm(paths, sessionID, client, predecessorArmPid = "") {
   return armChild;
 }
 
+function isNonSupervisorSession() {
+  if (process.env.FM_SUPERVISOR === "1") return false;
+  return process.env.FM_NON_SUPERVISOR === "1" || Boolean(process.env.CLAUDE_BG_SESSION_CREDENTIAL);
+}
+
 async function beginArm(paths, sessionID, client, predecessorArmPid) {
   if (!sessionID) return { status: "skipped", armChild: null };
+  if (isNonSupervisorSession()) return { status: "non-supervisor", armChild: null };
   if (!(await isPrimaryRoot(paths.root, paths.home))) return { status: "not-primary", armChild: null };
   if (!(await sessionOwnsLock(paths))) return { status: "read-only", armChild: null };
   if (child) return { status: "existing", armChild: child };

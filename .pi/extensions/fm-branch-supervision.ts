@@ -131,6 +131,7 @@ import {
 import {
   classifyFirstmateOperationalText,
   encodeFirstmateOperationalInputWith,
+  isNonSupervisorSession,
 } from "./lib/fm-operational-input.ts";
 
 const extensionFile = fileURLToPath(import.meta.url);
@@ -579,6 +580,35 @@ function collectMainDialog(sessionManager: ReadonlyEntries, collection: MirrorCo
 }
 
 export default function (pi: ExtensionAPI) {
+  // Captain outcomes are transcript entries rather than model messages. Their
+  // payload is the durable store row plus a schema version, and the renderer
+  // displays the exact stored summary without asking a model to paraphrase or
+  // acknowledge it.
+  pi.registerEntryRenderer?.(VISIBLE_OUTCOME_ENTRY_TYPE, (entry, _options, theme) => {
+    const record = parseVisibleOutcomeRecord(entry.data);
+    if (!record || record.verdict !== "captain") return undefined;
+    return new Text(
+      `${theme.fg("customMessageText", VISIBLE_OUTCOME_ANCHOR)}${theme.fg("dim", ` [seq ${record.seq}] ${record.task}: ${record.summary}`)}`,
+      1,
+      0,
+    );
+  });
+
+  // Pi only calls this renderer for a message with display: true, which every
+  // routine note uses except an explicitly silent no-change outcome.
+  pi.registerMessageRenderer?.("fm-branch-merge", (message, _options, theme) => {
+    const note = textOfContent(message.content);
+    const hasGlyph = note.startsWith(MERGE_NOTE_BOAT);
+    const rest = hasGlyph ? note.slice(MERGE_NOTE_BOAT.length) : note;
+    const outputPad = 1;
+    return new Text(
+      `${hasGlyph ? theme.fg("customMessageText", MERGE_NOTE_BOAT) : ""}${theme.fg("dim", rest)}`,
+      outputPad,
+      0,
+    );
+  });
+
+  if (isNonSupervisorSession()) return;
   type BranchSession = {
     session: AgentSession;
     sessionManager: SessionManager;
@@ -2452,32 +2482,4 @@ ${context.command}
     },
   };
   registerFirstmateTool(pi, { ...processedDefinition, ...stockToolRenderers(processedDefinition) });
-
-  // Captain outcomes are transcript entries rather than model messages. Their
-  // payload is the durable store row plus a schema version, and the renderer
-  // displays the exact stored summary without asking a model to paraphrase or
-  // acknowledge it.
-  pi.registerEntryRenderer?.(VISIBLE_OUTCOME_ENTRY_TYPE, (entry, _options, theme) => {
-    const record = parseVisibleOutcomeRecord(entry.data);
-    if (!record || record.verdict !== "captain") return undefined;
-    return new Text(
-      `${theme.fg("customMessageText", VISIBLE_OUTCOME_ANCHOR)}${theme.fg("dim", ` [seq ${record.seq}] ${record.task}: ${record.summary}`)}`,
-      1,
-      0,
-    );
-  });
-
-  // Pi only calls this renderer for a message with display: true, which every
-  // routine note uses except an explicitly silent no-change outcome.
-  pi.registerMessageRenderer?.("fm-branch-merge", (message, _options, theme) => {
-    const note = textOfContent(message.content);
-    const hasGlyph = note.startsWith(MERGE_NOTE_BOAT);
-    const rest = hasGlyph ? note.slice(MERGE_NOTE_BOAT.length) : note;
-    const outputPad = 1;
-    return new Text(
-      `${hasGlyph ? theme.fg("customMessageText", MERGE_NOTE_BOAT) : ""}${theme.fg("dim", rest)}`,
-      outputPad,
-      0,
-    );
-  });
 }

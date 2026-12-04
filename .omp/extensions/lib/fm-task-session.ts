@@ -10,6 +10,14 @@ type SessionOwner = { sessionManager: Context["sessionManager"]; waitForSessionT
 type Registry = { list: () => { kind: string; session: SessionOwner | null }[] };
 type API = { pi: { AgentRegistry: { global: () => Registry } }; on?: (event: string, handler: (event: unknown, ctx: Context) => void) => void };
 
+export function isAncestorPid(target: string): boolean {
+  for (let pid = process.ppid; pid >= 1;) {
+    if (String(pid) === target) return true;
+    pid = Number(spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).stdout?.trim());
+  }
+  return false;
+}
+
 // Use the existing identity/parent parser, not an environment-supplied task id.
 // Remote secondmates and main homes have no local parent task proof to publish.
 export function resolveLocalSecondmateTask(fmRoot: string, home: string, state: string): { state: string; id: string } | null {
@@ -100,6 +108,7 @@ export function createTaskSessionProof(state: string, id: string, registry: Regi
       try {
         if (!matchesMetadata()) throw new Error("spawn generation does not match metadata");
         const old = previous();
+        if (old?.spawn_gen === gen && isAncestorPid(String(old.pid))) return;
         const current = sessionFile(ctx);
         publish({ version: 1, spawn_gen: gen, pid: process.pid, task_session_file: old?.spawn_gen === gen ? old.task_session_file : current, current_session_file: current });
       } catch (error) {
