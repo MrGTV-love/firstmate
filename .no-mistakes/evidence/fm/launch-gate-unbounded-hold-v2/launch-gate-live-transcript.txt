@@ -1,0 +1,206 @@
+host logical CPUs=18, count-fallback limit=6 (no calibration record in the lab home), real host memory/process readings
+
+=================== S1-before: base commit refuses the observed CI-fix launch at hold bound zero
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/before/x.agent  (cwd <lab>/before/wt-x)
+--- BASE gate: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=16727:1796417044184331000
+fm-cpu-pass: launch-gate refused: hold bound reached: run x; hold_bound=0s budget=1800s round_elapsed=7s ci_fix_p99=9461s n=1 held=0 ambiguous=0; held 0s; last reading: counted=7 limit=6 basis=fallback launched=0 pending=0 starts=7 priority=other; next action: this fix attempt ends and the run keeps its CI step; the daemon retries while auto_fix.ci allows, then parks the CI findings as an ask-user decision; answer it once capacity has returned
+--- BASE gate: exit=75
+--- wake queue
+1796417044	1	check	launch-gate-x	check: launch-gate: launch-gate refused: hold bound reached: run x; hold_bound=0s budget=1800s round_elapsed=7s ci_fix_p99=9461s n=1 held=0 ambiguous=0; held 0s; last reading: counted=7 limit=6 basis=fallback launched=0 pending=0 starts=7 priority=other; next action: this fix attempt ends and the run keeps its CI step; the daemon retries while auto_fix.ci allows, then parks the CI findings as an ask-user decision; answer it once capacity has returned
+
+RESULT S1-before: base commit refuses the observed CI-fix launch at hold bound zero PASS
+
+=================== S1-after: target holds the same launch (>65s) and starts the agent once capacity returns
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/after/x.agent  (cwd <lab>/after/wt-x)
+--- TARGET gate after 66s: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=18287:1796417045861623000
+fm-cpu-pass: launch-gate waiting: counted=7 limit=6 basis=fallback launched=0 pending=0 starts=7 priority=other checkout=<worktree> pool=<lab>/after/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate waiting: counted=7 limit=6 basis=fallback launched=0 pending=0 starts=7 priority=other checkout=<worktree> pool=<lab>/after/pool start_repo=repo start_branch=fm/x
+--- TARGET gate after 66s: exit=None
+--- wake queue
+1796417046	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.10s so far: counted=7 limit=6 basis=fallback launched=0 pending=0 starts=7 priority=other
+
+>>> finishing 7 busy runs in the lab run database
+--- TARGET gate: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=18287:1796417045861623000
+fm-cpu-pass: launch-gate waiting: counted=7 limit=6 basis=fallback launched=0 pending=0 starts=7 priority=other checkout=<worktree> pool=<lab>/after/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate waiting: counted=7 limit=6 basis=fallback launched=0 pending=0 starts=7 priority=other checkout=<worktree> pool=<lab>/after/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=<worktree> pool=<lab>/after/pool start_repo=repo start_branch=fm/x admitted_ns=1796417112690967000 published_ns=1796417112724140000 agent_started_ns=1796417112725310000 unlocked_ns=1796417112725312000
+--- TARGET gate: exit=7
+agent stdout: agent-output
+--- wake queue
+1796417046	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.10s so far: counted=7 limit=6 basis=fallback launched=0 pending=0 starts=7 priority=other
+1796417112	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 66.83s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other
+
+RESULT S1-after: target holds the same launch (>65s) and starts the agent once capacity returns PASS
+
+=================== S2: every daemon config shape (incl. positive, corrupt, unreadable) holds past the old bound, then admits
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/cfg-no-file/x.agent  (cwd <lab>/cfg-no-file/wt-x)
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/cfg-omitted/x.agent  (cwd <lab>/cfg-omitted/wt-x)
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/cfg-zero/x.agent  (cwd <lab>/cfg-zero/wt-x)
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/cfg-zero-s/x.agent  (cwd <lab>/cfg-zero-s/wt-x)
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/cfg-positive-2s/x.agent  (cwd <lab>/cfg-positive-2s/wt-x)
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/cfg-invalid-utf8/x.agent  (cwd <lab>/cfg-invalid-utf8/wt-x)
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/cfg-unreadable/x.agent  (cwd <lab>/cfg-unreadable/wt-x)
+no-file : still held after 12s, agent not started, no refusal
+omitted : still held after 12s, agent not started, no refusal
+zero : still held after 12s, agent not started, no refusal
+zero-s : still held after 12s, agent not started, no refusal
+positive-2s : still held after 12s, agent not started, no refusal
+invalid-utf8 : still held after 12s, agent not started, no refusal
+unreadable : still held after 12s, agent not started, no refusal
+no-file : 1796417134	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 20.16s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other
+omitted : 1796417134	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 18.55s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other
+zero : 1796417134	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 17.48s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other
+zero-s : 1796417134	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 15.89s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other
+positive-2s : 1796417134	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 14.91s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other
+invalid-utf8 : 1796417134	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 13.78s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other
+unreadable : 1796417134	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 12.19s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other
+RESULT S2: every daemon config shape (incl. positive, corrupt, unreadable) holds past the old bound, then admits PASS
+
+=================== S3: no admission without a fit - partial capacity release keeps holding; uncounted run waits too
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/fit-counted/x.agent  (cwd <lab>/fit-counted/wt-x)
+counted : 6 busy runs left (== limit) -> still held
+--- counted: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=75112:1796417136006762000
+fm-cpu-pass: launch-gate waiting: counted=8 limit=6 basis=fallback launched=0 pending=0 starts=8 priority=other checkout=<worktree> pool=<lab>/fit-counted/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate admitted: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=5 priority=other checkout=<worktree> pool=<lab>/fit-counted/pool start_repo=repo start_branch=fm/x admitted_ns=1796417144535977000 published_ns=1796417144561980000 agent_started_ns=1796417144563143000 unlocked_ns=1796417144563146000
+--- counted: exit=7
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/fit-uncounted/x.agent  (cwd <lab>/fit-uncounted/wt-x)
+uncounted : 6 busy runs left (== limit) -> still held
+--- uncounted: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=no agent_pid=None attempt=80568:1796417146004652000
+fm-cpu-pass: launch-gate waiting: counted=8 limit=6 basis=fallback launched=0 pending=0 starts=8 priority=other checkout=<worktree> pool=<lab>/fit-uncounted/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate admitted: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=5 priority=other checkout=<worktree> pool=<lab>/fit-uncounted/pool start_repo=repo start_branch=fm/x admitted_ns=1796417154548480000 published_ns=1796417154597773000 agent_started_ns=1796417154598857000 unlocked_ns=1796417154598860000
+--- uncounted: exit=7
+RESULT S3: no admission without a fit - partial capacity release keeps holding; uncounted run waits too PASS
+
+=================== S4: measured-memory mode on the real host reading - holds while projection exceeds budget, admits after
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/measured/x.agent  (cwd <lab>/measured/wt-x)
+--- measured, S = 8x RAM: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=85162:1796417156097304000
+fm-cpu-pass: launch-gate waiting: counted=3 projected=1099513724928 budget=54331932672 available=54331932672 held=0 reservation=1048576 active_term=1048576 slack=1099511627776 runs_measured=5 readings_measured=0 reserved=[busy0:active:1048576:unseen,busy1:active:1048576:unseen] holding_only=[x:waiter:0:unseen] counted_runs=[busy0:0,busy1:0,x:0] base_need=none base_budget=none priority=other checkout=<worktree> pool=<lab>/measured/pool start_repo=repo start_branch=fm/x
+--- measured, S = 8x RAM: exit=None
+1796417156	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.10s so far: counted=3 projected=1099513724928 budget=54839934976 available=54839934976 held=0 reservation=1048576 active_term=1048576 slack=1099511627776 runs_measured=5 readings_measured=0 reserved=[busy0:active:1048576:unseen,busy1:active:1048576:unseen] holding_only=[x:waiter:0:unseen] counted_runs=[busy0:0,busy1:0,x:0] base_need=none base_budget=none priority=other
+
+>>> lab calibration S lowered to 1 MiB
+--- measured, S = 1MiB: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=85162:1796417156097304000
+fm-cpu-pass: launch-gate waiting: counted=3 projected=1099513724928 budget=54331932672 available=54331932672 held=0 reservation=1048576 active_term=1048576 slack=1099511627776 runs_measured=5 readings_measured=0 reserved=[busy0:active:1048576:unseen,busy1:active:1048576:unseen] holding_only=[x:waiter:0:unseen] counted_runs=[busy0:0,busy1:0,x:0] base_need=none base_budget=none priority=other checkout=<worktree> pool=<lab>/measured/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate admitted: counted=3 projected=3145728 budget=54825762816 available=54825762816 held=0 reservation=1048576 active_term=1048576 slack=1048576 runs_measured=5 readings_measured=0 reserved=[busy0:active:1048576:unseen,busy1:active:1048576:unseen] holding_only=[x:waiter:0:unseen] counted_runs=[busy0:0,busy1:0,x:0] base_need=none base_budget=none priority=other checkout=<worktree> pool=<lab>/measured/pool start_repo=repo start_branch=fm/x admitted_ns=1796417164678680000 published_ns=1796417164704370000 agent_started_ns=1796417164705505000 unlocked_ns=1796417164705509000
+--- measured, S = 1MiB: exit=7
+RESULT S4: measured-memory mode on the real host reading - holds while projection exceeds budget, admits after PASS
+
+=================== S5: one-slot priority cycle - counted CI resumption passes a fresh merge-train start that cannot fit
+$ fm-cpu-pass.sh pipeline-start --priority merge-train -- touch <lab>/cycle/fresh.started  (cwd <lab>/cycle)
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/cycle/x.agent  (cwd <lab>/cycle/wt-x)
+--- resumption of counted run x: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=92034:1796417168992847000
+fm-cpu-pass: launch-gate admitted: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=5 priority=other checkout=<worktree> pool=<lab>/cycle/pool start_repo=repo start_branch=fm/x admitted_ns=1796417169175327000 published_ns=1796417169201721000 agent_started_ns=1796417169202854000 unlocked_ns=1796417169202856000
+--- resumption of counted run x: exit=7
+--- fresh merge-train start: stderr
+fm-cpu-pass: pipeline-start waiting: counted=6 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=merge-train checkout=<worktree> pool=<lab>/cycle/pool start_repo=unknown start_branch=unknown
+--- fresh merge-train start: exit=None
+--- fresh start after x ended: stderr
+fm-cpu-pass: pipeline-start waiting: counted=6 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=merge-train checkout=<worktree> pool=<lab>/cycle/pool start_repo=unknown start_branch=unknown
+fm-cpu-pass: pipeline-start admitted: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=5 priority=merge-train checkout=<worktree> pool=<lab>/cycle/pool start_repo=unknown start_branch=unknown
+--- fresh start after x ended: exit=0
+RESULT S5: one-slot priority cycle - counted CI resumption passes a fresh merge-train start that cannot fit PASS
+
+=================== S6: behind a stalled higher-priority head, only a counted resumption that fits passes; others stay held
+$ fm-cpu-pass.sh pipeline-start --priority merge-train -- touch <lab>/head/fresh.started  (cwd <lab>/head)
+>>> SIGSTOP the head (merge-train fresh start) while it is queued
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/head/y.agent  (cwd <lab>/head/wt-y)
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/head/x.agent  (cwd <lab>/head/wt-x)
+capacity full: counted resumption x behind head is NOT admitted
+>>> all busy runs finished: both would fit
+--- counted resumption x: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=95202:1796417174824918000
+fm-cpu-pass: launch-gate waiting: counted=8 limit=6 basis=fallback launched=0 pending=0 starts=8 priority=other checkout=<worktree> pool=<lab>/head/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate admitted: counted=1 limit=6 basis=fallback launched=0 pending=0 starts=1 priority=other checkout=<worktree> pool=<lab>/head/pool start_repo=repo start_branch=fm/x admitted_ns=1796417181120093000 published_ns=1796417181147355000 agent_started_ns=1796417181148405000 unlocked_ns=1796417181148407000
+--- counted resumption x: exit=7
+uncounted y still held behind head
+--- uncounted y (held): stderr
+fm-cpu-pass: launch-gate run=y branch=fm/y step=ci:running counted=no agent_pid=None attempt=94772:1796417173813464000
+fm-cpu-pass: launch-gate waiting: counted=9 priority=other behind a higher-priority or earlier start checkout=<worktree> pool=<lab>/head/pool start_repo=repo start_branch=fm/y
+--- uncounted y (held): exit=None
+>>> SIGCONT head
+--- uncounted y: stderr
+fm-cpu-pass: launch-gate run=y branch=fm/y step=ci:running counted=no agent_pid=None attempt=94772:1796417173813464000
+fm-cpu-pass: launch-gate waiting: counted=9 priority=other behind a higher-priority or earlier start checkout=<worktree> pool=<lab>/head/pool start_repo=repo start_branch=fm/y
+fm-cpu-pass: launch-gate admitted: counted=2 limit=6 basis=fallback launched=0 pending=0 starts=2 priority=other checkout=<worktree> pool=<lab>/head/pool start_repo=repo start_branch=fm/y admitted_ns=1796417187097041000 published_ns=1796417187145489000 agent_started_ns=1796417187146631000 unlocked_ns=1796417187146634000
+--- uncounted y: exit=7
+RESULT S6: behind a stalled higher-priority head, only a counted resumption that fits passes; others stay held PASS
+
+=================== S7: an unwritable wake queue still refuses a hold visibly (exit 75, agent never starts)
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/nowake/x.agent  (cwd <lab>/nowake/wt-x)
+--- gate: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=6323:1796417188648894000
+fm-cpu-pass: check not recorded (Command '['bash', '-c', '. "$1" && FM_WAKE_PENDING_KIND=check FM_WAKE_PENDING_KEY=$2 FM_WAKE_PENDING_PAYLOAD=$3 && fm_wake_pending_settle', 'bash', '<worktree>/bin/fm-wake-lib.sh', 'launch-gate-x', 'check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.10s so far: counted=7 limit=6 basis=fallback launched=0 pending=0 starts=7 priority=other']' returned non-zero exit status 1.): launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.10s so far: counted=7 limit=6 basis=fallback launched=0 pending=0 starts=7 priority=other
+fm-cpu-pass: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again
+fm-cpu-pass: check not recorded (Command '['bash', '-c', '. "$1" && FM_WAKE_PENDING_KIND=check FM_WAKE_PENDING_KEY=$2 FM_WAKE_PENDING_PAYLOAD=$3 && fm_wake_pending_settle', 'bash', '<worktree>/bin/fm-wake-lib.sh', 'launch-gate-x', "check: launch-gate: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again"]' returned non-zero exit status 1.): launch-gate: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again
+--- gate: exit=75
+status log: launch-gate [at=1796417188] [key=launch-gate-x]: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again
+
+RESULT S7: an unwritable wake queue still refuses a hold visibly (exit 75, agent never starts) PASS
+
+=================== S8: a leftover read-only launch-holds.jsonl no longer fails a hold
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/ledger/x.agent  (cwd <lab>/ledger/wt-x)
+--- gate: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=7533:1796417190220111000
+fm-cpu-pass: launch-gate waiting: counted=7 limit=6 basis=fallback launched=0 pending=0 starts=7 priority=other checkout=<worktree> pool=<lab>/ledger/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=<worktree> pool=<lab>/ledger/pool start_repo=repo start_branch=fm/x admitted_ns=1796417193927984000 published_ns=1796417193955424000 agent_started_ns=1796417193956469000 unlocked_ns=1796417193956472000
+--- gate: exit=7
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/ledger-base/x.agent  (cwd <lab>/ledger-base/wt-x)
+--- BASE control with read-only ledger: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=12123:1796417195424158000
+fm-cpu-pass: launch-gate refused: gate error: run x; [Errno 13] Permission denied: '<lab>/ledger-base/pool/launch-holds.jsonl'; next action: repair the gate source named here; the next fix round enters the gate again
+--- BASE control with read-only ledger: exit=75
+RESULT S8: a leftover read-only launch-holds.jsonl no longer fails a hold PASS
+
+=================== S9: an unbounded hold can still be stopped (SIGINT/SIGTERM) without starting the agent or leaving a waiter
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/stop/x.agent  (cwd <lab>/stop/wt-x)
+SIGINT -> exit 130 ; agent started: False ; waiter files: []
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/stop/x.agent  (cwd <lab>/stop/wt-x)
+SIGTERM -> exit -15 ; agent started: False ; waiter files: ['pipeline-waiter-f3s7z4ml.lock']
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/stop/x.agent  (cwd <lab>/stop/wt-x)
+SIGKILL -> exit -9 ; agent started: False ; waiter files: ['pipeline-waiter-z1tadlgj.lock']
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/stop/x.agent  (cwd <lab>/stop/wt-x)
+next launch after the stops: admitted, exit 7
+RESULT S9: an unbounded hold can still be stopped (SIGINT/SIGTERM) without starting the agent or leaving a waiter PASS
+
+{
+ "S1-before: base commit refuses the observed CI-fix launch at hold bound zero": "PASS",
+ "S1-after: target holds the same launch (>65s) and starts the agent once capacity returns": "PASS",
+ "S2: every daemon config shape (incl. positive, corrupt, unreadable) holds past the old bound, then admits": "PASS",
+ "S3: no admission without a fit - partial capacity release keeps holding; uncounted run waits too": "PASS",
+ "S4: measured-memory mode on the real host reading - holds while projection exceeds budget, admits after": "PASS",
+ "S5: one-slot priority cycle - counted CI resumption passes a fresh merge-train start that cannot fit": "PASS",
+ "S6: behind a stalled higher-priority head, only a counted resumption that fits passes; others stay held": "PASS",
+ "S7: an unwritable wake queue still refuses a hold visibly (exit 75, agent never starts)": "PASS",
+ "S8: a leftover read-only launch-holds.jsonl no longer fails a hold": "PASS",
+ "S9: an unbounded hold can still be stopped (SIGINT/SIGTERM) without starting the agent or leaving a waiter": "PASS"
+}
+
+=================== S10: start-lock contention alone is an unbounded hold too, recorded, then admitted
+>>> another process holds pipeline-start.lock
+$ fm-cpu-pass.sh launch-gate -- sh -c echo started > "$1"; echo agent-output; exit 7 agent <lab>/lock/x.agent  (cwd <lab>/lock/wt-x)
+--- gate after 20s of lock contention (legacy 2s agent_timeout): stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=48111:1796418299123627000
+fm-cpu-pass: launch-gate waiting: another start is registering checkout=<worktree> pool=<lab>/lock/pool start_repo=repo start_branch=fm/x
+--- gate after 20s of lock contention (legacy 2s agent_timeout): exit=None
+>>> lock released
+--- gate: stderr
+fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=48111:1796418299123627000
+fm-cpu-pass: launch-gate waiting: another start is registering checkout=<worktree> pool=<lab>/lock/pool start_repo=repo start_branch=fm/x
+fm-cpu-pass: launch-gate admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=<worktree> pool=<lab>/lock/pool start_repo=repo start_branch=fm/x admitted_ns=1796418319970499000 published_ns=1796418320027354000 agent_started_ns=1796418320028606000 unlocked_ns=1796418320028609000
+--- gate: exit=7
+1796418299	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.00s so far: another start is registering
+1796418320	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 20.84s held: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other
+
+RESULT S10: start-lock contention alone is an unbounded hold too, recorded, then admitted PASS
+
+{
+ "S10: start-lock contention alone is an unbounded hold too, recorded, then admitted": "PASS"
+}
