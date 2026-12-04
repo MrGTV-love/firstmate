@@ -565,3 +565,111 @@ make_stubs() {
   fm_test_fake_sleep_noop "$fakebin"
   printf '%s\n' "$fakebin"
 }
+
+# --- stateful fake treehouse pool -------------------------------------------
+
+# fm_test_pool_treehouse <fakebin> <state-file> <log>
+# A treehouse stub whose pool is the JSON array in <state-file>, one row per copy in the shape `treehouse status --json`
+# prints: name, path, status (leased or available), lease_holder (empty when unleased), lease_id, processes. Every call is
+# logged as one line of its arguments. `status --json` prints the file; `lease --path P --lease-holder H` marks the row
+# leased to H (FM_TEST_LEASE_AS records another holder instead, FM_TEST_LEASE_RC makes it fail); `return P
+# [--if-lease-holder H]` frees the row, and exits 1 without changing it when H is not the row's current holder, as the real
+# conditional return does (FM_TEST_RETURN_RC makes it fail; FM_TEST_BEFORE_RETURN and FM_TEST_AFTER_RETURN name a command it
+# evaluates before it changes the row and after it has, so a test can stop the caller in either window); `pool-dir` names an
+# empty folder. The stub never resets a
+# copy and never deletes one, so a test reads the pool state and the copy itself afterwards.
+fm_test_pool_treehouse() {
+  local fakebin=$1 state=$2 log=$3
+  mkdir -p "$fakebin" "$(dirname "$state")"
+  [ -e "$state" ] || printf '[]\n' > "$state"
+  : > "$log"
+  cat > "$fakebin/treehouse" <<SH
+#!/usr/bin/env bash
+state='$state'
+log='$log'
+printf '%s\n' "\$*" >> "\$log"
+update() { local tmp; tmp=\$(mktemp "\$state.XXXXXX") && jq "\$@" "\$state" > "\$tmp" && mv "\$tmp" "\$state"; }
+case "\${1:-}" in
+  status) cat "\$state" ;;
+  pool-dir) mkdir -p "\$state.pool" && printf '%s\n' "\$state.pool" ;;
+  lease)
+    shift
+    path='' holder=''
+    while [ "\$#" -gt 0 ]; do
+      case "\$1" in --path) path=\$2; shift ;; --lease-holder) holder=\$2; shift ;; esac
+      shift
+    done
+    [ "\${FM_TEST_LEASE_RC:-0}" = 0 ] || exit "\$FM_TEST_LEASE_RC"
+    update --arg p "\$path" --arg h "\${FM_TEST_LEASE_AS:-\$holder}" \
+      'map(if .path == \$p then .status = "leased" | .lease_holder = \$h | .lease_id = "lease-1" else . end)' || exit 1
+    printf '%s\n' "\$path"
+    ;;
+  return)
+    shift
+    path='' holder='' conditional=0 want_lease_id='' want_head='' want_reset_ref=''
+    while [ "\$#" -gt 0 ]; do
+      case "\$1" in
+        --if-lease-holder) holder=\$2; conditional=1; shift ;;
+        --if-lease-id) want_lease_id=\$2; shift ;;
+        --if-head) want_head=\$2; shift ;;
+        --if-reset-ref) want_reset_ref=\$2; shift ;;
+        -*) ;;
+        *) path=\$1 ;;
+      esac
+      shift
+    done
+    [ "\${FM_TEST_RETURN_RC:-0}" = 0 ] || exit "\$FM_TEST_RETURN_RC"
+    [ -z "\${FM_TEST_BEFORE_RETURN:-}" ] || eval "\$FM_TEST_BEFORE_RETURN"
+    [ "\$(jq --arg p "\$path" 'any(.[]; .path == \$p)' "\$state")" = true ] || { echo "no worktree at \$path" >&2; exit 1; }
+    current=\$(jq -r --arg p "\$path" '[.[] | select(.path == \$p)][0].lease_holder // ""' "\$state")
+    if [ "\$conditional" = 1 ] && [ "\$current" != "\$holder" ]; then
+      echo "the lease holder is '\$current', not '\$holder'" >&2
+      exit 1
+    fi
+    if [ -n "\$want_lease_id" ]; then
+      current_id=\$(jq -r --arg p "\$path" '[.[] | select(.path == \$p)][0].lease_id // ""' "\$state")
+      if [ "\$current_id" != "\$want_lease_id" ]; then
+        echo "the lease id is '\$current_id', not '\$want_lease_id'" >&2
+        exit 1
+      fi
+    fi
+    if [ -n "\$want_head" ]; then
+      actual_head=\$(git -C "\$path" rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null || true)
+      if [ "\$actual_head" != "\$want_head" ]; then
+        echo "the HEAD is '\$actual_head', not '\$want_head'" >&2
+        exit 1
+      fi
+    fi
+    if [ -n "\$want_reset_ref" ]; then
+      if ! git -C "\$path" rev-parse --verify --quiet "\$want_reset_ref^{commit}" >/dev/null 2>&1; then
+        echo "the reset ref '\$want_reset_ref' does not exist" >&2
+        exit 1
+      fi
+    fi
+    update --arg p "\$path" 'map(if .path == \$p then .status = "available" | .lease_holder = "" | .lease_id = "" else . end)' || exit 1
+    echo "Worktree returned to pool." >&2
+    [ -z "\${FM_TEST_AFTER_RETURN:-}" ] || eval "\$FM_TEST_AFTER_RETURN"
+    ;;
+esac
+exit 0
+SH
+  chmod +x "$fakebin/treehouse"
+}
+
+# fm_test_pool_row <state-file> <copy-path> [<holder>] [<processes-json>]
+# Adds <copy-path> (resolved to its real path, the form treehouse prints) to the fake pool: leased to <holder> when one is
+# given, else available.
+fm_test_pool_row() {
+  local state=$1 path holder=${3:-} procs=${4:-[]} tmp name
+  path=$(cd "$2" && pwd -P) || return 1
+  name=$(jq 'length + 1' "$state")
+  tmp=$(mktemp "$state.XXXXXX") || return 1
+  jq --arg n "$name" --arg p "$path" --arg h "$holder" --argjson procs "$procs" \
+    '. + [{name: $n, path: $p, status: (if $h == "" then "available" else "leased" end), branch: "", detached: true, flavor: "git",
+      lease_id: (if $h == "" then "" else "lease-0" end), lease_holder: $h, processes: $procs}]' "$state" > "$tmp" && mv "$tmp" "$state"
+}
+
+# fm_test_pool_holder <state-file> <copy-path>: the copy's lease holder in the fake pool ("" when it is not leased).
+fm_test_pool_holder() {
+  jq -r --arg p "$(cd "$2" && pwd -P)" '[.[] | select(.path == $p)][0].lease_holder // ""' "$1"
+}
