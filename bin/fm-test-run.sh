@@ -206,9 +206,12 @@
 # With a usable pool, --jobs above its size still starts that many workers,
 # but only pool-size scripts run at once.
 #
-# Family labels, the changed-file map, and production portable-shard composition
-# live in this script only (one owner). The proven-isolated candidate set remains
-# owned by bin/fm-test-isolation-proof.sh; portable parallel shards are a
+# This script owns family lookup, the changed-file map, and production
+# portable-shard composition. Plain glob-to-target mappings of that map live in
+# tests/manifests/families/*.paths; only logic- or order-dependent triggers stay
+# as code arms in families_for_changed_path.
+# The proven-isolated candidate set remains owned by
+# bin/fm-test-isolation-proof.sh; portable parallel shards are a
 # duration-balanced partition of that exact set, packed from the measured hints
 # in portable_parallel_weight_hints (see docs/fm-test-portable-shards.md).
 # --check-coverage reports parallel_max_ms (the larger lane hint sum),
@@ -254,9 +257,10 @@
 # rule, and the starter's src/core/ client, which bin/fm-skill-pick.mjs imports.
 # tests/lib.sh, tests/fixtures.sh, tests/*-helpers.sh and tests/*-fixture.sh are
 # shared files that map to the suites naming them; a fixture under
-# tests/fixtures/<dir>/ is mapped by that directory instead. The flat omp ANSI
-# captures select their exact composer consumer. Curated family arms above
-# those also name individual tests/ files explicitly.
+# tests/fixtures/<dir>/ is mapped by that directory instead. A matching
+# tests/manifests/families/*.paths row replaces either reference scan; those rows
+# also name individual tests/ files, and the flat omp ANSI captures select their
+# exact composer consumers there.
 # Deleted test assets still select remaining suites that reference them; an
 # unreferenced retired asset selects nothing. Vendored bin/ten-levels/ files
 # select the jev-guard behavior suite, and outside the core client and Level 5
