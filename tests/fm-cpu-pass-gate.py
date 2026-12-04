@@ -188,8 +188,10 @@ try:
             (folder / (run + '.release')).touch()
             finish(gates[run])
 
-        # Class: a fix round waits in class other, so a machinery fresh start that arrives after it is admitted first.
+        # Class: a fix round of a run that is not counted waits in class other, so a machinery fresh start that arrives
+        # after it is admitted first.
         folder, db, env = gate_case('gate-class', available=GIB, runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
+        change(db, "UPDATE runs SET ci_ready_at = 1 WHERE id = 'x'")
         gate_x = gate(folder, env, 'x')[0]
         pending(folder, 1)
         fresh = launch(cli + ['pipeline-start', '--priority', 'machinery', '--', 'touch', str(folder / 'm')], env, folder / 'fresh')
@@ -220,8 +222,9 @@ try:
 
         # Gates that wait together, in the daemon's fix-time state: each run's ci step is fixing with the
         # gate's pid recorded and the gate visible at 0.1 GiB. Another run's waiting gate adds only what it
-        # holds, so the first fits (8 + 0.4 of 8.9 GiB; counting the others at A would be 11.1) and each
-        # later one starts by itself once the run before it is a CI waiter again.
+        # holds, so one fits (8 + 0.4 of 8.9 GiB; counting the others at A would be 11.1) and each
+        # other one starts by itself once the run before it is a CI waiter again. Their runs are all counted,
+        # so whichever is decided first at a fit starts, in no fixed order.
         tenth = GIB // 10
         names = ('a', 'b', 'c', 'd')
         folder, db, env = gate_case('gate-waiters', available=int(8.5 * GIB), runs=[(r, 'ci', 'fixing', 4242) for r in names])
@@ -231,15 +234,19 @@ try:
             gates[run] = gate(folder, env, run)[0]
             wait_for(lambda: live_entries(folder) == len(gates), run + ' queued')
         facts(folder, available=int(8.5 * GIB), runs=[('repo', r, tenth) for r in names])
-        for index, run in enumerate(names):
-            wait_for(lambda: (folder / (run + '.agent')).exists(), run + ' starts by itself')
-            assert not any((folder / (later + '.agent')).exists() for later in names[index + 1:]), run
+        waiting = list(names)
+        while waiting:
+            wait_for(lambda: any((folder / (r + '.agent')).exists() for r in waiting), 'one of %s starts by itself' % waiting)
+            started = [r for r in waiting if (folder / (r + '.agent')).exists()]
+            assert len(started) == 1, started
+            run = started[0]
+            waiting.remove(run)
             text = (folder / ('gate-%s.stderr' % run)).read_text()
-            assert all('%s:waiter:%d' % (later, tenth) in text for later in names[index + 1:]), text
+            assert all('%s:waiter:%d' % (other, tenth) in text for other in waiting), text
             (folder / (run + '.release')).touch()
             finish(gates[run])
             change(db, "UPDATE step_results SET status = 'running', agent_pid = NULL WHERE run_id = ?", (run,))
-            facts(folder, available=int(8.5 * GIB), runs=[('repo', r, tenth) for r in names[index + 1:]])
+            facts(folder, available=int(8.5 * GIB), runs=[('repo', r, tenth) for r in waiting])
 
         # Ended attempts and retries: an attempt record whose root no longer lives, and no process of which could
         # remain, reserves nothing; each live attempt of one run reserves its own R.
@@ -276,16 +283,20 @@ try:
         for label, config in DAEMON_CONFIGS:
             folder, db, env = gate_case('gate-unbounded-' + label, available=GIB, config=config,
                                         runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
+            completed_ci_history(db)
             clock = folder / 'clock'
             drive(clock, 0)
             child, log = gate(folder, dict(env, CASE_CLOCK_FILE=str(clock)), 'x')
             wait_for(lambda: 'held for capacity' in wakes(folder), label + ': held', log=log, child=child)
-            drive(clock, LONG_HOLD_SECS)
-            time.sleep(1.5)
+            # Each drive makes one notice due; the second one's decision began after the clock had passed every former bound.
+            for step in (1, 2):
+                seen = waiting_notices(log)
+                drive(clock, step * LONG_HOLD_SECS)
+                wait_for(lambda: waiting_notices(log) > seen, label + ': held after the clock advance', log=log, child=child)
             assert child.poll() is None and not (folder / 'x.agent').exists(), (label, log.with_suffix('.stderr').read_text())
             assert 'refused' not in wakes(folder), (label, wakes(folder))
             facts(folder, available=40 * GIB)
-            drive(clock, LONG_HOLD_SECS + 3)
+            drive(clock, 2 * LONG_HOLD_SECS + 3)
             wait_for(lambda: (folder / 'x.agent').exists(), label + ': admitted once capacity fits', log=log, child=child)
             (folder / 'x.release').touch()
             finish(child)
@@ -383,17 +394,44 @@ try:
             finish(child, 75)
             assert 'launch-gate refused: unmapped worktree' in stderr_of(log) and not (folder / ('stray-' + label + '.agent')).exists(), label
 
-    def hold_record_written():
-        # Every held launch leaves its hold record: run, step, gate start, attempt.
-        folder, db, env = gate_case('gate-hold-record', available=GIB, runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
-        launched_at = time.time()
+    def counted_resumption_passes_head():
+        # One-slot count fallback: a higher-class fresh start cannot fit while CI run x is counted, and x's own CI
+        # resumption queued behind it fits by excluding x: it is admitted while the fresh start keeps waiting.
+        folder, db, env = gate_case('gate-resume-cycle')
+        (folder / 'fmhome' / 'state' / '.memory-calibration.json').unlink()
+        env = dict(env, CASE_CORES='3')
+        marker, fresh_log = folder / 'fresh-started', folder / 'fresh'
+        fresh = launch(cli + ['pipeline-start', '--priority', 'merge-train', '--', 'touch', str(marker)], env, fresh_log)
+        wait_for(lambda: held_by_count(folder / 'fresh.stderr'), 'the fresh start held by count', log=fresh_log, child=fresh)
         child, log = gate(folder, env, 'x')
-        wait_for(lambda: 'held for capacity' in wakes(folder), 'held')
-        records_seen = [json.loads(line) for line in (folder / 'pool' / 'launch-holds.jsonl').read_text().splitlines()]
-        assert len(records_seen) == 1 and records_seen[0]['run'] == 'x' and records_seen[0]['step'] == 'ci', records_seen
-        assert launched_at <= records_seen[0]['gate_started'] <= time.time() and re.match(r'\d+:\d+$', records_seen[0]['attempt']), records_seen
-        os.killpg(child.pid, signal.SIGKILL)
-        finish(child, -signal.SIGKILL)
+        wait_for(lambda: (folder / 'x.agent').exists(), 'the counted resumption admitted behind the head', log=log, child=child)
+        assert 'launch-gate admitted: counted=0 limit=1 basis=fallback ' in stderr_of(log), stderr_of(log)
+        assert fresh.poll() is None and not marker.exists(), stderr_of(fresh_log)
+        (folder / 'x.release').touch()
+        finish(child)
+        assert fresh.poll() is None and not marker.exists(), stderr_of(fresh_log)
+        change(db, "UPDATE runs SET status = 'completed' WHERE id = 'x'")
+        finish(fresh)
+        assert marker.exists()
+
+    def non_member_stays_behind_head():
+        # Control: a launch of a run that is not counted adds a pool member, so it is not decided behind the first
+        # waiter even where it would fit; once that waiter leaves, it is admitted.
+        folder, db, env = gate_case('gate-non-member-behind-head')
+        change(db, "UPDATE runs SET ci_ready_at = 1 WHERE id = 'x'")
+        (folder / 'pool').mkdir(exist_ok=True)
+        head, path = engine().publish_locked(str(folder / 'pool'), 'pipeline-waiter-', dict(
+            priority='merge-train', queued_ns=1, run=None, pid=os.getpid()))
+        try:
+            child, log = gate(folder, env, 'x')
+            wait_for(lambda: waiting_notices(log) > 0, 'a notice behind the head', log=log, child=child)
+            assert 'behind a higher-priority or earlier start' in stderr_of(log) and not (folder / 'x.agent').exists(), stderr_of(log)
+        finally:
+            os.unlink(path)
+            os.close(head)
+        wait_for(lambda: (folder / 'x.agent').exists(), 'admitted once first', log=log, child=child)
+        (folder / 'x.release').touch()
+        finish(child)
 
     def storage_case(name, first_writable, status_writable, step='ci', available=40 * GIB):
         """A refusal fixture for the P9 storage table: run x of task x (branch fm/x, state/x.meta present).
@@ -752,7 +790,8 @@ os.waitpid(child, 0)
                 wait_for(lambda: settled_held(folder, ['x']) == 0, 'x ends once its orphan exits')
 
     for name, body in (('P9.scope unknown steps refuse', unknown_steps), ('P9.scope uncounted runs are gated', uncounted_gated),
-                       ('P9.map identified shape', identified_shape), ('P9 hold record', hold_record_written),
+                       ('P9.map identified shape', identified_shape), ('P9 counted resumption passes a head that cannot fit', counted_resumption_passes_head),
+                       ('P9 non-member launch stays behind the head', non_member_stays_behind_head),
                        ('P9 storage table rows 1-4 with retention', storage_rows),
                        ('P9.visible a hold with no first record refuses visibly', hold_without_first_record),
                        ('P9.visible hold and admission-after-hold lines', hold_then_admit_lines),

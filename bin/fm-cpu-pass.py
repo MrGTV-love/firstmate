@@ -238,10 +238,13 @@ Launch gate:
     attempt record is published under the start lock. Every other launch (ci,
     or any step of a run that is not counted) queues as a pipeline-start waiter
     in class other and asks the same rule for one more active run, its own run
-    counted as a waiter. On a grant, still under the start lock, it publishes
-    the attempt's record (attempt-*.json in the pool, rewritten whole through a
-    temporary file), starts AGENT at once as its child in its own process group,
-    then releases the lock; it never waits for AGENT to appear in memory. An
+    counted as a waiter. A launch whose run the decision counts adds no new
+    pool member, so it is decided even behind the first waiter and admitted
+    whenever the rule fits; every other waiter is decided only when first. On a
+    grant, still under the start lock, it publishes the attempt's record
+    (attempt-*.json in the pool, rewritten whole through a temporary file),
+    starts AGENT at once as its child in its own process group, then releases
+    the lock; it never waits for AGENT to appear in memory. An
     attempt is held while a process of it is proven or possibly alive, and ends
     only when two successive censuses in one decision show none; an untraced
     process that has begun its exit is neither. Held records of one run that
@@ -2669,7 +2672,8 @@ def wait_for_admission(directory: str, priority: str, self_run: Optional[str] = 
                        on_wait=None, context: str = ""):
     """Queue one locked waiter entry in class order until admitted; return (start lock fd, before, reason, waited).
 
-    The start lock is held on return. The wait has no limit.
+    A waiter is decided when it is first, or whenever the decision counts its
+    self_run. The start lock is held on return. The wait has no limit.
     on_wait(reason, waited seconds) is called once, the first
     time this waiter is not admitted, whatever the cause: a decision that does
     not fit, a higher-priority or earlier start ahead of it, or start-lock
@@ -2720,7 +2724,7 @@ def wait_for_admission(directory: str, priority: str, self_run: Optional[str] = 
                             exc, len(counted), priority)
                 if first is None:
                     pass
-                elif first == waiter_path:
+                elif first == waiter_path or self_run in counted:
                     admit, reason = decide(before, counted, cores, priority, directory=directory, self_run=self_run,
                                            waiting=waiting)
                     if admit:
@@ -3215,19 +3219,6 @@ class LaunchRefused(Exception):
         self.cause, self.detail, self.action = cause, detail, action
 
 
-HOLDS_RECORD = "launch-holds.jsonl"
-
-
-def record_hold(directory: str, run: str, step: str, gate_started: float, attempt: str) -> None:
-    """Append one held launch to the pool's hold record: run, step, gate start epoch, attempt."""
-    line = json.dumps(dict(run=run, step=step, gate_started=gate_started, attempt=attempt)) + "\n"
-    fd = os.open(os.path.join(directory, HOLDS_RECORD), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o600)
-    try:
-        os.write(fd, line.encode())
-    finally:
-        os.close(fd)
-
-
 # The step names the daemon can write (no-mistakes fork internal/types/types.go: AllSteps, line 131-132;
 # custom gates "gate.<anchor>.<label>", decodeCustomGate and ValidCustomGateLabel, lines 166-224).
 CORE_STEPS = ("intent", "rebase", "review", "test", "document", "lint", "push", "pr", "ci")
@@ -3562,12 +3553,10 @@ def cmd_launch_gate(args: argparse.Namespace) -> int:
             base = dict(run=run, repo=repo, step=step[0], round_started=step[3])
         log(2, "launch-gate run=%s branch=%s step=%s:%s counted=%s agent_pid=%s attempt=%s" % (
             run, branch, step[0], step[1], "yes" if counted else "no", step[2], attempt))
-        gate_started = time.time()
         held = []
 
         def on_wait(reason: str, waited: float) -> None:
             held.append(reason)
-            record_hold(directory, run, step[0], gate_started, attempt)
             if not durable_line("run %s (%s) held for capacity before its %s agent starts, waited %.2fs so far: %s" % (
                     run, branch, step[0], waited, reason), "launch-gate-" + run):
                 # A hold that cannot write its line does not wait silently (P9.visible): it refuses visibly.

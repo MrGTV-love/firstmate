@@ -1096,6 +1096,7 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
         import fcntl
         for label, config in DAEMON_CONFIGS:
             folder, db, env = gate_case('fix-f6-' + label, config=config)
+            completed_ci_history(db)
             (folder / 'pool').mkdir(exist_ok=True)
             lock = os.open(str(folder / 'pool' / 'pipeline-start.lock'), os.O_RDWR | os.O_CREAT, 0o600)
             fcntl.flock(lock, fcntl.LOCK_EX)

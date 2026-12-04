@@ -98,7 +98,7 @@ Before it queues, `pipeline-start` asks the [free-disk floor](configuration.md#d
 
 ### Admission rule
 
-Subject to the one-start minimum, the optional class reserve (`config/pipeline-class-reserve`) and the pause-only backstop below, the first waiter in class order is admitted when, in bytes:
+Subject to the one-start minimum, the optional class reserve (`config/pipeline-class-reserve`) and the pause-only backstop below, the first waiter in class order (or a counted run's launch-gate resumption behind it) is admitted when, in bytes:
 
 ```text
 projected  <=  budget        where  budget = available_bytes + held
@@ -206,6 +206,8 @@ Residual: each run created before activation is charged `max(demand, R)` until i
 
 Queued classes are ordered `merge-train`, `machinery`, `vernant-build`, then `other`.
 Within one class, an in-flight launch-gate resumption sorts ahead of a fresh start, then arrival order decides, so a fresh `other` start held by a class reserve never head-of-line blocks a running task's CI fix.
+Only the first waiter is decided, except that a launch-gate resumption of a run the decision counts adds no new pool member: it is decided even behind the first waiter and admitted whenever the rule fits, so a higher-class start that cannot fit while that run is counted never deadlocks it.
+Such a resumption can therefore start ahead of a higher class or an earlier arrival that would also fit.
 When the root home defines the optional local, gitignored `config/pipeline-class-reserve` file (`slack` for one `S`, a positive whole number of GiB with 1 to 6 digits and no leading zero, or `0` to disable), fresh `other` starts must additionally leave that headroom inside `budget` (`projected + class_reserve <= budget`, even when the interim base rule admits; or `limit - 1` slots in count fallback when `limit >= 2`).
 `merge-train`, `machinery`, `vernant-build`, in-flight launch-gate resumptions, and the idle-host one-start minimum are exempt from that reserve and may use the full budget.
 An absent `config/pipeline-class-reserve` file disables the reserve; a malformed, unreadable, oversize (more than 64 bytes) or non-regular file (a dangling link, a directory or a FIFO included; a link to a regular file is followed), or a root home that cannot be resolved, fails closed and holds admission with a diagnostic naming the file.

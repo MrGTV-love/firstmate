@@ -733,6 +733,17 @@ DAEMON_CONFIGS = (('no-file', None), ('key-omitted', b'agent: [claude]\n'), ('ze
 LONG_HOLD_SECS = 7 * 24 * 3600
 
 
+def completed_ci_history(db, duration_ms=600000):
+    """One successful completed CI invocation of an earlier run: the history a duration-percentile bound would read."""
+    change(db, "INSERT INTO agent_invocations (id, run_id, step_name, purpose, started_at, completed_at, duration_ms,"
+               " exit_status) VALUES ('completed-ci', 'old', 'ci', 'ci', 1000, ?, ?, 'ok')", (1000 + duration_ms // 1000, duration_ms))
+
+
+def waiting_notices(log):
+    """How many waiting notices of a held decision (not start-lock contention) LOG (a gate log) shows."""
+    return len(re.findall(r'launch-gate waiting: (?!another start is registering)', log.with_suffix('.stderr').read_text()))
+
+
 def gate_case(name, available=40 * GIB, runs=(('x', 'ci', 'running', None),), config=None, proven=True):
     """One launch-gate host: runs are (id, open step or None, step status, recorded agent pid); config is the bytes of
     ~/.no-mistakes/config.yaml, None for no file.
