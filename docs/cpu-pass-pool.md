@@ -102,7 +102,7 @@ Subject to the one-start minimum, the optional class reserve (`config/pipeline-c
 
 ```text
 projected  <=  budget        where  budget = available_bytes + held
-projected  =   the reservations of the counted runs  +  R per incomplete history (at least R per run created before activation)  +  S for the new run
+projected  =   the reservations of the counted runs  +  R per incomplete history (at least R per run created before activation; gate-only waiters exempt, below)  +  S for the new run
 ```
 
 | A counted run that is | reserves | why |
@@ -111,7 +111,7 @@ projected  =   the reservations of the counted runs  +  R per incomplete history
 | waiting in its [launch gate](#launch-gate): a live launch-gate entry of it is queued in the pool and no held launch-gate attempt of it has a living agent, whatever its step or visibility | only the resident memory it holds, plus the history charge below while its history is not shown complete | its agent has not started, and it reserves capacity only when its gate is admitted |
 | visible in the reading at any other step, or with a held launch-gate attempt whose agent lives | its resident memory or `A`, whichever is larger | startup memory alone is not its demand; memory above `A` is counted as it is, never capped at `R`, `S` or a recorded peak |
 | not visible yet: just registered, between steps, with an unreadable step, or a launch-gate start the reading cannot see | `R` | the reading cannot show what it will use, so it is never read as idle |
-| any of the above whose launch history is not shown complete | one more `R` beside its row's reservation, once per run; for a run created before activation, the larger of its row's reservation and `R` instead | an agent launch the gate did not record may still linger, and `R` is a whole run's measured peak |
+| any of the above whose launch history is not shown complete, except a gate-only waiter (below) | one more `R` beside its row's reservation, once per run; for a run created before activation, the larger of its row's reservation and `R` instead | an agent launch the gate did not record may still linger, and `R` is a whole run's measured peak |
 
 | Symbol | Meaning | Source |
 |---|---|---|
