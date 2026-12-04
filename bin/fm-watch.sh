@@ -2328,7 +2328,8 @@ scan_signals() {
 # Dedup uses the same .seen-* discipline as scan_signals: the durable record is
 # always written before its marker, so nothing is suppressed before it is queued,
 # and re-announcement, drain-time deduplication, and the handled acknowledgement
-# keep their existing owners untouched.
+# keep their existing owners untouched. procevent_surface_queued enters through
+# present_queued_rows, so its wake also names every other row a presenter claims.
 procevent_surfaced_marker() {  # <queue-key>
   printf '%s/.seen-procevent-%s' "$STATE" "$(printf '%s' "$1" | LC_ALL=C od -An -tx1 | tr -d ' \n')"
 }
@@ -3226,8 +3227,8 @@ EOF
 # its own shell at each window, so a captured read ticks only when it alone outlasts a poll.
 # The signal and heartbeat walks run in an owned capture, and the watcher's shell ticks
 # while it waits on them (watcher_status_span).
-# It does nothing while this watcher holds the wake-queue lock (procevent_surface_queued),
-# because the stop appends a row under that same lock.
+# It does nothing while a wake's post-output action is pending, as when a queued-row or
+# recovery presentation holds the wake-queue lock, because the stop appends a row under that same lock.
 status_cap_span_tick() {
   [ -z "$FM_WAKE_POST_OUTPUT_ACTION" ] || return 0
   [ $((SECONDS - STATUS_CAP_TICK_AT)) -lt "$STATUS_CAP_SLICE" ] || status_cap_tick
@@ -3580,7 +3581,9 @@ memory_health_tick() {
 # memory row once, without appending it a second time: like
 # procevent_surface_queued, a row whose wake was output is recorded as surfaced,
 # so a handling successor or a re-arm before acknowledgement supervises instead
-# of waking again. The marker keeps only still-queued sequence numbers.
+# of waking again. The marker keeps only still-queued sequence numbers. A wake for
+# a memory row also names every claimable process-event row; with no memory row
+# to claim, this step leaves those to the other presentation steps.
 memory_health_surface() {
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   signal_phase_flush
@@ -3971,10 +3974,10 @@ resurface_after_downtime() {
   # (bin/fm-wake-lib.sh _fm_wake_append_row_locked), so a producer that appends
   # after its own presentation step already ran in this pass - the detached
   # memory probe is one - leaves a marker this check would otherwise read as a
-  # predecessor's downtime. Announcing that generic reason replaced the row's
-  # own reason and exited before the row was ever presented by name, which is
-  # the failure CI reported for the memory alarm. Only work no presenter can
-  # claim reaches the recovery wake below.
+  # predecessor's downtime. Announcing that generic reason would replace the row's
+  # own reason and exit before the row was ever presented by name
+  # (tests/fm-watch-recovery-loop.test.sh). Only work no presenter can claim
+  # reaches the recovery wake below.
   signal_phase_flush
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 1
   present_queued_rows
@@ -4251,8 +4254,8 @@ prelude_phase() {
     prelude_step_commit || exit 1
   fi
 
-  # A process-event result carries richer adapter-owned wake context than the
-  # generic recovery reason, so give that owner first refusal.
+  # A queued row's own reason carries richer context than the generic recovery
+  # reason, so this step presents any still-claimable row before announcing that.
   if prelude_step_begin 8; then
     resurface_after_downtime
     prelude_step_commit || exit 1
@@ -4488,7 +4491,7 @@ signal_phase() {
   # (test_signal_rescan_deduplicates_pending).
   # The linger never runs while this watcher holds the wake-queue lock: every
   # queue writer and drain would wait out the grace, so that flush only
-  # re-scans the race window (procevent_surface_queued flushes before locking;
+  # re-scans the race window (queued-row and recovery presentations flush before locking;
   # test_procevent_wake_never_lingers_under_the_queue_lock).
   pending=$(scan_signals)
   if [ -n "$pending" ]; then
