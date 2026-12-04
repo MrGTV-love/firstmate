@@ -1,0 +1,8 @@
+arm-pretool mode='' FM_TASK_ID='' rc=2 stdout_bytes=315
+arm-pretool mode='' FM_TASK_ID='worker-1' rc=0 stdout_bytes=0
+arm-pretool mode='--claude' FM_TASK_ID='' rc=2 stdout_bytes=0
+arm-pretool mode='--claude' FM_TASK_ID='worker-1' rc=0 stdout_bytes=0
+arm-pretool mode='--cursor' FM_TASK_ID='' rc=0 stdout_bytes=323
+arm-pretool mode='--cursor' FM_TASK_ID='worker-1' rc=0 stdout_bytes=0
+marked secondmate home matches: FM_TASK_ID='' rc=0
+marked secondmate home matches: FM_TASK_ID='worker-1' rc=1

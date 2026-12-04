@@ -1,0 +1,43 @@
+s_antigravity pid=79564 pane_current_command=antigravity
+s_antigravity-helper pid=79591 pane_current_command=antigravity-hel
+== antigravity: ps comm=/Users/charlesabrooker/tmp/fm-batchb.HRNrGe/bin/antigravity
+  [base] fm-harness.sh ancestry <pid>: 
+  [base] tmux backend agent state: ambiguous
+  [tgt] fm-harness.sh ancestry <pid>: comm agy
+  [tgt] tmux backend agent state: alive
+== antigravity-helper: ps comm=/Users/charlesabrooker/tmp/fm-batchb.HRNrGe/bin/antigravity-helper
+  [base] fm-harness.sh ancestry <pid>: 
+  [base] tmux backend agent state: ambiguous
+  [tgt] fm-harness.sh ancestry <pid>: 
+  [tgt] tmux backend agent state: ambiguous
+--- pane view (antigravity)
+
+     ▄▀▀▄
+    ▀▀▀▀▀▀
+   ▀▀▀▀▀▀▀▀
+  ▄▀▀    ▀▀▄
+ ▄▀▀      ▀▀▄
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+ Select login method:
+ > 1. Google OAuth
+   2. Use a Google Cloud project
+
+   ↑/↓ Navigate · enter Select
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

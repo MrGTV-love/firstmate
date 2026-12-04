@@ -1,0 +1,3 @@
+ok - agy: antigravity process name is recognized without over-matching
+ok - primary hooks: fm_primary_root_matches and fm-arm-pretool-check stand down under FM_TASK_ID
+ok - fm-turnend-guard: FM_TASK_ID stands down before arming parent-stop EXIT trap

@@ -1,0 +1,24 @@
+=== ancestor process: antigravity
+parent comm: /Users/charlesabrooker/tmp/fm-batchb.HRNrGe/l/antigravity  CLAUDECODE=unset
+detect-own: agy
+detect-own with inherited CLAUDECODE=1: agy
+fm-lock.sh acquire:
+error: cannot locate harness process in ancestry
+  rc=1
+lock file present: no
+=== ancestor process: antigravity-helper
+parent comm: /Users/charlesabrooker/tmp/fm-batchb.HRNrGe/l/antigravity-helper  CLAUDECODE=unset
+detect-own: unknown
+detect-own with inherited CLAUDECODE=1: claude
+fm-lock.sh acquire:
+error: cannot locate harness process in ancestry
+  rc=1
+lock file present: no
+=== ancestor process: myantigravity
+parent comm: /Users/charlesabrooker/tmp/fm-batchb.HRNrGe/l/myantigravity  CLAUDECODE=unset
+detect-own: unknown
+detect-own with inherited CLAUDECODE=1: claude
+fm-lock.sh acquire:
+error: cannot locate harness process in ancestry
+  rc=1
+lock file present: no

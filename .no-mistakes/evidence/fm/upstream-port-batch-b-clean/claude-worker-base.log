@@ -1,0 +1,85 @@
+/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.vTdmPFRPHv/lab.sh: line 28:  3703 Terminated: 15          python3 -I $S/mock.py $port $L/api.log
+######## basewk  ref=299d3e355  FM_TASK_ID=worker-1  claude rc=1
+--- parent busy record before
+[mate-1.busy-gen]
+g1796342167.3517.18004
+
+[mate-1.busy-state]
+v1 gen=g1796342167.3517.18004 seq=1 state=busy source=fm-spawn event=launch-brief ts=1796342167
+
+--- parent busy record after
+[mate-1.busy-gen]
+g1796342167.3517.18004
+
+[mate-1.busy-state]
+v1 gen=g1796342167.3517.18004 seq=4 state=idle source=claude-hook event=stop ts=1796342227
+
+--- hook responses
+SessionStart exit=0 out= ================================================================================ SESSION START - /var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.vTdmPFRPHv/lab-basewk/mate ================================================================================  
+UserPromptSubmit exit=0 out=
+UserPromptSubmit exit=0 out=
+PreToolUse exit=2 out={"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[watcher-background] a protected watcher command cannot run in an asynchronous shell list or through nohup/disown; run it in the foreground with bin/fm-watch-chec
+Stop exit=0 out=
+Stop exit=0 out=
+Stop exit=2 out=firstmate watcher wake - one supervision event needs a handling turn now. check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json) Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through c
+Stop exit=0 out=
+Stop exit=0 out=
+Stop exit=2 out=firstmate watcher wake - one supervision event needs a handling turn now. check: rearm-resurface Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowledgement, interruption
+Stop exit=0 out=
+Stop exit=0 out=
+Stop exit=2 out=firstmate watcher wake - one supervision event needs a handling turn now. check: rearm-resurface Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowledgement, interruption
+--- Bash tool result
+is_error=true PreToolUse:Bash hook error: [[ -z "${GROK_AGENT:-}${GROK_HOOK_EVENT:-}" ] || exit 0; exec "$CLAUDE_PROJECT_DIR"/bin/fm-arm-pretool-check.sh --claude]: {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[watcher-background] a protected watcher command ca
+--- mate state dir
+.claude-autoarm-epoch
+.guard-pass-checked
+.guard-watcher-stale-banner
+.heartbeat-streak
+.home-input.json
+.home-summary-stage
+.host-mirror.jsonl
+.idle-reap-next
+.inactive-outcome-reconcile
+.last-check
+.last-heartbeat
+.last-watcher-beat
+.lavish-auto-retire-next
+.lock
+.lock-monitor
+.lock-monitor.hold.RvUxjR
+.lock-session
+.memory-alarmed
+.memory-calibration.json
+.memory-health-next
+.open-loops-resurfaced
+.open-loops-started
+.open-loops-surfaced
+.open-loops.lock
+.secondmate-liveness-tick
+.seen-memory-health
+.session-start-agents-baseline
+.session-start-complete
+.startup-network.delivered
+.startup-network.report
+.startup-network.status
+.startup-network.timings
+.supervision-host-left
+.supervision-host.log
+.trace-context-effective
+.typesafe-health-next
+.wake-queue
+.wake-queue.seq
+.watch-arm-output.ZdEnV5
+.watch-arm-output.ZdEnV5.progress
+.watch-cycle-exits.log
+.watch-deliveries.log
+.watch.lock
+.watch.lock.owner.gVU94t
+.watcher-down
+.watcher-down.lock.owner.JbP8Q0
+guard-events.jsonl
+home-summary.json
+inflight-1.meta
+memory-readings.jsonl
+open-loops.json
+terminal-outcomes

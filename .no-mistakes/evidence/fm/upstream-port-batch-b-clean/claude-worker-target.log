@@ -1,0 +1,29 @@
+/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.vTdmPFRPHv/lab.sh: line 28: 32343 Terminated: 15          python3 -I $S/mock.py $port $L/api.log
+######## worker  ref=6567247f2  FM_TASK_ID=worker-1  claude rc=0
+--- parent busy record before
+[mate-1.busy-gen]
+g1796342088.32184.29586
+
+[mate-1.busy-state]
+v1 gen=g1796342088.32184.29586 seq=1 state=busy source=fm-spawn event=launch-brief ts=1796342088
+
+--- parent busy record after
+[mate-1.busy-gen]
+g1796342088.32184.29586
+
+[mate-1.busy-state]
+v1 gen=g1796342088.32184.29586 seq=1 state=busy source=fm-spawn event=launch-brief ts=1796342088
+
+--- hook responses
+SessionStart exit=0 out=
+UserPromptSubmit exit=0 out=
+UserPromptSubmit exit=0 out=
+PreToolUse exit=0 out=
+PostToolUse exit=0 out=
+Stop exit=0 out=
+Stop exit=0 out=
+Stop exit=0 out=
+--- Bash tool result
+is_error=false (Bash completed with no output)
+--- mate state dir
+inflight-1.meta
