@@ -103,7 +103,9 @@ printf '# Backlog\n\n- live probe\n' > "$HOME_DIR/data/backlog.md"
 [ -f "$AGY_SETTINGS" ] || printf '{}\n' > "$AGY_SETTINGS"
 HOME_REAL=$(cd "$HOME_DIR" && pwd -P) || fail "could not resolve the live primary lab"
 jq --arg logical "$HOME_DIR" --arg real "$HOME_REAL" \
-  '.trustedWorkspaces = (((.trustedWorkspaces // []) + [$logical, $real]) | unique)' \
+  '.trustedWorkspaces = (((.trustedWorkspaces // []) + [$logical, $real]) | unique)
+   # wait_for_pane reads the stock footer, which a custom status line replaces.
+   | .statusLine = {type: "", command: "", enabled: false}' \
   "$AGY_SETTINGS" > "$LAB/settings.json" \
   || fail "could not prepare trust for the synthetic primary"
 mv "$LAB/settings.json" "$AGY_SETTINGS" \
