@@ -84,8 +84,12 @@ trap 'rm -f "$OUT" "$ERR"' EXIT
 # and losing the calling shell sends the deadline's own signal; either starts
 # the deadline's kill-after escalation. Both the bound and the command call
 # setpgrp for the command's group, so it exists before any signal can target it;
-# bin/fm-timeout-lib.sh owns the same rule. The timeout/gtimeout fallback bounds
-# only by deadline and kill-after; it does not track the calling shell.
+# bin/fm-timeout-lib.sh owns the same rule. A stop that starts with INT sends
+# the command's leader a native TERM one second later: the watcher's INT trap can
+# be lost (watcher_stop_signals in bin/fm-watch.sh), and the leader ignores that
+# TERM once its INT was honoured. KILL still follows kill-after seconds after the
+# first stop signal. The timeout/gtimeout fallback bounds only by deadline and
+# kill-after; it neither tracks the calling shell nor sends the follow-up TERM.
 run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...>
   perl -e '
     use POSIX qw(:sys_wait_h);
@@ -93,7 +97,7 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...
     my $seconds = shift;
     my $signal = shift;
     my $kill_after = shift;
-    my ($pid, $pending, $stopping, $timed_out) = (0, "", 0, 0);
+    my ($pid, $pending, $stopping, $timed_out, $follow_up) = (0, "", 0, 0, 0);
     sub finish {
       exit($timed_out ? 124 : (($? & 127) ? 128 + ($? & 127) : $? >> 8));
     }
@@ -101,12 +105,20 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...
       my $sig = shift;
       return $pending ||= $sig unless $pid;
       kill $sig, -$pid;
-      alarm $kill_after unless $stopping++;
+      return if $stopping++;
+      $follow_up = $sig eq "INT" && $kill_after > 1;
+      alarm($follow_up ? 1 : $kill_after);
     }
     for my $sig (qw(INT TERM HUP)) {
       $SIG{$sig} = sub { stop($sig) } unless ($SIG{$sig} // "") eq "IGNORE";
     }
     $SIG{ALRM} = sub {
+      if ($follow_up) {
+        $follow_up = 0;
+        kill "TERM", $pid;
+        alarm($kill_after - 1);
+        return;
+      }
       if ($stopping) {
         kill "KILL", -$pid;
         waitpid $pid, 0;
