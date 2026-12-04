@@ -254,15 +254,15 @@ harness_process_verdict() {  # <pid>
     # args glob would otherwise claim it if that subtree were ever walked.
     omp) echo "comm omp"; return ;;
     dsh|dsh-tui) echo 'comm dsh'; return ;;
-    # agy (Antigravity CLI) is a Go-compiled single binary whose process name
-    # is exactly `agy` (verified, agy 1.2.0: `ps -o comm=` reports agy and
-    # Herdr's process-info reports name agy with argv[0] agy). Anchored, never
-    # *agy*, so unrelated commands cannot be misread as this harness. agy
-    # publishes no harness-identity marker of its own (a live 1.2.0 TUI
+    # agy (Antigravity CLI) has used the exact process names `agy` and
+    # `antigravity` (verified, agy 1.5.20: the Homebrew wrapper launches a
+    # process named antigravity). Anchored, never *agy* or *antigravity*, so
+    # unrelated commands cannot be misread as this harness. agy
+    # publishes no harness-identity marker of its own (a live TUI
     # carries no AGY_* or ANTIGRAVITY_* variable; AGENT=1 seen there is an
     # inherited launcher value, not an agy identity), so like muse it is
     # detected by ancestry alone.
-    agy) echo "comm agy"; return ;;
+    agy|antigravity) echo "comm agy"; return ;;
     devin) echo "comm devin"; return ;;
     node*|python*)
       # Bare interpreter: match the harness name in its script path.
