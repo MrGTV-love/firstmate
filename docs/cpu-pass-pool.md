@@ -166,7 +166,7 @@ It only delays a start; a run database that cannot be opened at all, or an unrea
 
 A run waiting on remote CI reserves only what it holds, beside its history charge, so its capacity is secured when its fix round resumes, before the fix agent starts.
 `bin/fm-cpu-pass.sh launch-gate -- AGENT [ARGS...]` is the agent launcher's final exec: the daemon starts the launcher named by `agent_path_override` in `~/.no-mistakes/config.yaml` in the run worktree, and the launcher's last line `exec <firstmate>/bin/fm-cpu-pass.sh launch-gate -- <agent> "$@"` keeps the gate as the agent's parent.
-The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text, hold bound and process hygiene; in short:
+The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text, hold rule and process hygiene; in short:
 
 1. It maps its working directory to exactly one `runs.worktree_dir`; an unmapped or ambiguous directory or an unreadable database refuses, visibly.
    A directory that is no run's worktree but a registered repository's checkout (`repos.working_path`, the attach wizard) is no run's work, and its agent runs unchanged.
@@ -177,13 +177,13 @@ The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text
    An attempt is held while a process of it is proven or possibly alive, and ends only when two successive censuses in one decision show none of them.
    Held records of one run that share one session key (a resumed session) are one attempt and are charged once; every other held attempt carries its own reservation.
    Every later decision counts a held attempt at `R` while it is invisible and at its resident memory or `A` afterwards.
-5. With no `agent_timeout` set (or `~/.no-mistakes/config.yaml` absent, or a zero value), it holds without a bound until capacity fits, because the daemon puts no deadline on an agent invocation and a refusal would only spend a fix attempt with no agent run. A positive `agent_timeout` is an explicit bound: it holds at most that budget minus the 99th percentile of completed CI-fix invocation durations, and refuses at that bound, including a fit that comes only after a wait past it; a fit at the very first decision is admitted, so a bound of 0 holds not at all.
+5. The hold has no bound, because the daemon puts no deadline on an agent invocation (no-mistakes fork `930bb832` retired elapsed-time agent kills and ignores a leftover positive `agent_timeout`): the launch waits until capacity fits, and the gate reads no daemon config.
 
 The gate also refuses when it cannot record the attempt before its agent runs (process facts unreadable) and when a first hold cannot write its wake (hold line not recorded).
 A refusal exits 75 with one line naming the cause and the next action.
 For a counted run at its `ci` step the daemon logs it as `warning: CI fix failed` and does not fail the run.
-Each such refusal spends one of the run's `auto_fix.ci` attempts; after the last one the CI findings park as the ordinary ask-user decision, whose owner answers it once capacity has returned.
-A run that is not counted reaches the hold bound only as a failed launch, and its run fails with it; its owner restarts the run once capacity has returned.
+Each such refusal spends one of the run's `auto_fix.ci` attempts; after the last one the CI findings park as the ordinary ask-user decision, whose owner answers it once the named cause is repaired.
+A refused launch of a run that is not counted fails its run; its owner repairs the named cause and restarts the run.
 Every hold (the first time the gate is not admitted, whatever the cause: a decision that does not fit, a start ahead of it, or start-lock contention however short), admission after a hold and refusal also appends one check wake naming the run, the reason and the time waited to the root home's wake queue, the durable record supervision drains.
 The gate never waits for the wake queue's lock: when another process holds it, the wake is spilled to the root home's `state/.wake-spill.<seq>`, and the next append to that queue, or the watcher's next start, replays it.
 A spill is published by a hard link that never replaces an existing spill, so a gate's spill and the watcher's, or two gates', each keep their own file.

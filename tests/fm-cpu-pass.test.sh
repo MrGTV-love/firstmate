@@ -653,7 +653,7 @@ fi
 python3 "$ROOT/tests/fm-cpu-pass-gate.py" "$ROOT" "$TMP_ROOT" "$REAL_PYTHON" \
   || fail "launch-gate regression failed"
 if [ "$(uname -s)" = Darwin ]; then
-  pass "the launch gate maps its run, scopes by step, holds inside its bound, records its holds and refusals, and passes its agent's streams, signals and exit through"
+  pass "the launch gate maps its run, scopes by step, holds without a bound until capacity fits, records its holds and refusals, and passes its agent's streams, signals and exit through"
 else
   pass "the launch gate without kernel process facts refuses an admitted ci launch with exit 75 and never starts its agent"
   pass "SKIP: every other launch-gate case needs macOS kernel process facts; this host is $(uname -s)"

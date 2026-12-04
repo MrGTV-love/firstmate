@@ -271,84 +271,25 @@ try:
         finish(two)
         assert (folder / 'm2').exists()
 
-        # Hold bound: budget 3 s minus the CI-fix p99 of 1 s holds 2 s, then refuses visibly; the agent never starts.
-        # These bound cases start the round after any healthy case ends (the gate clamps a future start's elapsed time to
-        # 0), so the bound is the budget less the percentile however long the host takes to start the gate; the round's
-        # elapsed time is the subject of P9.bound below.
-        folder, db, env = gate_case('gate-bound', available=GIB, runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)],
-                                    timeout='3s', ci_ms=(500, 1000), round_age=-HANG_BACKSTOP_SECS)
-        began = time.monotonic()
-        child, log = gate(folder, env, 'x')
-        finish(child, 75)
-        text = log.with_suffix('.stderr').read_text()
-        assert time.monotonic() - began >= 1.5 and not (folder / "x.agent").exists(), text
-        assert re.search(r'launch-gate refused: hold bound reached: run x; hold_bound=[12]s budget=3s round_elapsed=[01]s ci_fix_p99=1s'
-                         r' n=2 held=0 ambiguous=0; held ', text), text
-        assert 'next action: ' in text and 'auto_fix.ci' in text and 'ask-user decision' in text, text
-        no_retry_phrase(text)
-        assert 'refused: hold bound reached' in wakes(folder) and 'held for capacity' in wakes(folder)
-        assert not live_entries(folder) and settled_held(folder, ['x', 'y']) == 0
-        # The real bound, driven by the clock: the host's 240-minute budget with a completed CI-fix p99 of 152.45 min
-        # (9147000 ms) gives 14400 - 9147 = 5253 s; the omitted budget (30 min default) with a p99 of 10 min gives 1200 s.
-        # Five seconds before the bound the gate still holds; a fit read before the bound is admitted; past it, it refuses.
-        for label, timeout, ci_ms, bound, budget, p99 in (('override-240m', '240m', (9147000,), 5253, 14400, 9147),):
-            for outcome in ('fits-before', 'refused-at'):
-                folder, db, env = gate_case('gate-real-bound-%s-%s' % (label, outcome), available=GIB, timeout=timeout, ci_ms=ci_ms,
-                                            runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)],
-                                            round_age=-HANG_BACKSTOP_SECS)
-                clock = folder / 'clock'
-                drive(clock, 0)
-                child, log = gate(folder, dict(env, CASE_CLOCK_FILE=str(clock)), 'x')
-                pending(folder, 1)
-                drive(clock, bound - 5)
-                time.sleep(1.5)
-                assert child.poll() is None and not (folder / 'x.agent').exists(), (label, log.with_suffix('.stderr').read_text())
-                if outcome == 'fits-before':
-                    facts(folder, available=40 * GIB)
-                    drive(clock, bound - 2)
-                    wait_for(lambda: (folder / 'x.agent').exists(), label + ': admitted before the bound', log=log, child=child)
-                    (folder / 'x.release').touch()
-                    finish(child)
-                else:
-                    drive(clock, bound + 1)
-                    finish(child, 75)
-                    text = log.with_suffix('.stderr').read_text()
-                    assert re.search(r'launch-gate refused: hold bound reached: run x; hold_bound=(%d|%d)s budget=%ds round_elapsed=[01]s'
-                                     r' ci_fix_p99=%ds n=1 held=0 ambiguous=0; held ' % (bound, bound - 1, budget, p99), text), (label, text)
-                    assert not (folder / 'x.agent').exists()
-
-        # No agent_timeout (key omitted, zero, or no config file): the daemon puts no deadline on an agent
-        # invocation (no-mistakes fork 930bb832), so the hold has no bound. Far past every former bound (the
-        # retired 30-minute default less a 10-minute p99) it still holds and refuses nothing; once capacity
-        # fits it is admitted. A refusal here spent an auto_fix.ci attempt with no agent run (PR 33, 2026-12-03).
-        for label, timeout in (('key-omitted', None), ('zero', '0'), ('zero-seconds', '0s'), ('no-config', None)):
-            folder, db, env = gate_case('gate-unbounded-%s' % label, available=GIB, timeout=timeout, ci_ms=(600000,),
-                                        runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)],
-                                        round_age=-HANG_BACKSTOP_SECS)
-            if label == 'key-omitted':
-                (folder / 'home' / '.no-mistakes' / 'config.yaml').write_text('agent: [claude]\n')
-            assert (folder / 'home' / '.no-mistakes' / 'config.yaml').exists() == (label != 'no-config'), label
+        # No hold bound, whatever the daemon's config holds: a held ci launch is still held far past every former bound,
+        # refuses nothing, and is admitted once capacity fits.
+        for label, config in DAEMON_CONFIGS:
+            folder, db, env = gate_case('gate-unbounded-' + label, available=GIB, config=config,
+                                        runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
             clock = folder / 'clock'
             drive(clock, 0)
             child, log = gate(folder, dict(env, CASE_CLOCK_FILE=str(clock)), 'x')
-            pending(folder, 1)
-            drive(clock, 1800 + 600 + 3600)
+            wait_for(lambda: 'held for capacity' in wakes(folder), label + ': held', log=log, child=child)
+            drive(clock, LONG_HOLD_SECS)
             time.sleep(1.5)
             assert child.poll() is None and not (folder / 'x.agent').exists(), (label, log.with_suffix('.stderr').read_text())
-            assert 'hold_bound=none' in wakes(folder) and 'refused' not in wakes(folder), (label, wakes(folder))
+            assert 'refused' not in wakes(folder), (label, wakes(folder))
             facts(folder, available=40 * GIB)
-            drive(clock, 1800 + 600 + 3600 + 3)
+            drive(clock, LONG_HOLD_SECS + 3)
             wait_for(lambda: (folder / 'x.agent').exists(), label + ': admitted once capacity fits', log=log, child=child)
             (folder / 'x.release').touch()
             finish(child)
-
-        # A positive bound not above p99 refuses at once when nothing fits.
-        for timeout in ('1s',):
-            folder, db, env = gate_case('gate-nobound-%s' % timeout, available=GIB, runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)],
-                                        timeout=timeout, ci_ms=(2000000,))
-            child, log = gate(folder, env, 'x')
-            finish(child, 75)
-            assert 'hold_bound=0s' in log.with_suffix('.stderr').read_text(), log.with_suffix('.stderr').read_text()
+            assert 'refused' not in wakes(folder) and 'run x (fm/x) admitted after ' in wakes(folder), (label, wakes(folder))
 
         # Cleanup: a group kill mid-hold and mid-run, the gate alone killed mid-run, and an internal gate
         # error after the admit each leave no agent, no live reservation and a free start lock.
@@ -415,8 +356,6 @@ try:
             folder, db, env = gate_case('gate-uncounted-' + label, available=GIB,
                                         runs=(('x', 'review', 'fixing', None), ('y', 'test', 'running', None)))
             change(db, 'UPDATE runs SET %s = 1 WHERE id = ?' % column, ('x',))
-            # The bound uses the review step's own completed rows here: one of 60 s.
-            change(db, "UPDATE agent_invocations SET duration_ms = 60000, completed_at = started_at + 60 WHERE step_name = 'review'")
             child, log = gate(folder, env, 'x')
             wait_for(lambda: 'held for capacity' in wakes(folder), label + ': held')
             time.sleep(0.5)
@@ -444,95 +383,8 @@ try:
             finish(child, 75)
             assert 'launch-gate refused: unmapped worktree' in stderr_of(log) and not (folder / ('stray-' + label + '.agent')).exists(), label
 
-    def bound_from_round_start():
-        # P9.bound: the hold is the budget less the time the current round has run less the percentile. A retry born
-        # 4 s into a 6 s deadline with a 1 s percentile holds 1 s and is refused before the deadline.
-        folder, db, env = gate_case('gate-bound-round', available=GIB, timeout='6s', ci_ms=(1000,), round_age=4,
-                                    runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
-        with sqlite3.connect(db) as connection:
-            round_started = connection.execute("SELECT round_started_at FROM step_results WHERE run_id = 'x'").fetchone()[0]
-        clock = folder / 'clock'
-        drive(clock, 0, wall=round_started + 3.5)
-        child, log = gate(folder, dict(env, CASE_CLOCK_FILE=str(clock)), 'x')
-        wait_for(lambda: 'held for capacity' in wakes(folder), 'held', log=log, child=child)
-        drive(clock, 2, wall=round_started + 5.5)
-        finish(child, 75)
-        text = stderr_of(log)
-        # The gate reads the round 3.5 s old, so it holds 1.5 s; the clock then reads 5.5 s into the round.
-        assert 'hold bound reached' in text and re.search(r'hold_bound=[012]s budget=6s round_elapsed=[34]s ci_fix_p99=1s', text), text
-        elapsed, held_for = int(re.search(r'round_elapsed=(\d+)s', text).group(1)), int(re.search(r'; held (\d+)s;', text).group(1))
-        assert elapsed + held_for < 6 and not (folder / 'x.agent').exists(), (elapsed, held_for, text)
-        # An immediate launch with capacity arriving in time is admitted.
-        folder, db, env = gate_case('gate-bound-round-fit', available=GIB, timeout='6s', ci_ms=(1000,), round_age=1,
-                                    runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
-        with sqlite3.connect(db) as connection:
-            round_started = connection.execute("SELECT round_started_at FROM step_results WHERE run_id = 'x'").fetchone()[0]
-        clock = folder / 'clock'
-        drive(clock, 0, wall=round_started + 1.5)
-        child, log = gate(folder, dict(env, CASE_CLOCK_FILE=str(clock)), 'x')
-        wait_for(lambda: 'held for capacity' in wakes(folder), 'held', log=log, child=child)
-        assert 'hold_bound=3s budget=6s round_elapsed=1s ci_fix_p99=1s' in wakes(folder), wakes(folder)
-        drive(clock, 0)
-        facts(folder, available=40 * GIB)
-        drive(clock, 2.5)
-        wait_for(lambda: (folder / 'x.agent').exists(), 'admitted inside its bound', log=log, child=child)
-        (folder / 'x.release').touch()
-        finish(child)
-        # An unreadable round start, or one that leaves no positive bound, holds not at all: one immediate decision.
-        for label, round_age, fits in (('unreadable', None, False), ('spent', 300, False), ('spent-fit', 300, True)):
-            folder, db, env = gate_case('gate-bound-zero-' + label, available=40 * GIB if fits else GIB, timeout='6s',
-                                        ci_ms=(1000,), round_age=round_age or 0,
-                                        runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
-            if round_age is None:
-                change(db, 'UPDATE step_results SET round_started_at = NULL')
-            child, log = gate(folder, env, 'x', mode='exit-0')
-            finish(child, 0 if fits else 75)
-            text = stderr_of(log)
-            assert 'hold_bound=0s' in text, (label, text)
-            if fits:
-                assert (folder / 'x.agent').exists() and 'launch-gate admitted: ' in text, (label, text)
-            else:
-                assert not (folder / 'x.agent').exists() and 'launch-gate refused: hold bound reached' in text, (label, text)
-
-    def held_rows(label, rows, holds, expect_p99, expect_n, expect_held, expect_ambiguous):
-        # P9.bound's held-row rule: completed ci rows less the rows held launches spent; an ambiguous record
-        # excludes its smallest candidate (the largest feasible percentile); the line prints n, held and ambiguous.
-        folder, db, env = gate_case('gate-held-' + label, available=GIB, ci_ms=(), runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
-        with sqlite3.connect(db) as connection:
-            connection.execute('DELETE FROM agent_invocations')
-            connection.executemany('INSERT INTO agent_invocations (id, run_id, step_name, purpose, started_at, completed_at, duration_ms, exit_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                                   [(str(i), run, 'ci', 'ci', start, end, ms, status) for i, (run, start, end, ms, status) in enumerate(rows)])
-        (folder / 'pool').mkdir(exist_ok=True)
-        (folder / 'pool' / 'launch-holds.jsonl').write_text(''.join(json.dumps(dict(run=run, step='ci', gate_started=at, attempt='a%d' % i)) + '\n'
-                                                                    for i, (run, at) in enumerate(holds)))
-        child, log = gate(folder, env, 'x')
-        wait_for(lambda: 'held for capacity' in wakes(folder), label + ': held')
-        line = next(l for l in wakes(folder).splitlines() if 'held for capacity' in l)
-        assert 'ci_fix_p99=%ds n=%d held=%d ambiguous=%d' % (expect_p99, expect_n, expect_held, expect_ambiguous) in line, (label, line)
-        os.killpg(child.pid, signal.SIGKILL)
-        finish(child, -signal.SIGKILL)
-
-    def held_row_cases():
-        two, three = 2000, 3000
-        # Attempt X (run p) from 12:00 held from 12:00:30 with an unheld attempt Y (run q) from 12:05, and the reverse order.
-        held_rows('x-then-y', [('p', 43200, 43200 + 4000, 4000 * 1000, 'ok'), ('q', 43500, 43560, 60 * 1000, 'ok')],
-                  [('p', 43230)], 60, 1, 1, 0)
-        held_rows('y-then-x', [('q', 43200, 43260, 60 * 1000, 'ok'), ('p', 43500, 43500 + 4000, 4000 * 1000, 'ok')],
-                  [('p', 43530)], 60, 1, 1, 0)
-        # Two ambiguous holds of different runs, each matching one 2 s and one 3 s row, among 196 unambiguous 2 s rows: 3 s.
-        rows = [('u%d' % i, 1, 3, two, 'ok') for i in range(196)]
-        rows += [('p', 100, 102, two, 'ok'), ('p', 100, 103, three, 'ok'), ('q', 200, 202, two, 'ok'), ('q', 200, 203, three, 'ok')]
-        held_rows('two-ambiguous', rows, [('p', 101), ('q', 201)], 3, 198, 2, 2)
-        # One ambiguous 3 s row beside 98 rows of 2 s and one of 1000 s (the hold matches the 3 s and the 1000 s row): 1000 s.
-        rows = [('u%d' % i, 1, 3, two, 'ok') for i in range(98)] + [('p', 100, 1100, 10 ** 6, 'ok'), ('p', 100, 103, three, 'ok')]
-        held_rows('one-ambiguous', rows, [('p', 101)], 1000, 99, 1, 1)
-        # Of two completed rows of equal duration the held one is excluded and the unheld one counted; refused and
-        # review rows never count.
-        held_rows('equal', [('p', 100, 160, 60 * 1000, 'ok'), ('q', 300, 360, 60 * 1000, 'ok'), ('r', 1, 9999, 10 ** 9, 'error')],
-                  [('p', 130)], 60, 1, 1, 0)
-
     def hold_record_written():
-        # Every held launch leaves the record the held-row rule reads: run, step, gate start, attempt.
+        # Every held launch leaves its hold record: run, step, gate start, attempt.
         folder, db, env = gate_case('gate-hold-record', available=GIB, runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
         launched_at = time.time()
         child, log = gate(folder, env, 'x')
@@ -543,15 +395,14 @@ try:
         os.killpg(child.pid, signal.SIGKILL)
         finish(child, -signal.SIGKILL)
 
-    def storage_case(name, first_writable, status_writable, available=GIB):
+    def storage_case(name, first_writable, status_writable, step='ci', available=40 * GIB):
         """A refusal fixture for the P9 storage table: run x of task x (branch fm/x, state/x.meta present).
 
         The first record (the root home's wake queue) is made unwritable through the wake library's own
         FM_STATE_OVERRIDE, pointed at a 0500 directory, so neither the append nor a spill can land; the status log is
-        made unwritable as a 0400 file. A zero hold (a 1 s budget below the 2000 s percentile) on a full host refuses at once.
+        made unwritable as a 0400 file. A step the daemon cannot write refuses at once, whatever the capacity.
         """
-        folder, db, env = gate_case(name, available=available, timeout='1s', ci_ms=(2000000,),
-                                    runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
+        folder, db, env = gate_case(name, available=available, runs=[('x', step, 'running', None), ('y', 'review', 'running', None)])
         state = folder / 'fmhome' / 'state'
         state.mkdir(parents=True, exist_ok=True)
         (state / 'x.meta').write_text('kind=ship\n')
@@ -573,22 +424,22 @@ try:
         # P9 storage table: each row judges no start, the visible refusal and each line whose destination is writable;
         # nothing is claimed at an unwritable destination (rows 3 and 4: not claimed: destination unwritable).
         for row, first, status in ((1, True, True), (2, False, True), (3, False, False), (4, True, False)):
-            folder, db, env = storage_case('gate-storage-row-%d' % row, first, status)
+            folder, db, env = storage_case('gate-storage-row-%d' % row, first, status, step='bogus')
             child, log = gate(folder, env, 'x', mode='exit-0')
             finish(child, 75)
             text = stderr_of(log)
-            assert 'launch-gate refused: hold bound reached: run x' in text and 'next action: ' in text, (row, text)
+            assert 'launch-gate refused: step not established: unrecognized step' in text and 'next action: ' in text, (row, text)
             assert not (folder / 'x.agent').exists(), (row, 'agent started')
             lines, queue = storage_read(folder)
             if first:
-                assert 'launch-gate refused: hold bound reached: run x' in queue and 'next action: ' in queue, (row, queue)
+                assert 'launch-gate refused: step not established: unrecognized step' in queue and 'next action: ' in queue, (row, queue)
             if status:
-                assert len(lines) == 1 and 'hold bound reached' in lines[0] and 'next action: ' in lines[0], (row, lines)
+                assert len(lines) == 1 and 'step not established' in lines[0] and 'next action: ' in lines[0], (row, lines)
                 # Retention: with the first record drained (row 1) or unavailable (row 2), the status-log line keeps
                 # the cause and the next action.
                 (folder / 'fmhome' / 'state' / '.wake-queue').unlink(missing_ok=True)
                 kept = storage_read(folder)[0]
-                assert kept == lines and 'hold bound reached' in kept[0] and 'next action: ' in kept[0], (row, kept)
+                assert kept == lines and 'step not established' in kept[0] and 'next action: ' in kept[0], (row, kept)
             if row in (3, 4):
                 # Not claimed at the unwritable destination: no status-log line exists to judge.
                 assert lines == [], (row, lines)
@@ -598,13 +449,11 @@ try:
 
     def hold_without_first_record():
         # P9.visible: a hold that cannot write its line does not wait silently: with the first record unwritable on a
-        # full host and a positive bound, the gate refuses visibly at once and the agent never starts; its status-log
-        # line (row 2) carries the cause and the next action.
-        folder, db, env = storage_case('gate-hold-unwritable', False, True)
-        (folder / 'home' / '.no-mistakes' / 'config.yaml').write_text('agent: [claude]\nagent_timeout: "240m"\n')
-        change(db, "UPDATE agent_invocations SET duration_ms = 60000, completed_at = started_at + 60")
+        # full host, the gate refuses visibly at once and the agent never starts; its status-log line (row 2) carries
+        # the cause and the next action.
+        folder, db, env = storage_case('gate-hold-unwritable', False, True, available=GIB)
         child, log = gate(folder, env, 'x')
-        # A gate that held silently would hold to its bound, 14400 - 60 s, far past the hang backstop finish waits.
+        # A gate that held silently would hold without limit, past the hang backstop finish waits.
         finish(child, 75)
         text = stderr_of(log)
         assert 'launch-gate refused: hold line not recorded: run x' in text, text
@@ -623,17 +472,6 @@ try:
         wait_for(lambda: 'run x (fm/x) admitted after' in wakes(folder), 'admission-after-hold line')
         (folder / 'x.release').touch()
         finish(child)
-
-    def outside_counted_refusal_text():
-        # P9.disposition (Main 1838): a gated launch of a run outside the counted set refused at its hold bound says that
-        # its run fails and that the owner restarts it, with both records written.
-        folder, db, env = storage_case('gate-outside-counted-refusal', True, True)
-        change(db, "UPDATE runs SET ci_ready_at = 1 WHERE id = 'x'")
-        child, log = gate(folder, env, 'x', mode='exit-0')
-        finish(child, 75)
-        text = stderr_of(log)
-        assert 'its run fails with it' in text and 'restart the run once capacity has returned' in text, text
-        assert 'its run fails with it' in wakes(folder) and 'its run fails with it' in storage_read(folder)[0][0]
 
     def dispatcher_forwarding():
         # P9.hygiene: through a dispatcher (the agent command's own child, as tc run's spawnSync child is claude), a
@@ -908,12 +746,10 @@ os.waitpid(child, 0)
                 finish(later)
 
     for name, body in (('P9.scope unknown steps refuse', unknown_steps), ('P9.scope uncounted runs are gated', uncounted_gated),
-                       ('P9.map identified shape', identified_shape), ('P9.bound round start and zero hold', bound_from_round_start),
-                       ('P9.bound held rows', held_row_cases), ('P9.bound hold record', hold_record_written),
+                       ('P9.map identified shape', identified_shape), ('P9 hold record', hold_record_written),
                        ('P9 storage table rows 1-4 with retention', storage_rows),
                        ('P9.visible a hold with no first record refuses visibly', hold_without_first_record),
                        ('P9.visible hold and admission-after-hold lines', hold_then_admit_lines),
-                       ('P9.disposition outside-counted refusal names the run failing', outside_counted_refusal_text),
                        ('P9.hygiene a signal reaches the agent below a dispatcher', dispatcher_forwarding),
                        ('Main 1656 an escaped descendant holds its attempt', escaped_descendant_holds),
                        ('Main 1683 a copied identity never moves X\'s orphan to Y', copied_identity_holds),

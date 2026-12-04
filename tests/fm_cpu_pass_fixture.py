@@ -123,8 +123,8 @@ if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) in ('fm-cpu-pass.py', 'fm
         import time, pathlib
         real_sleep = time.sleep
         def barrier_sleep(seconds):
-            # The first queue sleep holds until the test releases it, so a wait can cross the hold bound
-            # exactly while the start lock frees (independent review F6 probe seam).
+            # The first queue sleep holds until the test releases it, so a long wait can pass exactly while the
+            # start lock frees (independent review F6 probe seam).
             marker = pathlib.Path(os.environ['CASE_FOLDER']) / 'sleeping'
             if not marker.exists():
                 marker.touch()
@@ -177,22 +177,18 @@ if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) in ('fm-cpu-pass.py', 'fm
         _info = _u.module_from_spec(_spec); sys.modules['fm_proc_info'] = _info; _spec.loader.exec_module(_info)
         scope_coalition(_info, os.environ['CASE_COALITION_FILE'], int(os.environ['CASE_COALITION_ROOT']))
     if os.environ.get('CASE_CLOCK_FILE'):
-        # The engine's clocks read what the test wrote (fixture drive()), never the host's progress: time.monotonic is
-        # its value at start plus the file's seconds, and time.time is the file's wall time when it names one. A test
-        # drives a real constant (the production hold bound) to its boundary without shortening it, and host load
-        # cannot move a bound case's elapsed time.
+        # The engine's monotonic clock is its value at start plus the seconds the test wrote (fixture drive()), so a
+        # test can put a held launch far into its wait without waiting that long.
         import time
-        real_time, started_at, driven = time.time, time.monotonic(), [0.0, None]
+        started_at, driven = time.monotonic(), [0.0]
         def read_clock():
             try:
                 with open(os.environ['CASE_CLOCK_FILE']) as handle:
-                    value = json.load(handle)
-                driven[:] = [float(value['seconds']), None if value.get('wall') is None else float(value['wall'])]
-            except (OSError, ValueError, KeyError, TypeError):
+                    driven[0] = float(json.load(handle))
+            except (OSError, ValueError, TypeError):
                 pass
-            return driven
-        time.monotonic = lambda: started_at + read_clock()[0]
-        time.time = lambda: real_time() if read_clock()[1] is None else driven[1]
+            return driven[0]
+        time.monotonic = lambda: started_at + read_clock()
     if os.environ.get('CASE_SWALLOW_INTERRUPT'):
         # A KeyboardInterrupt raised inside a callee is lost there (as one raised in an import's module-lock
         # callback is printed as ignored): the queue's sleep swallows it, so only a recorded signal can stop the wait.
@@ -328,9 +324,9 @@ def held_back(ident, marker, log):
     harm(ident, not marker.exists(), 'the start was admitted', log.read_text() if log.exists() else '')
 
 
-def drive(clock, seconds, wall=None):
-    """Set a CASE_CLOCK_FILE: the engine's monotonic clock reads its start plus SECONDS, and time.time reads WALL if given."""
-    write_json(clock, dict(seconds=seconds, wall=wall))
+def drive(clock, seconds):
+    """Set a CASE_CLOCK_FILE: the engine's monotonic clock reads its start plus SECONDS."""
+    write_json(clock, seconds)
 
 
 def group_done(results):
@@ -717,8 +713,7 @@ while not (folder / (run + '.escapee-release')).exists(): time.sleep(0.05)
 
 def prove(folder, db, run, key=None):
     """Record that every earlier launch of RUN is shown ended (Main 1656, Main 1712): one daemon invocation row with
-    its own session key and an ended attempt record carrying it. The row's exit status is not 'ok', so no hold bound
-    or percentile counts it."""
+    its own session key and an ended attempt record carrying it."""
     key = key or 'proof-' + run
     change(db, "INSERT INTO agent_invocations (id, run_id, step_name, purpose, started_at, completed_at, duration_ms,"
                " exit_status, session_key) VALUES (?, ?, 'ci', 'ci', 1, 2, 1, 'proof', ?)", ('proof-' + run, run, key))
@@ -728,13 +723,22 @@ def prove(folder, db, run, key=None):
         coalition=None, session_key=key, members=[], ended_us=1))
 
 
-def gate_case(name, available=40 * GIB, runs=(('x', 'ci', 'running', None),), timeout='240m', ci_ms=(60000,), round_age=0,
-              proven=True):
-    """One launch-gate host: runs are (id, open step or None, step status, recorded agent pid).
+# Every shape ~/.no-mistakes/config.yaml can take around agent_timeout (None: no file). The daemon puts no deadline on
+# an agent invocation under any of them (no-mistakes fork 930bb832), so none of them may end a held launch.
+DAEMON_CONFIGS = (('no-file', None), ('key-omitted', b'agent: [claude]\n'), ('zero', b'agent_timeout: "0"\n'),
+                  ('zero-seconds', b'agent_timeout: "0s"\n'), ('legacy-positive', b'agent_timeout: "240m"\n'),
+                  ('indented-key', b'  agent_timeout: 240m\n'), ('quoted-key', b'"agent_timeout": 240m\n'),
+                  ('invalid-utf8', b'agent_timeout: 240m\n\xff\xfe\n'))
+# Far past every former hold bound: the retired 30-minute default and the 240-minute legacy value.
+LONG_HOLD_SECS = 7 * 24 * 3600
 
-    The daemon's columns this gate reads (PRAGMA table_info of the host database): agent_invocations
-    run_id, step_name, started_at, completed_at, duration_ms, exit_status; step_results round_started_at
-    (epoch seconds, written at the step's or fix round's start, round_age seconds ago here); repos working_path.
+
+def gate_case(name, available=40 * GIB, runs=(('x', 'ci', 'running', None),), config=None, proven=True):
+    """One launch-gate host: runs are (id, open step or None, step status, recorded agent pid); config is the bytes of
+    ~/.no-mistakes/config.yaml, None for no file.
+
+    The daemon's columns this gate reads (PRAGMA table_info of the host database): step_results round_started_at
+    (epoch seconds, written at the step's or fix round's start); repos working_path.
     With proven, the gate's activation record predates every run and every earlier launch of each CI-step run is shown
     ended (prove); each gate launch then names its own session and the daemon's row for it is written (gate). Without
     it, no activation record exists, so no run's history is shown complete.
@@ -742,22 +746,15 @@ def gate_case(name, available=40 * GIB, runs=(('x', 'ci', 'running', None),), ti
     folder, db, env = case(name, measured=True, available=available, activated=proven)
     home = folder / 'home'
     (home / '.no-mistakes').mkdir(parents=True)
-    if timeout is not None:
-        (home / '.no-mistakes' / 'config.yaml').write_text('agent: [claude]\nagent_timeout: "%s"\n' % timeout)
-    with sqlite3.connect(db) as connection:
-        connection.executemany('INSERT INTO agent_invocations (id, run_id, step_name, purpose, started_at, completed_at,'
-                               ' duration_ms, exit_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                               [('i%d' % i, 'old', 'ci', 'ci', 1000, 1000 + ms // 1000, ms, 'ok') for i, ms in enumerate(ci_ms)] +
-                               # A refused or timed-out invocation is recorded too, and never counts toward the bound.
-                               [('refused', 'old', 'ci', 'ci', 1000, 2000, 10 ** 9, 'error'),
-                                ('review', 'old', 'review', 'review', 1000, 2000, 10 ** 9, 'ok')])
+    if config is not None:
+        (home / '.no-mistakes' / 'config.yaml').write_bytes(config)
     for run, step, status, pid in runs:
         (folder / ('wt-' + run)).mkdir()
         change(db, "INSERT INTO runs (id, status, repo_id, worktree_dir, branch) VALUES (?, 'running', 'repo', ?, ?)",
                (run, str(folder / ('wt-' + run)), 'fm/' + run))
         if step:
             change(db, 'INSERT INTO step_results (id, run_id, step_name, step_order, status, agent_pid, round_started_at)'
-                   ' VALUES (?, ?, ?, 1, ?, ?, ?)', (run + '-s', run, step, status, pid, math.ceil(time.time()) - round_age))
+                   ' VALUES (?, ?, ?, 1, ?, ?, ?)', (run + '-s', run, step, status, pid, math.ceil(time.time())))
         if step == 'ci' and proven:
             prove(folder, db, run)
     env.update(HOME=str(home))
