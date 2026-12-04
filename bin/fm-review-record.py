@@ -218,7 +218,10 @@ captain words, stands until PASS reads at that head appended after it cover ever
 group the FAIL read (its covered groups, or every group for all), each author
 family by a known reader of a different family as above; otherwise only fresh
 exact-head captain words appended after it clear it. Reviews of other heads never
-clear it. Without captain words, a review must name the live head (a
+clear it. A no-mistakes:<family> group the FAIL read is followed by its recorded
+model ids into the derived pipeline groups that now hold them, so a family
+reclassification does not strand the FAIL; the old group name stays owed while
+any of those ids is in no derived pipeline group. Without captain words, a review must name the live head (a
 later row for another head does not hide it), and the newest review of the
 live head must have a known reader family. Trigger answers remain required, recorded
 and printed by latest, but yes answers alone do not require captain words.
@@ -1285,6 +1288,15 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     def unknown_reader_placeholder(group):
         return "OUTSIDE_SHIP_FAMILY_MODEL" if group == "no-mistakes:unknown" and pipeline_relief else "SECOND_KNOWN_FAMILY_MODEL"
 
+    def current_groups(group, authors):
+        if not group.startswith("no-mistakes:"):
+            return [group]
+        read = {a["model"] for a in authors}
+        holders = {name: read & {a["model"] for a in values} for name, values in derived.items()
+                   if name.startswith("no-mistakes:")}
+        found = [name for name, models in holders.items() if models]
+        return found if found and read <= set().union(*holders.values()) else sorted({group, *found})
+
     relief_used = []
     unknown_outside = {}
 
@@ -1373,8 +1385,11 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         failed = rows[index]
         failed_head = failed["head"]
         named = failed.get("covered_groups", list(failed["author_groups"]))
-        for group in sorted(groups) if "all" in named else named:
-            authors = groups.get(group) or declared(group, failed["author_groups"].get(group, []))
+        owed_groups = ([(group, group) for group in sorted(groups)] if "all" in named else
+                       [(current, group) for group in named
+                        for current in current_groups(group, failed["author_groups"].get(group, []))])
+        for group, read_as in owed_groups:
+            authors = groups.get(group) or declared(group, failed["author_groups"].get(read_as, []))
             missing = uncovered(group, authors, passes_at(rows[index + 1:], failed_head))
             if not missing:
                 continue

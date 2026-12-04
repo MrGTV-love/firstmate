@@ -190,7 +190,60 @@ PY
   pass "fm-review-record: zai/z-ai/zhipu/zhipuai provider resolution credits valid GLM runs and bounds foreign/malformed IDs"
 }
 
+test_reclassified_pipeline_group_fail_clears_under_current_name() {
+  local case_dir nm_db out rc typed
+
+  case_dir=$(make_case reclassified-fail claude-opus-5-5)
+  nm_db="$TMP_ROOT/nm-reclassified"
+  mkdir -p "$nm_db"
+  python3 - "$nm_db/state.sqlite" "$case_dir/wt" "$URL" <<'PY'
+import sqlite3, sys
+db_path, wt, pr = sys.argv[1:4]
+db = sqlite3.connect(db_path)
+db.executescript("""
+CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT);
+CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, pr_url TEXT);
+CREATE TABLE agent_invocations (run_id TEXT, agent TEXT, model TEXT, model_provider TEXT);
+""")
+db.execute("INSERT INTO repos VALUES ('repo1', ?)", (wt,))
+db.execute("INSERT INTO runs VALUES ('r1', 'repo1', 'fm/fixture', ?)", (pr,))
+db.execute("INSERT INTO agent_invocations VALUES ('r1', 'omp', 'glm-5.4', '')")
+db.commit()
+PY
+
+  record_review "$case_dir" "$HEAD1" FAIL gpt-5 \
+    '{"ship":["claude-opus-5-5"],"no-mistakes:unknown":["glm-5.4"]}' >/dev/null \
+    || fail "record FAIL under the earlier pipeline group name"
+  record_review "$case_dir" "$HEAD1" PASS gpt-5 '{"ship":["claude-opus-5-5"]}' >/dev/null \
+    || fail "record ship-only PASS"
+  rc=0; out=$(NM_HOME="$nm_db" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" \
+    --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+  expect_code 1 "$rc" "FAIL must stand until its pipeline authors are reread: $out"
+  "$JQ_BIN" -e '.error.message | contains("verdict is FAIL") and contains("group no-mistakes:zhipu")' \
+    <<<"$out" >/dev/null || fail "FAIL must be owed under the current pipeline group: $out"
+
+  typed='{"ship":["claude-opus-5-5"],"no-mistakes:zhipu":["glm-5.4"]}'
+  record_review "$case_dir" "$HEAD1" PASS gpt-5 "$typed" >/dev/null || fail "record PASS under current group names"
+  rc=0; out=$(NM_HOME="$nm_db" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" \
+    --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+  expect_code 0 "$rc" "later PASS under the current group name must clear the earlier FAIL: $out"
+
+  case_dir=$(make_case unlocated-fail claude-opus-5-5)
+  record_review "$case_dir" "$HEAD1" FAIL gpt-5 \
+    '{"ship":["claude-opus-5-5"],"no-mistakes:unknown":["glm-5.4","mystery-9"]}' >/dev/null \
+    || fail "record FAIL naming an id absent from the pipeline"
+  record_review "$case_dir" "$HEAD1" PASS gpt-5 "$typed" >/dev/null || fail "record PASS under current group names"
+  rc=0; out=$(NM_HOME="$nm_db" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" \
+    --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+  expect_code 1 "$rc" "FAIL with an id in no derived pipeline group must not be dropped: $out"
+  "$JQ_BIN" -e '.error.message | contains("verdict is FAIL") and contains("group no-mistakes:unknown")' \
+    <<<"$out" >/dev/null || fail "unlocated FAIL id must stay owed under its recorded group: $out"
+
+  pass "fm-review-record: a FAIL follows its pipeline authors across a family reclassification without being dropped"
+}
+
 fm_test_run_cases \
+  test_reclassified_pipeline_group_fail_clears_under_current_name \
   test_zhipu_glm_reader_covers_cross_family_and_blocks_self_review \
   test_zhipu_provider_resolution_in_pipeline_and_certified_runs \
   -- "$@"

@@ -11,7 +11,7 @@ unset FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE FM_
 TMP_ROOT=$(fm_test_tmproot fm-brief-execution-order)
 
 RULE_11='11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.'
-RULE_12='12. Reset the plan on a steering redirect rather than patching rules onto superseded steps, and keep out-of-scope side findings parked behind the primary deliverable.'
+RULE_12='12. Reset the plan on a steering redirect rather than patching rules onto superseded steps.'
 
 rules_section_of() {
   local file=$1

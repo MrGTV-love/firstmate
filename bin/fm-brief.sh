@@ -847,7 +847,7 @@ DOCKER_MARKER_RULE+="
 # Shared execution-order and anti-drift rules for ship and scout crewmates.
 IFS= read -r -d '' SHARED_EXECUTION_ORDER_RULES <<'EOF' || true
 11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
-12. Reset the plan on a steering redirect rather than patching rules onto superseded steps, and keep out-of-scope side findings parked behind the primary deliverable.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps.
 EOF
 SHARED_EXECUTION_ORDER_RULES=${SHARED_EXECUTION_ORDER_RULES%$'\n'}
 
