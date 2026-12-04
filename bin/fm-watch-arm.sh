@@ -145,7 +145,6 @@ ARM_STARTED=0
 ARM_FAILURE_LINE=
 arm_started() {
   ARM_STARTED=1
-  fm_agy_repair_budget_reset_if_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"
   [ -z "${FM_WATCH_LATE_FAILURE_MARK:-}" ] || rm -f "$FM_WATCH_LATE_FAILURE_MARK" 2>/dev/null || true
 }
 arm_failed() {  # <FAILED line>
@@ -352,7 +351,7 @@ HEALTHY_IDENTITY=
 healthy_watcher() {
   HEALTHY_PID=
   HEALTHY_IDENTITY=
-  fm_watcher_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME" || return 1
+  fm_agy_repair_budget_verify_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME" || return 1
   HEALTHY_PID=$FM_WATCHER_HEALTHY_PID
   HEALTHY_IDENTITY=$FM_WATCHER_HEALTHY_IDENTITY
 }
@@ -695,6 +694,7 @@ fi
 progressing_stale_holder() {
   local pid rc=0
   [ -e "$BEAT" ] || return 1
+  [ "$(fm_path_age "$BEAT")" -ge "$GRACE" ] || return 1
   pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
   fm_pid_alive "$pid" || return 1
   fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$pid" "$FM_HOME" || return 1

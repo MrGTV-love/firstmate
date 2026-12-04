@@ -170,6 +170,18 @@ fm_agy_repair_budget_reset_if_healthy() {
   fm_agy_repair_budget_reset_when "$1" fm_watcher_healthy "$@"
 }
 
+# fm_agy_repair_budget_verify_healthy <state-dir> <watch> <grace> <home>
+# Verify a healthy watcher and clear the agy repair budget in one locked step.
+# Exit 1 when the watcher is not healthy, the lock is not acquired within about a
+# second, or the budget cannot be cleared. Requires bin/fm-wake-lib.sh.
+fm_agy_repair_budget_verify_healthy() {
+  local file=$1/.turnend-blocks rc=0
+  fm_lock_acquire_wait "$file.lock" 1 || return 1
+  { fm_watcher_healthy "$@" && rm -f "$file" 2>/dev/null; } || rc=1
+  fm_lock_release "$file.lock"
+  return "$rc"
+}
+
 # fm_agy_repair_budget_reset_if_armed <state-dir> <seq> <arm-output-file>
 # Clear the agy repair budget when a buffered arm output records a verified
 # watcher and no charge landed since <seq>, captured before that arm launched.

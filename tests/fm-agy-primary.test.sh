@@ -722,6 +722,34 @@ test_watch_arm_resets_repair_budget_where_it_verifies_the_watcher() {
   pass "fm-watch-arm: verifying a live watcher resets the agy repair budget"
 }
 
+test_watch_arm_never_reports_a_watcher_lost_before_its_locked_verification() {
+  local dir watcher holder arm i
+  dir=$(make_primary_dir "$TMP_ROOT/arm-verify-lock")
+  for i in "$ROOT"/bin/*; do ln -sfn "$i" "$dir/bin/${i##*/}"; done
+  rm -f "$dir/bin/fm-watch.sh"
+  : > "$dir/state/task1.meta"
+  printf '3\n' > "$dir/state/.turnend-blocks"
+  sleep 60 &
+  watcher=$!
+  make_healthy_watcher "$dir" "$watcher"
+  FM_HOME="$dir" bash -c '. "$1/bin/fm-wake-lib.sh"
+    fm_lock_acquire_wait "$1/state/.turnend-blocks.lock" || exit 1
+    : > "$1/state/budget-held"
+    while [ ! -e "$1/state/budget-release" ]; do sleep 0.1; done
+    fm_lock_release "$1/state/.turnend-blocks.lock"' _ "$dir" &
+  holder=$!
+  for i in $(seq 1 100); do [ ! -e "$dir/state/budget-held" ] || break; sleep 0.1; done
+  FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" "$dir/bin/fm-watch-arm.sh" > "$dir/arm.out" 2>&1 &
+  arm=$!
+  sleep 3
+  kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
+  : > "$dir/state/budget-release"
+  wait "$holder" "$arm" 2>/dev/null
+  assert_not_contains "$(cat "$dir/arm.out")" "watcher: attached" "a watcher lost before its locked verification must not be reported"
+  assert_equals "3" "$(cat "$dir/state/.turnend-blocks")" "an unverified watcher must leave the budget spent"
+  pass "fm-watch-arm: reports a watcher only from its locked verification"
+}
+
 test_agy_repair_budget_reset_preserves_newer_charges() {
   local dir
   dir=$(make_primary_dir "$TMP_ROOT/budget-stale-reset")
@@ -935,6 +963,7 @@ fm_test_run_cases \
   test_turnend_guard_agy_running_recovery_resets_repair_budget \
   test_turnend_guard_agy_dead_verified_watcher_resets_repair_budget \
   test_watch_arm_resets_repair_budget_where_it_verifies_the_watcher \
+  test_watch_arm_never_reports_a_watcher_lost_before_its_locked_verification \
   test_agy_repair_budget_reset_preserves_newer_charges \
   test_agy_repair_budget_holds_under_concurrent_charges \
   test_session_lock_agy_delegate_requires_secret_and_opt_in \

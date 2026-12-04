@@ -612,7 +612,7 @@ By default, `bin/fm-turnend-guard-agy.sh` parks the Stop hook on a tracked child
 When a home opts in with `config/agy-async` (see [`docs/configuration.md`](configuration.md#harness-restrictions-and-credentials)), `bin/fm-turnend-guard-agy.sh` returns promptly by handing watcher ownership to `bin/fm-agy-rewake.sh`, which delivers actionable wakes back into the same conversation through Antigravity's local agent API.
 Because only tool commands receive the API credentials, channel registration requires one tool command in the lock-owning conversation, stored under `state/` with mode 0600.
 Arm-failure notices share the park's bounded repair budget across rewaker restarts, and a successful handoff to the rewaker does not reset it; a verified healthy watcher does, including one verified while the arm is still running.
-`bin/fm-watch-arm.sh` itself resets it at the point where it verifies a started or attached watcher.
+`bin/fm-watch-arm.sh` verifies a healthy watcher and resets the budget in one locked step, and does not report that watcher as healthy when the step fails.
 Resets that observe live state evaluate it while holding the budget lock that charges use.
 A reset driven by buffered arm output (a `watcher: started` or `watcher: attached` line, or an actionable close) applies only when no charge landed since that arm launched.
 The rewaker gives up `state/.agy-rewake.pid` before each send attempt so the handling turn's Stop hook starts the next cycle immediately on success.
