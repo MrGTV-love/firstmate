@@ -141,7 +141,7 @@ Such a session stands down from these surfaces:
 - The shared turn-end guard, which also skips the parent home's busy record, and the Cursor park.
 - The Claude Stop auto-arm, before it touches the state directory.
 - The Pi watcher and branch-supervision extensions, and the Pi turn-end extension's loaded marker and session-start delivery.
-- The omp watcher extension, and the omp turn-end extension's loaded marker, session-start delivery, and live-model record.
+- The omp watcher extension, except a local secondmate's task-session proof, and the omp turn-end extension's loaded marker, session-start delivery, and live-model record.
 - The OpenCode watcher arm.
 
 The [DSH primary launch boundary](sessionstart-nudge.md#dsh) clears all three variables.

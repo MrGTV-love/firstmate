@@ -116,7 +116,8 @@ takes its derived family; any other typed unknown-family id, including one
 under all, stays unknown.
 --author-groups remains a required declaration of exact author models, not an
 authority to remove or relabel derived groups. Named declarations must include the
-derived family; an all declaration must include every derived family. Additional
+derived family; an all declaration must include every derived family and every
+family owed by the group it covers. Additional
 typed named groups add constraints to that group; typed all families outside the
 derived ones form group declared:all, the one owner of those extra constraints. --covered-groups is a JSON list naming only
 the groups the reader actually read, or ["all"]; omitted, author-groups keys name
@@ -132,7 +133,8 @@ known reader family differs from EVERY ship family, provided every derived
 item of that group is absent evidence (no state database, no matching run or
 invocation, or an invocation with no model and no provider), the ship group
 has at least one derived family and every ship family, derived or typed, is
-known. A ship group with no derived family or with any unknown family gives
+known. A typed or FAIL-recorded unknown author other than that absent evidence
+owed in the group also removes the relief. A ship group with no derived family or with any unknown family gives
 the pipeline group no relief, so it keeps the two-reader rule. Unreadable,
 corrupt or schema-changed databases, a relative NM_HOME, conflicting
 provider/model families and recorded models of unknown family are evidence
@@ -1282,15 +1284,19 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     pipeline_relief = (derived.get("no-mistakes:unknown") and derived.get("ship") and "unknown" not in ship_families
                        and all(a.get("origin") == "absent" for a in derived["no-mistakes:unknown"]))
 
-    def unknown_need(group, later):
+    def relieved(group, authors):
+        return bool(group == "no-mistakes:unknown" and pipeline_relief
+                    and all(a["model"] == "unknown" for a in authors if a["family"] == "unknown"))
+
+    def unknown_need(group, authors, later):
         two = f"{later}exact-head PASS reads of {'that' if later else 'this'} group from two different known reader families"
-        if group == "no-mistakes:unknown" and pipeline_relief:
+        if relieved(group, authors):
             return (f"model family unknown needs one {later}exact-head PASS of {'that' if later else 'this'} group from a known reader family "
                     f"outside every ship family ({','.join(sorted(ship_families))}), or {two}; obtain the reads one of those rules needs")
         return f"model family unknown needs {two}; obtain reads until both families count"
 
-    def unknown_reader_placeholder(group):
-        return "OUTSIDE_SHIP_FAMILY_MODEL" if group == "no-mistakes:unknown" and pipeline_relief else "SECOND_KNOWN_FAMILY_MODEL"
+    def unknown_reader_placeholder(group, authors):
+        return "OUTSIDE_SHIP_FAMILY_MODEL" if relieved(group, authors) else "SECOND_KNOWN_FAMILY_MODEL"
 
     def fail_scope(failed):
         named = failed.get("covered_groups", list(failed["author_groups"]))
@@ -1305,14 +1311,14 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             if not name.startswith("no-mistakes:"):
                 scope.setdefault(name, groups.get(name) or declared(name, recorded))
                 continue
-            read = {a["model"] for a in recorded}
-            for group, models in pipeline.items():
-                if read & models:
+            for author in recorded:
+                current = ([name] if author["model"] in pipeline.get(name, ()) else
+                           [group for group, models in pipeline.items() if author["model"] in models])
+                for group in current:
                     scope.setdefault(group, list(groups[group]))
-            unlocated = [a for a in recorded if a["model"] not in set().union(*pipeline.values())]
-            if unlocated:
-                owed = scope.setdefault(name, list(groups.get(name, [])))
-                owed.extend(a for a in declared(name, unlocated) if a not in owed)
+                if not current:
+                    owed = scope.setdefault(name, list(groups.get(name, [])))
+                    owed.extend(a for a in declared(name, [author]) if a not in owed)
         return scope
 
     relief_used = []
@@ -1339,7 +1345,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             reader = reader_family_of(row)
             # An 'all' read is usable only when its typed evidence includes every
             # derived family; the old OpenAI-only declaration cannot hide Claude.
-            required = derived_families if "all" in row["author_groups"] else families
+            required = derived_families | families if "all" in row["author_groups"] else families
             if (group in named or "all" in named) and required <= declared_families and reader != "unknown":
                 readers.add(reader)
                 if row.get("source") != "no-mistakes":
@@ -1348,13 +1354,13 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         # other unknown groups retain the two-reader guarantee; only a derived
         # unknown pipeline group whose ship families are all known may use
         # builder-independent single coverage.
-        pipeline_read = group == "no-mistakes:unknown" and pipeline_relief and external_readers - ship_families
+        pipeline_read = relieved(group, authors) and external_readers - ship_families
         if "unknown" in families and pipeline_read and len(readers) < 2:
             relief_used.append(group)
         missing = sorted(f for f in families if (len(readers) < 2 and not pipeline_read
                                                  if f == "unknown" else not readers - {f}))
         if "unknown" in missing:
-            unknown_outside[group] = readers or (ship_families if group == "no-mistakes:unknown" and pipeline_relief else set())
+            unknown_outside[group] = readers or (ship_families if relieved(group, authors) else set())
         return missing
 
     nm_pass = None
@@ -1409,7 +1415,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             reason = (f"verdict is FAIL at {'live head ' + head if failed_head == head else failed_head} (reader {failed['reader_model']}, report {failed['report']}); "
                       f"no later exact-head PASS covers group {group}, family {','.join(missing)}, that this FAIL read; ")
             if "unknown" in missing:
-                raise VerificationError(f"{reason}{unknown_need(group, 'later ')}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group), [group], {**groups, group: authors})}; or {captain_help}")
+                raise VerificationError(f"{reason}{unknown_need(group, authors, 'later ')}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group, authors), [group], {**groups, group: authors})}; or {captain_help}")
             raise VerificationError(f"{reason}record later exact-head PASS reads of that group from readers outside each of its families with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], {**groups, group: authors})}; or {captain_help}")
     if at_word:
         return "captain-word", with_facts(word)
@@ -1435,7 +1441,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             continue
         reason = f"model family unknown for newest reader {ext_review['reader_model']}; " if unknown_reader else ""
         if "unknown" in missing:
-            raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; {unknown_need(group, '')}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group), [group], groups)}; or repair the author evidence so every author model has a known family, or {captain_help}")
+            raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; {unknown_need(group, authors, '')}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group, authors), [group], groups)}; or repair the author evidence so every author model has a known family, or {captain_help}")
         raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then record it with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], groups)}")
     if nm_pass is not None and not ext_covered:
         primary = nm_pass

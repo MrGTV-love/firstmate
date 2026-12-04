@@ -292,8 +292,70 @@ PY
   pass "fm-review-record: a FAIL follows its pipeline authors across a family reclassification without being dropped"
 }
 
+make_pipeline_db() {  # <nm_dir> <worktree> <model|provider>...
+  mkdir -p "$1"
+  python3 - "$1/state.sqlite" "$2" "$URL" "${@:3}" <<'PY'
+import sqlite3, sys
+db_path, wt, pr = sys.argv[1:4]
+db = sqlite3.connect(db_path)
+db.executescript("""
+CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT);
+CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, pr_url TEXT);
+CREATE TABLE agent_invocations (run_id TEXT, agent TEXT, model TEXT, model_provider TEXT);
+""")
+db.execute("INSERT INTO repos VALUES ('repo1', ?)", (wt,))
+db.execute("INSERT INTO runs VALUES ('r1', 'repo1', 'fm/fixture', ?)", (pr,))
+for spec in sys.argv[4:]:
+    name, provider = spec.split("|")
+    db.execute("INSERT INTO agent_invocations VALUES ('r1', 'omp', ?, ?)", (name, provider))
+db.commit()
+PY
+}
+
+test_unlocated_fail_author_gets_no_absent_author_relief() {
+  local case_dir out rc covered reads
+  reads='{"ship":["claude-opus-5-5"],"no-mistakes:unknown":["unknown"],"no-mistakes:zhipu":["glm-5.4"]}'
+  for covered in '["no-mistakes:unknown"]' '["all"]'; do
+    case_dir=$(make_case "relief-$(printf '%s' "$covered" | tr -cd '[:lower:]')" claude-opus-5-5)
+    make_pipeline_db "$case_dir/nm" "$case_dir/wt" 'glm-5.4|' '|'
+    record_review "$case_dir" "$HEAD1" FAIL gpt-5 \
+      '{"ship":["claude-opus-5-5"],"no-mistakes:unknown":["glm-5.4","mystery-9"]}' \
+      --covered-groups "$covered" >/dev/null || fail "record FAIL covering $covered"
+    record_review "$case_dir" "$HEAD1" PASS gpt-5 "$reads" >/dev/null || fail "record single outside-ship PASS"
+    rc=0; out=$(NM_HOME="$case_dir/nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" \
+      --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+    expect_code 1 "$rc" "one reader must not clear an unlocated unknown FAIL author ($covered): $out"
+    "$JQ_BIN" -e '.error.message | contains("verdict is FAIL") and contains("two different known reader families") and (contains("outside every ship family") | not)' \
+      <<<"$out" >/dev/null || fail "FAIL must owe two reader families: $out"
+    record_review "$case_dir" "$HEAD1" PASS gemini-3 "$reads" >/dev/null || fail "record second reader PASS"
+    rc=0; out=$(NM_HOME="$case_dir/nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" \
+      --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+    expect_code 0 "$rc" "two reader families must clear the FAIL ($covered): $out"
+  done
+  pass "fm-review-record: a FAIL's unlocated unknown author never takes absent-author relief"
+}
+
+test_fail_stays_on_its_group_while_the_alias_remains_there() {
+  local case_dir out rc
+  case_dir=$(make_case shared-alias claude-opus-5-5)
+  make_pipeline_db "$case_dir/nm" "$case_dir/wt" 'mystery-12|openai' 'mystery-12|google'
+  record_review "$case_dir" "$HEAD1" PASS gpt-5 \
+    '{"ship":["claude-opus-5-5"],"no-mistakes:google":["mystery-12"]}' >/dev/null || fail "record google-group PASS"
+  record_review "$case_dir" "$HEAD1" FAIL gemini-3 \
+    '{"ship":["claude-opus-5-5"],"no-mistakes:openai":["mystery-12"]}' \
+    --covered-groups '["no-mistakes:openai"]' >/dev/null || fail "record openai-group FAIL"
+  record_review "$case_dir" "$HEAD1" PASS gemini-3 \
+    '{"no-mistakes:openai":["mystery-12"]}' >/dev/null || fail "record openai-group PASS"
+  rc=0; out=$(NM_HOME="$case_dir/nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" \
+    --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+  expect_code 0 "$rc" "clearing the named group must clear the FAIL: $out"
+  pass "fm-review-record: a FAIL stays on the group it read while its model remains there"
+}
+
 fm_test_run_cases \
   test_reclassified_pipeline_group_fail_clears_under_current_name \
+  test_unlocated_fail_author_gets_no_absent_author_relief \
+  test_fail_stays_on_its_group_while_the_alias_remains_there \
   test_zhipu_glm_reader_covers_cross_family_and_blocks_self_review \
   test_zhipu_provider_resolution_in_pipeline_and_certified_runs \
   -- "$@"
