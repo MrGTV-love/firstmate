@@ -117,6 +117,8 @@ The mid-turn pull warning in `bin/fm-guard.sh` shares that health check, as desc
 ### Primary scope
 
 The guard first calls the shared primary scope.
+A pane that `FM_TASK_ID` marks as a task worker is never in scope, even in a marked secondmate home or a plain checkout.
+This guard also exits on that marker before it arms its parent-home busy-record writer, so a worker's Stop never writes the parent's busy state.
 A secondmate home runs its own primary Firstmate session, so a genuine `.fm-secondmate-home` marker includes it whether the home is a linked worktree or plain clone.
 The marker must meet both of these conditions:
 
