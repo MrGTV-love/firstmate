@@ -82,7 +82,8 @@ Pipeline starts:
     AND ci_ready_at IS NULL AND awaiting_agent_since IS NULL. Each run's open
     step is its highest-ordered step_results row in running or fixing; an
     unreadable step table reads no run as idle. Notices go to stderr.
-  - Admission is by measured memory, never by load average. The first waiter is
+  - Admission is by measured memory, never by load average. The first waiter
+    (or a counted run's launch-gate resumption behind it, see Launch gate) is
     admitted when the projection fits the budget, available memory plus the
     resident memory the counted runs hold (never capped), or when no other run
     is counted (a one-start minimum). When the root home sets
@@ -1647,7 +1648,7 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
 def decide(running: dict, counted: dict, cores: int, priority: str, fresh: bool = False,
            directory: Optional[str] = None, self_run: Optional[str] = None,
            waiting: frozenset = frozenset()) -> Tuple[bool, str]:
-    """(admit, one-line reason) for the first waiter: one census of the host, its runs, attempts and pending starts.
+    """(admit, one-line reason) for the waiter being decided: one census of the host, its runs, attempts and pending starts.
 
     Taken under the start lock (Main 1812 A). Every reader returns a proof or unknown (Main
     1759); a process fact that is unknown keeps its attempt held (charged only
