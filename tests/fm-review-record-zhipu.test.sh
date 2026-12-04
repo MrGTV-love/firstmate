@@ -350,9 +350,11 @@ test_fail_keeps_every_recorded_author_owed() {
     record_review "$case_dir" "$HEAD1" PASS gpt-5 '{"ship":["claude-opus-5-5"]}' >/dev/null || fail "record narrow PASS"
     rc=0; out=$(run_verify "$case_dir" "$HEAD1" --review-only --json) || rc=$?
     expect_code 1 "$rc" "a PASS omitting a recorded FAIL author must not clear it ($name): $out"
+    # shellcheck disable=SC2016 # jq, not the shell, expands $group.
     "$JQ_BIN" -e --arg group "$group" '.error.message | contains("verdict is FAIL") and contains("group " + $group + ", family ") and contains("unknown")' \
       <<<"$out" >/dev/null || fail "recorded FAIL author must stay owed in $group: $out"
     for out in gpt-5 gemini-3; do
+      # shellcheck disable=SC2016 # jq, not the shell, expands $group.
       record_review "$case_dir" "$HEAD1" PASS "$out" \
         "$(printf '%s' "$authors" | "$JQ_BIN" -c --arg group "$group" '{ship: ["claude-opus-5-5"]} + {($group): [.[][]]}')" >/dev/null \
         || fail "record full PASS"
