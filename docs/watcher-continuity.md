@@ -19,7 +19,7 @@ In this document, an arm is one run of `bin/fm-watch-arm.sh`, which starts a wat
 
 ## Ownership
 
-On Pi, omp, OpenCode, Cursor, and Claude primaries, one component owns re-arming the watcher.
+On Pi, omp, OpenCode, Cursor, Antigravity (`agy`), and Claude primaries, one component owns re-arming the watcher.
 Codex and Grok keep their own protocols; see [Manual recovery and other harnesses](#manual-recovery-and-other-harnesses).
 
 | Harness | Re-arm owner |
@@ -28,6 +28,7 @@ Codex and Grok keep their own protocols; see [Manual recovery and other harnesse
 | omp | `.omp/extensions/fm-primary-omp-watch.ts` |
 | OpenCode | `.opencode/plugins/fm-primary-watch-arm.js` |
 | Cursor | `.cursor/hooks.json` `stop` hook (`bin/fm-turnend-guard-cursor.sh`) |
+| Antigravity (`agy`) | `.agents/hooks.json` `Stop` hook (`bin/fm-turnend-guard-agy.sh`); see [Antigravity park](turnend-guard.md#antigravity-park) |
 | Claude | `.claude/settings.json` Stop `asyncRewake` hook (`bin/fm-claude-stop-autoarm.sh`) |
 
 On a non-Pi primary, a home that runs the supervision host also changes what the owner runs; see [Supervision host](#supervision-host).
@@ -340,11 +341,18 @@ If an announced episode has durable rows, a non-successor start opens a fresh pe
 A handling successor skips this reopening transition and preserves the outstanding generation.
 A Codex foreground checkpoint also skips the announced-episode reopen transition, so an already-announced generation stays announced while the checkpoint continues its bounded supervision.
 Its ordinary arm check still announces a never-announced generation, including one made pending by a durable queue append during the checkpoint.
+A durable append opens a recovery generation immediately, so the recovery step lets `procevent_claim_locked` and `memory_health_claim_locked` look at the queue before it announces, and a producer that appends after its own presentation step has already run - the detached memory probe is that case - has its row presented by name.
+One wake names every row those two claim, so a queued process-event result and a memory alarm are presented together.
+That look and the wake output it leads to, named or generic recovery, share one wake-queue lock hold, so no row can commit between them.
+A delivered presentation, named or generic, marks a still-pending downtime generation announced before releasing that lock, and leaves an acknowledged one acknowledged.
+The signal scan never runs inside that hold: it runs before the lock and again after the release, so a status change that lands during the presentation is queued as new work behind the delivered wake.
+A row the look does not claim is still announced as recovery, and a row appended after that output is left for a later pass.
 
 ### Generation reuse
 
 An ordinary watcher close attempts to publish downtime, and every durable queue append publishes it.
 A watcher closing after it successfully resurfaced recovery preserves the existing marker instead, whether it discovered recovery at startup or during a poll.
+Every delivered queue presentation, named or generic, counts as resurfacing recovery, including one for an episode a queue append opened after the watcher armed.
 An acknowledgement completed after output but before EXIT cleanup remains retired; cleanup does not mint a replacement episode for that already-delivered recovery.
 If EXIT cleanup cannot acquire the downtime-marker lock within its bound, it retains the stale singleton for the next arm to publish the missing downtime before clearing that lock (see [Grace, beacon, and stop signals](#grace-beacon-and-stop-signals)).
 A downtime republication of a pending episode reuses its generation.
@@ -657,6 +665,7 @@ Its measured limit and calibration evidence are recorded beside the assertions r
 
 - The once-per-generation announcement bound with the real Pi extension against a refused handling handshake.
 - A handling successor that must surface a real crew event instead of going blind.
+- A watcher resuming at the recovery step that presents its queued result by name instead of announcing generic recovery for it.
 
 `tests/fm-watch-triage-waits.test.sh` proves an unbounded pane capture stops refreshing the beacon, and TERM stops that watcher while still releasing its lock and recording an acknowledgeable stop.
 It also exercises a single TERM with a live foreign downtime-marker lock holder, retained stale singleton and subsequent arm-style recovery, including decimal `08` and zero `00` cleanup bounds.
@@ -728,6 +737,7 @@ The other harnesses rely on these mechanisms:
 
 - Claude depends on the Stop `asyncRewake` rewake.
 - Cursor depends on its awaited stop-hook park.
+- Antigravity depends on its awaited Stop-hook park, or on the opt-in rewaker under [Antigravity park](turnend-guard.md#antigravity-park).
 - Grok retains native background-completion notifications.
 - Codex retains bounded foreground checkpoints.
 

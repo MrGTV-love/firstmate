@@ -1,4 +1,4 @@
-# Verification: the agy (Antigravity CLI) crewmate/scout adapter
+# Verification: the agy (Antigravity CLI) full harness adapter
 
 Active empirical facts for firstmate's agy adapter.
 The skill tree rooted at [`.agents/skills/harness-adapters/SKILL.md`](../../.agents/skills/harness-adapters/SKILL.md) owns the operating facts through [`references/harness/agy.md`](../../.agents/skills/harness-adapters/references/harness/agy.md); this record owns how they were established and what is still unproven.
@@ -11,6 +11,7 @@ The skill tree rooted at [`.agents/skills/harness-adapters/SKILL.md`](../../.age
 | Verified | 2026-09-10 |
 | Binary | `/home/andpod/.local/bin/agy`, an ELF 64-bit Go-compiled single executable |
 | Platform | Linux x64 (Arch, kernel 7.2.3) |
+| macOS process name | `agy 1.5.20` on macOS arm64 (2026-12-02): `/opt/homebrew/bin/agy` launches a process that `ps -axo pid,comm` reports as `antigravity`; nothing else in this record was re-verified on macOS |
 | Backend | Herdr, in an isolated non-`default` lab session (`fm-lab-firstmate-agy-ad-*` via `bin/fm-herdr-lab.sh`); the live `default` session was unchanged throughout |
 
 Every command below ran inside the disposable firstmate task worktree or the named Herdr lab session.
@@ -26,9 +27,9 @@ $ agy --version
 A live TUI's `/proc/<pid>/environ` carries no `AGY_*` or `ANTIGRAVITY_*` variable.
 It does carry `AGENT=1` and `CLAUDECODE=1`, both inherited from the launching environment, so neither is an agy identity and neither is promoted to a marker.
 Herdr's `pane process-info` for the same pane reports the foreground process as `name=agy` with `argv=["agy", ...]`, and `ps -o comm=` reports `agy`.
-`bin/fm-harness.sh` therefore matches that anchored process name, and the spawn clears `CLAUDECODE`, `PI_CODING_AGENT`, `GROK_AGENT`, and `FM_PI_HARNESS` at the launch boundary.
-The matcher also accepts the exact name `antigravity`, which the Homebrew wrapper of agy 1.5.20 launches; that observation arrived with the upstream fix and is not part of the 1.2.0 run above, and `tests/fm-upstream-port-batch-b.test.sh` pins it.
-`tests/fm-agy-harness.test.sh` pins the anchored `agy` match, the rejection of unrelated names containing the fragment, and that an inherited `CLAUDECODE` never outranks a real `agy` ancestor once the spawn clears it.
+On macOS, agy 1.5.20 installed through Homebrew runs as a process that `ps -axo pid,comm` reports as `antigravity`.
+`bin/fm-harness.sh` matches the anchored process names `agy` and `antigravity`, and the spawn clears `CLAUDECODE`, `PI_CODING_AGENT`, `GROK_AGENT`, and `FM_PI_HARNESS` at the launch boundary.
+`tests/fm-agy-harness.test.sh` and `tests/fm-upstream-port-batch-b.test.sh` pin the anchored matches, the rejection of unrelated names containing the fragments, and that an inherited `CLAUDECODE` never outranks a real `agy` ancestor once the spawn clears it.
 
 ## Launch: positional prompt-interactive with auto-submit
 
@@ -114,6 +115,28 @@ No busy phase without the status row was observed live; every captured mid-turn 
 The signature is hardcoded with no environment override, so a stray variable can never change worker-state classification.
 Herdr's own registry agreed throughout: `agent get` reported `agent_status=working` mid-turn and `idle` after, so on Herdr the native verdict carries busy with no new code.
 
+## Orca startup and busy reads
+
+For agy on Orca, the readiness gate and the busy classifier read the rendered frame.
+Orca's accumulated output stream can omit the pinned footer, and a screen request with `source=screen-unavailable` cannot establish readiness or busy state.
+On 2026-12-02, a live capture comparison on macOS with Orca 1.4.286 and agy 1.5.22 showed `esc to cancel` on the rendered screen during a busy turn and `? for shortcuts` when idle.
+Neither footer was present in the corresponding accumulated output.
+
+```sh
+orca terminal read --terminal "$terminal" --screen --json
+orca terminal read --terminal "$terminal" --limit 2000 --json
+```
+
+The first command returned `result.terminal.source=screen` with the footer in `result.terminal.tail`.
+The second returned `result.terminal.source=stream` with no footer and `truncated=false`.
+The portable regression runs the real `bin/fm-spawn.sh` with a fake Orca CLI and passes the stream to `fm_busy_classify` as the supervisor does.
+It verifies that a footer present only in the rendered frame confirms startup and classifies busy, and that a fallback stream carrying a busy footer is refused by both paths.
+
+```text
+$ bash tests/fm-spawn-orca-worktree.test.sh
+ok - agy on Orca: spawn and busy classification require a rendered screen
+```
+
 ## Interrupt and exit
 
 A single `Escape` sent mid-turn through `herdr pane send-keys` cancelled it and printed this row, with the composer back at idle and no repolluted text:
@@ -134,7 +157,7 @@ $ herdr agent get w2:p1 --session fm-lab-firstmate-agy-ad-1599574-8823
 
 Herdr tracks agy natively (`antigravity-cli` integration, detected as `agent=agy`), so `fm_backend_herdr_pane_agent_state` returns `live` for every registered agy status and no exit-detection hardening was needed.
 The tmux adapter classifies the anchored process names `agy` and `antigravity` as `agent` through the shared name vocabulary in `bin/fm-agent-process-lib.sh`, the muse/omp precedent for short bare-word names.
-agy stays out of the session-lock name vocabulary in `bin/fm-session-lock-lib.sh`, where the other crewmate-only adapters are also absent.
+agy is included in the session-lock name vocabulary in `bin/fm-session-lock-lib.sh` (`FM_HARNESS_RE` and `FM_HARNESS_NAMES`), recognizing an agy ancestor process as a verified session-lock holder.
 
 ## Composer: proven empty only under a live agy identity
 
@@ -158,12 +181,46 @@ Same-copy relaunch held: `bin/fm-control.sh relaunch --note` replaced the worker
 Exit held: `bin/fm-control.sh exit` stopped the worker, the registry returned `agent_not_found`, and the pane remained a lone shell in the worktree with all work intact.
 No automatic quota failover was exercised or claimed; every handoff above was an explicit supervised relaunch.
 
+## Primary and secondmate integration
+
+Primary and persistent secondmate execution is verified through native `.agents/hooks.json` integration.
+Session-open digest injection is implemented by `bin/fm-sessionstart-agy.sh` on the `SessionStart` event.
+PreToolUse enforces watcher-command safety through `bin/fm-arm-pretool-check.sh --agy`.
+In primary and secondmate homes, watcher commands are classified by the shared arm-command policy.
+See the [Antigravity supervision protocol](../supervision-protocols/agy.md) for the Stop-hook handoff.
+Session lock verification recognizes `agy` process ancestry via `bin/fm-session-lock-lib.sh`.
+
+## Captain input during the synchronous park
+
+On agy 1.5.23 on macOS in the default blocking mode, a message typed while the Stop hook was parked stayed queued or at `Sending to agent...` for several minutes, including after alt+m, and the same park owner stayed in place.
+Pressing Esc returned the text to the composer, Enter then delivered it, and a new park started.
+With `config/agy-async`, the composer accepted typing while supervision waited.
+
+## Interactive background supervision
+
+On 2026-11-30, `agy --version` printed `1.5.20` on macOS.
+In tmux, `agy --dangerously-skip-permissions` ran against a throwaway home opted in with `config/agy-async`, one registered custom check, and an empty fleet.
+Running `bin/fm-agy-rewake.sh register` in the registration turn enabled the wake channel, and the CLI returned to the `? for shortcuts` idle footer with the watcher still running.
+A new message received a reply in 4 seconds.
+A custom-check event woke the conversation, which ran `bin/fm-wake-drain.sh` and its generated acknowledgement before the next background cycle started.
+Closing agy stopped the rewaker and its watcher arm.
+A separate direct `agy agentapi send-message` probe without the tool-provided credential returned `rpc error: code = Unauthenticated desc = unauthenticated: missing CSRF token`.
+
+Refresh both the default synchronous park and the opt-in interactive background path with this prompt-submitting guard:
+
+```sh
+FM_AGY_PRIMARY_LIVE_E2E=1 bin/fm-test-run.sh tests/fm-agy-primary-live-e2e.test.sh
+```
+
+When agy requires its signed-in user home, also set `FM_AGY_LIVE_USE_LOGIN_HOME=1`.
+The guard supplies workspace trust through session-only settings and runs the Firstmate hooks in temporary project homes.
+On macOS with agy 1.5.20, running the guard with that option printed `ok - agy 1.5.20 live: background supervision leaves the composer idle, accepts typing, and delivers a watcher wake`.
+
 ## What is still unproven
 
 The unauthenticated failure mode was never observed; this host's agy runs signed in, so any auth prompt is a fail-loud credential blocker, not a handled dialog.
 No slash-skill invocation form was verified, so skill invocation stays natural language.
 `--continue` and `--conversation` resume were never exercised; recovery uses deterministic relaunch from the brief on disk.
-No primary or secondmate behavior was built or tested, and none is claimed.
 tmux has no agy identity probe (its probe answers only for pi), so an agy pane on tmux still reads `unknown` and `exit` and `relaunch` refuse there; that gap was not exercised and is not claimed closed.
 
 ## Refreshing this record

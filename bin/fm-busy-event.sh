@@ -104,45 +104,15 @@ REC=$(fm_busy_record_path "$STATE" "$ID")
 GEN_FILE=$(fm_busy_gen_path "$STATE" "$ID")
 LOCK="$REC.lock"
 
-# Portable mtime in epoch seconds. macOS (BSD) stat uses `-f <fmt>`; Linux (GNU)
-# stat uses `-c <fmt>`. Do NOT collapse this into `stat -f <fmt> ... || stat -c
-# <fmt> ...`: on GNU `-f` is *filesystem* stat, so it reads the format string as
-# a path, reports that on stderr, prints a partial filesystem dump ("  File:
-# ...") on stdout, and still exits 0 - the fallback never runs and the caller
-# gets a non-numeric token. Detect the platform once and pick the right form,
-# exactly as bin/fm-watch.sh does.
-if [ "$(uname)" = Darwin ]; then
-  lock_mtime() { /usr/bin/stat -f %m "$1" 2>/dev/null; }
-else
-  lock_mtime() { stat -c %Y "$1" 2>/dev/null; }
-fi
-
 # Serialize writers. The lock protects seq advancement and the sidecar/record
-# pair; a holder that died mid-write is broken after FM_BUSY_LOCK_STALE_SECS.
+# pair; it is broken only when its recorded owner process is proven dead.
 lock_acquire() {
-  local tries=0 now mtime age
-  while ! mkdir "$LOCK" 2>/dev/null; do
-    tries=$((tries + 1))
-    if [ "$tries" -ge 40 ]; then
-      now=$(date +%s)
-      mtime=$(lock_mtime "$LOCK" || true)
-      # Anything unreadable or non-numeric reads as "just created", so an
-      # unforeseen stat surprise degrades to a lock-timeout refusal instead of
-      # aborting the writer - and its caller, fm-teardown.sh - under `set -u`.
-      case "$mtime" in ''|*[!0-9]*) mtime=$now ;; esac
-      age=$((now - mtime))
-      if [ "$age" -ge "${FM_BUSY_LOCK_STALE_SECS:-5}" ]; then
-        rmdir "$LOCK" 2>/dev/null || rm -rf "$LOCK" 2>/dev/null || true
-        mkdir "$LOCK" 2>/dev/null && break
-      fi
-      echo "error: busy-state lock timeout for $ID" >&2
-      return 1
-    fi
-    sleep 0.05
-  done
-  return 0
+  fm_busy_lock_acquire "$LOCK" && return 0
+  fm_busy_lock_break_dead "$LOCK" && fm_busy_lock_acquire "$LOCK" && return 0
+  echo "error: busy-state lock timeout for $ID ($LOCK)" >&2
+  return 1
 }
-lock_release() { rmdir "$LOCK" 2>/dev/null || true; }
+lock_release() { fm_busy_lock_release "$LOCK"; }
 
 write_record() {  # <gen> <seq>
   local tmp

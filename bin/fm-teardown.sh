@@ -2198,7 +2198,7 @@ remote_secondmate_teardown() {
   rm -f -- "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
     "$(fm_wake_signal_seen_path "$STATE" "$STATE/$ID.turn-ended")" \
     "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID" \
-    "$STATE/$ID.control-exit" "$STATE/.session-end-relaunch-$ID" "$STATE/.session-end-handled-$ID" \
+    "$STATE/$ID.control-exit" "$STATE/$ID.janitor-exit" "$STATE/.session-end-relaunch-$ID" "$STATE/.session-end-handled-$ID" \
     "$STATE/.session-launch-refused-$ID" "$STATE/.$ID.wait-identity"
   printf 'teardown %s complete (remote %s:%s)\n' "$ID" "$remote_host" "$remote_home"
   return "$rc"
@@ -2689,7 +2689,7 @@ teardown_task_runtime_paths() {
     "$STATE/$ID.claude-settings.json" "$STATE/$ID.devin-config.json" "$STATE/$ID.dsh-session"
     "$STATE/.$ID.branch-outcome-index"
     "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID"
-    "$STATE/$ID.control-exit" "$STATE/.session-end-relaunch-$ID" "$STATE/.session-end-handled-$ID"
+    "$STATE/$ID.control-exit" "$STATE/$ID.janitor-exit" "$STATE/.session-end-relaunch-$ID" "$STATE/.session-end-handled-$ID"
     "$STATE/.session-launch-refused-$ID" "$STATE/.$ID.wait-identity")
 }
 
@@ -4827,14 +4827,15 @@ task_endpoint_shell_pid() {
         *$'\n'"$window"$'\n'*) ;;
         *) printf 'absent\n'; return 0 ;;
       esac
-      out=$(tmux list-panes -s -t "=$session" -F $'#{window_name}\t#{pane_id}\t#{pane_pid}' 2>/dev/null </dev/null) \
+      # A printable delimiter: tmux under LC_ALL=C rewrites a tab to '_'.
+      out=$(tmux list-panes -s -t "=$session" -F '#{window_name}|#{pane_id}|#{pane_pid}' 2>/dev/null </dev/null) \
         || { printf 'unreadable\n'; return 0; }
-      rows=$(printf '%s\n' "$out" | awk -F '\t' -v w="$window" 'NF == 3 && $1 == w')
+      rows=$(printf '%s\n' "$out" | awk -F '|' -v w="$window" 'NF == 3 && $1 == w')
       count=0
       [ -z "$rows" ] || count=$(printf '%s\n' "$rows" | wc -l | tr -d ' ')
       case "$count" in
         0) printf 'unreadable\n'; return 0 ;;
-        1) pid=${rows##*$'\t'} ;;
+        1) pid=${rows##*|} ;;
         *) printf 'ambiguous\n'; return 0 ;;
       esac
       ;;
