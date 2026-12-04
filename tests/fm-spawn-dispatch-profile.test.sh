@@ -2170,10 +2170,9 @@ test_worker_launch_delivers_role_scope() {
       content=$(cat "$brief")
       content=${content//'{TASK}'/brief for $id}
       content=${content//'{FIRSTMATE_SPEC}'/Exercise the spawn behavior under test.}
-      for token in '{DOD_CAPABILITY}' '{DOD_SUPPORTING_ITEMS}' '{DOD_HARD_GATES}' '{DOD_HONESTY_RULE}'; do
-        content=${content//"$token"/Filled for the test.}
-      done
+      for token in '{DOD_CAPABILITY}' '{DOD_SUPPORTING_ITEMS}' '{DOD_HARD_GATES}' '{DOD_HONESTY_RULE}'; do content=${content//"$token"/Filled for the test.}; done
       content=${content//'{DOD_MANDATORY_ITEMS}'/"$(fm_test_dod_item M1)"}
+      content=${content//'{PR_SIZE_BUDGET}'/500}
       content=${content//$'\n### Out of scope'/$'\n### Out of scope\nNone.'}
       printf '%s\n' "$content" > "$brief"
     fi

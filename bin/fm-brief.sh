@@ -17,7 +17,9 @@
 # charters still use a single `{TASK}` charter fill. Ship and scout briefs also
 # end with the task-specific `## Definition Of Done (task)` placeholders and the
 # fixed `## How You're Graded` section that bin/fm-dod-lib.sh owns and
-# bin/fm-spawn.sh refuses to leave unfilled. Firstmate may adjust other
+# bin/fm-spawn.sh refuses to leave unfilled; a ship's section also carries the
+# `PR size budget: {PR_SIZE_BUDGET} changed lines` line whose contract
+# fm_brief_pr_size_budget in bin/fm-dod-lib.sh owns. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
 # Jev privacy markers: to keep project- or customer-sensitive brief text out of
@@ -938,6 +940,7 @@ case "$MODE" in
 esac
 RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exit 1
 DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$BRIEF" "$RECONCILED_SOURCE_SHA256") || exit 1
+DOD_TASK=$(fm_task_dod_block ship)
 
 cat > "$BRIEF" <<EOF
 $DISPATCH_PROJECT
@@ -1003,10 +1006,11 @@ $DOD
 $DOD_TASK
 EOF
 append_brief_include
+SHIP_TOKENS="{PR_SIZE_BUDGET}, {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE}"
 if [ "$FORGE" = none ]; then
-  echo "scaffolded: $BRIEF (ship, mode=$MODE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders $SHIP_TOKENS)"
 elif [ "$FORGE" = gerrit ]; then
-  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE shape=$SHAPE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE shape=$SHAPE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders $SHIP_TOKENS)"
 else
-  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders $SHIP_TOKENS)"
 fi

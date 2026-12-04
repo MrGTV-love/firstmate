@@ -698,6 +698,31 @@ A held close, and a shared slot's claimant record retiring with one remaining re
 A dirty copy in an old folder is therefore still refused, before any return or lease release, and so is an unlanded one that the attended recorded-bundle exception in [`bin/fm-teardown.sh`](../bin/fm-teardown.sh)'s header does not cover.
 A lease an earlier teardown took by name on a same-named slot of the current pool is released with `treehouse return <path> --if-lease-holder <task>`, after the reservation and the held-copy record checks, and only for the current-pool slot that bears the recorded slot's name in its old folder, only when its holder is that task, no other task claims the slot, no process runs inside it, no copy is registered inside it, and no local task record names a copy in it; a lease left in place, or a listing that cannot be read, is reported with the command that releases it.
 
+### Pool copies a spawn skipped
+
+When `bin/fm-spawn.sh` takes a pool copy it cannot use for the task, it leases that copy in place to the holder `firstmate-skipped:<task>` and records it as one row in `data/<task>/skipped-copies.tsv` (path, reason, holder, epoch, and optional acquisition endpoint), because Treehouse resets a copy when its shell exits and would hand it out again.
+A copy that already carried another holder's lease is only recorded, under that holder, and Firstmate never releases it.
+A copy skipped because its HEAD is not an ancestor of the task's target (`not_fast_forward`) or is ahead of it (`head_not_target`) is skipped for the task's own target alone.
+When the spawn ends - it succeeds, fails or is interrupted - it releases each such copy with `treehouse return <copy> --if-lease-holder firstmate-skipped:<task> --if-lease-id <id> --if-head <head> --if-reset-ref <oid>`, never forced, and only when every proof holds at that moment.
+[`bin/fm-skipped-copy-lib.sh`](../bin/fm-skipped-copy-lib.sh) owns those proofs: the pool lists the copy once under exactly that holder and lease identity, nothing runs in it or holds a file of it open, it is clean, and its HEAD is an ancestor of, or equal to, `origin/<the branch a return resets it to>` as the repository last fetched it, so no commit exists only in the copy.
+A branch that exists only in the copy's own repository is not enough, and neither is a copy whose repository has no such remote-tracking ref.
+`data/<task>/skipped-copies-released.tsv` is a ledger of intents and results, so no lease is returned without a line that names it.
+Before a return the release appends a nine-field `intent` line (including lease identity and reset commit) and forces it to disk, re-proves the copy's current state, and when any check fails, nothing is returned.
+After a return that took effect it appends a `released` line and drops the row via a locked compare-and-swap on `skipped-copies.tsv`, and when it cannot, the row stays and the next run completes the audit.
+A return that did not take effect leaves its intent as the last line for that copy.
+The next run reads the pool and ends that intent as `recovered-released` when the pool proves the prior lease acquisition is gone, or `recovered-held` when the same holder still holds that acquisition, before it drops a row or tries again.
+A row is dropped only after the ledger and the directory that holds it have been forced to disk again, so a result line that an earlier run wrote and could not confirm is confirmed first, and the row stays when that fails.
+At the end of a spawn every other skipped copy, and any copy that fails a proof, stays leased and recorded.
+`bin/fm-teardown.sh` releases it only after its landed-work test, which this rule does not change, and the command below releases eligible target-only skips when every proof holds.
+
+A spawn that failed before this rule left its leases behind with no task record, so teardown refuses the task and nothing returned them.
+`bin/fm-release-skipped-copies.sh <task> [--record <skipped-copies.tsv>]` reads the record of the home it runs in, or the record named, and applies the same proofs to each `not_fast_forward` or `head_not_target` row.
+Both callers enforce the same eligibility gate: only `not_fast_forward` and `head_not_target` rows may be returned through [`bin/fm-skipped-copy-lib.sh`](../bin/fm-skipped-copy-lib.sh), while every other skip reason stays leased for `bin/fm-teardown.sh` or manual release.
+It needs no task record and no project, because each copy's own pool is found from the copy, and it never takes `--force`.
+It leaves a copy leased, with the reason on stderr, when its holder is not exactly `firstmate-skipped:<task>`, when the pool does not list its path, or when any proof fails; a copy the pool now lists as held by someone else, or as available, only has its row dropped.
+The exit status is 0 when every considered row was released or dropped, 1 when a row stays in the record, and 2 when the request or the record cannot be used.
+A rerun after a partial run releases only the remainder.
+
 ### Herdr homes and presentation
 
 `FM_HOME` determines Herdr's home label: the primary home uses `firstmate`, and a secondmate home marked by `.fm-secondmate-home` uses `2ndmate-<secondmate-id>`.
@@ -2274,6 +2299,7 @@ The verification-plan builder refuses a brief with no task Definition Of Done, b
 A brief that assigns an independent review names what is reviewed and the absolute path where its criteria are recorded; `crew-brief-authoring` owns writing one.
 `bin/fm-brief.sh --review-of <task-id>` on a scout brief writes that line with the absolute path of the named task's brief, and `--review-of none` writes `Reviewed task record: none` for work that has no task record; the scaffold refuses a task id whose brief is missing or empty, and a ship or secondmate brief refuses the flag because a review delivers a report, not a PR or a charter.
 A fresh spawn refuses a brief whose `Reviewed task record:` line is not an absolute path or `none`, disagrees with a second such line, or names a missing, unreadable, or empty file, as guard `spawn-brief-review-record`; a review brief written without the line is not checked, so it relies on the reviewer stopping and reporting the gap instead of grading.
+A fresh ship spawn of a brief with a task Definition Of Done refuses it, as guard `spawn-brief-pr-size-budget`, unless the section declares `PR size budget: <N> changed lines` within the 3000-line one-PR ceiling, optionally beside `Stacked slice: <k>/<n>` for one slice of a split; `fm_brief_pr_size_budget` in `bin/fm-dod-lib.sh` owns the syntax, and `bin/fm-prepush-check.sh --brief` measures the diff against it.
 This is an objective shape check only: it never claims the criteria are semantically adequate, and the independent grader still decides whether each item is true and complete.
 A promoted scout's original Definition of Done is scout-time context, labeled as such in the verification plan, and is not re-read as current ship mandatory criteria; a current ship brief still must satisfy the shape.
 A passing `mode=no-mistakes` run is completion evidence only when the supported `no-mistakes axi status` surface exposes the run's immutable verification-plan snapshot, the snapshot bytes still hash to its recorded `sha256`, the run head is the task's recorded forge `pr_head` or attributes to the copy's `HEAD` (equal to it, a descendant of it such as a pipeline fix commit, or carrying its tree), and the snapshot `source_path` is this task's durable `<data>/<task-id>/verification-plan.md` whose current bytes also hash to that same snapshot value.
