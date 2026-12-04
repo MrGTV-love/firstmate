@@ -7,6 +7,14 @@
 repos:
   - repo: local
     hooks:
+      - id: fm-committed-tree
+        name: nothing uncommitted beyond HEAD
+        entry: bash -c 'changes=$(git status --porcelain --untracked-files=normal) && [ -z "$changes" ] || { printf "%s\n" "$changes" "commit or remove these changes so the checks see only HEAD, then rerun" >&2; exit 1; }'
+        language: system
+        pass_filenames: false
+        always_run: true
+        fail_fast: true
+        stages: [pre-push]
       - id: fm-base-incorporated
         name: branch contains the current main tip
         # CI judges the PR merge into the target branch tip, so the checks below
