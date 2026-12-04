@@ -1,0 +1,52 @@
+## S1 quiet checkpoint reaches its deadline (home warmed past its first-run notices)
+  warm-up run 1 exit=0: check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+  warm-up run 2 exit=0: check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charl
+  warm-up run 3 exit=124: checkpoint: no actionable wake within 6s
+  lock=absent steal=absent downtime=pending:downtime:10357.1796418015.M08AEY
+checkpoint: no actionable wake within 6s
+## S2 one-second deadlines on the warmed home (15 runs)
+  quiet(124)=15/15 left-behind=0/15
+  lock=absent steal=absent downtime=announced:downtime:10357.1796418015.M08AEY
+## S2b one-second deadlines with a dead-pid stale lock preseeded (15 runs)
+  left-behind=0/15
+## S3 downtime lock held by a live foreign process past the default 2s cleanup bound
+  watcher alive: no after 2.2s; foreign holder alive: yes
+  lock=present pid=73372 steal=absent downtime=none
+  holder released; next checkpoint:
+  exit=0
+    check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-live.yn2DGT/lab.gZgTA3/state/.memory-baseline.json);
+  lock=absent steal=absent downtime=announced:downtime:73950.1796418117.8b9xU9
+## S4 cancel stop (INT, follow-up TERM 1s later) while the downtime lock stays busy 3s of a 5s bound
+  at +2s watcher alive=yes (follow-up TERM already sent)
+  lock=present pid=76926 steal=absent downtime=none
+  watcher exited 3.3s after stop
+  lock=absent steal=absent downtime=pending:downtime:76926.1796418122.bwX2BP
+  at +2s watcher alive=yes (follow-up TERM already sent)
+  lock=present pid=80912 steal=absent downtime=none
+  watcher exited 3.3s after stop
+  lock=absent steal=absent downtime=pending:downtime:80912.1796418125.ksbOaz
+  at +2s watcher alive=yes (follow-up TERM already sent)
+  lock=present pid=84796 steal=absent downtime=none
+  watcher exited 3.3s after stop
+  lock=absent steal=absent downtime=pending:downtime:85490.1796418129.cW6wX3
+## S4b deadline stop (INT, follow-up TERM 1s later) while the downtime lock stays busy ~3s past the 8s deadline (5s bound)
+  warm-up run 1 exit=0: check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+  warm-up run 2 exit=0: check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charl
+  warm-up run 3 exit=124: checkpoint: no actionable wake within 6s
+  ~9.5s: watcher alive=yes
+  lock=present pid=96903 steal=absent downtime=pending:downtime:89510.1796418130.hrIFk9
+  checkpoint exit=124 after 11.3s: checkpoint: no actionable wake within 8s
+  lock=absent steal=absent downtime=pending:downtime:89510.1796418130.hrIFk9
+## S5 declared startup failure (spilled wake cannot be replayed into an unwritable queue)
+  exit=1
+    /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M91CA4BFTF4BR6S08CM2APXA/bin/fm-wake-lib.sh: line 2900: /Users/charlesabrooker/tmp/fm-live.yn2DGT/lab.rKfliZ/state/.wake-queue: Is a directory
+    watcher: spilled wakes could not be replayed; retaining them and stale lock evidence
+  lock=present pid=50997 steal=absent downtime=announced:downtime:50997.1796418084.IQVmUg
+## S6 a second checkpoint must not release a running peer's lock
+  second exit=1
+    watcher: already running pid 51599
+    checkpoint: watcher is already running outside this foreground checkpoint
+  lock=present pid=51599 steal=absent downtime=pending:downtime:52103.1796418085.gkZ5Kk
+  first watcher pid=51599 alive=yes
+  after cancelling the first:
+  lock=absent steal=absent downtime=pending:downtime:52103.1796418085.gkZ5Kk

@@ -1,0 +1,21 @@
+== test_checkpoint_follows_an_unanswered_interrupt_with_terminate (base 24f2122c)
+not ok - the watcher was killed without its EXIT cleanup after its INT went unanswered
+rc=1
+== test_follow_up_terminate_leaves_cleanup_the_whole_bound (base 24f2122c)
+not ok - the watcher was killed before its bounded cleanup released its lock
+rc=1
+== test_stop_after_the_lock_claim_releases_the_lock (base 24f2122c)
+fm_test_wait_until: condition unmet (3, pid=56563)
+not ok - the stopped watcher did not exit
+rc=1
+== test_stop_at_the_cleanup_handover_releases_the_lock (base 24f2122c)
+fm_test_wait_until: condition unmet (3, pid=57200)
+not ok - the stopped watcher did not exit
+rc=1
+== test_stop_during_stale_lock_recovery_releases_both_locks (base 24f2122c)
+not ok - a watcher stopped during stale-lock recovery kept its lock
+rc=1
+== test_stop_during_watcher_startup_releases_the_lock (base 24f2122c)
+fm_test_wait_until: condition unmet (3, pid=58321)
+not ok - a watcher stopped during startup kept its lock
+rc=1
