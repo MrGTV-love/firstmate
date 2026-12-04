@@ -228,7 +228,7 @@ If the lock names a live pid in that ancestry, session start already ran in this
 Every ordinary transport path in both wrappers exits 0, including malformed state and adapter errors.
 The reason is that a Claude SessionStart exit 2 blocks session initialization.
 
-The run wrapper's internal `--pi-prerequisite` mode uses silent exit 3 only for an intentional gate or scope stand-down.
+The run wrapper's internal `--pi-prerequisite` mode uses silent exit 3 only for an intentional gate, non-supervisor, or scope stand-down.
 That exit lets Pi distinguish ineligibility from an eligible empty native result.
 It does not change any harness hook's exit contract.
 
