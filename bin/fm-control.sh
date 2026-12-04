@@ -724,11 +724,20 @@ ID=$RAW_ID
 # live lease (contract: bin/fm-lease-lib.sh; no-op in homes without leases).
 # shellcheck source=bin/fm-lease-lib.sh
 . "$SCRIPT_DIR/fm-lease-lib.sh"
+if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && ! fm_lease_guard_try_lock "$ID"; then
+  echo "error: task $ID lease command lock is busy; no lifecycle input was sent" >&2
+  exit 76
+fi
 fm_lease_guard "$ID" "lifecycle control (fm-control)"
 CONTROL_LOCK="$STATE/.control-$ID.lock"
 trap control_cleanup EXIT
-fm_lock_try_acquire "$CONTROL_LOCK" \
-  || die "another lifecycle action is already running for task $ID"
+if ! fm_lock_try_acquire "$CONTROL_LOCK"; then
+  if [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
+    echo "error: another lifecycle action is already running for task $ID" >&2
+    exit 76
+  fi
+  die "another lifecycle action is already running for task $ID"
+fi
 CONTROL_LOCK_HELD=1
 # do_exit runs in a command substitution. That subshell does not run this
 # EXIT trap, so the parent has to hold the path the trap removes. Set it
@@ -745,6 +754,29 @@ if [ ! -f "$META" ]; then
       ;;
   esac
   die "no task '$ID' in $STATE (fm-control resolves an exact task id only)"
+fi
+
+if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
+  fm_lease_forbid_branch "idle-session-janitor exit"
+  CONTROL_META_LOCK=$(fm_meta_lock_path "$META") || exit 1
+  if ! fm_lock_try_acquire "$CONTROL_META_LOCK"; then
+    CONTROL_META_LOCK=
+    echo "error: metadata could not be locked for task $ID" >&2
+    exit 76
+  fi
+  CONTROL_META_LOCK_HELD=1
+  # shellcheck source=bin/fm-idle-reap-lib.sh
+  . "$SCRIPT_DIR/fm-idle-reap-lib.sh"
+  janitor_cls_rc=0
+  set +e
+  FM_JANITOR_IGNORE_MEMO=1 fm_janitor_classify "$FM_HOME" "$STATE" "$DATA" "$ID" exit
+  janitor_cls_rc=$?
+  set -e
+  [ "$janitor_cls_rc" -eq 0 ] || die "janitor classification failed ($janitor_cls_rc)"
+  if [ "$JANITOR_CLASS" != janitor-exit ]; then
+    printf 'REFUSED: janitor exit ineligible: %s: %s\n' "$JANITOR_CLASS" "$JANITOR_REASON" >&2
+    exit 1
+  fi
 fi
 
 if [ "$VERB" = authorize-continuation ]; then
@@ -1704,6 +1736,10 @@ require_live_task_attribution() {
     alive) ;;
     *) return 1 ;;
   esac
+  if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
+    [ "$(fm_launch_proof_herdr "$META")" = managed ]
+    return
+  fi
   fm_launch_proof_herdr_authorizes "$META"
 }
 
@@ -1780,6 +1816,19 @@ control_exit_gen() {
   printf '%s' "${gen:--}"
 }
 
+exit_receipt_path_usable() {  # <path>
+  [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; }
+}
+
+write_control_exit_marker() {  # <gen>
+  local marker=$STATE/$ID.control-exit tmp
+  exit_receipt_path_usable "$marker" || return 1
+  tmp=$(mktemp "$STATE/.$ID.control-exit.XXXXXX") || return 1
+  printf 'gen=%s\n' "$1" > "$tmp" && mv -f -- "$tmp" "$marker" && return 0
+  rm -f -- "$tmp"
+  return 1
+}
+
 # clear_cancelled_exit_marker: the exit picker was closed with Stay, so the exit
 # whose /exit opened it is cancelled and its deliberate-exit marker is stale. It
 # is removed only when it names the current busy generation: a marker from
@@ -1808,6 +1857,8 @@ dismiss_exit_picker() {
     || die "task $ID's $BACKEND backend cannot deliver $key; nothing was sent"
   exit_picker_visible \
     || die "task $ID does not show the recognised Claude background-task exit picker; nothing was sent, because the same key could answer a different dialog"
+  [ "$BACKEND" != tmux ] || fm_tmux_janitor_delivery_ok "$T" \
+    || die "task $ID's bound tmux pane lost task attribution; the exit picker key was not sent"
   fm_backend_send_key "$BACKEND" "$T" "$key" "$LABEL" \
     || die "the $key that closes the exit picker was not delivered to task $ID"
   wait_exit_picker_closed "$SETTLE_WAIT" \
@@ -1930,6 +1981,8 @@ confirm_exit_picker() {
     EXIT_PICKER_WHY="the screen changed before the key could be sent"
     refuse_exit_picker "$dialog"
   fi
+  [ "$BACKEND" != tmux ] || fm_tmux_janitor_delivery_ok "$T" \
+    || die "task $ID's bound tmux pane lost task attribution; the exit picker key was not sent"
   fm_backend_send_key "$BACKEND" "$T" "$key" "$LABEL" \
     || die "the $key that confirms the exit picker was not delivered to task $ID"
   printf 'note: task %s finished, so exit chose "Exit and stop tasks" on the background-task exit picker\n' "$ID" >&2
@@ -2102,7 +2155,7 @@ do_interrupt() {
 # writer is their child process, so it would wait on a live holder that is
 # itself waiting on the child, and neither would ever proceed.
 clear_retired_meta_busy_gen() {  # <gen>
-  local gen=$1 meta="$STATE/$ID.meta" lock tmp current line
+  local gen=$1 meta="$STATE/$ID.meta" lock='' held=0 tmp current line
   [ -n "$gen" ] || return 0
   [ -f "$meta" ] && [ ! -L "$meta" ] || return 0
   if ! declare -F fm_backlog_atomic_transition >/dev/null 2>&1; then
@@ -2111,15 +2164,18 @@ clear_retired_meta_busy_gen() {  # <gen>
     # shellcheck source=bin/fm-backlog-transition-lib.sh
     . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
   fi
-  lock=$(fm_meta_lock_path "$meta") || return 1
-  fm_lock_acquire_wait "$lock" || return 1
+  if [ "${CONTROL_META_LOCK_HELD:-0}" != 1 ]; then
+    lock=$(fm_meta_lock_path "$meta") || return 1
+    fm_lock_acquire_wait "$lock" || return 1
+    held=1
+  fi
   current=$(fm_meta_get "$meta" busy_gen)
   if [ "$current" != "$gen" ]; then
-    fm_lock_release "$lock"
+    [ "$held" = 0 ] || fm_lock_release "$lock"
     return 0
   fi
   tmp=$(mktemp "$STATE/.$ID.meta.retire.XXXXXX") || {
-    fm_lock_release "$lock"
+    [ "$held" = 0 ] || fm_lock_release "$lock"
     return 1
   }
   while IFS= read -r line || [ -n "$line" ]; do
@@ -2128,22 +2184,22 @@ clear_retired_meta_busy_gen() {  # <gen>
       *)
         printf '%s\n' "$line" >> "$tmp" || {
           rm -f "$tmp"
-          fm_lock_release "$lock"
+          [ "$held" = 0 ] || fm_lock_release "$lock"
           return 1
         }
         ;;
     esac
   done < "$meta" || {
     rm -f "$tmp"
-    fm_lock_release "$lock"
+    [ "$held" = 0 ] || fm_lock_release "$lock"
     return 1
   }
   if ! fm_backlog_atomic_transition publish "$tmp" "$meta" "task record" "$STATE"; then
     rm -f "$tmp"
-    fm_lock_release "$lock"
+    [ "$held" = 0 ] || fm_lock_release "$lock"
     return 1
   fi
-  fm_lock_release "$lock"
+  [ "$held" = 0 ] || fm_lock_release "$lock"
 }
 
 retire_busy_incarnation() {
@@ -2172,13 +2228,32 @@ omp_idle_record_for_exit() {
 # `already-stopped`, `endpoint-gone`, or `stopped`.
 do_exit() {
   local state cmd hazard verdict composer_state cancel absence interrupt_result=not-needed dialog pre_busy idle_record
+  local janitor_now=0 janitor_pre_gen='' janitor_recheck_busy='' janitor_recheck_msg='' janitor_sg=''
+  local janitor_window=$T janitor_pane='' janitor_pane_pid='' janitor_lone='' janitor_rc=0 marker
+  # shellcheck disable=SC2034 # fm_tmux_janitor_delivery_ok reads these through dynamic scope.
+  local FM_IDLE_JANITOR_TMUX_WINDOW='' FM_IDLE_JANITOR_TMUX_PANE_PID='' FM_IDLE_JANITOR_SPAWN_GEN='' FM_IDLE_JANITOR_META=''
   require_state_verified_backend exit
+  # shellcheck disable=SC2034 # fm_tmux_janitor_delivery_ok reads these through dynamic scope.
+  if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && [ "$BACKEND" = tmux ]; then
+    FM_IDLE_JANITOR_SPAWN_GEN=$(fm_meta_get "$META" spawn_gen)
+    janitor_lone=$(fm_janitor_tmux_task_pane "$janitor_window" "$FM_IDLE_JANITOR_SPAWN_GEN" "$META") \
+      || die "REFUSED: janitor exit requires a single-pane tmux window whose agent carries the task's launch incarnation"
+    janitor_pane=${janitor_lone%% *}
+    janitor_pane_pid=${janitor_lone#* }
+    T=$janitor_pane
+    FM_IDLE_JANITOR_TMUX_WINDOW=$janitor_window
+    FM_IDLE_JANITOR_TMUX_PANE_PID=$janitor_pane_pid
+    FM_IDLE_JANITOR_META=$META
+  fi
   state=$(agent_state)
   if [ -n "$REQUIRE_IDLE_GEN" ]; then
     if [ "$HARNESS" != omp ] || { [ "$KIND" != ship ] && [ "$KIND" != scout ]; }; then
       die "--require-idle-gen is supported only for OMP ships and scouts"
     fi
     [ "$state" = alive ] || die "task $ID is not positively live; guarded exit did not verify a stop"
+  fi
+  if [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ] && [ "$state" != alive ]; then
+    die "REFUSED: janitor exit requires a live agent (endpoint state: $state)"
   fi
   case "$state" in
     dead)
@@ -2222,6 +2297,12 @@ do_exit() {
       ;;
     *) die "task $ID's endpoint reads '$state' rather than a positively classified state; refusing to send a lifecycle command into an unattributed endpoint" ;;
   esac
+  if [ "$VERB" = exit ]; then
+    for marker in "$STATE/$ID.control-exit" "$STATE/$ID.janitor-exit"; do
+      exit_receipt_path_usable "$marker" \
+        || die "task $ID's exit receipt $marker is a symlink or not a regular file; nothing was sent"
+    done
+  fi
   require_live_task_attribution alive \
     || die "task $ID cannot positively attribute its live Herdr agent to this task; refusing lifecycle input"
   # A busy agent is interrupted first before the exit command is submitted.
@@ -2233,6 +2314,13 @@ do_exit() {
     pre_busy='idle omp-ext'
   else
     pre_busy=$(busy_verdict)
+  fi
+  if [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
+    case "$pre_busy" in
+      busy*)
+        die "REFUSED: janitor exit cannot interrupt busy worker ($pre_busy)"
+        ;;
+    esac
   fi
   case "$pre_busy" in
     busy*)
@@ -2301,12 +2389,59 @@ do_exit() {
       && [ "$(omp_idle_record_for_exit)" = "$idle_record" ] \
       || die "task $ID's OMP idle or endpoint proof changed during exit preparation; nothing was typed"
   fi
-  if [ "$VERB" = exit ]; then
-    printf 'gen=%s\n' "${REQUIRE_IDLE_GEN:-$(control_exit_gen)}" > "$STATE/$ID.control-exit" \
+  if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
+    if ! { [ "$BACKEND" != tmux ] \
+      || fm_tmux_janitor_delivery_ok "$T"; } \
+      || ! require_live_task_attribution alive; then
+      die "REFUSED: janitor exit aborted because the live agent lost task attribution before submit"
+    fi
+    fm_janitor_status_lock_acquire "$STATE/$ID.status" || {
+      janitor_rc=$?
+      [ "$janitor_rc" -ne 76 ] || { echo "error: task $ID status log is locked by an active writer; no lifecycle input was sent" >&2; exit 76; }
+      die "REFUSED: janitor exit aborted because the status log could not be locked"
+    }
+    if [ "$(last_status_line "$STATE/$ID.status")" != "$IDLE_REAP_LAST" ]; then
+      die "REFUSED: janitor exit aborted because the task status changed before submit"
+    fi
+    fm_busy_lock_acquire "$STATE/$ID.busy-state.lock" || {
+      echo "error: task $ID busy-state lock is held by an active writer; no lifecycle input was sent" >&2
+      exit 76
+    }
+    janitor_recheck_busy=$(fm_busy_record_read "$STATE" "$ID") || true
+    case "$janitor_recheck_busy" in
+      idle|idle\ *) ;;
+      *)
+        fm_busy_lock_release "$STATE/$ID.busy-state.lock"
+        die "REFUSED: janitor exit aborted because busy-state is '$janitor_recheck_busy' before submit"
+        ;;
+    esac
+    fm_epoch_seconds_to janitor_now
+    if ! fm_janitor_busy_record_age_ok "$STATE" "$ID" "$(fm_janitor_grace_secs)" "$janitor_now"; then
+      fm_busy_lock_release "$STATE/$ID.busy-state.lock"
+      die "REFUSED: janitor exit aborted because $JANITOR_REASON before submit"
+    fi
+    for janitor_recheck_msg in "$STATE/$ID.inbox"/*.msg; do
+      if [ -e "$janitor_recheck_msg" ]; then
+        fm_busy_lock_release "$STATE/$ID.busy-state.lock"
+        die "REFUSED: janitor exit aborted because steering ${janitor_recheck_msg##*/} arrived before submit"
+      fi
+    done
+    janitor_pre_gen=${REQUIRE_IDLE_GEN:-$(control_exit_gen)}
+    write_control_exit_marker "$janitor_pre_gen" \
+      || {
+        fm_busy_lock_release "$STATE/$ID.busy-state.lock"
+        die "could not record that this exit of $ID was deliberate; nothing was typed"
+      }
+    fm_busy_lock_release "$STATE/$ID.busy-state.lock"
+  elif [ "$VERB" = exit ]; then
+    write_control_exit_marker "${REQUIRE_IDLE_GEN:-$(control_exit_gen)}" \
       || die "could not record that this exit of $ID was deliberate; nothing was typed"
   fi
-  verdict=$(fm_backend_send_text_submit "$BACKEND" "$T" "$cmd" "$EXIT_RETRIES" "$POLL" 1.2 "$LABEL") \
+  verdict=$(fm_backend_send_text_submit "$BACKEND" "$T" "$cmd" "$EXIT_RETRIES" "$POLL" 1.2 "$LABEL" 9<&-) \
     || verdict=send-failed
+  if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
+    fm_janitor_status_lock_release
+  fi
   if [ "$verdict" = send-failed ]; then
     [ "$VERB" != exit ] || rm -f -- "$STATE/$ID.control-exit"
     die "the exit command could not be sent to task $ID on $BACKEND"
@@ -2339,6 +2474,30 @@ do_exit() {
   # The incarnation is over: retire its busy wiring so no stale record or
   # orphaned generation survives the agent that produced it.
   retire_busy_incarnation
+  if [ "$VERB" = exit ] && [ "${FM_IDLE_JANITOR_ADMISSION:-0}" = 1 ]; then
+    if [ ! -e "$STATE/$ID.busy-gen" ] && [ ! -L "$STATE/$ID.busy-gen" ]; then
+      janitor_post_busy=$(fm_busy_record_read "$STATE" "$ID") || true
+      if [ "$janitor_post_busy" != missing ]; then
+        "$SCRIPT_DIR/fm-busy-event.sh" retire "$STATE" "$ID" --current-gen >/dev/null 2>&1 || true
+      fi
+      if [ -n "$janitor_pre_gen" ] && [ "$janitor_pre_gen" != - ] \
+        && [ "$(fm_meta_get "$META" busy_gen)" = "$janitor_pre_gen" ]; then
+        clear_retired_meta_busy_gen "$janitor_pre_gen" || true
+      fi
+    fi
+    janitor_post_busy=$(fm_busy_record_read "$STATE" "$ID") || true
+    if [ -e "$STATE/$ID.busy-gen" ] || [ -L "$STATE/$ID.busy-gen" ] \
+      || [ -n "$(fm_meta_get "$META" busy_gen)" ] \
+      || [ "$janitor_post_busy" != missing ]; then
+      die "task $ID busy generation did not retire cleanly after janitor exit"
+    fi
+    fm_janitor_verify_control_receipt "$STATE" "$ID" "$janitor_pre_gen" \
+      || die "REFUSED: janitor exit missing bound control receipt: $JANITOR_REASON"
+    janitor_sg=$(fm_meta_get "$META" spawn_gen)
+    [ -n "$janitor_sg" ] || die "task $ID spawn_gen missing when binding janitor receipt"
+    fm_janitor_write_exit_record "$STATE" "$ID" "$janitor_pre_gen" "$janitor_sg" "$janitor_window" exited \
+      || die "could not publish bound janitor-exit receipt for $ID"
+  fi
   printf 'stopped'
 }
 

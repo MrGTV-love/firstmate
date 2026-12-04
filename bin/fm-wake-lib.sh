@@ -374,7 +374,7 @@ fm_supervision_model() {
   esac
   harness=$("$FM_WAKE_LIB_DIR/fm-harness.sh" 2>/dev/null || printf unknown)
   case "$harness" in
-    claude|cursor) printf 'autoarm\n' ;;
+    claude|cursor|agy) printf 'autoarm\n' ;;
     pi|pi-signed|omp) printf 'extension\n' ;;
     *) printf 'persistent\n' ;;
   esac
@@ -1164,6 +1164,26 @@ _fm_recovery_marker_arm_check() {
   esac
   fm_lock_release "$lock"
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+}
+
+# Record a pending downtime generation as announced once a queue presentation has
+# delivered it. The caller holds FM_WAKE_QUEUE_LOCK. Every other state, an
+# acknowledged episode included, is left as it is.
+fm_recovery_marker_announce_locked() {  # <marker>
+  local marker=$1 lock
+  lock="${marker}.lock"
+  fm_lock_acquire_wait "$lock" || return 1
+  if fm_recovery_marker_read "$marker"; then
+    case "$FM_RECOVERY_MARKER_TOKEN" in
+      pending:downtime:*)
+        if ! _fm_recovery_marker_write_locked "$marker" downtime "${FM_RECOVERY_MARKER_TOKEN##*:}" announced; then
+          fm_lock_release "$lock"
+          return 1
+        fi
+        ;;
+    esac
+  fi
+  fm_lock_release "$lock"
 }
 
 # Apply the owner-documented announced-episode arm transition atomically with

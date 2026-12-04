@@ -187,6 +187,32 @@ fm_busy_codex_semantic_source() {
 
 # The path helpers have assigning forms so the per-task cycle scans can build a
 # path without a command substitution (one process) around a printf.
+fm_busy_lock_acquire() {  # <lock-dir>
+  local lock=$1 tries=0
+  until mkdir "$lock" 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 40 ] || return 1
+    sleep 0.05
+  done
+  mkdir "$lock/owner.$$" 2>/dev/null || { rmdir "$lock" 2>/dev/null; return 1; }
+}
+
+fm_busy_lock_release() {  # <lock-dir>
+  rmdir "$1/owner.$$" 2>/dev/null && rmdir "$1" 2>/dev/null
+  return 0
+}
+
+fm_busy_lock_break_dead() {  # <lock-dir>; succeeds only for the one caller that retires a dead owner
+  local owner pid
+  for owner in "$1"/owner.*; do
+    pid=${owner##*.}
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    if kill -0 "$pid" 2>/dev/null || ps -p "$pid" >/dev/null 2>&1; then continue; fi
+    rmdir "$owner" 2>/dev/null && rmdir "$1" 2>/dev/null && return 0
+  done
+  return 1
+}
+
 fm_busy_record_path_to() {  # <out-var> <state-dir> <id>
   printf -v "$1" '%s/%s.busy-state' "$2" "$3"
 }
@@ -1053,13 +1079,14 @@ fm_busy_launch_prompt_parked() {  # <harness>
 # caller has already established as present. Prints "<verdict> <source>":
 # busy|idle|unknown plus the producing source (see header). Never probes
 # process state. <tail40> is optional pre-captured plain output: the grok,
-# rovo, and agy arms capture it themselves through fm_backend_capture when it
-# is absent (or report unknown capture-failed if that is unavailable too),
-# while the launch-prompt backstop below has no capture fallback of its own -
+# rovo, and agy arms capture it themselves when it is absent (or report
+# unknown capture-failed if capture is unavailable). On Orca, agy reads the
+# screen even if a tail is supplied, unless the caller marks it as rendered.
+# The launch-prompt backstop below has no capture fallback of its own -
 # without a supplied tail40 it is skipped entirely and a record still pinned
 # at the fm-spawn seed keeps reading busy fm-spawn, unchanged.
-fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
-  local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-}
+fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [rendered]
+  local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-} tail_source=${7-}
   local out rc r_state r_source native log
   case "$harness" in
     dsh)
@@ -1191,9 +1218,9 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
       return 0
       ;;
     agy)
-      if [ -z "$tail40" ]; then
-        if command -v fm_backend_capture >/dev/null 2>&1; then
-          tail40=$(fm_backend_capture "$backend" "$target" 40 2>/dev/null) || {
+      if [ -z "$tail40" ] || { [ "$backend" = orca ] && [ "$tail_source" != rendered ]; }; then
+        if command -v fm_backend_rendered_capture >/dev/null 2>&1; then
+          tail40=$(fm_backend_rendered_capture "$backend" "$target" 40 2>/dev/null) || {
             printf 'unknown capture-failed'
             return 0
           }
