@@ -35,20 +35,23 @@ case "$pid:$field" in
   900:comm=) printf '%s\n' antigravity ;;
   900:args=) printf '%s\n' antigravity ;;
   900:ppid=) printf '%s\n' 1 ;;
-  *:comm=) printf '%s\n' bash ;;
-  *:args=) printf '%s\n' bash ;;
-  *:ppid=) printf '%s\n' 900 ;;
 esac
 SH
   chmod +x "$fakebin/ps"
-  got=$(PATH="$fakebin:$PATH" env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CODEX_SANDBOX -u CODEX_THREAD_ID -u OPENCODE -u PI_CODING_AGENT -u FM_OMP_HARNESS -u GROK_API_KEY -u CURSOR_TRACE_ID bash "$ROOT/bin/fm-harness.sh" detect-own 2>/dev/null || true)
-  assert_equals "agy" "$got" "fm-harness.sh detect-own must resolve comm=antigravity to agy"
+  got=$(PATH="$fakebin:$PATH" bash "$ROOT/bin/fm-harness.sh" ancestry 900) \
+    || fail "fm-harness.sh ancestry failed on comm=antigravity"
+  assert_equals "comm agy" "$got" "fm-harness.sh ancestry must resolve comm=antigravity to agy"
   pass "agy: antigravity process name is recognized without over-matching"
 }
 
 test_primary_hooks_stand_down_under_fm_task_id() {
-  local rc=0 out
-  FM_TASK_ID=worker-1 bash -uc ". '$ROOT/bin/fm-primary-scope-lib.sh'; fm_primary_root_matches '$ROOT'" || rc=$?
+  local home="$TMP_ROOT/scope-secondmate" rc=0 out
+  mkdir -p "$home/bin"
+  touch "$home/AGENTS.md"
+  printf 'mate-1\n' > "$home/.fm-secondmate-home"
+  env -u FM_TASK_ID bash -uc ". '$ROOT/bin/fm-primary-scope-lib.sh'; fm_primary_root_matches '$home'" \
+    || fail "fm_primary_root_matches must match a marked secondmate home without FM_TASK_ID"
+  FM_TASK_ID=worker-1 bash -uc ". '$ROOT/bin/fm-primary-scope-lib.sh'; fm_primary_root_matches '$home'" || rc=$?
   expect_code 1 "$rc" "fm_primary_root_matches must return 1 when FM_TASK_ID is set"
 
   rc=0
