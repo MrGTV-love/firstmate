@@ -59,6 +59,8 @@ set -u
 # shellcheck source=tests/fm-teardown-helpers.sh
 . "$1/tests/fm-teardown-helpers.sh"
 case_dir=$(make_case leak-child)
+# The real nohup: this case removes the home under the refresh worker, so the fixture must not wait for that worker.
+rm "$case_dir/fakebin/nohup"
 write_meta "$case_dir" local-only ship
 wt_commit_file "$case_dir" unlanded.txt "unlanded work" "unpushed work"
 export FM_TEST_FENCE_ACTION=await-removal FM_TEST_FENCE_HOME="$case_dir"

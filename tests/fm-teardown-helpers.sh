@@ -47,7 +47,8 @@ teardown_fixture_birth() {
   local -a fields
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   if [ -r "/proc/$pid/stat" ]; then
-    IFS= read -r stat_line < "/proc/$pid/stat" || return 1
+    # A process that exits after the -r test fails this read; that is its answer, not an error to print.
+    { IFS= read -r stat_line < "/proc/$pid/stat"; } 2>/dev/null || return 1
     read -r -a fields <<< "${stat_line##*)}"
     [ "${#fields[@]}" -ge 20 ] || return 1
     [ "${fields[0]}" != Z ] || return 1
@@ -98,6 +99,12 @@ teardown_fixture_stop() {
   [ -f "$TEARDOWN_FIXTURE_PROCESSES/$pid" ] || return 0
   IFS=$'\t' read -r signal birth < "$TEARDOWN_FIXTURE_PROCESSES/$pid" || return 0
   teardown_fixture_live "$pid" "$birth" || return 0
+  # A WAIT record is a detached process the code under test started (the nohup stub in ensure_case_template). It is
+  # never signalled: it supervises its own work and exits only when that work is done, so the fixture outlives it.
+  if [ "$signal" = WAIT ]; then
+    while teardown_fixture_live "$pid" "$birth"; do sleep 0.05; done
+    return 0
+  fi
   kill "-$signal" "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   while teardown_fixture_live "$pid" "$birth"; do sleep 0.01; done
@@ -309,6 +316,15 @@ esac
 exit 0
 SH
   chmod +x "$fakebin/treehouse" "$fakebin/gh-axi" "$fakebin/gh" "$fakebin/no-mistakes"
+  # A teardown detaches its home-summary refresh with nohup, and that refresh outlives the teardown and writes into the
+  # case's state directory. The stub registers each detached process before it runs, so the fixture cleanup waits for
+  # it before removing the fixture; it refuses to start one it could not register.
+  cat > "$fakebin/nohup" <<SH
+#!/usr/bin/env bash
+birth=\$(teardown_fixture_birth "\$\$") && printf 'WAIT\t%s\n' "\$birth" > "$TEARDOWN_FIXTURE_PROCESSES/\$\$" || exit 125
+exec $(printf '%q' "$(command -v nohup)") "\$@"
+SH
+  chmod +x "$fakebin/nohup"
   # Teardown now asks Docker which stacks the task owns. Shadow the host's real
   # Docker with the fixture-store fake (empty by default) so no case reaches it.
   fm_fake_docker "$fakebin"
