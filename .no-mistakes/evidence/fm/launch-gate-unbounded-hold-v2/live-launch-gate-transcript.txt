@@ -1,0 +1,127 @@
+[   0.0s] host cpus 18 count-fallback limit 6
+[   0.0s] === base_reproduces_reported_refusal
+  --- x stderr ---
+  fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=45374:1796423430096076000
+  fm-cpu-pass: launch-gate refused: hold bound reached: run x; hold_bound=0s budget=1800s round_elapsed=7s ci_fix_p99=9461s n=1 held=0 ambiguous=0; held 0s; last reading: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other; next action: this fix attempt ends and the run keeps its CI step; the daemon retries while auto_fix.ci allows, then parks the CI findings as an ask-user decision; answer it once capacity has returned
+  --- x wake queue ---
+  1796423430	1	check	launch-gate-x	check: launch-gate: launch-gate refused: hold bound reached: run x; hold_bound=0s budget=1800s round_elapsed=7s ci_fix_p99=9461s n=1 held=0 ambiguous=0; held 0s; last reading: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other; next action: this fix attempt ends and the run keeps its CI step; the daemon retries while auto_fix.ci allows, then parks the CI findings as an ask-user decision; answer it once capacity has returned
+[   0.4s] BASE exit 75 agent started: False
+[   0.4s] PASS base_reproduces_reported_refusal
+[   0.4s] === target_holds_under_every_config
+[  35.8s] no-file after 35s: gate alive: True agent started: False refusals: 0
+[  35.9s] key-omitted after 35s: gate alive: True agent started: False refusals: 0
+[  35.9s] zero after 35s: gate alive: True agent started: False refusals: 0
+[  35.9s] zero-seconds after 35s: gate alive: True agent started: False refusals: 0
+[  35.9s] legacy-positive-9480s after 35s: gate alive: True agent started: False refusals: 0
+[  35.9s] unreadable-0000 after 35s: gate alive: True agent started: False refusals: 0
+[  36.8s] no-file capacity freed: exit 7 agent started: True agent ran: prompt
+[  37.3s] key-omitted capacity freed: exit 7 agent started: True agent ran: prompt
+[  37.8s] zero capacity freed: exit 7 agent started: True agent ran: prompt
+[  38.3s] zero-seconds capacity freed: exit 7 agent started: True agent ran: prompt
+[  38.9s] legacy-positive-9480s capacity freed: exit 7 agent started: True agent ran: prompt
+[  39.4s] unreadable-0000 capacity freed: exit 7 agent started: True agent ran: prompt
+  --- x stderr ---
+  fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=45911:1796423430496745000
+  fm-cpu-pass: launch-gate waiting: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other checkout=~/.no-mistakes/worktrees/e2f2c2589455/01M91JBQWTFF1R6EMTZH63TQZG pool=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/hold-key-omitted/pool start_repo=repo start_branch=fm/x
+  fm-cpu-pass: launch-gate admitted: counted=2 limit=6 basis=fallback launched=0 pending=0 starts=3 priority=other checkout=~/.no-mistakes/worktrees/e2f2c2589455/01M91JBQWTFF1R6EMTZH63TQZG pool=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/hold-key-omitted/pool start_repo=repo start_branch=fm/x admitted_ns=1796423467145885000 published_ns=1796423467175921000 agent_started_ns=1796423467176580000 unlocked_ns=1796423467176583000
+  --- x stdout ---
+  agent ran: prompt
+  --- x wake queue ---
+  1796423430	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.21s so far: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other
+  1796423467	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 36.65s held: counted=2 limit=6 basis=fallback launched=0 pending=0 starts=3 priority=other
+[  39.4s] PASS target_holds_under_every_config
+[  39.4s] === base_legacy_positive_refuses_after_12s
+  --- x stderr ---
+  fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=84719:1796423469484389000
+  fm-cpu-pass: launch-gate waiting: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other checkout=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/base pool=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/base-legacy/pool start_repo=repo start_branch=fm/x
+  fm-cpu-pass: launch-gate refused: hold bound reached: run x; hold_bound=11s budget=9480s round_elapsed=7s ci_fix_p99=9461s n=1 held=0 ambiguous=0; held 11s; last reading: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other; next action: this fix attempt ends and the run keeps its CI step; the daemon retries while auto_fix.ci allows, then parks the CI findings as an ask-user decision; answer it once capacity has returned
+  --- x wake queue ---
+  1796423469	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.10s so far: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other; hold_bound=11s budget=9480s round_elapsed=7s ci_fix_p99=9461s n=1 held=0 ambiguous=0
+  1796423481	2	check	launch-gate-x	check: launch-gate: launch-gate refused: hold bound reached: run x; hold_bound=11s budget=9480s round_elapsed=7s ci_fix_p99=9461s n=1 held=0 ambiguous=0; held 11s; last reading: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other; next action: this fix attempt ends and the run keeps its CI step; the daemon retries while auto_fix.ci allows, then parks the CI findings as an ask-user decision; answer it once capacity has returned
+[  51.4s] BASE exit 75 after 12s
+[  51.4s] PASS base_legacy_positive_refuses_after_12s
+[  51.4s] === old_round_still_holds
+[  55.4s] round 10 days old: held then admitted, exit 7
+[  55.4s] PASS old_round_still_holds
+[  55.4s] === readonly_legacy_ledger_is_ignored
+[  58.7s] base exit 75 agent started False
+  --- x stderr ---
+  fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=86181:1796423485472212000
+  fm-cpu-pass: launch-gate refused: gate error: run x; [Errno 13] Permission denied: '/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/ledger-base/pool/launch-holds.jsonl'; next action: repair the gate source named here; the next fix round enters the gate again
+  --- x wake queue ---
+  1796423485	1	check	launch-gate-x	check: launch-gate: launch-gate refused: gate error: run x; [Errno 13] Permission denied: '/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/ledger-base/pool/launch-holds.jsonl'; next action: repair the gate source named here; the next fix round enters the gate again
+[  62.0s] target exit None agent started False
+  --- x stderr ---
+  fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=86328:1796423488788506000
+  fm-cpu-pass: launch-gate waiting: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other checkout=~/.no-mistakes/worktrees/e2f2c2589455/01M91JBQWTFF1R6EMTZH63TQZG pool=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/ledger-target/pool start_repo=repo start_branch=fm/x
+  --- x wake queue ---
+  1796423488	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.11s so far: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other
+[  62.7s] PASS readonly_legacy_ledger_is_ignored
+[  62.7s] === unwritable_wake_still_refuses
+  --- x stderr ---
+  fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=86595:1796423492828997000
+  fm-cpu-pass: check not recorded (Command '['bash', '-c', '. "$1" && FM_WAKE_PENDING_KIND=check FM_WAKE_PENDING_KEY=$2 FM_WAKE_PENDING_PAYLOAD=$3 && fm_wake_pending_settle', 'bash', '~/.no-mistakes/worktrees/e2f2c2589455/01M91JBQWTFF1R6EMTZH63TQZG/bin/fm-wake-lib.sh', 'launch-gate-x', 'check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.09s so far: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other']' returned non-zero exit status 1.): launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.09s so far: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other
+  fm-cpu-pass: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again
+  fm-cpu-pass: check not recorded (Command '['bash', '-c', '. "$1" && FM_WAKE_PENDING_KIND=check FM_WAKE_PENDING_KEY=$2 FM_WAKE_PENDING_PAYLOAD=$3 && fm_wake_pending_settle', 'bash', '~/.no-mistakes/worktrees/e2f2c2589455/01M91JBQWTFF1R6EMTZH63TQZG/bin/fm-wake-lib.sh', 'launch-gate-x', "check: launch-gate: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again"]' returned non-zero exit status 1.): launch-gate: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again
+[  63.0s] PASS unwritable_wake_still_refuses
+[  63.0s] === unbounded_hold_is_cancellable
+[  67.3s] SIGINT exit 130 agent started False live waiters []
+[  71.7s] SIGTERM exit -15 agent started False live waiters []
+[  76.0s] SIGKILL exit -9 agent started False live waiters []
+[  76.0s] PASS unbounded_hold_is_cancellable
+[  76.0s] === counted_resumption_breaks_cycle
+fm-cpu-pass: activate wrote /private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/cycle-base/pool/gate-activation.json: {"activated_at": 1796423506, "gate_sha256": "63a901d3ae5aae15bb247489d0805935c5448c8fd866f6bc0f83432fb2b1fe7a"}
+[  90.9s] BASE: fresh started False resumption started False
+fm-cpu-pass: activate wrote /private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/cycle-target/pool/gate-activation.json: {"activated_at": 1796423520, "gate_sha256": "c397ea17aa217edcccaa915ad7672c0a035704f28fff6af3ce8e1e05d68fb193"}
+  --- x stderr ---
+  fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=90236:1796423508955784000
+  fm-cpu-pass: launch-gate waiting: counted=6 priority=other behind a higher-priority or earlier start checkout=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/base pool=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/cycle-base/pool start_repo=repo start_branch=fm/x
+  --- x wake queue ---
+  1796423509	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.00s so far: counted=6 priority=other behind a higher-priority or earlier start; hold_bound=4929s budget=14400s round_elapsed=9s ci_fix_p99=9461s n=1 held=0 ambiguous=0
+[  94.1s] TARGET: resumption exit 7 fresh started False fresh alive True
+  --- x stderr ---
+  fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=97478:1796423523825368000
+  fm-cpu-pass: launch-gate admitted: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=5 priority=other checkout=~/.no-mistakes/worktrees/e2f2c2589455/01M91JBQWTFF1R6EMTZH63TQZG pool=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/cycle-target/pool start_repo=repo start_branch=fm/x admitted_ns=1796423524031640000 published_ns=1796423524062065000 agent_started_ns=1796423524062563000 unlocked_ns=1796423524062565000
+  --- x stdout ---
+  agent ran: prompt
+fm-cpu-pass: pipeline-start waiting: counted=6 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=merge-train checkout=~/.no-mistakes/worktrees/e2f2c2589455/01M91JBQWTFF1R6EMTZH63TQZG pool=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/cycle-target/pool start_repo=unknown start_branch=unknown
+
+[  94.4s] fresh after capacity freed: started True exit 0
+[  94.4s] PASS counted_resumption_breaks_cycle
+[  94.4s] === non_member_stays_behind_head
+[ 105.4s] non-member x behind stopped head, room available: started False
+  --- x stderr ---
+  fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=no agent_pid=None attempt=98759:1796423527300675000
+  fm-cpu-pass: launch-gate waiting: counted=2 priority=other behind a higher-priority or earlier start checkout=~/.no-mistakes/worktrees/e2f2c2589455/01M91JBQWTFF1R6EMTZH63TQZG pool=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/control/pool start_repo=repo start_branch=fm/x
+  --- x wake queue ---
+  1796423527	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.00s so far: counted=2 priority=other behind a higher-priority or earlier start
+[ 105.8s] counted y behind the same head: exit 7 started True | x started False
+  --- y stderr ---
+  fm-cpu-pass: launch-gate run=y branch=fm/y step=ci:running counted=yes agent_pid=None attempt=3513:1796423535534235000
+  fm-cpu-pass: launch-gate admitted: counted=1 limit=6 basis=fallback launched=0 pending=0 starts=3 priority=other checkout=~/.no-mistakes/worktrees/e2f2c2589455/01M91JBQWTFF1R6EMTZH63TQZG pool=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/control/pool start_repo=repo start_branch=fm/y admitted_ns=1796423535737797000 published_ns=1796423535769532000 agent_started_ns=1796423535770070000 unlocked_ns=1796423535770072000
+  --- y stdout ---
+  agent ran: prompt
+  --- y wake queue ---
+  1796423527	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.00s so far: counted=2 priority=other behind a higher-priority or earlier start
+[ 106.6s] head resumed: fresh started True | x exit 7
+[ 106.6s] PASS non_member_stays_behind_head
+[ 106.6s] === counted_resumption_without_fit_waits
+[ 119.7s] counted resumption on an over-full host: started False alive True
+  --- x stderr ---
+  fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=6606:1796423539496585000
+  fm-cpu-pass: launch-gate waiting: another start is registering checkout=~/.no-mistakes/worktrees/e2f2c2589455/01M91JBQWTFF1R6EMTZH63TQZG pool=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HDVqwhvICf/member-nofit/pool start_repo=repo start_branch=fm/x
+  --- x wake queue ---
+  1796423539	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.10s so far: counted=8 limit=6 basis=fallback launched=0 pending=0 starts=9 priority=other
+[ 119.7s] PASS counted_resumption_without_fit_waits
+{
+ "base_reproduces_reported_refusal": "pass",
+ "target_holds_under_every_config": "pass",
+ "base_legacy_positive_refuses_after_12s": "pass",
+ "old_round_still_holds": "pass",
+ "readonly_legacy_ledger_is_ignored": "pass",
+ "unwritable_wake_still_refuses": "pass",
+ "unbounded_hold_is_cancellable": "pass",
+ "counted_resumption_breaks_cycle": "pass",
+ "non_member_stays_behind_head": "pass",
+ "counted_resumption_without_fit_waits": "pass"
+}

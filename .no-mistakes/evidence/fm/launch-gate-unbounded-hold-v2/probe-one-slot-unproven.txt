@@ -1,0 +1,4 @@
+Probe (real engine; CPU count and run database supplied by the repository's test fixture proxy, so not a live-host result)
+One-slot count fallback (3 CPUs, no calibration), only run x counted, no other waiter, observed 15 s:
+  history proven   -> admitted at once (counted=0 limit=1 starts=0), agent ran
+  history unproven -> still held (counted=0 limit=1 starts=1), agent never started, no bound ends the wait
