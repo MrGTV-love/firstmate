@@ -9,6 +9,7 @@ fm-landing-loop-train.test.sh
 fm-landing-loop.test.sh
 fm-mail-check.test.sh
 fm-mail.test.sh
+fm-omp-session-lock.test.sh
 fm-parent-channel-scan-exclusion.test.sh
 fm-pi-watch-extension.test.sh
 fm-session-lock-ancestry.test.sh
