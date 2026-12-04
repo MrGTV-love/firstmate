@@ -2328,14 +2328,17 @@ scan_signals() {
 # Dedup uses the same .seen-* discipline as scan_signals: the durable record is
 # always written before its marker, so nothing is suppressed before it is queued,
 # and re-announcement, drain-time deduplication, and the handled acknowledgement
-# keep their existing owners untouched.
+# keep their existing owners untouched. procevent_surface_queued enters through
+# present_queued_rows, so its wake also names every other row a presenter claims.
 procevent_surfaced_marker() {  # <queue-key>
   printf '%s/.seen-procevent-%s' "$STATE" "$(printf '%s' "$1" | LC_ALL=C od -An -tx1 | tr -d ' \n')"
 }
 
-procevent_surface_after_output() {
-  local output_status=$1 key marker tmp status=0
+queue_locked_after_output() {
+  local output_status=$1 key marker tmp status=0 FM_LOCK_WAIT_TICK=
   if [ "$output_status" -eq 0 ]; then
+    QUEUE_WAKE_DELIVERED=1
+    fm_recovery_marker_announce_locked "$WATCHER_DOWNTIME_MARKER" || status=1
     for key in $PROCEVENT_SURFACED; do
       marker=$(procevent_surfaced_marker "$key")
       tmp=$(umask 077; mktemp "$STATE/.seen-procevent.XXXXXX") || { status=1; continue; }
@@ -2344,17 +2347,42 @@ procevent_surface_after_output() {
         status=1
       fi
     done
+    if [ -n "$MEMORY_HEALTH_SURFACED" ]; then
+      printf '%s\n' "$MEMORY_HEALTH_SURFACED" > "$STATE/.seen-memory-health.tmp.$$" \
+        && mv -f "$STATE/.seen-memory-health.tmp.$$" "$STATE/.seen-memory-health" \
+        || status=1
+    fi
   fi
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   return "$status"
 }
 
+PROCEVENT_SURFACED=
+MEMORY_HEALTH_SURFACED=
+QUEUED_WAKE_REASON=
+QUEUE_WAKE_DELIVERED=0
 procevent_surface_queued() {
-  local key reason captured="" stranded="" unstarted=""
-  PROCEVENT_SURFACED=
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   signal_phase_flush
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  present_queued_rows
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+}
+
+# Wake once for every row the presenters claimed. Called with the queue lock
+# held: returns with it still held when nothing is claimed, and wakes under it
+# otherwise.
+wake_claimed_rows() {
+  [ -n "$QUEUED_WAKE_REASON" ] || return 0
+  # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
+  FM_WAKE_POST_OUTPUT_ACTION=queue_locked_after_output
+  wake "$QUEUED_WAKE_REASON"
+}
+
+# Called with the queue lock held.
+procevent_claim_locked() {
+  local key reason captured="" stranded="" unstarted=""
+  PROCEVENT_SURFACED=
   while IFS= read -r key; do
     case "$key" in procevent:*) ;; *) continue ;; esac
     [ -e "$(procevent_surfaced_marker "$key")" ] && continue
@@ -2369,10 +2397,7 @@ procevent_surface_queued() {
       *) captured="$captured $key" ;;
     esac
   done < <(fm_wake_queued_keys_locked check)
-  if [ -z "$PROCEVENT_SURFACED" ]; then
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-    return 0
-  fi
+  [ -n "$PROCEVENT_SURFACED" ] || return 0
   reason="check:"
   [ -z "$captured" ] || reason="$reason process-event result captured:$captured"
   if [ -n "$stranded" ]; then
@@ -2383,9 +2408,7 @@ procevent_surface_queued() {
     [ "$reason" = "check:" ] || reason="$reason;"
     reason="$reason process-event source failed to start:$unstarted"
   fi
-  # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
-  FM_WAKE_POST_OUTPUT_ACTION=procevent_surface_after_output
-  wake "$reason"
+  QUEUED_WAKE_REASON="${QUEUED_WAKE_REASON:+$QUEUED_WAKE_REASON; }$reason"
 }
 
 # Without a POSIX python3 there is no owner bridge: the check runs directly, as
@@ -3207,10 +3230,7 @@ EOF
 # its own shell at each window, so a captured read ticks only when it alone outlasts a poll.
 # The signal and heartbeat walks run in an owned capture, and the watcher's shell ticks
 # while it waits on them (watcher_status_span).
-# It does nothing while this watcher holds the wake-queue lock (procevent_surface_queued),
-# because the stop appends a row under that same lock.
 status_cap_span_tick() {
-  [ -z "$FM_WAKE_POST_OUTPUT_ACTION" ] || return 0
   [ $((SECONDS - STATUS_CAP_TICK_AT)) -lt "$STATUS_CAP_SLICE" ] || status_cap_tick
   return 0
 }
@@ -3561,29 +3581,43 @@ memory_health_tick() {
 # memory row once, without appending it a second time: like
 # procevent_surface_queued, a row whose wake was output is recorded as surfaced,
 # so a handling successor or a re-arm before acknowledgement supervises instead
-# of waking again. The marker keeps only still-queued sequence numbers.
-MEMORY_HEALTH_SURFACED=
+# of waking again. The marker keeps only still-queued sequence numbers. A wake for
+# a memory row also names every claimable process-event row; with no memory row
+# to claim, this step leaves those to the other presentation steps.
 memory_health_surface() {
-  local rows reason
   [ -s "$FM_WAKE_QUEUE" ] || return 0
+  signal_phase_flush
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 1
-  rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" && $4 ~ /^memory-health/ { print $2 "\t" $5 }' "$FM_WAKE_QUEUE")
+  memory_health_claim_locked
+  if [ -n "$MEMORY_HEALTH_SURFACED" ]; then
+    procevent_claim_locked
+    wake_claimed_rows
+  fi
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+}
+
+# Called with the queue lock held.
+memory_health_claim_locked() {
+  local rows reason
+  [ -r "$FM_WAKE_QUEUE" ] && [ -s "$FM_WAKE_QUEUE" ] || return 0
+  rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" && $4 ~ /^memory-health/ { print $2 "\t" $5 }' "$FM_WAKE_QUEUE")
   [ -n "$rows" ] || return 0
   reason=$(seen="$(cat "$STATE/.seen-memory-health" 2>/dev/null || true)" awk -F '\t' '
     BEGIN { n = split(ENVIRON["seen"], list, "\n"); for (i = 1; i <= n; i++) done[list[i]] }
     !($1 in done) { printf "%s%s", sep, $2; sep = "; " }' <<<"$rows")
   [ -n "$reason" ] || return 0
   MEMORY_HEALTH_SURFACED=$(cut -f1 <<<"$rows")
-  # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
-  FM_WAKE_POST_OUTPUT_ACTION=memory_health_after_output
-  wake "$reason"
+  QUEUED_WAKE_REASON="${QUEUED_WAKE_REASON:+$QUEUED_WAKE_REASON; }$reason"
 }
 
-memory_health_after_output() {
-  [ "$1" -eq 0 ] || return 0
-  printf '%s\n' "$MEMORY_HEALTH_SURFACED" > "$STATE/.seen-memory-health.tmp.$$" \
-    && mv -f "$STATE/.seen-memory-health.tmp.$$" "$STATE/.seen-memory-health"
+# Present every queued row this watcher can still name by its own reason, all in
+# one wake. The caller holds the queue lock, so no append can commit between this
+# look and whatever the caller announces under the same hold. A new queue
+# presenter's claim joins this list.
+present_queued_rows() {
+  procevent_claim_locked
+  memory_health_claim_locked
+  wake_claimed_rows
 }
 
 # The Lavish sweep is detached and single-flight like the sweeps above: it reads
@@ -3851,8 +3885,7 @@ watcher_cleanup() {
   pr_poll_control_release || cleanup_status=1
   if [ "$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)" = "${WATCHER_PID:-}" ]; then
     owns_lock=1
-    if [ "${WATCHER_RECOVERY_PENDING:-0}" -eq 1 ] \
-      && [ "${FM_WATCH_DELIVERED_REASON:-}" = "check: rearm-resurface" ]; then
+    if [ "${QUEUE_WAKE_DELIVERED:-0}" -eq 1 ]; then
       transition=release-lock-existing
     fi
   fi
@@ -3935,7 +3968,20 @@ resurface_after_downtime() {
     fi
     [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || return 0
   fi
-  WATCHER_RECOVERY_PENDING=1
+  # Present the work before announcing the cycle as downtime recovery. Every
+  # durable append also publishes a recovery marker
+  # (bin/fm-wake-lib.sh _fm_wake_append_row_locked), so a producer that appends
+  # after its own presentation step already ran in this pass - the detached
+  # memory probe is one - leaves a marker this check would otherwise read as a
+  # predecessor's downtime. Announcing that generic reason would replace the row's
+  # own reason and exit before the row was ever presented by name
+  # (tests/fm-watch-recovery-loop.test.sh). Only work no presenter can claim
+  # reaches the recovery wake below.
+  signal_phase_flush
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 1
+  present_queued_rows
+  # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
+  FM_WAKE_POST_OUTPUT_ACTION=queue_locked_after_output
   wake "check: rearm-resurface"
 }
 
@@ -4075,11 +4121,8 @@ signal_phase_note_queued() {
       || ! printf '%s\n' "${SIGNAL_PHASE_QUEUED_REASON#signal:}" > "$SIGNAL_PHASE_LATE_MARKER.tmp.$$" \
       || ! mv -f "$SIGNAL_PHASE_LATE_MARKER.tmp.$$" "$SIGNAL_PHASE_LATE_MARKER"; then
       rm -f -- "$SIGNAL_PHASE_LATE_MARKER.tmp.$$"
+      [ -z "${FM_WATCH_DELIVERED_REASON:-}" ] || return 0
       FM_WAKE_AFTER_OUTPUT_ACTION=
-      if [ -n "$FM_WAKE_POST_OUTPUT_ACTION" ]; then
-        "$FM_WAKE_POST_OUTPUT_ACTION" 1 || true
-        FM_WAKE_POST_OUTPUT_ACTION=
-      fi
       wake "$SIGNAL_PHASE_QUEUED_REASON"
     fi
   fi
@@ -4095,7 +4138,7 @@ watch_before_wake() {
   [ -n "$FM_WAKE_POST_OUTPUT_ACTION" ] || status_cap_tick
   case "$1" in
     signal:*) ;;
-    *) signal_phase_flush ;;
+    *) [ "$FM_WAKE_POST_OUTPUT_ACTION" = queue_locked_after_output ] || signal_phase_flush ;;
   esac
 }
 
@@ -4120,8 +4163,15 @@ watch_after_wake() {
   case "$FM_WATCH_DELIVERED_REASON" in
     signal:*) rm -f -- "$SIGNAL_PHASE_LATE_MARKER" 2>/dev/null || true ;;
   esac
-  [ "$2" -eq 0 ] || return 0
-  prelude_step_commit
+  [ "$2" -ne 0 ] || prelude_step_commit || true
+  [ "$FM_WAKE_POST_OUTPUT_ACTION" = queue_locked_after_output ] || return 0
+  FM_WAKE_POST_OUTPUT_ACTION=
+  FM_LOCK_WAIT_TICK=
+  trap - PIPE
+  watcher_stop_signals
+  SIGNAL_PHASE_NO_LINGER=1
+  STATUS_CAP_WAKING=1
+  signal_phase_flush
 }
 
 prelude_phase() {
@@ -4206,8 +4256,8 @@ prelude_phase() {
     prelude_step_commit || exit 1
   fi
 
-  # A process-event result carries richer adapter-owned wake context than the
-  # generic recovery reason, so give that owner first refusal.
+  # A queued row's own reason carries richer context than the generic recovery
+  # reason, so this step presents any still-claimable row before announcing that.
   if prelude_step_begin 8; then
     resurface_after_downtime
     prelude_step_commit || exit 1
@@ -4430,10 +4480,6 @@ signal_grace_linger() {
 
 signal_phase() {
   local reason pending files sf sig f file_reason surface_end surface_ident signal_actionable signal_commit_error
-  local signal_append=fm_wake_append
-  if [ "$FM_WAKE_POST_OUTPUT_ACTION" = procevent_surface_after_output ]; then
-    signal_append=fm_wake_append_locked
-  fi
   # On the first changed signal, linger one grace period and re-scan before
   # classifying: a crewmate's final status write and the same turn's turn-end
   # hook land seconds apart, and reporting them as separate actionable wakes
@@ -4441,13 +4487,13 @@ signal_phase() {
   # signature for an already-pending file. The merge below keeps one row per
   # file and the second scan's newer signature wins
   # (test_signal_rescan_deduplicates_pending).
-  # The linger never runs while this watcher holds the wake-queue lock: every
-  # queue writer and drain would wait out the grace, so that flush only
-  # re-scans the race window (procevent_surface_queued flushes before locking;
-  # test_procevent_wake_never_lingers_under_the_queue_lock).
+  # This phase never runs while this watcher holds the wake-queue lock: every
+  # queue writer and drain would wait out the walk. Queued-row and recovery
+  # presentations flush before locking and again after releasing, and that second
+  # flush skips the linger (test_procevent_wake_never_lingers_under_the_queue_lock).
   pending=$(scan_signals)
   if [ -n "$pending" ]; then
-    [ "$signal_append" = fm_wake_append_locked ] || [ "$SIGNAL_PHASE_NO_LINGER" -eq 1 ] || signal_grace_linger
+    [ "$SIGNAL_PHASE_NO_LINGER" -eq 1 ] || signal_grace_linger
     pending=$(printf '%s\n%s\n' "$pending" "$(scan_signals)" | LC_ALL=C awk -F '\t' '
       NF == 3 { if (!($3 in row)) order[++n] = $3; row[$3] = $0 }
       END { for (i = 1; i <= n; i++) print row[order[i]] }
@@ -4512,7 +4558,7 @@ EOF
         [ -n "$sf" ] || continue
         file_reason="$reason"
         case " $FM_SIGNAL_NEEDS_DECISION_FILES " in *" $f "*) file_reason="needs-decision:$files" ;; esac
-        "$signal_append" signal "$(basename "$f")" "$file_reason" || exit 1
+        fm_wake_append signal "$(basename "$f")" "$file_reason" || exit 1
       done <<EOF
 $pending
 EOF
@@ -4564,7 +4610,7 @@ EOF
           [ -n "$sf" ] || continue
           file_reason="$reason"
           case " $FM_SIGNAL_NEEDS_DECISION_FILES " in *" $f "*) file_reason="needs-decision:$files" ;; esac
-          "$signal_append" signal "$(basename "$f")" "$file_reason" || exit 1
+          fm_wake_append signal "$(basename "$f")" "$file_reason" || exit 1
         done <<EOF
 $pending
 EOF

@@ -274,8 +274,8 @@ SH
   cat > "$W/bin/tmux" <<'SH'
 #!/usr/bin/env bash
 # Stand-in for tmux: the pane's shell pid, its one-pane window fm-t1, and PANE_TAIL_FILE captures.
-case "$*" in list-windows*) [ -s "$PANE_PID_FILE" ] && printf 'fm-t1\n' ;;
-  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*) [ -s "$PANE_PID_FILE" ] && printf 'fm-t1\t%%1\t%s\n' "$(cat "$PANE_PID_FILE")" ;;
+case "$*" in list-windows*'#{window_id}|#{window_name}'*) [ -s "$PANE_PID_FILE" ] && printf '@1|fm-t1\n' ;; list-windows*) [ -s "$PANE_PID_FILE" ] && printf 'fm-t1\n' ;;
+  *'#{window_name}|#{pane_id}|#{pane_pid}'*) [ -s "$PANE_PID_FILE" ] && printf 'fm-t1|%%1|%s\n' "$(cat "$PANE_PID_FILE")" ;;
   *'#{pane_pid}'*) [ -s "$PANE_PID_FILE" ] && cat "$PANE_PID_FILE" ;;
   capture-pane*) [ -s "${PANE_TAIL_FILE:-}" ] && cat "$PANE_TAIL_FILE" ;;
 esac
@@ -3301,7 +3301,7 @@ test_unsafe_mutations_are_caught() {
     fm_project_lock_release "$plock" || true' scn_worker_busy_after_the_first_verdict "second idle classification under the project lock (busy)"
   expect_caught empty-head-dropped-for-any-branch $lib '    && ! git -C "$copy" rev-parse -q --verify "$headref" >/dev/null 2>&1; then' '    && true; then' scn_unpushed_commit_is_kept "HEAD dropped only when its branch is unborn"
   expect_caught tooling-path-check-always-passes $lib '      if fm_mp_tooling_path "$copy" "$rel"; then' '      if true; then' scn_nothing_outside_the_tooling_list_is_scratch "exact-path check under data and state"
-  expect_caught tooling-scratch-name-bypass-removed $lib '      if [ -n "$opened" ]; then' '      if false; then' scn_nothing_outside_the_tooling_list_is_scratch "bypass of the scratch-name rule under an opened data and state"
+  expect_caught tooling-scratch-name-bypass-removed $lib '      if [ -n "$from_opened" ]; then' '      if false; then' scn_nothing_outside_the_tooling_list_is_scratch "bypass of the scratch-name rule under an opened data and state"
   expect_caught opened-flag-never-set $lib '        case "$rel" in data|state|state/extensions) sub=opened ;; esac' '        :' scn_nothing_outside_the_tooling_list_is_scratch "flag for children of an opened data and state"
   expect_caught omp-watch-file-passes $lib '      [ -d "$1/$2" ] && [ ! -L "$1/$2" ]' '      return 0' scn_omp_watch_extension_must_be_a_directory "directory check of the omp-primary-watch extension"
   expect_caught tooling-file-type-unchecked $lib '      [ -f "$1/$2" ] && [ ! -L "$1/$2" ]' '      return 0' scn_nothing_outside_the_tooling_list_is_scratch "regular-file check of the tooling files"
@@ -3422,7 +3422,7 @@ test_over_strict_mutations_are_caught() {
   expect_caught scratch-list-drops-a-name-teardown-has $lib '    .next|graphify-out|.import_linter_cache|*.tsbuildinfo) return 0 ;;' '    graphify-out|.import_linter_cache|*.tsbuildinfo) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "scratch list kept equal to teardown's"
   expect_caught empty-head-always-compared $lib '    refs=()' '    :' scn_empty_nested_repo_goes_with_the_slot "dropping an unborn HEAD from the compared refs"
   expect_caught data-and-state-not-opened $lib '    .claude|.opencode|.claude/worktrees|.opencode/plugins|.tac|data|state|state/extensions)' '    .claude|.opencode|.claude/worktrees|.opencode/plugins|.tac)' scn_copy_with_only_tooling_files_is_removed "opening data and state one level at a time"
-  expect_caught tracked-data-children-always-unique $lib '      if [ -n "$opened" ]; then' '      if true; then' scn_tracked_data_and_state_children_get_the_base_rules "base rules for entries listed one by one under a tracked data and state"
+  expect_caught tracked-data-children-always-unique $lib '      if [ -n "$from_opened" ]; then' '      if true; then' scn_tracked_data_and_state_children_get_the_base_rules "base rules for entries listed one by one under a tracked data and state"
   expect_caught tooling-paths-never-scratch $lib '      [ -f "$1/$2" ] && [ ! -L "$1/$2" ]' '      return 1' scn_copy_with_only_tooling_files_is_removed "the exact tooling file paths"
   expect_caught omp-watch-children-never-scratch $lib '      [ -d "$1/state/extensions/omp-primary-watch" ] && [ ! -L "$1/state/extensions/omp-primary-watch" ]' '      return 1' scn_omp_watch_extension_must_be_a_directory "children of the omp-primary-watch extension"
   expect_caught wholly-ignored-tac-not-opened $lib '    .claude|.opencode|.claude/worktrees|.opencode/plugins|.tac|data|state|state/extensions)' '    .claude|.opencode|.claude/worktrees|.opencode/plugins|data|state|state/extensions)' scn_wholly_ignored_tac_caches_are_the_named_exception "opening a wholly ignored .tac/ one level at a time"

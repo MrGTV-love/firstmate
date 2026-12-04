@@ -104,6 +104,94 @@ fm_supervision_status() {
   return 0
 }
 
+# fm_agy_repair_budget_charge <state-dir>
+# Charge one agy supervision repair continuation against state/.turnend-blocks.
+# Exit 1 when FM_TURNEND_MAX_BLOCKS (default 3) is spent or the charge cannot be
+# recorded. Requires bin/fm-wake-lib.sh for its lock.
+fm_agy_repair_budget_charge() {
+  local file=$1/.turnend-blocks max=${FM_TURNEND_MAX_BLOCKS:-3} spent rc=1
+  case "$max" in ''|*[!0-9]*|0) max=3 ;; esac
+  mkdir -p "$1" 2>/dev/null || true
+  fm_lock_acquire_wait "$file.lock" || return 1
+  spent=$(cat "$file" 2>/dev/null || printf '0')
+  case "$spent" in ''|*[!0-9]*) spent=0 ;; esac
+  if [ "$spent" -lt "$max" ] \
+    && { printf '%s\n' "$(($(fm_agy_repair_budget_seq "$1") + 1))" > "$file.seq"; } 2>/dev/null \
+    && { printf '%s\n' "$((spent + 1))" > "$file"; } 2>/dev/null; then
+    rc=0
+  fi
+  fm_lock_release "$file.lock"
+  return "$rc"
+}
+
+# fm_agy_repair_budget_seq <state-dir>
+# Print the count of charges ever recorded. Capture it before launching an arm
+# and pass it to the resets driven by that arm's output.
+fm_agy_repair_budget_seq() {
+  local seq
+  seq=$(cat "$1/.turnend-blocks.seq" 2>/dev/null || printf '0')
+  case "$seq" in ''|*[!0-9]*) seq=0 ;; esac
+  printf '%s\n' "$seq"
+}
+
+# fm_agy_repair_budget_reset_when <state-dir> <predicate> [args...]
+# Clear the agy repair budget when the predicate holds, evaluated while holding
+# the budget lock so no charge lands between the observation and the reset.
+# Requires bin/fm-wake-lib.sh for its lock.
+fm_agy_repair_budget_reset_when() {
+  local file=$1/.turnend-blocks
+  shift
+  [ -e "$file" ] || return 0
+  fm_lock_acquire_wait "$file.lock" || return 0
+  ! "$@" || rm -f "$file" 2>/dev/null || true
+  fm_lock_release "$file.lock"
+}
+
+# fm_agy_not <predicate> [args...]
+fm_agy_not() {
+  ! "$@"
+}
+
+fm_agy_repair_budget_seq_is() {  # <state-dir> <seq>
+  [ "$(fm_agy_repair_budget_seq "$1")" = "$2" ]
+}
+
+# fm_agy_repair_budget_reset_if_unchanged <state-dir> <seq>
+# Clear the agy repair budget unless a charge landed after <seq> was captured.
+# Requires bin/fm-wake-lib.sh.
+fm_agy_repair_budget_reset_if_unchanged() {
+  fm_agy_repair_budget_reset_when "$1" fm_agy_repair_budget_seq_is "$1" "$2"
+}
+
+# fm_agy_repair_budget_reset_if_healthy <state-dir> <watch> <grace> <home>
+# Clear a charged agy repair budget when a healthy watcher is verified.
+# Requires bin/fm-wake-lib.sh.
+fm_agy_repair_budget_reset_if_healthy() {
+  fm_agy_repair_budget_reset_when "$1" fm_watcher_healthy "$@"
+}
+
+# fm_agy_repair_budget_verify_healthy <state-dir> <watch> <grace> <home>
+# Verify a healthy watcher and clear the agy repair budget in one locked step.
+# Exit 1 when the watcher is not healthy, the lock is not acquired within about a
+# second, or the budget cannot be cleared. Requires bin/fm-wake-lib.sh.
+fm_agy_repair_budget_verify_healthy() {
+  local file=$1/.turnend-blocks rc=0
+  fm_lock_acquire_wait "$file.lock" 1 || return 1
+  { fm_watcher_healthy "$@" && rm -f "$file" 2>/dev/null; } || rc=1
+  fm_lock_release "$file.lock"
+  return "$rc"
+}
+
+# fm_agy_repair_budget_reset_if_armed <state-dir> <seq> <arm-output-file>
+# Clear the agy repair budget when a buffered arm output records a verified
+# watcher and no charge landed since <seq>, captured before that arm launched.
+# bin/fm-watch-arm.sh resets at its own verification point.
+# Requires bin/fm-wake-lib.sh.
+fm_agy_repair_budget_reset_if_armed() {
+  grep -Eq '^watcher: (started|attached) .* \(beacon (fresh|[0-9]+s)\)' "$3" 2>/dev/null || return 0
+  fm_agy_repair_budget_reset_if_unchanged "$1" "$2"
+}
+
 # fm_supervision_needed <state-dir> [grace-seconds]
 # Exit 0 (true) exactly when the home needs a watcher.
 fm_supervision_needed() {

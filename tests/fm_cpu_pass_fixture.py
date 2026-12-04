@@ -849,6 +849,16 @@ def reserving_held(folder, runs):
     return count
 
 
+def held_by_run(folder):
+    """Run -> how many of its reserving attempt records one decision's judgment holds (records read per run)."""
+    states = engine().judge_attempts(str(folder / 'pool'), set()) if (folder / 'pool').is_dir() else {}
+    found = {}
+    for state in states.values():
+        if state['state'] == 'held' and state['record'] and state['record'].get('reserves', True):
+            found[state['record']['run']] = found.get(state['record']['run'], 0) + 1
+    return found
+
+
 def agent_info(path, log=None, child=None):
     """The agent stand-in's marker, once it is written whole (the stand-in writes it in one call that is not atomic)."""
     found = {}
