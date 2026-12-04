@@ -375,6 +375,7 @@ test_fail_placeholder_author_never_moves_to_a_provider_group() {
     make_pipeline_db "$case_dir/nm" "$case_dir/wt" '|zai'
     record_review "$case_dir" "$HEAD1" FAIL gpt-5 "$authors" --covered-groups "$covered" >/dev/null \
       || fail "record $name placeholder FAIL"
+    # shellcheck disable=SC2016 # jq, not the shell, expands $owed.
     reads=$("$JQ_BIN" -cn --arg owed "$owed" \
       '{ship: ["claude-opus-5-5"], "no-mistakes:zhipu": ["unknown"]} + {($owed): ["unknown"]}')
     for reader in gpt-5 gemini-3; do
@@ -383,6 +384,7 @@ test_fail_placeholder_author_never_moves_to_a_provider_group() {
         --task task-x1 --base "$BASE" --review-only --json) || rc=$?
       if [ "$reader" = gpt-5 ]; then
         expect_code 1 "$rc" "one reader must not clear a placeholder FAIL author ($name): $out"
+        # shellcheck disable=SC2016 # jq, not the shell, expands $owed.
         "$JQ_BIN" -e --arg owed "$owed" '.error.message | contains("verdict is FAIL") and contains("group " + $owed + ", family ")' \
           <<<"$out" >/dev/null || fail "placeholder FAIL author must stay owed in $owed: $out"
       else
