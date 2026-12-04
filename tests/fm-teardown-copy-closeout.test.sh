@@ -371,7 +371,7 @@ exit 0
 SH
     cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
-case "\$*" in *'#{pane_pid}'*) printf 'fm-task-x1\t%%1\t%s\n' "\$(cat '$case_dir/pane-pid')"; exit 0 ;; esac
+case "\$*" in *'#{pane_pid}'*) printf 'fm-task-x1|%%1|%s\n' "\$(cat '$case_dir/pane-pid')"; exit 0 ;; esac
 case "\${1:-}" in
   kill-window) [ "$world" = fails ] && { echo refused >&2; exit 1; } ;;
   list-windows) [ "$world" = fails ] && { printf '%s\n' fm-task-x1; exit 0; } ;;
