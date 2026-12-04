@@ -3285,6 +3285,11 @@ def native_snapshot_rows(pid):
         return None
     if not _is_system_ps_cached(os.environ.get('PATH')):
         return None
+    return kernel_snapshot_rows(pid)
+
+
+def kernel_snapshot_rows(pid):
+    """native_snapshot_rows' read of the kernel's process table, without its PATH check, or None."""
     proc_root = Path('/proc')
     if os.access(proc_root / str(pid) / 'stat', os.R_OK) and os.access(proc_root / 'uptime', os.R_OK):
         try:
@@ -3386,7 +3391,7 @@ def native_snapshot_rows(pid):
     return None
 
 
-def snapshot_rows(pid, timeout=None, on_proc=None):
+def snapshot_rows(pid, timeout=None, on_proc=None, native=True):
     """Rows (pid, ppid, stat, cpu, elapsed, comm) for PID's group and descendants.
 
     comm is the kernel's executable name (ps ucomm; macOS ps comm would be
@@ -3395,9 +3400,9 @@ def snapshot_rows(pid, timeout=None, on_proc=None):
     a confinement that refuses ps, fm-proc-info.py supplies pid, ppid and state
     only (its command field is argv, so it is not read).
     """
-    native = native_snapshot_rows(pid)
-    if native is not None:
-        return native
+    rows = native_snapshot_rows(pid) if native else None
+    if rows is not None:
+        return rows
     # ucomm is the kernel name on Darwin and procps; a ps that rejects it (busybox) falls back to
     # comm off Darwin, where comm is that same kernel name, and to no name column on Darwin,
     # where comm would be argv[0].
@@ -3504,9 +3509,21 @@ _DEFAULT_WRITE_TRIP_SNAPSHOT = write_trip_snapshot
 
 
 def capture_pre_signal_rows(pid, budget):
-    """Capture live process rows in memory inside budget (no disk I/O before SIGTERM)."""
+    """Capture live process rows in memory before SIGTERM (no disk I/O before it).
+
+    The in-process kernel read is a fixed amount of work that nothing outside this process can stall, so it runs
+    to the end: a wall-clock budget on it would turn only scheduler delay on a loaded host into a lost snapshot.
+    BUDGET bounds every read that can stall: the PATH check and the ps read, a separate process.
+    """
     if budget is not None and budget <= 0:
         return None, True
+    # The PATH check that picks the in-process read can stall on an unresponsive PATH entry, so only a decision
+    # already cached by the run's start-up check is used here; without one, the bounded read below decides.
+    system_ps = _SYSTEM_PS_CACHE.get(os.environ.get('PATH'))
+    if system_ps is not None and system_ps[1] and not os.environ.get('FM_PROC_ROOT_OVERRIDE'):
+        rows = kernel_snapshot_rows(pid)
+        if rows is not None:
+            return rows, False
     rows_box = []
     error_box = []
     snap_proc_lock = threading.Lock()
@@ -3522,7 +3539,7 @@ def capture_pre_signal_rows(pid, budget):
 
     def row_worker():
         try:
-            rows_box.append(snapshot_rows(pid, timeout=budget, on_proc=on_snap_proc))
+            rows_box.append(snapshot_rows(pid, timeout=budget, on_proc=on_snap_proc, native=False))
         except Exception as exc:
             error_box.append(exc)
 
@@ -4916,9 +4933,11 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         active_sink_writes = 0
         stopping_pending = False
         stopping_pending_since = 0.0
-        stop_rule = None
-        stop_facts = None
-        stop_reported = False
+        # A stop the watchdog detects is read and signalled by the watchdog itself; only its report (snapshot file
+        # and trip line) is handed to the main loop, through stop_evidence, once watchdog_stop_ready is set.
+        watchdog_stop_claimed = False
+        watchdog_stop_ready = threading.Event()
+        stop_evidence = None
         sampler_lock = threading.Lock()
         sampler_in_flight = False
         sampler_started_at = 0.0
@@ -5019,28 +5038,42 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     snapshot = f'unavailable (snapshot failed: {type(error).__name__})'
             emit_stop_scalar(rule, idle, silent, snapshot)
 
-        def trigger_max_silent_stop(rule, now_at, idle, silent, bytes_val, cpu_val, window_gain_val, row_budget):
-            nonlocal stopping_pending, cleanup_probe_thread
-            facts = ()
-            pre_rows = None
-            pre_timed_out = False
-            custom_snapshot = None
-            snap_err = None
+        def read_stop_evidence(rule, now_at, idle, silent, bytes_val, cpu_val, window_gain_val, row_budget):
+            """The pre-signal half of a max-silent stop: its trip facts and process rows, read before any SIGTERM.
+
+            read_at is when the read finished, so signal_stop can tell whether a stop signal could have changed
+            what it saw.
+            """
+            evidence = dict(rule=rule, idle=idle, silent=silent, facts=(), rows=None, timed_out=False, custom=None,
+                            error=None, read_at=None, preceded=False)
             if inactivity is None:
-                facts = build_trip_facts(now_at, idle, silent, bytes_val, cpu_val, window_gain_val)
                 try:
+                    evidence['facts'] = build_trip_facts(now_at, idle, silent, bytes_val, cpu_val, window_gain_val)
                     if write_trip_snapshot is _DEFAULT_WRITE_TRIP_SNAPSHOT:
-                        pre_rows, pre_timed_out = capture_pre_signal_rows(child.pid, row_budget)
+                        evidence['rows'], evidence['timed_out'] = capture_pre_signal_rows(child.pid, row_budget)
                     else:
-                        custom_snapshot = run_bounded_trip_snapshot(key, rule, child.pid, facts, row_budget)
+                        evidence['custom'] = run_bounded_trip_snapshot(key, rule, child.pid, evidence['facts'], row_budget)
                 except Exception as error:
-                    snap_err = error
+                    evidence['error'] = error
+                evidence['read_at'] = time.monotonic()
+            return evidence
+
+        def signal_stop(evidence):
+            """Send this stop's SIGTERM, after its read, unless a stop signal already went to the group.
+
+            A signal recorded at or before the read finished may have changed what the read saw, so that read is
+            marked preceded and is never reported as a pre-signal snapshot.
+            """
+            nonlocal stopping_pending, cleanup_probe_thread
             start_probe_now = False
             with stop_state_lock:
-                if not stopping_since and not interrupted_since:
+                signalled_at = stopping_since[0] if stopping_since else (interrupted_since[0] if interrupted_since else None)
+                if signalled_at is None:
                     stopping_since.append(time.monotonic())
                     signal_child_group(signal.SIGTERM)
                     start_probe_now = True
+                elif evidence['read_at'] is not None and signalled_at <= evidence['read_at']:
+                    evidence['preceded'] = True
                 stopping_pending = False
             if start_probe_now:
                 for p in pumps_by_fd.values():
@@ -5049,35 +5082,43 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     if cleanup_probe_thread is None:
                         cleanup_probe_thread = _start_masked_daemon_thread(cleanup_probe_worker)
                     probe_wake_event.set()
+
+        def report_stop(evidence):
+            """The post-signal half of a max-silent stop: persist the snapshot read before the signal and emit the trip line."""
             snapshot = ''
             if inactivity is None:
-                if snap_err is not None:
-                    snapshot = f'unavailable (snapshot failed: {type(snap_err).__name__})'
-                elif custom_snapshot is not None:
-                    snapshot = custom_snapshot
-                elif pre_timed_out:
+                if evidence['preceded']:
+                    snapshot = 'unavailable (a stop signal preceded the snapshot)'
+                elif evidence['error'] is not None:
+                    snapshot = f'unavailable (snapshot failed: {type(evidence["error"]).__name__})'
+                elif evidence['custom'] is not None:
+                    snapshot = evidence['custom']
+                elif evidence['timed_out']:
                     snapshot = 'unavailable (snapshot timed out before stop signal)'
                 else:
                     try:
-                        text = format_trip_snapshot_text(key, rule, child.pid, facts, pre_rows)
+                        text = format_trip_snapshot_text(key, evidence['rule'], child.pid, evidence['facts'], evidence['rows'])
                         snapshot = persist_captured_snapshot(key, child.pid, text, snapshot_persist_budget)
                     except Exception as error:
                         snapshot = f'unavailable (snapshot failed: {type(error).__name__})'
-            emit_stop_scalar(rule, idle, silent, snapshot)
+            emit_stop_scalar(evidence['rule'], evidence['idle'], evidence['silent'], snapshot)
 
-        def report_stop_if_needed():
-            nonlocal stop_reported
+        def trigger_max_silent_stop(rule, now_at, idle, silent, bytes_val, cpu_val, window_gain_val, row_budget):
+            evidence = read_stop_evidence(rule, now_at, idle, silent, bytes_val, cpu_val, window_gain_val, row_budget)
+            signal_stop(evidence)
+            report_stop(evidence)
+
+        def report_stop_if_needed(wait=False):
+            """Report the stop the watchdog read and signalled; with wait, first let a stop it claimed finish signalling."""
+            nonlocal stop_evidence
             if max_silent <= 0:
                 return
+            if wait and watchdog_stop_claimed:
+                watchdog_stop_ready.wait()  # bounded: the watchdog's read is bounded and it always sets this
             with stop_state_lock:
-                if stop_reported or stop_rule is None or stop_facts is None:
-                    return
-                rule = stop_rule
-                facts_tuple = stop_facts
-                stop_reported = True
-            now_at, bytes_val, silent = facts_tuple
-            idle = max(0.0, now_at - last_progress)
-            trigger_max_silent_stop(rule, now_at, idle, silent, bytes_val, max(0, previous_cpu), window_gain, pre_signal_cap)
+                evidence, stop_evidence = stop_evidence, None
+            if evidence is not None:
+                report_stop(evidence)
 
         def stream_relay_worker(stream, sink):
             nonlocal bytes_seen, last_output_at, last_progress_paused_until, active_sink_writes
@@ -5252,7 +5293,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     notify_wake()
 
         def watchdog_worker():
-            nonlocal expired, stop_rule, stop_facts, killed, stopping_pending, stopping_pending_since, cleanup_probe_thread
+            nonlocal expired, killed, stopping_pending, stopping_pending_since, cleanup_probe_thread, watchdog_stop_claimed, stop_evidence
             watch_interval = min(PROGRESS_REPORT_AFTER / 3000, max_silent / 25)
             fallback_grace = pre_signal_cap + PROGRESS_REPORT_AFTER / 2000
             while not done_event.wait(watch_interval):
@@ -5264,6 +5305,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 need_wake = False
                 start_probe = False
                 raised_cap = False
+                claim = None
                 with stop_state_lock:
                     stop_at = stopping_since[0] if stopping_since else (interrupted_since[0] if interrupted_since else None)
                     pumps_busy = current_pumps_busy()
@@ -5275,20 +5317,19 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         abs_hit = now_w - started >= absolute
                         silent_hit = sink_busy == 0 and (now_w - out_at) >= max_silent
                         if not stopping_pending and (abs_hit or silent_hit):
+                            # This thread owns the stop it detects: it reads the snapshot and then signals, below,
+                            # so no hand-off to the main loop can let a signal land between the two.
                             expired = True
-                            stop_rule = 'absolute_limit' if abs_hit else 'max_silent'
-                            stop_facts = (now_w, bytes_now, now_w - out_at)
                             stopping_pending = True
                             stopping_pending_since = now_w
-                            need_wake = True
+                            watchdog_stop_claimed = True
+                            claim = ('absolute_limit' if abs_hit else 'max_silent', now_w, bytes_now, now_w - out_at)
                         elif stopping_pending:
+                            # The main loop's no-progress stop, reading its snapshot: bounded by fallback_grace, and
+                            # preempted by a silence or absolute expiry that arrives meanwhile.
                             pending_elapsed = now_w - stopping_pending_since if stopping_pending_since > 0.0 else fallback_grace
-                            preempt_np = stop_facts is None and (abs_hit or silent_hit)
-                            if pending_elapsed >= fallback_grace or preempt_np:
+                            if pending_elapsed >= fallback_grace or abs_hit or silent_hit:
                                 expired = True
-                                if stop_rule is None and not stop_reported:
-                                    stop_rule = 'absolute_limit' if abs_hit else 'max_silent'
-                                    stop_facts = (now_w, bytes_now, now_w - out_at)
                                 if not stopping_since and not interrupted_since:
                                     stopping_since.append(now_w)
                                     signal_child_group(signal.SIGTERM)
@@ -5306,6 +5347,17 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                             start_probe = True
                             if interrupted_since:
                                 raised_cap = True
+                if claim is not None:
+                    rule, now_at, bytes_val, silent = claim
+                    try:
+                        evidence = read_stop_evidence(rule, now_at, max(0.0, now_at - last_progress), silent, bytes_val,
+                                                      max(0, previous_cpu), window_gain, pre_signal_cap)
+                        signal_stop(evidence)
+                        with stop_state_lock:
+                            stop_evidence = evidence
+                    finally:
+                        watchdog_stop_ready.set()
+                    need_wake = True
                 if raised_cap:
                     for p in pumps_by_fd.values():
                         p.raise_cap_for_stopping()
@@ -5466,29 +5518,29 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         emit_stop_diagnostic(rule, now, idle, 0.0, output_bytes, cpu, window_gain)
                         begin_stop()
                     else:
-                        rule = 'absolute_limit' if now - started >= absolute else 'no_progress'
                         claimed = False
                         with stop_state_lock:
-                            if not stopping_since and not interrupted_since and not stopping_pending:
-                                expired = True
-                                stop_rule = rule
-                                stop_reported = True
-                                stopping_pending = True
-                                stopping_pending_since = now
-                                claimed = True
-                        if claimed:
+                            claim_at = time.monotonic()
                             pumps_busy_np = current_pumps_busy()
                             with relay_lock:
                                 busy_np = active_sink_writes + pumps_busy_np
                                 out_at_np = last_output_at
-                            rem_silent = math.inf if busy_np > 0 else max(0.0, max_silent - (now - out_at_np))
-                            rem_abs = max(0.0, absolute - (now - started))
+                            rem_silent = math.inf if busy_np > 0 else max(0.0, max_silent - (claim_at - out_at_np))
+                            rem_abs = max(0.0, absolute - (claim_at - started))
+                            # The silence and absolute stops of a max-silent run are the watchdog's, read and
+                            # signalled by that one thread; this loop claims only a no-progress stop before either.
+                            if rem_silent > 0 and rem_abs > 0 and not stopping_since and not interrupted_since and not stopping_pending:
+                                expired = True
+                                stopping_pending = True
+                                stopping_pending_since = claim_at
+                                claimed = True
+                        if claimed:
                             np_row_budget = min(pre_signal_cap, max(PROGRESS_REPORT_AFTER / 3000, min(rem_silent, rem_abs) / 2))
-                            trigger_max_silent_stop(rule, now, idle, max(0.0, now - out_at_np), output_bytes, cpu, window_gain, np_row_budget)
+                            trigger_max_silent_stop('no_progress', now, idle, max(0.0, now - out_at_np), output_bytes, cpu, window_gain, np_row_budget)
                 elif advisory and elapsed >= advisory and not slower_reported:
                     slower_reported = True
                     scalar('slower_than_usual', f'{key} elapsed={elapsed:.1f}s measured_ceiling={advisory}s; still making progress, so this is reported and not stopped', sys.stderr)
-        report_stop_if_needed()
+        report_stop_if_needed(wait=True)
         if stopping_since or interrupted_since:
             signal_child_group(signal.SIGKILL)  # the leader is gone; sweep any remaining group members
             group_swept_after_exit = True

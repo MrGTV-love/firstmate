@@ -598,6 +598,32 @@ def pending(folder, count):
     wait_for(lambda: live_entries(folder) == count, str(count) + ' registered waiters')
 
 
+def registered(folder, child):
+    """Wait until CHILD's own waiter entry is live, before a signal that must land inside its wait.
+
+    A count cannot prove it: a dead owner's entry reads as live while another start's scan holds its lock.
+    """
+    import fcntl
+
+    def own_entry_live():
+        for path in (folder / 'pool').glob('pipeline-waiter-*.lock'):
+            try:
+                fd = os.open(str(path), os.O_RDONLY)
+            except FileNotFoundError:
+                continue
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                continue  # its owner has ended
+            except OSError:
+                if json.loads(os.pread(fd, 65536, 0)).get('pid') == child.pid:
+                    return True
+            finally:
+                os.close(fd)
+        return False
+
+    wait_for(own_entry_live, 'pid %d registered as a waiter' % child.pid, child=child)
+
+
 def held(env):
     return json.loads(subprocess.check_output(cli + ['status', '--json'], env=env, text=True))['held']
 

@@ -217,8 +217,8 @@ assert 'rule: absolute_limit' in trip_snapshot(absolute.stderr, 'absolute_limit'
 # 0.03-0.08 s per minute and was stopped only by the 6 hour absolute limit.
 # This child creeps faster (about 0.36 s per minute, a tick every two seconds,
 # so any-growth would reset a 4 second clock forever) but stays under the
-# 0.5 s per minute floor. It records its own CPU, pid and an argv marker; the
-# environment carries another marker that the snapshot must not copy.
+# 0.5 s per minute floor. It records its own CPU (renamed in whole: a stop can land mid-write),
+# pid and an argv marker; the environment carries another marker that the snapshot must not copy.
 creep = """import os, sys, time
 cpu_file, pid_file = sys.argv[1:3]
 open(pid_file, 'w').write(str(os.getpid()))
@@ -226,7 +226,7 @@ while True:
     mark = time.process_time()
     while time.process_time() - mark < 0.003:
         pass
-    open(cpu_file, 'w').write(repr(time.process_time()))
+    staged = cpu_file + '.new'; open(staged, 'w').write(repr(time.process_time())); os.replace(staged, cpu_file)
     time.sleep(0.5)
 """
 

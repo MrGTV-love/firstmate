@@ -724,7 +724,7 @@ try:
     for i in range(20):
         cancelled = launch(cli + ['pipeline-start', '--priority', 'merge-train', '--', 'touch', str(folder / 'cancelled')],
                            env, folder / ('cancelled-' + str(i)))
-        pending(folder, 2)
+        registered(folder, cancelled)
         os.killpg(cancelled.pid, signal.SIGINT)
         finish(cancelled, 130)
         assert survivor.poll() is None, (folder / 'survivor.stderr').read_text()
