@@ -183,7 +183,8 @@
     "tier1-reap-state-hygiene",
     "session-janitor-exit-eligibility",
     "guard-readiness-gate",
-    "skill-turn-delivery-source-verified"
+    "skill-turn-delivery-source-verified",
+    "spawn-brief-pr-size-budget"
   ],
   "guards": [
     {
