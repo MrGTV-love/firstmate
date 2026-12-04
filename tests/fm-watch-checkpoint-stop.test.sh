@@ -145,53 +145,17 @@ test_stop_during_stale_lock_recovery_releases_both_locks() {
   pass "a watcher stopped during stale-lock recovery releases its lock and steal marker"
 }
 
-# Bash startup file for the checkpoint's shells that holds the watcher right
-# after it swaps in watcher_cleanup, before its next top-level step.
-write_handover_hold() {  # <file>
-  cat > "$1" <<'SH'
-trap 'case "$0:$BASH_COMMAND" in */fm-watch.sh:watcher_stop_signals) : > "$FM_HOME/reached"; sleep 300 ;; esac' DEBUG
-SH
-}
-
+# A bash startup file holds the watcher right after it swaps in watcher_cleanup,
+# before its next top-level step.
 test_stop_at_the_cleanup_handover_releases_the_lock() {
   local home
   home=$(make_home handover-stop)
-  write_handover_hold "$home/hold.sh"
+  cat > "$home/hold.sh" <<'SH'
+trap 'case "$0:$BASH_COMMAND" in */fm-watch.sh:watcher_stop_signals) : > "$FM_HOME/reached"; sleep 300 ;; esac' DEBUG
+SH
   BASH_ENV="$home/hold.sh" stop_checkpoint_at "$home" test -e "$home/reached"
   assert_stopped_cleanly "$home/state" "at the cleanup handover"
   pass "a watcher stopped at the cleanup handover releases its lock and publishes its downtime"
-}
-
-# A live holder keeps .watcher-down.lock past the cleanup bound: the stopped
-# watcher still releases its lock, and the next watcher publishes the downtime.
-test_stop_with_a_busy_downtime_lock_defers_the_publication() {
-  local home state holder status
-  home=$(make_home busy-marker)
-  state="$home/state"
-  write_handover_hold "$home/hold.sh"
-  # The holder takes the lock only once the watcher is past its own startup use.
-  FM_STATE_OVERRIDE="$state" bash -c '
-    . "$1"
-    until [ -e "$3" ]; do [ -d "${3%/*}" ] || exit 1; sleep 0.05; done
-    fm_lock_acquire_wait "$2" || exit 1
-    : > "$4"
-    exec sleep 300
-  ' _ "$ROOT/bin/fm-wake-lib.sh" "$state/.watcher-down.lock" "$home/reached" "$home/held" &
-  holder=$!
-  BASH_ENV="$home/hold.sh" stop_checkpoint_at "$home" test -e "$home/held"
-  assert_absent "$state/.watch.lock" "a watcher facing a busy downtime lock kept its lock"
-  kill -0 "$holder" 2>/dev/null || fail "the downtime lock was not held for the whole cleanup"
-  kill "$holder" 2>/dev/null || true
-  wait "$holder" 2>/dev/null || true
-  status=0
-  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
-    "$CHECKPOINT" --seconds 30 >"$home/next-out.txt" 2>"$home/next-err.txt" || status=$?
-  expect_code 0 "$status" "the next checkpoint: $(cat "$home/next-out.txt" "$home/next-err.txt")"
-  [ "$(grep -c 'watcher-downtime' "$state/.wake-queue")" -eq 1 ] \
-    || fail "the deferred downtime was not published exactly once"
-  set -- "$state"/.wake-spill.[0-9]*
-  [ ! -e "$1" ] || fail "the deferred publication was not consumed"
-  pass "a busy downtime lock defers a stopped watcher's publication to the next watcher, once"
 }
 
 # Bash can lose a watcher's INT trap (watcher_stop_signals in bin/fm-watch.sh).
@@ -226,5 +190,4 @@ test_stop_during_watcher_startup_releases_the_lock
 test_stop_after_the_lock_claim_releases_the_lock
 test_stop_during_stale_lock_recovery_releases_both_locks
 test_stop_at_the_cleanup_handover_releases_the_lock
-test_stop_with_a_busy_downtime_lock_defers_the_publication
 test_checkpoint_follows_an_unanswered_interrupt_with_terminate

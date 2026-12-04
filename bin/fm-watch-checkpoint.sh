@@ -164,7 +164,8 @@ run_bounded() {  # <seconds> <signal> <kill-after-seconds> <command...>
     *) cleanup_lock_bound=$((10#$cleanup_lock_bound)) ;;
   esac
   [ "$cleanup_lock_bound" -gt 0 ] || cleanup_lock_bound=2
-  kill_after=$((cleanup_lock_bound + kill_after))
+  [ "$cleanup_lock_bound" -gt "$kill_after" ] || cleanup_lock_bound=$kill_after
+  kill_after=$cleanup_lock_bound
   # The checkpoint relies on INT reaching Bash and allowing EXIT cleanup before
   # KILL. The Perl bound owns those dispositions and reports 124 when it had to
   # escalate, which the platform timeout does not: GNU timeout reports 137 when
