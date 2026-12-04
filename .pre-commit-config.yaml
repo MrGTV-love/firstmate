@@ -7,6 +7,17 @@
 repos:
   - repo: local
     hooks:
+      - id: fm-base-incorporated
+        name: branch contains the current main tip
+        # CI judges the PR merge into the target branch tip, so the checks below
+        # are only equivalent on a HEAD that contains origin/main; an offline
+        # fetch failure falls back to the last fetch.
+        entry: bash -c 'git fetch -q origin main 2>/dev/null; git merge-base --is-ancestor origin/main HEAD || { echo "HEAD does not contain origin/main; merge or rebase onto origin/main, then rerun" >&2; exit 1; }'
+        language: system
+        pass_filenames: false
+        always_run: true
+        fail_fast: true
+        stages: [pre-push]
       - id: fm-test-size-guard
         name: test file cap and ratchet
         entry: bin/fm-test-size-guard.sh
@@ -30,10 +41,7 @@ repos:
         stages: [pre-push]
       - id: fm-guard-lint-new-or-touched
         name: guard ratchet against the current main tip
-        # CI compares against the target branch tip (HEAD^1 of the PR merge), not
-        # the remote branch's previous revision or the merge base, so refresh and
-        # use origin/main; an offline fetch failure falls back to the last fetch.
-        entry: bash -c 'git fetch -q origin main 2>/dev/null; exec bin/fm-guard-lint.sh --mode new-or-touched --base origin/main'
+        entry: bin/fm-guard-lint.sh --mode new-or-touched --base origin/main
         language: system
         pass_filenames: false
         always_run: true
