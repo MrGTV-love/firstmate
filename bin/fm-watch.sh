@@ -2542,10 +2542,16 @@ fm_active_check_stop() {
 # polling forever while its stopper waits (fixed upstream in bash 5.3). Bash
 # 3.2 holds HUP and TERM until a running command substitution's child exits, so
 # fm_backend_capture pane reads go through watcher_capture instead. INT keeps
-# its trap because bash ignores a direct SIGINT while a child runs.
+# its trap because bash ignores a direct SIGINT while a child runs. That trap
+# body is still exposed to the dropped-trap defect, and bash 5.3.9 also loses it
+# about once in 200 interrupts (Ubuntu 26.04, 2026-12-04), so a stopper that sends
+# INT follows it with a native TERM (bin/fm-watch-checkpoint.sh). The trap body
+# ignores HUP and TERM before exiting, and watcher_cleanup ignores all three
+# first, so a follow-up TERM that lands after the INT was honoured cannot cut the
+# EXIT cleanup short, and a pending INT cannot re-enter it.
 watcher_stop_signals() {
   trap - HUP TERM
-  trap 'exit 1' INT
+  trap 'trap "" HUP TERM; exit 1' INT
 }
 
 # Capture a check without blocking bash inside a command substitution, so the
@@ -2644,7 +2650,7 @@ run_owned_capture() {
   eval "exec $FM_CHECK_WAIT_WRITER>&-"
   FM_CHECK_WAIT_WRITER=
   watcher_stop_signals
-  [ -z "$FM_CHECK_SIGNAL_PENDING" ] || exit 1
+  [ -z "$FM_CHECK_SIGNAL_PENDING" ] || { trap '' HUP TERM; exit 1; }
   pgid=$(ps -o pgid= -p "$FM_ACTIVE_CHECK_PID" 2>/dev/null | tr -d '[:space:]')
   if [ -n "$pgid" ] && [ "$pgid" != "$FM_ACTIVE_CHECK_PGID" ]; then
     fm_active_check_stop || true
@@ -2725,7 +2731,7 @@ watcher_capture() {  # <backend> <target> <lines> [expected-label]
   FM_ACTIVE_CHECK_PGID=$FM_ACTIVE_CHECK_PID
   set +m
   watcher_stop_signals
-  [ -z "$FM_CHECK_SIGNAL_PENDING" ] || exit 1
+  [ -z "$FM_CHECK_SIGNAL_PENDING" ] || { trap '' HUP TERM; exit 1; }
   pgid=$(ps -o pgid= -p "$FM_ACTIVE_CHECK_PID" 2>/dev/null | tr -d '[:space:]')
   if [ -n "$pgid" ] && [ "$pgid" != "$FM_ACTIVE_CHECK_PGID" ]; then
     fm_active_check_stop || true
@@ -2992,9 +2998,9 @@ event_wait_or_sleep() {
 
 lock_alarm_tick() {  # [settle-command]: given inside a queue wait, failures keep waiting
   if ! fm_lock_monitor_check "$@"; then
-    echo "watcher: long-held lock observation failed" >&2
-    [ "$#" -eq 0 ] || return 0
-    exit 1
+    [ "$#" -eq 0 ] || { echo "watcher: long-held lock observation failed" >&2; return 0; }
+    # Before watcher_cleanup is installed this is a declared startup failure.
+    startup_fail "watcher: long-held lock observation failed"
   fi
   [ -n "$FM_LOCK_MONITOR_REASON" ] || return 0
   if [ "$FM_LOCK_MONITOR_UNQUEUED" = 1 ]; then
@@ -3318,9 +3324,21 @@ while ! fm_lock_try_acquire "$WATCH_LOCK"; do
 done
 # Startup alarms precede recovery's own queue locks, so an already aged queue
 # owner can be reported without first waiting behind that same owner. Until
-# watcher_cleanup is installed, only a delivered wake closes like an ordinary
-# watcher; startup failures retain the lock as stale evidence for the next arm.
-trap 'FM_LOCK_WAIT_TICK=; [ -z "$FM_WATCH_DELIVERED_REASON" ] || fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" release-lock "$WATCH_LOCK" downtime "$CLEANUP_LOCK_BOUND"' EXIT
+# watcher_cleanup is installed, a declared startup failure (startup_fail) retains
+# the lock as stale evidence for the next arm. Every other exit closes like an
+# ordinary watcher: a delivered wake, and a stop signal, which can land anywhere
+# in this window because a bounded checkpoint (bin/fm-watch-checkpoint.sh) stops
+# its watcher at the deadline however far startup has got. A stop is not a
+# failure, and a lock it left behind would read as a crashed watcher. Like
+# watcher_cleanup, this cleanup ignores later stop signals so that the stopper's
+# follow-up TERM cannot cut it short.
+WATCH_STARTUP_FAILED=
+startup_fail() {  # <message>
+  WATCH_STARTUP_FAILED=1
+  echo "$1" >&2
+  exit 1
+}
+trap 'trap "" HUP INT TERM; FM_LOCK_WAIT_TICK=; [ -n "$WATCH_STARTUP_FAILED" ] || fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" release-lock "$WATCH_LOCK" downtime "$CLEANUP_LOCK_BOUND"' EXIT
 lock_alarm_tick
 FM_LOCK_WAIT_TICK=watch_lock_wait_tick
 if [ -n "$EVICTED_PID" ]; then
@@ -3333,13 +3351,11 @@ fi
 if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" != 1 ] \
   && [ "${FM_WATCH_FOREGROUND_CHECKPOINT:-0}" != 1 ]; then
   if ! fm_recovery_marker_reopen_announced "$WATCHER_DOWNTIME_MARKER"; then
-    echo "watcher: recovery state could not be reopened safely; retaining stale lock evidence" >&2
-    exit 1
+    startup_fail "watcher: recovery state could not be reopened safely; retaining stale lock evidence"
   fi
 fi
 if ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
-  echo "watcher: recovery state could not be consumed safely; retaining stale lock evidence" >&2
-  exit 1
+  startup_fail "watcher: recovery state could not be consumed safely; retaining stale lock evidence"
 fi
 if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
   WATCHER_RECOVERY_PENDING=0
@@ -3347,8 +3363,7 @@ elif [ "$FM_RECOVERY_MARKER_ACTION" = recover ]; then
   WATCHER_RECOVERY_PENDING=1
 fi
 if ! fm_wake_spill_replay; then
-  echo "watcher: spilled wakes could not be replayed; retaining them and stale lock evidence" >&2
-  exit 1
+  startup_fail "watcher: spilled wakes could not be replayed; retaining them and stale lock evidence"
 fi
 # Side-band ledger publication, detached from the poll loop.
 #
@@ -3838,6 +3853,9 @@ pr_poll_publish_release() {
 }
 
 watcher_cleanup() {
+  # Cleanup runs once and to completion: a later stop signal must neither end it
+  # early nor re-enter it (watcher_stop_signals). KILL stays the stopper's bound.
+  trap '' HUP INT TERM
   local cleanup_status=0 owns_lock=0 transition=release-lock
   # A stop that lands inside `read -t` runs this cleanup inside that read, whose
   # timeout must not end it while it waits for a check launcher to finish. Bash
