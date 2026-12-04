@@ -122,6 +122,8 @@ typed named groups add constraints to that group; typed all families outside the
 derived ones form group declared:all, the one owner of those extra constraints.
 A FAIL keeps every author it recorded for a group it covered owed in that
 group; its all authors found in no current group are owed in declared:all.
+The placeholder id unknown names no author: it never moves to another group,
+and only a current unknown-family placeholder already owes an all one.
 --covered-groups is a JSON list naming only
 the groups the reader actually read, or ["all"]; omitted, author-groups keys name
 the covered groups. Historical records use those same keys. A PASS covers one
@@ -1309,7 +1311,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             named = list(failed["author_groups"])
         pipeline = {group: {a["model"] for a in values} for group, values in derived.items()
                     if group.startswith("no-mistakes:")}
-        current = {a["model"] for values in groups.values() for a in values}
+        current = {a["model"] for values in groups.values() for a in values
+                   if a["model"] != "unknown" or a["family"] == "unknown"}
         for name in named:
             if name != "all" and not name.startswith("no-mistakes:"):
                 scope.setdefault(name, list(groups.get(name, [])))
@@ -1318,7 +1321,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
                 if name == "all":
                     homes = [] if author["model"] in current else ["declared:all"]
                 elif name.startswith("no-mistakes:") and author["model"] not in pipeline.get(name, ()):
-                    moved = [group for group, models in pipeline.items() if author["model"] in models]
+                    moved = [group for group, models in pipeline.items()
+                             if author["model"] != "unknown" and author["model"] in models]
                     for group in moved:
                         scope.setdefault(group, list(groups[group]))
                     homes = [] if moved else [name]

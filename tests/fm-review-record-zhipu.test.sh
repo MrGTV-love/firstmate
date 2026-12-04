@@ -365,6 +365,34 @@ test_fail_keeps_every_recorded_author_owed() {
   pass "fm-review-record: a FAIL keeps every author it recorded owed"
 }
 
+test_fail_placeholder_author_never_moves_to_a_provider_group() {
+  local case_dir out rc spec name authors covered owed reads reader
+  for spec in 'named|{"ship":["claude-opus-5-5"],"no-mistakes:unknown":["unknown"]}|["no-mistakes:unknown"]|no-mistakes:unknown' \
+    'covered|{"ship":["claude-opus-5-5"],"no-mistakes:unknown":["unknown"]}|["all"]|no-mistakes:unknown' \
+    'all|{"all":["claude-opus-5-5","unknown"]}|["all"]|declared:all'; do
+    IFS='|' read -r name authors covered owed <<<"$spec"
+    case_dir=$(make_case "placeholder-$name" claude-opus-5-5)
+    make_pipeline_db "$case_dir/nm" "$case_dir/wt" '|zai'
+    record_review "$case_dir" "$HEAD1" FAIL gpt-5 "$authors" --covered-groups "$covered" >/dev/null \
+      || fail "record $name placeholder FAIL"
+    reads=$("$JQ_BIN" -cn --arg owed "$owed" \
+      '{ship: ["claude-opus-5-5"], "no-mistakes:zhipu": ["unknown"]} + {($owed): ["unknown"]}')
+    for reader in gpt-5 gemini-3; do
+      record_review "$case_dir" "$HEAD1" PASS "$reader" "$reads" >/dev/null || fail "record $reader PASS"
+      rc=0; out=$(NM_HOME="$case_dir/nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" \
+        --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+      if [ "$reader" = gpt-5 ]; then
+        expect_code 1 "$rc" "one reader must not clear a placeholder FAIL author ($name): $out"
+        "$JQ_BIN" -e --arg owed "$owed" '.error.message | contains("verdict is FAIL") and contains("group " + $owed + ", family ")' \
+          <<<"$out" >/dev/null || fail "placeholder FAIL author must stay owed in $owed: $out"
+      else
+        expect_code 0 "$rc" "two reader families must clear the placeholder FAIL ($name): $out"
+      fi
+    done
+  done
+  pass "fm-review-record: a FAIL's placeholder author is never satisfied by a provider-only group"
+}
+
 test_named_declaration_beside_all_covers_its_group() {
   local case_dir out rc
   case_dir=$(make_case mixed-all claude-opus-5-5)
@@ -400,6 +428,7 @@ fm_test_run_cases \
   test_fail_stays_on_its_group_while_the_alias_remains_there \
   test_fail_keeps_every_recorded_author_owed \
   test_named_declaration_beside_all_covers_its_group \
+  test_fail_placeholder_author_never_moves_to_a_provider_group \
   test_zhipu_glm_reader_covers_cross_family_and_blocks_self_review \
   test_zhipu_provider_resolution_in_pipeline_and_certified_runs \
   -- "$@"
