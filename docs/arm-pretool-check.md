@@ -14,6 +14,8 @@ The seatbelt rejects those command shapes before execution.
 This policy is not a post-arm liveness guarantee.
 `bin/fm-guard.sh` and `bin/fm-turnend-guard.sh` apply their shared post-arm supervision predicate to the watcher lock and beacon after an allowed call.
 
+The wrapper allows every command in a pane that `FM_TASK_ID` marks as a task worker, in every entry form, without classifying it.
+
 The classifier never executes, sources, evaluates, or expands any part of the submitted command.
 It tokenizes the bytes and classifies lexical execution positions only.
 
