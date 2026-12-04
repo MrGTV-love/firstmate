@@ -394,9 +394,10 @@ fm_remote_job_ensure_worker "$REMOTE_ROOT" "$ACCOUNT_HOME" || fail "$FM_REMOTE_J
 NEW_WORKER_PID=$(cat "$STATE_ROOT/worker.pid")
 pass "worker identity binds the canonical configured code root"
 
-CRASHED_WORKER_PID=$NEW_WORKER_PID
-kill -KILL "$CRASHED_WORKER_PID"
-wait "$CRASHED_WORKER_PID" 2>/dev/null || true
+# The whole worker tree exits uncleanly: a surviving supervisor or heartbeat would rewrite the stale state staged below.
+CRASHED_GROUP=$(fm_remote_job_worker_process_group "$NEW_WORKER_PID") || fail "the crashed worker has no isolated group"
+kill -KILL -- "-$CRASHED_GROUP"; wait "$CRASHED_GROUP" 2>/dev/null || true
+while kill -0 -- "-$CRASHED_GROUP" 2>/dev/null; do sleep 0.05; done
 assert_present "$STATE_ROOT/worker.lock" "an unclean exit did not retain the worker ownership lock"
 sleep 20 &
 OTHER_PID=$!
@@ -410,8 +411,7 @@ NEW_WORKER_PID=$(cat "$STATE_ROOT/worker.pid")
 [ "$NEW_WORKER_PID" != "$OTHER_PID" ] || fail "the replacement adopted an unrelated persisted pid"
 fm_remote_job_worker_identity_matches "$REMOTE_ROOT" "$ACCOUNT_HOME" \
   || fail "stale ownership recovery did not start the current worker"
-kill "$OTHER_PID" 2>/dev/null || true
-wait "$OTHER_PID" 2>/dev/null || true
+kill "$OTHER_PID" 2>/dev/null || true; wait "$OTHER_PID" 2>/dev/null || true
 OTHER_PID=
 pass "stale ownership is reclaimed without signaling a reused pid"
 
