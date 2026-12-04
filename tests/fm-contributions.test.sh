@@ -3,6 +3,8 @@
 set -u
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fm-contributions-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-contributions-helpers.sh"
 TMP_ROOT=$(fm_test_tmproot fm-contributions)
 NOW=2026-09-16T08:00:00Z
 HEAD_A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -100,66 +102,6 @@ test_newest_check_has_no_verdict() {
   pass 'newest check with no verdict is distinct from passing and pending'
 }
 
-
-forge_home() {
-  local home=$1
-  mkdir -p "$home/forge" "$home/root/bin" "$home/wt"
-  printf '#!/bin/sh\nexit 0\n' > "$home/root/bin/fm-guard.sh"
-  chmod +x "$home/root/bin/fm-guard.sh"
-  printf 'worktree=%s/wt\nkind=ship\n' "$home" > "$home/state/delivery.meta"
-  chmod 600 "$home/state/delivery.meta"
-  record "$home" delivery 8 open mergeable
-  printf '%s\n' "$HEAD_A" > "$home/forge/head"
-  printf '[]\n' > "$home/forge/comments.json"
-  printf '[]\n' > "$home/forge/reviews.json"
-  printf '[]\n' > "$home/forge/inline.json"
-  printf '[]\n' > "$home/forge/labels.json"
-  printf '[]\n' > "$home/forge/events.json"
-  cat > "$home/fakebin/gh" <<'SH'
-#!/usr/bin/env bash
-set -eu
-case "$*" in
-  'pr view '*headRefOid,reviewDecision*)
-    jq -n --arg head "$(cat "$FORGE/head")" '{headRefOid:$head,reviewDecision:"APPROVED"}' ;;
-  'pr view '*headRefOid*) cat "$FORGE/head" ;;
-  'pr view '*state*) printf 'OPEN\n' ;;
-  'api repos/o/r/pulls/8'|'api repos/o/r/pulls/9'|'api repos/o/r/pulls/10')
-    jq -n --arg head "$(cat "$FORGE/head")" --arg state "$(cat "$FORGE/state" 2>/dev/null || printf open)" '
-      {state:(if $state == "open" then "open" else "closed" end),user:{login:"author"},head:{sha:$head},draft:false,
-       mergeable:(if $state == "open" then true else null end),
-       merged_at:(if $state == "merged" then "2026-09-16T07:00:00Z" else null end)}' ;;
-  'api repos/o/r/issues/9')
-    jq -n --slurpfile labels "$FORGE/labels.json" '{state:"open",user:{login:"author"},labels:$labels[0]}' ;;
-  'api repos/o/r/issues/'*'/events?'*) jq -c . "$FORGE/events.json" ;;
-  'api repos/o/r/issues/'*'/comments?'*) jq -c . "$FORGE/comments.json" ;;
-  'api repos/o/r/pulls/'*'/reviews?'*) jq -c . "$FORGE/reviews.json" ;;
-  'api repos/o/r/pulls/'*'/comments?'*) jq -c . "$FORGE/inline.json" ;;
-  'api repos/o/r/commits/'*'/check-runs?'*)
-    printf '{"check_runs":[{"name":"test","id":1,"status":"completed","conclusion":"success","started_at":"2026-09-16T08:00:00Z"}]}\n' ;;
-  'api repos/o/r/commits/'*'/statuses?'*) printf '[]\n' ;;
-  'api repos/o/r') printf '{"permissions":{"push":false}}\n' ;;
-  *) printf 'unexpected gh fixture call: %s\n' "$*" >&2; exit 1 ;;
-esac
-SH
-  chmod +x "$home/fakebin/gh"
-  fm_gh_http_shim "$home/fakebin"
-}
-
-with_home() {
-  local home=$1; shift
-  PATH="$home/fakebin:$PATH" FORGE="$home/forge" HEAD_A="$HEAD_A" GH_SHIM_LOG="$home/forge/shim.log" \
-    FM_HOME="$home" FM_ROOT_OVERRIDE="$home/root" FM_STATE_OVERRIDE="$home/state" \
-    FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
-    FM_CONTRIBUTIONS_NOW="$NOW" "$@"
-}
-
-registered_checks() {
-  local home=$1 check
-  for check in "$home/state/"*.check.sh; do
-    [ -f "$check" ] || continue
-    with_home "$home" bash "$check" || fail 'registered check failed'
-  done
-}
 
 test_incoming_signal() { # comment|review|inline
   local type=$1 home out count fixture wake_count
@@ -467,7 +409,7 @@ test_shared_contribution_signal_wakes_once() {
 }
 
 test_watcher_keeps_diagnostics_separate_from_contribution_wakes() {
-  local home out rc wakes diagnostic
+  local home out wakes diagnostic
   home=$(new_home watcher-diagnostics)
   forge_home "$home"
   with_home "$home" "$ROOT/bin/fm-pr-check.sh" delivery https://github.com/o/r/pull/8 >/dev/null \
@@ -479,10 +421,15 @@ test_watcher_keeps_diagnostics_separate_from_contribution_wakes() {
     body:"Please clarify the contract",html_url:"https://github.com/o/r/pull/8#issuecomment-12",
     updated_at:"2026-09-16T08:01:00Z",submitted_at:"2026-09-16T08:01:00Z"}]' > "$home/forge/comments.json"
   out="$home/watcher-diagnostics.out"
-  rc=0
-  with_home "$home" env FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=0 FM_HEARTBEAT=999999 \
-    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 15 > "$out" 2> "$home/watcher-diagnostics.err" || rc=$?
-  [ "$rc" -eq 0 ] || fail "watcher did not surface contribution diagnostics: $(cat "$home/watcher-diagnostics.err")"
+  fm_test_export_sleep_counter event_wait_or_sleep
+  start_contribution_watcher "$home" "$out" || fail "the diagnostics watcher did not start: $(cat "$out.err")"
+  if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
+    -- grep -q '^check:' "$out"; then
+    stop_contribution_watcher
+    fail "watcher did not surface contribution diagnostics: $(cat "$out.err")"
+  fi
+  wait "$CONTRIB_WATCHER_LAUNCHER" 2>/dev/null || true
+  unset -f sleep
   diagnostic=$(awk -F '\t' -v key="$home/state/contributions.check.sh" '$3 == "check" && $4 == key { print $5 }' "$home/state/.wake-queue")
   [ "$diagnostic" = "check: $home/state/contributions.check.sh: contributions: 1 unreadable durable record(s)" ] \
     || fail "watcher wrapped a durable contribution wake into diagnostics: $diagnostic"
@@ -513,7 +460,7 @@ test_expired_child_unsupported_forge_stays_unmeasured() {
 }
 
 test_watcher_surfaces_new_contribution_once() {
-  local home out rc rows
+  local home out rc rows wake_line='^(signal:|stale:|check:|heartbeat($|:))'
   home=$(new_home watcher-contribution)
   forge_home "$home"
   with_home "$home" "$ROOT/bin/fm-pr-check.sh" delivery https://github.com/o/r/pull/8 >/dev/null \
@@ -522,26 +469,43 @@ test_watcher_surfaces_new_contribution_once() {
   jq -n --arg head "$HEAD_A" '[{id:12,user:{login:"maintainer"},author_association:"OWNER",
     body:"Please clarify the contract",html_url:"https://github.com/o/r/pull/8#issuecomment-12",
     updated_at:"2026-09-16T08:01:00Z",submitted_at:"2026-09-16T08:01:00Z"}]' > "$home/forge/comments.json"
+  fm_test_export_sleep_counter event_wait_or_sleep
   out="$home/watcher.out"
+  start_contribution_watcher "$home" "$out" || fail "the contribution watcher did not start: $(cat "$out.err")"
+  if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
+    -- grep -Eq "$wake_line" "$out"; then
+    stop_contribution_watcher
+    fail "watcher did not surface the new contribution signal: $(cat "$out.err")"
+  fi
   rc=0
-  with_home "$home" env FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=0 FM_HEARTBEAT=999999 \
-    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 5 > "$out" 2> "$home/watcher.err" || rc=$?
-  [ "$rc" -eq 0 ] || fail "watcher did not surface the new contribution signal: $(cat "$home/watcher.err")"
+  wait "$CONTRIB_WATCHER_LAUNCHER" || rc=$?
+  [ "$rc" -eq 0 ] || fail "the contribution wake stopped the watcher with an error: $(cat "$out.err")"
   grep -E '^check: contributions delivery [0-9a-f]{64}$' "$out" >/dev/null \
     || fail "watcher did not surface the durable contribution wake: $(cat "$out")"
   rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" { count++ } END { print count + 0 }' "$home/state/.wake-queue")
   [ "$rows" = 1 ] || fail "one contribution signal created $rows durable check wakes"
-  rc=0
-  with_home "$home" env FM_WATCH_HANDLING_SUCCESSOR=1 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=0 FM_HEARTBEAT=999999 \
-    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 5 > "$home/watcher-repeat.out" 2> "$home/watcher-repeat.err" || rc=$?
-  [ "$rc" -eq 0 ] || fail "an undrained contribution signal did not ring again: $(cat "$home/watcher-repeat.err")"
+  start_contribution_watcher "$home" "$home/watcher-repeat.out" FM_WATCH_HANDLING_SUCCESSOR=1 \
+    || fail "the repeat watcher did not start: $(cat "$home/watcher-repeat.out.err")"
+  if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
+    -- grep -Eq "$wake_line" "$home/watcher-repeat.out"; then
+    stop_contribution_watcher
+    fail "an undrained contribution signal did not ring again: $(cat "$home/watcher-repeat.out.err")"
+  fi
+  wait "$CONTRIB_WATCHER_LAUNCHER" 2>/dev/null || true
   rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" { count++ } END { print count + 0 }' "$home/state/.wake-queue")
   [ "$rows" = 1 ] || fail "repeat contribution observation created $rows durable check wakes"
   : > "$home/state/.wake-queue"
-  rc=0
-  with_home "$home" env FM_WATCH_HANDLING_SUCCESSOR=1 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=0 FM_HEARTBEAT=999999 \
-    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 2 > "$home/watcher-drained.out" 2> "$home/watcher-drained.err" || rc=$?
-  [ "$rc" -eq 124 ] || fail "a drained contribution signal re-rang the watcher: $(cat "$home/watcher-drained.out")"
+  # Drained: two whole poll cycles, each with a check sweep (FM_CHECK_INTERVAL=0), pass without a wake.
+  start_contribution_watcher "$home" "$home/watcher-drained.out" FM_WATCH_HANDLING_SUCCESSOR=1 \
+    || fail "the drained watcher did not start: $(cat "$home/watcher-drained.out.err")"
+  fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
+    -- contribution_watcher_polled_twice || true
+  stop_contribution_watcher
+  ! grep -Eq "$wake_line" "$home/watcher-drained.out" \
+    || fail "a drained contribution signal re-rang the watcher: $(cat "$home/watcher-drained.out")"
+  contribution_watcher_polled_twice \
+    || fail "the drained watcher stopped before two poll cycles: $(cat "$home/watcher-drained.out.err")"
+  unset -f sleep
   pass 'watcher surfaces one durable contribution signal, rings again while it is undrained, and stops once drained'
 }
 
