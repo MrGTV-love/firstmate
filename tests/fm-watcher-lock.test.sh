@@ -2963,6 +2963,9 @@ try:
     assert "check: long-held lock:" in reason and ".watcher-down.lock" in reason and f"owner={holder.pid} " in reason and "queue=unavailable" in reason, reason
     assert holder.poll() is None and owner(marker) == str(holder.pid), "the alarm changed the marker owner"
     assert owner(queue_lock) == str(watcher.pid), "the alarm reclaimed the queue lock it held"
+    assert not os.path.lexists(state / ".watch.lock"), "the alarm close kept the watcher lock"
+    deferred = [p.read_text().splitlines()[1] for p in sorted(state.glob(".wake-spill.[0-9]*"))]
+    assert deferred == ["watcher-downtime"], deferred
 finally:
     release(holder)
     if watcher is not None and watcher.poll() is None:
@@ -2979,7 +2982,7 @@ try:
     run = subprocess.run(["bash", "-c", source, "_", str(watch)], env=env, capture_output=True, text=True, timeout=60)
     assert run.returncode == 0 and ".watcher-down.lock" in run.stdout and "x mention 5" not in run.stdout, run
     spills = sorted(state.glob(".wake-spill.[0-9]*"))
-    assert [p.read_text().splitlines()[1] for p in spills] == ["x-mention-5"], spills
+    assert [p.read_text().splitlines()[1] for p in spills] == ["watcher-downtime", "x-mention-5"], spills
     assert "x-mention-5" not in keys(), "the in-flight row bypassed the marker lock"
     assert owner(queue_lock) == (state / "appender.pid").read_text().strip(), "the alarm reclaimed the queue lock the append held"
     assert holder.poll() is None and owner(marker) == str(holder.pid), "the alarm changed the marker owner"
@@ -2987,6 +2990,7 @@ finally:
     release(holder)
 subprocess.run(["bash", "-c", '. "$1"; fm_wake_append check newer "check: newer"', "_", str(lib)], env=env, check=True, timeout=30)
 assert keys().count("x-mention-5") == 1 and keys().index("x-mention-5") < keys().index("newer"), keys()
+assert keys().count("watcher-downtime") == 1 and keys().index("watcher-downtime") < keys().index("x-mention-5"), keys()
 assert not list(state.glob(".wake-spill.[0-9]*")), "replayed spill was retained"
 PY
   pass "every watcher lock wait runs the alarm: a stuck recovery-marker holder alarms at startup and mid-append without losing the row"

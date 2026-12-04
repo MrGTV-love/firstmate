@@ -3302,6 +3302,31 @@ evict_stalled_holder() {
   return 0
 }
 
+# Until watcher_cleanup is installed, a declared startup failure (startup_fail)
+# retains the lock as stale evidence for the next arm. Every other exit closes
+# like an ordinary watcher: a delivered wake, and a stop signal, which can land
+# anywhere from the lock claim on because a bounded checkpoint
+# (bin/fm-watch-checkpoint.sh) stops its watcher at the deadline however far
+# startup has got. A stop is not a failure, and a lock it left behind would read
+# as a crashed watcher. This cleanup is installed before acquisition and acts
+# only on locks that record this process. Like watcher_cleanup, it ignores later
+# stop signals so that the stopper's follow-up TERM cannot cut it short.
+WATCH_STARTUP_FAILED=
+startup_fail() {  # <message>
+  WATCH_STARTUP_FAILED=1
+  echo "$1" >&2
+  exit 1
+}
+watcher_startup_cleanup() {
+  trap '' HUP INT TERM
+  FM_LOCK_WAIT_TICK=
+  fm_lock_release "$WATCH_LOCK.steal"
+  [ -z "$WATCH_STARTUP_FAILED" ] || return 0
+  [ "$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)" = "${BASHPID:-$$}" ] || return 0
+  fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" release-lock "$WATCH_LOCK" downtime "$CLEANUP_LOCK_BOUND"
+}
+trap watcher_startup_cleanup EXIT
+
 EVICTED_PID=
 EVICTED_BEAT_AGE=
 BEAT="$STATE/.last-watcher-beat"
@@ -3343,22 +3368,7 @@ while ! fm_lock_try_acquire "$WATCH_LOCK"; do
   exit 0
 done
 # Startup alarms precede recovery's own queue locks, so an already aged queue
-# owner can be reported without first waiting behind that same owner. Until
-# watcher_cleanup is installed, a declared startup failure (startup_fail) retains
-# the lock as stale evidence for the next arm. Every other exit closes like an
-# ordinary watcher: a delivered wake, and a stop signal, which can land anywhere
-# in this window because a bounded checkpoint (bin/fm-watch-checkpoint.sh) stops
-# its watcher at the deadline however far startup has got. A stop is not a
-# failure, and a lock it left behind would read as a crashed watcher. Like
-# watcher_cleanup, this cleanup ignores later stop signals so that the stopper's
-# follow-up TERM cannot cut it short.
-WATCH_STARTUP_FAILED=
-startup_fail() {  # <message>
-  WATCH_STARTUP_FAILED=1
-  echo "$1" >&2
-  exit 1
-}
-trap 'trap "" HUP INT TERM; FM_LOCK_WAIT_TICK=; [ -n "$WATCH_STARTUP_FAILED" ] || fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" release-lock "$WATCH_LOCK" downtime "$CLEANUP_LOCK_BOUND"' EXIT
+# owner can be reported without first waiting behind that same owner.
 lock_alarm_tick
 FM_LOCK_WAIT_TICK=watch_lock_wait_tick
 if [ -n "$EVICTED_PID" ]; then
@@ -3921,12 +3931,13 @@ watcher_cleanup() {
   fi
   return "$cleanup_status"
 }
-trap watcher_cleanup EXIT
-watcher_stop_signals
 # This watcher's own pid, as recorded in the lock by fm_lock_claim (which writes
 # ${BASHPID:-$$} from this same main shell). Read directly, never via a command
 # substitution, so it matches the stored holder pid for the self-eviction check.
+# Set before watcher_cleanup is installed, whose lock ownership check reads it.
 WATCHER_PID=${BASHPID:-$$}
+trap watcher_cleanup EXIT
+watcher_stop_signals
 printf '%s\n' "$FM_HOME" > "$WATCH_LOCK/fm-home" || true
 printf '%s\n' "$WATCH_PATH" > "$WATCH_LOCK/watcher-path" || true
 # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.

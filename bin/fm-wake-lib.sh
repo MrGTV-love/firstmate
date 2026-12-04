@@ -930,7 +930,10 @@ _fm_recovery_marker_publish() {
   if [ "${_fm_lock_observation_only:-0}" = 1 ]; then
     fm_lock_try_create "$lock" || return 1
   elif [ -n "$bound" ]; then
-    fm_lock_acquire_wait_max "$lock" "$bound" || return 1
+    if ! fm_lock_acquire_wait_max "$lock" "$bound"; then
+      [ "$FM_LOCK_BUSY" != 1 ] || return 75
+      return 1
+    fi
   else
     fm_lock_acquire_wait "$lock" || return 1
   fi
@@ -1288,14 +1291,31 @@ fm_recovery_transition() {
       ;;
     release-lock)
       [ -n "$target" ] || return 1
-      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "$bound" || return 1
+      local published=0
+      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "$bound" || published=$?
+      case "$published" in
+        0) ;;
+        75)
+          # A busy marker lock defers the publication to a wake row, spilled
+          # without that lock; appending the row publishes pending downtime.
+          FM_WAKE_PENDING_KIND=check FM_WAKE_PENDING_KEY=watcher-downtime \
+            FM_WAKE_PENDING_PAYLOAD='check: watcher stopped while the downtime marker lock was busy' \
+            fm_wake_pending_settle || return 1
+          ;;
+        *) return 1 ;;
+      esac
       fm_lock_release "$target"
       ;;
     release-lock-existing)
       [ -n "$target" ] || return 1
       local lock="${marker}.lock"
       if [ -n "$bound" ]; then
-        fm_lock_acquire_wait_max "$lock" "$bound" || return 1
+        if ! fm_lock_acquire_wait_max "$lock" "$bound"; then
+          # Nothing to publish: a busy marker lock leaves the marker preserved.
+          [ "$FM_LOCK_BUSY" = 1 ] && fm_recovery_marker_read "$marker" || return 1
+          fm_lock_release "$target"
+          return
+        fi
       else
         fm_lock_acquire_wait "$lock" || return 1
       fi
@@ -1601,8 +1621,7 @@ fm_lock_acquire_wait() {
 
 # Bounded in-process variant of fm_lock_acquire_wait for the watcher's EXIT
 # cleanup: a live foreign holder must not let one TERM strand the watcher in
-# its trap, so the wait gives up after <seconds> and leaves the ordinary
-# stale-owner evidence for the next acquirer to reclaim.
+# its trap, so the wait gives up after <seconds>.
 fm_lock_acquire_wait_max() {  # <lockdir> <max-seconds>
   fm_lock_acquire_wait "$1" "$2"
 }

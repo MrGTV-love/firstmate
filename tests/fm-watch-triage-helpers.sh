@@ -5859,8 +5859,8 @@ SH
 # single TERM could strand the watcher inside its own trap for as long as a
 # live foreign holder kept that lock - the observed watcher only died when a
 # second TERM short-circuited the trap. The bounded cleanup acquire preserves
-# the single-TERM stop; on timeout the publish is skipped and the singleton
-# stays behind as ordinary dead-pid evidence for the next arm to clear.
+# the single-TERM stop; on timeout the singleton is released and the publish is
+# deferred to a spilled wake row.
 
 # Start a watcher, hold its .watcher-down.lock from a live foreign subshell,
 # and send exactly one TERM. Without <release-ticks> the lock stays held until
@@ -5962,17 +5962,21 @@ test_term_stops_a_watcher_whose_cleanup_marker_lock_is_held() {
   term_watcher_with_held_marker_lock "$dir"
   [ "$HELD_MARKER_LOCK_RC" -ne 124 ] \
     || fail "TERM did not stop a watcher whose downtime-marker lock was held"
-  [ "$(cat "$state/.watch.lock/pid" 2>/dev/null || true)" = "$HELD_MARKER_LOCK_PID" ] \
-    || fail "a watcher whose marker publish timed out lost its stale singleton evidence"
-  FM_STATE_OVERRIDE="$state" bash -c '
-    . "$1" && fm_recovery_transition "$2" clear-stale-lock "$3" downtime
-  ' _ "$ROOT/bin/fm-wake-lib.sh" "$state/.watcher-down" "$state/.watch.lock" \
-    || fail "the retained singleton did not clear once the marker lock freed"
   [ ! -e "$state/.watch.lock" ] \
-    || fail "the stale singleton survived its clear-stale-lock"
+    || fail "a watcher whose marker publish timed out kept its singleton"
+  set -- "$state"/.wake-spill.[0-9]*
+  [ "$#" -eq 1 ] && [ -f "$1" ] \
+    || fail "a watcher whose marker publish timed out did not defer exactly one publication"
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1" && fm_wake_spill_replay && fm_wake_spill_replay
+  ' _ "$ROOT/bin/fm-wake-lib.sh" || fail "the deferred publication did not replay"
+  [ "$(grep -c 'watcher-downtime' "$state/.wake-queue")" -eq 1 ] \
+    || fail "the deferred publication was not queued exactly once"
+  assert_contains "$(cat "$state/.watcher-down")" "pending:downtime:" \
+    "the deferred publication did not leave pending downtime"
   ack_stopped_cycle "$state" \
     || fail "could not acknowledge the stop after the marker lock freed"
-  pass "TERM stops a watcher whose downtime-marker lock is held, retaining stale evidence"
+  pass "TERM stops a watcher whose downtime-marker lock is held, releasing its singleton and deferring downtime"
 }
 
 # The cleanup bound is decimal seconds: a zero spelled with leading zeros falls
@@ -5991,7 +5995,9 @@ test_cleanup_marker_lock_bound_is_decimal_with_zero_default() {
     [ -e "$dir/marker-lock-contended" ] \
       || fail "cleanup lock bound $bound never contended on the held marker lock"
     [ ! -e "$state/.watch.lock" ] \
-      || fail "cleanup lock bound $bound gave up before the marker lock freed"
+      || fail "cleanup lock bound $bound left the singleton behind"
+    set -- "$state"/.wake-spill.[0-9]*
+    [ ! -e "$1" ] || fail "cleanup lock bound $bound gave up before the marker lock freed"
     ack_stopped_cycle "$state" \
       || fail "could not acknowledge the stop under cleanup lock bound $bound"
   done

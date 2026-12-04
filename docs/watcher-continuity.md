@@ -354,7 +354,7 @@ An ordinary watcher close attempts to publish downtime, and every durable queue 
 A watcher closing after it successfully resurfaced recovery preserves the existing marker instead, whether it discovered recovery at startup or during a poll.
 Every delivered queue presentation, named or generic, counts as resurfacing recovery, including one for an episode a queue append opened after the watcher armed.
 An acknowledgement completed after output but before EXIT cleanup remains retired; cleanup does not mint a replacement episode for that already-delivered recovery.
-If EXIT cleanup cannot acquire the downtime-marker lock within its bound, it retains the stale singleton for the next arm to publish the missing downtime before clearing that lock (see [Grace, beacon, and stop signals](#grace-beacon-and-stop-signals)).
+If EXIT cleanup cannot acquire the downtime-marker lock within its bound, it still releases the singleton and defers any publication it owed (see [Grace, beacon, and stop signals](#grace-beacon-and-stop-signals)).
 A downtime republication of a pending episode reuses its generation.
 A watcher close leaves an announced downtime episode announced, while a successful durable append opens a fresh pending generation so a live watcher can recover the new work.
 An announced handling episode becomes pending downtime on the same generation because its handling turn may have been interrupted.
@@ -600,7 +600,11 @@ The bounded reboot-recovery tick runs after ordinary due supervision, including 
 The bounded scan suppresses an unchanged unmanaged-launch notice itself, and a new notice cannot preempt that work on a delayed foreground rearm; quiet cycles still publish it and retain the completion cooldown.
 The EXIT cleanup bounds its wait for `state/.watcher-down.lock` while persisting recovery state with `FM_WATCHER_CLEANUP_LOCK_BOUND` (default 2 seconds).
 Only positive decimal integers are accepted, including leading-zero forms such as `08`; empty, non-numeric, and zero values (including `00`) fall back to 2 seconds.
-A live foreign holder therefore cannot strand a TERM'd watcher in this marker-lock wait: on timeout the recovery transition fails without releasing the singleton, leaving dead-pid stale evidence for the next arm to republish and clear.
+A live foreign holder therefore cannot strand a TERM'd watcher in this marker-lock wait.
+On timeout a close that owes a downtime publication records it as a `check` wake row, spilled to `state/.wake-spill.<seq>` without the marker lock, and then releases the singleton; the next watcher start or locked append queues that row once, which publishes pending downtime.
+A close that preserves the existing marker releases the singleton with the marker unchanged.
+The singleton is retained when neither the publication nor its deferred row can be persisted, or on a declared startup failure.
+The foreground checkpoint adds this bound to its KILL grace.
 
 ## Regression coverage
 
@@ -668,7 +672,7 @@ Its measured limit and calibration evidence are recorded beside the assertions r
 - A watcher resuming at the recovery step that presents its queued result by name instead of announcing generic recovery for it.
 
 `tests/fm-watch-triage-waits.test.sh` proves an unbounded pane capture stops refreshing the beacon, and TERM stops that watcher while still releasing its lock and recording an acknowledgeable stop.
-It also exercises a single TERM with a live foreign downtime-marker lock holder, retained stale singleton and subsequent arm-style recovery, including decimal `08` and zero `00` cleanup bounds.
+It also exercises a single TERM with a live foreign downtime-marker lock holder, released singleton and once-only deferred publication, including decimal `08` and zero `00` cleanup bounds.
 It also checks that a slow pending-reply pass keeps refreshing the beacon between records, so the pass is not mistaken for a stalled watcher.
 `tests/fm-watch-triage.test.sh` checks that a newly appended keyed decision is classified without rereading earlier status bytes, so signal handling can return to the watcher's beacon refresh even when the status history is long.
 It also verifies that status reclassification keeps the main shell's beacon fresh during an injected slow read of a large log, without increasing the stale bound, that a read still making progress past `FM_WATCHER_STALL_BOUND` commits its endpoint, and that a read with no progress for that bound is stopped as stalled.
