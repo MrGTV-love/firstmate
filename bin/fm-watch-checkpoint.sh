@@ -87,8 +87,9 @@ trap 'rm -f "$OUT" "$ERR"' EXIT
 # bin/fm-timeout-lib.sh owns the same rule. A stop that starts with INT sends
 # the command's leader a native TERM one second later: the watcher's INT trap can
 # be lost (watcher_stop_signals in bin/fm-watch.sh), and the leader ignores that
-# TERM once its INT was honoured. KILL still follows kill-after seconds after the
-# first stop signal. The timeout/gtimeout fallback bounds only by deadline and
+# TERM once its INT was honoured. KILL follows kill-after seconds after the last
+# stop signal the bound sends, so a cleanup the follow-up TERM starts gets the
+# whole grace. The timeout/gtimeout fallback bounds only by deadline and
 # kill-after; it neither tracks the calling shell nor sends the follow-up TERM.
 run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...>
   perl -e '
@@ -106,7 +107,7 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...
       return $pending ||= $sig unless $pid;
       kill $sig, -$pid;
       return if $stopping++;
-      $follow_up = $sig eq "INT" && $kill_after > 1;
+      $follow_up = $sig eq "INT";
       alarm($follow_up ? 1 : $kill_after);
     }
     for my $sig (qw(INT TERM HUP)) {
@@ -116,7 +117,7 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...
       if ($follow_up) {
         $follow_up = 0;
         kill "TERM", $pid;
-        alarm($kill_after - 1);
+        alarm($kill_after);
         return;
       }
       if ($stopping) {

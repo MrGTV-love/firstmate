@@ -186,8 +186,42 @@ SH
   pass "a checkpoint follows an unanswered interrupt with TERM so the watcher's EXIT cleanup runs"
 }
 
+# The KILL grace restarts at the follow-up TERM. The fixture loses its INT, then
+# spends 7.2s of an 8s bound in the cleanup that TERM starts before it releases
+# its lock through the real recovery transition.
+test_follow_up_terminate_leaves_cleanup_the_whole_bound() {
+  local home status
+  home=$(make_home slow-cleanup)
+  mkdir -p "$home/root/bin"
+  cp "$CHECKPOINT" "$home/root/bin/fm-watch-checkpoint.sh"
+  cp "$ROOT/bin/fm-supervision-engine-lib.sh" "$home/root/bin/fm-supervision-engine-lib.sh"
+  cat > "$home/root/bin/fm-watch.sh" <<'SH'
+#!/usr/bin/env bash
+. "$FM_TEST_WAKE_LIB"
+fm_lock_try_acquire "$STATE/.watch.lock" || exit 1
+cleanup() {
+  trap '' HUP INT TERM
+  sleep 7.2
+  fm_recovery_transition "$STATE/.watcher-down" release-lock "$STATE/.watch.lock" downtime 8
+}
+trap ':' INT
+trap cleanup EXIT
+while :; do sleep 0.1; done
+SH
+  chmod +x "$home/root/bin/fm-watch-checkpoint.sh" "$home/root/bin/fm-watch.sh"
+  status=0
+  FM_HOME="$home" FM_TEST_WAKE_LIB="$ROOT/bin/fm-wake-lib.sh" FM_WATCHER_CLEANUP_LOCK_BOUND=8 \
+    "$home/root/bin/fm-watch-checkpoint.sh" --seconds 2 >"$home/out.txt" 2>"$home/err.txt" || status=$?
+  expect_code 124 "$status" "checkpoint exit after a slow cleanup: $(cat "$home/out.txt" "$home/err.txt")"
+  assert_absent "$home/state/.watch.lock" "the watcher was killed before its bounded cleanup released its lock"
+  assert_contains "$(cat "$home/state/.watcher-down" 2>/dev/null)" "pending:downtime:" \
+    "the watcher was killed before its bounded cleanup published its downtime"
+  pass "a follow-up TERM leaves the watcher's cleanup the whole bound before KILL"
+}
+
 test_stop_during_watcher_startup_releases_the_lock
 test_stop_after_the_lock_claim_releases_the_lock
 test_stop_during_stale_lock_recovery_releases_both_locks
 test_stop_at_the_cleanup_handover_releases_the_lock
 test_checkpoint_follows_an_unanswered_interrupt_with_terminate
+test_follow_up_terminate_leaves_cleanup_the_whole_bound
