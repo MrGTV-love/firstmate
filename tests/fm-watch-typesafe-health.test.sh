@@ -210,8 +210,50 @@ test_memory_rows_surface_after_a_two_row_marker() {
   pass 'the watcher presents two queued memory rows, then only a third new row'
 }
 
+# The detached probe can append its row after the poll's own memory surfacing,
+# and every append also publishes pending downtime, which the cycle's recovery
+# check then consumes. That check must still present the memory row by its
+# process identity, not the generic recovery reason. The stand-in probe takes
+# the queue lock while the queue is empty, so the watcher's next wait for that
+# lock is the recovery check's, and appends only once the watcher waits on it.
+test_memory_row_appended_before_the_recovery_check_keeps_its_identity() {
+  local dir state fakebin out pid rc=0
+  dir=$(make_case memory-health-recovery-order); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
+  cat > "$fakebin/late-probe" <<SH
+#!/usr/bin/env bash
+. "$ROOT/bin/fm-wake-lib.sh"
+watcher=\$PPID blocked=
+fm_lock_acquire_wait "\$FM_WAKE_QUEUE_LOCK" || exit 1
+while [ -z "\$blocked" ] && kill -0 "\$watcher" 2>/dev/null; do
+  for record in "\$STATE"/.lock-monitor.wait.*; do
+    [ -f "\$record" ] && [ "\$(sed -n 1p "\$record")" = "\$watcher" ] || continue
+    case "\$(sed -n 2p "\$record")" in */.wake-queue.lock) blocked=1 ;; esac
+  done
+  [ -n "\$blocked" ] || sleep 0.05
+done
+cp "\$STATE/.prelude-progress" "\$STATE/.late-probe-step" 2>/dev/null
+[ -z "\$blocked" ] || fm_wake_append_locked check memory-health 'check: memory-health: xprotectd PID 101 is over the alarm'
+fm_lock_release "\$FM_WAKE_QUEUE_LOCK"
+SH
+  chmod +x "$fakebin/late-probe"
+  start_watcher "$state" "$fakebin" "$out" FM_HOME="$dir" FM_MEMORY_GUARD_BIN="$fakebin/late-probe" FM_TYPESAFE_HEALTH_INTERVAL=0
+  pid=$!
+  fm_test_wait_until --while-alive "$pid" --progress-file "$out" -- grep -q '^check:' "$out" || {
+    stop_owned_watcher "$pid"
+    fail "the watcher presented no wake for the late memory row: $(cat "$out") $(cat "$out.err")"
+  }
+  wait "$pid" || rc=$?
+  [ "$rc" -eq 0 ] || fail "the late memory row stopped the watcher with an error: $(cat "$out.err")"
+  [ "$(cat "$state/.late-probe-step" 2>/dev/null)" = 8 ] \
+    || fail "the stand-in probe did not append during the recovery check (prelude step $(cat "$state/.late-probe-step" 2>/dev/null))"
+  assert_contains "$(cat "$out")" 'xprotectd PID 101' \
+    "the recovery check preempted the late memory row with: $(cat "$out")"
+  pass 'a memory row appended just before the recovery check is presented by its process identity'
+}
+
 test_memory_observation_wakes_with_the_process_identity
 test_memory_rows_surface_after_a_two_row_marker
+test_memory_row_appended_before_the_recovery_check_keeps_its_identity
 test_probe_runs_detached_on_its_interval_with_the_home
 test_first_probe_waits_a_full_interval
 test_zero_interval_disables_the_probe

@@ -3954,6 +3954,15 @@ resurface_after_downtime() {
     [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || return 0
   fi
   WATCHER_RECOVERY_PENDING=1
+  # Detached owners (the memory probe, process-event sources) append rows with
+  # richer context than the generic reason, and each append also publishes
+  # pending downtime. A row appended after that owner's own surfacing earlier
+  # in this cycle is what made the arm check above recover, so it must not be
+  # preempted: present it now. The arm check holds the queue lock, so every
+  # such append is ordered before or after it, and a later one republishes
+  # pending downtime for the next cycle.
+  memory_health_surface
+  procevent_surface_queued
   wake "check: rearm-resurface"
 }
 
@@ -4225,7 +4234,8 @@ prelude_phase() {
   fi
 
   # A process-event result carries richer adapter-owned wake context than the
-  # generic recovery reason, so give that owner first refusal.
+  # generic recovery reason, so give that owner first refusal; a memory row and
+  # a process-event row appended since get it inside resurface_after_downtime.
   if prelude_step_begin 8; then
     resurface_after_downtime
     prelude_step_commit || exit 1
