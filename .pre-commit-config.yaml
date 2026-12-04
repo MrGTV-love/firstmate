@@ -29,8 +29,11 @@ repos:
         always_run: true
         stages: [pre-push]
       - id: fm-guard-lint-new-or-touched
-        name: guard ratchet against the branch base
-        entry: bash -c 'exec bin/fm-guard-lint.sh --mode new-or-touched --base "${PRE_COMMIT_FROM_REF:?pre-push base ref missing}"'
+        name: guard ratchet against the current main tip
+        # CI compares against the target branch tip (HEAD^1 of the PR merge), not
+        # the remote branch's previous revision or the merge base, so refresh and
+        # use origin/main; an offline fetch failure falls back to the last fetch.
+        entry: bash -c 'git fetch -q origin main 2>/dev/null; exec bin/fm-guard-lint.sh --mode new-or-touched --base origin/main'
         language: system
         pass_filenames: false
         always_run: true
