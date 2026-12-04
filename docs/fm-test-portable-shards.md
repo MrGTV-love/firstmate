@@ -4,7 +4,7 @@
 `tests/manifests/weight-hints.tsv` owns the managed duration hint tables (`portable-parallel`, `portable-serial`, `portable-family-parallel`, and `real-herdr`), and `tests/manifests/families/*.tests` (plus optional `*.paths`) own per-family test membership and declarative path triggers so concurrent PRs adding tests in different families edit separate files and stay on the fast PR changed-file gate.
 A `*.paths` row is a glob, a tab, and a family or `__script__:<test>`; `--changed` selects the union of every matching row and any curated code arm left in `bin/fm-test-run.sh` for the same path.
 Put a plain path trigger in the `*.paths` file of the family it selects: editing `bin/fm-test-run.sh` escalates a PR to the full suite, while editing a manifest selects only the manifest and CI workflow suites.
-Keep a code arm in the runner only when the trigger needs logic, such as a reference scan or an existence check.
+Keep a code arm in the runner only when the trigger needs logic, such as a reference scan or an existence check, or depends on first-match arm order.
 Feature PRs must not hand-edit `tests/manifests/weight-hints.tsv` or append chronological per-PR prose to this document: new suites pack at the default weight until `bin/fm-refresh-test-hints.sh` (scheduled nightly via `.github/workflows/refresh-test-hints.yml`) regenerates the hints file from green `main` CI timing artifacts, with refresh provenance kept in the refresh commit or artifact rather than appended prose.
 An exception is a script added to `list_portable_parallel_1` or `list_portable_parallel_2`, which needs its own `portable-parallel` row as [Parallel lanes](#parallel-lanes) describes.
 `bin/fm-test-isolation-proof.sh` owns the proven-isolated candidate set.
