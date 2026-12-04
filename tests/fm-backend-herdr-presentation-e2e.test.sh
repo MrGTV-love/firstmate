@@ -494,6 +494,7 @@ $description
 Verify projected workspace behavior for $id.
 
 ## Definition Of Done (task)
+PR size budget: 500 changed lines
 Capability in plain words: The isolated Herdr fixture $id exhibits its scenario's expected workspace presentation and lifecycle behavior.
 
 ### Mandatory items
