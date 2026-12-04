@@ -1462,7 +1462,7 @@ test_a_refusal_with_no_preparation_through_move_forward_is_still_a_skip() {
 }
 
 # F2: the clock seam must fire on the spawn's real custody-scan command. The case runs the SAME line the spawn runs (read from
-# bin/fm-spawn.sh) in a child shell with the seam loaded, and asserts the jump happened.
+# bin/fm-spawn.sh) in a child shell with the seam loaded, and asserts the jump happened and held while a wall-clock second turned.
 scan_seam_run() { # <jump-seconds> [<clock-file>]: prints "SECONDS=<n>" after the scan line ran
   local clock=${2:-${FM_TEST_SKIP_CLOCK:-$ROOT/tests/skip-clock.sh}} line
   # shellcheck disable=SC2016 # The text is searched for literally; it is the spawn's own line, not an expansion.
@@ -1470,7 +1470,7 @@ scan_seam_run() { # <jump-seconds> [<clock-file>]: prints "SECONDS=<n>" after th
   [ -n "$line" ] || fail "the spawn's custody scan line was not found"
   FM_TEST_JUMP_AT_SCAN=$1 BASH_ENV="$clock" bash -c '
     PROJ_ABS=/scratch/project STATE=/scratch/state SPAWN_ACQUIRE_T0=100 SECONDS=100
-    fm_task_copy_pool_slots_hold_no_current_copy() { return 0; }
+    fm_task_copy_pool_slots_hold_no_current_copy() { command sleep 1.1; }
     '"$line"'
     printf "SECONDS=%s\n" "$SECONDS"'
 }
