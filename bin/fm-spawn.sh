@@ -576,6 +576,13 @@
 #   it is leased durably in place to this home (`treehouse lease --path`, holder firstmate-skipped:<task>,
 #   because Treehouse resets a slot when its shell exits), recorded in $DATA/<task>/skipped-copies.tsv with the
 #   row read back, listed in the spawn output, and a second `treehouse get` in the same pane takes another copy.
+#   A copy skipped only because its HEAD is not an ancestor of this task's target (not_fast_forward) or is ahead of it
+#   (head_not_target) is skipped for this task's own target alone. When this spawn ends, whether it succeeds, fails or is
+#   interrupted, it returns each such copy (`treehouse return <copy> --if-lease-holder firstmate-skipped:<task>`, never
+#   --force) once every proof of bin/fm-skipped-copy-lib.sh, the owner of that rule, holds at that moment. Only a copy
+#   skipped on the skip-and-continue path joins that release; a copy held and refused after a doubt never does. Every other
+#   skipped copy, and any copy that fails a proof, stays leased and recorded. bin/fm-release-skipped-copies.sh <task> applies
+#   the same proofs to every row an earlier spawn left behind, whatever skip reason the row names.
 #   A copy the pool hands out that already carries another holder's lease (an ordinary lease of another holder or
 #   Treehouse's recovered lease), shown by one consistent row of Treehouse's pool state read before anything is written, is
 #   passed over before any claim, lease command or idle proof: nothing is written to it, the claim marker beside it is
@@ -1209,6 +1216,8 @@ fi
 . "$SCRIPT_DIR/fm-slot-provision-lib.sh"
 # shellcheck source=bin/fm-reconciled-source-lib.sh
 . "$SCRIPT_DIR/fm-reconciled-source-lib.sh"
+# shellcheck source=bin/fm-skipped-copy-lib.sh
+. "$SCRIPT_DIR/fm-skipped-copy-lib.sh"
 fm_backlog_directory_present "$STATE" "state directory" || {
   echo "error: spawn refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
@@ -2170,6 +2179,30 @@ parse_orca_worktree_result() {
   fi
 }
 
+# The copies this spawn skipped and leased for a reason that is about its own target alone (fm_skipped_copy_task_specific),
+# recorded only on the skip-and-continue path: a copy held and refused after a doubt never joins it. When this spawn ends,
+# whatever its outcome, each is released if bin/fm-skipped-copy-lib.sh's proofs hold; the rest stay leased and recorded.
+SPAWN_RELEASE_PATHS=()
+spawn_release_skipped_copies() {
+  local pass=0 rc
+  [ "${#SPAWN_RELEASE_PATHS[@]}" -gt 0 ] || return 0
+  # A pane closed a moment ago may not have exited yet, and a process still inside a copy keeps it leased, so one second
+  # later a copy that was kept is judged again; only that second reading speaks about a copy left leased.
+  while :; do
+    pass=$((pass + 1))
+    rc=0
+    if [ "$pass" = 1 ]; then
+      FM_SKIPPED_COPY_QUIET_KEEP=1 fm_skipped_copy_release "$ID" "$DATA/$ID/skipped-copies.tsv" "$DATA/$ID/skipped-copies-released.tsv" "$PROJ_ABS" "${SPAWN_RELEASE_PATHS[@]}" || rc=$?
+    else
+      fm_skipped_copy_release "$ID" "$DATA/$ID/skipped-copies.tsv" "$DATA/$ID/skipped-copies-released.tsv" "$PROJ_ABS" "${SPAWN_RELEASE_PATHS[@]}" || rc=$?
+    fi
+    [ "$rc" = 1 ] && [ "$pass" = 1 ] || break
+    sleep 1
+  done
+  SPAWN_RELEASE_PATHS=()
+  return 0
+}
+
 spawn_abort_cleanup() {
   local status=$? skill_meta_tmp
   if [ -n "$SPAWN_BASE_REF" ]; then
@@ -2370,6 +2403,8 @@ spawn_abort_cleanup() {
     fi
     fm_lock_release "$SPAWN_TASK_LOCK" || true
   fi
+  # Last, once the endpoint is closed and every lock is released: the skipped copies this spawn leased for its own target.
+  spawn_release_skipped_copies || true
   return "$status"
 }
 trap spawn_abort_cleanup EXIT
@@ -5097,6 +5132,9 @@ EOF
       printf "error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line\n" >&2
       ;;
   esac
+  if printf '%s\n' "$problems" | grep -q '^PR size budget'; then
+    printf "error: repair: a ship's ## Definition Of Done (task) declares one unfenced line 'PR size budget: <N> changed lines' with N at most %s; %s\n" "$FM_PR_SIZE_CEILING" "$FM_PR_SIZE_SPLIT_HINT" >&2
+  fi
 }
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # One verdict, one refusal: the helper lists every unfinished Task body and
@@ -5104,7 +5142,9 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # A relaunch re-checks only the Task bodies; the Definition of Done was
   # accepted at the fresh spawn and is never re-litigated.
   if [ "$RELAUNCH" -eq 0 ]; then
-    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF"); then
+    dispatch_scope=all
+    [ "$KIND" != ship ] || dispatch_scope=ship
+    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" "$dispatch_scope"); then
       print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
       # A review brief is its own guard: its refusal is not a placeholder refusal.
       review_source_ok=true
@@ -5120,12 +5160,18 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
         printf '%s\n' "$DISPATCH_PROBLEMS" | grep -q '^unable to inspect DoD file references' && dod_file_source_ok=false
         "$SCRIPT_DIR/fm-guard-event.sh" dod-file-directive-conflict deny --task "$ID" --source-ok "$dod_file_source_ok" 2>/dev/null || true
       fi
-      if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -vF 'eviewed task record' | grep -Ev "$dod_file_directive" | grep -q .; then
+      if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -q '^PR size budget'; then
+        "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-pr-size-budget deny --task "$ID" --source-ok true 2>/dev/null || true
+      fi
+      if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -vF 'eviewed task record' | grep -Ev "$dod_file_directive" | grep -v '^PR size budget' | grep -q .; then
         "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
       fi
       exit 1
     fi
     "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
+    if [ "$dispatch_scope" = ship ] && fm_brief_heading_present "$BRIEF" "$FM_TASK_DOD_SECTION_TITLE"; then
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-pr-size-budget allow --task "$ID" --cleared-by proceed 2>/dev/null || true
+    fi
     # The review-record guard decides only for a brief that carries the line.
     if [ -n "$(fm_brief_review_record "$BRIEF")" ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record allow --task "$ID" --cleared-by proceed 2>/dev/null || true
@@ -6806,11 +6852,12 @@ spawn_settle_passed_over_pane() {
   return 1
 }
 # What this spawn left leased: each copy it skipped is leased in place to this home (holder
-# firstmate-skipped:<task>) and recorded in $DATA/<task>/skipped-copies.tsv. Nothing here releases a lease.
+# firstmate-skipped:<task>) and recorded in $DATA/<task>/skipped-copies.tsv. This only lists them. spawn_release_skipped_copies
+# returns, when the spawn ends, the ones skipped for this task's own target that pass every proof.
 spawn_report_leased_copies() {
   local entry
   if [ "${#SPAWN_SKIPPED_INFO[@]}" -gt 0 ]; then
-    echo "leased copies (owned by this home; release one only through bin/fm-teardown.sh's landed-work test, never automatically; record: $DATA/$ID/skipped-copies.tsv):"
+    echo "leased copies (owned by this home; a copy skipped only for this task's target is released when this spawn ends if it is clean, idle and its HEAD is held by origin/<the branch a return resets it to>, any other stays leased until bin/fm-teardown.sh's landed-work test or bin/fm-release-skipped-copies.sh $ID releases it; record: $DATA/$ID/skipped-copies.tsv):"
     for entry in "${SPAWN_SKIPPED_INFO[@]}"; do
       echo "  ${entry%%|*} (${entry#*|}) held by firstmate-skipped:$ID"
     done
@@ -7151,8 +7198,13 @@ spawn_skip_copy() {
     echo "error: skipped copy '$skipped' cannot be resolved to a real path, so its record cannot be trusted; it stays leased as firstmate-skipped:$ID, its endpoint $T stays open, and the spawn is refused (no worker admitted)" >&2
     exit 1
   fi
+  # Named for the end-of-spawn release before the record is written, so a signal between the two still finds the copy; a
+  # copy whose row is not read back is never in the record, and the release only ever acts on recorded rows.
+  if [ "${SPAWN_SKIP_AND_CONTINUE:-1}" = 1 ] && fm_skipped_copy_task_specific "${FM_SLOT_SKIP_REASON:-}"; then
+    SPAWN_RELEASE_PATHS+=("$real")
+  fi
   row=$(printf '%s\t%s\tfirstmate-skipped:%s\t%s\t%s' "$real" "${FM_SLOT_SKIP_REASON:-unknown}" "$ID" "$(date +%s)" "$WT_TARGET")
-  if ! { mkdir -p "$DATA/$ID" && printf '%s\n' "$row" >>"$DATA/$ID/skipped-copies.tsv" && grep -Fxq -- "$row" "$DATA/$ID/skipped-copies.tsv"; } 2>/dev/null; then
+  if ! { mkdir -p "$DATA/$ID" && fm_skipped_copy_record_append "$DATA/$ID/skipped-copies.tsv" "$row"; } 2>/dev/null; then
     echo "error: could not write and read back the record of skipped copy $real in $DATA/$ID/skipped-copies.tsv; the copy stays leased as firstmate-skipped:$ID, its endpoint $T stays open, and the spawn is refused (no worker admitted)" >&2
     exit 1
   fi
@@ -9513,7 +9565,7 @@ if [ "$KIND" != secondmate ]; then
   LAUNCH="export FM_DURATION_HOME=$(shell_quote "$FM_HOME"); $LAUNCH"
 fi
 LAUNCH="export COMPACT_ADVISER_DISABLE=$COMPACT_ADVISER_SWITCH; $COMPACT_ADVISER_HOOKS$LAUNCH"
-if [ "$BACKEND" = herdr ]; then
+if [ "$BACKEND" = herdr ] || [ "$BACKEND" = tmux ]; then
   LAUNCH="(export FM_SPAWN_GEN=$(shell_quote "$SPAWN_GEN"); $LAUNCH
 )"
 fi

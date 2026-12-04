@@ -261,8 +261,9 @@ assert_skipped_notices_claim_nothing() {  # <case-dir> <world>
   grep -q 'acquisition pane [^)]*)' "$1/stderr" || fail "skipped-notice-$2: no acquisition-pane note was printed"
 }
 
-# Copies a spawn skipped and left leased (bin/fm-spawn.sh) are released by teardown, and only by it, and only
-# when the copy is clean and landed, nobody runs in it, and its lease still names this task's holder.
+# Copies a spawn skipped and left leased (bin/fm-spawn.sh) are released by teardown only when the copy is clean and
+# landed, nobody runs in it, and its lease still names this task's holder (the spawn end and
+# bin/fm-release-skipped-copies.sh release eligible target-only skips under their own proofs: tests/fm-release-skipped-copies.test.sh).
 test_skipped_copies_are_released_only_when_clean_and_landed() {
   local case_dir landed unlanded other busy log rec rc=0 canon
   case_dir=$(make_case skipped-copies)
@@ -371,7 +372,7 @@ exit 0
 SH
     cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
-case "\$*" in *'#{pane_pid}'*) printf 'fm-task-x1\t%%1\t%s\n' "\$(cat '$case_dir/pane-pid')"; exit 0 ;; esac
+case "\$*" in *'#{pane_pid}'*) printf 'fm-task-x1|%%1|%s\n' "\$(cat '$case_dir/pane-pid')"; exit 0 ;; esac
 case "\${1:-}" in
   kill-window) [ "$world" = fails ] && { echo refused >&2; exit 1; } ;;
   list-windows) [ "$world" = fails ] && { printf '%s\n' fm-task-x1; exit 0; } ;;

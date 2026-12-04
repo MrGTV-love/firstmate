@@ -37,7 +37,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-decision-hold.sh`    | One-release compatibility shim mapping the retired decision commands onto fm-captain-hold.sh |
 | [`fm-brief.sh`](../bin/fm-brief.sh) | Scaffold ship (explicit `--mode`, plus the project's registered `--forge`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout; emitted ship/scout briefs own the private-service cleanup rule |
 | [`fm-dod-lib.sh`](../bin/fm-dod-lib.sh) | Own ship/scout worker role scope, ship definitions of done, the [task Definition of Done](configuration.md#task-definition-of-done-ship-and-scout-briefs) scaffold and its fresh-spawn placeholder check, the named-head reachability gate on ship `done:` acceptance, the no-mistakes `--intent` contract, and the separate no-mistakes verification plan (`--verification-plan <brief>`) |
-| [`fm-prepush-check.sh`](../bin/fm-prepush-check.sh) | Run the current worktree's pre-commit-configured `pre-push` hooks before a new no-mistakes run; its header owns the base, runner, and skip rules |
+| [`fm-prepush-check.sh`](../bin/fm-prepush-check.sh) | Before a new no-mistakes run, check the current worktree's changed-line count against its PR size budget and its merge with the base, then run its pre-commit-configured `pre-push` hooks; its header owns the base, budget, merge, runner, and skip rules |
 | [`fm-brief-heading-lib.sh`](../bin/fm-brief-heading-lib.sh) | Shared brief-section and legacy captain-provenance reader |
 | [`fm-skill-pick.sh`](../bin/fm-skill-pick.sh) | Pick the project skill a ship or scout worker loads at launch ([operator contract](configuration.md#worker-skill-selection)) |
 | [`fm-skill-turn.mjs`](../bin/fm-skill-turn.mjs) | Select and deliver skills before each turn for an opted-in session ([operator contract](configuration.md#zero-context-per-turn-skill-selection-configzero-context-skills)) |
@@ -50,7 +50,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | [`fm-model-freshness.sh`](../bin/fm-model-freshness.sh) | Report a dispatch or requested model that a newer model of its family has passed in its harness's catalog ([operator contract](configuration.md#model-freshness)) |
 | `fm-herdr-lab.sh`        | Provision and guardedly operate an isolated, never-default Herdr lab session         |
 | `fm-herdr-lab-viewer.py` | The pty engine behind `fm-herdr-lab.sh viewer`: one real foreground Herdr client on a non-zero window grid |
-| `fm-lab-home.sh`         | Mint disposable lab homes, manage isolated tmux socket directories, and diagnose refused teardown probes |
+| `fm-lab-home.sh`         | Mint disposable lab homes, manage isolated tmux socket directories, and stop a lab's tmux servers and owned processes at teardown or when its owner ends; teardown never stops a Herdr session through Herdr's session records, and reaps only what the reaper's ownership proof attributes to the lab, including a Herdr server provisioned from inside it |
 | `fm-live-lab.sh`         | Build and operate a disposable live supervision lab; see its header for usage and readiness contract |
 | `fm-install-herdr.sh`    | Install CI's exact-version Herdr pin with official asset URL, SHA-256, and protocol checks |
 | `fm-install-treehouse.sh`| Install CI's exact-version Treehouse pin for real-Herdr E2E that needs spawn worktrees |
@@ -134,8 +134,9 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-watch-checkpoint.sh` | Run one bounded foreground watcher checkpoint for Codex-style supervision            |
 | `fm-watch.sh`            | Singleton-safe watcher: absorb benign wakes, detect stalled local-secondmate wake queues, and exit on actionable ones |
 | `fm-inactive-reconcile.sh` | Reconcile long-inactive direct crewmate terminal outcomes without forge access |
-| `fm-idle-session-reap.sh` | Report parked sessions with their reasons and ask `fm-teardown.sh` to clean up idle finished tasks whose work landed |
+| `fm-idle-session-reap.sh` | Report parked sessions (`scan`, `janitor-scan`) and run landed teardown plus bounded pre-landing finished-session release (`reap`) |
 | `fm-idle-reap-lib.sh` | Shared automatic-reap eligibility for scan and locked teardown admission |
+| `fm-session-janitor-lib.sh` | Pre-landing finished-session janitor classification, two-stage lock-verified release, no-mistakes SQLite check, and read-only endpoint absence proofs |
 | `fm-merge-prune.sh` | Prune a merged task's pool copy right after its PR merges: run teardown unforced, remove the copy teardown returns, retry transient refusals, and keep or remove a refused copy only on live proof |
 | `fm-merge-prune-lib.sh` | Provable-scratch proofs for the merge prune's fallback (clean, pushed, scratch-only, unused, nested copies) |
 | `fm-afk-contract.sh`     | Own the away-or-quiet record's posture, schema, entry, read-back, archive, and cross-subsystem authority lock |

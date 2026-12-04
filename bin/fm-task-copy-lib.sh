@@ -1049,6 +1049,14 @@ fm_task_copy_current_pool_listing() {  # <project>
   [ -n "$json" ]
 }
 
+# Drops every kept listing, so the next fm_task_copy_current_pool_listing reads the pool again. A caller whose own leases
+# or returns changed the pool since an earlier read (bin/fm-skipped-copy-lib.sh) never decides from the kept one.
+fm_task_copy_forget_pool_listings() {
+  FM_TASK_COPY_POOL_LISTING_PROJECTS=()
+  FM_TASK_COPY_POOL_LISTINGS=()
+  FM_TASK_COPY_CURRENT_POOL_JSON=
+}
+
 # Where pool slot <slot>, named <state-name> in its own pool folder's state, stands
 # against the pool Treehouse resolves for <project> today. Repointing origin or
 # moving the Treehouse root moves the project to a new, initially empty folder

@@ -180,8 +180,11 @@
     "main-checkout-commit",
     "disk-free-floor",
     "tier1-reap-active-records",
+    "tier1-reap-state-hygiene",
+    "session-janitor-exit-eligibility",
     "guard-readiness-gate",
-    "skill-turn-delivery-source-verified"
+    "skill-turn-delivery-source-verified",
+    "spawn-brief-pr-size-budget"
   ],
   "guards": [
     {
@@ -5374,10 +5377,10 @@
       "invariant": "Lab socket storage remains until every possible private tmux server is confirmed stopped.",
       "layer": "runtime-block",
       "source": "the lab marker, canonical Git containment and the recorded tmux directory's mode, uid and socket liveness; existing decision points: site:bin/fm-lab-home.sh:4a1dae2267",
-      "trigger": "removing the lab tmux socket dir while a tmux server on it may still be running",
+      "trigger": "removing the lab tmux socket dir while a tmux server on it may still be running, or tearing down a lab whose ownership sweep did not complete",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "Create a fresh disposable home with bash bin/fm-lab-home.sh env; for an existing lab preserve its socket directory until its owner confirms private servers stopped, then retry bash bin/fm-lab-home.sh teardown <lab-home>.",
+      "remedy": "Create a fresh disposable home with bash bin/fm-lab-home.sh env; for an existing lab preserve its socket directory until its owner confirms private servers stopped, then retry bash bin/fm-lab-home.sh teardown <lab-home>. For a failed ownership sweep, keep the lab home, resolve the reason bin/fm-test-reap-orphans.sh reported, then retry that teardown.",
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
@@ -5394,6 +5397,10 @@
         {
           "file": "bin/fm-lab-home.sh",
           "match": "fm_lab_home_error \"refusing teardown: cannot confirm the lab tmux server has stopped (tmux probe exit=$probe_status)\""
+        },
+        {
+          "file": "bin/fm-lab-home.sh",
+          "match": "fm_lab_home_error \"refusing teardown: the lab's ownership sweep failed (reaper exit=$status)\""
         }
       ]
     },
@@ -6290,6 +6297,36 @@
       "status": "active",
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
+      "id": "spawn-brief-pr-size-budget",
+      "owner": "bin/fm-dod-lib.sh",
+      "sites": [
+        {"file": "bin/fm-spawn.sh", "match": "spawn-brief-pr-size-budget deny", "count": 1}
+      ],
+      "invariant": "a fresh ship dispatch refuses a brief whose Definition of Done declares no PR size budget within the one-PR ceiling",
+      "layer": "runtime-block",
+      "source": "unfenced PR size budget and Stacked slice lines in the brief Definition Of Done section",
+      "trigger": "the budget line is missing, still {PR_SIZE_BUDGET}, malformed, conflicting, or above 3000 changed lines",
+      "remedy": "edit <brief> and declare 'PR size budget: <N> changed lines' with N at most 3000 in its Definition Of Done section, or split the work into stacked slices; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the line",
+      "budget": 1,
+      "test": "tests/fm-task-delivery-dod.test.sh",
+      "tier": "B",
+      "harm": "reversible",
+      "remedy_verified": "fixture",
+      "emitters": [
+        "bin/fm-spawn.sh"
+      ]
+    },
+    {
+      "decision": "deny",
+      "fail_direction": "closed",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": true,
+      "status": "active",
+      "telemetry": "state/guard-events.jsonl",
+      "version": "1",
       "id": "spawn-brief-review-record",
       "owner": "bin/fm-dod-lib.sh",
       "sites": [
@@ -6422,6 +6459,10 @@
         },
         {
           "file": "bin/fm-reboot-recover.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-session-janitor-lib.sh",
           "match": "fm_refuse_if_gate_agent"
         },
         {
@@ -8358,6 +8399,61 @@
       "test": "tests/fm-skill-turn.test.sh, tests/fm-skill-turn-security.test.sh",
       "tier": "C",
       "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active"
+    },
+    {
+      "id": "session-janitor-exit-eligibility",
+      "version": "1",
+      "owner": "bin/fm-control.sh, bin/fm-session-janitor-lib.sh",
+      "invariant": "Janitor-initiated exit sends lifecycle input only to aged done idle unsteered local ship or scout workers with live attributed agents (on tmux, the one verified pane of a single-pane window whose agent carries the task launch incarnation (FM_SPAWN_GEN), which every read and key is bound to), verified locks, and an empty inbox, and reports success only with a retired busy generation and a bound post-exit generation receipt.",
+      "layer": "runtime-block",
+      "source": "fm_janitor_classify, FM_IDLE_JANITOR_ADMISSION=1 locked control and metadata checks, agent_state and busy_verdict, non-stealing busy-state.lock pre-submit idle, idle-age, empty-inbox, launch-attribution, and unchanged-status recheck, retired busy state, and bound .control-exit/.janitor-exit receipts",
+      "trigger": "fm-control.sh exit under FM_IDLE_JANITOR_ADMISSION=1 refuses before input when janitor classification rejects, the endpoint agent is not alive, a tmux window is not a single pane whose agent carries the task launch incarnation, a live Herdr agent lacks the recorded launch incarnation, semantic busy is active before interrupt or inside busy-state.lock, steering arrives, the task status changes, or its status log stays locked by a writer before submit, the pane or launch attribution is lost, or the busy-state.lock stays held; after the agent has stopped it fails when the busy generation does not retire, or a bound receipt cannot be verified or published",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "A pre-input refusal preserves the live worker, inbox, and worktree; run FM_HOME=<home> bash bin/fm-idle-session-reap.sh janitor-scan to inspect eligibility. A post-exit failure leaves the agent already stopped with the worktree and endpoint preserved but no complete receipt; inspect the task and restore the worker with fm-control.sh <task> relaunch.",
+      "budget": 1,
+      "budget_reason": "Each failed invocation emits one error line while repeated refusal backoff keys on unchanged status lines.",
+      "telemetry": "Not instrumented under this family id; diagnostics print to stderr and Stage 1 returns nonzero, before terminating the agent for pre-input refusals and after it has stopped for retirement or receipt failures.",
+      "test": "tests/fm-session-janitor.test.sh",
+      "tier": "B",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-control.sh",
+          "match": "REFUSED: janitor exit",
+          "count": 11
+        }
+      ]
+    },
+    {
+      "id": "tier1-reap-state-hygiene",
+      "version": "1",
+      "owner": "bin/fm-tier1-reap.sh",
+      "invariant": "State-hygiene reaping sweeps only aged dead lock owners or reclaimer tombs and unlocked orphaned home-summary temp files without interrupting a live home-summary refresh producer.",
+      "layer": "runtime-block",
+      "source": "local state directories resolved by fm_local_firstmate_state_dirs, lock symlinks, owner/reaper pid files, .home-summary-refresh.lock presence and .reaped.* markers, candidate mtimes, and pre-remove ps/lsof snapshots",
+      "trigger": "scan_state_hygiene_bucket or state_hygiene_remove_entry skips a symlinked state dir, non-hygiene entry, young entry under 1800s, active symlink target, symlinked summary stage dir, missing/live/unreadable pid, live reaper pid, special child, or any existing or contended .home-summary-refresh.lock",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Preserve kept state entries and run FM_HOME=<firstmate-home> bash bin/fm-tier1-reap.sh --bucket state-hygiene in dry-run mode before retrying --apply once live locks and refresh producers finish.",
+      "budget": 1,
+      "budget_reason": "Each dry-run or --apply scan skips ineligible entries in place without clearing active locks or deleting live temp files.",
+      "telemetry": "Not instrumented under this family id; skipped entries print kept state-hygiene reason lines on stdout.",
+      "test": "tests/fm-tier1-reap.test.sh",
+      "tier": "B",
+      "harm": "irreversible",
       "proxy": false,
       "proxy_reason": "",
       "precheck_gap": "",
