@@ -719,7 +719,23 @@ test_watch_arm_resets_repair_budget_where_it_verifies_the_watcher() {
   done
   kill "$arm" "$watcher" 2>/dev/null; wait "$arm" "$watcher" 2>/dev/null
   [ ! -e "$dir/state/.turnend-blocks" ] || fail "fm-watch-arm must reset the spent budget once it verifies a watcher: $(cat "$dir/arm.out")"
-  pass "fm-watch-arm: verifying a live watcher resets the agy repair budget"
+  printf '3\n' > "$dir/state/.turnend-blocks"
+  sleep 60 &
+  watcher=$!
+  make_healthy_watcher "$dir" "$watcher"
+  touch -t 202001010000 "$dir/state/.last-watcher-beat"
+  FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" "$dir/bin/fm-watch-arm.sh" > "$dir/stale.out" 2>&1 &
+  arm=$!
+  for i in $(seq 1 100); do
+    ! grep -q '^watcher: attached' "$dir/stale.out" || break
+    sleep 0.1
+  done
+  kill "$arm" "$watcher" 2>/dev/null; wait "$arm" "$watcher" 2>/dev/null
+  assert_contains "$(cat "$dir/stale.out")" "(stale beacon " "a followed stale holder must be reported as stale"
+  FM_HOME="$dir" bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-supervision-lib.sh"
+    fm_agy_repair_budget_reset_if_armed "$1/state" "$(fm_agy_repair_budget_seq "$1/state")" "$1/stale.out"' _ "$dir"
+  assert_equals "3" "$(cat "$dir/state/.turnend-blocks")" "a stale attachment must leave the budget spent"
+  pass "fm-watch-arm: only a verified live watcher resets the agy repair budget"
 }
 
 test_watch_arm_never_reports_a_watcher_lost_before_its_locked_verification() {

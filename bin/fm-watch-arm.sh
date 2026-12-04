@@ -28,6 +28,8 @@
 #   watcher: started pid=<N> (beacon fresh)              - it launched one and confirmed it
 #   watcher: attached pid=<N> (beacon <age>s)            - a live+fresh successor holds the lock;
 #                                                          this arm attaches and follows it
+#   watcher: attached pid=<N> (stale beacon <age>s)      - a live holder with an old beacon, not proven
+#                                                          stalled; followed, but not verified healthy
 #   watcher: FAILED - no live watcher with a fresh beacon  - could not confirm one
 #   watcher: FAILED - cycle ended without an actionable reason
 #                                                        - a clean cycle ended with no wake and no
@@ -42,7 +44,8 @@
 # main-owned `check: watcher-successor-failed:` row. Whoever
 # removes the file first, this arm or its waiter, is the one that reports, so the
 # failure is delivered once. A started or attached arm removes it unreported.
-# It NEVER reports started/attached/healthy off a stale beacon or a dead/reused pid: a
+# It NEVER reports started or healthy off a stale beacon or a dead/reused pid, and
+# reports a stale-beacon attachment only as such: a
 # stale-beacon or dead-pid holder either self-heals (the fresh child steals the
 # dead lock per the singleton self-eviction/steal path and is confirmed) or this
 # returns the FAILED line. On started it waits the child and propagates the wake
@@ -348,19 +351,22 @@ clear_stale_recorded_watcher_lock() {
 # this script can never report a watcher that is not really there.
 HEALTHY_PID=
 HEALTHY_IDENTITY=
+HEALTHY_ATTACH_VERIFIED=0
 healthy_watcher() {
   HEALTHY_PID=
   HEALTHY_IDENTITY=
   fm_agy_repair_budget_verify_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME" || return 1
   HEALTHY_PID=$FM_WATCHER_HEALTHY_PID
   HEALTHY_IDENTITY=$FM_WATCHER_HEALTHY_IDENTITY
+  HEALTHY_ATTACH_VERIFIED=1
 }
 
 report_attached() {
-  local age
+  local age label=beacon
   age=$(fm_path_age "$BEAT")
+  [ "$HEALTHY_ATTACH_VERIFIED" -eq 1 ] || label='stale beacon'
   arm_started
-  echo "watcher: attached pid=$HEALTHY_PID (beacon ${age}s)"
+  echo "watcher: attached pid=$HEALTHY_PID ($label ${age}s)"
 }
 
 # Give a successor the same bounded confirmation window used for a fresh child.
@@ -702,6 +708,7 @@ progressing_stale_holder() {
   [ "$rc" -ne 124 ] || return 1
   HEALTHY_PID=$pid
   HEALTHY_IDENTITY=$FM_WATCHER_MATCHED_IDENTITY
+  HEALTHY_ATTACH_VERIFIED=0
 }
 
 if [ "$mode" = arm ] && { healthy_watcher || progressing_stale_holder; }; then

@@ -188,7 +188,7 @@ fm_agy_repair_budget_verify_healthy() {
 # bin/fm-watch-arm.sh resets at its own verification point.
 # Requires bin/fm-wake-lib.sh.
 fm_agy_repair_budget_reset_if_armed() {
-  grep -Eq '^watcher: (started|attached)' "$3" 2>/dev/null || return 0
+  grep -Eq '^watcher: (started|attached) .* \(beacon (fresh|[0-9]+s)\)' "$3" 2>/dev/null || return 0
   fm_agy_repair_budget_reset_if_unchanged "$1" "$2"
 }
 
