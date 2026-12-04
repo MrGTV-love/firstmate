@@ -242,7 +242,7 @@ PY
   local covered reader both
   both='{"ship":["claude-opus-5-5"],"no-mistakes:unknown":["glm-5.4","mystery-9"],"no-mistakes:zhipu":["glm-5.4"]}'
   for covered in '["no-mistakes:unknown"]' '["all"]'; do
-    case_dir=$(make_case "partial-fail-$(printf '%s' "$covered" | tr -cd 'a-z')" claude-opus-5-5)
+    case_dir=$(make_case "partial-fail-$(printf '%s' "$covered" | tr -cd '[:lower:]')" claude-opus-5-5)
     record_review "$case_dir" "$HEAD1" FAIL gpt-5 \
       '{"ship":["claude-opus-5-5"],"no-mistakes:unknown":["glm-5.4","mystery-9"]}' \
       --covered-groups "$covered" >/dev/null || fail "record partially located FAIL covering $covered"
