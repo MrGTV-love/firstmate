@@ -426,10 +426,11 @@ SH
   wait_for_exit "$child" 80 || fail "the watcher did not wake for the mixed queue: $(cat "$out")"
   wait "$child" || rc=$?
   [ "$rc" -eq 0 ] || fail "the watcher waking for a mixed queue stopped with an error"
-  [ "$(wc -l < "$out" | tr -d ' ')" = 1 ] \
+  if ! { [ "$(wc -l < "$out" | tr -d ' ')" = 1 ] \
     && grep -F 'procevent:demo:1' "$out" >/dev/null \
-    && grep -F 'check: memory-health fixture early' "$out" >/dev/null \
-    || fail "one wake did not name both the result and the alarm: $(cat "$out")"
+    && grep -F 'check: memory-health fixture early' "$out" >/dev/null; }; then
+    fail "one wake did not name both the result and the alarm: $(cat "$out")"
+  fi
   [ "$(cat "$state/.seen-memory-health")" = "$memory_seq" ] \
     || fail "the named alarm was not recorded as surfaced"
   compgen -G "$state/.seen-procevent-*" >/dev/null \
