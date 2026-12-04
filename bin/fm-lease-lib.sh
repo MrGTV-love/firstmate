@@ -250,6 +250,17 @@ fm_lease_guard() {
   fi
 }
 
+# fm_lease_guard_try_lock <task>: take the command lock without waiting, so a
+# following fm_lease_guard for the same task never blocks on it.
+fm_lease_guard_try_lock() {
+  local lock
+  fm_lease_lock_helpers
+  lock=$(fm_lease_lock_path "$1")
+  [ "$FM_LEASE_GUARD_LOCK" != "$lock" ] || return 0
+  fm_lock_try_acquire "$lock" || return 1
+  FM_LEASE_GUARD_LOCK=$lock
+}
+
 # Release the claim/guard serialization lock retained by fm_lease_guard.
 # Idempotent so callers can use it unconditionally from existing EXIT cleanup.
 fm_lease_guard_release() {

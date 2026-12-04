@@ -2,8 +2,9 @@
 # fm-idle-session-reap.sh - clean up finished worker sessions whose work has landed.
 #
 # Usage:
-#   fm-idle-session-reap.sh scan   Print one row per task metadata record in this home; never run teardown or publish the report.
-#   fm-idle-session-reap.sh reap   Scan, then run bin/fm-teardown.sh on each reap-ready task.
+#   fm-idle-session-reap.sh scan          Print one legacy row per task metadata record in this home; never run teardown, janitor, or publish the report.
+#   fm-idle-session-reap.sh janitor-scan  Print pre-landing janitor disposition rows; never mutate state, endpoints, or report.
+#   fm-idle-session-reap.sh reap          Scan, run bin/fm-teardown.sh on reap-ready tasks (max 3), then run bounded pre-landing janitor sweep (max FM_IDLE_JANITOR_BUDGET=3).
 #
 # A finished worker keeps its agent process until bin/fm-teardown.sh runs.
 # This sweep makes cleanup of the unambiguous cases independent of the
@@ -106,18 +107,26 @@ REAP_DIR="$STATE/.idle-reap"
 REPORT="$STATE/idle-sessions.report"
 LOCK="$STATE/.idle-reap.lock"
 
-# shellcheck source=bin/fm-idle-reap-lib.sh
-. "$SCRIPT_DIR/fm-idle-reap-lib.sh"
-# shellcheck source=bin/fm-timeout-lib.sh
-. "$SCRIPT_DIR/fm-timeout-lib.sh"
-# shellcheck source=bin/fm-lease-lib.sh
-. "$SCRIPT_DIR/fm-lease-lib.sh"
-# shellcheck source=bin/fm-project-lock-lib.sh
-. "$SCRIPT_DIR/fm-project-lock-lib.sh"
-
 TEARDOWN_BIN="${FM_IDLE_REAP_TEARDOWN_BIN:-$SCRIPT_DIR/fm-teardown.sh}"
 TEARDOWN_STALL_SECS=${FM_IDLE_REAP_TEARDOWN_STALL_SECS:-}
-case "$TEARDOWN_STALL_SECS" in ''|*[!0-9]*|0*) TEARDOWN_STALL_SECS=$(fm_progress_quiet_secs) ;; esac
+NOW=0
+_REAP_LIBS_LOADED=0
+
+load_reap_libs() {
+  [ "$_REAP_LIBS_LOADED" = 0 ] || return 0
+  # Load libraries after state-directory preflight so fm-wake-lib never creates missing $STATE on dry-run scans.
+  # shellcheck source=bin/fm-idle-reap-lib.sh
+  . "$SCRIPT_DIR/fm-idle-reap-lib.sh"
+  # shellcheck source=bin/fm-timeout-lib.sh
+  . "$SCRIPT_DIR/fm-timeout-lib.sh"
+  # shellcheck source=bin/fm-lease-lib.sh
+  . "$SCRIPT_DIR/fm-lease-lib.sh"
+  # shellcheck source=bin/fm-project-lock-lib.sh
+  . "$SCRIPT_DIR/fm-project-lock-lib.sh"
+  case "$TEARDOWN_STALL_SECS" in ''|*[!0-9]*|0*) TEARDOWN_STALL_SECS=$(fm_progress_quiet_secs) ;; esac
+  fm_epoch_seconds_to NOW
+  _REAP_LIBS_LOADED=1
+}
 
 usage() {
   sed -n '2,/^set -u$/s/^# \{0,1\}//p' "$0" | sed '$d'
@@ -127,9 +136,6 @@ die() {
   printf 'fm-idle-session-reap: %s\n' "$*" >&2
   exit 2
 }
-
-NOW=0
-fm_epoch_seconds_to NOW
 
 # Tab and newline would break the row format; a detail is also capped so one
 # very long status line cannot flood the report.
@@ -281,13 +287,36 @@ reap_one() {  # <task-id> <status-line>
 
 cmd_scan() {
   [ -d "$STATE" ] || die "state directory not found: $STATE"
+  load_reap_libs
   scan_all
   print_rows
 }
 
-cmd_reap() {
-  local i started=0
+cmd_janitor_scan() {
+  local meta id kind
   [ -d "$STATE" ] || die "state directory not found: $STATE"
+  load_reap_libs
+  ROWS=()
+  for meta in "$STATE"/*.meta; do
+    [ -e "$meta" ] || continue
+    id=${meta##*/}
+    id=${id%.meta}
+    case "$id" in
+      ''|.*|*[!A-Za-z0-9._-]*) continue ;;
+    esac
+    kind=$(fm_meta_get "$meta" kind)
+    [ -n "$kind" ] || kind=ship
+    fm_janitor_classify "$FM_HOME" "$STATE" "$DATA" "$id"
+    add_row "$JANITOR_CLASS" "$id" "$kind" "$JANITOR_AGE" "$JANITOR_REASON"
+  done
+  print_rows
+}
+
+cmd_reap() {
+  local i started=0 row jid jclass jdetail rest
+  local -a janitor_candidates=()
+  [ -d "$STATE" ] || die "state directory not found: $STATE"
+  load_reap_libs
   fm_lock_try_acquire "$LOCK" || exit 0
   trap 'fm_lock_release "$LOCK"' EXIT
   prune_refusals
@@ -299,13 +328,31 @@ cmd_reap() {
       reap_one "${REAP_READY[$i]}" "${REAP_READY_LINES[$i]}"
     done
   fi
+  for row in "${ROWS[@]+"${ROWS[@]}"}"; do
+    case "$row" in
+      awaiting-merge$'\t'*|awaiting-pipeline$'\t'*|scout-noreport$'\t'*)
+        jid=${row#*$'\t'}
+        jid=${jid%%$'\t'*}
+        [ -n "$jid" ] && janitor_candidates+=("$jid")
+        ;;
+    esac
+  done
+  fm_janitor_sweep "$FM_HOME" "$STATE" "$DATA" ${janitor_candidates[@]+"${janitor_candidates[@]}"}
+  for row in "${JANITOR_RESULTS[@]+"${JANITOR_RESULTS[@]}"}"; do
+    jclass=${row%%$'\t'*}
+    rest=${row#*$'\t'}
+    jid=${rest%%$'\t'*}
+    jdetail=${rest#*$'\t'}
+    add_row "$jclass" "$jid" - - "$jdetail"
+  done
   publish_report
   print_rows
 }
 
 case "${1:-}" in
-  scan) [ "$#" -eq 1 ] || die "usage: fm-idle-session-reap.sh scan|reap"; cmd_scan ;;
-  reap) [ "$#" -eq 1 ] || die "usage: fm-idle-session-reap.sh scan|reap"; cmd_reap ;;
+  scan) [ "$#" -eq 1 ] || die "usage: fm-idle-session-reap.sh scan|janitor-scan|reap"; cmd_scan ;;
+  janitor-scan) [ "$#" -eq 1 ] || die "usage: fm-idle-session-reap.sh scan|janitor-scan|reap"; cmd_janitor_scan ;;
+  reap) [ "$#" -eq 1 ] || die "usage: fm-idle-session-reap.sh scan|janitor-scan|reap"; cmd_reap ;;
   -h|--help) usage ;;
-  *) die "usage: fm-idle-session-reap.sh scan|reap" ;;
+  *) die "usage: fm-idle-session-reap.sh scan|janitor-scan|reap" ;;
 esac
