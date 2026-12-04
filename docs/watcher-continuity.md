@@ -591,7 +591,7 @@ An arm whose own script path sits under a disposable no-mistakes validation chec
 Once per poll the watcher checks that its home, its state directory, and its own code root still exist, and exits with a logged reason when one is gone, scoped to itself alone, so a torn-down temporary home or a discarded checkout never leaves an orphan watcher behind.
 The watcher uses bash's native fatal handling for HUP and TERM, including during a blocked check or a blocked `fm_backend_capture` pane read, so both run its EXIT cleanup and stop that read.
 `watcher_stop_signals` in `bin/fm-watch.sh` owns the signal-handling rationale.
-A stop that lands during startup, from the singleton claim on, also releases `state/.watch.lock` and publishes downtime within the cleanup bound below, while a declared startup failure retains the lock as stale evidence; the `watcher_startup_cleanup` comment in the same script owns that boundary.
+A stop that lands during startup, from the singleton claim on, also removes the `state/.watch.lock.steal` marker, and releases `state/.watch.lock` and publishes downtime only when cleanup takes `state/.watcher-down.lock` within `CLEANUP_LOCK_BOUND`; if a live foreign holder keeps that lock past the bound, cleanup leaves the stale-owner evidence described below for the next acquirer, while a declared startup failure retains the lock as stale evidence; the `watcher_startup_cleanup` comment in the same script owns that boundary.
 The [checkpoint's Perl bound](../bin/fm-watch-checkpoint.sh) owns its follow-up TERM after an INT stop and the KILL grace that follows.
 Reboot-recovery inspection uses the same registered capture ownership as checks and a bounded child.
 PID-only stop or eviction runs that capture's cleanup.
