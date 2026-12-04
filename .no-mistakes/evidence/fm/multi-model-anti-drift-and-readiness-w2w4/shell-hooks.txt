@@ -1,0 +1,21 @@
+######## markers: []
+fm-sessionstart-nudge.sh -> exit 0 bytes 122 :: Run `bin/fm-session-start.sh`
+fm-turnend-guard.sh -> exit 2 bytes 388 :: TURN WOULD END BLIND - SUPERVISION IS OFF
+######## markers: [FM_NON_SUPERVISOR=1]
+fm-sessionstart-nudge.sh -> exit 0 bytes 0 :: 
+fm-turnend-guard.sh -> exit 0 bytes 0 :: 
+######## markers: [CLAUDE_BG_SESSION_CREDENTIAL=lab-fake]
+fm-sessionstart-nudge.sh -> exit 0 bytes 0 :: 
+fm-turnend-guard.sh -> exit 0 bytes 0 :: 
+######## markers: [CLAUDE_BG_SESSION_CREDENTIAL=lab-fake FM_NON_SUPERVISOR=1 FM_SUPERVISOR=1]
+fm-sessionstart-nudge.sh -> exit 0 bytes 122 :: Run `bin/fm-session-start.sh`
+fm-turnend-guard.sh -> exit 2 bytes 388 :: TURN WOULD END BLIND - SUPERVISION IS OFF
+######## markers: [CLAUDE_BG_SESSION_CREDENTIAL= FM_NON_SUPERVISOR=0]
+fm-sessionstart-nudge.sh -> exit 0 bytes 122 :: Run `bin/fm-session-start.sh`
+fm-turnend-guard.sh -> exit 2 bytes 388 :: TURN WOULD END BLIND - SUPERVISION IS OFF
+######## cursor stop park, FM_NON_SUPERVISOR=1, stale lock
+exit 0 bytes 0 lock=9999999 state: .lock t1.meta 
+######## Stop auto-arm, FM_NON_SUPERVISOR=1, retired (missing) state dir
+exit 0 bytes 0 retired-exists=no
+######## 2MB piped payload to non-supervisor turn-end guard (EPIPE check)
+pipeline exit 0

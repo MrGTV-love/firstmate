@@ -1,0 +1,30 @@
+## omp scenario nonsupervisor  env: FM_NON_SUPERVISOR=1
+--- pane
+                                                                          ████████████
+                                                                             ██  ██
+                                                                             ██  ██
+                                                                             ▒▒  ██
+                                                                                 ██
+                                                                              omp
+                                                                       Setup step 1 of 6
+    Sign in to your providers
+    Sign in to one or more providers. Press Esc when you're done.
+    Pick a provider to sign in — you can connect more than one.
+    ╭─ Select provider to login ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+    │ ❯ ChatGPT Plus/Pro (Codex Subscription)                                                                                                            █ │
+    │   Anthropic (Claude Pro/Max)                                                                                                                       │ │
+    │   Anthropic (Claude Pro/Max, 1-year token)                                                                                                         │ │
+    │   Z.AI (GLM Coding Plan)                                                                                                                           │ │
+    │   Z.AI (GLM Coding Plan · Sign in)                                                                                                                 │ │
+    │   Kimi Code (Global)                                                                                                                               │ │
+    │   Kimi Code (China)                                                                                                                                │ │
+    │   OpenRouter                                                                                                                                       │ │
+    │   GitHub Copilot                                                                                                                                   │ │
+    │   Cursor (Claude, GPT, etc.)                                                                                                                       │ │
+    │ Type to search                                                                                                                                       │
+    ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                 Up/Down select · Enter confirm · Esc skip · Ctrl+C exit setup
+--- state dir
+.fm-lab-tmux-dir
+t1.meta
+--- .lock: ABSENT  session-start-complete: ABSENT

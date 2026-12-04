@@ -1,13 +1,13 @@
-### real Claude Code 2.1.335, disposable primary home, in-flight task, FM_NON_SUPERVISOR=1
-claude rc=0
-hook SessionStart exit=0 stdout_bytes=0 stderr_bytes=0
-hook UserPromptSubmit exit=0 stdout_bytes=0 stderr_bytes=0
-hook UserPromptSubmit exit=0 stdout_bytes=0 stderr_bytes=0
-hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
-hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
-hook Stop exit=0 stdout_bytes=0 stderr_bytes=0
-result: success turns= 1 'OK'
-state/.lock: absent
-state/.session-start-complete: absent
-state/.claude-autoarm-epoch: absent
-state/.last-watcher-beat: absent
+## scenario nonsupervisor  env: FM_NON_SUPERVISOR=1
+claude exit: 0
+state dir after run:
+.fm-lab-tmux-dir
+t1.meta
+.lock: ABSENT
+hook SessionStart:startup exit=0 outcome=success bytes=0 head=''
+hook UserPromptSubmit exit=0 outcome=success bytes=0 head=''
+hook UserPromptSubmit exit=0 outcome=success bytes=0 head=''
+hook Stop exit=0 outcome=success bytes=0 head=''
+hook Stop exit=0 outcome=success bytes=0 head=''
+hook Stop exit=0 outcome=success bytes=0 head=''
+result: success 'OK' turns 1

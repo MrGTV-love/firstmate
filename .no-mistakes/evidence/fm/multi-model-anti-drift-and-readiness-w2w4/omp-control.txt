@@ -1,0 +1,50 @@
+## omp scenario control  env: <no markers>
+--- pane
+                                                                          ████████████
+                                                                             ██  ██
+                                                                             ██  ██
+                                                                             ▒▒  ██
+                                                                                 ██
+                                                                              omp
+                                                                       Setup step 1 of 6
+    Sign in to your providers
+    Sign in to one or more providers. Press Esc when you're done.
+    Pick a provider to sign in — you can connect more than one.
+    ╭─ Select provider to login ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+    │ ❯ ChatGPT Plus/Pro (Codex Subscription)                                                                                                            █ │
+    │   Anthropic (Claude Pro/Max)                                                                                                                       │ │
+    │   Anthropic (Claude Pro/Max, 1-year token)                                                                                                         │ │
+    │   Z.AI (GLM Coding Plan)                                                                                                                           │ │
+    │   Z.AI (GLM Coding Plan · Sign in)                                                                                                                 │ │
+    │   Kimi Code (Global)                                                                                                                               │ │
+    │   Kimi Code (China)                                                                                                                                │ │
+    │   OpenRouter                                                                                                                                       │ │
+    │   GitHub Copilot                                                                                                                                   │ │
+    │   Cursor (Claude, GPT, etc.)                                                                                                                       │ │
+    │ Type to search                                                                                                                                       │
+    ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                 Up/Down select · Enter confirm · Esc skip · Ctrl+C exit setup
+--- state dir
+.fm-lab-tmux-dir
+.guard-pass-checked
+.guard-watcher-stale-banner
+.home-input.json
+.home-summary-stage
+.inactive-outcome-reconcile
+.lock
+.omp-turnend-extension-loaded
+.omp-watch-extension-loaded
+.session-start-agents-baseline
+.session-start-complete
+.startup-network.delivered
+.startup-network.report
+.startup-network.status
+.startup-network.timings
+.trace-context-effective
+.wake-queue
+extensions
+guard-events.jsonl
+home-summary.json
+t1.meta
+terminal-outcomes
+--- .lock: 10769  session-start-complete: present

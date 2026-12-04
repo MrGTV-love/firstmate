@@ -1,0 +1,26 @@
+=== turnend-non-supervisor
+ok - fm-turnend-guard: CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1 stand down cleanly
+ok - fm-turnend-guard: normal sessions and FM_SUPERVISOR=1 overrides enforce supervision
+ok - fm-claude-stop-autoarm and cursor stop: non-supervisors leave stale locks untouched while FM_SUPERVISOR=1 reclaims and arms
+exit 0
+=== sessionstart-non-supervisor
+ok - fm-sessionstart-run: CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1 stand down with zero digest output
+ok - fm-sessionstart-run: normal primaries, secondmates, and FM_SUPERVISOR=1 overrides run full digest
+ok - fm-sessionstart-nudge and OpenCode plugin: non-supervisors stay silent while FM_SUPERVISOR=1 nudges
+ok - fm-dsh-primary.sh clears inherited markers for primary digest without leaking FM_SUPERVISOR=1 to descendants
+exit 0
+=== pi-watch-non-supervisor
+ok - Pi watcher extension stays inert in a non-supervisor session
+ok - Pi turn-end extension starts no session-start transport in a non-supervisor session
+exit 0
+=== omp-non-supervisor
+ok - .omp turn-end guard: a non-supervisor session publishes no home state and gets no digest
+exit 0
+=== review-record-zhipu
+ok - fm-review-record: a FAIL follows its pipeline authors across a family reclassification without being dropped
+ok - fm-review-record: zai/glm-5.4 classifies as zhipu, blocks self-review, and rejects foreign-family or non-ASCII Zhipu IDs as unknown
+ok - fm-review-record: zai/z-ai/zhipu/zhipuai provider resolution credits valid GLM runs and bounds foreign/malformed IDs
+exit 0
+=== brief-execution-order
+ok - fm-brief.sh: ship and scout # Rules include tracer-bullet and redirect-reset execution order rules
+exit 0

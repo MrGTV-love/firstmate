@@ -1,0 +1,44 @@
+## DSH launcher-all  inherited at launch: FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=lab-fake FM_SUPERVISOR=1
+--- pane
+    data/captain-shared.md (shared, main-authoritative, read-only in secondmate homes)
+    --------------------------------------------------------------------------------
+    ABSENT
+    data/learnings.md
+    --------------------------------------------------------------------------------
+    ABSENT
+    ================================================================================
+    NEXT STEP
+    ================================================================================
+    Follow the supervision operating instructions block above for harness 'dsh'.
+    This script never starts supervision itself.
+    The digest above is complete for this session start. The READ-ONCE CONTRACT
+    section near the top of it governs what may still be read from disk.
+  ❯ lab-opening
+   turn error · llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service (the web Mode…
+    Turn error · llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service (the web …
+  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  ⌸ ❯                                                                                                                                              ⛶
+  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   deepseek-v4-flash · high · root
+--- .lock: 87983  session-start-complete: present
+--- plugin events
+{"at":1796360977554,"pid":87983,"event":"startup","session":"d76bce43-113b-492c-930f-d0ef16a2c62e"}
+{"at":1796361021546,"pid":87983,"event":"turnend-guard","code":2}
+{"at":1796361022459,"pid":87983,"event":"turn-end","seq":19}
+--- processes under this lab: marker variables in each environment
+pid 73448 perl -MPOSIX=WNOHANG,setpgid -MTime::HiRes=time -e \012      my ($bound, $grace, $owner, $
+    markers: 
+pid 73484 bash /Users/charlesabrooker/tmp/fm-ta.sTA2rb/root/bin/fm-watch-arm.sh
+    markers: 
+pid 74053 bash /Users/charlesabrooker/tmp/fm-ta.sTA2rb/root/bin/fm-watch.sh
+    markers: 
+pid 79493 tmux -L fm-lab new-session -d -s primary -x 150 -y 45 -c /Users/charlesabrooker/tmp/fm-ta.
+    markers: 
+pid 77819 bash /Users/charlesabrooker/tmp/fm-ta.sTA2rb/root/bin/fm-turnend-guard.sh
+    markers: 
+pid 79618 node /opt/homebrew/bin/dsh-tui --patch /Users/charlesabrooker/tmp/fm-ta.sTA2rb/root/state/
+    markers: 
+pid 87427 /opt/homebrew/Cellar/node/26.13.1_4/bin/node /Users/charlesabrooker/tmp/fm-ta.sTA2rb/root/
+    markers: 
+pid 87983 node /opt/homebrew/bin/dsh --profile dsh-tui --patch /Users/charlesabrooker/tmp/fm-ta.sTA2
+    markers: 

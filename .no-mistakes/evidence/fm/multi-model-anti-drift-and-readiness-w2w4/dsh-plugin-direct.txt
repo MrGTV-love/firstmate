@@ -1,0 +1,27 @@
+## DSH plugin-direct  inherited at launch: FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=lab-fake FM_SUPERVISOR=1 (launcher env scrub bypassed; plugin alone)
+--- pane
+--- .lock: 83840  session-start-complete: present
+--- plugin events
+{"at":1796360977554,"pid":87983,"event":"startup","session":"d76bce43-113b-492c-930f-d0ef16a2c62e"}
+{"at":1796361021546,"pid":87983,"event":"turnend-guard","code":2}
+{"at":1796361022459,"pid":87983,"event":"turn-end","seq":19}
+{"at":1796361034220,"pid":83840,"event":"startup","session":"8df627a5-a863-49e0-990b-8c4de37cc6fb"}
+--- processes under this lab: marker variables in each environment
+pid 83433 tmux -L fm-lab new-session -d -s primary -x 150 -y 45 -c /Users/charlesabrooker/tmp/fm-ta.
+    markers: 
+pid 10846 /bin/bash /Users/charlesabrooker/tmp/fm-ta.sTA2rb/root/bin/fm-procevent.sh _start proc-gua
+    markers: 
+pid 16704 bash /Users/charlesabrooker/tmp/fm-ta.sTA2rb/root/bin/fm-procevent.sh _owner-watchdog proc
+    markers: 
+pid 25652 /opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/Resource
+    markers: 
+pid 58492 bash /Users/charlesabrooker/tmp/fm-ta.sTA2rb/root/bin/fm-turnend-guard.sh
+    markers: 
+pid 68121 bash /Users/charlesabrooker/tmp/fm-ta.sTA2rb/root/bin/fm-guard-event.sh turnend-supervisio
+    markers: 
+pid 83534 node /opt/homebrew/bin/dsh-tui --patch /Users/charlesabrooker/tmp/fm-ta.sTA2rb/root/state/
+    markers: FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=lab-fake FM_SUPERVISOR=1 
+pid 83647 /opt/homebrew/Cellar/node/26.13.1_4/bin/node /Users/charlesabrooker/tmp/fm-ta.sTA2rb/root/
+    markers: FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=lab-fake FM_SUPERVISOR=1 
+pid 83840 node /opt/homebrew/bin/dsh --profile dsh-tui --patch /Users/charlesabrooker/tmp/fm-ta.sTA2
+    markers: FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=lab-fake FM_SUPERVISOR=1 

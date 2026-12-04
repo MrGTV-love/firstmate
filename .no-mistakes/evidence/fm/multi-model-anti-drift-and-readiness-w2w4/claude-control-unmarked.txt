@@ -1,0 +1,59 @@
+## scenario control-unmarked  env: <no markers>
+claude exit: 1
+state dir after run:
+.claude-autoarm-epoch
+.fm-lab-tmux-dir
+.guard-pass-checked
+.guard-watcher-stale-banner
+.heartbeat-streak
+.home-input.json
+.home-summary-stage
+.host-mirror.jsonl
+.idle-reap-next
+.inactive-outcome-reconcile
+.last-check
+.last-heartbeat
+.last-watcher-beat
+.lavish-auto-retire-next
+.lock
+.lock-monitor
+.lock-session
+.memory-alarmed
+.memory-calibration.json
+.memory-health-next
+.open-loops-resurfaced
+.open-loops-started
+.open-loops-surfaced
+.open-loops.lock
+.prelude-progress
+.secondmate-liveness-tick
+.seen-memory-health
+.session-start-agents-baseline
+.session-start-complete
+.startup-network.delivered
+.startup-network.report
+.startup-network.status
+.startup-network.timings
+.supervision-host-left
+.supervision-host.log
+.trace-context-effective
+.typesafe-health-next
+.wake-queue
+.wake-queue.seq
+.watch-cycle-exits.log
+.watch-deliveries.log
+.watcher-down
+guard-events.jsonl
+home-summary.json
+memory-readings.jsonl
+open-loops.json
+t1.meta
+terminal-outcomes
+.lock: 9339
+hook SessionStart:startup exit=0 outcome=success bytes=13937 head='\n================================================================================\nSESSION START - /Users/charlesabrooker/tmp/fm-lab.h7tNFJ\n================================================================================\n'
+hook UserPromptSubmit exit=0 outcome=success bytes=0 head=''
+hook UserPromptSubmit exit=0 outcome=success bytes=0 head=''
+hook Stop exit=0 outcome=success bytes=0 head=''
+hook Stop exit=0 outcome=success bytes=0 head=''
+hook Stop exit=2 outcome=error bytes=542 head='firstmate watcher wake - one supervision event needs a handling turn now.\ncheck: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)\nRun bin/fm-wake-drain.sh first, handle the wake, then run its'
+result: error_max_turns None turns 4

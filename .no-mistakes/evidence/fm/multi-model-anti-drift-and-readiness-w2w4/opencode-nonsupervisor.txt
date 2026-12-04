@@ -1,0 +1,27 @@
+## OpenCode nonsupervisor  env: FM_NON_SUPERVISOR=1  (real opencode 1.19.6; model replies from a localhost stub that has the agent run bin/fm-session-start.sh)
+--- pane
+  ┃                                                                                                           done
+  ┃  lab-go
+  ┃                                                                                                           Context
+                                                                                                              0 tokens
+  ┃                                                                                                           0% used
+  ┃  $ bin/fm-session-start.sh >/dev/null 2>&1; echo ran                                                      $0.00 spent
+  ┃
+  ┃  ran                                                                                                      LSP
+  ┃                                                                                                           LSPs are disabled
+     done
+     ▣  Build · stub · 12.0s
+  ┃
+  ┃
+  ┃                                                                                                           /Users/charlesabrooker/tmp/fm-ta.
+  ┃  Build · stub lab                                                                                         sTA2rb/root:main
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /Users/charlesabrooker/tmp/fm-ta.sTA2rb/root                                tab agents  ctrl+p commands    • OpenCode 1.19.6
+--- model stub
+request tools=0 call_session_start=False
+request tools=11 call_session_start=True
+request tools=11 call_session_start=False
+--- .lock: 41695
+--- watcher arm evidence in state:
+.guard-watcher-stale-banner
+--- watcher processes for this lab root:
