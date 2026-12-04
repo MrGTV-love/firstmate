@@ -96,11 +96,12 @@ Pipeline starts:
     home that cannot be resolved, waits naming it.
     The projection is S for the new run plus,
     per counted run: only what it holds when it waits on remote CI (open step ci
-    in running, no held attempt record, and positive proof that no agent
+    in running, no held attempt record whose agent lives, and positive proof that no agent
     lives: no process of it is visible, and its recorded agent pid is absent
     or dead; a visible tree keeps A whatever its processes are named and
     whatever its recorded pid) or while its launch gate waits in
-    this queue with no held attempt record; its resident memory or A,
+    this queue with no held attempt record whose agent lives (a leftover attempt, whose agent has exited, is
+    charged nothing as an attempt: its processes count through available memory, once); its resident memory or A,
     whichever is larger, when the reading sees it; R while the reading cannot see it.
     Beside that, each run created after activation whose launch history is not
     shown complete is charged one more R (history_units). A history is complete only when the pool's
@@ -109,7 +110,8 @@ Pipeline starts:
     run names a gated agent, and its rows and attempt records bind one to one by
     session key. A run created before activation (every run while no record
     exists) is instead charged the larger of its demand and R while it is
-    counted, queued or holds an attempt. Until activation exists and every such
+    counted, queued or holds an attempt whose agent lives. Until activation
+    exists and every such
     run has left the census, a start is also admitted when the base rule admits
     it (base_rule: (counted + pending + 1) x R + S against available plus each
     counted run's resident memory up to R), so the interim is never stricter
@@ -241,11 +243,14 @@ Launch gate:
     temporary file), starts AGENT at once as its child in its own process group,
     then releases the lock; it never waits for AGENT to appear in memory. An
     attempt is held while a process of it is proven or possibly alive, and ends
-    only when two successive censuses in one decision show none. Held records of
-    one run that share one session key (a resumed session) are one attempt and
-    are charged once; each other held attempt reserves its own R (A once
-    visible). A refusal also comes from an attempt that cannot be recorded
-    (process facts unreadable) and a first hold whose wake cannot be written
+    only when two successive censuses in one decision show none; an untraced
+    process that has begun its exit is neither. Held records of one run that
+    share one session key (a resumed session) are one attempt and are charged
+    once. Each held attempt whose agent lives (a record's root present and not
+    such an exiting process) reserves its own R (A once visible). A leftover
+    attempt, whose agent does not live, is charged nothing as an attempt: its
+    processes count once, through available memory. A refusal also comes from
+    an attempt that cannot be recorded (process facts unreadable) and a first hold whose wake cannot be written
     (hold line not recorded).
   - Hold bound: the daemon's per-invocation budget (agent_timeout in
     ~/.no-mistakes/config.yaml, else the daemon's 30-minute default) minus the
@@ -1427,24 +1432,27 @@ def proven_agentless(step, now: float) -> bool:
 def project(available: int, rss: dict, counted: dict, steps: Optional[dict], launches: dict,
             reservation: int, slack: int, term: int, self_run: Optional[str] = None,
             waiting: frozenset = frozenset(), now: Optional[float] = None, pending: int = 0,
-            held_runs: frozenset = frozenset(), history: Optional[dict] = None,
+            held_repos: Optional[Dict[str, str]] = None, history: Optional[dict] = None,
             queued_pids: Optional[dict] = None, replaced: frozenset = frozenset(),
             before_activation: frozenset = frozenset(), class_reserve: int = 0) -> dict:
     """The one projection (Main 1759): every demand from one census's facts, each fact a proof or unknown.
 
     counted maps each counted run ID to its repo ID; rss is the reading's run map (keyed
     no-mistakes:<repo>/<run>); steps is open_steps() or None; launches maps run IDs to their
-    held attempts (attempt_reservations); history maps each run to its unproven launches
+    held attempts whose agent lives (attempt_reservations); held_repos maps every run with a held attempt record, live or
+    leftover, to its repository, so a population run whose attempts are all leftovers still reads its resident memory;
+    history maps each run to its unproven launches
     (history_units; a run absent from it, or history None, has one); queued_pids maps a run to
     the pids of its queued launch gates (a step's recorded agent pid that is one of them is
     the queued launch itself). The population is every counted run, every run with a held
-    attempt, the requesting run (self_run) and every queued run, whatever their status.
+    attempt whose agent lives, the requesting run (self_run) and every queued run, whatever their status.
     Each run's demand is the sum of:
-      its held attempts, each counted alone: R while unseen, the larger of its own resident
+      its held attempts whose agent lives, each counted alone: R while unseen,
+        the larger of its own resident
         memory and A once seen, and the run's other resident memory beside them (a counted
         run's passive attempts, its passed-through non-CI launches, are not counted alone:
         the run is active, the larger of what it and they hold and A once seen, R unseen);
-      or, with no held attempt, its current state while counted: no step facts or no open
+      or, with no such attempt, its current state while counted: no step facts or no open
         step row, R beside what it holds (at least A); queued at CI with no live agent but its
         own gate (no pid, a dead one, or its queued gate's), what it holds; waiting on CI (status
         running) with no live agent (no pid or a dead one) and nothing visible, what it holds; otherwise
@@ -1460,7 +1468,8 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
     must also fit beside the projection (projected + class_reserve <= budget), whichever rule admits.
     Budget is available memory plus what the runs held. The one-start minimum admits only
     when nothing else is counted: every other counted run counts at least one, and the
-    requesting run's own held attempts and unproven launches count (Main 1727).
+    requesting run's own held attempts whose agent lives and its unproven launches
+    count (Main 1727).
     """
     entries = []
     clock = time.time() if now is None else now
@@ -1469,7 +1478,7 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
     held = 0
     others = pending
     for run in sorted(population):
-        repo = counted.get(run) or (launches.get(run) or {}).get("repo")
+        repo = counted.get(run) or (launches.get(run) or {}).get("repo") or (held_repos or {}).get(run)
         seen = rss.get("no-mistakes:%s/%s" % (repo, run))
         size = seen["rss_bytes"] if seen and type(seen.get("rss_bytes")) is int else 0
         visible = bool(seen) and seen.get("processes", 0) > 0
@@ -1598,7 +1607,7 @@ def host_observation(fresh: bool = False) -> dict:
 def admission(reasons: List[str], report: Optional[dict], running: dict, counted: dict, steps: Optional[dict],
               launches: dict, cores: int, priority: str, self_run: Optional[str] = None,
               measured: Optional[Tuple[Tuple[int, int, int], Tuple[int, int]]] = None,
-              waiting: frozenset = frozenset(), pending: int = 0, held_runs: frozenset = frozenset(),
+              waiting: frozenset = frozenset(), pending: int = 0, held_repos: Optional[Dict[str, str]] = None,
               history: Optional[dict] = None, queued_pids: Optional[dict] = None,
               replaced: frozenset = frozenset(), before_activation: frozenset = frozenset(),
               class_reserve_spec: Tuple[str, int] = ("none", 0)) -> Tuple[bool, str]:
@@ -1607,9 +1616,9 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
     measured, when given, supplies ((R, S, runs measured), (A, readings measured))
     instead of reading the records; the P4 replay passes the copied records here.
     The count fallback counts what the projection's one-start minimum counts
-    (project()'s others: each counted run at least once, each held attempt and each
-    unproven launch alone, the requesting run's own attempts and unproven launches,
-    each pending start), so both paths count the same starts.
+    (project()'s others: each counted run at least once, each held attempt whose agent
+    lives and each unproven launch alone, the requesting run's own such attempts and
+    unproven launches, each pending start), so both paths count the same starts.
     """
     if reasons:
         return False, "overload: %s counted=%d priority=%s" % ("; ".join(reasons), len(counted), priority)
@@ -1625,7 +1634,7 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
         reserve_slots = 1 if (applies_reserve and limit >= 2) else 0
         effective_limit = limit - reserve_slots
         others = project(0, {}, counted, steps, launches, 0, 0, 0, self_run, waiting, pending=pending,
-                         held_runs=held_runs, history=history, queued_pids=queued_pids)["others"]
+                         held_repos=held_repos, history=history, queued_pids=queued_pids)["others"]
         launched = len([run for run in launches if run not in counted and run != self_run])
         reserve_suffix = " class_reserve=%d" % reserve_slots if reserve_slots > 0 else ""
         return others < effective_limit, "counted=%d limit=%d basis=fallback launched=%d pending=%d starts=%d priority=%s%s" % (
@@ -1633,7 +1642,7 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
     (reservation, slack, qualifying), (term, readings) = measured
     reserve_bytes = (slack if reserve_kind == "slack" else reserve_value) if applies_reserve else 0
     fit = project(report["available_bytes"], report["runs"], counted, steps, launches, reservation, slack, term, self_run,
-                  waiting, pending=pending, held_runs=held_runs, history=history, queued_pids=queued_pids,
+                  waiting, pending=pending, held_repos=held_repos, history=history, queued_pids=queued_pids,
                   replaced=replaced, before_activation=before_activation, class_reserve=reserve_bytes)
     return fit["admit"], projection_text(fit, reservation, slack, term, qualifying, readings) + " priority=%s" % priority
 
@@ -1644,20 +1653,21 @@ def decide(running: dict, counted: dict, cores: int, priority: str, fresh: bool 
     """(admit, one-line reason) for the first waiter: one census of the host, its runs, attempts and pending starts.
 
     Taken under the start lock (Main 1812 A). Every reader returns a proof or unknown (Main
-    1759); a process fact that is unknown holds its attempt at full charge, and a pool
+    1759); a process fact that is unknown keeps its attempt held (charged only
+    while its agent lives), and a pool
     listing, record, pending entry, claim or row that cannot be read is noted unknown, and
     then the decision waits, naming it (Main 1812 B).
     """
     _unknown.clear()
     seen = host_observation(fresh)
     states = judge_attempts(directory, set(running)) if directory else {}
-    launches, held_runs = attempt_reservations(states, seen["memory"])
+    launches, held_repos = attempt_reservations(states, seen["memory"])
     pending, replaced = counted_pending(directory, set(running)) if directory else (0, frozenset())
     steps = open_steps() if seen["memory"] is not None else None
     if seen["memory"] is not None and steps is None:
         note_unknown("step table unreadable")  # Main 1876 U: the decision waits
-    # Every run the projection charges: counted, queued, requesting, and every run with a held attempt whatever its
-    # status, a stopped one included (Main 1876 H).
+    # Every run the projection charges: counted, queued, requesting, and every run with a held attempt whose agent
+    # lives, whatever its status, a stopped one included (Main 1876 H, narrowed by the owner decision of 2026-12-03).
     population = set(counted) | set(waiting) | ({self_run} if self_run else set()) | set(launches)
     history, before = history_units(directory, states, population) if directory else ({run: 1 for run in population}, frozenset())
     queued = waiting_pids(directory) if directory else {}
@@ -1669,7 +1679,7 @@ def decide(running: dict, counted: dict, cores: int, priority: str, fresh: bool 
         return False, "unknown: %s; counted=%d priority=%s (a decision waits until every fact reads)" % (
             "; ".join(sorted(set(_unknown)))[:1500], len(counted), priority)
     return admission(seen["reasons"], seen["memory"], running, counted, steps, launches, cores, priority, self_run,
-                     waiting=waiting, pending=pending, held_runs=held_runs, history=history, queued_pids=queued,
+                     waiting=waiting, pending=pending, held_repos=held_repos, history=history, queued_pids=queued,
                      replaced=replaced, before_activation=before, class_reserve_spec=class_reserve_spec)
 
 
@@ -1728,9 +1738,9 @@ RELAY_AFTER_EXIT_SECS = 5.0
 COALITION_READ_TRIES = 3
 
 
-def kernel_snapshot() -> Dict[int, Tuple[Optional[int], int, Optional[int]]]:
-    """pid -> (parent pid or None, exact start time in microseconds, resource coalition or None) for every process
-    the process table lists alive.
+def kernel_snapshot() -> Dict[int, Tuple[Optional[int], int, Optional[int], bool]]:
+    """pid -> (parent pid or None, exact start time in microseconds, resource coalition or None, exiting) for every
+    process the process table lists alive; exiting is the table record's P_WEXIT flag (the process has begun its exit).
 
     One whole read of the process table (kinfo_table: a read that is not a whole number of
     records is refused), then for each listed process its resource coalition
@@ -1757,7 +1767,8 @@ def kernel_snapshot() -> Dict[int, Tuple[Optional[int], int, Optional[int]]]:
         seconds, micros = info.process_identity(record)
         traced = struct.unpack_from("i", record, info.P_FLAG)[0] & info.P_TRACED
         parent = None if traced else struct.unpack_from("i", record, info.E_PPID)[0]
-        found[pid] = [parent, seconds * 1000000 + micros, info.coalition(pid)]
+        exiting = bool(struct.unpack_from("i", record, info.P_FLAG)[0] & info.P_WEXIT)
+        found[pid] = [parent, seconds * 1000000 + micros, info.coalition(pid), exiting]
     for retry in range(1, COALITION_READ_TRIES):
         missing = [pid for pid, entry in found.items() if entry[2] is None]
         if not missing:
@@ -1766,14 +1777,14 @@ def kernel_snapshot() -> Dict[int, Tuple[Optional[int], int, Optional[int]]]:
         for pid in missing:
             found[pid][2] = info.coalition(pid)
     table = {}
-    for pid, (parent, start, coalition) in found.items():
+    for pid, (parent, start, coalition, exiting) in found.items():
         try:
             again = info.kinfo_exact(pid)
             seconds, micros = info.process_identity(again)
             same = seconds * 1000000 + micros == start
         except (info.NoSuchProcess, OSError, struct.error):
             same = False  # gone or unreadable since the table read: listed alive, its coalition not shown its own
-        table[pid] = (parent, start, coalition if same else None)
+        table[pid] = (parent, start, coalition if same else None, exiting)
     if not table:
         raise OSError("empty kernel process table")
     return table
@@ -1886,34 +1897,44 @@ def valid_attempt(record) -> bool:
             and type(record["reserves"]) is bool)
 
 
+def ending(entry) -> bool:
+    """Whether a snapshot entry is an untraced process that has begun its exit: it runs no more user code and its task
+    memory is being released, so it neither holds an attempt nor could be one's. It stays in the lineage map, so a child
+    it forked before exiting is still judged through it. A traced process (no parent read) is judged as any other."""
+    return len(entry) > 3 and bool(entry[3]) and entry[0] is not None
+
+
 def judge_once(pending: List[Tuple[str, dict]], snapshot) -> Dict[str, Tuple[list, Optional[str], list]]:
     """path -> (its proven processes, the reason it is held or None, every process that could be its) from one census.
 
     Every listed process is judged for every attempt: finding a proven process never stops the search for possible
-    ones (Main 1876 J), so the memory join covers every process that could be the attempt's.
+    ones (Main 1876 J), so the memory join covers every process that could be the attempt's. An ending process (ending)
+    carries its attempt's lineage to its children but is never one of its proven or possible processes.
     """
-    alive = lambda ident: snapshot.get(ident[0]) is not None and snapshot[ident[0]][1] == ident[1]  # noqa: E731
+    present = lambda ident: snapshot.get(ident[0]) is not None and snapshot[ident[0]][1] == ident[1]  # noqa: E731
     own: Dict[int, set] = {}
     for path, record in pending:
         for ident in [record["root"]] + list(record["members"]):
-            if alive(ident):
+            if present(ident):
                 own.setdefault(ident[0], set()).add(path)
     changed = True
     while changed:
         changed = False
-        for pid, (parent, _, _) in snapshot.items():
+        for pid, entry in snapshot.items():
+            parent = entry[0]
             if parent in own and not own[parent] <= own.get(pid, set()):
                 own.setdefault(pid, set()).update(own[parent])
                 changed = True
     out = {}
     for path, record in pending:
-        mine = sorted((pid, snapshot[pid][1]) for pid, owners in own.items() if path in owners)
+        mine = sorted((pid, snapshot[pid][1]) for pid, owners in own.items() if path in owners and not ending(snapshot[pid]))
         mine_pids = {pid for pid, _ in mine}
         t0, coalition = record["t0_us"], record["coalition"]
         possible, first = [], None
-        for pid, (parent, start, where) in snapshot.items():
-            if pid in mine_pids or pid == 1 or start < t0:
-                continue  # its own, launchd, or started before the attempt: never a possible descendant
+        for pid, entry in snapshot.items():
+            parent, start, where = entry[0], entry[1], entry[2]
+            if pid in mine_pids or pid == 1 or start < t0 or ending(entry):
+                continue  # its own, launchd, started before the attempt, or ending: never a possible descendant
             if where is not None and coalition is not None and where != coalition:
                 continue  # outside the launch coalition: proven not its (an unknown coalition proves nothing)
             cursor, steps, anchored = parent, 0, False
@@ -1950,7 +1971,7 @@ def judge_attempts(directory: str, running: set, snapshot=None, second=None) -> 
     (note_unknown), so the decision waits (Main 1812 B). An attempt is held while one of its
     proven processes lives (its root, a recorded member, or a listed process whose parent
     chain reaches one, matched by pid and exact start time; each newly reached one is
-    recorded), or while any listed process could be its: started at or after its t0, not
+    recorded; an ending process is none of them), or while any listed process could be its: started at or after its t0, not ending, not
     shown outside its launch coalition (an unknown coalition on either side shows nothing),
     and whose parent chain does not reach a listed process started before t0. Being another
     attempt's process is no proof it is not this one's too. The chain proof rests on Darwin's
@@ -2027,8 +2048,16 @@ def judge_attempts(directory: str, running: set, snapshot=None, second=None) -> 
     return states
 
 
-def attempt_reservations(states: Dict[str, dict], report: Optional[dict]) -> Tuple[dict, set]:
-    """(run -> {repo, attempts: [{seen, own, passive}]} for held attempts, every run with a held attempt).
+def attempt_reservations(states: Dict[str, dict], report: Optional[dict]) -> Tuple[dict, Dict[str, str]]:
+    """(run -> {repo, attempts: [{seen, own, passive}]} for held attempts whose agent lives, run -> repository for every
+    run with a held attempt record).
+
+    An attempt's agent lives while the root of one of its records (the process the gate started, by pid and exact
+    start) is one of its proven processes in this decision: present with that start and not ending (owner decision
+    2026-12-03). A held attempt whose agent does not live is a leftover: its processes are ordinary host processes
+    whose resident memory the reading's available memory already leaves out, so each is counted once, at its measured
+    size, however many attempts it could belong to; it carries no attempt charge, needs no join, and puts no run in the
+    projection's population. Its record stays held, and is judged and ends exactly as before.
 
     One charge per owner (run) and attempt key (Main 1876): the held records of one run that share one nonempty
     session key are one attempt (a resumed session), charged once; a record with no key is an attempt of its own. Its
@@ -2045,19 +2074,23 @@ def attempt_reservations(states: Dict[str, dict], report: Optional[dict]) -> Tup
                 and type(row.get("rss_bytes")) is int:
             rows[(row["pid"], row["start_us"])] = row["rss_bytes"]
     groups: Dict[Tuple[str, str], dict] = {}
-    held_runs = set()
+    held_repos: Dict[str, str] = {}
     for state in states.values():
         record = state["record"]
         if state["state"] != "held" or record is None:
             continue  # an unreadable record is unknown: the decision waits (judge_attempts noted it)
-        held_runs.add(record["run"])
+        held_repos[record["run"]] = record["repo"]
         key = record["session_key"] if record["session_key"] else "record:" + state["path"]
-        group = groups.setdefault((record["run"], key), dict(repo=record["repo"], proven=set(), possible=set(), passive=True))
+        group = groups.setdefault((record["run"], key), dict(repo=record["repo"], proven=set(), possible=set(), passive=True,
+                                                               live=False))
+        group["live"] = group["live"] or tuple(record["root"]) in {tuple(ident) for ident in state["processes"]}
         group["proven"].update(tuple(ident) for ident in state["processes"])
         group["possible"].update(tuple(ident) for ident in state.get("possible", ()))
         group["passive"] = group["passive"] and not record["reserves"]
     launches: dict = {}
     for (run, _), group in sorted(groups.items()):
+        if not group["live"]:
+            continue  # a leftover: its processes count through available memory, once
         processes = group["proven"] | group["possible"]
         unjoined = sorted(ident for ident in group["possible"] if ident not in rows)
         if unjoined:
@@ -2066,7 +2099,7 @@ def attempt_reservations(states: Dict[str, dict], report: Optional[dict]) -> Tup
         entry = launches.setdefault(run, dict(repo=group["repo"], attempts=[]))
         entry["attempts"].append(dict(seen=bool(processes) and len(joined) == len(processes), own=sum(joined),
                                       passive=group["passive"]))
-    return launches, held_runs
+    return launches, held_repos
 
 
 # The pinned gate's activation record in the pool (written by the activation step, P9.deploy): its time and the
@@ -2152,9 +2185,9 @@ def history_units(directory: Optional[str], states: Dict[str, dict], runs: set) 
     A run's history is proven complete only when the gate's activation record predates the
     run's creation, every invocation row of the run names a gated agent, each row binds one
     to one to its own record by its own nonempty session key, and every ended record of the
-    run is bound to a row the same way (a held record is counted as an attempt of its own, its
-    row not written until its invocation returns). Otherwise its history charges
-    one R beside its held attempts, each counted alone: invocation rows are written after an
+    run is bound to a row the same way (a held record needs no row yet: its row is not
+    written until its invocation returns). Otherwise its history charges
+    one R beside its held attempts whose agent lives, each counted alone: invocation rows are written after an
     invocation returns, so a row marks a returned launch whose unrecorded remainder may
     linger, and R is the measured peak of a whole run. One charge per history, never one per
     row, keeps the projection from falling when a row is lost (the daemon gives no way to

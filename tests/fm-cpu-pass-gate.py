@@ -717,41 +717,41 @@ os.waitpid(child, 0)
         finish(child)
 
     def live_attempt_after_run_stops():
-        # Main 1712 item 6 (review finding 6): X's launch leaves a live orphan, then X's run stops running. The orphan
-        # still holds X: a start that fits only without X's R (8 of 10 GiB) waits, X's record stays, and the start is
-        # admitted by itself once the orphan exits (X's record is then removed). The orphan is a possible process of X
-        # whose memory the reading does not join, so the wait names it as unknown (Main 1876 J); the fact twin holds
-        # the numbers.
+        # Main 1712 item 6 as amended 2026-12-03: X's launch leaves a live orphan, then X's run stops running. X's agent
+        # has exited, so its attempt is a leftover: the orphan's memory counts through available memory, not as X's
+        # reservation, and a start that fits beside nothing (8 of 10 GiB) is admitted while the orphan lives. X's
+        # record stays held while the orphan lives, and ends and is removed once it exits.
         folder, db, env = gate_case('m1712-run-stopped', available=40 * GIB, runs=[('x', 'ci', 'running', None)])
         child, _ = gate(folder, env, 'x', mode='escape')
         finish(child)
         change(db, "UPDATE runs SET status = 'completed' WHERE id = 'x'")
         facts(folder, available=10 * GIB)
-        later = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'later')], env, folder / 'later')
-        wait_for(lambda: (folder / 'later').exists() or "could be run x's attempt and its memory is not joined" in (folder / 'later.stderr').read_text(),
-                 'X held while its orphan lives', log=folder / 'later', child=later)
-        harm('m1712-run-stopped', not (folder / 'later').exists(), 'a live attempt was dropped when its run stopped', (folder / 'later.stderr').read_text())
+        finish(launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'later')], env, folder / 'later'))
+        harm('m1712-run-stopped-leftover', (folder / 'later').exists() and reserving_held(folder, ['x']) == 1,
+             'a leftover was charged, or its record ended while its orphan lives', (folder / 'later.stderr').read_text())
         (folder / 'x.escapee-release').touch()
-        finish(later)
-        wait_for(lambda: not [p for p in (folder / 'pool').glob('attempt-*.json') if 'proof' not in p.name], 'the ended record is removed')
+        wait_for(lambda: settled_held(folder, ['x']) == 0, 'X ends once its orphan exits')
+        # A real decision taken after the orphan exits sees X no longer running and removes its ended record.
+        finish(launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'after')], env, folder / 'after'))
+        harm('m1712-run-stopped-removed', not [p for p in (folder / 'pool').glob('attempt-*.json') if 'proof' not in p.name],
+             'the ended record of a stopped run outlived a real decision', sorted(p.name for p in (folder / 'pool').glob('attempt-*.json')))
 
     # Main 1656 (hold on anything short of proof): the outside review's counterexamples as failing-first cases.
     def escaped_descendant_holds():
         # F1 / the review's escape: X's agent leaves an orphaned descendant (own session, descriptors closed, an empty
-        # environment) and exits. The descendant keeps X held, so a start that fits only without X's R waits; once it
-        # exits, X ends and the start is admitted by itself. R = 3, S = 8: 10 GiB fits 8 and not 11. The escapee's
-        # memory is not in the reading, so the wait names it as unknown (Main 1876 J).
+        # environment) and exits. The descendant keeps X's record held until it exits.
         folder, db, env = gate_case('m1656-escape', available=10 * GIB, runs=[('x', 'ci', 'running', None)])
         child, log = gate(folder, env, 'x', mode='escape')
         finish(child)
         held = reserving_held(folder, ['x'])
         assert held == 1 and 'could be its' in held.reasons[0], repr(held)
-        later = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'later')], env, folder / 'later')
-        held_back('m1656-escape', folder / 'later', folder / 'later.stderr')
-        wait_for(lambda: "could be run x's attempt and its memory is not joined" in (folder / 'later.stderr').read_text(), 'X held while its escapee lives')
+        # Amended 2026-12-03: the escapee keeps X's record held, but X's agent has exited, so X is a leftover and a
+        # start that fits beside nothing (8 of 10 GiB) is admitted while the escapee lives.
+        finish(launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'later')], env, folder / 'later'))
+        harm('m1656-escape-leftover', (folder / 'later').exists() and reserving_held(folder, ['x']) == 1,
+             (folder / 'later.stderr').read_text())
         (folder / 'x.escapee-release').touch()
-        finish(later)
-        wait_for(lambda: reserving_held(folder, ['x']) == 0, 'X ends once its escapee exits')
+        wait_for(lambda: settled_held(folder, ['x']) == 0, 'X ends once its escapee exits')
 
     def invocation_binding():
         # F2/F3 of the review, A3: rows A [10,40] and B [20,40] of run x with no session keys and two ended records: the
@@ -783,29 +783,32 @@ os.waitpid(child, 0)
 
     def copied_identity_holds():
         # Review F4 / r2 F1: X's orphan carries Y's attempt identity copied into its environment while Y is live; the
-        # identity never moves it to Y: X stays held after Y ends, so a start that fits only without X's R waits
-        # (R 3 + S 8 = 11 against 10 GiB), and is admitted by itself once the orphan exits. The orphan's memory is not
-        # in the reading, so the wait names it as X's unknown (Main 1876 J).
+        # identity never moves it to Y: X's own record stays held while the orphan lives.
         folder, db, env = gate_case('m1683-copied', available=40 * GIB, runs=[('x', 'ci', 'running', None), ('y', 'ci', 'running', None)])
         gate_y, _ = gate(folder, env, 'y')
         wait_for(lambda: (folder / 'y.agent').exists(), 'y runs')
-        y_id = json.loads(next((folder / 'pool').glob('attempt-*.json')).read_text())['id']
+        y_id = next(record['id'] for record in (json.loads(path.read_text()) for path in (folder / 'pool').glob('attempt-*.json'))
+                    if record.get('run') == 'y' and record.get('ended_us') is None)  # Y's live record, never a proof record
         gate_x, _ = gate(folder, dict(env, CASE_COPIED_IDENTITY=y_id), 'x', mode='escape')
         finish(gate_x)
         (folder / 'y.release').touch()
         finish(gate_y)
         facts(folder, available=10 * GIB)
-        later = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'later')], env, folder / 'later')
-        held_back('m1683-copied-identity', folder / 'later', folder / 'later.stderr')
-        wait_for(lambda: "could be run x's attempt and its memory is not joined" in (folder / 'later.stderr').read_text(), 'X held while its orphan lives')
+        # Amended 2026-12-03: both agents have exited, so the start is admitted while the orphan lives; the identity
+        # still never moves the orphan to Y: X's record stays held and Y's ends.
+        finish(launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'later')], env, folder / 'later'))
+        # The orphan started after Y's launch in the same launch coalition, so it may also hold Y's record (every owner
+        # keeps it); the protection is that the copied identity never releases X's own record.
+        settled_held(folder, ['x', 'y'])
+        held = held_by_run(folder)
+        harm('m1683-copied-identity', (folder / 'later').exists() and held.get('x') == 1, held, (folder / 'later.stderr').read_text())
         (folder / 'x.escapee-release').touch()
-        finish(later)
+        wait_for(lambda: settled_held(folder, ['x', 'y']) == 0, 'X ends once its orphan exits')
 
     def foreign_orphan_in_coalition_by_admission():
-        # Amended x/y (Main 1656): Y's orphan inside the launch coalition outlives X. The oracle is the admission alone:
-        # with room for one new start beside nothing (8 of 12 GiB), the start waits while both X and Y are counted
-        # (3 + 3 + 8 = 14) and is admitted once the orphan exits. The orphan's memory is not in the reading: the wait
-        # names it as unknown for X and for Y, each owner on its own (Main 1876 J, E).
+        # Amended x/y (Main 1656, and 2026-12-03): Y's orphan inside the launch coalition outlives X and Y. Both agents
+        # have exited, so neither attempt is charged and a start with room beside nothing (8 of 12 GiB) is admitted
+        # while the orphan lives; the orphan still keeps each of X's and Y's records held, each owner on its own.
         folder, db, env = gate_case('m1683-foreign-in', available=40 * GIB, runs=[('x', 'ci', 'running', None), ('y', 'ci', 'running', None)])
         gate_x, _ = gate(folder, env, 'x')
         wait_for(lambda: (folder / 'x.agent').exists(), 'x runs')
@@ -814,13 +817,13 @@ os.waitpid(child, 0)
         (folder / 'x.release').touch()
         finish(gate_x)
         facts(folder, available=12 * GIB)
-        later = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'later')], env, folder / 'later')
-        wait_for(lambda: "could be run y's attempt and its memory is not joined" in (folder / 'later.stderr').read_text(), 'Y held')
-        text = (folder / 'later.stderr').read_text()
-        harm('m1683-foreign-in', not (folder / 'later').exists() and "could be run x's attempt and its memory is not joined" in text
-             and "could be run y's attempt and its memory is not joined" in text, 'each of X and Y holds', text)
+        # Amended 2026-12-03: both agents have exited, so the orphan charges neither as an attempt and the start is
+        # admitted while it lives; it still keeps each of X's and Y's records held, each owner on its own.
+        finish(launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'later')], env, folder / 'later'))
+        harm('m1683-foreign-in', (folder / 'later').exists() and reserving_held(folder, ['x', 'y']) == 2,
+             'each of X and Y stays held', (folder / 'later.stderr').read_text())
         (folder / 'y.escapee-release').touch()
-        finish(later)
+        wait_for(lambda: settled_held(folder, ['x', 'y']) == 0, 'X and Y end once the orphan exits')
 
     def outside_orphan_fitting_start():
         # Control: an orphan outside the launch coalition, started after X, holds nothing: a start that fits only
@@ -881,10 +884,13 @@ os.waitpid(child, 0)
                 assert 'x:ci-waiting:0' in (folder / 'later.stderr').read_text(), (folder / 'later.stderr').read_text()
                 orphan_present(folder, orphan)
             else:
-                held_back('m1683-p1f-own-live', folder / 'later', folder / 'later.stderr')
-                wait_for(lambda: "could be run x's attempt and its memory is not joined" in (folder / 'later.stderr').read_text(), 'x held while its orphan lives')
-                (folder / 'x.escapee-release').touch()
+                # Amended 2026-12-03: x's agent has exited, so its orphan's attempt is a leftover: the start is
+                # admitted while the orphan lives, x is never charged as a launch, and x's record stays held.
                 finish(later)
+                harm('m1683-p1f-own-live', 'x:launched' not in (folder / 'later.stderr').read_text()
+                     and reserving_held(folder, ['x']) == 1, (folder / 'later.stderr').read_text())
+                (folder / 'x.escapee-release').touch()
+                wait_for(lambda: settled_held(folder, ['x']) == 0, 'x ends once its orphan exits')
 
     for name, body in (('P9.scope unknown steps refuse', unknown_steps), ('P9.scope uncounted runs are gated', uncounted_gated),
                        ('P9.map identified shape', identified_shape), ('P9.bound round start and zero hold', bound_from_round_start),
