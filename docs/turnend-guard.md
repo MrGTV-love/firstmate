@@ -143,7 +143,7 @@ Such a session stands down from these surfaces:
 - The OpenCode watcher arm.
 
 The [DSH primary launch boundary](sessionstart-nudge.md#dsh) clears all three variables.
-`tests/fm-turnend-non-supervisor.test.sh`, `tests/fm-sessionstart-non-supervisor.test.sh`, `tests/fm-pi-watch-non-supervisor.test.sh`, and `tests/fm-omp-harness-extensions.test.sh` hold the regressions.
+`tests/fm-turnend-non-supervisor.test.sh`, `tests/fm-sessionstart-non-supervisor.test.sh`, `tests/fm-pi-watch-non-supervisor.test.sh`, and `tests/fm-omp-non-supervisor.test.sh` hold the regressions.
 
 ### Supervision need
 
