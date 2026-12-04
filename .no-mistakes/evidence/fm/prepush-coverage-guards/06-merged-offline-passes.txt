@@ -1,0 +1,14 @@
+# main independently added the identical site + allowlist entry; debt merged origin/main; fetch URL made unreachable (offline) while push stays reachable
+origin/main (cached) d9e34b89
+$ git fetch origin main
+fatal: '/tmp/fm-lab-prepush.YYKvIN/unreachable.git' does not appear to be a git repository
+fatal: Could not read from remote repository.
+$ git push origin debt
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Passed
+To /tmp/fm-lab-prepush.YYKvIN/origin.git
+   4dc1d386..6ef84436  debt -> debt
+remote debt now: 6ef84436  local: 6ef84436

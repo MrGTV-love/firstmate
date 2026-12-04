@@ -1,0 +1,45 @@
+$ bash bin/fm-prepush-check.sh --base origin/main   # 1001-line probe + 1000-line boundary file, grown grandfathered file, missing wired hook path, duplicate registry id
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Failed
+- hook id: fm-test-size-guard
+- exit code: 1
+
+fm-test-size-guard: tests/fm-backend-herdr.test.sh: 6824 lines exceeds grandfathered ceiling 6823 (split the file instead of growing legacy debt)
+fm-test-size-guard: tests/fm-lab-over.test.sh: 1001 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+
+guard wiring and retirement references...................................Failed
+- hook id: fm-guard-refcheck
+- exit code: 1
+
+MISSING bin/fm-lab-missing-hook.sh registration=.claude/lab-registration.json
+REFCHECK_SUMMARY registrations=52 paths=107 missing=1 registry_missing=0 retired=16 resurrected=0
+
+guard registry contract and ratchet......................................Failed
+- hook id: fm-guard-lint-enforce
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=205 retired=16 beyond_audit=13 excluded=1 unregistered=281 audited=30 beyond_audit_active=178 sites=1275 mapped=994
+VIOLATION R1 turnend-ask-gate: duplicate guard id
+VIOLATION R1 turnend-ask-gate: invariant shared with: turnend-ask-gate
+VIOLATION R1 turnend-ask-gate: invariant shared with: turnend-ask-gate
+VIOLATION R1 inventory: active(205, 178 beyond the audit) + retired(16, 13 beyond the audit) + excluded(1) = 31, audited=30
+LINT_SUMMARY mode=enforce guards=205 violations=285 allowlisted=281 stale=0 shown=4 sites=1275
+
+guard ratchet against the current main tip...............................Failed
+- hook id: fm-guard-lint-new-or-touched
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+VIOLATION R1 turnend-ask-gate: duplicate guard id
+VIOLATION R1 turnend-ask-gate: invariant shared with: turnend-ask-gate
+VIOLATION R1 turnend-ask-gate: invariant shared with: turnend-ask-gate
+LINT_SUMMARY mode=new-or-touched guards=205 violations=284 allowlisted=281 stale=0 shown=3 sites=1275
+
+exit=1

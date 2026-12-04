@@ -1,0 +1,27 @@
+# single-branch clone (fetch refspec omits main, no origin/main ref), only the base hook
+refspec: +refs/heads/feature:refs/remotes/origin/feature
+origin/main: absent
+$ pre-commit run fm-base-incorporated --hook-stage pre-push --all-files
+branch contains the current main tip.....................................Failed
+- hook id: fm-base-incorporated
+- exit code: 1
+
+HEAD does not contain origin/main; merge or rebase onto origin/main, then rerun
+
+exit=1
+origin/main after: d9e34b89
+
+# offline with no cached origin/main must fail closed
+branch contains the current main tip.....................................Failed
+- hook id: fm-base-incorporated
+- exit code: 1
+
+fatal: Not a valid object name refs/remotes/origin/main
+HEAD does not contain origin/main; merge or rebase onto origin/main, then rerun
+
+exit=1
+
+# no pre-commit runner on PATH
+$ PATH=<git only + system> bash bin/fm-prepush-check.sh --base 204eba80~1
+fm-prepush-check: .pre-commit-config.yaml exists, but neither 'uv run pre-commit' nor 'pre-commit' is available
+exit=1

@@ -1,0 +1,20 @@
+# same debt pushed as a brand-new remote branch (no tracking ref); unchanged whole-repo hooks skipped via SKIP
+$ git push origin debt:refs/heads/debt-new
+branch contains the current main tip.....................................Passed
+test file cap and ratchet...............................................Skipped
+guard wiring and retirement references..................................Skipped
+guard registry contract and ratchet.....................................Skipped
+guard ratchet against the current main tip...............................Failed
+- hook id: fm-guard-lint-new-or-touched
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+LINT_SUMMARY mode=new-or-touched guards=204 violations=282 allowlisted=282 stale=0 shown=0 sites=1276
+VIOLATION S1 site:bin/zz-lab-refuse.sh:14a7ebc668: bin/zz-lab-refuse.sh:2 [B] echo "error: refusing to run the zz lab probe" >&2 is on a changed line and maps to no registry entry; the allowlist does not excuse a touched site
+VIOLATION S5 site:bin/zz-lab-refuse.sh:14a7ebc668: allowlist entry S1 is not in refs/remotes/origin/main; the allowlist may only shrink
+
+error: failed to push some refs to '/tmp/fm-lab-prepush.YYKvIN/origin.git'
+exit=1

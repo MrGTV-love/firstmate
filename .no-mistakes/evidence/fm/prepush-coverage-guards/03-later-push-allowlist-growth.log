@@ -1,0 +1,25 @@
+$ git push origin fm/debt   # later push: remote branch already holds the allowlist growth; new commit is benign
+remote branch before: 7ef11e9  origin/main: d512553
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Failed
+- hook id: fm-guard-lint-new-or-touched
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+LINT_SUMMARY mode=new-or-touched guards=204 violations=282 allowlisted=282 stale=0 shown=0 sites=1276
+VIOLATION S1 site:bin/fm-lab-probe.sh:d7a52efb4b: bin/fm-lab-probe.sh:2 [B] echo "error: refusing to run the lab probe" >&2 is on a changed line and maps to no registry entry; the allowlist does not excuse a touched site
+VIOLATION S5 site:bin/fm-lab-probe.sh:d7a52efb4b: allowlist entry S1 is not in origin/main; the allowlist may only shrink
+
+error: failed to push some refs to '/Users/charlesabrooker/tmp/fm-prepush-lab.cFUBnp/remote.git'
+exit=1
+remote branch after: 7ef11e9
+
+$ for contrast, the same lint against the previous remote revision (the superseded PRE_COMMIT_FROM_REF base)
+LINT_SUMMARY mode=new-or-touched guards=204 violations=282 allowlisted=282 stale=0 shown=0 sites=1276
+exit=0

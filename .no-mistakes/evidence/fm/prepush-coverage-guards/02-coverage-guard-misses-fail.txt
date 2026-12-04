@@ -1,0 +1,39 @@
+$ bash bin/fm-prepush-check.sh --base origin/main   # branch with 1006-line test, dead hook registration, invalid registry field
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Failed
+- hook id: fm-test-size-guard
+- exit code: 1
+
+fm-test-size-guard: tests/zz-lab-probe.test.sh: 1006 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+
+guard wiring and retirement references...................................Failed
+- hook id: fm-guard-refcheck
+- exit code: 1
+
+MISSING bin/zz-lab-missing-hook.sh registration=.claude/zz-lab.json
+REFCHECK_SUMMARY registrations=52 paths=107 missing=1 registry_missing=0 retired=16 resurrected=0
+
+guard registry contract and ratchet......................................Failed
+- hook id: fm-guard-lint-enforce
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=204 retired=16 beyond_audit=13 excluded=1 unregistered=281 audited=30 beyond_audit_active=178 sites=1275 mapped=994
+VIOLATION R4 turnend-ask-gate: fail_direction 'sideways' is not closed or open
+LINT_SUMMARY mode=enforce guards=204 violations=282 allowlisted=281 stale=0 shown=1 sites=1275
+
+guard ratchet against the current main tip...............................Failed
+- hook id: fm-guard-lint-new-or-touched
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+VIOLATION R4 turnend-ask-gate: fail_direction 'sideways' is not closed or open
+LINT_SUMMARY mode=new-or-touched guards=204 violations=282 allowlisted=281 stale=0 shown=1 sites=1275
+
+exit=1

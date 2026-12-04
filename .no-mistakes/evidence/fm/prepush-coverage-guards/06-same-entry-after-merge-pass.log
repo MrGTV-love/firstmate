@@ -1,0 +1,11 @@
+$ git push origin fm/same   # main and branch independently added the same allowlist entry; branch merged main; new branch, no tracking ref
+merge-base-before-merge entry present on old base: 0
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Passed
+To /Users/charlesabrooker/tmp/fm-prepush-lab.cFUBnp/remote.git
+ * [new branch]      fm/same -> fm/same
+exit=0
+remote fm/same=763e9a1 HEAD=763e9a1

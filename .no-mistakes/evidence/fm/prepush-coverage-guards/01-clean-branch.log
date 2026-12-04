@@ -1,0 +1,7 @@
+$ bash bin/fm-prepush-check.sh --base origin/main   # clean branch
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Passed
+exit=0 elapsed=80s
