@@ -204,7 +204,7 @@ Deployment is one operator step.
 First apply the launcher line.
 Then, immediately after it, run `bin/fm-cpu-pass.sh activate --gate <the gate file the launcher line names>`.
 Then read the record with `cat ~/.cache/fm-cpu-pool/gate-activation.json` (or the pool directory `FM_CPU_POOL_DIR` names): it must be one JSON object with an integer `activated_at` at the time of the step and a 64-digit lowercase hexadecimal `gate_sha256` equal to `shasum -a 256` of that gate file.
-Residual: each run created before activation is charged `max(demand, R)` until it leaves the census, so the admission the corrected reservation allows is reached only after those runs drain; until then a start the base rule admits is also admitted, so admission is never stricter than the base rule except by the class reserve below.
+Residual: the [history charge](#admission-rule) on runs created before activation can hold back the admission the corrected reservation allows until those runs drain; until then a start the base rule admits is also admitted, so admission is never stricter than the base rule except by the class reserve below.
 
 Queued classes are ordered `merge-train`, `machinery`, `vernant-build`, then `other`.
 Within one class, an in-flight launch-gate resumption sorts ahead of a fresh start, then arrival order decides, so a fresh `other` start held by a class reserve never head-of-line blocks a running task's CI fix.
