@@ -1,0 +1,14 @@
+# Known timing flakes that get one signature-matched retry.
+# bin/fm-test-run.sh "Known-flake retry" owns the rule; docs/fm-test-portable-shards.md owns the policy.
+# Columns, tab-separated: test basename, expiry (YYYY-MM-DD UTC, last day the row applies),
+# fixed-string failure signature, evidence note.
+# Evidence: failed CI jobs 2026-11-19 to 2026-12-03 whose commit passed on a rerun.
+# On expiry, fix the race or renew the row with fresh evidence; an expired row only stops retrying.
+fm-duration-max-silent.test.sh	2027-01-02	AssertionError: ('loud', '	8 failures, 4 passed on rerun; the loud pre-signal snapshot missed the leader or child PID
+fm-cpu-pass.test.sh	2027-01-02	AssertionError: (-2, 130, 	8 failures, 1 passed on rerun; a cancelled pipeline-start died by SIGINT (-2) instead of exiting 130
+fm-spawn-pool-base-freshen.test.sh	2027-01-02	no second get was sent although the scan ended inside the bound	7 failures, 2 passed on rerun; the bounded scan's second get was not observed
+fm-watch-checkpoint.test.sh	2027-01-02	the cancelled checkpoint's watcher did not release its lock	6 failures, 3 passed on rerun; the watcher lock was still present when asserted
+fm-duration.test.sh	2027-01-02	ValueError: could not convert string to float: ''	5 failures, 2 passed on rerun; an empty sample file was parsed as a float
+fm-startup-network.test.sh	2027-01-02	a timed-out run discarded the partial timings its sweeps had already recorded	5 failures, 1 passed on rerun; the timed-out run's report lacked the partial timing
+fm-contributions.test.sh	2027-01-02	watcher did not surface the new contribution signal	4 failures, 2 passed on rerun; the watcher checkpoint exited non-zero
+fm-remote-secondmate-parent-binding.test.sh	2027-01-02	remote provisioning never reached its completion marker	4 failures, 1 passed on rerun; the provisioning wait expired before its marker

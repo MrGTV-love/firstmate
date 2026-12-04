@@ -10,7 +10,7 @@
 #   - Maps each script record to its hint lane (portable-parallel, portable-serial, portable-family-parallel, real-herdr)
 #     from the lane named by the artifact's selection/lane_selection field (selection "lane=<lane>[;...]").
 #     Parallel-table samples count only when recorded at the modeled jobs=3; other lanes only when serial.
-#   - Retains only successful (exit == 0), non-gate-skipped records with positive integer duration_ms, taking the
+#   - Retains only successful (exit == 0), unretried, non-gate-skipped records with positive integer duration_ms, taking the
 #     slowest (max) sample per (lane, script) across all input artifacts.
 #   - --from-github reads green push CI runs on main, fails when any selected run's download fails or yields no
 #     usable record, and prints the repository, branch, and run IDs it aggregated.
@@ -203,7 +203,8 @@ for path in sorted(input_dir.rglob("*.json")):
     for rec in doc["scripts"]:
         if not isinstance(rec, dict):
             continue
-        if rec.get("exit") != 0 or rec.get("gate_skip") is not False:
+        # A known-flake retry's duration spans two attempts, so it is not one run's sample.
+        if rec.get("exit") != 0 or rec.get("gate_skip") is not False or rec.get("retried") is True:
             records_skipped += 1
             continue
         dur = rec.get("duration_ms")

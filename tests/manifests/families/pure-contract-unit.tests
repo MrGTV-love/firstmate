@@ -53,6 +53,7 @@ fm-task-delivery-dod.test.sh
 fm-task-delivery.test.sh
 fm-test-isolation-proof.test.sh
 fm-test-manifests.test.sh
+fm-test-run-flaky.test.sh
 fm-test-run-moved-treehouse.test.sh
 fm-test-run.test.sh
 fm-test-size-guard.test.sh

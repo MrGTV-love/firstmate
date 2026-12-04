@@ -5,6 +5,7 @@
 Feature PRs must not hand-edit `tests/manifests/weight-hints.tsv` or append chronological per-PR prose to this document: new suites pack at the default weight until `bin/fm-refresh-test-hints.sh` (scheduled nightly via `.github/workflows/refresh-test-hints.yml`) regenerates the hints file from green `main` CI timing artifacts, with refresh provenance kept in the refresh commit or artifact rather than appended prose.
 An exception is a script added to `list_portable_parallel_1` or `list_portable_parallel_2`, which needs its own `portable-parallel` row as [Parallel lanes](#parallel-lanes) describes.
 `bin/fm-test-isolation-proof.sh` owns the proven-isolated candidate set.
+`tests/manifests/flaky.tsv` owns the expiring list of known flakes that get one signature-matched retry, as [Known-flake retry](#known-flake-retry) describes.
 
 ## Verification inputs
 
@@ -491,6 +492,29 @@ Each script record carries `duration_ms` and, when the host-wide slot gate wrapp
 A killed or orphaned subtree is not counted, because nothing waits for it back up to the wrapper, and work a suite leaves running past the sample is not counted either.
 It is evidence, not a classifier: a low ratio of CPU to wall time says the suite was not computing, which is equally consistent with waiting on I/O, on a lock, on a fixed `sleep`, or competing for a loaded runner, and the sample is taken once at the end rather than continuously.
 The runner records no value when that wrapper did not run or when the per-script bound killed the suite, since that CPU never reaches the sample, or when the sample itself is unavailable, as when the native Darwin read of the wrapper fails, and the aggregate carries the field through unchanged.
+Every script record also carries `retried`, which is `true` only after a [known-flake retry](#known-flake-retry), and `first_exit`, the first attempt's exit for a retried script and `null` otherwise.
+A retried record's `exit` is the retry's exit, and its `duration_ms` and `cpu_ms` cover both attempts, with `cpu_ms` left `null` unless both attempts were measured.
+The aggregate carries both fields through unchanged, so a lane's retries stay visible without rereading its log.
+
+## Known-flake retry
+
+`tests/manifests/flaky.tsv` lists test scripts whose recorded failures were timing races that passed when the same commit ran again.
+Each row names a test basename, an expiry date, a failure signature, and a short evidence note, separated by tabs.
+When the named `tests/<basename>` fails, the runner runs it exactly once more only if the row is well formed, today's UTC date is not after the expiry, the per-script bound did not end the first attempt, and the first attempt's captured output contains the signature as a fixed string.
+Any other failure, including a different failure of a listed script, stands exactly as it would without the manifest.
+The retry's exit is the script's result, so a listed script that fails twice still fails the run.
+Both the serial and the concurrent execution paths take the same retry, so every CI lane and local run behaves alike.
+A retry prints one `FM_TEST_FLAKE_RETRY` line naming the script, the first exit, the expiry, and the matched signature, keeps both attempts' output, and sets the artifact's `retried` and `first_exit` fields.
+A retried run records no duration sample and `bin/fm-refresh-test-hints.sh` skips its record, because its time spans two attempts.
+
+A signature must be text that the named test or the code under test prints for that one race, and specific enough that a different regression in the same script does not print it.
+A broad message that wraps a whole sub-suite does not qualify, because any failure inside it would match.
+
+Each row's expiry is a deadline to fix the race or deliberately renew the row with fresh evidence.
+An expired row only stops retrying: a failure of that script then stands and the runner logs one line saying the row expired.
+Expiry never fails a run by itself, because a date-triggered failure would break unrelated changes.
+`--check-coverage` refuses a malformed row or a row naming a missing test, and never judges the date.
+The runner header owns the exact marker and the row format.
 
 ## Lint partitions and end-to-end latency
 

@@ -261,7 +261,8 @@ EOF
 {
   "selection": "lane=portable-serial-1of14",
   "scripts": [
-    {"path": "tests/fm-brief.test.sh", "duration_ms": 2400, "exit": 0, "gate_skip": false}
+    {"path": "tests/fm-brief.test.sh", "duration_ms": 2400, "exit": 0, "gate_skip": false},
+    {"path": "tests/fm-lint.test.sh", "duration_ms": 66666, "exit": 0, "gate_skip": false, "retried": true, "first_exit": 1}
   ]
 }
 EOF
@@ -305,7 +306,7 @@ EOF
   assert_contains "$out" "fm-refresh-test-hints: candidate_written=true" "refresh must report the written candidate"
   content=$(cat "$hints")
   assert_contains "$content" "portable-serial	tests/fm-brief.test.sh	2400" "must take max successful duration"
-  assert_contains "$content" "portable-serial	tests/fm-lint.test.sh	2000" "must exclude failed exit!=0 sample and keep prior hint"
+  assert_contains "$content" "portable-serial	tests/fm-lint.test.sh	2000" "must exclude failed exit!=0 and retried samples and keep prior hint"
   assert_contains "$content" "portable-serial	tests/fm-gated.test.sh	5000" "must exclude gate-skipped sample and keep prior hint"
   assert_contains "$content" "portable-parallel	tests/fm-brief.test.sh	4000" "must take a parallel sample recorded at jobs=3"
   if printf '%s\n' "$content" | grep -Fq '77777'; then
@@ -343,7 +344,7 @@ EOF
     assert_equals "$before" "$(cksum <"$hints")" "a refused refresh must not rewrite the malformed row '$row'"
   done
 
-  pass "bin/fm-refresh-test-hints.sh takes max green samples at the modeled concurrency, excludes failures and gate skips, reads only lane selections, prunes deleted tests, and fails with coverage"
+  pass "bin/fm-refresh-test-hints.sh takes max green samples at the modeled concurrency, excludes failures, known-flake retries, and gate skips, reads only lane selections, prunes deleted tests, and fails with coverage"
 }
 
 test_refresh_test_hints_from_github() {

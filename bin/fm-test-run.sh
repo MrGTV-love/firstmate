@@ -43,8 +43,11 @@
 #                   exit, duration, CPU (cpu_ms, null when unmeasured), whether
 #                   it gate-skipped, and the reason it gave (empty when it ran),
 #                   so a lane can say which harness or tool this host could not
-#                   exercise. docs/fm-test-portable-shards.md "Timing artifacts"
-#                   owns what cpu_ms does and does not show.
+#                   exercise. It also carries retried (true only after a
+#                   known-flake retry, below) and first_exit (that retry's
+#                   first-attempt exit, null otherwise).
+#                   docs/fm-test-portable-shards.md "Timing artifacts" owns
+#                   what cpu_ms does and does not show.
 #   --list          print selected script paths (one per line) and exit 0
 #   --list-scheduled
 #                   print selected paths longest-hint-first and exit 0.
@@ -127,7 +130,24 @@
 #
 # Per-script machine-parseable markers (stdout):
 #   FM_TEST_BEGIN <iso8601> <script> family=<family> expected_gate_skip=<class>
+#   FM_TEST_FLAKE_RETRY script=<script> first_exit=<code> expiry=<date> signature=<text>
+#                   (only before the FM_TEST_END of a retried known flake)
 #   FM_TEST_END <iso8601> <script> exit=<code> duration_ms=<n> gate_skip=<true|false>
+#
+# Known-flake retry:
+#   tests/manifests/flaky.tsv lists known timing flakes, one tab-separated row
+#   of <test basename> <expiry YYYY-MM-DD> <fixed-string failure signature>
+#   <evidence note>; # comments and blank lines are ignored. A selected
+#   tests/<basename> that exits non-zero runs exactly once more, in the same
+#   execution path, only when its row is well formed, today's UTC date is not
+#   after the expiry, the per-script bound did not expire it, and the first
+#   attempt's captured output contains the signature as a fixed string. Any
+#   other failure stands unchanged. The retry's exit is the script's result,
+#   both attempts' output is kept, and the FM_TEST_END duration spans both.
+#   A retried run records no duration sample of its own. An expired row
+#   retries nothing and logs one line naming the script on its failure; expiry
+#   never fails a run by itself. --check-coverage refuses a malformed row.
+#   docs/fm-test-portable-shards.md "Known-flake retry" owns the policy.
 #
 # After all scripts (stdout):
 #   FM_TEST_SUMMARY total=<n> failed=<n> skipped_gate=<n> duration_ms=<n>
@@ -1326,6 +1346,29 @@ validate_test_manifests() {
     log "coverage guard: malformed weight hints manifest: $hints_file"
     bad=1
   fi
+  # The known-flake manifest is optional. A row is checked for shape and for a
+  # test that exists, never for its date, so expiry alone fails nothing.
+  if [ -f "$ROOT/$MANIFEST_DIR_REL/flaky.tsv" ]; then
+    if ! awk -F '\t' '
+      /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+      NF != 4 { print "bad column count on line " NR > "/dev/stderr"; bad = 1; next }
+      $1 !~ /^[A-Za-z0-9._-]+\.test\.sh$/ { print "invalid script " $1 " on line " NR > "/dev/stderr"; bad = 1 }
+      $2 !~ /^[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]$/ { print "invalid expiry " $2 " on line " NR > "/dev/stderr"; bad = 1 }
+      $3 !~ /[^[:space:]]/ { print "empty signature on line " NR > "/dev/stderr"; bad = 1 }
+      $4 !~ /[^[:space:]]/ { print "empty evidence note on line " NR > "/dev/stderr"; bad = 1 }
+      seen[$1]++ { print "duplicate row for " $1 " on line " NR > "/dev/stderr"; bad = 1 }
+      END { exit bad }
+    ' "$ROOT/$MANIFEST_DIR_REL/flaky.tsv"; then
+      log "coverage guard: malformed known-flake manifest: $ROOT/$MANIFEST_DIR_REL/flaky.tsv"
+      bad=1
+    fi
+    while IFS= read -r row; do
+      if [ ! -f "$ROOT/tests/$row" ]; then
+        log "coverage guard: known-flake manifest names a missing test: $row"
+        bad=1
+      fi
+    done < <(awk -F '\t' '!/^[[:space:]]*#/ && NF { print $1 }' "$ROOT/$MANIFEST_DIR_REL/flaky.tsv")
+  fi
   [ "$bad" -eq 0 ]
 }
 
@@ -1996,6 +2039,11 @@ families_for_changed_path() {
     tests/manifests/families/*.tests|tests/manifests/families/*.paths)
       printf '%s\n' "__script__:fm-test-manifests.test.sh"
       printf '%s\n' "__script__:fm-ci-workflow.test.sh"
+      return 0
+      ;;
+    tests/manifests/flaky.tsv)
+      printf '%s\n' "__script__:fm-test-manifests.test.sh"
+      printf '%s\n' "__script__:fm-test-run-flaky.test.sh"
       return 0
       ;;
     bin/fm-refresh-test-hints.sh|.github/workflows/refresh-test-hints.yml)
@@ -2774,7 +2822,7 @@ with open(records_file, encoding="utf-8") as fh:
         line = line.rstrip("\n")
         if not line:
             continue
-        path, family, expected, exit_s, dur_s, gate, reason, cpu_s = line.split("\t")
+        path, family, expected, exit_s, dur_s, gate, reason, cpu_s, retried, first_exit_s = line.split("\t")
         scripts.append({
             "path": path,
             "family": family,
@@ -2784,6 +2832,8 @@ with open(records_file, encoding="utf-8") as fh:
             "exit": int(exit_s),
             "gate_skip": gate == "true",
             "gate_skip_reason": reason,
+            "retried": retried == "true",
+            "first_exit": int(first_exit_s) if first_exit_s else None,
         })
 
 families = []
@@ -3428,6 +3478,7 @@ family_bump() {
 record_script_result() {
   local script=$1 rc=$2 duration=$3 out=$4 end_iso=$5 load_start=${6:-}
   local base family expected gate_skip gate_reason fail_delta token sample timed_out=0 cpu_ms=
+  local retried=false first_exit='' flake_expiry flake_signature
   # CPU comes from the slot gate's single process-tree sample, so it is present
   # when that wrapper ran and empty otherwise. See docs "Timing artifacts":
   # this is measurement evidence, not a verdict on why a suite took as long as
@@ -3444,8 +3495,20 @@ record_script_result() {
   family=$(family_for_basename "$base")
   expected=$(expected_gate_skip_for_family "$family")
 
+  # A known-flake retry (run_script_with_flake_retry) left its first attempt's
+  # exit, the entry's expiry, and the matched signature here; the script's
+  # result is the retry's.
+  if [ -r "$out.flake" ] && IFS=$'\t' read -r first_exit flake_expiry flake_signature <"$out.flake"; then
+    retried=true
+    printf 'FM_TEST_FLAKE_RETRY script=%s first_exit=%s expiry=%s signature=%s\n' \
+      "$script" "$first_exit" "$flake_expiry" "$flake_signature"
+  else
+    first_exit=
+  fi
+
   for token in "${FAIL_ON_GATE_SKIP[@]+"${FAIL_ON_GATE_SKIP[@]}"}"; do
-    if detect_gate_skip_token "$out" "$token"; then
+    if detect_gate_skip_token "$out" "$token" \
+      || { [ "$retried" = true ] && detect_gate_skip_token "$out.first" "$token"; }; then
       log "required gate skip token seen in $script: skip: $token"
       rc=1
     fi
@@ -3472,9 +3535,13 @@ record_script_result() {
     AGG_RC=1
   fi
 
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$script" "$family" "$expected" "$rc" "$duration" "$gate_skip" "$gate_reason" "$cpu_ms" >>"$RECORDS"
-  if [ "$gate_skip" = false ] && declare -F fm_duration_record >/dev/null 2>&1 && [ ! -e "$out.guarded" ]; then
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$script" "$family" "$expected" "$rc" "$duration" "$gate_skip" "$gate_reason" "$cpu_ms" \
+    "$retried" "$first_exit" >>"$RECORDS"
+  # A retried script's duration spans two attempts, so it is not one execution
+  # sample; the progress runner already records each guarded attempt itself.
+  if [ "$gate_skip" = false ] && [ "$retried" = false ] && declare -F fm_duration_record >/dev/null 2>&1 \
+    && [ ! -e "$out.guarded" ]; then
     if [ "$rc" -eq 124 ] && [ -e "$out.expired" ]; then
       timed_out=1
     fi
@@ -3660,6 +3727,73 @@ run_script_bounded() {  # <script> <out> <stream> <id>
   return "$rc"
 }
 
+# Print "<expiry>\t<signature>" for the first well-formed flaky.tsv row naming
+# <basename>, or fail when there is none. A malformed row is never an entry, so
+# it grants no retry.
+flaky_manifest_entry() {  # <basename>
+  local manifest="$ROOT/$MANIFEST_DIR_REL/flaky.tsv"
+  [ -r "$manifest" ] || return 1
+  FM_FLAKY_BASE=$1 awk -F '\t' '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    NF == 4 && $1 == ENVIRON["FM_FLAKY_BASE"] && $2 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && $3 != "" {
+      print $2 "\t" $3; found = 1; exit
+    }
+    END { exit !found }
+  ' "$manifest"
+}
+
+# Run <script> through run_script_bounded, retrying it exactly once when it is a
+# known flake: the header's "Known-flake retry" owns the rule. The retry's exit is
+# the script's result. <out> keeps the retry's output, <out>.first the first
+# attempt's, and <out>.flake the first exit, expiry, and matched signature that
+# record_script_result reports. The two attempts' slot wait, pass wait, and CPU
+# are summed so the caller's duration arithmetic still spans both.
+run_script_with_flake_retry() {  # <script> <out> <stream> <id>
+  local script=$1 out=$2 stream=$3 id=$4 rc base entry expiry signature today suffix first second
+  rc=0
+  run_script_bounded "$script" "$out" "$stream" "$id" || rc=$?
+  [ "$rc" -ne 0 ] || return 0
+  # Only the repository's own copy is the script the manifest names.
+  base=$(basename "$script")
+  [ "$script" = "tests/$base" ] || return "$rc"
+  entry=$(flaky_manifest_entry "$base") || return "$rc"
+  expiry=${entry%%$'\t'*}
+  signature=${entry#*$'\t'}
+  today=$(date -u +%Y-%m-%d)
+  if [[ "$today" > "$expiry" ]]; then
+    log "known-flake entry for $script expired on $expiry, so its failure stands without a retry; fix the flake or renew its row in $MANIFEST_DIR_REL/flaky.tsv"
+    return "$rc"
+  fi
+  # A per-script bound expiry is not the recorded flake, and retrying it would
+  # double that script's worst-case wall time.
+  [ ! -e "$out.expired" ] || return "$rc"
+  grep -F -q -e "$signature" "$out" 2>/dev/null || return "$rc"
+  log "retrying known flake $script once: exit $rc matched its recorded signature (expires $expiry)"
+  mv -f "$out" "$out.first"
+  for suffix in slotwait passwait cpu; do
+    if [ -e "$out.$suffix" ]; then
+      mv -f "$out.$suffix" "$out.first.$suffix"
+    fi
+  done
+  printf '%s\t%s\t%s\n' "$rc" "$expiry" "$signature" >"$out.flake"
+  rc=0
+  run_script_bounded "$script" "$out" "$stream" "${id}r" || rc=$?
+  first=$(slot_wait_ms "$out.first")
+  second=$(slot_wait_ms "$out")
+  printf '%s\n' "$((first + second))" >"$out.slotwait"
+  first=$(pass_wait_ms "$out.first")
+  second=$(pass_wait_ms "$out")
+  printf '%s\n' "$((first + second))" >"$out.passwait"
+  # CPU stays unmeasured unless both attempts were measured.
+  first=$(head -n 1 "$out.first.cpu" 2>/dev/null || true)
+  second=$(head -n 1 "$out.cpu" 2>/dev/null || true)
+  case "$first:$second" in
+    *[!0-9:]*|:*|*:) rm -f "$out.cpu" ;;
+    *) printf '%s\n' "$((first + second))" >"$out.cpu" ;;
+  esac
+  return "$rc"
+}
+
 run_one_serial() {
   local script=$1
   local base family expected out begin_iso begin_ms end_ms end_iso duration rc load_start=
@@ -3678,7 +3812,7 @@ run_one_serial() {
 
   set +e
   # Stream live output while retaining a copy for gate-skip detection.
-  run_script_bounded "$script" "$out" 1 "s$TOTAL"
+  run_script_with_flake_retry "$script" "$out" 1 "s$TOTAL"
   rc=$?
   set -e
   : "${rc:=1}"
@@ -3701,7 +3835,8 @@ else
   # private mode-0700 TMPDIR so mktemp roots cannot collide. Native Windows
   # Bash layers report synthetic POSIX modes, so retain chmod there but enforce
   # its observed mode only where the host reports real POSIX permissions.
-  # Retries are never used as a green strategy.
+  # The only retry is the known-flake rule in the header, which both execution
+  # paths take through run_script_with_flake_retry.
   worker_n=0
   active_workers=0
   # Workers drop the home overrides below, so pin the one duration table that
@@ -3738,7 +3873,11 @@ else
     duration=$(cat "$work/duration_ms" 2>/dev/null || echo 0)
     out="$work/output"
     end_iso=$(now_iso)
-    # Replay captured output after the worker finishes so markers stay ordered.
+    # Replay captured output after the worker finishes so markers stay ordered,
+    # including a retried known flake's first attempt.
+    if [ -s "$out.first" ]; then
+      cat "$out.first"
+    fi
     if [ -s "$out" ]; then
       cat "$out"
     fi
@@ -3812,7 +3951,7 @@ else
       begin_ms=$(now_ms)
       set +e
       RUN_PASS_SHARE=$CONCURRENT_PASS_SHARE
-      TMPDIR="$work/tmp" TMP="$work/tmp" run_script_bounded "$script" "$work/output" 0 "w$worker_n"
+      TMPDIR="$work/tmp" TMP="$work/tmp" run_script_with_flake_retry "$script" "$work/output" 0 "w$worker_n"
       rc=$?
       set -e
       end_ms=$(now_ms)
