@@ -71,11 +71,24 @@
 #                   serial default weight. The PR gate planner in
 #                   .github/workflows/ci.yml escalates to the full suite past
 #                   its budget.
+#   --modeled-shards <max>
+#                   print "<n>\t<ms>" for n = 1..<max>: the largest
+#                   --modeled-lane-ms of the <n> parts --shard <k>of<n> would
+#                   run. The PR gate planner picks the fewest parts that fit
+#                   its per-job budget.
 #   --base <ref>    with --changed, compare against this ref (default: origin/main)
 #   --exclude-family <name>
 #                   drop scripts whose primary family matches <name> after selection
 #                   (repeatable; portable CI lanes exclude real-herdr-gated so the
 #                   dedicated required Herdr lane owns that coverage)
+#   --shard <k>of<n>
+#                   after selection and --exclude-family, keep only part <k> of
+#                   <n> balanced parts. Each script weighs what it adds to
+#                   --modeled-lane-ms (its serial weight, or its concurrent
+#                   weight over the modeled worker count), and the scripts are
+#                   packed longest-first into the least-loaded part, ties by
+#                   path, so every caller with the same selection agrees on the
+#                   split. The PR changed-file gate runs one CI job per part.
 #   --fail-on-gate-skip <token>
 #                   repeatable; after each script, fail the run if any output line
 #                   contains "skip: <token>" (e.g. --fail-on-gate-skip 'herdr not found').
@@ -305,6 +318,8 @@ JSON_PATH=
 SCRIPTS=()
 INHERITED_SCRIPTS=()
 EXCLUDE_FAMILIES=()
+SHARD_SPEC=
+PRINT_MODELED_SHARDS=
 FAIL_ON_GATE_SKIP=()
 JOBS=1
 JOBS_EXPLICIT=0
@@ -2317,6 +2332,100 @@ apply_exclude_families() {
   SCRIPTS=("${kept[@]+"${kept[@]}"}")
 }
 
+# One "<class>\t<weight_ms>\t<path>" line per selected script, the input of
+# --modeled-lane-ms, --modeled-shards and --shard: class is serial, isolated,
+# or family:<name>, and the weight is the hint that class runs by.
+modeled_class_lines() {
+  local s
+  for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
+    if is_proven_isolated_script "$s"; then
+      printf 'isolated\t%s\t%s\n' "$(portable_parallel_weight_for "$s")" "$s"
+    elif script_allows_concurrency "$s"; then
+      printf 'family:%s\t%s\t%s\n' "$(family_for_basename "$(basename "$s")")" "$(portable_family_parallel_weight_for "$s")" "$s"
+    else
+      printf 'serial\t%s\t%s\n' "$(portable_serial_weight_for "$s")" "$s"
+    fi
+  done
+}
+
+# Shared awk for the modeled wall clock. modeled(list) prints nothing; it
+# returns the modeled ms of the class lines whose indexes are in list: the
+# serial scripts add up one at a time, and each concurrent phase (isolated, or
+# one family) packs longest-first into <bins> bins and adds its largest bin.
+# part(n) assigns every line to one of <n> parts longest-contribution-first
+# (serial weight, or concurrent weight over bins), ties by path.
+# shellcheck disable=SC2016 # awk source, expanded by awk, not the shell
+MODELED_AWK='
+function modeled(idx, cnt,   i, j, b, top, total, phase, key, ord, m, t) {
+  m = 0
+  for (i = 1; i <= cnt; i++) ord[++m] = idx[i]
+  for (i = 2; i <= m; i++) {
+    key = ord[i]; j = i - 1
+    while (j > 0 && (cls[ord[j]] > cls[key] || (cls[ord[j]] == cls[key] && w[ord[j]] < w[key]))) { ord[j + 1] = ord[j]; j-- }
+    ord[j + 1] = key
+  }
+  total = 0; phase = ""
+  for (b = 1; b <= bins; b++) load[b] = 0
+  for (i = 1; i <= m; i++) {
+    t = ord[i]
+    if (cls[t] == "serial") { total += w[t]; continue }
+    if (cls[t] != phase) {
+      if (phase != "") { top = 0; for (b = 1; b <= bins; b++) { if (load[b] > top) top = load[b]; load[b] = 0 }; total += top }
+      phase = cls[t]
+    }
+    j = 1
+    for (b = 2; b <= bins; b++) if (load[b] < load[j]) j = b
+    load[j] += w[t]
+  }
+  if (phase != "") { top = 0; for (b = 1; b <= bins; b++) { if (load[b] > top) top = load[b]; load[b] = 0 }; total += top }
+  return total
+}
+function part(n,   i, j, b, key, ord, pl) {
+  for (i = 1; i <= N; i++) ord[i] = i
+  for (i = 2; i <= N; i++) {
+    key = ord[i]; j = i - 1
+    while (j > 0 && (c[ord[j]] < c[key] || (c[ord[j]] == c[key] && path[ord[j]] > path[key]))) { ord[j + 1] = ord[j]; j-- }
+    ord[j + 1] = key
+  }
+  for (b = 1; b <= n; b++) pl[b] = 0
+  for (i = 1; i <= N; i++) {
+    j = 1
+    for (b = 2; b <= n; b++) if (pl[b] < pl[j]) j = b
+    pl[j] += c[ord[i]]
+    owner[ord[i]] = j
+  }
+}
+BEGIN { FS = "\t" }
+NF >= 3 {
+  N++; cls[N] = $1; w[N] = $2 + 0; path[N] = $3
+  c[N] = ($1 == "serial") ? w[N] : int(w[N] / bins)
+}
+'
+
+# Keep part <k> of <n> of the selection (see --shard in the header).
+apply_shard() {
+  local spec=$1 k n mine s
+  case "$spec" in
+    *of*) k=${spec%%of*}; n=${spec#*of} ;;
+    *) die "--shard must be <k>of<n> (got $spec)" ;;
+  esac
+  case "$k:$n" in
+    *[!0-9:]*|:*|*:) die "--shard must be <k>of<n> with whole numbers (got $spec)" ;;
+  esac
+  [ "$n" -ge 1 ] && [ "$k" -ge 1 ] && [ "$k" -le "$n" ] \
+    || die "--shard needs 1 <= k <= n (got $spec)"
+  mine=$(modeled_class_lines | awk -v bins="$(portable_parallel_effective_jobs "$JOBS_MAX")" -v n="$n" -v k="$k" \
+    "$MODELED_AWK"'END { part(n); for (i = 1; i <= N; i++) if (owner[i] == k) print path[i] }')
+  # Keep the selection's own order; the split only decides membership.
+  local -a kept=()
+  for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
+    if printf '%s\n' "$mine" | grep -Fxq -- "$s"; then
+      kept+=("$s")
+    fi
+  done
+  SCRIPTS=("${kept[@]+"${kept[@]}"}")
+}
+
 write_json_artifact() {
   local out=$1
   local started=$2
@@ -2497,6 +2606,14 @@ while [ "$#" -gt 0 ]; do
       PRINT_MODELED_LANE=1
       shift
       ;;
+    --modeled-shards)
+      [ "$#" -gt 1 ] || die "--modeled-shards requires a part count"
+      case "$2" in
+        ''|*[!0-9]*|0) die "--modeled-shards requires a positive part count (got $2)" ;;
+      esac
+      PRINT_MODELED_SHARDS=$2
+      shift 2
+      ;;
     --list-families)
       LIST_FAMILIES=1
       shift
@@ -2534,6 +2651,15 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -gt 1 ] || die "--exclude-family requires a name"
       EXCLUDE_FAMILIES+=("$2")
       shift 2
+      ;;
+    --shard)
+      [ "$#" -gt 1 ] || die "--shard requires <k>of<n>"
+      SHARD_SPEC=$2
+      shift 2
+      ;;
+    --shard=*)
+      SHARD_SPEC=${1#--shard=}
+      shift
       ;;
     --exclude-family=*)
       EXCLUDE_FAMILIES+=("${1#--exclude-family=}")
@@ -2646,7 +2772,7 @@ esac
 # print their selection and exit below. An unset MODE still falls through to the usage error, so a caller
 # who named no selection mode is told that rather than this.
 if [ -n "${MODE:-}" ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ] \
-  && [ "$PRINT_MODELED_LANE" -eq 0 ]; then
+  && [ "$PRINT_MODELED_LANE" -eq 0 ] && [ -z "$PRINT_MODELED_SHARDS" ]; then
   refuse_primary_checkout_for_task
 fi
 
@@ -2689,34 +2815,33 @@ apply_exclude_families
 if [ "${#EXCLUDE_FAMILIES[@]}" -gt 0 ]; then
   SELECTION_DESC="${SELECTION_DESC};exclude-family=$(IFS=,; printf '%s' "${EXCLUDE_FAMILIES[*]}")"
 fi
+if [ -n "$SHARD_SPEC" ]; then
+  apply_shard "$SHARD_SPEC"
+  SELECTION_DESC="${SELECTION_DESC};shard=$SHARD_SPEC"
+fi
 for token in "${FAIL_ON_GATE_SKIP[@]+"${FAIL_ON_GATE_SKIP[@]}"}"; do
   SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$token"
 done
-if [ "$PRINT_MODELED_LANE" -eq 1 ]; then
-  for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
-    if is_proven_isolated_script "$s"; then
-      printf 'isolated\t%s\n' "$(portable_parallel_weight_for "$s")"
-    elif script_allows_concurrency "$s"; then
-      printf 'family:%s\t%s\n' "$(family_for_basename "$(basename "$s")")" "$(portable_family_parallel_weight_for "$s")"
-    else
-      printf 'serial\t%s\n' "$(portable_serial_weight_for "$s")"
-    fi
-  done | LC_ALL=C sort -t"$(printf '\t')" -k1,1 -k2,2nr \
-    | awk -F '\t' -v bins="$(portable_parallel_effective_jobs "$JOBS_MAX")" '
-        function close_phase(   b, top) {
-          top = 0
-          for (b = 1; b <= bins; b++) { if (load[b] > top) top = load[b]; load[b] = 0 }
-          total += top
+if [ "$PRINT_MODELED_LANE" -eq 1 ] || [ -n "$PRINT_MODELED_SHARDS" ]; then
+  modeled_class_lines | awk -v bins="$(portable_parallel_effective_jobs "$JOBS_MAX")" \
+    -v shards="$PRINT_MODELED_SHARDS" "$MODELED_AWK"'
+    END {
+      if (shards == "") {
+        for (i = 1; i <= N; i++) all[i] = i
+        printf "%d\n", modeled(all, N)
+        exit
+      }
+      for (n = 1; n <= shards; n++) {
+        part(n); top = 0
+        for (k = 1; k <= n; k++) {
+          cnt = 0; delete sel
+          for (i = 1; i <= N; i++) if (owner[i] == k) sel[++cnt] = i
+          v = modeled(sel, cnt)
+          if (v > top) top = v
         }
-        $1 == "serial" { total += $2; next }
-        {
-          if ($1 != phase) { if (phase != "") close_phase(); phase = $1 }
-          target = 1
-          for (b = 2; b <= bins; b++) if (load[b] < load[target]) target = b
-          load[target] += $2
-        }
-        END { if (phase != "") close_phase(); printf "%d\n", total }
-      '
+        printf "%d\t%d\n", n, top
+      }
+    }'
   exit 0
 fi
 if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then

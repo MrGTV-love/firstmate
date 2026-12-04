@@ -396,8 +396,12 @@ jobs = doc.fetch("jobs")
 pr_trigger = doc.fetch(true).fetch("pull_request")
 pr_types = pr_trigger.fetch("types", %w[opened synchronize reopened])
 raise "pull_request must not run on label edits, got types #{pr_types.inspect}" if pr_types.include?("labeled")
-raise "pr-plan outputs must be exactly run_full, run_herdr, run_macos" \
-  unless jobs.fetch("pr-plan").fetch("outputs").keys.sort == %w[run_full run_herdr run_macos]
+raise "pr-plan outputs must be exactly run_full, run_herdr, run_macos, changed_shards, changed_shard_count" \
+  unless jobs.fetch("pr-plan").fetch("outputs").keys.sort == %w[changed_shard_count changed_shards run_full run_herdr run_macos]
+changed_strategy = jobs.fetch("tests-pr-changed").fetch("strategy")
+raise "tests-pr-changed parts must not cancel each other" unless changed_strategy.fetch("fail-fast") == false
+raise "tests-pr-changed must fan out over pr-plan's changed_shards" \
+  unless changed_strategy.fetch("matrix") == {"shard" => "${{ fromJSON(needs.pr-plan.outputs.changed_shards) }}"}
 gate = jobs.fetch("ci-gate")
 lint_uploads = jobs.fetch("lint").fetch("steps").select do |s|
   s.fetch("uses", "").start_with?("actions/upload-artifact@") &&
@@ -532,10 +536,13 @@ base = git.call("rev-parse", "HEAD")
   ["core runner engine", "bin/fm-test-run.sh", [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "core-infra:bin/fm-test-run.sh"],
   ["weight hints manifest", "tests/manifests/weight-hints.tsv", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["family tests manifest", "tests/manifests/families/pure-contract-unit.tests", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
-  ["long serial tail", ["bin/backends/tmux.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
-  ["heavy concurrent phases", ["bin/fm-pr-merge.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
+  # Selections too long for one part split into several instead of escalating;
+  # only a selection that no split up to the cap fits runs the full suite.
+  ["long serial tail", ["bin/backends/tmux.sh"], [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "true"}, "changed-gate", {}, 2..12],
+  ["heavy concurrent phases", ["bin/fm-pr-merge.sh"], [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "true"}, "changed-gate", {}, 2..12],
+  ["split cap reached", ["bin/backends/tmux.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:", {"PR_CHANGED_MAX_SHARDS" => "1"}],
   ["Herdr suite", "tests/fm-backend-herdr-smoke.test.sh", [], {"run_full" => "false", "run_herdr" => "true", "run_macos" => "true"}, "changed-gate"],
-].each do |label, paths, labels, want, reason|
+].each do |label, paths, labels, want, reason, overrides = {}, parts = (1..1)|
   git.call("checkout", "-q", "--detach", base)
   Array(paths).each { |path| File.open(File.join(dir, path), "a") { |f| f.write("\n# pr-plan fixture change\n") } }
   git.call("commit", "-qam", "change #{label}")
@@ -544,11 +551,18 @@ base = git.call("rev-parse", "HEAD")
   git.call("merge", "--no-ff", "-qm", "merge", head)
   output = File.join(dir, ".git", "fixture-outputs")
   File.write(output, "")
-  env = {"GITHUB_OUTPUT" => output, "HAS_FULL_CI_LABEL" => labels.include?(match[1]).to_s}
+  env = step.fetch("env").reject { |k, _| k == "HAS_FULL_CI_LABEL" }.merge(overrides)
+  env = env.merge("GITHUB_OUTPUT" => output, "HAS_FULL_CI_LABEL" => labels.include?(match[1]).to_s)
   log, status = Open3.capture2e(env, "bash", "-eu", "-c", step.fetch("run"), chdir: dir)
   raise "#{label}: plan step failed:\n#{log}" unless status.success?
   got = File.readlines(output, chomp: true).map { |l| l.split("=", 2) }.to_h
+  count = got.delete("changed_shard_count").to_i
+  shards = got.delete("changed_shards")
   raise "#{label}: recorded #{got.inspect}, expected #{want.inspect}" unless got == want
+  # An escalated plan still records one part, so the skipped matrix stays valid.
+  parts = 1..1 if want.fetch("run_full") == "true"
+  raise "#{label}: recorded #{count} changed parts, expected #{parts}" unless parts.cover?(count)
+  raise "#{label}: changed_shards #{shards.inspect} must list parts 1..#{count}" unless shards == "[#{(1..count).to_a.join(",")}]"
   raise "#{label}: expected reason #{reason}, log was #{log}" unless log.match?(/reason=#{Regexp.escape(reason)}/)
 end
 RUBY
@@ -693,37 +707,38 @@ eval_runs_on = lambda do |raw, ctx|
       token_val.call(part)
     end
   end
+  eval_chain = lambda do |text|
+    result = nil
+    text.split("||").each do |and_chain|
+      val = nil
+      and_chain.split("&&").each_with_index do |atom, idx|
+        cur = eval_cmp.call(atom)
+        val = idx == 0 ? cur : (truthy.call(val) ? cur : val)
+      end
+      result = val
+      break if truthy.call(val)
+    end
+    result
+  end
   while expr.match?(/\([^()]+\)/)
     expr = expr.sub(/\(([^()]+)\)/) do
-      inner = Regexp.last_match(1)
-      res = inner.split("||").reduce(false) do |acc, branch|
-        truthy.call(acc) ? acc : eval_cmp.call(branch)
-      end
+      res = eval_chain.call(Regexp.last_match(1))
       key = "__grp_#{ctx.length}"
       ctx[key] = res
       key
     end
   end
-  result = nil
-  expr.split("||").each do |and_chain|
-    val = nil
-    and_chain.split("&&").each_with_index do |atom, idx|
-      cur = eval_cmp.call(atom)
-      val = idx == 0 ? cur : (truthy.call(val) ? cur : val)
-    end
-    result = val
-    break if truthy.call(val)
-  end
-  result.to_s
+  eval_chain.call(expr).to_s
 end
 
-mk = lambda do |event, head_repo, pr_var, full_var|
+mk = lambda do |event, head_repo, pr_var, full_var, changed_parts = "1"|
   {
     "github.event_name" => event,
     "github.repository" => "MrGTV-love/firstmate",
     "github.event.pull_request.head.repo.full_name" => head_repo,
     "vars.FM_LINUX_PR_RUNNER" => pr_var,
     "vars.FM_LINUX_FULL_RUNNER" => full_var,
+    "needs.pr-plan.outputs.changed_shard_count" => changed_parts,
   }
 end
 
@@ -753,6 +768,13 @@ scenarios.each do |name, base_ctx, want_pr_fast, want_full|
       end
     raise "#{name}: #{job_name} resolved runs-on=#{actual.inspect}, expected #{want.inspect}" unless actual == want
   end
+  # A tests-pr-changed split into several parts runs on the full-matrix pool
+  # it replaces; a fork or deleted-fork PR still falls back to ubuntu-latest.
+  split_ctx = base_ctx.merge("needs.pr-plan.outputs.changed_shard_count" => "3")
+  actual = eval_runs_on.call(jobs.fetch("tests-pr-changed").fetch("runs-on"), split_ctx)
+  same_repo = base_ctx["github.event.pull_request.head.repo.full_name"] == base_ctx["github.repository"]
+  want = same_repo && !base_ctx["vars.FM_LINUX_FULL_RUNNER"].to_s.empty? ? base_ctx["vars.FM_LINUX_FULL_RUNNER"] : "ubuntu-latest"
+  raise "#{name}: split tests-pr-changed resolved runs-on=#{actual.inspect}, expected #{want.inspect}" unless actual == want
 end
 RUBY
   pass "fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest"

@@ -31,10 +31,12 @@ concurrency:
 # Each job comment identifies the tier implemented by its executable value.
 #
 # Owned Linux runner routing:
-# - Fast PR changed-file lanes (lint-pr, tests-pr-changed; 2 jobs) read
-#   vars.FM_LINUX_PR_RUNNER on same-repository pull requests so compact owned
-#   runner pools run ordinary PRs at zero queue depth, while fork PRs and unset
-#   variables fall back to ubuntu-latest.
+# - Fast PR changed-file lanes (lint-pr, and tests-pr-changed when pr-plan
+#   packs it into one part) read vars.FM_LINUX_PR_RUNNER on same-repository
+#   pull requests so compact owned runner pools run ordinary PRs at zero queue
+#   depth, while fork PRs and unset variables fall back to ubuntu-latest.
+#   A tests-pr-changed split into several parts reads vars.FM_LINUX_FULL_RUNNER,
+#   the pool the full matrix it replaces would have used.
 # - Sharded full-matrix Linux lanes (lint, tests-portable-*, tests-herdr) read
 #   vars.FM_LINUX_FULL_RUNNER on trusted events and default to 20-wide hosted
 #   ubuntu-latest when unset or on fork PRs.
@@ -56,6 +58,8 @@ jobs:
       run_full: ${{ steps.plan.outputs.run_full }}
       run_herdr: ${{ steps.plan.outputs.run_herdr }}
       run_macos: ${{ steps.plan.outputs.run_macos }}
+      changed_shards: ${{ steps.plan.outputs.changed_shards }}
+      changed_shard_count: ${{ steps.plan.outputs.changed_shard_count }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -77,6 +81,11 @@ jobs:
         id: plan
         env:
           HAS_FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          # Each tests-pr-changed part must model within the per-job budget,
+          # which keeps 25 minutes of headroom under the 60-minute cap. A
+          # selection that needs more parts than the cap runs the full suite.
+          PR_CHANGED_JOB_BUDGET_MS: '2100000'
+          PR_CHANGED_MAX_SHARDS: '12'
         run: |
           set -eu
           run_full=false
@@ -84,6 +93,7 @@ jobs:
           run_macos=false
           changed_count=0
           modeled_lane=0
+          shard_count=1
           reason=changed-gate
 
           changed_files=$(git diff --name-only HEAD^1 HEAD)
@@ -110,26 +120,28 @@ jobs:
             esac
           done <<<"$changed_files"
 
-          # Fail closed on unmapped source paths on every PR. Escalate to the
-          # sharded full matrix when the selection is broad (>60 portable
-          # changed scripts) or its whole tests-pr-changed run (every
-          # concurrent phase plus the serial tail) models past 35 minutes,
-          # which keeps 25 minutes of headroom under the 60-minute cap.
+          # Fail closed on unmapped source paths on every PR. Split the
+          # selection into the fewest tests-pr-changed parts whose every part
+          # (each concurrent phase plus its serial tail) models within the
+          # per-job budget, so a PR pays for the tests it selects rather than
+          # the whole matrix. Escalate to the full suite only when no split up
+          # to the cap fits.
           portable_list=$(bin/fm-test-run.sh --changed --base HEAD^1 --exclude-family real-herdr-gated --list)
           if [ -n "$portable_list" ]; then
             changed_count=$(printf '%s\n' "$portable_list" | wc -l | tr -d ' ')
           fi
-          if [ "$run_full" = false ] && [ "$changed_count" -gt 60 ]; then
-            run_full=true
-            reason="broad-selection:${changed_count}"
-          fi
-          if [ "$run_full" = false ]; then
-            modeled_lane=$(bin/fm-test-run.sh --modeled-lane-ms --changed --base HEAD^1 --exclude-family real-herdr-gated)
-            if [ "$modeled_lane" -gt 2100000 ]; then
+          if [ "$run_full" = false ] && [ "$changed_count" -gt 0 ]; then
+            shard_plan=$(bin/fm-test-run.sh --modeled-shards "$PR_CHANGED_MAX_SHARDS" --changed --base HEAD^1 --exclude-family real-herdr-gated)
+            modeled_lane=$(printf '%s\n' "$shard_plan" | awk -F '\t' '$1 == 1 { print $2 }')
+            fit=$(printf '%s\n' "$shard_plan" | awk -F '\t' -v budget="$PR_CHANGED_JOB_BUDGET_MS" '$2 <= budget { print $1; exit }')
+            if [ -n "$fit" ]; then
+              shard_count=$fit
+            else
               run_full=true
               reason="modeled-lane-ms:${modeled_lane}"
             fi
           fi
+          shards=$(seq 1 "$shard_count" | paste -sd, -)
 
           if [ "$run_full" = false ]; then
             all_changed=$(bin/fm-test-run.sh --changed --base HEAD^1 --list | LC_ALL=C sort -u)
@@ -140,11 +152,13 @@ jobs:
             fi
           fi
 
-          echo "pr-plan: run_full=$run_full run_herdr=$run_herdr run_macos=$run_macos changed_count=$changed_count modeled_lane_ms=$modeled_lane reason=$reason"
+          echo "pr-plan: run_full=$run_full run_herdr=$run_herdr run_macos=$run_macos changed_count=$changed_count modeled_lane_ms=$modeled_lane changed_shards=$shard_count reason=$reason"
           {
             printf 'run_full=%s\n' "$run_full"
             printf 'run_herdr=%s\n' "$run_herdr"
             printf 'run_macos=%s\n' "$run_macos"
+            printf 'changed_shards=[%s]\n' "$shards"
+            printf 'changed_shard_count=%s\n' "$shard_count"
           } >> "$GITHUB_OUTPUT"
 
   lint-pr:
@@ -197,12 +211,16 @@ jobs:
           if-no-files-found: warn
 
   tests-pr-changed:
-    name: Behavior tests (PR changed)
-    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.FM_LINUX_PR_RUNNER || 'ubuntu-latest' }}
+    name: Behavior tests (PR changed ${{ matrix.shard }})
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && (needs.pr-plan.outputs.changed_shard_count == '1' && vars.FM_LINUX_PR_RUNNER || vars.FM_LINUX_FULL_RUNNER) || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: github.event_name == 'pull_request' && needs.pr-plan.outputs.run_full != 'true'
     # Normal tier (see the timeout policy above).
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.pr-plan.outputs.changed_shards) }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -242,14 +260,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/fm-test"
           bin/fm-test-run.sh --changed --base HEAD^1 \
             --exclude-family real-herdr-gated \
+            --shard "${{ matrix.shard }}of${{ needs.pr-plan.outputs.changed_shard_count }}" \
             --fail-on-gate-skip 'Pi extension typecheck prerequisite not found' \
-            --json "$RUNNER_TEMP/fm-test/fm-test-timing-pr-changed.json"
+            --json "$RUNNER_TEMP/fm-test/fm-test-timing-pr-changed-${{ matrix.shard }}.json"
       - name: Upload PR changed timing artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fm-test-timing-pr-changed
-          path: ${{ runner.temp }}/fm-test/fm-test-timing-pr-changed.json
+          name: fm-test-timing-pr-changed-${{ matrix.shard }}
+          path: ${{ runner.temp }}/fm-test/fm-test-timing-pr-changed-${{ matrix.shard }}.json
           if-no-files-found: warn
 
   lint:
