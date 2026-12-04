@@ -2335,9 +2335,10 @@ procevent_surfaced_marker() {  # <queue-key>
 }
 
 queue_locked_after_output() {
-  local output_status=$1 key marker tmp status=0
+  local output_status=$1 key marker tmp status=0 FM_LOCK_WAIT_TICK=
   if [ "$output_status" -eq 0 ]; then
     QUEUE_WAKE_DELIVERED=1
+    fm_recovery_marker_announce_locked "$WATCHER_DOWNTIME_MARKER" || status=1
     for key in $PROCEVENT_SURFACED; do
       marker=$(procevent_surfaced_marker "$key")
       tmp=$(umask 077; mktemp "$STATE/.seen-procevent.XXXXXX") || { status=1; continue; }
@@ -3229,10 +3230,7 @@ EOF
 # its own shell at each window, so a captured read ticks only when it alone outlasts a poll.
 # The signal and heartbeat walks run in an owned capture, and the watcher's shell ticks
 # while it waits on them (watcher_status_span).
-# It does nothing while a wake's post-output action is pending, as when a queued-row or
-# recovery presentation holds the wake-queue lock, because the stop appends a row under that same lock.
 status_cap_span_tick() {
-  [ -z "$FM_WAKE_POST_OUTPUT_ACTION" ] || return 0
   [ $((SECONDS - STATUS_CAP_TICK_AT)) -lt "$STATUS_CAP_SLICE" ] || status_cap_tick
   return 0
 }
@@ -4123,11 +4121,8 @@ signal_phase_note_queued() {
       || ! printf '%s\n' "${SIGNAL_PHASE_QUEUED_REASON#signal:}" > "$SIGNAL_PHASE_LATE_MARKER.tmp.$$" \
       || ! mv -f "$SIGNAL_PHASE_LATE_MARKER.tmp.$$" "$SIGNAL_PHASE_LATE_MARKER"; then
       rm -f -- "$SIGNAL_PHASE_LATE_MARKER.tmp.$$"
+      [ -z "${FM_WATCH_DELIVERED_REASON:-}" ] || return 0
       FM_WAKE_AFTER_OUTPUT_ACTION=
-      if [ -n "$FM_WAKE_POST_OUTPUT_ACTION" ]; then
-        "$FM_WAKE_POST_OUTPUT_ACTION" 1 || true
-        FM_WAKE_POST_OUTPUT_ACTION=
-      fi
       wake "$SIGNAL_PHASE_QUEUED_REASON"
     fi
   fi
@@ -4143,7 +4138,7 @@ watch_before_wake() {
   [ -n "$FM_WAKE_POST_OUTPUT_ACTION" ] || status_cap_tick
   case "$1" in
     signal:*) ;;
-    *) signal_phase_flush ;;
+    *) [ "$FM_WAKE_POST_OUTPUT_ACTION" = queue_locked_after_output ] || signal_phase_flush ;;
   esac
 }
 
@@ -4168,8 +4163,15 @@ watch_after_wake() {
   case "$FM_WATCH_DELIVERED_REASON" in
     signal:*) rm -f -- "$SIGNAL_PHASE_LATE_MARKER" 2>/dev/null || true ;;
   esac
-  [ "$2" -eq 0 ] || return 0
-  prelude_step_commit
+  [ "$2" -ne 0 ] || prelude_step_commit || true
+  [ "$FM_WAKE_POST_OUTPUT_ACTION" = queue_locked_after_output ] || return 0
+  FM_WAKE_POST_OUTPUT_ACTION=
+  FM_LOCK_WAIT_TICK=
+  trap - PIPE
+  watcher_stop_signals
+  SIGNAL_PHASE_NO_LINGER=1
+  STATUS_CAP_WAKING=1
+  signal_phase_flush
 }
 
 prelude_phase() {
@@ -4478,10 +4480,6 @@ signal_grace_linger() {
 
 signal_phase() {
   local reason pending files sf sig f file_reason surface_end surface_ident signal_actionable signal_commit_error
-  local signal_append=fm_wake_append
-  if [ "$FM_WAKE_POST_OUTPUT_ACTION" = queue_locked_after_output ]; then
-    signal_append=fm_wake_append_locked
-  fi
   # On the first changed signal, linger one grace period and re-scan before
   # classifying: a crewmate's final status write and the same turn's turn-end
   # hook land seconds apart, and reporting them as separate actionable wakes
@@ -4489,13 +4487,13 @@ signal_phase() {
   # signature for an already-pending file. The merge below keeps one row per
   # file and the second scan's newer signature wins
   # (test_signal_rescan_deduplicates_pending).
-  # The linger never runs while this watcher holds the wake-queue lock: every
-  # queue writer and drain would wait out the grace, so that flush only
-  # re-scans the race window (queued-row and recovery presentations flush before locking;
-  # test_procevent_wake_never_lingers_under_the_queue_lock).
+  # This phase never runs while this watcher holds the wake-queue lock: every
+  # queue writer and drain would wait out the walk. Queued-row and recovery
+  # presentations flush before locking and again after releasing, and that second
+  # flush skips the linger (test_procevent_wake_never_lingers_under_the_queue_lock).
   pending=$(scan_signals)
   if [ -n "$pending" ]; then
-    [ "$signal_append" = fm_wake_append_locked ] || [ "$SIGNAL_PHASE_NO_LINGER" -eq 1 ] || signal_grace_linger
+    [ "$SIGNAL_PHASE_NO_LINGER" -eq 1 ] || signal_grace_linger
     pending=$(printf '%s\n%s\n' "$pending" "$(scan_signals)" | LC_ALL=C awk -F '\t' '
       NF == 3 { if (!($3 in row)) order[++n] = $3; row[$3] = $0 }
       END { for (i = 1; i <= n; i++) print row[order[i]] }
@@ -4560,7 +4558,7 @@ EOF
         [ -n "$sf" ] || continue
         file_reason="$reason"
         case " $FM_SIGNAL_NEEDS_DECISION_FILES " in *" $f "*) file_reason="needs-decision:$files" ;; esac
-        "$signal_append" signal "$(basename "$f")" "$file_reason" || exit 1
+        fm_wake_append signal "$(basename "$f")" "$file_reason" || exit 1
       done <<EOF
 $pending
 EOF
@@ -4612,7 +4610,7 @@ EOF
           [ -n "$sf" ] || continue
           file_reason="$reason"
           case " $FM_SIGNAL_NEEDS_DECISION_FILES " in *" $f "*) file_reason="needs-decision:$files" ;; esac
-          "$signal_append" signal "$(basename "$f")" "$file_reason" || exit 1
+          fm_wake_append signal "$(basename "$f")" "$file_reason" || exit 1
         done <<EOF
 $pending
 EOF

@@ -343,8 +343,9 @@ Its ordinary arm check still announces a never-announced generation, including o
 A durable append opens a recovery generation immediately, so the recovery step lets `procevent_claim_locked` and `memory_health_claim_locked` look at the queue before it announces, and a producer that appends after its own presentation step has already run - the detached memory probe is that case - has its row presented by name.
 One wake names every row those two claim, so a queued process-event result and a memory alarm are presented together.
 That look and the wake output it leads to, named or generic recovery, share one wake-queue lock hold, so no row can commit between them.
+A delivered presentation, named or generic, marks a still-pending downtime generation announced before releasing that lock, and leaves an acknowledged one acknowledged.
+The signal scan never runs inside that hold: it runs before the lock and again after the release, so a status change that lands during the presentation is queued as new work behind the delivered wake.
 A row the look does not claim is still announced as recovery, and a row appended after that output is left for a later pass.
-A foreground checkpoint can therefore close with the named row as its reason while the generation is still announced and acknowledged through that wake's drain.
 
 ### Generation reuse
 

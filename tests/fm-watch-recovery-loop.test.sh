@@ -533,6 +533,123 @@ test_live_procevent_presentation_keeps_its_acknowledgement() {
   pass "an acknowledged process-event presentation queued after arming stays retired"
 }
 
+# T10: a live append's named presentation announces the generation that append
+# opened, so a foreground checkpoint armed before any acknowledgement adds no generic wake.
+assert_live_presentation_is_announced_once() {  # <case> <queue-key>
+  local name=$1 key=$2
+  local dir home state fakebin child rc=0 polls
+  dir=$(make_case "$name")
+  home="$dir/home"
+  state="$dir/state"
+  fakebin="$dir/fakebin"
+  mkdir -p "$home/data"
+  printf '9999999999\n' > "$state/.memory-health-next"
+  PATH="$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_HOME_SUMMARY_INTERVAL=999999 FM_OPEN_LOOPS_INTERVAL=999999 \
+    FM_SECONDMATE_LIVENESS_SECS=999999 FM_IDLE_REAP_INTERVAL=0 \
+    FM_TYPESAFE_HEALTH_INTERVAL=0 \
+    "$WATCH" > "$dir/first.out" 2>&1 &
+  child=$!
+  polls=$(watch_polls_file "$state" "$child")
+  fm_test_wait_until --while-alive "$child" --cycles 5 "$polls" -- test -s "$polls" \
+    || { kill -TERM "$child" 2>/dev/null || true; fail "the watcher never reached its poll loop: $(cat "$dir/first.out")"; }
+  append_wake "$state" check "$key" "check: $key fixture" || fail "could not queue the live row"
+  wait_for_exit "$child" 150 || fail "the watcher did not present the live row: $(cat "$dir/first.out")"
+  wait "$child" || rc=$?
+  [ "$rc" -eq 0 ] || fail "the presenting watcher stopped with an error: $(cat "$dir/first.out")"
+  grep -F "$key" "$dir/first.out" >/dev/null || fail "the wake did not name the live row: $(cat "$dir/first.out")"
+  case "$(cat "$state/.watcher-down")" in
+    announced:*) ;;
+    *) fail "the delivered generation was left unannounced: $(cat "$state/.watcher-down")" ;;
+  esac
+  rc=0
+  PATH="$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_HOME_SUMMARY_INTERVAL=999999 FM_OPEN_LOOPS_INTERVAL=999999 \
+    FM_SECONDMATE_LIVENESS_SECS=999999 FM_IDLE_REAP_INTERVAL=0 \
+    FM_TYPESAFE_HEALTH_INTERVAL=0 \
+    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 8 > "$dir/second.out" 2>&1 || rc=$?
+  [ "$rc" -eq 124 ] \
+    || fail "the checkpoint announced an already-presented row again (status $rc): $(cat "$dir/second.out")"
+  ! grep -F 'check: rearm-resurface' "$dir/second.out" >/dev/null \
+    || fail "the checkpoint announced an already-presented row again: $(cat "$dir/second.out")"
+}
+
+test_live_memory_presentation_is_announced_once() {
+  assert_live_presentation_is_announced_once once-live-memory memory-health:early
+  pass "a live memory presentation is not announced again as recovery"
+}
+
+test_live_procevent_presentation_is_announced_once() {
+  assert_live_presentation_is_announced_once once-live-procevent procevent:demo:1
+  pass "a live process-event presentation is not announced again as recovery"
+}
+
+# T11: a status change that lands after the pre-lock signal scan is classified
+# only once the wake-queue lock is free. A `cat` shim writes it during the locked
+# queue look; an `awk` shim records the lock state when the signal scan picks it up.
+test_late_status_is_classified_outside_the_queue_lock() {
+  local dir home state fakebin out child rc=0 real_cat real_awk
+  dir=$(make_case late-status-unlocked)
+  home="$dir/home"
+  state="$dir/state"
+  fakebin="$dir/fakebin"
+  out="$dir/watch.out"
+  mkdir -p "$home/data"
+  printf '9999999999\n' > "$state/.memory-health-next"
+  append_wake "$state" check memory-health:early 'check: memory-health fixture early' \
+    || fail "could not queue the fixture row"
+  printf 'pending:downtime:late-status.fixture\n' > "$state/.watcher-down"
+  printf '8\n' > "$state/.prelude-progress"
+  real_cat=$(command -v cat)
+  real_awk=$(command -v awk)
+  cat > "$fakebin/cat" <<SH
+#!/usr/bin/env bash
+if [ "\$*" = "$state/.seen-memory-health" ] && mkdir "$dir/injected" 2>/dev/null; then
+  printf 'done: late fixture\n' > "$state/a.status"
+fi
+exec "$real_cat" "\$@"
+SH
+  cat > "$fakebin/awk" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *'if (!(\$3 in row))'*)
+    if [ -d "$dir/injected" ]; then
+      if [ -L "$state/.wake-queue.lock" ] || [ -e "$state/.wake-queue.lock" ]; then
+        : > "$dir/scan.locked"
+      else
+        : > "$dir/scan.unlocked"
+      fi
+    fi
+    ;;
+esac
+exec "$real_awk" "\$@"
+SH
+  chmod +x "$fakebin/cat" "$fakebin/awk"
+  PATH="$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_HOME_SUMMARY_INTERVAL=999999 FM_OPEN_LOOPS_INTERVAL=999999 \
+    FM_SECONDMATE_LIVENESS_SECS=999999 FM_IDLE_REAP_INTERVAL=0 \
+    FM_TYPESAFE_HEALTH_INTERVAL=0 \
+    "$WATCH" > "$out" 2>&1 &
+  child=$!
+  wait_for_exit "$child" 150 || fail "the watcher did not present the queued alarm: $(cat "$out")"
+  wait "$child" || rc=$?
+  [ "$rc" -eq 0 ] || fail "the presenting watcher stopped with an error: $(cat "$out")"
+  [ "$(cat "$out")" = 'check: memory-health fixture early' ] \
+    || fail "the late status changed the presented wake: $(cat "$out")"
+  [ ! -e "$dir/scan.locked" ] || fail "the late status was scanned while the queue lock was held"
+  [ -e "$dir/scan.unlocked" ] || fail "the late status was never scanned"
+  grep "$(printf '\tsignal\ta.status\t')" "$state/.wake-queue" >/dev/null \
+    || fail "the late status was not queued"
+  case "$(cat "$state/.watcher-down")" in
+    pending:*) ;;
+    *) fail "the status queued after the presentation was not left to announce: $(cat "$state/.watcher-down")" ;;
+  esac
+  pass "a status arriving during a presentation is classified outside the queue lock"
+}
+
 test_handling_successor_does_not_go_blind
 test_unacknowledged_recovery_is_announced_once_per_generation
 test_recovery_step_presents_a_queued_result_first
@@ -546,3 +663,6 @@ test_procevent_step_presentation_keeps_its_acknowledgement
 test_recovery_step_presentation_keeps_its_acknowledgement
 test_live_memory_presentation_keeps_its_acknowledgement
 test_live_procevent_presentation_keeps_its_acknowledgement
+test_live_memory_presentation_is_announced_once
+test_live_procevent_presentation_is_announced_once
+test_late_status_is_classified_outside_the_queue_lock
