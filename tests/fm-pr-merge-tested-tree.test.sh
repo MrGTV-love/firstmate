@@ -301,7 +301,7 @@ test_reverted_ancestor_compares_trees_not_ancestry() {
 # the superseded suite visible at the unchanged PR head.
 test_same_head_integration_refresh() {
   local variant case_dir repo head base tip tree filter
-  for variant in refreshed attempt-order missing expired malformed wrong-tree other-workflow other-pr other-base no-order malformed-order missing-attempt wrong-attempt tied uncovered foreign-artifact foreign-artifact-head foreign-head red pending moves-again; do
+  for variant in refreshed attempt-order missing expired malformed wrong-tree other-workflow other-pr other-base no-order malformed-order missing-attempt wrong-attempt tied uncovered foreign-artifact foreign-artifact-head foreign-head red pending skipped-replacement neutral-replacement failed-replacement pending-replacement inactive-with-success inactive-without-success moves-again; do
     case_dir=$(make_case "same-head-refresh-$variant")
     make_tested_train "$case_dir"
     repo=$case_dir/wt
@@ -387,6 +387,26 @@ test_same_head_integration_refresh() {
         ;;
       red) write_github_red_json "$case_dir" "$head" ci ;;
       pending) write_github_rollup_json "$case_dir" "$head" "$(check_run ci IN_PROGRESS null 2026-01-01T00:00:09Z)" ;;
+      skipped-replacement|neutral-replacement|failed-replacement|pending-replacement)
+        # Keep the ordinary rollup passing to exercise the tested-tree decision.
+        case "$variant" in
+          skipped-replacement) filter='.check_runs[1].conclusion = "skipped"' ;;
+          neutral-replacement) filter='.check_runs[1].conclusion = "neutral"' ;;
+          failed-replacement) filter='.check_runs[1].conclusion = "failure"' ;;
+          *) filter='.check_runs[1] |= (.status = "in_progress" | .conclusion = null)' ;;
+        esac
+        jq "$filter" "$case_dir/github-runs.json" > "$case_dir/refreshed.tmp"
+        mv "$case_dir/refreshed.tmp" "$case_dir/github-runs.json"
+        ;;
+      inactive-with-success|inactive-without-success)
+        filter='.check_runs[0].conclusion = "skipped" | .check_runs[1].conclusion = "neutral"'
+        if [ "$variant" = inactive-with-success ]; then
+          filter+=' | .total_count = 3 | .check_runs += [(.check_runs[1] | .id = 9 | .name = "tests" | .conclusion = "success" | .details_url = "https://github.com/example/repo/actions/runs/13/job/9")]'
+          printf '%s\n' '{"id":9,"run_id":13,"run_attempt":1,"name":"tests","check_run_url":"https://api.github.com/repos/example/repo/check-runs/9"}' > "$case_dir/job-9.json"
+        fi
+        jq "$filter" "$case_dir/github-runs.json" > "$case_dir/refreshed.tmp"
+        mv "$case_dir/refreshed.tmp" "$case_dir/github-runs.json"
+        ;;
       moves-again)
         cp "$case_dir/compare-responses/final" "$case_dir/compare-responses/1"
         git -C "$repo" checkout -q --detach "$tip"
@@ -397,7 +417,7 @@ test_same_head_integration_refresh() {
         ;;
     esac
     run_required_case "$case_dir" 188
-    if [[ "$variant" = refreshed || "$variant" = attempt-order ]]; then
+    if [[ "$variant" = refreshed || "$variant" = attempt-order || "$variant" = inactive-with-success ]]; then
       expect_code 0 "$RC" "fresh CI on the unchanged head should land: $(cat "$case_dir/stderr")"
       assert_logged_gh_merge "$case_dir" 188 example/repo --squash
       assert_grep "match-head-commit $head" "$case_dir/gh.log" 'forge merge did not bind the original head'

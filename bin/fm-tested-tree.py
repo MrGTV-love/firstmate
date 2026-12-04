@@ -123,15 +123,27 @@ def read_records(repo, head, runs, pr, base):
         if group is None:
             selected.add(key)
         else:
-            green = check.get('status') == 'completed' and check.get('conclusion') in ('success', 'neutral', 'skipped')
-            series.setdefault(group, []).append(((run['run_number'], attempt), key, green))
+            conclusion = check.get('conclusion') if check.get('status') == 'completed' else None
+            series.setdefault(group, []).append(((run['run_number'], attempt), key, conclusion))
+    ordered = []
+    successful = set()
     for members in series.values():
-        newest = max(members)
-        if newest[2] and len({order for order, _, _ in members}) == len(members):
-            selected.add(newest[1])
-        else:
-            # Unknown/red evidence and ties cannot replace a previous record.
+        if len({order for order, _, _ in members}) != len(members):
             selected.update(key for _, key, _ in members)
+            continue
+        _, key, conclusion = max(members, key=lambda member: member[0])
+        ordered.append((key, conclusion, members))
+        if conclusion == 'success':
+            successful.add(key)
+    for key, conclusion, members in ordered:
+        # A job that did not execute cannot replace evidence from one that did.
+        # Always-inactive placeholders can follow proof from an executed job in
+        # their same newest run and attempt, but cannot create fresh proof alone.
+        if conclusion == 'success' or (key in successful and
+                all(result in ('neutral', 'skipped') for _, _, result in members)):
+            selected.add(key)
+        else:
+            selected.update(previous for _, previous, _ in members)
     if not selected:
         raise Unavailable(f'no GitHub Actions check run at head {head} recorded a tested tree')
     return [read_artifact(repo, head, run_id, attempt) for run_id, attempt in sorted(selected)]
