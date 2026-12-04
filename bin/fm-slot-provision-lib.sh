@@ -3131,6 +3131,55 @@ fm_slot_ignored_collisions() {
 # the proof uses; bin/fm-teardown.sh calls it before it releases a skipped copy (Main 1886 N1).
 fm_slot_hidden_work() { fm_slot_probe hidden "$1" 2>&1; }
 
+# The branch `treehouse return` resets a copy to, by the rule treehouse owns: its configured base_branch (treehouse.toml
+# in the main checkout, else the user config), else refs/remotes/origin/HEAD, else the main checkout's current branch,
+# else init.defaultBranch (projects/treehouse internal/vcs/gitvcs/gitvcs.go:47-110 GetDefaultBranch,
+# internal/pool/pool.go:910-932 and :1078-1104, internal/config/config.go:157-187 Load and :207-229 the user config path,
+# cmd/init.go:45). Prints the branch;
+# nonzero when it cannot be read.
+fm_slot_return_base_branch() { # <copy>
+  local common main conf branch
+  common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  main=$1
+  [ "$(basename "$common")" != .git ] || main=$(dirname "$common")
+  conf="$main/treehouse.toml"
+  [ -e "$conf" ] || conf="${HOME:-}/.config/treehouse/config.toml"
+  if [ -e "$conf" ]; then
+    branch=$(python3 -I -c 'import sys, tomllib
+v = tomllib.load(open(sys.argv[1], "rb")).get("base_branch", "")
+if not isinstance(v, str):
+    sys.exit(2)
+print(v)' "$conf" 2>/dev/null) || return 1
+    [ -z "$branch" ] || { printf '%s\n' "$branch"; return 0; }
+  fi
+  if git -C "$main" remote 2>/dev/null | grep -qx origin &&
+    branch=$(git -C "$main" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) && [ -n "${branch#refs/remotes/origin/}" ] &&
+    [ "${branch#refs/remotes/origin/}" != "$branch" ]; then
+    printf '%s\n' "${branch#refs/remotes/origin/}"
+    return 0
+  fi
+  if branch=$(git -C "$main" symbolic-ref -q HEAD 2>/dev/null) && [ -n "${branch#refs/heads/}" ] && [ "${branch#refs/heads/}" != "$branch" ]; then
+    printf '%s\n' "${branch#refs/heads/}"
+    return 0
+  fi
+  branch=$(git -C "$main" config init.defaultBranch 2>/dev/null) && [ -n "$branch" ] || return 1
+  printf '%s\n' "$branch"
+}
+
+# Ignored entries of <copy> that a return to <branch> would overwrite. Treehouse resets to the local branch or its origin
+# tracking ref, whichever is ahead (gitvcs.go:146 branchRef), so both are compared; at least one must exist.
+fm_slot_return_collisions() { # <copy> <branch>
+  local ref sha out found='' seen=0
+  for ref in "refs/heads/$2" "refs/remotes/origin/$2"; do
+    sha=$(git -C "$1" rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null) || continue
+    seen=1
+    out=$(fm_slot_ignored_collisions "$1" "$sha") || return 1
+    [ -z "$out" ] || found="${found:+$found, }$out"
+  done
+  [ "$seen" = 1 ] || return 1
+  printf '%s' "$found"
+}
+
 # fm_slot_pool_rows_valid <json>: a pool listing is trusted only when it is an array and EVERY row is an object with a path
 # that is a nonempty absolute string with no NUL. One row that fails means the holder of any copy is unknown (Main 1886 N7).
 fm_slot_pool_rows_valid() {
