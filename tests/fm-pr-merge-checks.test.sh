@@ -2649,7 +2649,7 @@ test_reverted_ancestor_compares_trees_not_ancestry() {
 # the superseded suite visible at the unchanged PR head.
 test_same_head_integration_refresh() {
   local variant case_dir repo head base tip tree filter
-  for variant in ${FM_TEST_REFRESH_SCENARIOS:-refreshed attempt-order missing expired malformed wrong-tree other-workflow other-pr other-base no-order malformed-order missing-attempt wrong-attempt tied uncovered foreign-artifact foreign-artifact-head foreign-head red pending moves-again}; do
+  for variant in refreshed attempt-order missing expired malformed wrong-tree other-workflow other-pr other-base no-order malformed-order missing-attempt wrong-attempt tied uncovered foreign-artifact foreign-artifact-head foreign-head red pending moves-again; do
     case_dir=$(make_case "same-head-refresh-$variant")
     make_tested_train "$case_dir"
     repo=$case_dir/wt

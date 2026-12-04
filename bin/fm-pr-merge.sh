@@ -1265,8 +1265,9 @@ github_landing_tree_safe() {
 # Retry only after a fresh run actually reports the required combined tree.
 github_firstmate_tree_refresh() {
   [ -n "$MERGE_LANDING_LOCK" ] && [ "$FM_PR_UNTESTED_TREE" = true ] || return 1
-  printf 'Keep the reviewed PR head. Trigger fresh PR CI against the current base (close and reopen the same PR, not Re-run jobs), then retry this merge when the fresh checks pass: %s %s %s\n' \
+  printf 'Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: %s %s %s\n' \
     "$0" "$ID" "$URL" >&2
+  printf 'If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.\n' >&2
 }
 
 # Pre-merge conditions from a live PR view, complete head rollup, base
@@ -1523,10 +1524,10 @@ EOF
       if github_firstmate_tree_refresh; then
         :
       elif [ "$FM_PR_BASE_BEHIND" -eq 0 ]; then
-        printf 'Push a new head commit to the branch, so CI tests the tree this merge would land on %s at %s. No waiver applies. When the new checks pass, re-run this merge: %s %s %s\n' \
+        printf 'Push a new head commit to the branch, so CI tests the tree this merge would land on %s at %s; no waiver applies. When the new checks pass, re-run this merge: %s %s %s\n' \
           "$base" "$lacks_tip" "$0" "$ID" "$URL" >&2
       else
-        printf 'Update the branch so its head contains %s at %s (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree. No waiver applies. When the new checks pass, re-run this merge: %s %s %s\n' \
+        printf 'Update the branch so its head contains %s at %s (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree; no waiver applies. When the new checks pass, re-run this merge: %s %s %s\n' \
           "$base" "$lacks_tip" "$0" "$ID" "$URL" >&2
       fi
     fi
