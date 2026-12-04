@@ -1316,7 +1316,7 @@ if (mode === 'contexts') {
           if (context === 'modern' || context === 'legacy') {
             silent(result, label);
             assert.deepEqual(snapshot(home), before, `${label}: excluded hook changed state`);
-          } else if (home === task && registration.target !== 'fm-arm-pretool-check.sh') {
+          } else if (home === task) {
             silent(result, label);
             assert.deepEqual(snapshot(home), before, `${label}: primary hook changed task state`);
           } else {

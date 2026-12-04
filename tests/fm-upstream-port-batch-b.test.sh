@@ -84,6 +84,16 @@ EOF
   pass "fm-turnend-guard: FM_TASK_ID stands down before arming parent-stop EXIT trap"
 }
 
+test_worker_stand_down_consumes_stdin_payload() {
+  local script
+  for script in fm-turnend-guard.sh fm-arm-pretool-check.sh; do
+    head -c 1048576 /dev/zero | tr '\0' x | FM_TASK_ID=worker-1 bash "$ROOT/bin/$script" --claude
+    assert_equals "0 0 0" "${PIPESTATUS[*]}" "$script must consume its stdin payload before standing down under FM_TASK_ID"
+  done
+  pass "primary hooks: FM_TASK_ID stand-down leaves the payload writer unbroken"
+}
+
 test_antigravity_process_classified_as_agy_agent
+test_worker_stand_down_consumes_stdin_payload
 test_primary_hooks_stand_down_under_fm_task_id
 test_turnend_guard_does_not_write_parent_stop_state_under_fm_task_id

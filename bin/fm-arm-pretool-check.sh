@@ -111,8 +111,6 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-[ -z "${FM_TASK_ID:-}" ] || exit 0
-
 if [ "$CMD_SET" -eq 0 ]; then
   PAYLOAD=$(cat 2>/dev/null || true)
   [ -n "$PAYLOAD" ] || exit 0
@@ -132,6 +130,7 @@ if [ "$CMD_SET" -eq 0 ]; then
   BACKGROUND=$(printf '%s' "$PAYLOAD" | jq -r '(.toolInput.background // .tool_input.background // false)' 2>/dev/null) || BACKGROUND=false
 fi
 
+[ -z "${FM_TASK_ID:-}" ] || exit 0
 [ -n "$CMD" ] || exit 0
 
 # Strict-superset prefilter (transport only; owns zero classification semantics).
