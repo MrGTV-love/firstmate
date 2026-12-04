@@ -96,6 +96,10 @@ fm_secondmate_restart_capable() {  # <meta-file>
     FM_SECONDMATE_RESTART_REASON="its worker runtime '${harness:-none}' has no verified restart mechanics for a second mate"
     return 1
   fi
+  if [ "$family" = agy ] && [ "$backend" = tmux ]; then
+    FM_SECONDMATE_RESTART_REASON="agy idle composer cannot be positively identified on tmux, so restart exit is unverified there"
+    return 1
+  fi
   FM_SECONDMATE_RESTART_HARNESS=$family
   return 0
 }

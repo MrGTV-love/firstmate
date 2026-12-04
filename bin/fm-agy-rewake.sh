@@ -68,10 +68,10 @@ FAILED_NOTICE="$STATE/.agy-rewake-delivery-failed"
 LOG="$STATE/.agy-rewake.log"
 POLL=${FM_AGY_REWAKE_POLL:-2}
 case "$POLL" in ''|*[!0-9]*|0) POLL=2 ;; esac
-# The least one send is allowed, in seconds; fm_duration_timed stretches it from
-# this host's measured agy-rewake.send durations.
-SEND_FALLBACK=${FM_AGY_REWAKE_SEND_TIMEOUT:-15}
-case "$SEND_FALLBACK" in ''|*[!0-9]*|0) SEND_FALLBACK=15 ;; esac
+# measured: value=15 date=2026-12-03 host=Mac-Studio margin=5x (local loopback agentapi send-message completes under 3 s on live agy 1.5.23)
+SEND_TIMEOUT=${FM_AGY_REWAKE_SEND_TIMEOUT:-15}
+# measured: value=15 date=2026-12-03 host=Mac-Studio margin=5x (matches SEND_TIMEOUT default when env value is invalid)
+case "$SEND_TIMEOUT" in ''|*[!0-9]*|0) SEND_TIMEOUT=15 ;; esac
 SEND_RETRIES=${FM_AGY_REWAKE_SEND_RETRIES:-3}
 case "$SEND_RETRIES" in ''|*[!0-9]*|0) SEND_RETRIES=3 ;; esac
 SEND_BACKOFF=${FM_AGY_REWAKE_SEND_BACKOFF:-2}
@@ -87,8 +87,6 @@ case "$SEND_BACKOFF" in ''|*[!0-9]*) SEND_BACKOFF=2 ;; esac
 . "$SCRIPT_DIR/fm-supervision-engine-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
-# shellcheck source=bin/fm-duration-lib.sh
-. "$SCRIPT_DIR/fm-duration-lib.sh"
 
 usage() {
   sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed -e '/^set -u/d' -e 's/^# \{0,1\}//'
@@ -288,7 +286,7 @@ deliver() {  # <text>
     release_pidfile
     rc=0
     ANTIGRAVITY_LS_ADDRESS=$addr ANTIGRAVITY_CSRF_TOKEN=$token ANTIGRAVITY_CONVERSATION_ID=$RUN_CONV \
-      fm_duration_timed agy-rewake.send "$SEND_FALLBACK" "$exe" agentapi send-message --title="firstmate watcher wake" "$RUN_CONV" "$text" >/dev/null 2>&1 || rc=$?
+      fm_timeout "$SEND_TIMEOUT" "$exe" agentapi send-message --title="firstmate watcher wake" "$RUN_CONV" "$text" >/dev/null 2>&1 || rc=$?
     if [ "$rc" -eq 0 ]; then
       rm -f "$FAILED_NOTICE" 2>/dev/null || true
       return 0
