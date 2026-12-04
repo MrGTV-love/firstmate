@@ -194,8 +194,8 @@ Model families are rederived from ids into anthropic, openai, google, deepseek,
 xai, moonshot, meta, zhipu (aliases claude, gpt, chatgpt, codex, oN, gemini,
 gemma, grok, kimi, llama, glm, and the exact native Claude names opus,
 sonnet, haiku, which are deliberately anthropic because Claude records bare
-model names); route prefixes ending in / are dropped, and zai, z-ai and zhipuai
-are recognized only as Zhipu pipeline provider names, never as bare model ids.
+model names); route prefixes ending in / are dropped, and zhipu, zai, z-ai and
+zhipuai are recognized only as Zhipu pipeline provider names, never as bare model ids.
 Any id containing a non-ASCII character stays unknown. So does any id with a glm,
 zhipu, zhipuai, zai or z-ai segment whose last segment is not a Zhipu/GLM family
 token, or whose last segment is not ASCII alphanumeric runs joined by single . _ : or -
@@ -240,9 +240,10 @@ without any captain-word, also refuses a newest PASS with any yes trigger
 answer, and never treats a captain-word as a substitute.
 verify --json prints one fm-review-verification.v1 object built from the same
 lock-held read that decides the result: success carries ok true, and either basis
-independent-review (pr, exact head, review epoch at, reader_model, both families
-re-derived from the recorded model ids, the recorded author groups with families
-re-derived, report, and report_sha256 when the record carries that digest) or
+independent-review (pr, exact head, review epoch at, reader_model, the reader family
+re-derived from its recorded model id, the recorded author groups with each family
+re-derived as coverage reads that group, report, and report_sha256 when the record
+carries that digest) or
 basis captain-word (pr, head, at, words), each with optional facts. Failures carry ok false and
 error {kind, message}, where kind not-qualified means no recorded evidence
 satisfies the request, unavailable means stored history, task metadata or author
@@ -297,7 +298,7 @@ FAMILIES = {"anthropic": "anthropic", "claude": "anthropic",
             "google": "google", "gemini": "google", "gemma": "google",
             "deepseek": "deepseek", "xai": "xai", "grok": "xai",
             "moonshot": "moonshot", "kimi": "moonshot", "meta": "meta", "llama": "meta",
-            "zhipu": "zhipu", "glm": "zhipu"}
+            "glm": "zhipu"}
 # Only canonical provider names plus explicit Zhipu provider route spellings
 # map from agent_invocations.model_provider and runs.served_model_provider;
 # model aliases (e.g. gpt, sonnet) are never trusted as provider names.
@@ -337,8 +338,9 @@ def rejected_id(value):
     if not value.isascii():
         return True
     segments = value.casefold().split("/")
-    if not any(FAMILIES.get(re.match(r"([a-z]*)", seg).group(1)) == "zhipu"
-               or PROVIDER_FAMILIES.get(seg) == "zhipu" for seg in segments):
+    prefixes = [re.match(r"[a-z]*", seg).group(0) for seg in segments]
+    if not any(FAMILIES.get(name) == "zhipu" or PROVIDER_FAMILIES.get(name) == "zhipu"
+               for name in (*segments, *prefixes)):
         return False
     tail = segments[-1]
     tail_family = FAMILIES.get(re.match(r"([a-z]*)", tail).group(1))
@@ -1435,7 +1437,12 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         if "unknown" in missing:
             raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; {unknown_need(group, '')}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group), [group], groups)}; or repair the author evidence so every author model has a known family, or {captain_help}")
         raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then record it with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], groups)}")
-    primary = nm_pass if (nm_pass is not None and not ext_covered) else {**ext_review, "carried_from": nm_carried}
+    if nm_pass is not None and not ext_covered:
+        primary = nm_pass
+    else:
+        primary = {**ext_review, "carried_from": nm_carried,
+                   "author_groups": {group: declared(group, authors)
+                                     for group, authors in ext_review["author_groups"].items()}}
     if nm_pass is not None and not ext_covered and not nm_only_covered:
         primary = {**primary, "at": max(row["at"] for row in effective_passes)}
     if (ext_covered or nm_pass is None or not nm_only_covered) and unknown_reader:
@@ -1457,28 +1464,18 @@ def verification_json(pr, head, basis, row):
                 "pr": pr, "head": head, "at": row["at"]}
     if basis == "captain-word":
         evidence["words"] = row["words"]
-    elif row.get("source") == "no-mistakes":
+    else:
+        external = row.get("source") != "no-mistakes"
         evidence.update(
-            source="no-mistakes",
             reader_model=row["reader_model"],
-            reader_family=row["reader_family"],
+            reader_family=model(row["reader_model"], "reader_model") if external else row["reader_family"],
             author_groups={group: [{"model": author["model"], "family": author["family"]}
                                    for author in authors]
                            for group, authors in row["author_groups"].items()},
-            report=row["report"],
-            protected_class=row["protected_class"])
-        if row.get("carried_from"):
-            evidence["carried_from"] = row["carried_from"]
-    else:
-        evidence.update(
-            reader_model=row["reader_model"],
-            reader_family=model(row["reader_model"], "reader_model"),
-            author_groups={group: [{"model": author["model"],
-                                    "family": model(author["model"], "author_groups model")}
-                                   for author in authors]
-                           for group, authors in row["author_groups"].items()},
             report=row["report"])
-        if isinstance(row.get("report_sha256"), str) and row["report_sha256"]:
+        if not external:
+            evidence.update(source="no-mistakes", protected_class=row["protected_class"])
+        elif isinstance(row.get("report_sha256"), str) and row["report_sha256"]:
             evidence["report_sha256"] = row["report_sha256"]
         if row.get("carried_from"):
             evidence["carried_from"] = row["carried_from"]

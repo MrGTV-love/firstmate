@@ -101,6 +101,47 @@ EOF
   pass "Pi watcher extension stays inert in a non-supervisor session"
 }
 
+test_pi_non_supervisor_session_never_starts_the_session_start_transport() {
+  local repo home out status
+  repo="$TMP_ROOT/pi-nonsup-guard-root"
+  home="$TMP_ROOT/pi-nonsup-guard-home"
+  mkdir -p "$repo/bin" "$home/state"
+  install_pi_watch_extension_fixture "$repo"
+  cp "$ROOT/.pi/extensions/fm-primary-turnend-guard.ts" "$repo/.pi/extensions/fm-primary-turnend-guard.ts"
+  cp "$ROOT/.pi/extensions/lib/fm-sessionstart-supervisor.mjs" "$repo/.pi/extensions/lib/fm-sessionstart-supervisor.mjs"
+  cat > "$repo/bin/fm-sessionstart-run.sh" <<'SH'
+#!/usr/bin/env bash
+: > "${FM_HOME:?}/session-started"
+printf 'fixture digest\n'
+SH
+  chmod +x "$repo/bin/fm-sessionstart-run.sh"
+  status=0
+  out=$(PLUGIN="$repo/.pi/extensions/fm-primary-turnend-guard.ts" FM_HOME="$home" FM_ROOT_OVERRIDE="$repo" \
+    FM_NON_SUPERVISOR=1 node --input-type=module 2>&1 <<'EOF'
+import { existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const home = process.env.FM_HOME;
+const handlers = new Map();
+const sent = [];
+const mod = await import(pathToFileURL(process.env.PLUGIN).href);
+mod.default({
+  on(event, handler) { handlers.set(event, handler); },
+  sendMessage(message) { sent.push(message); },
+  sendUserMessage: async () => {},
+});
+await handlers.get("session_start")?.({ type: "session_start", reason: "startup" }, {});
+const first = await handlers.get("before_agent_start")?.({ type: "before_agent_start" }, {});
+await handlers.get("session_compact")?.({ type: "session_compact" }, {});
+await new Promise((resolve) => setTimeout(resolve, 500));
+if (existsSync(`${home}/session-started`)) throw new Error("started the session-start transport");
+if (first || sent.length) throw new Error("delivered a session-start message");
+EOF
+  ) || status=$?
+  expect_code 0 "$status" "non-supervisor Pi session must not run session start: $out"
+  pass "Pi turn-end extension starts no session-start transport in a non-supervisor session"
+}
+
 fm_test_run_cases \
   test_pi_non_supervisor_session_never_publishes_or_arms \
+  test_pi_non_supervisor_session_never_starts_the_session_start_transport \
   -- "$@"

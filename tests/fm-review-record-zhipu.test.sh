@@ -77,7 +77,7 @@ test_zhipu_glm_reader_covers_cross_family_and_blocks_self_review() {
   # (zai/gpt-5, zai/gpt-5<long-s>, z-ai/claude-opus-4-5, zhipu/gpt-5, zhipuai/claude-sonnet-4, zai/o3)
   # must all be rejected by rejected_id and classify as unknown BEFORE foreign-family fallback.
   for bad_reader in \
-    "zai" "z-ai" "zhipuai" "zai/" "z-ai/mystery-1" "zai/glm@@" \
+    "zhipu" "zai" "z-ai" "zhipuai" "zai/" "z-ai/mystery-1" "zai/glm@@" \
     "zai/gpt-5" "$(printf 'zai/gpt-5\xc5\xbf')" "z-ai/claude-opus-4-5" \
     "zhipu/gpt-5" "zhipuai/claude-sonnet-4" "zai/o3" \
     "$(printf 'glm-5.4\xc5\xbf')" "$(printf 'z\xc3\xa4i/glm-5.4')" \
@@ -186,6 +186,32 @@ PY
     --task task-x1 --base "$BASE") || fail "plan failed on provider-bounds db"
   "$JQ_BIN" -e '(.groups["no-mistakes:zhipu"] | length == 2) and (.groups["no-mistakes:unknown"] | length == 3) and .groups["no-mistakes:openai"] == null' \
     <<<"$out" >/dev/null || fail "empty+zai and mystery+z-ai should map to zhipu while glm---, zai/gpt-5<long-s>, and non-ASCII ids stay unknown: $out"
+
+  case_dir=$(make_case zhipu-evidence claude-opus-5-5)
+  local nm_evidence="$TMP_ROOT/nm-prov-evidence"
+  mkdir -p "$nm_evidence"
+  python3 - "$nm_evidence/state.sqlite" "$case_dir/wt" "$URL" <<'PY'
+import sqlite3, sys
+db_path, wt, pr = sys.argv[1:4]
+db = sqlite3.connect(db_path)
+db.executescript("""
+CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT);
+CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, pr_url TEXT);
+CREATE TABLE agent_invocations (run_id TEXT, agent TEXT, model TEXT, model_provider TEXT);
+""")
+db.execute("INSERT INTO repos VALUES ('repo1', ?)", (wt,))
+db.execute("INSERT INTO runs VALUES ('r1', 'repo1', 'fm/fixture', ?)", (pr,))
+db.execute("INSERT INTO agent_invocations VALUES ('r1', 'pi', 'mystery-12', 'z-ai')")
+db.commit()
+PY
+  record_review "$case_dir" "$HEAD1" PASS gpt-5 \
+    '{"ship":["claude-opus-5-5"],"no-mistakes:zhipu":["mystery-12"]}' >/dev/null \
+    || fail "record external PASS of a provider-resolved author"
+  rc=0; out=$(NM_HOME="$nm_evidence" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" \
+    --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+  expect_code 0 "$rc" "external PASS must cover the provider-resolved zhipu author: $out"
+  "$JQ_BIN" -e '.author_groups["no-mistakes:zhipu"] == [{"model":"mystery-12","family":"zhipu"}]' \
+    <<<"$out" >/dev/null || fail "verification evidence must keep the provider-derived author family: $out"
 
   pass "fm-review-record: zai/z-ai/zhipu/zhipuai provider resolution credits valid GLM runs and bounds foreign/malformed IDs"
 }

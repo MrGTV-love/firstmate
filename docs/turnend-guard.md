@@ -140,7 +140,7 @@ Such a session stands down from these surfaces:
 - The [session-start run and nudge wrappers](sessionstart-nudge.md#shared-wrapper-and-safety).
 - The shared turn-end guard, which also skips the parent home's busy record, and the Cursor park.
 - The Claude Stop auto-arm, before it touches the state directory.
-- The Pi watcher and branch-supervision extensions, and the Pi turn-end extension's loaded marker.
+- The Pi watcher and branch-supervision extensions, and the Pi turn-end extension's loaded marker and session-start delivery.
 - The omp watcher extension, and the omp turn-end extension's loaded marker, session-start delivery, and live-model record.
 - The OpenCode watcher arm.
 
