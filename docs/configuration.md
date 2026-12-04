@@ -112,7 +112,7 @@ Each effective `FM_HOME` contains private operational directories.
 - The append-only launch author history `state/<id>.launch-models`, published by `bin/fm-spawn.sh`, whose header owns its format and relaunch behavior.
 - The append-only refusal friction ledger `state/friction.jsonl`, written only by `bin/fm-friction-ledger.py`; [Friction ledger](#friction-ledger) owns its schema and privacy contract.
 - The conditional-read ETag cache `state/gh-rest-cache/` and the last-seen GitHub quota buckets `state/gh-ratelimit.<resource>.json`, both owned by `bin/fm-gh-rest.sh`.
-- The finished-session sweep's report `state/idle-sessions.report`, teardown-refusal memos under `state/.idle-reap/`, and persistent watcher deadline `state/.idle-reap-next`.
+- The finished-session sweep's report `state/idle-sessions.report`, teardown-refusal and janitor-refusal memos under `state/.idle-reap/`, janitor exit receipt `state/<id>.janitor-exit` (owned by `bin/fm-session-janitor-lib.sh` and removed by teardown), and persistent watcher deadline `state/.idle-reap-next`.
 - The [pool-copy prune](#pool-copy-prune-after-a-merge-fm_merge_prune) record `state/<id>.merge-prune` with its locks, and the task's outcome log `data/<id>/merge-prune.log` with any preserved records under `data/<id>/merge-prune-preserved/`.
 - The automatic Lavish listener sweep's retirement record `state/lavish-auto-retire.log` and persistent watcher deadline `state/.lavish-auto-retire-next`.
 - The ready-PR registration pass's single-flight lock, rotating `state/.pr-ready-reconcile/cursor`, and per-task refusal markers `state/.pr-ready-reconcile/<id>.refused` are owned by `bin/fm-pr-ready-reconcile.sh`; `bin/fm-teardown.sh` removes each task's refusal marker, and deleting a marker only makes the next pass retry that task.
@@ -471,11 +471,11 @@ Both choices are local to each Firstmate home and are not part of secondmate inh
 Two optional local, gitignored files control the supervision host for this home: `config/supervision-host-off` opts the home out, and `config/supervision-host` opts a home in and selects its engine.
 The host runs the supervision branch's contract on a headless engine session beside a non-Pi primary.
 [docs/supervision-host.md](supervision-host.md) defines its design, current scope, and verified engines.
-A Claude, Cursor, OpenCode, omp, DSH, Grok, or Codex primary can run the host.
+A Claude, Cursor, OpenCode, omp, DSH, Grok, Codex, or Antigravity (`agy`) primary can run the host.
 
 A present `config/supervision-host-off`, whatever it holds, opts the home out on every primary.
 Otherwise a Claude primary runs the host by default: with no `config/supervision-host` it runs exactly as with an empty one, at the Claude engine's default model.
-A Cursor, OpenCode, omp, DSH, Grok, or Codex primary runs the host only while `config/supervision-host` exists and the home is not opted out.
+A Cursor, OpenCode, omp, DSH, Grok, Codex, or agy primary runs the host only while `config/supervision-host` exists and the home is not opted out.
 A home that does not run the host behaves exactly as it does without it, and a Pi primary keeps its in-process supervision branch whatever either file says.
 `fm_supervision_host_enabled` in `bin/fm-supervision-engine-lib.sh` implements this gate for every reader.
 
@@ -492,7 +492,7 @@ Grok's arm command is rendered at session start, so a change to its host mode ta
 - empty or `default` selects the primary harness's own engine at that engine's default model (`sonnet` for the Claude engine);
 - `<engine> [<model>]` names a verified engine, currently only `claude`, and optionally the engine's own model name or alias; `default <model>` selects the primary harness's engine with that model.
 
-Only Claude has a verified engine of its own, so a Cursor, OpenCode, omp, DSH, Grok, or Codex home names `claude` in the file.
+Only Claude has a verified engine of its own, so a Cursor, OpenCode, omp, DSH, Grok, Codex, or agy home names `claude` in the file.
 Engine sessions follow the [session launch policy's scope](#session-launch-policy-configsession-launch-policy); engine selection follows the rules above.
 
 ### Failures, when changes apply, and inheritance
@@ -913,7 +913,7 @@ That second teardown asks the same automatic-reap admission check, which in this
 The pane check reads the pane's process tree on tmux and herdr and passes only when every process in it is a shell, except at most one `treehouse get`, the launcher that opened the slot's subshell; an agent, any other process, a second launcher, or a pane that cannot be read keeps the worker unknown, so the prune backs off and retries; on any other backend the check proves nothing.
 The first teardown asks the same check, so a worker stopped with the exit verb before the merge is pruned too, while a relaunched worker whose old marker is still present is not.
 After the fallback ends the pane's idle shell, a `treehouse get` that has not exited yet, or that waits at a prompt, still passes the second teardown's check; if anything else is left in the pane, that teardown refuses, and the prune backs off and retries until its retries run out, then raises its one wake.
-The ordinary finished-session sweep keeps its classification unchanged.
+Outside this mode, `state/<id>.control-exit` alone never marks a worker stopped; the ordinary finished-session sweep accepts a retired busy record only with the janitor's bound exit receipts (`bin/fm-idle-reap-lib.sh` owns both proofs).
 No step of the fallback uses `--force`, `--include-unlanded`, or `--include-in-use`.
 
 A proof read that fails never counts as finding nothing.
@@ -1636,7 +1636,7 @@ The guard never deletes or rewrites a file.
 
 For a foreign writer the guarantee is detection plus a stop of that one pid within one watcher poll.
 The check runs at the top of each poll, after each poll-sized slice of the status-signal linger, after each poll-sized slice (at least one second) of each of these walks over a log's lines: the status-signal classification, the heartbeat scan, the stale-pane surface, the push-transition surface and the inbox-steer open-decisions fold.
-It runs once more just before any wake exits the watcher, except a process-event wake, which holds the wake-queue lock that the check appends under.
+It runs once more just before any wake exits the watcher, except a queued-row or recovery presentation, which holds the wake-queue lock that the check appends under; the signal scan it runs after releasing that lock checks during its walks and raises no second wake.
 Inside the over-cap wake it raised, while that wake flushes pending signals, the check still stops and queues a row for any file that is newly over the cap, and skips only a second wake: one check raises at most one wake, and a file already reported by that wake is not reported again until its next poll.
 The row for such a second file reaches firstmate in the queue with the first, not in the printed wake text.
 The declared-wait reads walk the last 200 lines, and widen only when those lines hold no opening event or a wait that opened before them; in the watcher the widened walk reads at most the last tail window (4 MiB), except the identity walk of an episode still open at that window's start, which reads back up to the read limit (cap plus reserve) from the log's end and is then cached so later polls classify only appended bytes; every one of those walks checks the cap on every line it walks, and outside the watcher a widened walk of the whole log walks only the lines the event-shape filter below keeps.
@@ -1895,7 +1895,7 @@ A local standalone-clone home cannot receive a primary-local commit through that
 
 ## Harness support
 
-claude, codex, opencode, pi, pi-signed, grok, kimi, cursor, omp, and dsh support crewmate and secondmate launches; gemini is verified for crewmate and scout launches only, and [README requirements](../README.md#requirements) own the set supported for the primary session.
+claude, codex, opencode, pi, pi-signed, grok, kimi, cursor, omp, dsh, and agy support crewmate and secondmate launches; gemini is verified for crewmate and scout launches only, and [README requirements](../README.md#requirements) own the set supported for the primary session.
 
 ### Harness restrictions and credentials
 
@@ -1911,7 +1911,10 @@ muse also needs a worker-reachable credential before spawning, and the portable 
 gemini is likewise refused for secondmates because it has no primary supervision protocol; [its adapter reference](../.agents/skills/harness-adapters/references/harness/gemini.md) owns the credential precondition, canonical-launch wiring, and raw-launch limitations.
 rovo is likewise verified for crewmate and scout launches ONLY, refused for a secondmate for the same reason - no turn-end hook and no primary supervision protocol; [`docs/verification/rovo.md`](verification/rovo.md) owns the live launch, OAuth refresh, and pane-liveness evidence, while [Herdr's process-backed liveness contract](herdr-backend.md#stale-agent-registrations) owns current recovery classification.
 
-agy is likewise verified for crewmate and scout launches ONLY, refused for a secondmate for the same reason - no hook surface and no primary supervision protocol; [`docs/verification/agy.md`](verification/agy.md) owns that evidence, including the spawn-time worktree trust pre-registration through `bin/fm-agy-trust.sh` and Herdr's native agy pane recognition.
+An agy secondmate or primary runs the tracked project-scope `.agents/hooks.json` in its own home, and `bin/fm-spawn.sh` pre-registers a secondmate home in agy's workspace trust store through `bin/fm-agy-trust.sh`; [`docs/supervision-protocols/agy.md`](supervision-protocols/agy.md) owns its supervision protocol and [`docs/verification/agy.md`](verification/agy.md) owns the evidence.
+Create the empty, home-local `config/agy-async` file to opt an agy primary or persistent secondmate home into the detached background rewaker (`bin/fm-agy-rewake.sh`) so the CLI returns to its idle composer between turns instead of holding the synchronous Stop-hook park.
+The feature is off when `config/agy-async` is absent, is not inherited by secondmate homes, and removing the file returns the next cycle to the default synchronous Stop-hook park.
+
 devin is verified for crewmate and scout launches only; a secondmate is refused because Devin has no verified primary supervision protocol.
 
 Its private worker config disables Claude Code imports (including the captain's hooks) and, unless the home sets `config/keep-ai-trailers` (see "Commit attribution"), Devin commit attribution without editing user or project config; [`fm-devin-config.sh`](../bin/fm-devin-config.sh) owns these enforced settings and [Devin verification](verification/devin.md) owns the live evidence and observed model availability.
@@ -1934,7 +1937,7 @@ Enabled primary-session turn-end guard integrations are tracked as repo-level ho
 Kimi remains outside the primary turn-end guard integrations; [`docs/turnend-guard.md`](turnend-guard.md#compatibility-limits) owns its separate captain-approved crew wake hook.
 Primary-session watcher wake protocols are rendered at session start by [`bin/fm-supervision-instructions.sh`](../bin/fm-supervision-instructions.sh) from [`docs/supervision-protocols/`](supervision-protocols/).
 
-Claude's Stop `asyncRewake` hook owns tokenless re-arm cycles, Cursor's stop hook parks on the watcher, Grok uses background-notify cycles, Codex uses bounded foreground checkpoints, Pi and pi-signed use the same two tracked primary extensions, omp uses two tracked supervision extensions under `.omp/extensions/` with a blocking `session_stop` turn-end hook, and OpenCode uses its TUI plugin.
+Claude's Stop `asyncRewake` hook owns tokenless re-arm cycles, Cursor's stop hook parks on the watcher, Antigravity's Stop hook parks on it by default or hands it to the [opt-in rewaker](supervision-protocols/agy.md), Grok uses background-notify cycles, Codex uses bounded foreground checkpoints, Pi and pi-signed use the same two tracked primary extensions, omp uses two tracked supervision extensions under `.omp/extensions/` with a blocking `session_stop` turn-end hook, and OpenCode uses its TUI plugin.
 
 ### Choose the worker harness
 
@@ -2628,6 +2631,7 @@ The optional local, gitignored `config/disk-warn-floor` sets an early-warning fl
 Secondmate homes do not inherit `config/disk-warn-floor`, so they use the default unless their own home sets it.
 When free space is at or above the hard floor but below the early-warning floor, `bin/fm-disk-floor-lib.sh admit` still admits the step (exit 0), prints one `warning:` line pointing to `bin/fm-tier1-reap.sh`, and records one `disk-free-floor` `warn` event in place of the `allow` event.
 `bin/fm-tier1-reap.sh` provides dry-run-by-default bounded retention for aged Tier 1 agent-state and cache buckets (`/private/tmp/claude-<uid>`, `~/.claude/jobs`, `~/.claude/logs/harness-telemetry`, `~/.omp/agent/sessions/<project>/*`, `~/.cache/graft/projects`, and `~/Library/Caches/go-build` hex buckets, plus advisory-only reporting for `~/.cache/uv`) while enforcing age floors, exact-path-boundary `ps` and `lsof` checks re-verified before deletion, active-task protection from `state/*.meta` and `state/*.omp-session.json` records in every local Firstmate home on the machine (the local root home and every local secondmate below it, even when run from a secondmate home), and protection for sockets, FIFOs, symlinks, daemons, live WAL SQLite databases, `.git`/slot markers, enclosing protected roots, and operational records.
+Its `state-hygiene` bucket also removes only aged (`>=1800s`) unreferenced dead lock-owner directories and reclaimer tombs plus unlocked orphaned `.home-summary.json.?*` and `.home-summary-error.?*` temp files across local Firstmate `state/` directories and their `.home-summary-stage/`, where it also removes staged `.home-input.json.?*` temps, while excluding top-level `.home-input.*`; it keeps any lock-owner directory without a readable dead `pid`; it keeps those temp files whenever `.home-summary-refresh.lock` exists or is contended, never reclaims that lock, and re-runs a refresh left pending behind its own hold.
 It refuses with exit 2, before inspecting any bucket, when it cannot load those records: a run from a linked git worktree (such as a task worktree) without `FM_HOME`, even when that worktree has a `state` directory, a missing `state` directory, a secondmate home without its parent binding, an unresolvable home tree, an unreadable `.meta`, or an unparseable `.omp-session.json`.
 
 The meter is `df -Pk` on the nearest existing ancestor of the path the step writes to, so a copy that does not exist yet is measured on the volume it will be created on.
@@ -3116,7 +3120,8 @@ On 2026-10-07, the captain authorized worker skill selection to send the same sa
 On 2026-12-01, the operator ruled the earlier restriction on sending non-firstmate project and customer text stale and removed it.
 Opted-in [zero-context per-turn skill selection](#zero-context-per-turn-skill-selection-configzero-context-skills) sends never-send-filtered user prompts, assistant summaries, and shortlisted skill descriptions to TypeSafe and its OpenRouter fallback in every opted-in workspace.
 Both filters apply before either transport: the marked-region rules above remove enabled marked regions from each prompt and assistant summary before any request or stored prior turn, and a literal match anywhere in the complete request, including prior turns and skill descriptions, stops the request.
-When a turn's prompt carries a Firstmate doorbell, the text of the record the doorbell names is filtered and sent in its place: on Claude, an operational record replaces the whole prompt, with a launch brief reduced to its task text; on Claude and omp, a steering instruction replaces only its own doorbell line, and the other prompt lines stay.
+When a turn's prompt carries a Firstmate doorbell, the text of the record the doorbell names is filtered and sent in its place: on Claude, an operational record replaces the whole prompt, with a launch brief reduced to its task text; on Claude, omp, and `dsh`, a steering instruction replaces only its own doorbell line, and the other prompt lines stay.
+A `dsh` launch brief arrives inline rather than through a doorbell; it is reduced to its task text, and the steering instructions named by doorbells appended after it are sent with that text.
 Each provider's own request, with its model id, passes the literal check again before its transport, and a request stopped there is not sent through the other provider.
 A stopped per-turn request sends nothing and selects skills locally.
 These authorizations do not widen any other sending boundary, and the [Jev guard](#jev-guard) still withholds every project except `firstmate`.
@@ -3451,7 +3456,7 @@ Second, the delegated-write residual: an already-running unconfined helper, daem
 Apart from the shell startup read rules above, the profile does not restrict reads, network access or system calls unrelated to filesystem writes.
 In a confined Claude session the protected `sessions/` registry leaves the worker out of Claude's local session and peer list; that does not stop a tool.
 macOS refuses setuid programs, `ps` among them, inside any `sandbox-exec` sandbox, so the Firstmate tools named below read process facts through [`bin/fm-proc-info.py`](../bin/fm-proc-info.py) instead: process counts, parents, groups, states, commands and start times come from sysctl `KERN_PROC` and `KERN_PROCARGS2`, and process-tree CPU, resident memory and physical footprint from libproc.
-`bin/fm-proc-budget.sh`, the procevent runner and its Lavish adapter, the session-lock ancestry walks, the project-lock CPU sample and [`bin/fm-duration.py`](../bin/fm-duration.py)'s process table, Darwin process-group completion check and test-slot holder check, and the test orphan reaper [`bin/fm-test-reap-orphans.sh`](../bin/fm-test-reap-orphans.sh) use it whenever the sandbox refuses to execute `ps` (exit 126, or `PermissionError` in Python), and a failed read there fails closed; wherever `ps` runs, including outside confinement and under a test's stand-in `ps`, they run `ps` exactly as before.
+`bin/fm-proc-budget.sh`, the procevent runner and its Lavish adapter, the session-lock ancestry walks, [`bin/fm-lab-home.sh`](../bin/fm-lab-home.sh)'s walk to the process its keeper watches, the project-lock CPU sample and [`bin/fm-duration.py`](../bin/fm-duration.py)'s process table, Darwin process-group completion check and test-slot holder check, and the test orphan reaper [`bin/fm-test-reap-orphans.sh`](../bin/fm-test-reap-orphans.sh) use it whenever the sandbox refuses to execute `ps` (exit 126, or `PermissionError` in Python), and a failed read there fails closed; wherever `ps` runs, including outside confinement and under a test's stand-in `ps`, they run `ps` exactly as before.
 Exception: `bin/fm-duration.py`'s macOS process-tree CPU sample reads the tree through the helper in its own process and starts `ps` only under the conditions its header states, a stand-in `ps` among them.
 The refusal itself is the signal, so a test that clears `FM_WRITE_CONFINEMENT`, which selects the task audit ledger and enables the separate write-guard confinement probe, still reaches the helper.
 The nested copy sweep's lock launcher check does not use it: a refused `ps` there proves nothing, so the sweep holds a Vernant-locked copy as `HELD-LOCKED`.
@@ -3766,7 +3771,7 @@ The cookbook's published rates are external design context, not validated perfor
 
 This opt-in is off by default.
 Create `config/zero-context-skills` (any content), or set `FM_ZERO_CONTEXT_SKILLS=1`, to turn it on for this home.
-It applies to ship and scout launches and relaunches on the omp harness (without `--omp-no-helpers`) and on managed Claude Code workers when `config/claude-launcher` selects `teamclaude` and the running TeamClaude proxy advertises `zeroContextSkills`.
+It applies to ship and scout launches and relaunches on `omp` (without `--omp-no-helpers`), `dsh`, and managed Claude Code workers when `config/claude-launcher` selects `teamclaude` and the running TeamClaude proxy advertises `zeroContextSkills`.
 Every other launch, including every secondmate, raw launch commands, and managed Claude launches whose reachable TeamClaude proxy lacks `zeroContextSkills`, keeps the launch-time pick above (never silently falling back to `--disable-slash-commands` on managed workers).
 When `config/claude-launcher` selects `teamclaude` and the proxy is absent or does not answer its status check, the Claude launch is refused instead.
 An opted-in launch does not run `bin/fm-skill-pick.sh` and adds no skill-selection section to the launch instructions.
@@ -3776,6 +3781,11 @@ A skill that stays selected is delivered in full once and then continued by name
 - omp workers launch with `skills.manualSkills: ["*"]`, `skills.enableSkillCommands: true`, and [`extensions/omp-zero-ctx-skill-picker.ts`](../extensions/omp-zero-ctx-skill-picker.ts).
   omp's native `/skill:<name>` command keeps working and is not delivered a second time.
   Delivery history is kept per omp conversation, not per branch, so after a `/tree` rewind a skill that was delivered only on the abandoned branch can arrive as a continuation without its body; this is a written limit of this slice.
+- `dsh` workers launch with Cordis patch rows and launch-local preset overrides disabling `skill-filesystem`, `tool-skill`, and `skill-search`, plus [`.dsh/fm-zero-ctx-skill-picker.mjs`](../.dsh/fm-zero-ctx-skill-picker.mjs), which strips those plugins from every agent preset declared inside the dsh install and hooks `agent/pre-step` (reducing inline `FIRSTMATE_OP: v1 launch-brief` envelopes, expanding `fm-task-inbox.v1` steering doorbells, passing the real operator `HOME`, and ordering completed compaction resets before the next selection).
+  A `dsh` compaction reset re-delivers full skill bodies on the next turn, not in a context-overflow retry within the same step.
+  Every opted-in `dsh` resume also resets delivery history, so the resumed session's next selection delivers full skill bodies again.
+  Toggling the opt-in on a later `dsh` relaunch keeps the worker's session and switches the picker plugin and preset skill catalog in place; a generation prepared before preset backups existed cannot be restored in place and gets a fresh generation instead.
+  `agy` remains unadapted on native discovery until upstream adds global/built-in catalog suppression, a per-user-turn hook event, and a compaction hook.
 - Managed Claude Code workers opted in through TeamClaude launch without `--disable-slash-commands`, preserving `/exit`, `/compact`, `/clear`, and `bin/fm-control.sh` lifecycle control.
   The hook runs `bin/fm-skill-turn.mjs select --harness claude-proxy`, writes each turn's verified inline `SKILL.md` payload into a private `0700` per-task handoff directory, and emits a compact nonce marker that TeamClaude splices directly into the outbound `/v1/messages` turn after stripping Claude Code's native skill catalog and `Skill` tool schema, avoiding Claude Code's 10,000-character hook truncation cap.
   A handoff file is limited to 512 KiB (524,288 bytes): inline bodies that would exceed it become `delivery="read_required"` pointers, and a larger payload is refused rather than recorded as delivered.
@@ -3795,8 +3805,8 @@ The picker asks TypeSafe directly first when its key is available, and sends the
 When no provider answers, or the never-send checks stop the request, the picker's local selection adds a degraded notice to the turn context.
 That notice names the skills it loaded and the mandatory skills the agent must still read itself.
 A local selection keeps every skill that was active before the turn and adds the mandatory skills it matches; it never tells the agent to stop following a skill, because an outage or a withheld request is not a change of topic.
-When the Claude hook cannot open the doorbell record or reduce a launch brief to its task sections, it passes none of the brief on: the picker sends nothing and returns that same local degraded notice.
-An omp worker's picker state lives under `data/<task>/skill-picker/`; a managed Claude worker's picker state and TeamClaude handoff files live under `state/<task>.skill-picker/`, which teardown removes.
+When the Claude hook cannot open the doorbell record or reduce a launch brief to its task sections, or the `dsh` plugin cannot reduce a launch brief, none of the brief is passed on: the picker sends nothing and returns that same local degraded notice.
+An omp or `dsh` worker's picker state lives under `data/<task>/skill-picker/`; a managed Claude worker's picker state and TeamClaude handoff files live under `state/<task>.skill-picker/`, which teardown removes.
 Under [write confinement](#worker-os-write-confinement) the hook shares the worker's sandbox, so that worker's whole process tree can write its own picker directory, while other tasks' picker directories stay protected.
 The [never-send list](#typed-dispatch-resolution-env-typesafe_api_key) owns what the per-turn request may send and when it stops.
 The optional `config/skill-picker.json` tunes selection with `profile` (`recall`, the default, or `precision`) and numeric `mandatory_threshold` and `optional_threshold` overrides.
@@ -3804,7 +3814,7 @@ Deterministic wake triggers are owned in [`triggers.json`](../.agents/skills/age
 Each session keeps replay state for its most recent 200 turns; reusing the id of an older, evicted turn is reported as a conflict and selects nothing.
 
 The script headers own the mechanics: [`bin/fm-skill-turn.mjs`](../bin/fm-skill-turn.mjs) for the selection pipeline, session locking, replay of a repeated turn id, and exit codes; [`bin/fm-skill-index.mjs`](../bin/fm-skill-index.mjs) for the skill roots it reads and the files it refuses; and `bin/fm-claude-skill-hook.sh` for turn ids and the environment overrides.
-[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh), [`tests/fm-skill-turn-security.test.sh`](../tests/fm-skill-turn-security.test.sh), [`tests/fm-skill-turn-adapters.test.sh`](../tests/fm-skill-turn-adapters.test.sh), and [`tests/fm-skill-turn-slice2.test.sh`](../tests/fm-skill-turn-slice2.test.sh) exercise the picker, security and payload bounds, both launch paths, TeamClaude proxy handoff, and the unchanged default launch.
+[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh), [`tests/fm-skill-turn-security.test.sh`](../tests/fm-skill-turn-security.test.sh), [`tests/fm-skill-turn-adapters.test.sh`](../tests/fm-skill-turn-adapters.test.sh), [`tests/fm-skill-turn-slice2.test.sh`](../tests/fm-skill-turn-slice2.test.sh), and [`tests/fm-skill-turn-slice3.test.sh`](../tests/fm-skill-turn-slice3.test.sh) exercise the picker, security and payload bounds, all launch paths (`omp`, TeamClaude Claude, and `dsh`), and the unchanged default launch.
 
 
 ## Toolchain
@@ -5244,7 +5254,7 @@ FM_MODEL_PICKER_SHADOW=  # opt-in observe-only shadow model picker inside fm-dis
 FM_PROC_ROOT_OVERRIDE=   # alternate /proc root for Linux process-identity reads in fm-wake-lib.sh and fm-teardown.sh, mainly for tests
 FM_BACKEND=             # optional runtime backend override for new spawns; tmux/herdr/zellij/orca/cmux support ship/scout spawns, codex-app is not accepted
 FM_TRACE_CONTEXT=       # optional trace-context override; see "Trace context propagation"
-FM_TASK_ID=             # internal task-worker marker fm-spawn.sh exports into ship and scout panes, never set by hand; bin/fm-test-run.sh refuses to execute in the repository primary checkout while it is set, and the omp primary extensions skip their home markers, home watch, and home digest while it is set (.omp/extensions/lib/fm-task-worker.ts)
+FM_TASK_ID=             # internal task-worker marker fm-spawn.sh exports into ship and scout panes, never set by hand; bin/fm-test-run.sh refuses to execute in the repository primary checkout while it is set, the omp primary extensions skip their home markers, home watch, and home digest while it is set (.omp/extensions/lib/fm-task-worker.ts), and primary scope and turnend-guard stand down while the watcher-arm seatbelt stays active (docs/turnend-guard.md "Primary scope")
 FM_TASK_INBOX=          # internal: absolute path of the task's steering inbox (state/<id>.inbox) that fm-spawn.sh exports into every ship, scout, and secondmate launch, never set by hand; the steering doorbell names "$FM_TASK_INBOX"
 HERDR_SESSION=default  # herdr-only: named session for normal backend ops; not enough for destructive cleanup (docs/herdr-backend.md)
 FM_BACKEND_HERDR_SUBMIT_POLLS=6  # herdr-only: agent-state samples spread across each Enter attempt's budget when confirming a submit (docs/herdr-backend.md "Current transport behavior")
@@ -5275,6 +5285,12 @@ FM_IDLE_REAP_INTERVAL=900   # seconds between the watcher's detached finished-se
 FM_IDLE_REAP_BIN=   # test seam: the sweep the watcher launches instead of bin/fm-idle-session-reap.sh
 FM_IDLE_REAP_TEARDOWN_BIN=   # test seam: the teardown the sweep runs instead of bin/fm-teardown.sh
 FM_IDLE_REAP_TEARDOWN_STALL_SECS=900   # no-output/no-process-tree-CPU seconds after which one sweep teardown is stopped (the repo-wide quiet interval when unset); a teardown that is slow but working is never cut and is not remembered as refused
+FM_IDLE_JANITOR=1   # any value other than 1 stops bin/fm-idle-session-reap.sh reap from releasing aged pre-landing idle sessions after landed teardown
+FM_IDLE_JANITOR_GRACE_SECS=1800   # minimum idle seconds after terminal done and latest .busy-state update before Stage 1 exit; invalid values and values below 1800 use 1800
+FM_IDLE_JANITOR_BUDGET=3   # maximum tasks eligible for pre-landing janitor release per reap sweep; invalid values use 3
+FM_IDLE_JANITOR_CLOSE_PANE=1   # any value other than 1 stops only the agent in Stage 1 and leaves the shell pane open; 1 also closes a Herdr pane in Stage 2 once only its own shell is left, waiting for input on the pane terminal; the shell must be an interactive or login shell without `-c` or a script argument, in the terminal foreground, with every open numbered descriptor on that terminal and no child process, and a failed final proof vetoes every close step (the operating system cannot tell an interactive prompt from an interactive builtin `read` on the same terminal, so that one case counts as idle); panes holding a `treehouse get` subshell and all tmux windows are kept
+FM_IDLE_JANITOR_CONTROL_TIMEOUT=60   # no-output/no-process-tree-CPU seconds after which one Stage 1 control exit is stopped; invalid values, zero, and leading-zero values use 60
+FM_IDLE_JANITOR_CONTROL_BIN=   # test seam: the control command the janitor runs instead of bin/fm-control.sh
 FM_MERGE_PRUNE=1   # 0 stops bin/fm-merge-prune.sh from arming a pool-copy prune after a verified merge (see "Pool-copy prune after a merge"); anything else leaves it on
 FM_MERGE_PRUNE_INTERVAL=60   # seconds between the watcher's detached pool-copy prune sweeps while a prune record exists; 0 turns the sweep off; invalid values use 60
 FM_MERGE_PRUNE_TEARDOWN_STALL_SECS=900   # no-output/no-process-tree-CPU seconds after which the prune's teardown is stopped and retried with backoff (the repo-wide quiet interval when unset); a teardown that is slow but working is never cut, and one waiting on a no-mistakes read prints progress, so that read's own FM_TEARDOWN_NM_STALL_SECS judges a silent daemon (teardown then exits 75 and the prune retries)

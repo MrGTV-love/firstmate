@@ -274,12 +274,6 @@ test_lab_home_private_tmux_socket_survives_deep_paths() {
   [ -f "$ready" ] || fail "fake primary did not start"
   env TMUX_TMPDIR="$socket_dir" "$real_tmux" -L fm-lab has-session -t primary \
     || fail "primary session is not reachable through the lab's TMUX_TMPDIR"
-  if "$LABHOME" teardown "$lab" >/dev/null 2>&1; then
-    fail "lab teardown removed the directory while its server was running"
-  fi
-  [ -d "$socket_dir" ] || fail "refused active-server teardown removed the socket directory"
-  env TMUX_TMPDIR="$socket_dir" "$real_tmux" -L fm-lab kill-server \
-    || fail "could not stop the isolated lab tmux server"
   mkdir -p "$TMP/failing-tmux-bin"
   printf '#!/bin/sh\necho "tmux: probe failed" >&2\nexit 7\n' > "$TMP/failing-tmux-bin/tmux"
   chmod +x "$TMP/failing-tmux-bin/tmux"
@@ -288,10 +282,14 @@ test_lab_home_private_tmux_socket_survives_deep_paths() {
   assert_contains "$probe_out" "tmux: probe failed" "lab teardown must report the failed probe's stderr"
   assert_contains "$probe_out" "tmux probe exit=7" "lab teardown must report the probe's exit code, not just its own refusal"
   [ -d "$socket_dir" ] || fail "failed-probe teardown removed the socket directory"
-  "$LABHOME" teardown "$lab" || fail "lab tmux directory teardown failed"
+  # The lab's own server is stopped by teardown, which then removes the directory.
+  "$LABHOME" teardown "$lab" || fail "lab teardown did not stop its running tmux server"
+  if env TMUX_TMPDIR="$socket_dir" "$real_tmux" -L fm-lab has-session -t primary 2>/dev/null; then
+    fail "lab teardown left its tmux server running"
+  fi
   [ ! -e "$socket_dir" ] || fail "lab teardown left the private tmux directory behind"
   trap fm_test_cleanup EXIT
-  pass "fm-lab-home: a primary starts on a private short tmux socket from a long lab path and teardown removes it"
+  pass "fm-lab-home: a primary starts on a private short tmux socket from a long lab path and teardown stops it and removes the socket"
 }
 
 test_lab_home_helper() {

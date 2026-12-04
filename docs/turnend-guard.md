@@ -24,6 +24,7 @@ Do not infer this guard's scope, loop safety, or compatibility tradeoffs for tha
 | How each harness blocks or follows up | [Harness integrations](#harness-integrations) |
 | Claude's Stop auto-arm cooperation, block budget, and fail-open | [Claude cooperative mode](#claude-cooperative-mode) |
 | Cursor's parked hook | [Cursor park](#cursor-park) |
+| Antigravity's parked hook and opt-in background supervision | [Antigravity park](#antigravity-park) |
 | Known gaps | [Compatibility limits](#compatibility-limits) |
 | Tests and live evidence | [Regression coverage](#regression-coverage) |
 
@@ -117,6 +118,8 @@ The mid-turn pull warning in `bin/fm-guard.sh` shares that health check, as desc
 ### Primary scope
 
 The guard first calls the shared primary scope.
+A pane that `FM_TASK_ID` marks as a task worker is never in scope, even in a marked secondmate home or a plain checkout.
+This guard also exits on that marker before it arms its parent-home busy-record writer, so a worker's Stop never writes the parent's busy state.
 A secondmate home runs its own primary Firstmate session, so a genuine `.fm-secondmate-home` marker includes it whether the home is a linked worktree or plain clone.
 The marker must meet both of these conditions:
 
@@ -291,6 +294,7 @@ Each enabled primary harness adapts its own turn-end mechanism to the shared gua
 | dsh | Durable `turn/end` callback in `.dsh/fm-primary.mjs` | Passive shared-guard check, tracked watcher repair, and one bounded native follow-up on failure |
 | Cursor | `stop` hook in `.cursor/hooks.json` | Cannot block, so it parks and returns at most one follow-up |
 | Grok | `Stop` hook in `.grok/hooks/fm-primary-turnend-guard.json` | Native blocking, or one legacy `grok --resume` fallback |
+| Antigravity | `Stop` hook in `.agents/hooks.json` | [Synchronous Stop-hook park by default, with an opt-in detached rewaker](#antigravity-park) |
 
 The registrations in detail:
 
@@ -331,6 +335,9 @@ The registrations in detail:
   pi-code stamps it with Pi's session file under `/.pi/`, a path component a Claude transcript never carries.
   The auto-arm stand-down fails toward running, matching the guards above, so no payload, no `jq`, or no `transcript_path` still arms.
   The Claude-only [process-event tool-boundary notice](configuration.md#process-to-event-sources-stateprocevent) also stands down on Pi compatibility payloads; the other Claude-shaped hooks pi-code delivers keep running.
+- Antigravity registers a `Stop` hook in `.agents/hooks.json` with a 28800s timeout, anchoring commands safely to the project root and delegating the turn boundary to `bin/fm-turnend-guard-agy.sh`.
+  In linked crewmate worktrees or foreign checkouts, the wrapper stands down immediately with `{}`.
+  In primary or persistent secondmate homes, see [Antigravity park](#antigravity-park) for the turn handoff.
 
 ### DSH native passive boundary
 
@@ -599,6 +606,24 @@ Without those records an older park still running after the next `stop` could le
 Cursor's `beforeSubmitPrompt` step fires once on a real captain message and does not fire for hook-driven follow-ups, so invalidating the park baton there would close the pre-claim window exactly.
 The step is now registered only for the [dialog mirror](supervision-host.md#the-dialog-mirror); it does not invalidate the park baton.
 Baton invalidation and the `preCompact` surface remain deferred.
+
+### Antigravity park
+
+Antigravity runs Stop hooks synchronously.
+By default, `bin/fm-turnend-guard-agy.sh` parks the Stop hook on a tracked child (`bin/fm-watch-arm.sh`, or `bin/fm-supervision-host.sh park` on a home that runs the supervision host) under the 28800s hook timeout, following the [Cursor park](#cursor-park).
+Captain messages during that park do not behave as they do under Cursor; the [Antigravity supervision protocol](supervision-protocols/agy.md) owns that behavior.
+`fm_supervision_model` classifies agy as `autoarm`.
+When a home opts in with `config/agy-async` (see [`docs/configuration.md`](configuration.md#harness-restrictions-and-credentials)), `bin/fm-turnend-guard-agy.sh` returns promptly by handing watcher ownership to `bin/fm-agy-rewake.sh`, which delivers actionable wakes back into the same conversation through Antigravity's local agent API.
+Because only tool commands receive the API credentials, channel registration requires one tool command in the lock-owning conversation, stored under `state/` with mode 0600.
+Arm-failure notices share the park's bounded repair budget across rewaker restarts, and a successful handoff to the rewaker does not reset it; a verified healthy watcher does, including one verified while the arm is still running.
+`bin/fm-watch-arm.sh` verifies a healthy watcher and resets the budget in one locked step, and does not report that watcher as healthy when the step fails.
+Resets that observe live state evaluate it while holding the budget lock that charges use.
+A reset driven by buffered arm output (a `watcher: started` or `watcher: attached` line reporting a healthy beacon, never a `stale beacon` attachment, or an actionable close) applies only when no charge landed since that arm launched.
+The rewaker gives up `state/.agy-rewake.pid` before each send attempt so the handling turn's Stop hook starts the next cycle immediately on success.
+Failed or timed-out sends retry with bounded backoff while keeping the wake durable in `state/.wake-queue`; if retries are exhausted while the session is still owned, the rewaker queues a durable `agy-rewake-delivery` check wake, records a one-shot notice for the next Stop hook, and clears the channel and ask marker so the next turn end re-prompts registration with the failure visible.
+In a home that runs the supervision host, the detached host has no agy process ancestry, so the rewaker hands it the lock owner pid and identity the Stop hook verified plus the per-registration secret from that 0600 channel file; `fm_session_lock_agy_delegate` in `bin/fm-session-lock-lib.sh` owns that check and grants nothing without `config/agy-async` or for the discoverable pid and identity alone.
+The Stop hook's header owns its lock checks, turn bounds, and synchronous park behavior.
+See the [Antigravity supervision protocol](supervision-protocols/agy.md) for handling the next turn.
 
 ### Adapter failures in the pull guard
 
