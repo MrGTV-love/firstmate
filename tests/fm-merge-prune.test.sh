@@ -3301,7 +3301,7 @@ test_unsafe_mutations_are_caught() {
     fm_project_lock_release "$plock" || true' scn_worker_busy_after_the_first_verdict "second idle classification under the project lock (busy)"
   expect_caught empty-head-dropped-for-any-branch $lib '    && ! git -C "$copy" rev-parse -q --verify "$headref" >/dev/null 2>&1; then' '    && true; then' scn_unpushed_commit_is_kept "HEAD dropped only when its branch is unborn"
   expect_caught tooling-path-check-always-passes $lib '      if fm_mp_tooling_path "$copy" "$rel"; then' '      if true; then' scn_nothing_outside_the_tooling_list_is_scratch "exact-path check under data and state"
-  expect_caught tooling-scratch-name-bypass-removed $lib '      if [ -n "$opened" ]; then' '      if false; then' scn_nothing_outside_the_tooling_list_is_scratch "bypass of the scratch-name rule under an opened data and state"
+  expect_caught tooling-scratch-name-bypass-removed $lib '      if [ -n "$from_opened" ]; then' '      if false; then' scn_nothing_outside_the_tooling_list_is_scratch "bypass of the scratch-name rule under an opened data and state"
   expect_caught opened-flag-never-set $lib '        case "$rel" in data|state|state/extensions) sub=opened ;; esac' '        :' scn_nothing_outside_the_tooling_list_is_scratch "flag for children of an opened data and state"
   expect_caught omp-watch-file-passes $lib '      [ -d "$1/$2" ] && [ ! -L "$1/$2" ]' '      return 0' scn_omp_watch_extension_must_be_a_directory "directory check of the omp-primary-watch extension"
   expect_caught tooling-file-type-unchecked $lib '      [ -f "$1/$2" ] && [ ! -L "$1/$2" ]' '      return 0' scn_nothing_outside_the_tooling_list_is_scratch "regular-file check of the tooling files"

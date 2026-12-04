@@ -286,7 +286,7 @@ deliver() {  # <text>
     release_pidfile
     rc=0
     ANTIGRAVITY_LS_ADDRESS=$addr ANTIGRAVITY_CSRF_TOKEN=$token ANTIGRAVITY_CONVERSATION_ID=$RUN_CONV \
-      fm_timeout "$SEND_TIMEOUT" "$exe" agentapi send-message --title="firstmate watcher wake" "$RUN_CONV" "$text" >/dev/null 2>&1 || rc=$?
+      fm_run_timed "$SEND_TIMEOUT" "$exe" agentapi send-message --title="firstmate watcher wake" "$RUN_CONV" "$text" >/dev/null 2>&1 || rc=$?
     if [ "$rc" -eq 0 ]; then
       rm -f "$FAILED_NOTICE" 2>/dev/null || true
       return 0
