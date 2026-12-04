@@ -110,7 +110,11 @@ Pipeline starts:
     run names a gated agent, and its rows and attempt records bind one to one by
     session key. A run created before activation (every run while no record
     exists) is instead charged the larger of its demand and R while it is
-    counted, queued or holds an attempt whose agent lives. Until activation
+    counted, queued or holds an attempt whose agent lives. Neither charge applies
+    to a run waiting in this queue when every process the reading attributes to
+    it is one of its own queued gates (census_pids; the owner decision of
+    2026-12-04): any launch of it that lingers outside the census already
+    shows in available memory. Until activation
     exists and every such
     run has left the census, a start is also admitted when the base rule admits
     it (base_rule: (counted + pending + 1) x R + S against available plus each
@@ -1434,7 +1438,8 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
             waiting: frozenset = frozenset(), now: Optional[float] = None, pending: int = 0,
             held_repos: Optional[Dict[str, str]] = None, history: Optional[dict] = None,
             queued_pids: Optional[dict] = None, replaced: frozenset = frozenset(),
-            before_activation: frozenset = frozenset(), class_reserve: int = 0) -> dict:
+            before_activation: frozenset = frozenset(), class_reserve: int = 0,
+            run_pids: Optional[Dict[str, frozenset]] = None) -> dict:
     """The one projection (Main 1759): every demand from one census's facts, each fact a proof or unknown.
 
     counted maps each counted run ID to its repo ID; rss is the reading's run map (keyed
@@ -1459,7 +1464,11 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
         the larger of what it holds and A once seen, R unseen; an uncounted run, what it holds;
       and R for each of its unproven launches, so a later attempt never masks an earlier one; a run in
         before_activation (created before the gate's activation: history_units) is charged the larger
-        of that demand and R instead of R beside it.
+        of that demand and R instead of R beside it. A queued run (kind waiter) of known repository is
+        charged neither when run_pids (census_pids: the reading's processes by run) is given and every
+        process it attributes to that run is one of the run's own queued gates (the owner decision of
+        2026-12-04): no launch of it lingers where the census looks, and one the census cannot attribute
+        already shows in available memory. run_pids None (no process list read) leaves every charge.
     The new run reserves S; each pending admitted start that no counted run covers reserves R; and the
     branch of each run in replaced (a covering run with a replacing start: counted_pending) carries the
     larger of that run's demand and R, by one replacing entry of the shortfall per run, however many starts.
@@ -1512,6 +1521,10 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
             kind, demand = "ci-waiting", size
         else:
             kind, demand = "active", (max(size, term) if visible else reservation)
+        if kind == "waiter" and repo is not None and run_pids is not None:
+            gates = set(queued_pids.get(run, ())) | ({os.getpid()} if run == self_run else set())
+            if run_pids.get("no-mistakes:%s/%s" % (repo, run), frozenset()) <= gates:
+                units = 0  # only its own gate is alive: no unproven launch of it to charge
         if units:
             kind = ("ci-unproven" if step is not None and step[0] == CI_STEP and not attempts else kind) + (
                 "+%d" % units if units > 1 or attempts else "")
@@ -1534,6 +1547,21 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
                 projected=projected, budget=budget, held=held, available=available, entries=entries,
                 counted=len(counted), others=others, counted_rss=counted_rss, base=base,
                 class_reserve=class_reserve)
+
+
+def census_pids(report: Optional[dict]) -> Optional[Dict[str, frozenset]]:
+    """The reading's run name -> the pids it attributes to that run, or None when the reading carries no whole process
+    list (a replayed or malformed reading): then no queued run is shown to hold only its gates (project)."""
+    rows = (report or {}).get("processes")
+    if not isinstance(rows, list) or not rows:
+        return None
+    found: Dict[str, set] = {}
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("pid")) is not int:
+            return None
+        if isinstance(row.get("run"), str):
+            found.setdefault(row["run"], set()).add(row["pid"])
+    return {name: frozenset(pids) for name, pids in found.items()}
 
 
 def base_rule(available: int, counted_rss: Dict[str, int], reservation: int, slack: int, pending: int = 0) -> Tuple[int, int]:
@@ -1634,7 +1662,8 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
         reserve_slots = 1 if (applies_reserve and limit >= 2) else 0
         effective_limit = limit - reserve_slots
         others = project(0, {}, counted, steps, launches, 0, 0, 0, self_run, waiting, pending=pending,
-                         held_repos=held_repos, history=history, queued_pids=queued_pids)["others"]
+                         held_repos=held_repos, history=history, queued_pids=queued_pids,
+                         run_pids=census_pids(report))["others"]
         launched = len([run for run in launches if run not in counted and run != self_run])
         reserve_suffix = " class_reserve=%d" % reserve_slots if reserve_slots > 0 else ""
         return others < effective_limit, "counted=%d limit=%d basis=fallback launched=%d pending=%d starts=%d priority=%s%s" % (
@@ -1643,7 +1672,8 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
     reserve_bytes = (slack if reserve_kind == "slack" else reserve_value) if applies_reserve else 0
     fit = project(report["available_bytes"], report["runs"], counted, steps, launches, reservation, slack, term, self_run,
                   waiting, pending=pending, held_repos=held_repos, history=history, queued_pids=queued_pids,
-                  replaced=replaced, before_activation=before_activation, class_reserve=reserve_bytes)
+                  replaced=replaced, before_activation=before_activation, class_reserve=reserve_bytes,
+                  run_pids=census_pids(report))
     return fit["admit"], projection_text(fit, reservation, slack, term, qualifying, readings) + " priority=%s" % priority
 
 
@@ -2194,6 +2224,7 @@ def history_units(directory: Optional[str], states: Dict[str, dict], runs: set) 
     detect a missing row; Main 1812 E). A run created before activation is instead charged
     the larger of its demand and R (project; the captain, 2026-11-26). Any unreadable attempt
     record leaves no history complete; rows or runs that cannot be read are unknown (note_unknown): the decision waits.
+    project() waives the charge for a queued run whose only processes in the reading are its own gates.
     """
     if not runs:
         return {}, frozenset()

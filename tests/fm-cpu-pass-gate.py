@@ -241,6 +241,40 @@ try:
             change(db, "UPDATE step_results SET status = 'running', agent_pid = NULL WHERE run_id = ?", (run,))
             facts(folder, available=int(8.5 * GIB), runs=[('repo', r, tenth) for r in names[index + 1:]])
 
+        # Queued runs whose launch history is not shown complete (an ungated agent ran in each, as an omp review does):
+        # S = 8, R = 3, budget 9 + what the runs hold. While b's census shows a leftover beside its gate, b keeps its
+        # history R and a waits (8 + 3.1 + 0.2 > 9.2); once each run's census holds only its own queued gate, neither is
+        # charged and a starts (8.2 <= 9.2). The reading's process list is the decisive fact: the rows stay unchanged.
+        folder, db, env = gate_case('gate-queued-history', available=9 * GIB, runs=[(r, 'ci', 'fixing', 4242) for r in 'ab'])
+        for run in 'ab':
+            change(db, "INSERT INTO agent_invocations (id, run_id, step_name, purpose, started_at, completed_at, duration_ms,"
+                       " exit_status, session_key, agent) VALUES (?, ?, 'review', 'review', 1, 2, 1, 'ok', ?, 'acp:omp')",
+                   ('omp-' + run, run, 'omp-key-' + run))
+        leftover = subprocess.Popen(['sleep', '600'])
+        children.append(leftover)
+        stray = ('repo', 'b', tenth, leftover.pid, start_us(leftover.pid))
+        facts(folder, available=9 * GIB, runs=[stray])
+        queued = {}
+        for run in 'ab':
+            queued[run] = gate(folder, env, run)[0]
+            wait_for(lambda: live_entries(folder) == len(queued), run + ' queued')
+        own = [('repo', r, tenth, queued[r].pid, start_us(queued[r].pid)) for r in 'ab']
+        facts(folder, available=9 * GIB, runs=own + [stray])
+        wait_for(lambda: 'b:ci-unproven:%d' % (3 * GIB + 2 * tenth) in (folder / 'gate-a.stderr').read_text(),
+                 'a leftover beside its gate keeps the queued run charged')
+        assert 'a:waiter:%d' % tenth in (folder / 'gate-a.stderr').read_text(), (folder / 'gate-a.stderr').read_text()
+        assert not (folder / 'a.agent').exists(), 'a started while b kept a leftover'
+        facts(folder, available=9 * GIB, runs=own)
+        wait_for(lambda: (folder / 'a.agent').exists(), 'a starts once each queued run holds only its own gate')
+        leftover.kill(); leftover.wait()
+        for run in 'ab':
+            (folder / (run + '.release')).touch()
+        finish(queued['a'])
+        # a, back to waiting on CI and no longer queued, keeps its history R (only a queued run is spared): room for b.
+        change(db, "UPDATE step_results SET status = 'running', agent_pid = NULL WHERE run_id = 'a'")
+        facts(folder, available=12 * GIB, runs=own[1:])
+        finish(queued['b'])
+
         # Ended attempts and retries: an attempt record whose root no longer lives, and no process of which could
         # remain, reserves nothing; each live attempt of one run reserves its own R.
         folder, db, env = gate_case('gate-holders', available=12 * GIB, runs=[('x', 'ci', 'running', None)])
