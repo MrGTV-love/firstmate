@@ -451,7 +451,7 @@ test_tested_tree_cache_does_not_cross_pr_or_base() {
       expect_code 1 "$rc" "offline verification reused proof for another PR/base ($scope)"
       assert_equals '' "$(cat "$case_dir/stdout")" 'cross-scope read emitted a trusted tree'
     done
-  )
+  ) || exit 1
   pass 'the tested-tree offline cache cannot cross PR or base branch'
 }
 
