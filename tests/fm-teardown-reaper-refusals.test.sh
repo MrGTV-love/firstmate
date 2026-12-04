@@ -166,6 +166,48 @@ PERL
   pass "a child spawned during grace whose proved parent then exits is refused unsignalled on the later pass"
 }
 
+# A short-lived process (a git probe started outside the pane shell) can be in
+# the copy when the cwd scan runs and gone when the ownership proof reads its
+# process table. The ps stub makes that window certain: it ends the process just
+# before the proof's table read. An exited process holds nothing, so teardown
+# must finish instead of refusing on a process that no longer exists.
+test_a_process_that_exits_before_its_ownership_proof_does_not_refuse() {
+  local case_dir rc pid_file gone_pid
+  case_dir=$(make_case exits-before-proof)
+  write_meta "$case_dir" no-mistakes ship
+  land_shippable_commit "$case_dir"
+  pid_file="$case_dir/transient.pid"
+  # The parent exits at once, so the process is nobody's child here and is reaped when it is killed.
+  teardown_fixture_start "$case_dir/wt" TERM perl -e "$(cat <<'PERL'
+    require $ENV{FM_TEARDOWN_FIXTURE_HELPERS};
+    my $child = fork(); die "fork" unless defined $child;
+    if (!$child) { exec "sleep", "300"; die "exec"; }
+    fixture_track($child);
+    open my $fh, ">", "$ARGV[0].tmp" or die "open"; print {$fh} "$child\n"; close $fh or die "close";
+    rename "$ARGV[0].tmp", $ARGV[0] or die "rename";
+PERL
+    )" "$pid_file"
+  wait "$TEARDOWN_FIXTURE_PID" 2>/dev/null || true
+  gone_pid=$(cat "$pid_file") || fail "exits-before-proof: the transient process was not started"
+  cat > "$case_dir/fakebin/ps" <<SH
+#!/usr/bin/env bash
+if [ "\$*" = "-axo pid=,ppid=" ] && [ -f $(printf '%q' "$pid_file") ]; then
+  rm -f $(printf '%q' "$pid_file")
+  kill -KILL $gone_pid 2>/dev/null
+  while kill -0 $gone_pid 2>/dev/null; do sleep 0.05; done
+fi
+exec $(printf '%q' "$(command -v ps)") "\$@"
+SH
+  chmod +x "$case_dir/fakebin/ps"
+  rc=0
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  assert_absent "$pid_file" "exits-before-proof: the proof never read a process table while the process lived"
+  expect_code 0 "$rc" "exits-before-proof: teardown must finish: $(tail -3 "$case_dir/stderr")"
+  assert_no_grep "REFUSED: process $gone_pid " "$case_dir/stderr" "exits-before-proof: teardown refused on an exited process"
+  assert_absent "$case_dir/state/task-x1.meta" "exits-before-proof: the task record was kept"
+  pass "a process that exits between the cwd scan and its ownership proof does not make teardown refuse"
+}
+
 # The incident: a worker's private no-mistakes home ran as a launchd agent whose
 # daemon held a directory inside the task copy. A root inside the copy does not
 # prove the task created the agent (an independently managed service could have
@@ -734,6 +776,7 @@ test_nested_rerun_matrix_refusal_at_each_phase() {
 CASES=(
 test_forced_secondmate_teardown_holds_descendant_lifecycle_locks
 test_process_spawned_during_grace_after_its_parent_exits_is_refused
+test_a_process_that_exits_before_its_ownership_proof_does_not_refuse
 test_an_ordinary_close_never_turns_into_a_held_close_during_the_project_lock_wait
 test_a_detached_process_at_the_slot_root_does_not_make_its_child_teardowns_own
 test_a_mixed_slot_refuses_before_signalling_the_proved_nested_launcher

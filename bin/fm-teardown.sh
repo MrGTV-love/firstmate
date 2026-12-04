@@ -4051,7 +4051,7 @@ teardown_return_holders_proven() {  # <dir> <label>
     [ -n "$pid" ] || continue
     case "$ancestors" in *" $pid "*) continue ;; esac
     if ! identity=$(task_process_identity "$pid"); then
-      if perl -MErrno=ESRCH -e 'exit((kill(0, $ARGV[0]) == 0 && $! == ESRCH) ? 0 : 1)' -- "$pid"; then
+      if task_pid_exited "$pid"; then
         continue
       fi
       identity="identity unavailable"
@@ -4060,6 +4060,9 @@ teardown_return_holders_proven() {  # <dir> <label>
     elif [ -n "${TEARDOWN_HOLDERS_RUNNER_HOME:-}" ] && teardown_home_runner_member "$TEARDOWN_HOLDERS_RUNNER_HOME" "$pid"; then
       continue
     fi
+    # The proof reads a process table taken after the holder scan: a holder that
+    # exited in between left nothing to prove.
+    task_pid_exited "$pid" && continue
     command=$(LC_ALL=C ps -p "$pid" -o comm= 2>/dev/null) || command=
     command=${command##*/}
     task_anchor_load
@@ -4920,6 +4923,12 @@ task_process_identity_matches() {  # <pid> <identity>
   [ "$current" = "$2" ]
 }
 
+# Succeeds only when the kernel reports no process <pid> (ESRCH): an exited
+# process holds nothing, so it needs no ownership proof.
+task_pid_exited() {  # <pid>
+  perl -MErrno=ESRCH -e 'exit((kill(0, $ARGV[0]) == 0 && $! == ESRCH) ? 0 : 1)' -- "$1"
+}
+
 task_pid_list_contains() {  # <pid-list> <pid>
   printf '%s\n' "$1" | grep -Fxq "$2"
 }
@@ -5193,7 +5202,7 @@ task_pids_under_roots() {  # <dir>...
       # A cwd at the root is where to look, never proof of ownership.
       if ! identity=$(task_process_identity "$pid"); then
         # A process that has exited (kernel ESRCH) needs no proof.
-        if perl -MErrno=ESRCH -e 'exit((kill(0, $ARGV[0]) == 0 && $! == ESRCH) ? 0 : 1)' -- "$pid"; then
+        if task_pid_exited "$pid"; then
           continue
         fi
         echo "REFUSED: process $pid has its cwd at $dir but no readable birth identity, so its ownership by $ID cannot be proven; preserving it and task $ID without signalling." >&2
@@ -5204,6 +5213,9 @@ task_pids_under_roots() {  # <dir>...
       fi
       if ! task_pid_proved_own "$pid" "$identity" \
          || ! task_process_identity_matches "$pid" "$identity"; then
+        # The proof reads a process table taken after the cwd scan: a process
+        # that exited in between (a short-lived git or probe) left nothing to prove.
+        task_pid_exited "$pid" && continue
         task_anchor_load
         # The executable name only: arguments can carry credentials.
         command=$(LC_ALL=C ps -p "$pid" -o comm= 2>/dev/null) || command=
@@ -5238,7 +5250,7 @@ task_record_process_signal() {  # <pid> <birth-identity> <signal>
     if current=$(task_process_identity "$pid") && [ "$current" != "$identity" ]; then
       return 2
     fi
-    if perl -MErrno=ESRCH -e 'exit((kill(0, $ARGV[0]) == 0 && $! == ESRCH) ? 0 : 1)' -- "$pid"; then
+    if task_pid_exited "$pid"; then
       return 2
     fi
     return 1
