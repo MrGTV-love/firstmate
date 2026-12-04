@@ -465,8 +465,8 @@ PY
 # unique (keep verdict, return 1). Directories that may hold both kinds are
 # opened one level at a time. The third argument is set for a child reached by
 # opening an ignored data, state or state/extensions directory.
-fm_mp_classify_entry() {  # <real-copy> <relative-path> [opened]
-  local copy=$1 rel=$2 opened=${3:-} name child n children sub=
+fm_mp_classify_entry() {  # <real-copy> <relative-path> [from-opened]
+  local copy=$1 rel=$2 from_opened=${3:-} name child n children sub=
   name=${rel##*/}
   if [ -L "$copy/$rel" ] || teardown_graft_generated "$copy" "$rel"; then
     return 0
@@ -532,7 +532,7 @@ EOF
       if fm_mp_tooling_path "$copy" "$rel"; then
         return 0
       fi
-      if [ -n "$opened" ]; then
+      if [ -n "$from_opened" ]; then
         fm_mp_verdict keep "$copy holds an ignored file that is neither scratch nor on the preserve list: $rel"
         return 1
       fi

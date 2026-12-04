@@ -37,7 +37,8 @@
 # Failed or timed-out sends retry up to FM_AGY_REWAKE_SEND_RETRIES times
 # (default 3) with linear backoff
 # (FM_AGY_REWAKE_SEND_BACKOFF * attempt seconds, default 2s; send timeout
-# FM_AGY_REWAKE_SEND_TIMEOUT, default 15s) while leaving state/.wake-queue
+# FM_AGY_REWAKE_SEND_TIMEOUT, default 15s, stretched by measured send
+# durations) while leaving state/.wake-queue
 # untouched. If retries are exhausted while the session is still owned, it
 # appends a durable `check` wake (`agy-rewake-delivery`), writes a one-shot
 # notice in state/.agy-rewake-delivery-failed for the next Stop hook, and clears
@@ -67,8 +68,10 @@ FAILED_NOTICE="$STATE/.agy-rewake-delivery-failed"
 LOG="$STATE/.agy-rewake.log"
 POLL=${FM_AGY_REWAKE_POLL:-2}
 case "$POLL" in ''|*[!0-9]*|0) POLL=2 ;; esac
-SEND_TIMEOUT=${FM_AGY_REWAKE_SEND_TIMEOUT:-15}
-case "$SEND_TIMEOUT" in ''|*[!0-9]*|0) SEND_TIMEOUT=15 ;; esac
+# The least one send is allowed, in seconds; fm_duration_timed stretches it from
+# this host's measured agy-rewake.send durations.
+SEND_FALLBACK=${FM_AGY_REWAKE_SEND_TIMEOUT:-15}
+case "$SEND_FALLBACK" in ''|*[!0-9]*|0) SEND_FALLBACK=15 ;; esac
 SEND_RETRIES=${FM_AGY_REWAKE_SEND_RETRIES:-3}
 case "$SEND_RETRIES" in ''|*[!0-9]*|0) SEND_RETRIES=3 ;; esac
 SEND_BACKOFF=${FM_AGY_REWAKE_SEND_BACKOFF:-2}
@@ -84,6 +87,8 @@ case "$SEND_BACKOFF" in ''|*[!0-9]*) SEND_BACKOFF=2 ;; esac
 . "$SCRIPT_DIR/fm-supervision-engine-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
+# shellcheck source=bin/fm-duration-lib.sh
+. "$SCRIPT_DIR/fm-duration-lib.sh"
 
 usage() {
   sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed -e '/^set -u/d' -e 's/^# \{0,1\}//'
@@ -283,7 +288,7 @@ deliver() {  # <text>
     release_pidfile
     rc=0
     ANTIGRAVITY_LS_ADDRESS=$addr ANTIGRAVITY_CSRF_TOKEN=$token ANTIGRAVITY_CONVERSATION_ID=$RUN_CONV \
-      fm_run_timed "$SEND_TIMEOUT" "$exe" agentapi send-message --title="firstmate watcher wake" "$RUN_CONV" "$text" >/dev/null 2>&1 || rc=$?
+      fm_duration_timed agy-rewake.send "$SEND_FALLBACK" "$exe" agentapi send-message --title="firstmate watcher wake" "$RUN_CONV" "$text" >/dev/null 2>&1 || rc=$?
     if [ "$rc" -eq 0 ]; then
       rm -f "$FAILED_NOTICE" 2>/dev/null || true
       return 0

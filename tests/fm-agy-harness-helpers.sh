@@ -147,6 +147,7 @@ EOF
 }
 
 read_agy_spawn_record() {
+  # shellcheck disable=SC2034 # Read by the test scripts that source this helper.
   IFS='|' read -r CASE_DIR HOME_DIR PROJ_DIR WT_DIR FAKEBIN_DIR <<EOF
 $1
 EOF

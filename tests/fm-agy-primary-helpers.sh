@@ -174,6 +174,7 @@ SH
 # The primary session: register on the first turn end, end the second at once,
 # then run the handling turn's Stop hook while the first wake is still sending
 # and release a second watcher close.
+# shellcheck disable=SC2034 # Read by the test scripts that source this helper.
 ASYNC_CHILD_CMD='
   printf "%s\n" "$$" > "$FM_HOME/state/.lock"
   payload="{\"conversationId\":\"c-async\",\"executionNum\":0,\"terminationReason\":\"NO_TOOL_CALL\"}"

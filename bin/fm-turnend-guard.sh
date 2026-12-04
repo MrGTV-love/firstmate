@@ -330,6 +330,7 @@ episode_reset_if_supervised() {  # [held]
   esac
 }
 
+# shellcheck disable=SC2329 # Invoked by name through fm_agy_repair_budget_reset_when.
 supervision_is_live() {
   fm_supervision_liveness "$STATE" "$GRACE" "$WATCH" "$FM_HOME"
   [ "$FM_SUP_LIVE" = live ]
