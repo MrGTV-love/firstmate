@@ -1950,11 +1950,18 @@ families_for_unmapped_bin() {
 # Plain glob → target triggers live in tests/manifests/families/*.paths;
 # only triggers that need logic or arm order stay as code arms here.
 # Never expands to the complete suite.
-path_rule_is_valid() {
+path_rule_has_row_syntax() {
   local pattern=${1%%$'\t'*} target=${1#*$'\t'}
   [ -n "$pattern" ] && [ "$pattern" != "$1" ] || return 1
   case "$target" in
     ''|*$'\t'*) return 1 ;;
+  esac
+}
+
+path_rule_is_valid() {
+  local target=${1#*$'\t'}
+  path_rule_has_row_syntax "$1" || return 1
+  case "$target" in
     __script__:*) all_repo_tests | grep -Fxq "tests/${target#__script__:}" ;;
     *) list_known_families | grep -Fxq "$target" ;;
   esac
@@ -1975,13 +1982,16 @@ families_for_manifest_paths() {
       case "$path" in
         $pattern)
           matched=1
-          case "$target" in
-            __script__:*)
-              # A row naming a test this checkout lacks selects nothing, as a
-              # code arm's script did; --check-coverage still refuses the row.
-              [ -e "$ROOT/tests/${target#__script__:}" ] || continue
-              ;;
-          esac
+          if path_rule_has_row_syntax "$line"; then
+            case "$target" in
+              __script__:*/*) ;;
+              __script__:*.test.sh)
+                # A row naming a test this checkout lacks selects nothing, as a
+                # code arm's script did; --check-coverage still refuses the row.
+                [ -e "$ROOT/tests/${target#__script__:}" ] || continue
+                ;;
+            esac
+          fi
           path_rule_is_valid "$line" || {
             log "invalid path rule in $f: $line"
             target="__invalid_rule__:$path"
