@@ -91,12 +91,28 @@ printf 'watcher: FAILED - fixture arm failed\n'
 exit 1
 SH
       ;;
+    blocking-actionable)
+      cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
+sleep 6
+printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+touch "$FM_HOME/state/.last-watcher-beat"
+printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
+printf 'stale: fixture-win actionable\n'
+exit 0
+SH
+      ;;
   esac
   chmod +x "$dir/bin/fm-watch-arm.sh"
 }
 
 epoch_outcome() {
   sed -n '1s/^.*outcome=\([a-z][a-z-]*\) .*$/\1/p' "$1/state/.claude-autoarm-epoch" 2>/dev/null || true
+}
+
+epoch_field() {
+  local dir=$1 field=$2
+  sed -n "s/^.*[[:space:]]\{0,1\}$field=\([A-Za-z0-9._-]*\).*\$/\1/p" \
+    "$dir/state/.claude-autoarm-epoch" 2>/dev/null || true
 }
 
 test_stopfailure_close_rewakes_paced_per_cooldown() {
@@ -202,6 +218,50 @@ test_stopfailure_paced_rewake_honors_afk_and_need_after_wait() {
   pass "auto-arm: a paced StopFailure rewake stands down when AFK or a lost need appears during its wait"
 }
 
+test_open_claim_from_an_earlier_session_is_superseded() {
+  local dir a_out b_out b_status c_out c_status a_status count
+  dir=$(make_primary_dir "$TMP_ROOT/earlier-session-claim")
+  : > "$dir/state/task1.meta"
+  write_arm_fixture "$dir" blocking-actionable
+  a_out="$dir/state/a.out"
+  FM_HOME="$dir" "$FAKE_CLAUDE" -c '
+    printf "%s\n" "$$" > "$FM_HOME/state/.lock"
+    fire() { printf "%s\n" "{\"session_id\":\"$2\",\"stop_hook_active\":false}" | "$FM_HOME/bin/fm-claude-stop-autoarm.sh" > "$FM_HOME/state/$1.out" 2>&1; echo $? > "$FM_HOME/state/$1.rc"; }
+    fire a sess-before-fork &
+    a_pid=$!
+    i=0
+    while ! grep -q "outcome=arming" "$FM_HOME/state/.claude-autoarm-epoch" 2>/dev/null || [ ! -e "$FM_HOME/state/arm-ran" ]; do
+      [ "$i" -lt 50 ] || { echo "owner A never published its arming claim" > "$FM_HOME/state/scenario-fail"; exit 1; }
+      sleep 0.1; i=$((i + 1))
+    done
+    fire b sess-before-fork
+    cp "$FM_HOME/state/arm-ran" "$FM_HOME/state/arm-ran.after-b"
+    kill -0 "$a_pid" 2>/dev/null || { echo "owner A finished before the session change could be exercised" > "$FM_HOME/state/scenario-fail"; exit 1; }
+    fire c sess-after-fork
+    wait "$a_pid"
+  '
+  [ ! -e "$dir/state/scenario-fail" ] || fail "$(cat "$dir/state/scenario-fail")"
+  b_status=$(cat "$dir/state/b.rc"); b_out=$(cat "$dir/state/b.out")
+  c_status=$(cat "$dir/state/c.rc"); c_out=$(cat "$dir/state/c.out")
+  a_status=$(cat "$dir/state/a.rc")
+  expect_code 0 "$b_status" "a firing from the claim's own session must still defer to its open claim"
+  [ -z "$b_out" ] || fail "same-session deferring firing produced output: $b_out"
+  count=$(wc -l < "$dir/state/arm-ran.after-b" | tr -d ' ')
+  [ "$count" -eq 1 ] || fail "same-session deferring firing must not arm, saw $count arms"
+  expect_code 2 "$c_status" "a firing from the continued session must take over and translate its own close"
+  assert_contains "$c_out" "firstmate watcher wake" "the continued session's generation must carry the rewake banner"
+  expect_code 0 "$a_status" "the earlier session's owner must exit 0 instead of translating into the abandoned session"
+  [ ! -s "$a_out" ] || fail "the earlier session's owner emitted output after losing its generation: $(cat "$a_out")"
+  [ "$(epoch_field "$dir" epoch)" = 2 ] || fail "expected the continued session's generation on the ledger: $(epoch_field "$dir" epoch)"
+  [ "$(epoch_outcome "$dir")" = rewake ] || fail "the continued session's outcome was overwritten: $(epoch_outcome "$dir")"
+  [ "$(epoch_field "$dir" claude_session)" = sess-after-fork ] \
+    || fail "the rewake entry must name the continued session it wakes: $(sed -n '1p' "$dir/state/.claude-autoarm-epoch")"
+  count=$(wc -l < "$dir/state/arm-ran" | tr -d ' ')
+  [ "$count" -eq 2 ] || fail "expected exactly the earlier owner's and the continued session's arms, saw $count"
+  pass "auto-arm: a claim from an earlier Claude session no longer defers the continued session's firings"
+}
+
 test_stopfailure_close_rewakes_paced_per_cooldown
 test_stopfailure_failure_continuations_are_paced
 test_stopfailure_paced_rewake_honors_afk_and_need_after_wait
+test_open_claim_from_an_earlier_session_is_superseded
