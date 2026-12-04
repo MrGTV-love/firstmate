@@ -1,0 +1,91 @@
+### turnend guard --agy, FM_NON_SUPERVISOR=1, FM_SUPERVISOR=0
+$ FM_NON_SUPERVISOR=1 FM_SUPERVISOR=0 bin/fm-turnend-guard.sh --agy
+before: ./.lock=999999 ;./task1.meta=;
+exit=0 stdout=[{}]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### registered AGY Stop hook wrapper, FM_NON_SUPERVISOR=1
+$ FM_NON_SUPERVISOR=1 bin/fm-turnend-guard-agy.sh
+before: ./.lock=999999 ;./task1.meta=;
+exit=0 stdout=[{}]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### registered AGY SessionStart hook, FM_NON_SUPERVISOR=1
+$ FM_NON_SUPERVISOR=1 bin/fm-sessionstart-agy.sh
+before: ./.lock=999999 ;./task1.meta=;
+exit=0 stdout=[{}]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### cursor stop hook, FM_NON_SUPERVISOR=1
+$ FM_NON_SUPERVISOR=1 bin/fm-turnend-guard-cursor.sh
+before: ./.lock=999999 ;./task1.meta=;
+exit=0 stdout=[]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### claude autoarm, FM_NON_SUPERVISOR=1
+$ FM_NON_SUPERVISOR=1 bin/fm-claude-stop-autoarm.sh
+before: ./.lock=999999 ;./task1.meta=;
+exit=0 stdout=[]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### session lock acquire, FM_NON_SUPERVISOR=1
+$ FM_NON_SUPERVISOR=1 bin/fm-lock.sh
+before: ./.lock=999999 ;./task1.meta=;
+exit=1 stdout=[]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### turnend guard --agy, CLAUDE_BG_SESSION_CREDENTIAL=dummy, FM_SUPERVISOR=0
+$ CLAUDE_BG_SESSION_CREDENTIAL=dummy FM_SUPERVISOR=0 bin/fm-turnend-guard.sh --agy
+before: ./.lock=999999 ;./task1.meta=;
+exit=0 stdout=[{}]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### registered AGY Stop hook wrapper, CLAUDE_BG_SESSION_CREDENTIAL=dummy
+$ CLAUDE_BG_SESSION_CREDENTIAL=dummy bin/fm-turnend-guard-agy.sh
+before: ./.lock=999999 ;./task1.meta=;
+exit=0 stdout=[{}]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### registered AGY SessionStart hook, CLAUDE_BG_SESSION_CREDENTIAL=dummy
+$ CLAUDE_BG_SESSION_CREDENTIAL=dummy bin/fm-sessionstart-agy.sh
+before: ./.lock=999999 ;./task1.meta=;
+exit=0 stdout=[{}]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### cursor stop hook, CLAUDE_BG_SESSION_CREDENTIAL=dummy
+$ CLAUDE_BG_SESSION_CREDENTIAL=dummy bin/fm-turnend-guard-cursor.sh
+before: ./.lock=999999 ;./task1.meta=;
+exit=0 stdout=[]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### claude autoarm, CLAUDE_BG_SESSION_CREDENTIAL=dummy
+$ CLAUDE_BG_SESSION_CREDENTIAL=dummy bin/fm-claude-stop-autoarm.sh
+before: ./.lock=999999 ;./task1.meta=;
+exit=0 stdout=[]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### session lock acquire, CLAUDE_BG_SESSION_CREDENTIAL=dummy
+$ CLAUDE_BG_SESSION_CREDENTIAL=dummy bin/fm-lock.sh
+before: ./.lock=999999 ;./task1.meta=;
+exit=1 stdout=[]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### turnend guard --agy, FM_TASK_ID worker
+$ FM_TASK_ID=t1 bin/fm-turnend-guard.sh --agy
+before: ./.lock=999999 ;./task1.meta=;
+exit=0 stdout=[{}]
+stderr=[]
+after:  ./.lock=999999 ;./task1.meta=;
+### override: FM_SUPERVISOR=1 wins over FM_NON_SUPERVISOR=1
+$ FM_NON_SUPERVISOR=1 FM_SUPERVISOR=1 bin/fm-turnend-guard.sh --agy
+before: ./.lock=999999 ;./task1.meta=;
+exit=0 stdout=[{"decision":"continue","reason":"●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n●  TURN WOULD END BLIND - SUPERVISION IS OFF\n●  1 task(s) in flight, but no live watcher hol]
+stderr=[]
+after:  ./.lock=999999 ;./.turnend-blocks=1 ;./.turnend-blocks.seq=1 ;./guard-events.jsonl={"ts":"2026-12-04T16;./task1.meta=;
+### 4 MiB payload, non-supervisor (writer must not see EPIPE)
+{}
+pipestatus producer,guard=0 0
+### parent busy-state writes (--claude mode, non-supervisor then FM_TASK_ID)
+FM_NON_SUPERVISOR=1 exit=0
+FM_TASK_ID=t1 exit=0
+(no parent writes)

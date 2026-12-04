@@ -1,0 +1,15 @@
+family manifest | merged | missing from published parent | missing from main parent | duplicates
+tests/manifests/families/live-harness-optin.tests | 61 | 0 | 0 | 0
+tests/manifests/families/pr-forge.tests | 52 | 0 | 0 | 0
+tests/manifests/families/pure-contract-unit.tests | 64 | 0 | 0 | 0
+tests/manifests/families/session-bootstrap.tests | 14 | 0 | 0 | 0
+tests/manifests/families/watcher-wake-lock.tests | 41 | 0 | 0 | 0
+
+$ bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=496 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=200 family_parallel_shards=8 family_parallel_jobs=3 serial=246 serial_shards=14 serial_unhinted=18 serial_max_ms=1130011 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+exit=0
+$ bin/fm-test-size-guard.sh
+FM_TEST_SIZE_GUARD ok total=496 max_lines=1000 grandfathered=111
+exit=0
+head=0be1bf857c6fdf552b32a3de4bdd1e294e73cc77
+parents=cb9d709101c555e7ed5eb71ea533a69ff032c464 9c0c338317925b293f2b147a4793b699d4f1a326

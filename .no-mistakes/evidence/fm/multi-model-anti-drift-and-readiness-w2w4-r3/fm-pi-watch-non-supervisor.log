@@ -1,0 +1,3 @@
+ok - Pi branch supervision renders saved outcomes without supervising in a non-supervisor session
+ok - Pi watcher extension stays inert in a non-supervisor session
+ok - Pi turn-end extension starts no session-start transport in a non-supervisor session

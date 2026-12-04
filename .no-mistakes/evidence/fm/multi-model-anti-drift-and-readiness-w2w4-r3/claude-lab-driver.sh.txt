@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# usage: run.sh <label> <lab> <primary> <drv> <evidence> [extra env...]
+label=$1 L=$2 P=$3 D=$4 E=$5; shift 5
+out=$E/claude-$label.txt
+rm -f $D/parent-busy.log
+rm -rf "$L/state"; mkdir -p "$L/state"; : > "$L/state/task1.meta"; : > "$L/state/.main-eligible-rows.held"; echo 999999 > "$L/state/.lock"
+printf 'writer=%s\nstate=%s\nid=sm-1\ngen=g1\n' "$D/writer.sh" "$L/state" > "$P/.fm-busy-stop"
+snap() { (cd "$L/state" && find . -type f | sort | while read -r f; do printf '%s %s [%s]\n' "$f" "$(wc -c <"$f" | tr -d ' ')" "$(head -c 40 "$f" | tr '\n' ' ')"; done); }
+{ echo "# real Claude Code session in disposable primary; env: $*"; echo "## lab state before"; snap; } > $out
+cd "$P"
+env -i HOME="$HOME" USER="$USER" PATH="$PATH" SHELL=/bin/bash TERM=xterm-256color TMPDIR="${TMPDIR:-/tmp}" FM_HOME="$L" "$@" \
+  perl -e 'alarm 150; exec @ARGV' "$HOME/.local/bin/claude" -p 'Reply with exactly the word OK. Do not use any tools.' \
+  --model haiku --setting-sources project --strict-mcp-config --max-turns 4 --output-format stream-json --verbose --include-hook-events </dev/null > $D/$label.jsonl 2> $D/$label.err
+rc=$?
+{ echo "## claude exit: $rc"; echo "## hook responses / result (from stream-json)"
+jq -rc 'if .type=="system" and .subtype=="hook_response" then "hook \(.hook_event) exit=\(.exit_code) stdout_bytes=\(.stdout|length) stdout_head=\((.stdout//"")[0:160]|@json) stderr_head=\((.stderr//"")[0:200]|@json)" elif .type=="result" then "result subtype=\(.subtype) turns=\(.num_turns) result=\(.result|@json)" else empty end' $D/$label.jsonl
+head -c 600 $D/$label.err; echo "## lab state after"; snap; echo "## parent busy-state writes"; cat $D/parent-busy.log 2>/dev/null || echo "(none)"; } >> $out
+echo done > $D/$label.done

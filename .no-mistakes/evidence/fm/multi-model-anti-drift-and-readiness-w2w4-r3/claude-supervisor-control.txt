@@ -1,0 +1,77 @@
+# real Claude Code session in disposable primary; env: 
+## lab state before
+./.lock 7 [999999 ]
+./.main-eligible-rows.held 0 []
+./task1.meta 0 []
+## claude exit: 1
+## hook responses / result (from stream-json)
+hook SessionStart exit=0 stdout_bytes=14107 stdout_head="\n================================================================================\nSESSION START - /Users/charlesabrooker/tmp/fm-lab.gr5IgG\n=====================" stderr_head=""
+hook UserPromptSubmit exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook UserPromptSubmit exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook Stop exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook Stop exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook Stop exit=2 stdout_bytes=0 stdout_head="" stderr_head="firstmate watcher wake - one supervision event needs a handling turn now.\ncheck: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)\nRun bin/fm-wake-drain.sh first, handle th"
+hook PreToolUse exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook Stop exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook Stop exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook Stop exit=2 stdout_bytes=0 stdout_head="" stderr_head="firstmate watcher wake - one supervision event needs a handling turn now.\ncheck: rearm-resurface\nRun bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through com"
+hook Stop exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook Stop exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook Stop exit=2 stdout_bytes=0 stdout_head="" stderr_head="firstmate watcher wake - one supervision event needs a handling turn now.\ncheck: rearm-resurface\nRun bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through com"
+result subtype=error_max_turns turns=5 result=null
+## lab state after
+./.claude-autoarm-epoch 227 [epoch=3 owner_pid=98021 outcome=rewake u]
+./.guard-pass-checked 1 [ ]
+./.guard-watcher-stale-banner 13 [stale-beacon ]
+./.heartbeat-streak 2 [0 ]
+./.home-input.json 2581 [{   "schema": "fm-fleet-home-input.v1", ]
+./.host-mirror.jsonl 1994 [{"seq":1,"epoch":1796402921,"key":"28932]
+./.idle-reap-next 11 [1796403824 ]
+./.inactive-outcome-reconcile 25 [epoch=1796402918 cursor= ]
+./.last-check 0 []
+./.last-heartbeat 0 []
+./.last-watcher-beat 0 []
+./.lavish-auto-retire-next 11 [1796403824 ]
+./.lock 6 [28932 ]
+./.lock-monitor.hold.i1GObV 131 [/Users/charlesabrooker/tmp/fm-lab.gr5IgG]
+./.lock-session 37 [bb041d81-af7b-453b-b56a-1c94cca0f61f ]
+./.main-eligible-rows.held 0 []
+./.memory-alarmed 13 [uncalibrated ]
+./.memory-calibration.json 2979 [{"schema": "fm-memory-calibration.v1", "]
+./.memory-health-next 11 [1796403224 ]
+./.open-loops-resurfaced 11 [1796402940 ]
+./.open-loops-started 0 []
+./.open-loops-surfaced 15 [2743258600-196 ]
+./.open-loops.lock 0 []
+./.secondmate-liveness-tick 0 []
+./.seen-memory-health 2 [1 ]
+./.session-start-agents-baseline 78 [28932 sha256:6d61140a2b8ccbd7ade7062e2b5]
+./.session-start-complete 6 [28932 ]
+./.startup-network.report 0 []
+./.startup-network.status 162 [state=done pid=35315 started=1796402917 ]
+./.startup-network.timings 211 [v1	phase	gh-auth	917	322	 v1	phase	secon]
+./.supervision-host-left 101 [4755	Fri Dec  4 10:49:24 2026     bash /]
+./.supervision-host.log 465 [1796402922	start	gen=host-45904-17964029]
+./.trace-context-effective 10 [28932 off ]
+./.typesafe-health-next 11 [1796403524 ]
+./.wake-queue 480 [1796402924	1	check	memory-health-uncalib]
+./.wake-queue.seq 2 [2 ]
+./.watch-arm-output.D3HQij 0 []
+./.watch-arm-output.D3HQij.progress 440 [{"pid": 5011, "identity": ["Fri", "Dec",]
+./.watch-cycle-exits.log 1962 [arm_pid=47148	watcher_pid=47556	origin=s]
+./.watch-deliveries.log 834 [47556	Fri Dec  4 10:48:43 2026     bash ]
+./.watch.lock.owner.2rhJGi/fm-home 41 [/Users/charlesabrooker/tmp/fm-lab.gr5IgG]
+./.watch.lock.owner.2rhJGi/monitor-record 73 [/Users/charlesabrooker/tmp/fm-lab.gr5IgG]
+./.watch.lock.owner.2rhJGi/pid 5 [5011 ]
+./.watch.lock.owner.2rhJGi/pid-identity 92 [Fri Dec  4 10:49:24 2026     bash /Users]
+./.watch.lock.owner.2rhJGi/watcher-path 58 [/Users/charlesabrooker/tmp/fm-prim.QU2HX]
+./.watcher-down 41 [announced:downtime:178.1796402960.ZDIi3E]
+./guard-events.jsonl 1867 [{"ts":"2026-12-04T16:48:40Z","guard":"ga]
+./home-summary.json 1340 [{   "schema": "fm-secondmate-home-summar]
+./memory-readings.jsonl 4268 [{"schema": "fm-memory-reading.v1", "chec]
+./open-loops.json 555 [{"schema": "fm-open-loops.v1", "generate]
+./task1.meta 0 []
+## parent busy-state writes
+apply /Users/charlesabrooker/tmp/fm-lab.gr5IgG/state sm-1 idle --gen g1 --source claude-hook --event stop
+apply /Users/charlesabrooker/tmp/fm-lab.gr5IgG/state sm-1 idle --gen g1 --source claude-hook --event stop
+apply /Users/charlesabrooker/tmp/fm-lab.gr5IgG/state sm-1 idle --gen g1 --source claude-hook --event stop

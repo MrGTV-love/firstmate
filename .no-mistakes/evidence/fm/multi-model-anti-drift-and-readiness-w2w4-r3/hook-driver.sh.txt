@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+P=$1; S=$2
+printf 'writer=%s\nstate=%s\nid=sm-1\ngen=g1\n' "$3/writer.sh" "$S/state" > "$P/.fm-busy-stop"; rm -f "$3/parent-busy.log"
+reset() { rm -rf "$S/state"; mkdir -p "$S/state"; : > "$S/state/task1.meta"; echo 999999 > "$S/state/.lock"; }
+snap() { (cd "$S/state" && find . -type f | sort | while read -r f; do printf '%s=%s;' "$f" "$(head -c 20 "$f" | tr '\n' ' ')"; done); echo; }
+run() { # label env... -- cmd...
+  local label=$1; shift; local e=(); while [ "$1" != -- ]; do e+=("$1"); shift; done; shift
+  reset; echo "### $label"; echo "\$ ${e[*]} $*"; echo "before: $(snap)"
+  out=$(cd "$P" && printf '%s\n' '{"session_id":"isolated-check","executionNum":1,"terminationReason":"NO_TOOL_CALL"}' | env -i HOME="$S" PATH="$PATH" FM_HOME="$S" ${e[@]+"${e[@]}"} perl -e 'alarm 40; exec @ARGV' "$@" 2>"$3.err" ); rc=$?
+  echo "exit=$rc stdout=[${out:0:200}]"; echo "stderr=[$(head -c 200 "$3.err" 2>/dev/null)]"; echo "after:  $(snap)"; }
+err=$3
+for m in FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=dummy; do
+  run "turnend guard --agy, $m, FM_SUPERVISOR=0" $m FM_SUPERVISOR=0 -- bin/fm-turnend-guard.sh --agy
+  run "registered AGY Stop hook wrapper, $m" $m -- bin/fm-turnend-guard-agy.sh
+  run "registered AGY SessionStart hook, $m" $m -- bin/fm-sessionstart-agy.sh
+  run "cursor stop hook, $m" $m -- bin/fm-turnend-guard-cursor.sh
+  run "claude autoarm, $m" $m -- bin/fm-claude-stop-autoarm.sh
+  run "session lock acquire, $m" $m -- bin/fm-lock.sh
+done
+run "turnend guard --agy, FM_TASK_ID worker" FM_TASK_ID=t1 -- bin/fm-turnend-guard.sh --agy
+run "override: FM_SUPERVISOR=1 wins over FM_NON_SUPERVISOR=1" FM_NON_SUPERVISOR=1 FM_SUPERVISOR=1 -- bin/fm-turnend-guard.sh --agy
+echo "### 4 MiB payload, non-supervisor (writer must not see EPIPE)"
+reset; (head -c 4194304 /dev/zero | tr '\0' a) | env -i PATH="$PATH" FM_HOME="$S" FM_NON_SUPERVISOR=1 "$P/bin/fm-turnend-guard.sh" --agy; echo "pipestatus producer,guard=${PIPESTATUS[*]}"
+echo "### parent busy-state writes (--claude mode, non-supervisor then FM_TASK_ID)"
+rm -f "$err/parent-busy.log"; for m in FM_NON_SUPERVISOR=1 FM_TASK_ID=t1; do reset; echo '{}' | env -i PATH="$PATH" FM_HOME="$S" $m "$P/bin/fm-turnend-guard.sh" --claude; echo "$m exit=$?"; done; cat "$err/parent-busy.log" 2>/dev/null || echo "(no parent writes)"

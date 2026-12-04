@@ -1,0 +1,8 @@
+ok - fm-review-record: a FAIL follows its pipeline authors across a family reclassification without being dropped
+ok - fm-review-record: a FAIL's unlocated unknown author never takes absent-author relief
+ok - fm-review-record: a FAIL stays on the group it read while its model remains there
+ok - fm-review-record: a FAIL keeps every author it recorded owed
+ok - fm-review-record: a named declaration beside all covers its own group
+ok - fm-review-record: a FAIL's placeholder author is never satisfied by a provider-only group
+ok - fm-review-record: zai/glm-5.4 classifies as zhipu, blocks self-review, and rejects foreign-family or non-ASCII Zhipu IDs as unknown
+ok - fm-review-record: zai/z-ai/zhipu/zhipuai provider resolution credits valid GLM runs and bounds foreign/malformed IDs

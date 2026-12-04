@@ -1,0 +1,2 @@
+ok - .omp turn-end guard: a non-supervisor session publishes no home state and gets no digest
+ok - .omp watch: a non-supervisor secondmate publishes its task-session proof without arming

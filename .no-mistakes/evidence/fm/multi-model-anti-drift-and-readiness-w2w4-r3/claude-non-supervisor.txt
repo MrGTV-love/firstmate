@@ -1,0 +1,20 @@
+# real Claude Code session in disposable primary; env: FM_NON_SUPERVISOR=1
+## lab state before
+./.lock 7 [999999 ]
+./.main-eligible-rows.held 0 []
+./task1.meta 0 []
+## claude exit: 0
+## hook responses / result (from stream-json)
+hook SessionStart exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook UserPromptSubmit exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook UserPromptSubmit exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook Stop exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook Stop exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+hook Stop exit=0 stdout_bytes=0 stdout_head="" stderr_head=""
+result subtype=success turns=1 result="OK"
+## lab state after
+./.lock 7 [999999 ]
+./.main-eligible-rows.held 0 []
+./task1.meta 0 []
+## parent busy-state writes
+(none)
