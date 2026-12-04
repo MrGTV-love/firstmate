@@ -56,7 +56,8 @@ On the typed plane, `fm-send.sh` verifies composer clearance through the fleet-w
 The composer read is one bounded tail of the live terminal and never pages backward into scrollback, so a stale startup banner cannot compete with the bottom-anchored composer.
 Shared composer and plain-capture safety limits are owned by [Composer and injection safety](herdr-backend.md#composer-and-injection-safety).
 The watcher has no native Orca busy signal, so each harness adapter's semantic lifecycle supplies worker state.
-Grok alone retains its isolated rendered-tail fallback.
+Grok retains its isolated rendered-tail fallback.
+AGY's readiness gate and busy reads use Orca's rendered screen rather than its output stream; [`verification/agy.md`](verification/agy.md) "Orca startup and busy reads" owns the evidence.
 
 Cleanup keeps all shared Firstmate safety checks.
 A non-forced scout still requires its report and completed decision inventory.

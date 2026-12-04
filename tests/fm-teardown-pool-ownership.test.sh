@@ -145,12 +145,12 @@ SH
     cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
 case "\$*" in *'#{pane_pid}'*) cat "$case_dir/pane-rows" ;; esac
-case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -d'|' -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 case "\${1:-}" in kill-*) printf '%s\n' "\$*" >> "$case_dir/endpoint-close.log" ;; esac
 exit 0
 SH
     chmod +x "$case_dir/fakebin/treehouse" "$case_dir/fakebin/tmux"
-    printf 'fm-task-x1\t%%1\t%s\n' "$$" > "$case_dir/pane-rows"
+    printf 'fm-task-x1|%%1|%s\n' "$$" > "$case_dir/pane-rows"
     out="$case_dir/fixture.pids"
     claims="$case_dir/claims"
     mkdir -p "$claims"
@@ -250,7 +250,7 @@ SH
       read -r kid holder < "$out" || fail "forced-group: the child pane's processes did not start"
       teardown_fixture_track "$kid" KILL
       teardown_fixture_track "$holder" KILL
-      printf 'fm-child-a\t%%5\t%s\n' "$pane" >> "$case_dir/pane-rows"
+      printf 'fm-child-a|%%5|%s\n' "$pane" >> "$case_dir/pane-rows"
       sleep 0.3
       [ "$("$REAL_PS_FOR_TEST" -o pgid= -p "$holder" | tr -d ' ')" = "$pane" ] \
         || fail "forced-group: the holder does not share the child pane's group"
@@ -308,7 +308,7 @@ PY
   cat > "$tmp/fakebin/tmux" <<SH
 #!/usr/bin/env bash
 case "\$*" in *'#{pane_pid}'*) cat "$tmp/pane-rows" ;; esac
-case "\${1:-}" in list-windows) { cut -f1 "$tmp/pane-rows"; cat "$tmp/extra-windows" 2>/dev/null; } | sort -u ;; esac
+case "\${1:-}" in list-windows) { cut -d'|' -f1 "$tmp/pane-rows"; cat "$tmp/extra-windows" 2>/dev/null; } | sort -u ;; esac
 exit 0
 SH
   chmod +x "$tmp/fakebin/tmux"
@@ -321,10 +321,10 @@ SH
       'kind=secondmate' 'mode=local-only' "home=$tmp/$shape/child-sm-home"
     rm -f "$tmp/extra-windows"
     case "$shape" in
-      two-panes) printf 'fm-child-sm\t%%5\t%s\nfm-child-sm\t%%6\t%s\n' "$$" "$$" > "$tmp/pane-rows" ;;
+      two-panes) printf 'fm-child-sm|%%5|%s\nfm-child-sm|%%6|%s\n' "$$" "$$" > "$tmp/pane-rows" ;;
       # The window is listed but no pane row names it, so it cannot be read.
       unreadable) : > "$tmp/pane-rows"; printf 'fm-child-sm\n' > "$tmp/extra-windows" ;;
-      one-pane) printf 'fm-child-sm\t%%5\t%s\n' "$$" > "$tmp/pane-rows" ;;
+      one-pane) printf 'fm-child-sm|%%5|%s\n' "$$" > "$tmp/pane-rows" ;;
     esac
     [ ! -e "$tmp/$shape/child-sm-home" ] || fail "homeless-child-$shape: the child home exists"
     rc=0
@@ -379,7 +379,7 @@ test_forced_holders_preflight_follows_the_child_copy_route() {
     cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
 case "\$*" in *'#{pane_pid}'*) cat "$case_dir/pane-rows" ;; esac
-case "\${1:-}" in list-windows) cut -f1 "$case_dir/pane-rows" | sort -u ;; esac
+case "\${1:-}" in list-windows) cut -d'|' -f1 "$case_dir/pane-rows" | sort -u ;; esac
 case "\${1:-}" in kill-*) printf '%s\n' "\$*" >> "$case_dir/endpoint-close.log" ;; esac
 exit 0
 SH
@@ -390,7 +390,7 @@ printf '%s\n' "\$*" >> "$case_dir/treehouse.log"
 exit 0
 SH
     chmod +x "$case_dir/fakebin/tmux" "$case_dir/fakebin/treehouse"
-    printf 'fm-task-x1\t%%1\t%s\n' "$$" > "$case_dir/pane-rows"
+    printf 'fm-task-x1|%%1|%s\n' "$$" > "$case_dir/pane-rows"
     out="$case_dir/holder.pid"
     # shellcheck disable=SC2016 # perl, not the shell, expands these variables.
     perl -MPOSIX -e '
@@ -513,12 +513,12 @@ SH
     cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
 case "\$*" in *'#{pane_pid}'*) cat "$case_dir/pane-rows" ;; esac
-case "\${1:-}" in list-windows) cut -f1 "$case_dir/pane-rows" | sort -u ;; esac
+case "\${1:-}" in list-windows) cut -d'|' -f1 "$case_dir/pane-rows" | sort -u ;; esac
 case "\${1:-}" in kill-*) printf '%s\n' "\$*" >> "$case_dir/endpoint-close.log" ;; esac
 exit 0
 SH
     chmod +x "$case_dir/fakebin/treehouse" "$case_dir/fakebin/tmux"
-    printf 'fm-task-x1\t%%1\t%s\n' "$$" > "$case_dir/pane-rows"
+    printf 'fm-task-x1|%%1|%s\n' "$$" > "$case_dir/pane-rows"
     claims="$case_dir/claims"
     mkdir -p "$claims" "$home/state/procevent"
     out="$case_dir/fixture.pids"
@@ -609,12 +609,12 @@ SH
   cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
 case "\$*" in *'#{pane_pid}'*) cat "$case_dir/pane-rows" ;; esac
-case "\${1:-}" in list-windows) cut -f1 "$case_dir/pane-rows" | sort -u ;; esac
+case "\${1:-}" in list-windows) cut -d'|' -f1 "$case_dir/pane-rows" | sort -u ;; esac
 case "\${1:-}" in kill-*) printf '%s\n' "\$*" >> "$case_dir/endpoint-close.log" ;; esac
 exit 0
 SH
   chmod +x "$case_dir/fakebin/treehouse" "$case_dir/fakebin/tmux"
-  printf 'fm-task-x1\t%%1\t%s\n' "$$" > "$case_dir/pane-rows"
+  printf 'fm-task-x1|%%1|%s\n' "$$" > "$case_dir/pane-rows"
   claims="$case_dir/claims"
   mkdir -p "$claims"
   stub="$case_dir/source-stub.sh"
