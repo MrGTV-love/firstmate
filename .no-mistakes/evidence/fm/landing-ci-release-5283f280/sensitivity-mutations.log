@@ -1,0 +1,8 @@
+##### mutation: drop PR-number binding
+not ok - other-pr must not land an unproven tree: expected exit 1, got 0
+##### mutation: drop base-branch binding
+not ok - other-base must not land an unproven tree: expected exit 1, got 0
+##### mutation: drop workflow from series key
+not ok - other-workflow must not land an unproven tree: expected exit 1, got 0
+##### mutation: allow any newest artifact-bearing job to replace (no success requirement)
+not ok - skipped-replacement must not land an unproven tree: expected exit 1, got 0

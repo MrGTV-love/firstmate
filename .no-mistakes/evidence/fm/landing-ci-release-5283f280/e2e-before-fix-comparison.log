@@ -1,0 +1,59 @@
+########## selector from base tree
+=== 1. same-head recovery
+--- old CI only, base moved on a disjoint file (expect refusal + reopen-once guidance)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  forge merge calls: 0
+--- after fresh same-head CI succeeds on the new base (expect exactly one merge of original head)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  forge merge calls: 0
+=== 2. fresh same job concluded skipped
+--- new job skipped, rollup still green (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  forge merge calls: 0
+=== 2. fresh same job concluded neutral
+--- new job neutral, rollup still green (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  forge merge calls: 0
+=== 2. fresh same job concluded failure
+--- new job failure, rollup still green (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  forge merge calls: 0
+=== 3. base moves again before the final read
+--- tip advances between verify and final read (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  forge merge calls: 0
+=== 4. fresh run has no tested-tree artifact (unavailable proof)
+--- older run's matching receipt must not substitute (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  forge merge calls: 0
+########## selector from reviewed tree
+=== 1. same-head recovery
+--- old CI only, base moved on a disjoint file (expect refusal + reopen-once guidance)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  forge merge calls: 0
+--- after fresh same-head CI succeeds on the new base (expect exactly one merge of original head)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 0
+  forge merge calls: 1
+    gh pr merge 188 --repo example/repo --match-head-commit 1ba1db43f55352f3dc5779ccde9b2966aca3737a --squash
+=== 2. fresh same job concluded skipped
+--- new job skipped, rollup still green (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 0
+  forge merge calls: 1
+    gh pr merge 188 --repo example/repo --match-head-commit 795f3a3bade453a4419329256e5474edd79cbf4f --squash
+=== 2. fresh same job concluded neutral
+--- new job neutral, rollup still green (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 0
+  forge merge calls: 1
+    gh pr merge 188 --repo example/repo --match-head-commit 235bf42f59b4df1088cc9c55fd51f2025f4084db --squash
+=== 2. fresh same job concluded failure
+--- new job failure, rollup still green (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  forge merge calls: 0
+=== 3. base moves again before the final read
+--- tip advances between verify and final read (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  forge merge calls: 0
+=== 4. fresh run has no tested-tree artifact (unavailable proof)
+--- older run's matching receipt must not substitute (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  forge merge calls: 0

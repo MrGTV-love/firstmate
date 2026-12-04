@@ -1,0 +1,35 @@
+== new verifier, PR 463, tip=recorded base
+exit=0 stdout=c0c52d6a1a07327198dbf2239a6d0028339ac3f3
+artifact reads for runs: 46412660298 46413605084 
+gh calls: 49
+== offline reuse, same PR/base (expect exit 0, no gh calls)
+exit=0 stdout=c0c52d6a1a07327198dbf2239a6d0028339ac3f3
+artifact reads for runs: 
+gh calls: 0
+== offline reuse by another PR (expect exit 1)
+exit=1 stdout=
+stderr: note: tested-tree records unavailable (no tested-tree records were verified for this PR and base at head ca08aa8f76a669c59e75749666a4cee3f0649092); the ancestry rule applies
+artifact reads for runs: 
+gh calls: 0
+== offline reuse for another base (expect exit 1)
+exit=1 stdout=
+stderr: note: tested-tree records unavailable (no tested-tree records were verified for this PR and base at head ca08aa8f76a669c59e75749666a4cee3f0649092); the ancestry rule applies
+artifact reads for runs: 
+gh calls: 0
+== new verifier, PR 463, tip=live main 49337c4ea421ea342fc0d433fbe6f9024d1a8983
+exit=1 stdout=
+stderr: note: tested-tree records unavailable (tip 49337c4ea421ea342fc0d433fbe6f9024d1a8983 and head ca08aa8f76a669c59e75749666a4cee3f0649092 do not merge); the ancestry rule applies
+artifact reads for runs: 
+gh calls: 1
+== new verifier, same head claimed for wrong PR 464 (no supersession: all runs must be read)
+exit=0 stdout=c0c52d6a1a07327198dbf2239a6d0028339ac3f3
+artifact reads for runs: 46412660291 46412660298 46412752254 46413605084 
+gh calls: 51
+== base-commit verifier, same inputs, for comparison
+exit=0 stdout=c0c52d6a1a07327198dbf2239a6d0028339ac3f3
+artifact reads for runs: 46412660291 46412660298 46412752254 46413605084 
+gh calls: 51
+== new verifier, PR 562 published head against live main
+exit=2 stdout=
+artifact reads for runs: 47389329152 47389329244 
+gh calls: 43

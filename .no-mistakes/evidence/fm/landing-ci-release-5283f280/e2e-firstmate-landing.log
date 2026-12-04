@@ -1,0 +1,69 @@
+=== 1. same-head recovery
+--- old CI only, base moved on a disjoint file (expect refusal + reopen-once guidance)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  stderr: <repo>/bin/fm-pr-check.sh: line 170: <case>/wt/bin/fm-guard.sh: No such file or directory
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - head f1a8dca96955172ae099dad48b4a1bffb846e482 lacks the current tip 68136b5688c487d82a003b913a104d5de974b944 of base branch main (2 commits behind): it was built on main at dbd0192bed404875284279de5e62eef73a2f6bb0, so no check ran on the tree this merge would land
+  stderr: Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: <repo>/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  stderr: If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+  forge merge calls: 0
+  head before=f1a8dca96955172ae099dad48b4a1bffb846e482 after=f1a8dca96955172ae099dad48b4a1bffb846e482
+--- after fresh same-head CI succeeds on the new base (expect exactly one merge of original head)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 0
+  stderr: <repo>/bin/fm-pr-check.sh: line 170: <case>/wt/bin/fm-guard.sh: No such file or directory
+  stderr: verified: https://github.com/example/repo/pull/188 at head f1a8dca96955172ae099dad48b4a1bffb846e482 lands tested tree e963c664089fff0adaedf9b75a7e5585becd877f on current main tip 68136b5688c487d82a003b913a104d5de974b944
+  stderr: review: PASS
+  forge merge calls: 1
+    gh pr merge 188 --repo example/repo --match-head-commit f1a8dca96955172ae099dad48b4a1bffb846e482 --squash
+  head before=f1a8dca96955172ae099dad48b4a1bffb846e482 after=f1a8dca96955172ae099dad48b4a1bffb846e482
+=== 2. fresh same job concluded skipped
+--- new job skipped, rollup still green (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  stderr: <repo>/bin/fm-pr-check.sh: line 170: <case>/wt/bin/fm-guard.sh: No such file or directory
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - head f57e69d44af6280d04103ea83bd8db9cede40cd3 lacks the current tip cb559a30f8dd5f8ba8a793f6a0d9f6b24d42c14e of base branch main (2 commits behind): it was built on main at bd85db096887e5aaaa3477e0cf8b830e8d12ff89, so no check ran on the tree this merge would land
+  stderr: Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: <repo>/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  stderr: If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+  forge merge calls: 0
+  head before=f57e69d44af6280d04103ea83bd8db9cede40cd3 after=f57e69d44af6280d04103ea83bd8db9cede40cd3
+=== 2. fresh same job concluded neutral
+--- new job neutral, rollup still green (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  stderr: <repo>/bin/fm-pr-check.sh: line 170: <case>/wt/bin/fm-guard.sh: No such file or directory
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - head 197bf2c5eedc788a23c1548b31d5f840139a70c4 lacks the current tip 3a08c344503481b38563464af34eafac3a8dcbf3 of base branch main (2 commits behind): it was built on main at 650306a140aafc94fc15936ddb674498c98b3749, so no check ran on the tree this merge would land
+  stderr: Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: <repo>/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  stderr: If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+  forge merge calls: 0
+  head before=197bf2c5eedc788a23c1548b31d5f840139a70c4 after=197bf2c5eedc788a23c1548b31d5f840139a70c4
+=== 2. fresh same job concluded failure
+--- new job failure, rollup still green (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  stderr: <repo>/bin/fm-pr-check.sh: line 170: <case>/wt/bin/fm-guard.sh: No such file or directory
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - head e68094f06145f279d4449b19ee15d8e8c337d960 lacks the current tip 20bcf4cd7f00002b57180048fc282d05826d5d56 of base branch main (2 commits behind): it was built on main at 4d21e1c5d7f4219883587c0559f2255277157f9c, so no check ran on the tree this merge would land
+  stderr: Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: <repo>/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  stderr: If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+  forge merge calls: 0
+  head before=e68094f06145f279d4449b19ee15d8e8c337d960 after=e68094f06145f279d4449b19ee15d8e8c337d960
+=== 3. base moves again before the final read
+--- tip advances between verify and final read (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  stderr: <repo>/bin/fm-pr-check.sh: line 170: <case>/wt/bin/fm-guard.sh: No such file or directory
+  stderr: verified: https://github.com/example/repo/pull/188 at head 9ee60057016d365e393f9f2124847e988d444a5b lands tested tree e963c664089fff0adaedf9b75a7e5585becd877f on current main tip fee7b9320bc3d7a1ddd58415a4e8aabc87d7a0b0
+  stderr: review: PASS
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188: base branch main is at 9022949e288ee85922add552d209f4032121457c, and the tree head 9ee60057016d365e393f9f2124847e988d444a5b would land there is not proven to be tested tree e963c664089fff0adaedf9b75a7e5585becd877f, verified on tip fee7b9320bc3d7a1ddd58415a4e8aabc87d7a0b0, so the tree this merge would land is not the one verified
+  stderr: Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: <repo>/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  stderr: If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+  forge merge calls: 0
+  head before=9ee60057016d365e393f9f2124847e988d444a5b after=9ee60057016d365e393f9f2124847e988d444a5b
+=== 4. fresh run has no tested-tree artifact (unavailable proof)
+--- older run's matching receipt must not substitute (expect refusal, no merge)
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188   -> exit 1
+  stderr: <repo>/bin/fm-pr-check.sh: line 170: <case>/wt/bin/fm-guard.sh: No such file or directory
+  stderr: note: tested-tree records unavailable (run 13 attempt 1 has no single tested-tree record); the ancestry rule applies
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - head 740fdc2f9c706eaea377117104081296980e0f75 lacks the current tip eaeae5ff5fc7e92389c24d49621bd189a41af5e3 of base branch main (2 commits behind): it was built on main at c97a9bcab9672927f7b540c7e70aeec597f15df7, so no check ran on the tree this merge would land
+  stderr: Update the branch so its head contains main at eaeae5ff5fc7e92389c24d49621bd189a41af5e3 (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree; no waiver applies. When the new checks pass, re-run this merge: <repo>/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  forge merge calls: 0
+  head before=740fdc2f9c706eaea377117104081296980e0f75 after=740fdc2f9c706eaea377117104081296980e0f75

@@ -1,0 +1,49 @@
+ok - same-head integration refresh: refreshed
+ok - same-head integration refresh: attempt-order
+ok - same-head integration refresh: missing
+ok - same-head integration refresh: expired
+ok - same-head integration refresh: malformed
+ok - same-head integration refresh: wrong-tree
+ok - same-head integration refresh: other-workflow
+ok - same-head integration refresh: other-pr
+ok - same-head integration refresh: other-base
+ok - same-head integration refresh: no-order
+ok - same-head integration refresh: malformed-order
+ok - same-head integration refresh: missing-attempt
+ok - same-head integration refresh: wrong-attempt
+ok - same-head integration refresh: tied
+ok - same-head integration refresh: uncovered
+ok - same-head integration refresh: foreign-artifact
+ok - same-head integration refresh: foreign-artifact-head
+ok - same-head integration refresh: foreign-head
+ok - same-head integration refresh: red
+ok - same-head integration refresh: pending
+ok - same-head integration refresh: skipped-replacement
+ok - same-head integration refresh: neutral-replacement
+ok - same-head integration refresh: failed-replacement
+ok - same-head integration refresh: pending-replacement
+ok - same-head integration refresh: inactive-with-success
+ok - same-head integration refresh: inactive-without-success
+ok - same-head integration refresh: moves-again
+ok - the tested-tree offline cache cannot cross PR or base branch
+ok - last tip read recomputes and accepts a still-identical tested tree
+ok - tested-tree disjoint refuses without weakening ancestry fallback
+ok - tested-tree forged refuses without weakening ancestry fallback
+ok - tested-tree missing refuses without weakening ancestry fallback
+ok - tested-tree unreadable refuses without weakening ancestry fallback
+ok - tested-tree expired refuses without weakening ancestry fallback
+ok - tested-tree rebase refuses without weakening ancestry fallback
+ok - tested-tree moving-tip refuses without weakening ancestry fallback
+ok - tested-tree partial-record refuses without weakening ancestry fallback
+ok - tested-tree foreign-head refuses without weakening ancestry fallback
+ok - tested-tree old-attempt refuses without weakening ancestry fallback
+ok - tested-tree unrecorded-check refuses without weakening ancestry fallback
+ok - reverted ancestor refuses by tree comparison even when head contains live tip
+ok - stacked train --squash accepts identical tested landing tree without a new head
+ok - stacked train --merge accepts identical tested landing tree without a new head
+ok - tested-tree records match the repository case-insensitively
+ok - tested-tree non-Actions check run same-head
+ok - tested-tree non-Actions check run other-head
+ok - tested-tree non-Actions check run only-non-actions
+ok - a kept tested-tree verdict is reused only for the same check runs
+ok - tested-tree records are not read when a definite refusal already fails the attempt
