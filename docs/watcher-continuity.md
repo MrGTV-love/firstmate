@@ -350,7 +350,7 @@ A foreground checkpoint can therefore close with the named row as its reason whi
 
 An ordinary watcher close attempts to publish downtime, and every durable queue append publishes it.
 A watcher closing after it successfully resurfaced recovery preserves the existing marker instead, whether it discovered recovery at startup or during a poll.
-With recovery pending, a delivered named queue presentation counts as resurfacing it, the same as the generic recovery wake.
+Every delivered queue presentation, named or generic, counts as resurfacing recovery, including one for an episode a queue append opened after the watcher armed.
 An acknowledgement completed after output but before EXIT cleanup remains retired; cleanup does not mint a replacement episode for that already-delivered recovery.
 If EXIT cleanup cannot acquire the downtime-marker lock within its bound, it retains the stale singleton for the next arm to publish the missing downtime before clearing that lock (see [Grace, beacon, and stop signals](#grace-beacon-and-stop-signals)).
 A downtime republication of a pending episode reuses its generation.

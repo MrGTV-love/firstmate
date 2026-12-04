@@ -9,6 +9,8 @@ set -u
 WATCH="$ROOT/bin/fm-watch.sh"
 TMP_ROOT=$(fm_test_tmproot fm-watch-recovery-loop)
 export NODE_NO_WARNINGS=1
+count_watch_polls
+export -f sleep
 
 install_pi_watch_extension_fixture() {
   local repo=$1
@@ -446,8 +448,10 @@ test_recovery_wake_names_result_and_alarm() {
 
 # T9: a recovery presentation that is drained and acknowledged after its output
 # but before the watcher's cleanup stays retired. An `rm` shim runs that drain at
-# the watcher's first queue-lock release after the wake line is printed.
-assert_named_recovery_ack_stays_retired() {  # <case> <queue-key> <prelude-step>
+# the watcher's first queue-lock release after the wake line is printed. A `live`
+# case queues the row only once the watcher, armed with nothing to recover, is
+# already polling.
+assert_named_recovery_ack_stays_retired() {  # <case> <queue-key> <prelude-step|live>
   local name=$1 key=$2 step=$3
   local dir home state fakebin out child rc=0 real_rm
   dir=$(make_case "$name")
@@ -457,9 +461,11 @@ assert_named_recovery_ack_stays_retired() {  # <case> <queue-key> <prelude-step>
   out="$dir/watch.out"
   mkdir -p "$home/data"
   printf '9999999999\n' > "$state/.memory-health-next"
-  append_wake "$state" check "$key" "check: $key fixture" || fail "could not queue the fixture row"
-  printf 'pending:downtime:named-ack.fixture\n' > "$state/.watcher-down"
-  printf '%s\n' "$step" > "$state/.prelude-progress"
+  if [ "$step" != live ]; then
+    append_wake "$state" check "$key" "check: $key fixture" || fail "could not queue the fixture row"
+    printf 'pending:downtime:named-ack.fixture\n' > "$state/.watcher-down"
+    printf '%s\n' "$step" > "$state/.prelude-progress"
+  fi
   real_rm=$(command -v rm)
   cat > "$fakebin/rm" <<SH
 #!/usr/bin/env bash
@@ -483,6 +489,13 @@ SH
     FM_TYPESAFE_HEALTH_INTERVAL=0 \
     "$WATCH" > "$out" 2>&1 &
   child=$!
+  if [ "$step" = live ]; then
+    fm_test_wait_until --while-alive "$child" --cycles 5 "$(watch_polls_file "$state" "$child")" \
+      -- test -s "$(watch_polls_file "$state" "$child")" \
+      || { kill -TERM "$child" 2>/dev/null || true; fail "the watcher never reached its poll loop: $(cat "$out")"; }
+    [ ! -s "$out" ] || fail "the watcher woke before anything was queued: $(cat "$out")"
+    append_wake "$state" check "$key" "check: $key fixture" || fail "could not queue the live row"
+  fi
   wait_for_exit "$child" 150 || fail "the watcher did not present the queued row: $(cat "$out")"
   wait "$child" || rc=$?
   [ "$rc" -eq 0 ] || fail "the presenting watcher stopped with an error: $(cat "$out")"
@@ -509,6 +522,16 @@ test_recovery_step_presentation_keeps_its_acknowledgement() {
   pass "an acknowledged recovery-step presentation stays retired"
 }
 
+test_live_memory_presentation_keeps_its_acknowledgement() {
+  assert_named_recovery_ack_stays_retired ack-live-memory memory-health:early live
+  pass "an acknowledged memory presentation queued after arming stays retired"
+}
+
+test_live_procevent_presentation_keeps_its_acknowledgement() {
+  assert_named_recovery_ack_stays_retired ack-live-procevent procevent:demo:1 live
+  pass "an acknowledged process-event presentation queued after arming stays retired"
+}
+
 test_handling_successor_does_not_go_blind
 test_unacknowledged_recovery_is_announced_once_per_generation
 test_recovery_step_presents_a_queued_result_first
@@ -520,3 +543,5 @@ test_recovery_wake_names_result_and_alarm
 test_poll_loop_memory_presentation_keeps_its_acknowledgement
 test_procevent_step_presentation_keeps_its_acknowledgement
 test_recovery_step_presentation_keeps_its_acknowledgement
+test_live_memory_presentation_keeps_its_acknowledgement
+test_live_procevent_presentation_keeps_its_acknowledgement

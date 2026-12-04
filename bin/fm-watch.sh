@@ -3887,8 +3887,7 @@ watcher_cleanup() {
   pr_poll_control_release || cleanup_status=1
   if [ "$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)" = "${WATCHER_PID:-}" ]; then
     owns_lock=1
-    if [ "${WATCHER_RECOVERY_PENDING:-0}" -eq 1 ] \
-      && [ "${QUEUE_WAKE_DELIVERED:-0}" -eq 1 ]; then
+    if [ "${QUEUE_WAKE_DELIVERED:-0}" -eq 1 ]; then
       transition=release-lock-existing
     fi
   fi
@@ -3982,7 +3981,6 @@ resurface_after_downtime() {
   # reaches the recovery wake below.
   signal_phase_flush
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 1
-  WATCHER_RECOVERY_PENDING=1
   present_queued_rows
   # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
   FM_WAKE_POST_OUTPUT_ACTION=queue_locked_after_output
