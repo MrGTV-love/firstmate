@@ -1,0 +1,133 @@
+##### S1 stale CI after a disjoint base move, then same-head fresh CI (Firstmate landing)
+
+--- old CI only
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 
+  stderr: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-check.sh: line 170: /Users/charlesabrooker/tmp/fm-pr-merge-tests.9l1K3D/s1/wt/bin/fm-guard.sh: No such file or directory
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - head 7a61601ab25a7df27e21512582cdfa450ef85339 lacks the current tip 996ba07e61e58eb8a7706fdcf782d58a5a92b04a of base branch main (2 commits behind): it was built on main at 89d84e11c049bd7a186d3202a331198a600b152a, so no check ran on the tree this merge would land
+  stderr: Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  stderr: If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+  exit=1  forge merge calls: 0
+  reviewed head 7a61601ab25a7df27e21512582cdfa450ef85339 ; task copy HEAD now 7a61601ab25a7df27e21512582cdfa450ef85339
+
+--- after close/reopen: fresh passing CI on the same head
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 
+  stderr: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-check.sh: line 170: /Users/charlesabrooker/tmp/fm-pr-merge-tests.9l1K3D/s1/wt/bin/fm-guard.sh: No such file or directory
+  stderr: verified: https://github.com/example/repo/pull/188 at head 7a61601ab25a7df27e21512582cdfa450ef85339 lands tested tree da761c24a2a30d89798f9c7d37c339c00019da67 on current main tip 996ba07e61e58eb8a7706fdcf782d58a5a92b04a
+  stderr: review: PASS
+  exit=0  forge merge calls: 1
+  forge: gh pr merge 188 --repo example/repo --match-head-commit 7a61601ab25a7df27e21512582cdfa450ef85339 --squash
+  reviewed head 7a61601ab25a7df27e21512582cdfa450ef85339 ; task copy HEAD now 7a61601ab25a7df27e21512582cdfa450ef85339
+
+##### S2 fresh run still did not test the live tree (reopened, but base moved again before it)
+
+--- fresh CI tested an older base
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 
+  stderr: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-check.sh: line 170: /Users/charlesabrooker/tmp/fm-pr-merge-tests.9l1K3D/s2/wt/bin/fm-guard.sh: No such file or directory
+  stderr: note: tested-tree records unavailable (tip 9c61144b3b7dcccfb07f1f27f5ad19ec7421aa7f and head ba9e06b2c5b72feee57cf63b039068970e4485da do not merge); the ancestry rule applies
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - head ba9e06b2c5b72feee57cf63b039068970e4485da lacks the current tip 9c61144b3b7dcccfb07f1f27f5ad19ec7421aa7f of base branch main (3 commits behind): it was built on main at 491136520f80f3796c1335c34eaf1f7594e46145, so no check ran on the tree this merge would land
+  stderr: Update the branch so its head contains main at 9c61144b3b7dcccfb07f1f27f5ad19ec7421aa7f (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree; no waiver applies. When the new checks pass, re-run this merge: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  exit=1  forge merge calls: 0
+  reviewed head ba9e06b2c5b72feee57cf63b039068970e4485da ; task copy HEAD now ba9e06b2c5b72feee57cf63b039068970e4485da
+
+##### S3 fresh record missing while an older record matches the live tree
+
+--- newest run has no record
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 
+  stderr: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-check.sh: line 170: /Users/charlesabrooker/tmp/fm-pr-merge-tests.9l1K3D/s3/wt/bin/fm-guard.sh: No such file or directory
+  stderr: note: tested-tree records unavailable (run 13 attempt 1 has no single tested-tree record); the ancestry rule applies
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - head 63131798bc46b3f37f8110faa2c25dcd65880063 lacks the current tip 0c29838df966bca724ba2561a166523d8d4a5a2f of base branch main (2 commits behind): it was built on main at 2747317484159599002a7fa9afe3d37454ec8a6b, so no check ran on the tree this merge would land
+  stderr: Update the branch so its head contains main at 0c29838df966bca724ba2561a166523d8d4a5a2f (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree; no waiver applies. When the new checks pass, re-run this merge: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  exit=1  forge merge calls: 0
+  reviewed head 63131798bc46b3f37f8110faa2c25dcd65880063 ; task copy HEAD now 63131798bc46b3f37f8110faa2c25dcd65880063
+
+##### S4 base moves again between accepted proof and the final read
+
+--- tip moves before final read
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 
+  stderr: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-check.sh: line 170: /Users/charlesabrooker/tmp/fm-pr-merge-tests.9l1K3D/s4/wt/bin/fm-guard.sh: No such file or directory
+  stderr: verified: https://github.com/example/repo/pull/188 at head b81bb14eeb3b4d53ad729ebe15dfdc2c92bed70e lands tested tree da761c24a2a30d89798f9c7d37c339c00019da67 on current main tip 66eb22207546a7eeb37fcf679a026d38425de39e
+  stderr: review: PASS
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188: base branch main is at 83b1cd09c7fef9793f8abda3721cfa7ac695702f, and the tree head b81bb14eeb3b4d53ad729ebe15dfdc2c92bed70e would land there is not proven to be tested tree da761c24a2a30d89798f9c7d37c339c00019da67, verified on tip 66eb22207546a7eeb37fcf679a026d38425de39e, so the tree this merge would land is not the one verified
+  stderr: Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  stderr: If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+  exit=1  forge merge calls: 0
+  reviewed head b81bb14eeb3b4d53ad729ebe15dfdc2c92bed70e ; task copy HEAD now b81bb14eeb3b4d53ad729ebe15dfdc2c92bed70e
+
+##### S5 newest same-job check red / still pending
+
+--- newest check red
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 
+  stderr: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-check.sh: line 170: /Users/charlesabrooker/tmp/fm-pr-merge-tests.9l1K3D/s5-red/wt/bin/fm-guard.sh: No such file or directory
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - check 'ci' is not green: it failed, and it is not required by base branch main
+  stderr:   - head ba4d09e2713131c0e1100821d511051129a10844 lacks the current tip 6c2eb95c2ef319b744708a7524957f8b2cb0e5ca of base branch main (2 commits behind); whether its tested-tree records cover the tree this merge would land is checked once the refusals above clear
+  stderr: error: these checks are not green: ci
+  stderr: A failed check clears only when the same check passes on a later run, then re-run this merge: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  stderr: Attended only, waive one named check with: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 --allow-red ci
+  exit=1  forge merge calls: 0
+  reviewed head ba4d09e2713131c0e1100821d511051129a10844 ; task copy HEAD now ba4d09e2713131c0e1100821d511051129a10844
+
+--- newest check pending
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 
+  stderr: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-check.sh: line 170: /Users/charlesabrooker/tmp/fm-pr-merge-tests.9l1K3D/s5-pending/wt/bin/fm-guard.sh: No such file or directory
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - check 'ci' is not green: it is still running, and it is not required by base branch main
+  stderr:   - head cab82158e59bddc3130378b4aabbed5a03f1f697 lacks the current tip 4ac5d27909013f4d55bfa98e8a00c754e9813628 of base branch main (2 commits behind); whether its tested-tree records cover the tree this merge would land is checked once the refusals above clear
+  stderr: error: these checks are not green: ci
+  stderr: Wait for the pending or unreported check to report, then re-run this merge: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  stderr: Attended only, waive one named check with: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 --allow-red ci
+  exit=1  forge merge calls: 0
+  reviewed head cab82158e59bddc3130378b4aabbed5a03f1f697 ; task copy HEAD now cab82158e59bddc3130378b4aabbed5a03f1f697
+
+##### S6 same disjoint mismatch on a non-Firstmate repository, and a Firstmate --rebase
+
+--- non-Firstmate repository
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 
+  stderr: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  stderr: ●  WATCHER DOWN - SUPERVISION IS OFF
+  stderr: ●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+  stderr: ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+  stderr: ●  This is a supervision warning only; the guarded operation WILL still run.
+  stderr: ●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+  stderr: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - head b255b4e722851589d9a90c839240c266c4ab32d3 lacks the current tip 520d00ba9deb8665df097d9dbf41261853984715 of base branch main (2 commits behind): it was built on main at 212c44354e574bd41c1ecdee8f6b910ea257fcf2, so no check ran on the tree this merge would land
+  stderr: Update the branch so its head contains main at 520d00ba9deb8665df097d9dbf41261853984715 (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree; no waiver applies. When the new checks pass, re-run this merge: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  exit=1  forge merge calls: 0
+  reviewed head b255b4e722851589d9a90c839240c266c4ab32d3 ; task copy HEAD now b255b4e722851589d9a90c839240c266c4ab32d3
+
+--- Firstmate landing with --rebase keeps ancestry rule
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 --rebase
+  stderr: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-check.sh: line 170: /Users/charlesabrooker/tmp/fm-pr-merge-tests.9l1K3D/s6r/wt/bin/fm-guard.sh: No such file or directory
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - head 91495d951c8a8b5a564602acd3d7c7f3e3bb3763 lacks the current tip c0a963c1a51429babd7b8dcaddb303f87e0902b7 of base branch main (2 commits behind): it was built on main at 5cd1421a689b100717b01415cafb43d5dee21d40, so no check ran on the tree this merge would land
+  stderr: Update the branch so its head contains main at c0a963c1a51429babd7b8dcaddb303f87e0902b7 (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree; no waiver applies. When the new checks pass, re-run this merge: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  exit=1  forge merge calls: 0
+  reviewed head 91495d951c8a8b5a564602acd3d7c7f3e3bb3763 ; task copy HEAD now 91495d951c8a8b5a564602acd3d7c7f3e3bb3763
+
+##### (S2 re-driven with a non-conflicting base change; S2 above hit a fixture merge conflict)
+
+##### S2 fresh run still did not test the live tree (reopened, but base moved again before it)
+
+--- fresh CI tested an older base
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - head 4799b180adc6197ebc6e9fec9778b83eb3f661e5 lacks the current tip 7c7f3c529088872193bf5e61913a6402509c92f4 of base branch main (3 commits behind): it was built on main at c29c0aea201a5a9a195231157c7467db850b0074, so no check ran on the tree this merge would land
+  stderr: Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  stderr: If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+  exit=1  forge merge calls: 0
+  reviewed head 4799b180adc6197ebc6e9fec9778b83eb3f661e5 ; task copy HEAD now 4799b180adc6197ebc6e9fec9778b83eb3f661e5
+
+##### S7 head contains the live tip (revert) but its verified records prove a different tree (Firstmate landing)
+
+--- head contains tip, tested tree differs
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188 
+  stderr: error: refusing to merge https://github.com/example/repo/pull/188
+  stderr:   - head eb01caed12ac3a66fab3cd1cd8b7791f999148c9 contains the current tip, but the landing tree differs from its verified tested-tree records, so no check ran on the tree this merge would land
+  stderr: Keep the reviewed PR head. If this unchanged PR has not had a fresh CI attempt, trigger one against the current base (close and reopen the same PR once, not Re-run jobs), then retry this merge when the fresh checks pass: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M90Y9W9EZ4AZSQ8PQCN10PA0/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188
+  stderr: If fresh passing CI did not clear this refusal, do not reopen the unchanged PR again. When GitHub cannot prove continuity of the PR, workflow and job evidence, update the branch through the normal authorized route (include the current base tip, or push a new head commit if it already does), revalidate that head, then retry this merge; no waiver applies.
+  exit=1  forge merge calls: 0
+  reviewed head eb01caed12ac3a66fab3cd1cd8b7791f999148c9 ; task copy HEAD now eb01caed12ac3a66fab3cd1cd8b7791f999148c9

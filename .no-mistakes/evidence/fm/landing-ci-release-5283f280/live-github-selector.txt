@@ -1,0 +1,54 @@
+Real GitHub (read-only) data, selector at target 5283f2806 vs base 9c0c33831
+live main tip: 9c0c338317925b293f2b147a4793b699d4f1a326
+
+=== real PR #508 head f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+  same-named compliance check runs visible at this head: 2
+  [new selector] tip=built exit=0 tree=5b071b61879323b9112932c2297a46edb3fa6736 artifact-reads-for-runs: 46727658460 46733664162  
+  [new selector] tip=main exit=2 tree=none artifact-reads-for-runs: 46727658460 46733664162  
+  [old selector] tip=built exit=0 tree=5b071b61879323b9112932c2297a46edb3fa6736 artifact-reads-for-runs: 46733664162 46727658460 46727658736  
+  [old selector] tip=main exit=2 tree=none artifact-reads-for-runs: 46733664162 46727658460 46727658736  
+  offline final read scope=(508 main) exit=0 tree=5b071b61879323b9112932c2297a46edb3fa6736 
+  offline final read scope=(999999 main) exit=1 tree=none note: tested-tree records unavailable (no tested-tree records were verified for this PR and base at head f5e7e0e81e10d62f5bae3f687f4dec7fc8503311); the ancestry rule applies
+  offline final read scope=(508 release) exit=1 tree=none note: tested-tree records unavailable (no tested-tree records were verified for this PR and base at head f5e7e0e81e10d62f5bae3f687f4dec7fc8503311); the ancestry rule applies
+  gh calls made by the offline reads: 0
+  online foreign scope=(999999 main) exit=0: cache not reused, nothing superseded, artifact reads for runs: 46727658460 46727658736 46733664162 
+  online foreign scope=(508 release) exit=0: cache not reused, nothing superseded, artifact reads for runs: 46727658460 46727658736 46733664162 
+
+=== real PR #507 head 9313f5fc3370f601abab183751799e8b5cec653c
+  same-named compliance check runs visible at this head: 2
+  [new selector] tip=built exit=1 tree=none artifact-reads-for-runs: 46722822988  note: tested-tree records unavailable (run 46722822988 attempt 2 has no single tested-tree record); the ancestry rule applies
+  [new selector] tip=main exit=1 tree=none artifact-reads-for-runs: 46722822988  note: tested-tree records unavailable (run 46722822988 attempt 2 has no single tested-tree record); the ancestry rule applies
+  [old selector] tip=built exit=1 tree=none artifact-reads-for-runs: 46737954094 46722822988  note: tested-tree records unavailable (run 46722822988 attempt 2 has no single tested-tree record); the ancestry rule applies
+  [old selector] tip=main exit=1 tree=none artifact-reads-for-runs: 46737954094 46722822988  note: tested-tree records unavailable (run 46722822988 attempt 2 has no single tested-tree record); the ancestry rule applies
+  offline final read scope=(507 main) exit=1 tree=none note: tested-tree records unavailable (no tested-tree records were verified for this PR and base at head 9313f5fc3370f601abab183751799e8b5cec653c); the ancestry rule applies
+  offline final read scope=(999999 main) exit=1 tree=none note: tested-tree records unavailable (no tested-tree records were verified for this PR and base at head 9313f5fc3370f601abab183751799e8b5cec653c); the ancestry rule applies
+  offline final read scope=(507 release) exit=1 tree=none note: tested-tree records unavailable (no tested-tree records were verified for this PR and base at head 9313f5fc3370f601abab183751799e8b5cec653c); the ancestry rule applies
+  gh calls made by the offline reads: 0
+  online foreign scope=(999999 main) exit=1: cache not reused, nothing superseded, artifact reads for runs: 46722822847 46722822988 
+  online foreign scope=(507 release) exit=1: cache not reused, nothing superseded, artifact reads for runs: 46722822847 46722822988 
+
+=== real PR #500 head 809a6bda69641bebd4111f602ca17e3474a50f36
+  same-named compliance check runs visible at this head: 2
+  [new selector] tip=built exit=0 tree=19a4a2a3322d755fbe764a0eba3eb1157ebb498b artifact-reads-for-runs: 46442498474 46454766061  
+  [new selector] tip=main exit=2 tree=none artifact-reads-for-runs: 46442498474 46454766061  
+  [old selector] tip=built exit=0 tree=19a4a2a3322d755fbe764a0eba3eb1157ebb498b artifact-reads-for-runs: 46454766061 46442498474 46442498514  
+  [old selector] tip=main exit=2 tree=none artifact-reads-for-runs: 46454766061 46442498474 46442498514  
+  offline final read scope=(500 main) exit=0 tree=19a4a2a3322d755fbe764a0eba3eb1157ebb498b 
+  offline final read scope=(999999 main) exit=1 tree=none note: tested-tree records unavailable (no tested-tree records were verified for this PR and base at head 809a6bda69641bebd4111f602ca17e3474a50f36); the ancestry rule applies
+  offline final read scope=(500 release) exit=1 tree=none note: tested-tree records unavailable (no tested-tree records were verified for this PR and base at head 809a6bda69641bebd4111f602ca17e3474a50f36); the ancestry rule applies
+  gh calls made by the offline reads: 0
+  online foreign scope=(999999 main) exit=0: cache not reused, nothing superseded, artifact reads for runs: 46442498474 46442498514 46454766061 
+  online foreign scope=(500 release) exit=0: cache not reused, nothing superseded, artifact reads for runs: 46442498474 46442498514 46454766061 
+
+=== real PR #463 head ca08aa8f76a669c59e75749666a4cee3f0649092
+  same-named compliance check runs visible at this head: 3
+  [new selector] tip=built exit=0 tree=c0c52d6a1a07327198dbf2239a6d0028339ac3f3 artifact-reads-for-runs: 46412660298 46413605084  
+  [new selector] tip=main exit=1 tree=none artifact-reads-for-runs: 46412660298 46413605084  note: tested-tree records unavailable (tip 9c0c338317925b293f2b147a4793b699d4f1a326 and head ca08aa8f76a669c59e75749666a4cee3f0649092 do not merge); the ancestry rule applies
+  [old selector] tip=built exit=0 tree=c0c52d6a1a07327198dbf2239a6d0028339ac3f3 artifact-reads-for-runs: 46412660298 46413605084 46412752254 46412660291  
+  [old selector] tip=main exit=1 tree=none artifact-reads-for-runs: 46412660298 46413605084 46412752254 46412660291  note: tested-tree records unavailable (tip 9c0c338317925b293f2b147a4793b699d4f1a326 and head ca08aa8f76a669c59e75749666a4cee3f0649092 do not merge); the ancestry rule applies
+  offline final read scope=(463 main) exit=0 tree=c0c52d6a1a07327198dbf2239a6d0028339ac3f3 
+  offline final read scope=(999999 main) exit=1 tree=none note: tested-tree records unavailable (no tested-tree records were verified for this PR and base at head ca08aa8f76a669c59e75749666a4cee3f0649092); the ancestry rule applies
+  offline final read scope=(463 release) exit=1 tree=none note: tested-tree records unavailable (no tested-tree records were verified for this PR and base at head ca08aa8f76a669c59e75749666a4cee3f0649092); the ancestry rule applies
+  gh calls made by the offline reads: 0
+  online foreign scope=(999999 main) exit=0: cache not reused, nothing superseded, artifact reads for runs: 46412660291 46412660298 46412752254 46413605084 
+  online foreign scope=(463 release) exit=0: cache not reused, nothing superseded, artifact reads for runs: 46412660291 46412660298 46412752254 46413605084 

@@ -1,0 +1,6 @@
+New same-head test against BASE (pre-change) fm-pr-merge.sh + fm-tested-tree.py:
+not ok - fresh CI on the unchanged head should land: WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: refusing to merge https://github.com/example/repo/pull/188
+  - head e683155841ac6f70a22582e762031cefdd23bd9e lacks the current tip 660de891cc07664b1557c4b24d92dc72684ea06c of base branch main (2 commits behind): it was built on main at 2bab4b02348dd4cd6f62fc983c3cc38b5ee5e395, so no check ran on the tree this merge would land
+Update the branch so its head contains main at 660de891cc07664b1557c4b24d92dc72684ea06c (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree. Re-running the jobs or reopening the pull request does not change the tree, and no waiver applies. When the new checks pass, re-run this merge: /Users/charlesabrooker/tmp/fm-live-probe.uhiXvh/pre/bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/188: expected exit 0, got 1
+exit=1
