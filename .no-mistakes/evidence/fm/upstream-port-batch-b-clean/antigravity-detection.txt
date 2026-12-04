@@ -1,0 +1,66 @@
+=== [base] real process 'agy' hosting the probe in a private tmux pane
+parent comm: /bin/bash
+fm-harness.sh own: agy
+fm-harness.sh ancestry <parent>: [comm agy]
+fm-lock.sh: error: cannot locate harness process in ancestry (rc=1)
+state/.lock present: no
+=== [base] real process 'antigravity' hosting the probe in a private tmux pane
+parent comm: /bin/bash
+fm-harness.sh own: unknown
+fm-harness.sh ancestry <parent>: []
+fm-lock.sh: error: cannot locate harness process in ancestry (rc=1)
+state/.lock present: no
+=== [base] real process 'antigravity-helper' hosting the probe in a private tmux pane
+parent comm: /bin/bash
+fm-harness.sh own: unknown
+fm-harness.sh ancestry <parent>: []
+fm-lock.sh: error: cannot locate harness process in ancestry (rc=1)
+state/.lock present: no
+=== [base] real process 'antigravityd' hosting the probe in a private tmux pane
+parent comm: /bin/bash
+fm-harness.sh own: unknown
+fm-harness.sh ancestry <parent>: []
+fm-lock.sh: error: cannot locate harness process in ancestry (rc=1)
+state/.lock present: no
+=== [base] real process 'xantigravity' hosting the probe in a private tmux pane
+parent comm: /bin/bash
+fm-harness.sh own: unknown
+fm-harness.sh ancestry <parent>: []
+fm-lock.sh: error: cannot locate harness process in ancestry (rc=1)
+state/.lock present: no
+=== [target] real process 'agy' hosting the probe in a private tmux pane
+parent comm: /bin/bash
+fm-harness.sh own: agy
+fm-harness.sh ancestry <parent>: [comm agy]
+fm-lock.sh: error: cannot locate harness process in ancestry (rc=1)
+state/.lock present: no
+=== [target] real process 'antigravity' hosting the probe in a private tmux pane
+parent comm: /bin/bash
+fm-harness.sh own: agy
+fm-harness.sh ancestry <parent>: [comm agy]
+fm-lock.sh: error: cannot locate harness process in ancestry (rc=1)
+state/.lock present: no
+=== [target] real process 'antigravity-helper' hosting the probe in a private tmux pane
+parent comm: /bin/bash
+fm-harness.sh own: unknown
+fm-harness.sh ancestry <parent>: []
+fm-lock.sh: error: cannot locate harness process in ancestry (rc=1)
+state/.lock present: no
+=== [target] real process 'antigravityd' hosting the probe in a private tmux pane
+parent comm: /bin/bash
+fm-harness.sh own: unknown
+fm-harness.sh ancestry <parent>: []
+fm-lock.sh: error: cannot locate harness process in ancestry (rc=1)
+state/.lock present: no
+=== [target] real process 'xantigravity' hosting the probe in a private tmux pane
+parent comm: /bin/bash
+fm-harness.sh own: unknown
+fm-harness.sh ancestry <parent>: []
+fm-lock.sh: error: cannot locate harness process in ancestry (rc=1)
+state/.lock present: no
+=== positive control [target]: same probe under a process named 'claude' DOES take the session lock
+parent comm: /bin/bash
+fm-harness.sh own: claude
+fm-harness.sh ancestry <parent>: [comm claude]
+fm-lock.sh: lock acquired: harness pid 37979 (rc=0)
+state/.lock present: yes

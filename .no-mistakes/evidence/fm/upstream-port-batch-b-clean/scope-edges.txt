@@ -1,0 +1,12 @@
+[base] plain checkout, FM_TASK_ID unset: fm_primary_scope_matches rc=0
+[base] plain checkout, FM_TASK_ID empty: fm_primary_scope_matches rc=0
+[base] plain checkout, FM_TASK_ID set: fm_primary_scope_matches rc=0
+[base] plain checkout with in-flight task, no watcher, FM_TASK_ID unset: turn-end guard rc=2 first line: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+[base] plain checkout with in-flight task, no watcher, FM_TASK_ID set: turn-end guard rc=2 first line: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+[base] 4 MiB Stop payload under FM_TASK_ID: pipeline statuses 0 0 0
+[target] plain checkout, FM_TASK_ID unset: fm_primary_scope_matches rc=0
+[target] plain checkout, FM_TASK_ID empty: fm_primary_scope_matches rc=0
+[target] plain checkout, FM_TASK_ID set: fm_primary_scope_matches rc=1
+[target] plain checkout with in-flight task, no watcher, FM_TASK_ID unset: turn-end guard rc=2 first line: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+[target] plain checkout with in-flight task, no watcher, FM_TASK_ID set: turn-end guard rc=0 first line: 
+[target] 4 MiB Stop payload under FM_TASK_ID: pipeline statuses 0 0 0

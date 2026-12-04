@@ -1,0 +1,41 @@
+Real Claude Code 2.1.336 -p run inside a private tmux server, tracked .claude/settings.json hooks, in a marked secondmate home with .fm-busy-stop -> real bin/fm-busy-event.sh.
+Model API is a local mock (no real login or credentials); it asks Claude to run 'bin/fm-watch-arm.sh &' then ends the turn. Parent record is armed state=busy before launch.
+
+=== TARGET commit, FM_TASK_ID=worker-1 (task worker pane)
+claude exit: 0
+  hook SessionStart:startup exit=0 output=0 chars  ''
+  hook UserPromptSubmit     exit=0 output=0 chars  ''
+  hook UserPromptSubmit     exit=0 output=0 chars  ''
+  hook PreToolUse:Bash      exit=2 output=384 chars  '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[watcher-background] a protected watcher command cannot run in an asynchronous shell list or through nohup/disown; run it in the for'
+  hook Stop                 exit=0 output=0 chars  ''
+  hook Stop                 exit=0 output=0 chars  ''
+  hook Stop                 exit=0 output=0 chars  ''
+parent busy record before: v1 gen=g1796350214.55661.18261 seq=1 state=busy source=fm-spawn event=launch-brief ts=1796350214
+parent busy record after:  v1 gen=g1796350214.55661.18261 seq=1 state=busy source=fm-spawn event=launch-brief ts=1796350214
+files in worker/home state/: []
+
+=== TARGET commit, no FM_TASK_ID (the secondmate's own primary session)
+claude exit: 0
+  hook SessionStart:startup exit=0 output=13841 chars  '================================================================================\nSESSION START - /Users/charlesabrooker/tmp/fm-batchb.KQE6BE/run-target-home/mate\n===================================================================='
+  hook UserPromptSubmit     exit=0 output=0 chars  ''
+  hook UserPromptSubmit     exit=0 output=0 chars  ''
+  hook PreToolUse:Bash      exit=2 output=384 chars  '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[watcher-background] a protected watcher command cannot run in an asynchronous shell list or through nohup/disown; run it in the for'
+  hook Stop                 exit=0 output=0 chars  ''
+  hook Stop                 exit=0 output=0 chars  ''
+  hook Stop                 exit=0 output=0 chars  ''
+parent busy record before: v1 gen=g1796350457.66058.2417 seq=1 state=busy source=fm-spawn event=launch-brief ts=1796350457
+parent busy record after:  v1 gen=g1796350457.66058.2417 seq=2 state=idle source=claude-hook event=stop ts=1796350466
+files in worker/home state/: ['.guard-pass-checked', '.home-input.json', '.home-summary-stage', '.host-mirror.jsonl', '.inactive-outcome-reconcile', '.lock', '.lock-session', '.session-start-agents-baseline', '.session-start-complete', '.startup-network.delivered', '.startup-network.report', '.startup-network.status', '.startup-network.timings', '.trace-context-effective', '.wake-queue', 'guard-events.jsonl', 'home-summary.json', 'terminal-outcomes']
+
+=== BASE commit, FM_TASK_ID=worker-1 (reproduces the bug)
+claude exit: 0
+  hook SessionStart:startup exit=0 output=13841 chars  '================================================================================\nSESSION START - /Users/charlesabrooker/tmp/fm-batchb.KQE6BE/run-base-worker/mate\n===================================================================='
+  hook UserPromptSubmit     exit=0 output=0 chars  ''
+  hook UserPromptSubmit     exit=0 output=0 chars  ''
+  hook PreToolUse:Bash      exit=2 output=384 chars  '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},"systemMessage":"[watcher-background] a protected watcher command cannot run in an asynchronous shell list or through nohup/disown; run it in the for'
+  hook Stop                 exit=0 output=0 chars  ''
+  hook Stop                 exit=0 output=0 chars  ''
+  hook Stop                 exit=0 output=0 chars  ''
+parent busy record before: v1 gen=g1796350471.76432.3159 seq=1 state=busy source=fm-spawn event=launch-brief ts=1796350471
+parent busy record after:  v1 gen=g1796350471.76432.3159 seq=2 state=idle source=claude-hook event=stop ts=1796350479
+files in worker/home state/: ['.guard-pass-checked', '.home-input.json', '.home-summary-stage', '.host-mirror.jsonl', '.inactive-outcome-reconcile', '.lock', '.lock-session', '.session-start-agents-baseline', '.session-start-complete', '.startup-network.delivered', '.startup-network.report', '.startup-network.status', '.startup-network.timings', '.trace-context-effective', '.wake-queue', 'guard-events.jsonl', 'home-summary.json', 'terminal-outcomes']

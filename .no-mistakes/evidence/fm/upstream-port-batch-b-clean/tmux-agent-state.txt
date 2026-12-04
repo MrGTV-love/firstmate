@@ -1,0 +1,10 @@
+[base] pane running 'agy' -> fm_backend_tmux_agent_state: alive
+[base] pane running 'antigravity' -> fm_backend_tmux_agent_state: ambiguous
+[base] pane running 'antigravity-helper' -> fm_backend_tmux_agent_state: ambiguous
+[base] pane running 'antigravityd' -> fm_backend_tmux_agent_state: ambiguous
+[base] pane running 'xantigravity' -> fm_backend_tmux_agent_state: ambiguous
+[target] pane running 'agy' -> fm_backend_tmux_agent_state: alive
+[target] pane running 'antigravity' -> fm_backend_tmux_agent_state: alive
+[target] pane running 'antigravity-helper' -> fm_backend_tmux_agent_state: ambiguous
+[target] pane running 'antigravityd' -> fm_backend_tmux_agent_state: ambiguous
+[target] pane running 'xantigravity' -> fm_backend_tmux_agent_state: ambiguous
