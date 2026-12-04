@@ -382,9 +382,73 @@ test_recovery_step_without_a_queue_announces_quietly() {
   pass "a recovery announcement with no queue adds no error output"
 }
 
+# T7/T8: a queued process-event result and a queued memory alarm share one wake.
+# For the recovery step, a `cat` shim reports the memory row as already surfaced
+# to the poll loop's read, so the recovery step is the first to find it new.
+assert_one_wake_names_both_kinds() {  # <case> <poll-loop|recovery>
+  local name=$1 seam=$2
+  local dir home state fakebin out child rc=0 real_cat memory_seq
+  dir=$(make_case "$name")
+  home="$dir/home"
+  state="$dir/state"
+  fakebin="$dir/fakebin"
+  out="$dir/watch.out"
+  mkdir -p "$home/data"
+  printf '9999999999\n' > "$state/.memory-health-next"
+  append_wake "$state" check procevent:demo:1 'check: process-event result captured: procevent:demo:1 fixture' \
+    || fail "could not queue the fixture result"
+  append_wake "$state" check memory-health:early 'check: memory-health fixture early' \
+    || fail "could not queue the fixture alarm"
+  memory_seq=$(awk -F '\t' '$4 == "memory-health:early" { print $2 }' "$state/.wake-queue")
+  printf 'pending:downtime:mixed-queue.fixture\n' > "$state/.watcher-down"
+  printf '8\n' > "$state/.prelude-progress"
+  if [ "$seam" = recovery ]; then
+    real_cat=$(command -v cat)
+    cat > "$fakebin/cat" <<SH
+#!/usr/bin/env bash
+if [ "\$*" = "$state/.seen-memory-health" ] && mkdir "$dir/loop.read" 2>/dev/null; then
+  printf '%s\n' "$memory_seq"
+  exit 0
+fi
+exec "$real_cat" "\$@"
+SH
+    chmod +x "$fakebin/cat"
+  fi
+  PATH="$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_HOME_SUMMARY_INTERVAL=999999 FM_OPEN_LOOPS_INTERVAL=999999 \
+    FM_SECONDMATE_LIVENESS_SECS=999999 FM_IDLE_REAP_INTERVAL=0 \
+    FM_TYPESAFE_HEALTH_INTERVAL=0 \
+    "$WATCH" > "$out" 2>&1 &
+  child=$!
+  wait_for_exit "$child" 80 || fail "the watcher did not wake for the mixed queue: $(cat "$out")"
+  wait "$child" || rc=$?
+  [ "$rc" -eq 0 ] || fail "the watcher waking for a mixed queue stopped with an error"
+  [ "$(wc -l < "$out" | tr -d ' ')" = 1 ] \
+    && grep -F 'procevent:demo:1' "$out" >/dev/null \
+    && grep -F 'check: memory-health fixture early' "$out" >/dev/null \
+    || fail "one wake did not name both the result and the alarm: $(cat "$out")"
+  [ "$(cat "$state/.seen-memory-health")" = "$memory_seq" ] \
+    || fail "the named alarm was not recorded as surfaced"
+  compgen -G "$state/.seen-procevent-*" >/dev/null \
+    || fail "the named result was not recorded as surfaced"
+}
+
+test_poll_loop_wake_names_result_and_alarm() {
+  assert_one_wake_names_both_kinds mixed-queue-poll-loop poll-loop
+  pass "a poll-loop wake names a queued result and alarm together"
+}
+
+test_recovery_wake_names_result_and_alarm() {
+  assert_one_wake_names_both_kinds mixed-queue-recovery recovery
+  pass "a recovery-step wake names a queued result and alarm together"
+}
+
 test_handling_successor_does_not_go_blind
 test_unacknowledged_recovery_is_announced_once_per_generation
 test_recovery_step_presents_a_queued_result_first
 test_recovery_step_without_a_queue_announces_quietly
 test_recovery_announcement_excludes_a_concurrent_append
 test_memory_wake_excludes_a_concurrent_append
+test_poll_loop_wake_names_result_and_alarm
+test_recovery_wake_names_result_and_alarm

@@ -2356,17 +2356,27 @@ queue_locked_after_output() {
 
 PROCEVENT_SURFACED=
 MEMORY_HEALTH_SURFACED=
+QUEUED_WAKE_REASON=
 procevent_surface_queued() {
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   signal_phase_flush
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
-  procevent_surface_locked
+  present_queued_rows
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
 }
 
-# Called with the queue lock held. Returns with it still held when no row is
-# claimed, and wakes under it when one is.
-procevent_surface_locked() {
+# Wake once for every row the presenters claimed. Called with the queue lock
+# held: returns with it still held when nothing is claimed, and wakes under it
+# otherwise.
+wake_claimed_rows() {
+  [ -n "$QUEUED_WAKE_REASON" ] || return 0
+  # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
+  FM_WAKE_POST_OUTPUT_ACTION=queue_locked_after_output
+  wake "$QUEUED_WAKE_REASON"
+}
+
+# Called with the queue lock held.
+procevent_claim_locked() {
   local key reason captured="" stranded="" unstarted=""
   PROCEVENT_SURFACED=
   while IFS= read -r key; do
@@ -2394,9 +2404,7 @@ procevent_surface_locked() {
     [ "$reason" = "check:" ] || reason="$reason;"
     reason="$reason process-event source failed to start:$unstarted"
   fi
-  # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
-  FM_WAKE_POST_OUTPUT_ACTION=queue_locked_after_output
-  wake "$reason"
+  QUEUED_WAKE_REASON="${QUEUED_WAKE_REASON:+$QUEUED_WAKE_REASON; }$reason"
 }
 
 # Without a POSIX python3 there is no owner bridge: the check runs directly, as
@@ -3577,13 +3585,16 @@ memory_health_surface() {
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   signal_phase_flush
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 1
-  memory_health_surface_locked
+  memory_health_claim_locked
+  if [ -n "$MEMORY_HEALTH_SURFACED" ]; then
+    procevent_claim_locked
+    wake_claimed_rows
+  fi
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
 }
 
-# Called with the queue lock held. Returns with it still held when no row is
-# claimed, and wakes under it when one is.
-memory_health_surface_locked() {
+# Called with the queue lock held.
+memory_health_claim_locked() {
   local rows reason
   [ -r "$FM_WAKE_QUEUE" ] && [ -s "$FM_WAKE_QUEUE" ] || return 0
   rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" && $4 ~ /^memory-health/ { print $2 "\t" $5 }' "$FM_WAKE_QUEUE")
@@ -3593,18 +3604,17 @@ memory_health_surface_locked() {
     !($1 in done) { printf "%s%s", sep, $2; sep = "; " }' <<<"$rows")
   [ -n "$reason" ] || return 0
   MEMORY_HEALTH_SURFACED=$(cut -f1 <<<"$rows")
-  # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
-  FM_WAKE_POST_OUTPUT_ACTION=queue_locked_after_output
-  wake "$reason"
+  QUEUED_WAKE_REASON="${QUEUED_WAKE_REASON:+$QUEUED_WAKE_REASON; }$reason"
 }
 
-# Present every queued row this watcher can still name by its own reason. The
-# caller holds the queue lock, so no append can commit between this look and
-# whatever the caller announces under the same hold. A new queue presenter joins
-# this list; it is the only place it must be added.
+# Present every queued row this watcher can still name by its own reason, all in
+# one wake. The caller holds the queue lock, so no append can commit between this
+# look and whatever the caller announces under the same hold. A new queue
+# presenter's claim joins this list.
 present_queued_rows() {
-  procevent_surface_locked
-  memory_health_surface_locked
+  procevent_claim_locked
+  memory_health_claim_locked
+  wake_claimed_rows
 }
 
 # The Lavish sweep is detached and single-flight like the sweeps above: it reads
