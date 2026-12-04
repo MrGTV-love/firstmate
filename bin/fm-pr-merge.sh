@@ -1225,7 +1225,8 @@ FIELDS
 }
 
 # Landing-tree contract: for merge/squash, complete Actions records must prove
-# the live merge-tree equals every run's checked-out tree. A valid record that
+# the live merge-tree equals the tree tested by each current job, as selected
+# by fm-tested-tree.py from this PR and base. A valid record that
 # proves a different tree refuses even if ancestry holds (including reverts).
 # Missing/unreadable/unverifiable evidence and rebase retain ancestry, never
 # infer safety from disjoint paths or run timing. Verify reads and checks the
@@ -1242,16 +1243,30 @@ github_tree_records_apply() {
   return 1
 }
 github_landing_tree_safe() {
-  local head=$1 tip=$2 mode=${3:-} status=0 worktree
+  local head=$1 tip=$2 base=$3 mode=${4:-} status=0 worktree
   FM_PR_TESTED_TREE=
+  FM_PR_UNTESTED_TREE=false
   if github_tree_records_apply; then
     worktree=$(grep '^worktree=' "$META" | tail -1 | cut -d= -f2- || true)
     FM_PR_TESTED_TREE=$(python3 "$SCRIPT_DIR/fm-tested-tree.py" "$PR_OWNER/$PR_REPO" "$head" "$tip" \
-      "$FM_PR_TREE_SCRATCH" "$worktree" ${mode:+"$mode"}) || status=$?
-    [ "$status" -ne 0 ] || return 0
-    [ "$status" -eq 1 ] || return 1
+      "$FM_PR_TREE_SCRATCH" "$worktree" "$PR_NUMBER" "$base" ${mode:+"$mode"}) || status=$?
+    case "$status" in
+      0) return 0 ;;
+      1) ;; # Unavailable proof retains the ancestry fallback.
+      2) FM_PR_UNTESTED_TREE=true; return 1 ;;
+      *) return 1 ;;
+    esac
   fi
   [ "$FM_PR_BASE_BEHIND" -eq 0 ]
+}
+
+# Both Firstmate PR workflows run on reopening, without changing the reviewed
+# head. A GitHub job rerun alone can still use the old synthetic merge commit.
+# Retry only after a fresh run actually reports the required combined tree.
+github_firstmate_tree_refresh() {
+  [ -n "$MERGE_LANDING_LOCK" ] && [ "$FM_PR_UNTESTED_TREE" = true ] || return 1
+  printf 'Keep the reviewed PR head. Trigger fresh PR CI against the current base (close and reopen the same PR, not Re-run jobs), then retry this merge when the fresh checks pass: %s %s %s\n' \
+    "$0" "$ID" "$URL" >&2
 }
 
 # Pre-merge conditions from a live PR view, complete head rollup, base
@@ -1475,7 +1490,7 @@ EOF
     [ "$FM_PR_BASE_BEHIND" -eq 0 ] \
       || refusals="$refusals  - head $live_head lacks the current tip $FM_PR_BASE_TIP of base branch $base ($FM_PR_BASE_BEHIND commits behind); whether its tested-tree records cover the tree this merge would land is checked once the refusals above clear
 "
-  elif ! github_landing_tree_safe "$live_head" "$FM_PR_BASE_TIP"; then
+  elif ! github_landing_tree_safe "$live_head" "$FM_PR_BASE_TIP" "$base"; then
     lacks_tip=$FM_PR_BASE_TIP
     if [ "$FM_PR_BASE_BEHIND" -eq 0 ]; then
       refusals="$refusals  - head $live_head contains the current tip, but the landing tree differs from its verified tested-tree records, so no check ran on the tree this merge would land
@@ -1504,12 +1519,16 @@ EOF
     printf '%s' "$refusals" >&2
     [ -z "$uncovered" ] || printf 'error: these checks are not green: %s\n' "$uncovered" >&2
     [ -z "$unreported" ] || printf 'error: these required checks have not reported: %s\n' "$unreported" >&2
-    if [ -n "$lacks_tip" ] && [ "$FM_PR_BASE_BEHIND" -eq 0 ]; then
-      printf 'Push a new head commit to the branch, so CI tests the tree this merge would land on %s at %s. Re-running the jobs or reopening the pull request does not change the tested tree, and no waiver applies. When the new checks pass, re-run this merge: %s %s %s\n' \
-        "$base" "$lacks_tip" "$0" "$ID" "$URL" >&2
-    elif [ -n "$lacks_tip" ]; then
-      printf 'Update the branch so its head contains %s at %s (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree. Re-running the jobs or reopening the pull request does not change the tree, and no waiver applies. When the new checks pass, re-run this merge: %s %s %s\n' \
-        "$base" "$lacks_tip" "$0" "$ID" "$URL" >&2
+    if [ -n "$lacks_tip" ]; then
+      if github_firstmate_tree_refresh; then
+        :
+      elif [ "$FM_PR_BASE_BEHIND" -eq 0 ]; then
+        printf 'Push a new head commit to the branch, so CI tests the tree this merge would land on %s at %s. No waiver applies. When the new checks pass, re-run this merge: %s %s %s\n' \
+          "$base" "$lacks_tip" "$0" "$ID" "$URL" >&2
+      else
+        printf 'Update the branch so its head contains %s at %s (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree. No waiver applies. When the new checks pass, re-run this merge: %s %s %s\n' \
+          "$base" "$lacks_tip" "$0" "$ID" "$URL" >&2
+      fi
     fi
     if [ -n "$uncovered" ] || [ -n "$unreported" ]; then
       if [ "$any_pending" = true ]; then
@@ -2228,11 +2247,12 @@ case "$PROVIDER" in
         exit 1
       fi
       if [ -n "$FM_PR_MERGE_TESTED_TREE" ]; then
-        if ! github_landing_tree_safe "$FM_PR_MERGE_HEAD" "$FM_PR_BASE_TIP" --offline \
+        if ! github_landing_tree_safe "$FM_PR_MERGE_HEAD" "$FM_PR_BASE_TIP" "$FM_PR_GITHUB_BASE" --offline \
           || [ -z "$FM_PR_TESTED_TREE" ]; then
           "$SCRIPT_DIR/fm-guard-event.sh" merge-landing-tree-tested deny --rule tested-tree --task "$ID" --head "${FM_PR_MERGE_HEAD:-}" --base "${FM_PR_GITHUB_BASE:-}" --source-ok true --elapsed-ms 0 2>/dev/null || true
-          printf 'error: refusing to merge %s: base branch %s is at %s, and the tree head %s would land there is not proven to be tested tree %s, verified on tip %s, so the tree this merge would land is not the one verified; re-run this merge: %s %s %s\n' \
-            "$URL" "$FM_PR_GITHUB_BASE" "$FM_PR_BASE_TIP" "$FM_PR_MERGE_HEAD" "$FM_PR_MERGE_TESTED_TREE" "$FM_PR_MERGE_BASE_TIP" "$0" "$ID" "$URL" >&2
+          printf 'error: refusing to merge %s: base branch %s is at %s, and the tree head %s would land there is not proven to be tested tree %s, verified on tip %s, so the tree this merge would land is not the one verified\n' \
+            "$URL" "$FM_PR_GITHUB_BASE" "$FM_PR_BASE_TIP" "$FM_PR_MERGE_HEAD" "$FM_PR_MERGE_TESTED_TREE" "$FM_PR_MERGE_BASE_TIP" >&2
+          github_firstmate_tree_refresh || printf 'Re-run this merge: %s %s %s\n' "$0" "$ID" "$URL" >&2
           exit 1
         fi
       elif [ "$FM_PR_BASE_TIP" != "$FM_PR_MERGE_BASE_TIP" ]; then

@@ -2645,7 +2645,147 @@ test_reverted_ancestor_compares_trees_not_ancestry() {
   pass 'reverted ancestor refuses by tree comparison even when head contains live tip'
 }
 
+# Native Git histories and a forge fixture reproduce a fresh CI run leaving
+# the superseded suite visible at the unchanged PR head.
+test_same_head_integration_refresh() {
+  local variant case_dir repo head base tip tree filter
+  for variant in ${FM_TEST_REFRESH_SCENARIOS:-refreshed attempt-order missing expired malformed wrong-tree other-workflow other-pr other-base no-order malformed-order missing-attempt wrong-attempt tied uncovered foreign-artifact foreign-artifact-head foreign-head red pending moves-again}; do
+    case_dir=$(make_case "same-head-refresh-$variant")
+    make_tested_train "$case_dir"
+    repo=$case_dir/wt
+    head=$(cat "$case_dir/github-head")
+    base=$(git -C "$repo" rev-parse "$head~2")
+    tip=$(jq -r .base_commit.sha "$case_dir/compare-responses/final")
+    git -C "$repo" checkout -q --detach "$tip"
+    printf 'independent base change\n' > "$repo/unrelated"
+    git -C "$repo" add unrelated
+    git -C "$repo" commit -qm 'advance base'
+    tip=$(git -C "$repo" rev-parse HEAD)
+    git -C "$repo" checkout -q --detach "$head"
+    tree=$(git -C "$repo" merge-tree --write-tree "$tip" "$head")
+    [ "$tree" != "$(git -C "$repo" rev-parse "$head^{tree}")" ] || fail 'fixture did not change the landing tree'
+    write_github_compare "$case_dir" "$tip" "$base" 2
+    printf '{"id":12,"run_attempt":1,"event":"pull_request","head_sha":"%s","workflow_id":345,"run_number":1,"pull_requests":[{"number":188,"base":{"ref":"main"}}]}\n' "$head" > "$case_dir/run.json"
+    if [ "$variant" = refreshed ]; then
+      run_required_case "$case_dir" 188
+      expect_code 1 "$RC" 'the original checks did not test the new base'
+      assert_no_grep 'pr merge' "$case_dir/gh.log" 'old CI reached the forge merge'
+    fi
+    jq '.total_count = 2 | .check_runs[0] += {status:"completed",conclusion:"success"}
+        | .check_runs += [(.check_runs[0] | .id = 8 | .details_url = "https://github.com/example/repo/actions/runs/13/job/8")]' \
+      "$case_dir/github-runs.json" > "$case_dir/runs.tmp"
+    mv "$case_dir/runs.tmp" "$case_dir/github-runs.json"
+    printf '{"id":8,"run_id":13,"run_attempt":1,"name":"ci","check_run_url":"https://api.github.com/repos/example/repo/check-runs/8"}\n' > "$case_dir/job-8.json"
+    jq '.id = 13 | .run_number = 2' "$case_dir/run.json" > "$case_dir/run-13.json"
+    printf '{"total_count":1,"artifacts":[{"name":"fm-tested-tree-%s-base-%s-attempt-1","expired":false,"workflow_run":{"id":13,"head_sha":"%s"}}]}\n' "$tree" "$tip" "$head" > "$case_dir/artifacts-13.json"
+    case "$variant" in
+      attempt-order)
+        jq '.run_attempt = 3' "$case_dir/job.json" > "$case_dir/job.tmp"
+        mv "$case_dir/job.tmp" "$case_dir/job.json"
+        jq '.run_attempt = 3' "$case_dir/run.json" > "$case_dir/run.tmp"
+        mv "$case_dir/run.tmp" "$case_dir/run.json"
+        jq '.artifacts[0].name |= sub("attempt-1$"; "attempt-3")' "$case_dir/artifacts.json" > "$case_dir/artifact.tmp"
+        mv "$case_dir/artifact.tmp" "$case_dir/artifacts.json"
+        ;;
+      missing|expired|malformed|wrong-tree|foreign-artifact|foreign-artifact-head)
+        # An older matching receipt cannot substitute for broken fresh evidence.
+        write_tested_artifact "$case_dir" "$tree" "$tip"
+        case "$variant" in
+          missing) filter='{total_count:0,artifacts:[]}' ;;
+          expired) filter='.artifacts[0].expired = true' ;;
+          wrong-tree) filter='.artifacts[0].name |= sub("fm-tested-tree-[0-9a-f]{40}"; "fm-tested-tree-0000000000000000000000000000000000000000")' ;;
+          foreign-artifact) filter='.artifacts[0].workflow_run.id = 12' ;;
+          foreign-artifact-head) filter='.artifacts[0].workflow_run.head_sha = "0000000000000000000000000000000000000000"' ;;
+          malformed) filter='"unreadable receipt"' ;;
+        esac
+        jq "$filter" "$case_dir/artifacts-13.json" > "$case_dir/refreshed.tmp"
+        mv "$case_dir/refreshed.tmp" "$case_dir/artifacts-13.json"
+        ;;
+      other-workflow|other-pr|other-base|no-order|malformed-order|tied)
+        case "$variant" in
+          other-workflow) filter='.workflow_id = 987' ;;
+          other-pr) filter='.pull_requests[0].number = 189' ;;
+          other-base) filter='.pull_requests[0].base.ref = "release"' ;;
+          no-order) filter='del(.run_number)' ;;
+          malformed-order) filter='.run_number = 2.5' ;;
+          tied) filter='.run_number = 1' ;;
+        esac
+        jq "$filter" "$case_dir/run-13.json" > "$case_dir/refreshed.tmp"
+        mv "$case_dir/refreshed.tmp" "$case_dir/run-13.json"
+        ;;
+      missing-attempt|wrong-attempt)
+        case "$variant" in
+          missing-attempt) filter='del(.run_attempt)' ;;
+          *) filter='.run_attempt = 2' ;;
+        esac
+        jq "$filter" "$case_dir/run-13.json" > "$case_dir/refreshed.tmp"
+        mv "$case_dir/refreshed.tmp" "$case_dir/run-13.json"
+        ;;
+      uncovered|foreign-head)
+        case "$variant" in
+          uncovered)
+            filter='.check_runs[0].name = "old-only"'
+            jq '.name = "old-only"' "$case_dir/job.json" > "$case_dir/job.tmp"
+            mv "$case_dir/job.tmp" "$case_dir/job.json"
+            ;;
+          *) filter='.check_runs[1].head_sha = "0000000000000000000000000000000000000000"' ;;
+        esac
+        jq "$filter" "$case_dir/github-runs.json" > "$case_dir/refreshed.tmp"
+        mv "$case_dir/refreshed.tmp" "$case_dir/github-runs.json"
+        ;;
+      red) write_github_red_json "$case_dir" "$head" ci ;;
+      pending) write_github_rollup_json "$case_dir" "$head" "$(check_run ci IN_PROGRESS null 2026-01-01T00:00:09Z)" ;;
+      moves-again)
+        cp "$case_dir/compare-responses/final" "$case_dir/compare-responses/1"
+        git -C "$repo" checkout -q --detach "$tip"
+        printf 'another base change\n' >> "$repo/unrelated"
+        git -C "$repo" commit -qam 'advance base again'
+        write_github_compare "$case_dir" "$(git -C "$repo" rev-parse HEAD)" "$base" 3
+        git -C "$repo" checkout -q --detach "$head"
+        ;;
+    esac
+    run_required_case "$case_dir" 188
+    if [[ "$variant" = refreshed || "$variant" = attempt-order ]]; then
+      expect_code 0 "$RC" "fresh CI on the unchanged head should land: $(cat "$case_dir/stderr")"
+      assert_logged_gh_merge "$case_dir" 188 example/repo --squash
+      assert_grep "match-head-commit $head" "$case_dir/gh.log" 'forge merge did not bind the original head'
+      assert_equals "$head" "$(git -C "$repo" rev-parse HEAD)" 'refresh changed the original head'
+    else
+      expect_code 1 "$RC" "$variant must not land an unproven tree"
+      assert_no_grep 'pr merge' "$case_dir/gh.log" "$variant reached the forge merge"
+    fi
+    pass "same-head integration refresh: $variant"
+  done
+}
+
+test_tested_tree_cache_does_not_cross_pr_or_base() {
+  local case_dir head tip rc
+  case_dir=$(make_case tested-tree-cache-scope)
+  make_tested_train "$case_dir"
+  head=$(cat "$case_dir/github-head")
+  tip=$(jq -r .base_commit.sha "$case_dir/compare-responses/final")
+  (
+    export PATH="$case_dir/fakebin:$PATH" FM_TEST_GH_LOG="$case_dir/gh.log"
+    export FM_TEST_GH_HEAD="$case_dir/github-head" FM_TEST_GH_RUNS="$case_dir/github-runs.json"
+    export FM_TEST_GH_RUNS_FIRST="$case_dir/absent"
+    local -a verify=(python3 "$ROOT/bin/fm-tested-tree.py" example/repo "$head" "$tip" "$case_dir/scratch" "$case_dir/wt")
+    "${verify[@]}" 188 main >/dev/null || fail 'could not establish the original cached proof'
+    "${verify[@]}" 188 main --offline >/dev/null || fail 'offline verification lost the original proof'
+    for scope in '189 main' '188 release'; do
+      rc=0
+      # The two fields are fixed by this fixture, not obtained from the forge.
+      # shellcheck disable=SC2086
+      "${verify[@]}" $scope --offline > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+      expect_code 1 "$rc" "offline verification reused proof for another PR/base ($scope)"
+      assert_equals '' "$(cat "$case_dir/stdout")" 'cross-scope read emitted a trusted tree'
+    done
+  )
+  pass 'the tested-tree offline cache cannot cross PR or base branch'
+}
+
 pr_merge_test_cases=(
+test_same_head_integration_refresh
+test_tested_tree_cache_does_not_cross_pr_or_base
 test_equivalent_tree_after_last_tip_move_still_lands
 test_tested_tree_refusals_and_fallbacks
 test_reverted_ancestor_compares_trees_not_ancestry
