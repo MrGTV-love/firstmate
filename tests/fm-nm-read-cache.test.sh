@@ -203,8 +203,8 @@ case_finished_run_needs_the_database() {  # <crew-state script> <name>
   read_state "$d" "$1" >/dev/null
   first=$(calls "$d")
   rm -f "$d/nm/state.sqlite"
-  read_state "$d" "$1" >/dev/null
-  assert_equals "$(( first + 2 ))" "$(calls "$d")" 'without the database only the id-addressed read stays cached'
+  read_state "$d" "$1" >/dev/null  # +2 id-less reads, +1 terminal-precedence runs listing
+  assert_equals "$(( first + 3 ))" "$(calls "$d")" 'without the database only the id-addressed read stays cached'
   pass "$2: an unverifiable finished run is read again, never guessed"
 }
 

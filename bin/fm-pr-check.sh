@@ -10,6 +10,11 @@
 # Refuses when bin/fm-dod-lib.sh will not accept the named head as reachable
 # outside the worker's disposable copy; in no-mistakes mode a forge-reported
 # head is that named head and is already stored on the forge.
+# Registration is the gate caller that refreshes the copy's remote-tracking refs
+# before it refuses (FM_DOD_REFRESH_REMOTES), because a no-mistakes pipeline
+# pushes from its own gate clone and nothing else fetches that push into the
+# copy; the fetch also leaves the refs that the gate's other callers read. The
+# merge-time re-record (FM_PR_CHECK_MERGE=1) refreshes the same way.
 # A merge call (FM_PR_CHECK_MERGE=1) on a GitHub task that owns several pull
 # requests (bin/fm-dod-lib.sh fm_dod_task_owns_several_prs) is judged on the
 # forge's head for the PR it names instead, because the worker copy's HEAD
@@ -253,6 +258,8 @@ if { [ -z "$PR_HEAD" ] || ! fm_dod_forge_head_is_named_head "$MODE"; }; then
     && fm_dod_task_owns_several_prs "$STATE" "$ID" "$META" "$URL"; then
     :
   else
+    # Registration refreshes the copy's remote-tracking refs before it refuses.
+    FM_DOD_REFRESH_REMOTES=1
     GATE_RC=0
     GATE_REASON=$(fm_dod_accept_ship_done "${KIND:-ship}" "$MODE" "$WT" "$PROJECT" "$DONE_LINE" "$STATE" "$ID" "$META" "${FM_PR_CHECK_MERGE:+registration}") || GATE_RC=$?
     if [ "$GATE_RC" -ne 0 ]; then
