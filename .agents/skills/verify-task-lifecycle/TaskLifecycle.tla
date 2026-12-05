@@ -339,6 +339,10 @@ EveryOverdueIsPinged == \A t \in Tasks : Overdue(t) ~> ~Overdue(t)
 ReviewConverges ==
     /\ [](\A t \in Tasks : task[t].round <= RoundCap)
     /\ \A t \in Tasks : (Phase(t) = "grading") ~> (Phase(t) # "grading")
+    \* A new reject at the cap always files a captain hold; the saturated count cannot show it.
+    /\ [][\A t \in Tasks :
+             (task'[t].verdict = "reject" /\ task[t].verdict # "reject"
+              /\ task'[t].round >= RoundCap) => task'[t].hold = "captain"]_vars
 
 \* Safety: grading can always move on without firstmate, and no firstmate
 \* step moves a task out of grading or fixing.

@@ -20,7 +20,7 @@ Each property holds over every interleaving within the bounds below.
   Harm when broken: a task the captain assigned never finishes and nobody tells them.
 - **`EveryOverdueIsPinged` (liveness):** a task that went a whole window of its real phase with no status line, no action on it and no ping is eventually pinged or acted on.
   Harm when broken: a task goes silent with nobody looking at it.
-- **`ReviewConverges`:** no task passes the review round cap, and grading always ends.
+- **`ReviewConverges`:** no task passes the review round cap, a new reject at the cap always files a captain hold, and grading always ends.
   Harm when broken: a review loops or stalls.
 - **`FirstmateOffReviewPath` (safety):** grading can always move on without a firstmate step, and no firstmate step moves a task out of grading or fixing.
   Harm when broken: review waits on firstmate.
