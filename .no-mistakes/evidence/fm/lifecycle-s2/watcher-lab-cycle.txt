@@ -1,0 +1,18 @@
+######## trunk 5d3e5540 (control): watcher exit status 0
+== stdout (wake reason)
+check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+== stderr (0 bytes)
+== state/.watch-triage.log
+[2026-12-05T00:14:27-0600] absorbed heartbeat (no captain-relevant change)
+== state/review-agent-select.jsonl
+{"schema":"fm-review-agent-select.v1","at":1796451267,"mode":"dry-run","status":"error","reason":"fallback must be an array of explicit OMP, dsh DeepSeek, or TeamClaude-required Claude profiles"}
+== lab torn down
+######## head bcdd2044: watcher exit status 0
+== stdout (wake reason)
+check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+== stderr (0 bytes)
+== state/.watch-triage.log
+[2026-12-05T00:15:23-0600] absorbed heartbeat (no captain-relevant change)
+== state/review-agent-select.jsonl
+(absent)
+== lab torn down

@@ -1,0 +1,14 @@
+round 1 base: first cycle 3.28s err_bytes=0 load=94.7
+round 1 head: first cycle 4.66s err_bytes=0 load=95.9
+round 2 head: first cycle 5.38s err_bytes=0 load=99.0
+round 2 base: first cycle 4.68s err_bytes=0 load=104.3
+round 3 base: first cycle 4.25s err_bytes=0 load=101.6
+round 3 head: first cycle 4.24s err_bytes=0 load=98.9
+round 4 head: first cycle 5.35s err_bytes=0 load=103.3
+round 4 base: first cycle 4.80s err_bytes=0 load=108.2
+round 5 base: first cycle 5.41s err_bytes=0 load=104.8
+round 5 head: first cycle 3.88s err_bytes=0 load=105.8
+round 6 head: first cycle 3.94s err_bytes=0 load=102.2
+round 6 base: first cycle 3.45s err_bytes=0 load=99.0
+base: n=6 median=4.46s min=3.28s max=5.41s
+head: n=6 median=4.45s min=3.88s max=5.38s
