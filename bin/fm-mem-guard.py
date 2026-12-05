@@ -61,11 +61,13 @@ Recorded admission modes (sample, baseline, admit, probe; wrapper also owns run)
     GiB of footprint while its RSS shows one or two. The census reads it where
     libproc allows, which excludes other users' processes such as root
     daemons. probe fills those from setuid top's MEM column, which takes
-    seconds, so admission never runs it. top_footprints lists the ten largest
-    known footprints. A pressure deferral names the three largest, joining a
-    process unreadable here to the latest root probe reading by pid and exact
-    kernel start time (start_us) and stamping that reading's time. Footprints are diagnostic only:
-    they never change admission, the alarm or any calibration.
+    seconds, so admission never runs it. If top or the identity recheck after
+    it fails, probe records footprint_error and still succeeds.
+    top_footprints lists the ten largest known footprints. A pressure
+    deferral names the three largest, joining a process unreadable here to the
+    latest root probe reading by pid and exact kernel start time (start_us)
+    and stamping that reading's time. Footprints are diagnostic only: they
+    never change admission, the alarm or any calibration.
   - Readings must cover a known-healthy workload. A process already oversized
     when measured is part of the envelope; it is empirical, not a safe
     allocation bound, and an alarm is an observation, not a leak diagnosis.
