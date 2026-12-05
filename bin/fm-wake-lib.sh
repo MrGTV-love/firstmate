@@ -256,12 +256,12 @@ fm_watcher_stale_grace() {
 # anywhere else in core bin/.
 #
 # fm_watcher_beacon_fresh <state> [grace]
-# True when the beacon exists and is younger than grace (default FM_GUARD_GRACE,
-# else fm_poll_derived_grace).
+# True when the beacon exists, is not future-dated, and is younger than grace
+# (default FM_GUARD_GRACE, else fm_poll_derived_grace).
 fm_watcher_beacon_fresh() {
   local grace=${2:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}} age
   age=$(fm_path_age "$1/.last-watcher-beat")
-  [ "$age" -lt "$grace" ]
+  [ "$age" -ge 0 ] && [ "$age" -lt "$grace" ]
 }
 
 # fm_watcher_beacon_age <state>

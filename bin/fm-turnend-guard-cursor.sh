@@ -389,11 +389,12 @@ while [ "$attempt" -lt "$ARM_ATTEMPTS" ]; do
 
   # A non-actionable close is benign when another verified watcher already owns
   # this home and is still beating inside the shared grace window. The shared
-  # verdict owns that check (bin/fm-supervision-liveness-lib.sh). Away mode
-  # exited above, so a live verdict here is a watcher, or an idle home the need
-  # check below ends quietly; the park's own ownership and loop bounds stay here.
+  # verdict owns that check (bin/fm-supervision-liveness-lib.sh). Only its
+  # watcher proof counts: an idle verdict proves no owner for work that arrives
+  # before the need check below. The park's own ownership and loop bounds stay
+  # here.
   fm_supervision_liveness "$STATE" "$GRACE" "$WATCH" "$FM_HOME"
-  if [ "$FM_SUP_LIVE" = live ]; then
+  if [ "$FM_SUP_REASON" = watcher ]; then
     HEALTHY=1
     break
   fi

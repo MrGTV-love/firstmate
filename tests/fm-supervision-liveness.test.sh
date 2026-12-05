@@ -67,9 +67,10 @@ age_beacon() {  # <dir> <seconds>
   fm_touch_epoch "$(( $(date +%s) - $2 ))" "$1/home/state/.last-watcher-beat"
 }
 
-# Every runner clears the grace and poll knobs the host may carry, then applies
-# the case's own assignments ([env...]).
-CLEAN_ENV=(env -u FM_GUARD_GRACE -u FM_WATCHER_STALE_GRACE -u FM_POLL -u FM_SUPERVISION_MODEL)
+# Every runner clears the home overrides and the grace and poll knobs the host
+# may carry, then applies the case's own assignments ([env...]).
+CLEAN_ENV=(env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_DATA_OVERRIDE
+  -u FM_GUARD_GRACE -u FM_WATCHER_STALE_GRACE -u FM_POLL -u FM_SUPERVISION_MODEL)
 
 warning() {  # <dir> [env...]; prints the pull warning's output
   local dir=$1
@@ -158,7 +159,7 @@ test_away_daemon_owns_supervision_for_every_consumer() {
 test_away_daemon_alarm_fires_when_the_daemon_is_gone() {
   local dir daemon scenario poll consumer
   start_session
-  for scenario in dead-daemon stale-beacon away-off past-grace; do
+  for scenario in dead-daemon stale-beacon future-beacon away-off past-grace; do
     dir=$(make_home "away-$scenario")
     start_owner
     daemon=$OWNER_PID
@@ -168,6 +169,7 @@ test_away_daemon_alarm_fires_when_the_daemon_is_gone() {
     case "$scenario" in
       dead-daemon) stop_owner "$daemon" ;;
       stale-beacon) age_beacon "$dir" 4000; consumer=down:stale-beacon ;;
+      future-beacon) age_beacon "$dir" -600; consumer=down:stale-beacon ;;
       away-off) rm -f "$dir/home/state/.afk" ;;
       past-grace) age_beacon "$dir" 365; poll=300; consumer=down:stale-beacon ;;
     esac
@@ -177,7 +179,7 @@ test_away_daemon_alarm_fires_when_the_daemon_is_gone() {
     stop_owner "$daemon"
   done
   stop_owner "$SESSION_PID"
-  pass "away mode still alarms for a dead daemon, a stale beacon, away mode off and a beacon past the poll grace"
+  pass "away mode still alarms for a dead daemon, a stale or future-dated beacon, away mode off and a beacon past the poll grace"
 }
 
 # A long-poll home's healthy watcher can age its beacon past 300s within one
