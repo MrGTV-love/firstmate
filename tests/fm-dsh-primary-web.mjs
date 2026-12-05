@@ -16,7 +16,7 @@ if (!process.env.FM_NATIVE_WEB_FIXTURE) {
   const env = {...process.env, FM_NATIVE_WEB_FIXTURE: '1'};
   for (const key of Object.keys(env)) {
     if (/^(CLAUDE|DSH_|FM_TEST_)/.test(key) || ['FM_DSH_HARNESS', 'PI_CODING_AGENT', 'GROK_AGENT', 'FM_PI_HARNESS',
-      'FM_OMP_HARNESS', 'GEMINI_CLI', 'CURSOR_AGENT', 'CURSOR_INVOKED_AS'].includes(key)) delete env[key];
+      'FM_OMP_HARNESS', 'GEMINI_CLI', 'CURSOR_AGENT', 'CURSOR_INVOKED_AS', 'FM_NON_SUPERVISOR', 'FM_SUPERVISOR'].includes(key)) delete env[key];
   }
   const result = spawnSync(process.execPath, [entry, root, temporary, anchor], {env, stdio: 'inherit'});
   assert.equal(result.status, 0, 'native Web SDK scenario must pass');

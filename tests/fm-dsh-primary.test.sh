@@ -25,15 +25,31 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const [root, tmp] = process.argv.slice(2);
 const {apply} = await import(pathToFileURL(join(root, '.dsh/fm-primary.mjs')));
-const services = {profileContext: {name: 'web'}, agents: {}};
-const web = {get: key => services[key], effect() {}, on() {}, agents: {get() {}}};
 const home = join(tmp, 'web-markers-home');
+const live = new Map();
+const handlers = new Map();
+const agents = {get: id => live.get(id)};
+const services = {profileContext: {name: 'web'}, agents};
+const web = {get: key => services[key], effect() {}, on(event, fn) {handlers.set(event, fn);}, agents};
+const agent = (id, header = {}) => ({id, session: {header: {cwd: home, ...header}},
+  ctx: {plugin: () => ({await: async () => {}, dispose() {}})}});
 const toolStandsDown = () => spawnSync('bash', ['-c', '. "$1/bin/fm-hook-host-lib.sh"; fm_is_non_supervisor_session', '_', root],
   {env: {...process.env}}).status === 0;
 Object.assign(process.env, {CLAUDE_JOB_DIR: join(tmp, 'claude-job'), CLAUDE_BG_SESSION_CREDENTIAL: 'fixture-credential'});
 await assert.rejects(apply(web, {root, home}), /requires a native sessionId/);
 assert.equal(toolStandsDown(), true, 'a refused Web attachment must leave the shared environment untouched');
 await apply(web, {root, home, sessionId: 'fixture-web-session'});
+assert.equal(toolStandsDown(), true, 'a stale session id must leave the shared environment untouched');
+for (const header of [{cwd: join(tmp, 'other-home')}, {origin: 'subagent'}, {delegationDepth: 1}]) {
+  const rejected = agent('fixture-web-session', header);
+  live.set(rejected.id, rejected);
+  await apply(web, {root, home, sessionId: rejected.id});
+  await handlers.get('agent/created')({agent: rejected});
+  assert.equal(toolStandsDown(), true, `a rejected target must leave the shared environment untouched: ${JSON.stringify(header)}`);
+}
+const primary = agent('fixture-web-session');
+live.set(primary.id, primary);
+await handlers.get('agent/created')({agent: primary});
 assert.deepEqual([process.env.CLAUDE_JOB_DIR, process.env.CLAUDE_BG_SESSION_CREDENTIAL], [undefined, undefined]);
 assert.equal(toolStandsDown(), false, 'the attached Web primary\'s own tool commands must not stand down as a background job');
 process.env.FM_NON_SUPERVISOR = '1';

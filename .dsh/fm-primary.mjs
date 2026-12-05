@@ -71,11 +71,6 @@ export async function apply(ctx, config) {
     || !ctx.get('agents')) {
     throw new Error('Firstmate Web attachment requires a native sessionId and Web agent registry');
   }
-  // DSH builds every model tool command's environment from this shared
-  // process.env, so on a server started from a Claude Code background job the
-  // attached primary's own fm-lock.sh would refuse it as a non-supervisor.
-  // Only those inherited job markers leave the shared environment.
-  for (const key of CLAUDE_JOB_MARKERS) delete process.env[key];
   const mounted = new WeakMap();
   const releases = new Set();
   let releasing = Promise.resolve();
@@ -93,6 +88,11 @@ export async function apply(ctx, config) {
       // A delayed old release must finish before a same-ID resume can own or arm.
       await releasing;
       if (closing || ctx.agents.get(agent.id) !== agent) return;
+      // DSH builds every model tool command's environment from this shared
+      // process.env, so on a server started from a Claude Code background job the
+      // attached primary's own fm-lock.sh would refuse it as a non-supervisor.
+      // Only those inherited job markers leave the shared environment.
+      for (const key of CLAUDE_JOB_MARKERS) delete process.env[key];
       const fiber = agent.ctx.plugin({name: 'firstmate-primary-session',
         apply: scoped => primary(scoped, {...config, agent})});
       ctx.effect(() => () => fiber.dispose());

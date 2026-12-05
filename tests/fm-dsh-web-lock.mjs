@@ -31,7 +31,8 @@ if (!process.env.FM_NATIVE_LOCK_FIXTURE) {
 } else {
   const home = temporary;
   const env = {...process.env, FM_HOME: home, FM_ROOT_OVERRIDE: home, FM_STATE_OVERRIDE: join(home, 'state'), FM_DSH_HARNESS: 'dsh', DSH_SHELL: '1', DSH_PROFILE: 'web', DSH_SESSION_ID: 'native-A'};
-  for (const name of ['CLAUDE_PID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDECODE', 'FM_TEST_HARNESS', 'FM_TEST_SEAM']) delete env[name];
+  for (const name of ['CLAUDE_PID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDECODE', 'CLAUDE_JOB_DIR', 'CLAUDE_BG_SESSION_CREDENTIAL',
+    'FM_NON_SUPERVISOR', 'FM_SUPERVISOR', 'FM_TEST_HARNESS', 'FM_TEST_SEAM']) delete env[name];
   const lock = join(home, 'state/.lock'), sidecar = join(home, 'state/.lock-session');
   const commandEnv = extra => Object.fromEntries(Object.entries({...env, ...extra}).filter(([, value]) => value !== undefined));
   const acquire = extra => spawnSync('bash', [join(root, 'bin/fm-lock.sh')], {env: commandEnv(extra), encoding: 'utf8'});
