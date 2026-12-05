@@ -1003,6 +1003,91 @@ fm_live_gate() {
   return 0
 }
 
+# --- bin/ copies ------------------------------------------------------------
+#
+# fm_test_copy_bin_closure [--from <src-bin-dir>] <dest-bin-dir> <file>...
+#   Copies each named top-level bin/ file into <dest-bin-dir>, plus every bin/
+#   sibling it loads, transitively, so a fixture that runs a copied script never
+#   breaks when a library gains a new `. "$DIR/fm-x.sh"` line. A shell file
+#   loads a sibling when it sources one (`.` or `source` with an argument ending
+#   in /fm-<name>.sh, including a guarded `[ -f ... ] || . ...`), names a Python
+#   helper through a directory expression (`$DIR/fm-<name>.py`, `${X%/*}/...`,
+#   `$(... pwd)/...`), or carries a `# shellcheck source=bin/fm-<name>.sh`
+#   directive, which covers a dynamic `. "$lib"`. Siblings a script only
+#   executes, such as `"$SCRIPT_DIR/fm-lock.sh" acquire`, are not followed:
+#   fixtures often stub those, so name each one the fixture needs. Python files
+#   are copied as named and not scanned. A referenced sibling missing from the
+#   source bin fails with the referencing file named, never skipped; a fixture
+#   that tests a missing dependency removes that file after copying. --from
+#   replaces "$ROOT/bin" as the source.
+fm_test_bin_refs() {  # <file>: names of the bin/ siblings it loads, one per line
+  case "$1" in *.sh) ;; *) return 0 ;; esac
+  awk '
+    match($0, /shellcheck source=bin\/fm-[A-Za-z0-9_.-]+\.sh/) {
+      ref = substr($0, RSTART, RLENGTH)
+      sub(/^.*\//, "", ref)
+      print ref
+    }
+    /^[ \t]*#/ { next }
+    {
+      line = " " $0
+      if (match(line, /[ \t;&|(](\.|source)[ \t]+["$]/)) {
+        rest = substr(line, RSTART)
+        if (match(rest, /\/fm-[A-Za-z0-9_.-]+\.sh/)) print substr(rest, RSTART + 1, RLENGTH - 1)
+      }
+      while (match(line, /(\$[A-Za-z_][A-Za-z0-9_]*|[})])\/fm-[A-Za-z0-9_.-]+\.py/)) {
+        ref = substr(line, RSTART, RLENGTH)
+        sub(/^.*\//, "", ref)
+        print ref
+        line = substr(line, RSTART + RLENGTH)
+      }
+    }' "$1"
+}
+
+fm_test_copy_bin_closure() {
+  local src="$ROOT/bin" dest name parent ref refs seen i=0
+  local -a queue=() from=()
+  if [ "${1:-}" = --from ]; then
+    src=${2:?fm_test_copy_bin_closure: --from needs a directory}
+    shift 2
+  fi
+  if [ "$#" -lt 2 ]; then
+    printf 'fm_test_copy_bin_closure: usage: [--from <src-bin-dir>] <dest-bin-dir> <file>...\n' >&2
+    return 2
+  fi
+  dest=$1
+  shift
+  mkdir -p "$dest" || return 1
+  for name in "$@"; do
+    queue+=("$name")
+    from+=("the fixture")
+  done
+  seen=$'\n'
+  while [ "$i" -lt "${#queue[@]}" ]; do
+    name=${queue[$i]}
+    parent=${from[$i]}
+    i=$((i + 1))
+    case "$seen" in *$'\n'"$name"$'\n'*) continue ;; esac
+    seen="$seen$name"$'\n'
+    case "$name" in
+      '' | . | .. | */*)
+        printf 'fm_test_copy_bin_closure: %s named %s, which is not a top-level bin file name\n' "$parent" "$name" >&2
+        return 1
+        ;;
+    esac
+    if [ ! -f "$src/$name" ]; then
+      printf 'fm_test_copy_bin_closure: %s needs %s, which does not exist in %s\n' "$parent" "$name" "$src" >&2
+      return 1
+    fi
+    cp "$src/$name" "$dest/$name" || return 1
+    refs=$(fm_test_bin_refs "$src/$name") || return 1
+    for ref in $refs; do
+      queue+=("$ref")
+      from+=("$name")
+    done
+  done
+}
+
 # --- fakebin / PATH shims ---------------------------------------------------
 #
 # fm_fakebin <dir> creates <dir>/fakebin and echoes it; prepend it to PATH to

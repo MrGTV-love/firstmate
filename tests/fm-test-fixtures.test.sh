@@ -209,6 +209,79 @@ test_touch_epoch_preserves_repeated_dst_hour() {
   pass "fm_touch_epoch preserves both epochs in the repeated DST hour"
 }
 
+test_copy_bin_closure() (
+  local dir="$TMP_ROOT/bin-closure" src dest out rc pid
+  src="$dir/src"
+  mkdir -p "$src"
+  cat > "$src/fm-entry.sh" <<'SH'
+#!/usr/bin/env bash
+DIR=${BASH_SOURCE[0]%/*}
+# . "$DIR/fm-ghost.sh" is a comment and loads nothing
+. "$DIR/fm-a.sh"
+[ "${1:-}" = run ] && "$DIR/fm-exec.sh"
+printf '%s\n' "$A_SAYS $B_SAYS $C_SAYS $(python3 "$HELPER")"
+SH
+  cat > "$src/fm-a.sh" <<'SH'
+_A_DIR=${BASH_SOURCE[0]%/*}
+HELPER=$(cd "$_A_DIR" && pwd)/fm-helper.py
+. "${_A_DIR:-/}/fm-b.sh"
+A_SAYS=a
+SH
+  cat > "$src/fm-b.sh" <<'SH'
+lib="${BASH_SOURCE[0]%/*}/fm-c.sh"
+[ ! -f "${BASH_SOURCE[0]%/*}/fm-d.sh" ] || . "${BASH_SOURCE[0]%/*}/fm-d.sh"
+# shellcheck source=bin/fm-c.sh
+. "$lib"
+B_SAYS=b
+SH
+  printf 'C_SAYS=c\n' > "$src/fm-c.sh"
+  printf 'D_SAYS=d\n' > "$src/fm-d.sh"
+  printf 'print("py")\n' > "$src/fm-helper.py"
+  printf '#!/usr/bin/env bash\necho exec\n' > "$src/fm-exec.sh"
+  printf 'echo unused\n' > "$src/fm-unused.sh"
+  chmod +x "$src/fm-entry.sh" "$src/fm-exec.sh"
+
+  dest="$dir/closure/bin"
+  fm_test_copy_bin_closure --from "$src" "$dest" fm-entry.sh || fail "the closure copy refused a complete tree"
+  out=$(cd "$dest" && LC_ALL=C && printf '%s ' *)
+  assert_equals "fm-a.sh fm-b.sh fm-c.sh fm-d.sh fm-entry.sh fm-helper.py " "$out" \
+    "the closure holds the entry, its transitive sources, and its Python helper, and nothing it only executes"
+  out=$("$dest/fm-entry.sh") || fail "the copied entry did not run from its closure"
+  assert_equals "a b c py" "$out" "the copied entry runs from its closure alone"
+  [ -x "$dest/fm-entry.sh" ] || fail "the closure copy dropped the entry's executable bit"
+
+  cat >> "$src/fm-c.sh" <<'SH'
+. "${BASH_SOURCE[0]%/*}/fm-missing.sh"
+SH
+  rc=0
+  out=$(fm_test_copy_bin_closure --from "$src" "$dir/missing/bin" fm-entry.sh 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a missing sourced sibling copied successfully"
+  assert_contains "$out" "fm-c.sh needs fm-missing.sh, which does not exist" "the refusal names the file and its missing sibling"
+  rc=0
+  out=$(fm_test_copy_bin_closure --from "$src" "$dir/absent/bin" fm-nope.sh 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a missing named file copied successfully"
+  assert_contains "$out" "the fixture needs fm-nope.sh" "the refusal names the missing entry"
+
+  cat > "$src/fm-x.sh" <<'SH'
+. "${BASH_SOURCE[0]%/*}/fm-y.sh"
+X=x
+SH
+  cat > "$src/fm-y.sh" <<'SH'
+[ -n "${X:-}" ] || . "${BASH_SOURCE[0]%/*}/fm-x.sh"
+SH
+  ( fm_test_copy_bin_closure --from "$src" "$dir/cycle/bin" fm-x.sh; printf '%s\n' "$?" > "$dir/cycle.rc" ) &
+  pid=$!
+  if ! fm_test_wait_until --while-alive "$pid" --inactivity 10 -- test -s "$dir/cycle.rc"; then
+    kill "$pid" 2>/dev/null
+    fail "the closure copy did not finish on a source cycle"
+  fi
+  wait "$pid"
+  assert_equals 0 "$(cat "$dir/cycle.rc")" "a source cycle copies successfully"
+  out=$(cd "$dir/cycle/bin" && LC_ALL=C && printf '%s ' *)
+  assert_equals "fm-x.sh fm-y.sh " "$out" "a source cycle copies each file once"
+  pass "fm_test_copy_bin_closure copies transitive sources and helpers, refuses a missing sibling, and ends on a cycle"
+)
+
 test_no_mistakes_version_constant() {
   local fakebin out
   fakebin=$(fm_fakebin "$TMP_ROOT/nm")
@@ -700,6 +773,7 @@ test_spawn_tree_follows_untracked_content || fail "Spawn tree cache key"
 test_git_config_isolation || fail "Git fixture config isolation"
 test_inherited_git_location_isolation || fail "Git fixture location isolation"
 test_agent_standin_survives_a_multicall_sleep || fail "agent stand-in multicall case"
+test_copy_bin_closure || fail "bin closure copy"
 test_touch_epoch_preserves_repeated_dst_hour
 test_no_mistakes_version_constant
 test_no_mistakes_init_doctor_markers
