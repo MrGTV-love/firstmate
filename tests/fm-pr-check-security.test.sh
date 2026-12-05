@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Security and regression tests for canonical PR parsing, static merge polls,
 # private atomic artifacts, authenticated custom checks, and teardown cleanup.
+# Shared prologue and fixtures live in tests/fm-pr-check-security-helpers.sh.
 set -u
 
-# shellcheck source=tests/fm-pr-check-helpers.sh
-. "$(dirname "${BASH_SOURCE[0]}")/fm-pr-check-helpers.sh"
+# shellcheck source=tests/fm-pr-check-security-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-pr-check-security-helpers.sh"
 
 test_parser_matrix() {
   local id row url owner repo number
@@ -549,30 +550,6 @@ SH
   pass "valid direct and merge flows record exact metadata and reject multiline head metadata"
 }
 
-# Runs one watcher under a hang guard that TERMs it and returns 124 once it has
-# used sixty seconds of its own time. The guard pauses while the file named by
-# FM_TEST_WATCH_BOUND_PAUSE exists, so a case that holds the watcher on work it
-# injects, or makes it wait on concurrent work it started, charges that work's
-# duration to itself instead of to the watcher.
-# FM_TEST_CHECK_TIMEOUT sets the per-check timeout for a case that exercises it.
-# Otherwise the product default applies: a tighter override silently kills a
-# correct poll on a loaded machine, and the watcher then only retries it or
-# exits on a later check's wake without the poll's result.
-run_watcher_bounded() {
-  local home=$1 fakebin=$2 check_interval=${FM_TEST_CHECK_INTERVAL:-0} watch_root=${FM_TEST_WATCH_ROOT:-$ROOT}
-  # PR arming also registers the contributions observer. Its separate suite owns
-  # that poll; retire it before this watcher can exit on an unrelated wake.
-  FM_HOME="$home" "$ROOT/bin/fm-check-unregister.sh" contributions >/dev/null \
-    || fail "could not retire the contributions observer"
-  local check_timeout_env=(-u FM_CHECK_TIMEOUT)
-  [ -z "${FM_TEST_CHECK_TIMEOUT:-}" ] || check_timeout_env=("FM_CHECK_TIMEOUT=$FM_TEST_CHECK_TIMEOUT")
-  shift 2
-  perl -MPOSIX=WNOHANG -MTime::HiRes=time,sleep -e 'my $pause=shift; my $left=60; my $pid=fork; die unless defined $pid; if (!$pid) { exec @ARGV } my $last=time; while (waitpid($pid, WNOHANG) == 0) { my $now=time; $left -= $now - $last unless length $pause && -e $pause; $last=$now; if ($left <= 0) { kill "TERM", $pid; waitpid $pid, 0; exit 124 } sleep 0.02 } exit($? >> 8)' \
-    "${FM_TEST_WATCH_BOUND_PAUSE:-}" env "${check_timeout_env[@]}" \
-      FM_HOME="$home" FM_ROOT_OVERRIDE="$watch_root" FM_CHECK_INTERVAL="$check_interval" \
-      FM_POLL=0.02 FM_HEARTBEAT=999999 FM_SIGNAL_GRACE=0 PATH="$fakebin:$BASE_PATH" "$WATCH" "$@"
-}
-
 test_rejected_metacharacter_bytes_are_inert() {
   local dir family rc before after
   dir=$(make_case rejected-metacharacters)
@@ -616,22 +593,6 @@ test_rejected_metacharacter_bytes_are_inert() {
   after=$(state_snapshot "$dir/home/state")
   [ "$after" = "$before" ] || fail "rejected replacement changed a prior valid static poll"
   pass "rejected metacharacter bytes remain inert at generation and watcher time"
-}
-
-make_poll_fixture() {
-  local dir=$1
-  cp "$POLL" "$dir/home/state/task-a.check.sh"
-  printf '%s\n%s\n%s\n%s\n%s\n' \
-    github https://github.com/o/r/pull/1 github.com o/r 1 > "$dir/home/state/task-a.pr-poll"
-  chmod 0600 "$dir/home/state/task-a.check.sh" "$dir/home/state/task-a.pr-poll"
-}
-
-run_poll() {
-  local dir=$1
-  FM_TEST_GH_LOG="$dir/gh.log" FM_TEST_GLAB_LOG="$dir/glab.log" \
-    FM_TEST_GERRIT_AXI_LOG="$dir/gerrit-axi.log" \
-    PATH="$dir/fakebin:$BASE_PATH" \
-    bash "$dir/home/state/task-a.check.sh"
 }
 
 test_static_poll_contract() {
@@ -909,47 +870,6 @@ test_live_artifact_single_link_and_privacy_validation() {
   pass "live poll and custom-check artifacts require private single-link files"
 }
 
-install_final_publication_fault() {
-  local dir=$1
-  cat > "$dir/fakebin/mv" <<'SH'
-#!/usr/bin/env bash
-last=${!#}
-"${FM_TEST_REAL_MV:?}" "$@" || exit $?
-[ "$last" = "${FM_TEST_FINAL_PATH:?}" ] || exit 0
-case "${FM_TEST_FINAL_ACTION:?}" in
-  type)
-    rm -f -- "$last"
-    ln -s "${FM_TEST_FAULT_LINK_TARGET:?}" "$last"
-    ;;
-  mode) "${FM_TEST_REAL_CHMOD:?}" 0644 "$last" ;;
-  content) printf 'faulted final bytes\n' > "$last" ;;
-  device) : > "${FM_TEST_FAULT_GATE:?}" ;;
-  *) exit 2 ;;
-esac
-SH
-  cat > "$dir/fakebin/stat" <<'SH'
-#!/usr/bin/env bash
-last=${!#}
-if [ "$last" = "${FM_TEST_FINAL_PATH:-}" ] && [ -e "${FM_TEST_FAULT_GATE:-/nonexistent}" ]; then
-  case " $* " in
-    *" %d "*) printf '%s\n' 999999; exit 0 ;;
-  esac
-fi
-exec "${FM_TEST_REAL_STAT:?}" "$@"
-SH
-  chmod +x "$dir/fakebin/mv" "$dir/fakebin/stat"
-}
-
-assert_no_final_poll() {
-  local state=$1
-  [ ! -e "$state/task-a.check.sh" ] && [ ! -L "$state/task-a.check.sh" ] \
-    || fail "failed publication left a runnable check name"
-  [ ! -e "$state/task-a.pr-poll" ] && [ ! -L "$state/task-a.pr-poll" ] \
-    || fail "failed publication left a sidecar name"
-  [ ! -e "$state/task-a.pr-poll-registration" ] && [ ! -L "$state/task-a.pr-poll-registration" ] \
-    || fail "failed publication left a registration name"
-}
-
 test_postrename_poll_validation_revokes_and_retries() {
   local artifact action dir state destination link_target gate
   for artifact in data registration check; do
@@ -1022,118 +942,6 @@ test_bootstrap_leaves_unauthenticated_checks() {
   assert_no_grep 'PR_CHECK_MIGRATION' "$dir/bootstrap.err" \
     "bootstrap still emitted a retired migration diagnostic on stderr"
   pass "bootstrap does not rewrite unauthenticated checks or emit retired migration diagnostics"
-}
-
-custom_snapshot_signal_case() {  # <responsive|stopped>
-  local mode=$1 dir state child_pid_file launcher_pid_file pid child_pid launcher_pid check_pgid i rc
-  local active_check_grace=0 watcher_margin=10 test_margin=20 allowances launcher_cleanup guardian_grace
-  local stop_polls launcher_command group_states host
-  host=$(uname)
-  # In tenths of a second, from their one definitions. Custom captures use
-  # FM_ACTIVE_CHECK_GRACE=0. The watcher waits that grace, the launcher's own
-  # cleanup (TERM_SECONDS + LEFTOVER_GRACE) and its 1 s margin before it KILLs
-  # a stopped launcher; the guardian then gives TERM-resistant work
-  # TERM_SECONDS. The 2 s test margin covers interpreter starts and scheduling.
-  # This is a bound on requested shutdown, never on normally progressing work.
-  # Each tenth is ten 0.01 s polls, the unit the watcher's launcher wait
-  # counts, so host load stretches this wait as much as the watcher's.
-  allowances=$(python3 -c 'import math, runpy, sys
-proc, tree = (runpy.run_path(path) for path in sys.argv[1:])
-print(math.ceil((proc["TERM_SECONDS"] + tree["LEFTOVER_GRACE"]) * 10), math.ceil(proc["TERM_SECONDS"] * 10))' \
-    "$ROOT/bin/fm-proc-info.py" "$ROOT/bin/fm-proc-budget-tree.py") || fail "cannot read cleanup allowances"
-  read -r launcher_cleanup guardian_grace <<< "$allowances"
-  stop_polls=$((active_check_grace * 10 + launcher_cleanup + watcher_margin + guardian_grace + test_margin))
-  dir=$(make_case "custom-snapshot-signal-$mode")
-  state="$dir/home/state"
-  child_pid_file="$dir/custom-child.pid"
-  launcher_pid_file="$dir/custom-launcher.pid"
-  # shellcheck disable=SC2016  # The generated child expands its own process IDs.
-  printf '%s\n' '#!/usr/bin/env bash' 'trap "" TERM' \
-    'printf "%s\n" "$PPID" > "$FM_TEST_CUSTOM_LAUNCHER_PID"' \
-    'printf "%s\n" "$$" > "$FM_TEST_CUSTOM_CHILD_PID"' 'while :; do sleep 1; done' \
-    > "$state/custom.check.sh"
-  chmod 0700 "$state/custom.check.sh"
-  cat > "$dir/fakebin/timeout" <<'SH'
-#!/usr/bin/env bash
-shift
-"$@" &
-child=$!
-trap 'kill -TERM "$child" 2>/dev/null; exit 124' TERM
-wait "$child"
-SH
-  chmod 0700 "$dir/fakebin/timeout"
-  FM_HOME="$dir/home" "$REGISTER" custom >/dev/null \
-    || fail "could not register signal cleanup custom check"
-
-  FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$ROOT" FM_POLL=0 FM_CHECK_INTERVAL=0 \
-    FM_SIGNAL_GRACE=0 FM_TEST_CUSTOM_CHILD_PID="$child_pid_file" \
-    FM_TEST_CUSTOM_LAUNCHER_PID="$launcher_pid_file" \
-    PATH="$dir/fakebin:$BASE_PATH" "$WATCH" \
-    > "$dir/watch.out" 2> "$dir/watch.err" &
-  # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
-  pid=$!
-  i=0
-  while [ "$i" -lt 100 ]; do
-    [ -s "$child_pid_file" ] && break
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.02
-    i=$((i + 1))
-  done
-  [ -s "$child_pid_file" ] || fail "watcher did not start the custom check child"
-  find "$state" -maxdepth 1 -name '.fm-custom-check.*' -print | grep . >/dev/null \
-    || fail "watcher did not create the custom check snapshot"
-  child_pid=$(cat "$child_pid_file")
-  launcher_pid=$(cat "$launcher_pid_file")
-  if [ "$host" = Darwin ]; then
-    launcher_command=$(python3 "$ROOT/bin/fm-proc-info.py" args "$launcher_pid")
-    check_pgid=$(python3 "$ROOT/bin/fm-proc-info.py" pgid "$child_pid")
-  else
-    launcher_command=$(ps -p "$launcher_pid" -o command=)
-    check_pgid=$(ps -p "$child_pid" -o pgid= | tr -d '[:space:]')
-  fi
-  case "$launcher_command" in
-    *fm-check-run.py*) ;;
-    *) fail "custom check parent is not its owned launcher" ;;
-  esac
-  if [ "$mode" = stopped ]; then
-    kill -STOP "$launcher_pid" || fail "could not stop owned launcher"
-  fi
-  kill -TERM "$pid" 2>/dev/null || fail "could not signal watcher during custom check"
-  i=0
-  while { process_is_live_non_zombie "$pid" || process_is_live_non_zombie "$launcher_pid" \
-      || process_is_live_non_zombie "$child_pid"; } && [ "$i" -lt "$stop_polls" ]; do
-    perl -e 'select undef, undef, undef, 0.01 for 1 .. 10'
-    i=$((i + 1))
-  done
-  if process_is_live_non_zombie "$pid" || process_is_live_non_zombie "$launcher_pid" \
-    || process_is_live_non_zombie "$child_pid"; then
-    # Fault-injection failure must not leave a stopped launcher or check behind.
-    kill -KILL "$launcher_pid" "$pid" 2>/dev/null || true
-    kill -KILL -- "-$check_pgid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-    fail "signaled watcher did not exit within cleanup grace plus margin ($mode launcher)"
-  fi
-  rc=0
-  wait "$pid" || rc=$?
-  [ "$rc" -ne 0 ] || fail "signaled watcher exited successfully"
-  ! process_is_live_non_zombie "$launcher_pid" || fail "signaled watcher left its launcher running"
-  ! process_is_live_non_zombie "$child_pid" || fail "signaled watcher left the custom check child running"
-  # Orphan zombies are already dead; no live member of the check's group may
-  # remain, including its independent guardian and TERM-resistant descendants.
-  if [ "$host" = Darwin ]; then
-    group_states=$(python3 "$ROOT/bin/fm-proc-info.py" table pgid,stat) || fail "cannot read check-group state"
-  else
-    group_states=$(ps -ax -o pgid=,stat=) || fail "cannot read check-group state"
-  fi
-  ! printf '%s\n' "$group_states" | awk -v group="$check_pgid" \
-    '$1 == group && $2 !~ /^Z/ { live=1 } END { exit !live }' \
-    || fail "signaled watcher left a live check-group member"
-  ! find "$state" -maxdepth 1 -name '.fm-custom-check.*' -print | grep . >/dev/null \
-    || fail "signaled watcher left a private custom check snapshot"
-  ! find "$state" -maxdepth 1 -name '.fm-check-output.*' -print | grep . >/dev/null \
-    || fail "signaled watcher left a private check output file"
-  [ ! -e "$state/.watch.lock/pid" ] || fail "signaled watcher left its singleton lock"
-  pass "a signaled watcher stops its custom check and cleans private state ($mode launcher)"
 }
 
 test_custom_snapshot_cleanup_on_signal() {
@@ -1215,6 +1023,7 @@ test_teardown_removes_poll_artifacts() {
   printf 'check\n' > "$dir/home/state/task-a.check.sh"
   printf 'data\n' > "$dir/home/state/task-a.pr-poll"
   printf 'registration\n' > "$dir/home/state/task-a.pr-poll-registration"
+  printf 'degraded\n' > "$dir/home/state/task-a.pr-poll-degraded"
   printf 'trust\n' > "$dir/home/state/task-a.check-trust"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
@@ -1229,6 +1038,7 @@ SH
   [ ! -e "$dir/home/state/task-a.check.sh" ] || fail "teardown left the runnable check"
   [ ! -e "$dir/home/state/task-a.pr-poll" ] || fail "teardown left the sidecar"
   [ ! -e "$dir/home/state/task-a.pr-poll-registration" ] || fail "teardown left the PR poll registration"
+  [ ! -e "$dir/home/state/task-a.pr-poll-degraded" ] || fail "teardown left the degraded dedupe marker"
   [ ! -e "$dir/home/state/task-a.check-trust" ] || fail "teardown left the custom check registration"
 
   dir=$(make_case teardown-retirement-receipt)
@@ -1260,7 +1070,7 @@ SH
   assert_poll_absent "$dir/home/state" task-a
   [ ! -e "$dir/home/state/task-a.meta" ] || fail "receipt-aware teardown left task metadata"
 
-  for artifact in check.sh pr-poll; do
+  for artifact in check.sh pr-poll pr-poll-degraded pr-poll-train; do
     dir=$(make_case "teardown-final-directory-${artifact//./-}")
     fakebin="$dir/fakebin"
     fm_write_meta "$dir/home/state/task-a.meta" \
@@ -1958,16 +1768,15 @@ EOF
   [ ! -e "$state/task-b.check.sh" ] || fail "refused GitLab arming left a poll armed"
 
   # The merge path addresses the forge the URL names, and never the other one.
-  # This fixture's glab answers with the field output the poll reads, so the
-  # merge's JSON read cannot be parsed, which must refuse rather than merge on a
-  # state it could not read.
+  # The fixture's glab read fails, so the merge's JSON read cannot parse the
+  # state, which must refuse rather than merge on a state it could not read.
   write_task_meta "$dir" task-c
   : > "$dir/glab.log"
   # The merge path needs jq before it reads anything, so this case supplies it
   # and the refusal below is the unreadable state rather than a missing tool.
   ln -sf "$REAL_JQ" "$dir/fakebin/jq"
   set +e
-  run_merge_entry "$dir" task-c "$url" >/dev/null 2> "$dir/merge-c.err"
+  FM_TEST_GLAB_FAIL=1 run_merge_entry "$dir" task-c "$url" >/dev/null 2> "$dir/merge-c.err"
   rc=$?
   set -e
   [ "$rc" -ne 0 ] || fail "merge wrapper merged a GitLab merge request it could not read"
@@ -1980,52 +1789,6 @@ EOF
     || fail "merge wrapper merged despite an unreadable merge request state"
 
   pass "GitLab merge requests are followed on any instance and never wake falsely"
-}
-
-seed_canonical_poll() {
-  local dir=$1 id=$2 url=$3 template=${4:-$POLL} state provider host path number
-  state="$dir/home/state"
-  fm_pr_url_parse "$url" || fail "retirement fixture URL was invalid"
-  provider=$FM_PR_PROVIDER
-  host=$FM_PR_HOST
-  path=$FM_PR_PATH
-  number=$FM_PR_NUMBER
-  fm_pr_poll_prepare "$state" "$id" "$provider" "$url" "$host" "$path" "$number" "$template" \
-    || fail "could not prepare retirement fixture"
-  fm_pr_poll_publish_prepared || fail "could not publish retirement fixture"
-}
-
-add_stop_custom_check() {
-  local dir=$1 state
-  state="$dir/home/state"
-  printf '#!/usr/bin/env bash\nprintf "stop-cycle\\n"\n' > "$state/z-stop.check.sh"
-  chmod 0700 "$state/z-stop.check.sh"
-  FM_HOME="$dir/home" "$REGISTER" z-stop >/dev/null \
-    || fail "could not register stop-cycle custom check"
-}
-
-assert_poll_absent() {
-  local state=$1 id=$2 suffix
-  for suffix in check.sh pr-poll pr-poll-registration pr-poll-retirement; do
-    [ ! -e "$state/$id.$suffix" ] && [ ! -L "$state/$id.$suffix" ] \
-      || fail "retired poll left $id.$suffix"
-  done
-}
-
-poll_artifact_snapshot() {
-  local state=$1 id=$2 suffix path
-  for suffix in check.sh pr-poll pr-poll-registration pr-poll-retirement meta; do
-    path="$state/$id.$suffix"
-    [ -e "$path" ] || [ -L "$path" ] || continue
-    if [ -L "$path" ]; then
-      printf 'link %s %s\n' "$suffix" "$(readlink "$path")"
-    elif [ -f "$path" ]; then
-      printf 'file %s %s ' "$suffix" "$(file_mode "$path")"
-      shasum -a 256 "$path" | awk '{print $1}'
-    else
-      printf 'other %s\n' "$suffix"
-    fi
-  done
 }
 
 test_merged_poll_retires_once() {
@@ -2110,18 +1873,6 @@ test_merged_poll_reregistration_after_notification_is_absorbed() {
     || fail "the absorbed duplicate merge notice was queued as a main-blocking row"
   assert_poll_absent "$state" task-a
   pass "a repeat identical merged poll for an already-notified task is absorbed, never queued as a main-blocking row"
-}
-
-# The captain merging a PR himself on the forge is the same outcome as a merge
-# this home performed: bin/fm-merge-outcome-lib.sh carries both to the parent on
-# the one reply channel, so no second watch path exists for the captain's case.
-# The poll's own durable row still lands here, because the mate that owns the
-# task still has to act on it.
-seed_secondmate_home() {  # <dir> [<route>]
-  local dir=$1 route=${2:-remote}
-  printf '%s\n' mate-x > "$dir/home/.fm-secondmate-home"
-  printf 'schema=fm-secondmate-parent.v1\nroute=%s\n' "$route" \
-    > "$dir/home/.fm-secondmate-parent"
 }
 
 test_merged_poll_retries_a_failed_upward_report() {
@@ -2734,53 +2485,6 @@ test_gitlab_merged_poll_retires() {
   pass "GitHub and GitLab exact merged results share one retirement path"
 }
 
-# --- poll-path merge authority ----------------------------------------------
-
-write_away_record() {  # <dir> [<fm-afk-contract.sh enter args>...]
-  local dir=$1
-  shift
-  FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" \
-    "$ROOT/bin/fm-afk-contract.sh" enter "$@" >/dev/null \
-    || fail "could not enter an away-posture record"
-}
-
-archive_away_record() {  # <dir>
-  FM_HOME="$1/home" FM_STATE_OVERRIDE="$1/home/state" \
-    "$ROOT/bin/fm-afk-contract.sh" archive >/dev/null \
-    || fail "could not archive the away-posture record"
-}
-
-# The durable queue is TSV (epoch, sequence, kind, key, payload).
-merged_ledger_row() {  # <state> <task-id>
-  awk -F'\t' -v prefix="check: merge landed: $2 " \
-    'index($5, prefix) == 1 { print $5 }' "$1/.wake-queue"
-}
-
-run_merged_poll_cycle() {  # <dir>
-  local dir=$1 rc=0
-  add_stop_custom_check "$dir"
-  set +e
-  FM_TEST_GH_STATE=MERGED run_watcher_bounded "$dir/home" "$dir/fakebin" \
-    > "$dir/watch.out" 2> "$dir/watch.err"
-  rc=$?
-  set -e
-  [ "$rc" -eq 0 ] || fail "merged poll watcher failed: $(cat "$dir/watch.err")"
-}
-
-queue_merge() {  # <dir> <url>
-  local dir=$1 url=$2 rc=0
-  set +e
-  FM_TEST_GH_GRAPHQL_STATE=OPEN FM_TEST_GH_GRAPHQL_MERGED=false \
-    FM_TEST_GH_GRAPHQL_QUEUED=true \
-    run_merge_entry "$dir" task-a "$url" > "$dir/merge.out" 2> "$dir/merge.err"
-  rc=$?
-  set -e
-  [ "$rc" -eq 0 ] || fail "queued merge failed: $(cat "$dir/merge.err")"
-  assert_grep "is queued" "$dir/merge.out" "the forge did not queue the merge"
-  [ -f "$dir/home/state/task-a.merge-authority" ] \
-    || fail "the accepted queued merge did not persist its authority"
-}
-
 test_merged_poll_row_carries_the_merge_authority() {
   local dir state url expected posture
   url=https://github.com/o/r/pull/1
@@ -3018,32 +2722,6 @@ SH
   pass "poll retirement preserves a replacement authority record"
 }
 
-# A volume remount can renumber the state filesystem's st_dev while every inode
-# and byte stays put, as APFS does across a reboot. This rewrites a published
-# registration's recorded device the way that leaves it, changing no other
-# byte. <which> is both, data, or check.
-shift_registration_device() {  # <state> <id> [both|data|check]
-  local state=$1 id=$2 which=${3:-both} registration device shifted tmp
-  registration="$state/$id.pr-poll-registration"
-  device=$(fm_pr_file_device "$state") || fail "could not read the state device"
-  shifted=$((device + 1))
-  tmp=$(mktemp "$state/.test-shifted-registration.XXXXXX") || fail "could not stage a shifted registration"
-  awk -v live="$device" -v shifted="$shifted" -v which="$which" '
-    (NR == 10 && which != "check") || (NR == 11 && which != "data") { sub("^" live ":", shifted ":") }
-    { print }
-  ' "$registration" > "$tmp" || fail "could not shift the registration device"
-  chmod 0600 "$tmp"
-  mv -f -- "$tmp" "$registration"
-  case "$which" in
-    both|data) [ "$(sed -n 10p "$registration")" = "$shifted:$(fm_pr_file_inode "$state/$id.pr-poll")" ] \
-      || fail "shifted fixture did not move only the recorded sidecar device" ;;
-  esac
-  case "$which" in
-    both|check) [ "$(sed -n 11p "$registration")" = "$shifted:$(fm_pr_file_inode "$state/$id.check.sh")" ] \
-      || fail "shifted fixture did not move only the recorded check device" ;;
-  esac
-}
-
 test_device_renumbered_poll_stays_armed() {
   local dir state out rc original
   dir=$(make_case device-renumber-merged)
@@ -3211,40 +2889,6 @@ SH
   ! fm_pr_poll_registration_rerecord_device "$state" task-a "$POLL" \
     || fail "a pending retirement receipt was re-recorded around"
   pass "a renumbered registration is never re-recorded around a tampered artifact:$exercised, or a pending retirement"
-}
-
-start_poll_publish_holder() {  # <dir> <state> <id>
-  local dir=$1 state=$2 id=$3 i
-  PR_POLL_HOLDER_ACQUIRED="$dir/poll-publish-holder-acquired"
-  PR_POLL_HOLDER_RELEASE="$dir/poll-publish-holder-release"
-  PR_POLL_HOLDER_LOCK="$state/.pr-poll-publish-$id.lock"
-  cat > "$dir/poll-publish-holder.sh" <<'SH'
-#!/usr/bin/env bash
-set -eu
-. "$FM_TEST_ROOT/bin/fm-wake-lib.sh"
-trap 'fm_lock_release "$FM_TEST_LOCK" || true' EXIT
-fm_lock_acquire_wait "$FM_TEST_LOCK"
-: > "$FM_TEST_ACQUIRED"
-while [ ! -e "$FM_TEST_RELEASE" ]; do sleep 0.01; done
-SH
-  chmod +x "$dir/poll-publish-holder.sh"
-  FM_TEST_ROOT="$ROOT" FM_TEST_LOCK="$PR_POLL_HOLDER_LOCK" \
-    FM_TEST_ACQUIRED="$PR_POLL_HOLDER_ACQUIRED" FM_TEST_RELEASE="$PR_POLL_HOLDER_RELEASE" \
-    "$dir/poll-publish-holder.sh" &
-  # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
-  PR_POLL_HOLDER_PID=$!
-  for i in $(seq 1 100); do
-    [ -e "$PR_POLL_HOLDER_ACQUIRED" ] && return 0
-    sleep 0.02
-  done
-  kill "$PR_POLL_HOLDER_PID" 2>/dev/null || true
-  wait "$PR_POLL_HOLDER_PID" 2>/dev/null || true
-  fail "poll publication holder did not acquire its lock"
-}
-
-release_poll_publish_holder() {
-  : > "$PR_POLL_HOLDER_RELEASE"
-  wait "$PR_POLL_HOLDER_PID" || fail "poll publication holder did not release its lock"
 }
 
 test_device_rerecord_serializes_direct_rearm() {

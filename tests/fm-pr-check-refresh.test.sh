@@ -5,8 +5,8 @@
 # only the copy and the local gate mirror hold is still refused.
 set -u
 
-# shellcheck source=tests/fm-pr-check-helpers.sh
-. "$(dirname "${BASH_SOURCE[0]}")/fm-pr-check-helpers.sh"
+# shellcheck source=tests/fm-pr-check-security-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-pr-check-security-helpers.sh"
 
 # bin/fm-pr-merge.sh re-records through fm-pr-check.sh (FM_PR_CHECK_MERGE=1).
 # A GitLab merge request records no pr_head, so that re-record's gate reads the

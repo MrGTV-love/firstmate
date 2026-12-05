@@ -1,6 +1,7 @@
 # Add new tests for this family here instead of editing bin/fm-test-run.sh.
 # Test scripts belonging to the watcher-wake-lock family (one basename per line).
 fm-agy-primary.test.sh
+fm-claude-stopfailure-autoarm.test.sh
 fm-cursor-primary.test.sh
 fm-daemon-pause-ceiling.test.sh
 fm-daemon.test.sh
@@ -12,6 +13,7 @@ fm-landing-loop-train.test.sh
 fm-landing-loop.test.sh
 fm-mail-check.test.sh
 fm-mail.test.sh
+fm-omp-session-lock.test.sh
 fm-parent-channel-scan-exclusion.test.sh
 fm-pi-watch-extension.test.sh
 fm-session-lock-ancestry.test.sh
