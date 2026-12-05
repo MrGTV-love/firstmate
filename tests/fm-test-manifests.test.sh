@@ -252,9 +252,9 @@ test_manifest_paths_and_changed_selection() {
   # still refuses the row.
   printf '# tweak\n' >>"$repo/bin/fm-missing-script.sh"
   git -C "$repo" commit -q -am "touch fm-missing-script"
-  out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>&1) \
-    || fail "a .paths row naming an absent test must select nothing, not refuse: $out"
-  assert_not_contains "$out" "fm-absent.test.sh" "an absent test must not be selected"
+  out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>"$tmp/absent.err") \
+    || fail "a .paths row naming an absent test must select nothing, not refuse: $(cat "$tmp/absent.err")"
+  assert_equals "" "$out" "a .paths row naming an absent test must select no suite"
   if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
     fail "the coverage guard must refuse a .paths row naming an absent test: $out"
   fi
