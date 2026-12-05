@@ -215,6 +215,7 @@ test_manifest_paths_and_changed_selection() {
     bin/fm-missing-script.sh __script__:fm-absent.test.sh \
     bin/fm-helper-target.sh __script__:git-config-helpers.sh \
     bin/fm-absent-helper.sh __script__:missing-helper.sh \
+    bin/fm-hidden-target.sh __script__:.hidden.test.sh \
     >"$repo/tests/manifests/families/pure-contract-unit.paths"
   printf '%s\t%s\t%s\n' bin/fm-extra-tab.sh __script__:fm-absent.test.sh extra.test.sh \
     >>"$repo/tests/manifests/families/pure-contract-unit.paths"
@@ -224,6 +225,7 @@ test_manifest_paths_and_changed_selection() {
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-helper-target.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-absent-helper.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-extra-tab.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-hidden-target.sh"
   mkdir -p "$repo/bin/ten-levels/src/core"
   printf '// fixture\n' >"$repo/bin/ten-levels/src/core/fixture.ts"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-jev-guard.test.sh"
@@ -259,7 +261,7 @@ test_manifest_paths_and_changed_selection() {
   assert_contains "$out" "invalid path rule in $repo/tests/manifests/families/pure-contract-unit.paths: bin/fm-missing-script.sh" \
     "the coverage guard refusal must name the absent-test row"
 
-  for script in fm-misspelled-family fm-helper-target fm-absent-helper fm-extra-tab; do
+  for script in fm-misspelled-family fm-helper-target fm-absent-helper fm-extra-tab fm-hidden-target; do
     printf '# tweak\n' >>"$repo/bin/$script.sh"
     git -C "$repo" commit -q -am "touch $script"
     if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>&1); then

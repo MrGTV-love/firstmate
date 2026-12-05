@@ -1966,6 +1966,12 @@ path_rule_has_row_syntax() {
   esac
 }
 
+# A test basename the tests/*.test.sh inventory glob can list (no slash, no
+# leading dot), in the basename form the family manifests require.
+path_rule_names_inventory_test() {
+  [[ $1 =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*\.test\.sh$ ]]
+}
+
 path_rule_is_valid() {
   local target=${1#*$'\t'}
   path_rule_has_row_syntax "$1" || return 1
@@ -1990,15 +1996,14 @@ families_for_manifest_paths() {
       case "$path" in
         $pattern)
           matched=1
-          if path_rule_has_row_syntax "$line"; then
-            case "$target" in
-              __script__:*/*) ;;
-              __script__:*.test.sh)
-                # A row naming a test this checkout lacks selects nothing, as a
-                # code arm's script did; --check-coverage still refuses the row.
-                [ -e "$ROOT/tests/${target#__script__:}" ] || continue
-                ;;
-            esac
+          # A row naming a test this checkout lacks selects nothing, as a code
+          # arm's missing script did; --check-coverage still refuses the row.
+          # Any other unresolved target refuses below.
+          if path_rule_has_row_syntax "$line" \
+            && [ "${target#__script__:}" != "$target" ] \
+            && path_rule_names_inventory_test "${target#__script__:}" \
+            && [ ! -e "$ROOT/tests/${target#__script__:}" ]; then
+            continue
           fi
           path_rule_is_valid "$line" || {
             log "invalid path rule in $f: $line"
