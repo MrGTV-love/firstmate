@@ -1,7 +1,13 @@
+#!/usr/bin/env bash
 # Shared fixtures for the crew-state suites (tests/fm-crew-state.test.sh and
 # tests/fm-crew-state-terminal-precedence.test.sh): repo and fake-tool
 # builders, the fake no-mistakes run records, and the case readers.
 # shellcheck source=tests/lib.sh
+# The suites that source this file read globals it assigns, so they read as
+# "unused" here.
+# shellcheck disable=SC2034
+set -u
+
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-classify-lib.sh"

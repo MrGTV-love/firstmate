@@ -1,7 +1,12 @@
+#!/usr/bin/env bash
 # Shared fixtures for the inactive terminal-outcome reconciliation suites
 # (tests/fm-inactive-reconcile.test.sh and tests/fm-inactive-reconcile-live.test.sh):
 # fake crew-state, tmux and no-mistakes tools, home and child builders, and the
 # reconcile, report and receipt readers they assert through.
+# The suites that source this file read globals it assigns, so they read as
+# "unused" here.
+# shellcheck disable=SC2034
+set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

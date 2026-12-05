@@ -1,6 +1,11 @@
+#!/usr/bin/env bash
 # Shared fixtures for the pending-reply suites (tests/fm-pending-reply.test.sh
 # and tests/fm-pending-reply-child-state.test.sh): library sourcing, fake
 # backend tools, parent and bound local-mate homes, and record readers.
+# The suites that source this file read globals it assigns, so they read as
+# "unused" here.
+# shellcheck disable=SC2034
+set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

@@ -1,8 +1,12 @@
+#!/usr/bin/env bash
 # Shared fixtures for the PR registration and merge suites
 # (tests/fm-pr-check-security.test.sh and tests/fm-pr-check-refresh.test.sh):
 # case builders with a fake forge toolchain, task and poll metadata writers,
 # and the registration and merge entry points they drive.
-
+# The suites that source this file read globals it assigns, so they read as
+# "unused" here.
+# shellcheck disable=SC2034
+set -u
 
 # shellcheck source=tests/lib.sh disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
