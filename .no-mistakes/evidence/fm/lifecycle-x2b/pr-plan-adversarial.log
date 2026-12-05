@@ -1,0 +1,53 @@
+=== [head] mapped + unmapped (full-ci label=false)
+changed: tests/fm-brief.test.sh zz-unmapped-area/notes.txt 
+fm-test-run: no changed-test mapping for source path: zz-unmapped-area/notes.txt
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=0 modeled_lane_ms=0 reason=unmapped-path:zz-unmapped-area/notes.txt
+step exit=0
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=true 
+=== [head] unmapped + full-ci label (full-ci label=true)
+changed: zz-unmapped-area/notes.txt 
+fm-test-run: no changed-test mapping for source path: zz-unmapped-area/notes.txt
+pr-plan: run_full=true run_herdr=false run_macos=false changed_count=0 modeled_lane_ms=0 reason=label:full-ci
+step exit=0
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=false 
+=== [head] core CI file + unmapped (earlier reason wins) (full-ci label=false)
+changed: .github/workflows/ci.yml zz-unmapped-area/notes.txt 
+fm-test-run: no changed-test mapping for source path: zz-unmapped-area/notes.txt
+pr-plan: run_full=true run_herdr=false run_macos=false changed_count=0 modeled_lane_ms=0 reason=core-infra:.github/workflows/ci.yml
+step exit=0
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=false 
+=== [head] two unmapped paths (full-ci label=false)
+changed: zz-a/one.txt zz-b/two.txt 
+fm-test-run: no changed-test mapping for source path: zz-a/one.txt
+pr-plan: run_full=true run_herdr=false run_macos=false changed_count=0 modeled_lane_ms=0 reason=unmapped-path:zz-a/one.txt
+step exit=0
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=false 
+=== [head] unmapped path with spaces and shell metacharacters (full-ci label=false)
+changed: zz area/$(touch PWNED) ; x.txt 
+fm-test-run: no changed-test mapping for source path: zz area/$(touch PWNED) ; x.txt
+pr-plan: run_full=true run_herdr=false run_macos=false changed_count=0 modeled_lane_ms=0 reason=unmapped-path:zz area/$(touch PWNED) ; x.txt
+step exit=0
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=false 
+no injected file created
+=== [head] invalid path rule only (full-ci label=false)
+changed: tests/manifests/families/pure-contract-unit.paths zz-inv/notes.txt 
+fm-test-run: invalid path rule in /Users/charlesabrooker/tmp/fm-x2b.XbEQXX/head/tests/manifests/families/pure-contract-unit.paths: zz-inv/*	no-such-family
+fm-test-run: invalid path rule matched source path: zz-inv/notes.txt
+step exit=2
+GITHUB_OUTPUT: 
+=== [head] invalid rule path sorts first, unmapped second (full-ci label=false)
+changed: aa-inv/notes.txt tests/manifests/families/pure-contract-unit.paths zz-unmapped-area/notes.txt 
+fm-test-run: invalid path rule in /Users/charlesabrooker/tmp/fm-x2b.XbEQXX/head/tests/manifests/families/pure-contract-unit.paths: aa-inv/*	no-such-family
+fm-test-run: invalid path rule matched source path: aa-inv/notes.txt
+step exit=2
+GITHUB_OUTPUT: 
+=== [head] unmapped path sorts first, invalid rule second (full-ci label=false)
+changed: aa-unmapped/notes.txt tests/manifests/families/pure-contract-unit.paths zz-inv/notes.txt 
+fm-test-run: no changed-test mapping for source path: aa-unmapped/notes.txt
+pr-plan: run_full=true run_herdr=false run_macos=false changed_count=0 modeled_lane_ms=0 reason=unmapped-path:aa-unmapped/notes.txt
+step exit=0
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=false 
+--- test-coverage job command on that last merge commit:
+4c4828f merge
+coverage exit=1
+fm-test-run: coverage guard: invalid path rule in /Users/charlesabrooker/tmp/fm-x2b.XbEQXX/head/tests/manifests/families/pure-contract-unit.paths: zz-inv/*	no-such-family

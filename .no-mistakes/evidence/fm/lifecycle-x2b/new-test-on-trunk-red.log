@@ -1,0 +1,5 @@
+-:61:in `block in <main>': unmapped path: plan step failed: (RuntimeError)
+fm-test-run: no changed-test mapping for source path: fixture-unmapped-area/notes.txt
+	from -:39:in `each'
+	from -:39:in `<main>'
+not ok - pr-plan scope on fixture merges

@@ -1,0 +1,6 @@
+changed: .github/workflows/ci.yml CONTRIBUTING.md docs/fm-test-portable-shards.md tests/fm-ci-workflow.test.sh 
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=65 modeled_lane_ms=0 reason=core-infra:.github/workflows/ci.yml
+exit=0
+run_full=true
+run_herdr=false
+run_macos=true
