@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Model-check the task lifecycle model with TLC.
+# Usage: check.sh [config]   one config, relative to this folder (default
+#                            TaskLifecycle.cfg; see SKILL.md)
+#        check.sh --all      the target and every variants/*.cfg
+# One config: TLC checks every property in one run.  On a violation the run
+# is repeated once per PROPERTY line, because TLC names a violated invariant
+# but not a violated temporal property; each violated property is printed
+# with TLC's shortest path to it.  Exit status is the first violation's TLC
+# status (12 safety, 13 liveness), 0 when every property holds, and TLC's own
+# status for any other failure.
+# --all: exits 0 only when each config violates exactly the properties on its
+# "Violates:" comment line.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+java_bin=${FM_TLA_JAVA:-}
+if [ -z "$java_bin" ]; then
+  for candidate in "${JAVA_HOME:+$JAVA_HOME/bin/java}" /opt/homebrew/opt/openjdk/bin/java /usr/local/opt/openjdk/bin/java; do
+    if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+      java_bin=$candidate
+      break
+    fi
+  done
+fi
+jar=${FM_TLA2TOOLS_JAR:-"/Applications/TLA+ Toolbox.app/Contents/Eclipse/tla2tools.jar"}
+
+if [ -z "$java_bin" ] || ! "$java_bin" -version >/dev/null 2>&1; then
+  echo "check.sh: no Java runtime; run 'brew install openjdk' or set FM_TLA_JAVA" >&2
+  exit 2
+fi
+if [ ! -f "$jar" ]; then
+  echo "check.sh: tla2tools.jar not found at $jar; run 'brew install --cask tla+-toolbox' or set FM_TLA2TOOLS_JAR" >&2
+  exit 2
+fi
+
+meta=$(mktemp -d "${TMPDIR:-/tmp}/fm-tlc.XXXXXX")
+trap 'rm -rf "$meta"' EXIT
+cd "$here"
+
+# tlc CONFIG OUTPUT: run TLC on the model; its status is the function's.
+tlc() {
+  "$java_bin" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -deadlock -workers auto \
+    -metadir "$(mktemp -d "$meta/run.XXXXXX")" -config "$1" TaskLifecycle.tla >"$2" 2>&1
+}
+
+# path OUTPUT: TLC's error and the behavior that reaches it.
+path() {
+  awk '/^Error:/ { on = 1 } /^[0-9,]+ states generated|^Finished checking temporal/ { on = 0 } on' "$1"
+}
+
+# check CONFIG: print each violated property and its path; record the names
+# in $meta/violated; return the first violation's status.
+check() {
+  local cfg=$1 out=$meta/out status=0 rc prop name invariants
+  : >"$meta/violated"
+  rc=0
+  tlc "$cfg" "$out" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "$cfg: every property holds over $(sed -n 's/^[0-9]* states generated, \([0-9]*\) distinct states found.*/\1/p' "$out") distinct states"
+    return 0
+  fi
+  if [ "$rc" -ne 12 ] && [ "$rc" -ne 13 ]; then
+    tail -n 20 "$out" >&2
+    echo "check.sh: TLC failed on $cfg with status $rc" >&2
+    return "$rc"
+  fi
+  invariants=" $(sed -n 's/^INVARIANTS*[[:space:]]\{1,\}//p' "$cfg" | tr '\n' ' ') "
+  sed -n 's/^PROPERTY[[:space:]]\{1,\}\([A-Za-z0-9_]*\).*/\1/p' "$cfg" >"$meta/props"
+  while read -r prop <&3; do
+    grep -v '^PROPERTY' "$cfg" >"$meta/one.cfg"
+    printf 'PROPERTY %s\n' "$prop" >>"$meta/one.cfg"
+    rc=0
+    tlc "$meta/one.cfg" "$out" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      continue
+    fi
+    if [ "$rc" -ne 12 ] && [ "$rc" -ne 13 ]; then
+      tail -n 20 "$out" >&2
+      echo "check.sh: TLC failed on $cfg ($prop) with status $rc" >&2
+      return "$rc"
+    fi
+    # A violated INVARIANT is named by TLC and fails every run: report it once.
+    name=$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated\.$/\1/p' "$out")
+    case "$invariants" in
+      *" $name "*) [ -n "$name" ] && prop=$name ;;
+      *) name= ;;
+    esac
+    echo "$cfg: $prop violated (TLC status $rc)"
+    path "$out"
+    echo "$prop" >>"$meta/violated"
+    [ "$status" -ne 0 ] || status=$rc
+    [ -z "$name" ] || break
+  done 3<"$meta/props"
+  return "$status"
+}
+
+if [ "${1:-}" != --all ]; then
+  rc=0
+  check "${1:-TaskLifecycle.cfg}" || rc=$?
+  exit "$rc"
+fi
+
+failed=0
+for cfg in TaskLifecycle.cfg variants/*.cfg; do
+  want=$(sed -n 's/^\\\* Violates: \(.*\)\.$/\1/p' "$cfg" | tr ' ' '\n' | { grep -vx none || true; } | sort | tr '\n' ' ')
+  rc=0
+  check "$cfg" >"$meta/report" || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 12 ] && [ "$rc" -ne 13 ]; then
+    exit "$rc"
+  fi
+  got=$(sort "$meta/violated" | tr '\n' ' ')
+  if [ "$want" = "$got" ]; then
+    echo "ok   $cfg violates: ${got:-none}"
+  else
+    echo "FAIL $cfg violates: ${got:-none}; its Violates line says: ${want:-none}"
+    cat "$meta/report"
+    failed=1
+  fi
+done
+exit "$failed"
