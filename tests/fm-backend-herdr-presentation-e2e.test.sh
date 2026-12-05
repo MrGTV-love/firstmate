@@ -489,7 +489,7 @@ $description
 ## Firstmate spec
 Verify projected workspace behavior for $id.
 EOF
-  (. "$ROOT/tests/lib.sh" && fm_test_contract_brief "$home/data/$id/brief.md")
+  bash -c '. "$1/tests/lib.sh" && fm_test_contract_brief "$2"' _ "$ROOT" "$home/data/$id/brief.md"
 }
 
 spawn_task() {  # <id> <home> <project> [extra fm-spawn args...]; SPAWN_DEADLINE_SECONDS bounds the run

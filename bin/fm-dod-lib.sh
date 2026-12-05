@@ -656,6 +656,7 @@ $(fm_brief_heading_body "$1" "# Task")" \
 fm_brief_intent_overlay() {  # <contract> <brief> [base-branch]
   printf '\n# Current no-mistakes intent contract\n'
   printf 'This section supersedes every earlier brief instruction about what no-mistakes receives as its intent.\n'
+  # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
   printf 'Start every new no-mistakes run with `--intent-file %s`: that file is this task'"'"'s adopted acceptance contract, pinned by sha256 in the task record when this task was dispatched.\n' "$1"
   printf 'Pass no other intent or plan input, and never edit the contract; if it no longer matches what the captain asked, stop and report that to firstmate.\n\n'
   fm_nm_preflight_block "$2" "${3:-}"

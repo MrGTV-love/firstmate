@@ -104,7 +104,7 @@ Exercise Herdr backend auto-detection.
 ## Firstmate spec
 Verify the real spawn path selects Herdr.
 EOF
-(. "$ROOT/tests/lib.sh" && fm_test_contract_brief "$DATA/$ID/brief.md")
+bash -c '. "$1/tests/lib.sh" && fm_test_contract_brief "$2"' _ "$ROOT" "$DATA/$ID/brief.md"
 
 PROJ="$TMP_ROOT/scratch-project"
 mkdir -p "$PROJ"
