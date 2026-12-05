@@ -35,15 +35,15 @@ Never reintroduce a write or read path that can make the counter go backwards.
 
 | Model action | Code | Commit last confirmed |
 | --- | --- | --- |
-| `AppendBegin`, `AppendFinish`, `AppendCrash` | `bin/fm-wake-lib.sh` `fm_wake_append`, the counter read, queued-seq floor, temp-file write and `mv`, and row append (`:2891-2923`) | `7f9b183b4` |
-| `PowerLoss` | no code: the counter and queue writes are unsynced | `7f9b183b4` |
-| `Drain` | `bin/fm-wake-drain.sh` `main_claim_candidate_locked` (`:217`) with no cutoff, the actor view and print (`:1300-1333`), `ACK_THROUGH` (`:1326`) | `7f9b183b4` |
-| `AckFix` | `bin/fm-wake-drain.sh` first ack lock hold: `PRESENTED_MAX`, claim candidate with cutoff, `ACK_ROWS_TMP`, claim commit (`:1058-1092`) | `7f9b183b4` |
-| `AckConsume` | `bin/fm-wake-drain.sh` second ack lock hold: queue rewrite keeping rows not in `ACK_ROWS_TMP`, claim release (`:1140-1187`) | `7f9b183b4` |
+| `AppendBegin`, `AppendFinish`, `AppendCrash` | `bin/fm-wake-lib.sh` `fm_wake_append`, the counter read, queued-seq floor, temp-file write and `mv`, and row append (`:2891-2923`) | `e0a5924ee` plus the later queued-seq floor change |
+| `PowerLoss` | no code: the counter and queue writes are unsynced | `e0a5924ee` plus the later queued-seq floor change |
+| `Drain` | `bin/fm-wake-drain.sh` `main_claim_candidate_locked` (`:217`) with no cutoff, the actor view and print (`:1300-1333`), `ACK_THROUGH` (`:1326`) | `e0a5924ee` |
+| `AckFix` | `bin/fm-wake-drain.sh` first ack lock hold: `PRESENTED_MAX`, claim candidate with cutoff, `ACK_ROWS_TMP`, claim commit (`:1058-1092`) | `e0a5924ee` |
+| `AckConsume` | `bin/fm-wake-drain.sh` second ack lock hold: queue rewrite keeping rows not in `ACK_ROWS_TMP`, claim release (`:1140-1187`) | `e0a5924ee` |
 
-Sync commit: `7f9b183b4`.
+Sync commit: `e0a5924ee`.
 Move it forward only after you confirm, at the new commit, that each action above still matches its code line for line.
-`git diff 7f9b183b4 -- bin/fm-wake-lib.sh bin/fm-wake-drain.sh` shows what changed since; line numbers drift, so find each step by the function and variable names above.
+`git diff e0a5924ee -- bin/fm-wake-lib.sh bin/fm-wake-drain.sh` shows what changed since; line numbers drift, so find each step by the function and variable names above.
 
 Each model action is one hold of `.wake-queue.lock` or one unlocked step, as in the code.
 `LockFree` stands for that lock: main acts only when the producer is not mid-append, and a producer that dies mid-append loses the lock as a dead owner (`fm_lock_try_acquire`).
@@ -79,5 +79,5 @@ Read every result with the pstack `/statechart` skill: it tells a violation as i
 5. When the model again matches the code, update the table's lines and move the sync commit.
 
 This check has been seen to fail on two broken variants.
-Modelling the old truncating counter write makes TLC report `NoUnseenConsumption` violated with the six steps above.
+Modelling the old truncating counter write in `AppendCrash` and also removing the queued-seq floor from `AppendBegin` makes TLC report `NoUnseenConsumption` violated; with the floor kept, the check passes.
 Changing `ACK_THROUGH`'s `print max + 0` to `print max - 1` and mirroring it in `Drain` makes TLC report `EveryWakeConsumed` violated, with the newest wake shown and acknowledged forever but never consumed.
