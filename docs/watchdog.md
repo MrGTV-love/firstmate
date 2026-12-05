@@ -91,7 +91,13 @@ This repository has no supported route that relaunches a dead main session, so t
 Its first non-empty, non-comment line is run through `sh -c` with `FM_HOME` and `FM_ROOT` identifying the home and checkout, and `FM_WATCHDOG_REASON` set to the verdict.
 The command must be safe to run when the session is already alive and busy, and must do nothing then.
 It must start the session the way the captain starts it and let that session's own start-up reconcile durable state.
+It must start the session in the background and return, because it runs under the check's step bound (`FM_WATCHDOG_STEP_SECS`), which kills the command's process group on expiry.
 An absent file makes the resume step a logged no-op, so the check can then only stop a hung watcher and alarm.
+
+A session the command starts outlives the tick on both backends.
+On systemd the keeper service sets `KillMode=process`; without it, systemd kills every process the tick started when the tick exits, detached or not, so each tick relaunched the session and the next found it missing again.
+On launchd the job sets `AbandonProcessGroup`, so launchd does not kill what the tick leaves in the job's process group; the step bound already runs the command in a process group of its own, which launchd's reaping does not reach.
+On systemd the relaunched session stays in the keeper unit's control group: while it lives, each tick logs one `Found left-over process` journal line per surviving process, and after `uninstall` the unit stays listed as not-found until those processes exit and the user manager next reloads.
 
 ## Limits
 
@@ -103,6 +109,6 @@ An absent file makes the resume step a logged no-op, so the check can then only 
 - The supervision check does not cover Pi or omp extension supervision, secondmate homes' own supervision, or the away-mode daemon's injection path; the ledger refresh covers every home.
 - The root cause of any particular death is out of scope here.
 
-`tests/fm-keeper.test.sh` covers both rendered backends, install, status, and removal, legacy-agent retirement, `ensure` and the opt-out, the per-tick ledger refresh with no watcher, the single refresh under concurrent ticks, and the landing step, all against temporary homes.
+`tests/fm-keeper.test.sh` covers both rendered backends, install, status, and removal, legacy-agent retirement, `ensure` and the opt-out, the per-tick ledger refresh with no watcher, the single refresh under concurrent ticks, the landing step, and a session the resume command starts outliving the tick under each scheduler's end-of-job reaping, all against temporary homes.
 `tests/fm-watchdog-check.test.sh` covers the fresh, idle, stale-watcher, dead-arm-owner, and missing-session verdicts, the home-scoped stop, the retry interval, the failed-recovery and no-op attempt wording, and the alarm threshold, title, and rate limit.
 `tests/fm-work-progress.test.sh` proves that an old beacon cannot stop a productive watcher, while a genuinely inactive holder is stopped with its evidence logged and a superseded stop proof cannot signal a replacement.
