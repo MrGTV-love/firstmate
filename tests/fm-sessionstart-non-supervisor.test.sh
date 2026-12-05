@@ -52,35 +52,44 @@ run_hook_env() {  # <root> [env assignments and args...]
     "$@"
 }
 
+# A stand-down must emit nothing at all. Count the captured bytes on disk:
+# command substitution strips trailing newlines, so it would accept "\n".
+OUT_FILE="$TMP_ROOT/hook-output"
+assert_zero_bytes() {  # <file> <message>
+  local bytes
+  bytes=$(wc -c < "$1" | tr -d '[:space:]')
+  [ "$bytes" = 0 ] || fail "$2: expected 0 bytes, got $bytes: $(od -c "$1" | head -5)"
+}
+
 test_claude_bg_credential_and_non_supervisor_stand_down() {
-  local root out rc
+  local root rc
 
   # 1. CLAUDE_BG_SESSION_CREDENTIAL=env-login stands down silently (0 bytes, no state created).
   root="$TMP_ROOT/bg-cred-fresh"
   make_run_primary "$root"
   rmdir "$root/state"
   rc=0
-  out=$(run_hook_env "$root" CLAUDE_BG_SESSION_CREDENTIAL=env-login "$RUN" --source startup </dev/null 2>&1) || rc=$?
+  run_hook_env "$root" CLAUDE_BG_SESSION_CREDENTIAL=env-login "$RUN" --source startup </dev/null >"$OUT_FILE" 2>&1 || rc=$?
   expect_code 0 "$rc" "CLAUDE_BG_SESSION_CREDENTIAL=env-login must exit 0"
-  [ -z "$out" ] || fail "CLAUDE_BG_SESSION_CREDENTIAL=env-login must emit 0 bytes, got: $out"
+  assert_zero_bytes "$OUT_FILE" "CLAUDE_BG_SESSION_CREDENTIAL=env-login must emit 0 bytes"
   assert_absent "$root/state" "non-supervisor background session must not create state directory"
 
   # 2. --pi-prerequisite preserves exit 3 intentional stand-down for non-supervisor sessions.
   root="$TMP_ROOT/bg-cred-pi"
   make_run_primary "$root"
   rc=0
-  out=$(run_hook_env "$root" CLAUDE_BG_SESSION_CREDENTIAL=env-login "$RUN" --pi-prerequisite --source startup </dev/null 2>&1) || rc=$?
+  run_hook_env "$root" CLAUDE_BG_SESSION_CREDENTIAL=env-login "$RUN" --pi-prerequisite --source startup </dev/null >"$OUT_FILE" 2>&1 || rc=$?
   expect_code 3 "$rc" "CLAUDE_BG_SESSION_CREDENTIAL=env-login with --pi-prerequisite must exit 3"
-  [ -z "$out" ] || fail "pi-prerequisite stand-down must emit 0 bytes, got: $out"
+  assert_zero_bytes "$OUT_FILE" "pi-prerequisite stand-down must emit 0 bytes"
   assert_absent "$root/state/.session-start-complete" "pi-prerequisite stand-down must not run startup"
 
   # 3. FM_NON_SUPERVISOR=1 stands down silently on primary homes.
   root="$TMP_ROOT/explicit-nonsup"
   make_run_primary "$root"
   rc=0
-  out=$(run_hook_env "$root" FM_NON_SUPERVISOR=1 "$RUN" --source startup </dev/null 2>&1) || rc=$?
+  run_hook_env "$root" FM_NON_SUPERVISOR=1 "$RUN" --source startup </dev/null >"$OUT_FILE" 2>&1 || rc=$?
   expect_code 0 "$rc" "FM_NON_SUPERVISOR=1 must exit 0"
-  [ -z "$out" ] || fail "FM_NON_SUPERVISOR=1 must emit 0 bytes, got: $out"
+  assert_zero_bytes "$OUT_FILE" "FM_NON_SUPERVISOR=1 must emit 0 bytes"
   assert_absent "$root/state/.session-start-complete" "FM_NON_SUPERVISOR=1 must not run startup"
   assert_absent "$root/state/.lock" "FM_NON_SUPERVISOR=1 must not acquire session lock"
 
@@ -132,14 +141,14 @@ test_nudge_tier_and_opencode_plugin_stand_down_for_non_supervisors() {
 
   # 1. Direct fm-sessionstart-nudge.sh stands down under CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1.
   rc=0
-  out=$(run_hook_env "$root" CLAUDE_BG_SESSION_CREDENTIAL=tok "$NUDGE" 2>&1) || rc=$?
+  run_hook_env "$root" CLAUDE_BG_SESSION_CREDENTIAL=tok "$NUDGE" >"$OUT_FILE" 2>&1 || rc=$?
   expect_code 0 "$rc" "nudge with CLAUDE_BG_SESSION_CREDENTIAL=tok must exit 0"
-  [ -z "$out" ] || fail "nudge with CLAUDE_BG_SESSION_CREDENTIAL=tok must be silent, got: $out"
+  assert_zero_bytes "$OUT_FILE" "nudge with CLAUDE_BG_SESSION_CREDENTIAL=tok must be silent"
 
   rc=0
-  out=$(run_hook_env "$root" FM_NON_SUPERVISOR=1 "$NUDGE" 2>&1) || rc=$?
+  run_hook_env "$root" FM_NON_SUPERVISOR=1 "$NUDGE" >"$OUT_FILE" 2>&1 || rc=$?
   expect_code 0 "$rc" "nudge with FM_NON_SUPERVISOR=1 must exit 0"
-  [ -z "$out" ] || fail "nudge with FM_NON_SUPERVISOR=1 must be silent, got: $out"
+  assert_zero_bytes "$OUT_FILE" "nudge with FM_NON_SUPERVISOR=1 must be silent"
 
   # 2. FM_SUPERVISOR=1 overrides non-supervisor markers in fm-sessionstart-nudge.sh.
   rc=0
@@ -175,9 +184,9 @@ test_claude_job_dir_background_job_stands_down_unless_supervisor() {
   root="$TMP_ROOT/job-dir-run"
   make_run_primary "$root"
   rc=0
-  out=$(run_hook_env "$root" CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" "$RUN" --source startup </dev/null 2>&1) || rc=$?
+  run_hook_env "$root" CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" "$RUN" --source startup </dev/null >"$OUT_FILE" 2>&1 || rc=$?
   expect_code 0 "$rc" "CLAUDE_JOB_DIR background job must exit 0"
-  [ -z "$out" ] || fail "CLAUDE_JOB_DIR background job must emit 0 bytes, got: $out"
+  assert_zero_bytes "$OUT_FILE" "CLAUDE_JOB_DIR background job must emit 0 bytes"
   assert_absent "$root/state/.session-start-complete" "CLAUDE_JOB_DIR background job must not run startup"
   assert_absent "$root/state/.lock" "CLAUDE_JOB_DIR background job must not acquire session lock"
 
@@ -188,9 +197,9 @@ test_claude_job_dir_background_job_stands_down_unless_supervisor() {
     "$ROOT/bin/fm-operational-input.sh" "$root/bin/"
   chmod +x "$root/bin/fm-sessionstart-nudge.sh"
   rc=0
-  out=$(run_hook_env "$root" CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" "$NUDGE" 2>&1) || rc=$?
+  run_hook_env "$root" CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" "$NUDGE" >"$OUT_FILE" 2>&1 || rc=$?
   expect_code 0 "$rc" "nudge in a CLAUDE_JOB_DIR background job must exit 0"
-  [ -z "$out" ] || fail "nudge in a CLAUDE_JOB_DIR background job must be silent, got: $out"
+  assert_zero_bytes "$OUT_FILE" "nudge in a CLAUDE_JOB_DIR background job must be silent"
 
   # FM_SUPERVISOR=1 still opts the same background job into supervision.
   rc=0
