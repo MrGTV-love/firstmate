@@ -1,5 +1,6 @@
 # Test scripts belonging to the standalone family (one basename per line).
 # Add new tests for this family here instead of editing bin/fm-test-run.sh.
+fm-branch-prompt-include.test.sh
 fm-branch-supervision.test.sh
 fm-busy-adapter-wiring.test.sh
 fm-busy-state.test.sh
@@ -7,6 +8,7 @@ fm-classify-corr-token.test.sh
 fm-claude-stop-autoarm.test.sh
 fm-cursor-harness.test.sh
 fm-dispatch-resolve.test.sh
+fm-dispatch-task-record.test.sh
 fm-extension-binding.test.sh
 fm-gitignore-config.test.sh
 fm-live-gate.test.sh
@@ -28,6 +30,7 @@ fm-send-remote-delivery.test.sh
 fm-skill-pick.test.sh
 fm-spawn-pool-base-freshen.test.sh
 fm-spawn-skipped-copy-release.test.sh
+fm-stow-guard.test.sh
 fm-test-fixture-cleanup.test.sh
 fm-test-fixtures.test.sh
 fm-typesafe-health.test.sh
