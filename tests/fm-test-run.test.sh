@@ -1740,6 +1740,7 @@ test_empty_selection_emits_summary() {
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
   printf 'documentation only\n' >"$repo/README.md"
+  printf 'vision only\n' >"$repo/VISION.md"
   out=$(cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --json "$tmp/artifacts/timing.json" 2>"$tmp/err") \
     || fail "empty valid changed selection must pass"
   printf '%s\n' "$out" | grep -Eq \
@@ -3485,17 +3486,17 @@ test_aggregate_json
 # group file defines is registered by that file or run as a command from another
 # line of it (the omp adoption cases), and no case is registered by two groups.
 test_control_relaunch_groups_partition_one_inventory() {
-  assert_partition_exact control-relaunch array-nested control_relaunch_test_cases '' fm-control-relaunch fm-control-relaunch-recovery fm-control-relaunch-backends fm-control-relaunch-adopt fm-control-relaunch-provision fm-control-relaunch-real-treehouse fm-disk-floor-relaunch fm-control-rerecord-slot fm-control-rerecord-slot-hardening fm-control-rerecord-slot-controls
+  assert_partition_exact control-relaunch array-nested control_relaunch_test_cases '' fm-control-relaunch fm-control-relaunch-recovery fm-control-relaunch-backends fm-control-relaunch-primary fm-control-relaunch-adopt fm-control-relaunch-provision fm-control-relaunch-real-treehouse fm-disk-floor-relaunch fm-control-rerecord-slot fm-control-rerecord-slot-hardening fm-control-rerecord-slot-controls
   pass "the control-relaunch groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 
 # The watch-triage cases live in tests/fm-watch-triage-helpers.sh and are called
-# by tests/fm-watch-triage.test.sh and its four waits groups. Every case the
-# helper defines must be called by exactly one of those five scripts, and every
+# by tests/fm-watch-triage.test.sh and its waits and pause groups. Every case the
+# helper defines must be called by exactly one of those scripts, and every
 # call must name a defined case, so a case moved between them is fine and a case
 # called by none (or twice) is not.
 test_watch_triage_waits_groups_partition_one_inventory() {
-  assert_partition_exact watch-triage calls '' fm-watch-triage-helpers.sh fm-watch-triage fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-wedge fm-watch-triage-waits-pauses fm-watch-triage-waits-away
+  assert_partition_exact watch-triage calls '' fm-watch-triage-helpers.sh fm-watch-triage fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-wedge fm-watch-triage-waits-pauses fm-watch-triage-waits-away fm-watch-pause-ceiling fm-watch-paused-supersession
   pass "the watch-triage scripts call each helper-defined case exactly once"
 }
 

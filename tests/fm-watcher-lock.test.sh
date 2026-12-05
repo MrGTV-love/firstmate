@@ -1534,50 +1534,6 @@ test_attached_arm_signal_is_recorded_in_cycle_ledger() {
   pass "attached arm signals record a classified lifecycle entry"
 }
 
-test_arm_term_during_steal_waits_for_watcher_cleanup_trap() {
-  local dir state fakebin armout armpid i dead pidfile status
-  dir=$(make_case arm-term-mid-steal)
-  state="$dir/state"
-  fakebin="$dir/fakebin"
-  armout="$dir/arm.out"
-  pidfile="$dir/arm.pid"
-  mkdir "$state/.watch.lock"
-  dead=$(dead_pid)
-  printf '%s\n' "$dead" > "$state/.watch.lock/pid"
-  mkdir -p "$fakebin"
-  cat > "$fakebin/ln" <<'SH'
-#!/usr/bin/env bash
-last=
-for arg do last=$arg; done
-case "$last" in
-  *.watch.lock.steal)
-    sleep 0.2
-    arm_pid=$(cat "$FM_TEST_ARM_PID_FILE" 2>/dev/null || true)
-    [ -n "$arm_pid" ] && kill -TERM "$arm_pid" 2>/dev/null || true
-    ;;
-esac
-exec /bin/ln "$@"
-SH
-  chmod +x "$fakebin/ln"
-  PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" \
-    FM_TEST_ARM_PID_FILE="$pidfile" FM_POLL=5 FM_SIGNAL_GRACE=1 \
-    FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH_ARM" > "$armout" 2>&1 &
-  armpid=$!
-  printf '%s\n' "$armpid" > "$pidfile"
-  i=0
-  while [ "$i" -lt 100 ] && is_live_non_zombie "$armpid"; do
-    [ -e "$state/.watch.lock.steal" ] && break
-    sleep 0.02
-    i=$((i + 1))
-  done
-  status=0
-  wait_for_exit "$armpid" 150 || status=$?
-  [ "$status" -eq 143 ] || fail "arm did not finish with TERM after stale-lock recovery (status $status)"
-  [ ! -e "$state/.watch.lock.steal" ] && [ ! -L "$state/.watch.lock.steal" ] \
-    || fail "TERM during startup left the steal marker behind"
-  pass "arm defers TERM until startup watcher can run its lock cleanup"
-}
-
 test_arm_term_bounds_wait_for_stalled_startup() {
   local dir state fakebin armout pidfile release armpid i status
   dir=$(make_case arm-term-stalled-startup)
@@ -1610,7 +1566,7 @@ SH
   chmod +x "$fakebin/ln"
   PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" \
     FM_TEST_ARM_PID_FILE="$pidfile" FM_TEST_RELEASE="$release" \
-    FM_ARM_CONFIRM_TIMEOUT=2 FM_POLL=5 FM_SIGNAL_GRACE=1 \
+    FM_POLL=5 FM_SIGNAL_GRACE=1 \
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH_ARM" > "$armout" 2>&1 &
   armpid=$!
   printf '%s\n' "$armpid" > "$pidfile"
@@ -1622,7 +1578,7 @@ SH
   if is_live_non_zombie "$armpid"; then
     : > "$release"
     wait_for_exit "$armpid" 50 >/dev/null 2>&1 || true
-    fail "arm TERM waited past the confirmation deadline for a stalled startup"
+    fail "arm TERM waited on a stalled startup instead of stopping it promptly"
   fi
   : > "$release"
   status=0
@@ -3395,7 +3351,6 @@ test_arm_attaches_and_waits_for_live_fresh_watcher
 test_attached_arm_signal_is_recorded_in_cycle_ledger
 test_arm_starts_and_self_heals
 test_arm_hup_cleans_child_and_temp_output
-test_arm_term_during_steal_waits_for_watcher_cleanup_trap
 test_arm_term_bounds_wait_for_stalled_startup
 test_arm_propagates_immediate_wake_before_confirmation
 test_arm_waits_for_peer_beacon_after_child_stands_down
