@@ -26,8 +26,9 @@
 # for the writer's primary (fm_supervision_host_enabled, checked before
 # anything else runs: by default on Claude, never with an `off` file), the
 # hook runs in a genuine primary checkout, and this session holds the fleet
-# lock, so a home that opted out or never opted in, a crewmate worktree, and a
-# read-only second session write nothing and print nothing.
+# lock, so a home that opted out or never opted in, a crewmate worktree, a
+# non-supervisor session (bin/fm-hook-host-lib.sh), and a read-only second
+# session write nothing and print nothing.
 #
 # FILE. $STATE/.host-mirror.jsonl, one JSON object per line:
 #   {"seq":N,"epoch":N,"key":"<main session>","id":"<source id>",
@@ -114,6 +115,12 @@ case "${1:-}" in
     # The home gate runs before anything else is sourced or created, so a
     # home that does not run the host stays inert.
     fm_supervision_host_enabled "$CONFIG" "${2:-}" || exit 0
+    # shellcheck source=bin/fm-hook-host-lib.sh
+    . "$SCRIPT_DIR/fm-hook-host-lib.sh"
+    if fm_is_non_supervisor_session; then
+      [ -t 0 ] || cat >/dev/null 2>&1 || true
+      exit 0
+    fi
     ;;
   feed|commit|check) ;;
   -h|--help) sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -302,8 +309,6 @@ case "$1" in
     PAYLOAD=$(cat 2>/dev/null || true)
     [ -n "$PAYLOAD" ] || exit 0
     if [ "$2" = claude ]; then
-      # shellcheck source=bin/fm-hook-host-lib.sh
-      . "$SCRIPT_DIR/fm-hook-host-lib.sh"
       # Cursor loads the tracked Claude settings too; its own entries mirror it.
       fm_hook_payload_is_foreign_host "$PAYLOAD" && exit 0
     fi

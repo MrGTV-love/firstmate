@@ -342,6 +342,79 @@ FM_TASK_DOD_PLACEHOLDERS=(
   "{DOD_HONESTY_RULE}|### Honesty rule"
 )
 
+# A ship PR's size budget: changed lines (added plus deleted) against its base.
+# A ship brief's task Definition Of Done declares it on one unfenced column-0
+# line, `PR size budget: <N> changed lines`, with 1 <= N <= FM_PR_SIZE_CEILING.
+# Work larger than the ceiling ships as stacked slices: one ship brief per slice,
+# each adding `Stacked slice: <k>/<n>` (2 <= n, 1 <= k <= n) beside its own
+# budget line, which the same ceiling bounds, and carrying its own Definition Of
+# Done. bin/fm-brief.sh scaffolds the line with {PR_SIZE_BUDGET}; a fresh ship
+# spawn refuses a brief with a Definition Of Done section whose declaration is
+# missing, a placeholder, malformed, conflicting or above the ceiling
+# (fm_brief_dispatch_problems' ship scope); scouts, charters, promotions and
+# relaunches are not checked. bin/fm-prepush-check.sh --brief enforces the
+# declared budget, or the ceiling for a brief that declares none, on the diff.
+FM_PR_SIZE_CEILING=3000
+FM_PR_SIZE_SPLIT_HINT="split the work into stacked slices: one ship brief per slice, each with \`Stacked slice: <k>/<n>\`, its own \`PR size budget: <N> changed lines\` of at most $FM_PR_SIZE_CEILING, and its own Definition Of Done"
+
+# Print the declared budget and return 0; print nothing and return 1 when the
+# task Definition Of Done section declares none; print one problem line, which
+# always starts "PR size budget", and return 2 otherwise.
+fm_brief_pr_size_budget() {  # <brief>
+  local lines out rc=0
+  lines=$(fm_brief_heading_parse "$1" "$FM_TASK_DOD_SECTION_TITLE" unfenced-body "$FM_TASK_DOD_GRADED_TITLE") || {
+    printf 'PR size budget: unable to read %s\n' "$1"
+    return 2
+  }
+  out=$(printf '%s\n' "$lines" | awk -v ceiling="$FM_PR_SIZE_CEILING" -v hint="$FM_PR_SIZE_SPLIT_HINT" '
+    { sub(/\r$/, ""); sub(/[ \t]+$/, "") }
+    /^PR size budget:/ { if (nb++ && $0 != b) bconf = 1; b = $0; next }
+    /^Stacked slice:/ { if (ns++ && $0 != s) sconf = 1; s = $0; next }
+    END {
+      if (bconf) { print "PR size budget: conflicting `PR size budget:` lines; declare one"; exit 2 }
+      if (sconf) { print "PR size budget: conflicting `Stacked slice:` lines; declare one"; exit 2 }
+      if (ns) {
+        if (s !~ /^Stacked slice: [1-9][0-9]*\/[1-9][0-9]*$/ || length(s) > 24) { printf "PR size budget: invalid %s; write `Stacked slice: <k>/<n>`\n", s; exit 2 }
+        split(substr(s, 16), kn, "/")
+        if (kn[2] + 0 < 2 || kn[1] + 0 > kn[2] + 0) { printf "PR size budget: invalid %s; a stack has n >= 2 slices and 1 <= k <= n\n", s; exit 2 }
+      }
+      if (!nb) {
+        if (ns) { printf "PR size budget: %s declares no per-slice budget; add `PR size budget: <N> changed lines` with N at most %d\n", s, ceiling; exit 2 }
+        exit 1
+      }
+      if (b ~ /\{PR_SIZE_BUDGET\}/) { print "PR size budget still holds {PR_SIZE_BUDGET}"; exit 2 }
+      if (b !~ /^PR size budget: [1-9][0-9]* changed lines$/ || length(b) > 40) { printf "PR size budget: invalid %s; write `PR size budget: <N> changed lines`\n", b; exit 2 }
+      n = substr(b, 17) + 0
+      if (n > ceiling) {
+        if (ns) printf "PR size budget: %d changed lines for %s exceeds the %d-line ceiling for one PR; split this slice further\n", n, s, ceiling
+        else printf "PR size budget: %d changed lines exceeds the %d-line ceiling for one PR; %s\n", n, ceiling, hint
+        exit 2
+      }
+      print n
+    }') || rc=$?
+  case "$rc" in
+    0) printf '%s\n' "$out"; return 0 ;;
+    1) return 1 ;;
+    2) printf '%s\n' "$out"; return 2 ;;
+    *) printf 'PR size budget: unable to inspect %s (exit %s)\n' "$1" "$rc"; return 2 ;;
+  esac
+}
+
+# Print why a ship brief's size budget cannot be dispatched and return 0;
+# return 1 and print nothing when it declares a sound one.
+fm_brief_pr_size_budget_problem() {  # <brief>
+  local out rc=0
+  out=$(fm_brief_pr_size_budget "$1") || rc=$?
+  case "$rc" in
+    0) return 1 ;;
+    1)
+      # shellcheck disable=SC2016 # Backticks are literal Markdown in the printed problem.
+      printf 'PR size budget: none declared in %s; add the unfenced line `PR size budget: <N> changed lines` with N at most %s, or %s\n' "$FM_TASK_DOD_SECTION_TITLE" "$FM_PR_SIZE_CEILING" "$FM_PR_SIZE_SPLIT_HINT" ;;
+    *) printf '%s\n' "$out" ;;
+  esac
+  return 0
+}
+
 # The one definition of a mandatory item's shape. An item starts its own line
 # with an id matching FM_DOD_ITEM_ID_PATTERN followed by the lead field, then
 # carries every trailing field as a labeled nonempty value; the Authority field
@@ -392,12 +465,19 @@ fm_dod_item_shape() {  # <template|authorities|rule|shape>
   esac
 }
 
-fm_task_dod_block() {
+fm_task_dod_block() {  # [ship]
   cat <<'EOF'
 ## Definition Of Done (task)
 These are the criteria this task is graded against.
 Firstmate fills each placeholder from the Captain's intent above, as observable outcomes with exact literals copied from their sources.
 If the criteria live in a finished file instead, an unfenced line `DoD file: <absolute path>` inside this section points to it; a fresh spawn checks that file once, and you read it before you start.
+EOF
+  if [ "${1:-}" = ship ]; then
+    printf '\nPR size budget: {PR_SIZE_BUDGET} changed lines\n'
+    printf "Firstmate replaces {PR_SIZE_BUDGET} with this PR's budget of added plus deleted lines against its base, at most %s; a fresh spawn checks the line, and the pre-push preflight measures the diff against it.\n" "$FM_PR_SIZE_CEILING"
+    printf 'Larger work does not fit one brief: %s.\n' "$FM_PR_SIZE_SPLIT_HINT"
+  fi
+  cat <<'EOF'
 
 Capability in plain words: {DOD_CAPABILITY}
 
@@ -758,8 +838,9 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file>
 # dispatches it.
 # The optional second argument `task-only` stops after the two Task bodies,
 # which is the scope a relaunch and scout promotion re-check: the Definition of
-# Done was accepted at the fresh spawn.
-fm_brief_dispatch_problems() {  # <brief> [task-only]
+# Done was accepted at the fresh spawn. `ship` adds the PR size budget check
+# (fm_brief_pr_size_budget) for a brief that has a Definition Of Done section.
+fm_brief_dispatch_problems() {  # <brief> [task-only|ship]
   local brief=$1 scope=${2:-all} intent spec span dod_file more line problems=1
   [ -f "$brief" ] || return 1
   if more=$(fm_brief_file_problem "$brief"); then
@@ -784,6 +865,10 @@ $(fm_brief_task_heading_body "$brief" "## Firstmate spec")")
     problems=0
   fi
   fm_brief_heading_present "$brief" "$FM_TASK_DOD_SECTION_TITLE" || return "$problems"
+  if [ "$scope" = ship ] && more=$(fm_brief_pr_size_budget_problem "$brief"); then
+    printf '%s\n' "$more"
+    problems=0
+  fi
   span=$(fm_brief_heading_span "$brief" "$FM_TASK_DOD_SECTION_TITLE" "$FM_TASK_DOD_GRADED_TITLE")
   # Keep examples in span for criteria checks, but never activate a fenced
   # DoD-file directive. The heading reader owns the fence boundaries.
@@ -1270,14 +1355,15 @@ fm_verification_plan_block() {  # <brief> [base-branch]
   printf -v output_q '%q' "${1%/*}/verification-plan.md"
   printf -v memory_q '%q' "$root/bin/fm-mem-guard.sh"
   printf -v home_q '%q' "${FM_HOME:-$root}"
-  if [ -n "${2:-}" ]; then
-    printf -v base_q '%q' "refs/heads/$2"
-    base_fetch="git fetch --quiet --refmap= origin $base_q && "
-    base_flag=" --base FETCH_HEAD"
-  fi
+  # The base is fetched fresh into FETCH_HEAD, never into a shared tracking ref,
+  # so the size and merge checks judge the branch against current base.
+  base_q=HEAD
+  [ -z "${2:-}" ] || printf -v base_q '%q' "refs/heads/$2"
+  base_fetch="git fetch --quiet --refmap= origin $base_q && "
+  base_flag=" --base FETCH_HEAD --brief $brief_q"
   cat <<EOF
 Before starting a new no-mistakes run, complete two fast local preflights so push-gate parks and unwired seams do not burn full pipeline rounds:
-1. Run \`${base_fetch}bash $prepush_q$base_flag\` in this worktree to run any configured local \`pre-push\` hooks against \`merge-base..HEAD\`, and fix any failures locally before starting the run.
+1. Run \`${base_fetch}bash $prepush_q$base_flag\` in this worktree. It checks your diff against this brief's PR size budget, checks that your branch merges cleanly with the freshly fetched base, then runs any configured local \`pre-push\` hooks against \`merge-base..HEAD\`; fix any failure locally before starting the run, and if the diff exceeds the budget, report it to firstmate rather than raising the budget yourself.
 2. If your implementation spanned multiple layers or parallel subagent tracks, run a caller-wiring and boundary seam audit: verify every new writer, RPC or handler, schema field, and scope filter has a live production caller and an end-to-end boundary test exercising the seam, not just per-track unit tests.
 Then build the separate verification plan from the current durable task brief:
 \`bash $builder_q --verification-plan $brief_q > $output_q\`
@@ -1937,13 +2023,27 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       [ "$#" -eq 1 ] || { echo 'error: use bash bin/fm-dod-lib.sh --shape' >&2; exit 2; }
       fm_dod_item_shape shape
       ;;
+    --pr-size-budget)
+      [ "$#" -le 2 ] || { echo 'error: use bash bin/fm-dod-lib.sh --pr-size-budget [<brief>]' >&2; exit 2; }
+      if [ "$#" -eq 1 ]; then printf '%s\n' "$FM_PR_SIZE_CEILING"; exit 0; fi
+      [ -f "$2" ] && [ -r "$2" ] || { printf 'error: PR size budget brief is not a readable file: %s\n' "$2" >&2; exit 1; }
+      rc=0
+      out=$(fm_brief_pr_size_budget "$2") || rc=$?
+      case "$rc" in
+        0) printf '%s\n' "$out" ;;
+        1) printf '%s\n' "$FM_PR_SIZE_CEILING" ;;
+        *) printf 'error: %s\n' "$out" >&2; exit 1 ;;
+      esac
+      ;;
     -h|--help)
       printf '%s\n' 'Usage: bash bin/fm-dod-lib.sh --verification-plan <brief>' \
         '       bash bin/fm-dod-lib.sh --shape' \
+        '       bash bin/fm-dod-lib.sh --pr-size-budget [<brief>]' \
         'Render task DoD, grading, sources, exclusions and the shared review rubric for no-mistakes --verification-plan FILE.' \
         'CRLF input is accepted; unreadable or NUL-bearing input stops construction with an error; a present DoD must carry complete mandatory items in the tiered defining-skill format or the --shape format; a brief with no task DoD is not planned unless the task was promoted from a scout, whose plan states absent criteria and unrecognized exclusions.' \
-        '--shape prints the mandatory item shape as key=value lines: id, lead, fields, authority_field, authorities, item, rule.'
+        '--shape prints the mandatory item shape as key=value lines: id, lead, fields, authority_field, authorities, item, rule.' \
+        '--pr-size-budget [<brief>] prints the brief'"'"'s declared PR size budget in changed lines, or the ceiling when it declares none or no brief is given; a malformed, conflicting or over-ceiling declaration exits 1.'
       ;;
-    *) echo 'error: use bash bin/fm-dod-lib.sh --verification-plan <brief>, --shape (or --help)' >&2; exit 2 ;;
+    *) echo 'error: use bash bin/fm-dod-lib.sh --verification-plan <brief>, --shape, --pr-size-budget [<brief>] (or --help)' >&2; exit 2 ;;
   esac
 fi

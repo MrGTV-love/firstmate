@@ -1,0 +1,81 @@
+---
+name: verify-wake-queue
+description: Model-check the durable wake queue with TLA+. Load before changing how bin/fm-wake-lib.sh fm_wake_append numbers or writes wake rows, or how bin/fm-wake-drain.sh claims, presents, cuts off, or consumes them, and when a wake seems to have vanished without being shown.
+user-invocable: false
+disable-model-invocation: false
+metadata:
+  internal: true
+---
+
+# Verify the wake queue
+
+The wake queue is how a stuck worker reaches firstmate: the watcher appends a `stale:` or `signal:` row, main drains it, handles it, and acknowledges it.
+This skill checks one promise about that path with the TLC model checker, over every interleaving of appends, drains, acknowledgements, and producer crashes within the bounds below.
+
+- **Property (safety, `NoUnseenConsumption`):** a row leaves `state/.wake-queue` only after main was shown it.
+- **Property (liveness, `EveryWakeConsumed`):** every row that reaches the queue is eventually consumed.
+- **Harm when broken:** a wake about a stuck task disappears unseen, and firstmate never reaches out about that task.
+
+## Why the counter is replaced by rename
+
+This model first found a real defect, now fixed: `fm_wake_append` rewrote the counter with `printf '%s\n' "$seq" > "$seq_file"`, and the redirection empties the file before printf writes.
+
+1. The watcher appends a wake; it gets seq 1.
+2. A second append empties `.wake-queue.seq` and dies before printf writes.
+3. Main drains: it is shown row 1 and its acknowledgement cutoff is 1.
+4. The next append reads the empty counter as 0 and appends a new wake as seq 1 again.
+5. Main runs the printed `--ack-through 1`; the acknowledgement removes every row at or below the cutoff, so both rows go.
+6. The second wake was never shown to main.
+
+The code now writes the counter to a temp file and `mv`s it over `.wake-queue.seq`, and an existing counter it cannot read fails the append instead of restarting at 0.
+Never reintroduce a write or read path that can make the counter go backwards.
+
+## What the model covers
+
+| Model action | Code | Commit last confirmed |
+| --- | --- | --- |
+| `AppendBegin`, `AppendFinish`, `AppendCrash` | `bin/fm-wake-lib.sh` `fm_wake_append`, the counter read, temp-file write and `mv`, and row append (`:2891-2915`) | `7f9b183b4` |
+| `Drain` | `bin/fm-wake-drain.sh` `main_claim_candidate_locked` (`:217`) with no cutoff, the actor view and print (`:1300-1333`), `ACK_THROUGH` (`:1326`) | `7f9b183b4` |
+| `AckFix` | `bin/fm-wake-drain.sh` first ack lock hold: `PRESENTED_MAX`, claim candidate with cutoff, `ACK_ROWS_TMP`, claim commit (`:1058-1092`) | `7f9b183b4` |
+| `AckConsume` | `bin/fm-wake-drain.sh` second ack lock hold: queue rewrite keeping rows not in `ACK_ROWS_TMP`, claim release (`:1140-1187`) | `7f9b183b4` |
+
+Sync commit: `7f9b183b4`.
+Move it forward only after you confirm, at the new commit, that each action above still matches its code line for line.
+`git diff 7f9b183b4 -- bin/fm-wake-lib.sh bin/fm-wake-drain.sh` shows what changed since; line numbers drift, so find each step by the function and variable names above.
+
+Each model action is one hold of `.wake-queue.lock` or one unlocked step, as in the code.
+`LockFree` stands for that lock: main acts only when the producer is not mid-append, and a producer that dies mid-append loses the lock as a dead owner (`fm_lock_try_acquire`).
+
+## Scope and bounds
+
+- Bounds: 3 appends and 1 producer crash; the same result holds at 5 appends with 3 crashes.
+- Actor: main only.
+  Branch grants (`.branch-eligible-rows`) are left out; main consuming a row a stale grant reserved is documented design (`docs/watcher-continuity.md`), not modelled here.
+- Left out: the recovery marker and its generation, spills, check-event dedupe, inbox-note gate refusals, status presentation, teardown pruning, torn `>>` lines, and a main session dying between drain and ack.
+- Rows that `fm_wake_print_deduped` folds into a later row of the same kind and key count as shown.
+- A pass covers this model at these bounds, not the shell scripts themselves.
+
+## Run it
+
+```sh
+.agents/skills/verify-wake-queue/check.sh
+```
+
+Exit 0 means every property holds; TLC exits nonzero on a violation (12 for an invariant, 13 for a temporal property) and prints the shortest path to it.
+A run takes about a second.
+It needs a Java runtime (`brew install openjdk`) and TLC 2.19 from the TLA+ Toolbox (`brew install --cask tla+-toolbox`); `FM_TLA_JAVA` and `FM_TLA2TOOLS_JAR` override the paths.
+Read every result with the pstack `/statechart` skill: it tells a violation as its shortest path in plain words, and on a pass it draws how the queue moves between states.
+
+## Using it on a change
+
+1. If your diff touches a line in the coverage table, or anything that decides a row's seq, which rows main claims, the cutoff, or which rows the acknowledgement removes, this skill applies.
+2. Mirror the change in the matching action of `WakeQueue.tla`, keeping one action per lock hold.
+3. Run the check; it passes at the sync commit, so any violation is new.
+4. Tell a real bug from a modelling error: replay the counterexample against the code, step by step.
+   If every step is something the code can do, it is a bug; report it with the path in the code's words and do not weaken the property.
+   If a step is something the code cannot do, the model is wrong; fix the action and name the code that rules the step out.
+5. When the model again matches the code, update the table's lines and move the sync commit.
+
+This check has been seen to fail on two broken variants.
+Modelling the old truncating counter write makes TLC report `NoUnseenConsumption` violated with the six steps above.
+Changing `ACK_THROUGH`'s `print max + 0` to `print max - 1` and mirroring it in `Drain` makes TLC report `EveryWakeConsumed` violated, with the newest wake shown and acknowledged forever but never consumed.
