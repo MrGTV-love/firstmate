@@ -1,5 +1,6 @@
 # Test scripts belonging to the standalone family (one basename per line).
 # Add new tests for this family here instead of editing bin/fm-test-run.sh.
+fm-branch-prompt-include.test.sh
 fm-branch-supervision.test.sh
 fm-busy-adapter-wiring.test.sh
 fm-busy-state.test.sh
