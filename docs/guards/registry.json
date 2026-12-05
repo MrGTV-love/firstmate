@@ -6761,13 +6761,17 @@
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "printf 'error: could not determine whether task %s is still held for the captain; refusing to merge, and nothing was merged\\n' \\"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "refusing a taskless landing under an id its PR does not name"
         }
       ],
       "invariant": "a merge never runs while its task is still held for the captain",
       "layer": "runtime-block",
       "source": "bin/fm-captain-hold.sh open exit status for the task",
-      "trigger": "the task still has an open captain hold",
-      "remedy": "bin/fm-captain-hold.sh answer <task> --decision-file <captain-answer-file> --release",
+      "trigger": "the task still has an open captain hold, or a taskless landing names an id other than the PR's own identity, whose hold is the one checked",
+      "remedy": "bin/fm-captain-hold.sh answer <task> --decision-file <captain-answer-file> --release; for a taskless landing, re-run with the id the refusal names",
       "budget": 1,
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",

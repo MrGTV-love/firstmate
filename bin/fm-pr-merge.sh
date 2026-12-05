@@ -39,7 +39,9 @@
 # guard against landing unproven code, and a task record proves nothing they
 # judge, so that landing home lands such a GitHub PR taskless when no record
 # exists for the given id and the PR repository is a remote of this code root;
-# GitLab and Forgejo lack the tested landing tree and base-tip re-read. With no
+# GitLab and Forgejo lack the tested landing tree and base-tip re-read. The given
+# id must be the PR's own identity, pr-github.com-<owner>-<repo>-<number> in
+# lowercase, so the captain hold checked is never the caller's choice. With no
 # merge poll to record a queued outcome, it refuses any --auto argument and any
 # base whose rules do not prove there is no merge queue. Every gate
 # below still runs, keyed on the PR URL and its live head; bin/fm-review-record.py
@@ -50,7 +52,8 @@
 # is recorded under the given id and marked taskless, with no per-id merge marker. Without a task record any
 # other forge, home or repository refuses with the unchanged missing-metadata error.
 # A PR that a task record in this home binds as its pr= is that task's, never
-# taskless, and is refused by name.
+# taskless, and is refused by name, at selection and again under the landing lock
+# immediately before the merge call.
 # A task record that cannot be read also refuses the taskless landing.
 # Tested-tree verification takes local objects from this code root.
 # A merge command that fails on a PR then read back merged records the outcome
@@ -644,6 +647,11 @@ TASKLESS=false
 if [ "$PROVIDER" = github ] && [ ! -e "$META" ] && [ ! -L "$META" ] \
   && firstmate_landing_possible '' && firstmate_landing_home; then
   refuse_taskless_bound_pr
+  taskless_id=$(fm_role_scope_norm "pr-$PR_HOST-$PR_OWNER-$PR_REPO-$PR_NUMBER")
+  if [ "$ID" != "$taskless_id" ]; then
+    printf 'error: refusing a taskless landing under an id its PR does not name, so its captain hold cannot be sidestepped: for %s use %s, not %s\n' "$URL" "$taskless_id" "$ID" >&2
+    exit 1
+  fi
   for arg in "$@"; do
     case "$arg" in
       --auto|--auto=*)
@@ -699,7 +707,6 @@ if [ "$TASKLESS" = true ]; then
     FM_BACKLOG_TRANSITION_ERROR="a task record now exists for this taskless landing's id"
     merge_record_current=false
   fi
-  refuse_taskless_bound_pr
 elif ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
   merge_record_current=false
 fi
@@ -2407,6 +2414,7 @@ case "$PROVIDER" in
       opportunity_args=(--no-opportunity)
     done
     record_attended_override "$@"
+    [ "$TASKLESS" = false ] || refuse_taskless_bound_pr
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \
       "${merge_args[@]+"${merge_args[@]}"}" "$@" 2>&1) || merge_status=$?

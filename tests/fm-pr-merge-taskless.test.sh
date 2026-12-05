@@ -8,6 +8,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/fm-pr-merge-helpers.sh"
 
 TASKLESS_URL=https://github.com/example/repo/pull/9
+TASKLESS_ID=pr-github.com-example-repo-9
 
 # A firstmate repair PR opened by a direct session: Main's primary worktree is
 # the landing home, its config/firstmate-role grants maintainer for the PR's
@@ -71,7 +72,7 @@ taskless_proof() {
 run_taskless() {  # <case_dir>: merge the taskless PR from its landing home
   FM_GUARD_EVENT_LOG="$1/guard-events.jsonl" FM_TEST_CODE_ROOT="$1/wt" \
     FM_TEST_HOME="$1/wt" FM_TEST_STATE="$1/wt/state" \
-    run_pr_merge "$1" repair-x1 "$TASKLESS_URL" > "$1/stdout" 2> "$1/stderr"
+    run_pr_merge "$1" "$TASKLESS_ID" "$TASKLESS_URL" > "$1/stdout" 2> "$1/stderr"
 }
 
 test_taskless_firstmate_landing_merges_when_proven() {
@@ -82,16 +83,16 @@ test_taskless_firstmate_landing_merges_when_proven() {
   run_taskless "$case_dir" || rc=$?
   expect_code 0 "$rc" "Main lands its own repair PR with no task record: $(cat "$case_dir/stderr")"
   assert_logged_gh_merge "$case_dir" 9 example/repo --squash
-  assert_grep "merge landed: repair-x1 $TASKLESS_URL taskless" "$main/state/.wake-queue" \
+  assert_grep "merge landed: $TASKLESS_ID $TASKLESS_URL taskless" "$main/state/.wake-queue" \
     'the outcome is recorded under the given id and marked taskless'
-  assert_absent "$main/state/repair-x1.pr-poll-merge-notified" \
+  assert_absent "$main/state/$TASKLESS_ID.pr-poll-merge-notified" \
     'a taskless merge leaves no task merge evidence for a later task to inherit'
-  assert_guard_rule "$case_dir/guard-events.jsonl" merge-single-owner allow single-owner repair-x1
+  assert_guard_rule "$case_dir/guard-events.jsonl" merge-single-owner allow single-owner "$TASKLESS_ID"
   assert_equals taskless "$("$JQ_BIN" -rs '[.[] | select(.guard == "merge-single-owner" and .decision == "allow")][0].cleared_by' \
     "$case_dir/guard-events.jsonl")" 'the routing event marks the landing taskless'
-  assert_absent "$main/state/repair-x1.meta" 'a taskless merge creates no task record'
-  assert_absent "$main/state/repair-x1.check.sh" 'a taskless merge arms no task merge poll'
-  assert_absent "$main/state/repair-x1.merge-authority" 'a taskless merge leaves no poll authority record'
+  assert_absent "$main/state/$TASKLESS_ID.meta" 'a taskless merge creates no task record'
+  assert_absent "$main/state/$TASKLESS_ID.check.sh" 'a taskless merge arms no task merge poll'
+  assert_absent "$main/state/$TASKLESS_ID.merge-authority" 'a taskless merge leaves no poll authority record'
   pass 'a maintainer landing home lands its own repair PR with every proof gate and no task record'
 }
 
@@ -131,10 +132,10 @@ test_taskless_landing_keeps_every_proof_gate() {
       captain-hold)
         taskless_proof "$case_dir" "$head"
         FM_HOME="$main" FM_STATE_OVERRIDE="$main/state" TASKS_AXI_BACKEND=markdown \
-          "$ROOT/bin/fm-captain-hold.sh" hold repair-x1 \
+          "$ROOT/bin/fm-captain-hold.sh" hold "$TASKLESS_ID" \
             --title 'Repair landing call' --boundary owner-rule-change --if-no 'Keep the repair unlanded' \
             --reason 'the captain has not chosen the landing yet' >/dev/null \
-          || fail 'captain-hold: could not hold the repair id'
+          || fail 'captain-hold: could not hold the PR identity'
         reason='still held for the captain'
         ;;
     esac
@@ -143,7 +144,7 @@ test_taskless_landing_keeps_every_proof_gate() {
     expect_code 1 "$rc" "$scenario: a taskless landing keeps this gate: $(cat "$case_dir/stderr")"
     assert_grep "$reason" "$case_dir/stderr" "$scenario: the refusal names its gate: $(cat "$case_dir/stderr")"
     assert_no_grep 'pr merge ' "$case_dir/gh.log" "$scenario: nothing was handed to the forge"
-    assert_absent "$main/state/repair-x1.meta" "$scenario: a refused taskless merge creates no task record"
+    assert_absent "$main/state/$TASKLESS_ID.meta" "$scenario: a refused taskless merge creates no task record"
   done
   pass 'a taskless landing refuses a red or unreported check, missing or one-family review, a moved head and a captain hold'
 }
@@ -183,13 +184,13 @@ test_taskless_selection_refuses_as_today_elsewhere() {
         git -C "$main" remote set-url origin https://gitlab.com/example/repo.git
         landing_home_config "$main" gitlab.com/example/repo
         ;;
-      dangling-meta) ln -s "$case_dir/no-such-meta" "$main/state/repair-x1.meta" ;;
-      meta-directory) mkdir "$main/state/repair-x1.meta" ;;
+      dangling-meta) ln -s "$case_dir/no-such-meta" "$main/state/$TASKLESS_ID.meta" ;;
+      meta-directory) mkdir "$main/state/$TASKLESS_ID.meta" ;;
     esac
     rc=0
     FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" FM_TEST_CODE_ROOT="$home" \
       FM_TEST_HOME="$home" FM_TEST_STATE="$home/state" \
-      run_pr_merge "$case_dir" repair-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+      run_pr_merge "$case_dir" "$TASKLESS_ID" "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
     expect_code 1 "$rc" "$scenario: only Main's landing home may land without a task record"
     assert_equals 'error: task metadata is unavailable' "$(cat "$case_dir/stderr")" \
       "$scenario: the refusal is today's, word for word"
@@ -214,13 +215,13 @@ test_taskless_landing_refuses_an_asynchronous_merge() {
     esac
     rc=0
     FM_TEST_CODE_ROOT="$main" FM_TEST_HOME="$main" FM_TEST_STATE="$main/state" \
-      run_pr_merge "$case_dir" repair-x1 "$TASKLESS_URL" "${extra[@]+"${extra[@]}"}" \
+      run_pr_merge "$case_dir" "$TASKLESS_ID" "$TASKLESS_URL" "${extra[@]+"${extra[@]}"}" \
       > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
     expect_code 1 "$rc" "$scenario: a taskless landing cannot finish later: $(cat "$case_dir/stderr")"
     assert_grep 'a taskless landing needs a direct merge' "$case_dir/stderr" \
       "$scenario: the refusal names the direct merge: $(cat "$case_dir/stderr")"
     assert_no_grep 'pr merge ' "$case_dir/gh.log" "$scenario: nothing was handed to the forge"
-    assert_absent "$main/state/repair-x1.meta" "$scenario: a refused taskless merge creates no task record"
+    assert_absent "$main/state/$TASKLESS_ID.meta" "$scenario: a refused taskless merge creates no task record"
   done
   pass 'a taskless landing refuses --auto and a merge-queue base before any forge merge'
 }
@@ -242,6 +243,47 @@ test_taskless_landing_refuses_a_pr_bound_to_a_task() {
     "the refusal names the owning task: $(cat "$case_dir/stderr")"
   assert_no_grep 'pr merge ' "$case_dir/gh.log" 'nothing was handed to the forge'
   pass 'a PR bound to a task refuses a taskless landing under another id'
+}
+
+test_taskless_landing_takes_its_id_from_the_pr() {
+  local case_dir main rc=0
+  case_dir=$(taskless_landing_case taskless-other-id)
+  main="$case_dir/wt"
+  taskless_proof "$case_dir" "$(cat "$case_dir/github-head")"
+  FM_HOME="$main" FM_STATE_OVERRIDE="$main/state" TASKS_AXI_BACKEND=markdown \
+    "$ROOT/bin/fm-captain-hold.sh" hold "$TASKLESS_ID" \
+      --title 'Repair landing call' --boundary owner-rule-change --if-no 'Keep the repair unlanded' \
+      --reason 'the captain has not chosen the landing yet' >/dev/null \
+    || fail 'could not hold the PR identity'
+  FM_TEST_CODE_ROOT="$main" FM_TEST_HOME="$main" FM_TEST_STATE="$main/state" \
+    run_pr_merge "$case_dir" repair-x2 "$TASKLESS_URL" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "another id must not step around the PR's hold: $(cat "$case_dir/stderr")"
+  assert_grep "use $TASKLESS_ID, not repair-x2" "$case_dir/stderr" \
+    "the refusal names the PR's id: $(cat "$case_dir/stderr")"
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" 'nothing was handed to the forge'
+  pass 'a hold on the PR identity cannot be sidestepped with another id'
+}
+
+test_taskless_landing_refuses_a_binding_published_before_the_merge_call() {
+  local case_dir main rc=0
+  case_dir=$(taskless_landing_case taskless-late-binding)
+  main="$case_dir/wt"
+  taskless_proof "$case_dir" "$(cat "$case_dir/github-head")"
+  mv "$case_dir/fakebin/gh" "$case_dir/fakebin/gh-forge"
+  cat > "$case_dir/fakebin/gh" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  *mergeStateStatus*) printf 'kind=ship\npr=%s\n' "$TASKLESS_URL" > "$main/state/task-x2.meta" ;;
+esac
+exec "$case_dir/fakebin/gh-forge" "\$@"
+SH
+  chmod +x "$case_dir/fakebin/gh"
+  run_taskless "$case_dir" || rc=$?
+  expect_code 1 "$rc" "a PR that became task-bound must not land taskless: $(cat "$case_dir/stderr")"
+  assert_grep 'is bound to task task-x2; merge the PR through that task' "$case_dir/stderr" \
+    "the refusal names the owning task: $(cat "$case_dir/stderr")"
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" 'nothing was handed to the forge'
+  pass 'a binding published after selection refuses before the forge merge call'
 }
 
 test_taskless_landing_refuses_an_unreadable_task_record() {
@@ -299,7 +341,7 @@ test_taskless_failed_command_records_a_confirmed_merge() {
   expect_code 1 "$rc" "the merge command's failure is preserved: $(cat "$case_dir/stderr")"
   assert_grep 'but the pull request reads back as state=MERGED' "$case_dir/stderr" \
     "the command failure stays reported: $(cat "$case_dir/stderr")"
-  assert_grep "merge landed: repair-x1 $TASKLESS_URL taskless" "$main/state/.wake-queue" \
+  assert_grep "merge landed: $TASKLESS_ID $TASKLESS_URL taskless" "$main/state/.wake-queue" \
     'a confirmed taskless merge records its outcome'
   pass 'a failed taskless merge command that merged still records the outcome'
 }
@@ -354,7 +396,7 @@ SH
   second=$!
   fm_test_wait_until --while-alive "$second" --progress-file "$case_dir/guard-events.jsonl" \
     -- landing_waiter_visible "$main/state" || fail 'the taskless landing never waited for the first'
-  fm_write_meta "$main/state/repair-x1.meta" 'window=fm-repair-x1' "worktree=$main" 'kind=ship' 'model=gpt-5.1-codex'
+  fm_write_meta "$main/state/$TASKLESS_ID.meta" 'window=fm-repair-x1' "worktree=$main" 'kind=ship' 'model=gpt-5.1-codex'
   : > "$case_dir/release-merge"
   rc=0; wait "$first" || rc=$?; first=
   expect_code 0 "$rc" "the first landing failed: $(cat "$case_dir/first.err")"
@@ -371,6 +413,8 @@ test_taskless_landing_keeps_every_proof_gate
 test_taskless_selection_refuses_as_today_elsewhere
 test_taskless_landing_refuses_an_asynchronous_merge
 test_taskless_landing_refuses_a_pr_bound_to_a_task
+test_taskless_landing_takes_its_id_from_the_pr
+test_taskless_landing_refuses_a_binding_published_before_the_merge_call
 test_taskless_landing_refuses_an_unreadable_task_record
 test_taskless_unrecorded_outcome_exits_nonzero
 test_taskless_queued_readback_exits_nonzero
