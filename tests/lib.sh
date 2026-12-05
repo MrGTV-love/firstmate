@@ -1024,18 +1024,47 @@ fm_live_gate() {
 #   --from replaces "$ROOT/bin" as the source.
 fm_test_bin_refs() {  # <file>: names of the bin/ siblings it loads, one per line
   case "$1" in *.sh) ;; *) return 0 ;; esac
-  awk '
+  LC_ALL=C awk '
+    function word_len(s,    i, c, n, top, stack) {
+      n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        top = substr(stack, length(stack))
+        if (c == "\\") i++
+        else if (c == "\"") stack = top == c ? substr(stack, 1, length(stack) - 1) : stack c
+        else if (c == "$" && substr(s, i + 1, 1) ~ /[({]/) stack = stack substr(s, ++i, 1)
+        else if (top == "\"") continue
+        else if (c == "\047") while (++i <= n && substr(s, i, 1) != "\047") continue
+        else if (c == "(") stack = stack c
+        else if ((c == ")" && top == "(") || (c == "}" && top == "{")) stack = substr(stack, 1, length(stack) - 1)
+        else if (stack == "" && c ~ /[ \t;&|<>)]/) break
+      }
+      return i - 1
+    }
+    function before_comment(s,    rest) {
+      rest = s
+      while (1) {
+        sub(/^[ \t;&|<>()]+/, "", rest)
+        if (rest == "" || rest ~ /^#/) return substr(s, 1, length(s) - length(rest))
+        rest = substr(rest, word_len(rest) + 1)
+      }
+    }
     match($0, /shellcheck source=bin\/fm-[A-Za-z0-9_.-]+\.sh/) {
       ref = substr($0, RSTART, RLENGTH)
       sub(/^.*\//, "", ref)
       print ref
     }
-    /^[ \t]*#/ { next }
     {
-      line = " " $0
-      if (match(line, /[ \t;&|(](\.|source)[ \t]+["$]/)) {
-        rest = substr(line, RSTART)
-        if (match(rest, /\/fm-[A-Za-z0-9_.-]+\.sh/)) print substr(rest, RSTART + 1, RLENGTH - 1)
+      line = before_comment($0)
+      rest = line
+      while (match(rest, /(^|[;&|({)!]|(^|[ \t;])(then|else|do|if|elif|while|until))[ \t]*(\.|source)[ \t]+/)) {
+        rest = substr(rest, RSTART + RLENGTH)
+        ref = substr(rest, 1, word_len(rest))
+        if (ref ~ /\/fm-[A-Za-z0-9_.-]+\.sh["\047]?$/) {
+          sub(/["\047]$/, "", ref)
+          sub(/^.*\//, "", ref)
+          print ref
+        }
       }
       while (match(line, /(\$[A-Za-z_][A-Za-z0-9_]*|[})])\/fm-[A-Za-z0-9_.-]+\.py/)) {
         ref = substr(line, RSTART, RLENGTH)

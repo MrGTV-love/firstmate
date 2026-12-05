@@ -262,6 +262,17 @@ SH
   out=$("$dir/stubbed/bin/fm-entry.sh") || fail "the copied entry did not run with the fixture stub"
   assert_equals "a stub  py" "$out" "the copied entry runs against the fixture stub"
 
+  cat > "$src/fm-lines.sh" <<SH
+. "\$DIR/fm-a.sh"; . "\$DIR/fm-c.sh" && source $src/fm-d.sh
+if true; then . "\$(cd "\$DIR" && pwd)/fm-unused.sh"; fi
+. "\$lib"; "\$DIR/fm-exec.sh" acquire
+true # then . "\$DIR/fm-ghost.sh" or \$DIR/fm-ghost.py
+SH
+  fm_test_copy_bin_closure --from "$src" "$dir/lines/bin" fm-lines.sh || fail "the closure copy followed something not sourced"
+  out=$(cd "$dir/lines/bin" && LC_ALL=C && printf '%s ' *)
+  assert_equals "fm-a.sh fm-b.sh fm-c.sh fm-d.sh fm-helper.py fm-lines.sh fm-unused.sh " "$out" \
+    "every source argument on a line is followed, and neither a later command nor a trailing comment is"
+
   cat >> "$src/fm-c.sh" <<'SH'
 . "${BASH_SOURCE[0]%/*}/fm-missing.sh"
 SH
