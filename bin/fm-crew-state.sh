@@ -509,7 +509,7 @@ phase_capacity_refused() {
 task_phase() {
   local kind=ship row_state row_held row_blocked row_hold row_until line='' verb='' declared=working
   local liveness='' rc=0 remote='' backend='' target='' endpoint=unknown pr='' gone note=
-  local landing=verdict-accept
+  local landing="verdict-accept"
   if [ -f "$META" ]; then
     meta_value_to kind kind
     [ -n "$kind" ] || kind=ship
@@ -583,7 +583,7 @@ EOF
       [ "$declared" != waiting ] || phase_emit running declared-wait "$note"
       meta_value_to pr pr
       if ! fm_dod_pr_merged_on_forge "$STATE" "$ID" "$pr"; then
-        [ "$declared" = "done" ] || landing=verdict-accept-working
+        [ "$declared" = "done" ] || landing="verdict-accept-working"
         phase_emit landing "$landing" "verdict accept for the current head${pr:+, $pr} not merged"
       fi
       phase_emit running merged "verdict accept for the current head, ${pr:-its PR} merged and the row not yet closed"

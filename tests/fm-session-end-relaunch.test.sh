@@ -376,7 +376,7 @@ test_closed_or_failed_lane_is_not_relaunched() {
 # landing means the worker reported done, so its ended session is left.
 test_landing_lane_is_relaunched_only_after_quota_exhaustion() {
   local dir name status head=0123456789abcdef0123456789abcdef01234567
-  for name in working done paused held; do
+  for name in working 'done' paused held; do
     case "$name" in
       working) status='working: watching the checks' ;;
       done) status='done: PR https://github.com/acme/widget/pull/41 checks green' ;;
