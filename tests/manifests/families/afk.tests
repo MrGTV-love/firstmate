@@ -3,6 +3,7 @@
 fm-afk-contract.test.sh
 fm-afk-inject-e2e.test.sh
 fm-afk-return.test.sh
+fm-afk-session-markers.test.sh
 fm-host-mirror.test.sh
 fm-supervision-host-hook.test.sh
 fm-supervision-host-park.test.sh
