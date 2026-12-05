@@ -534,6 +534,7 @@ m=$(fm_path_mtime "${beacon}") => watcher beacon age read
 age=$(fm_path_age "${BEAT_FILE}") => watcher beacon age read
 CASES
 
+  # shellcheck disable=SC2016
   printf '#!/usr/bin/env bash\nbeacon_path="$STATE/.last-watcher-beat"\nage=$(fm_path_age "$beacon_path")\n' \
     > "$tmp/repo/bin/copy.sh"
   rc=0
