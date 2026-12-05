@@ -47,12 +47,14 @@
 # attempt per task in 30 minutes, and at most 3 per task in a day.
 # Past either cap the tick does not relaunch and wakes once for that
 # session-end generation. A later generation is a new episode.
-# One phase read and one fm-control call are each bounded to the watcher's
-# stale grace minus FM_SESSION_END_MARGIN seconds, and the watcher beacon is
-# touched just before each, so a live watcher blocked in either never reads as
-# down. The phase read, which asks the backlog, runs only for a session the
-# endpoint, lock and journal checks have not already rejected. fm-control's launch wait is half that bound, at most 90 seconds, so
+# One fm-control call is bounded to the watcher's stale grace minus
+# FM_SESSION_END_MARGIN seconds, and the watcher beacon is touched just
+# before that call, so a live watcher blocked in a relaunch never reads as
+# down. fm-control's launch wait is half that bound, at most 90 seconds, so
 # a slow start ends through fm-control's own rollback rather than the bound.
+# The phase and captain-hold reads of one scan share one budget of the same
+# length; once it is spent the remaining lanes wait for the next scan. The
+# session generation and the endpoint are checked after those reads.
 # A grace too short to leave that margin runs no relaunch.
 #
 # fm_session_end_relaunch_scan <state-dir> [<watcher-grace-secs>] sets FM_SESSION_END_WAKE to the first check
@@ -93,6 +95,7 @@ FM_SESSION_END_MARGIN=60
 FM_SESSION_END_LAUNCH_WAIT_MAX=90
 FM_SESSION_END_LAUNCH_WAIT=
 FM_SESSION_END_TIMEOUT=
+FM_SESSION_END_READ_DEADLINE=
 
 # Set FM_SESSION_END_TIMEOUT and FM_SESSION_END_LAUNCH_WAIT from the watcher's
 # stale grace, or the poll-derived default. Non-zero when the grace leaves no
@@ -314,6 +317,14 @@ fm_session_end_queue_wake() {  # <key> <reason>
   fm_wake_append check "$1" "$2"
 }
 
+# One backlog-reading command, bounded by what is left of the scan's shared
+# read budget, so a backend that stops answering is not asked again that pass.
+fm_session_end_read() {  # <command...>
+  local left=$((FM_SESSION_END_READ_DEADLINE - SECONDS))
+  [ "$left" -gt 0 ] || return 124
+  fm_run_timed "$left" "$@"
+}
+
 # Decide and, when eligible, relaunch. Sets FM_SESSION_END_ACTION to
 # relaunch, failed, capped, or skip, and FM_SESSION_END_REASON to a check
 # line or empty. Returns 0 for a completed decision, 1 when a required
@@ -332,7 +343,6 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
   esac
   meta="$state/$id.meta"
   [ -f "$meta" ] && [ ! -L "$meta" ] || return 0
-  [ ! -e "$state/$id.backlog-close" ] && [ ! -L "$state/$id.backlog-close" ] || return 0
   fm_meta_get_to kind "$meta" kind
   [ -n "$kind" ] || kind=ship
   case "$kind" in
@@ -349,11 +359,6 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
   if [[ "$busy_record" == *" quota-exhausted "* ]]; then
     [ "$(fm_meta_get "$meta" harness)" = omp ] || return 0
     quota_event=1
-  fi
-  marker="$state/$id.control-exit"
-  if [ -f "$marker" ] && [ ! -L "$marker" ]; then
-    marker_gen=$(sed -n 's/^gen=//p' "$marker" | head -1)
-    [ "$marker_gen" != "$gen" ] || return 0
   fi
   # A refusal this episode already reported is not retried while its cause is unchanged (Main 115): no attempt, no
   # ledger row, no blocked line and no wake. The record outlives this process, so a successor scanner sees it.
@@ -389,16 +394,6 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
      && [ "$handled_outcome" = "capped-$which" ]; then
     return 0
   fi
-  backend=$(fm_meta_get "$meta" backend 2>/dev/null || true)
-  [ -n "$backend" ] || backend=tmux
-  window=$(fm_meta_get "$meta" window 2>/dev/null || true)
-  [ -n "$window" ] || return 0
-  agent=$(fm_backend_agent_state "$backend" "$window" 2>/dev/null || printf 'unreadable')
-  if [ "$quota_event" = 1 ]; then
-    [ "$agent" = alive ] || return 0
-  else
-    [ "$agent" = dead ] || return 0
-  fi
   # The task's phase (bin/fm-crew-state.sh owns the table) decides whether a
   # worker is still owed its session: one whose endpoint is gone mid-work or
   # after asking firstmate, or (the quota lane) one still at work, including
@@ -407,8 +402,7 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
   # after a done (verdict-accept) never relaunches. Off the quota lane the
   # agent must be dead, and a dead agent reads landing only after it reported
   # done.
-  touch "$state/.last-watcher-beat" 2>/dev/null || true
-  phase=$(fm_run_timed "$FM_SESSION_END_TIMEOUT" env FM_HOME="${FM_HOME:-${state%/*}}" FM_STATE_OVERRIDE="$state" \
+  phase=$(fm_session_end_read env FM_HOME="${FM_HOME:-${state%/*}}" FM_STATE_OVERRIDE="$state" \
     "$_FM_SESSION_END_DIR/fm-crew-state.sh" "$id" --phase 2>/dev/null) || return 0
   case "$phase" in
     'phase: waiting-firstmate · reason: endpoint-gone · '*) ;;
@@ -420,8 +414,25 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
   esac
   if [ -n "${FM_HOME:-}" ] && [ -x "$_FM_SESSION_END_DIR/fm-captain-hold.sh" ]; then
     hold_rc=0
-    FM_HOME="$FM_HOME" "$_FM_SESSION_END_DIR/fm-captain-hold.sh" open "$id" >/dev/null 2>&1 || hold_rc=$?
+    fm_session_end_read env FM_HOME="$FM_HOME" "$_FM_SESSION_END_DIR/fm-captain-hold.sh" open "$id" >/dev/null 2>&1 || hold_rc=$?
     [ "$hold_rc" -eq 1 ] || return 0
+  fi
+  [ "$(fm_session_end_identity "$state" "$id")" = "$identity" ] || return 0
+  [ ! -e "$state/$id.backlog-close" ] && [ ! -L "$state/$id.backlog-close" ] || return 0
+  marker="$state/$id.control-exit"
+  if [ -f "$marker" ] && [ ! -L "$marker" ]; then
+    marker_gen=$(sed -n 's/^gen=//p' "$marker" | head -1)
+    [ "$marker_gen" != "$gen" ] || return 0
+  fi
+  backend=$(fm_meta_get "$meta" backend 2>/dev/null || true)
+  [ -n "$backend" ] || backend=tmux
+  window=$(fm_meta_get "$meta" window 2>/dev/null || true)
+  [ -n "$window" ] || return 0
+  agent=$(fm_backend_agent_state "$backend" "$window" 2>/dev/null || printf 'unreadable')
+  if [ "$quota_event" = 1 ]; then
+    [ "$agent" = alive ] || return 0
+  else
+    [ "$agent" = dead ] || return 0
   fi
   lock="$state/.control-$id.lock"
   if [ -e "$lock" ] || [ -L "$lock" ]; then
@@ -522,6 +533,7 @@ fm_session_end_relaunch_scan() {  # <state-dir> [<watcher-grace-secs>]
   FM_SESSION_END_WAKE=
   [ -d "$state" ] || return 0
   fm_session_end_bounds "${2:-}" || return 0
+  FM_SESSION_END_READ_DEADLINE=$((SECONDS + FM_SESSION_END_TIMEOUT))
   [ -n "${FM_WAKE_QUEUE:-}" ] || FM_WAKE_QUEUE="$state/.wake-queue"
   for meta in "$state"/*.meta; do
     [ -e "$meta" ] || continue

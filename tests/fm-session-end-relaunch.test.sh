@@ -321,26 +321,67 @@ test_unreadable_hold_answer_is_skipped() {
   pass "a lane whose captain hold cannot be read is not relaunched"
 }
 
-test_silent_backlog_read_stays_inside_the_watcher_grace() {
-  local dir start elapsed
-  dir=$(make_lane silent-backlog)
+# <dir> <show-body>. A stand-in tasks-axi whose `show` runs <show-body> after
+# logging the call to <dir>/shows.log.
+make_backlog_stub() {
+  local dir=$1
   printf '## In flight\n\n## Queued\n\n## Done\n' > "$dir/data/backlog.md"
   mkdir -p "$dir/fakebin"
-  cat > "$dir/fakebin/tasks-axi" <<'SH'
-#!/bin/sh
+  : > "$dir/shows.log"
+  {
+    printf '#!/bin/sh\ndir=%s\nroot=%s\n' "'$dir'" "'$ROOT'"
+    cat <<'SH'
 case "$1" in
-  show) exec sleep 60 ;;
-  --version) echo 99.0.0 ;;
-  *) echo '--archive-body --body-file mv <id> [<id>...]' ;;
+  --version) echo 99.0.0; exit 0 ;;
+  show) printf 'show %s\n' "$2" >> "$dir/shows.log" ;;
+  *) echo '--archive-body --body-file mv <id> [<id>...]'; exit 0 ;;
 esac
+row() { printf 'task:\n  state: in_flight\n  held: no\n  blocked: no\n  kind: ship\n'; }
 SH
+    printf '%s\n' "$2"
+  } > "$dir/fakebin/tasks-axi"
   chmod +x "$dir/fakebin/tasks-axi"
-  start=$SECONDS
-  scan_lane "$dir" 66 || fail "silent-backlog scan failed"
-  elapsed=$((SECONDS - start))
-  [ "$elapsed" -lt 40 ] || fail "a silent backlog read blocked the scan for ${elapsed}s"
-  [ ! -s "$dir/control.log" ] || fail "a lane with an unanswered backlog was relaunched: $(cat "$dir/control.log")"
-  pass "a silent backlog read is cut inside the watcher grace and relaunches nothing"
+}
+
+# One silent backend costs one scan one bounded wait, in the phase read or in
+# the captain-hold read after it, however many lanes are waiting.
+test_silent_backlog_read_stays_inside_the_watcher_grace() {
+  local dir name shows body start elapsed
+  for name in phase hold; do
+    case "$name" in
+      phase) shows=1; body='exec sleep 60' ;;
+      hold) shows=2; body='[ "$(wc -l < "$dir/shows.log")" -gt 1 ] && exec sleep 60; row' ;;
+    esac
+    dir=$(make_lane "silent-$name")
+    add_lane "$dir" lane2
+    make_backlog_stub "$dir" "$body"
+    start=$SECONDS
+    scan_lane "$dir" 66 || fail "silent $name read scan failed"
+    elapsed=$((SECONDS - start))
+    [ "$(wc -l < "$dir/shows.log" | tr -d ' ')" = "$shows" ] \
+      || fail "a silent $name read: expected $shows backlog reads, got: $(cat "$dir/shows.log")"
+    [ "$elapsed" -ge 5 ] && [ "$elapsed" -lt 20 ] \
+      || fail "a silent $name read held the scan for ${elapsed}s against a 6s budget"
+    [ ! -s "$dir/control.log" ] || fail "a lane with an unanswered backlog was relaunched: $(cat "$dir/control.log")"
+  done
+  pass "a silent backlog read is cut once per scan and relaunches nothing"
+}
+
+test_a_session_that_returns_during_the_backlog_read_is_not_relaunched() {
+  local dir name body
+  for name in endpoint generation; do
+    dir=$(make_lane "returned-$name")
+    case "$name" in
+      endpoint) body='sed "s/:-zsh}/:-}; cmd=claude/" "$dir/fakebin/tmux" > "$dir/tmux.new"; cat "$dir/tmux.new" > "$dir/fakebin/tmux"; row' ;;
+      generation) body='"$root/bin/fm-busy-event.sh" arm "$dir/state" lane --state idle --source claude-hook --event launch-brief >/dev/null; row' ;;
+    esac
+    make_backlog_stub "$dir" "$body"
+    scan_lane "$dir" || fail "returned $name scan failed"
+    [ -s "$dir/shows.log" ] || fail "the returned $name case never read the backlog"
+    [ ! -s "$dir/control.log" ] \
+      || fail "a session whose $name changed during the read was relaunched: $(cat "$dir/control.log")"
+  done
+  pass "a session that returns during the backlog read is left alone"
 }
 
 test_backlog_hold_is_skipped() {
@@ -828,6 +869,7 @@ test_stale_exit_in_scrollback_still_relaunches
 test_one_relaunch_per_scan
 test_unreadable_hold_answer_is_skipped
 test_silent_backlog_read_stays_inside_the_watcher_grace
+test_a_session_that_returns_during_the_backlog_read_is_not_relaunched
 test_backlog_hold_is_skipped
 test_closed_or_failed_lane_is_not_relaunched
 test_landing_lane_is_relaunched_only_after_quota_exhaustion
