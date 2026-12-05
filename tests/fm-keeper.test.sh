@@ -307,6 +307,15 @@ STUB
   assert_present "$legacy" "the landing agent stays until its replacement is configured"
   assert_present "$dir/loaded.$label" "the landing agent stays loaded until its replacement is configured"
   rm -f "$home/config"
+  out=$(
+    # shellcheck disable=SC2059,SC2329 # The installer's bash imports and calls this stand-in.
+    printf() { [ "$1" != 'on\n' ] || return 1; builtin printf "$@"; }
+    export -f printf
+    installer "$dir" "$home" ensure --backend launchd 2>&1
+  )
+  expect_code 1 "$?" "a landing config write that fails part way must fail ensure: $out"
+  assert_absent "$home/config/landing-loop" "a failed write leaves nothing that reads as an operator choice"
+  assert_present "$legacy" "the landing agent stays after a failed write"
   : > "$dir/legacy-stuck"
   out=$(installer "$dir" "$home" ensure --backend launchd 2>&1)
   expect_code 1 "$?" "a legacy agent that will not unload must fail ensure: $out"

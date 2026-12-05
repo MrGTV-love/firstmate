@@ -222,13 +222,14 @@ legacy_present() {  # <kind>
 }
 
 retire_legacy_agents() {
-  local kind label
+  local kind label tmp
   for kind in watchdog landing-loop; do
     legacy_present "$kind" || continue
     label="com.firstmate.$kind.$SUM"
     if [ "$kind" = landing-loop ] && [ ! -e "$CONFIG/landing-loop" ]; then
-      { mkdir -p "$CONFIG" && printf 'on\n' > "$CONFIG/landing-loop"; } \
-        || die "cannot write $CONFIG/landing-loop; $label is left in place"
+      tmp="$CONFIG/landing-loop.tmp.$$"
+      { mkdir -p "$CONFIG" && printf 'on\n' > "$tmp" && mv -f "$tmp" "$CONFIG/landing-loop"; } \
+        || { rm -f "$tmp"; die "cannot write $CONFIG/landing-loop; $label is left in place"; }
       printf 'config/landing-loop on: the keeper runs the landing step the legacy agent ran\n'
     fi
     launchd_bootout "$label" || die "launchctl still has $label loaded"
