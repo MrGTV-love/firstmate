@@ -1,0 +1,147 @@
+$ bin/fm-prepush-check.sh   # new 1002-line test file
+merge_tree=a29a9416330d1fbeab942b0f68738df71ae6e8a7
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Failed
+- hook id: fm-test-size-guard
+- exit code: 1
+
+fm-test-size-guard: tests/fm-zz-oversize.test.sh: 1002 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Passed
+exit=1
+$ bin/fm-prepush-check.sh   # grandfathered test file grows past its ceiling
+merge_tree=6e463d25c7ef5a8f98656863f4818db5d5990f4f
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Failed
+- hook id: fm-test-size-guard
+- exit code: 1
+
+fm-test-size-guard: tests/fm-backend-herdr.test.sh: 6824 lines exceeds grandfathered ceiling 6823 (split the file instead of growing legacy debt)
+
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Passed
+exit=1
+$ bin/fm-prepush-check.sh   # registry owner path does not exist
+merge_tree=261298766a02a7aa71eddf7c8f2cc8d49863c48c
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Failed
+- hook id: fm-guard-refcheck
+- exit code: 1
+
+MISSING bin/fm-does-not-exist.sh registration=registry:turnend-ask-gate
+REFCHECK_SUMMARY registrations=51 paths=106 missing=0 registry_missing=1 retired=16 resurrected=0
+
+guard registry contract and ratchet......................................Failed
+- hook id: fm-guard-lint-enforce
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=207 retired=16 beyond_audit=13 excluded=1 unregistered=281 audited=30 beyond_audit_active=181 sites=1289 mapped=1008
+VIOLATION R7 turnend-ask-gate: nonexistent owner file bin/fm-does-not-exist.sh
+VIOLATION R8 turnend-ask-gate: instrumented guard never calls the guard event writer in bin/fm-does-not-exist.sh
+LINT_SUMMARY mode=enforce guards=207 violations=283 allowlisted=281 stale=0 shown=2 sites=1289
+
+guard ratchet against the current main tip...............................Failed
+- hook id: fm-guard-lint-new-or-touched
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+VIOLATION R7 turnend-ask-gate: nonexistent owner file bin/fm-does-not-exist.sh
+VIOLATION R8 turnend-ask-gate: instrumented guard never calls the guard event writer in bin/fm-does-not-exist.sh
+LINT_SUMMARY mode=new-or-touched guards=207 violations=283 allowlisted=281 stale=0 shown=2 sites=1289
+
+exit=1
+$ bin/fm-prepush-check.sh   # registry entry violates the contract (no fail_direction)
+merge_tree=356a8fc0af69402d82b56b2127bca3efde98db58
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Failed
+- hook id: fm-guard-lint-enforce
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=207 retired=16 beyond_audit=13 excluded=1 unregistered=281 audited=30 beyond_audit_active=181 sites=1289 mapped=1008
+VIOLATION R4 turnend-ask-gate: fail_direction is not declared
+LINT_SUMMARY mode=enforce guards=207 violations=282 allowlisted=281 stale=0 shown=1 sites=1289
+
+guard ratchet against the current main tip...............................Failed
+- hook id: fm-guard-lint-new-or-touched
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+VIOLATION R4 turnend-ask-gate: fail_direction is not declared
+LINT_SUMMARY mode=new-or-touched guards=207 violations=282 allowlisted=281 stale=0 shown=1 sites=1289
+
+exit=1
+$ bin/fm-prepush-check.sh   # new unmapped refusal site
+merge_tree=703048227aa661a1afed345e8b0c670c538cc1d9
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Failed
+- hook id: fm-guard-lint-enforce
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=207 retired=16 beyond_audit=13 excluded=1 unregistered=282 audited=30 beyond_audit_active=181 sites=1290 mapped=1008
+VIOLATION S1 site:bin/fm-zz-probe.sh:06d0b5c4ac: bin/fm-zz-probe.sh:2 [A,B] echo "REFUSED: lab probe" >&2 maps to no registry entry: add a sites marker to the guard that owns it
+LINT_SUMMARY mode=enforce guards=207 violations=282 allowlisted=281 stale=0 shown=1 sites=1290
+
+guard ratchet against the current main tip...............................Failed
+- hook id: fm-guard-lint-new-or-touched
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+VIOLATION S1 site:bin/fm-zz-probe.sh:06d0b5c4ac: bin/fm-zz-probe.sh:2 [A,B] echo "REFUSED: lab probe" >&2 maps to no registry entry: add a sites marker to the guard that owns it
+LINT_SUMMARY mode=new-or-touched guards=207 violations=282 allowlisted=281 stale=0 shown=1 sites=1290
+
+exit=1
+probe key=site:bin/fm-zz-probe.sh:06d0b5c4ac
+$ bin/fm-prepush-check.sh   # same site hidden by growing the allowlist
+merge_tree=c57176474cee7d89ddc90be44ae1f4d59c617cc7
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Failed
+- hook id: fm-guard-lint-new-or-touched
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+LINT_SUMMARY mode=new-or-touched guards=207 violations=282 allowlisted=282 stale=0 shown=0 sites=1290
+VIOLATION S1 site:bin/fm-zz-probe.sh:06d0b5c4ac: bin/fm-zz-probe.sh:2 [A,B] echo "REFUSED: lab probe" >&2 is on a changed line and maps to no registry entry; the allowlist does not excuse a touched site
+VIOLATION S5 site:bin/fm-zz-probe.sh:06d0b5c4ac: allowlist entry S1 is not in refs/remotes/origin/main; the allowlist may only shrink
+
+exit=1

@@ -1,0 +1,63 @@
+=== main and branch independently add the same allowlist entry ===
+$ bin/fm-prepush-check.sh   # before main has the entry: growth must be refused
+merge_tree=c57176474cee7d89ddc90be44ae1f4d59c617cc7
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Failed
+- hook id: fm-guard-lint-new-or-touched
+- exit code: 1
+
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+LINT_SUMMARY mode=new-or-touched guards=207 violations=282 allowlisted=282 stale=0 shown=0 sites=1290
+VIOLATION S1 site:bin/fm-zz-probe.sh:06d0b5c4ac: bin/fm-zz-probe.sh:2 [A,B] echo "REFUSED: lab probe" >&2 is on a changed line and maps to no registry entry; the allowlist does not excuse a touched site
+VIOLATION S5 site:bin/fm-zz-probe.sh:06d0b5c4ac: allowlist entry S1 is not in refs/remotes/origin/main; the allowlist may only shrink
+
+exit=1
+$ bin/fm-prepush-check.sh   # main now holds the same entry and is merged in: ratchet compares with main tip, so no growth
+merge_tree=c57176474cee7d89ddc90be44ae1f4d59c617cc7
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Passed
+exit=0
+
+=== real 'git push' with the hooks installed: new branch, then a later push ===
+$ git push origin newbranch   # first push, branch new on remote
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Failed
+VIOLATION S5 site:bin/fm-zz-probe.sh:06d0b5c4ac: allowlist entry S1 is not in refs/remotes/origin/main; the allowlist may only shrink
+error: failed to push some refs to '/tmp/fm-prepush-val.SW9R3L/origin.git'
+exit=1
+$ git push --no-verify origin newbranch   # put the debt on the remote branch
+exit=0
+$ git push origin newbranch   # later push; PRE_COMMIT_FROM_REF already contains the debt, main does not
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Failed
+VIOLATION S5 site:bin/fm-zz-probe.sh:06d0b5c4ac: allowlist entry S1 is not in refs/remotes/origin/main; the allowlist may only shrink
+error: failed to push some refs to '/tmp/fm-prepush-val.SW9R3L/origin.git'
+exit=1
+$ git push origin cleanpush   # clean new branch
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Passed
+ * [new branch]        cleanpush -> cleanpush
+exit=0

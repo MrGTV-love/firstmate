@@ -1,0 +1,49 @@
+$ bin/fm-prepush-check.sh   # untracked file present
+merge_tree=8fac264f032cd14bcbd0dce6b009c427e7783ea2
+nothing uncommitted beyond HEAD..........................................Failed
+- hook id: fm-committed-tree
+- exit code: 1
+
+?? stray.txt
+commit or remove these changes so the checks see only HEAD, then rerun
+
+exit=1
+$ bin/fm-prepush-check.sh   # staged, uncommitted change
+merge_tree=8fac264f032cd14bcbd0dce6b009c427e7783ea2
+nothing uncommitted beyond HEAD..........................................Failed
+- hook id: fm-committed-tree
+- exit code: 1
+
+M  CONTRIBUTING.md
+commit or remove these changes so the checks see only HEAD, then rerun
+
+exit=1
+$ bin/fm-prepush-check.sh   # committed violation masked by an UNSTAGED fix in the working tree (must still fail)
+merge_tree=6e463d25c7ef5a8f98656863f4818db5d5990f4f
+[WARNING] Unstaged files detected.
+[INFO] Stashing unstaged files to /private/tmp/fm-prepush-val.SW9R3L/pc/patch1796428432-72117.
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Failed
+- hook id: fm-test-size-guard
+- exit code: 1
+
+fm-test-size-guard: tests/fm-backend-herdr.test.sh: 6824 lines exceeds grandfathered ceiling 6823 (split the file instead of growing legacy debt)
+
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Passed
+[INFO] Restored changes from /private/tmp/fm-prepush-val.SW9R3L/pc/patch1796428432-72117.
+exit=1
+status after:
+ M tests/fm-backend-herdr.test.sh
+$ bin/fm-prepush-check.sh   # committed violation masked by a STAGED fix
+merge_tree=6e463d25c7ef5a8f98656863f4818db5d5990f4f
+nothing uncommitted beyond HEAD..........................................Failed
+- hook id: fm-committed-tree
+- exit code: 1
+
+M  tests/fm-backend-herdr.test.sh
+commit or remove these changes so the checks see only HEAD, then rerun
+
+exit=1

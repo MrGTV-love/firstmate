@@ -1,0 +1,58 @@
+origin/main cached before: 69cd9ae0; remote main: 235afdaf
+$ bin/fm-prepush-check.sh   # branch lacks the new main tip (clone not yet refetched): must refuse and run no guard
+merge_tree=fc7a23dd852d184769382510582827e6f5a4a156
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Failed
+- hook id: fm-base-incorporated
+- exit code: 1
+
+HEAD does not contain origin/main; merge or rebase onto origin/main, then rerun
+
+exit=1
+origin/main cached after: 235afdaf
+$ bin/fm-prepush-check.sh   # after merging origin/main
+merge_tree=cd2a81ed2a71d9c1083841bd8a371cd354a89221
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Passed
+exit=0
+
+=== single-branch clone (no refs/remotes/origin/main) ===
+origin/main absent
+$ bin/fm-prepush-check.sh --base 69cd9ae0b   # online single-branch clone
+merge_tree=fc7a23dd852d184769382510582827e6f5a4a156
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Passed
+exit=0
+origin/main now: 69cd9ae0
+
+=== offline with cached origin/main ===
+$ bin/fm-prepush-check.sh --base 69cd9ae0b   # remote unreachable, cached origin/main
+merge_tree=fc7a23dd852d184769382510582827e6f5a4a156
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Passed
+test file cap and ratchet................................................Passed
+guard wiring and retirement references...................................Passed
+guard registry contract and ratchet......................................Passed
+guard ratchet against the current main tip...............................Passed
+exit=0
+
+=== offline with NO cached origin/main ===
+$ bin/fm-prepush-check.sh --base 69cd9ae0b   # remote unreachable, no cached origin/main: must fail closed
+merge_tree=fc7a23dd852d184769382510582827e6f5a4a156
+nothing uncommitted beyond HEAD..........................................Passed
+branch contains the current main tip.....................................Failed
+- hook id: fm-base-incorporated
+- exit code: 1
+
+fatal: Not a valid object name refs/remotes/origin/main
+HEAD does not contain origin/main; merge or rebase onto origin/main, then rerun
+
+exit=1
