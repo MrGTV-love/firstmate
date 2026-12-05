@@ -862,7 +862,7 @@ A removal that is refused keeps the record and the copy and raises the one wake;
 
 Before teardown runs, each copy nested in the task's copy must pass the fallback's commit, stash and status proofs (below).
 A teardown that succeeds returns the slot with its nested copies still in it, or closes the task and holds the slot.
-So a nested copy with an unpushed commit, a stash or a changed file keeps the whole slot with one wake, and teardown does not run.
+So a nested copy with a commit that is not landed, a stash or a changed file keeps the whole slot with one wake, and teardown does not run.
 Teardown also ends a job working at the copy root.
 So a job in the task's terminal pane (tmux or herdr) whose working directory is inside the copy keeps it with one wake before teardown runs, too; a shell, the worker's agent, what the agent started, and the processes it runs under do not count here.
 
