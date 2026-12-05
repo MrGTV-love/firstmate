@@ -164,6 +164,11 @@
 #   cwd check refuses any endpoint that still reports another copy; a Herdr shell
 #   that has drifted out of the recorded worktree is told once to return, and
 #   only a shell that will not go refuses.
+#   --captain-model-pin <model-id> admits a superseded model the captain named
+#   (docs/configuration.md "Model freshness").
+#   --upstream-consent <host>/<owner>/<repo> records one task's publication
+#   approval on a ship spawn (docs/configuration.md "Firstmate role
+#   (config/firstmate-role)").
 #   --harness <name> is the explicit per-spawn harness/profile adapter. The old
 #   positional harness arg still works for back-compat.
 #   --model role:<role> or stand-in:<role> resolves the home model index before
@@ -325,8 +330,8 @@
 #   every place held prints one `deferred:` line and exits 75 before any brief
 #   render, endpoint, worktree, record, or backlog move exists, so the task stays
 #   exactly as queued as it was; an unreadable declaration refuses with exit 1.
-#   A batch reports a pair whose spawn exits 75, which means deferred (capacity
-#   or host memory admission), as `batch: DEFERRED` and exits 75 when nothing
+#   A batch reports a pair whose spawn exits 75, which means deferred (capacity,
+#   host memory admission or the free-disk floor), as `batch: DEFERRED` and exits 75 when nothing
 #   else failed. A relaunch and a --secondmate spawn are never counted against
 #   capacity.
 #   With no harness arg, a crewmate/scout spawn resolves the CREW harness only when
@@ -844,7 +849,8 @@
 #   No dialog and no progress is not a fault; three consecutive blank captures
 #   end the wait early without a verdict. Secondmates have no busy seed, so
 #   absent a positive semantic verdict or unreadable pane they use the window.
-#   Launch templates live in launch_template() below; placeholders replaced before launch:
+#   Launch templates live in launch_template() below, which owns the complete
+#   placeholder set; placeholders replaced before launch include:
 #     __BRIEF__    absolute path to the worker launch-brief.md or secondmate charter/brief
 #     __CLAUDEPERMFLAG__ the claude permission flag selected by config/claude-permission-mode
 #     __CLAUDEBIN__ the quoted claude executable selected by config/claude-launcher
