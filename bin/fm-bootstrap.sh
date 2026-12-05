@@ -1567,14 +1567,18 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ] && local_phase; then
 fi
 
 # The keeper (bin/fm-keeper.sh) is the out-of-session owner of the open-work
-# clock, and every home runs one by default (docs/watchdog.md). Lab homes are
-# disposable fixtures and never get one; FM_KEEPER=0 is the test suite's off
+# clock, and every home runs one by default (docs/watchdog.md). Lab homes, and
+# second mate homes seeded under one, are disposable fixtures and never get one;
+# FM_KEEPER=0 is the test suite's off
 # switch; config/keeper "off" is the home's opt-out, owned by
 # bin/fm-keeper-install.sh. A read-only session only checks.
 keeper_setup() {
-  local out
+  local out root
   [ "${FM_KEEPER:-1}" != 0 ] || return 0
-  [ ! -e "$FM_HOME/.fm-lab-home" ] || return 0
+  # shellcheck source=bin/fm-secondmate-parent-lib.sh disable=SC1091
+  . "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
+  root=$(fm_firstmate_root_home "$FM_HOME") || root=$FM_HOME
+  [ ! -e "$root/.fm-lab-home" ] || return 0
   [ -x "$SCRIPT_DIR/fm-keeper-install.sh" ] || return 0
   if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" = 1 ]; then
     if ! out=$(FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-keeper-install.sh" ensure --check 2>&1); then

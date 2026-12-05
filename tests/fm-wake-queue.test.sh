@@ -21,9 +21,9 @@ TMP_ROOT=$(fm_test_tmproot fm-wake-tests)
 # Every watcher launched here may run under a fake clock. Where the clock helper
 # reads `date +%s` (stock macOS bash 3.2), that clock makes every state file look
 # 999999 s old, so the open-loop stale wake fires before the step under test.
-# This suite pins none of the periodic home-summary work, so switch it off once
-# for every watcher the cases launch; no case publishes an open-work ledger, so the
-# keeper's stale wake has nothing to judge.
+# Each case that installs that clock also quiets the keeper's stale wake. This
+# suite pins none of the periodic home-summary work, so switch it off once for
+# every watcher the cases launch.
 export FM_HOME_SUMMARY_INTERVAL=99999999
 
 
@@ -535,6 +535,7 @@ else
 fi
 SH
   chmod +x "$fakebin/date"
+  quiet_keeper_stale "$dir/state"
 
   # An already-old row starts an observation interval; its creation time alone
   # cannot produce an alert.
@@ -841,6 +842,7 @@ else
 fi
 SH
   chmod +x "$fakebin/date"
+  quiet_keeper_stale "$dir/state"
   cat > "$sub/state/.wake-queue" <<'EOF'
 100	7	stale	fleet:w2:p4	stale: fleet:w2:p4 (paused 3613s, awaiting external - declared paused)
 100	8	stale	fleet:w2:p3	stale: fleet:w2:p3 (paused 3615s, awaiting external - declared pause, rechecked on a long cadence not a wedge)
@@ -890,6 +892,7 @@ else
 fi
 SH
   chmod +x "$fakebin/date"
+  quiet_keeper_stale "$dir/state"
 
   # The retired generation's last observation records sequence 9.
   printf '1000\n' > "$dir/now"
@@ -1099,6 +1102,7 @@ else
 fi
 SH
   chmod +x "$fakebin/date"
+  quiet_keeper_stale "${fakebin%/fakebin}/state"
 }
 
 # A proven-idle mate with an empty composer and a leftover foreign row is rung

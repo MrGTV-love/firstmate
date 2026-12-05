@@ -39,7 +39,7 @@ With no ledger yet, the same limit runs from the watcher's first pass that finds
 
 ## Install, opt out, and remove
 
-Every home except a lab home runs the keeper by default.
+Every home runs the keeper by default, except a lab home and any second mate home seeded under one.
 At each locked session start, `bin/fm-bootstrap.sh` runs `bin/fm-keeper-install.sh ensure`, which installs the job when it is missing, unloaded, or different from what it would render now.
 A read-only session only checks and prints a `KEEPER:` line.
 Installing also unloads and deletes this home's legacy watchdog and landing-loop agents, which the keeper replaces.

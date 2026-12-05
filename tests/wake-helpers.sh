@@ -403,6 +403,12 @@ clear_watcher_cycle() {  # <state>
   rm -rf -- "$1/.prelude-progress" "$1/.prelude-deferred" "$1/.watcher-down"
 }
 
+# A watcher on a fake clock reads every real file mtime as ancient, so widen the
+# keeper interval it reads until no ledger age can raise the stale wake.
+quiet_keeper_stale() {  # <state>
+  printf 'interval=99999999\n' > "$1/.keeper-beat"
+}
+
 # Stop one directly launched watcher, then clear its cycle markers once it is
 # gone. <signal> defaults to TERM; a fixture that must not wait on the watcher's
 # own shutdown passes KILL and also clears the singleton lock the dead watcher

@@ -101,6 +101,7 @@ SH
 
 start_clocked_watcher() {
   local state=$1 fakebin=$2 out=$3 now=$4 interval=$5
+  quiet_keeper_stale "$state"
   start_watcher "$state" "$fakebin" "$out" FM_HOME="${state%/state}" \
     FM_IDLE_REAP_INTERVAL="$interval" FM_IDLE_REAP_BIN="$fakebin/fake-sweep" \
     FM_TEST_DATE_NOW="$now" FM_WATCH_HANDLING_SUCCESSOR=1 \

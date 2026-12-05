@@ -1619,16 +1619,21 @@ test_model_roles_preserve_offline_bootstrap() {
 }
 
 # Every home runs the OS-scheduled keeper (bin/fm-keeper.sh) unless config/keeper
-# opts out; a disposable lab never gets one, and a read-only session only reports.
+# opts out; a disposable lab and its second mate homes never get one, and a
+# read-only session only reports.
 test_bootstrap_installs_the_keeper_by_default() {
-  local case_dir home lab fresh fakebin out job sum dir
+  local case_dir home lab fresh mate fakebin out job sum dir
   case_dir="$TMP_ROOT/keeper"
   home="$case_dir/home"
   lab="$case_dir/lab"
   fresh="$case_dir/fresh"
-  mkdir -p "$home/config" "$home/state" "$lab/config" "$lab/state" "$fresh/config" "$fresh/state" "$case_dir/svc"
-  for dir in "$home" "$lab" "$fresh"; do printf '%s\n' manual > "$dir/config/backlog-backend"; done
+  mate="$case_dir/mate"
+  mkdir -p "$home/config" "$home/state" "$lab/config" "$lab/state" "$fresh/config" "$fresh/state" \
+    "$mate/config" "$mate/state" "$case_dir/svc"
+  for dir in "$home" "$lab" "$fresh" "$mate"; do printf '%s\n' manual > "$dir/config/backlog-backend"; done
   printf '%s\n' 'fm-lab-home v1' > "$lab/.fm-lab-home"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$lab" > "$mate/.fm-secondmate-parent"
+  printf '%s\n' mate > "$mate/.fm-secondmate-home"
   fakebin=$(make_fake_toolchain "$case_dir")
   cat > "$case_dir/svc/launchctl" <<STUB
 #!/bin/sh
@@ -1664,6 +1669,9 @@ STUB
   out=$(keeper_bootstrap "$lab")
   [ -z "$out" ] || fail "a lab home must not get a keeper: $out"
   [ "$(keeper_jobs_for "$lab")" -eq 0 ] || fail "bootstrap wrote a keeper job for a lab home"
+  out=$(keeper_bootstrap "$mate")
+  assert_not_contains "$out" KEEPER "a lab's second mate home must not get a keeper"
+  [ "$(keeper_jobs_for "$mate")" -eq 0 ] || fail "bootstrap wrote a keeper job for a lab's second mate home"
   out=$(keeper_bootstrap "$fresh" FM_BOOTSTRAP_DETECT_ONLY=1)
   printf '%s\n' "$out" | grep -q '^KEEPER: not installed' || fail "a read-only session must report a missing keeper: $out"
   [ "$(keeper_jobs_for "$fresh")" -eq 0 ] || fail "a read-only session installed a keeper"
