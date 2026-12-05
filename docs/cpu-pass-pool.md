@@ -152,7 +152,8 @@ No recorded reading of this host and RAM size with at least 2 runs for `A` is no
 That is the previous count limit, kept only until the host has measured runs; a missing record never refuses a start and never reads as an empty host.
 That count takes every counted run at least once, plus each held live attempt, unproven launch and pending start.
 The exception is a launch-gate decision: another counted run that is itself a queued CI waiter, with no live agent, held live attempt or unproven launch, takes no slot, so waiting gates never block each other.
-The first one admitted holds a live attempt, which the others count until its agent exits; its run then counts as any counted run again unless it is queued once more.
+The first one admitted holds a live attempt, which the others count until its agent exits.
+A run whose agent has exited and that awaits its own CI results keeps its slot until it stops being counted (it ends, or is CI-ready or parked) or queues another CI resumption, which puts it under the exception again.
 A fresh start still counts every counted run.
 
 ### Pause-only backstop

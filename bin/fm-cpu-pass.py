@@ -136,8 +136,11 @@ Pipeline starts:
     the start falls back to counted < max(1, floor(logical CPUs / 3)); a missing
     record never refuses a start and never reads as an empty host.
     That count takes every counted run at least once, except that in a
-    launch-gate decision a counted run that is itself a queued CI waiter with no
-    live agent, held live attempt or unproven launch takes no slot.
+    launch-gate decision another counted run that is itself a queued CI waiter
+    with no live agent, held live attempt or unproven launch takes no slot. A run
+    whose agent has exited and that awaits its own CI results keeps its slot
+    until it stops being counted (it ends, or is CI-ready or parked) or queues
+    another CI resumption.
   - Pause-only backstop: while that reading is unreadable or reports a reason to
     defer (the same list that makes fm-mem-guard.sh admit exit 75, such as native
     pressure level 2 or higher) or fm-proc-guard.py reports a pile-up (user
@@ -1623,11 +1626,8 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
     The count fallback counts what the projection's one-start minimum counts
     (project()'s others: each counted run at least once, each held attempt whose agent
     lives and each unproven launch alone, the requesting run's own such attempts and
-    unproven launches, each pending start). One difference: a launch-gate decision
-    (self_run set) leaves out of the fallback count each other counted run that is
-    itself a queued, agentless CI waiter with no start of its own, so waiters never
-    block each other; the first one admitted holds a live attempt the rest count.
-    A fresh start counts every counted run.
+    unproven launches, each pending start), less, in a launch-gate decision, the
+    queued CI waiters the module header excepts (project()'s idle_waiters).
     """
     if reasons:
         return False, "overload: %s counted=%d priority=%s" % ("; ".join(reasons), len(counted), priority)
