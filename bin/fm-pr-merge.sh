@@ -37,15 +37,18 @@
 # the live tree and head checks still apply.
 # A repair PR opened by a direct session has no state/<id>.meta. The merge gates
 # guard against landing unproven code, and a task record proves nothing they
-# judge, so that landing home lands such a PR taskless when no record exists for
-# the given id and the PR repository is a remote of this code root. Every gate
+# judge, so that landing home lands such a GitHub PR taskless when no record
+# exists for the given id and the PR repository is a remote of this code root;
+# GitLab and Forgejo lack the tested landing tree and base-tip re-read. With no
+# merge poll to record a queued outcome, it refuses --auto and any base whose
+# rules do not prove there is no merge queue. Every gate
 # below still runs, keyed on the PR URL and its live head; bin/fm-review-record.py
 # owns the --taskless review subject, whose builder is unknown. Skipped is only
 # bookkeeping with no subject without a task: spawn generation, the pr=/pr_head=
 # record and its merge poll, the PR binding, worktree lineage from the record,
 # the merge-authority record, backlog close and the pool-copy prune. The outcome
 # is recorded under the given id and marked taskless. Without a task record any
-# other home or repository refuses with the unchanged missing-metadata error.
+# other forge, home or repository refuses with the unchanged missing-metadata error.
 #
 # Every supported forge verifies recorded review evidence inside the away-record
 # hold immediately before its merge command. bin/fm-review-record.py's header owns
@@ -608,7 +611,7 @@ firstmate_landing_route() {
 # The taskless landing (header) is selected quietly, so every other caller
 # without a task record keeps the refusal below word for word.
 TASKLESS=false
-if [ ! -e "$META" ] && [ ! -L "$META" ] \
+if [ "$PROVIDER" = github ] && [ ! -e "$META" ] && [ ! -L "$META" ] \
   && firstmate_landing_possible '' && firstmate_landing_home; then
   TASKLESS=true
 elif [ ! -f "$META" ] || [ -L "$META" ]; then
@@ -719,7 +722,7 @@ fi
 # The recorded head is read before bin/fm-pr-check.sh rewrites the metadata,
 # because that script re-records pr= and drops a pr_head= it cannot resolve.
 RECORDED_HEAD=
-if [ "$TASKLESS" = false ] && { [ "$PROVIDER" = gitlab ] || [ "$PROVIDER" = forgejo ]; }; then
+if [ "$PROVIDER" = gitlab ] || [ "$PROVIDER" = forgejo ]; then
   RECORDED_HEAD=$(grep '^pr_head=' "$META" | tail -1 | cut -d= -f2- || true)
 fi
 
@@ -1683,11 +1686,13 @@ github_read_outcome_with_gh_axi() {
 }
 
 github_read_outcome() {
+  local retained='; PR metadata and merge poll remain recorded'
+  [ "$TASKLESS" = false ] || retained=''
   if ! command -v gh >/dev/null 2>&1; then
     if github_read_outcome_with_gh_axi && [ "$FM_PR_GITHUB_MERGED" = true ]; then
       return 0
     fi
-    echo "error: could not read the GitHub pull request outcome after the merge attempt; PR metadata and merge poll remain recorded" >&2
+    echo "error: could not read the GitHub pull request outcome after the merge attempt$retained" >&2
     return 1
   fi
   # Only a failed gh read falls back. A gh read that completes and reports the
@@ -1698,7 +1703,7 @@ github_read_outcome() {
   if github_read_outcome_with_gh_axi && [ "$FM_PR_GITHUB_MERGED" = true ]; then
     return 0
   fi
-  echo "error: could not read the GitHub pull request outcome after the merge attempt: the gh read failed and the gh-axi view could not prove the outcome either; PR metadata and merge poll remain recorded" >&2
+  echo "error: could not read the GitHub pull request outcome after the merge attempt: the gh read failed and the gh-axi view could not prove the outcome either$retained" >&2
   return 1
 }
 
@@ -1967,6 +1972,21 @@ refuse_github_queue_while_away() {
   [ "$FM_PR_GITHUB_QUEUE_STATUS" = none ] && return 0
   echo "error: GitHub merge refused while away because the base branch's merge-queue state does not prove an immediate merge; nothing was handed to the forge" >&2
   return 2
+}
+
+refuse_taskless_async_merge() {
+  [ "$TASKLESS" = true ] || return 0
+  if [ "$FM_PR_GITHUB_AUTO_REQUESTED" != true ]; then
+    github_read_queue_method
+    [ "$FM_PR_GITHUB_QUEUE_STATUS" != none ] || return 0
+  fi
+  echo "error: a taskless landing needs a direct merge, with no --auto and a base branch proven to have no merge queue, because nothing would record a queued outcome; nothing was handed to the forge" >&2
+  return 1
+}
+
+report_taskless_outcome_unrecorded() {
+  [ "$TASKLESS" = true ] || return 0
+  printf 'actionable: no outcome will be recorded for taskless landing %s; check the pull request and report its result yourself\n' "$URL" >&2
 }
 
 require_recorded_pr_identity() {
@@ -2251,6 +2271,7 @@ case "$PROVIDER" in
     require_current_away_authority || away_status=$?
     [ "$away_status" -eq 0 ] || exit "$away_status"
     refuse_github_queue_while_away || exit 2
+    refuse_taskless_async_merge || exit 1
     merge_status=0
     require_recorded_review || exit 1
     # --match-head-commit binds only the head, so unless this merge enters the
@@ -2352,6 +2373,7 @@ case "$PROVIDER" in
           outcome_landed=true
           printf 'actionable: the merge command for %s failed, but the pull request reads back as state=%s, merged=%s, isInMergeQueue=%s\n' \
             "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED" >&2
+          report_taskless_outcome_unrecorded
         fi
       fi
       if [ "$outcome_landed" = false ] && [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ] \
@@ -2362,6 +2384,7 @@ case "$PROVIDER" in
     fi
     if ! github_read_outcome; then
       github_report_forge_output "$merge_output"
+      report_taskless_outcome_unrecorded
       if [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ] && [ "$merge_enters_queue" = false ]; then
         github_disarm_auto_merge
       fi
@@ -2373,6 +2396,7 @@ case "$PROVIDER" in
     elif [ "$FM_PR_GITHUB_QUEUED" = true ]; then
       printf 'verified: %s is queued (state=%s, merged=%s, isInMergeQueue=%s)\n' \
         "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED"
+      report_taskless_outcome_unrecorded
       exit 0
     else
       github_report_forge_output "$merge_output"

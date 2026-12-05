@@ -2425,7 +2425,7 @@ test_taskless_landing_keeps_every_proof_gate() {
 
 test_taskless_selection_refuses_as_today_elsewhere() {
   local scenario case_dir main home url rc
-  for scenario in no-role other-scope linked-home secondmate other-repository scope-without-remote dangling-meta meta-directory; do
+  for scenario in no-role other-scope linked-home secondmate other-repository scope-without-remote gitlab dangling-meta meta-directory; do
     case_dir=$(taskless_landing_case "taskless-elsewhere-$scenario")
     main="$case_dir/wt"
     home=$main
@@ -2453,6 +2453,11 @@ test_taskless_selection_refuses_as_today_elsewhere() {
         # this code root does, so the repository is not proven Firstmate's own.
         git -C "$main" remote set-url origin https://github.com/example/elsewhere.git
         ;;
+      gitlab)
+        url=https://gitlab.com/example/repo/-/merge_requests/9
+        git -C "$main" remote set-url origin https://gitlab.com/example/repo.git
+        landing_home_config "$main" gitlab.com/example/repo
+        ;;
       dangling-meta) ln -s "$case_dir/no-such-meta" "$main/state/repair-x1.meta" ;;
       meta-directory) mkdir "$main/state/repair-x1.meta" ;;
     esac
@@ -2464,9 +2469,34 @@ test_taskless_selection_refuses_as_today_elsewhere() {
     assert_equals 'error: task metadata is unavailable' "$(cat "$case_dir/stderr")" \
       "$scenario: the refusal is today's, word for word"
     assert_no_grep 'pr merge ' "$case_dir/gh.log" "$scenario: nothing was handed to the forge"
+    [ ! -e "$case_dir/glab.log" ] || [ ! -s "$case_dir/glab.log" ] || fail "$scenario: GitLab was called"
     [ ! -s "$case_dir/guard-events.jsonl" ] || fail "$scenario: the refused selection wrote a guard event"
   done
   pass 'without a task record, every other home, repository and record shape refuses exactly as before'
+}
+
+test_taskless_landing_refuses_an_asynchronous_merge() {
+  local scenario case_dir main rc extra
+  for scenario in auto merge-queue; do
+    case_dir=$(taskless_landing_case "taskless-async-$scenario")
+    main="$case_dir/wt"
+    taskless_proof "$case_dir" "$(cat "$case_dir/github-head")"
+    extra=()
+    case "$scenario" in
+      auto) extra=(--attended-override -- --auto --squash) ;;
+      merge-queue) printf 'merge_method=SQUASH\n' > "$case_dir/github-rules" ;;
+    esac
+    rc=0
+    FM_TEST_CODE_ROOT="$main" FM_TEST_HOME="$main" FM_TEST_STATE="$main/state" \
+      run_pr_merge "$case_dir" repair-x1 "$TASKLESS_URL" "${extra[@]+"${extra[@]}"}" \
+      > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    expect_code 1 "$rc" "$scenario: a taskless landing cannot finish later: $(cat "$case_dir/stderr")"
+    assert_grep 'a taskless landing needs a direct merge' "$case_dir/stderr" \
+      "$scenario: the refusal names the direct merge: $(cat "$case_dir/stderr")"
+    assert_no_grep 'pr merge ' "$case_dir/gh.log" "$scenario: nothing was handed to the forge"
+    assert_absent "$main/state/repair-x1.meta" "$scenario: a refused taskless merge creates no task record"
+  done
+  pass 'a taskless landing refuses --auto and a merge-queue base before any forge merge'
 }
 
 # A task record created for the id while the taskless merge waits for Main's
@@ -3797,6 +3827,7 @@ test_unrelated_project_keeps_home_local_merge
 test_taskless_firstmate_landing_merges_when_proven
 test_taskless_landing_keeps_every_proof_gate
 test_taskless_selection_refuses_as_today_elsewhere
+test_taskless_landing_refuses_an_asynchronous_merge
 test_taskless_landing_refuses_a_task_record_that_appears_while_waiting
 test_derived_author_coverage
 test_author_evidence_accepts_path_safe_legacy_task_ids
