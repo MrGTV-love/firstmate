@@ -47,6 +47,7 @@ fm-omp-harness.test.sh
 fm-omp-non-supervisor.test.sh
 fm-operational-input.test.sh
 fm-pi-primary-types.test.sh
+fm-primary-hook-scope.test.sh
 fm-project-mode.test.sh
 fm-rovo-harness.test.sh
 fm-send-popup-settle.test.sh
