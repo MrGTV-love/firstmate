@@ -2,7 +2,7 @@
 """fm-ci-ledger.py - read-only CI ledger: selector replay, per-script failures, critical path.
 
 Usage:
-  fm-ci-ledger.py --repo OWNER/NAME --since YYYY-MM-DD [--until YYYY-MM-DD]
+  fm-ci-ledger.py --repo OWNER/NAME --since DATE [--until DATE]
                   [--prs N] [--branch main] [--workflow ci.yml] [--source DIR]
                   [--out DIR] [--workers N] [--cache DIR] [--skip-replay]
 
@@ -14,8 +14,10 @@ fetched. The replay checks merge commits out in a scratch repository that
 borrows the source objects through alternates and is removed on exit.
 A failed request other than 404 or 410 is retried twice, and error text has
 its URLs redacted, since log downloads redirect to signed links.
---cache DIR keeps responses that cannot change (completed attempts, their
-jobs, logs and artifacts) between runs.
+--cache DIR keeps what cannot change between runs: completed attempts, their
+jobs, logs and artifacts, and each merge commit's replay. DATE is YYYY-MM-DD or
+a UTC YYYY-MM-DDTHH:MM:SSZ. The CI reads overlap the replay, which dominates
+the run time: one selector run per PR, CPU-bound, --workers at once.
 
 Sections, one TSV each in --out (a new temporary directory by default):
   replay.tsv          the last --prs PRs merged into --branch: each merge
@@ -92,6 +94,7 @@ import zipfile
 PER_PAGE = 100
 SELECTOR = "bin/fm-test-run.sh"
 HTTP_WORKERS = 16
+REPLAY_VERSION = 1
 TRACE_PS4 = "+\x1f${BASH_SOURCE##*/}\x1f${LINENO}\x1f "
 GONE = re.compile(r"HTTP (404|410)")
 URL = re.compile(r"https?://\S+")
@@ -541,8 +544,24 @@ def run_replay(gh, args):
     scratch = Path(tempfile.mkdtemp(prefix="fm-ci-ledger."))
     try:
         replayer = Replayer(Path(args.source).resolve(), scratch, args.workers)
+
+        def cached(pr):
+            # A merge commit and the selector inside it never change, so its replay is reusable.
+            store = Path(args.cache, f"replay-{REPLAY_VERSION}-{pr['merge_commit_sha']}.json") if args.cache else None
+            if store and store.exists():
+                row = Replay(**json.loads(store.read_text()))
+                row.selected = None if row.selected is None else frozenset(row.selected)
+                return row
+            row = replayer.replay(pr)
+            if store and row.status != "missing-commit":
+                fields = dataclasses.asdict(row)
+                fields["selected"] = None if row.selected is None else sorted(row.selected)
+                store.with_suffix(".part").write_text(json.dumps(fields))
+                store.with_suffix(".part").replace(store)
+            return row
+
         with cf.ThreadPoolExecutor(args.workers) as pool:
-            return prs, list(pool.map(replayer.replay, prs))
+            return prs, list(pool.map(cached, prs))
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
@@ -604,29 +623,31 @@ def write(out, name, header, rows):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo", required=True, help="OWNER/NAME of the forge repository")
-    parser.add_argument("--since", required=True, help="first run creation date, YYYY-MM-DD")
-    parser.add_argument("--until", help="last run creation date, YYYY-MM-DD")
+    parser.add_argument("--since", required=True, help="first run creation, YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ")
+    parser.add_argument("--until", help="last run creation, YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--prs", type=int, default=100, help="merged PRs to replay (default 100)")
     parser.add_argument("--branch", default="main")
     parser.add_argument("--workflow", default="ci.yml")
     parser.add_argument("--source", default=str(Path(__file__).resolve().parent.parent),
                         help="local repository holding the merge commits (default: this checkout)")
     parser.add_argument("--out", help="output directory (default: a new temporary directory)")
-    parser.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 1),
-                        help="selector replays run at once (default: min(8, CPUs))")
+    parser.add_argument("--workers", type=int, default=os.cpu_count() or 1,
+                        help="selector replays run at once (default: the CPU count)")
     parser.add_argument("--cache", help="directory for responses that cannot change")
     parser.add_argument("--skip-replay", action="store_true", help="skip the selector replay")
     args = parser.parse_args(argv)
     for value in (args.since, args.until):
-        if value and not re.fullmatch(r"\d{4}-\d\d-\d\d", value):
-            parser.error(f"expected YYYY-MM-DD, got {value!r}")
+        if value and not re.fullmatch(r"\d{4}-\d\d-\d\d(T\d\d:\d\d:\d\dZ)?", value):
+            parser.error(f"expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ, got {value!r}")
     out = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix="fm-ci-ledger-out."))
     out.mkdir(parents=True, exist_ok=True)
     gh = Gh(args.repo, args.cache)
     try:
-        attempts = fetch_attempts(gh, args)
-        failures = collect_failures(gh, attempts)
-        prs, replays = ([], []) if args.skip_replay else run_replay(gh, args)
+        with cf.ThreadPoolExecutor(1) as side:
+            replaying = None if args.skip_replay else side.submit(run_replay, gh, args)
+            attempts = fetch_attempts(gh, args)
+            failures = collect_failures(gh, attempts)
+            prs, replays = replaying.result() if replaying else ([], [])
     except LedgerError as exc:
         print(f"fm-ci-ledger: {exc}", file=sys.stderr)
         return 1

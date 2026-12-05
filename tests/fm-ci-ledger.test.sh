@@ -97,6 +97,7 @@ select_changed() {
 SCRIPTS=()
 FAMILIES=()
 [ "$1" = --changed ] && [ "$2" = --base ] && [ "$4" = --list ] || exit 64
+[ -z "${FIXTURE_SELECTOR_LOG:-}" ] || printf '%s\n' "$3" >> "$FIXTURE_SELECTOR_LOG"
 select_changed "$3"
 printf '%s\n' ${SCRIPTS[@]+"${SCRIPTS[@]}"} | sed '/^$/d' | LC_ALL=C sort -u
 '''
@@ -389,6 +390,20 @@ print(f'PASS read-only: {len(calls)} gh calls, all plain "gh api" reads; the sou
 
 assert sum(call[-1].startswith(f'{R}/actions/runs/101/attempts/1/jobs') for call in calls) == 2, \
     'a transient failure is retried'
+
+selector_log = tmp / 'selector.log'
+cached_env = dict(env, FIXTURE_SELECTOR_LOG=str(selector_log))
+for n in (1, 2):
+    subprocess.run(['python3', str(ledger), '--repo', 'o/r', '--since', '2026-11-20', '--source', str(repo),
+                    '--cache', str(tmp / 'cache'), '--out', str(tmp / f'cached{n}')], env=cached_env, check=True,
+                   capture_output=True)
+    if n == 1:
+        replays_run, calls_cold = len(selector_log.read_text().splitlines()), len(calls_log.read_text().splitlines())
+assert replays_run == 3 and len(selector_log.read_text().splitlines()) == 3, 'a cached replay runs no selector'
+assert len(calls_log.read_text().splitlines()) - calls_cold < calls_cold - len(calls), 'cached reads are not refetched'
+for name in ('replay', 'failures', 'runs', 'under-selection'):
+    assert (tmp / f'cached2/{name}.tsv').read_text() == (out / f'{name}.tsv').read_text(), name
+print('PASS cache: a second run reuses each merge commit replay and immutable reads, with identical tables')
 (fixtures / 'failures.json').write_text(json.dumps({f'{R}/actions/workflows/ci.yml/runs?created=>=2026-11-20': -1}))
 broken = subprocess.run(['python3', str(ledger), '--repo', 'o/r', '--since', '2026-11-20', '--skip-replay',
                          '--source', str(repo), '--out', str(tmp / 'broken')], env=env, capture_output=True, text=True)
