@@ -23,7 +23,8 @@ It alarms through the existing [wedge alarm](wedge-alarm.md) channels when super
 
 ## What one tick does
 
-A tick runs every `FM_KEEPER_INTERVAL_SECS` seconds, 120 by default, under the home's keeper lock.
+A tick runs about every `FM_KEEPER_INTERVAL_SECS` seconds, 120 by default, under the home's keeper lock.
+The scheduler may count that interval from the end of the previous tick, so a slow tick, such as one that waits out a recovery attempt, stretches the gap before the next one.
 It runs three steps in order, and a failing step never skips the next:
 
 1. `bin/fm-open-loops.sh --heartbeat` publishes `state/open-loops.json`.
