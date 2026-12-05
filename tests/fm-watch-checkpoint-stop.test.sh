@@ -389,9 +389,11 @@ test_timeout_fallback_stops_a_watcher_that_lost_its_interrupt_trap() {
 # (run_bounded in bin/fm-watch-checkpoint.sh), so only one may reach it. This
 # stand-in tool sends the group's copy first and the copy to its command once
 # the watcher's cleanup has begun, and the fixture's cleanup finishes only after
-# that second copy was sent, so a watcher reached by both never finishes it. The
-# stand-in records its own pid, which names it while the fixture runs, since it
-# reaps its command first.
+# that second copy was sent, so a watcher reached by both never finishes it. As
+# a real tool does, the stand-in starts its kill-after grace at the stop itself,
+# so a fixture whose cleanup never starts is KILLed after it. The stand-in
+# records its own pid, which names it while the fixture runs, since it reaps its
+# command first.
 test_fallback_tool_stop_signal_reaches_the_watcher_once() {
   local home bin tool
   home=$(make_home fallback-once)
@@ -418,13 +420,13 @@ exec perl -MPOSIX=:sys_wait_h -e '
   while (waitpid($child, WNOHANG) == 0) {
     if ($expired && !$timed_out) {
       $timed_out = 1;
+      $SIG{ALRM} = sub { kill "KILL", 0 };
+      alarm $grace;
       local $SIG{$sig} = "IGNORE";
       kill $sig, 0;
       select undef, undef, undef, 0.05 until -e "$home/cleanup-started" || waitpid($child, WNOHANG) != 0;
       kill $sig, $child if waitpid($child, WNOHANG) == 0;
       open my $s, ">", "$home/direct-sent" or die; close $s;
-      $SIG{ALRM} = sub { kill "KILL", 0 };
-      alarm $grace;
     }
     select undef, undef, undef, 0.05;
   }
