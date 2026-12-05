@@ -255,6 +255,7 @@ The guards are wired into these scripts:
 | `fm-control.sh reassociate` | Main-only in every posture, like continuation authorization ([Reassociating a task with a replacement copy](agent-control.md#reassociating-a-task-with-a-replacement-copy)). |
 | `fm-control.sh adopt` | Main-only in every posture, like continuation authorization ([Repairing a restored omp session record](agent-control.md#repairing-a-restored-omp-session-record)). |
 | `fm-control.sh rerecord-slot` | Main-only in every posture, `--check` included, like continuation authorization ([Re-recording a renewed slot identity](agent-control.md#re-recording-a-renewed-slot-identity)). |
+| `fm-control.sh rerecord-branch` | Main-only in every posture, like continuation authorization ([Re-recording a ship's branch](agent-control.md#re-recording-a-ships-branch)). |
 | `fm-pr-merge.sh`, `fm-merge-local.sh`, `fm-spawn.sh`, `fm-send.sh --resolve-key` for a decision key, `fm-captain-hold.sh reconcile close --verified-outcome` and `reconcile close-key`, and `fm-teardown.sh` for a second mate | Main-owned while attended; branch refused. |
 
 A relaunch through `fm-control` stays branch-legal recovery in both postures.
