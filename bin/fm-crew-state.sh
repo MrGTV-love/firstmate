@@ -507,16 +507,15 @@ phase_emit() {  # <phase> <reason> <evidence>
 # this home keeps no row for the task, or empty with PHASE_ROW_ERROR when it
 # cannot be read.
 phase_row_read() {  # <kind>
-  local config data gate=0
+  local data gate=0
   PHASE_ROW=
   PHASE_ROW_ERROR=
   if [ -n "${FM_CREW_STATE_ROW_OVERRIDE+set}" ]; then
     PHASE_ROW=$FM_CREW_STATE_ROW_OVERRIDE
     return 0
   fi
-  config="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
   data="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
-  fm_backlog_transition_applies "$config" "$data" "$1" || gate=$?
+  fm_backlog_row_readable "$data" "$1" || gate=$?
   case "$gate" in
     0) ;;
     1) PHASE_ROW=none; return 0 ;;

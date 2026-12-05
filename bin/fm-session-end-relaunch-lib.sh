@@ -47,10 +47,11 @@
 # attempt per task in 30 minutes, and at most 3 per task in a day.
 # Past either cap the tick does not relaunch and wakes once for that
 # session-end generation. A later generation is a new episode.
-# One fm-control call is bounded to the watcher's stale grace minus
-# FM_SESSION_END_MARGIN seconds, and the watcher beacon is touched just
-# before that call, so a live watcher blocked in a relaunch never reads as
-# down. fm-control's launch wait is half that bound, at most 90 seconds, so
+# One phase read and one fm-control call are each bounded to the watcher's
+# stale grace minus FM_SESSION_END_MARGIN seconds, and the watcher beacon is
+# touched just before each, so a live watcher blocked in either never reads as
+# down. The phase read, which asks the backlog, runs only for a session the
+# endpoint, lock and journal checks have not already rejected. fm-control's launch wait is half that bound, at most 90 seconds, so
 # a slow start ends through fm-control's own rollback rather than the bound.
 # A grace too short to leave that margin runs no relaunch.
 #
@@ -388,24 +389,6 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
      && [ "$handled_outcome" = "capped-$which" ]; then
     return 0
   fi
-  # The task's phase (bin/fm-crew-state.sh owns the table) decides whether a
-  # worker is still owed its session: one whose endpoint is gone mid-work or
-  # after asking firstmate, or (the quota lane) one still at work, including
-  # one still at work while its accepted PR waits to land. A declared failure,
-  # done, a declared wait, a hold or a closed row leaves it alone, so landing
-  # after a done (verdict-accept) never relaunches. Off the quota lane the
-  # agent must be dead, and a dead agent reads landing only after it reported
-  # done.
-  phase=$(FM_HOME="${FM_HOME:-${state%/*}}" FM_STATE_OVERRIDE="$state" \
-    "$_FM_SESSION_END_DIR/fm-crew-state.sh" "$id" --phase 2>/dev/null) || return 0
-  case "$phase" in
-    'phase: waiting-firstmate · reason: endpoint-gone · '*) ;;
-    'phase: waiting-firstmate · reason: endpoint-gone-asking · '*) ;;
-    'phase: waiting-firstmate · reason: asking · '*) ;;
-    'phase: running · reason: record · '*|'phase: fixing · '*) ;;
-    'phase: landing · reason: verdict-accept-working · '*) [ "$quota_event" = 1 ] || return 0 ;;
-    *) return 0 ;;
-  esac
   backend=$(fm_meta_get "$meta" backend 2>/dev/null || true)
   [ -n "$backend" ] || backend=tmux
   window=$(fm_meta_get "$meta" window 2>/dev/null || true)
@@ -416,6 +399,25 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
   else
     [ "$agent" = dead ] || return 0
   fi
+  # The task's phase (bin/fm-crew-state.sh owns the table) decides whether a
+  # worker is still owed its session: one whose endpoint is gone mid-work or
+  # after asking firstmate, or (the quota lane) one still at work, including
+  # one still at work while its accepted PR waits to land. A declared failure,
+  # done, a declared wait, a hold or a closed row leaves it alone, so landing
+  # after a done (verdict-accept) never relaunches. Off the quota lane the
+  # agent must be dead, and a dead agent reads landing only after it reported
+  # done.
+  touch "$state/.last-watcher-beat" 2>/dev/null || true
+  phase=$(fm_run_timed "$FM_SESSION_END_TIMEOUT" env FM_HOME="${FM_HOME:-${state%/*}}" FM_STATE_OVERRIDE="$state" \
+    "$_FM_SESSION_END_DIR/fm-crew-state.sh" "$id" --phase 2>/dev/null) || return 0
+  case "$phase" in
+    'phase: waiting-firstmate · reason: endpoint-gone · '*) ;;
+    'phase: waiting-firstmate · reason: endpoint-gone-asking · '*) ;;
+    'phase: waiting-firstmate · reason: asking · '*) ;;
+    'phase: running · reason: record · '*|'phase: fixing · '*) ;;
+    'phase: landing · reason: verdict-accept-working · '*) [ "$quota_event" = 1 ] || return 0 ;;
+    *) return 0 ;;
+  esac
   if [ -n "${FM_HOME:-}" ] && [ -x "$_FM_SESSION_END_DIR/fm-captain-hold.sh" ]; then
     hold_rc=0
     FM_HOME="$FM_HOME" "$_FM_SESSION_END_DIR/fm-captain-hold.sh" open "$id" >/dev/null 2>&1 || hold_rc=$?

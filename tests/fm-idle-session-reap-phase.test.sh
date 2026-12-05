@@ -87,6 +87,33 @@ test_a_declared_wait_before_an_accepted_pr_lands_is_parked() {
   pass "a declared wait before an accepted PR lands is parked with its reason"
 }
 
+# A finished-looking phase is not the worker's own completion: a worker whose
+# last event is not done is never offered to cleanup, whether its accepted PR
+# waits to land, has merged, or its backlog row is already Done.
+test_a_phase_never_stands_in_for_the_workers_done() {
+  local home out id head=0123456789abcdef0123456789abcdef01234567
+  home=$(make_home unfinished)
+  PR=https://github.com/acme/widget/pull/41
+  for id in working-landing working-merged paused-closed; do
+    mk_task "$home" "$id" ship idle "working [at=$OLD]: watching the checks" -- "pr=$PR" "pr_head=$head"
+    printf '{"task":"%s","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$id" "$head" \
+      > "$home/state/$id.verdict.json"
+  done
+  printf 'paused [at=%s]: waiting on deploy\n' "$OLD" >> "$home/state/paused-closed.status"
+  merge_marker "$home" working-merged acme/widget 41
+  merge_marker "$home" paused-closed acme/widget 41
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  (cd "$home" && tasks-axi add paused-closed 'closed row' --file data/backlog.md >/dev/null \
+    && tasks-axi "done" paused-closed --file data/backlog.md >/dev/null) \
+    || fail "fixture: could not record a Done backlog row"
+  out=$(run_reap "$home" scan) || fail "scan failed: $out"
+  for id in working-landing working-merged paused-closed; do
+    expect_class "$out" "$id" idle-unreported "$id never declared done"
+  done
+  pass "a finished-looking phase never stands in for the worker's done"
+}
+
+test_a_phase_never_stands_in_for_the_workers_done
 test_a_graded_head_decides_whether_finished_work_is_reaped
 test_a_declared_wait_after_a_merged_accept_is_parked
 test_a_declared_wait_before_an_accepted_pr_lands_is_parked

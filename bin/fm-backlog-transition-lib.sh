@@ -367,20 +367,28 @@ fm_backlog_transition_skip_event() {  # <task>
 }
 
 fm_backlog_transition_applies() {  # <config-dir> <data-dir> <kind>
-  local config=$1 data authorized_data=$2 kind=$3 file root backend authorized_root
+  local config=$1 data=$2 kind=$3
   FM_BACKLOG_TRANSITION_SKIP=
   FM_BACKLOG_TRANSITION_BYPASS=
-  if [ "$kind" = secondmate ]; then
-    FM_BACKLOG_TRANSITION_SKIP="secondmates are not backlog items"
-    return 1
-  fi
-  if fm_backlog_backend_manual "$config"; then
+  if [ "$kind" != secondmate ] && fm_backlog_backend_manual "$config"; then
     FM_BACKLOG_TRANSITION_SKIP="config/backlog-backend selects manual editing"
     FM_BACKLOG_TRANSITION_BYPASS=manual-backend
     return 1
   fi
-  if ! data=$(fm_backlog_data_absolute "$2"); then
-    FM_BACKLOG_TRANSITION_ERROR="data directory cannot be resolved: $2"
+  fm_backlog_row_readable "$data" "$kind"
+}
+
+# Whether a task of this kind has a backlog row to read here. A manual-backend
+# home still keeps one, so only the automatic transitions above skip it.
+fm_backlog_row_readable() {  # <data-dir> <kind>
+  local data authorized_data=$1 kind=$2 file root backend authorized_root
+  FM_BACKLOG_TRANSITION_SKIP=
+  if [ "$kind" = secondmate ]; then
+    FM_BACKLOG_TRANSITION_SKIP="secondmates are not backlog items"
+    return 1
+  fi
+  if ! data=$(fm_backlog_data_absolute "$1"); then
+    FM_BACKLOG_TRANSITION_ERROR="data directory cannot be resolved: $1"
     return 2
   fi
   root=$(fm_backlog_root "$data") || return 2

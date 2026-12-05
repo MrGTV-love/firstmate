@@ -501,6 +501,13 @@ test_the_backlog_row_is_read_when_not_supplied() {
   out=$(cd "$home" && env -u FM_CREW_STATE_ROW_OVERRIDE PATH="$home/fakebin:$PATH" FM_HOME="$home" \
     "$CREW_STATE" "$id" --phase 2>&1)
   assert_contains "$out" "phase: running · reason: record" "a real undated hold reads running"
+  printf 'manual\n' > "$home/config/backlog-backend"
+  (cd "$home" && tasks-axi unhold "$id" --file "$backlog" >/dev/null \
+    && tasks-axi "done" "$id" --file "$backlog" >/dev/null) || fail "fixture: done failed"
+  status_line "$home" "$id" "failed: stale failure"
+  out=$(cd "$home" && env -u FM_CREW_STATE_ROW_OVERRIDE PATH="$home/fakebin:$PATH" FM_HOME="$home" \
+    "$CREW_STATE" "$id" --phase 2>&1)
+  assert_contains "$out" "phase: closed · reason: row-done" "a manual-backend home's Done row reads closed"
   pass "the backlog row is read through tasks-axi when the caller does not supply it"
 }
 

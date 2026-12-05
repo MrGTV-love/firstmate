@@ -110,7 +110,7 @@ fm_idle_reap_frozen() {  # <home> <state> <data> <id>
 }
 
 fm_idle_reap_classify() {
-  local home=$1 state=$2 data=$3 id=$4 meta="$2/$4.meta" pr remote busy phase status msg evidence open age now hold_rc=0
+  local home=$1 state=$2 data=$3 id=$4 meta="$2/$4.meta" pr remote busy phase verb status msg evidence open age now hold_rc=0
   local grace=1800 memo_applies=1
   if [ "${FM_IDLE_REAP_MERGE_PRUNE:-0}" = 1 ]; then
     grace=0
@@ -202,8 +202,9 @@ fm_idle_reap_classify() {
     IDLE_REAP_DETAIL="idle with no status event"
     return 0
   fi
-  case "$phase" in
-    'phase: closed · '*|'phase: grading · '*|'phase: landing · '*|'phase: running · reason: merged · '*) ;;
+  status_line_verb "$IDLE_REAP_LAST" verb
+  case "$verb/$phase" in
+    'done/phase: closed · '*|'done/phase: grading · '*|'done/phase: landing · '*|'done/phase: running · reason: merged · '*) ;;
     *) IDLE_REAP_CLASS=idle-unreported; IDLE_REAP_DETAIL="idle in ${phase#phase: }"; return 0 ;;
   esac
   FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" \

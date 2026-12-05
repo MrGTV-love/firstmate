@@ -321,6 +321,28 @@ test_unreadable_hold_answer_is_skipped() {
   pass "a lane whose captain hold cannot be read is not relaunched"
 }
 
+test_silent_backlog_read_stays_inside_the_watcher_grace() {
+  local dir start elapsed
+  dir=$(make_lane silent-backlog)
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$dir/data/backlog.md"
+  mkdir -p "$dir/fakebin"
+  cat > "$dir/fakebin/tasks-axi" <<'SH'
+#!/bin/sh
+case "$1" in
+  show) exec sleep 60 ;;
+  --version) echo 99.0.0 ;;
+  *) echo '--archive-body --body-file mv <id> [<id>...]' ;;
+esac
+SH
+  chmod +x "$dir/fakebin/tasks-axi"
+  start=$SECONDS
+  scan_lane "$dir" 66 || fail "silent-backlog scan failed"
+  elapsed=$((SECONDS - start))
+  [ "$elapsed" -lt 40 ] || fail "a silent backlog read blocked the scan for ${elapsed}s"
+  [ ! -s "$dir/control.log" ] || fail "a lane with an unanswered backlog was relaunched: $(cat "$dir/control.log")"
+  pass "a silent backlog read is cut inside the watcher grace and relaunches nothing"
+}
+
 test_backlog_hold_is_skipped() {
   local dir
   command -v tasks-axi >/dev/null 2>&1 || { pass "backlog hold skip skipped (tasks-axi absent)"; return 0; }
@@ -805,6 +827,7 @@ test_deliberate_exit_and_waits_are_skipped
 test_stale_exit_in_scrollback_still_relaunches
 test_one_relaunch_per_scan
 test_unreadable_hold_answer_is_skipped
+test_silent_backlog_read_stays_inside_the_watcher_grace
 test_backlog_hold_is_skipped
 test_closed_or_failed_lane_is_not_relaunched
 test_landing_lane_is_relaunched_only_after_quota_exhaustion
