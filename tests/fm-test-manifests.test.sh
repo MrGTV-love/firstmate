@@ -27,6 +27,9 @@ test_list_scheduled_proven_isolated_uses_serial_weights() {
   tmp=$(fm_test_tmproot fm-test-run-proven-schedule)
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
+  # fm-test-run.sh feature-detects its optional siblings (fm-duration-lib.sh,
+  # fm-cpu-pass.*, fm-timeout-lib.sh), so the runner trees in this file name
+  # exactly the ones each case needs instead of using fm_test_copy_bin_closure.
   cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
   while IFS= read -r script; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/$script"

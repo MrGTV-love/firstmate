@@ -530,6 +530,9 @@ fm_lint_slot_fixture() {  # <name> -> prints the tmp dir
 fm_lint_small_repo() {  # <directory>
   local dir=$1
   mkdir -p "$dir/bin" "$dir/bin/backends" "$dir/tests"
+  # fm-lint.sh feature-detects its optional siblings (fm-timeout-lib.sh,
+  # fm-duration-lib.sh), so the lint trees in this file name exactly the ones
+  # each case needs instead of using fm_test_copy_bin_closure.
   cp "$LINT" "$ROOT/bin/fm-lint-cache.pl" "$ROOT/bin/fm-timeout-lib.sh" "$dir/bin/"
   cat > "$dir/bin/fm-lint-workflows.sh" <<'SH'
 #!/usr/bin/env bash

@@ -622,6 +622,9 @@ test_lint_changed_base_overrides_ci_full_inventory() {
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
   mkdir -p "$repo/bin/backends" "$repo/tests" "$tmp/fakebin"
+  # fm-lint.sh feature-detects its optional siblings (fm-timeout-lib.sh,
+  # fm-duration-lib.sh), so the lint trees in this file name exactly the ones
+  # each case needs instead of using fm_test_copy_bin_closure.
   cp "$ROOT/bin/fm-lint.sh" "$ROOT/bin/fm-lint-cache.pl" "$ROOT/bin/fm-duration.py" "$repo/bin/"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/fm-lint-workflows.sh"
   chmod +x "$repo/bin/fm-lint.sh" "$repo/bin/fm-lint-workflows.sh"

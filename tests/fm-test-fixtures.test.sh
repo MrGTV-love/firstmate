@@ -26,6 +26,9 @@ test_git_config_isolation() (
   git init -q "$dir/caller"
   git -C "$dir/caller" config commit.gpgsign false
   cd "$dir/caller" || exit 1
+  # fm-test-run.sh feature-detects its optional siblings (fm-duration-lib.sh,
+  # fm-cpu-pass.*, fm-timeout-lib.sh), so the runner trees in this file name
+  # exactly the ones each case needs instead of using fm_test_copy_bin_closure.
   cp "$ROOT/bin/fm-test-run.sh" "$ROOT/bin/fm-timeout-lib.sh" "$dir/runner/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$dir/runner/tests/"
   fakebin=$(fm_fakebin "$dir/standalone")

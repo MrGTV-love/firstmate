@@ -402,6 +402,9 @@ test_rejects_direct_beads_cli_invocations() {
   log="$tmp/shellcheck.log"
   mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests"
   lint_copy="$tmp/repo/bin/fm-lint.sh"
+  # fm-lint.sh feature-detects its optional siblings (fm-timeout-lib.sh,
+  # fm-duration-lib.sh), so the lint trees in this file name exactly the ones
+  # each case needs instead of using fm_test_copy_bin_closure.
   cp "$LINT" "$lint_copy"
   cp "$ROOT/bin/fm-lint-cache.pl" "$tmp/repo/bin/"
   cat > "$tmp/repo/bin/fm-lint-workflows.sh" <<'SH'

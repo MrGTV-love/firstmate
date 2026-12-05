@@ -1049,6 +1049,9 @@ test_canonical_partitions_balance_measured_cost() {
   tmp=$(fm_test_tmproot fm-lint-measured-balance)
   mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/repo/bin/backends/noop.sh"
+  # fm-lint.sh feature-detects its optional siblings (fm-timeout-lib.sh,
+  # fm-duration-lib.sh), so the lint trees in this file name exactly the ones
+  # each case needs instead of using fm_test_copy_bin_closure.
   cp "$LINT" "$tmp/repo/bin/fm-lint.sh"
   cp "$ROOT/bin/fm-lint-cache.pl" "$tmp/repo/bin/"
   # Equal-sized roots deliberately make direct bytes a misleading cost proxy.
