@@ -1,0 +1,39 @@
+[   0.0s] == reported failure: no config.yaml, ci_fix_p99=9461s, no free capacity (counted=6 limit=6, 18 cores)
+[   2.3s] ---- BASE 9418e3471 stderr (exit 75, agent started: False)
+    fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=24943:1796503986195740000
+    fm-cpu-pass: launch-gate refused: hold bound reached: run x; hold_bound=0s budget=1800s round_elapsed=0s ci_fix_p99=9461s n=1 held=0 ambiguous=0; held 0s; last reading: counted=6 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other; next action: this fix attempt ends and the run keeps its CI step; the daemon retries while auto_fix.ci allows, then parks the CI findings as an ask-user decision; answer it once capacity has returned
+[  66.8s] HEAD still holding, no agent, no refusal
+[  66.8s] one counted run completes -> capacity frees
+[  68.3s] ---- HEAD stderr (exit 0)
+    fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=27457:1796503988426205000
+    fm-cpu-pass: launch-gate waiting: counted=6 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93SFR77F7SY3YMGXDE7CSZ5 pool=$W/head-engine/pool start_repo=repo start_branch=fm/x
+    fm-cpu-pass: launch-gate waiting: counted=6 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93SFR77F7SY3YMGXDE7CSZ5 pool=$W/head-engine/pool start_repo=repo start_branch=fm/x
+    fm-cpu-pass: launch-gate admitted: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=5 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93SFR77F7SY3YMGXDE7CSZ5 pool=$W/head-engine/pool start_repo=repo start_branch=fm/x admitted_ns=1796504052628380000 published_ns=1796504052732040000 agent_started_ns=1796504052733008000 unlocked_ns=1796504052733011000
+[  68.3s] ---- HEAD wake queue
+    1796503990	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 2.00s so far: counted=6 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other
+    1796504052	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 63.89s held: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=5 priority=other
+[  68.3s] PASS reported_failure
+[  68.3s] == every config.yaml shape holds and is admitted
+[  75.4s] config=no-file       held=True admitted exit=0 refused=False
+[  83.8s] config=omitted       held=True admitted exit=0 refused=False
+[  91.3s] config=zero          held=True admitted exit=0 refused=False
+[  99.0s] config=zero-s        held=True admitted exit=0 refused=False
+[ 105.8s] config=positive-1s   held=True admitted exit=0 refused=False
+[ 112.6s] config=positive-240m held=True admitted exit=0 refused=False
+[ 112.6s] PASS configs
+[ 112.6s] == cancelling an unbounded hold, and a hold whose wake cannot be written
+[ 116.7s] SIGTERM to a held gate: exit=-15 agent_started_even_after_capacity_freed=False still_locked_queue_entries=[]
+[ 120.7s] SIGINT to a held gate: exit=130 agent_started_even_after_capacity_freed=False still_locked_queue_entries=[]
+[ 122.6s] ---- unwritable wake queue (exit 75)
+    fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=2340:1796504106746948000
+    fm-cpu-pass: check not recorded (Command '['bash', '-c', '. "$1" && FM_WAKE_PENDING_KIND=check FM_WAKE_PENDING_KEY=$2 FM_WAKE_PENDING_PAYLOAD=$3 && fm_wake_pending_settle', 'bash', '/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93SFR77F7SY3YMGXDE7CSZ5/bin/fm-wake-lib.sh', 'launch-gate-x', 'check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.30s so far: counted=6 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other']' returned non-zero exit status 1.): launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.30s so far: counted=6 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=other
+    fm-cpu-pass: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again
+    fm-cpu-pass: check not recorded (Command '['bash', '-c', '. "$1" && FM_WAKE_PENDING_KIND=check FM_WAKE_PENDING_KEY=$2 FM_WAKE_PENDING_PAYLOAD=$3 && fm_wake_pending_settle', 'bash', '/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93SFR77F7SY3YMGXDE7CSZ5/bin/fm-wake-lib.sh', 'launch-gate-x', "check: launch-gate: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again"]' returned non-zero exit status 1.): launch-gate: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again
+[ 122.6s] PASS cancel_and_unwritable
+[ 122.6s] == counted CI resumption queued behind a higher-class fresh start that cannot fit
+[ 128.2s] ---- resumption stderr
+    fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=12296:1796504112038352000
+    fm-cpu-pass: launch-gate admitted: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=5 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93SFR77F7SY3YMGXDE7CSZ5 pool=$W/head-of-line/pool start_repo=repo start_branch=fm/x admitted_ns=1796504112788117000 published_ns=1796504112886815000 agent_started_ns=1796504112888426000 unlocked_ns=1796504112888430000
+[ 128.2s] merge-train fresh start still waiting: True
+[ 131.0s] after run x completes, fresh start exit=0 ran=True
+[ 131.0s] PASS head_of_line

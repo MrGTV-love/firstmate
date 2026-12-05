@@ -1,0 +1,9 @@
+# tests/fm-cpu-pass-gate.py: exit 0 (123s). Final status field:
+"result": "pass"
+# tests/fm-cpu-pass-attribution.py: exit 0
+ "perturb:two live attempts:request as the run, now uncounted": "pass",
+ "perturbation group": "pass"
+}
+# tests/fm-work-progress.test.sh: exit 0
+ok - attached_arm_follows_productive_holder_after_beacon_ages
+ok - attached_arm_admits_productive_already_old_holder

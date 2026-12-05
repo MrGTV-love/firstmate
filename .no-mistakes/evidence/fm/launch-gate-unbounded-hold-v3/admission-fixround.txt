@@ -1,0 +1,2 @@
+# tests/fm-cpu-pass-admission.py: stopped by the 10-minute background limit; no traceback before the stop. Fix-round group result:
+"fixround": {"F1 nested expanded start": "pass", "F2 control: identical start from elsewhere": "pass", "F2 explicit reuse inside one admission": "pass", "F2 second nested descendant": "pass", "F3 start words as data": "pass", "F4 visible process at ci:running with no recorded pid": "pass", "F5 gate killed at the pid handoff": "pass", "F6 grant after a long hold": "pass", "F7 start-lock contention record": "pass"}

@@ -1,0 +1,16 @@
+[   0.0s] == 8 counted CI runs all waiting for a fix agent, no calibration (count fallback limit 6)
+[  17.4s] UNFIXED 1ce504b51 after 15s: live agents=0 held gates=8
+[  17.4s] ---- UNFIXED c7 last notice
+    fm-cpu-pass: launch-gate waiting: another start is registering checkout=/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.93UtQlImVo/unfixed pool=$W/mutual-unfixed/pool start_repo=repo start_branch=fm/c7
+[  35.7s] HEAD after admission: live=6 ['c0', 'c2', 'c3', 'c5', 'c6', 'c7'] held=['c1', 'c4'] fresh_started=False
+[  43.9s] agent of c0 exited, its run still counted (awaiting CI): live=5 ['c2', 'c3', 'c5', 'c6', 'c7'] held=['c1', 'c4'] fresh_started=False
+[  53.0s] run c0 completed: live=6 ['c1', 'c2', 'c3', 'c5', 'c6', 'c7'] held=['c4'] fresh_started=False
+[  58.2s] run c1 completed: live=6 ['c2', 'c3', 'c4', 'c5', 'c6', 'c7'] held=[] fresh_started=False
+[  58.2s] peak concurrent live agents=6 (limit 6); refusals=0
+[  60.3s] all runs completed: fresh start exit=0 ran=True
+[  60.3s] PASS mutual_wait
+[  60.3s] == boundary: same mutual wait, but the pool was never activated (every run's launch history unproven)
+[  85.4s] HEAD after 25s: live agents=0 held gates=8
+[  85.4s] ---- last notice of c0
+    fm-cpu-pass: launch-gate waiting: counted=7 limit=6 basis=fallback launched=0 pending=0 starts=8 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93SFR77F7SY3YMGXDE7CSZ5 pool=$W/mutual-unproven/pool start_repo=repo start_branch=fm/c0
+[  85.4s] PASS unproven_waiters
