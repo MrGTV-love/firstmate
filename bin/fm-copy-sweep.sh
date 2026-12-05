@@ -706,34 +706,63 @@ CLASS=
 REASON=
 APPLY=0
 
-DEFAULT_CLONES=()
-DEFAULT_COMMITS=()
-DEFAULT_TREES=()
-DEFAULT_UNASKED=()
+CLONE_KEYS=()
+CLONE_COMMON=()
+CLONE_DEFAULT_READ=()
+CLONE_DEFAULT_COMMIT=()
+CLONE_DEFAULT_TREE=()
+CLONE_DEFAULT_UNASKED=()
+CLONE_I=0
+
+# Every copy is a registered worktree of its clone and shares the clone's Git
+# directory and refs, so what is the clone's is read once per clone per run.
+# Sets CLONE_I to <clone>'s row of the CLONE_* arrays, adding an empty row.
+clone_row() {  # <clone>
+  CLONE_I=0
+  while [ "$CLONE_I" -lt "${#CLONE_KEYS[@]}" ] && [ "${CLONE_KEYS[CLONE_I]}" != "$1" ]; do
+    CLONE_I=$((CLONE_I + 1))
+  done
+  [ "$CLONE_I" -lt "${#CLONE_KEYS[@]}" ] && return 0
+  CLONE_KEYS[CLONE_I]=$1
+  CLONE_COMMON[CLONE_I]=
+  CLONE_DEFAULT_READ[CLONE_I]=0
+  CLONE_DEFAULT_COMMIT[CLONE_I]=
+  CLONE_DEFAULT_TREE[CLONE_I]=
+  CLONE_DEFAULT_UNASKED[CLONE_I]=
+}
+
+# True when <copy> shares <clone>'s Git common directory, the clone's read once.
+same_repository() {  # <copy> <clone>
+  clone_row "$2"
+  if [ -z "${CLONE_COMMON[CLONE_I]}" ]; then
+    CLONE_COMMON[CLONE_I]=$(fm_task_copy_common_dir "$2") || {
+      CLONE_COMMON[CLONE_I]=
+      return 1
+    }
+  fi
+  fm_task_copy_same_repository "$1" "$2" "${CLONE_COMMON[CLONE_I]}"
+}
 
 # True when the copy's content is already in the default branch, by the one
-# merge-tree rule of bin/fm-task-copy-lib.sh. Every copy is a registered
-# worktree of its clone and shares the clone's refs, so the default branch is
-# resolved once per clone per run, and every copy of that clone, rechecks
-# included, compares with that one commit. Only --apply fetches, once per clone;
-# the others read the refs that are already here.
+# merge-tree rule of bin/fm-task-copy-lib.sh. The default branch is resolved
+# once per clone per run, and every copy of that clone, rechecks included,
+# compares with that one commit. Only --apply fetches, once per clone; the
+# others read the refs that are already here.
 content_in_default() {  # <copy> <clone>
-  local i=0 fetch=no-fetch
-  while [ "$i" -lt "${#DEFAULT_CLONES[@]}" ] && [ "${DEFAULT_CLONES[i]}" != "$2" ]; do
-    i=$((i + 1))
-  done
-  if [ "$i" = "${#DEFAULT_CLONES[@]}" ]; then
+  local fetch=no-fetch
+  clone_row "$2"
+  if [ "${CLONE_DEFAULT_READ[CLONE_I]}" != 1 ]; then
     [ "$APPLY" != 1 ] || fetch=
     fm_task_copy_resolve_default "$2" "$2" "" "$fetch" || true
-    DEFAULT_CLONES[i]=$2
-    DEFAULT_COMMITS[i]=$FM_TASK_COPY_DEFAULT_COMMIT
-    DEFAULT_TREES[i]=$FM_TASK_COPY_DEFAULT_TREE
-    DEFAULT_UNASKED[i]=$FM_TASK_COPY_UNASKED
+    CLONE_DEFAULT_READ[CLONE_I]=1
+    CLONE_DEFAULT_COMMIT[CLONE_I]=$FM_TASK_COPY_DEFAULT_COMMIT
+    CLONE_DEFAULT_TREE[CLONE_I]=$FM_TASK_COPY_DEFAULT_TREE
+    CLONE_DEFAULT_UNASKED[CLONE_I]=$FM_TASK_COPY_UNASKED
   fi
-  FM_TASK_COPY_DEFAULT_COMMIT=${DEFAULT_COMMITS[i]}
-  FM_TASK_COPY_DEFAULT_TREE=${DEFAULT_TREES[i]}
+  FM_TASK_COPY_DEFAULT_COMMIT=${CLONE_DEFAULT_COMMIT[CLONE_I]}
+  FM_TASK_COPY_DEFAULT_TREE=${CLONE_DEFAULT_TREE[CLONE_I]}
   if [ -z "$FM_TASK_COPY_DEFAULT_COMMIT" ]; then
-    FM_TASK_COPY_UNASKED=${DEFAULT_UNASKED[i]}
+    FM_TASK_COPY_UNASKED=${CLONE_DEFAULT_UNASKED[CLONE_I]}
     return 1
   fi
   fm_task_copy_content_in_resolved "$1" HEAD
@@ -1044,7 +1073,7 @@ classify() {  # <copy> <clone> <pool> <container>
     REASON="it is not a readable git worktree root"
     return 0
   fi
-  if ! fm_task_copy_same_repository "$copy" "$clone"; then
+  if ! same_repository "$copy" "$clone"; then
     CLASS=ORPHAN-NO-RECORD
     REASON="it does not belong to the repository that registered it"
     return 0

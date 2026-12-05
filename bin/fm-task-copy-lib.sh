@@ -352,15 +352,22 @@ fm_task_copy_isolated() {  # <path> <project>
   return 0
 }
 
+# Prints the canonical Git common directory of the checkout at <path>. It
+# changes directory, so call it only in a command substitution.
+fm_task_copy_common_dir() {  # <path>
+  local common
+  common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  cd "$common" 2>/dev/null && pwd -P
+}
+
 # True when <path> is a checkout of the same repository as <project>: both
 # resolve to one Git common directory. An isolated worktree of some other
-# repository passes fm_task_copy_isolated but fails this.
-fm_task_copy_same_repository() {  # <path> <project>
-  local path=$1 project=$2 path_common proj_common
-  path_common=$(git -C "$path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-    path_common=$(cd "$path_common" 2>/dev/null && pwd -P) || return 1
-  proj_common=$(git -C "$project" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-    proj_common=$(cd "$proj_common" 2>/dev/null && pwd -P) || return 1
+# repository passes fm_task_copy_isolated but fails this. A caller checking many
+# paths against one project may pass the project's fm_task_copy_common_dir.
+fm_task_copy_same_repository() {  # <path> <project> [<project-common-dir>]
+  local path_common proj_common=${3:-}
+  path_common=$(fm_task_copy_common_dir "$1") || return 1
+  [ -n "$proj_common" ] || proj_common=$(fm_task_copy_common_dir "$2") || return 1
   [ "$path_common" = "$proj_common" ]
 }
 
