@@ -56,8 +56,12 @@ while read -r tool package version _; do
     die "$tool pins $package@$version, which is not an exact x.y.z release"
   known="$known $tool"
 done <<< "$pins"
-[[ $cutoff =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
+if ! [[ $cutoff =~ ^[0-9]{4}-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z$ ]] ||
+  ! ((10#${BASH_REMATCH[1]} >= 1 && 10#${BASH_REMATCH[1]} <= 12 &&
+    10#${BASH_REMATCH[2]} >= 1 && 10#${BASH_REMATCH[2]} <= 31 &&
+    10#${BASH_REMATCH[3]} <= 23 && 10#${BASH_REMATCH[4]} <= 59 && 10#${BASH_REMATCH[5]} <= 59)); then
   die "the pin table needs one 'before <YYYY-MM-DDTHH:MM:SSZ>' resolution cutoff, got '${cutoff}'"
+fi
 
 specs=()
 packages=()

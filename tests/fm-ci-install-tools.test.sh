@@ -120,7 +120,7 @@ test_refuses_missing_or_malformed_cutoff() {
   write_pins "tasks-axi tasks-axi 1.2.3"
   run_installer tasks-axi
   assert_refused "missing cutoff"
-  for cutoff in 2001-02-03 yesterday 2001-02-03T04:05:06 ''; do
+  for cutoff in 2001-02-03 yesterday 2001-02-03T04:05:06 2026-99-99T99:99:99Z ''; do
     setup
     write_pins "before $cutoff" "tasks-axi tasks-axi 1.2.3"
     run_installer tasks-axi
@@ -150,10 +150,10 @@ test_npm_failure_fails_the_install() {
   pass "an npm failure fails the install with npm's status"
 }
 
-# The built-in table is the one CI uses: every tool it can install resolves to
-# an exact release under an instant cutoff.
+# The built-in table is the one CI uses: each tool CI needs resolves to an exact
+# release of its package under an instant cutoff.
 test_builtin_table_installs_exact_releases() {
-  local spec
+  local spec package
   local -a words
   setup
   RC=0
@@ -168,8 +168,12 @@ test_builtin_table_installs_exact_releases() {
   esac
   shift 3
   [ "$#" -eq 3 ] || fail "expected three specs from the built-in table, got: $*"
-  for spec in "$@"; do
-    printf '%s\n' "${spec##*@}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
+  for package in tasks-axi @earendil-works/pi-coding-agent typescript; do
+    for spec in "$@"; do
+      [ "${spec%@*}" != "$package" ] || break
+    done
+    [ "${spec%@*}" = "$package" ] || fail "the built-in table does not install $package: $*"
+    [[ ${spec##*@} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
       fail "the built-in table pins $spec, which is not an exact release"
   done
   pass "the built-in table installs exact releases under an instant cutoff"
