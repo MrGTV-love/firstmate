@@ -2842,7 +2842,7 @@ test_unpushed_ship_done_is_blocked() {
 
 # Fleet snapshot hands crew-state a captured meta copy outside state/. The
 # poll's merge marker stays in the live state dir, so a squash-merged PR whose
-# branch fleet sync pruned still reads done there.
+# branch was deleted after the merge still reads done there.
 test_merged_pr_reads_done_under_captured_meta() {
   reset_fakes
   local d out
