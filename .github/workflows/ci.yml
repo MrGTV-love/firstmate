@@ -110,12 +110,26 @@ jobs:
             esac
           done <<<"$changed_files"
 
-          # Fail closed on unmapped source paths on every PR. Escalate to the
-          # sharded full matrix when the selection is broad (>60 portable
-          # changed scripts) or its whole tests-pr-changed run (every
-          # concurrent phase plus the serial tail) models past 35 minutes,
-          # which keeps 25 minutes of headroom under the 60-minute cap.
-          portable_list=$(bin/fm-test-run.sh --changed --base HEAD^1 --exclude-family real-herdr-gated --list)
+          # Escalate to the sharded full matrix when a changed path has no
+          # changed-test mapping (the selector refuses it), when the selection
+          # is broad (>60 portable changed scripts), or when its whole
+          # tests-pr-changed run (every concurrent phase plus the serial tail)
+          # models past 35 minutes, which keeps 25 minutes of headroom under
+          # the 60-minute cap. Any other selector error fails the plan.
+          selector_err=$(mktemp)
+          selector_status=0
+          portable_list=$(bin/fm-test-run.sh --changed --base HEAD^1 --exclude-family real-herdr-gated --list 2>"$selector_err") \
+            || selector_status=$?
+          cat "$selector_err" >&2
+          unmapped=$(sed -n 's/^fm-test-run: no changed-test mapping for source path: //p' "$selector_err")
+          rm -f "$selector_err"
+          if [ "$selector_status" -ne 0 ]; then
+            [ -n "$unmapped" ] || exit "$selector_status"
+            if [ "$run_full" = false ]; then
+              run_full=true
+              reason="unmapped-path:$unmapped"
+            fi
+          fi
           if [ -n "$portable_list" ]; then
             changed_count=$(printf '%s\n' "$portable_list" | wc -l | tr -d ' ')
           fi
