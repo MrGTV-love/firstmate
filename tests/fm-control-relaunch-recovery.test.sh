@@ -981,7 +981,7 @@ test_unpublished_relocation_releases_only_its_new_pool_claim() {
         [ "$(cat "$pool/1/repo/.claude/settings.local.json")" = 'owned by another tool' ] || fail "late refusal overwrote foreign wiring"
         ;;
       brief)
-        printf '# Task\n' | fm_test_brief "$dir/home/data/$id/brief.md"
+        printf '# Task\n' > "$dir/home/data/$id/brief.md"
         out=$(run_spawn "$dir" "$id" --relaunch --worktree "$pool/1/repo"); rc=$?
         assert_contains "$out" "must contain nonempty" "brief failure refused before the intended boundary"
         ;;
