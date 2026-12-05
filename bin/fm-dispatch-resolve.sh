@@ -117,6 +117,13 @@
 #   file, the model index it resolves against, and the rerun command, so the
 #   intake can repair the file without guessing.
 #
+# Task record: for <data>/<id>/brief.md, where <data> is FM_DATA_OVERRIDE,
+#   else $FM_HOME/data, every run except --print-request-digest first removes
+#   <data>/<id>/dispatch-resolution.json, then every outcome except exit 2 writes
+#   {"task", "status" (clear, ambiguous, escalate, error, or off), "profile"}
+#   there; profile holds harness, model, and effort on clear and is null
+#   otherwise. fm-spawn.sh reads it as the task's dispatch decision.
+#
 # Result log: every resolve that reaches a status appends one JSON line to
 #   data/dispatch-resolve.jsonl (FM_DATA_OVERRIDE moves its directory). Off paths
 #   and exit-2 usage or configuration errors have no status and write nothing.
@@ -195,6 +202,17 @@ log_result() {
 }
 
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
+TASK_ID='' TASK_RECORD=''
+record_task() {  # <status> [profile-json]
+  [ -n "$TASK_RECORD" ] || return 0
+  if ! { jq -cn --arg task "$TASK_ID" --arg status "$1" --argjson profile "${2:-null}" \
+      '{task: $task, status: $status, profile: $profile}' > "$TASK_RECORD.tmp.$$" \
+      && mv -f -- "$TASK_RECORD.tmp.$$" "$TASK_RECORD"; } 2>/dev/null; then
+    rm -f -- "$TASK_RECORD.tmp.$$"
+    echo "dispatch-resolve: could not write $TASK_RECORD" >&2
+    return 1
+  fi
+}
 # A malformed rules file is only actionable when the reader knows which field,
 # which files produce the answer, and how to ask again. The detail comes from the
 # validator's one-line field diagnostic, so the fix stays on one stderr line.
@@ -207,6 +225,7 @@ escalate_unsent() {
     exit 0
   fi
   log_result escalate "$1"
+  record_task escalate || true
   printf 'dispatch-resolve:\n  status: escalate\n  reason: %s\n' "$1"
   exit 0
 }
@@ -260,10 +279,26 @@ valid = not os.path.lexists(output) and os.path.realpath(output) != os.path.real
 raise SystemExit(0 if valid else 1)
 PY
 fi
+# Matched against the same data directory fm-brief.sh and fm-spawn.sh use, so a
+# FM_DATA_OVERRIDE home records where fm-spawn.sh reads. Digest-only mode is not
+# a resolution and leaves any record alone.
+if [ "$PRINT_REQUEST_DIGEST" = 0 ] && [ -n "$BRIEF" ]; then
+  task_dir=$(CDPATH='' cd -- "$(dirname -- "$BRIEF")" 2>/dev/null && pwd -P) || task_dir=''
+  data_dir=$(CDPATH='' cd -- "${FM_DATA_OVERRIDE:-$FM_HOME/data}" 2>/dev/null && pwd -P) || data_dir=''
+  if [ "$(basename -- "$BRIEF")" = brief.md ] && [ -n "$task_dir" ] && [ -n "$data_dir" ] \
+    && [ "$(dirname -- "$task_dir")" = "$data_dir" ]; then
+    TASK_ID=$(basename -- "$task_dir")
+    TASK_RECORD="$task_dir/dispatch-resolution.json"
+    if [ -e "$TASK_RECORD" ] || [ -L "$TASK_RECORD" ]; then
+      rm -f -- "$TASK_RECORD" || die "could not clear the previous dispatch resolution: $TASK_RECORD"
+    fi
+  fi
+fi
 
 # ---- opt-in gate ---------------------------------------------------------------
 if [ "$PRINT_REQUEST_DIGEST" = 0 ] && ! fm_typesafe_key "$FM_HOME"; then
   echo "dispatch-resolve: off (TYPESAFE_API_KEY absent from the environment and $FM_HOME/.env or the primary home .env)" >&2
+  record_task off || true
   exit 0
 fi
 
@@ -423,6 +458,7 @@ emit_error() {
   echo "dispatch-resolve: error ($reason)" >&2
   [ "$PRINT_REQUEST_DIGEST" = 0 ] || exit 0
   log_result error "$reason"
+  record_task error || true
   printf 'dispatch-resolve:\n  status: error\n  reason: %s\n' "$reason"
   emit_telemetry
   run_shadow error "$reason"
@@ -478,6 +514,7 @@ run_shadow() {  # <status> [reason]
 
 never_send_off() {
   echo "dispatch-resolve: off ($1; nothing sent)" >&2
+  record_task off || true
   run_shadow withheld "$1"
   exit 0
 }
@@ -927,7 +964,11 @@ TEXT=$(jq -r '
       + (if .chosen.profile.model then " --model \(.chosen.profile.model | shell_arg)" else "" end)
       + (if .chosen.profile.effort then " --effort \(.chosen.profile.effort | shell_arg)" else "" end)
       + (if .dispatch_rule then " --dispatch-rule \(.dispatch_rule | shell_arg) --dispatch-route \(.dispatch_route | shell_arg)" else "" end) else empty end)' <<<"$RESULT") || emit_error "output rendering failed"
-log_result "$(jq -r '.status' <<<"$RESULT")" "$(jq -r '.reason // ""' <<<"$RESULT")" "$RESULT"
+STATUS=$(jq -r '.status' <<<"$RESULT") || emit_error "status rendering failed"
+PROFILE=$(jq -c 'if .chosen then .chosen.profile | {harness, model: (.model // null), effort: (.effort // null)} else null end' <<<"$RESULT") \
+  || emit_error "profile rendering failed"
+record_task "$STATUS" "$PROFILE" || emit_error "could not record the dispatch resolution"
+log_result "$STATUS" "$(jq -r '.reason // ""' <<<"$RESULT")" "$RESULT"
 printf '%s\n' "$TEXT"
 emit_telemetry
 run_shadow "$(jq -r '.status' <<<"$RESULT")" "$(jq -r '.reason // ""' <<<"$RESULT")"

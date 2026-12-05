@@ -65,7 +65,7 @@ The run wrapper learns the source in one of two ways:
 - It takes `--source <name>` when the adapter knows the source natively.
 - Otherwise it reads the `source` field from a Claude/Codex-shaped JSON hook payload on stdin.
 
-A re-emit (`--reemit`) reprints the digest for a process that already has the helm and lost only its context.
+A re-emit (`--reemit`) reprints a compact digest, with bulky sections as pointers to their files, for a process that already has the helm and lost only its context.
 
 | Source | Action | Why |
 | --- | --- | --- |
@@ -190,9 +190,11 @@ So a truncated digest does neither of these:
 
 ## Shared wrapper and safety
 
-`bin/fm-sessionstart-run.sh` and `bin/fm-sessionstart-nudge.sh` share the same two eligibility owners.
+`bin/fm-sessionstart-run.sh` and `bin/fm-sessionstart-nudge.sh` share the same three eligibility owners.
 
 - They source `bin/fm-gate-refuse-lib.sh` and stay silent for a no-mistakes gate agent identified by `NO_MISTAKES_GATE` or a `.no-mistakes/repos/*.git` git-common-dir.
+- They stay silent for a [non-supervisor session](turnend-guard.md#non-supervisor-sessions), and the run wrapper then creates no state directory.
+  Such a session that runs `bin/fm-session-start.sh` directly is refused the session lock and gets the read-only digest.
 - They share `bin/fm-primary-scope-lib.sh` with `bin/fm-turnend-guard.sh`, so every hook uses one primary-detection owner.
 
 A fresh clone has no gitignored state directory yet.
@@ -228,7 +230,7 @@ If the lock names a live pid in that ancestry, session start already ran in this
 Every ordinary transport path in both wrappers exits 0, including malformed state and adapter errors.
 The reason is that a Claude SessionStart exit 2 blocks session initialization.
 
-The run wrapper's internal `--pi-prerequisite` mode uses silent exit 3 only for an intentional gate or scope stand-down.
+The run wrapper's internal `--pi-prerequisite` mode uses silent exit 3 only for an intentional gate, non-supervisor, or scope stand-down.
 That exit lets Pi distinguish ineligibility from an eligible empty native result.
 It does not change any harness hook's exit contract.
 
@@ -250,6 +252,9 @@ Claude is a run-tier harness.
 `.claude/settings.json` registers one unmatched `SessionStart` hook, invoked through `CLAUDE_PROJECT_DIR` with a 180s timeout.
 The wrapper reads `source` from the hook payload.
 Native stdout context injection is supported.
+Claude caps one hook output string at 10,000 characters.
+Above the cap the model receives a preview of the first 2,000 characters plus the path of a saved file, and is not asked to read that file.
+A context re-emit therefore prints each bulky section as a pointer to its file, so it stays under the cap, and its short `RE-EMIT CUE` says to read a pointed file only when the turn needs it.
 
 ### Codex exec
 
@@ -382,6 +387,7 @@ A later in-process `clear` re-emits only when this lock owner completed a full s
 For launch-owned TUI sessions, `bin/fm-dsh-primary.sh` and DSH secondmate launches add the tracked `.dsh/fm-primary.mjs` Cordis plugin to a private launch patch.
 Explicit existing-conversation native Web attachment does not replay startup; [the DSH protocol](supervision-protocols/dsh.md) owns its activation and lifecycle.
 The launch passes its opening prompt or secondmate brief to `dsh-tui` positionally.
+`bin/fm-dsh-primary.sh` and the plugin clear inherited `FM_NON_SUPERVISOR`, `CLAUDE_BG_SESSION_CREDENTIAL`, and `FM_SUPERVISOR`, so a launched primary is not mistaken for a [non-supervisor session](turnend-guard.md#non-supervisor-sessions) and its descendants inherit no `FM_SUPERVISOR=1` opt-in.
 The installed DSH (the `dsh` CLI's own agent runtime) awaits the `agent/created` callback, which invokes `bin/fm-sessionstart-run.sh --source startup` from real DSH ancestry, before it publishes the session; no turn starts, and a spawn's start proof cannot pass, until the digest is ready.
 The plugin's awaited `agent/pre-step` waterfall then enters the digest ahead of the opening prompt in the first step, and would hold that step for the digest under a runtime that did not await the callback; DSH's own checkpoint runs first in that waterfall, so an open turn is durable during such a hold.
 A failed or empty startup is recorded in `state/.dsh-primary-events.jsonl` and enters that step as the supervision-failure notice instead of the digest.

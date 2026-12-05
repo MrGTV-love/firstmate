@@ -109,8 +109,8 @@ import { Type } from "typebox";
 // The operational-input encoder is shared with the omp extensions; its owner
 // resolves bin/fm-operational-input.sh relative to its own location, which is
 // the same repository root this file lives in.
-import { encodeFirstmateOperationalInput } from "../../.pi/extensions/lib/fm-operational-input.ts";
-import { installTaskSessionProof, resolveLocalSecondmateTask } from "./lib/fm-task-session.ts";
+import { encodeFirstmateOperationalInput, isNonSupervisorSession } from "../../.pi/extensions/lib/fm-operational-input.ts";
+import { installTaskSessionProof, isAncestorPid, resolveLocalSecondmateTask } from "./lib/fm-task-session.ts";
 import { bindWatchInstance, createLifecycleLog, setLifecycleDeadline } from "../../.pi/extensions/lib/fm-watch-lifecycle.ts";
 import { taskWorkerSession } from "./lib/fm-task-worker.ts";
 
@@ -350,11 +350,7 @@ function lockHeldByAncestor(): boolean {
   } catch {
     return false;
   }
-  for (let pid = process.ppid; pid >= 1;) {
-    if (String(pid) === lockPid) return true;
-    pid = Number(spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).stdout?.trim());
-  }
-  return false;
+  return isAncestorPid(lockPid);
 }
 
 // Writes only on a change, so the turn-boundary calls below stay cheap.
@@ -806,6 +802,17 @@ type OmpWatchInstanceApi = {
 export default function (pi: ExtensionAPI) {
   // A task worker is not a home: it arms no watcher and writes no home state.
   if (taskWorkerSession()) return;
+  const parentTask = resolveLocalSecondmateTask(fmRoot, fmHome, state);
+  // A descendant omp (an `omp -p` child of the lock holder) must not rewrite its
+  // secondmate's proof. Each event rechecks ancestry rather than one load-time
+  // lock read, because a stale lock PID reused by an unrelated process is not an ancestor.
+  if (parentTask) {
+    installTaskSessionProof({
+      pi: pi.pi,
+      on: (event, handler) => pi.on?.(event, (payload, ctx) => lockHeldByAncestor() ? undefined : handler(payload, ctx)),
+    }, parentTask.state, parentTask.id);
+  }
+  if (isNonSupervisorSession()) return;
   // A bind while the primary session already runs waits for proof; see the header.
   let awaitingPrimaryProof = primarySessionRunning(pi);
   const instance = bindWatchInstance<OmpWatchInstanceApi>("__firstmateOmpWatchInstances", state, { claim: !awaitingPrimaryProof });
@@ -932,16 +939,6 @@ export default function (pi: ExtensionAPI) {
     }
     return activateOwnedWatch(generation);
   }
-  const parentTask = resolveLocalSecondmateTask(fmRoot, fmHome, state);
-  // A descendant omp (an `omp -p` child of the lock holder) must not rewrite its
-  // secondmate's proof. Each event rechecks ancestry rather than one load-time
-  // lock read, because a stale lock PID reused by an unrelated process is not an ancestor.
-  if (parentTask) {
-    installTaskSessionProof({
-      pi: pi.pi,
-      on: (event, handler) => pi.on?.(event, (payload, ctx) => lockHeldByAncestor() ? undefined : handler(payload, ctx)),
-    }, parentTask.state, parentTask.id);
-  }
   const wakeTemplate = encodeFirstmateOperationalInput("watcher", "{body}");
 
   async function sendWake(
@@ -989,20 +986,28 @@ export default function (pi: ExtensionAPI) {
     return generationIsLive(owner) ? "sent" : false;
   }
 
+  // omp can merge several queued follow-ups into one user message_start
+  // (joined by a blank line), so every pending wake whose full content the
+  // text carries is consumed, once per occurrence. Longest content first keeps
+  // a wake from claiming text that belongs to a longer one; each matched
+  // occurrence is cut out so identical wakes need as many occurrences.
   function consumeWake(owner: SessionGeneration, text: string): void {
-    for (const [token, wake] of owner.unconsumedWakes) {
-      if (wake.content !== text) continue;
+    let remaining = text;
+    const byLength = [...owner.unconsumedWakes].sort((a, b) => b[1].content.length - a[1].content.length);
+    for (const [token, wake] of byLength) {
+      const at = remaining.indexOf(wake.content);
+      if (at < 0) continue;
+      remaining = `${remaining.slice(0, at)}\n\n${remaining.slice(at + wake.content.length)}`;
       if (wake.pending) wake.pending.delivered = true;
       owner.unconsumedWakes.delete(token);
       owner.heldWakes.delete(token);
-      if (!wake.pending) return;
+      if (!wake.pending) continue;
       try {
         finishPendingActionable(owner, wake.pending);
       } catch (error) {
         surfaceCleanupFailure(owner, error);
         schedulePendingCleanup(owner);
       }
-      return;
     }
   }
 

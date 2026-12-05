@@ -33,6 +33,8 @@ bin/fm-review-agent-select.sh	__script__:fm-review-agent-select.test.sh
 bin/fm-dispatch-project.py	__script__:fm-dispatch-resolve.test.sh
 bin/fm-dispatch-resolve.sh	__script__:fm-dispatch-resolve.test.sh
 bin/fm-dispatch-level5.ts	__script__:fm-dispatch-resolve.test.sh
+bin/fm-dispatch-resolve.sh	__script__:fm-dispatch-task-record.test.sh
+bin/fm-dispatch-level5.ts	__script__:fm-dispatch-task-record.test.sh
 bin/fm-typesafe-lib.sh	__script__:fm-dispatch-resolve.test.sh
 bin/fm-typesafe-lib.sh	__script__:fm-skill-pick.test.sh
 bin/fm-typesafe-lib.sh	__script__:fm-typesafe-key-source.test.sh

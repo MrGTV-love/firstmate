@@ -34,12 +34,16 @@ bin/fm-dispatch-project.py	__script__:fm-brief.test.sh
 # of suites with nothing to do with Pi.
 .pi/extensions/fm-branch-supervision.ts	__script__:fm-calm-pi-extension.test.sh
 .pi/extensions/fm-branch-supervision.ts	__script__:fm-pi-primary-types.test.sh
+.pi/extensions/fm-branch-supervision.ts	__script__:fm-primary-hook-scope.test.sh
 .pi/extensions/lib/fm-async-exec.ts	__script__:fm-calm-pi-extension.test.sh
 .pi/extensions/lib/fm-async-exec.ts	__script__:fm-pi-primary-types.test.sh
+.pi/extensions/lib/fm-async-exec.ts	__script__:fm-primary-hook-scope.test.sh
 .pi/extensions/lib/fm-branch-dispatch.ts	__script__:fm-calm-pi-extension.test.sh
 .pi/extensions/lib/fm-branch-dispatch.ts	__script__:fm-pi-primary-types.test.sh
+.pi/extensions/lib/fm-branch-dispatch.ts	__script__:fm-primary-hook-scope.test.sh
 .pi/extensions/lib/fm-native-contract.ts	__script__:fm-calm-pi-extension.test.sh
 .pi/extensions/lib/fm-native-contract.ts	__script__:fm-pi-primary-types.test.sh
+.pi/extensions/lib/fm-native-contract.ts	__script__:fm-primary-hook-scope.test.sh
 # The primary watcher extensions' shared lifecycle record and instance
 # registry: the suites that load either watcher extension, plus the Pi
 # typecheck.
