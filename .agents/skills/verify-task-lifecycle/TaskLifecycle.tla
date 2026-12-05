@@ -227,8 +227,11 @@ Rejected(r) ==
                        !.quiet = FALSE]
     IN IF capped /\ n >= RoundCap THEN Filed(s) ELSE s
 
+\* The grader waits while the round-cap hold is open, so no round runs past the
+\* cap before the captain decides.
 GradeReady(r) ==
-    ~r.closed /\ r.finished /\ r.verdict = "none" /\ r.report = "none"
+    /\ ~r.closed /\ r.finished /\ r.verdict = "none" /\ r.report = "none"
+    /\ ~(r.hold = "captain" /\ r.round >= RoundCap)
 
 \* firstmate-relay: a reject reaches the worker only when firstmate relays it.
 Grade(t, v) ==
@@ -271,6 +274,7 @@ Answer(t, o) ==
        /\ Set(t, IF o = "drop" THEN ClosedRow
                  ELSE [r EXCEPT !.hold = "none", !.shown = FALSE,
                                 !.quiet = FALSE, !.misses = 0,
+                                !.elapsed = FALSE,
                                 !.entries = IF keep THEN @ ELSE 0,
                                 \* amend re-pins the contract; retry allows one
                                 \* more fix round; resume keeps the records.

@@ -38,8 +38,10 @@ Each property holds over every interleaving within the bounds below.
   The clock never stops, kills or relaunches anything.
 - A captain answer clears the hold and resets both counters.
   `drop` closes the task, `amend` re-pins the contract and restarts the rounds, `retry` allows one more fix round, and `resume` changes no record.
+  An answer starts a fresh window.
 - `fm-grade.sh` writes the verdict and sends a reject's report to the worker itself.
   The reject that reaches `RoundCap` hails the captain instead.
+  The grader does not grade while the round-cap hold is open.
 
 ## What the model covers
 
@@ -78,9 +80,9 @@ A worker that dies after its `done:` derives to its review phase rather than `wa
 
 ## Scope and bounds
 
-- Bounds: one task, `K=2`, `C=6` and `RoundCap=2`, which is 54,121 distinct states.
+- Bounds: one task, `K=2`, `C=6` and `RoundCap=2`, which is 48,021 distinct states.
 - One task, not two: no action reads or writes another task's row except `Drain`, which presents every open hold at once, so each property holds for any number of tasks exactly when it holds for one.
-  Two tasks are the product of two independent copies, about 3 billion states: a two-task run checking only `TypeOK` had found 11.8 million after 90 seconds and was still growing.
+  Two tasks are the product of two independent copies, about 2.3 billion states: a two-task run checking only `TypeOK` had found 11.8 million after 90 seconds and was still growing.
   Add a second task when an actor shared between tasks arrives, such as one keeper serving every task or one notification channel.
 - Time is abstract: every window is one `Tick`, so the model proves that a ping comes, not when.
   The ping-time bound belongs to behaviour tests at production constants.
