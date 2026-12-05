@@ -58,7 +58,7 @@ Each property holds over every interleaving within the bounds below.
 | `Drain` | `bin/fm-wake-drain.sh` presenting an open captain hold | target, not yet in code |
 
 There is no sync commit yet.
-When a change implements an action, replace that row's status with the code lines and the commit they were last confirmed at, as `verify-wake-queue` does.
+When a change implements an action, replace that row's status with the code lines and the commit they were last confirmed at.
 
 ## Past mistakes it fails on
 
