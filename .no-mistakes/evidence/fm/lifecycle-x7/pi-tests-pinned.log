@@ -1,0 +1,19 @@
+== tests/fm-pi-primary-types.test.sh
+rc=0
+ok - tracked Pi extensions pass strict no-emit typecheck against Pi 1.8.0
+== tests/fm-calm-pi-extension.test.sh
+rc=0
+ok - SKIP: no standalone Pi Calm extension is installed, so dual-install coverage used the pinned shared-slot contract; set FM_STANDALONE_CALM_SHIP to check one
+ok - the rendered-export-DOM guard renders in one pass, retries a bounded number of Chrome start-up failures, and reports the Chrome binary, Chrome version, Pi version, exit status, and Chrome diagnostic when every attempt fails
+ok - Pi calm native E2E replaces the stock working row with a moving, resize-clamped working ship that freezes and resumes across two working periods in one Pi session, clears on abort, keeps captain turns visible, hides exact operational user rows without changing persistence, restores stock rendering Calm-off, survives restart, and preserves export plus Ctrl+O behavior
+== tests/fm-pi-branch-extension.test.sh
+rc=1
+not ok - a session replaced mid-delivery must neither lose nor duplicate an outcome: <anonymous_script>:221
+    at async file:///Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M927SZ3KE82WQB7X2B6XER47/[eval1]:24:1
+
+Node.js v26.13.1: expected exit 0, got 1
+== tests/fm-pi-watch-extension.test.sh
+rc=0
+ok - OpenCode watcher plugin coordinates with the turn-end guard
+ok - OpenCode healthy arm output does not suppress the turn-end guard (immediate hook write)
+ok - OpenCode healthy arm output does not suppress the turn-end guard (delayed hook write)

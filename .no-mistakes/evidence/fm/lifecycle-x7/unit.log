@@ -1,0 +1,8 @@
+ok - installs exact pinned specs in one npm resolution with the cutoff
+ok - installs only the requested tools
+ok - refuses a spec that is not an exact release, before npm runs
+ok - refuses an unpinned table entry even when that tool is not requested
+ok - refuses a missing or malformed resolution cutoff
+ok - refuses an unknown tool or an empty request
+ok - an npm failure fails the install with npm's status
+ok - the built-in table installs exact releases under an instant cutoff

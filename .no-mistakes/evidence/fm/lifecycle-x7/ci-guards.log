@@ -1,0 +1,4 @@
+FM_TEST_COVERAGE ok total=499 parallel=30 parallel_max_ms=2293416 parallel_imbalance_ms=2115 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=202 family_parallel_shards=8 family_parallel_jobs=3 serial=248 serial_shards=19 serial_unhinted=5 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+coverage rc=0
+FM_TEST_SIZE_GUARD ok total=499 max_lines=1000 grandfathered=111
+size rc=0

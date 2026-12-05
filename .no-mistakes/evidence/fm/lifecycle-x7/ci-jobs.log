@@ -1,0 +1,8 @@
+tests-pr-changed: checkout_before=true wd=nil :: bin/fm-ci-install-tools.sh tasks-axi pi typescript
+tests-portable-parallel-1: checkout_before=true wd=nil :: bin/fm-ci-install-tools.sh tasks-axi pi typescript
+tests-portable-parallel-2: checkout_before=true wd=nil :: bin/fm-ci-install-tools.sh tasks-axi
+tests-portable-parallel-3: checkout_before=true wd=nil :: bin/fm-ci-install-tools.sh tasks-axi
+tests-portable-family-parallel: checkout_before=true wd=nil :: bin/fm-ci-install-tools.sh tasks-axi pi
+tests-portable-serial: checkout_before=true wd=nil :: bin/fm-ci-install-tools.sh tasks-axi pi
+tests-herdr: checkout_before=true wd=nil :: bin/fm-ci-install-tools.sh tasks-axi
+macos-stock-bash: checkout_before=true wd=nil :: bin/fm-ci-install-tools.sh tasks-axi >/dev/null

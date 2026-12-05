@@ -1,0 +1,18 @@
+npm warn deprecated node-domexception@1.0.0: Use your platform's native DOMException instead
+
+added 135 packages in 7s
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   protobufjs@7.6.6 (postinstall: node scripts/postinstall)
+npm warn install-scripts
+npm warn install-scripts Run `npm install -g --allow-scripts=protobufjs` to allow these scripts once, or `npm config set allow-scripts=protobufjs --location=user` to allow them for all global installs.
+npm notice
+npm notice New major version of npm available! 11.20.0 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.q5qyfRS23o/prefix/lib -> ./
+├── @earendil-works/pi-coding-agent@1.8.0
+├── tasks-axi@0.2.6
+└── typescript@7.0.2
+
+rc=0

@@ -1,0 +1,6 @@
+fm-ci-install-tools.sh: usage: fm-ci-install-tools.sh <tool>... (tool: tasks-axi, pi, typescript)
+rc=2
+fm-ci-install-tools.sh: unknown tool 'bogus' (known: tasks-axi pi typescript)
+rc=2
+rc=2
+rc=2

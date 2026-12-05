@@ -1,0 +1,13 @@
+node:1: command not found: _nvm_lazy_load
+{
+  installed: 134,
+  checked: 134,
+  errors: 0,
+  afterCutoff: [],
+  newest: '@earendil-works/pi-coding-agent@1.8.0',
+  newestAt: '2026-12-03T12:40:45.354Z',
+  aws: [
+    '@aws-sdk/core@3.981.2',
+    '@aws-sdk/credential-provider-env@3.972.86'
+  ]
+}
