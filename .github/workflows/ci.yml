@@ -225,17 +225,8 @@ jobs:
             exit 1
           }
           tmux -V
-      - name: Install tasks-axi
-        run: |
-          set -eu
-          npm install -g tasks-axi
-          tasks-axi --version
-      - name: Install Pi and TypeScript for the Pi extension tests
-        run: |
-          set -eu
-          npm install -g @earendil-works/pi-coding-agent typescript
-          npm ls -g --depth 0 @earendil-works/pi-coding-agent typescript
-          tsc --version
+      - name: Install pinned tasks-axi, Pi, and TypeScript
+        run: bin/fm-ci-install-tools.sh tasks-axi pi typescript
       - name: Run changed portable behavior tests
         run: |
           set -eu
@@ -417,17 +408,8 @@ jobs:
           set -eu
           bin/fm-install-actionlint.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Install tasks-axi
-        run: |
-          set -eu
-          npm install -g tasks-axi
-          tasks-axi --version
-      - name: Install Pi and TypeScript for the Pi extension tests
-        run: |
-          set -eu
-          npm install -g @earendil-works/pi-coding-agent typescript
-          npm ls -g --depth 0 @earendil-works/pi-coding-agent typescript
-          tsc --version
+      - name: Install pinned tasks-axi, Pi, and TypeScript
+        run: bin/fm-ci-install-tools.sh tasks-axi pi typescript
       - name: Run portable parallel shard 1
         run: |
           set -eu
@@ -470,11 +452,8 @@ jobs:
           set -eu
           bin/fm-install-actionlint.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Install tasks-axi
-        run: |
-          set -eu
-          npm install -g tasks-axi
-          tasks-axi --version
+      - name: Install pinned tasks-axi
+        run: bin/fm-ci-install-tools.sh tasks-axi
       - name: Run portable parallel shard 2
         run: |
           set -eu
@@ -514,11 +493,8 @@ jobs:
           set -eu
           bin/fm-install-actionlint.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Install tasks-axi
-        run: |
-          set -eu
-          npm install -g tasks-axi
-          tasks-axi --version
+      - name: Install pinned tasks-axi
+        run: bin/fm-ci-install-tools.sh tasks-axi
       - name: Run portable parallel shard 3
         run: |
           set -eu
@@ -574,16 +550,8 @@ jobs:
             exit 1
           }
           tmux -V
-      - name: Install tasks-axi for backlog-handoff delegation
-        run: |
-          set -eu
-          npm install -g tasks-axi
-          tasks-axi --version
-      - name: Install Pi for the Pi extension tests
-        run: |
-          set -eu
-          npm install -g @earendil-works/pi-coding-agent
-          npm ls -g --depth 0 @earendil-works/pi-coding-agent
+      - name: Install pinned tasks-axi and Pi
+        run: bin/fm-ci-install-tools.sh tasks-axi pi
       - name: Run portable family-parallel shard ${{ matrix.shard }}
         env:
           FM_FAMILY_LANE: portable-family-parallel-${{ matrix.shard }}of${{ strategy.job-total }}
@@ -644,19 +612,11 @@ jobs:
             exit 1
           }
           tmux -V
-      - name: Install tasks-axi for backlog-handoff delegation
-        run: |
-          set -eu
-          npm install -g tasks-axi
-          tasks-axi --version
       # The Pi extension tests read the installed Pi package's own types and
       # runtime, so without it they gate-skip and pass silently. It is a public
       # npm package and needs no credential, so CI can hold the real thing.
-      - name: Install Pi for the Pi extension tests
-        run: |
-          set -eu
-          npm install -g @earendil-works/pi-coding-agent
-          npm ls -g --depth 0 @earendil-works/pi-coding-agent
+      - name: Install pinned tasks-axi and Pi
+        run: bin/fm-ci-install-tools.sh tasks-axi pi
       - name: Run portable serial shard ${{ matrix.shard }}
         env:
           # job-total rather than a literal, so shrinking or growing the matrix
@@ -728,11 +688,8 @@ jobs:
           # worktree acquisition (presentation, workspace-per-home, autodetect).
           bin/fm-install-treehouse.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Install tasks-axi for recovery regression
-        run: |
-          set -eu
-          npm install -g tasks-axi
-          tasks-axi --version
+      - name: Install pinned tasks-axi for recovery regression
+        run: bin/fm-ci-install-tools.sh tasks-axi
       - name: Assert Herdr pin and protocol floor
         run: |
           set -eu
@@ -913,7 +870,7 @@ jobs:
           [ "$parse_fail" -eq 0 ] || { echo "::error::stock macOS Bash 3.2 parse sweep failed"; exit 1; }
 
           command -v npm >/dev/null || { echo "::error::npm is required to install tasks-axi"; exit 1; }
-          npm install -g tasks-axi@0.2.6 >/dev/null
+          bin/fm-ci-install-tools.sh tasks-axi >/dev/null
           PATH="$(npm prefix -g)/bin:$PATH"
           export PATH
           command -v tasks-axi >/dev/null || { echo "::error::tasks-axi is required for the stock Bash regressions"; exit 1; }
