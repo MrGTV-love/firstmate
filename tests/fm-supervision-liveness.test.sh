@@ -233,6 +233,7 @@ test_a_new_owner_is_one_table_row() {
   local dir out
   dir=$(make_home table-row)
   age_beacon "$dir" 4000
+  # shellcheck disable=SC2016 # The inner bash expands the script, not this shell.
   out=$("${CLEAN_ENV[@]}" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" bash -c '
     . "$1/bin/fm-wake-lib.sh"
     . "$1/bin/fm-supervision-lib.sh"

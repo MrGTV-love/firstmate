@@ -16,8 +16,8 @@ set -u
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-supervision-lib.sh"
 # sup_verdict <state> [watch-path]: the boundary verdict, printed "live reason beacon".
-sup_verdict() { (FM_STATE_OVERRIDE=$1 . "$ROOT/bin/fm-wake-lib.sh" && . "$ROOT/bin/fm-supervision-liveness-lib.sh" \
-  && fm_supervision_liveness "$1" 300 "${2:-}" && printf '%s %s %s' "$FM_SUP_LIVE" "$FM_SUP_REASON" "$FM_SUP_BEACON_DESC"); }
+sup_verdict() { FM_STATE_OVERRIDE=$1 bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-supervision-lib.sh"; . "$1/bin/fm-supervision-liveness-lib.sh"
+  fm_supervision_liveness "$2" 300 "$3"; printf "%s %s %s" "$FM_SUP_LIVE" "$FM_SUP_REASON" "$FM_SUP_BEACON_DESC"' _ "$ROOT" "$1" "${2:-}"; }
 
 TMP_ROOT=$(fm_test_tmproot fm-turnend-guard)
 fm_git_identity fmtest fmtest@example.invalid
