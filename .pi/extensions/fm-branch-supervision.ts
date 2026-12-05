@@ -580,6 +580,7 @@ function collectMainDialog(sessionManager: ReadonlyEntries, collection: MirrorCo
 }
 
 export default function (pi: ExtensionAPI) {
+  if (process.env.FM_TASK_ID) return;
   // Captain outcomes are transcript entries rather than model messages. Their
   // payload is the durable store row plus a schema version, and the renderer
   // displays the exact stored summary without asking a model to paraphrase or
