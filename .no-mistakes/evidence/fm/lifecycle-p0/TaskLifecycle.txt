@@ -1,0 +1,2 @@
+TaskLifecycle.cfg: every property holds over 48021 distinct states
+exit status: 0

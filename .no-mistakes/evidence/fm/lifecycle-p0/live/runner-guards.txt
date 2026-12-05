@@ -1,0 +1,53 @@
+--- indented PROPERTY lines (only FirstmateOffReviewPath should be blamed)
+.tmp-probe/indented.cfg: FirstmateOffReviewPath violated (TLC status 12)
+Error: Invariant line 346, col 8 to line 347, col 71 of module TaskLifecycle is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+State 2: <Finish line 185, col 5 to line 187, col 70 of module TaskLifecycle>
+State 3: <Grade line 239, col 5 to line 249, col 69 of module TaskLifecycle>
+exit status: 12
+--- unisolatable layout: PROPERTIES TerminalOrHail EveryOverdueIsPinged
+check.sh: .tmp-probe/bad.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit status: 2
+--- unisolatable layout: PROPERTY TerminalOrHail EveryOverdueIsPinged
+check.sh: .tmp-probe/bad.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit status: 2
+--- unisolatable layout: PROPERTY
+  TerminalOrHail
+check.sh: .tmp-probe/bad.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit status: 2
+--- unisolatable layout: INVARIANT
+  TypeOK
+check.sh: .tmp-probe/bad.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit status: 2
+--- unisolatable layout: INVARIANT TypeOK
+  TypeOK
+PROPERTY TerminalOrHail
+check.sh: .tmp-probe/bad.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit status: 2
+--- broken invariant beside temporal properties (Init named once, shortest path)
+.tmp-probe/inv.cfg: Init violated (TLC status 12)
+Error: Invariant Init is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+State 2: <Tick line 120, col 8 to line 122, col 73 of module TaskLifecycle>
+exit status: 12
+--- invariant-only config
+.tmp-probe/invonly.cfg: violated (TLC status 12)
+Error: Invariant Init is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+State 2: <Tick line 120, col 8 to line 122, col 73 of module TaskLifecycle>
+exit status: 12
+--- nonexistent config
+check.sh: nope.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit status: 2
+--- missing Java
+check.sh: no Java runtime; run 'brew install openjdk' or set FM_TLA_JAVA
+exit status: 2
+--- missing jar
+check.sh: tla2tools.jar not found at /nonexistent/tla2tools.jar; run 'brew install --cask tla+-toolbox' or set FM_TLA2TOOLS_JAR
+exit status: 2
+--- relative FM_TLA_JAVA and jar from caller directory
+TaskLifecycle.cfg: every property holds over 48021 distinct states
+exit status: 0

@@ -1,0 +1,31 @@
+=== model at 50d40a216, probe NoVerdictPastCap
+TLC status 13
+Error: Action property NoVerdictPastCap is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+State 2: <Finish line 185, col 5 to line 187, col 70 of module TaskLifecycle>
+State 3: <Grade line 236, col 5 to line 246, col 69 of module TaskLifecycle>
+State 4: <Finish line 185, col 5 to line 187, col 70 of module TaskLifecycle>
+State 5: <Grade line 236, col 5 to line 246, col 69 of module TaskLifecycle>
+State 6: <Finish line 185, col 5 to line 187, col 70 of module TaskLifecycle>
+State 7: <Grade line 236, col 5 to line 246, col 69 of module TaskLifecycle>
+4507 states generated, 1455 distinct states found, 816 states left on queue.
+=== model at 50d40a216, probe AnswerFreshWindow
+TLC status 13
+Error: Action property AnswerFreshWindow is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+State 2: <Tick line 120, col 8 to line 122, col 73 of module TaskLifecycle>
+State 3: <Finish line 185, col 5 to line 187, col 70 of module TaskLifecycle>
+State 4: <Grade line 236, col 5 to line 246, col 69 of module TaskLifecycle>
+State 5: <Drain line 288, col 5 to line 291, col 68 of module TaskLifecycle>
+State 6: <Answer line 270, col 8 to line 281, col 78 of module TaskLifecycle>
+1195 states generated, 433 distinct states found, 257 states left on queue.
+=== model at 20a921b12, probe NoVerdictPastCap
+TLC status 0
+Model checking completed. No error has been found.
+382755 states generated, 48021 distinct states found, 0 states left on queue.
+=== model at 20a921b12, probe AnswerFreshWindow
+TLC status 0
+Model checking completed. No error has been found.
+382755 states generated, 48021 distinct states found, 0 states left on queue.

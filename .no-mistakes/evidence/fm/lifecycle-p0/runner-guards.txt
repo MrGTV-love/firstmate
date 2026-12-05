@@ -1,0 +1,43 @@
+--- indented PROPERTY line (expect only FirstmateOffReviewPath)
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M92TA6SY5SRQGJN7X55HQGX9/.tmp-probe/indented.cfg: FirstmateOffReviewPath violated (TLC status 12)
+Error: Invariant line 346, col 8 to line 347, col 71 of module TaskLifecycle is violated.
+State 1: <Initial predicate>
+State 2: <Finish line 185, col 5 to line 187, col 70 of module TaskLifecycle>
+State 3: <Grade line 239, col 5 to line 249, col 69 of module TaskLifecycle>
+exit status: 12
+--- unisolatable layout: props (expect exit 2)
+check.sh: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M92TA6SY5SRQGJN7X55HQGX9/.tmp-probe/props.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit status: 2
+--- unisolatable layout: two (expect exit 2)
+check.sh: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M92TA6SY5SRQGJN7X55HQGX9/.tmp-probe/two.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit status: 2
+--- unisolatable layout: cont (expect exit 2)
+check.sh: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M92TA6SY5SRQGJN7X55HQGX9/.tmp-probe/cont.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit status: 2
+--- unisolatable layout: contprop (expect exit 2)
+check.sh: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M92TA6SY5SRQGJN7X55HQGX9/.tmp-probe/contprop.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit status: 2
+--- unisolatable layout: invs (expect exit 2)
+check.sh: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M92TA6SY5SRQGJN7X55HQGX9/.tmp-probe/invs.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit status: 2
+--- violated invariant beside temporal properties (expect Init named once)
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M92TA6SY5SRQGJN7X55HQGX9/.tmp-probe/inv-with-props.cfg: Init violated (TLC status 12)
+Error: Invariant Init is violated.
+State 1: <Initial predicate>
+State 2: <Tick line 120, col 8 to line 122, col 73 of module TaskLifecycle>
+exit status: 12
+--- invariant-only config (expect Init, shortest path)
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M92TA6SY5SRQGJN7X55HQGX9/.tmp-probe/inv-only.cfg: violated (TLC status 12)
+Error: Invariant Init is violated.
+State 1: <Initial predicate>
+State 2: <Tick line 120, col 8 to line 122, col 73 of module TaskLifecycle>
+exit status: 12
+--- relative FM_TLA_JAVA and jar from caller dir
+TaskLifecycle.cfg: every property holds over 48021 distinct states
+exit status: 0
+--- missing jar (expect exit 2)
+check.sh: tla2tools.jar not found at /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M92TA6SY5SRQGJN7X55HQGX9/./nope.jar; run 'brew install --cask tla+-toolbox' or set FM_TLA2TOOLS_JAR
+exit status: 2
+--- broken Java (expect exit 2)
+check.sh: no Java runtime; run 'brew install openjdk' or set FM_TLA_JAVA
+exit status: 2
