@@ -213,7 +213,7 @@ test_touch_epoch_preserves_repeated_dst_hour() {
 }
 
 test_copy_bin_closure() (
-  local dir="$TMP_ROOT/bin-closure" src dest out rc pid
+  local dir="$TMP_ROOT/bin-closure" src dest out rc pid name
   src="$dir/src"
   mkdir -p "$src"
   cat > "$src/fm-entry.sh" <<'SH'
@@ -262,15 +262,19 @@ SH
   out=$("$dir/stubbed/bin/fm-entry.sh") || fail "the copied entry did not run with the fixture stub"
   assert_equals "a stub  py" "$out" "the copied entry runs against the fixture stub"
 
+  for name in one two pre lit sub nest; do
+    printf ':\n' > "$src/fm-$name.sh"
+  done
   cat > "$src/fm-lines.sh" <<SH
-. "\$DIR/fm-a.sh"; . "\$DIR/fm-c.sh" && source $src/fm-d.sh
-if true; then . "\$(cd "\$DIR" && pwd)/fm-unused.sh"; fi
-. "\$lib"; "\$DIR/fm-exec.sh" acquire
-true # then . "\$DIR/fm-ghost.sh" or \$DIR/fm-ghost.py
+. "\$DIR/fm-one.sh"; . '\$DIR/fm-two.sh'
+VAR="a b" . "\$DIR/fm-pre.sh"
+source $src/fm-lit.sh && "\$DIR/fm-exec.sh" acquire
+( . "\$(cd "\$(dirname "\$0")" && pwd)/fm-nest.sh" ); found=\$(. "\$DIR/fm-sub.sh")
+true # . "\$DIR/fm-ghost.sh" or \$DIR/fm-ghost.py
 SH
   fm_test_copy_bin_closure --from "$src" "$dir/lines/bin" fm-lines.sh || fail "the closure copy followed something not sourced"
   out=$(cd "$dir/lines/bin" && LC_ALL=C && printf '%s ' *)
-  assert_equals "fm-a.sh fm-b.sh fm-c.sh fm-d.sh fm-helper.py fm-lines.sh fm-unused.sh " "$out" \
+  assert_equals "fm-lines.sh fm-lit.sh fm-nest.sh fm-one.sh fm-pre.sh fm-sub.sh fm-two.sh " "$out" \
     "every source argument on a line is followed, and neither a later command nor a trailing comment is"
 
   cat >> "$src/fm-c.sh" <<'SH'

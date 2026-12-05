@@ -1009,9 +1009,10 @@ fm_live_gate() {
 #   Copies each named top-level bin/ file into <dest-bin-dir>, plus every bin/
 #   sibling it loads, transitively, so a fixture that runs a copied script never
 #   breaks when a library gains a new `. "$DIR/fm-x.sh"` line. A shell file
-#   loads a sibling when it sources one (`.` or `source` with an argument ending
-#   in /fm-<name>.sh, including a guarded `[ -f ... ] || . ...`), names a Python
-#   helper through a directory expression (`$DIR/fm-<name>.py`, `${X%/*}/...`,
+#   loads a sibling when it sources one: on each line, cut at a trailing comment
+#   and split into shell words on whitespace and unquoted `; & | ( )`, the word
+#   after a `.` or `source` word ends in /fm-<name>.sh. It also loads one when it
+#   names a Python helper through a directory expression (`$DIR/fm-<name>.py`, `${X%/*}/...`,
 #   `$(... pwd)/...`), or carries a `# shellcheck source=bin/fm-<name>.sh`
 #   directive, which covers a dynamic `. "$lib"`. Siblings a script only
 #   executes, such as `"$SCRIPT_DIR/fm-lock.sh" acquire`, are not followed:
@@ -1025,29 +1026,22 @@ fm_live_gate() {
 fm_test_bin_refs() {  # <file>: names of the bin/ siblings it loads, one per line
   case "$1" in *.sh) ;; *) return 0 ;; esac
   LC_ALL=C awk '
-    function word_len(s,    i, c, n, top, stack) {
+    function word_len(s,    i, c, d, n, top, stack) {
       n = length(s)
       for (i = 1; i <= n; i++) {
         c = substr(s, i, 1)
+        d = substr(s, i + 1, 1)
         top = substr(stack, length(stack))
         if (c == "\\") i++
         else if (c == "\"") stack = top == c ? substr(stack, 1, length(stack) - 1) : stack c
-        else if (c == "$" && substr(s, i + 1, 1) ~ /[({]/) stack = stack substr(s, ++i, 1)
+        else if (c == "$" && (d == "{" || (d == "(" && stack != ""))) stack = stack substr(s, ++i, 1)
         else if (top == "\"") continue
         else if (c == "\047") while (++i <= n && substr(s, i, 1) != "\047") continue
+        else if (stack == "") { if (c ~ /[ \t;&|()]/) break }
         else if (c == "(") stack = stack c
         else if ((c == ")" && top == "(") || (c == "}" && top == "{")) stack = substr(stack, 1, length(stack) - 1)
-        else if (stack == "" && c ~ /[ \t;&|<>)]/) break
       }
       return i - 1
-    }
-    function before_comment(s,    rest) {
-      rest = s
-      while (1) {
-        sub(/^[ \t;&|<>()]+/, "", rest)
-        if (rest == "" || rest ~ /^#/) return substr(s, 1, length(s) - length(rest))
-        rest = substr(rest, word_len(rest) + 1)
-      }
     }
     match($0, /shellcheck source=bin\/fm-[A-Za-z0-9_.-]+\.sh/) {
       ref = substr($0, RSTART, RLENGTH)
@@ -1055,16 +1049,24 @@ fm_test_bin_refs() {  # <file>: names of the bin/ siblings it loads, one per lin
       print ref
     }
     {
-      line = before_comment($0)
-      rest = line
-      while (match(rest, /(^|[;&|({)!]|(^|[ \t;])(then|else|do|if|elif|while|until))[ \t]*(\.|source)[ \t]+/)) {
-        rest = substr(rest, RSTART + RLENGTH)
-        ref = substr(rest, 1, word_len(rest))
-        if (ref ~ /\/fm-[A-Za-z0-9_.-]+\.sh["\047]?$/) {
-          sub(/["\047]$/, "", ref)
-          sub(/^.*\//, "", ref)
-          print ref
+      rest = $0
+      sourcing = 0
+      while (1) {
+        sub(/^[ \t;&|()]+/, "", rest)
+        line = substr($0, 1, length($0) - length(rest))
+        if (rest == "" || (rest ~ /^#/ && line ~ /(^|[ \t])$/)) break
+        size = word_len(rest)
+        word = substr(rest, 1, size)
+        rest = substr(rest, size + 1)
+        if (sourcing) {
+          ref = word
+          gsub(/^["\047]|["\047]$/, "", ref)
+          if (ref ~ /\/fm-[A-Za-z0-9_.-]+\.sh$/) {
+            sub(/^.*\//, "", ref)
+            print ref
+          }
         }
+        sourcing = word == "." || word == "source"
       }
       while (match(line, /(\$[A-Za-z_][A-Za-z0-9_]*|[})])\/fm-[A-Za-z0-9_.-]+\.py/)) {
         ref = substr(line, RSTART, RLENGTH)
