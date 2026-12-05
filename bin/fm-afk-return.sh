@@ -532,7 +532,7 @@ scan_landed_awaiting_cleanup() {  # -> <task>\t<url> rows
 
 render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-ok>
   local evidence=$1 blockers=$2 since=$3 drain_ok=$4 now record superseded superseded_at archive_dir stamp
-  local tag task key summary count routine routine_visible captain visible_outcomes live held_err last verb rows status url drained=0 pointer open
+  local tag task key summary count routine routine_visible captain visible_outcomes live held_err phase verb rows status url drained=0 pointer open
   now=$(date +%s)
   # Where main processes outcomes through the drain's BRANCH OUTCOMES section
   # (the supervision host off Pi, docs/supervision-host.md "Captain outcomes"),
@@ -644,15 +644,19 @@ EOF
     count=$((count + 1))
     printf '  - %s [key=%s] still blocked, firstmate remediates before ordinary work: %s\n' "$task" "$key" "$summary"
   done < "$blockers"
+  # A task whose phase (bin/fm-crew-state.sh owns the table) waits on firstmate
+  # for its own declared failure; a closed or captain-held one is not listed.
   for meta in "$STATE"/*.meta; do
     [ -f "$meta" ] || continue
     task=$(basename "$meta"); task=${task%.meta}
-    status="$STATE/$task.status"
-    status_path_readable "$status" || continue
-    last=$(last_status_line "$status")
-    [ "$(status_line_verb "$last")" = failed ] || continue
+    phase=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+      "$SCRIPT_DIR/fm-crew-state.sh" "$task" --phase 2>/dev/null) || continue
+    case "$phase" in
+      'phase: waiting-firstmate · reason: failed · '*) ;;
+      *) continue ;;
+    esac
     count=$((count + 1))
-    printf '  - %s: %s\n' "$task" "$(printf '%s' "$last" | clean_field)"
+    printf '  - %s: %s\n' "$task" "$(printf '%s' "${phase#*reason: failed · }" | clean_field)"
   done
   [ "$count" -gt 0 ] || printf '  (nothing)\n'
 

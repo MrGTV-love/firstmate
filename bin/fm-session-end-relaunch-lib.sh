@@ -14,8 +14,10 @@
 #   - state/<id>.meta and the recorded worktree still exist, and
 #     state/<id>.backlog-close is absent
 #   - the current busy record is event=session-end
-#   - the latest status verb is not done or failed
-#   - no declared pause or captain-held status line
+#   - bin/fm-crew-state.sh --phase reads waiting-firstmate for a gone endpoint
+#     (reason endpoint-gone or endpoint-gone-asking) or for a question
+#     (asking), running with no declared wait, or fixing: so no done, declared
+#     failure, declared pause or captain-held line, backlog hold or Done row
 #   - fm_backend_agent_state is dead (pane at a shell, no agent); a missing
 #     endpoint is left to the supervisor, because fm-control relaunch cannot
 #     prove it gone on every backend
@@ -71,10 +73,6 @@ fi
 if ! declare -F fm_busy_record_read >/dev/null 2>&1; then
   # shellcheck source=bin/fm-busy-lib.sh
   . "$_FM_SESSION_END_DIR/fm-busy-lib.sh"
-fi
-if ! declare -F last_status_line >/dev/null 2>&1; then
-  # shellcheck source=bin/fm-classify-lib.sh
-  . "$_FM_SESSION_END_DIR/fm-classify-lib.sh"
 fi
 if ! declare -F fm_run_timed >/dev/null 2>&1; then
   # shellcheck source=bin/fm-timeout-lib.sh
@@ -319,7 +317,7 @@ fm_session_end_queue_wake() {  # <key> <reason>
 # ledger or wake row could not be written.
 fm_session_end_relaunch_consider() {  # <state-dir> <id>
   local state=$1 id=$2 meta kind wt backend window agent harness policy_error config
-  local identity gen seq last verb hold_rc marker marker_gen
+  local identity gen seq hold_rc marker marker_gen
   local journal phase lock recent day handled
   local handled_gen handled_seq handled_outcome
   local bin out rc=0 reason key which quota_event busy_record
@@ -388,14 +386,19 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
      && [ "$handled_outcome" = "capped-$which" ]; then
     return 0
   fi
-  last=$(last_status_line "$state/$id.status" 2>/dev/null || true)
-  verb=$(status_line_verb "$last" 2>/dev/null || true)
-  case "$verb" in
-    done|failed) return 0 ;;
+  # The task's phase (bin/fm-crew-state.sh owns the table) decides whether a
+  # worker is still owed its session: one whose endpoint is gone mid-work or
+  # after asking firstmate, or (the quota lane) one still at work. A declared
+  # failure, done, a declared wait, a hold or a closed row leaves it alone.
+  phase=$(FM_HOME="${FM_HOME:-${state%/*}}" FM_STATE_OVERRIDE="$state" \
+    "$_FM_SESSION_END_DIR/fm-crew-state.sh" "$id" --phase 2>/dev/null) || return 0
+  case "$phase" in
+    'phase: waiting-firstmate · reason: endpoint-gone · '*) ;;
+    'phase: waiting-firstmate · reason: endpoint-gone-asking · '*) ;;
+    'phase: waiting-firstmate · reason: asking · '*) ;;
+    'phase: running · reason: record · '*|'phase: fixing · '*) ;;
+    *) return 0 ;;
   esac
-  if [ -n "$(status_declared_wait_line "$state/$id.status" 2>/dev/null || true)" ]; then
-    return 0
-  fi
   backend=$(fm_meta_get "$meta" backend 2>/dev/null || true)
   [ -n "$backend" ] || backend=tmux
   window=$(fm_meta_get "$meta" window 2>/dev/null || true)

@@ -297,6 +297,31 @@ test_paused_reasons_survive_busy_and_steering_gates() {
 
 # --- reap ------------------------------------------------------------------
 
+# Cleanup asks the task's phase (bin/fm-crew-state.sh --phase): a finished
+# worker whose current head was rejected, or whose grade is blocked on
+# firstmate, still has work owed and is never offered to teardown, while an
+# accepted head whose PR merged is finished.
+test_a_graded_head_decides_whether_finished_work_is_reaped() {
+  local home out id head=0123456789abcdef0123456789abcdef01234567
+  home=$(make_home graded)
+  PR=https://github.com/acme/widget/pull/41
+  for id in graded-reject graded-blocked graded-accept; do
+    mk_task "$home" "$id" ship idle "done [at=$OLD]: PR $PR checks green" -- "pr=$PR" "pr_head=$head"
+    merge_marker "$home" "$id" acme/widget 41
+  done
+  printf '{"task":"graded-reject","round":1,"head":"%s","overall":"reject","blocked_owner":null}\n' "$head" \
+    > "$home/state/graded-reject.verdict.json"
+  printf '{"task":"graded-blocked","round":1,"head":"%s","overall":"blocked","blocked_owner":"firstmate"}\n' "$head" \
+    > "$home/state/graded-blocked.verdict.json"
+  printf '{"task":"graded-accept","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$head" \
+    > "$home/state/graded-accept.verdict.json"
+  out=$(run_reap "$home" scan) || fail "scan failed: $out"
+  expect_class "$out" graded-reject idle-unreported "a rejected head is owed a fix, not a teardown"
+  expect_class "$out" graded-blocked idle-unreported "a grade blocked on firstmate is not finished work"
+  expect_class "$out" graded-accept reap "an accepted head whose PR merged is finished"
+  pass "the graded phase of the current head decides whether finished work is reaped"
+}
+
 test_reap_asks_teardown_without_force() {
   local home out
   home=$(make_home reapcall)
@@ -1066,6 +1091,7 @@ SH
 }
 test_selection_matrix
 test_paused_reasons_survive_busy_and_steering_gates
+test_a_graded_head_decides_whether_finished_work_is_reaped
 test_reap_asks_teardown_without_force
 test_budget_bounds_teardowns_per_pass
 test_refusal_is_remembered_and_retried_on_change

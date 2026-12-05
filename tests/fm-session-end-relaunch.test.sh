@@ -340,6 +340,36 @@ test_backlog_hold_is_skipped() {
   pass "a backlog captain hold is not relaunched"
 }
 
+# The task's phase decides eligibility: a lane whose backlog row is already
+# Done is closed work, so its ended session is left alone even when no close
+# marker remains, and a declared failure is the worker's own end.
+test_closed_or_failed_lane_is_not_relaunched() {
+  local dir
+  command -v tasks-axi >/dev/null 2>&1 || { pass "closed-lane skip skipped (tasks-axi absent)"; return 0; }
+  dir=$(make_lane closed-row)
+  cp "$ROOT/.tasks.toml" "$dir/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$dir/data/backlog.md"
+  (cd "$dir" && tasks-axi add lane 'closed lane' --file data/backlog.md >/dev/null \
+    && tasks-axi "done" lane --file data/backlog.md >/dev/null) \
+    || fail "fixture: could not record a Done backlog row"
+  printf 'working: still open\n' > "$dir/state/lane.status"
+  scan_lane "$dir" || fail "closed-row scan failed"
+  [ -s "$dir/control.log" ] && fail "a lane whose backlog row is Done was relaunched: $(cat "$dir/control.log")"
+  [ -z "$FM_SESSION_END_WAKE" ] || fail "a closed lane woke: $FM_SESSION_END_WAKE"
+
+  dir=$(make_lane failed-lane)
+  printf 'failed: the reproduction never compiled\n' > "$dir/state/lane.status"
+  scan_lane "$dir" || fail "failed scan failed"
+  [ -s "$dir/control.log" ] && fail "a failed task was relaunched: $(cat "$dir/control.log")"
+
+  dir=$(make_lane asking-lane)
+  printf 'blocked [key=cred]: needs a credential\n' > "$dir/state/lane.status"
+  scan_lane "$dir" || fail "asking scan failed"
+  [ "$(wc -l < "$dir/control.log" | tr -d ' ')" = 1 ] \
+    || fail "a lane whose endpoint ended while it asked firstmate was not relaunched: $(cat "$dir/control.log")"
+  pass "a closed row or a declared failure is not relaunched; a gone endpoint after a question is"
+}
+
 test_claude_debug_is_off_unless_asked() {
   local case_dir home proj wt fakebin id=debug-off out launch status sm form probe env_log arg debug_count
   local -a argv
@@ -734,4 +764,5 @@ test_stale_exit_in_scrollback_still_relaunches
 test_one_relaunch_per_scan
 test_unreadable_hold_answer_is_skipped
 test_backlog_hold_is_skipped
+test_closed_or_failed_lane_is_not_relaunched
 test_claude_debug_is_off_unless_asked

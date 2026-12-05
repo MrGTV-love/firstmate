@@ -42,6 +42,11 @@ install_runner() {  # <case-dir>
   cp "$ROOT/bin/fm-backlog-transition-lib.sh" "$dir/bin/"
   # The merge-notification marker reader behind the brief's landed section.
   cp "$ROOT/bin/fm-pr-lib.sh" "$dir/bin/"
+  # The phase owner behind the failed section, with every library it reaches.
+  # Copied from the full tree minus the supervision-host engine, whose absence
+  # this runner relies on, and never over a file copied or stubbed here.
+  cp -R -n "$ROOT/bin/." "$dir/bin/"
+  rm -f "$dir/bin/fm-supervision-engine-lib.sh"
   fm_test_tasks_toml "$dir/home/.tasks.toml"
   printf '## In flight\n\n## Queued\n\n## Done\n' > "$dir/home/data/backlog.md"
   # The fake stop mirrors the real one's ordering: the away flag goes, then the
@@ -650,6 +655,31 @@ test_return_brief_lists_landed_work_awaiting_cleanup() {
   assert_not_contains "$out" 'example/child/pull/7' "a secondmate's recorded PR surfaced in the brief"
   assert_contains "$out" 'catch-up clear' "landed work must not hold the gate"
   pass "the return brief lists landed work whose worker is still up, from the durable merge marker only, without gating on it and never offering a secondmate for teardown"
+}
+
+# The failed section lists tasks whose phase waits on firstmate for their own
+# declared failure: a failed task whose backlog row is already Done is closed
+# work, not something the away session could not fix.
+test_return_brief_lists_only_open_failed_work() {
+  local dir out
+  dir="$TMP_ROOT/brief-failed-phase"
+  install_runner "$dir"
+  contract_in "$dir" enter --words 'merge the fix when green' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
+  (cd "$dir/home" && tasks-axi add closed-fail 'Closed failure' --file data/backlog.md >/dev/null \
+    && tasks-axi "done" closed-fail --file data/backlog.md >/dev/null \
+    && tasks-axi add open-fail 'Open failure' --file data/backlog.md >/dev/null \
+    && tasks-axi start open-fail --file data/backlog.md >/dev/null) \
+    || fail "could not seed the backlog rows"
+  printf 'window=synthetic:fm-closed-fail\nbackend=tmux\nkind=ship\n' > "$dir/home/state/closed-fail.meta"
+  printf 'failed: the build never linked\n' > "$dir/home/state/closed-fail.status"
+  printf 'window=synthetic:fm-open-fail\nbackend=tmux\nkind=ship\n' > "$dir/home/state/open-fail.meta"
+  printf 'failed: the reproduction never compiled\n' > "$dir/home/state/open-fail.status"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  out=$(run_return "$dir" begin 2>&1) || true
+  assert_contains "$out" '  - open-fail: failed: the reproduction never compiled' "the open failed task was not listed"
+  assert_not_contains "$out" 'closed-fail' "a failed task whose row is Done was listed as could-not-fix"
+  pass "the return brief lists failed work by its phase, leaving closed work out"
 }
 
 test_return_brief_keeps_refresh_history() {
@@ -1367,6 +1397,7 @@ test_unreadable_superseded_archive_keeps_return_gated
 test_missing_final_archive_keeps_retained_contract_gated
 test_return_brief_composes_from_record_store_and_held_set
 test_return_brief_lists_landed_work_awaiting_cleanup
+test_return_brief_lists_only_open_failed_work
 test_return_brief_points_at_the_drain_on_a_host_home_only
 test_return_brief_all_silent_window_does_not_point_at_drain
 test_return_keeps_catchup_gated_when_the_drain_cannot_record_outcomes

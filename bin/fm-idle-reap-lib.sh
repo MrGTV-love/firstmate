@@ -110,7 +110,7 @@ fm_idle_reap_frozen() {  # <home> <state> <data> <id>
 }
 
 fm_idle_reap_classify() {
-  local home=$1 state=$2 data=$3 id=$4 meta="$2/$4.meta" pr remote busy verb note status declared msg evidence open age now hold_rc=0
+  local home=$1 state=$2 data=$3 id=$4 meta="$2/$4.meta" pr remote busy phase status msg evidence open age now hold_rc=0
   local grace=1800 memo_applies=1
   if [ "${FM_IDLE_REAP_MERGE_PRUNE:-0}" = 1 ]; then
     grace=0
@@ -164,18 +164,21 @@ fm_idle_reap_classify() {
     IDLE_REAP_DETAIL="closed by teardown; its pool slot return is pending"
     return 0
   fi
-  declared=$(status_declared_wait_line "$status")
-  if status_is_paused_or_captain_held "$declared"; then
-    status_line_verb "$declared" verb
-    IDLE_REAP_CLASS=parked
-    IDLE_REAP_DETAIL="$verb: $(status_line_note "$declared")"
-    return 0
-  fi
-  status_line_verb "$IDLE_REAP_LAST" verb
-  note=$(status_line_note "$IDLE_REAP_LAST")
-  case "$verb" in
-    blocked|needs-decision|failed)
-      IDLE_REAP_CLASS=parked; IDLE_REAP_DETAIL="$verb: $note"; return 0 ;;
+  # The task's phase (bin/fm-crew-state.sh owns the table) parks a worker
+  # that declared a wait, a failure or a question, alive or gone, and one held
+  # for the captain; only a finished phase may go on toward cleanup below.
+  phase=$(FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" \
+    "$FM_IDLE_REAP_LIB_DIR/fm-crew-state.sh" "$id" --phase 2>&1)
+  case "$phase" in
+    'phase: waiting-captain · '*)
+      IDLE_REAP_CLASS=parked; IDLE_REAP_DETAIL="captain-held: waiting for captain answer"; return 0 ;;
+    'phase: unknown · '*)
+      IDLE_REAP_CLASS=parked; IDLE_REAP_DETAIL="phase unknown: ${phase#*reason: }; cleanup ineligible"; return 0 ;;
+    'phase: running · reason: declared-wait · '*|'phase: waiting-external · reason: paused-until · '* \
+    | 'phase: waiting-firstmate · reason: failed · '*|'phase: waiting-firstmate · reason: asking · '* \
+    | 'phase: waiting-firstmate · reason: endpoint-gone-asking · '* \
+    | 'phase: waiting-firstmate · reason: endpoint-gone-waiting · '*)
+      IDLE_REAP_CLASS=parked; IDLE_REAP_DETAIL=${phase#*reason: *· }; return 0 ;;
   esac
   busy=$(fm_busy_classify_meta "$meta" "$id" "$state")
   if [ "${busy%% *}" != idle ] \
@@ -197,9 +200,9 @@ fm_idle_reap_classify() {
     IDLE_REAP_DETAIL="idle with no status event"
     return 0
   fi
-  case "$verb" in
-    done) ;;
-    *) IDLE_REAP_CLASS=idle-unreported; IDLE_REAP_DETAIL="idle after $verb: $note"; return 0 ;;
+  case "$phase" in
+    'phase: closed · '*|'phase: grading · '*|'phase: landing · '*|'phase: running · reason: merged · '*) ;;
+    *) IDLE_REAP_CLASS=idle-unreported; IDLE_REAP_DETAIL="idle in ${phase#phase: }"; return 0 ;;
   esac
   FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" \
     "$FM_IDLE_REAP_LIB_DIR/fm-captain-hold.sh" open "$id" >/dev/null 2>&1 || hold_rc=$?
