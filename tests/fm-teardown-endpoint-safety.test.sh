@@ -103,7 +103,7 @@ run_case() {  # <case> <id>
   local dir=$1 id=$2
   FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" \
   FM_RUNTIME_LOG="$dir/runtime.log" PATH="$dir/fakebin:$PATH" \
-    "$TEARDOWN" "$id" --force --drop-file "$(fm_test_drop_file)"
+    fm_test_run_in "$dir" "$TEARDOWN" "$id" --force --drop-file "$(fm_test_drop_file)"
 }
 
 # Stages a live worker in the case's slot and sets SLOT_WORKER. Call it directly,
@@ -463,7 +463,7 @@ SH
   fm_write_meta "$dir/home/state/invalid.meta" \
     "window=" "worktree=$dir/worktree" "project=$dir/project" "kind=scout"
   rc=0
-  env -u TMUX -u TMUX_PANE FM_TEST_TMUX_SOCKET="$socket_id" \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE FM_TEST_TMUX_SOCKET="$socket_id" \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" "$TEARDOWN" invalid --force --drop-file "$(fm_test_drop_file)" \
     > "$dir/invalid.out" 2> "$dir/invalid.err" || rc=$?
@@ -495,7 +495,7 @@ SH
     "window=$session:$target" "endpoint_task_id=$target_id" \
     "worktree=$dir/nonexistent-worktree" "project=$dir/nonexistent-project" \
     "kind=scout" "mode=no-mistakes"
-  env -u TMUX -u TMUX_PANE FM_TEST_TMUX_SOCKET="$socket_id" \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE FM_TEST_TMUX_SOCKET="$socket_id" \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" "$TEARDOWN" "$target_id" --force --drop-file "$(fm_test_drop_file)" \
     > "$dir/valid.out" 2> "$dir/valid.err" \
@@ -1074,7 +1074,7 @@ test_reassigned_pool_slot_finishes_own_cleanup_without_touching_the_slot() {
   rc=0
   FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" \
   FM_RUNTIME_LOG="$dir/runtime.log" PATH="$dir/fakebin:$PATH" \
-    "$TEARDOWN" "$id" > "$dir/stdout" 2> "$dir/stderr" || rc=$?
+    fm_test_run_in "$dir" "$TEARDOWN" "$id" > "$dir/stdout" 2> "$dir/stderr" || rc=$?
   [ "$rc" -eq 0 ] || fail "teardown of a clean ship task whose slot was reassigned failed: $(cat "$dir/stderr")"
   kill -0 "$worker" 2>/dev/null || fail "teardown killed the worker holding the clean reassigned pool slot"
   assert_reassigned_slot_left_alone "$dir" "$id" "$other" "clean reassigned slot without --force"
@@ -1171,7 +1171,7 @@ SH
   rc=0
   FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" \
   FM_RUNTIME_LOG="$dir/runtime.log" PATH="$dir/fakebin:$PATH" \
-    "$TEARDOWN" "$id" > "$dir/stdout" 2> "$dir/stderr" || rc=$?
+    fm_test_run_in "$dir" "$TEARDOWN" "$id" > "$dir/stdout" 2> "$dir/stderr" || rc=$?
   [ "$rc" -eq 0 ] || fail "non-forcing records-only teardown of a stale ship on a claimed slot failed: $(cat "$dir/stderr")"
   assert_reassigned_slot_left_alone "$dir" "$id" "$other" "stale ship beside the claimant's record without --force"
   cmp -s "$dir/other-before" "$dir/home/state/$other.meta" || fail "non-forcing records-only teardown changed the claimant's record"
@@ -1290,7 +1290,7 @@ test_failed_endpoint_close_refuses_before_removing_the_record() {
   write_endpoint_close_meta "$dir" "$id" "$session:fm-$id"
 
   rc=0
-  env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" "$TEARDOWN" "$id" \
     > "$dir/failed.out" 2> "$dir/failed.err" || rc=$?
@@ -1319,7 +1319,7 @@ test_failed_endpoint_close_refuses_before_removing_the_record() {
 
   # Same task, same records, with the close working again: the retained record
   # is what lets the rerun finish, so the refusal is recoverable, not terminal.
-  env -u TMUX -u TMUX_PANE \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" "$TEARDOWN" "$id" \
     > "$dir/rerun.out" 2> "$dir/rerun.err" \
@@ -1348,7 +1348,7 @@ test_forced_teardown_continues_past_a_close_it_could_not_make() {
   # explicit authority. Unforced it still refuses, which is what makes --force
   # an override rather than the absence of a gate.
   rc=0
-  env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" "$TEARDOWN" "$id" \
     > "$dir/unforced.out" 2> "$dir/unforced.err" || rc=$?
@@ -1357,7 +1357,7 @@ test_forced_teardown_continues_past_a_close_it_could_not_make() {
   grep -qF -- "--force" "$dir/unforced.err" \
     || fail "the refusal did not name the override that lets an operator through"
 
-  env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" "$TEARDOWN" "$id" --force --drop-file "$(fm_test_drop_file)" \
     > "$dir/forced.out" 2> "$dir/forced.err" \
@@ -1394,7 +1394,7 @@ test_unreadable_close_read_refuses_while_a_definitive_absence_completes() {
   write_endpoint_close_meta "$dir" "$id" "$session:fm-$id"
 
   rc=0
-  env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 FM_TEST_UNREADABLE_LIST=1 \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 FM_TEST_UNREADABLE_LIST=1 \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" "$TEARDOWN" "$id" \
     > "$dir/unreadable.out" 2> "$dir/unreadable.err" || rc=$?
@@ -1414,7 +1414,7 @@ test_unreadable_close_read_refuses_while_a_definitive_absence_completes() {
   ( cd "$dir" && env -u TMUX -u TMUX_PANE "$REAL_TMUX" -S "$socket" new-session -d -s survivor -n control )
   write_close_failing_tmux_shim "$dir" "$socket" "$REAL_TMUX"
   write_endpoint_close_meta "$dir" "$id" "gone session:fm-$id"
-  env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" "$TEARDOWN" "$id" \
     > "$dir/missing-session.out" 2> "$dir/missing-session.err" \
@@ -1428,7 +1428,7 @@ test_unreadable_close_read_refuses_while_a_definitive_absence_completes() {
   dir=$(make_case missing-server-close-read)
   write_close_failing_tmux_shim "$dir" "$socket" "$REAL_TMUX"
   write_endpoint_close_meta "$dir" "$id" "$session:fm-$id"
-  env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" "$TEARDOWN" "$id" \
     > "$dir/missing-server.out" 2> "$dir/missing-server.err" \
@@ -1463,7 +1463,7 @@ test_forced_secondmate_child_close_failure_still_refuses() {
   # the refusal rather than override it, and discard a child home whose
   # endpoint is still live.
   rc=0
-  env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE FM_TEST_BLOCK_KILL=1 \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" "$TEARDOWN" "$parent" --force --drop-file "$(fm_test_drop_file)" \
     > "$dir/child.out" 2> "$dir/child.err" || rc=$?
@@ -1518,7 +1518,7 @@ fi
 SH
   chmod +x "$dir/fakebin/orca"
   rc=0
-  env -u TMUX -u TMUX_PANE FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" "$TEARDOWN" "$parent" --force --drop-file "$(fm_test_drop_file)" \
     > "$dir/child.out" 2> "$dir/child.err" || rc=$?
   expect_code 0 "$rc" "absent nested Orca record cleanup refused: $(cat "$dir/child.err")"
@@ -1544,7 +1544,7 @@ test_orca_close_failure_refuses_even_under_force() {
     "backend=orca" "orca_worktree_id=worktree-9::/orca/worktree-9" "kind=ship" "mode=no-mistakes"
 
   rc=0
-  env -u TMUX -u TMUX_PANE \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$orca_free" "$TEARDOWN" "$id" --force --drop-file "$(fm_test_drop_file)" \
     > "$dir/orca-forced.out" 2> "$dir/orca-forced.err" || rc=$?
@@ -1564,7 +1564,7 @@ test_orca_close_failure_refuses_even_under_force() {
   # test_forced_teardown_continues_past_a_close_it_could_not_make proves the
   # same operator authority does get through.
   rc=0
-  env -u TMUX -u TMUX_PANE \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$orca_free" "$TEARDOWN" "$id" \
     > "$dir/orca-unforced.out" 2> "$dir/orca-unforced.err" || rc=$?
@@ -1589,7 +1589,7 @@ test_already_gone_endpoint_still_completes_without_a_refusal() {
 
   write_endpoint_close_meta "$dir" "$id" "$session:fm-$id"
 
-  env -u TMUX -u TMUX_PANE \
+  fm_test_run_in "$dir" env -u TMUX -u TMUX_PANE \
     FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/code-root" FM_RUNTIME_LOG="$dir/runtime.log" \
     PATH="$dir/fakebin:$PATH" "$TEARDOWN" "$id" \
     > "$dir/gone.out" 2> "$dir/gone.err" \

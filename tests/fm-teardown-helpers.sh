@@ -991,8 +991,12 @@ teardown_test_file_mode() {
 }
 
 # Run teardown with PATH mocking. Args: case_dir [extra args...]
+# It runs from inside the case (fm_test_run_in), or from the caller's directory
+# when that is already inside it, so the refresh a completed teardown detaches is
+# the fixture's.
 run_teardown() {
-  local case_dir=$1; shift
+  local case_dir=$1 dir=$1; shift
+  case "$PWD/" in "$case_dir"/*) dir=$PWD ;; esac
   # FM_DATA_OVERRIDE is pinned to the case dir because teardown closes this
   # home's backlog item itself; without it $DATA would resolve to the real
   # repo's own home and a test could mutate live records.
@@ -1003,7 +1007,7 @@ run_teardown() {
   FM_CONFIG_OVERRIDE="$case_dir/config" \
   NM_HOME="$case_dir/nm" \
   PATH="$case_dir/fakebin:${FM_TEARDOWN_TEST_PATH:-$PATH}" \
-    "$TEARDOWN" task-x1 "$@"
+    fm_test_run_in "$dir" "$TEARDOWN" task-x1 "$@"
 }
 
 # Seed a real backlog carrying task-x1 as In flight, so a teardown in this case
@@ -3031,12 +3035,12 @@ run_foreign_teardown() {
   # RETAINED_UNSET_PYTHON=1: the variable is truly unset for the run (not set to an empty
   # string), the production default shape.
   [ -z "${RETAINED_UNSET_PYTHON:-}" ] || py=(-u FM_TEARDOWN_VERNANT_PYTHON)
-  # FOREIGN_RELATIVE_ROOTS=1: the home and the three roots are given relative to the case folder, which is
-  # the directory the run starts in.
+  # The run starts in the case folder (fm_test_run_in). FOREIGN_RELATIVE_ROOTS=1: the home and the three
+  # roots are given relative to that folder.
   local fm_home=$case_dir/home state=${FOREIGN_ROOTS_BASE:-$case_dir}/state data=${FOREIGN_ROOTS_BASE:-$case_dir}/data
-  local config=${FOREIGN_ROOTS_BASE:-$case_dir}/config workdir=.
-  if [ -n "${FOREIGN_RELATIVE_ROOTS:-}" ]; then fm_home=home state=state data=data config=config workdir=$case_dir; fi
-  ( cd "$workdir" && env "${py[@]}" "$@" FM_HOME="$fm_home" \
+  local config=${FOREIGN_ROOTS_BASE:-$case_dir}/config
+  if [ -n "${FOREIGN_RELATIVE_ROOTS:-}" ]; then fm_home=home state=state data=data config=config; fi
+  ( cd "$case_dir" && env "${py[@]}" "$@" FM_HOME="$fm_home" \
     FM_ROOT_OVERRIDE="$case_dir/code-root" FM_STATE_OVERRIDE="$state" \
     FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
     NM_HOME="$case_dir/nm" PATH="$case_dir/fakebin:${FM_TEARDOWN_TEST_PATH:-$PATH}" \
@@ -3109,10 +3113,11 @@ assert_foreign_ignored_preserved_and_released() {
 # the real teardown as printed, from a shell that sets none of the state, data
 # and config overrides, with only this fixture's external-tool and code-root
 # environment: a root the command does not carry is a root the run does not
-# reach. FOREIGN_REPLAY_DIR, when set, is the directory it runs from. Its streams stay in the case.
+# reach. It runs from the case folder (fm_test_run_in), or from FOREIGN_REPLAY_DIR when set.
+# Its streams stay in the case.
 run_printed_route() {
   local route=$1 rc_var=$2 status=0
-  ( cd "${FOREIGN_REPLAY_DIR:-.}" && env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE \
+  ( cd "${FOREIGN_REPLAY_DIR:-$FOREIGN_CASE}" && env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE \
     FM_TEARDOWN_VERNANT_PYTHON="$FOREIGN_CASE/vernant-python" \
     FM_ROOT_OVERRIDE="$FOREIGN_CASE/code-root" \
     NM_HOME="$FOREIGN_CASE/nm" PATH="$FOREIGN_CASE/fakebin:${FM_TEARDOWN_TEST_PATH:-$PATH}" \

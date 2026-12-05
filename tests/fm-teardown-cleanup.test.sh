@@ -40,17 +40,20 @@ test_local_only_force_overrides_unpushed() {
 }
 
 # A teardown starts a detached home-summary refresh, which outlives the teardown
-# and, once the fixture that owned the home is cleaned up, can never be stopped
-# by anything that looks at the fixture: its command line names only the shared
-# code. The child runs a real teardown case with its refresh worker held at the
-# fence until the home is gone, then exits so its own fixture cleanup removes the
-# home under the waiting worker; no worker may remain. The worker counts its
-# fence polls in polls, so one that keeps polling fails by its own polls.
-test_fixture_cleanup_leaves_no_home_summary_refresh_worker() {
-  local child out polls stub worker identity
+# and writes into the case's state; its command line names only the shared code.
+# A refresh still writing while fixture cleanup removes the tree makes that
+# removal fail ("Directory not empty"), so fixture cleanup must stop the refresh
+# before it removes the home. The child runs a real teardown case with its
+# refresh worker held at the fence until the home is gone, then exits so its own
+# fixture cleanup runs; a worker that saw its home removed records that in
+# seen, and no worker may remain. The worker counts its fence polls in polls, so
+# one that keeps polling fails by its own polls.
+test_fixture_cleanup_stops_home_summary_refresh_worker_before_removing_its_home() {
+  local child out polls seen stub worker identity
   child="$TMP_ROOT/fixture-cleanup-child.sh"
   out="$TMP_ROOT/fixture-cleanup-worker"
   polls="$TMP_ROOT/fixture-cleanup-fence-polls"
+  seen="$TMP_ROOT/fixture-cleanup-seen-removal"
   stub="$TMP_ROOT/fixture-cleanup-stub"
   fm_test_refresh_fence_stub "$stub" || fail "could not write the fence stub"
   cat > "$child" <<'CHILD'
@@ -61,7 +64,7 @@ set -u
 case_dir=$(make_case leak-child)
 write_meta "$case_dir" local-only ship
 wt_commit_file "$case_dir" unlanded.txt "unlanded work" "unpushed work"
-export FM_TEST_FENCE_ACTION=await-removal FM_TEST_FENCE_HOME="$case_dir"
+export FM_TEST_FENCE_ACTION=await-removal FM_TEST_FENCE_HOME="$case_dir" FM_TEST_FENCE_SEEN_REMOVAL="$4"
 FM_TEARDOWN_TEST_PATH="$2:$PATH" run_teardown "$case_dir" --force --drop-file "$(fm_test_drop_file)" \
   > "$case_dir/stdout" 2> "$case_dir/stderr" || fail "the child teardown failed: $(cat "$case_dir/stderr")"
 fm_test_wait_until --progress-file "$case_dir/state/.test-fence-waiting" -- test -s "$case_dir/state/.test-fence-waiting" \
@@ -71,7 +74,7 @@ printf '%s\t%s\n' "$worker" "$(fm_test_pid_identity "$worker")" > "$3"
 CHILD
   (
     fm_test_export_sleep_counter home_summary_fence
-    FM_TEST_SLEEP_COUNT="$polls" exec bash "$child" "$ROOT" "$stub" "$out"
+    FM_TEST_SLEEP_COUNT="$polls" exec bash "$child" "$ROOT" "$stub" "$out" "$seen"
   ) || fail "the fixture child failed"
   IFS=$'\t' read -r worker identity < "$out" || fail "the child recorded no worker"
   [ -n "$worker" ] && [ -n "$identity" ] || fail "the child recorded no worker identity"
@@ -81,7 +84,8 @@ CHILD
     kill -KILL "$worker" 2>/dev/null || true
     fail "the home-summary refresh worker $worker outlived its fixture's cleanup"
   fi
-  pass "fixture cleanup after a teardown leaves no home-summary refresh worker"
+  assert_absent "$seen" "the home-summary refresh worker was still running when its fixture's cleanup removed the home it writes into"
+  pass "fixture cleanup after a teardown stops its home-summary refresh worker before removing the home"
 }
 
 # Registering a PR inside a secondmate home publishes the child's ready line
@@ -2163,7 +2167,7 @@ test_process_audit_failure_refuses_before_signal() {
 
 
 teardown_test_cases=(
-test_fixture_cleanup_leaves_no_home_summary_refresh_worker
+test_fixture_cleanup_stops_home_summary_refresh_worker_before_removing_its_home
 test_process_refusal_has_no_close_replay_authority
 test_exempt_retry_clears_prior_close_replay_authority
 test_local_only_force_overrides_unpushed
