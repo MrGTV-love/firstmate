@@ -192,7 +192,7 @@ run_case() {
 }
 
 obs() { sed -n "s/^$2=//p" "$1/obs/result" | tail -n 1; }
-trace_has() { grep -F "run_command:" "$1/obs/trace.$2" 2>/dev/null | grep -qF "$3"; }
+trace_has() { grep -qF "$3" < <(grep -F "run_command:" "$1/obs/trace.$2" 2>/dev/null); }
 
 CHECKED=0
 for HARNESS in claude omp codex; do

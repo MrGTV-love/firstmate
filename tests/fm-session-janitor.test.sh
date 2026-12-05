@@ -248,7 +248,7 @@ SH
     fm_janitor_close_pane_safe "$home" "$home/state" "$home/data" t-ord-b
     [ "$FM_JANITOR_ACTION_CLASS" = janitor-keep ]
   ) || fail "(d) Stage 2 must keep steered pane open"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-t-ord-b || fail "(d) tmux pane kept open"
+  grep -qxF fm-t-ord-b < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || fail "(d) tmux pane kept open"
 
   # (e) Busy transition inside busy-state.lock before submit & (f) Direct pending text in composer.
   home=$(j_make_home s1-ef)
@@ -372,10 +372,10 @@ test_stage2_close_pane_split_and_relaunch() {
   j_expect_class "$out" s2-split janitor-refused "split window refused before Stage 1 input"
   assert_absent "$home/state/s2-split.control-exit" "split window gets no deliberate-exit record"
   j_expect_class "$out" s2-bgjob janitor-exited "bgjob window kept after Stage 1"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-single || fail "s2-single tmux window must be retained"
+  grep -qxF fm-s2-single < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || fail "s2-single tmux window must be retained"
   j_assert_line "stage=exited" "$home/state/s2-single.janitor-exit" "s2-single retained window keeps stage=exited"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-split || fail "s2-split window wrongly closed"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-bgjob || fail "s2-bgjob window wrongly closed"
+  grep -qxF fm-s2-split < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || fail "s2-split window wrongly closed"
+  grep -qxF fm-s2-bgjob < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || fail "s2-bgjob window wrongly closed"
   kill -0 "$split_pid" 2>/dev/null || fail "split pane process killed"
   kill -0 "$bg_pid" 2>/dev/null || fail "background sleep process killed"
   kill "$split_pid" "$bg_pid" 2>/dev/null || true
@@ -391,7 +391,7 @@ test_stage2_close_pane_split_and_relaunch() {
     FM_IDLE_JANITOR_CLOSE_PANE=0 "$REAP" reap) || fail "CLOSE_PANE=0 reap failed: $out"
   j_expect_class "$out" s2-keepopen janitor-exited "CLOSE_PANE=0 stopped agent only"
   j_assert_line "stage=exited" "$home/state/s2-keepopen.janitor-exit" "(d) janitor-exit stage=exited"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-keepopen || fail "(d) pane must stay open"
+  grep -qxF fm-s2-keepopen < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || fail "(d) pane must stay open"
 
   # (f) Semantic busy* (rendered grok-regex) with missing .busy-state & bound .janitor-exit refuses close-pane.
   j_mk_task "$home" s2-grok ship none "done [at=$OLD]: awaiting merge" -- \
@@ -401,7 +401,7 @@ test_stage2_close_pane_split_and_relaunch() {
   "$J_TMUX_SHIM/tmux" send-keys -t "fmses:fm-s2-grok" "printf 'Thinking (Ctrl+c:cancel)\n'" Enter
   local gwait=0
   while [ "$gwait" -lt 25 ]; do
-    if "$J_TMUX_SHIM/tmux" capture-pane -t "fmses:fm-s2-grok" -p 2>/dev/null | grep -qF "Ctrl+c:cancel"; then
+    if grep -qF "Ctrl+c:cancel" < <("$J_TMUX_SHIM/tmux" capture-pane -t "fmses:fm-s2-grok" -p 2>/dev/null); then
       break
     fi
     sleep 0.2
@@ -415,7 +415,7 @@ test_stage2_close_pane_split_and_relaunch() {
     fm_janitor_classify "$home" "$home/state" "$home/data" s2-grok close-pane
     [ "$JANITOR_CLASS" = janitor-keep ] && case "$JANITOR_REASON" in *"busy grok-regex"*) true ;; *) false ;; esac
   ) || fail "(f) semantic busy grok-regex must keep close-pane open"
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-s2-grok || fail "(f) pane must stay open"
+  grep -qxF fm-s2-grok < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || fail "(f) pane must stay open"
 
   # (e) Relaunch restores worker, updates spawn_gen & arms new busy-gen invalidating stale .janitor-exit.
   mkdir -p "$home/.claude" "$lab/tasktmp"

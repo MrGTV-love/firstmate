@@ -233,8 +233,8 @@ test_ci_running_marker_or_step_keeps_both_stages() {
       standard) steps='[{"step":"ci","status":"completed","last_activity":"CI checks passed"}]' ;;
     esac
     for stage in exit close-pane; do
-      id=t-run
-      [ "$stage" = exit ] || id=t-ci
+      id='t-run'
+      [ "$stage" = exit ] || id='t-ci'
       proj="$home/projects/p-run" wt="$home/wt-p-run-b-run"
       [ "$id" = t-run ] || { proj="$home/projects/p-t-ci"; wt="$home/wt-p-t-ci-b-t-ci"; }
       rm -f "$db"
@@ -387,7 +387,7 @@ test_loading_janitor_preserves_lease_bookkeeping() {
   (
     # shellcheck source=bin/fm-lease-lib.sh
     . "$ROOT/bin/fm-lease-lib.sh"
-    FM_LEASE_GUARD_LOCK=held-by-caller
+    FM_LEASE_GUARD_LOCK='held-by-caller'
     j_source_janitor_lib
     [ "$FM_LEASE_GUARD_LOCK" = held-by-caller ]
   ) || fail "loading the janitor library dropped the caller's held lease lock"

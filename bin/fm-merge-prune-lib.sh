@@ -158,7 +158,7 @@ fm_mp_find_nested() {  # <real-copy>; fills FM_MP_NESTED; 1 when a read failed
     [ -n "$gitpath" ] || continue
     dir=${gitpath%/.git}
     sub=${dir#"$copy"/}
-    if [ -n "$gitlinks" ] && printf '%s\n' "$gitlinks" | grep -Fxq -- "$sub"; then
+    if [ -n "$gitlinks" ] && grep -Fxq -- "$sub" <<<"$gitlinks"; then
       continue
     fi
     FM_MP_NESTED+=("$dir")
@@ -297,7 +297,7 @@ fm_mp_remove_unignored_nested() {  # <real-copy>
     return 1
   fi
   for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
-    printf '%s\n' "$status" | grep -Fxq -- "?? ${n#"$copy"/}/" || continue
+    grep -Fxq -- "?? ${n#"$copy"/}/" <<<"$status" || continue
     if [ -d "$n/.git" ]; then
       rm -rf -- "$n" 2>/dev/null
     elif common=$(git -C "$n" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then

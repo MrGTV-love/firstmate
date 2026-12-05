@@ -212,7 +212,7 @@ check_dp_tmux_window_safe() {
     j_source_idle_reap_lib "$bin_dir" || exit 2
     ! fm_janitor_endpoint_shell_only tmux fmses:fm-t8 "$home/state/t8.meta" || exit 10
   ) || verdict=$?
-  "$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}' | grep -qxF fm-t8 || verdict=10
+  grep -qxF fm-t8 < <("$J_TMUX_SHIM/tmux" list-windows -t "=fmses" -F '#{window_name}') || verdict=10
   kill -0 "$spid" 2>/dev/null || verdict=10
   kill "$spid" 2>/dev/null || true
   return "$verdict"

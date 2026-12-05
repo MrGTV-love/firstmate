@@ -265,7 +265,7 @@ assert any(e.get("matcher") == "Task" and any(h.get("command") == "deny-task-too
 assert active["permissions"]["allow"] == ["Bash(make test)"], active
 assert "UserPromptSubmit" in active["hooks"], active
 PY
-  git -C "$ADOPT_DIR/wt" status --porcelain --untracked-files=all | grep -q 'fm-kept' && fail 'the kept copy dirtied the copy'
+  grep -q 'fm-kept' < <(git -C "$ADOPT_DIR/wt" status --porcelain --untracked-files=all) && fail 'the kept copy dirtied the copy'
   # a further relaunch with no edit keeps the worker's protection effective and makes no new kept copy
   n=$(kept_files "$ADOPT_DIR/wt/.claude" | wc -l | tr -d ' ')
   out=$(run_adopt_control "$ADOPT_DIR" "$id"); rc=$?

@@ -58,7 +58,7 @@ test_family_selection() {
   local listed line
   listed=$("$RUNNER" --list --family pure-contract-unit)
   [ -n "$listed" ] || fail "--family pure-contract-unit selected nothing"
-  printf '%s\n' "$listed" | grep -Fq 'tests/fm-test-run.test.sh' \
+  grep -Fq 'tests/fm-test-run.test.sh' <<<"$listed" \
     || fail "pure-contract-unit must include fm-test-run.test.sh"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -587,7 +587,7 @@ partition_defined() {
 # partition_called_elsewhere <file> <case>: true when a non-comment line of the
 # file runs the case as a command, alone or with arguments.
 partition_called_elsewhere() {
-  grep -vE '^[[:space:]]*#' "$1" | grep -qE "(^|[;{(|&])[[:space:]]*$2([[:space:]]|[;)]|$)"
+  grep -qE "(^|[;{(|&])[[:space:]]*$2([[:space:]]|[;)]|$)" < <(grep -vE '^[[:space:]]*#' "$1")
 }
 
 partition_problems() {
@@ -627,12 +627,12 @@ partition_problems() {
       continue
     fi
     for name in $registered; do
-      printf '%s\n' "$defined" | grep -qx "$name" \
+      grep -qx "$name" <<<"$defined" \
         || printf 'tests/%s.test.sh registers %s but does not define it\n' "$group" "$name"
     done
     if [ "$mode" != calls ]; then
       for name in $defined; do
-        printf '%s\n' "$registered" | grep -qx "$name" && continue
+        grep -qx "$name" <<<"$registered" && continue
         [ "$mode" = array-nested ] && partition_called_elsewhere "$file" "$name" && continue
         printf 'tests/%s.test.sh defines %s but does not register it\n' "$group" "$name"
       done
@@ -647,7 +647,7 @@ partition_problems() {
   [ -z "$dup" ] || printf 'defined in more than one group: %s\n' "$dup"
   if [ "$mode" = calls ]; then
     for name in $helper_defined; do
-      printf '%s\n' "$seen" | grep -qx "$name" \
+      grep -qx "$name" <<<"$seen" \
         || printf 'tests/%s defines %s but no listed script calls it\n' "$helper" "$name"
     done
     stray=$(grep -lE "^[[:space:]]*(\\.|source)[[:space:]].*${helper//./\\.}" "$root"/tests/*.test.sh 2>/dev/null || true)
@@ -1743,8 +1743,8 @@ test_empty_selection_emits_summary() {
   printf 'vision only\n' >"$repo/VISION.md"
   out=$(cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --json "$tmp/artifacts/timing.json" 2>"$tmp/err") \
     || fail "empty valid changed selection must pass"
-  printf '%s\n' "$out" | grep -Eq \
-    '^FM_TEST_SUMMARY total=0 failed=0 skipped_gate=0 duration_ms=[0-9]+$' \
+  grep -Eq \
+    '^FM_TEST_SUMMARY total=0 failed=0 skipped_gate=0 duration_ms=[0-9]+$' <<<"$out" \
     || fail "empty selection summary is missing or malformed: $out"
   json="$tmp/artifacts/timing.json"
   python3 -c '
@@ -2143,13 +2143,13 @@ for token in ("herdr not found", "tasks-axi not found"):
 test_exclude_family() {
   local listed
   listed=$("$RUNNER" --list --all --exclude-family real-herdr-gated)
-  printf '%s\n' "$listed" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
+  grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' <<<"$listed" \
     && fail "exclude-family real-herdr-gated left a real-herdr script"
-  printf '%s\n' "$listed" | grep -Fq 'tests/fm-lint.test.sh' \
+  grep -Fq 'tests/fm-lint.test.sh' <<<"$listed" \
     || fail "exclude-family must retain pure-contract-unit scripts"
   # Explicit family mode still works; exclude of a different family is a no-op.
   listed=$("$RUNNER" --list --family real-herdr-gated)
-  printf '%s\n' "$listed" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
+  grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' <<<"$listed" \
     || fail "family real-herdr-gated must list smoke test"
   pass "exclude-family drops the named primary family after selection"
 }
@@ -2222,12 +2222,12 @@ test_portable_shard_union_and_coverage_guard() {
   [ "$(printf '%s\n' "$parallel" | LC_ALL=C sort -u)" = \
     "$(printf '%s\n' "$proven" | grep -Fxv 'tests/fm-test-run.test.sh' | LC_ALL=C sort -u)" ] \
     || fail "parallel shards must cover the proven set except the oversized runner suite"
-  printf '%s\n' "$serial" | grep -Fxq 'tests/fm-test-run.test.sh' \
+  grep -Fxq 'tests/fm-test-run.test.sh' <<<"$serial" \
     || fail "the oversized runner suite must execute in the serial lane"
   # No herdr in portable lanes.
-  printf '%s\n' "$parallel" "$family_parallel" "$serial" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
+  grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' < <(printf '%s\n' "$parallel" "$family_parallel" "$serial") \
     && fail "portable lanes must not include real-herdr-gated smoke"
-  printf '%s\n' "$herdr" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
+  grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' <<<"$herdr" \
     || fail "herdr family must include smoke"
   out=$("$RUNNER" --check-coverage)
   assert_contains "$out" "FM_TEST_COVERAGE ok" "coverage guard success marker"
@@ -2319,7 +2319,7 @@ test_portable_parallel_lanes_run_bounded_and_concurrently() {
   rc=0
   out2=$(bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "a budget below the modeled makespan must be refused"
-  printf '%s\n' "$out2" | grep -Fq "packed into ${effective} bins" \
+  grep -Fq "packed into ${effective} bins" <<<"$out2" \
     || fail "the refusal must name the packed bin count: $out2"
   pass "portable parallel lanes are bounded by a modeled makespan packed into the effective bin count"
 }
@@ -2363,7 +2363,7 @@ test_portable_serial_shards_partition_the_serial_lane() {
   lanes=$("$RUNNER" --list-lanes)
   count=$(printf '%s\n' "$lanes" | grep -c '^portable-serial-[0-9]*of[0-9]*$')
   [ "$count" -ge 2 ] || fail "expected at least two portable serial shard lanes, got $count"
-  printf '%s\n' "$lanes" | grep -q "^portable-serial-1of${count}\$" \
+  grep -q "^portable-serial-1of${count}\$" <<<"$lanes" \
     || fail "shard lane names must carry the shard count ${count}: $lanes"
 
   serial=$("$RUNNER" --list --lane portable-serial | LC_ALL=C sort)

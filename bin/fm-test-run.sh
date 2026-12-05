@@ -1257,7 +1257,7 @@ validate_test_manifests() {
     [ -f "$f" ] || continue
     test_files+=("$f")
     fam=$(basename "$f" .tests)
-    if ! printf '%s\n' "$known" | grep -Fxq "$fam"; then
+    if ! grep -Fxq "$fam" <<<"$known"; then
       log "coverage guard: unknown family manifest: $f"
       bad=1
     fi
@@ -1292,7 +1292,7 @@ validate_test_manifests() {
   fi
   for f in "$fam_dir"/*.paths; do
     [ -f "$f" ] || continue
-    if ! printf '%s\n' "$known" | grep -Fxq "$(basename "$f" .paths)"; then
+    if ! grep -Fxq "$(basename "$f" .paths)" <<<"$known"; then
       log "coverage guard: unknown family path-rule manifest: $f"
       bad=1
     fi
@@ -1956,8 +1956,8 @@ path_rule_is_valid() {
   [ -n "$pattern" ] && [ "$pattern" != "$1" ] || return 1
   case "$target" in
     ''|*$'\t'*) return 1 ;;
-    __script__:*) all_repo_tests | grep -Fxq "tests/${target#__script__:}" ;;
-    *) list_known_families | grep -Fxq "$target" ;;
+    __script__:*) grep -Fxq "tests/${target#__script__:}" < <(all_repo_tests) ;;
+    *) grep -Fxq "$target" < <(list_known_families) ;;
   esac
 }
 
