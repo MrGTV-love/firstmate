@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch> | --reconciled-source <declaration>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--herdr-resume-lock-wait]
-#        fm-spawn.sh <task-id> <project-dir> --scout [--fixed-family] [--base-branch <branch>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--herdr-resume-lock-wait]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch> | --reconciled-source <declaration>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--backend <name>] [--herdr-resume-lock-wait]
+#        fm-spawn.sh <task-id> <project-dir> --scout [--fixed-family] [--base-branch <branch>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   Every fresh spawn reads host memory once through fm-mem-guard.sh; its
 #   measured refusal returns 75 before task resources or backlog dispatch.
@@ -331,7 +331,12 @@
 #   With no harness arg, a crewmate/scout spawn resolves the CREW harness only when
 #   config/crew-dispatch.json is absent. When that file exists, crewmate/scout
 #   spawns require an explicit harness so firstmate cannot silently skip dispatch
-#   profile consultation. A --secondmate spawn is exempt and resolves the SECONDMATE
+#   profile consultation. Such a spawn also refuses until bin/fm-dispatch-resolve.sh
+#   has written data/<id>/dispatch-resolution.json; on a clear record the launch
+#   must match its harness, model, and effort with no raw launch command unless
+#   --dispatch-override <reason> records a task override (docs/configuration.md
+#   "Per-launch overrides and inherited defaults"). A relaunch skips that check.
+#   A --secondmate spawn is exempt and resolves the SECONDMATE
 #   harness (config/secondmate-harness -> config/crew-harness -> own), so the
 #   secondmate-vs-crewmate split is DURABLE across every respawn (recovery,
 #   /updatefirstmate, restart). A bare adapter name (claude|codex|opencode|pi|pi-signed|grok|kimi|cursor|gemini|muse|rovo|omp|dsh|agy|devin)
@@ -1275,6 +1280,7 @@ MODEL=
 EFFORT=
 DISPATCH_RULE=
 DISPATCH_ROUTE=
+DISPATCH_OVERRIDE=
 DISPATCH_FALLBACK='[]'
 DISPATCH_SWITCHED=false
 BACKEND_ARG=
@@ -1380,6 +1386,7 @@ for a in "$@"; do
       ;;
     dispatch-rule) DISPATCH_RULE=$a ;;
     dispatch-route) DISPATCH_ROUTE=$a ;;
+    dispatch-override) DISPATCH_OVERRIDE=$a ;;
     *)
       echo "error: internal parser state for --$want_value" >&2
       exit 1
@@ -1475,6 +1482,8 @@ for a in "$@"; do
   --dispatch-rule=*) DISPATCH_RULE=${a#--dispatch-rule=} ;;
   --dispatch-route) want_value="dispatch-route" ;;
   --dispatch-route=*) DISPATCH_ROUTE=${a#--dispatch-route=} ;;
+  --dispatch-override) want_value="dispatch-override" ;;
+  --dispatch-override=*) DISPATCH_OVERRIDE=${a#--dispatch-override=} ;;
   *) POS+=("$a") ;;
   esac
 done
@@ -2509,6 +2518,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ -z "$EFFORT" ] || shared_args+=(--effort "$EFFORT")
   [ -z "$DISPATCH_RULE" ] || shared_args+=(--dispatch-rule "$DISPATCH_RULE")
   [ -z "$DISPATCH_ROUTE" ] || shared_args+=(--dispatch-route "$DISPATCH_ROUTE")
+  [ -z "$DISPATCH_OVERRIDE" ] || shared_args+=(--dispatch-override "$DISPATCH_OVERRIDE")
   [ -z "$BACKEND_ARG" ] || shared_args+=(--backend "$BACKEND_ARG")
   # One delivery contract applies to every pair in a batch, exactly like the shared
   # harness. Each pair still re-validates it against its own brief, so a batch
@@ -3649,6 +3659,36 @@ case "$ARG3" in
   }
   ;;
 esac
+
+# Bind a crewmate or scout spawn to the resolver's recorded decision for this
+# task, so a clear selection cannot be silently replaced by other launch flags.
+# Compared against the flags as passed, before any model-index normalization or
+# declared stand-in switch below.
+case "$DISPATCH_OVERRIDE" in *[![:print:]]*) echo 'error: --dispatch-override must be a printable reason' >&2; exit 1 ;; esac
+DISPATCH_RECORD="$DATA/$ID/dispatch-resolution.json"
+if [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ] && [ -f "$CONFIG/crew-dispatch.json" ]; then
+  if [ ! -e "$DISPATCH_RECORD" ]; then
+    echo "error: config/crew-dispatch.json is active and task $ID has no recorded dispatch resolution; run bin/fm-dispatch-resolve.sh $DATA/$ID/brief.md first" >&2
+    exit 1
+  fi
+  dispatch_fields=$(jq -r --arg id "$ID" '
+    select(.task == $id and (.status | IN("clear", "ambiguous", "escalate", "error", "off"))
+      and (if .status == "clear" then (.profile.harness | type) == "string" and .profile.harness != "" else true end))
+    | .status, (.profile.harness // ""), (.profile.model // ""), (.profile.effort // "")' "$DISPATCH_RECORD" 2>/dev/null) || dispatch_fields=
+  dispatch_status='' selected_harness='' selected_model='' selected_effort=''
+  { read -r dispatch_status; read -r selected_harness; read -r selected_model; read -r selected_effort; } <<<"$dispatch_fields" || true
+  if [ -z "$dispatch_status" ]; then
+    echo "error: malformed dispatch resolution $DISPATCH_RECORD for task $ID; rerun bin/fm-dispatch-resolve.sh $DATA/$ID/brief.md" >&2
+    exit 1
+  fi
+  if [ "$dispatch_status" = clear ] && [ -z "$DISPATCH_OVERRIDE" ] \
+    && { [ "$RAW_LAUNCH" -eq 1 ] || [ "$HARNESS" != "$selected_harness" ] \
+      || { [ -n "$selected_model" ] && [ "${MODEL:-}" != "$selected_model" ]; } \
+      || { [ -n "$selected_effort" ] && [ "${EFFORT:-}" != "$selected_effort" ]; }; }; then
+    echo "error: launch flags do not match the clear dispatch selection --harness $selected_harness${selected_model:+ --model $selected_model}${selected_effort:+ --effort $selected_effort} recorded in $DISPATCH_RECORD; pass those flags with no raw launch command, or record this task's override with --dispatch-override <reason>" >&2
+    exit 1
+  fi
+fi
 COMPACT_ADVISER_MODE=$(jq -r --arg harness "$HARNESS" '.[$harness] // "off"' <<<"$COMPACT_ADVISER_CONFIG")
 COMPACT_ADVISER_SWITCH=1
 # A reused pane shell may still hold the flag an earlier automatic launch
@@ -8868,6 +8908,8 @@ preserve_relaunch_meta() {
   [ "$BACKEND" = tmux ] || echo "backend=$BACKEND"
   [ -z "$DISPATCH_RULE" ] || echo "dispatch_rule=$DISPATCH_RULE"
   [ -z "$DISPATCH_ROUTE" ] || echo "dispatch_route=$DISPATCH_ROUTE"
+  # Not relaunch-owned: a relaunch keeps the recorded override line verbatim.
+  [ "$RELAUNCH" -eq 1 ] || [ -z "$DISPATCH_OVERRIDE" ] || printf 'dispatch_override=%s\n' "$DISPATCH_OVERRIDE"
   if [ "$BACKEND" = herdr ]; then
     echo "herdr_session=$HERDR_SES"
     echo "herdr_workspace_id=$HERDR_WORKSPACE_ID"

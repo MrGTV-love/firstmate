@@ -184,7 +184,8 @@
     "session-janitor-exit-eligibility",
     "guard-readiness-gate",
     "skill-turn-delivery-source-verified",
-    "spawn-brief-pr-size-budget"
+    "spawn-brief-pr-size-budget",
+    "spawn-dispatch-selection-binding"
   ],
   "guards": [
     {
@@ -8460,6 +8461,31 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active"
+    },
+    {
+      "id": "spawn-dispatch-selection-binding",
+      "version": "1",
+      "owner": "bin/fm-spawn.sh",
+      "invariant": "A crewmate or scout spawn under an active crew-dispatch.json launches only the task's recorded clear dispatch selection unless the task records an override reason.",
+      "layer": "runtime-block",
+      "source": "the task's data/<id>/dispatch-resolution.json written by bin/fm-dispatch-resolve.sh, config/crew-dispatch.json presence, and the spawn's own --harness, --model, --effort, raw launch command, and --dispatch-override flags",
+      "trigger": "a fresh crewmate or scout spawn while config/crew-dispatch.json exists finds no task record, a malformed record, or a clear record whose harness, model, or effort differs from the launch flags or a raw launch command, with no --dispatch-override reason",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Run bash bin/fm-dispatch-resolve.sh data/<id>/brief.md, then retry bash bin/fm-spawn.sh with its printed profile line, or pass --dispatch-override <reason> to record a deliberate override.",
+      "budget": 1,
+      "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+      "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+      "test": "tests/fm-spawn-dispatch-record.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": []
     }
   ],
   "excluded": [
