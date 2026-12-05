@@ -2854,7 +2854,7 @@ fm_wake_append_locked() {
 }
 
 _fm_wake_append_row_locked() {
-  local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file status
+  local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file seq_tmp status
   local recovery_marker pending_event
   case "$kind" in
     signal|stale|check|heartbeat) ;;
@@ -2888,13 +2888,27 @@ _fm_wake_append_row_locked() {
     _fm_wake_spill_replay_locked
     return
   fi
+  # The counter is replaced by rename and an unreadable one fails the append:
+  # a counter that reads as 0 after earlier appends reuses a seq, and main's
+  # --ack-through cutoff then consumes the new row without ever showing it.
   if [ "$status" -eq 0 ]; then
-    seq=$(cat "$seq_file" 2>/dev/null || echo 0)
+    seq=0
+    if [ -e "$seq_file" ] || [ -L "$seq_file" ]; then
+      seq=$(cat "$seq_file" 2>/dev/null) || status=1
+    fi
+  fi
+  if [ "$status" -eq 0 ]; then
     case "$seq" in
       ''|*[!0-9]*) seq=0 ;;
     esac
     seq=$((seq + 1))
-    printf '%s\n' "$seq" > "$seq_file" || status=$?
+    seq_tmp=$(mktemp "${seq_file}.tmp.XXXXXX" 2>/dev/null) || status=1
+  fi
+  if [ "$status" -eq 0 ]; then
+    if ! printf '%s\n' "$seq" > "$seq_tmp" || ! mv -f "$seq_tmp" "$seq_file"; then
+      rm -f "$seq_tmp"
+      status=1
+    fi
   fi
   if [ "$status" -eq 0 ]; then
     printf '%s\t%s\t%s\t%s\t%s\n' "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
