@@ -1,0 +1,57 @@
+$ bin/fm-test-run.sh --modeled-lane-ms --changed --base HEAD^1
+exit 2
+fm-test-run: unknown option: --modeled-lane-ms
+
+$ env FM_TASK_ID=x2-probe bin/fm-test-run.sh --list --changed --base HEAD^1
+exit 0
+tests/fm-brief.test.sh
+
+$ env FM_TASK_ID=x2-probe bin/fm-test-run.sh --list-scheduled --changed --base HEAD^1
+exit 0
+tests/fm-brief.test.sh
+
+$ env FM_TASK_ID=x2-probe bin/fm-test-run.sh --changed --base HEAD^1
+exit 2
+fm-test-run: refusing to run in the repository primary checkout <fixture>/primary while FM_TASK_ID=x2-probe is set; run from the assigned task worktree instead
+
+$ env FM_TASK_ID=x2-probe bin/fm-test-run.sh tests/fm-brief.test.sh
+exit 2
+fm-test-run: refusing to run in the repository primary checkout <fixture>/primary while FM_TASK_ID=x2-probe is set; run from the assigned task worktree instead
+
+$ bin/fm-test-run.sh --check-coverage
+exit 0
+FM_TEST_COVERAGE ok total=498 parallel=30 parallel_max_ms=2293416 parallel_imbalance_ms=2115 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=202 family_parallel_shards=8 family_parallel_jobs=3 serial=247 serial_shards=19 serial_unhinted=4 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+
+$ bin/fm-test-run.sh --help
+exit 0
+fm-test-run.sh - single owner of Firstmate's behavior-test runner, lane
+composition for portable CI shards, local --jobs for proven-concurrent work,
+timing markers, and the complete-regression coverage guard.
+
+Selection modes (exactly one of: --all, --family, --changed, --lane,
+--proven-isolated, or script paths):
+  fm-test-run.sh --all
+  fm-test-run.sh --family <name>
+  fm-test-run.sh --changed [--base <git-ref>]
+  fm-test-run.sh --lane portable-parallel-<k>|portable-serial
+  fm-test-run.sh --lane portable-serial-<k>of<n>   (one CI serial shard)
+  fm-test-run.sh --lane portable-family-parallel[-<k>of<n>]   (concurrent-safe families)
+  fm-test-run.sh --lane real-herdr-gated[-<k>of<n>]   (real-Herdr family)
+  fm-test-run.sh --proven-isolated
+  fm-test-run.sh tests/<name>.test.sh [more scripts...]
+
+Inspection (no execution):
+  fm-test-run.sh --list --all
+  fm-test-run.sh --list --family <name>
+  fm-test-run.sh --list --lane portable-parallel-1
+  fm-test-run.sh --list-scheduled --family <name>
+  fm-test-run.sh --list-scheduled --lane portable-parallel-1
+  fm-test-run.sh --list-families
+  fm-test-run.sh --list-concurrent-safe-families
+  fm-test-run.sh --concurrent-safe-family-jobs-max <name>
+  fm-test-run.sh --list-lanes
+  fm-test-run.sh --check-coverage
+
+Aggregation (no suite execution):
+  fm-test-run.sh --aggregate-json <out.json> <lane.json> [more lane.json...]
+

@@ -1,0 +1,53 @@
+ci-gate needs == every other job: true
+as expected gate=pass green PR 
+as expected gate=pass green push (pr-plan skipped) 
+as expected gate=FAIL test-coverage=failure ::error::test-coverage finished failure | ::error::test-coverage must succeed
+as expected gate=FAIL test-coverage=cancelled ::error::test-coverage finished cancelled | ::error::test-coverage must succeed
+as expected gate=FAIL test-coverage=skipped ::error::test-coverage must succeed
+as expected gate=FAIL test-coverage=missing ::error::test-coverage must succeed
+as expected gate=FAIL invariants=failure ::error::invariants finished failure | ::error::invariants must succeed
+as expected gate=FAIL invariants=cancelled ::error::invariants finished cancelled | ::error::invariants must succeed
+as expected gate=FAIL invariants=skipped ::error::invariants must succeed
+as expected gate=FAIL invariants=missing ::error::invariants must succeed
+as expected gate=FAIL lint=failure ::error::lint finished failure | ::error::lint must succeed
+as expected gate=FAIL lint=cancelled ::error::lint finished cancelled | ::error::lint must succeed
+as expected gate=FAIL lint=skipped ::error::lint must succeed
+as expected gate=FAIL lint=missing ::error::lint must succeed
+as expected gate=FAIL tests-portable-parallel-1=failure ::error::tests-portable-parallel-1 finished failure | ::error::tests-portable-parallel-1 must succeed
+as expected gate=FAIL tests-portable-parallel-1=cancelled ::error::tests-portable-parallel-1 finished cancelled | ::error::tests-portable-parallel-1 must succeed
+as expected gate=FAIL tests-portable-parallel-1=skipped ::error::tests-portable-parallel-1 must succeed
+as expected gate=FAIL tests-portable-parallel-1=missing ::error::tests-portable-parallel-1 must succeed
+as expected gate=FAIL tests-portable-parallel-2=failure ::error::tests-portable-parallel-2 finished failure | ::error::tests-portable-parallel-2 must succeed
+as expected gate=FAIL tests-portable-parallel-2=cancelled ::error::tests-portable-parallel-2 finished cancelled | ::error::tests-portable-parallel-2 must succeed
+as expected gate=FAIL tests-portable-parallel-2=skipped ::error::tests-portable-parallel-2 must succeed
+as expected gate=FAIL tests-portable-parallel-2=missing ::error::tests-portable-parallel-2 must succeed
+as expected gate=FAIL tests-portable-parallel-3=failure ::error::tests-portable-parallel-3 finished failure | ::error::tests-portable-parallel-3 must succeed
+as expected gate=FAIL tests-portable-parallel-3=cancelled ::error::tests-portable-parallel-3 finished cancelled | ::error::tests-portable-parallel-3 must succeed
+as expected gate=FAIL tests-portable-parallel-3=skipped ::error::tests-portable-parallel-3 must succeed
+as expected gate=FAIL tests-portable-parallel-3=missing ::error::tests-portable-parallel-3 must succeed
+as expected gate=FAIL tests-portable-family-parallel=failure ::error::tests-portable-family-parallel finished failure | ::error::tests-portable-family-parallel must succeed
+as expected gate=FAIL tests-portable-family-parallel=cancelled ::error::tests-portable-family-parallel finished cancelled | ::error::tests-portable-family-parallel must succeed
+as expected gate=FAIL tests-portable-family-parallel=skipped ::error::tests-portable-family-parallel must succeed
+as expected gate=FAIL tests-portable-family-parallel=missing ::error::tests-portable-family-parallel must succeed
+as expected gate=FAIL tests-portable-serial=failure ::error::tests-portable-serial finished failure | ::error::tests-portable-serial must succeed
+as expected gate=FAIL tests-portable-serial=cancelled ::error::tests-portable-serial finished cancelled | ::error::tests-portable-serial must succeed
+as expected gate=FAIL tests-portable-serial=skipped ::error::tests-portable-serial must succeed
+as expected gate=FAIL tests-portable-serial=missing ::error::tests-portable-serial must succeed
+as expected gate=FAIL pr-plan=failure ::error::pr-plan finished failure
+as expected gate=FAIL pr-plan=cancelled ::error::pr-plan finished cancelled
+as expected gate=FAIL cpu-pass-concurrency=failure ::error::cpu-pass-concurrency finished failure
+as expected gate=FAIL cpu-pass-concurrency=cancelled ::error::cpu-pass-concurrency finished cancelled
+as expected gate=FAIL tests-herdr=failure ::error::tests-herdr finished failure
+as expected gate=FAIL tests-herdr=cancelled ::error::tests-herdr finished cancelled
+as expected gate=FAIL tests-timing-aggregate=failure ::error::tests-timing-aggregate finished failure
+as expected gate=FAIL tests-timing-aggregate=cancelled ::error::tests-timing-aggregate finished cancelled
+as expected gate=FAIL macos-stock-bash=failure ::error::macos-stock-bash finished failure
+as expected gate=FAIL macos-stock-bash=cancelled ::error::macos-stock-bash finished cancelled
+as expected gate=pass cpu-pass-concurrency=skipped (ratified trunk tolerance) 
+as expected gate=pass tests-herdr=skipped (ratified trunk tolerance) 
+as expected gate=pass tests-timing-aggregate=skipped (ratified trunk tolerance) 
+as expected gate=pass macos-stock-bash=skipped (ratified trunk tolerance) 
+as expected gate=FAIL pr-plan failed, dependants skipped ::error::pr-plan finished failure | ::error::lint must succeed
+former fast path (only PR-changed lanes green, full lanes skipped): base gate=pass
+as expected gate=FAIL former fast path on target ::error::lint must succeed | ::error::tests-portable-parallel-1 must succeed
+unexpected outcomes: 0

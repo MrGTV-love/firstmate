@@ -1,0 +1,7 @@
+trunk run https://github.com/MrGTV-love/firstmate/actions/runs/47449433150 head=da5e3b8462fdb1602261a7c50beeddf212d330a1
+trunk listed=45 ran=43 skipped=["Behavior tests (PR changed)", "Lint (PR changed)"]
+base workflow expands to 45 jobs (skipped matrix-less lanes included)
+target workflow expands to 43 jobs
+in trunk-ran but not target: []
+in target but not trunk-ran: []
+removed vs base: ["Lint (PR changed)", "Behavior tests (PR changed)"]; added: []

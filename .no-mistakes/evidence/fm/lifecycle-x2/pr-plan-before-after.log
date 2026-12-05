@@ -1,0 +1,20 @@
+=== pr-plan run steps from 5d3e55401 on a merge adding fixture-unmapped-area/notes.txt
+--- step "Record tested merge tree": exit 0
+
+--- step "Compute PR gate scope": exit 2
+fm-test-run: no changed-test mapping for source path: fixture-unmapped-area/notes.txt
+tested-tree record fm-tested-tree:
+c81d7541f6a6e34524027f33fdc64b77e70e42be 511bd4342423e2e2ae8032abff806465608fa698
+GITHUB_OUTPUT:
+tree=c81d7541f6a6e34524027f33fdc64b77e70e42be
+base=511bd4342423e2e2ae8032abff806465608fa698
+git HEAD^{tree}=c81d7541f6a6e34524027f33fdc64b77e70e42be HEAD^1=511bd4342423e2e2ae8032abff806465608fa698
+=== pr-plan run steps from 69399b18d on a merge adding fixture-unmapped-area/notes.txt
+--- step "Record tested merge tree": exit 0
+
+tested-tree record fm-tested-tree:
+3cdefa2f3c577ff130eb597c27fdc99a6cbacc5b 551967d07c8668309585e3904290972c4ac5f554
+GITHUB_OUTPUT:
+tree=3cdefa2f3c577ff130eb597c27fdc99a6cbacc5b
+base=551967d07c8668309585e3904290972c4ac5f554
+git HEAD^{tree}=3cdefa2f3c577ff130eb597c27fdc99a6cbacc5b HEAD^1=551967d07c8668309585e3904290972c4ac5f554
