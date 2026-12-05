@@ -1,0 +1,2 @@
+ok - actual spawn reads memory before dispatch, leaves pressure-deferred work queued, and admits it after pressure recovers
+ok - healthy fixture memory admits a spawn into a free declared place inside the private temp root, and never lifts the cap

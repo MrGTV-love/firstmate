@@ -1,0 +1,22 @@
+
+## fresh spawn at pressure level 2 (simulated level; real census and real probe reading)
+$ bin/fm-spawn.sh labtask <project> --mode no-mistakes --yolo off
+before: metas=0 launch_brief=no worktrees=1 queued=1 lab_tmux=0
+deferred: host memory admission refused new task labtask (exit 75): native memory pressure level 2 (2 or higher defers); largest physical footprints: com.apple.Virtua PID 2323 48.0 GiB, WindowServer PID 396 1.1 GiB (probe 2026-12-05T20:42:19.290422+00:00), wezterm-gui PID 17474 0.6 GiB; no worker was launched and its backlog item stays queued; inspect state/memory-readings.jsonl
+exit=75
+after:  metas=0 launch_brief=no worktrees=1 queued=1 lab_tmux=0
+{"source":"admit","pressure_level":2,"admission":"defer"}
+
+## stand-in guard that exits 75 printing nothing
+$ bin/fm-spawn.sh labtask <project> --mode no-mistakes --yolo off
+before: metas=0 launch_brief=no worktrees=1 queued=1 lab_tmux=0
+deferred: host memory admission refused new task labtask (exit 75); no worker was launched and its backlog item stays queued; inspect state/memory-readings.jsonl
+exit=75
+after:  metas=0 launch_brief=no worktrees=1 queued=1 lab_tmux=0
+
+## stand-in guard that exits 75 printing non-JSON
+$ bin/fm-spawn.sh labtask <project> --mode no-mistakes --yolo off
+before: metas=0 launch_brief=no worktrees=1 queued=1 lab_tmux=0
+deferred: host memory admission refused new task labtask (exit 75); no worker was launched and its backlog item stays queued; inspect state/memory-readings.jsonl
+exit=75
+after:  metas=0 launch_brief=no worktrees=1 queued=1 lab_tmux=0

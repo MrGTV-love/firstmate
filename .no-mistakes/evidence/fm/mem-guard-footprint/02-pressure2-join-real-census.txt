@@ -1,0 +1,39 @@
+Simulated input: only the pressure level (2). Census, start_us and the probe reading joined from are this host's real ones.
+probe checked_at=2026-12-05T20:42:19.290422+00:00
+
+## full real census, pressure 2
+[exit=75]
+defer
+native memory pressure level 2 (2 or higher defers); largest physical footprints: com.apple.Virtua PID 2323 48.0 GiB, shellcheck PID 81000 7.8 GiB, shellcheck PID 88369 5.3 GiB
+
+## real subset (WindowServer, fseventsd, launchd, wezterm-gui) so a root-only-readable daemon ranks in the top three
+{"comm":"wezterm-gui","pid":17474,"start_us":1796492156663200,"footprint_bytes":641715152}
+{"comm":"WindowServer","pid":396,"start_us":1796491789244576,"footprint_bytes":null}
+{"comm":"fseventsd","pid":327,"start_us":1796491788647119,"footprint_bytes":null}
+{"comm":"launchd","pid":1,"start_us":1796491759262785,"footprint_bytes":null}
+[exit=75]
+defer
+native memory pressure level 2 (2 or higher defers); largest physical footprints: WindowServer PID 396 1.1 GiB (probe 2026-12-05T20:42:19.290422+00:00), wezterm-gui PID 17474 0.6 GiB
+
+## adversarial: same pid 396, start_us off by 1 microsecond (reused pid)
+[exit=75]
+defer
+native memory pressure level 2 (2 or higher defers); largest physical footprints: wezterm-gui PID 17474 0.6 GiB
+
+## adversarial: 300 large non-probe rows appended after the probe
+history bytes:  1834977
+[exit=75]
+defer
+native memory pressure level 2 (2 or higher defers); largest physical footprints: WindowServer PID 396 1.1 GiB (probe 2026-12-05T20:42:19.290422+00:00), wezterm-gui PID 17474 0.6 GiB
+
+## local secondmate home of this root (no probe rows of its own)
+
+[exit=75]
+defer
+native memory pressure level 2 (2 or higher defers); largest physical footprints: WindowServer PID 396 1.1 GiB (probe 2026-12-05T20:42:19.290422+00:00), wezterm-gui PID 17474 0.6 GiB
+probe rows in mate's own log: 0
+
+## no probe history at all: unreadable rows stay unnamed, still deferred
+[exit=75]
+defer
+native memory pressure level 2 (2 or higher defers); largest physical footprints: wezterm-gui PID 17474 0.6 GiB

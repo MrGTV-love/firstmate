@@ -1,0 +1,36 @@
+$ FM_HOME=<disposable> bin/fm-mem-guard.sh probe   (real host: real libproc, real setuid top, nothing simulated)
+exit=0
+real 1.99
+user 0.36
+sys 0.96
+{"pressure_level":1,"admission":"admit","errors":[],"footprint_error":null,"fixture":null}
+top_footprints (rss_source=ps = another user, libproc denied, so footprint came from top):
+com.apple.Virtua	2323	1796491833545942	47.97	42.66	task
+shellcheck	81000	1796503314648239	5.66	5.67	task
+com.apple.Virtua	17332	1796492149078648	4.75	3.45	task
+shellcheck	88369	1796503318775115	3.38	3.39	task
+shellcheck	98292	1796503324978294	3.18	3.2	task
+shellcheck	6751	1796503329012176	2.28	2.29	task
+WindowServer	396	1796491789244576	1.11	0.14	ps
+git	43275	1796503052350553	1.09	1.09	task
+shellcheck	16968	1796503335871682	0.66	0.67	task
+wezterm-gui	17474	1796492156663200	0.6	0.31	task
+
+$ bin/fm-mem-guard.sh admit   (same moment; admission must not run top)
+exit=0
+real 0.48
+user 0.13
+sys 0.12
+{"pressure_level":1,"admission":"admit","reasons":[],"footprint_error":null}
+another-user rows with a footprint in admit top_footprints: 0
+
+## real census coverage
+rows=1004 footprint_known=799 footprint_null=205
+{"comm":"WindowServer","pid":396,"start_us":1796491789244576,"rss_bytes":152174592,"rss_source":"ps","footprint_bytes":null}
+{"comm":"fseventsd","pid":327,"start_us":1796491788647119,"rss_bytes":13582336,"rss_source":"ps","footprint_bytes":null}
+{"comm":"launchd","pid":1,"start_us":1796491759262785,"rss_bytes":22757376,"rss_source":"ps","footprint_bytes":null}
+
+## independent check: top for the root daemons
+396    1132M WindowServer    
+327    5616K fseventsd       
+1      26M   launchd         

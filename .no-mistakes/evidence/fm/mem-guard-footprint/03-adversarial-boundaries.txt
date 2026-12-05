@@ -1,0 +1,31 @@
+## real probe with /usr/bin/top execution denied (sandbox-exec); all other facts real, no fixture
+exit=0
+{"pressure_level":1,"admission":"admit","errors":[],"footprint_error":"top: [Errno 1] Operation not permitted: '/usr/bin/top'","top_n":10,"other_user_rows":0}
+
+## control: same identities on recheck (top output simulated: 396=40G, 327=31G)
+recheck:1: no matches found: <tmp>/rc/state/*.jsonl
+exit=0
+{"admission":"defer","errors":[],"footprint_error":null,"other_user_footprints":[{"comm":"WindowServer","pid":396,"GiB":40},{"comm":"fseventsd","pid":327,"GiB":31}]}
+
+## pid 396 reused between top and the recheck (start_us changed)
+exit=0
+{"admission":"defer","errors":[],"footprint_error":null,"other_user_footprints":[{"comm":"fseventsd","pid":327,"GiB":31}]}
+
+## identity recheck returns garbage
+exit=0
+{"admission":"defer","errors":[],"footprint_error":"identity recheck: Expecting value: line 1 column 1 (char 0)","other_user_footprints":[]}
+
+## older census rows without footprint_bytes
+level2 exit=75
+{"admission":"defer","errors":[],"reasons":["native memory pressure level 2 (2 or higher defers)"]}
+level1 exit=0
+{"admission":"admit","errors":[],"reasons":[]}
+
+## malformed footprint_bytes fails closed
+footprint_bytes="large" -> exit=75 {"admission":"defer","errors":["processes: invalid process census"]}
+footprint_bytes=-1 -> exit=75 {"admission":"defer","errors":["processes: invalid process census"]}
+footprint_bytes=1.5 -> exit=75 {"admission":"defer","errors":["processes: invalid process census"]}
+footprint_bytes=true -> exit=75 {"admission":"defer","errors":["processes: invalid process census"]}
+
+## 120 GiB footprints at pressure 1 never change admission
+exit=0 {"admission":"admit","reasons":[],"alarms":[],"largest_GiB":120}
