@@ -36,11 +36,6 @@
 # makes no forge read the merge's own live reads would duplicate.
 # The recorded pr= also frees the task's place in a declared project capacity
 # (bin/fm-project-capacity-lib.sh).
-# The pr= binding is published under the home's state/.firstmate-landing.lock,
-# which bin/fm-pr-merge.sh holds from a taskless landing's last binding read
-# through its forge call, so a registration waits for that merge to finish.
-# The lock precedes the control and metadata locks, as in a merge; a merge-time
-# re-record does not take it, because its merge already holds it when needed.
 # Usage: fm-pr-check.sh <task-id> <pr-url>
 set -eu
 
@@ -93,7 +88,6 @@ PR_POLL_PUBLISH_LOCK=
 PR_POLL_PUBLISH_LOCK_HELD=0
 CONTROL_LOCK=
 CONTROL_LOCK_HELD=0
-LANDING_LOCK=
 pr_check_cleanup() {
   if [ -n "$BASELINE_BACKUP" ] && [ -d "$BASELINE_BACKUP" ] \
     && declare -F restore_baselines >/dev/null; then
@@ -118,7 +112,6 @@ pr_check_cleanup() {
     fm_lock_release "$META_LOCK" || true
     META_LOCK_HELD=0
   fi
-  [ -z "$LANDING_LOCK" ] || fm_lock_release "$LANDING_LOCK" || true
 }
 trap pr_check_cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -281,9 +274,7 @@ fm_pr_poll_prepare "$STATE" "$ID" "$PROVIDER" "$URL" "$HOST" "$PROJECT_PATH" "$N
 # control lock the watcher holds while it reads and dedupes, and before the
 # metadata is rewritten: a stalled or failed read fails registration with the
 # task metadata and the previously published poll unchanged. Lock order is
-# landing -> control -> meta -> publish, so the control lock is released after
-# the read and taken again behind the landing lock, which no forge read holds.
-# A merge-time re-record neither takes the control lock
+# control -> meta -> publish. A merge-time re-record neither takes the lock
 # (bin/fm-pr-merge.sh already holds it) nor reads or rewrites the baseline: it
 # records before any forge call, and the marker it leaves is keyed to the PR
 # identity, so it can only ever match the PR it was written for.
@@ -321,16 +312,6 @@ EOF
   if [ "$BASELINE_TRAIN_UNKNOWN" = 1 ]; then
     echo "error: merge-train baseline read was inconclusive" >&2
     exit 1
-  fi
-  fm_lock_release "$CONTROL_LOCK" || exit 1
-  CONTROL_LOCK_HELD=0
-fi
-if [ "${FM_PR_CHECK_MERGE:-}" != 1 ]; then
-  fm_lock_acquire_wait "$STATE/.firstmate-landing.lock" || { echo "error: refusing PR registration without the landing lock" >&2; exit 1; }
-  LANDING_LOCK="$STATE/.firstmate-landing.lock"
-  if [ -n "$CONTROL_LOCK" ]; then
-    fm_lock_acquire_wait "$CONTROL_LOCK" || exit 1
-    CONTROL_LOCK_HELD=1
   fi
 fi
 
@@ -440,10 +421,6 @@ META_LOCK_HELD=0
 if [ "$CONTROL_LOCK_HELD" = 1 ]; then
   fm_lock_release "$CONTROL_LOCK" || { [ -z "${BASELINE_BACKUP:-}" ] || baseline_failure; exit 1; }
   CONTROL_LOCK_HELD=0
-fi
-if [ -n "$LANDING_LOCK" ]; then
-  fm_lock_release "$LANDING_LOCK" || { [ -z "${BASELINE_BACKUP:-}" ] || baseline_failure; exit 1; }
-  LANDING_LOCK=
 fi
 if [ -n "${BASELINE_BACKUP:-}" ]; then
   OBSOLETE_BASELINE_BACKUP=$BASELINE_BACKUP

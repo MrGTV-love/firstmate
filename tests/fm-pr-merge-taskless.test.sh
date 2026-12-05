@@ -286,37 +286,6 @@ SH
   pass 'a binding published after selection refuses before the forge merge call'
 }
 
-# A real registration started inside the forge merge call, after the last
-# binding read, publishes only once the merge has released the landing lock.
-test_taskless_landing_holds_a_registration_until_the_merge_ends() {
-  local case_dir main rc=0
-  case_dir=$(taskless_landing_case taskless-registration)
-  main="$case_dir/wt"
-  taskless_proof "$case_dir" "$(cat "$case_dir/github-head")"
-  main_landing_task "$main" task-x2
-  cat > "$case_dir/register" <<SH
-#!/usr/bin/env bash
-( rc=0; "$ROOT/bin/fm-pr-check.sh" task-x2 "$TASKLESS_URL" > "$case_dir/register.out" 2>&1 || rc=\$?
-  echo "\$rc" > "$case_dir/register.rc" ) < /dev/null > /dev/null 2>&1 &
-for _ in \$(seq 600); do
-  [ -e "$case_dir/register.rc" ] && break
-  grep -qsF "$main/state/.firstmate-landing.lock" "$main/state"/.lock-monitor.wait.* && break
-  sleep 0.1
-done
-cp "$main/state/task-x2.meta" "$case_dir/meta-during-merge"
-SH
-  chmod +x "$case_dir/register"
-  FM_TEST_AWAY_MUTATE_AT_MERGE="$case_dir/register" run_taskless "$case_dir" || rc=$?
-  expect_code 0 "$rc" "the taskless landing proceeds: $(cat "$case_dir/stderr")"
-  assert_no_grep "pr=$TASKLESS_URL" "$case_dir/meta-during-merge" \
-    'no task binds the PR while its taskless merge call runs'
-  fm_test_wait_until --progress-file "$case_dir/register.out" -- test -s "$case_dir/register.rc" \
-    || fail "the registration never finished: $(cat "$case_dir/register.out")"
-  expect_code 0 "$(cat "$case_dir/register.rc")" "the registration follows the merge: $(cat "$case_dir/register.out")"
-  assert_grep "pr=$TASKLESS_URL" "$main/state/task-x2.meta" 'the waiting registration publishes afterwards'
-  pass 'a registration during a taskless merge call waits until the merge ends'
-}
-
 test_taskless_landing_refuses_an_unreadable_task_record() {
   local case_dir main rc=0
   case_dir=$(taskless_landing_case taskless-unreadable)
@@ -446,7 +415,6 @@ test_taskless_landing_refuses_an_asynchronous_merge
 test_taskless_landing_refuses_a_pr_bound_to_a_task
 test_taskless_landing_takes_its_id_from_the_pr
 test_taskless_landing_refuses_a_binding_published_before_the_merge_call
-test_taskless_landing_holds_a_registration_until_the_merge_ends
 test_taskless_landing_refuses_an_unreadable_task_record
 test_taskless_unrecorded_outcome_exits_nonzero
 test_taskless_queued_readback_exits_nonzero

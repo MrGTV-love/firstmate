@@ -53,8 +53,7 @@
 # other forge, home or repository refuses with the unchanged missing-metadata error.
 # A PR that a task record in this home binds as its pr= is that task's, never
 # taskless, and is refused by name, at selection and again under the landing lock
-# immediately before the merge call; bin/fm-pr-check.sh publishes pr= under the
-# same lock, so no binding can land between that read and the forge call.
+# immediately before the merge call.
 # A task record that cannot be read also refuses the taskless landing.
 # Tested-tree verification takes local objects from this code root.
 # A merge command that fails on a PR then read back merged records the outcome
