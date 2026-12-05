@@ -1,0 +1,38 @@
+first arm: watcher: started pid=25169 (beacon fresh)
+forced stall: SIGSTOP real watcher pid=25169 at beacon age 1s
+== just stalled (beacon age 1s, FM_POLL=300)
+  pull warning : other: WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end     : exit 0 (allows)
+  inbox ready  : healthy:supervised
+  watchdog     : exit 0 watchdog: healthy
+  second arm   : watcher: attached pid=25169 (beacon 4s)
+  second watch : watcher: already running pid 25169
+== stalled past the old flat 300s (beacon age 328s, FM_POLL=300)
+  pull warning : ALARM [beacon (last beat: 328s ago, grace 300s)]
+  turn-end     : exit 2 (BLOCKS)
+  inbox ready  : down:stale-beacon
+  watchdog     : exit 0 watchdog: healthy
+  second arm   : watcher: attached pid=25169 (stale beacon 330s)
+  second watch : watcher: already running pid 25169
+== stalled past the poll-derived 360s grace (beacon age 367s, FM_POLL=300)
+  pull warning : other: WARNING: watcher still down (same stale episode; last beat: 367s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end     : exit 2 (BLOCKS)
+  inbox ready  : down:stale-beacon
+  watchdog     : exit 0 watchdog: healthy
+  second arm   : watcher: attached pid=25169 (stale beacon 369s)
+  second watch : watcher: already running pid 25169
+== FM_GUARD_GRACE override
+  FM_GUARD_GRACE=600 turn-end: exit 0 (allows)  pull warning: other: WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+== owner killed, beacon fresh (age 0s)
+  pull warning : ALARM [last beat: 0s ago)]
+  turn-end     : exit 2 (BLOCKS)
+  inbox ready  : unknown:no-watcher
+  watchdog     : exit 1 watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+== owner killed, beacon age 330s
+  pull warning : ALARM [beacon (last beat: 330s ago, grace 300s)]
+  turn-end     : exit 2 (BLOCKS)
+  inbox ready  : down:stale-beacon
+  watchdog     : exit 1 watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+/tmp/fmd2.sAueso/stall.sh: line 31: 24395 Terminated: 15          bash -c 'exec -a claude /bin/sleep 900' > /dev/null 2>&1
+teardown exit 0

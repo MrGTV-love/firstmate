@@ -1,0 +1,12 @@
+tgt: watcher: started pid=38285 (beacon fresh)
+base: watcher: started pid=45817 (beacon fresh)
+target: n=60 median=194.3ms p90=345.2ms min=108.7ms exit_codes=[0]
+trunk : n=60 median=227.6ms p90=406.6ms min=129.4ms exit_codes=[0]
+== grace override / malformed grace against the live target watcher
+beacon 250s FM_GUARD_GRACE='' turn-end exit 0
+beacon 250s FM_GUARD_GRACE='200' turn-end exit 2
+beacon 250s FM_GUARD_GRACE='abc' turn-end exit 2
+watcher: stopped pid=38285
+teardown tgt 0
+watcher: stopped pid=45817
+teardown base 0

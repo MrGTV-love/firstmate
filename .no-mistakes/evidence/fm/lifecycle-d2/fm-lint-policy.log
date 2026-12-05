@@ -1,0 +1,1 @@
+ok - fm-lint.sh rejects supervision grace literals and beacon-age reads outside their owner

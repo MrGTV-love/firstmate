@@ -1,0 +1,29 @@
+daemon pid=18526 one-shot watcher pid=19184 FM_POLL=300
+watcher exited; watch lock pid file: (unheld); daemon alive: yes; .afk present; beacon age 5s
+== A. between cycles: live daemon, unheld lock, fresh beacon
+  pull warning : other: WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end     : exit 0 (allows)
+  inbox ready  : unknown:no-watcher
+  watchdog     : exit 1 watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+== B. live daemon, beacon 330s (inside 360s grace)
+  pull warning : other: WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end     : exit 0 (allows)
+  inbox ready  : down:stale-beacon
+  watchdog     : exit 1 watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+== C. live daemon, beacon 365s (past 360s grace)
+  pull warning : ALARM [beacon (last beat: 365s ago, grace 300s)]
+  turn-end     : exit 2 (BLOCKS)
+  inbox ready  : down:stale-beacon
+  watchdog     : exit 1 watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+== D. away flag removed, fresh beacon
+  pull warning : ALARM [last beat: 2s ago)]
+  turn-end     : exit 2 (BLOCKS)
+  inbox ready  : unknown:no-watcher
+  watchdog     : exit 1 watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+== E. daemon killed, .afk left behind, fresh beacon
+  pull warning : other: WARNING: watcher still down (same stale episode; last beat: 2s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end     : exit 2 (BLOCKS)
+  inbox ready  : unknown:no-watcher
+  watchdog     : exit 1 watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+teardown exit 0

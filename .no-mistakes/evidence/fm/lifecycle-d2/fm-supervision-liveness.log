@@ -1,0 +1,5 @@
+ok - the away daemon between watcher cycles is supervision for the guards, inbox readiness and the watchdog
+ok - away mode still alarms for a dead daemon, a stale beacon, away mode off and a beacon past the poll grace
+ok - with FM_POLL=300 the guards, inbox readiness, the arm and the watcher agree a holder at 330s is running
+ok - a long-poll home still alarms for a dead holder, a beacon past its grace, and FM_POLL=240 at 330s
+ok - a new owner is one table row
