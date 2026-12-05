@@ -739,11 +739,11 @@ EOF
 # them. A wall-clock bound would race the sweep to its record, and on a loaded
 # host the bound wins before the sweep has recorded anything. So the bound here
 # expires on an event instead: a stand-in timeout, first on the stage's PATH,
-# runs the sweep in a group of its own and, once the sweep has recorded, stops it
-# exactly as an expiring GNU timeout does (TERM to that group, exit 124). The
-# stand-in waits for that record by outcome, so a sweep that stalls before it
-# fails the wait, is stopped the same way, and fails the test instead of
-# hanging it.
+# holds the sweep in a group of its own (fm_test_hold in tests/lib.sh) and, once
+# the sweep has recorded, stops it as an expiring GNU timeout does: TERM to that
+# group, KILL after the -k grace, exit 124. The stand-in waits for that record
+# by outcome, so a sweep that stalls before it fails the wait, is stopped the
+# same way, and fails the test instead of hanging it.
 test_a_bounded_run_still_publishes_the_timings_it_managed_to_record() {
   local rec home root log report_out
   rec=$(new_world timings-partial)
@@ -753,23 +753,23 @@ EOF
   printf '%s\n' $$ > "$home/state/.lock"
   cat > "$root/bin/timeout" <<'SH'
 #!/usr/bin/env bash
-[ "$1" != -k ] || shift 2
-shift
-perl -e 'setpgrp(0, 0); exec @ARGV' -- "$@" &
-child=$!
-fm_test_record_process "$FM_FAKE_TIMING_RECORDED.sweep" "$child" || { wait "$child"; exit; }
-fm_test_wait_until --while-alive "$child" -- test -e "$FM_FAKE_TIMING_RECORDED"
-if fm_test_signal_owned TERM "$FM_FAKE_TIMING_RECORDED.sweep" "$1" group; then
-  wait "$child"
-  exit 124
+grace=1
+if [ "$1" = -k ]; then
+  grace=${2%s}
+  shift 2
 fi
-wait "$child"
+case "$grace" in ''|*[!0-9]*) grace=1 ;; esac
+shift
+FM_TEST_HOLD_GRACE=$grace fm_test_hold "$FM_FAKE_TIMING_RECORDED.sweep" "$@" || exit 125
+fm_test_wait_until --while-alive "$FM_TEST_HOLD_PID" -- test -e "$FM_FAKE_TIMING_RECORDED"
+fm_test_hold_stop "$FM_FAKE_TIMING_RECORDED.sweep" && exit 124
+exit "$FM_TEST_HOLD_STATUS"
 SH
   chmod +x "$root/bin/timeout"
 
   (
     export ROOT FM_TEST_TMPDIR
-    export -f fm_test_wait_until fm_test_process_alive fm_test_signal_owned
+    export -f fm_test_wait_until fm_test_hold fm_test_hold_signal fm_test_hold_stop
     FM_STARTUP_NETWORK_TIMEOUT=1 FM_SESSION_START_TIMEOUT=2 FM_FAKE_TIMING_RECORDED="$home/timing-recorded" \
       FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=20 \
       FM_FAKE_TIMING_PHASE=secondmate-liveness FM_FAKE_TIMING_DETAIL='mate-a@host-one' \

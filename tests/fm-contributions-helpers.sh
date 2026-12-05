@@ -67,53 +67,47 @@ registered_checks() {
 # is bounded by the watcher's own completed poll cycles instead of a checkpoint
 # deadline that a loaded host spends before the first sweep ends. The caller
 # exports the poll counter first: fm_test_export_sleep_counter event_wait_or_sleep.
-# The launcher records the watcher's birth identity before it execs, so only
-# that watcher is ever signalled.
-CONTRIB_WATCHER_LAUNCHER=
-CONTRIB_WATCHER_PID=
-CONTRIB_WATCHER_RECORD=
+# The watcher is held (fm_test_hold in tests/lib.sh), so only its holder ever
+# signals it, and CONTRIB_WATCHER_HOLDER, alive exactly as long as the watcher,
+# bounds the suite's waits.
+CONTRIB_WATCHER_DIR=
+CONTRIB_WATCHER_HOLDER=
 CONTRIB_WATCHER_POLLS=
 CONTRIB_WATCHER_STATUS=
 start_contribution_watcher() {  # <home> <out> [env...]
   local home=$1 out=$2
   shift 2
   CONTRIB_WATCHER_POLLS="$out.polls"
-  CONTRIB_WATCHER_RECORD="$out.pid"
+  CONTRIB_WATCHER_DIR="$out.held"
   fm_test_track_watcher_state "$home/state"
-  # shellcheck disable=SC2016 # The launcher shell expands its own arguments.
-  with_home "$home" env FM_WATCH_FOREGROUND_CHECKPOINT=1 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=0 \
-    FM_HEARTBEAT=999999 FM_TEST_SLEEP_COUNT="$CONTRIB_WATCHER_POLLS" "$@" \
-    bash -c 'fm_test_record_process "$1.tmp" && mv -f "$1.tmp" "$1" && exec "$2"' \
-    _ "$CONTRIB_WATCHER_RECORD" "$ROOT/bin/fm-watch.sh" > "$out" 2> "$out.err" &
-  CONTRIB_WATCHER_LAUNCHER=$!
-  fm_test_wait_until --while-alive "$CONTRIB_WATCHER_LAUNCHER" -- test -s "$CONTRIB_WATCHER_RECORD" || return 1
-  # shellcheck disable=SC2034 # The suite bounds its waits by this watcher's life.
-  CONTRIB_WATCHER_PID=$(cut -f1 "$CONTRIB_WATCHER_RECORD")
+  with_home "$home" fm_test_hold "$CONTRIB_WATCHER_DIR" env FM_WATCH_FOREGROUND_CHECKPOINT=1 FM_POLL=1 \
+    FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=0 FM_HEARTBEAT=999999 FM_TEST_SLEEP_COUNT="$CONTRIB_WATCHER_POLLS" "$@" \
+    "$ROOT/bin/fm-watch.sh" > "$out" 2> "$out.err" || return 1
+  # shellcheck disable=SC2034 # The suite bounds its waits by this holder's life.
+  CONTRIB_WATCHER_HOLDER=$FM_TEST_HOLD_PID
 }
 
 contribution_watcher_polled_twice() {
   [ "$(cat "$CONTRIB_WATCHER_POLLS" 2>/dev/null || echo 0)" -ge 2 ]
 }
 
-# The launcher job, whose exit status is the watcher's, has exited.
-contribution_launcher_gone() {
-  ! is_live_non_zombie "$CONTRIB_WATCHER_LAUNCHER"
-}
-
 # Wait, by outcome, for the watcher to exit and leave its exit status in
 # CONTRIB_WATCHER_STATUS; a watcher that hangs instead fails the wait.
 # shellcheck disable=SC2034 # The suite asserts CONTRIB_WATCHER_STATUS.
 await_contribution_watcher_exit() {
-  fm_test_wait_until --while-alive "$CONTRIB_WATCHER_LAUNCHER" -- contribution_launcher_gone || return 1
-  CONTRIB_WATCHER_STATUS=0
-  wait "$CONTRIB_WATCHER_LAUNCHER" || CONTRIB_WATCHER_STATUS=$?
+  fm_test_hold_wait "$CONTRIB_WATCHER_DIR" || return 1
+  CONTRIB_WATCHER_STATUS=$FM_TEST_HOLD_STATUS
 }
 
-# Stop the watcher with TERM while it is still the one this suite started, then
-# wait for its exit. Returns 1 when it had already exited before the stop.
+# Stop the watcher with TERM, then wait for its exit; one that outlives that
+# TERM is stopped by its holder. Returns 1 when it had already exited before
+# the stop or did not exit on the TERM.
 stop_contribution_watcher() {
   local live=1
-  fm_test_signal_owned TERM "$CONTRIB_WATCHER_RECORD" fm-watch.sh || live=0
-  await_contribution_watcher_exit || return 1
+  fm_test_hold_signal "$CONTRIB_WATCHER_DIR" TERM || live=0
+  if ! await_contribution_watcher_exit; then
+    fm_test_hold_stop "$CONTRIB_WATCHER_DIR" || true
+    return 1
+  fi
   [ "$live" -eq 1 ]
 }

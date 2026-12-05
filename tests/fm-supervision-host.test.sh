@@ -1324,12 +1324,13 @@ test_attended_latch_keeps_closes_on_main_and_records_recovery_off_main() {
 }
 
 test_away_wake_is_handled_on_the_engine_and_never_reaches_main() {
-  local home lock_pid session first second pid watcher
+  local home lock_pid session first second pid watcher host_job
   home=$(make_home away-handled away)
   echo hold-lease > "$home/stub-mode"
   # Dialog in the mirror that an away wake must neither carry nor mark read.
   printf '{"hook_event_name":"UserPromptSubmit","prompt_id":"p1","prompt":"keep the export worker on low effort"}' > "$home/mirror-seed.1"
   start_host "$home"
+  host_job=$!
   wait_until 150 watcher_live "$home" || fail "away: the host never started a watcher cycle: $(cat "$home/host.out")"
   append_status "$home" 'step one'
   wait_until 250 handled_at_least "$home" 1 || fail "away: the wake was not handled: $(cat "$home/host.out"; cat "$home/state/.supervision-host.log")"
@@ -1370,13 +1371,24 @@ test_away_wake_is_handled_on_the_engine_and_never_reaches_main() {
   assert_re '	handled	turn=[^	]*\.2	.* cost=0\.25 conversation_cost=0\.5 ' "$home/state/.supervision-host.log" \
     "a resumed turn must log its own cost, not the conversation's running total"
 
+  # A live holder of the queue lock cannot strand the stopped host's cleanup:
+  # its grant release gives up at its bound and leaves the owner record, now
+  # naming a dead host, as no live grant.
+  FM_STATE_OVERRIDE="$home/state" fm_test_hold "$home/queue-holder" bash -c '
+    . "$1"; fm_lock_try_acquire "$FM_WAKE_QUEUE_LOCK" || exit 1; : > "$2"; while :; do sleep 1; done
+  ' _ "$ROOT/bin/fm-wake-lib.sh" "$home/queue-held" || fail "the queue-lock holder did not start"
+  fm_test_wait_until --while-alive "$FM_TEST_HOLD_PID" -- test -e "$home/queue-held" || fail "the holder never took the queue lock"
   pid=$(awk -F '\t' '$1 == "host" { print $2 }' "$home/state/.supervision-host")
   watcher=$(cat "$home/state/.watch.lock/pid")
   kill -TERM "$pid"
-  wait_until 200 host_exited "$home" || fail "the host did not stop on TERM"
+  fm_test_wait_until --while-alive "$host_job" -- host_exited "$home" || fail "the host did not finish its cleanup after TERM"
   expect_code 143 "$(cat "$home/host.rc")" "a TERMed host must exit 143"
   wait_until 100 sh -c '! kill -0 "$1" 2>/dev/null' _ "$watcher" || fail "a stopped host left its watcher running"
   assert_absent "$home/state/.supervision-host" "a stopped host left its record"
+  [ "$(sed -n 2p "$home/state/.branch-eligible-owner")" = "$pid" ] || fail "the host released a grant whose lock it never took"
+  ! FM_HOME="$home" bash -c '. "$1"; fm_wake_branch_owner_matches "$2"' _ "$ROOT/bin/fm-wake-lib.sh" "$home/state/.branch-eligible-owner" \
+    || fail "a dead host's grant owner record still reads as live"
+  fm_test_hold_stop "$home/queue-holder" || fail "the queue-lock holder did not outlive the host's cleanup"
   pass "host: an away wake is handled on the engine through the branch contract and never reaches main"
 }
 

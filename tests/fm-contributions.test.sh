@@ -423,7 +423,7 @@ test_watcher_keeps_diagnostics_separate_from_contribution_wakes() {
   out="$home/watcher-diagnostics.out"
   fm_test_export_sleep_counter event_wait_or_sleep
   start_contribution_watcher "$home" "$out" || fail "the diagnostics watcher did not start: $(cat "$out.err")"
-  if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
+  if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_HOLDER" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
     -- grep -q '^check:' "$out"; then
     stop_contribution_watcher || true
     fail "watcher did not surface contribution diagnostics: $(cat "$out.err")"
@@ -472,7 +472,7 @@ test_watcher_surfaces_new_contribution_once() {
   fm_test_export_sleep_counter event_wait_or_sleep
   out="$home/watcher.out"
   start_contribution_watcher "$home" "$out" || fail "the contribution watcher did not start: $(cat "$out.err")"
-  if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
+  if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_HOLDER" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
     -- grep -Eq "$wake_line" "$out"; then
     stop_contribution_watcher || true
     fail "watcher did not surface the new contribution signal: $(cat "$out.err")"
@@ -485,7 +485,7 @@ test_watcher_surfaces_new_contribution_once() {
   [ "$rows" = 1 ] || fail "one contribution signal created $rows durable check wakes"
   start_contribution_watcher "$home" "$home/watcher-repeat.out" FM_WATCH_HANDLING_SUCCESSOR=1 \
     || fail "the repeat watcher did not start: $(cat "$home/watcher-repeat.out.err")"
-  if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
+  if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_HOLDER" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
     -- grep -Eq "$wake_line" "$home/watcher-repeat.out"; then
     stop_contribution_watcher || true
     fail "an undrained contribution signal did not ring again: $(cat "$home/watcher-repeat.out.err")"
@@ -498,7 +498,7 @@ test_watcher_surfaces_new_contribution_once() {
   # pass without a wake, and the watcher is still polling when TERM stops it.
   start_contribution_watcher "$home" "$home/watcher-drained.out" FM_WATCH_HANDLING_SUCCESSOR=1 \
     || fail "the drained watcher did not start: $(cat "$home/watcher-drained.out.err")"
-  if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
+  if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_HOLDER" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
     -- contribution_watcher_polled_twice; then
     stop_contribution_watcher || true
     fail "the drained watcher did not complete two poll cycles: $(cat "$home/watcher-drained.out.err")"
