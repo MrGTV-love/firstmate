@@ -1,0 +1,10 @@
+$ fm-review-record.py verify --pr <pr> --head <head> --task repair-x1 --base <base> --taskless
+{"ok":true,"basis":"independent-review","author_groups":{"ship":[{"model":"unknown","family":"unknown"}]},"error":null}
+[exit 0]
+$ fm-review-record.py verify --pr <pr> --head <head> --task repair-x1 --base <base> 
+{"ok":false,"basis":null,"author_groups":null,"error":{"kind":"unavailable","message":"cannot read task metadata <case>/wt/state/repair-x1.meta"}}
+[exit 1]
+(state/repair-x1.meta now exists)
+$ fm-review-record.py verify --pr <pr> --head <head> --task repair-x1 --base <base> --taskless
+{"ok":false,"basis":null,"author_groups":null,"error":{"kind":"invalid-input","message":"--taskless needs an id with no task record, and <case>/wt/state/repair-x1.meta exists; verify repair-x1 without --taskless"}}
+[exit 2]

@@ -1,0 +1,52 @@
+===== trunk f3a8ffd: proven repair PR, no task record =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+error: task metadata is unavailable
+[exit 1]
+forge merge calls: none
+state/: review-records.jsonl 
+
+===== target 3482116: same lab, fleet ledger enabled =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head a5793f3adf5b6667ba86f398308d7fcb4ec93969, which contains the current main tip ecaa741ba282de908147d209af7343e1f5a65c45
+review: PASS
+verified: https://github.com/example/firstmate/pull/9 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+[exit 0]
+forge merge calls: pr merge 9 --repo example/firstmate --match-head-commit a5793f3adf5b6667ba86f398308d7fcb4ec93969 --squash
+state/: .wake-queue .wake-queue.seq .watcher-down repair-x1.pr-poll-merge-notified review-records.jsonl 
+--- supervisor wake drain
+1796478210	1	check	merged-repair-x1-https://github.com/example/firstmate/pull/9	check: merge landed: repair-x1 https://github.com/example/firstmate/pull/9 taskless
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 47054.1796478210.RB3Tn9
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  Unread wake(s) queued, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs <case>/wt/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+--- guard events
+{"guard":"merge-single-owner","decision":"allow","rule":"single-owner","task":"repair-x1","cleared_by":"taskless"}
+{"guard":"merge-held-task","decision":"allow","rule":"captain-hold","task":"repair-x1","cleared_by":"retry"}
+{"guard":"merge-checks-green","decision":"allow","rule":"checks-green","task":"repair-x1","cleared_by":"retry"}
+{"guard":"merge-required-reported","decision":"allow","rule":"required-reported","task":"repair-x1","cleared_by":"retry"}
+{"guard":"merge-landing-tree-tested","decision":"allow","rule":"base-read","task":"repair-x1","cleared_by":"retry"}
+{"guard":"merge-landing-tree-tested","decision":"allow","rule":"base-containment","task":"repair-x1","cleared_by":"retry"}
+{"guard":"merge-landing-tree-tested","decision":"allow","rule":"base-tip-changed","task":"repair-x1","cleared_by":"retry"}
+--- task.merged rows in the home: none
+backlog unchanged
+ls: <case>/wt/state/repair-x1.check.sh: No such file or directory
+ls: <case>/wt/state/repair-x1.merge-authority: No such file or directory
+ls: <case>/wt/state/repair-x1.meta: No such file or directory
+
+===== away posture =====
+(away record entered)
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head a03fd39070bb1d7c74bafed94c1169692de98e02, which contains the current main tip 1c96f5d6a273980bbbc0892eb2d33c8927f29183
+review: PASS
+verified: https://github.com/example/firstmate/pull/9 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+[exit 0]
+forge merge calls: pr merge 9 --repo example/firstmate --match-head-commit a03fd39070bb1d7c74bafed94c1169692de98e02 --squash
+wake queue:
+merged-repair-x1-https://github.com/example/firstmate/pull/9	check: merge landed: repair-x1 https://github.com/example/firstmate/pull/9 away taskless

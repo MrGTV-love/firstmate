@@ -1,0 +1,54 @@
+
+===== no-role =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+error: task metadata is unavailable
+[exit 1]
+forge merge calls: none
+
+===== other-scope =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+error: task metadata is unavailable
+[exit 1]
+forge merge calls: none
+
+===== linked-worktree =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+error: task metadata is unavailable
+[exit 1]
+forge merge calls: none
+
+===== secondmate =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+error: task metadata is unavailable
+[exit 1]
+forge merge calls: none
+
+===== other-repository =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/other/thing/pull/4 
+error: task metadata is unavailable
+[exit 1]
+forge merge calls: none
+
+===== scope-without-remote =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+error: task metadata is unavailable
+[exit 1]
+forge merge calls: none
+
+===== gitlab =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://gitlab.com/example/firstmate/-/merge_requests/9 
+error: task metadata is unavailable
+[exit 1]
+forge merge calls: none
+
+===== dangling-meta =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+error: task metadata is unavailable
+[exit 1]
+forge merge calls: none
+
+===== fm-branch-name-without-scope =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+error: task metadata is unavailable
+[exit 1]
+forge merge calls: none

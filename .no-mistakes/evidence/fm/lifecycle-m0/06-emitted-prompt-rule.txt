@@ -1,0 +1,2 @@
+40:A `check: merge landed:` wake that ends in the `taskless` tag (an authority tag such as `away` may precede it) names no task: MAIN's landing home landed its own Firstmate repair PR without a task record, so there is no worker to close; claim no lease, run no teardown, and report the merged URL as a routine outcome.
+69:A PR URL you pass to a tool or write into a summary is copied verbatim from the task's `done [at=<epoch>]: PR <url>` status line or its `pr=` metadata field, or from a drained `check: merge landed:` wake that ends in the `taskless` tag.

@@ -1,0 +1,2 @@
+ok - a taskless landing verifies the tested tree from the code root objects
+ok - a task record that appears while a taskless merge waits refuses it

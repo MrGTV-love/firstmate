@@ -1,0 +1,92 @@
+===== task record present: green (trunk vs target) =====
+IDENTICAL; output:
+$ FM_HOME=<lab> bin/fm-pr-merge.sh task-x1 https://github.com/example/firstmate/pull/9 
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs <case>/wt/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+armed: state/task-x1.check.sh
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head <head>, which contains the current main tip <base>
+review: PASS
+verified: https://github.com/example/firstmate/pull/9 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+[exit 0]
+forge merge calls: pr merge 9 --repo example/firstmate --match-head-commit <head> --squash
+wake queue:
+merged-task-x1-https://github.com/example/firstmate/pull/9	check: merge landed: task-x1 https://github.com/example/firstmate/pull/9
+state/: .guard-watcher-stale-banner .wake-queue .wake-queue.seq .watcher-down contributions.check-trust contributions.check.sh fleet-ledger.jsonl review-records.jsonl task-x1.check.sh task-x1.merge-authority task-x1.meta task-x1.pr-poll task-x1.pr-poll-merge-notified task-x1.pr-poll-registration 
+meta:
+pr=https://github.com/example/firstmate/pull/9
+pr_head=<head>
+===== task record present: red (trunk vs target) =====
+IDENTICAL; output:
+$ FM_HOME=<lab> bin/fm-pr-merge.sh task-x1 https://github.com/example/firstmate/pull/9 
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs <case>/wt/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+armed: state/task-x1.check.sh
+error: refusing to merge https://github.com/example/firstmate/pull/9
+  - check 'ci' is not green: it failed, and it is not required by base branch main
+error: these checks are not green: ci
+A failed check clears only when the same check passes on a later run, then re-run this merge: <case>/wt/bin/fm-pr-merge.sh task-x1 https://github.com/example/firstmate/pull/9
+Attended only, waive one named check with: <case>/wt/bin/fm-pr-merge.sh task-x1 https://github.com/example/firstmate/pull/9 --allow-red ci
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+state/: .guard-watcher-stale-banner contributions.check-trust contributions.check.sh review-records.jsonl task-x1.check.sh task-x1.meta task-x1.pr-poll task-x1.pr-poll-registration 
+meta:
+pr=https://github.com/example/firstmate/pull/9
+pr_head=<head>
+===== task record present: held (trunk vs target) =====
+IDENTICAL; output:
+$ FM_HOME=<lab> bin/fm-pr-merge.sh task-x1 https://github.com/example/firstmate/pull/9 
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs <case>/wt/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+armed: state/task-x1.check.sh
+error: task task-x1 is still held for the captain; nothing was merged
+Release it with the captain's own words, then re-run this merge: <case>/wt/bin/fm-captain-hold.sh answer task-x1 --decision-file <captain-answer-file> --release
+If a recorded captain ruling made the question moot, release it honestly instead: <case>/wt/bin/fm-captain-hold.sh withdraw task-x1 --evidence-file <file> --ruling <captain-ruling-task>
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+state/: .guard-watcher-stale-banner contributions.check-trust contributions.check.sh fleet-ledger.jsonl review-records.jsonl task-x1.check.sh task-x1.meta task-x1.pr-poll task-x1.pr-poll-registration 
+meta:
+pr=https://github.com/example/firstmate/pull/9
+pr_head=<head>
+===== task record present: auto (trunk vs target) =====
+IDENTICAL; output:
+$ FM_HOME=<lab> bin/fm-pr-merge.sh task-x1 https://github.com/example/firstmate/pull/9 --attended-override -- --auto --squash
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs <case>/wt/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+armed: state/task-x1.check.sh
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head <head>, which contains the current main tip <base>
+review: PASS
+verified: https://github.com/example/firstmate/pull/9 is queued (state=OPEN, merged=false, isInMergeQueue=true)
+[exit 0]
+forge merge calls: pr merge 9 --repo example/firstmate --match-head-commit <head> --auto --squash
+wake queue:
+  (none)
+state/: .guard-watcher-stale-banner contributions.check-trust contributions.check.sh review-records.jsonl task-x1.check.sh task-x1.merge-authority task-x1.meta task-x1.pr-poll task-x1.pr-poll-registration 
+meta:
+pr=https://github.com/example/firstmate/pull/9
+pr_head=<head>

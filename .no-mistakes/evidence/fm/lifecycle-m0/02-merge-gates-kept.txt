@@ -1,0 +1,72 @@
+
+===== red-check =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+error: refusing to merge https://github.com/example/firstmate/pull/9
+  - check 'ci' is not green: it failed, and it is not required by base branch main
+error: these checks are not green: ci
+A failed check clears only when the same check passes on a later run, then re-run this merge: <case>/wt/bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9
+Attended only, waive one named check with: <case>/wt/bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 --allow-red ci
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+state/: review-records.jsonl 
+
+===== unreported-check =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+error: refusing to merge https://github.com/example/firstmate/pull/9
+  - required check 'build' has not reported at head 1a37a8c0b7449513056ed22545947052e2157a5b
+error: these required checks have not reported: build
+Wait for the pending or unreported check to report, then re-run this merge: <case>/wt/bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9
+Attended only, waive one named unreported required check with: <case>/wt/bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 --allow-missing build
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+state/: review-records.jsonl 
+
+===== no-review =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 1a63417d42f24865c9ba9bd0fed873f71d184083, which contains the current main tip 26f199bf61c8efdc6fe076ae92f5d79aaf5212f9
+error: review record is missing; relay the review with fm-review-record.py review --pr URL, or record explicit captain merge words at the live head with fm-review-record.py captain-word (see --help), then retry the merge; inspect review-records.jsonl in the PR task home before retrying
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+state/: 
+
+===== one-family =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 2d300dd58b25487f71d4f80e8008fb50579aae2a, which contains the current main tip 73f15529d9f5a83bd56eaff675aa78d2fe4bf0ee
+error: uncovered commit group ship, family unknown; model family unknown needs exact-head PASS reads of this group from two different known reader families; obtain reads until both families count, set each read's actual trigger answers and local report, then record each with: FM_HOME=<case>/wt FM_STATE_OVERRIDE=<case>/wt/state <case>/wt/bin/fm-review-record.py review --pr https://github.com/example/firstmate/pull/9 --head 2d300dd58b25487f71d4f80e8008fb50579aae2a --verdict PASS --reader-model SECOND_KNOWN_FAMILY_MODEL --author-groups '{"ship":["unknown"]}' --covered-groups '["ship"]' --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no --report LOCAL_READER_REPORT; or repair the author evidence so every author model has a known family, or obtain a fresh explicit captain merge instruction for this PR at this exact head and record the captain's actual words (never fabricated ones) in place of FRESH_CAPTAIN_WORDS with: FM_HOME=<case>/wt FM_STATE_OVERRIDE=<case>/wt/state <case>/wt/bin/fm-review-record.py captain-word --pr https://github.com/example/firstmate/pull/9 --head 2d300dd58b25487f71d4f80e8008fb50579aae2a --words FRESH_CAPTAIN_WORDS; inspect review-records.jsonl in the PR task home before retrying
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+state/: review-records.jsonl 
+
+===== head-moved =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head e61cf318729641f25c1226b737ce4da9c9e27677, which contains the current main tip 727e0016679e82275754201d84bde6672aadf35c
+error: head mismatch: review names cf7ad78b8d864c68cdc75d62b0e60072b6b1b236, live head is e61cf318729641f25c1226b737ce4da9c9e27677; review the live head and record its PASS with fm-review-record.py review, then retry the merge (no carry-over: the live head's tree differs from the reviewed head merged with its base, so it holds changes no PASS read); inspect review-records.jsonl in the PR task home before retrying
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+state/: review-records.jsonl 
+
+===== captain-hold =====
+(captain hold placed on repair-x1)
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+error: task repair-x1 is still held for the captain; nothing was merged
+Release it with the captain's own words, then re-run this merge: <case>/wt/bin/fm-captain-hold.sh answer repair-x1 --decision-file <captain-answer-file> --release
+If a recorded captain ruling made the question moot, release it honestly instead: <case>/wt/bin/fm-captain-hold.sh withdraw repair-x1 --evidence-file <file> --ruling <captain-ruling-task>
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+state/: review-records.jsonl 

@@ -1,0 +1,117 @@
+
+===== PR bound to held task-x2 (exact) =====
+(captain hold on task-x2, meta pr=https://github.com/example/firstmate/pull/9)
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+error: https://github.com/example/firstmate/pull/9 is bound to task task-x2; merge the PR through that task
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+
+===== PR bound to held task-x2 (mixed-case) =====
+(captain hold on task-x2, meta pr=https://github.com/Example/FirstMate/pull/9)
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+error: https://github.com/example/firstmate/pull/9 is bound to task task-x2; merge the PR through that task
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+
+===== async: auto =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 --attended-override -- --auto --squash
+error: a taskless landing needs a direct merge, with no --auto argument, because nothing would record a queued outcome; nothing was handed to the forge
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+
+===== async: auto-false =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 --attended-override -- --auto=false --squash
+error: a taskless landing needs a direct merge, with no --auto argument, because nothing would record a queued outcome; nothing was handed to the forge
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+
+===== async: auto-cancel-as-value =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 --attended-override -- --auto --body --disable-auto
+error: a taskless landing needs a direct merge, with no --auto argument, because nothing would record a queued outcome; nothing was handed to the forge
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+
+===== async: merge-queue =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 32cdb5bca8bcb944989c90aa23f23ae47342e335, which contains the current main tip 49a3d8cb4b2792178a33151471d1775f56747050
+error: a taskless landing needs a direct merge, with a base branch proven to have no merge queue, because nothing would record a queued outcome; nothing was handed to the forge
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+
+===== async: rules-unreadable =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 12abd1d116b16171c3eb2763d2979adf48b915a1, which contains the current main tip 86ff970387a2e03e0fa6771bd677d1443ecfaad8
+error: a taskless landing needs a direct merge, with a base branch proven to have no merge queue, because nothing would record a queued outcome; nothing was handed to the forge
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+
+===== merge command exits 1, read-back says merged =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 44ce861565475b9de08b5ba9b2c3e53e7c72d515, which contains the current main tip 95c671c3da3253cc6b6b4f9dfd52f2b23694b062
+review: PASS
+merged:
+  number: 9
+  status: ok
+actionable: the merge command for https://github.com/example/firstmate/pull/9 failed, but the pull request reads back as state=MERGED, merged=true, isInMergeQueue=false
+[exit 1]
+forge merge calls: pr merge 9 --repo example/firstmate --match-head-commit 44ce861565475b9de08b5ba9b2c3e53e7c72d515 --squash
+wake queue:
+merged-repair-x1-https://github.com/example/firstmate/pull/9	check: merge landed: repair-x1 https://github.com/example/firstmate/pull/9 taskless
+
+===== merge command exits 1, read-back says still open =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head d73eaa0bd837a70324a74f3d73beef72b0ff3229, which contains the current main tip ee0983a2abd546181b64635e24a19284cd0f1690
+review: PASS
+merged:
+  number: 9
+  status: ok
+error: GitHub merge outcome was not successful: state=OPEN, merged=false, isInMergeQueue=false
+[exit 1]
+forge merge calls: pr merge 9 --repo example/firstmate --match-head-commit d73eaa0bd837a70324a74f3d73beef72b0ff3229 --squash
+wake queue:
+  (none)
+
+===== merge command exits 1, read-back says queued =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 0b1b3564af898879d29afe06e3591b089c7e2d4d, which contains the current main tip 8e7cb3424fdb0fefa1431d542cbb1c6b9fff3267
+review: PASS
+merged:
+  number: 9
+  status: ok
+actionable: the merge command for https://github.com/example/firstmate/pull/9 failed, but the pull request reads back as state=OPEN, merged=false, isInMergeQueue=true
+actionable: no outcome will be recorded for taskless landing https://github.com/example/firstmate/pull/9; check the pull request and report its result yourself
+[exit 1]
+forge merge calls: pr merge 9 --repo example/firstmate --match-head-commit 0b1b3564af898879d29afe06e3591b089c7e2d4d --squash
+wake queue:
+  (none)
+
+===== merge command exits 0, read-back says queued =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/firstmate/pull/9 
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 2a1b26f1f2224451e7f27445fd57b78c60053169, which contains the current main tip ac644e6311f29c332616ab98630884a4210f67b0
+review: PASS
+verified: https://github.com/example/firstmate/pull/9 is queued (state=OPEN, merged=false, isInMergeQueue=true)
+actionable: no outcome will be recorded for taskless landing https://github.com/example/firstmate/pull/9; check the pull request and report its result yourself
+[exit 0]
+forge merge calls: pr merge 9 --repo example/firstmate --match-head-commit 2a1b26f1f2224451e7f27445fd57b78c60053169 --squash
+wake queue:
+  (none)

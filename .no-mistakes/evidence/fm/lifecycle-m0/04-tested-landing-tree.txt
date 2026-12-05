@@ -1,0 +1,25 @@
+
+===== recorded-tree-moved-tip-local-objects =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/repo/pull/9 
+verified: https://github.com/example/repo/pull/9 at head 6823715866f442080e3ada28bc1bfde52f0bc457 lands tested tree 38e58fa1f0ad358e1a8a5cdf60d05d050a3ce8c7 on current main tip 6f45f3c33f57d4608175409a9ff4fce30ada2aac
+review: PASS
+verified: https://github.com/example/repo/pull/9 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+[exit 0]
+forge merge calls: pr merge 9 --repo example/repo --match-head-commit 6823715866f442080e3ada28bc1bfde52f0bc457 --squash
+wake queue:
+merged-repair-x1-https://github.com/example/repo/pull/9	check: merge landed: repair-x1 https://github.com/example/repo/pull/9 taskless
+{"decision":"allow","rule":"base-read"}
+{"decision":"allow","rule":"base-containment"}
+{"decision":"allow","rule":"tested-tree"}
+
+===== recorded-tree-stale =====
+$ FM_HOME=<lab> bin/fm-pr-merge.sh repair-x1 https://github.com/example/repo/pull/9 
+note: tested-tree records unavailable (the tested-tree record for base 653da61b04106c81713ccd24a754e2a79889ef55 does not match its merge); the ancestry rule applies
+error: refusing to merge https://github.com/example/repo/pull/9
+  - head 18afdd956245d47f49429b7353825140b06fa233 lacks the current tip 8a7425fdb0a8496be193772797fcb550cdc40a48 of base branch main (1 commits behind): it was built on main at 653da61b04106c81713ccd24a754e2a79889ef55, so no check ran on the tree this merge would land
+Update the branch so its head contains main at 8a7425fdb0a8496be193772797fcb550cdc40a48 (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree. Re-running the jobs or reopening the pull request does not change the tree, and no waiver applies. When the new checks pass, re-run this merge: <case>/wt/bin/fm-pr-merge.sh repair-x1 https://github.com/example/repo/pull/9
+[exit 1]
+forge merge calls: none
+wake queue:
+  (none)
+{"decision":"deny","rule":"base-containment"}
