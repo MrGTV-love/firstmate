@@ -72,6 +72,7 @@ positive_int() {  # <value> -> the value when it is a positive integer, else not
   printf '%s\n' "$((10#$1))"
 }
 
+# measured: value=600 date=2026-12-04 host=Mac-Studio margin=6x (ticks over a 50-task lab home at load average 48-58: the slowest step was a 91 s watchdog recovery attempt, its 90 s verify window included; each ledger refresh took 33-38 s)
 STEP_SECS=$(positive_int "${FM_KEEPER_STEP_SECS:-}") || STEP_SECS=600
 
 log() {
