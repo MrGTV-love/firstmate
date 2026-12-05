@@ -610,6 +610,78 @@ test_plan_agrees_with_verify_for_an_unrecorded_pipeline_family() {
   pass "plan applies the one-reader relief for an unrecorded pipeline family and the two-reader rule for any other unknown group exactly as verify does, names the families a reader must lie outside, and verify keeps its disclosure"
 }
 
+# A taskless landing: the home is the PR's own repository and holds no task
+# record for the id, so verify --taskless derives the subject from the home.
+make_taskless_case() {  # <name>
+  local case_dir="$TMP_ROOT/$1"
+  mkdir -p "$case_dir"
+  cp -R "$TEMPLATE_WT" "$case_dir/home"
+  mkdir -p "$case_dir/home/state"
+  printf '%s\n' "$case_dir"
+}
+
+taskless_verify() {  # <case_dir> <head> [flags...]
+  local case_dir=$1 head=$2
+  shift 2
+  NM_HOME="${TASKLESS_NM_HOME:-$NM_FIXTURE}" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" \
+    --head "$head" --task repair-x1 --base "$BASE" "$@"
+}
+
+test_taskless_verify_treats_the_builder_as_unknown() {
+  local case_dir out rc head
+  case_dir=$(make_taskless_case taskless-two-families)
+  record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["unknown"]}' >/dev/null || fail 'record the first family'
+  rc=0
+  out=$(taskless_verify "$case_dir" "$HEAD1" --taskless --json) || rc=$?
+  expect_code 1 "$rc" "one known reader cannot prove independence from an unrecorded builder: $out"
+  expect_not_qualified "$out" 'uncovered commit group ship, family unknown' 'taskless single reader'
+  record_review "$case_dir" "$HEAD1" PASS gpt-5.1 '{"ship":["unknown"]}' >/dev/null || fail 'record the second family'
+  rc=0
+  out=$(taskless_verify "$case_dir" "$HEAD1" --taskless --json) || rc=$?
+  expect_code 0 "$rc" "two known reader families prove a taskless head: $out"
+  "$JQ_BIN" -e '.ok == true and .basis == "independent-review" and .author_groups.ship == [{"model":"unknown","family":"unknown"}]' \
+    <<<"$out" >/dev/null || fail "the taskless subject names an unknown builder: $out"
+
+  # Commit subjects are the builder's own words: all-prefixed commits keep the
+  # unknown builder, so a pipeline-family reader alone still cannot cover it.
+  case_dir=$(make_taskless_case taskless-all-prefixed)
+  git -C "$case_dir/home" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' \
+    commit -q --amend --allow-empty -m 'no-mistakes(review): self-described pipeline commit'
+  head=$(git -C "$case_dir/home" rev-parse HEAD)
+  mkdir -p "$case_dir/nm"
+  python3 - "$case_dir/nm/state.sqlite" "$URL" <<'PY'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executescript('''CREATE TABLE repos (id TEXT, working_path TEXT);
+CREATE TABLE runs (id TEXT, repo_id TEXT, branch TEXT, pr_url TEXT);
+CREATE TABLE agent_invocations (run_id TEXT, agent TEXT, model TEXT, model_provider TEXT);''')
+    db.execute('INSERT INTO runs VALUES (?, ?, ?, ?)', ('run', 'repo', 'fm/repair', sys.argv[2]))
+    db.execute('INSERT INTO agent_invocations VALUES (?, ?, ?, ?)', ('run', 'claude', 'claude-sonnet-5-5', 'anthropic'))
+PY
+  record_review "$case_dir" "$head" PASS gpt-5.1 '{"all":["unknown","claude-sonnet-5-5"]}' >/dev/null \
+    || fail 'record the pipeline-family read'
+  rc=0
+  out=$(TASKLESS_NM_HOME="$case_dir/nm" taskless_verify "$case_dir" "$head" --taskless --json) || rc=$?
+  expect_code 1 "$rc" "a subject line must not erase the unrecorded builder: $out"
+  expect_not_qualified "$out" 'uncovered commit group ship, family unknown' 'taskless all-prefixed'
+
+  # Without --taskless, a missing task record stays unavailable.
+  rc=0
+  out=$(taskless_verify "$case_dir" "$head" --json) || rc=$?
+  expect_code 1 "$rc" "verify without --taskless still needs the task record: $out"
+  "$JQ_BIN" -e '.ok == false and .error.kind == "unavailable" and (.error.message | contains("cannot read task metadata"))' \
+    <<<"$out" >/dev/null || fail "a missing task record is still unavailable: $out"
+
+  # --taskless never verifies an id that names a task.
+  fm_write_meta "$case_dir/home/state/repair-x1.meta" "worktree=$case_dir/home" 'kind=ship' 'model=gpt-5.1'
+  rc=0
+  out=$(taskless_verify "$case_dir" "$head" --taskless --json) || rc=$?
+  expect_code 2 "$rc" "--taskless must refuse an id with a task record: $out"
+  "$JQ_BIN" -e '.ok == false and .error.kind == "invalid-input" and (.error.message | contains("repair-x1.meta exists"))' \
+    <<<"$out" >/dev/null || fail "--taskless names the existing task record: $out"
+  pass 'verify --taskless reads the home as the subject, treats the builder as unknown, and never verifies a task'
+}
+
 # Review carry-over fixtures: branch pr adds app.txt from BASE (the reviewed
 # head); trunk moves the base by adding other.txt. Each case builds its live
 # head from those two, so every outcome is decided by the live head's content.
@@ -1411,4 +1483,5 @@ fm_test_run_cases \
   test_default_fail_after_captain_word_precedence_holds \
   test_legacy_record_without_report_digest_omits_the_field \
   test_plan_names_the_owed_families_and_decides_nothing \
-  test_plan_agrees_with_verify_for_an_unrecorded_pipeline_family -- "$@"
+  test_plan_agrees_with_verify_for_an_unrecorded_pipeline_family \
+  test_taskless_verify_treats_the_builder_as_unknown -- "$@"
