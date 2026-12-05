@@ -2227,7 +2227,6 @@ families_for_changed_path() {
       ;;
     bin/fm-dispatch-capacity*)
       printf '%s\n' "__script__:fm-dispatch-capacity.test.sh"
-      printf '%s\n' "__script__:fm-review-agent-select.test.sh"
       printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
       printf '%s\n' "__script__:fm-quota-choose.test.sh"
       printf '%s\n' "__script__:fm-omp-harness.test.sh"
@@ -2240,7 +2239,6 @@ families_for_changed_path() {
     bin/fm-quota-axi-lib.sh)
       printf '%s\n' session-bootstrap
       printf '%s\n' "__script__:fm-procevent-quota.test.sh"
-      printf '%s\n' "__script__:fm-review-agent-select.test.sh"
       printf '%s\n' "__script__:fm-quota-choose.test.sh"
       printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
       ;;
@@ -2257,9 +2255,6 @@ families_for_changed_path() {
       ;;
     bin/fm-quota-choose.sh)
       printf '%s\n' "__script__:fm-quota-choose.test.sh"
-      ;;
-    bin/fm-review-agent-select.sh)
-      printf '%s\n' "__script__:fm-review-agent-select.test.sh"
       ;;
     bin/fm-dispatch-project.py)
       printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
@@ -2295,7 +2290,6 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-control-relaunch-recovery.test.sh"
       printf '%s\n' "__script__:fm-control-relaunch-backends.test.sh"
       printf '%s\n' "__script__:fm-control-relaunch-real-treehouse.test.sh"
-      printf '%s\n' "__script__:fm-review-agent-select.test.sh"
       printf '%s\n' session-bootstrap
       ;;
     .dsh/fm-primary.mjs|bin/fm-dsh-primary.sh|bin/fm-dsh.py|bin/fm-dsh-lib.sh)

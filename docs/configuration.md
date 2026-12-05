@@ -15,7 +15,6 @@ Start with the directory layout, then use the setting reference for the behavior
 | Disk held by nested task copies | [Nested task copy sweep](#nested-task-copy-sweep-configcopy-budget) |
 | New work refused on a nearly full disk | [Disk free floor](#disk-free-floor-configdisk-free-floor) |
 | Pool copies left behind after a merge | [Pool-copy prune after a merge](#pool-copy-prune-after-a-merge-fm_merge_prune) |
-| Review-agent model choice | [Review-agent selection](#review-agent-selection-binfm-review-agent-selectsh) |
 | Automatic review and merge of a green PR | [Automatic review and merge](#automatic-review-and-merge-configreview-runner) |
 | A program's own model roles, such as a Backpass pass | [Application model roles](#application-model-roles) |
 | Model-picker benchmark data | [Model-picker benchmark data](#model-picker-benchmark-data-fm_model_picker_data) |
@@ -118,7 +117,6 @@ Each effective `FM_HOME` contains private operational directories.
 - Private secondmate config-reread generations with their retry and quarantine state.
 - Per-task steering-inbox records under `state/<id>.inbox/` (`bin/fm-task-inbox-lib.sh`).
 - The dated open-work ledger `state/open-loops.json`, published by `bin/fm-open-loops.sh --heartbeat`.
-- The review-agent selector's dry-run evidence log `state/review-agent-select.jsonl`, appended by `bin/fm-review-agent-select.sh --log`.
 - The heartbeat guard-workaround report `state/.guard-workarounds-next`, written by `bin/fm-watch.sh` as file output only; no wake presents it.
 - The append-only review-verdict and captain-word ledger `state/review-records.jsonl`, written only by `bin/fm-review-record.py`, whose header owns author-evidence derivation, pipeline-only unknown-family relief, named-group coverage, and its format; see [Unrecorded pipeline author families](#unrecorded-pipeline-author-families) for the gate's harm-model reassessment.
 - The append-only launch author history `state/<id>.launch-models`, published by `bin/fm-spawn.sh`, whose header owns its format and relaunch behavior.
@@ -3002,7 +3000,6 @@ The tracked session overlay `.omp/fm-session-overlay.yml` empties the former Sol
 A worker's per-task chain replaces the entry for its own model and is empty when the rule names no eligible native stand-in.
 Native omp fallback cannot change a session into a dsh-tui session; a declared dsh stand-in is selected at launch on proven exhaustion or through the existing recovery path.
 Without a supported permitted replacement, the original provider error remains visible instead of silently serving DeepSeek through omp.
-The no-mistakes review-agent selector does not offer DeepSeek through omp either: dsh-tui has no verified review-agent transport, so that candidate is reported unavailable, not mapped to ACP or headless execution.
 Native OMP account rotation precedes model fallback, and successful native model switches publish the serving selector.
 An idle terminal quota error after native rotation is handled by the existing bounded recovery scan through `fm-control.sh relaunch`, retaining its pause, captain-call, generation, and work-preservation guards.
 Launch and successful replacement append the selected route to task status.
@@ -3090,34 +3087,6 @@ See [`docs/examples/crew-dispatch.json`](examples/crew-dispatch.json) for a star
 
 Secondmate homes inherit this file from the primary, so a secondmate's own crewmates apply the same dispatch profile behavior.
 
-## Review-agent selection (bin/fm-review-agent-select.sh)
-
-`bin/fm-review-agent-select.sh --dry-run` reports which candidate of the review rule firstmate would give the next no-mistakes review run, and how that differs from the live agent order.
-It reads live evidence and writes nothing but its own log: no mode of it writes `~/.no-mistakes/config.yaml` or any `agent_config`, and a run without `--dry-run` is refused.
-The script header owns flags, the output block, and exit status.
-
-**Candidates**
-
-- The review rule is the single rule in `config/crew-dispatch.json` whose `when` starts with `Isolated independent quality review`.
-- No match, or more than one match, is an error rather than a guess.
-- Roles and retired ids resolve through `bin/fm-model-index.sh profiles`, and each profile is preflighted through the model-index `check` under the pinned worker account, as a dispatch does.
-- A refused preflight makes that one candidate ineligible; it is reported, not an error.
-- Every `use` profile needs an explicit `model` and a harness that has a no-mistakes review agent: `omp` runs as `acp:omp` and `claude` runs as `claude`.
-- A `use` profile's `effort`, when present, is one of `low`, `medium`, `high`, `xhigh`, or `max`; any other value is an error.
-- A malformed rule, duplicate profile, invalid fallback, unreadable rules file, failed quota read, or invalid quota snapshot is reported as an error; the selector never selects around it.
-
-**Procedure**
-
-- The [quota-array-dispatch skill](../.agents/skills/quota-array-dispatch/SKILL.md) owns the gates and the `spendPriority` ranking; the script applies them to one `quota-axi --json` snapshot and one pooled `omp usage` report for the `use` candidates.
-- Among eligible candidates the highest known `spendPriority` wins, a tie is reported without a winner, and an unknown scalar is disclosed, never read as zero or as healthy.
-- A declared `fallback` is considered only when every `use` candidate is proven exhausted, and then each fallback makes its own capacity read.
-
-**Evidence log**
-
-- With `--log`, every run appends one `fm-review-agent-select.v1` JSON line to `state/review-agent-select.jsonl`, errors included.
-- A record holds the status, reason, rule, task horizon, selection, the live `current` agent order read from the no-mistakes config, and every candidate with its eligibility, exhaustion, scalar, headroom, runway, and uncertainty.
-- The watcher starts one detached `--dry-run --log` run on each heartbeat tick when the home has `config/crew-dispatch.json`, and starts no new run while its previous run is still alive.
-
 ## Automatic review and merge (config/review-runner)
 
 When a registered ship PR turns green, `bin/fm-pr-auto-review.py` in the watcher's housekeeping pass (or an installed [`bin/fm-landing-loop.py`](../bin/fm-landing-loop.py) `step`, which runs the same pass even while the watcher is down) checks `bin/fm-review-record.py verify` first.
@@ -3137,7 +3106,7 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 
 **What is read, and by whom**
 
-- Reader models come from the review rule in `config/crew-dispatch.json` (see Review-agent selection): its `use` entries in order, then its `fallback` entries.
+- Reader models come from the single rule in `config/crew-dispatch.json` whose `when` starts with `Isolated independent quality review`: its `use` entries in order, then its `fallback` entries.
 - A model covers every uncovered known author family but its own, and the model covering most is taken, rule order breaking a tie.
 - Uncovered families come from `bin/fm-review-record.py plan`, which applies the verifier's own coverage rule to the author groups derived from the exact head.
 - An uncovered unknown author family is read too: `plan` names, for that group, the families a known reader must lie outside. Under the one-reader relief for an unrecorded pipeline family that is every ship family, so one read covers it; any other unknown group gets reads from two different known families, one at a time.
@@ -5436,7 +5405,6 @@ FM_OPEN_LOOPS_INTERVAL=600   # seconds between the watcher's detached open-work 
 FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE=360   # maximum age in seconds of state/.home-input.json that the open-work heartbeat reuses (docs/configuration.md "Open-work ledger"); empty or non-integer values use 360
 FM_OPEN_LOOPS_RESURFACE=21600   # seconds between periodic open-loop-ledger-resurface waiting-list wakes while overdue rows exist; invalid or zero values use 21600
 FM_OPEN_LOOPS_BIN=   # test seam: the reconciler the watcher launches instead of bin/fm-open-loops.sh
-FM_REVIEW_AGENT_SELECT_BIN=   # test seam: the dry-run selector the watcher's heartbeat launches instead of bin/fm-review-agent-select.sh
 FM_IDLE_REAP_INTERVAL=900   # seconds between the watcher's detached finished-session sweeps (bin/fm-idle-session-reap.sh); 0 turns the sweep off without changing its deadline; an unscheduled home waits one full interval, and watcher handoffs retain the deadline; invalid values use 900
 # Fixed reap policy and safety gates are owned by bin/fm-idle-session-reap.sh's header, not configurable overrides.
 FM_IDLE_REAP_BIN=   # test seam: the sweep the watcher launches instead of bin/fm-idle-session-reap.sh
