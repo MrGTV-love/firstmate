@@ -502,6 +502,9 @@ age=$(fm_watcher_beacon_age "$STATE")
 touch "$STATE/.last-watcher-beat"
 ORPHAN_GRACE=3600
 local_grace=1800
+  local grace=1800 memo_applies=1
+grace=${FM_SUPERVISION_ENGINE_GRACE:-30}
+case "$grace" in ''|0*|*[!0-9]*) grace=30 ;; esac
 SH
   rc=0
   out=$(cd "$tmp/repo" && CI=true PATH="$fakebin:$PATH" "$lint_copy" 2>&1) || rc=$?
@@ -523,6 +526,11 @@ WATCHER_STALE_GRACE=${FM_WATCHER_STALE_GRACE:-90} => supervision grace literal
 beat_age=$(fm_path_age "$STATE/.last-watcher-beat") => watcher beacon age read
   [ "$(fm_path_age "$BEAT")" -ge "$GRACE" ] || return 1 => watcher beacon age read
 m=$(fm_path_mtime "$beat") => watcher beacon age read
+  local grace=${2:-300} => supervision grace literal
+GRACE="${1:-300}" => supervision grace literal
+age=$(fm_path_age "$beacon") => watcher beacon age read
+m=$(fm_path_mtime "${beacon}") => watcher beacon age read
+[ "$BEACON" -nt "$marker" ] || return 1 => watcher beacon age read
 CASES
   pass "fm-lint.sh rejects supervision grace literals and beacon-age reads outside their owner"
 }

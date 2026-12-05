@@ -186,7 +186,7 @@ watchdog_verdict() {
     WATCHDOG_STUCK_PID=$watcher_pid
     WATCHDOG_STUCK_IDENTITY=$FM_WATCHER_MATCHED_IDENTITY
   fi
-  fm_supervision_liveness "$STATE" "$STALE_SECS" "$WATCH" "$FM_HOME" consumer "$FM_ROOT"
+  fm_supervision_liveness "$STATE" "" "$WATCH" "$FM_HOME" consumer "$FM_ROOT"
   if [ "$FM_SUP_LIVE" = live ]; then
     if [ "$FM_SUPERVISION_MODEL" = autoarm ] \
       && fm_autoarm_midturn_healthy "$STATE"; then

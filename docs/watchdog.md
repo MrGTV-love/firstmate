@@ -26,6 +26,7 @@ A launchd job runs outside every harness, so the check derives the supervision m
 Pi and omp homes use the extension model and are not covered by the derivation.
 
 The ordinary stale threshold defaults to 900 seconds (`FM_WATCHDOG_STALE_SECS`).
+Without a verified live watcher, the shared supervision verdict must also accept the home under its own grace (`FM_GUARD_GRACE`, else the grace derived from `FM_POLL`), which this threshold never widens.
 For a live identity-matched watcher, this is a no-progress interval, not permission to stop it merely because its beacon is old.
 The check preserves a first or uncertain observation and any watcher whose process-tree CPU or beacon advances; automatic stopping requires repeated valid observations with neither form of progress, with the evidence and identity recorded in the log.
 The arm rechecks the same identity and progress evidence before signalling so a replacement or resumed watcher is retained.

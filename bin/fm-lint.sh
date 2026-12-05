@@ -942,10 +942,11 @@ fm_lint_run_backend_purity() {
     # anywhere else is a second definition that drifts from the first.
     FILENAME !~ /(^|\/)bin\/fm-wake-lib\.sh$/ {
       if ($0 ~ /(FM_GUARD_GRACE|FM_WATCHER_STALE_GRACE)(:-|=)[0-9]/ \
-        || $0 ~ /(^|[^[:alnum:]_])([[:alnum:]_]*_)?(grace|GRACE)=300([^0-9]|$)/)
+        || $0 ~ /(^|[^[:alnum:]_])([[:alnum:]_]*_)?(grace|GRACE)=300([^0-9]|$)/ \
+        || $0 ~ /(^|[^[:alnum:]_])(grace|GRACE)="?[$][{][0-9]+:-300[}]/)
         print FILENAME ":" FNR ": supervision grace literal; default to ${FM_GUARD_GRACE:-$(fm_poll_derived_grace)} (bin/fm-wake-lib.sh)"
       if ($0 ~ /(fm_path_age|fm_path_mtime|stat_mtime|stat[[:space:]]+-[fc]|[[:space:]]-(nt|ot|newer)[[:space:]])/ \
-        && $0 ~ /(last-watcher-beat|[$][{]?[Bb][Ee][Aa][Tt][}]?([^[:alnum:]_]|$))/)
+        && $0 ~ /(last-watcher-beat|[$][{]?([Bb][Ee][Aa][Tt]|[Bb][Ee][Aa][Cc][Oo][Nn])[}]?([^[:alnum:]_]|$))/)
         print FILENAME ":" FNR ": watcher beacon age read; use fm_watcher_beacon_fresh or fm_watcher_beacon_age (bin/fm-wake-lib.sh)"
     }
     {

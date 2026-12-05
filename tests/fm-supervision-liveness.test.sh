@@ -86,26 +86,28 @@ turnend_status() {  # <dir> [env...]; prints the turn-end guard's exit status
   printf '%s\n' "$status"
 }
 
-consumer_state() {  # <dir> [env...]; prints inbox readiness wake_consumer state:reason
-  local dir=$1
+consumer_state() (  # <dir> [env...]; prints inbox readiness wake_consumer state:reason
+  set -o pipefail
+  dir=$1
   shift
   "${CLEAN_ENV[@]}" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" FM_DATA_OVERRIDE="$dir/home/data" \
     FM_CONFIG_OVERRIDE="$dir/home/config" FM_SUPERVISION_MODEL=persistent "$@" "$ROOT/bin/fm-inbox.sh" ready \
     | python3 -c 'import json,sys; c=json.load(sys.stdin)["wake_consumer"]; print("%s:%s" % (c["state"], c["reason"]))'
-}
+)
 
 # The watchdog needs a live harness-shaped session in state/.lock. The lock is
 # written only for this call, because the turn-end guard treats a foreign live
 # session as the home's owner.
-watchdog_verdict() {  # <dir> <session-pid> [env...]; prints the first watchdog line
-  local dir=$1 session=$2 out
+watchdog_verdict() {  # <dir> <session-pid> [env...]; prints "<exit status> <watchdog verdict>"
+  local dir=$1 session=$2 out line status=0
   shift 2
   printf '%s\n' "$session" > "$dir/home/state/.lock"
   out=$("${CLEAN_ENV[@]}" FM_HOME="$dir/home" FM_WATCHDOG_ARM=true FM_WATCHDOG_VERIFY_SECS=1 \
     FM_WATCHDOG_STEP_SECS=20 FM_WEDGE_ALARM_EXEC=true FM_WEDGE_ALARM_CHANNEL='command:true' \
-    FM_SUPERVISION_MODEL=persistent "$@" "$ROOT/bin/fm-watchdog-check.sh" 2>&1)
+    FM_SUPERVISION_MODEL=persistent "$@" "$ROOT/bin/fm-watchdog-check.sh" 2>&1) || status=$?
   rm -f "$dir/home/state/.lock" "$dir/home/state/.watchdog-episode"
-  printf '%s\n' "$out" | grep -m 1 '^watchdog: ' || printf 'watchdog: no verdict line: %s\n' "$out"
+  line=$(printf '%s\n' "$out" | grep -m 1 '^watchdog: ') || line="watchdog: no verdict line: $out"
+  printf '%s %s\n' "$status" "${line%% - *}"
 }
 
 SESSION_PID=
@@ -122,14 +124,13 @@ assert_supervised() {  # <dir> <label> [env...]
   assert_equals 0 "$(turnend_status "$dir" "$@")" "$label: the turn-end guard must let the turn end"
 }
 
-assert_alarms() {  # <dir> <label> [env...]
-  local dir=$1 label=$2
-  shift 2
+assert_alarms() {  # <dir> <label> <inbox state:reason> [env...]
+  local dir=$1 label=$2 expected=$3 out
+  shift 3
   assert_contains "$(warning "$dir" "$@")" "WATCHER DOWN - SUPERVISION IS OFF" "$label: the pull warning must fire"
   assert_equals 2 "$(turnend_status "$dir" "$@")" "$label: the turn-end guard must block"
-  case "$(consumer_state "$dir" "$@")" in
-    healthy:*) fail "$label: inbox readiness reported a healthy wake consumer" ;;
-  esac
+  out=$(consumer_state "$dir" "$@") || fail "$label: inbox readiness failed"
+  assert_equals "$expected" "$out" "$label: inbox readiness must report the lapse"
 }
 
 # kunchenguid/firstmate#8374: in away mode the daemon owns supervision and the
@@ -146,7 +147,7 @@ test_away_daemon_owns_supervision_for_every_consumer() {
   assert_supervised "$dir" "away daemon between cycles"
   assert_equals "healthy:supervised" "$(consumer_state "$dir")" \
     "inbox readiness must accept the away daemon between watcher cycles"
-  assert_equals "watchdog: healthy" "$(watchdog_verdict "$dir" "$SESSION_PID")" \
+  assert_equals "0 watchdog: healthy" "$(watchdog_verdict "$dir" "$SESSION_PID")" \
     "the watchdog must accept the away daemon between watcher cycles"
   stop_owner "$daemon"
   stop_owner "$SESSION_PID"
@@ -155,26 +156,28 @@ test_away_daemon_owns_supervision_for_every_consumer() {
 
 # The same away-mode state with the owner really gone stays loud everywhere.
 test_away_daemon_alarm_fires_when_the_daemon_is_gone() {
-  local dir daemon scenario
+  local dir daemon scenario poll consumer
   start_session
-  for scenario in dead-daemon stale-beacon away-off; do
+  for scenario in dead-daemon stale-beacon away-off past-grace; do
     dir=$(make_home "away-$scenario")
     start_owner
     daemon=$OWNER_PID
     record_away_daemon "$dir" "$daemon"
+    poll=15
+    consumer=unknown:no-watcher
     case "$scenario" in
       dead-daemon) stop_owner "$daemon" ;;
-      stale-beacon) age_beacon "$dir" 4000 ;;
+      stale-beacon) age_beacon "$dir" 4000; consumer=down:stale-beacon ;;
       away-off) rm -f "$dir/home/state/.afk" ;;
+      past-grace) age_beacon "$dir" 365; poll=300; consumer=down:stale-beacon ;;
     esac
-    assert_alarms "$dir" "$scenario"
-    case "$(watchdog_verdict "$dir" "$SESSION_PID")" in
-      'watchdog: healthy'*) fail "$scenario: the watchdog accepted a home with no owner" ;;
-    esac
+    assert_alarms "$dir" "$scenario" "$consumer" FM_POLL="$poll"
+    assert_equals "1 watchdog: stale-watcher" "$(watchdog_verdict "$dir" "$SESSION_PID" FM_POLL="$poll")" \
+      "$scenario: the watchdog must report the lapse"
     stop_owner "$daemon"
   done
   stop_owner "$SESSION_PID"
-  pass "away mode still alarms for a dead daemon, a stale beacon and away mode off"
+  pass "away mode still alarms for a dead daemon, a stale beacon, away mode off and a beacon past the poll grace"
 }
 
 # A long-poll home's healthy watcher can age its beacon past 300s within one
@@ -213,16 +216,20 @@ test_long_poll_holder_is_running_for_every_reader() {
 
 # Loosening the grace must not hide a gone owner or a beacon past the wider grace.
 test_long_poll_alarm_fires_when_the_owner_is_gone() {
-  local dir holder scenario
+  local dir holder scenario consumer
   for scenario in dead-holder:330:300 past-grace:400:300 floor:330:240; do
+    consumer=down:stale-beacon
     dir=$(make_home "long-poll-${scenario%%:*}")
     start_owner
     holder=$OWNER_PID
     record_watcher "$dir" "$holder"
-    [ "${scenario%%:*}" != dead-holder ] || stop_owner "$holder"
+    if [ "${scenario%%:*}" = dead-holder ]; then
+      stop_owner "$holder"
+      consumer=unknown:no-watcher
+    fi
     scenario=${scenario#*:}
     age_beacon "$dir" "${scenario%%:*}"
-    assert_alarms "$dir" "holder at ${scenario%%:*}s with FM_POLL=${scenario#*:}" FM_POLL="${scenario#*:}"
+    assert_alarms "$dir" "holder at ${scenario%%:*}s with FM_POLL=${scenario#*:}" "$consumer" FM_POLL="${scenario#*:}"
     stop_owner "$holder"
   done
   pass "a long-poll home still alarms for a dead holder, a beacon past its grace, and FM_POLL=240 at 330s"
