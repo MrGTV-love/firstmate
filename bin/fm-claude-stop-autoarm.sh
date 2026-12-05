@@ -380,7 +380,7 @@ autoarm_record() {  # <outcome>
 stopfailure_pace() {
   local m remaining
   [ "$HOOK_EVENT_NAME" = StopFailure ] || return 0
-  m=$(fm_sup_stat_mtime "$STOPFAIL_REWAKE_MARKER" 2>/dev/null || true)
+  m=$(fm_path_mtime "$STOPFAIL_REWAKE_MARKER" 2>/dev/null || true)
   [ -n "$m" ] || return 0
   remaining=$(( m + STOPFAIL_REWAKE_COOLDOWN - $(date +%s) ))
   [ "$remaining" -gt 0 ] || return 0
