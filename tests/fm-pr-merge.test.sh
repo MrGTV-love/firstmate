@@ -2477,13 +2477,14 @@ test_taskless_selection_refuses_as_today_elsewhere() {
 
 test_taskless_landing_refuses_an_asynchronous_merge() {
   local scenario case_dir main rc extra
-  for scenario in auto merge-queue; do
+  for scenario in auto auto-cancel-as-value merge-queue; do
     case_dir=$(taskless_landing_case "taskless-async-$scenario")
     main="$case_dir/wt"
     taskless_proof "$case_dir" "$(cat "$case_dir/github-head")"
     extra=()
     case "$scenario" in
       auto) extra=(--attended-override -- --auto --squash) ;;
+      auto-cancel-as-value) extra=(--attended-override -- --auto --body --disable-auto) ;;
       merge-queue) printf 'merge_method=SQUASH\n' > "$case_dir/github-rules" ;;
     esac
     rc=0
@@ -2497,6 +2498,61 @@ test_taskless_landing_refuses_an_asynchronous_merge() {
     assert_absent "$main/state/repair-x1.meta" "$scenario: a refused taskless merge creates no task record"
   done
   pass 'a taskless landing refuses --auto and a merge-queue base before any forge merge'
+}
+
+test_taskless_landing_refuses_a_pr_bound_to_a_task() {
+  local case_dir main rc=0
+  case_dir=$(taskless_landing_case taskless-bound)
+  main="$case_dir/wt"
+  taskless_proof "$case_dir" "$(cat "$case_dir/github-head")"
+  fm_write_meta "$main/state/task-x2.meta" "worktree=$main" 'kind=ship' "pr=$TASKLESS_URL"
+  FM_HOME="$main" FM_STATE_OVERRIDE="$main/state" TASKS_AXI_BACKEND=markdown \
+    "$ROOT/bin/fm-captain-hold.sh" hold task-x2 \
+      --title 'Repair landing call' --boundary owner-rule-change --if-no 'Keep the repair unlanded' \
+      --reason 'the captain has not chosen the landing yet' >/dev/null \
+    || fail 'could not hold the bound task'
+  run_taskless "$case_dir" || rc=$?
+  expect_code 1 "$rc" "a task's PR must not land taskless: $(cat "$case_dir/stderr")"
+  assert_grep 'is bound to task task-x2; merge the PR through that task' "$case_dir/stderr" \
+    "the refusal names the owning task: $(cat "$case_dir/stderr")"
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" 'nothing was handed to the forge'
+  pass 'a PR bound to a task refuses a taskless landing under another id'
+}
+
+test_taskless_failed_command_records_a_confirmed_merge() {
+  local case_dir main rc=0
+  case_dir=$(taskless_landing_case taskless-failed-merged)
+  main="$case_dir/wt"
+  taskless_proof "$case_dir" "$(cat "$case_dir/github-head")"
+  printf '1\n' > "$case_dir/github-merge-rc"
+  run_taskless "$case_dir" || rc=$?
+  expect_code 1 "$rc" "the merge command's failure is preserved: $(cat "$case_dir/stderr")"
+  assert_grep 'but the pull request reads back as state=MERGED' "$case_dir/stderr" \
+    "the command failure stays reported: $(cat "$case_dir/stderr")"
+  assert_grep "merge landed: repair-x1 $TASKLESS_URL taskless" "$main/state/.wake-queue" \
+    'a confirmed taskless merge records its outcome'
+  pass 'a failed taskless merge command that merged still records the outcome'
+}
+
+test_taskless_landing_uses_code_root_objects_for_the_tested_tree() {
+  local case_dir repo head base tip rc=0
+  case_dir=$(taskless_landing_case taskless-tested-tree)
+  repo="$case_dir/wt"
+  make_tested_train "$case_dir"
+  head=$(cat "$case_dir/github-head")
+  base=$(git -C "$repo" rev-parse "$head~2")
+  tip=$(jq -r .base_commit.sha "$case_dir/compare-responses/final")
+  cp "$case_dir/compare-responses/final" "$case_dir/compare-responses/1"
+  git -C "$repo" checkout -q --detach "$tip"
+  git -C "$repo" commit -q --allow-empty -m 'move tip without changing tree'
+  tip=$(git -C "$repo" rev-parse HEAD)
+  git -C "$repo" checkout -q --detach "$head"
+  write_github_compare "$case_dir" "$tip" "$base" 2
+  taskless_proof "$case_dir" "$head"
+  run_taskless "$case_dir" || rc=$?
+  expect_code 0 "$rc" "an equivalent local tip move still lands taskless: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 9 example/repo --squash
+  pass 'a taskless landing verifies the tested tree from the code root objects'
 }
 
 # A task record created for the id while the taskless merge waits for Main's
@@ -3828,6 +3884,9 @@ test_taskless_firstmate_landing_merges_when_proven
 test_taskless_landing_keeps_every_proof_gate
 test_taskless_selection_refuses_as_today_elsewhere
 test_taskless_landing_refuses_an_asynchronous_merge
+test_taskless_landing_refuses_a_pr_bound_to_a_task
+test_taskless_failed_command_records_a_confirmed_merge
+test_taskless_landing_uses_code_root_objects_for_the_tested_tree
 test_taskless_landing_refuses_a_task_record_that_appears_while_waiting
 test_derived_author_coverage
 test_author_evidence_accepts_path_safe_legacy_task_ids
