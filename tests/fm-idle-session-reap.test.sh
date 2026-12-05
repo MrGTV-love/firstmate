@@ -654,6 +654,7 @@ test_unknown_times_and_fixed_grace() {
   expect_class "$out" fresh wait-grace "environment cannot remove the grace"
   out=$(
     . "$ROOT/bin/fm-idle-reap-lib.sh"
+    # shellcheck disable=SC2329 # bin/fm-idle-reap-lib.sh calls it.
     fm_path_mtime() { return 1; }
     fm_idle_reap_terminal_age "done [at=$OLD]: finished" "$home/data/unstamped/report.md" "$NOW"
   )

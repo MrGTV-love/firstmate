@@ -450,6 +450,7 @@ secondmate_sync() {
     fm_secondmate_nudge_write "$STATE" "$id" "$home" "$commit" "$instr" "$message" "$remote"
   }
 
+  # shellcheck disable=SC2329 # fm_ff_after_instruction_update calls it.
   secondmate_send_nudge() {
     local id=$1 home=$2 commit=$3 instr=$4 selector marker out
     selector="fm-$id"
@@ -469,6 +470,7 @@ secondmate_sync() {
     fi
   }
 
+  # shellcheck disable=SC2329 # bin/fm-ff-lib.sh calls it.
   fm_ff_after_instruction_update() {
     local id=$1 home=$2 _window=$3 instr=$4
     secondmate_send_nudge "$id" "$home" "$primary_head" "$instr"

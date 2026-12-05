@@ -287,12 +287,14 @@ test_wait_for_test_file_follows_the_event_not_a_poll_budget() {
   rm -rf "$dir"
   mkdir -p "$dir"
   (
+    # shellcheck disable=SC2329 # tests/fm-captain-hold-lifecycle-helpers.sh calls it.
     sleep() { :; }
     ( /bin/sleep 1; : > "$dir/late" ) &
     pid=$!
     wait_for_test_file "$dir/late" "$pid"
   ) || fail "a producer a real second away was given up on"
   (
+    # shellcheck disable=SC2329 # tests/fm-captain-hold-lifecycle-helpers.sh calls it.
     sleep() { :; }
     ( exit 0 ) &
     pid=$!
@@ -304,6 +306,7 @@ test_wait_for_test_file_follows_the_event_not_a_poll_budget() {
     [ "$elapsed" -lt 5 ] || exit 2
   ) || fail "a producer that exited without the file did not end the wait at once"
   (
+    # shellcheck disable=SC2329 # tests/fm-captain-hold-lifecycle-helpers.sh calls it.
     sleep() { :; }
     ( : > "$dir/made"; exit 0 ) &
     pid=$!

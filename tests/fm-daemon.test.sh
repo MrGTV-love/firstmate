@@ -670,6 +670,7 @@ EOF
   chmod +x "$fakebin/fm-wake-drain.sh"
   (
     FM_DAEMON_DIR="$fakebin"
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     handle_wake() { printf '%s\n' "$1" >> "$attempts"; [ "$1" != 'signal: first' ]; }
     ! handle_durable_wakes fallback "$state"
   ) || fail "a failed wake classification was acknowledged"
@@ -1019,7 +1020,9 @@ test_stale_diagnostic_wedge_survives_busy_housekeeping() {
       && echo $(( $(date +%s) - 500 )) > "$state/.subsuper-paused-$key"
 
     (
+      # shellcheck disable=SC2329 # bin/fm-timeout-lib.sh calls it.
       kill() { printf 'kill %s\n' "$*" >> "$action_log"; }
+      # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
       fm_backend_send_text_submit() { printf 'interrupt %s\n' "$*" >> "$action_log"; }
       LOG="$dir/daemon.log" FM_STATE_OVERRIDE="$state" handle_wake "$reason" "$state"
       PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
@@ -3367,7 +3370,9 @@ test_pane_is_busy_herdr_native_busy_state() {
   local dir
   dir=$(make_supercase primary-herdr-busy)
   (
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_busy_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected busy_state args: $1 $2"; printf 'busy'; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_capture() { fail "capture should not be consulted when busy_state is conclusive"; }
     FM_STATE_OVERRIDE="$dir/state" FM_DAEMON_PRIMARY_HARNESS=claude pane_is_busy "default:w1:p2" herdr \
       || fail "pane_is_busy should report busy from herdr's native busy_state"
@@ -3377,7 +3382,9 @@ test_pane_is_busy_herdr_native_busy_state() {
 
 test_primary_busy_guard_is_harness_scoped() {
   (
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_busy_state() { printf 'unknown'; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_capture() { printf 'esc interrupt\n'; }
     if FM_DAEMON_PRIMARY_HARNESS=claude pane_is_busy "default:w1:p2" herdr; then
       fail "OpenCode's rendered signature must not classify a Claude primary busy"
@@ -3400,16 +3407,19 @@ test_pane_is_busy_defaults_to_tmux_when_backend_omitted() {
 
 test_pane_input_pending_herdr_dispatch() {
   (
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_composer_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected composer_state args: $1 $2"; printf 'pending'; }
     pane_input_pending "default:w1:p2" herdr || fail "pane_input_pending should report pending from herdr composer_state"
   ) || fail "herdr pane_input_pending (pending case) subshell failed"
   (
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_composer_state() { printf 'empty'; }
     if pane_input_pending "default:w1:p2" herdr; then
       fail "pane_input_pending should report not-pending for an empty herdr composer"
     fi
   ) || fail "herdr pane_input_pending (empty case) subshell failed"
   (
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_composer_state() { printf 'future-state'; }
     pane_input_pending "default:w1:p2" herdr \
       || fail "pane_input_pending should defer on an unrecognized composer state"
@@ -3423,9 +3433,13 @@ test_inject_msg_herdr_busy_guard_defers() {
   state="$dir/state"
   afk_enter "$state"
   (
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_target_exists() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected target_exists args: $1 $2"; return 0; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     pane_is_busy() { return 0; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_composer_state() { fail "composer_state should not be consulted once the busy-guard already deferred"; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the busy-guard defers"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer (return non-zero) when the herdr supervisor pane is busy"
@@ -3440,9 +3454,13 @@ test_inject_msg_herdr_composer_guard_defers() {
   state="$dir/state"
   afk_enter "$state"
   (
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_target_exists() { return 0; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     pane_is_busy() { return 1; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_composer_state() { [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected composer_state args: $1 $2"; printf 'pending'; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the composer-guard defers"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer when the herdr composer has pending input"
@@ -3457,8 +3475,11 @@ test_inject_msg_herdr_pane_gone_defers() {
   state="$dir/state"
   afk_enter "$state"
   (
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_target_exists() { return 1; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     pane_is_busy() { fail "busy guard should not be consulted once the pane-exists check already failed"; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_send_text_submit() { fail "send_text_submit should not run when the pane does not exist"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:gone" inject_msg "hello" "$state"; then
       fail "inject_msg should defer when the herdr target does not exist"
@@ -3473,9 +3494,13 @@ test_inject_msg_herdr_submits_through_backend_dispatch() {
   state="$dir/state"
   afk_enter "$state"
   (
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_target_exists() { return 0; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     pane_is_busy() { return 1; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_composer_state() { printf 'empty'; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_send_text_submit() {
       [ "$1" = herdr ] && [ "$2" = "default:w1:p2" ] || fail "unexpected send_text_submit args: $1 $2"
       printf '%s\n' "$3" > "$dir/sent.log"
@@ -3500,9 +3525,13 @@ test_inject_msg_defers_on_dead_shell_unknown() {
   state="$dir/state"
   afk_enter "$state"
   (
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_target_exists() { return 0; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     pane_is_busy() { return 1; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_composer_state() { printf 'unknown'; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_send_text_submit() { fail "send_text_submit must NOT run when the composer is a dead shell (unknown)"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer (never inject) when the composer reads unknown (dead shell / unreadable)"
@@ -3517,9 +3546,13 @@ test_inject_msg_defers_on_unrecognized_composer_state() {
   state="$dir/state"
   afk_enter "$state"
   (
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_target_exists() { return 0; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     pane_is_busy() { return 1; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_composer_state() { printf 'future-state'; }
+    # shellcheck disable=SC2329 # bin/fm-supervise-daemon.sh calls it.
     fm_backend_send_text_submit() { fail "send_text_submit must not run for an unrecognized composer state"; }
     if FM_SUPERVISOR_BACKEND=herdr FM_SUPERVISOR_TARGET="default:w1:p2" inject_msg "hello" "$state"; then
       fail "inject_msg should defer on an unrecognized composer state"
