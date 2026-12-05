@@ -133,7 +133,7 @@ No metadata permission, completion guard or native-helper admission changes for 
 `--none` is refused while the origin still has a lifecycle-open keyed status decision.
 Before recording completion, `complete` verifies every listed task against tasks-axi.
 On the markdown backend, a closed call that backlog retention moved to the done archive named by the home's `.tasks.toml` (beside the backlog when it names none) still resolves, but only when the newest resolution record in its archived body is the captain's recorded answer: the full record the answer path writes, with a non-empty `Captain decision:` text, which may follow blank lines.
-A record written by the retired `fm-decision-hold.sh` counts too when it carries its full genuine shape: the decision digest, a non-empty `Routed identities:` line, an optional `Resolution mode:` of answered, repaired, routed, or declined (the oldest records have none), and a non-empty `Captain decision:` text.
+A record written by the removed pre-collapse decision command counts too when it carries its full genuine shape: the decision digest, a non-empty `Routed identities:` line, an optional `Resolution mode:` of answered, repaired, routed, or declined (the oldest records have none), and a non-empty `Captain decision:` text.
 A call closed only by `reconcile close` evidence, or a body that merely quotes the record markers, is refused, and the operator resolves that case by hand.
 When the home's `.tasks.toml` names no archive but `~/.tasks-axi/config.toml` does, that path is not read and the gate refuses rather than falling back to the default archive file.
 The archive setting is parsed by python3's `tomllib`, and the gate accepts only the plain `[markdown]` or `[ markdown ]` header with a plain quoted `archive` value.
@@ -380,7 +380,7 @@ There is no weaker basis for `withdraw`.
 A mate home reaches the captain only through its parent channel, so a call's delivery to that channel is also true of a genuine captain call and proves nothing about whose it is.
 A captain-kind hold stays the captain's and is released only by his recorded words (`answer`) or by a recorded captain ruling (`withdraw --ruling`).
 That includes a legacy hold filed before owners were recorded, which has no `Decision owner:` line and so cannot prove the decision was the parent's.
-The legacy set is closed and cannot grow: a secondmate home refuses every new hold that names no owner, through `bin/fm-captain-hold.sh hold` and the `bin/fm-decision-hold.sh` shim alike.
+The legacy set is closed and cannot grow: a secondmate home refuses every new hold that names no owner, through `bin/fm-captain-hold.sh hold`.
 The real hold behind PR 290 was filed before owners were recorded, so it stays the captain's.
 
 ## Reconcile: re-check reality, never a blind close
@@ -627,7 +627,7 @@ If tasks-axi is unavailable or its listing cannot be parsed, the guard cannot re
 ## Compatibility with pre-collapse installs
 
 The collapse is the change that made a decision an ordinary captain-held task whose key is its task id.
-Older installs created derived `<origin>-decision-<key>` identities through the retired `bin/fm-decision-hold.sh`.
+Older installs created derived `<origin>-decision-<key>` identities through a pre-collapse decision command that has since been removed.
 Those rows are already plain task ids, so they render, answer, verify, and close through the collapsed surfaces with no data migration.
 
 Three legacy inputs are resolved in place:
@@ -649,14 +649,6 @@ Two such rows refuse rather than attest.
 Because that acceptance rests on a name rather than on evidence, `complete` names the resolved row beside each prefix-attested legacy id in its completion line, so the guess is auditable after the fact.
 
 A markdown home keeps its legacy rows verbatim, so its resolution is unchanged.
-
-### The `fm-decision-hold.sh` shim
-
-`bin/fm-decision-hold.sh` itself remains for one release as a thin command-mapping shim over `bin/fm-captain-hold.sh`.
-In-flight work briefed before the collapse therefore keeps working in a main home, and the shim's header owns the exact mapping.
-In a secondmate home a shim `hold` is refused unless it passes `--owner captain`, because the shim declares no owner for its caller.
-The shim recognizes an exact replay of a pre-collapse routed resolution by its historical answer digest and routed ids.
-It then finishes any still-recorded dependency-edge cleanup without rewriting the old decision text.
 
 ## Verification record
 
@@ -714,7 +706,7 @@ The suites do not test the accepted merge-to-cleanup re-hold window or asynchron
   `test_archived_released_work_item_resolves_through_the_gate` covers a call answered through the release path.
   `test_archived_call_without_a_recorded_answer_refuses`, `test_archived_call_held_for_another_origin_refuses`, and `test_call_absent_from_backlog_and_archive_keeps_its_refusal` cover the unchanged refusals, and `test_live_rows_resolve_exactly_as_before_the_archive_lookup` covers live rows.
   `test_archived_evidence_only_close_refuses` and `test_archived_row_quoting_the_record_markers_refuses` cover the archive accepting only a recorded captain answer, never reconciliation evidence or quoted markers.
-  `test_archived_retired_decision_hold_records_resolve` covers records of the retired `fm-decision-hold.sh` passing, including mode declined and the oldest records with no mode line.
+  `test_archived_retired_decision_hold_records_resolve` covers records of the removed decision command passing, including mode declined and the oldest records with no mode line.
   `test_archived_retired_decision_hold_records_that_are_not_answers_refuse` covers a retired record that is evidence-only, has an empty answer, lacks its `Routed identities:` line, or carries a mode it never wrote.
   `test_archived_answer_after_leading_blank_lines_resolves` covers a recorded answer whose text starts with blank lines.
   `test_archived_record_with_only_blank_lines_after_the_label_refuses` covers a record with no answer text before the end of the body or the next record.
@@ -740,7 +732,7 @@ The suites do not test the accepted merge-to-cleanup re-hold window or asynchron
 
 ### Legacy paths
 
-- Composed identities through the shim, valid pre-collapse `decision_keys=` inventories, routed-resolution replay, and a concrete-origin binding remain supported.
+- Composed `<origin>-decision-<key>` identities, valid pre-collapse `decision_keys=` inventories, old keyed-answer digest replay, and a concrete-origin binding remain supported.
   Historical self-inventories require the [documented repair](#recording-a-reviewed-inventory-complete).
 
 ### Task-body read-back cases
@@ -787,7 +779,6 @@ The owner and withdrawal paths are pinned in `tests/fm-captain-hold-owner.test.s
 - `withdraw` releases a legacy secondmate hold moot under a recorded captain ruling, and refuses a captain call whose delivery to the parent channel is on record but that has no ruling, for a recorded and an ownerless hold alike.
 - The divergence guard reports a legacy captain hold once and stops reporting it after the withdrawal.
 - A legacy secondmate hold with no owner on record, including a genuine captain call the parent relayed, stays held for the captain: `withdraw` without a ruling refuses it and `open` still reads it as an open captain call.
-- The retired `fm-decision-hold.sh` shim refuses a secondmate hold that names no owner or `--owner parent`, keeps `--owner captain`, and leaves a main home alone.
 - The completion gate accepts a withdrawal as durable, and a withdrawal retires the call's board reconcile request.
 - A `withdraw` retried after an injected failed release finishes it without a second record or channel key.
   Retried with edited evidence, it resolves the key the hold opened; retried with another ruling, its `resolved` line and record both name the first ruling.
