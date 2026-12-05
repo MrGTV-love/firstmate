@@ -43,10 +43,11 @@ test_local_only_force_overrides_unpushed() {
 # and writes into the case's state; its command line names only the shared code.
 # A refresh still writing while fixture cleanup removes the tree makes that
 # removal fail ("Directory not empty"), so fixture cleanup must stop the refresh
-# before it removes the home. The child runs a real teardown case with its
-# refresh worker held at the fence until the home is gone, then exits so its own
-# fixture cleanup runs; a worker that saw its home removed records that in
-# seen, and no worker may remain. The worker counts its fence polls in polls, so
+# before it removes the home. The child runs a real teardown case from outside
+# the fixture (/), so only where the refresh itself works can tie it to the
+# fixture, with its refresh worker held at the fence until the home is gone, then
+# exits so its own fixture cleanup runs; a worker that saw its home removed
+# records that in seen, and no worker may remain. The worker counts its fence polls in polls, so
 # one that keeps polling fails by its own polls.
 test_fixture_cleanup_stops_home_summary_refresh_worker_before_removing_its_home() {
   local child out polls seen stub worker identity
@@ -65,6 +66,7 @@ case_dir=$(make_case leak-child)
 write_meta "$case_dir" local-only ship
 wt_commit_file "$case_dir" unlanded.txt "unlanded work" "unpushed work"
 export FM_TEST_FENCE_ACTION=await-removal FM_TEST_FENCE_HOME="$case_dir" FM_TEST_FENCE_SEEN_REMOVAL="$4"
+cd / || fail "the child could not leave the fixture"
 FM_TEARDOWN_TEST_PATH="$2:$PATH" run_teardown "$case_dir" --force --drop-file "$(fm_test_drop_file)" \
   > "$case_dir/stdout" 2> "$case_dir/stderr" || fail "the child teardown failed: $(cat "$case_dir/stderr")"
 fm_test_wait_until --progress-file "$case_dir/state/.test-fence-waiting" -- test -s "$case_dir/state/.test-fence-waiting" \

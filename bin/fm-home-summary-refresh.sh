@@ -52,8 +52,13 @@
 # With --detach, the command starts a best-effort refresh in its own detached
 # process group and returns at once. Session start, spawn, and teardown use it:
 # they publish only as a side effect, so none of them may wait for the summary
-# to be computed. A detached refresh is single-flight (it takes the refresh lock
-# only when free, so triggers never pile up behind a slow run). Each idle-only
+# to be computed. The detached refresh runs from inside the state directory it
+# writes into (or / when that is gone), with every root handed on absolute, so it
+# never holds its launcher's working directory, such as a task copy the launcher
+# may need to remove, and a process sweep that attributes by working directory
+# (bin/fm-test-reap-orphans.sh) sees whose home it works for. A detached refresh
+# is single-flight (it takes the refresh lock only when free, so triggers never
+# pile up behind a slow run). Each idle-only
 # worker writes state/.home-summary-refresh.pending before trying the lock, and
 # the worker that acquires it clears the marker. After a successful attempt,
 # its parent starts another refresh
@@ -444,11 +449,27 @@ if [ "$HOME_SUMMARY_MODE" = parent ]; then
     # Detached three ways, as bin/fm-startup-network.sh detaches its worker:
     # stdio to /dev/null so no caller's pipe is held open, nohup so the refresh
     # outlives the shell that launched it, and its own process group so the
-    # bounded child that runs session start cannot take it down with it.
+    # bounded child that runs session start cannot take it down with it. It
+    # starts in its state directory with absolute roots (see the header).
+    home_summary_absolute() {
+      case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$PWD/$1" ;; esac
+    }
+    detach_state=$(home_summary_absolute "$STATE")
+    detach_dir=$detach_state
+    [ -d "$detach_dir" ] || detach_dir=/
     case $- in *m*) monitor_was_on=1 ;; *) monitor_was_on=0 ;; esac
     set -m 2>/dev/null || true
-    FM_HOME_SUMMARY_IF_IDLE=1 nohup "$SCRIPT_DIR/fm-home-summary-refresh.sh" --best-effort \
-      >/dev/null 2>&1 </dev/null &
+    (
+      FM_ROOT_OVERRIDE=$(home_summary_absolute "$FM_ROOT")
+      FM_HOME=$(home_summary_absolute "$FM_HOME")
+      FM_DATA_OVERRIDE=$(home_summary_absolute "$DATA")
+      FM_CONFIG_OVERRIDE=$(home_summary_absolute "$CONFIG")
+      FM_PROJECTS_OVERRIDE=$(home_summary_absolute "$PROJECTS")
+      export FM_ROOT_OVERRIDE FM_HOME FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE
+      cd "$detach_dir" || exit 0
+      FM_STATE_OVERRIDE=$detach_state FM_HOME_SUMMARY_IF_IDLE=1 \
+        exec nohup "$SCRIPT_DIR/fm-home-summary-refresh.sh" --best-effort
+    ) >/dev/null 2>&1 </dev/null &
     [ "$monitor_was_on" -eq 1 ] || set +m 2>/dev/null || true
     exit 0
   fi

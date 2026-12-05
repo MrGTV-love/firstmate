@@ -653,16 +653,6 @@ fm_test_reap_jobs() {
 # bin/fm-test-reap-orphans.sh's header owns their process-ownership proof.
 # Sweep BEFORE removing roots, because deleting a marker discards that proof.
 
-# fm_test_run_in <dir> <command...>: run COMMAND from inside DIR, a directory
-# under a fixture root. A process COMMAND detaches, such as the home-summary
-# refresh a completed teardown leaves writing into its home, leaves the test's
-# process tree and its command line can name only shared code, so the working
-# directory it inherits is what attributes it to the fixture: the sweep below
-# then stops it before cleanup removes the tree it writes into.
-fm_test_run_in() {
-  ( cd "$1" || exit; shift; exec "$@" )
-}
-
 fm_test_reap_fixture_processes() {
   local d
   local -a args=()
