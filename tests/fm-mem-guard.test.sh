@@ -413,4 +413,40 @@ with tempfile.TemporaryDirectory(prefix="fm-memory-admission-") as temp:
     call("run",*launch,code=75,environ=studio_env)
     assert not ran.exists()
     print("ok - estimated 113941 Studio shape: the margin is recorded and shown but a normal-pressure 13th start is admitted; pressure 2 still refuses")
+
+    # Invariant: physical footprints name what holds memory under pressure,
+    # including a root daemon only setuid top can read, and never change
+    # admission. Authority: the engine header; RSS hid a 31 GB fseventsd
+    # footprint behind 1.7 GiB on the Studio. Boundary: the wrapper's readings
+    # and exit codes.
+    fp_home = home / "footprint"
+    (fp_home / "state").mkdir(parents=True)
+    fp_env = {**env, "FM_HOME":str(fp_home)}
+    root_daemon = {**daemon, "comm":"fseventsd", "footprint_bytes":None}
+    fp_rows = [root_daemon, {**fleet, "footprint_bytes":3*gib}, {**child, "footprint_bytes":5*gib}]
+    facts(rss=fp_rows)
+    (fixture / "top").write_text("PID    MEM\n101    31G\n201    9999M+\n9999   1K\n")
+    report = call("probe", environ=fp_env)
+    assert report["admission"] == "admit" and "footprint_error" not in report, report
+    assert [(p["comm"], p["footprint_bytes"]) for p in report["top_footprints"]] == [
+        ("fseventsd", 31*gib), ("python3", 5*gib), ("node", 3*gib)], report["top_footprints"]
+    report = call("admit", environ=fp_env)
+    assert report["reasons"] == [] and report["top_footprints"][0]["comm"] == "python3", report
+    facts(pressure=2, rss=fp_rows)
+    reason = call("admit", code=75, environ=fp_env)["reasons"][-1]
+    assert reason.startswith("native memory pressure level 2 (2 or higher defers); largest physical footprints: "
+                             "fseventsd PID 101 31.0 GiB (probe "), reason
+    assert reason.endswith("), python3 PID 202 5.0 GiB, node PID 201 3.0 GiB"), reason
+    facts(pressure=2, rss=[{**root_daemon, "started":"start-101-reused"}, fp_rows[1]])
+    reason = call("admit", code=75, environ=fp_env)["reasons"][-1]
+    assert reason.endswith("largest physical footprints: node PID 201 3.0 GiB"), reason
+    facts(rss=fp_rows)
+    (fixture / "top").unlink()
+    report = call("probe", environ=fp_env)
+    assert report["admission"] == "admit" and report["errors"] == [], report
+    assert report["footprint_error"].startswith("top: "), report
+    facts(rss=[{**fleet, "footprint_bytes":"large"}])
+    report = call("admit", code=75, environ=fp_env)
+    assert any("invalid process census" in e for e in report["errors"]), report
+    print("ok - probes fill root daemons' physical footprints from top; a pressure deferral names the largest, joining the probe only by pid and start time; footprints never change admission")
 PY

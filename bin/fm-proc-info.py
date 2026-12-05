@@ -476,6 +476,9 @@ def memory_processes():
     with the same start time before and after it (one generation of the pid),
     "ps" or "unstable" otherwise, so a consumer can join a figure to a process
     generation by pid and start_us and treat any other figure as unproven.
+    footprint_bytes is libproc's physical footprint, which also counts
+    compressed pages that RSS omits; it is null where libproc denies the read,
+    as it does for other users' processes.
     """
     # ps can read other users' RSS where libproc is denied. Sandboxed workers
     # cannot execute its setuid binary; retain explicit nulls there, never zeros.
@@ -500,6 +503,10 @@ def memory_processes():
         info = ctypes.create_string_buffer(TASKINFO_SIZE)
         readable = libc.proc_pidinfo(pid, PROC_PIDTASKINFO, ctypes.c_uint64(0), info, TASKINFO_SIZE) == TASKINFO_SIZE
         rss = struct.unpack_from("Q", info.raw, 8)[0] if readable else resident.get(pid)
+        try:
+            footprint = memory(pid)[1]
+        except LookupError:
+            footprint = None
         before = process_identity(record)
         try:
             after = process_identity(kinfo(pid))
@@ -533,7 +540,8 @@ def memory_processes():
         rows.append({"pid": pid, "ppid": struct.unpack_from("i", record, E_PPID)[0],
                      "comm": os.fsdecode(record[P_COMM:P_COMM + 17].split(b"\0", 1)[0]),
                      "started": lstart(record), "start_us": before[0] * 1000000 + before[1],
-                     "rss_bytes": rss, "rss_source": source, "fleet": fleet, "run": run})
+                     "rss_bytes": rss, "rss_source": source, "footprint_bytes": footprint,
+                     "fleet": fleet, "run": run})
     return rows
 
 

@@ -5,7 +5,8 @@
 #        fm-spawn.sh <task-id> <project-dir> --scout [--fixed-family] [--base-branch <branch>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   Every fresh spawn reads host memory once through fm-mem-guard.sh; its
-#   measured refusal returns 75 before task resources or backlog dispatch.
+#   measured refusal returns 75 before task resources or backlog dispatch and
+#   prints the reading's reasons.
 #   Relaunches and secondmate respawns are recovery and are never refused.
 #   A fresh spawn also reads the free disk once through fm-disk-floor-lib.sh and
 #   defers with the same 75 below the floor (default 20 GiB, config/disk-free-floor)
@@ -5059,10 +5060,12 @@ fi
 # bin/fm-mem-guard.sh owns the native sources, recorded reading and exit 75.
 if [ "$RELAUNCH" -eq 0 ] && { [ "$KIND" != secondmate ] || [ ! -e "$STATE/$ID.meta" ]; }; then
   memory_rc=0
-  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
-    "${FM_MEMORY_GUARD_BIN:-$SCRIPT_DIR/fm-mem-guard.sh}" admit >/dev/null || memory_rc=$?
+  memory_reading=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+    "${FM_MEMORY_GUARD_BIN:-$SCRIPT_DIR/fm-mem-guard.sh}" admit) || memory_rc=$?
   if [ "$memory_rc" -ne 0 ]; then
-    echo "deferred: host memory admission refused new task $ID (exit $memory_rc); no worker was launched and its backlog item stays queued; inspect state/memory-readings.jsonl" >&2
+    # The reading names the deferral and, under pressure, the largest physical footprints.
+    memory_reasons=$(printf '%s\n' "$memory_reading" | jq -r '.reasons // [] | join("; ")' 2>/dev/null) || memory_reasons=
+    echo "deferred: host memory admission refused new task $ID (exit $memory_rc)${memory_reasons:+: $memory_reasons}; no worker was launched and its backlog item stays queued; inspect state/memory-readings.jsonl" >&2
     exit 75
   fi
 fi
