@@ -2369,7 +2369,9 @@ EOF
 # clean. An undated hold never fires, and an unreadable backlog changes
 # nothing. The backlog is read at most every CAPTAIN_HOLD_DUE_READ_SECS, failed
 # attempts included, and one read is bounded by CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS.
+# measured: value=300 date=2026-12-04 host=Mac-Studio margin=526x (a read cadence, not a deadline: one fm-tasks-axi.sh list --fields hold_kind,hold_until,held of a live backlog took 0.57 s)
 CAPTAIN_HOLD_DUE_READ_SECS=300
+# measured: value=20 date=2026-12-04 host=Mac-Studio margin=35x (one fm-tasks-axi.sh list --fields hold_kind,hold_until,held of a live backlog took 0.57 s)
 CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS=${CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS:-20}
 CAPTAIN_HOLD_DUE_REMINDER=
 

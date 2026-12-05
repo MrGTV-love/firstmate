@@ -67,6 +67,7 @@ FM_CREW_STATE_BIN="${FM_CREW_STATE_BIN:-$_FM_CLASSIFY_LIB_DIR/fm-crew-state.sh}"
 # shellcheck disable=SC2034 # Read by the watcher and daemon (fm-watch.sh, fm-supervise-daemon.sh), not this lib.
 FM_PAUSE_RESURFACE_SECS_DEFAULT=14400
 # Maximum age for an undated pause before stale handling asks for a decision.
+# measured: value=86400 date=2026-12-04 host=Mac-Studio margin=6x (an opt-in policy ceiling, not a command bound: six times the four-hour FM_PAUSE_RESURFACE_SECS recheck cadence, ported from upstream #8036)
 FM_PAUSE_UNDATED_MAX_SECS_DEFAULT=86400
 
 # A condition-aware declared wait: a `paused:` line may say WHEN it expects to

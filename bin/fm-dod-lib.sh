@@ -1941,6 +1941,7 @@ fm_dod_nm_custody_returned() {  # <worktree>
 # The named-head gate below owns this refresh.
 FM_DOD_REFRESH_FAILED=
 fm_dod_refresh_remote_refs() {  # <repo> [<seconds>] [<deadline>] [<project>]
+  # measured: value=30 date=2026-12-04 host=Mac-Studio margin=23x (a non-interactive git fetch of origin from this worktree took 1.31 s)
   local repo=$1 seconds=${2:-30} deadline=${3:-} project=${4:-} where dir label remote first rest remotes='' pending=0 bound left
   [ -n "$repo" ] && [ -d "$repo" ] || return 0
   for where in repo project; do
