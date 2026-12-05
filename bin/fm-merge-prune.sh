@@ -948,6 +948,9 @@ cmd_run() {  # <task-id> [--now]
     # Teardown finished and returned the slot; only the removal of its copy is left.
     [ "$force" = 1 ] || [ "$NOW" -ge "$R_NEXT" ] || exit 0
     if [ -e "$R_COPY" ]; then
+      # This process has fetched nothing yet, and the removal below proves under
+      # the project lock, where it may not: fetch what it needs first.
+      fm_mp_find_nested "$R_COPY" && prove_nested_git fetch || true
       remove_returned "$R_COPY" "$R_PROJECT" "teardown completed"
     else
       finish_reaped "teardown completed; the returned copy is gone"

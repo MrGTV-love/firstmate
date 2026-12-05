@@ -710,8 +710,7 @@ APPLY=0
 CLONE_KEYS=()
 CLONE_COMMON=()
 CLONE_DEFAULT_READ=()
-CLONE_DEFAULT_COMMIT=()
-CLONE_DEFAULT_TREE=()
+CLONE_DEFAULT_REF=()
 CLONE_DEFAULT_UNASKED=()
 CLONE_I=0
 
@@ -727,8 +726,7 @@ clone_row() {  # <clone>
   CLONE_KEYS[CLONE_I]=$1
   CLONE_COMMON[CLONE_I]=
   CLONE_DEFAULT_READ[CLONE_I]=0
-  CLONE_DEFAULT_COMMIT[CLONE_I]=
-  CLONE_DEFAULT_TREE[CLONE_I]=
+  CLONE_DEFAULT_REF[CLONE_I]=
   CLONE_DEFAULT_UNASKED[CLONE_I]=
 }
 
@@ -745,27 +743,30 @@ same_repository() {  # <copy> <clone>
 }
 
 # True when the copy's content is already in the default branch, by the one
-# merge-tree rule of bin/fm-task-copy-lib.sh. The default branch is resolved
-# once per clone per run, and every copy of that clone, rechecks included,
-# compares with that one commit. Only --apply fetches, once per clone; the
-# others read the refs that are already here.
+# merge-tree rule of bin/fm-task-copy-lib.sh. Which branch that is gets resolved,
+# and with --apply fetched, once per clone per run; the others read the refs that
+# are already here. Every proof, rechecks included, reads the commit that branch
+# names now, so a ref moved during the run is never judged by its old commit.
 content_in_default() {  # <copy> <clone>
-  local fetch=no-fetch
+  local fetch=no-fetch resolved
   clone_row "$2"
   if [ "${CLONE_DEFAULT_READ[CLONE_I]}" != 1 ]; then
     [ "$APPLY" != 1 ] || fetch=
     fm_task_copy_resolve_default "$2" "$2" "" "$fetch" || true
     CLONE_DEFAULT_READ[CLONE_I]=1
-    CLONE_DEFAULT_COMMIT[CLONE_I]=$FM_TASK_COPY_DEFAULT_COMMIT
-    CLONE_DEFAULT_TREE[CLONE_I]=$FM_TASK_COPY_DEFAULT_TREE
+    CLONE_DEFAULT_REF[CLONE_I]=$FM_TASK_COPY_DEFAULT_REF
     CLONE_DEFAULT_UNASKED[CLONE_I]=$FM_TASK_COPY_UNASKED
   fi
-  FM_TASK_COPY_DEFAULT_COMMIT=${CLONE_DEFAULT_COMMIT[CLONE_I]}
-  FM_TASK_COPY_DEFAULT_TREE=${CLONE_DEFAULT_TREE[CLONE_I]}
-  if [ -z "$FM_TASK_COPY_DEFAULT_COMMIT" ]; then
+  if [ -z "${CLONE_DEFAULT_REF[CLONE_I]}" ]; then
     FM_TASK_COPY_UNASKED=${CLONE_DEFAULT_UNASKED[CLONE_I]}
     return 1
   fi
+  if ! resolved=$(git -C "$2" rev-parse "${CLONE_DEFAULT_REF[CLONE_I]}^{commit}" "${CLONE_DEFAULT_REF[CLONE_I]}^{tree}" 2>/dev/null); then
+    FM_TASK_COPY_UNASKED='the content check could not compare with the default branch'
+    return 1
+  fi
+  FM_TASK_COPY_DEFAULT_COMMIT=${resolved%%$'\n'*}
+  FM_TASK_COPY_DEFAULT_TREE=${resolved#*$'\n'}
   fm_task_copy_content_in_resolved "$1" HEAD
 }
 

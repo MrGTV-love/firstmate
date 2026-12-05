@@ -87,7 +87,7 @@ test_landing_check_that_could_not_compare_with_the_default_branch_is_a_plain_err
     esac
     cat > "$FOREIGN_CASE/fakebin/git" <<SH
 #!/usr/bin/env bash
-case "\$1:\${2:-}:\${3:-}" in "-C:$FOREIGN_COPY:$subcommand") echo "fatal: simulated $subcommand failure" >&2; exit 128 ;; esac
+case "\$1:\${2:-}: \$* " in "-C:$FOREIGN_COPY:"*" $subcommand "*) echo "fatal: simulated $subcommand failure" >&2; exit 128 ;; esac
 exec "$REAL_GIT_FOR_TEST" "\$@"
 SH
     chmod +x "$FOREIGN_CASE/fakebin/git"

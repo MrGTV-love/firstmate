@@ -111,6 +111,9 @@ FM_MP_REASON=
 FM_MP_PANE_SHELL=
 # shellcheck disable=SC2034 # State between passes of fm_mp_prove_git, set by its fetching mode.
 FM_MP_PR_HEAD=
+# "<copy><TAB><branch>" lines: copies whose origin default a fetching pass read and fetched.
+FM_MP_DEFAULTS=
+FM_MP_DEFAULT=
 FM_MP_PRESERVE=()
 FM_MP_NESTED=()
 FM_MP_TREE_PIDS=()
@@ -206,11 +209,12 @@ EOF
 # Status, stash and landed-commit proofs for one copy (fm_mp_prove_landed).
 # <pr-number> is empty for a nested copy; the task's own copy passes it so a
 # squash-merged pull request's head counts as landing proof. The default mode
-# fetches the remotes (and the pull request's head) first and leaves that head in
-# FM_MP_PR_HEAD. The nofetch mode makes no network call: it reuses the remote
-# refs and the pull request head that an earlier fetching pass left, so a pass
-# made while the project lock is held can never wait on a hung remote. The own
-# scope reads only this copy's work (its HEAD and its own branch's stashes) and
+# fetches the pull request's head first and leaves it in FM_MP_PR_HEAD, and
+# fetches origin's default branch when a commit needs it (fm_mp_default_branch).
+# The nofetch mode makes no network call: it reuses what an earlier fetching
+# pass left, so a pass made while the project lock is held can never wait on a
+# hung remote. The own scope reads only this copy's work (its HEAD and its own
+# branch's stashes) and
 # is for a linked worktree of the project; the all scope, the default, also
 # reads every local branch and every stash, and is for an independent clone.
 # A clone that fm_mp_find_nested found (FM_MP_NESTED, which the caller fills
@@ -247,7 +251,6 @@ fm_mp_prove_git() {  # <real-copy> [<pr-number>] [nofetch] [<own|all>]
   if [ "$mode" = nofetch ]; then
     [ -z "$prn" ] || prsha=$FM_MP_PR_HEAD
   else
-    fm_run_timed "$(fm_mp_limit merge-prune.fetch 120)" git -C "$copy" fetch -q --all </dev/null >/dev/null 2>&1 || true
     if [ -n "$prn" ]; then
       FM_MP_PR_HEAD=
       if fm_run_timed "$(fm_mp_limit merge-prune.fetch 120)" git -C "$copy" fetch -q origin "refs/pull/$prn/head" </dev/null >/dev/null 2>&1; then
@@ -265,7 +268,29 @@ fm_mp_prove_git() {  # <real-copy> [<pr-number>] [nofetch] [<own|all>]
     && ! git -C "$copy" rev-parse -q --verify "$headref" >/dev/null 2>&1; then
     withhead=0
   fi
-  fm_mp_prove_landed "$copy" "$prn" "$prsha" "$scope" "$withhead"
+  fm_mp_prove_landed "$copy" "$prn" "$prsha" "$scope" "$withhead" "$mode"
+}
+
+# Sets FM_MP_DEFAULT to the branch that is origin's default for <real-copy>. A
+# fetching pass asks origin and fetches that branch, and records it only when
+# both worked; the nofetch mode only reads that record. 1 when there is none.
+fm_mp_default_branch() {  # <real-copy> <fetch|nofetch>
+  local copy=$1 name line
+  FM_MP_DEFAULT=
+  if [ "$2" != nofetch ]; then
+    name=$(fm_task_copy_origin_default "$copy" fm_run_timed "$(fm_mp_limit merge-prune.fetch 120)") || return 1
+    fm_run_timed "$(fm_mp_limit merge-prune.fetch 120)" git -C "$copy" fetch -q origin "+refs/heads/$name:refs/remotes/origin/$name" </dev/null >/dev/null 2>&1 || return 1
+    FM_MP_DEFAULTS="$copy"$'\t'"$name"$'\n'"$FM_MP_DEFAULTS"
+  fi
+  while IFS= read -r line; do
+    case "$line" in
+      "$copy"$'\t'*)
+        FM_MP_DEFAULT=${line##*$'\t'}
+        return 0
+        ;;
+    esac
+  done <<< "$FM_MP_DEFAULTS"
+  return 1
 }
 
 # A nested copy that the project's .gitignore does not cover shows in the status
@@ -308,13 +333,13 @@ fm_mp_remove_unignored_nested() {  # <real-copy>
 # anything is stopped: the pane's idle `treehouse get` subshell returns the slot
 # to the pool when it ends, which resets the slot and so hides that commit from
 # `treehouse destroy`. A commit is landed when it is in the merged pull request's
-# head (the task's own copy only), or when origin's default branch, as fetched
-# (no network call is made here), already carries its content by
+# head (the task's own copy only), or when origin's default branch, as read and
+# fetched by fm_mp_default_branch, already carries its content by
 # bin/fm-task-copy-lib.sh's one merge-tree rule, which is what a squash merge
 # leaves. A local branch proves nothing: an independent clone advances its own.
 # A read that fails proves nothing and keeps the copy.
-fm_mp_prove_landed() {  # <real-copy> <pr-number-or-empty> <merged-pr-head-or-empty> <own|all> <with-head:0|1>
-  local copy=$1 prn=$2 prsha=$3 scope=$4 withhead=$5 tips='' listing tip what proved=' ' resolved=0
+fm_mp_prove_landed() {  # <real-copy> <pr-number-or-empty> <merged-pr-head-or-empty> <own|all> <with-head:0|1> <fetch|nofetch>
+  local copy=$1 prn=$2 prsha=$3 scope=$4 withhead=$5 mode=$6 tips='' listing tip what proved=' ' resolved=0
   if [ "$withhead" = 1 ]; then
     if ! tip=$(git -C "$copy" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null); then
       fm_mp_verdict keep "cannot read the HEAD of $copy"
@@ -337,17 +362,18 @@ fm_mp_prove_landed() {  # <real-copy> <pr-number-or-empty> <merged-pr-head-or-em
       continue
     fi
     if [ "$resolved" = 0 ]; then
-      if ! fm_task_copy_resolve_default "$copy" "$copy" "" no-fetch; then
+      if ! git -C "$copy" remote get-url origin >/dev/null 2>&1; then
+        fm_mp_verdict keep "cannot compare $copy with its default branch: it has no origin"
+        return 1
+      fi
+      if ! fm_mp_default_branch "$copy" "$mode"; then
+        fm_mp_verdict transient "cannot compare $copy with its default branch: origin's default branch could not be read and fetched"
+        return 1
+      fi
+      if ! fm_task_copy_resolve_default "$copy" "$copy" "$FM_MP_DEFAULT" no-fetch; then
         fm_mp_verdict keep "cannot compare $copy with its default branch: $FM_TASK_COPY_UNASKED"
         return 1
       fi
-      case "$FM_TASK_COPY_DEFAULT_REF" in
-        refs/remotes/origin/*) ;;
-        *)
-          fm_mp_verdict keep "cannot compare $copy with its default branch: it has no origin"
-          return 1
-          ;;
-      esac
       resolved=1
     fi
     if fm_task_copy_content_in_resolved "$copy" "$tip"; then

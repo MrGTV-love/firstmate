@@ -121,6 +121,18 @@ fm_task_copy_default_branch() {
   return 1
 }
 
+# The branch origin's HEAD names, asked of origin now: the local origin/HEAD is
+# not moved by a fetch. <runner>..., when given, bounds the call.
+fm_task_copy_origin_default() {  # <worktree> [<runner>...]
+  local worktree=$1 listing first
+  shift
+  listing=$("$@" git -C "$worktree" ls-remote --symref origin HEAD </dev/null 2>/dev/null) || return 1
+  first=${listing%%$'\n'*}
+  case "$first" in "ref: refs/heads/"*$'\t'HEAD) ;; *) return 1 ;; esac
+  first=${first#ref: refs/heads/}
+  printf '%s\n' "${first%$'\t'HEAD}"
+}
+
 # A failed content check is no verdict on the work while FM_TASK_COPY_UNASKED
 # names why: it is cleared only once the check compared the two trees, and a
 # merge conflict is that comparison's answer. With no-fetch the same rule reads
@@ -132,18 +144,26 @@ FM_TASK_COPY_DEFAULT_TREE=
 
 # Resolves the default branch the content check compares with: origin's
 # remote-tracking branch when <worktree> has an origin, fetched first unless
-# no-fetch, and otherwise the local branch. Sets FM_TASK_COPY_DEFAULT_REF, its
+# no-fetch, and otherwise the local branch. Without <default-branch>, a fetching
+# call asks origin which branch is its default. Sets FM_TASK_COPY_DEFAULT_REF, its
 # commit FM_TASK_COPY_DEFAULT_COMMIT and its tree FM_TASK_COPY_DEFAULT_TREE, so a
 # caller comparing many heads of one repository resolves it once.
 fm_task_copy_resolve_default() {  # <worktree> <project> [<default-branch>] [no-fetch]
-  local worktree=$1 project=$2 name=${3:-} fetch=${4:-} ref resolved
+  local worktree=$1 project=$2 name=${3:-} fetch=${4:-} ref resolved origin=0
   FM_TASK_COPY_UNASKED='the content check could not compare with the default branch'
   FM_TASK_COPY_DEFAULT_REF=
   FM_TASK_COPY_DEFAULT_COMMIT=
   FM_TASK_COPY_DEFAULT_TREE=
   [ -d "$worktree" ] || return 1
+  ! git -C "$worktree" remote get-url origin >/dev/null 2>&1 || origin=1
+  if [ -z "$name" ] && [ "$origin" = 1 ] && [ "$fetch" != no-fetch ]; then
+    name=$(fm_task_copy_origin_default "$worktree") || {
+      FM_TASK_COPY_UNASKED="origin's default branch could not be read"
+      return 1
+    }
+  fi
   [ -n "$name" ] || name=$(fm_task_copy_default_branch "$project") || return 1
-  if git -C "$worktree" remote get-url origin >/dev/null 2>&1; then
+  if [ "$origin" = 1 ]; then
     [ "$fetch" = no-fetch ] || git -C "$worktree" fetch --quiet origin "+refs/heads/$name:refs/remotes/origin/$name" >/dev/null 2>&1 || {
       FM_TASK_COPY_UNASKED="origin/$name could not be fetched"
       return 1
@@ -164,11 +184,21 @@ fm_task_copy_resolve_default() {  # <worktree> <project> [<default-branch>] [no-
 
 # True when the default branch that fm_task_copy_resolve_default resolved already
 # carries <head-ref>'s content: merging <head-ref> into it leaves its tree as it is.
+# A merge driver may keep the default's side and drop <head-ref>'s, so every
+# configured one, and the built-in union, is made to conflict.
 fm_task_copy_content_in_resolved() {  # <worktree> <head-ref>
-  local merged
+  local merged drivers key opts=(-c merge.renormalize=false -c merge.union.driver=false)
   FM_TASK_COPY_UNASKED='the content check could not compare with the default branch'
   [ -n "$FM_TASK_COPY_DEFAULT_COMMIT" ] && [ -n "$FM_TASK_COPY_DEFAULT_TREE" ] || return 1
-  merged=$(git -C "$1" merge-tree --write-tree "$FM_TASK_COPY_DEFAULT_COMMIT" "$2" 2>/dev/null) || {
+  drivers=$(git -C "$1" config --name-only --get-regexp '^merge\..*\.driver$' 2>/dev/null) || [ "$?" = 1 ] || return 1
+  while IFS= read -r key; do
+    case "$key" in
+      '') ;;
+      *=*) return 1 ;;
+      *) opts+=(-c "$key=false") ;;
+    esac
+  done <<< "$drivers"
+  merged=$(git -C "$1" "${opts[@]}" merge-tree --write-tree "$FM_TASK_COPY_DEFAULT_COMMIT" "$2" 2>/dev/null) || {
     [ "$?" != 1 ] || FM_TASK_COPY_UNASKED=
     return 1
   }

@@ -250,6 +250,36 @@ scn_nested_clone_pushed_unmerged_commit_keeps_the_slot() {  # <head|branch>
 scn_nested_clone_pushed_unmerged_head_keeps_the_slot() { scn_nested_clone_pushed_unmerged_commit_keeps_the_slot head; }
 scn_nested_clone_pushed_unmerged_branch_keeps_the_slot() { scn_nested_clone_pushed_unmerged_commit_keeps_the_slot branch; }
 
+# The forge's default moved off the branch the clone cached as its default, which
+# still holds the nested commit: only the current default can prove it landed.
+scn_nested_clone_is_judged_by_the_current_origin_default() {
+  local n
+  make_world
+  n="$COPY/.claude/worktrees/n1"
+  make_nested .claude/worktrees/n1
+  git -C "$ORIGIN" branch trunk main
+  printf 'old default only\n' > "$n/old.txt"
+  git -C "$n" add old.txt
+  git -C "$n" commit -q -m "only the old default holds this"
+  git -C "$n" push -q origin main
+  git -C "$ORIGIN" symbolic-ref HEAD refs/heads/trunk
+  go
+  nested_kept_with "$n" 'the default branch does not carry'
+}
+
+# An origin that cannot be asked proves nothing, however its cached refs read.
+scn_nested_clone_with_an_unreachable_origin_is_not_removed() {
+  make_world
+  make_nested .claude/worktrees/n1
+  git -C "$COPY/.claude/worktrees/n1" remote set-url origin "$W/gone.git"
+  go
+  [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a nested clone was removed on cached refs alone" || return 1
+  case "$(rec_field t1 reason)" in
+    *"could not be read and fetched"*) ;;
+    *) why "the record does not name the unreadable default: $(rec_field t1 reason)" || return 1 ;;
+  esac
+}
+
 # The closest legitimate case: a nested clone's commit that is on no remote but
 # whose content the default branch already carries, which is what a squash merge
 # leaves, goes with the slot by the same content rule as every other copy.
@@ -2729,6 +2759,8 @@ test_fallback_keeps_a_live_process() { assert_scenario scn_live_process_is_kept 
 test_fallback_nested_unpushed_commit_keeps_the_slot() { assert_scenario scn_nested_unpushed_commit_keeps_the_slot "an unpushed commit in a NESTED copy keeps the whole slot"; }
 test_fallback_nested_pushed_unmerged_head_keeps_the_slot() { assert_scenario scn_nested_clone_pushed_unmerged_head_keeps_the_slot "a nested clone whose HEAD commit is pushed only to an origin branch that never merged keeps the slot with one wake"; }
 test_fallback_nested_pushed_unmerged_branch_keeps_the_slot() { assert_scenario scn_nested_clone_pushed_unmerged_branch_keeps_the_slot "a nested clone with a local branch pushed only to an origin branch that never merged keeps the slot with one wake"; }
+test_fallback_judges_a_nested_clone_by_the_current_origin_default() { assert_scenario scn_nested_clone_is_judged_by_the_current_origin_default "a nested clone commit that only a former default branch holds keeps the slot"; }
+test_fallback_keeps_a_nested_clone_whose_origin_is_unreachable() { assert_scenario scn_nested_clone_with_an_unreachable_origin_is_not_removed "a nested clone whose origin cannot be asked for its default is not removed"; }
 test_fallback_nested_commit_with_landed_content_goes_with_the_slot() { assert_scenario scn_nested_clone_commit_with_landed_content_goes_with_the_slot "a nested clone's commit on no remote whose content the default branch carries goes with the slot"; }
 test_nested_clone_unpushed_commit_keeps_the_slot_before_teardown() { assert_scenario scn_nested_clone_unpushed_commit_keeps_the_slot_before_teardown "an unpushed commit in a nested clone keeps the whole slot with one wake before a teardown that would return it"; }
 test_pane_job_keeps_the_copy_before_teardown() { assert_scenario scn_pane_job_keeps_the_copy_before_teardown "a job in the task's terminal pane keeps the copy with one wake before a teardown that would end it"; }
@@ -3503,6 +3535,8 @@ ALL_TESTS=(
   test_fallback_removes_an_unignored_clean_nested_worktree_with_the_slot
   test_fallback_keeps_an_untracked_file_beside_an_unignored_nested_clone
   test_fallback_keeps_an_unignored_nested_clone_with_unpushed_work
+  test_fallback_judges_a_nested_clone_by_the_current_origin_default
+  test_fallback_keeps_a_nested_clone_whose_origin_is_unreachable
   test_fallback_judges_ignored_entries_like_teardown
   test_fallback_counts_the_caches_of_a_wholly_ignored_tac_as_scratch
   test_fallback_counts_the_tooling_files_under_data_and_state_as_scratch
