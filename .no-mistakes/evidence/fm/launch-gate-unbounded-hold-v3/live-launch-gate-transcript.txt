@@ -1,0 +1,85 @@
+[   0.0s] workspace ~/tmp/gate-live-g9jc5hwj target ~/.no-mistakes/worktrees/e2f2c2589455/01M9200R36VEGS8G9G3X8DPJYZ
+[   0.0s] == A. BASE engine reproduces the reported failure (no agent_timeout, CI-fix p99 9461s, no capacity)
+      base| fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=99712:1796486484666533000
+      base| fm-cpu-pass: launch-gate refused: hold bound reached: run x; hold_bound=0s budget=1800s round_elapsed=0s ci_fix_p99=9461s n=1 held=0 ambiguous=0; held 0s; last reading: counted=2 projected=322122547200000 budget=29860102144 available=29860102144 held=0 reservation=107374182400000 active_term=107374182400000 slack=107374182400000 runs_measured=3 readings_measured=0 reserved=[x:ci-unproven:107374182400000:unseen,y0:act
+      base-wake| 1796486485	1	check	launch-gate-x	check: launch-gate: launch-gate refused: hold bound reached: run x; hold_bound=0s budget=1800s round_elapsed=0s ci_fix_p99=9461s n=1 held=0 ambiguous=0; held 0s; last reading: counted=2 projected=322122547200000 budget=29860102144 available=29860102144 held=0 reservation=107374182400000 active_term=107374182400000 slack=107374182400000 runs_measured=3 readings_measured=0 reserved=[x:c
+[   1.1s] PASS base-reproduces-hold_bound=0s-refusal
+[   1.1s] == B. TARGET engine, every config shape; plus the base engine with explicit 20s budget (former bound ~19s)
+[  23.0s] base with 20s budget exited 75 after 21.7s
+      base| fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=1390:1796486485875286000
+      base| fm-cpu-pass: launch-gate waiting: counted=2 projected=322122547200000 budget=29123133440 available=29123133440 held=0 reservation=107374182400000 active_term=107374182400000 slack=107374182400000 runs_measured=3 readings_measured=0 reserved=[x:ci-unproven:107374182400000:unseen,y0:active:107374182400000:unseen] holding_only=[none] counted_runs=[x:0,y0:0] base_need=429496729600000 base_budget=29123133440 priority=othe
+      base| fm-cpu-pass: launch-gate refused: hold bound reached: run x; hold_bound=18s budget=20s round_elapsed=0s ci_fix_p99=1s n=1 held=0 ambiguous=0; held 20s; last reading: counted=2 projected=322122547200000 budget=29190438912 available=29190438912 held=0 reservation=107374182400000 active_term=107374182400000 slack=107374182400000 runs_measured=3 readings_measured=0 reserved=[x:ci-unproven:107374182400000:unseen,y0:active
+[  23.0s] PASS base-refuses-at-explicit-former-bound
+[  76.3s] PASS held-past-former-bound[incident-key-omitted]
+[  76.3s] PASS held-past-former-bound[no-file]
+[  76.3s] PASS held-past-former-bound[zero]
+[  76.3s] PASS held-past-former-bound[zero-seconds]
+[  76.3s] PASS held-past-former-bound[legacy-20s]
+[  76.3s] PASS held-past-former-bound[invalid-utf8]
+      held| fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=1194:1796486485681323000
+      held| fm-cpu-pass: launch-gate waiting: counted=2 projected=322122547200000 budget=29160685568 available=29160685568 held=0 reservation=107374182400000 active_term=107374182400000 slack=107374182400000 runs_measured=3 readings_measured=0 reserved=[x:ci-unproven:107374182400000:unseen,y0:active:107374182400000:unseen] holding_only=[none] counted_runs=[x:0,y0:0] base_need=429496729600000 base_budget=29160685568 priority=othe
+      held| fm-cpu-pass: launch-gate waiting: counted=2 projected=322122547200000 budget=28253536256 available=28253536256 held=0 reservation=107374182400000 active_term=107374182400000 slack=107374182400000 runs_measured=3 readings_measured=0 reserved=[x:ci-unproven:107374182400000:unseen,y0:active:107374182400000:unseen] holding_only=[none] counted_runs=[x:0,y0:0] base_need=429496729600000 base_budget=28253536256 priority=othe
+      held-wake| 1796486487	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 1.32s so far: counted=2 projected=322122547200000 budget=29160685568 available=29160685568 held=0 reservation=107374182400000 active_term=107374182400000 slack=107374182400000 runs_measured=3 readings_measured=0 reserved=[x:ci-unproven:107374182400000:unseen,y0:active:107374182400000:unseen] holding_
+[  76.4s] -- capacity returns (recorded per-run demand drops to 1 MiB)
+[  79.3s] PASS admitted-once-fit-exit-status-passed[incident-key-omitted]
+[  79.4s] PASS admitted-once-fit-exit-status-passed[no-file]
+[  79.4s] PASS admitted-once-fit-exit-status-passed[zero]
+[  79.4s] PASS admitted-once-fit-exit-status-passed[zero-seconds]
+[  79.7s] PASS admitted-once-fit-exit-status-passed[legacy-20s]
+[  79.7s] PASS admitted-once-fit-exit-status-passed[invalid-utf8]
+      admitted| fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=1194:1796486485681323000
+      admitted| fm-cpu-pass: launch-gate waiting: counted=2 projected=322122547200000 budget=29160685568 available=29160685568 held=0 reservation=107374182400000 active_term=107374182400000 slack=107374182400000 runs_measured=3 readings_measured=0 reserved=[x:ci-unproven:107374182400000:unseen,y0:active:107374182400000:unseen] holding_only=[none] counted_runs=[x:0,y0:0] base_need=429496729600000 base_budget=29160685568 priority=othe
+      admitted| fm-cpu-pass: launch-gate waiting: counted=2 projected=322122547200000 budget=28253536256 available=28253536256 held=0 reservation=107374182400000 active_term=107374182400000 slack=107374182400000 runs_measured=3 readings_measured=0 reserved=[x:ci-unproven:107374182400000:unseen,y0:active:107374182400000:unseen] holding_only=[none] counted_runs=[x:0,y0:0] base_need=429496729600000 base_budget=28253536256 priority=othe
+      admitted| fm-cpu-pass: launch-gate admitted: counted=2 projected=3221223 budget=28573696000 available=28573696000 held=0 reservation=1073741 active_term=1073741 slack=1073741 runs_measured=3 readings_measured=0 reserved=[x:ci-unproven:1073741:unseen,y0:active:1073741:unseen] holding_only=[none] counted_runs=[x:0,y0:0] base_need=4294964 base_budget=28573696000 priority=other checkout=~/.no-mistakes/worktree
+      admitted| agent-ran-with -p --flag
+      wake-queue| 1796486487	1	check	launch-gate-x	check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 1.32s so far: counted=2 projected=322122547200000 budget=29160685568 available=29160685568 held=0 reservation=107374182400000 active_term=107374182400000 slack=107374182400000 runs_measured=3 readings_measured=0 reserved=[x:ci-unproven:107374182400000:unseen,y0:active:107374182400000:unseen] holding_
+      wake-queue| 1796486563	2	check	launch-gate-x	check: launch-gate: run x (fm/x) admitted after 76.31s held: counted=2 projected=3221223 budget=28573696000 available=28573696000 held=0 reservation=1073741 active_term=1073741 slack=1073741 runs_measured=3 readings_measured=0 reserved=[x:ci-unproven:1073741:unseen,y0:active:1073741:unseen] holding_only=[none] counted_runs=[x:0,y0:0] base_need=4294964 base_budget=28573696000 priority=
+[  79.7s] == C. Signals during an unbounded hold: gate ends, agent never starts, the queue is left free
+[  83.2s] SIGTERM exit -15 agent ran: False ; retry exit 7
+[  83.2s] PASS signal-during-hold[SIGTERM]
+[  86.7s] SIGINT exit 130 agent ran: False ; retry exit 7
+[  86.7s] PASS signal-during-hold[SIGINT]
+[  90.5s] SIGHUP exit -1 agent ran: False ; retry exit 7
+[  90.5s] PASS signal-during-hold[SIGHUP]
+[  93.6s] SIGKILL exit -9 agent ran: False ; retry exit 7
+[  93.6s] PASS signal-during-hold[SIGKILL]
+[  93.6s] == D. A hold whose wake cannot be written refuses visibly instead of waiting silently forever
+      gate| fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=52852:1796486578208209000
+      gate| fm-cpu-pass: check not recorded (Command '['bash', '-c', '. "$1" && FM_WAKE_PENDING_KIND=check FM_WAKE_PENDING_KEY=$2 FM_WAKE_PENDING_PAYLOAD=$3 && fm_wake_pending_settle', 'bash', '~/.no-mistakes/worktrees/e2f2c2589455/01M9200R36VEGS8G9G3X8DPJYZ/bin/fm-wake-lib.sh', 'launch-gate-x', 'check: launch-gate: run x (fm/x) held for capacity before its ci agent starts, waited 0.25s so far: counted=2 pro
+      gate| fm-cpu-pass: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake queue) is unwritable; next action: restore the root home's state directory; the next launch enters the gate again
+      gate| fm-cpu-pass: check not recorded (Command '['bash', '-c', '. "$1" && FM_WAKE_PENDING_KIND=check FM_WAKE_PENDING_KEY=$2 FM_WAKE_PENDING_PAYLOAD=$3 && fm_wake_pending_settle', 'bash', '~/.no-mistakes/worktrees/e2f2c2589455/01M9200R36VEGS8G9G3X8DPJYZ/bin/fm-wake-lib.sh', 'launch-gate-x', "check: launch-gate: launch-gate refused: hold line not recorded: run x; the first record (the root home's wake qu
+[  94.2s] PASS unrecorded-hold-refuses
+[  94.2s] == E. Counted CI resumption behind a higher-class start that cannot fit (count fallback, 18 CPUs -> limit 6)
+[ 157.5s] SUMMARY {
+ "base-reproduces-hold_bound=0s-refusal": true,
+ "base-refuses-at-explicit-former-bound": true,
+ "held-past-former-bound[incident-key-omitted]": true,
+ "held-past-former-bound[no-file]": true,
+ "held-past-former-bound[zero]": true,
+ "held-past-former-bound[zero-seconds]": true,
+ "held-past-former-bound[legacy-20s]": true,
+ "held-past-former-bound[invalid-utf8]": true,
+ "admitted-once-fit-exit-status-passed[incident-key-omitted]": true,
+ "admitted-once-fit-exit-status-passed[no-file]": true,
+ "admitted-once-fit-exit-status-passed[zero]": true,
+ "admitted-once-fit-exit-status-passed[zero-seconds]": true,
+ "admitted-once-fit-exit-status-passed[legacy-20s]": true,
+ "admitted-once-fit-exit-status-passed[invalid-utf8]": true,
+ "signal-during-hold[SIGTERM]": true,
+ "signal-during-hold[SIGINT]": true,
+ "signal-during-hold[SIGHUP]": true,
+ "signal-during-hold[SIGKILL]": true,
+ "unrecorded-hold-refuses": true
+}
+[ 157.5s] all passed
+Traceback (most recent call last):
+  File "~/.no-mistakes/evidence/01M9200R36VEGS8G9G3X8DPJYZ/live_launch_gate.py", line 132, in <module>
+    rc = p.wait(60)
+  File "~/.pyenv/versions/3.13.6/lib/python3.13/subprocess.py", line 1280, in wait
+    return self._wait(timeout=timeout)
+           ~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "~/.pyenv/versions/3.13.6/lib/python3.13/subprocess.py", line 2058, in _wait
+    raise TimeoutExpired(self.args, timeout)
+subprocess.TimeoutExpired: Command '['bash', '~/.no-mistakes/worktrees/e2f2c2589455/01M9200R36VEGS8G9G3X8DPJYZ/bin/fm-cpu-pass.sh', 'launch-gate', '--', '/bin/sh', '-c', 'echo agent-ran-with "$@"; touch "~/tmp/gate-live-g9jc5hwj/head-counted/gate.agent"; exit 7', 'sh', '-p', '--flag']' timed out after 60 seconds
+
+NOTE: sections A-D above are valid results. The trailing traceback is section E aborting on a driver setup error (no pool activation record, so run x still held a count slot); the "all passed" line above it does not cover E. E was fixed and re-run: live-head-of-line-transcript.txt.

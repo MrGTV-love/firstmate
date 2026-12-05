@@ -1,0 +1,6 @@
+=== old grace 1: first beacon-age read forced across a second boundary
+not ok - attached_arm_follows_productive_holder_after_beacon_ages: productive holder was not followed: watcher: already running pid 78449
+probe: first health read age=1s grace=1s
+=== committed grace 60: first beacon-age read forced across a second boundary
+ok - attached_arm_follows_productive_holder_after_beacon_ages
+probe: first health read age=1s grace=60s

@@ -1,0 +1,19 @@
+[   0.0s] workspace ~/tmp/gate-live-x81ebwlt target ~/.no-mistakes/worktrees/e2f2c2589455/01M9200R36VEGS8G9G3X8DPJYZ
+[   0.0s] == E. Counted CI resumption behind a higher-class start that cannot fit (count fallback, 18 CPUs -> limit 6)
+      fresh| fm-cpu-pass: pipeline-start waiting: counted=6 limit=6 basis=fallback launched=0 pending=0 starts=6 priority=merge-train checkout=~/.no-mistakes/worktrees/e2f2c2589455/01M9200R36VEGS8G9G3X8DPJYZ pool=~/tmp/gate-live-x81ebwlt/head-counted/pool start_repo=unknown start_branch=unknown
+      gate| fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=yes agent_pid=None attempt=1685:1796486669333816000
+      gate| fm-cpu-pass: launch-gate admitted: counted=5 limit=6 basis=fallback launched=0 pending=0 starts=5 priority=other checkout=~/.no-mistakes/worktrees/e2f2c2589455/01M9200R36VEGS8G9G3X8DPJYZ pool=~/tmp/gate-live-x81ebwlt/head-counted/pool start_repo=repo start_branch=fm/x admitted_ns=1796486670486767000 published_ns=1796486670635053000 agent_started_ns=1796486670639346000 unlocke
+      gate| agent-ran-with -p --flag
+[   7.0s] PASS counted-resumption-passes-stuck-head
+[   9.0s] PASS both-eventually-start[counted]
+      gate| fm-cpu-pass: launch-gate run=x branch=fm/x step=ci:running counted=no agent_pid=None attempt=6460:1796486677288963000
+      gate| fm-cpu-pass: launch-gate waiting: counted=6 priority=other behind a higher-priority or earlier start checkout=~/.no-mistakes/worktrees/e2f2c2589455/01M9200R36VEGS8G9G3X8DPJYZ pool=~/tmp/gate-live-x81ebwlt/head-not-counted/pool start_repo=repo start_branch=fm/x
+[  19.5s] PASS non-member-stays-behind-head
+[  23.2s] PASS both-eventually-start[not-counted]
+[  23.2s] SUMMARY {
+ "counted-resumption-passes-stuck-head": true,
+ "both-eventually-start[counted]": true,
+ "non-member-stays-behind-head": true,
+ "both-eventually-start[not-counted]": true
+}
+[  23.2s] all passed
