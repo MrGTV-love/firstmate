@@ -129,7 +129,7 @@ The Pi and OpenCode extensions still queue every wake as a follow-up and are not
 omp restores queued user follow-ups to the composer when a run is interrupted with Escape or a message is dequeued with Alt+Up, so accepting a wake as a follow-up does not prove a turn consumed it.
 Before recording or sending a wake, `.omp/extensions/fm-primary-omp-watch.ts` normalizes CRLF and CR to LF, expands each tab to three spaces, and strips other C0 controls to match omp's editor restoration.
 Consumption still matches the emitted text exactly.
-An accepted user `message_start` carrying the exact emitted text consumes its pending handoff record and removes its unconsumed token.
+An accepted user `message_start` carrying a wake's exact emitted text, including when omp merges several queued wakes into one message, consumes each matched pending handoff record once per occurrence and removes its unconsumed token.
 With no separately pending watcher work, later turn completion creates no pending mark and runs no queue query.
 Busy session state holds any separately pending watcher work until the turn ends.
 `before_agent_start` alone does not consume it.
@@ -601,6 +601,9 @@ The bounded scan suppresses an unchanged unmanaged-launch notice itself, and a n
 The EXIT cleanup bounds its wait for `state/.watcher-down.lock` while persisting recovery state with `FM_WATCHER_CLEANUP_LOCK_BOUND` (default 2 seconds).
 Only positive decimal integers are accepted, including leading-zero forms such as `08`; empty, non-numeric, and zero values (including `00`) fall back to 2 seconds.
 A live foreign holder therefore cannot strand a TERM'd watcher in this marker-lock wait: on timeout the recovery transition fails without releasing the singleton, leaving dead-pid stale evidence for the next arm to republish and clear.
+An arm forwards a HUP, TERM, or INT it receives to its watcher child at once, even while that child is still reclaiming a stale singleton.
+A child stopped before its EXIT cleanup is installed can leave dead-owner records for the singleton, its steal mutex, or the downtime-marker lock.
+The next watcher's claim reclaims those records and publishes the downtime marker, so the following arm surfaces the interruption as ordinary recovery without manual cleanup.
 
 ## Regression coverage
 
@@ -677,6 +680,8 @@ Process-event fixtures pass both the home and its matching explicit state direct
 `tests/fm-wake-queue.test.sh` proves TERM likewise stops a watcher blocked in the drain-ring idle check's pane capture.
 The proactive-delivery and redrain fixtures use actionable terminal feedback and require exactly one captured generation plus terminal retirement before watcher launch, so handling sequence 1 exhausts all seeded process-event work.
 A deterministic late-publication fixture acknowledges poll-discovered recovery after its reason is printed but before delivery cleanup, then proves that cleanup preserves the retired generation and the next watcher stays quiet.
+
+`tests/fm-watcher-arm-term.test.sh` stops an arm while its child holds a stale singleton's steal mutex, with the default and a one-second confirmation window, and proves the stop is prompt and the next arms recover and start a healthy watcher with no leftover steal records.
 
 `tests/fm-watcher-lock.test.sh` covers:
 

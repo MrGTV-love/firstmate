@@ -438,7 +438,7 @@ install_autoarm_scripts() {
   cp "$ROOT/bin/fm-wake-lib.sh" "$dir/bin/fm-wake-lib.sh"
   cp "$ROOT/bin/fm-path-lib.sh" "$dir/bin/fm-path-lib.sh"
   cp "$ROOT/bin/fm-secondmate-parent-lib.sh" "$dir/bin/fm-secondmate-parent-lib.sh"
-  for f in fm-session-lock-lib.sh fm-claude-fast-lock-lib.sh fm-proc-chain.py; do cp "$ROOT/bin/$f" "$dir/bin/$f"; done
+  for f in fm-session-lock-lib.sh fm-omp-process-lib.sh fm-claude-fast-lock-lib.sh fm-proc-chain.py; do cp "$ROOT/bin/$f" "$dir/bin/$f"; done
   cp "$ROOT/bin/fm-proc-info.py" "$dir/bin/fm-proc-info.py"
   cp "$ROOT/bin/fm-cursor-lib.sh" "$dir/bin/fm-cursor-lib.sh"
   cp "$ROOT/bin/fm-dsh-lib.sh" "$dir/bin/fm-dsh-lib.sh"
