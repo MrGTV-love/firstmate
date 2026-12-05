@@ -74,6 +74,7 @@ if [ -n "${FM_FAKE_BOOTSTRAP_SEEN_REMOVAL:-}" ]; then
   done
   printf '%s\n' "$$" > "$FM_FAKE_BOOTSTRAP_SEEN_REMOVAL"
 fi
+[ -z "${FM_FAKE_BOOTSTRAP_TOOL:-}" ] || "$FM_FAKE_BOOTSTRAP_TOOL"
 [ -z "${FM_FAKE_BOOTSTRAP_OUT:-}" ] || printf '%s\n' "$FM_FAKE_BOOTSTRAP_OUT"
 exit "${FM_FAKE_BOOTSTRAP_RC:-0}"
 SH
@@ -256,8 +257,8 @@ CHILD
   pass "fm-startup-network: fixture cleanup stops the detached worker before removing its home"
 }
 
-# The worker leaves the caller's directory, so roots the caller gave relative to
-# that directory must still name the same home and code root for it.
+# The worker leaves the caller's directory, so roots and PATH entries the caller
+# gave relative to that directory must still name the same places for it.
 test_relative_roots_reach_the_detached_worker_unchanged() {
   local rec home root log w
   rec=$(new_world relative-roots)
@@ -265,12 +266,17 @@ test_relative_roots_reach_the_detached_worker_unchanged() {
 $rec
 EOF
   w=${home%/home}
-  ( cd "$w" && PATH="$root/bin:$PATH" FM_FAKE_HARNESS_PID=$$ FM_HOME=home FM_ROOT_OVERRIDE=root \
+  mkdir "$w/tools"
+  printf '#!/usr/bin/env bash\necho RELATIVE_TOOL_RAN\n' > "$w/tools/fm-relative-tool"
+  chmod +x "$w/tools/fm-relative-tool"
+  ( cd "$w" && PATH="tools:$root/bin:$PATH" FM_FAKE_HARNESS_PID=$$ FM_HOME=home FM_ROOT_OVERRIDE=root \
+    FM_FAKE_BOOTSTRAP_TOOL=fm-relative-tool \
     FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_OUT='RELATIVE_RAN' \
     "$root/bin/fm-startup-network.sh" start --locked 0 --harvest-pid 999999999 ) \
     || fail "start with relative roots failed"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the worker never published into the home its relative roots name"
   assert_grep 'RELATIVE_RAN' "$home/state/.startup-network.report" "the worker's report did not reach the home its relative roots name"
+  assert_grep 'RELATIVE_TOOL_RAN' "$home/state/.startup-network.report" "the worker lost the caller's relative PATH entry"
   pass "fm-startup-network: a worker started with relative roots publishes into the home they name"
 }
 
