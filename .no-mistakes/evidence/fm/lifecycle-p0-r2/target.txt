@@ -1,0 +1,4 @@
+$ check.sh 
+TaskLifecycle.cfg: every property holds over 48021 distinct states
+exit status: 0 (8s-0)
+wall seconds: 8

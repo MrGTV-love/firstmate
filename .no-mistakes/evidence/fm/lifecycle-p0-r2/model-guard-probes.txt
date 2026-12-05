@@ -1,0 +1,32 @@
+### M1: a reject at an already-reached cap no longer files a captain hold
+228c228
+<     IN IF capped /\ n >= RoundCap THEN Filed(s) ELSE s
+---
+>     IN IF capped /\ n >= RoundCap /\ r.round < RoundCap THEN Filed(s) ELSE s
+TaskLifecycle.cfg: ReviewConverges violated (TLC status 13)
+Error: Action property line 343, col 8 to line 345, col 79 of module TaskLifecycle is violated.
+exit 13
+
+### probes on the unmodified model (grading held at the cap; answer opens a fresh window)
+TaskLifecycle.cfg: every property holds over 48021 distinct states
+exit 0
+
+### M2: probes, GradeReady no longer waits on the round-cap hold
+TaskLifecycle.cfg: NoGradeAtCapHold violated (TLC status 12)
+Error: Invariant NoGradeAtCapHold is violated.
+exit 12
+
+### M3: probes, a captain answer no longer resets elapsed
+277d276
+<                                 !.elapsed = FALSE,
+355a355,362
+> NoGradeAtCapHold ==
+>     [](\A t \in Tasks : (task[t].hold = "captain" /\ task[t].round >= RoundCap) =>
+>                           ~ENABLED (\E v \in Verdicts : Grade(t, v)))
+> 
+> AnswerFreshWindow ==
+>     [][\A t \in Tasks : (task[t].hold = "captain" /\ task'[t].hold = "none"
+>                          /\ ~task'[t].closed) => ~task'[t].elapsed]_vars
+TaskLifecycle.cfg: AnswerFreshWindow violated (TLC status 13)
+Error: Action property AnswerFreshWindow is violated.
+exit 13

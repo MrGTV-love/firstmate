@@ -1,0 +1,14 @@
+### runner refusals (real check.sh)
+check.sh: no Java runtime; run 'brew install openjdk' or set FM_TLA_JAVA
+missing java -> exit 2
+check.sh: tla2tools.jar not found at /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93NV8M6GGEDP70VSN2V1J1D/.tmp-tlc/no.jar; run 'brew install --cask tla+-toolbox' or set FM_TLA2TOOLS_JAR
+missing jar -> exit 2
+check.sh: bad.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+two names on one PROPERTY line -> exit 2
+check.sh: bad2.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+multi-line PROPERTY block -> exit 2
+
+### --all against a scratch copy whose Violates line is wrong
+ok   TaskLifecycle.cfg violates: none
+FAIL variants/firstmate-relay.cfg violates: FirstmateOffReviewPath ; its Violates line says: TerminalOrHail 
+--all exit 1

@@ -1,4 +1,4 @@
-$ .agents/skills/verify-task-lifecycle/check.sh variants/firstmate-relay.cfg
+$ check.sh variants/firstmate-relay.cfg
 variants/firstmate-relay.cfg: FirstmateOffReviewPath violated (TLC status 12)
 Error: Invariant line 350, col 8 to line 351, col 71 of module TaskLifecycle is violated.
 Error: The behavior up to this point is:
@@ -56,4 +56,4 @@ task = ( t1 :>
         entries |-> 1,
         quiet |-> FALSE ] )
 
-exit=12  wall=23s
+exit status: 12

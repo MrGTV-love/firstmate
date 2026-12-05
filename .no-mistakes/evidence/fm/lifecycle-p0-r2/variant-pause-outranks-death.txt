@@ -1,4 +1,4 @@
-$ .agents/skills/verify-task-lifecycle/check.sh variants/pause-outranks-death.cfg
+$ check.sh variants/pause-outranks-death.cfg
 variants/pause-outranks-death.cfg: TerminalOrHail violated (TLC status 13)
 Error: Temporal properties were violated.
 
@@ -184,7 +184,61 @@ task = ( t1 :>
         entries |-> 4,
         quiet |-> TRUE ] )
 
-State 11: <Die line 193, col 8 to line 194, col 67 of module TaskLifecycle>
+State 11: <Finish line 185, col 5 to line 187, col 70 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
+        finished |-> TRUE,
+        verdict |-> "none",
+        round |-> 1,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "waiting-external",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 4,
+        quiet |-> FALSE ] )
+
+State 12: <Die line 193, col 8 to line 194, col 67 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> FALSE,
+        paused |-> FALSE,
+        finished |-> TRUE,
+        verdict |-> "none",
+        round |-> 1,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "waiting-external",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 4,
+        quiet |-> FALSE ] )
+
+State 13: <Grade line 239, col 5 to line 249, col 69 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> FALSE,
+        paused |-> FALSE,
+        finished |-> TRUE,
+        verdict |-> "blocked-firstmate",
+        round |-> 1,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "waiting-external",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 4,
+        quiet |-> FALSE ] )
+
+State 14: <Tick line 120, col 8 to line 122, col 73 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
         alive |-> FALSE,
@@ -202,85 +256,13 @@ task = ( t1 :>
         entries |-> 4,
         quiet |-> TRUE ] )
 
-State 12: <ObtainEvidence line 214, col 5 to line 215, col 61 of module TaskLifecycle>
-task = ( t1 :>
-      [ meta |-> TRUE,
-        alive |-> FALSE,
-        paused |-> FALSE,
-        finished |-> TRUE,
-        verdict |-> "none",
-        round |-> 1,
-        hold |-> "none",
-        closed |-> FALSE,
-        shown |-> FALSE,
-        report |-> "none",
-        row |-> "waiting-external",
-        elapsed |-> FALSE,
-        misses |-> 0,
-        entries |-> 4,
-        quiet |-> FALSE ] )
-
-State 13: <Tick line 120, col 8 to line 122, col 73 of module TaskLifecycle>
-task = ( t1 :>
-      [ meta |-> TRUE,
-        alive |-> FALSE,
-        paused |-> FALSE,
-        finished |-> TRUE,
-        verdict |-> "none",
-        round |-> 1,
-        hold |-> "none",
-        closed |-> FALSE,
-        shown |-> FALSE,
-        report |-> "none",
-        row |-> "waiting-external",
-        elapsed |-> FALSE,
-        misses |-> 0,
-        entries |-> 4,
-        quiet |-> TRUE ] )
-
-State 14: <Grade line 239, col 5 to line 249, col 69 of module TaskLifecycle>
-task = ( t1 :>
-      [ meta |-> TRUE,
-        alive |-> FALSE,
-        paused |-> FALSE,
-        finished |-> TRUE,
-        verdict |-> "accept",
-        round |-> 1,
-        hold |-> "none",
-        closed |-> FALSE,
-        shown |-> FALSE,
-        report |-> "none",
-        row |-> "waiting-external",
-        elapsed |-> FALSE,
-        misses |-> 0,
-        entries |-> 4,
-        quiet |-> FALSE ] )
-
-State 15: <Tick line 120, col 8 to line 122, col 73 of module TaskLifecycle>
-task = ( t1 :>
-      [ meta |-> TRUE,
-        alive |-> FALSE,
-        paused |-> FALSE,
-        finished |-> TRUE,
-        verdict |-> "accept",
-        round |-> 1,
-        hold |-> "none",
-        closed |-> FALSE,
-        shown |-> FALSE,
-        report |-> "none",
-        row |-> "waiting-external",
-        elapsed |-> FALSE,
-        misses |-> 0,
-        entries |-> 4,
-        quiet |-> TRUE ] )
-
-State 16: <Relaunch line 207, col 5 to line 208, col 75 of module TaskLifecycle>
+State 15: <Relaunch line 207, col 5 to line 208, col 75 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
         alive |-> TRUE,
         paused |-> FALSE,
         finished |-> TRUE,
-        verdict |-> "accept",
+        verdict |-> "blocked-firstmate",
         round |-> 1,
         hold |-> "none",
         closed |-> FALSE,
@@ -292,13 +274,13 @@ task = ( t1 :>
         entries |-> 4,
         quiet |-> FALSE ] )
 
-State 17: <Pause line 179, col 5 to line 180, col 50 of module TaskLifecycle>
+State 16: <Pause line 179, col 5 to line 180, col 50 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
         alive |-> TRUE,
         paused |-> TRUE,
         finished |-> TRUE,
-        verdict |-> "accept",
+        verdict |-> "blocked-firstmate",
         round |-> 1,
         hold |-> "none",
         closed |-> FALSE,
@@ -310,31 +292,13 @@ task = ( t1 :>
         entries |-> 4,
         quiet |-> FALSE ] )
 
-State 18: <Die line 193, col 8 to line 194, col 67 of module TaskLifecycle>
-task = ( t1 :>
-      [ meta |-> TRUE,
-        alive |-> FALSE,
-        paused |-> TRUE,
-        finished |-> TRUE,
-        verdict |-> "accept",
-        round |-> 1,
-        hold |-> "none",
-        closed |-> FALSE,
-        shown |-> FALSE,
-        report |-> "none",
-        row |-> "waiting-external",
-        elapsed |-> FALSE,
-        misses |-> 0,
-        entries |-> 4,
-        quiet |-> FALSE ] )
-
-State 19: <Relaunch line 207, col 5 to line 208, col 75 of module TaskLifecycle>
+State 17: <Report line 174, col 5 to line 175, col 51 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
         alive |-> TRUE,
         paused |-> FALSE,
         finished |-> TRUE,
-        verdict |-> "accept",
+        verdict |-> "blocked-firstmate",
         round |-> 1,
         hold |-> "none",
         closed |-> FALSE,
@@ -371,67 +335,121 @@ task = ( t1 :>
         entries |-> 1,
         quiet |-> FALSE ] )
 
-State 2: <Pause line 179, col 5 to line 180, col 50 of module TaskLifecycle>
+State 2: <Finish line 185, col 5 to line 187, col 70 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
+        finished |-> TRUE,
+        verdict |-> "none",
+        round |-> 0,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "running",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 1,
+        quiet |-> FALSE ] )
+
+State 3: <Sweep line 156, col 8 to line 159, col 66 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
+        finished |-> TRUE,
+        verdict |-> "none",
+        round |-> 0,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "grading",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 2,
+        quiet |-> FALSE ] )
+
+State 4: <Pause line 179, col 5 to line 180, col 50 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
         alive |-> TRUE,
         paused |-> TRUE,
-        finished |-> FALSE,
+        finished |-> TRUE,
         verdict |-> "none",
         round |-> 0,
         hold |-> "none",
         closed |-> FALSE,
         shown |-> FALSE,
         report |-> "none",
-        row |-> "running",
+        row |-> "grading",
         elapsed |-> FALSE,
         misses |-> 0,
-        entries |-> 1,
+        entries |-> 2,
         quiet |-> FALSE ] )
 
-State 3: <Die line 193, col 8 to line 194, col 67 of module TaskLifecycle>
+State 5: <Grade line 239, col 5 to line 249, col 69 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> TRUE,
+        paused |-> TRUE,
+        finished |-> TRUE,
+        verdict |-> "accept",
+        round |-> 0,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "grading",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 2,
+        quiet |-> FALSE ] )
+
+State 6: <Die line 193, col 8 to line 194, col 67 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
         alive |-> FALSE,
         paused |-> TRUE,
-        finished |-> FALSE,
-        verdict |-> "none",
+        finished |-> TRUE,
+        verdict |-> "accept",
         round |-> 0,
         hold |-> "none",
         closed |-> FALSE,
         shown |-> FALSE,
         report |-> "none",
-        row |-> "running",
+        row |-> "grading",
         elapsed |-> FALSE,
         misses |-> 0,
-        entries |-> 1,
+        entries |-> 2,
         quiet |-> FALSE ] )
 
-State 4: <Tick line 120, col 8 to line 122, col 73 of module TaskLifecycle>
+State 7: <Tick line 120, col 8 to line 122, col 73 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
         alive |-> FALSE,
         paused |-> TRUE,
-        finished |-> FALSE,
-        verdict |-> "none",
+        finished |-> TRUE,
+        verdict |-> "accept",
         round |-> 0,
         hold |-> "none",
         closed |-> FALSE,
         shown |-> FALSE,
         report |-> "none",
-        row |-> "running",
+        row |-> "grading",
         elapsed |-> TRUE,
         misses |-> 0,
-        entries |-> 1,
+        entries |-> 2,
         quiet |-> TRUE ] )
 
-State 5: <Sweep line 156, col 8 to line 159, col 66 of module TaskLifecycle>
+State 8: <Sweep line 156, col 8 to line 159, col 66 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
         alive |-> FALSE,
         paused |-> TRUE,
-        finished |-> FALSE,
-        verdict |-> "none",
+        finished |-> TRUE,
+        verdict |-> "accept",
         round |-> 0,
         hold |-> "none",
         closed |-> FALSE,
@@ -440,10 +458,10 @@ task = ( t1 :>
         row |-> "waiting-external",
         elapsed |-> FALSE,
         misses |-> 0,
-        entries |-> 2,
+        entries |-> 3,
         quiet |-> TRUE ] )
 
-State 6: Stuttering
+State 9: Stuttering
 variants/pause-outranks-death.cfg: ReviewConverges violated (TLC status 13)
 Error: Temporal properties were violated.
 
@@ -485,14 +503,14 @@ task = ( t1 :>
         entries |-> 1,
         quiet |-> FALSE ] )
 
-State 3: <Pause line 179, col 5 to line 180, col 50 of module TaskLifecycle>
+State 3: <Grade line 239, col 5 to line 249, col 69 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
         alive |-> TRUE,
-        paused |-> TRUE,
+        paused |-> FALSE,
         finished |-> TRUE,
-        verdict |-> "none",
-        round |-> 0,
+        verdict |-> "reject",
+        round |-> 1,
         hold |-> "none",
         closed |-> FALSE,
         shown |-> FALSE,
@@ -503,14 +521,14 @@ task = ( t1 :>
         entries |-> 1,
         quiet |-> FALSE ] )
 
-State 4: <Die line 193, col 8 to line 194, col 67 of module TaskLifecycle>
+State 4: <Finish line 185, col 5 to line 187, col 70 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
-        alive |-> FALSE,
-        paused |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
         finished |-> TRUE,
         verdict |-> "none",
-        round |-> 0,
+        round |-> 1,
         hold |-> "none",
         closed |-> FALSE,
         shown |-> FALSE,
@@ -524,11 +542,11 @@ task = ( t1 :>
 State 5: <Grade line 239, col 5 to line 249, col 69 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
-        alive |-> FALSE,
-        paused |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
         finished |-> TRUE,
-        verdict |-> "blocked-captain",
-        round |-> 0,
+        verdict |-> "reject",
+        round |-> 2,
         hold |-> "captain",
         closed |-> FALSE,
         shown |-> FALSE,
@@ -542,11 +560,11 @@ task = ( t1 :>
 State 6: <Drain line 292, col 5 to line 295, col 68 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
-        alive |-> FALSE,
-        paused |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
         finished |-> TRUE,
-        verdict |-> "blocked-captain",
-        round |-> 0,
+        verdict |-> "reject",
+        round |-> 2,
         hold |-> "captain",
         closed |-> FALSE,
         shown |-> TRUE,
@@ -557,14 +575,32 @@ task = ( t1 :>
         entries |-> 1,
         quiet |-> FALSE ] )
 
-State 7: <Answer line 273, col 8 to line 285, col 78 of module TaskLifecycle>
+State 7: <Finish line 185, col 5 to line 187, col 70 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
-        alive |-> FALSE,
-        paused |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
         finished |-> TRUE,
         verdict |-> "none",
-        round |-> 0,
+        round |-> 2,
+        hold |-> "captain",
+        closed |-> FALSE,
+        shown |-> TRUE,
+        report |-> "none",
+        row |-> "running",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 1,
+        quiet |-> FALSE ] )
+
+State 8: <Answer line 273, col 8 to line 285, col 78 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
+        finished |-> TRUE,
+        verdict |-> "none",
+        round |-> 2,
         hold |-> "none",
         closed |-> FALSE,
         shown |-> FALSE,
@@ -575,14 +611,32 @@ task = ( t1 :>
         entries |-> 0,
         quiet |-> FALSE ] )
 
-State 8: <Sweep line 156, col 8 to line 159, col 66 of module TaskLifecycle>
+State 9: <Pause line 179, col 5 to line 180, col 50 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
-        alive |-> FALSE,
+        alive |-> TRUE,
         paused |-> TRUE,
         finished |-> TRUE,
         verdict |-> "none",
-        round |-> 0,
+        round |-> 2,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "running",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 0,
+        quiet |-> FALSE ] )
+
+State 10: <Sweep line 156, col 8 to line 159, col 66 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> TRUE,
+        paused |-> TRUE,
+        finished |-> TRUE,
+        verdict |-> "none",
+        round |-> 2,
         hold |-> "none",
         closed |-> FALSE,
         shown |-> FALSE,
@@ -593,14 +647,32 @@ task = ( t1 :>
         entries |-> 1,
         quiet |-> FALSE ] )
 
-State 9: <Tick line 120, col 8 to line 122, col 73 of module TaskLifecycle>
+State 11: <Die line 193, col 8 to line 194, col 67 of module TaskLifecycle>
 task = ( t1 :>
       [ meta |-> TRUE,
         alive |-> FALSE,
         paused |-> TRUE,
         finished |-> TRUE,
         verdict |-> "none",
-        round |-> 0,
+        round |-> 2,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "waiting-external",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 1,
+        quiet |-> FALSE ] )
+
+State 12: <Tick line 120, col 8 to line 122, col 73 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> FALSE,
+        paused |-> TRUE,
+        finished |-> TRUE,
+        verdict |-> "none",
+        round |-> 2,
         hold |-> "none",
         closed |-> FALSE,
         shown |-> FALSE,
@@ -611,5 +683,5 @@ task = ( t1 :>
         entries |-> 1,
         quiet |-> TRUE ] )
 
-State 10: Stuttering
-exit=13  wall=20s
+State 13: Stuttering
+exit status: 13

@@ -1,4 +1,4 @@
-$ .agents/skills/verify-task-lifecycle/check.sh variants/no-round-cap.cfg
+$ check.sh variants/no-round-cap.cfg
 variants/no-round-cap.cfg: ReviewConverges violated (TLC status 13)
 Error: Action property line 343, col 8 to line 345, col 79 of module TaskLifecycle is violated.
 Error: The behavior up to this point is:
@@ -92,4 +92,4 @@ task = ( t1 :>
         entries |-> 1,
         quiet |-> FALSE ] )
 
-exit=13  wall=20s
+exit status: 13
