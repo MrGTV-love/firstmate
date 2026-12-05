@@ -679,11 +679,11 @@ test_bound_sends_nothing_once_it_has_reaped_the_watcher() {
 # The follow-up TERM is the watcher's alone. The supervision host's cleanup
 # restores TERM's fatal disposition before it releases the wake grant and branch
 # leases, so an INT that reaches the host's bound must not bring a TERM after it.
-# Nothing ends the fixture host or its bound before the INT the test sends, so
-# the bound's pid, recorded by the host, is still that bound's. A background job
-# starts with INT ignored, which the bound would keep, so the launch restores it.
+# The fixture host's cleanup stays open until the bound's clock has passed every
+# time a follow-up could be due, short of KILL, and the bound has polled there,
+# so a follow-up TERM sent at any of them lands inside that cleanup.
 test_interrupted_supervision_host_finishes_its_cleanup() {
-  local home bound_pid
+  local home
   home=$(make_home host-interrupt)
   make_fixture_root "$home"
   cat > "$home/root/bin/fm-supervision-host.sh" <<'SH'
@@ -691,33 +691,33 @@ test_interrupted_supervision_host_finishes_its_cleanup() {
 cleanup() {
   trap - EXIT HUP TERM INT
   : > "$FM_HOME/cleanup-started"
-  sleep 2
+  while [ ! -e "$FM_HOME/release" ]; do sleep 0.1; done
   : > "$FM_HOME/cleanup-finished"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 143' TERM
 trap 'exit 130' INT
-printf '%s\n' "$PPID" > "$FM_HOME/bound.pid.tmp" && mv "$FM_HOME/bound.pid.tmp" "$FM_HOME/bound.pid"
+: > "$FM_HOME/ready"
 while :; do sleep 0.1; done
 SH
   chmod +x "$home/root/bin/fm-supervision-host.sh"
   : > "$home/config/supervision-host"
-  FM_HOME="$home" perl -e '$SIG{INT} = "DEFAULT"; chdir(shift) or die "chdir: $!\n"; setpgrp(0, 0); exec @ARGV' \
-    "$home" "$home/root/bin/fm-watch-checkpoint.sh" --seconds 30 >"$home/out.txt" 2>"$home/err.txt" &
-  TEST_CHECKPOINT=$!
-  if ! fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -s "$home/bound.pid"; then
-    fm_test_signal_job TERM "$TEST_CHECKPOINT" || true
-    fail "the fixture host did not start: $(cat "$home/out.txt" "$home/err.txt")"
-  fi
-  bound_pid=$(cat "$home/bound.pid")
-  kill -INT "$bound_pid" || fail "could not interrupt the host's bound"
-  if ! fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -e "$home/cleanup-finished"; then
-    fm_test_signal_job TERM "$TEST_CHECKPOINT" || true
-    [ -e "$home/cleanup-started" ] || fail "the interrupted host never started its cleanup"
-    fail "the interrupted host was killed before its cleanup finished"
-  fi
+  # The host's grace is FM_SUPERVISION_ENGINE_GRACE plus thirty seconds.
+  start_bound_checkpoint "$home" FM_SUPERVISION_ENGINE_GRACE=1
+  await_bound_fixture "$home" "$home/ready"
+  set_bound_clock "$home" 0 INT
+  await_bound_sent "$home" INT || fail_bound "$home" "the host's bound did not pass its INT on"
+  fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -e "$home/cleanup-started" \
+    || fail_bound "$home" "the interrupted host never started its cleanup"
+  set_bound_clock "$home" 30.5
+  bound_withholds "$home" TERM || fail_bound "$home" "the host's bound followed its INT with a TERM"
+  : > "$home/release"
+  fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test_checkpoint_gone \
+    || fail_bound "$home" "the host checkpoint did not exit once the host's cleanup finished"
   wait "$TEST_CHECKPOINT" 2>/dev/null || true
+  [ -e "$home/cleanup-finished" ] || fail "the interrupted host was stopped before its cleanup finished: $(cat "$home/trace")"
+  ! bound_sent "$home" TERM || fail "the host's bound followed its INT with a TERM: $(cat "$home/trace")"
   pass "an interrupted supervision host finishes its cleanup before its bound stops it"
 }
 
