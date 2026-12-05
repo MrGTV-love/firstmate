@@ -28,16 +28,15 @@
 # Exit 0: every step succeeded, another tick holds the lock, or the home has no
 # state directory. Exit 1: a step failed or the lock could not be taken.
 # Exit 2: usage.
-# State: state/.keeper.lock, state/.keeper-beat, state/.keeper.log (bounded),
-# and state/.open-loops-started (the first refresh attempt). Step output goes
-# to the log; nothing outside this home is touched.
+# State: state/.keeper.lock, state/.keeper-beat, and state/.keeper.log
+# (bounded). Step output goes to the log; nothing outside this home is touched.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 
-usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
 
 case "${1:-}" in
   '') ;;
@@ -115,7 +114,6 @@ keeper_tick() {
     : > "$STATE/.keeper-beat"
   fi
   rm -f "$STATE/.keeper-beat.tmp.$$" 2>/dev/null
-  [ -e "$STATE/.open-loops-started" ] || : > "$STATE/.open-loops-started"
   # The refresh writes its TOON report to stdout; only its publication matters.
   # shellcheck disable=SC2016 # The inner sh expands its own positional parameter.
   step open-loops sh -c '"$1" --heartbeat > /dev/null' _ "$SCRIPT_DIR/fm-open-loops.sh"

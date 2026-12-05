@@ -281,6 +281,74 @@ test_install_retires_this_homes_legacy_agents() {
   pass "installing the keeper retires this home's legacy watchdog and landing agents and keeps landing on"
 }
 
+# A legacy agent that survives one install must be retired by a later ensure,
+# and landing must already be on before its agent is touched.
+test_ensure_finishes_an_interrupted_legacy_retirement() {
+  local dir home label legacy out
+  dir="$TMP_ROOT/legacy-retry"
+  home="$dir/home"
+  mkdir -p "$home/state" "$dir/agents"
+  fake_systemctl "$dir"
+  fake_launchctl "$dir"
+  mv "$dir/launchctl" "$dir/launchctl.real"
+  label="com.firstmate.landing-loop.$(home_sum "$home")"
+  legacy="$dir/agents/$label.plist"
+  cat > "$dir/launchctl" <<STUB
+#!/bin/sh
+[ -e "$dir/legacy-stuck" ] && [ "\$1" = bootout ] && case "\$2" in */$label) exit 5 ;; esac
+exec "$dir/launchctl.real" "\$@"
+STUB
+  chmod +x "$dir/launchctl"
+  : > "$legacy"
+  : > "$dir/loaded.$label"
+  : > "$home/config"
+  out=$(installer "$dir" "$home" install --backend launchd 2>&1)
+  expect_code 1 "$?" "an unwritable landing config must fail the install: $out"
+  assert_present "$legacy" "the landing agent stays until its replacement is configured"
+  assert_present "$dir/loaded.$label" "the landing agent stays loaded until its replacement is configured"
+  rm -f "$home/config"
+  : > "$dir/legacy-stuck"
+  out=$(installer "$dir" "$home" ensure --backend launchd 2>&1)
+  expect_code 1 "$?" "a legacy agent that will not unload must fail ensure: $out"
+  out=$(installer "$dir" "$home" ensure --check --backend launchd)
+  assert_equals stale "$out" "a remaining legacy agent is not current"
+  rm -f "$dir/legacy-stuck"
+  out=$(installer "$dir" "$home" ensure --backend launchd 2>&1)
+  expect_code 0 "$?" "ensure retries the retirement: $out"
+  assert_absent "$legacy" "the retried ensure removes the legacy agent"
+  assert_absent "$dir/loaded.$label" "the retried ensure unloads the legacy agent"
+  assert_equals on "$(cat "$home/config/landing-loop")" "landing stays on"
+  assert_equals current "$(installer "$dir" "$home" ensure --backend launchd)" "the finished migration is current"
+  pass "ensure finishes an interrupted legacy retirement without ever dropping landing"
+}
+
+test_scheduled_tick_uses_the_installers_directory_overrides() {
+  local dir home code backend
+  for backend in launchd systemd; do
+    dir="$TMP_ROOT/overrides-$backend"
+    home="$dir/home"
+    mkdir -p "$home" "$dir/state" "$dir/config"
+    make_code "$dir"
+    code="$dir/code"
+    recorder "$code/bin/fm-watchdog-check.sh" "$dir/watchdog.log"
+    # shellcheck disable=SC2016 # The generated script expands its own variables.
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$FM_DATA_OVERRIDE" "$FM_PROJECTS_OVERRIDE" > "%s"\n' "$dir/seen" \
+      > "$code/bin/fm-open-loops.sh"
+    printf 'on\n' > "$dir/config/landing-loop"
+    printf 'open(__file__ + ".log", "w").write("ran")\n' > "$code/bin/fm-landing-loop.py"
+    (cd "$dir" && FM_HOME="$home" FM_STATE_OVERRIDE=state FM_CONFIG_OVERRIDE="$dir/config" \
+      FM_DATA_OVERRIDE="$dir/data" FM_PROJECTS_OVERRIDE="$dir/projects" \
+      "$code/bin/fm-keeper-install.sh" install --print --backend "$backend") > "$dir/job" \
+      || fail "could not render the $backend job"
+    run_scheduled_job "$backend" "$dir/job" /dev/null
+    assert_present "$dir/state/.keeper-beat" "the $backend tick uses the overridden state directory"
+    assert_present "$code/bin/fm-landing-loop.py.log" "the $backend tick reads the overridden config directory"
+    assert_equals "$dir/data
+$dir/projects" "$(cat "$dir/seen")" "the $backend tick keeps the data and projects overrides"
+  done
+  pass "a scheduled tick uses the directory overrides its installer ran with, on launchd and on systemd"
+}
+
 test_ensure_converges_and_honors_the_opt_out() {
   local dir home out before
   dir="$TMP_ROOT/ensure"
@@ -498,6 +566,8 @@ fm_test_run_cases \
   test_launchd_reinstall_waits_out_bootout_and_refuses_a_stuck_job \
   test_systemd_install_status_uninstall \
   test_install_retires_this_homes_legacy_agents \
+  test_ensure_finishes_an_interrupted_legacy_retirement \
+  test_scheduled_tick_uses_the_installers_directory_overrides \
   test_ensure_converges_and_honors_the_opt_out \
   test_each_tick_refreshes_the_ledger_with_no_watcher \
   test_concurrent_ticks_refresh_once \

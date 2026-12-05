@@ -11,22 +11,27 @@
 # Every home runs the keeper by default: bin/fm-bootstrap.sh calls ensure at
 # session start. ensure prints "off" and changes nothing when the first line of
 # config/keeper is "off", the opt-out. It prints "current" when the job is
-# installed, loaded, and identical to what install renders at the installed
-# interval, so a changed PATH, TMUX_TMPDIR, or code path reinstalls it;
-# otherwise it runs install. ensure --check changes nothing and prints off,
-# current, stale (a job exists but is unloaded or differs), or missing.
+# installed, loaded, identical to what install renders at the installed
+# interval, so a changed PATH, TMUX_TMPDIR, directory override, or code path
+# reinstalls it, and no legacy agent of this home remains; otherwise it runs
+# install. ensure --check changes nothing and prints off, current, stale (a job
+# exists but is unloaded or differs, or a legacy agent remains), or missing.
 # install renders the job for FM_HOME (default this checkout; a relative path
 # resolves against the caller's directory) to run the keeper beside this
 # script, and loads it, replacing an earlier one. It also unloads and deletes
 # this home's legacy com.firstmate.watchdog and com.firstmate.landing-loop
-# agents, which the keeper replaces; when the landing agent existed and
-# config/landing-loop does not, it writes "on" there so landing continues.
+# agents, which the keeper replaces; when the landing agent exists and
+# config/landing-loop does not, it writes "on" there before retiring the agent
+# so landing continues.
 # --print renders and changes nothing; for systemd it prints each unit after
 # a "# <path>" line.
-# The job bakes FM_HOME, FM_KEEPER_INTERVAL_SECS, the caller's PATH, and the
-# caller's TMUX_TMPDIR when set: the scheduler starts jobs with a minimal
-# environment, and the tmux probe finds a server outside the default socket
-# directory only through TMUX_TMPDIR.
+# The job bakes FM_HOME, FM_KEEPER_INTERVAL_SECS, the caller's PATH, the
+# caller's TMUX_TMPDIR when set, and each of FM_STATE_OVERRIDE,
+# FM_CONFIG_OVERRIDE, FM_DATA_OVERRIDE, and FM_PROJECTS_OVERRIDE that names a
+# directory other than its default under FM_HOME (a relative one resolves like
+# FM_HOME): the scheduler starts jobs with a minimal environment, and the tmux
+# probe finds a server outside the default socket directory only through
+# TMUX_TMPDIR.
 # Neither backend reaps what a tick leaves running (launchd AbandonProcessGroup,
 # systemd KillMode=process), so a session config/watchdog-resume relaunches
 # outlives the tick; fm_run_timed still bounds each step.
@@ -50,7 +55,23 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CODE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 FM_HOME="${FM_HOME:-$CODE_ROOT}"
 case "$FM_HOME" in /*) ;; *) FM_HOME="$PWD/$FM_HOME" ;; esac
-CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+STATE="$FM_HOME/state"
+CONFIG="$FM_HOME/config"
+JOB_ENV=()
+[ -z "${TMUX_TMPDIR:-}" ] || JOB_ENV+=("TMUX_TMPDIR=$TMUX_TMPDIR")
+for dir in STATE CONFIG DATA PROJECTS; do
+  name="FM_${dir}_OVERRIDE"
+  value=${!name:-}
+  [ -n "$value" ] || continue
+  case "$value" in /*) ;; *) value="$PWD/$value" ;; esac
+  case "$dir" in
+    STATE) default="$FM_HOME/state"; STATE=$value ;;
+    CONFIG) default="$FM_HOME/config"; CONFIG=$value ;;
+    DATA) default="$FM_HOME/data" ;;
+    PROJECTS) default="$FM_HOME/projects" ;;
+  esac
+  [ "$value" = "$default" ] || JOB_ENV+=("$name=$value")
+done
 KEEPER="$SCRIPT_DIR/fm-keeper.sh"
 TEMPLATE="$CODE_ROOT/docs/examples/fm-keeper.plist"
 DEFAULT_INTERVAL=120
@@ -66,7 +87,7 @@ if [ "${FM_TEST_SEAM:-}" = 1 ]; then
   SYSTEMCTL=${FM_KEEPER_SYSTEMCTL:-}
 fi
 
-usage() { sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
 SUM=$(printf '%s' "$FM_HOME" | cksum | cut -d' ' -f1)
@@ -120,18 +141,18 @@ require_seams() {
 
 render_launchd() {  # <interval>
   [ -f "$TEMPLATE" ] || die "missing template $TEMPLATE"
-  python3 -I - "$TEMPLATE" "$LABEL" "$1" "$KEEPER" "$FM_HOME" "${PATH:-/usr/bin:/bin}" "${TMUX_TMPDIR:-}" <<'PY'
+  python3 -I - "$TEMPLATE" "$LABEL" "$1" "$KEEPER" "$FM_HOME" "${PATH:-/usr/bin:/bin}" "$STATE" \
+    ${JOB_ENV[@]+"${JOB_ENV[@]}"} <<'PY'
 import plistlib, sys
 from xml.sax.saxutils import escape
-template, label, interval, keeper, home, path, tmux = sys.argv[1:]
+template, label, interval, keeper, home, path, state, *extra = sys.argv[1:]
 with open(template) as stream:
     text = stream.read()
 for token, value in (("@LABEL@", label), ("@INTERVAL@", interval), ("@KEEPER@", keeper),
-                     ("@FM_HOME@", home), ("@PATH@", path)):
+                     ("@FM_HOME@", home), ("@PATH@", path), ("@STATE@", state)):
     text = text.replace(token, escape(value))
 job = plistlib.loads(text.encode())
-if tmux:
-    job["EnvironmentVariables"]["TMUX_TMPDIR"] = tmux
+job["EnvironmentVariables"].update(item.split("=", 1) for item in extra)
 sys.stdout.buffer.write(plistlib.dumps(job))
 PY
 }
@@ -147,12 +168,14 @@ unit_word() {  # <value>
 }
 
 render_service() {  # <interval>
-  local keeper
+  local keeper item
   keeper=$(unit_word "$KEEPER")
   printf '[Unit]\nDescription=Firstmate keeper for %s\n\n[Service]\nType=oneshot\nKillMode=process\n' "${FM_HOME//%/%%}"
   printf 'Environment=%s\n' "$(unit_word "FM_HOME=$FM_HOME")" "$(unit_word "FM_KEEPER_INTERVAL_SECS=$1")" \
     "$(unit_word "PATH=${PATH:-/usr/bin:/bin}")"
-  [ -z "${TMUX_TMPDIR:-}" ] || printf 'Environment=%s\n' "$(unit_word "TMUX_TMPDIR=$TMUX_TMPDIR")"
+  for item in ${JOB_ENV[@]+"${JOB_ENV[@]}"}; do
+    printf 'Environment=%s\n' "$(unit_word "$item")"
+  done
   printf 'ExecStart=/bin/bash %s\nStandardOutput=null\n' "${keeper//\$/\$\$}"
 }
 
@@ -192,20 +215,25 @@ installed_interval() {
   fi
 }
 
+legacy_present() {  # <kind>
+  local label="com.firstmate.$1.$SUM"
+  [ "$BACKEND" = launchd ] || return 1
+  [ -f "$AGENT_DIR/$label.plist" ] || loaded "$label"
+}
+
 retire_legacy_agents() {
-  local kind label plist
-  [ "$BACKEND" = launchd ] || return 0
+  local kind label
   for kind in watchdog landing-loop; do
+    legacy_present "$kind" || continue
     label="com.firstmate.$kind.$SUM"
-    plist="$AGENT_DIR/$label.plist"
-    [ -f "$plist" ] || loaded "$label" || continue
-    launchd_bootout "$label" || die "launchctl still has $label loaded"
-    rm -f "$plist"
-    printf 'removed legacy %s\n' "$label"
     if [ "$kind" = landing-loop ] && [ ! -e "$CONFIG/landing-loop" ]; then
-      mkdir -p "$CONFIG" && printf 'on\n' > "$CONFIG/landing-loop" \
-        && printf 'config/landing-loop on: the keeper runs the landing step the legacy agent ran\n'
+      { mkdir -p "$CONFIG" && printf 'on\n' > "$CONFIG/landing-loop"; } \
+        || die "cannot write $CONFIG/landing-loop; $label is left in place"
+      printf 'config/landing-loop on: the keeper runs the landing step the legacy agent ran\n'
     fi
+    launchd_bootout "$label" || die "launchctl still has $label loaded"
+    rm -f "$AGENT_DIR/$label.plist" || die "cannot remove $AGENT_DIR/$label.plist"
+    printf 'removed legacy %s\n' "$label"
   done
 }
 
@@ -225,7 +253,7 @@ cmd_install() {
   fi
   require_seams
   [ -x "$KEEPER" ] || die "missing $KEEPER"
-  [ -d "$FM_HOME/state" ] || die "no state directory at $FM_HOME/state"
+  [ -d "$STATE" ] || die "no state directory at $STATE"
   if [ "$BACKEND" = launchd ]; then
     mkdir -p "$AGENT_DIR" || die "cannot create $AGENT_DIR"
     tmp="$PLIST.tmp.$$"
@@ -262,6 +290,7 @@ job_current() {
   local interval
   require_seams
   job_present && loaded || return 1
+  ! legacy_present watchdog && ! legacy_present landing-loop || return 1
   interval=$(installed_interval)
   [ -n "$interval" ] || return 1
   if [ "$BACKEND" = launchd ]; then

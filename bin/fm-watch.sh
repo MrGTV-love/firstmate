@@ -3769,9 +3769,9 @@ open_loops_surface() {
   if [ -f "$ledger" ] && [ ! -L "$ledger" ]; then
     [ "$(age_of "$ledger")" -lt "$OPEN_LOOPS_STALE_AFTER" ] || open_loops_stale_wake "$ledger"
   else
-    # No ledger yet: only a keeper that started refreshing and never published is stale.
-    [ ! -e "$STATE/.open-loops-started" ] \
-      || [ "$(age_of "$STATE/.open-loops-started")" -lt "$OPEN_LOOPS_STALE_AFTER" ] \
+    # No ledger yet: the stale grace runs from the first pass that found none.
+    [ -e "$STATE/.open-loops-started" ] || : > "$STATE/.open-loops-started"
+    [ "$(age_of "$STATE/.open-loops-started")" -lt "$OPEN_LOOPS_STALE_AFTER" ] \
       || open_loops_stale_wake "$ledger"
     return 0
   fi

@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   launchd user agent template for bin/fm-keeper.sh (docs/watchdog.md).
-  bin/fm-keeper-install.sh fills the tokens between at signs, adds TMUX_TMPDIR when the
-  installing environment sets it, and writes the result to ~/Library/LaunchAgents;
+  bin/fm-keeper-install.sh fills the tokens between at signs, adds TMUX_TMPDIR and
+  directory overrides from the installing environment, and writes the result to ~/Library/LaunchAgents;
   do not load this file directly. The installer renders the systemd user timer itself.
 -->
 <plist version="1.0">
@@ -37,6 +37,6 @@
   <key>StandardOutPath</key>
   <string>/dev/null</string>
   <key>StandardErrorPath</key>
-  <string>@FM_HOME@/state/.keeper.launchd.log</string>
+  <string>@STATE@/.keeper.launchd.log</string>
 </dict>
 </plist>

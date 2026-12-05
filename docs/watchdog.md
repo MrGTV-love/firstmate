@@ -34,6 +34,7 @@ A tick that finds another live tick holding the lock runs nothing, so overlappin
 The watcher no longer refreshes the ledger; it only surfaces it.
 Each tick stamps `state/.keeper-beat` with its interval, and a ledger older than three of those intervals raises the watcher's `check: open-loop-ledger-stale` wake.
 That wake now means the keeper is down.
+With no ledger yet, the same limit runs from the watcher's first pass that finds none, so a keeper that never ticked raises it too.
 
 ## Install, opt out, and remove
 

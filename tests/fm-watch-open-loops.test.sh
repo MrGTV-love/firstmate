@@ -369,6 +369,23 @@ test_unpublished_ledger_is_its_own_wake() {
   pass "a ledger the reconciler stopped publishing is its own wake"
 }
 
+test_a_keeper_that_never_ticked_wakes_after_the_grace() {
+  local dir state fakebin out pid
+  dir=$(make_case ledger-never); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
+  watch_ledger "$state" "$fakebin" "$out"
+  pid=$!
+  wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "a home with no ledger woke before the grace"; }
+  reap "$pid"
+  [ ! -s "$state/.wake-queue" ] || fail "a home with no ledger queued a wake before the grace"
+  set_mtime "$(( $(date +%s) - 600 ))" "$state/.open-loops-started"
+  ack_stopped_cycle "$state" || fail "could not acknowledge the stopped cycle"
+  watch_ledger "$state" "$fakebin" "$out"
+  pid=$!
+  wait_watch_exit "$pid" || { reap "$pid"; fail "a keeper that never ticked did not wake"; }
+  assert_ledger_queue_reason "$state" "$out" open-loop-ledger-stale
+  pass "a keeper that never ticked raises the stale wake once the grace passes"
+}
+
 test_failed_publication_retries_the_same_ledger() {
   local kind failure dir state fakebin out pid rc marker failed_path key count before
   for kind in overdue stale missing; do
@@ -1169,6 +1186,7 @@ tests=(
   test_watcher_never_runs_the_reconciler
   test_stale_threshold_follows_the_keeper_interval
   test_unpublished_ledger_is_its_own_wake
+  test_a_keeper_that_never_ticked_wakes_after_the_grace
   test_failed_publication_retries_the_same_ledger
   test_blocked_publication_does_not_commit_cooldown
   test_decimal_resurface_and_zero_defaults
