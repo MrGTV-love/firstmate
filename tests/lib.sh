@@ -1017,9 +1017,11 @@ fm_live_gate() {
 #   executes, such as `"$SCRIPT_DIR/fm-lock.sh" acquire`, are not followed:
 #   fixtures often stub those, so name each one the fixture needs. Python files
 #   are copied as named and not scanned. A referenced sibling missing from the
-#   source bin fails with the referencing file named, never skipped; a fixture
-#   that tests a missing dependency removes that file after copying. --from
-#   replaces "$ROOT/bin" as the source.
+#   source bin fails with the referencing file named, never skipped. A file
+#   already in <dest-bin-dir> (a stub the fixture wrote first, or an earlier
+#   copy) is kept, and the closure follows what that file loads instead. A
+#   fixture that tests a missing dependency removes that file after copying.
+#   --from replaces "$ROOT/bin" as the source.
 fm_test_bin_refs() {  # <file>: names of the bin/ siblings it loads, one per line
   case "$1" in *.sh) ;; *) return 0 ;; esac
   awk '
@@ -1075,12 +1077,14 @@ fm_test_copy_bin_closure() {
         return 1
         ;;
     esac
-    if [ ! -f "$src/$name" ]; then
-      printf 'fm_test_copy_bin_closure: %s needs %s, which does not exist in %s\n' "$parent" "$name" "$src" >&2
-      return 1
+    if [ ! -e "$dest/$name" ] && [ ! -L "$dest/$name" ]; then
+      if [ ! -f "$src/$name" ]; then
+        printf 'fm_test_copy_bin_closure: %s needs %s, which does not exist in %s\n' "$parent" "$name" "$src" >&2
+        return 1
+      fi
+      cp "$src/$name" "$dest/$name" || return 1
     fi
-    cp "$src/$name" "$dest/$name" || return 1
-    refs=$(fm_test_bin_refs "$src/$name") || return 1
+    refs=$(fm_test_bin_refs "$dest/$name") || return 1
     for ref in $refs; do
       queue+=("$ref")
       from+=("$name")

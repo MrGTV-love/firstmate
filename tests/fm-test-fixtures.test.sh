@@ -250,6 +250,15 @@ SH
   assert_equals "a b c py" "$out" "the copied entry runs from its closure alone"
   [ -x "$dest/fm-entry.sh" ] || fail "the closure copy dropped the entry's executable bit"
 
+  mkdir -p "$dir/stubbed/bin"
+  printf 'B_SAYS=stub\n' > "$dir/stubbed/bin/fm-b.sh"
+  fm_test_copy_bin_closure --from "$src" "$dir/stubbed/bin" fm-entry.sh || fail "the closure copy refused a fixture stub"
+  out=$(cd "$dir/stubbed/bin" && LC_ALL=C && printf '%s ' *)
+  assert_equals "fm-a.sh fm-b.sh fm-entry.sh fm-helper.py " "$out" \
+    "a stub already in the destination is kept and only what it loads is followed"
+  out=$("$dir/stubbed/bin/fm-entry.sh") || fail "the copied entry did not run with the fixture stub"
+  assert_equals "a stub  py" "$out" "the copied entry runs against the fixture stub"
+
   cat >> "$src/fm-c.sh" <<'SH'
 . "${BASH_SOURCE[0]%/*}/fm-missing.sh"
 SH
@@ -279,7 +288,7 @@ SH
   assert_equals 0 "$(cat "$dir/cycle.rc")" "a source cycle copies successfully"
   out=$(cd "$dir/cycle/bin" && LC_ALL=C && printf '%s ' *)
   assert_equals "fm-x.sh fm-y.sh " "$out" "a source cycle copies each file once"
-  pass "fm_test_copy_bin_closure copies transitive sources and helpers, refuses a missing sibling, and ends on a cycle"
+  pass "fm_test_copy_bin_closure copies transitive sources and helpers, keeps a fixture stub, refuses a missing sibling, and ends on a cycle"
 )
 
 test_no_mistakes_version_constant() {
