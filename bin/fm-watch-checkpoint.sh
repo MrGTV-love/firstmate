@@ -87,38 +87,38 @@ trap 'rm -f "$OUT" "$ERR"' EXIT
 # bin/fm-timeout-lib.sh owns the same rule. Signal handlers only record what
 # arrived: the poll loop sends every signal before it reaps, so nothing is sent
 # once the command could have been reaped and its pid or group reused.
+# The deadline and each step after a stop are fixed times on the monotonic clock,
+# set once (the step times when the stop begins), and the poll loop acts on the
+# clock alone. A late poll therefore cannot push a later step back, and no
+# leftover timer can stand for one: KILL comes kill-after seconds after the stop
+# began however the loop is scheduled. When the deadline passes in the same poll
+# as a stop signal arrives, the deadline stops the command and the run reports
+# 124; the signal is still forwarded.
 # With <follow-up> 1, a stop that starts with INT also sends the command's leader
-# a native TERM one second later: the watcher's INT trap can be lost
-# (watcher_stop_signals in bin/fm-watch.sh), and the leader ignores that TERM
-# once its INT was honoured. The follow-up adds no time: KILL still comes
-# kill-after seconds after the stop began, as it does without one, which leaves
-# a cleanup the TERM starts kill-after minus one seconds. Only the watcher asks
-# for it; the supervision host's cleanup takes TERM as fatal, and the host is
-# stopped by TERM.
+# a native TERM one second after the stop began: the watcher's INT trap can be
+# lost (watcher_stop_signals in bin/fm-watch.sh), and the leader ignores that
+# TERM once its INT was honoured. The follow-up adds no time, which leaves a
+# cleanup the TERM starts kill-after minus one seconds; run_bounded hands the
+# watcher a cleanup lock bound that fits in them. Only the watcher asks for it;
+# the supervision host's cleanup takes TERM as fatal, and the host is stopped by
+# TERM.
 run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <command...>
   perl -e '
     use POSIX qw(:sys_wait_h);
+    use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
     my $owner = shift;
     my $seconds = shift;
     my $signal = shift;
     my $kill_after = shift;
     my $follow_up = shift() && $kill_after > 1;
-    my ($pid, $stopping, $timed_out, $alarmed, $term_due) = (0, 0, 0, 0, 0);
+    my ($pid, $timed_out, $kill_at, $term_at) = (0, 0);
     my @received;
     sub finish {
       exit($timed_out ? 124 : (($? & 127) ? 128 + ($? & 127) : $? >> 8));
     }
-    sub stop {
-      my $sig = shift;
-      kill $sig, -$pid;
-      return if $stopping++;
-      $term_due = $follow_up && $sig eq "INT";
-      alarm($term_due ? 1 : $kill_after);
-    }
     for my $sig (qw(INT TERM HUP)) {
       $SIG{$sig} = sub { push @received, $sig } unless ($SIG{$sig} // "") eq "IGNORE";
     }
-    $SIG{ALRM} = sub { $alarmed = 1 };
     setpgrp(0, 0);
     my $child = fork;
     die "fork failed\n" unless defined $child;
@@ -133,36 +133,40 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
     }
     setpgrp($child, $child);
     $pid = $child;
-    alarm $seconds;
+    my $deadline = clock_gettime(CLOCK_MONOTONIC) + $seconds;
     while (1) {
-      stop(shift @received) while @received;
-      if ($alarmed) {
-        $alarmed = 0;
-        if (!$stopping) {
+      my $now = clock_gettime(CLOCK_MONOTONIC);
+      my @stop = splice @received;
+      if (!defined $kill_at) {
+        if ($now >= $deadline) {
           $timed_out = 1;
-          stop($signal);
-        } elsif ($term_due) {
-          $term_due = 0;
-          kill "TERM", $pid;
-          alarm($kill_after - 1);
-        } else {
-          kill "KILL", -$pid;
-          waitpid $pid, 0;
-          finish();
+          unshift @stop, $signal;
+        } elsif (!@stop && getppid() != $owner) {
+          @stop = ($signal);
+        }
+        if (@stop) {
+          $kill_at = $now + $kill_after;
+          $term_at = $now + 1 if $follow_up && $stop[0] eq "INT";
         }
       }
-      stop($signal) if !$stopping && getppid() != $owner;
-      if (waitpid($pid, WNOHANG) == $pid) {
-        alarm 0;
+      kill $_, -$pid for @stop;
+      if (defined $kill_at && $now >= $kill_at) {
+        kill "KILL", -$pid;
+        waitpid $pid, 0;
         finish();
       }
+      if (defined $term_at && $now >= $term_at) {
+        undef $term_at;
+        kill "TERM", $pid;
+      }
+      finish() if waitpid($pid, WNOHANG) == $pid;
       select undef, undef, undef, 0.05;
     }
   ' "${BASHPID:-$$}" "$@"
 }
 
 run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <command...>
-  local seconds=$1 signal=$2 kill_after=$3 follow_up=$4 cleanup_lock_bound tool pin
+  local seconds=$1 signal=$2 kill_after=$3 follow_up=$4 cleanup_lock_bound watcher_bound tool pin
   shift 4
   cleanup_lock_bound=${FM_WATCHER_CLEANUP_LOCK_BOUND:-2}
   case "$cleanup_lock_bound" in
@@ -170,17 +174,25 @@ run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <comm
     *) cleanup_lock_bound=$((10#$cleanup_lock_bound)) ;;
   esac
   [ "$cleanup_lock_bound" -gt 0 ] || cleanup_lock_bound=2
-  [ "$cleanup_lock_bound" -gt "$kill_after" ] || cleanup_lock_bound=$kill_after
-  kill_after=$cleanup_lock_bound
+  [ "$cleanup_lock_bound" -le "$kill_after" ] || kill_after=$cleanup_lock_bound
+  # The Perl bound's follow-up TERM comes a second after the stop and KILL still
+  # comes kill-after seconds after it, so a watcher cleanup the TERM starts has
+  # kill-after minus one seconds. The watcher's cleanup lock bound is held within
+  # them rather than KILL moved later, which would widen the hard stop.
+  watcher_bound=$cleanup_lock_bound
+  [ "$follow_up" != 1 ] || [ "$kill_after" -le 1 ] || [ "$watcher_bound" -lt "$kill_after" ] \
+    || watcher_bound=$((kill_after - 1))
   # The checkpoint relies on INT reaching Bash and allowing EXIT cleanup before
   # KILL. The Perl bound owns those dispositions and reports 124 when it had to
   # escalate, which the platform timeout does not: GNU timeout reports 137 when
   # it KILLs a child that outlived its stop signal, and that is a normal quiet
   # checkpoint here. Perl therefore leads, the plain timeout tools remain the
-  # fallback when Perl cannot load its required POSIX module, and the last
-  # branch preserves the Perl diagnostic if neither timeout tool is available.
-  if perl -MPOSIX=:sys_wait_h -e 'exit 0' >/dev/null 2>&1; then
-    run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$follow_up" "$@"
+  # fallback when Perl cannot load its required POSIX module or read a monotonic
+  # clock, and the last branch preserves the Perl diagnostic if neither timeout
+  # tool is available.
+  if perl -MPOSIX=:sys_wait_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC \
+    -e 'clock_gettime(CLOCK_MONOTONIC)' >/dev/null 2>&1; then
+    FM_WATCHER_CLEANUP_LOCK_BOUND=$watcher_bound run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$follow_up" "$@"
     return
   fi
   if command -v timeout >/dev/null 2>&1; then
@@ -188,7 +200,7 @@ run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <comm
   elif command -v gtimeout >/dev/null 2>&1; then
     tool=gtimeout
   else
-    run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$follow_up" "$@"
+    FM_WATCHER_CLEANUP_LOCK_BOUND=$watcher_bound run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$follow_up" "$@"
     return
   fi
   # The fallback bounds only by deadline and kill-after and does not track the

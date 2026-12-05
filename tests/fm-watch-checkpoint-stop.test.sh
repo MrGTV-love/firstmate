@@ -440,84 +440,220 @@ SH
   pass "the fallback tool's stop signal reaches the watcher once, so its EXIT cleanup finishes"
 }
 
-# A Perl module the bound loads through PERL5OPT. It logs each signal the bound
-# sends and each alarm it sets, with the monotonic time: a stop signal after it
-# is sent and KILL before, so load can only shorten the logged interval between
-# them. With FM_BOUND_TRACE_STOP_AFTER_REAP set it logs the waitpid that reaps
-# the watcher and sends the bound a TERM right after it, as a stop that lands
-# just then would.
+# FmBoundTrace.pm, a Perl module the bound loads through PERL5OPT (a setting
+# start_test_checkpoint passes to the checkpoint alone), observes and steers it.
+# It logs to FM_BOUND_TRACE each signal the bound sends, KILL before it is sent
+# and any other after, with the bound's clock time. With FM_BOUND_POLLS set it
+# counts there the bound's polls, each waitpid that reaps nothing, the bound's
+# own unit of work, so a case waits for a step with fm_test_wait_until --cycles.
+# With FM_BOUND_CLOCK set, the bound's monotonic clock and any alarm timer it
+# sets run on a fake time that only the case advances, through
+# set_bound_clock: a step is due exactly when the case says, and no load can
+# make one late or early. A line "<seconds> [signal...]" in that file sets the
+# time and sends the bound each named signal at once, so they arrive together
+# just then; that is also how a case signals the bound, by its own process id,
+# which cannot be stale. Once this test shell is gone the fake time runs out,
+# so the bound stops and KILLs its watcher instead of waiting for a case that
+# will never advance it. With FM_BOUND_TRACE_STOP_AFTER_REAP set it logs the
+# waitpid that reaps the watcher and sends the bound a TERM right after it, as a
+# stop that lands just then would.
 write_bound_trace() {  # <dir>
   cat > "$1/FmBoundTrace.pm" <<'PM'
 package FmBoundTrace;
-use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
+use Time::HiRes ();
+my $real_clock = \&Time::HiRes::clock_gettime;
+my $control = $ENV{FM_BOUND_CLOCK};
+my ($fake_now, $seen, $alarm_due) = (0, "");
+sub sync {
+  return unless $control;
+  if ($ENV{FM_BOUND_CLOCK_OWNER} && !CORE::kill(0, $ENV{FM_BOUND_CLOCK_OWNER})) {
+    $fake_now = 1e18;
+  } elsif (open my $in, "<", $control) {
+    my $line = <$in> // "";
+    close $in;
+    chomp $line;
+    if ($line =~ /^\d/ && $line ne $seen) {
+      $seen = $line;
+      my @signals;
+      ($fake_now, @signals) = split " ", $line;
+      CORE::kill($_, $$) for @signals;
+    }
+  }
+  if (defined $alarm_due && $fake_now >= $alarm_due) {
+    undef $alarm_due;
+    CORE::kill("ALRM", $$);
+  }
+}
+sub now {
+  return $fake_now if $control;
+  return $real_clock->(Time::HiRes::CLOCK_MONOTONIC());
+}
 sub note {
   open my $log, ">>", $ENV{FM_BOUND_TRACE} or die "bound trace: $!\n";
-  printf $log "%s %.6f\n", join(" ", @_), clock_gettime(CLOCK_MONOTONIC);
+  printf $log "%s %.6f\n", join(" ", @_), now();
   close $log;
 }
-BEGIN {
-  *CORE::GLOBAL::kill = sub {
-    note("kill", @_) if $_[0] eq "KILL";
-    my $sent = CORE::kill($_[0], @_[1 .. $#_]);
-    note("kill", @_) unless $_[0] eq "KILL";
-    return $sent;
-  };
-  *CORE::GLOBAL::alarm = sub (_) { note("alarm", $_[0]); return CORE::alarm($_[0]) };
-  *CORE::GLOBAL::waitpid = sub ($$) {
-    my $waited = CORE::waitpid($_[0], $_[1]);
-    if ($waited > 0 && $ENV{FM_BOUND_TRACE_STOP_AFTER_REAP}) {
-      local $?;
-      note("reaped", $waited);
-      CORE::kill("TERM", $$);
-    }
-    return $waited;
+sub count_poll {
+  my $file = $ENV{FM_BOUND_POLLS} or return;
+  my $polls = 0;
+  if (open my $in, "<", $file) { $polls = <$in> // 0; close $in }
+  open my $out, ">", "$file.tmp" or die "bound polls: $!\n";
+  print $out $polls + 1, "\n";
+  close $out;
+  rename "$file.tmp", $file or die "bound polls: $!\n";
+}
+no warnings qw(redefine once);
+if ($control) {
+  *Time::HiRes::clock_gettime = sub { sync(); return $fake_now };
+  *CORE::GLOBAL::alarm = sub (_) {
+    my $left = defined $alarm_due ? int($alarm_due - $fake_now) : 0;
+    $alarm_due = $_[0] ? $fake_now + $_[0] : undef;
+    return $left;
   };
 }
+*CORE::GLOBAL::kill = sub {
+  note("kill", @_) if $_[0] eq "KILL";
+  my $sent = CORE::kill($_[0], @_[1 .. $#_]);
+  note("kill", @_) unless $_[0] eq "KILL";
+  return $sent;
+};
+*CORE::GLOBAL::waitpid = sub ($$) {
+  my $waited = CORE::waitpid($_[0], $_[1]);
+  if ($waited == 0) {
+    local $?;
+    count_poll();
+    sync();
+  } elsif ($waited > 0 && $ENV{FM_BOUND_TRACE_STOP_AFTER_REAP}) {
+    local $?;
+    note("reaped", $waited);
+    CORE::kill("TERM", $$);
+  }
+  return $waited;
+};
 1;
 PM
 }
 
-# KILL comes kill-after seconds after the stop began, as it does without a
-# follow-up TERM: the follow-up adds no time. The fixture watcher ignores INT and
-# TERM, so only KILL ends it. Once it is ready, the test expires the bound's
-# deadline itself with the SIGALRM the deadline delivers; the bound is the
-# fixture's parent and cannot exit before the fixture does. Between the stop INT
-# and KILL the bound must set exactly kill-after seconds of alarms, one to the
-# follow-up TERM and the rest after it, and KILL must come no sooner than
-# kill-after seconds after the INT. Those alarms carry the check that KILL comes
-# no later, which a clock bound would make fail for a correct bound under load.
-test_checkpoint_kill_comes_kill_after_seconds_after_the_stop() {
-  local home bound kill_after=6
-  home=$(make_home kill-time)
-  make_fixture_root "$home"
+# Starts the checkpoint copy in <home>/root under FmBoundTrace, on a fake clock
+# set to <home>/clock, with any further NAME=value settings.
+start_bound_checkpoint() {  # <home> [NAME=value...]
+  local home=$1
+  shift
   write_bound_trace "$home"
-  cat > "$home/root/bin/fm-watch.sh" <<'SH'
+  set_bound_clock "$home" 0
+  start_test_checkpoint "$home/root/bin/fm-watch-checkpoint.sh" "$home" "$home/run" \
+    PERL5LIB="$home" PERL5OPT=-MFmBoundTrace FM_BOUND_TRACE="$home/trace" FM_BOUND_POLLS="$home/polls" \
+    FM_BOUND_CLOCK="$home/clock" FM_BOUND_CLOCK_OWNER=$$ "$@"
+}
+
+set_bound_clock() {  # <home> <seconds> [signal...]
+  local home=$1
+  shift
+  printf '%s\n' "$*" > "$home/clock.tmp" && mv -f "$home/clock.tmp" "$home/clock"
+}
+
+bound_sent() {  # <home> <signal>
+  grep -q "^kill $2 " "$1/trace" 2>/dev/null
+}
+
+# Waits until the bound has sent <signal>, failing once it has polled three
+# times without.
+await_bound_sent() {  # <home> <signal>
+  fm_test_wait_until --while-alive "$TEST_CHECKPOINT" --cycles 3 "$1/polls" -- bound_sent "$1" "$2"
+}
+
+# True when the bound polls three times without sending <signal>.
+bound_withholds() {  # <home> <signal>
+  ! fm_test_wait_until --while-alive "$TEST_CHECKPOINT" --cycles 3 "$1/polls" -- bound_sent "$1" "$2" 2>/dev/null \
+    && ! bound_sent "$1" "$2"
+}
+
+# Fails the case after running out the fake clock, so the bound KILLs the
+# fixture it would otherwise hold.
+fail_bound() {  # <home> <message>
+  set_bound_clock "$1" 1e18
+  : > "$1/release"
+  fail "$2: $(cat "$1/trace" 2>/dev/null)"
+}
+
+await_bound_fixture() {  # <home> <ready-file>
+  fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -e "$2" \
+    || fail_bound "$1" "the fixture under the bound did not start: $(cat "$1/run/out" "$1/run/err")"
+}
+
+# A fixture watcher whose INT trap was lost: it records the INT and keeps
+# going. A TERM starts its cleanup, which records the cleanup lock bound the
+# checkpoint handed it and ignores every later stop, so only KILL ends it before
+# the case creates <home>/release.
+lost_interrupt_cleanup_fixture() {  # <home>
+  make_fixture_root "$1"
+  cat > "$1/root/bin/fm-watch.sh" <<'SH'
 #!/usr/bin/env bash
-trap '' INT TERM
-printf '%s\n' "$PPID" > "$FM_HOME/bound.pid.tmp" && mv "$FM_HOME/bound.pid.tmp" "$FM_HOME/bound.pid"
+trap ': > "$FM_HOME/int-seen"' INT
+trap 'trap "" INT TERM
+  printf "%s\n" "${FM_WATCHER_CLEANUP_LOCK_BOUND:-}" > "$FM_HOME/cleanup-bound"
+  while [ ! -e "$FM_HOME/release" ]; do sleep 0.1; done
+  exit 0' TERM
+: > "$FM_HOME/ready"
 while :; do sleep 0.1; done
 SH
-  chmod +x "$home/root/bin/fm-watch.sh"
-  FM_WATCHER_CLEANUP_LOCK_BOUND=$kill_after FM_BOUND_TRACE="$home/trace" PERL5LIB="$home" PERL5OPT=-MFmBoundTrace \
-    start_test_checkpoint "$home/root/bin/fm-watch-checkpoint.sh" "$home" "$home/run"
-  if ! fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -s "$home/bound.pid"; then
-    fm_test_signal_job TERM "$TEST_CHECKPOINT" || true
-    fail "the fixture watcher did not start: $(cat "$home/run/out" "$home/run/err")"
-  fi
-  bound=$(cat "$home/bound.pid")
-  kill -ALRM "$bound" || fail "could not expire the bound's deadline"
-  await_test_checkpoint "$home" || fail "KILL never ended a watcher that ignored its stop: $(cat "$home/trace")"
+  chmod +x "$1/root/bin/fm-watch.sh"
+}
+
+# Each step of a stop is due a fixed time after the stop began: the follow-up
+# TERM one second after it and KILL kill-after seconds after it, however late the
+# bound polls. Here the bound polls only four seconds after its deadline's INT;
+# it sends the follow-up TERM then, which must leave KILL where it was, and no
+# sooner. The cleanup that TERM starts has kill-after minus one seconds, so the
+# cleanup lock bound the checkpoint hands its watcher must fit in them. The
+# configured bound, at kill-after, is the case where it would not.
+test_checkpoint_kill_comes_kill_after_seconds_after_the_stop() {
+  local home kill_after=6 handed
+  home=$(make_home kill-time)
+  lost_interrupt_cleanup_fixture "$home"
+  start_bound_checkpoint "$home" FM_WATCHER_CLEANUP_LOCK_BOUND=$kill_after
+  await_bound_fixture "$home" "$home/ready"
+  set_bound_clock "$home" 86400
+  await_bound_sent "$home" INT || fail_bound "$home" "the bound did not stop its watcher at its deadline"
+  set_bound_clock "$home" 86404
+  await_bound_sent "$home" TERM || fail_bound "$home" "a late poll did not send the follow-up TERM"
+  fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -s "$home/cleanup-bound" \
+    || fail_bound "$home" "the follow-up TERM did not start the watcher's cleanup"
+  set_bound_clock "$home" 86405.9
+  bound_withholds "$home" KILL || fail_bound "$home" "KILL came before kill-after seconds after the stop"
+  set_bound_clock "$home" 86406
+  await_bound_sent "$home" KILL \
+    || fail_bound "$home" "KILL did not come ${kill_after}s after the stop: the late follow-up TERM moved it later"
+  await_test_checkpoint "$home" || fail "the checkpoint did not exit after KILL: $(cat "$home/run/err")"
   expect_code 124 "$TEST_CHECKPOINT_STATUS" "checkpoint exit after KILL: $(cat "$home/run/err")"
-  awk -v kill_after="$kill_after" '
-    $1 == "kill" && $2 == "INT" && !int_at { int_at = $NF; next }
-    !int_at { next }
-    $1 == "alarm" && !kill_at { alarms += $2 }
-    $1 == "kill" && $2 == "TERM" && !kill_at { term = 1 }
-    $1 == "kill" && $2 == "KILL" { kill_at = $NF }
-    END { exit !(term && kill_at && alarms == kill_after && kill_at - int_at >= kill_after) }
-  ' "$home/trace" \
-    || fail "KILL did not come ${kill_after}s after the stop INT, with the follow-up TERM between: $(cat "$home/trace")"
-  pass "a checkpoint's KILL comes kill-after seconds after its stop, its follow-up TERM adding no time"
+  [ -e "$home/int-seen" ] || fail "the stop INT never reached the fixture watcher"
+  handed=$(cat "$home/cleanup-bound")
+  [ "$((handed + 1))" -le "$kill_after" ] \
+    || fail "the cleanup the follow-up TERM started was handed a ${handed}s lock bound, past the $((kill_after - 1))s left before KILL"
+  pass "a checkpoint's KILL comes kill-after seconds after its stop, however late its follow-up TERM, and the cleanup that TERM starts fits before it"
+}
+
+# A stop signal can reach the bound in the same poll its deadline passes. The
+# deadline then stops the watcher and starts the grace; the signal, forwarded,
+# starts the cleanup of a watcher whose INT trap was lost, and nothing may count
+# as that grace already spent.
+test_a_stop_signal_at_the_deadline_leaves_the_cleanup_its_grace() {
+  local home
+  home=$(make_home deadline-and-stop)
+  lost_interrupt_cleanup_fixture "$home"
+  start_bound_checkpoint "$home"
+  await_bound_fixture "$home" "$home/ready"
+  set_bound_clock "$home" 86400 TERM
+  bound_withholds "$home" KILL \
+    || fail_bound "$home" "a stop signal that arrived with the deadline let KILL cut the watcher's cleanup grace short"
+  bound_sent "$home" INT || fail_bound "$home" "the deadline did not stop the watcher with INT"
+  fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -s "$home/cleanup-bound" \
+    || fail_bound "$home" "the forwarded TERM did not start the watcher's cleanup"
+  : > "$home/release"
+  await_test_checkpoint "$home" || fail "the checkpoint did not exit once its watcher's cleanup finished: $(cat "$home/run/err")"
+  expect_code 124 "$TEST_CHECKPOINT_STATUS" "checkpoint exit after its deadline: $(cat "$home/run/err")"
+  ! bound_sent "$home" KILL || fail "the bound KILLed a watcher that finished its cleanup in its grace: $(cat "$home/trace")"
+  pass "a stop signal that arrives with the deadline leaves the watcher's cleanup its full grace"
 }
 
 # Once the bound has reaped its watcher, that pid, and the group it led, can
@@ -531,8 +667,8 @@ test_bound_sends_nothing_once_it_has_reaped_the_watcher() {
   write_bound_trace "$home"
   printf '#!/usr/bin/env bash\nexit 3\n' > "$home/root/bin/fm-watch.sh"
   chmod +x "$home/root/bin/fm-watch.sh"
-  FM_BOUND_TRACE="$home/trace" FM_BOUND_TRACE_STOP_AFTER_REAP=1 PERL5LIB="$home" PERL5OPT=-MFmBoundTrace \
-    start_test_checkpoint "$home/root/bin/fm-watch-checkpoint.sh" "$home" "$home/run"
+  start_test_checkpoint "$home/root/bin/fm-watch-checkpoint.sh" "$home" "$home/run" \
+    PERL5LIB="$home" PERL5OPT=-MFmBoundTrace FM_BOUND_TRACE="$home/trace" FM_BOUND_TRACE_STOP_AFTER_REAP=1
   await_test_checkpoint "$home" || fail "the checkpoint did not exit: $(cat "$home/run/err")"
   grep -q '^reaped ' "$home/trace" || fail "the bound never reaped its watcher: $(cat "$home/trace")"
   ! awk '$1 == "reaped" { reaped = 1 } reaped && $1 == "kill" { found = 1 } END { exit !found }' "$home/trace" \
@@ -596,5 +732,6 @@ test_checkpoint_follows_an_unanswered_interrupt_with_terminate
 test_timeout_fallback_stops_a_watcher_that_lost_its_interrupt_trap
 test_fallback_tool_stop_signal_reaches_the_watcher_once
 test_checkpoint_kill_comes_kill_after_seconds_after_the_stop
+test_a_stop_signal_at_the_deadline_leaves_the_cleanup_its_grace
 test_bound_sends_nothing_once_it_has_reaped_the_watcher
 test_interrupted_supervision_host_finishes_its_cleanup
