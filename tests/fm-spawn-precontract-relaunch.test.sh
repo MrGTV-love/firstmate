@@ -8,7 +8,7 @@
 # A relaunch of a task whose record pins a contract keeps handing the run that
 # contract as `--intent-file`.
 #
-# The pre-contract brief is tests/fixtures/precontract-no-mistakes-brief.txt: the
+# The pre-contract brief is tests/fixtures/precontract-no-mistakes.brief: the
 # brief bin/fm-brief.sh scaffolded for a no-mistakes ship before contracts, with
 # its placeholders filled and its absolute paths replaced by @FM_ROOT@ and
 # @FM_HOME@.
@@ -19,7 +19,7 @@ TMP_ROOT=$(fm_test_tmproot fm-spawn-precontract-relaunch)
 trap fm_test_cleanup EXIT
 
 ID=precontract-ship
-FIXTURE="$ROOT/tests/fixtures/precontract-no-mistakes-brief.txt"
+FIXTURE="$ROOT/tests/fixtures/precontract-no-mistakes.brief"
 
 # dispatch <case>: fresh-spawn a no-mistakes ship with an adopted contract and
 # set CASE_HOME, CASE_WT and CASE_FAKE.
