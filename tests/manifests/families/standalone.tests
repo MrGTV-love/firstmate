@@ -29,6 +29,7 @@ fm-send-remote-delivery.test.sh
 fm-skill-pick.test.sh
 fm-spawn-pool-base-freshen.test.sh
 fm-spawn-skipped-copy-release.test.sh
+fm-stow-guard.test.sh
 fm-test-fixture-cleanup.test.sh
 fm-test-fixtures.test.sh
 fm-typesafe-health.test.sh

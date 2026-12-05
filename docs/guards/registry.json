@@ -187,7 +187,8 @@
     "spawn-brief-pr-size-budget",
     "spawn-dispatch-selection-binding",
     "captain-hold-release-attended-only",
-    "relaunch-refuses-primary-checkout"
+    "relaunch-refuses-primary-checkout",
+    "stow-guard-compaction-ask"
   ],
   "guards": [
     {
@@ -8546,6 +8547,36 @@
         {
           "file": "bin/fm-spawn.sh",
           "match": "is the primary home or checkout ($relaunch_primary), not an isolated task worktree; refusing to relaunch a worker there"
+        }
+      ]
+    },
+    {
+      "id": "stow-guard-compaction-ask",
+      "version": "1",
+      "owner": "bin/fm-stow-guard.sh",
+      "invariant": "An opted-in Claude primary is asked to run /stow before its context reaches auto-compaction or after a day without a /stow, once per crossing.",
+      "layer": "runtime-block",
+      "source": "the home-local config/stow-guard opt-in, the newest usage and Skill /stow entries in the last 2MB of the Stop payload's transcript, and the state/.stow-guard.json crossing record, behind the shared primary scope",
+      "trigger": "a Claude Stop in an opted-in plain primary checkout whose newest context reading is at or above the token line not yet asked for this crossing, or whose newest seen /stow is older than the hour line and was not asked for in the last hour",
+      "decision": "deny",
+      "fail_direction": "open",
+      "remedy": "Run the /stow skill (full pass) and continue the turn, or remove config/stow-guard to turn the ask off.",
+      "budget": 1,
+      "budget_reason": "One block per context crossing, re-armed only after a reading below two-thirds of the line, and one age ask per hour; the state file, not stop_hook_active, bounds repetition.",
+      "telemetry": "Not instrumented under this family id; the block reason is the Stop hook's own decision output. This registration adds no event emitter to state/guard-events.jsonl.",
+      "test": "tests/fm-stow-guard.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": true,
+      "proxy_reason": "Transcript usage and the newest seen Skill /stow call stand in for actual context pressure and memory freshness; an error or unreadable clock stays silent rather than blocking.",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-stow-guard.sh",
+          "match": "jq -nc --arg reason \"$reason\" '{decision:\"block\", reason:$reason}'"
         }
       ]
     }
