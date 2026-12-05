@@ -324,18 +324,17 @@ test_pi_snippet_uses_effective_extension_path() {
   pass "pi supervision snippet renders the effective extension path"
 }
 
-# The sweep names the task grading sections, says a missing or placeholder one
-# is reported, and says a DoD file line in the section holds the criteria, on
-# every harness.
+# The sweep sends the reader to the task contract the brief names, says where
+# its criteria are, and says a missing contract is reported, on every harness.
 test_completion_check_names_the_task_grading_sections() {
   local harness out
   for harness in claude codex opencode pi grok cursor omp unknown; do
     out=$("$RENDER" --harness "$harness")
-    assert_contains "$out" '"## Definition Of Done (task)" and "## How You'"'"'re Graded"' "$harness instructions omit the task grading section titles"
-    assert_contains "$out" "Report a missing or placeholder section, never invent criteria" "$harness instructions omit the missing-section rule"
-    assert_contains "$out" 'carries a "DoD file: <absolute path>" line, that file holds the criteria: read it as the criteria and do not report the section'"'"'s placeholders' "$harness instructions omit the DoD file escape"
+    assert_contains "$out" 'read the acceptance contract its brief'"'"'s "## Definition Of Done (task)" section names on its "contract=<absolute path>" line' "$harness instructions omit the task contract"
+    assert_contains "$out" '"## Definition Of Done" and "## How You'"'"'re Graded" sections hold the criteria' "$harness instructions omit where the criteria are"
+    assert_contains "$out" "Report a missing or unreadable contract, never invent criteria" "$harness instructions omit the missing-contract rule"
   done
-  pass "supervision instructions: every harness names the task grading sections, the DoD file escape, and the missing-section rule"
+  pass "supervision instructions: every harness names the task contract, where its criteria are, and the missing-contract rule"
 }
 
 test_supervision_host_protocol_on_a_claude_home_unless_off

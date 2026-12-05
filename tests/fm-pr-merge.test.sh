@@ -3200,13 +3200,13 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
       empty-brief) : > "$case_dir/home/data/task-x1/brief.md" ;;
       no-dod) auto_write_brief "$case_dir" ;;
       dod-md) auto_write_brief "$case_dir"; printf '## Definition Of Done\nG1 fixture item.\n' > "$case_dir/home/data/task-x1/dod.md" ;;
-      missing-pointer) auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/missing-dod.md" ;;
-      empty-pointer) auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/empty-dod.md"; : > "$case_dir/home/data/empty-dod.md" ;;
+      missing-pointer) auto_write_brief "$case_dir" "contract=$case_dir/home/data/missing-dod.md" ;;
+      empty-pointer) auto_write_brief "$case_dir" "contract=$case_dir/home/data/empty-dod.md"; : > "$case_dir/home/data/empty-dod.md" ;;
       conflicting-pointer)
-        # Two named criteria files that both open: the reviewer must not pick one or grade with neither.
+        # Two named contracts that both open: the reviewer must not pick one or grade with neither.
         printf 'First criteria fixture.\n' > "$case_dir/home/data/first-dod.md"
         printf 'Second criteria fixture.\n' > "$case_dir/home/data/second-dod.md"
-        auto_write_brief "$case_dir" "$(printf 'DoD file: %s\nDoD file: %s' "$case_dir/home/data/first-dod.md" "$case_dir/home/data/second-dod.md")" ;;
+        auto_write_brief "$case_dir" "$(printf 'contract=%s\ncontract=%s' "$case_dir/home/data/first-dod.md" "$case_dir/home/data/second-dod.md")" ;;
     esac
     auto_step "$case_dir"; auto_step "$case_dir"
     expect_code 0 "$(auto_calls "$case_dir")" "pack-$scenario: no reader may be dispatched on an incomplete contract"
@@ -3215,8 +3215,8 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
     expect_code 0 "$(auto_merges "$case_dir")" "pack-$scenario: nothing may merge"
     case $(auto_state "$case_dir") in "held: review pack not built: "*) ;;
       *) fail "pack-$scenario: current state should read held: review pack not built, got: $(auto_state "$case_dir")" ;; esac
-    [ "$scenario" != conflicting-pointer ] || case $(auto_state "$case_dir") in *"conflicting DoD files:"*) ;;
-      *) fail "pack-$scenario: the hold should name the conflicting DoD files, got: $(auto_state "$case_dir")" ;; esac
+    [ "$scenario" != conflicting-pointer ] || case $(auto_state "$case_dir") in *"conflicting contract= lines"*) ;;
+      *) fail "pack-$scenario: the hold should name the conflicting contract lines, got: $(auto_state "$case_dir")" ;; esac
     expect_code 1 "$(auto_wakes "$case_dir")" "pack-$scenario: Main is woken once"
   done
   # F2, pass case: a complete contract is dispatched, and a repaired contract is read on the same head.
@@ -3240,13 +3240,13 @@ test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does() {
       inline) ;;
       fenced-pointer)
         # An example pointer in a code fence names nothing, even when its target does not exist.
-        auto_write_brief "$case_dir" "$(printf 'G1 fixture item.\n\n%stext\nDoD file: %s\n%s' "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
+        auto_write_brief "$case_dir" "$(printf 'G1 fixture item.\n\n%stext\ncontract=%s\n%s' "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
       pointer)
         printf 'Pointed criteria fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
-        auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/dod/task-x1.md" ;;
+        auto_write_brief "$case_dir" "contract=$case_dir/home/data/dod/task-x1.md" ;;
       outside-pointer)
         printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
-        auto_write_brief "$case_dir" "DoD file: $case_dir/outside-dod.md" ;;
+        auto_write_brief "$case_dir" "contract=$case_dir/outside-dod.md" ;;
       dod-file-only)
         printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
         auto_write_brief "$case_dir" ;;
@@ -3257,10 +3257,10 @@ test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does() {
     contract=$(cat "$case_dir"/state/.pr-auto-review/task-x1.d/*/contract.md)
     case $scenario in
       inline|fenced-pointer) printf '%s' "$contract" | grep -qF 'G1 fixture item' || fail "dod-$scenario: the inline Definition Of Done is not in the contract" ;;
-      pointer) printf '%s' "$contract" | grep -qF 'Pointed criteria fixture' || fail "dod-$scenario: the named DoD file is not in the contract" ;;
+      pointer) printf '%s' "$contract" | grep -qF 'Pointed criteria fixture' || fail "dod-$scenario: the named contract is not in the review pack" ;;
       outside-pointer|dod-file-only) printf '%s' "$contract" | grep -qF 'Exact contract fixture' || fail "dod-$scenario: data/dod/<task>.md is not in the contract" ;;
     esac
-    ! printf '%s' "$contract" | grep -qF 'Outside the data directory' || fail "dod-$scenario: a DoD file pointer outside data/ must not be read"
+    ! printf '%s' "$contract" | grep -qF 'Outside the data directory' || fail "dod-$scenario: a contract pointer outside data/ must not be read"
     auto_dump "$case_dir" "DoD presence: $scenario"
   done
   pass "a Definition Of Done is the brief's own section, the file its unfenced in-section pointer names under data/, or data/dod/<task>.md; a fenced or outside pointer names nothing"

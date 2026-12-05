@@ -1023,7 +1023,7 @@ test_spawn_fallback_chain_and_crew_scout_unaffected() {
   fm_fake_exit0 "$fakebin" treehouse
   fm_git_worktree "$proj" "$wt" "wt-crew"
   mkdir -p "$home/data/$id" "$home/projects" "$home/state"
-  cat > "$home/data/$id/brief.md" <<'EOF'
+  fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
 Exercise an ordinary crew launch.

@@ -215,7 +215,8 @@ test_secondmate_home_teardown_shows_report_diagnostics() {
 }
 
 # A secondmate-home ship teardown whose completion-gate read at the report step
-# goes silent does not know whether the child's done: is accepted. That is a
+# (the no-mistakes custody read a Gerrit ship's acceptance makes) goes silent
+# does not know whether the child's done: is accepted. That is a
 # retry (exit 75, the status the sweeps retry without a refusal memo), never the
 # undeliverable-channel refusal: every record stays and nothing is delivered.
 test_secondmate_home_teardown_unknown_acceptance_is_a_retry() {
@@ -229,7 +230,7 @@ test_secondmate_home_teardown_unknown_acceptance_is_a_retry() {
   wt_commit "$case_dir" "merged work"
   wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
   git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
-  printf 'done: PR https://github.com/example/repo/pull/9 checks green\n' > "$case_dir/state/task-x1.status"
+  printf 'done: PR https://gerrit.example.test/c/proj/+/9 checks green\n' > "$case_dir/state/task-x1.status"
   rc=0
   FM_HOME="$case_dir/home" FM_FAKE_NM_GATE_HANG=1 FM_DOD_NM_STALL_SECS=2 \
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?

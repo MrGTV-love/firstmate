@@ -31,7 +31,7 @@ PF_TEST_LOCK_HOLDER=
 write_promotion_brief() {  # <home> <id>
   local home=$1 id=$2
   mkdir -p "$home/data/$id"
-  cat > "$home/data/$id/brief.md" <<'EOF'
+  fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
 Promote the selected scout.

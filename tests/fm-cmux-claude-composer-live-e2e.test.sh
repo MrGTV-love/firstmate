@@ -66,16 +66,9 @@ When you receive a firstmate message containing `ALBATROSS`, append `done [at=<e
 Do not change project files or make a commit.''')
 text = text.replace("{FIRSTMATE_SPEC}", "Report only through the status file; the probe changes nothing else.")
 text = text.replace("\n### Out of scope\n", "\n### Out of scope\nNone.\n", 1)
-for token, fill in {
-    "{DOD_CAPABILITY}": "The worker answers the codeword through its status file.",
-    "{DOD_MANDATORY_ITEMS}": "M1. Source: the task text. Expected: after the ALBATROSS message the status file ends with a done line naming ALBATROSS. Verify: read the status file. Edge/negative: no project file changes and no commit. Evidence place: the status file. Authority: agent.",
-    "{DOD_SUPPORTING_ITEMS}": "None.",
-    "{DOD_HARD_GATES}": "Do not change project files or make a commit.",
-    "{DOD_HONESTY_RULE}": "Report only what the status file shows.",
-}.items():
-    text = text.replace(token, fill)
 brief.write_text(text)
 PY
+fm_test_contract_brief "$LAB/data/$TASK/brief.md"
 
 FM_HOME="$LAB" "$ROOT/bin/fm-spawn.sh" "$TASK" "$LAB/projects/comms" --scout --harness claude --model haiku --backend cmux \
   || fail "could not launch the real Claude cmux probe"

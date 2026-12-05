@@ -110,7 +110,7 @@ fi
 PROD_LAUNCH_DIR="/tmp/fm-$PROD_ID+$CONTROL_HOME_HASH"
 fm_git_worktree "$PROD_PROJ" "$PROD_WT" "$PROD_ID" \
   || fail "could not create the production-shape worktree"
-cat > "$CONTROL_HOME/data/$PROD_ID/brief.md" <<EOF
+fm_test_brief "$CONTROL_HOME/data/$PROD_ID/brief.md" <<EOF
 # Task
 ## Captain's intent
 Prove that a relaunched worker reads its instructions.

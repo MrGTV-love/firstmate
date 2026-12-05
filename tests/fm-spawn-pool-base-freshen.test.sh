@@ -730,6 +730,7 @@ publish_feature_branch() { # <branch>
 brief_with_base() { # <id> <base> [<intent>]
   fm_test_spawn_brief "$HOME_DIR" "$1" ${3:+"$3"}
   printf '\n# Setup\nYou are in a disposable git worktree of project, at a detached HEAD on a clean copy of its base branch.\nBase branch: %s\n' "$2" >> "$HOME_DIR/data/$1/brief.md"
+  fm_test_contract_brief "$HOME_DIR/data/$1/brief.md"
 }
 
 test_named_base_branch_starts_from_that_branch() {
@@ -2317,6 +2318,7 @@ rs_bind_brief() { # [declaration-sha-or-none]
   local sha=${1:-$(rs_sha "$RS_DECL")}
   fm_test_spawn_brief "$HOME_DIR" "$RS_ID"
   [ "$sha" = none ] || printf '\n# Definition of done\nDelivery contract: mode=local-only reconciled-source=%s\n' "$sha" >> "$HOME_DIR/data/$RS_ID/brief.md"
+  fm_test_contract_brief "$HOME_DIR/data/$RS_ID/brief.md"
 }
 
 # rs_trace_shim [<mutation-script>]: a git wrapper that logs argv to $CASE_DIR/git.trace.

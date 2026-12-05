@@ -981,7 +981,7 @@ test_unpublished_relocation_releases_only_its_new_pool_claim() {
         [ "$(cat "$pool/1/repo/.claude/settings.local.json")" = 'owned by another tool' ] || fail "late refusal overwrote foreign wiring"
         ;;
       brief)
-        printf '# Task\n' > "$dir/home/data/$id/brief.md"
+        printf '# Task\n' | fm_test_brief "$dir/home/data/$id/brief.md"
         out=$(run_spawn "$dir" "$id" --relaunch --worktree "$pool/1/repo"); rc=$?
         assert_contains "$out" "must contain nonempty" "brief failure refused before the intended boundary"
         ;;
@@ -1477,13 +1477,12 @@ SH
     "automatic replacement did not inherit the recovery-only instruction contract"
   assert_grep 'not resuming implementation' "$dir/home/data/$id/launch-brief.md" \
     "automatic replacement instructions incorrectly authorize implementation"
-  awk -v cue='use the existing Intent-to-test alignment criteria in the shared review rubric below during implementation and verification' '
+  awk '
     /^# Current worker role contract$/ { role = NR }
-    index($0, cue) { cues++; routed = NR }
     /^# Current reconciliation-only recovery contract$/ { recovery = NR }
-    END { exit !(role > 0 && cues == 1 && role < routed && routed < recovery) }
+    END { exit !(role > 0 && role < recovery) }
   ' "$dir/home/data/$id/launch-brief.md" \
-    || fail 'existing-criteria routing did not precede the stricter reconciliation-only recovery contract'
+    || fail 'the worker role contract did not precede the stricter reconciliation-only recovery contract'
   if [ "${FM_TEST_EVIDENCE:-0}" = 1 ]; then
     printf '# evidence begin: reconciliation-only replacement launch brief\n'
     cat "$dir/home/data/$id/launch-brief.md"

@@ -649,12 +649,12 @@ for posture in directive-only absent granted other-class no-helpers other-projec
     duplicate) grant=$'[]\nEgress needs: ["web"]' ;;
   esac
   if [ "$posture" = indented ]; then
-    printf '\n  Egress needs: ["semantic-search"]\n' >> "$home/data/$id/brief.md"
+    fm_test_spec_line "$home/data/$id/brief.md" '  Egress needs: ["semantic-search"]'
   elif [ "$posture" != absent ]; then
-    printf '\nEgress needs: %s\n' "$grant" >> "$home/data/$id/brief.md"
+    fm_test_spec_line "$home/data/$id/brief.md" "Egress needs: $grant"
   fi
   if [ "$posture" = directive-only ]; then
-    cat > "$home/data/$id/brief.md" <<'EOF'
+    fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
 Fix the dispatch refusal.
@@ -733,7 +733,7 @@ SH
   fi
   printf '%s|%s|%s\n' "$posture" "$home/state/$id.omp-fallback.yml" "$expected" >> "$AUDIT_DISPATCH_CASES"
   if [ "$posture" = absent ]; then
-    printf '\nEgress needs: ["semantic-search"]\n' >> "$home/data/$id/brief.md"
+    fm_test_spec_line "$home/data/$id/brief.md" 'Egress needs: ["semantic-search"]'
     out=$(FM_FAKE_DUPLICATE_WINDOW="fm-$id" FM_EGRESS_META="$home/state/$id.meta" FM_EGRESS_OBSERVED="$world/at-launch.meta" \
       FM_GUARD_EVENT_LOG="$world/relaunch-events.jsonl" fm_test_run_spawn "$home" "$wt" "$fakebin" "$id" --relaunch)
     expect_code 0 $? "relaunch must not authorize the edited brief: $out"
@@ -743,7 +743,7 @@ SH
     assert_equals off "$(jq -r .find.enabled "$home/state/$id.omp-fallback.yml")" 'relaunch keeps ungranted find absent'
     cp "$home/data/$id/brief.md" "$world/filled-brief.md"
     cp "$home/state/$id.meta" "$world/before-empty-promotion.meta"
-    cat > "$home/data/$id/brief.md" <<'EOF'
+    fm_test_brief "$home/data/$id/brief.md" <<'EOF'
 # Task
 ## Captain's intent
 Fix the dispatch refusal.

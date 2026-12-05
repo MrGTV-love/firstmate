@@ -81,7 +81,7 @@ path = "data/backlog.md"
 EOF
   for id in "$@"; do
     mkdir -p "$home/data/$id"
-    cat > "$home/data/$id/brief.md" <<EOF
+    fm_test_brief "$home/data/$id/brief.md" "$case_dir/contracts/$id.md" <<EOF
 # Task
 ## Captain's intent
 Exercise backlog dispatch for $id.

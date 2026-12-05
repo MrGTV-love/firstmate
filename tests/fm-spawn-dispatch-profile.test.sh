@@ -2159,6 +2159,7 @@ test_worker_launch_delivers_role_scope() {
       fm_test_spawn_brief "$HOME_DIR" "$id"
       if [ "$brief_kind" = heading ]; then
         printf '\n# Worker role\nFollow the project instructions.\n' >> "$HOME_DIR/data/$id/brief.md"
+        fm_test_contract_brief "$HOME_DIR/data/$id/brief.md"
       fi
     else
       if [ "$kind" = scout ]; then
@@ -2170,11 +2171,8 @@ test_worker_launch_delivers_role_scope() {
       content=$(cat "$brief")
       content=${content//'{TASK}'/brief for $id}
       content=${content//'{FIRSTMATE_SPEC}'/Exercise the spawn behavior under test.}
-      for token in '{DOD_CAPABILITY}' '{DOD_SUPPORTING_ITEMS}' '{DOD_HARD_GATES}' '{DOD_HONESTY_RULE}'; do content=${content//"$token"/Filled for the test.}; done
-      content=${content//'{DOD_MANDATORY_ITEMS}'/"$(fm_test_dod_item M1)"}
-      content=${content//'{PR_SIZE_BUDGET}'/500}
       content=${content//$'\n### Out of scope'/$'\n### Out of scope\nNone.'}
-      printf '%s\n' "$content" > "$brief"
+      printf '%s\n' "$content" | fm_test_brief "$brief"
     fi
     cp "$HOME_DIR/data/$id/brief.md" "$CASE_DIR/brief-before"
     envelope="$CASE_DIR/prompt-envelope"
@@ -2213,8 +2211,6 @@ SH
     assert_grep "Never inspect or change any other home's endpoint namespace" "$prompt" "$kind command weakened cross-home isolation"
     assert_grep "skill name does not resolve in this session, read \`$ROOT/.agents/skills/firstmate-coding-guidelines/SKILL.md\` instead." "$prompt" \
       "$kind command did not name the Firstmate skill file as the fallback"
-    [ "$(grep -cF 'use the existing Intent-to-test alignment criteria in the shared review rubric below during implementation and verification' "$prompt")" -eq 1 ] \
-      || fail "$brief_kind $kind did not deliver the existing-criteria implementation/verification route exactly once"
     assert_grep 'brief for' "$prompt" "$kind command lost the task"
     [ "$(grep -c '^# Current worker role contract$' "$prompt")" -eq 1 ] ||
       fail "$brief_kind $kind duplicated the delivered worker contract"

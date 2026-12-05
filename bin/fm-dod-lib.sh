@@ -22,9 +22,9 @@
 # captain-approved <host>/<owner>/<repo> publication scope for this one task,
 # rendered as an `upstream-consent=<scope>` suffix token on the Delivery
 # contract line so brief, spawn record, and worker instructions agree.
-# The seventh argument is the durable task brief used to build the separate
-# verification plan; it is required for mode=no-mistakes, which refuses to
-# render without it, and unused by the other modes.
+# The seventh argument is the durable task brief whose PR size budget the
+# no-mistakes preflight checks; it is required for mode=no-mistakes, which
+# refuses to render without it, and unused by the other modes.
 # Callers of the gate are bin/fm-crew-state.sh (current-state done),
 # bin/fm-pr-check.sh (PR registration), and bin/fm-inactive-reconcile.sh
 # (secondmate ledger-first publish of a child done). A ship `done:` is not
@@ -44,9 +44,8 @@
 # the change's current patch set carrying the worker copy's HEAD tree.
 # FM_CREW_STATE_NO_FORGE=1 keeps locally recorded proof and refuses an unrecorded
 # Gerrit publication before any live completion query: a recorded Gerrit pr= lets a
-# direct-PR done pass without a forge read, while a no-mistakes done still owes the
-# task-bound verification-plan evidence below because publication alone never
-# certifies validation. Callers must not treat that refusal as working or completed.
+# done pass without a forge read, while a no-mistakes done still owes the custody
+# check below. Callers must not treat that refusal as working or completed.
 # Ordinary forge-backed proof is unchanged when unset.
 # A published-for-review report whose URL is not a canonical Gerrit change is refused outright. A squash is a new commit on the
 # server's base, so the tree rather than the commit is what names the published
@@ -88,47 +87,27 @@
 # report, read back from the forge; a lane that deliberately holds a draft
 # declares a paused wait instead. bin/fm-pr-check.sh refuses to arm merge
 # monitoring on a draft through the same reading bin/fm-pr-merge.sh uses.
-# This file is the one owner of the no-mistakes `--intent` contract: only the
-# brief's `## Captain's intent` subsection plus later captain words, never
-# `## Firstmate spec` and never the worker's own tradeoffs.
-# Author the subsection body and later relays as the actual words, without
+# This file is the one owner of what no-mistakes receives as intent: the task's
+# adopted acceptance contract, the file the brief's `contract=` line names,
+# passed as `--intent-file` (fm_nm_preflight_block, fm_nm_driving_block, and the
+# launch-time fm_brief_intent_overlay naming the exact path bin/fm-spawn.sh
+# pinned). Neither `## Firstmate spec` nor the worker's own tradeoffs reach it;
+# a changed ask needs an amended contract.
+# Author the `## Captain's intent` subsection body as the actual words, without
 # adding speaker labels or direct address: the heading supplies provenance and
-# is not part of --intent. A legacy mixed Task instead marks each captain line
-# with `[captain] `; the selector returns its words, not that metadata prefix.
-# That selector skips fenced blocks and indented examples like the heading
-# reader, so a quoted `Captain:` sample is never authorized intent.
-# Previously stored speaker labels remain readable for compatibility only.
+# the contract author reads it as the request. A legacy mixed Task instead
+# marks each captain line with `[captain] `; the selector returns its words, not
+# that metadata prefix. That selector skips fenced blocks and indented examples
+# like the heading reader, so a quoted `Captain:` sample is never authorized
+# intent. Previously stored speaker labels remain readable for compatibility only.
 # Never scrub literal examples or other content the captain actually supplied.
-# The string passed must be self-sufficient - it plus the codebase reconstructs
-# roughly the same specification - so a report, decision, or PR the intent
-# refers to is written into it as substance, never left as a pointer.
 # bin/fm-brief.sh scaffolds those two `# Task` subsections; bin/fm-spawn.sh and
 # bin/fm-promote.sh refuse leftover `{TASK}` / `{FIRSTMATE_SPEC}` placeholders
 # and a `## Captain's intent` line opening with a Captain label or address
-# through the helpers below. Other mentions of `--intent` point here rather than
-# restating the rule.
-# Executable interface: bash bin/fm-dod-lib.sh --verification-plan <brief>
-# prints a verification plan for no-mistakes' --verification-plan FILE input.
-# It keeps task criteria, grading, source references and scope evidence separate
-# from --intent and renders docs/review-rubric.md for independent readers.
-# Task DoD content includes nested headings up to ## How You're Graded; an
-# unfenced DoD file directive selects that file's contents instead of the inline
-# scaffold, matching the criteria check, and never passes only its path.
-# Distinct directives refuse rather than guessing. The separately labeled brief
-# grading is retained; a source or snapshot is not proof of adoption or currency.
-# Exclusions are gathered from the unfenced lines of every ### Out of scope
-# subsection and every legacy column-0 Out of scope: paragraph in # Task
-# (including its following list until a blank line), each printed once in order.
-# Other spellings, such as a `- Out of scope:` list item, are not extracted.
-# A promoted brief, marked by its # Current ship Firstmate spec heading, labels
-# that DoD, brief grading and those exclusions as scout-time context; the promoted
-# ship intent governs where they conflict, and such a brief is planned even
-# without a task Definition Of Done. Any other brief without one is refused
-# rather than planned: nothing would grade the task. An unrecognized exclusion
-# list never claims none exist and sends the reviewer to the Firstmate spec.
-# Unreadable briefs, criteria files or the shared rubric refuse construction
-# rather than silently dropping evidence.
-# CRLF briefs and criteria are accepted; NUL-bearing input is refused by path.
+# through the helpers below.
+# Executable interface: bash bin/fm-dod-lib.sh --pr-size-budget [<brief>]
+# prints a brief's declared PR size budget for bin/fm-prepush-check.sh.
+# CRLF briefs and contracts are accepted; NUL-bearing input is refused by path.
 # Every heredoc here stays outside a command substitution: `VAR=$(cat <<EOF ...)`
 # breaks parsing of the whole file on Bash 3.2 (tests/fm-brief.test.sh).
 # fm_brief_worker_role owns the ship/scout role scope. bin/fm-spawn.sh is its one
@@ -144,51 +123,19 @@
 # session does not register the skill, such as one in another project's
 # worktree, cannot, so the role also names the file as the fallback to read;
 # the Claude launch grants the skills directory that holds it.
-# It renders docs/review-rubric.md for independent review readers rather than
-# pointing at it, because that file is outside the Claude and Rovo read grants;
-# a missing rubric fails the role render instead of dropping the criteria.
-# For an independent review the role names the reviewed task's durable brief
-# (data/<task-id>/brief.md under the home) as the official record of its adopted
-# Definition Of Done and grading, with a promoted task's scout-time sections as
-# context under its ship spec, which governs where they conflict; it sends the
-# reader to the record the assignment names (the assignment's own criteria
-# sections for work with no task record) and has it report a missing record
-# path, a record that does not open or holds none of those sections, or
-# candidate records that disagree to firstmate instead of grading against a
-# guess. A differing copy is not such a conflict: the record governs.
-# A task id without the path is that gap: in a cold trial a reviewer given only
-# the id graded its own brief's sections and a generic code read, never the task's
-# record, so the role also states that the work has no criteria to grade against
-# until the record is open. "No task record" must be stated by the assignment,
-# never inferred from silence, and nothing outside the record is a requirement:
-# in a later cold trial a reviewer handed neither treated its own brief as the
-# record and blocked the work on something it read in the code.
-# The task-specific Definition of Done is the second half of a ship or scout
-# brief's completion contract: fm_task_dod_block prints the two sections
-# bin/fm-brief.sh scaffolds after the delivery contract above ("## Definition Of
-# Done (task)" with five placeholders Firstmate fills from the captain's intent,
-# and the fixed "## How You're Graded"), and fm_brief_task_dod_problem is the
-# check bin/fm-spawn.sh refuses a leftover placeholder with, on a fresh spawn
-# only: a relaunch never runs it. The check reads every line from that title to
-# the "## How You're Graded" line whatever heading levels sit between, and
-# matches a placeholder only where the scaffold puts it (a line holding the
-# token alone, or the end of the "Capability in plain words:" line). An
-# unfenced "DoD file: <absolute path>" line inside that same span, naming an
-# existing file that passes the same placeholder check, is the one narrow escape; the
-# line anywhere else in the brief is ignored. A secondmate charter never reaches
-# the check because it carries no such sections. A brief with no such section at
-# all (scaffolded before it existed) is not refused: a fresh spawn warns once and
-# the supervision sweep reports a missing or placeholder section instead of
-# inventing criteria.
-# fm_brief_dispatch_problems is the single dispatch verdict over the same brief:
-# it prints every unfinished Task body and every leftover Definition of Done
-# placeholder in one pass, in the order an operator fills them, so a half-filled
-# scaffold costs one refusal instead of one round trip per token. bin/fm-spawn.sh
-# prints that list as one refusal with the repair, and bin/fm-promote.sh calls it
-# with the task-only scope it already enforced; fm_brief_task_dod_problem remains
-# the single-problem reading used by bin/fm-live-lab.test.sh and by tests.
-# A relaunch re-checks only the Task bodies, because the Definition of Done was
-# accepted at the fresh spawn and is never re-litigated.
+# The task-specific half of a ship or scout brief's completion contract is its
+# acceptance contract: fm_task_contract_section prints the
+# "## Definition Of Done (task)" section bin/fm-brief.sh ends the brief with,
+# naming the contract on a `contract=` line, and fm_contract_template prints the
+# template bin/fm-brief.sh writes at data/<task-id>/contract.md when the task has
+# none yet. The contract owner's block below owns what a consumable contract is.
+# fm_brief_dispatch_problems is the single dispatch verdict over the brief: it
+# prints every unfinished Task body, review record problem, PR size budget
+# problem and contract problem in one pass, so a half-finished brief costs one
+# refusal instead of one round trip per problem. bin/fm-spawn.sh prints that
+# list as one refusal with the repair, and bin/fm-promote.sh calls it with the
+# task-only scope it already enforced. A relaunch re-checks only the Task
+# bodies, because the contract was accepted and pinned at the fresh spawn.
 # fm_ship_rule_one owns the mode-specific first ship safety rule shared by an
 # ordinary ship brief and the durable contract written during scout promotion.
 # It takes the same optional forge and base arguments as fm_dod_block, because
@@ -218,13 +165,6 @@ When this task works on Firstmate itself, the repository root `AGENTS.md` (also 
 Project instructions still govern the work wherever they do not conflict with this worker identity, including `CONTRIBUTING.md` and `firstmate-coding-guidelines` for Firstmate changes.
 EOF
   printf "If the \`firstmate-coding-guidelines\` skill name does not resolve in this session, read \`%s/.agents/skills/firstmate-coding-guidelines/SKILL.md\` instead.\n" "$root"
-  printf '%s\n' "For work that adds or changes tests, hooks or validators, use the existing Intent-to-test alignment criteria in the shared review rubric below during implementation and verification; it does not change the task's scope or delivery contract."
-  printf '%s\n\n' "When assigned an independent review, apply the shared review rubric below, rendered from \`$root/docs/review-rubric.md\`, against the reviewed task's DoD and exclusions.
-The official record of a task's adopted Definition Of Done and grading in the supervising firstmate home is that task's durable brief, \`data/<task-id>/brief.md\`: its \`## Definition Of Done (task)\` and \`## How You're Graded\` sections and any \`DoD file:\` they name. For a task promoted from a scout those sections are scout-time context, and its \`# Current ship Firstmate spec\` governs where they conflict. A verification plan, a pasted copy, or a summary is a snapshot of what was supplied; where it differs from that record, the record governs and the difference is reported.
-An independent review begins by opening the record of the adopted Definition Of Done and grading. Your assignment does one of two things: it names the path of that record (for a task, its durable brief, including any \`DoD file:\` it names; any other path is a copy), or it states that the work has no task record, as with an external pull request or a document, and carries the criteria in its own \`## Definition Of Done (task)\` and \`## How You're Graded\` sections. Open that record and no other candidate record. An inline copy of criteria, including the sections of your own brief, is not the record unless the brief states that the work has no task record.
-If you cannot, the review stops there: your report names the gap and what firstmate must supply, and it is your whole report. You do not read, run, or judge the work, because until the record is open the work has no criteria, no stated intent, and no exclusions, and a comment, a note, or the look of the work is not a requirement. The gap is an assignment that does neither of the two things, a record or \`DoD file:\` that does not open, a record that has neither both sections nor a \`# Current ship Firstmate spec\` or whose Definition Of Done holds no items, or more than one candidate record; a copy that differs from the record is not a gap: the record governs and the difference is reported.
-With the record open, apply the rubric below to that record's items, stated intent, and exclusions."
-  cat "$root/docs/review-rubric.md"
 }
 
 # Launch-only scope override; the original instructions remain recovery context
@@ -330,17 +270,10 @@ fm_ship_rule_one() {  # <no-mistakes|direct-PR|local-only> <task-id> [branch] [<
   esac
 }
 
-# The task Definition of Done placeholders, in scaffold order, as
-# "<token>|<section it sits in>" pairs.
+
+# The task Definition Of Done section a ship or scout brief ends with. It names
+# the task's acceptance contract and, for a ship, the PR size budget.
 FM_TASK_DOD_SECTION_TITLE='## Definition Of Done (task)'
-FM_TASK_DOD_GRADED_TITLE="## How You're Graded"
-FM_TASK_DOD_PLACEHOLDERS=(
-  "{DOD_CAPABILITY}|$FM_TASK_DOD_SECTION_TITLE"
-  "{DOD_MANDATORY_ITEMS}|### Mandatory items"
-  "{DOD_SUPPORTING_ITEMS}|### Supporting items"
-  "{DOD_HARD_GATES}|### Hard gates"
-  "{DOD_HONESTY_RULE}|### Honesty rule"
-)
 
 # A ship PR's size budget: changed lines (added plus deleted) against its base.
 # A ship brief's task Definition Of Done declares it on one unfenced column-0
@@ -349,10 +282,9 @@ FM_TASK_DOD_PLACEHOLDERS=(
 # each adding `Stacked slice: <k>/<n>` (2 <= n, 1 <= k <= n) beside its own
 # budget line, which the same ceiling bounds, and carrying its own Definition Of
 # Done. bin/fm-brief.sh scaffolds the line with {PR_SIZE_BUDGET}; a fresh ship
-# spawn refuses a brief with a Definition Of Done section whose declaration is
-# missing, a placeholder, malformed, conflicting or above the ceiling
-# (fm_brief_dispatch_problems' ship scope); scouts, charters, promotions and
-# relaunches are not checked. bin/fm-prepush-check.sh --brief enforces the
+# spawn refuses a brief whose declaration is missing, a placeholder, malformed,
+# conflicting or above the ceiling (fm_brief_dispatch_problems' ship scope);
+# scouts, charters, promotions and relaunches are not checked. bin/fm-prepush-check.sh --brief enforces the
 # declared budget, or the ceiling for a brief that declares none, on the diff.
 FM_PR_SIZE_CEILING=3000
 FM_PR_SIZE_SPLIT_HINT="split the work into stacked slices: one ship brief per slice, each with \`Stacked slice: <k>/<n>\`, its own \`PR size budget: <N> changed lines\` of at most $FM_PR_SIZE_CEILING, and its own Definition Of Done"
@@ -362,7 +294,7 @@ FM_PR_SIZE_SPLIT_HINT="split the work into stacked slices: one ship brief per sl
 # always starts "PR size budget", and return 2 otherwise.
 fm_brief_pr_size_budget() {  # <brief>
   local lines out rc=0
-  lines=$(fm_brief_heading_parse "$1" "$FM_TASK_DOD_SECTION_TITLE" unfenced-body "$FM_TASK_DOD_GRADED_TITLE") || {
+  lines=$(fm_brief_heading_parse "$1" "$FM_TASK_DOD_SECTION_TITLE" unfenced-body) || {
     printf 'PR size budget: unable to read %s\n' "$1"
     return 2
   }
@@ -415,411 +347,194 @@ fm_brief_pr_size_budget_problem() {  # <brief>
   return 0
 }
 
-# The one definition of a mandatory item's shape. An item starts its own line
-# with an id matching FM_DOD_ITEM_ID_PATTERN followed by the lead field, then
-# carries every trailing field as a labeled nonempty value; the Authority field
-# holds one of FM_DOD_AUTHORITIES. The scaffold, the criteria parser, the
-# verification-plan builder and `--shape` all render or read it from here.
-FM_DOD_ITEM_ID_PATTERN='[A-Za-z][A-Za-z0-9_.-]*'
-FM_DOD_ITEM_LEAD='Source'
-FM_DOD_AUTHORITY_FIELD='Authority'
-FM_DOD_ITEM_FIELDS="Expected|Verify|Edge/negative|Evidence place|$FM_DOD_AUTHORITY_FIELD"
-FM_DOD_AUTHORITIES='agent|gate|grader'
 
-# Render the item shape: `template` is the one-line item form, `authorities`
-# the allowed Authority values in prose, `rule` the sentence the scaffold and
-# plan refusals print, and `shape` (the `--shape` interface) every part as
-# key=value lines.
-fm_dod_item_shape() {  # <template|authorities|rule|shape>
-  local -a fields values
-  local field template words count i
-  IFS='|' read -ra fields <<<"$FM_DOD_ITEM_FIELDS"
-  IFS='|' read -ra values <<<"$FM_DOD_AUTHORITIES"
-  template="<ID> $FM_DOD_ITEM_LEAD: ..."
-  for field in "${fields[@]}"; do
-    template+=" $field: ..."
-  done
-  count=${#values[@]}
-  words=${values[0]}
-  for ((i = 1; i < count; i++)); do
-    if [ "$i" -lt $((count - 1)) ]; then
-      words+=", ${values[i]}"
-    elif [ "$count" -eq 2 ]; then
-      words+=" or ${values[i]}"
-    else
-      words+=", or ${values[i]}"
-    fi
-  done
-  case "$1" in
-    template) printf '%s\n' "$template" ;;
-    authorities) printf '%s\n' "$words" ;;
-    rule)
-      # shellcheck disable=SC2016 # Backticks are literal Markdown in the printed rule.
-      printf 'Each mandatory item starts its own line as `%s`, with an id matching `%s` that is unique within the section and every field nonempty; %s is exactly %s.\n' \
-        "$template" "$FM_DOD_ITEM_ID_PATTERN" "$FM_DOD_AUTHORITY_FIELD" "$words" ;;
-    shape)
-      printf 'id=%s\nlead=%s\nfields=%s\nauthority_field=%s\nauthorities=%s\nitem=%s\nrule=%s\n' \
-        "$FM_DOD_ITEM_ID_PATTERN" "$FM_DOD_ITEM_LEAD" "$FM_DOD_ITEM_FIELDS" "$FM_DOD_AUTHORITY_FIELD" \
-        "$FM_DOD_AUTHORITIES" "$template" "$(fm_dod_item_shape rule)" ;;
-    *) echo "error: fm_dod_item_shape: unknown rendering '$1'" >&2; return 2 ;;
-  esac
+# The task's acceptance contract. A ship or scout brief names it on one unfenced
+# column-0 `contract=<absolute path>` line inside its task Definition Of Done
+# section; bin/fm-brief.sh scaffolds the line and a template at
+# data/<task-id>/contract.md. The contract is written with the
+# define-done-and-grading skill, whose check_contract.py stays the author's
+# tool: Firstmate neither copies nor calls it. A fresh spawn consumes exactly
+# three facts from the file, read as that validator reads them, and refuses a
+# contract missing any: every criterion card (`- **<ID>** <outcome>
+# *(mandatory|supporting)*` under `## Definition Of Done`, its header possibly
+# wrapped onto lines indented two to four spaces) has a tier, no ID repeats, and
+# `## Contract Review` records an Exit line that is not `pending` (the last one
+# counts, as in the validator's export stage). Fenced blocks are skipped, and a
+# level-2 heading's trailing parenthetical is ignored. Nothing else in the
+# contract is read, so a format change in the skill breaks this parser's tests,
+# which is the intended signal. The accepted file is pinned in the task record
+# as `contract=<path>@<sha256>` (bin/fm-spawn.sh), and a no-mistakes ship hands
+# it to the pipeline as `--intent-file`.
+
+# The task Definition Of Done section bin/fm-brief.sh ends a ship or scout brief
+# with: the contract= line and, for a ship, the PR size budget line.
+fm_task_contract_section() {  # <contract> [ship]
+  printf '%s\n' "$FM_TASK_DOD_SECTION_TITLE" "contract=$1"
+  [ "${2:-}" != ship ] || printf '%s\n' 'PR size budget: {PR_SIZE_BUDGET} changed lines'
+  cat <<'EOF'
+This task is graded against the acceptance contract named on the `contract=` line above.
+Read it before you start: its `## Definition Of Done` and `## How You're Graded` sections are the task's acceptance criteria, and you do not edit it.
+EOF
 }
 
-fm_task_dod_block() {  # [ship]
-  cat <<'EOF'
-## Definition Of Done (task)
-These are the criteria this task is graded against.
-Firstmate fills each placeholder from the Captain's intent above, as observable outcomes with exact literals copied from their sources.
-If the criteria live in a finished file instead, an unfenced line `DoD file: <absolute path>` inside this section points to it; a fresh spawn checks that file once, and you read it before you start.
-EOF
-  if [ "${1:-}" = ship ]; then
-    printf '\nPR size budget: {PR_SIZE_BUDGET} changed lines\n'
-    printf "Firstmate replaces {PR_SIZE_BUDGET} with this PR's budget of added plus deleted lines against its base, at most %s; a fresh spawn checks the line, and the pre-push preflight measures the diff against it.\n" "$FM_PR_SIZE_CEILING"
-    printf 'Larger work does not fit one brief: %s.\n' "$FM_PR_SIZE_SPLIT_HINT"
-  fi
-  cat <<'EOF'
+# The contract template bin/fm-brief.sh writes when the task has none yet. It is
+# not consumable: it names no criterion and its Exit is pending, so a fresh spawn
+# refuses it until the contract is written and reviewed with the skill.
+fm_contract_template() {  # <brief>
+  cat <<EOF
+# Acceptance contract
 
-Capability in plain words: {DOD_CAPABILITY}
+Write this contract with the define-done-and-grading skill before dispatch: its REQUEST is the \`## Captain's intent\` of $1 and its CONTEXT is the rest of that brief.
+Replace this template; the skill's own check is the author's tool.
+A fresh spawn reads only each criterion's ID and tier and the Contract Review Exit line.
 
-### Mandatory items
-Write at least one item.
-EOF
-  fm_dod_item_shape rule
-  cat <<'EOF'
-A fresh spawn checks this shape and refuses an empty item list, a missing or duplicate id, or a missing, empty, or invalid field.
-The shape check is mechanical: the independent grader still decides whether each item is true and complete.
-{DOD_MANDATORY_ITEMS}
+## Definition Of Done
 
-### Supporting items
-{DOD_SUPPORTING_ITEMS}
+### User Outcome Achieved
 
-### Hard gates
-{DOD_HARD_GATES}
-
-### Honesty rule
-{DOD_HONESTY_RULE}
+- Problem:
+- Required change:
+- Scope: the brief's \`### Out of scope\` list is outside this task.
 
 ## How You're Graded
-- A session that did not build this work grades it, against the items above and the evidence places they name.
-- Each mandatory item is graded pass, fail, or unresolved. A failed mandatory item is release-blocking and fails the task; an item whose evidence only a downstream step can produce stays pending, never a pass, and does not by itself block proceeding, while any other unresolved item blocks until its evidence or the owner's decision is obtained.
-- Supporting items earn partial credit and never offset a failed mandatory item.
-- A crossed hard gate fails the task. Stop and report it.
-- Your `done:` status line is a signal to start checking, not a pass. Credit comes from the evidence, never from a claim.
+
+Every mandatory criterion must pass; supporting criteria never offset a mandatory failure.
+
+## Contract Review
+- Revision: template
+- Reviewer: none
+- Exit and basis: pending - the contract has not been written or reviewed
+- Budget: no budget supplied
 EOF
 }
 
-# Print the first leftover placeholder as "<section> still holds <token>" in
-# text and return 0 when the text carries one; return 1 when it carries none. A
-# token counts only where the scaffold puts it: a line holding it alone, or the
-# end of the "Capability in plain words:" line.
-fm_dod_text_placeholder() {  # <text>
-  local pair token section
-  for pair in "${FM_TASK_DOD_PLACEHOLDERS[@]}"; do
-    token=${pair%%|*}
-    section=${pair#*|}
-    if printf '%s\n' "$1" | awk -v token="$token" '
-      {
-        line = $0
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-      }
-      line == token { found = 1; exit }
-      token == "{DOD_CAPABILITY}" && index(line, "Capability in plain words:") == 1 && substr(line, length(line) - length(token) + 1) == token { found = 1; exit }
-      END { exit !found }
-    '; then
-      printf '%s still holds %s\n' "$section" "$token"
-      return 0
-    fi
-  done
-  return 1
-}
-
-# Print one "<section> still holds <token>" line for every task Definition of
-# Done placeholder still standing in <text>, in scaffold order, and return 0
-# when at least one remains; return 1 when none does. The match rules are
-# fm_dod_text_placeholder's, so a token counts only where the scaffold puts it.
-fm_dod_text_problem_list() {  # <text>
-  local pair token section remaining=1
-  for pair in "${FM_TASK_DOD_PLACEHOLDERS[@]}"; do
-    token=${pair%%|*}
-    section=${pair#*|}
-    if printf '%s\n' "$1" | awk -v token="$token" '
-      {
-        line = $0
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-      }
-      line == token { found = 1; exit }
-      token == "{DOD_CAPABILITY}" && index(line, "Capability in plain words:") == 1 && substr(line, length(line) - length(token) + 1) == token { found = 1; exit }
-      END { exit !found }
-    '; then
-      printf '%s still holds %s\n' "$section" "$token"
-      remaining=0
-    fi
-  done
-  return "$remaining"
-}
-
-# The body of the `### Mandatory items` subsection in <text>, or the whole
-# <text> when that heading is absent. The caller decides whether the heading is
-# required: an inline Definition of Done requires it, while a separate DoD file
-# may hold only the item list.
-fm_dod_mandatory_body() {  # <text> <inline|file>
-  local text=$1 scope=$2 end='### Supporting items'
-  if [ "$scope" = inline ] \
-    || printf '%s\n' "$text" | fm_brief_heading_parse - "### Mandatory items" present >/dev/null; then
-    end=''
-    if printf '%s\n' "$text" | fm_brief_heading_parse - "### Supporting items" present >/dev/null; then
-      end='### Supporting items'
-    elif printf '%s\n' "$text" | fm_brief_heading_parse - "### Hard gates" present >/dev/null; then
-      end='### Hard gates'
-    elif printf '%s\n' "$text" | fm_brief_heading_parse - "### Honesty rule" present >/dev/null; then
-      end='### Honesty rule'
-    fi
-    printf '%s\n' "$text" | fm_brief_heading_parse - "### Mandatory items" body "$end"
+# Print every reason the contract file cannot be consumed and return 0; return
+# 1 and print nothing when it carries all three facts.
+fm_contract_problems() {  # <contract>
+  local contract=$1 out
+  if [ ! -f "$contract" ] || [ ! -r "$contract" ]; then
+    printf 'contract %s is not a readable file\n' "$contract"
     return 0
   fi
-  printf '%s\n' "$text"
-}
-
-# Print every structural problem in one mandatory-items body and return 0 when
-# at least one exists; return 1 and print nothing when the body has at least one
-# well-formed item. This is an objective shape check, not a judgment that the
-# criteria are semantically adequate: a reviewer still grades whether each item
-# is true and complete.
-#
-# The shape is fm_dod_item_shape's: an item starts its own line with its id
-# and the lead field (an optional `-`, `*`, or `+` list marker is allowed; a
-# heading line is never an item), and the trailing fields follow as labels with
-# nonempty values, either on the item line or on continuation lines up to the
-# next label, item, or heading. The Authority value takes no continuation, so
-# prose after it is not part of the item. Ids are unique. Text outside an item,
-# such as the scaffold's own instruction line, is not itself a criterion and is
-# ignored; a label-led line with no item id is reported instead of silently
-# accepted.
-fm_dod_criteria_problem() {  # <mandatory-items-body>
-  local body=$1 out
-  out=$(printf '%s\n' "$body" | awk -v idre="^($FM_DOD_ITEM_ID_PATTERN)\$" -v lead="$FM_DOD_ITEM_LEAD" \
-    -v fields="$FM_DOD_ITEM_FIELDS" -v authority_field="$FM_DOD_AUTHORITY_FIELD" \
-    -v authorities="$FM_DOD_AUTHORITIES" -v authority_words="$(fm_dod_item_shape authorities)" \
-    -v template="$(fm_dod_item_shape template)" '
-    BEGIN {
-      labelre = lead "|" fields
-      gsub(/ /, "[ \t]+", labelre)
-      labelre = "^(" labelre "):"
-      n_auth = split(authorities, allowed, "|")
-      for (i = 1; i <= n_auth; i++) allowed_set[allowed[i]] = 1
+  if fm_brief_file_problem "$contract" >/dev/null; then
+    printf 'contract %s holds NUL bytes; write it as text\n' "$contract"
+    return 0
+  fi
+  if [ -z "$(tr -d '[:space:]' < "$contract")" ]; then
+    printf 'contract %s is empty\n' "$contract"
+    return 0
+  fi
+  out=$(awk -v path="$contract" '
+    function finish_card(   id) {
+      if (card == "") return
+      id = card
+      sub(/^-[ \t]+\*\*/, "", id)
+      sub(/\*\*.*$/, "", id)
+      cards++
+      if (card !~ /[ \t]\*\((mandatory|supporting)([;,][ \t]*[^)]+)?\)\*[ \t]*$/)
+        printf "contract %s: criterion %s has no tier; end its header with *(mandatory)* or *(supporting)*\n", path, id
+      if (seen[id]++ == 1)
+        printf "contract %s: criterion ID %s is duplicated; give each criterion its own ID\n", path, id
+      card = ""
     }
-    function trim(s) {
-      sub(/^[ \t]+/, "", s)
-      sub(/[ \t]+$/, "", s)
-      return s
-    }
-    function clear() {
-      for (k in seen) delete seen[k]
-      for (k in value) delete value[k]
-    }
-    # Split inline `Label: value` fields out of <text>, appending the untagged
-    # leading segment to the current field. The field labels are fixed, so a
-    # newline inserted after each recognized label is an unambiguous separator.
-    function consume(text,   work, parts, m, j, part, q, label, val, n) {
-      n = split(fields, fn, "|")
-      work = text
-      for (j = 1; j <= n; j++) gsub("([ \t])" fn[j] ":", "\n&", work)
-      m = split(work, parts, "\n")
-      if (field != "") value[field] = trim(value[field] " " parts[1])
-      for (j = 2; j <= m; j++) {
-        part = trim(parts[j])
-        q = index(part, ":")
-        if (q < 2) continue
-        label = trim(substr(part, 1, q - 1))
-        val = trim(substr(part, q + 1))
-        if (label in seen) {
-          print "mandatory item " id " repeats " label
-          bad = 1
-        }
-        seen[label] = 1
-        value[label] = val
-        field = label
-      }
-    }
-    function finish() {
-      if (id == "") return
-      count++
-      if (id in seen_id) {
-        print "mandatory item id " id " is duplicated"
-        bad = 1
-      } else {
-        seen_id[id] = 1
-      }
-      n = split(lead "|" fields, req, "|")
-      for (i = 1; i <= n; i++) {
-        f = req[i]
-        if (!(f in seen)) {
-          print "mandatory item " id " is missing " f
-          bad = 1
-        } else if (trim(value[f]) == "") {
-          print "mandatory item " id " has an empty " f
-          bad = 1
-        }
-      }
-      auth = trim(value[authority_field])
-      gsub(/[.;,]+$/, "", auth)
-      if (auth != "" && !(tolower(auth) in allowed_set)) {
-        print "mandatory item " id " has " authority_field " " auth ", not " authority_words
-        bad = 1
-      }
-      id = ""
-      field = ""
-      clear()
+    function tiered(text) {
+      return text ~ /[ \t]\*\((mandatory|supporting)([;,][ \t]*[^)]+)?\)\*[ \t]*$/
     }
     {
-      line = $0
-      sub(/\r$/, "", line)
-      if (line ~ /^[ \t]*$/) next
-      s = trim(line)
-
-      # A fenced example is never parsed as an item, a field label, or a
-      # heading. Its nonblank content still belongs to the current field, so a
-      # legitimate command fence under Verify is not discarded.
-      scan = line
-      spaces = 0
-      while (spaces < 3 && substr(scan, 1, 1) == " ") {
-        scan = substr(scan, 2)
-        spaces++
+      sub(/\r$/, "")
+      raw = $0
+      stripped = raw
+      sub(/^ +/, "", stripped)
+      if (length(raw) - length(stripped) <= 3 && stripped ~ /^(```|~~~)/) {
+        ch = substr(stripped, 1, 1)
+        rest = stripped
+        sub(ch == "`" ? "^`+" : "^~+", "", rest)
+        run = length(stripped) - length(rest)
+        gsub(/^[ \t]+|[ \t]+$/, "", rest)
+        if (!fenced) { fenced = 1; fence_ch = ch; fence_len = run; next }
+        if (ch == fence_ch && run >= fence_len && rest == "") { fenced = 0; next }
       }
-      marker = substr(scan, 1, 1)
-      marker_len = 0
-      if (marker == "`" || marker == "~") {
-        while (substr(scan, marker_len + 1, 1) == marker) marker_len++
-      }
-      if (marker_len >= 3) {
-        rest = substr(scan, marker_len + 1)
-        if (!in_fence) {
-          in_fence = 1
-          fence_marker = marker
-          fence_len = marker_len
-        } else if (marker == fence_marker && marker_len >= fence_len && rest ~ /^[[:space:]]*$/) {
-          in_fence = 0
-        }
-        next
-      }
-      if (in_fence) {
-        if (id != "" && field != "" && field != authority_field) value[field] = value[field] " " s
-        next
-      }
-
-      if (s ~ /^#{1,6}([ \t]|$)/) { finish(); next }
-      # An item header carries its id and the lead field on one line.
-      p = index(s, lead ":")
-      if (p > 1 && substr(s, p - 1, 1) ~ /[ \t]/) {
-        prefix = trim(substr(s, 1, p - 1))
-        sub(/^[-*+][ \t]+/, "", prefix)
-        candidate = trim(prefix)
-        sub(/[.:)]+$/, "", candidate)
-        # The scaffold instruction line mentions the lead field too; only a
-        # lone id token starts an item, and other prose is ignored.
-        if (candidate !~ idre) next
-        finish()
-        id = candidate
-        field = lead
-        seen[field] = 1
-        value[field] = ""
-        consume(substr(s, p + length(lead) + 1))
-        next
-      }
-      if (s ~ labelre) {
-        if (id == "") {
-          print "mandatory item has no id: " s
-          bad = 1
+      if (fenced) next
+    }
+    /^##[ \t]+/ {
+      finish_card()
+      name = $0
+      sub(/^##[ \t]+/, "", name)
+      sub(/[ \t]+$/, "", name)
+      sub(/[ \t]*\([^)]*\)[ \t]*$/, "", name)
+      section = name
+      next
+    }
+    section == "Definition Of Done" {
+      if (card != "") {
+        if (!tiered(card) && $0 ~ /^[ \t][ \t][ \t]?[ \t]?[^ \t]/ && $0 !~ /^[ \t][ \t][ \t]?[ \t]?-[ \t]/) {
+          line = $0
+          gsub(/^[ \t]+|[ \t]+$/, "", line)
+          card = card " " line
           next
         }
-        q = index(s, ":")
-        label = trim(substr(s, 1, q - 1))
-        gsub(/[ \t]+/, " ", label)
-        if (label in seen) {
-          print "mandatory item " id " repeats " label
-          bad = 1
-        }
-        seen[label] = 1
-        value[label] = ""
-        field = label
-        consume(substr(s, q + 1))
-        next
+        finish_card()
       }
-      if (id != "" && field != "" && field != authority_field) value[field] = value[field] " " s
+      if ($0 ~ /^-[ \t]+\*\*[A-Za-z][A-Za-z0-9_-]*\*\*([ \t]|$)/) {
+        card = $0
+        sub(/[ \t]+$/, "", card)
+      }
+      next
+    }
+    section == "Contract Review" && tolower($0) ~ /^-[ \t]+\*?\*?exit([ \t]+and[ \t]+basis)?\*?\*?:/ {
+      value = $0
+      sub(/^[^:]*:/, "", value)
+      exits++
+      exit_value = value
     }
     END {
-      finish()
-      if (count == 0) {
-        print "no mandatory item in the shape " template
-        bad = 1
+      finish_card()
+      if (!cards) printf "contract %s: no criterion under ## Definition Of Done; write each as `- **<ID>** <outcome> *(mandatory)*`\n", path
+      if (!exits) {
+        printf "contract %s: no Exit line under ## Contract Review; record the contract review outcome\n", path
+      } else {
+        gsub(/[*`]/, "", exit_value)
+        gsub(/^[ \t]+|[ \t]+$/, "", exit_value)
+        if (exit_value == "")
+          printf "contract %s: its Exit is empty; record the contract review outcome\n", path
+        else if (tolower(exit_value) ~ /^pending([ \t]*(—|--|-|:|;|\().*)?$/)
+          printf "contract %s: its Exit is pending; finish the contract review before dispatch\n", path
       }
-      exit !bad
-    }
-  ')
-  [ -z "$out" ] && return 1
+    }' "$contract") || {
+    printf 'contract %s: unable to read it\n' "$contract"
+    return 0
+  }
+  [ -n "$out" ] || return 1
   printf '%s\n' "$out"
-  return 0
 }
 
-# Print the first structural criteria problem; return 1 when none exists.
-fm_dod_criteria_text_problem() {  # <text> <inline|file>
-  local problems
-  problems=$(fm_dod_criteria_text_problem_list "$1" "$2") || return 1
-  printf '%s\n' "${problems%%$'\n'*}"
-}
-
-# Validate the defining skill's tiered criteria or the existing Firstmate shape.
-# Canonical groups are checked together, including supporting items; legacy
-# supporting prose remains outside the legacy mandatory-item check.
-fm_dod_criteria_text_problem_list() {  # <text> <inline|file>
-  local text=$1 scope=$2 body parser out rc legacy_mode=0 legacy_prose_start=0 mandatory_heading=0
-  parser="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-dod-canonical.awk"
-  if [ ! -f "$parser" ] || [ ! -r "$parser" ]; then
-    printf 'canonical criteria parser is not a readable file: %s\n' "$parser"
-    return 0
-  fi
-  if printf '%s\n' "$text" | fm_brief_heading_parse - '## Definition Of Done' present >/dev/null; then
-    text=$(printf '%s\n' "$text" | fm_brief_heading_parse - '## Definition Of Done' body "$FM_TASK_DOD_GRADED_TITLE")
-  fi
-  if printf '%s\n' "$text" | fm_brief_heading_parse - '### Mandatory items' present >/dev/null; then
-    mandatory_heading=1
-  fi
-  body=$(fm_dod_mandatory_body "$text" "$scope")
-  if [ "$mandatory_heading" -eq 1 ] || [ "$scope" = file ]; then
-    rc=0
-    printf '%s\n' "$body" | awk -v action=legacy -v legacy_id_pattern="$FM_DOD_ITEM_ID_PATTERN" \
-      -v legacy_lead="$FM_DOD_ITEM_LEAD" -f "$parser" || rc=$?
-    case "$rc" in
-      0) legacy_mode=1; [ "$mandatory_heading" -eq 0 ] || legacy_prose_start=1 ;;
-      1) ;;
-      *) printf 'legacy criteria detection failed with exit %s\n' "$rc"; return 0 ;;
-    esac
-  fi
-  rc=0
-  printf '%s\n' "$text" | awk -v action=detect -v legacy_id_pattern="$FM_DOD_ITEM_ID_PATTERN" \
-    -v legacy_lead="$FM_DOD_ITEM_LEAD" -v legacy_mode="$legacy_mode" \
-    -v legacy_prose_start="$legacy_prose_start" -f "$parser" || rc=$?
+# Print the contract path the brief names and return 0; print the reason and
+# return 1 when it names none, or 2 when its contract= lines conflict, the path
+# is not absolute, or the brief cannot be read.
+fm_brief_contract() {  # <brief>
+  local value rc=0
+  value=$(fm_brief_heading_parse "$1" "$FM_TASK_DOD_SECTION_TITLE" unfenced-body | awk '
+    { sub(/\r$/, "") }
+    /^contract=/ {
+      sub(/^contract=/, ""); sub(/[ \t]+$/, "")
+      if (n++ && $0 != v) conflict = 1
+      v = $0
+    }
+    END {
+      if (conflict) exit 3
+      if (!n) exit 4
+      print v
+    }') || rc=$?
   case "$rc" in
-    0)
-      rc=0
-      out=$(printf '%s\n' "$text" | awk -v action=check -v legacy_id_pattern="$FM_DOD_ITEM_ID_PATTERN" \
-        -v legacy_lead="$FM_DOD_ITEM_LEAD" -v authorities="$FM_DOD_AUTHORITIES" -f "$parser") || rc=$?
-      if [ "$rc" -gt 1 ]; then
-        printf 'canonical criteria parser failed with exit %s\n' "$rc"
-        return 0
-      fi
-      [ "$rc" -eq 0 ] || return 1
-      printf '%s\n' "$out"
-      return 0
-      ;;
-    1) ;;
-    *) printf 'canonical criteria detection failed with exit %s\n' "$rc"; return 0 ;;
+    0) ;;
+    3) printf 'contract: conflicting contract= lines in %s; name one adopted contract\n' "$FM_TASK_DOD_SECTION_TITLE"; return 2 ;;
+    4) printf 'contract: %s names no contract=<absolute path>; write the task contract with the define-done-and-grading skill and name it there\n' "$FM_TASK_DOD_SECTION_TITLE"; return 1 ;;
+    *) printf 'contract: unable to read %s\n' "$1"; return 2 ;;
   esac
-  if [ "$scope" = inline ] && [ "$mandatory_heading" -eq 0 ]; then
-    printf '### Mandatory items is missing\n'
-    return 0
-  fi
-  fm_dod_criteria_problem "$body"
+  case "$value" in
+    /*) printf '%s\n' "$value" ;;
+    *) printf 'contract: invalid contract=%s; it requires an absolute path\n' "$value"; return 2 ;;
+  esac
 }
 
 # Print every reason a ship or scout brief cannot be dispatched, one line per
@@ -829,19 +544,15 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file>
 # a `Reviewed task record:` line that is not an absolute path or `none`, that
 # disagrees with a second such line, or that names a missing, unreadable, or
 # empty file (fm_brief_review_record_problem owns what a sound line is),
-# every DoD token from FM_TASK_DOD_PLACEHOLDERS still standing in its section,
-# and an unfenced `DoD file:` line naming a missing, unreadable, or empty file,
-# or one that still holds a token. Each file problem names the path to edit.
-# A DoD file line replaces the section-body check exactly as it does in
-# fm_brief_task_dod_problem. A brief with no Definition Of Done section reports
-# nothing here: bin/fm-spawn.sh warns once for a legacy brief and still
-# dispatches it.
+# and the task contract: a missing, conflicting or relative contract= line
+# (fm_brief_contract) or a contract missing one of the three facts
+# (fm_contract_problems). Every contract problem line starts with `contract`.
 # The optional second argument `task-only` stops after the two Task bodies,
-# which is the scope a relaunch and scout promotion re-check: the Definition of
-# Done was accepted at the fresh spawn. `ship` adds the PR size budget check
-# (fm_brief_pr_size_budget) for a brief that has a Definition Of Done section.
+# which is the scope a relaunch and scout promotion re-check: the contract was
+# accepted at the fresh spawn. `ship` adds the PR size budget check
+# (fm_brief_pr_size_budget).
 fm_brief_dispatch_problems() {  # <brief> [task-only|ship]
-  local brief=$1 scope=${2:-all} intent spec span dod_file more line problems=1
+  local brief=$1 scope=${2:-all} intent spec contract more problems=1
   [ -f "$brief" ] || return 1
   if more=$(fm_brief_file_problem "$brief"); then
     printf '%s\n' "$more"
@@ -864,114 +575,31 @@ $(fm_brief_task_heading_body "$brief" "## Firstmate spec")")
     printf '%s\n' "$more"
     problems=0
   fi
-  fm_brief_heading_present "$brief" "$FM_TASK_DOD_SECTION_TITLE" || return "$problems"
   if [ "$scope" = ship ] && more=$(fm_brief_pr_size_budget_problem "$brief"); then
     printf '%s\n' "$more"
     problems=0
   fi
-  span=$(fm_brief_heading_span "$brief" "$FM_TASK_DOD_SECTION_TITLE" "$FM_TASK_DOD_GRADED_TITLE")
-  # Keep examples in span for criteria checks, but never activate a fenced
-  # DoD-file directive. The heading reader owns the fence boundaries.
-  if more=$(fm_brief_task_dod_file_problem "$brief"); then
-    printf '%s\n' "$more"
-    return 0
-  fi
-  dod_file=$(fm_brief_task_dod_file "$brief")
-  if [ -n "$dod_file" ]; then
-    if [ ! -f "$dod_file" ] || [ ! -r "$dod_file" ]; then
-      printf 'DoD file %s is not a readable file\n' "$dod_file"
-      return 0
-    fi
-    if more=$(fm_brief_file_problem "$dod_file"); then
+  if contract=$(fm_brief_contract "$brief"); then
+    if more=$(fm_contract_problems "$contract"); then
       printf '%s\n' "$more"
-      return 0
-    fi
-    if [ -z "$(tr -d '[:space:]' < "$dod_file")" ]; then
-      printf 'DoD file %s is empty\n' "$dod_file"
-      return 0
-    fi
-    if more=$(fm_dod_text_problem_list "$(cat "$dod_file")"); then
-      while IFS= read -r line; do
-        printf 'DoD file %s: %s\n' "$dod_file" "$line"
-      done <<EOF
-$more
-EOF
-      return 0
-    fi
-    if more=$(fm_dod_criteria_text_problem_list "$(cat "$dod_file")" file); then
-      while IFS= read -r line; do
-        printf 'DoD file %s: %s\n' "$dod_file" "$line"
-      done <<EOF
-$more
-EOF
       problems=0
     fi
-    return "$problems"
-  fi
-  if more=$(fm_dod_text_problem_list "$span"); then
-    printf '%s\n' "$more"
-    problems=0
-  elif more=$(fm_dod_criteria_text_problem_list "$span" inline); then
-    printf '%s\n' "$more"
+  else
+    printf '%s\n' "$contract"
     problems=0
   fi
   return "$problems"
-}
-
-# Distinct unfenced references do not establish which contract was adopted.
-fm_brief_task_dod_file_problem() {  # <brief>
-  local lines report rc=0
-  lines=$(fm_brief_heading_parse "$1" "$FM_TASK_DOD_SECTION_TITLE" unfenced-body "$FM_TASK_DOD_GRADED_TITLE") || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    printf 'unable to inspect DoD file references in %s (exit %s)\n' "$1" "$rc"
-    return 0
-  fi
-  rc=0
-  report=$(printf '%s\n' "$lines" | awk '/^DoD file:/ {
-        if ($0 !~ /^DoD file: \//) {
-          printf "invalid %s; a DoD file requires an absolute path\n", $0
-          bad = 1
-          next
-        }
-        path = $0
-        sub(/^DoD file: /, "", path)
-        if (!(path in seen)) {
-          seen[path] = 1
-          files[++count] = path
-        }
-      }
-      END {
-        if (count > 1) {
-          printf "conflicting DoD files:"
-          for (i = 1; i <= count; i++) printf " %s%s", files[i], (i < count ? ";" : "")
-          printf "; resolve the adopted source\n"
-          bad = 1
-        }
-        exit !bad
-      }') || rc=$?
-  case "$rc" in
-    0) printf '%s\n' "$report"; return 0 ;;
-    1) return 1 ;;
-    *) printf 'unable to inspect DoD file references in %s (exit %s)\n' "$1" "$rc"; return 0 ;;
-  esac
-}
-
-# The selector is shared by launch validation and plan construction.
-fm_brief_task_dod_file() {  # <brief>
-  if fm_brief_task_dod_file_problem "$1" >/dev/null; then return 1; fi
-  fm_brief_heading_parse "$1" "$FM_TASK_DOD_SECTION_TITLE" unfenced-body "$FM_TASK_DOD_GRADED_TITLE" \
-    | awk '/^DoD file: \// { sub(/^DoD file: /, ""); print; exit }'
 }
 
 # A brief that assigns an independent review names the record of the reviewed
 # work's adopted Definition Of Done and grading on one unfenced
 # `Reviewed task record:` line inside # Task, where bin/fm-brief.sh --review-of
 # writes it: an absolute path that opens to a nonempty file, or `none` when the
-# reviewed work has no task record and the brief carries the criteria itself.
-# A reviewer handed no such line stops and reports the gap (fm_brief_worker_role),
-# so this check turns the common case, a record Firstmate meant to name, into a
-# refusal at dispatch instead of a review that cannot begin. It does not detect
-# a review brief written without the line: only the scaffolded line is checked.
+# reviewed work has no task record and the brief's own contract carries the
+# criteria. This check turns the common case, a record Firstmate meant to name,
+# into a refusal at dispatch instead of a review that cannot begin. It does not
+# detect a review brief written without the line: only the scaffolded line is
+# checked.
 # Print every reason the line cannot be trusted and return 0 when one exists;
 # return 1 and print nothing when the line is sound or absent.
 fm_brief_review_record_problem() {  # <brief>
@@ -1022,195 +650,15 @@ $(fm_brief_heading_body "$1" "# Task")" \
     | awk '/^[ \t]*Reviewed task record:/ { sub(/^[ \t]*Reviewed task record:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit }'
 }
 
-fm_brief_out_of_scope() {  # <brief>
-  local task
-  task=$(fm_brief_heading_body "$1" "# Task")
-  # Unfenced mode ignores quoted examples of either exclusion marker.
-  fm_brief_heading_parse - "# Task" unfenced-body <<<"# Task
-$task" | awk '
-      /^(   |  | )?#+([[:space:]]|$)/ {
-        scan = $0
-        sub(/^ +/, "", scan)
-        level = match(scan, /[^#]/) - 1
-        if (level < 0) level = length(scan)
-        emit = 0
-        if ($0 == "### Out of scope") { in_scope = 1; next }
-        if (level <= 3) in_scope = 0
-        if (!in_scope) next
-      }
-      in_scope { print; next }
-      /^Out of scope:/ { emit = 1 }
-      /^[[:space:]]*$/ { emit = 0 }
-      emit { print }
-    '
-}
-
-fm_brief_verification_plan() {  # <brief>
-  local brief=$1 brief_locator rubric dod grading scope dod_file problem context='' promoted=0
-  rubric="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}/.." && pwd)/docs/review-rubric.md"
-  [ -f "$brief" ] && [ -r "$brief" ] || {
-    printf 'error: verification-plan brief is not a readable file: %s\n' "$brief" >&2
-    return 1
-  }
-  [ -f "$rubric" ] && [ -r "$rubric" ] || {
-    printf 'error: shared review rubric is not a readable file: %s; restore it before building the verification plan\n' "$rubric" >&2
-    return 1
-  }
-  if problem=$(fm_brief_file_problem "$brief"); then
-    printf 'error: %s\n' "$problem" >&2
-    return 1
-  fi
-  case "$brief" in
-    /*) brief_locator=$brief ;;
-    *)
-      if ! brief_locator=$(pwd -P); then
-        printf 'error: cannot resolve the directory containing brief %s\n' "$brief" >&2
-        return 1
-      fi
-      brief_locator="${brief_locator%/}/$brief"
-      ;;
-  esac
-  dod=$(fm_brief_heading_span "$brief" "$FM_TASK_DOD_SECTION_TITLE" "$FM_TASK_DOD_GRADED_TITLE")
-  grading=$(fm_brief_heading_body "$brief" "$FM_TASK_DOD_GRADED_TITLE")
-  if problem=$(fm_brief_task_dod_file_problem "$brief"); then
-    printf 'error: verification plan refuses %s\n' "$problem" >&2
-    return 1
-  fi
-  dod_file=$(fm_brief_task_dod_file "$brief")
-  # A promoted scout's Definition Of Done is scout-time context, not current
-  # ship acceptance criteria. Its shape is owned by the scout brief/promotion,
-  # and the plan labels it as context, so do not re-read it as ship criteria.
-  fm_brief_heading_present "$brief" "# Current ship Firstmate spec" && promoted=1
-  # A plan with no criteria would let a run finish with nothing graded, and the
-  # reader who needs the rule most, a worker validating its own legacy brief,
-  # is bound by no worker-role paragraph. So a brief with no task Definition Of
-  # Done is refused rather than planned, unless the task was promoted from a
-  # scout, whose criteria are its ship spec.
-  if [ "$promoted" = 0 ] && ! fm_brief_heading_present "$brief" "$FM_TASK_DOD_SECTION_TITLE"; then
-    printf 'error: verification plan refuses %s: it has no %s section, so nothing grades this task; add the section with at least one mandatory item and its grading\n' "$brief" "$FM_TASK_DOD_SECTION_TITLE" >&2
-    return 1
-  fi
-  if [ -n "$dod_file" ]; then
-    [ -f "$dod_file" ] && [ -r "$dod_file" ] || {
-      printf 'error: verification-plan DoD file is not a readable file: %s\n' "$dod_file" >&2
-      return 1
-    }
-    if problem=$(fm_brief_file_problem "$dod_file"); then
-      printf 'error: %s\n' "$problem" >&2
-      return 1
-    fi
-    dod=$(awk '{ sub(/\r$/, ""); print }' "$dod_file")
-    if [ "$promoted" = 0 ] && problem=$(fm_dod_criteria_text_problem "$dod" file); then
-      printf 'error: verification plan refuses %s: %s\nUse the defining skill tiered schema or the Firstmate shape below.\n%s\n' "$dod_file" "$problem" "$(fm_dod_item_shape rule)" >&2
-      return 1
-    fi
-  elif [ "$promoted" = 0 ] && fm_brief_heading_present "$brief" "$FM_TASK_DOD_SECTION_TITLE"; then
-    # A present but empty section is not the intentional legacy absence: it is
-    # an unfinished DoD and must refuse rather than emit a plan with no items.
-    if problem=$(fm_dod_criteria_text_problem "$dod" inline); then
-      printf 'error: verification plan refuses the task Definition Of Done: %s\nUse the defining skill tiered schema or the Firstmate shape below.\n%s\n' "$problem" "$(fm_dod_item_shape rule)" >&2
-      return 1
-    fi
-  fi
-  scope=$(fm_brief_out_of_scope "$brief")
-  printf '# Verification plan\nAuthor-supplied verification evidence, not captain intent or authorization to broaden scope.\n'
-  printf 'Source task brief: %s\n' "$brief_locator"
-  [ -z "$dod_file" ] || printf 'Source DoD file: %s\n' "$dod_file"
-  printf 'This plan is a snapshot of what was supplied. The record of what this home adopted for the task is its durable brief, data/<task-id>/brief.md, with any DoD file it names; the source task brief above is that record only when it is that file, and otherwise a copy. Where this plan or a copy differs from that record, the record governs. A source or snapshot alone does not establish adoption or currency; resolve conflicting sources or grading with the task owner; a crewmate reports it to firstmate. A record that does not hold both a Definition Of Done and grading sections, and no # Current ship Firstmate spec, leaves the dependent outcome ungraded until the task owner supplies them or names the adopted record.\n\n'
-  if fm_brief_heading_present "$brief" "# Current ship Firstmate spec"; then
-    context=' (scout-time context)'
-    printf 'This task was promoted from a scout: the Task Definition Of Done, brief grading, and Out-of-scope list below are scout-time context from the original scout brief, not ship criteria.\n'
-    printf 'Where they conflict with the promoted ship intent, the promoted ship intent governs.\n\n'
-  fi
-  printf '## Task Definition Of Done%s\n' "$context"
-  # Only a promoted task reaches the absent line: an unpromoted brief with no
-  # section was refused above, and its criteria are the ship spec instead.
-  if [ -n "$(printf '%s' "$dod" | tr -d '[:space:]')" ]; then
-    printf '%s\n' "$dod"
-  else
-    printf 'Task Definition Of Done: absent from this brief.\n'
-  fi
-  printf '\n## Task brief grading%s\n' "$context"
-  if [ -n "$(printf '%s' "$grading" | tr -d '[:space:]')" ]; then
-    printf '%s\n' "$grading"
-  else
-    printf 'Task brief grading: absent from this brief.\n'
-  fi
-  printf '\n## Out-of-scope list%s\n' "$context"
-  if [ -n "$(printf '%s' "$scope" | tr -d '[:space:]')" ]; then
-    printf '%s\n' "$scope"
-  elif fm_brief_heading_parse - "### Out of scope" present <<<"$(fm_brief_heading_body "$brief" "# Task")"; then
-    # A blank exclusion heading states no exclusions, the same as None.
-    printf "Out-of-scope list: stated: none (the \`### Out of scope\` subsection is blank).\n"
-  else
-    printf "Out-of-scope list: no recognized \`### Out of scope\` subsection or column-0 \`Out of scope:\` paragraph was found in this brief; check the Firstmate spec for inline exclusions.\n"
-  fi
-  printf '\n'
-  cat "$rubric"
-}
-
-# Print what keeps a ship or scout brief's task Definition of Done from being
-# usable and return 0; return 1 and print nothing when it is usable or absent.
-fm_brief_task_dod_problem() {  # <brief>
-  local brief=$1 span dod_file found
-  [ -f "$brief" ] || return 1
-  if found=$(fm_brief_file_problem "$brief"); then
-    printf '%s\n' "$found"
-    return 0
-  fi
-  fm_brief_heading_present "$brief" "$FM_TASK_DOD_SECTION_TITLE" || return 1
-  span=$(fm_brief_heading_span "$brief" "$FM_TASK_DOD_SECTION_TITLE" "$FM_TASK_DOD_GRADED_TITLE")
-  # Keep examples in span for criteria checks, but never activate a fenced
-  # DoD-file directive. The heading reader owns the fence boundaries.
-  if found=$(fm_brief_task_dod_file_problem "$brief"); then
-    printf '%s\n' "$found"
-    return 0
-  fi
-  dod_file=$(fm_brief_task_dod_file "$brief")
-  if [ -n "$dod_file" ]; then
-    if [ ! -f "$dod_file" ] || [ ! -r "$dod_file" ]; then
-      printf 'DoD file %s is not a readable file\n' "$dod_file"
-      return 0
-    fi
-    if found=$(fm_brief_file_problem "$dod_file"); then
-      printf '%s\n' "$found"
-      return 0
-    fi
-    if [ -z "$(tr -d '[:space:]' < "$dod_file")" ]; then
-      printf 'DoD file %s is empty\n' "$dod_file"
-      return 0
-    fi
-    if found=$(fm_dod_text_placeholder "$(cat "$dod_file")"); then
-      printf 'DoD file %s: %s\n' "$dod_file" "$found"
-      return 0
-    fi
-    if found=$(fm_dod_criteria_text_problem "$(cat "$dod_file")" file); then
-      printf 'DoD file %s: %s\n' "$dod_file" "$found"
-      return 0
-    fi
-    return 1
-  fi
-  if found=$(fm_dod_text_placeholder "$span"); then
-    printf '%s\n' "$found"
-    return 0
-  fi
-  fm_dod_criteria_text_problem "$span" inline
-}
-
-fm_brief_intent_overlay() {  # <captain-intent> <brief> [base-branch]
-  cat <<'EOF'
-
-# Current no-mistakes intent contract
-This section supersedes every earlier brief instruction about constructing `--intent`, but not later clarifications actually supplied by the captain.
-Use everything under `## Captain intent authorized for --intent` through the end of this brief, including any nested subheadings but excluding that heading, plus any later words the captain actually supplied as `--intent`; never include Firstmate specification or other mixed Task content.
-Preserve those words without adding speaker labels or direct address.
-Firstmate-authored constraints, acceptance criteria, implementation details, decisions, and tradeoffs are specification, not captain intent.
-The Definition of done's rule that `--intent` must be self-sufficient still governs the string you pass: resolve any report, decision, or PR the intent below refers to into its substance rather than passing the pointer.
-
-EOF
-  fm_verification_plan_block "$2" "${3:-}"
-  printf '## Captain intent authorized for --intent\n'
-  printf '%s\n' "$1"
+# The launch-time intent section a no-mistakes ship receives: the exact
+# contract path bin/fm-spawn.sh accepted and pinned, passed as --intent-file,
+# then the preflight rendered against the base branch the spawn resolved.
+fm_brief_intent_overlay() {  # <contract> <brief> [base-branch]
+  printf '\n# Current no-mistakes intent contract\n'
+  printf 'This section supersedes every earlier brief instruction about what no-mistakes receives as its intent.\n'
+  printf 'Start every new no-mistakes run with `--intent-file %s`: that file is this task'"'"'s adopted acceptance contract, pinned by sha256 in the task record when this task was dispatched.\n' "$1"
+  printf 'Pass no other intent or plan input, and never edit the contract; if it no longer matches what the captain asked, stop and report that to firstmate.\n\n'
+  fm_nm_preflight_block "$2" "${3:-}"
 }
 
 # Succeed when text has a line other than blank lines and ATX headings, so a
@@ -1346,31 +794,26 @@ fm_ask_user_escalation_block() {  # <data-dir> <task-id>
 EOF
 }
 
-fm_verification_plan_block() {  # <brief> [base-branch]
-  local root brief_q output_q builder_q memory_q home_q prepush_q base_fetch="" base_flag="" base_q=""
+# The no-mistakes new-run preflight and start path: the PR size and merge check
+# against a freshly fetched base, the contract passed as --intent-file, and the
+# memory-guarded admission.
+fm_nm_preflight_block() {  # <brief> [base-branch]
+  local root brief_q memory_q home_q prepush_q base_q
   root=$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}/.." && pwd)
-  printf -v builder_q '%q' "$root/bin/fm-dod-lib.sh"
   printf -v prepush_q '%q' "$root/bin/fm-prepush-check.sh"
   printf -v brief_q '%q' "$1"
-  printf -v output_q '%q' "${1%/*}/verification-plan.md"
   printf -v memory_q '%q' "$root/bin/fm-mem-guard.sh"
   printf -v home_q '%q' "${FM_HOME:-$root}"
   # The base is fetched fresh into FETCH_HEAD, never into a shared tracking ref,
   # so the size and merge checks judge the branch against current base.
   base_q=HEAD
   [ -z "${2:-}" ] || printf -v base_q '%q' "refs/heads/$2"
-  base_fetch="git fetch --quiet --refmap= origin $base_q && "
-  base_flag=" --base FETCH_HEAD --brief $brief_q"
   cat <<EOF
 Before starting a new no-mistakes run, complete two fast local preflights so push-gate parks and unwired seams do not burn full pipeline rounds:
-1. Run \`${base_fetch}bash $prepush_q$base_flag\` in this worktree. It checks your diff against this brief's PR size budget, checks that your branch merges cleanly with the freshly fetched base, then runs any configured local \`pre-push\` hooks against \`merge-base..HEAD\`; fix any failure locally before starting the run, and if the diff exceeds the budget, report it to firstmate rather than raising the budget yourself.
+1. Run \`git fetch --quiet --refmap= origin $base_q && bash $prepush_q --base FETCH_HEAD --brief $brief_q\` in this worktree. It checks your diff against this brief's PR size budget, checks that your branch merges cleanly with the freshly fetched base, then runs any configured local \`pre-push\` hooks against \`merge-base..HEAD\`; fix any failure locally before starting the run, and if the diff exceeds the budget, report it to firstmate rather than raising the budget yourself.
 2. If your implementation spanned multiple layers or parallel subagent tracks, run a caller-wiring and boundary seam audit: verify every new writer, RPC or handler, schema field, and scope filter has a live production caller and an end-to-end boundary test exercising the seam, not just per-track unit tests.
-Then build the separate verification plan from the current durable task brief:
-\`bash $builder_q --verification-plan $brief_q > $output_q\`
-If plan construction fails, stop and report the error to firstmate; do not start a run with a partial plan.
-Pass BOTH \`--intent "<captain-intent>"\` and \`--verification-plan $output_q\` when starting the run.
-The installed no-mistakes input reads a nonempty UTF-8 file as separate run evidence, not user intent; omit both flags when reattaching to an existing run.
-Start each NEW run through \`FM_HOME=$home_q $memory_q run --pipeline-priority <class> -- no-mistakes axi run --intent "<captain-intent>" --verification-plan $output_q\`, using the task class that this brief's \`Choose class\` line names and keeping any unchanged base-branch or profile flags, not the bare run command.
+Pass \`--intent-file <contract>\` when starting the run, where \`<contract>\` is the absolute path on this brief's \`contract=\` line: the task's adopted acceptance contract, which the run grades the work against. Omit it when reattaching to an existing run.
+Start each NEW run through \`FM_HOME=$home_q $memory_q run --pipeline-priority <class> -- no-mistakes axi run --intent-file <contract>\`, using the task class that this brief's \`Choose class\` line names and keeping any unchanged base-branch or profile flags, not the bare run command.
 That path records a fresh host memory reading immediately before exec and refuses the new run with exit 75 while native memory pressure is high or its readings are unavailable; it never stops existing work.
 If it exits 75, do not retry it on your own: keep your branch and commits, append one \`paused:\` status line that quotes the printed reading's \`pressure_level\`, \`available_bytes\`, \`unused_bytes\`, \`compressor_bytes\`, \`swap_used_bytes\` and \`reasons\` as an external host-memory wait for firstmate to re-admit, then end your turn and start the run again only when firstmate tells you to.
 After a healthy memory reading, a new run joins the host pipeline-start queue: it may wait there (\`fm-cpu-pass: pipeline-start waiting\`) or refuse with exit 125 when the run database cannot be read, and a call that ends before it prints \`fm-cpu-pass: pipeline-start admitted\` created no run, so issue the same fresh start again the same way rather than a flagless reattach.
@@ -1380,7 +823,7 @@ EOF
 }
 
 # The forge-independent middle of the no-mistakes contract: how a worker drives
-# the pipeline, what `--intent` may carry, and the two firstmate-specific rules.
+# the pipeline, what it receives as intent, and the two firstmate-specific rules.
 # Written once; only the two sentences about a green PR depend on the forge,
 # because on gerrit the ci step is skipped and there is no PR to report.
 fm_nm_driving_block() {  # <forge>
@@ -1415,21 +858,16 @@ The per-step durations the helper imports from completed pipeline runs are recor
   cat <<EOF
 You drive no-mistakes by responding to its gates, not by implementing fixes.
 Follow the guidance no-mistakes itself provides for the mechanics: it loads when you invoke /no-mistakes, and \`no-mistakes axi run --help\` plus the \`help\` lines in each \`axi\` response are authoritative and version-matched to the installed binary.
-When starting no-mistakes, pass \`--intent\` as only this brief's \`## Captain's intent\` subsection body, not its heading, plus any later words the captain actually said.
-Preserve the actual words without adding speaker labels or direct address; the subsection heading supplies provenance outside the pipeline input.
-For a legacy brief with no such subsection, include only words on lines marked \`[captain] \`, excluding that metadata prefix; never copy its mixed \`# Task\` wholesale.
-If it has no provenance-marked captain words, stop and ask firstmate instead of starting no-mistakes.
-Do not include \`## Firstmate spec\`, later Firstmate build constraints, or your own decisions and tradeoffs.
-The \`--intent\` string you pass must be self-sufficient: that string plus the codebase must let a reader reconstruct roughly the same specification, without depending on a separate report, a PR, or context that lives only in this conversation.
-When the captain's intent refers to a report, decision, or PR ("do items 1, 2, 3, and 7 of the report"), write the substance of the referenced items into \`--intent\` in the captain's terms, not only the pointer; that substance is the captain's ask by reference, while Firstmate's build instructions and your own decisions still stay out.
-This replaces the no-mistakes skill's advice to enrich \`--intent\` with decisions and tradeoffs; that advice does not apply to Firstmate-dispatched work.
+When starting no-mistakes, pass this task's adopted acceptance contract, the file this brief's \`contract=\` line names, as \`--intent-file <contract>\`.
+Never pass \`--intent\` text of your own, \`## Firstmate spec\`, or your own decisions and tradeoffs: the contract already resolves the captain's ask into self-sufficient criteria, so the no-mistakes skill's advice to enrich the intent with decisions and tradeoffs does not apply to Firstmate-dispatched work.
+If the contract no longer matches what the captain asked, stop and report that to firstmate instead of starting no-mistakes.
 Do not hand-edit, commit, or fix findings yourself while a run is active - the pipeline applies every fix.
 
-Start every fresh/new run through \`python3 $admission_runner run --pipeline-priority <class> no-mistakes.run -- no-mistakes axi run --intent "<captain-intent>" --verification-plan <output> [<other new-run inputs>]\`; when a rerun is expressly authorized, issue it through the same runner as \`python3 $admission_runner run --pipeline-priority <class> no-mistakes.run -- no-mistakes rerun\`, never as \`axi run\`. The measured runner automatically queues either through \`fm-cpu-pass.sh pipeline-start\` before any execution clock.
+Start every fresh/new run through \`python3 $admission_runner run --pipeline-priority <class> no-mistakes.run -- no-mistakes axi run --intent-file <contract> [<other new-run inputs>]\`; when a rerun is expressly authorized, issue it through the same runner as \`python3 $admission_runner run --pipeline-priority <class> no-mistakes.run -- no-mistakes rerun\`, never as \`axi run\`. The measured runner automatically queues either through \`fm-cpu-pass.sh pipeline-start\` before any execution clock.
 Choose class \`merge-train\` for merge-train work, \`machinery\` for Firstmate machinery, \`vernant-build\` for Vernant builds, and \`other\` otherwise; the pool owner enforces that priority order.
 When the memory guard wraps the measured runner, pass the same task class with \`--pipeline-priority\` on both commands.
 When the measured runner wraps the memory guard, put the class on the measured runner and use the guard's classless \`run --\` form.
-Keep the original intent, verification-plan, base and profile arguments unchanged; admission never authorizes a start, resolves a finding or skips a step.
+Keep the original intent-file, base and profile arguments unchanged; admission never authorizes a start, resolves a finding or skips a step.
 Reattach and respond to the existing run normally, without new-run inputs or another admission; \`docs/cpu-pass-pool.md\` owns the start-policy and descriptor-lifetime limits.
 A fresh-start call that ends - killed, timed out, or by its harness bound - before it prints \`fm-cpu-pass: pipeline-start admitted\` was still queued and created no run, so there is nothing to reattach to: issue the same fresh start again through the admission runner, the same way, rather than a flagless reattach or a status read.
 The admitted line proves only that the client was launched, not that a run exists: after it, reattach as the rules below say.
@@ -1482,7 +920,7 @@ fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<b
     contract_reconciled=" reconciled-source=$reconciled"
   fi
   if [ "$mode" = no-mistakes ] && [ -z "$brief" ]; then
-    echo "error: fm_dod_block: mode=no-mistakes needs the durable task brief to build its verification plan" >&2
+    echo "error: fm_dod_block: mode=no-mistakes needs the durable task brief its preflight checks" >&2
     return 1
   fi
   local branch=${3:-fm/$id} pr_base='' nm_base='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check closes_note closes_note_nm closes_check_nm closes_verify closes_read closes_edit
@@ -1553,7 +991,7 @@ Firstmate will then instruct you to run /no-mistakes to validate.
 That first \`done:\` is the handoff that starts the pipeline; it is not a request to publish.
 
 EOF
-      fm_verification_plan_block "$brief" "${base:-}"
+      fm_nm_preflight_block "$brief" "${base:-}"
       fm_nm_driving_block "$forge"
       cat <<EOF
 
@@ -1615,7 +1053,7 @@ Firstmate will then instruct you to run /no-mistakes to validate and ship a PR.
 That first \`done:\` is the handoff that starts the pipeline, which owns the push; it is not a request to push from this copy.
 ${closes_note_nm}${nm_base}
 EOF
-      fm_verification_plan_block "$brief" "${base:-}"
+      fm_nm_preflight_block "$brief" "${base:-}"
       fm_nm_driving_block "$forge"
       cat <<EOF
 
@@ -1797,14 +1235,6 @@ fm_dod_gerrit_change_carries_head() {  # <worktree> <url>
   [ -n "$head_tree" ] && [ "$head_tree" = "$revision_tree" ]
 }
 
-# The task's durable verification-plan source, as the no-mistakes plan block
-# writes it beside the brief: <data>/<task-id>/verification-plan.md.
-fm_dod_nm_expected_plan() {  # <state> <task-id>
-  local data=${FM_DATA_OVERRIDE:-}
-  [ -n "$data" ] || data=$(cd "$(dirname "$1")" 2>/dev/null && pwd)/data
-  printf '%s/%s/verification-plan.md\n' "$data" "$2"
-}
-
 # Single owner of the `axi status` read used by the custody and
 # completion-evidence checks. It is a read-only query to a shared daemon that can
 # sit quiet while the host is busy, so it is stopped by silence (no output and no
@@ -1827,36 +1257,6 @@ fm_dod_nm_status_out() {  # <worktree>
 # Reason line for a status read that went silent: unknown, not a verdict.
 fm_dod_nm_unanswered() {  # <what the read was for>
   printf '%s\n' "the no-mistakes run for this copy did not answer (no output or CPU progress), so $1 is unknown, not a verdict; read it again"
-}
-
-# 0 when the run for this copy exposes usable revision-bound verification-plan
-# evidence bound to this task's own plan source and validated revision (the
-# recorded pr_head in <meta>, or the copy's HEAD); 1 with a reason otherwise.
-# This proves the plan and revision were accounted for, never that the reviewer
-# graded every item correctly.
-fm_dod_nm_evidence_required() {  # <worktree> <state> <task-id> [meta]
-  local wt=$1 state=$2 id=$3 meta=${4:-} out expected reason recorded='' rc
-  if [ -z "$state" ] || [ -z "$id" ]; then
-    printf '%s\n' "the task data path is unavailable, so its verification-plan evidence cannot be bound"
-    return 1
-  fi
-  expected=$(fm_dod_nm_expected_plan "$state" "$id")
-  rc=0
-  out=$(fm_dod_nm_status_out "$wt") || rc=$?
-  if [ "$rc" -eq 2 ]; then
-    FM_NM_READ_STALLED=1
-    fm_dod_nm_unanswered "its verification-plan evidence"
-    return 2
-  elif [ "$rc" -ne 0 ]; then
-    printf '%s\n' "the no-mistakes run for this copy could not be read, so its verification-plan evidence is unavailable"
-    return 1
-  fi
-  [ -z "$meta" ] || recorded=$(fm_dod_meta_value "$meta" pr_head)
-  if reason=$(fm_nm_evidence_problem "$wt" "$out" "$expected" "$recorded"); then
-    printf '%s\n' "$reason"
-    return 1
-  fi
-  return 0
 }
 
 # 0 when the worker copy holds the result of its own passed no-mistakes run:
@@ -1929,19 +1329,16 @@ fm_dod_pr_merged_on_forge() {  # <state> <id> <url>
 
 # Completion eligibility, including local-only reconciliation, is owned by this file's header.
 # There is no free-text SHA scan: a SHA that happens to appear in the note is
-# not the named head. A final mode=no-mistakes ready report requires the run's
-# task-bound verification-plan snapshot even when a recorded PR/head exists;
-# only an actually merged PR whose worker copy is gone skips that re-read. A
-# merge-time registration call (scope=registration) is not a ready report: the
-# merge's own live checks authorize it, so it does not re-read completion.
+# not the named head. Only an actually merged PR whose worker copy is gone is
+# accepted without re-reading that copy.
 # Returns 0 for an accepted or ungated claim, 1 when refused, or 2 when the
 # no-mistakes run did not answer in time (unknown: nothing was refused and the
 # claim is judged again on a later read); only a nonzero return prints a one-line
 # reason. <state> <id> <meta> supply pr=,
 # pr_head=, and the merge-notified marker; <meta> may be a captured copy
 # (bin/fm-fleet-snapshot.sh), so the marker is read from <state>.
-fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state> <id> <meta> [<scope>]]
-  local kind=$1 mode=$2 wt=$3 project=$4 line=$5 state=${6:-} id=${7:-} meta=${8:-} scope=${9:-} url sha gerrit recorded
+fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state> <id> <meta>]
+  local kind=$1 mode=$2 wt=$3 project=$4 line=$5 state=${6:-} id=${7:-} meta=${8:-} url sha gerrit recorded
   fm_dod_should_gate_ship_done "$kind" "$mode" "$line" || return 0
   url=$(fm_dod_pr_url_from_done_note "$(status_line_note "$line")") || url=''
   if [ -z "$wt" ] || [ ! -d "$wt" ]; then
@@ -1966,7 +1363,7 @@ fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state
   [ -n "$url" ] && fm_pr_url_parse "$url" && [ "$FM_PR_PROVIDER" = gerrit ] && gerrit=1
   # Gerrit can publish before the pipeline's fix commits are recovered. The
   # actionable custody refusal must come first: the run result it names is not
-  # in this copy yet, so plan/head evidence cannot be validated until recovery.
+  # in this copy yet, so the published head cannot be validated until recovery.
   if [ "$gerrit" = 1 ]; then
     recorded=0
     if [ -n "$url" ] && fm_dod_recorded_pr_on_forge "$state" "$id" "$meta" "$mode" "$url"; then
@@ -1974,8 +1371,8 @@ fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state
     fi
     # A recorded Gerrit pr= is written only after the live published-tree check
     # accepted it, so it can avoid a later forge read; it never skips the local
-    # custody and task-bound validation evidence below. An unrecorded change
-    # still refuses while the forge read is skipped.
+    # custody check below. An unrecorded change still refuses while the forge
+    # read is skipped.
     if [ "${FM_CREW_STATE_NO_FORGE:-0}" = 1 ] && [ "$recorded" != 1 ]; then
       printf '%s\n' "named head $sha cannot be verified locally: forge read skipped"
       return 1
@@ -1984,13 +1381,6 @@ fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state
       no-mistakes|'')
         fm_dod_nm_custody_returned "$wt" || return $? ;;
     esac
-  fi
-  # A final no-mistakes ready report always needs the run's task-bound plan
-  # evidence, even when a recorded PR head exists: publication is not
-  # validation of this task's plan. On Gerrit the custody check above runs
-  # first so recovery remains the prerequisite, never an evidence-path error.
-  if [ "$mode" = no-mistakes ] && [ -n "$state" ] && [ -n "$id" ] && [ "$scope" != registration ]; then
-    fm_dod_nm_evidence_required "$wt" "$state" "$id" "$meta" || return $?
   fi
   if [ -n "$url" ] && fm_dod_recorded_pr_on_forge "$state" "$id" "$meta" "$mode" "$url"; then
     return 0
@@ -2015,14 +1405,6 @@ fm_dod_accept_ship_done() {  # <kind> <mode> <worktree> <project> <line> [<state
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
-    --verification-plan)
-      [ "$#" -eq 2 ] || { echo 'error: use bash bin/fm-dod-lib.sh --verification-plan <brief>' >&2; exit 2; }
-      fm_brief_verification_plan "$2"
-      ;;
-    --shape)
-      [ "$#" -eq 1 ] || { echo 'error: use bash bin/fm-dod-lib.sh --shape' >&2; exit 2; }
-      fm_dod_item_shape shape
-      ;;
     --pr-size-budget)
       [ "$#" -le 2 ] || { echo 'error: use bash bin/fm-dod-lib.sh --pr-size-budget [<brief>]' >&2; exit 2; }
       if [ "$#" -eq 1 ]; then printf '%s\n' "$FM_PR_SIZE_CEILING"; exit 0; fi
@@ -2036,14 +1418,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       esac
       ;;
     -h|--help)
-      printf '%s\n' 'Usage: bash bin/fm-dod-lib.sh --verification-plan <brief>' \
-        '       bash bin/fm-dod-lib.sh --shape' \
-        '       bash bin/fm-dod-lib.sh --pr-size-budget [<brief>]' \
-        'Render task DoD, grading, sources, exclusions and the shared review rubric for no-mistakes --verification-plan FILE.' \
-        'CRLF input is accepted; unreadable or NUL-bearing input stops construction with an error; a present DoD must carry complete mandatory items in the tiered defining-skill format or the --shape format; a brief with no task DoD is not planned unless the task was promoted from a scout, whose plan states absent criteria and unrecognized exclusions.' \
-        '--shape prints the mandatory item shape as key=value lines: id, lead, fields, authority_field, authorities, item, rule.' \
+      printf '%s\n' 'Usage: bash bin/fm-dod-lib.sh --pr-size-budget [<brief>]' \
         '--pr-size-budget [<brief>] prints the brief'"'"'s declared PR size budget in changed lines, or the ceiling when it declares none or no brief is given; a malformed, conflicting or over-ceiling declaration exits 1.'
       ;;
-    *) echo 'error: use bash bin/fm-dod-lib.sh --verification-plan <brief>, --shape, --pr-size-budget [<brief>] (or --help)' >&2; exit 2 ;;
+    *) echo 'error: use bash bin/fm-dod-lib.sh --pr-size-budget [<brief>] (or --help)' >&2; exit 2 ;;
   esac
 fi

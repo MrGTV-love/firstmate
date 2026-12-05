@@ -196,6 +196,7 @@ Exercise Herdr launcher placement for $2.
 ## Firstmate spec
 Verify the worker is placed in the correct workspace.
 EOF
+  (. "$ROOT/tests/lib.sh" && fm_test_contract_brief "$1")
 }
 
 for id in uniqA uniqB dupC dupD staleF smE presU presD; do
@@ -206,6 +207,7 @@ for id in uniqA uniqB dupC dupD staleF smE presU presD; do
 done
 mkdir -p "$PRIMARY_HOME/data/$SM2_ID"
 printf 'trivial secondmate charter brief: nothing to do.\n' > "$PRIMARY_HOME/data/$SM2_ID/brief.md"
+(. "$ROOT/tests/lib.sh" && fm_test_contract_brief "$PRIMARY_HOME/data/$SM2_ID/brief.md")
 
 PROJ="$TMP_ROOT/scratch-project"; make_scratch_project "$PROJ"
 

@@ -356,6 +356,7 @@ test_refusals_change_nothing() {
   rm -f "$dir/home/state/$id.meta.bak"
 
   printf 'Ship branch: fm/unrelated\n' >> "$dir/home/data/$id/brief.md"
+  fm_test_contract_brief "$dir/home/data/$id/brief.md"
   expect_refusal "$dir" "a brief whose Ship branch disagrees" "name a Ship branch other than" 1 \
     "$id" reassociate --worktree "$new" --note n
   sed -i.bak '/^Ship branch: fm\/unrelated$/d' "$dir/home/data/$id/brief.md"
@@ -798,6 +799,7 @@ test_unchanged_ship_branch_requires_consistent_brief() {
   git -C "$dir/proj" worktree add --quiet "$new" "fm/$id"
   cp "$dir/home/data/$id/brief.md" "$dir/consistent-brief"
   printf 'Ship branch: fm/unrelated\n' >> "$dir/home/data/$id/brief.md"
+  fm_test_contract_brief "$dir/home/data/$id/brief.md"
   expect_refusal "$dir" "an unchanged branch with inconsistent instructions" \
     "name a Ship branch other than" 1 "$id" reassociate --worktree "$new" --note moved
   cp "$dir/consistent-brief" "$dir/home/data/$id/brief.md"
@@ -1422,7 +1424,7 @@ test_non_pool_reassociation_serializes_copy_ownership() {
     add_copy "$dir" "$new" "fm/$id-v2"
     add_copy "$dir" "$dir/other" "fm/$other"
     mkdir -p "$dir/home/data/$other"
-    printf '# Contender instructions\n' > "$dir/home/data/$other/brief.md"
+    printf '# Contender instructions\n' | fm_test_brief "$dir/home/data/$other/brief.md"
     fm_write_meta "$dir/home/state/$other.meta" \
       "window=fmses:fm-$other" "endpoint_task_id=$other" \
       "worktree=$dir/other" "project=$dir/proj" "kind=scout"
@@ -1556,7 +1558,7 @@ test_same_origin_different_ref_store_refuses_without_changes() {
       fm_write_meta "$dir/home/state/$id.meta" "window=fmses:fm-$id" \
         "endpoint_task_id=$id" "kind=ship" "worktree=$old" \
         "project=$dir/proj" "branch=$branch"
-      printf 'Ship branch: %s\n' "$branch" > "$dir/home/data/$id/brief.md"
+      printf 'Ship branch: %s\n' "$branch" | fm_test_brief "$dir/home/data/$id/brief.md"
       printf 'task=%s\nhome=%s\n' "$id" "$dir/home" > "$dir/pool/1/.fm-slot-owner"
       cp "$dir/pool/1/.fm-slot-owner" "$dir/claim-before"
       copy_fingerprint "$old" > "$dir/current-before"
@@ -1940,7 +1942,7 @@ new_joint_case() {  # <name> <id-a> <id-b> [absent|a|b]
       "yolo=off" "branch=fm/$id" "model=default" "effort=default" "spawn_gen=joint-$id"
     printf '%s\n' "# Task" "## Captain's intent" "Exercise joint reassociation for $id." "" \
       "# Definition of done" "Delivery contract: mode=no-mistakes" "Ship branch: fm/$id" \
-      > "$dir/home/data/$id/brief.md"
+      | fm_test_brief "$dir/home/data/$id/brief.md"
   done
   case "$claim" in
     a) printf 'task=%s\nhome=%s\n' "$ida" "$dir/home" > "$dir/pool/139/.fm-slot-owner" ;;
