@@ -885,9 +885,10 @@ The copy and every nested copy inside it, each checked one by one, must pass all
 - The copy holds no stash entry of its own work: for a linked worktree of the project, a stash made on another branch of the project is another task's, because a linked worktree shares the project's stash list, while a stash made on the copy's branch, or any stash of a detached copy, keeps the copy.
 - A nested copy that is an independent clone, with its own git directory, shares nothing with the project, so every stash it holds keeps it.
 - The search for nested copies enters dependency and environment trees too (`.venv`, `venv`, `node_modules`, `__pycache__`), because a clone there holds work like any other.
-- No commit reachable from the copy's HEAD, which is its own checked-out branch, is missing from every remote after a fetch, except that the task's own copy may also rely on the merged pull request's head; for a linked worktree, other branches of the project are other work and are not read.
-- For a nested copy that is an independent clone, every local branch that is not on a remote also keeps it, because removing the clone destroys that branch.
-- The task's own copy holds nothing the merged pull request leaves out: its HEAD is in the merged pull request's head (fetched before the locks), or the default branch already carries its content, which is what a squash merge leaves; a commit that is only pushed, such as a follow-up commit after the merge, is not landed and keeps the copy.
+- Every commit the copy reads is landed: origin's default branch, after a fetch, already carries its content, which is what a squash merge leaves, or, for the task's own copy only, it is in the merged pull request's head (fetched before the locks).
+  A commit that is only pushed, such as a follow-up commit after the merge or the branch of a pull request closed unmerged, is not landed and keeps the copy, because the forge deletes such a branch too.
+- The copy reads its HEAD, which is its own checked-out branch; for a linked worktree, other branches of the project are other work and are not read.
+- A nested copy that is an independent clone also reads every local branch, because removing the clone destroys that branch, and a nested repository that holds commits but has no origin keeps the copy.
 - Every ignored file is scratch, a symlink, or on the preserve list.
 - No process has its working directory or an open file inside it, apart from a macOS search indexer, which only reads, and the one idle shell of the task's own terminal pane, which is ended before the destroy (below).
 

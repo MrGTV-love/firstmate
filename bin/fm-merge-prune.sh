@@ -71,10 +71,9 @@
 # that it and every nested copy has no changed or untracked file (the untracked
 # directory of a nested copy is not counted in the status of the copy that holds
 # it: each nested copy is proved on its own), holds no stash
-# entry of its own work, has no commit reachable from its HEAD (its own
-# checked-out branch) missing from every remote (or from the merged PR's head),
-# for the task's own copy leaves out nothing the merged PR omits (its HEAD is in
-# the PR's head, or the default branch carries its content),
+# entry of its own work, has every commit it reads landed (origin's default
+# branch carries its content, or, for the task's own copy, it is in the merged
+# PR's head; a commit that is only pushed is not landed),
 # holds only scratch or preserved ignored files (the disposable entries of
 # teardown's own list, scripts/hooks/_conformance_manifest.json included, plus
 # the exact tooling paths under data/ and state/ that bin/fm-merge-prune-lib.sh
@@ -88,7 +87,7 @@
 # linked worktree of the project the commit and stash proofs read only that
 # copy's work (never the project's other branches or other tasks' stashes); a
 # nested copy that is an independent clone, with its own git directory, is proved
-# in full: every local branch not on a remote and every stash keeps it. The
+# in full: every local branch that is not landed and every stash keeps it. The
 # finished worker session is stopped first
 # (bin/fm-control.sh exit). That verb keeps the task's terminal pane open, and
 # the pane's idle shell, the one the pane entered the copy with, stays inside

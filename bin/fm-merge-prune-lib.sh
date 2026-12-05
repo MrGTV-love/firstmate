@@ -33,16 +33,15 @@
 #     or any stash of a detached copy, counts; a nested copy that is an
 #     independent clone (its own git directory) shares nothing, so every stash
 #     it holds counts;
-#   - no commit reachable from the copy's HEAD, which is its own checked-out
-#     branch, is missing from every remote (after a fetch); for a linked
-#     worktree, other branches of the project are other work, but for an
-#     independent clone every local branch is read too, because removing the
-#     clone destroys them. The task's own copy may also rely on the merged pull
-#     request's head: a commit that is an ancestor of refs/pull/<n>/head landed;
-#   - the task's own copy also holds nothing the merged pull request leaves out
-#     (fm_mp_prove_landed): its HEAD is in the pull request's head, or the
-#     default branch already carries its content. A commit that is only pushed,
-#     such as a follow-up after the merge, is not landed;
+#   - every commit the copy reads is landed (fm_mp_prove_landed): its HEAD,
+#     which is its own checked-out branch, and for an independent clone every
+#     local branch too, because removing the clone destroys them; for a linked
+#     worktree, other branches of the project are other work. A commit is
+#     landed when origin's default branch (after a fetch) already carries its
+#     content, or, for the task's own copy, when it is in the merged pull
+#     request's head (refs/pull/<n>/head). A commit that is only pushed, such as
+#     a follow-up after the merge or the branch of a pull request closed
+#     unmerged, is not landed;
 #   - every ignored file is scratch (list below), a preserved record, or a
 #     symlink; anything else is unique and keeps the copy;
 #   - no process has its working directory or an open file inside it, except a
@@ -204,9 +203,9 @@ EOF
   printf '%s' "$n"
 }
 
-# Status, stash and unpushed-commit proofs for one copy.
+# Status, stash and landed-commit proofs for one copy (fm_mp_prove_landed).
 # <pr-number> is empty for a nested copy; the task's own copy passes it so a
-# squash-merged pull request's head counts as the remote proof. The default mode
+# squash-merged pull request's head counts as landing proof. The default mode
 # fetches the remotes (and the pull request's head) first and leaves that head in
 # FM_MP_PR_HEAD. The nofetch mode makes no network call: it reuses the remote
 # refs and the pull request head that an earlier fetching pass left, so a pass
@@ -219,7 +218,7 @@ EOF
 # directory, "?? <path>/". That line alone is not counted: the clone is proved on
 # its own. Every other untracked file still is.
 fm_mp_prove_git() {  # <real-copy> [<pr-number>] [nofetch] [<own|all>]
-  local copy=$1 prn=${2:-} mode=${3:-fetch} scope=${4:-all} top dirty stashes unpushed prsha='' extra=() refs=(HEAD) nested headref
+  local copy=$1 prn=${2:-} mode=${3:-fetch} scope=${4:-all} top dirty stashes prsha='' withhead=1 nested headref
   if ! top=$(git -C "$copy" rev-parse --show-toplevel 2>/dev/null) || [ "$(fm_mp_real "$top")" != "$copy" ]; then
     fm_mp_verdict keep "$copy is not a git work tree root"
     return 1
@@ -257,27 +256,16 @@ fm_mp_prove_git() {  # <real-copy> [<pr-number>] [nofetch] [<own|all>]
       fi
     fi
   fi
-  [ -z "$prsha" ] || extra=("$prsha")
   # A repository whose HEAD names a branch that does not exist yet (an empty
-  # `git init`) has no commit to compare, and rev-list exits 128 on such a HEAD.
-  # Only that case leaves HEAD out. A detached HEAD, a HEAD at a missing object
-  # and every repository with a commit are judged as before; the branches of the
-  # all scope are still compared.
-  if headref=$(git -C "$copy" symbolic-ref -q HEAD 2>/dev/null) \
+  # `git init`) has no commit to compare. Only that case, and only for a nested
+  # copy, leaves HEAD out. A detached HEAD, a HEAD at a missing object and every
+  # repository with a commit are judged as before; the branches of the all scope
+  # are still compared.
+  if [ -z "$prn" ] && headref=$(git -C "$copy" symbolic-ref -q HEAD 2>/dev/null) \
     && ! git -C "$copy" rev-parse -q --verify "$headref" >/dev/null 2>&1; then
-    refs=()
+    withhead=0
   fi
-  [ "$scope" != all ] || refs+=(--branches)
-  if ! unpushed=$(git -C "$copy" rev-list --count ${refs[@]+"${refs[@]}"} --not --remotes ${extra[@]+"${extra[@]}"} 2>/dev/null); then
-    fm_mp_verdict keep "cannot compare $copy with its remotes"
-    return 1
-  fi
-  if [ "$unpushed" != 0 ]; then
-    fm_mp_verdict keep "$copy has $unpushed commit(s) on no remote"
-    return 1
-  fi
-  [ -z "$prn" ] || fm_mp_prove_landed "$copy" "$prsha" || return 1
-  return 0
+  fm_mp_prove_landed "$copy" "$prn" "$prsha" "$scope" "$withhead"
 }
 
 # A nested copy that the project's .gitignore does not cover shows in the status
@@ -311,29 +299,70 @@ fm_mp_remove_unignored_nested() {  # <real-copy>
   return 0
 }
 
-# The task's own copy must also hold nothing the merged pull request leaves out.
-# Work that is only pushed, such as a follow-up commit after the merge, is not
-# landed. It must be proved here, before anything is stopped: the pane's idle
-# `treehouse get` subshell returns the slot to the pool when it ends, which
-# resets the slot and so hides that commit from `treehouse destroy`. The copy's
-# HEAD must be in the merged pull request's head, or the default branch, as
-# fetched (no network call is made here), must already carry its content by
+# Every commit the copy's scope reads must be landed: its HEAD and, for the all
+# scope, every local branch, because removing an independent clone destroys
+# them. Work that is only pushed, such as a follow-up commit after the merge or a
+# branch of a pull request closed unmerged, is not landed: the forge deletes such
+# a branch too, so no remote-tracking ref counts. It must be proved here, before
+# anything is stopped: the pane's idle `treehouse get` subshell returns the slot
+# to the pool when it ends, which resets the slot and so hides that commit from
+# `treehouse destroy`. A commit is landed when it is in the merged pull request's
+# head (the task's own copy only), or when origin's default branch, as fetched
+# (no network call is made here), already carries its content by
 # bin/fm-task-copy-lib.sh's one merge-tree rule, which is what a squash merge
-# leaves. A read that fails proves nothing and keeps the copy.
-fm_mp_prove_landed() {  # <real-copy> <merged-pr-head-or-empty>
-  local copy=$1 prsha=${2:-} head
-  if ! head=$(git -C "$copy" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null); then
-    fm_mp_verdict keep "cannot read the HEAD of $copy"
+# leaves. A local branch proves nothing: an independent clone advances its own.
+# A read that fails proves nothing and keeps the copy.
+fm_mp_prove_landed() {  # <real-copy> <pr-number-or-empty> <merged-pr-head-or-empty> <own|all> <with-head:0|1>
+  local copy=$1 prn=$2 prsha=$3 scope=$4 withhead=$5 tips='' listing tip what proved=' ' resolved=0
+  if [ "$withhead" = 1 ]; then
+    if ! tip=$(git -C "$copy" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null); then
+      fm_mp_verdict keep "cannot read the HEAD of $copy"
+      return 1
+    fi
+    tips="$tip HEAD"$'\n'
+  fi
+  if [ "$scope" = all ]; then
+    if ! listing=$(git -C "$copy" for-each-ref --format='%(objectname) branch %(refname:short)' refs/heads/ 2>/dev/null); then
+      fm_mp_verdict keep "cannot list the branches of $copy"
+      return 1
+    fi
+    tips=$tips$listing
+  fi
+  while read -r tip what; do
+    [ -n "$tip" ] || continue
+    case "$proved" in *" $tip "*) continue ;; esac
+    if [ -n "$prsha" ] && git -C "$copy" merge-base --is-ancestor "$tip" "$prsha" 2>/dev/null; then
+      proved="$proved$tip "
+      continue
+    fi
+    if [ "$resolved" = 0 ]; then
+      if ! fm_task_copy_resolve_default "$copy" "$copy" "" no-fetch; then
+        fm_mp_verdict keep "cannot compare $copy with its default branch: $FM_TASK_COPY_UNASKED"
+        return 1
+      fi
+      case "$FM_TASK_COPY_DEFAULT_REF" in
+        refs/remotes/origin/*) ;;
+        *)
+          fm_mp_verdict keep "cannot compare $copy with its default branch: it has no origin"
+          return 1
+          ;;
+      esac
+      resolved=1
+    fi
+    if fm_task_copy_content_in_resolved "$copy" "$tip"; then
+      proved="$proved$tip "
+      continue
+    fi
+    if [ -n "$prn" ]; then
+      fm_mp_verdict keep "$copy has commits that are not in the merged pull request: its $what ${tip:0:12} is not in the pull request's head and the default branch does not carry its content"
+    else
+      fm_mp_verdict keep "$copy has commits that are not landed: its $what ${tip:0:12} is in no merged pull request and the default branch does not carry its content"
+    fi
     return 1
-  fi
-  if [ -n "$prsha" ] && git -C "$copy" merge-base --is-ancestor "$head" "$prsha" 2>/dev/null; then
-    return 0
-  fi
-  if fm_task_copy_content_in_default "$copy" "$copy" "" "$head" no-fetch; then
-    return 0
-  fi
-  fm_mp_verdict keep "$copy has commits that are not in the merged pull request: its HEAD ${head:0:12} is not in the pull request's head and the default branch does not carry its content"
-  return 1
+  done <<EOF
+$tips
+EOF
+  return 0
 }
 
 # Classify every ignored entry of one copy. Fills FM_MP_PRESERVE with the

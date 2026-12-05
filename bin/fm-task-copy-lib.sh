@@ -126,9 +126,21 @@ fm_task_copy_default_branch() {
 # merge conflict is that comparison's answer. With no-fetch the same rule reads
 # the refs already here: merge-tree adds objects only, and no ref or worktree moves.
 FM_TASK_COPY_UNASKED=
-fm_task_copy_content_in_default() {  # <worktree> <project> [<default-branch>] [<head-ref>] [no-fetch]
-  local worktree=$1 project=$2 name=${3:-} head=${4:-HEAD} fetch=${5:-} ref default_tree merged_tree
+FM_TASK_COPY_DEFAULT_REF=
+FM_TASK_COPY_DEFAULT_COMMIT=
+FM_TASK_COPY_DEFAULT_TREE=
+
+# Resolves the default branch the content check compares with: origin's
+# remote-tracking branch when <worktree> has an origin, fetched first unless
+# no-fetch, and otherwise the local branch. Sets FM_TASK_COPY_DEFAULT_REF, its
+# commit FM_TASK_COPY_DEFAULT_COMMIT and its tree FM_TASK_COPY_DEFAULT_TREE, so a
+# caller comparing many heads of one repository resolves it once.
+fm_task_copy_resolve_default() {  # <worktree> <project> [<default-branch>] [no-fetch]
+  local worktree=$1 project=$2 name=${3:-} fetch=${4:-} ref resolved
   FM_TASK_COPY_UNASKED='the content check could not compare with the default branch'
+  FM_TASK_COPY_DEFAULT_REF=
+  FM_TASK_COPY_DEFAULT_COMMIT=
+  FM_TASK_COPY_DEFAULT_TREE=
   [ -d "$worktree" ] || return 1
   [ -n "$name" ] || name=$(fm_task_copy_default_branch "$project") || return 1
   if git -C "$worktree" remote get-url origin >/dev/null 2>&1; then
@@ -142,15 +154,30 @@ fm_task_copy_content_in_default() {  # <worktree> <project> [<default-branch>] [
   else
     return 1
   fi
-  default_tree=$(git -C "$worktree" rev-parse --quiet --verify "$ref^{tree}" 2>/dev/null) || return 1
-  [ -n "$default_tree" ] || return 1
-  merged_tree=$(git -C "$worktree" merge-tree --write-tree "$ref" "$head" 2>/dev/null) || {
+  resolved=$(git -C "$worktree" rev-parse "$ref^{commit}" "$ref^{tree}" 2>/dev/null) || return 1
+  FM_TASK_COPY_DEFAULT_COMMIT=${resolved%%$'\n'*}
+  FM_TASK_COPY_DEFAULT_TREE=${resolved#*$'\n'}
+  [ -n "$FM_TASK_COPY_DEFAULT_COMMIT" ] && [ -n "$FM_TASK_COPY_DEFAULT_TREE" ] \
+    && [ "$FM_TASK_COPY_DEFAULT_TREE" != "$resolved" ] || return 1
+  FM_TASK_COPY_DEFAULT_REF=$ref
+}
+
+# True when the default branch that fm_task_copy_resolve_default resolved already
+# carries <head-ref>'s content: merging <head-ref> into it leaves its tree as it is.
+fm_task_copy_content_in_resolved() {  # <worktree> <head-ref>
+  local merged
+  FM_TASK_COPY_UNASKED='the content check could not compare with the default branch'
+  [ -n "$FM_TASK_COPY_DEFAULT_COMMIT" ] && [ -n "$FM_TASK_COPY_DEFAULT_TREE" ] || return 1
+  merged=$(git -C "$1" merge-tree --write-tree "$FM_TASK_COPY_DEFAULT_COMMIT" "$2" 2>/dev/null) || {
     [ "$?" != 1 ] || FM_TASK_COPY_UNASKED=
     return 1
   }
   FM_TASK_COPY_UNASKED=
-  merged_tree=${merged_tree%%$'\n'*}
-  [ "$merged_tree" = "$default_tree" ]
+  [ "${merged%%$'\n'*}" = "$FM_TASK_COPY_DEFAULT_TREE" ]
+}
+
+fm_task_copy_content_in_default() {  # <worktree> <project> [<default-branch>] [<head-ref>] [no-fetch]
+  fm_task_copy_resolve_default "$1" "$2" "${3:-}" "${5:-}" && fm_task_copy_content_in_resolved "$1" "${4:-HEAD}"
 }
 
 # The porcelain status lines of <copy> that are its own uncommitted work:
