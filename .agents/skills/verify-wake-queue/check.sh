@@ -30,5 +30,7 @@ fi
 meta=$(mktemp -d "${TMPDIR:-/tmp}/fm-tlc.XXXXXX")
 trap 'rm -rf "$meta"' EXIT
 cd "$here"
-exec "$java_bin" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
-  -deadlock -workers auto -metadir "$meta" -config "$cfg" WakeQueue.tla
+status=0
+"$java_bin" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
+  -deadlock -workers auto -metadir "$meta" -config "$cfg" WakeQueue.tla || status=$?
+exit "$status"
