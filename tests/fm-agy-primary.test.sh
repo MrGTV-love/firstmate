@@ -61,7 +61,7 @@ install_scripts() {
            fm-primary-scope-lib.sh fm-secondmate-parent-lib.sh \
            fm-supervision-lib.sh fm-status-wake-lib.sh fm-supervision-liveness-lib.sh \
            fm-wake-lib.sh fm-path-lib.sh fm-guard-event.sh \
-           fm-session-lock-lib.sh fm-cursor-lib.sh fm-dsh-lib.sh fm-gemini-lib.sh fm-operational-input.sh \
+           fm-session-lock-lib.sh fm-omp-process-lib.sh fm-cursor-lib.sh fm-dsh-lib.sh fm-gemini-lib.sh fm-operational-input.sh \
            fm-supervision-instructions.sh fm-harness.sh fm-lock.sh \
            fm-gate-refuse-lib.sh fm-afk-contract.sh fm-classify-lib.sh fm-timeout-lib.sh fm-duration-lib.sh \
            fm-supervision-engine-lib.sh fm-lease-lib.sh; do
