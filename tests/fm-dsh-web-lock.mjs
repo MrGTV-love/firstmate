@@ -9,7 +9,7 @@ if (!process.env.FM_NATIVE_LOCK_FIXTURE) {
   const code = join(fixture, 'code'), home = join(fixture, 'home');
   mkdirSync(join(code, 'bin'), {recursive: true});
   mkdirSync(join(home, 'state'), {recursive: true});
-  for (const file of ['fm-lock.sh', 'fm-session-lock-lib.sh', 'fm-proc-info.py']) copyFileSync(join(root, 'bin', file), join(code, 'bin', file));
+  for (const file of ['fm-lock.sh', 'fm-session-lock-lib.sh', 'fm-hook-host-lib.sh', 'fm-omp-process-lib.sh', 'fm-proc-info.py']) copyFileSync(join(root, 'bin', file), join(code, 'bin', file));
   copyFileSync(recognition, join(code, 'bin/fm-dsh-lib.sh'));
   writeFileSync(join(code, 'bin/fm-cursor-lib.sh'), 'fm_cursor_process_matches() { return 1; }\n');
   writeFileSync(join(code, 'bin/fm-wake-lib.sh'), 'fm_lock_try_acquire() { mkdir "$1"; }\nfm_lock_acquire_wait() { mkdir "$1"; }\nfm_lock_release() { rmdir "$1"; }\n');
