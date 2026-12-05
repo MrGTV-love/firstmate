@@ -408,6 +408,7 @@ kill_tree() {  # <pid>: the process and everything below it
   kill "$1" 2>/dev/null || true
 }
 
+# shellcheck disable=SC2034 # The sourcing suite reads SCN_WHY.
 why() { SCN_WHY=$1; return 1; }
 
 # go: arm the task (once) and make one forced attempt, as the merge path does.
