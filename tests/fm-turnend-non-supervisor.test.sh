@@ -267,6 +267,29 @@ test_claude_job_dir_background_job_stands_down_on_claude_stop_unless_supervisor(
   assert_absent "$dir/state/arm-ran" "CLAUDE_JOB_DIR Stop auto-arm must not arm supervision"
   assert_absent "$dir/state/.claude-autoarm-epoch" "CLAUDE_JOB_DIR Stop auto-arm must not write autoarm epoch"
 
+  # The observed failure state: the background job's own harness pid and
+  # trusted session id already hold the home lock, so fm-lock.sh is never
+  # consulted and only the auto-arm's own stand-down keeps it inert.
+  dir=$(make_primary_fixture "$TMP_ROOT/job-dir-owned")
+  write_stub_watch_arm "$dir"
+  rc=0
+  # shellcheck disable=SC2016 # Expand inside FAKE_CLAUDE child process; trailing : prevents bash -c tail-exec replacing claude argv[0].
+  out=$(printf '%s\n' '{"session_id":"job-own","stop_hook_active":false}' \
+    | env CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" CLAUDE_CODE_SESSION_ID=job-own \
+      FM_HOME="$dir" "$FAKE_CLAUDE" -c '
+        export CLAUDE_PID=$$
+        printf "%s\n" "$$" > "$FM_HOME/state/.lock"
+        printf "job-own\n" > "$FM_HOME/state/.lock-session"
+        ls -A "$FM_HOME/state" > "$FM_HOME/state-before"
+        "$FM_HOME/bin/fm-claude-stop-autoarm.sh"
+        rc=$?; ls -A "$FM_HOME/state" > "$FM_HOME/state-after"; :; exit "$rc"
+      ' 2>&1) || rc=$?
+  expect_code 0 "$rc" "fm-claude-stop-autoarm.sh must exit 0 for a CLAUDE_JOB_DIR job that owns the lock: $out"
+  [ -z "$out" ] || fail "an owning CLAUDE_JOB_DIR job's Stop auto-arm must emit no wake, got: $out"
+  assert_absent "$dir/state/arm-ran" "an owning CLAUDE_JOB_DIR job's Stop auto-arm must not arm supervision"
+  assert_equals "$(cat "$dir/state-before")" "$(cat "$dir/state-after")" \
+    "an owning CLAUDE_JOB_DIR job's Stop auto-arm must leave the state directory untouched"
+
   # FM_SUPERVISOR=1 still opts the same background job into supervision.
   dir=$(make_primary_fixture "$TMP_ROOT/job-dir-supervisor")
   log="$dir/events.jsonl"
