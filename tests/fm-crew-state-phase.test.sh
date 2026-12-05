@@ -81,7 +81,8 @@ verdict() {  # <home> <id> <overall> <head> [blocked_owner-json]
 }
 
 # Print the phase line. <row> is the backlog row as the caller already read it
-# ("<state> <held> <blocked> <hold-kind>"), or `none` for a task with no row.
+# ("<state> <held> <blocked> <hold-kind> [<hold-until>]"), or `none` for a task
+# with no row.
 phase() {  # <home> <id> <row> [env...]
   local home=$1 id=$2 row=$3
   shift 3
@@ -97,6 +98,21 @@ expect_phase() {  # <expected> <message> <home> <id> <row> [env...]
     "phase: $expected"|"phase: $expected · "*) ;;
     *) fail "$message (expected phase $expected)"$'\n'"--- output ---"$'\n'"$out" ;;
   esac
+}
+
+# The phase and its reason token, the machine-readable cause a caller branches on.
+expect_reason() {  # <phase> <reason> <message> <home> <id> <row> [env...]
+  local expected=$1 reason=$2 message=$3 out
+  shift 3
+  out=$(phase "$@")
+  case "$out" in
+    "phase: $expected · reason: $reason"|"phase: $expected · reason: $reason · "*) ;;
+    *) fail "$message (expected phase $expected, reason $reason)"$'\n'"--- output ---"$'\n'"$out" ;;
+  esac
+}
+
+future_date() {  # <days>
+  perl -MPOSIX -e 'print strftime("%Y-%m-%d", gmtime(time + $ARGV[0] * 86400))' "$1"
 }
 
 future_iso() {  # <days>
@@ -177,8 +193,8 @@ test_waiting_external_on_a_declared_pause_or_a_row_wait() {
   status_line "$home" phase-dep "working: started"
   expect_phase waiting-external "a live worker paused until a time waits on the outside" \
     "$home" phase-paused "in_flight no no -"
-  expect_phase waiting-external "a dated or non-captain hold waits on the outside" \
-    "$home" phase-held "in_flight yes no external"
+  expect_reason waiting-external hold-dated "a dated hold waits on the outside" \
+    "$home" phase-held "in_flight yes no external $(future_date 5)"
   expect_phase waiting-external "a blocked-by dependency waits on the outside" \
     "$home" phase-dep "in_flight no yes -"
   # Only a dead endpoint outranks a declared wait: a pane whose foreground
@@ -187,7 +203,7 @@ test_waiting_external_on_a_declared_pause_or_a_row_wait() {
     "$home" phase-paused "in_flight no no -" FM_FAKE_TMUX_COMMAND=sleep
   expect_phase running "unknown liveness alone is no wait" \
     "$home" phase-held "in_flight no no -" FM_FAKE_TMUX_COMMAND=sleep
-  pass "waiting-external: live endpoint paused until a time, a non-captain hold, or a blocked-by edge"
+  pass "waiting-external: live endpoint paused until a time, a dated hold, or a blocked-by edge"
 }
 
 test_landing_on_an_accept_verdict_at_the_current_head() {
@@ -281,6 +297,89 @@ test_a_far_pause_then_death_derives_waiting_firstmate() {
   pass "paused until +30d and then dead derives waiting-firstmate"
 }
 
+# The table admits a declared wait only with a known end: `paused: ... until
+# <t>`, a dated hold or a blocked-by edge. A wait with no end runs on running's
+# budget, so it cannot stay quiet for as long as it likes.
+test_an_undated_pause_or_undated_hold_falls_through_to_running() {
+  local home
+  home=$(new_home undated)
+  make_worker "$home" phase-undated-pause
+  make_worker "$home" phase-undated-hold
+  status_line "$home" phase-undated-pause "paused: waiting on the vendor review"
+  status_line "$home" phase-undated-hold "working: started"
+  expect_reason running declared-wait "a live worker paused with no until runs" \
+    "$home" phase-undated-pause "in_flight no no -"
+  expect_reason running record "an undated non-captain hold on a recorded task runs" \
+    "$home" phase-undated-hold "in_flight yes no external -"
+  expect_reason running record "a hold read with no until field is undated" \
+    "$home" phase-undated-hold "in_flight yes no parked"
+  expect_reason unassigned no-record "an undated hold on a plain row is still the captain's queue" \
+    "$home" phase-undated-nothing "queued yes no external -"
+  expect_reason waiting-external hold-dated "the same hold with a date waits on the outside" \
+    "$home" phase-undated-hold "in_flight yes no external $(future_date 3)"
+  expect_reason waiting-firstmate endpoint-gone-waiting "a dead endpoint still outranks an undated pause" \
+    "$home" phase-undated-pause "in_flight no no -" FM_FAKE_TMUX_MISSING=1
+  pass "an undated pause and an undated non-captain hold fall through to running"
+}
+
+# One phase can stand for causes a caller must tell apart: a worker that
+# declared failure and one whose endpoint vanished both wait on firstmate. The
+# reason token after the phase names which row matched and why.
+test_reason_tokens_separate_causes_the_phase_merges() {
+  local home id
+  home=$(new_home reasons)
+  for id in r-working r-failed r-blocked r-decision r-paused r-done r-verdict; do
+    make_worker "$home" "$id"
+  done
+  status_line "$home" r-working "working: halfway"
+  status_line "$home" r-failed "failed: could not reproduce"
+  status_line "$home" r-blocked "blocked: needs a credential"
+  status_line "$home" r-decision "needs-decision [key=api]: which shape?"
+  status_line "$home" r-paused "paused: upstream release until $(future_iso 4)"
+  status_line "$home" r-done "done: PR https://github.com/o/r/pull/2 checks green"
+  status_line "$home" r-verdict "done: PR https://github.com/o/r/pull/4 checks green"
+  verdict "$home" r-verdict blocked "$(head_of "$home" r-verdict)" '"firstmate"'
+
+  expect_reason waiting-firstmate endpoint-gone "a vanished endpoint mid-work" \
+    "$home" r-working "in_flight no no -" FM_FAKE_TMUX_MISSING=1
+  expect_reason waiting-firstmate failed "a declared failure whose endpoint then exited is the failure" \
+    "$home" r-failed "in_flight no no -" FM_FAKE_TMUX_MISSING=1
+  expect_reason waiting-firstmate failed "a declared failure on a live endpoint" \
+    "$home" r-failed "in_flight no no -"
+  expect_reason waiting-firstmate endpoint-gone-asking "a vanished endpoint after a blocker" \
+    "$home" r-blocked "in_flight no no -" FM_FAKE_TMUX_MISSING=1
+  expect_reason waiting-firstmate asking "a live worker that reported blocked" \
+    "$home" r-blocked "in_flight no no -"
+  expect_reason waiting-firstmate asking "a live worker with an open decision" \
+    "$home" r-decision "in_flight no no -"
+  expect_reason waiting-firstmate endpoint-gone-waiting "a vanished endpoint during a dated pause" \
+    "$home" r-paused "in_flight no no -" FM_FAKE_TMUX_MISSING=1
+  expect_reason waiting-external paused-until "a live dated pause" \
+    "$home" r-paused "in_flight no no -"
+  expect_reason waiting-firstmate verdict-blocked "a firstmate-owned blocked verdict" \
+    "$home" r-verdict "in_flight no no -"
+  expect_reason grading done-unverdicted "done with no verdict, endpoint gone" \
+    "$home" r-done "in_flight no no -" FM_FAKE_TMUX_MISSING=1
+  expect_reason closed row-done "a Done row" "$home" r-failed "done no no -"
+  expect_reason waiting-captain captain-hold "a captain hold" "$home" r-failed "in_flight yes no captain -"
+  expect_reason waiting-external blocked-by "an open dependency" "$home" r-working "in_flight no yes -"
+  expect_reason running record "a working live worker" "$home" r-working "in_flight no no -"
+  expect_reason queued in-flight-row "an In-flight row with no record" "$home" r-none "in_flight no no -"
+  make_worker "$home" r-linked
+  printf 'failed: private detail\n' > "$home/linked-source"
+  ln -s "$home/linked-source" "$home/state/r-linked.status"
+  expect_reason unknown status-unreadable "a status log that is a link is refused, not followed" \
+    "$home" r-linked "in_flight no no -"
+  make_worker "$home" r-merged "pr=https://github.com/o/r/pull/5"
+  status_line "$home" r-merged "done: PR https://github.com/o/r/pull/5 checks green"
+  verdict "$home" r-merged accept "$(head_of "$home" r-merged)"
+  printf 'fm-pr-poll-merge-notified-v1\ngithub\ngithub.com\no/r\n5\n' > "$home/state/r-merged.pr-poll-merge-notified"
+  chmod 0600 "$home/state/r-merged.pr-poll-merge-notified"
+  expect_reason running merged "an accepted head whose PR merged, row still open" \
+    "$home" r-merged "in_flight no no -"
+  pass "reason tokens separate failed, endpoint loss, asking, waiting and the other rows"
+}
+
 # --- verdict file: absent today, read once it appears ------------------------
 
 test_verdict_rows_ignore_a_missing_malformed_or_stale_verdict() {
@@ -333,6 +432,18 @@ test_the_backlog_row_is_read_when_not_supplied() {
   out=$(cd "$home" && env -u FM_CREW_STATE_ROW_OVERRIDE PATH="$home/fakebin:$PATH" FM_HOME="$home" \
     "$CREW_STATE" "$id" --phase 2>&1)
   assert_contains "$out" "phase: waiting-captain" "a real captain hold reads waiting-captain"
+  (cd "$home" && tasks-axi unhold "$id" --file "$backlog" >/dev/null \
+    && tasks-axi hold "$id" --reason "vendor window" --kind external --until "$(future_date 6)" \
+      --file "$backlog" >/dev/null) || fail "fixture: dated hold failed"
+  out=$(cd "$home" && env -u FM_CREW_STATE_ROW_OVERRIDE PATH="$home/fakebin:$PATH" FM_HOME="$home" \
+    "$CREW_STATE" "$id" --phase 2>&1)
+  assert_contains "$out" "phase: waiting-external · reason: hold-dated" "a real dated hold reads waiting-external"
+  (cd "$home" && tasks-axi unhold "$id" --file "$backlog" >/dev/null \
+    && tasks-axi hold "$id" --reason "vendor window" --kind external --file "$backlog" >/dev/null) \
+    || fail "fixture: undated hold failed"
+  out=$(cd "$home" && env -u FM_CREW_STATE_ROW_OVERRIDE PATH="$home/fakebin:$PATH" FM_HOME="$home" \
+    "$CREW_STATE" "$id" --phase 2>&1)
+  assert_contains "$out" "phase: running · reason: record" "a real undated hold reads running"
   pass "the backlog row is read through tasks-axi when the caller does not supply it"
 }
 
@@ -349,5 +460,7 @@ test_running_when_only_the_record_exists
 test_queued_on_a_capacity_refusal_and_unassigned_otherwise
 test_meta_and_backlog_disagree
 test_a_far_pause_then_death_derives_waiting_firstmate
+test_an_undated_pause_or_undated_hold_falls_through_to_running
+test_reason_tokens_separate_causes_the_phase_merges
 test_verdict_rows_ignore_a_missing_malformed_or_stale_verdict
 test_the_backlog_row_is_read_when_not_supplied
