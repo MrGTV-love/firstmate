@@ -148,7 +148,7 @@ Such a session stands down from these surfaces:
 - The omp watcher extension, except a local secondmate's task-session proof, and the omp turn-end extension's loaded marker, session-start delivery, and live-model record.
 - The OpenCode watcher arm.
 
-The [DSH primary launch boundary](sessionstart-nudge.md#dsh) clears all three variables.
+The [DSH primary launch boundary](sessionstart-nudge.md#dsh) clears every marker and the `FM_SUPERVISOR` opt-in.
 `tests/fm-turnend-non-supervisor.test.sh`, `tests/fm-sessionstart-non-supervisor.test.sh`, `tests/fm-pi-watch-non-supervisor.test.sh`, and `tests/fm-omp-non-supervisor.test.sh` hold the regressions.
 
 ### Supervision need
