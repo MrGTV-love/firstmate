@@ -59,8 +59,9 @@ Definitions:
   holds its upload time; failing both, the jobs API names the failed step.
   Top path: each selector runs once, under xtrace. Its main-shell trace of
   select_changed gives the entries each changed path mapped to and the scripts
-  each family expanded to; a path's count is the union of its entries'
-  scripts. A selector without those statements, or one that refused, leaves
+  each family expanded to, and its moved-case statements the script each
+  added script pulls in; a path's count is the union of its entries'
+  scripts and those they pull in. A selector without those statements, or one that refused, leaves
   the top-path columns blank.
   --jobs: the fm-test-run.sh invocation's --jobs in the log, or the timing
   artifact selection's jobs= field; 1 when absent, as fm-test-run.sh defaults.
@@ -94,7 +95,7 @@ import zipfile
 PER_PAGE = 100
 SELECTOR = "bin/fm-test-run.sh"
 HTTP_WORKERS = 16
-REPLAY_VERSION = 1
+REPLAY_VERSION = 2
 TRACE_PS4 = "+\x1f${BASH_SOURCE##*/}\x1f${LINENO}\x1f "
 GONE = re.compile(r"HTTP (404|410)")
 URL = re.compile(r"https?://\S+")
@@ -419,29 +420,31 @@ def changed_path_arms(text):
 
 
 def select_roles(text):
-    """Line numbers of the select_changed statements whose trace the attribution reads, or None."""
+    """Line numbers of the selector statements whose trace the attribution reads, or None."""
     lines = text.splitlines()
-    try:
-        start = lines.index("select_changed() {")
-    except ValueError:
-        return None
-    wanted = {'[ -n "$path" ] || continue': "path", '[ -n "$entry" ] || continue': "entry",
-              '[ -n "$s" ] || continue': "script"}
+    required = {'[ -n "$path" ] || continue': "path", '[ -n "$entry" ] || continue': "entry",
+                '[ -n "$s" ] || continue': "script"}
+    moved = {'add_script "$1"': "origin", 'add_inherited_script "tests/$moved"': "moved"}
     roles = {}
-    for number in range(start + 1, len(lines)):
-        line = lines[number].strip()
-        if lines[number] == "}":
-            break
-        role = wanted.get(line) or ("member" if "family_for_basename" in line and '= "$f" ]' in line else None)
-        if role and role not in roles.values():
-            roles[number + 1] = role
-    return roles if len(roles) == 4 else None
+    for function, wanted in (("select_changed", required), ("add_script_with_moved_cases", moved)):
+        start = next((i for i, line in enumerate(lines) if line.startswith(f"{function}() {{")), len(lines))
+        for number in range(start + 1, len(lines)):
+            line = lines[number].strip()
+            if lines[number] == "}":
+                break
+            role = wanted.get(line)
+            if function == "select_changed" and "family_for_basename" in line and '= "$f" ]' in line:
+                role = "member"
+            if role and role not in roles.values():
+                roles[number + 1] = role
+    return roles if {*required.values(), "member"} <= set(roles.values()) else None
 
 
 def attribute(trace, roles, worktree):
     """Scripts each changed path selects, read from the selector's own main-shell trace."""
     prefix = TRACE_PS4[:TRACE_PS4.index("$")] + Path(SELECTOR).name + "\x1f"
     entries, members, path, script = {}, collections.defaultdict(set), None, None
+    moved, origin = {}, None
     for line in trace.splitlines():
         if not line.startswith(prefix):
             continue
@@ -462,6 +465,10 @@ def attribute(trace, roles, worktree):
             script = words[2]
         elif role == "member" and len(words) == 5 and words[1] == words[3] and script:
             members[words[3]].add(script)
+        elif role == "origin" and len(words) == 2:
+            origin = words[1]
+        elif role == "moved" and len(words) == 2:
+            moved[origin] = words[1]
     counts = {}
     for changed, items in entries.items():
         chosen = set()
@@ -472,7 +479,7 @@ def attribute(trace, roles, worktree):
                     chosen.add(name)
             elif not entry.startswith("__"):
                 chosen |= members[entry]
-        counts[changed] = len(chosen)
+        counts[changed] = len(chosen | {moved[name] for name in chosen if name in moved})
     return counts
 
 

@@ -70,6 +70,25 @@ families_for_changed_path() {
       ;;
   esac
 }
+add_script() {
+  SCRIPTS+=("$1")
+}
+add_inherited_script() {
+  SCRIPTS+=("$1")
+}
+moved_cases_script() {
+  case "$1" in
+    alpha.test.sh) printf '%s\n' alpha-moved.test.sh ;;
+    gamma.test.sh) printf '%s\n' gamma-moved.test.sh ;;
+  esac
+}
+add_script_with_moved_cases() {  # <path>
+  local moved
+  add_script "$1"
+  moved=$(moved_cases_script "$(basename "$1")")
+  [ -n "$moved" ] && [ -f "tests/$moved" ] || return 0
+  add_inherited_script "tests/$moved"
+}
 select_changed() {
   local base=$1 path entry f s
   while IFS= read -r path; do
@@ -77,7 +96,7 @@ select_changed() {
     while IFS= read -r entry; do
       [ -n "$entry" ] || continue
       case "$entry" in
-        __script__:*) SCRIPTS+=("tests/${entry#__script__:}") ;;
+        __script__:*) add_script_with_moved_cases "tests/${entry#__script__:}" ;;
         __unmapped__:*)
           printf 'fm-test-run: no changed-test mapping for source path: %s\n' "${entry#__unmapped__:}" >&2
           exit 2 ;;
@@ -89,7 +108,7 @@ select_changed() {
     for s in tests/*.test.sh; do
       [ -n "$s" ] || continue
       if [ "$(family_for_basename "$(basename "$s")")" = "$f" ]; then
-        SCRIPTS+=("$s")
+        add_script_with_moved_cases "$s"
       fi
     done
   done
@@ -110,6 +129,8 @@ files = {
     'tests/beta.test.sh': 'bin/alpha.sh bin/beta.sh\n',
     'tests/gamma.test.sh': 'bin/gamma.sh\n',
     'tests/delta.test.sh': 'nothing here\n',
+    'tests/alpha-moved.test.sh': 'moved cases\n',
+    'tests/gamma-moved.test.sh': 'moved cases\n',
 }
 for name, text in files.items():
     (repo / name).parent.mkdir(parents=True, exist_ok=True)
@@ -372,14 +393,14 @@ print('PASS per-script failures: main-push failures and rerun passes aggregate p
 replay = {row['pr']: row for row in table('replay')}
 assert sorted(replay) == ['11', '12', '13'], 'an unmerged PR is not replayed'
 assert (replay['11']['base_sha'], replay['11']['paths'], replay['11']['selected'], replay['11']['top_path'],
-        replay['11']['top_selected'], replay['11']['top_arm']) == (c0, '2', '2', 'bin/alpha.sh', '2', 'bin/alpha.sh'), \
+        replay['11']['top_selected'], replay['11']['top_arm']) == (c0, '2', '3', 'bin/alpha.sh', '3', 'bin/alpha.sh'), \
     replay['11']
 assert (replay['12']['selected'], replay['12']['top_path'], replay['12']['top_selected'], replay['12']['top_arm']) == \
-    ('1', 'bin/gamma.sh', '1', 'bin/*'), replay['12']
+    ('2', 'bin/gamma.sh', '2', 'bin/*'), replay['12']
 assert replay['13']['selected'] == '' and 'VISION.md' in replay['13']['status'], replay['13']
 assert replay['13']['top_path'] == '', 'a refused selection names no top path'
-assert summary['replay_selected_median'] == '1.5', summary
-print('PASS replay: each PR selector runs at its merge base; its trace names the top path and case arm; a refusal is kept')
+assert summary['replay_selected_median'] == '2.5', summary
+print('PASS replay: each PR selector runs at its merge base; its trace names the top path, with moved cases, and case arm; a refusal is kept')
 
 under = {row['script']: row for row in table('under-selection')}
 assert (under['tests/beta.test.sh']['candidates'], under['tests/beta.test.sh']['selected_by'],
