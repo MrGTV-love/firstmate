@@ -112,6 +112,13 @@ test_stop_during_watcher_startup_releases_the_lock() {
   pass "a watcher stopped during startup releases its lock and publishes its downtime"
 }
 
+# A hold keeps the watcher where it stands until the stop's INT, sent to the
+# watcher's process group, ends it, or until this test shell is gone; it never
+# ends on a timer, so a stop that comes late still lands inside the held window.
+# A hold runs in the watcher's group, either as a command the watcher waits for
+# or inside a trap of the watcher's own shell.
+export FM_TEST_HOLD_SHELL=$$
+
 # Holds the watcher in the first mktemp of <pattern> that runs while the
 # watcher's pid is recorded in state/.watch.lock and the steal marker is
 # present (1) or absent (0).
@@ -129,7 +136,8 @@ case "\$*" in
       [ ! -L "\$lock.steal" ] || steal=1
       if [ "\$steal" = $3 ]; then
         : > "\$FM_HOME/reached"
-        exec sleep 300
+        while kill -0 "\$FM_TEST_HOLD_SHELL" 2>/dev/null; do sleep 0.2; done
+        exit 1
       fi
     fi
     ;;
@@ -251,7 +259,8 @@ test_stop_at_the_cleanup_handover_releases_the_lock() {
   local home
   home=$(make_home handover-stop)
   cat > "$home/hold.sh" <<'SH'
-trap 'case "$0:$BASH_COMMAND" in */fm-watch.sh:watcher_stop_signals) : > "$FM_HOME/reached"; sleep 300 ;; esac' DEBUG
+trap 'case "$0:$BASH_COMMAND" in */fm-watch.sh:watcher_stop_signals) : > "$FM_HOME/reached"
+  while kill -0 "$FM_TEST_HOLD_SHELL" 2>/dev/null; do sleep 0.2; done ;; esac' DEBUG
 SH
   BASH_ENV="$home/hold.sh" stop_checkpoint_at "$home" test -e "$home/reached"
   assert_stopped_cleanly "$home/state" "at the cleanup handover"
@@ -274,7 +283,8 @@ test_stop_before_the_recovery_wake_leaves_it_owed() {
     home=$(make_home "owed-recovery-$step")
     printf 'pending:downtime:owed.1.aaa\n' > "$home/state/.watcher-down"
     cat > "$home/hold.sh" <<'SH'
-trap 'case "$0:$BASH_COMMAND" in */fm-watch.sh:"$FM_TEST_HOLD_STEP") : > "$FM_HOME/reached"; sleep 300 ;; esac' DEBUG
+trap 'case "$0:$BASH_COMMAND" in */fm-watch.sh:"$FM_TEST_HOLD_STEP") : > "$FM_HOME/reached"
+  while kill -0 "$FM_TEST_HOLD_SHELL" 2>/dev/null; do sleep 0.2; done ;; esac' DEBUG
 SH
     BASH_ENV="$home/hold.sh" FM_TEST_HOLD_STEP=$step stop_checkpoint_at "$home" held_after_announcing "$home"
     assert_no_path "$home/state/.watch.lock" "a watcher stopped at $step before its recovery wake kept its lock"
