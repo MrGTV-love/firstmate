@@ -1,6 +1,33 @@
-Per-path trace of families_for_changed_path: base 90e00439f vs target 12c0ccc2d
-paths traced:     1635  paths selecting something:     1458  tracked bin/ paths: 558
-unmapped (both): 44/44  invalid-rule (target): 0
-differing lines: 0
-tracked paths in target not traced:        2
-the 2 symlink paths: IDENTICAL
+Old (base 69cd9ae0b) vs new (target dd353fde9) runner: `fm-test-run.sh --list --changed --base HEAD`, one changed path at a time
+compared 2755 {'modify': 1362, 'identical': 2547, 'order-only': 208, 'add': 101, 'delete': 1292}
+refusals old/new by (kind,rc_old,rc_new): {('modify', 2, 2): 28, ('add', 2, 2): 7, ('delete', 127, 127): 1}
+selection-set or exit-code differences: 0
+
+sample rows (kind path: old rc/count -> new rc/count, same set)
+modify bin/fm-afk-launch.sh 0 26 -> 0 26 True
+modify bin/fm-gh-rest.sh 0 8 -> 0 8 True
+modify bin/fm-spawn.sh 0 104 -> 0 104 True
+modify bin/fm-supervision-host.sh 0 69 -> 0 69 True
+modify bin/fm-supervisor-target-lib.sh 0 126 -> 0 126 True
+modify bin/fm-test-run.sh 0 63 -> 0 63 True
+modify bin/fm-tier1-reap.sh 0 1 -> 0 1 True
+modify tests/fm-tier1-reap.test.sh 0 1 -> 0 1 True
+add bin/ten-levels/src/core/zzsynth 0 2 -> 0 2 True
+delete bin/fm-afk-launch.sh 0 26 -> 0 26 True
+delete bin/fm-gh-rest.sh 0 8 -> 0 8 True
+delete bin/fm-spawn.sh 0 104 -> 0 104 True
+delete bin/fm-supervision-host.sh 0 69 -> 0 69 True
+delete bin/fm-supervisor-target-lib.sh 0 126 -> 0 126 True
+delete bin/fm-test-run.sh 127 0 -> 127 0 True
+delete bin/fm-tier1-reap.sh 0 1 -> 0 1 True
+delete tests/fm-tier1-reap.test.sh 0 0 -> 0 0 True
+
+refusals (identical in old and new), first 8:
+modify .agents/skills/firstmate-codexapp/agents/openai.yaml 2 2 fm-test-run: no changed-test mapping for source path: .agents/skills/firstmate-codexapp/agents/openai.yaml
+modify .backpassrc.json 2 2 fm-test-run: no changed-test mapping for source path: .backpassrc.json
+modify .greptile/rules.md 2 2 fm-test-run: no changed-test mapping for source path: .greptile/rules.md
+modify .grok/hooks/fm-primary-sessionstart-nudge.json 2 2 fm-test-run: no changed-test mapping for source path: .grok/hooks/fm-primary-sessionstart-nudge.json
+modify .opencode/plugins/fm-primary-pretool-check.js 2 2 fm-test-run: no changed-test mapping for source path: .opencode/plugins/fm-primary-pretool-check.js
+modify GROK_BOT.md 2 2 fm-test-run: no changed-test mapping for source path: GROK_BOT.md
+modify VISION.md 2 2 fm-test-run: no changed-test mapping for source path: VISION.md
+modify bin/fm-backpass.mjs 2 2 fm-test-run: no changed-test mapping for source path: bin/fm-backpass.mjs

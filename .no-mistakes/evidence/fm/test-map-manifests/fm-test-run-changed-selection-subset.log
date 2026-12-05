@@ -1,0 +1,20 @@
+ok - changed-file selection stays conservative (never silent full suite)
+ok - runner and its documentation surfaces select their curated family, not just their contract owners
+ok - shell line-ending policy selects runner coverage
+ok - a task-copy change selects retained-spawn and secondmate safety; spawn and wake changes keep their own families
+fm-test-run: no tests selected for changes vs HEAD (map is conservative; use --all for the complete suite)
+fm-test-run: no tests selected for changes vs HEAD (map is conservative; use --all for the complete suite)
+ok - changed selection covers dependents, fails closed for live unmapped source, and accepts retired unconsumed source
+ok - wake classifier changes select both consuming suites without broadening coverage
+ok - both supervision groups retain family coverage and direct/transitive changed selection
+ok - both triage groups retain watcher coverage and direct/transitive changed selection
+ok - a path named only by a sourced or nested helper selects every suite that sources it
+ok - every captain-hold group is independently selectable and the shared helper selects all of them
+ok - fleet snapshot selects its exact ledger consumers without widening snapshot siblings
+ok - watch JavaScript helpers select runnable consumers and the loader regression is gated
+ok - spawn changes select picker coverage without broadening sibling commands
+ok - all status, identity, and UTC owner-only changes select consuming families and exact additional consumers
+ok - a bin reference selects the referencing scripts, and consumers still select their curated families
+ok - a changed shared test fixture selects its readers while an unread tests/ path still refuses
+ok - changed omp captures select their exact consumers without admitting unrelated fixtures
+exit=0

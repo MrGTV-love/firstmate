@@ -1,0 +1,51 @@
+== absent test selects nothing: row bin/fm-adv-probe.sh\\t__script__:fm-nope.test.sh
+fm-test-run: no tests selected for changes vs 6d777038420daf75080c0063dfde0425bd47f9c3 (map is conservative; use --all for the complete suite)
+  [exit=0]
+-- --check-coverage on that row:
+fm-test-run: coverage guard: invalid path rule in ROOT/tests/manifests/families/standalone.paths: bin/fm-adv-probe.sh	__script__:fm-nope.test.sh
+  [exit=1]
+== unknown family: row bin/fm-adv-probe.sh\\tstandalon
+fm-test-run: invalid path rule in ROOT/tests/manifests/families/standalone.paths: bin/fm-adv-probe.sh	standalon
+fm-test-run: invalid path rule matched source path: bin/fm-adv-probe.sh
+  [exit=2]
+== absent non-test target: row bin/fm-adv-probe.sh\\t__script__:missing-helper.sh
+fm-test-run: invalid path rule in ROOT/tests/manifests/families/standalone.paths: bin/fm-adv-probe.sh	__script__:missing-helper.sh
+fm-test-run: invalid path rule matched source path: bin/fm-adv-probe.sh
+  [exit=2]
+== existing non-test target: row bin/fm-adv-probe.sh\\t__script__:lib.sh
+fm-test-run: invalid path rule in ROOT/tests/manifests/families/standalone.paths: bin/fm-adv-probe.sh	__script__:lib.sh
+fm-test-run: invalid path rule matched source path: bin/fm-adv-probe.sh
+  [exit=2]
+== nested/traversal absent target: row bin/fm-adv-probe.sh\\t__script__:../nope.test.sh
+fm-test-run: invalid path rule in ROOT/tests/manifests/families/standalone.paths: bin/fm-adv-probe.sh	__script__:../nope.test.sh
+fm-test-run: invalid path rule matched source path: bin/fm-adv-probe.sh
+  [exit=2]
+== extra tab: row bin/fm-adv-probe.sh\\t__script__:fm-nope.test.sh\\textra.test.sh
+fm-test-run: invalid path rule in ROOT/tests/manifests/families/standalone.paths: bin/fm-adv-probe.sh	__script__:fm-nope.test.sh	extra.test.sh
+fm-test-run: invalid path rule matched source path: bin/fm-adv-probe.sh
+  [exit=2]
+== empty target: row bin/fm-adv-probe.sh\\t
+fm-test-run: invalid path rule in ROOT/tests/manifests/families/standalone.paths: bin/fm-adv-probe.sh	
+fm-test-run: invalid path rule matched source path: bin/fm-adv-probe.sh
+  [exit=2]
+== no tab: row bin/fm-adv-probe.sh
+fm-test-run: invalid path rule in ROOT/tests/manifests/families/standalone.paths: bin/fm-adv-probe.sh
+fm-test-run: invalid path rule matched source path: bin/fm-adv-probe.sh
+  [exit=2]
+== empty script name: row bin/fm-adv-probe.sh\\t__script__:
+fm-test-run: invalid path rule in ROOT/tests/manifests/families/standalone.paths: bin/fm-adv-probe.sh	__script__:
+fm-test-run: invalid path rule matched source path: bin/fm-adv-probe.sh
+  [exit=2]
+== new valid row selects its test: row bin/fm-adv-probe.sh\\t__script__:fm-brief.test.sh
+tests/fm-brief.test.sh
+  [exit=0]
+== delete the row's test and edit its source together (new runner)
+fm-test-run: no tests selected for changes vs 6cc73339843ea3c9909d208aeb4d9256a69e538b (map is conservative; use --all for the complete suite)
+  [exit=0]
+== ci pr-plan: commit adds one .paths row
+tests/fm-test-manifests.test.sh
+tests/fm-ci-workflow.test.sh
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=138468 reason=changed-gate
+== ci pr-plan: commit edits bin/fm-test-run.sh
+selected:       63
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=63 modeled_lane_ms=0 reason=core-infra:bin/fm-test-run.sh
