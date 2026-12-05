@@ -244,8 +244,7 @@ SH
   # Now Stage 2 must see the inbox message and keep the open shell pane!
   (
     PATH="$J_TMUX_SHIM:$PATH"
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     fm_janitor_close_pane_safe "$home" "$home/state" "$home/data" t-ord-b
     [ "$FM_JANITOR_ACTION_CLASS" = janitor-keep ]
   ) || fail "(d) Stage 2 must keep steered pane open"
@@ -412,8 +411,7 @@ test_stage2_close_pane_split_and_relaunch() {
   printf 'task=s2-grok\ngen=-\nspawn_gen=sg-g\nwindow=fmses:fm-s2-grok\nstage=exited\nts=%s\n' "$OLD" > "$home/state/s2-grok.janitor-exit"
   (
     PATH="$J_TMUX_SHIM:$PATH"
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     fm_janitor_classify "$home" "$home/state" "$home/data" s2-grok close-pane
     [ "$JANITOR_CLASS" = janitor-keep ] && case "$JANITOR_REASON" in *"busy grok-regex"*) true ;; *) false ;; esac
   ) || fail "(f) semantic busy grok-regex must keep close-pane open"
@@ -453,8 +451,7 @@ test_nm_sqlite_gateclone_and_markers() {
 
   # Absent DB -> idle (eligible).
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
   ) || fail "absent DB must treat branch as idle"
 
@@ -470,8 +467,7 @@ test_nm_sqlite_gateclone_and_markers() {
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-2" "b-nm" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/r/pull/1" \
     $'[{"step":"test","status":"completed"},{"step":"ci","status":"running","last_activity":"CI checks passed\\nCI checks running"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || fail "(b) stale green followed by running marker must be active"
 
@@ -480,8 +476,7 @@ test_nm_sqlite_gateclone_and_markers() {
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-3" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" \
     '[{"step":"test","status":"completed"},{"step":"ci","status":"running","last_activity":"no CI checks reported - still monitoring"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || fail "(c) ci_ready_no_ci=1 with running ci step must be active"
 
@@ -490,8 +485,7 @@ test_nm_sqlite_gateclone_and_markers() {
   j_seed_nm_sqlite "$db" "/other/repo" "/other/wt" "b-nm" "running" "NULL" 0 "" "NULL" "" \
     '[{"step":"ci","status":"running","last_activity":"CI checks running"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
   ) || fail "(d) another repo same branch must be idle"
 
@@ -500,8 +494,7 @@ test_nm_sqlite_gateclone_and_markers() {
   j_seed_nm_sqlite "$db" "$proj" "$wt" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" '[{"step":"test","status":"completed"}]'
   j_seed_nm_sqlite "$db" "$proj" "$wt" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" '[{"step":"test","status":"completed"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || fail "(e) competing two live runs must be active"
 
@@ -510,24 +503,21 @@ test_nm_sqlite_gateclone_and_markers() {
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f" "b-nm" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/r/pull/1" \
     '[{"step":"lint","status":"completed"},{"step":"ci","status":"completed"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
   ) || fail "(f1) held green completed ci step must be idle"
   rm -f "$db"
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f1r" "b-nm" "running" "2026-12-01T00:00:00Z" 0 "" "NULL" "https://github.com/acme/r/pull/1" \
     '[{"step":"lint","status":"completed"},{"step":"ci","status":"running","last_activity":"CI checks passed"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || fail "(f1r) a running ci step with green-looking markers must fail closed"
   rm -f "$db"
   j_seed_nm_sqlite "$db" "$proj" "$nm_dir/worktrees/gate-f2" "b-nm" "running" "2026-12-01T00:00:00Z" 1 "" "NULL" "https://github.com/acme/r/pull/1" \
     '[{"step":"lint","status":"completed"}]'
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"; [ $? -eq 1 ]
   ) || fail "(f2) clean ci_ready_no_ci=1 must be idle"
 
@@ -538,8 +528,7 @@ test_nm_sqlite_gateclone_and_markers() {
   python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("UPDATE runs SET ci_ready_no_ci = ?", ("bogus",)); c.commit()' "$db"
   rc=0
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || rc=$?
   expect_code 2 "$rc" "(f3) interpreter error must fail closed (rc=2)"
@@ -550,8 +539,7 @@ test_nm_sqlite_gateclone_and_markers() {
     '[{"step":"lint","status":"completed"}]'
   rc=0
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || rc=$?
   expect_code 2 "$rc" "(f4) worktree owner without matching repo must fail closed (rc=2)"
@@ -562,8 +550,7 @@ test_nm_sqlite_gateclone_and_markers() {
   j_seed_nm_sqlite "$odd_home/.no-mistakes/state.sqlite" "$proj" "$nm_dir/worktrees/gate-f5" "b-nm" "running" "NULL" 0 "" "NULL" "" '[{"step":"ci","status":"running"}]'
   rc=0
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     NM_HOME="$odd_home/.no-mistakes" HOME="$odd_home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || rc=$?
   expect_code 0 "$rc" "(f5) NM_HOME with # and ? must read the real database (active run)"
@@ -574,8 +561,7 @@ test_nm_sqlite_gateclone_and_markers() {
   printf 'not sqlite\n' > "$db"
   rc=0
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || rc=$?
   expect_code 2 "$rc" "(g) corrupt DB must fail closed (rc=2)"
@@ -583,8 +569,7 @@ test_nm_sqlite_gateclone_and_markers() {
   ln -s "$nm_dir/nowhere.sqlite" "$db"
   rc=0
   (
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     HOME="$home" fm_janitor_nm_branch_active "$wt" b-nm "$proj"
   ) || rc=$?
   expect_code 2 "$rc" "(g) symlinked DB must fail closed (rc=2)"
@@ -825,8 +810,7 @@ SH
   chmod +x "$lab/herdr-bin/herdr"
   (
     PATH="$J_TMUX_SHIM:$lab/herdr-bin:$PATH"
-    # shellcheck source=bin/fm-idle-reap-lib.sh
-    . "$ROOT/bin/fm-idle-reap-lib.sh"
+    j_source_idle_reap_lib
     FM_IDLE_REAP_MERGE_PRUNE=0 fm_idle_reap_classify "$home" "$home/state" "$home/data" sem-busy
     [ "$IDLE_REAP_CLASS" = active ] || exit 1
     FM_IDLE_REAP_MERGE_PRUNE=1 fm_idle_reap_classify "$home" "$home/state" "$home/data" sem-busy
@@ -938,8 +922,7 @@ test_scan_budget_lock_backoff_and_moving_inputs() {
   local je_tmp="$mv_home/state/t-mv.janitor-exit"
   printf 'extra_rec=ignored\nts=%s\nwindow=fmses:fm-t-mv\nstage=exited\nspawn_gen=sg-t-mv\ngen=g1.1.1\ntask=t-mv\n' "$OLD" > "$je_tmp"
   (
-    # shellcheck source=bin/fm-session-janitor-lib.sh
-    . "$ROOT/bin/fm-session-janitor-lib.sh"
+    j_source_janitor_lib
     fm_janitor_read_exit_record "$je_tmp"
     [ "$FM_JANITOR_REC_TASK" = t-mv ] && [ "$FM_JANITOR_REC_GEN" = g1.1.1 ] \
       && [ "$FM_JANITOR_REC_SPAWN_GEN" = sg-t-mv ] && [ "$FM_JANITOR_REC_STAGE" = exited ]
