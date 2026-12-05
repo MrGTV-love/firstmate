@@ -14,8 +14,10 @@
 #     bin/fm-claude-fast-lock-lib.sh decides it under the bin/fm-session-lock-lib.sh
 #     policy (and that library itself when the fast one is unreadable): the recorded pid is a harness
 #     ancestor, or a live lock was recorded under this same trusted Claude
-#     session id (which is what keeps a background session arming after its
-#     transient helper chain is recycled).
+#     session id (which is what keeps a supervising background session arming
+#     after its transient helper chain is recycled; a Claude Code background job
+#     without the FM_SUPERVISOR=1 opt-in stands down before this check, see
+#     fm_is_non_supervisor_session).
 #     When an existing numeric owner fails the shared harness-liveness predicate,
 #     the hook delegates guarded recovery to bin/fm-lock.sh and then re-verifies
 #     ownership. A live owner, missing lock, malformed lock, or unresolved

@@ -199,7 +199,8 @@ That verdict accepts either of two cases:
 - A recorded pid inside the current harness ancestry.
 - A live lock recorded under this same trusted Claude session id.
 
-With that verdict, a background session keeps arming after its transient helper chain is recycled.
+With that verdict, a supervising Claude background session keeps arming after its transient helper chain is recycled.
+A Claude Code background job without the `FM_SUPERVISOR=1` opt-in [stands down](turnend-guard.md#non-supervisor-sessions) before this check (`fm_is_non_supervisor_session`).
 [`turnend-guard.md`](turnend-guard.md#guard-predicates) owns the Claude guard's behavior when that live owner is genuinely another session.
 The stale-owner claim occurs only after the existing AFK and supervision-need gates pass.
 

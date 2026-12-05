@@ -284,6 +284,10 @@ fm_session_pid_identity() {  # <value>
 # the recycling, so it is accepted as a second ownership signal - but only from
 # an environment proven to belong to the current Claude run.
 #
+# For a Claude Code background job this matters only when it supervises through
+# the FM_SUPERVISOR=1 opt-in; without it the job stands down before taking or
+# checking the lock (fm_is_non_supervisor_session in bin/fm-hook-host-lib.sh).
+#
 # Trust gate: CLAUDE_PID must be a Claude-shaped member of this process's
 # contiguous harness ancestry. An id merely retained in a helper environment
 # fails that membership and is ignored: a hand-started Pi or codex primary under

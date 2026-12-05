@@ -185,7 +185,8 @@ The current session owns the lock when either of these holds:
 - The recorded pid is a member of the current session's contiguous harness ancestry.
 - The trusted Claude session id recorded beside the lock in `state/.lock-session` matches this hook's own environment while the recorded pid is still a live harness.
 
-That second signal keeps a background Claude session owning its own lock after the transient helper chain between its hooks and its recorded owner is recycled.
+That second signal keeps a supervising Claude background session owning its own lock after the transient helper chain between its hooks and its recorded owner is recycled.
+A Claude Code background job supervises only when it opts in with `FM_SUPERVISOR=1`; otherwise it [stands down](#non-supervisor-sessions) before this check (`fm_is_non_supervisor_session`).
 The library's header owns the trust gate (`CLAUDE_PID` must be a Claude-shaped member of the current run).
 `bin/fm-lock.sh` owns the sidecar and the line-1 anchor it records for such a session.
 A lock tagged with a native DSH Web session id never takes either path alone: it requires both the recorded server ancestry and that exact tagged id, as the library header records.
