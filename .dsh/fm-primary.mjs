@@ -21,9 +21,15 @@ const environment = (home, agent) => {
     FM_STATE_OVERRIDE: join(home, 'state'), FM_CONFIG_OVERRIDE: join(home, 'config'),
     FM_DATA_OVERRIDE: join(home, 'data'), FM_PROJECTS_OVERRIDE: join(home, 'projects')};
   // The legacy launcher owns its process. A Web host owns many sessions.
-  if (!agent) Object.assign(process.env, paths);
+  if (!agent) {
+    delete process.env.FM_NON_SUPERVISOR;
+    delete process.env.CLAUDE_BG_SESSION_CREDENTIAL;
+    delete process.env.FM_SUPERVISOR;
+    Object.assign(process.env, paths);
+  }
   const env = {...process.env, ...paths};
-  for (const key of ['DSH_PROFILE', 'DSH_SESSION_ID', 'DSH_SHELL']) delete env[key];
+  for (const key of ['DSH_PROFILE', 'DSH_SESSION_ID', 'DSH_SHELL',
+    'FM_NON_SUPERVISOR', 'CLAUDE_BG_SESSION_CREDENTIAL', 'FM_SUPERVISOR']) delete env[key];
   if (agent) {
     for (const key of ['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_CODE_SESSION_ID', 'PI_CODING_AGENT',
       'GROK_AGENT', 'FM_PI_HARNESS', 'FM_OMP_HARNESS', 'GEMINI_CLI', 'CURSOR_AGENT', 'CURSOR_INVOKED_AS', 'HERDR_ENV']) delete env[key];
