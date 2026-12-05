@@ -248,6 +248,10 @@
 #      reading that row could not be bound to, so a single line never labels one
 #      run's outcome with another run's identity, and never asserts a second,
 #      earlier run the unbindable row does not prove.
+#      With the read cache on (bin/fm-nm-read-cache-lib.sh), its database check
+#      proving the attributed run is still the branch's newest terminal run
+#      stands in for the ledger read, because that is the newest row's whole
+#      answer; a disabled cache or an unreadable database reads the ledger.
 #   3. Reconcile the status log through fm-classify-lib.sh's status_current_line:
 #      open decisions survive unrelated events and continuation prose cannot
 #      hide a declaration. Ship/scout terminal declarations supersede stale log
@@ -1596,33 +1600,58 @@ if [ "$HAVE_RUN" = 1 ]; then
   fi
 
   TERMINAL_PR=""
+  # With the read cache on, its database check (fm_nmc_fin_valid in
+  # bin/fm-nm-read-cache-lib.sh) can prove this run is still the newest run for
+  # the branch and still terminal. That is the whole answer the newest ledger
+  # row would give, so the listing is not read: a finished run stays a cached
+  # read. Any doubt, a disabled cache, or an unreadable database reads the
+  # ledger below.
+  TERMINAL_RUN_IS_NEWEST=0
+  case "$RUN_STATE:$ATTRIBUTED_LEDGER_STATUS" in
+    done:completed|done:failed|done:cancelled|failed:completed|failed:failed|failed:cancelled)
+      if [ "$RUN_SOURCE" = full ] && [ -n "$RUN_ID" ] && [ "$FM_NMC_ENABLED" = 1 ] \
+        && [ "$(strip_quotes "$(nm_field branch)")" = "$CREW_BRANCH" ] \
+        && fm_nmc_fin_valid "$RUN_ID"; then
+        TERMINAL_RUN_IS_NEWEST=1
+      fi
+      ;;
+  esac
   case "$RUN_STATE" in
     done|failed)
-      runs_list_once
-      NEWEST_ROW=$(fm_nm_runs_newest_for_branch "$CREW_BRANCH" "$RUNS_LIST")
-      NEWEST_STATUS=${NEWEST_ROW%%|*}
-      NEWEST_REST=${NEWEST_ROW#*|}
-      NEWEST_SHA=${NEWEST_REST%%|*}
-      NEWEST_PR=${NEWEST_REST#*|}
-      NEWEST_ROW_AGREES=0
-      LEDGER_STATUS=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$RUNS_LIST")
-      if [ "$RUN_SOURCE" = full ] && [ -n "$RUN_ID" ] \
-        && [ "$(strip_quotes "$(nm_field branch)")" = "$CREW_BRANCH" ] \
-        && [ "$NEWEST_STATUS" = "$ATTRIBUTED_LEDGER_STATUS" ] \
-        && [ "$NEWEST_PR" = "$RUN_PR" ]; then
-        if [ -n "$NEWEST_SHA" ] && [ -n "$RUN_HEAD" ]; then
-          case "$RUN_HEAD" in
-            "$NEWEST_SHA"*) NEWEST_ROW_AGREES=1 ;;
-            *) case "$NEWEST_SHA" in "$RUN_HEAD"*) NEWEST_ROW_AGREES=1 ;; esac ;;
-          esac
-        fi
-      fi
-      if [ "$RUN_SOURCE" = coarse ]; then
-        case "$LEDGER_STATUS" in
-          completed|failed|cancelled) TERMINAL_PR=$NEWEST_PR ;;
-        esac
-      elif [ "$NEWEST_ROW_AGREES" = 1 ] || [ -z "$NEWEST_STATUS" ]; then
+      if [ "$TERMINAL_RUN_IS_NEWEST" = 1 ]; then
+        NEWEST_STATUS=$ATTRIBUTED_LEDGER_STATUS
+        NEWEST_SHA=$RUN_HEAD
+        NEWEST_PR=$RUN_PR
+        NEWEST_ROW_AGREES=1
+        LEDGER_STATUS=$ATTRIBUTED_LEDGER_STATUS
         TERMINAL_PR=$RUN_PR
+      else
+        runs_list_once
+        NEWEST_ROW=$(fm_nm_runs_newest_for_branch "$CREW_BRANCH" "$RUNS_LIST")
+        NEWEST_STATUS=${NEWEST_ROW%%|*}
+        NEWEST_REST=${NEWEST_ROW#*|}
+        NEWEST_SHA=${NEWEST_REST%%|*}
+        NEWEST_PR=${NEWEST_REST#*|}
+        NEWEST_ROW_AGREES=0
+        LEDGER_STATUS=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$RUNS_LIST")
+        if [ "$RUN_SOURCE" = full ] && [ -n "$RUN_ID" ] \
+          && [ "$(strip_quotes "$(nm_field branch)")" = "$CREW_BRANCH" ] \
+          && [ "$NEWEST_STATUS" = "$ATTRIBUTED_LEDGER_STATUS" ] \
+          && [ "$NEWEST_PR" = "$RUN_PR" ]; then
+          if [ -n "$NEWEST_SHA" ] && [ -n "$RUN_HEAD" ]; then
+            case "$RUN_HEAD" in
+              "$NEWEST_SHA"*) NEWEST_ROW_AGREES=1 ;;
+              *) case "$NEWEST_SHA" in "$RUN_HEAD"*) NEWEST_ROW_AGREES=1 ;; esac ;;
+            esac
+          fi
+        fi
+        if [ "$RUN_SOURCE" = coarse ]; then
+          case "$LEDGER_STATUS" in
+            completed|failed|cancelled) TERMINAL_PR=$NEWEST_PR ;;
+          esac
+        elif [ "$NEWEST_ROW_AGREES" = 1 ] || [ -z "$NEWEST_STATUS" ]; then
+          TERMINAL_PR=$RUN_PR
+        fi
       fi
       ;;
   esac

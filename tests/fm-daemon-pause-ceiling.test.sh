@@ -390,10 +390,7 @@ test_housekeeping_overdue_pause_preserves_prior_actionable_event() {
 }
 
 
-if [ -n "${FM_TEST_ONLY:-}" ]; then
-  "$FM_TEST_ONLY"
-  exit 0
-fi
+fm_test_only
 
 test_housekeeping_overdue_pause_opens_one_decision_in_away_mode
 test_housekeeping_pause_ceiling_absent_keeps_the_pause_recheck
