@@ -57,17 +57,17 @@ LockFree == producer = "idle"
 
 ---------------------------------------------------------------------------
 (* Producer: fm_wake_append, bin/fm-wake-lib.sh under the queue lock.    *)
-(* Read the counter (an unreadable one fails the append and changes      *)
-(* nothing), write seq+1 to a temp file and mv it over the counter, then  *)
-(* append the row with >>.                                                *)
+(* Read the counter (an unreadable or non-numeric one fails the append   *)
+(* and changes nothing), raise it to the highest queued seq, write seq+1  *)
+(* to a temp file and mv it over the counter, then append the row with >>.*)
 
 \* The rename replaces the counter in one step: a crash leaves the old or
 \* the new value, never an empty file.
 AppendBegin ==
     /\ LockFree
     /\ NextId <= MaxAppends
-    /\ pendingSeq' = seqFile + 1
-    /\ seqFile' = seqFile + 1
+    /\ pendingSeq' = Max({seqFile} \cup Seqs(queue)) + 1
+    /\ seqFile' = pendingSeq'
     /\ producer' = "renamed"
     /\ UNCHANGED <<queue, mainClaim, main, cutoff, ackRows, appended,
                    presented, consumed, crashes>>
@@ -81,7 +81,7 @@ AppendFinish ==
     /\ UNCHANGED <<seqFile, pendingSeq, mainClaim, main, cutoff, ackRows,
                    presented, consumed, crashes>>
 
-\* The appending process dies (kill, OOM, power loss) after the rename.
+\* The appending process dies (kill, OOM) after the rename.
 \* Its lock is reclaimed as a dead owner's (fm_lock_try_acquire), the seq
 \* is skipped, and this wake never reached the queue.
 AppendCrash ==
@@ -91,6 +91,18 @@ AppendCrash ==
     /\ producer' = "idle"
     /\ UNCHANGED <<seqFile, queue, pendingSeq, mainClaim, main, cutoff, ackRows,
                    appended, presented, consumed>>
+
+\* Power is lost at any point.  The counter was never synced, so it may come
+\* back older than the queued rows; main's in-flight drain or ack dies too.
+PowerLoss ==
+    /\ crashes < MaxCrashes
+    /\ crashes' = crashes + 1
+    /\ seqFile' \in 0..seqFile
+    /\ producer' = "idle"
+    /\ main' = "idle"
+    /\ cutoff' = 0
+    /\ ackRows' = {}
+    /\ UNCHANGED <<queue, mainClaim, pendingSeq, appended, presented, consumed>>
 
 ---------------------------------------------------------------------------
 (* Main: bin/fm-wake-drain.sh.                                             *)
@@ -138,7 +150,7 @@ AckConsume ==
                    crashes>>
 
 Next ==
-    \/ AppendBegin \/ AppendFinish \/ AppendCrash
+    \/ AppendBegin \/ AppendFinish \/ AppendCrash \/ PowerLoss
     \/ Drain \/ AckFix \/ AckConsume
 
 Fairness ==

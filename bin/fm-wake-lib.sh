@@ -2894,13 +2894,22 @@ _fm_wake_append_row_locked() {
   if [ "$status" -eq 0 ]; then
     seq=0
     if [ -e "$seq_file" ] || [ -L "$seq_file" ]; then
-      seq=$(cat "$seq_file" 2>/dev/null) || status=1
+      seq=$(cat "$seq_file" 2>/dev/null) || seq=
+      case "$seq" in
+        ''|*[!0-9]*)
+          printf 'fm_wake_append: wake counter %s is unreadable or not a number; write the highest wake seq ever issued to it\n' "$seq_file" >&2
+          status=1
+          ;;
+      esac
     fi
   fi
+  if [ "$status" -eq 0 ] && [ -s "$FM_WAKE_QUEUE" ]; then
+    seq=$(LC_ALL=C awk -F '\t' -v seq="$seq" '
+      $2 ~ /^[0-9]+$/ && $2 + 0 > seq + 0 { seq = $2 }
+      END { print seq + 0 }
+    ' "$FM_WAKE_QUEUE") || status=1
+  fi
   if [ "$status" -eq 0 ]; then
-    case "$seq" in
-      ''|*[!0-9]*) seq=0 ;;
-    esac
     seq=$((seq + 1))
     seq_tmp=$(mktemp "${seq_file}.tmp.XXXXXX" 2>/dev/null) || status=1
   fi

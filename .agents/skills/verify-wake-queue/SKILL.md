@@ -10,7 +10,7 @@ metadata:
 # Verify the wake queue
 
 The wake queue is how a stuck worker reaches firstmate: the watcher appends a `stale:` or `signal:` row, main drains it, handles it, and acknowledges it.
-This skill checks one promise about that path with the TLC model checker, over every interleaving of appends, drains, acknowledgements, and producer crashes within the bounds below.
+This skill checks one promise about that path with the TLC model checker, over every interleaving of appends, drains, acknowledgements, producer crashes, and power losses within the bounds below.
 
 - **Property (safety, `NoUnseenConsumption`):** a row leaves `state/.wake-queue` only after main was shown it.
 - **Property (liveness, `EveryWakeConsumed`):** every row that reaches the queue is eventually consumed.
@@ -27,14 +27,16 @@ This model first found a real defect, now fixed: `fm_wake_append` rewrote the co
 5. Main runs the printed `--ack-through 1`; the acknowledgement removes every row at or below the cutoff, so both rows go.
 6. The second wake was never shown to main.
 
-The code now writes the counter to a temp file and `mv`s it over `.wake-queue.seq`, and an existing counter it cannot read fails the append instead of restarting at 0.
+The code now writes the counter to a temp file and `mv`s it over `.wake-queue.seq`, and an existing counter that is unreadable or not a number fails the append instead of restarting at 0.
+Nothing is synced to disk, so after a power loss a queued row can outlive its counter update; the append therefore numbers above both the counter and every queued row.
 Never reintroduce a write or read path that can make the counter go backwards.
 
 ## What the model covers
 
 | Model action | Code | Commit last confirmed |
 | --- | --- | --- |
-| `AppendBegin`, `AppendFinish`, `AppendCrash` | `bin/fm-wake-lib.sh` `fm_wake_append`, the counter read, temp-file write and `mv`, and row append (`:2891-2915`) | `7f9b183b4` |
+| `AppendBegin`, `AppendFinish`, `AppendCrash` | `bin/fm-wake-lib.sh` `fm_wake_append`, the counter read, queued-seq floor, temp-file write and `mv`, and row append (`:2891-2923`) | `7f9b183b4` |
+| `PowerLoss` | no code: the counter and queue writes are unsynced | `7f9b183b4` |
 | `Drain` | `bin/fm-wake-drain.sh` `main_claim_candidate_locked` (`:217`) with no cutoff, the actor view and print (`:1300-1333`), `ACK_THROUGH` (`:1326`) | `7f9b183b4` |
 | `AckFix` | `bin/fm-wake-drain.sh` first ack lock hold: `PRESENTED_MAX`, claim candidate with cutoff, `ACK_ROWS_TMP`, claim commit (`:1058-1092`) | `7f9b183b4` |
 | `AckConsume` | `bin/fm-wake-drain.sh` second ack lock hold: queue rewrite keeping rows not in `ACK_ROWS_TMP`, claim release (`:1140-1187`) | `7f9b183b4` |
@@ -48,10 +50,10 @@ Each model action is one hold of `.wake-queue.lock` or one unlocked step, as in 
 
 ## Scope and bounds
 
-- Bounds: 3 appends and 1 producer crash; the same result holds at 5 appends with 3 crashes.
+- Bounds: 3 appends and 1 producer crash or power loss; the same result holds at 5 appends with 3.
 - Actor: main only.
   Branch grants (`.branch-eligible-rows`) are left out; main consuming a row a stale grant reserved is documented design (`docs/watcher-continuity.md`), not modelled here.
-- Left out: the recovery marker and its generation, spills, check-event dedupe, inbox-note gate refusals, status presentation, teardown pruning, torn `>>` lines, and a main session dying between drain and ack.
+- Left out: the recovery marker and its generation, spills, check-event dedupe, inbox-note gate refusals, status presentation, teardown pruning, torn `>>` lines, queue rows lost to a power loss, an acknowledgement cutoff reused after a power loss, and a main session dying between drain and ack.
 - Rows that `fm_wake_print_deduped` folds into a later row of the same kind and key count as shown.
 - A pass covers this model at these bounds, not the shell scripts themselves.
 
