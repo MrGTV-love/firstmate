@@ -102,6 +102,8 @@ fi
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
+# shellcheck source=bin/fm-supervision-liveness-lib.sh
+. "$SCRIPT_DIR/fm-supervision-liveness-lib.sh"
 GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
@@ -386,10 +388,12 @@ while [ "$attempt" -lt "$ARM_ATTEMPTS" ]; do
   fi
 
   # A non-actionable close is benign when another verified watcher already owns
-  # this home and is still beating inside the shared grace window. The strict
-  # watcher predicate owns that check (fm_watcher_healthy, bin/fm-wake-lib.sh);
-  # the park's own ownership and loop bounds stay here.
-  if fm_watcher_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"; then
+  # this home and is still beating inside the shared grace window. The shared
+  # verdict owns that check (bin/fm-supervision-liveness-lib.sh). Away mode
+  # exited above, so a live verdict here is a watcher, or an idle home the need
+  # check below ends quietly; the park's own ownership and loop bounds stay here.
+  fm_supervision_liveness "$STATE" "$GRACE" "$WATCH" "$FM_HOME"
+  if [ "$FM_SUP_LIVE" = live ]; then
     HEALTHY=1
     break
   fi
