@@ -22,7 +22,6 @@ The machine-readable deterministic wake trigger companion compiled by `bin/fm-sk
 - `quota-array-dispatch` - load before choosing among a matched crew-dispatch profile array from current quota-axi default TOON.
 - `harness-adapters` - load before spawning or recovering a crewmate or secondmate, handling a trust dialog, sending a harness-specific skill invocation, interrupting or exiting an agent, resuming an exited agent, or verifying a new harness adapter.
 - `firstmate-orca` - load before switching to Orca, spawning or supervising Orca-backed work, smoke-testing Orca backend behavior, debugging Orca task state, or reconciling Orca-backed task metadata.
-- `verify-wake-queue` - load before changing how `fm_wake_append` numbers or writes wake rows, or how `bin/fm-wake-drain.sh` claims, presents, cuts off, or consumes them, and when a wake seems to have vanished without being shown.
 - `verify-task-lifecycle` - load before changing how a task's phase is derived, how the open-loops clock pings or hails the captain, how a captain answer resets a task, or how a grading verdict moves a task, and when an assigned task went silent or never reached the captain.
 - `project-management` - load before adding, creating, removing, or initializing a project.
   Cloning or registering a project is add intake and uses the same trigger.

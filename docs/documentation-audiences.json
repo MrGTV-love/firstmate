@@ -153,10 +153,6 @@
       "audience": "maintainer-verification"
     },
     {
-      "path": ".agents/skills/verify-wake-queue/SKILL.md",
-      "audience": "maintainer-verification"
-    },
-    {
       "path": ".agents/skills/worker-steering/SKILL.md",
       "audience": "agent-runtime"
     },
