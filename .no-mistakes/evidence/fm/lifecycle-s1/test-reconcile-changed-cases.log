@@ -1,0 +1,3 @@
+ok - legacy identities, metadata, bindings, and old keyed-answer digests keep working
+ok - the chat channel feeds the same keyed-answer intake a captured review does
+ok - captain-hold lifecycle leaves no runner or watchdog processes

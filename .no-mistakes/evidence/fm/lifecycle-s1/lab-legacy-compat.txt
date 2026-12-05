@@ -1,0 +1,124 @@
+## A. in-flight state filed by the BASE shim, finished by HEAD fm-captain-hold.sh
+$ env FM_ROOT_OVERRIDE= <base>/bin/fm-decision-hold.sh hold legacy-review pick-one --title Pick one --reason captain choice pending --repo sample --boundary owner-rule-change --if-no Keep it
+legacy-review-decision-pick-one
+[exit 0]
+$ bin/fm-captain-hold.sh verify legacy-review
+verified: legacy-review captain-call inventory
+[exit 0]
+$ bin/fm-tasks-axi.sh show legacy-work
+task:
+  id: legacy-work
+  title: Apply the choice
+  state: queued
+  blocked: yes
+  blocked_by: legacy-review-decision-pick-one
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: sample
+  priority: "-"
+  created: 2026-12-05
+  closed: "-"
+  deps: "blocked-by:legacy-review-decision-pick-one"
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi unblock legacy-work --by <other>` to clear a blocker
+  - Run `tasks-axi start legacy-work` to move it to in flight
+[exit 0]
+$ bin/fm-captain-hold.sh answer legacy-review-decision-pick-one --decision-file data/route.txt
+unblocked: legacy-work no longer waits on legacy-review-decision-pick-one; no stored blocked-by edge remains
+answered: legacy-review-decision-pick-one
+[exit 0]
+$ bin/fm-captain-hold.sh verify legacy-review
+verified: legacy-review captain-call inventory
+[exit 0]
+$ bin/fm-tasks-axi.sh show legacy-work
+task:
+  id: legacy-work
+  title: Apply the choice
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: sample
+  priority: "-"
+  created: 2026-12-05
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+[exit 0]
+## B. record written by the removed command is still read as the captain's answer
+$ bin/fm-captain-hold.sh verify legacy-review
+verified: legacy-review captain-call inventory
+[exit 0]
+-- control: same closed row with the record marker altered must be refused
+$ bin/fm-tasks-axi.sh update legacy-review-decision-old --body-file data/bad-body.txt --archive-body
+ok: updated legacy-review-decision-old (body, archive)
+task:
+  id: legacy-review-decision-old
+  title: Old choice
+  state: done
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: captain
+  repo: sample
+  priority: "-"
+  created: "-"
+  closed: 2026-12-05
+  deps: none
+  links: none
+  body: "Resolution recorded by not-a-record.\nDecision digest: 5b107fdc7ac14c33e76edd5c184d15ce12c7cfec80ff1814c7eaff3b27b34ea9\nRouted identities: legacy-work\nResolution mode: routed\n\nCaptain decision:\nUse the old route.\n\nRouted work:\n- legacy-work\n"
+help[1]:
+  - Run `tasks-axi show legacy-review-decision-old --full` to see the result
+[exit 0]
+$ bin/fm-captain-hold.sh verify legacy-review
+fm-captain-hold: captain-held task legacy-review-decision-old is neither held for the captain nor closed with a recorded captain answer
+[exit 1]
+## C. completion gate command the cmux live test now calls
+$ bin/fm-captain-hold.sh complete probe-task --none
+complete: probe-task captain-call inventory reviewed
+[exit 0]
+$ bin/fm-captain-hold.sh verify probe-task
+verified: probe-task captain-call inventory
+[exit 0]
+## D. secondmate home: a hold without --owner is still refused
+$ env FM_HOME=mate bin/fm-captain-hold.sh hold mate-origin-decision-pick --title Pick --reason pick pending --repo sample --boundary owner-rule-change --if-no Keep it
+fm-captain-hold: --owner is required in a secondmate home and must be captain, because hold files only calls that need the captain's own words (got: <none>); a call the main firstmate owns is never held: route it to Main as a needs-decision status line and keep working where you can
+[exit 1]
+$ env FM_HOME=mate bin/fm-captain-hold.sh hold mate-origin-decision-parent --title Pick --reason pick pending --repo sample --boundary owner-rule-change --if-no Keep it --owner parent
+fm-captain-hold: --owner is required in a secondmate home and must be captain, because hold files only calls that need the captain's own words (got: parent); a call the main firstmate owns is never held: route it to Main as a needs-decision status line and keep working where you can
+[exit 1]
+$ cat mate/data/backlog.md
+## In flight
+
+## Queued
+
+## Done
+[exit 0]
+$ env FM_HOME=mate bin/fm-captain-hold.sh hold mate-origin-decision-pick --title Pick --reason pick pending --repo sample --boundary owner-rule-change --if-no Keep it --owner captain
+actionable: task mate-origin-decision-pick is held for the captain in this home but that did not reach the parent channel (rc=3)
+mate-origin-decision-pick
+[exit 0]
+$ cat mate/data/backlog.md
+## In flight
+
+## Queued
+- [ ] mate-origin-decision-pick - Pick (repo: sample) (kind: captain) (since 2026-12-05) (hold: fm-hold-v1:cGljayBwZW5kaW5n) (hold-kind: captain)
+  Captain hold set: 2026-12-05T20:17:34Z
+  Decision owner: captain
+  Captain hold boundary: owner-rule-change
+  Captain hold if-no: "Keep it"
+## Done
+[exit 0]
