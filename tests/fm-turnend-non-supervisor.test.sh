@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Behavior tests for non-supervisor session isolation across Stop/TurnEnd hooks:
 # bin/fm-turnend-guard.sh, bin/fm-claude-stop-autoarm.sh, and bin/fm-turnend-guard-cursor.sh
-# (CLAUDE_BG_SESSION_CREDENTIAL, FM_NON_SUPERVISOR=1, and FM_SUPERVISOR=1 override).
+# (CLAUDE_JOB_DIR, CLAUDE_BG_SESSION_CREDENTIAL, FM_NON_SUPERVISOR=1, and FM_SUPERVISOR=1 override).
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -236,9 +236,72 @@ test_non_supervisor_child_of_the_primary_takes_no_supervision_surface() {
   pass "non-supervisor sessions take no mirror, hold, or session-lock surface from the primary"
 }
 
+test_claude_job_dir_background_job_stands_down_on_claude_stop_unless_supervisor() {
+  local dir log out rc expected_owner actual_owner
+
+  # A current Claude Code background job carries only CLAUDE_JOB_DIR, so the
+  # Claude Stop path must stand down: no block, no lock reclaim, no arm.
+  dir=$(make_primary_fixture "$TMP_ROOT/job-dir-guard")
+  log="$dir/events.jsonl"
+  write_stub_watch_arm "$dir"
+  printf '9999999\n' > "$dir/state/.lock"
+  rc=0
+  out=$(printf '{"stop_hook_active":false,"session_id":"job-1","last_assistant_message":"Completed check."}' \
+    | env CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" CLAUDECODE=1 \
+      FM_HOME="$dir" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 FM_GUARD_EVENT_LOG="$log" \
+      bash "$dir/bin/fm-turnend-guard.sh" --claude 2>&1) || rc=$?
+  expect_code 0 "$rc" "--claude turnend guard must exit 0 for a CLAUDE_JOB_DIR background job: $out"
+  [ -z "$out" ] || fail "CLAUDE_JOB_DIR turnend stand-down must be silent, got: $out"
+  assert_equals "9999999" "$(cat "$dir/state/.lock")" "CLAUDE_JOB_DIR turnend guard must leave stale .lock untouched"
+  assert_absent "$dir/state/arm-ran" "CLAUDE_JOB_DIR turnend guard must not arm supervision"
+  assert_absent "$log" "CLAUDE_JOB_DIR stand-down must not append guard telemetry"
+
+  rc=0
+  # shellcheck disable=SC2016 # Expand inside FAKE_CLAUDE child process.
+  out=$(printf '%s\n' '{"session_id":"job-2","stop_hook_active":false}' \
+    | env CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" \
+      FM_HOME="$dir" "$FAKE_CLAUDE" -c '"$1/bin/fm-claude-stop-autoarm.sh"; rc=$?; :; exit "$rc"' _ "$dir" 2>&1) || rc=$?
+  expect_code 0 "$rc" "fm-claude-stop-autoarm.sh must exit 0 for a CLAUDE_JOB_DIR background job: $out"
+  [ -z "$out" ] || fail "CLAUDE_JOB_DIR Stop auto-arm stand-down must be silent, got: $out"
+  assert_equals "9999999" "$(cat "$dir/state/.lock")" "CLAUDE_JOB_DIR Stop auto-arm must leave stale .lock untouched"
+  assert_absent "$dir/state/arm-ran" "CLAUDE_JOB_DIR Stop auto-arm must not arm supervision"
+  assert_absent "$dir/state/.claude-autoarm-epoch" "CLAUDE_JOB_DIR Stop auto-arm must not write autoarm epoch"
+
+  # FM_SUPERVISOR=1 still opts the same background job into supervision.
+  dir=$(make_primary_fixture "$TMP_ROOT/job-dir-supervisor")
+  log="$dir/events.jsonl"
+  rc=0
+  out=$(printf '{"stop_hook_active":false,"session_id":"job-sup","last_assistant_message":"Completed check."}' \
+    | env FM_SUPERVISOR=1 CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" CLAUDECODE=1 \
+      FM_HOME="$dir" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 FM_GUARD_EVENT_LOG="$log" \
+      bash "$dir/bin/fm-turnend-guard.sh" --claude 2>&1) || rc=$?
+  expect_code 2 "$rc" "FM_SUPERVISOR=1 must override CLAUDE_JOB_DIR and block an unsupervised stop"
+  assert_contains "$out" "TURN WOULD END BLIND - SUPERVISION IS OFF" "FM_SUPERVISOR=1 with CLAUDE_JOB_DIR block banner missing"
+
+  write_stub_watch_arm "$dir"
+  printf '9999999\n' > "$dir/state/.lock"
+  rc=0
+  # shellcheck disable=SC2016 # Expand inside FAKE_CLAUDE child process; trailing : prevents bash -c tail-exec replacing claude argv[0].
+  out=$(printf '%s\n' '{"session_id":"job-sup-autoarm","stop_hook_active":false}' \
+    | env FM_SUPERVISOR=1 CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" \
+      FM_HOME="$dir" "$FAKE_CLAUDE" -c '
+        printf "%s\n" "$$" > "$FM_HOME/state/expected-owner"
+        "$FM_HOME/bin/fm-claude-stop-autoarm.sh"
+        rc=$?; :; exit "$rc"
+      ' 2>&1) || rc=$?
+  expect_code 2 "$rc" "FM_SUPERVISOR=1 must override CLAUDE_JOB_DIR in fm-claude-stop-autoarm.sh and rewake: $out"
+  expected_owner=$(cat "$dir/state/expected-owner")
+  actual_owner=$(cat "$dir/state/.lock")
+  assert_equals "$expected_owner" "$actual_owner" "FM_SUPERVISOR=1 with CLAUDE_JOB_DIR must reclaim stale .lock"
+  assert_present "$dir/state/arm-ran" "FM_SUPERVISOR=1 with CLAUDE_JOB_DIR must arm supervision"
+
+  pass "Claude Stop path: a CLAUDE_JOB_DIR background job stands down while FM_SUPERVISOR=1 still supervises"
+}
+
 fm_test_run_cases \
   test_non_supervisor_child_of_the_primary_takes_no_supervision_surface \
   test_non_supervisor_sessions_stand_down_in_turnend_guard \
   test_normal_and_supervisor_override_still_block_unsupervised_stop \
   test_claude_stop_autoarm_and_cursor_stop_preserve_stale_lock_for_non_supervisors \
+  test_claude_job_dir_background_job_stands_down_on_claude_stop_unless_supervisor \
   -- "$@"
