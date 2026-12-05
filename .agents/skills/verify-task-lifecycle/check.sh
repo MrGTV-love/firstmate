@@ -26,6 +26,8 @@ if [ -z "$java_bin" ]; then
   done
 fi
 jar=${FM_TLA2TOOLS_JAR:-"/Applications/TLA+ Toolbox.app/Contents/Eclipse/tla2tools.jar"}
+case $java_bin in /*|"") ;; */*) java_bin=$PWD/$java_bin ;; esac
+case $jar in /*) ;; *) jar=$PWD/$jar ;; esac
 
 if [ -z "$java_bin" ] || ! "$java_bin" -version >/dev/null 2>&1; then
   echo "check.sh: no Java runtime; run 'brew install openjdk' or set FM_TLA_JAVA" >&2
@@ -40,9 +42,11 @@ meta=$(mktemp -d "${TMPDIR:-/tmp}/fm-tlc.XXXXXX")
 trap 'rm -rf "$meta"' EXIT
 cd "$here"
 
-# tlc CONFIG OUTPUT: run TLC on the model; its status is the function's.
+# tlc CONFIG OUTPUT [WORKERS]: run TLC on the model; its status is the
+# function's.  A run whose path is printed uses one worker, so the path is
+# breadth-first and the shortest.
 tlc() {
-  "$java_bin" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -deadlock -workers auto \
+  "$java_bin" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -deadlock -workers "${3:-auto}" \
     -metadir "$(mktemp -d "$meta/run.XXXXXX")" -config "$1" TaskLifecycle.tla >"$2" 2>&1
 }
 
@@ -56,6 +60,17 @@ path() {
 check() {
   local cfg=$1 all=$meta/all out=$meta/out first=0 status=0 rc prop name invariants
   : >"$meta/violated"
+  if ! awk '
+    { sub(/\\\*.*/, "") }
+    /^[[:space:]]*$/ { next }
+    after && !/^[[:space:]]*(SPECIFICATION|INIT|NEXT|CONSTANTS?|INVARIANTS?|PROPERTY|CONSTRAINTS?|ACTION_CONSTRAINTS?|SYMMETRY|VIEW|CHECK_DEADLOCK|POSTCONDITION|ALIAS)([[:space:]]|$)/ { bad = 1 }
+    { after = 0 }
+    /PROPERT/ { after = 1; if (!/^[[:space:]]*PROPERTY[[:space:]]+[A-Za-z0-9_]+[[:space:]]*$/) bad = 1 }
+    END { exit bad }
+  ' "$cfg"; then
+    echo "check.sh: $cfg: cannot isolate properties; write each as 'PROPERTY Name' on its own line" >&2
+    return 2
+  fi
   tlc "$cfg" "$all" || first=$?
   if [ "$first" -eq 0 ]; then
     echo "$cfg: every property holds over $(sed -n 's/^[0-9]* states generated, \([0-9]*\) distinct states found.*/\1/p' "$all") distinct states"
@@ -66,13 +81,13 @@ check() {
     echo "check.sh: TLC failed on $cfg with status $first" >&2
     return "$first"
   fi
-  invariants=$(sed -n 's/^INVARIANTS*[[:space:]]\{1,\}//p' "$cfg" | tr '\n' ' ')
-  sed -n 's/^PROPERTY[[:space:]]\{1,\}\([A-Za-z0-9_]*\).*/\1/p' "$cfg" >"$meta/props"
+  invariants=$(sed -n 's/^[[:space:]]*INVARIANTS*[[:space:]]\{1,\}//p' "$cfg" | tr '\n' ' ')
+  sed -n 's/^[[:space:]]*PROPERTY[[:space:]]\{1,\}\([A-Za-z0-9_]*\).*/\1/p' "$cfg" >"$meta/props"
   while read -r prop <&3; do
-    grep -v '^PROPERTY' "$cfg" >"$meta/one.cfg"
+    grep -Ev '^[[:space:]]*PROPERTY' "$cfg" >"$meta/one.cfg"
     printf 'PROPERTY %s\n' "$prop" >>"$meta/one.cfg"
     rc=0
-    tlc "$meta/one.cfg" "$out" || rc=$?
+    tlc "$meta/one.cfg" "$out" 1 || rc=$?
     if [ "$rc" -eq 0 ]; then
       continue
     fi
@@ -96,10 +111,11 @@ check() {
   done 3<"$meta/props"
   if [ "$status" -eq 0 ]; then
     # No PROPERTY line failed alone, so an INVARIANT did: TLC names it.
-    echo "$cfg: violated (TLC status $first)"
-    path "$all"
-    sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated\.$/\1/p' "$all" >>"$meta/violated"
-    status=$first
+    status=0
+    tlc "$cfg" "$out" 1 || status=$?
+    echo "$cfg: violated (TLC status $status)"
+    path "$out"
+    sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated\.$/\1/p' "$out" >>"$meta/violated"
   fi
   return "$status"
 }

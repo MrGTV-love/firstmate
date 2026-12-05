@@ -103,7 +103,7 @@ A config path is relative to this folder.
 Exit 0 means every property holds.
 On a violation, `check.sh` reruns TLC once per property, because TLC names a violated invariant but not a violated temporal property; it prints each violated property with TLC's path to it and exits 12 for safety or 13 for liveness.
 `--all` exits 0 only when the target passes and every variant violates exactly its `Violates:` properties.
-On 2026-12-04, with TLC 2.19 and OpenJDK 27, the target run took about 6 seconds and `--all` about a minute.
+On 2026-12-04, with TLC 2.19 and OpenJDK 27, the target run took about 6 seconds; on 2026-12-05, with single-worker reruns, `--all` took about two minutes.
 A safety violation's path is the shortest one; a liveness violation's path is a lasso whose prefix may wander and differ between runs, so read the cycle at its end.
 It needs a Java runtime (`brew install openjdk`) and TLC 2.19 from the TLA+ Toolbox (`brew install --cask tla+-toolbox`); `FM_TLA_JAVA` and `FM_TLA2TOOLS_JAR` override the paths.
 
