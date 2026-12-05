@@ -162,7 +162,7 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
 }
 
 run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <command...>
-  local seconds=$1 signal=$2 kill_after=$3 follow_up=$4 cleanup_lock_bound tool
+  local seconds=$1 signal=$2 kill_after=$3 follow_up=$4 cleanup_lock_bound tool pin
   shift 4
   cleanup_lock_bound=${FM_WATCHER_CLEANUP_LOCK_BOUND:-2}
   case "$cleanup_lock_bound" in
@@ -192,11 +192,23 @@ run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <comm
     return
   fi
   # The fallback bounds only by deadline and kill-after and does not track the
-  # calling shell. It cannot follow an INT with the native TERM a lost INT trap
-  # needs, so it stops with that TERM in its place; the watcher's native TERM
-  # always runs its EXIT cleanup (watcher_stop_signals in bin/fm-watch.sh).
+  # calling shell. It stops with TERM where the Perl bound stops with INT, so no
+  # follow-up is needed: the watcher's native TERM runs its EXIT cleanup
+  # (watcher_stop_signals in bin/fm-watch.sh). An INT stop is not usable here
+  # anyway: uutils timeout 0.10.0, the Ubuntu 26.04 default, KILLs its command at
+  # the deadline when it stops with INT and has a kill-after (measured
+  # 2026-12-05). A tool sends its stop signal to its command and again to its
+  # process group, though, and a second TERM that lands once bash has begun
+  # handling the first kills it before its cleanup can ignore it. So the tool
+  # runs the command under a pin: a shell that catches the stop signal and runs
+  # the command as its child in the same group, so only the group's copy reaches
+  # the command, while the group KILL still does and the pin exits with the
+  # command's status. The trailing exit keeps bash from exec'ing the command in
+  # the pin's place.
   [ "$signal" != INT ] || signal=TERM
-  "$tool" --signal="$signal" --kill-after="${kill_after}s" "$seconds" "$@"
+  # shellcheck disable=SC2016 # the pin's script expands in the pin's shell
+  pin='trap : "$1"; shift; "$@"; exit $?'
+  "$tool" --signal="$signal" --kill-after="${kill_after}s" "$seconds" "$BASH" -c "$pin" fm-checkpoint-pin "$signal" "$@"
 }
 
 positive_or() {  # <value> <default>
