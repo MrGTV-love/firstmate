@@ -62,14 +62,8 @@ test_branch_prompt_is_byte_stable_and_above_cache_floor() {
   # moment or the command, so the stale wake ended in the recovery playbook's
   # "nothing to recover".
   case "$out_a" in
-    *"A worker whose pull request has landed is finished, not stuck"*"\`check: merge landed:\` wake names exactly that moment"*"\`bin/fm-teardown.sh <task>\` with no flags"*"never forced, worked around, or repaired by hand"*) ;;
-    *) fail "branch prompt lost the landed-work cleanup rule" ;;
-  esac
-  # A taskless landing (bin/fm-pr-merge.sh) has no task to close: claiming a
-  # lease and running teardown on its wake only produces a refusal to report.
-  case "$out_a" in
-    *"\`check: merge landed:\` wake that ends in the \`taskless\` tag (an authority tag such as \`away\` may precede it) names no task"*"claim no lease, run no teardown"*"report the merged URL as a routine outcome"*) ;;
-    *) fail "branch prompt lost the taskless merge-landed exception" ;;
+    *"A worker whose pull request has landed is finished, not stuck"*"\`check: merge landed:\` wake names exactly that moment"*"\`bin/fm-teardown.sh <task>\` with no flags"*"never forced, worked around, or repaired by hand"*"\`check: merge landed:\` wake that ends in the \`taskless\` tag (an authority tag such as \`away\` may precede it) names no task"*"claim no lease, run no teardown"*"report the merged URL as a routine outcome"*) ;;
+    *) fail "branch prompt lost the landed-work cleanup rule or its taskless no-task exception" ;;
   esac
   case "$out_a" in
     *"A second mate's status log is a relay channel for its child work"*"retiring a second mate is MAIN's alone"*"Report a second mate's signal wake from the status lines that wake newly presents"*"A second mate's stale wake is a liveness event: report it even when it presents no new status lines."*) ;;

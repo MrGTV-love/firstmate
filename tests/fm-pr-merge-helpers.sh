@@ -1314,6 +1314,31 @@ auto_event_file() {  # <case_dir>: the review-lane events the helper printed, as
 }
 auto_notes() { auto_count "$2" "$(auto_event_file "$1")"; }
 
+# Main's own home configuration, not a task record.
+landing_home_config() {
+  mkdir -p "$1/data" "$1/state" "$1/config"
+  fm_test_tasks_toml "$1/.tasks.toml"
+  printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$1/data/backlog.md"
+  if [ -n "${2:-}" ]; then
+    printf 'maintainer %s\n' "$2" > "$1/config/firstmate-role"
+  fi
+}
+
+# Main's own landing-record task for a PR. Args: main id
+main_landing_task() {
+  fm_write_meta "$1/state/$2.meta" "window=fm-$2" "worktree=$1" "project=$1" 'kind=ship' \
+    'model=gpt-5.1-codex' 'branch=fm/fixture' 'mode=no-mistakes'
+}
+
+landing_waiter_visible() {
+  local file
+  for file in "$1"/.lock-monitor.wait.*; do
+    [ -f "$file" ] || continue
+    grep -qF "$1/.firstmate-landing.lock" "$file" && return 0
+  done
+  return 1
+}
+
 # Run one group's registered selection in the order the group registered it.
 # Each group assigns pr_merge_test_cases before calling this; tests/lib.sh's
 # fm_test_run_cases owns the selection and refuses an unknown name.
