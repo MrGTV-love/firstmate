@@ -228,13 +228,51 @@ fm_path_age() {
 # given, so a caller with no independent notion of the poll cadence still
 # derives the same default fm-watch.sh itself would use.
 # docs/turnend-guard.md "Guard grace and the poll cadence" is the single owner
-# of the rationale; every FM_GUARD_GRACE default should derive from this.
+# of the rationale. Every FM_GUARD_GRACE default derives from this, spelled
+# ${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}; bin/fm-lint.sh rejects a numeric
+# grace default anywhere else in core bin/.
 fm_poll_derived_grace() {
   local poll=${1:-${FM_POLL:-15}} margin=60 derived
   case "$poll" in ''|*[!0-9]*) poll=15 ;; esac
   derived=$((poll + margin))
   [ "$derived" -ge 300 ] || derived=300
   printf '%s\n' "$derived"
+}
+
+# fm_watcher_stale_grace [poll-seconds]
+# How long a live watcher holder's beacon stays fresh before it reads as a slow
+# cycle: FM_WATCHER_STALE_GRACE, else FM_GUARD_GRACE, else fm_poll_derived_grace.
+# bin/fm-watch.sh's pre-claim check, bin/fm-watch-arm.sh and
+# fm_watcher_stall_bound all read this one value, so the arm and the watcher it
+# may start agree on "already running".
+fm_watcher_stale_grace() {
+  printf '%s\n' "${FM_WATCHER_STALE_GRACE:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace "${1:-}")}}"
+}
+
+# The watcher beacon (state/.last-watcher-beat) is touched by bin/fm-watch.sh
+# every cycle. These two functions are the only readers of its age: every
+# liveness decision compares through fm_watcher_beacon_fresh and every message
+# prints fm_watcher_beacon_age. bin/fm-lint.sh rejects a beacon-age read
+# anywhere else in core bin/.
+#
+# fm_watcher_beacon_fresh <state> [grace]
+# True when the beacon exists and is younger than grace (default FM_GUARD_GRACE,
+# else fm_poll_derived_grace).
+fm_watcher_beacon_fresh() {
+  local grace=${2:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}} age
+  age=$(fm_path_age "$1/.last-watcher-beat")
+  [ "$age" -lt "$grace" ]
+}
+
+# fm_watcher_beacon_age <state>
+# Print the beacon's age in whole seconds. Prints nothing and fails when the
+# beacon is absent or its mtime cannot be read.
+fm_watcher_beacon_age() {
+  local m now
+  m=$(fm_path_mtime "$1/.last-watcher-beat") || return 1
+  [ -n "$m" ] || return 1
+  fm_epoch_seconds_to now
+  printf '%s\n' "$((now - m))"
 }
 
 # fm_watch_poll_seconds [home] [config-dir]
@@ -279,15 +317,14 @@ fm_watch_poll_seconds() {
 
 # fm_watcher_stall_bound [poll-seconds]
 # The no-progress interval for a live watcher holder: FM_WATCHER_STALL_BOUND,
-# defaulting to 3x the watcher's stale grace (FM_WATCHER_STALE_GRACE, else
-# FM_GUARD_GRACE, else fm_poll_derived_grace). Beacon age alone never ends a
+# defaulting to 3x fm_watcher_stale_grace. Beacon age alone never ends a
 # live, identity-matched holder; only when fm_progress_check (fm-timeout-lib.sh)
 # proves its process tree and beacon made no progress for this interval does
 # bin/fm-watch.sh evict that holder and bin/fm-watch-arm.sh stop following it,
 # so both read this one definition.
 fm_watcher_stall_bound() {
-  local poll=${1:-${FM_POLL:-15}} grace
-  grace=${FM_WATCHER_STALE_GRACE:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace "$poll")}}
+  local grace
+  grace=$(fm_watcher_stale_grace "${1:-}")
   printf '%s\n' "${FM_WATCHER_STALL_BOUND:-$((grace * 3))}"
 }
 
@@ -323,17 +360,15 @@ fm_watcher_lock_matches_pid() {
 FM_WATCHER_HEALTHY_PID=
 FM_WATCHER_HEALTHY_IDENTITY=
 fm_watcher_healthy() {
-  local state=$1 watch_path=$2 grace=${3:-${FM_GUARD_GRACE:-300}} home=${4:-$FM_HOME} lockdir beat pid identity age
+  local state=$1 watch_path=$2 grace=${3:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}} home=${4:-$FM_HOME} lockdir pid identity
   FM_WATCHER_HEALTHY_PID=
   FM_WATCHER_HEALTHY_IDENTITY=
   lockdir="$state/.watch.lock"
-  beat="$state/.last-watcher-beat"
   pid=$(cat "$lockdir/pid" 2>/dev/null || true)
   fm_pid_alive "$pid" || return 1
   fm_watcher_lock_matches_pid "$state" "$watch_path" "$pid" "$home" || return 1
   identity=$FM_WATCHER_MATCHED_IDENTITY
-  age=$(fm_path_age "$beat")
-  [ "$age" -lt "$grace" ] || return 1
+  fm_watcher_beacon_fresh "$state" "$grace" || return 1
   # shellcheck disable=SC2034 # Read by callers after fm_watcher_healthy returns.
   FM_WATCHER_HEALTHY_PID=$pid
   # shellcheck disable=SC2034 # Read by callers after fm_watcher_healthy returns.
@@ -345,11 +380,9 @@ fm_watcher_healthy() {
 # identity-matched watcher PROCESS holds this home's lock with a fresh beacon. The
 # arm layer (bin/fm-watch-arm.sh, bin/fm-claude-stop-autoarm.sh) needs exactly
 # that - it decides whether to start, attach to, or replace a real watcher
-# process, so a leftover beacon must never satisfy it. bin/fm-turnend-guard.sh
-# and the mid-turn pull warning (bin/fm-guard.sh) also keep this strict check
-# through fm_supervision_liveness in bin/fm-supervision-liveness-lib.sh; the
-# model-aware fm_watcher_supervision_verdict below serves only inbox readiness
-# and the watchdog.
+# process, so a leftover beacon must never satisfy it. It is also the watcher
+# row of the owner table in bin/fm-supervision-liveness-lib.sh, whose
+# fm_supervision_liveness verdict every guard and consumer reads.
 
 # fm_supervision_model
 # Print the supervision model of this home's PRIMARY harness:
@@ -530,68 +563,6 @@ fm_afk_mode() {
     quiet) printf '%s\n' quiet ;;
     *) printf '%s\n' away ;;
   esac
-}
-
-# fm_watcher_supervision_verdict <state> <watch-path> [grace] [home] [root]
-# Model-aware health verdict for inbox consumer readiness and the watchdog,
-# NOT the warning, arm layer or turn-end guard. Sets:
-#   FM_WATCHER_VERDICT_OK      true when supervision is healthy for this model
-#   FM_WATCHER_VERDICT_REASON  when not ok, the true failing condition:
-#                              no-watcher   - a live watcher process is the real
-#                                             signal for this model but none holds
-#                                             the lock (the beacon is still fresh)
-#                              stale-beacon - the beacon is stale beyond grace or
-#                                             absent (a genuine supervision lapse)
-# autoarm: accept a fresh beacon or the generation-bound mid-turn proof in
-# fm_autoarm_midturn_healthy; the warning and turn-end guards stay PID-strict.
-# extension: a live identity-matched watcher is the ordinary healthy state, but a
-# genuinely unheld lock is also healthy while the beacon is fresh AND a live Pi
-# session provably owns continuity (fm_extension_owns_supervision: the Pi or the
-# omp extension pair, whichever the lock-owning session recorded) - that is the
-# extension's own tear-down-and-respawn hand-off, which it retries and escalates
-# itself. A lock with any recorded pid remains down if the strict health check fails.
-# Without ownership proof an unheld lock is down exactly as before, so an unloaded,
-# version-drifted, or exited Pi session still alarms immediately, and a cycle the
-# extension never restores still alarms once the beacon passes grace.
-# persistent: require a live identity-matched watcher with a fresh beacon
-# (fm_watcher_healthy); a fresh leftover beacon with no live watcher is still down.
-# shellcheck disable=SC2034 # Read by callers after the function returns.
-FM_WATCHER_VERDICT_OK=false
-# shellcheck disable=SC2034 # Read by callers after the function returns.
-FM_WATCHER_VERDICT_REASON=stale-beacon
-fm_watcher_supervision_verdict() {
-  local state=$1 watch=$2 grace=${3:-${FM_GUARD_GRACE:-300}} home=${4:-$FM_HOME}
-  local root=${5:-$FM_ROOT}
-  local beat age fresh=false model
-  FM_WATCHER_VERDICT_OK=false
-  FM_WATCHER_VERDICT_REASON=stale-beacon
-  beat="$state/.last-watcher-beat"
-  age=$(fm_path_age "$beat")
-  case "$age" in
-    ''|*[!0-9]*) ;;
-    *) [ "$age" -lt "$grace" ] && fresh=true ;;
-  esac
-  model=$(fm_supervision_model)
-  if [ "$model" = autoarm ]; then
-    if [ "$fresh" = true ] || fm_autoarm_midturn_healthy "$state" "$grace"; then
-      FM_WATCHER_VERDICT_OK=true
-    fi
-    return 0
-  fi
-  if fm_watcher_healthy "$state" "$watch" "$grace" "$home"; then
-    # shellcheck disable=SC2034 # Read by callers after the function returns.
-    FM_WATCHER_VERDICT_OK=true
-  elif [ "$fresh" = true ]; then
-    if [ "$model" = extension ] && fm_watcher_lock_unheld "$state" \
-      && fm_extension_owns_supervision "$state" "$root"; then
-      # shellcheck disable=SC2034 # Read by callers after the function returns.
-      FM_WATCHER_VERDICT_OK=true
-    else
-      # shellcheck disable=SC2034 # Read by callers after the function returns.
-      FM_WATCHER_VERDICT_REASON=no-watcher
-    fi
-  fi
-  return 0
 }
 
 # Diagnostic receipts are home-local, not another locking protocol. A receipt
@@ -2443,10 +2414,10 @@ fm_autoarm_ledger_read() {  # <state-dir>
 # build's entry gets its deference from its held role-carrying lock through
 # the legacy shim, and anything else must not defer.
 fm_autoarm_claim_open() {  # <state-dir> [grace]
-  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} epoch current
+  local state=$1 grace=${2:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}} epoch current
   epoch="$state/.claude-autoarm-epoch"
   case "$grace" in
-    ''|*[!0-9]*|0) grace=300 ;;
+    ''|*[!0-9]*|0) grace=$(fm_poll_derived_grace) ;;
   esac
   fm_autoarm_ledger_read "$state" || return 1
   [ "$FM_AUTOARM_OUTCOME" = arming ] || return 1
@@ -2456,7 +2427,7 @@ fm_autoarm_claim_open() {  # <state-dir> [grace]
   [ -n "$current" ] || return 1
   [ "$current" = "$FM_AUTOARM_IDENTITY" ] || return 1
   if [ "$(fm_path_age "$epoch")" -ge "$grace" ] \
-    && [ "$(fm_path_age "$state/.last-watcher-beat")" -ge "$grace" ]; then
+    && ! fm_watcher_beacon_fresh "$state" "$grace"; then
     return 1
   fi
   return 0
@@ -2505,7 +2476,7 @@ fm_autoarm_midturn_healthy() {  # <state-dir> [grace]
 # expires, the micro-mutex is contended, the mandatory identity cannot be
 # computed, or the write failed.
 fm_autoarm_claim_next() {  # <state-dir> [grace]
-  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} lock epoch pid gen identity tmp queue_lock
+  local state=$1 grace=${2:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}} lock epoch pid gen identity tmp queue_lock
   lock="$state/.claude-autoarm.lock"
   epoch="$state/.claude-autoarm-epoch"
   queue_lock="$state/.wake-queue.lock"
@@ -2644,11 +2615,11 @@ fm_autoarm_reset_owned() {  # <state-dir> <gen>
 #      and the watcher beacon are older than the guard grace (the same stuck
 #      proof as fm_autoarm_claim_open).
 fm_autoarm_claim_abandoned() {  # <state-dir> [grace]
-  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} epoch lock role pid owner outcome recorded current
+  local state=$1 grace=${2:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}} epoch lock role pid owner outcome recorded current
   lock="$state/.claude-autoarm.lock"
   epoch="$state/.claude-autoarm-epoch"
   case "$grace" in
-    ''|*[!0-9]*|0) grace=300 ;;
+    ''|*[!0-9]*|0) grace=$(fm_poll_derived_grace) ;;
   esac
   [ -e "$lock" ] || [ -L "$lock" ] || return 1
   role=$(fm_lock_role "$lock")
@@ -2669,7 +2640,7 @@ fm_autoarm_claim_abandoned() {  # <state-dir> [grace]
     '') return 1 ;;
     arming)
       [ "$(fm_path_age "$epoch")" -ge "$grace" ] || return 1
-      [ "$(fm_path_age "$state/.last-watcher-beat")" -ge "$grace" ] || return 1
+      ! fm_watcher_beacon_fresh "$state" "$grace" || return 1
       return 0
       ;;
   esac
@@ -2695,7 +2666,7 @@ fm_autoarm_claim_abandoned() {  # <state-dir> [grace]
 # TERM and the ledger graft below, keeping the documented bounded
 # upgrade-window residual instead of the deadlock.
 fm_autoarm_release_abandoned() {  # <state-dir> [grace]
-  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} lock steal epoch lock_pid recorded current owner line1 tmp i
+  local state=$1 grace=${2:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}} lock steal epoch lock_pid recorded current owner line1 tmp i
   lock="$state/.claude-autoarm.lock"
   steal="$lock.steal"
   epoch="$state/.claude-autoarm-epoch"

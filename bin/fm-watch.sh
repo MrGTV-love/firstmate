@@ -353,7 +353,10 @@ POLL=${FM_POLL:-$(fm_watch_poll_seconds "$FM_HOME" "$CONFIG")}
 # and while it actively waits on a deadline-bounded check. No independent timer
 # can keep a blocked or stopped poll loop looking healthy. The terminal wait
 # can still age the beacon by POLL; fm_poll_derived_grace owns its allowance.
-WATCHER_STALE_GRACE=${FM_WATCHER_STALE_GRACE:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace "$POLL")}}
+# fm_watcher_stale_grace (bin/fm-wake-lib.sh) is the holder grace this watcher's
+# pre-claim check and bin/fm-watch-arm.sh both read, so they agree on "already
+# running".
+WATCHER_STALE_GRACE=$(fm_watcher_stale_grace "$POLL")
 # The no-progress interval that must be proven before a live, identity-matched
 # holder with an old beacon is evicted (evict_stalled_holder below): an old
 # beacon alone is a slow cycle, not a stall. fm_watcher_stall_bound
@@ -3302,8 +3305,8 @@ BEAT="$STATE/.last-watcher-beat"
 while ! fm_lock_try_acquire "$WATCH_LOCK"; do
   if [ -n "${FM_LOCK_HELD_PID:-}" ]; then
     if [ -e "$BEAT" ]; then
-      beat_age=$(fm_path_age "$BEAT")
-      if [ "$beat_age" -ge "$WATCHER_STALE_GRACE" ]; then
+      if ! fm_watcher_beacon_fresh "$STATE" "$WATCHER_STALE_GRACE"; then
+        beat_age=$(fm_watcher_beacon_age "$STATE") || beat_age=999999
         # One eviction per arm: the retry re-reads the lock and beacon, so a
         # holder that exited leaves a dead-pid lock the normal reclaim takes,
         # and a rival arm that won first reads as a fresh running watcher.

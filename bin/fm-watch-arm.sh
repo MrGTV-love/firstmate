@@ -22,8 +22,9 @@
 #
 # This script forks the watcher as a tracked child, then VERIFIES the outcome
 # before it settles in. It confirms a watcher process is genuinely alive AND the
-# liveness beacon (state/.last-watcher-beat) is fresh within FM_GUARD_GRACE (the
-# single source of truth, shared with fm-watch.sh and fm-guard.sh), and prints
+# liveness beacon (state/.last-watcher-beat) is fresh within
+# fm_watcher_stale_grace (bin/fm-wake-lib.sh, the same value fm-watch.sh's
+# pre-claim check reads, so both agree on "already running"), and prints
 # exactly one unambiguous status line:
 #   watcher: started pid=<N> (beacon fresh)              - it launched one and confirmed it
 #   watcher: attached pid=<N> (beacon <age>s)            - a live+fresh successor holds the lock;
@@ -167,8 +168,9 @@ trap report_late_failure EXIT
 WATCH="$SCRIPT_DIR/fm-watch.sh"
 WATCH_LOCK="$STATE/.watch.lock"
 BEAT="$STATE/.last-watcher-beat"
-# "Fresh" reuses the guard's threshold so there is one definition of liveness.
-GRACE=${FM_GUARD_GRACE:-300}
+# "Fresh" is the watcher's own holder grace, so this arm and the watcher it may
+# start agree on "already running".
+GRACE=$(fm_watcher_stale_grace)
 # How long to observe the absence of a healthy successor after a cycle has
 # actually ended. This never terminates a running startup. Git Bash/MSYS needs
 # additional publication slack for its higher fork cost.
@@ -252,7 +254,7 @@ cycle_log_append() {
   local exit_code=$1 signal=$2 reason=$3 successor=$4 ended_at beacon_age lock_after size tmp raw i
   [ "$cycle_active" -eq 1 ] || return 0
   ended_at=$(date +%s)
-  beacon_age=$(fm_path_age "$BEAT")
+  beacon_age=$(fm_watcher_beacon_age "$STATE") || beacon_age=none
   lock_after=$(lock_snapshot)
 
   i=0
@@ -363,10 +365,10 @@ healthy_watcher() {
 
 report_attached() {
   local age label=beacon
-  age=$(fm_path_age "$BEAT")
+  age=$(fm_watcher_beacon_age "$STATE") && age="${age}s" || age=never
   [ "$HEALTHY_ATTACH_VERIFIED" -eq 1 ] || label='stale beacon'
   arm_started
-  echo "watcher: attached pid=$HEALTHY_PID ($label ${age}s)"
+  echo "watcher: attached pid=$HEALTHY_PID ($label $age)"
 }
 
 # Give a successor the same bounded confirmation window used for a fresh child.
@@ -468,13 +470,13 @@ attach_and_wait() {
       continue
     fi
     if attached_holder_live "$attached_pid"; then
-      age=$(fm_path_age "$BEAT")
+      age=$(fm_watcher_beacon_age "$STATE") && age="${age}s" || age=never
       if ! attached_holder_proven_stalled "$attached_pid"; then
         sleep "$ATTACH_POLL"
         continue
       fi
       cycle_log_append unknown unknown attached-holder-stalled none
-      echo "watcher: FAILED - attached watcher pid=$attached_pid stalled (no CPU or beacon progress for ${STALL_BOUND}s; beacon ${age}s)"
+      echo "watcher: FAILED - attached watcher pid=$attached_pid stalled (no CPU or beacon progress for ${STALL_BOUND}s; beacon $age)"
       return 1
     fi
     if wait_for_healthy_successor || progressing_stale_holder; then
@@ -700,7 +702,7 @@ fi
 progressing_stale_holder() {
   local pid rc=0
   [ -e "$BEAT" ] || return 1
-  [ "$(fm_path_age "$BEAT")" -ge "$GRACE" ] || return 1
+  ! fm_watcher_beacon_fresh "$STATE" "$GRACE" || return 1
   pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
   fm_pid_alive "$pid" || return 1
   fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$pid" "$FM_HOME" || return 1

@@ -471,6 +471,62 @@ test_rejects_direct_beads_cli_in_explicit_core_path() {
   pass "fm-lint.sh enforces backend purity for explicit core paths"
 }
 
+# The supervision grace and the watcher beacon age have one owner,
+# bin/fm-wake-lib.sh (fm_poll_derived_grace, fm_watcher_beacon_fresh and
+# fm_watcher_beacon_age). A copy anywhere else in core bin/ fails lint, while
+# writes of the beacon and other domains' graces stay legal.
+test_rejects_supervision_grace_copies() {
+  local tmp fakebin log lint_copy copy expected out rc
+  tmp=$(fm_test_tmproot fm-lint-supervision-grace)
+  fakebin=$(fm_fakebin "$tmp")
+  log="$tmp/shellcheck.log"
+  mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests"
+  lint_copy="$tmp/repo/bin/fm-lint.sh"
+  cp "$LINT" "$lint_copy"
+  cp "$ROOT/bin/fm-lint-cache.pl" "$tmp/repo/bin/"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/repo/bin/fm-lint-workflows.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/repo/tests/noop.test.sh"
+  chmod +x "$lint_copy" "$tmp/repo/bin/fm-lint-workflows.sh"
+  fm_lint_stub_shellcheck "$fakebin" "$log"
+  # The owner may spell both, and the legitimate forms stay legal anywhere.
+  cat > "$tmp/repo/bin/fm-wake-lib.sh" <<'SH'
+#!/usr/bin/env bash
+derived=300
+age=$(fm_path_age "$state/.last-watcher-beat")
+SH
+  cat > "$tmp/repo/bin/legit.sh" <<'SH'
+#!/usr/bin/env bash
+GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
+fm_watcher_beacon_fresh "$STATE" "$GRACE" || echo stale
+age=$(fm_watcher_beacon_age "$STATE")
+touch "$STATE/.last-watcher-beat"
+ORPHAN_GRACE=3600
+local_grace=1800
+SH
+  rc=0
+  out=$(cd "$tmp/repo" && CI=true PATH="$fakebin:$PATH" "$lint_copy" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "lint rejected the owner or a legitimate grace form"$'\n'"$out"
+
+  while IFS= read -r copy; do
+    expected=${copy##* => }
+    copy=${copy% => *}
+    printf '#!/usr/bin/env bash\n%s\n' "$copy" > "$tmp/repo/bin/copy.sh"
+    rc=0
+    out=$(cd "$tmp/repo" && CI=true PATH="$fakebin:$PATH" "$lint_copy" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "lint accepted a supervision grace copy: $copy"
+    assert_contains "$out" "bin/copy.sh:2: $expected" "lint did not name the copy: $copy"
+  done <<'CASES'
+GRACE=${FM_GUARD_GRACE:-300} => supervision grace literal
+  local state=$1 grace=${2:-${FM_GUARD_GRACE:-240}} => supervision grace literal
+WATCHER_STALE_GRACE=${FM_WATCHER_STALE_GRACE:-90} => supervision grace literal
+  case "$grace" in ''|0) grace=300 ;; esac => supervision grace literal
+beat_age=$(fm_path_age "$STATE/.last-watcher-beat") => watcher beacon age read
+  [ "$(fm_path_age "$BEAT")" -ge "$GRACE" ] || return 1 => watcher beacon age read
+m=$(fm_path_mtime "$beat") => watcher beacon age read
+CASES
+  pass "fm-lint.sh rejects supervision grace literals and beacon-age reads outside their owner"
+}
+
 test_ignores_ambient_shellcheck_opts() {
   if ! pinned_ready; then
     pass "SKIP (ShellCheck $REQUIRED not resolved): ambient options regression check"
@@ -534,6 +590,7 @@ test_check_version_reports_current_behind_and_unknown
 test_catches_a_real_lint_defect
 test_rejects_direct_beads_cli_invocations
 test_rejects_direct_beads_cli_in_explicit_core_path
+test_rejects_supervision_grace_copies
 test_ignores_ambient_shellcheck_opts
 test_clean_fixture_passes
 )
