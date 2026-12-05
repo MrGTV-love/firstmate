@@ -1184,9 +1184,18 @@ fm_backlog_meta_spawn_gen_optional() {  # <meta> <state>
   fm_backlog_meta_spawn_gen "$meta" "$state"
 }
 
-fm_backlog_row_dispatchable() {
-  case "$1" in
-    in_flight\ no\ no|queued\ no\ no) return 0 ;;
+# Fresh-dispatch admission asks the task's derived phase (bin/fm-crew-state.sh
+# owns the table), handing it the row this caller already read: only a task
+# with no record yet - unassigned, or queued for dispatch - may be launched. An
+# In-flight row whose task record still exists is assigned work, even when its
+# endpoint is gone, and a plain spawn must not replace that record; recovery is
+# --relaunch. FM_BACKLOG_TASK_PHASE keeps the phase line for the refusal.
+fm_backlog_row_dispatchable() {  # <state-dir> <id> <row-state> <hold-kind>
+  FM_BACKLOG_TASK_PHASE=$(FM_STATE_OVERRIDE="$1" FM_CREW_STATE_META_OVERRIDE='' \
+    FM_CREW_STATE_STATUS_OVERRIDE='' FM_CREW_STATE_ROW_OVERRIDE="$3 ${4:--}" \
+    "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm-crew-state.sh" "$2" --phase 2>&1)
+  case "$FM_BACKLOG_TASK_PHASE" in
+    'phase: queued'|'phase: queued · '*|'phase: unassigned'|'phase: unassigned · '*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -1208,11 +1217,14 @@ fm_backlog_relaunch_admission() {  # <config> <data> <kind> <id> <reconcile-only
         in_flight\ no\ no|in_flight\ yes\ no|in_flight\ no\ yes|in_flight\ yes\ yes) return 0 ;;
       esac
       FM_BACKLOG_TRANSITION_ERROR="reconciliation-only recovery requires an existing In-flight backlog item; $id reads $FM_BACKLOG_ROW_STATE"
-    elif fm_backlog_row_dispatchable "$FM_BACKLOG_ROW_STATE"; then
-      return 0
-    else
-      FM_BACKLOG_TRANSITION_ERROR="backlog item $id is not dispatchable in state $FM_BACKLOG_ROW_STATE"
+      return 1
     fi
+    # A relaunch replaces the record it was asked to replace, so it needs only
+    # an open row that no hold or dependency stops.
+    case "$FM_BACKLOG_ROW_STATE" in
+      in_flight\ no\ no|queued\ no\ no) return 0 ;;
+    esac
+    FM_BACKLOG_TRANSITION_ERROR="backlog item $id is not dispatchable in state $FM_BACKLOG_ROW_STATE"
     return 1
   else
     gate_status=$?
@@ -1237,13 +1249,15 @@ fm_backlog_dispatch_transition() {
     return "$row_status"
   fi
   row=$FM_BACKLOG_ROW_STATE
-  if ! fm_backlog_row_dispatchable "$row"; then
-    FM_BACKLOG_TRANSITION_ERROR="backlog item $id is not dispatchable in state $row"
-    return 1
-  fi
+  # The record is this launch's own, so admission was decided before it was
+  # published; this recheck refuses a row held, blocked or closed since then.
   case "$row" in
     in_flight\ no\ no) fm_backlog_new_work_transition "$data" "$id" in_flight : ;;
     queued\ no\ no) fm_backlog_start "$data" "$id" ;;
+    *)
+      FM_BACKLOG_TRANSITION_ERROR="backlog item $id is not dispatchable in state $row"
+      return 1
+      ;;
   esac
 }
 

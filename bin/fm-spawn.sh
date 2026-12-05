@@ -5794,8 +5794,8 @@ if fm_backlog_transition_applies "$CONFIG" "$DATA" "$KIND"; then
       echo "error: spawn refused - the supervision branch under the away-posture record may dispatch only queued unblocked work (already queued, or filed by the branch from the captain's away words); task $ID has no dispatchable backlog item in this home" >&2
       exit 1
     fi
-  elif ! fm_backlog_row_dispatchable "$BACKLOG_ROW_STATE"; then
-    echo "error: this home's backlog item $ID is not dispatchable in state $BACKLOG_ROW_STATE; refusing before creating its endpoint or local copy" >&2
+  elif ! fm_backlog_row_dispatchable "$STATE" "$ID" "$BACKLOG_ROW_STATE" "$FM_BACKLOG_ROW_HOLD_KIND"; then
+    echo "error: this home's backlog item $ID is not dispatchable in state $BACKLOG_ROW_STATE ($FM_BACKLOG_TASK_PHASE); refusing before creating its endpoint or local copy" >&2
     exit 1
   fi
 else

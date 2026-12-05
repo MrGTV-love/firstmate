@@ -1045,6 +1045,49 @@ SH
   pass "dispatch refuses held In-flight rows before relaunch"
 }
 
+# A fresh dispatch asks the task's derived phase (bin/fm-crew-state.sh --phase)
+# instead of accepting any unheld In-flight row: a row whose task record still
+# exists names work already assigned, so a plain spawn must not replace that
+# record even when its endpoint is gone; recovery is --relaunch. An In-flight
+# row with no record left is still an assigned task waiting to dispatch.
+test_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record() {
+  local case_dir id out rc=0 meta
+  id=atomic-dispatch-recorded-b17
+  case_dir=$(make_home dispatch-recorded "$id")
+  add_item "$case_dir" "$id"
+  start_item "$case_dir" "$id"
+  meta="$(home_of "$case_dir")/state/$id.meta"
+  write_task_meta "$case_dir" "$id" ship no-mistakes \
+    "spawn_gen=earlier-gen" "pr=https://github.com/o/r/pull/41"
+  printf '%s\n' "done: PR https://github.com/o/r/pull/41 checks green" \
+    > "$(home_of "$case_dir")/state/$id.status"
+
+  out=$(run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "spawn replaced a live task record over an In-flight row"$'\n'"$out"
+  assert_contains "$out" "phase: grading" \
+    "the refusal did not name the task's derived phase"
+  assert_grep "pr=https://github.com/o/r/pull/41" "$meta" \
+    "the refused spawn rewrote the existing task record"
+  assert_grep "spawn_gen=earlier-gen" "$meta" \
+    "the refused spawn replaced the existing incarnation"
+  [ "$(row_state "$case_dir" "$id")" = in_flight ] \
+    || fail "the refused spawn changed the backlog state"
+  pass "dispatch refuses a fresh spawn over an existing task record"
+}
+
+test_dispatch_admits_an_in_flight_row_with_no_task_record() {
+  local case_dir id out
+  id=atomic-dispatch-orphan-row-b17
+  case_dir=$(make_home dispatch-orphan-row "$id")
+  add_item "$case_dir" "$id"
+  start_item "$case_dir" "$id"
+  out=$(run_ship_spawn "$case_dir" "$id") || fail "spawn refused an In-flight row with no record: $out"
+  assert_present "$(home_of "$case_dir")/state/$id.meta" "spawn published no record"
+  [ "$(row_state "$case_dir" "$id")" = in_flight ] \
+    || fail "spawn left its backlog item $(row_state "$case_dir" "$id")"
+  pass "dispatch admits an In-flight row whose task record is gone"
+}
+
 test_dispatch_reads_the_row_from_the_backlog_root() {
   local case_dir id out
   id=atomic-dispatch-root-b2
@@ -3681,6 +3724,8 @@ test_dispatch_refuses_a_pending_authoritative_close
 test_dispatch_refuses_a_held_row_before_creating_resources
 test_dispatch_refuses_a_blocked_row_before_creating_resources
 test_dispatch_refuses_a_held_in_flight_row_before_relaunch
+test_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record
+test_dispatch_admits_an_in_flight_row_with_no_task_record
 test_dispatch_reads_the_row_from_the_backlog_root
 test_recovery_uses_the_parent_of_a_trailing_slash_data_record
 test_completion_targets_a_nested_relative_data_directory
