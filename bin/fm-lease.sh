@@ -48,12 +48,10 @@ mkdir -p "$STATE"
 # Each command serializes on the lease-command lock of the one task it touches
 # (fm_lease_lock_path owns the name), never on a lock for the whole home, so a
 # claim or sweep on one task does not wait behind a guarded mutation of another.
-# Under FM_LOCK_WAIT_BOUND (fm_lock_wait_bound in bin/fm-wake-lib.sh) a live
-# holder of that lock fails the command at that bound instead of stalling it.
 LEASE_COMMAND_LOCK=
 lease_lock_take() {  # <task>
   LEASE_COMMAND_LOCK=$(fm_lease_lock_path "$1")
-  fm_lock_acquire_wait "$LEASE_COMMAND_LOCK" "$(fm_lock_wait_bound)"
+  fm_lock_acquire_wait "$LEASE_COMMAND_LOCK"
 }
 lease_lock_drop() {
   [ -z "$LEASE_COMMAND_LOCK" ] || fm_lock_release "$LEASE_COMMAND_LOCK"

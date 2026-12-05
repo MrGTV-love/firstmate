@@ -168,9 +168,7 @@
 # also opens a new one), FM_SUPERVISION_HOST_READY_TIMEOUT (25: how long a close
 # waits for its successor cycle to verify before it goes on with a still-starting
 # line; a notice window only, the successor is never stopped for it, since the
-# arm owns startup no-progress detection), FM_SUPERVISION_HOST_POLL (1),
-# FM_WATCHER_CLEANUP_LOCK_BOUND (2: the seconds each lock wait of the EXIT
-# cleanup may take, as for the watcher's own cleanup).
+# arm owns startup no-progress detection), FM_SUPERVISION_HOST_POLL (1).
 # Park duration uses Bash's process-relative SECONDS counter (including Bash
 # 3.2), while durable timestamps still use epoch time. This is not a portable
 # monotonic-clock guarantee. Arm exit probes come half a second apart (one
@@ -225,7 +223,6 @@ PARK_SECONDS=$(numeric_or "${FM_SUPERVISION_HOST_PARK_SECONDS:-}" 27000)
 PARK_LIMIT=$(numeric_or "${FM_SUPERVISION_HOST_PARK_LIMIT:-}" "$PARK_SECONDS")
 { [ "$PARK_LIMIT" -lt 28800 ] && [ "$PARK_LIMIT" -ge "$PARK_SECONDS" ]; } 2>/dev/null || PARK_LIMIT=$PARK_SECONDS
 TURN_TIMEOUT=$(numeric_or "${FM_SUPERVISION_HOST_TURN_TIMEOUT:-}" 1200)
-CLEANUP_LOCK_BOUND=$(numeric_or "${FM_WATCHER_CLEANUP_LOCK_BOUND:-}" 2)
 ROTATE_TURNS=$(numeric_or "${FM_SUPERVISION_HOST_ROTATE_TURNS:-}" 20)
 READY_TIMEOUT=$(numeric_or "${FM_SUPERVISION_HOST_READY_TIMEOUT:-}" 25)
 POLL=$(numeric_or "${FM_SUPERVISION_HOST_POLL:-}" 1)
@@ -363,8 +360,8 @@ branch_env() {  # <command...>: run with the branch actor identity
   FM_SUPERVISION_ACTOR=branch "$@"
 }
 
-release_branch_leases() {  # [lock-wait-bound]
-  FM_LOCK_WAIT_BOUND=${1:-} branch_env "$SCRIPT_DIR/fm-lease.sh" release-actor --actor branch >/dev/null 2>&1 || true
+release_branch_leases() {
+  branch_env "$SCRIPT_DIR/fm-lease.sh" release-actor --actor branch >/dev/null 2>&1 || true
 }
 
 # Stop whatever a predecessor host left running, then take the record. The
@@ -454,15 +451,11 @@ cleanup() {
   fi
   retire_arm "$SUCCESSOR_PID" "$SUCCESSOR_OUT"
   retire_arm "$ARM_PID" "$ARM_OUT"
-  # Its stop signals ignored, cleanup must still end by itself: each lock wait
-  # gives up at CLEANUP_LOCK_BOUND and leaves the grant or leases as a crashed
-  # host would, an owner record naming this dead process and leases the next
-  # activation releases.
   if [ "$GRANT_ACTIVE" -eq 1 ]; then
-    FM_LOCK_WAIT_BOUND=$CLEANUP_LOCK_BOUND "$SCRIPT_DIR/fm-wake-grant.sh" release "$GEN" >/dev/null 2>&1 || true
-    FM_LOCK_WAIT_BOUND=$CLEANUP_LOCK_BOUND "$SCRIPT_DIR/fm-wake-grant.sh" deactivate "$HOST_PID" "$GEN" >/dev/null 2>&1 || true
+    "$SCRIPT_DIR/fm-wake-grant.sh" release "$GEN" >/dev/null 2>&1 || true
+    "$SCRIPT_DIR/fm-wake-grant.sh" deactivate "$HOST_PID" "$GEN" >/dev/null 2>&1 || true
   fi
-  release_branch_leases "$CLEANUP_LOCK_BOUND"
+  release_branch_leases
   rm -f "$TURN_FILE" "$ENGINE_PID_FILE" 2>/dev/null || true
   for f in "$TURN_RESULT" "$TURN_ERRORS"; do
     case "$f" in "$STATE"/.supervision-host-*) rm -f "$f" 2>/dev/null || true ;; esac
