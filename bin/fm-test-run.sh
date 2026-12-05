@@ -1972,12 +1972,26 @@ path_rule_names_inventory_test() {
   [[ $1 =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*\.test\.sh$ ]]
 }
 
+# The test inventory and family names that path rules resolve against, listed
+# once per run: validation reuses them across rows, and select_changed loads
+# them before its per-path subshells so every changed path reuses them too.
+PATH_RULE_TARGETS_LOADED=0
+PATH_RULE_TESTS=
+PATH_RULE_FAMILIES=
+load_path_rule_targets() {
+  [ "$PATH_RULE_TARGETS_LOADED" -eq 1 ] && return 0
+  PATH_RULE_TESTS=$(all_repo_tests) || return 1
+  PATH_RULE_FAMILIES=$(list_known_families) || return 1
+  PATH_RULE_TARGETS_LOADED=1
+}
+
 path_rule_is_valid() {
   local target=${1#*$'\t'}
   path_rule_has_row_syntax "$1" || return 1
+  load_path_rule_targets || return 1
   case "$target" in
-    __script__:*) all_repo_tests | grep -Fxq "tests/${target#__script__:}" ;;
-    *) list_known_families | grep -Fxq "$target" ;;
+    __script__:*) list_has_line "tests/${target#__script__:}" "$PATH_RULE_TESTS" ;;
+    *) list_has_line "$target" "$PATH_RULE_FAMILIES" ;;
   esac
 }
 
@@ -2240,6 +2254,7 @@ select_changed() {
   if ! git -C "$ROOT" rev-parse --verify "$base" >/dev/null 2>&1; then
     die "changed-file base ref not found: $base (pass --base <ref>)"
   fi
+  load_path_rule_targets || die "could not list the path-rule targets"
 
   while IFS= read -r path; do
     [ -n "$path" ] || continue
