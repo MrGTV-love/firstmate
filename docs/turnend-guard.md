@@ -134,7 +134,7 @@ It also requires `AGENTS.md`, `bin/`, and the effective state directory.
 ### Non-supervisor sessions
 
 A session can run inside a primary home without being its supervisor.
-It is a non-supervisor when `FM_SUPERVISOR` is not `1` and either `FM_NON_SUPERVISOR=1` or `CLAUDE_BG_SESSION_CREDENTIAL` is non-empty.
+It is a non-supervisor when `FM_SUPERVISOR` is not `1` and either `FM_NON_SUPERVISOR=1`, or it is a Claude Code background job: `CLAUDE_JOB_DIR` (current releases) or `CLAUDE_BG_SESSION_CREDENTIAL` (earlier releases) is non-empty.
 `fm_is_non_supervisor_session` in `bin/fm-hook-host-lib.sh` owns that predicate for the shell hooks, and the Pi, omp, and OpenCode extensions apply the same rule.
 
 Such a session stands down from these surfaces:
