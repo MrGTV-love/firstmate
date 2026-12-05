@@ -6,9 +6,10 @@
 # One config: TLC checks every property in one run.  On a violation the run
 # is repeated once per PROPERTY line, because TLC names a violated invariant
 # but not a violated temporal property; each violated property is printed
-# with TLC's shortest path to it.  Exit status is the first violation's TLC
-# status (12 safety, 13 liveness), 0 when every property holds, and TLC's own
-# status for any other failure.
+# with TLC's path to it: the shortest one for an invariant or safety
+# property, a lasso for a liveness property.  Exit status is the first
+# violation's TLC status (12 safety, 13 liveness), 0 when every property
+# holds, and TLC's own status for any other failure.
 # --all: exits 0 only when each config violates exactly the properties on its
 # "Violates:" comment line.
 set -euo pipefail
