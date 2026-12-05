@@ -9,7 +9,7 @@ Usage (FM_HOME must name the absolute home holding the PR task record):
     [--covered-groups '["ship"]']
   fm-review-record.py captain-word --pr URL --head SHA --words 'Exact captain merge instruction'
   fm-review-record.py latest --pr URL
-  fm-review-record.py verify --pr URL --head SHA --task TASK --base BASE_SHA [--review-only] [--json]
+  fm-review-record.py verify --pr URL --head SHA --task TASK --base BASE_SHA [--taskless] [--review-only] [--json]
   fm-review-record.py plan --pr URL --head SHA --task TASK --base BASE_SHA
 
 The relay lane stages the reader report on the receiving host before recording
@@ -21,8 +21,9 @@ review and captain-word for each canonical PR URL. Reads share the same lock.
 verify derives authors anew from the exact head's commits outside the merge base,
 with replacement objects disabled. fm-pr-merge.sh supplies --base as the live
 forge's exact full 40- or 64-hex base SHA, never a stale local target ref. verify requires
---task selecting state/<task>.meta and --base; fetch the exact base and full head
-locally first. Group ship exists whenever any commit lacks the no-mistakes(
+--task and --base; --task selects state/<task>.meta unless --taskless (below) says
+the id names no task record. Fetch the exact base and full head locally first.
+Group ship exists whenever any commit lacks the no-mistakes(
 prefix or the current incarnation has a ship model, even when every subject
 starts no-mistakes(. It uses the current meta,
 any state/<task>.control-relaunch.meta-prior, and every model in the
@@ -30,6 +31,15 @@ append-only state/<task>.launch-models history reached from the current meta's
 spawn_gen through prior links, so a reused task id never inherits an earlier
 incarnation. fm-spawn.sh owns history publication. Legacy tasks without
 history use the available meta evidence; default stays unknown.
+verify --taskless reads no task record: an id whose state/<task>.meta exists is
+invalid input, and otherwise it derives the subject that record would supply.
+FM_HOME is the worktree, because bin/fm-pr-merge.sh passes --taskless only from
+Main's landing home for a GitHub PR on a remote of that home's own repository;
+the builder is the unknown model, because no supervisor-written record names it,
+so group ship always exists and the two-reader rule below covers it whatever the
+commit subjects say; no branch is recorded, so pipeline runs match by this PR's
+URL alone, as for a landing-record task; and the guard readiness gate reads
+data/<task> like a ship task's.
 Pipeline authorship has one rule for the whole PR, whatever the commit
 subjects, ranges or step names: every no-mistakes run matching this PR (its
 pr_url) or this task's repository and branch contributes the model of every
@@ -653,13 +663,23 @@ def resolve_served_reader(served_model, provider):
     return served_model, fam
 
 
-def task_metadata(home, task):
+# The subject verify --taskless derived in main(); None reads state/<task>.meta.
+TASKLESS_SUBJECT = None
+
+
+def task_record_path(home, task):
     state = state_dir(home)
     valid = subprocess.run(["bash", "-c", '. "$1/fm-pr-lib.sh"; fm_pr_task_id_valid "$2"',
                             "fm-review-record", str(BIN), task], capture_output=True, check=False)
     if valid.returncode:
         raise RecordError("task must be a supported path-safe task id, not a path")
-    path = state / f"{task}.meta"
+    return state / f"{task}.meta"
+
+
+def task_metadata(home, task):
+    path = task_record_path(home, task)
+    if TASKLESS_SUBJECT is not None:
+        return task, dict(TASKLESS_SUBJECT)
     try:
         fields = dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
     except (OSError, UnicodeError) as exc:
@@ -1043,7 +1063,8 @@ def check_readiness_for_verify(home, task, base, head, derived_families, pr=""):
     explicit_dir = meta.get("readiness_dir", "").strip()
     meta_path = state_dir(home) / f"{task}.meta"
     try:
-        local_scopes = [line for line in meta_path.read_text().splitlines() if line.startswith("guard_design_scope=")]
+        local_scopes = [] if TASKLESS_SUBJECT is not None else [
+            line for line in meta_path.read_text().splitlines() if line.startswith("guard_design_scope=")]
     except (OSError, UnicodeError) as exc:
         raise VerificationError(f"guard readiness gate failed: cannot read task metadata {meta_path}") from exc
     if len(local_scopes) > 1:
@@ -1511,6 +1532,7 @@ def failure_json(kind, message, code=None):
 
 
 def main():
+    global TASKLESS_SUBJECT
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("review", "captain-word", "latest", "verify", "plan"):
@@ -1528,6 +1550,7 @@ def main():
         if name == "captain-word":
             command.add_argument("--words", required=True)
         if name == "verify":
+            command.add_argument("--taskless", action="store_true", help="verify a PR whose id names no task record; see the taskless paragraph above")
             command.add_argument("--review-only", action="store_true", help="require the recorded independent PASS itself; a captain-word is not a substitute")
             command.add_argument("--json", action="store_true", help="print one fm-review-verification.v1 object built from the same locked read")
     args = parser.parse_args()
@@ -1536,6 +1559,11 @@ def main():
         home = task_home()
         if args.command in ("verify", "plan") and not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.base):
             raise RecordError("author evidence requires --base with the forge's exact full base commit SHA (40 or 64 hex)")
+        if getattr(args, "taskless", False):
+            record = task_record_path(home, args.task)
+            if os.path.lexists(record):
+                raise RecordError(f"--taskless needs an id with no task record, and {record} exists; verify {args.task} without --taskless")
+            TASKLESS_SUBJECT = {"worktree": str(home), "model": "unknown"}
         pr = canonical_pr(args.pr)
         row = {"schema": "fm-review-record.v1", "kind": args.command, "pr": pr, "at": int(time.time())}
         if args.command == "review":

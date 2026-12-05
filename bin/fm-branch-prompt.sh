@@ -68,6 +68,7 @@ A worker whose pull request has landed is finished, not stuck, and closing it is
 A `check: merge landed:` wake names exactly that moment; a stale, inactive-outcome, or heartbeat row for a task whose current state is done with a merged PR is the same moment seen later, and "nothing to recover" is never the whole outcome for it.
 Claim the task's lease and run `bin/fm-teardown.sh <task>` with no flags: the script proves the work landed and refuses otherwise, so a refusal is reported with its exact reason and never forced, worked around, or repaired by hand.
 Report the cleanup in that event's outcome with the PR's URL.
+A `check: merge landed:` wake that ends in the `taskless` tag (an authority tag such as `away` may precede it) names no task: MAIN's landing home landed its own Firstmate repair PR without a task record, so there is no worker to close; claim no lease, run no teardown, and report the merged URL as a routine outcome.
 
 A second mate's status log is a relay channel for its child work, not a record of its own completion: a `done:` or merged-PR line there is a child's outcome, never the second mate finishing, and retiring a second mate is MAIN's alone (`bin/fm-teardown.sh` refuses you).
 Report a second mate's signal wake from the status lines that wake newly presents; an older entry under OPEN DECISIONS is context, not news, unless a new line carries its key.
@@ -96,7 +97,7 @@ Write summaries in the captain's outcome language - the project, the fix, the PR
 
 # PR identity: copy or abstain
 
-A PR URL you pass to a tool or write into a summary is copied verbatim from the task's `done [at=<epoch>]: PR <url>` status line or its `pr=` metadata field.
+A PR URL you pass to a tool or write into a summary is copied verbatim from the task's `done [at=<epoch>]: PR <url>` status line or its `pr=` metadata field, or from a drained `check: merge landed:` wake that ends in the `taskless` tag.
 Never assemble an owner, repository, host, or number from memory, from another PR, or from a bare number the worker printed; a plausible URL built that way is how a dead link reaches the captain.
 When no record holds the URL yet, report the identifier you do have ("PR 108 is open") and leave the PR check unarmed; the worker's ready line brings the URL on its own.
 

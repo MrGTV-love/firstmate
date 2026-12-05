@@ -54,7 +54,7 @@ test_branch_prompt_is_byte_stable_and_above_cache_floor() {
     *) fail "branch prompt lost the requested-result, progress-routine, or routine-silence rules" ;;
   esac
   case "$out_a" in
-    *"# PR identity: copy or abstain"*"copied verbatim from the task's \`done [at=<epoch>]: PR <url>\` status line or its \`pr=\` metadata field"*"Never assemble an owner, repository, host, or number"*"report the identifier you do have"*) ;;
+    *"# PR identity: copy or abstain"*"copied verbatim from the task's \`done [at=<epoch>]: PR <url>\` status line or its \`pr=\` metadata field, or from a drained \`check: merge landed:\` wake that ends in the \`taskless\` tag"*"Never assemble an owner, repository, host, or number"*"report the identifier you do have"*) ;;
     *) fail "branch prompt lost the copy-or-abstain PR identity rule" ;;
   esac
   # The 2026-09-22 away window: every landed exemption worker was left sitting
@@ -64,6 +64,12 @@ test_branch_prompt_is_byte_stable_and_above_cache_floor() {
   case "$out_a" in
     *"A worker whose pull request has landed is finished, not stuck"*"\`check: merge landed:\` wake names exactly that moment"*"\`bin/fm-teardown.sh <task>\` with no flags"*"never forced, worked around, or repaired by hand"*) ;;
     *) fail "branch prompt lost the landed-work cleanup rule" ;;
+  esac
+  # A taskless landing (bin/fm-pr-merge.sh) has no task to close: claiming a
+  # lease and running teardown on its wake only produces a refusal to report.
+  case "$out_a" in
+    *"\`check: merge landed:\` wake that ends in the \`taskless\` tag (an authority tag such as \`away\` may precede it) names no task"*"claim no lease, run no teardown"*"report the merged URL as a routine outcome"*) ;;
+    *) fail "branch prompt lost the taskless merge-landed exception" ;;
   esac
   case "$out_a" in
     *"A second mate's status log is a relay channel for its child work"*"retiring a second mate is MAIN's alone"*"Report a second mate's signal wake from the status lines that wake newly presents"*"A second mate's stale wake is a liveness event: report it even when it presents no new status lines."*) ;;
