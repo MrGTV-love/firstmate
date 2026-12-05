@@ -1461,7 +1461,7 @@ resurface_absorbed() {  # <window> <throttle-marker> <age> <reason> [scope] [min
   fi
   if [ -n "$blocked_line" ]; then
     task=${overdue_marker##*/}; task=${task#.paused-overdue-}
-    ! status_open_decisions "$statusf" | grep -Fq "paused-overdue-$task" || return 0
+    ! grep -Fq "paused-overdue-$task" < <(status_open_decisions "$statusf") || return 0
     fm_wake_status_append_self_announced "$STATE" "$statusf" "$blocked_line"; append_rc=$?
     [ "$append_rc" -eq 0 ] || [ "$append_rc" -eq 1 ] || exit 1
     if printf '%s\n' "$snapshot" > "$overdue_marker"; then
