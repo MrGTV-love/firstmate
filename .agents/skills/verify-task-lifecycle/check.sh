@@ -10,6 +10,9 @@
 # property, a lasso for a liveness property.  Exit status is the first
 # violation's TLC status (12 safety, 13 liveness), 0 when every property
 # holds, and TLC's own status for any other failure.
+# Each check in a config must be 'INVARIANT Name' or 'PROPERTY Name' on its
+# own line, so the runner can isolate it; any other layout, a missing Java
+# runtime or a missing tla2tools.jar exits 2.
 # --all: exits 0 only when each config violates exactly the properties on its
 # "Violates:" comment line.
 set -euo pipefail
