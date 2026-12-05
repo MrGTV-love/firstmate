@@ -435,12 +435,7 @@ stop_engine_turn() {
 # shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
   local rc=$? f
-  # Cleanup runs once and to completion: a later stop signal, such as the
-  # follow-up TERM bin/fm-watch-checkpoint.sh sends after an INT, must not end
-  # it before the grant, leases, and host record are released. KILL stays the
-  # stopper's bound.
-  trap - EXIT
-  trap '' HUP INT TERM
+  trap - EXIT HUP TERM INT
   # A stop that lands inside fm_nap_half's timed read runs this cleanup inside
   # that read; its deadline must not end the cleanup (the same two lines, for
   # the same reason, as watcher_cleanup in bin/fm-watch.sh).
@@ -1121,9 +1116,9 @@ if ! host_still_owner; then
   stand_down "this session does not own supervision"
 fi
 trap cleanup EXIT
-trap 'trap "" HUP INT TERM; exit 129' HUP
-trap 'trap "" HUP INT TERM; exit 143' TERM
-trap 'trap "" HUP INT TERM; exit 130' INT
+trap 'exit 129' HUP
+trap 'exit 143' TERM
+trap 'exit 130' INT
 activate || { echo "supervision-host stood down: the host record could not be written"; exit 0; }
 log_line "start	gen=$GEN	primary=$PRIMARY"
 
