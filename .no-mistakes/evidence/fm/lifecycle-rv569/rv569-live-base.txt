@@ -1,0 +1,91 @@
+base d4e8f3078
+
+=== [base] normal append, drain, ack
+$ fm_wake_append signal task-a -> exit 0
+$ fm_wake_append signal task-b -> exit 0
+counter=[2]
+queue (seq key):
+   1 task-a
+   2 task-b
+scratch counter files left: 0
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 19066.1796478330.0g8pk0
+$ fm-wake-drain.sh --ack-through 2 --recovery-generation 19066.1796478330.0g8pk0
+  (exit 0)
+counter=[2]
+queue (seq key):
+
+=== [base] counter left empty by an interrupted write; main holds a printed cutoff
+$ fm_wake_append signal task-a -> exit 0
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 22516.1796478332.GxlLbo
+(counter truncated to empty)
+$ fm_wake_append signal task-b -> exit 0
+counter=[1]
+queue (seq key):
+   1 task-a
+   1 task-b
+$ fm-wake-drain.sh --ack-through 1 --recovery-generation 22516.1796478332.GxlLbo
+  (exit 0)
+counter=[1]
+queue (seq key):
+RESULT: task-b is not in the queue
+--- recovery: write highest seq ever issued, then retry
+$ fm_wake_append signal task-b -> exit 0
+counter=[2]
+queue (seq key):
+   2 task-b
+$ fm-wake-drain.sh 
+1796478335	2	signal	task-b	retried
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 26636.1796478335.ihOzqq
+  (exit 0)
+
+=== [base] existing counter is garbage
+$ fm_wake_append signal task-a -> exit 0
+$ fm_wake_append signal task-b -> exit 0
+queue rows: 2
+
+=== [base] existing counter is unreadable
+$ fm_wake_append signal task-a -> exit 0
+$TMP/base/bin/fm-wake-lib.sh: line 2897: $LAB/bad-unreadable/state/.wake-queue.seq: Permission denied
+$ fm_wake_append signal task-b -> exit 1
+queue rows: 1
+
+=== [base] existing counter is dangling
+$ fm_wake_append signal task-a -> exit 0
+$TMP/base/bin/fm-wake-lib.sh: line 2897: $LAB/bad-dangling/state/.wake-queue.seq: No such file or directory
+$ fm_wake_append signal task-b -> exit 1
+queue rows: 1
+
+=== [base] existing counter is directory
+$ fm_wake_append signal task-a -> exit 0
+$TMP/base/bin/fm-wake-lib.sh: line 2897: $LAB/bad-directory/state/.wake-queue.seq: Is a directory
+$ fm_wake_append signal task-b -> exit 1
+queue rows: 1
+
+=== [base] producer SIGKILLed after writing temp file, before rename
+$ fm_wake_append signal task-a -> exit 0
+$ fm_wake_append signal task-b -> exit 0
+counter=[2]
+queue (seq key):
+   1 task-a
+   2 task-b
+$ fm_wake_append signal task-c -> exit 0
+counter=[3]
+queue (seq key):
+   1 task-a
+   2 task-b
+   3 task-c
+
+=== [base] counter older than queued rows (what a power loss can leave)
+$ fm_wake_append signal task-a -> exit 0
+$ fm_wake_append signal task-b -> exit 0
+$ fm_wake_append signal task-c -> exit 0
+(counter rolled back to 1)
+$ fm_wake_append signal task-d -> exit 0
+counter=[2]
+queue (seq key):
+   1 task-a
+   2 task-b
+   3 task-c
+   2 task-d
+
+NOTE (base run): the old code never calls mv for the counter, so the injected SIGKILL did not fire there; the "killed" section is a comparison only on head.

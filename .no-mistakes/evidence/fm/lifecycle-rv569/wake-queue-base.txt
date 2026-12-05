@@ -1,0 +1,122 @@
+=== [base] S1 happy path: append, drain, ack, append again
+  append task-a -> rc=0
+  append task-b.status -> rc=0
+  counter=[2] queue (seq kind key):
+    1 stale task-a
+    2 signal task-b.status
+  drain rc=0
+    shown: 1796477345	1	stale	task-a	stale: a
+    shown: 1796477345	2	signal	task-b.status	signal: b
+    WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 64150.1796477345.MiIs45
+  ack --ack-through 2 rc=0
+  counter=[2] queue (seq kind key):
+  append task-c -> rc=0
+  counter=[3] queue (seq kind key):
+    3 stale task-c
+  temp leftovers: 0
+=== [base] S2 counter left empty (torn write) after row was queued; drain, then append, then ack
+  append task-a -> rc=0
+  drain rc=0
+    shown: 1796477349	1	stale	task-a	stale: a
+    WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 71284.1796477349.uMLabo
+  append task-NEW -> rc=0
+  counter=[1] queue (seq kind key):
+    1 stale task-a
+    1 stale task-NEW
+  ack --ack-through 1 rc=0
+  counter=[1] queue (seq kind key):
+=== [base] S2b empty counter with EMPTY queue after a printed cutoff
+  append task-a -> rc=0
+  drain rc=0
+    shown: 1796477353	1	stale	task-a	stale: a
+    WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 77681.1796477353.XAYwpz
+  ack --ack-through 1 rc=0
+  append task-NEW -> rc=0
+  counter=[1] queue (seq kind key):
+    1 stale task-NEW
+  (previous cutoff was 1)
+=== [base] S3 unusable counter variants must fail the append
+ -- garbage
+  append task-NEW -> rc=0
+  queue CHANGED
+  temp leftovers: 0
+  lock released
+ -- mode000
+/Users/charlesabrooker/tmp/fm-rv569.MMU2lG/base/bin/fm-wake-lib.sh: line 2897: /Users/charlesabrooker/tmp/fm-rv569.MMU2lG/run-base/base-s3mode000/state/.wake-queue.seq: Permission denied
+  append task-NEW -> rc=1
+  queue unchanged
+  temp leftovers: 0
+  lock released
+ -- directory
+/Users/charlesabrooker/tmp/fm-rv569.MMU2lG/base/bin/fm-wake-lib.sh: line 2897: /Users/charlesabrooker/tmp/fm-rv569.MMU2lG/run-base/base-s3directory/state/.wake-queue.seq: Is a directory
+  append task-NEW -> rc=1
+  queue unchanged
+  temp leftovers: 0
+  lock released
+ -- dangling
+  append task-NEW -> rc=0
+  queue CHANGED
+  temp leftovers: 0
+  lock released
+ -- repair: write highest seq, append resumes
+  append task-after -> rc=0
+  counter=[2] queue (seq kind key):
+    1 stale task-a
+    1 stale task-NEW
+    2 stale task-after
+=== [base] S4 counter missing or rolled back (power loss) while rows still queued
+  drain rc=0
+    shown: 1796477360	1	stale	t1	stale: 1
+    shown: 1796477360	2	stale	t2	stale: 2
+    shown: 1796477360	3	stale	t3	stale: 3
+    WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 88930.1796477360.XZ6vRy
+ -- missing
+  append task-NEW -> rc=0
+  counter=[1] queue (seq kind key):
+    1 stale t1
+    2 stale t2
+    3 stale t3
+    1 stale task-NEW
+  ack --ack-through 3 rc=0
+  counter=[1] queue (seq kind key):
+  drain rc=0
+    shown: 1796477364	1	stale	t1	stale: 1
+    shown: 1796477364	2	stale	t2	stale: 2
+    shown: 1796477365	3	stale	t3	stale: 3
+    WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 96194.1796477364.23KCnd
+ -- rolledback
+  append task-NEW -> rc=0
+  counter=[2] queue (seq kind key):
+    1 stale t1
+    2 stale t2
+    3 stale t3
+    2 stale task-NEW
+  ack --ack-through 3 rc=0
+  counter=[2] queue (seq kind key):
+=== [base] S5 producer SIGKILLed between temp write and rename
+  append task-a -> rc=0
+  append task-dead -> rc=0
+  counter=[2] queue (seq kind key):
+    1 stale task-a
+    2 stale task-dead
+  drain rc=0
+    shown: 1796477369	1	stale	task-a	stale: a
+    shown: 1796477369	2	stale	task-dead	stale: dies
+    WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 5743.1796477369.JZtFkH
+  append task-NEW -> rc=0
+  counter=[3] queue (seq kind key):
+    1 stale task-a
+    2 stale task-dead
+    3 stale task-NEW
+  ack --ack-through 2 rc=0
+  counter=[3] queue (seq kind key):
+    3 stale task-NEW
+=== [base] S6 rename fails
+  append task-a -> rc=0
+  append task-NEW -> rc=0
+  counter=[2] queue (seq kind key):
+    1 stale task-a
+    2 stale task-NEW
+  temp leftovers: 0
+=== [base] S7 40 concurrent appends
+  rows=40 unique_seqs=40 counter=40

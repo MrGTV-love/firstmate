@@ -1,0 +1,16 @@
+target 4c98a8949
+--- 1. real watcher, corrupt counter, task status asks for a decision
+watcher exit 1
+fm_wake_append: wake counter $LAB/watch/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+counter=[garbage] queue:
+--- 2. repair counter as the error instructs, restart watcher
+watcher exit 0
+signal: $LAB/watch/state/task-z.status
+counter=[6] queue:
+   6 signal task-z.status
+--- 3. drain
+  "daa80096c2995fe2fc0d7905","firstmate","task-z:default","answer or close this question, or record why it no longer applies",null,"needs-decision: pick a database for task-z",false
+1796478362	6	signal	task-z.status	needs-decision: $TMP/lab/watch/state/task-z.status
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 6 --recovery-generation 59917.1796478362.YkWADa
+wake annotation: latest wake-EVENT observed at drain, not current state: task-z.status: needs-decision: pick a database for task-z
+task-z needs-decision: pick a database for task-z

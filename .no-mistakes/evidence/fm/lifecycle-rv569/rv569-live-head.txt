@@ -1,0 +1,88 @@
+target 4c98a8949
+
+=== [head] normal append, drain, ack
+$ fm_wake_append signal task-a -> exit 0
+$ fm_wake_append signal task-b -> exit 0
+counter=[2]
+queue (seq key):
+   1 task-a
+   2 task-b
+scratch counter files left: 0
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 2600.1796478320.vZyRyS
+$ fm-wake-drain.sh --ack-through 2 --recovery-generation 2600.1796478320.vZyRyS
+  (exit 0)
+counter=[2]
+queue (seq key):
+
+=== [head] counter left empty by an interrupted write; main holds a printed cutoff
+$ fm_wake_append signal task-a -> exit 0
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 5587.1796478322.d03VaF
+(counter truncated to empty)
+fm_wake_append: wake counter $LAB/torn/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+$ fm_wake_append signal task-b -> exit 1
+counter=[]
+queue (seq key):
+   1 task-a
+$ fm-wake-drain.sh --ack-through 1 --recovery-generation 5587.1796478322.d03VaF
+  (exit 0)
+counter=[]
+queue (seq key):
+RESULT: task-b is not in the queue
+--- recovery: write highest seq ever issued, then retry
+$ fm_wake_append signal task-b -> exit 0
+counter=[2]
+queue (seq key):
+   2 task-b
+$ fm-wake-drain.sh 
+1796478325	2	signal	task-b	retried
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 9163.1796478325.W48hvi
+  (exit 0)
+
+=== [head] existing counter is garbage
+$ fm_wake_append signal task-a -> exit 0
+fm_wake_append: wake counter $LAB/bad-garbage/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+$ fm_wake_append signal task-b -> exit 1
+queue rows: 1
+
+=== [head] existing counter is unreadable
+$ fm_wake_append signal task-a -> exit 0
+fm_wake_append: wake counter $LAB/bad-unreadable/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+$ fm_wake_append signal task-b -> exit 1
+queue rows: 1
+
+=== [head] existing counter is dangling
+$ fm_wake_append signal task-a -> exit 0
+fm_wake_append: wake counter $LAB/bad-dangling/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+$ fm_wake_append signal task-b -> exit 1
+queue rows: 1
+
+=== [head] existing counter is directory
+$ fm_wake_append signal task-a -> exit 0
+fm_wake_append: wake counter $LAB/bad-directory/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+$ fm_wake_append signal task-b -> exit 1
+queue rows: 1
+
+=== [head] producer SIGKILLed after writing temp file, before rename
+$ fm_wake_append signal task-a -> exit 0
+$ fm_wake_append signal task-b -> exit 137
+counter=[1]
+queue (seq key):
+   1 task-a
+$ fm_wake_append signal task-c -> exit 0
+counter=[2]
+queue (seq key):
+   1 task-a
+   2 task-c
+
+=== [head] counter older than queued rows (what a power loss can leave)
+$ fm_wake_append signal task-a -> exit 0
+$ fm_wake_append signal task-b -> exit 0
+$ fm_wake_append signal task-c -> exit 0
+(counter rolled back to 1)
+$ fm_wake_append signal task-d -> exit 0
+counter=[4]
+queue (seq key):
+   1 task-a
+   2 task-b
+   3 task-c
+   4 task-d

@@ -1,0 +1,39 @@
+target 4c98a8949
+=== check.sh as shipped
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 7.5E-15
+744 states generated, 397 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 14.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 4).
+Finished in 00s at (2026-12-05 07:46:18)
+exit 0
+leftover entries in TMPDIR: 0
+=== mutant trunc
+exit 0
+Progress(14) at 2026-12-05 07:46:19: 737 states generated, 391 distinct states found, 0 states left on queue.
+Model checking completed. No error has been found.
+737 states generated, 391 distinct states found, 0 states left on queue.
+leftover entries in TMPDIR: 0
+=== mutant trunc-nofloor
+exit 12
+Error: Invariant NoUnseenConsumption is violated.
+Error: The behavior up to this point is:
+342 states generated, 232 distinct states found, 79 states left on queue.
+leftover entries in TMPDIR: 0
+=== mutant cutoff
+exit 13
+Progress(14) at 2026-12-05 07:46:21: 656 states generated, 306 distinct states found, 0 states left on queue.
+Error: Temporal properties were violated.
+Error: The following behavior constitutes a counter-example:
+656 states generated, 306 distinct states found, 0 states left on queue.
+leftover entries in TMPDIR: 0
+=== documented sync command
+ bin/fm-wake-lib.sh | 17 +++++++++++++----
+ 1 file changed, 13 insertions(+), 4 deletions(-)
+exit 0
+=== larger bounds 5 appends / 3 crashes
+exit 0
+  because two distinct states had the same fingerprint:
+79207 states generated, 24485 distinct states found, 0 states left on queue.

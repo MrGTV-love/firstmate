@@ -1,0 +1,9 @@
+=== [base runner] changed = three model files
+fm-test-run: no changed-test mapping for source path: .agents/skills/verify-wake-queue/WakeQueue.cfg
+exit=2
+=== [head runner] changed = three model files
+fm-test-run: no tests selected for changes vs HEAD~1 (map is conservative; use --all for the complete suite)
+exit=0
+=== doc audience check (head)
+fm-doc-audience-check: ok surfaces=161 local_links=1942
+exit=0

@@ -1,0 +1,122 @@
+=== [head] S1 happy path: append, drain, ack, append again
+  append task-a -> rc=0
+  append task-b.status -> rc=0
+  counter=[2] queue (seq kind key):
+    1 stale task-a
+    2 signal task-b.status
+  drain rc=0
+    shown: 1796477224	1	stale	task-a	stale: a
+    shown: 1796477225	2	signal	task-b.status	signal: b
+    WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 59512.1796477224.D2pEJL
+  ack --ack-through 2 rc=0
+  counter=[2] queue (seq kind key):
+  append task-c -> rc=0
+  counter=[3] queue (seq kind key):
+    3 stale task-c
+  temp leftovers: 0
+=== [head] S2 counter left empty (torn write) after row was queued; drain, then append, then ack
+  append task-a -> rc=0
+  drain rc=0
+    shown: 1796477229	1	stale	task-a	stale: a
+    WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 67215.1796477229.eLuIvH
+fm_wake_append: wake counter /Users/charlesabrooker/tmp/fm-rv569.MMU2lG/run-head/head-s2/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append task-NEW -> rc=1
+  counter=[] queue (seq kind key):
+    1 stale task-a
+  ack --ack-through 1 rc=0
+  counter=[] queue (seq kind key):
+=== [head] S2b empty counter with EMPTY queue after a printed cutoff
+  append task-a -> rc=0
+  drain rc=0
+    shown: 1796477233	1	stale	task-a	stale: a
+    WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 74025.1796477233.b7BDZG
+  ack --ack-through 1 rc=0
+fm_wake_append: wake counter /Users/charlesabrooker/tmp/fm-rv569.MMU2lG/run-head/head-s2b/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append task-NEW -> rc=1
+  counter=[] queue (seq kind key):
+  (previous cutoff was 1)
+=== [head] S3 unusable counter variants must fail the append
+ -- garbage
+fm_wake_append: wake counter /Users/charlesabrooker/tmp/fm-rv569.MMU2lG/run-head/head-s3garbage/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append task-NEW -> rc=1
+  queue unchanged
+  temp leftovers: 0
+  lock released
+ -- mode000
+fm_wake_append: wake counter /Users/charlesabrooker/tmp/fm-rv569.MMU2lG/run-head/head-s3mode000/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append task-NEW -> rc=1
+  queue unchanged
+  temp leftovers: 0
+  lock released
+ -- directory
+fm_wake_append: wake counter /Users/charlesabrooker/tmp/fm-rv569.MMU2lG/run-head/head-s3directory/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append task-NEW -> rc=1
+  queue unchanged
+  temp leftovers: 0
+  lock released
+ -- dangling
+fm_wake_append: wake counter /Users/charlesabrooker/tmp/fm-rv569.MMU2lG/run-head/head-s3dangling/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append task-NEW -> rc=1
+  queue unchanged
+  temp leftovers: 0
+  lock released
+ -- repair: write highest seq, append resumes
+  append task-after -> rc=0
+  counter=[2] queue (seq kind key):
+    1 stale task-a
+    2 stale task-after
+=== [head] S4 counter missing or rolled back (power loss) while rows still queued
+  drain rc=0
+    shown: 1796477241	1	stale	t1	stale: 1
+    shown: 1796477241	2	stale	t2	stale: 2
+    shown: 1796477242	3	stale	t3	stale: 3
+    WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 85292.1796477241.GvehR1
+ -- missing
+  append task-NEW -> rc=0
+  counter=[4] queue (seq kind key):
+    1 stale t1
+    2 stale t2
+    3 stale t3
+    4 stale task-NEW
+  ack --ack-through 3 rc=0
+  counter=[4] queue (seq kind key):
+    4 stale task-NEW
+  drain rc=0
+    shown: 1796477246	1	stale	t1	stale: 1
+    shown: 1796477247	2	stale	t2	stale: 2
+    shown: 1796477247	3	stale	t3	stale: 3
+    WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 92428.1796477246.UuyZZ2
+ -- rolledback
+  append task-NEW -> rc=0
+  counter=[4] queue (seq kind key):
+    1 stale t1
+    2 stale t2
+    3 stale t3
+    4 stale task-NEW
+  ack --ack-through 3 rc=0
+  counter=[4] queue (seq kind key):
+    4 stale task-NEW
+=== [head] S5 producer SIGKILLed between temp write and rename
+  append task-a -> rc=0
+/Users/charlesabrooker/tmp/fm-rv569.MMU2lG/drive.sh: line 6:  1520 Killed: 9               bash -c '. "$1/bin/fm-wake-lib.sh"; fm_wake_append "$2" "$3" "$4"' _ "$TREE" "$@" 2>&1
+  append task-dead -> rc=137
+  counter=[1] queue (seq kind key):
+    1 stale task-a
+  drain rc=0
+    shown: 1796477252	1	stale	task-a	stale: a
+    WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 614.1796477252.i2mgvc
+  append task-NEW -> rc=0
+  counter=[2] queue (seq kind key):
+    1 stale task-a
+    2 stale task-NEW
+  ack --ack-through 1 rc=0
+  counter=[2] queue (seq kind key):
+    2 stale task-NEW
+=== [head] S6 rename fails
+  append task-a -> rc=0
+  append task-NEW -> rc=1
+  counter=[1] queue (seq kind key):
+    1 stale task-a
+  temp leftovers: 0
+=== [head] S7 40 concurrent appends
+  rows=40 unique_seqs=40 counter=40

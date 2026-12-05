@@ -1,0 +1,164 @@
+=== check.sh on the committed model
+exit=0
+Progress(14) at 2026-12-05 07:40:02: 744 states generated, 397 distinct states found, 0 states left on queue.
+Model checking completed. No error has been found.
+744 states generated, 397 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 14.
+leftover TLC dirs: 0
+
+=== mutant: truncating counter write, no queued-row floor
+69c69
+<     /\ pendingSeq' = Max({seqFile} \cup Seqs(queue)) + 1
+---
+>     /\ pendingSeq' = seqFile + 1
+92c92,93
+<     /\ UNCHANGED <<seqFile, queue, pendingSeq, mainClaim, main, cutoff, ackRows,
+---
+>     /\ seqFile' = 0
+>     /\ UNCHANGED <<queue, pendingSeq, mainClaim, main, cutoff, ackRows,
+exit=12
+Error: Invariant NoUnseenConsumption is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ presented = {}
+/\ pendingSeq = 0
+/\ cutoff = 0
+/\ ackRows = {}
+/\ consumed = {}
+/\ crashes = 0
+/\ appended = {}
+/\ seqFile = 0
+/\ mainClaim = {}
+/\ producer = "idle"
+/\ main = "idle"
+/\ queue = {}
+
+State 2: <AppendBegin line 67, col 5 to line 73, col 49 of module WakeQueue>
+/\ presented = {}
+/\ pendingSeq = 1
+/\ cutoff = 0
+/\ ackRows = {}
+/\ consumed = {}
+/\ crashes = 0
+/\ appended = {}
+/\ seqFile = 1
+/\ mainClaim = {}
+/\ producer = "renamed"
+/\ main = "idle"
+/\ queue = {}
+
+State 3: <AppendFinish line 77, col 5 to line 82, col 49 of module WakeQueue>
+/\ presented = {}
+/\ pendingSeq = 1
+/\ cutoff = 0
+/\ ackRows = {}
+/\ consumed = {}
+/\ crashes = 0
+/\ appended = {1}
+/\ seqFile = 1
+/\ mainClaim = {}
+/\ producer = "idle"
+/\ main = "idle"
+/\ queue = {[seq |-> 1, id |-> 1]}
+
+State 4: <PowerLoss line 99, col 5 to line 106, col 80 of module WakeQueue>
+/\ presented = {}
+/\ pendingSeq = 1
+/\ cutoff = 0
+/\ ackRows = {}
+/\ consumed = {}
+/\ crashes = 1
+/\ appended = {1}
+/\ seqFile = 0
+/\ mainClaim = {}
+/\ producer = "idle"
+/\ main = "idle"
+/\ queue = {[seq |-> 1, id |-> 1]}
+
+State 5: <Drain line 116, col 5 to line 124, col 38 of module WakeQueue>
+/\ presented = {1}
+/\ pendingSeq = 1
+/\ cutoff = 1
+/\ ackRows = {}
+/\ consumed = {}
+/\ crashes = 1
+/\ appended = {1}
+/\ seqFile = 0
+/\ mainClaim = {1}
+/\ producer = "idle"
+/\ main = "drained"
+/\ queue = {[seq |-> 1, id |-> 1]}
+
+State 6: <AppendBegin line 67, col 5 to line 73, col 49 of module WakeQueue>
+/\ presented = {1}
+/\ pendingSeq = 1
+/\ cutoff = 1
+/\ ackRows = {}
+/\ consumed = {}
+/\ crashes = 1
+/\ appended = {1}
+/\ seqFile = 1
+/\ mainClaim = {1}
+/\ producer = "renamed"
+/\ main = "drained"
+/\ queue = {[seq |-> 1, id |-> 1]}
+
+State 7: <AppendFinish line 77, col 5 to line 82, col 49 of module WakeQueue>
+/\ presented = {1}
+/\ pendingSeq = 1
+/\ cutoff = 1
+/\ ackRows = {}
+/\ consumed = {}
+/\ crashes = 1
+/\ appended = {1, 2}
+/\ seqFile = 1
+/\ mainClaim = {1}
+/\ producer = "idle"
+/\ main = "drained"
+/\ queue = {[seq |-> 1, id |-> 1], [seq |-> 1, id |-> 2]}
+
+State 8: <AckFix line 130, col 5 to line 137, col 49 of module WakeQueue>
+/\ presented = {1}
+/\ pendingSeq = 1
+/\ cutoff = 1
+/\ ackRows = {1}
+/\ consumed = {}
+/\ crashes = 1
+/\ appended = {1, 2}
+/\ seqFile = 1
+/\ mainClaim = {1}
+/\ producer = "idle"
+/\ main = "fixed"
+/\ queue = {[seq |-> 1, id |-> 1], [seq |-> 1, id |-> 2]}
+
+State 9: <AckConsume line 142, col 5 to line 151, col 28 of module WakeQueue>
+/\ presented = {1}
+/\ pendingSeq = 1
+/\ cutoff = 1
+/\ ackRows = {}
+/\ consumed = {1, 2}
+/\ crashes = 1
+/\ appended = {1, 2}
+/\ seqFile = 1
+/\ mainClaim = {}
+/\ producer = "idle"
+/\ main = "idle"
+/\ queue = {}
+
+457 states generated, 288 distinct states found, 66 states left on queue.
+leftover TLC dirs: 0
+
+=== missing toolchain
+check.sh: tla2tools.jar not found at /nonexistent; run 'brew install --cask tla+-toolbox' or set FM_TLA2TOOLS_JAR
+exit=2
+
+=== mutant 2: truncating counter write only (queued-row floor kept)
+92c92,93
+<     /\ UNCHANGED <<seqFile, queue, pendingSeq, mainClaim, main, cutoff, ackRows,
+---
+>     /\ seqFile' = 0
+>     /\ UNCHANGED <<queue, pendingSeq, mainClaim, main, cutoff, ackRows,
+exit=0
+Progress(14) at 2026-12-05 07:40:16: 737 states generated, 391 distinct states found, 0 states left on queue.
+Model checking completed. No error has been found.
+737 states generated, 391 distinct states found, 0 states left on queue.
