@@ -84,8 +84,8 @@ test_taskless_firstmate_landing_merges_when_proven() {
   assert_logged_gh_merge "$case_dir" 9 example/repo --squash
   assert_grep "merge landed: repair-x1 $TASKLESS_URL taskless" "$main/state/.wake-queue" \
     'the outcome is recorded under the given id and marked taskless'
-  assert_grep fm-pr-poll-merge-notified-v1 "$main/state/repair-x1.pr-poll-merge-notified" \
-    'the merged PR is recorded for the readers of merged PRs'
+  assert_absent "$main/state/repair-x1.pr-poll-merge-notified" \
+    'a taskless merge leaves no task merge evidence for a later task to inherit'
   assert_guard_rule "$case_dir/guard-events.jsonl" merge-single-owner allow single-owner repair-x1
   assert_equals taskless "$("$JQ_BIN" -rs '[.[] | select(.guard == "merge-single-owner" and .decision == "allow")][0].cleared_by' \
     "$case_dir/guard-events.jsonl")" 'the routing event marks the landing taskless'
@@ -274,6 +274,21 @@ test_taskless_unrecorded_outcome_exits_nonzero() {
   pass 'a taskless merge whose outcome cannot be recorded exits nonzero'
 }
 
+test_taskless_queued_readback_exits_nonzero() {
+  local case_dir main rc=0
+  case_dir=$(taskless_landing_case taskless-queued)
+  main="$case_dir/wt"
+  taskless_proof "$case_dir" "$(cat "$case_dir/github-head")"
+  write_github_outcome "$case_dir" OPEN false true main
+  run_taskless "$case_dir" || rc=$?
+  expect_code 1 "$rc" "a queued taskless landing is not a success: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 9 example/repo --squash
+  assert_grep 'no outcome will be recorded for taskless landing' "$case_dir/stderr" \
+    "the unrecorded result is actionable: $(cat "$case_dir/stderr")"
+  assert_absent "$main/state/.wake-queue" 'a queued merge records no landed outcome'
+  pass 'a taskless merge that reads back queued exits nonzero'
+}
+
 test_taskless_failed_command_records_a_confirmed_merge() {
   local case_dir main rc=0
   case_dir=$(taskless_landing_case taskless-failed-merged)
@@ -358,6 +373,7 @@ test_taskless_landing_refuses_an_asynchronous_merge
 test_taskless_landing_refuses_a_pr_bound_to_a_task
 test_taskless_landing_refuses_an_unreadable_task_record
 test_taskless_unrecorded_outcome_exits_nonzero
+test_taskless_queued_readback_exits_nonzero
 test_taskless_failed_command_records_a_confirmed_merge
 test_taskless_landing_uses_code_root_objects_for_the_tested_tree
 test_taskless_landing_refuses_a_task_record_that_appears_while_waiting

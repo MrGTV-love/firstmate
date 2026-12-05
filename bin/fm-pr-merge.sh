@@ -47,7 +47,7 @@
 # bookkeeping with no subject without a task: spawn generation, the pr=/pr_head=
 # record and its merge poll, the PR binding, worktree lineage from the record,
 # the merge-authority record, backlog close and the pool-copy prune. The outcome
-# is recorded under the given id and marked taskless. Without a task record any
+# is recorded under the given id and marked taskless, with no per-id merge marker. Without a task record any
 # other forge, home or repository refuses with the unchanged missing-metadata error.
 # A PR that a task record in this home binds as its pr= is that task's, never
 # taskless, and is refused by name.
@@ -56,7 +56,8 @@
 # A merge command that fails on a PR then read back merged records the outcome
 # and still exits with that failure.
 # A successful merge command whose outcome cannot be recorded exits nonzero,
-# because no merge poll would report it later.
+# because no merge poll would report it later, and so does one whose PR then
+# reads back queued rather than merged.
 #
 # Every supported forge verifies recorded review evidence inside the away-record
 # hold immediately before its merge command. bin/fm-review-record.py's header owns
@@ -2458,6 +2459,7 @@ case "$PROVIDER" in
       printf 'verified: %s is queued (state=%s, merged=%s, isInMergeQueue=%s)\n' \
         "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED"
       report_taskless_outcome_unrecorded
+      [ "$TASKLESS" = false ] || exit 1
       exit 0
     else
       github_report_forge_output "$merge_output"

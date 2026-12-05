@@ -25,7 +25,7 @@ record_review() {  # <case_dir> <head> <verdict> <reader> <authors-json> [extra 
   local case_dir=$1 head=$2 verdict=$3 reader=$4 authors=$5
   shift 5
   printf 'VERDICT: %s head=%s\nIndependent reader evidence.\n' "$verdict" "$head" > "$case_dir/report.md"
-  FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$head" --verdict "$verdict" \
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$RECORD" review --pr "$URL" --head "$head" --verdict "$verdict" \
     --reader-model "$reader" --author-groups "$authors" \
     --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
     --report "$case_dir/report.md" "$@"
@@ -55,7 +55,8 @@ make_taskless_case() {  # <name>
 taskless_verify() {  # <case_dir> <head> [flags...]
   local case_dir=$1 head=$2
   shift 2
-  NM_HOME="${TASKLESS_NM_HOME:-$NM_FIXTURE}" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" \
+  NM_HOME="${TASKLESS_NM_HOME:-$NM_FIXTURE}" FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" \
+    "$RECORD" verify --pr "$URL" \
     --head "$head" --task repair-x1 --base "$BASE" "$@"
 }
 
