@@ -1,0 +1,17 @@
+run_id	head_sha	script	candidates	selected_by	rerun_passed	verdict
+44754348914	d432729a223a2532040522714b42c4ba2b406655	tests/fm-pi-primary-types.test.sh			no	unknown
+45071130577	87836f79b0b80036ea134ea42e0a27569773f04e	tests/fm-pi-primary-types.test.sh	382	382	no	carried
+45428277273	032c4871b727d48419bfffca6f2654b345fbafd6	tests/fm-spawn-pool-base-freshen.test.sh	431		yes	not-selected
+45956951550	d25e907c147d9e9460d1430d9632f682011eee2c	tests/fm-watch-checkpoint.test.sh	451		yes	not-selected
+46102225308	c4a207ac390cb1f1311bab19b0ce1e84384a374f	tests/fm-ci-workflow.test.sh	473		no	not-selected
+46102225308	c4a207ac390cb1f1311bab19b0ce1e84384a374f	tests/fm-test-run.test.sh	473	473	no	selected
+46201431847	5eba04457308af69dca580fedb4fed98aeb9b880	tests/fm-afk-return.test.sh	474		no	not-selected
+46246683780	755f46082ea1953782a3aa75b4694c2bb7df91ca	tests/fm-cpu-pass.test.sh	443	443	no	selected
+46276508231	e3ee5d2b7936c97212d49e5c9f32a3d49fb1fa13	tests/fm-test-size-guard.test.sh	442,483	442,483	no	selected
+46332854135	ab6e1c45135b757d87a3eb2b2334d3c55ee48c8d	tests/fm-teardown-docker.test.sh	489		no	not-selected
+46344467833	b3e7cf08e8d24d2b329840804503811dfbc41688	tests/fm-pi-watch-extension.test.sh	494		no	not-selected
+46688879233	6b981106aaeb158a45439905556e3716c5923cac	tests/fm-startup-network.test.sh	496		no	not-selected
+46844711681	c9fb1c564c9bc6597b593012cebec43fd5f7f7b8	tests/fm-startup-network.test.sh	521		no	not-selected
+46990223390	94f35f0eaa3d51531c7c3666f02075a33df46627	tests/fm-spawn-pool-base-freshen.test.sh	528	528	no	selected
+47406456002	24f2122c31080fba527932ff3fc3c5010746c142	tests/fm-duration.test.sh	561	561	no	selected
+47432429503	69cd9ae0bfeb3d0887139764db74493224391b0e	tests/fm-startup-network.test.sh	563	563	no	selected

@@ -1,0 +1,10 @@
+PASS attempt-1 accounting: a rerun run counts once by its first attempt; in-progress runs are counted apart
+PASS critical path: plan, queue, run and tail of the last-finishing job sum to the attempt wall time
+PASS log parsing: FM_TEST_END exit codes and the continued --jobs value; the rerun at the same sha passed
+PASS 404 log: each attempt reads its own timing artifact; a job with neither keeps its failed or unfinished step
+PASS per-script failures: main-push failures and rerun passes aggregate per script
+PASS replay: each PR selector runs at its merge base; its trace names the top path, with moved cases, and case arm; a refusal is kept
+PASS under-selection: a main-push failure is checked against every PR merged since the last tested main run
+PASS read-only: 24 gh calls, all plain "gh api" reads; the source repository is unchanged
+PASS cache: a second run reuses each merge commit replay and immutable reads, with identical tables
+PASS transient errors: one 504 is retried; a persistent one fails the run without echoing the signed URL
