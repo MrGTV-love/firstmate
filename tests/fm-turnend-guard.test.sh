@@ -1184,7 +1184,7 @@ const contracts = {
   'fm-arm-pretool-check.sh': ['PreToolUse'],
   'fm-host-mirror.sh': ['UserPromptSubmit', 'Stop'],
   'fm-turnend-guard.sh': ['Stop'],
-  'fm-claude-stop-autoarm.sh': ['Stop'],
+  'fm-claude-stop-autoarm.sh': ['Stop', 'StopFailure'],
   'fm-claude-hold-release.sh': ['UserPromptSubmit', 'StopFailure'],
   'fm-procevent-posttool-check.sh': ['PostToolUse'],
 };
