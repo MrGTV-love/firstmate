@@ -143,7 +143,7 @@ test_contract_line_counts_only_inside_the_task_section() {
   IFS='|' read -r home proj fakebin <<EOF
 $rec
 EOF
-  id=contract-scope
+  id='contract-scope'
   FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
   brief="$home/data/$id/brief.md"
   contract="$home/data/$id/adopted.md"
@@ -270,7 +270,7 @@ test_ship_spawn_requires_a_pr_size_budget() {
 $rec
 EOF
   events="$TMP_ROOT/budget-guard-events.jsonl"
-  id=budget-ship
+  id='budget-ship'
   FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
   brief="$home/data/$id/brief.md"
   fill_task_subsections "$brief" "Fix the thing." "Keep it small."
