@@ -21,8 +21,9 @@ review and captain-word for each canonical PR URL. Reads share the same lock.
 verify derives authors anew from the exact head's commits outside the merge base,
 with replacement objects disabled. fm-pr-merge.sh supplies --base as the live
 forge's exact full 40- or 64-hex base SHA, never a stale local target ref. verify requires
---task selecting state/<task>.meta and --base; fetch the exact base and full head
-locally first. Group ship exists whenever any commit lacks the no-mistakes(
+--task and --base; --task selects state/<task>.meta unless --taskless (below) says
+the id names no task record. Fetch the exact base and full head locally first.
+Group ship exists whenever any commit lacks the no-mistakes(
 prefix or the current incarnation has a ship model, even when every subject
 starts no-mistakes(. It uses the current meta,
 any state/<task>.control-relaunch.meta-prior, and every model in the
