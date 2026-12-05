@@ -68,7 +68,7 @@ test_branch_prompt_is_byte_stable_and_above_cache_floor() {
   # A taskless landing (bin/fm-pr-merge.sh) has no task to close: claiming a
   # lease and running teardown on its wake only produces a refusal to report.
   case "$out_a" in
-    *"\`check: merge landed: <id> <url> taskless\` wake names no task"*"claim no lease, run no teardown"*"report the merged URL as a routine outcome"*) ;;
+    *"\`check: merge landed:\` wake that ends in the \`taskless\` tag (an authority tag such as \`away\` may precede it) names no task"*"claim no lease, run no teardown"*"report the merged URL as a routine outcome"*) ;;
     *) fail "branch prompt lost the taskless merge-landed exception" ;;
   esac
   case "$out_a" in
