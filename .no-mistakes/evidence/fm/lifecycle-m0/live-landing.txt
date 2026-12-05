@@ -1,0 +1,65 @@
+=================== code=base: fm-pr-merge.sh pr-github.com-example-repo-9 https://github.com/example/repo/pull/9 (maintainer landing home, green, two reader families)
+exit=1
+-- stdout
+-- stderr
+error: task metadata is unavailable
+-- forge merge calls
+(none)
+-- state/
+review-records.jsonl
+-- wake queue
+(none)
+=================== code=target: fm-pr-merge.sh pr-github.com-example-repo-9 https://github.com/example/repo/pull/9 (maintainer landing home, green, two reader families)
+exit=0
+-- stdout
+verified: https://github.com/example/repo/pull/9 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+-- stderr
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/repo/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 9a0e533f9a463c6868871e31b3b912e08d962011, which contains the current main tip 60840675783a88ad1842c63c20f2f5d7d3b2e08d
+review: PASS
+-- forge merge calls
+pr merge 9 --repo example/repo --match-head-commit 9a0e533f9a463c6868871e31b3b912e08d962011 --squash
+-- state/
+.wake-queue
+.wake-queue.seq
+.watcher-down
+review-records.jsonl
+-- wake queue
+1796507331	1	check	merged-pr-github.com-example-repo-9-https://github.com/example/repo/pull/9	check: merge landed: pr-github.com-example-repo-9 https://github.com/example/repo/pull/9 taskless
+-- guard events (target)
+{"ts":"2026-12-05T21:48:48Z","guard":"merge-single-owner","rule":"single-owner","task":"pr-github.com-example-repo-9","version":"1","system":"firstmate","session":"pr-github.com-example-repo-9","decision":"allow","source_ok":true,"elapsed_ms":0,"cleared_by":"taskless","repeat":1,"override":false,"head":"","base":"","actor":"main","opportunity":true}
+{"ts":"2026-12-05T21:48:49Z","guard":"merge-held-task","rule":"captain-hold","task":"pr-github.com-example-repo-9","version":"1","system":"firstmate","session":"pr-github.com-example-repo-9","decision":"allow","source_ok":true,"elapsed_ms":0,"cleared_by":"retry","repeat":1,"override":false,"head":"","base":"","actor":"main","opportunity":true}
+{"ts":"2026-12-05T21:48:50Z","guard":"merge-checks-green","rule":"checks-green","task":"pr-github.com-example-repo-9","version":"1","system":"firstmate","session":"pr-github.com-example-repo-9","decision":"allow","source_ok":true,"elapsed_ms":0,"cleared_by":"retry","repeat":1,"override":false,"head":"9a0e533f9a463c6868871e31b3b912e08d962011","base":"main","actor":"main","opportunity":true}
+{"ts":"2026-12-05T21:48:51Z","guard":"merge-required-reported","rule":"required-reported","task":"pr-github.com-example-repo-9","version":"1","system":"firstmate","session":"pr-github.com-example-repo-9","decision":"allow","source_ok":true,"elapsed_ms":0,"cleared_by":"retry","repeat":1,"override":false,"head":"9a0e533f9a463c6868871e31b3b912e08d962011","base":"main","actor":"main","opportunity":true}
+{"ts":"2026-12-05T21:48:51Z","guard":"merge-landing-tree-tested","rule":"base-read","task":"pr-github.com-example-repo-9","version":"1","system":"firstmate","session":"pr-github.com-example-repo-9","decision":"allow","source_ok":true,"elapsed_ms":0,"cleared_by":"retry","repeat":1,"override":false,"head":"9a0e533f9a463c6868871e31b3b912e08d962011","base":"main","actor":"main","opportunity":true}
+{"ts":"2026-12-05T21:48:51Z","guard":"merge-landing-tree-tested","rule":"base-containment","task":"pr-github.com-example-repo-9","version":"1","system":"firstmate","session":"pr-github.com-example-repo-9","decision":"allow","source_ok":true,"elapsed_ms":0,"cleared_by":"retry","repeat":1,"override":false,"head":"9a0e533f9a463c6868871e31b3b912e08d962011","base":"main","actor":"main","opportunity":false}
+{"ts":"2026-12-05T21:48:51Z","guard":"merge-landing-tree-tested","rule":"base-tip-changed","task":"pr-github.com-example-repo-9","version":"1","system":"firstmate","session":"pr-github.com-example-repo-9","decision":"allow","source_ok":true,"elapsed_ms":0,"cleared_by":"retry","repeat":1,"override":false,"head":"9a0e533f9a463c6868871e31b3b912e08d962011","base":"main","actor":"main","opportunity":false}
+-- drain wake
+1796507331	1	check	merged-pr-github.com-example-repo-9-https://github.com/example/repo/pull/9	check: merge landed: pr-github.com-example-repo-9 https://github.com/example/repo/pull/9 taskless
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 46839.1796507331.9JZhwa
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  Unread wake(s) queued, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, repair missing watcher supervision according to the session-start block for this harness; do not use shell &.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+-- retry after merge (forge now reports MERGED)
+exit=1
+-- stdout
+-- stderr
+error: refusing to merge https://github.com/example/repo/pull/9
+  - state is "MERGED", not open
+-- forge merge calls
+(none)
+-- state/
+.guard-watcher-stale-banner
+.main-eligible-rows
+.main-eligible-rows.held
+.wake-queue
+.wake-queue.seq
+.watcher-down
+review-records.jsonl
+-- wake queue
+1796507331	1	check	merged-pr-github.com-example-repo-9-https://github.com/example/repo/pull/9	check: merge landed: pr-github.com-example-repo-9 https://github.com/example/repo/pull/9 taskless

@@ -1,0 +1,33 @@
+=== unreported: exit=1
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+error: refusing to merge https://github.com/example/repo/pull/9
+  - required check 'build' has not reported at head 12c138a4452e67ab97e3718fc4c46c31d46001ca
+error: these required checks have not reported: build
+forge merge calls: 0; meta files: 0
+=== queue: exit=1
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+error: a taskless landing needs a direct merge, with a base branch proven to have no merge queue, because nothing would record a queued outcome; nothing was handed to the forge
+forge merge calls: 0; meta files: 0
+=== otherid: exit=1
+error: refusing a taskless landing under an id its PR does not name, so its captain hold cannot be sidestepped: for https://github.com/example/repo/pull/9 use pr-github.com-example-repo-9, not repair-x2
+forge merge calls: 0; meta files: 0
+=== stale: exit=1
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+error: refusing to merge https://github.com/example/repo/pull/9
+  - head fcfe9124aff51887d02265e7dd8262bec68d47f8 lacks the current tip 69c923ed48ed3018c7abd1beb5526c4ba4f59ddb of base branch main (1 commits behind): it was built on main at c048b2270a35d87b5f581bd3caf6cb2f8cbdddc4, so no check ran on the tree this merge would land
+Update the branch so its head contains main at 69c923ed48ed3018c7abd1beb5526c4ba4f59ddb (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree. Re-running the jobs or reopening the pull request does not change the tree, and no waiver applies. When the new checks pas
+forge merge calls: 0; meta files: 0
+=== tipmove: exit=1
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+error: refusing to merge https://github.com/example/repo/pull/9: base branch main is at 6d89396cc08fcecb676c625eff196ce337963b1b, not the tip e3079abcb79bb69ad2a565533add9c1fd5e89cad that head 9e395326ae65e673f7f5b737697e961f2fe7775b was verified to contain, so the tree this merge would land is not 
+forge merge calls: 0; meta files: 0
+away enter rc=0 record=.afk-contract 
+=== away: exit=0
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+forge merge calls: 1; meta files: 0
+-- full stderr
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/repo/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head a0cddbba2674ab130790d945dfa5bab91c34c241, which contains the current main tip ef2c6ea1b218f8fd686c0c75be12531c1b9ebb65
+review: PASS
+-- wake
+1796507489	1	check	merged-pr-github.com-example-repo-9-https://github.com/example/repo/pull/9	check: merge landed: pr-github.com-example-repo-9 https://github.com/example/repo/pull/9 away taskless
