@@ -63,7 +63,6 @@ Before fixing, working around, or leaving any symptom, name the process that pro
 
 `bin/fm-send.sh` fails closed unless `FM_HOME` is explicit, so a steer cannot silently resolve against another home.
 
-A `state/<id>.status` line is a wake event, not current-state truth; `bin/fm-crew-state.sh` owns current-state reconciliation, so use it whenever current state matters, especially before re-escalating an old decision, blocker, or pause.
 Treat `data/captain.md` as the domain-local record of captain preferences, optional `data/captain-shared.md` as the main-authoritative shared captain-preference file for secondmate inheritance, and `data/learnings.md` as curated home-local knowledge, regardless of harness memory.
 
 ## 3. Session start (run once at every session start)
@@ -225,6 +224,7 @@ Fleet supervision is an always-loaded operational contract; `docs/architecture.m
 - Never pipe or chain the acknowledgement with another command; inspect its own exit status before reporting success or retrying.
 - Run `WAKE_ACK_REQUIRED` as one foreground tool call with no other command, pipe, or backgrounding; wait for that call's exit status before continuing.
 - After any supervision-branch acknowledgement succeeds or reports that a sequence is already processed, never acknowledge that sequence again or retry the refusal.
+- A status line is a wake event, not current state; use `bin/fm-crew-state.sh` when current state matters, especially before re-escalating an old decision, blocker, or pause.
 - `bin/fm-status-event-lib.sh` owns the distinction between declared `paused:` waits and `blocked:` events needing firstmate action; `bin/fm-brief.sh` owns worker declaration instructions.
 
 Handle actionable wakes as follows:
@@ -245,7 +245,7 @@ Never broadly kill watchers, especially never `pkill -f bin/fm-watch.sh`, becaus
 A forced repair must use the home-scoped owner path emitted by supervision instructions.
 
 Guard warnings do not replace the contract.
-The worktree-tangle warning must be resolved without touching unlanded work.
+The worktree-tangle warning protects section 7's isolated task worktree and must be resolved without touching unlanded work.
 Harness-aware turn-end guards are structural backstops, not permission to omit the live cycle.
 
 ### Away-mode and quiet-mode stub
