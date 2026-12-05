@@ -466,7 +466,10 @@ SH
 # just then; that is also how a case signals the bound, by its own process id,
 # which cannot be stale. Once this test shell is gone the fake time runs out,
 # so the bound stops and KILLs its watcher instead of waiting for a case that
-# will never advance it. With FM_BOUND_TRACE_STOP_AFTER_REAP set it logs the
+# will never advance it. With FM_BOUND_LAG set to "<signal> <seconds>", the fake
+# time moves on that many seconds just before the bound first sends that signal,
+# as though the bound were descheduled right then. With
+# FM_BOUND_TRACE_STOP_AFTER_REAP set it logs the
 # waitpid that reaps the watcher and sends the bound a TERM right after it, as a
 # stop that lands just then would.
 write_bound_trace() {  # <dir>
@@ -523,7 +526,12 @@ if ($control) {
     return $left;
   };
 }
+my ($lag_signal, $lag) = split " ", $ENV{FM_BOUND_LAG} // "";
 *CORE::GLOBAL::kill = sub {
+  if ($control && defined $lag_signal && $_[0] eq $lag_signal) {
+    $fake_now += $lag;
+    undef $lag_signal;
+  }
   note("kill", @_) if $_[0] eq "KILL";
   my $sent = CORE::kill($_[0], @_[1 .. $#_]);
   note("kill", @_) unless $_[0] eq "KILL";
@@ -645,6 +653,29 @@ test_checkpoint_kill_comes_kill_after_seconds_after_the_stop() {
   pass "a checkpoint's KILL comes kill-after seconds after its stop, however late its follow-up TERM, and the cleanup that TERM starts fits before it"
 }
 
+# The grace runs from the moment the stop signal has gone out, as an alarm set
+# after sending it would. Here the bound is descheduled for longer than the
+# whole grace between deciding to stop its watcher and sending the INT; the
+# watcher must still get the full grace from that INT, not a KILL at once.
+test_the_cleanup_grace_runs_from_the_sent_stop() {
+  local home
+  home=$(make_home grace-from-send)
+  lost_interrupt_cleanup_fixture "$home"
+  start_bound_checkpoint "$home" FM_WATCHER_CLEANUP_LOCK_BOUND=6 FM_BOUND_LAG="INT 10"
+  await_bound_fixture "$home" "$home/ready"
+  set_bound_clock "$home" 86400
+  await_bound_sent "$home" INT || fail_bound "$home" "the bound did not stop its watcher at its deadline"
+  bound_withholds "$home" KILL \
+    || fail_bound "$home" "a bound descheduled before its stop INT KILLed the watcher as soon as it sent the INT"
+  set_bound_clock "$home" 86415.9
+  bound_withholds "$home" KILL || fail_bound "$home" "KILL came before the grace after the sent INT was over"
+  set_bound_clock "$home" 86416
+  await_bound_sent "$home" KILL || fail_bound "$home" "KILL did not come when the grace after the sent INT was over"
+  await_test_checkpoint "$home" || fail "the checkpoint did not exit after KILL: $(cat "$home/run/err")"
+  expect_code 124 "$TEST_CHECKPOINT_STATUS" "checkpoint exit after KILL: $(cat "$home/run/err")"
+  pass "a checkpoint's cleanup grace runs from the stop signal it sent, however late it sent it"
+}
+
 # A stop signal can reach the bound in the same poll its deadline passes. The
 # deadline then stops the watcher and starts the grace; the signal, forwarded,
 # starts the cleanup of a watcher whose INT trap was lost, and nothing may count
@@ -744,6 +775,7 @@ test_checkpoint_follows_an_unanswered_interrupt_with_terminate
 test_timeout_fallback_stops_a_watcher_that_lost_its_interrupt_trap
 test_fallback_tool_stop_signal_reaches_the_watcher_once
 test_checkpoint_kill_comes_kill_after_seconds_after_the_stop
+test_the_cleanup_grace_runs_from_the_sent_stop
 test_a_stop_signal_at_the_deadline_leaves_the_cleanup_its_grace
 test_bound_sends_nothing_once_it_has_reaped_the_watcher
 test_interrupted_supervision_host_finishes_its_cleanup

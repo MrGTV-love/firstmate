@@ -88,8 +88,9 @@ trap 'rm -f "$OUT" "$ERR"' EXIT
 # arrived: the poll loop sends every signal before it reaps, so nothing is sent
 # once the command could have been reaped and its pid or group reused.
 # The deadline and each step after a stop are fixed times on the monotonic clock,
-# set once (the step times when the stop begins), and the poll loop acts on the
-# clock alone, never sleeping past the next step's time. A late poll therefore
+# set once (the step times from the moment the first stop signal has been sent,
+# as an alarm set after that send would time them), and the poll loop acts on
+# the clock alone, never sleeping past the next step's time. A late poll therefore
 # cannot push a later step back, and no leftover timer can stand for one: KILL
 # comes kill-after seconds after the stop began however the loop is scheduled.
 # When the deadline passes in the same poll as a stop signal arrives, the
@@ -146,8 +147,11 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
           @stop = ($signal);
         }
         if (@stop) {
+          my $first = $stop[0];
+          kill $_, -$pid for splice @stop;
+          $now = clock_gettime(CLOCK_MONOTONIC);
           $kill_at = $now + $kill_after;
-          $term_at = $now + 1 if $follow_up && $stop[0] eq "INT";
+          $term_at = $now + 1 if $follow_up && $first eq "INT";
         }
       }
       kill $_, -$pid for @stop;
