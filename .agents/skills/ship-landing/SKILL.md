@@ -37,6 +37,8 @@ Tear down a ship task only after landing is confirmed, except for the attended r
 A teardown refusal for uncommitted or unlanded work is a stop-and-investigate result, never an obstacle to bypass.
 Never force teardown without explicit discard authority; follow [`fm-teardown.sh`](../../../bin/fm-teardown.sh)'s captain-words discard contract.
 After successful teardown, record completion, retain only the configured recent Done history, and re-evaluate queued work whose blockers and time gates have cleared.
+A `check: merge landed: <id> <url> taskless` wake names no task: Main's landing home landed its own Firstmate repair PR without a task record, under the taskless landing in [`fm-pr-merge.sh`](../../../bin/fm-pr-merge.sh)'s header.
+Report the merged URL as a routine outcome; claim no lease and run no teardown, completion record, or backlog close for it.
 
 A secondmate is persistent and an empty queue is healthy.
 Retire one only on an explicit captain or main-firstmate decision, after loading `secondmate-provisioning`; its home must contain no work under way, and forced discard still requires explicit captain authority.

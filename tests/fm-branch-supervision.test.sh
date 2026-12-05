@@ -65,6 +65,12 @@ test_branch_prompt_is_byte_stable_and_above_cache_floor() {
     *"A worker whose pull request has landed is finished, not stuck"*"\`check: merge landed:\` wake names exactly that moment"*"\`bin/fm-teardown.sh <task>\` with no flags"*"never forced, worked around, or repaired by hand"*) ;;
     *) fail "branch prompt lost the landed-work cleanup rule" ;;
   esac
+  # A taskless landing (bin/fm-pr-merge.sh) has no task to close: claiming a
+  # lease and running teardown on its wake only produces a refusal to report.
+  case "$out_a" in
+    *"\`check: merge landed: <id> <url> taskless\` wake names no task"*"claim no lease, run no teardown"*"report the merged URL as a routine outcome"*) ;;
+    *) fail "branch prompt lost the taskless merge-landed exception" ;;
+  esac
   case "$out_a" in
     *"A second mate's status log is a relay channel for its child work"*"retiring a second mate is MAIN's alone"*"Report a second mate's signal wake from the status lines that wake newly presents"*"A second mate's stale wake is a liveness event: report it even when it presents no new status lines."*) ;;
     *) fail "branch prompt lost the second-mate relay, signal-span, or stale-liveness rule" ;;
