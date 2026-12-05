@@ -25,6 +25,28 @@ wait_for_checkpoint_lock() {  # <home> <checkpoint-pid>
   fm_test_wait_until --while-alive "$2" -- checkpoint_watcher_running "$1"
 }
 
+# Starts the checkpoint in <home>/run (start_test_checkpoint in
+# tests/wake-helpers.sh) and returns once its watcher is past startup.
+start_checkpoint_past_startup() {  # <home> [NAME=value...]
+  local home=$1
+  shift
+  start_test_checkpoint "$CHECKPOINT" "$home" "$home/run" "$@"
+  if ! wait_for_checkpoint_lock "$home" "$TEST_CHECKPOINT"; then
+    fm_test_signal_job TERM "$TEST_CHECKPOINT" || true
+    fail "the checkpoint's watcher never got past startup: $(cat "$home/run/out" "$home/run/err")"
+  fi
+}
+
+# Runs the checkpoint in <home>/run until it passes a wake through, failing once
+# its watcher completes three polls without one. Sets TEST_CHECKPOINT_STATUS.
+run_checkpoint_to_a_wake() {  # <home> [NAME=value...]
+  local home=$1
+  shift
+  start_test_checkpoint "$CHECKPOINT" "$home" "$home/run" "$@"
+  await_test_checkpoint "$home" \
+    || fail "the checkpoint polled without passing a wake through: $(cat "$home/run/out")"
+}
+
 test_quiet_checkpoint_exits_124_cleanly() {
   local home out err status
   home=$(make_home quiet)
@@ -364,11 +386,9 @@ test_announced_recovery_is_not_reannounced_by_next_checkpoint() {
   append_wake "$home/state" check buried 'check: unacknowledged durable wake' \
     || fail "could not append the unacknowledged durable wake"
 
-  status=0
-  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
-    "$CHECKPOINT" --seconds 5 >"$out" 2>"$err" || status=$?
-  expect_code 0 "$status" "first recovery checkpoint exit"
-  assert_contains "$(cat "$out")" "check: rearm-resurface" \
+  run_checkpoint_to_a_wake "$home" FM_CHECK_INTERVAL=999999
+  expect_code 0 "$TEST_CHECKPOINT_STATUS" "first recovery checkpoint exit"
+  assert_contains "$(cat "$home/run/out")" "check: rearm-resurface" \
     "first checkpoint did not announce the pending recovery"
   marker=$(cat "$home/state/.watcher-down")
   case "$marker" in
@@ -396,45 +416,28 @@ test_announced_recovery_is_not_reannounced_by_next_checkpoint() {
 }
 
 test_never_announced_recovery_is_announced_once() {
-  local home out err status
+  local home
   home=$(make_home pending-recovery)
-  out="$home/out.txt"
-  err="$home/err.txt"
   printf 'pending:downtime:unreported.1.aaa\n' > "$home/state/.watcher-down"
-
-  status=0
-  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
-    "$CHECKPOINT" --seconds 5 >"$out" 2>"$err" || status=$?
-
-  expect_code 0 "$status" "pending recovery checkpoint exit"
-  [ "$(grep -c '^check: rearm-resurface$' "$out" || true)" -eq 1 ] \
-    || fail "never-announced recovery did not surface exactly once: $(cat "$out")"
+  run_checkpoint_to_a_wake "$home" FM_CHECK_INTERVAL=999999
+  expect_code 0 "$TEST_CHECKPOINT_STATUS" "pending recovery checkpoint exit"
+  [ "$(grep -c '^check: rearm-resurface$' "$home/run/out" || true)" -eq 1 ] \
+    || fail "never-announced recovery did not surface exactly once: $(cat "$home/run/out")"
   [ "$(cat "$home/state/.watcher-down")" = 'announced:downtime:unreported.1.aaa' ] \
     || fail "never-announced recovery did not retain its announced generation"
   pass "a never-announced recovery still surfaces once from a foreground checkpoint"
 }
 
 test_queue_append_during_checkpoint_still_resurfaces() {
-  local home out err status checkpoint_pid
+  local home
   home=$(make_home queue-append)
-  out="$home/out.txt"
-  err="$home/err.txt"
-
-  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
-    "$CHECKPOINT" --seconds 5 >"$out" 2>"$err" &
-  checkpoint_pid=$!
-  wait_for_checkpoint_lock "$home" "$checkpoint_pid" || {
-    kill "$checkpoint_pid" 2>/dev/null || true
-    wait "$checkpoint_pid" 2>/dev/null || true
-    fail "queue-append checkpoint did not take the watcher lock"
-  }
+  start_checkpoint_past_startup "$home" FM_CHECK_INTERVAL=999999
   append_wake "$home/state" check concurrent 'check: appended during checkpoint' \
     || fail "could not append a durable wake during the checkpoint"
-  status=0
-  wait "$checkpoint_pid" || status=$?
-
-  expect_code 0 "$status" "queue-append checkpoint exit"
-  assert_contains "$(cat "$out")" "check: rearm-resurface" \
+  await_test_checkpoint "$home" \
+    || fail "the checkpoint polled without passing its wake through: $(cat "$home/run/out")"
+  expect_code 0 "$TEST_CHECKPOINT_STATUS" "queue-append checkpoint exit"
+  assert_contains "$(cat "$home/run/out")" "check: rearm-resurface" \
     "queue append during checkpoint did not resurface"
   grep "$(printf '\tcheck\tconcurrent\tcheck: appended during checkpoint')" \
     "$home/state/.wake-queue" >/dev/null \
@@ -443,28 +446,22 @@ test_queue_append_during_checkpoint_still_resurfaces() {
 }
 
 test_signal_passes_through_and_exits_zero() {
-  local home out err status drained
+  local home drained
   home=$(make_home signal)
-  out="$home/out.txt"
-  err="$home/err.txt"
-  (
-    sleep 1
-    printf 'done: synthetic wake\n' > "$home/state/demo.status"
-  ) &
-  status=0
-  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 "$CHECKPOINT" --seconds 8 >"$out" 2>"$err" || status=$?
-  expect_code 0 "$status" "signal checkpoint exit"
-  assert_contains "$(cat "$out")" "signal:" "signal wake was not passed through"
+  start_checkpoint_past_startup "$home" FM_CHECK_INTERVAL=999999
+  printf 'done: synthetic wake\n' > "$home/state/demo.status"
+  await_test_checkpoint "$home" \
+    || fail "the checkpoint polled without passing its wake through: $(cat "$home/run/out")"
+  expect_code 0 "$TEST_CHECKPOINT_STATUS" "signal checkpoint exit"
+  assert_contains "$(cat "$home/run/out")" "signal:" "signal wake was not passed through"
   drained=$(FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh")
   assert_contains "$drained" $'\tsignal\tdemo.status\t' "signal wake was not queued durably"
   pass "checkpoint passes through a real watcher wake and leaves the queue for drain"
 }
 
 test_registered_check_uses_preserved_watcher_environment() {
-  local home out err status
+  local home
   home=$(make_home check-env)
-  out="$home/out.txt"
-  err="$home/err.txt"
   cat > "$home/state/env-check.check.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'env check fired with FM_CHECK_INTERVAL=%s\n' "${FM_CHECK_INTERVAL:-missing}"
@@ -472,11 +469,10 @@ SH
   chmod 0700 "$home/state/env-check.check.sh"
   FM_HOME="$home" "$ROOT/bin/fm-check-register.sh" env-check >/dev/null \
     || fail "could not register checkpoint custom check"
-  status=0
-  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=1 "$CHECKPOINT" --seconds 5 >"$out" 2>"$err" || status=$?
-  expect_code 0 "$status" "check checkpoint exit"
-  assert_contains "$(cat "$out")" "check:" "check wake was not passed through"
-  assert_contains "$(cat "$out")" "FM_CHECK_INTERVAL=1" "watcher environment was not preserved"
+  run_checkpoint_to_a_wake "$home" FM_CHECK_INTERVAL=1
+  expect_code 0 "$TEST_CHECKPOINT_STATUS" "check checkpoint exit"
+  assert_contains "$(cat "$home/run/out")" "check:" "check wake was not passed through"
+  assert_contains "$(cat "$home/run/out")" "FM_CHECK_INTERVAL=1" "watcher environment was not preserved"
   pass "checkpoint preserves watcher environment for registered custom checks"
 }
 
