@@ -2327,6 +2327,9 @@ fm_failure_episode_reset() {
 #     A held-close "refused" outcome also records "recovery_generation=G": it
 #     is the early-redelivery receipt that the next claim (fm_autoarm_claim_next)
 #     consumes, so a refused write must keep that field.
+#     A claim taken by a Stop firing whose payload named its Claude session also
+#     records "claude_session=C", which every later owned write of that
+#     generation keeps.
 #     Line 2 is the claiming process's pid-identity, the same identity every other
 #     supervision lock in this repo records (fm_pid_identity above). The
 #     identity is MANDATORY: a claimant that cannot record it does not claim
@@ -2340,11 +2343,19 @@ fm_failure_episode_reset() {
 #     than the guard grace, which proves the owner hung mid-arm with nothing
 #     supervising (every legitimate arming phase with no watcher is bounded in
 #     seconds, while a healthy hours-long cycle keeps the beacon beating).
+#     For a firing that names its Claude session, a claim recorded under a
+#     different claude_session is not open either: Claude delivers a hook's
+#     exit-2 rewake to the session that launched it, so a claim from a session
+#     Claude has since continued under a new id (a backgrounded session's
+#     --fork-session resume, still under the lock-holding front end) can only
+#     wake a conversation nobody runs. A claim or a caller without a session
+#     is judged as before.
 #   - Every firing DEFERS (exits 0) to an open claim; anything else - a
 #     terminal outcome, a dead or identity-mismatched owner, a stuck owner, an
-#     identityless entry, or no claim at all - lets the next firing take
-#     generation N+1 (fm_autoarm_claim_next). Taking a newer generation IS the
-#     reclaim: a steady-state predecessor is never signalled or revoked.
+#     identityless entry, an earlier session's claim, or no claim at all - lets
+#     the next firing take generation N+1 (fm_autoarm_claim_next). Taking a
+#     newer generation IS the reclaim: a steady-state predecessor is never
+#     signalled or revoked.
 #   - The owner lock state/.claude-autoarm.lock is a micro-mutex for ledger
 #     updates and re-emit delivery decisions; it is never held across a lock
 #     wait, arming, or output. docs/watcher-continuity.md owns the delivery
@@ -2408,7 +2419,8 @@ _fm_autoarm_epoch_field() {  # <epoch-file> <field>
 }
 
 # Parse the current ledger claim. Sets FM_AUTOARM_GEN, FM_AUTOARM_OWNER,
-# FM_AUTOARM_OUTCOME, FM_AUTOARM_SESSION, FM_AUTOARM_RECOVERY, and
+# FM_AUTOARM_OUTCOME, FM_AUTOARM_SESSION, FM_AUTOARM_RECOVERY,
+# FM_AUTOARM_CLAUDE_SESSION (empty for an entry that recorded none), and
 # FM_AUTOARM_IDENTITY (line 2 of the entry, and ONLY
 # line 2 - identity is never substituted from a lock, so a transient
 # micro-mutex hold or a reused pid can never authenticate a stale entry).
@@ -2420,12 +2432,14 @@ fm_autoarm_ledger_read() {  # <state-dir>
   FM_AUTOARM_OUTCOME=
   FM_AUTOARM_SESSION=
   FM_AUTOARM_RECOVERY=
+  FM_AUTOARM_CLAUDE_SESSION=
   FM_AUTOARM_IDENTITY=
   FM_AUTOARM_GEN=$(_fm_autoarm_epoch_field "$epoch" epoch) || return 1
   FM_AUTOARM_OWNER=$(_fm_autoarm_epoch_field "$epoch" owner_pid) || return 1
   FM_AUTOARM_OUTCOME=$(_fm_autoarm_epoch_field "$epoch" outcome) || return 1
   FM_AUTOARM_SESSION=$(_fm_autoarm_epoch_field "$epoch" session_pid 2>/dev/null || true)
   FM_AUTOARM_RECOVERY=$(_fm_autoarm_epoch_field "$epoch" recovery_generation 2>/dev/null || true)
+  FM_AUTOARM_CLAUDE_SESSION=$(_fm_autoarm_epoch_field "$epoch" claude_session 2>/dev/null || true)
   case "$FM_AUTOARM_GEN" in
     ''|*[!0-9]*) return 1 ;;
   esac
@@ -2441,15 +2455,21 @@ fm_autoarm_ledger_read() {  # <state-dir>
 # window without producing a first beat is the same hang. An identityless
 # entry is never open: real generation claims always record identity, a legacy
 # build's entry gets its deference from its held role-carrying lock through
-# the legacy shim, and anything else must not defer.
-fm_autoarm_claim_open() {  # <state-dir> [grace]
-  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} epoch current
+# the legacy shim, and anything else must not defer. A caller that names its
+# Claude session (the Stop payload's session_id) also finds a claim recorded
+# under another session not open.
+fm_autoarm_claim_open() {  # <state-dir> [grace] [claude-session]
+  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} session=${3:-} epoch current
   epoch="$state/.claude-autoarm-epoch"
   case "$grace" in
     ''|*[!0-9]*|0) grace=300 ;;
   esac
   fm_autoarm_ledger_read "$state" || return 1
   [ "$FM_AUTOARM_OUTCOME" = arming ] || return 1
+  if [ -n "$session" ] && [ -n "$FM_AUTOARM_CLAUDE_SESSION" ] \
+    && [ "$session" != "$FM_AUTOARM_CLAUDE_SESSION" ]; then
+    return 1
+  fi
   fm_pid_alive "$FM_AUTOARM_OWNER" || return 1
   [ -n "$FM_AUTOARM_IDENTITY" ] || return 1
   current=$(fm_pid_identity "$FM_AUTOARM_OWNER" 2>/dev/null) || return 1
@@ -2496,21 +2516,26 @@ fm_autoarm_midturn_healthy() {  # <state-dir> [grace]
   [ "$epoch_mtime" -ge "$beacon_mtime" ]
 }
 
-# Atomically publish this process as the owner of generation N+1.
+# Atomically publish this process as the owner of generation N+1, recording
+# the claimant's Claude session when it names one (an id outside
+# [A-Za-z0-9._-] is recorded as none).
 # Wait at most ten seconds for the queue lock before taking the ownership
 # micro-mutex, so claim publication cannot race a re-emit drain's mutations.
 # Returns 0 with FM_AUTOARM_MY_GEN and FM_AUTOARM_PREVIOUS_REFUSED_RECOVERY
-# (the preceding held-close refusal's episode, if any) set on success, 2 when a competing claimant
-# won the race (the ledger holds an open claim), and 1 when the queue-lock wait
-# expires, the micro-mutex is contended, the mandatory identity cannot be
-# computed, or the write failed.
-fm_autoarm_claim_next() {  # <state-dir> [grace]
-  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} lock epoch pid gen identity tmp queue_lock
+# (the preceding held-close refusal's episode, if any) set on success, 2 when a
+# competing claimant won the race (the ledger holds a claim open to this
+# session), and 1 when the queue-lock wait expires, the micro-mutex is
+# contended, the mandatory identity cannot be computed, or the write failed.
+fm_autoarm_claim_next() {  # <state-dir> [grace] [claude-session]
+  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} claude_session=${3:-} lock epoch pid gen identity tmp queue_lock
   lock="$state/.claude-autoarm.lock"
   epoch="$state/.claude-autoarm-epoch"
   queue_lock="$state/.wake-queue.lock"
   FM_AUTOARM_MY_GEN=
   FM_AUTOARM_PREVIOUS_REFUSED_RECOVERY=
+  case "$claude_session" in
+    *[!A-Za-z0-9._-]*) claude_session= ;;
+  esac
   # Resolve the pid into a variable FIRST: expanding ${BASHPID:-$$} inside a
   # command substitution would resolve it in that subshell, recording the
   # identity of a process that exits immediately.
@@ -2522,7 +2547,7 @@ fm_autoarm_claim_next() {  # <state-dir> [grace]
     fm_lock_release "$queue_lock"
     return 1
   fi
-  if fm_autoarm_claim_open "$state" "$grace"; then
+  if fm_autoarm_claim_open "$state" "$grace" "$claude_session"; then
     fm_lock_release "$lock"
     fm_lock_release "$queue_lock"
     return 2
@@ -2540,9 +2565,12 @@ fm_autoarm_claim_next() {  # <state-dir> [grace]
   esac
   gen=$((gen + 1))
   tmp="$epoch.tmp.$pid"
-  if ! printf 'epoch=%s owner_pid=%s outcome=arming updated_at=%s\n%s\n' \
-      "$gen" "$pid" "$(date +%s)" "$identity" > "$tmp" 2>/dev/null \
-    || ! mv -f "$tmp" "$epoch" 2>/dev/null; then
+  if ! {
+      printf 'epoch=%s owner_pid=%s outcome=arming updated_at=%s' \
+        "$gen" "$pid" "$(date +%s)"
+      [ -z "$claude_session" ] || printf ' claude_session=%s' "$claude_session"
+      printf '\n%s\n' "$identity"
+    } > "$tmp" 2>/dev/null || ! mv -f "$tmp" "$epoch" 2>/dev/null; then
     rm -f "$tmp" 2>/dev/null || true
     fm_lock_release "$lock"
     fm_lock_release "$queue_lock"
@@ -2586,6 +2614,7 @@ fm_autoarm_write_owned() {  # <state-dir> <gen> <outcome> [marker-file] [session
         "$gen" "$pid" "$outcome" "$(date +%s)"
       [ -z "$session" ] || printf ' session_pid=%s' "$session"
       [ -z "$recovery" ] || printf ' recovery_generation=%s' "$recovery"
+      [ -z "$FM_AUTOARM_CLAUDE_SESSION" ] || printf ' claude_session=%s' "$FM_AUTOARM_CLAUDE_SESSION"
       printf '\n'
       [ -z "$identity" ] || printf '%s\n' "$identity"
     } > "$tmp" 2>/dev/null || ! mv -f "$tmp" "$epoch" 2>/dev/null; then
@@ -2854,7 +2883,7 @@ fm_wake_append_locked() {
 }
 
 _fm_wake_append_row_locked() {
-  local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file seq_tmp status
+  local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file status
   local recovery_marker pending_event
   case "$kind" in
     signal|stale|check|heartbeat) ;;
@@ -2888,27 +2917,13 @@ _fm_wake_append_row_locked() {
     _fm_wake_spill_replay_locked
     return
   fi
-  # The counter is replaced by rename and an unreadable one fails the append:
-  # a counter that reads as 0 after earlier appends reuses a seq, and main's
-  # --ack-through cutoff then consumes the new row without ever showing it.
   if [ "$status" -eq 0 ]; then
-    seq=0
-    if [ -e "$seq_file" ] || [ -L "$seq_file" ]; then
-      seq=$(cat "$seq_file" 2>/dev/null) || status=1
-    fi
-  fi
-  if [ "$status" -eq 0 ]; then
+    seq=$(cat "$seq_file" 2>/dev/null || echo 0)
     case "$seq" in
       ''|*[!0-9]*) seq=0 ;;
     esac
     seq=$((seq + 1))
-    seq_tmp=$(mktemp "${seq_file}.tmp.XXXXXX" 2>/dev/null) || status=1
-  fi
-  if [ "$status" -eq 0 ]; then
-    if ! printf '%s\n' "$seq" > "$seq_tmp" || ! mv -f "$seq_tmp" "$seq_file"; then
-      rm -f "$seq_tmp"
-      status=1
-    fi
+    printf '%s\n' "$seq" > "$seq_file" || status=$?
   fi
   if [ "$status" -eq 0 ]; then
     printf '%s\t%s\t%s\t%s\t%s\n' "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?

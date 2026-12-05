@@ -986,20 +986,28 @@ export default function (pi: ExtensionAPI) {
     return generationIsLive(owner) ? "sent" : false;
   }
 
+  // omp can merge several queued follow-ups into one user message_start
+  // (joined by a blank line), so every pending wake whose full content the
+  // text carries is consumed, once per occurrence. Longest content first keeps
+  // a wake from claiming text that belongs to a longer one; each matched
+  // occurrence is cut out so identical wakes need as many occurrences.
   function consumeWake(owner: SessionGeneration, text: string): void {
-    for (const [token, wake] of owner.unconsumedWakes) {
-      if (wake.content !== text) continue;
+    let remaining = text;
+    const byLength = [...owner.unconsumedWakes].sort((a, b) => b[1].content.length - a[1].content.length);
+    for (const [token, wake] of byLength) {
+      const at = remaining.indexOf(wake.content);
+      if (at < 0) continue;
+      remaining = `${remaining.slice(0, at)}\n\n${remaining.slice(at + wake.content.length)}`;
       if (wake.pending) wake.pending.delivered = true;
       owner.unconsumedWakes.delete(token);
       owner.heldWakes.delete(token);
-      if (!wake.pending) return;
+      if (!wake.pending) continue;
       try {
         finishPendingActionable(owner, wake.pending);
       } catch (error) {
         surfaceCleanupFailure(owner, error);
         schedulePendingCleanup(owner);
       }
-      return;
     }
   }
 

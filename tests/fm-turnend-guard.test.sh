@@ -408,7 +408,7 @@ install_guard_scripts() {
   cp "$ROOT/bin/fm-path-lib.sh" "$dir/bin/fm-path-lib.sh"
   cp "$ROOT/bin/fm-secondmate-parent-lib.sh" "$dir/bin/fm-secondmate-parent-lib.sh"
   cp "$ROOT/bin/fm-hook-host-lib.sh" "$dir/bin/fm-hook-host-lib.sh"
-  cp "$ROOT/bin/fm-session-lock-lib.sh" "$dir/bin/fm-session-lock-lib.sh"
+  cp "$ROOT/bin/fm-session-lock-lib.sh" "$ROOT/bin/fm-omp-process-lib.sh" "$dir/bin/"
   cp "$ROOT/bin/fm-cursor-lib.sh" "$dir/bin/fm-cursor-lib.sh"
   # Launch probe sibling of fm-cursor-lib.sh; keep it next to the copy so a
   # fixture that ever verifies an executable does not source a missing file.
@@ -1183,8 +1183,8 @@ const contracts = {
   'fm-sessionstart-run.sh': ['SessionStart'],
   'fm-arm-pretool-check.sh': ['PreToolUse'],
   'fm-host-mirror.sh': ['UserPromptSubmit', 'Stop'],
-  'fm-turnend-guard.sh': ['Stop'],
-  'fm-claude-stop-autoarm.sh': ['Stop'],
+  'fm-turnend-guard.sh': ['Stop'], 'fm-stow-guard.sh': ['Stop'],
+  'fm-claude-stop-autoarm.sh': ['Stop', 'StopFailure'],
   'fm-claude-hold-release.sh': ['UserPromptSubmit', 'StopFailure'],
   'fm-procevent-posttool-check.sh': ['PostToolUse'],
 };
@@ -1326,9 +1326,8 @@ if (mode === 'contexts') {
                 assert.equal(result.stderr, '', label);
                 assert.ok(result.stdout.includes('bin/fm-session-start.sh'), `${label}: no startup instruction`);
                 break;
-              case 'fm-arm-pretool-check.sh':
-                deny(result, label);
-                break;
+              case 'fm-arm-pretool-check.sh': deny(result, label); break;
+              case 'fm-stow-guard.sh': silent(result, label); break; // opt-in: no config/stow-guard here
               case 'fm-host-mirror.sh':
                 silent(result, label);
                 assert.deepEqual(rows(home, '.host-mirror.jsonl').map(row => [row.tag, row.text]),
@@ -1852,7 +1851,7 @@ install_integrated_autoarm() {
   cp "$ROOT/bin/fm-path-lib.sh" "$dir/bin/fm-path-lib.sh"
   cp "$ROOT/bin/fm-secondmate-parent-lib.sh" "$dir/bin/fm-secondmate-parent-lib.sh"
   cp "$ROOT/bin/fm-hook-host-lib.sh" "$dir/bin/fm-hook-host-lib.sh"
-  cp "$ROOT/bin/fm-session-lock-lib.sh" "$dir/bin/fm-session-lock-lib.sh"
+  cp "$ROOT/bin/fm-session-lock-lib.sh" "$ROOT/bin/fm-omp-process-lib.sh" "$dir/bin/"
   cp "$ROOT/bin/fm-cursor-lib.sh" "$dir/bin/fm-cursor-lib.sh"
   # Launch probe sibling of fm-cursor-lib.sh; keep it next to the copy so a
   # fixture that ever verifies an executable does not source a missing file.
