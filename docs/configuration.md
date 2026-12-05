@@ -1108,7 +1108,7 @@ The watcher uses the opaque token without reconstructing identity from mutable s
 Upgrading a legacy notification marker can produce one conservative change wake, after which an unchanged identified row settles.
 While overdue rows exist, the watcher independently queues the periodic waiting-list wake keyed `open-loop-ledger-resurface` every `FM_OPEN_LOOPS_RESURFACE` seconds (default 21600), counted from the first surfaced overdue row; only that wake restamps its `state/.open-loops-resurfaced` cooldown, so a change wake never resets or replaces the period.
 When a change and the periodic deadline coincide, both wakes queue in that cycle and the watcher exits with the periodic wake reason; otherwise it exits with the reason of the wake it queued.
-A ledger the keeper stopped publishing for three of its intervals, read from the `state/.keeper-beat` stamp each tick writes, is its own `check: open-loop-ledger-stale` wake, which means the keeper is down.
+A ledger the keeper has not published for three of its intervals, read from the `state/.keeper-beat` stamp each tick writes, is its own `check: open-loop-ledger-stale` wake; the keeper is stopped, or a tick is stalled or failing its refresh step.
 All three durable payloads use their canonical wake reasons, including the `check:` prefix.
 `FM_OPEN_LOOPS_RESURFACE` accepts positive decimal seconds, including leading zeros; invalid values and all-zero spellings use its default.
 Stale-wake cooldown covers one continuous publication outage: a successful atomic ledger publication or a watcher observing a valid fresh regular nonsymlink ledger clears stale suppression, without resetting the periodic waiting-list cooldown; fresh corrupt content does not rearm it.

@@ -329,13 +329,14 @@ test_watcher_never_runs_the_reconciler() {
   pass "a watcher poll never runs the open-work reconciler; only the keeper refreshes the ledger"
 }
 
-# The ledger-stale wake means the keeper is down: three of the keeper's own intervals.
+# The ledger-stale wake waits for three of the keeper's own intervals, not two.
 test_stale_threshold_follows_the_keeper_interval() {
   local dir state fakebin out pid
   dir=$(make_case ledger-keeper-fresh); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
   publish_ledger "$state"
-  set_mtime "$(( $(date +%s) - 100 ))" "$state/open-loops.json"
-  printf 'interval=60\n' > "$state/.keeper-beat"
+  # 2.5 intervals old: past two, inside three.
+  set_mtime "$(( $(date +%s) - 1500 ))" "$state/open-loops.json"
+  printf 'interval=600\n' > "$state/.keeper-beat"
   watch_ledger "$state" "$fakebin" "$out"
   pid=$!
   wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "a ledger inside three keeper intervals woke"; }

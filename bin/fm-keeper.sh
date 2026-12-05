@@ -14,7 +14,7 @@
 #   1. Stamps state/.keeper-beat with "interval=<seconds>" from
 #      FM_KEEPER_INTERVAL_SECS, which the installer bakes into the job. The
 #      watcher reads it: a ledger older than three intervals is its
-#      open-loop-ledger-stale wake, which now means the keeper is down.
+#      open-loop-ledger-stale wake: stopped, stalled, or failing step 2.
 #   2. Refreshes the open-work ledger: bin/fm-open-loops.sh --heartbeat
 #      publishes state/open-loops.json. The watcher only surfaces it.
 #   3. Runs the supervision check, bin/fm-watchdog-check.sh.

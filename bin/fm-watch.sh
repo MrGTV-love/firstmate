@@ -3738,13 +3738,13 @@ github_accounting_tick() {
 # Surface the ledger so overdue work cannot be dropped silently. A new or changed
 # overdue row wakes firstmate at once as open-loop-ledger; the periodic waiting list
 # is its own open-loop-ledger-resurface wake every OPEN_LOOPS_RESURFACE seconds,
-# whose marker only that wake restamps; a ledger the keeper stopped publishing is
-# its own wake, which means the keeper is down.
+# whose marker only that wake restamps; a ledger the keeper has not published is
+# its own wake: the keeper is stopped, or a tick is stalled or failing to refresh.
 # The durable row is appended before wake() exits, and firstmate's acknowledgement clears it.
 open_loops_stale_wake() {  # <ledger-path>
   local marker="$STATE/.open-loops-stale-surfaced" reason
   [ ! -e "$marker" ] || [ "$(age_of "$marker")" -ge "$OPEN_LOOPS_RESURFACE" ] || return 0
-  reason="check: open-loop-ledger-stale (keeper stopped publishing state/open-loops.json; run bin/fm-keeper-install.sh status and read state/.keeper.log)"
+  reason="check: open-loop-ledger-stale (keeper has not published state/open-loops.json for three intervals: stopped, or a tick stalled or failing its refresh step; run bin/fm-keeper-install.sh status and read state/.keeper.log)"
   fm_wake_append check open-loop-ledger-stale "$reason" || exit 1
   : > "$marker"
   wake "$reason"

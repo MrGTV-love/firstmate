@@ -33,7 +33,7 @@ It runs three steps in order, and a failing step never skips the next:
 A tick that finds another live tick holding the lock runs nothing, so overlapping ticks never refresh twice.
 The watcher no longer refreshes the ledger; it only surfaces it.
 Each tick stamps `state/.keeper-beat` with its interval, and a ledger older than three of those intervals raises the watcher's `check: open-loop-ledger-stale` wake.
-That wake now means the keeper is down.
+That wake means the keeper has not published the ledger for three intervals: it is stopped, or a tick is stalled or failing its refresh step.
 With no ledger yet, the same limit runs from the watcher's first pass that finds none, so a keeper that never ticked raises it too.
 
 ## Install, opt out, and remove
@@ -98,6 +98,8 @@ An absent file makes the resume step a logged no-op, so the check can then only 
 A session the command starts outlives the tick on both backends.
 On systemd the keeper service sets `KillMode=process`; without it, systemd kills every process the tick started when the tick exits, detached or not, so each tick relaunched the session and the next found it missing again.
 On launchd the job sets `AbandonProcessGroup`, so launchd does not kill what the tick leaves in the job's process group; the step bound already runs the command in a process group of its own, which launchd's reaping does not reach.
+On launchd the job also sets `ProcessType` to `Interactive`, because a tick and a session it relaunches inherit the job's priority.
+On a loaded Mac, `Background`, or no `ProcessType`, throttled the ledger refresh far past the keeper interval.
 On systemd the relaunched session stays in the keeper unit's control group: while it lives, each tick logs one `Found left-over process` journal line per surviving process, and after `uninstall` the unit stays listed as not-found until those processes exit and the user manager next reloads.
 
 ## Limits

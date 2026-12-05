@@ -111,6 +111,7 @@ assert job["ProgramArguments"] == ["/bin/bash", root + "/bin/fm-keeper.sh"], job
 assert job["StartInterval"] == 90 and job["RunAtLoad"] is True, job
 assert job["WorkingDirectory"] == home, job["WorkingDirectory"]
 assert job.get("AbandonProcessGroup") is True, "launchd would reap what the tick leaves in its process group"
+assert job.get("ProcessType") == "Interactive", "launchd throttles the tick and what it relaunches unless the job is Interactive: %r" % job.get("ProcessType")
 env = job["EnvironmentVariables"]
 assert env == {"FM_HOME": home, "PATH": search, "FM_KEEPER_INTERVAL_SECS": "90",
                "TMUX_TMPDIR": "/tmp/fm-keeper-sock"}, env
