@@ -6796,7 +6796,8 @@
         {"file": "bin/fm-pr-merge.sh", "match": "refusing a firstmate landing outside its Main home"},
         {"file": "bin/fm-pr-merge.sh", "match": "lineage cannot be determined"},
         {"file": "bin/fm-pr-merge.sh", "match": "refuse_taskless_bound_pr", "count": 2},
-        {"file": "bin/fm-pr-merge.sh", "match": "cannot be read, so whether it binds", "count": 2}
+        {"file": "bin/fm-pr-merge.sh", "match": "cannot be read, so whether it binds", "count": 2},
+        {"file": "bin/fm-pr-check.sh", "match": "refusing PR registration without the landing lock"}
       ],
       "invariant": "a landing that can be Firstmate's own repository runs only in the unseeded primary home whose local maintainer scope records that publication target",
       "layer": "runtime-block",

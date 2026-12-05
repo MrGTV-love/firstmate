@@ -281,14 +281,12 @@ fm_pr_poll_prepare "$STATE" "$ID" "$PROVIDER" "$URL" "$HOST" "$PROJECT_PATH" "$N
 # control lock the watcher holds while it reads and dedupes, and before the
 # metadata is rewritten: a stalled or failed read fails registration with the
 # task metadata and the previously published poll unchanged. Lock order is
-# control -> meta -> publish. A merge-time re-record neither takes the lock
+# landing -> control -> meta -> publish, so the control lock is released after
+# the read and taken again behind the landing lock, which no forge read holds.
+# A merge-time re-record neither takes the control lock
 # (bin/fm-pr-merge.sh already holds it) nor reads or rewrites the baseline: it
 # records before any forge call, and the marker it leaves is keyed to the PR
 # identity, so it can only ever match the PR it was written for.
-if [ "${FM_PR_CHECK_MERGE:-}" != 1 ]; then
-  fm_lock_acquire_wait "$STATE/.firstmate-landing.lock" || exit 1
-  LANDING_LOCK="$STATE/.firstmate-landing.lock"
-fi
 if [ "${FM_PR_CHECK_MERGE:-}" != 1 ] && [ "$DEGRADED_WATCH_ENABLED" = 1 ]; then
   CONTROL_LOCK="$STATE/.control-$ID.lock"
   fm_lock_acquire_wait "$CONTROL_LOCK" || exit 1
@@ -323,6 +321,16 @@ EOF
   if [ "$BASELINE_TRAIN_UNKNOWN" = 1 ]; then
     echo "error: merge-train baseline read was inconclusive" >&2
     exit 1
+  fi
+  fm_lock_release "$CONTROL_LOCK" || exit 1
+  CONTROL_LOCK_HELD=0
+fi
+if [ "${FM_PR_CHECK_MERGE:-}" != 1 ]; then
+  fm_lock_acquire_wait "$STATE/.firstmate-landing.lock" || { echo "error: refusing PR registration without the landing lock" >&2; exit 1; }
+  LANDING_LOCK="$STATE/.firstmate-landing.lock"
+  if [ -n "$CONTROL_LOCK" ]; then
+    fm_lock_acquire_wait "$CONTROL_LOCK" || exit 1
+    CONTROL_LOCK_HELD=1
   fi
 fi
 
