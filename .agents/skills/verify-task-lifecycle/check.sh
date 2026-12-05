@@ -65,10 +65,10 @@ check() {
     /^[[:space:]]*$/ { next }
     after && !/^[[:space:]]*(SPECIFICATION|INIT|NEXT|CONSTANTS?|INVARIANTS?|PROPERTY|CONSTRAINTS?|ACTION_CONSTRAINTS?|SYMMETRY|VIEW|CHECK_DEADLOCK|POSTCONDITION|ALIAS)([[:space:]]|$)/ { bad = 1 }
     { after = 0 }
-    /PROPERT/ { after = 1; if (!/^[[:space:]]*PROPERTY[[:space:]]+[A-Za-z0-9_]+[[:space:]]*$/) bad = 1 }
+    /PROPERT|INVARIANT/ { after = 1; if (!/^[[:space:]]*(PROPERTY|INVARIANTS?)[[:space:]]+[A-Za-z0-9_]+[[:space:]]*$/) bad = 1 }
     END { exit bad }
   ' "$cfg"; then
-    echo "check.sh: $cfg: cannot isolate properties; write each as 'PROPERTY Name' on its own line" >&2
+    echo "check.sh: $cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line" >&2
     return 2
   fi
   tlc "$cfg" "$all" || first=$?
