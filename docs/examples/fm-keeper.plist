@@ -32,6 +32,8 @@
   <integer>@INTERVAL@</integer>
   <key>ProcessType</key>
   <string>Background</string>
+  <key>AbandonProcessGroup</key>
+  <true/>
   <key>StandardOutPath</key>
   <string>/dev/null</string>
   <key>StandardErrorPath</key>

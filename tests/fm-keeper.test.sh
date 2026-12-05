@@ -110,6 +110,7 @@ assert job["Label"] == label, job["Label"]
 assert job["ProgramArguments"] == ["/bin/bash", root + "/bin/fm-keeper.sh"], job["ProgramArguments"]
 assert job["StartInterval"] == 90 and job["RunAtLoad"] is True, job
 assert job["WorkingDirectory"] == home, job["WorkingDirectory"]
+assert job.get("AbandonProcessGroup") is True, "launchd would reap what the tick leaves in its process group"
 env = job["EnvironmentVariables"]
 assert env == {"FM_HOME": home, "PATH": search, "FM_KEEPER_INTERVAL_SECS": "90",
                "TMUX_TMPDIR": "/tmp/fm-keeper-sock"}, env
@@ -147,6 +148,7 @@ def entries(lines):
     return found
 svc, tim = entries(units[service]), entries(units[timer])
 assert svc["Type"] == ["oneshot"], svc
+assert svc.get("KillMode") == ["process"], "systemd would kill every process the tick started"
 def unescape(word):
     return word.replace("%%", "%")
 assert [unescape(w) for w in shlex.split(svc["ExecStart"][0])] == ["/bin/bash", root + "/bin/fm-keeper.sh"], svc["ExecStart"]
@@ -407,6 +409,78 @@ test_landing_step_runs_only_when_enabled_and_steps_are_independent() {
   pass "the landing step runs only when config/landing-loop is on, and one failing step does not skip the rest"
 }
 
+# The scheduler's end-of-job reaping, as each backend documents it: launchd
+# kills what is left in the job's process group unless the job sets
+# AbandonProcessGroup; systemd kills every process the unit started, whatever
+# its group or session, unless KillMode=process. The fixture's resume command
+# records the pid it starts, which stands in for the unit's control group.
+run_scheduled_job() {  # <launchd|systemd> <rendered-job> <started-pids>
+  python3 - "$@" <<'PY'
+import os, plistlib, shlex, signal, subprocess, sys
+backend, rendered, started = sys.argv[1:]
+env = dict(os.environ)
+if backend == "launchd":
+    with open(rendered, "rb") as stream:
+        job = plistlib.load(stream)
+    env.update(job["EnvironmentVariables"])
+    argv, cwd = job["ProgramArguments"], job["WorkingDirectory"]
+    keep = job.get("AbandonProcessGroup") is True
+else:
+    service, in_service = {}, False
+    for line in open(rendered).read().splitlines():
+        if line.startswith("# "):
+            in_service = line.endswith(".service")
+        elif in_service and "=" in line and not line.startswith("["):
+            key, value = line.split("=", 1)
+            service.setdefault(key, []).append(value)
+    for value in service.get("Environment", []):
+        name, _, setting = shlex.split(value.replace("%%", "%"))[0].partition("=")
+        env[name] = setting
+    argv, cwd = [w.replace("%%", "%") for w in shlex.split(service["ExecStart"][0])], "/"
+    keep = service.get("KillMode", ["control-group"])[-1] in ("process", "none")
+tick = subprocess.Popen(argv, cwd=cwd, env=env, start_new_session=True,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+tick.wait()
+if not keep:
+    if backend == "launchd":
+        victims = [(os.killpg, tick.pid)]
+    else:
+        victims = [(os.kill, int(pid)) for pid in open(started).read().split()]
+    for kill, pid in victims:
+        try:
+            kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+PY
+}
+
+# The gate's failure: the tick relaunched the session, the scheduler killed it
+# as the tick exited, and the next tick found the session missing again.
+test_a_session_the_resume_command_starts_outlives_the_tick() {
+  local dir home code backend pid
+  for backend in launchd systemd; do
+    dir="$TMP_ROOT/resume-$backend"
+    home="$dir/home"
+    mkdir -p "$home/state" "$home/config"
+    make_code "$dir"
+    code="$dir/code"
+    recorder "$code/bin/fm-open-loops.sh" "$dir/refresh.log"
+    fm_write_meta "$home/state/task.meta" "window=firstmate:fm-task" "kind=ship"
+    printf 'sleep 300 </dev/null >/dev/null 2>&1 & echo $! >> %s\n' "$dir/started.pids" > "$home/config/watchdog-resume"
+    FM_HOME="$home" "$code/bin/fm-keeper-install.sh" install --print --backend "$backend" > "$dir/job" \
+      || fail "could not render the $backend job"
+    FM_WATCHDOG_VERIFY_SECS=1 run_scheduled_job "$backend" "$dir/job" "$dir/started.pids"
+    pid=$(cat "$dir/started.pids" 2>/dev/null)
+    [ -n "$pid" ] || fail "the $backend tick never ran config/watchdog-resume: $(cat "$home/state/.watchdog.log" 2>/dev/null)"
+    if kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null
+    else
+      fail "the $backend scheduler killed the session config/watchdog-resume started when the tick exited"
+    fi
+  done
+  pass "a session config/watchdog-resume starts outlives the keeper tick on launchd and on systemd"
+}
+
 test_missing_home_is_idle() {
   local dir out
   dir="$TMP_ROOT/missing-home"
@@ -428,5 +502,6 @@ fm_test_run_cases \
   test_each_tick_refreshes_the_ledger_with_no_watcher \
   test_concurrent_ticks_refresh_once \
   test_landing_step_runs_only_when_enabled_and_steps_are_independent \
+  test_a_session_the_resume_command_starts_outlives_the_tick \
   test_missing_home_is_idle \
   -- "$@"

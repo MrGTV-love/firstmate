@@ -27,6 +27,9 @@
 # caller's TMUX_TMPDIR when set: the scheduler starts jobs with a minimal
 # environment, and the tmux probe finds a server outside the default socket
 # directory only through TMUX_TMPDIR.
+# Neither backend reaps what a tick leaves running (launchd AbandonProcessGroup,
+# systemd KillMode=process), so a session config/watchdog-resume relaunches
+# outlives the tick; fm_run_timed still bounds each step.
 # The interval defaults to 120 seconds (FM_KEEPER_INTERVAL_SECS), minimum 30.
 # The backend defaults to launchd on macOS and systemd elsewhere.
 #   launchd: label com.firstmate.keeper.<decimal cksum of FM_HOME>, rendered
@@ -63,7 +66,7 @@ if [ "${FM_TEST_SEAM:-}" = 1 ]; then
   SYSTEMCTL=${FM_KEEPER_SYSTEMCTL:-}
 fi
 
-usage() { sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
 SUM=$(printf '%s' "$FM_HOME" | cksum | cut -d' ' -f1)
@@ -146,7 +149,7 @@ unit_word() {  # <value>
 render_service() {  # <interval>
   local keeper
   keeper=$(unit_word "$KEEPER")
-  printf '[Unit]\nDescription=Firstmate keeper for %s\n\n[Service]\nType=oneshot\n' "${FM_HOME//%/%%}"
+  printf '[Unit]\nDescription=Firstmate keeper for %s\n\n[Service]\nType=oneshot\nKillMode=process\n' "${FM_HOME//%/%%}"
   printf 'Environment=%s\n' "$(unit_word "FM_HOME=$FM_HOME")" "$(unit_word "FM_KEEPER_INTERVAL_SECS=$1")" \
     "$(unit_word "PATH=${PATH:-/usr/bin:/bin}")"
   [ -z "${TMUX_TMPDIR:-}" ] || printf 'Environment=%s\n' "$(unit_word "TMUX_TMPDIR=$TMUX_TMPDIR")"
