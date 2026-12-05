@@ -148,9 +148,10 @@ elif site == "control":
                 'while IFS= read -r line; do')
     text = once(text, '      done\n    done\n  done\n}\n\n# One proof pass', '      done < <(fm_task_copy_record_paths "${RA_METAS[j]}")\n    done\n  done\n}\n\n# One proof pass')
 elif site == "sweep":
-    text = once(text, 'fm_task_copy_record_paths_to "$meta"\n      rec_lines=(%s)\n      for line in %s; do' % (RECS, REC),
+    text = once(text, 'fm_task_copy_record_paths_to "$snapshot"\n      rec_lines=(%s)\n      for line in %s; do' % (RECS, REC),
                 'while IFS= read -r line; do')
-    text = once(text, '      done\n    done\n  done\n}\n\nenumerate_clones', '      done < <(fm_task_copy_record_paths "$meta")\n    done\n  done\n}\n\nenumerate_clones')
+    text = once(text, '      done\n    done\n  done\n  [ -z "$snapshot" ] || rm -f -- "$snapshot"\n}\n\nenumerate_clones',
+                '      done < <(fm_task_copy_record_paths "$snapshot")\n    done\n  done\n  [ -z "$snapshot" ] || rm -f -- "$snapshot"\n}\n\nenumerate_clones')
 open(dst, "w").write(text)
 os.chmod(dst, 0o755)
 PY

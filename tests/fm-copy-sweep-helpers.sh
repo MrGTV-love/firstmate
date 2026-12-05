@@ -7,7 +7,7 @@ make_world() {  # <name>
   TH="$W/th"
   SLOT="$TH/pool1/1/repo"
   FAKEBIN="$W/fakebin"
-  mkdir -p "$HOMED/state" "$HOMED/config" "$HOMED/data" "$TH/pool1/1" "$FAKEBIN"
+  mkdir -p "$HOMED/state" "$HOMED/config" "$HOMED/data" "$TH/pool1/1" "$FAKEBIN" "$W/fakehome"
   fm_git_init_commit "$SLOT"
   fm_git_add_origin "$SLOT" "$W/origin.git"
   git -C "$SLOT" fetch -q origin
@@ -86,10 +86,22 @@ case " $* " in
     fi
     ;;
   *" worktree remove "*)
+    fixture_root=$(cd "${FAKE_GIT_LOG%/*}" && pwd -P) || exit 99
+    original_target=${*: -1}
+    target=$(python3 -c 'import os, sys; p = sys.argv[1]; sys.exit(99) if not os.path.isabs(p) else print(os.path.realpath(p))' "$original_target") || exit 99
+    case "$target" in
+      "$fixture_root"/*)
+        printf 'allowed\ttarget=%s\tfixture=%s\thome=%s\n' "$target" "$fixture_root" "${FM_HOME:-}" >> "$FAKE_GIT_LOG.removals" ;;
+      *)
+        printf 'refused\ttarget=%s\tfixture=%s\thome=%s\n' "$target" "$fixture_root" "${FM_HOME:-}" >> "$FAKE_GIT_LOG.removals"
+        echo 'fixture removal refused: target is outside this scratch world' >&2
+        exit 99 ;;
+    esac
     if [ -n "${FAKE_GIT_FAIL_REMOVE:-}" ]; then
       echo "fatal: injected failure" >&2
       exit 1
     fi
+    set -- "${@:1:$#-1}" "$target"
     ;;
   *" status "*)
     [ -z "${FAKE_GIT_SLEEP_STATUS:-}" ] || sleep "$FAKE_GIT_SLEEP_STATUS"
@@ -105,6 +117,10 @@ case " $* " in
     ;;
   *" rev-parse --absolute-git-dir "*)
     [ -z "${FAKE_GIT_SLEEP_ABSDIR:-}" ] || sleep "$FAKE_GIT_SLEEP_ABSDIR"
+    [ -z "${FAKE_GIT_FAIL_ABSDIR:-}" ] || exit 128
+    ;;
+  *" rev-list "*)
+    [ -z "${FAKE_GIT_FAIL_REVLIST:-}" ] || exit 128
     ;;
   *" ls-files "*)
     if [ -n "${FAKE_GIT_FAIL_LSFILES:-}" ]; then
@@ -133,7 +149,7 @@ EOF
 sweep_cmd() {
   exec env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_DATA_OVERRIDE \
     PATH="$FAKEBIN:$ORIGINAL_PATH" FAKE_REAL_GIT="$REAL_GIT" FAKE_REAL_RM="$REAL_RM" \
-    FM_HOME="$HOMED" FM_COPY_SWEEP_TREEHOUSE_ROOT="$TH" \
+    HOME="$W/fakehome" FM_HOME="$HOMED" FM_COPY_SWEEP_TREEHOUSE_ROOT="$TH" \
     FAKE_DU_TABLE="$W/du-table" FAKE_DU_LOG="$W/du.log" FAKE_DU_ACTIVE="$W/du-active" \
     FAKE_NICE_LOG="$W/nice.log" FAKE_GIT_LOG="$W/git.log" FAKE_RM_LOG="$W/rm.log" \
     FAKE_TREEHOUSE_LOG="$W/treehouse.log" \

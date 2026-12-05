@@ -68,6 +68,12 @@
 #                      changing, so the copy is not idle. It gets no new preserve
 #                      and no driver call, and each run reports it with the reason,
 #                      until a run sees the same fingerprint as the run before.
+#   RETRY-STOPPED      --apply's unchanged copy at the shared retry bound. Root
+#                      Main receives the exact proof and a clearing step once;
+#                      no classifier, plan, preserve or removal retry runs until
+#                      inputs change or the owner removes its episode record.
+#                      bin/fm-reap-retention-lib.sh owns the shared contract.
+#                      Report/check stay observational and do not advance it.
 #   DEFERRED           --apply's otherwise qualifying locked copy after the
 #                      per-run locked release cap is reached, eligible next run.
 #   REAPABLE-PROVEN    clean, HEAD contained in a remote branch (the whole-slot
@@ -358,6 +364,8 @@ MAX_LINE=1600
 . "$SCRIPT_DIR/fm-line-cap-lib.sh"
 # shellcheck source=bin/fm-check-lib.sh
 . "$SCRIPT_DIR/fm-check-lib.sh"
+# shellcheck source=bin/fm-reap-retention-lib.sh
+. "$SCRIPT_DIR/fm-reap-retention-lib.sh"
 
 usage() {
   sed -n '2,/^set -u$/{/^set -u$/d;s/^# \{0,1\}//;p;}' "$0"
@@ -519,6 +527,16 @@ add_note() {
   NOTES="$NOTES$1"$'\n'
 }
 
+# True when <dir> cannot be listed: it exists but is not readable and searchable.
+dir_unlisted() {  # <dir>
+  [ -d "$1" ] && { [ ! -r "$1" ] || [ ! -x "$1" ]; }
+}
+
+# True when <dir> holds a .git entry, so a failed git read of it is a read failure.
+holds_dot_git() {  # <dir>
+  [ -e "$1/.git" ] || [ -L "$1/.git" ]
+}
+
 clone_seen() {  # <canonical-clone>
   printf '%s' "$CLONES" | awk -F '\t' -v c="$1" '$3 == c { found = 1 } END { exit !found }'
 }
@@ -540,27 +558,72 @@ emit_clone() {  # <pool> <container> <clone>
 # Read the same local task records as classification, once per run rather than
 # once per nested copy. Secondmate homes are not task copies.
 LIVE_TASK_COPIES=
+RETENTION_TASK_CUSTODY=
+RETENTION_CUSTODY_STATES=()
+CUSTODY_READ_ERRORS=
+CUSTODY_SKIPPED_ERRORS=
+CUSTODY_INSPECTED_STATES=
+CUSTODY_RECORDS=0
 read_live_task_copies() {
-  local state_dir meta kind field path line
+  local state_dir meta kind field path line body snapshot='' skipped
   local -a rec_lines=()
-  LIVE_TASK_COPIES=
+  LIVE_TASK_COPIES='' RETENTION_TASK_CUSTODY='' CUSTODY_READ_ERRORS='' CUSTODY_SKIPPED_ERRORS='' CUSTODY_HOME_ERRORS='' CUSTODY_INSPECTED_STATES='' CUSTODY_RECORDS=0
+  RETENTION_CUSTODY_STATES=("${FM_LOCAL_FIRSTMATE_STATES[@]}")
+  # A registered local home that cannot be read is a lane-home binding fault:
+  # every copy is held, nothing is counted or removed, root Main gets one
+  # message that names the home, and the run exits 0.
+  for skipped in ${FM_LOCAL_FIRSTMATE_SKIPPED[@]+"${FM_LOCAL_FIRSTMATE_SKIPPED[@]}"}; do
+    CUSTODY_SKIPPED_ERRORS="${CUSTODY_SKIPPED_ERRORS}unreadable local source: $skipped; "
+  done
   for state_dir in "${FM_LOCAL_FIRSTMATE_STATES[@]}"; do
+    CUSTODY_INSPECTED_STATES="$CUSTODY_INSPECTED_STATES$state_dir; "
+    # An absent sibling state directory has no records to read. The original
+    # per-home classifier still refuses that home's own unreadable custody;
+    # it must not prevent healthy copies in a different readable home closing.
+    [ -e "$state_dir" ] || [ -L "$state_dir" ] || continue
+    if [ ! -r "$state_dir" ] || [ ! -x "$state_dir" ]; then
+      CUSTODY_READ_ERRORS="${CUSTODY_READ_ERRORS}unreadable state directory: $state_dir; "
+      continue
+    fi
     for meta in "$state_dir"/*.meta; do
       [ -f "$meta" ] && [ ! -L "$meta" ] || continue
-      scan_out_of_time && return
-      kind=$(fm_meta_get "$meta" kind)
+      if scan_out_of_time; then
+        CUSTODY_READ_ERRORS="${CUSTODY_READ_ERRORS}custody inspection incomplete; "
+        [ -z "$snapshot" ] || rm -f -- "$snapshot"
+        return
+      fi
+      if ! body=$(cat -- "$meta" 2>/dev/null); then
+        CUSTODY_READ_ERRORS="${CUSTODY_READ_ERRORS}unreadable metadata: $meta; "
+        continue
+      fi
+      if [ -z "$snapshot" ] && ! snapshot=$(mktemp "${TMPDIR:-/tmp}/fm-copy-custody.XXXXXX"); then
+        CUSTODY_READ_ERRORS="${CUSTODY_READ_ERRORS}custody snapshot unavailable; "
+        return
+      fi
+      if ! printf '%s\n' "$body" > "$snapshot"; then
+        CUSTODY_READ_ERRORS="${CUSTODY_READ_ERRORS}custody snapshot could not be written; "
+        continue
+      fi
+      # Reuse the authoritative last-value/prior-worktree parser on one readable
+      # snapshot. Its legacy missing-file behavior must not hide a failed read.
+      kind=$(fm_meta_get "$snapshot" kind)
       case "${kind:-ship}" in ship|scout) ;; *) continue ;; esac
+      CUSTODY_RECORDS=$((CUSTODY_RECORDS + 1))
       # Pure-bash read, no process substitution per record (bin/fm-task-copy-lib.sh).
-      fm_task_copy_record_paths_to "$meta"
+      fm_task_copy_record_paths_to "$snapshot"
       rec_lines=(${FM_TASK_COPY_RECORD_PATHS[@]+"${FM_TASK_COPY_RECORD_PATHS[@]}"})
       for line in ${rec_lines[@]+"${rec_lines[@]}"}; do
         field=${line%% *}
-        case "$field" in worktree|prior_worktree) ;; *) continue ;; esac
+        case "$field" in worktree|home|prior_worktree) ;; *) continue ;; esac
         path=$(fm_task_copy_canonical_dir "${line#* }") || continue
-        LIVE_TASK_COPIES="$LIVE_TASK_COPIES$path"$'\t'"${meta##*/}"$'\n'
+        RETENTION_TASK_CUSTODY="$RETENTION_TASK_CUSTODY$path"$'\t'"${meta##*/}"$'\t'"$field"$'\n'
+        case "$field" in
+          worktree|prior_worktree) LIVE_TASK_COPIES="$LIVE_TASK_COPIES$path"$'\t'"${meta##*/}"$'\n' ;;
+        esac
       done
     done
   done
+  [ -z "$snapshot" ] || rm -f -- "$snapshot"
 }
 
 enumerate_clones() {
@@ -574,9 +637,22 @@ enumerate_clones() {
   done
   read_live_task_copies
   state_dirs=("${FM_LOCAL_FIRSTMATE_STATES[@]}")
-  for state in "$TREEHOUSE_ROOT"/*/treehouse-state.json; do
-    [ -f "$state" ] && [ ! -L "$state" ] || continue
-    pool_dir=$(fm_task_copy_canonical_dir "${state%/*}") || continue
+  ! dir_unlisted "$TREEHOUSE_ROOT" || add_note "Treehouse root $TREEHOUSE_ROOT was not read: it cannot be listed"
+  for pool_dir in "$TREEHOUSE_ROOT"/*; do
+    if [ -d "$pool_dir" ] && [ ! -x "$pool_dir" ]; then
+      add_note "pool $pool_dir was not read: it cannot be searched"
+      continue
+    fi
+    state=$pool_dir/treehouse-state.json
+    if [ -L "$state" ]; then
+      add_note "pool $pool_dir was not read: its Treehouse state is a symlink"
+      continue
+    fi
+    [ -f "$state" ] || continue
+    if ! pool_dir=$(fm_task_copy_canonical_dir "${state%/*}"); then
+      add_note "pool ${state%/*} was not read: its path cannot be resolved"
+      continue
+    fi
     if ! command -v jq >/dev/null 2>&1; then
       add_note "pool $pool_dir was not read: jq is not installed"
       continue
@@ -588,21 +664,41 @@ enumerate_clones() {
     while IFS= read -r path; do
       [ -n "$path" ] || continue
       scan_out_of_time && break 2
-      clone=$(fm_task_copy_canonical_dir "$path") || continue
+      if ! clone=$(fm_task_copy_canonical_dir "$path"); then
+        path_positively_gone "$path" || add_note "clone $path was not read: its path cannot be resolved"
+        continue
+      fi
       case "$clone" in "$pool_dir"/*) ;; *) continue ;; esac
-      git -C "$clone" rev-parse --git-dir >/dev/null 2>&1 || continue
+      if ! git -C "$clone" rev-parse --git-dir >/dev/null 2>&1; then
+        ! holds_dot_git "$clone" || add_note "clone $clone was not read: git cannot open it"
+        continue
+      fi
       clone_seen "$clone" && continue
       emit_clone "$pool_dir" "$clone" "$clone"
     done <<< "$entry"
   done
   for state_dir in "${state_dirs[@]}"; do
-    home=$(fm_task_copy_canonical_dir "${state_dir%/*}") || continue
+    if ! home=$(fm_task_copy_canonical_dir "${state_dir%/*}"); then
+      path_positively_gone "${state_dir%/*}" || add_note "home ${state_dir%/*} was not read: its path cannot be resolved"
+      continue
+    fi
+    ! dir_unlisted "$home/projects" || add_note "home $home was not read: its projects cannot be listed"
     for path in "$home"/projects/*; do
       [ -d "$path" ] || continue
       scan_out_of_time && break 2
-      clone=$(fm_task_copy_canonical_dir "$path") || continue
-      top=$(git -C "$clone" rev-parse --show-toplevel 2>/dev/null) || continue
-      [ "$(fm_task_copy_canonical_dir "$top")" = "$clone" ] || continue
+      if ! clone=$(fm_task_copy_canonical_dir "$path"); then
+        path_positively_gone "$path" || add_note "clone $path was not read: its path cannot be resolved"
+        continue
+      fi
+      if ! top=$(git -C "$clone" rev-parse --show-toplevel 2>/dev/null); then
+        ! holds_dot_git "$clone" || add_note "clone $clone was not read: git cannot open it"
+        continue
+      fi
+      if ! top=$(fm_task_copy_canonical_dir "$top"); then
+        add_note "clone $clone was not read: its top level cannot be resolved"
+        continue
+      fi
+      [ "$top" = "$clone" ] || continue
       clone_seen "$clone" && continue
       emit_clone - "$home" "$clone"
     done
@@ -1001,15 +1097,105 @@ content_quiet() {  # <copy>
 # Sets CLASS and REASON for <copy>, registered by <clone> of <pool> and
 # <container>. A clone under a Firstmate home other than this one is judged as
 # that home would judge it.
+# The custody of <copy>, decided once before its proofs and before any retention
+# accounting. LIVE_OWNER=0: none, the only custody that is counted, clocked,
+# stopped or escalated. LIVE_OWNER=1: it holds what this run needs, or a
+# readable active task record overlaps it. LIVE_OWNER=2: a source needed to
+# decide cannot be read; an --apply run that could not read a task record
+# cannot tell which copy that record names, so every copy is unreadable, and a
+# home whose own records cannot be read is named in CUSTODY_HOME_ERRORS.
+# LIVE_OWNER_WHY is the reason and CUSTODY_FOR the copy the decision is for.
+LIVE_OWNER=0
+LIVE_OWNER_WHY=
+CUSTODY_FOR=
+CUSTODY_HOME_ERRORS=
+custody_home_unreadable() {  # <home>
+  LIVE_OWNER=2
+  LIVE_OWNER_WHY="the active task records of $1 cannot be read, so none is ruled out"
+  case "$CUSTODY_HOME_ERRORS" in
+    *"unreadable task records of home: $1; "*) ;;
+    *) CUSTODY_HOME_ERRORS="${CUSTODY_HOME_ERRORS}unreadable task records of home: $1; " ;;
+  esac
+}
+copy_live_owner() {  # <copy> <pool> <container>
+  local copy=$1 home=$FM_HOME state=$STATE path dir meta line field target rc=0
+  local -a rec_lines=()
+  LIVE_OWNER=0
+  LIVE_OWNER_WHY=
+  CUSTODY_FOR=$copy
+  if [ "$APPLY" = 1 ] && [ -n "$CUSTODY_READ_ERRORS$CUSTODY_SKIPPED_ERRORS" ]; then
+    LIVE_OWNER=2
+    LIVE_OWNER_WHY="the active task records of $FM_HOME cannot be read, so none is ruled out ($CUSTODY_READ_ERRORS$CUSTODY_SKIPPED_ERRORS)"
+    return 0
+  fi
+  if [ "$2" = - ] && ! [ "$3/state" -ef "$STATE" ]; then
+    home=$3
+    state=$3/state
+  fi
+  for path in "$FM_HOME" "$STATE" "$PWD" "$FM_ROOT"; do
+    path=$(fm_task_copy_canonical_dir "$path") || continue
+    case "$path/" in
+      "$copy"/*)
+        LIVE_OWNER=1
+        LIVE_OWNER_WHY="it holds $path, which this run needs"
+        return 0
+        ;;
+    esac
+  done
+  if [ -d "$copy" ]; then
+    FM_HOME=$home fm_task_copy_other_record "" "$state" "$copy" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+      0) LIVE_OWNER=1 ;;
+      1) return 0 ;;
+      *)
+        custody_home_unreadable "$home"
+        return 0
+        ;;
+    esac
+  else
+    # A removed directory has no canonical path of its own: resolve the part
+    # of it that still exists, then apply the same overlap rule.
+    path=$copy
+    while [ ! -d "$path" ] && [ "$path" != "${path%/*}" ] && [ -n "${path%/*}" ]; do
+      path=${path%/*}
+    done
+    target=$(fm_task_copy_canonical_dir "$path") || return 0
+    target=$target${copy#"$path"}
+    FM_HOME=$home fm_local_firstmate_state_dirs "$state" >/dev/null 2>&1 || {
+      custody_home_unreadable "$home"
+      return 0
+    }
+    for dir in "${FM_LOCAL_FIRSTMATE_STATES[@]}"; do
+      for meta in "$dir"/*.meta; do
+        [ -f "$meta" ] && [ ! -L "$meta" ] || continue
+        # Pure-bash read, no process substitution per record (bin/fm-task-copy-lib.sh).
+        fm_task_copy_record_paths_to "$meta"
+        rec_lines=(${FM_TASK_COPY_RECORD_PATHS[@]+"${FM_TASK_COPY_RECORD_PATHS[@]}"})
+        for line in ${rec_lines[@]+"${rec_lines[@]}"}; do
+          field=${line%% *}
+          path=$(fm_task_copy_canonical_dir "${line#* }") || path=${line#* }
+          fm_task_copy_paths_overlap "$path" "$target" || continue
+          fm_task_copy_ancestor_current "$meta" "$state" "$field" "$path" "$target" && continue
+          FM_TASK_COPY_OTHER_ID=${meta##*/}
+          FM_TASK_COPY_OTHER_ID=${FM_TASK_COPY_OTHER_ID%.meta}
+          FM_TASK_COPY_OTHER_FIELD=$field
+          LIVE_OWNER=1
+          break 3
+        done
+      done
+    done
+    [ "$LIVE_OWNER" = 1 ] || return 0
+  fi
+  LIVE_OWNER_WHY="task $FM_TASK_COPY_OTHER_ID's active record names it as its $FM_TASK_COPY_OTHER_FIELD"
+}
+
 classify() {  # <copy> <clone> <pool> <container>
   local copy=$1 clone=$2 pool=$3 container=$4 top rc admin status count name pid unique pending inner nested
-  local home=$FM_HOME state=$STATE locked=0 launcher=
+  local locked=0 launcher=
   CLASS=
   REASON=
-  if [ "$pool" = - ] && ! [ "$container/state" -ef "$STATE" ]; then
-    home=$container
-    state=$container/state
-  fi
+  [ "$CUSTODY_FOR" = "$copy" ] || copy_live_owner "$copy" "$pool" "$container"
+  CUSTODY_FOR=
   if [ ! -d "$copy" ]; then
     CLASS=ORPHAN-NO-RECORD
     REASON="its directory is gone; git worktree prune is the repair"
@@ -1091,31 +1277,11 @@ classify() {  # <copy> <clone> <pool> <container>
       return 0
       ;;
   esac
-  for pending in "$FM_HOME" "$STATE" "$PWD" "$FM_ROOT"; do
-    pending=$(fm_task_copy_canonical_dir "$pending") || continue
-    case "$pending/" in
-      "$copy"/*)
-        CLASS=HELD-LIVE-TASK
-        REASON="it holds $pending, which this run needs"
-        return 0
-        ;;
-    esac
-  done
-  rc=0
-  FM_HOME=$home fm_task_copy_other_record "" "$state" "$copy" >/dev/null 2>&1 || rc=$?
-  case "$rc" in
-    0)
-      CLASS=HELD-LIVE-TASK
-      REASON="task $FM_TASK_COPY_OTHER_ID's active record names it as its $FM_TASK_COPY_OTHER_FIELD"
-      return 0
-      ;;
-    1) ;;
-    *)
-      CLASS=HELD-LIVE-TASK
-      REASON="the active task records of $home cannot be read, so none is ruled out"
-      return 0
-      ;;
-  esac
+  if [ "$LIVE_OWNER" != 0 ]; then
+    CLASS=HELD-LIVE-TASK
+    REASON=$LIVE_OWNER_WHY
+    return 0
+  fi
   if [ "$PROC_OK" != 1 ]; then
     CLASS=HELD-LIVE-TASK
     REASON="the process scan failed, so no process is ruled out"
@@ -1373,8 +1539,176 @@ record_live_nested_copy() {  # <copy> <clone>
   LIVE_NESTED_ROWS="$LIVE_NESTED_ROWS$secs"$'\t'"$copy"$'\t'"${owner%.meta}"$'\t'"$age"$'\t'"$source"$'\n'
 }
 
+# Main1834: a known old refusal without chronology goes straight to Main.
+# One is a proved minimum from the receipt, never an invented exact spent total.
+# A complete record bin/fm-teardown.sh wrote (it names its task) proves the
+# driver kept the copy for that task, not an earlier sweep refusal, so it imports
+# nothing: the copy enrols as an ordinary episode at its first counted refusal.
+sweep_retention_legacy() {  # <copy>: import only a prior refusal bound to this incarnation
+  local copy=$1 identity receipt hash saved_copy saved_identity saved_reason
+  identity=$(copy_identity "$copy") || return 0
+  receipt=$(retained_receipt "$copy") || return 1
+  if [ -f "$receipt" ] && [ ! -L "$receipt" ] && [ -r "$receipt" ] \
+    && [ -n "$(teardown_retained_fields "$receipt" task 2>/dev/null)" ]; then
+    return 0
+  fi
+  if [ -f "$receipt" ] && [ ! -L "$receipt" ] \
+    && { IFS= read -r hash && IFS= read -r saved_copy && IFS= read -r saved_identity; } < "$receipt" \
+    && [[ $hash =~ ^lock-sha256=[0-9a-f]{64}$ ]] \
+    && [ "$saved_copy" = "copy=$copy" ] && [ "$saved_identity" = "identity=$identity" ]; then
+    saved_reason=$(sed -n '4,$p' "$receipt") || return 1
+    REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=1
+    if receipt_is_stale "$receipt"; then
+      # The old lock disposition changed: permit one new assessment, while
+      # preserving the known prior refusal's unknown age, not a fresh clock.
+      REAP_ATTEMPTS=0 REAP_ATTEMPTS_UNKNOWN=0
+    else
+      REAP_ATTEMPTS=1 REAP_ATTEMPTS_UNKNOWN=1
+      REAP_REASON="HELD-LOCKED: driver retained this copy: $saved_reason; no retry until its retained disposition is reconciled"
+    fi
+    return 0
+  fi
+  receipt=$(waiting_record "$copy") || return 1
+  if read_waiting "$receipt" "$copy" "$identity"; then
+    REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=1 REAP_ATTEMPTS=1 REAP_ATTEMPTS_UNKNOWN=1
+    REAP_REASON="WAITING: prior retryable refusal recorded in $receipt; its exact original reason and first-refusal time were not stored"
+  fi
+}
+
+# The process and launcher facts the proofs read for <copy>. A probe that
+# could not answer fails, so it cannot pass as a change of those facts.
+sweep_retention_occupancy() {  # <copy>
+  local pid rc=0
+  [ "$PROC_OK" = 1 ] || return 1
+  printf '1:%s' "$(process_inside "$1")"
+  teardown_copy_lock_file "$1" || rc=$?
+  case "$rc" in
+    1) return 0 ;;
+    2) return 1 ;;
+  esac
+  [ -r "$TEARDOWN_FOREIGN_LOCK_FILE" ] || return 1
+  pid=$(sweep_vernant_lock_pid "$TEARDOWN_FOREIGN_LOCK_FILE") || return 0
+  fm_task_copy_launcher_state "$pid" || rc=$?
+  case "$rc" in
+    0) printf ' launcher=%s:alive' "$pid" ;;
+    1) printf ' launcher=%s:gone' "$pid" ;;
+    *) return 1 ;;
+  esac
+}
+
+RETENTION_SEEN=
+sweep_retention_begin() {  # <copy> <clone>
+  local task enrollment enrolled='' tmp changed=0 occupancy
+  task=$(printf '%s' "$RETENTION_TASK_CUSTODY" | awk -F '\t' -v c="$1" '
+    $1 == c { sub(/[.]meta$/, "", $2); print $2; found = 1; exit }
+    index(c, $1 "/") == 1 && length($1) > longest { longest = length($1); owner = $2 }
+    END { if (!found && owner != "") { sub(/[.]meta$/, "", owner); print owner } }')
+  occupancy=$(sweep_retention_occupancy "$1") || occupancy=unobserved
+  fm_reap_retention_begin copy-sweep "${task:-unrecorded}" "$1" "$occupancy" \
+    "${RETENTION_CUSTODY_STATES[@]}" "$2/.git" "$(retained_receipt "$1")" "$(waiting_record "$1")" || return 1
+  RETENTION_SEEN="$RETENTION_SEEN$REAP_RECORD"$'\n'
+  if [ -z "$REAP_CUSTODY_REASON" ]; then
+    if [ "$REAP_TASK" != unrecorded ]; then
+      if [ -n "$task" ]; then
+        REAP_CUSTODY_REASON="recorded: readable task custody in $CUSTODY_INSPECTED_STATES"
+      else
+        REAP_CUSTODY_REASON="retention-record: previously recorded task for this same copy incarnation"
+      fi
+    elif [ "$CUSTODY_RECORDS" = 0 ]; then
+      REAP_CUSTODY_REASON="absent: no eligible task custody records in $CUSTODY_INSPECTED_STATES"
+    else
+      REAP_CUSTODY_REASON="no-match: inspected task custody does not name this copy in $CUSTODY_INSPECTED_STATES"
+    fi
+    REAP_CUSTODY_REASON=${REAP_CUSTODY_REASON//$'\n'/ }
+    REAP_CUSTODY_REASON=${REAP_CUSTODY_REASON//$'\r'/ }
+    changed=1
+  fi
+  enrollment="$STATE/reap-retention-enrollment/copy-sweep/${REAP_RECORD##*/}"
+  if [ -f "$enrollment" ] && [ ! -L "$enrollment" ]; then
+    IFS= read -r enrolled < "$enrollment" || return 1
+  fi
+  if [ -n "$REAP_IDENTITY" ] && [ "$enrolled" != "$REAP_IDENTITY" ]; then
+    # A surviving counter already proves post-feature enrollment. Otherwise
+    # inspect the old receipt before creating this invocation's own receipts.
+    if [ ! -f "$REAP_RECORD" ] || [ "$REAP_NEW_COPY" = 1 ]; then
+      sweep_retention_legacy "$REAP_COPY" || return 1
+    fi
+    fm_reap_retention_save || return 1
+    mkdir -p "${enrollment%/*}" || return 1
+    tmp=$(mktemp "${enrollment}.XXXXXX") || return 1
+    if ! { printf '%s\n' "$REAP_IDENTITY" > "$tmp" && chmod 0600 "$tmp" && mv -f -- "$tmp" "$enrollment"; }; then
+      rm -f -- "$tmp"
+      return 1
+    fi
+  elif [ "$changed" = 1 ] || [ ! -f "$REAP_RECORD" ]; then
+    # Keep a bounded incarnation marker across explicit counter removal, so
+    # the owner's advertised rearm is not mistaken for another cold migration.
+    fm_reap_retention_save || return 1
+  fi
+}
+
+# Returns 1 when retries are stopped and 2 when only the accounting failed.
+sweep_retention_ready() {  # <copy> <clone>
+  sweep_retention_begin "$@" || return 2
+  fm_reap_retention_stopped && return 1
+  return 0
+}
+
+# Custody that cannot be read holds its copies and counts none. Root Main gets
+# one message that names every unreadable source. A task record that cannot be
+# read ends the run nonzero. A lane-home binding fault is reported by that
+# message alone and exits 0: a registered local home that cannot be read holds
+# every copy, and a home whose own records cannot be read holds that home's
+# copies; no held copy is counted or removed.
+custody_unreadable_report() {
+  local marker="$STATE/copy-sweep.custody-unreadable" sent='' rc=0 errors="$CUSTODY_READ_ERRORS$CUSTODY_SKIPPED_ERRORS$CUSTODY_HOME_ERRORS"
+  [ -z "$CUSTODY_READ_ERRORS" ] || rc=1
+  if [ -z "$errors" ]; then
+    [ ! -e "$marker" ] || rm -f -- "$marker"
+    return 0
+  fi
+  echo "fm-copy-sweep: task records cannot be read, so the affected copies are held and not counted: $errors" >&2
+  [ ! -f "$marker" ] || sent=$(cat -- "$marker" 2>/dev/null) || sent=
+  [ "$sent" != "$errors" ] || return "$rc"
+  if fm_reap_retention_root_wake "copy-sweep-custody:$FM_HOME" \
+    "copy-sweep of $FM_HOME holds the affected copies: task records cannot be read ($errors) clears=Restore readability of each named source and rerun the same reaper with every proof intact"; then
+    printf '%s\n' "$errors" > "$marker" || true
+  fi
+  return "$rc"
+}
+
+RETENTION_FAILED=0
+record_retention_failure() {  # <copy> <clone> <exact failed proof>
+  # Custody that cannot be read is never counted.
+  [ "$LIVE_OWNER" != 2 ] || return 0
+  # A copy its live owner holds is not a failed proof of the bound, and its
+  # clock starts only when that owner is gone. Its record names that owner.
+  if [ "$LIVE_OWNER" = 1 ]; then
+    [ "${REAP_COPY:-}" = "$1" ] || sweep_retention_begin "$1" "$2" || return 0
+    if [ "$REAP_FIRST_AT$REAP_AGE_UNKNOWN$REAP_ATTEMPTS" != 000 ]; then
+      REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=0 REAP_ATTEMPTS=0 REAP_ATTEMPTS_UNKNOWN=0 REAP_SENT=0 REAP_REASON='' REAP_EPISODE=''
+      REAP_TASK_CHANGED=1
+    fi
+    [ "$REAP_TASK_CHANGED" = 0 ] || fm_reap_retention_save || RETENTION_FAILED=1
+    return 0
+  fi
+  # Capture the input context when this refusal is observed. A later child
+  # removal must not stamp its newly healthy parent with this stale refusal.
+  if ! sweep_retention_begin "$1" "$2" || ! fm_reap_retention_fail "$3"; then
+    RETENTION_FAILED=1
+  fi
+  return 0
+}
+
+record_retained_outcome() {  # <status> <copy> <clone> <reason>
+  REMOVAL_REPORT="$REMOVAL_REPORT$1"$'\t'"$2"$'\t'"$4"$'\n'
+  # Failed post-removal logging/receipt cleanup is still reported as before,
+  # but a copy already gone does not acquire a new retention episode.
+  [ ! -d "$2" ] || record_retention_failure "$2" "$3" "$4"
+}
+
 scan_clone() {  # <pool> <container> <clone>
-  local pool=$1 container=$2 clone=$3 copy nested
+  local pool=$1 container=$2 clone=$3 copy nested ready
   if ! list_nested "$clone"; then
     add_note "clone $clone was not read: $(fm_task_copy_unreadable_list_text its)"
     return 0
@@ -1386,11 +1720,30 @@ scan_clone() {  # <pool> <container> <clone>
     CLASSIFY_BOUNDED=1
     record_live_nested_copy "$copy" "$clone"
     CLASSIFY_BOUNDED=0
+    LIVE_OWNER=0
+    ready=0
+    if [ "$SCAN_MODE" = apply ]; then
+      copy_live_owner "$copy" "$pool" "$container"
+      [ "$LIVE_OWNER" != 0 ] || sweep_retention_ready "$copy" "$clone" || ready=$?
+    fi
     if [ "$SCAN_MODE" = check ]; then
       CLASS=UNCLASSIFIED
       REASON="check does not classify; run bin/fm-copy-sweep.sh for the class"
+    elif [ "$ready" = 1 ]; then
+      CLASS=RETRY-STOPPED
+      REASON="$REAP_REASON; retries stopped; owner Main; record=$REAP_RECORD"
     else
       classify "$copy" "$clone" "$pool" "$container"
+    fi
+    if [ "$ready" = 2 ]; then
+      # The accounting is advisory: the proofs above governed this copy.
+      RETENTION_FAILED=1
+      REASON="$REASON; its retention accounting failed, so this result is not counted"
+    elif [ "$SCAN_MODE" = apply ]; then
+      case "$CLASS" in
+        REAPABLE-PROVEN|REAPABLE-DRIVER|DEFERRED|RETRY-STOPPED) ;;
+        *) record_retention_failure "$copy" "$clone" "$CLASS: $REASON" ;;
+      esac
     fi
     [ "$SCAN_MODE" != report ] || note_regenerable "$copy"
     measure_copy "$copy"
@@ -1760,6 +2113,17 @@ clear_stale_receipts() {
     fi
     rm -f -- "$receipt" 2>/dev/null || true
   done
+  # A copy that left by another route takes its retry episode with it. Only a
+  # whole scan shows that no registered copy still uses a record.
+  [ "$SCAN_CUT" != 1 ] && [ -z "$NOTES$CUSTODY_READ_ERRORS$CUSTODY_SKIPPED_ERRORS$CUSTODY_HOME_ERRORS" ] || return 0
+  for receipt in "$STATE/reap-retention/copy-sweep"/*; do
+    [ -f "$receipt" ] && [ ! -L "$receipt" ] || continue
+    case "$RETENTION_SEEN" in *"$receipt"$'\n'*) continue ;; esac
+    copy=$(sed -n 's/^copy=//p' "$receipt" 2>/dev/null) || continue
+    if [ -z "$copy" ] || ! path_positively_gone "$copy"; then continue; fi
+    REAP_SCOPE=copy-sweep REAP_RECORD=$receipt
+    fm_reap_retention_forget
+  done
 }
 
 # Removes the REAPABLE-PROVEN and REAPABLE-DRIVER copies, one at a time, deepest
@@ -1794,7 +2158,7 @@ apply_removals() {
       REAPABLE-PROVEN) ;;
       REAPABLE-DRIVER) ;;
       *)
-        REMOVAL_REPORT="${REMOVAL_REPORT}SKIPPED"$'\t'"$copy"$'\t'"no longer proven: $CLASS, $REASON"$'\n'
+        record_retained_outcome SKIPPED "$copy" "$clone" "no longer proven: $CLASS, $REASON"
         continue
         ;;
     esac
@@ -1814,15 +2178,18 @@ apply_removals() {
       # teardown library preserved every ignored entry it holds.
       lock_hash=$(teardown_ignored_sha256 "$TEARDOWN_FOREIGN_LOCK_FILE") || {
         held="$held$copy"$'\t'"its creation-lock bytes could not be hashed"$'\n'
+        record_retention_failure "$copy" "$clone" "HELD-LOCKED: its creation-lock bytes could not be hashed"
         continue
       }
       if ! driver_plan_allows "$clone" "$copy"; then
         held="$held$copy"$'\t'"$PLAN_WHY"$'\n'
+        record_retention_failure "$copy" "$clone" "HELD-LOCKED: $PLAN_WHY"
         continue
       fi
       release_id="$CHECK_ID/$stamp-$head"
       preserve_dir=$(run_preserve_dir "$copy" "$release_id") || {
         held="$held$copy"$'\t'"its preservation identity could not be hashed"$'\n'
+        record_retention_failure "$copy" "$clone" "HELD-LOCKED: its preservation identity could not be hashed"
         continue
       }
       release_rc=0
@@ -1839,13 +2206,13 @@ apply_removals() {
       fi
       if [ "$release_rc" = 3 ]; then
         held="$held$copy"$'\t'"$(printf '%s' "$err" | tr '\n\t' '  ')"$'\n'
-        REMOVAL_REPORT="${REMOVAL_REPORT}KEPT"$'\t'"$copy"$'\t'"$(printf '%s' "$err" | tr '\n\t' '  ')"$'\n'
+        record_retained_outcome KEPT "$copy" "$clone" "$(printf '%s' "$err" | tr '\n\t' '  ')"
         continue
       fi
       if [ "$release_rc" != 0 ]; then
         FAILED_COUNT=$((FAILED_COUNT + 1))
         refusal=$(printf '%s\n' "$err" | sed -n '/^REFUSED:/,$p')
-        REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"the copy was left: $(printf '%s' "${refusal:-$err}" | tr '\n\t' '  ')"$'\n'
+        record_retained_outcome FAILED "$copy" "$clone" "the copy was left: $(printf '%s' "${refusal:-$err}" | tr '\n\t' '  ')"
         continue
       fi
     else
@@ -1859,7 +2226,7 @@ apply_removals() {
       if [ -z "$preserve_dir" ] || ! activity=$(activity_fingerprint "$copy" all) \
         || ! err=$(DATA="$DATA_DIR" ID="$release_id" teardown_preserve_ignored "$copy" all 2>&1); then
         FAILED_COUNT=$((FAILED_COUNT + 1))
-        REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"ignored payload could not be preserved; the copy was left"$'\n'
+        record_retained_outcome FAILED "$copy" "$clone" "ignored payload could not be preserved; the copy was left"
         continue
       fi
       # Preservation takes time: recheck custody, commits and uncommitted work
@@ -1886,7 +2253,7 @@ apply_removals() {
         [ "$moved" = 0 ] || why="copy changed after preservation"
         [ -z "$unread" ] || why="${why:+$why; }$unread"
         [ "$CLASS" = REAPABLE-PROVEN ] || why="${why:+$why; }it is now $CLASS: $REASON"
-        REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"$(printf '%s' "$why" | tr '\n\t' '  '); the copy was left"$'\n'
+        record_retained_outcome FAILED "$copy" "$clone" "$(printf '%s' "$why" | tr '\n\t' '  '); the copy was left"
         continue
       fi
       want=
@@ -1900,25 +2267,25 @@ apply_removals() {
         || ! now=$(activity_fingerprint "$copy" all) || [ "$now" != "$activity" ]; then
         discard_unlocked_preserve "$copy" "$identity" "$release_id"
         FAILED_COUNT=$((FAILED_COUNT + 1))
-        REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"ignored payload changed, or its preservation is missing, unreadable or differs by hash; the copy was left"$'\n'
+        record_retained_outcome FAILED "$copy" "$clone" "ignored payload changed, or its preservation is missing, unreadable or differs by hash; the copy was left"
         continue
       fi
       if ! err=$(git -C "$clone" worktree remove -- "$copy" 2>&1); then
         discard_unlocked_preserve "$copy" "$identity" "$release_id"
         FAILED_COUNT=$((FAILED_COUNT + 1))
-        REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"git worktree remove refused and the copy was left: $(printf '%s' "$err" | head -1)"$'\n'
+        record_retained_outcome FAILED "$copy" "$clone" "git worktree remove refused and the copy was left: $(printf '%s' "$err" | head -1)"
         continue
       fi
     fi
     if ! list_nested "$clone"; then
       FAILED_COUNT=$((FAILED_COUNT + 1))
-      REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"its registration after removal could not be proved: $(fm_task_copy_unreadable_list_text "its clone's"); no retention receipt was cleared"$'\n'
+      record_retained_outcome FAILED "$copy" "$clone" "its registration after removal could not be proved: $(fm_task_copy_unreadable_list_text "its clone's"); no retention receipt was cleared"
       continue
     fi
     registered=$FM_TASK_COPY_NESTED
     if [ -e "$copy" ] || [ -L "$copy" ] || grep -qxF "$copy" <<< "$registered"; then
       FAILED_COUNT=$((FAILED_COUNT + 1))
-      REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"it is still present or registered after its removal"$'\n'
+      record_retained_outcome FAILED "$copy" "$clone" "it is still present or registered after its removal"
       continue
     fi
     receipt=$(retained_receipt "$copy") || receipt=
@@ -1927,6 +2294,9 @@ apply_removals() {
       REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"removed but its retention receipt could not be cleared"$'\n'
     fi
     receipt=$(waiting_record "$copy") && rm -f -- "$receipt" 2>/dev/null
+    if sweep_retention_begin "$copy" "$clone"; then
+      fm_reap_retention_forget
+    fi
     REMOVED_COUNT=$((REMOVED_COUNT + 1))
     gone="$gone$copy"$'\n'
     preserved=0
@@ -2259,7 +2629,7 @@ print_report() {  # <mode>
     printf 'note: %s\n' "$line"
   done <<< "$NOTES"
   [ "$SCAN_CUT" != 1 ] || printf 'note: the scan stopped at its time bound; unmeasured copies show ? GiB\n'
-  for class in REAPABLE-PROVEN REAPABLE-DRIVER PENDING-DRIVER WAITING DEFERRED HELD-LIVE-TASK HELD-LOCKED HELD-UNPUSHED HELD-DIRTY ORPHAN-NO-RECORD; do
+  for class in REAPABLE-PROVEN REAPABLE-DRIVER PENDING-DRIVER WAITING DEFERRED RETRY-STOPPED HELD-LIVE-TASK HELD-LOCKED HELD-UNPUSHED HELD-DIRTY ORPHAN-NO-RECORD; do
     count=$(printf '%s\n' "$COPIES" | awk -F '\t' -v c="$class" '$5 == c { n++ } END { print n + 0 }')
     printf 'summary: %s=%s\n' "$class" "$count"
   done
@@ -2428,6 +2798,8 @@ run_sweep() {  # report|apply|check
   REMOVAL_REPORT=
   if [ "$mode" = apply ]; then
     apply_removals
+    [ "$RETENTION_FAILED" = 0 ] || { echo 'fm-copy-sweep: retention accounting or root Main escalation failed' >&2; rc=1; }
+    custody_unreadable_report || rc=1
     [ "$FAILED_COUNT" -eq 0 ] || rc=1
   fi
   evaluate_budgets
