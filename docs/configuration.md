@@ -533,6 +533,8 @@ Do not register a Beads `types.custom` `captain` type for this: captain is a hol
 When the automatic transition gate applies, dispatch and completion each move the work item in the same run that creates or removes its task record.
 The ordinary successful path therefore keeps the backlog and live task set in sync ([`bin/fm-backlog-transition-lib.sh`](../bin/fm-backlog-transition-lib.sh)).
 Under that gate, dispatch accepts only an unheld, unblocked Queued or In flight item in this home; a missing, Done, held, or dependency-blocked item is refused before any endpoint or local copy is created.
+A fresh dispatch is also refused when the task already has a record (`state/<id>.meta`), whatever its endpoint's state, because a fresh spawn would replace assigned work: `bin/fm-crew-state.sh <id> --phase` must read `queued` or `unassigned`, and the refusal names the phase it read.
+Recover such a task with `bin/fm-spawn.sh <id> --relaunch` (or `bin/fm-control.sh <id> relaunch`), or tear it down first; the away-posture supervision branch is refused the same way.
 
 [`bin/fm-tasks-axi.sh`](../bin/fm-tasks-axi.sh) refuses `add --start` and its `create --start` alias.
 Either would place a row In flight without a task record, status file, or inbox, counting it as live work that nobody is doing.

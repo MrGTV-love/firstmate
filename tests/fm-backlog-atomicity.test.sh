@@ -1066,6 +1066,10 @@ test_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record() {
   [ "$rc" -ne 0 ] || fail "spawn replaced a live task record over an In-flight row"$'\n'"$out"
   assert_contains "$out" "phase: grading" \
     "the refusal did not name the task's derived phase"
+  assert_contains "$out" "already has a task record" \
+    "the refusal did not say the task already has a record"
+  assert_contains "$out" "bin/fm-spawn.sh $id --relaunch" \
+    "the refusal did not name the --relaunch remedy"
   assert_grep "pr=https://github.com/o/r/pull/41" "$meta" \
     "the refused spawn rewrote the existing task record"
   assert_grep "spawn_gen=earlier-gen" "$meta" \
@@ -1073,6 +1077,36 @@ test_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record() {
   [ "$(row_state "$case_dir" "$id")" = in_flight ] \
     || fail "the refused spawn changed the backlog state"
   pass "dispatch refuses a fresh spawn over an existing task record"
+}
+
+# The away-posture supervision branch dispatches only Queued work, and it is
+# admitted by the same phase check as the attended path: a Queued row whose
+# task record still exists names assigned work, so the branch must not replace
+# it either, both at the early relocation check and after the task-set lock.
+test_away_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record() {
+  local case_dir id home out rc=0 meta
+  id=atomic-away-recorded-b17
+  case_dir=$(make_home away-recorded "$id")
+  home=$(home_of "$case_dir")
+  add_item "$case_dir" "$id"
+  meta="$home/state/$id.meta"
+  write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
+  printf '%s\n' "working: halfway through the change" > "$home/state/$id.status"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-afk-contract.sh" \
+    enter --words 'dispatch the queued work' >/dev/null 2>&1 \
+    || fail "could not record the away posture"
+
+  out=$(FM_SUPERVISION_ACTOR=branch run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "the away-posture branch replaced a task record over a Queued row"$'\n'"$out"
+  assert_contains "$out" "already has a task record" \
+    "the away refusal did not say the task already has a record"
+  assert_contains "$out" "bin/fm-spawn.sh $id --relaunch" \
+    "the away refusal did not name the --relaunch remedy"
+  assert_grep "spawn_gen=earlier-gen" "$meta" \
+    "the refused away spawn replaced the existing incarnation"
+  [ "$(row_state "$case_dir" "$id")" = queued ] \
+    || fail "the refused away spawn changed the backlog state"
+  pass "the away-posture branch refuses a fresh spawn over an existing task record"
 }
 
 test_dispatch_admits_an_in_flight_row_with_no_task_record() {
@@ -3726,6 +3760,7 @@ test_dispatch_refuses_a_blocked_row_before_creating_resources
 test_dispatch_refuses_a_held_in_flight_row_before_relaunch
 test_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record
 test_dispatch_admits_an_in_flight_row_with_no_task_record
+test_away_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record
 test_dispatch_reads_the_row_from_the_backlog_root
 test_recovery_uses_the_parent_of_a_trailing_slash_data_record
 test_completion_targets_a_nested_relative_data_directory

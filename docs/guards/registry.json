@@ -3527,7 +3527,11 @@
         },
         {
           "file": "bin/fm-spawn.sh",
-          "match": "echo \"error: this home's backlog item $ID is not dispatchable in state $BACKLOG_ROW_STATE ($FM_BACKLOG_TASK_PHASE); refusing before creating its endpoint or local copy\" >&2"
+          "match": "echo \"error: this home's backlog item $ID is not dispatchable in state $1 ($FM_BACKLOG_TASK_PHASE); refusing before creating its endpoint or local copy\" >&2"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "echo \"error: task $ID already has a task record (state/$ID.meta; $FM_BACKLOG_TASK_PHASE), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh $ID --relaunch, or tear it down first; refusing before creating its endpoint or local copy\" >&2"
         }
       ]
     },
