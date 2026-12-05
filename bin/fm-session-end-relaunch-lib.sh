@@ -16,8 +16,9 @@
 #   - the current busy record is event=session-end
 #   - bin/fm-crew-state.sh --phase reads waiting-firstmate for a gone endpoint
 #     (reason endpoint-gone or endpoint-gone-asking) or for a question
-#     (asking), running with no declared wait, or fixing: so no done, declared
-#     failure, declared pause or captain-held line, backlog hold or Done row
+#     (asking), running with no declared wait, or fixing, or on the quota lane
+#     landing: so no done, declared failure, declared pause or captain-held
+#     line, backlog hold or Done row
 #   - fm_backend_agent_state is dead (pane at a shell, no agent); a missing
 #     endpoint is left to the supervisor, because fm-control relaunch cannot
 #     prove it gone on every backend
@@ -388,8 +389,10 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
   fi
   # The task's phase (bin/fm-crew-state.sh owns the table) decides whether a
   # worker is still owed its session: one whose endpoint is gone mid-work or
-  # after asking firstmate, or (the quota lane) one still at work. A declared
-  # failure, done, a declared wait, a hold or a closed row leaves it alone.
+  # after asking firstmate, or (the quota lane) one still at work, including
+  # one whose accepted PR waits to land. A declared failure, done, a declared
+  # wait, a hold or a closed row leaves it alone. Off the quota lane the agent
+  # must be dead, and a dead agent reads landing only after it reported done.
   phase=$(FM_HOME="${FM_HOME:-${state%/*}}" FM_STATE_OVERRIDE="$state" \
     "$_FM_SESSION_END_DIR/fm-crew-state.sh" "$id" --phase 2>/dev/null) || return 0
   case "$phase" in
@@ -397,6 +400,7 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
     'phase: waiting-firstmate · reason: endpoint-gone-asking · '*) ;;
     'phase: waiting-firstmate · reason: asking · '*) ;;
     'phase: running · reason: record · '*|'phase: fixing · '*) ;;
+    'phase: landing · '*) [ "$quota_event" = 1 ] || return 0 ;;
     *) return 0 ;;
   esac
   backend=$(fm_meta_get "$meta" backend 2>/dev/null || true)

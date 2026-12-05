@@ -370,6 +370,34 @@ test_closed_or_failed_lane_is_not_relaunched() {
   pass "a closed row or a declared failure is not relaunched; a gone endpoint after a question is"
 }
 
+# An accepted head whose PR has not merged reads landing. A quota-exhausted omp
+# worker there is still at work and is swapped onto the fallback; off the quota
+# lane landing means the worker reported done, so its ended session is left.
+test_landing_lane_is_relaunched_only_after_quota_exhaustion() {
+  local dir head=0123456789abcdef0123456789abcdef01234567
+  dir=$(make_lane quota-landing)
+  printf 'working: watching the checks\n' > "$dir/state/lane.status"
+  sed 's/^harness=claude$/harness=omp/' "$dir/state/lane.meta" > "$dir/state/lane.meta.new" \
+    && mv "$dir/state/lane.meta.new" "$dir/state/lane.meta"
+  printf 'pr=https://github.com/acme/widget/pull/41\npr_head=%s\n' "$head" >> "$dir/state/lane.meta"
+  printf '{"task":"lane","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$head" \
+    > "$dir/state/lane.verdict.json"
+  "$ROOT/bin/fm-busy-event.sh" arm "$dir/state" lane --state idle --source omp-ext --event quota-exhausted >/dev/null
+  FM_FAKE_TMUX_CURRENT_COMMAND=omp scan_lane "$dir" || fail "quota landing scan failed"
+  [ "$(wc -l < "$dir/control.log" | tr -d ' ')" = 1 ] \
+    || fail "a quota-exhausted worker whose accepted PR waits to land was not relaunched: $(cat "$dir/control.log")"
+  assert_contains "$FM_SESSION_END_WAKE" "auto-relaunched after quota exhaustion" "the quota relaunch did not wake"
+
+  dir=$(make_lane done-landing)
+  printf 'done: PR https://github.com/acme/widget/pull/41 checks green\n' > "$dir/state/lane.status"
+  printf 'pr=https://github.com/acme/widget/pull/41\npr_head=%s\n' "$head" >> "$dir/state/lane.meta"
+  printf '{"task":"lane","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$head" \
+    > "$dir/state/lane.verdict.json"
+  scan_lane "$dir" || fail "done landing scan failed"
+  [ -s "$dir/control.log" ] && fail "a finished worker whose accepted PR waits to land was relaunched: $(cat "$dir/control.log")"
+  pass "a landing lane is relaunched after quota exhaustion and left alone after a done"
+}
+
 test_claude_debug_is_off_unless_asked() {
   local case_dir home proj wt fakebin id=debug-off out launch status sm form probe env_log arg debug_count
   local -a argv
@@ -765,4 +793,5 @@ test_one_relaunch_per_scan
 test_unreadable_hold_answer_is_skipped
 test_backlog_hold_is_skipped
 test_closed_or_failed_lane_is_not_relaunched
+test_landing_lane_is_relaunched_only_after_quota_exhaustion
 test_claude_debug_is_off_unless_asked
