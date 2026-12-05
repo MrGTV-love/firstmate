@@ -739,19 +739,13 @@ handle_arm_signal() {
   local signal=$1 rc=$2
   trap - HUP TERM INT
   if [ -n "$child" ] && kill -0 "$child" 2>/dev/null; then
-    # The watcher installs its own cleanup traps only after acquiring and
-    # publishing the home-bound lock identity. Do not TERM it in the middle of
-    # stale-lock acquisition: that can abandon the steal mutex. Let startup
-    # reach that cleanup-ready point (or exit naturally) before forwarding TERM,
-    # but never past the startup confirmation deadline.
-    while kill -0 "$child" 2>/dev/null; do
-      if fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$child" "$FM_HOME" \
-        || [ "$(date +%s)" -ge "$deadline" ]; then
-        kill -TERM "$child" 2>/dev/null || true
-        break
-      fi
-      sleep 0.02
-    done
+    # A requested stop is honored at once, even while the child is still inside
+    # stale-lock reclaim. A child stopped before its cleanup trap leaves only
+    # dead-owner lock records (singleton, steal mutex, marker lock), and the
+    # next watcher's fm_lock_try_acquire reclaims them and publishes the
+    # downtime marker (docs/watcher-continuity.md "Grace, beacon, and stop
+    # signals").
+    kill -TERM "$child" 2>/dev/null || true
     wait "$child" 2>/dev/null || true
   fi
   cycle_log_append "$rc" "$signal" arm-interrupted none
