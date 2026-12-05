@@ -4,8 +4,8 @@
 # The audit's own standard is that a ritual someone remembers is the same class
 # of guard it is trying to remove, so every closure claim here is a command with
 # a pass or fail. This suite is the machine that keeps the audit closed: if a
-# retired guard comes back, a remedy loses its command, the registry drifts from
-# the population, or a refusal loses its repair line, this test fails.
+# retired guard comes back, a remedy loses its command, or a refusal loses its
+# repair line, this test fails.
 #
 # Each case names its audit gap. The ledger at
 # data/guard-audit-closure-2026-10-22.md maps every gap id to the case below.
