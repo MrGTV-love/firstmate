@@ -961,6 +961,14 @@ With the file absent, generated briefs omit the waiting section and the no-poll 
 Long-command and pipeline-drive lifetimes remain progress-based in either posture; `bin/fm-duration.py --help` owns the no-progress and absolute stop limits, the measured slower-than-usual report, and calibration fallbacks.
 The flag is a home-local preference and is not inherited by secondmate homes.
 
+## Degraded PR watch (config/pr-degraded-watch)
+
+The optional local, gitignored `config/pr-degraded-watch` presence flag opts this home into waking once when a ready PR or MR degrades, including a GitHub failing check, a GitLab failed pipeline, or a merge-train drop.
+With the flag present, registration records a degraded/train baseline and each poll checks those states; repeated reports of the same transition remain silent.
+Without the flag, registration performs no baseline read, polls make no GitHub rollup or GitLab JSON, pipeline, or train reads, and the watcher ignores `degraded` and `ontrain` results while retaining the existing merged-PR wake.
+The wake only notifies; merge authority, the automatic review and merge sequence, and `bin/fm-pr-merge.sh`'s live checks are unchanged by the flag.
+The flag is home-local, is not inherited by secondmate homes, and takes effect on the next check sweep.
+
 ## No-mistakes pipeline spend (config/pipeline-spend)
 
 The optional local, gitignored `config/pipeline-spend` presence flag opts this home into recording per-task no-mistakes pipeline spend in `data/pipeline-spend.jsonl` during teardown.

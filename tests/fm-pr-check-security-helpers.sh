@@ -136,6 +136,9 @@ make_case() {
   fakebin="$dir/fakebin"
   fake_root="$dir/root"
   mkdir -p "$dir/home/state" "$dir/home/data" "$dir/home/config" "$dir/wt" "$fakebin" "$fake_root/bin"
+  # A suite that exercises the degraded ready-PR watch sets
+  # FM_TEST_DEGRADED_WATCH=1 so every case home opts in.
+  [ "${FM_TEST_DEGRADED_WATCH:-0}" = 0 ] || : > "$dir/home/config/pr-degraded-watch"
   git -C "$dir/wt" init -q
   git -C "$dir/wt" commit -q --allow-empty -m init
   git -C "$dir/wt" update-ref refs/remotes/origin/main "$(git -C "$dir/wt" rev-parse HEAD)"
@@ -170,6 +173,19 @@ case "${1:-} ${2:-}" in
     ;;
   "pr view")
     case " $* " in
+      *"statusCheckRollup --jq "*)
+        # The static PR poll's combined degraded read: it applies its own
+        # filter with the real jq, so the fixture's state and rollup are what a
+        # case controls and the filter's verdict is what the poll sees.
+        [ "${FM_TEST_GH_FAIL:-0}" = 0 ] || exit 1
+        [ -z "${FM_TEST_GH_STATE_STARTED:-}" ] || : > "$FM_TEST_GH_STATE_STARTED"
+        [ "${FM_TEST_GH_SLEEP:-0}" = 0 ] || sleep "$FM_TEST_GH_SLEEP"
+        [ -n "${FM_TEST_JQ:-}" ] || exit 1
+        rollup=${FM_TEST_GH_ROLLUP:-'[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]'}
+        printf '%s' "{\"state\":\"${FM_TEST_GH_POLL_STATE:-${FM_TEST_GH_STATE:-OPEN}}\",\"headRefOid\":\"${FM_TEST_GH_HEAD:-0123456789abcdef0123456789abcdef01234567}\",\"statusCheckRollup\":$rollup}" \
+          | "$FM_TEST_JQ" -r "${@: -1}"
+        exit 0
+        ;;
       *mergeStateStatus*)
         printf '%s\n' "{\"state\":\"OPEN\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"headRefOid\":\"${FM_TEST_GH_HEAD:-0123456789abcdef0123456789abcdef01234567}\",\"baseRefName\":\"main\",\"baseRefOid\":\"0000000000000000000000000000000000000000\"}"
         exit 0
@@ -237,14 +253,85 @@ case "${1:-} ${2:-}" in
 esac
 exit "${FM_TEST_GH_AXI_RC:-0}"
 SH
-  # Plain glab, reproducing the real CLI's contract: its field output on stdout
-  # and exit 0 on success, and a non-zero exit with no stdout on any failure.
+  # The poll and the merge path both read the merge request as JSON
+  # (-F json), so that form serves one JSON record whose state and head
+  # pipeline a case controls; the degraded detail fetch reads the failed
+  # jobs of a pipeline and its failed bridges through the same CLI.
   cat > "$fakebin/glab" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FM_TEST_GLAB_LOG"
 [ "${FM_TEST_GLAB_FAIL:-0}" = 0 ] || exit 1
 [ "${FM_TEST_GLAB_SLEEP:-0}" = 0 ] || sleep "$FM_TEST_GLAB_SLEEP"
-printf 'title:\tfixture merge request\nstate:\t%s\nauthor:\tsomeone\n' "${FM_TEST_GLAB_STATE:-opened}"
+case " $* " in
+  *" api "*) [ "${FM_TEST_GLAB_STDERR_NOTICE:-0}" = 0 ] || printf '%s\n' 'A new version of glab is available' >&2 ;;
+esac
+case " $* " in
+  *" -F json "*)
+    # The arming probe records, at each record read, whether task-a's poll
+    # was already published and whether its control lock was held.
+    if [ -n "${FM_TEST_GLAB_ARMING_PROBE:-}" ]; then
+      probe=published=no
+      [ ! -e "$FM_TEST_GLAB_ARMING_PROBE/task-a.check.sh" ] || probe=published=yes
+      if [ -e "$FM_TEST_GLAB_ARMING_PROBE/.control-task-a.lock" ]; then
+        probe="$probe locked=yes"
+      else
+        probe="$probe locked=no"
+      fi
+      printf '%s\n' "$probe" >> "$FM_TEST_GLAB_LOG.probe"
+    fi
+    [ -z "${FM_TEST_GLAB_STATE_AFTER:-}" ] || [ ! -e "$FM_TEST_GLAB_LOG.train" ] || FM_TEST_GLAB_STATE=$FM_TEST_GLAB_STATE_AFTER
+    printf '%s\n' "{\"state\":\"${FM_TEST_GLAB_STATE:-opened}\",\"detailed_merge_status\":\"${FM_TEST_GLAB_DETAIL:-mergeable}\",\"sha\":\"11568153bd75a30fd956da9ba7c1172ae556ada7\",\"head_pipeline\":{\"id\":${FM_TEST_GLAB_PIPELINE_ID:-941},\"status\":\"${FM_TEST_GLAB_PIPELINE:-success}\",\"sha\":\"37cf1cd139d2810616986b103feb45fead258fe4\"}}"
+    ;;
+  *" api "*)
+    [ "${FM_TEST_GLAB_API_FAIL:-0}" = 0 ] || exit 1
+    # A hung detail read that ignores SIGALRM the way glab's Go runtime does,
+    # so only a real kill can cut it.
+    case "${FM_TEST_GLAB_DETAIL_HANG:-0}:$*" in
+      1:*pipelines/*) printf '%s\n' "$$" > "$FM_TEST_GLAB_LOG.hangpid"; trap '' ALRM; exec sleep 60 ;;
+    esac
+    case "$*" in
+      *merge_trains/merge_requests/*)
+        : > "$FM_TEST_GLAB_LOG.train"
+        case "${FM_TEST_GLAB_TRAIN:-}" in
+          car) printf '%s\n' '{"id":5,"status":"idle"}' ;;
+          gone) printf '%s\n' '{"message":"404 Not found"}'; printf '%s\n' 'glab: 404 Not Found (HTTP 404)' >&2; exit 1 ;;
+          fail) printf '%s\n' 'glab: 500 (HTTP 500)' >&2; exit 1 ;;
+          neterr) printf '%s\n' 'glab: Get "https://gitlab.example/api/v4/projects/group%2Fproj404/merge_trains/merge_requests/1404": i/o timeout' >&2; exit 1 ;;
+          *) printf '%s\n' 'glab: 404 Not Found (HTTP 404)' >&2; exit 1 ;;
+        esac
+        ;;
+      *merge_trains)
+        if [ -n "${FM_TEST_GLAB_TRAINS+x}" ]; then
+          printf '%s\n' "$FM_TEST_GLAB_TRAINS"
+        elif [ "${FM_TEST_GLAB_TRAIN:-}" = gone ]; then
+          printf '%s\n' '[]'
+        else
+          printf '%s\n' '[{"cars":[{"merge_request":{"iid":7}}]}]'
+        fi
+        ;;
+      *merge_requests/*)
+        [ "${FM_TEST_GLAB_RECHECK_FAIL:-0}" = 0 ] || exit 1
+        state=${FM_TEST_GLAB_STATE:-opened}
+        [ -z "${FM_TEST_GLAB_STATE_AFTER:-}" ] || [ ! -e "$FM_TEST_GLAB_LOG.train" ] || state=$FM_TEST_GLAB_STATE_AFTER
+        printf '%s\n' "{\"state\":\"$state\"}"
+        ;;
+      *pipelines/77/jobs*)
+        # A child pipeline in another project is served only under that
+        # project's own path.
+        case "${FM_TEST_GLAB_CHILD_PROJECT:-}:$*" in
+          :*|*:*"projects/$FM_TEST_GLAB_CHILD_PROJECT/pipelines/77/"*) printf '%s\n' "${FM_TEST_GLAB_CHILD_JOBS:-[]}" ;;
+          *) printf '%s\n' '[]' ;;
+        esac
+        ;;
+      *pipelines/*bridges*) printf '%s\n' "${FM_TEST_GLAB_BRIDGES:-[]}" ;;
+      *pipelines/*jobs*) printf '%s\n' "${FM_TEST_GLAB_JOBS:-[]}" ;;
+      *) printf '%s\n' '[]' ;;
+    esac
+    ;;
+  *)
+    printf 'title:\tfixture merge request\nstate:\t%s\nauthor:\tsomeone\n' "${FM_TEST_GLAB_STATE:-opened}"
+    ;;
+esac
 SH
   # gerrit-axi, reproducing the real CLI's contract: one JSON record on stdout
   # and exit 0 on success, and a non-zero exit with no stdout on any failure.
@@ -339,7 +426,7 @@ run_check_entry() {
     FM_TEST_NM_TASK_ID="$task_id" \
     FM_TEST_GUARD_LOG="$dir/guard.log" FM_TEST_GH_LOG="$dir/gh.log" \
     FM_TEST_GH_AXI_LOG="$dir/gh-axi.log" FM_TEST_GLAB_LOG="$dir/glab.log" \
-    FM_TEST_GERRIT_AXI_LOG="$dir/gerrit-axi.log" \
+    FM_TEST_GERRIT_AXI_LOG="$dir/gerrit-axi.log" FM_TEST_JQ="$REAL_JQ" \
     PATH="$dir/fakebin:$BASE_PATH" \
     "$PR_CHECK" "$@"
 }
@@ -366,7 +453,7 @@ run_merge_entry() {
     FM_TEST_NM_TASK_ID="$task_id" \
     FM_TEST_GUARD_LOG="$dir/guard.log" FM_TEST_GH_LOG="$dir/gh.log" \
     FM_TEST_GH_AXI_LOG="$dir/gh-axi.log" FM_TEST_GLAB_LOG="$dir/glab.log" \
-    FM_TEST_GERRIT_AXI_LOG="$dir/gerrit-axi.log" \
+    FM_TEST_GERRIT_AXI_LOG="$dir/gerrit-axi.log" FM_TEST_JQ="$REAL_JQ" \
     PATH="$dir/fakebin:$BASE_PATH" \
     "$PR_MERGE" "$@"
 }
@@ -522,10 +609,17 @@ UNSAFE_LIFECYCLE_IDS=(
 )
 
 # Runs one watcher under a hang guard that TERMs it and returns 124 once it has
-# used sixty seconds of its own time. The guard pauses while the file named by
+# used FM_TEST_WATCH_BOUND (default 60) seconds of its own time. The guard pauses while the file named by
 # FM_TEST_WATCH_BOUND_PAUSE exists, so a case that holds the watcher on work it
 # injects, or makes it wait on concurrent work it started, charges that work's
 # duration to itself instead of to the watcher.
+# FM_TEST_WATCH_STOP_WHEN names a file whose appearance ends a step meant to
+# stay silent: one second of watcher time after it exists the guard TERMs the
+# watcher and returns 124, so a silent step proves its poll ran (the caller
+# removes the watcher's .last-check and names it here) without spending the
+# whole bound, while a wake still exits the watcher with its own status first.
+# FM_TEST_WATCH_HOME_VIA_ROOT=1 reaches the home only through FM_ROOT_OVERRIDE,
+# with FM_HOME unset, and FM_TEST_WATCH_SCRIPT runs another watcher copy.
 # FM_TEST_CHECK_TIMEOUT sets the per-check timeout for a case that exercises it.
 # Otherwise the product default applies: a tighter override silently kills a
 # correct poll on a loaded machine, and the watcher then only retries it or
@@ -536,13 +630,20 @@ run_watcher_bounded() {
   # that poll; retire it before this watcher can exit on an unrelated wake.
   FM_HOME="$home" "$ROOT/bin/fm-check-unregister.sh" contributions >/dev/null \
     || fail "could not retire the contributions observer"
-  local check_timeout_env=(-u FM_CHECK_TIMEOUT)
+  local watch=${FM_TEST_WATCH_SCRIPT:-$WATCH} check_timeout_env=(-u FM_CHECK_TIMEOUT) home_env=("FM_HOME=$home") case_dir
+  case_dir=$(dirname "$home")
   [ -z "${FM_TEST_CHECK_TIMEOUT:-}" ] || check_timeout_env=("FM_CHECK_TIMEOUT=$FM_TEST_CHECK_TIMEOUT")
+  if [ "${FM_TEST_WATCH_HOME_VIA_ROOT:-0}" = 1 ]; then
+    home_env=()
+    watch_root=$home
+  fi
   shift 2
-  perl -MPOSIX=WNOHANG -MTime::HiRes=time,sleep -e 'my $pause=shift; my $left=60; my $pid=fork; die unless defined $pid; if (!$pid) { exec @ARGV } my $last=time; while (waitpid($pid, WNOHANG) == 0) { my $now=time; $left -= $now - $last unless length $pause && -e $pause; $last=$now; if ($left <= 0) { kill "TERM", $pid; waitpid $pid, 0; exit 124 } sleep 0.02 } exit($? >> 8)' \
-    "${FM_TEST_WATCH_BOUND_PAUSE:-}" env "${check_timeout_env[@]}" \
-      FM_HOME="$home" FM_ROOT_OVERRIDE="$watch_root" FM_CHECK_INTERVAL="$check_interval" \
-      FM_POLL=0.02 FM_HEARTBEAT=999999 FM_SIGNAL_GRACE=0 PATH="$fakebin:$BASE_PATH" "$WATCH" "$@"
+  perl -MPOSIX=WNOHANG -MTime::HiRes=time,sleep -e 'my $pause=shift; my $left=shift; my $stop=shift; my $pid=fork; die unless defined $pid; if (!$pid) { exec @ARGV } my $last=time; while (waitpid($pid, WNOHANG) == 0) { my $now=time; my $spent=$now - $last; $last=$now; unless (length $pause && -e $pause) { $left -= $spent; $left = 1 if length $stop && -e $stop && $left > 1; $stop = "" if length $stop && -e $stop } if ($left <= 0) { kill "TERM", $pid; waitpid $pid, 0; exit 124 } sleep 0.02 } exit($? >> 8)' \
+    "${FM_TEST_WATCH_BOUND_PAUSE:-}" "${FM_TEST_WATCH_BOUND:-60}" "${FM_TEST_WATCH_STOP_WHEN:-}" env -u FM_HOME "${check_timeout_env[@]}" \
+      ${home_env[@]+"${home_env[@]}"} FM_ROOT_OVERRIDE="$watch_root" FM_CHECK_INTERVAL="$check_interval" \
+      FM_TEST_GH_LOG="${FM_TEST_GH_LOG:-$case_dir/gh.log}" FM_TEST_GLAB_LOG="${FM_TEST_GLAB_LOG:-$case_dir/glab.log}" \
+      FM_TEST_GH_AXI_LOG="${FM_TEST_GH_AXI_LOG:-$case_dir/gh-axi.log}" FM_TEST_GERRIT_AXI_LOG="${FM_TEST_GERRIT_AXI_LOG:-$case_dir/gerrit-axi.log}" \
+      FM_POLL=0.02 FM_HEARTBEAT=999999 FM_SIGNAL_GRACE=0 FM_TEST_JQ="$REAL_JQ" PATH="$fakebin:$BASE_PATH" "$watch" "$@"
 }
 
 make_poll_fixture() {
@@ -556,7 +657,7 @@ make_poll_fixture() {
 run_poll() {
   local dir=$1
   FM_TEST_GH_LOG="$dir/gh.log" FM_TEST_GLAB_LOG="$dir/glab.log" \
-    FM_TEST_GERRIT_AXI_LOG="$dir/gerrit-axi.log" \
+    FM_TEST_GERRIT_AXI_LOG="$dir/gerrit-axi.log" FM_TEST_JQ="$REAL_JQ" \
     PATH="$dir/fakebin:$BASE_PATH" \
     bash "$dir/home/state/task-a.check.sh"
 }
