@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Launch-gate fixtures for fm-cpu-pass.test.sh: the agent launcher's final exec; never fleet state or the live host."""
+import fcntl
 import json
 import os
 import re
@@ -414,6 +415,44 @@ try:
         finish(fresh)
         assert marker.exists()
 
+    def counted_waiters_never_block_each_other():
+        # One-slot count fallback, two counted CI runs with no agent: exactly one resumption is admitted, the other
+        # holds while that agent lives and starts once its run is CI-ready; a fresh start waits throughout.
+        folder, db, env = gate_case('gate-mutual-waiters', runs=[(r, 'ci', 'running', None) for r in ('x', 'y')])
+        (folder / 'fmhome' / 'state' / '.memory-calibration.json').unlink()
+        env = dict(env, CASE_CORES='3')
+        (folder / 'pool').mkdir(exist_ok=True)
+        start_lock = engine().open_lock(str(folder / 'pool' / 'pipeline-start.lock'))
+        fcntl.flock(start_lock, fcntl.LOCK_EX)
+        try:
+            gates = {}
+            for run in ('x', 'y'):
+                gates[run] = gate(folder, env, run)
+                wait_for(lambda: live_entries(folder) == len(gates), run + ' queued')
+            marker, fresh_log = folder / 'fresh-started', folder / 'fresh'
+            fresh = launch(cli + ['pipeline-start', '--', 'touch', str(marker)], env, fresh_log)
+            wait_for(lambda: live_entries(folder) == 3, 'the fresh start queued')
+        finally:
+            os.close(start_lock)
+        wait_for(lambda: any((folder / (r + '.agent')).exists() for r in gates), 'one counted waiter admitted',
+                 log=gates['x'][1], child=gates['x'][0])
+        first, second = sorted(gates, key=lambda r: not (folder / (r + '.agent')).exists())
+        child, log = gates[second]
+        wait_for(lambda: waiting_notices(log) > 0, 'the other held while the first agent lives', log=log, child=child)
+        assert 'launch-gate waiting: counted=1 limit=1 basis=fallback ' in stderr_of(log), stderr_of(log)
+        assert not (folder / (second + '.agent')).exists() and reserving_held(folder, list(gates)) == 1, stderr_of(log)
+        (folder / (first + '.release')).touch()
+        finish(gates[first][0])
+        change(db, 'UPDATE runs SET ci_ready_at = 1 WHERE id = ?', (first,))
+        wait_for(lambda: (folder / (second + '.agent')).exists(), 'the other admitted after the first exits', log=log, child=child)
+        assert fresh.poll() is None and not marker.exists(), stderr_of(fresh_log)
+        (folder / (second + '.release')).touch()
+        finish(child)
+        assert fresh.poll() is None and not marker.exists(), stderr_of(fresh_log)
+        change(db, "UPDATE runs SET status = 'completed'")
+        finish(fresh)
+        assert marker.exists()
+
     def non_member_stays_behind_head():
         # Control: a launch of a run that is not counted adds a pool member, so it is not decided behind the first
         # waiter even where it would fit; once that waiter leaves, it is admitted.
@@ -792,6 +831,7 @@ os.waitpid(child, 0)
     for name, body in (('P9.scope unknown steps refuse', unknown_steps), ('P9.scope uncounted runs are gated', uncounted_gated),
                        ('P9.map identified shape', identified_shape), ('P9 counted resumption passes a head that cannot fit', counted_resumption_passes_head),
                        ('P9 non-member launch stays behind the head', non_member_stays_behind_head),
+                       ('P9 counted CI waiters never block each other', counted_waiters_never_block_each_other),
                        ('P9 storage table rows 1-4 with retention', storage_rows),
                        ('P9.visible a hold with no first record refuses visibly', hold_without_first_record),
                        ('P9.visible hold and admission-after-hold lines', hold_then_admit_lines),

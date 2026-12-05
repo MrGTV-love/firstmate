@@ -150,6 +150,10 @@ Processes appear only in the backstop below.
 With fewer than 2 recorded runs left to rank for `R`, a calibration record for another host or RAM size, an unreadable calibration record, or no native memory facts on this platform, the start is admitted while `counted < max(1, floor(logical CPUs / 3))`, less the class reserve's one slot (described below) when it applies; that line then prints the reduced `limit` and `class_reserve=1`.
 No recorded reading of this host and RAM size with at least 2 runs for `A` is not a fallback: `A` is then `R`, so every visible active run counts at least `R`.
 That is the previous count limit, kept only until the host has measured runs; a missing record never refuses a start and never reads as an empty host.
+That count takes every counted run at least once, plus each held live attempt, unproven launch and pending start.
+The exception is a launch-gate decision: another counted run that is itself a queued CI waiter, with no live agent, held live attempt or unproven launch, takes no slot, so waiting gates never block each other.
+The first one admitted holds a live attempt, which the others count until its agent exits; its run then counts as any counted run again unless it is queued once more.
+A fresh start still counts every counted run.
 
 ### Pause-only backstop
 

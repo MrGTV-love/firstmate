@@ -135,6 +135,9 @@ Pipeline starts:
     recorded runs left to rank for R, or no native memory facts on this platform,
     the start falls back to counted < max(1, floor(logical CPUs / 3)); a missing
     record never refuses a start and never reads as an empty host.
+    That count takes every counted run at least once, except that in a
+    launch-gate decision a counted run that is itself a queued CI waiter with no
+    live agent, held live attempt or unproven launch takes no slot.
   - Pause-only backstop: while that reading is unreadable or reports a reason to
     defer (the same list that makes fm-mem-guard.sh admit exit 75, such as native
     pressure level 2 or higher) or fm-proc-guard.py reports a pile-up (user
@@ -1475,6 +1478,7 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
     population = set(counted) | set(launches) | set(waiting) | ({self_run} if self_run else set())
     held = 0
     others = pending
+    idle_waiters = 0
     for run in sorted(population):
         repo = counted.get(run) or (launches.get(run) or {}).get("repo") or (held_repos or {}).get(run)
         seen = rss.get("no-mistakes:%s/%s" % (repo, run))
@@ -1487,6 +1491,7 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
         units = history[run] if history is not None and type(history.get(run)) is int else 1
         held += size
         step = None if steps is None else steps.get(run)
+        queued_waiter = False
         if attempts:
             kind = "launched"
             demand = sum(max(a["own"], term) if a["seen"] else max(a["own"], reservation) for a in attempts)
@@ -1506,6 +1511,7 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
                 or step[2] in queued_pids.get(run, ()) or (run == self_run and step[2] == os.getpid())):
             # Queued: its launch is the one decided (S); what is seen of it is its gate and what it holds.
             kind, demand = "waiter", size
+            queued_waiter = True
         elif step[0] == CI_STEP and step[1] == "running" and not visible and (step[2] is None or proven_agentless(step, clock)):
             kind, demand = "ci-waiting", size
         else:
@@ -1517,6 +1523,7 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
         entries.append((run, kind, demand, visible))
         starts = len(attempts) + units
         others += starts if run == self_run else max(1 if run in counted else 0, starts)
+        idle_waiters += queued_waiter and run != self_run and run in counted and not starts
     demands = {run: demand for run, _, demand, _ in entries}
     for run in sorted(replaced):
         entries.append(("replace-" + run, "replacing", max(0, reservation - demands.get(run, 0)), False))
@@ -1531,7 +1538,7 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
     return dict(admit=others == 0 or fits and (class_reserve == 0 or projected + class_reserve <= budget),
                 projected=projected, budget=budget, held=held, available=available, entries=entries,
                 counted=len(counted), others=others, counted_rss=counted_rss, base=base,
-                class_reserve=class_reserve)
+                class_reserve=class_reserve, idle_waiters=idle_waiters)
 
 
 def base_rule(available: int, counted_rss: Dict[str, int], reservation: int, slack: int, pending: int = 0) -> Tuple[int, int]:
@@ -1616,7 +1623,11 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
     The count fallback counts what the projection's one-start minimum counts
     (project()'s others: each counted run at least once, each held attempt whose agent
     lives and each unproven launch alone, the requesting run's own such attempts and
-    unproven launches, each pending start), so both paths count the same starts.
+    unproven launches, each pending start). One difference: a launch-gate decision
+    (self_run set) leaves out of the fallback count each other counted run that is
+    itself a queued, agentless CI waiter with no start of its own, so waiters never
+    block each other; the first one admitted holds a live attempt the rest count.
+    A fresh start counts every counted run.
     """
     if reasons:
         return False, "overload: %s counted=%d priority=%s" % ("; ".join(reasons), len(counted), priority)
@@ -1631,8 +1642,9 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
         limit = max(1, cores // 3)
         reserve_slots = 1 if (applies_reserve and limit >= 2) else 0
         effective_limit = limit - reserve_slots
-        others = project(0, {}, counted, steps, launches, 0, 0, 0, self_run, waiting, pending=pending,
-                         held_repos=held_repos, history=history, queued_pids=queued_pids)["others"]
+        fit = project(0, {}, counted, steps, launches, 0, 0, 0, self_run, waiting, pending=pending,
+                      held_repos=held_repos, history=history, queued_pids=queued_pids)
+        others = fit["others"] - (fit["idle_waiters"] if self_run else 0)
         launched = len([run for run in launches if run not in counted and run != self_run])
         reserve_suffix = " class_reserve=%d" % reserve_slots if reserve_slots > 0 else ""
         return others < effective_limit, "counted=%d limit=%d basis=fallback launched=%d pending=%d starts=%d priority=%s%s" % (
