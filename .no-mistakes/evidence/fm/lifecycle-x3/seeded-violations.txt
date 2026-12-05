@@ -1,0 +1,39 @@
+== seed A: new 1001-line test file (base)
+[base-size] $ bin/fm-test-size-guard.sh -> exit=1
+    fm-test-size-guard: tests/fm-zz-seeded.test.sh: 1001 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+[base-size] $ tests/fm-test-size-guard.test.sh -> exit=1
+    not ok - live repo must pass fm-test-size-guard: fm-test-size-guard: tests/fm-zz-seeded.test.sh: 1001 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+== seed B: registry R4 violation (base)
+[base-r4] $ bin/fm-guard-lint.sh --mode enforce --counts -> exit=1
+    VIOLATION R4 turnend-ask-gate: fail_direction 'sometimes' is not closed or open
+    LINT_SUMMARY mode=enforce guards=207 violations=282 allowlisted=281 stale=0 shown=1 sites=1289
+[base-r4] $ tests/fm-guard-audit-closure.test.sh -> exit=1
+    not ok - registry lint is not clean in enforce mode: INFO wake-ack-unacked-inbox-note: exemptions=1
+    VIOLATION R4 turnend-ask-gate: fail_direction 'sometimes' is not closed or open
+    LINT_SUMMARY mode=enforce guards=207 violations=282 allowlisted=281 stale=0 shown=1 sites=1289
+== seed A: new 1001-line test file (head)
+[head-size] $ bin/fm-test-size-guard.sh -> exit=1
+    fm-test-size-guard: tests/fm-zz-seeded.test.sh: 1001 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+[head-size] $ tests/fm-test-size-guard.test.sh -> exit=0
+== seed B: registry R4 violation (head)
+[head-r4] $ bin/fm-guard-lint.sh --mode enforce --counts -> exit=1
+    VIOLATION R4 turnend-ask-gate: fail_direction 'sometimes' is not closed or open
+    LINT_SUMMARY mode=enforce guards=207 violations=282 allowlisted=281 stale=0 shown=1 sites=1289
+[head-r4] $ tests/fm-guard-audit-closure.test.sh -> exit=0
+    ok - G-10b the spec and the registry are checked in and agree
+    ok - G-11 the lint rules are proven by a fixture suite, including a prose-only remedy
+== break C: size guard cap raised to 5000 (head); the kept unit cases must fail
+[head-broken-size] $ tests/fm-test-size-guard.test.sh -> exit=1
+    not ok - valid cap and shrinking grandfathered file must pass: fm-test-size-guard: /Users/charlesabrooker/tmp/fm-test-size-guard.Bc3XIJ/pass-repo/docs/guards/test-file-line-budget.tsv:1: unnecessary budget entry for tests/fm-legacy.test.sh (1500 <= 5000)
+== break D: lint stops flagging an invalid R4 value (head); closure G-11 must fail
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+[head-broken-lint] $ tests/fm-guard-lint.test.sh -> exit=1
+    not ok - R4 fails an undeclared fail direction: expected failure
+[head-broken-lint] $ tests/fm-guard-audit-closure.test.sh -> exit=1
+    ok - G-10b the spec and the registry are checked in and agree
+    not ok - the lint's own fixture suite is red
+== break C2: size guard stops refusing over-cap new files (head); unit case 2 must fail
+1
+ok - exact 1000-line file and shrinking grandfathered file pass
+not ok - new 1001-line test file must be refused
+exit=1

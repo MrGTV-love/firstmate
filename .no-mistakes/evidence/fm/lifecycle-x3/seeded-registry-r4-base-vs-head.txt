@@ -1,0 +1,81 @@
+=== clean / base
+$ bin/fm-guard-lint.sh --mode enforce --counts   # CI job test-coverage
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=207 retired=16 beyond_audit=13 excluded=1 unregistered=281 audited=30 beyond_audit_active=181 sites=1289 mapped=1008
+LINT_SUMMARY mode=enforce guards=207 violations=281 allowlisted=281 stale=0 shown=0 sites=1289
+-> exit 0
+$ tests/fm-guard-audit-closure.test.sh   # CI behavior-test job
+ok - G-14 a malformed brief is refused once with every problem listed
+ok - G-20 worktree isolation names the reassociation repair
+ok - G-22 gate containment names the one-command lab home it permits
+ok - G-21 publication role names where authority is granted
+ok - G-05 send names the working invocation
+ok - G-06 kimi refusal names the install step
+ok - G-13 merge names the attended waiver
+ok - G-13b merge names the hold release command
+ok - G-01 one liveness owner, and the Claude repair line is a command
+ok - G-04 every retired guard is absent from bin/ and the advisory cut is recorded
+ok - G-31 discovery finds the pool-slot allocation guard and the shared-slot teardown guard
+ok - fm-guard-audit-closure
+-> exit 0
+=== clean / head
+$ bin/fm-guard-lint.sh --mode enforce --counts   # CI job test-coverage
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=207 retired=16 beyond_audit=13 excluded=1 unregistered=281 audited=30 beyond_audit_active=181 sites=1289 mapped=1008
+LINT_SUMMARY mode=enforce guards=207 violations=281 allowlisted=281 stale=0 shown=0 sites=1289
+-> exit 0
+$ tests/fm-guard-audit-closure.test.sh   # CI behavior-test job
+ok - G-14 a malformed brief is refused once with every problem listed
+ok - G-20 worktree isolation names the reassociation repair
+ok - G-22 gate containment names the one-command lab home it permits
+ok - G-21 publication role names where authority is granted
+ok - G-05 send names the working invocation
+ok - G-06 kimi refusal names the install step
+ok - G-13 merge names the attended waiver
+ok - G-13b merge names the hold release command
+ok - G-01 one liveness owner, and the Claude repair line is a command
+ok - G-04 every retired guard is absent from bin/ and the advisory cut is recorded
+ok - G-31 discovery finds the pool-slot allocation guard and the shared-slot teardown guard
+ok - fm-guard-audit-closure
+-> exit 0
+seed: turnend-ask-gate fail_direction=sometimes (R4)
+=== seeded / base
+$ bin/fm-guard-lint.sh --mode enforce --counts   # CI job test-coverage
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=207 retired=16 beyond_audit=13 excluded=1 unregistered=281 audited=30 beyond_audit_active=181 sites=1289 mapped=1008
+VIOLATION R4 turnend-ask-gate: fail_direction 'sometimes' is not closed or open
+LINT_SUMMARY mode=enforce guards=207 violations=282 allowlisted=281 stale=0 shown=1 sites=1289
+-> exit 1
+$ tests/fm-guard-audit-closure.test.sh   # CI behavior-test job
+not ok - registry lint is not clean in enforce mode: INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=207 retired=16 beyond_audit=13 excluded=1 unregistered=281 audited=30 beyond_audit_active=181 sites=1289 mapped=1008
+VIOLATION R4 turnend-ask-gate: fail_direction 'sometimes' is not closed or open
+LINT_SUMMARY mode=enforce guards=207 violations=282 allowlisted=281 stale=0 shown=1 sites=1289
+-> exit 1
+seed: turnend-ask-gate fail_direction=sometimes (R4)
+=== seeded / head
+$ bin/fm-guard-lint.sh --mode enforce --counts   # CI job test-coverage
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=207 retired=16 beyond_audit=13 excluded=1 unregistered=281 audited=30 beyond_audit_active=181 sites=1289 mapped=1008
+VIOLATION R4 turnend-ask-gate: fail_direction 'sometimes' is not closed or open
+LINT_SUMMARY mode=enforce guards=207 violations=282 allowlisted=281 stale=0 shown=1 sites=1289
+-> exit 1
+$ tests/fm-guard-audit-closure.test.sh   # CI behavior-test job
+ok - G-14 a malformed brief is refused once with every problem listed
+ok - G-20 worktree isolation names the reassociation repair
+ok - G-22 gate containment names the one-command lab home it permits
+ok - G-21 publication role names where authority is granted
+ok - G-05 send names the working invocation
+ok - G-06 kimi refusal names the install step
+ok - G-13 merge names the attended waiver
+ok - G-13b merge names the hold release command
+ok - G-01 one liveness owner, and the Claude repair line is a command
+ok - G-04 every retired guard is absent from bin/ and the advisory cut is recorded
+ok - G-31 discovery finds the pool-slot allocation guard and the shared-slot teardown guard
+ok - fm-guard-audit-closure
+-> exit 0

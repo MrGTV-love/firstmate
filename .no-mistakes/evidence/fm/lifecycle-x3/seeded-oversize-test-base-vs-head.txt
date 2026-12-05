@@ -1,0 +1,44 @@
+=== clean / base
+$ bin/fm-test-size-guard.sh   # CI job test-coverage
+FM_TEST_SIZE_GUARD ok total=498 max_lines=1000 grandfathered=111
+-> exit 0
+$ tests/fm-test-size-guard.test.sh   # CI behavior-test job
+ok - exact 1000-line file and shrinking grandfathered file pass
+ok - new test file exceeding 1000 lines is refused
+ok - grandfathered test file growing past its ratchet ceiling is refused
+ok - stale budget entry is flagged so the ratchet burns down
+ok - live repository satisfies the 1000-line test file ratchet
+-> exit 0
+=== clean / head
+$ bin/fm-test-size-guard.sh   # CI job test-coverage
+FM_TEST_SIZE_GUARD ok total=498 max_lines=1000 grandfathered=111
+-> exit 0
+$ tests/fm-test-size-guard.test.sh   # CI behavior-test job
+ok - exact 1000-line file and shrinking grandfathered file pass
+ok - new test file exceeding 1000 lines is refused
+ok - grandfathered test file growing past its ratchet ceiling is refused
+ok - stale budget entry is flagged so the ratchet burns down
+-> exit 0
+seed: tests/zz-seeded.test.sh has 1001 lines
+=== seeded / base
+$ bin/fm-test-size-guard.sh   # CI job test-coverage
+fm-test-size-guard: tests/zz-seeded.test.sh: 1001 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+-> exit 1
+$ tests/fm-test-size-guard.test.sh   # CI behavior-test job
+ok - exact 1000-line file and shrinking grandfathered file pass
+ok - new test file exceeding 1000 lines is refused
+ok - grandfathered test file growing past its ratchet ceiling is refused
+ok - stale budget entry is flagged so the ratchet burns down
+not ok - live repo must pass fm-test-size-guard: fm-test-size-guard: tests/zz-seeded.test.sh: 1001 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+-> exit 1
+seed: tests/zz-seeded.test.sh has 1001 lines
+=== seeded / head
+$ bin/fm-test-size-guard.sh   # CI job test-coverage
+fm-test-size-guard: tests/zz-seeded.test.sh: 1001 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+-> exit 1
+$ tests/fm-test-size-guard.test.sh   # CI behavior-test job
+ok - exact 1000-line file and shrinking grandfathered file pass
+ok - new test file exceeding 1000 lines is refused
+ok - grandfathered test file growing past its ratchet ceiling is refused
+ok - stale budget entry is flagged so the ratchet burns down
+-> exit 0

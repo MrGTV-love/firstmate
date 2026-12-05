@@ -1,0 +1,44 @@
+$ tests/fm-test-size-guard.test.sh
+ok - exact 1000-line file and shrinking grandfathered file pass
+ok - new test file exceeding 1000 lines is refused
+ok - grandfathered test file growing past its ratchet ceiling is refused
+ok - stale budget entry is flagged so the ratchet burns down
+exit=0 (finished at +6s, started at +0s)
+
+$ tests/fm-guard-audit-closure.test.sh
+ok - G-10b the spec and the registry are checked in and agree
+ok - G-11 the lint rules are proven by a fixture suite, including a prose-only remedy
+ok - G-23 the ratchet is enforcing and the allowlist holds only legacy refusal sites
+ok - G-02 every wired hook path and registry path resolves
+ok - G-03 no retired guard is referenced from live code
+ok - G-28 every retired guard ships a retirement test
+ok - G-15/G-17 one event writer, one metrics reader, and a twenty-row replay
+ok - G-16 all 30 instrumented guards call the event writer
+ok - G-12 every registered remedy carries an executable token or path
+ok - G-14 a malformed brief is refused once with every problem listed
+ok - G-20 worktree isolation names the reassociation repair
+ok - G-22 gate containment names the one-command lab home it permits
+ok - G-21 publication role names where authority is granted
+ok - G-05 send names the working invocation
+ok - G-06 kimi refusal names the install step
+ok - G-13 merge names the attended waiver
+ok - G-13b merge names the hold release command
+ok - G-01 one liveness owner, and the Claude repair line is a command
+ok - G-04 every retired guard is absent from bin/ and the advisory cut is recorded
+ok - G-31 discovery finds the pool-slot allocation guard and the shared-slot teardown guard
+ok - fm-guard-audit-closure
+exit=0 (finished at +132s, started at +6s)
+
+$ bin/fm-test-size-guard.sh
+FM_TEST_SIZE_GUARD ok total=498 max_lines=1000 grandfathered=111
+exit=0 (finished at +133s, started at +132s)
+
+$ bin/fm-guard-lint.sh --mode enforce --counts
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=207 retired=16 beyond_audit=13 excluded=1 unregistered=281 audited=30 beyond_audit_active=181 sites=1289 mapped=1008
+LINT_SUMMARY mode=enforce guards=207 violations=281 allowlisted=281 stale=0 shown=0 sites=1289
+exit=0 (finished at +165s, started at +133s)
+
