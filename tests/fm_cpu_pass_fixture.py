@@ -88,6 +88,20 @@ if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) in ('fm-cpu-pass.py', 'fm
             def limit(self): return self.reading()['limit'], 'case'
             def count(self): return self.reading()['count']
         guard.open_source = lambda: Fake()
+    if os.environ.get('CASE_REAL_CENSUS'):
+        # Host memory stays the case's fixture; the process census is the real fm-proc-info.py reader, spawned by this
+        # engine as production spawns it, attributing runs under the case's own NM_HOME.
+        import subprocess
+        spec = importlib.util.spec_from_file_location('fm_mem_guard', os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), 'fm-mem-guard.py'))
+        memory = importlib.util.module_from_spec(spec)
+        sys.modules['fm_mem_guard'] = memory
+        spec.loader.exec_module(memory)
+        fixture_read = memory.admission_read
+        def census_read(command):
+            if command[-1] != 'memory':
+                return fixture_read(command)
+            return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+        memory.admission_read = census_read
     if os.environ.get('CASE_PLATFORM'):
         sys.platform = os.environ['CASE_PLATFORM']
     if os.environ.get('CASE_GATE_RAISE'):

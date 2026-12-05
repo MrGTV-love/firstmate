@@ -102,7 +102,7 @@ Subject to the one-start minimum, the optional class reserve (`config/pipeline-c
 
 ```text
 projected  <=  budget        where  budget = available_bytes + held
-projected  =   the reservations of the counted runs  +  R per incomplete history (at least R per run created before activation)  +  S for the new run
+projected  =   the reservations of the counted runs  +  R per incomplete history (at least R per run created before activation; gate-only waiters exempt, below)  +  S for the new run
 ```
 
 | A counted run that is | reserves | why |
@@ -111,7 +111,7 @@ projected  =   the reservations of the counted runs  +  R per incomplete history
 | waiting in its [launch gate](#launch-gate): a live launch-gate entry of it is queued in the pool and no held launch-gate attempt of it has a living agent, whatever its step or visibility | only the resident memory it holds, plus the history charge below while its history is not shown complete | its agent has not started, and it reserves capacity only when its gate is admitted |
 | visible in the reading at any other step, or with a held launch-gate attempt whose agent lives | its resident memory or `A`, whichever is larger | startup memory alone is not its demand; memory above `A` is counted as it is, never capped at `R`, `S` or a recorded peak |
 | not visible yet: just registered, between steps, with an unreadable step, or a launch-gate start the reading cannot see | `R` | the reading cannot show what it will use, so it is never read as idle |
-| any of the above whose launch history is not shown complete | one more `R` beside its row's reservation, once per run; for a run created before activation, the larger of its row's reservation and `R` instead | an agent launch the gate did not record may still linger, and `R` is a whole run's measured peak |
+| any of the above whose launch history is not shown complete, except a gate-only waiter (below) | one more `R` beside its row's reservation, once per run; for a run created before activation, the larger of its row's reservation and `R` instead | an agent launch the gate did not record may still linger, and `R` is a whole run's measured peak |
 
 | Symbol | Meaning | Source |
 |---|---|---|
@@ -125,6 +125,8 @@ A counted run's resident memory appears in both `projected` and `budget`, so mem
 The open step is the highest-ordered `step_results` row in `running` or `fixing`, read with the run rows.
 A run's launch history is shown complete only when the pool's activation record, `gate-activation.json` (`activated_at` in epoch seconds and `gate_sha256`, written once by [activation](#activation)), is dated before the run's `created_at`, every `agent_invocations` row of the run names a gated agent, and its rows and the gate's attempt records bind one to one by session key.
 Every other run created after activation is charged one `R` for its history beside its demand while it is counted, queued or holds an attempt whose agent lives.
+A run waiting in its launch gate is charged no history (and, created before activation, not raised to `R`) when every process the memory reading attributes to it is one of its own queued launch gates: nothing of an earlier launch is alive where the census looks, and a lingering launch the census cannot attribute already shows in available memory, which the budget is built from.
+Without the reading's process list or the run's repository ID, or with any other process attributed to the run, the charge stands.
 A run created before activation, every run while no activation record exists, is charged `max(demand, R)` instead, until it leaves the census.
 Until an activation record exists and every run created before it has left the census, a start is also admitted when the base rule admits it: `(counted + pending + 1) x R + S` against `available_bytes` plus each counted run's resident memory up to `R`, each pending admitted start counted as a run holding nothing, so the interim is never stricter than the base rule except by the class reserve; after that the projection stands alone.
 The lines then print the base rule's need and budget as `base_need` and `base_budget` (`none` once the projection stands alone).
@@ -202,7 +204,7 @@ Deployment is one operator step.
 First apply the launcher line.
 Then, immediately after it, run `bin/fm-cpu-pass.sh activate --gate <the gate file the launcher line names>`.
 Then read the record with `cat ~/.cache/fm-cpu-pool/gate-activation.json` (or the pool directory `FM_CPU_POOL_DIR` names): it must be one JSON object with an integer `activated_at` at the time of the step and a 64-digit lowercase hexadecimal `gate_sha256` equal to `shasum -a 256` of that gate file.
-Residual: each run created before activation is charged `max(demand, R)` until it leaves the census, so the admission the corrected reservation allows is reached only after those runs drain; until then a start the base rule admits is also admitted, so admission is never stricter than the base rule except by the class reserve below.
+Residual: the [history charge](#admission-rule) on runs created before activation can hold back the admission the corrected reservation allows until those runs drain; until then a start the base rule admits is also admitted, so admission is never stricter than the base rule except by the class reserve below.
 
 Queued classes are ordered `merge-train`, `machinery`, `vernant-build`, then `other`.
 Within one class, an in-flight launch-gate resumption sorts ahead of a fresh start, then arrival order decides, so a fresh `other` start held by a class reserve never head-of-line blocks a running task's CI fix.
