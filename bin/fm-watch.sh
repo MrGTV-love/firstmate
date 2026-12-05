@@ -3317,13 +3317,32 @@ startup_fail() {  # <message>
   echo "$1" >&2
   exit 1
 }
+
+# True while this watcher owes a recovery wake it has not delivered: a recovered
+# stale lock or an arm check that chose recovery, which marks the episode
+# announced before the wake goes out. A close then returns that announcement to
+# pending (release-lock-owed), since the lock it releases is no longer stale
+# evidence that would make the next arm recover. A handling successor's wake is
+# its predecessor's to deliver.
+watcher_owes_recovery() {
+  [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" != 1 ] && [ -z "${FM_WATCH_DELIVERED_REASON:-}" ] \
+    && { [ "${WATCHER_RECOVERY_PENDING:-0}" = 1 ] || [ "${FM_RECOVERY_MARKER_ACTION:-}" = recover ]; }
+}
+
+# A stop can land inside an observation-only queue append (_fm_lock_monitor_queue
+# in bin/fm-wake-lib.sh), whose dynamically scoped mode this EXIT cleanup would
+# inherit; cleanup needs bounded acquisition, which reclaims a lock the
+# interrupted append abandoned, so both cleanups clear that mode first.
 watcher_startup_cleanup() {
   trap '' HUP INT TERM
+  local transition=release-lock
   FM_LOCK_WAIT_TICK=
+  _fm_lock_observation_only=0
   fm_lock_release "$WATCH_LOCK.steal"
   [ -z "$WATCH_STARTUP_FAILED" ] || return 0
   [ "$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)" = "${BASHPID:-$$}" ] || return 0
-  fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" release-lock "$WATCH_LOCK" downtime "$CLEANUP_LOCK_BOUND"
+  ! watcher_owes_recovery || transition=release-lock-owed
+  fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" "$transition" "$WATCH_LOCK" downtime "$CLEANUP_LOCK_BOUND"
 }
 trap watcher_startup_cleanup EXIT
 
@@ -3909,12 +3928,15 @@ watcher_cleanup() {
   read -r _ < /dev/null || true
   trap '' ALRM
   FM_LOCK_WAIT_TICK=
+  _fm_lock_observation_only=0
   pr_poll_publish_release || cleanup_status=1
   pr_poll_control_release || cleanup_status=1
   if [ "$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)" = "${WATCHER_PID:-}" ]; then
     owns_lock=1
     if [ "${QUEUE_WAKE_DELIVERED:-0}" -eq 1 ]; then
       transition=release-lock-existing
+    elif watcher_owes_recovery; then
+      transition=release-lock-owed
     fi
   fi
   fm_active_check_stop || cleanup_status=1

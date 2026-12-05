@@ -916,12 +916,14 @@ _fm_recovery_marker_write_locked() {
 }
 
 # Apply the downtime republication states owned by docs/watcher-continuity.md
-# while preserving an outstanding generation-bound acknowledgement.
+# while preserving an outstanding generation-bound acknowledgement. Source
+# "owed" is a watcher close that still owes the recovery wake of the episode
+# its arm check announced, so that announcement returns to pending.
 _fm_recovery_marker_publish() {
   local marker=$1 kind=${2:-downtime} bound=${3:-} source=${4:-watcher}
   local lock saved_token generation='' status=pending previous_append_token=''
   case "$kind" in handling|downtime) ;; *) return 1 ;; esac
-  case "$source" in watcher|append) ;; *) return 1 ;; esac
+  case "$source" in watcher|owed|append) ;; *) return 1 ;; esac
   if [ "$source" = append ]; then
     FM_WAKE_APPEND_RECOVERY_PREVIOUS_TOKEN=
     FM_WAKE_APPEND_RECOVERY_PUBLISHED_TOKEN=
@@ -957,10 +959,16 @@ _fm_recovery_marker_publish() {
           status=pending
           ;;
         announced:downtime:*)
-          if [ "$source" = watcher ]; then
-            generation=${FM_RECOVERY_MARKER_TOKEN##*:}
-            status=announced
-          fi
+          case "$source" in
+            watcher)
+              generation=${FM_RECOVERY_MARKER_TOKEN##*:}
+              status=announced
+              ;;
+            owed)
+              generation=${FM_RECOVERY_MARKER_TOKEN##*:}
+              status=pending
+              ;;
+          esac
           ;;
       esac
     fi
@@ -1092,6 +1100,9 @@ _fm_recovery_marker_ack() {
   fm_lock_release "$lock"
 }
 
+# Every branch that announces an episode sets FM_RECOVERY_MARKER_ACTION=recover
+# before the marker says announced, so a watcher stopped in between closes with
+# that recovery still owed (watcher_owes_recovery in bin/fm-watch.sh).
 _fm_recovery_marker_arm_check() {
   local marker=$1 lock line quarantine
   FM_RECOVERY_MARKER_ACTION='none'
@@ -1103,12 +1114,12 @@ _fm_recovery_marker_arm_check() {
   fi
   if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
     if [ -s "$FM_WAKE_QUEUE" ]; then
+      FM_RECOVERY_MARKER_ACTION='recover'
       if ! _fm_recovery_marker_write_locked "$marker" downtime "" announced; then
         fm_lock_release "$lock"
         fm_lock_release "$FM_WAKE_QUEUE_LOCK"
         return 1
       fi
-      FM_RECOVERY_MARKER_ACTION='recover'
     fi
     fm_lock_release "$lock"
     fm_lock_release "$FM_WAKE_QUEUE_LOCK"
@@ -1121,6 +1132,7 @@ _fm_recovery_marker_arm_check() {
         fm_lock_release "$FM_WAKE_QUEUE_LOCK"
         return 1
       }
+    FM_RECOVERY_MARKER_ACTION='recover'
     if ! mv -- "$marker" "$quarantine/marker" \
       || ! _fm_recovery_marker_write_locked "$marker" downtime "" announced; then
       rmdir "$quarantine" 2>/dev/null || true
@@ -1128,7 +1140,6 @@ _fm_recovery_marker_arm_check() {
       fm_lock_release "$FM_WAKE_QUEUE_LOCK"
       return 1
     fi
-    FM_RECOVERY_MARKER_ACTION='recover'
     fm_lock_release "$lock"
     fm_lock_release "$FM_WAKE_QUEUE_LOCK"
     return 0
@@ -1142,23 +1153,23 @@ _fm_recovery_marker_arm_check() {
       return 0
       ;;
     pending:downtime:*)
+      FM_RECOVERY_MARKER_ACTION='recover'
       if ! _fm_recovery_marker_write_locked "$marker" downtime "${line##*:}" announced; then
         fm_lock_release "$lock"
         fm_lock_release "$FM_WAKE_QUEUE_LOCK"
         return 1
       fi
       FM_RECOVERY_MARKER_TOKEN="announced:downtime:${line##*:}"
-      FM_RECOVERY_MARKER_ACTION='recover'
       ;;
     acked:*)
       if [ -s "$FM_WAKE_QUEUE" ]; then
+        # shellcheck disable=SC2034 # Output read by callers after this function returns.
+        FM_RECOVERY_MARKER_ACTION='recover'
         if ! _fm_recovery_marker_write_locked "$marker" downtime "" announced; then
           fm_lock_release "$lock"
           fm_lock_release "$FM_WAKE_QUEUE_LOCK"
           return 1
         fi
-        # shellcheck disable=SC2034 # Output read by callers after this function returns.
-        FM_RECOVERY_MARKER_ACTION='recover'
       fi
       ;;
   esac
@@ -1286,9 +1297,11 @@ fm_recovery_transition() {
     reopen-announced)
       _fm_recovery_marker_reopen_announced "$marker"
       ;;
-    release-lock)
+    release-lock|release-lock-owed)
       [ -n "$target" ] || return 1
-      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "$bound" || return 1
+      local close_source=watcher
+      [ "$action" = release-lock ] || close_source=owed
+      _fm_recovery_marker_publish "$marker" "${value:-downtime}" "$bound" "$close_source" || return 1
       fm_lock_release "$target"
       ;;
     release-lock-existing)
