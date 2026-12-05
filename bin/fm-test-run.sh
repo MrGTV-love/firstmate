@@ -251,6 +251,8 @@
 # The vendored-skill arm for .agents/skills/hyper-jev/ is another exception: it
 # selects no suite except for SKILL.md, which retains its earlier family-selection
 # rule, and the starter's src/core/ client, which bin/fm-skill-pick.mjs imports.
+# The verify-wake-queue model files likewise select no suite; its SKILL.md keeps
+# the shared skill rule.
 # tests/lib.sh, tests/fixtures.sh, tests/*-helpers.sh and tests/*-fixture.sh are
 # shared files that map to the suites naming them; a fixture under
 # tests/fixtures/<dir>/ is mapped by that directory instead. The flat omp ANSI
@@ -2533,6 +2535,10 @@ families_for_changed_path() {
       ;;
     .agents/skills/*/SKILL.md)
       printf '%s\n' pure-contract-unit
+      ;;
+    .agents/skills/verify-wake-queue/*)
+      # The TLA+ model and its runner are checked by that skill's check.sh,
+      # which needs Java and TLC; no firstmate suite consumes them.
       ;;
     .agents/skills/hyper-jev/*)
       # Other vendored upstream skill files (see SOURCE.md there) have no
