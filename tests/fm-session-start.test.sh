@@ -1526,7 +1526,7 @@ SH
   assert_not_contains "$out" "endpoint: alive" "local evidence cannot establish remote liveness"
   [ ! -s "$home/local-herdr.log" ] || fail "a remote endpoint was probed on local Herdr: $(cat "$home/local-herdr.log")"
   [ ! -s "$home/local-tmux.log" ] || fail "a remote endpoint was probed on local tmux: $(cat "$home/local-tmux.log")"
-  assert_contains "$out" "working: retained remote activity" "the remote status record was not retained in the digest"
+  [ "$(cat "$home/state/mate.status")" = "working: retained remote activity" ] || fail "the remote status record was not retained"
   pass "remote fleet endpoints remain unknown and bypass local backend probes"
 }
 
