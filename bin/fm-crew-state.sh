@@ -65,15 +65,21 @@
 #                      in the evidence)                             paused-until
 #                      an active backlog hold with a date           hold-dated
 #                      an open blocked-by edge                      blocked-by
+#   running            the task record exists with an accept verdict for the
+#                      current head and an undated pause or a captain-held
+#                      declaration current                          declared-wait
 #   landing            a verdict for the current head is accept and the
-#                      recorded PR has no merge record              verdict-accept
+#                      recorded PR has no merge record: after a done
+#                                                                   verdict-accept
+#                      while the worker is still at work
+#                                                        verdict-accept-working
 #   fixing             a verdict for the current head is reject     verdict-reject
 #   grading            the current declaration is done and no verdict names
 #                      the current head                             done-unverdicted
-#   running            the task record exists: with an accept verdict for the
-#                      current head whose PR is merged              merged
-#                      with an undated pause or a captain-held
-#                      declaration current                          declared-wait
+#   running            the task record exists: with an undated pause or a
+#                      captain-held declaration current             declared-wait
+#                      with an accept verdict for the current head
+#                      whose PR is merged                           merged
 #                      otherwise                                    record
 #   queued             no task record, and the task is assigned: its backlog
 #                      row is In flight (a dispatch that left no record)
@@ -503,6 +509,7 @@ phase_capacity_refused() {
 task_phase() {
   local kind=ship row_state row_held row_blocked row_hold row_until line='' verb='' declared=working
   local liveness='' rc=0 remote='' backend='' target='' endpoint=unknown pr='' gone note=
+  local landing=verdict-accept
   if [ -f "$META" ]; then
     meta_value_to kind kind
     [ -n "$kind" ] || kind=ship
@@ -573,10 +580,12 @@ EOF
   [ "$row_blocked" != yes ] || phase_emit waiting-external blocked-by "blocked-by dependency still open"
   if [ -f "$META" ]; then
     if [ "$PHASE_VERDICT" = accept ]; then
-      meta_value_to pr pr
-      fm_dod_pr_merged_on_forge "$STATE" "$ID" "$pr" \
-        || phase_emit landing verdict-accept "verdict accept for the current head${pr:+, $pr} not merged"
       [ "$declared" != waiting ] || phase_emit running declared-wait "$note"
+      meta_value_to pr pr
+      if ! fm_dod_pr_merged_on_forge "$STATE" "$ID" "$pr"; then
+        [ "$declared" = "done" ] || landing=verdict-accept-working
+        phase_emit landing "$landing" "verdict accept for the current head${pr:+, $pr} not merged"
+      fi
       phase_emit running merged "verdict accept for the current head, ${pr:-its PR} merged and the row not yet closed"
     fi
     [ "$PHASE_VERDICT" != reject ] || phase_emit fixing verdict-reject "verdict reject for the current head"

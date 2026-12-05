@@ -69,5 +69,24 @@ test_a_declared_wait_after_a_merged_accept_is_parked() {
   pass "a declared wait after a merged accept is parked with its reason"
 }
 
+# A worker that declared an undated wait while its accepted PR waits to land
+# is still waiting on something, so it is parked with its reason, not read as
+# finished work awaiting a merge.
+test_a_declared_wait_before_an_accepted_pr_lands_is_parked() {
+  local home out id=landing-paused head=0123456789abcdef0123456789abcdef01234567
+  home=$(make_home landing-wait)
+  PR=https://github.com/acme/widget/pull/41
+  mk_task "$home" "$id" ship idle "done [at=$OLD]: PR $PR checks green" "paused [at=$OLD]: waiting on deploy" \
+    -- "pr=$PR" "pr_head=$head"
+  printf '{"task":"%s","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$id" "$head" \
+    > "$home/state/$id.verdict.json"
+  out=$(run_reap "$home" scan) || fail "scan failed: $out"
+  expect_class "$out" "$id" parked "an undated pause outranks an accepted, unmerged PR"
+  [ "$(row_detail "$out" "$id")" = "paused: waiting on deploy" ] \
+    || fail "the parked $id row lost its reason: $out"
+  pass "a declared wait before an accepted PR lands is parked with its reason"
+}
+
 test_a_graded_head_decides_whether_finished_work_is_reaped
 test_a_declared_wait_after_a_merged_accept_is_parked
+test_a_declared_wait_before_an_accepted_pr_lands_is_parked

@@ -371,22 +371,36 @@ test_closed_or_failed_lane_is_not_relaunched() {
 }
 
 # An accepted head whose PR has not merged reads landing. A quota-exhausted omp
-# worker there is still at work and is swapped onto the fallback; off the quota
-# lane landing means the worker reported done, so its ended session is left.
+# worker still at work there is swapped onto the fallback; one that declared
+# done, an undated pause or a captain-held wait is left, and off the quota lane
+# landing means the worker reported done, so its ended session is left.
 test_landing_lane_is_relaunched_only_after_quota_exhaustion() {
-  local dir head=0123456789abcdef0123456789abcdef01234567
-  dir=$(make_lane quota-landing)
-  printf 'working: watching the checks\n' > "$dir/state/lane.status"
-  sed 's/^harness=claude$/harness=omp/' "$dir/state/lane.meta" > "$dir/state/lane.meta.new" \
-    && mv "$dir/state/lane.meta.new" "$dir/state/lane.meta"
-  printf 'pr=https://github.com/acme/widget/pull/41\npr_head=%s\n' "$head" >> "$dir/state/lane.meta"
-  printf '{"task":"lane","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$head" \
-    > "$dir/state/lane.verdict.json"
-  "$ROOT/bin/fm-busy-event.sh" arm "$dir/state" lane --state idle --source omp-ext --event quota-exhausted >/dev/null
-  FM_FAKE_TMUX_CURRENT_COMMAND=omp scan_lane "$dir" || fail "quota landing scan failed"
-  [ "$(wc -l < "$dir/control.log" | tr -d ' ')" = 1 ] \
-    || fail "a quota-exhausted worker whose accepted PR waits to land was not relaunched: $(cat "$dir/control.log")"
-  assert_contains "$FM_SESSION_END_WAKE" "auto-relaunched after quota exhaustion" "the quota relaunch did not wake"
+  local dir name status head=0123456789abcdef0123456789abcdef01234567
+  for name in working done paused held; do
+    case "$name" in
+      working) status='working: watching the checks' ;;
+      done) status='done: PR https://github.com/acme/widget/pull/41 checks green' ;;
+      paused) status='paused: waiting on deploy' ;;
+      held) status='captain-held: rollout call' ;;
+    esac
+    dir=$(make_lane "quota-landing-$name")
+    printf '%s\n' "$status" > "$dir/state/lane.status"
+    sed 's/^harness=claude$/harness=omp/' "$dir/state/lane.meta" > "$dir/state/lane.meta.new" \
+      && mv "$dir/state/lane.meta.new" "$dir/state/lane.meta"
+    printf 'pr=https://github.com/acme/widget/pull/41\npr_head=%s\n' "$head" >> "$dir/state/lane.meta"
+    printf '{"task":"lane","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$head" \
+      > "$dir/state/lane.verdict.json"
+    "$ROOT/bin/fm-busy-event.sh" arm "$dir/state" lane --state idle --source omp-ext --event quota-exhausted >/dev/null
+    FM_FAKE_TMUX_CURRENT_COMMAND=omp scan_lane "$dir" || fail "quota landing $name scan failed"
+    if [ "$name" = working ]; then
+      [ "$(wc -l < "$dir/control.log" | tr -d ' ')" = 1 ] \
+        || fail "a quota-exhausted worker whose accepted PR waits to land was not relaunched: $(cat "$dir/control.log")"
+      assert_contains "$FM_SESSION_END_WAKE" "auto-relaunched after quota exhaustion" "the quota relaunch did not wake"
+    else
+      [ -s "$dir/control.log" ] \
+        && fail "a quota-exhausted worker that declared $name on an accepted PR was relaunched: $(cat "$dir/control.log")"
+    fi
+  done
 
   dir=$(make_lane done-landing)
   printf 'done: PR https://github.com/acme/widget/pull/41 checks green\n' > "$dir/state/lane.status"

@@ -415,6 +415,28 @@ test_a_declared_wait_outranks_a_merged_accept() {
   pass "a declared wait outranks an accepted head whose PR merged"
 }
 
+# An accepted head whose PR has not merged reads by what the worker declared:
+# still at work lands as verdict-accept-working, finished lands as
+# verdict-accept, and an undated wait outranks landing.
+test_an_accepted_unmerged_head_reads_by_the_declaration() {
+  local home id
+  home=$(new_home landing-declared)
+  for id in l-working l-done l-paused; do
+    make_worker "$home" "$id" "pr=https://github.com/o/r/pull/8"
+    verdict "$home" "$id" accept "$(head_of "$home" "$id")"
+  done
+  status_line "$home" l-working "working: watching the checks"
+  status_line "$home" l-done "done: PR https://github.com/o/r/pull/8 checks green"
+  status_line "$home" l-paused "paused: waiting on deploy"
+  expect_reason landing verdict-accept-working "a worker still at work on an accepted, unmerged PR" \
+    "$home" l-working "in_flight no no -"
+  expect_reason landing verdict-accept "a finished worker on an accepted, unmerged PR" \
+    "$home" l-done "in_flight no no -"
+  expect_reason running declared-wait "an undated pause on an accepted, unmerged PR" \
+    "$home" l-paused "in_flight no no -"
+  pass "an accepted, unmerged head reads by the worker's declaration"
+}
+
 # --- verdict file: absent today, read once it appears ------------------------
 
 test_verdict_rows_ignore_a_missing_malformed_or_stale_verdict() {
@@ -499,5 +521,6 @@ test_a_supplied_endpoint_liveness_replaces_the_probe
 test_an_undated_pause_or_undated_hold_falls_through_to_running
 test_reason_tokens_separate_causes_the_phase_merges
 test_a_declared_wait_outranks_a_merged_accept
+test_an_accepted_unmerged_head_reads_by_the_declaration
 test_verdict_rows_ignore_a_missing_malformed_or_stale_verdict
 test_the_backlog_row_is_read_when_not_supplied
