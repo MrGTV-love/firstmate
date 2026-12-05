@@ -388,6 +388,7 @@ For launch-owned TUI sessions, `bin/fm-dsh-primary.sh` and DSH secondmate launch
 Explicit existing-conversation native Web attachment does not replay startup; [the DSH protocol](supervision-protocols/dsh.md) owns its activation and lifecycle.
 The launch passes its opening prompt or secondmate brief to `dsh-tui` positionally.
 `bin/fm-dsh-primary.sh` and the plugin clear inherited `FM_NON_SUPERVISOR`, `CLAUDE_JOB_DIR`, `CLAUDE_BG_SESSION_CREDENTIAL`, and `FM_SUPERVISOR`, so a launched primary is not mistaken for a [non-supervisor session](turnend-guard.md#non-supervisor-sessions) and its descendants inherit no `FM_SUPERVISOR=1` opt-in.
+A native Web attachment shares its server's environment with other sessions, so it removes only the two Claude Code background-job markers from it.
 The installed DSH (the `dsh` CLI's own agent runtime) awaits the `agent/created` callback, which invokes `bin/fm-sessionstart-run.sh --source startup` from real DSH ancestry, before it publishes the session; no turn starts, and a spawn's start proof cannot pass, until the digest is ready.
 The plugin's awaited `agent/pre-step` waterfall then enters the digest ahead of the opening prompt in the first step, and would hold that step for the digest under a runtime that did not await the callback; DSH's own checkpoint runs first in that waterfall, so an open turn is durable during such a hold.
 A failed or empty startup is recorded in `state/.dsh-primary-events.jsonl` and enters that step as the supervision-failure notice instead of the digest.

@@ -3,15 +3,44 @@
 # through the real inspect verdict against a stub host; vendor callbacks are
 # separately exercised by fm-dsh-primary-live-e2e.test.sh against real dsh-tui.
 set -eu
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+# The lock and plugin fixtures below run the real fm-lock.sh, so they need the
+# suite's environment isolation (a run from a background job must not stand
+# them down as non-supervisor sessions).
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+TMP=$(fm_test_tmproot fm-dsh-primary)
 node "$ROOT/tests/fm-dsh-web-lock.mjs" "$ROOT" "$TMP" "$ROOT/bin/fm-dsh-lib.sh"
 if [ -n "${FM_DSH_SDK_ANCHOR:-}" ]; then
   node "$ROOT/tests/fm-dsh-primary-web.mjs" "$ROOT" "$TMP" "$FM_DSH_SDK_ANCHOR"
 else
   printf 'skip - native Web SDK fixtures require FM_DSH_SDK_ANCHOR pointing to an installed DSH package.json; portable tests are not native Web E2E\n'
 fi
+# DSH builds every model tool command's environment from the shared Web
+# server's process.env, so a server started from a Claude Code background job
+# passes that job's markers to the attached primary's commands.
+node --input-type=module - "$ROOT" "$TMP" <<'JS'
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const [root, tmp] = process.argv.slice(2);
+const {apply} = await import(pathToFileURL(join(root, '.dsh/fm-primary.mjs')));
+const services = {profileContext: {name: 'web'}, agents: {}};
+const web = {get: key => services[key], effect() {}, on() {}, agents: {get() {}}};
+const home = join(tmp, 'web-markers-home');
+const toolStandsDown = () => spawnSync('bash', ['-c', '. "$1/bin/fm-hook-host-lib.sh"; fm_is_non_supervisor_session', '_', root],
+  {env: {...process.env}}).status === 0;
+Object.assign(process.env, {CLAUDE_JOB_DIR: join(tmp, 'claude-job'), CLAUDE_BG_SESSION_CREDENTIAL: 'fixture-credential'});
+await assert.rejects(apply(web, {root, home}), /requires a native sessionId/);
+assert.equal(toolStandsDown(), true, 'a refused Web attachment must leave the shared environment untouched');
+await apply(web, {root, home, sessionId: 'fixture-web-session'});
+assert.deepEqual([process.env.CLAUDE_JOB_DIR, process.env.CLAUDE_BG_SESSION_CREDENTIAL], [undefined, undefined]);
+assert.equal(toolStandsDown(), false, 'the attached Web primary\'s own tool commands must not stand down as a background job');
+process.env.FM_NON_SUPERVISOR = '1';
+await apply(web, {root, home, sessionId: 'fixture-web-session'});
+assert.equal(process.env.FM_NON_SUPERVISOR, '1', 'the operator\'s explicit FM_NON_SUPERVISOR stays in the shared environment');
+console.log('ok - a validated Web attachment clears only the inherited Claude background-job markers from the shared server environment');
+JS
 node --input-type=module - "$ROOT" "$TMP" <<'JS'
 import assert from 'node:assert/strict';
 import {mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, readdirSync, rmSync} from 'node:fs';

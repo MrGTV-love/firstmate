@@ -16,21 +16,22 @@ const aborted = signal => new Promise(accept => {
   else signal.addEventListener('abort', accept, {once: true});
 });
 
+// Claude Code background-job markers (fm_is_non_supervisor_session in
+// bin/fm-hook-host-lib.sh) describe whatever job launched this DSH process,
+// never a DSH agent; the explicit FM_* markers are the operator's own.
+const CLAUDE_JOB_MARKERS = ['CLAUDE_JOB_DIR', 'CLAUDE_BG_SESSION_CREDENTIAL'];
+const SUPERVISION_MARKERS = ['FM_NON_SUPERVISOR', ...CLAUDE_JOB_MARKERS, 'FM_SUPERVISOR'];
 const environment = (home, agent) => {
   const paths = {FM_HOME: home, FM_ROOT_OVERRIDE: home,
     FM_STATE_OVERRIDE: join(home, 'state'), FM_CONFIG_OVERRIDE: join(home, 'config'),
     FM_DATA_OVERRIDE: join(home, 'data'), FM_PROJECTS_OVERRIDE: join(home, 'projects')};
   // The legacy launcher owns its process. A Web host owns many sessions.
   if (!agent) {
-    delete process.env.FM_NON_SUPERVISOR;
-    delete process.env.CLAUDE_JOB_DIR;
-    delete process.env.CLAUDE_BG_SESSION_CREDENTIAL;
-    delete process.env.FM_SUPERVISOR;
+    for (const key of SUPERVISION_MARKERS) delete process.env[key];
     Object.assign(process.env, paths);
   }
   const env = {...process.env, ...paths};
-  for (const key of ['DSH_PROFILE', 'DSH_SESSION_ID', 'DSH_SHELL',
-    'FM_NON_SUPERVISOR', 'CLAUDE_JOB_DIR', 'CLAUDE_BG_SESSION_CREDENTIAL', 'FM_SUPERVISOR']) delete env[key];
+  for (const key of ['DSH_PROFILE', 'DSH_SESSION_ID', 'DSH_SHELL', ...SUPERVISION_MARKERS]) delete env[key];
   if (agent) {
     for (const key of ['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_CODE_SESSION_ID', 'PI_CODING_AGENT',
       'GROK_AGENT', 'FM_PI_HARNESS', 'FM_OMP_HARNESS', 'GEMINI_CLI', 'CURSOR_AGENT', 'CURSOR_INVOKED_AS', 'HERDR_ENV']) delete env[key];
@@ -70,6 +71,11 @@ export async function apply(ctx, config) {
     || !ctx.get('agents')) {
     throw new Error('Firstmate Web attachment requires a native sessionId and Web agent registry');
   }
+  // DSH builds every model tool command's environment from this shared
+  // process.env, so on a server started from a Claude Code background job the
+  // attached primary's own fm-lock.sh would refuse it as a non-supervisor.
+  // Only those inherited job markers leave the shared environment.
+  for (const key of CLAUDE_JOB_MARKERS) delete process.env[key];
   const mounted = new WeakMap();
   const releases = new Set();
   let releasing = Promise.resolve();

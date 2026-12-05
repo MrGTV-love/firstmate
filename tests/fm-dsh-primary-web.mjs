@@ -116,8 +116,19 @@ try {
     'a Web root/home config without sessionId must refuse before environment mutation, ownership or legacy future-CWD selection');
   console.log('ok - actual SDK Web config without sessionId refuses before environment mutation or legacy subscription');
   assert.equal(inspect(target.id).status, 4, 'the real inspection refuses an unowned free home');
+  // A server started by `dsh web` from a Claude Code background job inherits
+  // that job's marker; the attachment removes it from the shared environment.
+  process.env.CLAUDE_JOB_DIR = join(fixture, 'claude-job');
   mounted = host.plugin(bridge, {root: code, home, sessionId: target.id});
   await mounted.await();
+  // A model tool command gets DSH's own scrubbed server environment plus its
+  // per-execution DSH_* overlay; the attached primary's canonical lock command
+  // must reconfirm, not stand down as a background job.
+  const {scrubbedParentEnv} = await import(pathToFileURL(sdk.resolve('@deepseek-ai/dsh-subprocess')));
+  const tool = spawnSync('bash', [join(root, 'bin/fm-lock.sh')], {cwd: home, encoding: 'utf8', env: {...scrubbedParentEnv(),
+    FM_HOME: home, FM_ROOT_OVERRIDE: home, FM_STATE_OVERRIDE: join(home, 'state'),
+    DSH_SHELL: '1', DSH_PROFILE: 'web', DSH_SESSION_ID: target.id}});
+  assert.equal(tool.status, 0, `the attached Web primary's own tool command must reconfirm its lock: ${tool.stderr}`);
   assert.equal(Object.keys({...ambient, ...process.env}).every(key => ambient[key] === process.env[key]), true, 'attaching a Web bridge must not poison process.env');
   assert.deepEqual(pair(), owned, 'attaching to a free home acquires the exact native pair through the canonical writer');
   assert.deepEqual(lockCalls(), ['acquire']);
