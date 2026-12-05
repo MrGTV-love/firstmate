@@ -1,0 +1,35 @@
+ok - quiet checkpoint exits 124 with a clean checkpoint line and no live lock
+ok - Perl fallback honors the cleanup bound before escalating an INT-ignoring direct watcher
+ok - an unusable Perl falls back to timeout or gtimeout, still runs the watcher, and stops it with its cleanup
+ok - a checkpoint restores ignored INT before launching its watcher
+ok - a checkpoint launches its watcher from a code root whose path holds a space
+ok - a cancelled checkpoint forwards the cancel so its watcher releases the lock
+# group-kill ordinary stop_ms=313
+ok - a group-killed checkpoint still stops its watcher and frees the next checkpoint
+# group-kill delayed stop_ms=155
+ok - a group-killed checkpoint still stops a bound child that was slow to make its process group
+ok - an announced recovery is not reannounced by the next foreground checkpoint
+ok - a never-announced recovery still surfaces once from a foreground checkpoint
+ok - a queue append during a foreground checkpoint still resurfaces
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 63753.1796456702.2EweDp
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  Unread wake(s) queued, but no live watcher process holds this home lock (last beat: 4s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.5CrPUy/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+ok - checkpoint passes through a real watcher wake and leaves the queue for drain
+ok - checkpoint preserves watcher environment for registered custom checks
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+ok - a queued wake is released before the second person's check, and the next run resumes that sweep at it with the same token
+ok - an owner turn longer than the check interval still resumes the released sweep at the second person's check
+ok - a resume record of another or ended session, or of a changed, re-armed or removed check, starts a new sweep
+ok - with ps refused the same session still resumes its released sweep at the second person's check
+ok - checkpoint: due checks progress before repeated unmanaged recovery, whose durable notice and cooldown survive
+ok - checkpoint rejects an existing watcher singleton as unowned
+ok - checkpoint: an opted-in home runs the host for the checkpoint's bound, raised only while away
+ok - checkpoint: a handed-back wake passes through, and a host stand-down or signal death is a failure
+ok - checkpoint: a Codex home without config/supervision-host, or with an off file, never runs the host
+ok - checkpoint: the real host ends its park at the checkpoint bound as a quiet checkpoint

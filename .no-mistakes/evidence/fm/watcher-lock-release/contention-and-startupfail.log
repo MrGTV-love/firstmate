@@ -1,0 +1,21 @@
+== D. declared startup failure (spilled wake record is truncated) retains the lock
+rc=1 err='watcher: spilled wakes could not be replayed; retaining them and stale lock evidence'
+lock=True lockpid=75387 steal=False marker=
+== C2. holder releases 3s after the stop, inside a 30s cleanup bound (FM_WATCHER_CLEANUP_LOCK_BOUND=30)
+run 0 while-held: lock=True lockpid=82822 steal=False marker= | after release: lock=False lockpid= steal=False marker=pending:downtime:82822.1796459738.NSe6pd
+run 1 while-held: lock=True lockpid=99648 steal=False marker= | after release: lock=False lockpid= steal=False marker=pending:downtime:99648.1796459765.RmT5pP
+run 2 while-held: lock=True lockpid=16396 steal=False marker= | after release: lock=False lockpid= steal=False marker=pending:downtime:16396.1796459787.oAaZx6
+== B/C timelines (default 2s bound)
+holder-release-after=None timeline={'downtime-published': 2.25, 'watch-lock-removed': 3.79} all-exited=4.07 -> lock=False steal=False marker=pending:downtime:31438.1796459813.bXBF3C
+holder-release-after=0.3 timeline={'holder-released': 1.29} all-exited=6.15 -> lock=True steal=False marker=
+holder-release-after=0.3 timeline={'holder-released': 0.88, 'downtime-published': 2.79, 'watch-lock-removed': 4.19, 'watcher-gone': 4.44} all-exited=15.91 -> lock=False steal=False marker=pending:downtime:51370.1796459842.f6CHS0
+holder-release-after=0.3 timeline={'holder-released': 0.69, 'downtime-published': 1.93, 'watch-lock-removed': 3.02, 'watcher-gone': 3.11} all-exited=9.74 -> lock=False steal=False marker=pending:downtime:68816.1796459869.JVowLF
+holder-release-after=1.5 timeline={'holder-released': 2.42, 'downtime-published': 3.63, 'watch-lock-removed': 4.8, 'watcher-gone': 5.12} all-exited=20.55 -> lock=False steal=False marker=pending:downtime:82073.1796459892.I0rKyh
+holder-release-after=1.5 timeline={'holder-released': 3.07, 'downtime-published': 3.81, 'watch-lock-removed': 5.39, 'watcher-gone': 5.65} all-exited=11.95 -> lock=False steal=False marker=pending:downtime:98153.1796459924.uSPxhC
+ 2:38  up 12:09, 1 user, load averages: 52.57 62.13 79.44
+== B. past-bound run + next acquirer (first edge.py run)
+== B. foreign holder keeps .watcher-down.lock PAST the cleanup bound
+watcher gone after 12.2s: lock=True lockpid=50666 steal=False marker=
+state files: ['.watch.lock', '.watch.lock.owner.w0cMOG', '.watcher-down.lock', '.watcher-down.lock.owner.hYh3RM'] queue=''
+next checkpoint rc=0 out=['check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)']
+after next: lock=False lockpid= steal=False marker=pending:downtime:63150.1796459404.jfvPz1

@@ -1,0 +1,28 @@
+== test_stop_during_watcher_startup_releases_the_lock
+not ok - a watcher stopped during startup kept its lock
+rc=1
+== test_stop_after_the_lock_claim_releases_the_lock
+not ok - a watcher stopped right after claiming its lock kept its lock
+rc=1
+== test_stop_during_stale_lock_recovery_releases_both_locks
+not ok - a watcher stopped during stale-lock recovery kept its lock
+rc=1
+== test_stop_after_reclaiming_a_stale_lock_leaves_the_recovery_owed
+not ok - a watcher stopped while reclaiming a stale lock kept its lock
+rc=1
+== test_stop_inside_a_lock_alarm_releases_the_lock
+not ok - a watcher stopped inside its startup lock alarm kept its lock
+rc=1
+== test_stop_at_the_cleanup_handover_releases_the_lock
+not ok - a watcher stopped at the cleanup handover kept its lock
+rc=1
+== test_stop_before_the_recovery_wake_leaves_it_owed
+not ok - a watcher stopped at fm_wake_spill_replay before its recovery wake kept its lock
+rc=1
+== test_checkpoint_follows_an_unanswered_interrupt_with_terminate
+fm_test_wait_until: condition unmet (3, pid=90419)
+not ok - the watcher was killed without its EXIT cleanup after its INT went unanswered
+rc=1
+== test_real_host_cleanup_outlasts_a_later_stop_signal
+not ok - the interrupted host's checkpoint exit: : expected exit 130, got 143
+rc=1

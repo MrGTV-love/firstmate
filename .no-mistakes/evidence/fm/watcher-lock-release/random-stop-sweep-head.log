@@ -1,0 +1,2 @@
+head fresh home: stopped=40 exited-before-stop=0 left-lock/steal/unpublished=0
+head stale-lock+announced: stopped=40 exited-before-stop=0 left-lock/steal/unpublished=0

@@ -1,0 +1,22 @@
+  RESIDUE run=0 delay=1.604s lock=True lockpid=92348 steal=False marker=
+  RESIDUE run=1 delay=0.236s lock=True lockpid=96181 steal=False marker=
+  RESIDUE run=2 delay=0.026s lock=True lockpid=2808 steal=False marker=
+  RESIDUE run=3 delay=0.061s lock=True lockpid=5826 steal=False marker=
+  RESIDUE run=4 delay=0.029s lock=True lockpid=9025 steal=False marker=
+  RESIDUE run=5 delay=0.677s lock=True lockpid=13326 steal=False marker=
+  RESIDUE run=6 delay=0.920s lock=True lockpid=18586 steal=False marker=
+  RESIDUE run=7 delay=0.010s lock=True lockpid=25685 steal=False marker=
+  RESIDUE run=8 delay=2.099s lock=True lockpid=28757 steal=False marker=
+  RESIDUE run=9 delay=0.446s lock=True lockpid=33804 steal=False marker=
+base fresh home: stopped=10 exited-before-stop=0 left-lock/steal/unpublished=10
+  RESIDUE run=0 delay=0.041s lock=True lockpid=36851 steal=True marker=announced:downtime:owed.1.aaa
+  RESIDUE run=1 delay=0.116s lock=True lockpid=42239 steal=True marker=announced:downtime:owed.1.aaa
+  RESIDUE run=2 delay=2.096s lock=True lockpid=47317 steal=False marker=announced:downtime:owed.1.aaa
+  RESIDUE run=3 delay=2.066s lock=True lockpid=53676 steal=False marker=announced:downtime:owed.1.aaa
+  RESIDUE run=4 delay=0.676s lock=True lockpid=60838 steal=True marker=announced:downtime:owed.1.aaa
+  RESIDUE run=5 delay=0.243s lock=True lockpid=66925 steal=True marker=announced:downtime:owed.1.aaa
+  RESIDUE run=6 delay=0.003s lock=True lockpid=72301 steal=True marker=announced:downtime:owed.1.aaa
+  RESIDUE run=7 delay=0.557s lock=True lockpid=78621 steal=False marker=announced:downtime:owed.1.aaa
+  RESIDUE run=8 delay=0.004s lock=True lockpid=88219 steal=False marker=announced:downtime:owed.1.aaa
+  RESIDUE run=9 delay=0.510s lock=True lockpid=96869 steal=True marker=announced:downtime:owed.1.aaa
+base stale-lock+announced: stopped=10 exited-before-stop=0 left-lock/steal/unpublished=10

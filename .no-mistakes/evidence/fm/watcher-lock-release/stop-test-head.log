@@ -1,0 +1,9 @@
+ok - a watcher stopped during startup releases its lock and publishes its downtime
+ok - a watcher stopped inside lock acquisition releases its lock and publishes its downtime
+ok - a watcher stopped during stale-lock recovery releases its lock and steal marker
+ok - a watcher stopped while reclaiming a stale lock leaves that recovery owed to the next checkpoint
+ok - a watcher stopped inside its startup or poll lock alarm releases its lock and publishes its downtime
+ok - a watcher stopped at the cleanup handover releases its lock and publishes its downtime
+ok - a watcher stopped before its recovery wake leaves that recovery owed to the next checkpoint
+ok - a checkpoint follows an unanswered interrupt with TERM and leaves the cleanup it starts its whole grace
+ok - a later stop signal cannot cut the real supervision host's cleanup short
