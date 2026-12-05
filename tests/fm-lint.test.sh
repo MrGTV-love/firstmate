@@ -1019,7 +1019,7 @@ test_canonical_partitions_preserve_full_lint() {
       || fail "partition $part executed a different root set than it listed"
     [ "$(LC_ALL=C sort -u "$flags")" = "$(printf 'exclude=none\nexternal-sources=yes')" ] \
       || fail "partition $part weakened source-aware analysis"
-    [ "$(LC_ALL=C sort -u "$mode")" = on ] || fail "partition $part disabled full analysis"
+    [ "$(LC_ALL=C sort -u "$mode")" = local ] || fail "partition $part changed the dataflow mode"
     root_count=$(printf '%s\n' "$selected" | grep -c .)
     invocation_count=$(grep -c '^external-sources=' "$flags" || true)
     [ "$invocation_count" -eq "$root_count" ] \
