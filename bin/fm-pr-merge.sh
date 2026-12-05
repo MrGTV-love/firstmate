@@ -261,6 +261,7 @@
 # the items of each pull request a merge train lists there with a `Train-member: <url>` line
 # (bin/fm-pr-closes-lib.sh owns the block); an item it cannot close is
 # reported by id with its reason and never changes this script's exit status.
+# A taskless landing runs none of these closes.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

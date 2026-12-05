@@ -34,9 +34,9 @@ history use the available meta evidence; default stays unknown.
 verify --taskless reads no task record: an id whose state/<task>.meta exists is
 invalid input, and otherwise it derives the subject that record would supply.
 FM_HOME is the worktree, because bin/fm-pr-merge.sh passes --taskless only from
-Main's landing home for a PR on a remote of that home's own repository; the
-builder is the unknown model, because no supervisor-written record names it, so
-group ship always exists and the two-reader rule below covers it whatever the
+Main's landing home for a GitHub PR on a remote of that home's own repository;
+the builder is the unknown model, because no supervisor-written record names it,
+so group ship always exists and the two-reader rule below covers it whatever the
 commit subjects say; no branch is recorded, so pipeline runs match by this PR's
 URL alone, as for a landing-record task; and the guard readiness gate reads
 data/<task> like a ship task's.
