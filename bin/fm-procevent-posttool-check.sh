@@ -7,7 +7,8 @@
 # No network, runner launches, wake draining, or result payload reads occur.
 # Directory entries and acknowledgement/owner markers determine pending replies;
 # only a candidate's adapter sidecar is read, capped at 16 bytes.
-# Empty homes, handled replies, worker-owned rounds, and foreign hosts are silent.
+# Empty homes, handled replies, worker-owned rounds, foreign hosts, and
+# non-supervisor sessions are silent.
 set -u
 
 [ "$#" -eq 0 ] || exit 2
@@ -35,6 +36,7 @@ fi
 . "$SCRIPT_DIR/fm-procevent-lib.sh"
 
 PAYLOAD=$(cat 2>/dev/null || true)
+fm_is_non_supervisor_session && exit 0
 fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 fm_claude_fast_owned_by_self "$STATE" || exit 0
 HELPER=0

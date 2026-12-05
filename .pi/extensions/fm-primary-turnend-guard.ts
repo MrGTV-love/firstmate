@@ -8,6 +8,7 @@ import {
   classifyFirstmateCurrentOperationalText,
   encodeFirstmateOperationalInput,
   firstmateShellInvocation,
+  isNonSupervisorSession,
 } from "./lib/fm-operational-input.ts";
 
 let guardFollowupActive = false;
@@ -80,7 +81,7 @@ function markerNamesLiveAncestor(): boolean {
 }
 
 function markLoaded(): void {
-  if (!existsSync(state) || lockOwnership() === "other" || markerNamesLiveAncestor()) return;
+  if (isNonSupervisorSession() || !existsSync(state) || lockOwnership() === "other" || markerNamesLiveAncestor()) return;
   writeFileSync(marker, `${extensionVersion}\n${process.pid}\n`);
 }
 
@@ -562,7 +563,7 @@ export default function (pi: ExtensionAPI) {
       ? startupRebuildSource(ctx) ?? "startup"
       : { new: "clear", resume: "resume", fork: "fork" }[reason];
     markLoaded();
-    if (!source) return;
+    if (!source || isNonSupervisorSession()) return;
     registerSessionstartExitListener();
     sessionstartGeneration = createSessionstartGeneration(
       source as SessionstartSource,
@@ -581,6 +582,7 @@ export default function (pi: ExtensionAPI) {
   // may retry without another before_agent_start, so the event keeps its
   // existing delivery path while sharing generation ownership and cancellation.
   pi.on?.("session_compact", async (_event, ctx) => {
+    if (isNonSupervisorSession()) return;
     registerSessionstartExitListener();
     const generation = createSessionstartGeneration("compact", sessionIdFromContext(ctx));
     sessionstartGeneration = generation;

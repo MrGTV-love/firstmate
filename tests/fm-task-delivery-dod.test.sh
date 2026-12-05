@@ -111,6 +111,7 @@ $(fm_test_dod_item C2)"
   fill_dod_placeholder "$brief" '{DOD_HARD_GATES}' "None."
   fill_dod_placeholder "$brief" '{DOD_HONESTY_RULE}' "Report only what ran."
   fill_dod_placeholder "$brief" '{DOD_MANDATORY_ITEMS}' "$(fm_test_dod_item C1 "Edge/negative=$quote")"
+  fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
   out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
   assert_not_contains "$out" "$refusal" "a finished section that quotes a placeholder mid-sentence was refused"
   assert_present "$home/data/$id/launch-brief.md" "a finished section that quotes a placeholder did not get past the check"
@@ -119,6 +120,7 @@ $(fm_test_dod_item C2)"
   FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
   brief="$home/data/$id/brief.md"
   fill_task_subsections "$brief" "Fix the thing." "Keep it small."
+  fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
   criteria="$home/data/$id/criteria.md"
   add_dod_file_line "$brief" "$criteria"
   printf '## M1 The thing works\n%s\n\n## M2 It stays working\n\n{DOD_HARD_GATES}\n' "$(fm_test_dod_item C1)" > "$criteria"
@@ -172,6 +174,7 @@ EOF
   FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
   brief="$home/data/$id/brief.md"
   fill_task_subsections "$brief" "Fix the thing." "Keep it small."
+  fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
   criteria="$home/data/$id/nope.md"
   add_dod_file_line "$brief" "$criteria"
 
@@ -199,6 +202,7 @@ EOF
     FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
     brief="$home/data/$id/brief.md"
     fill_task_subsections "$brief" "Fix the thing." "Keep it small."
+    fill_dod_placeholder "$brief" '{PR_SIZE_BUDGET}' 500
     add_dod_file_line "$brief" "$second"
     add_dod_file_line "$brief" "$criteria"
     : > "$events"
@@ -300,10 +304,65 @@ EOF
   pass "fm-spawn: a review brief is refused while its record cannot be opened and dispatched once it can"
 }
 
+# A fresh ship spawn refuses a Definition Of Done whose PR size budget is left
+# as the scaffold token, missing, or above the one-PR ceiling, and points the
+# author at stacked slices; a stacked slice within the ceiling dispatches. Scout
+# briefs carry no budget and still dispatch (test_spawn_requires_a_finished_task_definition_of_done).
+test_ship_spawn_requires_a_pr_size_budget() {
+  local rec home proj fakebin out id brief events
+  rec=$(make_home budgetgate)
+  IFS='|' read -r home proj fakebin <<EOF
+$rec
+EOF
+  events="$TMP_ROOT/budget-guard-events.jsonl"
+  id=budget-ship
+  FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
+  brief="$home/data/$id/brief.md"
+  fill_task_subsections "$brief" "Fix the thing." "Keep it small."
+  fill_whole_dod "$brief"
+  set_budget() {  # <replacement lines for the budget line>
+    awk -v repl="$1" '/^PR size budget:/ { if (repl != "") print repl; next } { print }' "$brief" > "$brief.new"
+    mv "$brief.new" "$brief"
+  }
+  set_budget 'PR size budget: {PR_SIZE_BUDGET} changed lines'
+  : > "$events"
+  out=$(FM_GUARD_EVENT_LOG="$events" run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
+  assert_contains "$out" "PR size budget still holds {PR_SIZE_BUDGET}" "a leftover budget token was not reported"
+  assert_contains "$out" "error: repair: a ship's ## Definition Of Done (task) declares one unfenced line 'PR size budget: <N> changed lines' with N at most 3000" "the refusal named no budget repair"
+  assert_absent "$home/state/$id.meta" "a spawn with no budget wrote task metadata"
+  jq -e 'select(.guard == "spawn-brief-pr-size-budget" and .decision == "deny")' "$events" >/dev/null \
+    || fail "the budget refusal emitted no deny event"
+  if jq -e 'select(.guard == "spawn-brief-dod-placeholders" and .decision == "deny")' "$events" >/dev/null; then
+    fail "a budget refusal was attributed to the placeholder guard"
+  fi
+
+  set_budget ''
+  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
+  assert_contains "$out" "PR size budget: none declared in ## Definition Of Done (task)" "a brief with no budget line was not refused"
+  assert_absent "$home/state/$id.meta" "a spawn with no budget line wrote task metadata"
+
+  awk '{ print } $0 == "## Definition Of Done (task)" { print "PR size budget: 3001 changed lines" }' "$brief" > "$brief.new"
+  mv "$brief.new" "$brief"
+  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
+  assert_contains "$out" "PR size budget: 3001 changed lines exceeds the 3000-line ceiling for one PR; split the work into stacked slices" "an over-ceiling budget was not refused toward stacked slices"
+  assert_absent "$home/state/$id.meta" "an over-ceiling spawn wrote task metadata"
+
+  awk '/^PR size budget: 3001/ { print "Stacked slice: 2/3"; print "PR size budget: 3000 changed lines"; next } { print }' "$brief" > "$brief.new"
+  mv "$brief.new" "$brief"
+  : > "$events"
+  out=$(FM_GUARD_EVENT_LOG="$events" run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
+  assert_not_contains "$out" "PR size budget" "a stacked slice at the ceiling was refused"
+  assert_present "$home/data/$id/launch-brief.md" "a stacked slice at the ceiling did not launch"
+  jq -e 'select(.guard == "spawn-brief-pr-size-budget" and .decision == "allow")' "$events" >/dev/null \
+    || fail "an accepted budget emitted no allow event"
+  pass "fm-spawn: a ship needs a PR size budget within the ceiling, or a stacked slice within it"
+}
+
 test_spawn_requires_a_finished_task_definition_of_done
 test_dod_placeholder_check_reads_the_whole_section_and_matches_scaffold_positions
 test_dod_file_line_counts_only_inside_the_task_section
 test_spawn_accepts_a_dod_file_that_passes_the_same_check
 test_spawn_refuses_a_review_whose_record_cannot_be_opened
+test_ship_spawn_requires_a_pr_size_budget
 
 echo "# all fm-task-delivery-dod tests passed"

@@ -17,7 +17,9 @@
 # charters still use a single `{TASK}` charter fill. Ship and scout briefs also
 # end with the task-specific `## Definition Of Done (task)` placeholders and the
 # fixed `## How You're Graded` section that bin/fm-dod-lib.sh owns and
-# bin/fm-spawn.sh refuses to leave unfilled. Firstmate may adjust other
+# bin/fm-spawn.sh refuses to leave unfilled; a ship's section also carries the
+# `PR size budget: {PR_SIZE_BUDGET} changed lines` line whose contract
+# fm_brief_pr_size_budget in bin/fm-dod-lib.sh owns. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
 # Jev privacy markers: to keep project- or customer-sensitive brief text out of
@@ -844,6 +846,13 @@ DOCKER_MARKER_RULE=${DOCKER_MARKER_RULE%$'\n'}
 DOCKER_MARKER_RULE+="
    Start the stack through \`$(shell_quote "$FM_ROOT/bin/fm-stack-start.sh") -- <start command...>\`, which refuses with exit 75 while the disk holds less than the free-disk floor; on 75 free space on the volume and start again, never loop on it."
 
+# Shared execution-order and anti-drift rules for ship and scout crewmates.
+IFS= read -r -d '' SHARED_EXECUTION_ORDER_RULES <<'EOF' || true
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps.
+EOF
+SHARED_EXECUTION_ORDER_RULES=${SHARED_EXECUTION_ORDER_RULES%$'\n'}
+
 if [ "$KIND" = scout ]; then
 if "$SCRIPT_DIR/fm-bootstrap.sh" lavish-compatible >/dev/null 2>&1; then
   LAVISH_LINE='If your deliverable is a visual artifact the captain will review and iterate on, use the lavish-axi rule: arm your board with bin/fm-procevent-lavish.sh arm <artifact.html> --for <task-id>; never run lavish-axi poll yourself. Re-arm with the reply after each nonterminal round to acknowledge it, route the board feedback through your steering inbox, write needs-decision [key=board-review] with the live board URL when the captain owes a decision, and stop at session_ended or an empty End without re-arming - acknowledge that final round with bin/fm-procevent.sh handled <source-id> <sequence> to conclude and retire your board.'
@@ -890,6 +899,7 @@ $SHARED_INFRA_RULE
 $PRIVATE_SERVICE_RULE
 $SHARED_PROC_BUDGET_RULE
 $DOCKER_MARKER_RULE
+$SHARED_EXECUTION_ORDER_RULES
 
 $WAIT_BLOCK$INBOX_SECTION
 
@@ -930,6 +940,7 @@ case "$MODE" in
 esac
 RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exit 1
 DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$BRIEF" "$RECONCILED_SOURCE_SHA256") || exit 1
+DOD_TASK=$(fm_task_dod_block ship)
 
 cat > "$BRIEF" <<EOF
 $DISPATCH_PROJECT
@@ -982,6 +993,7 @@ $SHARED_INFRA_RULE
 $PRIVATE_SERVICE_RULE
 $SHARED_PROC_BUDGET_RULE
 $DOCKER_MARKER_RULE
+$SHARED_EXECUTION_ORDER_RULES
 
 $WAIT_BLOCK$INBOX_SECTION
 
@@ -994,10 +1006,11 @@ $DOD
 $DOD_TASK
 EOF
 append_brief_include
+SHIP_TOKENS="{PR_SIZE_BUDGET}, {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE}"
 if [ "$FORGE" = none ]; then
-  echo "scaffolded: $BRIEF (ship, mode=$MODE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders $SHIP_TOKENS)"
 elif [ "$FORGE" = gerrit ]; then
-  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE shape=$SHAPE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE shape=$SHAPE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders $SHIP_TOKENS)"
 else
-  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders $SHIP_TOKENS)"
 fi
