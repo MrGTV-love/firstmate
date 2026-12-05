@@ -1,0 +1,37 @@
+== scenario copy: fg
+-- environment seen by the real Claude Code hooks (marker names only)
+08:05:39 event=SessionStart CLAUDE_JOB_DIR=unset CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/fg
+08:05:56 event=Stop CLAUDE_JOB_DIR=unset CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/fg
+08:06:23 event=Stop CLAUDE_JOB_DIR=unset CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/fg
+08:06:36 event=Stop CLAUDE_JOB_DIR=unset CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/fg
+-- state/.lock (seeded stale pid 9999999): 87811
+-- state/.lock-session: 089382c9-a6f3-4690-9f71-448942bea310
+-- state/ contents:
+.claude-autoarm-epoch .claude-autoarm-output.tvZrMe .guard-pass-checked .guard-watcher-stale-banner .heartbeat-streak .home-input.json .home-summary-stage .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.69lK8q .lock-monitor.hold.8jXBB2 .lock-monitor.hold.szmArj .lock-session .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .secondmate-liveness-tick .seen-memory-health .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .turnend-blocks.lock .turnend-blocks.lock.owner.JkDaZ0 .typesafe-health-next .wake-queue .wake-queue.seq .watch-arm-output.dO2b86 .watch-arm-output.dO2b86.progress .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.QxOKfC .watcher-down github-accounting guard-events.jsonl home-summary.json memory-readings.jsonl open-loops.json procevent task1.meta terminal-outcomes 
+-- wake queue:
+1796479562	1	check	memory-health-uncalibrated	check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at <lab>/fg/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in <lab>/fg.
+1796479577	2	check	open-loop-ledger	check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+-- Stop-hook re-blocks delivered to the model:
+08:06:22 model re-invoked by Stop hook: check: open-loop-ledger
+08:06:35 model re-invoked by Stop hook: check: rearm-resurface
+-- foreground primary terminal
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   <lab>/fg
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+❯ Reply with the single word OK.
+⏺ OK
+✻ Brewed for 17s · done 8:05 AM
+⏺ Stop hook feedback
+⏺ OK
+✻ Cogitated for 2s · done 8:06 AM
+⏺ Stop hook feedback
+⏺ OK
+✻ Cooked for 1s · done 8:06 AM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

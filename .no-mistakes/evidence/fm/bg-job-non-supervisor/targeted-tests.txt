@@ -1,0 +1,34 @@
+# target commit, suite itself run with CLAUDE_JOB_DIR set (tests/lib.sh isolation)
+ok - non-supervisor sessions take no mirror, hold, or session-lock surface from the primary
+ok - fm-turnend-guard: CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1 stand down cleanly
+ok - fm-turnend-guard: normal sessions and FM_SUPERVISOR=1 overrides enforce supervision
+ok - fm-claude-stop-autoarm and cursor stop: non-supervisors leave stale locks untouched while FM_SUPERVISOR=1 reclaims and arms
+ok - Claude Stop path: a CLAUDE_JOB_DIR background job stands down while FM_SUPERVISOR=1 still supervises
+tests/fm-turnend-non-supervisor.test.sh rc=0
+ok - fm-sessionstart-run: CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1 stand down with zero digest output
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M934P3XF1VJJ6RXPGH747RYT/bin/fm-home-summary-refresh.sh: child setpgid (94676 to 94676): Operation not permitted
+ok - fm-sessionstart-run: normal primaries, secondmates, and FM_SUPERVISOR=1 overrides run full digest
+ok - fm-sessionstart-nudge and OpenCode plugin: non-supervisors stay silent while FM_SUPERVISOR=1 nudges
+ok - fm-sessionstart: a CLAUDE_JOB_DIR background job stands down while FM_SUPERVISOR=1 still supervises
+ok - fm-dsh-primary.sh clears inherited markers for primary digest without leaking FM_SUPERVISOR=1 to descendants
+tests/fm-sessionstart-non-supervisor.test.sh rc=0
+ok - Pi branch supervision renders saved outcomes without supervising in a non-supervisor session
+ok - Pi watcher extension stays inert in a non-supervisor session
+ok - Pi turn-end extension starts no session-start transport in a non-supervisor session
+tests/fm-pi-watch-non-supervisor.test.sh rc=0
+ok - .omp turn-end guard: a non-supervisor session publishes no home state and gets no digest
+ok - .omp watch: a non-supervisor secondmate publishes its task-session proof without arming
+tests/fm-omp-non-supervisor.test.sh rc=0
+
+# new tests against the base d4e8f307 predicate (expected to fail)
+ok - non-supervisor sessions take no mirror, hold, or session-lock surface from the primary
+ok - fm-turnend-guard: CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1 stand down cleanly
+ok - fm-turnend-guard: normal sessions and FM_SUPERVISOR=1 overrides enforce supervision
+ok - fm-claude-stop-autoarm and cursor stop: non-supervisors leave stale locks untouched while FM_SUPERVISOR=1 reclaims and arms
+not ok - --claude turnend guard must exit 0 for a CLAUDE_JOB_DIR background job: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+tests/fm-turnend-non-supervisor.test.sh: stops at the first "not ok" above
+ok - fm-sessionstart-run: CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1 stand down with zero digest output
+ok - fm-sessionstart-run: normal primaries, secondmates, and FM_SUPERVISOR=1 overrides run full digest
+ok - fm-sessionstart-nudge and OpenCode plugin: non-supervisors stay silent while FM_SUPERVISOR=1 nudges
+not ok - CLAUDE_JOB_DIR background job must emit 0 bytes, got: 
+tests/fm-sessionstart-non-supervisor.test.sh: stops at the first "not ok" above

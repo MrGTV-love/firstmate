@@ -1,0 +1,17 @@
+# real pi 1.0.2 in a lab primary home; state/.lock seeded stale (9999999); no model configured
+
+## control: no markers, target code
+state/.lock=94119
+state/ files: .guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .pi-turnend-extension-loaded .pi-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json task1.meta terminal-outcomes 
+
+## CLAUDE_JOB_DIR set, target code
+state/.lock=9999999
+state/ files: .lock task1.meta 
+
+## FM_SUPERVISOR=1 + CLAUDE_JOB_DIR, target code
+state/.lock=27860
+state/ files: .guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .pi-turnend-extension-loaded .pi-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json task1.meta terminal-outcomes 
+
+## CLAUDE_JOB_DIR set, ONLY the Pi predicate reverted to base d4e8f307 (contrast)
+state/.lock=9999999
+state/ files: .lock .pi-turnend-extension-loaded .pi-watch-extension-loaded extensions task1.meta 

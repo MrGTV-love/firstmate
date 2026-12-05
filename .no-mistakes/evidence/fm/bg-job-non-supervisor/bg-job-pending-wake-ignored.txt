@@ -1,0 +1,28 @@
+== scenario copy: wake
+-- environment seen by the real Claude Code hooks (marker names only)
+08:05:39 event=SessionStart CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/wake
+08:05:40 event=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/wake
+08:06:56 event=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/wake
+-- state/.lock (seeded stale pid 9999999): 9999999
+-- state/.lock-session: <absent>
+-- state/ contents:
+.lock .wake-queue .wake-queue.seq .watcher-down task1.meta 
+-- wake queue:
+1796479000	1	check	rearm-resurface	check: rearm-resurface
+-- Stop-hook re-blocks delivered to the model:
+<none>
+-- seeded pending wake unchanged after both turns: yes
+-- attached terminal of the background job
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   <lab>/wake
+❯ Reply with the single word OK.
+⏺ OK
+✻ Crunched for 1s · done 8:05 AM
+❯ Reply OK a second time.
+⏺ OK
+✻ Cogitated for 1s · done 8:06 AM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

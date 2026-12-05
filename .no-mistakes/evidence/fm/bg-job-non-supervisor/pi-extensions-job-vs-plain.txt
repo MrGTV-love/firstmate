@@ -1,0 +1,27 @@
+Real pi 1.0.2 TUI in disposable copies of the target commit (-a, offline). pi-job has CLAUDE_JOB_DIR set; pi-plain does not.
+== pi-job
+-- state/:
+task1.meta 
+-- terminal
+session-start-recovery, ship-landing, stow, stuck-crewmate-recovery, task-delivery, updatefirstmate, validation-supervision, worker-steering
+[Extensions]
+  fm-branch-supervision.ts, fm-calm.ts, fm-primary-pi-watch.ts, fm-primary-turnend-guard.ts
+ Warning: fd not found. Offline mode enabled, skipping download.
+ Warning: ripgrep not found. Offline mode enabled, skipping download.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<lab>/pi-job (main)
+0.0%/1.0M (auto)                                                                                                                        claude-opus-4-8 • medium
+== pi-plain
+-- state/:
+.guard-pass-checked .guard-watcher-stale-banner .home-input.json .home-summary-stage .inactive-outcome-reconcile .lock .pi-turnend-extension-loaded .pi-watch-extension-loaded .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue extensions guard-events.jsonl home-summary.json procevent task1.meta terminal-outcomes 
+-- terminal
+session-start-recovery, ship-landing, stow, stuck-crewmate-recovery, task-delivery, updatefirstmate, validation-supervision, worker-steering
+[Extensions]
+  fm-branch-supervision.ts, fm-calm.ts, fm-primary-pi-watch.ts, fm-primary-turnend-guard.ts
+ Warning: fd not found. Offline mode enabled, skipping download.
+ Warning: ripgrep not found. Offline mode enabled, skipping download.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+<lab>/pi-plain (main)
+0.0%/1.0M (auto)                                                                                                                        claude-opus-4-8 • medium

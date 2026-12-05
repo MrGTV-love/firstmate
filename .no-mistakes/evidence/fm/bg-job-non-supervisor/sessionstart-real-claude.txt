@@ -1,0 +1,22 @@
+# SessionStart in real Claude Code 2.1.337 sessions, lab primary home
+## interactive control (no CLAUDE_JOB_DIR), target code
+state/.lock=87919
+.session-start-complete: present
+state/ files: .guard-pass-checked .home-input.json .home-summary-stage .host-mirror.jsonl .inactive-outcome-reconcile .lock .lock-session .session-start-agents-baseline .session-start-complete .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue guard-events.jsonl home-summary.json terminal-outcomes 
+SessionStart digest lines in transcript: 2
+
+## claude --bg job, target code (job 8bf41923)
+state/.lock=none
+.session-start-complete: absent
+state/ files: 
+SessionStart digest lines in transcript: 0
+stopped 8bf41923
+removed 8bf41923
+
+## claude --bg job, ONLY bin/fm-hook-host-lib.sh reverted to base d4e8f307 (job 7b82ea79)
+state/.lock=673
+.session-start-complete: present
+state/ files: .guard-pass-checked .home-input.json .home-summary-stage .host-mirror.jsonl .inactive-outcome-reconcile .lock .lock-session .session-start-agents-baseline .session-start-complete .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .wake-queue guard-events.jsonl home-summary.json terminal-outcomes 
+SessionStart digest lines in transcript: 2
+stopped 7b82ea79
+removed 7b82ea79

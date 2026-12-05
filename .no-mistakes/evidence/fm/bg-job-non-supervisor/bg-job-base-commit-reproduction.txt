@@ -1,0 +1,17 @@
+== scenario copy: base
+-- environment seen by the real Claude Code hooks (marker names only)
+08:02:31 event=SessionStart CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/base
+08:02:47 event=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/base
+08:03:15 event=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/base
+08:03:26 event=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/base
+-- state/.lock (seeded stale pid 9999999): 93673
+-- state/.lock-session: 278c89b6-c36f-41cb-a607-e876d7072758
+-- state/ contents:
+.claude-autoarm-epoch .claude-autoarm-output.suAa8R .guard-pass-checked .guard-watcher-stale-banner .heartbeat-streak .home-input.json .home-summary-stage .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.ZejGNO .lock-session .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .secondmate-liveness-tick .seen-memory-health .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .typesafe-health-next .wake-queue .wake-queue.seq .watch-arm-output.SE6JvM .watch-arm-output.SE6JvM.progress .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.OtbHY5 .watcher-down github-accounting guard-events.jsonl home-summary.json memory-readings.jsonl open-loops.json procevent task1.meta terminal-outcomes 
+-- wake queue:
+1796479372	1	check	memory-health-uncalibrated	check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at <lab>/base/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in <lab>/base.
+1796479388	2	check	open-loop-ledger	check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+-- Stop-hook re-blocks delivered to the model:
+<none>
+-- claude logs 278c89b6
+art hooks… 0/2 · 0s) ❯  · esc to interrupt  1  ✻  ✢ g… 1  ✻ ist g… 3  ✢ ist 4  ✶ 5  ✳ 6  ✶ 7  tin 8  ✳ M tin 9   esc to interrupt  ✶ M 10s)  ✳ Misting… 1  ✶ Misting… 2  ✳ Misting… 3  ✻ Misting… 4   (running UserPromptSubmit hooks… 0/2 · 15s)  1  ✢  ✻ Misting… (16s)  ⏺ OK ✻ Misting…  Misting…  running Stop hooks… 1/4 · 16s)  2  3  ✢ Misting… 7 · ↓ 1 tokens)  ✻ Churned for 17s · done 8:02 AM  ❯   ✢ Razzmataz zin g… (running UserPromptSubmit hooks… 0/2 · 0s) ⎿  Tip: Start small, ask Claude for a plan, and check its edits ❯  · esc to interrupt  1  ⏺ Stop hook feedback  ✽ zma zin  ⏺ OK   ✽ Razzmatazzing…  (running Stop hooks… 1/4 · 1s)  2  3  · Razzmatazzing… 2 · ↓ 1 tokens)  ✻ Crunched for 2s · done 8:03 AM  ❯   ✽ Warping… (running UserPromptSubmit hooks… 0/2 · 0s) ⎿  Tip: Start small, ask Claude for a plan, and check its edits ❯  · esc to interrupt  1  ⏺ Stop hook feedback  ·  ⏺ OK   · Warping…  (running Stop hooks… 1/4 · 1s)  2  3  ✻ Brewed for 2s · done 8:03 AM  ❯  

@@ -1,0 +1,73 @@
+# real opencode 1.19.6 TUI in a lab primary home against a local fake model; a lab helper plugin gives the opencode process state/.lock
+
+## CLAUDE_JOB_DIR set, target code
+session.idle events seen: 1
+watcher beacon: absent
+state/ files: .lock lab-idle.log task1.meta 
+pane (tail):
+                                                                                                                                            0 tokens
+     ok                                                                                                                                     0% used
+                                                                                                                                            $0.00 spent
+     ▣  Build · fake · 2.2s
+                                                                                                                                            LSP
+                                                                                                                                            LSPs are disabled
+  ┃
+  ┃
+  ┃
+  ┃  Build · fake lab                                                                                                                       ~/tmp/fm-lab.NhxSwN:main
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /Users/charlesabrooker/tmp/fm-lab.NhxSwN                                                                  tab agents  ctrl+p commands    • OpenCode 1.19.6
+
+## FM_SUPERVISOR=1 + CLAUDE_JOB_DIR, target code
+session.idle events seen: 3
+watcher beacon: present
+state/ files: .heartbeat-streak .home-input.json .home-summary-stage .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.skXzmL .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .secondmate-liveness-tick .seen-memory-health .typesafe-health-next .wake-queue .wake-queue.seq .watch-arm-output.FXqnQN .watch-arm-output.FXqnQN.progress .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.U2Aa79 .watcher-down home-summary.json lab-idle.log memory-readings.jsonl open-loops.json task1.meta terminal-outcomes 
+pane (tail):
+  ┃  check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-lab.NhxSwN/state/.
+  ┃  memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its
+  ┃  baseline command in /Users/charlesabrooker/tmp/fm-lab.NhxSwN.
+  ┃
+     ok
+     ▣  Build · fake · 292ms
+  ┃
+  ┃
+  ┃
+  ┃  Build · fake lab                                                                                                                       ~/tmp/fm-lab.NhxSwN:main
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /Users/charlesabrooker/tmp/fm-lab.NhxSwN                                                                  tab agents  ctrl+p commands    • OpenCode 1.19.6
+
+## CLAUDE_JOB_DIR set, ONLY the watch-arm plugin reverted to base d4e8f307 (contrast)
+session.idle events seen: 2
+watcher beacon: present
+state/ files: .heartbeat-streak .home-input.json .home-summary-stage .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.7F61kZ .lock-monitor.hold.ZbkLun .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .prelude-progress .secondmate-liveness-tick .seen-memory-health .turnend-blocks.lock .turnend-blocks.lock.owner.GhAWmg .typesafe-health-next .wake-queue .wake-queue.seq .watch-arm-output.p41lzS .watch-arm-output.p41lzS.progress .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.vEGEmy .watcher-down home-summary.json lab-idle.log memory-readings.jsonl open-loops.json task1.meta terminal-outcomes 
+pane (tail):
+  ┃  check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+  ┃
+  ┃  watcher: FAILED - handling delivery confirmation was rejected (status=1 generation=6679.1796477258.AGlR9J watcherPid=48704)
+  ┃
+     ok
+     ▣  Build · fake · 1.3s
+  ┃
+  ┃
+  ┃
+  ┃  Build · fake lab                                                                                                                       ~/tmp/fm-lab.NhxSwN:main
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /Users/charlesabrooker/tmp/fm-lab.NhxSwN                                                                  tab agents  ctrl+p commands    • OpenCode 1.19.6
+
+## control: no markers, target code
+session.idle events seen: 3
+watcher beacon: present
+state/ files: .heartbeat-streak .home-input.json .home-summary-stage .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.tOH1h6 .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .secondmate-liveness-tick .seen-memory-health .typesafe-health-next .wake-queue .wake-queue.seq .watch-arm-output.UrKnSS .watch-arm-output.UrKnSS.progress .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.oQQu1t .watcher-down home-summary.json lab-idle.log memory-readings.jsonl open-loops.json task1.meta terminal-outcomes 
+pane (tail):
+  ┃  check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-lab.NhxSwN/state/.
+  ┃  memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its
+  ┃  baseline command in /Users/charlesabrooker/tmp/fm-lab.NhxSwN.
+  ┃
+     ok
+     ▣  Build · fake · 524ms
+  ┃
+  ┃
+  ┃
+  ┃  Build · fake lab                                                                                                                       ~/tmp/fm-lab.NhxSwN:main
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /Users/charlesabrooker/tmp/fm-lab.NhxSwN                                                                  tab agents  ctrl+p commands    • OpenCode 1.19.6

@@ -1,0 +1,14 @@
+== scenario copy: target
+-- environment seen by the real Claude Code hooks (marker names only)
+08:02:31 event=SessionStart CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/target
+08:02:33 event=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset FM_HOME=<lab>/target
+-- state/.lock (seeded stale pid 9999999): 9999999
+-- state/.lock-session: <absent>
+-- state/ contents:
+.lock task1.meta 
+-- wake queue:
+<absent>
+-- Stop-hook re-blocks delivered to the model:
+<none>
+-- claude logs a5919407
+────────────────────────────────────────────────────────────────────────────────────────── ❯   ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents  ✶ Simmering…  (running SessionStart hooks… 1/2 · 0s) ❯  · esc to interrupt   (running UserPromptSubmit hooks… 0/2 · 0s)  1   ✳  ⏺ OK  (running Stop hooks… 1/4 · 1s)  2  3  ✻ Crunched for 1s · done 8:02 AM  ❯    

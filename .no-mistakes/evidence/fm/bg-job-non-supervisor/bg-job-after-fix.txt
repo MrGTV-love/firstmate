@@ -1,0 +1,35 @@
+# AFTER FIX: real 'claude --bg' job, lab home with 9590ec6f1 bin/fm-hook-host-lib.sh
+## claude agents --json (this lab only)
+[
+  {
+    "pid": 22183,
+    "id": "67967395",
+    "cwd": "/Users/charlesabrooker/tmp/fm-lab.tfYEss",
+    "kind": "background",
+    "startedAt": 1796476505909,
+    "sessionId": "67967395-ae1c-41a4-9d72-c651c77f02c0",
+    "name": "Reply with exactly the word ok. Do not run any tools, now or later; if a hook sends feedback, just reply ok.",
+    "status": "idle",
+    "state": "done"
+  }
+]
+## env markers seen by the job's hooks
+--- SessionStart
+CLAUDE_JOB_DIR=/Users/charlesabrooker/.claude/jobs/67967395
+CLAUDE_BG_SESSION_CREDENTIAL=<unset>
+FM_SUPERVISOR=<unset> FM_NON_SUPERVISOR=<unset> FM_HOME=/Users/charlesabrooker/tmp/fm-lab.tfYEss
+--- Stop
+CLAUDE_JOB_DIR=/Users/charlesabrooker/.claude/jobs/67967395
+CLAUDE_BG_SESSION_CREDENTIAL=<unset>
+FM_SUPERVISOR=<unset> FM_NON_SUPERVISOR=<unset> FM_HOME=/Users/charlesabrooker/tmp/fm-lab.tfYEss
+## state/.lock: 9999999 (seeded stale owner: 9999999)
+## files in state/ (seeded: .lock .watcher-down task1.meta)
+.lock
+.watcher-down
+envprobe.log
+task1.meta
+## watch deliveries
+(none)
+## job transcript (user/hook-feedback and assistant text only)
+user : Reply with exactly the word ok. Do not run any tools, now or later; if a hook sends feedback, just reply ok.
+assistant : ok

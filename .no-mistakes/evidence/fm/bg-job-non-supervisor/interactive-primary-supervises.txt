@@ -1,0 +1,71 @@
+# Interactive Claude primary (no CLAUDE_JOB_DIR), target commit 9590ec6f1, lab home /Users/charlesabrooker/tmp/fm-lab.KBE7t6
+# Note: covers the Stop-hook path only. SessionStart stood down in this lab because the hook env set NO_MISTAKES_GATE to an empty string; SessionStart is shown in sessionstart-real-claude.txt.
+
+## env seen by Stop hook
+--- Stop
+CLAUDE_JOB_DIR=<unset>
+CLAUDE_BG_SESSION_CREDENTIAL=<unset>
+FM_SUPERVISOR=<unset> FM_NON_SUPERVISOR=<unset> FM_HOME=/Users/charlesabrooker/tmp/fm-lab.KBE7t6
+## state/.lock owner
+53251 claude --model haiku --setting-sources project,local
+## pane
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/tmp/fm-lab.KBE7t6
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/tmp/fm-lab.KBE7t6
+❯ Reply with exactly the word ok. Do not run any tools.
+⏺ ok
+✻ Cogitated for 4s · done 7:09 AM
+⏺ Stop hook feedback
+⏺ Bash(bin/fm-wake-drain.sh)
+  ⎿  Blocked by auto mode · /permissions to review · see https://code.claude.com/docs/s/claude-code-auto-mode
+     │ Auto mode: [Destructive or Unwanted Actions]
+  Read 1 file (ctrl+o to expand)
+⏺ Captain, I could not handle the watcher wake. The Stop hook asked me to run bin/fm-wake-drain.sh, and the auto-mode classifier denied that Bash call. I have not worked around the denial.
+  The wake: check: open-loop-ledger, with 1 overdue item. I read state/open-loops.json (a read-only step), and the item is:
+  - Subject: ledger degraded
+  - Owner: firstmate
+  - Next action: restore the unreadable sources and rerun the reconciler
+  - Evidence: "fleet snapshot: backlog is unavailable"
+  The ledger is incomplete ("complete": false) because the backlog source can't be read. I haven't checked why the backlog is unavailable.
+  What's still pending:
+  - The wake queue is still undrained, and its acknowledgement has not run. The wake stays durable and will be re-handled on the next attempt.
+  - The backlog problem needs diagnosing before the ledger can be reconciled.
+  What I need from you: either allow bin/fm-wake-drain.sh through the permission rules (for example, a Bash allow rule for that script), or run ! bin/fm-wake-drain.sh yourself in this session. After
+  that I can handle the wake, run the acknowledgement it prints, and look into the backlog source.
+✻ Baked for 10s · done 7:10 AM
+⏺ Stop hook feedback
+⏺ Captain, the Stop hook fired again with a new wake, check: rearm-resurface. I haven't handled it. The hook asks for bin/fm-wake-drain.sh first, and that is the same command the auto-mode classifier
+  denied a moment ago. Retrying it or running the script through another route would be working around that denial, so I haven't.
+  Pending:
+  - The earlier check: open-loop-ledger wake (overdue "ledger degraded" item, backlog unavailable) is still undrained and unacknowledged.
+  - The new check: rearm-resurface wake is also undrained. I don't know its details until the drain runs.
+  - Both stay durable, so nothing is lost. The Stop hook will likely keep blocking until the drain runs.
+  What I need from you: allow bin/fm-wake-drain.sh through a Bash permission rule, or run ! bin/fm-wake-drain.sh in this session. Once the drain has printed its output, I'll handle both wakes, run the
+  acknowledgement it prints, and look at the backlog source.
+✻ Sautéed for 4s · done 7:10 AM
+⏺ Stop hook feedback
+⏺ Captain, the Stop hook fired again with the same check: rearm-resurface wake. I haven't handled it, because the drain it asks for, bin/fm-wake-drain.sh, was denied by the auto-mode classifier and I
+  won't retry it or route around that denial.
+  Still pending:
+  - The check: open-loop-ledger wake (overdue "ledger degraded" item, backlog unavailable).
+  - The check: rearm-resurface wake.
+  Both are durable, so nothing is lost. The Stop hook will keep blocking each turn until the drain runs.
+  To clear it, either allow bin/fm-wake-drain.sh through a Bash permission rule, or run ! bin/fm-wake-drain.sh in this session. Once its output is printed, I'll handle both wakes, run the
+  acknowledgement it gives, and look at the backlog source.
+✻ Brewed for 3s · done 7:10 AM
+❯ 
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← 3 agents
+  Teach auto mode about your environment?
+  Auto mode works better when it knows your environment. Takes about a minute.
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+  Enter to confirm · Esc to cancel
+## watch deliveries
+30160	Sat Dec  5 07:09:59 2026     bash /Users/charlesabrooker/tmp/fm-lab.KBE7t6/bin/fm-watch.sh	check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+57033	Sat Dec  5 07:10:21 2026     bash /Users/charlesabrooker/tmp/fm-lab.KBE7t6/bin/fm-watch.sh	check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-lab.KBE7t6/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm-lab.KBE7t6.
+72895	Sat Dec  5 07:10:34 2026     bash /Users/charlesabrooker/tmp/fm-lab.KBE7t6/bin/fm-watch.sh	check: rearm-resurface
+91462	Sat Dec  5 07:10:48 2026     bash /Users/charlesabrooker/tmp/fm-lab.KBE7t6/bin/fm-watch.sh	check: rearm-resurface

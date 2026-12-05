@@ -1,0 +1,60 @@
+Real OpenCode 1.19.6 TUI (stub model endpoint) in disposable target-commit copies; oc-job has CLAUDE_JOB_DIR set, oc-plain does not. Lock held by the opencode process in both.
+== oc-job
+-- state/:
+.lock task1.meta 
+-- watch deliveries:
+<no watcher ever armed>
+-- terminal
+  ┃                                                                                                                     OK
+  ┃  Reply with the single word OK.
+  ┃                                                                                                                     Context
+                                                                                                                        11 tokens
+     OK                                                                                                                 0% used
+                                                                                                                        $0.00 spent
+     ▣  Build · Claude Haiku 4.5 (latest) · 3.5s
+                                                                                                                        LSP
+                                                                                                                        LSPs are disabled
+  ┃
+  ┃
+  ┃                                                                                                                     /Users/charlesabrooker/tmp/fm-bgjob.
+  ┃  Build · Claude Haiku 4.5 (latest) Anthropic                                                                        F7DbZt/oc-job:main
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   <lab>/oc-job                                11 (0%) · $0.00  ctrl+p commands    • OpenCode 1.19.6
+== oc-plain
+-- state/:
+.heartbeat-streak .home-input.json .home-summary-stage .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.3qoCHv .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .secondmate-liveness-tick .seen-memory-health .typesafe-health-next .wake-queue .wake-queue.seq .watch-arm-output.1fxkrm .watch-arm-output.1fxkrm.progress .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.TVQlfc .watcher-down github-accounting home-summary.json memory-readings.jsonl open-loops.json task1.meta terminal-outcomes 
+-- watch deliveries:
+20626	Sat Dec  5 08:10:19 2026     bash <lab>/oc-plain/bin/fm-watch.sh	check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+50319	Sat Dec  5 08:10:39 2026     bash <lab>/oc-plain/bin/fm-watch.sh	check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at <lab>/oc-plain/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in <lab>/oc-plain.
+57130	Sat Dec  5 08:10:44 2026     bash <lab>/oc-plain/bin/fm-watch.sh	check: rearm-resurface
+-- terminal
+  ┃                                                                                                                     OK
+  ┃  Reply with the single word OK.
+  ┃                                                                                                                     Context
+                                                                                                                        11 tokens
+     OK                                                                                                                 0% used
+                                                                                                                        $0.00 spent
+     ▣  Build · Claude Haiku 4.5 (latest) · 2.7s
+                                                                                                                        LSP
+  ┃                                                                                                                     LSPs are disabled
+  ┃  ⁣ FIRSTMATE_OP: v1 watcher: WATCHER FIRED - drain queued wakes with bin/fm-wake-drain.sh and handle the
+  ┃  reported wake. Watcher continuity is plugin-owned.
+  ┃
+  ┃  check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+  ┃
+     OK
+     ▣  Build · Claude Haiku 4.5 (latest) · 1.3s
+  ┃
+  ┃  ⁣ FIRSTMATE_OP: v1 watcher: WATCHER FIRED - drain queued wakes with bin/fm-wake-drain.sh and handle the
+  ┃  reported wake. Watcher continuity is plugin-owned.
+  ┃
+  ┃  check: rearm-resurface
+  ┃
+     OK
+     ▣  Build · Claude Haiku 4.5 (latest) · 1.2s
+  ┃
+  ┃
+  ┃                                                                                                                     /Users/charlesabrooker/tmp/fm-bgjob.
+  ┃  Build · Claude Haiku 4.5 (latest) Anthropic                                                                        F7DbZt/oc-plain:main
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   <lab>/oc-plain                              11 (0%) · $0.00  ctrl+p commands    • OpenCode 1.19.6

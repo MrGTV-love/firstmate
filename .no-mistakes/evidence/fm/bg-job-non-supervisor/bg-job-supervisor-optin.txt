@@ -1,0 +1,17 @@
+== scenario copy: optin
+-- environment seen by the real Claude Code hooks (marker names only)
+08:05:39 event=SessionStart CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=set FM_NON_SUPERVISOR=unset FM_HOME=<lab>/optin
+08:05:54 event=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=set FM_NON_SUPERVISOR=unset FM_HOME=<lab>/optin
+08:06:05 event=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=set FM_NON_SUPERVISOR=unset FM_HOME=<lab>/optin
+08:06:32 event=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=set FM_NON_SUPERVISOR=unset FM_HOME=<lab>/optin
+-- state/.lock (seeded stale pid 9999999): 87735
+-- state/.lock-session: 63bda669-2319-46b5-a4b4-3f9649e3ef9a
+-- state/ contents:
+.claude-autoarm-epoch .claude-autoarm-output.C5MT4S .guard-pass-checked .guard-watcher-stale-banner .heartbeat-streak .home-input.json .home-summary-stage .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.FHBUhh .lock-session .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .secondmate-liveness-tick .seen-memory-health .session-start-agents-baseline .session-start-complete .startup-network.report .startup-network.status .startup-network.timings .trace-context-effective .typesafe-health-next .wake-queue .wake-queue.seq .watch-arm-output.0EUuXH .watch-arm-output.0EUuXH.progress .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.dPndyz .watcher-down github-accounting guard-events.jsonl home-summary.json memory-readings.jsonl open-loops.json procevent task1.meta terminal-outcomes 
+-- wake queue:
+1796479554	1	check	startup-network	check: startup-network: deferred startup network checks finished (done); read them with <lab>/optin/bin/fm-startup-network.sh report
+1796479560	2	check	memory-health-uncalibrated	check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at <lab>/optin/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in <lab>/optin.
+1796479584	3	check	open-loop-ledger	check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+-- Stop-hook re-blocks delivered to the model:
+08:06:04 model re-invoked by Stop hook: check: rearm-resurface
+08:06:31 model re-invoked by Stop hook: check: open-loop-ledger
