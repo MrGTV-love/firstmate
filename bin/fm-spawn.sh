@@ -5200,7 +5200,8 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   if [ "$RELAUNCH" -eq 1 ]; then
     BASE_BRANCH=$(fm_meta_get "$RELAUNCH_META" base_branch)
     # A relaunch hands the worker the contract pinned at the fresh spawn; a
-    # task dispatched before contracts has no pin and gets no intent section.
+    # task dispatched before contracts has no pin, and its intent section
+    # retires the verification plan its brief still asks for.
     CONTRACT_PIN=$(fm_meta_get "$RELAUNCH_META" contract)
     CONTRACT_PATH=${CONTRACT_PIN%@*}
   elif [ "$BASE_BRANCH_SET" -eq 1 ]; then
@@ -5249,7 +5250,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
         printf '\n# Dispatch egress capabilities\nRecorded destination classes: %s.\nNative semantic find is available only with semantic-search authorization and existing project/helper eligibility; otherwise it is absent.\nNever write or enlarge the task grant from a worker.\n' "$TASK_EGRESS" &&
         { if [ "$FM_SLOT_ADOPTED" = 1 ]; then fm_slot_contract_adopted "$BRANCH"; elif [ "$FM_SLOT_PROVISIONED" = 1 ]; then fm_slot_contract "$BRANCH"; fi; } &&
         { [ -z "${1:-}" ] || cat "$1"; } &&
-        if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ] && [ -n "$CONTRACT_PATH" ]; then
+        if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
           fm_brief_intent_overlay "$CONTRACT_PATH" "$SOURCE_BRIEF" "$BASE_BRANCH"
         fi
     } >"$tmp" || {

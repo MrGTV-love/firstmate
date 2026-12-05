@@ -91,8 +91,9 @@
 # adopted acceptance contract, the file the brief's `contract=` line names,
 # passed as `--intent-file` (fm_nm_preflight_block, fm_nm_driving_block, and the
 # launch-time fm_brief_intent_overlay naming the exact path bin/fm-spawn.sh
-# pinned). Neither `## Firstmate spec` nor the worker's own tradeoffs reach it;
-# a changed ask needs an amended contract.
+# pinned, or, for a relaunched task that predates contracts, the captain's words
+# as `--intent` with no plan). Neither `## Firstmate spec` nor the worker's own
+# tradeoffs reach it; a changed ask needs an amended contract.
 # Author the `## Captain's intent` subsection body as the actual words, without
 # adding speaker labels or direct address: the heading supplies provenance and
 # the contract author reads it as the request. A legacy mixed Task instead
@@ -653,8 +654,21 @@ $(fm_brief_heading_body "$1" "# Task")" \
 # The launch-time intent section a no-mistakes ship receives: the exact
 # contract path bin/fm-spawn.sh accepted and pinned, passed as --intent-file,
 # then the preflight rendered against the base branch the spawn resolved.
+# An empty contract is a relaunch of a task dispatched before contracts: its
+# brief still tells the worker to build a verification plan whose builder is
+# gone, so the section keeps the captain's words as --intent and retires the
+# plan, leaving that brief's own preflight and start commands otherwise intact.
 fm_brief_intent_overlay() {  # <contract> <brief> [base-branch]
   printf '\n# Current no-mistakes intent contract\n'
+  if [ -z "$1" ]; then
+    # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
+    printf '%s\n' \
+      'This task was dispatched before acceptance contracts, so its task record pins no acceptance contract; this section supersedes every earlier brief instruction to build a verification plan or pass one to no-mistakes.' \
+      'The verification-plan builder those instructions name was removed: skip the plan build step, never pass `--verification-plan`, and drop it from every new-run command while keeping the rest of each command as written.' \
+      'Start every new no-mistakes run with only `--intent "<captain-intent>"`: the body of this brief'"'"'s `## Captain'"'"'s intent` subsection, or for a legacy brief only its words on lines marked `[captain] `, plus any later words the captain actually said, made self-sufficient as this brief already requires; omit it when reattaching to an existing run.' \
+      'If this brief has neither, stop and report that to firstmate instead of starting a run.' ''
+    return 0
+  fi
   printf 'This section supersedes every earlier brief instruction about what no-mistakes receives as its intent.\n'
   # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
   printf 'Start every new no-mistakes run with `--intent-file %s`: that file is this task'"'"'s adopted acceptance contract, pinned by sha256 in the task record when this task was dispatched.\n' "$1"
