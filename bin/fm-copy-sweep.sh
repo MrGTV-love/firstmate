@@ -254,8 +254,8 @@
 # what --apply decides. That rule can add Git objects to the object store; it moves
 # no ref and touches no worktree.
 # Only the landed proof in --apply mode fetches the default branch (as the
-# teardown rule does); report and check use the refs already present, which can
-# only hold a copy back, never release one.
+# teardown rule does), once per clone per run; report and check use the refs
+# already present, which can only hold a copy back, never release one.
 #
 # Sizes. One `nice -n 20 du -sk` runs at a time, never in parallel. Each size is
 # cached in state/copy-sweep.sizes by copy path and the copy's mtime and reused
@@ -706,15 +706,37 @@ CLASS=
 REASON=
 APPLY=0
 
+DEFAULT_CLONES=()
+DEFAULT_COMMITS=()
+DEFAULT_TREES=()
+DEFAULT_UNASKED=()
+
 # True when the copy's content is already in the default branch, by the one
-# merge-tree rule of bin/fm-task-copy-lib.sh. Only --apply fetches; the others
-# read the refs that are already here.
+# merge-tree rule of bin/fm-task-copy-lib.sh. Every copy is a registered
+# worktree of its clone and shares the clone's refs, so the default branch is
+# resolved once per clone per run, and every copy of that clone, rechecks
+# included, compares with that one commit. Only --apply fetches, once per clone;
+# the others read the refs that are already here.
 content_in_default() {  # <copy> <clone>
-  if [ "$APPLY" = 1 ]; then
-    fm_task_copy_content_in_default "$1" "$2"
-  else
-    fm_task_copy_content_in_default "$1" "$2" "" HEAD no-fetch
+  local i=0 fetch=no-fetch
+  while [ "$i" -lt "${#DEFAULT_CLONES[@]}" ] && [ "${DEFAULT_CLONES[i]}" != "$2" ]; do
+    i=$((i + 1))
+  done
+  if [ "$i" = "${#DEFAULT_CLONES[@]}" ]; then
+    [ "$APPLY" != 1 ] || fetch=
+    fm_task_copy_resolve_default "$2" "$2" "" "$fetch" || true
+    DEFAULT_CLONES[i]=$2
+    DEFAULT_COMMITS[i]=$FM_TASK_COPY_DEFAULT_COMMIT
+    DEFAULT_TREES[i]=$FM_TASK_COPY_DEFAULT_TREE
+    DEFAULT_UNASKED[i]=$FM_TASK_COPY_UNASKED
   fi
+  FM_TASK_COPY_DEFAULT_COMMIT=${DEFAULT_COMMITS[i]}
+  FM_TASK_COPY_DEFAULT_TREE=${DEFAULT_TREES[i]}
+  if [ -z "$FM_TASK_COPY_DEFAULT_COMMIT" ]; then
+    FM_TASK_COPY_UNASKED=${DEFAULT_UNASKED[i]}
+    return 1
+  fi
+  fm_task_copy_content_in_resolved "$1" HEAD
 }
 
 # Read the whole lock, not just its first line. The launcher pid is what counts;
