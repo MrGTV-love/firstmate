@@ -65,7 +65,14 @@ if fm_is_non_supervisor_session; then
   exit 1
 fi
 
-me=$(fm_session_lock_anchor_pid) || { echo "error: cannot locate harness process in ancestry" >&2; exit 1; }
+me=$(fm_session_lock_anchor_pid) || {
+  if fm_harness_ancestry_under_omp_worker; then
+    echo "error: cannot locate harness process in ancestry: this command runs under an omp daemon worker (a bash call with \`name\`), whose ancestry belongs to whichever omp started that shared worker; rerun it as an ordinary bash call without \`name\`" >&2
+  else
+    echo "error: cannot locate harness process in ancestry" >&2
+  fi
+  exit 1
+}
 probe=$(mktemp "$STATE/.lock-write.XXXXXX" 2>/dev/null) || {
   echo "error: cannot write session lock; operate read-only until resolved" >&2
   exit 1

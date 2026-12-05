@@ -90,6 +90,83 @@ test_spawn_refuses_unsupported_omp_before_launch() {
   pass "fm-spawn: unsupported omp refuses ships, scouts, and secondmates before launch"
 }
 
+# The bun global package install: `~/.bun/bin/omp` is a `#!/usr/bin/env bun`
+# script, so the process is named `bun` and only the argument right after bun
+# says omp. Shells named `bun` run script files laid out like that install.
+make_bun_shapes() {  # <dir> -> echoes <dir>
+  local dir=$1 script
+  mkdir -p "$dir/bin" "$dir/scripts/Agent Tools/bin"
+  ln -sf /bin/bash "$dir/bin/bun"
+  ln -sf /bin/bash "$dir/bin/claude"
+  for script in omp ompd comp prompt.sh "Agent Tools/bin/omp" "Agent Tools/bin/ompd"; do
+    # shellcheck disable=SC2016 # the body expands inside the script that runs it
+    printf '%s\n' 'printf "%s\n" "$$" > "$1"; shift; "$@"; :' > "$dir/scripts/$script"
+  done
+  printf '%s' "$dir"
+}
+
+# Runs <claude shell> -> <bun shell running a script> -> probe, and records what
+# the probe saw. The claude shell is the nearest other harness, so a shape that
+# is not omp resolves there instead of walking into the harness running this suite.
+run_bun_shape() {  # <dir> <name> <script>: the script path is $dir/scripts/<script>
+  local dir=$1 name=$2 script=$3 home
+  home="$dir/home-$name"
+  mkdir -p "$home/state"
+  git init -q "$home"
+  git -C "$home" commit -q --allow-empty -m init
+  : > "$home/AGENTS.md"
+  cat > "$dir/probe-$name.sh" <<SH
+printf '%s\n' "\$(env -u CLAUDECODE -u FM_OMP_HARNESS -u PI_CODING_AGENT -u CURSOR_AGENT -u CURSOR_INVOKED_AS \\
+  '$HARNESS')" > '$home/harness.out'
+env -u CLAUDE_PID -u CLAUDE_CODE_SESSION_ID FM_HOME='$home' '$ROOT/bin/fm-lock.sh' > '$home/lock.out' 2>&1
+printf '%s\n' "\$?" > '$home/lock.rc'
+SH
+  # shellcheck disable=SC2016 # the quoted body expands inside the claude shell
+  env -u CLAUDECODE -u FM_OMP_HARNESS -u PI_CODING_AGENT -u CURSOR_AGENT -u CURSOR_INVOKED_AS \
+    "$dir/bin/claude" -c 'printf "%s\n" "$$" > "$1"; shift; "$@"; :' _ "$home/claude.pid" \
+    "$dir/bin/bun" "$dir/scripts/$script" "$home/shape.pid" bash "$dir/probe-$name.sh"
+  printf '%s' "$home"
+}
+
+test_bun_package_omp_is_identified_and_owns_the_lock() {
+  local dir home shape
+  dir=$(make_bun_shapes "$TMP_ROOT/bun-shapes")
+  for shape in omp "Agent Tools/bin/omp"; do
+    home=$(run_bun_shape "$dir" "pos-${shape//[\/ ]/_}" "$shape")
+    [ "$(cat "$home/harness.out")" = omp ] || fail "bun running $shape must detect as omp, got '$(cat "$home/harness.out")'"
+    [ "$(cat "$home/lock.rc")" = 0 ] || fail "bun running $shape must let the session lock be acquired: $(cat "$home/lock.out")"
+    [ "$(sed -n 1p "$home/state/.lock")" = "$(cat "$home/shape.pid")" ] \
+      || fail "the lock for bun running $shape must name the bun-run omp process, got '$(sed -n 1p "$home/state/.lock")'"
+  done
+  for shape in ompd comp prompt.sh "Agent Tools/bin/ompd"; do
+    home=$(run_bun_shape "$dir" "neg-${shape//[\/ ]/_}" "$shape")
+    [ "$(cat "$home/harness.out")" = claude ] || fail "bun running $shape must not detect as omp, got '$(cat "$home/harness.out")'"
+    [ "$(sed -n 1p "$home/state/.lock")" = "$(cat "$home/claude.pid")" ] \
+      || fail "the lock for bun running $shape must not name the bun process"
+  done
+  pass "fm-harness and fm-lock: a bun-run omp script owns the session; ompd, comp, and other scripts do not"
+}
+
+test_bun_package_omp_identity_unit_shapes() {
+  fm_omp_process_matches bun 'bun /home/u/.bun/bin/omp' || fail "bun omp launcher must match"
+  fm_omp_process_matches /opt/homebrew/bin/bun '/opt/homebrew/bin/bun /x/omp --cwd /y' || fail "omp then arguments must match"
+  ! fm_omp_process_matches bun 'bun /x/ompd' || fail "ompd must not match"
+  ! fm_omp_process_matches bun 'bun /x/comp' || fail "comp must not match"
+  ! fm_omp_process_matches bun 'bun /x/script.js omp' || fail "a later omp argument must not match"
+  local spaced="$TMP_ROOT/spaced omp/bin"
+  mkdir -p "$spaced"
+  : > "$spaced/omp"
+  : > "$spaced/ompd"
+  fm_omp_process_matches bun "bun $spaced/omp" || fail "a script path with spaces must match"
+  fm_omp_process_matches bun "bun $spaced/omp --cwd /y" || fail "a spaced path then arguments must match"
+  ! fm_omp_process_matches bun "bun $spaced/ompd" || fail "a spaced ompd path must not match"
+  : > "$TMP_ROOT/other.js"
+  ! fm_omp_process_matches bun "bun $TMP_ROOT/other.js $spaced/omp" || fail "an existing script followed by a spaced omp argument must not match"
+  ! fm_omp_process_matches bun 'bun' || fail "bare bun must not match"
+  ! fm_omp_process_matches node 'node /x/omp' || fail "only bun may run the omp script"
+  pass "fm_omp_process_matches: the bun shape is anchored on the argument right after bun"
+}
+
 test_spawn_launch_line_and_worker_wiring() {
   local rec id=omp-launch-q1 out status launch state
   rec=$(make_spawn_case launch omp "$id")
@@ -743,6 +820,98 @@ test_spawn_model_validation_scoped_to_listed_providers() {
   pass "fm-spawn: omp model validation is scoped to providers the listing can prove"
 }
 
+# omp merges queued follow-ups into one user message_start joined by a blank
+# line. Replayed wakes consumed that way must each leave the handoff once per
+# occurrence; text without a wake's full content, or before_agent_start alone,
+# must leave it untouched.
+test_watch_extension_consumes_wakes_merged_into_one_message() {
+  local scenario repo home out status
+  for scenario in merged-string merged-part single partial identical-once identical-both duplicate-events before-agent-start-only no-match; do
+    repo="$TMP_ROOT/watch-merged-$scenario/repo"; home="$TMP_ROOT/watch-merged-$scenario/home"
+    install_omp_extension_fixture "$repo"
+    mkdir -p "$home/state"
+    cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" = --handling-delivered ] && exit 0
+printf 'watcher: started pid=%s (beacon 0s) recovery-generation=gen-1\n' "$$"
+sleep 30
+SH
+    chmod +x "$repo/bin/fm-watch-arm.sh"
+    out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$repo" FM_OMP_ARM_READY_TIMEOUT_MS=3000 SCENARIO="$scenario" \
+      EXT="$repo/.omp/extensions/fm-primary-omp-watch.ts" node --input-type=module 2>&1 <<'EOF'
+import { pathToFileURL } from "node:url";
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
+const dir = `${process.env.FM_HOME}/state/extensions/omp-primary-watch`;
+const handoff = `${dir}/session-replacement-actionable.json`;
+const all = (r) => r.map((x) => x.m).join("\n\n");
+const scenarios = {
+  "merged-string": { seed: ["a", "b", "c"], events: [["message_start_str", all]], left: [] },
+  "merged-part": { seed: ["a", "b", "c"], events: [["message_start", all]], left: [] },
+  single: { seed: ["a", "b", "c"], events: [["message_start", (r) => r[1].m]], left: ["a", "c"] },
+  partial: { seed: ["a", "b", "c"], events: [["message_start", (r) => `${r[2].m}\n\n${r[0].m}`]], left: ["b"] },
+  "identical-once": { seed: ["a", "a"], events: [["message_start", (r) => r[0].m]], left: ["a"] },
+  "identical-both": { seed: ["a", "a"], events: [["message_start", all]], left: [] },
+  "duplicate-events": { seed: ["a", "b"], events: [["message_start", all], ["message_start", all]], left: [] },
+  "before-agent-start-only": { seed: ["a", "b"], events: [["before_agent_start", all]], left: ["a", "b"] },
+  "no-match": {
+    seed: ["a", "b"],
+    events: [
+      ["message_start", () => "hi"],
+      ["message_start", (r) => r[0].m.slice(1)],
+      ["message_start", () => "supervision-host: outcome 1 for omp-merge-a"],
+      ["message_start", (r) => r[0].m.slice(0, -1)],
+    ],
+    left: ["a", "b"],
+  },
+};
+const scenario = scenarios[process.env.SCENARIO];
+const seeded = scenario.seed.map((id, i) => ({
+  version: 1,
+  token: `1-1-${i + 1}`,
+  message: `supervision-host: outcome 1 for omp-merge-${id}`,
+  predecessorArmPid: "",
+}));
+mkdirSync(dir, { recursive: true });
+writeFileSync(handoff, `${JSON.stringify({ version: 2, pending: seeded })}\n`);
+const handlers = new Map(); const sent = [];
+const pi = {
+  on(e, h) { handlers.set(e, h); },
+  registerCommand() {},
+  registerTool() {},
+  sendUserMessage(m, o) { sent.push({ m, o }); return undefined; },
+};
+const mod = await import(pathToFileURL(process.env.EXT).href);
+mod.default(pi);
+await handlers.get("session_start")({ type: "session_start" }, {});
+for (let i = 0; i < 60 && sent.length < seeded.length; i += 1) await new Promise((r) => setTimeout(r, 100));
+if (sent.length !== seeded.length) throw new Error(`expected ${seeded.length} replays, saw ${sent.length}: ${JSON.stringify(sent)}`);
+for (const [kind, build] of scenario.events) {
+  const text = build(sent);
+  if (kind === "before_agent_start") {
+    await handlers.get("before_agent_start")({ type: "before_agent_start", prompt: text }, {});
+  } else if (kind === "message_start_str") {
+    await handlers.get("message_start")({ type: "message_start", message: { role: "user", content: text } }, {});
+  } else {
+    await handlers.get("message_start")({ type: "message_start", message: { role: "user", content: [{ type: "text", text }] } }, {});
+  }
+}
+await handlers.get("session_shutdown")({}, {});
+if (sent.length !== seeded.length) throw new Error(`consumption must not send more follow-ups: ${JSON.stringify(sent.slice(seeded.length))}`);
+const left = existsSync(handoff)
+  ? JSON.parse(readFileSync(handoff, "utf8")).pending.map((p) => p.message.replace(/^.*omp-merge-/, ""))
+  : [];
+if (left.join(",") !== scenario.left.join(",")) throw new Error(`${process.env.SCENARIO}: handoff kept [${left}], expected [${scenario.left}]`);
+process.exit(0);
+EOF
+)
+    status=$?
+    expect_code 0 "$status" "omp watch extension merged wakes ($scenario): $out"
+    [ -z "$out" ] || fail "omp watch extension merged wakes test printed output ($scenario): $out"
+  done
+  pass ".omp watch extension: every wake omp merged into one message is consumed, and a message without a wake's full text consumes nothing"
+}
+
 test_spawn_refuses_unsupported_omp_before_launch
 test_spawn_fixed_family
 test_detection_anchored_name_and_marker_precedence
@@ -750,6 +919,8 @@ test_lock_identity_and_liveness_classification
 test_spawn_refuses_api_billed_routes
 test_spawn_raw_api_billing_admission
 test_spawn_api_billed_fallback_admission
+test_bun_package_omp_identity_unit_shapes
+test_bun_package_omp_is_identified_and_owns_the_lock
 test_spawn_launch_line_and_worker_wiring
 test_native_attempt_path_isolated_per_launch
 test_no_helpers_rejects_nonworker_launches
@@ -765,3 +936,4 @@ test_spawn_route_class_constrains_stand_ins
 test_spawn_ignores_stale_unrelated_rules
 test_spawn_exhausted_strongest_route_preserves_unlanded_work
 test_spawn_model_validation_scoped_to_listed_providers
+test_watch_extension_consumes_wakes_merged_into_one_message

@@ -324,6 +324,35 @@ fm_test_spawn_home() {
   fi
 }
 
+# fm_test_record_dispatch <home> <id> <status> [<harness> <model> <effort>]
+# Writes the task record bin/fm-dispatch-resolve.sh leaves in data/<id>/ (its
+# documented shape: task, status, and profile with null for an unset axis),
+# which fm-spawn.sh requires while config/crew-dispatch.json is active.
+fm_test_record_dispatch() {
+  local home=$1 id=$2 status=$3
+  mkdir -p "$home/data/$id"
+  jq -cn --arg id "$id" --arg status "$status" --arg h "${4:-}" --arg m "${5:-}" --arg e "${6:-}" '
+    def opt: if . == "" then null else . end;
+    {task: $id, status: $status,
+     profile: (if $status == "clear" then {harness: $h, model: ($m | opt), effort: ($e | opt)} else null end)}' \
+    > "$home/data/$id/dispatch-resolution.json"
+}
+
+# fm_test_record_dispatch_off <home>: record an off resolution for every brief
+# under <home>/data that has no record yet, so a spawn under an active
+# crew-dispatch.json takes the manual intake's explicit flags exactly as an
+# unconfigured resolver allows. fm_test_run_spawn calls it unless
+# FM_TEST_DISPATCH_RECORD_AUTO=0, which a test of the missing-record refusal sets.
+fm_test_record_dispatch_off() {
+  local home=$1 brief id
+  for brief in "$home"/data/*/brief.md; do
+    [ -f "$brief" ] || continue
+    id=${brief%/brief.md}
+    id=${id##*/}
+    [ -e "$home/data/$id/dispatch-resolution.json" ] || fm_test_record_dispatch "$home" "$id" off
+  done
+}
+
 # fm_test_spawn_brief <home> <id> [captain-intent]
 # A ship or scout brief with an adopted task contract (fm_test_contract) and a
 # PR size budget, so a fresh spawn gets past every brief check.
@@ -472,6 +501,9 @@ fm_test_run_spawn() {
   # A test that needs the set case opts in through FM_TEST_CLAUDE_CONFIG_DIR.
   local spawn_home=$home/user-home
   mkdir -p "$spawn_home"
+  if [ "${FM_TEST_DISPATCH_RECORD_AUTO:-1}" != 0 ] && [ -f "$home/config/crew-dispatch.json" ]; then
+    fm_test_record_dispatch_off "$home"
+  fi
   FM_ROOT_OVERRIDE='' FM_HOME="$home" HOME="$spawn_home" \
     CLAUDE_CONFIG_DIR="${FM_TEST_CLAUDE_CONFIG_DIR:-}" \
     FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
