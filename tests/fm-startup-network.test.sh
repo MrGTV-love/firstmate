@@ -813,6 +813,14 @@ test_a_bounded_run_still_publishes_the_timings_it_managed_to_record() {
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
+  # A locked run spends its bound on the inactive scan before the sweeps start.
+  # The real scan alone takes most of this case's 1s bound on a loaded host, so
+  # the fake sweep could be cut off before it recorded anything and the case
+  # would judge nothing. The scan is not what this case is about; a no-op one
+  # leaves the whole bound to the sweep that records its timing.
+  rm "$root/bin/fm-inactive-reconcile.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$root/bin/fm-inactive-reconcile.sh"
+  chmod +x "$root/bin/fm-inactive-reconcile.sh"
 
   FM_STARTUP_NETWORK_TIMEOUT=1 FM_SESSION_START_TIMEOUT=2 \
     FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=20 \
