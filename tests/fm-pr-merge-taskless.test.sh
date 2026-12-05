@@ -244,6 +244,36 @@ test_taskless_landing_refuses_a_pr_bound_to_a_task() {
   pass 'a PR bound to a task refuses a taskless landing under another id'
 }
 
+test_taskless_landing_refuses_an_unreadable_task_record() {
+  local case_dir main rc=0
+  case_dir=$(taskless_landing_case taskless-unreadable)
+  main="$case_dir/wt"
+  taskless_proof "$case_dir" "$(cat "$case_dir/github-head")"
+  fm_write_meta "$main/state/task-x2.meta" "worktree=$main" 'kind=ship' "pr=$TASKLESS_URL"
+  chmod 000 "$main/state/task-x2.meta"
+  run_taskless "$case_dir" || rc=$?
+  chmod 600 "$main/state/task-x2.meta"
+  expect_code 1 "$rc" "an unread record may bind the PR: $(cat "$case_dir/stderr")"
+  assert_grep 'task-x2.meta cannot be read' "$case_dir/stderr" \
+    "the refusal names the unreadable record: $(cat "$case_dir/stderr")"
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" 'nothing was handed to the forge'
+  pass 'an unreadable task record refuses a taskless landing'
+}
+
+test_taskless_unrecorded_outcome_exits_nonzero() {
+  local case_dir main rc=0
+  case_dir=$(taskless_landing_case taskless-unrecorded)
+  main="$case_dir/wt"
+  taskless_proof "$case_dir" "$(cat "$case_dir/github-head")"
+  mkdir "$main/state/.wake-queue"
+  run_taskless "$case_dir" || rc=$?
+  expect_code 1 "$rc" "a merged but unrecorded taskless landing is not a success: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 9 example/repo --squash
+  assert_grep 'could not record the outcome for supervision' "$case_dir/stderr" \
+    "the missing outcome is reported: $(cat "$case_dir/stderr")"
+  pass 'a taskless merge whose outcome cannot be recorded exits nonzero'
+}
+
 test_taskless_failed_command_records_a_confirmed_merge() {
   local case_dir main rc=0
   case_dir=$(taskless_landing_case taskless-failed-merged)
@@ -326,6 +356,8 @@ test_taskless_landing_keeps_every_proof_gate
 test_taskless_selection_refuses_as_today_elsewhere
 test_taskless_landing_refuses_an_asynchronous_merge
 test_taskless_landing_refuses_a_pr_bound_to_a_task
+test_taskless_landing_refuses_an_unreadable_task_record
+test_taskless_unrecorded_outcome_exits_nonzero
 test_taskless_failed_command_records_a_confirmed_merge
 test_taskless_landing_uses_code_root_objects_for_the_tested_tree
 test_taskless_landing_refuses_a_task_record_that_appears_while_waiting

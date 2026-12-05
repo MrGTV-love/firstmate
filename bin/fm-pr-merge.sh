@@ -51,9 +51,12 @@
 # other forge, home or repository refuses with the unchanged missing-metadata error.
 # A PR that a task record in this home binds as its pr= is that task's, never
 # taskless, and is refused by name.
+# A task record that cannot be read also refuses the taskless landing.
 # Tested-tree verification takes local objects from this code root.
 # A merge command that fails on a PR then read back merged records the outcome
 # and still exits with that failure.
+# A successful merge command whose outcome cannot be recorded exits nonzero,
+# because no merge poll would report it later.
 #
 # Every supported forge verifies recorded review evidence inside the away-record
 # hold immediately before its merge command. bin/fm-review-record.py's header owns
@@ -616,9 +619,16 @@ firstmate_landing_route() {
 
 refuse_taskless_bound_pr() {
   local meta bound owner
+  if [ -d "$STATE" ] && [ ! -r "$STATE" ]; then
+    printf 'error: task record directory %s cannot be read, so whether it binds %s is unknown; refusing the taskless landing\n' "$STATE" "$URL" >&2
+    exit 1
+  fi
   for meta in "$STATE"/*.meta; do
     [ -f "$meta" ] && [ ! -L "$meta" ] || continue
-    bound=$(grep '^pr=' "$meta" | tail -1 | cut -d= -f2- || true)
+    if ! bound=$(awk '/^pr=/ { value = substr($0, 4) } END { print value }' "$meta" 2>/dev/null); then
+      printf 'error: task record %s cannot be read, so whether it binds %s is unknown; refusing the taskless landing\n' "$meta" "$URL" >&2
+      exit 1
+    fi
     [ "$(fm_role_scope_norm "$bound")" = "$(fm_role_scope_norm "$URL")" ] || continue
     owner=${meta##*/}
     owner=${owner%.meta}
@@ -2554,7 +2564,7 @@ esac
 # outcome while its existing poll remains armed.
 report_merge_outcome
 # A taskless landing skips the task bookkeeping below: backlog close and prune.
-[ "$TASKLESS" = false ] || exit 0
+[ "$TASKLESS" = false ] || exit "$outcome_rc"
 
 # The merge is verified: close the backlog items its body's closes block names with
 # `Closes-backlog-item: <item-id>` lines, and a merge train's members' items too, but only when its
