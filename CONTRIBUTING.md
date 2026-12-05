@@ -109,6 +109,7 @@ The pipeline publishes that evidence itself, so never hand-commit `.no-mistakes/
 
 Exercise the changed behavior before committing; the `firstmate-coding-guidelines` skill owns whether a separate local lint is needed before the pipeline.
 The pipeline runs the local lint verdict, and CI checks the full canonical partitions.
+Before a new no-mistakes run, `bin/fm-prepush-check.sh` runs the local hooks in [`.pre-commit-config.yaml`](.pre-commit-config.yaml), so it needs `pre-commit`, either on `PATH` or through `uv run`.
 Optional quick lint checks name explicit changed script paths rather than repeating the full or dependency-selected lint:
 
 ```sh

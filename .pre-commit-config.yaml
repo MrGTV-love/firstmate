@@ -1,0 +1,56 @@
+# Local pre-push hooks run by bin/fm-prepush-check.sh before a no-mistakes run.
+# They repeat the branch-attributable "Test coverage guard" steps from
+# .github/workflows/ci.yml so a cap, ratchet, or registry miss fails here in
+# about two minutes instead of after a full CI round.
+# The shard-coverage proof (bin/fm-test-run.sh --check-coverage) stays CI-only:
+# it takes minutes and its failures come from hint drift on main, not from a branch.
+repos:
+  - repo: local
+    hooks:
+      - id: fm-committed-tree
+        name: nothing uncommitted beyond HEAD
+        entry: bash -c 'changes=$(git status --porcelain --untracked-files=normal) && [ -z "$changes" ] || { printf "%s\n" "$changes" "commit or remove these changes so the checks see only HEAD, then rerun" >&2; exit 1; }'
+        language: system
+        pass_filenames: false
+        always_run: true
+        fail_fast: true
+        stages: [pre-push]
+      - id: fm-base-incorporated
+        name: branch contains the current main tip
+        # CI judges the PR merge into the target branch tip, so the checks below
+        # are only equivalent on a HEAD that contains origin/main; an offline
+        # fetch failure falls back to the last fetch.
+        entry: bash -c 'git fetch -q origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null; git merge-base --is-ancestor refs/remotes/origin/main HEAD || { echo "HEAD does not contain origin/main; merge or rebase onto origin/main, then rerun" >&2; exit 1; }'
+        language: system
+        pass_filenames: false
+        always_run: true
+        fail_fast: true
+        stages: [pre-push]
+      - id: fm-test-size-guard
+        name: test file cap and ratchet
+        entry: bin/fm-test-size-guard.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: fm-guard-refcheck
+        name: guard wiring and retirement references
+        entry: bin/fm-guard-refcheck.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: fm-guard-lint-enforce
+        name: guard registry contract and ratchet
+        entry: bin/fm-guard-lint.sh --mode enforce --counts
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: fm-guard-lint-new-or-touched
+        name: guard ratchet against the current main tip
+        entry: bin/fm-guard-lint.sh --mode new-or-touched --base refs/remotes/origin/main
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
