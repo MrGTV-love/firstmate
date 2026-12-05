@@ -662,9 +662,9 @@ The pull guard suite proves that no extension hand-off evidence replaces the [sh
 - The home-gone and state-gone watcher exits.
 - The test reaper that stops a watcher armed for a temporary home.
 
-`tests/fm-watch-checkpoint.test.sh` covers usable-Perl selection, both `timeout` and `gtimeout` fallbacks for a broken Perl installation (without renaming the installed timeout executable), including a deadline that still runs the EXIT cleanup of a watcher that lost its INT trap, and monotonic stop limits for ordinary and delayed-start group-killed checkpoints.
+`tests/fm-watch-checkpoint.test.sh` covers usable-Perl selection, both `timeout` and `gtimeout` fallbacks for a broken Perl installation (without renaming the installed timeout executable), and monotonic stop limits for ordinary and delayed-start group-killed checkpoints.
 Its measured limit and calibration evidence are recorded beside the assertions rather than changing the production cleanup grace.
-`tests/fm-watch-checkpoint-stop.test.sh` drives the real checkpoint to cover lock release for stops during startup, lock acquisition, stale-lock recovery, a startup or poll lock alarm, and the cleanup handover, a recovery wake still owed after a stop before it or during a stale-lock reclaim, plus the follow-up TERM, the cleanup it starts finishing before KILL, and KILL waiting the whole cleanup grace after that TERM, with the bound sending nothing once it has reaped its watcher, and a real supervision host whose cleanup finishes despite a later stop signal and a live lock holder.
+`tests/fm-watch-checkpoint-stop.test.sh` drives the real checkpoint to cover lock release for stops during startup, lock acquisition, stale-lock recovery, a startup or poll lock alarm, and the cleanup handover, a recovery wake still owed after a stop before it or during a stale-lock reclaim, plus the follow-up TERM, the timeout fallback's single TERM, KILL coming kill-after seconds after the stop, the bound sending nothing once it has reaped its watcher, and a supervision host that gets no follow-up TERM.
 
 `tests/fm-watch-recovery-loop.test.sh` covers:
 

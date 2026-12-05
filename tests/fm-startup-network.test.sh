@@ -736,14 +736,14 @@ EOF
 
 # A run that hit the bound is exactly the run worth attributing, so whatever the
 # killed sweeps managed to record must survive rather than being discarded with
-# them. A wall-clock bound would race the sweep to its record, and on a loaded
-# host the bound wins before the sweep has recorded anything. So the bound here
-# expires on an event instead: a stand-in timeout, first on the stage's PATH,
-# holds the sweep in a group of its own (fm_test_hold in tests/lib.sh) and, once
-# the sweep has recorded, stops it as an expiring GNU timeout does: TERM to that
-# group, KILL after the -k grace, exit 124. The stand-in waits for that record
-# by outcome, so a sweep that stalls before it fails the wait, is stopped the
-# same way, and fails the test instead of hanging it.
+# them. A short wall-clock bound would race the sweep to its record, and on a
+# loaded host the bound wins before the sweep has recorded anything. So the bound
+# here expires on an event: a stand-in timeout, first on the stage's PATH, runs
+# the sweep in a group of its own and, once the sweep has recorded, stops it
+# exactly as an expiring GNU timeout does (TERM to that group, exit 124). It still
+# enforces the stage's deadline, a long one here, so a sweep that wedges before
+# recording ends the run. It signals the group only while the sweep is its
+# unreaped child, so the group cannot have been reused.
 test_a_bounded_run_still_publishes_the_timings_it_managed_to_record() {
   local rec home root log report_out
   rec=$(new_world timings-partial)
@@ -751,35 +751,48 @@ test_a_bounded_run_still_publishes_the_timings_it_managed_to_record() {
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
-  cat > "$root/bin/timeout" <<'SH'
-#!/usr/bin/env bash
-grace=1
-if [ "$1" = -k ]; then
-  grace=${2%s}
-  shift 2
-fi
-case "$grace" in ''|*[!0-9]*) grace=1 ;; esac
-shift
-FM_TEST_HOLD_GRACE=$grace fm_test_hold "$FM_FAKE_TIMING_RECORDED.sweep" "$@" || exit 125
-fm_test_wait_until --while-alive "$FM_TEST_HOLD_PID" -- test -e "$FM_FAKE_TIMING_RECORDED"
-fm_test_hold_stop "$FM_FAKE_TIMING_RECORDED.sweep" && exit 124
-exit "$FM_TEST_HOLD_STATUS"
-SH
+  cat > "$root/bin/timeout" <<'PL'
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use POSIX qw(:sys_wait_h);
+my $kill_after = $ARGV[0] eq "-k" ? (splice @ARGV, 0, 2)[1] : 1;
+my $deadline = time + shift @ARGV;
+my $child = fork // die "fork failed\n";
+if (!$child) {
+  setpgrp(0, 0);
+  exec { $ARGV[0] } @ARGV or die "exec failed: $!\n";
+}
+setpgrp($child, $child);
+while (waitpid($child, WNOHANG) != $child) {
+  if (-e $ENV{FM_FAKE_TIMING_RECORDED} || time >= $deadline) {
+    kill "TERM", -$child;
+    my $kill_at = time + $kill_after;
+    until (waitpid($child, WNOHANG) == $child) {
+      if (time >= $kill_at) {
+        kill "KILL", -$child;
+        waitpid $child, 0;
+        last;
+      }
+      select undef, undef, undef, 0.05;
+    }
+    exit 124;
+  }
+  select undef, undef, undef, 0.05;
+}
+exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+PL
   chmod +x "$root/bin/timeout"
 
-  (
-    export ROOT FM_TEST_TMPDIR
-    export -f fm_test_wait_until fm_test_hold fm_test_hold_signal fm_test_hold_stop
-    FM_STARTUP_NETWORK_TIMEOUT=1 FM_SESSION_START_TIMEOUT=2 FM_FAKE_TIMING_RECORDED="$home/timing-recorded" \
-      FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=20 \
-      FM_FAKE_TIMING_PHASE=secondmate-liveness FM_FAKE_TIMING_DETAIL='mate-a@host-one' \
-      run_stage "$home" "$root" run --locked 1
-  )
+  FM_STARTUP_NETWORK_TIMEOUT=60 FM_SESSION_START_TIMEOUT=2 FM_FAKE_TIMING_RECORDED="$home/timing-recorded" \
+    FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=20 \
+    FM_FAKE_TIMING_PHASE=secondmate-liveness FM_FAKE_TIMING_DETAIL='mate-a@host-one' \
+    run_stage "$home" "$root" run --locked 1
 
   [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = timeout ] \
     || fail "the bounded run did not record itself as timed out"
   report_out=$(run_stage "$home" "$root" report)
-  assert_contains "$report_out" "hit the 1s bound" "the bound stopped being reported"
+  assert_contains "$report_out" "hit the 60s bound" "the bound stopped being reported"
   assert_contains "$report_out" "secondmate-liveness mate-a@host-one" \
     "a timed-out run discarded the partial timings its sweeps had already recorded"
   pass "fm-startup-network: a timed-out run still publishes the partial timings it recorded"

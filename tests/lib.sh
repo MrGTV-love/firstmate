@@ -604,129 +604,19 @@ is_live_non_zombie() {
   return 0
 }
 
-# --- held fixtures -----------------------------------------------------------
-#
-# A test that signals a fixture by a stored id can hit a stranger: once the
-# fixture exits and is reaped, its pid and group id can be reused, and no
-# identity check made before the signal closes that window. A held fixture runs
-# under a Perl holder that forks it into a process group of its own and is the
-# only process that signals it. The holder signals only while waitpid shows the
-# fixture still unreaped, so its pid and group id still name it; it records the
-# exit status, then exits with it. The holder also stops the fixture when the
-# shell that started it is gone, so a killed test leaves no fixture running.
-# A stop is TERM to the fixture's group, then KILL to it once
-# FM_TEST_HOLD_GRACE seconds (default 10) pass without its exit.
-#
-# fm_test_hold <dir> <command...>     start; sets FM_TEST_HOLD_PID to the holder
-#   (a job of the calling shell), and <dir>/pid names the fixture once it runs.
-# fm_test_hold_signal <dir> <signal> [group]   0 once sent, 1 if it had exited.
-# fm_test_hold_stop <dir>      stop and reap; 0 if it was still running, 1 if it
-#   had exited first; FM_TEST_HOLD_STATUS is its exit status either way.
-# fm_test_hold_wait <dir> [fm_test_wait_until options...]   wait, by outcome,
-#   for its own exit; 1 if that wait fails, else FM_TEST_HOLD_STATUS is set.
-# Call fm_test_hold_stop and fm_test_hold_wait from the shell that called
-# fm_test_hold, whose job the holder is.
-# shellcheck disable=SC2034 # FM_TEST_HOLD_PID and FM_TEST_HOLD_STATUS are read by callers.
-fm_test_hold() {  # <dir> <command...>
-  local dir=$1
-  shift
-  mkdir -p "$dir" || return 1
-  rm -f "$dir/pid" "$dir/status" "$dir/request" "$dir/ack" || return 1
-  perl -MPOSIX=:sys_wait_h -e '
-    my ($dir, $grace) = splice @ARGV, 0, 2;
-    my $owner = getppid();
-    my $quit = 0;
-    $SIG{$_} = sub { $quit = 1 } for qw(TERM HUP);
-    my $child = fork;
-    die "fm_test_hold: fork failed: $!\n" unless defined $child;
-    if (!$child) {
-      $SIG{$_} = "DEFAULT" for qw(TERM HUP);
-      setpgrp(0, 0);
-      exec { $ARGV[0] } @ARGV;
-      die "fm_test_hold: cannot run $ARGV[0]: $!\n";
-    }
-    setpgrp($child, $child);
-    sub put {
-      my ($name, $text) = @_;
-      open my $f, ">", "$dir/$name.tmp" or die "fm_test_hold: $dir/$name: $!\n";
-      print $f "$text\n";
-      close $f;
-      rename "$dir/$name.tmp", "$dir/$name" or die "fm_test_hold: $dir/$name: $!\n";
-    }
-    sub done {
-      my $status = shift;
-      put("status", $status);
-      exit(($status & 127) ? 128 + ($status & 127) : $status >> 8);
-    }
-    # True while the fixture is unreaped; once it has exited, reap it and exit.
-    sub live {
-      my $waited = waitpid $child, WNOHANG;
-      return 1 if $waited == 0;
-      done($?);
-    }
-    sub stop {
-      kill "TERM", -$child if live();
-      my $until = time + $grace;
-      while (time < $until) {
-        live();
-        select undef, undef, undef, 0.05;
-      }
-      kill "KILL", -$child if live();
-      waitpid $child, 0;
-      done($?);
-    }
-    put("pid", $child);
-    while (1) {
-      live();
-      stop() if $quit || getppid() != $owner;
-      if (open my $request, "<", "$dir/request") {
-        my $line = <$request> // "";
-        close $request;
-        unlink "$dir/request";
-        my ($signal, $scope) = split " ", $line;
-        if (live()) {
-          if ($signal eq "stop") {
-            put("ack", "sent");
-            stop();
-          }
-          kill $signal, (($scope // "") eq "group" ? -$child : $child);
-          put("ack", "sent");
-        }
-      }
-      select undef, undef, undef, 0.05;
-    }
-  ' "$dir" "${FM_TEST_HOLD_GRACE:-10}" "$@" &
-  FM_TEST_HOLD_PID=$!
-  printf '%s\n' "$FM_TEST_HOLD_PID" > "$dir/holder" || return 1
-  fm_test_wait_until --while-alive "$FM_TEST_HOLD_PID" -- test -s "$dir/pid"
-}
-
-fm_test_hold_signal() {  # <dir> <signal|stop> [group]
-  local dir=$1 holder
-  holder=$(cat "$dir/holder" 2>/dev/null) || return 1
-  rm -f "$dir/ack" || return 1
-  printf '%s %s\n' "$2" "${3:-}" > "$dir/request.tmp" && mv -f "$dir/request.tmp" "$dir/request" || return 1
-  fm_test_wait_until --while-alive "$holder" -- test -e "$dir/ack"
-}
-
-# shellcheck disable=SC2034 # FM_TEST_HOLD_STATUS is read by callers.
-fm_test_hold_wait() {  # <dir> [fm_test_wait_until options...]
-  local dir=$1 holder
-  shift
-  holder=$(cat "$dir/holder" 2>/dev/null) || return 1
-  fm_test_wait_until --while-alive "$holder" "$@" -- test -e "$dir/status" || return 1
-  FM_TEST_HOLD_STATUS=0
-  wait "$holder" || FM_TEST_HOLD_STATUS=$?
-}
-
-# shellcheck disable=SC2034 # FM_TEST_HOLD_STATUS is read by callers.
-fm_test_hold_stop() {  # <dir>
-  local dir=$1 holder sent=0
-  holder=$(cat "$dir/holder" 2>/dev/null) || return 1
-  fm_test_hold_signal "$dir" stop || sent=1
-  FM_TEST_HOLD_STATUS=0
-  wait "$holder" || FM_TEST_HOLD_STATUS=$?
-  return "$sent"
+# fm_test_signal_job <signal> <pid>: signal a background job of this shell, by
+# the pid `$!` gave, only while bash still lists that job as running. Bash
+# signals a job only through its own job table, skips any of the job's
+# processes it has already reaped, and holds SIGCHLD while it signals, so an
+# exited job's pid is never signalled after the system has reused it. Returns 1,
+# signalling nothing, once the job has exited or is no job of this shell; a job
+# that exits after that check is skipped. Call it from the shell that started
+# the job.
+fm_test_signal_job() {
+  local spec
+  spec=$(jobs -l | awk -v pid="$2" '$2 == pid && $3 == "Running" { gsub(/[^0-9]/, "", $1); print $1; exit }')
+  [ -n "$spec" ] || return 1
+  kill "-$1" "%$spec" 2>/dev/null
 }
 
 fm_test_reap_processes() {

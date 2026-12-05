@@ -399,49 +399,6 @@ SH
   pass "signal cleanup finishes under set -e and reports a reap failure"
 }
 
-# fm_test_hold: a held fixture exits with its own status, its holder refuses a
-# signal once it has reaped it, a stop escalates to KILL for a fixture group that
-# ignores TERM, and a starter that dies without cleanup still gets its fixture
-# stopped.
-# shellcheck disable=SC2016 # the fixtures' scripts expand in their own shells
-test_held_fixture_is_signalled_only_while_unreaped_and_stops_with_its_starter() {
-  local dir starter holder
-  dir=$(fm_test_tmproot fm-test-hold)
-  fm_test_hold "$dir/exits" sh -c 'exit 3' || fail "the exiting fixture did not start"
-  fm_test_hold_wait "$dir/exits" || fail "the exiting fixture's holder did not finish"
-  assert_equals 3 "$FM_TEST_HOLD_STATUS" "a held fixture's exit status was lost"
-  ! fm_test_hold_signal "$dir/exits" TERM 2>/dev/null || fail "a holder signalled a fixture it had already reaped"
-
-  FM_TEST_HOLD_GRACE=1 fm_test_hold "$dir/stubborn" bash -c '
-    trap "" TERM
-    sh -c "trap \"\" TERM; echo \$\$ > \"\$1\"; while :; do sleep 1; done" _ "$1" &
-    while :; do sleep 1; done
-  ' _ "$dir/stubborn-child" || fail "the TERM-ignoring fixture did not start"
-  fm_test_wait_until --while-alive "$FM_TEST_HOLD_PID" -- test -s "$dir/stubborn-child" \
-    || fail "the TERM-ignoring fixture never started its group member"
-  fm_test_hold_stop "$dir/stubborn" || fail "a stop reported a running fixture as already exited"
-  assert_equals 137 "$FM_TEST_HOLD_STATUS" "a TERM-ignoring fixture was not ended by KILL"
-  fm_test_wait_until --progress-file "$dir/stubborn-child" -- sh -c '! kill -0 "$1" 2>/dev/null' _ "$(cat "$dir/stubborn-child")" \
-    || fail "a stop left a member of the fixture's group running"
-
-  bash -c '
-    . "$1"
-    FM_TEST_HOLD_GRACE=1 fm_test_hold "$2" bash -c "trap \"\" TERM; while :; do sleep 1; done" || exit 1
-    echo "$FM_TEST_HOLD_PID" > "$3"
-    while :; do sleep 1; done
-  ' _ "$LIB" "$dir/orphaned" "$dir/orphaned-holder" &
-  starter=$!
-  fm_test_wait_until --while-alive "$starter" -- test -s "$dir/orphaned-holder" || fail "the starter never held its fixture"
-  holder=$(cat "$dir/orphaned-holder")
-  # The starter loops until killed, so its id still names it here.
-  kill -KILL "$starter"
-  wait "$starter" 2>/dev/null || true
-  fm_test_wait_until --while-alive "$holder" -- test -e "$dir/orphaned/status" \
-    || fail "a holder whose starter died left its fixture running"
-  assert_equals 9 "$(cat "$dir/orphaned/status")" "a starter's death did not end its TERM-ignoring fixture by KILL"
-  pass "fm_test_hold signals a fixture only while unreaped, escalates its stop, and stops it with its starter"
-}
-
 fm_test_only
 
 test_fixture_root_gone_after_normal_exit
@@ -456,4 +413,3 @@ test_reap_signals_only_the_pid_when_group_read_fails
 test_reap_reports_live_stub_with_unknown_group_after_the_loop
 test_cleanup_finishes_under_errexit_after_stub_exit_race
 test_cleanup_finishes_under_errexit_when_reap_reports_failure
-test_held_fixture_is_signalled_only_while_unreaped_and_stops_with_its_starter
