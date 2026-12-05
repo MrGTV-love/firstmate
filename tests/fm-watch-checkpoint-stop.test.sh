@@ -287,9 +287,11 @@ held_after_announcing() {  # <home>
 # lock through the real recovery transition. No clock races the fixture: once
 # it is ready the test expires the bound's deadline itself with the SIGALRM the
 # deadline would deliver, and the grace before KILL is far longer than the
-# release takes.
+# release takes. A second watcher whose cleanup never finishes stamps the
+# follow-up TERM inside its handler; its death by KILL must come no sooner than
+# the configured grace after that TERM. Load can only lengthen that interval.
 test_checkpoint_follows_an_unanswered_interrupt_with_terminate() {
-  local home checkpoint_pid watcher bound status
+  local home checkpoint_pid watcher bound status died grace=6
   home=$(make_home lost-interrupt)
   mkdir -p "$home/root/bin"
   cp "$CHECKPOINT" "$home/root/bin/fm-watch-checkpoint.sh"
@@ -336,7 +338,43 @@ SH
   assert_path_gone "$home/state/.watch.lock" "KILL cut short the cleanup the follow-up TERM started"
   assert_contains "$(cat "$home/state/.watcher-down" 2>/dev/null)" "pending:downtime:" \
     "KILL cut short the cleanup the follow-up TERM started before it published downtime"
-  pass "a checkpoint follows an unanswered interrupt with TERM and leaves the cleanup it starts its grace"
+
+  cat > "$home/root/bin/fm-watch.sh" <<'SH'
+#!/usr/bin/env bash
+fm_test_record_process "$FM_HOME/held.pid" || exit 1
+exec perl -MTime::HiRes=time -e '
+  my $stamp = "$ENV{FM_HOME}/term-at";
+  $SIG{INT} = sub {};
+  $SIG{TERM} = sub {
+    open my $f, ">", "$stamp.tmp" or die "stamp: $!\n";
+    printf $f "%.6f\n", time;
+    close $f;
+    rename "$stamp.tmp", $stamp;
+  };
+  select undef, undef, undef, 0.1 while 1;
+' "$0"
+SH
+  FM_HOME="$home" FM_WATCHER_CLEANUP_LOCK_BOUND=$grace \
+    "$home/root/bin/fm-watch-checkpoint.sh" --seconds 3600 >"$home/out.txt" 2>"$home/err.txt" &
+  checkpoint_pid=$!
+  fm_test_wait_until --while-alive "$checkpoint_pid" -- test -s "$home/held.pid" \
+    || fail "the held fixture watcher did not start: $(cat "$home/out.txt" "$home/err.txt")"
+  fm_test_process_alive "$home/held.pid" fm-watch.sh || fail "the held fixture watcher is not running"
+  watcher=$FM_TEST_PROCESS_PID
+  bound=$(fm_test_process_read ppid "$watcher") || fail "could not read the held watcher's bound"
+  bound=${bound//[[:space:]]/}
+  assert_contains "$(fm_test_process_read args "$bound")" perl "the held watcher's parent is not the Perl bound"
+  kill -ALRM "$bound" || fail "could not expire the held watcher's deadline"
+  fm_test_wait_until --while-alive "$watcher" -- test -s "$home/term-at" \
+    || fail "the held watcher died before the follow-up TERM reached it"
+  await_gone "$watcher" || fail "KILL never ended a watcher whose cleanup never finished"
+  died=$(perl -MTime::HiRes=time -e 'printf "%.6f\n", time')
+  perl -e 'exit($ARGV[1] - $ARGV[0] >= $ARGV[2] ? 0 : 1)' "$(cat "$home/term-at")" "$died" "$grace" \
+    || fail "KILL came $(perl -e 'printf "%.3f", $ARGV[1] - $ARGV[0]' "$(cat "$home/term-at")" "$died")s after the follow-up TERM, inside the ${grace}s cleanup grace"
+  status=0
+  wait "$checkpoint_pid" || status=$?
+  expect_code 124 "$status" "checkpoint exit after KILL ended a held cleanup: $(cat "$home/out.txt" "$home/err.txt")"
+  pass "a checkpoint follows an unanswered interrupt with TERM and leaves the cleanup it starts its whole grace"
 }
 
 # An INT that reaches the checkpoint's bound is forwarded to the real host, and
