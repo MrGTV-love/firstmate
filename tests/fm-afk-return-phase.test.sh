@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# tests/fm-afk-return-phase.test.sh - the return brief's sections read from
+# the task's phase (bin/fm-crew-state.sh --phase) rather than from status
+# verbs, driven through the real bin/fm-afk-return.sh in a runner copy from
+# tests/fm-afk-return-helpers.sh.
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+TMP_ROOT=$(fm_test_tmproot fm-afk-return-phase)
+# shellcheck source=tests/fm-afk-return-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-afk-return-helpers.sh"
+
+# The failed section lists tasks whose phase waits on firstmate for their own
+# declared failure: a failed task whose backlog row is already Done is closed
+# work, not something the away session could not fix.
+test_return_brief_lists_only_open_failed_work() {
+  local dir out
+  dir="$TMP_ROOT/brief-failed-phase"
+  install_runner "$dir"
+  contract_in "$dir" enter --words 'merge the fix when green' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
+  (cd "$dir/home" && tasks-axi add closed-fail 'Closed failure' --file data/backlog.md >/dev/null \
+    && tasks-axi "done" closed-fail --file data/backlog.md >/dev/null \
+    && tasks-axi add open-fail 'Open failure' --file data/backlog.md >/dev/null \
+    && tasks-axi start open-fail --file data/backlog.md >/dev/null) \
+    || fail "could not seed the backlog rows"
+  printf 'window=synthetic:fm-closed-fail\nbackend=tmux\nkind=ship\n' > "$dir/home/state/closed-fail.meta"
+  printf 'failed: the build never linked\n' > "$dir/home/state/closed-fail.status"
+  printf 'window=synthetic:fm-open-fail\nbackend=tmux\nkind=ship\n' > "$dir/home/state/open-fail.meta"
+  printf 'failed: the reproduction never compiled\n' > "$dir/home/state/open-fail.status"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  out=$(run_return "$dir" begin 2>&1) || true
+  assert_contains "$out" '  - open-fail: failed: the reproduction never compiled' "the open failed task was not listed"
+  assert_not_contains "$out" 'closed-fail' "a failed task whose row is Done was listed as could-not-fix"
+  pass "the return brief lists failed work by its phase, leaving closed work out"
+}
+
+test_return_brief_lists_only_open_failed_work

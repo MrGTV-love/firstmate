@@ -57,74 +57,8 @@ pin_markdown_backend() {  # <addressing-root>
   printf '%s\n' 'backend = "markdown"' > "$1/.tasks.toml"
 }
 
-# A home with a real backlog, a real project clone with an origin, a pooled
-# worktree, and stubs for every tool the spawn path shells out to.
-make_home() {  # <name> [task-id...]
-  local name=$1 case_dir home fakebin id
-  shift
-  case_dir="$TMP_ROOT/$name"
-  home="$case_dir/home"
-  fakebin=$(fm_fakebin "$case_dir")
-  mkdir -p "$home/state" "$home/config" "$home/data" "$home/projects"
-  touch "$home/state/.last-watcher-beat"
-  printf '%s\n' claude > "$home/config/crew-harness"
-  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' \
-    > "$home/data/backlog.md"
-  # Pin the adapter per case: without it fm_tasks_axi_backend would fall through
-  # to the developer's ambient tasks-axi config and silently exercise a
-  # different transition path.
-  cat > "$home/.tasks.toml" <<'EOF'
-backend = "markdown"
-
-[markdown]
-path = "data/backlog.md"
-EOF
-  for id in "$@"; do
-    mkdir -p "$home/data/$id"
-    cat > "$home/data/$id/brief.md" <<EOF
-# Task
-## Captain's intent
-Exercise backlog dispatch for $id.
-
-## Firstmate spec
-Verify the atomic backlog transition.
-
-# Definition of done
-Delivery contract: mode=no-mistakes
-EOF
-  done
-
-  cat > "$fakebin/tmux" <<'SH'
-#!/usr/bin/env bash
-case "$*" in *"#{pane_current_path}"*) printf '%s\n' "${FM_FAKE_PANE_PATH:-}"; exit 0 ;; esac
-case "${1:-}" in display-message) printf 'firstmate\n'; exit 0 ;; esac
-exit 0
-SH
-  chmod +x "$fakebin/tmux"
-  fm_fake_exit0 "$fakebin" treehouse gh gh-axi no-mistakes
-
-  fm_git_init_commit "$case_dir/project"
-  fm_git_add_origin "$case_dir/project" "$case_dir/project.origin.git"
-  git -C "$case_dir/project" worktree add --quiet -b pooled "$case_dir/wt"
-
-  printf '%s\n' "$case_dir"
-}
-
-home_of() { printf '%s/home\n' "$1"; }
-backlog_of() { printf '%s/home/data/backlog.md\n' "$1"; }
-
-add_item() {  # <case-dir> <id> [kind]
-  tasks-axi add "$2" "item for $2" --kind "${3:-ship}" --file "$(backlog_of "$1")" >/dev/null
-}
-
-start_item() {  # <case-dir> <id>
-  tasks-axi start "$2" --file "$(backlog_of "$1")" >/dev/null
-}
-
-row_state() {  # <case-dir> <id>
-  tasks-axi show "$2" --file "$(backlog_of "$1")" 2>/dev/null |
-    sed -n 's/^  state: *//p' | head -1
-}
+# shellcheck source=tests/fm-backlog-atomicity-helpers.sh
+. "$ROOT/tests/fm-backlog-atomicity-helpers.sh"
 
 configure_env_backend_tasks_axi() {  # <case-dir>
   local case_dir=$1
@@ -584,40 +518,6 @@ SH
   chmod +x "$case_dir/fakebin/mv"
 }
 
-write_task_meta() {  # <case-dir> <id> <kind> <mode> [extra-line...]
-  local case_dir=$1 id=$2 kind=$3 mode=$4
-  shift 4
-  fm_write_meta "$(home_of "$case_dir")/state/$id.meta" \
-    "window=firstmate:fm-$id" \
-    "endpoint_task_id=$id" \
-    "worktree=$case_dir/wt" \
-    "project=$case_dir/project" \
-    "harness=claude" \
-    "kind=$kind" \
-    "mode=$mode" \
-    "yolo=off" \
-    "$@"
-}
-
-run_spawn() {  # <case-dir> <args...>
-  local case_dir=$1
-  shift
-  # A claude spawn pre-registers workspace trust in the launching user's own
-  # store (bin/fm-claude-trust.sh), so it runs against a throwaway HOME;
-  # without it this suite would write the developer's real ~/.claude.json.
-  mkdir -p "$case_dir/user-home"
-  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$(home_of "$case_dir")" HOME="$case_dir/user-home" \
-    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$case_dir/wt" TMUX="fake,1,0" \
-    CLAUDE_CONFIG_DIR='' \
-    PATH="$case_dir/fakebin:$PATH" \
-    "$SPAWN" "$@" 2>&1
-}
-
-run_ship_spawn() {  # <case-dir> <id>
-  local case_dir=$1 id=$2
-  run_spawn "$case_dir" "$id" "$case_dir/project" --mode no-mistakes --yolo off
-}
-
 run_teardown() {  # <case-dir> <id> [args...]
   local case_dir=$1
   shift
@@ -1043,83 +943,6 @@ SH
   [ "$(row_state "$case_dir" "$id")" = in_flight ] \
     || fail "held In-flight refusal changed the backlog state"
   pass "dispatch refuses held In-flight rows before relaunch"
-}
-
-# A fresh dispatch asks the task's derived phase (bin/fm-crew-state.sh --phase)
-# instead of accepting any unheld In-flight row: a row whose task record still
-# exists names work already assigned, so a plain spawn must not replace that
-# record even when its endpoint is gone; recovery is --relaunch. An In-flight
-# row with no record left is still an assigned task waiting to dispatch.
-test_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record() {
-  local case_dir id out rc=0 meta
-  id=atomic-dispatch-recorded-b17
-  case_dir=$(make_home dispatch-recorded "$id")
-  add_item "$case_dir" "$id"
-  start_item "$case_dir" "$id"
-  meta="$(home_of "$case_dir")/state/$id.meta"
-  write_task_meta "$case_dir" "$id" ship no-mistakes \
-    "spawn_gen=earlier-gen" "pr=https://github.com/o/r/pull/41"
-  printf '%s\n' "done: PR https://github.com/o/r/pull/41 checks green" \
-    > "$(home_of "$case_dir")/state/$id.status"
-
-  out=$(run_ship_spawn "$case_dir" "$id") || rc=$?
-  [ "$rc" -ne 0 ] || fail "spawn replaced a live task record over an In-flight row"$'\n'"$out"
-  assert_contains "$out" "phase: grading" \
-    "the refusal did not name the task's derived phase"
-  assert_contains "$out" "already has a task record" \
-    "the refusal did not say the task already has a record"
-  assert_contains "$out" "bin/fm-spawn.sh $id --relaunch" \
-    "the refusal did not name the --relaunch remedy"
-  assert_grep "pr=https://github.com/o/r/pull/41" "$meta" \
-    "the refused spawn rewrote the existing task record"
-  assert_grep "spawn_gen=earlier-gen" "$meta" \
-    "the refused spawn replaced the existing incarnation"
-  [ "$(row_state "$case_dir" "$id")" = in_flight ] \
-    || fail "the refused spawn changed the backlog state"
-  pass "dispatch refuses a fresh spawn over an existing task record"
-}
-
-# The away-posture supervision branch dispatches only Queued work, and it is
-# admitted by the same phase check as the attended path: a Queued row whose
-# task record still exists names assigned work, so the branch must not replace
-# it either, both at the early relocation check and after the task-set lock.
-test_away_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record() {
-  local case_dir id home out rc=0 meta
-  id=atomic-away-recorded-b17
-  case_dir=$(make_home away-recorded "$id")
-  home=$(home_of "$case_dir")
-  add_item "$case_dir" "$id"
-  meta="$home/state/$id.meta"
-  write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
-  printf '%s\n' "working: halfway through the change" > "$home/state/$id.status"
-  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-afk-contract.sh" \
-    enter --words 'dispatch the queued work' >/dev/null 2>&1 \
-    || fail "could not record the away posture"
-
-  out=$(FM_SUPERVISION_ACTOR=branch run_ship_spawn "$case_dir" "$id") || rc=$?
-  [ "$rc" -ne 0 ] || fail "the away-posture branch replaced a task record over a Queued row"$'\n'"$out"
-  assert_contains "$out" "already has a task record" \
-    "the away refusal did not say the task already has a record"
-  assert_contains "$out" "bin/fm-spawn.sh $id --relaunch" \
-    "the away refusal did not name the --relaunch remedy"
-  assert_grep "spawn_gen=earlier-gen" "$meta" \
-    "the refused away spawn replaced the existing incarnation"
-  [ "$(row_state "$case_dir" "$id")" = queued ] \
-    || fail "the refused away spawn changed the backlog state"
-  pass "the away-posture branch refuses a fresh spawn over an existing task record"
-}
-
-test_dispatch_admits_an_in_flight_row_with_no_task_record() {
-  local case_dir id out
-  id=atomic-dispatch-orphan-row-b17
-  case_dir=$(make_home dispatch-orphan-row "$id")
-  add_item "$case_dir" "$id"
-  start_item "$case_dir" "$id"
-  out=$(run_ship_spawn "$case_dir" "$id") || fail "spawn refused an In-flight row with no record: $out"
-  assert_present "$(home_of "$case_dir")/state/$id.meta" "spawn published no record"
-  [ "$(row_state "$case_dir" "$id")" = in_flight ] \
-    || fail "spawn left its backlog item $(row_state "$case_dir" "$id")"
-  pass "dispatch admits an In-flight row whose task record is gone"
 }
 
 test_dispatch_reads_the_row_from_the_backlog_root() {
@@ -3758,9 +3581,6 @@ test_dispatch_refuses_a_pending_authoritative_close
 test_dispatch_refuses_a_held_row_before_creating_resources
 test_dispatch_refuses_a_blocked_row_before_creating_resources
 test_dispatch_refuses_a_held_in_flight_row_before_relaunch
-test_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record
-test_dispatch_admits_an_in_flight_row_with_no_task_record
-test_away_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record
 test_dispatch_reads_the_row_from_the_backlog_root
 test_recovery_uses_the_parent_of_a_trailing_slash_data_record
 test_completion_targets_a_nested_relative_data_directory

@@ -4,6 +4,7 @@ fm-check-unregister.test.sh
 fm-guard-readiness-merge.test.sh
 fm-guard-readiness-review.test.sh
 fm-guard-readiness.test.sh
+fm-idle-session-reap-phase.test.sh
 fm-idle-session-reap.test.sh
 fm-open-loops-batch.test.sh
 fm-open-loops-calibrated.test.sh

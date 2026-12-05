@@ -18,73 +18,8 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-afk-return-tests)
-
-install_runner() {  # <case-dir>
-  local dir=$1
-  mkdir -p "$dir/bin" "$dir/home/state" "$dir/home/data" "$dir/home/config"
-  cp "$ROOT/bin/fm-afk-return.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-wake-lib.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-lock-lib.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-path-lib.sh" "$ROOT/bin/fm-secondmate-parent-lib.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-classify-lib.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-status-record-lib.sh" "$ROOT/bin/fm-status-cap-lib.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-status-decision-lib.sh" "$ROOT/bin/fm-status-event-lib.sh" \
-    "$ROOT/bin/fm-status-wake-lib.sh" "$ROOT/bin/fm-status-io-lib.sh" "$ROOT/bin/fm-file-identity-lib.sh" "$ROOT/bin/fm-utc-lib.sh" "$dir/bin/"
-  # fm-timeout-lib.sh: the shared hard bound fm-classify-lib.sh sources for the
-  # wedge detector's bounded worktree write probe.
-  cp "$ROOT/bin/fm-timeout-lib.sh" "$dir/bin/"
-  # The return brief's durable sources: the posture-record owner, the outcome
-  # store owner, and the backlog reader with its tasks-axi probe.
-  cp "$ROOT/bin/fm-afk-contract.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-branch-outcome.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-tasks-axi-lib.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-hold-reason-lib.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-backlog-transition-lib.sh" "$dir/bin/"
-  # The merge-notification marker reader behind the brief's landed section.
-  cp "$ROOT/bin/fm-pr-lib.sh" "$dir/bin/"
-  # The phase owner behind the failed section, with every library it reaches.
-  # Copied from the full tree minus the supervision-host engine, whose absence
-  # this runner relies on, and never over a file copied or stubbed here.
-  cp -R -n "$ROOT/bin/." "$dir/bin/"
-  rm -f "$dir/bin/fm-supervision-engine-lib.sh"
-  fm_test_tasks_toml "$dir/home/.tasks.toml"
-  printf '## In flight\n\n## Queued\n\n## Done\n' > "$dir/home/data/backlog.md"
-  # The fake stop mirrors the real one's ordering: the away flag goes, then the
-  # posture record is archived through its owner.
-  cat > "$dir/bin/fm-afk-launch.sh" <<'SH'
-#!/usr/bin/env bash
-[ "${1:-}" = stop ] || exit 2
-printf 'stop\n' >> "$FM_HOME/stop.log"
-rm -f "$FM_HOME/state/.afk"
-if [ -e "$FM_HOME/state/.fail-terminal-stop-once" ]; then
-  rm -f "$FM_HOME/state/.fail-terminal-stop-once"
-  exit 1
-fi
-rm -f "$FM_HOME/state/.afk-daemon-terminal"
-"$(dirname "$0")/fm-afk-contract.sh" archive >/dev/null
-SH
-  cat > "$dir/bin/fm-wake-drain.sh" <<'SH'
-#!/usr/bin/env bash
-file="$FM_HOME/state/.fake-drain"
-if [ "${1:-}" = --ack-through ]; then
-  [ "${3:-}" = --recovery-generation ] && [ "${4:-}" = fixture-generation ] || exit 2
-  printf '%s\n' "$2" >> "$FM_HOME/state/.fake-drain-acks"
-  : > "$file"
-  exit 0
-fi
-if [ -s "$file" ]; then
-  cat "$file"
-  sequence=$(awk -F '\t' '$2 ~ /^[0-9]+$/ && $2 > max { max=$2 } END { print max + 0 }' "$file")
-  printf 'WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through %s --recovery-generation fixture-generation\n' "$sequence" >&2
-fi
-SH
-  chmod +x "$dir/bin/"*.sh
-}
-
-run_return() {  # <case-dir> <mode>
-  local dir=$1 mode=$2
-  FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" "$dir/bin/fm-afk-return.sh" "$mode" 2>&1
-}
+# shellcheck source=tests/fm-afk-return-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-afk-return-helpers.sh"
 
 ack_return() {  # <case-dir> <return-output>
   local dir=$1 output=$2 sequence generation
@@ -369,12 +304,6 @@ test_check_retries_recorded_terminal_teardown() {
 # the mandate, then what waits on the captain, then what could not be fixed;
 # the blocker gate shrinks to what the away session could not fix.
 
-contract_in() {  # <case-dir> <args...>
-  local dir=$1
-  shift
-  FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" "$dir/bin/fm-afk-contract.sh" "$@"
-}
-
 outcome_in() {  # <case-dir> <args...>
   local dir=$1
   shift
@@ -655,31 +584,6 @@ test_return_brief_lists_landed_work_awaiting_cleanup() {
   assert_not_contains "$out" 'example/child/pull/7' "a secondmate's recorded PR surfaced in the brief"
   assert_contains "$out" 'catch-up clear' "landed work must not hold the gate"
   pass "the return brief lists landed work whose worker is still up, from the durable merge marker only, without gating on it and never offering a secondmate for teardown"
-}
-
-# The failed section lists tasks whose phase waits on firstmate for their own
-# declared failure: a failed task whose backlog row is already Done is closed
-# work, not something the away session could not fix.
-test_return_brief_lists_only_open_failed_work() {
-  local dir out
-  dir="$TMP_ROOT/brief-failed-phase"
-  install_runner "$dir"
-  contract_in "$dir" enter --words 'merge the fix when green' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
-  (cd "$dir/home" && tasks-axi add closed-fail 'Closed failure' --file data/backlog.md >/dev/null \
-    && tasks-axi "done" closed-fail --file data/backlog.md >/dev/null \
-    && tasks-axi add open-fail 'Open failure' --file data/backlog.md >/dev/null \
-    && tasks-axi start open-fail --file data/backlog.md >/dev/null) \
-    || fail "could not seed the backlog rows"
-  printf 'window=synthetic:fm-closed-fail\nbackend=tmux\nkind=ship\n' > "$dir/home/state/closed-fail.meta"
-  printf 'failed: the build never linked\n' > "$dir/home/state/closed-fail.status"
-  printf 'window=synthetic:fm-open-fail\nbackend=tmux\nkind=ship\n' > "$dir/home/state/open-fail.meta"
-  printf 'failed: the reproduction never compiled\n' > "$dir/home/state/open-fail.status"
-  touch "$dir/home/state/.last-watcher-beat"
-  : > "$dir/home/state/.fake-drain"
-  out=$(run_return "$dir" begin 2>&1) || true
-  assert_contains "$out" '  - open-fail: failed: the reproduction never compiled' "the open failed task was not listed"
-  assert_not_contains "$out" 'closed-fail' "a failed task whose row is Done was listed as could-not-fix"
-  pass "the return brief lists failed work by its phase, leaving closed work out"
 }
 
 test_return_brief_keeps_refresh_history() {
@@ -1397,7 +1301,6 @@ test_unreadable_superseded_archive_keeps_return_gated
 test_missing_final_archive_keeps_retained_contract_gated
 test_return_brief_composes_from_record_store_and_held_set
 test_return_brief_lists_landed_work_awaiting_cleanup
-test_return_brief_lists_only_open_failed_work
 test_return_brief_points_at_the_drain_on_a_host_home_only
 test_return_brief_all_silent_window_does_not_point_at_drain
 test_return_keeps_catchup_gated_when_the_drain_cannot_record_outcomes

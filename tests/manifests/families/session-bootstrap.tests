@@ -1,5 +1,6 @@
 # Test scripts belonging to the session-bootstrap family (one basename per line).
 # Add new tests for this family here instead of editing bin/fm-test-run.sh.
+fm-backlog-atomicity-phase.test.sh
 fm-backlog-atomicity.test.sh
 fm-bootstrap-network-parallel.test.sh
 fm-bootstrap.test.sh
