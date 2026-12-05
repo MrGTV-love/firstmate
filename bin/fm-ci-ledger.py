@@ -182,7 +182,10 @@ class Job:
 
     @classmethod
     def parse(cls, raw):
-        step = next((s["name"] for s in raw.get("steps") or [] if s.get("conclusion") in FAILED), "")
+        steps = raw.get("steps") or []
+        # A runner lost mid-step leaves that step without a conclusion.
+        step = next((s["name"] for s in steps if s.get("conclusion") in FAILED), "") or next(
+            (s["name"] for s in steps if s.get("conclusion") in (None, "cancelled")), "")
         return cls(raw["id"], raw["name"], raw.get("conclusion") or "", ts(raw.get("created_at")),
                    ts(raw.get("started_at")), ts(raw.get("completed_at")), step)
 

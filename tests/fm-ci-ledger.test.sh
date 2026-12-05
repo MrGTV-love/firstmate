@@ -162,10 +162,12 @@ def run(rid, event, sha, attempt, status, conclusion, day, hour=10, pr=None, sta
             'pull_requests': [{'number': pr}] if pr else []}
 
 
-def job(jid, name, conclusion, day, created, started, completed, hour=10, failed_step=None):
+def job(jid, name, conclusion, day, created, started, completed, hour=10, failed_step=None, lost_step=None):
     steps = [{'number': 1, 'name': 'Set up job', 'conclusion': 'success'}]
     if failed_step:
         steps.append({'number': 2, 'name': failed_step, 'conclusion': 'failure'})
+    if lost_step:
+        steps += [{'number': 2, 'name': lost_step, 'conclusion': None}, {'number': 3, 'name': 'Upload', 'conclusion': None}]
     return {'id': jid, 'name': name, 'status': 'completed', 'conclusion': conclusion,
             'created_at': at(day, created, hour), 'started_at': at(day, started, hour),
             'completed_at': at(day, completed, hour), 'steps': steps}
@@ -255,7 +257,9 @@ jobs(104, 1, [
     job(1042, 'Behavior portable serial 1', 'cancelled', 3, 30, 40, 100, hour=9),
 ])
 jobs(899, 1, [job(8991, 'Behavior portable serial 2', 'success', 0, 0, 30, 500, hour=9)])
-jobs(900, 1, [job(9001, 'Behavior portable serial 2', 'failure', 2, 0, 30, 700, hour=12, failed_step='Run behavior tests')])
+jobs(900, 1, [job(9001, 'Behavior portable serial 2', 'failure', 2, 0, 30, 700, hour=12, failed_step='Run behavior tests'),
+              job(9002, 'Behavior portable serial 9', 'failure', 2, 0, 30, 3300, hour=12, lost_step='Run serial shard 9')])
+route(f'{R}/actions/runs/900/artifacts', {'total_count': 0, 'artifacts': []})
 log(9001, ['##[group]Run set -eu', 'bin/fm-test-run.sh --lane "$FM_SERIAL_LANE" \\', '  --json x', '##[endgroup]',
            'FM_TEST_END 2026-11-22T12:05:00Z tests/beta.test.sh exit=1 duration_ms=1 gate_skip=false',
            'FM_TEST_END 2026-11-22T12:05:00Z tests/delta.test.sh exit=2 duration_ms=1 gate_skip=false'])
@@ -353,7 +357,9 @@ assert ('103', '1', 'Behavior portable serial 6', 'tests/other.test.sh') not in 
 lint = failures[('103', '1', 'Lint 1', 'Run lint partition')]
 assert (lint['kind'], lint['source'], lint['rerun_passed']) == ('job', 'steps', 'yes'), lint
 assert not any(key[0] == '104' for key in failures), 'a cancelled job is not a failure'
-print('PASS 404 log: each attempt reads its own timing artifact; a job with neither keeps its failed step')
+lost = failures[('900', '1', 'Behavior portable serial 9', 'Run serial shard 9')]
+assert (lost['kind'], lost['source']) == ('job', 'steps'), lost
+print('PASS 404 log: each attempt reads its own timing artifact; a job with neither keeps its failed or unfinished step')
 
 main = failures[('900', '1', 'Behavior portable serial 2', 'tests/delta.test.sh')]
 assert (main['event'], main['jobs']) == ('push', '1'), main
