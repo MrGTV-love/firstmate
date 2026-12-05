@@ -89,8 +89,12 @@ trap 'rm -f "$OUT" "$ERR"' EXIT
 # be lost (watcher_stop_signals in bin/fm-watch.sh), and the leader ignores that
 # TERM once its INT was honoured. KILL follows kill-after seconds after the last
 # stop signal the bound sends, so a cleanup the follow-up TERM starts gets the
-# whole grace. The timeout/gtimeout fallback bounds only by deadline and
-# kill-after and does not track the calling shell.
+# whole grace. The command's pid names it only until the bound reaps it, after
+# which the id can be reused, and a pending ALRM can run its handler after the
+# reap; so the bound signals the command, or its group, only while waitpid shows
+# the command still unreaped, which also keeps its group id reserved. The
+# timeout/gtimeout fallback bounds only by deadline and kill-after and does not
+# track the calling shell.
 run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...>
   perl -e '
     use POSIX qw(:sys_wait_h);
@@ -99,13 +103,34 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...
     my $signal = shift;
     my $kill_after = shift;
     my ($pid, $pending, $stopping, $timed_out, $follow_up) = (0, "", 0, 0, 0);
+    my ($reaped, $status) = (0, 0);
+    # _exit, because a handler can finish inside a frame that localizes $?,
+    # whose restoration would replace the status an exit sets.
     sub finish {
-      exit($timed_out ? 124 : (($? & 127) ? 128 + ($? & 127) : $? >> 8));
+      POSIX::_exit($timed_out ? 124 : (($status & 127) ? 128 + ($status & 127) : $status >> 8));
+    }
+    # Poll the command (<flags> WNOHANG) or wait for it (0), recording its status
+    # if this reaps it. Returns what waitpid did: 0 while the command is still
+    # unreaped, and -1, without waiting, once it has been reaped.
+    sub reap {
+      my $flags = shift;
+      return -1 if $reaped;
+      my $waited = waitpid($pid, $flags);
+      ($reaped, $status) = (1, $?) if $waited == $pid;
+      return $waited;
+    }
+    # Signal the command or its group only while it is still unreaped, never a
+    # reaped or reused id. The check can itself reap a command that has just
+    # exited, so it goes through reap, which keeps that status.
+    sub signal_command {
+      my ($sig, $target) = @_;
+      local $?;
+      kill $sig, $target if reap(WNOHANG) == 0;
     }
     sub stop {
       my $sig = shift;
       return $pending ||= $sig unless $pid;
-      kill $sig, -$pid;
+      signal_command($sig, -$pid);
       return if $stopping++;
       $follow_up = $sig eq "INT";
       alarm($follow_up ? 1 : $kill_after);
@@ -114,16 +139,19 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...
       $SIG{$sig} = sub { stop($sig) } unless ($SIG{$sig} // "") eq "IGNORE";
     }
     $SIG{ALRM} = sub {
+      local $?;
       if ($follow_up) {
         $follow_up = 0;
-        kill "TERM", $pid;
+        signal_command("TERM", $pid);
         alarm($kill_after);
         return;
       }
       if ($stopping) {
-        kill "KILL", -$pid;
-        waitpid $pid, 0;
-        finish();
+        signal_command("KILL", -$pid);
+        reap(0);
+        # A reap the main loop has made but not yet recorded is its to finish.
+        finish() if $reaped;
+        return;
       }
       $timed_out = 1;
       stop($signal);
@@ -145,8 +173,8 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...
     stop($pending) if $pending;
     alarm $seconds unless $stopping;
     while (1) {
-      my $waited = waitpid $pid, WNOHANG;
-      if ($waited == $pid) {
+      reap(WNOHANG);
+      if ($reaped) {
         alarm 0;
         finish();
       }
