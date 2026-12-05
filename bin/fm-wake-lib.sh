@@ -1621,6 +1621,13 @@ fm_lock_acquire_wait_max() {  # <lockdir> <max-seconds>
   fm_lock_acquire_wait "$1" "$2"
 }
 
+# The wait bound, in seconds, that a caller which must finish in bounded time,
+# such as the supervision host's EXIT cleanup, hands a lock-taking command as
+# FM_LOCK_WAIT_BOUND; empty, an unbounded wait, unless a positive integer.
+fm_lock_wait_bound() {
+  case "${FM_LOCK_WAIT_BOUND:-}" in ''|0*|*[!0-9]*) ;; *) printf '%s\n' "$FM_LOCK_WAIT_BOUND" ;; esac
+}
+
 # Acquire in the timed helper process, then transfer the lock record to the
 # waiting caller before exiting. The lock's ordinary stale-owner recovery makes
 # every interruption safe: before transfer the helper is the owner; after
