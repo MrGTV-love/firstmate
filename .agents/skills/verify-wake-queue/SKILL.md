@@ -35,7 +35,7 @@ Never reintroduce a write or read path that can make the counter go backwards.
 
 | Model action | Code | Commit last confirmed |
 | --- | --- | --- |
-| `AppendBegin`, `AppendFinish`, `AppendCrash` | `bin/fm-wake-lib.sh` `_fm_wake_append_row_locked`, the counter read, queued-seq floor, temp-file write and `mv`, and row append (`:2891-2923`) | `e0a5924ee` plus the later queued-seq floor change |
+| `AppendBegin`, `AppendFinish`, `AppendCrash` | `bin/fm-wake-lib.sh` `_fm_wake_append_row_locked`, the counter read, queued-seq floor, temp-file write and `mv`, and row append (`:2923-2953`) | `e0a5924ee` plus the later queued-seq floor change |
 | `PowerLoss` | no code: the counter and queue writes are unsynced | `e0a5924ee` plus the later queued-seq floor change |
 | `Drain` | `bin/fm-wake-drain.sh` `main_claim_candidate_locked` (`:217`) with no cutoff, the actor view and print (`:1300-1333`), `ACK_THROUGH` (`:1326`) | `e0a5924ee` |
 | `AckFix` | `bin/fm-wake-drain.sh` first ack lock hold: `PRESENTED_MAX`, claim candidate with cutoff, `ACK_ROWS_TMP`, claim commit (`:1058-1092`) | `e0a5924ee` |
