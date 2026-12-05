@@ -105,28 +105,69 @@ PL
   PERL5LIB="$home/perl-lib" "$fallback_bin/perl" -e 'exit 0' \
     || fail "the unusable-module fixture broke Perl itself"
   timeout_path=$(type -P timeout || type -P gtimeout) || fail "no non-Perl timeout installed"
-  for tool in bash dirname mktemp rm grep cat; do
+  for tool in bash dirname mktemp rm grep cat sleep; do
     tool_path=$(type -P "$tool") || fail "could not locate $tool for the unusable-Perl fixture"
     ln -s "$tool_path" "$fallback_bin/$tool"
   done
-  cat > "$home/root/bin/fm-watch.sh" <<'SH'
+  # The second fixture loses its INT trap, as bash can (watcher_stop_signals in
+  # bin/fm-watch.sh): the tool's deadline must still start its EXIT cleanup.
+  cat > "$home/wake-watcher.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'signal: unusable-perl.status\n'
 SH
-  chmod +x "$home/root/bin/fm-watch-checkpoint.sh" "$home/root/bin/fm-watch.sh"
+  cat > "$home/lost-interrupt-watcher.sh" <<'SH'
+#!/usr/bin/env bash
+trap ':' INT
+trap 'printf "cleaned\n" > "$FM_HOME/cleanup-ran"' EXIT
+fm_test_record_process "$FM_HOME/watcher.pid" || exit 1
+while :; do sleep 0.1; done
+SH
+  chmod +x "$home/root/bin/fm-watch-checkpoint.sh" "$home/wake-watcher.sh" "$home/lost-interrupt-watcher.sh"
   for tool in timeout gtimeout; do
     # Preserve the installed tool's argv[0]; multicall coreutils reject aliases.
     printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$timeout_path" > "$fallback_bin/$tool"
     chmod +x "$fallback_bin/$tool"
+    cp "$home/wake-watcher.sh" "$home/root/bin/fm-watch.sh"
     status=0
     PATH="$fallback_bin" PERL5LIB="$home/perl-lib" FM_HOME="$home" "$home/root/bin/fm-watch-checkpoint.sh" --seconds 5 \
       >"$home/out.txt" 2>"$home/err.txt" || status=$?
     expect_code 0 "$status" "unusable Perl with $tool fallback: $(cat "$home/err.txt")"
     assert_contains "$(cat "$home/out.txt")" 'signal: unusable-perl.status' \
       "unusable Perl prevented the watcher from running via $tool"
+    cp "$home/lost-interrupt-watcher.sh" "$home/root/bin/fm-watch.sh"
+    rm -f "$home/watcher.pid" "$home/cleanup-ran"
+    stop_via_non_perl_timeout "$home" "$fallback_bin"
+    expect_code 124 "$STATUS" "a $tool deadline after a lost interrupt: $(cat "$home/err.txt")"
+    [ -e "$home/cleanup-ran" ] || fail "the $tool deadline killed a watcher that lost its INT trap without its EXIT cleanup"
     rm "$fallback_bin/$tool"
   done
-  pass "an unusable Perl falls back to timeout or gtimeout and still runs the watcher"
+  pass "an unusable Perl falls back to timeout or gtimeout, still runs the watcher, and stops it with its cleanup"
+}
+
+# Runs the fallback checkpoint and, once its watcher is ready, expires the
+# tool's deadline with the SIGALRM its own timer delivers, so no clock races the
+# watcher's start; the deadline itself is far longer than any start.
+stop_via_non_perl_timeout() {  # <home> <fallback-bin>; sets STATUS
+  local home=$1 checkpoint_pid watcher bound
+  PATH="$2" PERL5LIB="$home/perl-lib" FM_HOME="$home" "$home/root/bin/fm-watch-checkpoint.sh" --seconds 3600 \
+    >"$home/out.txt" 2>"$home/err.txt" &
+  checkpoint_pid=$!
+  fm_test_wait_until --while-alive "$checkpoint_pid" -- test -s "$home/watcher.pid" \
+    || fail "the fallback watcher did not start: $(cat "$home/out.txt" "$home/err.txt")"
+  fm_test_process_alive "$home/watcher.pid" fm-watch.sh || fail "the fallback watcher is not running"
+  watcher=$FM_TEST_PROCESS_PID
+  bound=$(fm_test_process_read ppid "$watcher") || fail "could not read the fallback watcher's bound"
+  bound=${bound//[[:space:]]/}
+  assert_contains "$(fm_test_process_read args "$bound")" timeout "the fallback watcher's parent is not the timeout tool"
+  kill -ALRM "$bound" || fail "could not expire the fallback deadline"
+  fm_test_wait_until --while-alive "$checkpoint_pid" -- checkpoint_gone "$checkpoint_pid" \
+    || fail "the fallback checkpoint did not exit"
+  STATUS=0
+  wait "$checkpoint_pid" || STATUS=$?
+}
+
+checkpoint_gone() {  # <pid>
+  ! is_live_non_zombie "$1"
 }
 
 # An async caller may pass SIGINT ignored. The bound must still interrupt the

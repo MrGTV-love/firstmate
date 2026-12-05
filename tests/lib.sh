@@ -588,6 +588,24 @@ fm_test_process_alive() {  # <pidfile> <command-needle>
   return 1
 }
 
+# fm_test_signal_owned <signal> <pidfile> <command-needle> [group]
+# Signal a fixture only while fm_test_process_alive proves it is still the one
+# fm_test_record_process recorded, so a reaped and reused pid is never
+# signalled. With "group", signal the process group that process still leads;
+# a live leader keeps its group id from being reused. Returns 1, signalling
+# nothing, when that proof fails.
+fm_test_signal_owned() {
+  local sig=$1 pidfile=$2 needle=$3 scope=${4:-} pgid
+  fm_test_process_alive "$pidfile" "$needle" || return 1
+  if [ "$scope" = group ]; then
+    pgid=$(fm_test_process_read pgid "$FM_TEST_PROCESS_PID") || return 1
+    [ "${pgid//[[:space:]]/}" = "$FM_TEST_PROCESS_PID" ] || return 1
+    kill "-$sig" -- "-$FM_TEST_PROCESS_PID" 2>/dev/null
+  else
+    kill "-$sig" "$FM_TEST_PROCESS_PID" 2>/dev/null
+  fi
+}
+
 fm_test_reap_processes() {
   local pidfile needle pid pgid rc=0
   [ -f "$FM_TEST_PROCESS_REGISTRY" ] || return 0

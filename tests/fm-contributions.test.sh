@@ -425,10 +425,10 @@ test_watcher_keeps_diagnostics_separate_from_contribution_wakes() {
   start_contribution_watcher "$home" "$out" || fail "the diagnostics watcher did not start: $(cat "$out.err")"
   if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
     -- grep -q '^check:' "$out"; then
-    stop_contribution_watcher
+    stop_contribution_watcher || true
     fail "watcher did not surface contribution diagnostics: $(cat "$out.err")"
   fi
-  wait "$CONTRIB_WATCHER_LAUNCHER" 2>/dev/null || true
+  await_contribution_watcher_exit || fail "the diagnostics watcher did not exit after its wake: $(cat "$out.err")"
   unset -f sleep
   diagnostic=$(awk -F '\t' -v key="$home/state/contributions.check.sh" '$3 == "check" && $4 == key { print $5 }' "$home/state/.wake-queue")
   [ "$diagnostic" = "check: $home/state/contributions.check.sh: contributions: 1 unreadable durable record(s)" ] \
@@ -460,7 +460,7 @@ test_expired_child_unsupported_forge_stays_unmeasured() {
 }
 
 test_watcher_surfaces_new_contribution_once() {
-  local home out rc rows wake_line='^(signal:|stale:|check:|heartbeat($|:))'
+  local home out rows wake_line='^(signal:|stale:|check:|heartbeat($|:))'
   home=$(new_home watcher-contribution)
   forge_home "$home"
   with_home "$home" "$ROOT/bin/fm-pr-check.sh" delivery https://github.com/o/r/pull/8 >/dev/null \
@@ -474,12 +474,11 @@ test_watcher_surfaces_new_contribution_once() {
   start_contribution_watcher "$home" "$out" || fail "the contribution watcher did not start: $(cat "$out.err")"
   if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
     -- grep -Eq "$wake_line" "$out"; then
-    stop_contribution_watcher
+    stop_contribution_watcher || true
     fail "watcher did not surface the new contribution signal: $(cat "$out.err")"
   fi
-  rc=0
-  wait "$CONTRIB_WATCHER_LAUNCHER" || rc=$?
-  [ "$rc" -eq 0 ] || fail "the contribution wake stopped the watcher with an error: $(cat "$out.err")"
+  await_contribution_watcher_exit || fail "the contribution watcher did not exit after its wake: $(cat "$out.err")"
+  [ "$CONTRIB_WATCHER_STATUS" -eq 0 ] || fail "the contribution wake stopped the watcher with an error: $(cat "$out.err")"
   grep -E '^check: contributions delivery [0-9a-f]{64}$' "$out" >/dev/null \
     || fail "watcher did not surface the durable contribution wake: $(cat "$out")"
   rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" { count++ } END { print count + 0 }' "$home/state/.wake-queue")
@@ -488,23 +487,28 @@ test_watcher_surfaces_new_contribution_once() {
     || fail "the repeat watcher did not start: $(cat "$home/watcher-repeat.out.err")"
   if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
     -- grep -Eq "$wake_line" "$home/watcher-repeat.out"; then
-    stop_contribution_watcher
+    stop_contribution_watcher || true
     fail "an undrained contribution signal did not ring again: $(cat "$home/watcher-repeat.out.err")"
   fi
-  wait "$CONTRIB_WATCHER_LAUNCHER" 2>/dev/null || true
+  await_contribution_watcher_exit || fail "the repeat watcher did not exit after its wake: $(cat "$home/watcher-repeat.out.err")"
   rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" { count++ } END { print count + 0 }' "$home/state/.wake-queue")
   [ "$rows" = 1 ] || fail "repeat contribution observation created $rows durable check wakes"
   : > "$home/state/.wake-queue"
-  # Drained: two whole poll cycles, each with a check sweep (FM_CHECK_INTERVAL=0), pass without a wake.
+  # Drained: two whole poll cycles, each with a check sweep (FM_CHECK_INTERVAL=0),
+  # pass without a wake, and the watcher is still polling when TERM stops it.
   start_contribution_watcher "$home" "$home/watcher-drained.out" FM_WATCH_HANDLING_SUCCESSOR=1 \
     || fail "the drained watcher did not start: $(cat "$home/watcher-drained.out.err")"
-  fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
-    -- contribution_watcher_polled_twice || true
-  stop_contribution_watcher
+  if ! fm_test_wait_until --while-alive "$CONTRIB_WATCHER_PID" --cycles 3 "$CONTRIB_WATCHER_POLLS" \
+    -- contribution_watcher_polled_twice; then
+    stop_contribution_watcher || true
+    fail "the drained watcher did not complete two poll cycles: $(cat "$home/watcher-drained.out.err")"
+  fi
+  stop_contribution_watcher \
+    || fail "the drained watcher exited before it was stopped: $(cat "$home/watcher-drained.out" "$home/watcher-drained.out.err")"
+  [ "$CONTRIB_WATCHER_STATUS" -eq 143 ] \
+    || fail "the drained watcher did not end on its TERM stop (exit $CONTRIB_WATCHER_STATUS): $(cat "$home/watcher-drained.out.err")"
   ! grep -Eq "$wake_line" "$home/watcher-drained.out" \
     || fail "a drained contribution signal re-rang the watcher: $(cat "$home/watcher-drained.out")"
-  contribution_watcher_polled_twice \
-    || fail "the drained watcher stopped before two poll cycles: $(cat "$home/watcher-drained.out.err")"
   unset -f sleep
   pass 'watcher surfaces one durable contribution signal, rings again while it is undrained, and stops once drained'
 }
