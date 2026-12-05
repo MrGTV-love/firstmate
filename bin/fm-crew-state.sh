@@ -576,6 +576,7 @@ EOF
       meta_value_to pr pr
       fm_dod_pr_merged_on_forge "$STATE" "$ID" "$pr" \
         || phase_emit landing verdict-accept "verdict accept for the current head${pr:+, $pr} not merged"
+      [ "$declared" != waiting ] || phase_emit running declared-wait "$note"
       phase_emit running merged "verdict accept for the current head, ${pr:-its PR} merged and the row not yet closed"
     fi
     [ "$PHASE_VERDICT" != reject ] || phase_emit fixing verdict-reject "verdict reject for the current head"

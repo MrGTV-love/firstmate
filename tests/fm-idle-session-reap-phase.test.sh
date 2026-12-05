@@ -41,4 +41,33 @@ test_a_graded_head_decides_whether_finished_work_is_reaped() {
   pass "the graded phase of the current head decides whether finished work is reaped"
 }
 
+# A worker that declared an undated wait after its accepted PR merged is still
+# waiting on something, so it is parked with its reason, never reaped.
+test_a_declared_wait_after_a_merged_accept_is_parked() {
+  local home out id verb head=0123456789abcdef0123456789abcdef01234567
+  home=$(make_home merged-wait)
+  PR=https://github.com/acme/widget/pull/41
+  for verb in paused captain-held; do
+    id="merged-$verb"
+    mk_task "$home" "$id" ship idle "done [at=$OLD]: PR $PR checks green" "$verb [at=$OLD]: waiting on deploy" \
+      -- "pr=$PR" "pr_head=$head"
+    merge_marker "$home" "$id" acme/widget 41
+    printf '{"task":"%s","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$id" "$head" \
+      > "$home/state/$id.verdict.json"
+  done
+  out=$(run_reap "$home" scan) || fail "scan failed: $out"
+  for verb in paused captain-held; do
+    expect_class "$out" "merged-$verb" parked "an undated $verb wait outranks a merged accept"
+    [ "$(row_detail "$out" "merged-$verb")" = "$verb: waiting on deploy" ] \
+      || fail "the parked merged-$verb row lost its reason: $out"
+  done
+  : > "$STUB_LOG"
+  out=$(run_reap "$home" reap) || fail "reap failed: $out"
+  assert_present "$home/state/merged-paused.meta" "the paused worker stays"
+  assert_present "$home/state/merged-captain-held.meta" "the captain-held worker stays"
+  [ "$(calls)" = 0 ] || fail "a waiting worker was offered to teardown: $(cat "$STUB_LOG")"
+  pass "a declared wait after a merged accept is parked with its reason"
+}
+
 test_a_graded_head_decides_whether_finished_work_is_reaped
+test_a_declared_wait_after_a_merged_accept_is_parked

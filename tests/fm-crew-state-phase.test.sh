@@ -393,6 +393,28 @@ test_reason_tokens_separate_causes_the_phase_merges() {
   pass "reason tokens separate failed, endpoint loss, asking, waiting and the other rows"
 }
 
+# A worker that declared an undated wait after its accepted PR merged is still
+# waiting, not finished: cleanup reads `running merged` as done work, so the
+# declared wait must outrank it.
+test_a_declared_wait_outranks_a_merged_accept() {
+  local home id
+  home=$(new_home merged-wait)
+  for id in m-paused m-held; do
+    make_worker "$home" "$id" "pr=https://github.com/o/r/pull/6"
+    status_line "$home" "$id" "done: PR https://github.com/o/r/pull/6 checks green"
+    verdict "$home" "$id" accept "$(head_of "$home" "$id")"
+    printf 'fm-pr-poll-merge-notified-v1\ngithub\ngithub.com\no/r\n6\n' > "$home/state/$id.pr-poll-merge-notified"
+    chmod 0600 "$home/state/$id.pr-poll-merge-notified"
+  done
+  status_line "$home" m-paused "paused: waiting on deploy"
+  status_line "$home" m-held "captain-held: waiting on deploy"
+  expect_reason running declared-wait "an undated pause after the accepted PR merged" \
+    "$home" m-paused "in_flight no no -"
+  expect_reason running declared-wait "a captain-held wait after the accepted PR merged" \
+    "$home" m-held "in_flight no no -"
+  pass "a declared wait outranks an accepted head whose PR merged"
+}
+
 # --- verdict file: absent today, read once it appears ------------------------
 
 test_verdict_rows_ignore_a_missing_malformed_or_stale_verdict() {
@@ -476,5 +498,6 @@ test_a_far_pause_then_death_derives_waiting_firstmate
 test_a_supplied_endpoint_liveness_replaces_the_probe
 test_an_undated_pause_or_undated_hold_falls_through_to_running
 test_reason_tokens_separate_causes_the_phase_merges
+test_a_declared_wait_outranks_a_merged_accept
 test_verdict_rows_ignore_a_missing_malformed_or_stale_verdict
 test_the_backlog_row_is_read_when_not_supplied
