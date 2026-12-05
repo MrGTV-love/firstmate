@@ -63,8 +63,8 @@ Recorded admission modes (sample, baseline, admit, probe; wrapper also owns run)
     daemons. probe fills those from setuid top's MEM column, which takes
     seconds, so admission never runs it. top_footprints lists the ten largest
     known footprints. A pressure deferral names the three largest, joining a
-    process unreadable here to the latest root probe reading by pid and start
-    time and stamping that reading's time. Footprints are diagnostic only:
+    process unreadable here to the latest root probe reading by pid and exact
+    kernel start time (start_us) and stamping that reading's time. Footprints are diagnostic only:
     they never change admission, the alarm or any calibration.
   - Readings must cover a known-healthy workload. A process already oversized
     when measured is part of the envelope; it is empirical, not a safe
@@ -530,21 +530,29 @@ def top_footprints():
 
 
 def probe_footprints(readings_path):
-    """Footprints by (pid, started) from the latest root probe reading, with its time."""
+    """Footprints by (pid, start_us) from the latest root probe reading, with its time."""
     try:
         with open(readings_path, "rb") as f:
-            f.seek(max(0, f.seek(0, os.SEEK_END) - (256 << 10)))
-            lines = f.read().decode("utf-8", "replace").splitlines()
+            position, tail = f.seek(0, os.SEEK_END), b""
+            while position > 0:
+                step = min(position, 256 << 10)
+                position -= step
+                f.seek(position)
+                lines = (f.read(step) + tail).split(b"\n")
+                tail = lines[0] if position > 0 else b""
+                for line in reversed(lines[1:] if position > 0 else lines):
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if (isinstance(row, dict) and row.get("source") == "probe" and
+                            isinstance(row.get("top_footprints"), list)):
+                        return {(p.get("pid"), p.get("start_us")): p["footprint_bytes"]
+                                for p in row["top_footprints"]
+                                if isinstance(p, dict) and type(p.get("start_us")) is int and
+                                type(p.get("footprint_bytes")) is int}, row.get("checked_at")
     except OSError:
-        return {}, None
-    for line in reversed(lines):
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict) and row.get("source") == "probe" and isinstance(row.get("top_footprints"), list):
-            return {(p.get("pid"), p.get("started")): p["footprint_bytes"] for p in row["top_footprints"]
-                    if isinstance(p, dict) and type(p.get("footprint_bytes")) is int}, row.get("checked_at")
+        pass
     return {}, None
 
 
@@ -636,13 +644,19 @@ def admission_main(argv):
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             report["footprint_error"] = f"top: {exc}"
         else:
+            try:
+                again = {(p["pid"], p.get("start_us")) for p in json.loads(admission_read(
+                    [sys.executable, str(Path(__file__).with_name("fm-proc-info.py")), "memory"]))}
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+                again, report["footprint_error"] = set(), f"identity recheck: {exc}"
             for p in unread:
-                p["footprint_bytes"] = found.get(p["pid"])
+                if type(p.get("start_us")) is int and (p["pid"], p["start_us"]) in again:
+                    p["footprint_bytes"] = found.get(p["pid"])
     elif unread and (report.get("pressure_level") or 0) >= 2:
         found, checked_at = probe_footprints(args.baseline.with_name("memory-readings.jsonl"))
         for p in unread:
-            if (p["pid"], p["started"]) in found:
-                p["footprint_bytes"], p["footprint_from"] = found[(p["pid"], p["started"])], checked_at
+            if (p["pid"], p.get("start_us")) in found:
+                p["footprint_bytes"], p["footprint_from"] = found[(p["pid"], p["start_us"])], checked_at
     reasons, alarms, hold = admission_evaluate(report, baseline)
     # Only an explicit baseline operation writes the envelope; a matching one is
     # never silently re-learned, so a growing process cannot hide in it.

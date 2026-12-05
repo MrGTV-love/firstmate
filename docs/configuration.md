@@ -2777,7 +2777,7 @@ A matching baseline is never silently replaced as usage grows; an invalid baseli
 The recorded `rss_unreadable_pids` are missing measurements, not zero-RSS processes; a sandboxed reading may therefore miss a system daemon that an unrestricted host observer can read.
 Each process also records its physical footprint, which counts the compressed pages resident size omits, so a process holding tens of GiB can show one or two GiB of resident size.
 Admission reads footprints only where libproc allows, which excludes other users' processes such as root daemons; the root probe fills those from setuid `top`, which takes seconds, and records the ten largest as `top_footprints`.
-A pressure deferral, including a fresh spawn's refusal message, names the three largest footprints, taking a process unreadable to the admission from the latest root probe reading only when its process id and start time both match and showing that reading's time.
+A pressure deferral, including a fresh spawn's refusal message, names the three largest footprints, taking a process unreadable to the admission from the latest root probe reading only when its process id and exact kernel start time both match and showing that reading's time.
 Footprints are diagnostic: they never change admission, the alarm or any calibration.
 The records contain process identity, run identity, resident size and physical footprint, not process arguments, environment contents or working directories.
 

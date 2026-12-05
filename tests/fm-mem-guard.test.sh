@@ -422,7 +422,7 @@ with tempfile.TemporaryDirectory(prefix="fm-memory-admission-") as temp:
     fp_home = home / "footprint"
     (fp_home / "state").mkdir(parents=True)
     fp_env = {**env, "FM_HOME":str(fp_home)}
-    root_daemon = {**daemon, "comm":"fseventsd", "footprint_bytes":None}
+    root_daemon = {**daemon, "comm":"fseventsd", "start_us":101000001, "footprint_bytes":None}
     fp_rows = [root_daemon, {**fleet, "footprint_bytes":3*gib}, {**child, "footprint_bytes":5*gib}]
     facts(rss=fp_rows)
     (fixture / "top").write_text("PID    MEM\n101    31G\n201    9999M+\n9999   1K\n")
@@ -437,7 +437,11 @@ with tempfile.TemporaryDirectory(prefix="fm-memory-admission-") as temp:
     assert reason.startswith("native memory pressure level 2 (2 or higher defers); largest physical footprints: "
                              "fseventsd PID 101 31.0 GiB (probe "), reason
     assert reason.endswith("), python3 PID 202 5.0 GiB, node PID 201 3.0 GiB"), reason
-    facts(pressure=2, rss=[{**root_daemon, "started":"start-101-reused"}, fp_rows[1]])
+    with (fp_home / "state/memory-readings.jsonl").open("a") as readings:
+        readings.write((json.dumps({"source":"admit", "filler":"x"*5000}) + "\n") * 100)
+    reason = call("admit", code=75, environ=fp_env)["reasons"][-1]
+    assert "fseventsd PID 101 31.0 GiB (probe " in reason, reason
+    facts(pressure=2, rss=[{**root_daemon, "start_us":101000002}, fp_rows[1]])
     reason = call("admit", code=75, environ=fp_env)["reasons"][-1]
     assert reason.endswith("largest physical footprints: node PID 201 3.0 GiB"), reason
     facts(rss=fp_rows)
@@ -448,5 +452,5 @@ with tempfile.TemporaryDirectory(prefix="fm-memory-admission-") as temp:
     facts(rss=[{**fleet, "footprint_bytes":"large"}])
     report = call("admit", code=75, environ=fp_env)
     assert any("invalid process census" in e for e in report["errors"]), report
-    print("ok - probes fill root daemons' physical footprints from top; a pressure deferral names the largest, joining the probe only by pid and start time; footprints never change admission")
+    print("ok - probes fill root daemons' physical footprints from top; a pressure deferral names the largest, joining the latest probe, however far back, only by pid and exact start time; footprints never change admission")
 PY

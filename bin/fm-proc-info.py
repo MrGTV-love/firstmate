@@ -512,6 +512,8 @@ def memory_processes():
             after = process_identity(kinfo(pid))
         except (OSError, LookupError):
             after = None
+        if after != before:
+            footprint = None
         source = ("task" if after == before else "unstable") if readable else ("ps" if rss is not None else None)
         fleet, run = False, None
         try:
