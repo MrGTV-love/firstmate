@@ -531,7 +531,15 @@ GRACE="${1:-300}" => supervision grace literal
 age=$(fm_path_age "$beacon") => watcher beacon age read
 m=$(fm_path_mtime "${beacon}") => watcher beacon age read
 [ "$BEACON" -nt "$marker" ] || return 1 => watcher beacon age read
+age=$(fm_path_age "${BEAT_FILE}") => watcher beacon age read
 CASES
+
+  printf '#!/usr/bin/env bash\nbeacon_path="$STATE/.last-watcher-beat"\nage=$(fm_path_age "$beacon_path")\n' \
+    > "$tmp/repo/bin/copy.sh"
+  rc=0
+  out=$(cd "$tmp/repo" && CI=true PATH="$fakebin:$PATH" "$lint_copy" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "lint accepted a beacon-age read through a path alias"
+  assert_contains "$out" "bin/copy.sh:3: watcher beacon age read" "lint did not name the aliased beacon-age read"
   pass "fm-lint.sh rejects supervision grace literals and beacon-age reads outside their owner"
 }
 

@@ -150,6 +150,9 @@ test_away_daemon_owns_supervision_for_every_consumer() {
     "inbox readiness must accept the away daemon between watcher cycles"
   assert_equals "0 watchdog: healthy" "$(watchdog_verdict "$dir" "$SESSION_PID")" \
     "the watchdog must accept the away daemon between watcher cycles"
+  age_beacon "$dir" 330
+  assert_equals "0 watchdog: healthy" "$(watchdog_verdict "$dir" "$SESSION_PID" FM_POLL=300)" \
+    "the watchdog must not recover a live away daemon inside the long-poll grace"
   stop_owner "$daemon"
   stop_owner "$SESSION_PID"
   pass "the away daemon between watcher cycles is supervision for the guards, inbox readiness and the watchdog"
@@ -200,6 +203,13 @@ test_long_poll_holder_is_running_for_every_reader() {
   assert_contains "$("${CLEAN_ENV[@]}" PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_POLL=300 \
     "$WATCH" 2>&1)" "watcher: already running pid $holder" \
     "the watcher's pre-claim check must report the long-poll holder running"
+  # Only the fresh pre-claim path reports a holder that fails the lock's identity
+  # proof as running; the stale path refuses it.
+  printf '%s\n' "$dir/other-watcher" > "$dir/home/state/.watch.lock/watcher-path"
+  assert_contains "$("${CLEAN_ENV[@]}" PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_POLL=300 \
+    "$WATCH" 2>&1)" "watcher: already running pid $holder" \
+    "the watcher's pre-claim check must read a 330s beacon as fresh with FM_POLL=300"
+  printf '%s\n' "$WATCH" > "$dir/home/state/.watch.lock/watcher-path"
   arm_out="$dir/arm.out"
   "${CLEAN_ENV[@]}" PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_POLL=300 FM_ARM_ATTACH_POLL=0.1 \
     "$ROOT/bin/fm-watch-arm.sh" > "$arm_out" 2>&1 &
