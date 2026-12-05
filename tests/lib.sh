@@ -1079,7 +1079,7 @@ fm_test_bin_refs() {  # <file>: names of the bin/ siblings it loads, one per lin
 
 fm_test_copy_bin_closure() {
   local src="$ROOT/bin" dest name parent ref refs seen i=0
-  local -a queue=() from=()
+  local -a _closure_queue=() _closure_from=()
   if [ "${1:-}" = --from ]; then
     src=${2:?fm_test_copy_bin_closure: --from needs a directory}
     shift 2
@@ -1092,13 +1092,13 @@ fm_test_copy_bin_closure() {
   shift
   mkdir -p "$dest" || return 1
   for name in "$@"; do
-    queue+=("$name")
-    from+=("the fixture")
+    _closure_queue+=("$name")
+    _closure_from+=("the fixture")
   done
   seen=$'\n'
-  while [ "$i" -lt "${#queue[@]}" ]; do
-    name=${queue[$i]}
-    parent=${from[$i]}
+  while [ "$i" -lt "${#_closure_queue[@]}" ]; do
+    name=${_closure_queue[$i]}
+    parent=${_closure_from[$i]}
     i=$((i + 1))
     case "$seen" in *$'\n'"$name"$'\n'*) continue ;; esac
     seen="$seen$name"$'\n'
@@ -1117,8 +1117,8 @@ fm_test_copy_bin_closure() {
     fi
     refs=$(fm_test_bin_refs "$dest/$name") || return 1
     for ref in $refs; do
-      queue+=("$ref")
-      from+=("$name")
+      _closure_queue+=("$ref")
+      _closure_from+=("$name")
     done
   done
 }
