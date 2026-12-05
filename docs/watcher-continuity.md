@@ -594,7 +594,7 @@ Once per poll the watcher checks that its home, its state directory, and its own
 The watcher uses bash's native fatal handling for HUP and TERM, including during a blocked check or a blocked `fm_backend_capture` pane read, so both run its EXIT cleanup and stop that read.
 `watcher_stop_signals` in `bin/fm-watch.sh` owns the signal-handling rationale.
 A stop that lands during startup, from the singleton claim on, also removes the `state/.watch.lock.steal` marker, and releases `state/.watch.lock` and publishes downtime only when cleanup takes `state/.watcher-down.lock` within `CLEANUP_LOCK_BOUND`; if a live foreign holder keeps that lock past the bound, cleanup leaves the stale-owner evidence described below for the next acquirer, while a declared startup failure retains the lock as stale evidence; the `watcher_startup_cleanup` comment in the same script owns that boundary.
-The [checkpoint's Perl bound](../bin/fm-watch-checkpoint.sh) owns its follow-up TERM after an INT stop and the KILL grace that follows.
+The [checkpoint's bound](../bin/fm-watch-checkpoint.sh) owns the follow-up TERM it sends the watcher after an INT stop, and still sends KILL kill-after seconds after the stop began, so the follow-up adds no time.
 Reboot-recovery inspection uses the same registered capture ownership as checks and a bounded child.
 PID-only stop or eviction runs that capture's cleanup.
 The [timeout owner](../bin/fm-timeout-lib.sh) defines descendant termination, Perl-backed owner-death tracking, and the deadline-only fallback.

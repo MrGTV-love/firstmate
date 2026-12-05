@@ -84,78 +84,41 @@ trap 'rm -f "$OUT" "$ERR"' EXIT
 # and losing the calling shell sends the deadline's own signal; either starts
 # the deadline's kill-after escalation. Both the bound and the command call
 # setpgrp for the command's group, so it exists before any signal can target it;
-# bin/fm-timeout-lib.sh owns the same rule. A stop that starts with INT sends
-# the command's leader a native TERM one second later: the watcher's INT trap can
-# be lost (watcher_stop_signals in bin/fm-watch.sh), and the leader ignores that
-# TERM once its INT was honoured. KILL follows kill-after seconds after the last
-# stop signal the bound sends, so a cleanup the follow-up TERM starts gets the
-# whole grace. The command's pid names it only until the bound reaps it, after
-# which the id can be reused, and a pending ALRM can run its handler after the
-# reap; so the bound signals the command, or its group, only while waitpid shows
-# the command still unreaped, which also keeps its group id reserved. The
-# timeout/gtimeout fallback bounds only by deadline and kill-after and does not
-# track the calling shell.
-run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...>
+# bin/fm-timeout-lib.sh owns the same rule. Signal handlers only record what
+# arrived: the poll loop sends every signal before it reaps, so nothing is sent
+# once the command could have been reaped and its pid or group reused.
+# With <follow-up> 1, a stop that starts with INT also sends the command's leader
+# a native TERM one second later: the watcher's INT trap can be lost
+# (watcher_stop_signals in bin/fm-watch.sh), and the leader ignores that TERM
+# once its INT was honoured. The follow-up adds no time: KILL still comes
+# kill-after seconds after the stop began, as it does without one, which leaves
+# a cleanup the TERM starts kill-after minus one seconds. Only the watcher asks
+# for it; the supervision host's cleanup takes TERM as fatal, and the host is
+# stopped by TERM.
+run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <command...>
   perl -e '
     use POSIX qw(:sys_wait_h);
     my $owner = shift;
     my $seconds = shift;
     my $signal = shift;
     my $kill_after = shift;
-    my ($pid, $pending, $stopping, $timed_out, $follow_up) = (0, "", 0, 0, 0);
-    my ($reaped, $status) = (0, 0);
-    # _exit, because a handler can finish inside a frame that localizes $?,
-    # whose restoration would replace the status an exit sets.
+    my $follow_up = shift() && $kill_after > 1;
+    my ($pid, $stopping, $timed_out, $alarmed, $term_due) = (0, 0, 0, 0, 0);
+    my @received;
     sub finish {
-      POSIX::_exit($timed_out ? 124 : (($status & 127) ? 128 + ($status & 127) : $status >> 8));
-    }
-    # Poll the command (<flags> WNOHANG) or wait for it (0), recording its status
-    # if this reaps it. Returns what waitpid did: 0 while the command is still
-    # unreaped, and -1, without waiting, once it has been reaped.
-    sub reap {
-      my $flags = shift;
-      return -1 if $reaped;
-      my $waited = waitpid($pid, $flags);
-      ($reaped, $status) = (1, $?) if $waited == $pid;
-      return $waited;
-    }
-    # Signal the command or its group only while it is still unreaped, never a
-    # reaped or reused id. The check can itself reap a command that has just
-    # exited, so it goes through reap, which keeps that status.
-    sub signal_command {
-      my ($sig, $target) = @_;
-      local $?;
-      kill $sig, $target if reap(WNOHANG) == 0;
+      exit($timed_out ? 124 : (($? & 127) ? 128 + ($? & 127) : $? >> 8));
     }
     sub stop {
       my $sig = shift;
-      return $pending ||= $sig unless $pid;
-      signal_command($sig, -$pid);
+      kill $sig, -$pid;
       return if $stopping++;
-      $follow_up = $sig eq "INT";
-      alarm($follow_up ? 1 : $kill_after);
+      $term_due = $follow_up && $sig eq "INT";
+      alarm($term_due ? 1 : $kill_after);
     }
     for my $sig (qw(INT TERM HUP)) {
-      $SIG{$sig} = sub { stop($sig) } unless ($SIG{$sig} // "") eq "IGNORE";
+      $SIG{$sig} = sub { push @received, $sig } unless ($SIG{$sig} // "") eq "IGNORE";
     }
-    $SIG{ALRM} = sub {
-      local $?;
-      if ($follow_up) {
-        $follow_up = 0;
-        signal_command("TERM", $pid);
-        alarm($kill_after);
-        return;
-      }
-      if ($stopping) {
-        signal_command("KILL", -$pid);
-        reap(0);
-        # A reap the main loop has made but not yet recorded is its to finish.
-        finish() if $reaped;
-        return;
-      }
-      $timed_out = 1;
-      stop($signal);
-    };
+    $SIG{ALRM} = sub { $alarmed = 1 };
     setpgrp(0, 0);
     my $child = fork;
     die "fork failed\n" unless defined $child;
@@ -170,23 +133,37 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...
     }
     setpgrp($child, $child);
     $pid = $child;
-    stop($pending) if $pending;
-    alarm $seconds unless $stopping;
+    alarm $seconds;
     while (1) {
-      reap(WNOHANG);
-      if ($reaped) {
+      stop(shift @received) while @received;
+      if ($alarmed) {
+        $alarmed = 0;
+        if (!$stopping) {
+          $timed_out = 1;
+          stop($signal);
+        } elsif ($term_due) {
+          $term_due = 0;
+          kill "TERM", $pid;
+          alarm($kill_after - 1);
+        } else {
+          kill "KILL", -$pid;
+          waitpid $pid, 0;
+          finish();
+        }
+      }
+      stop($signal) if !$stopping && getppid() != $owner;
+      if (waitpid($pid, WNOHANG) == $pid) {
         alarm 0;
         finish();
       }
-      stop($signal) if !$stopping && getppid() != $owner;
       select undef, undef, undef, 0.05;
     }
   ' "${BASHPID:-$$}" "$@"
 }
 
-run_bounded() {  # <seconds> <signal> <kill-after-seconds> <command...>
-  local seconds=$1 signal=$2 kill_after=$3 cleanup_lock_bound fallback_signal
-  shift 3
+run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <command...>
+  local seconds=$1 signal=$2 kill_after=$3 follow_up=$4 cleanup_lock_bound tool
+  shift 4
   cleanup_lock_bound=${FM_WATCHER_CLEANUP_LOCK_BOUND:-2}
   case "$cleanup_lock_bound" in
     ''|*[!0-9]*) cleanup_lock_bound=2 ;;
@@ -202,21 +179,24 @@ run_bounded() {  # <seconds> <signal> <kill-after-seconds> <command...>
   # checkpoint here. Perl therefore leads, the plain timeout tools remain the
   # fallback when Perl cannot load its required POSIX module, and the last
   # branch preserves the Perl diagnostic if neither timeout tool is available.
-  # Those tools cannot follow an INT with the native TERM a lost INT trap needs
-  # (run_with_perl_timeout), so they stop with that TERM in its place; the
-  # watcher's native TERM always runs its EXIT cleanup (watcher_stop_signals in
-  # bin/fm-watch.sh).
-  fallback_signal=$signal
-  [ "$signal" != INT ] || fallback_signal=TERM
   if perl -MPOSIX=:sys_wait_h -e 'exit 0' >/dev/null 2>&1; then
-    run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$@"
-  elif command -v timeout >/dev/null 2>&1; then
-    timeout --signal="$fallback_signal" --kill-after="${kill_after}s" "$seconds" "$@"
-  elif command -v gtimeout >/dev/null 2>&1; then
-    gtimeout --signal="$fallback_signal" --kill-after="${kill_after}s" "$seconds" "$@"
-  else
-    run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$@"
+    run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$follow_up" "$@"
+    return
   fi
+  if command -v timeout >/dev/null 2>&1; then
+    tool=timeout
+  elif command -v gtimeout >/dev/null 2>&1; then
+    tool=gtimeout
+  else
+    run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$follow_up" "$@"
+    return
+  fi
+  # The fallback bounds only by deadline and kill-after and does not track the
+  # calling shell. It cannot follow an INT with the native TERM a lost INT trap
+  # needs, so it stops with that TERM in its place; the watcher's native TERM
+  # always runs its EXIT cleanup (watcher_stop_signals in bin/fm-watch.sh).
+  [ "$signal" != INT ] || signal=TERM
+  "$tool" --signal="$signal" --kill-after="${kill_after}s" "$seconds" "$@"
 }
 
 positive_or() {  # <value> <default>
@@ -245,7 +225,7 @@ if fm_supervision_host_enabled "$CONFIG" codex; then
   # The host ends its own park; the outer bound only catches a host that
   # outlived every one of its own bounds.
   FM_SUPERVISION_HOST_PRIMARY=codex FM_SUPERVISION_HOST_PARK_SECONDS=$BOUND FM_SUPERVISION_HOST_PARK_LIMIT=$LIMIT \
-    run_bounded $((LIMIT + 120)) TERM $((ENGINE_GRACE + 30)) "$SCRIPT_DIR/fm-supervision-host.sh" park >"$OUT" 2>"$ERR"
+    run_bounded $((LIMIT + 120)) TERM $((ENGINE_GRACE + 30)) 0 "$SCRIPT_DIR/fm-supervision-host.sh" park >"$OUT" 2>"$ERR"
   RC=$?
   set -e
   if grep -E '^(signal:|stale:|check:|heartbeat($|:)|supervision-host:)' "$OUT" 2>/dev/null \
@@ -270,7 +250,7 @@ fi
 
 set +e
 # Interrupt the checkpoint's active check group so the watcher's native EXIT cleanup can release its lock; ordinary watcher shutdown still uses TERM.
-run_bounded "$SECONDS_ARG" INT 5 "$SCRIPT_DIR/fm-watch.sh" >"$OUT" 2>"$ERR"
+run_bounded "$SECONDS_ARG" INT 5 1 "$SCRIPT_DIR/fm-watch.sh" >"$OUT" 2>"$ERR"
 RC=$?
 set -e
 
