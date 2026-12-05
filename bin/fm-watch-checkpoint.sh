@@ -89,11 +89,12 @@ trap 'rm -f "$OUT" "$ERR"' EXIT
 # once the command could have been reaped and its pid or group reused.
 # The deadline and each step after a stop are fixed times on the monotonic clock,
 # set once (the step times when the stop begins), and the poll loop acts on the
-# clock alone. A late poll therefore cannot push a later step back, and no
-# leftover timer can stand for one: KILL comes kill-after seconds after the stop
-# began however the loop is scheduled. When the deadline passes in the same poll
-# as a stop signal arrives, the deadline stops the command and the run reports
-# 124; the signal is still forwarded.
+# clock alone, never sleeping past the next step's time. A late poll therefore
+# cannot push a later step back, and no leftover timer can stand for one: KILL
+# comes kill-after seconds after the stop began however the loop is scheduled.
+# When the deadline passes in the same poll as a stop signal arrives, the
+# deadline stops the command and the run reports 124; the signal is still
+# forwarded.
 # With <follow-up> 1, a stop that starts with INT also sends the command's leader
 # a native TERM one second after the stop began: the watcher's INT trap can be
 # lost (watcher_stop_signals in bin/fm-watch.sh), and the leader ignores that
@@ -160,7 +161,9 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
         kill "TERM", $pid;
       }
       finish() if waitpid($pid, WNOHANG) == $pid;
-      select undef, undef, undef, 0.05;
+      my $due = defined $kill_at ? (defined $term_at ? $term_at : $kill_at) : $deadline;
+      my $wait = $due - $now;
+      select undef, undef, undef, $wait > 0.05 ? 0.05 : ($wait > 0 ? $wait : 0);
     }
   ' "${BASHPID:-$$}" "$@"
 }
