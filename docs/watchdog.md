@@ -100,7 +100,7 @@ A session the command starts outlives the tick on both backends.
 On systemd the keeper service sets `KillMode=process`; without it, systemd kills every process the tick started when the tick exits, detached or not, so each tick relaunched the session and the next found it missing again.
 On launchd the job sets `AbandonProcessGroup`, so launchd does not kill what the tick leaves in the job's process group; the step bound already runs the command in a process group of its own, which launchd's reaping does not reach.
 On launchd the job also sets `ProcessType` to `Interactive`, because a tick and a session it relaunches inherit the job's priority.
-On a loaded Mac, `Background`, or no `ProcessType`, throttled the ledger refresh far past the keeper interval.
+On a loaded Mac, `Background` or an absent `ProcessType` throttled the ledger refresh far past the keeper interval.
 On systemd the relaunched session stays in the keeper unit's control group: while it lives, each tick logs one `Found left-over process` journal line per surviving process, and after `uninstall` the unit stays listed as not-found until those processes exit and the user manager next reloads.
 
 ## Limits
@@ -110,7 +110,8 @@ On systemd the relaunched session stays in the keeper unit's control group: whil
 - The job's `PATH` and `TMUX_TMPDIR` are the installing session's; `ensure` reinstalls the job when they change.
 - The check cannot tell a long handling turn from a lapse beyond the stale threshold.
 - It reads the session lock's holder, so a live process that holds the lock without being the session reads as a live session.
-- The supervision check does not cover Pi or omp extension supervision, secondmate homes' own supervision, or the away-mode daemon's injection path; the ledger refresh covers every home.
+- The supervision check does not cover Pi or omp extension supervision or the away-mode daemon's injection path.
+- One home's check does not inspect its secondmate homes' supervision; each secondmate home's own keeper does that.
 - The root cause of any particular death is out of scope here.
 
 `tests/fm-keeper.test.sh` covers both rendered backends, install, status, and removal, legacy-agent retirement, `ensure` and the opt-out, the per-tick ledger refresh with no watcher, the single refresh under concurrent ticks, the landing step, and a session the resume command starts outliving the tick under each scheduler's end-of-job reaping, all against temporary homes.

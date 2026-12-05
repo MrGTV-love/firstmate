@@ -3058,7 +3058,7 @@ The script header owns flags, the output block, and exit status.
 
 ## Automatic review and merge (config/review-runner)
 
-When a registered ship PR turns green, `bin/fm-pr-auto-review.py` in the watcher's housekeeping pass (or an installed [`bin/fm-landing-loop.py`](../bin/fm-landing-loop.py) `step`, which runs the same pass even while the watcher is down) checks `bin/fm-review-record.py verify` first.
+When a registered ship PR turns green, `bin/fm-pr-auto-review.py` in the watcher's housekeeping pass (or the keeper's [`bin/fm-landing-loop.py`](../bin/fm-landing-loop.py) `step` when `config/landing-loop` is `on`, which runs the same pass even while the watcher is down) checks `bin/fm-review-record.py verify` first.
 When an in-gate `no-mistakes` certification with `protected_class=no` (or a recorded or carried PASS) already satisfies `verify`, it calls `bin/fm-pr-merge.sh` directly with zero `config/review-runner` invocations, dispatching `config/review-runner` only when `verify` is not yet satisfied; when `verify` refuses with `error.code=protected_class`, it holds the head for Main with zero `config/review-runner` invocations.
 `bin/fm-pr-auto-review.py`'s header owns the sequence, the counting rule and the report format; this section owns the setting and what it records.
 The merge poll is a static program that prints only `merged`, so it makes no request; the single caller is [`bin/fm-pr-ready-reconcile.sh`](../bin/fm-pr-ready-reconcile.sh), which adds no daemon, check or schedule.
