@@ -76,7 +76,7 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("timeout-minutes
 # must join a tier, and a job-level value outside these tiers is exactly the
 # one-off number the policy removed.
 FAST_TIER_JOBS='pr-plan ci-gate test-coverage invariants tests-timing-aggregate'
-NORMAL_TIER_JOBS='lint lint-pr tests-pr-changed tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3 tests-portable-family-parallel tests-portable-serial cpu-pass-concurrency macos-stock-bash'
+NORMAL_TIER_JOBS='lint tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3 tests-portable-family-parallel tests-portable-serial cpu-pass-concurrency macos-stock-bash'
 HEAVY_TIER_JOBS='tests-herdr'
 
 # Print the one timeout every listed job shares; fail on any disagreement.
@@ -407,15 +407,13 @@ RUBY
 # Resolve every job-level if: under simulated push, workflow_dispatch, and pull
 # request contexts (GitHub's implicit success() included), then run the real
 # CI gate step on the simulated needs results, including injected failures.
-test_pr_scope_job_predicates_and_ci_gate() {
-  ruby -ryaml -rjson -ropen3 - "$CI_WORKFLOW" <<'RUBY' || fail "split PR/main CI predicates and CI gate"
+test_job_predicates_and_ci_gate() {
+  ruby -ryaml -rjson -ropen3 - "$CI_WORKFLOW" <<'RUBY' || fail "CI job predicates and CI gate"
 doc = YAML.load_file(ARGV[0])
 jobs = doc.fetch("jobs")
 pr_trigger = doc.fetch(true).fetch("pull_request")
 pr_types = pr_trigger.fetch("types", %w[opened synchronize reopened])
 raise "pull_request must not run on label edits, got types #{pr_types.inspect}" if pr_types.include?("labeled")
-raise "pr-plan outputs must be exactly run_full, run_herdr, run_macos" \
-  unless jobs.fetch("pr-plan").fetch("outputs").keys.sort == %w[run_full run_herdr run_macos]
 gate = jobs.fetch("ci-gate")
 lint_uploads = jobs.fetch("lint").fetch("steps").select do |s|
   s.fetch("uses", "").start_with?("actions/upload-artifact@") &&
@@ -442,13 +440,13 @@ evaluate = lambda do |job_name, results, ctx|
     else needs.all? { |n| results.fetch(n) == "success" }.to_s
     end
   end
-  resolved = resolved.gsub(/github\.event_name|needs\.[\w-]+\.(?:result|outputs\.\w+)/) do |ref|
+  resolved = resolved.gsub(/github\.event_name|needs\.[\w-]+\.result/) do |ref|
     if ref == "github.event_name"
       JSON.generate(ctx.fetch(:event))
     else
-      _, need, kind, key = ref.split(".", 4)
+      need = ref.split(".").fetch(1)
       raise "#{job_name} reads #{need}, which it does not need" unless needs.include?(need)
-      JSON.generate(kind == "result" ? results.fetch(need) : ctx.fetch(:outputs).fetch(need, {}).fetch(key, ""))
+      JSON.generate(results.fetch(need))
     end
   end
   leftover = resolved.gsub(/"[^"]*"|'[^']*'|true|false|&&|\|\||==|!=|[!()\s]/, "")
@@ -470,9 +468,9 @@ simulate = lambda do |ctx|
   results
 end
 
-run_gate = lambda do |results, ctx|
+run_gate = lambda do |results|
   needs = Array(gate["needs"]).reject { |n| results.fetch(n) == "missing" }.each_with_object({}) do |n, h|
-    h[n] = {"result" => results.fetch(n), "outputs" => ctx.fetch(:outputs).fetch(n, {})}
+    h[n] = {"result" => results.fetch(n), "outputs" => {}}
   end
   _out, status = Open3.capture2e({"NEEDS_JSON" => JSON.generate(needs)}, "bash", "-eu", "-c", gate_step.fetch("run"))
   status.success?
@@ -482,60 +480,48 @@ full = %w[lint cpu-pass-concurrency tests-portable-parallel-1 tests-portable-par
           tests-portable-family-parallel tests-portable-serial tests-herdr macos-stock-bash
           tests-timing-aggregate]
 always = %w[test-coverage invariants ci-gate]
-fast = %w[pr-plan lint-pr tests-pr-changed]
-plan = lambda do |run_full, herdr = "false", macos = "false"|
-  {"pr-plan" => {"run_full" => run_full, "run_herdr" => herdr, "run_macos" => macos}}
-end
+pr = always + ["pr-plan"] + full
 cases = {
-  "push to main" => [{event: "push", outputs: {}}, always + full, true],
-  "workflow_dispatch" => [{event: "workflow_dispatch", outputs: {}}, always + full, true],
-  "ordinary PR" => [{event: "pull_request", outputs: plan.call("false")}, always + fast, true],
-  "PR touching Herdr" => [{event: "pull_request", outputs: plan.call("false", "true")}, always + fast + ["tests-herdr"], true],
-  "PR touching shell" => [{event: "pull_request", outputs: plan.call("false", "false", "true")}, always + fast + ["macos-stock-bash"], true],
-  "escalated PR" => [{event: "pull_request", outputs: plan.call("true")}, always + ["pr-plan"] + full, true],
-  "PR whose plan failed" => [{event: "pull_request", outputs: {}, results: {"pr-plan" => "failure"}}, always + ["pr-plan"], false],
-  "ordinary PR with failed changed tests" =>
-    [{event: "pull_request", outputs: plan.call("false"), results: {"tests-pr-changed" => "failure"}}, always + fast, false],
-  "escalated PR with a cancelled serial shard" =>
-    [{event: "pull_request", outputs: plan.call("true"), results: {"tests-portable-serial" => "cancelled"}}, always + ["pr-plan"] + full, false],
-  "push with no lint result" => [{event: "push", outputs: {}, results: {"lint" => "skipped"}}, always + full, false],
-  "push with a skipped serial lane" => [{event: "push", outputs: {}, results: {"tests-portable-serial" => "skipped"}}, always + full, false],
-  "push with a skipped coverage guard" => [{event: "push", outputs: {}, results: {"test-coverage" => "skipped"}}, always + full, false],
+  "push to main" => [{event: "push"}, always + full, true],
+  "workflow_dispatch" => [{event: "workflow_dispatch"}, always + full, true],
+  "pull request" => [{event: "pull_request"}, pr, true],
+  "PR whose plan failed" => [{event: "pull_request", results: {"pr-plan" => "failure"}}, always + ["pr-plan"], false],
+  "PR with a cancelled serial shard" => [{event: "pull_request", results: {"tests-portable-serial" => "cancelled"}}, pr, false],
+  "PR with no lint result" => [{event: "pull_request", results: {"lint" => "skipped"}}, pr, false],
+  "push with no lint result" => [{event: "push", results: {"lint" => "skipped"}}, always + full, false],
+  "push with a skipped serial lane" => [{event: "push", results: {"tests-portable-serial" => "skipped"}}, always + full, false],
+  "push with a skipped coverage guard" => [{event: "push", results: {"test-coverage" => "skipped"}}, always + full, false],
 }
 full.grep(/\Atests-portable-parallel-/).product(%w[failure cancelled skipped missing]).each do |job, outcome|
-  cases["push with #{job} #{outcome}"] =
-    [{event: "push", outputs: {}, results: {job => outcome}}, always + full, false]
-  cases["escalated PR with #{job} #{outcome}"] =
-    [{event: "pull_request", outputs: plan.call("true"), results: {job => outcome}}, always + ["pr-plan"] + full, false]
+  cases["push with #{job} #{outcome}"] = [{event: "push", results: {job => outcome}}, always + full, false]
+  cases["PR with #{job} #{outcome}"] = [{event: "pull_request", results: {job => outcome}}, pr, false]
 end
 cases.each do |label, (ctx, expected_ran, gate_passes)|
   results = simulate.call(ctx)
   ran = results.reject { |_, r| r == "skipped" }.keys
   ran |= ctx.fetch(:results, {}).select { |_, r| r == "skipped" }.keys
   raise "#{label}: ran #{ran.sort.inspect}, expected #{expected_ran.sort.inspect}" unless ran.sort == expected_ran.sort
-  raise "#{label}: CI gate #{gate_passes ? "refused" : "accepted"} #{results.inspect}" unless run_gate.call(results, ctx) == gate_passes
+  raise "#{label}: CI gate #{gate_passes ? "refused" : "accepted"} #{results.inspect}" unless run_gate.call(results) == gate_passes
 end
 RUBY
-  pass "job predicates select the fast PR gate or the full suite per event, and CI gate passes only when the chosen scope passed"
+  pass "every pull request, push, and dispatch runs the full suite, and CI gate passes only when every lane passed"
 }
 
-# Run the real pr-plan scope step on fixture merge commits of a copy of this
-# working tree and assert the GITHUB_OUTPUT values it records.
-test_pr_plan_scope_on_fixture_merges() {
+# Run every pr-plan shell step, in order, on a fixture merge of a copy of this
+# working tree that adds a file under a directory no changed-test mapping
+# covers. pr-plan chooses no scope, so no changed path can fail it.
+test_pr_plan_succeeds_on_any_changed_path() {
   local tmp
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-pr-plan.XXXXXX") || fail "mktemp failed"
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
-  mkdir -p "$tmp/repo"
+  mkdir -p "$tmp/repo" "$tmp/runner"
   (cd "$ROOT" && git ls-files -z | tar --null -T - -cf -) | tar -xf - -C "$tmp/repo" \
     || fail "could not copy the working tree into the pr-plan fixture"
-  ruby -ryaml -ropen3 - "$CI_WORKFLOW" "$tmp/repo" <<'RUBY' || fail "pr-plan scope on fixture merges"
-plan = YAML.load_file(ARGV[0]).fetch("jobs").fetch("pr-plan")
-dir = ARGV[1]
-step = plan.fetch("steps").find { |s| s["id"] == "plan" } or raise "pr-plan has no plan step"
-label_expr = step.fetch("env").fetch("HAS_FULL_CI_LABEL")
-match = label_expr.match(/\A\$\{\{\s*contains\(github\.event\.pull_request\.labels\.\*\.name,\s*'([^']+)'\)\s*\}\}\z/)
-raise "unmodeled HAS_FULL_CI_LABEL expression #{label_expr.inspect}" unless match
+  ruby -ryaml -ropen3 - "$CI_WORKFLOW" "$tmp/repo" "$tmp/runner" <<'RUBY' || fail "pr-plan on an unmapped changed path"
+steps = YAML.load_file(ARGV[0]).fetch("jobs").fetch("pr-plan").fetch("steps").select { |s| s.key?("run") }
+dir, runner = ARGV[1], ARGV[2]
+raise "pr-plan has no shell step" if steps.empty?
 git = lambda do |*args|
   out, status = Open3.capture2e("git", "-C", dir, *args)
   raise out unless status.success?
@@ -547,36 +533,25 @@ git.call("config", "user.email", "fixture@example.invalid")
 git.call("add", "-A")
 git.call("commit", "-qm", "base")
 base = git.call("rev-parse", "HEAD")
-[
-  ["docs-only", "README.md", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
-  ["shell change", "tests/fm-brief.test.sh", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "true"}, "changed-gate"],
-  ["full-ci label", "README.md", ["full-ci"], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "false"}, "label:full-ci"],
-  ["unrelated label", "README.md", ["docs"], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
-  ["core infra", ".github/workflows/ci.yml", [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "false"}, "core-infra:.github/workflows/ci.yml"],
-  ["core runner engine", "bin/fm-test-run.sh", [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "core-infra:bin/fm-test-run.sh"],
-  ["weight hints manifest", "tests/manifests/weight-hints.tsv", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
-  ["family tests manifest", "tests/manifests/families/pure-contract-unit.tests", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
-  ["long serial tail", ["bin/backends/tmux.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
-  ["heavy concurrent phases", ["bin/fm-pr-merge.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
-  ["Herdr suite", "tests/fm-backend-herdr-smoke.test.sh", [], {"run_full" => "false", "run_herdr" => "true", "run_macos" => "true"}, "changed-gate"],
-].each do |label, paths, labels, want, reason|
-  git.call("checkout", "-q", "--detach", base)
-  Array(paths).each { |path| File.open(File.join(dir, path), "a") { |f| f.write("\n# pr-plan fixture change\n") } }
-  git.call("commit", "-qam", "change #{label}")
-  head = git.call("rev-parse", "HEAD")
-  git.call("checkout", "-q", "--detach", base)
-  git.call("merge", "--no-ff", "-qm", "merge", head)
-  output = File.join(dir, ".git", "fixture-outputs")
-  File.write(output, "")
-  env = {"GITHUB_OUTPUT" => output, "HAS_FULL_CI_LABEL" => labels.include?(match[1]).to_s}
+git.call("checkout", "-qb", "fixture-pr")
+Dir.mkdir(File.join(dir, "fixture-unmapped-area"))
+File.write(File.join(dir, "fixture-unmapped-area", "notes.txt"), "pr-plan fixture change\n")
+git.call("add", "-A")
+git.call("commit", "-qm", "change an unmapped path")
+head = git.call("rev-parse", "HEAD")
+git.call("checkout", "-q", "--detach", base)
+git.call("merge", "--no-ff", "-qm", "merge", head)
+steps.each do |step|
+  env = {"GITHUB_OUTPUT" => File.join(runner, "outputs"), "RUNNER_TEMP" => runner}
+  step.fetch("env", {}).each do |key, value|
+    raise "unmodeled expression in pr-plan step env #{key}: #{value}" if value.to_s.include?("${{")
+    env[key] = value.to_s
+  end
   log, status = Open3.capture2e(env, "bash", "-eu", "-c", step.fetch("run"), chdir: dir)
-  raise "#{label}: plan step failed:\n#{log}" unless status.success?
-  got = File.readlines(output, chomp: true).map { |l| l.split("=", 2) }.to_h
-  raise "#{label}: recorded #{got.inspect}, expected #{want.inspect}" unless got == want
-  raise "#{label}: expected reason #{reason}, log was #{log}" unless log.match?(/reason=#{Regexp.escape(reason)}/)
+  raise "pr-plan step #{step.fetch("name", "(unnamed)").inspect} failed on an unmapped changed path:\n#{log}" unless status.success?
 end
 RUBY
-  pass "pr-plan records the fast, full, Herdr, and macOS scope its fixture merges call for"
+  pass "every pr-plan step succeeds on a merge that changes a path no changed-test mapping covers"
 }
 
 test_family_parallel_shards_are_family_pure() {
@@ -679,19 +654,18 @@ SH
   out=$(PATH="$tmp/fakebin:$PATH" CI=true GITHUB_ACTIONS=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 2>&1) \
     || fail "--changed-base zero-target run failed without main branch: $out"
   assert_contains "$out" "no changed lint targets" "zero-target --changed-base run did not report empty targets"
-  pass "bin/fm-lint.sh --changed-base scopes CI PR runs while preserving default CI full inventory"
+  pass "bin/fm-lint.sh --changed-base lints only changed roots under CI=true while bare CI=true keeps the full inventory"
 }
 
 test_linux_runner_variables_and_fork_fallback() {
   ruby -ryaml - "$CI_WORKFLOW" <<'RUBY' || fail "ci.yml runs-on runner routing contract"
 jobs = YAML.load_file(ARGV[0]).fetch("jobs")
-pr_fast_linux = %w[lint-pr tests-pr-changed]
 full_linux = %w[
   lint tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3
   tests-portable-family-parallel tests-portable-serial tests-herdr
 ]
 pinned_ubuntu = %w[pr-plan test-coverage invariants cpu-pass-concurrency tests-timing-aggregate ci-gate]
-expected_all = (pr_fast_linux + full_linux + pinned_ubuntu + ["macos-stock-bash"]).sort
+expected_all = (full_linux + pinned_ubuntu + ["macos-stock-bash"]).sort
 raise "unaccounted jobs in runs-on check: #{(jobs.keys.sort - expected_all).inspect}" unless jobs.keys.sort == expected_all
 
 eval_runs_on = lambda do |raw, ctx|
@@ -741,28 +715,28 @@ eval_runs_on = lambda do |raw, ctx|
   result.to_s
 end
 
-mk = lambda do |event, head_repo, pr_var, full_var|
+# The context names only the variables a job may route on, so a job that reads
+# any other variable fails as an unexpected runs-on context ref.
+mk = lambda do |event, head_repo, full_var|
   {
     "github.event_name" => event,
     "github.repository" => "MrGTV-love/firstmate",
     "github.event.pull_request.head.repo.full_name" => head_repo,
-    "vars.FM_LINUX_PR_RUNNER" => pr_var,
     "vars.FM_LINUX_FULL_RUNNER" => full_var,
   }
 end
 
 scenarios = [
-  ["both unset on PR", mk.call("pull_request", "MrGTV-love/firstmate", "", ""), "ubuntu-latest", "ubuntu-latest"],
-  ["PR runner set only (default household split)", mk.call("pull_request", "MrGTV-love/firstmate", "fm-linux", ""), "fm-linux", "ubuntu-latest"],
-  ["PR runner set on push", mk.call("push", nil, "fm-linux", ""), "ubuntu-latest", "ubuntu-latest"],
-  ["Full runner set on push", mk.call("push", nil, "fm-linux", "fm-full"), "ubuntu-latest", "fm-full"],
-  ["Full runner set on workflow_dispatch", mk.call("workflow_dispatch", nil, "", "fm-full"), "ubuntu-latest", "fm-full"],
-  ["Both set on same-repo PR", mk.call("pull_request", "MrGTV-love/firstmate", "fm-linux", "fm-full"), "fm-linux", "fm-full"],
-  ["Both set on fork PR", mk.call("pull_request", "outsider/firstmate", "fm-linux", "fm-full"), "ubuntu-latest", "ubuntu-latest"],
-  ["Both set on deleted-fork PR", mk.call("pull_request", nil, "fm-linux", "fm-full"), "ubuntu-latest", "ubuntu-latest"],
+  ["unset on PR", mk.call("pull_request", "MrGTV-love/firstmate", ""), "ubuntu-latest"],
+  ["unset on push", mk.call("push", nil, ""), "ubuntu-latest"],
+  ["set on push", mk.call("push", nil, "fm-full"), "fm-full"],
+  ["set on workflow_dispatch", mk.call("workflow_dispatch", nil, "fm-full"), "fm-full"],
+  ["set on same-repo PR", mk.call("pull_request", "MrGTV-love/firstmate", "fm-full"), "fm-full"],
+  ["set on fork PR", mk.call("pull_request", "outsider/firstmate", "fm-full"), "ubuntu-latest"],
+  ["set on deleted-fork PR", mk.call("pull_request", nil, "fm-full"), "ubuntu-latest"],
 ]
 
-scenarios.each do |name, base_ctx, want_pr_fast, want_full|
+scenarios.each do |name, base_ctx, want_full|
   jobs.each do |job_name, job|
     actual = eval_runs_on.call(job.fetch("runs-on"), base_ctx.dup)
     want =
@@ -770,8 +744,6 @@ scenarios.each do |name, base_ctx, want_pr_fast, want_full|
         "macos-latest"
       elsif pinned_ubuntu.include?(job_name)
         "ubuntu-latest"
-      elsif pr_fast_linux.include?(job_name)
-        want_pr_fast
       else
         want_full
       end
@@ -779,13 +751,13 @@ scenarios.each do |name, base_ctx, want_pr_fast, want_full|
   end
 end
 RUBY
-  pass "fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest"
+  pass "full-matrix Linux CI lanes honor FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest"
 }
 
 test_pull_request_uploads_actual_tested_tree
 test_ci_matrices_match_executable_partitions
-test_pr_scope_job_predicates_and_ci_gate
-test_pr_plan_scope_on_fixture_merges
+test_job_predicates_and_ci_gate
+test_pr_plan_succeeds_on_any_changed_path
 test_family_parallel_shards_are_family_pure
 test_lint_changed_base_overrides_ci_full_inventory
 test_pr_pushes_supersede_within_one_pr

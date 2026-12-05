@@ -1,7 +1,7 @@
 # Firstmate portable test shards
 
 `bin/fm-test-run.sh` owns portable lane composition and execution.
-`tests/manifests/weight-hints.tsv` owns the managed duration hint tables (`portable-parallel`, `portable-serial`, `portable-family-parallel`, and `real-herdr`), and `tests/manifests/families/*.tests` (plus optional `*.paths`) own per-family test membership and declarative path triggers so concurrent PRs adding tests in different families edit separate files and stay on the fast PR changed-file gate.
+`tests/manifests/weight-hints.tsv` owns the managed duration hint tables (`portable-parallel`, `portable-serial`, `portable-family-parallel`, and `real-herdr`), and `tests/manifests/families/*.tests` (plus optional `*.paths`) own per-family test membership and declarative path triggers so concurrent PRs adding tests in different families edit separate files.
 Feature PRs must not hand-edit `tests/manifests/weight-hints.tsv` or append chronological per-PR prose to this document: new suites pack at the default weight until `bin/fm-refresh-test-hints.sh` (scheduled nightly via `.github/workflows/refresh-test-hints.yml`) regenerates the hints file from green `main` CI timing artifacts, with refresh provenance kept in the refresh commit or artifact rather than appended prose.
 An exception is a script that joins the portable parallel lanes, which needs its own `portable-parallel` row as [Parallel lanes](#parallel-lanes) describes.
 `bin/fm-test-isolation-proof.sh` owns the proven-isolated candidate set.
@@ -144,7 +144,7 @@ Read the derived packing estimates with that runner's `--check-coverage`; its he
 The largest individual hint sets a lower bound on the estimated duration of any split, regardless of how evenly the remaining work is assigned.
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
 
-`--check-coverage` refuses a parallel member that has no `portable-parallel` hint and an imbalance of more than five percent between the smallest and largest lane totals, so a hints-only PR on the fast gate meets the same contract as full CI.
+`--check-coverage` refuses a parallel member that has no `portable-parallel` hint and an imbalance of more than five percent between the smallest and largest lane totals.
 The missing-hint refusal applies to portable parallel members, and a missing or malformed hints file also refuses coverage.
 A new unmeasured serial test needs no timing sample first: it packs at the [default weight](#portable-serial-ci-shards) within the serial missing-hint percentage.
 If repacking cannot fit the timing hints, review the measured outlier or add a shard rather than increasing the packing budget.
@@ -468,7 +468,7 @@ Measure native-Windows-only scripts through the focused Git Bash runner and reta
 
 ## Coverage guard
 
-`bin/fm-test-run.sh --check-coverage` first validates `tests/manifests/` in `validate_test_manifests` and fails closed on a missing, malformed, duplicate, or unknown-family manifest entry; [`tests/fm-test-manifests.test.sh`](../tests/fm-test-manifests.test.sh) owns those refusal cases and also runs the guard on the checked-out manifests, so a manifest-only PR on the fast gate runs the guard on the real checkout.
+`bin/fm-test-run.sh --check-coverage` first validates `tests/manifests/` in `validate_test_manifests` and fails closed on a missing, malformed, duplicate, or unknown-family manifest entry; [`tests/fm-test-manifests.test.sh`](../tests/fm-test-manifests.test.sh) owns those refusal cases and also runs the guard on the checked-out manifests.
 It then verifies that the parallel lanes partition the proven-isolated set, less the runner contract suite that runs [serially](#parallel-lanes).
 It also verifies that the parallel lanes, portable family-parallel lane, portable serial lane, and real-Herdr family are disjoint and cover every `tests/*.test.sh` script.
 It separately verifies that the portable family-parallel, portable serial, and real-Herdr CI shards are non-empty, disjoint, and together equal their lanes.
@@ -513,7 +513,7 @@ CI requires its per-root bounds, so an unenforceable deadline or address-space l
 Its `--list-files` interface exposes partition membership; `tests/fm-lint.test.sh` verifies complete/disjoint executed roots, changed-source selection, and shared-cache invalidation.
 `tests/fm-lint-report.test.sh` verifies initial analysis flags, fallback reporting, and seeded finding parity.
 The workflow uploads each partition's quiet telemetry plus its per-root lifecycle sidecar to distinguish analysis cost, memory use, and host contention.
-No fast mode, path skips, or paid runner provisioning is part of the partition layout; ordinary PRs replace the partitions with the changed-file lint described below.
+No fast mode, path skips, or paid runner provisioning is part of the partition layout.
 The [lint script header](../bin/fm-lint.sh) owns host-wide slot controls and queue-time accounting; `tests/fm-lint-slots.test.sh` covers the CPU-derived cap, concurrent admission, per-run fair share between unequal runs, FIFO progress without barging past older or stopped waiters, cache-hit slot bypass, ungated fallback, inherited-slot lifetime, queued-root timing, and the macOS resident-memory watch's bound, footprint bound, narrower retry, owner-loss cleanup, own-tree sampling, reader reply deadlines, stalled-reader replacement, and restart limit, plus refusal of a test shim that resolves to itself.
 
 The [lint script header](../bin/fm-lint.sh) owns local dependency discovery, conservative unresolved-import selection, and successful-result cache controls; these do not replace full joint source analysis.
@@ -541,10 +541,7 @@ macOS cannot exercise the CI address-space limit; required-bounds coverage must 
 
 The longer-term performance objective remains a complete green run under fifteen minutes including start delay; a passing packing model does not establish that latency.
 The immediate packing target is the runner's modeled script budget, not a claim that more shards alone can make an indivisible script faster.
-The runner's `--list-lanes` and the jobs and matrices in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) enumerate the full-suite shards on `main` and full-CI PRs.
-Ordinary PRs use the fast changed-file gate, plus conditional Herdr and macOS jobs when relevant paths change.
-`pr-plan` escalates a PR to the full suite on the `full-ci` label, a core CI or runner file edit, more than sixty selected portable tests, or a modeled `tests-pr-changed` wall clock (`bin/fm-test-run.sh --modeled-lane-ms`) above 2100000 ms, which keeps 25 minutes of headroom under the 60-minute cap.
-That model packs the proven-isolated phase and each concurrent-safe family phase longest-first into `portable_parallel_effective_jobs` bins, as the automatic `--changed` scheduler runs them one phase after another, and adds the serial weight of every script that cannot run concurrently.
+The runner's `--list-lanes` and the jobs and matrices in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) enumerate the full-suite shards, which every pull request, push to `main`, and `workflow_dispatch` runs.
 On every run, `ci-gate` reads the results of all other jobs and is the single required CI context.
 Compare complete before/after runs, preserve cancelled and partial-run evidence, and measure a representative normal-run sample before claiming a P95 improvement.
 The workflow retains per-PR supersession and coalesces main pushes into one group per branch, so a burst of merges queues one pending run for the newest commit and never cancels the running one.
@@ -566,7 +563,7 @@ The bounds sit at true extremes, far above healthy duration, so a loaded runner 
 | Tier | Jobs | Bound | Rationale |
 |---|---|---|---|
 | Fast | PR gate planner, CI gate, coverage guard, repo invariants, timing aggregate | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
-| Normal | lint partitions, PR changed lint, PR changed behavior tests, portable parallel shards, portable family-parallel shards, portable serial shards, CPU pass concurrency proofs, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
+| Normal | lint partitions, portable parallel shards, portable family-parallel shards, portable serial shards, CPU pass concurrency proofs, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
 | Heavy | Herdr | family-run step 60 minutes under a 120-minute job-level last-resort backstop | Across the last 30 completed `ci.yml` runs (run numbers 425 to 454), the 29 successful family-run steps took 13m51s to 17m12s. Three times the longest is 51m36s, so the step is capped at 60 minutes, an extreme hang tripwire a loaded runner does not reach. It fails a wedged suite while the `always()` cleanup and timing upload still run, and the job cap only catches a hang outside that step. |
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) holds the executable values and names each job's tier beside its `timeout-minutes`.

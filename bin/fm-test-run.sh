@@ -21,7 +21,6 @@
 #   fm-test-run.sh --list --lane portable-parallel-1
 #   fm-test-run.sh --list-scheduled --family <name>
 #   fm-test-run.sh --list-scheduled --lane portable-parallel-1
-#   fm-test-run.sh --modeled-lane-ms --changed --base <git-ref>
 #   fm-test-run.sh --list-families
 #   fm-test-run.sh --list-concurrent-safe-families
 #   fm-test-run.sh --concurrent-safe-family-jobs-max <name>
@@ -58,18 +57,6 @@
 #                   --family and --changed do not add the real-Treehouse holder
 #                   of moved cases; bin/fm-test-isolation-proof.sh uses it to
 #                   keep a family pool inside that family
-#   --modeled-lane-ms
-#                   print the modeled wall clock (ms) of running the selection
-#                   with automatic concurrency, and exit 0: the proven-isolated
-#                   phase and each concurrent-safe family phase are packed
-#                   longest-first into portable_parallel_effective_jobs bins,
-#                   and the scripts that cannot run concurrently add their
-#                   serial weights one at a time. Isolated scripts weigh their
-#                   parallel hint, family scripts their family-parallel hint,
-#                   and every script falls back to its serial hint, then the
-#                   serial default weight. The PR gate planner in
-#                   .github/workflows/ci.yml escalates to the full suite past
-#                   its budget.
 #   --base <ref>    with --changed, compare against this ref (default: origin/main)
 #   --exclude-family <name>
 #                   drop scripts whose primary family matches <name> after selection
@@ -293,7 +280,6 @@ MODE=
 LIST_ONLY=0
 LIST_SCHEDULED=0
 NO_INHERITED=0
-PRINT_MODELED_LANE=0
 LIST_FAMILIES=0
 LIST_CONCURRENT_SAFE_FAMILIES=0
 LIST_LANES=0
@@ -2937,10 +2923,6 @@ while [ "$#" -gt 0 ]; do
       NO_INHERITED=1
       shift
       ;;
-    --modeled-lane-ms)
-      PRINT_MODELED_LANE=1
-      shift
-      ;;
     --list-families)
       LIST_FAMILIES=1
       shift
@@ -3086,11 +3068,10 @@ esac
 # Refuse before any suite is selected or run. The inspection modes execute
 # nothing: --list-families, --list-concurrent-safe-families, --list-lanes,
 # --check-coverage, --concurrent-safe-family-jobs-max and --aggregate-json have
-# already exited above, and --list, --list-scheduled and --modeled-lane-ms
-# print their selection and exit below. An unset MODE still falls through to the usage error, so a caller
+# already exited above, and --list and --list-scheduled print their selection
+# and exit below. An unset MODE still falls through to the usage error, so a caller
 # who named no selection mode is told that rather than this.
-if [ -n "${MODE:-}" ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ] \
-  && [ "$PRINT_MODELED_LANE" -eq 0 ]; then
+if [ -n "${MODE:-}" ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ]; then
   refuse_primary_checkout_for_task
 fi
 
@@ -3136,33 +3117,6 @@ fi
 for token in "${FAIL_ON_GATE_SKIP[@]+"${FAIL_ON_GATE_SKIP[@]}"}"; do
   SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$token"
 done
-if [ "$PRINT_MODELED_LANE" -eq 1 ]; then
-  for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
-    if is_proven_isolated_script "$s"; then
-      printf 'isolated\t%s\n' "$(portable_parallel_weight_for "$s")"
-    elif script_allows_concurrency "$s"; then
-      printf 'family:%s\t%s\n' "$(family_for_basename "$(basename "$s")")" "$(portable_family_parallel_weight_for "$s")"
-    else
-      printf 'serial\t%s\n' "$(portable_serial_weight_for "$s")"
-    fi
-  done | LC_ALL=C sort -t"$(printf '\t')" -k1,1 -k2,2nr \
-    | awk -F '\t' -v bins="$(portable_parallel_effective_jobs "$JOBS_MAX")" '
-        function close_phase(   b, top) {
-          top = 0
-          for (b = 1; b <= bins; b++) { if (load[b] > top) top = load[b]; load[b] = 0 }
-          total += top
-        }
-        $1 == "serial" { total += $2; next }
-        {
-          if ($1 != phase) { if (phase != "") close_phase(); phase = $1 }
-          target = 1
-          for (b = 2; b <= bins; b++) if (load[b] < load[target]) target = b
-          load[target] += $2
-        }
-        END { if (phase != "") close_phase(); printf "%d\n", total }
-      '
-  exit 0
-fi
 if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
   if [ "$LIST_SCHEDULED" -eq 1 ]; then
     for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
