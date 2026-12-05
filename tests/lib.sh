@@ -592,6 +592,18 @@ fm_test_process_alive() {  # <pidfile> <command-needle>
   return 1
 }
 
+# True while <pid> exists and is not a zombie. A state ps cannot read counts as
+# live, never as exited.
+is_live_non_zombie() {
+  local pid=$1 stat
+  kill -0 "$pid" 2>/dev/null || return 1
+  stat=$(ps -p "$pid" -o stat= 2>/dev/null || true)
+  case "$stat" in
+    Z*) return 1 ;;
+  esac
+  return 0
+}
+
 # fm_test_signal_owned <signal> <pidfile> <command-needle> [group]
 # Signal a fixture only while fm_test_process_alive proves it is still the one
 # fm_test_record_process recorded, so a reaped and reused pid is never

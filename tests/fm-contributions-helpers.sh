@@ -97,11 +97,7 @@ contribution_watcher_polled_twice() {
 
 # The launcher job, whose exit status is the watcher's, has exited.
 contribution_launcher_gone() {
-  local stat
-  kill -0 "$CONTRIB_WATCHER_LAUNCHER" 2>/dev/null || return 0
-  stat=$(ps -o stat= -p "$CONTRIB_WATCHER_LAUNCHER" 2>/dev/null) || return 0
-  case "$stat" in *Z*) return 0 ;; esac
-  return 1
+  ! is_live_non_zombie "$CONTRIB_WATCHER_LAUNCHER"
 }
 
 # Wait, by outcome, for the watcher to exit and leave its exit status in

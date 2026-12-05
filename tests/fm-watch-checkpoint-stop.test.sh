@@ -186,6 +186,31 @@ test_stop_during_stale_lock_recovery_releases_both_locks() {
   pass "a watcher stopped during stale-lock recovery releases its lock and steal marker"
 }
 
+# Reclaiming a stale singleton makes this watcher owe the recovery wake from the
+# moment its claim lands, before startup has recorded that debt anywhere else.
+# A stop there, over an episode already announced, must return the episode to
+# pending so the next checkpoint still delivers its one recovery wake.
+test_stop_after_reclaiming_a_stale_lock_leaves_the_recovery_owed() {
+  local home state status
+  home=$(make_home steal-owed)
+  state="$home/state"
+  mkdir "$state/.watch.lock"
+  printf '999999999\n' > "$state/.watch.lock/pid"
+  printf 'announced:downtime:owed.1.aaa\n' > "$state/.watcher-down"
+  stop_inside_acquisition "$home" 1
+  assert_path_gone "$state/.watch.lock" "a watcher stopped while reclaiming a stale lock kept its lock"
+  assert_path_gone "$state/.watch.lock.steal" "a watcher stopped while reclaiming a stale lock kept the steal marker"
+  [ "$(cat "$state/.watcher-down")" = pending:downtime:owed.1.aaa ] \
+    || fail "a watcher stopped while reclaiming a stale lock left its recovery announced: $(cat "$state/.watcher-down")"
+  status=0
+  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
+    "$CHECKPOINT" --seconds 30 >"$home/next-out.txt" 2>"$home/next-err.txt" || status=$?
+  expect_code 0 "$status" "the next checkpoint after a stale reclaim stopped: $(cat "$home/next-out.txt" "$home/next-err.txt")"
+  [ "$(grep -c '^check: rearm-resurface$' "$home/next-out.txt" || true)" -eq 1 ] \
+    || fail "the recovery owed after a stale reclaim did not surface exactly once: $(cat "$home/next-out.txt")"
+  pass "a watcher stopped while reclaiming a stale lock leaves that recovery owed to the next checkpoint"
+}
+
 # The lock alarm queues its wake with observation-only locking, under which a
 # lock is taken only when free. A stop while that append holds the
 # downtime-marker lock must not leave either cleanup in that mode: cleanup
@@ -374,13 +399,14 @@ PM
   bound=${bound//[[:space:]]/}
   assert_contains "$(fm_test_process_read args "$bound")" perl "the held watcher's parent is not the Perl bound"
   kill -ALRM "$bound" || fail "could not expire the held watcher's deadline"
-  await_gone "$watcher" || fail "KILL never ended a watcher whose cleanup never finished"
-  awk -v grace="$grace" '$1 == "TERM" { term = $2 } $1 == "KILL" { kill_at = $2 }
-    END { exit !(term && kill_at && kill_at - term >= grace) }' "$home/signal-times" \
-    || fail "KILL did not wait the ${grace}s cleanup grace after the follow-up TERM: $(cat "$home/signal-times")"
+  await_gone "$checkpoint_pid" || fail "KILL never ended a watcher whose cleanup never finished"
   status=0
   wait "$checkpoint_pid" || status=$?
   expect_code 124 "$status" "checkpoint exit after KILL ended a held cleanup: $(cat "$home/out.txt" "$home/err.txt")"
+  process_gone "$watcher" || fail "the held fixture watcher outlived its checkpoint"
+  awk -v grace="$grace" '$1 == "TERM" { term = $2 } $1 == "KILL" { kill_at = $2 }
+    END { exit !(term && kill_at && kill_at - term >= grace) }' "$home/signal-times" \
+    || fail "KILL did not wait the ${grace}s cleanup grace after the follow-up TERM: $(cat "$home/signal-times")"
   pass "a checkpoint follows an unanswered interrupt with TERM and leaves the cleanup it starts its whole grace"
 }
 
@@ -446,6 +472,7 @@ SH
 test_stop_during_watcher_startup_releases_the_lock
 test_stop_after_the_lock_claim_releases_the_lock
 test_stop_during_stale_lock_recovery_releases_both_locks
+test_stop_after_reclaiming_a_stale_lock_leaves_the_recovery_owed
 test_stop_inside_a_lock_alarm_releases_the_lock
 test_stop_at_the_cleanup_handover_releases_the_lock
 test_stop_before_the_recovery_wake_leaves_it_owed
