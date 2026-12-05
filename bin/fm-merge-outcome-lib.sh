@@ -21,8 +21,11 @@
 # is committed, so a failed commit stays eligible for at-least-once retry and
 # may rarely duplicate rather than leave a merge silent.
 # A taskless merge (below) is the exception: it neither reads nor writes that
-# marker, which task readers take as a task's own merge evidence, and a repeated
-# report relies on the identical wake key and parent-channel line to collapse.
+# marker, which task readers take as a task's own merge evidence. Wake-key
+# deduplication covers only rows still unacknowledged in the queue, so it is not
+# a retry receipt; a repeated taskless report does not arise, because a retry on
+# a merged PR refuses at state MERGED before any forge call or outcome, and no
+# merge poll is armed for taskless landings.
 #
 # Sourced by bin/fm-pr-merge.sh, bin/fm-watch.sh, and tests. No side effects on
 # source beyond its sourced libraries.
