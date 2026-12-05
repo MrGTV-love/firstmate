@@ -31,15 +31,15 @@ tasks-axi tasks-axi 0.2.6
 pi @earendil-works/pi-coding-agent 1.8.0
 typescript typescript 7.0.2'
 
-refuse() {
+die() {
   printf 'fm-ci-install-tools.sh: %s\n' "$*" >&2
   exit 2
 }
 
-[ "$#" -gt 0 ] || refuse "usage: fm-ci-install-tools.sh <tool>... (tool: tasks-axi, pi, typescript)"
+[ "$#" -gt 0 ] || die "usage: fm-ci-install-tools.sh <tool>... (tool: tasks-axi, pi, typescript)"
 
 if [ -n "${FM_CI_TOOL_PINS_FILE:-}" ]; then
-  pins=$(cat "$FM_CI_TOOL_PINS_FILE") || refuse "cannot read pin table $FM_CI_TOOL_PINS_FILE"
+  pins=$(cat "$FM_CI_TOOL_PINS_FILE") || die "cannot read pin table $FM_CI_TOOL_PINS_FILE"
 else
   pins=$BUILTIN_PINS
 fi
@@ -53,11 +53,11 @@ while read -r tool package version _; do
     continue
   fi
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-    refuse "$tool pins $package@$version, which is not an exact x.y.z release"
+    die "$tool pins $package@$version, which is not an exact x.y.z release"
   known="$known $tool"
 done <<< "$pins"
 [[ $cutoff =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
-  refuse "the pin table needs one 'before <YYYY-MM-DDTHH:MM:SSZ>' resolution cutoff, got '${cutoff}'"
+  die "the pin table needs one 'before <YYYY-MM-DDTHH:MM:SSZ>' resolution cutoff, got '${cutoff}'"
 
 specs=()
 packages=()
@@ -69,7 +69,7 @@ for want in "$@"; do
     specs+=("$package@$version")
     packages+=("$package")
   done <<< "$pins"
-  [ -n "$found" ] || refuse "unknown tool '$want' (known:$known)"
+  [ -n "$found" ] || die "unknown tool '$want' (known:$known)"
 done
 
 npm install -g "--before=$cutoff" "${specs[@]}"
