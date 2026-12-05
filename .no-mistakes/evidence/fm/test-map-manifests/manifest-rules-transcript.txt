@@ -1,0 +1,61 @@
+== new row adds a target without editing the runner :: row=bin/fm-gh-rest.sh$'	'__script__:fm-brief.test.sh
+tests/fm-bearings-board-render.test.sh
+tests/fm-bearings-snapshot.test.sh
+tests/fm-contributions-review-bots.test.sh
+tests/fm-contributions.test.sh
+tests/fm-fleet-snapshot-tmp-leak.test.sh
+tests/fm-fleet-snapshot-view.test.sh
+tests/fm-gh-rest.test.sh
+tests/fm-home-summary-refresh.test.sh
+tests/fm-open-loops.test.sh
+tests/fm-brief.test.sh
+exit=0
+== unknown family refuses :: row=bin/fm-gh-rest.sh$'	'pure-contract-unt
+fm-test-run: invalid path rule in /tmp/fm-live.xkh366/new/tests/manifests/families/standalone.paths: bin/fm-gh-rest.sh	pure-contract-unt
+fm-test-run: invalid path rule matched source path: bin/fm-gh-rest.sh
+exit=2
+== non-test target refuses :: row=bin/fm-gh-rest.sh$'	'__script__:git-config-helpers.sh
+fm-test-run: invalid path rule in /tmp/fm-live.xkh366/new/tests/manifests/families/standalone.paths: bin/fm-gh-rest.sh	__script__:git-config-helpers.sh
+fm-test-run: invalid path rule matched source path: bin/fm-gh-rest.sh
+exit=2
+== absent non-test target refuses :: row=bin/fm-gh-rest.sh$'	'__script__:missing-helper.sh
+fm-test-run: invalid path rule in /tmp/fm-live.xkh366/new/tests/manifests/families/standalone.paths: bin/fm-gh-rest.sh	__script__:missing-helper.sh
+fm-test-run: invalid path rule matched source path: bin/fm-gh-rest.sh
+exit=2
+== extra tab refuses :: row=bin/fm-gh-rest.sh$'	'__script__:fm-absent.test.sh$'	'extra
+fm-test-run: invalid path rule in /tmp/fm-live.xkh366/new/tests/manifests/families/standalone.paths: bin/fm-gh-rest.sh	__script__:fm-absent.test.sh	extra
+fm-test-run: invalid path rule matched source path: bin/fm-gh-rest.sh
+exit=2
+== no tab refuses :: row=bin/fm-gh-rest.sh
+fm-test-run: invalid path rule in /tmp/fm-live.xkh366/new/tests/manifests/families/standalone.paths: bin/fm-gh-rest.sh
+fm-test-run: invalid path rule matched source path: bin/fm-gh-rest.sh
+exit=2
+== empty target refuses :: row=bin/fm-gh-rest.sh$'	'
+fm-test-run: invalid path rule in /tmp/fm-live.xkh366/new/tests/manifests/families/standalone.paths: bin/fm-gh-rest.sh	
+fm-test-run: invalid path rule matched source path: bin/fm-gh-rest.sh
+exit=2
+== absent test selects nothing extra :: row=bin/fm-gh-rest.sh$'	'__script__:fm-absent.test.sh
+tests/fm-bearings-board-render.test.sh
+tests/fm-bearings-snapshot.test.sh
+tests/fm-contributions-review-bots.test.sh
+tests/fm-contributions.test.sh
+tests/fm-fleet-snapshot-tmp-leak.test.sh
+tests/fm-fleet-snapshot-view.test.sh
+tests/fm-gh-rest.test.sh
+tests/fm-home-summary-refresh.test.sh
+tests/fm-open-loops.test.sh
+exit=0
+-- check-coverage on the absent-test row
+fm-test-run: coverage guard: invalid path rule in /tmp/fm-live.xkh366/new/tests/manifests/families/standalone.paths: bin/fm-gh-rest.sh	__script__:fm-absent.test.sh
+exit=1
+== early-return path ignores rows :: row=tests/manifests/weight-hints.tsv$'	'__script__:fm-brief.test.sh
+tests/fm-test-manifests.test.sh
+tests/fm-ci-workflow.test.sh
+exit=0
+== editing only a manifest
+tests/fm-test-manifests.test.sh
+tests/fm-ci-workflow.test.sh
+exit=0
+== check-coverage on untouched checkout
+FM_TEST_COVERAGE ok total=514 parallel=30 parallel_max_ms=2293416 parallel_imbalance_ms=2115 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1008068 parallel_budget_ms=1200000 family_parallel=214 family_parallel_shards=8 family_parallel_jobs=3 serial=251 serial_shards=19 serial_unhinted=8 serial_max_ms=1356235 serial_budget_ms=1200000 serial_indivisible_ms=1356235 herdr=19 herdr_shards=3
+exit=0

@@ -1,0 +1,13 @@
+Changed-path map equivalence: main runner (9418e3471) vs this PR (8341f136b)
+
+Method: in throwaway checkouts of each commit, a copy of each bin/fm-test-run.sh got a dump hook before
+argument parsing that called the runner's own families_for_changed_path for each input path.
+Output per path = the sorted, de-duplicated set of emitted targets. This is not the --list CLI.
+
+Inputs: 1504 paths = every tracked file at 8341f136b plus synthetic instantiations (* -> "zz-synth" and "")
+of every .paths row glob and every case-arm pattern parsed from the main runner.
+
+Result: 1504 lines from each runner, `diff` empty (0 differing paths).
+(The raw per-path dumps were removed with the scratch checkout; this file records the observed result.)
+
+Real --changed --list CLI comparisons are in old-vs-new-changed-selection.txt.

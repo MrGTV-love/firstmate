@@ -1,0 +1,12 @@
+== PR commit touching only tests/manifests/families/standalone.paths
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=138468 reason=changed-gate
+exit=0
+run_full=false
+run_herdr=false
+run_macos=false
+== PR commit touching only bin/fm-test-run.sh
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=67 modeled_lane_ms=0 reason=core-infra:bin/fm-test-run.sh
+exit=0
+run_full=true
+run_herdr=false
+run_macos=true
