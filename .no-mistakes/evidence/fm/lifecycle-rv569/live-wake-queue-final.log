@@ -1,0 +1,142 @@
+=== S1 [BASE] counter left empty (torn write) after wake 1 was shown; then a new wake and the old ack ===
+  append wake-one -> rc=0
+  shown to main:
+    1 wake-one
+  printed ack: --ack-through 1 --recovery-generation 86677.1796497952.KqMh3y
+  (counter truncated)
+  append wake-two -> rc=0
+  counter=[1]  queue (seq key):
+    1 wake-one
+    1 wake-two
+  ran ack -> rc=0
+  after ack:
+  counter=[1]  queue (seq key):
+=== S1 [TARGET] counter left empty (torn write) after wake 1 was shown; then a new wake and the old ack ===
+  append wake-one -> rc=0
+  shown to main:
+    1 wake-one
+  printed ack: --ack-through 1 --recovery-generation 90127.1796497955.pMgb1N
+  (counter truncated)
+fm_wake_append: wake counter $LAB/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append wake-two -> rc=1
+  counter=[]  queue (seq key):
+    1 wake-one
+  ran ack -> rc=0
+  after ack:
+  counter=[]  queue (seq key):
+  -- operator follows the error text: write highest seq ever issued, retry --
+  append wake-one -> rc=0
+  shown to main:
+    1 wake-one
+  printed ack: --ack-through 1 --recovery-generation 93133.1796497958.HLjoFX
+fm_wake_append: wake counter $LAB/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append wake-two -> rc=1
+  append wake-two -> rc=0
+  counter=[2]  queue (seq key):
+    1 wake-one
+    2 wake-two
+  ran ack -> rc=0
+  after old ack (wake-two must remain):
+  counter=[2]  queue (seq key):
+    2 wake-two
+  shown to main:
+    2 wake-two
+  printed ack: --ack-through 2 --recovery-generation 93133.1796497958.HLjoFX
+=== S2 [TARGET] unreadable counter shapes must fail the append and change nothing ===
+ - garbage
+fm_wake_append: wake counter $LAB/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append wake-two -> rc=1
+  queue rows=1 leftover-tmp=0
+ - negative
+fm_wake_append: wake counter $LAB/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append wake-two -> rc=1
+  queue rows=1 leftover-tmp=0
+ - mode000
+fm_wake_append: wake counter $LAB/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append wake-two -> rc=1
+  queue rows=1 leftover-tmp=0
+ - dangling-symlink
+fm_wake_append: wake counter $LAB/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append wake-two -> rc=1
+  queue rows=1 leftover-tmp=0
+ - directory
+fm_wake_append: wake counter $LAB/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  append wake-two -> rc=1
+  queue rows=1 leftover-tmp=0
+=== S3 counter older than queued rows (lost counter update) ===
+ - BASE
+  append a -> rc=0
+  append b -> rc=0
+  shown to main:
+    1 a
+    2 b
+  printed ack: --ack-through 2 --recovery-generation 3058.1796497965.hwCgxM
+  append c -> rc=0
+  ran ack -> rc=0
+  after ack of the shown rows:
+  counter=[1]  queue (seq key):
+ - TARGET
+  append a -> rc=0
+  append b -> rc=0
+  shown to main:
+    1 a
+    2 b
+  printed ack: --ack-through 2 --recovery-generation 6695.1796497968.bGJ96a
+  append c -> rc=0
+  ran ack -> rc=0
+  after ack of the shown rows:
+  counter=[3]  queue (seq key):
+    3 c
+=== S4 producer dies / write step fails while replacing the counter ===
+ - kill-before-rename
+  append c -> rc=137
+  after fault:
+  counter=[2]  queue (seq key):
+    1 a
+    2 b
+  append d -> rc=0
+  counter=[3]  queue (seq key):
+    1 a
+    2 b
+    3 d
+  leftover-tmp=1
+ - mv-fails
+  append c -> rc=1
+  after fault:
+  counter=[2]  queue (seq key):
+    1 a
+    2 b
+  append d -> rc=0
+  counter=[3]  queue (seq key):
+    1 a
+    2 b
+    3 d
+  leftover-tmp=0
+ - mktemp-fails
+  append c -> rc=1
+  after fault:
+  counter=[2]  queue (seq key):
+    1 a
+    2 b
+  append d -> rc=0
+  counter=[3]  queue (seq key):
+    1 a
+    2 b
+    3 d
+  leftover-tmp=0
+=== S5 [TARGET] 40 concurrent appends while a reader polls the counter ===
+  reader polls=4338 empty-or-nonnumeric=0
+  failed=0 rows=41 unique-seqs=41 max=41 counter=41
+=== S6 [TARGET] real watcher -> queue -> drain, including a broken counter ===
+ - watcher with empty counter
+fm_wake_append: wake counter $LAB/state/.wake-queue.seq is unreadable or not a number; write the highest wake seq ever issued to it
+  watcher rc=1
+  counter=[]  queue (seq key):
+ - counter repaired, watcher restarted
+signal: $LAB/state/demo.status
+  watcher rc=0
+  counter=[1]  queue (seq key):
+    1 demo.status
+  shown to main:
+    1 demo.status
+  printed ack: --ack-through 1 --recovery-generation 50734.1796498049.RhuKJn

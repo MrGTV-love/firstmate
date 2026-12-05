@@ -1,0 +1,33 @@
+unmodified: exit=0
+Progress(14) at 2026-12-05 12:04:37: 744 states generated, 397 distinct states found, 0 states left on queue.
+Model checking completed. No error has been found.
+744 states generated, 397 distinct states found, 0 states left on queue.
+run: no matches found: /Users/charlesabrooker/tmp/fm-mut.1hB9QX/tmp/fm-tlc.*
+  leftover TLC dirs: 0
+trunc-nofloor: exit=12
+Error: Invariant NoUnseenConsumption is violated.
+Error: The behavior up to this point is:
+run: no matches found: /Users/charlesabrooker/tmp/fm-mut.1hB9QX/tmp/fm-tlc.*
+  leftover TLC dirs: 0
+trunc-floor: exit=0
+Progress(14) at 2026-12-05 12:04:39: 737 states generated, 391 distinct states found, 0 states left on queue.
+Model checking completed. No error has been found.
+737 states generated, 391 distinct states found, 0 states left on queue.
+run: no matches found: /Users/charlesabrooker/tmp/fm-mut.1hB9QX/tmp/fm-tlc.*
+  leftover TLC dirs: 0
+cutoff-minus1: exit=13
+Progress(14) at 2026-12-05 12:04:41: 656 states generated, 306 distinct states found, 0 states left on queue.
+Error: Temporal properties were violated.
+Error: The following behavior constitutes a counter-example:
+656 states generated, 306 distinct states found, 0 states left on queue.
+run: no matches found: /Users/charlesabrooker/tmp/fm-mut.1hB9QX/tmp/fm-tlc.*
+  leftover TLC dirs: 0
+bounds-5-3: exit=0
+Progress(22) at 2026-12-05 12:04:44: 79,207 states generated, 24,485 distinct states found, 0 states left on queue.
+Model checking completed. No error has been found.
+79207 states generated, 24485 distinct states found, 0 states left on queue.
+run: no matches found: /Users/charlesabrooker/tmp/fm-mut.1hB9QX/tmp/fm-tlc.*
+  leftover TLC dirs: 0
+missing jar:
+check.sh: tla2tools.jar not found at /Users/charlesabrooker/tmp/fm-mut.1hB9QX/none.jar; run 'brew install --cask tla+-toolbox' or set FM_TLA2TOOLS_JAR
+exit=2

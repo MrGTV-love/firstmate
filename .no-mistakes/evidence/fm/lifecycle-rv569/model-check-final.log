@@ -1,0 +1,18 @@
+unmodified: exit=0 leftover-tlc-dirs=0
+Model checking completed. No error has been found.
+  because two distinct states had the same fingerprint:
+744 states generated, 397 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 14.
+missing-jar: exit=2 leftover-tlc-dirs=0
+check.sh: tla2tools.jar not found at /Users/charlesabrooker/tmp/fm-mut.5p3om2/none.jar; run 'brew install --cask tla+-toolbox' or set FM_TLA2TOOLS_JAR
+trunc-nofloor: exit=12 leftover-tlc-dirs=0
+Error: Invariant NoUnseenConsumption is violated.
+361 states generated, 241 distinct states found, 79 states left on queue.
+trunc-floor: exit=0 leftover-tlc-dirs=0
+Model checking completed. No error has been found.
+  because two distinct states had the same fingerprint:
+737 states generated, 391 distinct states found, 0 states left on queue.
+cutoff-minus1: exit=13 leftover-tlc-dirs=0
+Checking 3 branches of temporal properties for the complete state space with 918 total distinct states at (2026-12-05 13:15:51)
+Error: Temporal properties were violated.
+656 states generated, 306 distinct states found, 0 states left on queue.
