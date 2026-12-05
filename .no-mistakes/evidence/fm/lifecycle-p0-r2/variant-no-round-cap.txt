@@ -1,0 +1,95 @@
+$ .agents/skills/verify-task-lifecycle/check.sh variants/no-round-cap.cfg
+variants/no-round-cap.cfg: ReviewConverges violated (TLC status 13)
+Error: Action property line 343, col 8 to line 345, col 79 of module TaskLifecycle is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
+        finished |-> FALSE,
+        verdict |-> "none",
+        round |-> 0,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "running",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 1,
+        quiet |-> FALSE ] )
+
+State 2: <Finish line 185, col 5 to line 187, col 70 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
+        finished |-> TRUE,
+        verdict |-> "none",
+        round |-> 0,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "running",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 1,
+        quiet |-> FALSE ] )
+
+State 3: <Grade line 239, col 5 to line 249, col 69 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
+        finished |-> TRUE,
+        verdict |-> "reject",
+        round |-> 1,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "running",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 1,
+        quiet |-> FALSE ] )
+
+State 4: <Finish line 185, col 5 to line 187, col 70 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
+        finished |-> TRUE,
+        verdict |-> "none",
+        round |-> 1,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "running",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 1,
+        quiet |-> FALSE ] )
+
+State 5: <Grade line 239, col 5 to line 249, col 69 of module TaskLifecycle>
+task = ( t1 :>
+      [ meta |-> TRUE,
+        alive |-> TRUE,
+        paused |-> FALSE,
+        finished |-> TRUE,
+        verdict |-> "reject",
+        round |-> 2,
+        hold |-> "none",
+        closed |-> FALSE,
+        shown |-> FALSE,
+        report |-> "none",
+        row |-> "running",
+        elapsed |-> FALSE,
+        misses |-> 0,
+        entries |-> 1,
+        quiet |-> FALSE ] )
+
+exit=13  wall=20s

@@ -1,0 +1,62 @@
+===== cap-no-rehail
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93E2Y6NBN5DMHHB65KPRZRE/.lifecycle-probe-6Qu3eZ/cap-no-rehail/check.sh
+TaskLifecycle.cfg: ReviewConverges violated (TLC status 13)
+Error: Action property line 343, col 8 to line 345, col 79 of module TaskLifecycle is violated.
+Error: The behavior up to this point is:
+exit=13
+===== cap-no-rehail-without-conjunct
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93E2Y6NBN5DMHHB65KPRZRE/.lifecycle-probe-6Qu3eZ/cap-no-rehail-without-conjunct/check.sh
+TaskLifecycle.cfg: every property holds over 48505 distinct states
+exit=0
+===== probes-target
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93E2Y6NBN5DMHHB65KPRZRE/.lifecycle-probe-6Qu3eZ/probes-target/check.sh
+TaskLifecycle.cfg: every property holds over 48021 distinct states
+exit=0
+===== probes-no-grade-wait
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93E2Y6NBN5DMHHB65KPRZRE/.lifecycle-probe-6Qu3eZ/probes-no-grade-wait/check.sh
+TaskLifecycle.cfg: ProbeNoGradeUnderCapHold violated (TLC status 13)
+Error: Action property ProbeNoGradeUnderCapHold is violated.
+Error: The behavior up to this point is:
+exit=13
+===== probes-stale-window
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93E2Y6NBN5DMHHB65KPRZRE/.lifecycle-probe-6Qu3eZ/probes-stale-window/check.sh
+TaskLifecycle.cfg: ProbeAnswerFreshWindow violated (TLC status 13)
+Error: Action property ProbeAnswerFreshWindow is violated.
+Error: The behavior up to this point is:
+exit=13
+===== invariant-only
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93E2Y6NBN5DMHHB65KPRZRE/.lifecycle-probe-6Qu3eZ/invariant-only/check.sh
+TaskLifecycle.cfg: TypeOK violated (TLC status 12)
+Error: Invariant TypeOK is violated.
+Error: The behavior up to this point is:
+exit=12
+===== multiline-cfg
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93E2Y6NBN5DMHHB65KPRZRE/.lifecycle-probe-6Qu3eZ/multiline-cfg/check.sh
+check.sh: TaskLifecycle.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit=2
+===== broken-model
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93E2Y6NBN5DMHHB65KPRZRE/.lifecycle-probe-6Qu3eZ/broken-model/check.sh
+Error: Parsing or semantic analysis failed.
+check.sh: TLC failed on TaskLifecycle.cfg with status 150
+exit=150
+===== missing-jar
+$ env FM_TLA2TOOLS_JAR=/nonexistent/tla2tools.jar .agents/skills/verify-task-lifecycle/check.sh
+check.sh: tla2tools.jar not found at /nonexistent/tla2tools.jar; run 'brew install --cask tla+-toolbox' or set FM_TLA2TOOLS_JAR
+exit=2
+===== missing-java
+$ env FM_TLA_JAVA=/nonexistent/java .agents/skills/verify-task-lifecycle/check.sh
+check.sh: no Java runtime; run 'brew install openjdk' or set FM_TLA_JAVA
+exit=2
+===== wrong-violates-line
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M93E2Y6NBN5DMHHB65KPRZRE/.lifecycle-probe-6Qu3eZ/wrong-violates-line/check.sh --all
+ok   TaskLifecycle.cfg violates: none
+ok   variants/dead-endpoint.cfg violates: EveryOverdueIsPinged ReviewConverges TerminalOrHail 
+ok   variants/firstmate-relay.cfg violates: FirstmateOffReviewPath 
+FAIL variants/hail-once.cfg violates: TerminalOrHail ; its Violates line says: none
+variants/hail-once.cfg: TerminalOrHail violated (TLC status 13)
+Error: Temporal properties were violated.
+Error: The following behavior constitutes a counter-example:
+ok   variants/no-round-cap.cfg violates: ReviewConverges 
+ok   variants/pause-outranks-death.cfg violates: EveryOverdueIsPinged ReviewConverges TerminalOrHail 
+ok   variants/status-resets-due.cfg violates: ReviewConverges TerminalOrHail 
+exit=1

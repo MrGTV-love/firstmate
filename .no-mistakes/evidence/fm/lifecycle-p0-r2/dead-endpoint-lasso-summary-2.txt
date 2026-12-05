@@ -1,0 +1,11 @@
+1 Initial predicate {'alive': 'TRUE', 'paused': 'FALSE', 'verdict': 'none', 'round': '0', 'hold': 'none', 'shown': 'FALSE', 'elapsed': 'FALSE', 'quiet': 'FALSE'}
+2 Finish {'alive': 'TRUE', 'paused': 'FALSE', 'verdict': 'none', 'round': '0', 'hold': 'none', 'shown': 'FALSE', 'elapsed': 'FALSE', 'quiet': 'FALSE'}
+3 Grade {'alive': 'TRUE', 'paused': 'FALSE', 'verdict': 'reject', 'round': '1', 'hold': 'none', 'shown': 'FALSE', 'elapsed': 'FALSE', 'quiet': 'FALSE'}
+4 Finish {'alive': 'TRUE', 'paused': 'FALSE', 'verdict': 'none', 'round': '1', 'hold': 'none', 'shown': 'FALSE', 'elapsed': 'FALSE', 'quiet': 'FALSE'}
+5 Pause {'alive': 'TRUE', 'paused': 'TRUE', 'verdict': 'none', 'round': '1', 'hold': 'none', 'shown': 'FALSE', 'elapsed': 'FALSE', 'quiet': 'FALSE'}
+6 Grade {'alive': 'TRUE', 'paused': 'TRUE', 'verdict': 'blocked-captain', 'round': '1', 'hold': 'captain', 'shown': 'FALSE', 'elapsed': 'FALSE', 'quiet': 'FALSE'}
+7 Sweep {'alive': 'TRUE', 'paused': 'TRUE', 'verdict': 'blocked-captain', 'round': '1', 'hold': 'captain', 'shown': 'FALSE', 'elapsed': 'FALSE', 'quiet': 'FALSE'}
+8 Tick {'alive': 'TRUE', 'paused': 'TRUE', 'verdict': 'blocked-captain', 'round': '1', 'hold': 'captain', 'shown': 'FALSE', 'elapsed': 'TRUE', 'quiet': 'TRUE'}
+9 Drain {'alive': 'TRUE', 'paused': 'TRUE', 'verdict': 'blocked-captain', 'round': '1', 'hold': 'captain', 'shown': 'TRUE', 'elapsed': 'TRUE', 'quiet': 'TRUE'}
+10 Die {'alive': 'FALSE', 'paused': 'TRUE', 'verdict': 'blocked-captain', 'round': '1', 'hold': 'captain', 'shown': 'TRUE', 'elapsed': 'TRUE', 'quiet': 'TRUE'}
+11 Stuttering {}
