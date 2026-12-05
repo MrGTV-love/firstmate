@@ -184,7 +184,11 @@
     "session-janitor-exit-eligibility",
     "guard-readiness-gate",
     "skill-turn-delivery-source-verified",
-    "spawn-brief-pr-size-budget"
+    "spawn-brief-pr-size-budget",
+    "spawn-dispatch-selection-binding",
+    "captain-hold-release-attended-only",
+    "relaunch-refuses-primary-checkout",
+    "stow-guard-compaction-ask"
   ],
   "guards": [
     {
@@ -8465,6 +8469,121 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active"
+    },
+    {
+      "id": "spawn-dispatch-selection-binding",
+      "version": "1",
+      "owner": "bin/fm-spawn.sh",
+      "invariant": "A crewmate or scout spawn under an active crew-dispatch.json launches only the task's recorded clear dispatch selection unless the task records an override reason.",
+      "layer": "runtime-block",
+      "source": "the task's data/<id>/dispatch-resolution.json written by bin/fm-dispatch-resolve.sh, config/crew-dispatch.json presence, and the spawn's own --harness, --model, --effort, raw launch command, and --dispatch-override flags",
+      "trigger": "a fresh crewmate or scout spawn while config/crew-dispatch.json exists finds no task record, a malformed record, or a clear record whose harness, model, or effort differs from the launch flags or a raw launch command, with no --dispatch-override reason",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Run bash bin/fm-dispatch-resolve.sh data/<id>/brief.md, then retry bash bin/fm-spawn.sh with its printed profile line, or pass --dispatch-override <reason> to record a deliberate override.",
+      "budget": 1,
+      "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+      "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+      "test": "tests/fm-spawn-dispatch-record.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": []
+    },
+    {
+      "id": "captain-hold-release-attended-only",
+      "version": "1",
+      "owner": "bin/fm-captain-hold.sh",
+      "invariant": "A captain hold is released only in an attended session, never while the away-posture record or away daemon flag reads away.",
+      "layer": "runtime-block",
+      "source": "state/.afk-contract posture through bin/fm-afk-contract.sh and the state/.afk daemon flag through fm_afk_mode, read before any write and rechecked under the away-record lock held through the release",
+      "trigger": "fm-captain-hold.sh answer --release, an --auto-release that would release a live work item, or a keyed-answer intake release line while the away posture reads away",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Keep the hold in place; after the captain returns and bash bin/fm-afk-return.sh archives the away record, retry bash bin/fm-captain-hold.sh answer <task> --decision-file <captain-answer-file> --release in the attended session.",
+      "budget": 1,
+      "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+      "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+      "test": "tests/fm-captain-hold-release-attended.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-captain-hold.sh",
+          "match": "printf 'refused: %s (%s)\\n' \"$key\" \"$RELEASE_AWAY_REASON\""
+        }
+      ]
+    },
+    {
+      "id": "relaunch-refuses-primary-checkout",
+      "version": "1",
+      "owner": "bin/fm-spawn.sh",
+      "invariant": "A ship or scout relaunch never starts a worker in the primary home, the code root, or any repository's primary checkout.",
+      "layer": "runtime-block",
+      "source": "the task's recorded worktree in state/<task>.meta compared physically with FM_HOME and FM_ROOT, and its git dir against its git common dir probed with inherited Git location variables cleared",
+      "trigger": "fm-spawn.sh --relaunch for a ship or scout whose recorded worktree is the home, the code root, or a checkout whose git dir equals its git common dir",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Preserve the task's records and copy; re-point the record at the task's isolated worktree with bash bin/fm-control.sh <task> reassociate --worktree <task-copy>, then retry bash bin/fm-control.sh <task> relaunch.",
+      "budget": 1,
+      "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+      "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+      "test": "tests/fm-control-relaunch-primary.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "is the primary home or checkout ($relaunch_primary), not an isolated task worktree; refusing to relaunch a worker there"
+        }
+      ]
+    },
+    {
+      "id": "stow-guard-compaction-ask",
+      "version": "1",
+      "owner": "bin/fm-stow-guard.sh",
+      "invariant": "An opted-in Claude primary is asked to run /stow before its context reaches auto-compaction or after a day without a /stow, once per crossing.",
+      "layer": "runtime-block",
+      "source": "the home-local config/stow-guard opt-in, the newest usage and Skill /stow entries in the last 2MB of the Stop payload's transcript, and the state/.stow-guard.json crossing record, behind the shared primary scope",
+      "trigger": "a Claude Stop in an opted-in plain primary checkout whose newest context reading is at or above the token line not yet asked for this crossing, or whose newest seen /stow is older than the hour line and was not asked for in the last hour",
+      "decision": "deny",
+      "fail_direction": "open",
+      "remedy": "Run the /stow skill (full pass) and continue the turn, or remove config/stow-guard to turn the ask off.",
+      "budget": 1,
+      "budget_reason": "One block per context crossing, re-armed only after a reading below two-thirds of the line, and one age ask per hour; the state file, not stop_hook_active, bounds repetition.",
+      "telemetry": "Not instrumented under this family id; the block reason is the Stop hook's own decision output. This registration adds no event emitter to state/guard-events.jsonl.",
+      "test": "tests/fm-stow-guard.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": true,
+      "proxy_reason": "Transcript usage and the newest seen Skill /stow call stand in for actual context pressure and memory freshness; an error or unreadable clock stays silent rather than blocking.",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-stow-guard.sh",
+          "match": "jq -nc --arg reason \"$reason\" '{decision:\"block\", reason:$reason}'"
+        }
+      ]
     }
   ],
   "excluded": [
