@@ -64,7 +64,7 @@ stop_started_checkpoint_at() {  # <home> <reached-command...>
   local home=$1 watcher_pid
   shift
   if ! fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- "$@"; then
-    fm_test_signal_job KILL "$TEST_CHECKPOINT" || true
+    fm_test_signal_job TERM "$TEST_CHECKPOINT" || true
     fail "the watcher never reached the stop point: $(cat "$home/run/out" "$home/run/err")"
   fi
   watcher_pid=$(cat "$home/state/.watch.lock/pid")
@@ -332,7 +332,7 @@ test_checkpoint_follows_an_unanswered_interrupt_with_terminate() {
   FM_TEST_WAKE_LIB="$ROOT/bin/fm-wake-lib.sh" \
     start_test_checkpoint "$home/root/bin/fm-watch-checkpoint.sh" "$home" "$home/run"
   if ! fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -s "$home/watcher.pid"; then
-    fm_test_signal_job KILL "$TEST_CHECKPOINT" || true
+    fm_test_signal_job TERM "$TEST_CHECKPOINT" || true
     fail "the fixture watcher did not start: $(cat "$home/run/out" "$home/run/err")"
   fi
   watcher_pid=$(cat "$home/watcher.pid")
@@ -501,7 +501,7 @@ SH
   FM_WATCHER_CLEANUP_LOCK_BOUND=$kill_after FM_BOUND_TRACE="$home/trace" PERL5LIB="$home" PERL5OPT=-MFmBoundTrace \
     start_test_checkpoint "$home/root/bin/fm-watch-checkpoint.sh" "$home" "$home/run"
   if ! fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -s "$home/bound.pid"; then
-    fm_test_signal_job KILL "$TEST_CHECKPOINT" || true
+    fm_test_signal_job TERM "$TEST_CHECKPOINT" || true
     fail "the fixture watcher did not start: $(cat "$home/run/out" "$home/run/err")"
   fi
   bound=$(cat "$home/bound.pid")
@@ -571,13 +571,13 @@ SH
     "$home" "$home/root/bin/fm-watch-checkpoint.sh" --seconds 30 >"$home/out.txt" 2>"$home/err.txt" &
   TEST_CHECKPOINT=$!
   if ! fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -s "$home/bound.pid"; then
-    fm_test_signal_job KILL "$TEST_CHECKPOINT" || true
+    fm_test_signal_job TERM "$TEST_CHECKPOINT" || true
     fail "the fixture host did not start: $(cat "$home/out.txt" "$home/err.txt")"
   fi
   bound_pid=$(cat "$home/bound.pid")
   kill -INT "$bound_pid" || fail "could not interrupt the host's bound"
   if ! fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -e "$home/cleanup-finished"; then
-    fm_test_signal_job KILL "$TEST_CHECKPOINT" || true
+    fm_test_signal_job TERM "$TEST_CHECKPOINT" || true
     [ -e "$home/cleanup-started" ] || fail "the interrupted host never started its cleanup"
     fail "the interrupted host was killed before its cleanup finished"
   fi
