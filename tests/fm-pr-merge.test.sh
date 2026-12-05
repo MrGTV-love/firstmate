@@ -2425,7 +2425,7 @@ test_taskless_landing_keeps_every_proof_gate() {
 
 test_taskless_selection_refuses_as_today_elsewhere() {
   local scenario case_dir main home url rc
-  for scenario in no-role other-scope linked-home secondmate other-repository dangling-meta meta-directory; do
+  for scenario in no-role other-scope linked-home secondmate other-repository scope-without-remote dangling-meta meta-directory; do
     case_dir=$(taskless_landing_case "taskless-elsewhere-$scenario")
     main="$case_dir/wt"
     home=$main
@@ -2448,6 +2448,11 @@ test_taskless_selection_refuses_as_today_elsewhere() {
           > "$main/.fm-secondmate-parent"
         ;;
       other-repository) url=https://github.com/other/thing/pull/4 ;;
+      scope-without-remote)
+        # The maintainer scope names the PR's repository, but no remote of
+        # this code root does, so the repository is not proven Firstmate's own.
+        git -C "$main" remote set-url origin https://github.com/example/elsewhere.git
+        ;;
       dangling-meta) ln -s "$case_dir/no-such-meta" "$main/state/repair-x1.meta" ;;
       meta-directory) mkdir "$main/state/repair-x1.meta" ;;
     esac
