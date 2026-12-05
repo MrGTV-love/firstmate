@@ -2299,6 +2299,7 @@ The verification-plan builder refuses a brief with no task Definition Of Done, b
 A brief that assigns an independent review names what is reviewed and the absolute path where its criteria are recorded; `crew-brief-authoring` owns writing one.
 `bin/fm-brief.sh --review-of <task-id>` on a scout brief writes that line with the absolute path of the named task's brief, and `--review-of none` writes `Reviewed task record: none` for work that has no task record; the scaffold refuses a task id whose brief is missing or empty, and a ship or secondmate brief refuses the flag because a review delivers a report, not a PR or a charter.
 A fresh spawn refuses a brief whose `Reviewed task record:` line is not an absolute path or `none`, disagrees with a second such line, or names a missing, unreadable, or empty file, as guard `spawn-brief-review-record`; a review brief written without the line is not checked, so it relies on the reviewer stopping and reporting the gap instead of grading.
+A fresh ship spawn of a brief with a task Definition Of Done refuses it, as guard `spawn-brief-pr-size-budget`, unless the section declares `PR size budget: <N> changed lines` within the 3000-line one-PR ceiling, optionally beside `Stacked slice: <k>/<n>` for one slice of a split; `fm_brief_pr_size_budget` in `bin/fm-dod-lib.sh` owns the syntax, and `bin/fm-prepush-check.sh --brief` measures the diff against it.
 This is an objective shape check only: it never claims the criteria are semantically adequate, and the independent grader still decides whether each item is true and complete.
 A promoted scout's original Definition of Done is scout-time context, labeled as such in the verification plan, and is not re-read as current ship mandatory criteria; a current ship brief still must satisfy the shape.
 A passing `mode=no-mistakes` run is completion evidence only when the supported `no-mistakes axi status` surface exposes the run's immutable verification-plan snapshot, the snapshot bytes still hash to its recorded `sha256`, the run head is the task's recorded forge `pr_head` or attributes to the copy's `HEAD` (equal to it, a descendant of it such as a pipeline fix commit, or carrying its tree), and the snapshot `source_path` is this task's durable `<data>/<task-id>/verification-plan.md` whose current bytes also hash to that same snapshot value.
@@ -5269,6 +5270,8 @@ Productive reads finish and do not latch the sweep; only a proven no-progress st
 
 ```sh
 FM_HOME=                 # optional operational home for most scripts, unset means this repo root; fm-send requires it explicitly
+FM_NON_SUPERVISOR=       # 1 marks a session inside a home as not its supervisor (docs/turnend-guard.md "Non-supervisor sessions")
+FM_SUPERVISOR=           # 1 overrides the non-supervisor markers and keeps the session eligible for supervision hooks
 FM_ROOT_OVERRIDE=        # override firstmate repo root, tangle-guard target, and zellij/cmux home-title hash; also legacy whole-root override when FM_HOME is unset
 FM_STATE_OVERRIDE=       # alternate state dir, mainly for tests
 FM_DATA_OVERRIDE=        # alternate data dir, mainly for tests

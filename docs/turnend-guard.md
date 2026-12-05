@@ -130,6 +130,26 @@ An unmarked checkout or invalid marker falls through to the git-dir check.
 That check keeps crewmate and scout linked worktrees inert because their git dir differs from their git common dir.
 It also requires `AGENTS.md`, `bin/`, and the effective state directory.
 
+### Non-supervisor sessions
+
+A session can run inside a primary home without being its supervisor.
+It is a non-supervisor when `FM_SUPERVISOR` is not `1` and either `FM_NON_SUPERVISOR=1` or `CLAUDE_BG_SESSION_CREDENTIAL` is non-empty.
+`fm_is_non_supervisor_session` in `bin/fm-hook-host-lib.sh` owns that predicate for the shell hooks, and the Pi, omp, and OpenCode extensions apply the same rule.
+
+Such a session stands down from these surfaces:
+
+- The [session-start run and nudge wrappers](sessionstart-nudge.md#shared-wrapper-and-safety).
+- The shared turn-end guard, which also skips the parent home's busy record, and the Cursor park.
+- The Claude Stop auto-arm, before it touches the state directory.
+- The Claude and Cursor [dialog mirror](supervision-host.md#the-dialog-mirror) writers, the Claude presentation-hold release, and the Claude Lavish reply check.
+- Session-lock acquisition in `bin/fm-lock.sh`, so a directly run `bin/fm-session-start.sh` stays read-only.
+- The Pi watcher and branch-supervision extensions, except the latter's renderers for saved transcript entries, and the Pi turn-end extension's loaded marker and session-start delivery.
+- The omp watcher extension, except a local secondmate's task-session proof, and the omp turn-end extension's loaded marker, session-start delivery, and live-model record.
+- The OpenCode watcher arm.
+
+The [DSH primary launch boundary](sessionstart-nudge.md#dsh) clears all three variables.
+`tests/fm-turnend-non-supervisor.test.sh`, `tests/fm-sessionstart-non-supervisor.test.sh`, `tests/fm-pi-watch-non-supervisor.test.sh`, and `tests/fm-omp-non-supervisor.test.sh` hold the regressions.
+
 ### Supervision need
 
 For an in-scope primary, the guard counts in-flight work from `state/*.meta`.

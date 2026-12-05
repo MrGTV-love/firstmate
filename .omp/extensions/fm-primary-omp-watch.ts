@@ -109,8 +109,8 @@ import { Type } from "typebox";
 // The operational-input encoder is shared with the omp extensions; its owner
 // resolves bin/fm-operational-input.sh relative to its own location, which is
 // the same repository root this file lives in.
-import { encodeFirstmateOperationalInput } from "../../.pi/extensions/lib/fm-operational-input.ts";
-import { installTaskSessionProof, resolveLocalSecondmateTask } from "./lib/fm-task-session.ts";
+import { encodeFirstmateOperationalInput, isNonSupervisorSession } from "../../.pi/extensions/lib/fm-operational-input.ts";
+import { installTaskSessionProof, isAncestorPid, resolveLocalSecondmateTask } from "./lib/fm-task-session.ts";
 import { bindWatchInstance, createLifecycleLog, setLifecycleDeadline } from "../../.pi/extensions/lib/fm-watch-lifecycle.ts";
 import { taskWorkerSession } from "./lib/fm-task-worker.ts";
 
@@ -350,11 +350,7 @@ function lockHeldByAncestor(): boolean {
   } catch {
     return false;
   }
-  for (let pid = process.ppid; pid >= 1;) {
-    if (String(pid) === lockPid) return true;
-    pid = Number(spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).stdout?.trim());
-  }
-  return false;
+  return isAncestorPid(lockPid);
 }
 
 // Writes only on a change, so the turn-boundary calls below stay cheap.
@@ -806,6 +802,17 @@ type OmpWatchInstanceApi = {
 export default function (pi: ExtensionAPI) {
   // A task worker is not a home: it arms no watcher and writes no home state.
   if (taskWorkerSession()) return;
+  const parentTask = resolveLocalSecondmateTask(fmRoot, fmHome, state);
+  // A descendant omp (an `omp -p` child of the lock holder) must not rewrite its
+  // secondmate's proof. Each event rechecks ancestry rather than one load-time
+  // lock read, because a stale lock PID reused by an unrelated process is not an ancestor.
+  if (parentTask) {
+    installTaskSessionProof({
+      pi: pi.pi,
+      on: (event, handler) => pi.on?.(event, (payload, ctx) => lockHeldByAncestor() ? undefined : handler(payload, ctx)),
+    }, parentTask.state, parentTask.id);
+  }
+  if (isNonSupervisorSession()) return;
   // A bind while the primary session already runs waits for proof; see the header.
   let awaitingPrimaryProof = primarySessionRunning(pi);
   const instance = bindWatchInstance<OmpWatchInstanceApi>("__firstmateOmpWatchInstances", state, { claim: !awaitingPrimaryProof });
@@ -931,16 +938,6 @@ export default function (pi: ExtensionAPI) {
       markLoaded();
     }
     return activateOwnedWatch(generation);
-  }
-  const parentTask = resolveLocalSecondmateTask(fmRoot, fmHome, state);
-  // A descendant omp (an `omp -p` child of the lock holder) must not rewrite its
-  // secondmate's proof. Each event rechecks ancestry rather than one load-time
-  // lock read, because a stale lock PID reused by an unrelated process is not an ancestor.
-  if (parentTask) {
-    installTaskSessionProof({
-      pi: pi.pi,
-      on: (event, handler) => pi.on?.(event, (payload, ctx) => lockHeldByAncestor() ? undefined : handler(payload, ctx)),
-    }, parentTask.state, parentTask.id);
   }
   const wakeTemplate = encodeFirstmateOperationalInput("watcher", "{body}");
 

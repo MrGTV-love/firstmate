@@ -4,6 +4,7 @@ fm-agy-harness.test.sh
 fm-arm-pretool-check.test.sh
 fm-ask-user-authority.test.sh
 fm-bearings-board.test.sh
+fm-brief-execution-order.test.sh
 fm-brief.test.sh
 fm-calm-claude-mod.test.sh
 fm-calm-pi-extension.test.sh
@@ -42,6 +43,7 @@ fm-muse-harness.test.sh
 fm-omp-harness-extensions.test.sh
 fm-omp-harness-watch.test.sh
 fm-omp-harness.test.sh
+fm-omp-non-supervisor.test.sh
 fm-operational-input.test.sh
 fm-pi-primary-types.test.sh
 fm-project-mode.test.sh
