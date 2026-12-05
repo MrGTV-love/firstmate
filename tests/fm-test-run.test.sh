@@ -1047,8 +1047,7 @@ test_changed_dependency_selection_and_unmapped_failure() {
   mkdir -p "$repo/.agents/skills/verify-task-lifecycle/variants" && : >"$repo/.agents/skills/verify-task-lifecycle/variants/dead-endpoint.cfg"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "task lifecycle model files were refused as unmapped changed sources"
   [ -z "$listed" ] || fail "task lifecycle model files must select no suite: $listed"
-  git -C "$repo" add .agents/skills/verify-task-lifecycle
-  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm task-lifecycle-model-change
+  git -C "$repo" add .agents/skills/verify-task-lifecycle && git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm task-lifecycle-model-change
 
   mkdir -p "$repo/bin/ten-levels/extensions" "$repo/tests/assets"
   : >"$repo/bin/ten-levels/extensions/report.ts"
