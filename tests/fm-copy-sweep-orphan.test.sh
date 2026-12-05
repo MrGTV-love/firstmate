@@ -104,6 +104,43 @@ test_squash_orphans() {
   pass 'locked squash-contained orphan is reaped; a unique commit, tracked edit and untracked file are held'
 }
 
+# A clean, unlocked copy that no record names, whose one commit was pushed to a
+# branch that never merged: refs/remotes/origin/feat is the only other ref that holds it.
+make_remote_only_world() {
+  W="$TMP_ROOT/remote-only"
+  HOMED="$W/home"
+  CLONE="$HOMED/projects/example"
+  mkdir -p "$HOMED/state" "$HOMED/config" "$HOMED/data" "$W/bin" "$W/no-pool"
+  fm_git_init_commit "$CLONE"
+  printf '.claude/worktrees/\nscripts/\n' > "$CLONE/.gitignore"
+  git -C "$CLONE" add .gitignore
+  git -C "$CLONE" commit -qm 'ignore fixture machinery'
+  fm_git_add_origin "$CLONE" "$W/origin.git"
+  COPY="$CLONE/.claude/worktrees/feat"
+  git -C "$CLONE" worktree add -q --detach "$COPY"
+  printf 'pushed, never merged\n' > "$COPY/feat.txt"
+  git -C "$COPY" add feat.txt
+  git -C "$COPY" commit -qm 'unmerged feature'
+  TIP=$(git -C "$COPY" rev-parse HEAD)
+  git -C "$COPY" push -q origin HEAD:refs/heads/feat
+  git -C "$CLONE" fetch -q origin
+  install_fixture_driver
+}
+
+# A remote-tracking ref is no custody: the forge can delete the branch, as it does for a
+# pull request closed unmerged, and the next fetch --prune drops the only other ref.
+test_a_copy_only_a_remote_branch_holds_is_kept() {
+  make_remote_only_world
+  sweep
+  assert_equals HELD-UNPUSHED "$(class_of "$COPY")" 'a commit only refs/remotes/origin/feat holds read as removable'
+  git --git-dir="$W/origin.git" update-ref -d refs/heads/feat
+  git -C "$CLONE" fetch -q --prune origin
+  sweep --apply
+  assert_equals HELD-UNPUSHED "$(class_of "$COPY")" 'apply did not hold the copy after the forge deleted its branch'
+  assert_equals "$TIP" "$(git -C "$COPY" rev-parse HEAD)" 'the unmerged commit left its copy'
+  pass 'a copy whose commit only a remote-tracking branch holds is kept, also after the forge deletes that branch'
+}
+
 make_later_edit_world() {
   local name line
   W="$TMP_ROOT/later-edit"
@@ -862,6 +899,7 @@ test_ps_observation_diagnostics() {
 
 fm_test_only
 test_squash_orphans
+test_a_copy_only_a_remote_branch_holds_is_kept
 test_report_predicts_apply_after_later_main_edit
 test_refused_launcher_observation
 test_a_refused_ps_is_not_settled_by_a_valid_partial_process_table

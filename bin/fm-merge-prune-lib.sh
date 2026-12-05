@@ -317,10 +317,11 @@ fm_mp_remove_unignored_nested() {  # <real-copy>
 # `treehouse get` subshell returns the slot to the pool when it ends, which
 # resets the slot and so hides that commit from `treehouse destroy`. The copy's
 # HEAD must be in the merged pull request's head, or the default branch, as
-# fetched (no network call is made here), must already carry its content, which
-# is what a squash merge leaves. A read that fails proves nothing and keeps the copy.
+# fetched (no network call is made here), must already carry its content by
+# bin/fm-task-copy-lib.sh's one merge-tree rule, which is what a squash merge
+# leaves. A read that fails proves nothing and keeps the copy.
 fm_mp_prove_landed() {  # <real-copy> <merged-pr-head-or-empty>
-  local copy=$1 prsha=${2:-} head name tree merged
+  local copy=$1 prsha=${2:-} head
   if ! head=$(git -C "$copy" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null); then
     fm_mp_verdict keep "cannot read the HEAD of $copy"
     return 1
@@ -328,10 +329,7 @@ fm_mp_prove_landed() {  # <real-copy> <merged-pr-head-or-empty>
   if [ -n "$prsha" ] && git -C "$copy" merge-base --is-ancestor "$head" "$prsha" 2>/dev/null; then
     return 0
   fi
-  if name=$(fm_task_copy_default_branch "$copy") \
-    && tree=$(git -C "$copy" rev-parse -q --verify "refs/remotes/origin/$name^{tree}" 2>/dev/null) \
-    && merged=$(git -C "$copy" merge-tree --write-tree "refs/remotes/origin/$name" "$head" 2>/dev/null) \
-    && [ "${merged%%$'\n'*}" = "$tree" ]; then
+  if fm_task_copy_content_in_default "$copy" "$copy" "" "$head" no-fetch; then
     return 0
   fi
   fm_mp_verdict keep "$copy has commits that are not in the merged pull request: its HEAD ${head:0:12} is not in the pull request's head and the default branch does not carry its content"

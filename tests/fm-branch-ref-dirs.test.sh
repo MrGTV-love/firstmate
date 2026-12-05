@@ -3,8 +3,7 @@
 # project clone's ship-branch folders (refs/heads/<prefix> and
 # logs/refs/heads/<prefix>) after a firstmate delete of the last loose ref.
 #
-# The callers' own routes are covered where they run: the fleet-sync prune in
-# tests/fm-fleet-sync.test.sh, teardown's pool route in
+# The callers' own routes are covered where they run: teardown's pool route in
 # tests/fm-teardown-cleanup.test.sh and its Orca-only route in
 # tests/fm-backend-orca.test.sh. This file drives the helper directly over the
 # prefix shapes and link shapes those routes cannot all reach: several segments,

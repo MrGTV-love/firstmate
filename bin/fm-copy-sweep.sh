@@ -59,8 +59,10 @@
 #                      a plain `git worktree remove` of the outer copy would
 #                      delete that inner copy and whatever it holds, and git
 #                      status cannot see it when `.claude/worktrees/` is ignored.
-#   HELD-UNPUSHED      its HEAD holds a commit that is on no remote and whose
-#                      content is not already in the default branch.
+#   HELD-UNPUSHED      its HEAD's content is not proved in the default branch.
+#                      A commit that a remote branch holds is not proved: the
+#                      forge deletes that branch for a pull request closed
+#                      unmerged too, and the next fetch --prune drops its ref.
 #   WAITING            it passes every REAPABLE-DRIVER proof, but its waiting
 #                      record (see below) holds a different fingerprint of its
 #                      preservable ignored content and regenerable directories:
@@ -70,13 +72,12 @@
 #                      until a run sees the same fingerprint as the run before.
 #   DEFERRED           --apply's otherwise qualifying locked copy after the
 #                      per-run locked release cap is reached, eligible next run.
-#   REAPABLE-PROVEN    clean, HEAD contained in a remote branch (the whole-slot
-#                      reaper's rule) or its content already in the default
-#                      branch (bin/fm-task-copy-lib.sh's landed rule, the one
+#   REAPABLE-PROVEN    clean, its content already in the default branch
+#                      (bin/fm-task-copy-lib.sh's landed rule, the one
 #                      bin/fm-teardown.sh uses), no process inside, no record.
 #   REAPABLE-DRIVER    a clean worktree root, no active record, no process
-#                      inside, HEAD contained in a remote branch or its tree
-#                      content proved in the default branch, plus Vernant's exact
+#                      inside, its tree content proved in the default branch,
+#                      plus Vernant's exact
 #                      creation lock whose launcher pid is not running. A live
 #                      pid always holds the copy, including a recycled pid;
 #                      its start age and lock mtime are diagnostic only.
@@ -133,7 +134,7 @@
 # proofs; a squash-content proof never bypasses the driver's release verdict.
 # A process appearing between the last process scan and execute is covered only
 # by the closeout script's own liveness check; the sweep cannot close that race.
-# Every ownership, process, cleanliness and remote-content proof is re-read
+# Every ownership, process, cleanliness and landed-content proof is re-read
 # after the driver plan and after preservation, immediately before execution;
 # HEAD and the complete lock's SHA-256 must still match what the plan saw,
 # the copy's preservable ignored content must still match this run's preserve,
@@ -1171,45 +1172,35 @@ classify() {  # <copy> <clone> <pool> <container>
     REASON="another registered copy is inside it: $inner"
     return 0
   done <<< "$nested"
-  if ! count=$(git -C "$copy" rev-list --count HEAD --not --remotes 2>/dev/null); then
+  if ! content_in_default "$copy" "$clone"; then
     CLASS=HELD-UNPUSHED
-    REASON="its HEAD cannot be compared with the remotes"
+    REASON="its content is not proved in the default branch${FM_TASK_COPY_UNASKED:+: $FM_TASK_COPY_UNASKED}"
     return 0
   fi
-  if [ "$count" = 0 ] || content_in_default "$copy" "$clone"; then
-    local proof="HEAD contained in a remote branch"
-    [ "$count" = 0 ] || proof="content already in the default branch"
-    if [ "$locked" = 1 ]; then
-      rc=0
-      content_quiet "$copy" || rc=$?
-      case "$rc" in
-        1)
-          CLASS=WAITING
-          REASON=$WAIT_WHY
-          return 0
-          ;;
-        2)
-          CLASS=ORPHAN-NO-RECORD
-          REASON="its preservable ignored content cannot be read"
-          return 0
-          ;;
-      esac
-      CLASS=REAPABLE-DRIVER
-      REASON="clean, no process, no record, $proof, Vernant launcher $launcher is gone"
-      if [ "$APPLY" != 1 ]; then
-        CLASS=PENDING-DRIVER
-        REASON="$REASON; driver verdict not checked in report mode, not yet proven removable"
-      fi
-    else
-      CLASS=REAPABLE-PROVEN
-      REASON="clean, no process, no record, $proof"
-    fi
-  elif [ "$locked" = 1 ]; then
-    CLASS=HELD-UNPUSHED
-    REASON="$count commit(s) are on no remote and their content is not proved in the default branch; without that proof a locked copy is released only when every local commit is on a remote"
-  else
-    CLASS=HELD-UNPUSHED
-    REASON="$count commit(s) are on no remote and not in the default branch"
+  if [ "$locked" != 1 ]; then
+    CLASS=REAPABLE-PROVEN
+    REASON="clean, no process, no record, content already in the default branch"
+    return 0
+  fi
+  rc=0
+  content_quiet "$copy" || rc=$?
+  case "$rc" in
+    1)
+      CLASS=WAITING
+      REASON=$WAIT_WHY
+      return 0
+      ;;
+    2)
+      CLASS=ORPHAN-NO-RECORD
+      REASON="its preservable ignored content cannot be read"
+      return 0
+      ;;
+  esac
+  CLASS=REAPABLE-DRIVER
+  REASON="clean, no process, no record, content already in the default branch, Vernant launcher $launcher is gone"
+  if [ "$APPLY" != 1 ]; then
+    CLASS=PENDING-DRIVER
+    REASON="$REASON; driver verdict not checked in report mode, not yet proven removable"
   fi
 }
 
