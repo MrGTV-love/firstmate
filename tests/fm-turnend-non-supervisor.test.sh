@@ -31,7 +31,7 @@ make_primary_fixture() {
     fm-supervision-engine-lib.sh fm-wake-lib.sh fm-guard-event.sh fm-path-lib.sh \
     fm-secondmate-parent-lib.sh fm-hook-host-lib.sh fm-session-lock-lib.sh \
     fm-claude-fast-lock-lib.sh fm-proc-chain.py fm-proc-info.py \
-    fm-cursor-lib.sh fm-timeout-lib.sh fm-dsh-lib.sh; do
+    fm-cursor-lib.sh fm-timeout-lib.sh fm-dsh-lib.sh fm-omp-process-lib.sh; do
     cp "$ROOT/bin/$f" "$dir/bin/$f"
   done
   cp -R "$ROOT/docs/supervision-protocols" "$dir/docs/supervision-protocols"
