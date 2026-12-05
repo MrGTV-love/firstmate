@@ -53,20 +53,19 @@ path() {
 # check CONFIG: print each violated property and its path; record the names
 # in $meta/violated; return the first violation's status.
 check() {
-  local cfg=$1 out=$meta/out status=0 rc prop name invariants
+  local cfg=$1 all=$meta/all out=$meta/out first=0 status=0 rc prop name invariants
   : >"$meta/violated"
-  rc=0
-  tlc "$cfg" "$out" || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    echo "$cfg: every property holds over $(sed -n 's/^[0-9]* states generated, \([0-9]*\) distinct states found.*/\1/p' "$out") distinct states"
+  tlc "$cfg" "$all" || first=$?
+  if [ "$first" -eq 0 ]; then
+    echo "$cfg: every property holds over $(sed -n 's/^[0-9]* states generated, \([0-9]*\) distinct states found.*/\1/p' "$all") distinct states"
     return 0
   fi
-  if [ "$rc" -ne 12 ] && [ "$rc" -ne 13 ]; then
-    tail -n 20 "$out" >&2
-    echo "check.sh: TLC failed on $cfg with status $rc" >&2
-    return "$rc"
+  if [ "$first" -ne 12 ] && [ "$first" -ne 13 ]; then
+    tail -n 20 "$all" >&2
+    echo "check.sh: TLC failed on $cfg with status $first" >&2
+    return "$first"
   fi
-  invariants=" $(sed -n 's/^INVARIANTS*[[:space:]]\{1,\}//p' "$cfg" | tr '\n' ' ') "
+  invariants=$(sed -n 's/^INVARIANTS*[[:space:]]\{1,\}//p' "$cfg" | tr '\n' ' ')
   sed -n 's/^PROPERTY[[:space:]]\{1,\}\([A-Za-z0-9_]*\).*/\1/p' "$cfg" >"$meta/props"
   while read -r prop <&3; do
     grep -v '^PROPERTY' "$cfg" >"$meta/one.cfg"
@@ -83,16 +82,24 @@ check() {
     fi
     # A violated INVARIANT is named by TLC and fails every run: report it once.
     name=$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated\.$/\1/p' "$out")
-    case "$invariants" in
-      *" $name "*) [ -n "$name" ] && prop=$name ;;
-      *) name= ;;
-    esac
+    if [ -n "$name" ] && [[ " $invariants " == *" $name "* ]]; then
+      prop=$name
+    else
+      name=
+    fi
     echo "$cfg: $prop violated (TLC status $rc)"
     path "$out"
     echo "$prop" >>"$meta/violated"
     [ "$status" -ne 0 ] || status=$rc
     [ -z "$name" ] || break
   done 3<"$meta/props"
+  if [ "$status" -eq 0 ]; then
+    # No PROPERTY line failed alone, so an INVARIANT did: TLC names it.
+    echo "$cfg: violated (TLC status $first)"
+    path "$all"
+    sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated\.$/\1/p' "$all" >>"$meta/violated"
+    status=$first
+  fi
   return "$status"
 }
 

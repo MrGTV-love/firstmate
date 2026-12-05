@@ -87,6 +87,7 @@ A worker that dies after its `done:` derives to its review phase rather than `wa
 - Fairness: only `Tick`, `Sweep` and `Drain` are weakly fair.
   Workers, graders, firstmate, the captain and the forge may stall forever, and a worker may die at any step.
 - `Hailed` means a filed captain hold that Main's drain presented, so `TerminalOrHail` rests on Main's drain being weakly fair, as today's design does.
+- A live worker's declared pause is announced, not silent, so `EveryOverdueIsPinged` never counts it overdue; the MaxWait ping that ends such a pause is checked through `TerminalOrHail`.
 - Left out, because the model would treat each exactly like something it has: a `blocked:`, `needs-decision:` or `failed:` status (a `waiting-firstmate` source that only firstmate clears, like a dead endpoint), a pause whose until falls inside MaxWait (one more finite window), dated and `blocked-by` holds (the same `waiting-external` row), the fleet-ledger rows, and the budget numbers.
 - A pass covers this model at these bounds, not the shell scripts.
 
