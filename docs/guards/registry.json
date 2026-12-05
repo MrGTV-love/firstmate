@@ -185,7 +185,8 @@
     "guard-readiness-gate",
     "skill-turn-delivery-source-verified",
     "spawn-brief-pr-size-budget",
-    "spawn-dispatch-selection-binding"
+    "spawn-dispatch-selection-binding",
+    "captain-hold-release-attended-only"
   ],
   "guards": [
     {
@@ -8486,6 +8487,36 @@
       "instrumented": false,
       "status": "active",
       "sites": []
+    },
+    {
+      "id": "captain-hold-release-attended-only",
+      "version": "1",
+      "owner": "bin/fm-captain-hold.sh",
+      "invariant": "A captain hold is released only in an attended session, never while the away-posture record or away daemon flag reads away.",
+      "layer": "runtime-block",
+      "source": "state/.afk-contract posture through bin/fm-afk-contract.sh and the state/.afk daemon flag through fm_afk_mode, read before any write and rechecked under the away-record lock held through the release",
+      "trigger": "fm-captain-hold.sh answer --release, an --auto-release that would release a live work item, or a keyed-answer intake release line while the away posture reads away",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Keep the hold in place; after the captain returns and bash bin/fm-afk-return.sh archives the away record, retry bash bin/fm-captain-hold.sh answer <task> --decision-file <captain-answer-file> --release in the attended session.",
+      "budget": 1,
+      "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+      "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+      "test": "tests/fm-captain-hold-release-attended.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-captain-hold.sh",
+          "match": "printf 'refused: %s (%s)\\n' \"$key\" \"$RELEASE_AWAY_REASON\""
+        }
+      ]
     }
   ],
   "excluded": [

@@ -13,6 +13,7 @@ fm-captain-hold-cleanup.test.sh
 fm-captain-hold-keyed-answers.test.sh
 fm-captain-hold-lifecycle.test.sh
 fm-captain-hold-reconcile.test.sh
+fm-captain-hold-release-attended.test.sh
 fm-captain-hold-sweep.test.sh
 fm-classify-decision-key.test.sh
 fm-composer-ghost.test.sh
