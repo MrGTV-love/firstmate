@@ -6,6 +6,7 @@ fm-backend.test.sh
 fm-claude-trust.test.sh
 fm-control-reassociate.test.sh
 fm-control-relaunch-backends.test.sh
+fm-control-relaunch-primary.test.sh
 fm-control-relaunch-recovery.test.sh
 fm-control-relaunch.test.sh
 fm-control-rerecord-slot-controls.test.sh
@@ -28,6 +29,7 @@ fm-spawn-batch.test.sh
 fm-spawn-compact-adviser-disable-remote.test.sh
 fm-spawn-compact-adviser-disable.test.sh
 fm-spawn-dispatch-profile.test.sh
+fm-spawn-dispatch-record.test.sh
 fm-spawn-git-hook-carrier.test.sh
 fm-spawn-herdr-launch-shell.test.sh
 fm-spawn-retained-copy.test.sh

@@ -120,6 +120,7 @@ The mid-turn pull warning in `bin/fm-guard.sh` shares that health check, as desc
 The guard first calls the shared primary scope.
 A pane that `FM_TASK_ID` marks as a task worker is never in scope, even in a marked secondmate home or a plain checkout.
 This guard also exits on that marker before it arms its parent-home busy-record writer, so a worker's Stop never writes the parent's busy state.
+The OpenCode watch-arm, turn-end, and sessionstart plugins and the Pi watch, supervision-branch, and Calm extensions do not read the shared scope, so each stands down on the same marker itself; the watcher-arm seatbelt hosts (the OpenCode pretool plugin and the Pi and omp turn-end extensions) stay registered, and [`tests/fm-primary-hook-scope.test.sh`](../tests/fm-primary-hook-scope.test.sh) pins both directions.
 A secondmate home runs its own primary Firstmate session, so a genuine `.fm-secondmate-home` marker includes it whether the home is a linked worktree or plain clone.
 The marker must meet both of these conditions:
 

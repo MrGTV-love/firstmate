@@ -863,6 +863,8 @@ The runtime lifecycle verbs have the boundaries below; metadata-only authorizati
 - `exit`'s composer-empty check, above, is itself a fail-closed boundary that `relaunch` inherits by stopping the old agent through `exit`; `relaunch` inherits the picker refusal too and never answers it.
 - `fm-spawn --relaunch` independently refuses unless the endpoint is positively agent-free - either a surviving `dead` endpoint or one proven gone by the shared absence proof - so a replacement can never join a live agent.
   An `alive`, `ambiguous`, or `unreadable` verdict refuses, as does any endpoint whose absence is unproven.
+  For a ship or scout it also refuses, by name, a recorded worktree that is the home, the code root, or any repository's primary checkout (its git dir equals its git common dir, probed with inherited Git location variables cleared), so a worker only ever comes back in its own task worktree.
+  This check lives only in the launch owner, so on the `relaunch` verb it fires after the old agent has stopped and the transaction ends as a failed launch.
   It also requires the shell to be in the selected worktree: every backend but Orca (which owns its own task worktree with no current-path probe) gets one explicit `cd` to that path, then a pre-launch path read that refuses before any harness starts unless it confirms the endpoint is sitting in that copy.
 
 ## Capability matrix
