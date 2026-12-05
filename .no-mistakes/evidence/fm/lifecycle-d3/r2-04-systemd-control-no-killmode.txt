@@ -1,0 +1,19 @@
+# CONTROL: same systemd lab, KillMode=process removed from the installed unit
+installed firstmate-keeper-2343441191 (every 30s) for /home/lab/labhome
+ledger_epoch=1796507166 21:46:24 relaunched_main_pid=444 alive | [2026-12-05T21:46:07+0000] open-loops: ok (1s)
+ledger_epoch=1796507166 21:46:44 relaunched_main_pid=444 alive | [2026-12-05T21:46:07+0000] open-loops: ok (1s)
+ledger_epoch=1796507166 21:47:04 relaunched_main_pid=444 alive | [2026-12-05T21:46:07+0000] open-loops: ok (1s)
+ledger_epoch=1796507166 21:47:25 relaunched_main_pid=444 alive | [2026-12-05T21:46:07+0000] open-loops: ok (1s)
+ledger_epoch=1796507258 21:47:45 relaunched_main_pid=444 dead | [2026-12-05T21:47:38+0000] watchdog: ok (0s)
+ledger_epoch=1796507258 21:48:05 relaunched_main_pid=444 dead | [2026-12-05T21:47:38+0000] watchdog: ok (0s)
+ledger_epoch=1796507288 21:48:25 relaunched_main_pid=444 dead | [2026-12-05T21:48:09+0000] watchdog: ok (1s)
+--- resume.log
+21:46:07 resume reason=session-missing
+--- watchdog.log
+[2026-12-05T21:46:07+0000] verdict session-missing; recovery check attempt 1
+[2026-12-05T21:46:07+0000] running config/watchdog-resume for session-missing
+[2026-12-05T21:47:38+0000] recovery attempt 1 failed; verdict now session-missing
+--- journal (left-over lines)
+0
+firstmate-keeper-2343441191 backend=systemd job=present loaded=yes
+removed firstmate-keeper-2343441191

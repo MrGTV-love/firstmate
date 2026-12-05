@@ -1,0 +1,13 @@
+## real watcher alone for 45s, no keeper tick
+  watcher rc=0 check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-lab.yxJHVI/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm
+  watcher rc=0 check: rearm-resurface
+  watcher rc=0 check: rearm-resurface
+  watcher rc=0 check: rearm-resurface
+  watcher rc=0 check: rearm-resurface
+  watcher rc=142 
+ledger after watcher-only run: absent
+## one real keeper tick (failure of the watchdog step is expected: no session)
+keeper: tick finished with failed steps: watchdog (see /Users/charlesabrooker/tmp/fm-lab.yxJHVI/state/.keeper.log)
+ledger rows: [('coverage', 'ledger degraded', True), ('missing_worker', 'lab-task-1', False)]
+## real watcher surfaces it
+  watcher rc=0 check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)

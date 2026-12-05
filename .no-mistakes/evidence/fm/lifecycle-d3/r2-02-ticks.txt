@@ -1,0 +1,44 @@
+15:20:53 ledger published generated_epoch=1796505566 overdue=1 missing_worker=49 lab-task-1(live tmux window)=not-missing lab-task-2.age_seconds=26 lock(pid,alive)=('4870', True) watcher_lock=False load=41
+15:20:53 keeper.log | [2026-12-05T15:19:37-0600] open-loops: ok (11s) | relaunched(pid,alive)=None
+15:21:09 keeper.log | watchdog: stale-watcher - recovery failed (attempt 1) | relaunched(pid,alive)=None
+15:21:09 keeper.log | [2026-12-05T15:21:08-0600] watchdog: failed (exit 1, 91s) | relaunched(pid,alive)=None
+15:23:23 ledger published generated_epoch=1796505789 overdue=1 missing_worker=49 lab-task-1(live tmux window)=not-missing lab-task-2.age_seconds=249 lock(pid,alive)=('4870', True) watcher_lock=False load=40
+15:23:23 keeper.log | [2026-12-05T15:23:22-0600] open-loops: ok (13s) | relaunched(pid,alive)=None
+15:23:23 keeper.log | watchdog: stale-watcher - waiting out the retry interval | relaunched(pid,alive)=None
+15:23:23 keeper.log | [2026-12-05T15:23:22-0600] watchdog: ok (0s) | relaunched(pid,alive)=None
+15:25:32 ledger published generated_epoch=1796505922 overdue=1 missing_worker=49 lab-task-1(live tmux window)=not-missing lab-task-2.age_seconds=382 lock(pid,alive)=('4870', True) watcher_lock=False load=42
+15:25:32 keeper.log | [2026-12-05T15:25:32-0600] open-loops: ok (10s) | relaunched(pid,alive)=None
+15:27:03 keeper.log | watchdog: stale-watcher - recovery failed (attempt 2) | relaunched(pid,alive)=None
+15:27:03 keeper.log | [2026-12-05T15:27:02-0600] watchdog: failed (exit 1, 90s) | relaunched(pid,alive)=None
+15:29:11 ledger published generated_epoch=1796506142 overdue=50 missing_worker=49 lab-task-1(live tmux window)=not-missing lab-task-2.age_seconds=602 lock(pid,alive)=('4870', False) watcher_lock=False load=17
+15:29:11 keeper.log | [2026-12-05T15:29:10-0600] open-loops: ok (8s) | relaunched(pid,alive)=None
+15:29:11 keeper.log | watchdog: session-missing - waiting out the retry interval | relaunched(pid,alive)=None
+15:29:11 keeper.log | [2026-12-05T15:29:11-0600] watchdog: ok (1s) | relaunched(pid,alive)=None
+15:31:21 ledger published generated_epoch=1796506271 overdue=50 missing_worker=49 lab-task-1(live tmux window)=not-missing lab-task-2.age_seconds=731 lock(pid,alive)=('4870', False) watcher_lock=False load=20
+15:31:21 keeper.log | [2026-12-05T15:31:21-0600] open-loops: ok (10s) | relaunched(pid,alive)=('62397', True)
+15:31:36 keeper.log | watchdog: recovered from session-missing | relaunched(pid,alive)=('62397', True)
+15:31:36 keeper.log | [2026-12-05T15:31:36-0600] watchdog: ok (15s) | relaunched(pid,alive)=('62397', True)
+15:33:42 ledger published generated_epoch=1796506416 overdue=50 missing_worker=49 lab-task-1(live tmux window)=not-missing lab-task-2.age_seconds=876 lock(pid,alive)=('62397', True) watcher_lock=True load=16
+15:33:42 keeper.log | [2026-12-05T15:33:41-0600] open-loops: ok (5s) | relaunched(pid,alive)=('62397', True)
+15:33:42 keeper.log | watchdog: healthy | relaunched(pid,alive)=('62397', True)
+15:33:42 keeper.log | [2026-12-05T15:33:41-0600] watchdog: ok (0s) | relaunched(pid,alive)=('62397', True)
+15:35:47 ledger published generated_epoch=1796506542 overdue=51 missing_worker=49 lab-task-1(live tmux window)=not-missing lab-task-2.age_seconds=1002 lock(pid,alive)=('62397', True) watcher_lock=True load=17
+15:35:47 keeper.log | [2026-12-05T15:35:47-0600] open-loops: ok (5s) | relaunched(pid,alive)=('62397', True)
+15:35:47 keeper.log | watchdog: healthy | relaunched(pid,alive)=('62397', True)
+15:35:47 keeper.log | [2026-12-05T15:35:47-0600] watchdog: ok (0s) | relaunched(pid,alive)=('62397', True)
+15:37:53 ledger published generated_epoch=1796506667 overdue=51 missing_worker=49 lab-task-1(live tmux window)=not-missing lab-task-2.age_seconds=1127 lock(pid,alive)=('62397', True) watcher_lock=True load=13
+15:37:53 keeper.log | [2026-12-05T15:37:52-0600] open-loops: ok (5s) | relaunched(pid,alive)=('62397', True)
+15:37:53 keeper.log | watchdog: healthy | relaunched(pid,alive)=('62397', True)
+15:37:53 keeper.log | [2026-12-05T15:37:52-0600] watchdog: ok (0s) | relaunched(pid,alive)=('62397', True)
+15:39:58 ledger published generated_epoch=1796506792 overdue=51 missing_worker=49 lab-task-1(live tmux window)=not-missing lab-task-2.age_seconds=1252 lock(pid,alive)=('62397', False) watcher_lock=False load=12
+15:39:58 keeper.log | [2026-12-05T15:39:58-0600] open-loops: ok (6s) | relaunched(pid,alive)=('14379', True)
+15:40:07 keeper.log | watchdog: recovered from session-missing | relaunched(pid,alive)=('14379', True)
+15:40:07 keeper.log | [2026-12-05T15:40:06-0600] watchdog: ok (8s) | relaunched(pid,alive)=('14379', True)
+15:42:15 ledger published generated_epoch=1796506926 overdue=51 missing_worker=49 lab-task-1(live tmux window)=not-missing lab-task-2.age_seconds=1386 lock(pid,alive)=('14379', True) watcher_lock=True load=34
+15:42:15 keeper.log | [2026-12-05T15:42:15-0600] open-loops: ok (9s) | relaunched(pid,alive)=('14379', True)
+15:42:16 keeper.log | watchdog: healthy | relaunched(pid,alive)=('14379', True)
+15:42:16 keeper.log | [2026-12-05T15:42:16-0600] watchdog: ok (1s) | relaunched(pid,alive)=('14379', True)
+15:44:22 ledger published generated_epoch=1796507056 overdue=51 missing_worker=49 lab-task-1(live tmux window)=not-missing lab-task-2.age_seconds=1516 lock(pid,alive)=('14379', True) watcher_lock=True load=25
+15:44:22 keeper.log | [2026-12-05T15:44:21-0600] open-loops: ok (5s) | relaunched(pid,alive)=('14379', True)
+15:44:22 keeper.log | watchdog: healthy | relaunched(pid,alive)=('14379', True)
+15:44:22 keeper.log | [2026-12-05T15:44:21-0600] watchdog: ok (0s) | relaunched(pid,alive)=('14379', True)

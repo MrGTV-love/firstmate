@@ -1,0 +1,30 @@
+$ fm-keeper-install.sh ensure --check
+missing
+$ fm-keeper-install.sh status
+com.firstmate.keeper.3594341158 backend=launchd job=absent loaded=no
+$ fm-keeper-install.sh ensure
+installed com.firstmate.keeper.3594341158 (every 120s) for /Users/charlesabrooker/tmp/fm-lab.4PXOrR
+$ fm-keeper-install.sh ensure --check
+current
+$ fm-keeper-install.sh status
+com.firstmate.keeper.3594341158 backend=launchd job=present loaded=yes
+$ launchctl print (excerpt)
+	path = /Users/charlesabrooker/tmp/fm-lab.4PXOrR/agents/com.firstmate.keeper.3594341158.plist
+	state = running
+	program = /bin/bash
+	stdout path = /dev/null
+	stderr path = /Users/charlesabrooker/tmp/fm-lab.4PXOrR/state/.keeper.launchd.log
+		TMUX_TMPDIR => /tmp/fml.yXmIUw
+		FM_HOME => /Users/charlesabrooker/tmp/fm-lab.4PXOrR
+		state = active
+	jetsam coalition = {
+		type = jetsam
+		state = active
+	spawn type = interactive (4)
+	jetsam priority = 40
+	jetsam memory limit (active) = (unlimited)
+	jetsam memory limit (inactive) = (unlimited)
+	jetsamproperties category = daemon
+	jetsam thread limit = 32
+	run interval = 120 seconds
+	properties = runatload | abandon process group | inferred program

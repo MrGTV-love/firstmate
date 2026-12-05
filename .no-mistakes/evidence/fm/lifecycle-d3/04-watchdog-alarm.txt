@@ -1,0 +1,2 @@
+firstmate supervision is down (stale-watcher): 2 recovery checks did not restore supervision; latest attempt: no-op - no live watcher to stop and no config/watchdog-resume - see /Users/charlesabrooker/tmp/fm-lab.4PXOrR/state/.watchdog.log
+

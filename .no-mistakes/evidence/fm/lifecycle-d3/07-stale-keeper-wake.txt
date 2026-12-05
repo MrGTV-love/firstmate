@@ -1,0 +1,8 @@
+keeper uninstalled; ledger age: 475s; keeper beat: interval=120 (stale after 360s)
+check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-lab.4PXOrR/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm
+(watcher exit 0)
+check: rearm-resurface
+(watcher exit 0)
+check: open-loop-ledger-stale (keeper has not published state/open-loops.json for three intervals: stopped, or a tick stalled or failing its refresh step; run bin/fm-keeper-install.sh status and read state/.keeper.log)
+(watcher exit 0)
+ledger age now: 610s

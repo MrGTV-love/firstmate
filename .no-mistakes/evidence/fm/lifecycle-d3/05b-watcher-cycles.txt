@@ -1,0 +1,7 @@
+ledger age: 54s, keeper beat: interval=120
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 50 --recovery-generation 97934.1796499152.T91wLA
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+usage: fm-wake-drain.sh [--reemit | --queued | --ack-through SEQUENCE --recovery-generation GENERATION [--keep-unacked-notes]]
+check: open-loop-ledger (51 overdue assigned obligations; read state/open-loops.json)
+(watcher exit 0)

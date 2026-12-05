@@ -1,0 +1,12 @@
+[2026-12-05T13:18:40-0600] open-loops: ok (16s)
+watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+[2026-12-05T13:20:10-0600] watchdog: failed (exit 1, 90s)
+[2026-12-05T13:22:25-0600] open-loops: ok (15s)
+watchdog: stale-watcher - waiting out the retry interval
+[2026-12-05T13:22:26-0600] watchdog: ok (1s)
+[2026-12-05T13:24:40-0600] open-loops: ok (14s)
+watchdog: stale-watcher - no-op (attempt 2) - no live watcher to stop and no config/watchdog-resume
+[2026-12-05T13:26:11-0600] watchdog: failed (exit 1, 91s)
+[2026-12-05T13:28:41-0600] open-loops: ok (30s)
+watchdog: session-missing - no-op (attempt 3) - no live watcher to stop and no config/watchdog-resume
+[2026-12-05T13:30:12-0600] watchdog: failed (exit 1, 91s)

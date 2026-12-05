@@ -1,0 +1,22 @@
+# systemd systemd 259 (259.9-0ubuntu0.1), head df5f610b7, keeper interval 30s
+Created symlink '/home/lab/.config/systemd/user/timers.target.wants/firstmate-keeper-2343441191.timer' → '/home/lab/.config/systemd/user/firstmate-keeper-2343441191.timer'.
+installed firstmate-keeper-2343441191 (every 30s) for /home/lab/labhome
+ledger_epoch=1796505691 21:21:50 relaunched_main_pid=442 alive | [2026-12-05T21:21:32+0000] open-loops: ok (1s)
+ledger_epoch=1796505691 21:22:10 relaunched_main_pid=442 alive | [2026-12-05T21:21:32+0000] open-loops: ok (1s)
+ledger_epoch=1796505691 21:22:30 relaunched_main_pid=442 alive | [2026-12-05T21:21:32+0000] open-loops: ok (1s)
+ledger_epoch=1796505691 21:22:50 relaunched_main_pid=442 alive | [2026-12-05T21:21:32+0000] open-loops: ok (1s)
+ledger_epoch=1796505783 21:23:10 relaunched_main_pid=442 alive | [2026-12-05T21:23:03+0000] watchdog: ok (0s)
+ledger_epoch=1796505783 21:23:30 relaunched_main_pid=442 alive | [2026-12-05T21:23:03+0000] watchdog: ok (0s)
+ledger_epoch=1796505814 21:23:50 relaunched_main_pid=442 alive | [2026-12-05T21:23:34+0000] watchdog: ok (0s)
+ledger_epoch=1796505844 21:24:10 relaunched_main_pid=442 alive | [2026-12-05T21:24:05+0000] watchdog: ok (1s)
+ledger_epoch=1796505844 21:24:30 relaunched_main_pid=442 alive | [2026-12-05T21:24:05+0000] watchdog: ok (1s)
+--- resume.log
+21:21:32 resume reason=session-missing
+--- watchdog.log
+[2026-12-05T21:21:32+0000] verdict session-missing; recovery check attempt 1
+[2026-12-05T21:21:32+0000] running config/watchdog-resume for session-missing
+[2026-12-05T21:23:02+0000] recovery attempt 1 failed; verdict now session-missing
+--- journal (left-over lines)
+16
+firstmate-keeper-2343441191 backend=systemd job=present loaded=yes
+removed firstmate-keeper-2343441191

@@ -1,0 +1,15 @@
+## two ticks started together
+tick A exit=1: keeper: tick finished with failed steps: watchdog (see /Users/charlesabrooker/tmp/fm-lab.4PXOrR/state/.keeper.log)
+tick B exit=0: keeper: another tick is running
+refreshes logged by the pair: 1
+[2026-12-05T13:45:03-0600] open-loops: ok (78s)
+watchdog: session-missing - no-op (attempt 4) - no live watcher to stop and no config/watchdog-resume
+[2026-12-05T13:46:38-0600] watchdog: failed (exit 1, 95s)
+## broken refresh step (invalid config/open-loops.json): later steps still run
+keeper: tick finished with failed steps: open-loops (see /Users/charlesabrooker/tmp/fm-lab.4PXOrR/state/.keeper.log)
+tick exit=1
+[2026-12-05T13:46:38-0600] watchdog: failed (exit 1, 95s)
+[2026-12-05T13:46:39-0600] open-loops: failed (exit 1, 1s)
+watchdog: session-missing - waiting out the retry interval
+[2026-12-05T13:46:39-0600] watchdog: ok (0s)
+ledger republished: no

@@ -1,0 +1,19 @@
+$ fm-keeper-install.sh ensure --check
+missing
+$ fm-keeper-install.sh ensure
+15:19:26
+installed com.firstmate.keeper.577889864 (every 120s) for /Users/charlesabrooker/tmp/fm-lab.lyOy3m
+$ fm-keeper-install.sh ensure --check
+current
+$ fm-keeper-install.sh status
+com.firstmate.keeper.577889864 backend=launchd job=present loaded=yes
+$ launchctl print gui/501/com.firstmate.keeper.577889864 (excerpt)
+	state = running
+	program = /bin/bash
+		TMUX_TMPDIR => /tmp/fml.fb5zLY
+		FM_HOME => /Users/charlesabrooker/tmp/fm-lab.lyOy3m
+		state = active
+		state = active
+	spawn type = interactive (4)
+	run interval = 120 seconds
+	properties = runatload | abandon process group | inferred program

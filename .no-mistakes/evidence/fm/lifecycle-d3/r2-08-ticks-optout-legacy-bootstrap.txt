@@ -1,0 +1,31 @@
+## two ticks started together
+keeper: tick ok
+keeper: another tick is running
+[2026-12-05T15:45:39-0600] open-loops: ok (0s)
+watchdog: idle
+[2026-12-05T15:45:39-0600] watchdog: ok (0s)
+## refresh step made to fail (ledger path is a directory), landing on
+keeper: tick finished with failed steps: open-loops (see /Users/charlesabrooker/tmp/fm-lab.c8QwJL/state/.keeper.log)
+exit=1
+[2026-12-05T15:45:40-0600] open-loops: failed (exit 1, 0s)
+watchdog: idle
+[2026-12-05T15:45:40-0600] watchdog: ok (0s)
+[2026-12-05T15:45:41-0600] landing: ok (1s)
+## config/keeper off
+ensure -> off
+com.firstmate.keeper.2521004532 backend=launchd job=absent loaded=no
+## legacy agents of this home are retired (real launchctl)
+before: 2 loaded for this home
+removed legacy com.firstmate.watchdog.2521004532
+config/landing-loop on: the keeper runs the landing step the legacy agent ran
+removed legacy com.firstmate.landing-loop.2521004532
+installed com.firstmate.keeper.2521004532 (every 600s) for /Users/charlesabrooker/tmp/fm-lab.c8QwJL
+after:
+com.firstmate.keeper.2521004532
+com.firstmate.keeper.2521004532.plist
+config/landing-loop=on
+removed com.firstmate.keeper.2521004532
+## bootstrap (read-only check mode) on a lab home, a second mate home seeded under it, and an ordinary home
+[lab] KEEPER lines: none
+[mate-under-lab] KEEPER lines: none
+[ordinary] KEEPER lines: KEEPER: not installed; the open-work clock is not running - the session holding the fleet lock installs it

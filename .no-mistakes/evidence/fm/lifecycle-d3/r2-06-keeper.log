@@ -1,0 +1,33 @@
+[2026-12-05T15:19:37-0600] open-loops: ok (11s)
+watchdog: stale-watcher - recovery failed (attempt 1)
+[2026-12-05T15:21:08-0600] watchdog: failed (exit 1, 91s)
+[2026-12-05T15:23:22-0600] open-loops: ok (13s)
+watchdog: stale-watcher - waiting out the retry interval
+[2026-12-05T15:23:22-0600] watchdog: ok (0s)
+[2026-12-05T15:25:32-0600] open-loops: ok (10s)
+watchdog: stale-watcher - recovery failed (attempt 2)
+[2026-12-05T15:27:02-0600] watchdog: failed (exit 1, 90s)
+[2026-12-05T15:29:10-0600] open-loops: ok (8s)
+watchdog: session-missing - waiting out the retry interval
+[2026-12-05T15:29:11-0600] watchdog: ok (1s)
+[2026-12-05T15:31:21-0600] open-loops: ok (10s)
+watchdog: recovered from session-missing
+[2026-12-05T15:31:36-0600] watchdog: ok (15s)
+[2026-12-05T15:33:41-0600] open-loops: ok (5s)
+watchdog: healthy
+[2026-12-05T15:33:41-0600] watchdog: ok (0s)
+[2026-12-05T15:35:47-0600] open-loops: ok (5s)
+watchdog: healthy
+[2026-12-05T15:35:47-0600] watchdog: ok (0s)
+[2026-12-05T15:37:52-0600] open-loops: ok (5s)
+watchdog: healthy
+[2026-12-05T15:37:52-0600] watchdog: ok (0s)
+[2026-12-05T15:39:58-0600] open-loops: ok (6s)
+watchdog: recovered from session-missing
+[2026-12-05T15:40:06-0600] watchdog: ok (8s)
+[2026-12-05T15:42:15-0600] open-loops: ok (9s)
+watchdog: healthy
+[2026-12-05T15:42:16-0600] watchdog: ok (1s)
+[2026-12-05T15:44:21-0600] open-loops: ok (5s)
+watchdog: healthy
+[2026-12-05T15:44:21-0600] watchdog: ok (0s)

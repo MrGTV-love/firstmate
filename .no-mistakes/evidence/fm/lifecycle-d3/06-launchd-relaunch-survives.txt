@@ -1,0 +1,36 @@
+13:35:48 | [2026-12-05T13:35:47-0600] open-loops: ok (1s) | relaunched_pid=64412 alive=True
+13:36:02 | watchdog: recovered from session-missing | relaunched_pid=64412 alive=True
+13:36:02 | [2026-12-05T13:36:00-0600] watchdog: ok (13s) | relaunched_pid=64412 alive=True
+13:36:32 | [2026-12-05T13:36:31-0600] open-loops: ok (0s) | relaunched_pid=64412 alive=True
+13:36:36 | watchdog: recovered from stale-watcher | relaunched_pid=64412 alive=True
+13:36:36 | [2026-12-05T13:36:34-0600] watchdog: ok (3s) | relaunched_pid=64412 alive=True
+13:37:06 | [2026-12-05T13:37:05-0600] open-loops: ok (0s) | relaunched_pid=64412 alive=True
+13:37:06 | watchdog: healthy | relaunched_pid=64412 alive=True
+13:37:06 | [2026-12-05T13:37:06-0600] watchdog: ok (1s) | relaunched_pid=64412 alive=True
+13:37:38 | [2026-12-05T13:37:36-0600] open-loops: ok (0s) | relaunched_pid=64412 alive=True
+13:37:38 | watchdog: healthy | relaunched_pid=64412 alive=True
+13:37:38 | [2026-12-05T13:37:37-0600] watchdog: ok (1s) | relaunched_pid=64412 alive=True
+13:38:08 | [2026-12-05T13:38:08-0600] open-loops: ok (0s) | relaunched_pid=64412 alive=True
+13:38:10 | watchdog: healthy | relaunched_pid=64412 alive=True
+13:38:10 | [2026-12-05T13:38:08-0600] watchdog: ok (0s) | relaunched_pid=64412 alive=True
+13:38:40 | [2026-12-05T13:38:39-0600] open-loops: ok (0s) | relaunched_pid=64412 alive=True
+13:38:42 | watchdog: healthy | relaunched_pid=64412 alive=True
+13:38:42 | [2026-12-05T13:38:41-0600] watchdog: ok (2s) | relaunched_pid=64412 alive=True
+13:39:12 | [2026-12-05T13:39:11-0600] open-loops: ok (0s) | relaunched_pid=64412 alive=True
+13:39:12 | watchdog: healthy | relaunched_pid=64412 alive=True
+13:39:12 | [2026-12-05T13:39:12-0600] watchdog: ok (1s) | relaunched_pid=64412 alive=True
+13:39:45 | [2026-12-05T13:39:43-0600] open-loops: ok (1s) | relaunched_pid=64412 alive=True
+13:39:45 | watchdog: healthy | relaunched_pid=64412 alive=True
+13:39:45 | [2026-12-05T13:39:43-0600] watchdog: ok (0s) | relaunched_pid=64412 alive=True
+13:35:48 resume ran reason=session-missing
+13:36:32 resume ran reason=stale-watcher
+lock acquired: harness pid 64412
+[2026-12-05T13:35:47-0600] verdict session-missing; recovery check attempt 1
+[2026-12-05T13:35:47-0600] running config/watchdog-resume for session-missing
+[2026-12-05T13:36:00-0600] recovered from session-missing
+[2026-12-05T13:36:31-0600] verdict stale-watcher; recovery check attempt 1
+[2026-12-05T13:36:31-0600] running config/watchdog-resume for stale-watcher
+[2026-12-05T13:36:34-0600] recovered from stale-watcher
+$ ps (relaunched Main, after later ticks)
+  PID  PPID  PGID ELAPSED COMMAND
+64412     1 64250   04:40 /Users/charlesabrooker/.local/bin/claude -p Run exactly one Bash command with a 600000 ms timeout: /Users/charlesabrooker/tm

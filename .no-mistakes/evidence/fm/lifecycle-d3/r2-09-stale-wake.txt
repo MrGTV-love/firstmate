@@ -1,0 +1,19 @@
+## one real tick at a 40s keeper interval, then no further ticks (2x40=80, 3x40=120); real watcher, re-armed after each wake
+keeper: tick ok
+beat: interval=40
+watcher exit rc=0 ledger_age=8s: check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-lab.iwRAi0/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm-lab.iwRAi0.
+watcher exit rc=0 ledger_age=11s: check: rearm-resurface
+watcher exit rc=0 ledger_age=22s: check: rearm-resurface
+watcher exit rc=0 ledger_age=32s: check: rearm-resurface
+watcher exit rc=0 ledger_age=42s: check: rearm-resurface
+watcher exit rc=0 ledger_age=53s: check: rearm-resurface
+watcher exit rc=0 ledger_age=63s: check: rearm-resurface
+watcher exit rc=0 ledger_age=74s: check: rearm-resurface
+watcher exit rc=0 ledger_age=84s: check: rearm-resurface
+watcher exit rc=0 ledger_age=94s: check: rearm-resurface
+watcher exit rc=0 ledger_age=104s: check: rearm-resurface
+watcher exit rc=0 ledger_age=114s: check: rearm-resurface
+watcher exit rc=0 ledger_age=123s: check: open-loop-ledger-stale (keeper has not published state/open-loops.json for three intervals: stopped, or a tick stalled or failing its refresh step; run bin/fm-keeper-install.sh status and read state/.keeper.log)
+## a new tick publishes again; watcher stays quiet about staleness
+keeper: tick finished with failed steps: watchdog (see /Users/charlesabrooker/tmp/fm-lab.iwRAi0/state/.keeper.log)
+watcher rc=0 (142 = still polling when the 30s alarm ended it) ledger_age=91s output: check: rearm-resurface

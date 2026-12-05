@@ -1,0 +1,2 @@
+firstmate supervision is down (stale-watcher): 2 recovery checks did not restore supervision; latest attempt: recovery failed - see /Users/charlesabrooker/tmp/fm-lab.lyOy3m/state/.watchdog.log
+
