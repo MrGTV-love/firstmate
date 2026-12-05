@@ -1,0 +1,60 @@
+##### head: real away daemon (.afk), between one-shot watcher cycles
+  daemon pid=42517; one-shot watcher holds lock: 43695
+  after cycle end: lock holder file=none, holder state=no process
+--- daemon alive, beacon 5s, FM_POLL=15
+  guard:          quiet about watcher
+  turn-end guard: exit 0
+  inbox:          {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 6}
+  watchdog:       exit 0: watchdog: healthy
+--- daemon alive, beacon 330s, FM_POLL=15
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 332}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- daemon alive, beacon 330s, FM_POLL=300
+  guard:          quiet about watcher
+  turn-end guard: exit 0
+  inbox:          {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 330}
+  watchdog:       exit 0: watchdog: healthy
+--- daemon alive, beacon 365s, FM_POLL=300
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 366}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- cursor stop hook (away mode):  rc=0
+--- daemon killed, beacon 5s
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 6}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+teardown rc=0
+##### base: real away daemon (.afk), between one-shot watcher cycles
+  daemon pid=41061; one-shot watcher holds lock: 42314
+  after cycle end: lock holder file=none, holder state=no process
+--- daemon alive, beacon 5s, FM_POLL=15
+  guard:          quiet about watcher
+  turn-end guard: exit 0
+  inbox:          {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 5}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- daemon alive, beacon 330s, FM_POLL=15
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 331}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- daemon alive, beacon 330s, FM_POLL=300
+  guard:          quiet about watcher
+  turn-end guard: exit 0
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 330}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- daemon alive, beacon 365s, FM_POLL=300
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 366}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- cursor stop hook (away mode):  rc=0
+--- daemon killed, beacon 5s
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 6}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+teardown rc=0

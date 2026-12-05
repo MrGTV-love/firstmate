@@ -1,0 +1,12 @@
+##### head: dead holder cases against a real, then killed, fm-watch.sh holder
+--- dead holder, fresh beacon (beacon 5s) 
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 6}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- dead holder, inside long-poll grace (beacon 330s) FM_POLL=300
+  guard:          WARNING: watcher still down (same stale episode; last beat: 330s ago, grace 360s) - full banner already printed this episode.
+  turn-end guard: exit 2
+  inbox:          {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 331}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+teardown rc=0

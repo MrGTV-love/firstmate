@@ -1,0 +1,64 @@
+##### head  FM_POLL=300
+  first arm: watcher: started pid=90558 (beacon fresh)
+--- healthy
+  guard: WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end guard exit: 0
+  inbox wake_consumer: {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 2}
+  watchdog (exit 0): watchdog: healthy
+--- watcher stalled (SIGSTOP), beacon 330s
+  guard: WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end guard exit: 0
+  inbox wake_consumer: {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 330}
+  watchdog (exit 0): watchdog: healthy
+  watcher pre-claim: watcher: already running pid 90558
+  second arm: watcher: attached pid=90558 (beacon 330s)
+--- watcher stalled (SIGSTOP), beacon 400s
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 402}
+  watchdog (exit 0): watchdog: healthy
+  watcher pre-claim: watcher: already running pid 90558
+  second arm: watcher: attached pid=90558 (stale beacon 401s)
+--- watcher killed, beacon 5s
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 7}
+  watchdog (exit 1): watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- watcher killed, beacon 330s
+  guard: WARNING: watcher still down (same stale episode; last beat: 330s ago, grace 360s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 331}
+  watchdog (exit 1): watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+##### base  FM_POLL=300
+  first arm: watcher: started pid=47926 (beacon fresh)
+--- healthy
+  guard: WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end guard exit: 0
+  inbox wake_consumer: {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 2}
+  watchdog (exit 0): watchdog: healthy
+--- watcher stalled (SIGSTOP), beacon 330s
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 332}
+  watchdog (exit 0): watchdog: healthy
+  watcher pre-claim: watcher: already running pid 47926
+  second arm: watcher: attached pid=47926 (stale beacon 330s)
+--- watcher stalled (SIGSTOP), beacon 400s
+  guard: WARNING: watcher still down (same stale episode; last beat: 400s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 401}
+  watchdog (exit 0): watchdog: healthy
+  watcher pre-claim: watcher: already running pid 47926
+  second arm: watcher: attached pid=47926 (stale beacon 401s)
+--- watcher killed, beacon 5s
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 7}
+  watchdog (exit 1): watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- watcher killed, beacon 330s
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 332}
+  watchdog (exit 1): watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume

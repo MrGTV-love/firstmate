@@ -1,0 +1,4 @@
+round 1 base turn-end guard mean 375 ms (10 runs, blocking path)
+round 1 head turn-end guard mean 384 ms (10 runs, blocking path)
+round 2 base turn-end guard mean 384 ms (10 runs, blocking path)
+round 2 head turn-end guard mean 358 ms (10 runs, blocking path)

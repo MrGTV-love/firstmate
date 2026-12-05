@@ -1,0 +1,4 @@
+ok - auto-arm: StopFailure rewakes are paced to one per cooldown and never dropped
+ok - auto-arm: StopFailure failure continuations are paced by the same cooldown
+ok - auto-arm: a paced StopFailure rewake stands down when AFK or a lost need appears during its wait
+ok - auto-arm: a claim from an earlier Claude session no longer defers the continued session's firings

@@ -1,0 +1,82 @@
+##### head: must-fire and boundary cases against a real (SIGSTOPped) fm-watch.sh holder
+--- default poll, inside (beacon 290s) 
+  guard:          quiet about watcher
+  turn-end guard: exit 0
+  inbox:          {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 290}
+  watchdog:       exit 0: watchdog: healthy
+--- default poll, past (beacon 305s) 
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 306}
+  watchdog:       exit 0: watchdog: healthy
+--- FM_POLL=240 keeps the 300s floor (beacon 330s) FM_POLL=240
+  guard:          WARNING: watcher still down (same stale episode; last beat: 330s ago, grace 300s) - full banner already printed this episode.
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 331}
+  watchdog:       exit 0: watchdog: healthy
+--- FM_POLL=600, inside (beacon 640s) FM_POLL=600
+  guard:          quiet about watcher
+  turn-end guard: exit 0
+  inbox:          {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 641}
+  watchdog:       exit 0: watchdog: healthy
+--- FM_POLL=600, past (beacon 700s) FM_POLL=600
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 702}
+  watchdog:       exit 0: watchdog: healthy
+--- grace override, past (beacon 250s) FM_GUARD_GRACE=200 FM_POLL=300
+  guard:          WARNING: watcher still down (same stale episode; last beat: 250s ago, grace 200s) - full banner already printed this episode.
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 251}
+  watchdog:       exit 0: watchdog: healthy
+--- grace override, widened (beacon 450s) FM_GUARD_GRACE=500
+  guard:          quiet about watcher
+  turn-end guard: exit 0
+  inbox:          {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 451}
+  watchdog:       exit 0: watchdog: healthy
+--- malformed grace (beacon 10s) FM_GUARD_GRACE=abc
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 11}
+  watchdog:       exit 0: watchdog: healthy
+--- future-dated beacon (beacon -600s) 
+  guard:          WARNING: watcher still down (same stale episode; last beat: -600s ago, grace 300s) - full banner already printed this episode.
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': None}
+  watchdog:       exit 0: watchdog: healthy
+--- reused pid / foreign identity (beacon 5s) 
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 6}
+  watchdog:       exit 1: watchdog: stale-watcher - recovery failed (attempt 1)
+--- no beacon
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'no-beacon', 'beacon_age_seconds': None}
+  watchdog:       exit 0: watchdog: healthy
+(dead-holder cases: see r2-live-dead-holder.txt)
+--- unreadable state dir
+  inbox:          {'state': 'unknown', 'reason': 'unreadable', 'beacon_age_seconds': None}
+teardown rc=0
+##### head: away-return health snapshot, FM_POLL=300
+--- beacon 330s (exit 3)
+  - GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+--- beacon 400s (exit 3)
+  - GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+  - GAP: the watcher beat was 400s old at return (grace 360s)
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 400s old at return (grace 360s)
+teardown rc=0
+##### base: away-return health snapshot, FM_POLL=300
+--- beacon 330s (exit 3)
+  - GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+  - GAP: the watcher beat was 330s old at return (grace 300s)
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 330s old at return (grace 300s)
+--- beacon 400s (exit 3)
+  - GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+  - GAP: the watcher beat was 400s old at return (grace 300s)
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 400s old at return (grace 300s)
+teardown rc=0

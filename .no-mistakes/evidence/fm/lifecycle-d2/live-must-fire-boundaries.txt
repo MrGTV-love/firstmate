@@ -1,0 +1,46 @@
+--- default poll live holder, inside (beacon 290s) 
+  guard: silent
+  turn-end guard exit: 0
+  inbox wake_consumer: {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 290}
+--- default poll live holder, past (beacon 305s) 
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 307}
+--- FM_POLL=240 floor (beacon 330s) FM_POLL=240
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 332}
+--- FM_POLL=600 inside (beacon 640s) FM_POLL=600
+  guard: silent
+  turn-end guard exit: 0
+  inbox wake_consumer: {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 640}
+--- FM_POLL=600 past (beacon 700s) FM_POLL=600
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 702}
+--- FM_GUARD_GRACE=200 override (beacon 250s) FM_GUARD_GRACE=200 FM_POLL=300
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 252}
+--- malformed FM_GUARD_GRACE (beacon 10s) FM_GUARD_GRACE=abc
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 11}
+--- no beacon
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'no-beacon', 'beacon_age_seconds': None}
+--- reused pid / foreign identity (beacon 5s) 
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 7}
+--- dead holder, fresh beacon (beacon 5s) 
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 6}
+--- dead holder FM_POLL=300 (beacon 330s) FM_POLL=300
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 332}
+--- unreadable state dir
+  inbox wake_consumer: {'state': 'unknown', 'reason': 'unreadable', 'beacon_age_seconds': None}

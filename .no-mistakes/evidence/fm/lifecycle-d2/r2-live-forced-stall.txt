@@ -1,0 +1,64 @@
+##### head: forced beacon stall, FM_POLL=300, real fm-watch.sh holder, real fm-watch-arm.sh
+  watcher pid=75576 lock holder=75576
+--- healthy
+  guard:          quiet about watcher
+  turn-end guard: exit 0
+  inbox:          {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 1}
+  watchdog:       exit 0: watchdog: healthy
+--- watcher stalled (SIGSTOP), beacon 330s
+  guard:          quiet about watcher
+  turn-end guard: exit 0
+  inbox:          {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 330}
+  watchdog:       exit 0: watchdog: healthy
+  watcher pre-claim: watcher: already running pid 75576
+  arm:               watcher: attached pid=75576 (beacon 331s)
+--- watcher stalled (SIGSTOP), beacon 400s
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 402}
+  watchdog:       exit 0: watchdog: healthy
+  watcher pre-claim: watcher: already running pid 75576
+  arm:               watcher: attached pid=75576 (stale beacon 403s)
+--- watcher killed, beacon 5s
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 7}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- watcher killed, beacon 330s
+  guard:          WARNING: watcher still down (same stale episode; last beat: 330s ago, grace 360s) - full banner already printed this episode.
+  turn-end guard: exit 2
+  inbox:          {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 331}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+teardown rc=0
+##### base: forced beacon stall, FM_POLL=300, real fm-watch.sh holder, real fm-watch-arm.sh
+  watcher pid=56148 lock holder=56148
+--- healthy
+  guard:          quiet about watcher
+  turn-end guard: exit 0
+  inbox:          {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 1}
+  watchdog:       exit 0: watchdog: healthy
+--- watcher stalled (SIGSTOP), beacon 330s
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 332}
+  watchdog:       exit 0: watchdog: healthy
+  watcher pre-claim: watcher: already running pid 56148
+  arm:               watcher: attached pid=56148 (stale beacon 333s)
+--- watcher stalled (SIGSTOP), beacon 400s
+  guard:          WARNING: watcher still down (same stale episode; last beat: 400s ago, grace 300s) - full banner already printed this episode.
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 401}
+  watchdog:       exit 0: watchdog: healthy
+  watcher pre-claim: watcher: already running pid 56148
+  arm:               watcher: attached pid=56148 (stale beacon 402s)
+--- watcher killed, beacon 5s
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 6}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- watcher killed, beacon 330s
+  guard:          ●  WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard: exit 2
+  inbox:          {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 331}
+  watchdog:       exit 1: watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+teardown rc=0

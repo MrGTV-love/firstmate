@@ -1,32 +1,13 @@
-### target beacon 330s FM_POLL=300
-Supervisor health:
+--- head afk return, FM_POLL=300, beacon 330s (exit 0)
   - GAP: the away daemon was not running at return (the away flag stood with no live daemon)
-Your instructions:
-  (no away-posture record for this window; legacy away flag only)
-Waiting on you:
-  (nothing)
-Tried and failed, or could not be fixed:
-### target beacon 365s FM_POLL=300
-Supervisor health:
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+--- head afk return, FM_POLL=300, beacon 400s (exit 0)
   - GAP: the away daemon was not running at return (the away flag stood with no live daemon)
-  - GAP: the watcher beat was 366s old at return (grace 360s)
-Your instructions:
-  (no away-posture record for this window; legacy away flag only)
-Waiting on you:
-  (nothing)
-### trunk beacon 330s FM_POLL=300
-Supervisor health:
+  - GAP: the watcher beat was 400s old at return (grace 360s)
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 400s old at return (grace 360s)
+--- base afk return, FM_POLL=300, beacon 330s (exit 0)
   - GAP: the away daemon was not running at return (the away flag stood with no live daemon)
-  - GAP: the watcher beat was 331s old at return (grace 300s)
-Your instructions:
-  (no away-posture record for this window; legacy away flag only)
-Waiting on you:
-  (nothing)
-### trunk beacon 365s FM_POLL=300
-Supervisor health:
-  - GAP: the away daemon was not running at return (the away flag stood with no live daemon)
-  - GAP: the watcher beat was 365s old at return (grace 300s)
-Your instructions:
-  (no away-posture record for this window; legacy away flag only)
-Waiting on you:
-  (nothing)
+  - GAP: the watcher beat was 330s old at return (grace 300s)
+catch-up health: GAP: the away daemon was not running at return (the away flag stood with no live daemon)
+catch-up health: GAP: the watcher beat was 330s old at return (grace 300s)

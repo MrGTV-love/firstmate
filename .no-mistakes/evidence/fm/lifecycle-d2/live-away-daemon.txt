@@ -1,0 +1,54 @@
+##### head  real away daemon
+  daemon pid 78384 alive; watch lock held: no
+--- between cycles, daemon alive, beacon 5s, FM_POLL=15
+  guard: WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end guard exit: 0
+  inbox wake_consumer: {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 6}
+  watchdog (exit 0): watchdog: healthy
+--- between cycles, daemon alive, beacon 330s, FM_POLL=15
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 331}
+  watchdog (exit 1): watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- daemon alive, beacon 330s, FM_POLL=300
+  guard: WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end guard exit: 0
+  inbox wake_consumer: {'state': 'healthy', 'reason': 'supervised', 'beacon_age_seconds': 331}
+  watchdog (exit 0): watchdog: healthy
+--- daemon alive, beacon 365s, FM_POLL=300
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 367}
+  watchdog (exit 1): watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- daemon killed, beacon 5s
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 6}
+  watchdog (exit 1): watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+##### base  real away daemon
+  daemon pid 33311 alive; watch lock held: no
+--- between cycles, daemon alive, beacon 5s, FM_POLL=15
+  guard: WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end guard exit: 0
+  inbox wake_consumer: {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 5}
+  watchdog (exit 1): watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- between cycles, daemon alive, beacon 330s, FM_POLL=15
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 331}
+  watchdog (exit 1): watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- daemon alive, beacon 330s, FM_POLL=300
+  guard: WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+  turn-end guard exit: 0
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 331}
+  watchdog (exit 1): watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- daemon alive, beacon 365s, FM_POLL=300
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'down', 'reason': 'stale-beacon', 'beacon_age_seconds': 366}
+  watchdog (exit 1): watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume
+--- daemon killed, beacon 5s
+  guard: WATCHER DOWN - SUPERVISION IS OFF
+  turn-end guard exit: 2
+  inbox wake_consumer: {'state': 'unknown', 'reason': 'no-watcher', 'beacon_age_seconds': 7}
+  watchdog (exit 1): watchdog: stale-watcher - no-op (attempt 1) - no live watcher to stop and no config/watchdog-resume

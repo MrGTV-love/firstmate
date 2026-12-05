@@ -1,0 +1,6 @@
+round 1 base: turn-end guard median 802 ms (20 runs, blocking path, exit 2)
+round 1 head: turn-end guard median 803 ms (20 runs, blocking path, exit 2)
+round 2 base: turn-end guard median 853 ms (20 runs, blocking path, exit 2)
+round 2 head: turn-end guard median 939 ms (20 runs, blocking path, exit 2)
+round 3 base: turn-end guard median 822 ms (20 runs, blocking path, exit 2)
+round 3 head: turn-end guard median 837 ms (20 runs, blocking path, exit 2)

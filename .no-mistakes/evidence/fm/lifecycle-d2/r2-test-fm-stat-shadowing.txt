@@ -1,0 +1,5 @@
+ok - shadowing: fake GNU stat shadows /usr/bin/stat in PATH
+ok - fm_path_mtime returns correct epoch mtime under GNU stat shadowing
+ok - fm_startup_memory_budget_link_count returns correct link count under GNU stat shadowing
+ok - _fm_status_file_size returns correct byte size under GNU stat shadowing
+ok - stat_mtime from fm-watch.sh returns correct epoch mtime under GNU stat shadowing
