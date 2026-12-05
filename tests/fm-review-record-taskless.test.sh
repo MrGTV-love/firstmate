@@ -115,5 +115,28 @@ PY
   pass 'verify --taskless reads the home as the subject, treats the builder as unknown, and never verifies a task'
 }
 
+# A failed task publication can leave launch artifacts with no .meta; they
+# describe no part of a taskless subject.
+test_taskless_verify_ignores_leftover_launch_artifacts() {
+  local case_dir out rc history
+  for history in readable unreadable; do
+    case_dir=$(make_taskless_case "taskless-leftover-$history")
+    case "$history" in
+      readable) printf 'gen-1\t\tgemini-2.5-pro\n' > "$case_dir/home/state/repair-x1.launch-models" ;;
+      unreadable) mkdir "$case_dir/home/state/repair-x1.launch-models" ;;
+    esac
+    printf 'model=gemini-2.5-pro\n' > "$case_dir/home/state/repair-x1.control-relaunch.meta-prior"
+    record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["unknown"]}' >/dev/null || fail "$history: record the first family"
+    record_review "$case_dir" "$HEAD1" PASS gpt-5.1 '{"ship":["unknown"]}' >/dev/null || fail "$history: record the second family"
+    rc=0
+    out=$(taskless_verify "$case_dir" "$HEAD1" --taskless --json) || rc=$?
+    expect_code 0 "$rc" "$history: leftover launch artifacts must not refuse a taskless head: $out"
+    "$JQ_BIN" -e '.ok == true and .author_groups.ship == [{"model":"unknown","family":"unknown"}]' \
+      <<<"$out" >/dev/null || fail "$history: leftover launch artifacts must add no author: $out"
+  done
+  pass 'verify --taskless reads no launch-model history or control-relaunch prior'
+}
+
 fm_test_run_cases \
-  test_taskless_verify_treats_the_builder_as_unknown -- "$@"
+  test_taskless_verify_treats_the_builder_as_unknown \
+  test_taskless_verify_ignores_leftover_launch_artifacts -- "$@"

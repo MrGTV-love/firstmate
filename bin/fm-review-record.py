@@ -31,8 +31,9 @@ append-only state/<task>.launch-models history reached from the current meta's
 spawn_gen through prior links, so a reused task id never inherits an earlier
 incarnation. fm-spawn.sh owns history publication. Legacy tasks without
 history use the available meta evidence; default stays unknown.
-verify --taskless reads no task record: an id whose state/<task>.meta exists is
-invalid input, and otherwise it derives the subject that record would supply.
+verify --taskless reads no task record, launch-model history or control-relaunch
+prior: an id whose state/<task>.meta exists is invalid input, and otherwise it
+derives the subject that record would supply.
 FM_HOME is the worktree, because bin/fm-pr-merge.sh passes --taskless only from
 Main's landing home for a GitHub PR on a remote of that home's own repository;
 the builder is the unknown model, because no supervisor-written record names it,
@@ -708,7 +709,7 @@ def derived_authors(home, pr, head, task, base):
     history = state / f"{task}.launch-models"
     prior = state / f"{task}.control-relaunch.meta-prior"
     try:
-        if history.exists():
+        if TASKLESS_SUBJECT is None and history.exists():
             entries = [line.split("\t") for line in history.read_text(encoding="utf-8").splitlines()]
             pending, seen = [meta.get("spawn_gen")], set()
             while pending:
@@ -720,7 +721,7 @@ def derived_authors(home, pr, head, task, base):
                     if len(fields) == 3 and fields[0] == gen:
                         models.append(fields[2] or "unknown")
                         pending.append(fields[1])
-        if prior.exists():
+        if TASKLESS_SUBJECT is None and prior.exists():
             fields = dict(line.split("=", 1) for line in prior.read_text(encoding="utf-8").splitlines() if "=" in line)
             models.append(fields.get("model") or "unknown")
     except (OSError, UnicodeError) as exc:

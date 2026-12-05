@@ -43,7 +43,9 @@
 # id must be the PR's own identity, pr-github.com-<owner>-<repo>-<number> in
 # lowercase, so the captain hold checked is never the caller's choice. With no
 # merge poll to record a queued outcome, it refuses any --auto argument and any
-# base whose rules do not prove there is no merge queue. Every gate
+# base whose rules do not prove there is no merge queue. It also refuses
+# --allow-red and --allow-missing, because a waived check needs a landing-record
+# task. Every gate
 # below still runs, keyed on the PR URL and its live head; bin/fm-review-record.py
 # owns the --taskless review subject, whose builder is unknown. Skipped is only
 # bookkeeping with no subject without a task: spawn generation, the pr=/pr_head=
@@ -57,7 +59,8 @@
 # A task record that cannot be read also refuses the taskless landing.
 # Tested-tree verification takes local objects from this code root.
 # A merge command that fails on a PR then read back merged records the outcome
-# and still exits with that failure.
+# as external, because this invocation cannot prove it landed the PR, and still
+# exits with that failure.
 # A successful merge command whose outcome cannot be recorded exits nonzero,
 # because no merge poll would report it later, and so does one whose PR then
 # reads back queued rather than merged.
@@ -650,6 +653,14 @@ if [ "$PROVIDER" = github ] && [ ! -e "$META" ] && [ ! -L "$META" ] \
   taskless_id=$(fm_role_scope_norm "pr-$PR_HOST-$PR_OWNER-$PR_REPO-$PR_NUMBER")
   if [ "$ID" != "$taskless_id" ]; then
     printf 'error: refusing a taskless landing under an id its PR does not name, so its captain hold cannot be sidestepped: for %s use %s, not %s\n' "$URL" "$taskless_id" "$ID" >&2
+    exit 1
+  fi
+  if [ "${#ALLOW_RED[@]}" -gt 0 ]; then
+    echo "error: a taskless landing refuses --allow-red, because a waived check needs a landing-record task; nothing was handed to the forge" >&2
+    exit 1
+  fi
+  if [ "${#ALLOW_MISSING[@]}" -gt 0 ]; then
+    echo "error: a taskless landing refuses --allow-missing, because a waived check needs a landing-record task; nothing was handed to the forge" >&2
     exit 1
   fi
   for arg in "$@"; do
@@ -1612,7 +1623,9 @@ EOF
         printf 'A failed check clears only when the same check passes on a later run, then re-run this merge: %s %s %s\n' \
           "$0" "$ID" "$URL" >&2
       fi
-      if [ "$FM_PR_AWAY_POSTURE" = true ]; then
+      if [ "$TASKLESS" = true ]; then
+        printf 'No waiver is available to a taskless landing: a waived check needs a landing-record task.\n' >&2
+      elif [ "$FM_PR_AWAY_POSTURE" = true ]; then
         printf 'No waiver is available in this away posture: the away record owns supervision now, so every check must pass, or the captain clears the named one when attended.\n' >&2
       else
         for check in "${unwaived_red[@]+"${unwaived_red[@]}"}"; do
@@ -2438,6 +2451,7 @@ case "$PROVIDER" in
           printf 'actionable: the merge command for %s failed, but the pull request reads back as state=%s, merged=%s, isInMergeQueue=%s\n' \
             "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED" >&2
           if [ "$TASKLESS" = true ] && [ "$FM_PR_GITHUB_MERGED" = true ]; then
+            FM_PR_MERGE_AUTHORITY=external
             report_merge_outcome
           else
             report_taskless_outcome_unrecorded

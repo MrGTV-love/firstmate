@@ -145,8 +145,32 @@ test_taskless_landing_keeps_every_proof_gate() {
     assert_grep "$reason" "$case_dir/stderr" "$scenario: the refusal names its gate: $(cat "$case_dir/stderr")"
     assert_no_grep 'pr merge ' "$case_dir/gh.log" "$scenario: nothing was handed to the forge"
     assert_absent "$main/state/$TASKLESS_ID.meta" "$scenario: a refused taskless merge creates no task record"
+    assert_no_grep 'Attended only, waive' "$case_dir/stderr" "$scenario: no waiver is offered"
   done
   pass 'a taskless landing refuses a red or unreported check, missing or one-family review, a moved head and a captain hold'
+}
+
+test_taskless_landing_refuses_a_check_waiver() {
+  local option case_dir main head rc
+  for option in --allow-red --allow-missing; do
+    case_dir=$(taskless_landing_case "taskless-waiver$option")
+    main="$case_dir/wt"
+    head=$(cat "$case_dir/github-head")
+    taskless_proof "$case_dir" "$head"
+    case "$option" in
+      --allow-red) write_github_red_json "$case_dir" "$head" ci ;;
+      --allow-missing) write_github_required "$case_dir" classic:ci ;;
+    esac
+    rc=0
+    FM_TEST_CODE_ROOT="$main" FM_TEST_HOME="$main" FM_TEST_STATE="$main/state" \
+      run_pr_merge "$case_dir" "$TASKLESS_ID" "$TASKLESS_URL" "$option" ci \
+      > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    expect_code 1 "$rc" "$option: a taskless landing waives no check: $(cat "$case_dir/stderr")"
+    assert_grep "refuses $option, because a waived check needs a landing-record task" "$case_dir/stderr" \
+      "$option: the refusal names the landing-record task: $(cat "$case_dir/stderr")"
+    [ ! -s "$case_dir/gh.log" ] || fail "$option: the forge was called: $(cat "$case_dir/gh.log")"
+  done
+  pass 'a taskless landing refuses --allow-red and --allow-missing before any forge call'
 }
 
 test_taskless_selection_refuses_as_today_elsewhere() {
@@ -341,8 +365,8 @@ test_taskless_failed_command_records_a_confirmed_merge() {
   expect_code 1 "$rc" "the merge command's failure is preserved: $(cat "$case_dir/stderr")"
   assert_grep 'but the pull request reads back as state=MERGED' "$case_dir/stderr" \
     "the command failure stays reported: $(cat "$case_dir/stderr")"
-  assert_grep "merge landed: $TASKLESS_ID $TASKLESS_URL taskless" "$main/state/.wake-queue" \
-    'a confirmed taskless merge records its outcome'
+  assert_grep "merge landed: $TASKLESS_ID $TASKLESS_URL external taskless" "$main/state/.wake-queue" \
+    'a confirmed taskless merge records its outcome without claiming its authority'
   pass 'a failed taskless merge command that merged still records the outcome'
 }
 
@@ -410,6 +434,7 @@ SH
 pr_merge_test_cases=(
 test_taskless_firstmate_landing_merges_when_proven
 test_taskless_landing_keeps_every_proof_gate
+test_taskless_landing_refuses_a_check_waiver
 test_taskless_selection_refuses_as_today_elsewhere
 test_taskless_landing_refuses_an_asynchronous_merge
 test_taskless_landing_refuses_a_pr_bound_to_a_task

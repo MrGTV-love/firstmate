@@ -6568,6 +6568,7 @@
       "owner": "bin/fm-pr-merge.sh",
       "sites": [
         {"file":"bin/fm-pr-merge.sh","match":"merge-checks-green bypass"},
+        {"file":"bin/fm-pr-merge.sh","match":"a taskless landing refuses --allow-red"},
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "merge-checks-green deny"
@@ -6576,8 +6577,8 @@
       "invariant": "every unwaived reported check at the exact head is green",
       "layer": "runtime-block",
       "source": "live forge PR state, check rollup at the exact head, required-check set for the base branch",
-      "trigger": "any unwaived reported check at the current head is pending or failed",
-      "remedy": "wait for pending checks or repair the failed check, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; attended only, bin/fm-pr-merge.sh <task-id> <pr-url> --allow-red <check-name> waives one named non-green check",
+      "trigger": "any unwaived reported check at the current head is pending or failed, or a taskless landing asks for --allow-red",
+      "remedy": "wait for pending checks or repair the failed check, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; attended only, bin/fm-pr-merge.sh <task-id> <pr-url> --allow-red <check-name> waives one named non-green check; a taskless landing takes no waiver, so one needs a landing-record task",
       "budget": 1,
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
@@ -6599,6 +6600,7 @@
       "owner": "bin/fm-pr-merge.sh",
       "sites": [
         {"file":"bin/fm-pr-merge.sh","match":"merge-required-reported bypass"},
+        {"file":"bin/fm-pr-merge.sh","match":"a taskless landing refuses --allow-missing"},
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "merge-required-reported deny"
@@ -6607,8 +6609,8 @@
       "invariant": "every unwaived check required by the base branch has reported at the exact head",
       "layer": "runtime-block",
       "source": "live forge PR state, check rollup at the exact head, required-check set for the base branch, check-run producers at the exact head",
-      "trigger": "a required check has not reported at the current head",
-      "remedy": "wait for the named required check to report, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; attended only, bin/fm-pr-merge.sh <task-id> <pr-url> --allow-missing <check-name> waives one named required check that never reported",
+      "trigger": "a required check has not reported at the current head, or a taskless landing asks for --allow-missing",
+      "remedy": "wait for the named required check to report, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; attended only, bin/fm-pr-merge.sh <task-id> <pr-url> --allow-missing <check-name> waives one named required check that never reported; a taskless landing takes no waiver, so one needs a landing-record task",
       "budget": 1,
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
