@@ -302,8 +302,9 @@ fm_mp_remove_unignored_nested() {  # <real-copy>
 # Every commit the copy's scope reads must be landed: its HEAD and, for the all
 # scope, every local branch, because removing an independent clone destroys
 # them. Work that is only pushed, such as a follow-up commit after the merge or a
-# branch of a pull request closed unmerged, is not landed: the forge deletes such
-# a branch too, so no remote-tracking ref counts. It must be proved here, before
+# branch of a pull request closed unmerged, is not landed: a branch can also be
+# deleted on the forge after its pull request was closed unmerged, so no
+# remote-tracking ref counts. It must be proved here, before
 # anything is stopped: the pane's idle `treehouse get` subshell returns the slot
 # to the pool when it ends, which resets the slot and so hides that commit from
 # `treehouse destroy`. A commit is landed when it is in the merged pull request's

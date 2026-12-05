@@ -60,9 +60,10 @@
 #                      delete that inner copy and whatever it holds, and git
 #                      status cannot see it when `.claude/worktrees/` is ignored.
 #   HELD-UNPUSHED      its HEAD's content is not proved in the default branch.
-#                      A commit that a remote branch holds is not proved: the
-#                      forge deletes that branch for a pull request closed
-#                      unmerged too, and the next fetch --prune drops its ref.
+#                      A commit that a remote branch holds is not proved: a
+#                      branch can also be deleted on the forge after its pull
+#                      request was closed unmerged, and the next fetch --prune
+#                      drops its ref.
 #   WAITING            it passes every REAPABLE-DRIVER proof, but its waiting
 #                      record (see below) holds a different fingerprint of its
 #                      preservable ignored content and regenerable directories:

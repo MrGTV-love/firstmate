@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Refresh project clones: fast-forward the checked-out local default branch to
 # origin/<default> when safe. Local branches are never deleted: a branch whose
-# upstream is gone is not thereby landed, because the forge deletes the branch of
-# a pull request closed unmerged too.
+# upstream is gone is not thereby landed, because a branch can also be deleted on
+# the forge after its pull request was closed unmerged.
 # Self-heals the one unambiguously safe drift: a clean, detached HEAD that holds
 # no unique commits (it is an ancestor of origin/<default>) and whose <default>
 # branch is free to check out is re-attached and then fast-forwarded ("recovered:").

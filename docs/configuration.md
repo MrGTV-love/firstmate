@@ -886,7 +886,7 @@ The copy and every nested copy inside it, each checked one by one, must pass all
 - A nested copy that is an independent clone, with its own git directory, shares nothing with the project, so every stash it holds keeps it.
 - The search for nested copies enters dependency and environment trees too (`.venv`, `venv`, `node_modules`, `__pycache__`), because a clone there holds work like any other.
 - Every commit the copy reads is landed: origin's default branch, after a fetch, already carries its content, which is what a squash merge leaves, or, for the task's own copy only, it is in the merged pull request's head (fetched before the locks).
-  A commit that is only pushed, such as a follow-up commit after the merge or the branch of a pull request closed unmerged, is not landed and keeps the copy, because the forge deletes such a branch too.
+  A commit that is only pushed, such as a follow-up commit after the merge or the branch of a pull request closed unmerged, is not landed and keeps the copy, because a branch can also be deleted on the forge after its pull request was closed unmerged.
 - The copy reads its HEAD, which is its own checked-out branch; for a linked worktree, other branches of the project are other work and are not read.
 - A nested copy that is an independent clone also reads every local branch, because removing the clone destroys that branch, and a nested repository that holds commits but has no origin keeps the copy.
 - Every ignored file is scratch, a symlink, or on the preserve list.
