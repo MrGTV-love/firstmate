@@ -251,8 +251,6 @@
 # The vendored-skill arm for .agents/skills/hyper-jev/ is another exception: it
 # selects no suite except for SKILL.md, which retains its earlier family-selection
 # rule, and the starter's src/core/ client, which bin/fm-skill-pick.mjs imports.
-# The verify-wake-queue model files likewise select no suite; its SKILL.md keeps
-# the shared skill rule.
 # tests/lib.sh, tests/fixtures.sh, tests/*-helpers.sh and tests/*-fixture.sh are
 # shared files that map to the suites naming them; a fixture under
 # tests/fixtures/<dir>/ is mapped by that directory instead. The flat omp ANSI
@@ -2270,6 +2268,7 @@ families_for_changed_path() {
       ;;
     bin/fm-dispatch-resolve.sh|bin/fm-dispatch-level5.ts)
       printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
+      printf '%s\n' "__script__:fm-dispatch-task-record.test.sh"
       ;;
     bin/fm-typesafe-lib.sh)
       printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
@@ -2329,6 +2328,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-pi-primary-types.test.sh
       printf '%s\n' __script__:fm-supervision-host.test.sh
       printf '%s\n' __script__:fm-supervision-host-hook.test.sh
+      printf '%s\n' __script__:fm-primary-hook-scope.test.sh
       # Whether an arriving outcome still lets the captain type is a fact only
       # a real Pi TUI can answer, so the live guards are selected too.
       printf '%s\n' live-harness-optin
@@ -2540,10 +2540,6 @@ families_for_changed_path() {
     .agents/skills/*/SKILL.md)
       printf '%s\n' pure-contract-unit
       ;;
-    .agents/skills/verify-wake-queue/*)
-      # The TLA+ model and its runner are checked by that skill's check.sh,
-      # which needs Java and TLC; no firstmate suite consumes them.
-      ;;
     .agents/skills/hyper-jev/*)
       # Other vendored upstream skill files (see SOURCE.md there) have no
       # firstmate test consumer, so they select no suite instead of refusing
@@ -2627,7 +2623,7 @@ families_for_changed_path() {
           || printf '%s\n' "__unmapped__:$path"
       fi
       ;;
-    README.md|LICENSE|assets/*|docs/*|.gitignore)
+    README.md|VISION.md|LICENSE|assets/*|docs/*|.gitignore)
       ;;
     *)
       if families_for_manifest_paths "$path"; then

@@ -89,6 +89,9 @@ The `answer` subcommand records the captain's exact words and resolves the call 
 | `answer --release` | Frees a captain-gated work item to proceed without completing it. |
 
 It requires a non-empty captain decision file of at most 8192 bytes.
+A release is attended-only: while the away-posture record exists, `answer --release` and an automatic answer that would release a live work item are refused before anything is written, and the keyed-answer intake refuses a `release` line the same way, because only the captain in an attended session releases a captain hold.
+A quiet record is a present captain and does not refuse, and a closing answer is not gated by posture.
+[`tests/fm-captain-hold-release-attended.test.sh`](../tests/fm-captain-hold-release-attended.test.sh) pins the away and daemon-flag refusals, the recheck under the away-record lock, and the attended and quiet releases.
 It then works in this order:
 
 1. It durably writes a resolution block carrying the decision digest, a `Resolution mode:`, the UTC `Resolved at:` time, and, for a captain answer, an `Answered by:` value the script derives from the recorded source (`bin/fm-answered-by-lib.sh` owns the values, and [the fleet ledger](fleet-ledger.md) lists them).

@@ -156,7 +156,13 @@
 # `reconcile close` do too) - or,
 # with `--release`, lifts the hold with `tasks-axi unhold` so a captain-gated
 # WORK item resumes without closing - and restores resolution-first body
-# ordering. For direct callers, an exact retry also completes unfinished ordering
+# ordering. A release is attended-only: while the away-posture record exists
+# (state/.afk-contract, or the daemon flag state/.afk, read as away; a quiet
+# record is a present captain) `--release`, and an `--auto-release` that would
+# release a live work item, are refused before anything is written, so an
+# unattended supervisor cannot free held work with its own words and then
+# steer it; the captain releases the hold in an attended session. A closing
+# answer is not gated by posture. For direct callers, an exact retry also completes unfinished ordering
 # normalization and requires the requested close mode to match the newest record;
 # a changed decision or a mode mismatch is rejected. A re-held task may record
 # a new answer on top. On a task already closed outside this script,
@@ -176,7 +182,9 @@
 # task id - no identity arithmetic. The optional fourth field selects the close:
 # empty or `done` selects automatic resolution through the internal
 # `answer --auto-release` path; `release` explicitly lifts the hold so held work
-# resumes; anything else is skipped. Automatic resolution never completes work
+# resumes; anything else is skipped. A `release` line while the away-posture
+# record exists is reported as `refused:` under the same attended-only rule as
+# `answer --release` and feeds nothing. Automatic resolution never completes work
 # still owned by a worker. docs/captain-hold-lifecycle.md#answer-time-resolution
 # owns fresh-state selection, interrupted-release recovery, and replay safety.
 # A successful resolution, including a release or compatible replay, is reported
@@ -518,6 +526,9 @@ fi
 # shellcheck source=bin/fm-lease-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-lease-lib.sh"
+# shellcheck source=bin/fm-afk-contract.sh
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/fm-afk-contract.sh"
 # shellcheck source=bin/fm-answered-by-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-answered-by-lib.sh"
@@ -551,8 +562,23 @@ captain_hold_cleanup() {
     fm_lock_release "$CAPTAIN_CONTROL_LOCK" || true
     CAPTAIN_CONTROL_LOCK_HELD=0
   fi
+  fm_afk_contract_lock_release || true
 }
 trap captain_hold_cleanup EXIT
+
+# A captain hold is released only in an attended session. The away daemon flag
+# (state/.afk, bin/fm-wake-lib.sh fm_afk_mode) and the posture record
+# (state/.afk-contract, bin/fm-afk-contract.sh mode) are both read: either one
+# reading away refuses, a quiet record is a present captain, and no record is
+# attended. The check runs before any write, so a refusal leaves the hold and
+# the body untouched.
+RELEASE_AWAY_REASON='the away-posture record exists, and a captain hold is released only by the captain in an attended session; retry the release after the return archives the record'
+release_attended() {
+  if [ -e "$STATE/.afk" ] && [ "$(fm_afk_mode "$STATE")" = away ]; then
+    return 1
+  fi
+  ! fm_afk_contract_away_present "$STATE"
+}
 
 validate_one_line() {  # <label> <value>
   local label=$1 value=$2
@@ -2204,6 +2230,9 @@ command_answer() {
     shift
   done
   validate_slug task-id "$id"
+  if [ "$release" = 1 ] && ! release_attended; then
+    fail "task $id stays held: $RELEASE_AWAY_REASON"
+  fi
   load_decision "$decision_file"
   acquire_task_control_lock "$id"
   require_tasks_axi
@@ -2218,6 +2247,12 @@ command_answer() {
         && [ "$(recorded_decision_digest "$body" || true)" = "$DECISION_DIGEST" ] \
         && [ "$(recorded_resolution_mode "$body" || true)" = released ]; }; }; then
     release=1
+  fi
+  # Recheck under the away-record lock, held through the release write, so an
+  # away posture entered while this answer waited on the task lock still refuses.
+  if [ "$release" = 1 ]; then
+    fm_afk_contract_lock_hold "$STATE" || fail "task $id stays held: the away-posture record is locked"
+    release_attended || fail "task $id stays held: $RELEASE_AWAY_REASON"
   fi
   if [ "$release" = 1 ]; then outcome=released; else outcome=answered; fi
   # The occurrence the parent line names: the record about to be written is
@@ -2629,6 +2664,11 @@ command_answers() {
         continue
         ;;
     esac
+    if [ "$release_flag" = --release ] && ! release_attended; then
+      printf 'refused: %s (%s)\n' "$key" "$RELEASE_AWAY_REASON"
+      skipped=$((skipped + 1))
+      continue
+    fi
     resolve_rc=0
     id=$(resolve_entry "$origin" "$key" 2>"$err") || resolve_rc=$?
     id=${id%% *}
