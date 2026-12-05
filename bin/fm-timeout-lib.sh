@@ -65,6 +65,23 @@
 #       than run unbounded: there is no bash fallback, because a monitor-mode
 #       watchdog cannot replace the caller.
 #
+#   fm_start_detached <state-dir> <command> [args...]
+#       The one launch that deliberately outlives its caller, with no bound and
+#       no owner, for side-band work a caller must not wait for (the
+#       home-summary refresh, the deferred startup-network stage). Returns at
+#       once with the command's pid in FM_DETACHED_PID. The command gets stdio
+#       on /dev/null, so no caller's pipe is held open; nohup, so it survives
+#       the caller's hangup; and its own process group, so a bound on the
+#       caller's group cannot take it down. It starts in <state-dir>, the
+#       caller's home state directory it writes into (or / when that is gone),
+#       never in the caller's working directory: it holds no directory its
+#       caller may need to remove, such as a task copy, and a process sweep
+#       that attributes by working directory (bin/fm-test-reap-orphans.sh)
+#       sees whose home it works for. Each of FM_HOME, FM_ROOT_OVERRIDE and the
+#       FM_STATE/DATA/CONFIG/PROJECTS_OVERRIDE roots that is set is handed on
+#       absolute, so a root given relative to the caller's directory still
+#       names the same directory; unset roots derive from those.
+#
 #   fm_timed_out <status>
 #       0 iff <status> is how fm_run_timed or fm_exec_timed reports the bound.
 #
@@ -686,6 +703,29 @@ fm_exec_owned() {  # <grace-seconds> <command...>
   shift
   [ "$#" -gt 0 ] || { echo 'fm_exec_owned: a command is required' >&2; exit 125; }
   _fm_exec_watchdog 0 "$grace" "$@"
+}
+
+fm_start_detached() {  # <state-dir> <command...>
+  local dir=$1 name value monitor_was_on=0
+  shift
+  case "$dir" in /*) ;; *) dir=$PWD/$dir ;; esac
+  [ -d "$dir" ] || dir=/
+  case $- in *m*) monitor_was_on=1 ;; esac
+  set -m 2>/dev/null || true
+  (
+    for name in FM_HOME FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_DATA_OVERRIDE \
+      FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE; do
+      value=${!name:-}
+      [ -n "$value" ] || continue
+      case "$value" in /*) ;; *) value=$PWD/$value ;; esac
+      export "$name=$value"
+    done
+    cd "$dir" || exit 0
+    exec nohup "$@"
+  ) >/dev/null 2>&1 </dev/null &
+  # shellcheck disable=SC2034 # Read by the caller.
+  FM_DETACHED_PID=$!
+  [ "$monitor_was_on" -eq 1 ] || set +m 2>/dev/null || true
 }
 
 _fm_exec_watchdog() {  # <seconds-or-zero-for-owned> <grace> <command...>

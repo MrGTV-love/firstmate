@@ -47,7 +47,10 @@
 #     that run settles, so old and new owners can never sweep concurrently.
 #
 # Usage: fm-startup-network.sh start --locked <0|1> --harvest-pid <pid>
-#          Launch the detached worker and return immediately. Single-flight: a
+#          Launch the detached worker and return immediately. The worker starts
+#          in this home's state directory with absolute roots, never in the
+#          caller's directory (fm_start_detached in bin/fm-timeout-lib.sh owns
+#          that rule). Single-flight: a
 #          running worker is reused only when its phases cover this request and,
 #          for locked work, it belongs to the same lock owner. A probe-only
 #          worker therefore cannot satisfy a later locked request; the later
@@ -280,26 +283,23 @@ EOF
     return 1
   fi
 
-  # Detached three ways, each closing a different failure:
+  # Detached through fm_start_detached (bin/fm-timeout-lib.sh), which owns the
+  # stdio, nohup, process-group, working-directory and root rules. Each closes a
+  # failure here:
   #   - stdio to /dev/null, because the digest's stdout is a pipe the harness
   #     reads to EOF; a worker holding that pipe open would strand session
   #     initialization behind the very work this stage exists to take off the
   #     blocking path.
-  #   - nohup, so the worker outlives the shell that launched it.
-  #   - its OWN process group (monitor mode), because the caller runs inside the
+  #   - its OWN process group, because the caller runs inside the
   #     digest's bounded child and that bound terminates its whole process group.
   #     Sharing the group would kill the worker on a truncated startup and, worse,
   #     orphan the bootstrap child it had already launched into a separate group -
   #     leaving unbounded network work running with nothing left to bound it. Its
   #     own group means a truncated digest leaves this stage running under its own
   #     deadline, which is exactly the independence deferral is for.
-  local monitor_was_on=0
-  case $- in *m*) monitor_was_on=1 ;; esac
-  set -m 2>/dev/null || true
-  nohup "$SCRIPT_DIR/fm-startup-network.sh" run --locked "$locked" --lock-pid "$lock_pid" \
-    --generation "$generation" \
-    >/dev/null 2>&1 </dev/null &
-  worker_pid=$!
+  fm_start_detached "$STATE" "$SCRIPT_DIR/fm-startup-network.sh" run --locked "$locked" \
+    --lock-pid "$lock_pid" --generation "$generation"
+  worker_pid=$FM_DETACHED_PID
   if ! write_atomic "$STATUS_FILE" <<EOF
 state=running
 pid=$worker_pid
@@ -312,12 +312,10 @@ EOF
   then
     kill "$worker_pid" 2>/dev/null || true
     fm_lock_release "$PUBLISH_LOCK"
-    [ "$monitor_was_on" -eq 1 ] || set +m 2>/dev/null || true
     return 1
   fi
   printf '%s\t%s\n' "$generation" "$harvest_pid" > "$CLAIM_FILE" 2>/dev/null || true
   fm_lock_release "$PUBLISH_LOCK"
-  [ "$monitor_was_on" -eq 1 ] || set +m 2>/dev/null || true
   return 0
 }
 
