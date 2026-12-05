@@ -297,6 +297,19 @@ test_a_far_pause_then_death_derives_waiting_firstmate() {
   pass "paused until +30d and then dead derives waiting-firstmate"
 }
 
+# A caller that owns liveness itself supplies it instead of a second probe.
+test_a_supplied_endpoint_liveness_replaces_the_probe() {
+  local home id=phase-supplied
+  home=$(new_home supplied)
+  make_worker "$home" "$id"
+  status_line "$home" "$id" "working: halfway"
+  expect_reason waiting-firstmate endpoint-gone "a supplied dead endpoint is gone" \
+    "$home" "$id" "in_flight no no -" FM_CREW_STATE_ENDPOINT_OVERRIDE=dead
+  expect_reason running record "a supplied unknown liveness is no death, whatever tmux says" \
+    "$home" "$id" "in_flight no no -" FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown FM_FAKE_TMUX_MISSING=1
+  pass "a supplied endpoint liveness replaces the endpoint probe"
+}
+
 # The table admits a declared wait only with a known end: `paused: ... until
 # <t>`, a dated hold or a blocked-by edge. A wait with no end runs on running's
 # budget, so it cannot stay quiet for as long as it likes.
@@ -460,6 +473,7 @@ test_running_when_only_the_record_exists
 test_queued_on_a_capacity_refusal_and_unassigned_otherwise
 test_meta_and_backlog_disagree
 test_a_far_pause_then_death_derives_waiting_firstmate
+test_a_supplied_endpoint_liveness_replaces_the_probe
 test_an_undated_pause_or_undated_hold_falls_through_to_running
 test_reason_tokens_separate_causes_the_phase_merges
 test_verdict_rows_ignore_a_missing_malformed_or_stale_verdict

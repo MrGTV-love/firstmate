@@ -97,7 +97,9 @@
 #     bin/fm-backlog-transition-lib.sh;
 #   - state/<id>.meta and its endpoint through fm_backend_agent_alive (only
 #     positive death evidence reads dead; a remote secondmate's endpoint is not
-#     read here, and a record naming no endpoint has none);
+#     read here, and a record naming no endpoint has none), unless the caller
+#     owns liveness itself and supplies FM_CREW_STATE_ENDPOINT_OVERRIDE
+#     (alive, dead or unknown), so no second probe races its own;
 #   - the status declaration through status_current_line, so an open decision
 #     outlives unrelated later lines;
 #   - state/<id>.verdict.json: one JSON object whose task is <id>, overall is
@@ -530,9 +532,11 @@ EOF
       *) ! status_is_paused_or_captain_held "$line" || declared=waiting ;;
     esac
     meta_value_to remote remote_host
-    if [ -z "$remote" ]; then
+    fm_backend_target_of_meta_to target "$META"
+    if [ -n "${FM_CREW_STATE_ENDPOINT_OVERRIDE:-}" ]; then
+      endpoint=$FM_CREW_STATE_ENDPOINT_OVERRIDE
+    elif [ -z "$remote" ]; then
       fm_backend_of_meta_to backend "$META"
-      fm_backend_target_of_meta_to target "$META"
       if [ -n "$target" ]; then
         endpoint=$(fm_backend_agent_alive "$backend" "$target")
       else

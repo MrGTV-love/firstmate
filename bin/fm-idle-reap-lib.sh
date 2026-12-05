@@ -167,7 +167,9 @@ fm_idle_reap_classify() {
   # The task's phase (bin/fm-crew-state.sh owns the table) parks a worker
   # that declared a wait, a failure or a question, alive or gone, and one held
   # for the captain; only a finished phase may go on toward cleanup below.
-  phase=$(FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" \
+  # Liveness is this classifier's own busy and exit gates below, so the phase
+  # read probes no endpoint: every declaration it parks is parked alive or gone.
+  phase=$(FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown \
     "$FM_IDLE_REAP_LIB_DIR/fm-crew-state.sh" "$id" --phase 2>&1)
   case "$phase" in
     'phase: waiting-captain · '*)
