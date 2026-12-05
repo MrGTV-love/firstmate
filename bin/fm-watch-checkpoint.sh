@@ -84,8 +84,13 @@ trap 'rm -f "$OUT" "$ERR"' EXIT
 # and losing the calling shell sends the deadline's own signal; either starts
 # the deadline's kill-after escalation. Both the bound and the command call
 # setpgrp for the command's group, so it exists before any signal can target it;
-# bin/fm-timeout-lib.sh owns the same rule. The timeout/gtimeout fallback bounds
-# only by deadline and kill-after; it does not track the calling shell.
+# bin/fm-timeout-lib.sh owns the same rule. A stop that starts with INT sends
+# the command's leader a native TERM one second later: the watcher's INT trap can
+# be lost (watcher_stop_signals in bin/fm-watch.sh), and the leader ignores that
+# TERM once its INT was honoured. KILL follows kill-after seconds after the last
+# stop signal the bound sends, so a cleanup the follow-up TERM starts gets the
+# whole grace. The timeout/gtimeout fallback bounds only by deadline and
+# kill-after and does not track the calling shell.
 run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...>
   perl -e '
     use POSIX qw(:sys_wait_h);
@@ -93,7 +98,7 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...
     my $seconds = shift;
     my $signal = shift;
     my $kill_after = shift;
-    my ($pid, $pending, $stopping, $timed_out) = (0, "", 0, 0);
+    my ($pid, $pending, $stopping, $timed_out, $follow_up) = (0, "", 0, 0, 0);
     sub finish {
       exit($timed_out ? 124 : (($? & 127) ? 128 + ($? & 127) : $? >> 8));
     }
@@ -101,12 +106,20 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...
       my $sig = shift;
       return $pending ||= $sig unless $pid;
       kill $sig, -$pid;
-      alarm $kill_after unless $stopping++;
+      return if $stopping++;
+      $follow_up = $sig eq "INT";
+      alarm($follow_up ? 1 : $kill_after);
     }
     for my $sig (qw(INT TERM HUP)) {
       $SIG{$sig} = sub { stop($sig) } unless ($SIG{$sig} // "") eq "IGNORE";
     }
     $SIG{ALRM} = sub {
+      if ($follow_up) {
+        $follow_up = 0;
+        kill "TERM", $pid;
+        alarm($kill_after);
+        return;
+      }
       if ($stopping) {
         kill "KILL", -$pid;
         waitpid $pid, 0;
@@ -144,7 +157,7 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...
 }
 
 run_bounded() {  # <seconds> <signal> <kill-after-seconds> <command...>
-  local seconds=$1 signal=$2 kill_after=$3 cleanup_lock_bound
+  local seconds=$1 signal=$2 kill_after=$3 cleanup_lock_bound fallback_signal
   shift 3
   cleanup_lock_bound=${FM_WATCHER_CLEANUP_LOCK_BOUND:-2}
   case "$cleanup_lock_bound" in
@@ -157,16 +170,22 @@ run_bounded() {  # <seconds> <signal> <kill-after-seconds> <command...>
   # The checkpoint relies on INT reaching Bash and allowing EXIT cleanup before
   # KILL. The Perl bound owns those dispositions and reports 124 when it had to
   # escalate, which the platform timeout does not: GNU timeout reports 137 when
-  # it KILLs a child that could not take INT, and that is a normal quiet
+  # it KILLs a child that outlived its stop signal, and that is a normal quiet
   # checkpoint here. Perl therefore leads, the plain timeout tools remain the
   # fallback when Perl cannot load its required POSIX module, and the last
   # branch preserves the Perl diagnostic if neither timeout tool is available.
+  # Those tools cannot follow an INT with the native TERM a lost INT trap needs
+  # (run_with_perl_timeout), so they stop with that TERM in its place; the
+  # watcher's native TERM always runs its EXIT cleanup (watcher_stop_signals in
+  # bin/fm-watch.sh).
+  fallback_signal=$signal
+  [ "$signal" != INT ] || fallback_signal=TERM
   if perl -MPOSIX=:sys_wait_h -e 'exit 0' >/dev/null 2>&1; then
     run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$@"
   elif command -v timeout >/dev/null 2>&1; then
-    timeout --signal="$signal" --kill-after="${kill_after}s" "$seconds" "$@"
+    timeout --signal="$fallback_signal" --kill-after="${kill_after}s" "$seconds" "$@"
   elif command -v gtimeout >/dev/null 2>&1; then
-    gtimeout --signal="$signal" --kill-after="${kill_after}s" "$seconds" "$@"
+    gtimeout --signal="$fallback_signal" --kill-after="${kill_after}s" "$seconds" "$@"
   else
     run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$@"
   fi

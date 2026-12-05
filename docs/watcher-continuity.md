@@ -357,6 +357,8 @@ An acknowledgement completed after output but before EXIT cleanup remains retire
 If EXIT cleanup cannot acquire the downtime-marker lock within its bound, it retains the stale singleton for the next arm to publish the missing downtime before clearing that lock (see [Grace, beacon, and stop signals](#grace-beacon-and-stop-signals)).
 A downtime republication of a pending episode reuses its generation.
 A watcher close leaves an announced downtime episode announced, while a successful durable append opens a fresh pending generation so a live watcher can recover the new work.
+The arm check marks an episode announced before its watcher emits the recovery wake, so a watcher that closes still owing that undelivered wake returns the episode to pending on the same generation; the lock its close releases is no longer stale evidence that would make the next arm recover.
+A watcher reclaiming a stale singleton likewise returns an announced episode to pending on the same generation before removing that evidence, so a stop at any later point still leaves the recovery owed.
 An announced handling episode becomes pending downtime on the same generation because its handling turn may have been interrupted.
 That handling republication gives a successor exactly one recovery presentation without orphaning the acknowledgement already printed for that generation.
 A watcher stopped so an arm can take its cycle over (`bin/fm-watch-arm.sh --take-over`) publishes downtime like any close, but the taking arm restores an acknowledged episode that stop reopened only when the taken-over arm's cycle-ledger row for that exact arm and watcher records the watcher ending by the take-over's TERM and no wake was appended in between.
@@ -591,6 +593,8 @@ An arm whose own script path sits under a disposable no-mistakes validation chec
 Once per poll the watcher checks that its home, its state directory, and its own code root still exist, and exits with a logged reason when one is gone, scoped to itself alone, so a torn-down temporary home or a discarded checkout never leaves an orphan watcher behind.
 The watcher uses bash's native fatal handling for HUP and TERM, including during a blocked check or a blocked `fm_backend_capture` pane read, so both run its EXIT cleanup and stop that read.
 `watcher_stop_signals` in `bin/fm-watch.sh` owns the signal-handling rationale.
+A stop that lands during startup, from the singleton claim on, also removes the `state/.watch.lock.steal` marker, and releases `state/.watch.lock` and publishes downtime only when cleanup takes `state/.watcher-down.lock` within `CLEANUP_LOCK_BOUND`; if a live foreign holder keeps that lock past the bound, cleanup leaves the stale-owner evidence described below for the next acquirer, while a declared startup failure retains the lock as stale evidence; the `watcher_startup_cleanup` comment in the same script owns that boundary.
+The [checkpoint's Perl bound](../bin/fm-watch-checkpoint.sh) owns its follow-up TERM after an INT stop and the KILL grace that follows.
 Reboot-recovery inspection uses the same registered capture ownership as checks and a bounded child.
 PID-only stop or eviction runs that capture's cleanup.
 The [timeout owner](../bin/fm-timeout-lib.sh) defines descendant termination, Perl-backed owner-death tracking, and the deadline-only fallback.
@@ -661,8 +665,9 @@ The pull guard suite proves that no extension hand-off evidence replaces the [sh
 - The home-gone and state-gone watcher exits.
 - The test reaper that stops a watcher armed for a temporary home.
 
-`tests/fm-watch-checkpoint.test.sh` covers usable-Perl selection, both `timeout` and `gtimeout` fallbacks for a broken Perl installation (without renaming the installed timeout executable), and monotonic stop limits for ordinary and delayed-start group-killed checkpoints.
+`tests/fm-watch-checkpoint.test.sh` covers usable-Perl selection, both `timeout` and `gtimeout` fallbacks for a broken Perl installation (without renaming the installed timeout executable), including a deadline that still runs the EXIT cleanup of a watcher that lost its INT trap, and monotonic stop limits for ordinary and delayed-start group-killed checkpoints.
 Its measured limit and calibration evidence are recorded beside the assertions rather than changing the production cleanup grace.
+`tests/fm-watch-checkpoint-stop.test.sh` drives the real checkpoint to cover lock release for stops during startup, lock acquisition, stale-lock recovery, a startup or poll lock alarm, and the cleanup handover, a recovery wake still owed after a stop before it or during a stale-lock reclaim, plus the follow-up TERM, the cleanup it starts finishing before KILL, and KILL waiting the whole cleanup grace after that TERM, and a real supervision host whose cleanup outlasts a later stop signal.
 
 `tests/fm-watch-recovery-loop.test.sh` covers:
 

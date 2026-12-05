@@ -350,16 +350,6 @@ wait_for_exit() {
   return 124
 }
 
-is_live_non_zombie() {
-  local pid=$1 stat
-  kill -0 "$pid" 2>/dev/null || return 1
-  stat=$(ps -p "$pid" -o stat= 2>/dev/null || true)
-  case "$stat" in
-    Z*) return 1 ;;
-  esac
-  return 0
-}
-
 # Publish every watcher this suite starts directly, its completed poll cycles (each
 # terminal event_wait_or_sleep wait in bin/fm-watch.sh), the watcher's own unit of
 # work, to watch_polls_file. A wait for something the poll loop should produce

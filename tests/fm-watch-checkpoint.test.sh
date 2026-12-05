@@ -15,17 +15,14 @@ make_home() {
   printf '%s\n' "$home"
 }
 
-wait_for_checkpoint_lock() {
-  local home=$1 i=0
-  while [ "$i" -lt 100 ]; do
-    if [ -s "$home/state/.watch.lock/pid" ] \
-      && [ -e "$home/state/.last-watcher-beat" ]; then
-      return 0
-    fi
-    sleep 0.05
-    i=$((i + 1))
-  done
-  return 1
+checkpoint_watcher_running() {  # <home>
+  [ -s "$1/state/.watch.lock/pid" ] && [ -e "$1/state/.last-watcher-beat" ]
+}
+
+# Wait for the outcome, however long a loaded host takes to start the watcher,
+# and fail as soon as the checkpoint ends without it.
+wait_for_checkpoint_lock() {  # <home> <checkpoint-pid>
+  fm_test_wait_until --while-alive "$2" -- checkpoint_watcher_running "$1"
 }
 
 test_quiet_checkpoint_exits_124_cleanly() {
@@ -41,6 +38,8 @@ test_quiet_checkpoint_exits_124_cleanly() {
   pass "quiet checkpoint exits 124 with a clean checkpoint line and no live lock"
 }
 
+# The fixture ignores the follow-up TERM as well, as a watcher whose EXIT cleanup
+# is under way does (watcher_cleanup), so only KILL can end it early.
 test_perl_timeout_fallback_honors_cleanup_bound_before_escalating() {
   local home fallback_bin tool tool_path status watcher_pid
   home=$(make_home perl-fallback)
@@ -57,6 +56,7 @@ test_perl_timeout_fallback_honors_cleanup_bound_before_escalating() {
 use strict;
 use warnings;
 $SIG{INT} = 'IGNORE';
+$SIG{TERM} = 'IGNORE';
 open my $pid_file, '>', "$ENV{FM_HOME}/watcher.pid" or die "open pid file: $!";
 printf {$pid_file} "%s\n", $$;
 close $pid_file;
@@ -105,28 +105,69 @@ PL
   PERL5LIB="$home/perl-lib" "$fallback_bin/perl" -e 'exit 0' \
     || fail "the unusable-module fixture broke Perl itself"
   timeout_path=$(type -P timeout || type -P gtimeout) || fail "no non-Perl timeout installed"
-  for tool in bash dirname mktemp rm grep cat; do
+  for tool in bash dirname mktemp rm grep cat sleep; do
     tool_path=$(type -P "$tool") || fail "could not locate $tool for the unusable-Perl fixture"
     ln -s "$tool_path" "$fallback_bin/$tool"
   done
-  cat > "$home/root/bin/fm-watch.sh" <<'SH'
+  # The second fixture loses its INT trap, as bash can (watcher_stop_signals in
+  # bin/fm-watch.sh): the tool's deadline must still start its EXIT cleanup.
+  cat > "$home/wake-watcher.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'signal: unusable-perl.status\n'
 SH
-  chmod +x "$home/root/bin/fm-watch-checkpoint.sh" "$home/root/bin/fm-watch.sh"
+  cat > "$home/lost-interrupt-watcher.sh" <<'SH'
+#!/usr/bin/env bash
+trap ':' INT
+trap 'printf "cleaned\n" > "$FM_HOME/cleanup-ran"' EXIT
+fm_test_record_process "$FM_HOME/watcher.pid" || exit 1
+while :; do sleep 0.1; done
+SH
+  chmod +x "$home/root/bin/fm-watch-checkpoint.sh" "$home/wake-watcher.sh" "$home/lost-interrupt-watcher.sh"
   for tool in timeout gtimeout; do
     # Preserve the installed tool's argv[0]; multicall coreutils reject aliases.
     printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$timeout_path" > "$fallback_bin/$tool"
     chmod +x "$fallback_bin/$tool"
+    cp "$home/wake-watcher.sh" "$home/root/bin/fm-watch.sh"
     status=0
     PATH="$fallback_bin" PERL5LIB="$home/perl-lib" FM_HOME="$home" "$home/root/bin/fm-watch-checkpoint.sh" --seconds 5 \
       >"$home/out.txt" 2>"$home/err.txt" || status=$?
     expect_code 0 "$status" "unusable Perl with $tool fallback: $(cat "$home/err.txt")"
     assert_contains "$(cat "$home/out.txt")" 'signal: unusable-perl.status' \
       "unusable Perl prevented the watcher from running via $tool"
+    cp "$home/lost-interrupt-watcher.sh" "$home/root/bin/fm-watch.sh"
+    rm -f "$home/watcher.pid" "$home/cleanup-ran"
+    stop_via_non_perl_timeout "$home" "$fallback_bin"
+    expect_code 124 "$STATUS" "a $tool deadline after a lost interrupt: $(cat "$home/err.txt")"
+    [ -e "$home/cleanup-ran" ] || fail "the $tool deadline killed a watcher that lost its INT trap without its EXIT cleanup"
     rm "$fallback_bin/$tool"
   done
-  pass "an unusable Perl falls back to timeout or gtimeout and still runs the watcher"
+  pass "an unusable Perl falls back to timeout or gtimeout, still runs the watcher, and stops it with its cleanup"
+}
+
+# Runs the fallback checkpoint and, once its watcher is ready, expires the
+# tool's deadline with the SIGALRM its own timer delivers, so no clock races the
+# watcher's start; the deadline itself is far longer than any start.
+stop_via_non_perl_timeout() {  # <home> <fallback-bin>; sets STATUS
+  local home=$1 checkpoint_pid watcher bound
+  PATH="$2" PERL5LIB="$home/perl-lib" FM_HOME="$home" "$home/root/bin/fm-watch-checkpoint.sh" --seconds 3600 \
+    >"$home/out.txt" 2>"$home/err.txt" &
+  checkpoint_pid=$!
+  fm_test_wait_until --while-alive "$checkpoint_pid" -- test -s "$home/watcher.pid" \
+    || fail "the fallback watcher did not start: $(cat "$home/out.txt" "$home/err.txt")"
+  fm_test_process_alive "$home/watcher.pid" fm-watch.sh || fail "the fallback watcher is not running"
+  watcher=$FM_TEST_PROCESS_PID
+  bound=$(fm_test_process_read ppid "$watcher") || fail "could not read the fallback watcher's bound"
+  bound=${bound//[[:space:]]/}
+  assert_contains "$(fm_test_process_read args "$bound")" timeout "the fallback watcher's parent is not the timeout tool"
+  kill -ALRM "$bound" || fail "could not expire the fallback deadline"
+  fm_test_wait_until --while-alive "$checkpoint_pid" -- checkpoint_gone "$checkpoint_pid" \
+    || fail "the fallback checkpoint did not exit"
+  STATUS=0
+  wait "$checkpoint_pid" || STATUS=$?
+}
+
+checkpoint_gone() {  # <pid>
+  ! is_live_non_zombie "$1"
 }
 
 # An async caller may pass SIGINT ignored. The bound must still interrupt the
@@ -167,7 +208,7 @@ test_group_killed_checkpoint_still_stops_its_watcher() {
     perl -e 'setpgrp(0, 0); exec @ARGV' "$CHECKPOINT" --seconds 180 \
     >"$home/killed-out.txt" 2>"$home/killed-err.txt" &
   checkpoint_pid=$!
-  wait_for_checkpoint_lock "$home" || {
+  wait_for_checkpoint_lock "$home" "$checkpoint_pid" || {
     kill -KILL -- "-$checkpoint_pid" 2>/dev/null || true
     wait "$checkpoint_pid" 2>/dev/null || true
     fail "group-killed checkpoint did not take the watcher lock"
@@ -334,7 +375,7 @@ test_cancelled_checkpoint_lets_its_watcher_release_the_lock() {
   FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
     perl -e 'setpgrp(0, 0); exec @ARGV' "$CHECKPOINT" --seconds 30 >"$home/out.txt" 2>"$home/err.txt" &
   checkpoint_pid=$!
-  wait_for_checkpoint_lock "$home" || {
+  wait_for_checkpoint_lock "$home" "$checkpoint_pid" || {
     kill -KILL -- "-$checkpoint_pid" 2>/dev/null || true
     wait "$checkpoint_pid" 2>/dev/null || true
     fail "cancelled checkpoint did not take the watcher lock"
@@ -423,7 +464,7 @@ test_queue_append_during_checkpoint_still_resurfaces() {
   FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
     "$CHECKPOINT" --seconds 5 >"$out" 2>"$err" &
   checkpoint_pid=$!
-  wait_for_checkpoint_lock "$home" || {
+  wait_for_checkpoint_lock "$home" "$checkpoint_pid" || {
     kill "$checkpoint_pid" 2>/dev/null || true
     wait "$checkpoint_pid" 2>/dev/null || true
     fail "queue-append checkpoint did not take the watcher lock"

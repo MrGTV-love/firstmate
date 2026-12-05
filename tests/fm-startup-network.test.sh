@@ -63,6 +63,7 @@ if [ -n "${FM_TIMING_LOG:-}" ]; then
   . "$(dirname "$0")/fm-timing-lib.sh"
   fm_timing_record phase "${FM_FAKE_TIMING_PHASE:-gh-auth}" \
     "$(( $(fm_timing_now_ms) - 1500 ))" "${FM_FAKE_TIMING_DETAIL:-}"
+  [ -z "${FM_FAKE_TIMING_RECORDED:-}" ] || : > "$FM_FAKE_TIMING_RECORDED"
 fi
 [ -z "${FM_FAKE_BOOTSTRAP_SLEEP:-}" ] || sleep "$FM_FAKE_BOOTSTRAP_SLEEP"
 [ -z "${FM_FAKE_BOOTSTRAP_OUT:-}" ] || printf '%s\n' "$FM_FAKE_BOOTSTRAP_OUT"
@@ -735,7 +736,14 @@ EOF
 
 # A run that hit the bound is exactly the run worth attributing, so whatever the
 # killed sweeps managed to record must survive rather than being discarded with
-# them.
+# them. A wall-clock bound would race the sweep to its record, and on a loaded
+# host the bound wins before the sweep has recorded anything. So the bound here
+# expires on an event instead: a stand-in timeout, first on the stage's PATH,
+# runs the sweep in a group of its own and, once the sweep has recorded, stops it
+# exactly as an expiring GNU timeout does (TERM to that group, exit 124). The
+# stand-in waits for that record by outcome, so a sweep that stalls before it
+# fails the wait, is stopped the same way, and fails the test instead of
+# hanging it.
 test_a_bounded_run_still_publishes_the_timings_it_managed_to_record() {
   local rec home root log report_out
   rec=$(new_world timings-partial)
@@ -743,11 +751,30 @@ test_a_bounded_run_still_publishes_the_timings_it_managed_to_record() {
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
+  cat > "$root/bin/timeout" <<'SH'
+#!/usr/bin/env bash
+[ "$1" != -k ] || shift 2
+shift
+perl -e 'setpgrp(0, 0); exec @ARGV' -- "$@" &
+child=$!
+fm_test_record_process "$FM_FAKE_TIMING_RECORDED.sweep" "$child" || { wait "$child"; exit; }
+fm_test_wait_until --while-alive "$child" -- test -e "$FM_FAKE_TIMING_RECORDED"
+if fm_test_signal_owned TERM "$FM_FAKE_TIMING_RECORDED.sweep" "$1" group; then
+  wait "$child"
+  exit 124
+fi
+wait "$child"
+SH
+  chmod +x "$root/bin/timeout"
 
-  FM_STARTUP_NETWORK_TIMEOUT=1 FM_SESSION_START_TIMEOUT=2 \
-    FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=20 \
-    FM_FAKE_TIMING_PHASE=secondmate-liveness FM_FAKE_TIMING_DETAIL='mate-a@host-one' \
-    run_stage "$home" "$root" run --locked 1
+  (
+    export ROOT FM_TEST_TMPDIR
+    export -f fm_test_wait_until fm_test_process_alive fm_test_signal_owned
+    FM_STARTUP_NETWORK_TIMEOUT=1 FM_SESSION_START_TIMEOUT=2 FM_FAKE_TIMING_RECORDED="$home/timing-recorded" \
+      FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=20 \
+      FM_FAKE_TIMING_PHASE=secondmate-liveness FM_FAKE_TIMING_DETAIL='mate-a@host-one' \
+      run_stage "$home" "$root" run --locked 1
+  )
 
   [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = timeout ] \
     || fail "the bounded run did not record itself as timed out"
