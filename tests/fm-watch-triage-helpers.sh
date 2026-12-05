@@ -2786,13 +2786,13 @@ test_signal_not_preempted_by_an_overdue_ledger() {
   prime_status_seen "$state" "$status_file"
   write_overdue_ledger "$state"
   printf 'done [at=1791490597]: finished behind an overdue ledger\n' >> "$status_file"
-  watch_bg "$state" "$fakebin" "$out" env FM_OPEN_LOOPS_INTERVAL=999999
+  watch_bg "$state" "$fakebin" "$out"
   pid=$!
   wait_for_exit "$pid" 300 || fail "watcher did not exit for a done line behind an overdue ledger"
   grep -F "signal: $status_file" "$out" >/dev/null \
     || fail "an overdue ledger pre-empted the done signal: $(cat "$out")"
   ack_stopped_cycle "$state" || fail "could not acknowledge the signal wake"
-  watch_bg "$state" "$fakebin" "$second_out" env FM_OPEN_LOOPS_INTERVAL=999999
+  watch_bg "$state" "$fakebin" "$second_out"
   pid=$!
   wait_for_exit "$pid" 300 || fail "the overdue ledger never surfaced after the signal wake"
   grep -F 'check: open-loop-ledger' "$second_out" >/dev/null \
@@ -2834,7 +2834,7 @@ SH
     fi
     printf 'done [at=%s]: chatty finish %s\n' "$((1791490000 + n))" "$n" >> "$status_file"
     out="$dir/watch-$n.out"
-    watch_bg "$state" "$fakebin" "$out" env FM_OPEN_LOOPS_INTERVAL=999999 FM_CHECK_INTERVAL=999999 FM_SECONDMATE_LIVENESS_SECS=1 FM_SECONDMATE_WAKE_STALL_SECS=1
+    watch_bg "$state" "$fakebin" "$out" env FM_CHECK_INTERVAL=999999 FM_SECONDMATE_LIVENESS_SECS=1 FM_SECONDMATE_WAKE_STALL_SECS=1
     pid=$!
     wait_for_exit "$pid" 300 || fail "watcher $n did not exit under a chatty fleet: $(cat "$out")"
     case "$(cat "$out")" in
@@ -2886,7 +2886,7 @@ test_invalid_prelude_deferral_marker_restores_the_previous_order() {
   write_overdue_ledger "$state"
   printf 'not-a-number\n' > "$state/.prelude-deferred"
   printf 'done [at=1791490597]: finished\n' >> "$status_file"
-  watch_bg "$state" "$fakebin" "$out" env FM_OPEN_LOOPS_INTERVAL=999999
+  watch_bg "$state" "$fakebin" "$out"
   pid=$!
   wait_for_exit "$pid" 300 || fail "watcher did not exit with an invalid deferral marker"
   grep -F 'check: open-loop-ledger' "$out" >/dev/null \

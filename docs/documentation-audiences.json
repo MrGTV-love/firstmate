@@ -493,11 +493,7 @@
       "audience": "operator-example"
     },
     {
-      "path": "docs/examples/fm-watchdog.plist",
-      "audience": "operator-example"
-    },
-    {
-      "path": "docs/examples/fm-landing-loop.plist",
+      "path": "docs/examples/fm-keeper.plist",
       "audience": "operator-example"
     },
     {

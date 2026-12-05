@@ -1,0 +1,319 @@
+#!/usr/bin/env bash
+# fm-keeper-install.sh - install, converge, inspect, or remove the OS job that
+# runs bin/fm-keeper.sh for one Firstmate home: a launchd user agent or a
+# systemd user timer. docs/watchdog.md owns the operator contract.
+#
+# Usage: fm-keeper-install.sh install [--interval <seconds>] [--backend launchd|systemd] [--print]
+#        fm-keeper-install.sh ensure [--check] [--backend launchd|systemd]
+#        fm-keeper-install.sh uninstall [--backend launchd|systemd]
+#        fm-keeper-install.sh status [--backend launchd|systemd]
+#
+# Every home runs the keeper by default: bin/fm-bootstrap.sh calls ensure at
+# session start. ensure prints "off" and changes nothing when the first line of
+# config/keeper is "off", the opt-out. It prints "current" when the job is
+# installed, loaded, and identical to what install renders at the installed
+# interval, so a changed PATH, TMUX_TMPDIR, or code path reinstalls it;
+# otherwise it runs install. ensure --check changes nothing and prints off,
+# current, stale (a job exists but is unloaded or differs), or missing.
+# install renders the job for FM_HOME (default this checkout; a relative path
+# resolves against the caller's directory) to run the keeper beside this
+# script, and loads it, replacing an earlier one. It also unloads and deletes
+# this home's legacy com.firstmate.watchdog and com.firstmate.landing-loop
+# agents, which the keeper replaces; when the landing agent existed and
+# config/landing-loop does not, it writes "on" there so landing continues.
+# --print renders and changes nothing; for systemd it prints each unit after
+# a "# <path>" line.
+# The job bakes FM_HOME, FM_KEEPER_INTERVAL_SECS, the caller's PATH, and the
+# caller's TMUX_TMPDIR when set: the scheduler starts jobs with a minimal
+# environment, and the tmux probe finds a server outside the default socket
+# directory only through TMUX_TMPDIR.
+# The interval defaults to 120 seconds (FM_KEEPER_INTERVAL_SECS), minimum 30.
+# The backend defaults to launchd on macOS and systemd elsewhere.
+#   launchd: label com.firstmate.keeper.<decimal cksum of FM_HOME>, rendered
+#     from docs/examples/fm-keeper.plist into ~/Library/LaunchAgents and
+#     bootstrapped into gui/<uid>.
+#   systemd: firstmate-keeper-<cksum>.service and .timer in
+#     ${XDG_CONFIG_HOME:-~/.config}/systemd/user. A user timer runs only while
+#     the user manager runs; loginctl enable-linger keeps it after logout.
+# uninstall unloads and deletes the job without touching state.
+# status prints "<name> backend=<backend> job=present|absent loaded=yes|no".
+#
+# Test seams, honored only when FM_TEST_SEAM=1, which then requires both of the
+# selected backend's: FM_KEEPER_AGENT_DIR and FM_KEEPER_LAUNCHCTL for launchd,
+# FM_KEEPER_UNIT_DIR and FM_KEEPER_SYSTEMCTL for systemd.
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CODE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+FM_HOME="${FM_HOME:-$CODE_ROOT}"
+case "$FM_HOME" in /*) ;; *) FM_HOME="$PWD/$FM_HOME" ;; esac
+CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+KEEPER="$SCRIPT_DIR/fm-keeper.sh"
+TEMPLATE="$CODE_ROOT/docs/examples/fm-keeper.plist"
+DEFAULT_INTERVAL=120
+
+AGENT_DIR="$HOME/Library/LaunchAgents"
+LAUNCHCTL=launchctl
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+SYSTEMCTL=systemctl
+if [ "${FM_TEST_SEAM:-}" = 1 ]; then
+  AGENT_DIR=${FM_KEEPER_AGENT_DIR:-}
+  LAUNCHCTL=${FM_KEEPER_LAUNCHCTL:-}
+  UNIT_DIR=${FM_KEEPER_UNIT_DIR:-}
+  SYSTEMCTL=${FM_KEEPER_SYSTEMCTL:-}
+fi
+
+usage() { sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; }
+die() { printf 'error: %s\n' "$1" >&2; exit 1; }
+
+SUM=$(printf '%s' "$FM_HOME" | cksum | cut -d' ' -f1)
+LABEL="com.firstmate.keeper.$SUM"
+PLIST="$AGENT_DIR/$LABEL.plist"
+DOMAIN="gui/$(id -u)"
+UNIT="firstmate-keeper-$SUM"
+SERVICE="$UNIT_DIR/$UNIT.service"
+TIMER="$UNIT_DIR/$UNIT.timer"
+
+BACKEND=
+INTERVAL=
+PRINT_ONLY=0
+CHECK_ONLY=0
+parse_args() {  # <allowed-flags> <args...>
+  local allowed=$1
+  shift
+  while [ "$#" -gt 0 ]; do
+    case " $allowed " in
+      *" $1 "*) ;;
+      *) usage >&2; exit 2 ;;
+    esac
+    case "$1" in
+      --backend) [ "$#" -gt 1 ] || die "--backend needs a value"; BACKEND=$2; shift 2 ;;
+      --interval) [ "$#" -gt 1 ] || die "--interval needs a value"; INTERVAL=$2; shift 2 ;;
+      --print) PRINT_ONLY=1; shift ;;
+      --check) CHECK_ONLY=1; shift ;;
+    esac
+  done
+  if [ -z "$BACKEND" ]; then
+    if [ "$(uname)" = Darwin ]; then BACKEND=launchd; else BACKEND=systemd; fi
+  fi
+  case "$BACKEND" in launchd|systemd) ;; *) die "unknown backend '$BACKEND' (launchd or systemd)" ;; esac
+}
+
+valid_interval() {  # <value>
+  case "$1" in ''|*[!0-9]*) die "interval must be whole seconds" ;; esac
+  [ "$((10#$1))" -ge 30 ] || die "interval must be at least 30 seconds"
+  printf '%s\n' "$((10#$1))"
+}
+
+require_seams() {
+  [ "${FM_TEST_SEAM:-}" = 1 ] || return 0
+  case "$BACKEND" in
+    launchd) [ -n "$AGENT_DIR" ] && [ -n "$LAUNCHCTL" ] \
+      || die "FM_TEST_SEAM=1 requires FM_KEEPER_AGENT_DIR and FM_KEEPER_LAUNCHCTL" ;;
+    systemd) [ -n "$UNIT_DIR" ] && [ -n "$SYSTEMCTL" ] \
+      || die "FM_TEST_SEAM=1 requires FM_KEEPER_UNIT_DIR and FM_KEEPER_SYSTEMCTL" ;;
+  esac
+}
+
+render_launchd() {  # <interval>
+  [ -f "$TEMPLATE" ] || die "missing template $TEMPLATE"
+  python3 -I - "$TEMPLATE" "$LABEL" "$1" "$KEEPER" "$FM_HOME" "${PATH:-/usr/bin:/bin}" "${TMUX_TMPDIR:-}" <<'PY'
+import plistlib, sys
+from xml.sax.saxutils import escape
+template, label, interval, keeper, home, path, tmux = sys.argv[1:]
+with open(template) as stream:
+    text = stream.read()
+for token, value in (("@LABEL@", label), ("@INTERVAL@", interval), ("@KEEPER@", keeper),
+                     ("@FM_HOME@", home), ("@PATH@", path)):
+    text = text.replace(token, escape(value))
+job = plistlib.loads(text.encode())
+if tmux:
+    job["EnvironmentVariables"]["TMUX_TMPDIR"] = tmux
+sys.stdout.buffer.write(plistlib.dumps(job))
+PY
+}
+
+# systemd unit quoting: a double-quoted word with C escapes; % is a specifier
+# and $ an expansion in ExecStart, so both are doubled.
+unit_word() {  # <value>
+  local value=$1
+  value=${value//\\/\\\\}
+  value=${value//\"/\\\"}
+  value=${value//%/%%}
+  printf '"%s"' "$value"
+}
+
+render_service() {  # <interval>
+  local keeper
+  keeper=$(unit_word "$KEEPER")
+  printf '[Unit]\nDescription=Firstmate keeper for %s\n\n[Service]\nType=oneshot\n' "${FM_HOME//%/%%}"
+  printf 'Environment=%s\n' "$(unit_word "FM_HOME=$FM_HOME")" "$(unit_word "FM_KEEPER_INTERVAL_SECS=$1")" \
+    "$(unit_word "PATH=${PATH:-/usr/bin:/bin}")"
+  [ -z "${TMUX_TMPDIR:-}" ] || printf 'Environment=%s\n' "$(unit_word "TMUX_TMPDIR=$TMUX_TMPDIR")"
+  printf 'ExecStart=/bin/bash %s\nStandardOutput=null\n' "${keeper//\$/\$\$}"
+}
+
+render_timer() {  # <interval>
+  printf '[Unit]\nDescription=Firstmate keeper tick for %s\n\n' "${FM_HOME//%/%%}"
+  printf '[Timer]\nOnActiveSec=1s\nOnUnitActiveSec=%ss\nAccuracySec=1s\nUnit=%s.service\n\n' "$1" "$UNIT"
+  printf '[Install]\nWantedBy=timers.target\n'
+}
+
+job_name() { if [ "$BACKEND" = launchd ]; then printf '%s' "$LABEL"; else printf '%s' "$UNIT"; fi; }
+job_present() { if [ "$BACKEND" = launchd ]; then [ -f "$PLIST" ]; else [ -f "$SERVICE" ] && [ -f "$TIMER" ]; fi; }
+loaded() {
+  if [ "$BACKEND" = launchd ]; then
+    "$LAUNCHCTL" print "$DOMAIN/${1:-$LABEL}" >/dev/null 2>&1
+  else
+    "$SYSTEMCTL" --user is-active --quiet "$UNIT.timer" >/dev/null 2>&1
+  fi
+}
+
+launchd_bootout() {  # <label>; waits until launchd no longer has it
+  local tries=0
+  loaded "$1" || return 0
+  "$LAUNCHCTL" bootout "$DOMAIN/$1" >/dev/null 2>&1
+  while loaded "$1"; do
+    [ "$tries" -lt 20 ] || return 1
+    sleep 0.25
+    tries=$((tries + 1))
+  done
+}
+
+installed_interval() {
+  if [ "$BACKEND" = launchd ]; then
+    python3 -I -c 'import plistlib, sys; print(int(plistlib.load(open(sys.argv[1], "rb"))["StartInterval"]))' \
+      "$PLIST" 2>/dev/null
+  else
+    sed -n 's/^OnUnitActiveSec=\([0-9][0-9]*\)s$/\1/p' "$TIMER" 2>/dev/null | head -n 1
+  fi
+}
+
+retire_legacy_agents() {
+  local kind label plist
+  [ "$BACKEND" = launchd ] || return 0
+  for kind in watchdog landing-loop; do
+    label="com.firstmate.$kind.$SUM"
+    plist="$AGENT_DIR/$label.plist"
+    [ -f "$plist" ] || loaded "$label" || continue
+    launchd_bootout "$label" || die "launchctl still has $label loaded"
+    rm -f "$plist"
+    printf 'removed legacy %s\n' "$label"
+    if [ "$kind" = landing-loop ] && [ ! -e "$CONFIG/landing-loop" ]; then
+      mkdir -p "$CONFIG" && printf 'on\n' > "$CONFIG/landing-loop" \
+        && printf 'config/landing-loop on: the keeper runs the landing step the legacy agent ran\n'
+    fi
+  done
+}
+
+cmd_install() {
+  local interval tmp
+  interval=$(valid_interval "${INTERVAL:-${FM_KEEPER_INTERVAL_SECS:-$DEFAULT_INTERVAL}}") || exit 1
+  if [ "$PRINT_ONLY" -eq 1 ]; then
+    if [ "$BACKEND" = launchd ]; then
+      render_launchd "$interval"
+    else
+      printf '# %s\n' "$SERVICE"
+      render_service "$interval"
+      printf '# %s\n' "$TIMER"
+      render_timer "$interval"
+    fi
+    return 0
+  fi
+  require_seams
+  [ -x "$KEEPER" ] || die "missing $KEEPER"
+  [ -d "$FM_HOME/state" ] || die "no state directory at $FM_HOME/state"
+  if [ "$BACKEND" = launchd ]; then
+    mkdir -p "$AGENT_DIR" || die "cannot create $AGENT_DIR"
+    tmp="$PLIST.tmp.$$"
+    render_launchd "$interval" > "$tmp" || { rm -f "$tmp"; die "could not render the launchd job"; }
+    launchd_bootout "$LABEL" || { rm -f "$tmp"; die "launchctl still has $LABEL loaded"; }
+    mv -f "$tmp" "$PLIST" || die "cannot write $PLIST"
+    "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST" || die "launchctl bootstrap failed for $PLIST"
+  else
+    mkdir -p "$UNIT_DIR" || die "cannot create $UNIT_DIR"
+    if ! { render_service "$interval" > "$SERVICE.tmp.$$" && mv -f "$SERVICE.tmp.$$" "$SERVICE"; }; then
+      rm -f "$SERVICE.tmp.$$"
+      die "cannot write $SERVICE"
+    fi
+    if ! { render_timer "$interval" > "$TIMER.tmp.$$" && mv -f "$TIMER.tmp.$$" "$TIMER"; }; then
+      rm -f "$TIMER.tmp.$$"
+      die "cannot write $TIMER"
+    fi
+    "$SYSTEMCTL" --user daemon-reload || die "systemctl --user daemon-reload failed"
+    "$SYSTEMCTL" --user enable --now "$UNIT.timer" || die "systemctl --user enable failed for $UNIT.timer"
+    "$SYSTEMCTL" --user restart "$UNIT.timer" || die "systemctl --user restart failed for $UNIT.timer"
+  fi
+  retire_legacy_agents
+  printf 'installed %s (every %ss) for %s\n' "$(job_name)" "$interval" "$FM_HOME"
+}
+
+opted_out() {
+  local line
+  [ -f "$CONFIG/keeper" ] || return 1
+  line=$(grep -v '^[[:space:]]*#' "$CONFIG/keeper" 2>/dev/null | sed '/^[[:space:]]*$/d' | head -n 1 | tr -d '[:space:]')
+  [ "$line" = off ]
+}
+
+job_current() {
+  local interval
+  require_seams
+  job_present && loaded || return 1
+  interval=$(installed_interval)
+  [ -n "$interval" ] || return 1
+  if [ "$BACKEND" = launchd ]; then
+    render_launchd "$interval" | cmp -s - "$PLIST"
+  else
+    render_service "$interval" | cmp -s - "$SERVICE" && render_timer "$interval" | cmp -s - "$TIMER"
+  fi
+}
+
+cmd_ensure() {
+  if opted_out; then
+    echo off
+    return 0
+  fi
+  if job_current; then
+    echo current
+    return 0
+  fi
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    if job_present; then echo stale; else echo missing; fi
+    return 0
+  fi
+  INTERVAL=${INTERVAL:-$(installed_interval)}
+  cmd_install
+}
+
+cmd_uninstall() {
+  require_seams
+  if [ "$BACKEND" = launchd ]; then
+    launchd_bootout "$LABEL" || die "launchctl still has $LABEL loaded"
+    rm -f "$PLIST"
+  else
+    if job_present || loaded; then
+      "$SYSTEMCTL" --user disable --now "$UNIT.timer" >/dev/null 2>&1 || true
+    fi
+    rm -f "$SERVICE" "$TIMER"
+    "$SYSTEMCTL" --user daemon-reload >/dev/null 2>&1 || true
+    ! loaded || die "systemd still has $UNIT.timer active"
+  fi
+  printf 'removed %s\n' "$(job_name)"
+}
+
+cmd_status() {
+  local job=absent state=no
+  require_seams
+  job_present && job=present
+  loaded && state=yes
+  printf '%s backend=%s job=%s loaded=%s\n' "$(job_name)" "$BACKEND" "$job" "$state"
+}
+
+case "${1:-}" in
+  install) shift; parse_args "--interval --backend --print" "$@"; cmd_install ;;
+  ensure) shift; parse_args "--check --backend" "$@"; cmd_ensure ;;
+  uninstall) shift; parse_args "--backend" "$@"; cmd_uninstall ;;
+  status) shift; parse_args "--backend" "$@"; cmd_status ;;
+  --help|-h) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

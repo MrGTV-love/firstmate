@@ -411,21 +411,14 @@ HOME_SUMMARY_INTERVAL=${FM_HOME_SUMMARY_INTERVAL:-300}
 case "$HOME_SUMMARY_INTERVAL" in
   ''|*[!0-9]*|0) HOME_SUMMARY_INTERVAL=300 ;;
 esac
-# The open-work ledger (docs/configuration.md "Open-work ledger") is refreshed by a detached
-# helper at this cadence and re-surfaced to firstmate when it still lists the same overdue rows.
-OPEN_LOOPS_INTERVAL=${FM_OPEN_LOOPS_INTERVAL:-600}
-case "$OPEN_LOOPS_INTERVAL" in
-  ''|*[!0-9]*) OPEN_LOOPS_INTERVAL=600 ;;
-  *) OPEN_LOOPS_INTERVAL=$((10#$OPEN_LOOPS_INTERVAL)) ;;
-esac
-[ "$OPEN_LOOPS_INTERVAL" -gt 0 ] || OPEN_LOOPS_INTERVAL=600
+# The open-work ledger (docs/configuration.md "Open-work ledger") is refreshed by the
+# keeper (bin/fm-keeper.sh) and re-surfaced to firstmate when it still lists the same overdue rows.
 OPEN_LOOPS_RESURFACE=${FM_OPEN_LOOPS_RESURFACE:-21600}
 case "$OPEN_LOOPS_RESURFACE" in
   ''|*[!0-9]*) OPEN_LOOPS_RESURFACE=21600 ;;
   *) OPEN_LOOPS_RESURFACE=$((10#$OPEN_LOOPS_RESURFACE)) ;;
 esac
 [ "$OPEN_LOOPS_RESURFACE" -gt 0 ] || OPEN_LOOPS_RESURFACE=21600
-OPEN_LOOPS_BIN=${FM_OPEN_LOOPS_BIN:-$SCRIPT_DIR/fm-open-loops.sh}
 REVIEW_SELECT_BIN=${FM_REVIEW_AGENT_SELECT_BIN:-$SCRIPT_DIR/fm-review-agent-select.sh}
 IDLE_REAP_INTERVAL=${FM_IDLE_REAP_INTERVAL:-900}
 case "$IDLE_REAP_INTERVAL" in
@@ -3400,24 +3393,6 @@ home_summary_refresh_detached() {
   HOME_SUMMARY_PID=$!
 }
 
-# Open-work ledger refresh, detached for the same reason as the home summary: the
-# reconciler can outlast the beacon grace, and the poll must keep advancing the
-# beacon while it runs. The helper publishes state/open-loops.json atomically; the
-# surfacing below reads that file, so a slow or failing helper never blocks a poll.
-OPEN_LOOPS_PID=
-open_loops_refresh_detached() {
-  if [ -n "$OPEN_LOOPS_PID" ]; then
-    if kill -0 "$OPEN_LOOPS_PID" 2>/dev/null; then
-      return 0
-    fi
-    wait "$OPEN_LOOPS_PID" 2>/dev/null || true
-    OPEN_LOOPS_PID=
-  fi
-  "$OPEN_LOOPS_BIN" --heartbeat </dev/null >/dev/null 2>&1 &
-  OPEN_LOOPS_PID=$!
-  [ -e "$STATE/.open-loops-started" ] || : > "$STATE/.open-loops-started"
-}
-
 # Review-agent selector evidence, detached for the same reason. It is dry-run only:
 # it reads live quota and appends one record to state/review-agent-select.jsonl, and
 # it has no way to write the no-mistakes config. A home with no dispatch rules has
@@ -3761,26 +3736,40 @@ github_accounting_tick() {
 # Surface the ledger so overdue work cannot be dropped silently. A new or changed
 # overdue row wakes firstmate at once as open-loop-ledger; the periodic waiting list
 # is its own open-loop-ledger-resurface wake every OPEN_LOOPS_RESURFACE seconds,
-# whose marker only that wake restamps; a ledger the helper stopped publishing is
-# its own wake.
+# whose marker only that wake restamps; a ledger the keeper stopped publishing is
+# its own wake, which means the keeper is down.
 # The durable row is appended before wake() exits, and firstmate's acknowledgement clears it.
 open_loops_stale_wake() {  # <ledger-path>
   local marker="$STATE/.open-loops-stale-surfaced" reason
   [ ! -e "$marker" ] || [ "$(age_of "$marker")" -ge "$OPEN_LOOPS_RESURFACE" ] || return 0
-  reason="check: open-loop-ledger-stale (reconciler stopped publishing; run bin/fm-open-loops.sh)"
+  reason="check: open-loop-ledger-stale (keeper stopped publishing state/open-loops.json; run bin/fm-keeper-install.sh status and read state/.keeper.log)"
   fm_wake_append check open-loop-ledger-stale "$reason" || exit 1
   : > "$marker"
   wake "$reason"
 }
+# Three of the keeper's own intervals, read from the beacon each tick stamps
+# (bin/fm-keeper.sh); bin/fm-keeper-install.sh owns the interval, and 120 is its
+# default for a beacon that names none. Builtins only: this runs every pass.
+OPEN_LOOPS_STALE_AFTER=360
+open_loops_read_stale_after() {
+  local line='' interval=120
+  [ ! -f "$STATE/.keeper-beat" ] || IFS= read -r line < "$STATE/.keeper-beat" || true
+  case "$line" in
+    interval=*[!0-9]*|interval=) ;;
+    interval=*) [ "$((10#${line#interval=}))" -le 0 ] || interval=$((10#${line#interval=})) ;;
+  esac
+  OPEN_LOOPS_STALE_AFTER=$((interval * 3))
+}
 open_loops_surface() {
   local ledger="$STATE/open-loops.json" marker="$STATE/.open-loops-surfaced" ids digest previous overdue reason
   local resurfaced="$STATE/.open-loops-resurfaced"
+  open_loops_read_stale_after
   if [ -f "$ledger" ] && [ ! -L "$ledger" ]; then
-    [ "$(age_of "$ledger")" -lt $((OPEN_LOOPS_INTERVAL * 3)) ] || open_loops_stale_wake "$ledger"
+    [ "$(age_of "$ledger")" -lt "$OPEN_LOOPS_STALE_AFTER" ] || open_loops_stale_wake "$ledger"
   else
-    # No ledger yet: only a helper that was started and never published is stale.
+    # No ledger yet: only a keeper that started refreshing and never published is stale.
     [ ! -e "$STATE/.open-loops-started" ] \
-      || [ "$(age_of "$STATE/.open-loops-started")" -lt $((OPEN_LOOPS_INTERVAL * 3)) ] \
+      || [ "$(age_of "$STATE/.open-loops-started")" -lt "$OPEN_LOOPS_STALE_AFTER" ] \
       || open_loops_stale_wake "$ledger"
     return 0
   fi
@@ -3792,7 +3781,7 @@ open_loops_surface() {
   fi
   ids=$(fm_open_loops_extract_overdue_ids "$ledger") || return 0
   if [ -f "$ledger" ] && [ ! -L "$ledger" ] \
-    && [ "$(age_of "$ledger")" -lt $((OPEN_LOOPS_INTERVAL * 3)) ]; then
+    && [ "$(age_of "$ledger")" -lt "$OPEN_LOOPS_STALE_AFTER" ]; then
     rm -f "$STATE/.open-loops-stale-surfaced"
   fi
   [ -n "$ids" ] || { rm -f "$marker" "$resurfaced"; return 0; }
@@ -4692,14 +4681,9 @@ while :; do
     home_summary_refresh_detached
   fi
 
-  # Ledger refresh is detached and starts ahead of any signal or check exit, so a
-  # slow scan can never stall the beacon. Its surfacing wake is part of
-  # prelude_phase, where the bounded deferral below keeps a chatty fleet from
-  # starving it (wake() exits the cycle).
-  if [ ! -e "$STATE/open-loops.json" ] \
-    || [ "$(age_of "$STATE/open-loops.json")" -ge "$OPEN_LOOPS_INTERVAL" ]; then
-    open_loops_refresh_detached
-  fi
+  # The keeper refreshes the ledger; its surfacing wake is part of prelude_phase,
+  # where the bounded deferral below keeps a chatty fleet from starving it
+  # (wake() exits the cycle).
 
   prelude_defer_load
   if [ "$PRELUDE_DEFER_COUNT" -ge "$PRELUDE_MAX_DEFER" ]; then

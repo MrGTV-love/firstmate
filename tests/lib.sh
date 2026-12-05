@@ -105,6 +105,12 @@ export FM_MERGE_PRUNE=0
 # disposable state.
 export FM_GITHUB_ACCOUNTING=0
 
+# bin/fm-bootstrap.sh installs this home's keeper, a real launchd agent or systemd
+# user timer, which would schedule a tick for every fixture home. The suite
+# installs none by default; tests/fm-bootstrap.test.sh turns it on against fake
+# launchctl and systemctl recorders.
+export FM_KEEPER=0
+
 # bin/fm-spawn.sh waits, bounded, for the launch's own Git hook carrier verdict,
 # which only an endpoint that runs the launch writes. Fake endpoints never run
 # it, so the suite waits for none by default; a real-endpoint case sets
@@ -721,8 +727,6 @@ if [ -z "${FM_TEST_SLOT_DIR:-}" ]; then
   mkdir -p "$FM_TEST_SLOT_DIR" || return 1
   export FM_TEST_SLOT_DIR
 fi
-
-export FM_OPEN_LOOPS_BIN=${FM_OPEN_LOOPS_BIN:-/usr/bin/true}
 
 # Process-event source claims are machine-wide by default, so every suite gets a
 # private claim root; a suite that needs a specific one exports it after sourcing.

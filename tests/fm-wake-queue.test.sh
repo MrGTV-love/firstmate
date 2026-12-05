@@ -21,9 +21,10 @@ TMP_ROOT=$(fm_test_tmproot fm-wake-tests)
 # Every watcher launched here may run under a fake clock. Where the clock helper
 # reads `date +%s` (stock macOS bash 3.2), that clock makes every state file look
 # 999999 s old, so the open-loop stale wake fires before the step under test.
-# This suite pins none of the periodic open-loop or home-summary work, so switch
-# it off once for every watcher the cases launch.
-export FM_OPEN_LOOPS_INTERVAL=99999999 FM_HOME_SUMMARY_INTERVAL=99999999
+# This suite pins none of the periodic home-summary work, so switch it off once
+# for every watcher the cases launch; no case publishes an open-work ledger, so the
+# keeper's stale wake has nothing to judge.
+export FM_HOME_SUMMARY_INTERVAL=99999999
 
 
 test_reemit_serializes_delivery_ownership() {
@@ -269,7 +270,7 @@ SH
 # ( ) test body, so the exports end with that case's subshell.
 use_check_event_home() {  # <case-dir>
   export FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" FM_CONFIG_OVERRIDE="$1/config" FM_DATA_OVERRIDE="$1/data"
-  export FM_GITHUB_ACCOUNTING=0 FM_MEMORY_GUARD_BIN=/usr/bin/true FM_OPEN_LOOPS_BIN=/usr/bin/true FM_WATCH_HANDLING_SUCCESSOR=1
+  export FM_GITHUB_ACCOUNTING=0 FM_MEMORY_GUARD_BIN=/usr/bin/true FM_WATCH_HANDLING_SUCCESSOR=1
 }
 
 # Controlled journal entries exercise the maintained Slack emitter, authenticated
@@ -1285,7 +1286,6 @@ SH
   PATH="$fakebin:$PATH" FM_FAKE_NOW_FILE="$dir/now" FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" \
     FM_STATE_OVERRIDE="$state" FM_FAKE_TMUX_SENT="$dir/sent" \
     FM_FAKE_TMUX_CAPTURE="$fifo" FM_FAKE_CAPTURE_COUNT="$dir/captures" \
-    FM_OPEN_LOOPS_INTERVAL=999999 \
     FM_SECONDMATE_WAKE_STALL_SECS=1 FM_SECONDMATE_LIVENESS_SECS=99999999 \
     FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$WATCH" > "$out" 2>&1 &

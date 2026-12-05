@@ -291,7 +291,7 @@ watch_cap() {  # <state> <out> [extra env...]
   FM_STATE_OVERRIDE="$state" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_STATUS_CAP_BYTES=262144 \
     FM_CHECK_INTERVAL=99999999 FM_HEARTBEAT=99999999 \
     FM_HOME_SUMMARY_INTERVAL=99999999 FM_SECONDMATE_LIVENESS_SECS=99999999 \
-    FM_OPEN_LOOPS_INTERVAL=99999999 env "$@" "$WATCH" > "$out" 2> "$out.err" &
+    env "$@" "$WATCH" > "$out" 2> "$out.err" &
 }
 
 state_letter() {  # <pid> -> first letter of the ps state

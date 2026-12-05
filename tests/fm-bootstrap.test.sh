@@ -1618,6 +1618,62 @@ test_model_roles_preserve_offline_bootstrap() {
   pass "bootstrap resolves model roles offline and warns on literal profile ids beside an index"
 }
 
+# Every home runs the OS-scheduled keeper (bin/fm-keeper.sh) unless config/keeper
+# opts out; a disposable lab never gets one, and a read-only session only reports.
+test_bootstrap_installs_the_keeper_by_default() {
+  local case_dir home lab fresh fakebin out job sum dir
+  case_dir="$TMP_ROOT/keeper"
+  home="$case_dir/home"
+  lab="$case_dir/lab"
+  fresh="$case_dir/fresh"
+  mkdir -p "$home/config" "$home/state" "$lab/config" "$lab/state" "$fresh/config" "$fresh/state" "$case_dir/svc"
+  for dir in "$home" "$lab" "$fresh"; do printf '%s\n' manual > "$dir/config/backlog-backend"; done
+  printf '%s\n' 'fm-lab-home v1' > "$lab/.fm-lab-home"
+  fakebin=$(make_fake_toolchain "$case_dir")
+  cat > "$case_dir/svc/launchctl" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" >> "$case_dir/svc/calls"
+case "\$1" in print) [ -e "$case_dir/svc/loaded.\${2##*/}" ] && exit 0; exit 113 ;; bootstrap) : > "$case_dir/svc/loaded.\$(basename "\$3" .plist)" ;; esac
+exit 0
+STUB
+  cat > "$case_dir/svc/systemctl" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" >> "$case_dir/svc/calls"
+case "\$*" in *is-active*) [ -e "$case_dir/svc/loaded" ] && exit 0; exit 3 ;; *enable*) : > "$case_dir/svc/loaded" ;; esac
+exit 0
+STUB
+  chmod +x "$case_dir/svc/launchctl" "$case_dir/svc/systemctl"
+  keeper_bootstrap() {  # <home> [env...]
+    local target=$1
+    shift
+    env PATH="$fakebin:$BASE_PATH" FM_HOME="$target" FM_ROOT_OVERRIDE="$target" FM_BOOTSTRAP_NETWORK=skip \
+      FM_FAKE_TREEHOUSE_LEASE_HELP=1 FM_KEEPER=1 FM_KEEPER_AGENT_DIR="$case_dir/agents" \
+      FM_KEEPER_LAUNCHCTL="$case_dir/svc/launchctl" FM_KEEPER_UNIT_DIR="$case_dir/units" \
+      FM_KEEPER_SYSTEMCTL="$case_dir/svc/systemctl" "$@" "$ROOT/bin/fm-bootstrap.sh"
+  }
+  keeper_jobs_for() {  # <home>
+    find "$case_dir/agents" "$case_dir/units" -name "*$(printf '%s' "$1" | cksum | cut -d' ' -f1)*" 2>/dev/null | wc -l | tr -d ' '
+  }
+  sum=$(printf '%s' "$home" | cksum | cut -d' ' -f1)
+  if [ "$(uname)" = Darwin ]; then job="$case_dir/agents/com.firstmate.keeper.$sum.plist"; else job="$case_dir/units/firstmate-keeper-$sum.timer"; fi
+  out=$(keeper_bootstrap "$home")
+  printf '%s\n' "$out" | grep -q '^BOOTSTRAP_INFO: KEEPER installed ' || fail "bootstrap did not install the keeper by default: $out"
+  assert_present "$job" "bootstrap writes the home's keeper job"
+  out=$(keeper_bootstrap "$home")
+  [ -z "$out" ] || fail "a loaded, current keeper must keep bootstrap silent: $out"
+  out=$(keeper_bootstrap "$lab")
+  [ -z "$out" ] || fail "a lab home must not get a keeper: $out"
+  [ "$(keeper_jobs_for "$lab")" -eq 0 ] || fail "bootstrap wrote a keeper job for a lab home"
+  out=$(keeper_bootstrap "$fresh" FM_BOOTSTRAP_DETECT_ONLY=1)
+  printf '%s\n' "$out" | grep -q '^KEEPER: not installed' || fail "a read-only session must report a missing keeper: $out"
+  [ "$(keeper_jobs_for "$fresh")" -eq 0 ] || fail "a read-only session installed a keeper"
+  printf '%s\n' off > "$fresh/config/keeper"
+  out=$(keeper_bootstrap "$fresh")
+  [ -z "$out" ] || fail "config/keeper off must keep bootstrap silent: $out"
+  [ "$(keeper_jobs_for "$fresh")" -eq 0 ] || fail "an opted-out home got a keeper"
+  pass "bootstrap installs the keeper by default, stays silent when current, and skips labs, read-only sessions, and opt-outs"
+}
+
 test_remote_guarded_pair_notifications() {
   local caller dir home primary remote fakebin marker out rc mode records python_bin shared
   python_bin=$(command -v python3) || fail "python3 is required for remote notification tests"
@@ -1979,6 +2035,7 @@ test_crew_dispatch_reports_off_path_jq
 test_omp_api_billing_config_diagnostics
 test_remote_guarded_pair_notifications
 test_model_roles_preserve_offline_bootstrap
+test_bootstrap_installs_the_keeper_by_default
 test_bootstrap_arms_the_process_pileup_detector_in_the_primary_home_only
 test_suite_that_does_not_test_the_detector_starts_no_detector_process
 test_opted_in_suite_starts_one_detector_runner_and_reaps_it

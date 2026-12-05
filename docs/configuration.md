@@ -11,7 +11,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Claude launcher](#claude-launcher-configclaude-launcher), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), and [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), and [startup memory budget](#startup-memory-budget-configstartup-memory-budget) |
-| Supervision and presentation | [Open-work ledger](#open-work-ledger-configopen-loopsjson), [status log size bounds](#status-log-size-bounds-fm_status_cap_bytes), [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [out-of-session watchdog](#out-of-session-watchdog-configwatchdog-resume), and [Calm preference](#calm-preference-configcalm) |
+| Supervision and presentation | [Open-work ledger](#open-work-ledger-configopen-loopsjson), [status log size bounds](#status-log-size-bounds-fm_status_cap_bytes), [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [keeper and out-of-session watchdog](#keeper-and-out-of-session-watchdog-configkeeper-configlanding-loop-configwatchdog-resume), and [Calm preference](#calm-preference-configcalm) |
 | Disk held by nested task copies | [Nested task copy sweep](#nested-task-copy-sweep-configcopy-budget) |
 | New work refused on a nearly full disk | [Disk free floor](#disk-free-floor-configdisk-free-floor) |
 | Pool copies left behind after a merge | [Pool-copy prune after a merge](#pool-copy-prune-after-a-merge-fm_merge_prune) |
@@ -778,9 +778,10 @@ An absent file means `auto`, i.e. default-on on macOS; [`wedge-alarm.md`](wedge-
 A missing or failing channel logs and falls through to the next, never crashing the daemon.
 See [`wedge-alarm.md`](wedge-alarm.md) for the current channel reference, [`verification/supervision.md`](verification/supervision.md#wedge-alarm-channels) for active evidence, and [`examples/wedge-alarm`](examples/wedge-alarm) for a copyable config.
 
-## Out-of-session watchdog (config/watchdog-resume)
+## Keeper and out-of-session watchdog (config/keeper, config/landing-loop, config/watchdog-resume)
 
-[`watchdog.md`](watchdog.md) owns the operator-managed `config/watchdog-resume` command contract and the watchdog's supported behavior.
+[`watchdog.md`](watchdog.md) owns the keeper, the OS-scheduled job every home runs by default, and the watchdog check it runs.
+It owns the `config/keeper` opt-out (`off` on the first line), `config/landing-loop` (`on` runs a landing step at each tick), and the operator-managed `config/watchdog-resume` command contract.
 
 ## Trace context propagation (config/trace-context / FM_TRACE_CONTEXT)
 
@@ -1063,7 +1064,7 @@ A reused snapshot's backlog contents and worker observations can therefore be as
 Heartbeat JSON reports `home_input_source` (`cached` or `fresh`) and `home_input_generated_epoch`, which is `null` when a fresh read supplies no epoch.
 The refresh stages its files in the private `state/.home-summary-stage/` directory, and its script header owns publication and the cleanup of files left by a killed refresh.
 
-On each polling iteration, the watcher starts the reconciler as a detached helper when the ledger is missing and every `FM_OPEN_LOOPS_INTERVAL` seconds thereafter (default 600), before the ordinary signal and maintenance phases, so a slow scan cannot stall the liveness beacon.
+The keeper ([`watchdog.md`](watchdog.md)) runs the reconciler at each tick, every `FM_KEEPER_INTERVAL_SECS` seconds (default 120), outside every session, so a dead, idle, or busy Main cannot stop the clock; a watcher poll never runs it and only surfaces the published ledger.
 The ledger wake normally follows the signal scan.
 After three consecutive signal wakes defer maintenance, the watcher resumes maintenance first; `state/.prelude-progress` preserves the next stage across early wakes, and the deferral debt clears only after ledger surfacing, reconciliation, reply, liveness, relaunch, stall, process-event, recovery, inactive-outcome, and all due checks have run.
 Before a non-signal wake exits, the watcher scans signals again and queues newly appended status events alongside that wake; it also scans between blocking checks and after the due-check batch.
@@ -1079,17 +1080,17 @@ Marker cleanup failure does not prevent that signal headline.
 [`pi-supervision-branch.md`](pi-supervision-branch.md#wake-dispatch) owns branch signal routing.
 For an early maintenance wake, progression is committed only after successful output and its delivery-marker callback, so failed delivery leaves that stage owed.
 [`tests/fm-watch-triage.test.sh`](../tests/fm-watch-triage.test.sh) contains the between-cycle and in-cycle signal, late-signal routing and output-failure, and bounded-maintenance-deferral regressions.
-The helper's `--heartbeat` mode atomically publishes the dated result to `state/open-loops.json`.
-A lock in the effective state directory serializes collection through publication across watcher restarts: contending heartbeats skip, while fresh CLI readers wait and then collect.
+The reconciler's `--heartbeat` mode atomically publishes the dated result to `state/open-loops.json`.
+A lock in the effective state directory serializes collection through publication across keeper ticks and CLI runs: contending heartbeats skip, while fresh CLI readers wait and then collect.
 When an overdue row's existing notification fields (`id`, `category`, `subject`, `owner`, `next_action`, `evidence`) or its published `current_identity` change, the watcher queues one durable `check` wake keyed `open-loop-ledger`; unchanged work and unrelated status appends queue no change wake.
 This includes a resolved status question reopened under the same key and text before the next publication, even when its clock is missing or unchanged and full task provenance is unavailable.
 The watcher uses the opaque token without reconstructing identity from mutable source or handling history; a legacy row with no token retains exactly the six-field comparison, while a present token that is not 24 lowercase hexadecimal characters makes that observation invalid and preserves existing cooldowns.
 Upgrading a legacy notification marker can produce one conservative change wake, after which an unchanged identified row settles.
 While overdue rows exist, the watcher independently queues the periodic waiting-list wake keyed `open-loop-ledger-resurface` every `FM_OPEN_LOOPS_RESURFACE` seconds (default 21600), counted from the first surfaced overdue row; only that wake restamps its `state/.open-loops-resurfaced` cooldown, so a change wake never resets or replaces the period.
 When a change and the periodic deadline coincide, both wakes queue in that cycle and the watcher exits with the periodic wake reason; otherwise it exits with the reason of the wake it queued.
-A ledger the helper stopped publishing for three intervals is its own `check: open-loop-ledger-stale` wake.
+A ledger the keeper stopped publishing for three of its intervals, read from the `state/.keeper-beat` stamp each tick writes, is its own `check: open-loop-ledger-stale` wake, which means the keeper is down.
 All three durable payloads use their canonical wake reasons, including the `check:` prefix.
-Both interval settings accept positive decimal seconds, including leading zeros; invalid values and all-zero spellings use their defaults.
+`FM_OPEN_LOOPS_RESURFACE` accepts positive decimal seconds, including leading zeros; invalid values and all-zero spellings use its default.
 Stale-wake cooldown covers one continuous publication outage: a successful atomic ledger publication or a watcher observing a valid fresh regular nonsymlink ledger clears stale suppression, without resetting the periodic waiting-list cooldown; fresh corrupt content does not rearm it.
 Notification cooldown markers are committed only after durable wake publication succeeds, so publication failures remain eligible for delivery after repair.
 Drain presents `OVERDUE` before other sections, with the id, owner, next action, evidence, and current age of every overdue row that still needs an action; only on a periodic resurface drain do rows that need no action follow in a `STANDING` block, and a drain whose only overdue rows need no action prints neither block and opens no handling episode.
@@ -5303,10 +5304,8 @@ FM_GUARD_CONTINUE_LINE='This is a supervision warning only; the guarded operatio
 FM_POLL=15              # seconds between watcher poll cycles; unset means config/watch-poll, else 30 in a secondmate home and 15 elsewhere (docs/configuration.md "Watcher poll interval by home role")
 FM_STATUS_CAP_BYTES=33554432   # size a status log may reach through the sanctioned writer and the size at which the watcher raises its over-cap wake (docs/configuration.md "Status log size bounds"); FM_STATUS_CAP_RESERVE_BYTES is described there
 FM_HOME_SUMMARY_INTERVAL=300   # seconds before a live watcher refreshes this home's state/home-summary.json even without a status signal; invalid or zero values use 300
-FM_OPEN_LOOPS_INTERVAL=600   # seconds between the watcher's detached open-work ledger refreshes; invalid or zero values use 600
 FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE=360   # maximum age in seconds of state/.home-input.json that the open-work heartbeat reuses (docs/configuration.md "Open-work ledger"); empty or non-integer values use 360
 FM_OPEN_LOOPS_RESURFACE=21600   # seconds between periodic open-loop-ledger-resurface waiting-list wakes while overdue rows exist; invalid or zero values use 21600
-FM_OPEN_LOOPS_BIN=   # test seam: the reconciler the watcher launches instead of bin/fm-open-loops.sh
 FM_REVIEW_AGENT_SELECT_BIN=   # test seam: the dry-run selector the watcher's heartbeat launches instead of bin/fm-review-agent-select.sh
 FM_IDLE_REAP_INTERVAL=900   # seconds between the watcher's detached finished-session sweeps (bin/fm-idle-session-reap.sh); 0 turns the sweep off without changing its deadline; an unscheduled home waits one full interval, and watcher handoffs retain the deadline; invalid values use 900
 # Fixed reap policy and safety gates are owned by bin/fm-idle-session-reap.sh's header, not configurable overrides.
@@ -5479,14 +5478,16 @@ FM_MAX_DEFER_SECS=300              # max buffered escalation age before retry pl
 FM_WEDGE_ALARM_CHANNEL=            # override config/wedge-alarm with one active-alert directive for the wedge alarm; off|auto|osascript|herdr|command:<cmd>; absent = auto (macOS -> an OS notification)
 FM_WEDGE_ALARM_EXEC=              # notifier seam: route every channel (osascript, herdr, command:) through this command as `<cmd> <channel> <summary> <title>`; "discard" fires nothing; unset in production; the daemon defaults it to "discard" when sourced so no test posts a real notification (docs/wedge-alarm.md)
 FM_WEDGE_ALARM_TIMEOUT_SECS=10    # maximum seconds for each osascript, herdr, override, or command: notifier before its watchdog terminates it and continues to the next channel; invalid or zero values use 10
-# out-of-session watchdog (bin/fm-watchdog-check.sh); docs/watchdog.md owns the contract
+# keeper and out-of-session watchdog (bin/fm-keeper.sh, bin/fm-watchdog-check.sh); docs/watchdog.md owns the contract
+FM_KEEPER_INTERVAL_SECS=120        # keeper tick interval baked into the job at install time (bin/fm-keeper-install.sh); minimum 30
+FM_KEEPER_STEP_SECS=600            # bound for each keeper tick step
+FM_KEEPER=1                        # 0 makes bin/fm-bootstrap.sh skip the keeper install (the test suite's switch); config/keeper is a home's opt-out
 FM_WATCHDOG_STALE_SECS=900         # ordinary beacon-age threshold; bound-rewake cap: docs/watchdog.md
 FM_WATCHDOG_VERIFY_SECS=90         # seconds the watchdog re-reads the verdict after a recovery
 FM_WATCHDOG_RETRY_SECS=240         # minimum seconds between recovery attempts
 FM_WATCHDOG_ALARM_AFTER=2          # unsuccessful attempts (failed recoveries or no-ops) before the alarm fires
 FM_WATCHDOG_ALARM_INTERVAL_SECS=3600   # minimum seconds between repeated alarms
 FM_WATCHDOG_STEP_SECS=60           # bound for each recovery step
-FM_WATCHDOG_INTERVAL_SECS=120      # agent run interval chosen at install time (bin/fm-watchdog-install.sh)
 FM_INJECT_FAIL_SLEEP=30            # seconds to back off when the supervisor pane is unavailable
 FM_INJECT_CONFIRM_RETRIES=3        # daemon Enter-retry attempts after typing a digest once
 FM_INJECT_CONFIRM_SLEEP=0.5        # seconds between daemon submit checks
