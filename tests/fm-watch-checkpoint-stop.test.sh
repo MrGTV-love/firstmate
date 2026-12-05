@@ -352,10 +352,13 @@ use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 BEGIN {
   *CORE::GLOBAL::kill = sub {
     my ($signal, @targets) = @_;
+    my $before = clock_gettime(CLOCK_MONOTONIC);
+    my $sent = CORE::kill($signal, @targets);
+    my $at = $signal eq "KILL" ? $before : clock_gettime(CLOCK_MONOTONIC);
     open my $log, ">>", "$ENV{FM_HOME}/signal-times" or die "signal-times: $!\n";
-    printf $log "%s %.6f\n", $signal, clock_gettime(CLOCK_MONOTONIC);
+    printf $log "%s %.6f\n", $signal, $at;
     close $log;
-    return CORE::kill($signal, @targets);
+    return $sent;
   };
 }
 1;
