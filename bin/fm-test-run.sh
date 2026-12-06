@@ -260,7 +260,11 @@
 # client, which bin/fm-skill-pick.mjs imports. The verify-task-lifecycle and
 # verify-wake-queue model files likewise select no suite; each SKILL.md follows
 # the skill rule.
-# tests/lib.sh, tests/fixtures.sh, tests/*-helpers.sh and tests/*-fixture.sh are
+# The base library (tests/lib.sh and the helpers it sources) and any file under
+# a directory it puts on PATH select every suite, since every suite that loads
+# the library reaches them without naming them. A removed path the guard
+# registry names selects the suites that read that registry.
+# tests/fixtures.sh, tests/*-helpers.sh and tests/*-fixture.sh are
 # shared files that map to the suites naming them; a fixture under
 # tests/fixtures/<dir>/ is mapped by that directory instead. The flat omp ANSI
 # captures select their exact composer consumer. Curated family arms above
@@ -1807,21 +1811,10 @@ test_source_edges() {
   }'
 }
 
-# tests_naming <needle>...: the tests/*.test.sh scripts that name a needle, in their own text or through a tests/*.sh
-# helper. Two rules follow helpers. Rule 1, by name: a tests/*-helpers.sh file whose text names a needle, comment lines
-# included, adds its own basename as a needle, repeated until no helper is added; every test that names any needle
-# is selected, so a test whose comment or source line names the helper is reached. Rule 2, by source edge: a sourced
-# file (a `.` or `source` line naming <name>.sh) for which tests/<name>.sh exists, whose code lines (comment lines are
-# not read) name a needle, selects every test that sources it, followed through helpers that source further helpers.
-# Neither rule follows the base library - tests/lib.sh and every helper it sources: every test loads it, so a
-# reference there would select the complete suite for any needle it names; a change to a base file itself is
-# selected by its own arm below.
-tests_naming() {  # <needle>...
-  local needle f h edges base_libs seen=' ' grown=1
-  local -a needles=() helpers=()
-  for needle in "$@"; do needles+=(-e "$needle"); done
-  edges=$(test_source_edges)
-  base_libs=$(printf '%s\n' "$edges" | awk -F'\t' '
+# base_libraries: reads test_source_edges on stdin and prints the base library: tests/lib.sh and every helper it
+# sources, followed through helpers that source further helpers.
+base_libraries() {
+  awk -F'\t' '
     $1 == "E" { from[++n] = $2; to[n] = $3 }
     END {
       base["tests/lib.sh"] = 1
@@ -1831,7 +1824,46 @@ tests_naming() {  # <needle>...
         for (i = 1; i <= n; i++) if (base[from[i]] && !base[to[i]]) { base[to[i]] = 1; changed = 1 }
       }
       for (f in base) if (base[f]) print f
-    }')
+    }'
+}
+
+# in_base_library_reach <path>: true when <path> is a base library file or lies under a $ROOT/ directory that a code
+# line of the base library puts on PATH. Every suite that loads the library runs that code, and a command on PATH
+# runs by name, so its readers need not name it.
+in_base_library_reach() {  # <path>
+  local -a libs=()
+  local lib entry
+  while IFS= read -r lib; do
+    [ "$lib" != "$1" ] || return 0
+    [ -f "$lib" ] && libs+=("$lib")
+  done < <(test_source_edges | base_libraries)
+  [ "${#libs[@]}" -gt 0 ] || return 1
+  while IFS= read -r entry; do
+    case "$1" in "$entry"/*) return 0 ;; esac
+  done < <(awk '/^[[:space:]]*#/ || !/PATH=/ { next }
+    { s = $0
+      while (match(s, /\$\{?ROOT\}?\/[A-Za-z0-9._\/-]+/)) {
+        m = substr(s, RSTART, RLENGTH); sub(/^[^\/]*\//, "", m); sub(/\/+$/, "", m)
+        print m; s = substr(s, RSTART + RLENGTH)
+      } }' "${libs[@]}" 2>/dev/null)
+  return 1
+}
+
+# tests_naming <needle>...: the tests/*.test.sh scripts that name a needle, in their own text or through a tests/*.sh
+# helper. Two rules follow helpers. Rule 1, by name: a tests/*-helpers.sh file whose text names a needle, comment lines
+# included, adds its own basename as a needle, repeated until no helper is added; every test that names any needle
+# is selected, so a test whose comment or source line names the helper is reached. Rule 2, by source edge: a sourced
+# file (a `.` or `source` line naming <name>.sh) for which tests/<name>.sh exists, whose code lines (comment lines are
+# not read) name a needle, selects every test that sources it, followed through helpers that source further helpers.
+# Neither rule follows the base library (base_libraries): every test loads it, so a reference there would select the
+# complete suite for any needle it names; a change to a base file itself, or to what it puts on PATH, selects every
+# suite (in_base_library_reach).
+tests_naming() {  # <needle>...
+  local needle f h edges base_libs seen=' ' grown=1
+  local -a needles=() helpers=()
+  for needle in "$@"; do needles+=(-e "$needle"); done
+  edges=$(test_source_edges)
+  base_libs=$(printf '%s\n' "$edges" | base_libraries)
   while [ "$grown" -eq 1 ]; do
     grown=0
     for h in tests/*-helpers.sh; do
@@ -2074,6 +2106,15 @@ families_for_manifest_paths() {
 families_for_changed_path() {
   local path=$1 fixture_ref skill_dir b
   local -a helper_needles=()
+  if in_base_library_reach "$path"; then
+    all_repo_tests | sed 's|^tests/|__script__:|'
+    return 0
+  fi
+  # The guard registry names files by path, and the suites that read the real
+  # registry check that each one resolves, so removing one fails them.
+  if [ ! -e "$path" ] && [ -f docs/guards/registry.json ] && grep -Fq "$path" docs/guards/registry.json; then
+    scripts_for_test_reference docs/guards/registry.json || true
+  fi
   case "$path" in
     *.md | *.mdx | *.rst | *.txt | docs/examples/*) doc_check_readers || true ;;
     *) [ -e "$path" ] || doc_check_readers || true ;;
@@ -2680,7 +2721,7 @@ families_for_changed_path() {
       scripts_for_test_reference git-lock-helpers.sh git-lock-helpers fm-teardown-helpers.sh \
         || printf '%s\n' "__unmapped__:$path"
       ;;
-    tests/lib.sh|tests/*-helpers.sh|tests/fixtures.sh|tests/*-fixture.sh)
+    tests/*-helpers.sh|tests/fixtures.sh|tests/*-fixture.sh)
       # Shared top-level test files, selected by the suites that name them.
       # Must stay below the tests/fixtures/*/* arm: a case glob's * spans /, so
       # tests/*-fixture.sh would otherwise swallow a nested

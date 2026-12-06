@@ -23,6 +23,7 @@ CONTRIBUTING=$(join CONTRIBUTING .md)
 VISION=$(join VISION .md)
 PROTOCOLS=$(join docs/supervision- protocols)
 ADAPTERS=$(join .agents/skills/harness- adapters)
+REGISTRY=$(join docs/guards/ registry.json)
 
 # Stand-in suites, by family: pure-contract-unit (brief, ask-user-authority,
 # arm-pretool-check, dod-lib, harness-adapter-references), pr-forge (pr-merge,
@@ -53,7 +54,17 @@ init_repo() {
     printf '#!/usr/bin/env bash\n' >"$REPO/tests/$script"
     chmod +x "$REPO/tests/$script"
   done
-  : >"$REPO/tests/lib.sh"
+  # The base library sources a helper and puts a fake-tool directory on PATH;
+  # one suite names each, so a name scan alone would select only that suite.
+  # shellcheck disable=SC2016  # the library's own unexpanded text
+  printf '. "$(dirname "${BASH_SOURCE[0]}")/base-helpers.sh"\nPATH="$ROOT/tests/assets/fake-bin:$PATH"\n' >"$REPO/tests/lib.sh"
+  : >"$REPO/tests/base-helpers.sh"
+  mkdir -p "$REPO/tests/assets/fake-bin" && : >"$REPO/tests/assets/fake-bin/df"
+  printf '# base-helpers.sh tests/assets/fake-bin/df\n' >>"$REPO/tests/fm-zz-selection-other.test.sh"
+  # A guard registry that names a file, read by one suite.
+  mkdir -p "$REPO/docs/guards" && printf '{"test": "tests/zz_guarded_test.py"}\n' >"$REPO/$REGISTRY"
+  : >"$REPO/tests/zz_guarded_test.py"
+  printf '# %s\n' "$REGISTRY" >>"$REPO/tests/fm-ask-user-authority.test.sh"
   : >"$REPO/tests/git-config-helpers.sh"
   : >"$REPO/tests/probe-helpers.sh"
   : >"$REPO/tests/fixtures/demo/capture.txt"
@@ -131,6 +142,19 @@ test_helper_and_fixture_select_only_their_readers() {
   pass "a shared helper, fixture or loaded config selects its readers, not their families, and the runner's own helper every suite"
 }
 
+test_base_library_reach_selects_every_suite() {
+  local all
+  all=$(cd "$REPO" && bin/fm-test-run.sh --list --all | LC_ALL=C sort)
+  changed_list tests/assets/fake-bin/df
+  expect_selection "a fake tool the base library puts on PATH" "$all"
+  changed_list tests/base-helpers.sh
+  expect_selection "a helper the base library sources" "$all"
+  rm "$REPO/tests/zz_guarded_test.py"
+  changed_list
+  expect_selection "a removed file the guard registry names" "tests/fm-ask-user-authority.test.sh"
+  pass "what the base library sources or puts on PATH selects every suite, and a removed registry file the registry's readers"
+}
+
 test_imported_library_selects_its_importers_readers() {
   changed_list .opencode/plugins/lib/probe-lib.js
   expect_selection "a plugin library" \
@@ -190,6 +214,7 @@ test_doc_check_helper_stem_and_running_suite_readers() {
 init_repo
 test_pr_554_files_select_only_the_tests_naming_them
 test_helper_and_fixture_select_only_their_readers
+test_base_library_reach_selects_every_suite
 test_imported_library_selects_its_importers_readers
 test_skill_and_protocol_paths_select_their_readers
 test_unmapped_path_makes_the_plan_full
