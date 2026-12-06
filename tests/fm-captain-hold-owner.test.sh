@@ -359,40 +359,6 @@ test_the_divergence_guard_stops_reporting_a_withdrawn_call() {
   pass "the divergence guard stops reporting a call once it is withdrawn"
 }
 
-test_the_decision_hold_shim_refuses_a_secondmate_hold_with_no_owner() {
-  local mate main out rc=0 show
-  mate=$(make_mate_home shim-mate)
-  tasks_in "$mate" add shim-origin "Shim origin" --kind scout --repo sample --start >/dev/null
-  write_origin_meta "$mate" shim-origin
-  out=$(run_shim "$mate" hold shim-origin pick --title "Pick one" --reason "captain pick pending" --repo sample 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "the shim filed a secondmate hold with no owner"
-  assert_contains "$out" "--owner is required in a secondmate home" "the shim refusal did not name the missing owner"
-  if tasks_in "$mate" show shim-origin-decision-pick >/dev/null 2>&1; then
-    fail "the refused shim hold still created a task"
-  fi
-
-  run_shim "$mate" hold shim-origin pick --title "Pick one" --reason "captain pick pending" --repo sample --owner captain >/dev/null \
-    || fail "the shim hold failed in a secondmate home"
-  show=$(tasks_in "$mate" show shim-origin-decision-pick --full)
-  assert_contains "$show" "hold_kind: captain" "the shim hold is not a captain call"
-  assert_contains "$show" "Decision owner: captain" "the shim did not keep the caller's captain owner"
-
-  # A call the main firstmate owns is never held, through the shim either.
-  if run_shim "$mate" hold shim-origin parent-pick --title "Parent pick" --reason "parent pick pending" --repo sample --owner parent >/dev/null 2>&1; then
-    fail "the shim held a call the main firstmate owns"
-  fi
-
-  # A main home is left alone: no owner line is added.
-  main=$(make_home shim-main)
-  tasks_in "$main" add shim-origin "Shim origin" --kind scout --repo sample --start >/dev/null
-  write_origin_meta "$main" shim-origin
-  run_shim "$main" hold shim-origin pick --title "Pick one" --reason "captain pick pending" --repo sample >/dev/null \
-    || fail "the shim hold failed in a main home"
-  assert_not_contains "$(tasks_in "$main" show shim-origin-decision-pick --full)" "Decision owner:" \
-    "the shim added an owner line in a main home"
-  pass "the decision-hold shim refuses an ownerless or parent-owned secondmate hold, keeps the captain owner, and leaves a main home alone"
-}
-
 # A hold filed before owners were recorded cannot prove the decision was the
 # parent's, so it stays the captain's: nothing releases it without a ruling,
 # including a genuine captain call the parent relayed with its request on record
@@ -734,7 +700,6 @@ test_withdraw_releases_a_moot_call_on_a_recorded_captain_ruling
 test_withdraw_never_releases_a_genuine_captain_call
 test_withdraw_releases_a_legacy_mate_hold_on_a_captain_ruling
 test_the_divergence_guard_stops_reporting_a_withdrawn_call
-test_the_decision_hold_shim_refuses_a_secondmate_hold_with_no_owner
 test_a_legacy_mate_hold_stays_the_captains_without_a_ruling
 test_recording_the_owner_keeps_a_freeze_in_force
 test_lifecycle_readers_and_the_gate_know_withdrawn_records
