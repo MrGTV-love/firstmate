@@ -78,7 +78,7 @@ The merge gate's properties are all safety:
 | `Drain` | `bin/fm-wake-drain.sh` presenting an open captain hold | target, not yet in code |
 | `MergeGate`, with `FirstFailing` and `Asks` | one merge gate for `bin/fm-pr-merge.sh` and `bin/fm-merge-local.sh`, its deny rows keyed on head, base tip and rule, and a caller that retries by key | target, not yet in code |
 | `ForgeApply` | the final re-read of head and base tip, the synchronous `gh pr merge --match-head-commit`, and the read-back of the forge's merged state | target, not yet in code |
-| `GradeHead` | `bin/fm-grade.sh` writing one verdict per head, with its contract pin and grader family | target, not yet in code |
+| `GradeHead` | `bin/fm-grade.sh` writing a head's verdict, again after an amend unpins it, with its contract pin and grader family | target, not yet in code |
 | `CIReport` | the required checks finishing green, on the head merged into the base tip or into a train branch | target, not yet in code |
 | `Push`, `BaseAdvance`, `Hold`, `Amend` | a new head, a new base tip from any merge or push, and `bin/fm-captain-hold.sh` filing or clearing a hold, or recording an amend answer that re-pins the contract, under the merge lock | target, not yet in code |
 
@@ -132,15 +132,16 @@ The lifecycle:
 
 The merge gate:
 
-- Bounds: two tasks, with any number of pushes and base advances, which is 51,681 distinct states once `MergeGate.cfg` folds each mirror pair of tasks into one (`SYMMETRY`, sound because every gate property is safety; without it, 103,041).
+- Bounds: two tasks, with any number of pushes and base advances, which is 54,946 distinct states once `MergeGate.cfg` folds each mirror pair of tasks into one (`SYMMETRY`, sound because every gate property is safety; without it, 109,561).
   Every fact is relative to the live head and tip, so neither needs a number or a bound.
 - Two specs, one module: each holds an empty placeholder for the other's variable, so neither grows the other's state space.
-  The placeholder still costs the lifecycle run some time: on a 12-core Linux VM it took 5 to 7 percent more wall time and 10 to 11 percent more CPU than without the gate.
-  The gate's environment over-approximates the lifecycle: holds are filed and cleared, an amend answer clears a hold and re-pins the contract on the same head, verdicts are written and heads pushed at any time, so the gate's safety properties hold for every order the lifecycle allows.
+  The placeholder still costs the lifecycle run some time: on a 12-core Linux VM it took a few percent more wall time and CPU than without the gate.
+  The gate's environment over-approximates the lifecycle: heads are pushed and base tips advance at any time, holds are filed and cleared, an amend answer clears a hold and re-pins the contract on the same head, a head's checks report once, and the grader may grade an unmerged head once and again whenever its verdict is unpinned, as after an amend.
+  So the gate's safety properties hold for every order of these events that the lifecycle allows.
 - Every actor is unfair; the gate's properties are safety, so none needs fairness.
 - Assumed, not checked: the final re-read and the forge's merge are one step.
   The window between them is the residual `28bb500b2` records; `--match-head-commit` closes it for the head, not the base tip.
-- Assumed: a head's check run and its verdict never change once written, and the contract changes only through a captain's amend answer (`Amend`), which needs an open hold and waits on the merge lock.
+- Assumed: a head's check run never changes; its verdict changes only when an amend unpins it and the grader grades that head again; and the contract changes only through a captain's amend answer (`Amend`), which needs an open hold and waits on the merge lock.
 - Left out: a red run (the same as a pending one to the gate), a reject verdict (a grader that never accepts), local-only fast-forward landing, and waivers.
 
 A pass covers this model at these bounds, not the shell scripts.
@@ -158,6 +159,7 @@ A config path is relative to this folder.
 Exit 0 means every property holds.
 On a violation, `check.sh` reruns TLC once per property, because TLC names a violated invariant but not a violated temporal property; it prints each violated property with TLC's path to it and exits 12 for a violated invariant or 13 for a violated temporal or action property.
 TLC reports an action property with its temporal status, so a `MergeSafe` violation exits 13 though `MergeSafe` is safety.
+TLC checks the `[]P` part of a `PROPERTY` as an invariant, so a property whose `[]P` part fails, as `firstmate-relay`'s does, exits 12.
 `--all` exits 0 only when both targets pass and every variant violates exactly its `Violates:` properties.
 On 2026-12-04, with TLC 2.19 and OpenJDK 27, the target run took about 6 seconds; on 2026-12-05, with single-worker reruns, `--all` took about two minutes.
 On 2026-12-06, with TLC 2.19 and OpenJDK 21 on a 12-core Linux VM at load average 3 to 5, the merge-gate target took about 1.3 seconds of wall time and 5.5 seconds of CPU.

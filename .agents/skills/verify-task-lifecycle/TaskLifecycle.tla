@@ -445,11 +445,12 @@ CIReport(t, b) ==
     /\ ~r.merged /\ r.ci = "none"
     /\ SetPR(t, [r EXCEPT !.ci = b])
 
-\* fm-grade.sh writes the head's one verdict; the writer may have graded
-\* against another contract or with the builder's family, so the gate checks.
+\* fm-grade.sh writes the head's verdict, again after an amend unpins it; the
+\* writer may have graded against another contract or with the builder's
+\* family, so the gate checks.
 GradeHead(t, v) ==
     LET r == pr[t] IN
-    /\ ~r.merged /\ ~r.vhead
+    /\ ~r.merged /\ (~r.vhead \/ r.verdict = "unpinned")
     /\ SetPR(t, [r EXCEPT !.verdict = v, !.vhead = TRUE])
 
 \* fm-captain-hold.sh files or clears a hold.  Hold records wait on the lock
@@ -468,8 +469,8 @@ OtherFamily(r) == r.verdict # "same-family"
 
 \* The captain answers a hold with amend: the hold clears and the contract
 \* is re-pinned on the same head, so an accept graded before it no longer
-\* matches the contract.  The answer is a hold record, so it waits on the
-\* lock.
+\* matches the contract, and the grader may grade that head again without a
+\* push.  The answer is a hold record, so it waits on the lock.
 Amend(t) ==
     LET r == pr[t] IN
     /\ ~r.merged /\ ~Locked(r) /\ r.hold
