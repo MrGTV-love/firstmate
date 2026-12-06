@@ -953,7 +953,13 @@ if len(args) >= 3 and args[0] == "pr" and args[1] == "view":
 if len(args) >= 2 and args[0] == "api" and "/compare/" in args[1]:
     print(json.dumps(data["compares"]["$pr_head"]))
     sys.exit(0)
-reply = {"repos/example/repo": {"default_branch": "main"}}.get("".join(args[1:2])) or ({"protected": False} if "/branches/" in "".join(args[1:2]) else [] if "/rules/branches/" in args[-1] else None)
+if args[:2] == ["api", "graphql"]:
+    view = data["prs"]["$url"]["view"]
+    print(json.dumps({"data": {"repository": {"pullRequest": dict(
+        {k: view[k] for k in ("state", "isDraft", "baseRefName", "headRefOid")}, baseRef={"target": {"oid": "$base_tip"}},
+        commits={"nodes": [{"commit": {"oid": view["headRefOid"], "statusCheckRollup": {"contexts": {"nodes": view["statusCheckRollup"]}}}}]})}}}))
+    sys.exit(0)
+reply ={"repos/example/repo": {"default_branch": "main"}}.get("".join(args[1:2])) or ({"protected": False} if "/branches/" in "".join(args[1:2]) else [] if "/rules/branches/" in args[-1] else None)
 if args[:1] == ["api"] and reply is not None:
     print(json.dumps(reply)); sys.exit(0)
 sys.exit(1)
