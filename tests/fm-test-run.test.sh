@@ -109,12 +109,9 @@ test_changed_file_selection_is_conservative() {
 init_changed_fixture_repo() {
   local repo=$1 script
   mkdir -p "$repo/bin" "$repo/tests"
-  # fm-test-run.sh feature-detects its optional siblings (fm-duration-lib.sh,
-  # fm-cpu-pass.*, fm-timeout-lib.sh), so the runner trees in this file name
-  # exactly the ones each case needs instead of using fm_test_copy_bin_closure.
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  # Explicit copies on purpose: fm-test-run.sh feature-detects optional siblings, so each case needs an exact subset.
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
-  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh"
   for script in \
     fm-brief.test.sh \
