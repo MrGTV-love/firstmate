@@ -77,7 +77,7 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("timeout-minutes
 # one-off number the policy removed.
 FAST_TIER_JOBS='pr-plan ci-gate test-coverage invariants tests-timing-aggregate'
 NORMAL_TIER_JOBS='lint lint-pr tests-pr-changed tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3 tests-portable-family-parallel tests-portable-serial cpu-pass-concurrency macos-stock-bash'
-HEAVY_TIER_JOBS='tests-herdr'
+HEAVY_TIER_JOBS='tests-herdr cancel-on-failure'
 
 # Print the one timeout every listed job shares; fail on any disagreement.
 tier_timeout() {  # <tier> <job>...
@@ -196,9 +196,10 @@ test_normal_tier_shares_one_budget() {
   pass "normal tier jobs share one $normal minute budget"
 }
 
-# Heavy tier: Herdr alone carries a job-level last-resort backstop above the
-# normal tier, while its family-run step owns a tighter tripwire so the
-# always() cleanup and timing upload still run after a hang.
+# Heavy tier: Herdr carries a job-level last-resort backstop above the normal
+# tier, while its family-run step owns a tighter tripwire so the always()
+# cleanup and timing upload still run after a hang. The PR cancel job shares the
+# backstop because it must outlive the slowest behavior job it watches.
 test_heavy_tier_keeps_a_step_tripwire_under_a_job_backstop() {
   local normal heavy step
   # shellcheck disable=SC2086
@@ -239,18 +240,14 @@ lane_lines = lanes.lines.map(&:strip)
   ["tests-portable-family-parallel", "portable-family-parallel"],
   ["tests-herdr", "real-herdr-gated"],
 ].each do |job_name, prefix|
-  strat = jobs.fetch(job_name).fetch("strategy")
-  raise "#{job_name} failures must not cancel other shards" unless strat.fetch("fail-fast") == false
-  m = strat.fetch("matrix")
+  m = jobs.fetch(job_name).fetch("strategy").fetch("matrix")
   raise "unexpected #{job_name} dimensions" unless m.keys == ["shard"]
   shards = m.fetch("shard")
   actual = lane_lines.select { |l| l.match?(/\A#{Regexp.escape(prefix)}-\d+of\d+\z/) }
   expected = shards.map { |s| "#{prefix}-#{s}of#{shards.length}" }
   raise "CI matrix and runner disagree for #{job_name}: #{actual} vs #{expected}" unless actual.sort == expected.sort
 end
-lint = jobs.fetch("lint").fetch("strategy")
-raise "lint failures must not cancel another partition" unless lint.fetch("fail-fast") == false
-matrix = lint.fetch("matrix")
+matrix = jobs.fetch("lint").fetch("strategy").fetch("matrix")
 raise "unexpected lint dimensions" unless matrix.keys == ["partition"]
 parts = matrix.fetch("partition")
 roots = parts.flat_map do |p|
@@ -422,11 +419,15 @@ lint_uploads = jobs.fetch("lint").fetch("steps").select do |s|
     s.fetch("with", {}).fetch("name", "").start_with?("fm-tested-tree-")
 end
 raise "lint must not duplicate the fm-tested-tree upload now owned by pr-plan" unless lint_uploads.empty?
-raise "ci-gate must need every other job" unless Array(gate["needs"]).sort == (jobs.keys - ["ci-gate"]).sort
+# The PR cancel job only stops a run that is already red; the gate must neither
+# wait for it nor turn red from it.
+raise "ci-gate must need every other job except the PR cancel job" \
+  unless Array(gate["needs"]).sort == (jobs.keys - %w[ci-gate cancel-on-failure]).sort
 gate_steps = gate.fetch("steps").select { |s| s.key?("run") }
 raise "ci-gate must have one run step" unless gate_steps.length == 1
 gate_step = gate_steps.first
 
+repository = "MrGTV-love/firstmate"
 evaluate = lambda do |job_name, results, ctx|
   job = jobs.fetch(job_name)
   needs = Array(job["needs"])
@@ -442,9 +443,12 @@ evaluate = lambda do |job_name, results, ctx|
     else needs.all? { |n| results.fetch(n) == "success" }.to_s
     end
   end
-  resolved = resolved.gsub(/github\.event_name|needs\.[\w-]+\.(?:result|outputs\.\w+)/) do |ref|
-    if ref == "github.event_name"
-      JSON.generate(ctx.fetch(:event))
+  resolved = resolved.gsub(/github\.event_name|github\.repository|github\.event\.pull_request\.head\.repo\.full_name|needs\.[\w-]+\.(?:result|outputs\.\w+)/) do |ref|
+    case ref
+    when "github.event_name" then JSON.generate(ctx.fetch(:event))
+    when "github.repository" then JSON.generate(repository)
+    when "github.event.pull_request.head.repo.full_name"
+      JSON.generate(ctx.fetch(:event) == "pull_request" ? ctx.fetch(:head_repo, repository) : "")
     else
       _, need, kind, key = ref.split(".", 4)
       raise "#{job_name} reads #{need}, which it does not need" unless needs.include?(need)
@@ -483,21 +487,39 @@ full = %w[lint cpu-pass-concurrency tests-portable-parallel-1 tests-portable-par
           tests-timing-aggregate]
 always = %w[test-coverage invariants ci-gate]
 fast = %w[pr-plan lint-pr tests-pr-changed]
+watch = %w[cancel-on-failure]
 plan = lambda do |run_full, herdr = "false", macos = "false"|
   {"pr-plan" => {"run_full" => run_full, "run_herdr" => herdr, "run_macos" => macos}}
 end
 cases = {
   "push to main" => [{event: "push", outputs: {}}, always + full, true],
   "workflow_dispatch" => [{event: "workflow_dispatch", outputs: {}}, always + full, true],
-  "ordinary PR" => [{event: "pull_request", outputs: plan.call("false")}, always + fast, true],
-  "PR touching Herdr" => [{event: "pull_request", outputs: plan.call("false", "true")}, always + fast + ["tests-herdr"], true],
-  "PR touching shell" => [{event: "pull_request", outputs: plan.call("false", "false", "true")}, always + fast + ["macos-stock-bash"], true],
-  "escalated PR" => [{event: "pull_request", outputs: plan.call("true")}, always + ["pr-plan"] + full, true],
+  "ordinary PR" => [{event: "pull_request", outputs: plan.call("false")}, always + fast + watch, true],
+  "ordinary fork PR" =>
+    [{event: "pull_request", head_repo: "outsider/firstmate", outputs: plan.call("false")}, always + fast, true],
+  "escalated fork PR" =>
+    [{event: "pull_request", head_repo: "outsider/firstmate", outputs: plan.call("true")}, always + ["pr-plan"] + full, true],
+  "PR touching Herdr" => [{event: "pull_request", outputs: plan.call("false", "true")}, always + fast + watch + ["tests-herdr"], true],
+  "PR touching shell" => [{event: "pull_request", outputs: plan.call("false", "false", "true")}, always + fast + watch + ["macos-stock-bash"], true],
+  "escalated PR" => [{event: "pull_request", outputs: plan.call("true")}, always + ["pr-plan"] + full + watch, true],
   "PR whose plan failed" => [{event: "pull_request", outputs: {}, results: {"pr-plan" => "failure"}}, always + ["pr-plan"], false],
   "ordinary PR with failed changed tests" =>
-    [{event: "pull_request", outputs: plan.call("false"), results: {"tests-pr-changed" => "failure"}}, always + fast, false],
+    [{event: "pull_request", outputs: plan.call("false"), results: {"tests-pr-changed" => "failure"}}, always + fast + watch, false],
   "escalated PR with a cancelled serial shard" =>
-    [{event: "pull_request", outputs: plan.call("true"), results: {"tests-portable-serial" => "cancelled"}}, always + ["pr-plan"] + full, false],
+    [{event: "pull_request", outputs: plan.call("true"), results: {"tests-portable-serial" => "cancelled"}}, always + ["pr-plan"] + full + watch, false],
+  # A cancelled run never reports green, even when every lane the gate checks
+  # by name has already passed and only conditional lanes were cut short.
+  "PR touching Herdr and shell, cancelled after its changed lanes passed" =>
+    [{event: "pull_request", outputs: plan.call("false", "true", "true"),
+      results: {"tests-herdr" => "cancelled", "macos-stock-bash" => "cancelled", "cancel-on-failure" => "cancelled"}},
+     always + fast + watch + %w[tests-herdr macos-stock-bash], false],
+  # The state the PR cancel job leaves: the first failure, every behavior lane
+  # it cut short cancelled, the timing aggregate skipped, the cheap checks passed.
+  "escalated PR stopped by the cancel job after a serial failure" =>
+    [{event: "pull_request", outputs: plan.call("true"),
+      results: (full - %w[lint]).to_h { |job| [job, "cancelled"] }.merge(
+        "tests-portable-serial" => "failure", "tests-timing-aggregate" => "skipped", "cancel-on-failure" => "cancelled")},
+     always + ["pr-plan"] + full + watch, false],
   "push with no lint result" => [{event: "push", outputs: {}, results: {"lint" => "skipped"}}, always + full, false],
   "push with a skipped serial lane" => [{event: "push", outputs: {}, results: {"tests-portable-serial" => "skipped"}}, always + full, false],
   "push with a skipped coverage guard" => [{event: "push", outputs: {}, results: {"test-coverage" => "skipped"}}, always + full, false],
@@ -506,7 +528,7 @@ full.grep(/\Atests-portable-parallel-/).product(%w[failure cancelled skipped mis
   cases["push with #{job} #{outcome}"] =
     [{event: "push", outputs: {}, results: {job => outcome}}, always + full, false]
   cases["escalated PR with #{job} #{outcome}"] =
-    [{event: "pull_request", outputs: plan.call("true"), results: {job => outcome}}, always + ["pr-plan"] + full, false]
+    [{event: "pull_request", outputs: plan.call("true"), results: {job => outcome}}, always + ["pr-plan"] + full + watch, false]
 end
 cases.each do |label, (ctx, expected_ran, gate_passes)|
   results = simulate.call(ctx)
@@ -517,6 +539,142 @@ cases.each do |label, (ctx, expected_ran, gate_passes)|
 end
 RUBY
   pass "job predicates select the fast PR gate or the full suite per event, and CI gate passes only when the chosen scope passed"
+}
+
+# A pull request run stops spending runners once it is red, without ever cutting
+# short the planner or a cheap check, and main pushes keep every result.
+# The real cancel step runs against a fake gh that serves API-shaped job pages
+# through the step's own --jq filter and records every call it receives.
+test_pr_run_cancels_on_first_required_failure() {
+  ruby -ryaml -rjson -ropen3 -rtmpdir - "$CI_WORKFLOW" <<'RUBY' || fail "PR cancel-on-first-failure contract"
+doc = YAML.load_file(ARGV[0])
+jobs = doc.fetch("jobs")
+cancel = jobs.fetch("cancel-on-failure")
+
+# Only the cancel job may hold actions: write.
+raise "workflow permissions must stay read-only, got #{doc["permissions"].inspect}" unless doc.fetch("permissions") == {"contents" => "read"}
+raise "the cancel job must hold exactly actions: write, got #{cancel["permissions"].inspect}" \
+  unless cancel["permissions"] == {"actions" => "write"}
+writers = jobs.select { |name, job| name != "cancel-on-failure" && job["permissions"].to_s.include?("write") }.keys
+raise "only the cancel job may hold a write token, also: #{writers.inspect}" unless writers.empty?
+
+# The cancel job can start only after the planner and every cheap check have
+# reported, and it waits for no behavior job it is meant to cancel.
+waits_for = lambda { |job| Array(jobs.fetch(job)["needs"]).flat_map { |n| [n] + waits_for.call(n) }.uniq }
+cheap = %w[pr-plan lint lint-pr test-coverage invariants]
+early = cheap - waits_for.call("cancel-on-failure")
+raise "a behavior failure could cancel #{early.inspect}: the cancel job can start before they report" unless early.empty?
+behavior = Array(jobs.fetch("ci-gate")["needs"]) - cheap - %w[tests-timing-aggregate]
+blocked = behavior & waits_for.call("cancel-on-failure")
+raise "the cancel job waits for #{blocked.inspect}, so it can never cancel them" unless blocked.empty?
+
+# Behavior matrices stop their other shards on a pull request's first failure;
+# main pushes keep every shard, and lint never cancels another partition.
+fail_fast = lambda do |job, event|
+  value = jobs.fetch(job).fetch("strategy").fetch("fail-fast", true)
+  next value if value == true || value == false
+  expr = value.to_s.strip
+  raise "#{job} fail-fast is not one expression: #{value.inspect}" unless expr.start_with?("${{") && expr.end_with?("}}")
+  expr = expr[3..-3].gsub("github.event_name", JSON.generate(event))
+  raise "#{job} fail-fast has an unmodeled token: #{value.inspect}" unless expr.gsub(/"[^"]*"|'[^']*'|==|!=|\s/, "").empty?
+  eval(expr) # The fixture resolves a workflow expression, not shell source.
+end
+%w[tests-portable-serial tests-portable-family-parallel tests-herdr].each do |job|
+  %w[push workflow_dispatch].each do |event|
+    raise "#{job} must report every shard on #{event}" unless fail_fast.call(job, event) == false
+  end
+  raise "#{job} must stop its other shards on a pull request's first failure" unless fail_fast.call(job, "pull_request") == true
+end
+%w[push workflow_dispatch pull_request].each do |event|
+  raise "a lint failure must never cancel another partition (#{event})" unless fail_fast.call("lint", event) == false
+end
+
+steps = cancel.fetch("steps")
+raise "the cancel job must be one run step that checks out nothing" unless steps.length == 1 && steps.first.key?("run")
+step = steps.first
+%w[POLL_SECONDS DEADLINE_SECONDS].each { |k| raise "cancel step lost its #{k} setting" unless step.fetch("env").key?(k) }
+
+gate_name = jobs.fetch("ci-gate").fetch("name")
+self_name = cancel.fetch("name")
+aggregate_name = jobs.fetch("tests-timing-aggregate").fetch("name")
+job = lambda { |name, status, conclusion = nil| {"name" => name, "status" => status, "conclusion" => conclusion} }
+done = lambda { |name, conclusion = "success"| job.call(name, "completed", conclusion) }
+cheap_done = ["Plan PR gate", "Lint 1", "Lint 2", "Lint 3", "Test coverage guard", "Repo invariants"].map { |n| done.call(n) } +
+             [done.call("Lint (PR changed)", "skipped"), done.call("Behavior tests (PR changed)", "skipped")]
+watching = job.call(self_name, "in_progress")
+serial_failed = cheap_done + [watching, done.call("Behavior portable serial 3", "failure"),
+                              job.call("Behavior portable serial 1", "in_progress"),
+                              job.call("Behavior portable family-parallel 2", "queued")]
+all_running = cheap_done + [watching, job.call("Behavior portable serial 3", "in_progress"),
+                            job.call("Behavior portable serial 1", "in_progress")]
+cancel_call = "api -X POST repos/MrGTV-love/firstmate/actions/runs/4242/cancel"
+
+# label => [job pages served in order (nil = a failed read), env overrides, cancel exit status,
+#           expected cancel calls, expected job-list reads]
+cases = {
+  "a failed serial shard while other shards run" => [[serial_failed], {}, 0, 1, 1],
+  "a timed-out shard while other shards run" =>
+    [[cheap_done + [watching, done.call("Behavior tests (Herdr 2)", "timed_out"), job.call("Behavior tests (Herdr 1)", "in_progress")]], {}, 0, 1, 1],
+  "shards still running, then one fails" => [[all_running, serial_failed], {}, 0, 1, 2],
+  "a failed job-list read, then a failure" => [[nil, serial_failed], {}, 0, 1, 2],
+  "a refused cancel leaves the job green" => [[serial_failed], {}, 1, 1, 1],
+  "every job finished green" =>
+    [[cheap_done + [watching, done.call("Behavior portable serial 3"), job.call(aggregate_name, "in_progress")]], {}, 0, 0, 1],
+  "a failure with only the gate left" =>
+    [[cheap_done + [watching, done.call("Behavior portable serial 3", "failure"), job.call(gate_name, "queued")]], {}, 0, 0, 1],
+  "jobs still running at the deadline" => [[all_running], {"DEADLINE_SECONDS" => "0"}, 0, 0, 1],
+}
+
+fake_gh = <<~'SH'
+  #!/usr/bin/env bash
+  set -u
+  dir=$FAKE_GH_DIR
+  printf '%s\n' "$*" >>"$dir/calls"
+  method=GET filter=
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -X) method=$2; shift 2 ;;
+      --jq) filter=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  [ "$method" = GET ] || exit "$(cat "$dir/cancel-status")"
+  read=$(($(cat "$dir/reads") + 1))
+  echo "$read" >"$dir/reads"
+  page=$dir/page.$read
+  [ -e "$page" ] || page=$(ls "$dir"/page.* | sort -t. -k2 -n | tail -1)
+  [ -s "$page" ] || exit 1
+  jq -r "$filter" "$page"
+SH
+
+cases.each do |label, (pages, overrides, cancel_status, want_cancels, want_reads)|
+  Dir.mktmpdir("fm-cancel-on-failure") do |dir|
+    File.write(File.join(dir, "gh"), fake_gh)
+    File.chmod(0o755, File.join(dir, "gh"))
+    File.write(File.join(dir, "reads"), "0")
+    File.write(File.join(dir, "calls"), "")
+    File.write(File.join(dir, "cancel-status"), cancel_status.to_s)
+    pages.each_with_index do |page, i|
+      File.write(File.join(dir, "page.#{i + 1}"), page ? JSON.generate("total_count" => page.length, "jobs" => page) : "")
+    end
+    env = step.fetch("env").transform_values(&:to_s).merge(
+      "GH_TOKEN" => "fixture", "POLL_SECONDS" => "0", "FAKE_GH_DIR" => dir, "PATH" => "#{dir}:#{ENV.fetch("PATH")}",
+      "GITHUB_REPOSITORY" => "MrGTV-love/firstmate", "GITHUB_RUN_ID" => "4242", "GITHUB_RUN_ATTEMPT" => "2"
+    ).merge(overrides)
+    out, status = Open3.capture2e(env, "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step.fetch("run"))
+    calls = File.read(File.join(dir, "calls")).lines.map(&:strip)
+    reads = calls.reject { |c| c.include?("-X POST") }
+    cancels = calls.select { |c| c.include?("-X POST") }
+    raise "#{label}: the cancel step failed (#{status.exitstatus}), so the job would show red:\n#{out}" unless status.success?
+    raise "#{label}: read the jobs of another run or attempt: #{reads.inspect}" \
+      unless reads.all? { |c| c.include?("repos/MrGTV-love/firstmate/actions/runs/4242/attempts/2/jobs") }
+    raise "#{label}: expected #{want_cancels} cancel call(s) for this run, got #{cancels.inspect}\n#{out}" \
+      unless cancels.length == want_cancels && cancels.all? { |c| c == cancel_call }
+    raise "#{label}: expected #{want_reads} job-list read(s), got #{reads.length}\n#{out}" unless reads.length == want_reads
+  end
+end
+RUBY
+  pass "a same-repository PR run cancels on its first failure after the cheap checks report, and main keeps every result"
 }
 
 # Run the real pr-plan scope step on fixture merge commits of a copy of this
@@ -711,7 +869,7 @@ full_linux = %w[
   lint tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3
   tests-portable-family-parallel tests-portable-serial tests-herdr
 ]
-pinned_ubuntu = %w[pr-plan test-coverage invariants cpu-pass-concurrency tests-timing-aggregate ci-gate]
+pinned_ubuntu = %w[pr-plan test-coverage invariants cpu-pass-concurrency tests-timing-aggregate cancel-on-failure ci-gate]
 expected_all = (pr_fast_linux + full_linux + pinned_ubuntu + ["macos-stock-bash"]).sort
 raise "unaccounted jobs in runs-on check: #{(jobs.keys.sort - expected_all).inspect}" unless jobs.keys.sort == expected_all
 
@@ -806,6 +964,7 @@ RUBY
 test_pull_request_uploads_actual_tested_tree
 test_ci_matrices_match_executable_partitions
 test_pr_scope_job_predicates_and_ci_gate
+test_pr_run_cancels_on_first_required_failure
 test_pr_plan_scope_on_fixture_merges
 test_family_parallel_shards_are_family_pure
 test_lint_changed_base_overrides_ci_full_inventory

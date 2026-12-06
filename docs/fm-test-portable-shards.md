@@ -544,7 +544,13 @@ The runner's `--list-lanes` and the jobs and matrices in [`.github/workflows/ci.
 Ordinary PRs use the fast changed-file gate, plus conditional Herdr and macOS jobs when relevant paths change.
 `pr-plan` escalates a PR to the full suite on the `full-ci` label, a core CI or runner file edit, a changed path no changed-test mapping covers, more than sixty selected portable tests, or a modeled `tests-pr-changed` wall clock (`bin/fm-test-run.sh --modeled-lane-ms`) above 2100000 ms, which keeps 25 minutes of headroom under the 60-minute cap.
 That model packs the proven-isolated phase and each concurrent-safe family phase longest-first into `portable_parallel_effective_jobs` bins, as the automatic `--changed` scheduler runs them one phase after another, and adds the serial weight of every script that cannot run concurrently.
-On every run, `ci-gate` reads the results of all other jobs and is the single required CI context.
+On every run, `ci-gate` reads the results of every other job except the PR cancel job and is the single required CI context.
+On a same-repository pull request, the `cancel-on-failure` job starts once the planner, lint, coverage, and invariant jobs have reported, then cancels the rest of the run at the first failed job.
+GitHub cancels only whole runs, so waiting for those cheap checks is what keeps a behavior failure from cutting them short.
+The serial, family-parallel, and Herdr matrices also fail fast on pull requests, which stops a failed shard's siblings without a token.
+Main pushes keep every result, so a broken trunk shows every failure at once.
+Fork pull requests keep every result except that in-matrix fail-fast, because their read-only token cannot cancel a run.
+A pull request with two independent behavior failures therefore shows only the first per run.
 Compare complete before/after runs, preserve cancelled and partial-run evidence, and measure a representative normal-run sample before claiming a P95 improvement.
 The workflow retains per-PR supersession and coalesces main pushes into one group per branch, so a burst of merges queues one pending run for the newest commit and never cancels the running one.
 The compliance workflow keeps its own event semantics.
@@ -566,7 +572,7 @@ The bounds sit at true extremes, far above healthy duration, so a loaded runner 
 |---|---|---|---|
 | Fast | PR gate planner, CI gate, coverage guard, repo invariants, timing aggregate | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
 | Normal | lint partitions, PR changed lint, PR changed behavior tests, portable parallel shards, portable family-parallel shards, portable serial shards, CPU pass concurrency proofs, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
-| Heavy | Herdr | family-run step 60 minutes under a 120-minute job-level last-resort backstop | Across the last 30 completed `ci.yml` runs (run numbers 425 to 454), the 29 successful family-run steps took 13m51s to 17m12s. Three times the longest is 51m36s, so the step is capped at 60 minutes, an extreme hang tripwire a loaded runner does not reach. It fails a wedged suite while the `always()` cleanup and timing upload still run, and the job cap only catches a hang outside that step. |
+| Heavy | Herdr, PR cancel job | family-run step 60 minutes under a 120-minute job-level last-resort backstop | Across the last 30 completed `ci.yml` runs (run numbers 425 to 454), the 29 successful family-run steps took 13m51s to 17m12s. Three times the longest is 51m36s, so the step is capped at 60 minutes, an extreme hang tripwire a loaded runner does not reach. It fails a wedged suite while the `always()` cleanup and timing upload still run, and the job cap only catches a hang outside that step. The PR cancel job shares the backstop because it waits on the slowest behavior job, and it stops watching at its own 110-minute deadline so it never times out red. |
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) holds the executable values and names each job's tier beside its `timeout-minutes`.
 
