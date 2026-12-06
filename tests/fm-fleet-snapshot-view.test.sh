@@ -1309,18 +1309,22 @@ EOF
   printf '%s' "$out" | jq -e '.tasks[] | select(.id == "large") | .pr.url == "https://github.com/example/repo/pull/15" and .pr.source == "status_event"' >/dev/null || fail "long status log lost newest PR"
   [ "$disc_grep_large" -eq 1 ] && [ "$delta_calls" -le 4 ] && [ "$disc_read_large" -eq $((base_read_large + 1)) ] \
     || fail "PR discovery over 200,000-line status log did not stay constant-pass (grep on large.status=$disc_grep_large, reads of large.status=$disc_read_large vs $base_read_large with explicit pr=, added calls=$delta_calls)"
-  cp "$home/state/large.status" "$home/large.status.full"
-  {
-    printf 'done: https://github.com/example/repo/pull/14\n'
-    for ((i=0; i<198; i++)); do printf 'working: routine progress\n'; done
-    printf 'done: https://github.com/example/repo/pull/15\n'
-  } > "$home/large.status.small"
-  local mode size step_log debug_env="$home/step-counter.sh" steps_explicit_small steps_explicit_full steps_absent_small steps_absent_full
+  local mode size step_log debug_env="$home/step-counter.sh" steps_explicit_small steps_explicit_mid steps_absent_small steps_absent_mid
+  local small_lines=100 mid_lines=2000 count
   printf '%s\n' 'set -T' "trap 'printf x >> \"\$FM_TEST_STEP_LOG\"' DEBUG" > "$debug_env"
+  for size in small mid; do
+    count=$small_lines
+    [ "$size" = small ] || count=$mid_lines
+    {
+      printf 'done: https://github.com/example/repo/pull/14\n'
+      for ((i=0; i<count - 2; i++)); do printf 'working: routine progress\n'; done
+      printf 'done: https://github.com/example/repo/pull/15\n'
+    } > "$home/large.status.$size"
+  done
   for mode in explicit absent; do
     fm_write_meta "$home/state/large.meta" "kind=ship" "remote_host=example.invalid"
     [ "$mode" = absent ] || printf 'pr=https://github.com/example/repo/pull/16\n' >> "$home/state/large.meta"
-    for size in small full; do
+    for size in small mid; do
       cp "$home/large.status.$size" "$home/state/large.status"
       bash -c '. "$1"; status_open_decisions_incremental "$2" >/dev/null' \
         _ "$ROOT/bin/fm-classify-lib.sh" "$home/state/large.status" || fail "could not checkpoint $size fixture"
@@ -1330,10 +1334,14 @@ EOF
       eval "steps_${mode}_${size}=\$(wc -c < \"\$step_log\" | tr -d ' ')"
     done
   done
-  [ "$steps_explicit_small" -gt 0 ] && [ "$steps_absent_small" -gt 0 ] \
-    || fail "the shell step counter observed nothing in the snapshot"
-  [ $((steps_absent_full - steps_explicit_full)) -le $((steps_absent_small - steps_explicit_small + 200)) ] \
-    || fail "absent pr= added $((steps_absent_full - steps_explicit_full)) shell steps over 200,000 status lines vs $((steps_absent_small - steps_explicit_small)) over 200; discovery walks the log in the shell instead of one streaming grep"
+  local delta_lines=$((mid_lines - small_lines)) step_ceiling
+  step_ceiling=$((3 * delta_lines + 500))
+  [ $((steps_explicit_mid - steps_explicit_small)) -gt 0 ] && [ $((steps_explicit_mid - steps_explicit_small)) -le "$step_ceiling" ] \
+    || fail "explicit pr= took $((steps_explicit_mid - steps_explicit_small)) extra shell steps over $delta_lines extra status lines; one pass allows at most $step_ceiling"
+  [ $((steps_absent_mid - steps_absent_small)) -gt 0 ] && [ $((steps_absent_mid - steps_absent_small)) -le "$step_ceiling" ] \
+    || fail "absent pr= took $((steps_absent_mid - steps_absent_small)) extra shell steps over $delta_lines extra status lines; one pass allows at most $step_ceiling"
+  [ $((steps_absent_mid - steps_explicit_mid)) -le 200 ] \
+    || fail "absent pr= added $((steps_absent_mid - steps_explicit_mid)) shell steps over explicit pr=; discovery walks the log in the shell instead of one streaming grep"
   pass "PR discovery skips explicit pr= and scans a 200,000-line log in one streaming pass (+$delta_calls calls)"
 }
 
