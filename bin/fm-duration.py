@@ -849,6 +849,7 @@ class SinkPump:
         self.in_q = collections.deque()
         self.relay_pending_bytes = 0
         self.total_pending_bytes = 0
+        self.relay_partial = False
         self.live_cap = 65536
         self.closing = False
         self.feeder_done = False
@@ -1058,6 +1059,7 @@ class SinkPump:
             if self.feeder_done:
                 return
             self.in_q.append((True, raw_chunk))
+            self.relay_partial = not raw_chunk.endswith(b'\n')
             self.relay_pending_bytes += len(raw_chunk)
             self.total_pending_bytes += len(raw_chunk)
             self.cond.notify_all()
@@ -1077,6 +1079,9 @@ class SinkPump:
         with self.lock:
             if self.error is not None or self.feeder_done:
                 return
+            if self.relay_partial:
+                raw_bytes = b'\n' + raw_bytes
+                self.relay_partial = False
             self.in_q.append((False, raw_bytes))
             self.total_pending_bytes += len(raw_bytes)
             self.cond.notify_all()
@@ -4911,6 +4916,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     sink_streams_by_fd[s_fd].append(child_stream)
 
         output_bytes = 0
+        stderr_partial = False
         bytes_seen = 0
         last_progress_snap = started
         active_sink_writes = 0
@@ -4969,9 +4975,11 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             pump.enqueue_relay(bytes(chunk), allow_raise_sink_error)
 
         def relay(stream, sink, size):
-            nonlocal output_bytes
+            nonlocal output_bytes, stderr_partial
             chunk = os.read(stream.fileno(), size)
             if chunk:
+                if stream is child.stderr:
+                    stderr_partial = not chunk.endswith(b"\n")
                 if max_silent > 0:
                     write_relay_sink(sink, chunk)
                 else:
@@ -5429,6 +5437,10 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             if runnable or cpu_progress or output_bytes > previous_bytes:
                 last_progress = now
                 if now >= next_progress_report and inactivity is None:
+                    # A progress record must remain readable when child stderr has no final newline.
+                    if stderr_partial:
+                        sys.stderr.write("\n")
+                        stderr_partial = False
                     scalar('progress', f'{key} elapsed={elapsed:.1f}s output_bytes={output_bytes} tree_cpu={cpu:.2f}s', sys.stderr)
                     next_progress_report = now + PROGRESS_REPORT_AFTER
                 previous_cpu, previous_bytes = max(previous_cpu, cpu), output_bytes
