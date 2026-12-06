@@ -12,7 +12,8 @@ The record is one commit status on the pull request head:
   target_url   https://github.com/<repo>/actions/runs/<run id>
 
 record runs last in CI's `CI gate` job, in a checkout of the run's merge commit
-holding its first parent. It posts the record only when the event is a
+holding its first parent. CI runs the first parent's (main's) copy of this file,
+piped from git, so a pull request's edits to it cannot change the rule. It posts the record only when the event is a
 pull_request from <repo> itself, the gate step succeeded, the planner chose the
 full route, and ci.yml is the same blob as in the first parent (main). A fork
 can change the workflow that judges it, and a changed ci.yml has not run its

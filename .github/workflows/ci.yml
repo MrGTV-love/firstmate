@@ -989,6 +989,7 @@ jobs:
       # This if: only skips the checkout where the helper would refuse anyway.
       - name: Check out the tested merge commit
         id: tested-tree-checkout
+        continue-on-error: true
         if: >-
           github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
@@ -1009,7 +1010,7 @@ jobs:
           GATE: ${{ steps.gate.outcome }}
           RUN_FULL: ${{ needs.pr-plan.outputs.run_full }}
         run: >-
-          python3 bin/fm-ci-tested-tree.py record --repo "$GITHUB_REPOSITORY"
+          git show HEAD^1:bin/fm-ci-tested-tree.py | python3 -I - record --repo "$GITHUB_REPOSITORY"
           --event "$GITHUB_EVENT_NAME" --head-repo "$HEAD_REPO" --head-sha "$HEAD_SHA"
           --run-id "$GITHUB_RUN_ID" --gate "$GATE" --run-full "$RUN_FULL"
 

@@ -514,8 +514,57 @@ cases.each do |label, (ctx, expected_ran, gate_passes)|
   raise "#{label}: ran #{ran.sort.inspect}, expected #{expected_ran.sort.inspect}" unless ran.sort == expected_ran.sort
   raise "#{label}: CI gate #{gate_passes ? "refused" : "accepted"} #{results.inspect}" unless run_gate.call(results, ctx) == gate_passes
 end
+
+job_result = lambda do |outcomes|
+  gate.fetch("steps").any? { |st| outcomes.fetch(st) == "failure" && st["continue-on-error"] != true } ? "failure" : "success"
+end
+later = gate.fetch("steps").drop(gate.fetch("steps").index(gate_step) + 1)
+raise "ci-gate needs a step after the gate step to model" if later.empty?
+passing_gate = {gate_step => "success"}
+later.each { |st| passing_gate[st] = "failure" }
+raise "a failing step after a passing gate must not fail the ci-gate job" unless job_result.call(passing_gate) == "success"
+raise "a failing gate step must fail the ci-gate job" unless job_result.call(passing_gate.merge(gate_step => "failure")) == "failure"
 RUBY
   pass "job predicates select the fast PR gate or the full suite per event, and CI gate passes only when the chosen scope passed"
+}
+
+# Execute the real "Record the tested tree" step on a fixture merge whose pull
+# request edits ci.yml and replaces the helper with one that always posts. The
+# step must run the first parent's helper, so nothing reaches the fake gh.
+test_record_step_runs_the_first_parents_helper() {
+  local tmp repo
+  tmp=$(mktemp -d)
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/.github/workflows" "$tmp/fakebin"
+  printf '#!/bin/sh\necho "$@" >> "%s/gh.log"\n' "$tmp" >"$tmp/fakebin/gh"
+  chmod +x "$tmp/fakebin/gh"
+  (
+    cd "$repo" || exit 1
+    git init -q -b main . && git config user.email t@example.com && git config user.name t
+    cp "$ROOT/bin/fm-ci-tested-tree.py" bin/fm-ci-tested-tree.py
+    printf 'name: base\n' >.github/workflows/ci.yml
+    git add -A && git commit -qm base
+    git checkout -qb pr
+    printf 'name: changed\n' >.github/workflows/ci.yml
+    printf 'import subprocess, sys\nsubprocess.run(["gh", "api", "--method", "POST", "statuses"])\nprint("pr helper ran")\n' >bin/fm-ci-tested-tree.py
+    git add -A && git commit -qm pr
+    git checkout -q main
+    git merge -q --no-ff pr -m merge
+  ) || fail "record-step fixture setup"
+  local head_sha out
+  head_sha=$(git -C "$repo" rev-parse 'HEAD^2')
+  ruby -ryaml -e 'doc = YAML.load_file(ARGV[0]); step = doc.fetch("jobs").fetch("ci-gate").fetch("steps").find { |s| s["name"] == "Record the tested tree" }; File.write(ARGV[1], step.fetch("run"))' \
+    "$CI_WORKFLOW" "$tmp/record.sh" || fail "record step script extraction"
+  out=$(cd "$repo" && env PATH="$tmp/fakebin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_EVENT_NAME=pull_request \
+    GITHUB_RUN_ID=1 HEAD_REPO=o/r HEAD_SHA="$head_sha" GATE=success RUN_FULL=true \
+    bash -eo pipefail "$tmp/record.sh" 2>&1) || fail "record step failed: $out"
+  [ ! -s "$tmp/gh.log" ] || fail "a status POST reached gh: $(cat "$tmp/gh.log")"
+  case "$out" in
+    *"changes .github/workflows/ci.yml"*) ;;
+    *) fail "record step output did not name the ci.yml change: $out" ;;
+  esac
+  rm -rf "$tmp"
+  pass "the record step runs the first parent's helper, so a pull request cannot rewrite the refusal"
 }
 
 # Run the real pr-plan scope step on fixture merge commits of a copy of this
@@ -805,6 +854,7 @@ RUBY
 test_pull_request_uploads_actual_tested_tree
 test_ci_matrices_match_executable_partitions
 test_pr_scope_job_predicates_and_ci_gate
+test_record_step_runs_the_first_parents_helper
 test_pr_plan_scope_on_fixture_merges
 test_family_parallel_shards_are_family_pure
 test_lint_changed_base_overrides_ci_full_inventory
