@@ -1,0 +1,18 @@
+=== leftover launch artifacts for the id, no task record
+$ bin/fm-review-record.py verify ... --task pr-github.com-labowner-firstmate-9 --taskless --json
+{"ok":true,"basis":"independent-review","author_groups":{"ship":[{"model":"unknown","family":"unknown"}],"no-mistakes:unknown":[{"model":"unknown","family":"unknown"}]},"error":null}
+ [exit 0]
+=== --taskless against an id that has a task record
+$ bin/fm-review-record.py verify ... --task pr-github.com-labowner-firstmate-9 --taskless --json
+{"ok":false,"basis":null,"author_groups":null,"error":{"kind":"invalid-input","message":"--taskless needs an id with no task record, and <lab>/c/home/state/pr-github.com-labowner-firstmate-9.meta exists; verify pr-github.com-labowner-firstmate-"}}
+ [exit 2]
+=== another worker binds the PR after selection, before the forge merge call
+(task-x2 record before run: none)
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/labowner/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 67e19fa4dd12b347f0162b18bef222564f773faa, which contains the current main tip 6de3556c641efe7e4f8d8ca99b2471aebdc0516f
+review: PASS
+error: https://github.com/labowner/firstmate/pull/9 is bound to task task-x2; merge the PR through that task
+[exit 1]  [forge merge calls: 0]
+=== emitted supervision branch prompt: taskless wake rule
+A `check: merge landed:` wake that ends in the `taskless` tag (an authority tag such as `away` may precede it) names no task: MAIN's landing home landed its own Firstmate repair PR without a task record, so there is no worker to close; claim no lease, run no teardown, and report the merged URL as a routine outcome.
+A PR URL you pass to a tool or write into a summary is copied verbatim from the task's `done [at=<epoch>]: PR <url>` status line or its `pr=` metadata field, or from a drained `check: merge landed:` wake that ends in the `taskless` tag.

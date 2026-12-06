@@ -1,0 +1,52 @@
+=== S0 base commit 3aa1774dd: proven taskless PR in the same lab home
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+error: task metadata is unavailable
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== S1 target: red required check
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+error: refusing to merge https://github.com/labowner/firstmate/pull/9
+  - check 'ci' is not green: it failed, and it is required by base branch main
+error: these checks are not green: ci
+A failed check clears only when the same check passes on a later run, then re-run this merge: <lab>/red/home/bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+No waiver is available to a taskless landing: a waived check needs a landing-record task.
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== S2 target: proven taskless PR, green, lands (fleet-ledger enabled)
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/labowner/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head b06692e423ad573d66029b9593e736cd63c873f4, which contains the current main tip d79fa85749ee931c4b88a294667865dc8b185f43
+review: PASS
+verified: https://github.com/labowner/firstmate/pull/9 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+[exit 0]
+[forge merge calls: 1]  [task record: none]
+[wake queue: check: merge landed: pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9 taskless]
+pr merge 9 --repo labowner/firstmate --match-head-commit b06692e423ad573d66029b9593e736cd63c873f4 --squash
+head: b06692e423ad573d66029b9593e736cd63c873f4
+--- state/ after merge
+.wake-queue
+.wake-queue.seq
+.watcher-down
+review-records.jsonl
+--- fleet ledger rows naming the id: none
+--- backlog unchanged: yes
+--- guard events
+{"guard":"merge-single-owner","decision":"allow","rule":"single-owner","task":"pr-github.com-labowner-firstmate-9","cleared_by":"taskless"}
+{"guard":"merge-held-task","decision":"allow","rule":"captain-hold","task":"pr-github.com-labowner-firstmate-9","cleared_by":"retry"}
+{"guard":"merge-checks-green","decision":"allow","rule":"checks-green","task":"pr-github.com-labowner-firstmate-9","cleared_by":"retry"}
+{"guard":"merge-required-reported","decision":"allow","rule":"required-reported","task":"pr-github.com-labowner-firstmate-9","cleared_by":"retry"}
+{"guard":"merge-landing-tree-tested","decision":"allow","rule":"base-read","task":"pr-github.com-labowner-firstmate-9","cleared_by":"retry"}
+{"guard":"merge-landing-tree-tested","decision":"allow","rule":"base-containment","task":"pr-github.com-labowner-firstmate-9","cleared_by":"retry"}
+{"guard":"merge-landing-tree-tested","decision":"allow","rule":"base-tip-changed","task":"pr-github.com-labowner-firstmate-9","cleared_by":"retry"}
+
+=== S2b retry after the PR reads MERGED
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+error: refusing to merge https://github.com/labowner/firstmate/pull/9
+  - state is "MERGED", not open
+[exit 1]
+[forge merge calls: 1]  [task record: none]
+[wake queue: check: merge landed: pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9 taskless]

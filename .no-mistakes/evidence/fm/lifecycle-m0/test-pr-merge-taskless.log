@@ -1,0 +1,14 @@
+ok - a maintainer landing home lands its own repair PR with every proof gate and no task record
+ok - a taskless landing refuses a red or unreported check, missing or one-family review, a moved head and a captain hold
+ok - a taskless landing refuses --allow-red and --allow-missing before any forge call
+ok - without a task record, every other home, repository and record shape refuses exactly as before
+ok - a taskless landing refuses --auto and a merge-queue base before any forge merge
+ok - a PR bound to a task refuses a taskless landing under another id
+ok - a hold on the PR identity cannot be sidestepped with another id
+ok - a binding published after selection refuses before the forge merge call
+ok - an unreadable task record refuses a taskless landing
+ok - a taskless merge whose outcome cannot be recorded exits nonzero
+ok - a taskless merge that reads back queued exits nonzero
+ok - a failed taskless merge command that merged still records the outcome
+ok - a taskless landing verifies the tested tree from the code root objects
+ok - a task record that appears while a taskless merge waits refuses it

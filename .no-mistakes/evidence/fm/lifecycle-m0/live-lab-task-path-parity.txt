@@ -1,0 +1,103 @@
+=== task-record path, ok: trunk vs target ===
+IDENTICAL (after normalising home path, SHAs, timestamps)
+--- target transcript
+$ bin/fm-pr-merge.sh task-x1 https://github.com/lab-owner/firstmate-lab/pull/9
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  repair missing watcher supervision according to the session-start block for this harness; do not use shell &.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+armed: state/task-x1.check.sh
+note: tested-tree records unavailable (a record or argument was malformed); the ancestry rule applies
+verified: https://github.com/lab-owner/firstmate-lab/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head <SHA>, which contains the current main tip <SHA>
+review: PASS
+verified: https://github.com/lab-owner/firstmate-lab/pull/9 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+[exit 0]
+--- forge calls
+pr view https://github.com/lab-owner/firstmate-lab/pull/9 --json headRefOid -q .headRefOid
+pr view https://github.com/lab-owner/firstmate-lab/pull/9 --json state,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid
+api graphql --paginate -f query=query($owner:String!,$repo:String!,$head:GitObjectID!,$endCursor:String){repository(owner:$owner,name:$repo){object(oid:$head){... on Commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{id name status conclusion startedAt} ... on StatusContext{id context state}}}}}}}} -F owner=lab-owner -F repo=firstmate-lab -F head=<SHA>
+api repos/lab-owner/firstmate-lab/branches/main
+api --paginate repos/lab-owner/firstmate-lab/rules/branches/main
+api repos/lab-owner/firstmate-lab/compare/main...<SHA>?per_page=1
+api --paginate --slurp repos/lab-owner/firstmate-lab/commits/<SHA>/check-runs
+api repos/lab-owner/firstmate-lab/compare/main...<SHA>?per_page=1
+pr merge 9 --repo lab-owner/firstmate-lab --match-head-commit <SHA> --squash
+api graphql -f query=query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){state merged isInMergeQueue baseRefName}}} -F owner=lab-owner -F repo=firstmate-lab -F number=9 --jq .data.repository.pullRequest | "state=" + (.state // ""), "merged=" + (.merged | tostring), "queued=" + (.isInMergeQueue | tostring), "base=" + (.baseRefName // "")
+pr view https://github.com/lab-owner/firstmate-lab/pull/9 --json body,state --jq if type == "object" and has("body") and has("state") then (.state // "") + "\n" + (.body // "") else error("the forge answered with no body field") end
+--- task meta
+window=fm-task-x1
+worktree=<HOME>
+project=<HOME>
+kind=ship
+model=gpt-5.1-codex
+branch=main
+mode=no-mistakes
+pr=https://github.com/lab-owner/firstmate-lab/pull/9
+pr_head=<SHA>
+--- state files
+.guard-watcher-stale-banner
+.wake-queue
+.wake-queue.seq
+.watcher-down
+contributions.check-trust
+contributions.check.sh
+guard-events.jsonl
+review-records.jsonl
+task-x1.check.sh
+task-x1.merge-authority
+task-x1.merge-prune
+task-x1.meta
+task-x1.pr-poll
+task-x1.pr-poll-merge-notified
+task-x1.pr-poll-registration
+--- wake
+check	merged-task-x1-https://github.com/lab-owner/firstmate-lab/pull/9	check: merge landed: task-x1 https://github.com/lab-owner/firstmate-lab/pull/9
+=== task-record path, red: trunk vs target ===
+IDENTICAL (after normalising home path, SHAs, timestamps)
+--- target transcript
+$ bin/fm-pr-merge.sh task-x1 https://github.com/lab-owner/firstmate-lab/pull/9
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  repair missing watcher supervision according to the session-start block for this harness; do not use shell &.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+armed: state/task-x1.check.sh
+error: refusing to merge https://github.com/lab-owner/firstmate-lab/pull/9
+  - check 'ci' is not green: it failed, and it is not required by base branch main
+error: these checks are not green: ci
+A failed check clears only when the same check passes on a later run, then re-run this merge: <HOME>/bin/fm-pr-merge.sh task-x1 https://github.com/lab-owner/firstmate-lab/pull/9
+Attended only, waive one named check with: <HOME>/bin/fm-pr-merge.sh task-x1 https://github.com/lab-owner/firstmate-lab/pull/9 --allow-red ci
+[exit 1]
+--- forge calls
+pr view https://github.com/lab-owner/firstmate-lab/pull/9 --json headRefOid -q .headRefOid
+pr view https://github.com/lab-owner/firstmate-lab/pull/9 --json state,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid
+api graphql --paginate -f query=query($owner:String!,$repo:String!,$head:GitObjectID!,$endCursor:String){repository(owner:$owner,name:$repo){object(oid:$head){... on Commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{id name status conclusion startedAt} ... on StatusContext{id context state}}}}}}}} -F owner=lab-owner -F repo=firstmate-lab -F head=<SHA>
+api repos/lab-owner/firstmate-lab/branches/main
+api --paginate repos/lab-owner/firstmate-lab/rules/branches/main
+api repos/lab-owner/firstmate-lab/compare/main...<SHA>?per_page=1
+--- task meta
+window=fm-task-x1
+worktree=<HOME>
+project=<HOME>
+kind=ship
+model=gpt-5.1-codex
+branch=main
+mode=no-mistakes
+pr=https://github.com/lab-owner/firstmate-lab/pull/9
+pr_head=<SHA>
+--- state files
+.guard-watcher-stale-banner
+contributions.check-trust
+contributions.check.sh
+guard-events.jsonl
+review-records.jsonl
+task-x1.check.sh
+task-x1.meta
+task-x1.pr-poll
+task-x1.pr-poll-registration
+--- wake

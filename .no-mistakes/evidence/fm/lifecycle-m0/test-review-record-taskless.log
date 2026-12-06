@@ -1,0 +1,2 @@
+ok - verify --taskless reads the home as the subject, treats the builder as unknown, and never verifies a task
+ok - verify --taskless reads no launch-model history or control-relaunch prior

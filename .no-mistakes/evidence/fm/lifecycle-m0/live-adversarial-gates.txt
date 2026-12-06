@@ -1,0 +1,160 @@
+=== unreported required check
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+error: refusing to merge https://github.com/labowner/firstmate/pull/9
+  - required check 'build' has not reported at head 9f2c8c5ca52c3dc0a9a1f9c58eb03139d05e1b0f
+error: these required checks have not reported: build
+Wait for the pending or unreported check to report, then re-run this merge: <lab>/unrep/home/bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+No waiver is available to a taskless landing: a waived check needs a landing-record task.
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== no review at all
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/labowner/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head ce4af138962c46b0520f56b8a87f4b60180b8201, which contains the current main tip fcee3033193a7944c69f74b8a5230dd72af091b7
+error: review record is missing; relay the review with fm-review-record.py review --pr URL, or record explicit captain merge words at the live head with fm-review-record.py captain-word (see --help), then retry the merge; inspect review-records.jsonl in the PR task home before retrying
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== only one reader family (recorded Anthropic PASS, no pipeline run)
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/labowner/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head a6f4155b7c085bedf49552c2a2467e146a6e9b81, which contains the current main tip dbd912cb5c00d2b07b7fad61ac7f8fb87f6b2d73
+error: uncovered commit group no-mistakes:unknown, family unknown; model family unknown needs exact-head PASS reads of this group from two different known reader families; obtain reads until both families count, set each read's actual trigger answers and local report, then record each with: FM_HOME=<lab>/onefam/home FM_STATE_OVERRIDE=<lab>/onefam/home/state <lab>/onefam/home/bin/fm-review-record.py review --pr https://github.com/labowner/firstmate/pull/9 --head a6f4155b7c085bedf49552c2a2467e146a6e9b81 --verdict PASS --reader-model SECOND_KNOWN_FAMILY_MODEL --author-groups '{"ship":["unknown"],"no-mistakes:unknown":["unknown"]}' --covered-groups '["no-mistakes:unknown"]' --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no --report LOCAL_READER_REPORT; or repair the author evidence so every author model has a known family, or obtain a fresh explicit captain merge instruction for this PR at this exact head and record the captain's actual words (never fabricated ones) in place of FRESH_CAPTAIN_WORDS with: FM_HOME=<lab>/onefam/home FM_STATE_OVERRIDE=<lab>/onefam/home/state <lab>/onefam/home/bin/fm-review-record.py captain-word --pr https://github.com/labowner/firstmate/pull/9 --head a6f4155b7c085bedf49552c2a2467e146a6e9b81 --words FRESH_CAPTAIN_WORDS; inspect review-records.jsonl in the PR task home before retrying
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== only one reader family (pipeline run only, no external read)
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/labowner/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 1685985f530e9958d145533e9d8939b0f484e7bf, which contains the current main tip ca343f4c415e7488d083b0fa5eb15e18583c76e5
+error: uncovered commit group ship, family unknown; model family unknown needs exact-head PASS reads of this group from two different known reader families; obtain reads until both families count, set each read's actual trigger answers and local report, then record each with: FM_HOME=<lab>/nmonly/home FM_STATE_OVERRIDE=<lab>/nmonly/home/state <lab>/nmonly/home/bin/fm-review-record.py review --pr https://github.com/labowner/firstmate/pull/9 --head 1685985f530e9958d145533e9d8939b0f484e7bf --verdict PASS --reader-model SECOND_KNOWN_FAMILY_MODEL --author-groups '{"ship":["unknown"]}' --covered-groups '["ship"]' --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no --report LOCAL_READER_REPORT; or repair the author evidence so every author model has a known family, or obtain a fresh explicit captain merge instruction for this PR at this exact head and record the captain's actual words (never fabricated ones) in place of FRESH_CAPTAIN_WORDS with: FM_HOME=<lab>/nmonly/home FM_STATE_OVERRIDE=<lab>/nmonly/home/state <lab>/nmonly/home/bin/fm-review-record.py captain-word --pr https://github.com/labowner/firstmate/pull/9 --head 1685985f530e9958d145533e9d8939b0f484e7bf --words FRESH_CAPTAIN_WORDS; inspect review-records.jsonl in the PR task home before retrying
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== head moved after review
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/labowner/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head d8d16addcfb929ec8e84b6d06e220a5bedaf635d, which contains the current main tip a20b37405028aaade85fb98f768d667d75d05253
+error: head mismatch: review names 020610660acc8ec80a8bee5e6a8c52a0ab71bab1, live head is d8d16addcfb929ec8e84b6d06e220a5bedaf635d; review the live head and record its PASS with fm-review-record.py review, then retry the merge (no carry-over: the live head's tree differs from the reviewed head merged with its base, so it holds changes no PASS read); inspect review-records.jsonl in the PR task home before retrying
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== waiver --allow-red
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9 --allow-red ci
+error: a taskless landing refuses --allow-red, because a waived check needs a landing-record task; nothing was handed to the forge
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+[all gh calls: 0]
+
+=== waiver --allow-missing
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9 --allow-missing ci
+error: a taskless landing refuses --allow-missing, because a waived check needs a landing-record task; nothing was handed to the forge
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+[all gh calls: 0]
+
+=== --auto
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9 --attended-override -- --auto --squash
+error: a taskless landing needs a direct merge, with no --auto argument, because nothing would record a queued outcome; nothing was handed to the forge
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== base with a merge queue
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/labowner/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 16368921126a3fdd642506289e61fba6ff5d42d4, which contains the current main tip 5b27aeed6484bc1d85e4d7bfc727769a1d8608e0
+error: a taskless landing needs a direct merge, with a base branch proven to have no merge queue, because nothing would record a queued outcome; nothing was handed to the forge
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== captain hold on the PR identity, then a sidestep with another id
+(held)
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+error: task pr-github.com-labowner-firstmate-9 is still held for the captain; nothing was merged
+Release it with the captain's own words, then re-run this merge: <lab>/hold/home/bin/fm-captain-hold.sh answer pr-github.com-labowner-firstmate-9 --decision-file <captain-answer-file> --release
+If a recorded captain ruling made the question moot, release it honestly instead: <lab>/hold/home/bin/fm-captain-hold.sh withdraw pr-github.com-labowner-firstmate-9 --evidence-file <file> --ruling <captain-ruling-task>
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+$ bin/fm-pr-merge.sh repair-x2 https://github.com/labowner/firstmate/pull/9
+error: refusing a taskless landing under an id its PR does not name, so its captain hold cannot be sidestepped: for https://github.com/labowner/firstmate/pull/9 use pr-github.com-labowner-firstmate-9, not repair-x2
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== another id already binds this PR as pr=
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+error: https://github.com/labowner/firstmate/pull/9 is bound to task task-x2; merge the PR through that task
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== no maintainer role
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+error: task metadata is unavailable
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== maintainer scope for another repo
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+error: task metadata is unavailable
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== linked (non-primary) worktree home with the same role
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+error: task metadata is unavailable
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== non-firstmate repository
+$ bin/fm-pr-merge.sh pr-github.com-other-thing-4 https://github.com/other/thing/pull/4
+error: task metadata is unavailable
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== scope names the repo but no code-root remote does
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+error: task metadata is unavailable
+[exit 1]
+[forge merge calls: 0]  [task record: none]
+[wake queue: ]
+
+=== merge command fails but PR reads back merged
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/labowner/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 5bd7efaf049f7c93d0185ad583e8912179fb5c86, which contains the current main tip d10c62ba7348ab0b310a1cdf37f2b37b9f6591b8
+review: PASS
+merged:
+  number: 9
+  status: ok
+actionable: the merge command for https://github.com/labowner/firstmate/pull/9 failed, but the pull request reads back as state=MERGED, merged=true, isInMergeQueue=false
+[exit 1]
+[forge merge calls: 1]  [task record: none]
+[wake queue: check: merge landed: pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9 external taskless]
+
+=== away posture, no task record
+(away entered rc=0)
+$ bin/fm-pr-merge.sh pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/labowner/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head e7206022de72cb9a840857861e5b26d9f778b97c, which contains the current main tip 06d206b568bc080e5b4bec8d16b59eddca5a06c7
+review: PASS
+verified: https://github.com/labowner/firstmate/pull/9 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+[exit 0]
+[forge merge calls: 1]  [task record: none]
+[wake queue: check: merge landed: pr-github.com-labowner-firstmate-9 https://github.com/labowner/firstmate/pull/9 away taskless]

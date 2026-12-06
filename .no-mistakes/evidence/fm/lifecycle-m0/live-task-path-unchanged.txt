@@ -1,0 +1,28 @@
+=== task-record PR on base
+$ bin/fm-pr-merge.sh repair-x1 https://github.com/labowner/firstmate/pull/9
+armed: state/repair-x1.check.sh
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/labowner/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head <sha>, which contains the current main tip <sha>
+review: PASS
+verified: https://github.com/labowner/firstmate/pull/9 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+[exit 0]
+[forge merge calls: 1]  [task record: present]
+[wake queue: check: merge landed: repair-x1 https://github.com/labowner/firstmate/pull/9]
+--- meta keys: window worktree project kind model branch mode pr pr_head 
+--- state files: .guard-watcher-stale-banner .wake-queue .wake-queue.seq .watcher-down contributions.check-trust contributions.check.sh fleet-ledger.jsonl repair-x1.check.sh repair-x1.merge-authority repair-x1.merge-prune repair-x1.meta repair-x1.pr-poll repair-x1.pr-poll-merge-notified repair-x1.pr-poll-registration review-records.jsonl 
+--- fleet ledger task.merged rows: 1
+=== task-record PR on target
+$ bin/fm-pr-merge.sh repair-x1 https://github.com/labowner/firstmate/pull/9
+armed: state/repair-x1.check.sh
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/labowner/firstmate/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head <sha>, which contains the current main tip <sha>
+review: PASS
+verified: https://github.com/labowner/firstmate/pull/9 is merged (state=MERGED, merged=true, isInMergeQueue=false)
+[exit 0]
+[forge merge calls: 1]  [task record: present]
+[wake queue: check: merge landed: repair-x1 https://github.com/labowner/firstmate/pull/9]
+--- meta keys: window worktree project kind model branch mode pr pr_head 
+--- state files: .guard-watcher-stale-banner .wake-queue .wake-queue.seq .watcher-down contributions.check-trust contributions.check.sh fleet-ledger.jsonl repair-x1.check.sh repair-x1.merge-authority repair-x1.merge-prune repair-x1.meta repair-x1.pr-poll repair-x1.pr-poll-merge-notified repair-x1.pr-poll-registration review-records.jsonl 
+--- fleet ledger task.merged rows: 1
+=== diff base vs target (empty = identical)
+identical
