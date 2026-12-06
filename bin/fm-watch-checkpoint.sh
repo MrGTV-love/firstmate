@@ -117,7 +117,6 @@ trap 'rm -f "$OUT" "$ERR" "$HARD_STOP" "$HARD_STOP.tmp"' EXIT
 run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <hard-stop-file> <command...>
   perl -e '
     use POSIX qw(:sys_wait_h);
-    use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
     my $owner = shift;
     my $seconds = shift;
     my $signal = shift;
@@ -139,6 +138,22 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
     for my $sig (qw(INT TERM HUP)) {
       $SIG{$sig} = sub { push @received, $sig } unless ($SIG{$sig} // "") eq "IGNORE";
     }
+    # The clock: Time::HiRes CLOCK_MONOTONIC where it loads, else the elapsed
+    # real time POSIX times() counts in clock ticks, so the bound needs only
+    # POSIX, as before; that count can follow the wall clock, so it is kept from
+    # running backward.
+    my $clock;
+    if (eval { require Time::HiRes; Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()); 1 }) {
+      my $id = Time::HiRes::CLOCK_MONOTONIC();
+      $clock = sub { Time::HiRes::clock_gettime($id) };
+    } else {
+      my ($tick, $last) = (POSIX::sysconf(POSIX::_SC_CLK_TCK()), 0);
+      $clock = sub {
+        my $read = (POSIX::times())[0] / $tick;
+        $last = $read if $read > $last;
+        return $last;
+      };
+    }
     setpgrp(0, 0);
     my $child = fork;
     die "fork failed\n" unless defined $child;
@@ -153,9 +168,9 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
     }
     setpgrp($child, $child);
     $pid = $child;
-    my $deadline = clock_gettime(CLOCK_MONOTONIC) + $seconds;
+    my $deadline = $clock->() + $seconds;
     while (1) {
-      my $now = clock_gettime(CLOCK_MONOTONIC);
+      my $now = $clock->();
       my @stop = splice @received;
       if (!defined $kill_at) {
         if ($now >= $deadline) {
@@ -168,7 +183,7 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
           my $first = $stop[0];
           publish_hard_stop(time + $kill_after);
           kill $_, -$pid for splice @stop;
-          $now = clock_gettime(CLOCK_MONOTONIC);
+          $now = $clock->();
           $kill_at = $now + $kill_after;
           $term_at = $now + 1 if $follow_up && $first eq "INT";
         }
@@ -182,7 +197,7 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
       if (defined $term_at && $now >= $term_at) {
         undef $term_at;
         my $epoch = time;
-        publish_hard_stop($epoch + $kill_at - clock_gettime(CLOCK_MONOTONIC));
+        publish_hard_stop($epoch + $kill_at - $clock->());
         kill "TERM", $pid;
       }
       finish() if waitpid($pid, WNOHANG) == $pid;
@@ -207,12 +222,10 @@ run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <hard
   # KILL. The Perl bound owns those dispositions and reports 124 when it had to
   # escalate, which the platform timeout does not: GNU timeout reports 137 when
   # it KILLs a child that outlived its stop signal, and that is a normal quiet
-  # checkpoint here. Perl therefore leads, the plain timeout tools remain the
-  # fallback when Perl cannot load its required POSIX module or read a monotonic
-  # clock, and the last branch preserves the Perl diagnostic if neither timeout
-  # tool is available.
-  if perl -MPOSIX=:sys_wait_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC \
-    -e 'clock_gettime(CLOCK_MONOTONIC)' >/dev/null 2>&1; then
+  # checkpoint here. Perl therefore leads whenever it can load POSIX, the plain
+  # timeout tools remain the fallback when it cannot, and the last branch
+  # preserves the Perl diagnostic if neither timeout tool is available.
+  if perl -MPOSIX=:sys_wait_h -e 'exit 0' >/dev/null 2>&1; then
     FM_WATCHER_HARD_STOP_FILE=$hard_stop run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$follow_up" "$hard_stop" "$@"
     return
   fi

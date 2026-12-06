@@ -804,6 +804,41 @@ test_bound_sends_nothing_once_it_has_reaped_the_watcher() {
   pass "the bound sends nothing once it has reaped its watcher"
 }
 
+# The Perl bound needs only POSIX: where Time::HiRes cannot load it counts time
+# with POSIX times() and still stops a watcher whose checkpoint has gone, which
+# neither timeout tool can. Time::HiRes is hidden here by a module path that
+# fails to load it; the fixture watcher counts its own polls, so a watcher left
+# running after its checkpoint went fails the case after ten of them.
+test_bound_without_time_hires_still_stops_an_orphaned_watcher() {
+  local home
+  home=$(make_home no-time-hires)
+  make_fixture_root "$home"
+  mkdir -p "$home/perl-lib/Time"
+  printf 'die "Time::HiRes unavailable\\n";\n' > "$home/perl-lib/Time/HiRes.pm"
+  cat > "$home/root/bin/fm-watch.sh" <<'SH'
+#!/usr/bin/env bash
+trap ': > "$FM_HOME/stopped"; exit 0' INT TERM
+: > "$FM_HOME/ready"
+polls=0
+while kill -0 "$FM_TEST_HOLD_SHELL" 2>/dev/null; do
+  polls=$((polls + 1))
+  printf '%s\n' "$polls" > "$FM_HOME/polls.tmp" && mv -f "$FM_HOME/polls.tmp" "$FM_HOME/polls"
+  sleep 1
+done
+SH
+  chmod +x "$home/root/bin/fm-watch.sh"
+  start_test_checkpoint "$home/root/bin/fm-watch-checkpoint.sh" "$home" "$home/run" PERL5LIB="$home/perl-lib"
+  if ! fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -e "$home/ready"; then
+    fm_test_signal_job TERM "$TEST_CHECKPOINT" || true
+    fail "the fixture watcher did not start: $(cat "$home/run/out" "$home/run/err")"
+  fi
+  fm_test_signal_job TERM "$TEST_CHECKPOINT" || fail "the checkpoint ended before it was stopped"
+  wait "$TEST_CHECKPOINT" 2>/dev/null || true
+  fm_test_wait_until --cycles 10 "$home/polls" -- test -e "$home/stopped" \
+    || fail "with Time::HiRes unavailable, the watcher kept running after its checkpoint went"
+  pass "without Time::HiRes the Perl bound still stops a watcher whose checkpoint has gone"
+}
+
 # The follow-up TERM is the watcher's alone. The supervision host's cleanup
 # restores TERM's fatal disposition before it releases the wake grant and branch
 # leases, so an INT that reaches the host's bound must not bring a TERM after it.
@@ -864,4 +899,5 @@ test_a_late_follow_up_term_ends_cleanup_lock_waits_before_kill
 test_the_cleanup_grace_runs_from_the_sent_stop
 test_a_stop_signal_at_the_deadline_leaves_the_cleanup_its_grace
 test_bound_sends_nothing_once_it_has_reaped_the_watcher
+test_bound_without_time_hires_still_stops_an_orphaned_watcher
 test_interrupted_supervision_host_finishes_its_cleanup
