@@ -63,6 +63,12 @@ init_repo() {
   # shellcheck disable=SC2016  # the script's own unexpanded text
   printf '# conf/noted.yml is documented elsewhere.\ncfg="$ROOT/conf/probe.yml"\n' >"$REPO/bin/fm-probe-reader.sh"
   printf '# fm-probe-reader.sh\n' >>"$REPO/tests/fm-zz-selection-other.test.sh"
+  # A plugin library one suite names directly and another reads only through
+  # the plugin that imports it.
+  mkdir -p "$REPO/.opencode/plugins/lib" && : >"$REPO/.opencode/plugins/lib/probe-lib.js"
+  printf 'import { probe } from "./lib/probe-lib.js";\n' >"$REPO/.opencode/plugins/probe-plugin.js"
+  printf '# .opencode/plugins/lib/probe-lib.js\n' >>"$REPO/tests/fm-zz-selection-other.test.sh"
+  printf '# probe-plugin.js\n' >>"$REPO/tests/fm-zz-selection-probe.test.sh"
   : >"$REPO/$PRECOMMIT"
   : >"$REPO/$CONTRIBUTING"
   : >"$REPO/$VISION"
@@ -125,6 +131,13 @@ test_helper_and_fixture_select_only_their_readers() {
   pass "a shared helper, fixture or loaded config selects its readers, not their families, and the runner's own helper every suite"
 }
 
+test_imported_library_selects_its_importers_readers() {
+  changed_list .opencode/plugins/lib/probe-lib.js
+  expect_selection "a plugin library" \
+    "$(printf 'tests/%s\n' fm-zz-selection-other.test.sh fm-zz-selection-probe.test.sh)"
+  pass "a source library selects the suites naming it and the suites naming the files that import it"
+}
+
 test_skill_and_protocol_paths_select_their_readers() {
   changed_list .agents/skills/example/SKILL.md
   expect_selection "a skill no test reads" ""
@@ -148,8 +161,29 @@ test_unmapped_path_makes_the_plan_full() {
   pass "an unmapped changed path selects the complete suite instead of refusing, and a vision doc still selects nothing"
 }
 
+# Runs last: the link-check suite and the stem reference it adds would join the
+# earlier cases' selections.
+test_doc_check_and_helper_stem_readers() {
+  printf '# bin/fm-doc-audience-check.sh\n' >"$REPO/tests/fm-documentation-audiences.test.sh"
+  # shellcheck disable=SC2016  # the reader's own unexpanded text
+  printf 'for h in zz-stem-helpers; do . "$h.sh"; done\n' >>"$REPO/tests/fm-wake-queue.test.sh"
+  mkdir -p "$REPO/docs" && printf '[cfg](../conf/linked.yml)\n' >"$REPO/docs/guide.md"
+  : >"$REPO/conf/linked.yml" && : >"$REPO/tests/zz-stem-helpers.sh"
+  commit_all doc-check-fixture
+  changed_list docs/guide.md
+  expect_selection "a doc the link check reads" "tests/fm-documentation-audiences.test.sh"
+  rm "$REPO/conf/linked.yml"
+  changed_list
+  expect_selection "a removed file a doc links to" "tests/fm-documentation-audiences.test.sh"
+  changed_list tests/zz-stem-helpers.sh
+  expect_selection "a helper sourced by its stem" "tests/fm-wake-queue.test.sh"
+  pass "the link check reads every doc and every removed file, and a helper sourced by its stem selects its reader"
+}
+
 init_repo
 test_pr_554_files_select_only_the_tests_naming_them
 test_helper_and_fixture_select_only_their_readers
+test_imported_library_selects_its_importers_readers
 test_skill_and_protocol_paths_select_their_readers
 test_unmapped_path_makes_the_plan_full
+test_doc_check_and_helper_stem_readers

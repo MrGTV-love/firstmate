@@ -250,7 +250,9 @@
 # tests naming a bin/ script whose code names the path (file_readers). A skill
 # or a doc the map names (AGENTS.md, CONTRIBUTING.md,
 # docs/supervision-protocols/) is selected by the tests that read it
-# (prose_readers), and selects nothing when no test does. A
+# (prose_readers), and selects nothing when no test does. Any doc file the
+# documentation audience check classifies, and any removed path, also selects
+# the suites that run that check (doc_check_readers). A
 # changed path with no mapping and no reader makes the selection the complete
 # suite, with a log line naming the path, instead of refusing.
 # The vendored-skill arm for .agents/skills/hyper-jev/ selects no suite except
@@ -1946,6 +1948,19 @@ families_for_unmapped_bin() {
   [ "$found" -eq 1 ]
 }
 
+# doc_check_readers: the suites that run bin/fm-doc-audience-check.sh. That
+# check requires every tracked *.md, *.mdx, *.rst, *.txt and docs/examples/
+# file to be classified, and resolves every local link and anchor in every
+# tracked Markdown file, so such a file, or any removed file a link may name,
+# is read by those suites whether or not any of them names it. Computed once
+# per run.
+DOC_CHECK_READERS=''
+doc_check_readers() {
+  [ -n "$DOC_CHECK_READERS" ] || DOC_CHECK_READERS=$(scripts_for_test_reference fm-doc-audience-check.sh || printf -- '-')
+  [ "$DOC_CHECK_READERS" != - ] || return 1
+  printf '%s\n' "$DOC_CHECK_READERS"
+}
+
 # prose_readers <path> [<needle>...]: the suites that read a doc or skill at
 # <path>: those naming <path> or a needle. A path the documentation audience
 # inventory lists is also read by the inventory's check, which validates every
@@ -1965,8 +1980,10 @@ prose_readers() {  # <path> [<needle>...]
 # its prose readers, plus the suites naming a bin/ script whose code (comment
 # lines are not read) names <path>, since a script that loads a config or data
 # file is proven by its own suites, which need not name the file. This runner
-# names paths only as patterns, so it is never such a script. Fails when no
-# suite reads the file.
+# names paths only as patterns, so it is never such a script. A file under a
+# source directory such as .opencode/ or .pi/ is also read through the files
+# of that directory that import it by name, up to three imports deep, so the
+# suites naming an importer read it too. Fails when no suite reads the file.
 file_readers() {  # <path>
   local b reader
   local -a scripts=() readers=()
@@ -1977,7 +1994,41 @@ file_readers() {  # <path>
     readers+=("${reader##*/}")
   done < <(awk -v needle="$1" '/^[[:space:]]*(#|\/\/)/ { next } index($0, needle) { print FILENAME; nextfile }' \
     "${scripts[@]}" 2>/dev/null)
+  while IFS= read -r reader; do
+    readers+=("$reader")
+  done < <(source_importers "$1")
   prose_readers "$1" "${readers[@]+"${readers[@]}"}"
+}
+
+# source_importers <path>: basenames of the files in <path>'s top-level source
+# directory that import it by basename, directly or through up to two other
+# importers. Markdown is prose, not an importer. Prints nothing for a
+# top-level file or one under tests/ or docs/.
+source_importers() {  # <path>
+  local top=${1%%/*} depth f
+  local -a files=() frontier=() importers=()
+  case "$1" in */*) ;; *) return 0 ;; esac
+  case "$top" in tests|docs) return 0 ;; esac
+  while IFS= read -r f; do
+    case "$f" in "$1" | *.md) continue ;; esac
+    [ -f "$f" ] && files+=("$f")
+  done < <(git ls-files -- "$top" 2>/dev/null)
+  [ "${#files[@]}" -gt 0 ] || return 0
+  frontier=("${1##*/}")
+  for depth in 1 2 3; do
+    importers=()
+    while IFS= read -r f; do
+      importers+=("$f")
+    done < <(FM_NEEDLES=$(printf '%s\n' "${frontier[@]}") awk '
+      BEGIN { n = split(ENVIRON["FM_NEEDLES"], needles, "\n") }
+      /^[[:space:]]*(#|\/\/|\*)/ { next }
+      { for (i = 1; i <= n; i++) if (needles[i] != "" && index($0, needles[i])) { print FILENAME; nextfile } }
+    ' "${files[@]}" 2>/dev/null | sed 's|.*/||' | LC_ALL=C sort -u)
+    [ "${#importers[@]}" -gt 0 ] || break
+    printf '%s\n' "${importers[@]}"
+    [ "$depth" -lt 3 ] || break
+    frontier=("${importers[@]}")
+  done
 }
 
 # Conservative path -> family map. Over-selects rather than under-selects. A
@@ -2021,7 +2072,12 @@ families_for_manifest_paths() {
 }
 
 families_for_changed_path() {
-  local path=$1 fixture_ref skill_dir
+  local path=$1 fixture_ref skill_dir b
+  local -a helper_needles=()
+  case "$path" in
+    *.md | *.mdx | *.rst | *.txt | docs/examples/*) doc_check_readers || true ;;
+    *) [ -e "$path" ] || doc_check_readers || true ;;
+  esac
   case "$path" in
     tests/manifests/weight-hints.tsv)
       printf '%s\n' "__script__:fm-test-manifests.test.sh"
@@ -2615,13 +2671,13 @@ families_for_changed_path() {
       ;;
     tests/wake-helpers.sh)
       # The supervision and triage groups inherit this helper through shared fixtures.
-      scripts_for_test_reference wake-helpers.sh fm-supervision-host-helpers.sh fm-watch-triage-helpers.sh \
+      scripts_for_test_reference wake-helpers.sh wake-helpers fm-supervision-host-helpers.sh fm-watch-triage-helpers.sh \
         || printf '%s\n' "__unmapped__:$path"
       ;;
     tests/git-lock-helpers.sh)
       # tests/fm-teardown-helpers.sh sources this helper; the reference scan
       # follows that, and naming the module keeps the selection explicit.
-      scripts_for_test_reference git-lock-helpers.sh fm-teardown-helpers.sh \
+      scripts_for_test_reference git-lock-helpers.sh git-lock-helpers fm-teardown-helpers.sh \
         || printf '%s\n' "__unmapped__:$path"
       ;;
     tests/lib.sh|tests/*-helpers.sh|tests/fixtures.sh|tests/*-fixture.sh)
@@ -2629,9 +2685,14 @@ families_for_changed_path() {
       # Must stay below the tests/fixtures/*/* arm: a case glob's * spans /, so
       # tests/*-fixture.sh would otherwise swallow a nested
       # tests/fixtures/<dir>/<name>-fixture.sh and scan for its basename
-      # instead of the fixture directory its readers actually name.
+      # instead of the fixture directory its readers actually name. A suite
+      # may source a helper by its stem (for h in wake-helpers; do . "$h.sh"),
+      # so a hyphenated stem is a needle too.
+      b=$(basename "$path")
+      helper_needles=("$b")
+      case "$b" in *-helpers.sh | *-fixture.sh) helper_needles+=("${b%.sh}") ;; esac
       families_for_manifest_paths "$path" \
-        || scripts_for_test_reference "$(basename "$path")" \
+        || scripts_for_test_reference "${helper_needles[@]}" \
         || printf '%s\n' "__unmapped__:$path"
       ;;
     bin/*)
