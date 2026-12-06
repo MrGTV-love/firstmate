@@ -635,13 +635,13 @@ JSON
   grep -Fq -- "--pr $pr/309 --head $head --task sel-309 --base $tip --json" "$home/fake-verify.log" \
     || fail "verify must be asked about the current head against the live base tip: $(cat "$home/fake-verify.log")"
   # A hold that cannot be read counts as held, even for the PR that otherwise qualifies.
-  chmod 000 "$home/data/backlog.md"
-  if [ ! -r "$home/data/backlog.md" ]; then
-    plan_out=$(PATH="$shim:$PATH" TASKS_AXI_BACKEND=markdown FM_HOME="$home" python3 "$LOOP" plan --json)
-    "$JQ_BIN" -e '.tasks[] | select(.task == "sel-309") | .action == "captain-held" and (.reason | test("unreadable"))' <<<"$plan_out" >/dev/null \
-      || fail "an unreadable captain hold must fail closed: $plan_out"
-  fi
-  chmod 600 "$home/data/backlog.md"
+  mv "$home/data/backlog.md" "$home/data/backlog.md.aside"
+  mkdir "$home/data/backlog.md"
+  plan_out=$(PATH="$shim:$PATH" TASKS_AXI_BACKEND=markdown FM_HOME="$home" python3 "$LOOP" plan --json)
+  "$JQ_BIN" -e '.tasks[] | select(.task == "sel-309") | .action == "captain-held" and (.reason | test("unreadable"))' <<<"$plan_out" >/dev/null \
+    || fail "an unreadable captain hold must fail closed: $plan_out"
+  rmdir "$home/data/backlog.md"
+  mv "$home/data/backlog.md.aside" "$home/data/backlog.md"
   # A default branch the forge will not name fails closed too.
   write_gh_data null
   plan_out=$(PATH="$shim:$PATH" TASKS_AXI_BACKEND=markdown FM_HOME="$home" python3 "$LOOP" plan --json)

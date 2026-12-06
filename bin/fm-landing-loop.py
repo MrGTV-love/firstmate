@@ -414,7 +414,7 @@ def qualify(home, task, pr, meta, view, base_tip, default_branch):
     verdict = review_verdict(home, task, pr, head, base_tip)
     if verdict.get("ok") is not True:
         error = verdict.get("error") if isinstance(verdict.get("error"), dict) else {}
-        return "unauthorized", f"verify refused: {str(error.get('message') or error.get('kind') or 'no reason given')[:200]}"
+        return "unauthorized", f"verify did not accept this head:{str(error.get('message') or error.get('kind') or 'no reason given')[:200]}"
     if verdict.get("basis") != "independent-review":
         return "unauthorized", "only a captain merge word, which binds this exact head and a catch-up would spend; the merge is Main's"
     reasons = auto_review.protected_reasons(pr, verdict.get("carried_from") or head, meta, verdict)
@@ -789,8 +789,11 @@ def reap_inflight(home, state_doc, state_path=None):
                         "started_at": int(req.get("at") or time.time()),
                     }
     state_doc["inflight"] = still_running
-    # Deliver only after every finished attempt is recorded, so no wake's state write can persist a
-    # half-reaped attempt; an undelivered wake stays pending and is retried next pass.
+    # Persist the reaped state first, so no wake is delivered for an outcome state.json does not yet
+    # hold; deliver after every finished attempt is recorded, and an undelivered wake stays pending
+    # and is retried next pass (at-least-once).
+    if state_path is not None:
+        write_atomic(state_path, json.dumps(state_doc, sort_keys=True, indent=1) + "\n")
     for wake_key, pending in list(pending_wakes.items()):
         dedup = f"{pending['task']}:{pending['kind']}:{pending.get('head') or ''}"
         delivered = emit_wake_once(
