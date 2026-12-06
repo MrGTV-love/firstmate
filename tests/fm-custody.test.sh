@@ -195,8 +195,13 @@ test_unknown() {
   [ "$PROVE_RC" = 2 ] && [ "${PROVE_OUT%% *}" = unknown ] || fail "an unresolvable tip: got rc=$PROVE_RC '$PROVE_OUT'"
   prove --base refs/heads/no-such-base "$COPY" unknown HEAD
   [ "$PROVE_RC" = 2 ] && [ "${PROVE_OUT%% *}" = unknown ] || fail "an unreadable base: got rc=$PROVE_RC '$PROVE_OUT'"
-  prove "$COPY" 'bad/task' HEAD
-  [ "$PROVE_RC" = 2 ] || fail "an invalid task id: got rc=$PROVE_RC '$PROVE_OUT'"
+  local task
+  for task in 'bad/task' 'a..b' 'x.lock'; do
+    prove "$COPY" "$task" HEAD
+    [ "$PROVE_RC" = 2 ] || fail "invalid task id $task: got rc=$PROVE_RC '$PROVE_OUT'"
+    # A slash would make two components; the other ids are ones Git itself refuses.
+    [ "$task" = bad/task ] || ! git check-ref-format "refs/fm/custody/$task/x" || fail "fixture task id $task is a valid ref"
+  done
   pass 'an unreadable tip, base or task id proves unknown, never landed'
 }
 

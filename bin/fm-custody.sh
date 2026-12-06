@@ -64,9 +64,11 @@
 FM_CUSTODY_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)"
 FM_CUSTODY_NS=refs/fm/custody
 
-# A task id as Firstmate names them, so it is also one ref name component.
+# A task id as Firstmate names them that is also one ref name component: no
+# ".." and no trailing ".lock" (git check-ref-format's rules for it).
 fm_custody_task_valid() {  # <task>
-  [[ "$1" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$ ]] && git check-ref-format "$FM_CUSTODY_NS/$1/x"
+  [[ "$1" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$ ]] || return 1
+  case "$1" in *..*|*.lock) return 1 ;; esac
 }
 
 # Moves the anchor and archive refs of every task into custody, once per
