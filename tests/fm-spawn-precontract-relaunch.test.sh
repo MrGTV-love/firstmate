@@ -29,7 +29,7 @@ dispatch() {
   CASE_WT="$TMP_ROOT/$1/wt"
   fm_test_spawn_home "$CASE_HOME" claude
   CASE_FAKE=$(make_spawn_fakebin "$TMP_ROOT/$1/fake" claude)
-  fm_git_worktree "$TMP_ROOT/$1/project" "$CASE_WT" "wt-$1" >/dev/null
+  fm_git_worktree "$TMP_ROOT/$1/project" "$CASE_WT" "wt-${1// /-}" >/dev/null
   fm_test_spawn_brief "$CASE_HOME" "$ID" 'Export every fixture ticket to CSV.'
   out=$(FM_BACKEND=tmux fm_test_run_spawn "$CASE_HOME" "$CASE_WT" "$CASE_FAKE" "$ID" "$TMP_ROOT/$1/project" \
     --mode no-mistakes --yolo off 2>&1) || fail "the fresh no-mistakes spawn failed: $out"
@@ -82,7 +82,7 @@ test_precontract_relaunch_supersedes_the_verification_plan() {
 }
 
 test_pinned_relaunch_keeps_the_contract_intent() {
-  local out section contract other pin
+  local out section contract other pin after
   dispatch pinned
   contract="$CASE_HOME/data/$ID/contract.md"
   assert_grep "contract=$contract@" "$CASE_HOME/state/$ID.meta" "the fresh spawn did not pin its contract"
@@ -98,6 +98,9 @@ test_pinned_relaunch_keeps_the_contract_intent() {
   section=$(intent_section)
   assert_contains "$section" "--intent-file $contract" "the pinned relaunch no longer hands the run its contract"
   assert_not_contains "$section" "$other" "the pinned relaunch read the brief's pointer instead of the pin"
+  after=$(awk '/^# Current no-mistakes intent contract$/ { seen = 1 } seen' "$CASE_HOME/data/$ID/launch-brief.md" | grep -o -e '--intent-file [^ `]*' | sort -u)
+  [ "$after" = "--intent-file $contract" ] || fail "an --intent-file after the overlay names a path other than the pin: $after"
+  assert_not_contains "$(awk '/^# Current no-mistakes intent contract$/ { seen = 1 } seen' "$CASE_HOME/data/$ID/launch-brief.md")" "contract=\` line" "the launch after the overlay still points at the brief's contract= line"
   assert_not_contains "$section" "pins no acceptance contract" "a pinned relaunch was treated as pre-contract"
   pass "fm-spawn: relaunching a ship whose record pins a contract keeps passing it as --intent-file"
 }

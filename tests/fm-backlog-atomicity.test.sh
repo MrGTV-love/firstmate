@@ -1812,6 +1812,7 @@ test_trailing_newline_data_path_fails_closed() {
 
   out=$(FM_DATA_OVERRIDE="$data" run_ship_spawn "$case_dir" "$id") || rc=$?
   [ "$rc" -ne 0 ] || fail "trailing-newline data path bypassed dispatch transition"
+  assert_contains "$out" "directory contains an invalid control byte" "trailing-newline dispatch was not refused for its control byte"
   assert_absent "$home/state/$id.meta" \
     "trailing-newline dispatch published a task record"
   [ "$(tasks-axi show "$id" --file "$backlog_alias" 2>/dev/null | sed -n 's/^  state: *//p' | head -1)" = queued ] \

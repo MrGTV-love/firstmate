@@ -478,7 +478,7 @@ fm_contract_problems() {  # <contract>
       if (fenced) next
       before = prev
       prev = raw
-      if (raw ~ /^ ? ? ?=+[ \t]*$/ && before ~ /^ ? ? ?[^ \t#]/ && before !~ /^[ \t]*([-*+]|[0-9]+[.)])[ \t]/) {
+      if (raw ~ /^ ? ? ?=+[ \t]*$/ && before ~ /^ ? ? ?[^ \t]/ && before !~ /^ ? ? ?#+([ \t]|$)/ && before !~ /^[ \t]*([-*+]|[0-9]+[.)])[ \t]/) {
         finish_card()
         group = ""
         section = ""
@@ -736,7 +736,7 @@ fm_brief_intent_section() {  # <contract>
 
 fm_brief_intent_overlay() {  # <contract> <brief> [base-branch]
   fm_brief_intent_section "$1"
-  [ -z "$1" ] || fm_nm_preflight_block "$2" "${3:-}"
+  [ -z "$1" ] || fm_nm_preflight_block "$2" "${3:-}" "$1"
 }
 
 # Succeed when text has a line other than blank lines and ATX headings, so a
@@ -875,8 +875,8 @@ EOF
 # The no-mistakes new-run preflight and start path: the PR size and merge check
 # against a freshly fetched base, the contract passed as --intent-file, and the
 # memory-guarded admission.
-fm_nm_preflight_block() {  # <brief> [base-branch]
-  local root brief_q memory_q home_q prepush_q base_q
+fm_nm_preflight_block() {  # <brief> [base-branch] [contract]
+  local root brief_q memory_q home_q prepush_q base_q contract_q contract_where
   root=$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}/.." && pwd)
   printf -v prepush_q '%q' "$root/bin/fm-prepush-check.sh"
   printf -v brief_q '%q' "$1"
@@ -886,12 +886,18 @@ fm_nm_preflight_block() {  # <brief> [base-branch]
   # so the size and merge checks judge the branch against current base.
   base_q=HEAD
   [ -z "${2:-}" ] || printf -v base_q '%q' "refs/heads/$2"
+  contract_q='<contract>'
+  contract_where="where \`<contract>\` is the absolute path on this brief's \`contract=\` line"
+  if [ -n "${3:-}" ]; then
+    printf -v contract_q '%q' "$3"
+    contract_where="the absolute path pinned for this task"
+  fi
   cat <<EOF
 Before starting a new no-mistakes run, complete two fast local preflights so push-gate parks and unwired seams do not burn full pipeline rounds:
 1. Run \`git fetch --quiet --refmap= origin $base_q && bash $prepush_q --base FETCH_HEAD --brief $brief_q\` in this worktree. It checks your diff against this brief's PR size budget, checks that your branch merges cleanly with the freshly fetched base, then runs any configured local \`pre-push\` hooks against \`merge-base..HEAD\`; fix any failure locally before starting the run, and if the diff exceeds the budget, report it to firstmate rather than raising the budget yourself.
 2. If your implementation spanned multiple layers or parallel subagent tracks, run a caller-wiring and boundary seam audit: verify every new writer, RPC or handler, schema field, and scope filter has a live production caller and an end-to-end boundary test exercising the seam, not just per-track unit tests.
-Pass \`--intent-file <contract>\` when starting the run, where \`<contract>\` is the absolute path on this brief's \`contract=\` line: the task's adopted acceptance contract, which the run grades the work against. Omit it when reattaching to an existing run.
-Start each NEW run through \`FM_HOME=$home_q $memory_q run --pipeline-priority <class> -- no-mistakes axi run --intent-file <contract>\`, using the task class that this brief's \`Choose class\` line names and keeping any unchanged base-branch or profile flags, not the bare run command.
+Pass \`--intent-file $contract_q\` when starting the run, $contract_where: the task's adopted acceptance contract, which the run grades the work against. Omit it when reattaching to an existing run.
+Start each NEW run through \`FM_HOME=$home_q $memory_q run --pipeline-priority <class> -- no-mistakes axi run --intent-file $contract_q\`, using the task class that this brief's \`Choose class\` line names and keeping any unchanged base-branch or profile flags, not the bare run command.
 That path records a fresh host memory reading immediately before exec and refuses the new run with exit 75 while native memory pressure is high or its readings are unavailable; it never stops existing work.
 If it exits 75, do not retry it on your own: keep your branch and commits, append one \`paused:\` status line that quotes the printed reading's \`pressure_level\`, \`available_bytes\`, \`unused_bytes\`, \`compressor_bytes\`, \`swap_used_bytes\` and \`reasons\` as an external host-memory wait for firstmate to re-admit, then end your turn and start the run again only when firstmate tells you to.
 After a healthy memory reading, a new run joins the host pipeline-start queue: it may wait there (\`fm-cpu-pass: pipeline-start waiting\`) or refuse with exit 125 when the run database cannot be read, and a call that ends before it prints \`fm-cpu-pass: pipeline-start admitted\` created no run, so issue the same fresh start again the same way rather than a flagless reattach.
