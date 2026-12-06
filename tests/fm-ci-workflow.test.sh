@@ -7,8 +7,8 @@
 # safeguards: PR runs supersede within one PR, main pushes coalesce into one
 # running plus one pending run per branch without ever cancelling the running
 # one, and every CI job carries a finite hang tripwire drawn from the
-# three-tier timeout policy that docs/fm-test-portable-shards.md "Timeouts"
-# owns (fast, normal, heavy), so no job drifts back to a one-off number.
+# four-tier timeout policy that docs/fm-test-portable-shards.md "Timeouts"
+# owns (fast, normal, heavy, watcher), so no job drifts back to a one-off number.
 #
 # The workflow is parsed as YAML and its concurrency expressions are resolved
 # against simulated pull_request and push contexts, so the assertions describe
@@ -77,7 +77,9 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("timeout-minutes
 # one-off number the policy removed.
 FAST_TIER_JOBS='pr-plan ci-gate test-coverage invariants tests-timing-aggregate'
 NORMAL_TIER_JOBS='lint lint-pr tests-pr-changed tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3 tests-portable-family-parallel tests-portable-serial cpu-pass-concurrency macos-stock-bash'
-HEAVY_TIER_JOBS='tests-herdr cancel-on-failure'
+HEAVY_TIER_JOBS='tests-herdr'
+# The PR cancel job's own tier: its deadline must outlast the heavy backstop.
+WATCHER_TIER_JOBS='cancel-on-failure'
 
 # Print the one timeout every listed job shares; fail on any disagreement.
 tier_timeout() {  # <tier> <job>...
@@ -154,21 +156,21 @@ end
   pass "every ci.yml job carries a finite timeout"
 }
 
-# Every job sits in exactly one tier, and the workflow carries exactly three
+# Every job sits in exactly one tier, and the workflow carries exactly four
 # distinct job-level timeouts: one per tier, no one-off numbers.
 test_every_job_belongs_to_exactly_one_timeout_tier() {
   local expected actual distinct
   # shellcheck disable=SC2086
-  expected=$(printf '%s\n' $FAST_TIER_JOBS $NORMAL_TIER_JOBS $HEAVY_TIER_JOBS | LC_ALL=C sort)
+  expected=$(printf '%s\n' $FAST_TIER_JOBS $NORMAL_TIER_JOBS $HEAVY_TIER_JOBS $WATCHER_TIER_JOBS | LC_ALL=C sort)
   [ "$(printf '%s\n' "$expected" | LC_ALL=C sort -u)" = "$expected" ] \
     || fail "a job is listed in more than one timeout tier:"$'\n'"$expected"
   actual=$(workflow_jobs | LC_ALL=C sort) || fail "could not list ci.yml jobs"
   [ "$actual" = "$expected" ] \
     || fail "ci.yml jobs and the timeout tiers disagree; every job must join one tier"$'\n'"workflow: $(printf '%s' "$actual" | tr '\n' ' ')"$'\n'"tiers: $(printf '%s' "$expected" | tr '\n' ' ')"
   distinct=$(for job in $expected; do job_timeout "$job"; done | LC_ALL=C sort -u | wc -l | tr -d ' ')
-  [ "$distinct" = 3 ] \
-    || fail "ci.yml must carry exactly three distinct job timeouts (fast, normal, heavy), got $distinct"
-  pass "every ci.yml job belongs to one of the three timeout tiers"
+  [ "$distinct" = 4 ] \
+    || fail "ci.yml must carry exactly four distinct job timeouts (fast, normal, heavy, watcher), got $distinct"
+  pass "every ci.yml job belongs to one of the four timeout tiers"
 }
 
 # Fast tier: seconds-long checks share one short tripwire in the 5-10 minute band.
@@ -196,10 +198,9 @@ test_normal_tier_shares_one_budget() {
   pass "normal tier jobs share one $normal minute budget"
 }
 
-# Heavy tier: Herdr carries a job-level last-resort backstop above the normal
-# tier, while its family-run step owns a tighter tripwire so the always()
-# cleanup and timing upload still run after a hang. The PR cancel job shares the
-# backstop because it must outlive the slowest behavior job it watches.
+# Heavy tier: Herdr alone carries a job-level last-resort backstop above the
+# normal tier, while its family-run step owns a tighter tripwire so the
+# always() cleanup and timing upload still run after a hang.
 test_heavy_tier_keeps_a_step_tripwire_under_a_job_backstop() {
   local normal heavy step
   # shellcheck disable=SC2086
@@ -419,10 +420,7 @@ lint_uploads = jobs.fetch("lint").fetch("steps").select do |s|
     s.fetch("with", {}).fetch("name", "").start_with?("fm-tested-tree-")
 end
 raise "lint must not duplicate the fm-tested-tree upload now owned by pr-plan" unless lint_uploads.empty?
-# The PR cancel job only stops a run that is already red; the gate must neither
-# wait for it nor turn red from it.
-raise "ci-gate must need every other job except the PR cancel job" \
-  unless Array(gate["needs"]).sort == (jobs.keys - %w[ci-gate cancel-on-failure]).sort
+raise "ci-gate must need every other job" unless Array(gate["needs"]).sort == (jobs.keys - ["ci-gate"]).sort
 gate_steps = gate.fetch("steps").select { |s| s.key?("run") }
 raise "ci-gate must have one run step" unless gate_steps.length == 1
 gate_step = gate_steps.first
@@ -513,6 +511,11 @@ cases = {
     [{event: "pull_request", outputs: plan.call("false", "true", "true"),
       results: {"tests-herdr" => "cancelled", "macos-stock-bash" => "cancelled", "cancel-on-failure" => "cancelled"}},
      always + fast + watch + %w[tests-herdr macos-stock-bash], false],
+  # A run cancelled from outside (a newer push or a manual cancel) after every
+  # required job passed, while the cancel job still polls, ends red too.
+  "escalated PR cancelled from outside while the cancel job polled" =>
+    [{event: "pull_request", outputs: plan.call("true"), results: {"cancel-on-failure" => "cancelled"}},
+     always + ["pr-plan"] + full + watch, false],
   # The state the PR cancel job leaves: the first failure, every behavior lane
   # it cut short cancelled, the timing aggregate skipped, the cheap checks passed.
   "escalated PR stopped by the cancel job after a serial failure" =>
@@ -592,7 +595,14 @@ end
 steps = cancel.fetch("steps")
 raise "the cancel job must be one run step that checks out nothing" unless steps.length == 1 && steps.first.key?("run")
 step = steps.first
-%w[POLL_SECONDS DEADLINE_SECONDS].each { |k| raise "cancel step lost its #{k} setting" unless step.fetch("env").key?(k) }
+poll = Integer(step.fetch("env").fetch("POLL_SECONDS"))
+deadline = Integer(step.fetch("env").fetch("DEADLINE_SECONDS"))
+# The deadline outlasts the slowest behavior job's own limit, and a last poll
+# still ends before the job's own timeout, so the job never times out red.
+herdr_limit = Integer(jobs.fetch("tests-herdr").fetch("timeout-minutes")) * 60
+raise "cancel deadline #{deadline}s must outlast the Herdr limit #{herdr_limit}s" unless deadline > herdr_limit
+raise "cancel deadline #{deadline}s plus a #{poll}s poll must end before the job timeout" \
+  unless deadline + poll < Integer(cancel.fetch("timeout-minutes")) * 60
 
 gate_name = jobs.fetch("ci-gate").fetch("name")
 self_name = cancel.fetch("name")
@@ -609,22 +619,26 @@ all_running = cheap_done + [watching, job.call("Behavior portable serial 3", "in
                             job.call("Behavior portable serial 1", "in_progress")]
 cancel_call = "api -X POST repos/MrGTV-love/firstmate/actions/runs/4242/cancel"
 
-# label => [job pages served in order (nil = a failed read), env overrides, cancel exit status,
-#           expected cancel calls, expected job-list reads]
+herdr_running = cheap_done + [watching, job.call("Behavior tests (Herdr 1)", "in_progress"), job.call("Behavior portable serial 1", "in_progress")]
+herdr_failed = cheap_done + [watching, done.call("Behavior tests (Herdr 1)", "failure"), job.call("Behavior portable serial 1", "in_progress")]
+
+# label => [job pages served in order (nil = a failed read), seconds already spent watching,
+#           cancel exit status, expected cancel calls, expected job-list reads]
 cases = {
-  "a failed serial shard while other shards run" => [[serial_failed], {}, 0, 1, 1],
+  "a failed serial shard while other shards run" => [[serial_failed], 0, 0, 1, 1],
   "a timed-out shard while other shards run" =>
-    [[cheap_done + [watching, done.call("Behavior tests (Herdr 2)", "timed_out"), job.call("Behavior tests (Herdr 1)", "in_progress")]], {}, 0, 1, 1],
-  "shards still running, then one fails" => [[all_running, serial_failed], {}, 0, 1, 2],
-  "a failed job-list read, then a failure" => [[nil, serial_failed], {}, 0, 1, 2],
-  "a refused cancel leaves the job green" => [[serial_failed], {}, 1, 1, 1],
+    [[cheap_done + [watching, done.call("Behavior tests (Herdr 2)", "timed_out"), job.call("Behavior tests (Herdr 1)", "in_progress")]], 0, 0, 1, 1],
+  "shards still running, then one fails" => [[all_running, serial_failed], 0, 0, 1, 2],
+  "a failed job-list read, then a failure" => [[nil, serial_failed], 0, 0, 1, 2],
+  "a refused cancel leaves the job green" => [[serial_failed], 0, 1, 1, 1],
   "every job finished green" =>
-    [[cheap_done + [watching, done.call("Behavior portable serial 3"), job.call(aggregate_name, "in_progress")]], {}, 0, 0, 1],
+    [[cheap_done + [watching, done.call("Behavior portable serial 3"), job.call(aggregate_name, "in_progress")]], 0, 0, 0, 1],
   "the timing aggregate failing while a lane still runs" =>
-    [[cheap_done + [watching, done.call(aggregate_name, "failure"), job.call("Behavior portable serial 1", "in_progress")]], {}, 0, 1, 1],
+    [[cheap_done + [watching, done.call(aggregate_name, "failure"), job.call("Behavior portable serial 1", "in_progress")]], 0, 0, 1, 1],
   "a failure with only the gate left" =>
-    [[cheap_done + [watching, done.call("Behavior portable serial 3", "failure"), job.call(gate_name, "queued")]], {}, 0, 0, 1],
-  "jobs still running at the deadline" => [[all_running], {"DEADLINE_SECONDS" => "0"}, 0, 0, 1],
+    [[cheap_done + [watching, done.call("Behavior portable serial 3", "failure"), job.call(gate_name, "queued")]], 0, 0, 0, 1],
+  "a hung Herdr job failing past minute 112" => [[herdr_running, herdr_failed], herdr_limit - 480, 0, 1, 2],
+  "jobs still running at the deadline" => [[all_running], deadline, 0, 0, 1],
 }
 
 fake_gh = <<~'SH'
@@ -649,7 +663,7 @@ fake_gh = <<~'SH'
   jq -r "$filter" "$page"
 SH
 
-cases.each do |label, (pages, overrides, cancel_status, want_cancels, want_reads)|
+cases.each do |label, (pages, started, cancel_status, want_cancels, want_reads)|
   Dir.mktmpdir("fm-cancel-on-failure") do |dir|
     File.write(File.join(dir, "gh"), fake_gh)
     File.chmod(0o755, File.join(dir, "gh"))
@@ -662,8 +676,9 @@ cases.each do |label, (pages, overrides, cancel_status, want_cancels, want_reads
     env = step.fetch("env").transform_values(&:to_s).merge(
       "GH_TOKEN" => "fixture", "POLL_SECONDS" => "0", "FAKE_GH_DIR" => dir, "PATH" => "#{dir}:#{ENV.fetch("PATH")}",
       "GITHUB_REPOSITORY" => "MrGTV-love/firstmate", "GITHUB_RUN_ID" => "4242", "GITHUB_RUN_ATTEMPT" => "2"
-    ).merge(overrides)
-    out, status = Open3.capture2e(env, "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step.fetch("run"))
+    )
+    # Setting bash's SECONDS starts the real step as if it had already watched that long.
+    out, status = Open3.capture2e(env, "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", "SECONDS=#{started}\n#{step.fetch("run")}")
     calls = File.read(File.join(dir, "calls")).lines.map(&:strip)
     reads = calls.reject { |c| c.include?("-X POST") }
     cancels = calls.select { |c| c.include?("-X POST") }

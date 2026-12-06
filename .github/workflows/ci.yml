@@ -26,7 +26,7 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Timeout policy: docs/fm-test-portable-shards.md "Timeouts" owns the three
+# Timeout policy: docs/fm-test-portable-shards.md "Timeouts" owns the four
 # tiers and their rationale; tests/fm-ci-workflow.test.sh guards this workflow.
 # Each job comment identifies the tier implemented by its executable value.
 #
@@ -932,7 +932,9 @@ jobs:
   # checks is what keeps a behavior failure from cancelling them. Main pushes
   # keep every result. Fork pull requests get a read-only token that cannot
   # cancel, so they skip this job and keep only the in-matrix fail-fast.
-  # ci-gate does not need this job, so it can neither delay nor fail the gate.
+  # ci-gate needs this job and accepts only success or skipped from it, so a
+  # run cancelled from outside while this job polls also ends red, and a green
+  # run waits for this job's last poll.
   cancel-on-failure:
     name: Cancel PR run on first failure
     runs-on: ubuntu-latest
@@ -944,9 +946,10 @@ jobs:
     # The only job that holds actions: write; it checks out nothing.
     permissions:
       actions: write
-    # Heavy tier: it must outlive the slowest behavior job it watches, and it
-    # stops watching at its own deadline so it never times out red.
-    timeout-minutes: 120
+    # Watcher tier: its deadline outlasts the slowest behavior job's own limit
+    # (the Herdr backstop), and it stops at that deadline before this cap so it
+    # never times out red.
+    timeout-minutes: 130
     steps:
       - name: Cancel the run once a job has failed
         env:
@@ -954,15 +957,16 @@ jobs:
           # One job-list read a minute keeps every concurrent watcher well inside
           # the repository's shared 1,000-requests-an-hour token budget.
           POLL_SECONDS: '60'
-          DEADLINE_SECONDS: '6600'
+          DEADLINE_SECONDS: '7500'
         run: |
           set -u
           run_api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           while :; do
             if rows=$(gh api --paginate "$run_api/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
               --jq '.jobs[] | [.name, .status, .conclusion // ""] | @tsv'); then
-              # Nothing to cancel in the gate or this job; the seconds-long aggregate can
-              # trigger a cancel when it fails but never counts as work left to cancel.
+              # Neither this job nor the gate that waits for it is work left to cancel.
+              # The seconds-long aggregate never counts as work left, but its failure
+              # still triggers a cancel.
               verdict=$(printf '%s\n' "$rows" | awk -F '\t' '
                 NF == 0 || $1 == "CI gate" || $1 == "Cancel PR run on first failure" { next }
                 $1 != "Behavior timing aggregate" && $2 != "completed" { open = 1 }
@@ -1016,6 +1020,7 @@ jobs:
       - tests-herdr
       - macos-stock-bash
       - tests-timing-aggregate
+      - cancel-on-failure
     if: always()
     # Fast tier: the gate reads the needed job results in seconds.
     timeout-minutes: 5
