@@ -710,7 +710,8 @@ fm_lint_run_workflows() {
 
 # Backend adapters belong behind tasks-axi. Keep direct Beads CLI invocations
 # out of firstmate's core scripts so every configured backend follows the same
-# lifecycle path.
+# lifecycle path. The same pass keeps the supervision grace and the watcher
+# beacon age in their one owner, bin/fm-wake-lib.sh.
 fm_lint_run_backend_purity() {
   if [ -r "$SELF_DIR/fm-duration.py" ]; then
     if [ -n "${CHANGED_BASE:-}" ] && [ -n "${merge_base:-}" ]; then
@@ -945,6 +946,18 @@ fm_lint_run_backend_purity() {
       return count
     }
     /^[[:space:]]*#/ { next }
+    # The supervision grace and the watcher beacon age have one owner,
+    # bin/fm-wake-lib.sh. A numeric grace default or a direct beacon-age read
+    # anywhere else is a second definition that drifts from the first.
+    FILENAME !~ /(^|\/)bin\/fm-wake-lib\.sh$/ {
+      if ($0 ~ /(FM_GUARD_GRACE|FM_WATCHER_STALE_GRACE)(:-|=)[0-9]/ \
+        || $0 ~ /(^|[^[:alnum:]_])([[:alnum:]_]*_)?(grace|GRACE)=300([^0-9]|$)/ \
+        || $0 ~ /(^|[^[:alnum:]_])(grace|GRACE)="?[$][{][0-9]+:-300[}]/)
+        print FILENAME ":" FNR ": supervision grace literal; default to ${FM_GUARD_GRACE:-$(fm_poll_derived_grace)} (bin/fm-wake-lib.sh)"
+      if ($0 ~ /(fm_path_age|fm_path_mtime|stat_mtime|stat[[:space:]]+-[fc]|[[:space:]]-(nt|ot|newer)[[:space:]])/ \
+        && $0 ~ /(last-watcher-beat|[$][{]?[[:alnum:]_]*([Bb][Ee][Aa][Tt]|[Bb][Ee][Aa][Cc][Oo][Nn]))/)
+        print FILENAME ":" FNR ": watcher beacon age read; use fm_watcher_beacon_fresh or fm_watcher_beacon_age (bin/fm-wake-lib.sh)"
+    }
     {
       count=split_commands($0, segments)
       for (i=1; i<=count; i++) {
@@ -1254,7 +1267,6 @@ bin/fm-control.sh	39808
 bin/fm-cpu-pass.sh	167
 bin/fm-crew-state.sh	30829
 bin/fm-cursor-lib.sh	215
-bin/fm-decision-hold.sh	315
 bin/fm-devin-config.sh	165
 bin/fm-dispatch-capacity-lib.sh	2874
 bin/fm-dispatch-capacity.sh	3073

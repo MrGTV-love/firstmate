@@ -13,7 +13,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-operational-input.sh` | Construct and parse the canonical cross-language operational-input protocol |
 | `fm-bootstrap.sh`        | Detect toolchain and fleet problems, run the locked session-start sweeps, and install approved tools |
 | `fm-startup-network.sh`  | Run session start's network checks and inactive-outcome scan off its blocking path, retaining reports and durable findings |
-| `fm-fleet-sync.sh`       | Refresh project clones with safe fast-forwards, self-heals, `STUCK:` reports, branch pruning, bounded recovery from an orphaned `.git/packed-refs.lock`, and the one write of `maintenance.pack-refs.enabled=false` in every clone |
+| `fm-fleet-sync.sh`       | Refresh project clones with safe fast-forwards, self-heals, `STUCK:` reports, bounded recovery from an orphaned `.git/packed-refs.lock`, and the one write of `maintenance.pack-refs.enabled=false` in every clone |
 | `fm-fleet-snapshot.sh`   | Print structured fleet snapshot JSON and write only observational caches (its header owns which; schema `fm-fleet-snapshot.v1`) |
 | `fm-home-summary-refresh.sh` | Atomically publish this home's structured summary ledger                         |
 | `fm-fleet-ledger.sh`     | Append the opt-in fleet activity ledger's records ([contract](fleet-ledger.md))      |
@@ -34,7 +34,6 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | [`fm-backlog-handoff.sh`](../bin/fm-backlog-handoff.sh) | Move queued backlog items into a secondmate home; its header owns route-specific wake outcomes and retries |
 | `fm-backlog-receive.sh`  | Idempotently ingest one confined remote handoff outbox through tasks-axi             |
 | `fm-captain-hold.sh`     | Hold tasks for the captain, record the captain's answers, withdraw a hold a recorded captain ruling made moot, gate investigation completion, and report record divergence between the status log and the backlog |
-| `fm-decision-hold.sh`    | One-release compatibility shim mapping the retired decision commands onto fm-captain-hold.sh |
 | [`fm-brief.sh`](../bin/fm-brief.sh) | Scaffold ship (explicit `--mode`, plus the project's registered `--forge`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout; emitted ship/scout briefs own the private-service cleanup rule |
 | [`fm-dod-lib.sh`](../bin/fm-dod-lib.sh) | Own ship/scout worker role scope, ship definitions of done, the [task Definition of Done](configuration.md#task-definition-of-done-ship-and-scout-briefs) scaffold and its fresh-spawn placeholder check, the named-head reachability gate on ship `done:` acceptance, the no-mistakes `--intent` contract, and the separate no-mistakes verification plan (`--verification-plan <brief>`) |
 | [`fm-prepush-check.sh`](../bin/fm-prepush-check.sh) | Before a new no-mistakes run, check the current worktree's changed-line count against its PR size budget and its merge with the base, then run its pre-commit-configured `pre-push` hooks; its header owns the base, budget, merge, runner, and skip rules |
@@ -75,13 +74,14 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-guard-lint.sh`       | Validate the guard registry against the nine spec rules, require every refusal site to map to a guard, and enforce the shrink-only allowlist ([spec](guard-spec.md)) |
 | `fm-guard-sites.py`      | Enumerate every refusal site in the runtime code and map each to a registry entry for `fm-guard-lint.sh` ([signatures](guard-spec.md#refusal-sites)) |
 | `fm-guard-refcheck.sh`   | Prove every wired hook path resolves, every registry path exists, and no retired guard is referenced live |
+| [`fm-pr-guards.sh`](../bin/fm-pr-guards.sh) | Run the test-size, guard-reference, guard-registry and touched-guard checks as one entrypoint for the no-mistakes lint step and CI's `Test coverage guard` job; its header owns the checks and the base |
 | `fm-guard-event.sh`      | Append one guard decision event per call, never influencing the decision it records |
 | `fm-home-write.sh`       | Write one untracked, gitignored record under `$FM_HOME/data/` when a background session's worktree guard refuses Write and Edit there; refuses every other target unchanged |
 | `fm-home-write.py`       | The engine behind `fm-home-write.sh`                                                 |
 | `fm-guard-metrics.sh`    | Compute per-guard and per-rule opportunities, fires, override rate, refusal-to-bypass ratio, clear cost, and the retirement verdict |
 | `fm-guard-workarounds.py` | Report read-only evidence of tree-equal merges and base-merge-only head changes ([spec](guard-spec.md#instrumentation)) |
 | `fm-guard-readiness.py`  | Validate Strict-tier pre-review guard readiness records (hashed case plan, pre-code different-family check, contract-criteria trace, and decision-point fault coverage) before first review dispatch and independent review verification |
-| `fm-supervision-liveness-lib.sh` | Shared supervision-liveness predicate and reason vocabulary for the turn-end guards and the fleet guard |
+| `fm-supervision-liveness-lib.sh` | Shared supervision verdict, owner table, and reason vocabulary for the guards, inbox readiness, and the watchdog |
 | `fm-primary-scope-lib.sh` | Shared marker-or-plain-checkout primary-home predicate for tracked hooks             |
 | `fm-session-lock-lib.sh` | Shared session-lock ownership from harness ancestry, a trusted Claude session id, a tagged native DSH Web session id, or an agy rewaker's secret-bound delegate in a `config/agy-async` home, for fm-lock.sh and the Claude Stop auto-arm, plus the read-only lock inspection behind `fm-lock.sh status` and `fm-inbox.sh ready` |
 | `fm-claude-fast-lock-lib.sh` | Claude-hook-only fast path to the `fm-session-lock-lib.sh` ownership verdict, falling back to that library before any mutation |
@@ -138,7 +138,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-idle-reap-lib.sh` | Shared automatic-reap eligibility for scan and locked teardown admission |
 | `fm-session-janitor-lib.sh` | Pre-landing finished-session janitor classification, two-stage lock-verified release, no-mistakes SQLite check, and read-only endpoint absence proofs |
 | `fm-merge-prune.sh` | Prune a merged task's pool copy right after its PR merges: run teardown unforced, remove the copy teardown returns, retry transient refusals, and keep or remove a refused copy only on live proof |
-| `fm-merge-prune-lib.sh` | Provable-scratch proofs for the merge prune's fallback (clean, pushed, scratch-only, unused, nested copies) |
+| `fm-merge-prune-lib.sh` | Provable-scratch proofs for the merge prune's fallback (clean, landed, scratch-only, unused, nested copies) |
 | `fm-afk-contract.sh`     | Own the away-or-quiet record's posture, schema, entry, read-back, archive, and cross-subsystem authority lock |
 | `fm-afk-start.sh`        | Run the common sourceable away-mode daemon entry in the foreground                      |
 | `fm-afk-launch.sh`       | Own away/quiet entry (same-turn record write, then read-back), exit, rollback, and any backend terminal lifecycle |
@@ -153,17 +153,16 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-scratch-lib.sh`      | Single owner of per-command scratch entries in the shared temp dir: owner-named, released by the command, reaped after a KILL |
 | `fm-task-docker-lib.sh`  | Single owner of which Docker containers, networks, and volumes belong to a task, and of their removal at teardown |
 | `fm-timing-lib.sh`       | Single owner of the deferred network stage's per-step elapsed-time records, inert unless a run asks for them |
-| `fm-supervision-lib.sh`  | Shared supervision-need and watcher-beacon freshness predicates |
+| `fm-supervision-lib.sh`  | Shared supervision-need predicate |
 | `fm-ff-lib.sh`           | Shared guarded fast-forward/reconcile helper for origin pulls and secondmate syncs, with durable divergence markers |
 | `fm-lock-lib.sh`         | Shared "is this git lock provably abandoned?" proof used by teardown and fleet-sync   |
-| `fm-branch-ref-dirs-lib.sh` | Single owner of restoring a project clone's ship-branch folders (the registered prefix's and the deleted branch's) after a last-loose-ref delete (fleet-sync prune, teardown, landing-loop train rollback) |
+| `fm-branch-ref-dirs-lib.sh` | Single owner of restoring a project clone's ship-branch folders (the registered prefix's and the deleted branch's) after a last-loose-ref delete (teardown, landing-loop train rollback) |
 | `fm-config-inherit-lib.sh` | Shared primary-to-secondmate inherited local-material propagation and config-reread delivery |
 | `fm-tasks-axi.sh`        | Run `tasks-axi` against this home's backlog from any working directory               |
 | `fm-tasks-axi-lib.sh`    | Shared backlog-backend selector and `tasks-axi` compatibility probe                  |
 | `fm-backlog-transition-lib.sh` | Pair task-record changes with their backlog transitions and replay interrupted closes |
 | `fm-quota-axi-lib.sh`    | Shared `quota-axi` compatibility floor and quota snapshot schema validation           |
 | `fm-quota-choose.sh`     | Choose the first candidate with known positive quota from an ordered harness:model list |
-| `fm-review-agent-select.sh` | Dry-run the review-agent choice from live quota and the review rule, and log the evidence |
 | `fm-vendor-auth-probe.sh`| Run one hard-bounded, non-destructive authentication probe of a named vendor CLI and report the fact |
 | [`fm-wake-drain.sh`](../bin/fm-wake-drain.sh) | Inspect, present, and acknowledge actor-local wake rows; its header owns query and presentation modes |
 | `fm-wake-grant.sh`       | Serialize Pi supervision-branch wake-row claim activation, publication, release, and deactivation |

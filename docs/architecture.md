@@ -226,13 +226,9 @@ That block owns the live wait shape for the running primary harness; [configurat
 The arm layer records one bounded lifecycle row per observed cycle in `state/.watch-cycle-exits.log`; `state/.watch-triage.log` remains exclusively the absorbed-wake debug log.
 Pi, omp, and OpenCode verify session-lock ownership and launch one singleton successor from their child-close handlers before delivering an actionable wake prompt, with bounded exponential retry for failed restoration.
 Pi additionally retains an established predecessor across ordinary same-process session shutdown until the replacement generation commits its tracked arm, and its active-versus-handoff generation marker prevents an absent replacement extension from satisfying the fresh-beacon handoff tolerance.
-<<<<<<< HEAD
-Claude's `bin/fm-claude-stop-autoarm.sh` hook fires on every Stop and, when the home is eligible and still needs supervision, claims one home-scoped cycle, foregrounds the arm wrapper (or the [supervision host](supervision-host.md), which runs by default on Claude), and translates actionable closes into exit-2 rewakes.
+Claude's `bin/fm-claude-stop-autoarm.sh` hook owns [Stop/StopFailure re-arm and rewake](watcher-continuity.md#claude-stop-hook).
+It fires on every Stop and StopFailure and, when the home is eligible and still needs supervision, claims one home-scoped cycle, foregrounds the arm wrapper (or the [supervision host](supervision-host.md), which runs by default on Claude), and translates actionable closes into exit-2 rewakes.
 Close classification and retries are owned by [`watcher-continuity.md`](watcher-continuity.md#claude-arm-failures) for direct arms and [`supervision-host.md`](supervision-host.md#failure-direction) for hosts; [`turnend-guard.md`](turnend-guard.md#failure-progression-and-block-budget) owns failure-episode coordination.
-=======
-Claude's `bin/fm-claude-stop-autoarm.sh` owns [Stop/StopFailure re-arm and rewake](watcher-continuity.md#claude-stop-hook), foregrounding the arm wrapper or the [supervision host](supervision-host.md), which runs by default on Claude.
-It suppresses failed-looking closes when the same identity-matched watcher is healthy, retries genuine failures within a bound, and coordinates exhausted failure episodes with the Claude turn-end guard as documented in [`turnend-guard.md`](turnend-guard.md).
->>>>>>> 5c935cfba (fix: restore Claude supervision after API-error turn ends (#8134))
 [`watcher-continuity.md`](watcher-continuity.md) owns Claude's residual active-turn coverage and watcher-status command-gating boundary.
 Cursor's `bin/fm-turnend-guard-cursor.sh` hook is the same between-turns shape in one synchronous step: it parks the awaited `stop` hook on the arm wrapper and translates an actionable close into one `followup_message`, with a generation baton that makes an older park still running after the next `stop` claim stand down instead of leaking a stale duplicate wake.
 Antigravity's Stop hook parks the same way by default, with an opt-in detached rewaker; [Antigravity park](turnend-guard.md#antigravity-park) owns that boundary.
@@ -556,7 +552,7 @@ Clean default-branch clones fast-forward to `origin/<default>`, and a clean deta
 Dirty clones, non-default branches, detached HEADs with unique commits, diverged defaults, and default branches checked out in another worktree are reported as `STUCK:` with their behind count and left untouched.
 Fetches blocked by an orphaned `.git/packed-refs.lock` use bounded retries and remove the lock only when the shared staleness proof can prove it abandoned; [configuration.md](configuration.md#toolchain) owns the recovery details and tuning knobs.
 Local-only projects, clones without an origin remote, and fetch failures remain benign skips.
-The refresh also prunes local branches whose remote is gone and that no worktree still needs.
+The refresh never deletes a local branch, because a branch can also be deleted on the forge after its pull request was closed unmerged.
 
 ## Self-updates stay safe
 

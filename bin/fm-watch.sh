@@ -366,7 +366,10 @@ POLL=${FM_POLL:-$(fm_watch_poll_seconds "$FM_HOME" "$CONFIG")}
 # and while it actively waits on a deadline-bounded check. No independent timer
 # can keep a blocked or stopped poll loop looking healthy. The terminal wait
 # can still age the beacon by POLL; fm_poll_derived_grace owns its allowance.
-WATCHER_STALE_GRACE=${FM_WATCHER_STALE_GRACE:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace "$POLL")}}
+# fm_watcher_stale_grace (bin/fm-wake-lib.sh) is the holder grace this watcher's
+# pre-claim check and bin/fm-watch-arm.sh both read, so they agree on "already
+# running".
+WATCHER_STALE_GRACE=$(fm_watcher_stale_grace "$POLL")
 # The no-progress interval that must be proven before a live, identity-matched
 # holder with an old beacon is evicted (evict_stalled_holder below): an old
 # beacon alone is a slow cycle, not a stall. fm_watcher_stall_bound
@@ -439,7 +442,6 @@ case "$OPEN_LOOPS_RESURFACE" in
 esac
 [ "$OPEN_LOOPS_RESURFACE" -gt 0 ] || OPEN_LOOPS_RESURFACE=21600
 OPEN_LOOPS_BIN=${FM_OPEN_LOOPS_BIN:-$SCRIPT_DIR/fm-open-loops.sh}
-REVIEW_SELECT_BIN=${FM_REVIEW_AGENT_SELECT_BIN:-$SCRIPT_DIR/fm-review-agent-select.sh}
 IDLE_REAP_INTERVAL=${FM_IDLE_REAP_INTERVAL:-900}
 case "$IDLE_REAP_INTERVAL" in
   ''|*[!0-9]*) IDLE_REAP_INTERVAL=900 ;;
@@ -3621,8 +3623,8 @@ BEAT="$STATE/.last-watcher-beat"
 while ! fm_lock_try_acquire "$WATCH_LOCK"; do
   if [ -n "${FM_LOCK_HELD_PID:-}" ]; then
     if [ -e "$BEAT" ]; then
-      beat_age=$(fm_path_age "$BEAT")
-      if [ "$beat_age" -ge "$WATCHER_STALE_GRACE" ]; then
+      if ! fm_watcher_beacon_fresh "$STATE" "$WATCHER_STALE_GRACE"; then
+        beat_age=$(fm_watcher_beacon_age "$STATE") || beat_age=999999
         # One eviction per arm: the retry re-reads the lock and beacon, so a
         # holder that exited leaves a dead-pid lock the normal reclaim takes,
         # and a rival arm that won first reads as a fresh running watcher.
@@ -3735,26 +3737,6 @@ open_loops_refresh_detached() {
   "$OPEN_LOOPS_BIN" --heartbeat </dev/null >/dev/null 2>&1 &
   OPEN_LOOPS_PID=$!
   [ -e "$STATE/.open-loops-started" ] || : > "$STATE/.open-loops-started"
-}
-
-# Review-agent selector evidence, detached for the same reason. It is dry-run only:
-# it reads live quota and appends one record to state/review-agent-select.jsonl, and
-# it has no way to write the no-mistakes config. A home with no dispatch rules has
-# nothing to select from, so it is skipped rather than logging an error every beat.
-REVIEW_SELECT_PID=
-review_agent_select_detached() {
-  [ -r "$CONFIG/crew-dispatch.json" ] || return 0
-  [ -x "$REVIEW_SELECT_BIN" ] || return 0
-  if [ -n "$REVIEW_SELECT_PID" ]; then
-    if kill -0 "$REVIEW_SELECT_PID" 2>/dev/null; then
-      return 0
-    fi
-    wait "$REVIEW_SELECT_PID" 2>/dev/null || true
-    REVIEW_SELECT_PID=
-  fi
-  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
-    "$REVIEW_SELECT_BIN" --dry-run --log </dev/null >/dev/null 2>&1 &
-  REVIEW_SELECT_PID=$!
 }
 
 # Read-only guard workaround detection runs detached and single-flight for the
@@ -5365,7 +5347,6 @@ while :; do
   hb=$(( HEARTBEAT * (1 << streak) ))
   [ "$hb" -gt "$HEARTBEAT_MAX" ] && hb=$HEARTBEAT_MAX
   if [ "$(age_of "$STATE/.last-heartbeat")" -ge "$hb" ]; then
-    review_agent_select_detached
     guard_workarounds_detached
     # Triage: in always-on mode a heartbeat is benign unless the cheap fleet-scan
     # turns up a captain-relevant status the per-wake path missed. Absorb the

@@ -478,7 +478,7 @@
       "invariant": "A merge request is not reported landed or queued without the forge proving that outcome.",
       "layer": "runtime-block",
       "source": "the forge's live merged and queued state following the recorded merge request; existing decision points: site:bin/fm-pr-merge.sh:e696a72cea",
-      "trigger": "refuses to report success when an --auto/queue merge request was accepted but the PR is neither merged nor in the merge queue",
+      "trigger": "refuses to report success when an --auto/queue merge request was accepted but the PR is neither merged nor in the merge queue / refuses, before any forge call, a taskless landing onto a base whose rules do not prove there is no merge queue, because no poll would prove its later outcome",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "Inspect the named change with the configured forge tool; rerun bash bin/fm-pr-merge.sh <task> only under existing merge authority once the outcome can be proved.",
@@ -502,6 +502,10 @@
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "printf 'error: this run refuses even though the request for %s was accepted with the exact flags base branch %s requires (--auto --%s): the pull request has still not entered the merge queue, so no landed or queued outcome is proven; re-check the pull request'\"'\"'s merge queue state before retrying\\n' \\"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "refuse_taskless_async_merge || exit 1"
         }
       ]
     },
@@ -6568,6 +6572,7 @@
       "owner": "bin/fm-pr-merge.sh",
       "sites": [
         {"file":"bin/fm-pr-merge.sh","match":"merge-checks-green bypass"},
+        {"file":"bin/fm-pr-merge.sh","match":"a taskless landing refuses --allow-red"},
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "merge-checks-green deny"
@@ -6576,8 +6581,8 @@
       "invariant": "every unwaived reported check at the exact head is green",
       "layer": "runtime-block",
       "source": "live forge PR state, check rollup at the exact head, required-check set for the base branch",
-      "trigger": "any unwaived reported check at the current head is pending or failed",
-      "remedy": "wait for pending checks or repair the failed check, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; attended only, bin/fm-pr-merge.sh <task-id> <pr-url> --allow-red <check-name> waives one named non-green check",
+      "trigger": "any unwaived reported check at the current head is pending or failed, or a taskless landing asks for --allow-red",
+      "remedy": "wait for pending checks or repair the failed check, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; attended only, bin/fm-pr-merge.sh <task-id> <pr-url> --allow-red <check-name> waives one named non-green check; a taskless landing takes no waiver, so one needs a landing-record task",
       "budget": 1,
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
@@ -6599,6 +6604,7 @@
       "owner": "bin/fm-pr-merge.sh",
       "sites": [
         {"file":"bin/fm-pr-merge.sh","match":"merge-required-reported bypass"},
+        {"file":"bin/fm-pr-merge.sh","match":"a taskless landing refuses --allow-missing"},
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "merge-required-reported deny"
@@ -6607,8 +6613,8 @@
       "invariant": "every unwaived check required by the base branch has reported at the exact head",
       "layer": "runtime-block",
       "source": "live forge PR state, check rollup at the exact head, required-check set for the base branch, check-run producers at the exact head",
-      "trigger": "a required check has not reported at the current head",
-      "remedy": "wait for the named required check to report, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; attended only, bin/fm-pr-merge.sh <task-id> <pr-url> --allow-missing <check-name> waives one named required check that never reported",
+      "trigger": "a required check has not reported at the current head, or a taskless landing asks for --allow-missing",
+      "remedy": "wait for the named required check to report, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>; attended only, bin/fm-pr-merge.sh <task-id> <pr-url> --allow-missing <check-name> waives one named required check that never reported; a taskless landing takes no waiver, so one needs a landing-record task",
       "budget": 1,
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
@@ -6761,13 +6767,17 @@
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "printf 'error: could not determine whether task %s is still held for the captain; refusing to merge, and nothing was merged\\n' \\"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "refusing a taskless landing under an id its PR does not name"
         }
       ],
       "invariant": "a merge never runs while its task is still held for the captain",
       "layer": "runtime-block",
       "source": "bin/fm-captain-hold.sh open exit status for the task",
-      "trigger": "the task still has an open captain hold",
-      "remedy": "bin/fm-captain-hold.sh answer <task> --decision-file <captain-answer-file> --release",
+      "trigger": "the task still has an open captain hold, or a taskless landing names an id other than the PR's own identity, whose hold is the one checked",
+      "remedy": "bin/fm-captain-hold.sh answer <task> --decision-file <captain-answer-file> --release; for a taskless landing, re-run with the id the refusal names",
       "budget": 1,
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
@@ -6790,12 +6800,14 @@
       "sites": [
         {"file": "bin/fm-pr-merge.sh", "match": "merge-single-owner deny", "count": 2},
         {"file": "bin/fm-pr-merge.sh", "match": "refusing a firstmate landing outside its Main home"},
-        {"file": "bin/fm-pr-merge.sh", "match": "lineage cannot be determined"}
+        {"file": "bin/fm-pr-merge.sh", "match": "lineage cannot be determined"},
+        {"file": "bin/fm-pr-merge.sh", "match": "refuse_taskless_bound_pr", "count": 2},
+        {"file": "bin/fm-pr-merge.sh", "match": "cannot be read, so whether it binds", "count": 2}
       ],
       "invariant": "a landing that can be Firstmate's own repository runs only in the unseeded primary home whose local maintainer scope records that publication target",
       "layer": "runtime-block",
       "source": "fm-role-lib.sh Git lineage and remote identity for candidate detection, Main's config/firstmate-role resolved local maintainer scope for authority, fm_firstmate_root_home parent-chain resolution, Git primary worktree registration, physical FM_HOME",
-      "trigger": "task lineage is unknown and no code-root remote matches the PR repository; or the task copy shares Firstmate's history or the PR repository is any remote of the code root, and FM_HOME is not an unseeded primary worktree, Main cannot be resolved locally, or that home's recorded local maintainer scope is absent, unreadable or another repository",
+      "trigger": "task lineage is unknown and no code-root remote matches the PR repository; or the task copy shares Firstmate's history or the PR repository is any remote of the code root, and FM_HOME is not an unseeded primary worktree, Main cannot be resolved locally, or that home's recorded local maintainer scope is absent, unreadable or another repository; or a taskless landing names a PR that a task record in that home binds as its pr=, so the PR's landing belongs to that task, or one whose task records cannot all be read to rule that out",
       "remedy": "for unknown lineage without a matching remote, git fetch --unshallow in the task copy and retry; otherwise in the primary Main home whose config/firstmate-role grants maintainer for the PR repository, spawn a landing-record task, follow the Firstmate train landing order in .agents/skills/ship-landing/SKILL.md for review evidence and order, merge with bin/fm-pr-merge.sh <landing-task> <pr-url>, then tear the task down normally; the refusal names a home path only when that home's role record proves the grant; one-task --upstream-consent authorizes a contribution, not a landing; use the existing secondmate parent channel for a remote Main or repair .fm-secondmate-parent or git worktree registration for an unreadable Main; remotes never grant landing ownership",
       "budget": 1,
       "test": "tests/fm-pr-merge.test.sh",

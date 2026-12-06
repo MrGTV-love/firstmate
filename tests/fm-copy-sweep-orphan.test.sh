@@ -104,6 +104,104 @@ test_squash_orphans() {
   pass 'locked squash-contained orphan is reaped; a unique commit, tracked edit and untracked file are held'
 }
 
+# A clean, unlocked copy that no record names, whose one commit was pushed to a
+# branch that never merged: refs/remotes/origin/feat is the only other ref that holds it.
+make_remote_only_world() {
+  W="$TMP_ROOT/remote-only"
+  HOMED="$W/home"
+  CLONE="$HOMED/projects/example"
+  mkdir -p "$HOMED/state" "$HOMED/config" "$HOMED/data" "$W/bin" "$W/no-pool"
+  fm_git_init_commit "$CLONE"
+  printf '.claude/worktrees/\nscripts/\n' > "$CLONE/.gitignore"
+  git -C "$CLONE" add .gitignore
+  git -C "$CLONE" commit -qm 'ignore fixture machinery'
+  fm_git_add_origin "$CLONE" "$W/origin.git"
+  COPY="$CLONE/.claude/worktrees/feat"
+  git -C "$CLONE" worktree add -q --detach "$COPY"
+  printf 'pushed, never merged\n' > "$COPY/feat.txt"
+  git -C "$COPY" add feat.txt
+  git -C "$COPY" commit -qm 'unmerged feature'
+  TIP=$(git -C "$COPY" rev-parse HEAD)
+  git -C "$COPY" push -q origin HEAD:refs/heads/feat
+  git -C "$CLONE" fetch -q origin
+  install_fixture_driver
+}
+
+# A remote-tracking ref is no custody: the forge can delete the branch, as it does for a
+# pull request closed unmerged, and the next fetch --prune drops the only other ref.
+test_a_copy_only_a_remote_branch_holds_is_kept() {
+  make_remote_only_world
+  sweep
+  assert_equals HELD-UNPUSHED "$(class_of "$COPY")" 'a commit only refs/remotes/origin/feat holds read as removable'
+  git --git-dir="$W/origin.git" update-ref -d refs/heads/feat
+  git -C "$CLONE" fetch -q --prune origin
+  sweep --apply
+  assert_equals HELD-UNPUSHED "$(class_of "$COPY")" 'apply did not hold the copy after the forge deleted its branch'
+  assert_equals "$TIP" "$(git -C "$COPY" rev-parse HEAD)" 'the unmerged commit left its copy'
+  pass 'a copy whose commit only a remote-tracking branch holds is kept, also after the forge deletes that branch'
+}
+
+# A merge driver that keeps the default's side would make an edit the default
+# never took read as already there.
+test_a_merge_driver_cannot_discard_an_unlanded_edit() {
+  local driver
+  for driver in keep union; do
+    W="$TMP_ROOT/driver-$driver"
+    HOMED="$W/home"
+    CLONE="$HOMED/projects/example"
+    mkdir -p "$HOMED/state" "$HOMED/config" "$HOMED/data" "$W/bin" "$W/no-pool"
+    fm_git_init_commit "$CLONE"
+    printf '.claude/worktrees/\nscripts/\n' > "$CLONE/.gitignore"
+    printf 'one\ntwo\n' > "$CLONE/shared.txt"
+    git -C "$CLONE" add .gitignore shared.txt
+    git -C "$CLONE" commit -qm 'shared file'
+    fm_git_add_origin "$CLONE" "$W/origin.git"
+    COPY="$CLONE/.claude/worktrees/driver"
+    git -C "$CLONE" worktree add -q --detach "$COPY"
+    printf 'one\n' > "$COPY/shared.txt"
+    git -C "$COPY" commit -qam 'unlanded deletion'
+    printf 'one\ntwo, edited on main\n' > "$CLONE/shared.txt"
+    git -C "$CLONE" commit -qam 'main edit'
+    git -C "$CLONE" push -q origin main
+    if [ "$driver" = keep ]; then
+      git -C "$CLONE" config merge.keep.driver true
+    fi
+    printf 'shared.txt merge=%s\n' "$driver" > "$CLONE/.git/info/attributes"
+    install_fixture_driver
+    sweep --apply
+    assert_equals HELD-UNPUSHED "$(class_of "$COPY")" "the $driver merge driver passed an unlanded edit as landed"
+    assert_present "$COPY/shared.txt" "the $driver merge driver let the copy be removed"
+  done
+  pass 'a merge driver that would keep the default side does not release a copy'
+}
+
+# origin/main is rewound while the run is between two removals of one clone.
+test_a_default_moved_during_the_run_is_read_again() {
+  local before real_git
+  make_squash_world moved
+  before=$(git -C "$CLONE" rev-parse 'origin/main~1')
+  for name in clean unique tracked untracked; do
+    git -C "$CLONE" worktree unlock "$CLONE/.claude/worktrees/$name"
+  done
+  git -C "$CLONE" worktree add -q --detach "$CLONE/.claude/worktrees/a-second" "$TIP"
+  real_git=$(command -v git)
+  cat > "$W/bin/git" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  *" worktree remove "*)
+    "$real_git" "\$@" || exit
+    exec "$real_git" -C "$CLONE" update-ref refs/remotes/origin/main "$before"
+    ;;
+esac
+exec "$real_git" "\$@"
+SH
+  chmod +x "$W/bin/git"
+  sweep --apply
+  assert_absent "$CLEAN" 'the copy proved before the rewind was not removed'
+  assert_present "$CLONE/.claude/worktrees/a-second/feature.txt" 'a copy was removed on a default commit the ref no longer names'
+  pass 'a default branch moved during the run is read again before the next removal'
+}
+
 make_later_edit_world() {
   local name line
   W="$TMP_ROOT/later-edit"
@@ -862,6 +960,9 @@ test_ps_observation_diagnostics() {
 
 fm_test_only
 test_squash_orphans
+test_a_copy_only_a_remote_branch_holds_is_kept
+test_a_merge_driver_cannot_discard_an_unlanded_edit
+test_a_default_moved_during_the_run_is_read_again
 test_report_predicts_apply_after_later_main_edit
 test_refused_launcher_observation
 test_a_refused_ps_is_not_settled_by_a_valid_partial_process_table
