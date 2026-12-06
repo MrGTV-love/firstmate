@@ -81,20 +81,24 @@ pass "shadowing: fake GNU stat shadows /usr/bin/stat in PATH"
 
 # --- test the fixed helpers under shadowing ----------------------------------
 
-. "$ROOT/bin/fm-supervision-lib.sh"
+# fm-wake-lib.sh and fm-watch.sh run a top-level `mkdir -p` on their state dir
+# when sourced; pin it to the temp root via FM_STATE_OVERRIDE so no artifact
+# escapes into the repo's git-ignored state/ directory.
+export FM_STATE_OVERRIDE="$TMP_ROOT/state"
+. "$ROOT/bin/fm-wake-lib.sh"
 . "$ROOT/bin/fm-startup-memory-budget-lib.sh"
 
 TESTFILE="$TMP_ROOT/testfile"
 printf 'hello world\n' > "$TESTFILE"
 
-# 1. fm_sup_stat_mtime from bin/fm-supervision-lib.sh
-RESULT_MTIME=$(fm_sup_stat_mtime "$TESTFILE") || true
+# 1. fm_path_mtime from bin/fm-wake-lib.sh (the watcher beacon's age reader)
+RESULT_MTIME=$(fm_path_mtime "$TESTFILE") || true
 EXPECTED_MTIME=$(/usr/bin/stat -f %m "$TESTFILE" 2>/dev/null)
 if [ -z "$RESULT_MTIME" ] || [ "$RESULT_MTIME" != "$EXPECTED_MTIME" ]; then
   PATH="$ORIGINAL_PATH"
-  fail "fm_sup_stat_mtime: expected $EXPECTED_MTIME, got '$RESULT_MTIME'"
+  fail "fm_path_mtime: expected $EXPECTED_MTIME, got '$RESULT_MTIME'"
 fi
-pass "fm_sup_stat_mtime returns correct epoch mtime under GNU stat shadowing"
+pass "fm_path_mtime returns correct epoch mtime under GNU stat shadowing"
 
 # 2. fm_startup_memory_budget_link_count from bin/fm-startup-memory-budget-lib.sh
 RESULT_LINKS=$(fm_startup_memory_budget_link_count "$TESTFILE") || true
@@ -123,10 +127,6 @@ fi
 pass "_fm_status_file_size returns correct byte size under GNU stat shadowing"
 
 # 4. stat_mtime from bin/fm-watch.sh
-# fm-watch.sh runs a top-level `mkdir -p` on its state dir when sourced; pin it
-# to the temp root via FM_STATE_OVERRIDE so no artifact escapes into the repo's
-# git-ignored state/ directory.
-export FM_STATE_OVERRIDE="$TMP_ROOT/state"
 . "$ROOT/bin/fm-watch.sh"
 RESULT_WATCH_MTIME=$(stat_mtime "$TESTFILE") || true
 if [ -z "$RESULT_WATCH_MTIME" ] || [ "$RESULT_WATCH_MTIME" != "$EXPECTED_MTIME" ]; then

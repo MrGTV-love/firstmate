@@ -15,6 +15,9 @@ set -u
 
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-supervision-lib.sh"
+# sup_verdict <state> [watch-path]: the boundary verdict, printed "live reason beacon".
+sup_verdict() { FM_STATE_OVERRIDE=$1 bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-supervision-lib.sh"; . "$1/bin/fm-supervision-liveness-lib.sh"
+  fm_supervision_liveness "$2" 300 "$3"; printf "%s %s %s" "$FM_SUP_LIVE" "$FM_SUP_REASON" "$FM_SUP_BEACON_DESC"' _ "$ROOT" "$1" "${2:-}"; }
 
 TMP_ROOT=$(fm_test_tmproot fm-turnend-guard)
 fm_git_identity fmtest fmtest@example.invalid
@@ -132,22 +135,20 @@ test_repair_line_names_the_exact_arm_commands() {
 test_predicate_healthy_no_inflight() {
   local state="$TMP_ROOT/pred-empty/state"
   mkdir -p "$state"
-  if fm_supervision_unhealthy "$state" 300; then
-    fail "predicate reported unhealthy with zero in-flight tasks"
-  fi
+  fm_supervision_needed "$state" && fail "an empty home must not need supervision"
   [ "$FM_SUP_IN_FLIGHT" -eq 0 ] || fail "expected zero in-flight, got $FM_SUP_IN_FLIGHT"
-  pass "fm_supervision_unhealthy: false with no state/*.meta at all"
+  [ "$(sup_verdict "$state")" = "live idle never" ] || fail "an empty home must read idle: $(sup_verdict "$state")"
+  pass "fm_supervision_needed: false with no state/*.meta at all, so the verdict is idle"
 }
 
 test_predicate_unhealthy_no_beacon() {
   local state="$TMP_ROOT/pred-nobeat/state"
   mkdir -p "$state"
   : > "$state/task1.meta"
-  fm_supervision_unhealthy "$state" 300 || fail "predicate did not fire: in-flight task, beacon never seen"
+  fm_supervision_needed "$state" || fail "an in-flight task must need supervision"
   [ "$FM_SUP_IN_FLIGHT" -eq 1 ] || fail "expected 1 in-flight, got $FM_SUP_IN_FLIGHT"
-  [ "$FM_SUP_WATCHER_FRESH" = false ] || fail "beacon absent must not read as fresh"
-  [ "$FM_SUP_BEACON_DESC" = never ] || fail "beacon description should be 'never', got $FM_SUP_BEACON_DESC"
-  pass "fm_supervision_unhealthy: true with in-flight task and no beacon ever"
+  [ "$(sup_verdict "$state")" = "off stale-beacon never" ] || fail "no beacon ever must read off: $(sup_verdict "$state")"
+  pass "fm_supervision_liveness: off with in-flight task and no beacon ever"
 }
 
 test_predicate_unhealthy_stale_beacon() {
@@ -155,9 +156,8 @@ test_predicate_unhealthy_stale_beacon() {
   mkdir -p "$state"
   : > "$state/task1.meta"
   touch -t 202001010000 "$state/.last-watcher-beat"
-  fm_supervision_unhealthy "$state" 300 || fail "predicate did not fire: in-flight task, beacon far outside grace"
-  [ "$FM_SUP_WATCHER_FRESH" = false ] || fail "an ancient beacon must not read as fresh"
-  pass "fm_supervision_unhealthy: true with in-flight task and a beacon far outside the grace window"
+  case "$(sup_verdict "$state")" in "off stale-beacon "*s\ ago) ;; *) fail "an ancient beacon must read stale: $(sup_verdict "$state")" ;; esac
+  pass "fm_supervision_liveness: off with in-flight task and a beacon far outside the grace window"
 }
 
 test_predicate_healthy_fresh_beacon() {
@@ -165,11 +165,8 @@ test_predicate_healthy_fresh_beacon() {
   mkdir -p "$state"
   : > "$state/task1.meta"
   touch "$state/.last-watcher-beat"
-  if fm_supervision_unhealthy "$state" 300; then
-    fail "predicate fired despite a fresh beacon"
-  fi
-  [ "$FM_SUP_WATCHER_FRESH" = true ] || fail "a beacon touched just now must read as fresh"
-  pass "fm_supervision_unhealthy: false with in-flight task and a fresh beacon"
+  case "$(sup_verdict "$state")" in "off no-watcher "*s\ ago) ;; *) fail "a fresh beacon with no holder must read no-watcher: $(sup_verdict "$state")" ;; esac
+  pass "fm_supervision_liveness: a fresh beacon with no live holder is no-watcher, not supervision"
 }
 
 test_predicate_queue_pending_flag() {
@@ -198,7 +195,6 @@ test_predicate_x_mode_needs_supervision() {
   fm_supervision_needed "$state" 300 || fail "X-mode relay poll did not register as supervision need"
   [ "$FM_SUP_IN_FLIGHT" -eq 0 ] || fail "X-mode relay poll must not count as an in-flight task"
   [ "$FM_SUP_NEEDED" = true ] || fail "X-mode relay poll must set FM_SUP_NEEDED"
-  fm_supervision_unhealthy "$state" 300 || fail "X-mode relay poll with no beacon must be unhealthy"
   pass "fm_supervision_needed: X-mode relay poll needs supervision"
 }
 
@@ -206,10 +202,10 @@ test_predicate_source_needs_supervision() {
   local state="$TMP_ROOT/pred-source/state"
   mkdir -p "$state/procevent"
   : > "$state/procevent/source-only.source"
-  fm_supervision_unhealthy "$state" 300 || fail "registered source with no beacon must be unhealthy"
+  fm_supervision_needed "$state" || fail "a registered source must need supervision"
   [ "$FM_SUP_IN_FLIGHT" -eq 0 ] || fail "a process-event source must not count as a task"
   [ "$FM_SUP_SOURCES" -eq 1 ] || fail "expected one registered process-event source"
-  pass "fm_supervision_unhealthy: source-only home needs supervision"
+  pass "fm_supervision_needed: source-only home needs supervision"
 }
 
 test_predicate_standing_detector_alone_needs_no_supervision() {
@@ -223,9 +219,8 @@ test_predicate_standing_detector_alone_needs_no_supervision() {
   register_source proc proc-guard
   fm_supervision_needed "$state" 300 && fail "the standing process pile-up detector alone must not need supervision"
   [ "$FM_SUP_SOURCES" -eq 0 ] || fail "the standing detector must not count as a registered source"
-  fm_supervision_unhealthy "$state" 300 && fail "an idle home with only the standing detector must not be unhealthy"
   register_source lavish other
-  fm_supervision_unhealthy "$state" 300 || fail "a real source beside the detector must still need supervision"
+  fm_supervision_needed "$state" || fail "a real source beside the detector must still need supervision"
   [ "$FM_SUP_SOURCES" -eq 1 ] || fail "expected exactly the real source to count, got $FM_SUP_SOURCES"
   register_source lavish proc-guard
   fm_supervision_status "$state" 300
@@ -251,7 +246,6 @@ test_predicate_registered_check_needs_supervision() {
   fm_supervision_needed "$state" 300 || fail "a registered custom check did not register as supervision need"
   [ "$FM_SUP_IN_FLIGHT" -eq 0 ] || fail "a registered custom check must not count as an in-flight task"
   [ "$FM_SUP_CHECKS" -eq 1 ] || fail "expected one registered custom check, got $FM_SUP_CHECKS"
-  fm_supervision_unhealthy "$state" 300 || fail "a registered custom check with no beacon must be unhealthy"
   pass "fm_supervision_needed: a registered custom check needs supervision with no task in flight"
 }
 
@@ -601,13 +595,12 @@ test_hook_silent_with_live_lock_and_fresh_beacon() {
     current=$(watcher_identity "$dir" "$pid" 2>&1) || true
     alive=false
     kill -0 "$pid" 2>/dev/null && alive=true
-    fm_supervision_unhealthy "$dir/state" 300 || true
     {
       printf 'live watcher hook failure: status=%s pid=%s alive=%s\n' "$status" "$pid" "$alive"
       printf 'hook output:\n%s\nrecorded identity: %s\ncurrent identity: %s\n' "$out" "$identity" "$current"
-      printf 'home=%s state=%s lock=%s watcher=%s beacon=%s beacon-age=%s\n' \
+      printf 'home=%s state=%s lock=%s watcher=%s beacon=%s verdict=%s\n' \
         "$dir" "$dir/state" "$dir/state/.watch.lock" "$dir/bin/fm-watch.sh" \
-        "$dir/state/.last-watcher-beat" "$FM_SUP_BEACON_DESC"
+        "$dir/state/.last-watcher-beat" "$(FM_HOME=$dir sup_verdict "$dir/state" "$dir/bin/fm-watch.sh")"
       printf 'hook env: FM_HOME=%s CLAUDECODE=1 PATH=%s\n' "$dir" "$BLIND_BIN:$PATH"
       printf 'identity env: FM_STATE_OVERRIDE=%s\n' "$dir/state"
     } >&2
@@ -3009,7 +3002,7 @@ test_hook_away_daemon_allows_beacon_within_poll_derived_grace() {
     wait "$pid" 2>/dev/null || true
     fail "could not identify live away-mode daemon holder"
   }
-  # 400s is stale under the flat 300s default, but not under the poll-derived
+  # 400s is past the 300s grace floor, but not past the poll-derived
   # grace (max(300, FM_POLL + 60) = 660 at FM_POLL=600) - a live daemon that
   # simply has not finished restarting its watcher yet.
   beat=$(( $(date +%s) - 400 ))
@@ -3019,7 +3012,7 @@ test_hook_away_daemon_allows_beacon_within_poll_derived_grace() {
   wait "$pid" 2>/dev/null || true
   expect_code 0 "$status" "a live daemon with a beacon within the poll-derived grace must not block"
   [ -z "$out" ] || fail "away-mode daemon within poll-derived grace still produced a block banner: $out"
-  pass "fm-turnend-guard: away-mode beacon freshness uses the poll-derived grace, not the flat default"
+  pass "fm-turnend-guard: away-mode beacon freshness uses the poll-derived grace, not the 300s floor"
 }
 
 test_hook_away_daemon_blocks_dead_daemon_despite_poll_derived_grace() {
@@ -3055,7 +3048,7 @@ test_hook_away_daemon_blocks_beacon_older_than_poll_derived_grace() {
   pass "fm-turnend-guard: the poll-derived grace is bounded, not unlimited"
 }
 
-test_hook_no_afk_ignores_poll_derived_grace() {
+test_hook_no_afk_daemon_lock_blocks_within_poll_derived_grace() {
   local dir pid out status beat
   dir=$(make_away_home_between_cycles "$TMP_ROOT/hook-no-afk-poll-grace")
   rm -f "$dir/state/.afk"
@@ -3066,17 +3059,17 @@ test_hook_no_afk_ignores_poll_derived_grace() {
     wait "$pid" 2>/dev/null || true
     fail "could not identify live daemon holder"
   }
-  # 400s would be within the poll-derived grace the away-mode branch would
-  # accept, but away mode is off here, so the strict watcher predicate and its
-  # flat default govern instead - old behavior, unaffected by FM_POLL.
+  # 400s is within the poll-derived grace (660 at FM_POLL=600), but away mode
+  # is off here, so the daemon lock proves no owner and no watcher holds the
+  # lock: the wider grace must not turn that into supervision.
   beat=$(( $(date +%s) - 400 ))
   fm_touch_epoch "$beat" "$dir/state/.last-watcher-beat"
   out=$(FM_GUARD_GRACE='' FM_POLL=600 run_hook "$dir" false); status=$?
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
-  expect_code 2 "$status" "without .afk, FM_POLL must not widen the strict watcher predicate's grace"
+  expect_code 2 "$status" "without .afk, a wider poll-derived grace must not make a daemon lock an owner"
   assert_contains "$out" "$REQUIRED_REASON" "block reason must contain the exact required instruction"
-  pass "fm-turnend-guard: with away mode off, the poll-derived grace never applies"
+  pass "fm-turnend-guard: with away mode off, a daemon lock blocks even inside the poll-derived grace"
 }
 
 test_predicate_healthy_no_inflight
@@ -3188,4 +3181,4 @@ test_hook_daemon_lock_is_ignored_without_away_mode
 test_hook_away_daemon_allows_beacon_within_poll_derived_grace
 test_hook_away_daemon_blocks_dead_daemon_despite_poll_derived_grace
 test_hook_away_daemon_blocks_beacon_older_than_poll_derived_grace
-test_hook_no_afk_ignores_poll_derived_grace
+test_hook_no_afk_daemon_lock_blocks_within_poll_derived_grace
