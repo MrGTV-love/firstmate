@@ -82,7 +82,7 @@ test_precontract_relaunch_supersedes_the_verification_plan() {
 }
 
 test_pinned_relaunch_keeps_the_contract_intent() {
-  local out section contract other pin after
+  local out section contract other pin later
   dispatch pinned
   contract="$CASE_HOME/data/$ID/contract.md"
   assert_grep "contract=$contract@" "$CASE_HOME/state/$ID.meta" "the fresh spawn did not pin its contract"
@@ -98,9 +98,9 @@ test_pinned_relaunch_keeps_the_contract_intent() {
   section=$(intent_section)
   assert_contains "$section" "--intent-file $contract" "the pinned relaunch no longer hands the run its contract"
   assert_not_contains "$section" "$other" "the pinned relaunch read the brief's pointer instead of the pin"
-  after=$(awk '/^# Current no-mistakes intent contract$/ { seen = 1 } seen' "$CASE_HOME/data/$ID/launch-brief.md" | grep -o -e '--intent-file [^ `]*' | sort -u)
-  [ "$after" = "--intent-file $contract" ] || fail "an --intent-file after the overlay names a path other than the pin: $after"
-  assert_not_contains "$(awk '/^# Current no-mistakes intent contract$/ { seen = 1 } seen' "$CASE_HOME/data/$ID/launch-brief.md")" "contract=\` line" "the launch after the overlay still points at the brief's contract= line"
+  later=$(awk '/^# Current no-mistakes intent contract$/ { o = 1 } o && !w { if (/^Pass no other intent or plan input/) w = 1; next } w' "$CASE_HOME/data/$ID/launch-brief.md")
+  [ "$(printf '%s\n' "$later" | grep -o -e '--intent-file [^ `]*' | sort -u)" = "--intent-file $contract" ] || fail "an --intent-file after the overlay is absent or names a path other than the pin: $later"
+  assert_not_contains "$later" "contract=\` line" "the launch after the overlay still points at the brief's contract= line"
   assert_not_contains "$section" "pins no acceptance contract" "a pinned relaunch was treated as pre-contract"
   pass "fm-spawn: relaunching a ship whose record pins a contract keeps passing it as --intent-file"
 }
