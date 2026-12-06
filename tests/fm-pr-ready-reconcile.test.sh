@@ -517,16 +517,14 @@ make_case bounded
 write_ship huge
 printf 'done: PR %s checks green\n' "$URL" > "$CASE/home/state/huge.status"
 awk 'BEGIN { for (i=0; i<200000; i++) print "continuation prose without any event" }' >> "$CASE/home/state/huge.status"
-started=$SECONDS
 out=$(run_pass)
-[ "$((SECONDS - started))" -lt 60 ] || fail 'large log exceeded 60-second fixture bound'
 assert_unregistered huge
 grep -q -- '-c 65536 .*huge.status' "$CASE/tail.calls" || fail 'large log was not tail-bounded'
 printf 'done [at=1792479210]: PR %s checks green at %s\n' "$URL" "$HEAD" >> "$CASE/home/state/huge.status"
 out=$(run_pass)
 assert_registered huge
-[ "$((SECONDS - started))" -lt 60 ] || fail 'large-log ready registration exceeded 60-second fixture bound'
-pass '200,000-line log uses only its bounded tail; old ready outside tail is ignored and new ready registers within 60s'
+[ "$(grep -c -- '-c 65536 .*huge.status' "$CASE/tail.calls")" -eq 2 ] || fail 'second large-log pass was not tail-bounded'
+pass '200,000-line log uses only its bounded tail; old ready outside tail is ignored and new ready registers'
 
 # Records the pass cannot act on do not use the cap: a ready ship behind sixteen
 # scouts, with no cursor yet, is registered by the first pass.

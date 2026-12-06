@@ -979,14 +979,44 @@ test_hook_silent_without_stdin() {
 }
 
 test_hook_runs_fast() {
-  local dir start elapsed_s
+  local dir home fakebin fastbin forbidden_log fast_log cmd out status
   dir=$(make_primary_dir "$TMP_ROOT/hook-timing")
+  home=$(cd "$dir" && pwd)
   : > "$dir/state/task1.meta"
-  start=$SECONDS
-  run_hook "$dir" false >/dev/null
-  elapsed_s=$((SECONDS - start))
-  [ "$elapsed_s" -lt 3 ] || fail "hook took ${elapsed_s}s, expected well under a second (generous 3s CI margin)"
-  pass "fm-turnend-guard: runs well under the generous timing margin (${elapsed_s}s)"
+  fakebin=$(fm_fakebin "$TMP_ROOT/hook-timing-fakebin")
+  forbidden_log="$TMP_ROOT/hook-timing-forbidden.log"
+  for cmd in sleep tmux herdr gh gh-axi curl ssh no-mistakes; do
+    cat > "$fakebin/$cmd" <<EOF
+#!/bin/sh
+printf '%s %s\n' '$cmd' "\$*" >> '$forbidden_log'
+exit 99
+EOF
+    chmod +x "$fakebin/$cmd"
+  done
+  out=$(printf '{"stop_hook_active":false}' \
+    | PATH="$fakebin:$BLIND_BIN:$PATH" CLAUDECODE=1 FM_HOME="$home" bash "$dir/bin/fm-turnend-guard.sh" 2>&1)
+  status=$?
+  expect_code 2 "$status" "unhealthy default hook path must block with exit 2 without slow probes"
+  assert_contains "$out" "$REQUIRED_REASON" "unhealthy default hook path lost its required block reason"
+  [ ! -s "$forbidden_log" ] || fail "default hook path invoked slow/blocking command(s): $(cat "$forbidden_log")"
+
+  fastbin=$(fm_fakebin "$TMP_ROOT/hook-timing-fastbin")
+  fast_log="$TMP_ROOT/hook-timing-fast.log"
+  for cmd in sleep git ps tmux herdr gh gh-axi curl ssh no-mistakes; do
+    cat > "$fastbin/$cmd" <<EOF
+#!/bin/sh
+printf '%s %s\n' '$cmd' "\$*" >> '$fast_log'
+exit 99
+EOF
+    chmod +x "$fastbin/$cmd"
+  done
+  out=$(printf '{"stop_hook_active":true}' \
+    | PATH="$fastbin:$BLIND_BIN:$PATH" CLAUDECODE=1 FM_HOME="$home" bash "$dir/bin/fm-turnend-guard.sh" 2>&1)
+  status=$?
+  expect_code 0 "$status" "stop_hook_active fast path must allow with exit 0"
+  [ -z "$out" ] || fail "stop_hook_active fast path produced unexpected output: $out"
+  [ ! -s "$fast_log" ] || fail "stop_hook_active fast path invoked unnecessary probe(s): $(cat "$fast_log")"
+  pass "fm-turnend-guard: blocks without sleep or slow fleet probes, and stop_hook_active exits before git/ps probes"
 }
 
 test_grok_adapter_forces_one_resume_when_unhealthy() {

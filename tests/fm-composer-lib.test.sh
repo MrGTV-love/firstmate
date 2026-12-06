@@ -2567,25 +2567,59 @@ test_cursorless_submit_refreshes_pending_before_retry() (
 )
 test_cursorless_submit_refreshes_pending_before_retry
 
-test_glyph_led_continuations_stay_pending_and_bounded() {
-  local screen quoted rows=0 started
+test_glyph_led_continuations_stay_pending_and_bounded() (
+  local dir screen screen30 screen120 quoted rows=0 fakebin call_log cmd real
+  local styled_calls30 styled_calls120 unstyled_calls30 unstyled_calls120
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/fm-composer-glyph.XXXXXX")
+  trap 'rm -rf "$dir"' EXIT
   for quoted in '  > quoted' '   > quoted' '  # heading' '  $ command'; do
     screen=$'────────────\n❯ please review\n'"$quoted"$'\n────────────'
     assert_screen "unstyled rule pair keeps glyph-led draft row '$quoted' pending" pending \
       $'styled=0\ncursor=0' "$screen"
   done
-  screen='❯ x'
+  screen30='❯ x'
+  while [ "$rows" -lt 30 ]; do
+    rows=$((rows + 1))
+    screen30="$screen30"$'\n'"  # heading $rows"
+  done
+  screen120=$screen30
   while [ "$rows" -lt 120 ]; do
     rows=$((rows + 1))
-    screen="$screen"$'\n'"  # heading $rows"
+    screen120="$screen120"$'\n'"  # heading $rows"
   done
-  started=$SECONDS
-  [ "$(fm_composer_classify_screen "$CAPS_STYLED_NOID" "$screen")" = pending ] \
-    || fail "glyph-led continuation rows must stay one pending draft"
-  [ "$((SECONDS - started))" -le 10 ] \
-    || fail "120 glyph-led continuation rows took $((SECONDS - started))s to classify"
-  pass "glyph-led continuation rows keep Enter-retry proof and classify without re-walking the draft"
-}
+  fakebin=$(fm_fakebin "$dir/fakebin")
+  call_log="$dir/calls.log"
+  for cmd in sed awk grep perl python3 tr cut wc head tail; do
+    real=$(command -v "$cmd" 2>/dev/null) || continue
+    cat > "$fakebin/$cmd" <<EOF
+#!/bin/sh
+printf '%s\n' '$cmd' >> '$call_log'
+exec '$real' "\$@"
+EOF
+    chmod +x "$fakebin/$cmd"
+  done
+  : > "$call_log"
+  [ "$(PATH="$fakebin:$PATH" fm_composer_classify_screen "$CAPS_STYLED_NOID" "$screen30")" = pending ] \
+    || fail "30 glyph-led continuation rows must stay one pending draft"
+  styled_calls30=$(wc -l < "$call_log" | tr -d ' ')
+  : > "$call_log"
+  [ "$(PATH="$fakebin:$PATH" fm_composer_classify_screen "$CAPS_STYLED_NOID" "$screen120")" = pending ] \
+    || fail "120 glyph-led continuation rows must stay one pending draft"
+  styled_calls120=$(wc -l < "$call_log" | tr -d ' ')
+  [ "$styled_calls120" -eq "$styled_calls30" ] \
+    || fail "120 glyph-led continuation rows used $styled_calls120 external calls vs $styled_calls30 for 30 rows (draft was re-walked)"
+  : > "$call_log"
+  [ "$(PATH="$fakebin:$PATH" fm_composer_classify_screen $'styled=0\ncursor=0\nidentity=0' "$screen30")" = unknown-draft ] \
+    || fail "30 unstyled glyph-led continuation rows must stay unknown-draft"
+  unstyled_calls30=$(wc -l < "$call_log" | tr -d ' ')
+  : > "$call_log"
+  [ "$(PATH="$fakebin:$PATH" fm_composer_classify_screen $'styled=0\ncursor=0\nidentity=0' "$screen120")" = unknown-draft ] \
+    || fail "120 unstyled glyph-led continuation rows must stay unknown-draft"
+  unstyled_calls120=$(wc -l < "$call_log" | tr -d ' ')
+  [ "$unstyled_calls120" -eq "$unstyled_calls30" ] \
+    || fail "120 unstyled glyph-led continuation rows used $unstyled_calls120 external calls vs $unstyled_calls30 for 30 rows"
+  pass "glyph-led continuation rows keep Enter-retry proof and classify with O(1) external calls ($styled_calls120 styled, $unstyled_calls120 unstyled)"
+)
 test_glyph_led_continuations_stay_pending_and_bounded
 
 # --- Antigravity CLI (agy): a rule pair around a plain `>` prompt row --------

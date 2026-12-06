@@ -815,15 +815,36 @@ test_dated_decisions_pair_each_open_key_with_its_own_last_opening() {
 }
 
 # A lane status log of current size (about 1.2k lines, a few hundred historical
-# openings, 25 still open) must date every open decision in a time that grows
-# with the log, not with open keys times log lines. The ledger's questions
-# source runs this under a 60 second command limit on a host that is often
-# loaded, and a per-key rescan of the log took longer than that.
+# openings, 25 still open) must date every open decision in one pass over the
+# log rather than rescanning the log per open key or forking per line. Compare
+# external tool invocations at 5 vs 25 open keys over identical 1200-line logs.
 test_dated_decisions_cost_does_not_scale_with_open_keys_times_lines() {
-  local dir f out started elapsed expected_count=25
+  local dir fakebin log cmd real f5 f25 out5 out25 calls5 calls25 grep25 expected_count=25
   dir=$(case_dir dated-cost-bound)
-  f="$dir/lane.status"
-  printf 'kind=secondmate\n' > "$dir/lane.meta"
+  fakebin=$(fm_fakebin "$dir/fakebin")
+  log="$dir/exec.log"
+  for cmd in perl python3 grep cat dd stat awk sed head tail wc date tr cut; do
+    real=$(command -v "$cmd" 2>/dev/null) || continue
+    cat > "$fakebin/$cmd" <<EOF
+#!/bin/sh
+printf '%s\n' '$cmd' >> '$log'
+exec '$real' "\$@"
+EOF
+    chmod +x "$fakebin/$cmd"
+  done
+  f5="$dir/lane5.status"
+  f25="$dir/lane25.status"
+  printf 'kind=secondmate\n' > "$dir/lane5.meta"
+  printf 'kind=secondmate\n' > "$dir/lane25.meta"
+  awk 'BEGIN {
+    n = 0
+    for (i = 1; i <= 1200; i++) {
+      r = i % 4
+      if (r == 1) { n++; printf "needs-decision [key=lane-q%03d] [at=%d]: question %d\n", n, 1700000000 + i, n }
+      else if (r == 2 && n > 5) printf "resolved [key=lane-q%03d] [at=%d]: answered %d\n", n, 1700000000 + i, n
+      else printf "working [at=%d]: routine progress line %d with padding text for a realistic width\n", 1700000000 + i, i
+    }
+  }' > "$f5"
   awk 'BEGIN {
     n = 0
     for (i = 1; i <= 1200; i++) {
@@ -832,15 +853,23 @@ test_dated_decisions_cost_does_not_scale_with_open_keys_times_lines() {
       else if (r == 2 && n > 25) printf "resolved [key=lane-q%03d] [at=%d]: answered %d\n", n, 1700000000 + i, n
       else printf "working [at=%d]: routine progress line %d with padding text for a realistic width\n", 1700000000 + i, i
     }
-  }' > "$f"
-  started=$SECONDS
-  out=$(status_open_decisions_dated "$f")
-  elapsed=$((SECONDS - started))
-  assert_equals "$expected_count" "$(printf '%s\n' "$out" | grep -c .)" "the fixture did not leave 25 decisions open"
-  assert_equals "$(printf 'lane-q025\tneeds-decision\t1700000097\tquestion 25')" "$(printf '%s\n' "$out" | tail -1)" \
+  }' > "$f25"
+  : > "$log"
+  out5=$(PATH="$fakebin:$PATH" status_open_decisions_dated "$f5")
+  calls5=$(wc -l < "$log" | tr -d ' ')
+  : > "$log"
+  out25=$(PATH="$fakebin:$PATH" status_open_decisions_dated "$f25")
+  calls25=$(wc -l < "$log" | tr -d ' ')
+  grep25=$(grep -c '^grep$' "$log" || true)
+  assert_equals 5 "$(printf '%s\n' "$out5" | grep -c .)" "the 5-open fixture did not leave 5 decisions open"
+  assert_equals "$expected_count" "$(printf '%s\n' "$out25" | grep -c .)" "the fixture did not leave 25 decisions open"
+  assert_equals "$(printf 'lane-q001\tneeds-decision\t1700000001\tquestion 1')" "$(printf '%s\n' "$out25" | head -1)" \
+    "the first open decision lost its opening time"
+  assert_equals "$(printf 'lane-q025\tneeds-decision\t1700000097\tquestion 25')" "$(printf '%s\n' "$out25" | tail -1)" \
     "the last open decision lost its opening time"
-  [ "$elapsed" -le 20 ] || fail "dating $expected_count open decisions over a 1200-line log took ${elapsed}s, expected at most 20s"
-  pass "dating 25 open decisions over a lane-size log finished in ${elapsed}s"
+  [ "$calls25" -eq "$calls5" ] && [ "$calls25" -le 4 ] && [ "$grep25" -le 1 ] \
+    || fail "dating 25 open decisions used $calls25 external calls (5-open used $calls5, grep=$grep25); expected constant single-pass work"
+  pass "dating 25 open decisions over a 1200-line log uses constant single-pass external work ($calls25 calls, matching 5-open)"
 }
 
 test_dated_decisions_pair_each_open_key_with_its_own_last_opening
@@ -865,44 +894,53 @@ test_dated_summary_never_ends_in_a_tab() {
 }
 
 # Every transition drops its key from the open set, so the ordinary fold must
-# not pay a multibyte pass over the whole set per transition. Forty open
-# decisions with wide multibyte notes, then a long run of open-and-answer
-# pairs, is the shape of a busy lane log. Folding it under a UTF-8 locale must
-# cost about what folding the same bytes under the C locale costs; comparing
-# the two runs keeps the bound independent of host load. Each run is a
-# subshell so the locale it forces cannot leak into another case.
+# maintain wide multibyte open sets (including raw non-UTF-8 bytes) bytewise and
+# locale-independently with constant external process work across 400 churn
+# transitions. Each run is a subshell so the locale it forces cannot leak.
 test_fold_cost_does_not_scale_with_multibyte_open_set_width() {
-  local dir f utf8 probe=$'\xc3\xa9' c_ms utf8_ms
+  local dir fakebin log cmd real f utf8 probe=$'\xc3\xa9' out_c out_u calls_c calls_u
   dir=$(case_dir fold-multibyte-set-cost)
+  fakebin=$(fm_fakebin "$dir/fakebin")
+  log="$dir/exec.log"
+  for cmd in perl python3 grep cat dd stat awk sed head tail wc tr cut; do
+    real=$(command -v "$cmd" 2>/dev/null) || continue
+    cat > "$fakebin/$cmd" <<EOF
+#!/bin/sh
+printf '%s\n' '$cmd' >> '$log'
+exec '$real' "\$@"
+EOF
+    chmod +x "$fakebin/$cmd"
+  done
   f="$dir/lane.status"
   printf 'kind=secondmate\n' > "$dir/lane.meta"
   utf8=$(locale -a 2>/dev/null | grep -i -E '^(C|en_US)\.utf-?8$' | head -1)
   [ -n "$utf8" ] || fail "no UTF-8 locale is installed to fold a multibyte open set under"
   awk 'BEGIN {
     pad = sprintf("%500s", ""); gsub(/ /, "\303\251", pad)
-    for (i = 1; i <= 40; i++) printf "needs-decision [key=wide-q%02d] [at=%d]: question %d %s\n", i, 1700000000 + i, i, pad
+    for (i = 1; i <= 39; i++) printf "needs-decision [key=wide-q%02d] [at=%d]: question %d %s\n", i, 1700000000 + i, i, pad
+    printf "needs-decision [key=wide-q40] [at=1700000040]: question 40 raw-\377\376-bytes %s\n", pad
     for (i = 1; i <= 200; i++) {
       printf "needs-decision [key=churn] [at=%d]: short question %d\n", 1700001000 + i, i
       printf "resolved [key=churn] [at=%d]: answered %d\n", 1700001000 + i, i
     }
   }' > "$f"
-  timed_fold() {  # <locale> -> elapsed ms
-    local started out
-    LC_ALL=$1
-    started=$(fm_timing_now_ms)
-    out=$(status_open_decisions "$f")
-    assert_equals 40 "$(printf '%s\n' "$out" | grep -c .)" "the fixture did not leave 40 decisions open under $1"
-    printf '%s' "$(( $(fm_timing_now_ms) - started ))"
-  }
-  c_ms=$(timed_fold C) || exit 1
-  utf8_ms=$(
+  : > "$log"
+  out_c=$(LC_ALL=C PATH="$fakebin:$PATH" status_open_decisions "$f") || exit 1
+  calls_c=$(wc -l < "$log" | tr -d ' ')
+  : > "$log"
+  out_u=$(
     LC_ALL=$utf8
     [ "${#probe}" = 1 ] || fail "locale $utf8 did not read a two-byte character as one"
-    timed_fold "$utf8"
+    PATH="$fakebin:$PATH" status_open_decisions "$f"
   ) || exit 1
-  [ "$utf8_ms" -le $((c_ms * 5 / 2)) ] \
-    || fail "folding 400 transitions over a wide multibyte open set took ${utf8_ms}ms under $utf8 and ${c_ms}ms under C"
-  pass "folding 400 transitions over a wide multibyte open set took ${utf8_ms}ms under $utf8 and ${c_ms}ms under C"
+  calls_u=$(wc -l < "$log" | tr -d ' ')
+  assert_equals 40 "$(printf '%s\n' "$out_c" | grep -c .)" "the fixture did not leave 40 decisions open under C"
+  assert_equals 40 "$(printf '%s\n' "$out_u" | grep -c .)" "the fixture did not leave 40 decisions open under $utf8"
+  assert_equals "$out_c" "$out_u" "folding 400 transitions over a wide multibyte open set diverged between C and $utf8"
+  case "$out_u" in *churn$'\t'*) fail "churned key stayed open under $utf8" ;; esac
+  [ "$calls_u" -eq "$calls_c" ] && [ "$calls_u" -le 4 ] \
+    || fail "folding 400 transitions used $calls_u external calls under $utf8 and $calls_c under C; expected constant single-pass work"
+  pass "folding 400 transitions over a wide multibyte open set is byte-identical under $utf8 and C with $calls_u external calls"
 }
 
 test_dated_summary_never_ends_in_a_tab

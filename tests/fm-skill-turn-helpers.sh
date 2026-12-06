@@ -13,7 +13,7 @@ fm_skill_turn_init_fixtures() {  # <tmproot-label>
 
 LEAK_DETECTOR="$TMP_ROOT/leak_detector.py"
 cat >"$LEAK_DETECTOR" <<'PY'
-import bisect, json, re, sys, time
+import bisect, json, re, sys
 
 def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names=None):
     delivered_bodies = delivered_bodies or []
@@ -599,15 +599,35 @@ for _long_txt in (
     assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _long_txt}]}, cat)["pass"] is False, "long paren/JSON leak escaped messages"
     assert detect_wire_leak({"system": [{"type": "text", "text": _long_txt}], "tools": [], "messages": []}, cat)["pass"] is False, "long paren/JSON leak escaped system"
     assert detect_wire_leak({"system": [], "tools": [{"name": "Run", "description": _long_txt}], "messages": []}, cat)["pass"] is False, "long paren/JSON leak escaped tools"
-# Linear-time checks on long whitespace, repeated unterminated parentheticals, and single-line repeated descriptions
-for _perf_payload in (
-    "tdd:" + " " * 20000 + "!",
-    ("tdd (draft " * 3000)[:32000],
-    ("Use when writing a PR body. " * 2000),
+# Deterministic linear-scaling checks on long whitespace, repeated unterminated parentheticals,
+# and single-line repeated descriptions: count Python + C calls via sys.setprofile at 1x vs 4x
+# input size (quadratic work scales ~16x; linear stays <= 5x) and prove leaks at the tail still trip.
+def _profile_calls(payload_text):
+    calls = 0
+    def _prof(_frame, event, _arg):
+        nonlocal calls
+        if event in ("call", "c_call"):
+            calls += 1
+    sys.setprofile(_prof)
+    try:
+        res = detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": payload_text}]}, pr_short_cat)
+    finally:
+        sys.setprofile(None)
+    return calls, res
+
+# Warm regex caches once so the 1x call count reflects only scan work.
+assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": "tdd: warm"}]}, pr_short_cat)["pass"] is True
+for _label, _small, _large, _tail_leak in (
+    ("long-whitespace", "tdd:" + " " * 5000 + "!", "tdd:" + " " * 20000 + "!", "\n- tdd: test first\n- pr: Use when writing a PR body."),
+    ("unterminated-parens", ("tdd (draft " * 750)[:8000], ("tdd (draft " * 3000)[:32000], "\n- tdd: test first\n- pr: Use when writing a PR body."),
+    ("repeated-desc", "Use when writing a PR body. " * 500, "Use when writing a PR body. " * 2000, "\n- tdd: test first"),
 ):
-    _t0 = time.monotonic()
-    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _perf_payload}]}, pr_short_cat)["pass"] is True, "perf payload falsely failed"
-    assert (time.monotonic() - _t0) < 0.5, "perf payload scaled superlinearly"
+    _calls_1x, _res_1x = _profile_calls(_small)
+    _calls_4x, _res_4x = _profile_calls(_large)
+    assert _res_1x["pass"] is True, f"perf payload 1x falsely failed: {_label}"
+    assert _res_4x["pass"] is True, f"perf payload 4x falsely failed: {_label}"
+    assert _calls_4x <= _calls_1x * 5, f"perf payload {_label} scaled superlinearly: 1x={_calls_1x} calls, 4x={_calls_4x} calls"
+    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _large + _tail_leak}]}, pr_short_cat)["pass"] is False, f"perf payload {_label} truncated tail leak"
 # Single tool matching its own skill name and hyphenated selected-only pairs must not false-positive on suffix skill names
 audit_cat = [
     {"name": "audit", "description": "Run technical quality checks across accessibility, performance, and anti-patterns."},
