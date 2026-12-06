@@ -32,8 +32,9 @@ CONSTANTS
 VARIABLES
     task,       \* task[t]: the records for t, the clock row, and two ghosts
     lock,       \* the keeper's lock: "free", or "dead" when a tick died in it
-    host,       \* the process a variant runs the clock in: "up", "down" or
-                \* "recovering"; the target's OS scheduler needs none
+    host,       \* the process a variant runs the clock in: "up", "down",
+                \* "recovering" or "recovered" (up after its one restart);
+                \* the target's OS scheduler needs none
     ackCur      \* ack-generation-livelock: the acknowledgement Main printed
                 \* names the recovery generation still current; TRUE always
                 \* elsewhere
@@ -234,7 +235,8 @@ KeeperAlive == Variant = "keeper-in-session-group" => host = "up"
 \* clock-in-watcher, ack-generation-livelock: the watcher cycle runs the
 \* clock, and the keeper only delivers.
 ClockAlive ==
-    Variant \in {"clock-in-watcher", "ack-generation-livelock"} => host = "up"
+    Variant \in {"clock-in-watcher", "ack-generation-livelock"} =>
+        host \in {"up", "recovered"}
 
 \* Each delivery gets its own answer from the channel.
 KeeperRun ==
@@ -261,7 +263,8 @@ KeeperCrash ==
     /\ UNCHANGED <<task, host, ackCur>>
 
 \* A variant's clock host dies: the watcher exits, or the harness tears down
-\* the session's process group.
+\* the session's process group.  A recovered watcher never dies again, so in
+\* ack-generation-livelock the clock stops only if its recovery never retires.
 HostDie ==
     /\ Variant \in {"clock-in-watcher", "keeper-in-session-group",
                     "ack-generation-livelock"}
@@ -287,13 +290,13 @@ Republish ==
     /\ UNCHANGED <<task, lock, host>>
 
 \* ack-generation-livelock: Main's acknowledgement, weakly fair here only.  It
-\* retires the recovery and returns the clock to up only when the generation
-\* it acknowledges is still current; a stale one retires nothing, and Main
-\* prints the current generation again.
+\* retires the recovery and restarts the clock only when the generation it
+\* acknowledges is still current; a stale one retires nothing, and Main
+\* prints the current generation again.  Without Republish the variant holds.
 MainAck ==
     /\ Variant = "ack-generation-livelock"
     /\ host = "recovering"
-    /\ IF ackCur THEN host' = "up" /\ ackCur' = ackCur
+    /\ IF ackCur THEN host' = "recovered" /\ ackCur' = ackCur
        ELSE host' = host /\ ackCur' = TRUE
     /\ UNCHANGED <<task, lock>>
 
@@ -508,7 +511,7 @@ NotifyOncePerWindow == \A t \in Tasks : task[t].sent <= 1
 
 TypeOK ==
     /\ lock \in {"free", "dead"}
-    /\ host \in {"up", "down", "recovering"}
+    /\ host \in {"up", "down", "recovering", "recovered"}
     /\ ackCur \in BOOLEAN
     /\ \A t \in Tasks :
         LET r == task[t] IN
