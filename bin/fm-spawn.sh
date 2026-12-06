@@ -5212,7 +5212,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   if [ "$RELAUNCH" -eq 0 ]; then
     dispatch_scope=all
     [ "$KIND" != ship ] || dispatch_scope=ship
-    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" "$dispatch_scope" "$DATA"); then
+    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" "$dispatch_scope" "$DATA/$ID"); then
       print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
       if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -Eq "$task_placeholders"; then
         "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true

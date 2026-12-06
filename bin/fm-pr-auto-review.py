@@ -813,10 +813,12 @@ def contract_text_with_brief(home, task):
                     os.unlink(tmp_path)
                 except OSError:
                     pass
-        if isinstance(section, str):
+        pin = ((read_meta(home, task) or {}).get("contract") or "").rpartition("@")[0]
+        if isinstance(section, str) and not pin:
             absent.append(section)
         else:
-            present, span, pointer = section
+            present, span, pointer = (True, "", pin) if isinstance(section, str) else section
+            pointer = pin or pointer
             dod = present and not pointer and bool(span.strip())
             target = Path(os.path.realpath(pointer)) if pointer else None
             if target is not None:

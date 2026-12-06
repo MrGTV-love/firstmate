@@ -172,7 +172,7 @@ EOF
   printf "If the \`firstmate-coding-guidelines\` skill name does not resolve in this session, read \`%s/.agents/skills/firstmate-coding-guidelines/SKILL.md\` instead.\n" "$root"
   cat <<'EOF'
 When assigned an independent review, grade the reviewed work against its own adopted record, never against your assignment's contract, which covers only your review deliverable.
-Before you read, run, or judge the work, open the file your brief's `Reviewed task record:` line names, and the acceptance contract that record's `contract=` line names (an older record holds its criteria itself or in the file its `DoD file:` line names); grade against those criteria and that record's stated intent and exclusions. For a task promoted from a scout, its `# Current ship Firstmate spec` governs where they conflict.
+Before you read, run, or judge the work, open the file your brief's `Reviewed task record:` line names, and the acceptance contract pinned on the `contract=` line of that task's `state/<id>.meta` record, else the one its brief's `contract=` line names (an older record holds its criteria itself or in the file its `DoD file:` line names); grade against those criteria and that record's stated intent and exclusions. For a task promoted from a scout, its `# Current ship Firstmate spec` governs where they conflict.
 When the line reads `Reviewed task record: none`, the work has no task record and your own contract carries the criteria.
 If the record or its criteria cannot be opened, or your assignment names neither a record nor `none`, your whole report is that gap and what firstmate must supply.
 EOF
@@ -477,17 +477,17 @@ fm_contract_problems() {  # <contract>
       }
       if (fenced) next
     }
-    /^#[ \t]+/ {
+    /^ ? ? ?#[ \t]+/ {
       finish_card()
       group = ""
       section = ""
       next
     }
-    /^##[ \t]+/ {
+    /^ ? ? ?##[ \t]+/ {
       finish_card()
       group = ""
       name = $0
-      sub(/^##[ \t]+/, "", name)
+      sub(/^ *##[ \t]+/, "", name)
       sub(/[ \t]+$/, "", name)
       sub(/[ \t]*\([^)]*\)[ \t]*$/, "", name)
       section = name
@@ -503,9 +503,9 @@ fm_contract_problems() {  # <contract>
         }
         finish_card()
       }
-      if ($0 ~ /^###[ \t]+/) {
+      if ($0 ~ /^ ? ? ?###[ \t]+/) {
         group = $0
-        sub(/^###[ \t]+/, "", group)
+        sub(/^ *###[ \t]+/, "", group)
         sub(/[ \t]+$/, "", group)
         next
       }
@@ -581,13 +581,14 @@ fm_brief_contract() {  # <brief>
 # and the task contract: a missing, conflicting or relative contract= line
 # (fm_brief_contract) or a contract missing one of the three facts
 # (fm_contract_problems). Every contract problem line starts with `contract`.
-# A third argument names the home's data directory and refuses a contract that
-# resolves outside it, the only place bin/fm-pr-auto-review.py reads one.
+# A third argument names the task's own data directory and refuses a contract
+# that resolves outside it, the only place the worker's file grant and
+# bin/fm-pr-auto-review.py read one.
 # The optional second argument `task-only` stops after the two Task bodies,
 # which is the scope a relaunch and scout promotion re-check: the contract was
 # accepted at the fresh spawn. `ship` adds the PR size budget check
 # (fm_brief_pr_size_budget).
-fm_brief_dispatch_problems() {  # <brief> [task-only|ship] [data-dir]
+fm_brief_dispatch_problems() {  # <brief> [task-only|ship] [task-data-dir]
   local brief=$1 scope=${2:-all} data=${3:-} intent spec contract more problems=1
   [ -f "$brief" ] || return 1
   if more=$(fm_brief_file_problem "$brief"); then
@@ -617,7 +618,7 @@ $(fm_brief_task_heading_body "$brief" "## Firstmate spec")")
   fi
   if contract=$(fm_brief_contract "$brief"); then
     if [ -n "$data" ] && ! python3 -c 'import os, sys; data, path = map(os.path.realpath, sys.argv[1:]); sys.exit(not path.startswith(os.path.join(data, "")))' "$data" "$contract"; then
-      printf 'contract %s is outside the data directory %s, where PR review cannot read it; keep it under that directory\n' "$contract" "$data"
+      printf 'contract %s is outside the task directory %s, the only place the worker and PR review can read it; keep it under that directory\n' "$contract" "$data"
       problems=0
     fi
     if more=$(fm_contract_problems "$contract"); then

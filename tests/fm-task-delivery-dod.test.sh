@@ -71,6 +71,23 @@ EOF
     assert_contains "$out" "contract $contract: its Exit is pending" "an Exit line in a later top-level section overrode a pending review for a $kind"
 
     fm_test_contract "$contract"
+    awk '/^- Exit and basis:/ { print "- Exit and basis: pending"; next } { print }' "$contract" > "$contract.new"
+    printf '\n  # Appendix\n\n- Exit: pass\n- Unrelated bullet\n' >> "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "contract $contract: its Exit is pending" "an Exit line after an indented top-level heading overrode a pending review for a $kind"
+    assert_not_contains "$out" "Unrelated bullet" "a bullet after an indented top-level heading was read as a criterion for a $kind"
+
+    fm_test_contract "$TMP_ROOT/shared-$id/contracts/shared.md"
+    mkdir -p "$home/data/contracts"
+    cp "$TMP_ROOT/shared-$id/contracts/shared.md" "$home/data/contracts/shared.md"
+    cp "$brief" "$brief.saved"
+    sed "s|^contract=.*|contract=$home/data/contracts/shared.md|" "$brief.saved" > "$brief"
+    spawn_contract
+    assert_contains "$out" "is outside the task directory" "a contract in another task's data directory was not refused for a $kind"
+    mv "$brief.saved" "$brief"
+
+    fm_test_contract "$contract"
     awk '!/^- Exit and basis:/' "$contract" > "$contract.new"
     mv "$contract.new" "$contract"
     spawn_contract
@@ -122,7 +139,7 @@ EOF
     cp "$brief" "$brief.saved"
     sed "s|^contract=.*|contract=$TMP_ROOT/outside-$id.md|" "$brief.saved" > "$brief"
     spawn_contract
-    assert_contains "$out" "is outside the data directory" "a contract outside data/ was not refused for a $kind"
+    assert_contains "$out" "is outside the task directory" "a contract outside data/ was not refused for a $kind"
     assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract is outside data/ was launched"
     mv "$brief.saved" "$brief"
 

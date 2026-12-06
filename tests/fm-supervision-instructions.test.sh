@@ -331,6 +331,7 @@ test_completion_check_names_the_task_grading_sections() {
   for harness in claude codex opencode pi grok cursor omp unknown; do
     out=$("$RENDER" --harness "$harness")
     assert_contains "$out" 'read the acceptance contract its brief'"'"'s "## Definition Of Done (task)" section names on its "contract=<absolute path>" line' "$harness instructions omit the task contract"
+    assert_contains "$out" 'pinned as "contract=<absolute path>@<sha256>" in its task meta' "$harness instructions omit the pinned contract route"
     assert_contains "$out" '"## Definition Of Done" and "## How You'"'"'re Graded" sections hold the criteria' "$harness instructions omit where the criteria are"
     assert_contains "$out" "Report a missing or unreadable contract, never invent criteria" "$harness instructions omit the missing-contract rule"
   done
