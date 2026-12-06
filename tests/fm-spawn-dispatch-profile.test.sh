@@ -163,7 +163,7 @@ test_claude_launch_brief_publishes_record_doorbell() {
   case "$doorbell" in
     *'⁣'*) fail "the doorbell carries the U+2063 marker Claude strips: $doorbell" ;;
   esac
-  printf '%s' "$doorbell" | LC_ALL=C grep -q '[^[:print:]]' \
+  printf '%s' "$doorbell" | LC_ALL=C grep '[^[:print:]]' >/dev/null \
     && fail "the doorbell is not one printable-ASCII line: $doorbell"
   [ "$(printf '%s' "$doorbell" | "$ROOT/bin/fm-operational-input.sh" doorbell-kind)" = launch-brief ] \
     || fail "the published record does not hold a launch-brief envelope: $doorbell"
@@ -1667,7 +1667,7 @@ test_claude_worker_nested_under_a_firstmate_home_excludes_its_memory_files() {
   nested_claude_excludes nested-home "fm-home"
   home="$CASE_DIR/fm-home"
   for f in CLAUDE.md CLAUDE.local.md AGENTS.md .claude/CLAUDE.md '.claude/rules/**'; do
-    printf '%s\n' "$NESTED_EXCLUDES" | grep -Fxq "$home/$f" \
+    printf '%s\n' "$NESTED_EXCLUDES" | grep -Fx "$home/$f" >/dev/null \
       || fail "launch under $home does not exclude $home/$f; got: $NESTED_EXCLUDES"
   done
   pass "a claude worker nested under a firstmate home excludes that home's memory files"
@@ -1675,7 +1675,7 @@ test_claude_worker_nested_under_a_firstmate_home_excludes_its_memory_files() {
 
 test_claude_worker_nested_under_a_secondmate_home_excludes_its_memory_files() {
   nested_claude_excludes nested-sm "sm-home" "sm-id"
-  printf '%s\n' "$NESTED_EXCLUDES" | grep -Fxq "$CASE_DIR/sm-home/CLAUDE.md" \
+  printf '%s\n' "$NESTED_EXCLUDES" | grep -Fx "$CASE_DIR/sm-home/CLAUDE.md" >/dev/null \
     || fail "a worker nested under a seeded secondmate home does not exclude its CLAUDE.md; got: $NESTED_EXCLUDES"
   pass "a claude worker nested under a seeded secondmate home excludes that home's memory files"
 }

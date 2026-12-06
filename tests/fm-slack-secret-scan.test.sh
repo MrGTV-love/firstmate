@@ -115,9 +115,9 @@ run_plane "${HOMES[2]}" read-followup "$ROOT/bin/fm-slack-read.sh" --thread 2000
 for name in read-request-token:2000.000300:2000.000300 read-request-signing:2000.000400:2000.000400 read-request-entity:2000.000500:2000.000500 \
     read-followup:2000.000400:2000.000100; do
   IFS=: read -r capture message request <<<"$name"
-  head -n 1 "${HOMES[2]}/data/captured/$capture.out" | grep -q "^slack message $message in request $request from U0TESTOWNER: " \
+  head -n 1 "${HOMES[2]}/data/captured/$capture.out" | grep "^slack message $message in request $request from U0TESTOWNER: " >/dev/null \
     || fail "the read $capture did not print the message"
-  tail -n 1 "${HOMES[2]}/data/captured/$capture.out" | grep -qF '[secret removed]' || fail "the read $capture did not carry the marker"
+  tail -n 1 "${HOMES[2]}/data/captured/$capture.out" | grep -F '[secret removed]' >/dev/null || fail "the read $capture did not carry the marker"
 done
 [ "$(tail -n 1 "${HOMES[2]}/data/captured/read-followup.out" | grep -oF '[secret removed]' | wc -l | tr -d ' ')" = 2 ] \
   || fail "the follow-up read did not replace both values"

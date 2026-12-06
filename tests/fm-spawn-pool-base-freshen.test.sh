@@ -2606,7 +2606,7 @@ test_reconciled_source_rewrite_and_sentinel() {
   rs_spawn
   rs_assert_selected 'stable rewrite'
   assert_not_contains "$RS_OUT" "$sentinel" 'spawn output leaked the effective-origin sentinel'
-  if grep -rl "$sentinel" "$HOME_DIR/state" "$HOME_DIR/data/$RS_ID" 2>/dev/null | grep -v '/brief.md$' | grep -q .; then
+  if grep -rl "$sentinel" "$HOME_DIR/state" "$HOME_DIR/data/$RS_ID" 2>/dev/null | grep -v '/brief.md$' | grep . >/dev/null; then
     fail "feature records leaked the sentinel: $(grep -rl "$sentinel" "$HOME_DIR/state" "$HOME_DIR/data/$RS_ID")"
   fi
   rs_assert_line "source_origin_identity_sha256=$(printf '%s' "file://$CASE_DIR/origin-$sentinel.git" | shasum -a 256 | awk '{print $1}')" \
