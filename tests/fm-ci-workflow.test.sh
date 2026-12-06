@@ -620,6 +620,8 @@ cases = {
   "a refused cancel leaves the job green" => [[serial_failed], {}, 1, 1, 1],
   "every job finished green" =>
     [[cheap_done + [watching, done.call("Behavior portable serial 3"), job.call(aggregate_name, "in_progress")]], {}, 0, 0, 1],
+  "the timing aggregate failing while a lane still runs" =>
+    [[cheap_done + [watching, done.call(aggregate_name, "failure"), job.call("Behavior portable serial 1", "in_progress")]], {}, 0, 1, 1],
   "a failure with only the gate left" =>
     [[cheap_done + [watching, done.call("Behavior portable serial 3", "failure"), job.call(gate_name, "queued")]], {}, 0, 0, 1],
   "jobs still running at the deadline" => [[all_running], {"DEADLINE_SECONDS" => "0"}, 0, 0, 1],
