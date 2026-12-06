@@ -506,27 +506,26 @@ np_sil_res = subprocess.run(
 assert np_sil_res.returncode == 124 and term_stamp.exists(), (np_sil_res.returncode, np_sil_res.stderr)
 assert float(term_stamp.read_text()) < 1.85, (term_stamp.read_text(), np_sil_res.stderr)
 
-# 2k. Trip snapshot captures fast-exiting leader + descendant BEFORE sending SIGTERM on both max_silent and absolute_limit.
-tree_child = (
-    'import os, sys, time\n'
-    'sub_pid = os.fork()\n'
-    'if sub_pid == 0: time.sleep(60); os._exit(0)\n'
-    'with open(sys.argv[1], "w") as f: f.write(f"{os.getpid()} {sub_pid}")\n'
-    'print("ready", flush=True)\n'
-    'while sys.argv[2] == "loud": print("tick", flush=True); time.sleep(0.2)\n'
-    'time.sleep(60)\n'
+# 2k. Trip snapshot captures fast-exiting leader + descendant BEFORE SIGTERM on max_silent and absolute_limit (clock gated on atomic PID publication).
+presig_wrapper = tmp / 'presig-wrapper.py'
+presig_wrapper.write_text(
+    'import importlib.util, os, sys, threading, time, types\n'
+    's = importlib.util.spec_from_file_location("fm_duration", sys.argv[1]); m = importlib.util.module_from_spec(s); sys.modules["fm_duration"] = m; s.loader.exec_module(m)\n'
+    'rm, gate, orig, lk, up = time.monotonic, os.environ["FM_TEST_TREE_READY_FILE"], time.monotonic(), threading.Lock(), [None]\n'
+    'def gm():\n    with lk:\n        if up[0] is None:\n            if not os.path.exists(gate): return orig\n            up[0] = rm()\n        return orig + max(0.0, rm() - up[0])\n'
+    'ns = types.SimpleNamespace(**{k: getattr(time, k) for k in dir(time)}); ns.monotonic = gm; m.time = ns; sys.argv = sys.argv[1:]; sys.exit(m.main())\n'
 )
-for mode_tag, rule_name, extra_env in (
-    ('silent', 'max_silent', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')),
-    ('loud', 'absolute_limit', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='8')),
+tree_child = (
+    'import os, sys, time\nsub_pid = os.fork()\nif sub_pid == 0: time.sleep(60); os._exit(0)\n'
+    'p = sys.argv[1]; f = open(p + ".tmp", "w"); f.write(f"{os.getpid()} {sub_pid}"); f.close(); os.replace(p + ".tmp", p); print("ready", flush=True)\n'
+    'while sys.argv[2] == "loud": print("tick", flush=True); time.sleep(0.2)\ntime.sleep(60)\n'
+)
+for mode_tag, rule_name, max_sil, extra_env in (
+    ('silent', 'max_silent', '1.2', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')),
+    ('loud', 'absolute_limit', '30', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='3')),
 ):
     pids_file = tmp / f'presig-{mode_tag}.pids'
-    pre_res = subprocess.run(
-        [sys.executable, str(helper), 'run', '--max-silent-seconds', '3.0', f'presig.{mode_tag}', '--',
-         sys.executable, '-c', tree_child, str(pids_file), mode_tag],
-        env=dict(env, **extra_env),
-        cwd=workrepo, capture_output=True, text=True, timeout=30,
-    )
+    pre_res = subprocess.run([sys.executable, str(presig_wrapper), str(helper), 'run', '--max-silent-seconds', max_sil, f'presig.{mode_tag}', '--', sys.executable, '-c', tree_child, str(pids_file), mode_tag], env=dict(env, FM_TEST_TREE_READY_FILE=str(pids_file), **extra_env), cwd=workrepo, capture_output=True, text=True, timeout=30)
     assert pre_res.returncode == 124 and pids_file.exists(), (mode_tag, pre_res.returncode, pre_res.stderr)
     leader_p, sub_p = pids_file.read_text().split()
     pre_snap = re.search(rf'^{rule_name}: .*snapshot=([^"]+)"$', pre_res.stderr, re.M)
