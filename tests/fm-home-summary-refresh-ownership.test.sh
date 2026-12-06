@@ -339,6 +339,32 @@ try:
     assert not os.path.lexists(detach_home / "state"), "detached refresh re-created a removed state directory"
     print("ok - detached refresh never re-creates a removed state directory", flush=True)
 
+    # The detached refresh leaves its launcher's directory; roots the launcher
+    # gave relative to that directory still name the same home.
+    relative_home = home("detached-relative-roots")
+    detach_done_file.unlink()
+    relative_env = environment(relative_home, PATH=f"{detachbin}:{fakebin}:{os.environ['PATH']}",
+                               FM_TEST_REAL_NOHUP=real_nohup, FM_TEST_DETACH_PID=str(detach_pid_file),
+                               FM_TEST_DETACH_DONE=str(detach_done_file), FM_HOME=relative_home.name,
+                               **{f"FM_{name.upper()}_OVERRIDE": f"{relative_home.name}/{name}"
+                                  for name in ("state", "data", "config", "projects")})
+    detach_pid_file.unlink()
+    assert subprocess.run([str(writer), "--detach"], env=relative_env, cwd=tmp, timeout=20).returncode == 0
+    # Waits on the detached refresh itself, not a clock: it fails only if the
+    # refresh is gone without having finished.
+    while not detach_done_file.exists():
+        detached = detach_pid_file.read_text().strip() if detach_pid_file.exists() else ""
+        if detached.isdigit():
+            try:
+                groups.add(os.getpgid(int(detached)))
+            except ProcessLookupError:
+                assert detach_done_file.exists(), "detached refresh with relative roots exited unfinished"
+        time.sleep(0.05)
+    assert detach_done_file.read_text().strip() == "0", detach_done_file.read_text()
+    published = json.loads((relative_home / "state/home-summary.json").read_text())
+    assert (tmp / published["home"]).resolve() == relative_home.resolve(), published["home"]
+    print("ok - detached refresh launched with relative roots publishes into the home they name", flush=True)
+
     def staging_files(state_dir):
         prefixes = (".home-summary.json.", ".home-summary-error.", ".home-input.json.")
         return sorted(

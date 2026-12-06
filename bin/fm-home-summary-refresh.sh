@@ -52,9 +52,11 @@
 # With --detach, the command starts a best-effort refresh in its own detached
 # process group and returns at once. Session start, spawn, and teardown use it:
 # they publish only as a side effect, so none of them may wait for the summary
-# to be computed. A detached refresh is single-flight (it takes the refresh lock
-# only when free, so triggers never pile up behind a slow run). Each idle-only
-# worker writes state/.home-summary-refresh.pending before trying the lock, and
+# to be computed. The detached refresh starts in this home's state directory
+# with absolute roots (fm_start_detached in bin/fm-timeout-lib.sh owns that
+# rule). A detached refresh is single-flight (it takes the refresh lock only
+# when free, so triggers never pile up behind a slow run). Each idle-only worker
+# writes state/.home-summary-refresh.pending before trying the lock, and
 # the worker that acquires it clears the marker. After a successful attempt,
 # its parent starts another refresh
 # if a newer trigger left the marker behind, repeating until no marker remains;
@@ -441,15 +443,11 @@ if [ "$HOME_SUMMARY_MODE" = parent ]; then
   # Answer the Python capability probe once here: each attempt runs in a subshell.
   fm_posix_python || true
   if [ "$DETACH" -eq 1 ]; then
-    # Detached three ways, as bin/fm-startup-network.sh detaches its worker:
-    # stdio to /dev/null so no caller's pipe is held open, nohup so the refresh
-    # outlives the shell that launched it, and its own process group so the
-    # bounded child that runs session start cannot take it down with it.
-    case $- in *m*) monitor_was_on=1 ;; *) monitor_was_on=0 ;; esac
-    set -m 2>/dev/null || true
-    FM_HOME_SUMMARY_IF_IDLE=1 nohup "$SCRIPT_DIR/fm-home-summary-refresh.sh" --best-effort \
-      >/dev/null 2>&1 </dev/null &
-    [ "$monitor_was_on" -eq 1 ] || set +m 2>/dev/null || true
+    # fm_start_detached (bin/fm-timeout-lib.sh) owns how a detached launch
+    # leaves its caller: stdio, nohup, its own process group, and its working
+    # directory and roots.
+    FM_HOME_SUMMARY_IF_IDLE=1 fm_start_detached "$STATE" \
+      "$SCRIPT_DIR/fm-home-summary-refresh.sh" --best-effort
     exit 0
   fi
   while :; do

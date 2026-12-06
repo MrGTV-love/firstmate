@@ -1877,7 +1877,8 @@ fm_test_base_path_sans() {
 # FM_TEST_FENCE_HOME/state/.test-fence-refused and refuses the mutex while nothing
 # holds it; await-removal records the worker's pid in
 # FM_TEST_FENCE_HOME/state/.test-fence-waiting, then blocks until
-# FM_TEST_FENCE_HOME is gone and refuses the mutex; hold starts a live process
+# FM_TEST_FENCE_HOME is gone, writes FM_TEST_FENCE_SEEN_REMOVAL (a path outside
+# the home) when that is set, and refuses the mutex; hold starts a live process
 # that takes the mutex first, records its pid in
 # FM_TEST_FENCE_HOME/state/.test-fence-holder, and keeps it until
 # FM_TEST_FENCE_HOME/state/.test-fence-release exists or its state directory is
@@ -1900,6 +1901,7 @@ case "${*: -1}" in
       await-removal)
         printf '%s\n' "$PPID" > "$state/.test-fence-waiting"
         while [ -d "${FM_TEST_FENCE_HOME:?}" ]; do sleep 0.1; done
+        [ -z "${FM_TEST_FENCE_SEEN_REMOVAL:-}" ] || printf '%s\n' "$PPID" > "$FM_TEST_FENCE_SEEN_REMOVAL"
         exit 1
         ;;
       hold)

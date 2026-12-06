@@ -65,6 +65,16 @@ if [ -n "${FM_TIMING_LOG:-}" ]; then
     "$(( $(fm_timing_now_ms) - 1500 ))" "${FM_FAKE_TIMING_DETAIL:-}"
 fi
 [ -z "${FM_FAKE_BOOTSTRAP_SLEEP:-}" ] || sleep "$FM_FAKE_BOOTSTRAP_SLEEP"
+# Keep working until the home is removed under it, counting each poll, then
+# record that it saw the removal.
+if [ -n "${FM_FAKE_BOOTSTRAP_SEEN_REMOVAL:-}" ]; then
+  while [ -d "$FM_HOME" ]; do
+    printf '%s\n' "$(( $(cat "$FM_FAKE_BOOTSTRAP_POLLS" 2>/dev/null || echo 0) + 1 ))" > "$FM_FAKE_BOOTSTRAP_POLLS"
+    sleep 0.1
+  done
+  printf '%s\n' "$$" > "$FM_FAKE_BOOTSTRAP_SEEN_REMOVAL"
+fi
+[ -z "${FM_FAKE_BOOTSTRAP_TOOL:-}" ] || "$FM_FAKE_BOOTSTRAP_TOOL"
 [ -z "${FM_FAKE_BOOTSTRAP_OUT:-}" ] || printf '%s\n' "$FM_FAKE_BOOTSTRAP_OUT"
 exit "${FM_FAKE_BOOTSTRAP_RC:-0}"
 SH
@@ -202,6 +212,79 @@ EOF
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the worker never published"
   assert_grep 'network=only' "$log" "the worker did not run bootstrap's network-only phase"
   pass "fm-startup-network: start returns immediately and never holds the caller's stdout open"
+}
+
+# The worker outlives `start` and writes into its home's state, and its command
+# line names only code, here kept outside the child's fixture. A worker still
+# running while fixture cleanup removes the home makes that removal fail
+# ("Directory not empty"), so cleanup must stop it first. The child starts the
+# stage from outside its fixture (/), so only where the worker itself works can
+# tie it to the fixture, then exits while the worker keeps polling its home; a
+# worker that saw the home removed records that in seen.
+test_fixture_cleanup_stops_the_worker_before_removing_its_home() {
+  local rec home root log child out seen polls worker identity
+  rec=$(new_world fixture-cleanup)
+  IFS='|' read -r home root log <<EOF
+$rec
+EOF
+  child="$TMP_ROOT/fixture-cleanup-child.sh"
+  out="$TMP_ROOT/fixture-cleanup-worker"
+  seen="$TMP_ROOT/fixture-cleanup-seen-removal"
+  polls="$TMP_ROOT/fixture-cleanup-polls"
+  cat > "$child" <<'CHILD'
+#!/usr/bin/env bash
+set -u
+# shellcheck source=tests/lib.sh
+. "$1/tests/lib.sh"
+home="$(fm_test_tmproot fm-startup-network-child)/home"
+mkdir -p "$home/state"
+cd / || fail "the child could not leave its fixture"
+PATH="$2/bin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$2" FM_FAKE_BOOTSTRAP_LOG="$3" \
+  FM_FAKE_BOOTSTRAP_SEEN_REMOVAL="$4" FM_FAKE_BOOTSTRAP_POLLS="$5" \
+  "$2/bin/fm-startup-network.sh" start --locked 0 --harvest-pid $$ || fail "start failed"
+fm_test_wait_until --progress-file "$3" -- test -s "$3" || fail "the worker never started its sweep"
+worker=$(sed -n 's/^pid=//p' "$home/state/.startup-network.status")
+printf '%s\t%s\n' "$worker" "$(fm_test_pid_identity "$worker")" > "$6"
+CHILD
+  bash "$child" "$ROOT" "$root" "$log" "$seen" "$polls" "$out" || fail "the fixture child failed"
+  IFS=$'\t' read -r worker identity < "$out" || fail "the child recorded no worker"
+  [ -n "$worker" ] && [ -n "$identity" ] || fail "the child recorded no worker identity"
+  # shellcheck disable=SC2329 # Invoked through fm_test_wait_until.
+  worker_gone() { [ "$(fm_test_pid_identity "$worker" 2>/dev/null || true)" != "$identity" ]; }
+  fm_test_wait_until --while-alive "$worker" --cycles 10 "$polls" -- worker_gone \
+    || fail "the startup-network worker $worker outlived its fixture's cleanup"
+  assert_absent "$seen" "the startup-network worker was still running when its fixture's cleanup removed its home"
+  pass "fm-startup-network: fixture cleanup stops the detached worker before removing its home"
+}
+
+# The worker leaves the caller's directory, so roots and PATH entries the caller
+# gave relative to that directory must still name the same places for it.
+test_relative_roots_reach_the_detached_worker_unchanged() {
+  local rec home root log w stub
+  rec=$(new_world relative-roots)
+  IFS='|' read -r home root log <<EOF
+$rec
+EOF
+  w=${home%/home}
+  mkdir "$w/tools"
+  printf '#!/usr/bin/env bash\necho RELATIVE_TOOL_RAN\n' > "$w/tools/fm-relative-tool"
+  chmod +x "$w/tools/fm-relative-tool"
+  mkdir "$home/state/tools"
+  for stub in env:/usr/bin/env sh:/bin/sh; do
+    printf '#!/bin/bash\necho "%s" >> "%s"\nexec %s "$@"\n' "${stub%%:*}" "$w/state-tools-used" "${stub#*:}" \
+      > "$home/state/tools/${stub%%:*}"
+    chmod +x "$home/state/tools/${stub%%:*}"
+  done
+  ( cd "$w" && PATH="tools:$root/bin:$PATH" FM_FAKE_HARNESS_PID=$$ FM_HOME=home FM_ROOT_OVERRIDE=root \
+    FM_FAKE_BOOTSTRAP_TOOL=fm-relative-tool \
+    FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_OUT='RELATIVE_RAN' \
+    "$root/bin/fm-startup-network.sh" start --locked 0 --harvest-pid 999999999 ) \
+    || fail "start with relative roots failed"
+  run_stage "$home" "$root" wait 30 >/dev/null || fail "the worker never published into the home its relative roots name"
+  assert_grep 'RELATIVE_RAN' "$home/state/.startup-network.report" "the worker's report did not reach the home its relative roots name"
+  assert_grep 'RELATIVE_TOOL_RAN' "$home/state/.startup-network.report" "the worker lost the caller's relative PATH entry"
+  assert_absent "$w/state-tools-used" "the launch resolved a relative PATH entry against the state directory"
+  pass "fm-startup-network: a worker started with relative roots publishes into the home they name"
 }
 
 test_harvest_acknowledgement_suppresses_the_wake_and_no_claim_produces_it() {
@@ -743,6 +826,14 @@ test_a_bounded_run_still_publishes_the_timings_it_managed_to_record() {
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
+  # A locked run spends its bound on the inactive scan before the sweeps start.
+  # The real scan alone takes most of this case's 1s bound on a loaded host, so
+  # the fake sweep could be cut off before it recorded anything and the case
+  # would judge nothing. The scan is not what this case is about; a no-op one
+  # leaves the whole bound to the sweep that records its timing.
+  rm "$root/bin/fm-inactive-reconcile.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$root/bin/fm-inactive-reconcile.sh"
+  chmod +x "$root/bin/fm-inactive-reconcile.sh"
 
   FM_STARTUP_NETWORK_TIMEOUT=1 FM_SESSION_START_TIMEOUT=2 \
     FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=20 \
@@ -866,6 +957,8 @@ EOF
 
 test_wait_fails_without_a_published_stage
 test_start_returns_without_holding_the_callers_stdout
+test_fixture_cleanup_stops_the_worker_before_removing_its_home
+test_relative_roots_reach_the_detached_worker_unchanged
 test_harvest_acknowledgement_suppresses_the_wake_and_no_claim_produces_it
 test_a_claimant_crash_after_publish_still_queues_the_wake
 test_a_report_publication_failure_is_failed_and_still_wakes

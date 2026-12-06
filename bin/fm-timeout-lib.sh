@@ -65,6 +65,26 @@
 #       than run unbounded: there is no bash fallback, because a monitor-mode
 #       watchdog cannot replace the caller.
 #
+#   fm_start_detached <state-dir> <command> [args...]
+#       The one launch that deliberately outlives its caller, with no bound and
+#       no owner, for side-band work a caller must not wait for (the
+#       home-summary refresh, the deferred startup-network stage). Returns at
+#       once with the command's pid in FM_DETACHED_PID. The command gets stdio
+#       on /dev/null, so no caller's pipe is held open; nohup, so it survives
+#       the caller's hangup; and its own process group, so a bound on the
+#       caller's group cannot take it down. It is already in <state-dir>, the
+#       caller's home state directory it writes into (or / when that is gone),
+#       when this returns, and
+#       never in the caller's working directory: it holds no directory its
+#       caller may need to remove, such as a task copy, and a process sweep
+#       that attributes by working directory (bin/fm-test-reap-orphans.sh)
+#       sees whose home it works for. Each of FM_HOME, FM_ROOT_OVERRIDE, the
+#       FM_STATE/DATA/CONFIG/PROJECTS_OVERRIDE roots, FM_WAKE_QUEUE,
+#       FM_WAKE_QUEUE_LOCK and TMPDIR that is set,
+#       and every PATH entry, is handed on absolute, so a path given relative to
+#       the caller's directory still names the same place; unset roots derive
+#       from those.
+#
 #   fm_timed_out <status>
 #       0 iff <status> is how fm_run_timed or fm_exec_timed reports the bound.
 #
@@ -686,6 +706,39 @@ fm_exec_owned() {  # <grace-seconds> <command...>
   shift
   [ "$#" -gt 0 ] || { echo 'fm_exec_owned: a command is required' >&2; exit 125; }
   _fm_exec_watchdog 0 "$grace" "$@"
+}
+
+fm_start_detached() {  # <state-dir> <command...>
+  # Locals carry a function-unique prefix and the launching subshell assigns no
+  # shell variable: ShellCheck does not scope `local` or subshells across
+  # sourced files, so either would make every sourcing script's same-named
+  # variable look modified in a subshell. The child shell rewrites its own PATH.
+  local _fm_detach_dir=$1 _fm_detach_name _fm_detach_value _fm_detach_caller=$PWD
+  local -a _fm_detach_env=()
+  shift
+  case "$_fm_detach_dir" in /*) ;; *) _fm_detach_dir=$PWD/$_fm_detach_dir ;; esac
+  for _fm_detach_name in FM_HOME FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_DATA_OVERRIDE \
+    FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE FM_WAKE_QUEUE FM_WAKE_QUEUE_LOCK TMPDIR; do
+    _fm_detach_value=${!_fm_detach_name:-}
+    [ -n "$_fm_detach_value" ] || continue
+    case "$_fm_detach_value" in /*) ;; *) _fm_detach_value=$PWD/$_fm_detach_value ;; esac
+    _fm_detach_env+=("$_fm_detach_name=$_fm_detach_value")
+  done
+  # shellcheck disable=SC2034 # Read by the caller.
+  FM_DETACHED_PID=$(
+    cd -P "$_fm_detach_dir" 2>/dev/null || cd / || exit
+    set -m 2>/dev/null || true
+    # shellcheck disable=SC2016 # The child shell expands its own PATH.
+    /usr/bin/env ${_fm_detach_env[@]+"${_fm_detach_env[@]}"} /bin/sh -c '
+      rest=${PATH-}: path=
+      while [ -n "$rest" ]; do
+        entry=${rest%%:*} rest=${rest#*:}
+        case $entry in /*) ;; *) entry=$1${entry:+/$entry} ;; esac
+        path=$path${path:+:}$entry
+      done
+      PATH=$path; export PATH; shift; exec nohup "$@"' sh "$_fm_detach_caller" "$@" >/dev/null 2>&1 </dev/null &
+    printf '%s' "$!"
+  )
 }
 
 _fm_exec_watchdog() {  # <seconds-or-zero-for-owned> <grace> <command...>
