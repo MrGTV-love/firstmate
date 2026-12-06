@@ -1330,7 +1330,7 @@ case "${FM_WAKE_DRAIN_TEST_DELAY_BEFORE_COMMIT:-0}" in
   *) sleep "$FM_WAKE_DRAIN_TEST_DELAY_BEFORE_COMMIT" ;;
 esac
 if [ -n "$RAW_ROWS" ]; then
-  printf '%s\n' "$RAW_ROWS" || exit "$?"
+  printf '%s\n' "$RAW_ROWS" || exit
 fi
 # Only a periodic resurface wake this actor owns carries the full waiting list;
 # a change wake presents only the OVERDUE rows that still need an action.

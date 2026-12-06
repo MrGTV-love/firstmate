@@ -143,6 +143,7 @@ SEQ_EXPECTED=$(seq 1 20)
 # directory a concurrent caller created. Ownership must come from the claim's
 # exclusive owner marker, never from mkdir's exit status, or two callers take
 # one sequence number. This shim reproduces that platform behavior exactly.
+# shellcheck disable=SC2329 # tests/lib.sh calls it.
 mkdir() {
   local target=${!#} rc
   command mkdir "$@" 2>/dev/null
@@ -192,6 +193,7 @@ pass "atomic sequence claims remain unique and reap only after expiry"
 # helper's own mutex can then leave a single owner.
 EXCLUSIVE_DIR="$TMP_ROOT/exclusive-mkdir"
 command mkdir "$EXCLUSIVE_DIR"
+# shellcheck disable=SC2329 # tests/lib.sh calls it.
 mkdir() {
   local target=${!#}
   if [ -e "$target" ] || [ -L "$target" ]; then
