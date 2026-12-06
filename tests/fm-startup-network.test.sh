@@ -72,6 +72,11 @@ if [ -n "${FM_TIMING_LOG:-}" ]; then
     "$(( $(fm_timing_now_ms) - 1500 ))" "${FM_FAKE_TIMING_DETAIL:-}"
 fi
 [ -z "${FM_FAKE_BOOTSTRAP_SLEEP:-}" ] || sleep "$FM_FAKE_BOOTSTRAP_SLEEP"
+# FM_FAKE_BOOTSTRAP_HOLD=<file>: stay mid-sweep until the case creates that file
+# (or its world is removed), so "still running" never depends on host speed.
+if [ -n "${FM_FAKE_BOOTSTRAP_HOLD:-}" ]; then
+  while [ ! -e "$FM_FAKE_BOOTSTRAP_HOLD" ] && [ -d "${FM_FAKE_BOOTSTRAP_HOLD%/*}" ]; do sleep 0.1; done
+fi
 [ -z "${FM_FAKE_BOOTSTRAP_OUT:-}" ] || printf '%s\n' "$FM_FAKE_BOOTSTRAP_OUT"
 exit "${FM_FAKE_BOOTSTRAP_RC:-0}"
 SH
@@ -103,7 +108,7 @@ SH
 # waits for its record rather than assuming instant publication.
 await_worker_record() {  # <home>
   local home=$1 waited=0
-  while [ ! -s "$home/state/.startup-network.status" ] && [ "$waited" -lt 100 ]; do
+  while [ ! -s "$home/state/.startup-network.status" ] && [ "$waited" -lt 600 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
@@ -183,21 +188,23 @@ await_pid_exit() {  # <pid> <tenths>
 # exactly as long as the network work it was supposed to get off the critical
 # path, so this asserts both halves: start returns fast, AND the pipe closes
 # while the worker is still running.
+#
+# The fake sweep is held until this case releases it, so `start` returning at all
+# proves it did not wait for the worker; the 60s bound only turns a regression
+# into a failure instead of a hang. A wall-clock "returned within 4s" check
+# failed on loaded hosts while start was correct.
 test_start_returns_without_holding_the_callers_stdout() {
-  local rec home root log started elapsed pending
+  local rec home root log pending
   rec=$(new_world start-nonblocking)
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
 
-  started=$(date +%s)
-  # Command substitution reads to EOF, exactly like a hook harvesting hook output.
-  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=10 \
-    run_stage "$home" "$root" start --locked 1 --harvest-pid $$ >/dev/null
-  elapsed=$(( $(date +%s) - started ))
-
-  [ "$elapsed" -lt 4 ] || fail "start blocked for ${elapsed}s behind a 10s worker"
+  PATH="$root/bin:$PATH" FM_FAKE_HARNESS_PID=$$ FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
+    FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_HOLD="$home/release" \
+    fm_run_timed 60 "$root/bin/fm-startup-network.sh" start --locked 1 --harvest-pid $$ >/dev/null \
+    || fail "start did not return while its worker was still mid-sweep"
   await_worker_record "$home"
   pending=$(run_stage "$home" "$root" report)
   [ "$(printf '%s\n' "$pending" | head -1)" = "IN PROGRESS - the deferred network checks have not finished yet." ] \
@@ -206,6 +213,7 @@ EOF
     "the pending guidance still promised a wake for clean success"
   assert_contains "$pending" "$root/bin/fm-startup-network.sh report" \
     "the pending guidance omitted the durable on-demand report path"
+  : > "$home/release"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the worker never published"
   assert_grep 'network=only' "$log" "the worker did not run bootstrap's network-only phase"
   pass "fm-startup-network: start returns immediately and never holds the caller's stdout open"
@@ -622,34 +630,37 @@ EOF
   pass "fm-startup-network: a new lock owner gets a distinct worker generation"
 }
 
+# The sweep is held mid-flight until this case releases it, so the takeover
+# always meets a live lease, and the 60s bound separates refusing at once from
+# waiting for the sweep. A 6s sweep and a "refused within 4s" check both raced a
+# loaded host.
 test_lock_takeover_stays_read_only_while_a_sweep_holds_the_lease() {
-  local rec home root log next_owner new_owner out rc started elapsed waited=0
+  local rec home root log next_owner new_owner out rc waited=0
   rec=$(new_world sweep-lease)
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
-  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=6 \
+  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_HOLD="$home/release" \
     run_stage "$home" "$root" start --locked 1 --harvest-pid $$
-  while [ ! -s "$log" ] && [ "$waited" -lt 50 ]; do
+  while [ ! -s "$log" ] && [ "$waited" -lt 600 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
   [ -s "$log" ] || fail "the mutating sweep never started"
 
   next_owner=$(/bin/ps -o ppid= -p $$ | tr -d ' ')
-  started=$(date +%s)
   rc=0
   out=$(PATH="$root/bin:$PATH" FM_FAKE_HARNESS_PID="$next_owner" \
-    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-lock.sh" 2>&1) || rc=$?
-  elapsed=$(( $(date +%s) - started ))
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" fm_run_timed 60 "$root/bin/fm-lock.sh" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "lock takeover succeeded while the prior sweep was mutating"
-  [ "$elapsed" -lt 4 ] || fail "lock takeover blocked ${elapsed}s behind deferred network work"
+  ! fm_timed_out "$rc" || fail "lock takeover blocked behind deferred network work"
   assert_contains "$out" "operate read-only" \
     "a lease-blocked takeover did not fail closed to read-only: $out"
   [ "$(cat "$home/state/.lock")" = "$$" ] \
     || fail "the lease-blocked takeover replaced the prior owner"
 
+  : > "$home/release"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the leased sweep never settled"
   out=$(PATH="$root/bin:$PATH" FM_FAKE_HARNESS_PID="$next_owner" \
     FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-lock.sh" 2>&1) \
