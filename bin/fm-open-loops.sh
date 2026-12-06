@@ -54,8 +54,8 @@
 # resolves the obligation.
 # Examples: fm-open-loops.sh action ROW_ID steered --evidence 001.msg
 #           fm-open-loops.sh action ROW_ID deferred --evidence 'lint still producing output' --recheck '<future-UTC-time>'
-# --heartbeat also atomically publishes state/open-loops.json. The watcher runs it as a
-# detached helper and surfaces overdue rows as a durable check wake; there is no daemon.
+# --heartbeat also atomically publishes state/open-loops.json. The keeper (bin/fm-keeper.sh)
+# runs it at each OS-scheduled tick, and the watcher surfaces overdue rows as a durable check wake.
 # Sources: the fleet snapshot (backlog and direct reports), status logs, task worktrees,
 # unhandled captured Lavish board answers, interrupted teardown records, the no-mistakes run store, and
 # discovered GitHub pull requests.

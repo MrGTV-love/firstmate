@@ -34,7 +34,18 @@
 #                 "BOOTSTRAP_INFO: nudged fm-<id> with '<message>'",
 #                 "SECONDMATE_LIVENESS: secondmate <id>: skipped: <reason>|respawn failed after <cause>: <reason>",
 #                 "SECONDMATE_HANDOFF: secondmate <id>: pending delivery: <n> item(s)",
-#                 "FMX: X mode on ..." or "FMX: X mode off ...".
+#                 "FMX: X mode on ..." or "FMX: X mode off ...",
+#                 "KEEPER: not installed; ..." or "KEEPER: the installed keeper
+#                 job is not current; ..." (read-only sessions), "KEEPER: could
+#                 not install the keeper - <error>; ..." or "KEEPER: could not
+#                 check the keeper - <error>",
+#                 "BOOTSTRAP_INFO: KEEPER installed <job> (every <n>s) for <home>".
+#          Every home except a lab home runs the keeper (bin/fm-keeper.sh), the
+#          OS-scheduled owner of the open-work clock; the local phase installs or
+#          refreshes its job through bin/fm-keeper-install.sh ensure, which also
+#          retires this home's legacy watchdog and landing-loop agents. A current
+#          job and the config/keeper "off" opt-out are silent; docs/watchdog.md
+#          owns the contract.
 #          When a RUNNING secondmate home is fast-forwarded, its target is
 #          firstmate's own current default-branch commit. A local worktree uses
 #          a purely local fast-forward with no origin fetch; a remote route hands
@@ -1554,6 +1565,39 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ] && local_phase; then
   fi
 fi
 
+# The keeper (bin/fm-keeper.sh) is the out-of-session owner of the open-work
+# clock, and every home runs one by default (docs/watchdog.md). Lab homes, and
+# second mate homes seeded under one, are disposable fixtures and never get one;
+# FM_KEEPER=0 is the test suite's off
+# switch; config/keeper "off" is the home's opt-out, owned by
+# bin/fm-keeper-install.sh. A read-only session only checks.
+keeper_setup() {
+  local out root
+  [ "${FM_KEEPER:-1}" != 0 ] || return 0
+  # shellcheck source=bin/fm-secondmate-parent-lib.sh disable=SC1091
+  . "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
+  root=$(fm_firstmate_root_home "$FM_HOME") || root=$FM_HOME
+  [ ! -e "$root/.fm-lab-home" ] || return 0
+  [ -x "$SCRIPT_DIR/fm-keeper-install.sh" ] || return 0
+  if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" = 1 ]; then
+    if ! out=$(FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-keeper-install.sh" ensure --check 2>&1); then
+      echo "KEEPER: could not check the keeper - $(printf '%s\n' "$out" | tail -n 1)"
+      return 0
+    fi
+    case "$out" in
+      off|current) ;;
+      stale) echo "KEEPER: the installed keeper job is not current; the session holding the fleet lock reinstalls it" ;;
+      *) echo "KEEPER: not installed; the open-work clock is not running - the session holding the fleet lock installs it" ;;
+    esac
+    return 0
+  fi
+  if ! out=$(FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-keeper-install.sh" ensure 2>&1); then
+    echo "KEEPER: could not install the keeper - $(printf '%s\n' "$out" | tail -n 1); the open-work clock is not running"
+    return 0
+  fi
+  printf '%s\n' "$out" | sed -n 's/^installed /BOOTSTRAP_INFO: KEEPER installed /p'
+}
+
 # Local detection: presence, version floors, and configuration. Nothing here
 # leaves this machine, so it stays on the session-start critical path.
 detect_local_tools() {
@@ -1820,5 +1864,6 @@ if [ -n "$model_freshness_pid" ]; then
   cat "$model_freshness_out"
   rm -f "$model_freshness_out"
 fi
+local_phase && keeper_setup
 local_phase && secondmate_handoff_detect
 exit 0

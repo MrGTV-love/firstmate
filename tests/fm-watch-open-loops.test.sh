@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Watcher integration for the open-work ledger: the detached helper runs from the poll loop,
-# a newly overdue row wakes firstmate with a durable row, an unchanged set stays quiet, a ledger
-# the helper stopped publishing is its own wake.
+# Watcher integration for the open-work ledger: the keeper refreshes it and a watcher poll only
+# surfaces it, a newly overdue row wakes firstmate with a durable row, an unchanged set stays quiet,
+# and a ledger the keeper stopped publishing is its own wake.
 set -u
 
 # shellcheck source=tests/wake-helpers.sh
@@ -201,17 +201,6 @@ publish_ledger() {  # <state> <overdue-id>...
     "$(date +%s)" "${FM_HOME:-${FM_ROOT_OVERRIDE:-$ROOT}}" "$rows" > "$state/open-loops.json"
 }
 
-# A stand-in reconciler: records that it ran and publishes one overdue row, like the real helper.
-install_helper() {  # <fakebin>
-  cat > "$1/fake-open-loops" <<'SH'
-#!/usr/bin/env bash
-[ "${1:-}" = --heartbeat ] || exit 2
-: >> "$FM_STATE_OVERRIDE/.helper-ran"
-printf '{"schema":"fm-open-loops.v1","generated_epoch":%s,"home":"%s","complete":false,"rows":[{"id":"degraded","category":"coverage","subject":"ledger degraded","owner":"firstmate","next_action":"restore","age_seconds":null,"limit_seconds":0,"overdue":true}]}\n' "$(date +%s)" "${FM_HOME:-${FM_ROOT_OVERRIDE:-/}}" > "$FM_STATE_OVERRIDE/open-loops.json"
-SH
-  chmod +x "$1/fake-open-loops"
-}
-
 assert_ledger_queue_reason() {  # <state> <out> <key> [expected-overdue-count for ordinary wake]
   local state=$1 out=$2 key=$3 expected_count=${4:-} payload reason
   payload=$(awk -F '\t' -v key="$key" '$3 == "check" && $4 == key { print $5 }' "$state/.wake-queue")
@@ -231,7 +220,7 @@ test_overdue_row_wakes_with_a_durable_row() {
   local dir state fakebin out pid
   dir=$(make_case ledger-wake); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
   publish_ledger "$state" lost-launcher
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999
+  watch_ledger "$state" "$fakebin" "$out"
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "watcher did not exit for an overdue ledger row"; }
   grep -q 'check: open-loop-ledger (1 overdue' "$out" || fail "wake reason missing the overdue count: $(cat "$out")"
@@ -244,13 +233,13 @@ test_unchanged_overdue_set_stays_quiet_then_new_row_wakes() {
   local dir state fakebin out pid
   dir=$(make_case ledger-quiet); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
   publish_ledger "$state" lost-launcher
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999
+  watch_ledger "$state" "$fakebin" "$out"
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "first overdue ledger did not wake"; }
   ack_stopped_cycle "$state" || fail "could not acknowledge the first wake"
   # The same set, republished, is already known: absorbed without an exit or a queue row.
   publish_ledger "$state" lost-launcher
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999
+  watch_ledger "$state" "$fakebin" "$out"
   pid=$!
   wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "an unchanged overdue set woke again"; }
   [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "an unchanged overdue set was queued again"; }
@@ -261,7 +250,7 @@ test_unchanged_overdue_set_stays_quiet_then_new_row_wakes() {
   ack_stopped_cycle "$state" || fail "could not acknowledge the new row wake"
   jq '.rows[0].evidence = "worker resumed with a new status"' "$state/open-loops.json" > "$state/changed-ledger"
   mv "$state/changed-ledger" "$state/open-loops.json"
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999
+  watch_ledger "$state" "$fakebin" "$out"
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "changed evidence with the same row ids did not wake"; }
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger
@@ -273,7 +262,7 @@ test_resurface_wake_is_periodic_and_separate_from_changes() {
   dir=$(make_case ledger-resurface-split); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
   resurfaced="$state/.open-loops-resurfaced"
   publish_ledger "$state" lost-launcher
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999 FM_OPEN_LOOPS_RESURFACE=3600
+  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_RESURFACE=3600
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "first overdue ledger did not wake"; }
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger
@@ -282,7 +271,7 @@ test_resurface_wake_is_periodic_and_separate_from_changes() {
   set_mtime "$(( $(date +%s) - 1800 ))" "$resurfaced"
   before=$(file_mtime "$resurfaced")
   publish_ledger "$state" lost-launcher forgotten-guard
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999 FM_OPEN_LOOPS_RESURFACE=3600
+  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_RESURFACE=3600
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "a new row did not wake"; }
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger
@@ -290,7 +279,7 @@ test_resurface_wake_is_periodic_and_separate_from_changes() {
   [ "$(file_mtime "$resurfaced")" = "$before" ] || fail "a change wake restamped the resurface cooldown"
   ack_stopped_cycle "$state" || fail "could not acknowledge the change wake"
   set_mtime "$(( $(date +%s) - 3700 ))" "$resurfaced"
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999 FM_OPEN_LOOPS_RESURFACE=3600
+  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_RESURFACE=3600
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "the resurface interval passed without the periodic wake"; }
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger-resurface
@@ -298,14 +287,14 @@ test_resurface_wake_is_periodic_and_separate_from_changes() {
   # Changes in the due cycle must not starve the periodic list.
   set_mtime "$(( $(date +%s) - 3700 ))" "$resurfaced"
   publish_ledger "$state" lost-launcher forgotten-guard resumed-worker
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999 FM_OPEN_LOOPS_RESURFACE=3600
+  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_RESURFACE=3600
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "changed rows suppressed a due periodic wake"; }
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger-resurface
   grep -q "$(printf '\tcheck\topen-loop-ledger\t')" "$state/.wake-queue" \
     || fail "a due periodic wake suppressed the changed-row wake"
   ack_stopped_cycle "$state" || fail "could not acknowledge simultaneous change and periodic wakes"
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999 FM_OPEN_LOOPS_RESURFACE=3600
+  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_RESURFACE=3600
   pid=$!
   wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "the periodic list repeated within its interval"; }
   [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "the periodic list was queued twice in one interval"; }
@@ -317,7 +306,7 @@ test_ledger_without_overdue_rows_is_silent() {
   local dir state fakebin out pid
   dir=$(make_case ledger-clean); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
   publish_ledger "$state"
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999
+  watch_ledger "$state" "$fakebin" "$out"
   pid=$!
   wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "watcher exited for a ledger with no overdue rows"; }
   [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "a clean ledger queued a wake"; }
@@ -325,39 +314,44 @@ test_ledger_without_overdue_rows_is_silent() {
   pass "a ledger with no overdue rows is silent"
 }
 
-test_detached_helper_runs_and_a_blind_ledger_wakes() {
+# The keeper (bin/fm-keeper.sh) owns the ledger refresh; a watcher poll only surfaces.
+test_watcher_never_runs_the_reconciler() {
   local dir state fakebin out pid
-  dir=$(make_case ledger-helper); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
-  install_helper "$fakebin"
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=1 FM_OPEN_LOOPS_BIN="$fakebin/fake-open-loops"
+  dir=$(make_case ledger-no-refresh); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
+  cp -R "$ROOT/bin" "$dir/bin"
+  printf '#!/usr/bin/env bash\n: >> "%s/.reconciler-ran"\nexit 0\n' "$dir" > "$dir/bin/fm-open-loops.sh"
+  WATCH="$dir/bin/fm-watch.sh" watch_ledger "$state" "$fakebin" "$out"
   pid=$!
-  wait_watch_exit "$pid" || { reap "$pid"; fail "a degraded ledger published by the helper did not wake"; }
-  [ -e "$state/.helper-ran" ] || fail "the watcher never ran the detached reconciler"
-  grep -q 'open-loop-ledger' "$state/.wake-queue" || fail "degraded ledger wake was not durably queued"
-  pass "the watcher runs the reconciler detached and a partly blind ledger still wakes"
+  wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "a watcher with no ledger did not keep polling"; }
+  reap "$pid"
+  assert_absent "$dir/.reconciler-ran" "a watcher poll ran the open-work reconciler"
+  assert_absent "$state/open-loops.json" "a watcher poll published the ledger"
+  pass "a watcher poll never runs the open-work reconciler; only the keeper refreshes the ledger"
 }
 
-test_missing_ledger_collects_with_large_interval_and_then_throttles() {
+# The ledger-stale wake waits for three of the keeper's own intervals, not two.
+test_stale_threshold_follows_the_keeper_interval() {
   local dir state fakebin out pid
-  dir=$(make_case ledger-large-interval); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
-  install_helper "$fakebin"
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=1209600 \
-    FM_OPEN_LOOPS_BIN="$fakebin/fake-open-loops"
+  dir=$(make_case ledger-keeper-fresh); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
+  publish_ledger "$state"
+  # 2.5 intervals old: past two, inside three.
+  set_mtime "$(( $(date +%s) - 1500 ))" "$state/open-loops.json"
+  printf 'interval=600\n' > "$state/.keeper-beat"
+  watch_ledger "$state" "$fakebin" "$out"
   pid=$!
-  wait_watch_exit "$pid" || { reap "$pid"; fail "a missing ledger was not collected with a large interval"; }
-  [ -e "$state/.helper-ran" ] || fail "the initial collector did not run"
-  [ -e "$state/.open-loops-started" ] || fail "initial collection did not record its start"
-  assert_ledger_queue_reason "$state" "$out" open-loop-ledger
-  ack_stopped_cycle "$state" || fail "could not acknowledge the initial large-interval collection"
-  rm -f "$state/.helper-ran"
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=1209600 \
-    FM_OPEN_LOOPS_BIN="$fakebin/fake-open-loops"
-  pid=$!
-  wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "a fresh large-interval ledger did not stay quiet"; }
-  [ ! -e "$state/.helper-ran" ] || { reap "$pid"; fail "a fresh ledger was collected before its interval"; }
-  [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "the acknowledged ledger woke again"; }
+  wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "a ledger inside three keeper intervals woke"; }
   reap "$pid"
-  pass "a missing ledger collects with a large interval and its fresh publication stays throttled"
+  [ ! -s "$state/.wake-queue" ] || fail "a ledger inside three keeper intervals queued a wake"
+  dir=$(make_case ledger-keeper-stale); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
+  publish_ledger "$state"
+  set_mtime "$(( $(date +%s) - 100 ))" "$state/open-loops.json"
+  printf 'interval=30\n' > "$state/.keeper-beat"
+  watch_ledger "$state" "$fakebin" "$out"
+  pid=$!
+  wait_watch_exit "$pid" || { reap "$pid"; fail "a ledger older than three keeper intervals did not wake"; }
+  assert_ledger_queue_reason "$state" "$out" open-loop-ledger-stale
+  assert_contains "$(cat "$out")" "keeper" "the stale wake names the keeper as the stopped publisher"
+  pass "the ledger-stale wake fires past three of the keeper's own intervals and names the keeper"
 }
 
 test_unpublished_ledger_is_its_own_wake() {
@@ -368,12 +362,29 @@ test_unpublished_ledger_is_its_own_wake() {
   # The helper path fails without publishing, so the old ledger stays old.
   printf '#!/usr/bin/env bash\nexit 1\n' > "$fakebin/failing-open-loops"
   chmod +x "$fakebin/failing-open-loops"
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=10 FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
+  watch_ledger "$state" "$fakebin" "$out"
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "a ledger nobody refreshes did not wake"; }
   grep -q 'check: open-loop-ledger-stale' "$out" || fail "stale wake reason missing: $(cat "$out")"
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger-stale
   pass "a ledger the reconciler stopped publishing is its own wake"
+}
+
+test_a_keeper_that_never_ticked_wakes_after_the_grace() {
+  local dir state fakebin out pid
+  dir=$(make_case ledger-never); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
+  watch_ledger "$state" "$fakebin" "$out"
+  pid=$!
+  wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "a home with no ledger woke before the grace"; }
+  reap "$pid"
+  [ ! -s "$state/.wake-queue" ] || fail "a home with no ledger queued a wake before the grace"
+  set_mtime "$(( $(date +%s) - 600 ))" "$state/.open-loops-started"
+  ack_stopped_cycle "$state" || fail "could not acknowledge the stopped cycle"
+  watch_ledger "$state" "$fakebin" "$out"
+  pid=$!
+  wait_watch_exit "$pid" || { reap "$pid"; fail "a keeper that never ticked did not wake"; }
+  assert_ledger_queue_reason "$state" "$out" open-loop-ledger-stale
+  pass "a keeper that never ticked raises the stale wake once the grace passes"
 }
 
 test_failed_publication_retries_the_same_ledger() {
@@ -386,8 +397,7 @@ test_failed_publication_retries_the_same_ledger() {
       printf '#!/usr/bin/env bash\nexit 1\n' > "$fakebin/failing-open-loops"
       chmod +x "$fakebin/failing-open-loops"
       : > "$state/.test-poll-hold"
-      watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=60 \
-        FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
+      watch_ledger "$state" "$fakebin" "$out"
       pid=$!
       wait_for_file "$state/.test-poll-completed-$pid" "$pid" \
         || { reap "$pid"; fail "$kind/$failure watcher did not arm"; }
@@ -420,8 +430,7 @@ test_failed_publication_retries_the_same_ledger() {
         [ ! -s "$state/.wake-queue" ] || fail "$kind/$failure queued an unexpected wake"
       fi
       rmdir "$failed_path" || fail "could not repair $failure publication"
-      watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=60 \
-        FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
+      watch_ledger "$state" "$fakebin" "$out"
       pid=$!
       wait_watch_exit "$pid" \
         || { reap "$pid"; fail "$kind/$failure retry lost the identical ledger notification"; }
@@ -435,8 +444,7 @@ test_failed_publication_retries_the_same_ledger() {
       [ -e "$marker" ] || fail "$kind/$failure successful retry did not record its cooldown"
       before=$(file_mtime "$marker")
       ack_stopped_cycle "$state" || fail "$kind/$failure retry could not be acknowledged"
-      watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=60 \
-        FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
+      watch_ledger "$state" "$fakebin" "$out"
       pid=$!
       wait_poll_cycle "$state" "$pid" \
         || { reap "$pid"; fail "$kind/$failure successful publication did not retain its cooldown"; }
@@ -458,8 +466,7 @@ test_blocked_publication_does_not_commit_cooldown() {
     printf '#!/usr/bin/env bash\nexit 1\n' > "$fakebin/failing-open-loops"
     chmod +x "$fakebin/failing-open-loops"
     : > "$state/.test-poll-hold"
-    watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=60 \
-      FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
+    watch_ledger "$state" "$fakebin" "$out"
     pid=$!
     wait_for_file "$state/.test-poll-completed-$pid" "$pid" \
       || { reap "$pid"; fail "$kind lock fixture did not arm"; }
@@ -485,81 +492,6 @@ test_blocked_publication_does_not_commit_cooldown() {
     [ -e "$marker" ] || fail "$kind lock repair did not commit cooldown after publication"
   done
   pass "overdue and stale publication wait for their queue lock before committing cooldown"
-}
-
-test_retained_collector_survives_watcher_restart_without_overlap() {
-  local dir state fakebin out pid scanner scans retained deadline
-  dir=$(make_case ledger-retained-collector)
-  state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
-  mkdir -p "$dir/collector-bin" "$dir/data" "$dir/config" "$dir/projects" "$dir/nm"
-  cp "$ROOT/bin/fm-open-loops.sh" "$ROOT/bin/fm_open_loops.py" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-gh-rest.sh" "$dir/collector-bin/"
-  cat > "$dir/collector-bin/fm-fleet-snapshot.sh" <<'SH'
-#!/usr/bin/env bash
-[ "${1:-}" = --home-input ] || exit 2
-printf '%s\n' "$PPID" >> "$FM_HOME/.collector-pids"
-: > "$FM_HOME/.collector-started"
-deadline=$((SECONDS + FM_TEST_STUB_MAX_BLOCK_SECONDS))
-while [ ! -e "$FM_HOME/.collector-release" ]; do
-  [ -d "$FM_HOME" ] && [ "$SECONDS" -lt "$deadline" ] || exit 1
-  sleep 0.1
-done
-printf '%s\n' '{"schema":"fm-fleet-home-input.v1","tasks":[],"backlog":{"present":true,"records":[{"id":"retained-obligation","structured":true,"state":"in_flight","requires_child_metadata":true,"since":"2000-01-01T00:00:00Z"}]}}'
-SH
-  chmod +x "$dir/collector-bin/fm-fleet-snapshot.sh"
-  publish_ledger "$state" lost-launcher
-  set_mtime "$(( $(date +%s) - 90 ))" "$state/open-loops.json"
-  watch_ledger "$state" "$fakebin" "$out" FM_HOME="$dir" NM_HOME="$dir/nm" \
-    FM_DATA_OVERRIDE="$dir/data" FM_CONFIG_OVERRIDE="$dir/config" \
-    FM_PROJECTS_OVERRIDE="$dir/projects" FM_OPEN_LOOPS_INTERVAL=60 \
-    FM_OPEN_LOOPS_BIN="$dir/collector-bin/fm-open-loops.sh"
-  pid=$!
-  wait_watch_exit "$pid" \
-    || { : > "$dir/.collector-release"; reap "$pid"; fail "the first watcher did not wake during its detached scan"; }
-  wait_for_file "$dir/.collector-started" \
-    || { : > "$dir/.collector-release"; fail "the detached real collector never reached its source"; }
-  scanner=$(cat "$dir/.collector-pids")
-  ack_stopped_cycle "$state" \
-    || { : > "$dir/.collector-release"; fail "the first detached-scan wake could not be acknowledged"; }
-  watch_ledger "$state" "$fakebin" "$out" FM_HOME="$dir" NM_HOME="$dir/nm" \
-    FM_DATA_OVERRIDE="$dir/data" FM_CONFIG_OVERRIDE="$dir/config" \
-    FM_PROJECTS_OVERRIDE="$dir/projects" FM_OPEN_LOOPS_INTERVAL=60 \
-    FM_OPEN_LOOPS_BIN="$dir/collector-bin/fm-open-loops.sh"
-  pid=$!
-  wait_poll_cycle "$state" "$pid" \
-    || { : > "$dir/.collector-release"; reap "$pid"; fail "the restarted watcher blocked or woke before the retained scan completed"; }
-  scans=$(wc -l < "$dir/.collector-pids" | tr -d '[:space:]')
-  retained=0
-  kill -0 "$scanner" 2>/dev/null && retained=1
-  : > "$dir/.collector-release"
-  # Collection and delivery have separate milestones, just as the synchronous real
-  # collector fixtures below do. Do not charge collection to the watcher-exit wait,
-  # or mistake an old ledger or a degraded coverage row for the retained publication.
-  deadline=$((SECONDS + FM_TEST_STUB_MAX_BLOCK_SECONDS))
-  while ! jq -e '.complete == true and any(.rows[]; .subject == "retained-obligation" and .category == "missing_worker" and .overdue)' \
-    "$state/open-loops.json" >/dev/null 2>&1; do
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      watch_wait_diagnostics "$pid"
-      reap "$pid"
-      fail "the retained scan did not publish its actual owned obligation"
-    fi
-    sleep 0.1
-  done
-  wait_watch_exit "$pid" \
-    || { reap "$pid"; fail "the retained scan did not publish and wake the restarted watcher"; }
-  [ "$retained" -eq 1 ] || fail "the original scan did not survive its watcher's actionable exit"
-  [ "$scans" -eq 1 ] || fail "watcher restart overlapped $scans collectors before publication"
-  [ "$(wc -l < "$dir/.collector-pids" | tr -d '[:space:]')" -eq 1 ] \
-    || fail "a queued collector scanned after the retained publication"
-  jq -e '.complete == true and any(.rows[]; .subject == "retained-obligation" and .category == "missing_worker" and .overdue)' \
-    "$state/open-loops.json" >/dev/null || fail "the retained scan did not publish its actual owned obligation"
-  grep -q 'open-loop-ledger' "$state/.wake-queue" || fail "the retained scan publication was not surfaced durably"
-  pass "a retained collector survives watcher exit, rejects overlapping restart scans, and publishes without starvation"
-}
-
-install_failing_helper() {
-  # shellcheck disable=SC2016 # The generated helper expands this variable at runtime.
-  printf '#!/usr/bin/env bash\n: > "$FM_STATE_OVERRIDE/.helper-ran"\nexit 1\n' > "$1/failing-open-loops"
-  chmod +x "$1/failing-open-loops"
 }
 
 install_test_clock() {
@@ -593,56 +525,14 @@ fi
 SH
 }
 
-test_decimal_interval_and_zero_defaults() (
-  local value dir state fakebin out pid now
-  for value in 08 09 0100 0 00 000 invalid; do
-    dir=$(make_case "ledger-interval-$value")
-    state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
-    now=$(date +%s)
-    install_test_clock "$fakebin"
-    install_failing_helper "$fakebin"
-    publish_ledger "$state"
-    set_mtime "$now" "$state/open-loops.json"
-    case "$value" in
-      08|09) set_mtime "$((now - 600))" "$state/open-loops.json" ;;
-      0100) set_mtime "$((now - 250))" "$state/open-loops.json" ;;
-      *) set_mtime "$((now - 100))" "$state/open-loops.json" ;;
-    esac
-    watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL="$value" \
-      FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops" FM_TEST_DATE_NOW="$now" \
-      FM_CHECK_INTERVAL=99999999 FM_HEARTBEAT=99999999 FM_HOME_SUMMARY_INTERVAL=99999999 \
-      BASH_ENV="$fakebin/clock-env.sh" FM_TEST_PREVIOUS_BASH_ENV="${BASH_ENV:-}"
-    pid=$!
-    case "$value" in
-      08|09)
-        wait_watch_exit "$pid" || { reap "$pid"; fail "decimal interval $value did not surface stale publication"; }
-        grep -q 'open-loop-ledger-stale' "$state/.wake-queue" || fail "interval $value did not queue a durable stale wake"
-        ;;
-      *)
-        wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "interval $value woke before its decimal stale threshold"; }
-        [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "interval $value queued an early stale wake"; }
-        if [ "$value" = 0100 ]; then
-          [ -e "$state/.helper-ran" ] || { reap "$pid"; fail "decimal interval 0100 did not refresh after 250 seconds"; }
-        else
-          [ ! -e "$state/.helper-ran" ] || { reap "$pid"; fail "interval $value did not use the 600-second default"; }
-        fi
-        reap "$pid"
-        ;;
-    esac
-  done
-  pass "leading-zero intervals use decimal refresh/stale thresholds and all zero spellings fall back"
-)
-
 test_decimal_resurface_and_zero_defaults() (
-  local kind value dir state fakebin out pid marker interval age now
+  local kind value dir state fakebin out pid marker age now
   for kind in overdue stale; do
     for value in 0100 0 00 000 invalid; do
       dir=$(make_case "ledger-resurface-$kind-$value")
       state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
       now=$(date +%s)
       install_test_clock "$fakebin"
-      install_failing_helper "$fakebin"
-      interval=999999
       if [ "$kind" = overdue ]; then
         publish_ledger "$state" unchanged-obligation
         set_mtime "$now" "$state/open-loops.json"
@@ -651,10 +541,9 @@ test_decimal_resurface_and_zero_defaults() (
         publish_ledger "$state"
         set_mtime "$((now - 600))" "$state/open-loops.json"
         marker="$state/.open-loops-stale-surfaced"
-        interval=10
       fi
-      watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL="$interval" \
-        FM_OPEN_LOOPS_RESURFACE="$value" FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops" \
+      watch_ledger "$state" "$fakebin" "$out" \
+        FM_OPEN_LOOPS_RESURFACE="$value" \
         FM_TEST_DATE_NOW="$now" FM_CHECK_INTERVAL=99999999 FM_HEARTBEAT=99999999 \
         FM_HOME_SUMMARY_INTERVAL=99999999 BASH_ENV="$fakebin/clock-env.sh" \
         FM_TEST_PREVIOUS_BASH_ENV="${BASH_ENV:-}"
@@ -664,8 +553,8 @@ test_decimal_resurface_and_zero_defaults() (
       age=100
       [ "$value" != 0100 ] || age=85
       set_mtime "$((now - age))" "$marker"
-      watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL="$interval" \
-        FM_OPEN_LOOPS_RESURFACE="$value" FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops" \
+      watch_ledger "$state" "$fakebin" "$out" \
+        FM_OPEN_LOOPS_RESURFACE="$value" \
         FM_TEST_DATE_NOW="$now" FM_CHECK_INTERVAL=99999999 FM_HEARTBEAT=99999999 \
         FM_HOME_SUMMARY_INTERVAL=99999999 BASH_ENV="$fakebin/clock-env.sh" \
         FM_TEST_PREVIOUS_BASH_ENV="${BASH_ENV:-}"
@@ -697,20 +586,18 @@ test_real_publication_rearms_stale_incidents_without_resetting_overdue() {
 printf '%s\n' '{"schema":"fm-fleet-home-input.v1","tasks":[],"backlog":{"present":true,"records":[{"id":"recovery-obligation","structured":true,"state":"in_flight","requires_child_metadata":true,"since":"2000-01-01T00:00:00Z"}]}}'
 SH
     chmod +x "$dir/collector-bin/fm-fleet-snapshot.sh"
-    install_failing_helper "$fakebin"
     FM_HOME="$dir" NM_HOME="$dir/nm" FM_STATE_OVERRIDE="$state" \
       FM_DATA_OVERRIDE="$dir/data" FM_CONFIG_OVERRIDE="$dir/config" \
       FM_PROJECTS_OVERRIDE="$dir/projects" "$dir/collector-bin/fm-open-loops.sh" --heartbeat \
       || fail "real collector could not publish initial recovery fixture"
-    watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999
+    watch_ledger "$state" "$fakebin" "$out"
     pid=$!
     wait_watch_exit "$pid" || { reap "$pid"; fail "initial real overdue publication did not wake"; }
     ack_stopped_cycle "$state" || fail "could not acknowledge initial overdue recovery fixture"
     digest=$(cat "$state/.open-loops-surfaced")
     surfaced=$(file_mtime "$state/.open-loops-surfaced")
     set_mtime "$(( $(date +%s) - 600 ))" "$state/open-loops.json"
-    watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=10 \
-      FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
+    watch_ledger "$state" "$fakebin" "$out"
     pid=$!
     wait_watch_exit "$pid" || { reap "$pid"; fail "first stale incident did not wake"; }
     [ -e "$state/.open-loops-stale-surfaced" ] || fail "first incident did not commit stale cooldown"
@@ -725,7 +612,7 @@ SH
     [ "$(cat "$state/.open-loops-surfaced")" = "$digest" ] \
       && [ "$(file_mtime "$state/.open-loops-surfaced")" = "$surfaced" ] \
       || fail "recovery publication reset unchanged overdue cooldown"
-    watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999
+    watch_ledger "$state" "$fakebin" "$out"
     pid=$!
     wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "fresh recovery re-alerted unchanged overdue rows"; }
     [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "fresh recovery queued unchanged overdue rows"; }
@@ -737,8 +624,7 @@ SH
       : > "$state/.open-loops-started"
       set_mtime "$(( $(date +%s) - 600 ))" "$state/.open-loops-started"
     fi
-    watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=10 \
-      FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
+    watch_ledger "$state" "$fakebin" "$out"
     pid=$!
     wait_watch_exit "$pid" || { reap "$pid"; fail "$second second stale incident was suppressed by the first cooldown"; }
     grep -q 'check: open-loop-ledger-stale' "$out" || fail "$second second incident was not an actionable stale exit"
@@ -761,12 +647,11 @@ test_fresh_observation_rearms_recovery_during_blocked_stale_append() {
 printf '%s\n' '{"schema":"fm-fleet-home-input.v1","tasks":[],"backlog":{"present":true,"records":[{"id":"blocked-recovery-obligation","structured":true,"state":"in_flight","requires_child_metadata":true,"since":"2000-01-01T00:00:00Z"}]}}'
 SH
     chmod +x "$dir/collector-bin/fm-fleet-snapshot.sh"
-    install_failing_helper "$fakebin"
     FM_HOME="$dir" NM_HOME="$dir/nm" FM_STATE_OVERRIDE="$state" \
       FM_DATA_OVERRIDE="$dir/data" FM_CONFIG_OVERRIDE="$dir/config" \
       FM_PROJECTS_OVERRIDE="$dir/projects" "$dir/collector-bin/fm-open-loops.sh" --heartbeat \
       || fail "$kind real collector could not publish the blocked-recovery fixture"
-    watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999 \
+    watch_ledger "$state" "$fakebin" "$out" \
       FM_OPEN_LOOPS_RESURFACE=21600
     pid=$!
     wait_watch_exit "$pid" \
@@ -775,8 +660,8 @@ SH
     digest=$(cat "$state/.open-loops-surfaced")
     surfaced=$(file_mtime "$state/.open-loops-surfaced")
     : > "$state/.test-poll-hold"
-    watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=60 \
-      FM_OPEN_LOOPS_RESURFACE=21600 FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
+    watch_ledger "$state" "$fakebin" "$out" \
+      FM_OPEN_LOOPS_RESURFACE=21600
     pid=$!
     wait_for_file "$state/.test-poll-completed-$pid" "$pid" \
       || { reap "$pid"; fail "$kind blocked-recovery watcher did not arm"; }
@@ -816,8 +701,8 @@ SH
       || fail "$kind fixture did not recreate stale suppression after recovery"
     cooldown=$(file_mtime "$state/.open-loops-stale-surfaced")
     ack_stopped_cycle "$state" || fail "$kind historical stale wake could not be acknowledged"
-    watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=60 \
-      FM_OPEN_LOOPS_RESURFACE=21600 FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
+    watch_ledger "$state" "$fakebin" "$out" \
+      FM_OPEN_LOOPS_RESURFACE=21600
     pid=$!
     wait_poll_cycle "$state" "$pid" \
       || { reap "$pid"; fail "$kind fresh observation re-alerted unchanged overdue rows"; }
@@ -887,10 +772,9 @@ test_corrupt_fresh_ledger_preserves_cooldowns_until_valid_degraded_recovery() {
   # corrupt -> valid degraded recovery to prove cooldown preservation.
   dir=$(make_case "ledger-corrupt-recovery-live")
   state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
-  install_failing_helper "$fakebin"
   publish_ledger "$state" unchanged-obligation
   cp "$state/open-loops.json" "$dir/valid-ledger.json"
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999
+  watch_ledger "$state" "$fakebin" "$out"
   pid=$!
   wait_watch_exit "$pid" \
     || { reap "$pid"; fail "malformed initial overdue ledger did not wake"; }
@@ -900,8 +784,8 @@ test_corrupt_fresh_ledger_preserves_cooldowns_until_valid_degraded_recovery() {
   printf 'continuous outage\n' > "$state/.open-loops-stale-surfaced"
   stale_mtime=$(file_mtime "$state/.open-loops-stale-surfaced")
   printf '{\n' > "$state/open-loops.json"
-  watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=60 \
-    FM_OPEN_LOOPS_RESURFACE=21600 FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
+  watch_ledger "$state" "$fakebin" "$out" \
+    FM_OPEN_LOOPS_RESURFACE=21600
   pid=$!
   wait_poll_cycle "$state" "$pid" \
     || { reap "$pid"; fail "malformed fresh corrupt ledger woke unexpectedly"; }
@@ -1073,7 +957,7 @@ publish_recorded_ledger() {  # <recorded-json> <fixture-state>
 watch_canonical_ledger() {
   local state=$1 fakebin=$2 out=$3 home=$4
   watch_ledger "$state" "$fakebin" "$out" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" \
-    FM_POLL=15 FM_OPEN_LOOPS_INTERVAL=600 FM_OPEN_LOOPS_RESURFACE=21600 \
+    FM_POLL=15 FM_OPEN_LOOPS_RESURFACE=21600 \
     FM_TYPESAFE_HEALTH_BIN=/usr/bin/true FM_MEMORY_GUARD_BIN=/usr/bin/true \
     FM_TEST_HARNESS=codex FM_FAKE_TMUX_WINDOWS='' FM_FAKE_TMUX_WINDOW='' \
     FORBIDDEN_CALLS="${home%/collector-home}/forbidden-calls"
@@ -1300,13 +1184,12 @@ tests=(
   test_unchanged_overdue_set_stays_quiet_then_new_row_wakes
   test_resurface_wake_is_periodic_and_separate_from_changes
   test_ledger_without_overdue_rows_is_silent
-  test_detached_helper_runs_and_a_blind_ledger_wakes
-  test_missing_ledger_collects_with_large_interval_and_then_throttles
+  test_watcher_never_runs_the_reconciler
+  test_stale_threshold_follows_the_keeper_interval
   test_unpublished_ledger_is_its_own_wake
+  test_a_keeper_that_never_ticked_wakes_after_the_grace
   test_failed_publication_retries_the_same_ledger
   test_blocked_publication_does_not_commit_cooldown
-  test_retained_collector_survives_watcher_restart_without_overlap
-  test_decimal_interval_and_zero_defaults
   test_decimal_resurface_and_zero_defaults
   test_real_publication_rearms_stale_incidents_without_resetting_overdue
   test_fresh_observation_rearms_recovery_during_blocked_stale_append

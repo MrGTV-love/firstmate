@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Behavior tests for bin/fm-watchdog-check.sh and bin/fm-watchdog-install.sh.
+# Behavior tests for bin/fm-watchdog-check.sh; tests/fm-keeper.test.sh covers the
+# keeper job that schedules it.
 #
 # Each case builds a temp FM_HOME, runs the real check script against it, and
 # asserts the verdict, the recovery actions it took, and the alarm it raised.
 # The session is a sleep whose argv[0] is claude, so fm_harness_pid_alive sees a
 # real harness-shaped process. Recovery steps are recorded by stubs wired
-# through the documented test seams; no real watcher, launchd, or notification
-# is touched.
+# through the documented test seams; no real watcher or notification is touched.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -543,118 +543,6 @@ test_live_watchdog_identity_preserves_singleton() {
   pass "a live identity-bound watchdog excludes contenders and releases normally"
 }
 
-assert_watchdog_plist_contract() {
-  python3 - "$@" <<'PY' || fail "generated watchdog plist violates its launchd contract"
-import plistlib, sys
-plist, home, root, label, interval, path = sys.argv[1:]
-with open(plist, "rb") as stream:
-    model = plistlib.load(stream)
-expected = {
-    "Label": label,
-    "ProgramArguments": ["/bin/bash", root + "/bin/fm-watchdog-check.sh"],
-    "EnvironmentVariables": {"FM_HOME": home, "PATH": path},
-    "WorkingDirectory": home,
-    "RunAtLoad": True,
-    "StartInterval": int(interval),
-    "ProcessType": "Background",
-    "StandardOutPath": home + "/state/.watchdog.launchd.log",
-    "StandardErrorPath": home + "/state/.watchdog.launchd.log",
-}
-def check(actual, expected, key):
-    assert type(actual) is type(expected), (key, type(actual), type(expected))
-    if isinstance(expected, dict):
-        for name, value in expected.items():
-            check(actual[name], value, key + "." + name)
-    elif isinstance(expected, list):
-        assert len(actual) == len(expected), (key, actual, expected)
-        for index, value in enumerate(expected):
-            check(actual[index], value, key + "[" + str(index) + "]")
-    else:
-        assert actual == expected, (key, actual, expected)
-check(model, expected, "plist")
-PY
-}
-
-test_installer_renders_and_registers() {
-  local dir calls plist home label
-  dir="$TMP_ROOT/installer"
-  home="$dir/home & <main>"
-  label="com.firstmate.watchdog.$(printf '%s' "$home" | cksum | cut -d' ' -f1)"
-  mkdir -p "$dir/agents" "$home/state"
-  cat > "$dir/launchctl.sh" <<STUB
-#!/bin/sh
-echo "\$@" >> "$dir/launchctl.calls"
-case "\$1" in print) exit 1 ;; esac
-exit 0
-STUB
-  chmod +x "$dir/launchctl.sh"
-  OUT=$(env FM_HOME="$home" FM_TEST_SEAM=1 FM_WATCHDOG_AGENT_DIR="$dir/agents" \
-    FM_WATCHDOG_LAUNCHCTL="$dir/launchctl.sh" "$ROOT/bin/fm-watchdog-install.sh" install --interval 60 2>&1)
-  expect_code 0 "$?" "install exit"
-  plist="$dir/agents/$label.plist"
-  assert_watchdog_plist_contract "$plist" "$home" "$ROOT" "$label" 60 "$PATH"
-  calls=$(cat "$dir/launchctl.calls")
-  assert_contains "$calls" "bootstrap gui/" "install bootstraps into the user domain"
-  OUT=$(env FM_HOME="$home" FM_TEST_SEAM=1 FM_WATCHDOG_AGENT_DIR="$dir/agents" \
-    FM_WATCHDOG_LAUNCHCTL="$dir/launchctl.sh" "$ROOT/bin/fm-watchdog-install.sh" install --interval 5 2>&1)
-  expect_code 1 "$?" "too-short interval exit"
-  pass "install renders the plist for the home and bootstraps it"
-}
-
-test_installer_resolves_relative_paths() {
-  local dir home root label plist
-  dir="$TMP_ROOT/relative-installer"
-  home="$dir/homes/main"
-  root="$dir/checkout"
-  label="com.firstmate.watchdog.$(printf '%s' "$home" | cksum | cut -d' ' -f1)"
-  plist="$dir/agents/$label.plist"
-  mkdir -p "$home/state" "$dir/agents"
-  ln -s "$ROOT" "$root"
-  cat > "$dir/launchctl.sh" <<'STUB'
-#!/bin/sh
-case "$1" in print) exit 1 ;; esac
-exit 0
-STUB
-  chmod +x "$dir/launchctl.sh"
-  OUT=$(cd "$dir" && env FM_HOME=homes/main FM_ROOT_OVERRIDE=checkout \
-    FM_WATCHDOG_AGENT_DIR="$dir/agents" FM_WATCHDOG_LAUNCHCTL="$dir/launchctl.sh" \
-    "$ROOT/bin/fm-watchdog-install.sh" install --interval 60 2>&1)
-  expect_code 0 "$?" "relative install exit"
-  assert_watchdog_plist_contract "$plist" "$home" "$root" "$label" 60 "$PATH"
-  OUT=$(env FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
-    FM_WATCHDOG_AGENT_DIR="$dir/agents" FM_WATCHDOG_LAUNCHCTL="$dir/launchctl.sh" \
-    "$ROOT/bin/fm-watchdog-install.sh" status 2>&1)
-  expect_code 0 "$?" "absolute status exit"
-  assert_equals "$label plist=present launchd=not-loaded" "$OUT" "relative and absolute homes share agent identity"
-  OUT=$(cd "$dir" && env FM_HOME=homes/main FM_ROOT_OVERRIDE=checkout \
-    FM_WATCHDOG_AGENT_DIR="$dir/agents" FM_WATCHDOG_LAUNCHCTL="$dir/launchctl.sh" \
-    "$ROOT/bin/fm-watchdog-install.sh" uninstall 2>&1)
-  expect_code 0 "$?" "relative uninstall exit"
-  assert_absent "$plist" "relative uninstall removes the same agent"
-  pass "installer resolves relative roots before rendering and identity generation"
-}
-
-test_installer_uninstall_removes_plist() {
-  local dir
-  dir="$TMP_ROOT/installer"
-  cat > "$dir/launchctl-loaded.sh" <<STUB
-#!/bin/sh
-echo "\$@" >> "$dir/launchctl-loaded.calls"
-case "\$1" in
-  print) [ -e "$dir/booted-out" ] && exit 1; exit 0 ;;
-  bootout) : > "$dir/booted-out"; exit 0 ;;
-esac
-exit 0
-STUB
-  chmod +x "$dir/launchctl-loaded.sh"
-  OUT=$(env FM_HOME="$dir/home & <main>" FM_TEST_SEAM=1 FM_WATCHDOG_AGENT_DIR="$dir/agents" \
-    FM_WATCHDOG_LAUNCHCTL="$dir/launchctl-loaded.sh" "$ROOT/bin/fm-watchdog-install.sh" uninstall 2>&1)
-  expect_code 0 "$?" "uninstall exit"
-  assert_contains "$(cat "$dir/launchctl-loaded.calls")" "bootout gui/" "uninstall boots the agent out"
-  [ -z "$(ls "$dir/agents" 2>/dev/null)" ] || fail "uninstall must delete the plist"
-  pass "uninstall boots the agent out and deletes its plist"
-}
-
 test_fresh_state_does_nothing
 test_idle_home_does_nothing
 test_missing_home_is_idle
@@ -676,6 +564,3 @@ test_recovery_after_failures_clears_episode
 test_reused_watchdog_pid_is_reclaimed
 test_reused_reaper_pid_is_reclaimed
 test_live_watchdog_identity_preserves_singleton
-test_installer_renders_and_registers
-test_installer_resolves_relative_paths
-test_installer_uninstall_removes_plist

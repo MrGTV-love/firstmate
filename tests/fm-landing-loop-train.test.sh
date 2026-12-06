@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Async rerun, batch train, and launchd installer tests for bin/fm-landing-loop.py and bin/fm-landing-loop-install.sh.
+# Async rerun and batch train tests for bin/fm-landing-loop.py.
 set -u
 
 FM_LANDING_LOOP_TMP_PREFIX=fm-landing-loop-train-tests
@@ -592,83 +592,9 @@ PY
   pass "train without --worktree proves in the first candidate's recorded worktree, keeps one repository, reports held candidates in excluded, and fails closed when no git worktree is usable"
 }
 
-test_launchd_installer_renders_installs_and_uninstalls() {
-  local dir="$TMP_ROOT/install" home="$TMP_ROOT/install/home" agents="$TMP_ROOT/install/agents"
-  mkdir -p "$home/state" "$agents"
-  local fake_lc="$dir/launchctl" loaded_flag="$dir/loaded" pending="$dir/unload-pending" stuck="$dir/bootout-stuck"
-  # Like launchd, bootout returns before the service is gone (two more print calls), and
-  # bootstrap refuses while the old instance is still loaded.
-  cat > "$fake_lc" <<SH
-#!/usr/bin/env bash
-case "\$1" in
-  print)
-    [ -f "$loaded_flag" ] || exit 1
-    if [ -f "$pending" ]; then
-      n=\$(cat "$pending")
-      if [ "\$n" -le 0 ]; then rm -f "$loaded_flag" "$pending"; exit 1; fi
-      printf '%s\n' \$((n - 1)) > "$pending"
-    fi
-    exit 0 ;;
-  bootstrap) [ ! -f "$loaded_flag" ] || exit 5; touch "$loaded_flag" ;;
-  bootout) [ -f "$stuck" ] || printf '2\n' > "$pending" ;;
-  *) exit 1 ;;
-esac
-SH
-  chmod +x "$fake_lc"
-  seam_install() {
-    FM_TEST_SEAM=1 FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
-      FM_LANDING_LOOP_AGENT_DIR="$agents" FM_LANDING_LOOP_LAUNCHCTL="$fake_lc" "$INSTALL" "$@"
-  }
-  plist_meaning() {  # <plist file or -> <interval>
-    python3 -c '
-import plistlib, sys
-src, interval, root, home = sys.argv[1:]
-data = plistlib.loads(sys.stdin.buffer.read() if src == "-" else open(src, "rb").read())
-ok = (
-    data.get("StartInterval") == int(interval)
-    and data.get("ProgramArguments", [])[-2:] == [root + "/bin/fm-landing-loop.py", "step"]
-    and data.get("EnvironmentVariables", {}).get("FM_HOME") == home
-)
-sys.exit(0 if ok else 1)
-' "$1" "$2" "$ROOT" "$home"
-  }
-  FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" "$INSTALL" install --interval 90 --print | plist_meaning - 90 \
-    || fail "--print must render a plist running <root>/bin/fm-landing-loop.py step every 90s for this home"
-  seam_install install --interval 60 >/dev/null || fail "install failed"
-  local plist
-  plist=$(printf '%s\n' "$agents"/*.plist)
-  plist_meaning "$plist" 60 || fail "installed plist must run step every 60s for this home"
-  seam_install install --interval 75 >/dev/null || fail "reinstall must wait for the asynchronous bootout before bootstrap"
-  plist_meaning "$plist" 75 || fail "reinstall must replace the agent plist"
-  local st
-  st=$(seam_install status)
-  case "$st" in *"plist=present launchd=loaded") ;; *) fail "expected installed status, got: $st" ;; esac
-  touch "$stuck"
-  if seam_install install --interval 45 >/dev/null 2>&1; then
-    fail "reinstall must refuse when the old agent stays loaded after bootout"
-  fi
-  plist_meaning "$plist" 75 || fail "a refused reinstall must leave the existing plist in place"
-  local leftover
-  for leftover in "$agents"/*.tmp.*; do
-    [ ! -e "$leftover" ] || fail "a refused reinstall must remove its rendered temporary plist: $leftover"
-  done
-  rm -f "$stuck"
-  seam_install uninstall >/dev/null || fail "uninstall must wait for the asynchronous bootout"
-  st=$(seam_install status)
-  case "$st" in *"plist=absent launchd=not-loaded") ;; *) fail "expected uninstalled status, got: $st" ;; esac
-  # FM_TEST_SEAM=1 without explicit overrides must fail closed and never touch ~/Library/LaunchAgents.
-  if FM_TEST_SEAM=1 FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
-    FM_LANDING_LOOP_AGENT_DIR="" FM_LANDING_LOOP_LAUNCHCTL="" \
-    "$INSTALL" status >/dev/null 2>&1; then
-    fail "FM_TEST_SEAM=1 without agent-dir and launchctl overrides must refuse"
-  fi
-  pass "launchd installer renders the agent, waits out asynchronous bootout on reinstall and uninstall, refuses a stuck reinstall without touching the plist, and enforces test-seam overrides"
-}
-
 fm_test_run_cases \
   test_async_rerun_holds_serial_slot_and_records_pipeline_failure \
   test_async_rerun_holds_live_ci_monitor_and_fails_fast_on_parked_gate \
   test_removed_worktree_releases_held_no_mistakes_slot \
   test_train_plans_and_builds_conflict_free_batch_excluding_conflicts \
-  test_train_without_prs_stays_in_one_repository \
-  test_launchd_installer_renders_installs_and_uninstalls -- "$@"
+  test_train_without_prs_stays_in_one_repository -- "$@"

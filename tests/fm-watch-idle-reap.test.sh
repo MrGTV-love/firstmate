@@ -22,7 +22,7 @@ start_watcher() {  # <state> <fakebin> <out> [extra env...]
   shift 3
   PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" FM_POLL=1 FM_SIGNAL_GRACE=1 \
     FM_CHECK_INTERVAL=99999999 FM_HEARTBEAT=99999999 FM_HOME_SUMMARY_INTERVAL=99999999 \
-    FM_OPEN_LOOPS_INTERVAL=99999999 FM_SECONDMATE_LIVENESS_SECS=99999999 \
+    FM_SECONDMATE_LIVENESS_SECS=99999999 \
     env "$@" "$WATCH" > "$out" 2> "$out.err" &
 }
 
@@ -101,6 +101,7 @@ SH
 
 start_clocked_watcher() {
   local state=$1 fakebin=$2 out=$3 now=$4 interval=$5
+  quiet_keeper_stale "$state"
   start_watcher "$state" "$fakebin" "$out" FM_HOME="${state%/state}" \
     FM_IDLE_REAP_INTERVAL="$interval" FM_IDLE_REAP_BIN="$fakebin/fake-sweep" \
     FM_TEST_DATE_NOW="$now" FM_WATCH_HANDLING_SUCCESSOR=1 \
@@ -510,7 +511,7 @@ poll_start_watcher() {  # <home> <state> <fakebin> <out> [extra env...]
   shift 4
   PATH="$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_SIGNAL_GRACE=1 \
     FM_CHECK_INTERVAL=99999999 FM_HEARTBEAT=99999999 FM_HOME_SUMMARY_INTERVAL=99999999 \
-    FM_OPEN_LOOPS_INTERVAL=99999999 FM_SECONDMATE_LIVENESS_SECS=99999999 \
+    FM_SECONDMATE_LIVENESS_SECS=99999999 \
     FM_IDLE_REAP_INTERVAL=0 FM_LAVISH_AUTO_RETIRE_INTERVAL=0 FM_TYPESAFE_HEALTH_INTERVAL=0 \
     env "$@" "$WATCH" > "$out" 2> "$out.err" &
 }
