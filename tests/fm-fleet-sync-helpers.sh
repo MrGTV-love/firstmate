@@ -193,24 +193,3 @@ run_sync_guarded() {
 pack_key() { git -C "$1" config --local --get maintenance.pack-refs.enabled 2>/dev/null || true; }
 # other_config <clone>: every local config line except the key, in file order.
 other_config() { git -C "$1" config --local --list | grep -v '^maintenance.pack-refs.enabled=' || true; }
-
-
-# build_gone_clone <home> <name> <branch...>: a clone that holds each branch as a loose
-# local ref tracking an origin branch that origin then deletes, so fleet-sync's fetch
-# --prune marks it gone and the prune deletes it. A branch named keep-* stays on origin.
-build_gone_clone() {
-  local home=$1 name=$2 clone work b
-  shift 2
-  clone=$(build_pair "$home" "$name")
-  work="$home/work-$name"
-  for b in "$@"; do
-    git -C "$work" push -q origin "main:refs/heads/$b"
-    git -C "$clone" fetch -q origin
-    git -C "$clone" branch -q "$b" "origin/$b"
-  done
-  for b in "$@"; do
-    case "$b" in */keep*) ;; *) git -C "$work" push -q origin --delete "$b" ;; esac
-  done
-  printf '%s\n' "$clone"
-}
-

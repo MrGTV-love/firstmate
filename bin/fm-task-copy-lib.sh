@@ -121,17 +121,52 @@ fm_task_copy_default_branch() {
   return 1
 }
 
+# The branch origin's HEAD names, asked of origin now: the local origin/HEAD is
+# not moved by a fetch. <runner>..., when given, bounds the call.
+fm_task_copy_origin_default() {  # <worktree> [<runner>...]
+  local worktree=$1 listing first
+  shift
+  listing=$("$@" git -C "$worktree" ls-remote --symref origin HEAD </dev/null 2>/dev/null) || return 1
+  first=${listing%%$'\n'*}
+  case "$first" in "ref: refs/heads/"*$'\t'HEAD) ;; *) return 1 ;; esac
+  first=${first#ref: refs/heads/}
+  printf '%s\n' "${first%$'\t'HEAD}"
+}
+
 # A failed content check is no verdict on the work while FM_TASK_COPY_UNASKED
 # names why: it is cleared only once the check compared the two trees, and a
 # merge conflict is that comparison's answer. With no-fetch the same rule reads
 # the refs already here: merge-tree adds objects only, and no ref or worktree moves.
 FM_TASK_COPY_UNASKED=
-fm_task_copy_content_in_default() {  # <worktree> <project> [<default-branch>] [<head-ref>] [no-fetch]
-  local worktree=$1 project=$2 name=${3:-} head=${4:-HEAD} fetch=${5:-} ref default_tree merged_tree
+FM_TASK_COPY_DEFAULT_REF=
+FM_TASK_COPY_DEFAULT_COMMIT=
+FM_TASK_COPY_DEFAULT_TREE=
+FM_TASK_COPY_MERGE_DRIVERS=
+
+# Resolves the default branch the content check compares with: origin's
+# remote-tracking branch when <worktree> has an origin, fetched first unless
+# no-fetch, and otherwise the local branch. Without <default-branch>, a fetching
+# call asks origin which branch is its default. Sets FM_TASK_COPY_DEFAULT_REF, its
+# commit FM_TASK_COPY_DEFAULT_COMMIT, its tree FM_TASK_COPY_DEFAULT_TREE and the
+# repository's configured merge driver keys FM_TASK_COPY_MERGE_DRIVERS, so a
+# caller comparing many heads of one repository resolves them once.
+fm_task_copy_resolve_default() {  # <worktree> <project> [<default-branch>] [no-fetch]
+  local worktree=$1 project=$2 name=${3:-} fetch=${4:-} ref resolved origin=0
   FM_TASK_COPY_UNASKED='the content check could not compare with the default branch'
+  FM_TASK_COPY_DEFAULT_REF=
+  FM_TASK_COPY_DEFAULT_COMMIT=
+  FM_TASK_COPY_DEFAULT_TREE=
+  FM_TASK_COPY_MERGE_DRIVERS=
   [ -d "$worktree" ] || return 1
+  ! git -C "$worktree" remote get-url origin >/dev/null 2>&1 || origin=1
+  if [ -z "$name" ] && [ "$origin" = 1 ] && [ "$fetch" != no-fetch ]; then
+    name=$(fm_task_copy_origin_default "$worktree") || {
+      FM_TASK_COPY_UNASKED="origin's default branch could not be read"
+      return 1
+    }
+  fi
   [ -n "$name" ] || name=$(fm_task_copy_default_branch "$project") || return 1
-  if git -C "$worktree" remote get-url origin >/dev/null 2>&1; then
+  if [ "$origin" = 1 ]; then
     [ "$fetch" = no-fetch ] || git -C "$worktree" fetch --quiet origin "+refs/heads/$name:refs/remotes/origin/$name" >/dev/null 2>&1 || {
       FM_TASK_COPY_UNASKED="origin/$name could not be fetched"
       return 1
@@ -142,15 +177,41 @@ fm_task_copy_content_in_default() {  # <worktree> <project> [<default-branch>] [
   else
     return 1
   fi
-  default_tree=$(git -C "$worktree" rev-parse --quiet --verify "$ref^{tree}" 2>/dev/null) || return 1
-  [ -n "$default_tree" ] || return 1
-  merged_tree=$(git -C "$worktree" merge-tree --write-tree "$ref" "$head" 2>/dev/null) || {
+  resolved=$(git -C "$worktree" rev-parse "$ref^{commit}" "$ref^{tree}" 2>/dev/null) || return 1
+  FM_TASK_COPY_DEFAULT_COMMIT=${resolved%%$'\n'*}
+  FM_TASK_COPY_DEFAULT_TREE=${resolved#*$'\n'}
+  [ -n "$FM_TASK_COPY_DEFAULT_COMMIT" ] && [ -n "$FM_TASK_COPY_DEFAULT_TREE" ] \
+    && [ "$FM_TASK_COPY_DEFAULT_TREE" != "$resolved" ] || return 1
+  FM_TASK_COPY_MERGE_DRIVERS=$(git -C "$worktree" config --name-only --get-regexp '^merge\..*\.driver$' 2>/dev/null) \
+    || [ "$?" = 1 ] || return 1
+  FM_TASK_COPY_DEFAULT_REF=$ref
+}
+
+# True when the default branch that fm_task_copy_resolve_default resolved already
+# carries <head-ref>'s content: merging <head-ref> into it leaves its tree as it is.
+# A merge driver may keep the default's side and drop <head-ref>'s, so every
+# configured one, and the built-in union, is made to conflict.
+fm_task_copy_content_in_resolved() {  # <worktree> <head-ref>
+  local merged key opts=(-c merge.renormalize=false -c merge.union.driver=false)
+  FM_TASK_COPY_UNASKED='the content check could not compare with the default branch'
+  [ -n "$FM_TASK_COPY_DEFAULT_COMMIT" ] && [ -n "$FM_TASK_COPY_DEFAULT_TREE" ] || return 1
+  while IFS= read -r key; do
+    case "$key" in
+      '') ;;
+      *=*) return 1 ;;
+      *) opts+=(-c "$key=false") ;;
+    esac
+  done <<< "$FM_TASK_COPY_MERGE_DRIVERS"
+  merged=$(git -C "$1" "${opts[@]}" merge-tree --write-tree "$FM_TASK_COPY_DEFAULT_COMMIT" "$2" 2>/dev/null) || {
     [ "$?" != 1 ] || FM_TASK_COPY_UNASKED=
     return 1
   }
   FM_TASK_COPY_UNASKED=
-  merged_tree=${merged_tree%%$'\n'*}
-  [ "$merged_tree" = "$default_tree" ]
+  [ "${merged%%$'\n'*}" = "$FM_TASK_COPY_DEFAULT_TREE" ]
+}
+
+fm_task_copy_content_in_default() {  # <worktree> <project> [<default-branch>] [<head-ref>] [no-fetch]
+  fm_task_copy_resolve_default "$1" "$2" "${3:-}" "${5:-}" && fm_task_copy_content_in_resolved "$1" "${4:-HEAD}"
 }
 
 # The porcelain status lines of <copy> that are its own uncommitted work:
@@ -325,15 +386,22 @@ fm_task_copy_isolated() {  # <path> <project>
   return 0
 }
 
+# Prints the canonical Git common directory of the checkout at <path>. It
+# changes directory, so call it only in a command substitution.
+fm_task_copy_common_dir() {  # <path>
+  local common
+  common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  cd "$common" 2>/dev/null && pwd -P
+}
+
 # True when <path> is a checkout of the same repository as <project>: both
 # resolve to one Git common directory. An isolated worktree of some other
-# repository passes fm_task_copy_isolated but fails this.
-fm_task_copy_same_repository() {  # <path> <project>
-  local path=$1 project=$2 path_common proj_common
-  path_common=$(git -C "$path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-    path_common=$(cd "$path_common" 2>/dev/null && pwd -P) || return 1
-  proj_common=$(git -C "$project" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-    proj_common=$(cd "$proj_common" 2>/dev/null && pwd -P) || return 1
+# repository passes fm_task_copy_isolated but fails this. A caller checking many
+# paths against one project may pass the project's fm_task_copy_common_dir.
+fm_task_copy_same_repository() {  # <path> <project> [<project-common-dir>]
+  local path_common proj_common=${3:-}
+  path_common=$(fm_task_copy_common_dir "$1") || return 1
+  [ -n "$proj_common" ] || proj_common=$(fm_task_copy_common_dir "$2") || return 1
   [ "$path_common" = "$proj_common" ]
 }
 

@@ -1044,6 +1044,11 @@ test_changed_dependency_selection_and_unmapped_failure() {
   git -C "$repo" add .agents/skills/hyper-jev
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm vendored-skill-change
 
+  mkdir -p "$repo/.agents/skills/verify-task-lifecycle/variants" && : >"$repo/.agents/skills/verify-task-lifecycle/variants/dead-endpoint.cfg"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "task lifecycle model files were refused as unmapped changed sources"
+  [ -z "$listed" ] || fail "task lifecycle model files must select no suite: $listed"
+  git -C "$repo" add .agents/skills/verify-task-lifecycle && git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm task-lifecycle-model-change
+
   mkdir -p "$repo/bin/ten-levels/extensions" "$repo/tests/assets"
   : >"$repo/bin/ten-levels/extensions/report.ts"
   printf '#!/usr/bin/env bash\n' >"$repo/tests/fm-jev-guard.test.sh"
@@ -3530,7 +3535,7 @@ test_split_suites_stay_selectable_in_their_families
 # file defines is registered by that file, and no case is registered by two
 # groups.
 test_pr_merge_groups_partition_one_inventory() {
-  assert_partition_exact fm-pr-merge array pr_merge_test_cases '' fm-pr-merge fm-pr-merge-forges fm-pr-merge-checks fm-guard-readiness-merge
+  assert_partition_exact fm-pr-merge array pr_merge_test_cases '' fm-pr-merge fm-pr-merge-forges fm-pr-merge-checks fm-pr-merge-taskless fm-guard-readiness-merge
   pass "the fm-pr-merge groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 
