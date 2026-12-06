@@ -502,6 +502,16 @@ test_refresh_test_hints_lane_evidence() {
     assert_equals "$lanes_out" "$out" "a malformed aggregate '$body' must not change the report"
   done
 
+  rm -rf "$both"
+  cp -R "$lanes" "$both"
+  mkdir -p "$both/run/fm-test-timing-aggregate-copy"
+  printf '%s\n' '{"kind":"aggregate","scripts":{}}' >"$both/run/fm-test-timing-aggregate-copy/fm-test-timing-aggregate-copy.json"
+  printf '%s\n' "$prior" >"$hints"
+  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$both" 2>&1) \
+    || fail "an aggregate under another timing filename must not fail the refresh: $out"
+  assert_equals "$lanes_hints" "$(cat "$hints")" "an aggregate under another timing filename must not change the refreshed hints"
+  assert_equals "$lanes_out" "$out" "an aggregate under another timing filename must not change the report"
+
   broken="$tmp/broken"
   for body in '{"selection":"lane=portable-serial-2of2","scripts":[' \
     '{"selection":"lane=portable-serial-2of2","scripts":{}}' \
