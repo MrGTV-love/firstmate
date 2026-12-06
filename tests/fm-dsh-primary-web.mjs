@@ -358,7 +358,11 @@ try {
     await tui.dispose();
     tui = tuiHost.plugin(bridge, {root: code, home: tuiHome, launch: join(fixture, 'launch-runtime')});
     await tui.await();
-    assert.equal(process.env.DSH_FM_LAUNCH_RUNTIME, join(fixture, 'launch-runtime'), 'a second mount in the same process environment must still attach');
+    await tuiHost.serial(scopeTarget(tuiAgent, tuiAgent), 'agent/created', {agent: tuiAgent, source: 'startup'});
+    await until(() => tuiAgent.sent.length === 2, 'a second mount in the same process environment must still start and supervise');
+    const remounted = readFileSync(join(tuiHome, 'state/commands'), 'utf8').trim().split('\n');
+    assert.equal(remounted.filter(row => row.startsWith('fm-sessionstart-run.sh')).length, 2);
+    assert.equal(process.env.DSH_FM_LAUNCH_RUNTIME, join(fixture, 'launch-runtime'));
   } finally {
     await tui?.dispose();
     await tuiScope.dispose();
