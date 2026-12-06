@@ -731,6 +731,7 @@ test_lane_jobs_filter_to_the_selection_on_a_narrow_plan() {
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   mkdir -p "$tmp/bin"
+  # shellcheck disable=SC2016  # the stub's own unexpanded text
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >"$FM_STUB_ARGS"\n' >"$tmp/bin/fm-test-run.sh"
   chmod +x "$tmp/bin/fm-test-run.sh"
   ruby -ryaml -ropen3 - "$CI_WORKFLOW" "$tmp" <<'RUBY' || fail "lane jobs and the selection"

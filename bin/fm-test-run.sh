@@ -65,10 +65,9 @@
 #                   name only existing tests/*.test.sh scripts. A selection the
 #                   list leaves empty runs nothing and exits 0. With
 #                   --list-lanes, print only the lanes that hold a listed
-#                   script, refusing a listed script no CI shard lane runs. The
-#                   CI planner in .github/workflows/ci.yml lists the lanes a
-#                   PR's changed-test selection needs this way, and each
-#                   planned lane runs filtered to that selection.
+#                   script. The CI planner in .github/workflows/ci.yml lists
+#                   the lanes a PR's changed-test selection needs this way,
+#                   and each planned lane runs filtered to that selection.
 #   --exclude-family <name>
 #                   drop scripts whose primary family matches <name> after selection
 #                   (repeatable; portable CI lanes exclude real-herdr-gated so the
@@ -2956,11 +2955,11 @@ apply_only_scripts() {
 }
 
 # --list-lanes --only-file: the lanes --list-lanes prints that hold a listed
-# script, where a whole lane holds one when any of its shards does. A listed
-# script no shard lane holds is refused, so a plan built from this list can
-# never leave a selected test unrun.
+# script, where a whole lane holds one when any of its shards does. The
+# coverage guard proves the shard lanes partition every test, so each listed
+# script is in exactly one of them.
 list_lanes_holding_only_scripts() {
-  local assignments format idx s lane held=$'\n' assigned=$'\n'
+  local assignments format idx s lane held=$'\n'
   for format in 'portable-parallel-%s' "portable-family-parallel-%sof$PORTABLE_FAMILY_PARALLEL_SHARDS" \
     "portable-serial-%sof$PORTABLE_SERIAL_SHARDS" "real-herdr-gated-%sof$REAL_HERDR_SHARDS"; do
     case "$format" in
@@ -2971,18 +2970,10 @@ list_lanes_holding_only_scripts() {
     esac || die "could not generate complete shard assignments for ${format%%-%s*}"
     while IFS=$'\t' read -r idx s; do
       [ -n "$s" ] || continue
-      assigned+="$s"$'\n'
       # shellcheck disable=SC2059  # the lane format is this function's own literal
       only_scripts_include "$s" && held+="$(printf "$format" "$idx")"$'\n'
     done <<<"$assignments"
   done
-  while IFS= read -r s; do
-    [ -n "$s" ] || continue
-    case "$assigned" in
-      *$'\n'"$s"$'\n'*) ;;
-      *) die "--only-file lists $s, which no CI shard lane runs" ;;
-    esac
-  done <<<"$ONLY_SCRIPTS"
   list_known_lanes | while IFS= read -r lane; do
     case "$held" in
       *$'\n'"$lane"$'\n'*|*$'\n'"$lane"-*) printf '%s\n' "$lane" ;;
