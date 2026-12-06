@@ -376,19 +376,6 @@ test_foreign_copy_with_an_unresolvable_head_is_a_typed_refusal() {
   pass 'a foreign copy whose HEAD cannot be resolved is refused with its rule and a human-only question, once'
 }
 
-test_foreign_copy_whose_anchor_names_another_commit_is_a_typed_refusal() {
-  local rc short other
-  make_foreign_copy_case foreign-typed-anchor-commit
-  short=$(git -C "$FOREIGN_COPY" rev-parse --short HEAD)
-  other=$(git -C "$FOREIGN_CASE/project" commit-tree -m 'another commit' "$(git -C "$FOREIGN_CASE/project" rev-parse 'HEAD^{tree}')")
-  git -C "$FOREIGN_CASE/project" update-ref "refs/fm/anchor/task-x1-$short" "$other"
-  run_foreign_teardown rc
-  expect_code 1 "$rc" "anchor-commit: an anchor naming another commit must refuse the copy: $(cat "$FOREIGN_CASE/stderr")"
-  assert_typed_copy_refusal anchor-commit copy-anchor-commit
-  assert_equals "$other" "$(git -C "$FOREIGN_CASE/project" rev-parse "refs/fm/anchor/task-x1-$short")" 'anchor-commit: the existing anchor was overwritten'
-  pass 'a foreign copy whose preservation anchor names another commit is refused with its rule and a human-only question, once'
-}
-
 test_teardown_usage_and_inspection_errors_are_not_policy_events() {
   local rc
   make_foreign_copy_case typed-non-policy
@@ -1729,7 +1716,6 @@ test_creation_lock_owner_asks_the_same_question_at_proof_and_release_time
 test_copy_path_with_newlines_cannot_forge_envelope_lines
 test_foreign_copy_that_is_not_a_worktree_root_is_a_typed_refusal
 test_foreign_copy_with_an_unresolvable_head_is_a_typed_refusal
-test_foreign_copy_whose_anchor_names_another_commit_is_a_typed_refusal
 test_teardown_usage_and_inspection_errors_are_not_policy_events
 test_earlier_preserved_copy_survives_until_its_replacement_is_verified
 test_own_locked_copy_with_no_closeout_interpreter_refuses_at_entry

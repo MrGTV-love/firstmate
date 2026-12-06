@@ -682,7 +682,7 @@
         },
         {
           "file": "bin/fm-teardown-nested-lib.sh",
-          "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") has HEAD $head, which is not landed (a refs/fm/anchor ref alone does not land it) and is held by no recorded verified bundle; the task was not closed.\" >&2"
+          "match": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") has HEAD $head, which is not landed (a custody ref alone does not land it) and is held by no recorded verified bundle; the task was not closed.\" >&2"
         },
         {
           "file": "bin/fm-teardown-nested-lib.sh",
@@ -6856,7 +6856,7 @@
         {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: cannot inspect worktree $WT for commits not on a remote.\" >&2"},
         {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: cannot inspect worktree $WT for uncommitted changes.\" >&2"},
         {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, which $FM_TASK_COPY_REASON; $TEARDOWN_PROOF_OUTCOME.\" >&2"},
-        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, whose HEAD $FM_TASK_COPY_HEAD is neither landed nor held by a refs/fm/anchor/$ID-<sha> preservation anchor; $TEARDOWN_PROOF_OUTCOME.\" >&2"},
+        {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, whose HEAD $FM_TASK_COPY_HEAD is neither landed nor held in custody under refs/fm/custody/$ID/; $TEARDOWN_PROOF_OUTCOME.\" >&2"},
         {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: task $ID has no recorded Git worktree; completion requires a recorded GitHub PR confirmed merged by the forge.\" >&2"},
         {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: task $ID shares pool slot $TEARDOWN_SHARED_SLOT, but its recorded PR is not confirmed merged and its own branch $branch is not proved landed; its record and slot claim stay in place.\" >&2"},
         {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: task $ID's nested copy $WT is already removed and its branch is not landed; a pushed branch alone is not completion.\" >&2"},

@@ -835,8 +835,8 @@ test_dirty_current_copy_refuses_without_publication() {
       esac
       expect_refusal "$dir" "$kind $change bytes cannot be left to provider reset" \
         "$path" 1 "$id" reassociate --worktree "$new" --note moved
-      [ -z "$(git -C "$dir/proj" for-each-ref --format='%(refname)' refs/fm/anchor/)" ] \
-        || fail "dirty refusal published an anchor"
+      [ -z "$(git -C "$dir/proj" for-each-ref --format='%(refname)' refs/fm/custody/)" ] \
+        || fail "dirty refusal published a custody ref"
     done
   done
   pass "ships and scouts refuse staged, unstaged, and unignored untracked bytes by name"
@@ -858,7 +858,7 @@ test_firstmate_hook_artifacts_do_not_block_reassociation() {
 }
 
 test_provider_reset_preserves_spawned_copy_commits_via_anchor() {
-  local id=reassoc-release dir slot new fb out rc=0 first head short anchor branch
+  local id=reassoc-release dir slot new fb out rc=0 first head anchor branch
   dir=$(new_case provider-release "$id")
   slot=$(add_pool_slot "$dir" 1 "slot-$id")
   fb=$(make_spawn_fakebin "$dir/spawn")
@@ -877,9 +877,8 @@ test_provider_reset_preserves_spawned_copy_commits_via_anchor() {
   git -C "$slot" add second.txt
   git -C "$slot" commit -qm second-unlanded
   head=$(git -C "$slot" rev-parse HEAD)
-  short=$(git -C "$slot" rev-parse --short HEAD)
   branch=$(git -C "$slot" symbolic-ref --short HEAD)
-  anchor="refs/fm/anchor/$id-$short"
+  anchor="refs/fm/custody/$id/$head"
   new="$dir/new"
   add_copy "$dir" "$new" "fm/$id-v2"
   out=$(run_control "$dir" "$id" reassociate --worktree "$new" --note moved) \
@@ -1220,7 +1219,7 @@ test_nested_reassociation_lands_tears_down_and_frees_the_slot() {
   out=$(run_case_teardown "$dir" "$id") || rc=$?
   expect_code 1 "$rc" "teardown must stop while the enclosing slot holds unproven work"$'\n'"$out"
   assert_contains "$out" "claimed pool slot $slot" "the slot refusal did not name the slot"
-  assert_contains "$out" "neither landed nor held by a refs/fm/anchor/$id-<sha> preservation anchor" \
+  assert_contains "$out" "neither landed nor held in custody under refs/fm/custody/$id/" \
     "the slot refusal did not name the reason"
   cmp -s "$dir/meta-before" "$dir/home/state/$id.meta" || fail "the slot refusal changed the record"
   [ ! -e "$dir/treehouse.log" ] || fail "the slot refusal returned the slot"
@@ -1272,7 +1271,7 @@ move_case_into_slot() {  # <case-dir> <id>
 # committed refuses, naming the slot and changing nothing, and committed work
 # is anchored before the slot is released.
 test_released_enclosing_slot_is_proved_and_anchored() {
-  local id=reassoc-enclosing-release dir slot new outside out rc head short
+  local id=reassoc-enclosing-release dir slot new outside out rc head
   dir=$(new_case enclosing-release "$id")
   slot=$(move_case_into_slot "$dir" "$id")
   new="$slot/.claude/worktrees/fm-$id-v2"
@@ -1289,7 +1288,7 @@ test_released_enclosing_slot_is_proved_and_anchored() {
   head=$(git -C "$slot" rev-parse HEAD)
   outside="$dir/outside"
   add_copy "$dir" "$outside" "fm/$id-v3"
-  git -C "$dir/proj" for-each-ref --format='%(refname) %(objectname)' refs/fm/anchor/ > "$dir/anchors-before"
+  git -C "$dir/proj" for-each-ref --format='%(refname) %(objectname)' refs/fm/custody/ > "$dir/anchors-before"
   cp "$dir/pool/1/.fm-slot-owner" "$dir/claim-before"
   snapshot_case "$dir"
   rc=0
@@ -1298,8 +1297,8 @@ test_released_enclosing_slot_is_proved_and_anchored() {
   assert_contains "$out" "copy $slot, which this reassociation releases to the pool," "the refusal did not name the slot"
   assert_contains "$out" "scratch.txt" "the refusal did not name the slot's uncommitted work"
   assert_case_unchanged "$dir" "the slot refusal"
-  git -C "$dir/proj" for-each-ref --format='%(refname) %(objectname)' refs/fm/anchor/ | cmp -s - "$dir/anchors-before" \
-    || fail "the slot refusal changed preservation anchors"
+  git -C "$dir/proj" for-each-ref --format='%(refname) %(objectname)' refs/fm/custody/ | cmp -s - "$dir/anchors-before" \
+    || fail "the slot refusal changed custody refs"
   cmp -s "$dir/claim-before" "$dir/pool/1/.fm-slot-owner" || fail "the slot refusal changed the slot claim"
   assert_equals "$head" "$(git -C "$slot" rev-parse HEAD)" "the slot refusal changed the slot's commit"
   assert_equals "scratch" "$(cat "$slot/scratch.txt")" "the slot refusal changed the slot's file"
@@ -1307,11 +1306,10 @@ test_released_enclosing_slot_is_proved_and_anchored() {
   git -C "$slot" add scratch.txt
   git -C "$slot" commit -qm "scratch"
   head=$(git -C "$slot" rev-parse HEAD)
-  short=$(git -C "$slot" rev-parse --short "$head")
   out=$(run_control "$dir" "$id" reassociate --worktree "$outside" --note "out of the pool") \
     || fail "releasing a clean slot refused: $out"
-  assert_equals "$head" "$(git -C "$dir/proj" rev-parse "refs/fm/anchor/$id-$short")" \
-    "the released slot's commits were not anchored"
+  assert_equals "$head" "$(git -C "$dir/proj" rev-parse "refs/fm/custody/$id/$head")" \
+    "the released slot's commits were not held in custody"
   assert_line "released_worktree=$slot" "$dir/home/state/$id.meta" "the released slot is not history"
   assert_no_line "prior_worktree=$slot" "$dir/home/state/$id.meta" "the released slot is still custody"
   [ ! -e "$dir/pool/1/.fm-slot-owner" ] || fail "the released slot is still claimed"
@@ -1394,8 +1392,8 @@ if [ "\${3:-}" = update-ref ]; then
   exit 0
 fi
 if [ '$phase' = verify ] && [ -e '$dir/anchor-written' ]; then
-  case "\${3:-} \${4:-} \${5:-}" in
-    'rev-parse --verify refs/fm/anchor/'*) exit 1 ;;
+  case "\${3:-} \${4:-} \${5:-} \${6:-}" in
+    'rev-parse --verify --quiet refs/fm/custody/'*) exit 1 ;;
   esac
 fi
 exec '$real_git' "\$@"
@@ -1436,7 +1434,7 @@ test_non_pool_reassociation_serializes_copy_ownership() {
 #!/usr/bin/env bash
 if [ "\${3:-}" = update-ref ]; then
   case "\${4:-}" in
-    refs/fm/anchor/$id-*)
+    refs/fm/custody/$id/*)
       : > "$dir/scanned"
       for ((i=0; i < 1000; i++)); do
         [ ! -e "$dir/release" ] || break
@@ -1562,7 +1560,7 @@ test_same_origin_different_ref_store_refuses_without_changes() {
       copy_fingerprint "$old" > "$dir/current-before"
       copy_fingerprint "$new" > "$dir/new-before"
       for project in "$dir/proj" "$dir/sibling"; do
-        git -C "$project" for-each-ref --format='%(refname) %(objectname)' refs/fm/anchor/ > "$project.anchors-before"
+        git -C "$project" for-each-ref --format='%(refname) %(objectname)' refs/fm/custody/ > "$project.anchors-before"
       done
       expect_refusal "$dir" "same-origin $copy $checkout copy must be refused" \
         'different repository/ref store, even if it has the same origin' 1 \
@@ -1570,8 +1568,8 @@ test_same_origin_different_ref_store_refuses_without_changes() {
       copy_fingerprint "$old" | cmp -s - "$dir/current-before" || fail "ref-store refusal changed the current copy"
       copy_fingerprint "$new" | cmp -s - "$dir/new-before" || fail "ref-store refusal changed the replacement copy"
       for project in "$dir/proj" "$dir/sibling"; do
-        git -C "$project" for-each-ref --format='%(refname) %(objectname)' refs/fm/anchor/ | cmp -s - "$project.anchors-before" \
-          || fail "ref-store refusal changed preservation anchors"
+        git -C "$project" for-each-ref --format='%(refname) %(objectname)' refs/fm/custody/ | cmp -s - "$project.anchors-before" \
+          || fail "ref-store refusal changed custody refs"
       done
       cmp -s "$dir/claim-before" "$dir/pool/1/.fm-slot-owner" || fail "ref-store refusal changed the existing slot claim"
       [ ! -e "$dir/pool/2/.fm-slot-owner" ] && [ ! -L "$dir/pool/2/.fm-slot-owner" ] && \
@@ -2034,8 +2032,8 @@ test_two_live_records_on_one_slot_root_are_repointed_together() {
       assert_no_line "Ship branch: fm/$id" "$dir/home/data/$id/brief.md" "$shape: $id's instructions still name the old branch"
       assert_contains "$(cat "$dir/home/data/$id/brief.md")" "Work only in $nested, on branch fm/$id-v2." "$shape: $id's instructions do not name its copy"
       assert_contains "$(cat "$dir/home/data/$id/brief.md")" "Both tasks leave the shared root." "$shape: $id's instructions lost the note"
-      anchors=$(git -C "$dir/proj" for-each-ref --points-at "$(git -C "$slot" rev-parse HEAD)" --format='%(refname)' "refs/fm/anchor/$id-*")
-      [ -n "$anchors" ] || fail "$shape: the shared root's commit is not anchored for $id"
+      anchors=$(git -C "$dir/proj" for-each-ref --contains "$(git -C "$slot" rev-parse HEAD)" --format='%(refname)' "refs/fm/custody/$id/")
+      [ -n "$anchors" ] || fail "$shape: the shared root's commit is not held in custody for $id"
     done
     case "$claim" in
       b) expect_claim=$idb ;;
@@ -2275,7 +2273,7 @@ test_joint_reassociation_holds_every_records_meta_lock() {
 #!/usr/bin/env bash
 if [ "\${3:-}" = update-ref ]; then
   case "\${4:-}" in
-    refs/fm/anchor/*)
+    refs/fm/custody/*)
       : > "$dir/paused"
       for ((i=0; i < 2000; i++)); do
         [ ! -e "$dir/release" ] || break
@@ -2413,7 +2411,7 @@ test_teardown_after_a_joint_reassociation_removes_only_the_tasks_own_copy() {
       cp "$dir/home/data/$second/brief.md" "$dir/second-brief-before"
       copy_fingerprint "$ns" > "$dir/second-copy-before"
       slot_bytes "$slot" > "$dir/slot-bytes-before"
-      git -C "$dir/proj" for-each-ref --format='%(refname) %(objectname)' refs/heads/ refs/fm/anchor/ > "$dir/refs-before"
+      git -C "$dir/proj" for-each-ref --format='%(refname) %(objectname)' refs/heads/ refs/fm/custody/ > "$dir/refs-before"
       rc=0
       out=$(run_case_teardown "$dir" "$first") || rc=$?
       expect_code 0 "$rc" "$tag: the first task's teardown must remove its own copy"$'\n'"$out"
@@ -2424,8 +2422,8 @@ test_teardown_after_a_joint_reassociation_removes_only_the_tasks_own_copy() {
       ! git -C "$dir/proj" worktree list --porcelain | grep -Fxq "worktree $nf" || fail "$tag: the removed copy is still registered"
       git -C "$dir/proj" worktree list --porcelain | grep -Fxq "worktree $ns" || fail "$tag: the other task's copy lost its registration"
       git -C "$dir/proj" worktree list --porcelain | grep -Fxq "worktree $slot" || fail "$tag: the shared root lost its registration"
-      git -C "$dir/proj" for-each-ref --format='%(refname) %(objectname)' refs/heads/ refs/fm/anchor/ | cmp -s - "$dir/refs-before" \
-        || fail "$tag: a branch or preservation anchor changed"
+      git -C "$dir/proj" for-each-ref --format='%(refname) %(objectname)' refs/heads/ refs/fm/custody/ | cmp -s - "$dir/refs-before" \
+        || fail "$tag: a branch or custody ref changed"
       cmp -s "$dir/second-meta-before" "$dir/home/state/$second.meta" || fail "$tag: the other task's record changed"
       cmp -s "$dir/second-brief-before" "$dir/home/data/$second/brief.md" || fail "$tag: the other task's instructions changed"
       copy_fingerprint "$ns" | cmp -s - "$dir/second-copy-before" || fail "$tag: the other task's copy changed"

@@ -554,7 +554,7 @@ test_the_kept_route_refuses_an_anchored_but_unlanded_commit_and_an_untracked_cla
           git -C "$FOREIGN_COPY" add work.txt
           git -C "$FOREIGN_COPY" -c user.email=t@t -c user.name=t commit -qm "unlanded work"
           sha=$(git -C "$FOREIGN_COPY" rev-parse HEAD)
-          git -C "$FOREIGN_CASE/project" update-ref "refs/fm/anchor/task-x1-$sha" "$sha"
+          git -C "$FOREIGN_CASE/project" update-ref "refs/fm/custody/task-x1/$sha" "$sha"
           ;;
         untracked-claude)
           printf 'new work\n' > "$FOREIGN_COPY/.claude/new-work.txt"
@@ -580,9 +580,9 @@ test_the_kept_route_refuses_an_anchored_but_unlanded_commit_and_an_untracked_cla
 
 # C3 (a2), the shape where the ordinary proof passes: the task's current copy is the pool slot
 # (clean and landed), and its prior copy, nested in the slot and locked by Vernant, holds a
-# commit only a refs/fm/anchor ref keeps. The pre-driver proof accepts an anchored prior copy, so
+# commit only a custody ref keeps. The pre-driver proof accepts a held prior copy, so
 # the driver IS asked (1 call, 1 tar); the kept route then proves the copy itself and refuses it
-# (an anchor ref alone does not land it), and keeps the task, the copy, the slot and its claim.
+# (a custody ref alone does not land it), and keeps the task, the copy, the slot and its claim.
 # Two retries, with and without --force, add no driver call and no tar.
 test_an_anchor_only_prior_copy_passes_the_ordinary_proof_and_is_refused_by_the_kept_route_after_the_driver() {
   local rc mode sha run
@@ -592,7 +592,7 @@ test_an_anchor_only_prior_copy_passes_the_ordinary_proof_and_is_refused_by_the_k
     git -C "$FOREIGN_COPY" add work.txt
     git -C "$FOREIGN_COPY" -c user.email=t@t -c user.name=t commit -qm "unlanded work"
     sha=$(git -C "$FOREIGN_COPY" rev-parse HEAD)
-    git -C "$FOREIGN_CASE/project" update-ref "refs/fm/anchor/task-x1-$sha" "$sha"
+    git -C "$FOREIGN_CASE/project" update-ref "refs/fm/custody/task-x1/$sha" "$sha"
     held_snapshot "$FOREIGN_CASE" "$FOREIGN_COPY"
     FOREIGN_TEARDOWN_ARGS=()
     [ "$mode" = plain ] || FOREIGN_TEARDOWN_ARGS=(--force --drop-file "$(fm_test_drop_file)")
@@ -601,7 +601,7 @@ test_an_anchor_only_prior_copy_passes_the_ordinary_proof_and_is_refused_by_the_k
       expect_code 1 "$rc" "anchor-after-driver-$mode run $run: an anchor-only prior copy must not be closed over: $(cat "$FOREIGN_CASE/stderr")"
       assert_equals "1 1" "$(retained_call_count) $(retained_tar_count)" "anchor-after-driver-$mode run $run: the driver must have been asked once and written one tar, and never again"
       kept_assert_lacks 'ship deliverable is not landed' "$FOREIGN_CASE/stderr" "anchor-after-driver-$mode run $run: the ordinary proof refused before the driver, so this is not the kept route's refusal"
-      assert_grep 'a refs/fm/anchor ref alone does not land it' "$FOREIGN_CASE/stderr" "anchor-after-driver-$mode run $run: the kept route's cause was not printed"
+      assert_grep 'a custody ref alone does not land it' "$FOREIGN_CASE/stderr" "anchor-after-driver-$mode run $run: the kept route's cause was not printed"
       assert_present "$(retained_record_path)" "anchor-after-driver-$mode run $run: the driver's answer was not recorded"
       assert_present "$FOREIGN_CASE/state/task-x1.meta" "anchor-after-driver-$mode run $run: the task record was removed"
       assert_present "$FOREIGN_COPY/work.txt" "anchor-after-driver-$mode run $run: the unlanded work was removed"

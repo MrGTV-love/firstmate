@@ -104,6 +104,7 @@ If doctor reports an environment, authentication, or daemon problem, resolve tha
 
 Project removal is destructive.
 First obtain the captain's explicit removal decision, then inspect the current digest and authoritative repositories for in-flight or queued work, registered secondmate clones, linked worktrees, dirty files, unpushed commits, and any other unlanded work.
+Custody refs are unlanded work: removal refuses while `git -C <clone> for-each-ref refs/fm/custody/ refs/fm/anchor/ refs/heads/archive/` prints anything, because those refs, not a bundle, keep a task's unlanded commits ([`bin/fm-custody.sh`](../../../bin/fm-custody.sh)).
 If any dependency or unlanded work exists, stop and report it before changing anything.
 Never issue a raw removal command from Firstmate.
 Once that preflight confirms none of the above and the captain's approval is concrete, AGENTS.md hard rule 1's captain-approved project operation exception authorizes firstmate to remove the clone directly and update its registry entry to match.

@@ -638,10 +638,10 @@ test_secondmate_home_slot_with_other_project_copy_allows_allocation() {
 test_slot_left_by_reassociated_task_is_allocatable() {
   local name=left-behind
   make_retained_case "$name"
-  printf 'anchored unlanded commit\n' > "$SLOT_DIR/owned.txt"
+  printf 'held unlanded commit\n' > "$SLOT_DIR/owned.txt"
   git -C "$SLOT_DIR" add owned.txt
   git -C "$SLOT_DIR" commit -qm unlanded
-  git -C "$PROJECT_DIR" update-ref "refs/fm/anchor/mover-$(git -C "$SLOT_DIR" rev-parse --short HEAD)" \
+  git -C "$PROJECT_DIR" update-ref "refs/fm/custody/mover/$(git -C "$SLOT_DIR" rev-parse HEAD)" \
     "$(git -C "$SLOT_DIR" rev-parse HEAD)"
   # This case is about allocation, not about moving the base. A copy holding a commit the origin's
   # default lacks is skipped, not used (tests/fm-spawn-slot-move.test.sh and the skip cases in

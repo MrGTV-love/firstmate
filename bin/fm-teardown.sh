@@ -5957,8 +5957,8 @@ teardown_owns_worktree() {
 # the slot that is its current copy. Neither refuses outright, because the record
 # could then never be retired. Instead each own copy the return would sweep,
 # other than the current copy the ordinary landed-work test covers, must be a
-# clean worktree root whose HEAD is landed or held by this task's preservation
-# anchor (refs/fm/anchor/<task>-<sha>, written by bin/fm-control.sh reassociate).
+# clean worktree root whose HEAD is landed or held in this task's custody
+# (refs/fm/custody/<task>/<sha>, bin/fm-custody.sh, held by bin/fm-control.sh reassociate).
 # --force does not waive that proof: no captain words cover a prior copy.
 #
 # teardown_nested_slot is the one owner of that lifecycle, so a re-run after any
@@ -6240,8 +6240,8 @@ teardown_own_copy_disposable() {  # <canonical-copy>
         teardown_bundle_swept_ignored_kept "$copy" "$TEARDOWN_PROOF_OUTCOME"
         return
       fi
-      echo "REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, whose HEAD $FM_TASK_COPY_HEAD is neither landed nor held by a refs/fm/anchor/$ID-<sha> preservation anchor; $TEARDOWN_PROOF_OUTCOME." >&2
-      echo "Land that commit, or move the task back to that copy and reassociate again so it is anchored, then re-run teardown." >&2
+      echo "REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, whose HEAD $FM_TASK_COPY_HEAD is neither landed nor held in custody under refs/fm/custody/$ID/; $TEARDOWN_PROOF_OUTCOME." >&2
+      echo "Land that commit, or move the task back to that copy and reassociate again so it is held, then re-run teardown." >&2
       return 1
       ;;
   esac

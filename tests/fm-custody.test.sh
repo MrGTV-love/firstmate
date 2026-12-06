@@ -115,6 +115,7 @@ test_crash_between_write_and_check() {
   local bin="$W/crashbin" real_git rc=0
   real_git=$(command -v git)
   mkdir -p "$bin"
+  # shellcheck disable=SC2016 # The stub expands its own arguments.
   printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase " $* " in *" update-ref refs/fm/custody/"*) kill -9 "$PPID" ;; esac\nexit $rc\n' \
     "$real_git" > "$bin/git"
   chmod +x "$bin/git"
@@ -205,6 +206,7 @@ held:t-held:held'
   mkdir -p "$home/state" "$home/data" "$home/config" "$home/projects"
   cp -R "$ROOT/bin" "$code"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$code/fm-peek.sh"
+  # shellcheck disable=SC2016 # The stub expands its own arguments.
   printf '#!/usr/bin/env bash\n[ "$1" = --home-input ] || exit 2\ncat "$FM_HOME/snapshot.json"\n' > "$code/fm-fleet-snapshot.sh"
   chmod +x "$code/fm-peek.sh" "$code/fm-fleet-snapshot.sh"
   while IFS=: read -r kind name verdict; do

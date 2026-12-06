@@ -8,7 +8,7 @@ set -u
 # The kept-copy route follows teardown_landed's own mechanics (bin/fm-teardown.sh
 # header, "Recorded bundle preservation"): an unlanded commit held by a recorded
 # verified bundle and filed with the captain's call is the one unlanded state it
-# accepts; a refs/fm/anchor ref alone is not (tests/fm-teardown-cleanup.test.sh).
+# accepts; a custody ref alone is not (tests/fm-teardown-cleanup.test.sh).
 test_the_kept_copy_route_accepts_a_recorded_verified_bundle_for_unlanded_commits() {
   local rc bundle
   make_retained_case retained-bundle enclosing
@@ -241,7 +241,7 @@ test_invalid_preservation_bundle_refuses() {
         second=$(git -C "$NESTED_COPY" commit-tree 'HEAD^{tree}' -p origin/main -m 'missing unpublished slot tip')
         git -C "$NESTED_SLOT" reset --hard -q "$second"
         reason="bundle does not list unlanded tip $second"
-        refusal="REFUSED: returning pool slot $NESTED_SLOT would sweep away task task-x1's claimed pool slot $NESTED_SLOT, whose HEAD $second is neither landed nor held by a refs/fm/anchor/task-x1-<sha> preservation anchor"
+        refusal="REFUSED: returning pool slot $NESTED_SLOT would sweep away task task-x1's claimed pool slot $NESTED_SLOT, whose HEAD $second is neither landed nor held in custody under refs/fm/custody/task-x1/"
         ;;
       recorded-tip)
         digest=$(shasum -a 256 "$BUNDLE_PATH" | awk '{print $1}')

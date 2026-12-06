@@ -619,7 +619,7 @@
 #   cannot be resolved refuses the whole spawn: the copy is leased where it stands and nothing is launched.
 #   One absolute thirty-minute bound covers every get and is read before each get, after the custody scan.
 #   After the move a second snapshot is compared with the first. The copy's own refs (HEAD, the
-#   branch it had at the first snapshot, the branch the move advances, and the one anchor ref
+#   branch it had at the first snapshot, the branch the move advances, and the one custody ref
 #   this task's own preparation creates) must show only the expected move: any other difference
 #   fails the spawn, never reports success. A change to any other ref in the namespace the pool
 #   shares is printed as context, never a refusal. Ignored entries are compared by identity
@@ -5734,7 +5734,7 @@ freshen_spawn_worktree_base() { # <worktree> [<base-branch>]
     fi
     SPAWN_PROVEN_COPY=
     # No ref is written between the proof and the move. The move compares this copy's own refs exactly (HEAD, its
-    # branch, and the anchor this task's own preparation created, fm_slot_prepare_base); other refs in the shared
+    # branch, and the custody ref this task's own preparation created, fm_slot_prepare_base); other refs in the shared
     # namespace are context only. Origin's tracking refs are recorded below, only after a move that succeeded.
     if [ -z "$SPAWN_MOVE_EXPECTED" ]; then
       fm_slot_proof_drop
