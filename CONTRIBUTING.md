@@ -45,9 +45,9 @@ Bind the checks to the GitHub Actions app already producing them, rather than ac
 No new app installation or manual runner setup is needed for that setting.
 
 Require exactly two job contexts: `CI gate` and `PR must be raised via no-mistakes`.
-`CI gate` needs every other `ci.yml` job, runs even when they fail, and fails when any of them failed or was cancelled, when `Test coverage guard` or `Repo invariants` did not succeed, when neither `Lint (PR changed)` nor every `Lint` partition succeeded, or when neither `Behavior tests (PR changed)` nor every full portable lane succeeded.
-Ordinary PRs run the changed-file gate (`Lint (PR changed)` and `Behavior tests (PR changed)`, plus the Herdr shards when Herdr suites are selected and stock macOS Bash when shell files change).
-Pushes to `main`, `workflow_dispatch`, and PRs that carry the `full-ci` label, touch core CI or runner files, change a path no changed-test mapping covers, select more than sixty portable tests, or whose whole changed-test run (`bin/fm-test-run.sh --modeled-lane-ms`: every concurrent phase plus the serial tail) models past 35 minutes run the complete suite instead.
+`CI gate` needs every other `ci.yml` job, runs even when they fail, and fails when any of them failed or was cancelled, when `Plan PR gate`, `Test coverage guard` or `Repo invariants` did not succeed, when the planned lint (`Lint (PR changed)` on a narrow plan, every `Lint` partition on a full one) did not succeed, or when a test shard lane the plan named did not succeed.
+Ordinary PRs run `Lint (PR changed)` and only the test shards that hold one of the PR's selected tests, each shard filtered to those tests, plus stock macOS Bash when shell files change.
+Pushes to `main`, `workflow_dispatch`, and PRs that carry the `full-ci` label, touch core CI or runner files, or change a path no changed-test mapping covers run the complete suite instead.
 Adding the `full-ci` label alone starts no run; push a commit or re-open the PR to apply it.
 Do not require the per-lane contexts, because a lane that the chosen scope skips never reports.
 The `PR must be raised via no-mistakes` name is the compliance job context, not its workflow title; its existing automation exceptions remain unchanged.
