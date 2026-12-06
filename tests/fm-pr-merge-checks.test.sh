@@ -2582,6 +2582,63 @@ test_tested_tree_refusals_and_fallbacks() {
   done
 }
 
+# Every attempt of a run tests the same event commit, and a rerun of failed
+# jobs copies the planner without running it, so the only record is from an
+# earlier attempt. Records from attempts 1..N must name one tree and base; a
+# record from a later attempt than the check run is ignored. Disagreeing
+# records refuse even when the head contains the tip.
+test_rerun_attempt_reuses_its_runs_earlier_record() {
+  local variant case_dir repo head base tip attempt record forged
+  for variant in copied-planner rerun-all later-attempt-ignored conflicting-earlier rerun-all-disagrees contains-disagrees; do
+    case_dir=$(make_case "tested-tree-rerun-$variant")
+    make_tested_train "$case_dir"
+    repo=$case_dir/wt
+    head=$(cat "$case_dir/github-head")
+    base=$(git -C "$repo" rev-parse "$head~2")
+    tip=$(jq -r .base_commit.sha "$case_dir/compare-responses/final")
+    record=$(jq -c '.artifacts[0]' "$case_dir/artifacts.json")
+    forged=$(jq -c --arg name "fm-tested-tree-$(git -C "$repo" rev-parse "$base^{tree}")-base-$base-attempt-1" \
+      '.name = $name' <<< "$record")
+    case "$variant" in
+      copied-planner) attempt=2; set -- "$record" ;;
+      rerun-all) attempt=2; set -- "$record" "$(jq -c '.name |= sub("attempt-1$"; "attempt-2")' <<< "$record")" ;;
+      later-attempt-ignored) attempt=2; set -- "$record" "$(jq -c '.name |= sub("attempt-1$"; "attempt-3")' <<< "$forged")" ;;
+      conflicting-earlier) attempt=3; set -- "$record" "$(jq -c '.name |= sub("attempt-1$"; "attempt-2")' <<< "$forged")" ;;
+      rerun-all-disagrees) attempt=2; set -- "$record" "$(jq -c '.name |= sub("attempt-1$"; "attempt-2")' <<< "$forged")" ;;
+      contains-disagrees)
+        # The head contains the live tip, so ancestry alone would allow; the
+        # disagreeing records must still refuse.
+        attempt=2; set -- "$record" "$(jq -c '.name |= sub("attempt-1$"; "attempt-2")' <<< "$forged")"
+        write_github_compare "$case_dir" "$base" "$base" 0
+        tip=$base
+        ;;
+    esac
+    printf '%s\n' "$@" | jq -s '{total_count: length, artifacts: .}' > "$case_dir/artifacts.json"
+    jq --argjson attempt "$attempt" '.run_attempt = $attempt' "$case_dir/job.json" > "$case_dir/job.tmp"
+    mv "$case_dir/job.tmp" "$case_dir/job.json"
+    jq --argjson attempt "$attempt" '.run_attempt = $attempt' "$case_dir/run.json" > "$case_dir/run.tmp"
+    mv "$case_dir/run.tmp" "$case_dir/run.json"
+    FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" run_required_case "$case_dir" 188
+    case "$variant" in
+      copied-planner|rerun-all|later-attempt-ignored)
+        expect_code 0 "$RC" "$variant: attempt $attempt should land the tree its run recorded: $(cat "$case_dir/stderr")"
+        assert_guard_rule "$case_dir/guard-events.jsonl" merge-landing-tree-tested allow tested-tree task-x1
+        assert_logged_gh_merge "$case_dir" 188 example/repo --squash
+        assert_equals "$head" "$(git -C "$repo" rev-parse HEAD)" "$variant must not rebuild its head"
+        assert_final_read_is_offline "$case_dir" "rerun $variant"
+        ;;
+      *)
+        expect_code 1 "$RC" "$variant must not land a tree its records disagree on"
+        assert_grep "error: run 12 attempt $attempt has tested-tree records that name different trees" \
+          "$case_dir/stderr" "$variant must name the disagreeing records"
+        assert_no_grep 'the ancestry rule applies' "$case_dir/stderr" "$variant must not fall back to ancestry"
+        assert_no_grep 'pr merge' "$case_dir/gh.log" "$variant must not call forge merge"
+        ;;
+    esac
+    pass "tested-tree rerun $variant"
+  done
+}
+
 test_reverted_ancestor_compares_trees_not_ancestry() {
   local case_dir repo old_head head recorded_base live_tip tree
   case_dir=$(make_case tested-tree-revert)
@@ -2617,6 +2674,7 @@ test_equivalent_tree_after_last_tip_move_still_lands
 test_tested_tree_refusals_and_fallbacks
 test_reverted_ancestor_compares_trees_not_ancestry
 test_stacked_train_lands_without_new_head
+test_rerun_attempt_reuses_its_runs_earlier_record
 test_tested_tree_repo_case_differs_from_url
 test_tested_tree_non_actions_check_run_must_see_the_head
 test_tested_tree_rechecks_a_check_run_added_during_retry

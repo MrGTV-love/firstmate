@@ -11,8 +11,11 @@ with a one-line reason on stderr), 2 means complete verified records prove a
 different tree, and 3 means a check run names another head (both refuse even
 if the head contains the tip). Artifact metadata is
 read only through gh. Names bind HEAD^{tree}, HEAD^1 (the actual merge parent,
-not the event's possibly newer base SHA), and run attempt. Nothing from an
-artifact is executed or extracted.
+not the event's possibly newer base SHA), and run attempt. A check run of
+attempt N accepts its run's records from attempts 1..N, which must all name one
+tree and base; records of one run that disagree exit 2, so contradictory
+evidence refuses instead of falling back to ancestry. Nothing from an artifact
+is executed or extracted.
 
 <scratch> is a private bare repository the caller owns for one invocation.
 The verdict for a head is kept there with the check-run ids it covered; a
@@ -32,6 +35,10 @@ class Unavailable(Exception):
 
 
 class ForeignHead(Exception):
+    pass
+
+
+class Contradiction(Exception):
     pass
 
 
@@ -99,14 +106,20 @@ def read_records(repo, head, runs):
             artifacts = listing(repo, f'actions/runs/{run_id}/artifacts', 'artifacts')
             found = set()
             for artifact in artifacts:
-                name = re.fullmatch(r'fm-tested-tree-([0-9a-f]{40})-base-([0-9a-f]{40})-attempt-'
-                                    + str(attempt), artifact['name'])
-                if name and artifact['expired'] is False:
+                name = re.fullmatch(r'fm-tested-tree-([0-9a-f]{40})-base-([0-9a-f]{40})-attempt-([1-9][0-9]*)',
+                                    artifact['name'])
+                # Every attempt of a run tests the same event commit, and a
+                # rerun of failed jobs copies the planner without running it,
+                # so a record from attempts 1..N proves attempt N's tree. A
+                # record from a later attempt is never back-filled.
+                if name and int(name.group(3)) <= attempt and artifact['expired'] is False:
                     source = artifact['workflow_run']
                     if source['id'] != run_id or source['head_sha'] != head:
                         raise Unavailable(f'a tested-tree record of run {run_id} names another run or head')
-                    found.add(name.groups())
-            if len(found) != 1:
+                    found.add(name.groups()[:2])
+            if len(found) > 1:
+                raise Contradiction(f'run {run_id} attempt {attempt} has tested-tree records that name different trees')
+            if not found:
                 raise Unavailable(f'run {run_id} attempt {attempt} has no single tested-tree record')
             cache[key] = found.pop()
         records.append(cache[key])
@@ -185,6 +198,9 @@ if __name__ == '__main__':
     except ForeignHead as error:
         print(f'error: {error}; no waiver applies', file=sys.stderr)
         sys.exit(3)
+    except Contradiction as error:
+        print(f'error: {error}; the ancestry rule does not apply and no waiver applies', file=sys.stderr)
+        sys.exit(2)
     except Unavailable as error:
         print(f'note: tested-tree records unavailable ({error}); the ancestry rule applies', file=sys.stderr)
         sys.exit(1)
