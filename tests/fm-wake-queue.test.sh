@@ -515,7 +515,7 @@ foreign_stall_watch_leg() {  # <dir> <leg> <now> [observation]
 }
 
 test_secondmate_foreign_queue_stall_tracks_progress_and_alerts_once() {
-  local dir state sub fakebin out row_before row_after stall_count real_date
+  local dir state sub fakebin out row_before row_after stall_count
   dir=$(make_case secondmate-foreign-stall)
   state="$dir/state"
   sub="$dir/secondmate"
@@ -525,17 +525,7 @@ test_secondmate_foreign_queue_stall_tracks_progress_and_alerts_once() {
   printf 'window=firstmate:fm-mate\nkind=secondmate\nharness=claude\nbackend=tmux\nhome=%s\n' \
     "$sub" > "$state/mate.meta"
   fakebin="$dir/fakebin"
-  real_date=$(command -v date)
-  cat > "$fakebin/date" <<SH
-#!/usr/bin/env bash
-if [ "\${1:-}" = +%s ]; then
-  cat "\${FM_FAKE_NOW_FILE:?}"
-else
-  exec "$real_date" "\$@"
-fi
-SH
-  chmod +x "$fakebin/date"
-  quiet_keeper_stale "$dir/state"
+  install_secondmate_stall_date "$fakebin"
 
   # An already-old row starts an observation interval; its creation time alone
   # cannot produce an alert.
@@ -824,7 +814,7 @@ secondmate_stall_watch_leg() { # <dir> <leg> <mode> [arg...]
 }
 
 test_secondmate_declared_pause_rows_do_not_feed_stall_escalation() {
-  local dir state sub fakebin real_date
+  local dir state sub fakebin
   dir=$(make_case secondmate-declared-pause-queue)
   state="$dir/state"
   sub="$dir/secondmate"
@@ -832,17 +822,7 @@ test_secondmate_declared_pause_rows_do_not_feed_stall_escalation() {
   printf 'mate\n' > "$sub/.fm-secondmate-home"
   printf 'window=firstmate:fm-mate\nkind=secondmate\nhome=%s\n' "$sub" > "$state/mate.meta"
   fakebin="$dir/fakebin"
-  real_date=$(command -v date)
-  cat > "$fakebin/date" <<SH
-#!/usr/bin/env bash
-if [ "\${1:-}" = +%s ]; then
-  cat "\${FM_FAKE_NOW_FILE:?}"
-else
-  exec "$real_date" "\$@"
-fi
-SH
-  chmod +x "$fakebin/date"
-  quiet_keeper_stale "$dir/state"
+  install_secondmate_stall_date "$fakebin"
   cat > "$sub/state/.wake-queue" <<'EOF'
 100	7	stale	fleet:w2:p4	stale: fleet:w2:p4 (paused 3613s, awaiting external - declared paused)
 100	8	stale	fleet:w2:p3	stale: fleet:w2:p3 (paused 3615s, awaiting external - declared pause, rechecked on a long cadence not a wedge)
@@ -873,7 +853,7 @@ EOF
 # no-progress interval: inheriting that interval fires a wake-loop stall against
 # a queue the mate has only just created.
 test_secondmate_reprovisioned_queue_starts_a_fresh_interval() {
-  local dir state sub fakebin real_date
+  local dir state sub fakebin
   dir=$(make_case secondmate-reprovisioned-queue)
   state="$dir/state"
   sub="$dir/secondmate"
@@ -882,17 +862,7 @@ test_secondmate_reprovisioned_queue_starts_a_fresh_interval() {
   printf 'window=firstmate:fm-mate\nkind=secondmate\nharness=claude\nbackend=tmux\nhome=%s\n' \
     "$sub" > "$state/mate.meta"
   fakebin="$dir/fakebin"
-  real_date=$(command -v date)
-  cat > "$fakebin/date" <<SH
-#!/usr/bin/env bash
-if [ "\${1:-}" = +%s ]; then
-  cat "\${FM_FAKE_NOW_FILE:?}"
-else
-  exec "$real_date" "\$@"
-fi
-SH
-  chmod +x "$fakebin/date"
-  quiet_keeper_stale "$dir/state"
+  install_secondmate_stall_date "$fakebin"
 
   # The retired generation's last observation records sequence 9.
   printf '1000\n' > "$dir/now"
