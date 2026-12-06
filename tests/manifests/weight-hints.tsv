@@ -299,7 +299,6 @@ portable-serial	tests/fm-retired-jev-write-remainder-shapes.test.sh	1370
 portable-serial	tests/fm-retired-jev-write-secrets-kind.test.sh	1634
 portable-serial	tests/fm-retired-persistent-cd-guard.test.sh	4415
 portable-serial	tests/fm-retired-spawn-brief-out-of-scope.test.sh	10852
-portable-serial	tests/fm-review-agent-select.test.sh	10819
 portable-serial	tests/fm-review-record-calibrated.test.sh	46338
 portable-serial	tests/fm-review-record.test.sh	7000
 portable-serial	tests/fm-rovo-harness.test.sh	22027

@@ -251,8 +251,8 @@
 # The vendored-skill arm for .agents/skills/hyper-jev/ is another exception: it
 # selects no suite except for SKILL.md, which retains its earlier family-selection
 # rule, and the starter's src/core/ client, which bin/fm-skill-pick.mjs imports.
-# The verify-task-lifecycle model files likewise select no suite; its
-# SKILL.md keeps the shared skill rule.
+# The verify-task-lifecycle and verify-wake-queue model files likewise select
+# no suite; each SKILL.md keeps the shared skill rule.
 # tests/lib.sh, tests/fixtures.sh, tests/*-helpers.sh and tests/*-fixture.sh are
 # shared files that map to the suites naming them; a fixture under
 # tests/fixtures/<dir>/ is mapped by that directory instead. The flat omp ANSI
@@ -2229,7 +2229,6 @@ families_for_changed_path() {
       ;;
     bin/fm-dispatch-capacity*)
       printf '%s\n' "__script__:fm-dispatch-capacity.test.sh"
-      printf '%s\n' "__script__:fm-review-agent-select.test.sh"
       printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
       printf '%s\n' "__script__:fm-quota-choose.test.sh"
       printf '%s\n' "__script__:fm-omp-harness.test.sh"
@@ -2242,7 +2241,6 @@ families_for_changed_path() {
     bin/fm-quota-axi-lib.sh)
       printf '%s\n' session-bootstrap
       printf '%s\n' "__script__:fm-procevent-quota.test.sh"
-      printf '%s\n' "__script__:fm-review-agent-select.test.sh"
       printf '%s\n' "__script__:fm-quota-choose.test.sh"
       printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
       ;;
@@ -2259,9 +2257,6 @@ families_for_changed_path() {
       ;;
     bin/fm-quota-choose.sh)
       printf '%s\n' "__script__:fm-quota-choose.test.sh"
-      ;;
-    bin/fm-review-agent-select.sh)
-      printf '%s\n' "__script__:fm-review-agent-select.test.sh"
       ;;
     bin/fm-dispatch-project.py)
       printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
@@ -2297,7 +2292,6 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-control-relaunch-recovery.test.sh"
       printf '%s\n' "__script__:fm-control-relaunch-backends.test.sh"
       printf '%s\n' "__script__:fm-control-relaunch-real-treehouse.test.sh"
-      printf '%s\n' "__script__:fm-review-agent-select.test.sh"
       printf '%s\n' session-bootstrap
       ;;
     .dsh/fm-primary.mjs|bin/fm-dsh-primary.sh|bin/fm-dsh.py|bin/fm-dsh-lib.sh)
@@ -2542,7 +2536,7 @@ families_for_changed_path() {
     .agents/skills/*/SKILL.md)
       printf '%s\n' pure-contract-unit
       ;;
-    .agents/skills/verify-task-lifecycle/*)
+    .agents/skills/verify-task-lifecycle/* | .agents/skills/verify-wake-queue/*)
       # A TLA+ model and its runner are checked by that skill's check.sh,
       # which needs Java and TLC; no firstmate suite consumes them.
       ;;

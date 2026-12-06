@@ -117,7 +117,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-marker-lib.sh`       | Compatibility entry point for the from-firstmate carrier owned by `fm-operational-input.sh` |
 | `fm-task-inbox-lib.sh`   | Single owner of durable steering-inbox records, acknowledgement, doorbells, and the delivery-attempt ladder |
 | `fm-pending-reply-lib.sh` | Parent-owned secondmate pending-reply expectations, recovery, and keyed escalation lifecycle |
-| `fm-secondmate-report.sh` | Optional helper that resolves the parent channel itself and appends a correlated status or document-pointer report |
+| `fm-secondmate-report.sh` | Optional helper that resolves the parent channel itself and appends a correlated status or document-pointer report, with opt-in child results ([configuration](configuration.md#correlated-reply-child-state-configreply-child-state)) |
 | `fm-status-append.sh`    | Sanctioned worker append to a task status log: size-capped, refusing loudly with exit 75 at the cap or when the log stays locked past its 10 s lock wait |
 | `fm-status-cap-lib.sh`   | Single owner of the status-log size cap, the read limits and tail window, the capped append, and over-cap detection |
 | `fm-status-cap-guard.sh` | Investigate a status log or sidecar over the cap once: name its writer and growth, and stop each process holding it open for writing with SIGSTOP |
@@ -163,7 +163,6 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-backlog-transition-lib.sh` | Pair task-record changes with their backlog transitions and replay interrupted closes |
 | `fm-quota-axi-lib.sh`    | Shared `quota-axi` compatibility floor and quota snapshot schema validation           |
 | `fm-quota-choose.sh`     | Choose the first candidate with known positive quota from an ordered harness:model list |
-| `fm-review-agent-select.sh` | Dry-run the review-agent choice from live quota and the review rule, and log the evidence |
 | `fm-vendor-auth-probe.sh`| Run one hard-bounded, non-destructive authentication probe of a named vendor CLI and report the fact |
 | [`fm-wake-drain.sh`](../bin/fm-wake-drain.sh) | Inspect, present, and acknowledge actor-local wake rows; its header owns query and presentation modes |
 | `fm-wake-grant.sh`       | Serialize Pi supervision-branch wake-row claim activation, publication, release, and deactivation |

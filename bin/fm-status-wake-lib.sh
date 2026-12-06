@@ -553,8 +553,8 @@ STATUS_ORIGIN_SPAN
   printf -v "$4" '%s' "$origins"
 }
 
-status_span_first_actionable_record() {  # <status-file> <start-offset> [record-var] [needs-decision-var] [tick-command]
-  local f=$1 start=${2:-0} output_var=${3-} needs_var=${4-} tick=${5-} size ident cur_ident chunk result
+status_span_first_actionable_record() {  # <status-file> <start-offset> [record-var] [needs-decision-var] [tick-command] [ignored-blocked-key]
+  local f=$1 start=${2:-0} output_var=${3-} needs_var=${4-} tick=${5-} ignored_blocked_key=${6-} size ident cur_ident chunk result
   local line verb key decision_origins='' folded=0 rc=1 failed=0 line_number=0 live_line='' events='' _line _key _fm_span_needs_decision=0
   [ -e "$f" ] || { [ -L "$f" ] && return 2; return 1; }
   [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 2
@@ -602,6 +602,11 @@ status_span_first_actionable_record() {  # <status-file> <start-offset> [record-
           rc=0
           continue
         }
+        # The away daemon's own delivered pause-ceiling blocker was already
+        # reported with its stale escalation (bin/fm-supervise-daemon.sh
+        # overdue_delivered_key), so it is not reported a second time.
+        [ "$verb" = blocked ] && [ -n "$ignored_blocked_key" ] \
+          && [ "$key" = "$ignored_blocked_key" ] && continue
         _fm_decision_key_transition_allowed "$key" "$(status_line_note "$line")" || {
           [ -n "$events" ] && events="${events} ; "
           events="${events}reconciliation-required: ${line}"
