@@ -1781,8 +1781,11 @@ BASES = {
     'held orphan': lambda: orphan_world('p-orphan'),
     'live root': lambda: quiet_world('p-root').process(10, start=100100000),
     'unproven row': lambda: World('p-row').run('x').row('x', None),
+    # A shared (resumed-session) key binds as a multiset: two rows and two ended records of one key are a complete
+    # history, so the base that waits has one more ended record of that key than it has rows.
     'shared key': lambda: World('p-shared').run('x').row('x', 's').row('x', 's')
-    .record('a', 'x', session_key='s', ended_us=1).record('b', 'x', session_key='s', ended_us=1),
+    .record('a', 'x', session_key='s', ended_us=1).record('b', 'x', session_key='s', ended_us=1)
+    .record('c', 'x', session_key='s', ended_us=1),
     'no activation': lambda: World('p-noact', activated=False).run('x').proved('x'),
     'two live attempts': lambda: World('p-two', available=13).run('x').proved('x').record('a', 'x').record('b', 'x', root=[11, 100100000])
     .process(10, parent=200, start=100100000).process(11, parent=200, start=100100000),
@@ -1807,7 +1810,9 @@ OPERATORS = dict(
        ('short coalition reads', lambda w: [p.update(coalition_len=1) for p in w.processes.values()]),
        ('processes exit during the census', lambda w: [p.update(confirm='gone') for p in w.processes.values()]),
        ('drop the activation record', lambda w: (w.pool / 'gate-activation.json').unlink(missing_ok=True)),
-       ('an agent not gated', lambda w: w.sql("UPDATE agent_invocations SET agent = 'codex' WHERE rowid = (SELECT min(rowid) FROM agent_invocations)")),
+       # A row of an agent the gate does not launch is no gated launch and is left out of the history (history_units), so
+       # relabeling one is not less evidence; a row that names no agent at all is.
+       ('a row naming no agent', lambda w: w.sql("UPDATE agent_invocations SET agent = NULL WHERE rowid = (SELECT min(rowid) FROM agent_invocations)")),
        ('queue the run', dict(waiting=('x',))),
        ('request as the run', dict(self_run='x')),
        ('request as the run, now uncounted', 'uncounted')])

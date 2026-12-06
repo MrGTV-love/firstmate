@@ -8011,7 +8011,7 @@
           "count": 2
         }
       ],
-      "invariant": "a no-mistakes agent launched through the gate starts only after admission: a counted run's CI fix agent when fresh available memory covers its own increment plus slack and every admitted launch not yet grown, with no overload reason; any launch of a run that is not counted when the pipeline-start rule admits one more active run for its run",
+      "invariant": "a no-mistakes agent launched through the gate starts only after admission: the pipeline-start rule admits one more active run for its run, or, for a counted run's CI fix agent, fresh available memory covers its own increment plus slack and every admitted launch not yet grown, with no overload reason",
       "layer": "runtime-block",
       "source": "the launch's working directory mapped to runs.worktree_dir and its open step in ~/.no-mistakes/state.sqlite opened read-only, the pipeline-start rule's memory and process reading and the gate's own fixed hold bound (HOLD_BOUND_SECS), read by cmd_launch_gate in bin/fm-cpu-pass.py",
       "trigger": "bin/fm-cpu-pass.sh launch-gate, the agent launcher's final exec, cannot map its directory to exactly one run, cannot read the run database, cannot establish the run's open step (step not established), cannot record the attempt before its agent runs (process facts unreadable), cannot write a first hold's wake (hold line not recorded), or finds no fit within its hold bound for a ci launch or any launch of a run that is not counted",

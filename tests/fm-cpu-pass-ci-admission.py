@@ -190,7 +190,8 @@ def _():
 def _():
     if skipped_without_kernel_facts('B entry point'):
         return 'skip'
-    runs = [('x', 'ci', 'running', None)] + [(run, 'review', 'running', None) for run in OTHERS]
+    # Named apart from the fixture calibration's runs (repo/run-<i>), which a running run of the same ID would leave out of R.
+    runs = [('x', 'ci', 'running', None)] + [('busy-%02d' % i, 'review', 'running', None) for i in range(14)]
     # Fixture R 3 GiB, S 8 GiB: 14 unseen counted runs project 14 x 3 + 8 = 50 GiB against 40 GiB available.
     folder, db, env = gate_case('ci-increment', available=40 * GIB, runs=runs)
     fresh = launch(cli + ['pipeline-start', '--priority', 'merge-train', '--', 'touch', str(folder / 'fresh')], env, folder / 'fresh')

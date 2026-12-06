@@ -174,13 +174,12 @@ The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text
    A directory that is no run's worktree but a registered repository's checkout (`repos.working_path`, the attach wizard) is no run's work, and its agent runs unchanged.
 2. A step it cannot establish (step facts unreadable, no open step, an unrecognized step name) refuses.
    A counted run's launch at any step other than `ci` starts the agent at once, with no hold, because that run is already counted; its attempt record is still published under the start lock.
-3. Every other launch, a `ci` launch or any launch of a run that is not counted, waits in this same queue in class `other`.
-   A counted run's `ci` launch adds no run to the population, so it is judged on its own increment: it is admitted when the reading taken at the grant shows `available_bytes >= R + S + inflight + R x (pending + replacing)` and the pause-only backstop gives no reason.
+3. Every other launch, a `ci` launch or any launch of a run that is not counted, waits in this same queue in class `other` and asks this same rule for one more active run, with its own run and every other run whose gate waits in the queue counted as waiters.
+   A counted run's `ci` launch adds no run to the population, so it is also admitted on its own increment, where that rule alone would hold it: when the reading taken at the grant shows `available_bytes >= R + S + inflight + R x (pending + replacing)` and the pause-only backstop gives no reason.
    `inflight` is what each held attempt whose agent lives and that the gate reserved can still add: its charge less what it holds, `R` while unseen and `A` once seen.
-   It decides whenever it holds the start lock, never behind a queued start, and its line starts `basis=increment`.
+   It decides whenever it holds the start lock, never behind a queued start, and its line adds `increment_need`, `inflight` and `increment=admits` or `holds`.
    Gating that agent on the population would only keep its run, whose CI fix is how it finishes and frees memory, from ending; the population bound stays with pipeline-start.
-   With no measured `R` and `S` it meets the [count fallback](#fallback).
-   Any launch of a run that is not counted asks this same rule for one more active run, with its own run and every other run whose gate waits in the queue counted as waiters.
+   With no measured `R` and `S` it meets the [count fallback](#fallback) alone.
 4. On admission it publishes the attempt's record, `attempt-<id>.json` in the pool, under the start lock, then starts the agent at once without waiting for it to appear in memory, then releases the lock.
    An attempt is held while a process of it is proven or possibly alive, and ends only when two successive censuses in one decision show none of them.
    A process that has begun its exit (and is not traced) neither holds an attempt nor could be one's, though its children are still judged through it.

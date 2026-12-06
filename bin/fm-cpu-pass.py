@@ -240,15 +240,16 @@ Launch gate:
     than ci starts AGENT at once with no hold, as a watched child whose passive
     attempt record is published under the start lock. Every other launch (ci,
     or any step of a run that is not counted) queues as a pipeline-start waiter
-    in class other. A counted run's ci launch adds no run, so it is judged on its
-    own increment (own_increment): admitted when the reading taken at the grant
-    shows available memory of at least R + S plus what every admitted launch not
-    yet grown and every pending start can still add, and the pause-only backstop
-    gives no reason; it decides whenever it holds the start lock, never behind a
-    queued start. The population bound stays with pipeline-start. With no
-    measured R and S it meets the count fallback. Any other launch asks the
-    same rule for one more active run, its own run counted as a waiter. On a grant, still under the start lock, it publishes
-    the attempt's record (attempt-*.json in the pool, rewritten whole through a
+    in class other and asks the same rule for one more active run, its own run
+    counted as a waiter. A counted run's ci launch adds no run, so it is also
+    admitted on its own increment (own_increment): when the reading taken at
+    the grant shows available memory of at least R + S plus what every admitted
+    launch not yet grown and every pending start can still add, and the
+    pause-only backstop gives no reason; it decides whenever it holds the start
+    lock, never behind a queued start. The population bound stays with
+    pipeline-start. With no measured R and S it meets the count fallback
+    alone. On a grant, still under the start lock, it publishes the attempt's
+    record (attempt-*.json in the pool, rewritten whole through a
     temporary file), starts AGENT at once as its child in its own process group,
     then releases the lock; it never waits for AGENT to appear in memory. An
     attempt is held while a process of it is proven or possibly alive, and ends
@@ -1644,23 +1645,24 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
         return others < effective_limit, "counted=%d limit=%d basis=fallback launched=%d pending=%d starts=%d priority=%s%s" % (
             len([run for run in counted if run != self_run]), effective_limit, launched, pending, others, priority, reserve_suffix)
     (reservation, slack, qualifying), (term, readings) = measured
-    if self_run is not None and self_run in counted and steps is not None and (steps.get(self_run) or ("",))[0] == CI_STEP:
-        fit = own_increment(report["available_bytes"], launches, reservation, slack, term, pending, replaced)
-        return fit["admit"], ("basis=increment counted=%d available=%d need=%d reservation=%d active_term=%d slack=%d"
-                              " inflight=%d pending=%d replacing=%d runs_measured=%d readings_measured=%d priority=%s" % (
-                                  len(counted), fit["available"], fit["need"], reservation, term, slack, fit["inflight"],
-                                  pending, len(replaced), qualifying, readings, priority))
     reserve_bytes = (slack if reserve_kind == "slack" else reserve_value) if applies_reserve else 0
     fit = project(report["available_bytes"], report["runs"], counted, steps, launches, reservation, slack, term, self_run,
                   waiting, pending=pending, held_repos=held_repos, history=history, queued_pids=queued_pids,
                   replaced=replaced, before_activation=before_activation, class_reserve=reserve_bytes)
-    return fit["admit"], projection_text(fit, reservation, slack, term, qualifying, readings) + " priority=%s" % priority
+    text = projection_text(fit, reservation, slack, term, qualifying, readings) + " priority=%s" % priority
+    if self_run is not None and self_run in counted and steps is not None and (steps.get(self_run) or ("",))[0] == CI_STEP:
+        # A counted run's CI launch is also admitted on its own increment (own_increment), never held where the
+        # projection alone admits it.
+        own = own_increment(report["available_bytes"], launches, reservation, slack, term, pending, replaced)
+        text += " increment_need=%d inflight=%d increment=%s" % (own["need"], own["inflight"], "admits" if own["admit"] else "holds")
+        return fit["admit"] or own["admit"], text
+    return fit["admit"], text
 
 
 def own_increment(available: int, launches: dict, reservation: int, slack: int, term: int, pending: int,
                   replaced: frozenset) -> dict:
-    """The increment rule for a counted run's CI launch: admit when available memory covers what this launch and every
-    other admitted launch not yet grown can still add, plus S.
+    """The increment rule for a counted run's CI launch, beside the projection: admit when available memory covers what
+    this launch and every other admitted launch not yet grown can still add, plus S.
 
     The run is already counted, so its CI agent adds no run to the population: the population bound stays with
     pipeline-start, and gating this agent on it would only keep the run (whose CI fix is how it finishes and frees its
@@ -3270,6 +3272,7 @@ def cmd_pipeline_start(args: argparse.Namespace) -> int:
 # DefaultAgentTimeout in the no-mistakes fork, measured 2026-11-03), so no hold outlasts what an unconfigured daemon gives
 # a whole invocation; a refusal at the bound spends one auto_fix.ci attempt and the daemon parks the CI findings after
 # the last one.
+# measured: value=30m date=2026-11-03 host=Mac-Studio.local margin=1
 HOLD_BOUND_SECS = 30 * 60
 
 
