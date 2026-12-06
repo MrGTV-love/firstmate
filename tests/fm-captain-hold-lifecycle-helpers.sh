@@ -277,19 +277,6 @@ SH
   chmod +x "$home/fakebin/perl" "$home/fakebin/sleep"
 }
 
-# The retired command surface, kept for one release as a shim; in-flight
-# pre-collapse work still drives the lifecycle through these spellings.
-run_shim() {  # <home> <command args...>
-  local home=$1
-  shift
-  if [ "${1:-}" = hold ]; then
-    set -- "$@" --boundary owner-rule-change --if-no 'Keep the existing owner rule'
-  fi
-  PATH="$home/fakebin:$PATH" REAL_TASKS_AXI="$TASKS_AXI_BIN" \
-    FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    FM_CONFIG_OVERRIDE="$home/config" "$ROOT/bin/fm-decision-hold.sh" "$@"
-}
-
 write_origin_meta() {  # <home> <id> [kind]
   local home=$1 id=$2 kind=${3:-scout}
   fm_write_meta "$home/state/$id.meta" \

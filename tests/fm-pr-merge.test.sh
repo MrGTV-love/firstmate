@@ -8,6 +8,7 @@
 # The other forges, reporting, and the remaining argument/URL and multi-PR
 # edges live in tests/fm-pr-merge-forges.test.sh; the check-run, rollup,
 # waiver, and away-authority cases live in tests/fm-pr-merge-checks.test.sh.
+# The taskless landing cases live in tests/fm-pr-merge-taskless.test.sh.
 # Shared fixtures: tests/fm-pr-merge-helpers.sh.
 
 # shellcheck source=tests/fm-pr-merge-helpers.sh
@@ -2028,22 +2029,6 @@ test_repo_override_args_refuse_before_recording() {
   pass "fm-pr-merge refuses repo override args before recording state"
 }
 
-# Main's own home configuration, not a task record.
-landing_home_config() {
-  mkdir -p "$1/data" "$1/state" "$1/config"
-  fm_test_tasks_toml "$1/.tasks.toml"
-  printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$1/data/backlog.md"
-  if [ -n "${2:-}" ]; then
-    printf 'maintainer %s\n' "$2" > "$1/config/firstmate-role"
-  fi
-}
-
-# Main's own landing-record task for a PR. Args: main id
-main_landing_task() {
-  fm_write_meta "$1/state/$2.meta" "window=fm-$2" "worktree=$1" "project=$1" 'kind=ship' \
-    'model=gpt-5.1-codex' 'branch=fm/fixture' 'mode=no-mistakes'
-}
-
 test_firstmate_landings_belong_to_main_home() {
   local case_dir head rc url main
   case_dir=$(make_case firstmate-landing-home)
@@ -2347,15 +2332,6 @@ test_seeded_homes_cannot_create_a_second_landing_owner() {
     esac
   done
   pass 'local clones, remote homes, and corrupt bindings cannot become another landing owner'
-}
-
-landing_waiter_visible() {
-  local file
-  for file in "$1"/.lock-monitor.wait.*; do
-    [ -f "$file" ] || continue
-    grep -qF "$1/.firstmate-landing.lock" "$file" && return 0
-  done
-  return 1
 }
 
 test_main_serializes_firstmate_landings() (

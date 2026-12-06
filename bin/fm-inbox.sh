@@ -920,7 +920,12 @@ cmd_ready() {
   need_python
   # shellcheck source=bin/fm-session-lock-lib.sh
   . "$SELF_DIR/fm-session-lock-lib.sh"
-  load_wake_lib || true
+  # The supervision verdict (bin/fm-supervision-liveness-lib.sh) needs the wake
+  # library's primitives, so it loads only beside them.
+  if load_wake_lib && [ -r "$FM_ROOT/bin/fm-supervision-liveness-lib.sh" ]; then
+    # shellcheck source=bin/fm-supervision-liveness-lib.sh
+    . "$FM_ROOT/bin/fm-supervision-liveness-lib.sh"
+  fi
   local lock_state=unknown lock_pid="" live_harness=unknown
   local consumer_state=unknown consumer_reason="" beacon_age=""
   local posture=unknown can_receive=unknown observed
@@ -942,15 +947,11 @@ cmd_ready() {
     posture=present
   fi
 
-  # Only ever the age of a beacon that exists: fm_path_age prints a sentinel for
-  # a missing path, and a home that never ran a watcher has no observation to
-  # report an age for.
+  # Only ever the age of a beacon that exists: a home that never ran a watcher
+  # has no observation to report an age for.
   local beat="$STATE/.last-watcher-beat" watch="$SELF_DIR/fm-watch.sh"
-  if [ -e "$beat" ] && command -v fm_path_age >/dev/null 2>&1; then
-    beacon_age=$(fm_path_age "$beat")
-    case "$beacon_age" in
-      ''|*[!0-9]*) beacon_age="" ;;
-    esac
+  if command -v fm_watcher_beacon_age >/dev/null 2>&1; then
+    beacon_age=$(fm_watcher_beacon_age "$STATE") || beacon_age=""
   fi
 
   # The supervision model belongs to the INSPECTED home, not to whoever ran
@@ -974,17 +975,19 @@ cmd_ready() {
   if [ -z "$resolved_model" ]; then
     consumer_state=unknown
     consumer_reason="supervision-model-unknown-for-home"
-  elif ! command -v fm_watcher_supervision_verdict >/dev/null 2>&1; then
+  elif ! command -v fm_supervision_liveness >/dev/null 2>&1; then
     consumer_state=unknown
     consumer_reason="no-wake-lib"
   else
     FM_SUPERVISION_MODEL=$resolved_model \
-      fm_watcher_supervision_verdict "$STATE" "$watch" "${FM_GUARD_GRACE:-300}" \
-        "$FM_HOME" "$FM_ROOT"
-    if [ "$FM_WATCHER_VERDICT_OK" = true ]; then
+      fm_supervision_liveness "$STATE" "" "$watch" "$FM_HOME" consumer "$FM_ROOT"
+    if [ "$FM_SUP_LIVE" = live ]; then
       consumer_state=healthy
       consumer_reason="supervised"
-    elif [ "$FM_WATCHER_VERDICT_REASON" = no-watcher ]; then
+    elif [ "$FM_SUP_LIVE" = unknown ]; then
+      consumer_state=unknown
+      consumer_reason="$FM_SUP_REASON"
+    elif [ "$FM_SUP_REASON" = no-watcher ]; then
       consumer_state=unknown
       consumer_reason="no-watcher"
     elif [ -e "$beat" ]; then

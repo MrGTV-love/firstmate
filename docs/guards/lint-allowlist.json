@@ -906,16 +906,6 @@
       "text": "printf 'error: remote inheritance refused; the running secondmate was not relaunched\\n' >&2"
     },
     {
-      "id": "site:bin/fm-review-agent-select.sh:21c177d345",
-      "rule": "S1",
-      "text": "printf 'session launch policy refuses harness %s\\n' \"$h\""
-    },
-    {
-      "id": "site:bin/fm-review-agent-select.sh:d1490372a7",
-      "rule": "S1",
-      "text": "printf 'model index refuses %s %s: %s\\n' \"$h\" \"$m\" \"${out:-no detail}\""
-    },
-    {
       "id": "site:bin/fm-send.sh:37fb341054",
       "rule": "S1",
       "text": "echo \"error: explicitly requested pending-reply correlation '${existing_corr:-empty}' is not reusabl"
