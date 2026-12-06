@@ -2,7 +2,7 @@
 # Model-check the task lifecycle model with TLC.
 # Usage: check.sh [config]   one config, relative to this folder (default
 #                            TaskLifecycle.cfg; see SKILL.md)
-#        check.sh --all      the target and every variants/*.cfg
+#        check.sh --all      every target (*.cfg) and every variants/*.cfg
 # One config: TLC checks every property in one run.  On a violation the run
 # is repeated once per PROPERTY line, because TLC names a violated invariant
 # but not a violated temporal property; each violated property is printed
@@ -130,7 +130,7 @@ if [ "${1:-}" != --all ]; then
 fi
 
 failed=0
-for cfg in TaskLifecycle.cfg variants/*.cfg; do
+for cfg in *.cfg variants/*.cfg; do
   want=$(sed -n 's/^\\\* Violates: \(.*\)\.$/\1/p' "$cfg" | tr ' ' '\n' | { grep -vx none || true; } | sort | tr '\n' ' ')
   rc=0
   check "$cfg" >"$meta/report" || rc=$?

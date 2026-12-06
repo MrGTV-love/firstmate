@@ -3,7 +3,7 @@
 (* The target task lifecycle: one phase derived from records that already  *)
 (* exist, one clock that pings every missed window and hails the captain   *)
 (* when a bounded counter runs out, and one grader loop with no firstmate  *)
-(* step in it.                                                             *)
+(* step in it.  GateSpec, at the end, checks the merge gate.              *)
 (*                                                                         *)
 (* Promise: every assigned task ends closed or in a captain hail, no task  *)
 (* stays silent past its window, review converges, and firstmate stays off *)
@@ -18,7 +18,7 @@
 (* Time is abstract: a window is one Tick, so the model proves ordering    *)
 (* (a ping comes), not latency (when it comes).                            *)
 (***************************************************************************)
-EXTENDS Naturals
+EXTENDS Naturals, Sequences, TLC
 
 CONSTANTS
     Tasks,      \* assigned tasks: each was spawned or refused for capacity
@@ -27,9 +27,11 @@ CONSTANTS
     RoundCap,   \* rejected grading rounds before the captain decides
     Variant     \* "target", or the past mistake a variants/*.cfg models
 
-VARIABLE task   \* task[t]: the records for t, the clock row, and one ghost
+VARIABLES
+    task,       \* task[t]: the records for t, the clock row, and one ghost
+    pr          \* GateSpec: pr[t], what t's merge reads; Spec keeps it fixed
 
-vars == <<task>>
+vars == <<task, pr>>
 
 Verdicts == {"accept", "reject", "blocked-firstmate", "blocked-captain"}
 Outcomes == {"drop", "amend", "retry", "resume"}
@@ -65,7 +67,36 @@ Row(m) ==
 ClosedRow ==
     [Row(FALSE) EXCEPT !.closed = TRUE, !.row = "closed", !.entries = 0]
 
-Init == task \in [Tasks -> {Row(TRUE), Row(FALSE)}]
+\* GateSpec's records, defined here because Spec keeps them at their start.
+NoCall == [on |-> FALSE, head |-> TRUE, tip |-> TRUE]
+NoDeny == [rule |-> "none", again |-> FALSE]
+
+(* One pull request, as the merge gate and the forge see it.  Each fact is *)
+(* kept relative to the live head and the live base tip, so heads and tips *)
+(* need no numbers and no bound.                                           *)
+PRRow ==
+    [ci       |-> "none",   \* the required checks' green run on this head,
+                            \* built on "tip" (the live base tip), "old" (an
+                            \* older tip) or "train" (a stacked branch);
+                            \* "none" while pending or red
+     verdict  |-> "none",   \* the verdict file: "none", "accept", or an
+                            \* accept that is "unpinned" (graded against
+                            \* another contract) or "same-family" (graded by
+                            \* the builder's model family); a reject is a
+                            \* grader that never accepts, so it is "none"
+     vhead    |-> FALSE,    \* the verdict names this head
+     hold     |-> FALSE,    \* an open captain hold
+     call     |-> NoCall,   \* on: the gate passed and its forge call is out;
+                            \* head, tip: still the ones the gate read
+     denied   |-> NoDeny,   \* the last refusal's rule while its head and
+                            \* tip are live; again: a ghost, it repeated the
+                            \* refusal before it
+     merged   |-> FALSE,    \* the forge shows the pull request merged
+     reported |-> FALSE]    \* firstmate recorded the merge
+
+GateStart == pr = [t \in Tasks |-> PRRow]
+
+Init == task \in [Tasks -> {Row(TRUE), Row(FALSE)}] /\ GateStart
 
 ---------------------------------------------------------------------------
 (* The phase: fm-crew-state.sh's table, first match wins.  A dead endpoint *)
@@ -108,7 +139,7 @@ ClockWindowFinite(r) ==
     /\ r.row # "closed"
     /\ ~(Variant = "pause-outranks-death" /\ r.row = "waiting-external")
 
-Set(t, r) == task' = [task EXCEPT ![t] = r]
+Set(t, r) == task' = [task EXCEPT ![t] = r] /\ UNCHANGED pr
 
 ---------------------------------------------------------------------------
 (* Time, weakly fair: a window passes for an open task.                    *)
@@ -293,6 +324,7 @@ Drain ==
     /\ task' = [t \in Tasks |->
                   IF task[t].hold = "captain"
                   THEN [task[t] EXCEPT !.shown = TRUE] ELSE task[t]]
+    /\ UNCHANGED pr
 
 ---------------------------------------------------------------------------
 
@@ -363,4 +395,187 @@ TypeOK ==
         /\ r.row \in Phases
         /\ r.misses \in 0..K
         /\ r.entries \in 0..(C + 1)
+
+---------------------------------------------------------------------------
+(***************************************************************************)
+(* The merge gate.  GateSpec is a second spec over pr, and keeps task     *)
+(* fixed.  The base branch serves every task, so it checks two: one task's *)
+(* merge moves the tip the other lands on.                                 *)
+(*                                                                         *)
+(* Promise: a pull request merges only on an accept verdict pinned to the  *)
+(* contract, from a grader of another model family, naming the head that   *)
+(* lands, with the required checks green on that head and run on the tree  *)
+(* that lands, and with no open captain hold; a merge is reported only     *)
+(* once the forge shows it; and a refusal is not asked again until its     *)
+(* head, its base tip or its rule changes.                                 *)
+(* Harm when broken: untested or unreviewed code lands on the base branch, *)
+(* the captain hears of a merge that never happened, or one refusal        *)
+(* repeats every minute for an hour.                                       *)
+(*                                                                         *)
+(* Every actor here is unfair, and every property is safety.               *)
+(***************************************************************************)
+
+SetPR(t, r) == pr' = [pr EXCEPT ![t] = r] /\ UNCHANGED task
+
+\* The live tip moved: what was built on it is now built on an older tip.
+Moved(r) ==
+    IF r.merged THEN r
+    ELSE [r EXCEPT !.ci = IF @ = "tip" THEN "old" ELSE @,
+                   !.call = IF @.on THEN [@ EXCEPT !.tip = FALSE] ELSE @,
+                   !.denied = NoDeny]
+
+\* Another merge or a direct push moves the base branch.
+BaseAdvance == pr' = [t \in Tasks |-> Moved(pr[t])] /\ UNCHANGED task
+
+\* The worker pushes a new head, with no checks and no verdict yet.
+Push(t) ==
+    LET r == pr[t] IN
+    /\ ~r.merged
+    /\ SetPR(t, [r EXCEPT !.ci = "none", !.vhead = FALSE,
+                          !.call = IF @.on THEN [@ EXCEPT !.head = FALSE]
+                                   ELSE @,
+                          !.denied = NoDeny])
+
+\* The required checks finish green on the head merged into the live tip,
+\* or, for a stacked pull request, into its train branch.  A run's result
+\* never changes; a red run leaves "none".
+CIReport(t, b) ==
+    LET r == pr[t] IN
+    /\ ~r.merged /\ r.ci = "none"
+    /\ SetPR(t, [r EXCEPT !.ci = b])
+
+\* fm-grade.sh writes the head's one verdict; the writer may have graded
+\* against another contract or with the builder's family, so the gate checks.
+GradeHead(t, v) ==
+    LET r == pr[t] IN
+    /\ ~r.merged /\ ~r.vhead
+    /\ SetPR(t, [r EXCEPT !.verdict = v, !.vhead = TRUE])
+
+\* fm-captain-hold.sh files or clears a hold.  Hold records wait on the lock
+\* the gate holds from its read through the forge call; away-toctou takes no
+\* such lock, and auto-armed drops it when the forge only arms the merge.
+Locked(r) == r.call.on /\ Variant \notin {"away-toctou", "auto-armed"}
+
+Hold(t, h) ==
+    LET r == pr[t] IN
+    /\ ~r.merged /\ ~Locked(r) /\ r.hold # h
+    /\ SetPR(t, [r EXCEPT !.hold = h])
+
+Accepted(r) == r.verdict \in {"accept", "unpinned", "same-family"}
+Pinned(r) == r.verdict # "unpinned"
+OtherFamily(r) == r.verdict # "same-family"
+
+\* The checks ran on exactly the tree that lands: the live head merged into
+\* the live tip.
+TestedTree(r) == r.ci = "tip"
+
+\* The gate's rules, in the order it reports the first that fails.
+GateRules == <<"hold", "accept", "contract", "family", "head", "ci-green",
+               "landing-tree">>
+
+\* no-base-tip takes any run on the base branch, whichever tip it was;
+\* train-tree takes a stacked head's train run, because the head contains
+\* the tip; verdict-other-head reads the recorded head's verdict.
+Fails(r, rule) ==
+    CASE rule = "hold" -> r.hold
+      [] rule = "accept" -> ~Accepted(r)
+      [] rule = "contract" -> ~Pinned(r)
+      [] rule = "family" -> ~OtherFamily(r)
+      [] rule = "head" -> ~r.vhead /\ Variant # "verdict-other-head"
+      [] rule = "ci-green" -> r.ci = "none"
+      [] rule = "landing-tree" ->
+           CASE Variant = "no-base-tip" -> r.ci = "train"
+             [] Variant = "train-tree" -> r.ci = "old"
+             [] OTHER -> ~TestedTree(r)
+      [] OTHER -> FALSE
+
+RECURSIVE FirstFailing(_, _)
+FirstFailing(r, rules) ==
+    IF rules = <<>> THEN "none"
+    ELSE IF Fails(r, Head(rules)) THEN Head(rules)
+    ELSE FirstFailing(r, Tail(rules))
+
+\* The caller asks again only when the last refusal's head or tip moved or
+\* its rule no longer fails.  timer-retry asks on a timer regardless.
+Asks(r) == Variant = "timer-retry" \/ ~Fails(r, r.denied.rule)
+
+\* The gate reads every fact live and, when none fails, makes the forge
+\* call; unproved-outcome records the merge when the call returns success.
+\* A refusal writes one deny row keyed on head, tip and rule.
+MergeGate(t) ==
+    LET r == pr[t]
+        rule == FirstFailing(r, GateRules)
+    IN /\ ~r.merged /\ ~r.call.on /\ Asks(r)
+       /\ SetPR(t, IF rule = "none"
+                   THEN [r EXCEPT !.call = [on |-> TRUE, head |-> TRUE,
+                                            tip |-> TRUE],
+                                  !.denied = NoDeny,
+                                  !.reported = Variant = "unproved-outcome"]
+                   ELSE [r EXCEPT !.denied =
+                           [rule |-> rule, again |-> r.denied.rule = rule]])
+
+\* The final read and the forge's merge.  The forge lands only the head the
+\* gate read (--match-head-commit), and the gate re-reads the tip just
+\* before the call; a moved head or tip refuses the call, and the gate runs
+\* again.  verdict-other-head pins no head; no-final-reread and auto-armed
+\* do not re-read the tip.  A merge makes a new tip and is reported once
+\* the forge shows it; the merged row keeps no other fact.
+Merged == [PRRow EXCEPT !.merged = TRUE, !.reported = TRUE]
+
+ForgeApply(t) ==
+    LET r == pr[t]
+        headLive == r.call.head \/ Variant = "verdict-other-head"
+        tipLive == r.call.tip \/ Variant \in {"no-final-reread", "auto-armed"}
+    IN /\ ~r.merged /\ r.call.on
+       /\ IF headLive /\ tipLive
+          THEN /\ pr' = [u \in Tasks |-> IF u = t THEN Merged ELSE Moved(pr[u])]
+               /\ UNCHANGED task
+          ELSE SetPR(t, [r EXCEPT !.call = NoCall])
+
+GateNext ==
+    \/ BaseAdvance
+    \/ \E t \in Tasks :
+        \/ Push(t)
+        \/ \E b \in {"tip", "train"} : CIReport(t, b)
+        \/ \E v \in {"accept", "unpinned", "same-family"} : GradeHead(t, v)
+        \/ \E h \in BOOLEAN : Hold(t, h)
+        \/ MergeGate(t) \/ ForgeApply(t)
+
+\* The two tasks are interchangeable, so TLC checks one of each mirror pair.
+TaskSymmetry == Permutations(Tasks)
+
+\* The gate never reads task, so it holds an empty placeholder.
+GateSpec == GateStart /\ task = <<>> /\ [][GateNext]_vars
+
+---------------------------------------------------------------------------
+(* The merge gate's properties.                                            *)
+
+\* What must hold of the head and tree the forge lands, read in the state
+\* just before it lands them.
+SafeToLand(r) ==
+    /\ Accepted(r) /\ Pinned(r) /\ OtherFamily(r)
+    /\ r.vhead
+    /\ r.ci # "none"
+    /\ TestedTree(r)
+    /\ ~r.hold
+
+\* Safety: every merge lands a head and tree that are safe to land.
+MergeSafe ==
+    [][\A t \in Tasks : ~pr[t].merged /\ pr'[t].merged => SafeToLand(pr[t])]_vars
+
+\* Safety: firstmate reports a merge only once the forge shows it.
+ReportedImpliesMerged == \A t \in Tasks : pr[t].reported => pr[t].merged
+
+\* Safety: no refusal repeats the one before it on the same head, tip and
+\* rule.
+NoRepeatDeny == \A t \in Tasks : ~pr[t].denied.again
+
+GateTypeOK ==
+    \A t \in Tasks :
+        LET r == pr[t] IN
+        /\ r.ci \in {"none", "tip", "old", "train"}
+        /\ r.verdict \in {"none", "accept", "unpinned", "same-family"}
+        /\ r.denied.rule \in {"none"} \cup {GateRules[i] : i \in 1..Len(GateRules)}
+        /\ {r.vhead, r.hold, r.call.on, r.call.head, r.call.tip, r.denied.again,
+            r.merged, r.reported} \subseteq BOOLEAN
 =============================================================================

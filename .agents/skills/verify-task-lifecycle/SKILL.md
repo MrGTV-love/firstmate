@@ -1,6 +1,6 @@
 ---
 name: verify-task-lifecycle
-description: Model-check the target task lifecycle with TLA+. Load before changing how a task's phase is derived (bin/fm-crew-state.sh), how the open-loops clock pings or hails the captain (bin/fm_open_loops.py), how a captain answer resets a task (bin/fm-captain-hold.sh), or how a grading verdict moves a task, and when an assigned task went silent or never reached the captain.
+description: Model-check the target task lifecycle and merge gate with TLA+. Load before changing how a task's phase is derived (bin/fm-crew-state.sh), how the open-loops clock pings or hails the captain (bin/fm_open_loops.py), how a captain answer resets a task (bin/fm-captain-hold.sh), how a grading verdict moves a task, or what bin/fm-pr-merge.sh or bin/fm-merge-local.sh check before a merge, and when an assigned task went silent, never reached the captain, or merged on evidence that did not cover what landed.
 user-invocable: false
 disable-model-invocation: false
 metadata:
@@ -9,10 +9,11 @@ metadata:
 
 # Verify the task lifecycle
 
-This skill checks the target design of the task lifecycle with the TLC model checker.
-The design has one phase derived from records the code already keeps, one clock in the task's open-loops row that pings every missed window and hails the captain when a bounded counter runs out, and one grader loop with no firstmate step in it.
+This skill checks the target design of the task lifecycle and of the merge gate with the TLC model checker.
+The lifecycle (`Spec`, `TaskLifecycle.cfg`) has one phase derived from records the code already keeps, one clock in the task's open-loops row that pings every missed window and hails the captain when a bounded counter runs out, and one grader loop with no firstmate step in it.
+The merge gate (`GateSpec`, `MergeGate.cfg`) checks every fact a merge needs on the live head and base tip, re-reads both just before the forge call, and reports a merge only once the forge shows it.
 It is the design, not the code: every action in the coverage table is target, not yet in code.
-The same check fails on six variants, each a real past mistake, so a pass means the design rules each of them out.
+The same check fails on fourteen variants, each a real past mistake, so a pass means the design rules each of them out.
 
 Each property holds over every interleaving within the bounds below.
 
@@ -24,6 +25,15 @@ Each property holds over every interleaving within the bounds below.
   Harm when broken: a review loops or stalls.
 - **`FirstmateOffReviewPath` (safety):** grading can always move on without a firstmate step, and no firstmate step moves a task out of grading or fixing.
   Harm when broken: review waits on firstmate.
+
+The merge gate's properties are all safety:
+
+- **`MergeSafe`:** every merge lands with an accept verdict pinned to the contract, from a grader of another model family, naming the head that lands, with the required checks green on that head and run on the tree that lands, and with no open captain hold.
+  Harm when broken: untested or unreviewed code lands on the base branch.
+- **`ReportedImpliesMerged`:** firstmate records a merge only once the forge shows it merged.
+  Harm when broken: the captain hears of a merge that never happened, and the task closes on it.
+- **`NoRepeatDeny`:** no refusal repeats the one before it on the same head, base tip and rule.
+  Harm when broken: one refusal repeats every minute for an hour, and the deny log drowns the real ones.
 
 ## The design it checks
 
@@ -43,6 +53,16 @@ Each property holds over every interleaving within the bounds below.
   The reject that reaches `RoundCap` hails the captain instead.
   The grader does not grade while the round-cap hold is open.
 
+## The merge gate it checks
+
+- Every fact is read live and kept relative to the live head and the live base tip: a push leaves the new head with no checks and no verdict, and a base advance turns a run on the old tip into a run on an older tip.
+- The gate refuses on the first failing rule, in order: an open hold, no accept verdict, a verdict pinned to another contract, a verdict from the builder's family, a verdict naming another head, no green run of the required checks, and a run on another tree than the one that lands (the live head merged into the live tip).
+- A refusal is keyed on head, base tip and rule, and the caller asks again only when the head or tip moved or the refused rule no longer fails.
+- On a pass the gate holds a lock from its read through the forge call, and hold records wait on it.
+  Just before the call it re-reads the base tip, and the call pins the head (`--match-head-commit`), so a moved head or tip refuses the call and the gate runs again.
+  The merge is synchronous, never an armed auto-merge.
+- A merge makes a new base tip for every other task, and firstmate reports it only from the forge's merged state.
+
 ## What the model covers
 
 | Model action | Target code | Status |
@@ -53,9 +73,14 @@ Each property holds over every interleaving within the bounds below.
 | `Report`, `Pause`, `Finish`, `Die` | worker status lines and endpoint death, read by the clock as evidence only | target, not yet in code |
 | `Spawn`, `Relaunch`, `ObtainEvidence` | firstmate's decisions: `bin/fm-spawn.sh` after a capacity refusal, `bin/fm-control.sh <id> relaunch`, and obtaining the evidence a blocked verdict names | target, not yet in code |
 | `Grade` | `bin/fm-grade.sh` writing `state/<id>.verdict.json` and sending a reject's report | target, not yet in code |
-| `Merge` | the merge observation that closes a ship | target, not yet in code |
+| `Merge` | the merge observation that closes a ship: `GateSpec`'s `ForgeApply` is the merge it observes | target, not yet in code |
 | `Answer` | `bin/fm-captain-hold.sh` recording an answer's outcome: drop, amend, retry or resume | target, not yet in code |
 | `Drain` | `bin/fm-wake-drain.sh` presenting an open captain hold | target, not yet in code |
+| `MergeGate`, with `FirstFailing` and `Asks` | one merge gate for `bin/fm-pr-merge.sh` and `bin/fm-merge-local.sh`, its deny rows keyed on head, base tip and rule, and a caller that retries by key | target, not yet in code |
+| `ForgeApply` | the final re-read of head and base tip, the synchronous `gh pr merge --match-head-commit`, and the read-back of the forge's merged state | target, not yet in code |
+| `GradeHead` | `bin/fm-grade.sh` writing one verdict per head, with its contract pin and grader family | target, not yet in code |
+| `CIReport` | the required checks finishing green, on the head merged into the base tip or into a train branch | target, not yet in code |
+| `Push`, `BaseAdvance`, `Hold` | a new head, a new base tip from any merge or push, and `bin/fm-captain-hold.sh` filing or clearing a hold under the merge lock | target, not yet in code |
 
 There is no sync commit yet.
 When a change implements an action, replace that row's status with the code lines and the commit they were last confirmed at.
@@ -72,13 +97,26 @@ Each variant sets `Variant` to one mistake, and `check.sh --all` confirms that e
 | `variants/hail-once.cfg` | The clock hails only when entries equals `C`, and an answer keeps entries. | `TerminalOrHail` |
 | `variants/status-resets-due.cfg` | Any worker status line re-arms due, so chatter keeps a looping worker looking alive. | `TerminalOrHail`, `ReviewConverges` |
 | `variants/firstmate-relay.cfg` | A reject reaches the worker only through a firstmate relay, as a post-PR review FAIL does today. | `FirstmateOffReviewPath` |
+| `variants/no-base-tip.cfg` | The gate takes green checks at the head whichever base tip they ran on, as before `28bb500b2` (#295). | `MergeSafe` |
+| `variants/no-final-reread.cfg` | The gate does not re-read the base tip just before the forge call, the final read #295 added. | `MergeSafe` |
+| `variants/train-tree.cfg` | The gate takes a stacked head's checks as tested because the head contains the tip, though they ran on its train branch, as before `6d8b823a3`. | `MergeSafe` |
+| `variants/auto-armed.cfg` | The forge call arms auto-merge, which `6f3f86290` refuses: the gate drops its lock and the forge lands later with no final read. | `MergeSafe` |
+| `variants/verdict-other-head.cfg` | The merge reads the recorded head's verdict and pins no head, as before `31f062d43` bound merges to the live head. | `MergeSafe` |
+| `variants/away-toctou.cfg` | The gate reads merge authority without the lock hold records wait on, as before `76d44055d`. | `MergeSafe` |
+| `variants/unproved-outcome.cfg` | Firstmate records the merge when the forge call returns success, as before `7ee0c192e` read back the real outcome. | `ReportedImpliesMerged` |
+| `variants/timer-retry.cfg` | The caller asks the gate again on a timer, so past tasks were refused for the same head, base tip and rule once a minute for most of an hour. | `NoRepeatDeny` |
 
 The `dead-endpoint.cfg` path for `EveryOverdueIsPinged` ends in its mistake: the worker pauses, its endpoint dies, and time passes with no ping.
 A variant that strands a task in a phase also breaks `ReviewConverges` when that phase is `grading`, because a stalled grader's phase ends only through the clock.
 The pause-before-death order alone only delays the ping, because the MaxWait cap still fires; it costs the ping only with an uncapped until.
 A worker that dies after its `done:` derives to its review phase rather than `waiting-firstmate`, so a dead worker in `fixing` is pinged on the fixing budget.
+The `no-base-tip.cfg` path reads: CI is green at the head on the live tip, the base advances, the head is graded accept, and the gate passes and the forge merges a landing tree no check ran.
+Read a gate path's verdict in the state before `ForgeApply`: the merged row keeps no other fact.
+`no-final-reread.cfg` and `auto-armed.cfg` share their shortest path, a base advance between the gate and the forge; `auto-armed.cfg` also lets a hold land in that gap.
 
 ## Scope and bounds
+
+The lifecycle:
 
 - Bounds: one task, `K=2`, `C=6` and `RoundCap=2`, which is 48,021 distinct states.
 - One task, not two: no action reads or writes another task's row except `Drain`, which presents every open hold at once, so each property holds for any number of tasks exactly when it holds for one.
@@ -91,27 +129,42 @@ A worker that dies after its `done:` derives to its review phase rather than `wa
 - `Hailed` means a filed captain hold that Main's drain presented, so `TerminalOrHail` rests on Main's drain being weakly fair, as today's design does.
 - A live worker's declared pause is announced, not silent, so `EveryOverdueIsPinged` never counts it overdue; the MaxWait ping that ends such a pause is checked through `TerminalOrHail`.
 - Left out, because the model would treat each exactly like something it has: a `blocked:`, `needs-decision:` or `failed:` status (a `waiting-firstmate` source that only firstmate clears, like a dead endpoint), a pause whose until falls inside MaxWait (one more finite window), dated and `blocked-by` holds (the same `waiting-external` row), the fleet-ledger rows, and the budget numbers.
-- A pass covers this model at these bounds, not the shell scripts.
+
+The merge gate:
+
+- Bounds: two tasks, with any number of pushes and base advances, which is 43,660 distinct states once `MergeGate.cfg` folds each mirror pair of tasks into one (`SYMMETRY`, sound because every gate property is safety; without it, 87,025).
+  Every fact is relative to the live head and tip, so neither needs a number or a bound.
+- Two specs, one module: `GateSpec` keeps `task` fixed and `Spec` keeps `pr` fixed, so neither spec grows the other's state space.
+  The gate's environment over-approximates the lifecycle: holds are filed and cleared, verdicts written and heads pushed at any time, so the gate's safety properties hold for every order the lifecycle allows.
+- Every actor is unfair; the gate's properties are safety, so none needs fairness.
+- Assumed, not checked: the final re-read and the forge's merge are one step.
+  The window between them is the residual `28bb500b2` records; `--match-head-commit` closes it for the head, not the base tip.
+- Assumed: a head's check run and its verdict never change once written, and an amended contract arrives only through a captain answer, which needs an open hold the merge lock excludes.
+- Left out: a red run (the same as a pending one to the gate), a reject verdict (a grader that never accepts), local-only fast-forward landing, and waivers.
+
+A pass covers this model at these bounds, not the shell scripts.
 
 ## Run it
 
 ```sh
-.agents/skills/verify-task-lifecycle/check.sh                             # the target design
+.agents/skills/verify-task-lifecycle/check.sh                             # the target lifecycle
+.agents/skills/verify-task-lifecycle/check.sh MergeGate.cfg               # the target merge gate
 .agents/skills/verify-task-lifecycle/check.sh variants/dead-endpoint.cfg  # one past mistake
-.agents/skills/verify-task-lifecycle/check.sh --all                       # the target and every variant
+.agents/skills/verify-task-lifecycle/check.sh --all                       # both targets and every variant
 ```
 
 A config path is relative to this folder.
 Exit 0 means every property holds.
 On a violation, `check.sh` reruns TLC once per property, because TLC names a violated invariant but not a violated temporal property; it prints each violated property with TLC's path to it and exits 12 for safety or 13 for liveness.
-`--all` exits 0 only when the target passes and every variant violates exactly its `Violates:` properties.
+`--all` exits 0 only when both targets pass and every variant violates exactly its `Violates:` properties.
 On 2026-12-04, with TLC 2.19 and OpenJDK 27, the target run took about 6 seconds; on 2026-12-05, with single-worker reruns, `--all` took about two minutes.
+On 2026-12-05 the merge-gate target took about 8 seconds of wall time with about 4.5 seconds of CPU on a host at load average 145.
 A safety violation's path is the shortest one; a liveness violation's path is a lasso whose prefix may wander and differ between runs, so read the cycle at its end.
 It needs a Java runtime (`brew install openjdk`) and TLC 2.19 from the TLA+ Toolbox (`brew install --cask tla+-toolbox`); `FM_TLA_JAVA` and `FM_TLA2TOOLS_JAR` override the paths.
 
 ## Using it on a change
 
-1. If your diff changes the phase derivation, the clock's refresh, ping or hail, how a captain answer resets a task, or how a verdict moves a task, this skill applies.
+1. If your diff changes the phase derivation, the clock's refresh, ping or hail, how a captain answer resets a task, how a verdict moves a task, or what a merge checks, re-reads or reports, this skill applies.
 2. Mirror the change in the matching action of `TaskLifecycle.tla`.
 3. Run `check.sh --all`: the target passes and every variant fails as recorded, so any difference is new.
 4. Tell a real bug from a modelling error by replaying the counterexample against the code, step by step.
