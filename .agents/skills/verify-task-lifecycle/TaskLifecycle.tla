@@ -26,18 +26,17 @@ CONSTANTS
     K,          \* missed windows in one phase before the clock hails
     C,          \* phase entries before the clock hails
     RoundCap,   \* rejected grading rounds before the captain decides
-    MaxChannelFails,   \* channel deliveries that fail
+    MaxChannelFails,   \* failed deliveries of one open captain hold
     Variant     \* "target", or the past mistake a variants/*.cfg models
 
 VARIABLES
     task,       \* task[t]: the records for t, the clock row, and two ghosts
     lock,       \* the keeper's lock: "free", or "dead" when a tick died in it
-    host,       \* the process a variant runs the clock in: "up", "down" or
+    host        \* the process a variant runs the clock in: "up", "down" or
                 \* "recovering"; the target's OS scheduler needs none
-    fails       \* channel deliveries that failed
 
-supervisor == <<lock, host, fails>>
-vars == <<task, lock, host, fails>>
+supervisor == <<lock, host>>
+vars == <<task, lock, host>>
 
 Verdicts == {"accept", "reject", "blocked-firstmate", "blocked-captain"}
 Outcomes == {"drop", "amend", "retry", "resume"}
@@ -69,6 +68,7 @@ Row(m) ==
      misses   |-> 0,
      entries  |-> 1,
      claimed  |-> FALSE,    \* notified: this window's hail was attempted
+     failures |-> 0,        \* failed deliveries while this hold is open
      \* Ghost: a whole window of the phase the task is really in passed
      \* with no status line, no action on the task, and no ping.
      quiet    |-> FALSE,
@@ -84,7 +84,6 @@ Init ==
     /\ task \in [Tasks -> {Row(TRUE), Row(FALSE)}]
     /\ lock = "free"
     /\ host = "up"
-    /\ fails = 0
 
 ---------------------------------------------------------------------------
 (* The phase: fm-crew-state.sh's table, first match wins.  A dead endpoint *)
@@ -199,9 +198,16 @@ NotifyDue(r) ==
     /\ r.hold = "captain" /\ ~r.claimed
 
 Notified(r, c) ==
-    IF ~NotifyDue(r) \/ c = "refused" THEN r
-    ELSE [r EXCEPT !.claimed = c = "ok" \/ Variant # "notify-redelivery",
-                   !.sent = Min(@ + 1, 2)]
+    CASE ~NotifyDue(r) -> r
+      [] c = "refused" -> [r EXCEPT !.failures = @ + 1]
+      [] OTHER ->
+           [r EXCEPT !.claimed = c = "ok" \/ Variant # "notify-redelivery",
+                     !.sent = Min(@ + 1, 2),
+                     !.failures = IF c = "landed" THEN @ + 1 ELSE @]
+
+\* A channel fails a delivery at most MaxChannelFails times while its hold
+\* is open; the count resets when the hold clears.
+CanFail(r) == NotifyDue(r) /\ r.failures < MaxChannelFails
 
 ---------------------------------------------------------------------------
 (* The keeper, weakly fair: one OS-scheduled tick refreshes every task's   *)
@@ -216,15 +222,14 @@ KeeperAlive == Variant = "keeper-in-session-group" => host = "up"
 ClockAlive ==
     Variant \in {"clock-in-watcher", "ack-generation-livelock"} => host = "up"
 
+\* Each delivery gets its own answer from the channel.
 KeeperRun ==
     /\ LockUsable /\ KeeperAlive
-    /\ \E c \in Channel :
-         LET swept == [t \in Tasks |->
-                         IF ClockAlive THEN Swept(task[t]) ELSE task[t]]
-             failed == c # "ok" /\ \E t \in Tasks : NotifyDue(swept[t])
-         IN /\ failed => fails < MaxChannelFails
-            /\ task' = [t \in Tasks |-> Notified(swept[t], c)]
-            /\ fails' = IF failed THEN fails + 1 ELSE fails
+    /\ LET swept == [t \in Tasks |->
+                       IF ClockAlive THEN Swept(task[t]) ELSE task[t]]
+       IN \E c \in [Tasks -> Channel] :
+            /\ \A t \in Tasks : c[t] # "ok" => CanFail(swept[t])
+            /\ task' = [t \in Tasks |-> Notified(swept[t], c[t])]
     /\ lock' = "free"
     \* ack-generation-livelock: the watcher restarts itself into recovery.
     /\ host' = IF Variant = "ack-generation-livelock" /\ host = "down"
@@ -238,7 +243,7 @@ KeeperCrash ==
     /\ Variant = "keeper-stuck-holder"
     /\ lock = "free"
     /\ lock' = "dead"
-    /\ UNCHANGED <<task, host, fails>>
+    /\ UNCHANGED <<task, host>>
 
 \* A variant's clock host dies: the watcher exits, or the harness tears down
 \* the session's process group.
@@ -247,7 +252,7 @@ HostDie ==
                     "ack-generation-livelock"}
     /\ host = "up"
     /\ host' = "down"
-    /\ UNCHANGED <<task, lock, fails>>
+    /\ UNCHANGED <<task, lock>>
 
 \* Main re-arms the watcher or starts the next session: no fairness.
 \* ack-generation-livelock has no such step: Main's acknowledgement would
@@ -256,7 +261,7 @@ HostRestart ==
     /\ Variant \in {"clock-in-watcher", "keeper-in-session-group"}
     /\ host = "down"
     /\ host' = "up"
-    /\ UNCHANGED <<task, lock, fails>>
+    /\ UNCHANGED <<task, lock>>
 
 ---------------------------------------------------------------------------
 (* The worker: no fairness, may stall or die forever.                      *)
@@ -378,6 +383,7 @@ Answer(t, o) ==
        /\ Set(t, IF o = "drop" THEN ClosedRow
                  ELSE [r EXCEPT !.hold = "none", !.shown = FALSE,
                                 !.claimed = FALSE, !.sent = 0,
+                                !.failures = 0,
                                 !.quiet = FALSE, !.misses = 0,
                                 !.elapsed = FALSE,
                                 !.entries = IF keep THEN @ ELSE 0,
@@ -465,7 +471,6 @@ NotifyOncePerWindow == \A t \in Tasks : task[t].sent <= 1
 TypeOK ==
     /\ lock \in {"free", "dead"}
     /\ host \in {"up", "down", "recovering"}
-    /\ fails \in 0..MaxChannelFails
     /\ \A t \in Tasks :
         LET r == task[t] IN
         /\ r.verdict \in {"none"} \cup Verdicts
@@ -476,5 +481,6 @@ TypeOK ==
         /\ r.misses \in 0..K
         /\ r.entries \in 0..(C + 1)
         /\ r.claimed \in BOOLEAN
+        /\ r.failures \in 0..MaxChannelFails
         /\ r.sent \in 0..2
 =============================================================================

@@ -47,7 +47,7 @@ Each property holds over every interleaving within the bounds below.
   The grader does not grade while the round-cap hold is open.
 - One OS-scheduled keeper tick per home refreshes every task's row and then delivers every open captain hold to the configured channels, under one lock.
   A tick that dies leaves its lock to the next tick, which reclaims a dead owner's lock.
-  Each hail window gets one delivery: the tick writes the row's `notified` receipt before the channel call and releases it only when the channel refuses, so a delivery that may have landed is never sent again in its window.
+  Each hail window gets at most one delivery: the tick writes the row's `notified` receipt before the channel call and releases it only when the channel refuses, so a delivery that may have landed is never sent again in its window, and a refused one is retried on the next tick.
   A `waiting-captain` re-ping opens a fresh window.
 - Main's drain may present a hold sooner, but nothing waits on it.
 
@@ -102,10 +102,10 @@ A worker that dies after its `done:` derives to its review phase rather than `wa
 
 ## Scope and bounds
 
-- Bounds: one task, `K=2`, `C=6`, `RoundCap=2` and `MaxChannelFails=1`, which is 121,434 distinct states.
+- Bounds: one task, `K=2`, `C=6`, `RoundCap=2` and `MaxChannelFails=1`, which is 90,213 distinct states.
 - One task, not two, although the keeper and the channel serve every task: each step that touches more than one task treats every task alike.
   One keeper tick refreshes and delivers every row, so a tick with nothing to do for a task is a stutter step for it, and a dead lock or a dead host stops every task at once.
-  A channel failure spent on another task only leaves this task fewer, so the one-task bound covers it.
+  Each delivery gets its own answer from the channel, and each task's failures are bounded while its own hold is open, so another task's deliveries change nothing for this one.
   `Drain` presents every open hold at once.
   So a two-task behavior seen from one task is a one-task behavior with the same weak fairness, and every property is per task.
   Add a second task when a step treats tasks differently, such as a tick that delivers only some holds or a channel that rate-limits.
@@ -117,7 +117,8 @@ A worker that dies after its `done:` derives to its review phase rather than `wa
   A variant's watcher or session may die and wait forever for Main to start it again.
 - `Hailed` means a filed captain hold whose current window had a delivery that reached the captain, or that Main presented.
   A delivery that landed without a confirmation reached the captain, which is why the target never sends it again in its window.
-- Channel failures are finite (`MaxChannelFails`); a channel that fails forever is out of scope, and the plan relies on session start warning when no channel is configured.
+- Channel failures are finite: at most `MaxChannelFails` refused or unconfirmed deliveries while one hold is open, counted again from zero once the hold clears.
+  A channel that fails forever is out of scope, and the plan relies on session start warning when no channel is configured.
 - A keeper tick that dies before writing changes nothing, and the next tick reclaims its lock, so in the target `KeeperCrash` is a stutter step; only `keeper-stuck-holder` keeps the dead lock.
 - A live worker's declared pause is announced, not silent, so `EveryOverdueIsPinged` never counts it overdue; the MaxWait ping that ends such a pause is checked through `TerminalOrHail`.
 - Left out, because the model would treat each exactly like something it has: a `blocked:`, `needs-decision:` or `failed:` status (a `waiting-firstmate` source that only firstmate clears, like a dead endpoint), a pause whose until falls inside MaxWait (one more finite window), dated and `blocked-by` holds (the same `waiting-external` row), the fleet-ledger rows, and the budget numbers.
@@ -135,7 +136,9 @@ A config path is relative to this folder.
 Exit 0 means every property holds.
 On a violation, `check.sh` reruns TLC once per property, because TLC names a violated invariant but not a violated temporal property; it prints each violated property with TLC's path to it and exits 12 for safety or 13 for liveness.
 `--all` exits 0 only when the target passes and every variant violates exactly its `Violates:` properties.
-On 2026-12-04, with TLC 2.19 and OpenJDK 27, the target run took about 6 seconds; on 2026-12-05, with single-worker reruns, `--all` took about two minutes.
+On 2026-12-05, with TLC 2.19 and OpenJDK 21 in a loaded 12-core Linux VM (load 17-21), the target run took a median 34 seconds against 12 seconds for the six-variant model before it, run alternately on the same machine; `--all` took about 21 minutes at a higher load.
+Generating states takes nearly all of it; the liveness checks take a few seconds.
+A two-task run checking only the invariants had found 1.45 million distinct states after 60 seconds, with 957,660 still queued.
 A safety violation's path is the shortest one; a liveness violation's path is a lasso whose prefix may wander and differ between runs, so read the cycle at its end.
 It needs a Java runtime (`brew install openjdk`) and TLC 2.19 from the TLA+ Toolbox (`brew install --cask tla+-toolbox`); `FM_TLA_JAVA` and `FM_TLA2TOOLS_JAR` override the paths.
 
