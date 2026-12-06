@@ -1783,6 +1783,7 @@ EOF
           echo "project=$dir/proj"
           echo "harness=claude"
           echo "kind=scout"
+          [ "$variant" != moved-contract ] || echo "contract=$home/data/$id/contract.md@0123"
           echo "tasktmp=/tmp/fm-$id"
           echo "model=default"
           echo "effort=default"

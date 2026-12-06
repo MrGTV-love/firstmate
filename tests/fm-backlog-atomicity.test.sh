@@ -1805,8 +1805,7 @@ test_trailing_newline_data_path_fails_closed() {
   home=$(home_of "$case_dir")
   data="$home/data"$'\n'
   mv "$home/data" "$data"
-  mkdir -p "$home/data/$id"
-  cp "$data/$id/brief.md" "$home/data/$id/brief.md"
+  mkdir -p "$home/data/$id" && cp "$data/$id/brief.md" "$data/$id/contract.md" "$home/data/$id/"
   ln -s "$data" "$case_dir/data-alias"
   backlog_alias="$case_dir/data-alias/backlog.md"
   tasks-axi add "$id" "item for $id" --kind ship --file "$backlog_alias" >/dev/null

@@ -102,5 +102,48 @@ test_pinned_relaunch_keeps_the_contract_intent() {
   pass "fm-spawn: relaunching a ship whose record pins a contract keeps passing it as --intent-file"
 }
 
+test_pinned_relaunch_refuses_a_contract_outside_its_task_directory() {
+  local out outside pin
+  dispatch outside-pin
+  outside="$TMP_ROOT/outside-pin/shared-contract.md"
+  cp "$CASE_HOME/data/$ID/contract.md" "$outside"
+  sed "s|^contract=.*|contract=$outside@0123|" "$CASE_HOME/state/$ID.meta" > "$CASE_HOME/state/$ID.meta.new"
+  mv "$CASE_HOME/state/$ID.meta.new" "$CASE_HOME/state/$ID.meta"
+  pin=$(grep '^contract=' "$CASE_HOME/state/$ID.meta")
+  rm "$CASE_HOME/data/$ID/launch-brief.md"
+  out=$(relaunch) && fail "a relaunch pinned outside its task directory was accepted: $out"
+  assert_contains "$out" "pinned to contract $outside, outside its task directory $CASE_HOME/data/$ID/" "the refusal did not name the pin and the required location"
+  assert_absent "$CASE_HOME/data/$ID/launch-brief.md" "a relaunch with an unreadable pinned contract regenerated the launch"
+  [ "$(grep '^contract=' "$CASE_HOME/state/$ID.meta")" = "$pin" ] || fail "the refused relaunch changed the recorded pin"
+  pass "fm-spawn: a relaunch whose pin leaves the task directory is refused naming the pin and the location"
+}
+
+test_relaunch_clears_its_placeholder_refusal() {
+  local events="$TMP_ROOT/relaunch-events.jsonl" brief out last
+  dispatch placeholder-retry
+  brief="$CASE_HOME/data/$ID/brief.md"
+  cp "$brief" "$brief.good"
+  sed 's|^\(## Captain.s intent\)$|\1\n{TASK}|' "$brief.good" > "$brief"
+  out=$(FM_GUARD_EVENT_LOG="$events" relaunch) && fail "a relaunch with an unfilled {TASK} was accepted: $out"
+  mv "$brief.good" "$brief"
+  out=$(FM_GUARD_EVENT_LOG="$events" relaunch) || fail "the corrected relaunch failed: $out"
+  last=$(grep -F spawn-brief-placeholders "$events" | tail -n 1)
+  assert_contains "$last" allow "the corrected relaunch left its spawn-brief-placeholders refusal uncleared: $last"
+  pass "fm-spawn: a corrected relaunch clears its placeholder refusal"
+}
+
+test_intent_file_is_one_shell_argument_for_a_spaced_path() {
+  local section fragment args
+  dispatch "spaced path"
+  section=$(intent_section)
+  fragment=$(printf '%s\n' "$section" | sed -n "s/.*\`--intent-file \\(.*\\)\`: that file.*/\\1/p" | head -n 1)
+  eval "args=($fragment)"
+  [ "${#args[@]}" -eq 1 ] && [ "${args[0]}" = "$CASE_HOME/data/$ID/contract.md" ] || fail "the --intent-file path split into ${#args[@]} arguments: $fragment"
+  pass "fm-spawn: the launch intent section renders a spaced contract path as one shell argument"
+}
+
 test_precontract_relaunch_supersedes_the_verification_plan
 test_pinned_relaunch_keeps_the_contract_intent
+test_pinned_relaunch_refuses_a_contract_outside_its_task_directory
+test_relaunch_clears_its_placeholder_refusal
+test_intent_file_is_one_shell_argument_for_a_spaced_path

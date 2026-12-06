@@ -310,7 +310,29 @@ PY
   pass "no-mistakes runs receive the task contract as intent and wrappers forward NM_AUTHOR_MODELS"
 }
 
+# A contract section ends at the next top-level heading, ATX (indented up to
+# three spaces or not) or setext, so an Exit line or bullet in a later section
+# neither overrides a pending review nor counts as a criterion.
+test_contract_sections_end_at_a_top_level_heading() {
+  local dir="$TMP_ROOT/section-end" out suffix
+  mkdir -p "$dir"
+  fm_test_contract "$dir/base.md"
+  out=$(fm_contract_problems "$dir/base.md") && fail "the example contract was refused: $out"
+  for suffix in '\n# Appendix\n\n- Exit: pass\n' '\n  # Appendix\n\n- Exit: pass\n' '\nAppendix\n========\n\n- Exit: pass\n'; do
+    awk '/^- Exit and basis:/ { print "- Exit and basis: pending"; next } { print }' "$dir/base.md" > "$dir/pending.md"
+    printf '%b' "$suffix" >> "$dir/pending.md"
+    out=$(fm_contract_problems "$dir/pending.md") || fail "a later Exit overrode a pending review: $suffix"
+    assert_contains "$out" "its Exit is pending" "a later top-level section hid the pending Exit"
+  done
+  for suffix in '# Appendix' '   # Appendix' 'Appendix\n==='; do
+    awk -v h="$suffix" '/^## How/ { print h; print ""; print "- Unrelated bullet"; print "" } { print }' "$dir/base.md" > "$dir/after-dod.md"
+    out=$(fm_contract_problems "$dir/after-dod.md") && fail "a bullet after a top-level heading was read as a criterion: $out"
+  done
+  pass "contract sections end at ATX and setext top-level headings"
+}
+
 test_review_record_line_is_refused_unless_it_opens
 test_intent_contract_and_author_model_forwarding
+test_contract_sections_end_at_a_top_level_heading
 
 echo "all fm-dod-contract tests passed"

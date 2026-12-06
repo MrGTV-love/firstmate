@@ -476,6 +476,14 @@ fm_contract_problems() {  # <contract>
         if (ch == fence_ch && run >= fence_len && rest == "") { fenced = 0; next }
       }
       if (fenced) next
+      before = prev
+      prev = raw
+      if (raw ~ /^ ? ? ?=+[ \t]*$/ && before ~ /^ ? ? ?[^ \t#]/ && before !~ /^[ \t]*([-*+]|[0-9]+[.)])[ \t]/) {
+        finish_card()
+        group = ""
+        section = ""
+        next
+      }
     }
     /^ ? ? ?#[ \t]+/ {
       finish_card()
@@ -540,6 +548,12 @@ fm_contract_problems() {  # <contract>
   }
   [ -n "$out" ] || return 1
   printf '%s\n' "$out"
+}
+
+# Succeed when the contract resolves inside the directory, the only place the
+# worker's file grant and bin/fm-pr-auto-review.py read it.
+fm_contract_within() {  # <contract> <dir>
+  python3 -c 'import os, sys; d, p = map(os.path.realpath, sys.argv[1:]); sys.exit(not p.startswith(os.path.join(d, "")))' "$2" "$1"
 }
 
 # Print the contract path the brief names and return 0; print the reason and
@@ -617,7 +631,7 @@ $(fm_brief_task_heading_body "$brief" "## Firstmate spec")")
     problems=0
   fi
   if contract=$(fm_brief_contract "$brief"); then
-    if [ -n "$data" ] && ! python3 -c 'import os, sys; data, path = map(os.path.realpath, sys.argv[1:]); sys.exit(not path.startswith(os.path.join(data, "")))' "$data" "$contract"; then
+    if [ -n "$data" ] && ! fm_contract_within "$contract" "$data"; then
       printf 'contract %s is outside the task directory %s, the only place the worker and PR review can read it; keep it under that directory\n' "$contract" "$data"
       problems=0
     fi
@@ -711,8 +725,12 @@ fm_brief_intent_section() {  # <contract>
     return 0
   fi
   printf 'This section supersedes every earlier brief instruction about what no-mistakes receives as its intent.\n'
+  local path_q
+  printf -v path_q '%q' "$1"
   # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
-  printf 'Start every new no-mistakes run with `--intent-file %s`: that file is this task'"'"'s adopted acceptance contract, pinned by sha256 in the task record when this task was dispatched.\n' "$1"
+  printf 'Start every new no-mistakes run with `--intent-file %s`: that file is this task'"'"'s adopted acceptance contract, pinned by sha256 in the task record when this task was dispatched.\n' "$path_q"
+  # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
+  printf 'Wherever an earlier instruction says `<contract>` or names this brief'"'"'s `contract=` line, it means that path.\n'
   printf 'Pass no other intent or plan input, and never edit the contract; if it no longer matches what the captain asked, stop and report that to firstmate.\n\n'
 }
 

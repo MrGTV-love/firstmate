@@ -5256,6 +5256,8 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
     fi
     exit 1
+  else
+    "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders allow --task "$ID" --cleared-by proceed 2>/dev/null || true
   fi
   if ! fm_brief_task_content_valid "$BRIEF"; then
     echo "error: $BRIEF must contain nonempty ## Captain's intent and ## Firstmate spec subsections (or a nonempty legacy # Task body) before spawn; write the requested change or investigation and the substance of any referenced report, then rerun fm-spawn.sh to complete dispatch" >&2
@@ -5276,6 +5278,10 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     # retires the verification plan its brief still asks for.
     CONTRACT_PIN=$(fm_meta_get "$RELAUNCH_META" contract)
     CONTRACT_PATH=${CONTRACT_PIN%@*}
+    if [ -n "$CONTRACT_PIN" ] && ! fm_contract_within "$CONTRACT_PATH" "$DATA/$ID"; then
+      echo "error: $ID is pinned to contract $CONTRACT_PATH, outside its task directory $DATA/$ID/, where its worker and PR review can read it; relaunch refused, so keep the contract under that directory" >&2
+      exit 1
+    fi
   elif [ "$BASE_BRANCH_SET" -eq 1 ]; then
     [ -n "$BASE_BRANCH" ] || {
       echo "error: --base-branch requires a branch name" >&2

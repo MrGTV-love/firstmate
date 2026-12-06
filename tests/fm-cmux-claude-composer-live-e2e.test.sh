@@ -68,6 +68,28 @@ text = text.replace("{FIRSTMATE_SPEC}", "Report only through the status file; th
 text = text.replace("\n### Out of scope\n", "\n### Out of scope\nNone.\n", 1)
 brief.write_text(text)
 PY
+cat > "$LAB/data/$TASK/contract.md" <<'CONTRACT_EOF'
+# Acceptance contract: ALBATROSS status exchange
+
+## Request
+
+REQUEST: "Report readiness in the status file, wait for a firstmate message containing ALBATROSS, then report receipt. Change no project files and make no commit."
+
+## Definition Of Done
+
+### User Outcome Achieved
+
+- **U1** The status file records readiness, the wait for a decision, and receipt of the ALBATROSS message, in that order. *(mandatory)*
+- **U2** The project files and commit history are unchanged. *(mandatory)*
+
+## How You're Graded
+
+Read the status file and the project's git state.
+
+## Contract Review
+- Revision: status-exchange-r1
+- Exit and basis: pass — a communication probe with a fixed status exchange
+CONTRACT_EOF
 fm_test_contract_brief "$LAB/data/$TASK/brief.md"
 
 FM_HOME="$LAB" "$ROOT/bin/fm-spawn.sh" "$TASK" "$LAB/projects/comms" --scout --harness claude --model haiku --backend cmux \
