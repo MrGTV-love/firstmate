@@ -370,19 +370,37 @@ break_perl_posix() {  # <home>
 
 # The timeout/gtimeout fallback stops with TERM, so a watcher that lost its INT
 # trap still runs its EXIT cleanup. Neither tool tracks the checkpoint, so the
-# fixture, once its traps are installed, expires the real tool's deadline itself
-# with the SIGALRM the tool's timer delivers; the tool runs the fixture under
-# the checkpoint's pin and each reaps its child before it exits, so while the
-# fixture runs its grandparent is the tool.
+# real tool's deadline is expired by an event: a wrapper first on the PATH runs
+# the installed tool as its child and, once the fixture's traps are installed,
+# sends it the SIGALRM its timer would deliver. The wrapper signals only that
+# child, while it is unreaped, so the signal cannot reach a reused pid.
 test_timeout_fallback_stops_a_watcher_that_lost_its_interrupt_trap() {
-  local home
+  local home tool
   home=$(make_home lost-interrupt-fallback)
   # shellcheck disable=SC2016 # the fixture expands its own variables
-  lost_interrupt_fixture "$home" 'tool=$(fm_test_process_read ppid "$PPID") && kill -ALRM "${tool//[[:space:]]/}" || exit 1'
+  lost_interrupt_fixture "$home" ': > "$FM_HOME/ready"'
   break_perl_posix "$home"
-  command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1 \
-    || fail "no non-Perl timeout installed"
-  PERL5LIB="$home/perl-lib" FM_TEST_WAKE_LIB="$ROOT/bin/fm-wake-lib.sh" \
+  tool=$(type -P timeout || type -P gtimeout) || fail "no non-Perl timeout installed"
+  mkdir -p "$home/wrap-bin"
+  cat > "$home/wrap-bin/timeout" <<'SH'
+#!/usr/bin/env bash
+exec env -u PERL5LIB perl -e '
+  my $tool = shift;
+  my $child = fork // die "fork: $!\n";
+  if (!$child) { exec { $tool } $tool, @ARGV; die "exec: $!\n" }
+  my $expired = 0;
+  while (waitpid($child, 1) == 0) {
+    if (!$expired && -e "$ENV{FM_HOME}/ready") {
+      $expired = 1;
+      kill "ALRM", $child;
+    }
+    select undef, undef, undef, 0.05;
+  }
+  exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+' "$FM_TEST_REAL_TIMEOUT" "$@"
+SH
+  chmod +x "$home/wrap-bin/timeout"
+  PATH="$home/wrap-bin:$PATH" FM_TEST_REAL_TIMEOUT="$tool" PERL5LIB="$home/perl-lib" FM_TEST_WAKE_LIB="$ROOT/bin/fm-wake-lib.sh" \
     start_test_checkpoint "$home/root/bin/fm-watch-checkpoint.sh" "$home" "$home/run"
   await_test_checkpoint "$home" || fail "the fallback checkpoint did not exit: $(cat "$home/run/err")"
   expect_code 124 "$TEST_CHECKPOINT_STATUS" "fallback checkpoint exit after an unanswered interrupt: $(cat "$home/run/err")"
@@ -396,11 +414,11 @@ test_timeout_fallback_stops_a_watcher_that_lost_its_interrupt_trap() {
 # (run_bounded in bin/fm-watch-checkpoint.sh), so only one may reach it. This
 # stand-in tool sends the group's copy first and the copy to its command once
 # the watcher's cleanup has begun, and the fixture's cleanup finishes only after
-# that second copy was sent, so a watcher reached by both never finishes it. As
-# a real tool does, the stand-in starts its kill-after grace at the stop itself,
-# so a fixture whose cleanup never starts is KILLed after it. The stand-in
-# records its own pid, which names it while the fixture runs, since it reaps its
-# command first.
+# that second copy was sent, so a watcher reached by both never finishes it. Its
+# deadline expires on an event, once the fixture's traps are installed, and it
+# signals its command only while that command is its unreaped child. As a real
+# tool does, it starts its kill-after grace at the stop itself, so a fixture
+# whose cleanup never starts is KILLed after it.
 test_fallback_tool_stop_signal_reaches_the_watcher_once() {
   local home bin tool
   home=$(make_home fallback-once)
@@ -415,17 +433,14 @@ test_fallback_tool_stop_signal_reaches_the_watcher_once() {
 #!/usr/bin/env bash
 unset PERL5LIB
 exec perl -MPOSIX=:sys_wait_h -e '
-  my ($sig) = shift =~ /^--signal=(\w+)$/; my ($grace) = shift =~ /^--kill-after=(\d+)s$/; my $seconds = shift;
+  my ($sig) = shift =~ /^--signal=(\w+)$/; my ($grace) = shift =~ /^--kill-after=(\d+)s$/; shift;
   my $home = $ENV{FM_HOME};
   setpgrp(0, 0);
   my $child = fork // die "fork: $!\n";
   if (!$child) { exec { $ARGV[0] } @ARGV; die "exec: $!\n" }
-  open my $f, ">", "$home/tool.pid" or die; print $f "$$\n"; close $f;
-  my ($expired, $timed_out) = (0, 0);
-  $SIG{ALRM} = sub { $expired = 1 };
-  alarm $seconds;
+  my $timed_out = 0;
   while (waitpid($child, WNOHANG) == 0) {
-    if ($expired && !$timed_out) {
+    if (!$timed_out && -e "$home/ready") {
       $timed_out = 1;
       $SIG{ALRM} = sub { kill "KILL", 0 };
       alarm $grace;
@@ -446,8 +461,7 @@ trap ':' INT
 trap ': > "$FM_HOME/cleanup-started"
   while [ ! -e "$FM_HOME/direct-sent" ]; do sleep 0.1; done
   : > "$FM_HOME/cleanup-ran"' EXIT
-tool=$(cat "$FM_HOME/tool.pid") || exit 1
-kill -ALRM "$tool" || exit 1
+: > "$FM_HOME/ready"
 while :; do sleep 0.1; done
 SH
   chmod +x "$bin/timeout" "$home/root/bin/fm-watch.sh"
