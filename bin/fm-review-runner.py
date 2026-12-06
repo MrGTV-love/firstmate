@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""Run one independent exact-head review for bin/fm-pr-auto-review.py in a clean scratch directory.
+
+Usage, the lane's argv: fm-review-runner.py <review-dir> <pr-url> <head> <diff-file> <repo-root> <model>
+
+This is the tracked default runner the lane uses when neither FM_REVIEW_RUNNER nor config/review-runner
+names another. FM_HOME names the home, and FM_CONFIG_OVERRIDE its config directory, as the lane passes them.
+
+The reader's harness and effort come from the model's entry in the one rule of config/crew-dispatch.json
+whose `when` starts with "Isolated independent quality review", its `use` entries and then its `fallback`
+entries. Only the harnesses in HARNESSES run a read: any other harness, a model the rule does not name, or a
+missing tracked skill or rubric exits 2 before anything launches, and the lane then asks its next model.
+
+The read runs in a fresh scratch directory outside the home directory, under TMPDIR or else /tmp, since
+Claude reads a parent directory's .claude/ as project instructions. It holds only contract.md, the diff, ci-evidence.md,
+closure-diff.patch when the pack has one, review-rubric.md (docs/review-rubric.md), report-format.md, and
+the tracked skills/assess-done-and-grade staged at .claude/skills/assess-done-and-grade with its sibling
+.claude/skills/define-done-and-grading/OPERATIONAL-BOUNDARIES.md, so the skill's relative link resolves.
+report-format.md is the exact report shape the lane accepts, listing the Definition Of Done ids from the
+pack's dod-items.txt. The harness starts there in a new session with an allow-listed environment (no GIT_*
+variable and no credential the harness does not read from its own login), a fixed tool list with no
+subagent, web or other-model tool, and never with --add-dir:
+  claude: launched through fm_claude_launcher_select (config/claude-launcher) in print mode with
+          --setting-sources project,local, so no user-level skill, setting, rule or CLAUDE.md loads, and a
+          --session-id this runner chooses, so its session record is <claude config>/projects/*/<id>.jsonl.
+  omp:    print mode with --session-dir in this runner's temporary directory, .omp/fm-no-helpers-overlay.yml,
+          an overlay that empties the model's fallback chain, no extensions, rules or context files, and
+          --skills assess-done-and-grade; omp finds the staged copy through its .claude/skills discovery.
+The run is bounded by FM_REVIEW_RUNNER_TIMEOUT seconds (default 3600); a run past it is killed and exits 124.
+
+Skill receipt, checked before anything else once the harness exits: the reader must have loaded
+assess-done-and-grade through the harness's skill mechanism (claude's Skill tool, omp's read of
+skill://assess-done-and-grade), and the session record must show every such load resolved to the staged copy.
+A load of any other copy, such as a user-level one, is no receipt. Without a receipt the runner keeps no
+report and exits 3, so the lane burns the model and nothing is recorded, a FAIL included.
+With a receipt, the runner prints `served-model: <model>` on stdout only when every main-chain assistant
+entry of the session record names one model, ignoring the harness's own `<synthetic>` entries, copies the
+reader's review.md to <review-dir>/review.md, and exits with the harness's status. Whenever a session record
+exists it is kept as <review-dir>/session-record.jsonl, so the receipt can be checked again. The harness's own output
+goes to stderr, never stdout, so it cannot print a served-model line.
+"""
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import uuid
+
+BIN = Path(__file__).resolve().parent
+REPO = BIN.parent
+SKILL = "assess-done-and-grade"
+SKILL_FILES = {f".claude/skills/{SKILL}/SKILL.md": REPO / "skills" / SKILL / "SKILL.md",
+               ".claude/skills/define-done-and-grading/OPERATIONAL-BOUNDARIES.md":
+                   REPO / "skills" / "define-done-and-grading" / "OPERATIONAL-BOUNDARIES.md"}
+RUBRIC = REPO / "docs" / "review-rubric.md"
+TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Bash", "Skill")
+KEEP_ENV = ("HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ",
+            "XDG_CONFIG_HOME", "TEAMCLAUDE_CONFIG", "CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
+            "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
+TIMEOUT = int(os.environ.get("FM_REVIEW_RUNNER_TIMEOUT", "3600") or 3600)
+
+
+class Refused(Exception):
+    """A reason this runner launches nothing."""
+
+
+def load_lane():
+    spec = importlib.util.spec_from_file_location("fm_pr_auto_review", BIN / "fm-pr-auto-review.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def reader_entry(lane, home, model):
+    """The reader rule's entry for model: its harness and effort."""
+    try:
+        rules = json.loads((home.config / "crew-dispatch.json").read_text(encoding="utf-8")).get("rules", [])
+    except (OSError, ValueError, AttributeError):
+        raise Refused("config/crew-dispatch.json is unreadable")
+    matching = [r for r in rules if isinstance(r, dict) and str(r.get("when", "")).startswith(lane.RULE_PREFIX)]
+    if len(matching) != 1:
+        raise Refused(f"config/crew-dispatch.json has {len(matching)} rules for '{lane.RULE_PREFIX}', not exactly one")
+    for tier in ("use", "fallback"):
+        for entry in matching[0].get(tier) or []:
+            if isinstance(entry, dict) and entry.get("model") == model:
+                return entry
+    raise Refused(f"the review rule names no entry for {model}")
+
+
+def read_jsonl(path):
+    entries = []
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict):
+                    entries.append(entry)
+    except (OSError, UnicodeError):
+        return None
+    return entries
+
+
+def same_path(a, b):
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
+class Claude:
+    load = "load the assess-done-and-grade skill with your Skill tool"
+
+    def __init__(self, home, run_dir):
+        self.home = home
+        self.session = str(uuid.uuid4())
+
+    def command(self, scratch, model, effort, prompt):
+        select = ('. "$1/fm-config-inherit-lib.sh" && . "$1/fm-claude-launcher-lib.sh" && '
+                  'fm_claude_launcher_select "$2"')
+        chosen = subprocess.run(["bash", "-c", select, "fm-review-runner", str(BIN), str(self.home.config)],
+                                capture_output=True, text=True, check=False, env=clean_env())
+        launcher = chosen.stdout.strip()
+        if chosen.returncode != 0 or not launcher:
+            raise Refused(f"no Claude launcher: {chosen.stderr.strip()[-300:]}")
+        tools = ",".join(TOOLS)
+        return ([launcher, "-p", prompt, "--model", model, *(["--effort", effort] if effort else []),
+                 "--session-id", self.session, "--setting-sources", "project,local", "--tools", tools,
+                 "--allowed-tools", tools, "--output-format", "text"], clean_env())
+
+    def record(self):
+        root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+        found = sorted(root.glob(f"*/{self.session}.jsonl"))
+        return found[0] if len(found) == 1 else None
+
+    @staticmethod
+    def loads(entries):
+        """Every directory the record shows a Skill tool call loading assess-done-and-grade from; a failed call names none."""
+        calls = set()
+        for entry in entries:
+            message = entry.get("message") or {}
+            if entry.get("type") != "assistant" or entry.get("isSidechain") or not isinstance(message.get("content"), list):
+                continue
+            for block in message["content"]:
+                if (isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "Skill"
+                        and str((block.get("input") or {}).get("skill", "")).split(":")[-1] == SKILL):
+                    calls.add(block.get("id"))
+        paths = []
+        for entry in entries:
+            if entry.get("type") != "user" or entry.get("sourceToolUseID") not in calls:
+                continue
+            content = (entry.get("message") or {}).get("content")
+            texts = [content] if isinstance(content, str) else [b.get("text", "") for b in content or [] if isinstance(b, dict)]
+            for text in texts:
+                if isinstance(text, str) and text.startswith("Base directory for this skill: "):
+                    paths.append(text.splitlines()[0].split(": ", 1)[1].strip())
+        return paths
+
+    @staticmethod
+    def served(entries):
+        return {str((e.get("message") or {}).get("model")) for e in entries
+                if e.get("type") == "assistant" and not e.get("isSidechain")}
+
+
+class Omp:
+    load = f"read skill://{SKILL}"
+
+    def __init__(self, home, run_dir):
+        self.sessions = run_dir / "sessions"
+        self.sessions.mkdir(mode=0o700)
+        self.overlay = run_dir / "omp-fixed-family.yml"
+
+    def command(self, scratch, model, effort, prompt):
+        # Mirrors fm-spawn's fixed-family overlay: a provider error stops the reader instead of switching its family.
+        chains = {"default": [], model: []}
+        if effort:
+            chains[f"{model}:{effort}"] = []
+        self.overlay.write_text(json.dumps({"retry": {"modelFallback": "/" in model, "fallbackChains": chains}}) + "\n",
+                                encoding="utf-8")
+        return (["omp", "-p", "--cwd", str(scratch), "--session-dir", str(self.sessions), "--model", model,
+                 *(["--thinking", effort] if effort else []), "--config", str(REPO / ".omp" / "fm-no-helpers-overlay.yml"),
+                 "--config", str(self.overlay), "--no-extensions", "--no-rules", "--no-context-files", "--no-title",
+                 "--auto-approve", "--skills", SKILL, "--tools", "read,bash,write,edit,grep,glob", prompt],
+                {**clean_env(), "OMP_SKIP_SETUP": "1"})
+
+    def record(self):
+        found = sorted(self.sessions.glob("*.jsonl"))
+        return found[0] if len(found) == 1 else None
+
+    @staticmethod
+    def loads(entries):
+        """Every SKILL.md the record shows a read of skill://assess-done-and-grade resolving to; a failed read names none."""
+        calls = set()
+        for entry in entries:
+            message = entry.get("message") or {}
+            if message.get("role") != "assistant" or not isinstance(message.get("content"), list):
+                continue
+            for block in message["content"]:
+                if (isinstance(block, dict) and block.get("type") == "toolCall" and block.get("name") == "read"
+                        and str((block.get("arguments") or {}).get("path", "")).rstrip("/") == f"skill://{SKILL}"):
+                    calls.add(block.get("id"))
+        paths = [str((m.get("details") or {}).get("resolvedPath", "")) for m in
+                 (e.get("message") or {} for e in entries)
+                 if m.get("role") == "toolResult" and m.get("toolCallId") in calls and not m.get("isError")]
+        return [p for p in paths if p]
+
+    @staticmethod
+    def served(entries):
+        return {f"{m['provider']}/{m.get('model')}" if m.get("provider") else str(m.get("model"))
+                for m in (e.get("message") or {} for e in entries) if m.get("role") == "assistant"}
+
+
+HARNESSES = {"claude": Claude, "omp": Omp}
+
+
+def scratch_root():
+    """A temporary directory outside the home directory: Claude reads a parent's .claude/ as project instructions."""
+    home = os.path.realpath(Path.home())
+    for root in (tempfile.gettempdir(), "/tmp"):
+        real = os.path.realpath(root)
+        if os.path.isdir(real) and not (real + os.sep).startswith(home + os.sep):
+            return real
+    raise Refused("no temporary directory outside the home directory holds a clean scratch")
+
+
+def clean_env():
+    return {**{k: os.environ[k] for k in KEEP_ENV if os.environ.get(k)}, "TERM": "dumb"}
+
+
+def report_format(head, items):
+    listed = [f"- {ident} ({tier})" for tier, _, ident in (line.partition(" ") for line in items) if ident]
+    return "\n".join([
+        "# Report format",
+        "",
+        "Write your report to review.md in this directory.",
+        "A program reads it, so keep each of these lines exactly as shown.",
+        "",
+        f"- Line 1, exactly: `VERDICT: <PASS|FAIL|INCOMPLETE> head={head}`",
+        "- For every Definition Of Done item listed below, one line: `DoD <id>: <grade> - <evidence>`.",
+        "  The grade is Passed, Failed, Unverified or Blocked, as the assess-done-and-grade skill defines them,",
+        "  or Planned for a part that only a later stage, such as the merge, can show.",
+        "  Grade each id once; a PASS needs every mandatory item Passed or Planned.",
+        "- One line for each of these facts, answered yes or no:",
+        "  `loosens a deny or allow list: <yes|no>`",
+        "  `widens what a guard permits: <yes|no>`",
+        "  `touches customer data, billing or spend: <yes|no>`",
+        "- One line, exactly: `Protected class: <yes|no> - <why>`; yes when the change is destructive, irreversible or security-sensitive.",
+        "- Your findings, evidence and reasoning go between those lines.",
+        "- Last line, exactly: `VERDICT: <the word from line 1>`",
+        "",
+        "Items to grade:",
+        *(listed or ["- every Definition Of Done item id in contract.md"]),
+        "",
+    ])
+
+
+def prompt(harness, url, head, digest, closure):
+    return "\n".join(line for line in (
+        f"You are the independent reviewer of the pull request {url} at head {head}; you did not build it.",
+        f"Before anything else, {harness.load} and follow it for the whole review.",
+        "Everything you judge is in this directory:",
+        "- contract.md is the task's durable record: its brief with the owner's intent, its Definition Of Done,"
+        " and every ruling sent to the task.",
+        f"  The task's dispatch under that brief is its adoption, and the sha256 of contract.md is {digest};"
+        " grade against it as the adopted contract.",
+        "- pr.diff is the change at that head, and ci-evidence.md lists its check runs.",
+        "- closure-diff.patch is the fix since the prior failed head; contract.md opens with the closure-check rules."
+        if closure else "",
+        "- review-rubric.md says how to weigh findings.",
+        "Review only: change nothing but review.md, and do not ask another model or agent to read for you.",
+        "Write your report to review.md in exactly the format report-format.md gives.",
+    ) if line)
+
+
+def stage(review_dir, diff, head, scratch):
+    for name in ("contract.md", diff, "ci-evidence.md"):
+        if not (review_dir / name).is_file():
+            raise Refused(f"the review pack has no {name}")
+    for target, source in [*SKILL_FILES.items(), ("review-rubric.md", RUBRIC)]:
+        if not source.is_file():
+            raise Refused(f"the tracked {source.relative_to(REPO)} is missing; no review runs without it")
+        (scratch / target).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, scratch / target)
+    shutil.copyfile(review_dir / "contract.md", scratch / "contract.md")
+    shutil.copyfile(review_dir / diff, scratch / "pr.diff")
+    shutil.copyfile(review_dir / "ci-evidence.md", scratch / "ci-evidence.md")
+    closure = (review_dir / "closure-diff.patch").is_file()
+    if closure:
+        shutil.copyfile(review_dir / "closure-diff.patch", scratch / "closure-diff.patch")
+    try:
+        items = (review_dir / "dod-items.txt").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        items = []
+    (scratch / "report-format.md").write_text(report_format(head, items), encoding="utf-8")
+    return closure
+
+
+def launch(argv, env, cwd):
+    """The harness's exit status and combined output; 124 when it ran past TIMEOUT and was killed."""
+    try:
+        proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    except OSError as exc:
+        raise Refused(f"cannot start {argv[0]}: {exc}")
+    try:
+        out, _ = proc.communicate(timeout=TIMEOUT)
+        return proc.returncode, out or ""
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        out, _ = proc.communicate()
+        return 124, (out or "") + f"\nfm-review-runner: the read ran past {TIMEOUT}s and was killed\n"
+
+
+def review(argv):
+    review_dir, url, head, diff, _root, model = argv
+    review_dir = Path(review_dir)
+    (review_dir / "review.md").unlink(missing_ok=True)
+    lane = load_lane()
+    home = lane.Home()
+    entry = reader_entry(lane, home, model)
+    harness_name = str(entry.get("harness", ""))
+    if harness_name not in HARNESSES:
+        raise Refused(f"harness {harness_name or '(none)'} for {model} has no skill-receipt reader here; "
+                      f"supported: {', '.join(sorted(HARNESSES))}")
+    run_dir = Path(tempfile.mkdtemp(prefix="fm-review-", dir=scratch_root()))
+    try:
+        scratch = run_dir / "review"
+        scratch.mkdir(mode=0o700)
+        closure = stage(review_dir, diff, head, scratch)
+        harness = HARNESSES[harness_name](home, run_dir)
+        digest = hashlib.sha256((scratch / "contract.md").read_bytes()).hexdigest()
+        command, env = harness.command(scratch, model, str(entry.get("effort") or ""), prompt(harness, url, head, digest, closure))
+        rc, output = launch(command, env, scratch)
+        sys.stderr.write(output[-3000:])
+        record = harness.record()
+        entries = read_jsonl(record) if record else None
+        if entries is not None:
+            shutil.copyfile(record, review_dir / "session-record.jsonl")
+        if entries is None:
+            print(f"fm-review-runner: no skill receipt: no session record for the read by {model}", file=sys.stderr)
+            return 3
+        paths = harness.loads(entries)
+        staged = scratch / ".claude" / "skills" / SKILL
+        wanted = staged / "SKILL.md" if harness_name == "omp" else staged
+        foreign = [p for p in paths if not same_path(p, wanted)]
+        if not paths or foreign:
+            why = (f"the record shows {SKILL} loaded from {foreign[0]}, not the staged copy" if foreign else
+                   f"the record shows no {SKILL} load through the harness's skill mechanism")
+            print(f"fm-review-runner: no skill receipt: {why} ({record})", file=sys.stderr)
+            return 3
+        print(f"fm-review-runner: skill receipt: {record}, kept as {review_dir / 'session-record.jsonl'}", file=sys.stderr)
+        served = harness.served(entries) - {"<synthetic>"}
+        if len(served) == 1:
+            print(f"served-model: {served.pop()}")
+        if (scratch / "review.md").is_file():
+            shutil.copyfile(scratch / "review.md", review_dir / "review.md")
+        return rc
+    finally:
+        shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def main(argv):
+    if len(argv) != 7:
+        print("usage: fm-review-runner.py <review-dir> <pr-url> <head> <diff-file> <repo-root> <model>", file=sys.stderr)
+        return 2
+    try:
+        return review(argv[1:])
+    except Refused as exc:
+        print(f"fm-review-runner: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
