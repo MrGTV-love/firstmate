@@ -441,6 +441,58 @@ EOF
   pass "bin/fm-refresh-test-hints.sh --from-github reports provenance and requires usable timings from every selected run"
 }
 
+# Lays out one green run as CI uploads it: each lane artifact in its own
+# directory, the Herdr lane nested under fm-test/ beside a non-timing JSON.
+make_lane_artifacts() {
+  local run=$1 shard
+  for shard in 1 2; do
+    mkdir -p "$run/fm-test-timing-portable-serial-$shard"
+  done
+  printf '{"selection":"lane=portable-serial-1of2","scripts":[{"path":"tests/fm-brief.test.sh","duration_ms":1500,"exit":0,"gate_skip":false}]}\n' \
+    >"$run/fm-test-timing-portable-serial-1/fm-test-timing-portable-serial-1.json"
+  printf '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"tests/fm-lint.test.sh","duration_ms":2500,"exit":0,"gate_skip":false}]}\n' \
+    >"$run/fm-test-timing-portable-serial-2/fm-test-timing-portable-serial-2.json"
+  mkdir -p "$run/fm-test-timing-herdr-1/fm-test" "$run/fm-test-timing-herdr-1/fm-herdr"
+  printf '{"selection":"lane=real-herdr-gated-1of1;fail-on-gate-skip=herdr not found","scripts":[{"path":"tests/fm-gated.test.sh","duration_ms":6000,"exit":0,"gate_skip":false}]}\n' \
+    >"$run/fm-test-timing-herdr-1/fm-test/fm-test-timing-herdr-1.json"
+  printf '[{"id":"lab"}]\n' >"$run/fm-test-timing-herdr-1/fm-herdr/sessions-before.json"
+}
+
+test_refresh_test_hints_lane_evidence() {
+  local tmp repo hints prior lanes both out lanes_out lanes_hints
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-lanes.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  repo="$tmp/repo"
+  make_refresh_fixture "$repo"
+  hints="$repo/tests/manifests/weight-hints.tsv"
+  prior=$(cat "$hints")
+  lanes="$tmp/lanes"
+  make_lane_artifacts "$lanes/run"
+
+  lanes_out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$lanes" 2>&1) \
+    || fail "refresh from lane artifacts without an aggregate failed: $lanes_out"
+  lanes_hints=$(cat "$hints")
+  assert_contains "$lanes_hints" "portable-serial	tests/fm-brief.test.sh	1500" "lane artifacts alone must refresh serial shard 1"
+  assert_contains "$lanes_hints" "portable-serial	tests/fm-lint.test.sh	2500" "lane artifacts alone must refresh serial shard 2"
+  assert_contains "$lanes_hints" "real-herdr	tests/fm-gated.test.sh	6000" "a Herdr lane nested under fm-test/ must refresh its hint"
+
+  # The aggregate as CI builds it: the real aggregator over the top-level lane files only.
+  both="$tmp/both"
+  cp -R "$lanes" "$both"
+  out=$(bash "$RUNNER" --aggregate-json "$both/run/fm-test-timing-aggregate/fm-test-timing-aggregate.json" \
+    "$both/run/fm-test-timing-portable-serial-1/fm-test-timing-portable-serial-1.json" \
+    "$both/run/fm-test-timing-portable-serial-2/fm-test-timing-portable-serial-2.json" 2>&1) \
+    || fail "building the fixture aggregate failed: $out"
+  printf '%s\n' "$prior" >"$hints"
+  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$both" 2>&1) \
+    || fail "refresh from lane artifacts with an aggregate failed: $out"
+  assert_equals "$lanes_hints" "$(cat "$hints")" "a run must refresh the same hints with or without its aggregate"
+  assert_equals "$lanes_out" "$out" "a run must report the same refresh with or without its aggregate"
+
+  pass "bin/fm-refresh-test-hints.sh refreshes from lane artifacts alone and matches the same run with its aggregate"
+}
+
 test_family_index_is_injective() {
   local tmp repo out
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-family-index.XXXXXX")
@@ -484,5 +536,6 @@ test_manifest_validation_fails_closed
 test_manifest_paths_and_changed_selection
 test_refresh_test_hints_script
 test_refresh_test_hints_from_github
+test_refresh_test_hints_lane_evidence
 test_family_index_is_injective
 test_manifests_check_out_with_lf

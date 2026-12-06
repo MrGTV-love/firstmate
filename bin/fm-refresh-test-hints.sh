@@ -6,9 +6,10 @@
 #   bin/fm-refresh-test-hints.sh --from-github [--repo <owner/repo>] [--runs 3]
 #
 # Behavior:
-#   - Scans timing JSON artifacts (individual lane files or aggregate files) emitted by bin/fm-test-run.sh --json.
+#   - Scans the per-lane timing JSON artifacts emitted by bin/fm-test-run.sh --json, at any depth.
+#     Ignores the derived aggregate (kind "aggregate"), so a run refreshes the same with or without it.
 #   - Maps each script record to its hint lane (portable-parallel, portable-serial, portable-family-parallel, real-herdr)
-#     from the lane named by the artifact's selection/lane_selection field (selection "lane=<lane>[;...]").
+#     from the lane named by the artifact's selection field (selection "lane=<lane>[;...]").
 #     Parallel-table samples count only when recorded at the modeled jobs=3; other lanes only when serial.
 #   - Retains only successful (exit == 0), non-gate-skipped records with positive integer duration_ms, taking the
 #     slowest (max) sample per (lane, script) across all input artifacts.
@@ -24,7 +25,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 usage() {
-  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -198,6 +199,8 @@ for path in sorted(input_dir.rglob("*.json")):
         continue
     if not isinstance(doc, dict) or not isinstance(doc.get("scripts"), list):
         continue
+    if doc.get("kind") == "aggregate":
+        continue
     files_seen += 1
     doc_sel = doc.get("selection") or ""
     for rec in doc["scripts"]:
@@ -211,7 +214,7 @@ for path in sorted(input_dir.rglob("*.json")):
         if not isinstance(dur, int) or dur <= 0 or not isinstance(script, str) or not script.startswith("tests/"):
             records_skipped += 1
             continue
-        lane = lane_from_selection(rec.get("lane_selection") or doc_sel)
+        lane = lane_from_selection(doc_sel)
         if lane is None:
             records_skipped += 1
             continue
