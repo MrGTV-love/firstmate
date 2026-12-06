@@ -149,6 +149,7 @@ test_a_wedged_backlog_read_parks_tasks_without_waiting_per_task() {
   fakebin="$TMP_ROOT/wedged-bin"
   mkdir -p "$fakebin"
   printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
   printf '#!/bin/sh\ncase "$1" in\n  --version) echo 99.0.0; exit 0 ;;\n  show) echo "show $2" >> "$SHOW_LOG"; exec sleep 40 ;;\nesac\necho "--archive-body --body-file mv <id> [<id>...]"\n' > "$fakebin/tasks-axi"
   chmod +x "$fakebin/tasks-axi"
   : > "$TMP_ROOT/wedged-shows.log"
