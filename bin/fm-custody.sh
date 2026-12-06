@@ -73,13 +73,26 @@ fm_custody_task_valid() {  # <task>
   case "$1" in *..*|*.lock) return 1 ;; esac
 }
 
+# Lists "<refname><TAB><sha>" for every ref under the given prefixes. Git skips
+# an unreadable loose-ref directory and still exits 0, so the loose directories
+# are walked first and the listing fails when any cannot be read.
+fm_custody_list() {  # <checkout> <prefix>...
+  local checkout=$1 common prefix
+  shift
+  common=$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  for prefix in "$@"; do
+    [ ! -d "$common/$prefix" ] || find "$common/$prefix" -type d >/dev/null 2>&1 || return 1
+  done
+  git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$@" 2>/dev/null
+}
+
 # Moves the anchor and archive refs of every task into custody, once per
 # repository (see the header).
 fm_custody_migrate() {  # <checkout>
   local checkout=$1 name sha task
   [ "$(git -C "$checkout" config --bool --get fm.custodyMigrated 2>/dev/null)" != true ] || return 0
   local rows
-  rows=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' refs/fm/anchor/ refs/heads/archive/ 2>/dev/null) || return 1
+  rows=$(fm_custody_list "$checkout" refs/fm/anchor refs/heads/archive) || return 1
   while IFS=$'\t' read -r name sha; do
     [ -n "$name" ] || continue
     case "$name" in
@@ -193,7 +206,7 @@ fm_custody_prove() {  # [--json] [--base <ref>] <checkout> <task> [<ref>...]
   # The task's custody refs, each with whether it is landed: read for --json,
   # and as the tips when none is named.
   if [ "$json" = 1 ] || [ "$#" -eq 0 ]; then
-    custody_rows=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null) || {
+    custody_rows=$(fm_custody_list "$checkout" "$FM_CUSTODY_NS/$task") || {
       fm_custody_unknown "$json" "the custody refs cannot be listed"
       return
     }
@@ -307,7 +320,7 @@ fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
     fm_custody_base "$checkout" "$base_ref" || { echo "error: the base ${base_ref:-default branch} cannot be read in $checkout" >&2; return 2; }
     fm_custody_store "$checkout" || return 2
   fi
-  rows=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null) || {
+  rows=$(fm_custody_list "$checkout" "$FM_CUSTODY_NS/$task") || {
     echo "error: the custody refs of $task cannot be listed in $checkout; nothing was released" >&2
     fm_custody_scratch_drop
     return 2
