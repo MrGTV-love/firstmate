@@ -557,7 +557,7 @@ base = git.call("rev-parse", "HEAD")
   ["weight hints manifest", "tests/manifests/weight-hints.tsv", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["family tests manifest", "tests/manifests/families/pure-contract-unit.tests", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["long serial tail", ["bin/backends/tmux.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
-  ["heavy concurrent phases", ["bin/fm-pr-merge.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
+  ["heavy concurrent phases", ["bin/fm-wake-lib.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
   ["Herdr suite", "tests/fm-backend-herdr-smoke.test.sh", [], {"run_full" => "false", "run_herdr" => "true", "run_macos" => "true"}, "changed-gate"],
 ].each do |label, paths, labels, want, reason|
   git.call("checkout", "-q", "--detach", base)

@@ -559,7 +559,10 @@ fm_lint_production_repo() {
   local dir=$1 source
   fm_lint_small_repo "$dir"
   for source in "$ROOT"/bin/*.sh; do
-    [ "${source##*/}" = fm-lint-workflows.sh ] || cp "$source" "$dir/bin/"
+    # The ratchet compares against a merge base this throwaway repo lacks; its
+    # own suite (fm-lint-status-verbs.test.sh) owns it.
+    case "${source##*/}" in fm-lint-workflows.sh|fm-lint-status-verbs.sh) continue ;; esac
+    cp "$source" "$dir/bin/"
   done
   cp "$ROOT"/bin/backends/*.sh "$dir/bin/backends/"
 }
