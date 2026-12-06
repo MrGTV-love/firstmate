@@ -54,7 +54,7 @@ export FM_TEST_SEAM=1
 
 # A suite run from a background or marked session must not stand fixtures down;
 # non-supervisor cases set these markers explicitly.
-unset CLAUDE_BG_SESSION_CREDENTIAL FM_NON_SUPERVISOR FM_SUPERVISOR
+unset CLAUDE_JOB_DIR CLAUDE_BG_SESSION_CREDENTIAL FM_NON_SUPERVISOR FM_SUPERVISOR
 
 # A Claude worker launch unsets HERDR_ENV while preserving runtime-only
 # detection. Fixtures set this marker explicitly when exercising that boundary.
@@ -1822,6 +1822,15 @@ assert_no_grep() {
 # assert_absent <path> <msg>: path must not exist.
 assert_absent() {
   [ ! -e "$1" ] || fail "$2"
+}
+
+# assert_zero_bytes <file> <message>: the file holds no bytes at all. Count on
+# disk rather than through command substitution, which strips trailing newlines
+# and would accept output that is only "\n".
+assert_zero_bytes() {
+  local bytes
+  bytes=$(wc -c < "$1" | tr -d '[:space:]')
+  [ "$bytes" = 0 ] || fail "$2: expected 0 bytes, got $bytes: $(od -c "$1" | head -5)"
 }
 
 # assert_present <path> <msg>: path must exist.

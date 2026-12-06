@@ -188,7 +188,8 @@
     "spawn-dispatch-selection-binding",
     "captain-hold-release-attended-only",
     "relaunch-refuses-primary-checkout",
-    "stow-guard-compaction-ask"
+    "stow-guard-compaction-ask",
+    "dsh-web-job-marker-refusal"
   ],
   "guards": [
     {
@@ -8589,6 +8590,36 @@
         {
           "file": "bin/fm-stow-guard.sh",
           "match": "jq -nc --arg reason \"$reason\" '{decision:\"block\", reason:$reason}'"
+        }
+      ]
+    },
+    {
+      "id": "dsh-web-job-marker-refusal",
+      "version": "1",
+      "owner": ".dsh/fm-primary.mjs",
+      "invariant": "A native DSH Web attachment never runs in a server that carries a Claude Code background-job marker.",
+      "layer": "runtime-block",
+      "source": "CLAUDE_JOB_DIR and CLAUDE_BG_SESSION_CREDENTIAL in the DSH server's process.env, with FM_SUPERVISOR as the operator's explicit opt-in",
+      "trigger": "a Web attachment while the server environment holds either non-empty marker and FM_SUPERVISOR is not 1",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Start dsh web outside the Claude Code background job, or set FM_SUPERVISOR=1 to opt the server into supervision; see docs/supervision-protocols/dsh.md.",
+      "budget": 1,
+      "budget_reason": "One refused attachment before the operator restarts the server; the attachment subscribes to nothing and acquires nothing, and no retry loop is implemented.",
+      "telemetry": "Not instrumented under this family id; the thrown attachment error is the diagnostic. This registration adds no event emitter to state/guard-events.jsonl.",
+      "test": "tests/fm-dsh-primary.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": ".dsh/fm-primary.mjs",
+          "match": "Firstmate Web attachment refused: this DSH server inherited the Claude Code background-job marker"
         }
       ]
     }

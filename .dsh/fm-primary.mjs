@@ -16,20 +16,22 @@ const aborted = signal => new Promise(accept => {
   else signal.addEventListener('abort', accept, {once: true});
 });
 
+// Claude Code background-job markers (fm_is_non_supervisor_session in
+// bin/fm-hook-host-lib.sh) describe whatever job launched this DSH process,
+// never a DSH agent; the explicit FM_* markers are the operator's own.
+const CLAUDE_JOB_MARKERS = ['CLAUDE_JOB_DIR', 'CLAUDE_BG_SESSION_CREDENTIAL'];
+const SUPERVISION_MARKERS = ['FM_NON_SUPERVISOR', ...CLAUDE_JOB_MARKERS, 'FM_SUPERVISOR'];
 const environment = (home, agent) => {
   const paths = {FM_HOME: home, FM_ROOT_OVERRIDE: home,
     FM_STATE_OVERRIDE: join(home, 'state'), FM_CONFIG_OVERRIDE: join(home, 'config'),
     FM_DATA_OVERRIDE: join(home, 'data'), FM_PROJECTS_OVERRIDE: join(home, 'projects')};
   // The legacy launcher owns its process. A Web host owns many sessions.
   if (!agent) {
-    delete process.env.FM_NON_SUPERVISOR;
-    delete process.env.CLAUDE_BG_SESSION_CREDENTIAL;
-    delete process.env.FM_SUPERVISOR;
+    for (const key of SUPERVISION_MARKERS) delete process.env[key];
     Object.assign(process.env, paths);
   }
   const env = {...process.env, ...paths};
-  for (const key of ['DSH_PROFILE', 'DSH_SESSION_ID', 'DSH_SHELL',
-    'FM_NON_SUPERVISOR', 'CLAUDE_BG_SESSION_CREDENTIAL', 'FM_SUPERVISOR']) delete env[key];
+  for (const key of ['DSH_PROFILE', 'DSH_SESSION_ID', 'DSH_SHELL', 'DSH_FM_LAUNCH_RUNTIME', ...SUPERVISION_MARKERS]) delete env[key];
   if (agent) {
     for (const key of ['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_CODE_SESSION_ID', 'PI_CODING_AGENT',
       'GROK_AGENT', 'FM_PI_HARNESS', 'FM_OMP_HARNESS', 'GEMINI_CLI', 'CURSOR_AGENT', 'CURSOR_INVOKED_AS', 'HERDR_ENV']) delete env[key];
@@ -60,14 +62,30 @@ const runCommand = (root, home, env, children, script, args = [], input = '') =>
   child.stdin.end(input);
 });
 
-// The shared Web host always requires an explicit native sessionId. Only a
-// non-Web launch-owned runtime may retain the legacy root/home startup contract.
+// Only the launcher-owned process may keep the legacy root/home startup
+// contract, and it proves ownership with the per-launch runtime directory it
+// exported. Every other host without a native sessionId is shared.
 export async function apply(ctx, config) {
+  if (config.sessionId === undefined) {
+    const proof = process.env.DSH_FM_LAUNCH_RUNTIME;
+    if (typeof config.launch !== 'string' || !config.launch || config.launch !== proof) {
+      throw new Error('Firstmate attachment requires a native sessionId or the launch-owned runtime proof (DSH_FM_LAUNCH_RUNTIME)');
+    }
+    return primary(ctx, config);
+  }
   const web = ctx.get?.('profileContext')?.name === 'web';
-  if (!web && config.sessionId === undefined) return primary(ctx, config);
   if (!web || typeof config.sessionId !== 'string' || !config.sessionId.trim()
     || !ctx.get('agents')) {
     throw new Error('Firstmate Web attachment requires a native sessionId and Web agent registry');
+  }
+  // DSH builds every model tool command's environment from this shared
+  // process.env, so on a server started from a Claude Code background job the
+  // attached primary's own lock commands would stand down as a non-supervisor.
+  // Removing the markers cannot reach shells already open or other sessions'
+  // tools, so the attachment refuses and leaves the environment untouched.
+  const inherited = CLAUDE_JOB_MARKERS.filter(key => process.env[key]);
+  if (inherited.length && process.env.FM_SUPERVISOR !== '1') {
+    throw new Error(`Firstmate Web attachment refused: this DSH server inherited the Claude Code background-job marker ${inherited.join(', ')}; start dsh web outside the Claude Code background job`);
   }
   const mounted = new WeakMap();
   const releases = new Set();

@@ -3,15 +3,87 @@
 # through the real inspect verdict against a stub host; vendor callbacks are
 # separately exercised by fm-dsh-primary-live-e2e.test.sh against real dsh-tui.
 set -eu
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+# The lock and plugin fixtures below run the real fm-lock.sh, so they need the
+# suite's environment isolation (a run from a background job must not stand
+# them down as non-supervisor sessions).
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+TMP=$(fm_test_tmproot fm-dsh-primary)
 node "$ROOT/tests/fm-dsh-web-lock.mjs" "$ROOT" "$TMP" "$ROOT/bin/fm-dsh-lib.sh"
 if [ -n "${FM_DSH_SDK_ANCHOR:-}" ]; then
   node "$ROOT/tests/fm-dsh-primary-web.mjs" "$ROOT" "$TMP" "$FM_DSH_SDK_ANCHOR"
 else
   printf 'skip - native Web SDK fixtures require FM_DSH_SDK_ANCHOR pointing to an installed DSH package.json; portable tests are not native Web E2E\n'
 fi
+# DSH builds every model tool command's environment from the shared Web
+# server's process.env, so a server started from a Claude Code background job
+# would pass that job's markers to the attached primary's commands; the
+# attachment refuses such a server rather than editing the shared environment.
+node --input-type=module - "$ROOT" "$TMP" <<'JS'
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const [root, tmp] = process.argv.slice(2);
+const {apply} = await import(pathToFileURL(join(root, '.dsh/fm-primary.mjs')));
+const home = join(tmp, 'web-markers-home');
+const live = new Map();
+const handlers = new Map();
+const agents = {get: id => live.get(id)};
+const services = {profileContext: {name: 'web'}, agents};
+const web = {get: key => services[key], effect() {}, on(event, fn) {handlers.set(event, fn);}, agents};
+const agent = (id, header = {}) => ({id, session: {header: {cwd: home, ...header}},
+  ctx: {plugin: () => ({await: async () => {}, dispose() {}})}});
+const toolStandsDown = () => spawnSync('bash', ['-c', '. "$1/bin/fm-hook-host-lib.sh"; fm_is_non_supervisor_session', '_', root],
+  {env: {...process.env}}).status === 0;
+const sharedEnv = () => JSON.stringify(Object.entries(process.env).sort());
+await assert.rejects(apply(web, {root, home}), /requires a native sessionId/);
+{
+  const overlay = {get: key => ({agents, profileContext: {name: 'custom-host'}})[key], effect() {}, on(event, fn) {handlers.set(event, fn);}, agents};
+  Object.assign(process.env, {CLAUDE_JOB_DIR: join(tmp, 'claude-job'), DSH_FM_LAUNCH_RUNTIME: join(tmp, 'runtime')});
+  const before = sharedEnv();
+  for (const config of [{root, home}, {root, home, launch: join(tmp, 'elsewhere')}, {root, home, launch: ''}]) {
+    await assert.rejects(apply(overlay, config), /launch-owned runtime proof/);
+    assert.equal(sharedEnv(), before, 'a config without matching launch proof must not touch the shared environment');
+  }
+  delete process.env.DSH_FM_LAUNCH_RUNTIME;
+  await assert.rejects(apply(overlay, {root, home, launch: join(tmp, 'runtime')}), /launch-owned runtime proof/);
+  delete process.env.CLAUDE_JOB_DIR;
+  assert.equal(handlers.size, 0);
+}
+// Each Claude Code background-job marker alone must refuse the attachment
+// before it subscribes or touches the shared server environment, whatever the
+// target agent, so no tool and no already-open shell loses its marker.
+for (const marker of [{CLAUDE_JOB_DIR: join(tmp, 'claude-job')}, {CLAUDE_BG_SESSION_CREDENTIAL: 'fixture-credential'}]) {
+  Object.assign(process.env, marker);
+  const primary = agent('fixture-web-session');
+  live.set(primary.id, primary);
+  const before = sharedEnv();
+  await assert.rejects(apply(web, {root, home, sessionId: primary.id}), /refused: this DSH server inherited the Claude Code background-job marker/);
+  assert.equal(sharedEnv(), before, `a refused attachment must leave the shared environment untouched: ${Object.keys(marker)}`);
+  assert.equal(handlers.size, 0, 'a refused attachment must not subscribe to agent events');
+  assert.equal(toolStandsDown(), true, `a refused attachment must leave other tools standing down: ${Object.keys(marker)}`);
+  for (const key of Object.keys(marker)) delete process.env[key];
+  live.clear();
+}
+// The explicit FM_SUPERVISOR=1 opt-in already makes every tool supervise, so
+// the attachment proceeds and still changes nothing in the shared environment.
+Object.assign(process.env, {CLAUDE_JOB_DIR: join(tmp, 'claude-job'), FM_SUPERVISOR: '1'});
+const supervised = agent('fixture-web-session');
+live.set(supervised.id, supervised);
+let before = sharedEnv();
+await apply(web, {root, home, sessionId: supervised.id});
+assert.equal(handlers.has('agent/created'), true, 'an FM_SUPERVISOR=1 server must attach');
+assert.equal(sharedEnv(), before, 'an FM_SUPERVISOR=1 attachment must leave the shared environment untouched');
+delete process.env.CLAUDE_JOB_DIR;
+delete process.env.FM_SUPERVISOR;
+process.env.FM_NON_SUPERVISOR = '1';
+before = sharedEnv();
+await apply(web, {root, home, sessionId: 'fixture-web-session'});
+assert.equal(sharedEnv(), before, 'the operator\'s explicit FM_NON_SUPERVISOR stays in the shared environment');
+delete process.env.FM_NON_SUPERVISOR;
+console.log('ok - a Web attachment refuses a server carrying either Claude background-job marker and never changes the shared server environment');
+JS
 node --input-type=module - "$ROOT" "$TMP" <<'JS'
 import assert from 'node:assert/strict';
 import {mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, readdirSync, rmSync} from 'node:fs';
@@ -56,7 +128,8 @@ function setup(name, {failArm = false, failStart = false, slowStart = false} = {
   const followups = [];
   const injected = [];
   const agent = {id: name, session: {header: {cwd: home}}, inject(value) {injected.push(value);}, followup(value) {followups.push(value);}};
-  apply(ctx, {root: dir, home});
+  process.env.DSH_FM_LAUNCH_RUNTIME = dir;
+  apply(ctx, {root: dir, home, launch: dir});
   const emit = (type, payload) => handlers.get(type)?.(payload);
   const step = messages => handlers.get('agent/pre-step')({agent, messages, turn: 1, step: 1, signal: new AbortController().signal},
     async () => ({kind: 'enter', messages}));
@@ -281,7 +354,8 @@ while :; do sleep 0.05; done
 const owner = spawn(process.execPath, ['--input-type=module', '-e', `
   const {apply} = await import(${JSON.stringify(pathToFileURL(join(root, '.dsh/fm-primary.mjs')).href)});
   const handlers = new Map();
-  apply({on: (event, fn) => handlers.set(event, fn), effect() {}}, ${JSON.stringify({root: crashRoot, home: crash.home})});
+  process.env.DSH_FM_LAUNCH_RUNTIME = ${JSON.stringify(crashRoot)};
+  apply({on: (event, fn) => handlers.set(event, fn), effect() {}}, ${JSON.stringify({root: crashRoot, home: crash.home, launch: crashRoot})});
   await handlers.get('agent/created')({agent: {id: 'crash', session: {header: {cwd: ${JSON.stringify(crash.home)}}}, inject() {}, followup() {}}});
   setInterval(() => {}, 1000);
 `], {stdio: 'ignore'});
@@ -353,7 +427,8 @@ function hostFixture(name, {config = [], lock = 'self'} = {}) {
     writeFileSync(home + '/state/.lock', ${lock === 'self' ? 'String(process.pid)' : JSON.stringify(lock)});
     const handlers = new Map();
     const stops = [];
-    apply({on: (event, fn) => handlers.set(event, fn), effect: fn => stops.push(fn())}, ${JSON.stringify({root: dir, home})});
+    process.env.DSH_FM_LAUNCH_RUNTIME = ${JSON.stringify(dir)};
+    apply({on: (event, fn) => handlers.set(event, fn), effect: fn => stops.push(fn())}, ${JSON.stringify({root: dir, home, launch: dir})});
     const agent = {id: 'host', session: {header: {cwd: home}}, inject() {},
       followup: input => appendFileSync(home + '/state/followups', JSON.stringify(input.content[0].text) + '\\n')};
     process.on('SIGTERM', () => { for (const stop of stops) stop(); process.exit(0); });

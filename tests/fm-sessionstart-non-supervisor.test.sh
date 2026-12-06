@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Behavior tests for non-supervisor session isolation in bin/fm-sessionstart-run.sh,
 # bin/fm-sessionstart-nudge.sh, .opencode/plugins/fm-primary-sessionstart-nudge.js,
-# and bin/fm-hook-host-lib.sh (CLAUDE_BG_SESSION_CREDENTIAL, FM_NON_SUPERVISOR,
-# and the FM_SUPERVISOR=1 opt-in override).
+# and bin/fm-hook-host-lib.sh (CLAUDE_JOB_DIR, CLAUDE_BG_SESSION_CREDENTIAL,
+# FM_NON_SUPERVISOR, and the FM_SUPERVISOR=1 opt-in override).
 set -u
 
 if [ "${FM_SESSIONSTART_NONSUP_HARNESS:-0}" != 1 ]; then
@@ -47,40 +47,44 @@ run_hook_env() {  # <root> [env assignments and args...]
   local root=$1
   shift
   env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
-    -u CLAUDE_BG_SESSION_CREDENTIAL -u FM_NON_SUPERVISOR -u FM_SUPERVISOR \
+    -u CLAUDE_JOB_DIR -u CLAUDE_BG_SESSION_CREDENTIAL -u FM_NON_SUPERVISOR -u FM_SUPERVISOR \
     FM_GATE_REFUSE_BYPASS=0 FM_ROOT_OVERRIDE="$root" FM_HOME="$root" PATH="$RUN_PATH" \
     "$@"
 }
 
+# A stand-down must emit nothing at all, so output is captured to a file and
+# counted in bytes (assert_zero_bytes in tests/lib.sh).
+OUT_FILE="$TMP_ROOT/hook-output"
+
 test_claude_bg_credential_and_non_supervisor_stand_down() {
-  local root out rc
+  local root rc
 
   # 1. CLAUDE_BG_SESSION_CREDENTIAL=env-login stands down silently (0 bytes, no state created).
   root="$TMP_ROOT/bg-cred-fresh"
   make_run_primary "$root"
   rmdir "$root/state"
   rc=0
-  out=$(run_hook_env "$root" CLAUDE_BG_SESSION_CREDENTIAL=env-login "$RUN" --source startup </dev/null 2>&1) || rc=$?
+  run_hook_env "$root" CLAUDE_BG_SESSION_CREDENTIAL=env-login "$RUN" --source startup </dev/null >"$OUT_FILE" 2>&1 || rc=$?
   expect_code 0 "$rc" "CLAUDE_BG_SESSION_CREDENTIAL=env-login must exit 0"
-  [ -z "$out" ] || fail "CLAUDE_BG_SESSION_CREDENTIAL=env-login must emit 0 bytes, got: $out"
+  assert_zero_bytes "$OUT_FILE" "CLAUDE_BG_SESSION_CREDENTIAL=env-login must emit 0 bytes"
   assert_absent "$root/state" "non-supervisor background session must not create state directory"
 
   # 2. --pi-prerequisite preserves exit 3 intentional stand-down for non-supervisor sessions.
   root="$TMP_ROOT/bg-cred-pi"
   make_run_primary "$root"
   rc=0
-  out=$(run_hook_env "$root" CLAUDE_BG_SESSION_CREDENTIAL=env-login "$RUN" --pi-prerequisite --source startup </dev/null 2>&1) || rc=$?
+  run_hook_env "$root" CLAUDE_BG_SESSION_CREDENTIAL=env-login "$RUN" --pi-prerequisite --source startup </dev/null >"$OUT_FILE" 2>&1 || rc=$?
   expect_code 3 "$rc" "CLAUDE_BG_SESSION_CREDENTIAL=env-login with --pi-prerequisite must exit 3"
-  [ -z "$out" ] || fail "pi-prerequisite stand-down must emit 0 bytes, got: $out"
+  assert_zero_bytes "$OUT_FILE" "pi-prerequisite stand-down must emit 0 bytes"
   assert_absent "$root/state/.session-start-complete" "pi-prerequisite stand-down must not run startup"
 
   # 3. FM_NON_SUPERVISOR=1 stands down silently on primary homes.
   root="$TMP_ROOT/explicit-nonsup"
   make_run_primary "$root"
   rc=0
-  out=$(run_hook_env "$root" FM_NON_SUPERVISOR=1 "$RUN" --source startup </dev/null 2>&1) || rc=$?
+  run_hook_env "$root" FM_NON_SUPERVISOR=1 "$RUN" --source startup </dev/null >"$OUT_FILE" 2>&1 || rc=$?
   expect_code 0 "$rc" "FM_NON_SUPERVISOR=1 must exit 0"
-  [ -z "$out" ] || fail "FM_NON_SUPERVISOR=1 must emit 0 bytes, got: $out"
+  assert_zero_bytes "$OUT_FILE" "FM_NON_SUPERVISOR=1 must emit 0 bytes"
   assert_absent "$root/state/.session-start-complete" "FM_NON_SUPERVISOR=1 must not run startup"
   assert_absent "$root/state/.lock" "FM_NON_SUPERVISOR=1 must not acquire session lock"
 
@@ -132,14 +136,14 @@ test_nudge_tier_and_opencode_plugin_stand_down_for_non_supervisors() {
 
   # 1. Direct fm-sessionstart-nudge.sh stands down under CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1.
   rc=0
-  out=$(run_hook_env "$root" CLAUDE_BG_SESSION_CREDENTIAL=tok "$NUDGE" 2>&1) || rc=$?
+  run_hook_env "$root" CLAUDE_BG_SESSION_CREDENTIAL=tok "$NUDGE" >"$OUT_FILE" 2>&1 || rc=$?
   expect_code 0 "$rc" "nudge with CLAUDE_BG_SESSION_CREDENTIAL=tok must exit 0"
-  [ -z "$out" ] || fail "nudge with CLAUDE_BG_SESSION_CREDENTIAL=tok must be silent, got: $out"
+  assert_zero_bytes "$OUT_FILE" "nudge with CLAUDE_BG_SESSION_CREDENTIAL=tok must be silent"
 
   rc=0
-  out=$(run_hook_env "$root" FM_NON_SUPERVISOR=1 "$NUDGE" 2>&1) || rc=$?
+  run_hook_env "$root" FM_NON_SUPERVISOR=1 "$NUDGE" >"$OUT_FILE" 2>&1 || rc=$?
   expect_code 0 "$rc" "nudge with FM_NON_SUPERVISOR=1 must exit 0"
-  [ -z "$out" ] || fail "nudge with FM_NON_SUPERVISOR=1 must be silent, got: $out"
+  assert_zero_bytes "$OUT_FILE" "nudge with FM_NON_SUPERVISOR=1 must be silent"
 
   # 2. FM_SUPERVISOR=1 overrides non-supervisor markers in fm-sessionstart-nudge.sh.
   rc=0
@@ -167,8 +171,50 @@ EOF
   pass "fm-sessionstart-nudge and OpenCode plugin: non-supervisors stay silent while FM_SUPERVISOR=1 nudges"
 }
 
+test_claude_job_dir_background_job_stands_down_unless_supervisor() {
+  local root out rc
+
+  # A current Claude Code background job carries only CLAUDE_JOB_DIR: SessionStart
+  # must emit nothing, run no startup, and take no session lock.
+  root="$TMP_ROOT/job-dir-run"
+  make_run_primary "$root"
+  rc=0
+  run_hook_env "$root" CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" "$RUN" --source startup </dev/null >"$OUT_FILE" 2>&1 || rc=$?
+  expect_code 0 "$rc" "CLAUDE_JOB_DIR background job must exit 0"
+  assert_zero_bytes "$OUT_FILE" "CLAUDE_JOB_DIR background job must emit 0 bytes"
+  assert_absent "$root/state/.session-start-complete" "CLAUDE_JOB_DIR background job must not run startup"
+  assert_absent "$root/state/.lock" "CLAUDE_JOB_DIR background job must not acquire session lock"
+
+  root="$TMP_ROOT/job-dir-nudge"
+  make_run_primary "$root"
+  cp "$ROOT/bin/fm-sessionstart-nudge.sh" "$ROOT/bin/fm-primary-scope-lib.sh" \
+    "$ROOT/bin/fm-hook-host-lib.sh" "$ROOT/bin/fm-gate-refuse-lib.sh" \
+    "$ROOT/bin/fm-operational-input.sh" "$root/bin/"
+  chmod +x "$root/bin/fm-sessionstart-nudge.sh"
+  rc=0
+  run_hook_env "$root" CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" "$NUDGE" >"$OUT_FILE" 2>&1 || rc=$?
+  expect_code 0 "$rc" "nudge in a CLAUDE_JOB_DIR background job must exit 0"
+  assert_zero_bytes "$OUT_FILE" "nudge in a CLAUDE_JOB_DIR background job must be silent"
+
+  # FM_SUPERVISOR=1 still opts the same background job into supervision.
+  rc=0
+  out=$(run_hook_env "$root" FM_SUPERVISOR=1 CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" "$NUDGE" 2>&1) || rc=$?
+  expect_code 0 "$rc" "nudge with FM_SUPERVISOR=1 and CLAUDE_JOB_DIR must exit 0"
+  assert_equals "$NUDGE_LINE" "$out" "FM_SUPERVISOR=1 must override CLAUDE_JOB_DIR and emit the nudge line"
+
+  root="$TMP_ROOT/job-dir-supervisor"
+  make_run_primary "$root"
+  rc=0
+  out=$(run_hook_env "$root" FM_SUPERVISOR=1 CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" "$RUN" --source startup </dev/null) || rc=$?
+  expect_code 0 "$rc" "FM_SUPERVISOR=1 with CLAUDE_JOB_DIR must exit 0"
+  assert_contains "$out" "$FULL_BANNER$root" "FM_SUPERVISOR=1 must override CLAUDE_JOB_DIR and run full digest"
+  assert_present "$root/state/.session-start-complete" "FM_SUPERVISOR=1 with CLAUDE_JOB_DIR must complete startup"
+
+  pass "fm-sessionstart: a CLAUDE_JOB_DIR background job stands down while FM_SUPERVISOR=1 still supervises"
+}
+
 test_dsh_primary_launcher_clears_non_supervisor_markers_and_establishes_supervisor() {
-  local p rc digest child_out
+  local p rc digest
   p="$TMP_ROOT/dsh-primary-launch"
   mkdir -p "$p/home/bin" "$p/home/state" "$p/home/data" "$p/home/config" \
     "$p/fake" "$p/user/.dsh/profiles/dsh-tui/node_modules" "$p/operator"
@@ -182,7 +228,7 @@ test_dsh_primary_launcher_clears_non_supervisor_markers_and_establishes_supervis
   cat > "$p/fake/dsh-tui" <<SH
 #!/usr/bin/env bash
 [ "\${1:-}" = version ] && exit 0
-if [ -n "\${FM_NON_SUPERVISOR+x}" ] || [ -n "\${CLAUDE_BG_SESSION_CREDENTIAL+x}" ] || [ -n "\${FM_SUPERVISOR+x}" ]; then
+if [ -n "\${FM_NON_SUPERVISOR+x}" ] || [ -n "\${CLAUDE_JOB_DIR+x}" ] || [ -n "\${CLAUDE_BG_SESSION_CREDENTIAL+x}" ] || [ -n "\${FM_SUPERVISOR+x}" ]; then
   echo "inherited supervisor/non-supervisor markers were not cleared" >&2
   exit 12
 fi
@@ -193,20 +239,21 @@ FM_ROOT_OVERRIDE="$p/child-home" FM_HOME="$p/child-home" FM_NON_SUPERVISOR=1 \
   "$RUN" --source startup </dev/null > "\$FM_FAKE_DSH_CHILD_OUT" 2>&1 || exit \$?
 FM_ROOT_OVERRIDE="$p/child-home" FM_HOME="$p/child-home" CLAUDE_BG_SESSION_CREDENTIAL=child-tok \
   "$RUN" --source startup </dev/null >> "\$FM_FAKE_DSH_CHILD_OUT" 2>&1 || exit \$?
+FM_ROOT_OVERRIDE="$p/child-home" FM_HOME="$p/child-home" CLAUDE_JOB_DIR="$p/child-job" \
+  "$RUN" --source startup </dev/null >> "\$FM_FAKE_DSH_CHILD_OUT" 2>&1 || exit \$?
 SH
   printf '#!/bin/sh\nexit 0\n' > "$p/fake/dsh"
   chmod +x "$p/fake/dsh-tui" "$p/fake/dsh"
 
   rc=0
-  FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=bg-tok FM_SUPERVISOR=1 \
+  FM_NON_SUPERVISOR=1 CLAUDE_JOB_DIR="$p/bg-job" CLAUDE_BG_SESSION_CREDENTIAL=bg-tok FM_SUPERVISOR=1 \
     FM_HOME="$p/home" HOME="$p/user" DSH_HOME='' FM_DSH_SOURCE_HOME='' FM_DSH_OPERATOR_HOME="$p/operator" \
     FM_FAKE_DSH_DIGEST="$p/digest.out" FM_FAKE_DSH_CHILD_OUT="$p/child.out" PATH="$p/fake:$PATH" \
     bash "$ROOT/bin/fm-dsh-primary.sh" --model deepseek/deepseek-v4-pro --effort high -- 'opening' || rc=$?
   expect_code 0 "$rc" "fm-dsh-primary.sh launched from non-supervisor shell must exit 0"
   digest=$(cat "$p/digest.out" 2>/dev/null || true)
   assert_contains "$digest" "$FULL_BANNER$p/home" "fm-dsh-primary.sh must clear markers so primary SessionStart emits digest"
-  child_out=$(cat "$p/child.out" 2>/dev/null || true)
-  [ -z "$child_out" ] || fail "descendant non-supervisor jobs inside DSH primary must emit 0 bytes, got: $child_out"
+  assert_zero_bytes "$p/child.out" "descendant non-supervisor jobs inside DSH primary must emit nothing"
   assert_absent "$p/child-home/state/.lock" "descendant non-supervisor jobs inside DSH primary must not acquire lock"
 
   pass "fm-dsh-primary.sh clears inherited markers for primary digest without leaking FM_SUPERVISOR=1 to descendants"
@@ -216,5 +263,6 @@ fm_test_run_cases \
   test_claude_bg_credential_and_non_supervisor_stand_down \
   test_normal_and_explicit_supervisor_override_still_run \
   test_nudge_tier_and_opencode_plugin_stand_down_for_non_supervisors \
+  test_claude_job_dir_background_job_stands_down_unless_supervisor \
   test_dsh_primary_launcher_clears_non_supervisor_markers_and_establishes_supervisor \
   -- "$@"

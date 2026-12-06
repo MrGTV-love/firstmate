@@ -133,8 +133,8 @@ allow_exit() {
 # shellcheck source=bin/fm-hook-host-lib.sh
 . "$SCRIPT_DIR/fm-hook-host-lib.sh"
 
-# Standalone Claude background jobs (CLAUDE_BG_SESSION_CREDENTIAL non-empty) and
-# explicit FM_NON_SUPERVISOR=1 tasks running inside a home checkout are not
+# Standalone Claude background jobs and explicit FM_NON_SUPERVISOR=1 tasks running
+# inside a home checkout (fm_is_non_supervisor_session owns the markers) are not
 # primary supervisors unless FM_SUPERVISOR=1 is set; drain piped hook input so
 # large payloads never trigger EPIPE, skip parent busy-state updates, and exit 0.
 if fm_is_non_supervisor_session; then

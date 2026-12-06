@@ -989,6 +989,47 @@ SH
   pass "C9 spawn: secondmate launch pins supervision to its own harness"
 }
 
+# A secondmate supervises its own home. A pane that carries Claude Code
+# background-job markers, with config/launch-env-allowlist keeping them through
+# the filtered launch, must still start a supervising secondmate: every launched
+# harness command, including each one of a compound raw launch, sees both markers
+# empty, no supervisor opt-in, and the real non-supervisor predicate supervising.
+test_spawned_secondmate_clears_inherited_claude_job_markers() {
+  local shape harness commands w sm launchlog launch fakebin out seen expected
+  local -a raw
+  for shape in template compound-raw; do
+    case "$shape" in
+      template) harness=claude commands=1 raw=() ;;
+      compound-raw) harness=codex commands=2 raw=('codex --version && codex') ;;
+    esac
+    w="$TMP_ROOT/spawn-secondmate-job-markers-$shape"
+    sm="$w/sm"
+    launchlog="$w/launch.log"
+    mkdir -p "$w/home/config"
+    printf '%s\n' "$harness" > "$w/home/config/secondmate-harness"
+    printf '%s\n' HOME PATH CLAUDE_JOB_DIR CLAUDE_BG_SESSION_CREDENTIAL > "$w/home/config/launch-env-allowlist"
+    make_seeded_home "$sm" sm
+    spawn_secondmate_capture "$w" sm "$sm" "$launchlog" ${raw[@]+"${raw[@]}"} >/dev/null 2>&1 \
+      || fail "the $shape secondmate spawn with a job-marker allowlist failed"
+    fakebin="$w/tmux-sm/fakebin"
+    cat > "$fakebin/$harness" <<SH
+#!/usr/bin/env bash
+. "$ROOT/bin/fm-hook-host-lib.sh"
+if fm_is_non_supervisor_session; then verdict=stands-down; else verdict=supervises; fi
+echo "seen:\$verdict|\${CLAUDE_JOB_DIR:-}|\${CLAUDE_BG_SESSION_CREDENTIAL:-}|\${FM_SUPERVISOR-unset}"
+SH
+    chmod +x "$fakebin/$harness"
+    launch=$(cat "$launchlog")
+    out=$(unset FM_SUPERVISOR; PATH="$fakebin:$BASE_PATH" CLAUDE_JOB_DIR="$w/claude-job" \
+      CLAUDE_BG_SESSION_CREDENTIAL=fixture-credential bash -c "$launch" 2>&1)
+    seen=$(printf '%s\n' "$out" | grep '^seen:' || true)
+    expected='seen:supervises|||unset'
+    [ "$commands" = 1 ] || expected="$expected"$'\n'"$expected"
+    assert_equals "$expected" "$seen" "every command of a $shape secondmate launch from a pane carrying Claude job markers must supervise without them, got: $out"
+  done
+  pass "secondmate launch clears inherited Claude Code background-job markers from every command even when the allowlist keeps them"
+}
+
 # The harness fallback chain (secondmate-harness -> crew-harness -> own) still
 # resolves correctly with no model/effort tokens anywhere in the chain, and a
 # crew/scout (non-secondmate) launch is entirely unaffected by this feature: no
@@ -2736,6 +2777,7 @@ test_spawn_explicit_effort_overrides_secondmate_harness_token
 test_spawn_explicit_harness_does_not_inherit_secondmate_harness_tokens
 test_spawn_explicit_harness_uses_explicit_profile_axes
 test_spawned_secondmate_uses_its_harness_supervision_model
+test_spawned_secondmate_clears_inherited_claude_job_markers
 test_spawn_fallback_chain_and_crew_scout_unaffected
 test_bootstrap_sweep_propagates_and_reconverges
 test_bootstrap_sweep_propagates_when_tracked_current

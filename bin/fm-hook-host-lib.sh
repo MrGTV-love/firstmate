@@ -24,10 +24,11 @@
 # caller RUNS. A redundant run under Cursor wastes work; a skipped run under
 # Claude breaks the primary's supervision, which is the worse failure.
 #
-# Separate from host identity, standalone background jobs (for example Claude
-# sessions carrying non-empty CLAUDE_BG_SESSION_CREDENTIAL) and explicit
-# FM_NON_SUPERVISOR=1 tasks running inside a home directory are non-supervisor
-# jobs rather than primary supervisors. fm_is_non_supervisor_session stands them
+# Separate from host identity, standalone background jobs (Claude Code
+# background jobs, marked by a non-empty CLAUDE_JOB_DIR on current releases or
+# CLAUDE_BG_SESSION_CREDENTIAL on earlier ones) and explicit FM_NON_SUPERVISOR=1
+# tasks running inside a home directory are non-supervisor jobs rather than
+# primary supervisors. fm_is_non_supervisor_session stands them
 # down unless FM_SUPERVISOR=1 explicitly opts the session into supervision.
 
 # Return 0 when payload $1 was delivered by a foreign host whose own tracked
@@ -46,5 +47,6 @@ fm_hook_payload_is_foreign_host() {  # <payload>
 # turn-end hooks, unless FM_SUPERVISOR=1 explicitly opts into supervision.
 fm_is_non_supervisor_session() {
   [ "${FM_SUPERVISOR:-}" != 1 ] || return 1
-  [ "${FM_NON_SUPERVISOR:-}" = 1 ] || [ -n "${CLAUDE_BG_SESSION_CREDENTIAL:-}" ]
+  [ "${FM_NON_SUPERVISOR:-}" = 1 ] || [ -n "${CLAUDE_JOB_DIR:-}" ] \
+    || [ -n "${CLAUDE_BG_SESSION_CREDENTIAL:-}" ]
 }

@@ -26,15 +26,16 @@ FAKE = LAB / "claude"
 FAKE.symlink_to("/bin/bash")
 PROCS = []
 
-# The suite may itself run inside a Claude session. Its CLAUDE_CODE_SESSION_ID
-# and CLAUDE_PID are scrubbed so the foreign-owner negative control below is
-# genuinely id-less; the same-session positive control sets its own.
+# The suite may itself run inside a Claude session or Claude Code background
+# job. Every inherited CLAUDE_* variable is scrubbed: CLAUDE_CODE_SESSION_ID and
+# CLAUDE_PID so the foreign-owner negative control below is genuinely id-less
+# (the same-session positive control sets its own), and the background-job
+# markers so the synthetic owners are not stood down as non-supervisor
+# sessions (bin/fm-hook-host-lib.sh). This fixture does not source tests/lib.sh.
 BASE_ENV = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith(
-        ("FM_", "HERDR_", "PI_", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "GROK_", "CURSOR_")
-    )
+    if not k.startswith(("FM_", "HERDR_", "PI_", "CLAUDE_", "GROK_", "CURSOR_"))
 }
 
 

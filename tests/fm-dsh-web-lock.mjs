@@ -9,7 +9,7 @@ if (!process.env.FM_NATIVE_LOCK_FIXTURE) {
   const code = join(fixture, 'code'), home = join(fixture, 'home');
   mkdirSync(join(code, 'bin'), {recursive: true});
   mkdirSync(join(home, 'state'), {recursive: true});
-  for (const file of ['fm-lock.sh', 'fm-session-lock-lib.sh', 'fm-proc-info.py']) copyFileSync(join(root, 'bin', file), join(code, 'bin', file));
+  for (const file of ['fm-lock.sh', 'fm-session-lock-lib.sh', 'fm-hook-host-lib.sh', 'fm-omp-process-lib.sh', 'fm-proc-info.py']) copyFileSync(join(root, 'bin', file), join(code, 'bin', file));
   copyFileSync(recognition, join(code, 'bin/fm-dsh-lib.sh'));
   writeFileSync(join(code, 'bin/fm-cursor-lib.sh'), 'fm_cursor_process_matches() { return 1; }\n');
   writeFileSync(join(code, 'bin/fm-wake-lib.sh'), 'fm_lock_try_acquire() { mkdir "$1"; }\nfm_lock_acquire_wait() { mkdir "$1"; }\nfm_lock_release() { rmdir "$1"; }\n');
@@ -31,7 +31,8 @@ if (!process.env.FM_NATIVE_LOCK_FIXTURE) {
 } else {
   const home = temporary;
   const env = {...process.env, FM_HOME: home, FM_ROOT_OVERRIDE: home, FM_STATE_OVERRIDE: join(home, 'state'), FM_DSH_HARNESS: 'dsh', DSH_SHELL: '1', DSH_PROFILE: 'web', DSH_SESSION_ID: 'native-A'};
-  for (const name of ['CLAUDE_PID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDECODE', 'FM_TEST_HARNESS', 'FM_TEST_SEAM']) delete env[name];
+  for (const name of ['CLAUDE_PID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDECODE', 'CLAUDE_JOB_DIR', 'CLAUDE_BG_SESSION_CREDENTIAL',
+    'FM_NON_SUPERVISOR', 'FM_SUPERVISOR', 'FM_TEST_HARNESS', 'FM_TEST_SEAM']) delete env[name];
   const lock = join(home, 'state/.lock'), sidecar = join(home, 'state/.lock-session');
   const commandEnv = extra => Object.fromEntries(Object.entries({...env, ...extra}).filter(([, value]) => value !== undefined));
   const acquire = extra => spawnSync('bash', [join(root, 'bin/fm-lock.sh')], {env: commandEnv(extra), encoding: 'utf8'});
