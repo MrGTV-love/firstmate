@@ -485,28 +485,33 @@ case "$CLEANUP_LOCK_BOUND" in
 esac
 [ "$CLEANUP_LOCK_BOUND" -gt 0 ] || CLEANUP_LOCK_BOUND=2
 # A bounded checkpoint's watcher is KILLed at a hard stop, which its bound
-# (bin/fm-watch-checkpoint.sh) writes to this file, in whole epoch seconds,
-# before it sends any stop signal. Only this watcher reads it: a process this
-# watcher starts does not inherit the setting.
+# (bin/fm-watch-checkpoint.sh) writes to this file as a reading of the
+# system-wide CLOCK_MONOTONIC before it sends any stop signal. Only this watcher
+# reads it: a process this watcher starts does not inherit the setting.
 WATCH_HARD_STOP_FILE=${FM_WATCHER_HARD_STOP_FILE:-}
 unset FM_WATCHER_HARD_STOP_FILE
 
 # Sets <var> to the seconds one cleanup lock wait may take: CLEANUP_LOCK_BOUND,
 # cut so the wait ends at least a second before a published hard stop however
-# late the cleanup started. Three seconds come off the time left: one for the
-# whole-second readings of both ends, one for the wait's last poll and the
-# release after it, and one second of margin. With no time left the wait makes
-# one attempt, so a held lock leaves the stale-owner evidence that contention
-# past the bound leaves.
+# late the cleanup started. The time left is read on the clock the hard stop was
+# written on, through the same Perl call, never the wall clock, which can step;
+# two seconds come off it, one for the wait's last poll, the release after it
+# and the start of the wait, and one second of margin. With no time left, or
+# with a hard stop this watcher cannot read that clock to compare, the wait
+# makes one attempt, so a held lock leaves the stale-owner evidence that
+# contention past the bound leaves; with no hard stop published it takes the
+# whole bound.
 watcher_cleanup_lock_bound_to() {  # <var>, named other than this function's locals
-  local _stop='' _now _left _bound=$CLEANUP_LOCK_BOUND
+  local _stop='' _left _bound=$CLEANUP_LOCK_BOUND
   [ -z "$WATCH_HARD_STOP_FILE" ] || read -r _stop < "$WATCH_HARD_STOP_FILE" 2>/dev/null || true
   case "$_stop" in
-    ''|*[!0-9]*) ;;
+    ''|*[!0-9.]*) ;;
     *)
-      fm_epoch_seconds_to _now
-      _left=$((_stop - _now - 3))
-      [ "$_left" -gt 0 ] || _left=0
+      _left=$(perl -MTime::HiRes -e '
+        my $left = shift() - Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) - 2;
+        print $left > 0 ? int($left) : 0;
+      ' "$_stop" 2>/dev/null) || _left=0
+      case "$_left" in ''|*[!0-9]*) _left=0 ;; esac
       [ "$_left" -ge "$_bound" ] || _bound=$_left
       ;;
   esac

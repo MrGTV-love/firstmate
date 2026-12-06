@@ -106,11 +106,11 @@ trap 'rm -f "$OUT" "$ERR" "$HARD_STOP" "$HARD_STOP.tmp"' EXIT
 # lost (watcher_stop_signals in bin/fm-watch.sh), and the leader ignores that
 # TERM once its INT was honoured. The follow-up adds no time, so a cleanup it
 # starts has only what is left before KILL, however late it is sent. With a
-# <hard-stop-file>, the bound therefore writes there, in whole epoch seconds, the
-# time by which its KILL will have come: before it sends the first stop signal,
-# and again before the follow-up TERM. Each value is read from the epoch clock
-# before the monotonic time it is counted from, so it is never later than the
-# KILL. The watcher ends each cleanup lock wait before it
+# <hard-stop-file>, the bound therefore writes there its KILL time as a reading
+# of the system-wide CLOCK_MONOTONIC that times KILL itself, so no wall-clock
+# step can shift one against the other: before it sends the first stop signal, a
+# time no later than KILL's, and once it has, KILL's own. The watcher ends each
+# cleanup lock wait before it, reading the same clock
 # (watcher_cleanup_lock_bound_to in bin/fm-watch.sh). Only the watcher asks for
 # either; the supervision host's cleanup takes TERM as fatal, and the host is
 # stopped by TERM.
@@ -130,10 +130,10 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
       exit($timed_out ? 124 : (($? & 127) ? 128 + ($? & 127) : $? >> 8));
     }
     sub publish_hard_stop {
-      my $epoch = shift;
+      my $monotonic = shift;
       return unless length $hard_stop_file;
       open my $out, ">", "$hard_stop_file.tmp" or return;
-      print $out int($epoch), "\n";
+      printf $out "%.6f\n", $monotonic;
       close $out and rename "$hard_stop_file.tmp", $hard_stop_file;
     }
     for my $sig (qw(INT TERM HUP)) {
@@ -166,11 +166,12 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
         }
         if (@stop) {
           my $first = $stop[0];
-          publish_hard_stop(time + $kill_after);
+          publish_hard_stop($now + $kill_after);
           kill $_, -$pid for splice @stop;
           $now = clock_gettime(CLOCK_MONOTONIC);
           $kill_at = $now + $kill_after;
           $term_at = $now + 1 if $follow_up && $first eq "INT";
+          publish_hard_stop($kill_at);
         }
       }
       kill $_, -$pid for @stop;
@@ -181,8 +182,6 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
       }
       if (defined $term_at && $now >= $term_at) {
         undef $term_at;
-        my $epoch = time;
-        publish_hard_stop($epoch + $kill_at - clock_gettime(CLOCK_MONOTONIC));
         kill "TERM", $pid;
       }
       finish() if waitpid($pid, WNOHANG) == $pid;

@@ -712,27 +712,44 @@ watcher_gone_or_waits_for_marker_lock() {  # <state> <watcher-pid>
 
 # A follow-up TERM can come late, leaving its cleanup much less than the grace
 # before KILL. Each cleanup lock wait must still end before KILL by itself: here
-# the cleanup lock bound and the grace are both six seconds and the TERM comes
-# four seconds in, so no wait fits. While another process holds the
+# the cleanup lock bound and the grace are both ten minutes and the TERM comes
+# two seconds before KILL, so no wait fits, and a wait that wrongly started would
+# last long enough to be seen. While another process holds the
 # downtime-marker lock, the cleanup leaves the stale-owner evidence that
 # contention past the bound leaves; with the marker lock free, it still releases
 # the watcher lock and publishes the downtime. The watcher is held where it
-# waits for no lock, so a marker-lock wait it records is its cleanup's.
+# waits for no lock, so a marker-lock wait it records is its cleanup's. The
+# wall clock steps back a minute after the stop, through the epoch reader a
+# watcher on bash 3.2 forks (date +%s, fm_epoch_seconds_to in bin/fm-wake-lib.sh),
+# and must not lengthen any wait: KILL runs on the monotonic clock. On a newer
+# bash that reader is a builtin the step does not reach.
 test_a_late_follow_up_term_ends_cleanup_lock_waits_before_kill() {
-  local held home state watcher
+  local held home state watcher real_date
+  real_date=$(type -P date) || fail "could not locate date"
   for held in 1 0; do
     home=$(make_home "late-term-held-$held")
     state="$home/state"
     lose_watcher_interrupt_trap "$home"
-    start_bound_checkpoint "$home" "$CHECKPOINT" FM_CHECK_INTERVAL=999999 FM_WATCHER_CLEANUP_LOCK_BOUND=6 \
-      BASH_ENV="$home/lose-int.sh"
+    mkdir -p "$home/fakebin"
+    cat > "$home/fakebin/date" <<SH
+#!/usr/bin/env bash
+if [ "\$*" = +%s ] && [ -e "\$FM_HOME/epoch-stepped-back" ]; then
+  echo \$(( \$("$real_date" +%s) - 60 ))
+  exit
+fi
+exec "$real_date" "\$@"
+SH
+    chmod +x "$home/fakebin/date"
+    start_bound_checkpoint "$home" "$CHECKPOINT" FM_CHECK_INTERVAL=999999 FM_WATCHER_CLEANUP_LOCK_BOUND=600 \
+      BASH_ENV="$home/lose-int.sh" PATH="$home/fakebin:$PATH"
     fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test -e "$home/reached" \
       || fail_bound "$home" "the watcher never reached its poll loop: $(cat "$home/run/out" "$home/run/err")"
     watcher=$(cat "$state/.watch.lock/pid")
     [ "$held" = 0 ] || hold_lock "$state" "$state/.watcher-down.lock"
     set_bound_clock "$home" 86400
     await_bound_sent "$home" INT || fail_bound "$home" "the bound did not stop its watcher at its deadline"
-    set_bound_clock "$home" 86404
+    : > "$home/epoch-stepped-back"
+    set_bound_clock "$home" 86998
     await_bound_sent "$home" TERM || fail_bound "$home" "the bound did not send its late follow-up TERM"
     fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- watcher_gone_or_waits_for_marker_lock "$state" "$watcher" \
       || fail_bound "$home" "the watcher neither ended nor waited after its late follow-up TERM"
