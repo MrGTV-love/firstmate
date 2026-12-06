@@ -3152,6 +3152,8 @@ test_wedge_alarm_hung_channel_times_out_and_falls_through() {
   [ "$elapsed" -lt 15 ] || fail "a hung wedge notifier blocked the alarm for ${elapsed}s"
   grep -F 'command notifier timed out' "$daemon_log" >/dev/null \
     || fail "a hung wedge notifier did not log its timeout: $(cat "$daemon_log" 2>/dev/null)"
+  grep -F 'command notifier timed out' "$daemon_log" | grep -qF '(limit 1s)' \
+    || fail "the configured 1s notifier timeout was not honored: $(cat "$daemon_log" 2>/dev/null)"
   [ "$(cat "$output" 2>/dev/null)" = "away-mode WEDGED 900s" ] \
     || fail "a timed-out command notifier prevented the next channel"
   pass "a hung notifier is bounded, logged, and falls through to the next channel"
@@ -3195,6 +3197,10 @@ SH
     || fail "a hung notifier override did not log its timeout: $(cat "$daemon_log" 2>/dev/null)"
   grep -F 'herdr notifier timed out' "$daemon_log" >/dev/null \
     || fail "a hung notifier override prevented the next channel: $(cat "$daemon_log" 2>/dev/null)"
+  grep -F 'osascript notifier timed out' "$daemon_log" | grep -qF '(limit 1s)' \
+    || fail "the configured 1s osascript override timeout was not honored: $(cat "$daemon_log" 2>/dev/null)"
+  grep -F 'herdr notifier timed out' "$daemon_log" | grep -qF '(limit 1s)' \
+    || fail "the configured 1s herdr override timeout was not honored: $(cat "$daemon_log" 2>/dev/null)"
   pass "a hung notifier override is bounded, logged, and proceeds to the next channel"
 }
 

@@ -350,7 +350,8 @@ epipe_proc = subprocess.run(
     env=dict(env, FM_DURATION_NO_PROGRESS_SECS='30', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=epipe_w, stderr=subprocess.PIPE, timeout=20,
 )
 os.close(epipe_w)
-assert epipe_proc.returncode != 0 and (time.monotonic() - begun) < 15
+assert epipe_proc.returncode not in (0, 124) and (time.monotonic() - begun) < 15, epipe_proc.returncode
+assert 'produced no output' not in epipe_proc.stderr.decode(errors='replace'), epipe_proc.stderr
 assert not any(r.get('key') == 'f5.epipe' and r.get('exit') == 0 for r in rows()), rows()
 
 enospc_wrapper = tmp / 'enospc-sink-wrapper.py'
@@ -666,12 +667,12 @@ os.close(err_pipe_r)
 try:
     begun = time.monotonic()
     cross_res = subprocess.run(
-        [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'cross.sink.err', '--',
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '30', 'cross.sink.err', '--',
          sys.executable, '-c', 'import os; os.write(1, b"S" * 32768); os.write(2, b"boom\\n")'],
-        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='120'),
         cwd=workrepo, stdout=blk_w, stderr=err_pipe_w, timeout=20,
     )
-    assert cross_res.returncode != 0 and (time.monotonic() - begun) < 15.0, cross_res.returncode
+    assert cross_res.returncode not in (0, 124) and (time.monotonic() - begun) < 15.0, cross_res.returncode
     assert not any(r.get('key') == 'cross.sink.err' and r.get('exit') == 0 for r in rows()), rows()
 finally:
     for obj in (blk_r, blk_w):
