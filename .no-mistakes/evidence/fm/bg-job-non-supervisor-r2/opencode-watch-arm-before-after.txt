@@ -1,0 +1,19 @@
+Real OpenCode 1.19.6 TUI (throwaway npm install), local stub model on 127.0.0.1, isolated HOME.
+Each plain-checkout home had one in-flight task; the launching shell recorded its own pid in state/.lock and exec'd OpenCode.
+One turn ("hi" -> "OK"), then the session went idle. State listing transcribed from the run's command output.
+
+== base 3aa1774d + CLAUDE_JOB_DIR   (watcher ARMED: the bug)
+.idle-reap-next .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.RSBYvM
+.memory-health-next .open-loops-started .prelude-progress .typesafe-health-next .watch-arm-output.DSFrba
+.watch-arm-output.DSFrba.progress .watch.lock .watch.lock.owner.jzLteG lab-task.meta
+
+== target 7b84794b + CLAUDE_JOB_DIR   (stood down)
+.lock lab-task.meta
+
+== target 7b84794b, no marker   (normal primary still arms; listed about 30s after the other two)
+.home-input.json .home-summary-stage .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat
+.last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.gKvWbb .memory-alarmed
+.memory-calibration.json .memory-health-next .open-loops-started .open-loops.lock .secondmate-liveness-tick
+.typesafe-health-next .wake-queue .wake-queue.seq .watch-arm-output.XqLMef .watch-arm-output.XqLMef.progress
+.watch.lock .watch.lock.owner.KGgrrh .watcher-down github-accounting home-summary.json lab-task.meta
+memory-readings.jsonl open-loops.json terminal-outcomes

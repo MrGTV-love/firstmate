@@ -1,0 +1,8 @@
+### target fixture, clean copy, run with CLAUDE_JOB_DIR set (as from a background job)
+SETUP live synthetic owner= 30359 lock= 30359
+FIXED repeated non-owner Stops: all five ended safely
+COUNTERFACTUAL dead original owner: watcher= 41299
+FIXED same-session id owns the lock; a different id is still foreign
+COMPLETE
+### base fixture + target bin, run with CLAUDE_JOB_DIR set
+RuntimeError: synthetic owner did not publish a readable state/.lock; owner log=error: a non-supervisor session cannot take the session lock; operate read-only

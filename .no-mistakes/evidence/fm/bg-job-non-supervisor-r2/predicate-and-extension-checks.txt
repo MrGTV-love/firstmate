@@ -1,0 +1,12 @@
+### Pi/omp extension predicate and shell predicate (real functions)
+CLAUDE_JOB_DIR=/tmp/j                    ts_nonSupervisor=true shell_nonSupervisor=true
+CLAUDE_BG_SESSION_CREDENTIAL=t           ts_nonSupervisor=true shell_nonSupervisor=true
+CLAUDE_JOB_DIR=/tmp/j FM_SUPERVISOR=1    ts_nonSupervisor=false shell_nonSupervisor=false
+FM_NON_SUPERVISOR=1                      ts_nonSupervisor=true shell_nonSupervisor=true
+CLAUDE_JOB_DIR=                          ts_nonSupervisor=false shell_nonSupervisor=false
+### existing pi/omp suites
+ok - Pi branch supervision renders saved outcomes without supervising in a non-supervisor session
+ok - Pi watcher extension stays inert in a non-supervisor session
+ok - Pi turn-end extension starts no session-start transport in a non-supervisor session
+ok - .omp turn-end guard: a non-supervisor session publishes no home state and gets no digest
+ok - .omp watch: a non-supervisor secondmate publishes its task-session proof without arming

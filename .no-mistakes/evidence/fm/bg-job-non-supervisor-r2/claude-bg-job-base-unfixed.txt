@@ -1,0 +1,15 @@
+== BASE 3aa1774dd (unfixed): same real claude --bg job, same home ==
+hook=SessionStart CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset NO_MISTAKES_GATE=unset 
+hook=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset NO_MISTAKES_GATE=unset 
+hook=SessionStart CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset NO_MISTAKES_GATE=unset 
+hook=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset NO_MISTAKES_GATE=unset 
+hook=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset NO_MISTAKES_GATE=unset 
+state/.lock now: 72745 (was 9999999)
+.lock-session .session-start-complete .wake-queue 
+-- wake queue --
+check	memory-health-uncalibrated	check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-lab.z8TPoE/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm-lab.z8TPoE.
+check	open-loop-ledger	check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+-- transcript: Stop hook re-block --
+2026-12-05T23:44:51Z Stop hook blocking error from command "Stop": firstmate watcher wake - one supervision event needs a handling turn now.
+check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+Run bin/fm-wake-drain.sh first, handle ...   (excerpt of the job's transcript; the prompt asked only for "OK", job was still busy ~2.5 min later until stopped)

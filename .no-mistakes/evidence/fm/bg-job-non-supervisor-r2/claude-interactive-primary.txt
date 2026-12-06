@@ -1,0 +1,24 @@
+Real interactive Claude Code 2.1.337 primary (not a background job), target 7b84794b, same lab home as the 'after' background job:
+SessionStart CLAUDE_JOB_DIR= CLAUDE_BG_SESSION_CREDENTIAL=
+Stop stop_hook_active=false
+Stop stop_hook_active=true
+Stop stop_hook_active=true
+Stop stop_hook_active=true
+Stop stop_hook_active=true
+state/.lock (was 9999999): 6846
+session-start-complete: present
+-- pane:
+❯ Reply with the single word OK and nothing else. Do not run any tools.
+⏺ OK
+⏺ Stop hook feedback
+⏺ Bash(bin/fm-wake-drain.sh)
+⏺ Captain, I couldn't drain the wake queue. The Bash call bin/fm-wake-drain.sh was denied by the auto-mode permission classifier, so the overdue open-loop wake
+  The stop hook says one assigned obligation is overdue (check: open-loop-ledger, 1 item, recorded in state/open-loops.json). Until the queue is drained and
+⏺ Stop hook feedback
+⏺ Captain, this is the same blocker as before. The stop hook has raised a second wake, check: rearm-resurface, and I still can't drain the queue.
+⏺ Stop hook feedback
+⏺ Captain, the stop hook has re-raised check: rearm-resurface, but nothing has changed on my side. The drain command bin/fm-wake-drain.sh is still blocked by
+⏺ Stop hook feedback
+⏺ Captain, the same check: rearm-resurface wake came back on this Stop, and I'm still blocked. bin/fm-wake-drain.sh is denied by the permission classifier, and
+⏺ Stop hook feedback
+❯ 

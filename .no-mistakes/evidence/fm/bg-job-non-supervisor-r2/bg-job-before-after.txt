@@ -1,0 +1,49 @@
+Real Claude Code 2.1.337 background jobs (claude --bg) in disposable primary homes with one in-flight task and a dead lock owner.
+before = base 3aa1774d, after = target 7b84794b
+
+== before home (job 3989b212)
+-- hook probe (markers the real job carried; one line per Stop event):
+SessionStart CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=
+Stop stop_hook_active=false
+Stop stop_hook_active=true
+Stop stop_hook_active=true
+-- state/.lock (seeded 9999999): 79543
+-- state/.lock-session: 3989b212-f342-4f97-9539-616dd6a336c6
+-- state entries: .claude-autoarm-epoch .claude-autoarm.lock.owner.toyspk .guard-pass-checked .guard-watcher-stale-banner .heartbeat-streak .home-input.json .home-summary-stage .host-mirror.jsonl .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-monitor.hold.HdrJxy .lock-session .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .secondmate-liveness-tick .seen-memory-health .session-start-agents-baseline .session-start-complete .startup-network.delivered .startup-network.report .startup-network.status .startup-network.timings .supervision-host-left .supervision-host.log .trace-context-effective .typesafe-health-next .wake-queue .wake-queue.seq .watch-cycle-exits.log .watch-deliveries.log .watch.lock .watch.lock.owner.i9Tji9 .watcher-down github-accounting guard-events.jsonl home-summary.json lab-task.meta memory-readings.jsonl open-loops.json probe.log procevent terminal-outcomes
+-- turns (prompt, assistant replies, Stop-hook wakes):
+user: Reply with the single word OK and nothing else. Do not run any tools.
+assistant: OK
+user: <task-notification>
+Stop hook blocking error from command "Stop": firstmate watcher wake - one supervision event needs a handling turn now.
+check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)
+assistant: Captain, I couldn't drain the wake queue. The Bash call to `bin/fm-wake-drain.sh` was denied by the auto-mode permission classifier as a destructive or unwanted action. I haven't tried another route around it.
+user: <task-notification>
+Stop hook blocking error from command "Stop": firstmate watcher wake - one supervision event needs a handling turn now.
+check: rearm-resurface
+assistant: Captain, the second wake is also blocked, and I still can't drain it. Running `bin/fm-wake-drain.sh` was denied by the auto-mode classifier last time, and I haven't retried it, since a verbatim retry would be 
+
+== after home (job c67adb3d)
+-- hook probe (markers the real job carried; one line per Stop event):
+SessionStart CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=
+Stop stop_hook_active=false
+-- state/.lock (seeded 9999999): 9999999
+-- state/.lock-session: <absent>
+-- state entries: .lock lab-task.meta probe.log
+-- turns (prompt, assistant replies, Stop-hook wakes):
+user: Reply with the single word OK and nothing else. Do not run any tools.
+assistant: OK
+
+Opt-in: same target commit, job env carries FM_SUPERVISOR=1 (settings env)
+== optin home (job f650db34)
+-- hook probe (markers the real job carried; one line per Stop event):
+SessionStart CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=
+Stop stop_hook_active=false
+-- state/.lock (seeded 9999999): 58147
+-- state/.lock-session: f650db34-02b1-415f-a433-ec7e26e9d61f
+-- state entries: .claude-autoarm-epoch .guard-pass-checked .guard-watcher-stale-banner .heartbeat-streak .home-input.json .home-summary-stage .host-mirror.jsonl .idle-reap-next .inactive-outcome-reconcile .last-check .last-heartbeat .last-watcher-beat .lavish-auto-retire-next .lock .lock-monitor .lock-session .memory-alarmed .memory-calibration.json .memory-health-next .open-loops-resurfaced .open-loops-started .open-loops-surfaced .open-loops.lock .prelude-progress .secondmate-liveness-tick .seen-memory-health .session-start-agents-baseline .session-start-complete .startup-network.report .startup-network.status .startup-network.timings .supervision-host-left .supervision-host.log .trace-context-effective .typesafe-health-next .wake-queue .wake-queue.seq .watch-cycle-exits.log .watch-deliveries.log .watcher-down github-accounting guard-events.jsonl home-summary.json lab-task.meta memory-readings.jsonl open-loops.json probe.log procevent terminal-outcomes
+-- turns (prompt, assistant replies, Stop-hook wakes):
+user: Reply with the single word OK and nothing else. Do not run any tools.
+assistant: OK
+user: <task-notification>
+Stop hook blocking error from command "Stop": firstmate watcher wake - one supervision event needs a handling turn now.
+check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)

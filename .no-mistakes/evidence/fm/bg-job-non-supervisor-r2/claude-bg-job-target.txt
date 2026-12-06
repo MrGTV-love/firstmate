@@ -1,0 +1,14 @@
+== TARGET d528b9fc9: real 'claude --bg' (2.1.337 (Claude Code)) in a disposable primary home with one in-flight task and a stale lock 9999999 ==
+-- hook environment (marker presence only) --
+hook=SessionStart CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset NO_MISTAKES_GATE=unset FM_HOME=unset
+hook=Stop CLAUDE_JOB_DIR=set CLAUDE_BG_SESSION_CREDENTIAL=unset FM_SUPERVISOR=unset FM_NON_SUPERVISOR=unset NO_MISTAKES_GATE=unset FM_HOME=unset
+-- state/ after the job finished its turn --
+.fm-lab-keeper
+.fm-lab-keeper.log
+.fm-lab-tmux-dir
+.lock
+task1.meta
+state/.lock=9999999
+-- job --
+6c9f9b8e background idle done
+transcript_found=True assistant_text_replies=1 firstmate_markers_in_transcript={'supervision': 80}

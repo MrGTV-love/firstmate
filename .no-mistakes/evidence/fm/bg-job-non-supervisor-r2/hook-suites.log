@@ -1,0 +1,14 @@
+== fm-turnend-non-supervisor
+ok - non-supervisor sessions take no mirror, hold, or session-lock surface from the primary
+ok - fm-turnend-guard: CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1 stand down cleanly
+ok - fm-turnend-guard: normal sessions and FM_SUPERVISOR=1 overrides enforce supervision
+ok - fm-claude-stop-autoarm and cursor stop: non-supervisors leave stale locks untouched while FM_SUPERVISOR=1 reclaims and arms
+ok - Claude Stop path: a CLAUDE_JOB_DIR background job stands down while FM_SUPERVISOR=1 still supervises
+rc=0
+== fm-sessionstart-non-supervisor
+ok - fm-sessionstart-run: CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1 stand down with zero digest output
+ok - fm-sessionstart-run: normal primaries, secondmates, and FM_SUPERVISOR=1 overrides run full digest
+ok - fm-sessionstart-nudge and OpenCode plugin: non-supervisors stay silent while FM_SUPERVISOR=1 nudges
+ok - fm-sessionstart: a CLAUDE_JOB_DIR background job stands down while FM_SUPERVISOR=1 still supervises
+ok - fm-dsh-primary.sh clears inherited markers for primary digest without leaking FM_SUPERVISOR=1 to descendants
+rc=0

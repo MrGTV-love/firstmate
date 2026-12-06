@@ -1,0 +1,13 @@
+Real bin/fm-dsh-primary.sh + dsh-tui 0.16.1, launched from a shell carrying CLAUDE_JOB_DIR; isolated DSH source/operator homes, no API key (no model calls).
+== dsh-before
+lock=40296 session-start-complete=present
+{"at":1796509912298,"pid":40296,"event":"startup","session":"c26ddd3d-b5f6-4e94-aa08-b1388059bae2"}
+{"at":1796509935470,"pid":40296,"event":"turnend-guard","code":0}
+{"at":1796509936225,"pid":40296,"event":"turn-end","seq":19}
+{"at":1796509937206,"pid":40296,"event":"turnend-guard","code":0}
+== dsh-after
+lock=40282 session-start-complete=present
+{"at":1796509912298,"pid":40282,"event":"startup","session":"6f716db4-a661-45c3-877b-695666a900f6"}
+{"at":1796509936554,"pid":40282,"event":"turnend-guard","code":0}
+{"at":1796509937242,"pid":40282,"event":"turn-end","seq":19}
+{"at":1796509938239,"pid":40282,"event":"turnend-guard","code":0}

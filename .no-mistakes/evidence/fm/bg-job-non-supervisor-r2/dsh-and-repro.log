@@ -1,0 +1,61 @@
+ok - empty Web homes refuse missing/invalid SID or missing native shell evidence before authority publication; status remains usable
+ok - canonical native acquire/reconfirm/owned-release, next-primary progress, same-PID sibling/child refusal, stale-release refusal, dead old-server same-ID reclaim, failed removal keeps the pair and same-ID recovery, closer-harness rejection, foreign owner preserved
+ok - actual SDK Web config without sessionId refuses before environment mutation or legacy subscription
+ok - actual SDK owned TUI profile preserves legacy root/home startup and one supervision followup, and ignores inherited Web identity
+ok - native Web existing/resumed Agent through real inspect and canonical lock: free/dead acquire, live foreign refusal, explicit env, no startup, one followup, true-termination release barrier, visible fail-closed release failure with later recovery, no HMR/stale release and scoped cleanup
+ok - a validated Web attachment clears only the inherited Claude background-job markers from the shared server environment
+ok - DSH primary enters its digest ahead of the brief in the first step, reports startup failure there, bounds guard follow-ups, preserves wake acknowledgement, excludes children, retires watcher descendants on disposal and native SIGKILL, and parks the supervision host only on an opted-in home it owns
+rc=0
+
+== foreign-owner repro run with CLAUDE_JOB_DIR inherited
+FIXED repeated non-owner Stops: all five ended safely
+fresh-beat-only counterfactual rc=0 stdout='{"systemMessage":"FIRSTMATE SUPERVISION IS OWNED BY ANOTHER LIVE SESSION: this read-only session cannot and should not arm or repair the watcher (lock owner pid 52582). Allowing this turn to end safely; the owning session must restore supervision."}\n' stderr=''
+Traceback (most recent call last):
+  File "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M943RVGJCZC6BHJTQ2XMRMFE/tests/fm-turnend-foreign-owner-repro.py", line 207, in <module>
+    until(
+    ~~~~~^
+        lambda: (root / "state/.watch.lock/pid").is_file(),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        message="replacement owner did not publish state/.watch.lock/pid",
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M943RVGJCZC6BHJTQ2XMRMFE/tests/fm-turnend-foreign-owner-repro.py", line 99, in until
+    raise RuntimeError(message() if callable(message) else message)
+RuntimeError: replacement owner did not publish state/.watch.lock/pid
+rc=1
+
+== foreign-owner repro, CLAUDE_JOB_DIR inherited, without the gate agent's NO_MISTAKES_GATE
+FIXED repeated non-owner Stops: all five ended safely
+fresh-beat-only counterfactual rc=0 stdout='{"systemMessage":"FIRSTMATE SUPERVISION IS OWNED BY ANOTHER LIVE SESSION: this read-only session cannot and should not arm or repair the watcher (lock owner pid 39801). Allowing this turn to end safely; the owning session must restore supervision."}\n' stderr=''
+Traceback (most recent call last):
+  File "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M943RVGJCZC6BHJTQ2XMRMFE/tests/fm-turnend-foreign-owner-repro.py", line 207, in <module>
+    until(
+    ~~~~~^
+        lambda: (root / "state/.watch.lock/pid").is_file(),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        message="replacement owner did not publish state/.watch.lock/pid",
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M943RVGJCZC6BHJTQ2XMRMFE/tests/fm-turnend-foreign-owner-repro.py", line 99, in until
+    raise RuntimeError(message() if callable(message) else message)
+RuntimeError: replacement owner did not publish state/.watch.lock/pid
+rc=1
+
+== target 7b84794b copied to a plain checkout outside the gate worktree, CLAUDE_JOB_DIR inherited (the two failures above are the gate worktree's lifecycle refusal)
+other-session acquisition rc=0 stdout='lock_rc=1\n' stderr='error: another live firstmate session holds the lock (pid 60705, session synthetic-same); operate read-only until resolved\n'
+same-session stop rc=2 stdout='' stderr='●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n●  TURN WOULD END BLIND - SUPERVISION IS OFF\n●  1 task(s) in flight, but no live watcher holds this home
+other-session stop rc=0 stdout='{"systemMessage":"FIRSTMATE SUPERVISION IS OWNED BY ANOTHER LIVE SESSION: this read-only session cannot and should not arm or repair the watcher (lock owner pid 60705). Allowing this turn 
+FIXED same-session id owns the lock; a different id is still foreign
+single owner, no autoarm firing rc=0 stdout='lock acquired: harness pid 71305\nsingle_owner_verified=1\nsingle_owner_guard_rc=2\n' stderr='●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n●  TURN
+COMPLETE
+rc=0
+
+== mutation check (disposable copy): Web attachment clearing line removed
+ok - empty Web homes refuse missing/invalid SID or missing native shell evidence before authority publication; status remains usable
+ok - canonical native acquire/reconfirm/owned-release, next-primary progress, same-PID sibling/child refusal, stale-release refusal, dead old-server same-ID reclaim, failed removal keeps the pair and 
+ok - actual SDK Web config without sessionId refuses before environment mutation or legacy subscription
+AssertionError [ERR_ASSERTION]: the attached Web primary's own tool command must reconfirm its lock: error: a non-supervisor session cannot take the session lock; operate read-only
+AssertionError [ERR_ASSERTION]: native Web SDK scenario must pass
+rc=1
