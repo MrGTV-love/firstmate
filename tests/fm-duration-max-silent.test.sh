@@ -625,7 +625,7 @@ stall_np_child = (
 )
 begun = time.monotonic()
 stall_np_res = subprocess.run(
-    [sys.executable, str(stall_persist_wrapper), str(helper), 'run', '--max-silent-seconds', '5.0', 'snap.np.stalled', '--',
+    [sys.executable, str(stall_persist_wrapper), str(helper), 'run', '--max-silent-seconds', '30.0', 'snap.np.stalled', '--',
      sys.executable, '-c', stall_np_child, str(stall_np_entered), str(stall_np_done)],
     env=dict(env, FM_TEST_STALL_MODE='write_trip', FM_TEST_SNAP_ENTERED_FILE=str(stall_np_entered),
              FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='60'),
@@ -633,7 +633,7 @@ stall_np_res = subprocess.run(
 )
 stall_np_done_at = time.monotonic()
 stall_np_elapsed = stall_np_done_at - begun
-assert stall_np_res.returncode == 124 and stall_np_entered.exists() and not stall_np_done.exists(), (
+assert stall_np_res.returncode == 124 and stall_np_entered.exists() and not stall_np_done.exists() and re.search(r'^no_progress:', stall_np_res.stderr, re.M) and 'max_silent:' not in stall_np_res.stderr, (
     stall_np_res.returncode, stall_np_entered.exists(), stall_np_done.exists(), stall_np_elapsed, stall_np_res.stderr
 )
 stall_np_post_trip = stall_np_done_at - float(stall_np_entered.read_text())

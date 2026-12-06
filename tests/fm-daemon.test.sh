@@ -3149,11 +3149,11 @@ test_wedge_alarm_hung_channel_times_out_and_falls_through() {
     FM_WEDGE_ALARM_CHANNEL=$'command:sleep 30\n'"$channel" \
     wedge_alarm_notify "away-mode WEDGED 900s" "/s/.marker"
   elapsed=$((SECONDS - start))
-  [ "$elapsed" -lt 15 ] || fail "a hung wedge notifier blocked the alarm for ${elapsed}s"
+  [ "$elapsed" -lt 9 ] || fail "a hung wedge notifier blocked the alarm for ${elapsed}s (expected <9s below 10s default)"
   grep -F 'command notifier timed out' "$daemon_log" >/dev/null \
     || fail "a hung wedge notifier did not log its timeout: $(cat "$daemon_log" 2>/dev/null)"
-  grep -F 'command notifier timed out' "$daemon_log" | grep -qF '(limit 1s)' \
-    || fail "the configured 1s notifier timeout was not honored: $(cat "$daemon_log" 2>/dev/null)"
+  grep -Eq 'command notifier timed out after [1-8]s \(limit 1s\)' "$daemon_log" \
+    || fail "the configured 1s notifier timeout was not enforced below the 10s default: $(cat "$daemon_log" 2>/dev/null)"
   [ "$(cat "$output" 2>/dev/null)" = "away-mode WEDGED 900s" ] \
     || fail "a timed-out command notifier prevented the next channel"
   pass "a hung notifier is bounded, logged, and falls through to the next channel"
@@ -3197,10 +3197,10 @@ SH
     || fail "a hung notifier override did not log its timeout: $(cat "$daemon_log" 2>/dev/null)"
   grep -F 'herdr notifier timed out' "$daemon_log" >/dev/null \
     || fail "a hung notifier override prevented the next channel: $(cat "$daemon_log" 2>/dev/null)"
-  grep -F 'osascript notifier timed out' "$daemon_log" | grep -qF '(limit 1s)' \
-    || fail "the configured 1s osascript override timeout was not honored: $(cat "$daemon_log" 2>/dev/null)"
-  grep -F 'herdr notifier timed out' "$daemon_log" | grep -qF '(limit 1s)' \
-    || fail "the configured 1s herdr override timeout was not honored: $(cat "$daemon_log" 2>/dev/null)"
+  grep -Eq 'osascript notifier timed out after [1-8]s \(limit 1s\)' "$daemon_log" \
+    || fail "the configured 1s osascript override timeout was not enforced below the 10s default: $(cat "$daemon_log" 2>/dev/null)"
+  grep -Eq 'herdr notifier timed out after [1-8]s \(limit 1s\)' "$daemon_log" \
+    || fail "the configured 1s herdr override timeout was not enforced below the 10s default: $(cat "$daemon_log" 2>/dev/null)"
   pass "a hung notifier override is bounded, logged, and proceeds to the next channel"
 }
 

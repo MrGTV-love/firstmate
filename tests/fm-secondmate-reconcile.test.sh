@@ -88,7 +88,7 @@ while IFS= read -r -d '' a; do rargs+=("$a"); done \
 cmd=${rargs[0]}
 rc=0
 if [ "${FM_TEST_RECONCILE_REMOTE_DELAY:-0}" -gt 0 ]; then
-  sleep "$FM_TEST_RECONCILE_REMOTE_DELAY"; [ -z "${FM_TEST_RECONCILE_REMOTE_DONE:-}" ] || : > "$FM_TEST_RECONCILE_REMOTE_DONE"
+  d=${FM_TEST_RECONCILE_REMOTE_DONE:-}; SECONDS=0; sleep "$FM_TEST_RECONCILE_REMOTE_DELAY" & sp=$!; [ -z "$d" ] || trap 'kill "$sp" 2>/dev/null || true; printf "%s\n" "$SECONDS" > "$d.term"; exit 143' TERM; wait "$sp"; [ -z "$d" ] || : > "$d"
 fi
 env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" \
   "$FM_REMOTE_CODE_ROOT/bin/$cmd" "${rargs[@]:1}" || rc=$?
@@ -934,7 +934,7 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
     || fail "the reconcile notify request could not be recorded"
   elapsed=$(( $(date +%s) - started ))
   [ ! -e "$home/remote-delay.done" ] || fail "Bearings waited until the delayed remote ssh completed (${elapsed}s)"
-  [ "$elapsed" -lt 45 ] || fail "Bearings and request publication waited past the collector budget behind remote delivery (${elapsed}s)"
+  [ "$elapsed" -lt 45 ] && [ -s "$home/remote-delay.done.term" ] && [ "$(cat "$home/remote-delay.done.term")" -lt 5 ] || fail "Bearings did not enforce FM_SNAPSHOT_BUDGET=1 below the 5s default (outer=${elapsed}s, ssh_term=$(cat "$home/remote-delay.done.term" 2>/dev/null || echo none)s)"
   printf '%s' "$snap" | jq -e '.secondmates | any(.id == "remote-offpath-mate" and .freshness == "cached" and .age_seconds == 100)' >/dev/null \
     || fail "the delayed queue did not leave an age-labeled cached mismatch row"
   requests=$(find "$home/state/reconcile-notify" -maxdepth 1 -type f -name 'request-*.json' | wc -l | tr -d '[:space:]')
