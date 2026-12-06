@@ -242,17 +242,19 @@
 # This script owns both <n> values the same way, and --check-coverage reports
 # family_parallel, family_parallel_shards, family_parallel_jobs, herdr, and
 # herdr_shards (member and shard counts).
-# --changed is conservative: it over-selects related families rather than
-# under-selecting, and never expands to the complete suite unless --all. One
-# place it is deliberately narrow is a bin/ path with no curated family: a test
-# that names it is selected as that SCRIPT, because the reference is per-script
-# evidence. Consumer bin/ scripts still resolve through the curated map, so
-# recorded family-level coupling still expands to the whole family.
-# The vendored-skill arm for .agents/skills/hyper-jev/ is another exception: it
-# selects no suite except for SKILL.md, which retains its earlier family-selection
-# rule, and the starter's src/core/ client, which bin/fm-skill-pick.mjs imports.
-# The verify-wake-queue model files likewise select no suite; its SKILL.md keeps
-# the shared skill rule.
+# --changed maps each changed path through a curated map of families and
+# scripts. A path the map does not name is selected by the tests that name it,
+# each as that SCRIPT and never widened to its family, because a reference is
+# per-script evidence; a bin/ path with no curated family adds the curated
+# selection of the bin/ scripts that consume it. A skill or a doc the map names
+# (AGENTS.md, CONTRIBUTING.md, docs/supervision-protocols/) is selected by the
+# tests that read it (prose_readers), and selects nothing when no test does. A
+# changed path with no mapping and no reader makes the selection the complete
+# suite, with a log line naming the path, instead of refusing.
+# The vendored-skill arm for .agents/skills/hyper-jev/ selects no suite except
+# for SKILL.md, which follows the skill rule, and the starter's src/core/
+# client, which bin/fm-skill-pick.mjs imports. The verify-wake-queue model
+# files likewise select no suite; its SKILL.md follows the skill rule.
 # tests/lib.sh, tests/fixtures.sh, tests/*-helpers.sh and tests/*-fixture.sh are
 # shared files that map to the suites naming them; a fixture under
 # tests/fixtures/<dir>/ is mapped by that directory instead. The flat omp ANSI
@@ -1807,7 +1809,7 @@ test_source_edges() {
 # file (a `.` or `source` line naming <name>.sh) for which tests/<name>.sh exists, whose code lines (comment lines are
 # not read) name a needle, selects every test that sources it, followed through helpers that source further helpers.
 # Neither rule follows the base library - tests/lib.sh and every helper it sources: every test loads it, so a
-# reference there would select the complete suite, which this map never does; a change to a base file itself is
+# reference there would select the complete suite for any needle it names; a change to a base file itself is
 # selected by its own arm below.
 tests_naming() {  # <needle>...
   local needle f h edges base_libs seen=' ' grown=1
@@ -1871,29 +1873,19 @@ tests_naming() {  # <needle>...
     }' | LC_ALL=C sort
 }
 
-families_for_test_reference() {  # <needle>...
+# Tests that name a needle, selected as individual scripts rather than widened
+# to each referencing test's whole family. A reference is per-script evidence:
+# a family groups suites by how they may run together, not by what they read,
+# so one real-Herdr E2E sourcing a shared helper must not drag in every other
+# script of that expensive family. Fails when no test names a needle.
+scripts_for_test_reference() {  # <needle>...
   local s
-  local found=0
-  while IFS= read -r s; do
-    [ -n "$s" ] || continue
-    family_for_basename "$(basename "$s")"
-    found=1
-  done < <(tests_naming "$@")
-  [ "$found" -eq 1 ]
-}
-
-# Tests that name <needle>, selected as individual scripts rather than widened
-# to each referencing test's whole family. A direct reference is per-script
-# evidence, so it selects per script: one real-Herdr E2E sourcing a shared
-# helper must not drag in every other script of that expensive family.
-scripts_for_test_reference() {
-  local needle=$1 s
   local found=0
   while IFS= read -r s; do
     [ -n "$s" ] || continue
     printf '__script__:%s\n' "$(basename "$s")"
     found=1
-  done < <(tests_naming "$needle")
+  done < <(tests_naming "$@")
   [ "$found" -eq 1 ]
 }
 
@@ -1951,8 +1943,24 @@ families_for_unmapped_bin() {
   [ "$found" -eq 1 ]
 }
 
-# Conservative path → family map. Over-selects rather than under-selects.
-# Never expands to the complete suite.
+# prose_readers <path> [<needle>...]: the suites that read a doc or skill at
+# <path>: those naming <path> or a needle. A path the documentation audience
+# inventory lists is also read by the inventory's check, which validates every
+# listed surface's links, so the suites naming the inventory read it too. Fails
+# when no suite reads the prose; the caller then selects nothing, since a doc
+# no suite reads cannot fail one.
+prose_readers() {  # <path> [<needle>...]
+  local inventory=docs/documentation-audiences.json
+  if [ -f "$inventory" ] && grep -Fq "\"$1\"" "$inventory"; then
+    scripts_for_test_reference "$@" "$inventory"
+  else
+    scripts_for_test_reference "$@"
+  fi
+}
+
+# Conservative path -> family map. Over-selects rather than under-selects. A
+# path it cannot map (__unmapped__) makes select_changed take the complete
+# suite.
 path_rule_is_valid() {
   local pattern=${1%%$'\t'*} target=${1#*$'\t'}
   [ -n "$pattern" ] && [ "$pattern" != "$1" ] || return 1
@@ -1991,7 +1999,7 @@ families_for_manifest_paths() {
 }
 
 families_for_changed_path() {
-  local path=$1 fixture_ref
+  local path=$1 fixture_ref skill_dir
   case "$path" in
     tests/manifests/weight-hints.tsv)
       printf '%s\n' "__script__:fm-test-manifests.test.sh"
@@ -2067,7 +2075,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-omp-harness.test.sh
       printf '%s\n' __script__:fm-omp-harness-extensions.test.sh
       printf '%s\n' __script__:fm-omp-harness-watch.test.sh
-      families_for_test_reference "$path" || true
+      scripts_for_test_reference "$path" || true
       ;;
     bin/fm-slack*|bin/fm_slack*.py)
       printf '%s\n' __script__:fm-slack-watch.test.sh
@@ -2312,10 +2320,6 @@ families_for_changed_path() {
     .pi/extensions/fm-branch-supervision.ts|.pi/extensions/lib/fm-async-exec.ts|\
     .pi/extensions/lib/fm-branch-dispatch.ts|.pi/extensions/lib/fm-native-contract.ts)
       # The portable suites that actually load these files, named one by one.
-      # Left unmapped, a Pi extension library resolves through the reference
-      # scan, which widens to each referencing suite's WHOLE family - and
-      # these suites sit in four different families, so that pulls in dozens
-      # of suites with nothing to do with Pi.
       printf '%s\n' __script__:fm-pi-branch-extension.test.sh
       printf '%s\n' __script__:fm-pi-watch-extension.test.sh
       printf '%s\n' __script__:fm-calm-pi-extension.test.sh
@@ -2525,16 +2529,11 @@ families_for_changed_path() {
       printf '%s\n' pure-contract-unit
       retirement_tests_for_reference "$path" || true
       ;;
-    .agents/skills/quota-array-dispatch/SKILL.md)
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' live-harness-optin
-      ;;
-    .agents/skills/harness-adapters/SKILL.md|.agents/skills/harness-adapters/references/*)
-      printf '%s\n' pure-contract-unit
-      printf '%s\n' live-harness-optin
-      ;;
-    .agents/skills/*/SKILL.md)
-      printf '%s\n' pure-contract-unit
+    .agents/skills/*/SKILL.md|.agents/skills/harness-adapters/references/*)
+      # A skill is read as a whole directory, so its readers are found by the
+      # directory's path.
+      skill_dir=${path#.agents/skills/}
+      prose_readers "$path" ".agents/skills/${skill_dir%%/*}/" || true
       ;;
     .agents/skills/verify-wake-queue/*)
       # The TLA+ model and its runner are checked by that skill's check.sh,
@@ -2549,19 +2548,22 @@ families_for_changed_path() {
       printf '%s\n' pure-contract-unit
       printf '%s\n' real-herdr-gated
       ;;
-    docs/fm-test-portable-shards.md|docs/fm-test-isolation-proof.md|\
-    docs/fm-test-isolation-proof.json)
-      printf '%s\n' pure-contract-unit
+    docs/supervision-protocols/*)
+      # bin/fm-supervision-instructions.sh renders the directory.
+      prose_readers "$path" docs/supervision-protocols fm-supervision-instructions.sh || true
       ;;
-    .github/*|.gitattributes|.tasks.toml|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|\
-    docs/configuration.md|docs/supervision-protocols/*)
+    AGENTS.md|CLAUDE.md|CONTRIBUTING.md|docs/configuration.md|\
+    docs/fm-test-portable-shards.md|docs/fm-test-isolation-proof.md|docs/fm-test-isolation-proof.json)
+      prose_readers "$path" || true
+      ;;
+    .github/*|.gitattributes|.tasks.toml)
       printf '%s\n' pure-contract-unit
       ;;
     tests/git-config-helpers.sh)
       # The reference scan does not follow the base library (tests/lib.sh and
       # what it sources), so match the two helpers that source this one as
       # well: most suites inherit it only through them.
-      families_for_test_reference git-config-helpers.sh lib.sh herdr-test-safety.sh \
+      scripts_for_test_reference git-config-helpers.sh lib.sh herdr-test-safety.sh \
         || printf '%s\n' "__unmapped__:$path"
       ;;
     tests/fixtures/omp-bordered-empty.ansi|tests/fixtures/omp-bordered-pending.ansi)
@@ -2581,25 +2583,25 @@ families_for_changed_path() {
       if families_for_manifest_paths "$path"; then
         :
       elif [ -d "tests/fixtures/$fixture_ref" ]; then
-        families_for_test_reference "fixtures/$fixture_ref" \
+        scripts_for_test_reference "fixtures/$fixture_ref" \
           || printf '%s\n' "__unmapped__:$path"
       fi
       ;;
     tests/fm_cpu_pass_fixture.py)
       # Imported by Python module name from the cpu-pass scripts, which only
       # tests/fm-cpu-pass.test.sh runs, so the path reference scan cannot see it.
-      families_for_test_reference fm-cpu-pass-gate.py \
+      scripts_for_test_reference fm-cpu-pass-gate.py \
         || printf '%s\n' "__unmapped__:$path"
       ;;
     tests/wake-helpers.sh)
       # The supervision and triage groups inherit this helper through shared fixtures.
-      families_for_test_reference wake-helpers.sh fm-supervision-host-helpers.sh fm-watch-triage-helpers.sh \
+      scripts_for_test_reference wake-helpers.sh fm-supervision-host-helpers.sh fm-watch-triage-helpers.sh \
         || printf '%s\n' "__unmapped__:$path"
       ;;
     tests/git-lock-helpers.sh)
       # tests/fm-teardown-helpers.sh sources this helper; the reference scan
       # follows that, and naming the module keeps the selection explicit.
-      families_for_test_reference git-lock-helpers.sh fm-teardown-helpers.sh \
+      scripts_for_test_reference git-lock-helpers.sh fm-teardown-helpers.sh \
         || printf '%s\n' "__unmapped__:$path"
       ;;
     tests/lib.sh|tests/*-helpers.sh|tests/fixtures.sh|tests/*-fixture.sh)
@@ -2609,7 +2611,7 @@ families_for_changed_path() {
       # tests/fixtures/<dir>/<name>-fixture.sh and scan for its basename
       # instead of the fixture directory its readers actually name.
       families_for_manifest_paths "$path" \
-        || families_for_test_reference "$(basename "$path")" \
+        || scripts_for_test_reference "$(basename "$path")" \
         || printf '%s\n' "__unmapped__:$path"
       ;;
     bin/*)
@@ -2629,20 +2631,20 @@ families_for_changed_path() {
       if families_for_manifest_paths "$path"; then
         :
       elif [ -e "$path" ]; then
-        families_for_test_reference "$path" \
+        scripts_for_test_reference "$path" \
           || printf '%s\n' "__unmapped__:$path"
       else
         # A retired source path with no remaining test consumer cannot select
         # a runnable suite. Known source paths above retain their mappings,
         # and a still-referenced removal is found by the same reference scan.
-        families_for_test_reference "$path" || true
+        scripts_for_test_reference "$path" || true
       fi
       ;;
   esac
 }
 
 select_changed() {
-  local base=$1 path entry fam script_name s
+  local base=$1 path entry fam script_name s unmapped=0
   local -a wanted_families=()
   local -a wanted_scripts=()
 
@@ -2660,7 +2662,8 @@ select_changed() {
           wanted_scripts+=("$script_name")
           ;;
         __unmapped__:*)
-          die "no changed-test mapping for source path: ${entry#__unmapped__:}"
+          log "no changed-test mapping for source path: ${entry#__unmapped__:}"
+          unmapped=1
           ;;
         __invalid_rule__:*)
           die "invalid path rule matched source path: ${entry#__invalid_rule__:}"
@@ -2673,6 +2676,14 @@ select_changed() {
   done < <(git -C "$ROOT" diff --name-only "${base}...HEAD" 2>/dev/null; \
            git -C "$ROOT" diff --name-only HEAD 2>/dev/null; \
            git -C "$ROOT" ls-files --others --exclude-standard 2>/dev/null)
+
+  # Nothing proves which suites read an unmapped path, so the plan is the
+  # complete suite.
+  if [ "$unmapped" -eq 1 ]; then
+    log "selecting the complete suite"
+    select_all
+    return 0
+  fi
 
   # Dedup families
   local f seen_f
