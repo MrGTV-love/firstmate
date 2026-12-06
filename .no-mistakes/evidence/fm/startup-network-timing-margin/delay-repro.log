@@ -1,0 +1,28 @@
+== base case, sweep start delayed 0s: rc=0 elapsed=8s
+ok - fm-startup-network: a timed-out run still publishes the partial timings it recorded
+== base case, sweep start delayed 1.3s: rc=1 elapsed=8s
+not ok - a timed-out run discarded the partial timings its sweeps had already recorded (missing: 'secondmate-liveness mate-a@host-one')
+--- output ---
+completed off the startup path in 1s: GitHub authentication, recorded Herdr launch recovery, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, and inactive terminal-outcome reconciliation.
+The stage itself did not finish cleanly (timeout) - the NETWORK_CHECKS line below names what to rerun.
+NETWORK_CHECKS: hit the 1s bound before finishing, so GitHub authentication, recorded Herdr launch recovery, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, and inactive terminal-outcome reconciliation may be incomplete; rerun /Users/charlesabrooker/tmp/fm-startup-network-tests.jVQgq0/timings-partial/root/bin/fm-startup-network.sh run --locked 1
+These ran AFTER the sections above were composed, so re-read any record a line here names.
+TIMINGS - where the deferred network checks spent their time (ms):
+  stage       network-checks probe_sweeps                start=+379     elapsed=1154
+  slowest: stage network-checks probe_sweeps 1154ms
+== target case, sweep start delayed 0s: rc=0 elapsed=18s
+ok - fm-startup-network: a timed-out run still publishes the partial timings it recorded
+== target case, sweep start delayed 1.3s: rc=0 elapsed=17s
+ok - fm-startup-network: a timed-out run still publishes the partial timings it recorded
+== target case, sweep start delayed 5s: rc=0 elapsed=18s
+ok - fm-startup-network: a timed-out run still publishes the partial timings it recorded
+== target case, sweep start delayed 12s: rc=1 elapsed=18s
+not ok - a timed-out run discarded the partial timings its sweeps had already recorded (missing: 'secondmate-liveness mate-a@host-one')
+--- output ---
+completed off the startup path in 10s: GitHub authentication, recorded Herdr launch recovery, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, and inactive terminal-outcome reconciliation.
+The stage itself did not finish cleanly (timeout) - the NETWORK_CHECKS line below names what to rerun.
+NETWORK_CHECKS: hit the 10s bound before finishing, so GitHub authentication, recorded Herdr launch recovery, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, and inactive terminal-outcome reconciliation may be incomplete; rerun /Users/charlesabrooker/tmp/fm-startup-network-tests.XrdF0Y/timings-partial/root/bin/fm-startup-network.sh run --locked 1
+These ran AFTER the sections above were composed, so re-read any record a line here names.
+TIMINGS - where the deferred network checks spent their time (ms):
+  stage       network-checks probe_sweeps                start=+419     elapsed=9154
+  slowest: stage network-checks probe_sweeps 9154ms
