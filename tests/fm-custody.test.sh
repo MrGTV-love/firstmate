@@ -146,8 +146,8 @@ test_migration_once() {
   git -C "$PROJ" update-ref refs/fm/anchor/stray-0000 "$TIP"
   prove "$PROJ" migrate "$TIP" "$archived"
   [ "$PROVE_OUT" = held ] || fail "anchored and archived commits did not prove held after migration: '$PROVE_OUT'"
-  [ "$(custody_refs "$PROJ")" = "refs/fm/custody/migrate/$TIP $TIP
-refs/fm/custody/migrate/$archived $archived" ] || fail "custody after migration: $(custody_refs "$PROJ")"
+  [ "$(custody_refs "$PROJ")" = "$(printf 'refs/fm/custody/migrate/%s %s\n' "$TIP" "$TIP" "$archived" "$archived" | LC_ALL=C sort)" ] \
+    || fail "custody after migration: $(custody_refs "$PROJ")"
   ! git -C "$PROJ" rev-parse --verify --quiet "refs/fm/anchor/migrate-$short" >/dev/null || fail 'the anchor was not moved'
   git -C "$PROJ" rev-parse --verify --quiet "refs/heads/archive/migrate-pipeline-${archived:0:8}" >/dev/null \
     || fail 'the archive branch no-mistakes binds was deleted'

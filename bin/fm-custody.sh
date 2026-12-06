@@ -126,10 +126,13 @@ fm_custody_base() {  # <checkout> [<ref>]
 }
 
 # 0 landed, 1 not landed, 2 the comparison could not be made. Needs
-# fm_custody_base first, and FM_CUSTODY_OBJECTS set to a scratch object
-# directory for merge-tree's output.
+# fm_custody_base and fm_custody_store first; merge-tree writes into a scratch
+# object directory made on first use, which fm_custody_scratch_drop removes.
+FM_CUSTODY_STORE=
+FM_CUSTODY_OBJECTS=
 fm_custody_landed() {  # <checkout> <sha>
   git -C "$1" merge-base --is-ancestor "$2" "$FM_TASK_COPY_DEFAULT_COMMIT" 2>/dev/null && return 0
+  [ -n "$FM_CUSTODY_OBJECTS" ] || FM_CUSTODY_OBJECTS=$(mktemp -d "${TMPDIR:-/tmp}/fm-custody-objects.XXXXXX") || return 2
   GIT_OBJECT_DIRECTORY=$FM_CUSTODY_OBJECTS GIT_ALTERNATE_OBJECT_DIRECTORIES=$FM_CUSTODY_STORE \
     fm_task_copy_content_in_resolved "$1" "$2" && return 0
   [ -z "$FM_TASK_COPY_UNASKED" ] || return 2
@@ -145,9 +148,14 @@ fm_custody_json_string() {
   printf '"%s"' "$s"
 }
 
-fm_custody_scratch() {  # <checkout>
-  FM_CUSTODY_STORE=$(git -C "$1" rev-parse --path-format=absolute --git-path objects 2>/dev/null) || return 1
-  FM_CUSTODY_OBJECTS=$(mktemp -d "${TMPDIR:-/tmp}/fm-custody-objects.XXXXXX") || return 1
+# The repository's object store, which also proves <checkout> is a checkout.
+fm_custody_store() {  # <checkout>
+  FM_CUSTODY_STORE=$(git -C "$1" rev-parse --path-format=absolute --git-path objects 2>/dev/null) && [ -n "$FM_CUSTODY_STORE" ]
+}
+
+fm_custody_scratch_drop() {
+  [ -z "$FM_CUSTODY_OBJECTS" ] || rm -rf -- "$FM_CUSTODY_OBJECTS"
+  FM_CUSTODY_OBJECTS=
 }
 
 fm_custody_unknown() {  # <json> <why>
@@ -173,17 +181,17 @@ fm_custody_prove() {  # [--json] [--base <ref>] <checkout> <task> [<ref>...]
   checkout=$1 task=$2
   shift 2
   fm_custody_task_valid "$task" || { fm_custody_unknown "$json" "task id $task is not a valid custody name"; return; }
-  git -C "$checkout" rev-parse --git-dir >/dev/null 2>&1 \
-    || { fm_custody_unknown "$json" "$checkout is not a Git checkout"; return; }
+  fm_custody_store "$checkout" || { fm_custody_unknown "$json" "$checkout is not a Git checkout"; return; }
   fm_custody_migrate "$checkout" || { fm_custody_unknown "$json" "the earlier anchor and archive refs could not be moved into custody"; return; }
   fm_custody_base "$checkout" "$base_ref" || { fm_custody_unknown "$json" "the base ${base_ref:-default branch} cannot be read"; return; }
-  fm_custody_scratch "$checkout" || { fm_custody_unknown "$json" "no scratch object directory"; return; }
-  # The task's custody refs, each with whether it is landed.
-  custody_rows=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null) || {
-    rm -rf -- "$FM_CUSTODY_OBJECTS"
-    fm_custody_unknown "$json" "the custody refs cannot be listed"
-    return
-  }
+  # The task's custody refs, each with whether it is landed: read for --json,
+  # and as the tips when none is named.
+  if [ "$json" = 1 ] || [ "$#" -eq 0 ]; then
+    custody_rows=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null) || {
+      fm_custody_unknown "$json" "the custody refs cannot be listed"
+      return
+    }
+  fi
   while IFS=$'\t' read -r name sha; do
     [ -n "$name" ] || continue
     rc=0
@@ -200,7 +208,7 @@ fm_custody_prove() {  # [--json] [--base <ref>] <checkout> <task> [<ref>...]
   sep=
   for arg in "$@"; do
     sha=$(git -C "$checkout" rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) || {
-      rm -rf -- "$FM_CUSTODY_OBJECTS"
+      fm_custody_scratch_drop
       fm_custody_unknown "$json" "$arg does not resolve to a commit"
       return
     }
@@ -210,7 +218,8 @@ fm_custody_prove() {  # [--json] [--base <ref>] <checkout> <task> [<ref>...]
     if [ "$rc" = 0 ]; then
       state=landed
     else
-      holder=$(git -C "$checkout" for-each-ref --count=1 --contains "$sha" --format='%(refname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null) || holder=
+      [ "$json" = 1 ] && [ -z "$custody_rows" ] \
+        || holder=$(git -C "$checkout" for-each-ref --count=1 --contains "$sha" --format='%(refname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null) || holder=
       if [ -n "$holder" ]; then
         state=held
       elif [ "$rc" = 2 ]; then
@@ -231,7 +240,7 @@ fm_custody_prove() {  # [--json] [--base <ref>] <checkout> <task> [<ref>...]
     tips_json+="}"
     sep=,
   done
-  rm -rf -- "$FM_CUSTODY_OBJECTS"
+  fm_custody_scratch_drop
   [ "$verdict" != unproven ] || why="not landed and not in custody:$unproven"
   if [ "$json" = 1 ]; then
     printf '{"verdict":"%s","why":%s,"base":%s,"tips":[%s],"custody":[%s]}\n' "$verdict" \
@@ -290,7 +299,7 @@ fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
     }
   else
     fm_custody_base "$checkout" "$base_ref" || { echo "error: the base ${base_ref:-default branch} cannot be read in $checkout" >&2; return 2; }
-    fm_custody_scratch "$checkout" || return 2
+    fm_custody_store "$checkout" || return 2
   fi
   while IFS=$'\t' read -r name sha; do
     [ -n "$name" ] || continue
@@ -305,7 +314,7 @@ fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
       failed=1
     fi
   done < <(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null)
-  [ "$dropped" = 1 ] || rm -rf -- "$FM_CUSTODY_OBJECTS"
+  fm_custody_scratch_drop
   return "$failed"
 }
 
