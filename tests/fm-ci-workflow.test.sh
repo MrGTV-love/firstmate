@@ -427,6 +427,7 @@ raise "only the tested-tree recorder may run after ci-gate, got #{after_gate.ins
 raise "ci-gate must need every other job" unless Array(gate["needs"]).sort == (jobs.keys - ["ci-gate"] - after_gate).sort
 gate_steps = gate.fetch("steps").select { |s| s.key?("run") }
 raise "ci-gate must have one run step" unless gate_steps.length == 1
+raise "ci-gate must have exactly one step" unless gate.fetch("steps").length == 1
 gate_step = gate_steps.first
 
 evaluate = lambda do |job_name, results, ctx|
