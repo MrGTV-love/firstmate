@@ -131,6 +131,16 @@ Receipt ==
                    cutoff, ackRows, appended, presented, consumed, crashes,
                    receiptKind, ackKind>>
 
+\* The receipt stops counting while its row is still queued: a restored
+\* inbox makes the note pending again.  Spends the crash budget.
+RevokeReceipt ==
+    /\ crashes < MaxCrashes
+    /\ \E r \in queue : r.id \in receipts \ ackKind /\ receipts' = receipts \ {r.id}
+    /\ crashes' = crashes + 1
+    /\ UNCHANGED <<seqFile, queue, mainClaim, producer, pendingSeq, main,
+                   cutoff, ackRows, appended, presented, consumed,
+                   receiptKind, ackKind>>
+
 ---------------------------------------------------------------------------
 (* Main: bin/fm-wake-drain.sh.                                             *)
 
@@ -177,11 +187,13 @@ AckFix ==
                    presented, consumed, crashes, receiptKind, ackKind>>
 
 \* Ack, second lock hold (:1151-1187): remove every row whose seq is in
-\* ACK_ROWS and at or below the cutoff, then drop those seqs from the claim.
+\* ACK_ROWS and at or below the cutoff and that is still retirable (the gate
+\* at :1129-1133, which the code applies by refusing the acknowledgement),
+\* then drop those seqs from the claim.
 AckConsume ==
     /\ LockFree
     /\ main = "fixed"
-    /\ LET gone == {r \in queue : r.seq <= cutoff /\ r.seq \in ackRows}
+    /\ LET gone == {r \in queue : r.seq <= cutoff /\ r.seq \in ackRows /\ Retirable(r.seq)}
        IN /\ queue' = queue \ gone
           /\ consumed' = consumed \cup {r.id : r \in gone}
     /\ mainClaim' = mainClaim \ ackRows
@@ -192,7 +204,7 @@ AckConsume ==
 
 Next ==
     \/ AppendBegin \/ AppendFinish \/ AppendCrash \/ PowerLoss
-    \/ Receipt
+    \/ Receipt \/ RevokeReceipt
     \/ Drain \/ AckFix \/ AckConsume
 
 Fairness ==
@@ -213,11 +225,12 @@ NoUnseenConsumption == consumed \subseteq presented
 NoReceiptRowRetiredUnread == consumed \cap receiptKind \subseteq receipts
 
 \* Liveness: every on-present wake that reaches the queue, and every
-\* on-receipt wake once its receipt exists, is eventually consumed.
+\* on-receipt wake whose receipt stays valid, is eventually consumed.
 EveryWakeConsumed ==
     \A i \in Ids :
-        (i \in appended /\ (i \notin receiptKind \/ i \in ackKind \/ i \in receipts))
-            ~> (i \in consumed)
+        /\ (i \in appended /\ (i \notin receiptKind \/ i \in ackKind))
+               ~> (i \in consumed)
+        /\ (<>[](i \in receipts)) => <>(i \in consumed)
 
 TypeOK ==
     /\ seqFile \in 0..(MaxAppends + MaxCrashes)
