@@ -387,6 +387,15 @@ def starts(world):
     return [(group, int(pid), float(stamp)) for group, pid, stamp in rows]
 
 
+def logged_within(case, world, label, cap, group_cap=None):
+    """Hold the cap against each worker's own start and end records, which a long sampler gap cannot hide an overlap from."""
+    total, per_group = logged_peaks(starts(world), ends(world))
+    case.check(total <= cap, '%s: the workers' % label + ' own records show %d busy together on a cap of %d' % (total, cap))
+    if group_cap is not None:
+        for group, peak in per_group.items():
+            case.check(peak <= group_cap, '%s: the workers\' own records show %s with %d busy together on a cap of %d' % (label, group, peak, group_cap))
+
+
 class Case:
     def __init__(self, ident, title):
         self.ident, self.title, self.measures, self.violations = ident, title, {}, []
@@ -547,6 +556,7 @@ def case_nested_two_level():
                            sampled_max_per_outer=seen['peak_group'], sampled_max_passes_held=seen['peak_held'], samples=seen['samples'])
         case.check(codes == [0] * K, '%s: an outer runner failed: %s %s' % (label, codes, [world.text('outer%d' % i) for i in range(K)]))
         sampler_saw_every_worker(case, seen, started_ids(world), label)
+        logged_within(case, world, label, cores, p)
         case.check(began == 4 * K, '%s: only %d of %d workers started' % (label, began, 4 * K))
         case.check(seen['peak_total'] <= cores, '%s: %d workers alive together on a pool of %d' % (label, seen['peak_total'], cores))
         for group, peak in seen['peak_group'].items():
@@ -1013,6 +1023,7 @@ def case_burst_drain():
     leftovers = sorted(path.name for path in world.pool.glob('pipeline-waiter-*'))
     state = json.loads(status.stdout or '{}')
     sampler_saw_every_worker(case, seen, started_ids(world), 'burst')
+    logged_within(case, world, 'burst', N)
     case.measure(requests=burst, pool_size=N, sampled_max_workers_total=seen['peak_total'], sampled_max_passes_held=seen['peak_held'],
                  start_order=' '.join(started), completed=sum(1 for code in codes if code == 0), final_status=status.stdout.strip()[-120:])
     case.check(codes == [0] * burst, 'a burst request did not complete: %s' % codes)
@@ -1339,6 +1350,7 @@ def case_sibling_runners():
         began = len(starts(world))
         rows[label] = dict(passes=p, sibling_runners=siblings, workers_started=began, sampled_max_workers_total=seen['peak_total'], sampled_max_passes_held=seen['peak_held'])
         sampler_saw_every_worker(case, seen, started_ids(world), label)
+        logged_within(case, world, label, p)
         case.check(codes == [0], '%s: the outer suite failed: %s' % (label, world.text('outer')[-300:]))
         case.check(began == siblings, '%s: %d of %d sibling workers started' % (label, began, siblings))
         case.check(seen['peak_total'] <= p, '%s: %d workers alive together under %d pass(es)' % (label, seen['peak_total'], p))
@@ -1509,6 +1521,7 @@ def case_one_reservation():
         seen = world.sample_stop()
         began = len(starts(world))
         sampler_saw_every_worker(case, seen, started_ids(world), label)
+        logged_within(case, world, label, 1)
         case.measure(**{label + '_exit': codes, label + '_workers_started': began, label + '_peak_workers': seen['peak_total'], label + '_peak_passes': seen['peak_held']})
         case.check(codes == [0], '%s: the outer gate failed: %s' % (label, world.text('outer')[-300:]))
         case.check(began == 2, '%s: %d of 2 sibling workers started' % (label, began))
@@ -1523,6 +1536,7 @@ def case_one_reservation():
     seen = world.sample_stop()
     began = len(starts(world))
     sampler_saw_every_worker(case, seen, started_ids(world), 'sibling proofs')
+    logged_within(case, world, 'sibling proofs', 1)
     case.measure(proofs_exit=codes, proofs_workers_started=began, proofs_peak_workers=seen['peak_total'], proofs_peak_passes=seen['peak_held'])
     case.check(codes == [0], 'sibling proofs: the outer holder failed: %s' % world.text('outer')[-300:])
     case.check(began == 2, 'sibling proofs: %d of 2 candidate workers started' % began)
@@ -1577,6 +1591,7 @@ def case_jobs_clamp():
     recorded = json.loads(artifact.read_text()) if artifact.exists() else {}
     markers = proof_markers(world.text('proof', 'out'))
     sampler_saw_every_worker(case, seen, started_ids(world), 'proof inside one held pass')
+    logged_within(case, world, 'proof inside one held pass', 1)
     case.measure(held_markers=markers, held_recorded=recorded.get('concurrency'), held_peak_workers=seen['peak_total'])
     case.check(code == [0], 'the proof inside one held pass failed: %s' % world.text('proof')[-300:])
     case.check(markers == ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1'], 'inside one held pass the printed line is not the one worker that ran: %s' % markers)
@@ -1764,6 +1779,7 @@ def case_pass_count_bounds():
         codes = (world.folder / 'codes').read_text().strip() if (world.folder / 'codes').exists() else 'missing'
         began = len(starts(world))
         sampling_valid_or_idle(case, seen, started_ids(world), 'nested --passes ' + count, expected_started)
+        logged_within(case, world, 'nested --passes ' + count, 1)
         case.measure(**{'nested_%s_outer' % count: code, 'nested_%s_child_exits' % count: codes, 'nested_%s_workers_started' % count: began, 'nested_%s_peak' % count: seen['peak_total']})
         case.check(code == [0], 'nested --passes %s: the outer gate failed: %s' % (count, world.text('outer')[-200:]))
         case.check(codes == expected_codes, 'nested --passes %s: the child exits were %s, expected %s' % (count, codes, expected_codes))
@@ -2131,6 +2147,7 @@ def case_proof_contention():
         artifact = json.loads((world.folder / 'proof.json').read_text()) if (world.folder / 'proof.json').exists() else {}
         markers = proof_markers((world.folder / 'proof.out').read_text() if (world.folder / 'proof.out').exists() else '')
         sampler_saw_every_worker(case, seen, started_ids(world), mode)
+        logged_within(case, world, mode, expect_peak)
         case.measure(**{mode + '_exit': code, mode + '_sampled_peak': seen['peak_total'], mode + '_markers': markers, mode + '_recorded': artifact.get('concurrency'), mode + '_jobs_enabled': artifact.get('fm_test_run_jobs_enabled')})
         case.check(code == [0], '%s: the proof failed: %s' % (mode, world.text('outer')[-200:]))
         case.check(seen['peak_total'] == expect_peak, '%s: the sampled candidate peak was %d, expected %d' % (mode, seen['peak_total'], expect_peak))

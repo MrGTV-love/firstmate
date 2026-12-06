@@ -819,7 +819,7 @@ test_dated_decisions_pair_each_open_key_with_its_own_last_opening() {
 # log rather than rescanning the log per open key or forking per line. Compare
 # external tool invocations at 5 vs 25 open keys over identical 1200-line logs.
 test_dated_decisions_cost_does_not_scale_with_open_keys_times_lines() {
-  local dir fakebin log cmd real f5 f25 out5 out25 calls5 calls25 grep25 expected_count=25
+  local dir fakebin log cmd real f5 f25 out5 out25 calls5 calls25 grep25 steps5 steps25 expected_count=25
   dir=$(case_dir dated-cost-bound)
   fakebin=$(fm_fakebin "$dir/fakebin")
   log="$dir/exec.log"
@@ -861,6 +861,10 @@ EOF
   out25=$(PATH="$fakebin:$PATH" status_open_decisions_dated "$f25")
   calls25=$(wc -l < "$log" | tr -d ' ')
   grep25=$(grep -c '^grep$' "$log" || true)
+  ( PS4='+XT '; exec 2> "$dir/trace5"; set -x; status_open_decisions_dated "$f5" > /dev/null )
+  ( PS4='+XT '; exec 2> "$dir/trace25"; set -x; status_open_decisions_dated "$f25" > /dev/null )
+  steps5=$(grep -c '^+XT' "$dir/trace5" || true)
+  steps25=$(grep -c '^+XT' "$dir/trace25" || true)
   assert_equals 5 "$(printf '%s\n' "$out5" | grep -c .)" "the 5-open fixture did not leave 5 decisions open"
   assert_equals "$expected_count" "$(printf '%s\n' "$out25" | grep -c .)" "the fixture did not leave 25 decisions open"
   assert_equals "$(printf 'lane-q001\tneeds-decision\t1700000001\tquestion 1')" "$(printf '%s\n' "$out25" | head -1)" \
@@ -869,6 +873,8 @@ EOF
     "the last open decision lost its opening time"
   [ "$calls25" -eq "$calls5" ] && [ "$calls25" -le 4 ] && [ "$grep25" -le 1 ] \
     || fail "dating 25 open decisions used $calls25 external calls (5-open used $calls5, grep=$grep25); expected constant single-pass work"
+  [ "$steps5" -gt 0 ] && [ $((steps25 * 10)) -le $((steps5 * 12)) ] \
+    || fail "dating 25 open decisions took $steps25 shell steps vs $steps5 for 5 open; a per-key rescan of the log grows with the open set"
   pass "dating 25 open decisions over a 1200-line log uses constant single-pass external work ($calls25 calls, matching 5-open)"
 }
 
@@ -898,7 +904,7 @@ test_dated_summary_never_ends_in_a_tab() {
 # locale-independently with constant external process work across 400 churn
 # transitions. Each run is a subshell so the locale it forces cannot leak.
 test_fold_cost_does_not_scale_with_multibyte_open_set_width() {
-  local dir fakebin log cmd real f utf8 probe=$'\xc3\xa9' out_c out_u calls_c calls_u
+  local dir fakebin log cmd real f fnarrow utf8 probe=$'\xc3\xa9' pad i j calls_c calls_u steps_narrow steps_wide
   dir=$(case_dir fold-multibyte-set-cost)
   fakebin=$(fm_fakebin "$dir/fakebin")
   log="$dir/exec.log"
@@ -924,22 +930,42 @@ EOF
       printf "resolved [key=churn] [at=%d]: answered %d\n", 1700001000 + i, i
     }
   }' > "$f"
+  fnarrow="$dir/narrow.status"
+  printf 'kind=secondmate\n' > "$dir/narrow.meta"
+  awk 'BEGIN {
+    pad = sprintf("%500s", ""); gsub(/ /, "\303\251", pad)
+    for (i = 1; i <= 4; i++) printf "needs-decision [key=wide-q%02d] [at=%d]: question %d %s\n", i, 1700000000 + i, i, pad
+    for (i = 1; i <= 200; i++) {
+      printf "needs-decision [key=churn] [at=%d]: short question %d\n", 1700001000 + i, i
+      printf "resolved [key=churn] [at=%d]: answered %d\n", 1700001000 + i, i
+    }
+  }' > "$fnarrow"
+  pad=
+  for ((j = 0; j < 500; j++)); do pad="$pad"$'\303\251'; done
+  for ((i = 1; i <= 39; i++)); do
+    printf 'wide-q%02d\tneeds-decision\tquestion %d %s\n' "$i" "$i" "$pad"
+  done > "$dir/expected"
+  printf 'wide-q40\tneeds-decision\tquestion 40 raw-\377\376-bytes %s' "$pad" >> "$dir/expected"
   : > "$log"
-  out_c=$(LC_ALL=C PATH="$fakebin:$PATH" status_open_decisions "$f") || exit 1
+  ( LC_ALL=C PATH="$fakebin:$PATH" status_open_decisions "$f" > "$dir/out_c" ) || exit 1
   calls_c=$(wc -l < "$log" | tr -d ' ')
   : > "$log"
-  out_u=$(
+  (
     LC_ALL=$utf8
     [ "${#probe}" = 1 ] || fail "locale $utf8 did not read a two-byte character as one"
-    PATH="$fakebin:$PATH" status_open_decisions "$f"
+    PATH="$fakebin:$PATH" status_open_decisions "$f" > "$dir/out_u"
   ) || exit 1
   calls_u=$(wc -l < "$log" | tr -d ' ')
-  assert_equals 40 "$(printf '%s\n' "$out_c" | grep -c .)" "the fixture did not leave 40 decisions open under C"
-  assert_equals 40 "$(printf '%s\n' "$out_u" | grep -c .)" "the fixture did not leave 40 decisions open under $utf8"
-  assert_equals "$out_c" "$out_u" "folding 400 transitions over a wide multibyte open set diverged between C and $utf8"
-  case "$out_u" in *churn$'\t'*) fail "churned key stayed open under $utf8" ;; esac
+  cmp -s "$dir/expected" "$dir/out_c" || fail "folding 400 transitions over a wide multibyte open set changed the open records under C"
+  cmp -s "$dir/expected" "$dir/out_u" || fail "folding 400 transitions over a wide multibyte open set changed the open records under $utf8"
   [ "$calls_u" -eq "$calls_c" ] && [ "$calls_u" -le 4 ] \
     || fail "folding 400 transitions used $calls_u external calls under $utf8 and $calls_c under C; expected constant single-pass work"
+  ( PS4='+XT '; exec 2> "$dir/trace_narrow"; set -x; LC_ALL=C status_open_decisions "$fnarrow" > /dev/null )
+  ( PS4='+XT '; exec 2> "$dir/trace_wide"; set -x; LC_ALL=C status_open_decisions "$f" > /dev/null )
+  steps_narrow=$(grep -c '^+XT' "$dir/trace_narrow" || true)
+  steps_wide=$(grep -c '^+XT' "$dir/trace_wide" || true)
+  [ "$steps_narrow" -gt 0 ] && [ $((steps_wide * 100)) -le $((steps_narrow * 115)) ] \
+    || fail "folding over 40 wide open decisions took $steps_wide shell steps vs $steps_narrow for 4; every transition walks the open set"
   pass "folding 400 transitions over a wide multibyte open set is byte-identical under $utf8 and C with $calls_u external calls"
 }
 

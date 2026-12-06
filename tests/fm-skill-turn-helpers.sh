@@ -13,7 +13,7 @@ fm_skill_turn_init_fixtures() {  # <tmproot-label>
 
 LEAK_DETECTOR="$TMP_ROOT/leak_detector.py"
 cat >"$LEAK_DETECTOR" <<'PY'
-import bisect, json, re, sys
+import bisect, json, re, sys, time
 
 def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names=None):
     delivered_bodies = delivered_bodies or []
@@ -615,6 +615,22 @@ def _profile_calls(payload_text):
         sys.setprofile(None)
     return calls, res
 
+def _cpu_per_call(payload_text):
+    payload = {"system": [], "tools": [], "messages": [{"role": "user", "content": payload_text}]}
+    best = None
+    for _ in range(3):
+        runs = 0
+        start = time.process_time()
+        while True:
+            detect_wire_leak(payload, pr_short_cat)
+            runs += 1
+            spent = time.process_time() - start
+            if spent >= 0.05:
+                break
+        per_call = spent / runs
+        best = per_call if best is None else min(best, per_call)
+    return best
+
 # Warm regex caches once so the 1x call count reflects only scan work.
 assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": "tdd: warm"}]}, pr_short_cat)["pass"] is True
 for _label, _small, _large, _tail_leak in (
@@ -628,6 +644,9 @@ for _label, _small, _large, _tail_leak in (
     assert _res_4x["pass"] is True, f"perf payload 4x falsely failed: {_label}"
     assert _calls_4x <= _calls_1x * 5, f"perf payload {_label} scaled superlinearly: 1x={_calls_1x} calls, 4x={_calls_4x} calls"
     assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _large + _tail_leak}]}, pr_short_cat)["pass"] is False, f"perf payload {_label} truncated tail leak"
+    _cpu_1x = _cpu_per_call(_small)
+    _cpu_8x = _cpu_per_call(_large * 2)
+    assert _cpu_8x <= _cpu_1x * 25, f"perf payload {_label} scanned superlinearly inside its calls: 1x={_cpu_1x:.6f}s CPU, 8x={_cpu_8x:.6f}s CPU"
 # Single tool matching its own skill name and hyphenated selected-only pairs must not false-positive on suffix skill names
 audit_cat = [
     {"name": "audit", "description": "Run technical quality checks across accessibility, performance, and anti-patterns."},

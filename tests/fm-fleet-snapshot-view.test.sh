@@ -1221,7 +1221,7 @@ EOF
 }
 
 test_current_status_pr() {
-  local home fakebin countbin call_log cmd real out id utf8 base_calls disc_calls base_grep_large disc_grep_large delta_calls
+  local home fakebin countbin call_log cmd real out id utf8 base_calls disc_calls base_grep_large disc_grep_large base_read_large disc_read_large delta_calls
   utf8=$(locale -a 2>/dev/null | grep -i -E '^(C|en_US)\.utf-?8$' | head -1)
   [ -n "$utf8" ] || fail "no UTF-8 locale is installed to read a status log under"
   home=$(make_home current-status-pr)
@@ -1274,7 +1274,7 @@ test_current_status_pr() {
   # per-line forks or repeated scans) over a 200,000-line status log.
   countbin=$(fm_fakebin "$home/countbin")
   call_log="$home/pr-discovery-calls.log"
-  for cmd in grep tail head sed awk; do
+  for cmd in grep tail head sed awk perl python3 cat dd; do
     real=$(command -v "$cmd" 2>/dev/null) || continue
     cat > "$countbin/$cmd" <<EOF
 #!/bin/sh
@@ -1288,6 +1288,7 @@ EOF
   out=$(PATH="$countbin:$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   base_calls=$(wc -l < "$call_log" | tr -d ' ')
   base_grep_large=$(grep -c '^grep .*large\.status' "$call_log" || true)
+  base_read_large=$(grep -c 'large\.status' "$call_log" || true)
   printf '%s' "$out" | jq -e '.tasks[] | select(.id == "large") | .pr.url == "https://github.com/example/repo/pull/16" and .pr.source == "meta"' >/dev/null || fail "explicit pr= lost to the long status log"
   [ "$base_grep_large" -eq 0 ] || fail "explicit pr= still scanned large.status with grep ($base_grep_large times)"
   fm_write_meta "$home/state/large.meta" "kind=ship" "remote_host=example.invalid"
@@ -1295,10 +1296,11 @@ EOF
   out=$(PATH="$countbin:$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   disc_calls=$(wc -l < "$call_log" | tr -d ' ')
   disc_grep_large=$(grep -c '^grep .*large\.status' "$call_log" || true)
+  disc_read_large=$(grep -c 'large\.status' "$call_log" || true)
   delta_calls=$((disc_calls - base_calls))
   printf '%s' "$out" | jq -e '.tasks[] | select(.id == "large") | .pr.url == "https://github.com/example/repo/pull/15" and .pr.source == "status_event"' >/dev/null || fail "long status log lost newest PR"
-  [ "$disc_grep_large" -eq 1 ] && [ "$delta_calls" -le 4 ] \
-    || fail "PR discovery over 200,000-line status log did not stay constant-pass (grep on large.status=$disc_grep_large, added calls=$delta_calls)"
+  [ "$disc_grep_large" -eq 1 ] && [ "$delta_calls" -le 4 ] && [ "$disc_read_large" -eq $((base_read_large + 1)) ] \
+    || fail "PR discovery over 200,000-line status log did not stay constant-pass (grep on large.status=$disc_grep_large, reads of large.status=$disc_read_large vs $base_read_large with explicit pr=, added calls=$delta_calls)"
   pass "PR discovery skips explicit pr= and scans a 200,000-line log in one streaming pass (+$delta_calls calls)"
 }
 
