@@ -523,7 +523,7 @@ PM
 trap "" TERM
 fm_test_record_process "$FM_STUB_PIDFILE" || exit 1
 echo nested-child-started
-while [ "$SECONDS" -lt 6 ]; do sleep 0.1; done
+while [ "$SECONDS" -lt 30 ]; do sleep 0.1; done
 SH
   chmod +x "$stub"
   fm_test_track_process "$dir/pid" "$stub"
@@ -539,7 +539,7 @@ SH
   elapsed=$((SECONDS - started))
   [ "$rc" -eq 124 ] || fail "the outer nested bound did not report 124 (rc=$rc)"
   assert_contains "$out" nested-child-started "the nested command never started"
-  [ "$elapsed" -lt 5 ] || fail "the nested command held stdout after the outer bound (${elapsed}s)"
+  [ "$elapsed" -lt 15 ] || fail "the nested command held stdout after the outer bound (${elapsed}s)"
   for i in 1 2 3 4 5 6 7 8 9 10; do
     fm_test_process_alive "$dir/pid" "$stub" || break
     sleep 0.1

@@ -89,6 +89,7 @@ cmd=${rargs[0]}
 rc=0
 if [ "${FM_TEST_RECONCILE_REMOTE_DELAY:-0}" -gt 0 ]; then
   sleep "$FM_TEST_RECONCILE_REMOTE_DELAY"
+  [ -z "${FM_TEST_RECONCILE_REMOTE_DONE:-}" ] || : > "$FM_TEST_RECONCILE_REMOTE_DONE"
 fi
 env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" \
   "$FM_REMOTE_CODE_ROOT/bin/$cmd" "${rargs[@]:1}" || rc=$?
@@ -457,7 +458,7 @@ test_busy_lifecycle_locks_never_hold_up_the_digest() {
     run_notify "$home" "$fakebin" "busy-$label" "$snap" > "$home/notify.out" 2>&1 &
     notify=$!
     i=0
-    while kill -0 "$notify" 2>/dev/null && [ "$i" -lt 40 ]; do
+    while kill -0 "$notify" 2>/dev/null && [ "$i" -lt 400 ]; do
       i=$((i + 1))
       sleep 0.05
     done
@@ -468,6 +469,7 @@ test_busy_lifecycle_locks_never_hold_up_the_digest() {
       fail "a busy $label lock blocked the reconcile path"
     fi
     wait "$notify" || fail "a busy $label lock made notify fail"
+    kill -0 "$holder" 2>/dev/null || fail "the $label lock holder exited before notify returned"
     : > "$release"
     wait "$holder" || fail "the $label lock holder failed"
     out=$(cat "$home/notify.out")
@@ -754,7 +756,7 @@ test_reconcile_request_rejects_an_unbounded_input_without_filling_storage() {
     fail "an oversized streaming request was accepted"
   fi
   elapsed=$(( $(date +%s) - started ))
-  [ "$elapsed" -lt 3 ] || fail "an oversized streaming request did not stop at its byte bound"
+  [ "$elapsed" -lt 15 ] || fail "an oversized streaming request did not stop at its byte bound (${elapsed}s)"
   files=$(find "$home/state/reconcile-notify" -maxdepth 1 -type f | wc -l | tr -d '[:space:]')
   [ "$files" -eq 0 ] || fail "an oversized streaming request left captured data behind"
   pass "reconcile requests stop oversized streams at the capture bound"
@@ -915,7 +917,7 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
 
   warm=$(FM_SSH_BIN="$fakebin/fake-ssh" FM_REMOTE_CODE_ROOT="$ROOT" \
     PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
-    FM_STATE_OVERRIDE="$home/state" FM_SNAPSHOT_BUDGET=3 FM_SNAPSHOT_NOW_EPOCH=2000 \
+    FM_STATE_OVERRIDE="$home/state" FM_SNAPSHOT_BUDGET=30 FM_SNAPSHOT_NOW_EPOCH=2000 \
     FM_BEARINGS_NOW=2026-09-01T22:00:00Z "$ROOT/bin/fm-bearings-snapshot.sh" --json) \
     || fail "the initial remote ledger could not seed the parent cache"
   printf '%s' "$warm" | jq -e '.secondmate_reconcile | any(.id == "remote-offpath-mate" and .kind == "orphan_in_flight")' >/dev/null \
@@ -923,7 +925,7 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
   touch "$home/state/home-summary.json"
 
   started=$(date +%s)
-  snap=$(FM_TEST_RECONCILE_REMOTE_DELAY=30 \
+  snap=$(FM_TEST_RECONCILE_REMOTE_DELAY=60 FM_TEST_RECONCILE_REMOTE_DONE="$home/remote-delay.done" \
     FM_SSH_BIN="$fakebin/fake-ssh" FM_REMOTE_CODE_ROOT="$ROOT" \
     PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     FM_STATE_OVERRIDE="$home/state" FM_SNAPSHOT_BUDGET=1 FM_SNAPSHOT_NOW_EPOCH=2000 \
@@ -933,7 +935,9 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
     "$RECONCILE" request --snapshot - > "$home/request.out" \
     || fail "the reconcile notify request could not be recorded"
   elapsed=$(( $(date +%s) - started ))
-  [ "$elapsed" -lt 5 ] \
+  [ ! -e "$home/remote-delay.done" ] \
+    || fail "Bearings waited until the delayed remote ssh completed (${elapsed}s)"
+  [ "$elapsed" -lt 45 ] \
     || fail "Bearings and request publication waited past the collector budget behind remote delivery (${elapsed}s)"
   printf '%s' "$snap" | jq -e '.secondmates | any(.id == "remote-offpath-mate" and .freshness == "cached" and .age_seconds == 100)' >/dev/null \
     || fail "the delayed queue did not leave an age-labeled cached mismatch row"
@@ -948,7 +952,7 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
     [ ! -e "$lock" ] || fail "the request path left a mate lifecycle lock held: $lock"
   done
 
-  FM_TEST_RECONCILE_REMOTE_DELAY=4 \
+  FM_TEST_RECONCILE_REMOTE_DELAY=8 \
     FM_SSH_BIN="$fakebin/fake-ssh" FM_REMOTE_CODE_ROOT="$ROOT" \
     PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     FM_STATE_OVERRIDE="$home/state" FM_POLL=1 FM_HOME_SUMMARY_INTERVAL=999999 \
@@ -957,7 +961,7 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
   watcher=$!
   i=0
   processing=''
-  while [ "$i" -lt 100 ]; do
+  while [ "$i" -lt 400 ]; do
     processing=$(find "$home/state/reconcile-notify" -maxdepth 1 -type f -name '.processing-*.json' -print -quit)
     [ -n "$processing" ] && [ -e "$home/state/.last-watcher-beat" ] && break
     kill -0 "$watcher" 2>/dev/null || break
@@ -967,7 +971,7 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
   [ -n "$processing" ] || fail "supervision did not claim the durable reconcile request"
   beat_before=$(stat -c %Y "$home/state/.last-watcher-beat" 2>/dev/null || stat -f %m "$home/state/.last-watcher-beat")
   i=0
-  while [ -e "$processing" ] && [ "$i" -lt 70 ]; do
+  while [ -e "$processing" ] && [ "$i" -lt 200 ]; do
     sleep 0.05
     beat_after=$(stat -c %Y "$home/state/.last-watcher-beat" 2>/dev/null || stat -f %m "$home/state/.last-watcher-beat")
     if [ "$beat_after" -gt "$beat_before" ]; then

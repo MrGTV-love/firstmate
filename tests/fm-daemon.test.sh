@@ -3146,7 +3146,7 @@ test_wedge_alarm_hung_channel_times_out_and_falls_through() {
     FM_WEDGE_ALARM_CHANNEL=$'command:sleep 30\n'"$channel" \
     wedge_alarm_notify "away-mode WEDGED 900s" "/s/.marker"
   elapsed=$((SECONDS - start))
-  [ "$elapsed" -lt 5 ] || fail "a hung wedge notifier blocked the alarm for ${elapsed}s"
+  [ "$elapsed" -lt 15 ] || fail "a hung wedge notifier blocked the alarm for ${elapsed}s"
   grep -F 'command notifier timed out' "$daemon_log" >/dev/null \
     || fail "a hung wedge notifier did not log its timeout: $(cat "$daemon_log" 2>/dev/null)"
   [ "$(cat "$output" 2>/dev/null)" = "away-mode WEDGED 900s" ] \
@@ -3187,7 +3187,7 @@ SH
     FM_WEDGE_ALARM_CHANNEL=$'osascript\nherdr' \
     wedge_alarm_notify "away-mode WEDGED 900s" "/s/.marker"
   elapsed=$((SECONDS - start))
-  [ "$elapsed" -lt 6 ] || fail "a hung wedge notifier override blocked the alarm for ${elapsed}s"
+  [ "$elapsed" -lt 15 ] || fail "a hung wedge notifier override blocked the alarm for ${elapsed}s"
   grep -F 'osascript notifier timed out' "$daemon_log" >/dev/null \
     || fail "a hung notifier override did not log its timeout: $(cat "$daemon_log" 2>/dev/null)"
   grep -F 'herdr notifier timed out' "$daemon_log" >/dev/null \

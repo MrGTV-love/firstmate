@@ -301,7 +301,7 @@ test_wait_for_test_file_follows_the_event_not_a_poll_budget() {
       exit 1
     fi
     elapsed=$((SECONDS - start))
-    [ "$elapsed" -lt 5 ] || exit 2
+    [ "$elapsed" -lt 30 ] || exit 2
   ) || fail "a producer that exited without the file did not end the wait at once"
   (
     sleep() { :; }

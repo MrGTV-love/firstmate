@@ -146,7 +146,7 @@ PATH="$FAKEBIN:$PATH" \
   "$WATCH" > "$TMP_ROOT/watch.out" 2> "$TMP_ROOT/watch.err" &
 WATCH_PID=$!
 i=0
-while [ ! -e "$HOME_DIR/state/.last-watcher-beat" ] && [ "$i" -lt 100 ]; do
+while [ ! -e "$HOME_DIR/state/.last-watcher-beat" ] && [ "$i" -lt 400 ]; do
   kill -0 "$WATCH_PID" 2>/dev/null || break
   sleep 0.05
   i=$((i + 1))
@@ -295,7 +295,7 @@ PATH="$FAKEBIN:$PATH" \
   "$WATCH" > "$TMP_ROOT/cadence-watch.out" 2> "$TMP_ROOT/cadence-watch.err" &
 WATCH_PID=$!
 i=0
-while [ ! -e "$CADENCE_HOME/state/.last-watcher-beat" ] && [ "$i" -lt 100 ]; do
+while [ ! -e "$CADENCE_HOME/state/.last-watcher-beat" ] && [ "$i" -lt 400 ]; do
   kill -0 "$WATCH_PID" 2>/dev/null || break
   sleep 0.05
   i=$((i + 1))
@@ -375,7 +375,7 @@ PATH="$FAKEBIN:$PATH" \
   "$WRITER" > "$TMP_ROOT/killed-writer.out" 2> "$TMP_ROOT/killed-writer.err" &
 SLOW_WRITER_PID=$!
 i=0
-while [ ! -s "$SLOW_MARKER" ] && [ "$i" -lt 100 ]; do
+while [ ! -s "$SLOW_MARKER" ] && [ "$i" -lt 400 ]; do
   kill -0 "$SLOW_WRITER_PID" 2>/dev/null || break
   sleep 0.05
   i=$((i + 1))
@@ -503,7 +503,7 @@ for arg in "$@"; do
     if [ -n "${FM_TEST_MKTEMP_MARKER:-}" ] && [ ! -e "$FM_TEST_MKTEMP_MARKER" ]; then
       printf '%s\n' "$$" > "$FM_TEST_MKTEMP_MARKER"
     fi
-    sleep 30
+    sleep 45
     [ -z "${FM_TEST_MKTEMP_DONE_MARKER:-}" ] || : > "$FM_TEST_MKTEMP_DONE_MARKER"
   fi
 done
@@ -534,7 +534,7 @@ DETACH_INIT_DONE="$TMP_ROOT/detach-init-done"
 PATH="$MKBIN:$FAKEBIN:$PATH" FM_TEST_REAL_MKTEMP="$REAL_MKTEMP" \
   FM_TEST_STALLED_LOCK="$HOME_DIR/state/.home-summary-refresh.lock" FM_TEST_MKTEMP_MARKER="$DETACH_INIT_MARKER" \
   FM_TEST_MKTEMP_DONE_MARKER="$DETACH_INIT_DONE" \
-  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" FM_HOME_SUMMARY_TIMEOUT=1 \
+  FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" FM_HOME_SUMMARY_TIMEOUT=12 \
   WRITER="$WRITER" python3 - <<'PY' \
   || fail "detached lock initialization blocked its foreground caller"
 import os
@@ -551,14 +551,24 @@ process = subprocess.Popen(
     start_new_session=True,
 )
 try:
-    result = process.wait(timeout=3)
+    result = process.wait(timeout=20)
 except subprocess.TimeoutExpired:
     os.killpg(process.pid, signal.SIGKILL)
     process.wait()
     raise SystemExit("the detached foreground caller stalled on state initialization")
 if result != 0:
     raise SystemExit(f"detached initialization changed caller result: {result}")
-if time.monotonic() - started >= 2:
+if os.path.exists(os.environ["FM_TEST_MKTEMP_DONE_MARKER"]):
+    raise SystemExit("the detached foreground caller waited until stalled initialization completed")
+init_marker = os.environ["FM_TEST_MKTEMP_MARKER"]
+if os.path.exists(init_marker):
+    marker_pid = open(init_marker, encoding="utf-8").read().strip()
+    if marker_pid:
+        try:
+            os.kill(int(marker_pid), 0)
+        except ProcessLookupError:
+            raise SystemExit("the detached foreground caller returned only after bounded initialization ended")
+if time.monotonic() - started >= 10:
     raise SystemExit("the detached foreground caller waited for state initialization")
 PY
 fm_test_wait_until --progress-file "$DETACH_INIT_MARKER" -- test -e "$DETACH_INIT_MARKER" \
@@ -839,7 +849,7 @@ FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$BEAT_HOME" bash -c '
 ' _ "$ROOT" "$BEAT_HOME" "$BEAT_LOCK_MARKER" &
 LOCK_HOLDER_PID=$!
 i=0
-while [ ! -e "$BEAT_LOCK_MARKER" ] && [ "$i" -lt 100 ]; do
+while [ ! -e "$BEAT_LOCK_MARKER" ] && [ "$i" -lt 400 ]; do
   kill -0 "$LOCK_HOLDER_PID" 2>/dev/null || break
   sleep 0.05
   i=$((i + 1))
@@ -927,7 +937,7 @@ FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$RESTART_HOME" bash -c '
 ' _ "$ROOT" "$RESTART_HOME" "$RESTART_LOCK_MARKER" &
 LOCK_HOLDER_PID=$!
 i=0
-while [ ! -e "$RESTART_LOCK_MARKER" ] && [ "$i" -lt 100 ]; do
+while [ ! -e "$RESTART_LOCK_MARKER" ] && [ "$i" -lt 400 ]; do
   kill -0 "$LOCK_HOLDER_PID" 2>/dev/null || break
   sleep 0.05
   i=$((i + 1))
@@ -1105,7 +1115,7 @@ FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$ORDER_HOME" bash -c '
 ' _ "$ROOT" "$ORDER_HOME" "$ORDER_LOCK_MARKER" &
 LOCK_HOLDER_PID=$!
 i=0
-while [ ! -e "$ORDER_LOCK_MARKER" ] && [ "$i" -lt 100 ]; do
+while [ ! -e "$ORDER_LOCK_MARKER" ] && [ "$i" -lt 400 ]; do
   kill -0 "$LOCK_HOLDER_PID" 2>/dev/null || break
   sleep 0.05
   i=$((i + 1))

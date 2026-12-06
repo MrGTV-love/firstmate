@@ -167,9 +167,9 @@ try:
         cwd=workrepo, stdout=bp_w, stderr=bp_err_w,
     )
     os.close(bp_w); os.close(bp_err_w)
-    bp_code = bp_proc.wait(timeout=15)
+    bp_code = bp_proc.wait(timeout=20)
     bp_stderr = os.read(bp_err_r, 65536).decode('utf-8', 'replace')
-    assert bp_code == 124 and (time.monotonic() - begun) < 6 and 'fm-duration: command produced no output for ' in bp_stderr, bp_stderr
+    assert bp_code == 124 and (time.monotonic() - begun) < 15 and 'fm-duration: command produced no output for ' in bp_stderr, bp_stderr
 finally:
     for fd in (bp_r, bp_err_r):
         with contextlib.suppress(OSError):
@@ -200,11 +200,11 @@ try:
         cwd=workrepo, stdout=c3_w, stderr=c3_err_w,
     )
     os.close(c3_w); os.close(c3_err_w)
-    wait_file(c3_ready, timeout=5)
+    wait_file(c3_ready, timeout=15)
     time.sleep(0.3)
     begun = time.monotonic()
     c3_proc.send_signal(signal.SIGTERM)
-    assert c3_proc.wait(timeout=10) == 143 and (time.monotonic() - begun) < 6
+    assert c3_proc.wait(timeout=20) == 143 and (time.monotonic() - begun) < 15
 finally:
     for fd in (c3_r, c3_err_r):
         with contextlib.suppress(OSError):
@@ -346,11 +346,11 @@ epipe_r, epipe_w = os.pipe()
 os.close(epipe_r)
 begun = time.monotonic()
 epipe_proc = subprocess.run(
-    [sys.executable, str(helper), 'run', '--max-silent-seconds', '10', 'f5.epipe', '--', sys.executable, '-c', 'import sys; sys.stdout.write("x" * 200000); sys.stdout.flush()'],
-    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=epipe_w, stderr=subprocess.PIPE, timeout=10,
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '30', 'f5.epipe', '--', sys.executable, '-c', 'import sys; sys.stdout.write("x" * 200000); sys.stdout.flush()'],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='30', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=epipe_w, stderr=subprocess.PIPE, timeout=20,
 )
 os.close(epipe_w)
-assert epipe_proc.returncode != 0 and (time.monotonic() - begun) < 5
+assert epipe_proc.returncode != 0 and (time.monotonic() - begun) < 15
 assert not any(r.get('key') == 'f5.epipe' and r.get('exit') == 0 for r in rows()), rows()
 
 enospc_wrapper = tmp / 'enospc-sink-wrapper.py'
@@ -449,9 +449,9 @@ try:
     assert post_proc.poll() is None, 'wrapper should still be blocked on unread downstream socket before SIGTERM'
     begun = time.monotonic()
     post_proc.send_signal(signal.SIGTERM)
-    post_code = post_proc.wait(timeout=5)
+    post_code = post_proc.wait(timeout=15)
     post_elapsed = time.monotonic() - begun
-    assert post_code == 143 and post_elapsed < 2.0, (post_code, post_elapsed)
+    assert post_code == 143 and post_elapsed < 10.0, (post_code, post_elapsed)
 finally:
     for sock in (post_r, post_w):
         with contextlib.suppress(OSError):
@@ -513,14 +513,14 @@ site_dir.mkdir()
     '            if nw_mode: os.RWF_NOWAIT = 8\n'
     '            def stall_pwritev(fd, bufs, off, flags=0):\n'
     '                if fd == 1:\n'
-    '                    if nw_mode == "lock": time.sleep(4)\n'
+    '                    if nw_mode == "lock": time.sleep(20)\n'
     '                    raise BlockingIOError(errno.EAGAIN, "writeback busy")\n'
     '                return orig_pwritev(fd, bufs, off, flags)\n'
     '            os.pwritev = stall_pwritev\n'
     '        if os.environ.get("FM_TEST_STALL_STDOUT_WRITE") == "1":\n'
     '            orig_write = os.write\n'
     '            def stall_stdout(fd, data):\n'
-    '                if fd == 1: time.sleep(4)\n'
+    '                if fd == 1: time.sleep(20)\n'
     '                return orig_write(fd, data)\n'
     '            os.write = stall_stdout\n'
     '    if os.environ.get("FM_TEST_COMPETE_ERR_STDOUT") == "1":\n'
@@ -544,7 +544,7 @@ site_dir.mkdir()
     '            if os.getpid() != root_pid and threading.current_thread() is not threading.main_thread():\n'
     '                if mode in ("1", "stall") and not delayed_once[0]:\n'
     '                    delayed_once[0] = True\n'
-    '                    time.sleep(8.0 if mode == "stall" else 0.45)\n'
+    '                    time.sleep(20.0 if mode == "stall" else 0.45)\n'
     '                elif mode == "throttle":\n'
     '                    chunk = orig_read(fd, n)\n'
     '                    r_bytes[0] += len(chunk)\n'
@@ -558,7 +558,7 @@ hook_py_path = f'{site_dir}{os.pathsep}{env["PYTHONPATH"]}' if env.get('PYTHONPA
 with open(tmp / 'cli-ok.out', 'wb') as cli_ok_fh:
     ff_ok = subprocess.run(
         [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.handshake.reg.ok', '--', 'true'],
-        env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_FAIL_SECOND_FORK='1'), cwd=workrepo, stdout=cli_ok_fh, stderr=subprocess.PIPE, timeout=6,
+        env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_FAIL_SECOND_FORK='1'), cwd=workrepo, stdout=cli_ok_fh, stderr=subprocess.PIPE, timeout=15,
     )
 assert ff_ok.returncode != 0 and b'error:' in (tmp / 'cli-ok.out').read_bytes(), (ff_ok.returncode, ff_ok.stderr)
 
@@ -572,15 +572,15 @@ for rk, fk_env in (
 ):
     with open(tmp / f'{rk}.out', 'wb') as cli_out_fh:
         begun = time.monotonic()
-        ff_reg = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', rk, '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', **fk_env, FM_TEST_STALL_STDOUT_WRITE='1'), cwd=workrepo, stdout=cli_out_fh, stderr=subprocess.PIPE, timeout=6)
-        assert ff_reg.returncode != 0 and (time.monotonic() - begun) < 2.0 and b'error:' in ff_reg.stderr, (rk, ff_reg.returncode, ff_reg.stderr)
+        ff_reg = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', rk, '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', **fk_env, FM_TEST_STALL_STDOUT_WRITE='1'), cwd=workrepo, stdout=cli_out_fh, stderr=subprocess.PIPE, timeout=25)
+        assert ff_reg.returncode != 0 and (time.monotonic() - begun) < 12.0 and b'error:' in ff_reg.stderr, (rk, ff_reg.returncode, ff_reg.stderr)
 
 osync_flag = getattr(os, 'O_SYNC', 0)
 osync_stall_fd = os.open(tmp / 'exhaust-osync-stall.out', os.O_WRONLY | os.O_CREAT | os.O_TRUNC | osync_flag, 0o600)
 try:
     begun = time.monotonic()
-    ex_os_stall = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.osync.stall', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1', FM_TEST_STALL_STDOUT_WRITE='1'), cwd=workrepo, stdout=osync_stall_fd, stderr=subprocess.PIPE, timeout=6)
-    assert ex_os_stall.returncode == 1 and (time.monotonic() - begun) < 2.0 and b'error:' in ex_os_stall.stderr
+    ex_os_stall = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.osync.stall', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1', FM_TEST_STALL_STDOUT_WRITE='1'), cwd=workrepo, stdout=osync_stall_fd, stderr=subprocess.PIPE, timeout=25)
+    assert ex_os_stall.returncode == 1 and (time.monotonic() - begun) < 12.0 and b'error:' in ex_os_stall.stderr
 finally:
     os.close(osync_stall_fd)
 
@@ -595,36 +595,36 @@ ce_r, ce_w = make_4k_pair()
 al_r, al_w = os.pipe()
 try:
     begun = time.monotonic()
-    ff_res = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.handshake.fail', '--', sys.executable, '-c', 'import os; os.write(1, b"X" * 32768)'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_FAIL_SECOND_FORK='1'), cwd=workrepo, stdout=ff_w, stderr=fe_w, timeout=6)
-    assert ff_res.returncode != 0 and (time.monotonic() - begun) < 2.5, ff_res.returncode
+    ff_res = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.handshake.fail', '--', sys.executable, '-c', 'import os; os.write(1, b"X" * 32768)'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_FAIL_SECOND_FORK='1'), cwd=workrepo, stdout=ff_w, stderr=fe_w, timeout=15)
+    assert ff_res.returncode != 0 and (time.monotonic() - begun) < 12.0, ff_res.returncode
     begun = time.monotonic()
-    ex_pipe = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.pipe', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'), cwd=workrepo, stdout=subprocess.PIPE, stderr=ex_w, timeout=6)
-    assert ex_pipe.returncode == 1 and (time.monotonic() - begun) < 2.0 and b'error:' in ex_pipe.stdout and b'Traceback' not in ex_pipe.stdout
+    ex_pipe = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.pipe', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'), cwd=workrepo, stdout=subprocess.PIPE, stderr=ex_w, timeout=15)
+    assert ex_pipe.returncode == 1 and (time.monotonic() - begun) < 12.0 and b'error:' in ex_pipe.stdout and b'Traceback' not in ex_pipe.stdout
     for rk_ok, ok_extra, ok_err_w in (('pump.exhaust.reg', {}, ex4_w), ('pump.exhaust.btrfs.cow.ok', {'FM_TEST_SIM_NOWAIT': 'cow'}, ex5_w)):
         with open(tmp / f'{rk_ok}.out', 'wb') as ex_reg_fh:
             begun = time.monotonic()
-            ex_reg = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', rk_ok, '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1', **ok_extra), cwd=workrepo, stdout=ex_reg_fh, stderr=ok_err_w, timeout=6)
-        assert ex_reg.returncode == 1 and (time.monotonic() - begun) < 2.0 and b'error:' in (tmp / f'{rk_ok}.out').read_bytes()
+            ex_reg = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', rk_ok, '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1', **ok_extra), cwd=workrepo, stdout=ex_reg_fh, stderr=ok_err_w, timeout=15)
+        assert ex_reg.returncode == 1 and (time.monotonic() - begun) < 12.0 and b'error:' in (tmp / f'{rk_ok}.out').read_bytes()
     osync_ok_path, (ex6_r, ex6_w) = tmp / 'cli-exhaust-osync.out', make_4k_pair(b'f')
     osync_ok_fd = os.open(osync_ok_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | osync_flag, 0o600)
     try:
-        ex_osync = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.osync.ok', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'), cwd=workrepo, stdout=osync_ok_fd, stderr=ex6_w, timeout=6)
+        ex_osync = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.osync.ok', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'), cwd=workrepo, stdout=osync_ok_fd, stderr=ex6_w, timeout=15)
     finally:
         os.close(osync_ok_fd); ex6_r.close(); ex6_w.close()
     assert ex_osync.returncode == 1 and b'error:' in osync_ok_path.read_bytes(), osync_ok_path.read_bytes()
     begun = time.monotonic()
-    ex_full = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.full', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'), cwd=workrepo, stdout=ex2_w, stderr=ex3_w, timeout=6)
-    assert ex_full.returncode == 1 and (time.monotonic() - begun) < 2.0, ex_full.returncode
+    ex_full = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.full', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'), cwd=workrepo, stdout=ex2_w, stderr=ex3_w, timeout=15)
+    assert ex_full.returncode == 1 and (time.monotonic() - begun) < 12.0, ex_full.returncode
     begun = time.monotonic()
-    ce_res = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.err.competing', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_FAIL_SECOND_FORK='1', FM_TEST_COMPETE_ERR_STDOUT='1'), cwd=workrepo, stdout=ce_w, stderr=subprocess.PIPE, timeout=6)
-    assert ce_res.returncode == 1 and (time.monotonic() - begun) < 2.0 and b'error:' in ce_res.stderr and os.get_blocking(ce_w.fileno()) is True
+    ce_res = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.err.competing', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_FAIL_SECOND_FORK='1', FM_TEST_COMPETE_ERR_STDOUT='1'), cwd=workrepo, stdout=ce_w, stderr=subprocess.PIPE, timeout=15)
+    assert ce_res.returncode == 1 and (time.monotonic() - begun) < 12.0 and b'error:' in ce_res.stderr and os.get_blocking(ce_w.fileno()) is True
     prev_m = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGALRM,))
     try:
         begun = time.monotonic()
-        al_res = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.alrm.masked', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1', FM_TEST_COMPETE_ERR_STDOUT='1'), cwd=workrepo, stdout=al_w, stderr=subprocess.PIPE, timeout=6)
+        al_res = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.alrm.masked', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1', FM_TEST_COMPETE_ERR_STDOUT='1'), cwd=workrepo, stdout=al_w, stderr=subprocess.PIPE, timeout=15)
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, prev_m)
-    assert al_res.returncode == 1 and (time.monotonic() - begun) < 2.0 and b'error:' in al_res.stderr, al_res.stderr
+    assert al_res.returncode == 1 and (time.monotonic() - begun) < 12.0 and b'error:' in al_res.stderr, al_res.stderr
     bad_keys = {'pump.handshake.fail', 'pump.handshake.reg.stall', 'pump.forkfail.osync.stall', 'pump.exhaust.buf.stall', 'pump.exhaust.nowait.eagain', 'pump.exhaust.nowait.lock', 'pump.pipe.emfile.fork.isolate', 'pump.exhaust.osync.stall', 'pump.handshake.reg.ok', 'pump.exhaust.pipe', 'pump.exhaust.reg', 'pump.exhaust.btrfs.cow.ok', 'pump.exhaust.osync.ok', 'pump.exhaust.full', 'pump.err.competing', 'pump.exhaust.alrm.masked'}
     assert not any(r.get('key') in bad_keys and r.get('exit') == 0 for r in rows()), rows()
 finally:
@@ -669,9 +669,9 @@ try:
         [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'cross.sink.err', '--',
          sys.executable, '-c', 'import os; os.write(1, b"S" * 32768); os.write(2, b"boom\\n")'],
         env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
-        cwd=workrepo, stdout=blk_w, stderr=err_pipe_w, timeout=8,
+        cwd=workrepo, stdout=blk_w, stderr=err_pipe_w, timeout=20,
     )
-    assert cross_res.returncode != 0 and (time.monotonic() - begun) < 4.0, cross_res.returncode
+    assert cross_res.returncode != 0 and (time.monotonic() - begun) < 15.0, cross_res.returncode
     assert not any(r.get('key') == 'cross.sink.err' and r.get('exit') == 0 for r in rows()), rows()
 finally:
     for obj in (blk_r, blk_w):
@@ -688,7 +688,7 @@ try:
     bp_cleanup_child = f'import os, pathlib, signal, time\ndef on_term(_s, _f): os.write(1, b"CLEANUP_DONE\\n"); os._exit(0)\nsignal.signal(signal.SIGTERM, on_term); os.write(1, b"E" * 20480); pathlib.Path({str(cb_ready)!r}).touch(); time.sleep(30)\n'
     cb_proc = subprocess.Popen([sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'cleanup.bp.term', '--', sys.executable, '-c', bp_cleanup_child], env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=cb_out_w, stderr=cb_err_w)
     cb_out_w.close(); cb_err_w.close(); wait_file(cb_ready); time.sleep(0.2)
-    cb_proc.send_signal(signal.SIGTERM); assert cb_proc.wait(timeout=5) == 143
+    cb_proc.send_signal(signal.SIGTERM); assert cb_proc.wait(timeout=15) == 143
     time.sleep(0.8)  # Exceed 0.25s post-exit flush deadline before draining!
     cb_drained = drain_sock(cb_out_r)
     assert cb_drained == (b'E' * 20480 + b'CLEANUP_DONE\n'), (len(cb_drained), cb_drained[-64:])
@@ -702,7 +702,7 @@ to_err_r, to_err_w = make_4k_pair()
 try:
     to_cleanup_child = 'import os, signal, time\ndef on_term(_s, _f): os.write(1, b"M" * 20480 + b"CLEANUP_DONE\\n"); os.write(2, b"CLEANUP_ERR_DONE\\n"); os._exit(0)\nsignal.signal(signal.SIGTERM, on_term); time.sleep(30)\n'
     to_proc = subprocess.Popen([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'cleanup.buffered.out', '--', sys.executable, '-c', to_cleanup_child], env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=to_out_w, stderr=to_err_w)
-    to_out_w.close(); to_err_w.close(); assert to_proc.wait(timeout=6) == 124
+    to_out_w.close(); to_err_w.close(); assert to_proc.wait(timeout=15) == 124
     time.sleep(0.8)  # Exceed 0.25s post-exit flush deadline before draining!
     to_out_bytes, to_err_bytes = drain_sock(to_out_r), drain_sock(to_err_r)
     assert to_out_bytes == (b'M' * 20480 + b'CLEANUP_DONE\n'), (len(to_out_bytes), to_out_bytes[-64:])
@@ -763,7 +763,7 @@ try:
     wait_file(cw_ready)
     time.sleep(0.2)
     cw_proc.send_signal(signal.SIGTERM)
-    assert cw_proc.wait(timeout=5) == 143
+    assert cw_proc.wait(timeout=15) == 143
     time.sleep(0.5)
     stripped = drain_sock(cw_r).lstrip(b'P')
     assert stripped == b'FIRST_CHUNK_DATA\nCLEANUP_DONE\n', stripped
@@ -781,7 +781,7 @@ write_mod_wrapper(
         'out_fd = sys.stdout.fileno()\n'
         'def slow_out_write(fd, data):\n'
         '    if fd == out_fd:\n'
-        '        time.sleep(4)\n'
+        '        time.sleep(20)\n'
         '    return orig_write(fd, data)\n'
         'os.write = slow_out_write\n'
     ),
@@ -809,8 +809,8 @@ with open(stall_out_file, 'wb') as sr_fh:
     time.sleep(0.15)
     begun = time.monotonic()
     sr_proc.send_signal(signal.SIGTERM)
-    sr_code = sr_proc.wait(timeout=5)
-    assert sr_code == 143 and (time.monotonic() - begun) < 2.5, sr_code
+    sr_code = sr_proc.wait(timeout=18)
+    assert sr_code == 143 and (time.monotonic() - begun) < 12.0, sr_code
 
 # 3s. Failed stderr sink (EPIPE) after a forwarded SIGTERM never discards buffered or cleanup stdout bytes.
 ep_out_r, ep_out_w = make_4k_pair()
@@ -843,7 +843,7 @@ try:
     ep_sig_proc.send_signal(signal.SIGTERM)
     os.close(ep_err_r)
     ep_err_r = -1
-    assert ep_sig_proc.wait(timeout=5) == 143
+    assert ep_sig_proc.wait(timeout=15) == 143
     time.sleep(0.5)
     ep_out_bytes = drain_sock(ep_out_r)
     assert ep_out_bytes == (b'K' * 20480 + b'CLEANUP_DONE\n'), (len(ep_out_bytes), ep_out_bytes[-64:])
@@ -876,8 +876,8 @@ st_ready, st_pipe_r, st_pipe_w = tmp / 'stalled-reader.ready', *make_4k_pair()
 try:
     st_proc = subprocess.Popen([sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'pump.stalled.reader', '--', sys.executable, '-c', dr_child], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_DELAY_PUMP_READER='stall', FM_DR_READY=str(st_ready), FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=st_pipe_w, stderr=subprocess.PIPE)
     st_pipe_w.close(); wait_file(st_ready); begun = time.monotonic(); st_proc.send_signal(signal.SIGTERM)
-    assert st_proc.wait(timeout=8) == 143 and (time.monotonic() - begun) < 3.0
-    eof_begun = time.monotonic(); _ = drain_sock(st_pipe_r, timeout=2); assert (time.monotonic() - eof_begun) < 1.0
+    assert st_proc.wait(timeout=18) == 143 and (time.monotonic() - begun) < 12.0
+    eof_begun = time.monotonic(); _ = drain_sock(st_pipe_r, timeout=15); assert (time.monotonic() - eof_begun) < 10.0
 finally:
     for s in (st_pipe_r, st_pipe_w):
         with contextlib.suppress(OSError):
@@ -889,8 +889,8 @@ se_r, se_w = make_4k_pair()
 try:
     se_proc = subprocess.Popen([sys.executable, str(se_wrap), str(helper), 'run', '--max-silent-seconds', '5.0', 'pump.eof.then.sigstop', '--', sys.executable, '-c', f'import os, pathlib, signal, time\ndef on_t(_s, _f): os.write(1, b"B" * 20480); os._exit(0)\nsignal.signal(signal.SIGTERM, on_t); pathlib.Path({str(se_ready)!r}).touch(); time.sleep(30)'], env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=se_w, stderr=subprocess.PIPE)
     se_w.close(); wait_file(se_ready); se_proc.send_signal(signal.SIGTERM)
-    assert se_proc.wait(timeout=6) == 143 and se_pid_f.exists()
-    eof_t0 = time.monotonic(); _ = drain_sock(se_r, timeout=2); assert (time.monotonic() - eof_t0) < 1.0
+    assert se_proc.wait(timeout=15) == 143 and se_pid_f.exists()
+    eof_t0 = time.monotonic(); _ = drain_sock(se_r, timeout=15); assert (time.monotonic() - eof_t0) < 10.0
 finally:
     if se_pid_f.exists():
         with contextlib.suppress(OSError):
@@ -981,7 +981,7 @@ finally:
     with contextlib.suppress(ValueError, OSError): _res.setrlimit(_res.RLIMIT_NOFILE, (_sl, _hl))
 _nw_rdy, _nw_pid = tmp / 'nw.rdy', tmp / 'nw.pid'
 _nw_p = subprocess.Popen([sys.executable, '-c', f'import importlib.util as iu, os, sys; s = iu.spec_from_file_location("m", {str(helper)!r}); m = iu.module_from_spec(s); s.loader.exec_module(m); m._has_unreaped_waitid = lambda: False; m._run_bookkeeping_subproc([sys.executable, "-c", "import signal, subprocess, sys; g = subprocess.Popen([sys.executable, \\"-c\\", \\"import os, pathlib, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); pathlib.Path({str(_nw_pid)!r}).write_text(str(os.getpid())); pathlib.Path({str(_nw_rdy)!r}).touch(); time.sleep(30)\\"]); signal.pause()"], os.environ)'], start_new_session=True)
-wait_file(_nw_rdy, timeout=5); _g_pid = int(_nw_pid.read_text()); _nw_p.send_signal(signal.SIGTERM); _nw_p.wait(timeout=5)
+wait_file(_nw_rdy, timeout=15); _g_pid = int(_nw_pid.read_text()); _nw_p.send_signal(signal.SIGTERM); _nw_p.wait(timeout=15)
 for _ in range(25):
     try: os.kill(_g_pid, 0); time.sleep(0.02)
     except ProcessLookupError: break

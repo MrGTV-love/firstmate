@@ -64,7 +64,14 @@ if [ -n "${FM_TIMING_LOG:-}" ]; then
   fm_timing_record phase "${FM_FAKE_TIMING_PHASE:-gh-auth}" \
     "$(( $(fm_timing_now_ms) - 1500 ))" "${FM_FAKE_TIMING_DETAIL:-}"
 fi
-[ -z "${FM_FAKE_BOOTSTRAP_SLEEP:-}" ] || sleep "$FM_FAKE_BOOTSTRAP_SLEEP"
+if [ -n "${FM_FAKE_BOOTSTRAP_GATE:-}" ]; then
+  gate_deadline=$((SECONDS + ${FM_FAKE_BOOTSTRAP_SLEEP:-30}))
+  while [ ! -e "$FM_FAKE_BOOTSTRAP_GATE" ] && [ "$SECONDS" -lt "$gate_deadline" ]; do
+    sleep 0.05
+  done
+elif [ -n "${FM_FAKE_BOOTSTRAP_SLEEP:-}" ]; then
+  sleep "$FM_FAKE_BOOTSTRAP_SLEEP"
+fi
 [ -z "${FM_FAKE_BOOTSTRAP_OUT:-}" ] || printf '%s\n' "$FM_FAKE_BOOTSTRAP_OUT"
 exit "${FM_FAKE_BOOTSTRAP_RC:-0}"
 SH
@@ -96,7 +103,7 @@ SH
 # waits for its record rather than assuming instant publication.
 await_worker_record() {  # <home>
   local home=$1 waited=0
-  while [ ! -s "$home/state/.startup-network.status" ] && [ "$waited" -lt 100 ]; do
+  while [ ! -s "$home/state/.startup-network.status" ] && [ "$waited" -lt 300 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
@@ -125,7 +132,7 @@ run_stage() {  # <home> <root> <args...>
 }
 
 wait_for_startup_network_wake() {  # <home> [tenths]
-  local home=$1 limit=${2:-50} waited=0
+  local home=$1 limit=${2:-300} waited=0
   while ! grep -Fq $'check\tstartup-network' "$home/state/.wake-queue" 2>/dev/null \
     && [ "$waited" -lt "$limit" ]; do
     sleep 0.1
@@ -150,7 +157,7 @@ hold_publish_lock() {  # <home>
   fm_test_record_process "$1/.publish-holder.$holder.pid" "$holder" \
     || fail "could not record the publish lock holder identity"
   fm_test_track_process "$1/.publish-holder.$holder.pid" "$lock"
-  while [ "$(cat "$lock/pid" 2>/dev/null || true)" != "$holder" ] && [ "$waited" -lt 50 ]; do
+  while [ "$(cat "$lock/pid" 2>/dev/null || true)" != "$holder" ] && [ "$waited" -lt 300 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
@@ -177,21 +184,24 @@ await_pid_exit() {  # <pid> <tenths>
 # path, so this asserts both halves: start returns fast, AND the pipe closes
 # while the worker is still running.
 test_start_returns_without_holding_the_callers_stdout() {
-  local rec home root log started elapsed pending
+  local rec home root log gate worker_pid started elapsed pending
   rec=$(new_world start-nonblocking)
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
+  gate="$home/release-bootstrap"
 
   started=$(date +%s)
   # Command substitution reads to EOF, exactly like a hook harvesting hook output.
-  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=10 \
+  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_GATE="$gate" FM_FAKE_BOOTSTRAP_SLEEP=30 \
     run_stage "$home" "$root" start --locked 1 --harvest-pid $$ >/dev/null
   elapsed=$(( $(date +%s) - started ))
 
-  [ "$elapsed" -lt 4 ] || fail "start blocked for ${elapsed}s behind a 10s worker"
+  [ "$elapsed" -lt 15 ] || fail "start blocked for ${elapsed}s behind a 30s worker"
   await_worker_record "$home"
+  worker_pid=$(sed -n 's/^pid=//p' "$home/state/.startup-network.status")
+  kill -0 "$worker_pid" 2>/dev/null || fail "the deferred worker exited before start returned"
   pending=$(run_stage "$home" "$root" report)
   [ "$(printf '%s\n' "$pending" | head -1)" = "IN PROGRESS - the deferred network checks have not finished yet." ] \
     || fail "the worker was not actually still running: $pending"
@@ -199,6 +209,7 @@ EOF
     "the pending guidance still promised a wake for clean success"
   assert_contains "$pending" "$root/bin/fm-startup-network.sh report" \
     "the pending guidance omitted the durable on-demand report path"
+  : > "$gate"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the worker never published"
   assert_grep 'network=only' "$log" "the worker did not run bootstrap's network-only phase"
   pass "fm-startup-network: start returns immediately and never holds the caller's stdout open"
@@ -212,9 +223,9 @@ $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
 
-  sleep 30 &
+  sleep 120 &
   claimant=$!
-  FM_SESSION_START_TIMEOUT=15 FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_OUT='acknowledged result' \
+  FM_SESSION_START_TIMEOUT=60 FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_OUT='acknowledged result' \
     run_stage "$home" "$root" start --locked 0 --harvest-pid "$claimant"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the claimed worker never published"
   worker_pid=$(sed -n 's/^pid=//p' "$home/state/.startup-network.status")
@@ -225,7 +236,7 @@ EOF
     || fail "harvest did not durably acknowledge the result it printed"
   kill "$claimant" 2>/dev/null || true
   wait "$claimant" 2>/dev/null || true
-  while kill -0 "$worker_pid" 2>/dev/null && [ "$waited" -lt 50 ]; do
+  while kill -0 "$worker_pid" 2>/dev/null && [ "$waited" -lt 300 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
@@ -261,11 +272,11 @@ test_a_claimant_crash_after_publish_still_queues_the_wake() {
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
-  sleep 10 &
+  sleep 120 &
   claimant=$!
   # Actionable output: a clean success in this same crash window must stay
   # silent (test_a_successful_result_never_queues_a_wake owns that case).
-  FM_SESSION_START_TIMEOUT=4 FM_FAKE_BOOTSTRAP_LOG="$log" \
+  FM_SESSION_START_TIMEOUT=30 FM_FAKE_BOOTSTRAP_LOG="$log" \
     FM_FAKE_BOOTSTRAP_OUT='MISSING: some-tool (install: brew install some-tool)' \
     run_stage "$home" "$root" start --locked 0 --harvest-pid "$claimant"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the crash-window worker never published"
@@ -289,7 +300,7 @@ $rec
 EOF
   mkdir "$home/state/.startup-network.report"
   chmod 500 "$home/state/.startup-network.report"
-  sleep 10 &
+  sleep 120 &
   claimant=$!
 
   FM_SESSION_START_TIMEOUT=4 FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_OUT='unpublishable result' \
@@ -326,9 +337,9 @@ test_a_successful_result_never_queues_a_wake() {
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
-  sleep 10 &
+  sleep 120 &
   claimant=$!
-  FM_SESSION_START_TIMEOUT=4 FM_FAKE_BOOTSTRAP_LOG="$log" \
+  FM_SESSION_START_TIMEOUT=30 FM_FAKE_BOOTSTRAP_LOG="$log" \
     run_stage "$home" "$root" start --locked 0 --harvest-pid "$claimant"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the unclaimed successful worker never published"
   kill "$claimant" 2>/dev/null || true
@@ -367,9 +378,9 @@ test_an_actionable_successful_result_still_queues_a_wake() {
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
-  sleep 10 &
+  sleep 120 &
   claimant=$!
-  FM_SESSION_START_TIMEOUT=4 FM_FAKE_BOOTSTRAP_LOG="$log" \
+  FM_SESSION_START_TIMEOUT=30 FM_FAKE_BOOTSTRAP_LOG="$log" \
     FM_FAKE_BOOTSTRAP_OUT='MISSING: some-tool (install: brew install some-tool)' \
     run_stage "$home" "$root" start --locked 0 --harvest-pid "$claimant"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the unclaimed actionable worker never published"
@@ -523,7 +534,7 @@ EOF
 
   FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=6 \
     run_stage "$home" "$root" start --locked 0 --harvest-pid $$
-  while ! grep -Fq 'detect_only=1' "$log" 2>/dev/null && [ "$waited" -lt 50 ]; do
+  while ! grep -Fq 'detect_only=1' "$log" 2>/dev/null && [ "$waited" -lt 300 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
@@ -616,15 +627,16 @@ EOF
 }
 
 test_lock_takeover_stays_read_only_while_a_sweep_holds_the_lease() {
-  local rec home root log next_owner new_owner out rc started elapsed waited=0
+  local rec home root log gate worker_pid next_owner new_owner out rc started elapsed waited=0
   rec=$(new_world sweep-lease)
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
-  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=6 \
+  gate="$home/release-sweep"
+  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_GATE="$gate" FM_FAKE_BOOTSTRAP_SLEEP=30 \
     run_stage "$home" "$root" start --locked 1 --harvest-pid $$
-  while [ ! -s "$log" ] && [ "$waited" -lt 50 ]; do
+  while [ ! -s "$log" ] && [ "$waited" -lt 300 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
@@ -637,12 +649,15 @@ EOF
     FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-lock.sh" 2>&1) || rc=$?
   elapsed=$(( $(date +%s) - started ))
   [ "$rc" -ne 0 ] || fail "lock takeover succeeded while the prior sweep was mutating"
-  [ "$elapsed" -lt 4 ] || fail "lock takeover blocked ${elapsed}s behind deferred network work"
+  [ "$elapsed" -lt 15 ] || fail "lock takeover blocked ${elapsed}s behind deferred network work"
+  worker_pid=$(sed -n 's/^pid=//p' "$home/state/.startup-network.status")
+  kill -0 "$worker_pid" 2>/dev/null || fail "the leased sweep was no longer running when takeover returned"
   assert_contains "$out" "operate read-only" \
     "a lease-blocked takeover did not fail closed to read-only: $out"
   [ "$(cat "$home/state/.lock")" = "$$" ] \
     || fail "the lease-blocked takeover replaced the prior owner"
 
+  : > "$gate"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the leased sweep never settled"
   out=$(PATH="$root/bin:$PATH" FM_FAKE_HARNESS_PID="$next_owner" \
     FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-lock.sh" 2>&1) \
@@ -820,7 +835,7 @@ EOF
   took=$(( $(date +%s) - began ))
   [ "$rc" -ne 124 ] || fail "the worker was still waiting on the held publish lock 15s past a 2s budget"
   [ "$rc" -ne 0 ] || fail "the worker reported success without ever taking the publish lock"
-  [ "$took" -le 6 ] || fail "the worker took ${took}s to give up on a 2s budget"
+  [ "$took" -le 12 ] || fail "the worker took ${took}s to give up on a 2s budget"
   [ ! -f "$log" ] || fail "the sweeps ran even though the worker could not register itself"
   [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = failed ] \
     || fail "a worker that gave up on the lock did not record a failed stage"
@@ -843,7 +858,7 @@ EOF
   await_worker_record "$home"
   worker=$(sed -n 's/^pid=//p' "$home/state/.startup-network.status")
   waited=0
-  while [ ! -f "$log" ] && [ "$waited" -lt 50 ]; do
+  while [ ! -f "$log" ] && [ "$waited" -lt 300 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done

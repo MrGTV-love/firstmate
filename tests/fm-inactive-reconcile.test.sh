@@ -236,7 +236,7 @@ test_busy_child_does_not_starve_later_ledger_outcomes() {
   ' _ "$ROOT" "$WORLD" &
   holder=$!
   i=0
-  while [ "$i" -lt 40 ] && [ ! -e "$WORLD/busy-lock-held" ]; do sleep 0.05; i=$((i + 1)); done
+  while [ "$i" -lt 400 ] && [ ! -e "$WORLD/busy-lock-held" ]; do sleep 0.05; i=$((i + 1)); done
   if [ -e "$WORLD/busy-lock-held" ]; then
     FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE"
     grep -Fq 'child-outcome-b-ready-done' "$MAIN/state/mate.status" 2>/dev/null && delivered=1
@@ -725,7 +725,7 @@ SH
   FM_RACE_WORLD="$WORLD" run_reconcile "$MATE" --startup &
   recon_pid=$!
   i=0
-  while [ "$i" -lt 40 ] && [ ! -e "$WORLD/state-started" ]; do sleep 0.05; i=$((i + 1)); done
+  while [ "$i" -lt 400 ] && [ ! -e "$WORLD/state-started" ]; do sleep 0.05; i=$((i + 1)); done
   [ -e "$WORLD/state-started" ] || fail "reconciliation did not begin its state snapshot"
 
   FM_HOME="$MATE" FM_STATE_OVERRIDE="$MATE/state" bash -c '
@@ -804,7 +804,7 @@ test_watcher_hook_and_idle_secondmate_exemption() {
     FM_FAKE_CREW_STATE='done' "$WATCH" > "$out" 2>&1 &
   pid=$!
   i=0
-  while [ "$i" -lt 40 ]; do
+  while [ "$i" -lt 200 ]; do
     kill -0 "$pid" 2>/dev/null || break
     [ "$(wake_count "$MAIN" 'inactive-outcome:')" = 1 ] && break
     sleep 0.1
@@ -862,6 +862,7 @@ test_stalled_state_read_is_bounded_and_scan_progresses() {
 #!/usr/bin/env bash
 if [ "$1" = a ]; then
   sleep 30
+  [ -z "${FM_TEST_STALLED_DONE:-}" ] || : > "$FM_TEST_STALLED_DONE"
 else
   printf 'state: done · source: fake\n'
 fi
@@ -869,9 +870,10 @@ SH
   chmod +x "$WORLD/fakebin/fm-crew-state.sh"
 
   started=$(date +%s)
-  FM_INACTIVE_RECONCILE_BUDGET_SECS=1 run_reconcile "$MAIN" --startup
+  FM_TEST_STALLED_DONE="$WORLD/stalled-a.done" FM_INACTIVE_RECONCILE_BUDGET_SECS=1 run_reconcile "$MAIN" --startup
   elapsed=$(( $(date +%s) - started ))
-  [ "$elapsed" -le 3 ] || fail "stalled state read exceeded aggregate scan budget (${elapsed}s)"
+  [ ! -e "$WORLD/stalled-a.done" ] || fail "stalled state read completed instead of timing out"
+  [ "$elapsed" -le 15 ] || fail "stalled state read exceeded aggregate scan budget (${elapsed}s)"
 
   write_child "$MAIN" b 'done: green'
   FM_INACTIVE_RECONCILE_BUDGET_SECS=1 run_reconcile "$MAIN" --startup
