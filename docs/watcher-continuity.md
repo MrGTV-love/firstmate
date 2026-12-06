@@ -599,7 +599,8 @@ The watcher uses bash's native fatal handling for HUP and TERM, including during
 `watcher_stop_signals` in `bin/fm-watch.sh` owns the signal-handling rationale.
 A stop that lands during startup, from the singleton claim on, also removes the `state/.watch.lock.steal` marker, and releases `state/.watch.lock` and publishes downtime only when cleanup takes `state/.watcher-down.lock` within `CLEANUP_LOCK_BOUND`; if a live foreign holder keeps that lock past the bound, cleanup leaves the stale-owner evidence described below for the next acquirer, while a declared startup failure retains the lock as stale evidence; the `watcher_startup_cleanup` comment in the same script owns that boundary.
 The [checkpoint's bound](../bin/fm-watch-checkpoint.sh) owns the follow-up TERM it sends the watcher after an INT stop, and still sends KILL kill-after seconds after the stop began, so the follow-up adds no time; its timeout fallback stops the watcher with a single TERM instead.
-The bound times each step of a stop from when the stop began, so a late poll cannot move KILL, and it hands the watcher a `FM_WATCHER_CLEANUP_LOCK_BOUND` no longer than the kill-after minus one seconds a cleanup the follow-up TERM starts has.
+The bound times each step of a stop from the moment its first stop signal has gone out, so a late poll cannot move KILL.
+Before that signal, and again before the follow-up TERM, it writes the epoch second by which KILL will have come to a file it names to the watcher, and the watcher ends each cleanup lock wait at least a second before that time however late its cleanup started (`watcher_cleanup_lock_bound_to` in `bin/fm-watch.sh`).
 Reboot-recovery inspection uses the same registered capture ownership as checks and a bounded child.
 PID-only stop or eviction runs that capture's cleanup.
 The [timeout owner](../bin/fm-timeout-lib.sh) defines descendant termination, Perl-backed owner-death tracking, and the deadline-only fallback.
@@ -607,7 +608,7 @@ Cleanup allows the bounded child's one-second TERM grace before retiring its con
 Recovery output and exit status remain available for the existing durable wake and completion cooldown.
 The bounded reboot-recovery tick runs after ordinary due supervision, including SessionEnd recovery, queued process events, task checks, signals, pane/inbox checks, and heartbeat handling, and before the terminal wait.
 The bounded scan suppresses an unchanged unmanaged-launch notice itself, and a new notice cannot preempt that work on a delayed foreground rearm; quiet cycles still publish it and retain the completion cooldown.
-The EXIT cleanup bounds its wait for `state/.watcher-down.lock` while persisting recovery state with `FM_WATCHER_CLEANUP_LOCK_BOUND` (default 2 seconds).
+The EXIT cleanup bounds its wait for `state/.watcher-down.lock` while persisting recovery state with `FM_WATCHER_CLEANUP_LOCK_BOUND` (default 2 seconds), cut short under a checkpoint so the wait ends before the bound's KILL.
 Only positive decimal integers are accepted, including leading-zero forms such as `08`; empty, non-numeric, and zero values (including `00`) fall back to 2 seconds.
 A live foreign holder therefore cannot strand a TERM'd watcher in this marker-lock wait: on timeout the recovery transition fails without releasing the singleton, leaving dead-pid stale evidence for the next arm to republish and clear.
 An arm forwards a HUP, TERM, or INT it receives to its watcher child at once, even while that child is still reclaiming a stale singleton.
@@ -672,7 +673,7 @@ The pull guard suite proves that no extension hand-off evidence replaces the [sh
 
 `tests/fm-watch-checkpoint.test.sh` covers usable-Perl selection, both `timeout` and `gtimeout` fallbacks for a broken Perl installation (without renaming the installed timeout executable), and monotonic stop limits for ordinary and delayed-start group-killed checkpoints.
 Its measured limit and calibration evidence are recorded beside the assertions rather than changing the production cleanup grace.
-`tests/fm-watch-checkpoint-stop.test.sh` drives the real checkpoint to cover lock release for stops during startup, lock acquisition, stale-lock recovery, a startup or poll lock alarm, and the cleanup handover, a recovery wake still owed after a stop before it or during a stale-lock reclaim, plus the follow-up TERM, the timeout fallback's single TERM, KILL coming kill-after seconds after the stop however late the follow-up TERM, a stop signal arriving with the deadline leaving the cleanup its grace, the bound sending nothing once it has reaped its watcher, and a supervision host that gets no follow-up TERM.
+`tests/fm-watch-checkpoint-stop.test.sh` drives the real checkpoint to cover lock release for stops during startup, lock acquisition, stale-lock recovery, a startup or poll lock alarm, and the cleanup handover, a recovery wake still owed after a stop before it or during a stale-lock reclaim, plus the follow-up TERM, the timeout fallback's single TERM, KILL coming kill-after seconds after the stop however late the follow-up TERM or the stop signal is sent, a cleanup a late follow-up TERM starts ending its lock waits before KILL, a stop signal arriving with the deadline leaving the cleanup its grace, the bound sending nothing once it has reaped its watcher, and a supervision host that gets no follow-up TERM.
 
 `tests/fm-watch-recovery-loop.test.sh` covers:
 

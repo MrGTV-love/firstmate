@@ -75,7 +75,11 @@ ERR=$(mktemp "${TMPDIR:-/tmp}/fm-watch-checkpoint.err.XXXXXX") || {
   rm -f "$OUT"
   exit 1
 }
-trap 'rm -f "$OUT" "$ERR"' EXIT
+HARD_STOP=$(mktemp "${TMPDIR:-/tmp}/fm-watch-checkpoint.stop.XXXXXX") || {
+  rm -f "$OUT" "$ERR"
+  exit 1
+}
+trap 'rm -f "$OUT" "$ERR" "$HARD_STOP" "$HARD_STOP.tmp"' EXIT
 
 # The bound runs in a process group apart from both its caller and the command,
 # so a group-kill of the caller cannot also kill the deadline and orphan a
@@ -92,19 +96,25 @@ trap 'rm -f "$OUT" "$ERR"' EXIT
 # as an alarm set after that send would time them), and the poll loop acts on
 # the clock alone, never sleeping past the next step's time. A late poll therefore
 # cannot push a later step back, and no leftover timer can stand for one: KILL
-# comes kill-after seconds after the stop began however the loop is scheduled.
+# comes kill-after seconds after the first stop signal was sent, however the loop
+# is scheduled.
 # When the deadline passes in the same poll as a stop signal arrives, the
 # deadline stops the command and the run reports 124; the signal is still
 # forwarded.
 # With <follow-up> 1, a stop that starts with INT also sends the command's leader
 # a native TERM one second after the stop began: the watcher's INT trap can be
 # lost (watcher_stop_signals in bin/fm-watch.sh), and the leader ignores that
-# TERM once its INT was honoured. The follow-up adds no time, which leaves a
-# cleanup the TERM starts kill-after minus one seconds; run_bounded hands the
-# watcher a cleanup lock bound that fits in them. Only the watcher asks for it;
-# the supervision host's cleanup takes TERM as fatal, and the host is stopped by
-# TERM.
-run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <command...>
+# TERM once its INT was honoured. The follow-up adds no time, so a cleanup it
+# starts has only what is left before KILL, however late it is sent. With a
+# <hard-stop-file>, the bound therefore writes there, in whole epoch seconds, the
+# time by which its KILL will have come: before it sends the first stop signal,
+# and again before the follow-up TERM. Each value is read from the epoch clock
+# before the monotonic time it is counted from, so it is never later than the
+# KILL. The watcher ends each cleanup lock wait before it
+# (watcher_cleanup_lock_bound_to in bin/fm-watch.sh). Only the watcher asks for
+# either; the supervision host's cleanup takes TERM as fatal, and the host is
+# stopped by TERM.
+run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <hard-stop-file> <command...>
   perl -e '
     use POSIX qw(:sys_wait_h);
     use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
@@ -113,10 +123,18 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
     my $signal = shift;
     my $kill_after = shift;
     my $follow_up = shift() && $kill_after > 1;
+    my $hard_stop_file = shift;
     my ($pid, $timed_out, $kill_at, $term_at) = (0, 0);
     my @received;
     sub finish {
       exit($timed_out ? 124 : (($? & 127) ? 128 + ($? & 127) : $? >> 8));
+    }
+    sub publish_hard_stop {
+      my $epoch = shift;
+      return unless length $hard_stop_file;
+      open my $out, ">", "$hard_stop_file.tmp" or return;
+      print $out int($epoch), "\n";
+      close $out and rename "$hard_stop_file.tmp", $hard_stop_file;
     }
     for my $sig (qw(INT TERM HUP)) {
       $SIG{$sig} = sub { push @received, $sig } unless ($SIG{$sig} // "") eq "IGNORE";
@@ -148,6 +166,7 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
         }
         if (@stop) {
           my $first = $stop[0];
+          publish_hard_stop(time + $kill_after);
           kill $_, -$pid for splice @stop;
           $now = clock_gettime(CLOCK_MONOTONIC);
           $kill_at = $now + $kill_after;
@@ -162,6 +181,8 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
       }
       if (defined $term_at && $now >= $term_at) {
         undef $term_at;
+        my $epoch = time;
+        publish_hard_stop($epoch + $kill_at - clock_gettime(CLOCK_MONOTONIC));
         kill "TERM", $pid;
       }
       finish() if waitpid($pid, WNOHANG) == $pid;
@@ -172,9 +193,9 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <follow-up:
   ' "${BASHPID:-$$}" "$@"
 }
 
-run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <command...>
-  local seconds=$1 signal=$2 kill_after=$3 follow_up=$4 cleanup_lock_bound watcher_bound tool pin
-  shift 4
+run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <hard-stop-file> <command...>
+  local seconds=$1 signal=$2 kill_after=$3 follow_up=$4 hard_stop=$5 cleanup_lock_bound tool pin
+  shift 5
   cleanup_lock_bound=${FM_WATCHER_CLEANUP_LOCK_BOUND:-2}
   case "$cleanup_lock_bound" in
     ''|*[!0-9]*) cleanup_lock_bound=2 ;;
@@ -182,13 +203,6 @@ run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <comm
   esac
   [ "$cleanup_lock_bound" -gt 0 ] || cleanup_lock_bound=2
   [ "$cleanup_lock_bound" -le "$kill_after" ] || kill_after=$cleanup_lock_bound
-  # The Perl bound's follow-up TERM comes a second after the stop and KILL still
-  # comes kill-after seconds after it, so a watcher cleanup the TERM starts has
-  # kill-after minus one seconds. The watcher's cleanup lock bound is held within
-  # them rather than KILL moved later, which would widen the hard stop.
-  watcher_bound=$cleanup_lock_bound
-  [ "$follow_up" != 1 ] || [ "$kill_after" -le 1 ] || [ "$watcher_bound" -lt "$kill_after" ] \
-    || watcher_bound=$((kill_after - 1))
   # The checkpoint relies on INT reaching Bash and allowing EXIT cleanup before
   # KILL. The Perl bound owns those dispositions and reports 124 when it had to
   # escalate, which the platform timeout does not: GNU timeout reports 137 when
@@ -199,7 +213,7 @@ run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <comm
   # tool is available.
   if perl -MPOSIX=:sys_wait_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC \
     -e 'clock_gettime(CLOCK_MONOTONIC)' >/dev/null 2>&1; then
-    FM_WATCHER_CLEANUP_LOCK_BOUND=$watcher_bound run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$follow_up" "$@"
+    FM_WATCHER_HARD_STOP_FILE=$hard_stop run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$follow_up" "$hard_stop" "$@"
     return
   fi
   if command -v timeout >/dev/null 2>&1; then
@@ -207,11 +221,11 @@ run_bounded() {  # <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <comm
   elif command -v gtimeout >/dev/null 2>&1; then
     tool=gtimeout
   else
-    FM_WATCHER_CLEANUP_LOCK_BOUND=$watcher_bound run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$follow_up" "$@"
+    FM_WATCHER_HARD_STOP_FILE=$hard_stop run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$follow_up" "$hard_stop" "$@"
     return
   fi
   # The fallback bounds only by deadline and kill-after and does not track the
-  # calling shell. It stops with TERM where the Perl bound stops with INT, so no
+  # calling shell or publish a hard stop. It stops with TERM where the Perl bound stops with INT, so no
   # follow-up is needed: the watcher's native TERM runs its EXIT cleanup
   # (watcher_stop_signals in bin/fm-watch.sh). An INT stop is not usable here
   # anyway: uutils timeout 0.10.0, the Ubuntu 26.04 default, KILLs its command at
@@ -256,7 +270,7 @@ if fm_supervision_host_enabled "$CONFIG" codex; then
   # The host ends its own park; the outer bound only catches a host that
   # outlived every one of its own bounds.
   FM_SUPERVISION_HOST_PRIMARY=codex FM_SUPERVISION_HOST_PARK_SECONDS=$BOUND FM_SUPERVISION_HOST_PARK_LIMIT=$LIMIT \
-    run_bounded $((LIMIT + 120)) TERM $((ENGINE_GRACE + 30)) 0 "$SCRIPT_DIR/fm-supervision-host.sh" park >"$OUT" 2>"$ERR"
+    run_bounded $((LIMIT + 120)) TERM $((ENGINE_GRACE + 30)) 0 '' "$SCRIPT_DIR/fm-supervision-host.sh" park >"$OUT" 2>"$ERR"
   RC=$?
   set -e
   if grep -E '^(signal:|stale:|check:|heartbeat($|:)|supervision-host:)' "$OUT" 2>/dev/null \
@@ -281,7 +295,7 @@ fi
 
 set +e
 # Interrupt the checkpoint's active check group so the watcher's native EXIT cleanup can release its lock; ordinary watcher shutdown still uses TERM.
-run_bounded "$SECONDS_ARG" INT 5 1 "$SCRIPT_DIR/fm-watch.sh" >"$OUT" 2>"$ERR"
+run_bounded "$SECONDS_ARG" INT 5 1 "$HARD_STOP" "$SCRIPT_DIR/fm-watch.sh" >"$OUT" 2>"$ERR"
 RC=$?
 set -e
 

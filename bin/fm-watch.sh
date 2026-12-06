@@ -484,6 +484,34 @@ case "$CLEANUP_LOCK_BOUND" in
   *) CLEANUP_LOCK_BOUND=$((10#$CLEANUP_LOCK_BOUND)) ;;
 esac
 [ "$CLEANUP_LOCK_BOUND" -gt 0 ] || CLEANUP_LOCK_BOUND=2
+# A bounded checkpoint's watcher is KILLed at a hard stop, which its bound
+# (bin/fm-watch-checkpoint.sh) writes to this file, in whole epoch seconds,
+# before it sends any stop signal. Only this watcher reads it: a process this
+# watcher starts does not inherit the setting.
+WATCH_HARD_STOP_FILE=${FM_WATCHER_HARD_STOP_FILE:-}
+unset FM_WATCHER_HARD_STOP_FILE
+
+# Sets <var> to the seconds one cleanup lock wait may take: CLEANUP_LOCK_BOUND,
+# cut so the wait ends at least a second before a published hard stop however
+# late the cleanup started. Three seconds come off the time left: one for the
+# whole-second readings of both ends, one for the wait's last poll and the
+# release after it, and one second of margin. With no time left the wait makes
+# one attempt, so a held lock leaves the stale-owner evidence that contention
+# past the bound leaves.
+watcher_cleanup_lock_bound_to() {  # <var>, named other than this function's locals
+  local _stop='' _now _left _bound=$CLEANUP_LOCK_BOUND
+  [ -z "$WATCH_HARD_STOP_FILE" ] || read -r _stop < "$WATCH_HARD_STOP_FILE" 2>/dev/null || true
+  case "$_stop" in
+    ''|*[!0-9]*) ;;
+    *)
+      fm_epoch_seconds_to _now
+      _left=$((_stop - _now - 3))
+      [ "$_left" -gt 0 ] || _left=0
+      [ "$_left" -ge "$_bound" ] || _bound=$_left
+      ;;
+  esac
+  printf -v "$1" '%s' "$_bound"
+}
 TURNEND_CHURN_ABSORB_SECS=${FM_TURNEND_CHURN_ABSORB_SECS:-900}  # longest a task's
                                       # bare turn-ends may be deferred on pane-churn
                                       # evidence alone (signal_turnend_panes_churned)
@@ -3337,14 +3365,15 @@ watcher_owes_recovery() {
 # interrupted append abandoned, so both cleanups clear that mode first.
 watcher_startup_cleanup() {
   trap '' HUP INT TERM
-  local transition=release-lock
+  local transition=release-lock bound
   FM_LOCK_WAIT_TICK=
   _fm_lock_observation_only=0
   fm_lock_release "$WATCH_LOCK.steal"
   [ -z "$WATCH_STARTUP_FAILED" ] || return 0
   [ "$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)" = "${BASHPID:-$$}" ] || return 0
   ! watcher_owes_recovery || transition=release-lock-owed
-  fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" "$transition" "$WATCH_LOCK" downtime "$CLEANUP_LOCK_BOUND"
+  watcher_cleanup_lock_bound_to bound
+  fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" "$transition" "$WATCH_LOCK" downtime "$bound"
 }
 trap watcher_startup_cleanup EXIT
 
@@ -3921,7 +3950,7 @@ watcher_cleanup() {
   # Cleanup runs once and to completion: a later stop signal must neither end it
   # early nor re-enter it (watcher_stop_signals). KILL stays the stopper's bound.
   trap '' HUP INT TERM
-  local cleanup_status=0 owns_lock=0 transition=release-lock
+  local cleanup_status=0 owns_lock=0 transition=release-lock bound
   # A stop that lands inside `read -t` runs this cleanup inside that read, whose
   # timeout must not end it while it waits for a check launcher to finish. Bash
   # 5 checks the read's deadline at every signal check and jumps back into the
@@ -3947,9 +3976,10 @@ watcher_cleanup() {
   watcher_status_span_cleanup
   fm_custom_check_snapshot_cleanup
   rm -f "$(status_cap_handoff_path)" "$(status_cap_handoff_path).tmp"
+  [ "$owns_lock" -eq 0 ] || watcher_cleanup_lock_bound_to bound
   if [ "$owns_lock" -eq 1 ] \
     && ! fm_recovery_transition "$WATCHER_DOWNTIME_MARKER" "$transition" "$WATCH_LOCK" \
-      downtime "$CLEANUP_LOCK_BOUND"; then
+      downtime "$bound"; then
     echo "watcher: recovery state could not be persisted; retaining stale lock evidence" >&2
     cleanup_status=1
   fi
