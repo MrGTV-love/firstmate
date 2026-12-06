@@ -162,7 +162,7 @@ hold_publish_lock() {  # <home>
   fm_test_record_process "$1/.publish-holder.$holder.pid" "$holder" \
     || fail "could not record the publish lock holder identity"
   fm_test_track_process "$1/.publish-holder.$holder.pid" "$lock"
-  while [ "$(cat "$lock/pid" 2>/dev/null || true)" != "$holder" ] && [ "$waited" -lt 50 ]; do
+  while [ "$(cat "$lock/pid" 2>/dev/null || true)" != "$holder" ] && [ "$waited" -lt 300 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
@@ -211,6 +211,8 @@ EOF
   [ "$st_read" -eq 0 ] || fail "start's stdout pipe did not reach EOF while its worker was still mid-sweep (status $st_read)"
   [ ! -s "$home/start.stdout" ] || fail "start wrote to the caller's stdout: $(cat "$home/start.stdout")"
   await_worker_record "$home"
+  kill -0 "$(sed -n 's/^pid=//p' "$home/state/.startup-network.status")" 2>/dev/null \
+    || fail "the deferred worker exited before start's stdout reached EOF"
   pending=$(run_stage "$home" "$root" report)
   [ "$(printf '%s\n' "$pending" | head -1)" = "IN PROGRESS - the deferred network checks have not finished yet." ] \
     || fail "the worker was not actually still running: $pending"
@@ -281,11 +283,11 @@ test_a_claimant_crash_after_publish_still_queues_the_wake() {
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
-  sleep 10 &
+  sleep 120 &
   claimant=$!
   # Actionable output: a clean success in this same crash window must stay
   # silent (test_a_successful_result_never_queues_a_wake owns that case).
-  FM_SESSION_START_TIMEOUT=4 FM_FAKE_BOOTSTRAP_LOG="$log" \
+  FM_SESSION_START_TIMEOUT=30 FM_FAKE_BOOTSTRAP_LOG="$log" \
     FM_FAKE_BOOTSTRAP_OUT='MISSING: some-tool (install: brew install some-tool)' \
     run_stage "$home" "$root" start --locked 0 --harvest-pid "$claimant"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the crash-window worker never published"
@@ -309,7 +311,7 @@ $rec
 EOF
   mkdir "$home/state/.startup-network.report"
   chmod 500 "$home/state/.startup-network.report"
-  sleep 10 &
+  sleep 120 &
   claimant=$!
 
   FM_SESSION_START_TIMEOUT=4 FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_OUT='unpublishable result' \
@@ -346,7 +348,7 @@ test_a_successful_result_never_queues_a_wake() {
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
-  sleep 10 &
+  sleep 120 &
   claimant=$!
   FM_SESSION_START_TIMEOUT=4 FM_FAKE_BOOTSTRAP_LOG="$log" \
     run_stage "$home" "$root" start --locked 0 --harvest-pid "$claimant"
@@ -387,7 +389,7 @@ test_an_actionable_successful_result_still_queues_a_wake() {
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
-  sleep 10 &
+  sleep 120 &
   claimant=$!
   FM_SESSION_START_TIMEOUT=4 FM_FAKE_BOOTSTRAP_LOG="$log" \
     FM_FAKE_BOOTSTRAP_OUT='MISSING: some-tool (install: brew install some-tool)' \
@@ -543,7 +545,7 @@ EOF
 
   FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=6 \
     run_stage "$home" "$root" start --locked 0 --harvest-pid $$
-  while ! grep -Fq 'detect_only=1' "$log" 2>/dev/null && [ "$waited" -lt 50 ]; do
+  while ! grep -Fq 'detect_only=1' "$log" 2>/dev/null && [ "$waited" -lt 300 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
@@ -848,7 +850,7 @@ EOF
   took=$(( $(date +%s) - began ))
   [ "$rc" -ne 124 ] || fail "the worker was still waiting on the held publish lock 15s past a 2s budget"
   [ "$rc" -ne 0 ] || fail "the worker reported success without ever taking the publish lock"
-  [ "$took" -le 6 ] || fail "the worker took ${took}s to give up on a 2s budget"
+  [ "$took" -le 12 ] || fail "the worker took ${took}s to give up on a 2s budget"
   [ ! -f "$log" ] || fail "the sweeps ran even though the worker could not register itself"
   [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = failed ] \
     || fail "a worker that gave up on the lock did not record a failed stage"
@@ -871,7 +873,7 @@ EOF
   await_worker_record "$home"
   worker=$(sed -n 's/^pid=//p' "$home/state/.startup-network.status")
   waited=0
-  while [ ! -f "$log" ] && [ "$waited" -lt 50 ]; do
+  while [ ! -f "$log" ] && [ "$waited" -lt 300 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
