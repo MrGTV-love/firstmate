@@ -12,7 +12,7 @@ metadata:
 This skill checks the target design of the task lifecycle with the TLC model checker.
 The design has one phase derived from records the code already keeps, one clock in the task's open-loops row that pings every missed window and hails the captain when a bounded counter runs out, and one grader loop with no firstmate step in it.
 A second spec in the same module, `CustodySpec`, checks what keeps a worker's commits: every discard holds them in a custody ref first, and only a merge observation or a captain drop closes a task.
-It is the design, not the code: every action in the coverage table is target, not yet in code.
+It is the design, not the code: an action is in code only where its coverage-table status names the commit it was confirmed at.
 The same check fails on fourteen variants, each a real past mistake or, in one case, a control, so a pass means the design rules each of them out.
 
 Each property holds over every interleaving within the bounds below.
@@ -27,6 +27,7 @@ Each property holds over every interleaving within the bounds below.
   Harm when broken: review waits on firstmate.
 - **`NoLostCommit` (safety, `CustodySpec`):** every commit a worker made stays reachable from some ref in the clone (the base, a custody ref, a live copy's HEAD, a local branch or a remote-tracking ref), unless the captain dropped its task.
   The forge does not count, because it deletes branches on its own.
+  The target also passes `NoLostCommitStrict`, which counts only the base, custody refs and live copy tips; the variants are checked against `NoLostCommit`, so each trace runs on until no ref in the clone keeps the commit.
   Harm when broken: finished work is gone and nobody chose to drop it.
 - **`ClosedImpliesMerged` (safety, `CustodySpec`):** a backlog row is done only after the forge reported the task's merge or the captain dropped it.
   Harm when broken: unmerged work reads as finished and leaves the queue.
@@ -74,11 +75,11 @@ Each property holds over every interleaving within the bounds below.
 | `Commit`, `Push` | a worker committing on the copy's HEAD and pushing its task branch | target, not yet in code |
 | `ForgeMerge`, `ForgeDeleteBranch` | the forge merging a task branch and reporting it, and deleting a branch | target, not yet in code |
 | `FetchPrune` | `git fetch --prune origin` in the clone | target, not yet in code |
-| `PruneGone` | none: the target deletes fleet-sync's gone-branch prune | target, not yet in code |
+| `PruneGone` | none: fleet-sync's gone-branch prune is deleted, and only `remote-is-custody` enables the action | in code: `bin/fm-fleet-sync.sh` has no gone-branch prune since 350acf574 |
 | `Close` | the backlog row written done on a merge observation | target, not yet in code |
 | `CaptainDrop` | the captain's drop, which closes the task and gives up its commits | target, not yet in code |
 
-There is no sync commit yet.
+A status that names a commit was last confirmed against the code at that commit.
 When a change implements an action, replace that row's status with the code lines and the commit they were last confirmed at.
 
 ## Past mistakes it fails on

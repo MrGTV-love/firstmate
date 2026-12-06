@@ -506,7 +506,8 @@ SpawnMove(t, from, host) ==
             /\ CUnchanged({"custody", "copy", "copyTips"})
 
 \* fleet-sync's gone-branch prune: deletes a local branch whose upstream
-\* is gone and which no worktree holds.  The target deletes it (H2).
+\* is gone and which no worktree holds.  Trunk deleted it at 350acf574;
+\* only remote-is-custody enables it.
 PruneGone(t) ==
     /\ Variant = "remote-is-custody"
     /\ remoteRefs[t].branch # {} /\ remoteRefs[t].track = {}
@@ -634,6 +635,14 @@ Kept ==
 
 NoLostCommit ==
     \A c \in Commits : made[c] # "none" => c \in Kept \/ made[c] \in dropped
+
+\* The same, counting only the base, custody refs and live copy tips.  The
+\* target needs no local branch or remote-tracking ref to keep a commit.
+NoLostCommitStrict ==
+    \A c \in Commits :
+        made[c] # "none" =>
+            \/ c \in baseReach \cup custody \cup UNION {copyTips[t] : t \in Tasks}
+            \/ made[c] \in dropped
 
 \* Safety: a backlog row is done only after the forge reported the task's
 \* merge or the captain dropped it.
