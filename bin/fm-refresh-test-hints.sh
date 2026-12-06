@@ -6,9 +6,12 @@
 #   bin/fm-refresh-test-hints.sh --from-github [--repo <owner/repo>] [--runs 3]
 #
 # Behavior:
-#   - Scans timing JSON artifacts (individual lane files or aggregate files) emitted by bin/fm-test-run.sh --json.
+#   - Scans the per-lane timing artifacts (fm-test-timing-*.json) emitted by bin/fm-test-run.sh --json, at any depth.
+#     Ignores the derived aggregate (kind "aggregate"), so a run refreshes the same with or without it.
+#     Fails on a timing artifact that is not a JSON object with a list of script-record objects, naming the file.
+#     Reports, then uses, a run that holds only some shards of a sharded lane (selection "lane=<lane>-<k>of<n>").
 #   - Maps each script record to its hint lane (portable-parallel, portable-serial, portable-family-parallel, real-herdr)
-#     from the lane named by the artifact's selection/lane_selection field (selection "lane=<lane>[;...]").
+#     from the lane named by the artifact's selection field (selection "lane=<lane>[;...]").
 #     Parallel-table samples count only when recorded at the modeled jobs=3; other lanes only when serial.
 #   - Retains only successful (exit == 0), non-gate-skipped records with positive integer duration_ms, taking the
 #     slowest (max) sample per (lane, script) across all input artifacts.
@@ -24,7 +27,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 usage() {
-  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -140,7 +143,7 @@ VALID_LANES = (
 
 
 LANE_SELECTION = re.compile(
-    r"lane=(portable-parallel|portable-family-parallel|portable-serial|real-herdr-gated)(?:-[0-9]+(?:of[0-9]+)?)?"
+    r"lane=(portable-parallel|portable-family-parallel|portable-serial|real-herdr-gated)(?:-([0-9]+)(?:of([0-9]+))?)?"
 )
 LANE_JOBS = {
     "portable-parallel": "3",
@@ -190,19 +193,37 @@ files_seen = 0
 records_used = 0
 records_skipped = 0
 runs_used = set()
+shards_seen = {}
 
-for path in sorted(input_dir.rglob("*.json")):
+for path in sorted(input_dir.rglob("fm-test-timing-*.json")):
+    if path.name == "fm-test-timing-aggregate.json":
+        continue
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"fm-refresh-test-hints: malformed timing artifact {path}: {exc}")
+    if not isinstance(doc, dict):
+        raise SystemExit(
+            f"fm-refresh-test-hints: malformed timing artifact {path}: expected an object with a list of script records"
+        )
+    if doc.get("kind") == "aggregate":
         continue
-    if not isinstance(doc, dict) or not isinstance(doc.get("scripts"), list):
-        continue
+    if not isinstance(doc.get("scripts"), list) or not all(isinstance(rec, dict) for rec in doc["scripts"]):
+        raise SystemExit(
+            f"fm-refresh-test-hints: malformed timing artifact {path}: expected an object with a list of script records"
+        )
     files_seen += 1
+    rel = path.relative_to(input_dir).parts
+    artifact_at = next((i for i, part in enumerate(rel[:-1]) if part.startswith("fm-test-timing-")), None)
+    if artifact_at is None:
+        run = rel[0] if len(rel) > 1 else "."
+    else:
+        run = rel[0] if artifact_at > 0 else "."
     doc_sel = doc.get("selection") or ""
+    shard = LANE_SELECTION.fullmatch(doc_sel.split(";")[0]) if isinstance(doc_sel, str) else None
+    if shard is not None and shard.group(3) is not None:
+        shards_seen.setdefault((run, shard.group(1), int(shard.group(3))), set()).add(int(shard.group(2)))
     for rec in doc["scripts"]:
-        if not isinstance(rec, dict):
-            continue
         if rec.get("exit") != 0 or rec.get("gate_skip") is not False:
             records_skipped += 1
             continue
@@ -211,7 +232,7 @@ for path in sorted(input_dir.rglob("*.json")):
         if not isinstance(dur, int) or dur <= 0 or not isinstance(script, str) or not script.startswith("tests/"):
             records_skipped += 1
             continue
-        lane = lane_from_selection(rec.get("lane_selection") or doc_sel)
+        lane = lane_from_selection(doc_sel)
         if lane is None:
             records_skipped += 1
             continue
@@ -220,7 +241,16 @@ for path in sorted(input_dir.rglob("*.json")):
         if prev is None or dur > prev:
             measured[key] = dur
         records_used += 1
-        runs_used.add(path.relative_to(input_dir).parts[0])
+        runs_used.add(run)
+
+for (run, lane, total), seen in sorted(shards_seen.items()):
+    missing = [str(k) for k in range(1, total + 1) if k not in seen]
+    if missing:
+        print(
+            f"fm-refresh-test-hints: partial evidence run={run} lane={lane} "
+            f"shards={len(seen)}/{total} missing={','.join(missing)}",
+            file=sys.stderr,
+        )
 
 if files_seen == 0 or records_used == 0:
     raise SystemExit(
