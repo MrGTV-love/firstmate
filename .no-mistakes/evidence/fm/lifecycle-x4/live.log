@@ -1,0 +1,14 @@
+FM_TEST_SIZE_GUARD ok total=528 max_lines=1000 grandfathered=111
+PR_GUARD size rc=0
+REFCHECK_SUMMARY registrations=51 paths=107 missing=0 registry_missing=0 retired=16 resurrected=0
+PR_GUARD refcheck rc=0
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=211 retired=16 beyond_audit=13 excluded=1 unregistered=279 audited=30 beyond_audit_active=185 sites=1290 mapped=1011
+LINT_SUMMARY mode=enforce guards=211 violations=279 allowlisted=279 stale=0 shown=0 sites=1290
+PR_GUARD enforce rc=0
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
