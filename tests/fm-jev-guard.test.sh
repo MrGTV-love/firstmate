@@ -773,10 +773,10 @@ test_deadlines() {
   local out
   out=$("${NODE_TS[@]}" --input-type=module 2>&1 <<'JS'
 import assert from 'node:assert/strict'; import { createServer } from 'node:http'; import { mock } from 'node:test'; import { pathToFileURL } from 'node:url';
-const realTimeout = globalThis.setTimeout, realNow = performance.now.bind(performance); let fakeNow = 0, lateReqs = 0, stallReqs = 0, budgetReqs = 0;
+const realTimeout = globalThis.setTimeout, realNow = performance.now.bind(performance); let fakeNow = 0, lateReqs = 0, stallReqs = 0, budgetReqs = 0, capReqs = 0;
 const server = createServer((req, res) => { let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
   const text = JSON.stringify(JSON.parse(body).state);
-  if (text.includes('stall-direct')) { stallReqs++; return; } if (text.includes('budget-stall')) { budgetReqs++; res.statusCode = 500; return res.end('{}'); }
+  if (text.includes('stall-direct')) { stallReqs++; return; } if (text.includes('cap-stall')) { capReqs++; return; } if (text.includes('budget-stall')) { budgetReqs++; res.statusCode = 500; return res.end('{}'); }
   lateReqs++; res.setHeader('content-type', 'application/json');
   setTimeout(() => res.end(JSON.stringify({ model: 'jev-fake', answers: { fixture: { type: 'noul', noul: 0.05 } }, usage: { input_tokens: 3, output_tokens: 1 } })), 31000);
 }); });
@@ -798,7 +798,7 @@ try { // Drive the real 90s per-try, 3-try, 1s/2s backoff, and 300s decision-bud
   assert.equal(stalled.status, 'rejected'); assert.equal(stalled.reason.errorType, 'TimeoutError'); assert.equal(stalled.reason.attempts, 3); assert.equal(stallReqs, 3); assert.ok(stalled.reason.elapsedMs >= 270000 && stalled.reason.elapsedMs < 300000 && performance.now() - started >= 270000);
   const budgetBox = track(withDecisionBudget(async () => { await new Promise(r => setTimeout(r, 210001)); return service.decide({ content: 'budget-stall' }, questions); }));
   await tick(210001); await waitFor(() => budgetReqs === 1); await tick(1000);
-  const budgeted = await bound(budgetBox); assert.equal(budgeted.status, 'rejected'); assert.equal(budgeted.reason.errorType, 'Error'); assert.equal(budgeted.reason.attempts, 1); assert.equal(budgetReqs, 1); console.log('deadlines-ok');
+  const budgeted = await bound(budgetBox); assert.equal(budgeted.status, 'rejected'); assert.equal(budgeted.reason.errorType, 'Error'); assert.equal(budgeted.reason.attempts, 1); assert.equal(budgetReqs, 1); const capBox = track(withDecisionBudget(async () => { await new Promise(r => setTimeout(r, 250000)); return service.decide({ content: 'cap-stall' }, questions); })); await tick(250000); await waitFor(() => capReqs === 1); await tick(49999); assert.equal(capBox.done, false); await tick(1); const capped = await bound(capBox); assert.equal(capped.status, 'rejected'); assert.equal(capped.reason.errorType, 'TimeoutError'); assert.equal(capped.reason.attempts, 1); assert.equal(capReqs, 1); console.log('deadlines-ok');
 } finally { mock.timers.reset(); performance.now = realNow; server.closeAllConnections(); server.close(); }
 JS
 ) || fail "service deadlines: $out"
