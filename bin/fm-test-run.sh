@@ -2724,6 +2724,34 @@ families_for_changed_path() {
   esac
 }
 
+# add_running_tests: a suite that runs or copies another suite from the real
+# tree ("$ROOT/tests/<name>.test.sh" on a code line) reads everything that suite
+# reads, so it joins the selection whenever the suite it runs does.
+add_running_tests() {
+  local edges invoker invoked grown=1 existing selected
+  # shellcheck disable=SC2016  # the awk program matches a literal $ROOT
+  edges=$(awk '/^[[:space:]]*#/ { next }
+    { s = $0
+      while (match(s, /\$\{?ROOT\}?\/tests\/[A-Za-z0-9_.-]+\.test\.sh/)) {
+        m = substr(s, RSTART, RLENGTH); sub(/.*\/tests\//, "", m)
+        print FILENAME "\t" m; s = substr(s, RSTART + RLENGTH)
+      } }' tests/*.test.sh 2>/dev/null | LC_ALL=C sort -u)
+  [ -n "$edges" ] || return 0
+  while [ "$grown" -eq 1 ]; do
+    grown=0
+    while IFS=$'\t' read -r invoker invoked; do
+      selected=0
+      for existing in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
+        [ "$existing" = "$invoker" ] && { selected=2; break; }
+        [ "$existing" = "tests/$invoked" ] && selected=1
+      done
+      [ "$selected" -eq 1 ] || continue
+      add_script_with_moved_cases "$invoker"
+      grown=1
+    done <<<"$edges"
+  done
+}
+
 select_changed() {
   local base=$1 path entry fam script_name s unmapped=0
   local -a wanted_families=()
@@ -2797,6 +2825,7 @@ select_changed() {
       add_script_with_moved_cases "tests/$script_name"
     fi
   done
+  add_running_tests
 
   if [ "${#SCRIPTS[@]}" -eq 0 ]; then
     log "no tests selected for changes vs $base (map is conservative; use --all for the complete suite)"

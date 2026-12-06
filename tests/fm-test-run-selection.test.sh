@@ -161,9 +161,9 @@ test_unmapped_path_makes_the_plan_full() {
   pass "an unmapped changed path selects the complete suite instead of refusing, and a vision doc still selects nothing"
 }
 
-# Runs last: the link-check suite and the stem reference it adds would join the
+# Runs last: the link-check suite and the references it adds would join the
 # earlier cases' selections.
-test_doc_check_and_helper_stem_readers() {
+test_doc_check_helper_stem_and_running_suite_readers() {
   printf '# bin/fm-doc-audience-check.sh\n' >"$REPO/tests/fm-documentation-audiences.test.sh"
   # shellcheck disable=SC2016  # the reader's own unexpanded text
   printf 'for h in zz-stem-helpers; do . "$h.sh"; done\n' >>"$REPO/tests/fm-wake-queue.test.sh"
@@ -177,7 +177,14 @@ test_doc_check_and_helper_stem_readers() {
   expect_selection "a removed file a doc links to" "tests/fm-documentation-audiences.test.sh"
   changed_list tests/zz-stem-helpers.sh
   expect_selection "a helper sourced by its stem" "tests/fm-wake-queue.test.sh"
-  pass "the link check reads every doc and every removed file, and a helper sourced by its stem selects its reader"
+  # A suite that runs another suite from the real tree reads what it reads.
+  # shellcheck disable=SC2016  # the runner's own unexpanded text
+  printf '"$ROOT/tests/%s" >/dev/null\n' fm-zz-selection-probe.test.sh >>"$REPO/tests/fm-brief.test.sh"
+  commit_all suite-runs-suite
+  changed_list tests/probe-helpers.sh
+  expect_selection "a helper of a suite another suite runs" \
+    "$(printf 'tests/%s\n' fm-brief.test.sh fm-zz-selection-probe.test.sh)"
+  pass "the link check reads every doc and every removed file, a helper sourced by its stem selects its reader, and a suite that runs a selected suite joins it"
 }
 
 init_repo
@@ -186,4 +193,4 @@ test_helper_and_fixture_select_only_their_readers
 test_imported_library_selects_its_importers_readers
 test_skill_and_protocol_paths_select_their_readers
 test_unmapped_path_makes_the_plan_full
-test_doc_check_and_helper_stem_readers
+test_doc_check_helper_stem_and_running_suite_readers
