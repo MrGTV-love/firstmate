@@ -307,6 +307,7 @@ SH
   # A work bound, not a clock: each file in the cycle is scanned once, so a
   # third scan means the copy would requeue forever; it fails instead of hanging.
   eval "_closure_scan_$(declare -f fm_test_bin_refs)"
+  # shellcheck disable=SC2329 # called by fm_test_copy_bin_closure
   fm_test_bin_refs() {
     printf '.\n' >> "$dir/cycle.scans"
     [ "$(wc -l < "$dir/cycle.scans")" -le 2 ] || { printf 'scanned a cycle file twice\n' >&2; return 1; }
