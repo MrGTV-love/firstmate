@@ -112,15 +112,13 @@ fm_custody_write() {  # <checkout> <task> <sha>
 
 # Resolves the base prove compares with into the FM_TASK_COPY_DEFAULT_* globals.
 fm_custody_base() {  # <checkout> [<ref>]
-  local resolved
   if [ -z "${2:-}" ]; then
     fm_task_copy_resolve_default "$1" "$1" "" no-fetch
     return
   fi
   FM_TASK_COPY_DEFAULT_REF=
-  resolved=$(git -C "$1" rev-parse --verify --quiet "$2^{commit}" "$2^{tree}" 2>/dev/null) || return 1
-  FM_TASK_COPY_DEFAULT_COMMIT=${resolved%%$'\n'*}
-  FM_TASK_COPY_DEFAULT_TREE=${resolved#*$'\n'}
+  FM_TASK_COPY_DEFAULT_COMMIT=$(git -C "$1" rev-parse --verify --quiet "$2^{commit}" 2>/dev/null) || return 1
+  FM_TASK_COPY_DEFAULT_TREE=$(git -C "$1" rev-parse --verify --quiet "$2^{tree}" 2>/dev/null) || return 1
   FM_TASK_COPY_MERGE_DRIVERS=$(git -C "$1" config --name-only --get-regexp '^merge\..*\.driver$' 2>/dev/null) \
     || [ "$?" = 1 ] || return 1
   FM_TASK_COPY_DEFAULT_REF=$(git -C "$1" rev-parse --verify --quiet --symbolic-full-name "$2" 2>/dev/null) || true

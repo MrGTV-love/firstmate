@@ -66,7 +66,12 @@ test_landed_ancestor() {
   fixture_landed_ancestor ancestor
   prove "$COPY" ancestor HEAD
   [ "$PROVE_RC" = 0 ] && [ "$PROVE_OUT" = landed ] || fail "ancestor of the base: got rc=$PROVE_RC '$PROVE_OUT'"
-  pass 'a commit the base contains proves landed'
+  # A local-only delivery names its local default branch as the base.
+  prove --base refs/heads/main "$COPY" ancestor HEAD
+  [ "$PROVE_RC" = 0 ] && [ "$PROVE_OUT" = landed ] || fail "local base: got rc=$PROVE_RC '$PROVE_OUT'"
+  prove --json --base refs/heads/main "$COPY" ancestor HEAD
+  case "$PROVE_OUT" in *'"base":"refs/heads/main"'*) ;; *) fail "the JSON did not name the local base: $PROVE_OUT" ;; esac
+  pass 'a commit the base contains proves landed, against origin or a named local base'
 }
 
 test_landed_squash() {
