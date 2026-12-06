@@ -197,6 +197,7 @@ EOF
   captured=$(FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_GATE="$gate" FM_FAKE_BOOTSTRAP_SLEEP=30 \
     run_stage "$home" "$root" start --locked 1 --harvest-pid $$)
   elapsed=$(( $(date +%s) - started ))
+  : "$captured"
 
   [ "$elapsed" -lt 15 ] || fail "start blocked for ${elapsed}s behind a 30s worker"
   await_worker_record "$home"
