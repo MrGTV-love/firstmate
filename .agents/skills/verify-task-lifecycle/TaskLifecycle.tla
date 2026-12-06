@@ -577,11 +577,13 @@ Commit(t, c) ==
     /\ copyTips' = [copyTips EXCEPT ![t] = @ \cup {c}]
     /\ CUnchanged({"made", "copyTips"})
 
-\* git push -u origin <task branch>: the local branch moves to the copy's
-\* HEAD, and the forge branch and the remote-tracking ref follow it.
+\* git push -u origin <task branch>: a fast-forward only, so the forge
+\* branch must be reachable from the copy's HEAD; the local branch and the
+\* remote-tracking ref then equal that HEAD.  A diverged HEAD is rejected.
 Push(t) ==
-    LET b == remoteRefs[t].branch \cup copyTips[t] IN
+    LET b == copyTips[t] IN
     /\ Open(t) /\ copy[t] = "pane"
+    /\ remoteRefs[t].forge \subseteq b
     /\ ~(copyTips[t] \subseteq remoteRefs[t].track)
     /\ remoteRefs' = [remoteRefs EXCEPT ![t] = [forge |-> b, track |-> b,
                                                 branch |-> b]]
