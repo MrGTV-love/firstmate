@@ -392,9 +392,14 @@ watch_polls_file() {  # <state> <watcher-pid>
 # The job is a leash, not the checkpoint: it runs the checkpoint as its child in
 # <dir>, with INT restored, in a process group apart from this shell as a
 # harness runs it, forwards INT, TERM and HUP to it, and exits with its status
-# once it has reaped it. When this shell is gone, even killed outright, the
-# leash's parent changes and it stops the checkpoint with TERM, whose bound then
-# stops the watcher, so no fixture outlives the test that started it. A case
+# once it has reaped it. This shell passes the leash its own pid, so whenever
+# the leash's parent is any other process, from its very first check, this
+# shell is gone, even killed outright before the leash ran, and the leash stops
+# the checkpoint with TERM, whose bound then stops the watcher; so no fixture
+# outlives the test that started it. A stop the leash sends before its child
+# has restored TERM would be lost, so the child, once it has, starts the
+# checkpoint only while this shell still exists. Call it from the test shell
+# itself, not a subshell, whose pid is not $$. A case
 # stops the checkpoint with TERM: KILL would end only the leash. The leash loads
 # no module and calls Perl's builtins directly (its waitpid flag 1 is WNOHANG),
 # so neither a case's PERL5LIB nor a module it loads into the checkpoint's Perl
@@ -405,14 +410,14 @@ start_test_checkpoint() {  # <checkpoint> <home> <dir> [NAME=value...]
   mkdir -p "$dir" || return 1
   count_watch_polls
   perl -e '
-    my ($dir, @command) = @ARGV;
-    my $parent = getppid();
+    my ($parent, $dir, @command) = @ARGV;
     my ($orphaned, @received) = (0);
     $SIG{$_} = sub { push @received, $_[0] } for qw(INT TERM HUP);
     setpgrp(0, 0);
     my $child = fork // die "fork failed: $!\n";
     if (!$child) {
       $SIG{$_} = "DEFAULT" for qw(INT TERM HUP);
+      exit 1 unless CORE::kill(0, $parent);
       chdir $dir or die "chdir: $!\n";
       exec { $command[0] } @command;
       die "exec failed: $!\n";
@@ -424,7 +429,7 @@ start_test_checkpoint() {  # <checkpoint> <home> <dir> [NAME=value...]
       select undef, undef, undef, 0.1;
     }
     exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
-  ' "$dir" env FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 "$@" "$checkpoint" --seconds 86400 \
+  ' "$$" "$dir" env FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 "$@" "$checkpoint" --seconds 86400 \
     >"$dir/out" 2>"$dir/err" &
   TEST_CHECKPOINT=$!
   unset -f sleep
