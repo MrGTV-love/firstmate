@@ -90,7 +90,7 @@ Each variant sets `Variant` to one mistake, and `check.sh --all` confirms that e
 | `variants/presented-suppresses-ping.cfg` | An unchanged overdue row is not pinged again once surfaced, as the `.open-loops-surfaced` digest did before the periodic resurface; a `waiting-captain` row never changes. | `EveryOverdueIsPinged` |
 | `variants/ack-generation-livelock.cfg` | A restarted watcher cycle re-announces its recovery forever, because each republication invalidates Main's printed acknowledgement, as before `c42cfe0f5`. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
 | `variants/notify-redelivery.cfg` | A delivery's receipt is written only after a confirmed send, so an unconfirmed delivery is sent again, as before `f5e89b9aa` and `c33b3f631`. | `NotifyOncePerWindow` |
-| `variants/secondmate-busy-unbounded.cfg` | A child task's busy pane exempts it from the parent's clock with no bound, as before `ffd2c8992` and `a8dd08d29`. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
+| `variants/secondmate-busy-unbounded.cfg` | A control without the bound: a child task's busy pane exempts it from the parent's clock forever, where `secondmate_in_active_turn` bounds it by `busy_turn_over_age` (`ffd2c8992`, `a8dd08d29`). | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
 
 The `dead-endpoint.cfg` path for `EveryOverdueIsPinged` ends in its mistake: the worker pauses, its endpoint dies, and time passes with no ping.
 A variant that strands a task in a phase also breaks `ReviewConverges` when that phase is `grading`, because a stalled grader's phase ends only through the clock; that is why every variant that stops the clock lists it.
@@ -102,7 +102,7 @@ A worker that dies after its `done:` derives to its review phase rather than `wa
 
 ## Scope and bounds
 
-- Bounds: one task, `K=2`, `C=6`, `RoundCap=2` and `MaxChannelFails=1`, which is 20,925 distinct states.
+- Bounds: one task, `K=2`, `C=6`, `RoundCap=2` and `MaxChannelFails=1`, which is 21,645 distinct states.
 - One task, not two, although the keeper and the channel serve every task: each step that touches more than one task treats every task alike.
   One keeper tick refreshes and delivers every row, so a tick with nothing to do for a task is a stutter step for it, and a dead lock or a dead host stops every task at once.
   Each delivery gets its own answer from the channel, and each task's failures are bounded while its own hold is open, so another task's deliveries change nothing for this one.
@@ -140,7 +140,7 @@ On a violation, `check.sh` reruns TLC once per property, because TLC names a vio
 `--all` exits 0 only when the target passes and every variant violates exactly its `Violates:` properties.
 On 2026-12-06, with TLC 2.19 and OpenJDK 21 in a 12-core Linux VM at load 9 to 12, the target run took a median 3.5 seconds (3.2 to 4.0) against 8.1 seconds (7.6 to 9.1) for the six-variant model before it, three runs each, run alternately; `--all` took about 5 minutes.
 The liveness bookkeeping TLC does while it generates states costs more than generating them: without its `PROPERTY` lines the target takes 1.8 of its 3.5 seconds and the six-variant model 1.7 of its 8.1, and TLC's final liveness check reports at most one second.
-Writing each liveness property as `[]<>Q` instead of a leads-to lets TLC skip the tableau, which more than halved the run, and zeroing the counters while a hold is open cut the states from 90,213 to 20,925.
+Writing each liveness property as `[]<>Q` instead of a leads-to lets TLC skip the tableau, which more than halved the run, and zeroing the counters while a hold is open cut the states from 90,213 to 21,645.
 A two-task run checking only the invariants had found 3.9 million distinct states after 63 seconds, with 2.3 million still queued.
 A safety violation's path is the shortest one; a liveness violation's path is a lasso whose prefix may wander and differ between runs, so read the cycle at its end.
 It needs a Java runtime (`brew install openjdk`) and TLC 2.19 from the TLA+ Toolbox (`brew install --cask tla+-toolbox`); `FM_TLA_JAVA` and `FM_TLA2TOOLS_JAR` override the paths.

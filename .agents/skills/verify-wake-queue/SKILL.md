@@ -19,7 +19,7 @@ This skill checks one promise about that path with the TLC model checker, over e
 
 Rows have one of two kinds.
 On-present rows (signal, stale, check, deadline) may retire once main was shown them, because the clock raises a lost one again.
-On-receipt rows (inbox note, Slack request, procevent, inactive outcome) retire only when their owner's receipt exists.
+On-receipt rows (inbox note, Slack request, procevent, inactive outcome) retire only when their receipt exists; an inactive outcome's receipt is written by the acknowledgement itself, before it consumes the row, and the other kinds' owners write theirs independently.
 
 ## Why the counter is replaced by rename
 

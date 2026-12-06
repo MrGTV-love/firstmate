@@ -150,8 +150,11 @@ AnswerKeepsEntries == Variant = "hail-once"
 \* the hold is open: the next refresh is to waiting-captain, which never
 \* hails, and the answer resets both.  So filing zeroes them, and rows that
 \* differ only there are one state.
-Filed(r) == [r EXCEPT !.hold = "captain", !.shown = FALSE, !.quiet = FALSE,
-                      !.claimed = FALSE, !.sent = 0, !.misses = 0,
+Filed(r) == [r EXCEPT !.hold = "captain", !.quiet = FALSE,
+                      !.shown = r.hold = "captain" /\ @,
+                      !.claimed = r.hold = "captain" /\ @,
+                      !.sent = IF r.hold = "captain" THEN @ ELSE 0,
+                      !.misses = 0,
                       !.entries = IF AnswerKeepsEntries THEN @ ELSE 0]
 
 HailsAt(n) == IF Variant = "hail-once" THEN n = C ELSE n >= C

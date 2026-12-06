@@ -32,11 +32,12 @@ VARIABLES
     consumed,    \* ghost: ids of rows removed from the queue
     crashes,
     receiptKind, \* ids of on-receipt rows, such as a captain inbox note
+    ackKind,     \* ids of on-receipt rows whose receipt the acknowledgement writes
     receipts     \* ids whose owner wrote its receipt (fm-inbox.sh drain --ack)
 
 vars == <<seqFile, queue, mainClaim, producer, pendingSeq, main, cutoff,
           ackRows, appended, presented, consumed, crashes, receiptKind,
-          receipts>>
+          ackKind, receipts>>
 
 Ids == 1..MaxAppends
 Seqs(rows) == {r.seq : r \in rows}
@@ -57,6 +58,7 @@ Init ==
     /\ consumed = {}
     /\ crashes = 0
     /\ receiptKind = {}
+    /\ ackKind = {}
     /\ receipts = {}
 
 \* The queue lock (.wake-queue.lock) is free when the producer is not mid-append.
@@ -77,7 +79,7 @@ AppendBegin ==
     /\ seqFile' = pendingSeq'
     /\ producer' = "renamed"
     /\ UNCHANGED <<queue, mainClaim, main, cutoff, ackRows, appended,
-                   presented, consumed, crashes, receiptKind, receipts>>
+                   presented, consumed, crashes, receiptKind, ackKind, receipts>>
 
 \* `>>` appends the row; the lock is released.  The row is on-present
 \* (signal, stale, check, deadline) or on-receipt (inbox note, Slack request,
@@ -86,7 +88,11 @@ AppendFinish ==
     /\ producer = "renamed"
     /\ queue' = queue \cup {[id |-> NextId, seq |-> pendingSeq]}
     /\ appended' = appended \cup {NextId}
-    /\ receiptKind' \in {receiptKind, receiptKind \cup {NextId}}
+    /\ \/ UNCHANGED <<receiptKind, ackKind>>
+       \/ /\ receiptKind' = receiptKind \cup {NextId}
+          /\ UNCHANGED ackKind
+       \/ /\ receiptKind' = receiptKind \cup {NextId}
+          /\ ackKind' = ackKind \cup {NextId}
     /\ producer' = "idle"
     /\ UNCHANGED <<seqFile, pendingSeq, mainClaim, main, cutoff, ackRows,
                    presented, consumed, crashes, receipts>>
@@ -100,7 +106,7 @@ AppendCrash ==
     /\ crashes' = crashes + 1
     /\ producer' = "idle"
     /\ UNCHANGED <<seqFile, queue, pendingSeq, mainClaim, main, cutoff, ackRows,
-                   appended, presented, consumed, receiptKind, receipts>>
+                   appended, presented, consumed, receiptKind, ackKind, receipts>>
 
 \* Power is lost at any point.  The counter was never synced, so it may come
 \* back older than the queued rows; main's in-flight drain or ack dies too.
@@ -113,17 +119,17 @@ PowerLoss ==
     /\ cutoff' = 0
     /\ ackRows' = {}
     /\ UNCHANGED <<queue, mainClaim, pendingSeq, appended, presented, consumed,
-                   receiptKind, receipts>>
+                   receiptKind, ackKind, receipts>>
 
 \* The owner of an on-receipt row writes its receipt, at any time and
 \* outside the queue lock: bin/fm-inbox.sh drain --ack <id> for a note.
 \* No fairness: the owner may never read it.
 Receipt ==
-    /\ \E i \in (receiptKind \cap appended) \ receipts :
+    /\ \E i \in ((receiptKind \ ackKind) \cap appended) \ receipts :
          receipts' = receipts \cup {i}
     /\ UNCHANGED <<seqFile, queue, mainClaim, producer, pendingSeq, main,
                    cutoff, ackRows, appended, presented, consumed, crashes,
-                   receiptKind>>
+                   receiptKind, ackKind>>
 
 ---------------------------------------------------------------------------
 (* Main: bin/fm-wake-drain.sh.                                             *)
@@ -141,14 +147,15 @@ Drain ==
     /\ cutoff' = Max(Seqs(queue))
     /\ main' = "drained"
     /\ UNCHANGED <<seqFile, queue, producer, pendingSeq, ackRows, appended,
-                   consumed, crashes, receiptKind, receipts>>
+                   consumed, crashes, receiptKind, ackKind, receipts>>
 
-\* A row the acknowledgement may retire: an on-present row, or an on-receipt
-\* row whose receipt exists.  ack-before-receipt retires any row.
+\* A row the acknowledgement may retire: an on-present row, an on-receipt
+\* row whose receipt the acknowledgement itself writes (an inactive outcome,
+\* :1102-1116), or an on-receipt row whose owner's receipt exists.  ack-before-receipt retires any row.
 Retirable(s) ==
     \/ Variant = "ack-before-receipt"
     \/ \A r \in queue :
-           r.seq = s => r.id \notin receiptKind \/ r.id \in receipts
+           r.seq = s => r.id \notin receiptKind \/ r.id \in ackKind \/ r.id \in receipts
 
 \* Ack, first lock hold (:1063-1092): main claims every present seq that is
 \* already its own or is at or below the cutoff, and fixes ACK_ROWS as those
@@ -162,9 +169,12 @@ AckFix ==
     /\ LET claim == {s \in Seqs(queue) : s \in mainClaim \/ s <= cutoff}
        IN /\ mainClaim' = claim
           /\ ackRows' = {s \in claim : s <= cutoff /\ Retirable(s)}
+          /\ receipts' = receipts \cup
+                 {r.id : r \in {q \in queue : q.id \in ackKind /\ q.seq <= cutoff
+                                             /\ q.seq \in claim}}
     /\ main' = "fixed"
     /\ UNCHANGED <<seqFile, queue, producer, pendingSeq, cutoff, appended,
-                   presented, consumed, crashes, receiptKind, receipts>>
+                   presented, consumed, crashes, receiptKind, ackKind>>
 
 \* Ack, second lock hold (:1151-1187): remove every row whose seq is in
 \* ACK_ROWS and at or below the cutoff, then drop those seqs from the claim.
@@ -178,7 +188,7 @@ AckConsume ==
     /\ ackRows' = {}
     /\ main' = "idle"
     /\ UNCHANGED <<seqFile, producer, pendingSeq, cutoff, appended, presented,
-                   crashes, receiptKind, receipts>>
+                   crashes, receiptKind, ackKind, receipts>>
 
 Next ==
     \/ AppendBegin \/ AppendFinish \/ AppendCrash \/ PowerLoss
@@ -206,7 +216,7 @@ NoReceiptRowRetiredUnread == consumed \cap receiptKind \subseteq receipts
 \* on-receipt wake once its receipt exists, is eventually consumed.
 EveryWakeConsumed ==
     \A i \in Ids :
-        (i \in appended /\ (i \notin receiptKind \/ i \in receipts))
+        (i \in appended /\ (i \notin receiptKind \/ i \in ackKind \/ i \in receipts))
             ~> (i \in consumed)
 
 TypeOK ==
@@ -215,5 +225,6 @@ TypeOK ==
     /\ main \in {"idle", "drained", "fixed"}
     /\ consumed \subseteq appended
     /\ receiptKind \subseteq appended
+    /\ ackKind \subseteq receiptKind
     /\ receipts \subseteq receiptKind
 =============================================================================
