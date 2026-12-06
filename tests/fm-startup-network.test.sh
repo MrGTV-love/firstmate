@@ -203,8 +203,10 @@ EOF
 
   PATH="$root/bin:$PATH" FM_FAKE_HARNESS_PID=$$ FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
     FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_HOLD="$home/release" \
-    fm_run_timed 60 "$root/bin/fm-startup-network.sh" start --locked 1 --harvest-pid $$ >/dev/null \
-    || fail "start did not return while its worker was still mid-sweep"
+    "$root/bin/fm-startup-network.sh" start --locked 1 --harvest-pid $$ \
+    | fm_run_timed 60 cat > "$home/start.stdout" \
+    || fail "start's stdout pipe did not reach EOF while its worker was still mid-sweep"
+  [ ! -s "$home/start.stdout" ] || fail "start wrote to the caller's stdout: $(cat "$home/start.stdout")"
   await_worker_record "$home"
   pending=$(run_stage "$home" "$root" report)
   [ "$(printf '%s\n' "$pending" | head -1)" = "IN PROGRESS - the deferred network checks have not finished yet." ] \
