@@ -8,7 +8,8 @@
 # but not a violated temporal property; each violated property is printed
 # with TLC's path to it: the shortest one for an invariant or safety
 # property, a lasso for a liveness property.  Exit status is the first
-# violation's TLC status (12 safety, 13 liveness), 0 when every property
+# violation's TLC status (12 invariant, 13 temporal or action property, so
+# the safety property MergeSafe exits 13), 0 when every property
 # holds, and TLC's own status for any other failure.
 # Each check in a config must be 'INVARIANT Name' or 'PROPERTY Name' on its
 # own line, so the runner can isolate it; any other layout, a missing Java

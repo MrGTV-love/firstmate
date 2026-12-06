@@ -382,8 +382,8 @@ TypeOK ==
 (* once the forge shows it; and a refusal is not asked again until its     *)
 (* head, its base tip or its rule changes.                                 *)
 (* Harm when broken: untested or unreviewed code lands on the base branch, *)
-(* the captain hears of a merge that never happened, or one refusal        *)
-(* repeats every minute for an hour.                                       *)
+(* the captain hears of a merge that never happened, or one refusal is     *)
+(* asked again repeatedly, on a timer, and drowns the deny log.            *)
 (*                                                                         *)
 (* Every actor here is unfair, and every property is safety.               *)
 (***************************************************************************)
@@ -466,6 +466,16 @@ Accepted(r) == r.verdict \in {"accept", "unpinned", "same-family"}
 Pinned(r) == r.verdict # "unpinned"
 OtherFamily(r) == r.verdict # "same-family"
 
+\* The captain answers a hold with amend: the hold clears and the contract
+\* is re-pinned on the same head, so an accept graded before it no longer
+\* matches the contract.  The answer is a hold record, so it waits on the
+\* lock.
+Amend(t) ==
+    LET r == pr[t] IN
+    /\ ~r.merged /\ ~Locked(r) /\ r.hold
+    /\ SetPR(t, [r EXCEPT !.hold = FALSE,
+                          !.verdict = IF Accepted(r) THEN "unpinned" ELSE @])
+
 \* The checks ran on exactly the tree that lands: the live head merged into
 \* the live tip.
 TestedTree(r) == r.ci = "tip"
@@ -540,6 +550,7 @@ GateNext ==
         \/ \E b \in {"tip", "train"} : CIReport(t, b)
         \/ \E v \in {"accept", "unpinned", "same-family"} : GradeHead(t, v)
         \/ \E h \in BOOLEAN : Hold(t, h)
+        \/ Amend(t)
         \/ MergeGate(t) \/ ForgeApply(t)
 
 \* The two tasks are interchangeable, so TLC checks one of each mirror pair.

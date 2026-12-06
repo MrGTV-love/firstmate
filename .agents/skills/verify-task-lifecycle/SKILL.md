@@ -33,7 +33,7 @@ The merge gate's properties are all safety:
 - **`ReportedImpliesMerged`:** firstmate records a merge only once the forge shows it merged.
   Harm when broken: the captain hears of a merge that never happened, and the task closes on it.
 - **`NoRepeatDeny`:** no refusal repeats the one before it on the same head, base tip and rule.
-  Harm when broken: one refusal repeats every minute for an hour, and the deny log drowns the real ones.
+  Harm when broken: one refusal is asked again repeatedly, on a timer, and the deny log drowns the real ones.
 
 ## The design it checks
 
@@ -80,7 +80,7 @@ The merge gate's properties are all safety:
 | `ForgeApply` | the final re-read of head and base tip, the synchronous `gh pr merge --match-head-commit`, and the read-back of the forge's merged state | target, not yet in code |
 | `GradeHead` | `bin/fm-grade.sh` writing one verdict per head, with its contract pin and grader family | target, not yet in code |
 | `CIReport` | the required checks finishing green, on the head merged into the base tip or into a train branch | target, not yet in code |
-| `Push`, `BaseAdvance`, `Hold` | a new head, a new base tip from any merge or push, and `bin/fm-captain-hold.sh` filing or clearing a hold under the merge lock | target, not yet in code |
+| `Push`, `BaseAdvance`, `Hold`, `Amend` | a new head, a new base tip from any merge or push, and `bin/fm-captain-hold.sh` filing or clearing a hold, or recording an amend answer that re-pins the contract, under the merge lock | target, not yet in code |
 
 There is no sync commit yet.
 When a change implements an action, replace that row's status with the code lines and the commit they were last confirmed at.
@@ -104,7 +104,7 @@ Each variant sets `Variant` to one mistake, and `check.sh --all` confirms that e
 | `variants/verdict-other-head.cfg` | The merge reads the recorded head's verdict and pins no head, as before `31f062d43` bound merges to the live head. | `MergeSafe` |
 | `variants/away-toctou.cfg` | The gate reads merge authority without the lock hold records wait on, as before `76d44055d`. | `MergeSafe` |
 | `variants/unproved-outcome.cfg` | Firstmate records the merge when the forge call returns success, as before `7ee0c192e` read back the real outcome. | `ReportedImpliesMerged` |
-| `variants/timer-retry.cfg` | The caller asks the gate again on a timer, so past tasks were refused for the same head, base tip and rule once a minute for most of an hour. | `NoRepeatDeny` |
+| `variants/timer-retry.cfg` | The caller asks the gate again whether or not anything changed, so past tasks were refused for the same head, base tip and rule repeatedly, on a timer. | `NoRepeatDeny` |
 
 The `dead-endpoint.cfg` path for `EveryOverdueIsPinged` ends in its mistake: the worker pauses, its endpoint dies, and time passes with no ping.
 A variant that strands a task in a phase also breaks `ReviewConverges` when that phase is `grading`, because a stalled grader's phase ends only through the clock.
@@ -132,14 +132,15 @@ The lifecycle:
 
 The merge gate:
 
-- Bounds: two tasks, with any number of pushes and base advances, which is 43,660 distinct states once `MergeGate.cfg` folds each mirror pair of tasks into one (`SYMMETRY`, sound because every gate property is safety; without it, 87,025).
+- Bounds: two tasks, with any number of pushes and base advances, which is 51,681 distinct states once `MergeGate.cfg` folds each mirror pair of tasks into one (`SYMMETRY`, sound because every gate property is safety; without it, 103,041).
   Every fact is relative to the live head and tip, so neither needs a number or a bound.
 - Two specs, one module: each holds an empty placeholder for the other's variable, so neither grows the other's state space.
-  The gate's environment over-approximates the lifecycle: holds are filed and cleared, verdicts written and heads pushed at any time, so the gate's safety properties hold for every order the lifecycle allows.
+  The placeholder still costs the lifecycle run some time: on a 12-core Linux VM it took 5 to 7 percent more wall time and 10 to 11 percent more CPU than without the gate.
+  The gate's environment over-approximates the lifecycle: holds are filed and cleared, an amend answer clears a hold and re-pins the contract on the same head, verdicts are written and heads pushed at any time, so the gate's safety properties hold for every order the lifecycle allows.
 - Every actor is unfair; the gate's properties are safety, so none needs fairness.
 - Assumed, not checked: the final re-read and the forge's merge are one step.
   The window between them is the residual `28bb500b2` records; `--match-head-commit` closes it for the head, not the base tip.
-- Assumed: a head's check run and its verdict never change once written, and an amended contract arrives only through a captain answer, which needs an open hold the merge lock excludes.
+- Assumed: a head's check run and its verdict never change once written, and the contract changes only through a captain's amend answer (`Amend`), which needs an open hold and waits on the merge lock.
 - Left out: a red run (the same as a pending one to the gate), a reject verdict (a grader that never accepts), local-only fast-forward landing, and waivers.
 
 A pass covers this model at these bounds, not the shell scripts.
@@ -155,10 +156,11 @@ A pass covers this model at these bounds, not the shell scripts.
 
 A config path is relative to this folder.
 Exit 0 means every property holds.
-On a violation, `check.sh` reruns TLC once per property, because TLC names a violated invariant but not a violated temporal property; it prints each violated property with TLC's path to it and exits 12 for safety or 13 for liveness.
+On a violation, `check.sh` reruns TLC once per property, because TLC names a violated invariant but not a violated temporal property; it prints each violated property with TLC's path to it and exits 12 for a violated invariant or 13 for a violated temporal or action property.
+TLC reports an action property with its temporal status, so a `MergeSafe` violation exits 13 though `MergeSafe` is safety.
 `--all` exits 0 only when both targets pass and every variant violates exactly its `Violates:` properties.
 On 2026-12-04, with TLC 2.19 and OpenJDK 27, the target run took about 6 seconds; on 2026-12-05, with single-worker reruns, `--all` took about two minutes.
-On 2026-12-05 the merge-gate target took about 8 seconds of wall time with about 4.5 seconds of CPU on a host at load average 145.
+On 2026-12-06, with TLC 2.19 and OpenJDK 21 on a 12-core Linux VM at load average 3 to 5, the merge-gate target took about 1.3 seconds of wall time and 5.5 seconds of CPU.
 A safety violation's path is the shortest one; a liveness violation's path is a lasso whose prefix may wander and differ between runs, so read the cycle at its end.
 It needs a Java runtime (`brew install openjdk`) and TLC 2.19 from the TLA+ Toolbox (`brew install --cask tla+-toolbox`); `FM_TLA_JAVA` and `FM_TLA2TOOLS_JAR` override the paths.
 
