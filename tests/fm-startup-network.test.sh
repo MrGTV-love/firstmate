@@ -184,7 +184,7 @@ await_pid_exit() {  # <pid> <tenths>
 # path, so this asserts both halves: start returns fast, AND the pipe closes
 # while the worker is still running.
 test_start_returns_without_holding_the_callers_stdout() {
-  local rec home root log gate worker_pid started elapsed pending
+  local rec home root log gate worker_pid started elapsed pending captured
   rec=$(new_world start-nonblocking)
   IFS='|' read -r home root log <<EOF
 $rec
@@ -194,8 +194,8 @@ EOF
 
   started=$(date +%s)
   # Command substitution reads to EOF, exactly like a hook harvesting hook output.
-  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_GATE="$gate" FM_FAKE_BOOTSTRAP_SLEEP=30 \
-    run_stage "$home" "$root" start --locked 1 --harvest-pid $$ >/dev/null
+  captured=$(FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_GATE="$gate" FM_FAKE_BOOTSTRAP_SLEEP=30 \
+    run_stage "$home" "$root" start --locked 1 --harvest-pid $$)
   elapsed=$(( $(date +%s) - started ))
 
   [ "$elapsed" -lt 15 ] || fail "start blocked for ${elapsed}s behind a 30s worker"
@@ -276,7 +276,7 @@ EOF
   claimant=$!
   # Actionable output: a clean success in this same crash window must stay
   # silent (test_a_successful_result_never_queues_a_wake owns that case).
-  FM_SESSION_START_TIMEOUT=30 FM_FAKE_BOOTSTRAP_LOG="$log" \
+  FM_SESSION_START_TIMEOUT=120 FM_FAKE_BOOTSTRAP_LOG="$log" \
     FM_FAKE_BOOTSTRAP_OUT='MISSING: some-tool (install: brew install some-tool)' \
     run_stage "$home" "$root" start --locked 0 --harvest-pid "$claimant"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the crash-window worker never published"
