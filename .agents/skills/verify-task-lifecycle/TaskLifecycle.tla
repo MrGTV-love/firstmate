@@ -142,10 +142,17 @@ Tick(t) ==
 ---------------------------------------------------------------------------
 (* The clock: one refresh of the task's open-loops row, run by the keeper. *)
 
+\* hail-once: a captain answer keeps entries.
+AnswerKeepsEntries == Variant = "hail-once"
+
 \* fm-captain-hold.sh files the hold; the task derives to waiting-captain,
-\* and a fresh hail window opens.
+\* and a fresh hail window opens.  Nothing reads misses or entries while
+\* the hold is open: the next refresh is to waiting-captain, which never
+\* hails, and the answer resets both.  So filing zeroes them, and rows that
+\* differ only there are one state.
 Filed(r) == [r EXCEPT !.hold = "captain", !.shown = FALSE, !.quiet = FALSE,
-                      !.claimed = FALSE, !.sent = 0]
+                      !.claimed = FALSE, !.sent = 0, !.misses = 0,
+                      !.entries = IF AnswerKeepsEntries THEN @ ELSE 0]
 
 HailsAt(n) == IF Variant = "hail-once" THEN n = C ELSE n >= C
 
@@ -175,7 +182,7 @@ Deadline(r) ==
        THEN IF Variant = "presented-suppresses-ping"
             THEN [r EXCEPT !.elapsed = FALSE]
             ELSE [s EXCEPT !.claimed = FALSE, !.sent = 0]
-       ELSE IF r.misses + 1 >= K THEN Filed([s EXCEPT !.misses = @ + 1])
+       ELSE IF r.misses + 1 >= K THEN Filed(s)
        ELSE [s EXCEPT !.misses = @ + 1]
 
 \* The clock never stops, kills or relaunches anything.
@@ -378,7 +385,7 @@ Hailed(t) == task[t].hold = "captain" /\ (task[t].sent >= 1 \/ task[t].shown)
 
 Answer(t, o) ==
     LET r == task[t]
-        keep == Variant = "hail-once"
+        keep == AnswerKeepsEntries
     IN /\ ~r.closed /\ Hailed(t)
        /\ Set(t, IF o = "drop" THEN ClosedRow
                  ELSE [r EXCEPT !.hold = "none", !.shown = FALSE,
@@ -430,27 +437,28 @@ Fairness ==
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 ---------------------------------------------------------------------------
-(* Properties.                                                             *)
+(* Properties.  Each liveness property is written []<>Q, "from every       *)
+(* point Q comes", which is P ~> Q when P is TRUE or ~Q.  TLC checks       *)
+(* []<>Q without building a tableau, which more than halves the run.       *)
 
-\* Every model task was dispatched at Init: spawned or refused for capacity.
-Assigned(t) == t \in Tasks
-
-\* Liveness: an assigned task ends closed or in a hail that reached the
-\* captain, out of band in its window or through Main.  Leads-to re-arms
-\* after every answer, so a task that loops after an answer must hail again.
+\* Liveness: every task, dispatched at Init (spawned or refused for
+\* capacity), ends closed or in a hail that reached the captain, out of band
+\* in its window or through Main.  The promise re-arms after every answer,
+\* so a task that loops after an answer must hail again.
 TerminalOrHail ==
-    \A t \in Tasks : Assigned(t) ~> (Phase(t) = "closed" \/ Hailed(t))
+    \A t \in Tasks : []<>(Phase(t) = "closed" \/ Hailed(t))
 
 Overdue(t) == task[t].quiet
 
 \* Liveness: only a ping, a status line, or an action on the task ends an
-\* overdue task's silence, so no task stays silent past its window forever.
-EveryOverdueIsPinged == \A t \in Tasks : Overdue(t) ~> ~Overdue(t)
+\* overdue task's silence, so no task stays silent past its window forever
+\* (Overdue(t) ~> ~Overdue(t)).
+EveryOverdueIsPinged == \A t \in Tasks : []<>~Overdue(t)
 
 \* The round cap holds, and grading always ends.
 ReviewConverges ==
     /\ [](\A t \in Tasks : task[t].round <= RoundCap)
-    /\ \A t \in Tasks : (Phase(t) = "grading") ~> (Phase(t) # "grading")
+    /\ \A t \in Tasks : []<>(Phase(t) # "grading")
     \* A new reject at the cap always files a captain hold; the saturated count cannot show it.
     /\ [][\A t \in Tasks :
              (task'[t].verdict = "reject" /\ task[t].verdict # "reject"

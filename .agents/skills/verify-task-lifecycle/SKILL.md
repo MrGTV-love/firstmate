@@ -102,7 +102,7 @@ A worker that dies after its `done:` derives to its review phase rather than `wa
 
 ## Scope and bounds
 
-- Bounds: one task, `K=2`, `C=6`, `RoundCap=2` and `MaxChannelFails=1`, which is 90,213 distinct states.
+- Bounds: one task, `K=2`, `C=6`, `RoundCap=2` and `MaxChannelFails=1`, which is 20,925 distinct states.
 - One task, not two, although the keeper and the channel serve every task: each step that touches more than one task treats every task alike.
   One keeper tick refreshes and delivers every row, so a tick with nothing to do for a task is a stutter step for it, and a dead lock or a dead host stops every task at once.
   Each delivery gets its own answer from the channel, and each task's failures are bounded while its own hold is open, so another task's deliveries change nothing for this one.
@@ -119,6 +119,8 @@ A worker that dies after its `done:` derives to its review phase rather than `wa
   A delivery that landed without a confirmation reached the captain, which is why the target never sends it again in its window.
 - Channel failures are finite: at most `MaxChannelFails` refused or unconfirmed deliveries while one hold is open, counted again from zero once the hold clears.
   A channel that fails forever is out of scope, and the plan relies on session start warning when no channel is configured.
+- Nothing reads `misses` or `entries` while a hold is open: the next refresh is to `waiting-captain`, which never hails, and the answer resets both.
+  So filing a hold zeroes them, which merges rows that differ only there and changes no property; `hail-once`, whose answer keeps entries, keeps them.
 - A keeper tick that dies before writing changes nothing, and the next tick reclaims its lock, so in the target `KeeperCrash` is a stutter step; only `keeper-stuck-holder` keeps the dead lock.
 - A live worker's declared pause is announced, not silent, so `EveryOverdueIsPinged` never counts it overdue; the MaxWait ping that ends such a pause is checked through `TerminalOrHail`.
 - Left out, because the model would treat each exactly like something it has: a `blocked:`, `needs-decision:` or `failed:` status (a `waiting-firstmate` source that only firstmate clears, like a dead endpoint), a pause whose until falls inside MaxWait (one more finite window), dated and `blocked-by` holds (the same `waiting-external` row), the fleet-ledger rows, and the budget numbers.
