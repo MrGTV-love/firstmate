@@ -90,6 +90,13 @@ EOF
     assert_contains "$out" "has no ID" "a tiered criterion without an ID was not refused for a $kind"
     assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract has a criterion without an ID was launched"
 
+    fm_test_contract "$contract"
+    awk '/^### Input rejection$/ { print; print ""; print "- Deliver the requested report"; next } { print }' "$contract" > "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "has no ID or tier" "a bullet with neither an ID nor a tier was not refused for a $kind"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract has a bullet with no ID or tier was launched"
+
     fm_test_contract "$TMP_ROOT/outside-$id.md"
     cp "$brief" "$brief.saved"
     sed "s|^contract=.*|contract=$TMP_ROOT/outside-$id.md|" "$brief.saved" > "$brief"

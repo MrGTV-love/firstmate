@@ -370,7 +370,9 @@ fm_brief_pr_size_budget_problem() {  # <brief>
 # *(mandatory|supporting)*` under `## Definition Of Done`, its header possibly
 # wrapped onto lines indented two to four spaces) has a tier, no ID repeats, and
 # `## Contract Review` records an Exit line that is not `pending` (the last one
-# counts, as in the validator's export stage). Fenced blocks are skipped, and a
+# counts, as in the validator's export stage). Any other top-level bullet there is
+# refused as a criterion with neither, except the framing bullets under
+# `### User Outcome Achieved` ahead of the first card. Fenced blocks are skipped, and a
 # level-2 heading's trailing parenthetical is ignored. Nothing else in the
 # contract is read, so a format change in the skill breaks this parser's tests,
 # which is the intended signal. The accepted file is pinned in the task record
@@ -450,6 +452,8 @@ fm_contract_problems() {  # <contract>
       } else if (tiered(card)) {
         cards++
         printf "contract %s: criterion \"%s\" has no ID; write its header as `- **<ID>** <outcome> *(mandatory)*`\n", path, card
+      } else if (cards || group != "User Outcome Achieved") {
+        printf "contract %s: bullet \"%s\" has no ID or tier; write each criterion as `- **<ID>** <outcome> *(mandatory)*`\n", path, card
       }
       card = ""
     }
@@ -474,6 +478,7 @@ fm_contract_problems() {  # <contract>
     }
     /^##[ \t]+/ {
       finish_card()
+      group = ""
       name = $0
       sub(/^##[ \t]+/, "", name)
       sub(/[ \t]+$/, "", name)
@@ -490,6 +495,12 @@ fm_contract_problems() {  # <contract>
           next
         }
         finish_card()
+      }
+      if ($0 ~ /^###[ \t]+/) {
+        group = $0
+        sub(/^###[ \t]+/, "", group)
+        sub(/[ \t]+$/, "", group)
+        next
       }
       if ($0 ~ /^[-*+][ \t]/) {
         card = $0
