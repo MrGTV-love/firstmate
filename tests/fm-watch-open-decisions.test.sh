@@ -17,7 +17,7 @@ FM_OPEN_DECISION_OVERDUE_SECS=100
 FM_OPEN_DECISION_BACKOFF_MAX_SECS=400
 
 reset_case() {
-  rm -f -- "$STATE"/* "$STATE"/.[!.]* "$CONFIG"/*
+  rm -f -- "${STATE:?}"/* "${STATE:?}"/.[!.]* "${CONFIG:?}"/*
   OPEN_DECISION_REMINDER=
 }
 

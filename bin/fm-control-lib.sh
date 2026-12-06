@@ -533,7 +533,7 @@ fm_control_endpoint_absence_verdict() {  # <backend> <target> [worktree]
         status=$?
         case "$status" in
           0)
-            if printf '%s\n' "$inventory" | grep -Fqx -- "$window"; then
+            if grep -Fqx -- "$window" <<<"$inventory"; then
               printf 'unproven\tthe recorded tmux window answers on the addressed server'
               return 0
             fi

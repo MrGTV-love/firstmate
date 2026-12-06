@@ -559,7 +559,7 @@ try {
 }
 JS
 
-if TEST_ROOT="$ROOT" TEST_TMP="$TMP_ROOT" node "$SEC_RUNNER" | grep -q "SECURITY_F2_F3_F4_F5_ALL_OK"; then
+if grep -q "SECURITY_F2_F3_F4_F5_ALL_OK" < <(TEST_ROOT="$ROOT" TEST_TMP="$TMP_ROOT" node "$SEC_RUNNER"); then
   pass "security suite passes (F2 marked skill descriptions, F3 ancestor & TMPDIR symlinks, F4 0600 overflow manifest, F5 O(1) payload & non-pivot recovery)"
 else
   fail "security suite (F2/F3/F4/F5) failed"

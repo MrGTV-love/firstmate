@@ -1,6 +1,7 @@
 # Test scripts belonging to the backend-dispatch family (one basename per line).
 # Add new tests for this family here instead of editing bin/fm-test-run.sh.
 fm-backend-herdr.test.sh
+fm-backend-herdr-workspace-label.test.sh
 fm-backend-tmux-smoke.test.sh
 fm-backend.test.sh
 fm-claude-trust.test.sh

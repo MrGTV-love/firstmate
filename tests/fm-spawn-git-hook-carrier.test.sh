@@ -49,8 +49,8 @@ REAL_GIT=$(command -v git) || fail "git is required"
 CONFIG_GIT=1
 mkdir -p "$TMP_ROOT/probe"
 "$REAL_GIT" init -q "$TMP_ROOT/probe/r"
-if ! (cd "$TMP_ROOT/probe/r" && GIT_CONFIG_PARAMETERS="'hook.p.event'='commit-msg' 'hook.p.command'='true'" \
-  "$REAL_GIT" hook list commit-msg 2>/dev/null | grep -qx p); then
+if ! (cd "$TMP_ROOT/probe/r" && grep -qx p < <(GIT_CONFIG_PARAMETERS="'hook.p.event'='commit-msg' 'hook.p.command'='true'" \
+  "$REAL_GIT" hook list commit-msg 2>/dev/null)); then
   CONFIG_GIT=0
   [ "${CI:-}" != true ] ||
     fail "$("$REAL_GIT" --version) has no config-based hooks; CI must provide git 2.54 or newer so the config carrier cases run"
@@ -146,7 +146,7 @@ obs() {  # <case-dir> <run> <key>
 }
 
 trace_has() {  # <case-dir> <run> <trace> <needle>
-  grep -F "run_command:" "$1/obs/$2/trace.$3" 2>/dev/null | grep -qF "$4"
+  grep -qF "$4" < <(grep -F "run_command:" "$1/obs/$2/trace.$3" 2>/dev/null)
 }
 
 # A pane PATH: the fake harness first, then the test's own tools.
