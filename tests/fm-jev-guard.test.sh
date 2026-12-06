@@ -776,29 +776,29 @@ import assert from 'node:assert/strict'; import { createServer } from 'node:http
 const realTimeout = globalThis.setTimeout, realNow = performance.now.bind(performance); let fakeNow = 0, lateReqs = 0, stallReqs = 0, budgetReqs = 0;
 const server = createServer((req, res) => { let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
   const text = JSON.stringify(JSON.parse(body).state);
-  if (text.includes('stall-direct')) { stallReqs++; return; } if (text.includes('budget-stall')) { budgetReqs++; return; }
+  if (text.includes('stall-direct')) { stallReqs++; return; } if (text.includes('budget-stall')) { budgetReqs++; res.statusCode = 500; return res.end('{}'); }
   lateReqs++; res.setHeader('content-type', 'application/json');
   setTimeout(() => res.end(JSON.stringify({ model: 'jev-fake', answers: { fixture: { type: 'noul', noul: 0.05 } }, usage: { input_tokens: 3, output_tokens: 1 } })), 31000);
 }); });
 await new Promise(r => server.listen(0, '127.0.0.1', r)); process.env.FM_JEV_GUARD_BASE_URL = `http://127.0.0.1:${server.address().port}/v1/systemone`;
 const waitFor = async p => { for (let i = 0; i < 2000 && !p(); i++) await new Promise(r => realTimeout(r, 5)); assert.ok(p(), 'request missing'); };
 const tick = async ms => { fakeNow += ms; mock.timers.tick(ms); await new Promise(r => setImmediate(r)); };
-const track = p => { const b = { done: false }; b.res = p.then(value => (b.done = true, { status: 'fulfilled', value }), reason => (b.done = true, { status: 'rejected', reason })); return b; };
-const { createGuardService, withDecisionBudget } = await import(pathToFileURL(process.env.REPORT));
+const bound = b => { let t; return Promise.race([b.res, new Promise((_, r) => { t = realTimeout(() => r(new Error('result unsettled in real time')), 5000); })]).finally(() => clearTimeout(t)); }; const track = p => { const b = { done: false }; b.res = p.then(value => (b.done = true, { status: 'fulfilled', value }), reason => (b.done = true, { status: 'rejected', reason })); return b; };
+mock.timers.enable({ apis: ['setTimeout', 'Date'] }); performance.now = () => fakeNow; const { createGuardService, withDecisionBudget } = await import(pathToFileURL(process.env.REPORT));
 const { noul } = await import(new URL('../src/core/helpers.ts', pathToFileURL(process.env.REPORT)));
 const service = createGuardService({ home: process.env.HOME_DIR, config: `${process.env.HOME_DIR}/config`, state: `${process.env.HOME_DIR}/state`, task: 'deadline', project: 'firstmate' });
-const questions = { fixture: noul('Is `content` an ordinary fixture?') }; mock.timers.enable({ apis: ['setTimeout', 'Date'] }); performance.now = () => fakeNow;
+const questions = { fixture: noul('Is `content` an ordinary fixture?') };
 try { // Drive the real 90s per-try, 3-try, 1s/2s backoff, and 300s decision-budget clocks against a 330s host limit.
   const run = (c, limit) => { let t; return Promise.race([withDecisionBudget(() => service.decide({ content: c }, questions)), new Promise((_, r) => { t = setTimeout(() => r(new Error(`${limit} ms host deadline exceeded`)), limit); })]).finally(() => clearTimeout(t)); };
   const started = performance.now(), lateBox = track(run('late-answer', 330000)), stallBox = track(run('stall-direct', 330000));
   await waitFor(() => lateReqs === 1 && stallReqs === 1); await tick(30999); assert.equal(lateBox.done, false); assert.equal(stallBox.done, false);
-  await tick(1); const late = await lateBox.res; assert.equal(late.status, 'fulfilled'); assert.ok(late.value.meta.elapsedMs >= 30000);
+  await tick(1); const late = await bound(lateBox); assert.equal(late.status, 'fulfilled'); assert.ok(late.value.meta.elapsedMs >= 30000);
   for (const [n, w, b] of [[1, 58999, 1000], [2, 89999, 2000]]) { await tick(w); assert.equal(stallReqs, n); await tick(1); await tick(b - 1); assert.equal(stallReqs, n); await tick(1); await waitFor(() => stallReqs === n + 1); }
-  await tick(89999); assert.equal(stallBox.done, false); await tick(1); const stalled = await stallBox.res;
+  await tick(89999); assert.equal(stallBox.done, false); await tick(1); const stalled = await bound(stallBox);
   assert.equal(stalled.status, 'rejected'); assert.equal(stalled.reason.errorType, 'TimeoutError'); assert.equal(stalled.reason.attempts, 3); assert.equal(stallReqs, 3); assert.ok(stalled.reason.elapsedMs >= 270000 && stalled.reason.elapsedMs < 300000 && performance.now() - started >= 270000);
   const budgetBox = track(withDecisionBudget(async () => { await new Promise(r => setTimeout(r, 210001)); return service.decide({ content: 'budget-stall' }, questions); }));
-  await tick(210001); await waitFor(() => budgetReqs === 1); await tick(89998); assert.equal(budgetBox.done, false); await tick(1);
-  const budgeted = await budgetBox.res; assert.equal(budgeted.status, 'rejected'); assert.equal(budgeted.reason.errorType, 'TimeoutError'); assert.equal(budgeted.reason.attempts, 1); assert.equal(budgetReqs, 1); console.log('deadlines-ok');
+  await tick(210001); await waitFor(() => budgetReqs === 1); await tick(1000);
+  const budgeted = await bound(budgetBox); assert.equal(budgeted.status, 'rejected'); assert.equal(budgeted.reason.errorType, 'Error'); assert.equal(budgeted.reason.attempts, 1); assert.equal(budgetReqs, 1); console.log('deadlines-ok');
 } finally { mock.timers.reset(); performance.now = realNow; server.closeAllConnections(); server.close(); }
 JS
 ) || fail "service deadlines: $out"

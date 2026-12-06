@@ -123,12 +123,16 @@ await tool.execute("tool-call-t1", {}, undefined, undefined, {});
 const deadline = Date.now() + 75000;
 let initialLockPid = "";
 let settledPolls = 0;
+let baselinePolls = -1;
+let followupAt = 0;
+let firstPollAt = 0;
 while (Date.now() < deadline) {
   const rearm = prompts.filter((message) => message.includes("check: rearm-resurface"));
   if (rearm.length > 1) {
     throw new Error(`unbounded recovery loop: ${rearm.length} rearm-resurface follow-ups`);
   }
   if (rearm.length === 1) {
+    if (!followupAt) followupAt = Date.now();
     const currentPid = existsSync(`${process.env.FM_HOME}/state/.watch.lock/pid`)
       ? readFileSync(`${process.env.FM_HOME}/state/.watch.lock/pid`, "utf8").trim()
       : "";
@@ -138,16 +142,21 @@ while (Date.now() < deadline) {
         throw new Error(`successor watcher churned from ${initialLockPid} to ${currentPid}`);
       }
       const pollFile = `${process.env.FM_HOME}/state/.test-poll-completed-${currentPid}`;
-      if (existsSync(pollFile)) {
-        settledPolls = Number(readFileSync(pollFile, "utf8").trim()) || 0;
-        if (settledPolls >= 3) break;
+      settledPolls = existsSync(pollFile) ? Number(readFileSync(pollFile, "utf8").trim()) || 0 : 0;
+      if (baselinePolls < 0) baselinePolls = settledPolls;
+      if (!firstPollAt && settledPolls > baselinePolls) {
+        firstPollAt = Date.now();
+        if (firstPollAt - followupAt > 15000) {
+          throw new Error(`successor took ${firstPollAt - followupAt}ms after the follow-up to enter its poll loop`);
+        }
       }
+      if (settledPolls >= baselinePolls + 3) break;
     }
   }
   await new Promise((resolve) => setTimeout(resolve, 100));
 }
-if (settledPolls < 3) {
-  throw new Error(`handling successor did not complete 3 poll cycles (completed=${settledPolls}, pid=${initialLockPid || "none"})`);
+if (baselinePolls < 0 || settledPolls < baselinePolls + 3) {
+  throw new Error(`handling successor did not complete 3 poll cycles after the follow-up (baseline=${baselinePolls}, completed=${settledPolls}, pid=${initialLockPid || "none"})`);
 }
 const rearm = prompts.filter((message) => message.includes("check: rearm-resurface"));
 if (rearm.length !== 1) {
