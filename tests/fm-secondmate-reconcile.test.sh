@@ -95,6 +95,13 @@ env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" \
 exit "$rc"
 SH
   chmod +x "$fb/fake-ssh"
+  cat > "$fb/wrap" <<'SH'
+#!/usr/bin/env bash
+d=${0%/*}; n=${0##*/}; PATH=${PATH//"$d:"/}; p=; s=; c=
+for a in "$@"; do [ "$a" != bash ] || [ -n "$s" ] || s=$p; case "$a" in */collect.sh) c=1 ;; esac; p=$a; done; [ -z "$c" ] || printf '%s\n' "$s" >> "${FM_TEST_COLLECTOR_TIMEOUT_LOG:-/dev/null}"
+exec "$n" "$@"
+SH
+  chmod +x "$fb/wrap"; for n in timeout gtimeout perl; do ln -s wrap "$fb/$n"; done
   printf '%s\n' "$fb"
 }
 
@@ -214,8 +221,7 @@ test_an_inventory_mismatch_asks_the_mate_once_per_window() {
   out=$(run_notify "$home" "$fakebin" once "$snap") || fail "the first reconcile ask failed: $out"
   assert_contains "$out" "sent: mate orphan_in_flight" \
     "the first ask did not report what it sent: $out"
-  [ "$(inbox_records "$home/state" mate)" -eq 1 ] \
-    || fail "the ask did not land as exactly one durable steering record"
+  [ "$(inbox_records "$home/state" mate)" -eq 1 ] || fail "the ask did not land as exactly one durable steering record"
   assert_contains "$(inbox_text "$home/state" mate)" "check your current books" \
     "the instruction did not ask the mate to inspect its current state"
   if printf '%s' "$(inbox_text "$home/state" mate)" | grep -Fq 'stale-scout'; then
@@ -227,8 +233,7 @@ test_an_inventory_mismatch_asks_the_mate_once_per_window() {
   assert_contains "$out" "cooldown: mate" "a repeated snapshot did not report the cooldown: $out"
   run_notify "$home" "$fakebin" once "$snap" >/dev/null
   run_notify "$home" "$fakebin" once "$snap" >/dev/null
-  [ "$(inbox_records "$home/state" mate)" -eq 1 ] \
-    || fail "repeated snapshots asked the mate more than once inside the cooldown"
+  [ "$(inbox_records "$home/state" mate)" -eq 1 ] || fail "repeated snapshots asked the mate more than once inside the cooldown"
   pass "a home in mismatch is asked once, and later recaps stay silent"
 }
 
@@ -250,11 +255,9 @@ test_a_mismatch_still_there_after_the_window_earns_one_more_nudge() {
   out=$(run_notify "$home" "$fakebin" window "$snap") || fail "the past-window run failed: $out"
   assert_contains "$out" "sent: mate orphan_in_flight" \
     "a mismatch outliving the window did not earn a re-nudge: $out"
-  [ "$(inbox_records "$home/state" mate)" -eq 2 ] \
-    || fail "the re-nudge did not send exactly one more instruction"
+  [ "$(inbox_records "$home/state" mate)" -eq 2 ] || fail "the re-nudge did not send exactly one more instruction"
   run_notify "$home" "$fakebin" window "$snap" >/dev/null
-  [ "$(inbox_records "$home/state" mate)" -eq 2 ] \
-    || fail "the re-nudge did not restart the cooldown"
+  [ "$(inbox_records "$home/state" mate)" -eq 2 ] || fail "the re-nudge did not restart the cooldown"
   pass "a mismatch outliving the cooldown earns one re-nudge, then goes quiet again"
 }
 
@@ -276,8 +279,7 @@ SH
   run_notify "$home" "$fakebin" deliverytime "$snap" >/dev/null \
     || fail "the delayed reconcile ask failed"
   nudged=$(cat "$home/state/mate.reconcile-nudged")
-  [ "$nudged" -ge "$((started + 2))" ] \
-    || fail "the cooldown began before delivery finished: start=$started nudged=$nudged"
+  [ "$nudged" -ge "$((started + 2))" ] || fail "the cooldown began before delivery finished: start=$started nudged=$nudged"
   pass "the cooldown begins when delivery finishes"
 }
 
@@ -346,15 +348,13 @@ test_the_ask_never_arms_a_reply_expectation_or_a_re_ring() {
   [ "$(inbox_records "$home/state" mate)" -eq 1 ] || fail "the ask was not durably recorded"
 
   # The parent expects no answer, so nothing may chase one.
-  [ "$(find "$home/state/pending-replies" -type f 2>/dev/null | wc -l | tr -d '[:space:]')" -eq 0 ] \
-    || fail "the reconcile ask armed a pending-reply expectation"
+  [ "$(find "$home/state/pending-replies" -type f 2>/dev/null | wc -l | tr -d '[:space:]')" -eq 0 ] || fail "the reconcile ask armed a pending-reply expectation"
 
   # The record stays unhandled. With the ladder's grace elapsed, an ordinary
   # steer in that position is due for a re-ring; this one must stay invisible.
   ladder=$(FM_TASK_INBOX_GRACE_SECS=0 bash -c '. "$1"; fm_task_inbox_due_action "$2" "$3"' _ \
     "$ROOT/bin/fm-task-inbox-lib.sh" "$home/state" mate 2>&1 || true)
-  [ "$ladder" = quiet ] \
-    || fail "the unacknowledged reconcile record entered the re-ring ladder: $ladder"
+  [ "$ladder" = quiet ] || fail "the unacknowledged reconcile record entered the re-ring ladder: $ladder"
 
   # Divergence check, so the assertion above cannot pass for the wrong reason:
   # the same inbox, same grace, with an ordinary unhandled steer added.
@@ -380,8 +380,7 @@ test_a_readable_home_without_a_mismatch_is_never_asked() {
   snap="$home/snapshot.json"
   write_snapshot "$snap" mate '{"kind":"child_current_unavailable","ids":["x"]}' unknown
   out=$(run_notify "$home" "$fakebin" quiet "$snap") || fail "notify failed: $out"
-  [ "$(inbox_records "$home/state" mate)" -eq 0 ] \
-    || fail "an unavailable child state was mistaken for a books problem"
+  [ "$(inbox_records "$home/state" mate)" -eq 0 ] || fail "an unavailable child state was mistaken for a books problem"
   write_snapshot "$snap" mate '{"kind":null,"ids":[]}' no_active_work
   out=$(run_notify "$home" "$fakebin" quiet "$snap") || fail "notify failed: $out"
   [ "$(inbox_records "$home/state" mate)" -eq 0 ] || fail "a healthy home was asked to reconcile"
@@ -923,7 +922,7 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
   touch "$home/state/home-summary.json"
 
   started=$(date +%s)
-  snap=$(FM_TEST_RECONCILE_REMOTE_DELAY=4 FM_TEST_RECONCILE_REMOTE_DONE="$home/remote-delay.done" \
+  snap=$(FM_TEST_RECONCILE_REMOTE_DELAY=60 FM_TEST_RECONCILE_REMOTE_DONE="$home/remote-delay.done" FM_TEST_COLLECTOR_TIMEOUT_LOG="$home/collector-timeout.log" \
     FM_SSH_BIN="$fakebin/fake-ssh" FM_REMOTE_CODE_ROOT="$ROOT" \
     PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     FM_STATE_OVERRIDE="$home/state" FM_SNAPSHOT_BUDGET=1 FM_SNAPSHOT_NOW_EPOCH=2000 \
@@ -935,6 +934,7 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
   elapsed=$(( $(date +%s) - started ))
   [ ! -e "$home/remote-delay.done" ] || fail "Bearings waited until the delayed remote ssh completed (${elapsed}s)"
   [ "$elapsed" -lt 45 ] || fail "Bearings did not enforce FM_SNAPSHOT_BUDGET=1 (outer=${elapsed}s)"
+  [ "$(sort -u "$home/collector-timeout.log" 2>/dev/null)" = 1 ] || fail "the collector watchdog did not run with the 1s FM_SNAPSHOT_BUDGET: $(cat "$home/collector-timeout.log" 2>/dev/null || echo none)"
   printf '%s' "$snap" | jq -e '.secondmates | any(.id == "remote-offpath-mate" and .freshness == "cached" and .age_seconds == 100)' >/dev/null \
     || fail "the delayed queue did not leave an age-labeled cached mismatch row"
   requests=$(find "$home/state/reconcile-notify" -maxdepth 1 -type f -name 'request-*.json' | wc -l | tr -d '[:space:]')
