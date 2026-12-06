@@ -208,9 +208,13 @@ fm_status_read_exact() {  # <status-file> <start-offset> <byte-length> [<max-lin
 # line is written like any other; the cap is what stops a loop, and it stops it
 # loudly. The program's first line is a marker comment, so the watcher guard can tell
 # a running capped append from any other writer (fm_status_is_capped_append).
+# The program is a single-quoted string, not a heredoc, and must stay free of single
+# quotes. Stock macOS bash 3.2 writes every heredoc and here-string to a temp file in
+# /var/tmp, and most firstmate processes source this library, so a heredoc here cost
+# one file create and delete, each an FSEvents event, per process.
 _FM_STATUS_APPEND_MARKER='fm-status-capped-append'
-IFS= read -r -d '' _FM_STATUS_APPEND_PERL <<'PERL' || :
-use strict;
+# shellcheck disable=SC2016 # Perl source: every $ in it is Perl's, never bash's.
+_FM_STATUS_APPEND_PERL='use strict;
 use warnings;
 use Fcntl qw(:DEFAULT :flock);
 use Time::HiRes qw(time sleep);
@@ -224,14 +228,14 @@ sub line_verb {
     my ($head) = $line =~ /^([^:\[]*)/;
     $head =~ s/^\s+//;
     $head =~ s/\s+$//;
-    return $head if index($head, 'corr=') < 0;
+    return $head if index($head, "corr=") < 0;
     my ($first, @rest) = split /\s+/, $head;
-    return join ' ', $first, grep { !/^corr=[0-9A-Fa-f]{16}$/ } @rest;
+    return join " ", $first, grep { !/^corr=[0-9A-Fa-f]{16}$/ } @rest;
 }
 
 sub ends_with_newline {
     my ($handle, $size) = @_;
-    my $last = '';
+    my $last = "";
     sysseek($handle, $size - 1, 0);
     sysread($handle, $last, 1);
     return $last eq "\n";
@@ -254,7 +258,7 @@ until (flock($fh, LOCK_EX | LOCK_NB)) {
 my $rc = 0;
 for my $line (@lines) {
     my $size = (stat($fh))[7];
-    my $frame = ($size > 0 && !ends_with_newline($fh, $size)) ? "\n" : '';
+    my $frame = ($size > 0 && !ends_with_newline($fh, $size)) ? "\n" : "";
     my $out = $frame . $line . "\n";
     my $limit = $reserve_verb{line_verb($line)} ? $cap + $reserve : $cap;
     if ($size + length($out) > $limit) {
@@ -268,7 +272,7 @@ for my $line (@lines) {
 }
 close($fh);
 exit $rc;
-PERL
+'
 _FM_STATUS_APPEND_PERL="# $_FM_STATUS_APPEND_MARKER"$'\n'"$_FM_STATUS_APPEND_PERL"
 
 # 0 when <pid> is running the capped append above: a perl process whose arguments
