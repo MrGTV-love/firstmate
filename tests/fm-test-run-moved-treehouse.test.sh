@@ -169,7 +169,8 @@ test_changed_owners_of_the_moved_real_treehouse_cases_select_them() {
 }
 # A helper that a suite loads with a real `.` line, and that sources a helper of its own, is followed by both helper
 # rules: a bin path on a code line of the helper (by source edge) or only in its comment (by name) selects every suite
-# that sources it. A path named only by a helper of the base library (tests/lib.sh sources it) does not widen selection.
+# that sources it. A path named only by a helper of the base library (tests/lib.sh sources it) is not followed, so it
+# stays unmapped and the plan is the complete suite rather than a reference selection.
 test_changed_selection_follows_a_really_sourced_helper() {
   local tmp repo listed rc script probe
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-real-source.XXXXXX")
@@ -207,9 +208,10 @@ test_changed_selection_follows_a_really_sourced_helper() {
   done
   printf '\n' >>"$repo/bin/fm-demo-base-probe.sh"
   rc=0
-  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD 2>/dev/null) || rc=$?
-  assert_not_contains "$listed" "tests/fm-demo-real-unrelated.test.sh" "a path named only by a base-library helper must not select every suite"
-  [ "$rc" -ne 0 ] || [ -z "$listed" ] || fail "a path named only by a base-library helper selected suites: $listed"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD 2>"$tmp/err") || rc=$?
+  [ "$rc" -eq 0 ] || fail "a path named only by a base-library helper failed changed selection: $(cat "$tmp/err")"
+  assert_grep 'no changed-test mapping for source path: bin/fm-demo-base-probe.sh' "$tmp/err" \
+    "a path named only by a base-library helper must stay unmapped, not be followed through the base library"
   rm -rf "$tmp"
   pass "a really sourced helper is followed by both rules, and a base-library helper is not"
 }
