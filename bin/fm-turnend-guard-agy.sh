@@ -46,7 +46,6 @@ FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
-GRACE=${FM_GUARD_GRACE:-300}
 WATCH="$SCRIPT_DIR/fm-watch.sh"
 ARM_ATTEMPTS=2
 
@@ -73,6 +72,7 @@ continue_turn() {  # <reason>
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
+GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
 # shellcheck source=bin/fm-supervision-engine-lib.sh
@@ -106,12 +106,12 @@ fi
 # needed is told once, loudly, instead of supervision going quiet unannounced.
 if [ -n "$EXEC_NUM" ] && [ "$EXEC_NUM" -ge "$LOOP_CEILING" ]; then
   [ "$EXEC_NUM" -eq "$LOOP_CEILING" ] || allow_stop
-  fm_supervision_needed "$STATE" "$GRACE" || allow_stop
+  fm_supervision_needed "$STATE" || allow_stop
   continue_turn "FIRSTMATE SUPERVISION FOLLOW-UP CEILING REACHED - this session has taken $EXEC_NUM consecutive hook-driven turns, so automatic wake delivery stops here to bound the loop. Queued wakes stay durable: run bin/fm-wake-drain.sh, handle them, and run its exact WAKE_ACK_REQUIRED command. Supervision resumes automatically at the next turn end after the captain's next message."
 fi
 
-if ! fm_supervision_needed "$STATE" "$GRACE"; then
-  fm_agy_repair_budget_reset_when "$STATE" fm_agy_not fm_supervision_needed "$STATE" "$GRACE"
+if ! fm_supervision_needed "$STATE"; then
+  fm_agy_repair_budget_reset_when "$STATE" fm_agy_not fm_supervision_needed "$STATE"
   allow_stop
 fi
 
@@ -243,8 +243,8 @@ while [ "$attempt" -lt "$ARM_ATTEMPTS" ]; do
 done
 
 # The need may have vanished while parked: nothing left to supervise.
-if ! fm_supervision_needed "$STATE" "$GRACE"; then
-  fm_agy_repair_budget_reset_when "$STATE" fm_agy_not fm_supervision_needed "$STATE" "$GRACE"
+if ! fm_supervision_needed "$STATE"; then
+  fm_agy_repair_budget_reset_when "$STATE" fm_agy_not fm_supervision_needed "$STATE"
   allow_stop
 fi
 
