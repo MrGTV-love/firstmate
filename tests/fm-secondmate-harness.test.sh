@@ -964,7 +964,7 @@ test_spawned_secondmate_uses_its_harness_supervision_model() {
     touch "$sm/state/.last-watcher-beat"
     fakebin="$w/tmux-sm/fakebin"
     # The launched harness reports its home's wake-consumer readiness. That
-    # verdict is model-aware (fm_watcher_supervision_verdict), so a fresh beacon
+    # verdict is model-aware (fm_supervision_liveness), so a fresh beacon
     # with no live watcher is supervised under auto-arm and no-watcher under a
     # persistent watcher. The launch's FM_HOME selects the fixture home.
     cat > "$fakebin/$harness" <<SH

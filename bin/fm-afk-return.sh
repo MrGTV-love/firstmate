@@ -63,7 +63,6 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 GATE="$STATE/.afk-return-catchup"
 LOCK="$STATE/.afk-return-catchup.lock"
-RETURN_GRACE=${FM_GUARD_GRACE:-300}
 
 # shellcheck source=bin/fm-afk-contract.sh
 . "$SCRIPT_DIR/fm-afk-contract.sh"
@@ -324,8 +323,9 @@ return_guard() {
 # --- supervisor health, snapshotted before anything is shut down ------------
 
 health_snapshot() {  # <evidence-file>
-  local evidence=$1 beat_age state lines="" note=""
-  beat_age=$(fm_path_age "$STATE/.last-watcher-beat")
+  local evidence=$1 grace beat_desc state lines="" note=""
+  grace=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
+  beat_desc=$(fm_watcher_beacon_age "$STATE") && beat_desc="${beat_desc}s" || beat_desc=never
   if [ -e "$STATE/.watcher-down" ]; then
     # The marker survives past its episode in an acked:* state
     # (fm-wake-lib.sh _fm_recovery_marker_ack). An open handling episode is
@@ -348,16 +348,16 @@ health_snapshot() {  # <evidence-file>
     lines="$lines
 GAP: the away daemon was not running at return (the away flag stood with no live daemon)"
   fi
-  if [ "$beat_age" -ge "$RETURN_GRACE" ]; then
+  if ! fm_watcher_beacon_fresh "$STATE" "$grace"; then
     lines="$lines
-GAP: the watcher beat was ${beat_age}s old at return (grace ${RETURN_GRACE}s)"
+GAP: the watcher beat was $beat_desc old at return (grace ${grace}s)"
   fi
   if [ -s "$STATE/.subsuper-inject-wedged" ]; then
     lines="$lines
 delivery wedged: $(head -1 "$STATE/.subsuper-inject-wedged" 2>/dev/null || true)"
   fi
   if [ -z "$(printf '%s' "$lines" | tr -d '[:space:]')" ]; then
-    lines="supervision ran through the away window with no detected gap (watcher beat ${beat_age}s old at return)"
+    lines="supervision ran through the away window with no detected gap (watcher beat $beat_desc old at return)"
   fi
   append_evidence health "$lines
 $note" "$evidence"

@@ -36,19 +36,15 @@
 # watcher one-shot, restarting it after every wake, so the watch lock is
 # regularly unheld at a turn boundary with nothing wrong. A live
 # identity-matched daemon holding this home, plus a fresh beacon, is what
-# proves supervision there. The shared predicate and its away/quiet-daemon
-# proof live in bin/fm-supervision-liveness-lib.sh, which this guard branches
-# on; that library owns the beacon-age, lock-owner, and daemon checks, while
-# every harness-specific path below stays here. The away beacon freshness test
-# there uses AFK_GRACE (fm_poll_derived_grace, docs/turnend-guard.md "Guard
-# grace and the poll cadence"), not the flat $GRACE every other check on this
-# page uses: the daemon starts a fresh one-shot watcher only after it finishes
-# handling the previous wake, and that handling can legitimately run past a flat
-# 300s window under load (a slow registered check, a busy supervisor pane) with
-# the daemon perfectly healthy throughout. The strict watcher predicate and
-# $GRACE are unchanged everywhere else, including for a dead daemon pid or a
-# beacon older than AFK_GRACE, which still prove no live owner: they block, and
-# on the Claude Stop-hook path only inside its block budget.
+# proves supervision there. The verdict and its owner table live in
+# bin/fm-supervision-liveness-lib.sh, which this guard branches on; that library
+# owns the beacon-age, lock-owner, and daemon checks, while every
+# harness-specific path below stays here. Every check on this page uses one
+# grace, $GRACE (FM_GUARD_GRACE, else fm_poll_derived_grace, docs/turnend-guard.md
+# "Guard grace and the poll cadence"), so a long poll cycle never reads as a
+# lapse. A dead daemon pid or a beacon older than that grace still proves no
+# live owner: they block, and on the Claude Stop-hook path only inside its block
+# budget.
 #
 # Loop-guard, codex/Grok (default) mode: never block twice in the same turn.
 # Codex uses stop_hook_active and Grok uses stopHookActive; typed camel-case
@@ -109,7 +105,6 @@ FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
-GRACE=${FM_GUARD_GRACE:-300}
 WATCH="$SCRIPT_DIR/fm-watch.sh"
 CLAUDE_MODE=0
 CURSOR_MODE=0
@@ -292,6 +287,7 @@ fi
 # worktree must stay untouched.
 # shellcheck source=bin/fm-supervision-liveness-lib.sh
 . "$SCRIPT_DIR/fm-supervision-liveness-lib.sh"
+GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
 if [ "$CLAUDE_MODE" -eq 1 ]; then
   # shellcheck source=bin/fm-session-lock-lib.sh
   . "$SCRIPT_DIR/fm-session-lock-lib.sh"
@@ -310,10 +306,10 @@ budget_reset() {
   fm_lock_release "$BUDGET_LOCK"
 }
 
-if ! fm_supervision_in_flight "$STATE" "$GRACE"; then
+if ! fm_supervision_needed "$STATE"; then
   [ -e "$FAILURE_NOTICE" ] || budget_reset
   [ "$AGY_MODE" -ne 1 ] \
-    || fm_agy_repair_budget_reset_when "$STATE" fm_agy_not fm_supervision_in_flight "$STATE" "$GRACE"
+    || fm_agy_repair_budget_reset_when "$STATE" fm_agy_not fm_supervision_needed "$STATE"
   allow_exit
 fi
 SUP_EPISODE_UNHEALTHY=0
@@ -365,10 +361,10 @@ allow_supervised_stop() {
   exit 0
 }
 
-# The strict verdict in bin/fm-supervision-liveness-lib.sh now owns the
-# beacon-age, lock-owner, and away/quiet-daemon checks this guard used to
-# compose inline: a live identity-matched watcher, or away/quiet mode's live
-# daemon with a beacon inside the poll-derived grace. A live verdict is the only
+# The boundary verdict in bin/fm-supervision-liveness-lib.sh owns the
+# beacon-age, lock-owner, and away/quiet-daemon checks: a live identity-matched
+# watcher, or away/quiet mode's live daemon with a beacon inside $GRACE. A live
+# verdict is the only
 # thing that lets this turn end here; off and unknown continue below, where a
 # non-Claude harness blocks and the Claude Stop-hook path blocks inside its budget.
 fm_supervision_liveness "$STATE" "$GRACE" "$WATCH" "$FM_HOME"

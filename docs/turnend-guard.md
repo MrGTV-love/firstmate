@@ -204,6 +204,9 @@ The exception has these limits:
 ### Pull-warning verdict by supervision model
 
 `bin/fm-guard.sh` uses the same `fm_supervision_liveness` verdict as the turn-end guard, owned by `bin/fm-supervision-liveness-lib.sh`.
+That verdict is a table of owners, `FM_SUP_OWNERS`, where each row names an owner, the scope that accepts it, and the proof that it is live now.
+Boundary rows (a live watcher and the away/quiet daemon) serve both guards and every consumer, while consumer rows (the extension hand-off and the Claude auto-arm) serve only inbox readiness and the watchdog.
+A new supervisor is one row and one proof, never an edit to each reader.
 A fresh leftover beacon, a rewake ledger, or loaded extension markers alone never substitutes for the [live-owner proof](#strict-watcher-check-at-the-turn-boundary).
 This applies to persistent, Claude auto-arm, Pi, pi-signed, and omp primaries alike, including hand-offs without a watcher lock.
 The [away/quiet daemon proof](#away-and-quiet-mode-daemon-ownership) is shared as well.
@@ -212,8 +215,8 @@ The banner keys its once-per-episode dedup on the failing condition rather than 
 
 #### Extension model
 
-The separate model-aware `fm_watcher_supervision_verdict` in `bin/fm-wake-lib.sh` remains available to inbox consumer readiness and the watchdog, not to either guard above.
-Its extension hand-off proof is `fm_extension_owns_supervision`, accepting the Pi or omp extension pair that the session recorded.
+Inbox consumer readiness and the watchdog read the same verdict in its consumer scope, which neither guard above reads.
+Its extension row's proof is `fm_extension_owns_supervision`, accepting the Pi or omp extension pair that the session recorded.
 Both primary extensions must be recorded at their current on-disk builds by the live process named in `state/.lock`, and Pi's watcher marker must name an active generation rather than a retiring hand-off.
 On omp, a live lock holder permits only that exact process to record itself or arm a watcher; descendant sessions cannot borrow ancestry.
 A marker may be written before a live session claims the lock, but arming still requires exact ownership, and the turn-end extension reasserts its marker at turn boundaries after session start claims the lock.
@@ -245,7 +248,7 @@ The guard still requires a fresh beacon, with these results:
 - A daemon that stops restarting its watcher still blocks once the beacon passes grace.
 - A home with no daemon and no watcher blocks exactly as it did before.
 
-That beacon check uses the poll-derived grace described below rather than the flat `FM_GUARD_GRACE` default.
+That beacon check uses the same poll-derived grace as every other supervision check, described below.
 It uses that grace because the daemon starts a fresh one-shot watcher only after it finishes handling the previous wake.
 That handling can legitimately outrun a fixed 300-second window under load (a slow registered check, a busy supervisor pane) with the daemon perfectly healthy throughout.
 
@@ -254,7 +257,7 @@ With `state/.afk` absent the daemon lock proves nothing and the strict watcher p
 ### State directory, grace, and missing input
 
 - `FM_STATE_OVERRIDE` wins over `FM_HOME/state`, and `FM_HOME` wins over repository-root `state/`.
-- `FM_GUARD_GRACE` controls beacon freshness and defaults to 300 seconds.
+- `FM_GUARD_GRACE` overrides beacon freshness; unset, it is the poll-derived grace below.
 - If `jq` is missing or hook stdin is empty, the guard exits 0 because it cannot safely read loop-guard fields.
 
 ### Guard grace and the poll cadence
@@ -267,14 +270,18 @@ A fixed 300-second grace default stops correctly bounding staleness once a home'
 A perfectly healthy watcher mid-wait would then read stale at the edge of every full poll cycle by definition.
 That is exactly what a long-poll home (`FM_POLL=300`) hit against the Claude Stop-hook auto-arm (`bin/fm-claude-stop-autoarm.sh`).
 
-Two readers derive their default grace from the configured poll instead of a bare constant:
+Every supervision reader therefore derives its default grace from the configured poll instead of a bare constant:
 
 - That hook.
-- `bin/fm-watch.sh`'s own pre-acquisition staleness check (the "lock held by live pid but heartbeat is stale" refusal for a holder that does not prove the lock's recorded identity).
+- The turn-end guard and its harness-specific wrappers, and the pull warning.
+- Inbox readiness and the away-return health check.
+- `bin/fm-watch.sh`'s own pre-acquisition staleness check (the "lock held by live pid but heartbeat is stale" refusal for a holder that does not prove the lock's recorded identity) and `bin/fm-watch-arm.sh`, which both read `fm_watcher_stale_grace` so they agree on "already running".
 
-Both use `max(300, FM_POLL + 60)`.
+All of them use `max(300, FM_POLL + 60)`.
 The default never drops below the historical 300-second floor for the common short-poll case, but grows with the poll cadence once that cadence would otherwise outrun it.
 `fm_poll_derived_grace` in `bin/fm-wake-lib.sh` is the single owner of that formula.
+`fm_watcher_beacon_fresh` and `fm_watcher_beacon_age` there are the only readers of the beacon's age.
+`bin/fm-lint.sh` fails on a numeric grace default or a direct beacon-age read anywhere else in core `bin/`.
 
 Beacon age alone never replaces or refuses a live holder that proves the lock's recorded identity: that holder is a slow cycle, which a fresh arm attaches to and a direct re-arm reports as already running.
 Only when `fm_progress_check` (`bin/fm-timeout-lib.sh`) proves that the holder's process tree and beacon made no progress for `FM_WATCHER_STALL_BOUND` (default three times the grace) does the re-arm take these steps:
@@ -291,17 +298,6 @@ On that proof the arm reports a typed stalled-holder failure so its owner's retr
 
 The auto-arm hook additionally exports its resolved `FM_GUARD_GRACE` when it forks `bin/fm-watch-arm.sh`.
 The arm wrapper and the watcher it may start then judge staleness with the exact same value the hook just judged it with, whether that value came from an operator override or the poll-derived default.
-
-The daemon-ownership branch of `fm_supervision_liveness` (`fm_afk_daemon_owns_supervision`, above, covering both away and quiet mode), which the turn-end guard and the pull warning share, also derives its beacon grace from `fm_poll_derived_grace` rather than falling back to the bare 300-second default.
-The reason is the same.
-The daemon's watcher-restart cadence there is not a fixed poll loop, so a flat grace misreads a daemon that is genuinely still cycling as down.
-
-Every other direct `FM_GUARD_GRACE` reader still falls back to the bare 300-second default unless `FM_GUARD_GRACE` is set explicitly in the environment.
-Those readers are:
-
-- `bin/fm-guard.sh`.
-- The strict-watcher checks in `bin/fm-turnend-guard.sh` and its harness-specific wrappers.
-- `bin/fm-wake-lib.sh`.
 
 ## Harness integrations
 
@@ -700,7 +696,7 @@ That warning uses `bin/fm-supervision-instructions.sh --repair-line`, so it alwa
 - Positive recovery reset.
 - Generation and legacy claim cases that must block or clear instead of allowing a blind stop.
 - Away-mode daemon ownership between watcher cycles and over a watcher lock left behind by an exited watcher, plus its dead, pid-reused, absent, stale-beacon, and away-mode-off negatives.
-- The away-mode beacon's poll-derived grace widening for a live daemon still mid-cycle and its bound against a dead daemon, a beacon older than that wider grace, and FM_POLL's inapplicability with away mode off.
+- The away-mode beacon's poll-derived grace widening for a live daemon still mid-cycle and its bound against a dead daemon, a beacon older than that wider grace, and a daemon lock with away mode off.
 - Pi logical-run latching.
 - Missing-`jq` behavior.
 - All five primary registrations.
@@ -721,6 +717,12 @@ It proves that a live foreign owner still prevents arming while repeated non-own
 - Legacy auto-arm and extension signals never replacing a live watcher, held-lock failures, the queued-wake warning, and Pi and pi-signed harness routing to the same strict verdict.
 
 It also covers true-reason banner wording and reason-keyed episode dedup surviving a beacon mtime change.
+
+`tests/fm-supervision-liveness.test.sh` covers the one verdict across every reader:
+
+- The away daemon between watcher cycles accepted by both guards, inbox readiness, and the watchdog, and each of them alarming for a dead daemon, a stale beacon, and away mode off.
+- A long-poll holder (`FM_POLL=300`, beacon 330 seconds old) accepted by both guards and inbox readiness, attached to by the arm, and reported running by the watcher, with a dead holder, a beacon past its grace, and the 300-second floor still alarming.
+- A new owner added as one table row.
 
 `tests/fm-cursor-primary.test.sh` covers the Cursor park end to end over real processes with no harness installed:
 
