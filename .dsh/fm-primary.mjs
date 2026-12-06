@@ -31,7 +31,7 @@ const environment = (home, agent) => {
     Object.assign(process.env, paths);
   }
   const env = {...process.env, ...paths};
-  for (const key of ['DSH_PROFILE', 'DSH_SESSION_ID', 'DSH_SHELL', ...SUPERVISION_MARKERS]) delete env[key];
+  for (const key of ['DSH_PROFILE', 'DSH_SESSION_ID', 'DSH_SHELL', 'DSH_FM_LAUNCH_RUNTIME', ...SUPERVISION_MARKERS]) delete env[key];
   if (agent) {
     for (const key of ['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_CODE_SESSION_ID', 'PI_CODING_AGENT',
       'GROK_AGENT', 'FM_PI_HARNESS', 'FM_OMP_HARNESS', 'GEMINI_CLI', 'CURSOR_AGENT', 'CURSOR_INVOKED_AS', 'HERDR_ENV']) delete env[key];
@@ -67,11 +67,10 @@ const runCommand = (root, home, env, children, script, args = [], input = '') =>
 // exported. Every other host without a native sessionId is shared.
 export async function apply(ctx, config) {
   if (config.sessionId === undefined) {
-    const proof = process.env.FM_DSH_LAUNCH_RUNTIME;
+    const proof = process.env.DSH_FM_LAUNCH_RUNTIME;
     if (typeof config.launch !== 'string' || !config.launch || config.launch !== proof) {
-      throw new Error('Firstmate attachment requires a native sessionId or the launch-owned runtime proof (FM_DSH_LAUNCH_RUNTIME)');
+      throw new Error('Firstmate attachment requires a native sessionId or the launch-owned runtime proof (DSH_FM_LAUNCH_RUNTIME)');
     }
-    delete process.env.FM_DSH_LAUNCH_RUNTIME;
     return primary(ctx, config);
   }
   const web = ctx.get?.('profileContext')?.name === 'web';

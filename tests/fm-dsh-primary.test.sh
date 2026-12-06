@@ -40,13 +40,13 @@ const sharedEnv = () => JSON.stringify(Object.entries(process.env).sort());
 await assert.rejects(apply(web, {root, home}), /requires a native sessionId/);
 {
   const overlay = {get: key => ({agents, profileContext: {name: 'custom-host'}})[key], effect() {}, on(event, fn) {handlers.set(event, fn);}, agents};
-  Object.assign(process.env, {CLAUDE_JOB_DIR: join(tmp, 'claude-job'), FM_DSH_LAUNCH_RUNTIME: join(tmp, 'runtime')});
+  Object.assign(process.env, {CLAUDE_JOB_DIR: join(tmp, 'claude-job'), DSH_FM_LAUNCH_RUNTIME: join(tmp, 'runtime')});
   const before = sharedEnv();
   for (const config of [{root, home}, {root, home, launch: join(tmp, 'elsewhere')}, {root, home, launch: ''}]) {
     await assert.rejects(apply(overlay, config), /launch-owned runtime proof/);
     assert.equal(sharedEnv(), before, 'a config without matching launch proof must not touch the shared environment');
   }
-  delete process.env.FM_DSH_LAUNCH_RUNTIME;
+  delete process.env.DSH_FM_LAUNCH_RUNTIME;
   await assert.rejects(apply(overlay, {root, home, launch: join(tmp, 'runtime')}), /launch-owned runtime proof/);
   delete process.env.CLAUDE_JOB_DIR;
   assert.equal(handlers.size, 0);
@@ -128,7 +128,7 @@ function setup(name, {failArm = false, failStart = false, slowStart = false} = {
   const followups = [];
   const injected = [];
   const agent = {id: name, session: {header: {cwd: home}}, inject(value) {injected.push(value);}, followup(value) {followups.push(value);}};
-  process.env.FM_DSH_LAUNCH_RUNTIME = dir;
+  process.env.DSH_FM_LAUNCH_RUNTIME = dir;
   apply(ctx, {root: dir, home, launch: dir});
   const emit = (type, payload) => handlers.get(type)?.(payload);
   const step = messages => handlers.get('agent/pre-step')({agent, messages, turn: 1, step: 1, signal: new AbortController().signal},
@@ -354,7 +354,7 @@ while :; do sleep 0.05; done
 const owner = spawn(process.execPath, ['--input-type=module', '-e', `
   const {apply} = await import(${JSON.stringify(pathToFileURL(join(root, '.dsh/fm-primary.mjs')).href)});
   const handlers = new Map();
-  process.env.FM_DSH_LAUNCH_RUNTIME = ${JSON.stringify(crashRoot)};
+  process.env.DSH_FM_LAUNCH_RUNTIME = ${JSON.stringify(crashRoot)};
   apply({on: (event, fn) => handlers.set(event, fn), effect() {}}, ${JSON.stringify({root: crashRoot, home: crash.home, launch: crashRoot})});
   await handlers.get('agent/created')({agent: {id: 'crash', session: {header: {cwd: ${JSON.stringify(crash.home)}}}, inject() {}, followup() {}}});
   setInterval(() => {}, 1000);
@@ -427,7 +427,7 @@ function hostFixture(name, {config = [], lock = 'self'} = {}) {
     writeFileSync(home + '/state/.lock', ${lock === 'self' ? 'String(process.pid)' : JSON.stringify(lock)});
     const handlers = new Map();
     const stops = [];
-    process.env.FM_DSH_LAUNCH_RUNTIME = ${JSON.stringify(dir)};
+    process.env.DSH_FM_LAUNCH_RUNTIME = ${JSON.stringify(dir)};
     apply({on: (event, fn) => handlers.set(event, fn), effect: fn => stops.push(fn())}, ${JSON.stringify({root: dir, home, launch: dir})});
     const agent = {id: 'host', session: {header: {cwd: home}}, inject() {},
       followup: input => appendFileSync(home + '/state/followups', JSON.stringify(input.content[0].text) + '\\n')};

@@ -112,7 +112,7 @@ try {
   }});
   await renamedOwner.await();
   process.env.CLAUDE_JOB_DIR = join(fixture, 'claude-job');
-  process.env.FM_DSH_LAUNCH_RUNTIME = join(fixture, 'other-runtime');
+  process.env.DSH_FM_LAUNCH_RUNTIME = join(fixture, 'other-runtime');
   const renamedBefore = {...process.env};
   const renamed = renamedHost.plugin(bridge, {root: code, home, launch: join(fixture, 'launch-runtime')});
   let renamedRefused = false;
@@ -123,7 +123,7 @@ try {
     {renamedRefused: true, environment: renamedBefore, ownership: undefined},
     'a renamed Web profile without sessionId must refuse before changing the shared environment');
   delete process.env.CLAUDE_JOB_DIR;
-  delete process.env.FM_DSH_LAUNCH_RUNTIME;
+  delete process.env.DSH_FM_LAUNCH_RUNTIME;
   console.log('ok - actual SDK renamed Web profile without sessionId refuses and keeps the shared environment');
   // Actual host identity, not a missing config field, decides whether legacy
   // process-owned behavior is admissible in this shared Web context.
@@ -338,7 +338,7 @@ try {
   try {
     // A TUI launched from a Web conversation's shell inherits that conversation's identity.
     Object.assign(process.env, {FM_DSH_HARNESS: 'dsh', DSH_PROFILE: 'web', DSH_SESSION_ID: 'session-parent-web', DSH_SHELL: '1'});
-    process.env.FM_DSH_LAUNCH_RUNTIME = join(fixture, 'launch-runtime');
+    process.env.DSH_FM_LAUNCH_RUNTIME = join(fixture, 'launch-runtime');
     tui = tuiHost.plugin(bridge, {root: code, home: tuiHome, launch: join(fixture, 'launch-runtime')});
     await tui.await();
     await tuiHost.serial(scopeTarget(tuiAgent, tuiAgent), 'agent/created', {agent: tuiAgent, source: 'startup'});
@@ -352,6 +352,13 @@ try {
     const shell = spawnSync('bash', [join(code, 'bin/fm-dsh-primary.sh'), 'inspect', tuiHome], {encoding: 'utf8',
       env: {...process.env, DSH_PROFILE: 'dsh-tui', DSH_SESSION_ID: tuiAgent.id, DSH_SHELL: '1'}});
     assert.equal(shell.status, 0, `the TUI model's own shell must own its primary lock: ${shell.stderr}`);
+    const {scrubbedParentEnv} = await import(pathToFileURL(sdk.resolve('@deepseek-ai/dsh-subprocess')));
+    assert.equal(process.env.DSH_FM_LAUNCH_RUNTIME, join(fixture, 'launch-runtime'), 'the launch proof must stay in the owning process for a restart');
+    assert.equal('DSH_FM_LAUNCH_RUNTIME' in scrubbedParentEnv(), false, "DSH's own tool environment must not carry the launch proof");
+    await tui.dispose();
+    tui = tuiHost.plugin(bridge, {root: code, home: tuiHome, launch: join(fixture, 'launch-runtime')});
+    await tui.await();
+    assert.equal(process.env.DSH_FM_LAUNCH_RUNTIME, join(fixture, 'launch-runtime'), 'a second mount in the same process environment must still attach');
   } finally {
     await tui?.dispose();
     await tuiScope.dispose();
