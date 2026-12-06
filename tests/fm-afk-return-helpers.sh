@@ -31,7 +31,11 @@ install_runner() {  # <case-dir>
   # The phase owner behind the failed section, with every library it reaches.
   # Copied from the full tree minus the supervision-host engine, whose absence
   # this runner relies on, and never over a file copied or stubbed here.
-  cp -R -n "$ROOT/bin/." "$dir/bin/"
+  # Not `cp -n`: BSD cp exits 1 when it skips a file, which stops a set -e caller.
+  local src
+  for src in "$ROOT/bin"/*; do
+    [ -e "$dir/bin/${src##*/}" ] || cp -R "$src" "$dir/bin/"
+  done
   rm -f "$dir/bin/fm-supervision-engine-lib.sh"
   fm_test_tasks_toml "$dir/home/.tasks.toml"
   printf '## In flight\n\n## Queued\n\n## Done\n' > "$dir/home/data/backlog.md"
