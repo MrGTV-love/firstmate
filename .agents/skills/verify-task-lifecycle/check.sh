@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Model-check the task lifecycle model with TLC.
-# Usage: check.sh [config]   one config, relative to this folder (default
-#                            TaskLifecycle.cfg; see SKILL.md)
-#        check.sh --all      the target and every variants/*.cfg
+# Usage: check.sh [config]   one config, relative to this folder (default:
+#                            the two targets, TaskLifecycle.cfg and
+#                            TaskCustody.cfg; see SKILL.md)
+#        check.sh --all      both targets and every variants/*.cfg
 # One config: TLC checks every property in one run.  On a violation the run
 # is repeated once per PROPERTY line, because TLC names a violated invariant
 # but not a violated temporal property; each violated property is printed
@@ -123,14 +124,21 @@ check() {
   return "$status"
 }
 
+targets=(TaskLifecycle.cfg TaskCustody.cfg)
+
 if [ "${1:-}" != --all ]; then
+  [ "$#" -gt 0 ] || set -- "${targets[@]}"
   rc=0
-  check "${1:-TaskLifecycle.cfg}" || rc=$?
+  for cfg in "$@"; do
+    status=0
+    check "$cfg" || status=$?
+    [ "$rc" -ne 0 ] || rc=$status
+  done
   exit "$rc"
 fi
 
 failed=0
-for cfg in TaskLifecycle.cfg variants/*.cfg; do
+for cfg in "${targets[@]}" variants/*.cfg; do
   want=$(sed -n 's/^\\\* Violates: \(.*\)\.$/\1/p' "$cfg" | tr ' ' '\n' | { grep -vx none || true; } | sort | tr '\n' ' ')
   rc=0
   check "$cfg" >"$meta/report" || rc=$?
