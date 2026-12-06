@@ -83,6 +83,21 @@ EOF
     assert_contains "$out" "contract $contract: criterion ID C2 is duplicated" "a duplicate criterion ID was not refused for a $kind"
     assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract duplicates an ID was launched"
 
+    fm_test_contract "$contract"
+    awk '/^- \*\*C2\*\*/ { sub(/\*\*C2\*\* /, "") } { print }' "$contract" > "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "has no ID" "a tiered criterion without an ID was not refused for a $kind"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract has a criterion without an ID was launched"
+
+    fm_test_contract "$TMP_ROOT/outside-$id.md"
+    cp "$brief" "$brief.saved"
+    sed "s|^contract=.*|contract=$TMP_ROOT/outside-$id.md|" "$brief.saved" > "$brief"
+    spawn_contract
+    assert_contains "$out" "is outside the data directory" "a contract outside data/ was not refused for a $kind"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract is outside data/ was launched"
+    mv "$brief.saved" "$brief"
+
     awk '!/^contract=/' "$brief" > "$brief.new"
     mv "$brief.new" "$brief"
     fm_test_contract "$contract"

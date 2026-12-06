@@ -320,7 +320,7 @@ STUB
     done
 
     # Compare the public outputs of both real generation paths. The promoted
-    # payload ends at its Definition of done, as does an ordinary generated
+    # payload's Definition of done ends before its intent section, as does an ordinary generated
     # brief before its task Definition of Done sections, so identical suffixes prove both workers receive the same contract.
     rm "$home/data/$id/brief.md"
     FM_HOME="$home" "$BRIEF" "$id" fixture-project --mode "$mode" >/dev/null 2>&1 \
@@ -328,7 +328,7 @@ STUB
     brief_dod="$TMP_ROOT/promote-dod/brief-dod-$id"
     delivered_dod="$TMP_ROOT/promote-dod/delivered-dod-$id"
     awk '/^## Definition Of Done \(task\)$/ { emit=0 } /^# Definition of done$/ { emit=1 } emit' "$home/data/$id/brief.md" > "$brief_dod"
-    awk '/^# Definition of done$/ { emit=1 } emit' "$payload" > "$delivered_dod"
+    awk '/^# Current no-mistakes intent contract$/ { emit=0 } /^# Definition of done$/ { emit=1 } emit' "$payload" > "$delivered_dod"
     # The brief's DoD slice keeps the blank line that separates it from the next section.
     printf '%s\n' "$(cat "$brief_dod")" > "$brief_dod.trim"
     printf '%s\n' "$(cat "$delivered_dod")" > "$delivered_dod.trim"
@@ -995,8 +995,8 @@ test_spawn_accepts_crlf_and_refuses_nul_briefs
 
 test_fresh_spawn_requires_a_concrete_ask
 
-# A promoted no-mistakes ship hands its run the contract the scout's brief names,
-# through the same instructions a briefed ship receives.
+# A promoted no-mistakes ship hands its run the contract the scout's task record
+# pins, or the captain's words when the scout predates contracts.
 test_promoted_ship_passes_the_scout_contract_as_intent() {
   local rec home proj fakebin id=promote-plan instructions
   rec=$(make_home promote-plan)
@@ -1018,8 +1018,15 @@ EOF
     || fail 'promotion to no-mistakes failed'
   instructions="$home/data/$id/ship-instructions.md"
   assert_grep 'no-mistakes axi run --intent-file <contract>' "$instructions" 'promoted instructions do not pass the contract as intent'
+  assert_grep 'pins no acceptance contract' "$instructions" 'a scout with no pin was not given the legacy intent'
+  assert_grep 'only `--intent "<captain-intent>"`' "$instructions" 'a scout with no pin was told to start on a contract it does not have'
+
+  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\ncontract=%s@0\n' "$id" "$home/data/$id/pinned.md" > "$home/state/$id.meta"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode no-mistakes --yolo off >/dev/null 2>&1 \
+    || fail 'promotion of a pinned scout failed'
+  assert_grep "--intent-file $home/data/$id/pinned.md" "$instructions" 'promotion did not hand over the pinned contract'
   assert_no_grep '--verification-plan' "$instructions" 'promoted instructions still build a separate verification plan'
-  pass 'fm-promote: a promoted no-mistakes ship passes the contract its brief names as intent'
+  pass 'fm-promote: a promoted no-mistakes ship passes the pinned contract as intent, or the legacy intent without a pin'
 }
 
 test_promoted_ship_passes_the_scout_contract_as_intent
@@ -1660,7 +1667,7 @@ STUB
   FM_HOME="$home" "$BRIEF" "$id" proj --mode no-mistakes --forge gerrit >/dev/null 2>&1 \
     || fail "ordinary gerrit ship brief generation should succeed"
   awk '/^## Definition Of Done \(task\)$/ { emit=0 } /^# Definition of done$/ { emit=1 } emit' "$home/data/$id/brief.md" > "$TMP_ROOT/forge-promote/brief-dod"
-  awk '/^# Definition of done$/ { emit=1 } emit' "$payload" > "$TMP_ROOT/forge-promote/delivered-dod"
+  awk '/^# Current no-mistakes intent contract$/ { emit=0 } /^# Definition of done$/ { emit=1 } emit' "$payload" > "$TMP_ROOT/forge-promote/delivered-dod"
   printf '%s\n' "$(cat "$TMP_ROOT/forge-promote/brief-dod")" > "$TMP_ROOT/forge-promote/brief-dod.trim"
   printf '%s\n' "$(cat "$TMP_ROOT/forge-promote/delivered-dod")" > "$TMP_ROOT/forge-promote/delivered-dod.trim"
   cmp -s "$TMP_ROOT/forge-promote/brief-dod.trim" "$TMP_ROOT/forge-promote/delivered-dod.trim" \

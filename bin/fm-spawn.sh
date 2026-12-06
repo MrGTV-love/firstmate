@@ -38,7 +38,7 @@
 #   do not run this concrete-ask check; bin/fm-dod-lib.sh owns the helper.
 #   A fresh ship or scout spawn also refuses a brief whose
 #   `## Definition Of Done (task)` names no consumable acceptance contract on its
-#   `contract=<absolute path>` line: the contract must give every criterion an ID
+#   `contract=<absolute path>` line under the data directory: the contract must give every criterion an ID
 #   and a tier, repeat no ID, and record a Contract Review Exit that is not
 #   pending. One refusal lists every leftover Task body and input problem in a
 #   single pass, then prints the repair. An accepted fresh spawn pins the
@@ -5212,7 +5212,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   if [ "$RELAUNCH" -eq 0 ]; then
     dispatch_scope=all
     [ "$KIND" != ship ] || dispatch_scope=ship
-    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" "$dispatch_scope"); then
+    if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" "$dispatch_scope" "$DATA"); then
       print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
       if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -Eq "$task_placeholders"; then
         "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true

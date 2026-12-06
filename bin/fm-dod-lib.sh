@@ -95,7 +95,7 @@
 # adopted acceptance contract, the file the brief's `contract=` line names,
 # passed as `--intent-file` (fm_nm_preflight_block, fm_nm_driving_block, and the
 # launch-time fm_brief_intent_overlay naming the exact path bin/fm-spawn.sh
-# pinned, or, for a relaunched task that predates contracts, the captain's words
+# pinned, or, for a relaunched or promoted task that predates contracts, the captain's words
 # as `--intent` with no plan). Neither `## Firstmate spec` nor the worker's own
 # tradeoffs reach it; a changed ask needs an amended contract.
 # Author the `## Captain's intent` subsection body as the actual words, without
@@ -170,6 +170,12 @@ When this task works on Firstmate itself, the repository root `AGENTS.md` (also 
 Project instructions still govern the work wherever they do not conflict with this worker identity, including `CONTRIBUTING.md` and `firstmate-coding-guidelines` for Firstmate changes.
 EOF
   printf "If the \`firstmate-coding-guidelines\` skill name does not resolve in this session, read \`%s/.agents/skills/firstmate-coding-guidelines/SKILL.md\` instead.\n" "$root"
+  cat <<'EOF'
+When assigned an independent review, grade the reviewed work against its own adopted record, never against your assignment's contract, which covers only your review deliverable.
+Before you read, run, or judge the work, open the file your brief's `Reviewed task record:` line names, and the acceptance contract that record's `contract=` line names (an older record holds its criteria itself or in the file its `DoD file:` line names); grade against those criteria and that record's stated intent and exclusions. For a task promoted from a scout, its `# Current ship Firstmate spec` governs where they conflict.
+When the line reads `Reviewed task record: none`, the work has no task record and your own contract carries the criteria.
+If the record or its criteria cannot be opened, or your assignment names neither a record nor `none`, your whole report is that gap and what firstmate must supply.
+EOF
 }
 
 # Launch-only scope override; the original instructions remain recovery context
@@ -432,14 +438,19 @@ fm_contract_problems() {  # <contract>
   out=$(awk -v path="$contract" '
     function finish_card(   id) {
       if (card == "") return
-      id = card
-      sub(/^-[ \t]+\*\*/, "", id)
-      sub(/\*\*.*$/, "", id)
-      cards++
-      if (card !~ /[ \t]\*\((mandatory|supporting)([;,][ \t]*[^)]+)?\)\*[ \t]*$/)
-        printf "contract %s: criterion %s has no tier; end its header with *(mandatory)* or *(supporting)*\n", path, id
-      if (seen[id]++ == 1)
-        printf "contract %s: criterion ID %s is duplicated; give each criterion its own ID\n", path, id
+      if (card ~ /^-[ \t]+\*\*[A-Za-z][A-Za-z0-9_-]*\*\*([ \t]|$)/) {
+        id = card
+        sub(/^-[ \t]+\*\*/, "", id)
+        sub(/\*\*.*$/, "", id)
+        cards++
+        if (!tiered(card))
+          printf "contract %s: criterion %s has no tier; end its header with *(mandatory)* or *(supporting)*\n", path, id
+        if (seen[id]++ == 1)
+          printf "contract %s: criterion ID %s is duplicated; give each criterion its own ID\n", path, id
+      } else if (tiered(card)) {
+        cards++
+        printf "contract %s: criterion \"%s\" has no ID; write its header as `- **<ID>** <outcome> *(mandatory)*`\n", path, card
+      }
       card = ""
     }
     function tiered(text) {
@@ -480,7 +491,7 @@ fm_contract_problems() {  # <contract>
         }
         finish_card()
       }
-      if ($0 ~ /^-[ \t]+\*\*[A-Za-z][A-Za-z0-9_-]*\*\*([ \t]|$)/) {
+      if ($0 ~ /^[-*+][ \t]/) {
         card = $0
         sub(/[ \t]+$/, "", card)
       }
@@ -552,12 +563,14 @@ fm_brief_contract() {  # <brief>
 # and the task contract: a missing, conflicting or relative contract= line
 # (fm_brief_contract) or a contract missing one of the three facts
 # (fm_contract_problems). Every contract problem line starts with `contract`.
+# A third argument names the home's data directory and refuses a contract that
+# resolves outside it, the only place bin/fm-pr-auto-review.py reads one.
 # The optional second argument `task-only` stops after the two Task bodies,
 # which is the scope a relaunch and scout promotion re-check: the contract was
 # accepted at the fresh spawn. `ship` adds the PR size budget check
 # (fm_brief_pr_size_budget).
-fm_brief_dispatch_problems() {  # <brief> [task-only|ship]
-  local brief=$1 scope=${2:-all} intent spec contract more problems=1
+fm_brief_dispatch_problems() {  # <brief> [task-only|ship] [data-dir]
+  local brief=$1 scope=${2:-all} data=${3:-} intent spec contract more problems=1
   [ -f "$brief" ] || return 1
   if more=$(fm_brief_file_problem "$brief"); then
     printf '%s\n' "$more"
@@ -585,6 +598,10 @@ $(fm_brief_task_heading_body "$brief" "## Firstmate spec")")
     problems=0
   fi
   if contract=$(fm_brief_contract "$brief"); then
+    if [ -n "$data" ] && ! python3 -c 'import os, sys; data, path = map(os.path.realpath, sys.argv[1:]); sys.exit(not path.startswith(os.path.join(data, "")))' "$data" "$contract"; then
+      printf 'contract %s is outside the data directory %s, where PR review cannot read it; keep it under that directory\n' "$contract" "$data"
+      problems=0
+    fi
     if more=$(fm_contract_problems "$contract"); then
       printf '%s\n' "$more"
       problems=0
@@ -655,20 +672,21 @@ $(fm_brief_heading_body "$1" "# Task")" \
     | awk '/^[ \t]*Reviewed task record:/ { sub(/^[ \t]*Reviewed task record:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit }'
 }
 
-# The launch-time intent section a no-mistakes ship receives: the exact
-# contract path bin/fm-spawn.sh accepted and pinned, passed as --intent-file,
-# then the preflight rendered against the base branch the spawn resolved.
-# An empty contract is a relaunch of a task dispatched before contracts: its
-# brief still tells the worker to build a verification plan whose builder is
-# gone, so the section keeps the captain's words as --intent and retires the
-# plan, leaving that brief's own preflight and start commands otherwise intact.
-fm_brief_intent_overlay() {  # <contract> <brief> [base-branch]
+# The intent section a no-mistakes ship receives at launch or promotion: the
+# exact contract path bin/fm-spawn.sh accepted and pinned, passed as
+# --intent-file. The launch overlay adds the preflight rendered against the base
+# branch the spawn resolved; promotion's delivery contract already carries it.
+# An empty contract is a task dispatched before contracts, relaunched or
+# promoted: the section keeps the captain's words as --intent and retires the
+# verification plan and contract file, leaving the preflight and start commands
+# otherwise intact.
+fm_brief_intent_section() {  # <contract>
   printf '\n# Current no-mistakes intent contract\n'
   if [ -z "$1" ]; then
     # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
     printf '%s\n' \
-      'This task was dispatched before acceptance contracts, so its task record pins no acceptance contract; this section supersedes every earlier brief instruction to build a verification plan or pass one to no-mistakes.' \
-      'The verification-plan builder those instructions name was removed: skip the plan build step, never pass `--verification-plan`, and drop it from every new-run command while keeping the rest of each command as written.' \
+      'This task was dispatched before acceptance contracts, so its task record pins no acceptance contract; this section supersedes every earlier brief instruction to build a verification plan, pass one to no-mistakes, or pass a contract file as its intent.' \
+      'The verification-plan builder those instructions name was removed: skip the plan build step, never pass `--verification-plan`, and drop it and any contract-file input from every new-run command while keeping the rest of each command as written.' \
       'Start every new no-mistakes run with only `--intent "<captain-intent>"`: the body of this brief'"'"'s `## Captain'"'"'s intent` subsection, or for a legacy brief only its words on lines marked `[captain] `, plus any later words the captain actually said, made self-sufficient as this brief already requires; omit it when reattaching to an existing run.' \
       'If this brief has neither, stop and report that to firstmate instead of starting a run.' ''
     return 0
@@ -677,7 +695,11 @@ fm_brief_intent_overlay() {  # <contract> <brief> [base-branch]
   # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
   printf 'Start every new no-mistakes run with `--intent-file %s`: that file is this task'"'"'s adopted acceptance contract, pinned by sha256 in the task record when this task was dispatched.\n' "$1"
   printf 'Pass no other intent or plan input, and never edit the contract; if it no longer matches what the captain asked, stop and report that to firstmate.\n\n'
-  fm_nm_preflight_block "$2" "${3:-}"
+}
+
+fm_brief_intent_overlay() {  # <contract> <brief> [base-branch]
+  fm_brief_intent_section "$1"
+  [ -z "$1" ] || fm_nm_preflight_block "$2" "${3:-}"
 }
 
 # Succeed when text has a line other than blank lines and ATX headings, so a

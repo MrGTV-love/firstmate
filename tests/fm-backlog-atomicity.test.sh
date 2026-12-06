@@ -81,7 +81,7 @@ path = "data/backlog.md"
 EOF
   for id in "$@"; do
     mkdir -p "$home/data/$id"
-    fm_test_brief "$home/data/$id/brief.md" "$case_dir/contracts/$id.md" <<EOF
+    fm_test_brief "$home/data/$id/brief.md" <<EOF
 # Task
 ## Captain's intent
 Exercise backlog dispatch for $id.
@@ -111,6 +111,16 @@ SH
 }
 
 home_of() { printf '%s/home\n' "$1"; }
+# Move the home's data directory, keeping each brief's contract= line inside it.
+move_data() {  # <case-dir> <new-data>
+  local old brief
+  old="$(home_of "$1")/data"
+  mv "$old" "$2"
+  for brief in "$2"/*/brief.md; do
+    [ -f "$brief" ] || continue
+    sed "s|^contract=$old/|contract=$2/|" "$brief" > "$brief.new" && mv "$brief.new" "$brief"
+  done
+}
 backlog_of() { printf '%s/home/data/backlog.md\n' "$1"; }
 
 add_item() {  # <case-dir> <id> [kind]
@@ -1119,7 +1129,7 @@ test_immediate_child_absolute_data_dispatches_and_completes() {
   case_dir=$(make_home immediate-child-data "$id")
   pin_markdown_backend "$case_dir"
   data="$case_dir/fm-records"
-  mv "$(home_of "$case_dir")/data" "$data"
+  move_data "$case_dir" "$data"
   data_resolved=$(cd "$data" && pwd -P)
   backlog="$data/backlog.md"
   tasks-axi add "$id" "item for $id" --kind ship --file "$backlog" >/dev/null
@@ -1145,7 +1155,7 @@ test_bare_relative_data_dispatches_and_completes() {
   case_dir=$(make_home bare-relative-data "$id")
   pin_markdown_backend "$case_dir"
   data="$case_dir/records"
-  mv "$(home_of "$case_dir")/data" "$data"
+  move_data "$case_dir" "$data"
   backlog="$data/backlog.md"
   tasks-axi add "$id" "item for $id" --kind ship --file "$backlog" >/dev/null
 
@@ -1837,7 +1847,7 @@ test_control_character_data_path_is_refused_before_cleanup() {
   id=atomic-control-data-refusal-b7
   case_dir=$(make_home control-data-refusal "$id")
   data="$case_dir/crew"$'\t'"data"
-  mv "$(home_of "$case_dir")/data" "$data"
+  move_data "$case_dir" "$data"
   backlog="$data/backlog.md"
   tasks-axi add "$id" "item for $id" --kind ship --file "$backlog" >/dev/null
 
@@ -3330,7 +3340,7 @@ test_manual_backend_home_dispatches_and_completes_without_touching_the_backlog()
   printf '%s\n' manual > "$(home_of "$case_dir")/config/backlog-backend"
   pin_markdown_backend "$case_dir"
   data="$case_dir/manual-data"
-  mv "$(home_of "$case_dir")/data" "$data"
+  move_data "$case_dir" "$data"
   data_resolved=$(cd "$data" && pwd -P)
   make_tasks_axi_incompatible "$case_dir"
   # Deliberately no backlog item: on a manual home the operator owns the file,

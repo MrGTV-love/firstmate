@@ -683,12 +683,15 @@ def brief_dod(brief):
     present: the `## Definition Of Done (task)` heading exists outside a fence. span: that section's body.
     pointer: the task contract its unfenced in-section `contract=<absolute path>` line names, if any.
     Returns a string instead when no Definition Of Done can be named: the contract line problem
-    fm_brief_contract reports (conflicting or relative lines), or the reader's own failure. The caller
+    fm_brief_contract reports (conflicting or relative lines), a retired `DoD file:` line with no
+    contract line, or the reader's own failure. The caller
     reports it as a missing source.
     """
     script = ('. "$1/fm-dod-lib.sh" || exit 3; fm_brief_heading_present "$2" "$FM_TASK_DOD_SECTION_TITLE" || exit 4; '
               'rc=0; contract=$(fm_brief_contract "$2") || rc=$?; '
               'case $rc in 0) ;; 1) contract= ;; *) printf "%s" "$contract"; exit 5 ;; esac; '
+              'if [ -z "$contract" ] && fm_brief_heading_parse "$2" "$FM_TASK_DOD_SECTION_TITLE" unfenced-body | grep -q "^DoD file:"; then '
+              'printf "retired DoD file: line; name the adopted contract on a contract= line"; exit 5; fi; '
               'printf "%s\\0" "$contract"; '
               'fm_brief_heading_body "$2" "$FM_TASK_DOD_SECTION_TITLE"')
     done = run(["bash", "-c", script, "fm-pr-auto-review", str(BIN), str(brief)])
@@ -816,8 +819,11 @@ def contract_text_with_brief(home, task):
             present, span, pointer = section
             dod = present and not pointer and bool(span.strip())
             target = Path(os.path.realpath(pointer)) if pointer else None
-            if target is not None and data_root in target.parents:
-                sources.insert(0, (f"contract {target.name}", target))
+            if target is not None:
+                if data_root in target.parents:
+                    sources.insert(0, (f"contract {target.name}", target))
+                else:
+                    absent.append(f"contract {target.name} is outside data/")
     else:
         absent.append("brief.md")
     for name, path in sources:
@@ -893,7 +899,7 @@ def contract_text(home, task):
     absent names each required source that is missing or empty: the brief, at least one Definition Of
     Done and the contract the brief names. A Definition Of Done is the brief's own section, or the task
     contract its unfenced in-section `contract=<absolute path>` line names (which then replaces the
-    section, as bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read.
+    section, as bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read and is named in absent.
     An existing DoD source that cannot be read, or that is brief.md itself (by path or hard link),
     is also named in absent. Steering messages are optional.
     """

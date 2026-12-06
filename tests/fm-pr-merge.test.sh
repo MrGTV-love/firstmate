@@ -3232,7 +3232,7 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
 
 test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does() {
   local case_dir scenario contract
-  for scenario in inline fenced-pointer pointer outside-pointer dod-file-only; do
+  for scenario in inline fenced-pointer pointer outside-pointer retired-dod-file dod-file-only; do
     case_dir=$(auto_case "dod-$scenario")
     mkdir -p "$case_dir/home/data/dod"
     printf 'Outside the data directory.\n' > "$case_dir/outside-dod.md"
@@ -3247,23 +3247,32 @@ test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does() {
       outside-pointer)
         printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
         auto_write_brief "$case_dir" "contract=$case_dir/outside-dod.md" ;;
+      retired-dod-file)
+        printf 'Legacy criteria.\n' > "$case_dir/home/data/legacy-dod.md"
+        auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/legacy-dod.md" ;;
       dod-file-only)
         printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
         auto_write_brief "$case_dir" ;;
     esac
     auto_step "$case_dir"; auto_wait "$case_dir"
+    case $scenario in
+      outside-pointer|retired-dod-file)
+        expect_code 0 "$(auto_calls "$case_dir")" "dod-$scenario: no read may be requested"
+        case $(auto_state "$case_dir") in "held: review pack not built: "*) ;;
+          *) fail "dod-$scenario: the head must be held, got: $(auto_state "$case_dir")" ;; esac
+        continue ;;
+    esac
     expect_code 1 "$(auto_calls "$case_dir")" "dod-$scenario: exactly one read is requested"
     case $(auto_state "$case_dir") in "held: "*) fail "dod-$scenario: the head must not be held, got: $(auto_state "$case_dir")" ;; esac
     contract=$(cat "$case_dir"/state/.pr-auto-review/task-x1.d/*/contract.md)
     case $scenario in
       inline|fenced-pointer) printf '%s' "$contract" | grep -qF 'G1 fixture item' || fail "dod-$scenario: the inline Definition Of Done is not in the contract" ;;
       pointer) printf '%s' "$contract" | grep -qF 'Pointed criteria fixture' || fail "dod-$scenario: the named contract is not in the review pack" ;;
-      outside-pointer|dod-file-only) printf '%s' "$contract" | grep -qF 'Exact contract fixture' || fail "dod-$scenario: data/dod/<task>.md is not in the contract" ;;
+      dod-file-only) printf '%s' "$contract" | grep -qF 'Exact contract fixture' || fail "dod-$scenario: data/dod/<task>.md is not in the contract" ;;
     esac
-    ! printf '%s' "$contract" | grep -qF 'Outside the data directory' || fail "dod-$scenario: a contract pointer outside data/ must not be read"
     auto_dump "$case_dir" "DoD presence: $scenario"
   done
-  pass "a Definition Of Done is the brief's own section, the file its unfenced in-section pointer names under data/, or data/dod/<task>.md; a fenced or outside pointer names nothing"
+  pass "a Definition Of Done is the brief's own section, the file its unfenced in-section pointer names under data/, or data/dod/<task>.md; a fenced pointer names nothing, and an outside pointer or a retired DoD file line holds the head"
 }
 
 test_auto_review_judges_each_check_before_spending_a_read() {

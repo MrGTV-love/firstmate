@@ -12,8 +12,9 @@
 # mode-specific Definition of done, so a promoted worker receives exactly the same
 # delivery contract as a briefed one, including the no-mistakes mode's ask-user
 # escalation rule, --yes ban and contract intent instructions. The contract a
-# promoted no-mistakes run receives is the one the scout's brief names and its
-# fresh spawn pinned; promotion writes no new contract.
+# promoted no-mistakes run receives is the one the scout's fresh spawn pinned in
+# the task record; a scout with no pin starts runs on the captain's words
+# instead. Promotion writes no new contract.
 # The instructions also carry `# Task` with
 # `## Captain's intent` preserved from the scout brief and promotion's ship-time
 # instructions under `## Firstmate spec`; the scout-time spec remains context but
@@ -348,6 +349,7 @@ fi
 # promoted no-mistakes worker that never received the ask-user escalation rule or
 # the --yes ban is the delivery hole this file used to leave open.
 INSTRUCTIONS="$DATA/$ID/ship-instructions.md"
+CONTRACT_PIN=$(sed -n 's/^contract=//p' "$META" | tail -n 1)
 PROMOTION_ASK_USER_BLOCK=
 if [ "$MODE" = no-mistakes ]; then
   PROMOTION_ASK_USER_BLOCK=$(fm_ask_user_escalation_block "$DATA" "$ID")
@@ -389,6 +391,7 @@ EOF
   fi
   printf '\n'
   fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$SCOUT_BRIEF"
+  [ "$MODE" != no-mistakes ] || fm_brief_intent_section "${CONTRACT_PIN%@*}"
 }
 mkdir -p "$DATA/$ID"
 [ ! -d "$INSTRUCTIONS" ] || { echo "error: ship instructions path is a directory: $INSTRUCTIONS" >&2; exit 1; }

@@ -900,7 +900,8 @@ test_worker_role_names_skill_and_fallback_file() {
     "worker role did not name the skill file as the fallback"
   assert_no_grep "Skill tool cannot resolve" "$role_file" \
     "worker role claims the Skill tool never resolves the skill"
-  pass "worker role names the skill and its fallback skill file"
+  assert_grep "Reviewed task record: none" "$role_file" "worker role lost the review record routing"
+  pass "worker role names the skill, its fallback skill file and the review record routing"
 }
 
 # This fork never had a forge=external implementation in bin/fm-dod-lib.sh.
