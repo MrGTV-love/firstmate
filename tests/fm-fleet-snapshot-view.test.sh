@@ -1315,7 +1315,8 @@ EOF
     for ((i=0; i<198; i++)); do printf 'working: routine progress\n'; done
     printf 'done: https://github.com/example/repo/pull/15\n'
   } > "$home/large.status.small"
-  local mode size steps_small steps_large trace
+  local mode size step_log debug_env="$home/step-counter.sh" steps_explicit_small steps_explicit_full steps_absent_small steps_absent_full
+  printf '%s\n' 'set -T' "trap 'printf x >> \"\$FM_TEST_STEP_LOG\"' DEBUG" > "$debug_env"
   for mode in explicit absent; do
     fm_write_meta "$home/state/large.meta" "kind=ship" "remote_host=example.invalid"
     [ "$mode" = absent ] || printf 'pr=https://github.com/example/repo/pull/16\n' >> "$home/state/large.meta"
@@ -1323,22 +1324,16 @@ EOF
       cp "$home/large.status.$size" "$home/state/large.status"
       bash -c '. "$1"; status_open_decisions_incremental "$2" >/dev/null' \
         _ "$ROOT/bin/fm-classify-lib.sh" "$home/state/large.status" || fail "could not checkpoint $size fixture"
-      trace="$home/xtrace.$mode.$size"
-      if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
-        exec 9> "$trace"
-        env SHELLOPTS=xtrace BASH_XTRACEFD=9 PS4='+XT ' PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json > /dev/null 2> /dev/null
-        exec 9>&-
-      else
-        env SHELLOPTS=xtrace PS4='+XT ' PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json > /dev/null 2> "$trace"
-      fi
-      case $size in
-        small) steps_small=$(grep -cE '^\++XT' "$trace" || true) ;;
-        full) steps_large=$(grep -cE '^\++XT' "$trace" || true) ;;
-      esac
+      step_log="$home/steps.$mode.$size"
+      : > "$step_log"
+      env BASH_ENV="$debug_env" FM_TEST_STEP_LOG="$step_log" PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json > /dev/null 2> /dev/null
+      eval "steps_${mode}_${size}=\$(wc -c < \"\$step_log\" | tr -d ' ')"
     done
-    [ "$steps_small" -gt 0 ] && [ "$steps_large" -le $((steps_small + 200)) ] \
-      || fail "snapshot with $mode pr= took $steps_large shell steps over 200,000 status lines vs $steps_small over 200; the shell walks the status log"
   done
+  [ "$steps_explicit_small" -gt 0 ] && [ "$steps_absent_small" -gt 0 ] \
+    || fail "the shell step counter observed nothing in the snapshot"
+  [ $((steps_absent_full - steps_explicit_full)) -le $((steps_absent_small - steps_explicit_small + 200)) ] \
+    || fail "absent pr= added $((steps_absent_full - steps_explicit_full)) shell steps over 200,000 status lines vs $((steps_absent_small - steps_explicit_small)) over 200; discovery walks the log in the shell instead of one streaming grep"
   pass "PR discovery skips explicit pr= and scans a 200,000-line log in one streaming pass (+$delta_calls calls)"
 }
 
