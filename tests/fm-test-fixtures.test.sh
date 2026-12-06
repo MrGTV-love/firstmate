@@ -26,6 +26,9 @@ test_git_config_isolation() (
   git init -q "$dir/caller"
   git -C "$dir/caller" config commit.gpgsign false
   cd "$dir/caller" || exit 1
+  # fm-test-run.sh feature-detects its optional siblings (fm-duration-lib.sh,
+  # fm-cpu-pass.*, fm-timeout-lib.sh), so the runner trees in this file name
+  # exactly the ones each case needs instead of using fm_test_copy_bin_closure.
   cp "$ROOT/bin/fm-test-run.sh" "$ROOT/bin/fm-timeout-lib.sh" "$dir/runner/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$dir/runner/tests/"
   fakebin=$(fm_fakebin "$dir/standalone")
@@ -208,6 +211,112 @@ test_touch_epoch_preserves_repeated_dst_hour() {
   done
   pass "fm_touch_epoch preserves both epochs in the repeated DST hour"
 }
+
+test_copy_bin_closure() (
+  local dir="$TMP_ROOT/bin-closure" src dest out rc name
+  src="$dir/src"
+  mkdir -p "$src"
+  cat > "$src/fm-entry.sh" <<'SH'
+#!/usr/bin/env bash
+DIR=${BASH_SOURCE[0]%/*}
+# . "$DIR/fm-ghost.sh" is a comment and loads nothing
+. "$DIR/fm-a.sh"
+[ "${1:-}" = run ] && "$DIR/fm-exec.sh"
+printf '%s\n' "$A_SAYS $B_SAYS $C_SAYS $(python3 "$HELPER")"
+SH
+  cat > "$src/fm-a.sh" <<'SH'
+_A_DIR=${BASH_SOURCE[0]%/*}
+HELPER=$(cd "$_A_DIR" && pwd)/fm-helper.py
+. "${_A_DIR:-/}/fm-b.sh"
+A_SAYS=a
+SH
+  cat > "$src/fm-b.sh" <<'SH'
+lib="${BASH_SOURCE[0]%/*}/fm-c.sh"
+[ ! -f "${BASH_SOURCE[0]%/*}/fm-d.sh" ] || . "${BASH_SOURCE[0]%/*}/fm-d.sh"
+# shellcheck source=bin/fm-c.sh
+. "$lib"
+B_SAYS=b
+SH
+  printf 'C_SAYS=c\n' > "$src/fm-c.sh"
+  printf 'D_SAYS=d\n' > "$src/fm-d.sh"
+  printf 'print("py")\n' > "$src/fm-helper.py"
+  printf '#!/usr/bin/env bash\necho exec\n' > "$src/fm-exec.sh"
+  printf 'echo unused\n' > "$src/fm-unused.sh"
+  chmod +x "$src/fm-entry.sh" "$src/fm-exec.sh"
+
+  dest="$dir/closure/bin"
+  fm_test_copy_bin_closure --from "$src" "$dest" fm-entry.sh || fail "the closure copy refused a complete tree"
+  out=$(cd "$dest" && LC_ALL=C && printf '%s ' *)
+  assert_equals "fm-a.sh fm-b.sh fm-c.sh fm-d.sh fm-entry.sh fm-helper.py " "$out" \
+    "the closure holds the entry, its transitive sources, and its Python helper, and nothing it only executes"
+  out=$("$dest/fm-entry.sh") || fail "the copied entry did not run from its closure"
+  assert_equals "a b c py" "$out" "the copied entry runs from its closure alone"
+  [ -x "$dest/fm-entry.sh" ] || fail "the closure copy dropped the entry's executable bit"
+  (IFS=: && fm_test_copy_bin_closure --from "$src" "$dir/ifs/bin" fm-entry.sh) || fail "the closure copy failed under a caller IFS of ':'"
+  assert_equals "fm-a.sh fm-b.sh fm-c.sh fm-d.sh fm-entry.sh fm-helper.py " "$(cd "$dir/ifs/bin" && LC_ALL=C && printf '%s ' *)" \
+    "the closure is the same whatever IFS the caller has set"
+
+  mkdir -p "$dir/stubbed/bin"
+  cat > "$dir/stubbed/bin/fm-b.sh" <<'SH'
+. "${BASH_SOURCE[0]%/*}/fm-d.sh"
+B_SAYS=stub
+SH
+  fm_test_copy_bin_closure --from "$src" "$dir/stubbed/bin" fm-entry.sh || fail "the closure copy refused a fixture stub"
+  out=$(cd "$dir/stubbed/bin" && LC_ALL=C && printf '%s ' *)
+  assert_equals "fm-a.sh fm-b.sh fm-d.sh fm-entry.sh fm-helper.py " "$out" \
+    "a stub already in the destination is kept and only what it loads is followed"
+  out=$("$dir/stubbed/bin/fm-entry.sh") || fail "the copied entry did not run with the fixture stub"
+  assert_equals "a stub  py" "$out" "the copied entry runs against the fixture stub"
+
+  for name in one two pre lit sub nest; do
+    printf ':\n' > "$src/fm-$name.sh"
+  done
+  printf 'print("root")\n' > "$src/fm-rootpy.py"
+  cat > "$src/fm-lines.sh" <<SH
+. "\$DIR/fm-one.sh"; . '\$DIR/fm-two.sh'
+VAR="a b" . "\$DIR/fm-pre.sh"
+source /fixture/bin/fm-lit.sh && "\$DIR/fm-exec.sh" acquire
+( . "\$(cd "\$(dirname "\$0")" && pwd)/fm-nest.sh" ); found=\$(. "\$DIR/fm-sub.sh")
+python3 "\$ROOT/bin/fm-rootpy.py"
+true # . "\$DIR/fm-ghost.sh" or \$DIR/fm-ghost.py
+SH
+  fm_test_copy_bin_closure --from "$src" "$dir/lines/bin" fm-lines.sh || fail "the closure copy followed something not sourced"
+  out=$(cd "$dir/lines/bin" && LC_ALL=C && printf '%s ' *)
+  assert_equals "fm-lines.sh fm-lit.sh fm-nest.sh fm-one.sh fm-pre.sh fm-rootpy.py fm-sub.sh fm-two.sh " "$out" \
+    "every source argument and repository-rooted Python helper is followed, and neither a later command nor a trailing comment is"
+
+  cat >> "$src/fm-c.sh" <<'SH'
+. "${BASH_SOURCE[0]%/*}/fm-missing.sh"
+SH
+  rc=0
+  out=$(fm_test_copy_bin_closure --from "$src" "$dir/missing/bin" fm-entry.sh 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a missing sourced sibling copied successfully"
+  assert_contains "$out" "fm-c.sh needs fm-missing.sh, which does not exist" "the refusal names the file and its missing sibling"
+  rc=0
+  out=$(fm_test_copy_bin_closure --from "$src" "$dir/absent/bin" fm-nope.sh 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a missing named file copied successfully"
+  assert_contains "$out" "the fixture needs fm-nope.sh" "the refusal names the missing entry"
+
+  cat > "$src/fm-x.sh" <<'SH'
+. "${BASH_SOURCE[0]%/*}/fm-y.sh"
+X=x
+SH
+  cat > "$src/fm-y.sh" <<'SH'
+[ -n "${X:-}" ] || . "${BASH_SOURCE[0]%/*}/fm-x.sh"
+SH
+  # A work bound, not a clock: each file in the cycle is scanned once, so a
+  # third scan means the copy would requeue forever; it fails instead of hanging.
+  eval "_closure_scan_$(declare -f fm_test_bin_refs)"
+  fm_test_bin_refs() {
+    printf '.\n' >> "$dir/cycle.scans"
+    [ "$(wc -l < "$dir/cycle.scans")" -le 2 ] || { printf 'scanned a cycle file twice\n' >&2; return 1; }
+    _closure_scan_fm_test_bin_refs "$@"
+  }
+  fm_test_copy_bin_closure --from "$src" "$dir/cycle/bin" fm-x.sh || fail "a source cycle did not copy with each file scanned once"
+  out=$(cd "$dir/cycle/bin" && LC_ALL=C && printf '%s ' *)
+  assert_equals "fm-x.sh fm-y.sh " "$out" "a source cycle copies each file once"
+  pass "fm_test_copy_bin_closure copies transitive sources and helpers, keeps a fixture stub, refuses a missing sibling, and ends on a cycle"
+)
 
 test_no_mistakes_version_constant() {
   local fakebin out
@@ -700,6 +809,7 @@ test_spawn_tree_follows_untracked_content || fail "Spawn tree cache key"
 test_git_config_isolation || fail "Git fixture config isolation"
 test_inherited_git_location_isolation || fail "Git fixture location isolation"
 test_agent_standin_survives_a_multicall_sleep || fail "agent stand-in multicall case"
+test_copy_bin_closure || fail "bin closure copy"
 test_touch_epoch_preserves_repeated_dst_hour
 test_no_mistakes_version_constant
 test_no_mistakes_init_doctor_markers

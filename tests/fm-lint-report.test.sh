@@ -270,6 +270,9 @@ test_sidecar_result_exit_reflects_final_status() {
   telemetry="$tmp/lint.tsv"
   roots_log="$tmp/lint.roots.tsv"
   mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests" "$tmp/repo/.github/workflows"
+  # fm-lint.sh feature-detects its optional siblings (fm-timeout-lib.sh,
+  # fm-duration-lib.sh), so the lint trees in this file name exactly the ones
+  # each case needs instead of using fm_test_copy_bin_closure.
   cp "$LINT" "$tmp/repo/bin/fm-lint.sh"
   cp "$ROOT/bin/fm-lint-cache.pl" "$tmp/repo/bin/"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$tmp/repo/bin/fm-timeout-lib.sh"
