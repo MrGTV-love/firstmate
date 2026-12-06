@@ -1305,6 +1305,30 @@ EOF
   printf '%s' "$out" | jq -e '.tasks[] | select(.id == "large") | .pr.url == "https://github.com/example/repo/pull/15" and .pr.source == "status_event"' >/dev/null || fail "long status log lost newest PR"
   [ "$disc_grep_large" -eq 1 ] && [ "$delta_calls" -le 4 ] && [ "$disc_read_large" -eq $((base_read_large + 1)) ] \
     || fail "PR discovery over 200,000-line status log did not stay constant-pass (grep on large.status=$disc_grep_large, reads of large.status=$disc_read_large vs $base_read_large with explicit pr=, added calls=$delta_calls)"
+  cp "$home/state/large.status" "$home/large.status.full"
+  {
+    printf 'done: https://github.com/example/repo/pull/14\n'
+    for ((i=0; i<198; i++)); do printf 'working: routine progress\n'; done
+    printf 'done: https://github.com/example/repo/pull/15\n'
+  } > "$home/large.status.small"
+  local mode size steps_small steps_large trace
+  for mode in explicit absent; do
+    fm_write_meta "$home/state/large.meta" "kind=ship" "remote_host=example.invalid"
+    [ "$mode" = absent ] || printf 'pr=https://github.com/example/repo/pull/16\n' >> "$home/state/large.meta"
+    for size in small full; do
+      cp "$home/large.status.$size" "$home/state/large.status"
+      bash -c '. "$1"; status_open_decisions_incremental "$2" >/dev/null' \
+        _ "$ROOT/bin/fm-classify-lib.sh" "$home/state/large.status" || fail "could not checkpoint $size fixture"
+      trace="$home/xtrace.$mode.$size"
+      env SHELLOPTS=xtrace PS4='+XT ' PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json > /dev/null 2> "$trace"
+      case $size in
+        small) steps_small=$(grep -cE '^\++XT' "$trace" || true) ;;
+        full) steps_large=$(grep -cE '^\++XT' "$trace" || true) ;;
+      esac
+    done
+    [ "$steps_small" -gt 0 ] && [ "$steps_large" -le $((steps_small + 200)) ] \
+      || fail "snapshot with $mode pr= took $steps_large shell steps over 200,000 status lines vs $steps_small over 200; the shell walks the status log"
+  done
   pass "PR discovery skips explicit pr= and scans a 200,000-line log in one streaming pass (+$delta_calls calls)"
 }
 

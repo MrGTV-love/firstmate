@@ -277,22 +277,14 @@ if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) in ('fm-cpu-pass.py', 'fm
             raise AssertionError('unexpected database ' + str(database))
         return connect(pathlib.Path(os.environ['CASE_DB']).resolve().as_uri() + separator + query, *args, **kwargs)
     sqlite3.connect = isolated
-    stamp_path = os.environ.get('FM_TEST_FINALIZED_STAMP')
-    if stamp_path:
-        real_fsync = os.fsync
-        def fsync(descriptor):
-            real_fsync(descriptor)
-            stamp = time.monotonic()
-            if not os.path.exists(stamp_path):
-                for line in open(os.environ['FM_DURATION_FILE']).read().splitlines():
-                    try:
-                        row = json.loads(line)
-                    except ValueError:
-                        continue
-                    if row.get('key') == 'no-mistakes.run' and 'event' not in row:
-                        open(stamp_path, 'w').write(repr(stamp))
-                        break
-        os.fsync = fsync
+    clock_path = os.environ.get('FM_TEST_MONOTONIC_FILE')
+    if clock_path and os.path.basename(sys.argv[1]) == 'fm-duration.py':
+        real_monotonic = time.monotonic
+        def monotonic():
+            if sys._getframe(1).f_globals.get('__name__') == '__main__':
+                return float(open(clock_path).read())
+            return real_monotonic()
+        time.monotonic = monotonic
     sys.executable = __file__
     sys.argv = sys.argv[1:]
     runpy.run_path(sys.argv[0], run_name='__main__')
