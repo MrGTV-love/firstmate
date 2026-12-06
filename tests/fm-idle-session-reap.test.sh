@@ -1037,34 +1037,6 @@ test_silent_teardown_is_stopped_after_its_stall_interval() {
   pass "a teardown that goes silent is stopped, reported, and remembered"
 }
 
-# The same sweep on a slow host. The stand-in teardown works for twelve seconds,
-# six times the stall interval, saying something every second; the cap this used
-# to run under is accelerated so it would have fired long before the end (the
-# `sleep 600` that the bash fallback of the old cap waited on becomes two seconds).
-# A teardown that is slow but working must complete and retire its task.
-test_slow_working_teardown_is_not_cut() {
-  local home out fakebin
-  home=$(make_home slow-working)
-  fakebin=$(fm_fakebin "$home")
-  cat > "$fakebin/sleep" <<'SH'
-#!/usr/bin/env bash
-if [ "${1:-}" = 600 ]; then
-  exec /bin/sleep 2
-fi
-exec /bin/sleep "$@"
-SH
-  chmod +x "$fakebin/sleep"
-  : > "$STUB_LOG"
-  printf 'slow\n' > "$STUB_MODE_FILE"
-  mk_task "$home" scout-busy scout idle "done [at=$OLD]: report written"
-  scout_report "$home" scout-busy
-  out=$(PATH="$fakebin:$PATH" FM_TIMEOUT_MECHANISM_OVERRIDE=bash FM_IDLE_REAP_TEARDOWN_STALL_SECS=2 run_reap "$home" reap) \
-    || fail "reap failed: $out"
-  expect_class "$out" scout-busy reaped "a slow, working teardown completes"
-  assert_absent "$home/state/.idle-reap/scout-busy.refused" "a working teardown is not remembered as refused"
-  assert_absent "$home/state/scout-busy.meta" "the completed teardown retired the task"
-  pass "a teardown that is slow but working is never cut and retires its task"
-}
 test_selection_matrix
 test_paused_reasons_survive_busy_and_steering_gates
 test_reap_asks_teardown_without_force
@@ -1108,7 +1080,6 @@ test_timeout_with_a_pending_return_is_retried_by_the_next_sweep() {
   pass "a stopped teardown with a pending pool return leaves the task selectable by the next sweep"
 }
 test_silent_teardown_is_stopped_after_its_stall_interval
-test_slow_working_teardown_is_not_cut
 test_timeout_with_a_pending_return_is_retried_by_the_next_sweep
 test_return_pending_task_is_selected_unless_busy
 test_single_flight_lock

@@ -606,6 +606,7 @@ tests/fm-brief.test.sh
 tests/fm-captain-hold-archive.test.sh
 tests/fm-captain-hold-cleanup.test.sh
 tests/fm-captain-hold-keyed-answers.test.sh
+tests/fm-captain-hold-keyed-deck-shapes.test.sh
 tests/fm-captain-hold-lifecycle.test.sh
 tests/fm-captain-hold-reconcile.test.sh
 tests/fm-captain-hold-sweep.test.sh

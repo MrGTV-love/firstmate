@@ -5,6 +5,7 @@ fm-guard-readiness-merge.test.sh
 fm-guard-readiness-review.test.sh
 fm-guard-readiness.test.sh
 fm-idle-session-reap.test.sh
+fm-idle-session-reap-slow.test.sh
 fm-open-loops-batch.test.sh
 fm-open-loops-calibrated.test.sh
 fm-open-loops-delivery.test.sh
