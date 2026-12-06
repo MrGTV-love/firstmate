@@ -17,9 +17,12 @@ closure-diff.patch when the pack has one, review-rubric.md (docs/review-rubric.m
 the tracked skills/assess-done-and-grade staged at .claude/skills/assess-done-and-grade with its sibling
 .claude/skills/define-done-and-grading/OPERATIONAL-BOUNDARIES.md, so the skill's relative link resolves.
 report-format.md is the exact report shape the lane accepts, listing the Definition Of Done ids from the
-pack's dod-items.txt. The harness starts there in a new session with an allow-listed environment (no GIT_*
-variable and no credential the harness does not read from its own login), a fixed tool list with no
-subagent, web or other-model tool, and never with --add-dir:
+pack's dod-items.txt. Every staged file is written read-only from the bytes read once from the pack and the
+tracked checkout, the skill's directories are read-only, and the runner keeps each file's sha256; only the
+scratch root stays writable, for review.md. The harness starts there in a new session with an allow-listed
+environment (no GIT_* variable, no proxy setting that carries user:password@, and no credential the harness
+does not read from its own login), a fixed tool list with no subagent, web or other-model tool, and never
+with --add-dir:
   claude: launched through fm_claude_launcher_select (config/claude-launcher) in print mode with
           --setting-sources project,local, so no user-level skill, setting, rule or CLAUDE.md loads, and a
           --session-id this runner chooses, so its session record is <claude config>/projects/*/<id>.jsonl.
@@ -28,14 +31,18 @@ subagent, web or other-model tool, and never with --add-dir:
           --skills assess-done-and-grade; omp finds the staged copy through its .claude/skills discovery.
 The run is bounded by FM_REVIEW_RUNNER_TIMEOUT seconds (default 3600); a run past it is killed and exits 124.
 
-Skill receipt, checked before anything else once the harness exits: the reader must have loaded
-assess-done-and-grade through the harness's skill mechanism (claude's Skill tool, omp's read of
-skill://assess-done-and-grade), and the session record must show every such load resolved to the staged copy.
-A load of any other copy, such as a user-level one, is no receipt. Without a receipt the runner keeps no
-report and exits 3, so the lane burns the model and nothing is recorded, a FAIL included.
+Skill receipt, checked before anything else once the harness exits: every staged file must still hash to the
+bytes the runner wrote, the reader must have loaded assess-done-and-grade through the harness's skill
+mechanism (claude's Skill tool, omp's read of skill://assess-done-and-grade), and the session record must show
+every such load resolved to the staged copy. A changed or removed staged file, or a load of any other copy
+such as a user-level one, is no receipt. The hashes are taken once the harness exits, so a file changed and
+restored mid-read is not seen; the read-only modes make that a deliberate act. Without a receipt the runner
+keeps no report and exits 3, so the lane burns the model and nothing is recorded, a FAIL included.
 With a receipt, the runner prints `served-model: <model>` on stdout only when every main-chain assistant
-entry of the session record names one model, ignoring the harness's own `<synthetic>` entries, copies the
-reader's review.md to <review-dir>/review.md, and exits with the harness's status. Whenever a session record
+entry of the session record names one model, ignoring the harness's own `<synthetic>` entries whatever
+provider they carry; an entry with no model, or a record line that is not a JSON object (a cut-off write
+included), leaves the model unknown and prints nothing. It copies the reader's review.md to
+<review-dir>/review.md and exits with the harness's status. Whenever a session record
 exists it is kept as <review-dir>/session-record.jsonl, so the receipt can be checked again. The harness's own output
 goes to stderr, never stdout, so it cannot print a served-model line.
 """
@@ -62,6 +69,8 @@ TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Bash", "Skill")
 KEEP_ENV = ("HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ",
             "XDG_CONFIG_HOME", "TEAMCLAUDE_CONFIG", "CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
             "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
+# A proxy URL can carry user:password@; the TeamClaude launcher sets its own proxy over these, omp uses them as given.
+PROXY_ENV = ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")
 TIMEOUT = int(os.environ.get("FM_REVIEW_RUNNER_TIMEOUT", "3600") or 3600)
 
 
@@ -93,19 +102,39 @@ def reader_entry(lane, home, model):
 
 
 def read_jsonl(path):
-    entries = []
+    """(entries, complete): every JSON object line of the record, complete False when any line is not one."""
+    entries, complete = [], True
     try:
         with open(path, encoding="utf-8") as handle:
             for line in handle:
+                if not line.strip():
+                    continue
                 try:
                     entry = json.loads(line)
                 except ValueError:
-                    continue
+                    entry = None
                 if isinstance(entry, dict):
                     entries.append(entry)
+                else:
+                    complete = False
     except (OSError, UnicodeError):
+        return None, False
+    return entries, complete
+
+
+def served_name(model, provider=None):
+    """The model's name, None when the entry names no usable model, or "" for the harness's own <synthetic> entry."""
+    if model == "<synthetic>":
+        return ""
+    if not isinstance(model, str) or not model.strip() or not (provider is None or isinstance(provider, str) and provider.strip()):
         return None
-    return entries
+    return f"{provider}/{model}" if provider else model
+
+
+def served_models(names):
+    """The set of real model names, or None when any entry's model is unknown."""
+    names = list(names)
+    return None if None in names else {name for name in names if name}
 
 
 def same_path(a, b):
@@ -162,8 +191,8 @@ class Claude:
 
     @staticmethod
     def served(entries):
-        return {str((e.get("message") or {}).get("model")) for e in entries
-                if e.get("type") == "assistant" and not e.get("isSidechain")}
+        return served_models(served_name((e.get("message") or {}).get("model")) for e in entries
+                             if e.get("type") == "assistant" and not e.get("isSidechain"))
 
 
 class Omp:
@@ -210,8 +239,8 @@ class Omp:
 
     @staticmethod
     def served(entries):
-        return {f"{m['provider']}/{m.get('model')}" if m.get("provider") else str(m.get("model"))
-                for m in (e.get("message") or {} for e in entries) if m.get("role") == "assistant"}
+        return served_models(served_name(m.get("model"), m.get("provider"))
+                             for m in (e.get("message") or {} for e in entries) if m.get("role") == "assistant")
 
 
 HARNESSES = {"claude": Claude, "omp": Omp}
@@ -228,7 +257,9 @@ def scratch_root():
 
 
 def clean_env():
-    return {**{k: os.environ[k] for k in KEEP_ENV if os.environ.get(k)}, "TERM": "dumb"}
+    """KEEP_ENV's set values, less a proxy setting with userinfo: an authenticated proxy URL holds a credential."""
+    return {**{k: v for k in KEEP_ENV if (v := os.environ.get(k)) and not (k in PROXY_ENV and "@" in v)},
+            "TERM": "dumb"}
 
 
 def report_format(head, items):
@@ -277,26 +308,58 @@ def prompt(harness, url, head, digest, closure):
 
 
 def stage(review_dir, diff, head, scratch):
+    """(closure, staged): write every input and the tracked skill read-only; staged maps each file to its sha256."""
     for name in ("contract.md", diff, "ci-evidence.md"):
         if not (review_dir / name).is_file():
             raise Refused(f"the review pack has no {name}")
-    for target, source in [*SKILL_FILES.items(), ("review-rubric.md", RUBRIC)]:
+    for source in [*SKILL_FILES.values(), RUBRIC]:
         if not source.is_file():
             raise Refused(f"the tracked {source.relative_to(REPO)} is missing; no review runs without it")
-        (scratch / target).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, scratch / target)
-    shutil.copyfile(review_dir / "contract.md", scratch / "contract.md")
-    shutil.copyfile(review_dir / diff, scratch / "pr.diff")
-    shutil.copyfile(review_dir / "ci-evidence.md", scratch / "ci-evidence.md")
     closure = (review_dir / "closure-diff.patch").is_file()
-    if closure:
-        shutil.copyfile(review_dir / "closure-diff.patch", scratch / "closure-diff.patch")
+    sources = {**SKILL_FILES, "review-rubric.md": RUBRIC, "contract.md": review_dir / "contract.md",
+               "pr.diff": review_dir / diff, "ci-evidence.md": review_dir / "ci-evidence.md",
+               **({"closure-diff.patch": review_dir / "closure-diff.patch"} if closure else {})}
+    files = {target: source.read_bytes() for target, source in sources.items()}
     try:
         items = (review_dir / "dod-items.txt").read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError):
         items = []
-    (scratch / "report-format.md").write_text(report_format(head, items), encoding="utf-8")
-    return closure
+    files["report-format.md"] = report_format(head, items).encode("utf-8")
+    staged = {}
+    for target, data in files.items():
+        path = scratch / target
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        path.chmod(0o444)
+        staged[target] = hashlib.sha256(data).hexdigest()
+    # The skill's directories are read-only too; the scratch root stays writable for review.md.
+    for target in staged:
+        for directory in (scratch / target).relative_to(scratch).parents:
+            if str(directory) != ".":
+                (scratch / directory).chmod(0o555)
+    return closure, staged
+
+
+def changed(scratch, staged):
+    """Every staged file whose bytes are no longer the ones the runner wrote, a removed one included."""
+    found = []
+    for target, digest in staged.items():
+        try:
+            now = hashlib.sha256((scratch / target).read_bytes()).hexdigest()
+        except OSError:
+            now = None
+        if now != digest:
+            found.append(target)
+    return found
+
+
+def remove(run_dir):
+    """Delete the run directory, restoring write access to the read-only directories it holds first."""
+    for root, dirs, _ in os.walk(run_dir):
+        for name in dirs:
+            if not os.path.islink(os.path.join(root, name)):
+                os.chmod(os.path.join(root, name), 0o700)
+    shutil.rmtree(run_dir, ignore_errors=True)
 
 
 def launch(argv, env, cwd):
@@ -330,16 +393,20 @@ def review(argv):
     try:
         scratch = run_dir / "review"
         scratch.mkdir(mode=0o700)
-        closure = stage(review_dir, diff, head, scratch)
+        closure, staged = stage(review_dir, diff, head, scratch)
         harness = HARNESSES[harness_name](home, run_dir)
-        digest = hashlib.sha256((scratch / "contract.md").read_bytes()).hexdigest()
-        command, env = harness.command(scratch, model, str(entry.get("effort") or ""), prompt(harness, url, head, digest, closure))
+        command, env = harness.command(scratch, model, str(entry.get("effort") or ""),
+                                       prompt(harness, url, head, staged["contract.md"], closure))
         rc, output = launch(command, env, scratch)
         sys.stderr.write(output[-3000:])
         record = harness.record()
-        entries = read_jsonl(record) if record else None
+        entries, complete = read_jsonl(record) if record else (None, False)
         if entries is not None:
             shutil.copyfile(record, review_dir / "session-record.jsonl")
+        altered = changed(scratch, staged)
+        if altered:
+            print(f"fm-review-runner: no skill receipt: the read changed staged {', '.join(altered)}", file=sys.stderr)
+            return 3
         if entries is None:
             print(f"fm-review-runner: no skill receipt: no session record for the read by {model}", file=sys.stderr)
             return 3
@@ -353,14 +420,14 @@ def review(argv):
             print(f"fm-review-runner: no skill receipt: {why} ({record})", file=sys.stderr)
             return 3
         print(f"fm-review-runner: skill receipt: {record}, kept as {review_dir / 'session-record.jsonl'}", file=sys.stderr)
-        served = harness.served(entries) - {"<synthetic>"}
-        if len(served) == 1:
+        served = harness.served(entries) if complete else None
+        if served is not None and len(served) == 1:
             print(f"served-model: {served.pop()}")
         if (scratch / "review.md").is_file():
             shutil.copyfile(scratch / "review.md", review_dir / "review.md")
         return rc
     finally:
-        shutil.rmtree(run_dir, ignore_errors=True)
+        remove(run_dir)
 
 
 def main(argv):

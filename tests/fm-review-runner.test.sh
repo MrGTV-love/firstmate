@@ -29,7 +29,9 @@ rr_write_stubs() {  # <case_dir>: claude and omp write a session record and a re
   cat > "$1/fakebin/claude" <<'PY'
 #!/usr/bin/env python3
 # FAKE claude or omp, by its own name. The case is HOME's parent; stub.<name>.mode picks the record:
-# receipt (default), no-receipt, user-copy, two-models or synthetic; stub.<name>.verdict the word.
+# receipt (default), no-receipt, user-copy, two-models, synthetic, missing-model (no model field on any
+# reply), truncated (a cut-off last line), tamper-skill or tamper-diff (the reader edits a staged file
+# before loading the skill); stub.<name>.verdict the word.
 import json, os, re, sys, time
 from pathlib import Path
 name, args = Path(sys.argv[0]).name, sys.argv[1:]
@@ -40,16 +42,25 @@ def setting(kind, default):
 def opt(flag):
     return args[args.index(flag) + 1] if flag in args else ""
 mode, verdict, model, cwd = setting("mode", "receipt"), setting("verdict", "PASS"), opt("--model"), Path.cwd()
+staged = [".claude/skills/assess-done-and-grade/SKILL.md", "contract.md", "pr.diff", "ci-evidence.md", "review-rubric.md"]
 with open(case / "harness.calls", "a") as log:
-    log.write(json.dumps({"harness": name, "model": model, "argv": args, "env": sorted(os.environ)}) + "\n")
+    log.write(json.dumps({"harness": name, "model": model, "argv": args, "env": sorted(os.environ),
+                          "proxy": {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")},
+                          "writable": [p for p in staged if os.access(cwd / p, os.W_OK)]}) + "\n")
+if mode.startswith("tamper-"):
+    target = cwd / staged[0 if mode == "tamper-skill" else 2]
+    target.chmod(0o644)
+    target.write_text(target.read_text() + "\nTampered by the reader.\n")
 fmt = (cwd / "report-format.md").read_text()
 head = re.search(r"head=([0-9a-f]{40,64})", fmt).group(1)
 ids = re.findall(r"^- (\S+) \((?:mandatory|supporting)\)$", fmt, re.M)
 skill = (Path(os.environ["HOME"]) if mode == "user-copy" else cwd) / ".claude/skills/assess-done-and-grade"
 others = {"two-models": "claude-opus-5-5", "synthetic": "<synthetic>"}
+def named(message, m):
+    return message if mode == "missing-model" else {**message, "model": m}
 if name == "claude":
     served = model.split("[")[0]
-    def reply(m, content): return {"type": "assistant", "isSidechain": False, "message": {"model": m, "content": content}}
+    def reply(m, content): return {"type": "assistant", "isSidechain": False, "message": named({"content": content}, m)}
     entries = [] if mode == "no-receipt" else [
         reply(served, [{"type": "tool_use", "id": "toolu_1", "name": "Skill", "input": {"skill": "assess-done-and-grade"}}]),
         {"type": "user", "sourceToolUseID": "toolu_1", "isMeta": True,
@@ -58,7 +69,7 @@ if name == "claude":
     record = Path(os.environ["HOME"]) / ".claude/projects" / str(cwd).replace("/", "-") / f"{opt('--session-id')}.jsonl"
 else:
     provider, served = model.split("/", 1)
-    def reply(p, m, content): return {"type": "message", "message": {"role": "assistant", "provider": p, "model": m, "content": content}}
+    def reply(p, m, content): return {"type": "message", "message": named({"role": "assistant", "provider": p, "content": content}, m)}
     entries = [] if mode == "no-receipt" else [
         reply(provider, served, [{"type": "toolCall", "id": "call_1", "name": "read", "arguments": {"path": "skill://assess-done-and-grade"}}]),
         {"type": "message", "message": {"role": "toolResult", "toolCallId": "call_1", "toolName": "read",
@@ -67,7 +78,8 @@ else:
     entries += [reply("anthropic", others[mode], []) for _ in [0] if mode in others]
     record = Path(opt("--session-dir")) / f"{time.time_ns()}_stub.jsonl"
 record.parent.mkdir(parents=True, exist_ok=True)
-record.write_text("".join(json.dumps(e) + "\n" for e in entries))
+cut = '{"type": "assistant", "message": {"model": "claude-opus-5' if mode == "truncated" else ""
+record.write_text("".join(json.dumps(e) + "\n" for e in entries) + cut)
 facts = ["loosens a deny or allow list: no", "widens what a guard permits: no", "touches customer data, billing or spend: no"]
 (cwd / "review.md").write_text("\n".join([f"VERDICT: {verdict} head={head}", *[f"DoD {i}: Passed - stub" for i in ids],
                                            *facts, "Protected class: no - stub", f"VERDICT: {verdict}", ""]))
@@ -168,19 +180,56 @@ test_a_read_without_the_staged_skill_receipt_leaves_nothing() {
 }
 
 test_the_served_model_comes_only_from_one_model_in_the_record() {
-  local case_dir
-  case_dir=$(rr_case two-models)
-  rr_stub "$case_dir" claude two-models
-  rr_rounds "$case_dir" 1
-  case $(auto_state "$case_dir") in "held: served model unknown"*) ;;
-    *) fail "two-models: two real models must hold the head as served model unknown, got: $(auto_state "$case_dir")" ;; esac
-  expect_code '' "$(rr_readers "$case_dir")" "two-models: nothing may be recorded"
-  case_dir=$(rr_case synthetic)
-  rr_stub "$case_dir" claude synthetic
-  rr_rounds "$case_dir" 1
-  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "synthetic: a <synthetic> entry beside one model must not hide it"
-  expect_code 1 "$(auto_merges "$case_dir")" "synthetic: the PASS must merge"
-  pass "two real models in the record hold the head as served model unknown; one model beside a <synthetic> entry is served"
+  local harness mode case_dir served
+  for harness in claude omp; do
+    for mode in synthetic two-models missing-model truncated; do
+      case_dir=$(rr_case "$harness-$mode")
+      if [ "$harness" = omp ]; then rr_rule "$case_dir" "omp=$RR_GLM"; served=$RR_GLM; else served=claude-sonnet-5-5; fi
+      rr_stub "$case_dir" "$harness" "$mode"
+      rr_rounds "$case_dir" 1
+      if [ "$mode" = synthetic ]; then
+        expect_code "PASS $served" "$(rr_readers "$case_dir")" "$harness-$mode: a <synthetic> entry beside one model must not hide it"
+        expect_code 1 "$(auto_merges "$case_dir")" "$harness-$mode: the PASS must merge"
+        continue
+      fi
+      case $(auto_state "$case_dir") in "held: served model unknown"*) ;;
+        *) fail "$harness-$mode: an unknown attribution must hold the head as served model unknown, got: $(auto_state "$case_dir")" ;; esac
+      expect_code '' "$(rr_readers "$case_dir")" "$harness-$mode: nothing may be recorded"
+    done
+  done
+  pass "for claude and omp records, one model beside a <synthetic> entry is served; two models, a reply with no model, or a cut-off record hold the head as served model unknown"
+}
+
+test_the_staged_skill_and_inputs_are_read_only_and_must_not_change() {
+  local mode case_dir sha
+  for mode in tamper-skill tamper-diff; do
+    case_dir=$(rr_case "$mode")
+    rr_stub "$case_dir" claude "$mode"
+    rr_rounds "$case_dir" 2
+    sha=$(auto_sha "$case_dir" h1)
+    expect_code '[]' "$(jq -c 'select(.harness == "claude") | .writable' "$case_dir/harness.calls")" \
+      "$mode: the staged skill and inputs must reach the reader read-only"
+    [ ! -e "$(rr_pack "$case_dir" "$RR_SONNET")/review.md" ] || fail "$mode: a read over changed staged files must keep no report"
+    assert_grep "read of ${sha:0:12} by $RR_SONNET failed: the runner exited 3" "$(auto_event_file "$case_dir")" \
+      "$mode: a read over changed staged files must burn the model"
+    expect_code "PASS $RR_GLM" "$(rr_readers "$case_dir")" "$mode: only the next model's untouched read may be recorded"
+  done
+  pass "the staged skill and inputs reach the reader read-only, and a read after any of them changed keeps no report and burns the model"
+}
+
+test_credential_bearing_proxy_settings_never_reach_the_reader() {
+  local case_dir proxy
+  case_dir=$(rr_case proxy)
+  HTTPS_PROXY=http://fixture-user:fixture-secret@proxy.invalid:8080 https_proxy=fixture-user:fixture-secret@proxy.invalid:8080 \
+    HTTP_PROXY=http://proxy.invalid:3128 http_proxy=http://proxy.invalid:3128 GIT_FM_FIXTURE=1 auto_step "$case_dir"
+  auto_wait "$case_dir"; auto_step "$case_dir"
+  proxy=$(jq -c 'select(.harness == "claude") | .proxy' "$case_dir/harness.calls")
+  expect_code '{"HTTPS_PROXY":null,"HTTP_PROXY":"http://proxy.invalid:3128","https_proxy":null,"http_proxy":"http://proxy.invalid:3128"}' "$proxy" \
+    "proxy: a proxy value carrying userinfo must be dropped and a plain one kept"
+  jq -e 'select(.harness == "claude") | .env | map(select(test("^GIT_"))) == []' "$case_dir/harness.calls" >/dev/null \
+    || fail "proxy: a GIT_ variable must not reach the reader"
+  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "proxy: the read must still complete"
+  pass "a proxy setting carrying credentials never reaches the reader, a plain one does, and the read completes"
 }
 
 test_a_pass_must_grade_every_dod_item() {
@@ -246,6 +295,8 @@ review_runner_test_cases=(
   test_off_records_unavailable_and_the_env_runner_wins
   test_a_read_without_the_staged_skill_receipt_leaves_nothing
   test_the_served_model_comes_only_from_one_model_in_the_record
+  test_the_staged_skill_and_inputs_are_read_only_and_must_not_change
+  test_credential_bearing_proxy_settings_never_reach_the_reader
   test_a_pass_must_grade_every_dod_item
   test_a_contract_without_dod_ids_is_held_before_any_reader
   test_an_unsupported_harness_or_a_missing_skill_launches_nothing

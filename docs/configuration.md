@@ -3118,7 +3118,8 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 
 - `bin/fm-review-runner.py` reads with `claude` or `omp`, the harness the model's entry in the reader rule names; any other harness, or a checkout missing the tracked `skills/assess-done-and-grade`, exits before launch, and the lane asks its next model.
 - The reader runs in a fresh scratch directory outside the home directory with the review pack, `docs/review-rubric.md`, the report format and the tracked `assess-done-and-grade` skill staged in it, and must assess with that skill.
-- The runner keeps a report only when the harness's own session record shows the skill loaded from that staged copy; otherwise it exits 3, the lane burns the model, and nothing is recorded, a FAIL included.
+- The runner keeps a report only when every staged file, read-only to the reader, still holds the bytes the runner wrote and the harness's own session record shows the skill loaded from that staged copy; otherwise it exits 3, the lane burns the model, and nothing is recorded, a FAIL included.
+- A proxy setting whose value carries `user:password@` never reaches the reader; a plain one does.
 - `FM_REVIEW_RUNNER_TIMEOUT` (seconds, default 3600) bounds one read; a read past it is killed.
 - The runner's header owns its launch flags, environment, skill receipt and served-model rule.
 
