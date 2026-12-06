@@ -867,89 +867,23 @@ SH
   pass "a failing clone-root lookup skips the candidate and writes nothing"
 }
 
-# --- branch-ref folder restore after the prune's last-ref delete (C4) --------
-
-test_prune_restores_the_branch_ref_folder_after_the_last_ref() {
-  local home clone out
+# A branch whose upstream the forge deleted is not thereby landed: a pull request closed
+# unmerged leaves it [gone] too, so the sync keeps it and the commit only it holds.
+test_a_gone_branch_with_an_unmerged_commit_is_kept() {
+  local home clone out tip
   home=$(new_home)
-  clone=$(build_gone_clone "$home" pruneA fm/gone1)
-  [ -f "$clone/.git/logs/refs/heads/fm/gone1" ] || fail "fixture: the reflog of fm/gone1 is missing"
-  out=$(run_sync "$home" pruneA)
-  assert_contains "$out" "pruneA: pruned fm/gone1" "the prune line changed or the branch was not pruned"
-  [ ! -e "$clone/.git/refs/heads/fm/gone1" ] || fail "the gone branch was not deleted"
-  [ -d "$clone/.git/refs/heads/fm" ] || fail "refs/heads/fm was not restored after the last loose ref was deleted"
-  [ -d "$clone/.git/logs/refs/heads/fm" ] || fail "logs/refs/heads/fm was not restored"
-  pass "the prune restores refs/heads/fm and logs/refs/heads/fm after deleting the last loose fm ref"
-}
-
-test_prune_changes_nothing_when_other_refs_remain() {
-  local home clone out
-  home=$(new_home)
-  clone=$(build_gone_clone "$home" pruneB fm/gone1 fm/keep1)
-  out=$(run_sync "$home" pruneB)
-  assert_contains "$out" "pruneB: pruned fm/gone1" "the prune line changed"
-  assert_equals "keep1" "$(ls "$clone/.git/refs/heads/fm")" "refs/heads/fm holds something other than the surviving ref"
-  assert_equals "keep1" "$(ls "$clone/.git/logs/refs/heads/fm")" "logs/refs/heads/fm holds something other than the surviving reflog"
-  pass "a prune that leaves another loose fm ref changes nothing beside the delete"
-}
-
-test_prune_restores_the_folder_when_the_deleted_ref_was_only_packed() {
-  local home clone out
-  home=$(new_home)
-  clone=$(build_gone_clone "$home" pruneC fm/gone1)
-  git -C "$clone" pack-refs --all --prune
-  [ ! -d "$clone/.git/refs/heads/fm" ] || fail "fixture: the folder survived the explicit pack"
-  out=$(run_sync "$home" pruneC)
-  assert_contains "$out" "pruneC: pruned fm/gone1" "the packed-only branch was not pruned"
-  [ -d "$clone/.git/refs/heads/fm" ] || fail "refs/heads/fm was not restored after a packed-only delete"
-  pass "a packed-only branch's prune leaves refs/heads/fm in place"
-}
-
-test_prune_restores_only_the_registered_prefix() {
-  local home clone out
-  home=$(new_home)
-  mkdir -p "$home/data"
-  printf -- '- pruneD [no-mistakes branch=fix/] - prefix fixture\n' > "$home/data/projects.md"
-  clone=$(build_gone_clone "$home" pruneD fix/gone1)
-  out=$(run_sync "$home" pruneD)
-  assert_contains "$out" "pruneD: pruned fix/gone1" "the prune line changed"
-  [ -d "$clone/.git/refs/heads/fix" ] || fail "the registered prefix folder fix was not restored"
-  [ -d "$clone/.git/logs/refs/heads/fix" ] || fail "the registered prefix reflog folder was not restored"
-  [ ! -e "$clone/.git/refs/heads/fm" ] || fail "a folder for the default prefix fm was made although the project registers fix/"
-  pass "the restore follows the registered prefix (fix/) and never the hard-coded fm"
-}
-
-test_prune_restores_the_deleted_branch_folder_under_another_prefix() {
-  local home clone out
-  home=$(new_home)
-  mkdir -p "$home/data"
-  printf -- '- pruneF [no-mistakes branch=fix/] - prefix fixture\n' > "$home/data/projects.md"
-  clone=$(build_gone_clone "$home" pruneF fm/gone1)
-  out=$(run_sync "$home" pruneF)
-  assert_contains "$out" "pruneF: pruned fm/gone1" "the prune line changed"
-  [ -d "$clone/.git/refs/heads/fm" ] || fail "the deleted fm/gone1 branch's folder fm was not restored in a project that registers fix/"
-  [ -d "$clone/.git/logs/refs/heads/fm" ] || fail "the deleted fm/gone1 branch's reflog folder fm was not restored"
-  [ -d "$clone/.git/refs/heads/fix" ] || fail "the registered prefix folder fix was not restored"
-  pass "the prune restores the deleted branch's own folder (fm) beside the registered prefix folder (fix)"
-}
-
-test_prune_never_follows_a_link_at_the_folder_path() {
-  local home clone out outside
-  home=$(new_home)
-  mkdir -p "$home/data"
-  printf -- '- pruneE [no-mistakes branch=team/fm/] - link fixture\n' > "$home/data/projects.md"
-  clone=$(build_gone_clone "$home" pruneE team/fm/gone1)
-  outside="$home/outside-target"
-  mkdir -p "$outside"
-  mv "$clone/.git/refs/heads/team" "$outside/team-real"
-  ln -s "$outside/team-real" "$clone/.git/refs/heads/team"
-  out=$(run_sync "$home" pruneE)
-  [ ! -e "$outside/team-real/fm" ] || fail "the restore followed the link and made fm inside its target"
-  assert_equals "team-real" "$(ls "$outside")" "the restore created something next to the link target"
-  [ -L "$clone/.git/refs/heads/team" ] || fail "the link at refs/heads/team was replaced"
-  assert_contains "$out" "pruneE: pruned team/fm/gone1" "the delete's own pruned line changed"
-  assert_not_contains "$out" "error" "the link case changed the sync's own output"
-  pass "a link at the folder path is never followed or replaced by the restore"
+  clone=$(build_pair "$home" gone)
+  git -C "$clone" checkout -q -b fm/closed
+  commit_file "$clone" closed.txt never-merged 'unmerged work'
+  tip=$(head_sha "$clone")
+  git -C "$clone" push -q -u origin fm/closed
+  git -C "$clone" checkout -q main
+  git -C "$home/work-gone" push -q origin --delete fm/closed
+  out=$(run_sync "$home" gone)
+  assert_not_contains "$out" "pruned" "the sync reported deleting a branch"
+  assert_equals "$tip" "$(git -C "$clone" rev-parse --verify --quiet refs/heads/fm/closed)" "the gone branch no longer holds its unmerged commit"
+  assert_equals "[gone]" "$(git -C "$clone" for-each-ref --format='%(upstream:track)' refs/heads/fm/closed)" "fixture: fm/closed is not gone after the sync's fetch"
+  pass "a gone branch with an unmerged commit and no worktree is kept with its commit"
 }
 
 test_detached_clean_ancestor_recovers
@@ -990,9 +924,4 @@ test_home_repository_gets_the_key_in_the_whole_fleet_form_only
 test_unwritable_config_warns_and_the_sync_continues
 test_the_whole_fleet_form_writes_every_key_before_the_first_fetch
 test_a_failing_git_root_lookup_skips_and_writes_nothing
-test_prune_restores_the_branch_ref_folder_after_the_last_ref
-test_prune_changes_nothing_when_other_refs_remain
-test_prune_restores_the_folder_when_the_deleted_ref_was_only_packed
-test_prune_restores_only_the_registered_prefix
-test_prune_restores_the_deleted_branch_folder_under_another_prefix
-test_prune_never_follows_a_link_at_the_folder_path
+test_a_gone_branch_with_an_unmerged_commit_is_kept
