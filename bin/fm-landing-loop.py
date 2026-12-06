@@ -36,18 +36,23 @@ merge gate or weakening any guard:
          fm-landing-update-<task> -- no-mistakes rerun` detached in the task worktree, only when
          `no-mistakes axi status` shows no run active there. Never passes --yes.
        - mode=direct-PR: verifies the worktree exists and merge-tree proves the exact base tip + head
-         conflict-free, re-reads the live base tip immediately before calling GitHub's server-side
+         conflict-free, then calls GitHub's server-side
          `PUT /repos/{owner}/{repo}/pulls/{number}/update-branch` bound to `expected_head_sha=<head>`
-         (matching bin/fm-pr-merge.sh's pre-call base-tip check residual), and polls until the forge
-         PR head advances before releasing the serial slot (failing into backoff + wake if it does not).
-     A scan reads every candidate before admitting one, so the hold and the head's checks are asked
-     again at the update boundary, judged as qualify() judges them (boundary_block()). direct-PR asks
-     under the task's control lock and keeps it through the update-branch call, as bin/fm-pr-merge.sh
-     keeps it from its hold check through the forge merge, so a hold raised by bin/fm-captain-hold.sh
-     cannot slip between them. no-mistakes asks in its guard after the admission wait, just before
-     `no-mistakes rerun`, without the lock, because a lock held through the rerun would stall a hold
-     for the whole launch. A PR that stopped qualifying is withdrawn: no update, no backoff, no breaker
-     count, no wake; the next scan judges it afresh.
+         only when the update boundary below still holds, and polls until the forge PR head advances
+         before releasing the serial slot (failing into backoff + wake if it does not).
+     A scan reads every candidate before admitting one, so what qualify() proved is judged again at
+     the update boundary (boundary_block()). The slow, stable reads come first: the captain hold, then
+     the checks the proved base requires. Then one forge view (gh_pr_boundary_view()) gives the state,
+     head, base name, live base tip and the head's check rollup together, and every remaining
+     condition is judged from it: open and ready, the proved head, the proved default base, the proved
+     base tip (direct-PR, whose merge-tree proof binds it), and green checks with every required one
+     reported. direct-PR does this under the task's control lock and sends update-branch next, with no
+     forge read between, as bin/fm-pr-merge.sh keeps the lock from its hold check through the forge
+     merge, so a hold raised by bin/fm-captain-hold.sh cannot slip between them. no-mistakes judges in
+     its guard after the admission wait, just before `no-mistakes rerun`, without the lock (a lock held
+     through the rerun would stall a hold for the whole launch) and without the base tip (the rerun
+     catches up to whatever base it finds). A PR that stopped qualifying is withdrawn with its reason:
+     no update, no backoff, no breaker count, no wake; the next scan judges it afresh.
   4. A per-head circuit breaker stops retrying a deterministic refusal: a failed update attempt is
      counted once, keyed by its run directory, under its head and failure class (the failure detail
      with run ids, SHAs, timestamps, durations and attempt counters masked, while a short number
@@ -317,16 +322,25 @@ def gh_pr_view(url, timeout=GH_TIMEOUT):
     return data
 
 
-def gh_pr_live_snapshot(owner, repo, number, timeout=GH_TIMEOUT):
-    """Read state, isDraft, baseRefName, headRefOid, and the LIVE base branch ref tip in one GraphQL call."""
-    query = (
-        "query($owner:String!,$repo:String!,$number:Int!){"
-        "repository(owner:$owner,name:$repo){"
-        "pullRequest(number:$number){state isDraft baseRefName headRefOid baseRef{target{oid}}}"
-        "}}"
-    )
+BOUNDARY_QUERY = (
+    "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){"
+    "state isDraft baseRefName headRefOid baseRef{target{oid}} "
+    "commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{"
+    "__typename ... on CheckRun{name status conclusion startedAt} ... on StatusContext{context state}"
+    "}}}}}}}}}"
+)
+
+
+def gh_pr_boundary_view(owner, repo, number, timeout=GH_TIMEOUT):
+    """One forge read of everything the update boundary judges, so no part of it is older than another.
+
+    {"state", "isDraft", "headRefOid", "baseRefName", "liveBaseTip", "statusCheckRollup"}, or None when
+    unreadable. liveBaseTip is the base branch's tip now (baseRef.target.oid; the PR's own baseRefOid
+    can lag). statusCheckRollup is the PR's last commit's check contexts in gh pr view's shape, or None
+    when that commit is not headRefOid or its contexts run past one page.
+    """
     res = run(
-        ["gh", "api", "graphql", "-f", f"query={query}",
+        ["gh", "api", "graphql", "-f", f"query={BOUNDARY_QUERY}",
          "-f", f"owner={owner}", "-f", f"repo={repo}", "-F", f"number={int(number)}"],
         timeout=timeout,
     )
@@ -338,11 +352,18 @@ def gh_pr_live_snapshot(owner, repo, number, timeout=GH_TIMEOUT):
         return None
     if not isinstance(pr, dict):
         return None
-    live_base_tip = ((pr.get("baseRef") or {}).get("target") or {}).get("oid") or ""
-    if not SHA.fullmatch(str(pr.get("headRefOid", ""))) or not SHA.fullmatch(str(live_base_tip)):
+    head = str(pr.get("headRefOid") or "")
+    live_base_tip = str(((pr.get("baseRef") or {}).get("target") or {}).get("oid") or "")
+    if not SHA.fullmatch(head) or not SHA.fullmatch(live_base_tip):
         return None
-    pr["liveBaseTip"] = live_base_tip
-    return pr
+    commits = ((pr.get("commits") or {}).get("nodes") or [{}])
+    commit = (commits[-1] or {}).get("commit") or {}
+    contexts = (commit.get("statusCheckRollup") or {}).get("contexts") or {"nodes": []}
+    rollup = contexts.get("nodes")
+    if commit.get("oid") != head or (contexts.get("pageInfo") or {}).get("hasNextPage") or not isinstance(rollup, list):
+        rollup = None
+    return {"state": pr.get("state"), "isDraft": pr.get("isDraft"), "headRefOid": head,
+            "baseRefName": pr.get("baseRefName") or "", "liveBaseTip": live_base_tip, "statusCheckRollup": rollup}
 
 
 def gh_compare(owner, repo, base, head):
@@ -408,7 +429,12 @@ def qualify(home, task, pr, meta, view, base_tip, default_branch):
         return "unreadable", "could not read the repository default branch"
     if base_name != default_branch:
         return "stacked", f"targets {base_name or '(unknown)'}, not the default branch {default_branch}"
-    blocked = checks_block(pr, base_name, view.get("statusCheckRollup")) or hold_block(home, task)
+    rollup = view.get("statusCheckRollup")
+    blocked = checks_block(rollup, ())
+    if not blocked:
+        required, blocked = required_checks(pr, base_name)
+        blocked = blocked or checks_block(rollup, required)
+    blocked = blocked or hold_block(home, task)
     if blocked:
         return blocked
     head = view["headRefOid"]
@@ -427,10 +453,9 @@ def qualify(home, task, pr, meta, view, base_tip, default_branch):
     return None
 
 
-def checks_block(pr, base_name, rollup):
-    """None when every check in rollup is green and every check base_name requires has reported, else (action, reason)."""
-    auto_review = load_auto_review()
-    problems = auto_review.checks_not_green(rollup) if isinstance(rollup, list) else None
+def checks_block(rollup, required):
+    """None when every check in rollup is green and every name in required has reported in it, else (action, reason)."""
+    problems = load_auto_review().checks_not_green(rollup) if isinstance(rollup, list) else None
     if problems is None:
         return "waiting", "check rollup unreadable"
     pending = [name for state, name in problems if state == "pending"]
@@ -438,13 +463,16 @@ def checks_block(pr, base_name, rollup):
         return "waiting-ci", f"checks still running: {', '.join(pending[:3])}"
     if problems:
         return "red-checks", f"red checks: {', '.join(name for _, name in problems[:3])}"
-    required, why = auto_review.required_contexts(pr, base_name, timeout=GH_TIMEOUT)
-    if why:
-        return "waiting", f"required checks unreadable: {why}"
-    missing = sorted(required - {e.get("name") or e.get("context") for e in rollup if isinstance(e, dict)})
+    missing = sorted(set(required) - {e.get("name") or e.get("context") for e in rollup if isinstance(e, dict)})
     if missing:
         return "waiting-ci", f"required checks not reported: {', '.join(missing[:3])}"
     return None
+
+
+def required_checks(pr, base_name):
+    """(names, block): the checks base_name requires, branch config read from the forge; block is set when unreadable."""
+    required, why = load_auto_review().required_contexts(pr, base_name, timeout=GH_TIMEOUT)
+    return required, (("waiting", f"required checks unreadable: {why}") if why else None)
 
 
 def hold_block(home, task):
@@ -455,21 +483,33 @@ def hold_block(home, task):
     return "captain-held", "held for the captain" if hold == 0 else f"captain hold unreadable (exit {hold}), so treated as held"
 
 
-def boundary_block(home, req):
-    """Re-ask, just before an admitted update is sent, the hold and the checks on its proved head, judged as qualify() judges them.
+def boundary_block(home, req, bind_base_tip):
+    """Judge an admitted update at the moment it is sent: None when it may go, else (action, reason) to withdraw it.
 
-    A scan reads every candidate before it admits one, so a hold or a newer red run can arrive after
-    a PR qualified. None when the PR is still eligible, else (action, reason) to withdraw the attempt.
+    A scan reads every candidate before it admits one, so anything qualify() proved can change first.
+    The slow, stable reads come first: the captain hold and the checks the proved base requires.
+    Then one gh_pr_boundary_view(), and the rest is judged from that view alone: open and ready, the
+    proved head, the proved default base, the proved base tip when bind_base_tip, and green checks
+    with every required one reported. The caller sends its update next, with no forge read between.
     """
     held = hold_block(home, req["task"])
     if held:
         return held
-    view = gh_pr_view(req["pr"])
+    required, blocked = required_checks(req["pr"], req["base_name"])
+    if blocked:
+        return blocked
+    view = gh_pr_boundary_view(req["owner"], req["repo"], req["number"])
     if not view:
-        return "unreadable", "could not re-read the PR's checks"
+        return "unreadable", "could not read the PR at the update"
+    if str(view["state"]).upper() != "OPEN" or view["isDraft"] is not False:
+        return "closed", f"the PR is no longer open and ready (state={view['state']}, draft={view['isDraft']})"
     if view["headRefOid"] != req["head"]:
         return "head-moved", f"head moved to {view['headRefOid'][:10]} from the proved {req['head'][:10]}"
-    return checks_block(req["pr"], req["base_name"], view.get("statusCheckRollup"))
+    if view["baseRefName"] != req["base_name"]:
+        return "retargeted", f"retargeted to {view['baseRefName'] or '(unknown)'} from the proved {req['base_name']}"
+    if bind_base_tip and view["liveBaseTip"] != req["base_tip"]:
+        return "base-advanced", f"{req['base_name']} advanced to {view['liveBaseTip'][:10]} from the proved {req['base_tip'][:10]}"
+    return checks_block(view["statusCheckRollup"], required)
 
 
 @contextlib.contextmanager
@@ -976,7 +1016,7 @@ def recheck_worker(run_dir_str):
     Otherwise record why in the attempt's withdrawn file, which the update worker reads back, and exit 3.
     """
     run_dir = Path(run_dir_str)
-    blocked = boundary_block(Home(), read_json(run_dir / "request.json", {}))
+    blocked = boundary_block(Home(), read_json(run_dir / "request.json", {}), bind_base_tip=False)
     if not blocked:
         return 0
     (run_dir / "withdrawn").write_text(blocked[1] + "\n", encoding="utf-8")
@@ -1116,8 +1156,8 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
             # Use GitHub's server-side update-branch API bound to expected_head_sha
             # so the local task worktree is never mutated, ignored local files cannot
             # be overwritten, and unpushed local commits can never be published.
-            # Re-check the live base tip immediately before the call (matching
-            # bin/fm-pr-merge.sh's pre-call base-tip check) and poll after HTTP 202
+            # Send it only when boundary_block() still holds, live base tip included (matching
+            # bin/fm-pr-merge.sh's pre-call base-tip check), and poll after HTTP 202
             # until the PR head actually advances before reporting completion.
             owner = req.get("owner") or ""
             repo_name = req.get("repo") or ""
@@ -1131,39 +1171,17 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
                 logs = []
                 home = Home()
                 done = None
-                # The PR state, the hold and the head's checks are re-read and update-branch is sent under
-                # the task's control lock, so a hold cannot be raised between that read and the PUT.
+                # Under the task's control lock, so no hold can be raised between the boundary's hold
+                # read and the PUT; the PUT follows the boundary's one forge view with no read between.
                 with task_control_lock(home, req["task"]) as locked:
-                    # Single atomic GraphQL snapshot of state, isDraft, baseRefName, headRefOid,
-                    # and live baseRef.target.oid immediately before PUT /update-branch (avoids
-                    # both a second round-trip and stale PR baseRefOid caching).
-                    pre_view = gh_pr_live_snapshot(owner, repo_name, number) if locked else None
-                    if not locked:
-                        withdrawn = "the task control lock is busy"
-                    elif not pre_view:
-                        rc = 1
-                        detail = f"could not re-verify live PR state and {base_name} tip before update-branch"
-                    elif str(pre_view.get("state", "")).upper() != "OPEN" or pre_view.get("isDraft") is not False:
-                        rc = 1
-                        detail = f"PR is no longer open/non-draft before update-branch (state={pre_view.get('state')})"
-                    elif pre_view.get("baseRefName") != base_name:
-                        rc = 1
-                        detail = f"PR retargeted ({pre_view.get('baseRefName')} != proved {base_name}) before update-branch"
-                    elif pre_view.get("headRefOid") != expected_head:
-                        rc = 1
-                        detail = f"PR head moved ({str(pre_view.get('headRefOid', ''))[:10]} != proved {expected_head[:10]}) before update-branch"
-                    elif pre_view.get("liveBaseTip") != base_tip:
-                        rc = 1
-                        detail = f"live {base_name} advanced ({str(pre_view.get('liveBaseTip', ''))[:10]} != proved {base_tip[:10]}) before update-branch"
+                    blocked = boundary_block(home, req, bind_base_tip=True) if locked else ("busy", "the task control lock is busy")
+                    if blocked:
+                        withdrawn = blocked[1]
                     else:
-                        blocked = boundary_block(home, req)
-                        if blocked:
-                            withdrawn = blocked[1]
-                        else:
-                            endpoint = f"repos/{owner}/{repo_name}/pulls/{number}/update-branch"
-                            cmd = ["gh", "api", "-X", "PUT", endpoint, "-f", f"expected_head_sha={expected_head}"]
-                            done = run(cmd, timeout=GH_TIMEOUT)
-                            logs.append(f"$ {' '.join(cmd)}\n{done.stdout}{done.stderr}\n")
+                        endpoint = f"repos/{owner}/{repo_name}/pulls/{number}/update-branch"
+                        cmd = ["gh", "api", "-X", "PUT", endpoint, "-f", f"expected_head_sha={expected_head}"]
+                        done = run(cmd, timeout=GH_TIMEOUT)
+                        logs.append(f"$ {' '.join(cmd)}\n{done.stdout}{done.stderr}\n")
                 if done is not None:
                     if done.returncode != 0:
                         rc = done.returncode

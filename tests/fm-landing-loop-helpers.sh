@@ -72,8 +72,10 @@ make_git_pair() {  # <dir> <branch> <pr_file> <base_file> [conflict]
 
 # The fake forge also answers the repository read (top-level default_branch, "main" unless set;
 # null makes it unreadable) and the base branch's required checks (top-level required_checks).
-# view_hooks (PR URL -> {"patch": {URL: view fields}, "run": argv}) fire once, on the first view of
-# that URL, so a test can change another PR while the loop is scanning. update_failures is a list of
+# hooks is a list of {"on": text, "skip": n, "patch": {...}, "run": argv}: each fires once, on the first
+# call whose space-joined argv contains its text after skipping n such calls, before that call is
+# answered. Its patch merges into this state (objects merge key by key, anything else replaces) and its
+# run is then executed, so a test can change the forge between two reads. update_failures is a list of
 # messages: each update-branch call takes the first and fails with it on stderr until none are left.
 # update_advance_head moves only the updated PR's head. Every rewrite of the state file is atomic.
 write_fake_gh() {  # <shim_dir> <state_json>
@@ -89,6 +91,25 @@ def save():
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh)
     os.replace(tmp, "$data")
+def merge(dst, src):
+    for key, value in src.items():
+        if isinstance(value, dict) and isinstance(dst.get(key), dict):
+            merge(dst[key], value)
+        else:
+            dst[key] = value
+joined = " ".join(args)
+for hook in list(data.get("hooks") or []):
+    if hook["on"] not in joined:
+        continue
+    if hook.get("skip", 0) > 0:
+        hook["skip"] -= 1
+        save()
+        continue
+    data["hooks"].remove(hook)
+    merge(data, hook.get("patch") or {})
+    save()
+    if hook.get("run"):
+        subprocess.run(hook["run"], check=True, stdout=subprocess.DEVNULL)
 if len(args) == 2 and args[0] == "api" and re.fullmatch(r"repos/[^/]+/[^/]+", args[1]):
     branch = data.get("default_branch", "main")
     if branch is None:
@@ -104,13 +125,6 @@ if len(args) == 3 and args[:2] == ["api", "--paginate"] and "/rules/branches/" i
     sys.exit(0)
 if len(args) >= 3 and args[0] == "pr" and args[1] == "view":
     url = args[2]
-    hook = data.get("view_hooks", {}).pop(url, None)
-    if hook:
-        for target, fields in (hook.get("patch") or {}).items():
-            data["prs"][target]["view"].update(fields)
-        save()
-        if hook.get("run"):
-            subprocess.run(hook["run"], check=True, stdout=subprocess.DEVNULL)
     entry = data["prs"].get(url)
     if not entry:
         sys.exit(1)
@@ -141,6 +155,8 @@ if len(args) >= 2 and args[0] == "api" and args[1] == "graphql":
         "baseRefName": v["baseRefName"],
         "headRefOid": v["headRefOid"],
         "baseRef": {"target": {"oid": cmp_tip}},
+        "commits": {"nodes": [{"commit": {"oid": v["headRefOid"], "statusCheckRollup": {"contexts": {
+            "pageInfo": {"hasNextPage": False}, "nodes": v.get("statusCheckRollup") or []}}}}]},
     }}}}))
     sys.exit(0)
 if len(args) >= 4 and args[0] == "api" and args[1] == "-X" and args[2] == "PUT" and args[3].endswith("/update-branch"):

@@ -810,6 +810,10 @@ bnd_view() {  # <head> <branch>
   printf '{"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "BEHIND", "headRefOid": "%s", "headRefName": "%s", "baseRefName": "main", "baseRefOid": "%s", "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]}' "$1" "$2" "$1"
 }
 
+# A newer failed CI run on the same head as bnd_view's green one.
+BND_RED_ROLLUP='[{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"},
+  {"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "2026-11-27T00:05:00Z"}]'
+
 test_direct_update_rechecks_hold_and_checks_before_sending() {
   local dir="$TMP_ROOT/boundary" home="$TMP_ROOT/boundary/home" shim="$TMP_ROOT/boundary/shim"
   mkdir -p "$home/state" "$home/config" "$home/data"
@@ -828,13 +832,11 @@ test_direct_update_rechecks_hold_and_checks_before_sending() {
 {
   "update_log": "$dir/update.log",
   "update_advance_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "view_hooks": {"$pr/403": {
+  "hooks": [{"on": "pr view $pr/403",
     "run": ["$ROOT/bin/fm-captain-hold.sh", "hold", "bnd-401", "--title", "Landing call", "--boundary", "owner-rule-change",
             "--if-no", "Keep it unlanded", "--reason", "the captain has not chosen"],
-    "patch": {"$pr/402": {"statusCheckRollup": [
-      {"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"},
-      {"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "2026-11-27T00:05:00Z"}]}}
-  }},
+    "patch": {"prs": {"$pr/402": {"view": {"statusCheckRollup": $BND_RED_ROLLUP}}}}
+  }],
   "prs": {${views%,}},
   "compares": {${compares%,}}
 }
@@ -863,6 +865,75 @@ JSON
     fail "a withdrawn attempt must not wake Main: $(cat "$home/state/.wake-queue")"
   fi
   pass "a direct-PR update re-reads the hold and the head's checks just before update-branch and sends nothing once either changed, while an eligible PR completes"
+}
+
+# Runs one direct-PR attempt on a fresh stale, eligible PR whose fake forge fires <hooks> (the
+# write_fake_gh hooks list, with @URL@ and @HEAD@ replaced), then the step that reaps it.
+# Leaves its home in FV_HOME.
+bnd_final_view_case() {  # <name> <hooks JSON>
+  local dir="$TMP_ROOT/final-view-$1" wt head tip url="https://github.com/example/repo/pull/431"
+  local home="$dir/home" shim="$dir/shim" hooks=$2
+  mkdir -p "$home/state" "$home/config" "$home/data"
+  read -r wt head tip <<< "$(make_git_pair "$dir/repo" "fm/fv-$1" "fv.txt" "main-fv.txt" 0)"
+  fm_write_meta "$home/state/fv.meta" "kind=ship" "mode=direct-PR" "branch=fm/fv-$1" "worktree=$wt" "pr=$url"
+  hooks=${hooks//@URL@/$url}
+  hooks=${hooks//@HEAD@/$head}
+  printf '{"update_log": "%s", "update_advance_head": "%s", "required_checks": ["CI"], "hooks": %s, "prs": {"%s": {"view": %s}}, "compares": {"%s": {"base_commit": {"sha": "%s"}, "behind_by": 1}}}\n' \
+    "$dir/update.log" cccccccccccccccccccccccccccccccccccccccc "$hooks" "$url" "$(bnd_view "$head" "fm/fv-$1")" "$head" "$tip" > "$dir/gh.json"
+  write_fake_gh "$shim" "$dir/gh.json"
+  local run_env=(env PATH="$shim:$PATH" TASKS_AXI_BACKEND=markdown FM_HOME="$home" FM_LANDING_LOOP_UPDATE_POLL_SECS=5)
+  "${run_env[@]}" python3 "$LOOP" step --no-reconcile >/dev/null || fail "$1: step must exit 0"
+  wait_for_attempt_results "$home" 1 || fail "$1: the attempt must finish"
+  "${run_env[@]}" python3 "$LOOP" step --no-reconcile >/dev/null || fail "$1: reaping step must exit 0"
+  FV_HOME=$home
+}
+
+# Asserts the case under <home> sent no update and was withdrawn, without backoff, breaker or wake,
+# with a detail matching <regex>.
+assert_final_view_withdrawn() {  # <name> <home> <regex>
+  local home=$2 dir
+  dir=$(dirname "$home")
+  [ ! -s "$dir/update.log" ] || fail "$1: no update may be sent: $(cat "$dir/update.log")"
+  "$JQ_BIN" -se --arg re "$3" '[.[] | select(.kind == "update-withdrawn") | .detail | test($re)] == [true]' \
+    "$home/state/.landing-loop/events.jsonl" >/dev/null \
+    || fail "$1: the attempt must be withdrawn for /$3/: $(cat "$home/state/.landing-loop/events.jsonl")"
+  "$JQ_BIN" -e '(.backoff | has("fv") | not) and (.breaker | has("fv") | not)' "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "$1: a withdrawn attempt is not an update failure: $(cat "$home/state/.landing-loop/state.json")"
+  if grep -q "landing-loop fv" "$home/state/.wake-queue" 2>/dev/null; then
+    fail "$1: a withdrawn attempt must not wake Main: $(cat "$home/state/.wake-queue")"
+  fi
+}
+
+test_direct_update_judges_one_final_view_before_sending() {
+  local home
+  # Control: nothing changes, so the update is sent once, bound to the proved head, and completes.
+  bnd_final_view_case eligible '[]'
+  home=$FV_HOME
+  grep -Fq "pulls/431/update-branch -f expected_head_sha=" "$TMP_ROOT/final-view-eligible/update.log" \
+    || fail "eligible: the update must be sent"
+  assert_equals 1 "$(wc -l < "$TMP_ROOT/final-view-eligible/update.log" | tr -d ' ')" "eligible: exactly one update"
+  "$JQ_BIN" -se '[.[] | select(.kind == "update-completed") | .task] == ["fv"]' "$home/state/.landing-loop/events.jsonl" >/dev/null \
+    || fail "eligible: the update must complete: $(cat "$home/state/.landing-loop/events.jsonl")"
+  # The head turns red while the boundary reads the base's required checks. The scan reads the branch
+  # once, so the second branch read is the boundary's.
+  bnd_final_view_case red-during-lookup \
+    "[{\"on\": \"example/repo/branches/main\", \"skip\": 1, \"patch\": {\"prs\": {\"@URL@\": {\"view\": {\"statusCheckRollup\": $BND_RED_ROLLUP}}}}}]"
+  home=$FV_HOME
+  assert_final_view_withdrawn red-during-lookup "$home" '^red checks: CI$'
+  "$JQ_BIN" -e '.tasks.fv.action == "red-checks"' "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "red-during-lookup: the next scan must skip the PR as red: $(cat "$home/state/.landing-loop/state.json")"
+  # The final view shows the PR retargeted off the default branch.
+  bnd_final_view_case retarget '[{"on": "api graphql", "patch": {"prs": {"@URL@": {"view": {"baseRefName": "release"}}}}}]'
+  home=$FV_HOME
+  assert_final_view_withdrawn retarget "$home" '^retargeted to release from the proved main$'
+  "$JQ_BIN" -e '.tasks.fv.action == "stacked"' "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "retarget: the next scan must skip the PR as stacked: $(cat "$home/state/.landing-loop/state.json")"
+  # The final view shows the base branch advanced past the tip the merge-tree proof used.
+  bnd_final_view_case base-advance \
+    '[{"on": "api graphql", "patch": {"compares": {"@HEAD@": {"base_commit": {"sha": "dddddddddddddddddddddddddddddddddddddddd"}, "behind_by": 2}}}}]'
+  home=$FV_HOME
+  assert_final_view_withdrawn base-advance "$home" '^main advanced to dddddddddd from the proved '
+  pass "a direct-PR update is judged from one final forge view sent straight before update-branch: red during the lookups, a retarget or a base advance withdraws it, and an unchanged PR completes"
 }
 
 test_no_mistakes_rerun_rechecks_hold_after_admission_wait() {
@@ -965,6 +1036,7 @@ fm_test_run_cases \
   test_breaker_parks_a_repeated_refusal_and_a_new_head_resets_it \
   test_breaker_counts_each_attempt_once_and_per_class \
   test_direct_update_rechecks_hold_and_checks_before_sending \
+  test_direct_update_judges_one_final_view_before_sending \
   test_no_mistakes_rerun_rechecks_hold_after_admission_wait \
   test_breaker_classes_keep_status_codes_and_reset_per_head \
   test_serial_admission_updates_one_clean_stale_pr_at_a_time \
