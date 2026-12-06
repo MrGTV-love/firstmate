@@ -2620,7 +2620,7 @@ EOF
     || fail "120 unstyled glyph-led continuation rows used $unstyled_calls120 external calls vs $unstyled_calls30 for 30 rows"
   pass "glyph-led continuation rows keep Enter-retry proof and classify with O(1) external calls ($styled_calls120 styled, $unstyled_calls120 unstyled)"
 )
-test_glyph_led_continuations_stay_pending_and_bounded
+test_glyph_led_continuations_stay_pending_and_bounded || exit 1
 
 # --- Antigravity CLI (agy): a rule pair around a plain `>` prompt row --------
 #

@@ -807,7 +807,6 @@ if name == 'outer':
     env['FM_DURATION_FILE'] = str(folder / 'durations.jsonl')
     env['FM_DURATION_ABSOLUTE_SECS'] = '3'
     duration = [str(proxy), str(repo / 'bin/fm-duration.py'), 'run', '--pipeline-priority', 'machinery', 'no-mistakes.run', '--', str(fake_nm)]
-    t_launch = time.monotonic()
     child = launch(duration + ['axi', 'run', '--intent', 'outer'], env, folder / 'fresh')
     pending(folder, 1)
     wait_for(lambda: (folder / 'outer.started').exists() or held_by_count(folder / 'fresh.stderr'),
@@ -818,21 +817,17 @@ if name == 'outer':
     t_release = time.monotonic()
     change(db, "UPDATE runs SET status='completed'")
     finish(child)
-    t_done = time.monotonic()
     assert (folder / 'outer.started').exists()
     samples = lambda key='no-mistakes.run': [row for row in map(json.loads, Path(env['FM_DURATION_FILE']).read_text().splitlines())
                                              if row.get('key') == key and 'event' not in row]
     queue_wait_ms = (t_release - t_queued) * 1000
-    post_release_ms = (t_done - t_release) * 1000
-    total_ms = (t_done - t_launch) * 1000
-    assert queue_wait_ms >= 3400, (queue_wait_ms, total_ms)
+    assert queue_wait_ms >= 3400, queue_wait_ms
     assert len(samples()) == 1 and samples()[0]['exit'] == 0 and not samples()[0]['timed_out'], samples()
-    # The command cannot start until admission succeeds after t_release, and duration_ms is recorded before
-    # child exits at t_done. Comparing against post_release_ms (and total_ms - queue_wait_ms) proves the
-    # 3.5 s queue wait was excluded from duration_ms regardless of host load after release.
-    assert samples()[0]['duration_ms'] <= post_release_ms + 50 \
-        and samples()[0]['duration_ms'] + queue_wait_ms <= total_ms + 50, (
-        samples()[0], dict(queue_wait_ms=round(queue_wait_ms, 1), post_release_ms=round(post_release_ms, 1), total_ms=round(total_ms, 1))
+    # Admission succeeds only after t_release, so the recorded duration must be bounded by the time
+    # elapsed since the release, measured at the moment the sample is read; that excludes the 3.5 s queue wait.
+    post_release_ms = (time.monotonic() - t_release) * 1000
+    assert samples()[0]['duration_ms'] <= post_release_ms, (
+        samples()[0], dict(queue_wait_ms=round(queue_wait_ms, 1), post_release_ms=round(post_release_ms, 1))
     )
     wait_for(lambda: (folder / 'nested.pid').exists(), 'nested start launched')
     pending(folder, 1)
