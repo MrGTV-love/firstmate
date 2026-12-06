@@ -44,8 +44,8 @@ While a read is outstanding no further read is requested for that head. A model 
 without a usable report is never asked again for that head; the next eligible model is.
 
 Reader models come from the single rule in config/crew-dispatch.json whose `when` starts with
-"Isolated independent quality review" (the rule bin/fm-review-agent-select.sh reads): its `use`
-entries in order, then its `fallback` entries. A model covers every uncovered known family but its own
+"Isolated independent quality review": its `use` entries in order,
+then its `fallback` entries. A model covers every uncovered known family but its own
 and every unknown group whose plan `reader_outside` list leaves its family out; the model that covers
 most is taken (rule order breaks a tie), and a model of an uncovered family is never taken to cover that
 family. So an unrecorded pipeline family under the one-reader relief gets one read outside every ship
