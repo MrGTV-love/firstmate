@@ -18,7 +18,7 @@ REFCHECK="$ROOT/bin/fm-guard-refcheck.sh"
 REGISTRY="$ROOT/docs/guards/registry.json"
 
 # --- G-10: the registry carries the population and its arithmetic -----------
-# CI's "Enforce the guard registry contract and its ratchet" step runs the
+# CI's "Enforce the test-size and guard checks" step runs the
 # enforce-mode lint on the live tree, so this suite does not repeat it.
 [ -f "$ROOT/docs/guard-spec.md" ] || fail "the guard spec is missing"
 jq -e '.excluded | length == 1' "$REGISTRY" >/dev/null || fail "the prose exclusion is not recorded"
