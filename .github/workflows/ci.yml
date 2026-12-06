@@ -948,13 +948,8 @@ jobs:
     if: always()
     # Fast tier: the gate reads the needed job results in seconds.
     timeout-minutes: 5
-    # statuses: write is for the tested-tree record only; a fork's token stays read-only.
-    permissions:
-      contents: read
-      statuses: write
     steps:
       - name: Require every selected lane to pass
-        id: gate
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
@@ -984,35 +979,45 @@ jobs:
             fail=1
           fi
           exit "$fail"
-      # Record the merge tree a green same-repository full-route run tested, as a
-      # non-required ci/tested-tree status; bin/fm-ci-tested-tree.py owns the rule.
-      # This if: only skips the checkout where the helper would refuse anyway.
-      - name: Check out the tested merge commit
-        id: tested-tree-checkout
-        continue-on-error: true
-        if: >-
-          github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          needs.pr-plan.outputs.run_full == 'true'
-        uses: actions/checkout@v6
+
+  # Not required, and after the gate so it can neither delay nor fail it: a
+  # same-repository full-route PR run whose gate passed uploads an artifact
+  # named for its merge tree and ci.yml blob. No write token is involved;
+  # bin/fm-ci-tested-tree.py owns the record rule and its read-only lookup.
+  record-tested-tree:
+    name: Record tested tree
+    runs-on: ubuntu-latest
+    needs: [pr-plan, ci-gate]
+    if: >-
+      needs.ci-gate.result == 'success' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.pr-plan.outputs.run_full == 'true'
+    # Fast tier: one sparse checkout and one small upload.
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 2
           sparse-checkout: bin/fm-ci-tested-tree.py
           sparse-checkout-cone-mode: false
-      - name: Record the tested tree
-        if: steps.tested-tree-checkout.outcome == 'success'
-        # A missing record only costs a full main run, so it never fails the gate.
-        continue-on-error: true
+      - name: Name the tested tree
+        id: record
         env:
-          GH_TOKEN: ${{ github.token }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          GATE: ${{ steps.gate.outcome }}
+          GATE: ${{ needs.ci-gate.result }}
           RUN_FULL: ${{ needs.pr-plan.outputs.run_full }}
         run: >-
-          git show HEAD^1:bin/fm-ci-tested-tree.py | python3 -I - record --repo "$GITHUB_REPOSITORY"
-          --event "$GITHUB_EVENT_NAME" --head-repo "$HEAD_REPO" --head-sha "$HEAD_SHA"
-          --run-id "$GITHUB_RUN_ID" --gate "$GATE" --run-full "$RUN_FULL"
+          python3 bin/fm-ci-tested-tree.py record --repo "$GITHUB_REPOSITORY"
+          --event "$GITHUB_EVENT_NAME" --head-repo "$HEAD_REPO" --gate "$GATE"
+          --run-full "$RUN_FULL" --out "$RUNNER_TEMP/fm-ci-tested-tree" >> "$GITHUB_OUTPUT"
+      - name: Upload the tested-tree record
+        if: steps.record.outputs.name != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.record.outputs.name }}
+          path: ${{ runner.temp }}/fm-ci-tested-tree
+          if-no-files-found: error
 
   invariants:
     name: Repo invariants
