@@ -601,7 +601,7 @@ A stop that lands during startup, from the singleton claim on, also removes the 
 The [checkpoint's bound](../bin/fm-watch-checkpoint.sh) owns the follow-up TERM it sends the watcher after an INT stop, and still sends KILL kill-after seconds after the stop began, so the follow-up adds no time; its timeout fallback stops the watcher with a single TERM instead.
 The bound times each step of a stop from the moment its first stop signal has gone out, so a late poll cannot move KILL.
 Before that signal, and again once it is sent, it writes its KILL time as a reading of the system-wide `CLOCK_MONOTONIC` to a file it names to the watcher, and the watcher, reading the same clock, ends each cleanup lock wait at least a second before that time however late its cleanup started or however the wall clock steps (`watcher_cleanup_lock_bound_to` in `bin/fm-watch.sh`).
-Where Perl loads POSIX but has no Time::HiRes monotonic clock, the checkpoint runs main's alarm bound unchanged, with no follow-up TERM and no published KILL time.
+Where Perl loads POSIX but has no Time::HiRes monotonic clock, the same bound times its deadline and grace with alarms instead, with no follow-up TERM and no published KILL time; in both its handlers only record signals, and its loop sends every signal before the waitpid that can reap the watcher.
 Reboot-recovery inspection uses the same registered capture ownership as checks and a bounded child.
 PID-only stop or eviction runs that capture's cleanup.
 The [timeout owner](../bin/fm-timeout-lib.sh) defines descendant termination, Perl-backed owner-death tracking, and the deadline-only fallback.

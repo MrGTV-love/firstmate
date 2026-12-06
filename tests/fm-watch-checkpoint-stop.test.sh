@@ -487,21 +487,25 @@ SH
 # just then; that is also how a case signals the bound, by its own process id,
 # which cannot be stale. Once this test shell is gone the fake time runs out,
 # so the bound stops and KILLs its watcher instead of waiting for a case that
-# will never advance it. With FM_BOUND_LAG set to "<signal> <seconds>", the fake
-# time moves on that many seconds just before the bound first sends that signal,
+# will never advance it. The module needs no Time::HiRes: where that cannot
+# load it fakes only the alarm timer and logs real times in whole seconds. With
+# FM_BOUND_LAG set to "<signal> <seconds>", the fake time moves on that many seconds just before the bound first sends that signal,
 # as though the bound were descheduled right then. With
-# FM_BOUND_TRACE_STOP_AFTER_REAP set it logs the
-# waitpid that reaps the watcher and sends the bound a TERM right after it, as a
-# stop that lands just then would.
+# FM_BOUND_TRACE_STOP_AFTER_REAP set to signal names it logs the waitpid that
+# reaps the watcher and sends the bound those signals right after it, as a stop
+# or an alarm that lands just then would.
 write_bound_trace() {  # <dir>
   cat > "$1/FmBoundTrace.pm" <<'PM'
 package FmBoundTrace;
-use Time::HiRes ();
-my $real_clock = \&Time::HiRes::clock_gettime;
+my $hires = eval { require Time::HiRes; 1 };
+my $real_clock = $hires ? \&Time::HiRes::clock_gettime : undef;
 my $control = $ENV{FM_BOUND_CLOCK};
 my ($fake_now, $seen, $alarm_due) = (0, "");
+# The signals of one step, a due alarm among them, are held blocked while they
+# are sent, so they are all pending when the bound next takes signals.
 sub sync {
   return unless $control;
+  my @send;
   if ($ENV{FM_BOUND_CLOCK_OWNER} && !CORE::kill(0, $ENV{FM_BOUND_CLOCK_OWNER})) {
     $fake_now = 1e18;
   } elsif (open my $in, "<", $control) {
@@ -510,19 +514,23 @@ sub sync {
     chomp $line;
     if ($line =~ /^\d/ && $line ne $seen) {
       $seen = $line;
-      my @signals;
-      ($fake_now, @signals) = split " ", $line;
-      CORE::kill($_, $$) for @signals;
+      ($fake_now, @send) = split " ", $line;
     }
   }
   if (defined $alarm_due && $fake_now >= $alarm_due) {
     undef $alarm_due;
-    CORE::kill("ALRM", $$);
+    push @send, "ALRM";
   }
+  return unless @send;
+  require POSIX;
+  my ($held, $mask) = (POSIX::SigSet->new(map { POSIX->can("SIG$_")->() } @send), POSIX::SigSet->new);
+  POSIX::sigprocmask(POSIX::SIG_BLOCK(), $held, $mask);
+  CORE::kill($_, $$) for @send;
+  POSIX::sigprocmask(POSIX::SIG_SETMASK(), $mask);
 }
 sub now {
   return $fake_now if $control;
-  return $real_clock->(Time::HiRes::CLOCK_MONOTONIC());
+  return $hires ? $real_clock->(Time::HiRes::CLOCK_MONOTONIC()) : time;
 }
 sub note {
   open my $log, ">>", $ENV{FM_BOUND_TRACE} or die "bound trace: $!\n";
@@ -540,7 +548,7 @@ sub count_poll {
 }
 no warnings qw(redefine once);
 if ($control) {
-  *Time::HiRes::clock_gettime = sub { sync(); return $fake_now };
+  *Time::HiRes::clock_gettime = sub { sync(); return $fake_now } if $hires;
   *CORE::GLOBAL::alarm = sub (_) {
     my $left = defined $alarm_due ? int($alarm_due - $fake_now) : 0;
     $alarm_due = $_[0] ? $fake_now + $_[0] : undef;
@@ -567,7 +575,7 @@ my ($lag_signal, $lag) = split " ", $ENV{FM_BOUND_LAG} // "";
   } elsif ($waited > 0 && $ENV{FM_BOUND_TRACE_STOP_AFTER_REAP}) {
     local $?;
     note("reaped", $waited);
-    CORE::kill("TERM", $$);
+    CORE::kill($_, $$) for split " ", $ENV{FM_BOUND_TRACE_STOP_AFTER_REAP};
   }
   return $waited;
 };
@@ -816,37 +824,84 @@ test_a_stop_signal_at_the_deadline_leaves_the_cleanup_its_grace() {
 }
 
 # Once the bound has reaped its watcher, that pid, and the group it led, can
-# name another process, so the bound must send nothing more. A stop signal that
-# lands right after the reap is the case: the trace module sends the bound a TERM
-# there. The fixture watcher exits on its own.
+# name another process, so the bound must send nothing more. A stop signal and
+# an alarm that land right after the reap are the case: the trace module sends
+# the bound a TERM and an ALRM there. The fixture watcher exits on its own. Both
+# bounds are covered: the monotonic one, and the alarm one a Perl without
+# Time::HiRes runs, which is hidden here by a module path that fails to load it.
 test_bound_sends_nothing_once_it_has_reaped_the_watcher() {
-  local home
-  home=$(make_home reap-quiet)
-  make_fixture_root "$home"
-  write_bound_trace "$home"
-  printf '#!/usr/bin/env bash\nexit 3\n' > "$home/root/bin/fm-watch.sh"
-  chmod +x "$home/root/bin/fm-watch.sh"
-  start_test_checkpoint "$home/root/bin/fm-watch-checkpoint.sh" "$home" "$home/run" \
-    PERL5LIB="$home" PERL5OPT=-MFmBoundTrace FM_BOUND_TRACE="$home/trace" FM_BOUND_TRACE_STOP_AFTER_REAP=1
-  await_test_checkpoint "$home" || fail "the checkpoint did not exit: $(cat "$home/run/err")"
-  grep -q '^reaped ' "$home/trace" || fail "the bound never reaped its watcher: $(cat "$home/trace")"
-  ! awk '$1 == "reaped" { reaped = 1 } reaped && $1 == "kill" { found = 1 } END { exit !found }' "$home/trace" \
-    || fail "the bound signalled its watcher's id after reaping it: $(cat "$home/trace")"
-  pass "the bound sends nothing once it has reaped its watcher"
+  local home bound lib
+  for bound in monotonic alarm; do
+    home=$(make_home "reap-quiet-$bound")
+    make_fixture_root "$home"
+    write_bound_trace "$home"
+    lib=$home
+    if [ "$bound" = alarm ]; then
+      hide_time_hires "$home"
+      lib="$home/perl-lib:$home"
+    fi
+    printf '#!/usr/bin/env bash\nexit 3\n' > "$home/root/bin/fm-watch.sh"
+    chmod +x "$home/root/bin/fm-watch.sh"
+    start_test_checkpoint "$home/root/bin/fm-watch-checkpoint.sh" "$home" "$home/run" \
+      PERL5LIB="$lib" PERL5OPT=-MFmBoundTrace FM_BOUND_TRACE="$home/trace" FM_BOUND_TRACE_STOP_AFTER_REAP="TERM ALRM"
+    await_test_checkpoint "$home" || fail "the $bound checkpoint did not exit: $(cat "$home/run/err")"
+    grep -q '^reaped ' "$home/trace" || fail "the $bound bound never reaped its watcher: $(cat "$home/trace")"
+    ! awk '$1 == "reaped" { reaped = 1 } reaped && $1 == "kill" { found = 1 } END { exit !found }' "$home/trace" \
+      || fail "the $bound bound signalled its watcher's id after reaping it: $(cat "$home/trace")"
+  done
+  pass "neither bound sends anything once it has reaped its watcher"
 }
 
-# Where Perl loads POSIX but not Time::HiRes, the bound is main's alarm bound:
-# it still stops a watcher whose checkpoint has gone, which neither timeout tool
-# can, and, as on main, it sends no follow-up TERM and names no hard-stop file.
+# Hides Time::HiRes behind a module path, <home>/perl-lib, that fails to load
+# it, so the checkpoint's bound times its steps with alarms, as for a Perl
+# without it.
+hide_time_hires() {  # <home>
+  mkdir -p "$1/perl-lib/Time"
+  printf 'die "Time::HiRes unavailable\\n";\n' > "$1/perl-lib/Time/HiRes.pm"
+}
+
+# Without Time::HiRes the bound times its deadline and its grace with alarms. A
+# stop signal can reach it just as its deadline alarm comes due; the deadline
+# then stops the watcher, and the grace must run in full from that stop, never
+# be taken as already spent by the deadline alarm. The fake clock delivers the
+# alarm and an INT together, and the watcher ignores both stops.
+test_alarm_bound_gives_the_full_grace_when_a_stop_meets_the_deadline() {
+  local home
+  home=$(make_home alarm-deadline-and-stop)
+  lost_interrupt_cleanup_fixture "$home"
+  hide_time_hires "$home"
+  write_bound_trace "$home"
+  set_bound_clock "$home" 0
+  start_test_checkpoint "$home/root/bin/fm-watch-checkpoint.sh" "$home" "$home/run" \
+    PERL5LIB="$home/perl-lib:$home" PERL5OPT=-MFmBoundTrace FM_BOUND_TRACE="$home/trace" \
+    FM_BOUND_POLLS="$home/polls" FM_BOUND_CLOCK="$home/clock" FM_BOUND_CLOCK_OWNER=$$
+  await_bound_fixture "$home" "$home/ready"
+  set_bound_clock "$home" 86400 INT
+  bound_withholds "$home" KILL \
+    || fail_bound "$home" "a stop that met the deadline alarm let KILL cut the grace short"
+  bound_sent "$home" INT || fail_bound "$home" "the deadline did not stop the watcher with INT"
+  set_bound_clock "$home" 86404.9
+  bound_withholds "$home" KILL || fail_bound "$home" "KILL came before the grace after the stop was over"
+  set_bound_clock "$home" 86405
+  await_bound_sent "$home" KILL || fail_bound "$home" "KILL did not come when the grace after the stop was over"
+  await_test_checkpoint "$home" || fail "the checkpoint did not exit after KILL: $(cat "$home/run/err")"
+  expect_code 124 "$TEST_CHECKPOINT_STATUS" "checkpoint exit after its deadline: $(cat "$home/run/err")"
+  ! bound_sent "$home" TERM || fail "the alarm bound sent a follow-up TERM: $(cat "$home/trace")"
+  pass "without Time::HiRes a stop that meets the deadline alarm still leaves the watcher its full grace"
+}
+
+# Where Perl loads POSIX but not Time::HiRes, the bound times its steps with
+# alarms: it still stops a watcher whose checkpoint has gone, which neither
+# timeout tool can, and, as on main, it sends no follow-up TERM and names no
+# hard-stop file.
 # Time::HiRes is hidden here by a module path that fails to load it. The fixture
 # watcher's INT trap is lost and it records any TERM; it counts its own polls,
 # so a watcher left running fails the case after a stated number of them.
-test_bound_without_time_hires_is_mains_alarm_bound() {
+test_bound_without_time_hires_times_its_stop_with_alarms() {
   local home watcher
   home=$(make_home no-time-hires)
   make_fixture_root "$home"
-  mkdir -p "$home/perl-lib/Time"
-  printf 'die "Time::HiRes unavailable\\n";\n' > "$home/perl-lib/Time/HiRes.pm"
+  hide_time_hires "$home"
   cat > "$home/root/bin/fm-watch.sh" <<'SH'
 #!/usr/bin/env bash
 trap ': > "$FM_HOME/int-seen"' INT
@@ -877,7 +932,7 @@ SH
   [ ! -e "$home/term-seen" ] || fail "with Time::HiRes unavailable, the bound sent a follow-up TERM"
   [ -z "$(cat "$home/hard-stop-file")" ] \
     || fail "with Time::HiRes unavailable, the checkpoint named a hard-stop file: $(cat "$home/hard-stop-file")"
-  pass "without Time::HiRes the bound is main's alarm bound: it stops an orphaned watcher, with no follow-up TERM or hard stop"
+  pass "without Time::HiRes the alarm-timed bound stops an orphaned watcher, with no follow-up TERM or hard stop"
 }
 
 # The follow-up TERM is the watcher's alone. The supervision host's cleanup
@@ -940,5 +995,6 @@ test_a_late_follow_up_term_ends_cleanup_lock_waits_before_kill
 test_the_cleanup_grace_runs_from_the_sent_stop
 test_a_stop_signal_at_the_deadline_leaves_the_cleanup_its_grace
 test_bound_sends_nothing_once_it_has_reaped_the_watcher
-test_bound_without_time_hires_is_mains_alarm_bound
+test_alarm_bound_gives_the_full_grace_when_a_stop_meets_the_deadline
+test_bound_without_time_hires_times_its_stop_with_alarms
 test_interrupted_supervision_host_finishes_its_cleanup
