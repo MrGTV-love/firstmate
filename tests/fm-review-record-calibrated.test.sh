@@ -317,7 +317,7 @@ db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)",
   expect_not_qualified "$out" "uncovered commit group ship, family anthropic" "C9(i) same-family"
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" plan --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE") \
     || fail "C9(i) plan failed: $out"
-  "$JQ_BIN" -e '.uncovered == [{"group":"ship","families":["anthropic"]}]' <<<"$out" >/dev/null \
+  "$JQ_BIN" -e '[.uncovered[] | del(.prefer_outside)] == [{"group":"ship","families":["anthropic"]}]' <<<"$out" >/dev/null \
     || fail "C9(i) plan must report anthropic uncovered: $out"
 
   # (ii) protected_class=yes emits kind=not-qualified + code=protected_class, overrides older no, cleared by captain-word.
@@ -618,6 +618,11 @@ db.execute("INSERT INTO agent_invocations VALUES (?, ?, ?, ?, ?, ?, ?)",
 db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)",
            ("run-mixed", "review", "completed", None))
 ' "$mixed_head" "$tree"
+  # Before any external read, the in-gate OpenAI reader alone covers this mixed PR and discloses that it read its own family.
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$mixed_head" --task task-x1 --base "$BASE" --json) \
+    || fail "C9 the in-gate reader must cover a mixed PR alone: $out"
+  "$JQ_BIN" -e '.source == "no-mistakes" and .facts == ["reviewed by an authoring family (openai)"]' <<<"$out" >/dev/null \
+    || fail "C9 the in-gate cover of its own pipeline family must disclose the authoring-family fact: $out"
   record_review "$case_dir" "$mixed_head" PASS claude-opus-4-6 '{"no-mistakes:openai":["gpt-5.4"]}' --widens-guard yes >/dev/null \
     || fail "C9 mixed external PASS record failed"
   rc=0
@@ -626,6 +631,39 @@ db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)",
   expect_not_qualified "$out" "widens_guard is yes" "C9 mixed --review-only trigger"
   record_review "$case_dir" "$mixed_head" PASS mystery-9 '{"no-mistakes:openai":["gpt-5.4"]}' >/dev/null \
     || fail "C9 mixed unknown reader PASS record failed"
+  # Anthropic built the ship group and OpenAI wrote pipeline fixes, so the in-gate OpenAI reader covers the
+  # whole mixed PR alone (the mixed-family rule) and an unknown newest external reader no longer decides it.
+  # The external Claude PASS gave the OpenAI pipeline group an outside read, so no authoring-family fact.
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$mixed_head" --task task-x1 --base "$BASE" --json) \
+    || fail "C9 the in-gate reader must cover a mixed PR alone: $out"
+  "$JQ_BIN" -e '.source == "no-mistakes" and ((.facts // []) | index("reviewed by an authoring family (openai)") | not)' <<<"$out" >/dev/null \
+    || fail "C9 an outside read of the OpenAI pipeline group leaves no authoring-family fact: $out"
+
+  # An unknown pipeline writer keeps the two-reader rule, so the in-gate reader alone still does not cover it.
+  case_dir=$(make_case c9-unknown-writer-review-only claude-opus-4-6)
+  nm="$case_dir/nm"
+  cgit "$case_dir" commit -q --allow-empty -m 'no-mistakes(step): writer fix'
+  mixed_head=$(cgit "$case_dir" rev-parse HEAD)
+  tree=$(cgit "$case_dir" rev-parse "${mixed_head}^{tree}")
+  write_calibrated_nm_db "$nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" '
+db.execute("INSERT INTO repos VALUES (?, ?)", ("r1", wt))
+db.execute("""INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           ("run-mixed", "r1", branch, pr_url, "running", 100,
+            params[0], params[0], params[1], "gpt-5.4", "openai",
+            "no", "no", "no", "no", 1700000500))
+db.execute("INSERT INTO agent_invocations VALUES (?, ?, ?, ?, ?, ?, ?)",
+           ("run-mixed", "test", "codex", "mystery-9", "", "completed", "writer"))
+db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)",
+           ("run-mixed", "review", "completed", None))
+' "$mixed_head" "$tree"
+  record_review "$case_dir" "$mixed_head" PASS claude-opus-4-6 '{"no-mistakes:unknown":["mystery-9"]}' --widens-guard yes >/dev/null \
+    || fail "C9 unknown-writer external PASS record failed"
+  rc=0
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$mixed_head" --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+  expect_code 1 "$rc" "C9 --review-only must refuse widens_guard=yes on the contributing external PASS"
+  expect_not_qualified "$out" "widens_guard is yes" "C9 unknown-writer --review-only trigger"
+  record_review "$case_dir" "$mixed_head" PASS mystery-9 '{"no-mistakes:unknown":["mystery-9"]}' >/dev/null \
+    || fail "C9 unknown-writer unknown reader PASS record failed"
   rc=0
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$mixed_head" --task task-x1 --base "$BASE" --json) || rc=$?
   expect_code 1 "$rc" "C9 mixed coverage must refuse unknown newest external reader when nm_pass alone does not cover all groups"
@@ -804,7 +842,7 @@ db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)", ("run-uw", "review", 
   expect_not_qualified "$out" "uncovered commit group no-mistakes:unknown" "C7 unknown pipeline writer"
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" plan --pr "$URL" --head "$head" --task task-x1 --base "$BASE") \
     || fail "C7 unknown pipeline writer plan failed: $out"
-  "$JQ_BIN" -e '.uncovered == [{"group":"no-mistakes:unknown","families":["unknown"],"reader_outside":["openai"]}]' <<<"$out" >/dev/null \
+  "$JQ_BIN" -e '[.uncovered[] | del(.prefer_outside)] == [{"group":"no-mistakes:unknown","families":["unknown"],"reader_outside":["openai"]}]' <<<"$out" >/dev/null \
     || fail "C7: plan must owe no-mistakes:unknown a reader outside openai: $out"
   record_review "$case_dir" "$head" PASS claude-sonnet-4-5 '{"ship":["claude-opus-4-6"],"no-mistakes:unknown":["unknown"]}' >/dev/null \
     || fail "C7 second-family external read record failed"
@@ -923,13 +961,14 @@ test_nm_certification_scope_and_carry_regressions() {
   expect_code 1 "$rc" "C10 --review-only must see the carried head's yes trigger"
   expect_not_qualified "$out" "widens_guard is yes" "C10 carried ancestor-row trigger"
 
-  # Complementary external and in-gate reads at R together cover the carried live head.
+  # Complementary external and in-gate reads at R together cover the carried live head. The pipeline writer's
+  # family is unknown, so the two-reader rule, not the mixed-family rule, decides: neither read covers alone.
   case_dir=$(make_carry_case c10-carry-combined claude-opus-4-6)
   carry_refs "$case_dir"
   tree=$(cgit "$case_dir" rev-parse "${REVIEWED}^{tree}")
-  write_calibrated_nm_db "$case_dir/nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" "$CERT_SQL" "$REVIEWED" "$tree" run-cc gpt-5.4 openai no codex:gpt-5.4:openai
-  record_review "$case_dir" "$REVIEWED" PASS claude-sonnet-4-5 '{"ship":["claude-opus-4-6"],"no-mistakes:openai":["gpt-5.4"]}' \
-    --covered-groups '["no-mistakes:openai"]' >/dev/null || fail "C10 complementary PASS failed"
+  write_calibrated_nm_db "$case_dir/nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" "$CERT_SQL" "$REVIEWED" "$tree" run-cc gpt-5.4 openai no codex:mystery-9:
+  record_review "$case_dir" "$REVIEWED" PASS claude-sonnet-4-5 '{"ship":["claude-opus-4-6"],"no-mistakes:unknown":["mystery-9"]}' \
+    --covered-groups '["no-mistakes:unknown"]' >/dev/null || fail "C10 complementary PASS failed"
   live=$(merge_trunk_into_pr "$case_dir")
   out=$(verify_json "$case_dir" "$live" "$TRUNK") || fail "C10 complementary reads at R must cover the carried head: $out"
   # shellcheck disable=SC2016

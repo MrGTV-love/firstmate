@@ -139,9 +139,24 @@ and only a current unknown-family placeholder already owes an all one.
 the groups the reader actually read, or ["all"]; omitted, author-groups keys name
 the covered groups. Historical records use those same keys. A PASS covers one
 author family of a group only when it names that group or all, declares its
-derived authors, and its known reader family differs from that author family.
+derived authors, and its known reader family differs from that author family,
+or the mixed-family rule below lets its own family count.
 Every known author family of every group needs at least one such exact-head
-PASS. Unknown ship authors and other unknown constraints require exact-head
+PASS. Mixed-family rule (owner-approved 2026-12-06; see docs/configuration.md
+'Mixed-family PRs' for the harm-model reassessment): a PR is mixed when its
+derived author groups together hold two or more known families, and typed
+declarations never make a PR mixed. In a mixed PR a usable PASS whose known
+reader family is itself an author family also covers that family in each group
+it reads, provided the same PASS is also a usable read of a derived group that
+holds another known family, so that other family's commits get an outside read
+in the same review. A PR built by one known family keeps the different-family
+rule, unknown families keep the rules below, and the in-gate no-mistakes PASS
+passes through the same coverage. When that rule was needed to cover a known
+family in any window verify checks (the PASS reads after an exact-head FAIL that
+read the group, or all exact-head PASS reads), an accepted verify prints the
+fact 'reviewed by an authoring family (<families>)', naming each family it
+covered that way; --json includes it in facts, and fm-pr-merge.sh writes it
+into its merge-authority record beside the pipeline fact below. Unknown ship authors and other unknown constraints require exact-head
 PASS reads of their group from at least two different known reader families:
 whatever that unknown family really is, at least one reader differs from it.
 Only the derived no-mistakes:unknown group may instead use one such PASS whose
@@ -157,14 +172,14 @@ provider/model families and recorded models of unknown family are evidence
 present but unusable: they give no relief and keep the two-reader rule, so a
 read fault is never easier than a successful read. Unknown ship
 constraints still need two different known reader families. Multiple reads may
-collectively cover known author families; a third family is not required for mixed-family work.
+collectively cover known author families.
 An accepted verify, independent review or captain-word, prints 'pipeline
 author family not recorded' when the single-reader rule above was needed to cover the derived
 no-mistakes:unknown group in any window verify checks: the PASS reads after an
 exact-head FAIL that read the group, or all exact-head PASS reads. In that
 window the rule applies and fewer than two different known reader families read
 the group, so a second family read before the FAIL never suppresses the fact; --json includes that string in optional
-facts. fm-pr-merge.sh writes it into its merge-authority record from the same
+facts. fm-pr-merge.sh writes each fact into its merge-authority record from the same
 verification read. That record is short-lived: the merge poll in fm-watch.sh
 deletes it when it records the merge outcome, whose ledger does not keep the
 fact, and fm-teardown.sh deletes any record left at teardown.
@@ -270,8 +285,8 @@ and invalid-input means a caller field, URL or path is invalid. Missing review
 history is not-qualified; corrupt or unreadable history is unavailable. Failure
 JSON keeps the existing exit status (1 evidence/unavailable, 2 input) and never
 looks like a success object. Without --json, a successful verify prints
-review: PASS (plus review: pipeline author family not recorded when applicable)
-or review: captain-word (plus the same fact line when applicable); a refusal prints an error: line and exits 1.
+review: PASS (plus one review: <fact> line for each fact above that applies)
+or review: captain-word (plus the same fact lines when applicable); a refusal prints an error: line and exits 1.
 plan prints one fm-review-plan.v1 object and decides nothing: the derived author groups of the exact head
 with each model's family, and every group family that the recorded exact-head PASS reads leave uncovered under
 the same coverage rule verify applies, including its one-reader relief for an unrecorded pipeline author family,
@@ -279,7 +294,10 @@ whether or not any review or captain-word exists. An uncovered item whose famili
 also names reader_outside, the families a known reader must lie outside for its exact-head PASS of that
 group to count toward that rule: the known readers already counted, or with none counted every ship family
 under the one-reader relief and no family under the two-reader rule. An unknown item without reader_outside
-is one no known reader can count toward. It ignores a
+is one no known reader can count toward. Every uncovered item also names prefer_outside, the
+reader preference best first: the known families of every author, then the known ship families. A reader
+outside the first list is preferred, then one outside the second, then any known reader the coverage rule
+counts; coverage never reads it. It ignores a
 captain-word and a FAIL, so a caller that asks which reads are still owed (bin/fm-pr-auto-review.py) gets the
 families without parsing a refusal message, and it writes nothing. Failures carry the failure object and exit
 status verify uses.
@@ -785,6 +803,7 @@ def derived_authors(home, pr, head, task, base):
 
 
 CARRIED_FACT = "review carried from {head}: the live head is that reviewed change merged cleanly with its base"
+AUTHORING_FACT = "reviewed by an authoring family ({families})"
 CARRY_SCRATCH_PREFIX = ".review-carry-"
 CARRY_SCRATCH_PID_RE = re.compile(r"^\.review-carry-([1-9][0-9]*)-")
 CARRY_SCRATCH_MAX_AGE = 3600
@@ -1356,42 +1375,64 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
 
     relief_used = []
     unknown_outside = {}
+    authoring_read = set()
+    # Two or more known families in the derived evidence make a mixed PR; typed
+    # declarations never make one.
+    mixed = len(derived_families - {"unknown"}) >= 2
+    derived_group_families = {group: {a["family"] for a in authors} for group, authors in derived.items()}
 
     def with_facts(row):
         facts = ["pipeline author family not recorded"] if relief_used else []
+        if authoring_read:
+            facts.append(AUTHORING_FACT.format(families=",".join(sorted(authoring_read))))
         if row.get("carried_from"):
             facts.append(CARRIED_FACT.format(head=row["carried_from"]))
         return {**row, "facts": facts}
+
+    def read_by(row, group, families):
+        """The known reader family when row is a usable read of group, else None."""
+        named = row.get("covered_groups", list(row["author_groups"]))
+        key = group if group in row["author_groups"] else "all"
+        declared_families = (
+            {a["family"] for a in row["author_groups"].get(key, [])}
+            if row.get("source") == "no-mistakes"
+            else {a["family"] for a in declared(key, row["author_groups"].get(key, []))}
+        )
+        reader = reader_family_of(row)
+        # An 'all' read is usable only when its typed evidence includes every
+        # derived family; the old OpenAI-only declaration cannot hide Claude.
+        required = derived_families | families if key == "all" else families
+        usable = (group in named or "all" in named) and required <= declared_families and reader != "unknown"
+        return reader if usable else None
 
     def uncovered(group, authors, reads, ships=ship_families):
         families = {a["family"] for a in authors}
         readers = set()
         external_readers = set()
+        # Readers of an authoring family whose same read also took in another
+        # known family's derived commits; only they may cover their own family.
+        self_readers = set()
         for row in reads:
-            named = row.get("covered_groups", list(row["author_groups"]))
-            key = group if group in row["author_groups"] else "all"
-            declared_families = (
-                {a["family"] for a in row["author_groups"].get(key, [])}
-                if row.get("source") == "no-mistakes"
-                else {a["family"] for a in declared(key, row["author_groups"].get(key, []))}
-            )
-            reader = reader_family_of(row)
-            # An 'all' read is usable only when its typed evidence includes every
-            # derived family; the old OpenAI-only declaration cannot hide Claude.
-            required = derived_families | families if key == "all" else families
-            if (group in named or "all" in named) and required <= declared_families and reader != "unknown":
-                readers.add(reader)
-                if row.get("source") != "no-mistakes":
-                    external_readers.add(reader)
-        # Known authors retain different-family coverage. Unknown builders and
-        # other unknown groups retain the two-reader guarantee; only a derived
-        # unknown pipeline group whose ship families are all known may use
-        # builder-independent single coverage.
+            reader = read_by(row, group, families)
+            if reader is None:
+                continue
+            readers.add(reader)
+            if row.get("source") != "no-mistakes":
+                external_readers.add(reader)
+            if mixed and any(owned - {"unknown", reader} and read_by(row, other, owned)
+                             for other, owned in derived_group_families.items()):
+                self_readers.add(reader)
+        # Known authors retain different-family coverage, except that in a mixed
+        # PR one usable read by an authoring family covers that family too.
+        # Unknown builders and other unknown groups retain the two-reader
+        # guarantee; only a derived unknown pipeline group whose ship families
+        # are all known may use builder-independent single coverage.
         pipeline_read = relieved(group, authors, ships) and external_readers - ships
         if "unknown" in families and pipeline_read and len(readers) < 2:
             relief_used.append(group)
+        authoring_read.update(f for f in families - {"unknown"} if not readers - {f} and f in self_readers)
         missing = sorted(f for f in families if (len(readers) < 2 and not pipeline_read
-                                                 if f == "unknown" else not readers - {f}))
+                                                 if f == "unknown" else not readers - {f} and f not in self_readers))
         if "unknown" in missing:
             unknown_outside[group] = readers or (ships if relieved(group, authors, ships) else set())
         return missing
@@ -1428,12 +1469,14 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     if nm_pass is not None and not ext_covered:
         relief_used.clear()
         unknown_outside.clear()
+        authoring_read.clear()
         nm_only_covered = all(
             not uncovered(group, authors, [nm_pass])
             for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0]))
         )
     relief_used.clear()
     unknown_outside.clear()
+    authoring_read.clear()
     if can_carry and not nm_only_covered and not (nm_carried and ext_review is not None):
         return carry()
 
@@ -1457,6 +1500,9 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     effective_passes = passes if ext_covered else (passes + ([nm_pass] if nm_pass else []))
     if plan:
         owed = []
+        # The reader preference, best first: outside every author family, then outside every ship family.
+        prefer = [sorted({a["family"] for authors in groups.values() for a in authors} - {"unknown"}),
+                  sorted(ship_families - {"unknown"})]
         for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0])):
             missing = uncovered(group, authors, effective_passes)
             if not missing:
@@ -1464,12 +1510,15 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             item = {"group": group, "families": missing}
             if "unknown" in missing and RECORDED_FAMILIES - {"unknown"} - unknown_outside[group]:
                 item["reader_outside"] = sorted(unknown_outside[group])
+            item["prefer_outside"] = prefer
             owed.append(item)
         return "plan", {"groups": {group: [{"model": a["model"], "family": a["family"]} for a in authors]
                                   for group, authors in groups.items()}, "uncovered": owed}
     if nm_status == "rejected" and ext_review is None:
         raise VerificationError(nm_data)
     unknown_reader = ext_review is not None and model(ext_review["reader_model"], "reader_model") == "unknown"
+    mixed_note = (", or, because two or more known families built this PR, any known reader family whose same read also took in another known family's commits"
+                  if mixed else "")
     for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0])):
         missing = uncovered(group, authors, effective_passes)
         if not missing:
@@ -1477,7 +1526,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         reason = f"model family unknown for newest reader {ext_review['reader_model']}; " if unknown_reader else ""
         if "unknown" in missing:
             raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; {unknown_need(group, authors, '', ship_families)}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group, authors, ship_families), [group], groups)}; or repair the author evidence so every author model has a known family, or {captain_help}")
-        raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then record it with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], groups)}")
+        raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it{mixed_note} (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then record it with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], groups)}")
     if nm_pass is not None and not ext_covered:
         primary = nm_pass
     else:
