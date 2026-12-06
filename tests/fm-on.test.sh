@@ -44,6 +44,7 @@ pid_probe_result=$(
   . "$ROOT/bin/fm-remote-job-lib.sh"
   unset BASHPID
   PATH="$TMP_ROOT/pid-probe-bin:$PATH"
+  # shellcheck disable=SC2329 # bin/fm-remote-job-lib.sh calls it.
   fm_remote_job_ps_bin() {
     printf 'consulted\n' > "$TMP_ROOT/pid-probe-bin/ps-consulted"
     return 1

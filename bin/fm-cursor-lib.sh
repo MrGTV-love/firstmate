@@ -88,8 +88,8 @@ fm_cursor_bounded_output() {  # <path> <args...>
   local path=$1 runner=
   shift
   [ -n "$path" ] && [ -x "$path" ] || return 1
-  if command -v timeout >/dev/null 2>&1; then runner=timeout
-  elif command -v gtimeout >/dev/null 2>&1; then runner=gtimeout
+  if command -v timeout >/dev/null 2>&1; then runner='timeout'
+  elif command -v gtimeout >/dev/null 2>&1; then runner='gtimeout'
   fi
   [ -n "$runner" ] || return 1
   "$runner" "$FM_CURSOR_PROBE_TIMEOUT" "$path" "$@" 2>/dev/null
