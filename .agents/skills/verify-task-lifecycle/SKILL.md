@@ -109,7 +109,7 @@ A worker that dies after its `done:` derives to its review phase rather than `wa
   `Drain` presents every open hold at once.
   So a two-task behavior seen from one task is a one-task behavior with the same weak fairness, and every property is per task.
   Add a second task when a step treats tasks differently, such as a tick that delivers only some holds or a channel that rate-limits.
-  Two tasks are near the product of two copies; see Run it for a measured two-task run.
+  Two tasks are near the product of two copies, about 440 million states, so the check and its time budget are for one task; see Run it for a measured two-task run.
 - Time is abstract: every window is one `Tick`, so the model proves that a ping comes, not when.
   The ping-time bound belongs to behaviour tests at production constants.
 - Fairness: only `Tick` and `KeeperRun` are weakly fair, standing for time and the OS scheduler.
@@ -138,9 +138,10 @@ A config path is relative to this folder.
 Exit 0 means every property holds.
 On a violation, `check.sh` reruns TLC once per property, because TLC names a violated invariant but not a violated temporal property; it prints each violated property with TLC's path to it and exits 12 for safety or 13 for liveness.
 `--all` exits 0 only when the target passes and every variant violates exactly its `Violates:` properties.
-On 2026-12-05, with TLC 2.19 and OpenJDK 21 in a loaded 12-core Linux VM (load 17-21), the target run took a median 34 seconds against 12 seconds for the six-variant model before it, run alternately on the same machine; `--all` took about 21 minutes at a higher load.
-Generating states takes nearly all of it; the liveness checks take a few seconds.
-A two-task run checking only the invariants had found 1.45 million distinct states after 60 seconds, with 957,660 still queued.
+On 2026-12-06, with TLC 2.19 and OpenJDK 21 in a 12-core Linux VM at load 9 to 12, the target run took a median 3.5 seconds (3.2 to 4.0) against 8.1 seconds (7.6 to 9.1) for the six-variant model before it, three runs each, run alternately; `--all` took about 5 minutes.
+The liveness bookkeeping TLC does while it generates states costs more than generating them: without its `PROPERTY` lines the target takes 1.8 of its 3.5 seconds and the six-variant model 1.7 of its 8.1, and TLC's final liveness check reports at most one second.
+Writing each liveness property as `[]<>Q` instead of a leads-to lets TLC skip the tableau, which more than halved the run, and zeroing the counters while a hold is open cut the states from 90,213 to 20,925.
+A two-task run checking only the invariants had found 3.9 million distinct states after 63 seconds, with 2.3 million still queued.
 A safety violation's path is the shortest one; a liveness violation's path is a lasso whose prefix may wander and differ between runs, so read the cycle at its end.
 It needs a Java runtime (`brew install openjdk`) and TLC 2.19 from the TLA+ Toolbox (`brew install --cask tla+-toolbox`); `FM_TLA_JAVA` and `FM_TLA2TOOLS_JAR` override the paths.
 
