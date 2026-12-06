@@ -537,19 +537,10 @@ PATH="$MKBIN:$FAKEBIN:$PATH" FM_TEST_REAL_MKTEMP="$REAL_MKTEMP" \
   FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" FM_HOME_SUMMARY_TIMEOUT=12 \
   WRITER="$WRITER" python3 - <<'PY' \
   || fail "detached lock initialization blocked its foreground caller"
-import os
-import signal
-import subprocess
-import time
-
+import os, signal, subprocess, time
 started = time.monotonic()
-process = subprocess.Popen(
-    [os.environ["WRITER"], "--detach"],
-    stdin=subprocess.DEVNULL,
-    stdout=subprocess.DEVNULL,
-    stderr=subprocess.DEVNULL,
-    start_new_session=True,
-)
+process = subprocess.Popen([os.environ["WRITER"], "--detach"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 try:
     result = process.wait(timeout=20)
 except subprocess.TimeoutExpired:
@@ -561,13 +552,12 @@ if result != 0:
 if os.path.exists(os.environ["FM_TEST_MKTEMP_DONE_MARKER"]):
     raise SystemExit("the detached foreground caller waited until stalled initialization completed")
 init_marker = os.environ["FM_TEST_MKTEMP_MARKER"]
-if os.path.exists(init_marker):
-    marker_pid = open(init_marker, encoding="utf-8").read().strip()
+marker_pid = open(init_marker, encoding="utf-8").read().strip() if os.path.exists(init_marker) else ""
+try:
     if marker_pid:
-        try:
-            os.kill(int(marker_pid), 0)
-        except ProcessLookupError:
-            raise SystemExit("the detached foreground caller returned only after bounded initialization ended")
+        os.kill(int(marker_pid), 0)
+except ProcessLookupError:
+    raise SystemExit("the detached foreground caller returned only after bounded initialization ended")
 if time.monotonic() - started >= 10:
     raise SystemExit("the detached foreground caller waited for state initialization")
 PY

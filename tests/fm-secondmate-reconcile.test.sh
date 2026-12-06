@@ -88,8 +88,7 @@ while IFS= read -r -d '' a; do rargs+=("$a"); done \
 cmd=${rargs[0]}
 rc=0
 if [ "${FM_TEST_RECONCILE_REMOTE_DELAY:-0}" -gt 0 ]; then
-  sleep "$FM_TEST_RECONCILE_REMOTE_DELAY"
-  [ -z "${FM_TEST_RECONCILE_REMOTE_DONE:-}" ] || : > "$FM_TEST_RECONCILE_REMOTE_DONE"
+  sleep "$FM_TEST_RECONCILE_REMOTE_DELAY"; [ -z "${FM_TEST_RECONCILE_REMOTE_DONE:-}" ] || : > "$FM_TEST_RECONCILE_REMOTE_DONE"
 fi
 env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" \
   "$FM_REMOTE_CODE_ROOT/bin/$cmd" "${rargs[@]:1}" || rc=$?
@@ -469,8 +468,7 @@ test_busy_lifecycle_locks_never_hold_up_the_digest() {
       fail "a busy $label lock blocked the reconcile path"
     fi
     wait "$notify" || fail "a busy $label lock made notify fail"
-    kill -0 "$holder" 2>/dev/null || fail "the $label lock holder exited before notify returned"
-    : > "$release"
+    kill -0 "$holder" 2>/dev/null || fail "the $label lock holder exited before notify returned"; : > "$release"
     wait "$holder" || fail "the $label lock holder failed"
     out=$(cat "$home/notify.out")
     assert_contains "$out" "skipped: mate lock" \
@@ -935,10 +933,8 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
     "$RECONCILE" request --snapshot - > "$home/request.out" \
     || fail "the reconcile notify request could not be recorded"
   elapsed=$(( $(date +%s) - started ))
-  [ ! -e "$home/remote-delay.done" ] \
-    || fail "Bearings waited until the delayed remote ssh completed (${elapsed}s)"
-  [ "$elapsed" -lt 45 ] \
-    || fail "Bearings and request publication waited past the collector budget behind remote delivery (${elapsed}s)"
+  [ ! -e "$home/remote-delay.done" ] || fail "Bearings waited until the delayed remote ssh completed (${elapsed}s)"
+  [ "$elapsed" -lt 45 ] || fail "Bearings and request publication waited past the collector budget behind remote delivery (${elapsed}s)"
   printf '%s' "$snap" | jq -e '.secondmates | any(.id == "remote-offpath-mate" and .freshness == "cached" and .age_seconds == 100)' >/dev/null \
     || fail "the delayed queue did not leave an age-labeled cached mismatch row"
   requests=$(find "$home/state/reconcile-notify" -maxdepth 1 -type f -name 'request-*.json' | wc -l | tr -d '[:space:]')

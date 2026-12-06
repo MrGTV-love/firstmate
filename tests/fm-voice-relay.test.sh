@@ -4366,11 +4366,8 @@ for run in runs:
     check(marks["tool_use"] <= marks["tool_answered"] <= marks["first_audio"] <= marks["reply_end"],
           "turn %s reports its marks out of order: %r" % (run["run"], marks))
     tool_s = marks["tool_answered"] - marks["tool_use"]
-    net_first = first - tool_s
-    check(0.2 < net_first < 1.6,
-          "turn %s reported first audio at %.3fs (net %.3fs excluding %.3fs tool), "
-          "which is not measured from the captain's talk end"
-          % (run["run"], first, net_first, tool_s))
+    check(0.2 < first - tool_s < 1.6, "turn %s reported first audio at %.3fs (excluding %.3fs tool), not "
+          "measured from the captain's talk end" % (run["run"], first, tool_s))
     check(run["first_frame_s"] is not None and run["first_played_s"] is not None,
           "turn %s reported no wire or playback figure" % run["run"])
 
@@ -4544,11 +4541,9 @@ said = " ".join(sessions[1]["said"])
 check("{} in flight".format(records["in_flight"]) in said,
       "the answer did not carry the count: %r" % said)
 check(said in transcript, "the captain never heard the answer: %r" % transcript)
-good_marks = good["relay_marks_since_talk_end"]
-good_tool = good_marks["tool_answered"] - good_marks["tool_use"]
+good_tool = good["relay_marks_since_talk_end"]["tool_answered"] - good["relay_marks_since_talk_end"]["tool_use"]
 check(good["first_audio_s"] is not None and 0.2 < good["first_audio_s"] - good_tool < 1.6,
-      "the recovered turn reported first audio at %r (excluding %.3fs tool), which is not measured from "
-      "the captain's talk end" % (good["first_audio_s"], good_tool))
+      "the recovered turn's first audio %r (minus %.3fs tool) is not from talk end" % (good["first_audio_s"], good_tool))
 check(os.path.getsize(os.path.join(root, "reply.pcm"))
       == sessions[1]["reply_audio_bytes"],
       "the reply audio the client wrote is not what the good session sent")

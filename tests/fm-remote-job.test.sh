@@ -298,10 +298,7 @@ HOME="$ACCOUNT_HOME" PATH="$RUNTIME_BIN:/usr/bin:/bin:/usr/sbin:/sbin" FM_FAKE_P
   FM_ROOT_OVERRIDE="$REMOTE_ROOT" FM_REMOTE_JOB_STATE_ROOT="$STATE_ROOT" \
   FM_REMOTE_JOB_PLATFORM_OVERRIDE=Linux FM_REMOTE_JOB_TIMEOUT=30 \
   "$REMOTE_ROOT/bin/fm-remote-job-worker.sh" > "$TMP_ROOT/worker.out" 2> "$TMP_ROOT/worker.err" &
-for _ in $(seq 1 400); do
-  [ -f "$STATE_ROOT/worker.ready" ] && break
-  sleep 0.05
-done
+for _ in $(seq 1 400); do [ -f "$STATE_ROOT/worker.ready" ] && break; sleep 0.05; done
 assert_present "$STATE_ROOT/worker.ready" "the worker did not publish its readiness heartbeat"
 
 file_mode() {
@@ -351,10 +348,7 @@ fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
   fm-delay-job.sh 4 "$ACTIVE_SIDE_EFFECT" < /dev/null > /dev/null
 JOB_ID=$FM_REMOTE_JOB_ID
 JOB_DIR="$STATE_ROOT/jobs/$JOB_ID"
-for _ in $(seq 1 400); do
-  [ "$(fm_remote_job_read_state "$JOB_DIR" 2>/dev/null || true)" = running ] && break
-  sleep 0.05
-done
+for _ in $(seq 1 400); do [ "$(fm_remote_job_read_state "$JOB_DIR" 2>/dev/null || true)" = running ] && break; sleep 0.05; done
 [ "$(fm_remote_job_read_state "$JOB_DIR" 2>/dev/null || true)" = running ] \
   || fail "the active-job readiness fixture did not begin running"
 ACTIVE_WORKER_PID=$(cat "$STATE_ROOT/worker.pid")
@@ -436,10 +430,7 @@ QUEUED_SIDE_EFFECT="$TMP_ROOT/queued-side-effect"
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" fm-timeout-job.sh < /dev/null > /dev/null
 FIRST_JOB_ID=$FM_REMOTE_JOB_ID
 FIRST_JOB_DIR="$STATE_ROOT/jobs/$FIRST_JOB_ID"
-for _ in $(seq 1 400); do
-  [ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] && break
-  sleep 0.05
-done
+for _ in $(seq 1 400); do [ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] && break; sleep 0.05; done
 [ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] \
   || fail "the blocking job did not begin running"
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" fm-touch-job.sh "$QUEUED_SIDE_EFFECT" < /dev/null > /dev/null
@@ -462,10 +453,7 @@ fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
   fm-gated-delay-job.sh "$FIRST_GATE" 6 "$FIRST_DELAYED_SIDE_EFFECT" < /dev/null > /dev/null
 FIRST_JOB_ID=$FM_REMOTE_JOB_ID
 FIRST_JOB_DIR="$STATE_ROOT/jobs/$FIRST_JOB_ID"
-for _ in $(seq 1 400); do
-  [ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] && break
-  sleep 0.05
-done
+for _ in $(seq 1 400); do [ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] && break; sleep 0.05; done
 [ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] \
   || fail "the first delayed job did not begin running"
 FM_REMOTE_JOB_TIMEOUT=10
@@ -502,10 +490,7 @@ fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
   fm-remote-delta-read.sh "$REPLY_LOG_REL" 0 "$EMPTY_SHA" 40 < /dev/null > /dev/null
 POLL_JOB_ID=$FM_REMOTE_JOB_ID
 POLL_JOB_DIR="$STATE_ROOT/jobs/$POLL_JOB_ID"
-for _ in $(seq 1 400); do
-  [ "$(fm_remote_job_read_state "$POLL_JOB_DIR" 2>/dev/null || true)" = running ] && break
-  sleep 0.05
-done
+for _ in $(seq 1 400); do [ "$(fm_remote_job_read_state "$POLL_JOB_DIR" 2>/dev/null || true)" = running ] && break; sleep 0.05; done
 [ "$(fm_remote_job_read_state "$POLL_JOB_DIR" 2>/dev/null || true)" = running ] \
   || fail "the long-poll job did not begin running"
 PREEMPT_BEGAN=$(date +%s)
@@ -545,10 +530,7 @@ fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
   fm-remote-delta-read.sh "$REPLY_LOG_REL" 0 "$EMPTY_SHA" 6 < /dev/null > /dev/null
 FIRST_JOB_ID=$FM_REMOTE_JOB_ID
 FIRST_JOB_DIR="$STATE_ROOT/jobs/$FIRST_JOB_ID"
-for _ in $(seq 1 400); do
-  [ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] && break
-  sleep 0.05
-done
+for _ in $(seq 1 400); do [ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] && break; sleep 0.05; done
 [ "$(fm_remote_job_read_state "$FIRST_JOB_DIR" 2>/dev/null || true)" = running ] \
   || fail "the first sibling poll did not begin running"
 POLL_PAIR_BEGAN=$(date +%s)
@@ -575,10 +557,7 @@ FM_REMOTE_JOB_TIMEOUT=60 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$RE
   fm-shutdown-job.sh "$STARTED" "$SHUTDOWN_SIDE_EFFECT" "$SHUTDOWN_FIFO" < /dev/null > /dev/null
 JOB_ID=$FM_REMOTE_JOB_ID
 JOB_DIR="$STATE_ROOT/jobs/$JOB_ID"
-for _ in $(seq 1 400); do
-  [ -f "$STARTED" ] && break
-  sleep 0.05
-done
+for _ in $(seq 1 400); do [ -f "$STARTED" ] && break; sleep 0.05; done
 assert_present "$STARTED" "the shutdown fixture did not begin executing"
 GROUP_PID=$(cat "$JOB_DIR/.claim/group")
 kill -0 -- "-$GROUP_PID" 2>/dev/null \

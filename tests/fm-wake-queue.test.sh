@@ -3703,10 +3703,8 @@ test_live_presentation_holder_is_deadlined_without_weakening_ack() {
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$state/.status-presentation-lock" "$dir/wait.elapsed" \
     > "$dir/presentation-helper.out" 2> "$dir/presentation-helper.err" || rc=$?
   elapsed=$(cat "$dir/wait.elapsed")
-  kill -0 "$presentation_holder" 2>/dev/null \
-    || fail "bounded lock acquire returned only after its live holder exited"
-  [ "$elapsed" -le 15 ] \
-    || { kill "$presentation_holder" 2>/dev/null || true; fail "bounded lock acquire delayed for ${elapsed}s"; }
+  kill -0 "$presentation_holder" 2>/dev/null || fail "bounded lock acquire returned only after its live holder exited"
+  [ "$elapsed" -le 15 ] || { kill "$presentation_holder" 2>/dev/null || true; fail "bounded lock acquire delayed for ${elapsed}s"; }
   [ "$rc" -eq 124 ] \
     || { kill "$presentation_holder" 2>/dev/null || true; fail "presentation helper did not report its deadline (rc=$rc)"; }
   [ ! -s "$dir/presentation-helper.err" ] \
