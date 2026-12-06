@@ -25,7 +25,7 @@ shim.mkdir()
 # Test-only injection at the native observation boundary, never a production
 # environment override. The same executable owners run normally underneath it.
 proxy = shim / 'python3'
-proxy.write_text('#!' + python + '\n' + '''import json, os, runpy, sys
+proxy.write_text('#!' + python + '\n' + '''import json, os, runpy, sys, time
 real = sys.executable
 def scope_coalition(info, registry, root):
     import time as _time
@@ -277,6 +277,22 @@ if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) in ('fm-cpu-pass.py', 'fm
             raise AssertionError('unexpected database ' + str(database))
         return connect(pathlib.Path(os.environ['CASE_DB']).resolve().as_uri() + separator + query, *args, **kwargs)
     sqlite3.connect = isolated
+    stamp_path = os.environ.get('FM_TEST_FINALIZED_STAMP')
+    if stamp_path:
+        real_fsync = os.fsync
+        def fsync(descriptor):
+            real_fsync(descriptor)
+            stamp = time.monotonic()
+            if not os.path.exists(stamp_path):
+                for line in open(os.environ['FM_DURATION_FILE']).read().splitlines():
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if row.get('key') == 'no-mistakes.run' and 'event' not in row:
+                        open(stamp_path, 'w').write(repr(stamp))
+                        break
+        os.fsync = fsync
     sys.executable = __file__
     sys.argv = sys.argv[1:]
     runpy.run_path(sys.argv[0], run_name='__main__')

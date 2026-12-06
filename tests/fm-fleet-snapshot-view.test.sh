@@ -1221,7 +1221,7 @@ EOF
 }
 
 test_current_status_pr() {
-  local home fakebin countbin call_log cmd real out id utf8 base_calls disc_calls base_grep_large disc_grep_large base_read_large disc_read_large delta_calls
+  local home fakebin countbin call_log cmd real out id utf8 base_calls disc_calls base_grep_large disc_grep_large base_read_large disc_read_large base_head_large base_utime_large delta_calls
   utf8=$(locale -a 2>/dev/null | grep -i -E '^(C|en_US)\.utf-?8$' | head -1)
   [ -n "$utf8" ] || fail "no UTF-8 locale is installed to read a status log under"
   home=$(make_home current-status-pr)
@@ -1288,15 +1288,19 @@ EOF
   out=$(PATH="$countbin:$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   base_calls=$(wc -l < "$call_log" | tr -d ' ')
   base_grep_large=$(grep -c '^grep .*large\.status' "$call_log" || true)
-  base_read_large=$(grep -c 'large\.status' "$call_log" || true)
+  base_read_large=$(grep -cE '^(grep|tail|head|sed|awk|perl|python3|cat|dd) .*large\.status' "$call_log" || true)
+  base_head_large=$(grep -cE '^head .*large\.status' "$call_log" || true)
+  base_utime_large=$(grep -c '^perl -e utime.*large\.status' "$call_log" || true)
   printf '%s' "$out" | jq -e '.tasks[] | select(.id == "large") | .pr.url == "https://github.com/example/repo/pull/16" and .pr.source == "meta"' >/dev/null || fail "explicit pr= lost to the long status log"
   [ "$base_grep_large" -eq 0 ] || fail "explicit pr= still scanned large.status with grep ($base_grep_large times)"
+  [ "$base_read_large" -eq 2 ] && [ "$base_head_large" -eq 1 ] && [ "$base_utime_large" -eq 1 ] \
+    || fail "explicit pr= touched large.status beyond the one status read and its timestamp ($base_read_large reader calls: $base_head_large head, $base_utime_large utime)"
   fm_write_meta "$home/state/large.meta" "kind=ship" "remote_host=example.invalid"
   : > "$call_log"
   out=$(PATH="$countbin:$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   disc_calls=$(wc -l < "$call_log" | tr -d ' ')
   disc_grep_large=$(grep -c '^grep .*large\.status' "$call_log" || true)
-  disc_read_large=$(grep -c 'large\.status' "$call_log" || true)
+  disc_read_large=$(grep -cE '^(grep|tail|head|sed|awk|perl|python3|cat|dd) .*large\.status' "$call_log" || true)
   delta_calls=$((disc_calls - base_calls))
   printf '%s' "$out" | jq -e '.tasks[] | select(.id == "large") | .pr.url == "https://github.com/example/repo/pull/15" and .pr.source == "status_event"' >/dev/null || fail "long status log lost newest PR"
   [ "$disc_grep_large" -eq 1 ] && [ "$delta_calls" -le 4 ] && [ "$disc_read_large" -eq $((base_read_large + 1)) ] \

@@ -863,8 +863,8 @@ EOF
   grep25=$(grep -c '^grep$' "$log" || true)
   ( PS4='+XT '; exec 2> "$dir/trace5"; set -x; status_open_decisions_dated "$f5" > /dev/null )
   ( PS4='+XT '; exec 2> "$dir/trace25"; set -x; status_open_decisions_dated "$f25" > /dev/null )
-  steps5=$(grep -c '^+XT' "$dir/trace5" || true)
-  steps25=$(grep -c '^+XT' "$dir/trace25" || true)
+  steps5=$(grep -cE '^\++XT' "$dir/trace5" || true)
+  steps25=$(grep -cE '^\++XT' "$dir/trace25" || true)
   assert_equals 5 "$(printf '%s\n' "$out5" | grep -c .)" "the 5-open fixture did not leave 5 decisions open"
   assert_equals "$expected_count" "$(printf '%s\n' "$out25" | grep -c .)" "the fixture did not leave 25 decisions open"
   assert_equals "$(printf 'lane-q001\tneeds-decision\t1700000001\tquestion 1')" "$(printf '%s\n' "$out25" | head -1)" \
@@ -962,8 +962,8 @@ EOF
     || fail "folding 400 transitions used $calls_u external calls under $utf8 and $calls_c under C; expected constant single-pass work"
   ( PS4='+XT '; exec 2> "$dir/trace_narrow"; set -x; LC_ALL=C status_open_decisions "$fnarrow" > /dev/null )
   ( PS4='+XT '; exec 2> "$dir/trace_wide"; set -x; LC_ALL=C status_open_decisions "$f" > /dev/null )
-  steps_narrow=$(grep -c '^+XT' "$dir/trace_narrow" || true)
-  steps_wide=$(grep -c '^+XT' "$dir/trace_wide" || true)
+  steps_narrow=$(grep -cE '^\++XT' "$dir/trace_narrow" || true)
+  steps_wide=$(grep -cE '^\++XT' "$dir/trace_wide" || true)
   [ "$steps_narrow" -gt 0 ] && [ $((steps_wide * 100)) -le $((steps_narrow * 115)) ] \
     || fail "folding over 40 wide open decisions took $steps_wide shell steps vs $steps_narrow for 4; every transition walks the open set"
   pass "folding 400 transitions over a wide multibyte open set is byte-identical under $utf8 and C with $calls_u external calls"

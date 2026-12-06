@@ -807,24 +807,8 @@ if name == 'outer':
     env['FM_DURATION_FILE'] = str(folder / 'durations.jsonl')
     env['FM_DURATION_ABSOLUTE_SECS'] = '3'
     duration = [str(proxy), str(repo / 'bin/fm-duration.py'), 'run', '--pipeline-priority', 'machinery', 'no-mistakes.run', '--', str(fake_nm)]
-    watcher_code = (
-        'import json, sys, time, pathlib\n'
-        'path, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])\n'
-        'while True:\n'
-        '    try: lines = path.read_text().splitlines()\n'
-        '    except OSError: lines = []\n'
-        '    for line in lines:\n'
-        '        try: row = json.loads(line)\n'
-        '        except ValueError: continue\n'
-        "        if row.get('key') == 'no-mistakes.run' and 'event' not in row:\n"
-        '            stamp = time.monotonic()\n'
-        "            out.with_name(out.name + '.part').write_text(repr(stamp))\n"
-        "            out.with_name(out.name + '.part').rename(out)\n"
-        '            sys.exit(0)\n'
-        '    time.sleep(0.002)\n'
-    )
-    final_stamp = folder / 'final.stamp'
-    watcher = subprocess.Popen([python, '-I', '-c', watcher_code, env['FM_DURATION_FILE'], str(final_stamp)])
+    final_stamp = folder / 'finalized.ts'
+    env['FM_TEST_FINALIZED_STAMP'] = str(final_stamp)
     t_launch = time.monotonic()
     child = launch(duration + ['axi', 'run', '--intent', 'outer'], env, folder / 'fresh')
     pending(folder, 1)
@@ -839,8 +823,7 @@ if name == 'outer':
     assert (folder / 'outer.started').exists()
     samples = lambda key='no-mistakes.run': [row for row in map(json.loads, Path(env['FM_DURATION_FILE']).read_text().splitlines())
                                              if row.get('key') == key and 'event' not in row]
-    wait_for(lambda: final_stamp.exists(), 'the finalized duration sample stamp')
-    watcher.wait(timeout=10)
+    assert final_stamp.exists(), 'the proxy never stamped the duration sample finalization'
     t_final = float(final_stamp.read_text())
     queue_wait_ms = (t_release - t_queued) * 1000
     post_release_ms = (t_final - t_release) * 1000
