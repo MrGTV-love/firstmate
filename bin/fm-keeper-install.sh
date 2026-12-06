@@ -59,7 +59,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CODE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 FM_HOME="${FM_HOME:-$CODE_ROOT}"
 case "$FM_HOME" in /*) ;; *) FM_HOME="$PWD/$FM_HOME" ;; esac
-normal_path() { python3 -I -c 'import os, sys; print(os.path.normpath(sys.argv[1]))' "$1"; }
+normal_path() { python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 FM_HOME=$(normal_path "$FM_HOME")
 STATE="$FM_HOME/state"
 CONFIG="$FM_HOME/config"
@@ -233,13 +233,65 @@ legacy_present() {  # <kind>
   [ -f "$AGENT_DIR/$label.plist" ] || [ -n "$(legacy_labels "$1")" ] || loaded "$label"
 }
 
+plist_home() {  # <plist>
+  python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["EnvironmentVariables"]["FM_HOME"])' "$1" 2>/dev/null
+}
+
+unit_home() {  # <service>
+  python3 -I - "$1" <<'PY' 2>/dev/null
+import shlex, sys
+for line in open(sys.argv[1]).read().splitlines():
+    if line.startswith("Environment="):
+        name, _, value = shlex.split(line[len("Environment="):].replace("%%", "%"))[0].partition("=")
+        if name == "FM_HOME":
+            print(value)
+PY
+}
+
 legacy_labels() {  # <kind>; labels of this home's legacy agents, whatever spelling named the home
   local file home
   for file in "$AGENT_DIR"/com.firstmate."$1".*.plist; do
     [ -f "$file" ] || continue
-    home=$(python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["EnvironmentVariables"]["FM_HOME"])' "$file" 2>/dev/null) || continue
+    home=$(plist_home "$file") || continue
     [ "$(normal_path "$home")" = "$FM_HOME" ] || continue
     basename "$file" .plist
+  done
+}
+
+keeper_twins() {  # other keeper jobs of this home on this backend, keyed by another spelling of it
+  local file home name
+  if [ "$BACKEND" = launchd ]; then
+    for file in "$AGENT_DIR"/com.firstmate.keeper.*.plist; do
+      [ -f "$file" ] || continue
+      name=$(basename "$file" .plist)
+      [ "$name" != "$LABEL" ] || continue
+      home=$(plist_home "$file") || continue
+      [ "$(normal_path "$home")" = "$FM_HOME" ] && printf '%s\n' "$name"
+    done
+  else
+    for file in "$UNIT_DIR"/firstmate-keeper-*.service; do
+      [ -f "$file" ] || continue
+      name=$(basename "$file" .service)
+      [ "$name" != "$UNIT" ] || continue
+      home=$(unit_home "$file") || continue
+      [ "$(normal_path "$home")" = "$FM_HOME" ] && printf '%s\n' "$name"
+    done
+  fi
+  return 0
+}
+
+retire_keeper_twins() {
+  local name
+  for name in $(keeper_twins); do
+    if [ "$BACKEND" = launchd ]; then
+      launchd_bootout "$name" || die "launchctl still has $name loaded"
+      rm -f "$AGENT_DIR/$name.plist" || die "cannot remove $AGENT_DIR/$name.plist"
+    else
+      "$SYSTEMCTL" --user disable --now "$name.timer" >/dev/null 2>&1 || true
+      rm -f "$UNIT_DIR/$name.service" "$UNIT_DIR/$name.timer"
+      "$SYSTEMCTL" --user daemon-reload >/dev/null 2>&1 || true
+    fi
+    printf 'removed duplicate %s\n' "$name"
   done
 }
 
@@ -300,6 +352,7 @@ cmd_install() {
     "$SYSTEMCTL" --user enable --now "$UNIT.timer" || die "systemctl --user enable failed for $UNIT.timer"
     "$SYSTEMCTL" --user restart "$UNIT.timer" || die "systemctl --user restart failed for $UNIT.timer"
   fi
+  retire_keeper_twins
   retire_legacy_agents
   printf 'installed %s (every %ss) for %s\n' "$(job_name)" "$interval" "$FM_HOME"
 }
@@ -316,6 +369,7 @@ job_current() {
   require_seams
   job_present && loaded || return 1
   ! legacy_present watchdog && ! legacy_present landing-loop || return 1
+  [ -z "$(keeper_twins)" ] || return 1
   interval=$(installed_interval)
   [ -n "$interval" ] || return 1
   if [ "$BACKEND" = launchd ]; then

@@ -177,6 +177,18 @@ test_job_identity_and_environment() {
   spelled=$(installer "$dir" "$home/./" install --print --backend launchd | sed -n 's/.*<string>\(com\.firstmate\.keeper\.[0-9]*\)<\/string>.*/\1/p')
   [ -n "$plain" ] || fail "no launchd label rendered"
   assert_equals "$plain" "$spelled" "one home has one job whatever its spelling"
+  ln -s "$home" "$dir/link"
+  spelled=$(installer "$dir" "$dir/link/../home" install --print --backend launchd | sed -n 's/.*<string>\(com\.firstmate\.keeper\.[0-9]*\)<\/string>.*/\1/p')
+  assert_equals "$plain" "$spelled" "a symlink to the home is the same home"
+  mkdir -p "$dir/agents"
+  fake_launchctl "$dir"
+  installer "$dir" "$home" install --print --backend launchd > "$dir/agents/com.firstmate.keeper.1.plist"
+  out=$(installer "$dir" "$home" ensure --check --backend launchd)
+  assert_equals missing "$out" "another job of the same home is not current"
+  out=$(installer "$dir" "$home" ensure --backend launchd 2>&1)
+  expect_code 0 "$?" "ensure retires the duplicate job: $out"
+  assert_absent "$dir/agents/com.firstmate.keeper.1.plist" "the duplicate job is removed"
+  assert_present "$dir/agents/$plain.plist" "one job remains for the home"
   out=$(NM_HOME=rel/nm FM_KEEPER_STEP_SECS=77 FM_SUPERVISION_MODEL=persistent installer "$dir" "$home" install --print --backend systemd)
   case "$out" in
     *'"FM_KEEPER_STEP_SECS=77"'*'"FM_SUPERVISION_MODEL=persistent"'*'"NM_HOME=rel/nm"'*) pass "the job keeps the watcher's settings" ;;
