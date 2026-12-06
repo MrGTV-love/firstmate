@@ -347,6 +347,7 @@ SH
 # the captain-hold read after it, however many lanes are waiting.
 test_silent_backlog_read_stays_inside_the_watcher_grace() {
   local dir name shows body start elapsed
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
   for name in phase hold; do
     case "$name" in
       phase) shows=1; body='exec sleep 60' ;;
@@ -370,6 +371,7 @@ test_silent_backlog_read_stays_inside_the_watcher_grace() {
 test_a_new_session_during_the_backlog_read_is_not_relaunched() {
   local dir
   dir=$(make_lane new-generation-during-read)
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
   make_backlog_stub "$dir" '"$root/bin/fm-busy-event.sh" arm "$dir/state" lane --state idle --source claude-hook --event launch-brief >/dev/null; row'
   scan_lane "$dir" || fail "new-generation scan failed"
   [ -s "$dir/shows.log" ] || fail "the new-generation case never read the backlog"
@@ -385,6 +387,7 @@ test_a_lane_that_always_times_out_does_not_hold_the_front() {
   local dir
   dir=$(make_lane stuck-front)
   add_lane "$dir" lane2
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
   make_backlog_stub "$dir" '[ "$2" = lane ] && exec sleep 60; row'
   printf 'gone\n' > "$dir/state/.session-end-cursor"
   scan_lane "$dir" 66 || fail "first stuck-lane scan failed"
@@ -410,6 +413,7 @@ test_an_ineligible_lane_does_not_starve_a_later_one() {
           && mv "$dir/state/lane.meta.new" "$dir/state/lane.meta"
         ;;
     esac
+    # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
     make_backlog_stub "$dir" '[ "$2" = lane ] && exec sleep 60; row'
     scan_lane "$dir" 66 || fail "starve $name scan failed"
     grep -q '^show lane$' "$dir/shows.log" \

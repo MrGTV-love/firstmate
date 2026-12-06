@@ -117,6 +117,7 @@ test_ungated_homes_refuse_a_fresh_spawn_over_an_existing_task_record() {
       manual) printf 'manual\n' > "$home/config/backlog-backend" ;;
       no-file) rm "$home/data/backlog.md" ;;
     esac
+    # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
     printf '#!/bin/sh\ncase "$1" in show) : > "%s"; exec sleep 60 ;; esac\nexec "%s" "$@"\n' \
       "$case_dir/backlog-read" "$(command -v tasks-axi)" > "$case_dir/fakebin/tasks-axi"
     chmod +x "$case_dir/fakebin/tasks-axi"
