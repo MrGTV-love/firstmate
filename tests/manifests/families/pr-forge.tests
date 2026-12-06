@@ -24,6 +24,7 @@ fm-pr-degraded-watch.test.sh
 fm-pr-merge-checks.test.sh
 fm-pr-merge-forges.test.sh
 fm-pr-merge-taskless.test.sh
+fm-pr-merge-tested-tree.test.sh
 fm-pr-merge.test.sh
 fm-pr-poll-template-update.test.sh
 fm-pr-ready-reconcile.test.sh

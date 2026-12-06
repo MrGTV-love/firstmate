@@ -1339,6 +1339,19 @@ landing_waiter_visible() {
   return 1
 }
 
+# The record reads finish before the final tip read: after the last compare
+# read nothing reads Actions or check runs, and one invocation reads the
+# records once. Args: case_dir label
+assert_final_read_is_offline() {
+  local last
+  last=$(grep -n '/compare/' "$1/gh.log" | tail -1 | cut -d: -f1)
+  [ -n "$last" ] || fail "$2: the final tip read never happened"
+  if tail -n +"$((last + 1))" "$1/gh.log" | grep -qE 'actions/|check-runs'; then
+    fail "$2: Actions evidence was read after the final tip read"
+  fi
+  assert_equals 1 "$(grep -c '/artifacts' "$1/gh.log")" "$2: verified records were not reused within one invocation"
+}
+
 # Run one group's registered selection in the order the group registered it.
 # Each group assigns pr_merge_test_cases before calling this; tests/lib.sh's
 # fm_test_run_cases owns the selection and refuses an unknown name.
