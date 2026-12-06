@@ -17,7 +17,7 @@ export FAKE_CLAUDE
 
 install_autoarm_scripts() {
   # The hook, plus the siblings it executes rather than sources.
-  fm_test_copy_bin_closure "$1/bin" fm-claude-stop-autoarm.sh fm-claude-hold-release.sh fm-lock.sh fm-afk-contract.sh \
+  fm_test_copy_bin_closure "$1/bin" fm-claude-stop-autoarm.sh fm-lock.sh fm-afk-contract.sh \
     || fail "could not copy the auto-arm scripts into $1/bin"
 }
 

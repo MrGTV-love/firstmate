@@ -213,7 +213,7 @@ test_touch_epoch_preserves_repeated_dst_hour() {
 }
 
 test_copy_bin_closure() (
-  local dir="$TMP_ROOT/bin-closure" src dest out rc pid name
+  local dir="$TMP_ROOT/bin-closure" src dest out rc name
   src="$dir/src"
   mkdir -p "$src"
   cat > "$src/fm-entry.sh" <<'SH'
@@ -252,12 +252,18 @@ SH
   out=$("$dest/fm-entry.sh") || fail "the copied entry did not run from its closure"
   assert_equals "a b c py" "$out" "the copied entry runs from its closure alone"
   [ -x "$dest/fm-entry.sh" ] || fail "the closure copy dropped the entry's executable bit"
+  (IFS=: && fm_test_copy_bin_closure --from "$src" "$dir/ifs/bin" fm-entry.sh) || fail "the closure copy failed under a caller IFS of ':'"
+  assert_equals "fm-a.sh fm-b.sh fm-c.sh fm-d.sh fm-entry.sh fm-helper.py " "$(cd "$dir/ifs/bin" && LC_ALL=C && printf '%s ' *)" \
+    "the closure is the same whatever IFS the caller has set"
 
   mkdir -p "$dir/stubbed/bin"
-  printf 'B_SAYS=stub\n' > "$dir/stubbed/bin/fm-b.sh"
+  cat > "$dir/stubbed/bin/fm-b.sh" <<'SH'
+. "${BASH_SOURCE[0]%/*}/fm-d.sh"
+B_SAYS=stub
+SH
   fm_test_copy_bin_closure --from "$src" "$dir/stubbed/bin" fm-entry.sh || fail "the closure copy refused a fixture stub"
   out=$(cd "$dir/stubbed/bin" && LC_ALL=C && printf '%s ' *)
-  assert_equals "fm-a.sh fm-b.sh fm-entry.sh fm-helper.py " "$out" \
+  assert_equals "fm-a.sh fm-b.sh fm-d.sh fm-entry.sh fm-helper.py " "$out" \
     "a stub already in the destination is kept and only what it loads is followed"
   out=$("$dir/stubbed/bin/fm-entry.sh") || fail "the copied entry did not run with the fixture stub"
   assert_equals "a stub  py" "$out" "the copied entry runs against the fixture stub"
@@ -265,17 +271,19 @@ SH
   for name in one two pre lit sub nest; do
     printf ':\n' > "$src/fm-$name.sh"
   done
+  printf 'print("root")\n' > "$src/fm-rootpy.py"
   cat > "$src/fm-lines.sh" <<SH
 . "\$DIR/fm-one.sh"; . '\$DIR/fm-two.sh'
 VAR="a b" . "\$DIR/fm-pre.sh"
-source $src/fm-lit.sh && "\$DIR/fm-exec.sh" acquire
+source /fixture/bin/fm-lit.sh && "\$DIR/fm-exec.sh" acquire
 ( . "\$(cd "\$(dirname "\$0")" && pwd)/fm-nest.sh" ); found=\$(. "\$DIR/fm-sub.sh")
+python3 "\$ROOT/bin/fm-rootpy.py"
 true # . "\$DIR/fm-ghost.sh" or \$DIR/fm-ghost.py
 SH
   fm_test_copy_bin_closure --from "$src" "$dir/lines/bin" fm-lines.sh || fail "the closure copy followed something not sourced"
   out=$(cd "$dir/lines/bin" && LC_ALL=C && printf '%s ' *)
-  assert_equals "fm-lines.sh fm-lit.sh fm-nest.sh fm-one.sh fm-pre.sh fm-sub.sh fm-two.sh " "$out" \
-    "every source argument on a line is followed, and neither a later command nor a trailing comment is"
+  assert_equals "fm-lines.sh fm-lit.sh fm-nest.sh fm-one.sh fm-pre.sh fm-rootpy.py fm-sub.sh fm-two.sh " "$out" \
+    "every source argument and repository-rooted Python helper is followed, and neither a later command nor a trailing comment is"
 
   cat >> "$src/fm-c.sh" <<'SH'
 . "${BASH_SOURCE[0]%/*}/fm-missing.sh"
@@ -296,14 +304,7 @@ SH
   cat > "$src/fm-y.sh" <<'SH'
 [ -n "${X:-}" ] || . "${BASH_SOURCE[0]%/*}/fm-x.sh"
 SH
-  ( fm_test_copy_bin_closure --from "$src" "$dir/cycle/bin" fm-x.sh; printf '%s\n' "$?" > "$dir/cycle.rc" ) &
-  pid=$!
-  if ! fm_test_wait_until --while-alive "$pid" --inactivity 10 -- test -s "$dir/cycle.rc"; then
-    kill "$pid" 2>/dev/null
-    fail "the closure copy did not finish on a source cycle"
-  fi
-  wait "$pid"
-  assert_equals 0 "$(cat "$dir/cycle.rc")" "a source cycle copies successfully"
+  fm_test_copy_bin_closure --from "$src" "$dir/cycle/bin" fm-x.sh || fail "a source cycle did not copy successfully"
   out=$(cd "$dir/cycle/bin" && LC_ALL=C && printf '%s ' *)
   assert_equals "fm-x.sh fm-y.sh " "$out" "a source cycle copies each file once"
   pass "fm_test_copy_bin_closure copies transitive sources and helpers, keeps a fixture stub, refuses a missing sibling, and ends on a cycle"

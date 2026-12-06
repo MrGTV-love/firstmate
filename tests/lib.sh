@@ -1068,7 +1068,7 @@ fm_test_bin_refs() {  # <file>: names of the bin/ siblings it loads, one per lin
         }
         sourcing = word == "." || word == "source"
       }
-      while (match(line, /(\$[A-Za-z_][A-Za-z0-9_]*|[})])\/fm-[A-Za-z0-9_.-]+\.py/)) {
+      while (match(line, /(\$[A-Za-z_][A-Za-z0-9_]*|[})])(\/bin)?\/fm-[A-Za-z0-9_.-]+\.py/)) {
         ref = substr(line, RSTART, RLENGTH)
         sub(/^.*\//, "", ref)
         print ref
@@ -1116,10 +1116,11 @@ fm_test_copy_bin_closure() {
       cp "$src/$name" "$dest/$name" || return 1
     fi
     refs=$(fm_test_bin_refs "$dest/$name") || return 1
-    for ref in $refs; do
+    while IFS= read -r ref; do
+      [ -z "$ref" ] && continue
       _closure_queue+=("$ref")
       _closure_from+=("$name")
-    done
+    done <<<"$refs"
   done
 }
 
