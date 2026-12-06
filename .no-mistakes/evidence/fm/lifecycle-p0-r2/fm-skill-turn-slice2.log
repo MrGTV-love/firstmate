@@ -1,0 +1,15 @@
+ok - S2-B single-owner triggers.json compiles into index.v1.json and matches agent-skill-trigger-index/SKILL.md
+ok - S2-C bounded turns_by_id retention and config/skill-picker.json + --profile precision verified
+ok - S2-D(T1) tiny skill stays inline under Claude budget and claude-proxy delivers >12 KB inline
+ok - S2-A fm-teamclaude-launch.sh --check-capability succeeds when proxy advertises zeroContextSkills
+ok - S2-A fm-teamclaude-launch.sh --check-capability fails closed when capability is absent
+ok - S2-A fm-teamclaude-launch.sh appends custom headers, preserves existing headers, and unsets internal vars
+ok - S2-A fm-teamclaude-launch.sh re-verifies zeroContextSkills at launch time and fails closed when absent
+ok - S2-A hook handoff mode writes 0600 FM-SKILL-INJECT-V1 file (>12 KB inline) and returns compact marker
+ok - S2-A >512 KiB handoff shrinks to read_required (<= 512 KiB) and is not marked injected
+ok - S2-D mixed task-inbox doorbell preserves BOTH substituted doorbell body and trailing prompt lines
+ok - review regressions: cached triggers, upgraded replay window, and byte-ranked handoff shrink
+ok - away-supervisor record keeps its verified kind for the mandatory wake
+ok - relaunch steering after a readable launch-brief doorbell reaches selection
+ok - relaunch steering after a unopened launch-brief doorbell reaches selection
+# all fm-skill-turn-slice2 tests passed

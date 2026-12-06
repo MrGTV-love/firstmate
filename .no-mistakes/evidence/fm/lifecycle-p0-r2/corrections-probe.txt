@@ -1,0 +1,12 @@
+Scratch copy of the model plus action properties NoGradeAtCapHold and AnswerStartsFreshWindow.
+--- model as committed:
+TaskLifecycle.cfg: every property holds over 48021 distinct states
+exit=0
+--- both corrections removed (probe sensitivity control):
+TaskLifecycle.cfg: NoGradeAtCapHold violated (TLC status 13)
+Error: Action property NoGradeAtCapHold is violated.
+Error: The behavior up to this point is:
+TaskLifecycle.cfg: AnswerStartsFreshWindow violated (TLC status 13)
+Error: Action property AnswerStartsFreshWindow is violated.
+Error: The behavior up to this point is:
+exit=13

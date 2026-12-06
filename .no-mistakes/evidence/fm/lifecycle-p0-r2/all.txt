@@ -1,4 +1,3 @@
-$ check.sh --all
 ok   TaskLifecycle.cfg violates: none
 ok   variants/dead-endpoint.cfg violates: EveryOverdueIsPinged ReviewConverges TerminalOrHail 
 ok   variants/firstmate-relay.cfg violates: FirstmateOffReviewPath 
@@ -6,5 +5,3 @@ ok   variants/hail-once.cfg violates: TerminalOrHail
 ok   variants/no-round-cap.cfg violates: ReviewConverges 
 ok   variants/pause-outranks-death.cfg violates: EveryOverdueIsPinged ReviewConverges TerminalOrHail 
 ok   variants/status-resets-due.cfg violates: ReviewConverges TerminalOrHail 
-exit status: 0 (145s-8)
-wall seconds: 137

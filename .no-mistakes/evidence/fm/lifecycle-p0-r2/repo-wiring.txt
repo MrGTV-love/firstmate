@@ -1,9 +1,16 @@
-$ bin/fm-test-run.sh --list --changed --base 17e3743408
+$ bin/fm-test-run.sh --list --changed with a touched lifecycle variant cfg and .tla
+fm-test-run: no tests selected for changes vs HEAD (map is conservative; use --all for the complete suite)
+exit=0 selected=[]
+$ bin/fm-doc-audience-check.sh
+fm-doc-audience-check: ok surfaces=161 local_links=1968
+exit=0
+$ bin/fm-test-run.sh --list --changed --base 685d2b62e
 tests/fm-agy-harness.test.sh
 tests/fm-arm-pretool-check.test.sh
 tests/fm-ask-user-authority.test.sh
 tests/fm-bearings-board.test.sh
 tests/fm-brief-execution-order.test.sh
+tests/fm-brief-reply-child-state.test.sh
 tests/fm-brief.test.sh
 tests/fm-calm-claude-mod.test.sh
 tests/fm-calm-pi-extension.test.sh
@@ -12,15 +19,18 @@ tests/fm-captain-hold-cleanup.test.sh
 tests/fm-captain-hold-keyed-answers.test.sh
 tests/fm-captain-hold-lifecycle.test.sh
 tests/fm-captain-hold-reconcile.test.sh
+tests/fm-captain-hold-release-attended.test.sh
 tests/fm-captain-hold-sweep.test.sh
 tests/fm-classify-decision-key.test.sh
 tests/fm-composer-ghost.test.sh
 tests/fm-composer-lib.test.sh
+tests/fm-crew-state-terminal-precedence.test.sh
 tests/fm-crew-state.test.sh
 tests/fm-devin-harness.test.sh
 tests/fm-dispatch-capacity.test.sh
 tests/fm-documentation-audiences.test.sh
 tests/fm-dod-contract.test.sh
+tests/fm-dod-gate-mirror.test.sh
 tests/fm-dod-lib.test.sh
 tests/fm-duration-native-sample.test.sh
 tests/fm-duration.test.sh
@@ -45,6 +55,7 @@ tests/fm-omp-harness.test.sh
 tests/fm-omp-non-supervisor.test.sh
 tests/fm-operational-input.test.sh
 tests/fm-pi-primary-types.test.sh
+tests/fm-primary-hook-scope.test.sh
 tests/fm-project-mode.test.sh
 tests/fm-rovo-harness.test.sh
 tests/fm-send-popup-settle.test.sh
@@ -64,7 +75,4 @@ tests/fm-trace-context-lib.test.sh
 tests/fm-transition-lib.test.sh
 tests/fm-vendor-auth-probe.test.sh
 tests/fm-test-fixtures.test.sh
-exit=0
-$ bin/fm-doc-audience-check.sh
-fm-doc-audience-check: ok surfaces=161 local_links=1957
 exit=0

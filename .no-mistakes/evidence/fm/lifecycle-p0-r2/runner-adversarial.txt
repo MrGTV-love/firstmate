@@ -1,0 +1,33 @@
+$ check.sh two-per-line.cfg (two PROPERTY names on one line)
+check.sh: two-per-line.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit=2
+
+$ check.sh split.cfg (name on the following line)
+check.sh: split.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit=2
+
+$ FM_TLA_JAVA=/nonexistent/java check.sh
+check.sh: no Java runtime; run 'brew install openjdk' or set FM_TLA_JAVA
+exit=2
+
+$ FM_TLA2TOOLS_JAR=/nonexistent.jar check.sh
+check.sh: tla2tools.jar not found at /nonexistent.jar; run 'brew install --cask tla+-toolbox' or set FM_TLA2TOOLS_JAR
+exit=2
+
+$ check.sh does-not-exist.cfg
+awk: can't open file does-not-exist.cfg
+ source line number 8
+check.sh: does-not-exist.cfg: cannot isolate checks; write each as 'INVARIANT Name' or 'PROPERTY Name' on its own line
+exit=2
+
+$ check.sh --all with firstmate-relay.cfg falsely claiming 'Violates: none.'
+ok   TaskLifecycle.cfg violates: none
+FAIL variants/firstmate-relay.cfg violates: FirstmateOffReviewPath ; its Violates line says: none
+variants/firstmate-relay.cfg: FirstmateOffReviewPath violated (TLC status 12)
+Error: Invariant line 350, col 8 to line 351, col 71 of module TaskLifecycle is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+task = ( t1 :>
+      [ meta |-> TRUE,
+exit=1
+

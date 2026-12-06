@@ -1,0 +1,17 @@
+228c228
+<     IN IF capped /\ n >= RoundCap THEN Filed(s) ELSE s
+---
+>     IN IF capped /\ n >= RoundCap /\ r.round < RoundCap THEN Filed(s) ELSE s
+exit=13
+TaskLifecycle.cfg: ReviewConverges violated (TLC status 13)
+Error: Action property line 343, col 8 to line 345, col 79 of module TaskLifecycle is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>	        verdict |-> "none",	        round |-> 0,	        hold |-> "none",
+State 2: <Finish>	        verdict |-> "none",	        round |-> 0,	        hold |-> "none",
+State 3: <Grade>	        verdict |-> "reject",	        round |-> 1,	        hold |-> "none",
+State 4: <Finish>	        verdict |-> "none",	        round |-> 1,	        hold |-> "none",
+State 5: <Grade>	        verdict |-> "reject",	        round |-> 2,	        hold |-> "captain",
+State 6: <Drain>	        verdict |-> "reject",	        round |-> 2,	        hold |-> "captain",
+State 7: <Finish>	        verdict |-> "none",	        round |-> 2,	        hold |-> "captain",
+State 8: <Answer>	        verdict |-> "none",	        round |-> 2,	        hold |-> "none",
+State 9: <Grade>	        verdict |-> "reject",	        round |-> 2,	        hold |-> "none",

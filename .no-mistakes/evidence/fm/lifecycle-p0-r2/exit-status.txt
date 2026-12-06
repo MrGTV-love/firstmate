@@ -1,0 +1,7 @@
+dead-endpoint rc=13 secs=19
+pause-outranks-death rc=13 secs=20
+no-round-cap rc=13 secs=20
+hail-once rc=13 secs=34
+status-resets-due rc=13 secs=23
+firstmate-relay rc=12 secs=25
+--all rc=0 secs=162
