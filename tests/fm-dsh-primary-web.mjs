@@ -112,23 +112,25 @@ try {
   }});
   await renamedOwner.await();
   process.env.CLAUDE_JOB_DIR = join(fixture, 'claude-job');
+  process.env.FM_DSH_LAUNCH_RUNTIME = join(fixture, 'other-runtime');
   const renamedBefore = {...process.env};
-  const renamed = renamedHost.plugin(bridge, {root: code, home});
+  const renamed = renamedHost.plugin(bridge, {root: code, home, launch: join(fixture, 'launch-runtime')});
   let renamedRefused = false;
   try { await renamed.await(); }
-  catch (error) { renamedRefused = /requires a native sessionId/.test(String(error)); }
+  catch (error) { renamedRefused = /launch-owned runtime proof/.test(String(error)); }
   finally { await renamed.dispose(); await renamedOwner.dispose(); }
   assert.deepEqual({renamedRefused, environment: {...process.env}, ownership: pair()},
     {renamedRefused: true, environment: renamedBefore, ownership: undefined},
     'a renamed Web profile without sessionId must refuse before changing the shared environment');
   delete process.env.CLAUDE_JOB_DIR;
+  delete process.env.FM_DSH_LAUNCH_RUNTIME;
   console.log('ok - actual SDK renamed Web profile without sessionId refuses and keeps the shared environment');
   // Actual host identity, not a missing config field, decides whether legacy
   // process-owned behavior is admissible in this shared Web context.
   const implicit = host.plugin(bridge, {root: code, home});
   let refused = false;
   try { await implicit.await(); }
-  catch (error) { refused = /requires a native sessionId/.test(String(error)); }
+  catch (error) { refused = /launch-owned runtime proof/.test(String(error)); }
   try {
     await host.serial(scopeTarget(target, target), 'agent/created', {agent: target, source: 'startup'});
   } finally { await implicit.dispose(); }
@@ -336,7 +338,8 @@ try {
   try {
     // A TUI launched from a Web conversation's shell inherits that conversation's identity.
     Object.assign(process.env, {FM_DSH_HARNESS: 'dsh', DSH_PROFILE: 'web', DSH_SESSION_ID: 'session-parent-web', DSH_SHELL: '1'});
-    tui = tuiHost.plugin(bridge, {root: code, home: tuiHome});
+    process.env.FM_DSH_LAUNCH_RUNTIME = join(fixture, 'launch-runtime');
+    tui = tuiHost.plugin(bridge, {root: code, home: tuiHome, launch: join(fixture, 'launch-runtime')});
     await tui.await();
     await tuiHost.serial(scopeTarget(tuiAgent, tuiAgent), 'agent/created', {agent: tuiAgent, source: 'startup'});
     await until(() => tuiAgent.sent.length === 1, 'owned TUI profile must retain legacy startup and supervision');
