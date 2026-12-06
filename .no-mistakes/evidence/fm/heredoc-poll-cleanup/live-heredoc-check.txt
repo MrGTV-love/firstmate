@@ -1,0 +1,69 @@
+## control: deliberate here-string is refused
+/bin/bash: cannot create temp file for here document: Operation not permitted
+## base: bin/fm-status-append.sh CLI under the sandbox
+$TMP/base/bin/fm-status-cap-lib.sh: line 212: cannot create temp file for here document: Operation not permitted
+$TMP/base/bin/fm-status-cap-lib.sh: line 272: _FM_STATUS_APPEND_PERL: unbound variable
+exit=1
+cat: /var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.PuNtPB9cGw/base.status: No such file or directory
+## base: source each bin/*-lib.sh under the sandbox; list heredoc errors
+   1 $TMP/base/bin/fm-slot-provision-lib.sh: line 1004: cannot create temp file for here document: Operation not permitted
+   1 $TMP/base/bin/fm-slot-provision-lib.sh: line 1181: cannot create temp file for here document: Operation not permitted
+   1 $TMP/base/bin/fm-slot-provision-lib.sh: line 3097: cannot create temp file for here document: Operation not permitted
+   1 $TMP/base/bin/fm-slot-provision-lib.sh: line 349: cannot create temp file for here document: Operation not permitted
+   1 $TMP/base/bin/fm-slot-provision-lib.sh: line 893: cannot create temp file for here document: Operation not permitted
+   1 $TMP/base/bin/fm-slot-provision-lib.sh: line 981: cannot create temp file for here document: Operation not permitted
+  25 $TMP/base/bin/fm-status-cap-lib.sh: line 212: cannot create temp file for here document: Operation not permitted
+## new: bin/fm-status-append.sh CLI under the sandbox
+exit=0
+working: hello
+done: bye
+## new: source each bin/*-lib.sh under the sandbox; list heredoc errors
+   1 $TMP/new/bin/fm-slot-provision-lib.sh: line 1004: cannot create temp file for here document: Operation not permitted
+   1 $TMP/new/bin/fm-slot-provision-lib.sh: line 1181: cannot create temp file for here document: Operation not permitted
+   1 $TMP/new/bin/fm-slot-provision-lib.sh: line 3097: cannot create temp file for here document: Operation not permitted
+   1 $TMP/new/bin/fm-slot-provision-lib.sh: line 349: cannot create temp file for here document: Operation not permitted
+   1 $TMP/new/bin/fm-slot-provision-lib.sh: line 893: cannot create temp file for here document: Operation not permitted
+   1 $TMP/new/bin/fm-slot-provision-lib.sh: line 981: cannot create temp file for here document: Operation not permitted
+## loaded Perl program text, base vs new
+16c16
+<     return $head if index($head, 'corr=') < 0;
+---
+>     return $head if index($head, "corr=") < 0;
+18c18
+<     return join ' ', $first, grep { !/^corr=[0-9A-Fa-f]{16}$/ } @rest;
+---
+>     return join " ", $first, grep { !/^corr=[0-9A-Fa-f]{16}$/ } @rest;
+23c23
+<     my $last = '';
+---
+>     my $last = "";
+46c46
+<     my $frame = ($size > 0 && !ends_with_newline($fh, $size)) ? "\n" : '';
+---
+>     my $frame = ($size > 0 && !ends_with_newline($fh, $size)) ? "\n" : "";
+    2244 $TMP/base.pl
+    2244 $TMP/new.pl
+    4488 total
+$TMP/new.pl syntax OK
+## differential behaviour: same inputs through base and new writers
+/tmp/fm-hd-99890.sh: line 25: x: command not found
+/tmp/fm-hd-99890.sh: line 25: x: command not found
+IDENTICAL
+rc=0 rc=0 rc=75 rc=0 rc=75 rc=75 file rc=75 
+torn foreign write
+working: framed after torn write
+quotes ' " $HOME @a \n %s 
+
+working: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+done corr=0123456789abcdef: reserve with correlation token
+failed: from file
+fm-status-append: refused: $S.diff is 180 bytes and this line would pass the limit of 200 bytes (cap 200, reserve 120 for decision and terminal lines)
+fm-status-append: refused: $S.diff is 239 bytes and this line would pass the limit of 200 bytes (cap 200, reserve 120 for decision and terminal lines)
+fm-status-append: refused: $S.diff is 239 bytes and this line would pass the limit of 320 bytes (cap 200, reserve 120 for decision and terminal lines)
+fm-status-append: refused: $S.diff is 257 bytes and this line would pass the limit of 200 bytes (cap 200, reserve 120 for decision and terminal lines)
+fm-status-append: refused: $S.diff is 257 bytes and this line would pass the limit of 200 bytes (cap 200, reserve 120 for decision and terminal lines)
+## live capped append is recognised by fm_status_is_capped_append (held on the lock)
+appender -> other: bash
+appender -> other: /bin/bash
+lock-holder -> other: perl
+working: after lock
