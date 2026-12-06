@@ -134,7 +134,7 @@ It also requires `AGENTS.md`, `bin/`, and the effective state directory.
 ### Non-supervisor sessions
 
 A session can run inside a primary home without being its supervisor.
-It is a non-supervisor when `FM_SUPERVISOR` is not `1` and either `FM_NON_SUPERVISOR=1` or `CLAUDE_BG_SESSION_CREDENTIAL` is non-empty.
+It is a non-supervisor when `FM_SUPERVISOR` is not `1` and either `FM_NON_SUPERVISOR=1`, or it is a Claude Code background job: `CLAUDE_JOB_DIR` (current releases) or `CLAUDE_BG_SESSION_CREDENTIAL` (earlier releases) is non-empty.
 `fm_is_non_supervisor_session` in `bin/fm-hook-host-lib.sh` owns that predicate for the shell hooks, and the Pi, omp, and OpenCode extensions apply the same rule.
 
 Such a session stands down from these surfaces:
@@ -148,7 +148,9 @@ Such a session stands down from these surfaces:
 - The omp watcher extension, except a local secondmate's task-session proof, and the omp turn-end extension's loaded marker, session-start delivery, and live-model record.
 - The OpenCode watcher arm.
 
-The [DSH primary launch boundary](sessionstart-nudge.md#dsh) clears all three variables.
+The [DSH primary launch boundary](sessionstart-nudge.md#dsh) unsets `FM_NON_SUPERVISOR` and the `FM_SUPERVISOR` opt-in and sets both Claude job markers empty.
+Any [DSH attachment](supervision-protocols/dsh.md), legacy or Web, refuses a DSH process still carrying a non-empty Claude Code background-job marker unless `FM_SUPERVISOR=1`, and never changes that process's environment when it refuses.
+A secondmate launch blanks both Claude job markers even when `config/launch-env-allowlist` keeps them, because a secondmate supervises its own home.
 `tests/fm-turnend-non-supervisor.test.sh`, `tests/fm-sessionstart-non-supervisor.test.sh`, `tests/fm-pi-watch-non-supervisor.test.sh`, and `tests/fm-omp-non-supervisor.test.sh` hold the regressions.
 
 ### Supervision need
@@ -186,7 +188,8 @@ The current session owns the lock when either of these holds:
 - The recorded pid is a member of the current session's contiguous harness ancestry.
 - The trusted Claude session id recorded beside the lock in `state/.lock-session` matches this hook's own environment while the recorded pid is still a live harness.
 
-That second signal keeps a background Claude session owning its own lock after the transient helper chain between its hooks and its recorded owner is recycled.
+That second signal keeps a supervising Claude background session owning its own lock after the transient helper chain between its hooks and its recorded owner is recycled.
+A Claude Code background job supervises only when it opts in with `FM_SUPERVISOR=1`; otherwise it [stands down](#non-supervisor-sessions) before this check (`fm_is_non_supervisor_session`).
 The library's header owns the trust gate (`CLAUDE_PID` must be a Claude-shaped member of the current run).
 `bin/fm-lock.sh` owns the sidecar and the line-1 anchor it records for such a session.
 A lock tagged with a native DSH Web session id never takes either path alone: it requires both the recorded server ancestry and that exact tagged id, as the library header records.

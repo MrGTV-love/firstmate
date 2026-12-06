@@ -102,8 +102,10 @@ else
   RUNTIME=$(python3 "$SCRIPT_DIR/fm-dsh.py" prepare-primary "$FM_HOME/state" dsh-primary "$(date +%s).$$" "$SOURCE_HOME" "$MODEL" "$EFFORT" "$FM_HOME" "$ROOT")
 fi
 cd "$FM_HOME"
+# The Claude Code background-job markers are set empty, not unset: empty counts
+# as absent, and DSH's .env loader fills only unset variables.
 exec env -u CLAUDECODE -u PI_CODING_AGENT -u GROK_AGENT -u FM_PI_HARNESS -u FM_OMP_HARNESS -u GEMINI_CLI -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u HERDR_ENV \
-  -u FM_NON_SUPERVISOR -u CLAUDE_BG_SESSION_CREDENTIAL -u FM_SUPERVISOR \
+  -u FM_NON_SUPERVISOR -u FM_SUPERVISOR CLAUDE_JOB_DIR= CLAUDE_BG_SESSION_CREDENTIAL= \
   FM_DSH_HARNESS=dsh FM_DSH_OPERATOR_HOME="${FM_DSH_OPERATOR_HOME:-$HOME}" FM_DSH_SOURCE_HOME="$SOURCE_HOME" \
   FM_HOME="$FM_HOME" FM_ROOT_OVERRIDE="$FM_HOME" \
   NM_HOME="${NM_HOME:-$HOME/.no-mistakes}" \
