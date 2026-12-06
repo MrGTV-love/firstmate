@@ -365,7 +365,9 @@ def quiet_world(name, **kw):
 
 def f1_unreadable_confirming_read():
     w = orphan_world('f1'); w.processes[42].update(coalition=None, confirm='short')
-    waits('f1-unreadable-confirm', w, unknown="could be run x")  # a possible orphan, its memory unjoined (Main 1876 J)
+    # A possible orphan whose memory does not join (Main 1876 J): X's live attempt is unseen at R, 3 + 8 = 11 against
+    # 9.5 waits.
+    waits('f1-unreadable-confirm', w, 11)
     admits(quiet_world('f1-control'), 8)
 
 
@@ -377,7 +379,7 @@ def f2_unreadable_record():
 
 def f6_unknown_launch_coalition():
     w = orphan_world('f6'); w.record('x', 'x', coalition=None)
-    waits('f6-unknown-coalition', w, unknown="could be run x")
+    waits('f6-unknown-coalition', w, 11)  # pid 42 could be X's and does not join: X unseen at R, 11 against 9.5
     w = orphan_world('f6-control'); w.processes[42]['coalition'] = 9
     admits(w, 9)
 
@@ -427,17 +429,26 @@ def item2_same_run():
 
 
 def item4_another_owner():
-    # X's agent lives (2026-12-03: only a live attempt joins its possible processes), so Y's root must join for X too.
-    w = World('i4', available=11.5).run('x').run('y').proved('x').proved('y').process(42, start=200000000).process(10, start=110)
+    # X's agent lives (2026-12-03: only a live attempt joins its possible processes) and joins at 0; Y's root (pid 42)
+    # could be X's too, so it must join for X as well. It does not: X is unseen at R beside Y's R, 3 + 3 + 8 = 14
+    # against 12 waits. Taking pid 42 as Y's alone would see X at A: 1 + 3 + 8 = 12, admitted, as the control does.
+    w = World('i4', available=12).run('x').run('y').proved('x').proved('y').process(42, start=200000000).process(10, start=110)
     w.record('x', 'x', t0_us=100, root=[10, 110]).record('y', 'y', t0_us=150, root=[42, 200000000])
-    waits('i4-possible-descendant', w, unknown="could be run x")
+    w.own[10] = 0
+    out = waits('i4-possible-descendant', w, 14)
+    control('x:launched:3221225472:unseen' in out['line'], 'X unseen at R', out)
+    w = World('i4-control', available=12).run('x').run('y').proved('x').proved('y').process(10, start=110)
+    w.process(42, start=200000000, coalition=8).record('x', 'x', t0_us=100, root=[10, 110])
+    w.record('y', 'y', t0_us=150, root=[42, 200000000], coalition=8)
+    w.own[10] = 0
+    admits(w, 12)
 
 
 def item5_reads():
     w = orphan_world('i5-short'); w.processes[42].update(coalition=9, confirm='short')
-    waits('i5-short-confirm', w, unknown="could be run x")
+    waits('i5-short-confirm', w, 11)  # its coalition unknown, pid 42 could be X's: X unseen at R, 11 against 9.5
     w = orphan_world('i5-generation'); w.processes[42].update(coalition=9, confirm='other')
-    waits('i5-coalition-generation', w, unknown="could be run x")
+    waits('i5-coalition-generation', w, 11)
     waits('i5-malformed-field', World('i5-malformed').run('x').proved('x').record('x', 'x', root='garbage'), unknown='attempt-x.json')
 
 
@@ -520,7 +531,7 @@ def m1759_partial_bulk():
 
 def m1759_short_coalition():
     w = orphan_world('m1759-coalition'); w.record('x', 'x', coalition=263); w.processes[42].update(coalition=263, coalition_len=1)
-    waits('m1759-short-coalition', w, unknown="could be run x")
+    waits('m1759-short-coalition', w, 11)  # pid 42's coalition unknown: it could be X's, X unseen at R, 11 against 9.5
     w = orphan_world('m1759-coalition-control'); w.record('x', 'x', coalition=263); w.processes[42]['coalition'] = 7
     admits(w, 9)
 
@@ -563,28 +574,40 @@ def m1761_history_completeness():
 # before attribution, whose gate cannot run the real-process fixtures' launches, so their reds are shown here).
 
 def m1656_escaped_descendant():
-    # X's root is gone and its escaped descendant (pid 42: own session, lineage lost, X's coalition) lives: X holds.
-    waits('m1656-escape-fact', orphan_world('m1656-escape'), unknown="could be run x")
+    # X's agent lives and an escaped descendant (pid 42: own session, lineage lost, X's coalition) could be its: X's
+    # attempt keeps it, and with no figure of it in the reading X is unseen at R: 11 against 9.5 waits.
+    waits('m1656-escape-fact', orphan_world('m1656-escape'), 11)
     admits(quiet_world('m1656-escape-control'), 8)
 
 
 def m1683_copied_identity():
     # X's orphan (pid 42) carries Y's attempt identity in its environment (FM_LAUNCH_ATTEMPT=y, as the kernel reports
-    # it); Y's own attempt has ended. The identity never moves the orphan to Y: X holds (11 against 8.5).
+    # it); Y's own attempt has ended. The identity never moves the orphan to Y: X keeps it and, with no figure of it in
+    # the reading, is unseen at R (11 against 9.5).
     w = orphan_world('m1683-copied').run('y').proved('y').row('y', 'key-y').record('y', 'y', root=[11, 100100000], ended_us=1)
     w.processes[42]['marker'] = 'y'
     control(b'FM_LAUNCH_ATTEMPT=y' in w.sysctl(proc.CTL_KERN, proc.KERN_PROCARGS2, 42), 'the copied identity is on the orphan')
-    waits('m1683-copied-identity-fact', w, unknown="could be run x")
+    waits('m1683-copied-identity-fact', w, 11)
 
 
 def m1683_foreign_in_coalition():
-    # Y's orphan (pid 43) inside the launch coalition outlives X and Y: both held, 3 + 3 + 8 = 14 against 12.
-    w = World('m1683-foreign-in', available=12).run('x').run('y').proved('x').proved('y').row('x', 'key-x').row('y', 'key-y')
-    w.record('x', 'x').record('y', 'y', t0_us=100500000, root=[11, 100600000]).process(43, start=101000000)
-    w.process(10, start=100100000).process(11, start=100600000)  # both agents live: only a live attempt joins its orphans
-    out = waits('m1683-foreign-in-fact', w, unknown="could be run x")
-    # Each owner on its own (Main 1876 E): the orphan is a possible process of X's attempt and of Y's, each named.
-    control("could be run x's attempt" in out['line'] and "could be run y's attempt" in out['line'], 'each owner holds', out)
+    # Y's orphan (pid 43) inside the launch coalition outlives X and Y, whose agents live and join at 0: the orphan
+    # could be either's and has no figure, so both are unseen at R: 3 + 3 + 8 = 14 against 12 waits. Clearing it from
+    # either owner would see that one at A, 12, admitted; with the orphan outside the coalition both are seen, 10
+    # admits.
+    for label, coalition in (('in', 7), ('out', 9)):
+        w = World('m1683-foreign-' + label, available=12).run('x').run('y').proved('x').proved('y')
+        w.row('x', 'key-x').row('y', 'key-y').record('x', 'x').record('y', 'y', t0_us=100500000, root=[11, 100600000])
+        w.process(43, start=101000000, coalition=coalition)
+        w.process(10, start=100100000).process(11, start=100600000)  # both agents live: a live attempt joins its orphans
+        w.own[10] = w.own[11] = 0
+        if label == 'out':
+            admits(w, 10)
+            continue
+        out = waits('m1683-foreign-in-fact', w, 14)
+        # Each owner on its own (Main 1876 E): the orphan is a possible process of X's attempt and of Y's, each unseen.
+        control('x:launched:3221225472:unseen' in out['line'] and 'y:launched:3221225472:unseen' in out['line'],
+                'each owner charged R', out)
 
 
 def m1683_pid_reuse_join():
@@ -598,8 +621,9 @@ def m1683_pid_reuse_join():
 
 
 def m1683_p1f_own_live():
-    # P1(f): X's launch, bound by its own key, left a live orphan: X holds at R (11 against 8.5); foreign control admits.
-    waits('m1683-p1f-own-live-fact', orphan_world('m1683-p1f'), unknown="could be run x")
+    # P1(f): X's launch, bound by its own key, left a live orphan: X is unseen at R (11 against 9.5); a foreign control
+    # admits.
+    waits('m1683-p1f-own-live-fact', orphan_world('m1683-p1f'), 11)
     w = orphan_world('m1683-p1f-foreign'); w.processes[42]['coalition'] = 9
     admits(w, 9)
 
@@ -1109,9 +1133,26 @@ def m1908_stopped_run_without_attempt():
 
 
 def m1876_unjoined_possible():
-    # Finding 3: X's root (pid 10) joins at 1 GiB; a lineage-lost process in X's coalition (pid 42) that could be X's has
-    # only an unstable 20 GiB figure. It is unknown memory: the decision waits. Treating the attempt as seen at 1 GiB
-    # admits at 29 against 29.5. Control: pid 42's figure joins too: seen at 21 GiB, 21 + 8 = 29 admits.
+    # Finding 3, as amended: a process that could be X's attempt's and has no figure of its own in the reading leaves
+    # the attempt unseen, charged R like every unseen attempt, and the decision is made on those numbers, never held
+    # for the join (an attempt's short-lived children are born between the reading and the census). X's root (pid 10)
+    # joins at 0; pid 42, a lineage-lost process in X's coalition, has no row at all. At 11 available R + S = 11 admits,
+    # X named unseen at R; at 10.75 the same world waits on its projection, 11; charging X as seen at its joined 0 (A)
+    # would give 9 and admit. Control: with the process table unreadable the decision is still a forced wait naming it.
+    for label, available in (('fits', 11), ('short', 10.75), ('table', 11)):
+        w = quiet_world('m1876-norow-' + label, available=available).process(10, parent=200, start=100100000).process(42)
+        w.own[10] = 0
+        if label == 'fits':
+            out = admits(w, 11)
+            control('x:launched:3221225472:unseen' in out['line'], 'X charged R, unseen', out)
+        elif label == 'short':
+            waits('m1876-unjoined-charged-unseen', w, 11)
+        else:
+            w.tail = kinfo(10, 1, 100100000)[:16]  # the read's truncated tail: the table is not whole
+            waits('m1876-unreadable-table-waits', w, unknown='process table unreadable')
+    # A figure the reading holds outside the join is not lost: pid 42's unstable 20 GiB figure is in X's run memory
+    # (21), so X unseen is charged R + (21 - 1) = 23: 31 against 29.5 waits. Treating the attempt as seen at its joined
+    # 1 GiB would admit at 29. Control: pid 42's figure joins too: seen at 21 GiB, 21 + 8 = 29 admits.
     for label, joined in (('unstable', False), ('joined', True)):
         w = quiet_world('m1876-join-' + label).process(10, parent=200, start=100100000).process(42)
         w.rss['x'], w.own[10] = 21, 1
@@ -1119,7 +1160,7 @@ def m1876_unjoined_possible():
         if joined:
             admits(w, 29)
         else:
-            waits('m1876-unjoined-possible', w, unknown='memory is not joined')
+            waits('m1876-unjoined-figure-kept', w, 31)
 
 
 def as_client(w, pid, chain, args, **kw):
@@ -1497,13 +1538,14 @@ def m1903_unopenable_database():
 
 def m1876_oversized_confirmation():
     # Finding 6: the confirming read of a possible orphan of X (pid 42, its coalition read as foreign) is longer than
-    # one record: unknown, so its coalition is not taken as its own: X holds and the decision waits. Truncated and taken
-    # as exact, the foreign coalition ends X and 8 admits. Control: an exact confirmation: X ends, 8 admits.
+    # one record: unknown, so its coalition is not taken as its own: pid 42 could be X's and does not join, so X is
+    # unseen at R, 11 against 9.5 waits. Truncated and taken as exact, the foreign coalition clears pid 42 and X is seen
+    # at A: 9 admits. Control: an exact confirmation, 9 admits.
     for label, confirm in (('oversized', 'oversize'), ('exact', None)):
         w = orphan_world('m1876-oversize-' + label)
         w.processes[42].update(coalition=9, confirm=confirm)
         if confirm:
-            waits('m1876-oversized-confirmation', w, unknown='could be run x')
+            waits('m1876-oversized-confirmation', w, 11)
         else:
             admits(w, 9)
 
@@ -1569,14 +1611,14 @@ def leftover_not_charged():
 
 def leftover_unreadable_orphan():
     # L2: counted x waiting on CI, its agent gone, an orphan whose coalition and memory cannot be read: no unknown for a
-    # leftover; x is charged by its counted state (what it holds, 0), 8 admits. L2c: with x's agent alive the same orphan
-    # must join: the decision waits naming it.
+    # leftover; x is charged by its counted state (what it holds, 0), 8 admits. L2c: with x's agent alive, x is charged
+    # as a live attempt, unseen (neither its root nor the orphan has a figure): R + S = 11 against 8.5 waits.
     w = quiet_world('l2-leftover').process(42, coalition=None, confirm='short')
     out = settle(w)
     w.close()
     harm('l2-leftover-unknown-waits', out['admit'] and not out['line'].startswith('unknown:') and abs(out['projected'] - 8) < 1e-6, out)
     w = quiet_world('l2c-live').process(10, start=100100000).process(42, coalition=None, confirm='short')
-    waits('l2c-live-unreadable-orphan', w, unknown='could be run x')
+    waits('l2c-live-unreadable-orphan', w, 11)
 
 
 def leftover_member_dead_root():
@@ -1618,7 +1660,7 @@ def counted_run_leftover_kind():
 def exiting_not_candidate():
     # E1: x's agent lives (joined 0.5); pid 43 is exiting (P_WEXIT), its coalition and memory unreadable, started after
     # x and in no older lineage. Exiting, it is no possible process: 1 + 8 = 9 against 9.5 + 0.5 admits. E1c: the same
-    # process not exiting must join: the decision waits naming it.
+    # process not exiting is a possible process with no figure: x unseen at R, 3 + 8 = 11 against 10 waits.
     for label, exiting in (('exiting', True), ('running', False)):
         w = quiet_world('e1-' + label, available=9.5).process(10, start=100100000).process(43, coalition=None, exiting=exiting)
         w.own[10], w.rss['x'] = 0.5, 0.5
@@ -1627,7 +1669,7 @@ def exiting_not_candidate():
             w.close()
             harm('e1-exiting-candidate', out['admit'] and not out['line'].startswith('unknown:'), out)
         else:
-            waits('e1c-running-orphan-joins', w, unknown='could be run x')
+            waits('e1c-running-orphan-joins', w, 11)
 
 
 def exiting_root_lineage():
@@ -1662,8 +1704,8 @@ def exiting_traced_snapshot():
         proc.sysctl, proc.libc = REAL_SYSCTL, REAL_LIBC
     harm('e4-traced-exiting-fields', entry[0] is None and entry[3] is True, entry)
     # Traced, no lineage runs through it, so it is judged as today: a possible process of the live attempt whose
-    # memory does not join, and the decision waits naming it.
-    waits('e4-traced-exiting-judged', w, unknown='process 44 could be run x')
+    # memory does not join, so x is unseen at R: 11 against 9.5 waits (seen at its joined 0 it would be A, 9, admitted).
+    waits('e4-traced-exiting-judged', w, 11)
     if sys.platform == 'darwin':
         real = engine.kernel_snapshot()
         control(all(len(e) == 4 and isinstance(e[3], bool) for e in real.values()) and real[os.getpid()][3] is False,
@@ -1696,7 +1738,8 @@ def mixed_owner_leftover():
     # M1: orphan 42 (joined at 1.5 GiB, above A) could be stopped z's (its agent gone) and the attempt of each of two
     # live runs, x (agent 10) and v (agent 12), each joined at 0.5. Each live owner keeps the join (Main 1876 J, F8):
     # max(0.5 + 1.5, A) = 2 each, z nothing: 2 + 2 + 8 = 12 against 10.5 + 1 waits; dropping the shared figure from the
-    # live owners would give 1 + 1 + 8 = 10, admitted. Twin: 42 does not join: waits naming x and v, never z.
+    # live owners would give 1 + 1 + 8 = 10, admitted. Twin: 42 does not join: x and v are each unseen at R, z nothing:
+    # 3 + 3 + 8 = 14 against 11.5 waits.
     for label, joined in (('joined', True), ('unjoined', False)):
         # Each agent's parent (pid 200) is older than every attempt, so neither agent could be the other run's.
         w = quiet_world('m1-' + label, available=10.5).process(10, parent=200, start=100100000)
@@ -1709,15 +1752,18 @@ def mixed_owner_leftover():
             w.own[42] = 1.5
             waits('m1-shared-leftover-joined', w, 12)
         else:
-            out = waits('m1-shared-leftover-unjoined', w, unknown="could be run x's attempt")
-            control("could be run v's attempt" in out['line'] and "could be run z's" not in out['line'], 'each live owner, never the leftover', out)
+            out = waits('m1-shared-leftover-unjoined', w, 14)
+            line = out['line']
+            control('x:launched:%d' % R in line and 'v:launched:%d' % R in line and 'z:' not in line,
+                    'each live owner at R, never the leftover', out)
 
 
 def traced_exiting_root():
-    # TR1: x's recorded root is traced and exiting with its own start: judged as today, so x's agent counts as live, and
-    # an unjoined possible process (pid 42) of it still makes the decision wait.
+    # TR1: x's recorded root is traced and exiting with its own start: judged as today, so x's agent counts as live and
+    # x is charged as a live attempt, unseen (neither its root nor its possible process, pid 42, has a figure): R + S =
+    # 11 against 8.5 waits. Read as a leftover, x would be charged nothing as an attempt and 8 would admit.
     w = quiet_world('tr1-traced-root').process(10, start=100100000, traced=True, exiting=True).process(42)
-    waits('tr1-traced-exiting-root', w, unknown="could be run x's attempt")
+    waits('tr1-traced-exiting-root', w, 11)
 
 def census_two_descendant():
     # E3b: x's agent is exiting; its child appears only at the decision's second table read. The attempt does not end:
@@ -1973,7 +2019,7 @@ CASES = (('F1 an unreadable confirming read holds', f1_unreadable_confirming_rea
          ('Main 1876 a failed membership write waits', m1876_membership_write),
          ('Main 1876 a failed end write waits', m1876_end_write),
          ("Main 1876 a stopped run's history is built", m1876_stopped_history),
-         ('Main 1876 an unjoined possible process waits', m1876_unjoined_possible),
+         ('Main 1876 an unjoined possible process is charged unseen, never held for its join', m1876_unjoined_possible),
          ("Main 1876 a binding names one client, never its subtree", m1876_nested_shell_subtree),
          ("Main 1876 a binding takes its client's branch", m1876_binding_client),
          ('Main 1876 K7 ends a shell claim by its bound client', m1876_k7_bound_client),
@@ -1995,7 +2041,7 @@ CASES = (('F1 an unreadable confirming read holds', f1_unreadable_confirming_rea
          ('Main 1683 P1(f) own-live waits, foreign admits (facts)', m1683_p1f_own_live),
          ("Main 1656 only a row's own session key binds it (facts)", m1656_key_binding),
          ('L1 a leftover attempt is not charged; a live agent is', leftover_not_charged),
-         ('L2 a leftover needs no join; a live attempt still waits on one', leftover_unreadable_orphan),
+         ('L2 a leftover needs no join; a live attempt is charged unseen without one', leftover_unreadable_orphan),
          ('L3 a live member of a gone agent is a leftover', leftover_member_dead_root),
          ('L4 one live root keeps a shared-key attempt charged', shared_key_one_live_root),
          ('L5 a counted run with only leftovers keeps its counted charge', counted_run_leftover_kind),
