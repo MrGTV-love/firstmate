@@ -8,9 +8,8 @@
 # logs/refs/heads/<prefix>) once the last loose ref under it is deleted. A worker
 # whose confinement profile has no create grant for those folders then fails its
 # next commit with "unable to create directory for .../refs/heads/<prefix>/<branch>".
-# The firstmate deletes that can empty the folder - the gone-upstream prune in
-# bin/fm-fleet-sync.sh, the task-branch deletes in bin/fm-teardown.sh, and the
-# train-build rollback in bin/fm-landing-loop.py - call this
+# The firstmate deletes that can empty the folder - the task-branch deletes in
+# bin/fm-teardown.sh and the train-build rollback in bin/fm-landing-loop.py - call this
 # helper right after the delete, whether or not the delete succeeded, so the
 # folders are back before any worker needs them.
 #

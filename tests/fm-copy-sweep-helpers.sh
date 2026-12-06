@@ -174,7 +174,7 @@ sweep_observe() {
 }
 
 # add_copy <name>: a nested copy of the slot on branch fm/<name>, one commit,
-# pushed to the origin: clean, on a remote, nobody's.
+# pushed to the origin and landed: clean, in the default branch, nobody's.
 add_copy() {
   local name=$1 copy="$SLOT/.claude/worktrees/$1"
   git -C "$SLOT" worktree add -q -b "fm/$name" "$copy"
@@ -182,6 +182,18 @@ add_copy() {
   git -C "$copy" add "$name.txt"
   git -C "$copy" commit -qm "$name"
   git -C "$copy" push -q origin "fm/$name"
+  land_content "$copy"
+}
+
+# land_content <copy>: the origin's main gains <copy>'s HEAD content as one
+# squash commit, as a merged pull request leaves it, and <copy>'s repository
+# fetches it. The copy's own commits stay off main.
+land_content() {
+  local copy=$1 base tree
+  base=$(git -C "$copy" rev-parse refs/remotes/origin/main)
+  tree=$(git -C "$copy" merge-tree --write-tree "$base" HEAD)
+  git -C "$copy" push -q origin "$(git -C "$copy" commit-tree "$tree" -p "$base" -m "land ${copy##*/}"):refs/heads/main"
+  git -C "$copy" fetch -q origin
 }
 
 copy_path() { printf '%s\n' "$SLOT/.claude/worktrees/$1"; }

@@ -112,10 +112,9 @@ Shape is not varying *with* mode there, it is varying *inside* every value of mo
 
 ### Why shape is not the forge either
 
-Shape already exists on GitHub, it predates Gerrit entirely, and it is load-bearing in four places today:
+Shape already exists on GitHub, it predates Gerrit entirely, and it is load-bearing in three places today:
 
 - `bin/fm-pr-merge.sh` defaults a GitHub merge to `--squash` when the caller selects no method.
-- `bin/fm-fleet-sync.sh`'s branch pruning reasons about it explicitly, dropping the ancestry check on the grounds that pull requests in this fleet are squash-merged, so a merged branch is never an ancestor and such a check would prune nothing.
 - `bin/fm-teardown.sh`'s landed-work test accepts content present in the default branch precisely because a squash collapses the branch's commits and per-commit patch identities stop matching.
 - `bin/fm-ff-lib.sh` reconciles a clean secondmate divergence through a three-way tree proof, as happens after an upstream squash merge.
 
@@ -215,10 +214,9 @@ This is a property of Gerrit and no amount of tooling changes it.
 
 **There is no branch on the remote.**
 `refs/for/<branch>` is a magic ref rather than a destination: the push creates or updates a change and leaves behind no ref a later fetch can see.
-Mechanisms that require a remote review branch have no counterpart here - the gone-upstream prune in `bin/fm-fleet-sync.sh` and the `refs/pull/<n>/head` fetch in `bin/fm-review-diff.sh`.
+A mechanism that requires a remote review branch has no counterpart here - the `refs/pull/<n>/head` fetch in `bin/fm-review-diff.sh`.
 There is no separate namespace either, because there are no forks, so the change is the only remote artifact the work ever has.
 The teardown test and the review diff each already have a fallback that reasons about content or about the local branch, and on Gerrit the fallback is not a fallback, it is the only path.
-The prune has no fallback at all: a `refs/for/<branch>` push creates no upstream tracking ref, so nothing ever reads `[gone]`, the prune never fires, and ship branches accumulate locally after teardown.
 That raises the stakes on the content leg of the landed-work test specifically, since it becomes the sole proof that unlanded work is not about to be discarded.
 This is also a property of Gerrit.
 

@@ -1218,7 +1218,7 @@ fm_dod_forge_head_is_named_head() {  # <mode>
 # bin/fm-pr-check.sh recorded the forge's pr_head= for it in no-mistakes mode,
 # or the merge poll recorded it merged (<state>/<id>.pr-poll-merge-notified,
 # bin/fm-pr-lib.sh). That head is stored outside the worker copy even when
-# this clone never fetched it or fleet sync pruned its branch after a squash
+# this clone never fetched it or the forge deleted its branch after a squash
 # merge. A recorded Gerrit change needs neither: its pr= is written only after
 # the live published-tree check accepted it.
 fm_dod_recorded_pr_on_forge() {  # <state> <id> <meta> <mode> <url>
