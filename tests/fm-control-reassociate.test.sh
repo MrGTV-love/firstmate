@@ -1239,7 +1239,7 @@ test_nested_reassociation_lands_tears_down_and_frees_the_slot() {
   [ ! -e "$dir/home/state/$id.meta" ] || fail "teardown left the task record"
   git -C "$dir/proj" rev-parse --verify --quiet "refs/heads/fm/$id-v2" >/dev/null \
     || fail "teardown deleted the nested copy's branch"
-  ! git -C "$dir/proj" worktree list --porcelain | grep -Fxq "worktree $new" \
+  ! grep -Fxq "worktree $new" < <(git -C "$dir/proj" worktree list --porcelain) \
     || fail "teardown left the nested copy registered"
 
   fb=$(make_spawn_fakebin "$dir/spawn")
@@ -2421,9 +2421,9 @@ test_teardown_after_a_joint_reassociation_removes_only_the_tasks_own_copy() {
         "$tag: the completion line did not say the slot stayed with the other task"
       [ ! -e "$dir/home/state/$first.meta" ] || fail "$tag: the first task's record survived"
       [ ! -e "$nf" ] || fail "$tag: the first task's copy survived"
-      ! git -C "$dir/proj" worktree list --porcelain | grep -Fxq "worktree $nf" || fail "$tag: the removed copy is still registered"
-      git -C "$dir/proj" worktree list --porcelain | grep -Fxq "worktree $ns" || fail "$tag: the other task's copy lost its registration"
-      git -C "$dir/proj" worktree list --porcelain | grep -Fxq "worktree $slot" || fail "$tag: the shared root lost its registration"
+      ! grep -Fxq "worktree $nf" < <(git -C "$dir/proj" worktree list --porcelain) || fail "$tag: the removed copy is still registered"
+      grep -Fxq "worktree $ns" < <(git -C "$dir/proj" worktree list --porcelain) || fail "$tag: the other task's copy lost its registration"
+      grep -Fxq "worktree $slot" < <(git -C "$dir/proj" worktree list --porcelain) || fail "$tag: the shared root lost its registration"
       git -C "$dir/proj" for-each-ref --format='%(refname) %(objectname)' refs/heads/ refs/fm/anchor/ | cmp -s - "$dir/refs-before" \
         || fail "$tag: a branch or preservation anchor changed"
       cmp -s "$dir/second-meta-before" "$dir/home/state/$second.meta" || fail "$tag: the other task's record changed"

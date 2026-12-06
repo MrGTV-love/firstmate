@@ -313,8 +313,8 @@ fm_pf_pr_url_valid() {
   local url=$1 rest host owner repo route
   local label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
   local segment='[A-Za-z0-9._-]+'
-  printf '%s\n' "$url" | LC_ALL=C grep -Eq \
-    "^https://${label}(\\.${label})*/${segment}/${segment}/(pull|pulls)/[1-9][0-9]*\$" \
+  LC_ALL=C grep -Eq \
+    "^https://${label}(\\.${label})*/${segment}/${segment}/(pull|pulls)/[1-9][0-9]*\$" <<<"$url" \
     || return 1
   rest=${url#https://}
   host=${rest%%/*}; rest=${rest#*/}
@@ -381,7 +381,7 @@ fm_pf_deliverable_problem() {
     commit_sha) re='^[a-f0-9]{7,64}$' ;;
     error_code) re='^[a-z][a-z0-9._-]{0,63}$' ;;
   esac
-  if [ -n "$re" ] && printf '%s\n' "$value" | LC_ALL=C grep -Eq "$re"; then
+  if [ -n "$re" ] && LC_ALL=C grep -Eq "$re" <<<"$value"; then
     return 0
   fi
   printf "deliverable '%s' value '%s' is not valid; expected %s\n" "$key" "$value" "$format"

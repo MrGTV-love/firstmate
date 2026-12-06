@@ -62,9 +62,9 @@ SH
 
 test_pins_an_explicit_version() {
   [ -n "$REQUIRED" ] || fail "fm-lint.sh --required-version printed nothing"
-  # The captain-agreed pin: adopt ShellCheck 0.11.0's rule set consistently,
-  # which is also what drops the upstream-retired, false-positive-prone SC2015.
-  assert_contains "$REQUIRED" "0.11.0" "fm-lint.sh must pin ShellCheck 0.11.0"
+  # The maintained pin: 0.12.0 adds --extended-analysis=local, which keeps the
+  # heaviest roots' dataflow within memory; 0.11.0 retired SC2015.
+  assert_contains "$REQUIRED" "0.12.0" "fm-lint.sh must pin ShellCheck 0.12.0"
   pass "fm-lint.sh pins an explicit ShellCheck version ($REQUIRED)"
 }
 
@@ -294,11 +294,11 @@ test_local_wrong_shellcheck_warns_and_proceeds() {
   fm_lint_stub_shellcheck "$fakebin" "$log"
   printf '#!/usr/bin/env bash\ntrue\n' > "$tmp/root.sh"
   rc=0
-  out=$(PATH="$fakebin:$PATH" CI='' GITHUB_ACTIONS='' FM_TEST_SHELLCHECK_VERSION=0.12.0 \
+  out=$(PATH="$fakebin:$PATH" CI='' GITHUB_ACTIONS='' FM_TEST_SHELLCHECK_VERSION=0.13.0 \
     "$LINT" "$tmp/root.sh" 2>&1) || rc=$?
   expect_code 0 "$rc" "a newer local ShellCheck must not be a wall: $out"
   assert_contains "$out" "WARNING" "local mismatch did not warn"
-  assert_contains "$out" "0.12.0" "local warning did not name the resolved version"
+  assert_contains "$out" "0.13.0" "local warning did not name the resolved version"
   assert_contains "$out" "$REQUIRED" "local warning did not name the CI pin"
   assert_contains "$out" "fm-install-shellcheck.sh" "local warning did not name the installer"
   assert_contains "$(cat "$log")" "root.sh" "local mismatch did not proceed to lint"
@@ -372,7 +372,7 @@ test_catches_a_real_lint_defect() {
   # A script with a genuine ShellCheck finding must make the one owner exit
   # non-zero, proving local now runs real shellcheck instead of the old no-op
   # lint step. We deliberately do NOT assert SC2015 (PR 475's actual failure):
-  # ShellCheck removed SC2015 in the pinned 0.11.0, so asserting it would make
+  # ShellCheck removed SC2015 in 0.11.0, so asserting it would make
   # this test itself version-fragile - the very trap being fixed. SC1007 is a
   # warning present at default severity (and is itself one of the recurring
   # classes that slipped through, PR 474).
