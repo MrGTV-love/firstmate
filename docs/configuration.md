@@ -15,7 +15,6 @@ Start with the directory layout, then use the setting reference for the behavior
 | Disk held by nested task copies | [Nested task copy sweep](#nested-task-copy-sweep-configcopy-budget) |
 | New work refused on a nearly full disk | [Disk free floor](#disk-free-floor-configdisk-free-floor) |
 | Pool copies left behind after a merge | [Pool-copy prune after a merge](#pool-copy-prune-after-a-merge-fm_merge_prune) |
-| Review-agent model choice | [Review-agent selection](#review-agent-selection-binfm-review-agent-selectsh) |
 | Automatic review and merge of a green PR | [Automatic review and merge](#automatic-review-and-merge-configreview-runner) |
 | A program's own model roles, such as a Backpass pass | [Application model roles](#application-model-roles) |
 | Model-picker benchmark data | [Model-picker benchmark data](#model-picker-benchmark-data-fm_model_picker_data) |
@@ -118,7 +117,6 @@ Each effective `FM_HOME` contains private operational directories.
 - Private secondmate config-reread generations with their retry and quarantine state.
 - Per-task steering-inbox records under `state/<id>.inbox/` (`bin/fm-task-inbox-lib.sh`).
 - The dated open-work ledger `state/open-loops.json`, published by `bin/fm-open-loops.sh --heartbeat`.
-- The review-agent selector's dry-run evidence log `state/review-agent-select.jsonl`, appended by `bin/fm-review-agent-select.sh --log`.
 - The heartbeat guard-workaround report `state/.guard-workarounds-next`, written by `bin/fm-watch.sh` as file output only; no wake presents it.
 - The append-only review-verdict and captain-word ledger `state/review-records.jsonl`, written only by `bin/fm-review-record.py`, whose header owns author-evidence derivation, pipeline-only unknown-family relief, named-group coverage, and its format; see [Unrecorded pipeline author families](#unrecorded-pipeline-author-families) for the gate's harm-model reassessment.
 - The append-only launch author history `state/<id>.launch-models`, published by `bin/fm-spawn.sh`, whose header owns its format and relaunch behavior.
@@ -874,7 +872,7 @@ A removal that is refused keeps the record and the copy and raises the one wake;
 
 Before teardown runs, each copy nested in the task's copy must pass the fallback's commit, stash and status proofs (below).
 A teardown that succeeds returns the slot with its nested copies still in it, or closes the task and holds the slot.
-So a nested copy with an unpushed commit, a stash or a changed file keeps the whole slot with one wake, and teardown does not run.
+So a nested copy with a commit that is not landed, a stash or a changed file keeps the whole slot with one wake, and teardown does not run.
 Teardown also ends a job working at the copy root.
 So a job in the task's terminal pane (tmux or herdr) whose working directory is inside the copy keeps it with one wake before teardown runs, too; a shell, the worker's agent, what the agent started, and the processes it runs under do not count here.
 
@@ -897,9 +895,10 @@ The copy and every nested copy inside it, each checked one by one, must pass all
 - The copy holds no stash entry of its own work: for a linked worktree of the project, a stash made on another branch of the project is another task's, because a linked worktree shares the project's stash list, while a stash made on the copy's branch, or any stash of a detached copy, keeps the copy.
 - A nested copy that is an independent clone, with its own git directory, shares nothing with the project, so every stash it holds keeps it.
 - The search for nested copies enters dependency and environment trees too (`.venv`, `venv`, `node_modules`, `__pycache__`), because a clone there holds work like any other.
-- No commit reachable from the copy's HEAD, which is its own checked-out branch, is missing from every remote after a fetch, except that the task's own copy may also rely on the merged pull request's head; for a linked worktree, other branches of the project are other work and are not read.
-- For a nested copy that is an independent clone, every local branch that is not on a remote also keeps it, because removing the clone destroys that branch.
-- The task's own copy holds nothing the merged pull request leaves out: its HEAD is in the merged pull request's head (fetched before the locks), or the default branch already carries its content, which is what a squash merge leaves; a commit that is only pushed, such as a follow-up commit after the merge, is not landed and keeps the copy.
+- Every commit the copy reads is landed: origin's default branch, after a fetch, already carries its content, which is what a squash merge leaves, or, for the task's own copy only, it is in the merged pull request's head (fetched before the locks).
+  A commit that is only pushed, such as a follow-up commit after the merge or the branch of a pull request closed unmerged, is not landed and keeps the copy, because a branch can also be deleted on the forge after its pull request was closed unmerged.
+- The copy reads its HEAD, which is its own checked-out branch; for a linked worktree, other branches of the project are other work and are not read.
+- A nested copy that is an independent clone also reads every local branch, because removing the clone destroys that branch, and a nested repository that holds commits but has no origin keeps the copy.
 - Every ignored file is scratch, a symlink, or on the preserve list.
 - No process has its working directory or an open file inside it, apart from a macOS search indexer, which only reads, and the one idle shell of the task's own terminal pane, which is ended before the destroy (below).
 
@@ -912,7 +911,7 @@ Firstmate's own tooling writes these during ordinary runs.
 The match is by exact path, never by name.
 In a `data/`, `state/`, or `state/extensions/` that the project ignores as a whole, a scratch name such as `node_modules` is not scratch there, and any other file is unique work, so the copy stays.
 Under a tracked `data/` or `state/`, any other ignored entry outside such a directory is judged like one anywhere else.
-A nested repository with no commit no longer fails the comparison with its remotes, and the directory that holds it is still judged by the rules for ignored files.
+A nested repository with no commit has no commit to prove landed, and the directory that holds it is still judged by the rules for ignored files.
 A clone under `.claude/worktrees` is not data of the outer copy, because the search for nested copies proves it on its own.
 The one exact file `.claude/commit-intent.json` is also scratch when it is a valid Vernant `CommitIntent` that is spent.
 Valid means a regular file holding a JSON object with `artifacttype` `CommitIntent`, a non-blank string `schemaversion`, `branch` and `head_sha`, `owned_paths` and `validators` that are each a non-empty list of non-blank strings, every `owned_paths` item repo-relative (not absolute, with no `..` part, not empty or `.`), and an `expires_at_iso` that Vernant's own reader accepts on its required Python (3.12 or later): a non-blank string that Python's `datetime.fromisoformat` parses once `Z` becomes `+00:00`, and that carries a timezone; a string with no timezone or no valid date is not valid.
@@ -957,7 +956,7 @@ A proof read that fails never counts as finding nothing.
 That covers the ignored-file listing, the stash listing, the listing of a `.claude`, `.tac`, `data`, or `state` directory, and the search for nested copies: the copy stays, except that a failed stash listing is retried later.
 A process table (`ps`) or open-file listing (`lsof`) that fails also counts as a failed read when it printed rows or process ids first, because the process it did not list may be the one that is alive: the copy stays and the prune retries.
 
-Anything else stays: an unpushed commit, a changed or untracked file, unique ignored files, a live process, a copy that is not a pool slot of the task's project, a pool slot that another task has claimed, a teardown refusal that is not a known landing refusal, a task whose PR is not a `https://github.com/<owner>/<repo>/pull/<n>` URL, work that is pushed but not merged, which the fallback proves itself before it stops anything (ending the pane's idle shell returns the slot to the pool, reset to the default branch, so `treehouse destroy` would no longer see it as unmerged), or a destroy that fails, including the removal of a copy that teardown returned.
+Anything else stays: a commit that is not landed, a changed or untracked file, unique ignored files, a live process, a copy that is not a pool slot of the task's project, a pool slot that another task has claimed, a teardown refusal that is not a known landing refusal, a task whose PR is not a `https://github.com/<owner>/<repo>/pull/<n>` URL, work that is pushed but not merged, which the fallback proves itself before it stops anything (ending the pane's idle shell returns the slot to the pool, reset to the default branch, so `treehouse destroy` would no longer see it as unmerged), or a destroy that fails, including the removal of a copy that teardown returned.
 It is never forced or discarded.
 Exactly one wake names the copy and the reason, and the record is retried silently every six hours in case the cause clears.
 The wake is recorded as sent only after the wake queue took it, so a failed append is raised again by the next attempt.
@@ -1339,6 +1338,7 @@ Ship and scout completion requires delivery evidence or the captain's own words,
 A ship or scout task with a live record completes only through [`bin/fm-teardown.sh`](../bin/fm-teardown.sh), whose header owns landing proofs, missing-copy admission, report requirements, and captain-authorized forced discard.
 A pull request that finishes a queued item names it with a `Closes-backlog-item: <item-id>` line in the closes block of its body, and [`bin/fm-pr-merge.sh`](../bin/fm-pr-merge.sh) closes each named item through that same direct completion, with the merged pull request as proof, once it has proved and recorded the merge in that same call.
 A queued (`--auto`), forge-unconfirmed or externally seen merge runs no close, and the items its body names stay open; backlog item `fm-pr-close-items-queued-and-polled-merges` owns that gap.
+A taskless landing ([`bin/fm-pr-merge.sh`](../bin/fm-pr-merge.sh)'s header) runs no close either.
 A merge train names each landed pull request with a `Train-member: <pull request URL>` line in its closes block and closes its members' items too, with the train as the proof: the `Closes-backlog-item:` lines in each member's own closes block, and any task whose `state/<task>.meta` records `pr=` equal to the full member URL, through the same completion as every other named item (so a ship or scout task with a live record is refused and reported, as below).
 [`bin/fm-pr-closes-lib.sh`](../bin/fm-pr-closes-lib.sh)'s header is the one owner of the closes block, and only its lines close anything; it reads each body once, and every close and report comes from that one result.
 The block is honored only on positive proof; any doubt refuses the whole body:
@@ -1867,7 +1867,8 @@ A `flock` that fails for any reason other than a held lock runs the suite withou
 
 ## Gate defaults (.no-mistakes.yaml)
 
-The tracked `.no-mistakes.yaml` sets `test.evidence.store_in_repo: true` and pins `commands.lint` to `bin/fm-lint.sh`, the same owner CI invokes.
+The tracked `.no-mistakes.yaml` sets `test.evidence.store_in_repo: true` and pins `commands.lint` to `bin/fm-lint.sh && bin/fm-pr-guards.sh`, the same owners CI invokes.
+`bin/fm-pr-guards.sh` runs the test-size and guard checks of CI's `Test coverage guard` job, so a violation fails the lint step, where lint auto-fix can repair it before push.
 Storing evidence in the repo publishes each run's test artifacts to the orphan `no-mistakes/evidence` branch and links them from the PR body, instead of keeping them on local disk under the no-mistakes home.
 
 That branch shares no history with code branches, so evidence never enters a pushed feature branch or the default branch; the worktree's `.no-mistakes/` stays local and CI rejects tracked entries under that path.
@@ -3002,7 +3003,6 @@ The tracked session overlay `.omp/fm-session-overlay.yml` empties the former Sol
 A worker's per-task chain replaces the entry for its own model and is empty when the rule names no eligible native stand-in.
 Native omp fallback cannot change a session into a dsh-tui session; a declared dsh stand-in is selected at launch on proven exhaustion or through the existing recovery path.
 Without a supported permitted replacement, the original provider error remains visible instead of silently serving DeepSeek through omp.
-The no-mistakes review-agent selector does not offer DeepSeek through omp either: dsh-tui has no verified review-agent transport, so that candidate is reported unavailable, not mapped to ACP or headless execution.
 Native OMP account rotation precedes model fallback, and successful native model switches publish the serving selector.
 An idle terminal quota error after native rotation is handled by the existing bounded recovery scan through `fm-control.sh relaunch`, retaining its pause, captain-call, generation, and work-preservation guards.
 Launch and successful replacement append the selected route to task status.
@@ -3090,34 +3090,6 @@ See [`docs/examples/crew-dispatch.json`](examples/crew-dispatch.json) for a star
 
 Secondmate homes inherit this file from the primary, so a secondmate's own crewmates apply the same dispatch profile behavior.
 
-## Review-agent selection (bin/fm-review-agent-select.sh)
-
-`bin/fm-review-agent-select.sh --dry-run` reports which candidate of the review rule firstmate would give the next no-mistakes review run, and how that differs from the live agent order.
-It reads live evidence and writes nothing but its own log: no mode of it writes `~/.no-mistakes/config.yaml` or any `agent_config`, and a run without `--dry-run` is refused.
-The script header owns flags, the output block, and exit status.
-
-**Candidates**
-
-- The review rule is the single rule in `config/crew-dispatch.json` whose `when` starts with `Isolated independent quality review`.
-- No match, or more than one match, is an error rather than a guess.
-- Roles and retired ids resolve through `bin/fm-model-index.sh profiles`, and each profile is preflighted through the model-index `check` under the pinned worker account, as a dispatch does.
-- A refused preflight makes that one candidate ineligible; it is reported, not an error.
-- Every `use` profile needs an explicit `model` and a harness that has a no-mistakes review agent: `omp` runs as `acp:omp` and `claude` runs as `claude`.
-- A `use` profile's `effort`, when present, is one of `low`, `medium`, `high`, `xhigh`, or `max`; any other value is an error.
-- A malformed rule, duplicate profile, invalid fallback, unreadable rules file, failed quota read, or invalid quota snapshot is reported as an error; the selector never selects around it.
-
-**Procedure**
-
-- The [quota-array-dispatch skill](../.agents/skills/quota-array-dispatch/SKILL.md) owns the gates and the `spendPriority` ranking; the script applies them to one `quota-axi --json` snapshot and one pooled `omp usage` report for the `use` candidates.
-- Among eligible candidates the highest known `spendPriority` wins, a tie is reported without a winner, and an unknown scalar is disclosed, never read as zero or as healthy.
-- A declared `fallback` is considered only when every `use` candidate is proven exhausted, and then each fallback makes its own capacity read.
-
-**Evidence log**
-
-- With `--log`, every run appends one `fm-review-agent-select.v1` JSON line to `state/review-agent-select.jsonl`, errors included.
-- A record holds the status, reason, rule, task horizon, selection, the live `current` agent order read from the no-mistakes config, and every candidate with its eligibility, exhaustion, scalar, headroom, runway, and uncertainty.
-- The watcher starts one detached `--dry-run --log` run on each heartbeat tick when the home has `config/crew-dispatch.json`, and starts no new run while its previous run is still alive.
-
 ## Automatic review and merge (config/review-runner)
 
 When a registered ship PR turns green, `bin/fm-pr-auto-review.py` in the watcher's housekeeping pass (or an installed [`bin/fm-landing-loop.py`](../bin/fm-landing-loop.py) `step`, which runs the same pass even while the watcher is down) checks `bin/fm-review-record.py verify` first.
@@ -3137,7 +3109,7 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 
 **What is read, and by whom**
 
-- Reader models come from the review rule in `config/crew-dispatch.json` (see Review-agent selection): its `use` entries in order, then its `fallback` entries.
+- Reader models come from the single rule in `config/crew-dispatch.json` whose `when` starts with `Isolated independent quality review`: its `use` entries in order, then its `fallback` entries.
 - A model covers every uncovered known author family but its own, and the model covering most is taken, rule order breaking a tie.
 - Uncovered families come from `bin/fm-review-record.py plan`, which applies the verifier's own coverage rule to the author groups derived from the exact head.
 - An uncovered unknown author family is read too: `plan` names, for that group, the families a known reader must lie outside. Under the one-reader relief for an unrecorded pipeline family that is every ship family, so one read covers it; any other unknown group gets reads from two different known families, one at a time.
@@ -4059,7 +4031,7 @@ A confined worker's profile has no grant to create that folder, so its next comm
 It writes the key right after its clone-root check, before the registry, local-only, origin and fetch steps, so every clone root gets it whatever its delivery mode, remote or state; the whole-fleet form writes every clone root's key in one quick local pass before the first fetch, so a slow fetch or a bootstrap timeout cannot leave a later clone without it.
 It touches only that key, rewrites nothing when the key is already `false`, and leaves `maintenance.auto` alone, so automatic object garbage collection still runs.
 The worker launch carries the same key as one numbered `GIT_CONFIG` entry, or as a `GIT_CONFIG_PARAMETERS` row on a dsh launch, which can use no numbered entry (see the task Git hooks under [commit attribution](#commit-attribution)), because a carrier covers only processes that inherit it.
-`bin/fm-branch-ref-dirs-lib.sh` restores `refs/heads/<folder>` and `logs/refs/heads/<folder>` after each firstmate delete that can remove a last loose ref, the gone-upstream prune in `fm-fleet-sync.sh`, the task-branch deletes at `fm-teardown.sh`'s pool return and Orca route, and the train-build rollback in `fm-landing-loop.py`, by one non-recursive `mkdir` per component of the registered prefix up to its last slash (`fm/` gives `fm`, `team/fm-` gives `team`, `fm-` gives none) and of the deleted branch up to its last slash (a `fm/<id>` branch in a project that registers `fix/` gives `fm` too), that never follows a link, including a link at `refs`, `logs` or `logs/refs`.
+`bin/fm-branch-ref-dirs-lib.sh` restores `refs/heads/<folder>` and `logs/refs/heads/<folder>` after each firstmate delete that can remove a last loose ref, the task-branch deletes at `fm-teardown.sh`'s pool return and Orca route, and the train-build rollback in `fm-landing-loop.py`, by one non-recursive `mkdir` per component of the registered prefix up to its last slash (`fm/` gives `fm`, `team/fm-` gives `team`, `fm-` gives none) and of the deleted branch up to its last slash (a `fm/<id>` branch in a project that registers `fix/` gives `fm` too), that never follows a link, including a link at `refs`, `logs` or `logs/refs`.
 Not covered: an explicit `git pack-refs`, `git maintenance run --task=pack-refs`, a `git branch -D` typed by hand, any verb of the no-mistakes daemon, and a clone that `fm-fleet-sync.sh` has not yet visited.
 
 **Stale Git lock recovery**
@@ -5436,7 +5408,6 @@ FM_OPEN_LOOPS_INTERVAL=600   # seconds between the watcher's detached open-work 
 FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE=360   # maximum age in seconds of state/.home-input.json that the open-work heartbeat reuses (docs/configuration.md "Open-work ledger"); empty or non-integer values use 360
 FM_OPEN_LOOPS_RESURFACE=21600   # seconds between periodic open-loop-ledger-resurface waiting-list wakes while overdue rows exist; invalid or zero values use 21600
 FM_OPEN_LOOPS_BIN=   # test seam: the reconciler the watcher launches instead of bin/fm-open-loops.sh
-FM_REVIEW_AGENT_SELECT_BIN=   # test seam: the dry-run selector the watcher's heartbeat launches instead of bin/fm-review-agent-select.sh
 FM_IDLE_REAP_INTERVAL=900   # seconds between the watcher's detached finished-session sweeps (bin/fm-idle-session-reap.sh); 0 turns the sweep off without changing its deadline; an unscheduled home waits one full interval, and watcher handoffs retain the deadline; invalid values use 900
 # Fixed reap policy and safety gates are owned by bin/fm-idle-session-reap.sh's header, not configurable overrides.
 FM_IDLE_REAP_BIN=   # test seam: the sweep the watcher launches instead of bin/fm-idle-session-reap.sh
@@ -5538,7 +5509,7 @@ FMX_FOLLOWUP_MAX_AGE_SECS=604800   # local window for posting Relay completion f
 FMX_FOLLOWUP_MAX_COUNT=3   # local cap on Relay completion follow-ups per linked mention
 FM_PF_RETRY_BACKOFF_SECS=900   # seconds before the next attempt after a retryable promised-public-reply delivery error
 FM_LOCK_STALE_AFTER=2   # grace seconds for missing or nonnumeric lock-owner PIDs (minimum 2s); dead numeric PIDs, including zombies, have no age grace
-FM_GUARD_GRACE=300      # beacon freshness threshold for guard verdicts, arm health checks, and the primary turn-end guard; both guards share one strict liveness verdict (docs/turnend-guard.md)
+FM_GUARD_GRACE=300      # defaults to the poll-derived grace, max(300, FM_POLL + 60) (docs/turnend-guard.md "Guard grace and the poll cadence"); beacon freshness threshold for the supervision verdict every guard and consumer reads (docs/turnend-guard.md)
 FM_CLAUDE_AUTOARM_ATTEMPTS=2   # bounded hook-owned arm attempts per Claude auto-arm cycle; accepted values are 1, 2, or 3
 FM_CLAUDE_STOPFAILURE_REWAKE_COOLDOWN=300   # minimum seconds between StopFailure-driven exit-2 continuations; nonnegative integers accepted, invalid or empty values use 300; pacing mechanics: bin/fm-claude-stop-autoarm.sh header
 FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=12000   # milliseconds the --claude turn-end guard waits for watcher health, an open Stop auto-arm generation claim, or a fresh epoch before deciding recovery ownership or failure progression; the default and its measured basis are in docs/turnend-guard.md
@@ -5558,7 +5529,7 @@ FM_WATCH_REARM_RETRY_LIMIT=5   # Pi/omp/OpenCode adapter launch-failure retries 
 FM_WATCH_CYCLE_LOG_MAX_BYTES=262144   # size cap for the arm-owned watcher lifecycle ledger
 FM_WATCH_CYCLE_LOG_KEEP_LINES=1000   # newest complete lifecycle rows considered when the ledger is capped
 FM_WATCH_EXTENSION_LOG_KEEP_LINES=0   # opt-in Pi extension diagnostic log (state/.watch-extension.log); unset, empty, non-numeric, zero, or negative disables logging, a positive value keeps that many newest rows; logging never changes supervision behavior
-FM_WATCHER_STALE_GRACE=300   # defaults to FM_GUARD_GRACE if set, else the poll-derived grace (docs/turnend-guard.md "Guard grace and the poll cadence"); seconds after which a live holder's beacon is stale; a stale holder that does not prove the lock's recorded identity is refused, while an identity-matched one is attached to or reported running until fm_progress_check proves no CPU or beacon progress for FM_WATCHER_STALL_BOUND; the session-end auto-relaunch is bounded to this grace minus a fixed margin and does not run when that leaves no room (bin/fm-session-end-relaunch-lib.sh header)
+FM_WATCHER_STALE_GRACE=300   # defaults to FM_GUARD_GRACE if set, else the poll-derived grace (docs/turnend-guard.md "Guard grace and the poll cadence"); seconds after which a live holder's beacon is stale, read by both the watcher's pre-claim check and bin/fm-watch-arm.sh; a stale holder that does not prove the lock's recorded identity is refused, while an identity-matched one is attached to or reported running until fm_progress_check proves no CPU or beacon progress for FM_WATCHER_STALL_BOUND; the session-end auto-relaunch is bounded to this grace minus a fixed margin and does not run when that leaves no room (bin/fm-session-end-relaunch-lib.sh header)
 FM_WATCHER_STALL_BOUND=       # no-progress interval a live, identity-matched holder must be proven to make no CPU or beacon progress for before re-arm evicts it or an attached arm fails; beacon age alone is not enough; default and arm/re-arm behavior: docs/turnend-guard.md "Guard grace and the poll cadence"; also the no-progress bound for the watcher's status reclassification read (docs/watcher-continuity.md "Grace, beacon, and stop signals")
 FM_SIGNAL_GRACE=30      # seconds to coalesce nearby status and turn-end signals into one wake
 FM_WATCHER_CLEANUP_LOCK_BOUND=   # optional watcher EXIT marker-lock wait; default and validation: docs/watcher-continuity.md
@@ -5581,7 +5552,6 @@ FM_WORKTREE_WRITE_MAXDEPTH=6       # depth that same probe walks below the recor
 FM_WORKTREE_WRITE_TIMEOUT=10       # no-output/no-process-tree-CPU seconds after which one walk is stopped, so a worktree on a hung mount cannot stall the watcher poll that started it; a stopped walk answers unknown, which defers that window and re-surfaces it as an unreadable worktree instead of escalating a wedge; a walk that is merely slow keeps working and finishes; a value that is not a positive integer falls back to the default
 FM_WATCH_TRIAGE_LOG_MAX_BYTES=262144   # size cap for the watcher's absorbed-wake debug log
 FM_FLEET_SYNC_BOOTSTRAP_TIMEOUT=     # optional seconds allowed for bootstrap's best-effort clone refresh; unset/blank defaults to max(20, 5 + 3 * origin-backed-project-count)
-FM_FLEET_PRUNE=1        # set to 0 to skip pruning local branches whose upstream is gone
 FM_PROJECT_LOCK_SERVICE_SECS=     # optional idle-progress allowance override, not holder age; bin/fm-project-lock-lib.sh owns default sizing and the 30-minute telemetry-uncertainty extreme
 FM_PROJECT_LOCK_POLL_SECS=        # optional project-lock sampling cadence override (positive seconds, decimals allowed); bin/fm-project-lock-lib.sh owns the default and holder progress messages
 FM_STALE_WORKTREE_LOCK_AGE_SECS=30       # min mtime age before fm-teardown.sh treats a leftover worktree git index.lock as provably stale

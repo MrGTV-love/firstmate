@@ -713,7 +713,7 @@ test_ownership_proof_is_omp_keyed() {
   wait "$pid" 2>/dev/null || true
   owns "$root" "$home" && fail "a dead session must not own supervision"
 
-  # The pull-guard verdict tolerates the extension's own hand-off only with the proof.
+  # The consumer verdict tolerates the extension's own hand-off only with the proof.
   sleep 60 &
   pid=$!
   root="$TMP_ROOT/own-verdict/root"; home="$TMP_ROOT/own-verdict/home"
@@ -721,14 +721,14 @@ test_ownership_proof_is_omp_keyed() {
   touch "$home/state/.last-watcher-beat"
   local verdict
   verdict=$(FM_SUPERVISION_MODEL=extension FM_HOME="$home" bash -c '
-    . "$1"; fm_watcher_supervision_verdict "$2" "$3" 999 "$4" "$5"; printf "%s %s" "$FM_WATCHER_VERDICT_OK" "$FM_WATCHER_VERDICT_REASON"' \
-    _ "$ROOT/bin/fm-wake-lib.sh" "$home/state" "$root/bin/fm-watch.sh" "$home" "$root")
-  [ "${verdict%% *}" = true ] || fail "an unheld lock with a fresh beacon and the omp proof must be healthy, got '$verdict'"
+    . "$1"; . "$2"; fm_supervision_liveness "$3" 999 "$4" "$5" consumer "$6"; printf "%s %s" "$FM_SUP_LIVE" "$FM_SUP_REASON"' \
+    _ "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-supervision-liveness-lib.sh" "$home/state" "$root/bin/fm-watch.sh" "$home" "$root")
+  [ "$verdict" = "live extension" ] || fail "an unheld lock with a fresh beacon and the omp proof must be healthy, got '$verdict'"
   rm -f "$home/state/.omp-turnend-extension-loaded"
   verdict=$(FM_SUPERVISION_MODEL=extension FM_HOME="$home" bash -c '
-    . "$1"; fm_watcher_supervision_verdict "$2" "$3" 999 "$4" "$5"; printf "%s %s" "$FM_WATCHER_VERDICT_OK" "$FM_WATCHER_VERDICT_REASON"' \
-    _ "$ROOT/bin/fm-wake-lib.sh" "$home/state" "$root/bin/fm-watch.sh" "$home" "$root")
-  [ "$verdict" = "false no-watcher" ] || fail "without the proof the same hand-off must alarm as no-watcher, got '$verdict'"
+    . "$1"; . "$2"; fm_supervision_liveness "$3" 999 "$4" "$5" consumer "$6"; printf "%s %s" "$FM_SUP_LIVE" "$FM_SUP_REASON"' \
+    _ "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-supervision-liveness-lib.sh" "$home/state" "$root/bin/fm-watch.sh" "$home" "$root")
+  [ "$verdict" = "off no-watcher" ] || fail "without the proof the same hand-off must alarm as no-watcher, got '$verdict'"
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   pass "fm-wake-lib: the omp ownership proof is keyed on its own extensions and gates the hand-off tolerance"

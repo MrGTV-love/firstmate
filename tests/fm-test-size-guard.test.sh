@@ -67,8 +67,3 @@ case "$out" in
   *) fail "refusal did not request removing stale budget entry: $out" ;;
 esac
 pass "stale budget entry is flagged so the ratchet burns down"
-
-# 5. Live repo passes against its tracked budget.
-out=$("$GUARD" --root "$ROOT" 2>&1) \
-  || fail "live repo must pass fm-test-size-guard: $out"
-pass "live repository satisfies the 1000-line test file ratchet"

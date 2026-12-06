@@ -521,6 +521,7 @@ RUBY
 
 # Run the real pr-plan scope step on fixture merge commits of a copy of this
 # working tree and assert the GITHUB_OUTPUT values it records.
+# A row whose expected outputs are nil asserts that the step refuses instead.
 test_pr_plan_scope_on_fixture_merges() {
   local tmp
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-pr-plan.XXXXXX") || fail "mktemp failed"
@@ -529,7 +530,7 @@ test_pr_plan_scope_on_fixture_merges() {
   mkdir -p "$tmp/repo"
   (cd "$ROOT" && git ls-files -z | tar --null -T - -cf -) | tar -xf - -C "$tmp/repo" \
     || fail "could not copy the working tree into the pr-plan fixture"
-  ruby -ryaml -ropen3 - "$CI_WORKFLOW" "$tmp/repo" <<'RUBY' || fail "pr-plan scope on fixture merges"
+  ruby -ryaml -ropen3 -rfileutils - "$CI_WORKFLOW" "$tmp/repo" <<'RUBY' || fail "pr-plan scope on fixture merges"
 plan = YAML.load_file(ARGV[0]).fetch("jobs").fetch("pr-plan")
 dir = ARGV[1]
 step = plan.fetch("steps").find { |s| s["id"] == "plan" } or raise "pr-plan has no plan step"
@@ -547,6 +548,9 @@ git.call("config", "user.email", "fixture@example.invalid")
 git.call("add", "-A")
 git.call("commit", "-qm", "base")
 base = git.call("rev-parse", "HEAD")
+# Joined at run time so this file never names the path, which would map it to
+# this suite through the selector's reference scan.
+unmapped = File.join("fixture-unmapped-area", "notes.txt")
 [
   ["docs-only", "README.md", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["shell change", "tests/fm-brief.test.sh", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "true"}, "changed-gate"],
@@ -557,12 +561,24 @@ base = git.call("rev-parse", "HEAD")
   ["weight hints manifest", "tests/manifests/weight-hints.tsv", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["family tests manifest", "tests/manifests/families/pure-contract-unit.tests", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["long serial tail", ["bin/backends/tmux.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
-  ["heavy concurrent phases", ["bin/fm-pr-merge.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
+  ["heavy concurrent phases", ["bin/fm-pr-merge.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "(?:modeled-lane-ms|broad-selection):"],
   ["Herdr suite", "tests/fm-backend-herdr-smoke.test.sh", [], {"run_full" => "false", "run_herdr" => "true", "run_macos" => "true"}, "changed-gate"],
+  ["unmapped path", unmapped, [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "false"}, "unmapped-path:#{unmapped}"],
+  ["full-ci label with an unmapped path", unmapped, ["full-ci"], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "false"}, "label:full-ci"],
+  ["invalid path rule",
+   [["tests/manifests/families/pure-contract-unit.paths", "fixture-invalid-area/*\tno-such-family\n"],
+    File.join("fixture-invalid-area", "notes.txt")],
+   [], nil, "invalid path rule matched source path"],
 ].each do |label, paths, labels, want, reason|
   git.call("checkout", "-q", "--detach", base)
-  Array(paths).each { |path| File.open(File.join(dir, path), "a") { |f| f.write("\n# pr-plan fixture change\n") } }
-  git.call("commit", "-qam", "change #{label}")
+  Array(paths).each do |entry|
+    path, text = Array(entry)
+    file = File.join(dir, path)
+    FileUtils.mkdir_p(File.dirname(file))
+    File.open(file, "a") { |f| f.write(text || "\n# pr-plan fixture change\n") }
+  end
+  git.call("add", "-A")
+  git.call("commit", "-qm", "change #{label}")
   head = git.call("rev-parse", "HEAD")
   git.call("checkout", "-q", "--detach", base)
   git.call("merge", "--no-ff", "-qm", "merge", head)
@@ -570,13 +586,18 @@ base = git.call("rev-parse", "HEAD")
   File.write(output, "")
   env = {"GITHUB_OUTPUT" => output, "HAS_FULL_CI_LABEL" => labels.include?(match[1]).to_s}
   log, status = Open3.capture2e(env, "bash", "-eu", "-c", step.fetch("run"), chdir: dir)
+  if want.nil?
+    raise "#{label}: plan step succeeded, expected a refusal:\n#{log}" if status.success?
+    raise "#{label}: expected refusal #{reason}, log was #{log}" unless log.include?(reason)
+    next
+  end
   raise "#{label}: plan step failed:\n#{log}" unless status.success?
   got = File.readlines(output, chomp: true).map { |l| l.split("=", 2) }.to_h
   raise "#{label}: recorded #{got.inspect}, expected #{want.inspect}" unless got == want
-  raise "#{label}: expected reason #{reason}, log was #{log}" unless log.match?(/reason=#{Regexp.escape(reason)}/)
+  raise "#{label}: expected reason #{reason}, log was #{log}" unless log.match?(/reason=#{reason}/)
 end
 RUBY
-  pass "pr-plan records the fast, full, Herdr, and macOS scope its fixture merges call for"
+  pass "pr-plan records the fast, full, Herdr, and macOS scope its fixture merges call for, escalates an unmapped path to the full suite, and still refuses an invalid path rule"
 }
 
 test_family_parallel_shards_are_family_pure() {

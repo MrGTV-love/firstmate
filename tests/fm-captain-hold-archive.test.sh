@@ -281,7 +281,7 @@ test_archived_row_quoting_the_record_markers_refuses() {
   pass "an archived body that only quotes or imitates the record markers still refuses"
 }
 
-# Writes a body in the shape the retired fm-decision-hold.sh recorded. An empty
+# Writes a body in the shape the removed decision command recorded. An empty
 # <routed-line> or <mode-line> leaves that line out.
 write_retired_record() {  # <file> <routed-line> <mode-line> <answer>
   local file=$1 routed=$2 mode=$3 answer=$4
