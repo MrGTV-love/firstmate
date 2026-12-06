@@ -1177,6 +1177,7 @@ case $mode in
   bad-served) served="$MODEL extra"; mode=pass ;;
   rc17) exit_rc=17; mode=pass ;;
   rc17-fail) exit_rc=17; mode=fail ;;
+  dod-skip|dod-unverified|dod-planned) dod=$mode; mode=pass ;;
 esac
 word=PASS; case $mode in fail|fail-truncated) word=FAIL ;; incomplete) word=INCOMPLETE ;; esac
 loosens=no; [ "$mode" != loosens-yes ] || loosens=yes
@@ -1189,6 +1190,16 @@ eol='\n'; [ "$mode" != crlf ] || eol='\r\n'
     printf -- '- Widens what a guard permits: no - fixture\n'
     printf -- '- Touches customer data, billing or spend: no - fixture\n'
   fi
+  # One grade line per Definition Of Done id the lane packed; dod-skip drops the first, the others regrade it.
+  first=1
+  while read -r _tier id; do
+    grade=Passed
+    if [ "$first" = 1 ]; then
+      first=0
+      case ${dod:-} in dod-skip) continue ;; dod-unverified) grade=Unverified ;; dod-planned) grade=Planned ;; esac
+    fi
+    printf 'DoD %s: %s - fixture\n' "$id" "$grade"
+  done < "$D/dod-items.txt"
   case $mode in
     protected-yes) printf 'Protected class: yes - security-sensitive fixture\n' ;;
     protected-missing) ;;
@@ -1202,6 +1213,16 @@ echo "rc=${exit_rc:-0} report=$D/review.md"
 exit "${exit_rc:-0}"
 SH
   chmod +x "$1/fake-runner.sh"
+}
+
+# With no runner configured the lane runs the tracked bin/fm-review-runner.py, which launches the
+# reader's harness from PATH; these stubs make sure no case can ever reach a real one.
+auto_block_harnesses() {  # <case_dir>
+  local name
+  for name in claude omp agy; do
+    printf '#!/bin/sh\necho "error: a test launched a real %s; give the case a stub" >&2\nexit 97\n' "$name" > "$1/fakebin/$name"
+    chmod +x "$1/fakebin/$name"
+  done
 }
 
 auto_publish_head() {  # <case_dir> <label>: the ship tip becomes the PR head on the fake forge and its origin
@@ -1239,19 +1260,25 @@ auto_case() {  # <name> [ship author model]; echoes the case dir
     "project=$case_dir/project" "kind=ship" "model=$author" "branch=fm/fixture" "mode=no-mistakes" "pr=$AUTO_URL"
   mkdir -p "$case_dir/home/data/task-x1" "$case_dir/runner"
   # The default layout: bin/fm-brief.sh scaffolds the Definition Of Done as an inline section of brief.md.
-  auto_write_brief "$case_dir" 'G1 fixture item.'
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.')"
   mkdir -p "$case_dir/state/task-x1.inbox/handled"
   printf 'schema=fm-task-inbox.v1\nat=x\n--\nMain ruling fixture.\n' > "$case_dir/state/task-x1.inbox/handled/001.msg"
   cat > "$case_dir/home/config/crew-dispatch.json" <<JSON
 {"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[{"harness":"omp","model":"$AUTO_TERRA"},{"harness":"claude","model":"$AUTO_SONNET"}],"fallback":[{"harness":"dsh","model":"$AUTO_DEEPSEEK"}]}]}
 JSON
   auto_write_runner "$case_dir"
+  auto_block_harnesses "$case_dir"
   printf '%s\n' "$case_dir/fake-runner.sh" > "$case_dir/home/config/review-runner"
   : > "$case_dir/runner.calls"
   printf '%s\n' "$case_dir"
 }
 
 auto_mode() { mkdir -p "$1/runner"; printf '%s\n' "$3" > "$1/runner/$(auto_slug "$2").mode"; }
+
+# <id> <source>: one mandatory Definition Of Done item in the shape bin/fm-dod-lib.sh checks.
+auto_dod_item() {
+  printf '%s Source: %s Expected: fixture. Verify: fixture. Edge/negative: fixture. Evidence place: fixture. Authority: grader\n' "$1" "$2"
+}
 
 # <case_dir> [<section-body>]: rewrite the task brief; with a body it carries the scaffolded
 # `## Definition Of Done (task)` section through `## How You're Graded`, without one it has neither.

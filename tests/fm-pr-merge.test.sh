@@ -2452,14 +2452,9 @@ test_auto_review_makes_no_request_when_the_pr_is_not_ready() {
   pass "a draft, red, pending, unreported, conflicting, unregistered, local-only, closed or captain-worded PR, or one whose fetched diff is another head's, gets no read and no merge"
 }
 
-test_auto_review_unset_or_unusable_runner_records_one_reason_per_head() {
+# The unset default (the tracked runner) and `off` are tests/fm-review-runner.test.sh's.
+test_auto_review_unusable_runner_records_one_reason_per_head() {
   local case_dir
-  case_dir=$(auto_case runner-unset)
-  : > "$case_dir/home/config/review-runner"
-  auto_step "$case_dir"; auto_step "$case_dir"; auto_step "$case_dir"
-  expect_code 0 "$(auto_calls "$case_dir")" "runner-unset: a read ran with no runner"
-  expect_code 1 "$(auto_notes "$case_dir" 'review runner unavailable: FM_REVIEW_RUNNER and config/review-runner are both unset')" "runner-unset: one reason line per head"
-  auto_dump "$case_dir" "G1 runner unset"
   case_dir=$(auto_case runner-missing)
   printf '%s\n' "$case_dir/not-there.sh" > "$case_dir/home/config/review-runner"
   auto_step "$case_dir"; auto_step "$case_dir"
@@ -2476,7 +2471,7 @@ test_auto_review_unset_or_unusable_runner_records_one_reason_per_head() {
   auto_wait "$case_dir"
   expect_code 1 "$(auto_calls "$case_dir")" "runner-env: the environment setting must name the runner"
   auto_dump "$case_dir" "G1 runner from FM_REVIEW_RUNNER"
-  pass "an unset, relative or non-executable runner makes no request and records one reason per head; the setting is FM_REVIEW_RUNNER or config/review-runner"
+  pass "a relative or non-executable runner makes no request and records one reason per head; FM_REVIEW_RUNNER wins over the tracked default"
 }
 
 auto_use_models() {  # <case_dir> <use-model>... [-- <fallback-model>...]: rewrite the review rule's candidates
@@ -3216,15 +3211,15 @@ test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does() {
       inline) ;;
       fenced-pointer)
         # An example pointer in a code fence names nothing, even when its target does not exist.
-        auto_write_brief "$case_dir" "$(printf 'G1 fixture item.\n\n%stext\nDoD file: %s\n%s' "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
+        auto_write_brief "$case_dir" "$(printf '### Mandatory items\n%s\n%stext\nDoD file: %s\n%s' "$(auto_dod_item G1 'G1 fixture item.')" "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
       pointer)
-        printf 'Pointed criteria fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
+        auto_dod_item P1 'Pointed criteria fixture.' > "$case_dir/home/data/dod/task-x1.md"
         auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/dod/task-x1.md" ;;
       outside-pointer)
-        printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
+        auto_dod_item X1 'Exact contract fixture.' > "$case_dir/home/data/dod/task-x1.md"
         auto_write_brief "$case_dir" "DoD file: $case_dir/outside-dod.md" ;;
       dod-file-only)
-        printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
+        auto_dod_item X1 'Exact contract fixture.' > "$case_dir/home/data/dod/task-x1.md"
         auto_write_brief "$case_dir" ;;
     esac
     auto_step "$case_dir"; auto_wait "$case_dir"
@@ -3303,7 +3298,7 @@ test_auto_review_retries_a_wake_that_failed_to_append() {
   local case_dir
   # F6: a wake that could not be appended is not delivered, so it is not marked emitted; it is delivered once the queue works.
   case_dir=$(auto_case wake-retry)
-  rm -f "$case_dir/home/config/review-runner"
+  printf 'off\n' > "$case_dir/home/config/review-runner"
   mkdir "$case_dir/state/.wake-queue"
   auto_step "$case_dir"
   expect_code 0 "$(auto_wakes "$case_dir")" "wake-retry: nothing can be appended while the queue is unavailable"
@@ -3513,7 +3508,7 @@ test_auto_review_calibrated_no_mistakes_gate
 test_auto_review_green_uncovered_pr_is_read_recorded_and_merged
 test_auto_review_scopes_closure_rereviews_and_caps_fail_loops
 test_auto_review_makes_no_request_when_the_pr_is_not_ready
-test_auto_review_unset_or_unusable_runner_records_one_reason_per_head
+test_auto_review_unusable_runner_records_one_reason_per_head
 test_auto_review_chooses_readers_by_author_family
 test_auto_review_switches_after_a_failed_read_and_never_retries_the_failed_model
 test_auto_review_records_each_verdict_and_merges_only_a_covering_pass

@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# The tracked review runner (bin/fm-review-runner.py) and the review lane's runner default, `off`
+# switch and Definition Of Done checks (bin/fm-pr-auto-review.py).
+#
+# The real lane, record owner, review diff and merge script run over the shared GitHub mocks in
+# tests/fm-pr-merge-helpers.sh. claude, omp and agy are stub executables on the case PATH: claude
+# and omp write the session record their harness keeps and a report; agy only logs that it ran.
+# Nothing here launches a real harness or reads, records or merges a real PR.
+#
+# Contracts (docs/configuration.md "Review runner" and the lane's header own them):
+# - Invariant: a home with no runner configured gets a read by the tracked runner, and only a read
+#   whose session record shows the staged assess-done-and-grade copy can leave a report; `off`
+#   and an unusable path request nothing. Authority: data/review-runner-design.md PR 2, steps 2-6.
+#   Boundary: the lane's step, its events and state, the review record and the forge merge call.
+# - Invariant: a PASS counts only when it grades every Definition Of Done id, each mandatory one
+#   Passed or Planned, and a contract with no ids is held before any reader runs.
+#   Authority: the design's step 7 and docs/review-rubric.md. Boundary: the same lane outputs.
+
+# shellcheck source=tests/fm-pr-merge-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-pr-merge-helpers.sh"
+
+# The stubs read their record root from HOME, which run_pr_merge points at the case.
+unset CLAUDE_CONFIG_DIR
+RR_SONNET='claude-sonnet-5-5[1m]'
+RR_GLM=zai/glm-5.4
+RR_GEMINI=gemini-4-neon-xhigh
+
+rr_write_stubs() {  # <case_dir>: claude and omp write a session record and a report; agy logs only
+  cat > "$1/fakebin/claude" <<'PY'
+#!/usr/bin/env python3
+# FAKE claude or omp, by its own name. The case is HOME's parent; stub.<name>.mode picks the record:
+# receipt (default), no-receipt, user-copy, two-models or synthetic; stub.<name>.verdict the word.
+import json, os, re, sys, time
+from pathlib import Path
+name, args = Path(sys.argv[0]).name, sys.argv[1:]
+case = Path(os.environ["HOME"]).parent
+def setting(kind, default):
+    path = case / f"stub.{name}.{kind}"
+    return path.read_text().strip() if path.exists() else default
+def opt(flag):
+    return args[args.index(flag) + 1] if flag in args else ""
+mode, verdict, model, cwd = setting("mode", "receipt"), setting("verdict", "PASS"), opt("--model"), Path.cwd()
+with open(case / "harness.calls", "a") as log:
+    log.write(json.dumps({"harness": name, "model": model, "argv": args, "env": sorted(os.environ)}) + "\n")
+fmt = (cwd / "report-format.md").read_text()
+head = re.search(r"head=([0-9a-f]{40,64})", fmt).group(1)
+ids = re.findall(r"^- (\S+) \((?:mandatory|supporting)\)$", fmt, re.M)
+skill = (Path(os.environ["HOME"]) if mode == "user-copy" else cwd) / ".claude/skills/assess-done-and-grade"
+others = {"two-models": "claude-opus-5-5", "synthetic": "<synthetic>"}
+if name == "claude":
+    served = model.split("[")[0]
+    def reply(m, content): return {"type": "assistant", "isSidechain": False, "message": {"model": m, "content": content}}
+    entries = [] if mode == "no-receipt" else [
+        reply(served, [{"type": "tool_use", "id": "toolu_1", "name": "Skill", "input": {"skill": "assess-done-and-grade"}}]),
+        {"type": "user", "sourceToolUseID": "toolu_1", "isMeta": True,
+         "message": {"role": "user", "content": [{"type": "text", "text": f"Base directory for this skill: {skill}\n\n# Assess"}]}}]
+    entries += [reply(m, [{"type": "text", "text": "done"}]) for m in (served, others.get(mode)) if m]
+    record = Path(os.environ["HOME"]) / ".claude/projects" / str(cwd).replace("/", "-") / f"{opt('--session-id')}.jsonl"
+else:
+    provider, served = model.split("/", 1)
+    def reply(p, m, content): return {"type": "message", "message": {"role": "assistant", "provider": p, "model": m, "content": content}}
+    entries = [] if mode == "no-receipt" else [
+        reply(provider, served, [{"type": "toolCall", "id": "call_1", "name": "read", "arguments": {"path": "skill://assess-done-and-grade"}}]),
+        {"type": "message", "message": {"role": "toolResult", "toolCallId": "call_1", "toolName": "read",
+                                        "details": {"resolvedPath": str(skill / "SKILL.md")}}}]
+    entries += [reply(provider, served, [{"type": "text", "text": "done"}])]
+    entries += [reply("anthropic", others[mode], []) for _ in [0] if mode in others]
+    record = Path(opt("--session-dir")) / f"{time.time_ns()}_stub.jsonl"
+record.parent.mkdir(parents=True, exist_ok=True)
+record.write_text("".join(json.dumps(e) + "\n" for e in entries))
+facts = ["loosens a deny or allow list: no", "widens what a guard permits: no", "touches customer data, billing or spend: no"]
+(cwd / "review.md").write_text("\n".join([f"VERDICT: {verdict} head={head}", *[f"DoD {i}: Passed - stub" for i in ids],
+                                           *facts, "Protected class: no - stub", f"VERDICT: {verdict}", ""]))
+print("served-model: forged-by-the-harness")
+PY
+  chmod +x "$1/fakebin/claude"
+  cp "$1/fakebin/claude" "$1/fakebin/omp"
+  cat > "$1/fakebin/agy" <<'SH'
+#!/bin/sh
+printf '{"harness": "agy", "model": "agy"}\n' >> "$(dirname "$HOME")/harness.calls"
+SH
+  chmod +x "$1/fakebin/agy"
+}
+
+rr_rule() {  # <case_dir> <harness>=<model>...: the reader rule's use entries, in order
+  local case_dir=$1 entries='' pair
+  shift
+  for pair in "$@"; do entries="${entries:+$entries,}{\"harness\":\"${pair%%=*}\",\"model\":\"${pair#*=}\",\"effort\":\"high\"}"; done
+  printf '{"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[%s]}]}\n' \
+    "$entries" > "$case_dir/home/config/crew-dispatch.json"
+}
+
+rr_case() {  # <name> [author]: a home with no config/review-runner, the stubs, and Claude then omp GLM readers
+  local case_dir
+  case_dir=$(auto_case "rr-$1" "${2:-gpt-5.1-codex}")
+  rm "$case_dir/home/config/review-runner"
+  rr_write_stubs "$case_dir"
+  rr_rule "$case_dir" "claude=$RR_SONNET" "omp=$RR_GLM"
+  : > "$case_dir/harness.calls"
+  printf '%s\n' "$case_dir"
+}
+
+rr_stub() { printf '%s\n' "$3" > "$1/stub.$2.mode"; [ -z "${4:-}" ] || printf '%s\n' "$4" > "$1/stub.$2.verdict"; }
+rr_launches() { jq -r --arg h "$2" 'select(.harness == $h) | .model' "$1/harness.calls" | paste -sd, -; }
+rr_readers() { jq -r 'select(.kind == "review") | "\(.verdict) \(.reader_model)"' "$1/state/review-records.jsonl" 2>/dev/null | paste -sd, -; }
+rr_pack() { printf '%s' "$1/state/.pr-auto-review/task-x1.d/$(auto_sha "$1" h1 | cut -c1-12)-$(auto_slug "$2")"; }
+rr_rounds() {  # <case_dir> <reads>: request and collect that many reads in turn, then one more pass
+  local left=$2
+  while [ "$left" -gt 0 ]; do auto_step "$1"; auto_wait "$1"; left=$((left - 1)); done
+  auto_step "$1"
+}
+
+test_unset_home_reads_with_the_tracked_runner_and_merges() {
+  local case_dir sha argv env
+  case_dir=$(rr_case unset)
+  rr_rounds "$case_dir" 1
+  sha=$(auto_sha "$case_dir" h1)
+  expect_code "$RR_SONNET" "$(rr_launches "$case_dir" claude)" "unset: the tracked runner must launch the Claude reader once"
+  expect_code 0 "$(auto_calls "$case_dir")" "unset: no other runner may run"
+  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" \
+    "unset: the PASS must be recorded once under the model the session record names, not a line the harness printed"
+  jq -e --arg h "$sha" 'select(.kind == "review") | .head == $h' "$case_dir/state/review-records.jsonl" >/dev/null \
+    || fail "unset: the PASS must name the exact head"
+  expect_code 1 "$(auto_merges "$case_dir")" "unset: verify must accept the PASS and the head merge once"
+  [ -s "$(rr_pack "$case_dir" "$RR_SONNET")/session-record.jsonl" ] || fail "unset: the session record is not kept beside the report"
+  argv=$(jq -c 'select(.harness == "claude") | .argv' "$case_dir/harness.calls")
+  env=$(jq -c 'select(.harness == "claude") | .env' "$case_dir/harness.calls")
+  jq -e 'index("--setting-sources") as $i | .[$i + 1] == "project,local"' <<<"$argv" >/dev/null \
+    || fail "unset: Claude must load project settings only, so no user-level skill copy loads: $argv"
+  jq -e 'index("--add-dir") == null and (index("--tools") as $i | .[$i + 1] | test("Agent|Task") | not)' <<<"$argv" >/dev/null \
+    || fail "unset: the reader must get no extra directory and no subagent tool: $argv"
+  jq -e 'map(select(test("^(GIT_|FM_|GH_)"))) == [] and index("HOME") != null' <<<"$env" >/dev/null \
+    || fail "unset: the reader's environment must carry no GIT_, FM_ or GH_ variable: $env"
+  pass "a home with no runner configured is read by the tracked runner, which records the exact-head PASS by the served model and merges"
+}
+
+test_off_records_unavailable_and_the_env_runner_wins() {
+  local case_dir
+  case_dir=$(rr_case off)
+  printf '# no automatic reads here\noff\n' > "$case_dir/home/config/review-runner"
+  auto_step "$case_dir"; auto_step "$case_dir"; auto_step "$case_dir"
+  expect_code 0 "$(wc -l < "$case_dir/harness.calls" | tr -d ' ')" "off: no harness may launch"
+  expect_code 1 "$(auto_notes "$case_dir" 'review runner unavailable: config/review-runner is off')" "off: one reason line per head"
+  case_dir=$(rr_case off-env)
+  printf 'off\n' > "$case_dir/home/config/review-runner"
+  FM_REVIEW_RUNNER="$case_dir/fake-runner.sh" auto_step "$case_dir"
+  auto_wait "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "off-env: FM_REVIEW_RUNNER must win over off"
+  expect_code 0 "$(wc -l < "$case_dir/harness.calls" | tr -d ' ')" "off-env: the tracked runner must not run"
+  pass "config/review-runner off records the runner unavailable and FM_REVIEW_RUNNER still wins over it"
+}
+
+test_a_read_without_the_staged_skill_receipt_leaves_nothing() {
+  local scenario case_dir sha
+  for scenario in no-receipt user-copy no-receipt-fail; do
+    case_dir=$(rr_case "$scenario")
+    rr_stub "$case_dir" claude "${scenario%-fail}" "$([ "$scenario" = no-receipt-fail ] && echo FAIL)"
+    rr_rounds "$case_dir" 2
+    sha=$(auto_sha "$case_dir" h1)
+    [ ! -e "$(rr_pack "$case_dir" "$RR_SONNET")/review.md" ] || fail "$scenario: an unreceipted report must not be kept"
+    assert_grep "read of ${sha:0:12} by $RR_SONNET failed: the runner exited 3" "$(auto_event_file "$case_dir")" \
+      "$scenario: the unreceipted read must burn the model"
+    expect_code "$RR_GLM" "$(rr_launches "$case_dir" omp)" "$scenario: the next model must be asked"
+    expect_code "PASS $RR_GLM" "$(rr_readers "$case_dir")" "$scenario: only the receipted read may be recorded, a FAIL included"
+    expect_code 1 "$(auto_merges "$case_dir")" "$scenario: the receipted PASS must merge"
+  done
+  pass "a read whose record shows no skill load, or a user-level copy, keeps no report, burns the model, never stands as a FAIL, and the next model is asked"
+}
+
+test_the_served_model_comes_only_from_one_model_in_the_record() {
+  local case_dir
+  case_dir=$(rr_case two-models)
+  rr_stub "$case_dir" claude two-models
+  rr_rounds "$case_dir" 1
+  case $(auto_state "$case_dir") in "held: served model unknown"*) ;;
+    *) fail "two-models: two real models must hold the head as served model unknown, got: $(auto_state "$case_dir")" ;; esac
+  expect_code '' "$(rr_readers "$case_dir")" "two-models: nothing may be recorded"
+  case_dir=$(rr_case synthetic)
+  rr_stub "$case_dir" claude synthetic
+  rr_rounds "$case_dir" 1
+  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "synthetic: a <synthetic> entry beside one model must not hide it"
+  expect_code 1 "$(auto_merges "$case_dir")" "synthetic: the PASS must merge"
+  pass "two real models in the record hold the head as served model unknown; one model beside a <synthetic> entry is served"
+}
+
+test_a_pass_must_grade_every_dod_item() {
+  local scenario case_dir sha want
+  for scenario in dod-skip dod-unverified dod-planned; do
+    case_dir=$(auto_case "rr-$scenario")
+    auto_mode "$case_dir" "$AUTO_SONNET" "$scenario"
+    rr_rounds "$case_dir" 2
+    sha=$(auto_sha "$case_dir" h1)
+    if [ "$scenario" = dod-planned ]; then
+      expect_code "PASS $AUTO_SONNET" "$(rr_readers "$case_dir")" "dod-planned: a mandatory item only a later stage can show passes as Planned"
+      continue
+    fi
+    want=$([ "$scenario" = dod-skip ] && echo 'G1 is not graded' || echo 'mandatory G1 is Unverified')
+    assert_grep "read of ${sha:0:12} by $AUTO_SONNET unusable: PASS report does not pass every DoD item: $want" \
+      "$(auto_event_file "$case_dir")" "$scenario: the PASS must be refused and the model burned"
+    expect_code "PASS $AUTO_DEEPSEEK" "$(rr_readers "$case_dir")" "$scenario: only the next model's full PASS may be recorded"
+  done
+  pass "a PASS that skips a DoD id or grades a mandatory one Unverified is not recorded and burns the model; Planned passes"
+}
+
+test_a_contract_without_dod_ids_is_held_before_any_reader() {
+  local case_dir n
+  case_dir=$(auto_case rr-no-ids)
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\nG1 fixture item, with no item fields.')"
+  auto_step "$case_dir"; auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "no-ids: no reader may run"
+  n=$(find "$case_dir/state/.pr-auto-review/task-x1.d" -maxdepth 1 -name '*.run' 2>/dev/null | wc -l | tr -d ' ')
+  expect_code 0 "$n" "no-ids: no request may be written, so no model is burned"
+  expect_code "held: review pack not built: contract has no DoD item ids" "$(auto_state "$case_dir")" "no-ids: the head must be held"
+  expect_code 1 "$(auto_count 'pr-review:task-x1' "$case_dir/state/.wake-queue")" "no-ids: Main must be woken once"
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.')"
+  auto_step "$case_dir"; auto_wait "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "no-ids: the repaired contract must be read on the same head"
+  pass "a contract whose Definition Of Done names no item id is held before any reader and read once repaired"
+}
+
+test_an_unsupported_harness_or_a_missing_skill_launches_nothing() {
+  local case_dir sha tree
+  case_dir=$(rr_case agy)
+  rr_rule "$case_dir" "agy=$RR_GEMINI" "claude=$RR_SONNET"
+  rr_rounds "$case_dir" 2
+  sha=$(auto_sha "$case_dir" h1)
+  expect_code '' "$(rr_launches "$case_dir" agy)" "agy: an unsupported harness must not launch"
+  assert_grep "read of ${sha:0:12} by $RR_GEMINI failed: the runner exited 2" "$(auto_event_file "$case_dir")" "agy: the model must be burned"
+  expect_code "PASS claude-sonnet-5-5" "$(rr_readers "$case_dir")" "agy: the next model must read"
+  # A checkout whose tracked skill is gone refuses before launch rather than reviewing without it.
+  case_dir=$(rr_case no-skill)
+  tree="$case_dir/tree"
+  mkdir -p "$tree/docs"
+  cp -R "$ROOT/bin" "$tree/bin"
+  cp "$ROOT/docs/review-rubric.md" "$tree/docs/"
+  AUTO_BIN="$tree/bin" rr_rounds "$case_dir" 1
+  sha=$(auto_sha "$case_dir" h1)
+  expect_code 0 "$(wc -l < "$case_dir/harness.calls" | tr -d ' ')" "no-skill: no harness may launch without the tracked skill"
+  assert_grep "read of ${sha:0:12} by $RR_SONNET failed: the runner exited 2" "$(auto_event_file "$case_dir")" \
+    "no-skill: the model must be burned"
+  pass "an agy reader and a checkout without the tracked skill launch nothing; the model is burned and the next one asked"
+}
+
+review_runner_test_cases=(
+  test_unset_home_reads_with_the_tracked_runner_and_merges
+  test_off_records_unavailable_and_the_env_runner_wins
+  test_a_read_without_the_staged_skill_receipt_leaves_nothing
+  test_the_served_model_comes_only_from_one_model_in_the_record
+  test_a_pass_must_grade_every_dod_item
+  test_a_contract_without_dod_ids_is_held_before_any_reader
+  test_an_unsupported_harness_or_a_missing_skill_launches_nothing
+)
+fm_test_run_cases "${review_runner_test_cases[@]}" -- "$@"

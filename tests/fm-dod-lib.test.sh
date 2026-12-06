@@ -1550,4 +1550,26 @@ test_worker_role_renders_shared_rubric() {
 
 test_worker_role_renders_shared_rubric
 
+# An independent review grades exactly the ids the spawn's criteria check reads, in either shape.
+test_dod_item_ids_follow_the_criteria_parse() {
+  local item legacy canonical field out
+  item='Source: a. Expected: b. Verify: c. Edge/negative: d. Evidence place: e. Authority: grader'
+  legacy=$(printf '## Definition Of Done (task)\n### Mandatory items\nG1 %s\n- G2.x %s\n### Supporting items\nS1 Source: prose here, never an item.\n' "$item" "$item")
+  out=$(fm_dod_item_ids "$legacy" inline) || fail "the legacy items were not read"
+  expect_code $'mandatory G1\nmandatory G2.x' "$out" "the legacy ids are the mandatory items, in order"
+  if fm_dod_criteria_text_problem_list "$legacy" inline >/dev/null; then fail "the shape check must still pass the legacy items"; fi
+  canonical='## Definition Of Done'
+  for field in 'C1** *(mandatory)* first' 'C2** *(supporting)* second'; do
+    canonical+=$(printf '\n- **%s\n  - Basis: a\n  - Expected: b\n  - Verify: c\n  - Edge/negative: d\n  - Evidence: e\n  - Authority: agent' "$field")
+  done
+  out=$(fm_dod_item_ids "$canonical" inline) || fail "the canonical items were not read"
+  expect_code $'mandatory C1\nsupporting C2' "$out" "the canonical ids carry their tier"
+  out=$(fm_dod_item_ids "F1 $item" file) || fail "a DoD file's item was not read"
+  expect_code 'mandatory F1' "$out" "a DoD file needs no heading"
+  if fm_dod_item_ids 'G1 fixture item.' file >/dev/null; then fail "prose without item fields must name no id"; fi
+  pass "fm_dod_item_ids prints the tier and id of every item the criteria parse reads, and none for prose"
+}
+
+test_dod_item_ids_follow_the_criteria_parse
+
 echo "all fm-dod-lib tests passed"
