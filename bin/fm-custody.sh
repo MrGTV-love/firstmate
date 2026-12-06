@@ -78,6 +78,8 @@ fm_custody_task_valid() {  # <task>
 fm_custody_migrate() {  # <checkout>
   local checkout=$1 name sha task
   [ "$(git -C "$checkout" config --bool --get fm.custodyMigrated 2>/dev/null)" != true ] || return 0
+  local rows
+  rows=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' refs/fm/anchor/ refs/heads/archive/ 2>/dev/null) || return 1
   while IFS=$'\t' read -r name sha; do
     [ -n "$name" ] || continue
     case "$name" in
@@ -98,7 +100,7 @@ fm_custody_migrate() {  # <checkout>
         fm_custody_write "$checkout" "$task" "$sha" || return 1
         ;;
     esac
-  done < <(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' refs/fm/anchor/ refs/heads/archive/ 2>/dev/null)
+  done <<<"$rows"
   git -C "$checkout" config --bool fm.custodyMigrated true
 }
 
@@ -279,7 +281,7 @@ fm_custody_hold() {  # <checkout> <task> <ref>...
 }
 
 fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
-  local dropped=0 base_ref='' checkout task name sha rc=0 failed=0 data
+  local dropped=0 base_ref='' checkout task name sha rc=0 failed=0 data rows
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --dropped) dropped=1; shift ;;
@@ -305,6 +307,11 @@ fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
     fm_custody_base "$checkout" "$base_ref" || { echo "error: the base ${base_ref:-default branch} cannot be read in $checkout" >&2; return 2; }
     fm_custody_store "$checkout" || return 2
   fi
+  rows=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null) || {
+    echo "error: the custody refs of $task cannot be listed in $checkout; nothing was released" >&2
+    fm_custody_scratch_drop
+    return 2
+  }
   while IFS=$'\t' read -r name sha; do
     [ -n "$name" ] || continue
     if [ "$dropped" = 0 ]; then
@@ -317,7 +324,7 @@ fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
     else
       failed=1
     fi
-  done < <(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null)
+  done <<<"$rows"
   fm_custody_scratch_drop
   return "$failed"
 }

@@ -96,12 +96,25 @@ test_held_after_hold() {
   fixture_held held
   prove "$COPY" held HEAD
   [ "$PROVE_RC" = 0 ] && [ "$PROVE_OUT" = held ] || fail "after hold: got rc=$PROVE_RC '$PROVE_OUT'"
-  # Custody lives in the shared ref store: the clone reads it too, and a parent commit is held through its child.
-  prove "$PROJ" held "$TIP~0" "$TIP"
+  # Custody lives in the shared ref store: the clone reads it too.
+  prove "$PROJ" held "$TIP"
   [ "$PROVE_OUT" = held ] || fail "the clone did not read the worktree's custody: '$PROVE_OUT'"
   prove "$PROJ" other-task "$TIP"
   [ "$PROVE_OUT" = "unproven $TIP" ] || fail "another task's custody held this commit: '$PROVE_OUT'"
   pass 'after hold the commit proves held, in every checkout of the repository and only for its task'
+}
+
+test_parent_held_through_child() {
+  fixture_unproven parent
+  local parent child
+  parent=$TIP
+  git -C "$COPY" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m child
+  child=$(git -C "$COPY" rev-parse HEAD)
+  [ "$child" != "$parent" ] || fail 'the child commit equals its parent'
+  bash "$CUSTODY" hold "$COPY" parent "$child" >/dev/null || fail 'holding the child failed'
+  prove "$COPY" parent "$parent"
+  [ "$PROVE_RC" = 0 ] && [ "$PROVE_OUT" = held ] || fail "parent of a held child: got rc=$PROVE_RC '$PROVE_OUT'"
+  pass 'a parent commit proves held through its held child'
 }
 
 test_second_hold_adds_no_ref() {
@@ -258,6 +271,6 @@ for subject, verdict in table.items():
 }
 
 fm_test_run_cases \
-  test_landed_ancestor test_landed_squash test_unproven_pushed test_held_after_hold \
+  test_landed_ancestor test_landed_squash test_unproven_pushed test_held_after_hold test_parent_held_through_child \
   test_second_hold_adds_no_ref test_crash_between_write_and_check test_migration_once \
   test_release test_unknown test_open_loops_agrees -- "$@"
