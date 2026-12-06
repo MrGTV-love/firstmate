@@ -79,7 +79,8 @@
 #       caller may need to remove, such as a task copy, and a process sweep
 #       that attributes by working directory (bin/fm-test-reap-orphans.sh)
 #       sees whose home it works for. Each of FM_HOME, FM_ROOT_OVERRIDE, the
-#       FM_STATE/DATA/CONFIG/PROJECTS_OVERRIDE roots and TMPDIR that is set,
+#       FM_STATE/DATA/CONFIG/PROJECTS_OVERRIDE roots, FM_WAKE_QUEUE,
+#       FM_WAKE_QUEUE_LOCK and TMPDIR that is set,
 #       and every PATH entry, is handed on absolute, so a path given relative to
 #       the caller's directory still names the same place; unset roots derive
 #       from those.
@@ -717,7 +718,7 @@ fm_start_detached() {  # <state-dir> <command...>
   shift
   case "$_fm_detach_dir" in /*) ;; *) _fm_detach_dir=$PWD/$_fm_detach_dir ;; esac
   for _fm_detach_name in FM_HOME FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_DATA_OVERRIDE \
-    FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE TMPDIR; do
+    FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE FM_WAKE_QUEUE FM_WAKE_QUEUE_LOCK TMPDIR; do
     _fm_detach_value=${!_fm_detach_name:-}
     [ -n "$_fm_detach_value" ] || continue
     case "$_fm_detach_value" in /*) ;; *) _fm_detach_value=$PWD/$_fm_detach_value ;; esac
@@ -725,7 +726,7 @@ fm_start_detached() {  # <state-dir> <command...>
   done
   # shellcheck disable=SC2034 # Read by the caller.
   FM_DETACHED_PID=$(
-    cd "$_fm_detach_dir" 2>/dev/null || cd / || exit
+    cd -P "$_fm_detach_dir" 2>/dev/null || cd / || exit
     set -m 2>/dev/null || true
     # shellcheck disable=SC2016 # The child shell expands its own PATH.
     /usr/bin/env ${_fm_detach_env[@]+"${_fm_detach_env[@]}"} /bin/sh -c '
