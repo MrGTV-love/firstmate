@@ -1,0 +1,8 @@
+ok - report mode lists every copy with class and reason, changes nothing, and repeats exactly
+ok - apply removes only the REAPABLE-PROVEN copy; dirty, unpushed, live, orphan, locked and in-use copies stay byte-identical; a rerun is idempotent
+ok - apply never forces, cleans, unlocks, recursively deletes or calls treehouse
+ok - a locked copy whose newest commit only a remote branch holds is held, and the driver never runs
+ok - a dirty copy and an unpushed copy with a verified recorded bundle are both kept
+ok - run from the root home, a lane's proven copy is reaped, its own live record holds a copy, and an unreadable lane holds every copy
+ok - a git or lsof call that cannot finish inside check's time leaves the copy UNCLASSIFIED and the wake is still printed in time
+ok - a locked copy whose launcher pid has finished is planned, preserved, released by the driver and removed, one run, with the net GiB freed reported

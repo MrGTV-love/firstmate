@@ -1,0 +1,93 @@
+################ head (5ffe7b3ae) ################
+=== A. forge deletes both branches, then fleet-sync, then copy-sweep --apply ===
+forge: deleted branch feat
+forge: deleted branch fm/closed
+$ fm-fleet-sync.sh example
+example: already current
+  exit=0
+$ fm-copy-sweep.sh --apply
+copy-sweep: mode=apply containers=1 copies=1
+HELD-UNPUSHED	0.00 GiB	$W/home-A/projects/example/.claude/worktrees/feat	its content is not proved in the default branch
+copies=1 GiB=0.00 reaped=0 freed=0.00
+  exit=0
+  local branches: fm/closed main 
+  copy commit b360389196: cat-file -e after gc --prune=now: PRESENT
+  fm/closed commit 1da3da77f5: cat-file -e after gc --prune=now: PRESENT
+
+=== B. copy-sweep --apply while branches still on the forge; forge deletes afterwards ===
+$ fm-copy-sweep.sh 
+copy-sweep: mode=report containers=1 copies=1
+HELD-UNPUSHED	0.00 GiB	$W/home-B/projects/example/.claude/worktrees/feat	its content is not proved in the default branch
+  exit=0
+$ fm-copy-sweep.sh --apply
+copy-sweep: mode=apply containers=1 copies=1
+HELD-UNPUSHED	0.00 GiB	$W/home-B/projects/example/.claude/worktrees/feat	its content is not proved in the default branch
+copies=1 GiB=0.00 reaped=0 freed=0.00
+  exit=0
+forge: deleted branch feat
+forge: deleted branch fm/closed
+$ fm-fleet-sync.sh example
+example: already current
+  exit=0
+  copy dir: present
+  copy commit e322988383: cat-file -e after gc --prune=now: PRESENT
+  fm/closed commit 041fd34ba0: cat-file -e after gc --prune=now: PRESENT
+
+=== C. squash-landed copy is still reclaimed; local origin/main is stale until --apply fetches ===
+forge: deleted branch done
+$ fm-copy-sweep.sh 
+copy-sweep: mode=report containers=1 copies=1
+HELD-UNPUSHED	0.00 GiB	$W/home-C/projects/example/.claude/worktrees/done	its content is not proved in the default branch
+  exit=0
+$ fm-copy-sweep.sh --apply
+copy-sweep: mode=apply containers=0 copies=0
+REMOVED	$W/home-C/projects/example/.claude/worktrees/done	branch detached at 94c45a2d4a2a, copy 0.00 GiB, preserved 0.00 GiB, net freed 0.00 GiB (clean, no process, no record, content already in the default branch)
+copies=1 GiB=0.00 reaped=1 freed=0.00
+  exit=0
+  copy dir: removed
+
+=== D. held/landed boundaries in one clone ===
+$ fm-copy-sweep.sh --apply
+copy-sweep: mode=apply containers=1 copies=2
+HELD-UNPUSHED	0.00 GiB	$W/home-D/projects/example/.claude/worktrees/localmain	its content is not proved in the default branch
+HELD-UNPUSHED	0.00 GiB	$W/home-D/projects/example/.claude/worktrees/second	its content is not proved in the default branch
+REMOVED	$W/home-D/projects/example/.claude/worktrees/samecontent	branch detached at 4727aec74aff, copy 0.00 GiB, preserved 0.00 GiB, net freed 0.00 GiB (clean, no process, no record, content already in the default branch)
+REMOVED	$W/home-D/projects/example/.claude/worktrees/empty	branch detached at 9ab609aa42b8, copy 0.00 GiB, preserved 0.00 GiB, net freed 0.00 GiB (clean, no process, no record, content already in the default branch)
+copies=4 GiB=0.00 reaped=2 freed=0.00
+  exit=0
+  second: kept
+  empty: removed
+  samecontent: removed
+  localmain: kept
+
+=== E. merge drivers that keep the default side must not hide an unlanded edit ===
+-- driver keep
+$ fm-copy-sweep.sh --apply
+copy-sweep: mode=apply containers=1 copies=1
+HELD-UNPUSHED	0.00 GiB	$W/home-E-keep/projects/example/.claude/worktrees/edit	its content is not proved in the default branch
+copies=1 GiB=0.00 reaped=0 freed=0.00
+  exit=0
+  copy: kept
+-- driver union
+$ fm-copy-sweep.sh --apply
+copy-sweep: mode=apply containers=1 copies=1
+HELD-UNPUSHED	0.00 GiB	$W/home-E-union/projects/example/.claude/worktrees/edit	its content is not proved in the default branch
+copies=1 GiB=0.00 reaped=0 freed=0.00
+  exit=0
+  copy: kept
+
+=== F. origin unreachable at --apply, though stale origin/main carries the content ===
+$ fm-copy-sweep.sh --apply
+copy-sweep: mode=apply containers=1 copies=1
+HELD-UNPUSHED	0.00 GiB	$W/home-F/projects/example/.claude/worktrees/stale	its content is not proved in the default branch: origin's default branch could not be read
+copies=1 GiB=0.00 reaped=0 freed=0.00
+  exit=0
+  copy: kept
+
+=== G. forge switched its default branch; content only on the former default ===
+$ fm-copy-sweep.sh --apply
+copy-sweep: mode=apply containers=1 copies=1
+HELD-UNPUSHED	0.00 GiB	$W/home-G/projects/example/.claude/worktrees/old	its content is not proved in the default branch
+copies=1 GiB=0.00 reaped=0 freed=0.00
+  exit=0
+  copy: kept

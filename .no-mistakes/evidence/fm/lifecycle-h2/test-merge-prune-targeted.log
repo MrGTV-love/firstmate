@@ -1,0 +1,22 @@
+ok - a copy refused by a false positive but clean, pushed and unused is removed, preserve-list files copied with checksums first
+ok - an unpushed commit keeps the copy with exactly one wake naming it
+ok - an unpushed commit in a NESTED copy keeps the whole slot
+ok - a nested clone whose HEAD commit is pushed only to an origin branch that never merged keeps the slot with one wake
+ok - a nested clone with a local branch pushed only to an origin branch that never merged keeps the slot with one wake
+ok - a nested clone commit that only a former default branch holds keeps the slot
+ok - a nested clone whose origin cannot be asked for its default is not removed
+ok - a nested clone's commit on no remote whose content the default branch carries goes with the slot
+ok - a nested repo whose HEAD is unborn but whose other branch holds a commit on no remote keeps the slot
+ok - the task's own copy with an unborn HEAD is not proved landed
+ok - a nested clone with a commit only on its detached HEAD keeps the slot
+ok - a commit proved landed by the merged PR head does not keep the copy
+ok - a squash-merged copy is removed although the default branch moved on after the merge
+ok - a copy with a pushed follow-up commit that the merged PR does not carry stays with one wake before the pane shell is ended, nothing stopped and nothing destroyed
+ok - a nested independent clone that is clean and pushed on main but has an unpushed commit on a side branch keeps the copy with one wake
+ok - a remote that never answers is never waited on while the project lock is held, and the attempt still finishes
+ok - a retry removes a returned copy recorded through a symlink, with its nested clone proved by the physical path
+ok - end to end: a squash-merged copy with ignored files that teardown refuses is removed by the fallback, preserved records first, and teardown then closes the task
+ok - end to end: a copy with a pushed follow-up commit that is not merged stays before anything is stopped, forces nothing and raises exactly one wake
+real 83.79
+user 29.32
+sys 37.40

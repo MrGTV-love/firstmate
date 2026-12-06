@@ -1,0 +1,5 @@
+copy-sweep report, 50 nested copies per world; trunk 9418e347 vs head 5ffe7b3ae; lsof stubbed quiet for both; ABBA rounds
+host load (32.20751953125, 38.126953125, 32.4677734375)
+landed  trunk classes={'REAPABLE-PROVEN': 50} git processes=603
+landed  head  classes={'REAPABLE-PROVEN': 50} git processes=558
+landed  CPU s mean trunk=19.41 head=19.18 head/trunk per ABBA round=[0.994, 0.982] median=0.988
