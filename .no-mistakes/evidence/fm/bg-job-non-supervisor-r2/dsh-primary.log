@@ -1,0 +1,28 @@
+ok - empty Web homes refuse missing/invalid SID or missing native shell evidence before authority publication; status remains usable
+ok - canonical native acquire/reconfirm/owned-release, next-primary progress, same-PID sibling/child refusal, stale-release refusal, dead old-server same-ID reclaim, failed removal keeps the pair and same-ID recovery, closer-harness rejection, foreign owner preserved
+ok - actual SDK renamed Web profile without sessionId refuses and keeps the shared environment
+ok - actual SDK Web config without sessionId refuses before environment mutation or legacy subscription
+ok - actual SDK Web attachment refuses a server carrying CLAUDE_JOB_DIR
+ok - actual SDK Web attachment refuses a server carrying CLAUDE_BG_SESSION_CREDENTIAL
+ok - actual SDK Web attachment with FM_SUPERVISOR=1 owns a marked home and its tool command reconfirms the lock
+ok - actual SDK owned TUI profile preserves legacy root/home startup and one supervision followup, and ignores inherited Web identity
+ok - native Web existing/resumed Agent through real inspect and canonical lock: free/dead acquire, live foreign refusal, explicit env, no startup, one followup, true-termination release barrier, visible fail-closed release failure with later recovery, no HMR/stale release and scoped cleanup
+ok - a Web attachment refuses a server carrying either Claude background-job marker and never changes the shared server environment
+node:internal/modules/run_main:111
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: unacknowledged rows must not spin new watcher cycles
+
+true !== false
+
+    at file:///Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M94ZE4FTRT7BC93XB5N3GN57/[eval1]:231:8 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: true,
+  expected: false,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v26.13.1

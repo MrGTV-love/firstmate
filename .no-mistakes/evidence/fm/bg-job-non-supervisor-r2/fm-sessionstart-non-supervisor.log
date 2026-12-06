@@ -1,0 +1,6 @@
+ok - fm-sessionstart-run: CLAUDE_BG_SESSION_CREDENTIAL and FM_NON_SUPERVISOR=1 stand down with zero digest output
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M94ZE4FTRT7BC93XB5N3GN57/bin/fm-home-summary-refresh.sh: child setpgid (23385 to 23385): Operation not permitted
+ok - fm-sessionstart-run: normal primaries, secondmates, and FM_SUPERVISOR=1 overrides run full digest
+ok - fm-sessionstart-nudge and OpenCode plugin: non-supervisors stay silent while FM_SUPERVISOR=1 nudges
+ok - fm-sessionstart: a CLAUDE_JOB_DIR background job stands down while FM_SUPERVISOR=1 still supervises
+ok - fm-dsh-primary.sh clears inherited markers for primary digest without leaking FM_SUPERVISOR=1 to descendants
