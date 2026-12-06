@@ -561,7 +561,7 @@ unmapped = File.join("fixture-unmapped-area", "notes.txt")
   ["weight hints manifest", "tests/manifests/weight-hints.tsv", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["family tests manifest", "tests/manifests/families/pure-contract-unit.tests", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["long serial tail", ["bin/backends/tmux.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
-  ["heavy concurrent phases", ["bin/fm-pr-merge.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "(?:modeled-lane-ms|broad-selection):"],
+  ["heavy concurrent phases", ["bin/fm-watch.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
   ["Herdr suite", "tests/fm-backend-herdr-smoke.test.sh", [], {"run_full" => "false", "run_herdr" => "true", "run_macos" => "true"}, "changed-gate"],
   ["unmapped path", unmapped, [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "false"}, "unmapped-path:#{unmapped}"],
   ["full-ci label with an unmapped path", unmapped, ["full-ci"], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "false"}, "label:full-ci"],
@@ -594,7 +594,7 @@ unmapped = File.join("fixture-unmapped-area", "notes.txt")
   raise "#{label}: plan step failed:\n#{log}" unless status.success?
   got = File.readlines(output, chomp: true).map { |l| l.split("=", 2) }.to_h
   raise "#{label}: recorded #{got.inspect}, expected #{want.inspect}" unless got == want
-  raise "#{label}: expected reason #{reason}, log was #{log}" unless log.match?(/reason=#{reason}/)
+  raise "#{label}: expected reason #{reason}, log was #{log}" unless log.match?(/reason=#{Regexp.escape(reason)}/)
 end
 RUBY
   pass "pr-plan records the fast, full, Herdr, and macOS scope its fixture merges call for, escalates an unmapped path to the full suite, and still refuses an invalid path rule"
