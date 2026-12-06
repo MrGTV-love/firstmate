@@ -342,10 +342,10 @@ assert_absent "$JOB_DIR" "reap retained a completed job record"
 assert_absent "$FAKE_PERL_LOG" "the worker invoked an unavailable Perl runtime"
 pass "the worker preserves bounded argv and stdin in an empty environment"
 
-ACTIVE_SIDE_EFFECT="$TMP_ROOT/active-side-effect"
+ACTIVE_SIDE_EFFECT="$TMP_ROOT/active-side-effect"; ACTIVE_GATE="$TMP_ROOT/active-gate"
 FM_REMOTE_JOB_TIMEOUT=30
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
-  fm-delay-job.sh 4 "$ACTIVE_SIDE_EFFECT" < /dev/null > /dev/null
+  fm-gated-delay-job.sh "$ACTIVE_GATE" 0 "$ACTIVE_SIDE_EFFECT"< /dev/null > /dev/null
 JOB_ID=$FM_REMOTE_JOB_ID
 JOB_DIR="$STATE_ROOT/jobs/$JOB_ID"
 for _ in $(seq 1 400); do [ "$(fm_remote_job_read_state "$JOB_DIR" 2>/dev/null || true)" = running ] && break; sleep 0.05; done
@@ -358,6 +358,7 @@ for _ in $(seq 1 200); do
   sleep 0.05
 done
 fm_remote_job_probe "$ACCOUNT_HOME" || fail "the active worker did not refresh its readiness heartbeat"
+[ "$(fm_remote_job_read_state "$JOB_DIR" 2>/dev/null || true)" = running ] || fail "the gated job stopped before the heartbeat refreshed"; : > "$ACTIVE_GATE"
 fm_remote_job_ensure_worker "$REMOTE_ROOT" "$ACCOUNT_HOME" || fail "$FM_REMOTE_JOB_ERROR"
 [ "$(cat "$STATE_ROOT/worker.pid")" = "$ACTIVE_WORKER_PID" ] \
   || fail "ensure replaced a healthy worker during an active job"

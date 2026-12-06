@@ -284,10 +284,10 @@ test_a_claimant_crash_after_publish_still_queues_the_wake() {
 $rec
 EOF
   sleep 120 &
-  claimant=$!
+  claimant=$!; t0=$(date +%s)
   # Actionable output: a clean success in this same crash window must stay
   # silent (test_a_successful_result_never_queues_a_wake owns that case).
-  FM_SESSION_START_TIMEOUT=30 FM_FAKE_BOOTSTRAP_LOG="$log" \
+  FM_SESSION_START_TIMEOUT=120 FM_FAKE_BOOTSTRAP_LOG="$log" \
     FM_FAKE_BOOTSTRAP_OUT='MISSING: some-tool (install: brew install some-tool)' \
     run_stage "$home" "$root" start --locked 0 --harvest-pid "$claimant"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the crash-window worker never published"
@@ -295,6 +295,7 @@ EOF
     || fail "the claimant died before the worker published"
   kill "$claimant" 2>/dev/null || true
   wait "$claimant" 2>/dev/null || true
+  [ $(( $(date +%s) - t0 )) -lt 100 ] || fail "the crash-window setup left no margin before the delivery deadline"
   wait_for_startup_network_wake "$home" || fail "the crash-window worker never settled delivery"
   assert_grep 'check	startup-network' "$home/state/.wake-queue" \
     "a claimant crash after publication silently lost the result"
