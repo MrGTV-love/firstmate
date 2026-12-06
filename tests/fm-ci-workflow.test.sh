@@ -78,7 +78,7 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("timeout-minutes
 FAST_TIER_JOBS='pr-plan ci-gate test-coverage invariants tests-timing-aggregate'
 NORMAL_TIER_JOBS='lint lint-pr tests-pr-changed tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3 tests-portable-family-parallel tests-portable-serial cpu-pass-concurrency macos-stock-bash'
 HEAVY_TIER_JOBS='tests-herdr'
-# The PR cancel job's own tier: its deadline must outlast the heavy backstop.
+# The PR cancel job's own tier: an outer cap above every other job's timeout.
 WATCHER_TIER_JOBS='cancel-on-failure'
 
 # Print the one timeout every listed job shares; fail on any disagreement.
@@ -595,14 +595,13 @@ end
 steps = cancel.fetch("steps")
 raise "the cancel job must be one run step that checks out nothing" unless steps.length == 1 && steps.first.key?("run")
 step = steps.first
-poll = Integer(step.fetch("env").fetch("POLL_SECONDS"))
-deadline = Integer(step.fetch("env").fetch("DEADLINE_SECONDS"))
-# The deadline outlasts the slowest behavior job's own limit, and a last poll
-# still ends before the job's own timeout, so the job never times out red.
+max_failed_reads = Integer(step.fetch("env").fetch("MAX_FAILED_READS"))
+# The job watches until every other job ends, so its timeout is only an outer
+# cap: GitHub's hosted maximum, above every other job's own timeout.
+others = jobs.reject { |name, _| name == "cancel-on-failure" }.map { |_, j| Integer(j.fetch("timeout-minutes")) }
+raise "the cancel job must be capped at the 360-minute hosted maximum" unless cancel.fetch("timeout-minutes") == 360
+raise "the cancel job's cap must exceed every other job's timeout" unless others.max < 360
 herdr_limit = Integer(jobs.fetch("tests-herdr").fetch("timeout-minutes")) * 60
-raise "cancel deadline #{deadline}s must outlast the Herdr limit #{herdr_limit}s" unless deadline > herdr_limit
-raise "cancel deadline #{deadline}s plus a #{poll}s poll must end before the job timeout" \
-  unless deadline + poll < Integer(cancel.fetch("timeout-minutes")) * 60
 
 gate_name = jobs.fetch("ci-gate").fetch("name")
 self_name = cancel.fetch("name")
@@ -638,7 +637,9 @@ cases = {
   "a failure with only the gate left" =>
     [[cheap_done + [watching, done.call("Behavior portable serial 3", "failure"), job.call(gate_name, "queued")]], 0, 0, 0, 1],
   "a hung Herdr job failing past minute 112" => [[herdr_running, herdr_failed], herdr_limit - 480, 0, 1, 2],
-  "jobs still running at the deadline" => [[all_running], deadline, 0, 0, 1],
+  "a Herdr job started 10 minutes late failing near its own limit" =>
+    [[herdr_running, herdr_failed], 600 + herdr_limit - 120, 0, 1, 2],
+  "job-list reads failing every time" => [[nil], 0, 0, 0, max_failed_reads],
 }
 
 fake_gh = <<~'SH'

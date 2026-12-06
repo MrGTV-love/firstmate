@@ -946,10 +946,11 @@ jobs:
     # The only job that holds actions: write; it checks out nothing.
     permissions:
       actions: write
-    # Watcher tier: its deadline outlasts the slowest behavior job's own limit
-    # (the Herdr backstop), and it stops at that deadline before this cap so it
-    # never times out red.
-    timeout-minutes: 130
+    # Watcher tier: GitHub's hosted maximum as the outer cap only. The job keeps
+    # watching until no other job is unfinished, so every job's own timeout ends
+    # it first; reaching this cap means a job was still unfinished after six
+    # hours, and the gate waits on that job anyway.
+    timeout-minutes: 360
     steps:
       - name: Cancel the run once a job has failed
         env:
@@ -957,13 +958,16 @@ jobs:
           # One job-list read a minute keeps every concurrent watcher well inside
           # the repository's shared 1,000-requests-an-hour token budget.
           POLL_SECONDS: '60'
-          DEADLINE_SECONDS: '7500'
+          # Consecutive failed job-list reads after which the job stops watching.
+          MAX_FAILED_READS: '5'
         run: |
           set -u
           run_api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          failed_reads=0
           while :; do
             if rows=$(gh api --paginate "$run_api/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
               --jq '.jobs[] | [.name, .status, .conclusion // ""] | @tsv'); then
+              failed_reads=0
               # Neither this job nor the gate that waits for it is work left to cancel.
               # The seconds-long aggregate never counts as work left, but its failure
               # still triggers a cancel.
@@ -989,11 +993,12 @@ jobs:
                   ;;
               esac
             else
+              failed_reads=$((failed_reads + 1))
+              if [ "$failed_reads" -ge "$MAX_FAILED_READS" ]; then
+                echo "::warning::could not list this run's jobs $failed_reads times in a row; the remaining jobs keep running"
+                exit 0
+              fi
               echo "::warning::could not list this run's jobs; retrying"
-            fi
-            if [ "$SECONDS" -ge "$DEADLINE_SECONDS" ]; then
-              echo "::warning::stopped watching after ${DEADLINE_SECONDS}s; the remaining jobs keep running"
-              exit 0
             fi
             sleep "$POLL_SECONDS"
           done
