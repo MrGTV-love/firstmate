@@ -60,6 +60,10 @@
 # marker, endpoint and declaration rejections run before those reads, and the
 # session generation is checked again after them.
 # A grace too short to leave that margin runs no relaunch.
+# Each scan starts its walk over the task records at a wall-clock offset that
+# advances once per read budget plus poll interval, the spacing of scans that
+# spend the budget, and wraps around, so one slow lane does not hold the front.
+# No cursor is stored.
 #
 # fm_session_end_relaunch_scan <state-dir> [<watcher-grace-secs>] sets FM_SESSION_END_WAKE to the first check
 # line that should be printed, or empty when this pass has nothing to say.
@@ -540,13 +544,17 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
 # supervisor-visible line, or empty. Returns non-zero only when a required
 # write failed.
 fm_session_end_relaunch_scan() {  # <state-dir> [<watcher-grace-secs>]
-  local state=$1 meta id reason first=
+  local state=$1 meta id reason first='' poll=${FM_POLL:-15} offset
+  local -a metas
   FM_SESSION_END_WAKE=
   [ -d "$state" ] || return 0
   fm_session_end_bounds "${2:-}" || return 0
   FM_SESSION_END_READ_DEADLINE=$((SECONDS + FM_SESSION_END_TIMEOUT))
   [ -n "${FM_WAKE_QUEUE:-}" ] || FM_WAKE_QUEUE="$state/.wake-queue"
-  for meta in "$state"/*.meta; do
+  case "$poll" in ''|*[!0-9]*) poll=15 ;; esac
+  metas=("$state"/*.meta)
+  offset=$(($(date +%s) / (FM_SESSION_END_TIMEOUT + 10#$poll) % ${#metas[@]}))
+  for meta in "${metas[@]:offset}" "${metas[@]:0:offset}"; do
     [ -e "$meta" ] || continue
     id=${meta##*/}
     id=${id%.meta}

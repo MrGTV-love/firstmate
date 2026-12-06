@@ -117,6 +117,9 @@ test_ungated_homes_refuse_a_fresh_spawn_over_an_existing_task_record() {
       manual) printf 'manual\n' > "$home/config/backlog-backend" ;;
       no-file) rm "$home/data/backlog.md" ;;
     esac
+    printf '#!/bin/sh\ncase "$1" in show) : > "%s"; exec sleep 60 ;; esac\nexec "%s" "$@"\n' \
+      "$case_dir/backlog-read" "$(command -v tasks-axi)" > "$case_dir/fakebin/tasks-axi"
+    chmod +x "$case_dir/fakebin/tasks-axi"
     meta="$home/state/$id.meta"
     write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
     rc=0
@@ -125,6 +128,8 @@ test_ungated_homes_refuse_a_fresh_spawn_over_an_existing_task_record() {
     assert_contains "$out" "already has a task record" "the $name refusal did not name the existing record"
     assert_contains "$out" "bin/fm-spawn.sh $id --relaunch" "the $name refusal did not name the --relaunch remedy"
     assert_grep "spawn_gen=earlier-gen" "$meta" "the refused $name spawn replaced the existing incarnation"
+    assert_contains "$out" "state/$id.meta" "the $name refusal did not name the record file"
+    assert_absent "$case_dir/backlog-read" "the $name refusal waited on a backlog row read"
   done
   pass "manual and backlog-less homes refuse a fresh spawn over an existing task record"
 }

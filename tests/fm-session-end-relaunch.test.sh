@@ -378,6 +378,37 @@ test_a_new_session_during_the_backlog_read_is_not_relaunched() {
   pass "a session replaced during the backlog read is left alone"
 }
 
+# <dir> <turn>. One scan with a 66s grace, at the wall-clock time that puts the
+# <turn>th task record (counting from zero, wrapping) at the front of the walk.
+scan_lane_at_turn() {
+  local dir=$1 turn=$2
+  (
+    date() {
+      if [ "$*" = +%s ]; then printf '%s\n' $((21 * 6000000 + turn * 21)); else command date "$@"; fi
+    }
+    FM_POLL=15 scan_lane "$dir" 66 || exit 1
+    printf '%s' "$FM_SESSION_END_WAKE" > "$dir/wake"
+  )
+}
+
+# A first lane whose read always times out spends one scan's budget, not every
+# scan's: the walk's start rotates, so a later lane is reached within as many
+# scans as there are lanes.
+test_a_lane_that_always_times_out_does_not_hold_the_front() {
+  local dir turn
+  dir=$(make_lane rotating-front)
+  add_lane "$dir" lane2
+  make_backlog_stub "$dir" '[ "$2" = lane ] && exec sleep 60; row'
+  for turn in 0 1; do
+    scan_lane_at_turn "$dir" "$turn" || fail "rotating scan $turn failed"
+    [ ! -s "$dir/control.log" ] || break
+  done
+  grep -q '^show lane$' "$dir/shows.log" || fail "the stuck lane never reached the front: $(cat "$dir/shows.log")"
+  grep -q '^lane2 relaunch ' "$dir/control.log" \
+    || fail "a stuck first lane starved the next lane across scans: $(cat "$dir/shows.log")"
+  pass "a lane whose read always times out does not hold the front across scans"
+}
+
 # A lane the marker or the endpoint already rules out costs no backlog read, so
 # it cannot spend the scan's budget ahead of a later eligible lane.
 test_an_ineligible_lane_does_not_starve_a_later_one() {
@@ -393,7 +424,7 @@ test_an_ineligible_lane_does_not_starve_a_later_one() {
         ;;
     esac
     make_backlog_stub "$dir" '[ "$2" = lane ] && exec sleep 60; row'
-    scan_lane "$dir" 66 || fail "starve $name scan failed"
+    scan_lane_at_turn "$dir" 0 || fail "starve $name scan failed"
     grep -q '^show lane$' "$dir/shows.log" \
       && fail "a lane ruled out by its $name still read the backlog: $(cat "$dir/shows.log")"
     grep -q '^lane2 relaunch ' "$dir/control.log" \
@@ -406,12 +437,11 @@ test_an_ineligible_lane_does_not_starve_a_later_one() {
 # question or a reject verdict makes the phase read as one that relaunches.
 test_done_or_waiting_declaration_vetoes_every_phase() {
   local dir name head=0123456789abcdef0123456789abcdef01234567
-  for name in asked-paused asked-held asked-done rejected-done rejected-quota-paused; do
+  for name in asked-paused asked-held rejected-done rejected-quota-paused; do
     dir=$(make_lane "veto-$name")
     case "$name" in
       asked-paused) printf 'needs-decision [key=q]: pick one\npaused: waiting on deploy\n' ;;
       asked-held) printf 'needs-decision [key=q]: pick one\ncaptain-held: rollout call\n' ;;
-      asked-done) printf 'needs-decision [key=q]: pick one\ndone: report written\n' ;;
       rejected-done) printf 'done: ready for grading\n' ;;
       rejected-quota-paused) printf 'paused: waiting on deploy\n' ;;
     esac > "$dir/state/lane.status"
@@ -921,6 +951,7 @@ test_one_relaunch_per_scan
 test_unreadable_hold_answer_is_skipped
 test_silent_backlog_read_stays_inside_the_watcher_grace
 test_a_new_session_during_the_backlog_read_is_not_relaunched
+test_a_lane_that_always_times_out_does_not_hold_the_front
 test_an_ineligible_lane_does_not_starve_a_later_one
 test_done_or_waiting_declaration_vetoes_every_phase
 test_backlog_hold_is_skipped

@@ -5894,8 +5894,8 @@ else
     exit 1
   fi
   if [ "$RELAUNCH" != 1 ] && [ "$KIND" != secondmate ] && [ -f "$STATE/$ID.meta" ]; then
-    FM_BACKLOG_TASK_PHASE=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-      FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-crew-state.sh" "$ID" --phase 2>&1)
+    FM_BACKLOG_TASK_PHASE=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CREW_STATE_ROW_OVERRIDE=none \
+      "$SCRIPT_DIR/fm-crew-state.sh" "$ID" --phase 2>&1)
     spawn_stop_undispatchable -
   fi
   fm_backlog_transition_skip_event "$ID"
