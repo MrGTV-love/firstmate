@@ -1030,7 +1030,6 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
         req = json.load(req_stream)
     worktree = req["worktree"]
     mode = req["mode"]
-    base_name = req["base_name"]
     base_tip = req["base_tip"]
     expected_head = req["head"]
     log_path = run_dir / "output.log"

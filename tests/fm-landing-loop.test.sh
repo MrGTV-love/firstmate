@@ -894,6 +894,7 @@ assert_final_view_withdrawn() {  # <name> <home> <regex>
   local home=$2 dir
   dir=$(dirname "$home")
   [ ! -s "$dir/update.log" ] || fail "$1: no update may be sent: $(cat "$dir/update.log")"
+  # shellcheck disable=SC2016 # $re is jq's, bound by --arg.
   "$JQ_BIN" -se --arg re "$3" '[.[] | select(.kind == "update-withdrawn") | .detail | test($re)] == [true]' \
     "$home/state/.landing-loop/events.jsonl" >/dev/null \
     || fail "$1: the attempt must be withdrawn for /$3/: $(cat "$home/state/.landing-loop/events.jsonl")"
