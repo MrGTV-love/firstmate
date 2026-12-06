@@ -134,7 +134,7 @@ The merge gate:
 
 - Bounds: two tasks, with any number of pushes and base advances, which is 43,660 distinct states once `MergeGate.cfg` folds each mirror pair of tasks into one (`SYMMETRY`, sound because every gate property is safety; without it, 87,025).
   Every fact is relative to the live head and tip, so neither needs a number or a bound.
-- Two specs, one module: `GateSpec` keeps `task` fixed and `Spec` keeps `pr` fixed, so neither spec grows the other's state space.
+- Two specs, one module: each holds an empty placeholder for the other's variable, so neither grows the other's state space.
   The gate's environment over-approximates the lifecycle: holds are filed and cleared, verdicts written and heads pushed at any time, so the gate's safety properties hold for every order the lifecycle allows.
 - Every actor is unfair; the gate's properties are safety, so none needs fairness.
 - Assumed, not checked: the final re-read and the forge's merge are one step.

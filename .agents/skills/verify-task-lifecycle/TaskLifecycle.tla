@@ -29,7 +29,7 @@ CONSTANTS
 
 VARIABLES
     task,       \* task[t]: the records for t, the clock row, and one ghost
-    pr          \* GateSpec: pr[t], what t's merge reads; Spec keeps it fixed
+    pr          \* GateSpec: pr[t], what t's merge reads
 
 vars == <<task, pr>>
 
@@ -67,36 +67,8 @@ Row(m) ==
 ClosedRow ==
     [Row(FALSE) EXCEPT !.closed = TRUE, !.row = "closed", !.entries = 0]
 
-\* GateSpec's records, defined here because Spec keeps them at their start.
-NoCall == [on |-> FALSE, head |-> TRUE, tip |-> TRUE]
-NoDeny == [rule |-> "none", again |-> FALSE]
-
-(* One pull request, as the merge gate and the forge see it.  Each fact is *)
-(* kept relative to the live head and the live base tip, so heads and tips *)
-(* need no numbers and no bound.                                           *)
-PRRow ==
-    [ci       |-> "none",   \* the required checks' green run on this head,
-                            \* built on "tip" (the live base tip), "old" (an
-                            \* older tip) or "train" (a stacked branch);
-                            \* "none" while pending or red
-     verdict  |-> "none",   \* the verdict file: "none", "accept", or an
-                            \* accept that is "unpinned" (graded against
-                            \* another contract) or "same-family" (graded by
-                            \* the builder's model family); a reject is a
-                            \* grader that never accepts, so it is "none"
-     vhead    |-> FALSE,    \* the verdict names this head
-     hold     |-> FALSE,    \* an open captain hold
-     call     |-> NoCall,   \* on: the gate passed and its forge call is out;
-                            \* head, tip: still the ones the gate read
-     denied   |-> NoDeny,   \* the last refusal's rule while its head and
-                            \* tip are live; again: a ghost, it repeated the
-                            \* refusal before it
-     merged   |-> FALSE,    \* the forge shows the pull request merged
-     reported |-> FALSE]    \* firstmate recorded the merge
-
-GateStart == pr = [t \in Tasks |-> PRRow]
-
-Init == task \in [Tasks -> {Row(TRUE), Row(FALSE)}] /\ GateStart
+\* Spec never reads pr, so it holds an empty placeholder.
+Init == task \in [Tasks -> {Row(TRUE), Row(FALSE)}] /\ pr = <<>>
 
 ---------------------------------------------------------------------------
 (* The phase: fm-crew-state.sh's table, first match wins.  A dead endpoint *)
@@ -398,9 +370,10 @@ TypeOK ==
 
 ---------------------------------------------------------------------------
 (***************************************************************************)
-(* The merge gate.  GateSpec is a second spec over pr, and keeps task     *)
-(* fixed.  The base branch serves every task, so it checks two: one task's *)
-(* merge moves the tip the other lands on.                                 *)
+(* The merge gate.  GateSpec is a second spec over pr, and Spec and       *)
+(* GateSpec each keep the other's variable fixed.  The base branch serves  *)
+(* every task, so GateSpec checks two tasks: one task's merge moves the    *)
+(* tip the other lands on.                                                 *)
 (*                                                                         *)
 (* Promise: a pull request merges only on an accept verdict pinned to the  *)
 (* contract, from a grader of another model family, naming the head that   *)
@@ -414,6 +387,34 @@ TypeOK ==
 (*                                                                         *)
 (* Every actor here is unfair, and every property is safety.               *)
 (***************************************************************************)
+
+NoCall == [on |-> FALSE, head |-> TRUE, tip |-> TRUE]
+NoDeny == [rule |-> "none", again |-> FALSE]
+
+(* One pull request, as the merge gate and the forge see it.  Each fact is *)
+(* kept relative to the live head and the live base tip, so heads and tips *)
+(* need no numbers and no bound.                                           *)
+PRRow ==
+    [ci       |-> "none",   \* the required checks' green run on this head,
+                            \* built on "tip" (the live base tip), "old" (an
+                            \* older tip) or "train" (a stacked branch);
+                            \* "none" while pending or red
+     verdict  |-> "none",   \* the verdict file: "none", "accept", or an
+                            \* accept that is "unpinned" (graded against
+                            \* another contract) or "same-family" (graded by
+                            \* the builder's model family); a reject is a
+                            \* grader that never accepts, so it is "none"
+     vhead    |-> FALSE,    \* the verdict names this head
+     hold     |-> FALSE,    \* an open captain hold
+     call     |-> NoCall,   \* on: the gate passed and its forge call is out;
+                            \* head, tip: still the ones the gate read
+     denied   |-> NoDeny,   \* the last refusal's rule while its head and
+                            \* tip are live; again: a ghost, it repeated the
+                            \* refusal before it
+     merged   |-> FALSE,    \* the forge shows the pull request merged
+     reported |-> FALSE]    \* firstmate recorded the merge
+
+GateStart == pr = [t \in Tasks |-> PRRow]
 
 SetPR(t, r) == pr' = [pr EXCEPT ![t] = r] /\ UNCHANGED task
 
@@ -561,7 +562,8 @@ SafeToLand(r) ==
 
 \* Safety: every merge lands a head and tree that are safe to land.
 MergeSafe ==
-    [][\A t \in Tasks : ~pr[t].merged /\ pr'[t].merged => SafeToLand(pr[t])]_vars
+    [][\A t \in Tasks :
+           ~pr[t].merged /\ pr'[t].merged => SafeToLand(pr[t])]_vars
 
 \* Safety: firstmate reports a merge only once the forge shows it.
 ReportedImpliesMerged == \A t \in Tasks : pr[t].reported => pr[t].merged
@@ -575,7 +577,8 @@ GateTypeOK ==
         LET r == pr[t] IN
         /\ r.ci \in {"none", "tip", "old", "train"}
         /\ r.verdict \in {"none", "accept", "unpinned", "same-family"}
-        /\ r.denied.rule \in {"none"} \cup {GateRules[i] : i \in 1..Len(GateRules)}
+        /\ r.denied.rule \in
+               {"none"} \cup {GateRules[i] : i \in 1..Len(GateRules)}
         /\ {r.vhead, r.hold, r.call.on, r.call.head, r.call.tip, r.denied.again,
             r.merged, r.reported} \subseteq BOOLEAN
 =============================================================================
