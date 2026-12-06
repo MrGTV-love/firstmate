@@ -166,9 +166,10 @@ The `wrong-dir-proof.cfg` fix was a false refusal, because the proof found nothi
 
 - Two tasks and three commits (`TaskCustody.cfg`), with the task rows left empty, because no custody action reads them.
   Two tasks are needed here: a slot moves between tasks, and one task's copy can be registered in another's slot.
-  `SYMMETRY CustodySymmetry` checks one state per renaming of tasks and commits, which is sound for these safety properties; the target is 260,974 distinct states.
+  `SYMMETRY CustodySymmetry` checks one state per renaming of tasks and commits, which is sound for these safety properties; the target is 228,664 distinct states.
 - A set of commits stands for a ref, so content landed by any merge method counts as in the base, and an empty set is a ref at the base or no ref at all.
 - A worker commits on the copy's detached HEAD, as on a pool slot; its local branch moves only when it pushes.
+  A push is a fast-forward: a HEAD that does not reach the forge branch cannot push, so no push joins two histories.
 - Only safety is checked: no actor is fair, because nothing has to happen for a commit to stay kept.
 - Left out: uncommitted changes and ignored files (a discard still refuses those), releasing custody refs, and removing a project.
 
@@ -189,7 +190,7 @@ On 2026-12-06, with TLC 2.19 and OpenJDK 21 in a 12-core Linux VM at load 9 to 1
 The liveness bookkeeping TLC does while it generates states costs more than generating them: without its `PROPERTY` lines the target takes 1.8 of its 3.5 seconds and the six-variant model 1.7 of its 8.1, and TLC's final liveness check reports at most one second.
 Writing each liveness property as `[]<>Q` instead of a leads-to lets TLC skip the tableau, which more than halved the run, and zeroing the counters while a hold is open cut the states from 90,213 to 21,645.
 A two-task run checking only the invariants had found 3.9 million distinct states after 63 seconds, with 2.3 million still queued.
-On 2026-12-06 in the same VM at load 1 to 3, the custody target took a median 2.8 seconds (2.7 to 2.8) against 1.8 seconds (1.7 to 2.0) for the lifecycle target, three runs each, run alternately; `--all`, with both targets and all twenty-two variants, took about 5 minutes.
+On 2026-12-06 in the same VM at load 1 to 3, the custody target took a median 2.9 seconds (2.8 to 3.0) against 2.0 seconds (2.0 to 2.1) for the lifecycle target, three runs each, run alternately; `--all`, with both targets and all twenty-two variants, took about 5 minutes.
 A safety violation's path is the shortest one; a liveness violation's path is a lasso whose prefix may wander and differ between runs, so read the cycle at its end.
 It needs a Java runtime (`brew install openjdk`) and TLC 2.19 from the TLA+ Toolbox (`brew install --cask tla+-toolbox`); `FM_TLA_JAVA` and `FM_TLA2TOOLS_JAR` override the paths.
 
