@@ -275,7 +275,7 @@ test_persist_gates_and_asks_only_for_open_records() {
   assert_no_grep '^/exit$' "$dir/fake/literal" "the agent was stopped without a confirmed persist"
   assert_absent "$dir/home/state/sm1.control-relaunch" \
     "a restart transaction was opened without a confirmed persist"
-  grep -h '^phase=' "$dir/home/state/pending-replies"/* | grep -q '^phase=awaiting_report$' \
+  grep -h '^phase=' "$dir/home/state/pending-replies"/* | grep '^phase=awaiting_report$' >/dev/null \
     || fail "the timed-out persist expectation was closed instead of left to recovery"
 
   # The request the mate actually received is the open-record half of /stow only.
@@ -311,7 +311,7 @@ test_persist_precedes_restart() {
   [ "$doorbell_line" -lt "$exit_line" ] \
     || fail "the agent was stopped before it was asked to persist (persist line $doorbell_line, exit line $exit_line)"
   # The reply expectation is settled rather than left open behind the restart.
-  grep -h '^phase=' "$dir/home/state/pending-replies"/* | grep -q '^phase=resolved$' \
+  grep -h '^phase=' "$dir/home/state/pending-replies"/* | grep '^phase=resolved$' >/dev/null \
     || fail "the persist answer did not settle its durable expectation"
   pass "T2 the mate persists before anything is stopped"
 }

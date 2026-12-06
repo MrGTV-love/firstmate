@@ -899,7 +899,7 @@ try {
 }
 JS
 
-if TEST_ROOT="$ROOT" TEST_TMP="$TMP_ROOT" TEST_REAL_JQ="$(command -v jq)" node "$RES_RUNNER" | grep -q "RESILIENCE_V4_ALL_OK"; then
+if TEST_ROOT="$ROOT" TEST_TMP="$TMP_ROOT" TEST_REAL_JQ="$(command -v jq)" node "$RES_RUNNER" | grep "RESILIENCE_V4_ALL_OK" >/dev/null; then
   pass "C4 full resilience suite passes (privacy incl. R2-F1a/b, marked regions, private scratch, 503 & R2-F1c timeout, dual outage, compaction, replay revalidation, cache tamper/narrow-root, conflicts, dead-contender lock recovery, required turn id, R2-F4 near-miss)"
 else
   fail "C4 resilience suite failed"

@@ -548,8 +548,8 @@ PY
     # Main 1886 CUT: nothing is switched back. The preparation detached the copy before the move; the prior branch is where it was.
     [ "$(git -C "$wcopy" rev-parse "refs/heads/slot-wait-$shape-before")" = "$before" ] || fail "$shape refusal moved the prior branch"
     [ -e "$wcase/lease" ] || fail "$shape refusal released its assigned copy lease"
-    "$REAL_TMUX" list-windows -t firstmate -F '#{window_name}' | grep -qx "fm-$wid" || fail "$shape refusal closed its retained endpoint"
-    "$REAL_TMUX" list-windows -t firstmate -F '#{window_id}' | grep -qx "$SENTINEL_WINDOW" || fail "$shape refusal closed the unrelated sentinel"
+    "$REAL_TMUX" list-windows -t firstmate -F '#{window_name}' | grep -x "fm-$wid" >/dev/null || fail "$shape refusal closed its retained endpoint"
+    "$REAL_TMUX" list-windows -t firstmate -F '#{window_id}' | grep -x "$SENTINEL_WINDOW" >/dev/null || fail "$shape refusal closed the unrelated sentinel"
     kill -0 "$SENTINEL_PID" 2>/dev/null || fail "$shape refusal ended the unrelated sentinel process"
     lock=$(fm_treehouse_project_lock_path "$wproject") || fail 'cannot resolve the case project lock'
     (. "$ROOT/bin/fm-project-lock-lib.sh" && fm_project_lock_try "$lock" probe && fm_project_lock_release "$lock") \
@@ -558,10 +558,10 @@ PY
     touch "$wcase/release"
     if [ "$shape" = busy ]; then
       for _ in $(seq 1 200); do
-        "$REAL_TMUX" capture-pane -p -t "firstmate:fm-$wid" | grep -q 'No such file' && break
+        "$REAL_TMUX" capture-pane -p -t "firstmate:fm-$wid" | grep 'No such file' >/dev/null && break
         /bin/sleep 0.05
       done
-      "$REAL_TMUX" capture-pane -p -t "firstmate:fm-$wid" | grep -q 'No such file' || fail 'the late shell never reached the cancelled helper line'
+      "$REAL_TMUX" capture-pane -p -t "firstmate:fm-$wid" | grep 'No such file' >/dev/null || fail 'the late shell never reached the cancelled helper line'
       [ ! -e "$wcase/provisioner.pid" ] || fail 'a shell that started late ran the cancelled provisioner'
     else
       /bin/sleep 1

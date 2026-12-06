@@ -17,8 +17,8 @@ INTAKE="$FIX/intake/transcript.json"
 OWNER=U0TESTOWNER
 
 assert_eq() { [ "$1" = "$2" ] || fail "$3: expected [$2], got [$1]"; }
-assert_contains() { printf '%s' "$1" | grep -q -F -- "$2" || fail "$3: missing [$2]"; }
-assert_not_contains() { ! printf '%s' "$1" | grep -q -F -- "$2" || fail "$3: unexpected [$2]"; }
+assert_contains() { printf '%s' "$1" | grep -F -- "$2" >/dev/null || fail "$3: missing [$2]"; }
+assert_not_contains() { ! printf '%s' "$1" | grep -F -- "$2" >/dev/null || fail "$3: unexpected [$2]"; }
 
 new_home() {
   HOME_DIR=$(mktemp -d "$TMP/home.XXXXXX")

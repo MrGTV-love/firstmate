@@ -631,9 +631,9 @@ test_a_pool_listing_kept_from_before_the_lease_is_read_again() {
 test_the_real_treehouse_releases_a_scratch_pool_copy_by_its_holder() {
   local real root repo own other state rc=0 status_json
   real=$(command -v treehouse 2>/dev/null || true)
-  if [ -z "$real" ] || ! command -v jq >/dev/null 2>&1 || ! "$real" lease --help 2>&1 | grep -q -- '--path' ||
-    ! "$real" return --help 2>&1 | grep -q -- '--if-lease-holder' ||
-    ! "$real" return --help 2>&1 | grep -q -- '--if-reset-ref'; then
+  if [ -z "$real" ] || ! command -v jq >/dev/null 2>&1 || ! "$real" lease --help 2>&1 | grep -- '--path' >/dev/null ||
+    ! "$real" return --help 2>&1 | grep -- '--if-lease-holder' >/dev/null ||
+    ! "$real" return --help 2>&1 | grep -- '--if-reset-ref' >/dev/null; then
     echo "skip - no treehouse with lease --path and guarded return (--if-lease-holder/--if-reset-ref) is installed"
     return 0
   fi
