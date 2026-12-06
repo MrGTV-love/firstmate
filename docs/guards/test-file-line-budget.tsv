@@ -39,7 +39,6 @@ tests/fm-extension-binding.test.sh	2342
 tests/fm-fleet-snapshot-view.test.sh	1385
 tests/fm-guard-stale-banner.test.sh	1004
 tests/fm-home-summary-refresh.test.sh	1619
-tests/fm-idle-session-reap.test.sh	1115
 tests/fm-inactive-reconcile.test.sh	1348
 tests/fm-inbox.test.sh	1236
 tests/fm-jev-guard.test.sh	1014

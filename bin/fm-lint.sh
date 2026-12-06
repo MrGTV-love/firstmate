@@ -56,6 +56,8 @@
 # backend-purity check. The backend-purity check rejects direct Beads CLI
 # invocations in the core bin/ and bin/backends/ scripts so every configured
 # backlog backend follows the same tasks-axi lifecycle path.
+# The same pass runs bin/fm-lint-status-verbs.sh, whose header owns the ratchet
+# on status-verb parsing outside the lifecycle phase owner.
 # Successful source-aware checks are shared across worktrees via content hashes
 # of the root, its source closure, the analysis arguments, owner, helper, platform,
 # and ShellCheck binary. Identical concurrent misses share one check through flock.
@@ -716,6 +718,13 @@ fm_lint_run_backend_purity() {
       python3 "$SELF_DIR/fm-duration.py" check-literals --base "$merge_base" || return $?
     else
       python3 "$SELF_DIR/fm-duration.py" check-literals || return $?
+    fi
+  fi
+  if [ -x "$SELF_DIR/fm-lint-status-verbs.sh" ]; then
+    if [ -n "${CHANGED_BASE:-}" ] && [ -n "${merge_base:-}" ]; then
+      "$SELF_DIR/fm-lint-status-verbs.sh" --base "$merge_base" || return $?
+    else
+      "$SELF_DIR/fm-lint-status-verbs.sh" || return $?
     fi
   fi
   local findings path canonical

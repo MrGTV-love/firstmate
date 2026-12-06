@@ -1019,9 +1019,15 @@
 # script performs the transition under the task's own meta lock before it reports
 # success. A ship or scout dispatch therefore REFUSES up front, before any
 # endpoint, worktree, or record exists, unless the home's backlog has an
-# unheld, unblocked Queued or In flight item for the id; a transition that fails
-# after publication removes the record it just wrote rather than leaving a
-# worker the backlog does not own. A relaunch re-reads the row instead of
+# unheld, unblocked Queued or In flight item for the id and the task has no
+# record yet (bin/fm-crew-state.sh --phase reads queued or unassigned); a task
+# that already has state/<id>.meta is refused as existing assigned work, and
+# its recovery is --relaunch, never a fresh spawn. The away-posture branch is
+# admitted by the same check. The existing-record refusal holds for every
+# ship or scout in every home, including a manual-backend home and one with no
+# backlog file, where no transition runs. A transition that fails after publication
+# removes the record it just wrote rather than leaving a worker the backlog
+# does not own. A relaunch re-reads the row instead of
 # re-running the transition, so an eligible In-flight item is left untouched.
 # The transition is
 # skipped entirely for --secondmate spawns (persistent agents are not work
@@ -2633,6 +2639,16 @@ spawn_refuse_if_away_spend_cap() {
 # exists, so a refusal costs nothing to unwind; rechecked after the task-set
 # lock so two fresh spawns cannot both publish from a stale count.
 spawn_refuse_if_away_spend_cap
+# A fresh spawn refused by fm_backlog_row_dispatchable: a task that already has
+# a record is recovered with --relaunch, never replaced by a fresh spawn.
+spawn_stop_undispatchable() {  # <row-state>
+  if [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; then
+    echo "error: task $ID already has a task record (state/$ID.meta; $FM_BACKLOG_TASK_PHASE), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh $ID --relaunch, or tear it down first; refusing before creating its endpoint or local copy" >&2
+  else
+    echo "error: this home's backlog item $ID is not dispatchable in state $1 ($FM_BACKLOG_TASK_PHASE); refusing before creating its endpoint or local copy" >&2
+  fi
+  exit 1
+}
 spawn_require_relocated_queued_work() {
   local actor
   [ "$RELAUNCH" -ne 1 ] || return 0
@@ -2646,6 +2662,8 @@ spawn_require_relocated_queued_work() {
     echo "error: spawn refused - the supervision branch under the away-posture record may dispatch only queued unblocked work (already queued, or filed by the branch from the captain's away words); task $ID has no dispatchable backlog item in this home" >&2
     exit 1
   fi
+  fm_backlog_row_dispatchable "$STATE" "$ID" "$FM_BACKLOG_ROW_STATE" \
+    "$FM_BACKLOG_ROW_HOLD_KIND" "$FM_BACKLOG_ROW_HOLD_UNTIL" || spawn_stop_undispatchable "$FM_BACKLOG_ROW_STATE"
 }
 # Like the spend cap: checked before any argument resolution, endpoint, or
 # project-queue wait, and rechecked after the task-set lock.
@@ -5861,13 +5879,12 @@ if fm_backlog_transition_applies "$CONFIG" "$DATA" "$KIND"; then
       echo "error: --relaunch refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
       exit 1
     }
-  elif [ "$spawn_preflight_actor" = branch ] && fm_lease_away_relocated; then
-    if [ "$BACKLOG_ROW_STATE" != "queued no no" ]; then
-      echo "error: spawn refused - the supervision branch under the away-posture record may dispatch only queued unblocked work (already queued, or filed by the branch from the captain's away words); task $ID has no dispatchable backlog item in this home" >&2
-      exit 1
-    fi
-  elif ! fm_backlog_row_dispatchable "$BACKLOG_ROW_STATE"; then
-    echo "error: this home's backlog item $ID is not dispatchable in state $BACKLOG_ROW_STATE; refusing before creating its endpoint or local copy" >&2
+  elif ! fm_backlog_row_dispatchable "$STATE" "$ID" "$BACKLOG_ROW_STATE" \
+    "$FM_BACKLOG_ROW_HOLD_KIND" "$FM_BACKLOG_ROW_HOLD_UNTIL"; then
+    spawn_stop_undispatchable "$BACKLOG_ROW_STATE"
+  elif [ "$spawn_preflight_actor" = branch ] && fm_lease_away_relocated \
+    && [ "$BACKLOG_ROW_STATE" != "queued no no" ]; then
+    echo "error: spawn refused - the supervision branch under the away-posture record may dispatch only queued unblocked work (already queued, or filed by the branch from the captain's away words); task $ID has no dispatchable backlog item in this home" >&2
     exit 1
   fi
 else
@@ -5875,6 +5892,11 @@ else
   if [ "$BACKLOG_GATE_STATUS" -eq 2 ]; then
     echo "error: task $ID cannot be dispatched because its backlog data directory is inaccessible: $DATA ($FM_BACKLOG_TRANSITION_ERROR)" >&2
     exit 1
+  fi
+  if [ "$RELAUNCH" != 1 ] && [ "$KIND" != secondmate ] && [ -f "$STATE/$ID.meta" ]; then
+    FM_BACKLOG_TASK_PHASE=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CREW_STATE_ROW_OVERRIDE=none \
+      "$SCRIPT_DIR/fm-crew-state.sh" "$ID" --phase 2>&1)
+    spawn_stop_undispatchable -
   fi
   fm_backlog_transition_skip_event "$ID"
 fi

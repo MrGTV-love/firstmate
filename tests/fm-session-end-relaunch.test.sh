@@ -321,6 +321,141 @@ test_unreadable_hold_answer_is_skipped() {
   pass "a lane whose captain hold cannot be read is not relaunched"
 }
 
+# <dir> <show-body>. A stand-in tasks-axi whose `show` runs <show-body> after
+# logging the call to <dir>/shows.log.
+make_backlog_stub() {
+  local dir=$1
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$dir/data/backlog.md"
+  mkdir -p "$dir/fakebin"
+  : > "$dir/shows.log"
+  {
+    printf '#!/bin/sh\ndir=%s\nroot=%s\n' "'$dir'" "'$ROOT'"
+    cat <<'SH'
+case "$1" in
+  --version) echo 99.0.0; exit 0 ;;
+  show) printf 'show %s\n' "$2" >> "$dir/shows.log" ;;
+  *) echo '--archive-body --body-file mv <id> [<id>...]'; exit 0 ;;
+esac
+row() { printf 'task:\n  state: in_flight\n  held: no\n  blocked: no\n  kind: ship\n'; }
+SH
+    printf '%s\n' "$2"
+  } > "$dir/fakebin/tasks-axi"
+  chmod +x "$dir/fakebin/tasks-axi"
+}
+
+# One silent backend costs one scan one bounded wait, in the phase read or in
+# the captain-hold read after it, however many lanes are waiting.
+test_silent_backlog_read_stays_inside_the_watcher_grace() {
+  local dir name shows body start elapsed
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
+  for name in phase hold; do
+    case "$name" in
+      phase) shows=1; body='exec sleep 60' ;;
+      hold) shows=2; body='[ "$(wc -l < "$dir/shows.log")" -gt 1 ] && exec sleep 60; row' ;;
+    esac
+    dir=$(make_lane "silent-$name")
+    add_lane "$dir" lane2
+    make_backlog_stub "$dir" "$body"
+    start=$SECONDS
+    scan_lane "$dir" 66 || fail "silent $name read scan failed"
+    elapsed=$((SECONDS - start))
+    [ "$(wc -l < "$dir/shows.log" | tr -d ' ')" = "$shows" ] \
+      || fail "a silent $name read: expected $shows backlog reads, got: $(cat "$dir/shows.log")"
+    [ "$elapsed" -ge 5 ] && [ "$elapsed" -lt 20 ] \
+      || fail "a silent $name read held the scan for ${elapsed}s against a 6s budget"
+    [ ! -s "$dir/control.log" ] || fail "a lane with an unanswered backlog was relaunched: $(cat "$dir/control.log")"
+  done
+  pass "a silent backlog read is cut once per scan and relaunches nothing"
+}
+
+test_a_new_session_during_the_backlog_read_is_not_relaunched() {
+  local dir
+  dir=$(make_lane new-generation-during-read)
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
+  make_backlog_stub "$dir" '"$root/bin/fm-busy-event.sh" arm "$dir/state" lane --state idle --source claude-hook --event launch-brief >/dev/null; row'
+  scan_lane "$dir" || fail "new-generation scan failed"
+  [ -s "$dir/shows.log" ] || fail "the new-generation case never read the backlog"
+  [ ! -s "$dir/control.log" ] \
+    || fail "a session replaced during the read was relaunched: $(cat "$dir/control.log")"
+  pass "a session replaced during the backlog read is left alone"
+}
+
+# A first lane whose read always times out spends one scan's budget, not every
+# scan's: the next scan starts after the last lane served, however far apart the
+# scans run.
+test_a_lane_that_always_times_out_does_not_hold_the_front() {
+  local dir
+  dir=$(make_lane stuck-front)
+  add_lane "$dir" lane2
+  # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
+  make_backlog_stub "$dir" '[ "$2" = lane ] && exec sleep 60; row'
+  printf 'gone\n' > "$dir/state/.session-end-cursor"
+  scan_lane "$dir" 66 || fail "first stuck-lane scan failed"
+  grep -q '^show lane$' "$dir/shows.log" || fail "a cursor naming no task did not start at the first lane"
+  [ ! -s "$dir/control.log" ] || fail "the first scan relaunched past its spent budget: $(cat "$dir/control.log")"
+  scan_lane "$dir" 66 || fail "second stuck-lane scan failed"
+  grep -q '^lane2 relaunch ' "$dir/control.log" \
+    || fail "a stuck first lane starved the next lane across scans: $(cat "$dir/shows.log")"
+  pass "a lane whose read always times out does not hold the front across scans"
+}
+
+# A lane the marker or the endpoint already rules out costs no backlog read, so
+# it cannot spend the scan's budget ahead of a later eligible lane.
+test_an_ineligible_lane_does_not_starve_a_later_one() {
+  local dir name
+  for name in marker endpoint; do
+    dir=$(make_lane "starve-$name")
+    add_lane "$dir" lane2
+    case "$name" in
+      marker) printf 'gen=%s\n' "$(cat "$dir/state/lane.busy-gen")" > "$dir/state/lane.control-exit" ;;
+      endpoint)
+        sed 's/^window=.*/window=firstmate:fm-absent/' "$dir/state/lane.meta" > "$dir/state/lane.meta.new" \
+          && mv "$dir/state/lane.meta.new" "$dir/state/lane.meta"
+        ;;
+    esac
+    # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
+    make_backlog_stub "$dir" '[ "$2" = lane ] && exec sleep 60; row'
+    scan_lane "$dir" 66 || fail "starve $name scan failed"
+    grep -q '^show lane$' "$dir/shows.log" \
+      && fail "a lane ruled out by its $name still read the backlog: $(cat "$dir/shows.log")"
+    grep -q '^lane2 relaunch ' "$dir/control.log" \
+      || fail "an ineligible $name lane starved the next lane: $(cat "$dir/control.log")"
+  done
+  pass "a lane ruled out before the backlog read does not starve a later lane"
+}
+
+# The worker's own done or declared wait stands even where an earlier open
+# question or a reject verdict makes the phase read as one that relaunches.
+test_done_or_waiting_declaration_vetoes_every_phase() {
+  local dir name head=0123456789abcdef0123456789abcdef01234567
+  for name in asked-paused asked-held rejected-done rejected-quota-paused; do
+    dir=$(make_lane "veto-$name")
+    case "$name" in
+      asked-paused) printf 'needs-decision [key=q]: pick one\npaused: waiting on deploy\n' ;;
+      asked-held) printf 'needs-decision [key=q]: pick one\ncaptain-held: rollout call\n' ;;
+      rejected-done) printf 'done: ready for grading\n' ;;
+      rejected-quota-paused) printf 'paused: waiting on deploy\n' ;;
+    esac > "$dir/state/lane.status"
+    case "$name" in
+      rejected-*)
+        printf 'pr_head=%s\n' "$head" >> "$dir/state/lane.meta"
+        printf '{"task":"lane","round":1,"head":"%s","overall":"reject","blocked_owner":null}\n' "$head" \
+          > "$dir/state/lane.verdict.json"
+        ;;
+    esac
+    if [ "$name" = rejected-quota-paused ]; then
+      sed 's/^harness=claude$/harness=omp/' "$dir/state/lane.meta" > "$dir/state/lane.meta.new" \
+        && mv "$dir/state/lane.meta.new" "$dir/state/lane.meta"
+      "$ROOT/bin/fm-busy-event.sh" arm "$dir/state" lane --state idle --source omp-ext --event quota-exhausted >/dev/null
+      FM_FAKE_TMUX_CURRENT_COMMAND=omp scan_lane "$dir" || fail "$name scan failed"
+    else
+      scan_lane "$dir" || fail "$name scan failed"
+    fi
+    [ ! -s "$dir/control.log" ] || fail "$name was relaunched: $(cat "$dir/control.log")"
+  done
+  pass "a done or declared wait is never relaunched, whatever the phase reads"
+}
+
 test_backlog_hold_is_skipped() {
   local dir
   command -v tasks-axi >/dev/null 2>&1 || { pass "backlog hold skip skipped (tasks-axi absent)"; return 0; }
@@ -338,6 +473,78 @@ test_backlog_hold_is_skipped() {
   scan_lane "$dir" || fail "held-metadata scan failed"
   [ -s "$dir/control.log" ] && fail "a backlog captain hold was relaunched: $(cat "$dir/control.log")"
   pass "a backlog captain hold is not relaunched"
+}
+
+# The task's phase decides eligibility: a lane whose backlog row is already
+# Done is closed work, so its ended session is left alone even when no close
+# marker remains, and a declared failure is the worker's own end.
+test_closed_or_failed_lane_is_not_relaunched() {
+  local dir
+  command -v tasks-axi >/dev/null 2>&1 || { pass "closed-lane skip skipped (tasks-axi absent)"; return 0; }
+  dir=$(make_lane closed-row)
+  cp "$ROOT/.tasks.toml" "$dir/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$dir/data/backlog.md"
+  (cd "$dir" && tasks-axi add lane 'closed lane' --file data/backlog.md >/dev/null \
+    && tasks-axi "done" lane --file data/backlog.md >/dev/null) \
+    || fail "fixture: could not record a Done backlog row"
+  printf 'working: still open\n' > "$dir/state/lane.status"
+  scan_lane "$dir" || fail "closed-row scan failed"
+  [ -s "$dir/control.log" ] && fail "a lane whose backlog row is Done was relaunched: $(cat "$dir/control.log")"
+  [ -z "$FM_SESSION_END_WAKE" ] || fail "a closed lane woke: $FM_SESSION_END_WAKE"
+
+  dir=$(make_lane failed-lane)
+  printf 'failed: the reproduction never compiled\n' > "$dir/state/lane.status"
+  scan_lane "$dir" || fail "failed scan failed"
+  [ -s "$dir/control.log" ] && fail "a failed task was relaunched: $(cat "$dir/control.log")"
+
+  dir=$(make_lane asking-lane)
+  printf 'blocked [key=cred]: needs a credential\n' > "$dir/state/lane.status"
+  scan_lane "$dir" || fail "asking scan failed"
+  [ "$(wc -l < "$dir/control.log" | tr -d ' ')" = 1 ] \
+    || fail "a lane whose endpoint ended while it asked firstmate was not relaunched: $(cat "$dir/control.log")"
+  pass "a closed row or a declared failure is not relaunched; a gone endpoint after a question is"
+}
+
+# An accepted head whose PR has not merged reads landing. A quota-exhausted omp
+# worker still at work there is swapped onto the fallback; one that declared
+# done, an undated pause or a captain-held wait is left, and off the quota lane
+# landing means the worker reported done, so its ended session is left.
+test_landing_lane_is_relaunched_only_after_quota_exhaustion() {
+  local dir name status head=0123456789abcdef0123456789abcdef01234567
+  for name in working 'done' paused held; do
+    case "$name" in
+      working) status='working: watching the checks' ;;
+      done) status='done: PR https://github.com/acme/widget/pull/41 checks green' ;;
+      paused) status='paused: waiting on deploy' ;;
+      held) status='captain-held: rollout call' ;;
+    esac
+    dir=$(make_lane "quota-landing-$name")
+    printf '%s\n' "$status" > "$dir/state/lane.status"
+    sed 's/^harness=claude$/harness=omp/' "$dir/state/lane.meta" > "$dir/state/lane.meta.new" \
+      && mv "$dir/state/lane.meta.new" "$dir/state/lane.meta"
+    printf 'pr=https://github.com/acme/widget/pull/41\npr_head=%s\n' "$head" >> "$dir/state/lane.meta"
+    printf '{"task":"lane","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$head" \
+      > "$dir/state/lane.verdict.json"
+    "$ROOT/bin/fm-busy-event.sh" arm "$dir/state" lane --state idle --source omp-ext --event quota-exhausted >/dev/null
+    FM_FAKE_TMUX_CURRENT_COMMAND=omp scan_lane "$dir" || fail "quota landing $name scan failed"
+    if [ "$name" = working ]; then
+      [ "$(wc -l < "$dir/control.log" | tr -d ' ')" = 1 ] \
+        || fail "a quota-exhausted worker whose accepted PR waits to land was not relaunched: $(cat "$dir/control.log")"
+      assert_contains "$FM_SESSION_END_WAKE" "auto-relaunched after quota exhaustion" "the quota relaunch did not wake"
+    else
+      [ -s "$dir/control.log" ] \
+        && fail "a quota-exhausted worker that declared $name on an accepted PR was relaunched: $(cat "$dir/control.log")"
+    fi
+  done
+
+  dir=$(make_lane done-landing)
+  printf 'done: PR https://github.com/acme/widget/pull/41 checks green\n' > "$dir/state/lane.status"
+  printf 'pr=https://github.com/acme/widget/pull/41\npr_head=%s\n' "$head" >> "$dir/state/lane.meta"
+  printf '{"task":"lane","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$head" \
+    > "$dir/state/lane.verdict.json"
+  scan_lane "$dir" || fail "done landing scan failed"
+  [ -s "$dir/control.log" ] && fail "a finished worker whose accepted PR waits to land was relaunched: $(cat "$dir/control.log")"
+  pass "a landing lane is relaunched after quota exhaustion and left alone after a done"
 }
 
 test_claude_debug_is_off_unless_asked() {
@@ -733,5 +940,12 @@ test_deliberate_exit_and_waits_are_skipped
 test_stale_exit_in_scrollback_still_relaunches
 test_one_relaunch_per_scan
 test_unreadable_hold_answer_is_skipped
+test_silent_backlog_read_stays_inside_the_watcher_grace
+test_a_new_session_during_the_backlog_read_is_not_relaunched
+test_a_lane_that_always_times_out_does_not_hold_the_front
+test_an_ineligible_lane_does_not_starve_a_later_one
+test_done_or_waiting_declaration_vetoes_every_phase
 test_backlog_hold_is_skipped
+test_closed_or_failed_lane_is_not_relaunched
+test_landing_lane_is_relaunched_only_after_quota_exhaustion
 test_claude_debug_is_off_unless_asked

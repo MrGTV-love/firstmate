@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# tests/fm-backlog-atomicity-phase.test.sh - fresh dispatch admitted by the
+# task's derived phase (bin/fm-crew-state.sh --phase).
+#
+# Drives the real bin/fm-spawn.sh against a real backlog file and the real
+# tasks-axi CLI with the fixtures in tests/fm-backlog-atomicity-helpers.sh, and
+# asserts the resulting record state: an existing task record is never
+# replaced by a plain spawn, on the attended path or the away-posture branch.
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+# An exported TASKS_AXI_BACKEND would outrank each case's .tasks.toml fixture.
+unset TASKS_AXI_BACKEND || :
+
+SPAWN="$ROOT/bin/fm-spawn.sh"
+TMP_ROOT=$(fm_test_tmproot fm-backlog-atomicity-phase)
+# The fixture helpers call tasks-axi directly, and tasks-axi reads a
+# .tasks.toml from its working directory.
+cd "$TMP_ROOT" || exit 1
+
+command -v tasks-axi >/dev/null 2>&1 || {
+  printf 'ok - skipped (tasks-axi is not installed; the fused transitions are inert without it)\n'
+  exit 0
+}
+
+# shellcheck source=tests/fm-backlog-atomicity-helpers.sh
+. "$ROOT/tests/fm-backlog-atomicity-helpers.sh"
+
+# A fresh dispatch asks the task's derived phase (bin/fm-crew-state.sh --phase)
+# instead of accepting any unheld In-flight row: a row whose task record still
+# exists names work already assigned, so a plain spawn must not replace that
+# record even when its endpoint is gone; recovery is --relaunch. An In-flight
+# row with no record left is still an assigned task waiting to dispatch.
+test_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record() {
+  local case_dir id out rc=0 meta
+  id=atomic-dispatch-recorded-b17
+  case_dir=$(make_home dispatch-recorded "$id")
+  add_item "$case_dir" "$id"
+  start_item "$case_dir" "$id"
+  meta="$(home_of "$case_dir")/state/$id.meta"
+  write_task_meta "$case_dir" "$id" ship no-mistakes \
+    "spawn_gen=earlier-gen" "pr=https://github.com/o/r/pull/41"
+  printf '%s\n' "done: PR https://github.com/o/r/pull/41 checks green" \
+    > "$(home_of "$case_dir")/state/$id.status"
+
+  out=$(run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "spawn replaced a live task record over an In-flight row"$'\n'"$out"
+  assert_contains "$out" "phase: grading" \
+    "the refusal did not name the task's derived phase"
+  assert_contains "$out" "already has a task record" \
+    "the refusal did not say the task already has a record"
+  assert_contains "$out" "bin/fm-spawn.sh $id --relaunch" \
+    "the refusal did not name the --relaunch remedy"
+  assert_grep "pr=https://github.com/o/r/pull/41" "$meta" \
+    "the refused spawn rewrote the existing task record"
+  assert_grep "spawn_gen=earlier-gen" "$meta" \
+    "the refused spawn replaced the existing incarnation"
+  [ "$(row_state "$case_dir" "$id")" = in_flight ] \
+    || fail "the refused spawn changed the backlog state"
+  pass "dispatch refuses a fresh spawn over an existing task record"
+}
+
+# The away-posture supervision branch dispatches only Queued work, and it is
+# admitted by the same phase check as the attended path: a Queued row whose
+# task record still exists names assigned work, so the branch must not replace
+# it either, both at the early relocation check and after the task-set lock.
+test_away_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record() {
+  local case_dir id home out rc=0 meta
+  id=atomic-away-recorded-b17
+  case_dir=$(make_home away-recorded "$id")
+  home=$(home_of "$case_dir")
+  add_item "$case_dir" "$id"
+  meta="$home/state/$id.meta"
+  write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
+  printf '%s\n' "working: halfway through the change" > "$home/state/$id.status"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-afk-contract.sh" \
+    enter --words 'dispatch the queued work' >/dev/null 2>&1 \
+    || fail "could not record the away posture"
+
+  out=$(FM_SUPERVISION_ACTOR=branch run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "the away-posture branch replaced a task record over a Queued row"$'\n'"$out"
+  assert_contains "$out" "already has a task record" \
+    "the away refusal did not say the task already has a record"
+  assert_contains "$out" "bin/fm-spawn.sh $id --relaunch" \
+    "the away refusal did not name the --relaunch remedy"
+  assert_grep "spawn_gen=earlier-gen" "$meta" \
+    "the refused away spawn replaced the existing incarnation"
+  [ "$(row_state "$case_dir" "$id")" = queued ] \
+    || fail "the refused away spawn changed the backlog state"
+  pass "the away-posture branch refuses a fresh spawn over an existing task record"
+}
+
+test_dispatch_admits_an_in_flight_row_with_no_task_record() {
+  local case_dir id out
+  id=atomic-dispatch-orphan-row-b17
+  case_dir=$(make_home dispatch-orphan-row "$id")
+  add_item "$case_dir" "$id"
+  start_item "$case_dir" "$id"
+  out=$(run_ship_spawn "$case_dir" "$id") || fail "spawn refused an In-flight row with no record: $out"
+  assert_present "$(home_of "$case_dir")/state/$id.meta" "spawn published no record"
+  [ "$(row_state "$case_dir" "$id")" = in_flight ] \
+    || fail "spawn left its backlog item $(row_state "$case_dir" "$id")"
+  pass "dispatch admits an In-flight row whose task record is gone"
+}
+
+# The record refusal does not depend on the automatic backlog transitions: a
+# manual-backend home and a home with no backlog file keep their records too.
+test_ungated_homes_refuse_a_fresh_spawn_over_an_existing_task_record() {
+  local case_dir id home name out rc meta
+  for name in manual no-file; do
+    id="atomic-ungated-$name-b17"
+    case_dir=$(make_home "ungated-$name" "$id")
+    home=$(home_of "$case_dir")
+    case "$name" in
+      manual) printf 'manual\n' > "$home/config/backlog-backend" ;;
+      no-file) rm "$home/data/backlog.md" ;;
+    esac
+    # shellcheck disable=SC2016 # stub body: expands when the stub runs, not here
+    printf '#!/bin/sh\ncase "$1" in show) : > "%s"; exec sleep 60 ;; esac\nexec "%s" "$@"\n' \
+      "$case_dir/backlog-read" "$(command -v tasks-axi)" > "$case_dir/fakebin/tasks-axi"
+    chmod +x "$case_dir/fakebin/tasks-axi"
+    meta="$home/state/$id.meta"
+    write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
+    rc=0
+    out=$(run_ship_spawn "$case_dir" "$id") || rc=$?
+    [ "$rc" -ne 0 ] || fail "spawn replaced a task record in a $name home"$'\n'"$out"
+    assert_contains "$out" "already has a task record" "the $name refusal did not name the existing record"
+    assert_contains "$out" "bin/fm-spawn.sh $id --relaunch" "the $name refusal did not name the --relaunch remedy"
+    assert_grep "spawn_gen=earlier-gen" "$meta" "the refused $name spawn replaced the existing incarnation"
+    assert_contains "$out" "state/$id.meta" "the $name refusal did not name the record file"
+    assert_absent "$case_dir/backlog-read" "the $name refusal waited on a backlog row read"
+  done
+  pass "manual and backlog-less homes refuse a fresh spawn over an existing task record"
+}
+
+test_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record
+
+test_ungated_homes_refuse_a_fresh_spawn_over_an_existing_task_record
+
+test_dispatch_admits_an_in_flight_row_with_no_task_record
+
+test_away_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record

@@ -36,6 +36,87 @@
 # run's PR URL, or nothing if that evidence is absent or superseded.
 # This is a registration candidate, not a review or merge decision.
 #
+# fm-crew-state.sh <id> --phase prints the task's lifecycle phase. This table
+# is the single derivation of "what phase is task X in"; every reader asks it,
+# and bin/fm-lint-status-verbs.sh fails a new copy of its status-verb parsing
+# elsewhere. It reads only existing records, never a no-mistakes run or the
+# forge, so it is cheap enough for every refresh:
+#
+#   phase: <phase> · reason: <reason> · <evidence>
+#
+# First match wins; the reason is a stable token naming the row that matched
+# and its cause, for a caller that must tell apart causes one phase merges:
+#   closed             the backlog row is Done                      row-done
+#   waiting-captain    the backlog row carries an active captain hold
+#                                                                   captain-hold
+#   waiting-firstmate  the task record's endpoint is dead or missing and the
+#                      current status declaration is not done: after a
+#                      declared failure                             failed
+#                      after a blocker or open decision    endpoint-gone-asking
+#                      during a declared pause or captain-held wait
+#                                                         endpoint-gone-waiting
+#                      otherwise                                    endpoint-gone
+#                      or a live declaration of failure             failed
+#                      or of a blocker or open decision             asking
+#                      or a verdict for the current head is blocked with
+#                      blocked_owner firstmate                      verdict-blocked
+#   waiting-external   an endpoint not proven dead whose current declaration
+#                      is `paused: ... until <t>` (unknown liveness is named
+#                      in the evidence)                             paused-until
+#                      an active backlog hold with a date           hold-dated
+#                      an open blocked-by edge                      blocked-by
+#   running            the task record exists with an accept verdict for the
+#                      current head and an undated pause or a captain-held
+#                      declaration current                          declared-wait
+#   landing            a verdict for the current head is accept and the
+#                      recorded PR has no merge record: after a done
+#                                                                   verdict-accept
+#                      while the worker is still at work
+#                                                        verdict-accept-working
+#   fixing             a verdict for the current head is reject     verdict-reject
+#   grading            the current declaration is done and no verdict names
+#                      the current head                             done-unverdicted
+#   running            the task record exists: with an undated pause or a
+#                      captain-held declaration current             declared-wait
+#                      with an accept verdict for the current head
+#                      whose PR is merged                           merged
+#                      otherwise                                    record
+#   queued             no task record, and the task is assigned: its backlog
+#                      row is In flight (a dispatch that left no record)
+#                                                                   in-flight-row
+#                      or its latest dispatch record in
+#                      state/fleet-ledger.jsonl is task.capacity_refused
+#                      rather than task.dispatched                  capacity-refused
+# A dead endpoint outranks any declared wait, so a worker that pauses until
+# next month and then dies reads waiting-firstmate on the next read. A wait
+# with no declared end (an undated pause, an undated hold of any kind but
+# captain) is not waiting-external: it reads by the rows below it.
+# Nothing matching prints `unassigned · reason: no-record`: a plain backlog
+# row is the captain's queue, not a task. A backlog row or status log that
+# cannot be read (a status log that is a symbolic link is never followed)
+# prints `unknown` with reason row-unreadable or status-unreadable, never a
+# guessed phase.
+# Records read, each only when an earlier row has not already matched:
+#   - the backlog row, from FM_CREW_STATE_ROW_OVERRIDE when the caller already
+#     read it ("<state> <held> <blocked> <hold-kind> [<hold-until>]", `-` for
+#     an absent field, or `none` for a task with no row), otherwise through
+#     bin/fm-backlog-transition-lib.sh;
+#   - state/<id>.meta and its endpoint through fm_backend_agent_alive (only
+#     positive death evidence reads dead; a remote secondmate's endpoint is not
+#     read here, and a record naming no endpoint has none), unless the caller
+#     owns liveness itself and supplies FM_CREW_STATE_ENDPOINT_OVERRIDE
+#     (alive, dead or unknown), so no second probe races its own;
+#   - the status declaration through status_current_line, so an open decision
+#     outlives unrelated later lines;
+#   - state/<id>.verdict.json: one JSON object whose task is <id>, overall is
+#     accept, reject or blocked, head is a lowercase hex commit id, and
+#     blocked_owner is firstmate or captain for blocked and null otherwise.
+#     Anything else is no verdict, and a verdict speaks only for its own head:
+#     the worktree's HEAD, else the recorded pr_head=;
+#   - the merge record for the recorded pr= (fm_dod_pr_merged_on_forge reads
+#     state/<id>.pr-poll-merge-notified and makes no forge read);
+#   - state/fleet-ledger.jsonl, whose readers ignore unrecognized events.
+#
 # An omp session that publishes a live-model record (bin/fm-omp-live-model.ts)
 # adds trailing components, after any detail, to the default state line:
 #   model-drift: <provider/id> live (recorded <provider/id>)
@@ -323,9 +404,17 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 
 ID=${1:-}
 OUTPUT=${2:-}
-if [ -z "$ID" ] || [ "$#" -gt 2 ] || { [ "$#" -eq 2 ] && [ "$OUTPUT" != --ready-pr ]; }; then
-  echo "usage: fm-crew-state.sh <id> [--ready-pr]" >&2
+if [ -z "$ID" ] || [ "$#" -gt 2 ] \
+  || { [ "$#" -eq 2 ] && [ "$OUTPUT" != --ready-pr ] && [ "$OUTPUT" != --phase ]; }; then
+  echo "usage: fm-crew-state.sh <id> [--ready-pr|--phase]" >&2
   exit 2
+fi
+# The phase read asks the backlog itself only when its caller did not.
+if [ "$OUTPUT" = --phase ] && [ -z "${FM_CREW_STATE_ROW_OVERRIDE+set}" ]; then
+  # shellcheck source=bin/fm-tasks-axi-lib.sh
+  . "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
+  # shellcheck source=bin/fm-backlog-transition-lib.sh
+  . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
 fi
 
 # Fleet snapshot composition supplies its captured metadata path here so every
@@ -391,8 +480,6 @@ emit_run() {  # <state> <detail> [pr] [ready-pr]
 
 # --- meta resolution --------------------------------------------------------
 
-[ -f "$META" ] || emit unknown none "no metadata for $ID"
-
 # The LAST value recorded for a key in a key=value file, read with no process
 # started. Absent or unreadable files yield an empty value.
 record_value_to() {  # <output-variable> <file> <key>
@@ -408,6 +495,187 @@ record_value_to() {  # <output-variable> <file> <key>
 meta_value_to() {  # <output-variable> <key>
   record_value_to "$1" "$META" "$2"
 }
+
+# --- lifecycle phase (the header owns the table) ------------------------------
+
+phase_emit() {  # <phase> <reason> <evidence>
+  printf 'phase: %s%sreason: %s%s%s\n' "$1" "$SEP" "$2" "$SEP" "$3"
+  exit 0
+}
+
+# PHASE_ROW is "<state> <held> <blocked> <hold-kind> <hold-until>", `none` when
+# this home keeps no row for the task, or empty with PHASE_ROW_ERROR when it
+# cannot be read.
+phase_row_read() {  # <kind>
+  local data gate=0
+  PHASE_ROW=
+  PHASE_ROW_ERROR=
+  if [ -n "${FM_CREW_STATE_ROW_OVERRIDE+set}" ]; then
+    PHASE_ROW=$FM_CREW_STATE_ROW_OVERRIDE
+    return 0
+  fi
+  data="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+  fm_backlog_row_readable "$data" "$1" || gate=$?
+  case "$gate" in
+    0) ;;
+    1) PHASE_ROW=none; return 0 ;;
+    *) PHASE_ROW_ERROR="backlog unreadable: ${FM_BACKLOG_TRANSITION_ERROR:-no reason given}"; return 0 ;;
+  esac
+  if fm_backlog_row_probe "$data" "$ID"; then
+    PHASE_ROW="$FM_BACKLOG_ROW_STATE ${FM_BACKLOG_ROW_HOLD_KIND:--} ${FM_BACKLOG_ROW_HOLD_UNTIL:--}"
+  elif [ "$FM_BACKLOG_ROW_RESULT" = not_found ]; then
+    PHASE_ROW=none
+  else
+    PHASE_ROW_ERROR="backlog row unreadable: ${FM_BACKLOG_ROW_ERROR:-no reason given}"
+  fi
+}
+
+# The commit a verdict must name: the worktree's HEAD, else the recorded pr_head=.
+phase_head_to() {  # <out-var>
+  local _wt _head=''
+  meta_value_to _wt worktree
+  if [ -n "$_wt" ] && [ -d "$_wt" ]; then
+    _head=$(git -C "$_wt" rev-parse --verify -q HEAD 2>/dev/null) || _head=''
+  fi
+  [ -n "$_head" ] || meta_value_to _head pr_head
+  case "$_head" in *[!0-9a-f]*) _head='' ;; esac
+  printf -v "$1" '%s' "$_head"
+}
+
+# PHASE_VERDICT and PHASE_VERDICT_OWNER from a well-formed verdict for the
+# current head; both stay empty for a missing, malformed or other-head verdict.
+phase_verdict_read() {
+  local file="$STATE/$ID.verdict.json" fields head overall verdict_head owner
+  PHASE_VERDICT=
+  PHASE_VERDICT_OWNER=
+  [ -f "$file" ] || return 0
+  fields=$(jq -er -s --arg id "$ID" '
+    if length == 1 then .[0] else empty end
+    | select(type == "object" and .task == $id
+        and (.overall == "accept" or .overall == "reject" or .overall == "blocked")
+        and (.head | type == "string" and test("^[0-9a-f]{7,64}$"))
+        and (if .overall == "blocked"
+             then (.blocked_owner == "firstmate" or .blocked_owner == "captain")
+             else .blocked_owner == null end))
+    | "\(.overall) \(.head) \(.blocked_owner // "-")"' "$file" 2>/dev/null) || return 0
+  read -r overall verdict_head owner <<EOF
+$fields
+EOF
+  phase_head_to head
+  [ -n "$head" ] && [ "$verdict_head" = "$head" ] || return 0
+  PHASE_VERDICT=$overall
+  PHASE_VERDICT_OWNER=$owner
+}
+
+# 0 when the task's latest dispatch record in the fleet ledger is a capacity
+# refusal. An absent ledger, or one with no such record, is no refusal.
+phase_capacity_refused() {
+  local ledger="$STATE/fleet-ledger.jsonl" last
+  [ -f "$ledger" ] || return 1
+  last=$(grep -F -- "\"$ID\"" "$ledger" 2>/dev/null | jq -Rr --arg id "$ID" '
+    fromjson? | select(type == "object" and .task == $id
+      and (.event == "task.dispatched" or .event == "task.capacity_refused")) | .event' 2>/dev/null \
+    | tail -1)
+  [ "$last" = task.capacity_refused ]
+}
+
+task_phase() {
+  local kind=ship row_state row_held row_blocked row_hold row_until line='' verb='' declared=working
+  local liveness='' rc=0 remote='' backend='' target='' endpoint=unknown pr='' gone note=
+  local landing="verdict-accept"
+  if [ -f "$META" ]; then
+    meta_value_to kind kind
+    [ -n "$kind" ] || kind=ship
+  fi
+  phase_row_read "$kind"
+  [ -n "$PHASE_ROW" ] || phase_emit unknown row-unreadable "$PHASE_ROW_ERROR"
+  read -r row_state row_held row_blocked row_hold row_until <<EOF
+$PHASE_ROW
+EOF
+  [ "$row_state" != "done" ] || phase_emit closed row-done "backlog row done"
+  if [ "$row_held" = yes ] && [ "$row_hold" = captain ]; then
+    phase_emit waiting-captain captain-hold "captain hold on the backlog row"
+  fi
+  if [ -f "$META" ]; then
+    # A status log that is a link or no readable file is refused, never followed.
+    if [ -L "$LOG" ] || { [ -e "$LOG" ] && { [ ! -f "$LOG" ] || [ ! -r "$LOG" ]; }; }; then
+      phase_emit unknown status-unreadable "status log ${LOG##*/} is not a readable regular file"
+    fi
+    line=$(status_current_line "$LOG" "$kind") || rc=$?
+    [ "$rc" -ne 2 ] \
+      || phase_emit unknown status-unreadable "status log ${LOG##*/} is past the status read limits and cannot be read"
+    verb=$(status_line_verb "$line")
+    case "$verb" in
+      "done") declared="done" ;;
+      failed) declared=failed ;;
+      blocked|needs-decision) declared=asking ;;
+      *) ! status_is_paused_or_captain_held "$line" || declared=waiting ;;
+    esac
+    meta_value_to remote remote_host
+    fm_backend_target_of_meta_to target "$META"
+    if [ -n "${FM_CREW_STATE_ENDPOINT_OVERRIDE:-}" ]; then
+      endpoint=$FM_CREW_STATE_ENDPOINT_OVERRIDE
+    elif [ -z "$remote" ]; then
+      fm_backend_of_meta_to backend "$META"
+      if [ -n "$target" ]; then
+        endpoint=$(fm_backend_agent_alive "$backend" "$target")
+      else
+        endpoint=dead
+      fi
+    fi
+    [ -z "$verb" ] || note="$verb: $(status_line_note "$line")"
+    if [ "$endpoint" = dead ] && [ "$declared" != "done" ]; then
+      gone="endpoint ${target:-unrecorded} is gone without a done"
+      case "$declared" in
+        failed) phase_emit waiting-firstmate failed "$note ($gone)" ;;
+        asking) phase_emit waiting-firstmate endpoint-gone-asking "$gone; last status $note" ;;
+        waiting) phase_emit waiting-firstmate endpoint-gone-waiting "$gone; last status $note" ;;
+        *) phase_emit waiting-firstmate endpoint-gone "$gone${note:+; last status $note}" ;;
+      esac
+    fi
+    case "$declared" in
+      failed|asking) phase_emit waiting-firstmate "$declared" "$note" ;;
+    esac
+    phase_verdict_read
+    if [ "$PHASE_VERDICT" = blocked ] && [ "$PHASE_VERDICT_OWNER" = firstmate ]; then
+      phase_emit waiting-firstmate verdict-blocked "verdict blocked on firstmate for the current head"
+    fi
+    # A dead endpoint already returned above, so a dated pause holds unless
+    # death is proven; unknown liveness is named in the evidence.
+    if status_paused_until "$line" >/dev/null; then
+      [ "$endpoint" = alive ] || liveness=" (endpoint liveness $endpoint)"
+      phase_emit waiting-external paused-until "$verb$liveness: $(status_line_note "$line")"
+    fi
+  fi
+  if [ "$row_held" = yes ] && [ "${row_until:--}" != - ]; then
+    phase_emit waiting-external hold-dated "backlog hold${row_hold:+ ($row_hold)} until $row_until"
+  fi
+  [ "$row_blocked" != yes ] || phase_emit waiting-external blocked-by "blocked-by dependency still open"
+  if [ -f "$META" ]; then
+    if [ "$PHASE_VERDICT" = accept ]; then
+      [ "$declared" != waiting ] || phase_emit running declared-wait "$note"
+      meta_value_to pr pr
+      if ! fm_dod_pr_merged_on_forge "$STATE" "$ID" "$pr"; then
+        [ "$declared" = "done" ] || landing="verdict-accept-working"
+        phase_emit landing "$landing" "verdict accept for the current head${pr:+, $pr} not merged"
+      fi
+      phase_emit running merged "verdict accept for the current head, ${pr:-its PR} merged and the row not yet closed"
+    fi
+    [ "$PHASE_VERDICT" != reject ] || phase_emit fixing verdict-reject "verdict reject for the current head"
+    if [ "$declared" = "done" ] && [ -z "$PHASE_VERDICT" ]; then
+      phase_emit grading done-unverdicted "done with no verdict for the current head"
+    fi
+    [ "$declared" != waiting ] || phase_emit running declared-wait "$note"
+    phase_emit running record "task record present${verb:+ (last status $verb)}"
+  fi
+  [ "$row_state" != in_flight ] || phase_emit queued in-flight-row "backlog row In flight with no task record"
+  phase_capacity_refused && phase_emit queued capacity-refused "capacity-refused dispatch with no task record"
+  phase_emit unassigned no-record "no task record and no dispatch attempt"
+}
+
+[ "$OUTPUT" != --phase ] || task_phase
+
+[ -f "$META" ] || emit unknown none "no metadata for $ID"
 
 WT='' KIND='' HARNESS='' REMOTE_HOST='' META_MODE='' META_PROJECT='' RUN_MODE=''
 meta_value_to WT worktree

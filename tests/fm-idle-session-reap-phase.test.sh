@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# tests/fm-idle-session-reap-phase.test.sh - bin/fm-idle-session-reap.sh's
+# cleanup decision read from the task's phase (bin/fm-crew-state.sh --phase).
+#
+# Drives the real sweep script against fixture homes with the recording
+# teardown stand-in from tests/fm-idle-session-reap-helpers.sh, and asserts
+# which finished workers the phase lets go on toward teardown and which it
+# parks or reports.
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+unset FM_HOME
+
+TMP_ROOT=$(fm_test_tmproot fm-idle-session-reap-phase)
+# shellcheck source=tests/fm-idle-session-reap-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-idle-session-reap-helpers.sh"
+
+# Cleanup asks the task's phase (bin/fm-crew-state.sh --phase): a finished
+# worker whose current head was rejected, or whose grade is blocked on
+# firstmate, still has work owed and is never offered to teardown, while an
+# accepted head whose PR merged is finished.
+test_a_graded_head_decides_whether_finished_work_is_reaped() {
+  local home out id head=0123456789abcdef0123456789abcdef01234567
+  home=$(make_home graded)
+  PR=https://github.com/acme/widget/pull/41
+  for id in graded-reject graded-blocked graded-accept; do
+    mk_task "$home" "$id" ship idle "done [at=$OLD]: PR $PR checks green" -- "pr=$PR" "pr_head=$head"
+    merge_marker "$home" "$id" acme/widget 41
+  done
+  printf '{"task":"graded-reject","round":1,"head":"%s","overall":"reject","blocked_owner":null}\n' "$head" \
+    > "$home/state/graded-reject.verdict.json"
+  printf '{"task":"graded-blocked","round":1,"head":"%s","overall":"blocked","blocked_owner":"firstmate"}\n' "$head" \
+    > "$home/state/graded-blocked.verdict.json"
+  printf '{"task":"graded-accept","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$head" \
+    > "$home/state/graded-accept.verdict.json"
+  out=$(run_reap "$home" scan) || fail "scan failed: $out"
+  expect_class "$out" graded-reject idle-unreported "a rejected head is owed a fix, not a teardown"
+  expect_class "$out" graded-blocked idle-unreported "a grade blocked on firstmate is not finished work"
+  expect_class "$out" graded-accept reap "an accepted head whose PR merged is finished"
+  pass "the graded phase of the current head decides whether finished work is reaped"
+}
+
+# A worker that declared an undated wait after its accepted PR merged is still
+# waiting on something, so it is parked with its reason, never reaped.
+test_a_declared_wait_after_a_merged_accept_is_parked() {
+  local home out id verb head=0123456789abcdef0123456789abcdef01234567
+  home=$(make_home merged-wait)
+  PR=https://github.com/acme/widget/pull/41
+  for verb in paused captain-held; do
+    id="merged-$verb"
+    mk_task "$home" "$id" ship idle "done [at=$OLD]: PR $PR checks green" "$verb [at=$OLD]: waiting on deploy" \
+      -- "pr=$PR" "pr_head=$head"
+    merge_marker "$home" "$id" acme/widget 41
+    printf '{"task":"%s","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$id" "$head" \
+      > "$home/state/$id.verdict.json"
+  done
+  out=$(run_reap "$home" scan) || fail "scan failed: $out"
+  for verb in paused captain-held; do
+    expect_class "$out" "merged-$verb" parked "an undated $verb wait outranks a merged accept"
+    [ "$(row_detail "$out" "merged-$verb")" = "$verb: waiting on deploy" ] \
+      || fail "the parked merged-$verb row lost its reason: $out"
+  done
+  : > "$STUB_LOG"
+  out=$(run_reap "$home" reap) || fail "reap failed: $out"
+  assert_present "$home/state/merged-paused.meta" "the paused worker stays"
+  assert_present "$home/state/merged-captain-held.meta" "the captain-held worker stays"
+  [ "$(calls)" = 0 ] || fail "a waiting worker was offered to teardown: $(cat "$STUB_LOG")"
+  pass "a declared wait after a merged accept is parked with its reason"
+}
+
+# A worker that declared an undated wait while its accepted PR waits to land
+# is still waiting on something, so it is parked with its reason, not read as
+# finished work awaiting a merge.
+test_a_declared_wait_before_an_accepted_pr_lands_is_parked() {
+  local home out id=landing-paused head=0123456789abcdef0123456789abcdef01234567
+  home=$(make_home landing-wait)
+  PR=https://github.com/acme/widget/pull/41
+  mk_task "$home" "$id" ship idle "done [at=$OLD]: PR $PR checks green" "paused [at=$OLD]: waiting on deploy" \
+    -- "pr=$PR" "pr_head=$head"
+  printf '{"task":"%s","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$id" "$head" \
+    > "$home/state/$id.verdict.json"
+  out=$(run_reap "$home" scan) || fail "scan failed: $out"
+  expect_class "$out" "$id" parked "an undated pause outranks an accepted, unmerged PR"
+  [ "$(row_detail "$out" "$id")" = "paused: waiting on deploy" ] \
+    || fail "the parked $id row lost its reason: $out"
+  pass "a declared wait before an accepted PR lands is parked with its reason"
+}
+
+# A finished-looking phase is not the worker's own completion: a worker whose
+# last event is not done is never offered to cleanup, whether its accepted PR
+# waits to land, has merged, or its backlog row is already Done.
+test_a_phase_never_stands_in_for_the_workers_done() {
+  local home out id head=0123456789abcdef0123456789abcdef01234567
+  home=$(make_home unfinished)
+  PR=https://github.com/acme/widget/pull/41
+  for id in working-landing working-merged paused-closed; do
+    mk_task "$home" "$id" ship idle "working [at=$OLD]: watching the checks" -- "pr=$PR" "pr_head=$head"
+    printf '{"task":"%s","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$id" "$head" \
+      > "$home/state/$id.verdict.json"
+  done
+  printf 'paused [at=%s]: waiting on deploy\n' "$OLD" >> "$home/state/paused-closed.status"
+  merge_marker "$home" working-merged acme/widget 41
+  merge_marker "$home" paused-closed acme/widget 41
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  (cd "$home" && tasks-axi add paused-closed 'closed row' --file data/backlog.md >/dev/null \
+    && tasks-axi "done" paused-closed --file data/backlog.md >/dev/null) \
+    || fail "fixture: could not record a Done backlog row"
+  out=$(run_reap "$home" scan) || fail "scan failed: $out"
+  for id in working-landing working-merged paused-closed; do
+    expect_class "$out" "$id" idle-unreported "$id never declared done"
+  done
+  pass "a finished-looking phase never stands in for the worker's done"
+}
+
+test_a_phase_never_stands_in_for_the_workers_done
+test_a_graded_head_decides_whether_finished_work_is_reaped
+test_a_declared_wait_after_a_merged_accept_is_parked
+test_a_declared_wait_before_an_accepted_pr_lands_is_parked

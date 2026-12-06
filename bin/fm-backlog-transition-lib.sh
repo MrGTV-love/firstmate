@@ -367,20 +367,28 @@ fm_backlog_transition_skip_event() {  # <task>
 }
 
 fm_backlog_transition_applies() {  # <config-dir> <data-dir> <kind>
-  local config=$1 data authorized_data=$2 kind=$3 file root backend authorized_root
+  local config=$1 data=$2 kind=$3
   FM_BACKLOG_TRANSITION_SKIP=
   FM_BACKLOG_TRANSITION_BYPASS=
-  if [ "$kind" = secondmate ]; then
-    FM_BACKLOG_TRANSITION_SKIP="secondmates are not backlog items"
-    return 1
-  fi
-  if fm_backlog_backend_manual "$config"; then
+  if [ "$kind" != secondmate ] && fm_backlog_backend_manual "$config"; then
     FM_BACKLOG_TRANSITION_SKIP="config/backlog-backend selects manual editing"
     FM_BACKLOG_TRANSITION_BYPASS=manual-backend
     return 1
   fi
-  if ! data=$(fm_backlog_data_absolute "$2"); then
-    FM_BACKLOG_TRANSITION_ERROR="data directory cannot be resolved: $2"
+  fm_backlog_row_readable "$data" "$kind"
+}
+
+# Whether a task of this kind has a backlog row to read here. A manual-backend
+# home still keeps one, so only the automatic transitions above skip it.
+fm_backlog_row_readable() {  # <data-dir> <kind>
+  local data authorized_data=$1 kind=$2 file root backend authorized_root
+  FM_BACKLOG_TRANSITION_SKIP=
+  if [ "$kind" = secondmate ]; then
+    FM_BACKLOG_TRANSITION_SKIP="secondmates are not backlog items"
+    return 1
+  fi
+  if ! data=$(fm_backlog_data_absolute "$1"); then
+    FM_BACKLOG_TRANSITION_ERROR="data directory cannot be resolved: $1"
     return 2
   fi
   root=$(fm_backlog_root "$data") || return 2
@@ -558,7 +566,7 @@ EOF
 }
 
 fm_backlog_row_probe() {  # <data-dir> <id>
-  local data authorized_data=$1 id=$2 out state held blocked hold_kind command_status source_status
+  local data authorized_data=$1 id=$2 out state held blocked hold_kind hold_until command_status source_status
   if ! data=$(fm_backlog_data_absolute "$1"); then
     FM_BACKLOG_ROW_RESULT=error
     FM_BACKLOG_ROW_STATE=
@@ -568,6 +576,7 @@ fm_backlog_row_probe() {  # <data-dir> <id>
   FM_BACKLOG_ROW_RESULT=error
   FM_BACKLOG_ROW_STATE=
   FM_BACKLOG_ROW_HOLD_KIND=
+  FM_BACKLOG_ROW_HOLD_UNTIL=
   FM_BACKLOG_ROW_KIND=
   FM_BACKLOG_ROW_ERROR=
   fm_backlog_source_present "$data" "$authorized_data"
@@ -598,6 +607,7 @@ fm_backlog_row_probe() {  # <data-dir> <id>
   held=$(printf '%s\n' "$out" | sed -n 's/^  held: *//p' | head -1)
   blocked=$(printf '%s\n' "$out" | sed -n 's/^  blocked: *//p' | head -1)
   hold_kind=$(printf '%s\n' "$out" | sed -n 's/^  hold_kind: *//p' | head -1)
+  hold_until=$(printf '%s\n' "$out" | sed -n 's/^  hold_until: *//p' | head -1 | tr -d '"')
   FM_BACKLOG_ROW_KIND=$(printf '%s\n' "$out" | sed -n 's/^  kind: *//p' | head -1 | tr -d '"')
   if [ -z "$state" ]; then
     FM_BACKLOG_ROW_ERROR="tasks-axi show $id returned no state"
@@ -608,6 +618,10 @@ fm_backlog_row_probe() {  # <data-dir> <id>
   case "$hold_kind" in
     ''|'"-"'|-) FM_BACKLOG_ROW_HOLD_KIND= ;;
     *) FM_BACKLOG_ROW_HOLD_KIND=$hold_kind ;;
+  esac
+  case "$hold_until" in
+    ''|-) FM_BACKLOG_ROW_HOLD_UNTIL= ;;
+    *) FM_BACKLOG_ROW_HOLD_UNTIL=$hold_until ;;
   esac
   return 0
 }
@@ -1184,9 +1198,24 @@ fm_backlog_meta_spawn_gen_optional() {  # <meta> <state>
   fm_backlog_meta_spawn_gen "$meta" "$state"
 }
 
-fm_backlog_row_dispatchable() {
-  case "$1" in
-    in_flight\ no\ no|queued\ no\ no) return 0 ;;
+# Fresh-dispatch admission, for the attended path and the away-posture branch
+# alike: the row must be an unheld, unblocked Queued or In flight item, and the
+# task's derived phase (bin/fm-crew-state.sh owns the table), read from the row
+# this caller already holds, must be one with no record yet - unassigned, or
+# queued for dispatch. A row whose task record still exists names assigned
+# work, even when its endpoint is gone, and a plain spawn must not replace that
+# record; recovery is --relaunch. FM_BACKLOG_TASK_PHASE keeps the phase line
+# for the refusal.
+fm_backlog_row_dispatchable() {  # <state-dir> <id> <row-state> <hold-kind> [<hold-until>]
+  FM_BACKLOG_TASK_PHASE=$(FM_STATE_OVERRIDE="$1" FM_CREW_STATE_META_OVERRIDE='' \
+    FM_CREW_STATE_STATUS_OVERRIDE='' FM_CREW_STATE_ROW_OVERRIDE="$3 ${4:--} ${5:--}" \
+    "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm-crew-state.sh" "$2" --phase 2>&1)
+  case "$3" in
+    in_flight\ no\ no|queued\ no\ no) ;;
+    *) return 1 ;;
+  esac
+  case "$FM_BACKLOG_TASK_PHASE" in
+    'phase: queued · '*|'phase: unassigned · '*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -1208,11 +1237,14 @@ fm_backlog_relaunch_admission() {  # <config> <data> <kind> <id> <reconcile-only
         in_flight\ no\ no|in_flight\ yes\ no|in_flight\ no\ yes|in_flight\ yes\ yes) return 0 ;;
       esac
       FM_BACKLOG_TRANSITION_ERROR="reconciliation-only recovery requires an existing In-flight backlog item; $id reads $FM_BACKLOG_ROW_STATE"
-    elif fm_backlog_row_dispatchable "$FM_BACKLOG_ROW_STATE"; then
-      return 0
-    else
-      FM_BACKLOG_TRANSITION_ERROR="backlog item $id is not dispatchable in state $FM_BACKLOG_ROW_STATE"
+      return 1
     fi
+    # A relaunch replaces the record it was asked to replace, so it needs only
+    # an open row that no hold or dependency stops.
+    case "$FM_BACKLOG_ROW_STATE" in
+      in_flight\ no\ no|queued\ no\ no) return 0 ;;
+    esac
+    FM_BACKLOG_TRANSITION_ERROR="backlog item $id is not dispatchable in state $FM_BACKLOG_ROW_STATE"
     return 1
   else
     gate_status=$?
@@ -1237,13 +1269,15 @@ fm_backlog_dispatch_transition() {
     return "$row_status"
   fi
   row=$FM_BACKLOG_ROW_STATE
-  if ! fm_backlog_row_dispatchable "$row"; then
-    FM_BACKLOG_TRANSITION_ERROR="backlog item $id is not dispatchable in state $row"
-    return 1
-  fi
+  # The record is this launch's own, so admission was decided before it was
+  # published; this recheck refuses a row held, blocked or closed since then.
   case "$row" in
     in_flight\ no\ no) fm_backlog_new_work_transition "$data" "$id" in_flight : ;;
     queued\ no\ no) fm_backlog_start "$data" "$id" ;;
+    *)
+      FM_BACKLOG_TRANSITION_ERROR="backlog item $id is not dispatchable in state $row"
+      return 1
+      ;;
   esac
 }
 

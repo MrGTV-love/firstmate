@@ -19,6 +19,7 @@ fm-captain-hold-sweep.test.sh
 fm-classify-decision-key.test.sh
 fm-composer-ghost.test.sh
 fm-composer-lib.test.sh
+fm-crew-state-phase.test.sh
 fm-crew-state-terminal-precedence.test.sh
 fm-crew-state.test.sh
 fm-devin-harness.test.sh
@@ -41,6 +42,7 @@ fm-kimi-harness.test.sh
 fm-lint-policy.test.sh
 fm-lint-report.test.sh
 fm-lint-slots.test.sh
+fm-lint-status-verbs.test.sh
 fm-lint-workflows.test.sh
 fm-lint.test.sh
 fm-muse-harness.test.sh

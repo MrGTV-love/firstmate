@@ -14,8 +14,15 @@
 #   - state/<id>.meta and the recorded worktree still exist, and
 #     state/<id>.backlog-close is absent
 #   - the current busy record is event=session-end
-#   - the latest status verb is not done or failed
-#   - no declared pause or captain-held status line
+#   - the latest status event is not done, and no declared pause or
+#     captain-held wait stands, whatever phase an open question or a verdict
+#     makes the task read
+#   - bin/fm-crew-state.sh --phase reads waiting-firstmate for a gone endpoint
+#     (reason endpoint-gone or endpoint-gone-asking) or for a question
+#     (asking), running with no declared wait, or fixing, or on the quota lane
+#     landing while the worker is still at work (verdict-accept-working): so no
+#     done, declared failure, declared pause or captain-held line, backlog
+#     hold or Done row
 #   - fm_backend_agent_state is dead (pane at a shell, no agent); a missing
 #     endpoint is left to the supervisor, because fm-control relaunch cannot
 #     prove it gone on every backend
@@ -48,7 +55,16 @@
 # before that call, so a live watcher blocked in a relaunch never reads as
 # down. fm-control's launch wait is half that bound, at most 90 seconds, so
 # a slow start ends through fm-control's own rollback rather than the bound.
+# The phase and captain-hold reads of one scan share one budget of the same
+# length; once it is spent the remaining lanes wait for the next scan. The
+# marker, endpoint and declaration rejections run before those reads, and the
+# session generation is checked again after them.
 # A grace too short to leave that margin runs no relaunch.
+# state/.session-end-cursor names the last task a scan served: read to a
+# decision or rejected, or first in its walk even when its read was cut. Each
+# scan starts at the task after it in sorted order, wrapping around, or at the
+# first task when the cursor is missing, unreadable or names no current task,
+# so one slow lane does not hold the front.
 #
 # fm_session_end_relaunch_scan <state-dir> [<watcher-grace-secs>] sets FM_SESSION_END_WAKE to the first check
 # line that should be printed, or empty when this pass has nothing to say.
@@ -92,6 +108,7 @@ FM_SESSION_END_MARGIN=60
 FM_SESSION_END_LAUNCH_WAIT_MAX=90
 FM_SESSION_END_LAUNCH_WAIT=
 FM_SESSION_END_TIMEOUT=
+FM_SESSION_END_READ_DEADLINE=
 
 # Set FM_SESSION_END_TIMEOUT and FM_SESSION_END_LAUNCH_WAIT from the watcher's
 # stale grace, or the poll-derived default. Non-zero when the grace leaves no
@@ -313,13 +330,21 @@ fm_session_end_queue_wake() {  # <key> <reason>
   fm_wake_append check "$1" "$2"
 }
 
+# One backlog-reading command, bounded by what is left of the scan's shared
+# read budget, so a backend that stops answering is not asked again that pass.
+fm_session_end_read() {  # <command...>
+  local left=$((FM_SESSION_END_READ_DEADLINE - SECONDS))
+  [ "$left" -gt 0 ] || return 124
+  fm_run_timed "$left" "$@"
+}
+
 # Decide and, when eligible, relaunch. Sets FM_SESSION_END_ACTION to
 # relaunch, failed, capped, or skip, and FM_SESSION_END_REASON to a check
 # line or empty. Returns 0 for a completed decision, 1 when a required
 # ledger or wake row could not be written.
 fm_session_end_relaunch_consider() {  # <state-dir> <id>
   local state=$1 id=$2 meta kind wt backend window agent harness policy_error config
-  local identity gen seq last verb hold_rc marker marker_gen
+  local identity gen seq last hold_rc marker marker_gen
   local journal phase lock recent day handled
   local handled_gen handled_seq handled_outcome
   local bin out rc=0 reason key which quota_event busy_record
@@ -331,7 +356,6 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
   esac
   meta="$state/$id.meta"
   [ -f "$meta" ] && [ ! -L "$meta" ] || return 0
-  [ ! -e "$state/$id.backlog-close" ] && [ ! -L "$state/$id.backlog-close" ] || return 0
   fm_meta_get_to kind "$meta" kind
   [ -n "$kind" ] || kind=ship
   case "$kind" in
@@ -348,11 +372,6 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
   if [[ "$busy_record" == *" quota-exhausted "* ]]; then
     [ "$(fm_meta_get "$meta" harness)" = omp ] || return 0
     quota_event=1
-  fi
-  marker="$state/$id.control-exit"
-  if [ -f "$marker" ] && [ ! -L "$marker" ]; then
-    marker_gen=$(sed -n 's/^gen=//p' "$marker" | head -1)
-    [ "$marker_gen" != "$gen" ] || return 0
   fi
   # A refusal this episode already reported is not retried while its cause is unchanged (Main 115): no attempt, no
   # ledger row, no blocked line and no wake. The record outlives this process, so a successor scanner sees it.
@@ -388,13 +407,11 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
      && [ "$handled_outcome" = "capped-$which" ]; then
     return 0
   fi
-  last=$(last_status_line "$state/$id.status" 2>/dev/null || true)
-  verb=$(status_line_verb "$last" 2>/dev/null || true)
-  case "$verb" in
-    done|failed) return 0 ;;
-  esac
-  if [ -n "$(status_declared_wait_line "$state/$id.status" 2>/dev/null || true)" ]; then
-    return 0
+  [ ! -e "$state/$id.backlog-close" ] && [ ! -L "$state/$id.backlog-close" ] || return 0
+  marker="$state/$id.control-exit"
+  if [ -f "$marker" ] && [ ! -L "$marker" ]; then
+    marker_gen=$(sed -n 's/^gen=//p' "$marker" | head -1)
+    [ "$marker_gen" != "$gen" ] || return 0
   fi
   backend=$(fm_meta_get "$meta" backend 2>/dev/null || true)
   [ -n "$backend" ] || backend=tmux
@@ -406,11 +423,33 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
   else
     [ "$agent" = dead ] || return 0
   fi
+  last=$(last_status_line "$state/$id.status" 2>/dev/null || true)
+  [ "$(status_line_verb "$last" 2>/dev/null || true)" != "done" ] || return 0
+  [ -z "$(status_declared_wait_line "$state/$id.status" 2>/dev/null || true)" ] || return 0
+  # The task's phase (bin/fm-crew-state.sh owns the table) decides whether a
+  # worker is still owed its session: one whose endpoint is gone mid-work or
+  # after asking firstmate, or (the quota lane) one still at work, including
+  # one still at work while its accepted PR waits to land. A declared failure,
+  # done, a declared wait, a hold or a closed row leaves it alone, so landing
+  # after a done (verdict-accept) never relaunches. Off the quota lane the
+  # agent must be dead, and a dead agent reads landing only after it reported
+  # done.
+  phase=$(fm_session_end_read env FM_HOME="${FM_HOME:-${state%/*}}" FM_STATE_OVERRIDE="$state" \
+    "$_FM_SESSION_END_DIR/fm-crew-state.sh" "$id" --phase 2>/dev/null) || return 0
+  case "$phase" in
+    'phase: waiting-firstmate · reason: endpoint-gone · '*) ;;
+    'phase: waiting-firstmate · reason: endpoint-gone-asking · '*) ;;
+    'phase: waiting-firstmate · reason: asking · '*) ;;
+    'phase: running · reason: record · '*|'phase: fixing · '*) ;;
+    'phase: landing · reason: verdict-accept-working · '*) [ "$quota_event" = 1 ] || return 0 ;;
+    *) return 0 ;;
+  esac
   if [ -n "${FM_HOME:-}" ] && [ -x "$_FM_SESSION_END_DIR/fm-captain-hold.sh" ]; then
     hold_rc=0
-    FM_HOME="$FM_HOME" "$_FM_SESSION_END_DIR/fm-captain-hold.sh" open "$id" >/dev/null 2>&1 || hold_rc=$?
+    fm_session_end_read env FM_HOME="$FM_HOME" "$_FM_SESSION_END_DIR/fm-captain-hold.sh" open "$id" >/dev/null 2>&1 || hold_rc=$?
     [ "$hold_rc" -eq 1 ] || return 0
   fi
+  [ "$(fm_session_end_identity "$state" "$id")" = "$identity" ] || return 0
   lock="$state/.control-$id.lock"
   if [ -e "$lock" ] || [ -L "$lock" ]; then
     if ! fm_lock_try_acquire "$lock"; then
@@ -506,18 +545,32 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
 # supervisor-visible line, or empty. Returns non-zero only when a required
 # write failed.
 fm_session_end_relaunch_scan() {  # <state-dir> [<watcher-grace-secs>]
-  local state=$1 meta id reason first=
+  local state=$1 meta id reason first='' cursor="$1/.session-end-cursor" last='' start=0 i front=1
+  local -a metas
   FM_SESSION_END_WAKE=
   [ -d "$state" ] || return 0
   fm_session_end_bounds "${2:-}" || return 0
+  FM_SESSION_END_READ_DEADLINE=$((SECONDS + FM_SESSION_END_TIMEOUT))
   [ -n "${FM_WAKE_QUEUE:-}" ] || FM_WAKE_QUEUE="$state/.wake-queue"
-  for meta in "$state"/*.meta; do
+  if [ -f "$cursor" ] && [ ! -L "$cursor" ]; then
+    { IFS= read -r last < "$cursor"; } 2>/dev/null || last=
+  fi
+  metas=("$state"/*.meta)
+  for i in "${!metas[@]}"; do
+    [ "${metas[i]}" != "$state/$last.meta" ] || start=$((i + 1))
+  done
+  for meta in "${metas[@]:start}" "${metas[@]:0:start}"; do
     [ -e "$meta" ] || continue
     id=${meta##*/}
     id=${id%.meta}
     if ! fm_session_end_relaunch_consider "$state" "$id"; then
       return 1
     fi
+    if [ "$front" = 1 ] || [ "$FM_SESSION_END_ACTION" != skip ] \
+      || [ "$SECONDS" -lt "$FM_SESSION_END_READ_DEADLINE" ]; then
+      printf '%s\n' "$id" > "$cursor.$$" && mv -f "$cursor.$$" "$cursor" || return 1
+    fi
+    front=0
     reason=$FM_SESSION_END_REASON
     if [ -n "$reason" ] && [ -z "$first" ]; then
       first=$reason
