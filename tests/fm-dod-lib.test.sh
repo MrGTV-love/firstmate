@@ -114,7 +114,7 @@ EOF
   assert_not_contains "$plan" 'Firstmate-only build constraints' 'plan included mixed Firstmate specification'
   assert_contains "$plan" 'The refresh is accepted only with the exact recorded result.' 'plan dropped the grading section'
   assert_contains "$plan" 'Every factual claim in a PR body must be backed by a record' 'plan lost the shared claim check'
-  assert_contains "$plan" 'Grade every DoD mandatory item by its id as pass, fail, or unresolved, with the evidence' 'plan lost per-item grading'
+  assert_contains "$plan" 'Grade every DoD item by its id as Passed, Failed, Unverified, or Blocked' 'plan lost per-item grading'
   assert_contains "$plan" 'A failed DoD mandatory item: block.' 'plan lost the failed-item outcome'
   assert_contains "$plan" 'A real defect that breaks the stated intent, even when no DoD item names it: block.' 'plan lost the intent-defect outcome'
   assert_contains "$plan" 'An improvement outside the DoD: a follow-up note, never a block.' 'plan lost the follow-up outcome'

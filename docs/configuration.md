@@ -3104,13 +3104,23 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 
 **The review runner setting**
 
-- `FM_REVIEW_RUNNER`, else the first non-comment line of `config/review-runner`, names an absolute path to the review lane's runner.
-- The runner is called as `<runner> <review-dir> <pr-url> <head> pr.diff <project-path> <model>`; `<review-dir>` holds `contract.md`, `pr.diff` and `ci-evidence.md`, and the runner writes `review.md` there.
+- `FM_REVIEW_RUNNER`, else the first non-comment line of `config/review-runner`, else the tracked [`bin/fm-review-runner.py`](../bin/fm-review-runner.py), names the review lane's runner; a path given in either setting must be absolute.
+  A home with no setting therefore gets independent reads by default.
+- `off` as that line turns automatic reads off: each head records `review runner unavailable: config/review-runner is off` and no read is requested.
+  `FM_REVIEW_RUNNER` still wins over `off`.
+- A relative or not executable path, or a `config/review-runner` that cannot be read, makes no request and records one `review runner unavailable: <why>` event and one check wake per head; it never falls through to the tracked runner.
+- The runner is called as `<runner> <review-dir> <pr-url> <head> pr.diff <project-path> <model>`; `<review-dir>` holds `contract.md`, `pr.diff`, `ci-evidence.md` and `dod-items.txt` (one `<mandatory|supporting> <id>` line per Definition Of Done item), and the runner writes `review.md` there.
 - When a new head follows a recorded `FAIL` on an earlier head of the same PR without an intervening `PASS` or captain merge word, `contract.md` opens with a closure-check header and the prior `FAIL` report, and `closure-diff.patch` in `<review-dir>` carries the incremental diff from that failed head when it is locally reachable.
 - `pr.diff` comes from `bin/fm-review-diff.sh` and is used only when the PR head it fetched is the head being read; otherwise the pack is not built.
-- The model that served the read is taken only from one runner stdout line exactly `served-model: <model id>`, never from prose notices or logs. With none, the read is not recorded, the head is held as `served model unknown` with the report path and the requested model, Main is woken, and no further read is requested for that head. Main's runner prints the line only when one model served every reply and no fallback was recorded, and prints nothing otherwise, so a read it cannot vouch for holds for Main.
-- No path is hardcoded in a tracked script, and the runner's own internals are out of scope.
-- Unset, relative or not executable makes no request and records one `review runner unavailable: <why>` event and one check wake per head.
+- The model that served the read is taken only from one runner stdout line exactly `served-model: <model id>`, never from prose notices or logs. With none, the read is not recorded, the head is held as `served model unknown` with the report path and the requested model, Main is woken, and no further read is requested for that head. The tracked runner prints the line only when one model served every reply its session record holds, and prints nothing otherwise, so a read it cannot vouch for holds for Main.
+
+**The tracked runner**
+
+- `bin/fm-review-runner.py` reads with `claude` or `omp`, the harness the model's entry in the reader rule names; any other harness, or a checkout missing the tracked `skills/assess-done-and-grade`, exits before launch, and the lane asks its next model.
+- The reader runs in a fresh scratch directory outside the home directory with the review pack, `docs/review-rubric.md`, the report format and the tracked `assess-done-and-grade` skill staged in it, and must assess with that skill.
+- The runner keeps a report only when the harness's own session record shows the skill loaded from that staged copy; otherwise it exits 3, the lane burns the model, and nothing is recorded, a FAIL included.
+- `FM_REVIEW_RUNNER_TIMEOUT` (seconds, default 3600) bounds one read; a read past it is killed.
+- The runner's header owns its launch flags, environment, skill receipt and served-model rule.
 
 **What is read, and by whom**
 
@@ -3122,6 +3132,7 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 - A read is requested only when the forge reports the PR open, not a draft, mergeable and CLEAN or HAS_HOOKS, and judges each check on its own: a status context must be SUCCESS, a check run must conclude SUCCESS, NEUTRAL or SKIPPED unless a later green run of the same name replaced it, and every check the base branch requires through classic protection or an active ruleset must have reported. An unreadable required set waits. This is a prefilter for spending a read; `bin/fm-pr-merge.sh` re-reads every condition live.
 - The contract text is the task's `data/<task>/brief.md`, the file under `data/` that its `## Definition Of Done (task)` section names on an unfenced `DoD file: <absolute path>` line, `data/dod/<task>.md`, and every steering message in `state/<task>.inbox/`; a ruling given only in chat is not in it. The section and its pointer are read by `bin/fm-dod-lib.sh`, the one owner of that reading, so a pointer inside a code fence names nothing and a pointer outside `data/` is never read.
 - The contract must be complete before any reader is dispatched: a non-empty brief, at least one non-empty Definition Of Done (the brief's own section as `bin/fm-brief.sh` scaffolds it, the file its `DoD file:` line names in place of that section, or `data/dod/<task>.md`) and that named file under `data/`. A missing source, an existing Definition Of Done source that cannot be read, or a Definition Of Done source that is the same file as `brief.md` (by path or hard link) holds the head as `review pack not built: contract source missing: <names>` with one check wake, writes no request and starts no reader; the head is read on a later pass once the source exists.
+- That Definition Of Done must also name at least one item id as `bin/fm-dod-lib.sh` reads them; with none the head is held as `review pack not built: contract has no DoD item ids` the same way, no model is burned, and the merge is Main's.
 - For a first review (`prior_fail` absent), `bin/fm-pr-auto-review.py` runs `bin/fm-guard-readiness.py check --auto --json` (using `guard_design_scope` metadata, `readiness.json`, and Strict `docs/guards/registry.json` diffs) before building the review pack and re-verifies `inputs_sha256` and live readiness digests before launching the reader, holding unready Strict-tier non-P12 guard PRs without leaking readiness files into `contract.md` or delaying `exempt-p12` work.
 - `bin/fm-review-record.py verify` enforces the same `bin/fm-guard-readiness.py check --auto --json` contract on the `independent-review` basis so manual reviews cannot bypass Strict pre-review readiness; it checks readiness at the live head and the current merge-base even when a PASS carries from an earlier head, so a carry-over still needs a `readiness.json` refreshed for the live head; cross-home landing records supply `readiness_dir=<dir>` (with `readiness.json`), explicit `guard_design_scope=standard|exempt-p12`, or a `captain-word`.
 
@@ -3129,7 +3140,9 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 
 - The raw first line is exactly `VERDICT: <PASS|FAIL|INCOMPLETE> head=<head>` for the requested head, the rule `fm-review-record.py review` applies, and the last line repeats the verdict word.
 - Each fact stands on its own line that names it, followed by `yes` or `no`: `loosens a deny or allow list`, `widens what a guard permits`, `touches customer data, billing or spend`.
-- A PASS missing a fact, naming another head, from a reader whose family covers no author group, or one that cannot be recorded is not recorded and burns that reader for the head.
+- A PASS also grades every Definition Of Done item id once, on a line `DoD <id>: <grade>`, with one of the `assess-done-and-grade` grades: Passed, Failed, Unverified, Blocked, or Planned for a part only a later stage such as the merge can show.
+  Every mandatory id must read Passed or Planned; the check reads the report's form, not its substance.
+- A PASS missing a fact or a DoD grade, grading a mandatory item otherwise, naming another head, from a reader whose family covers no author group, or one that cannot be recorded is not recorded and burns that reader for the head.
 - A FAIL from any reader is recorded as FAIL against every group it read; a FAIL that cannot be recorded still ends the head at `fail`. An INCOMPLETE is held and never recorded as PASS, and each tells Main through a check wake with the report path.
 - The runner asks the reader for one line exactly `Protected class: yes - <why>` or `Protected class: no - <why>`. `yes`, a missing line or a malformed one holds the merge and wakes Main; only `no` lets a covering PASS merge. `protected=<class>[,<class>]` in the task meta also holds it with that class named.
 - The decision counts every review recorded for the exact head (for a carried PASS, the head it was carried from), whoever recorded it and in whatever order: a yes, a missing or malformed answer, a report that is gone or changed since it was recorded, and a history that cannot be read each hold, and a later `no` never clears an earlier answer.
