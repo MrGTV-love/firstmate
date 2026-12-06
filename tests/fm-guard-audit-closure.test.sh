@@ -4,8 +4,8 @@
 # The audit's own standard is that a ritual someone remembers is the same class
 # of guard it is trying to remove, so every closure claim here is a command with
 # a pass or fail. This suite is the machine that keeps the audit closed: if a
-# retired guard comes back, a remedy loses its command, the registry drifts from
-# the population, or a refusal loses its repair line, this test fails.
+# retired guard comes back, a remedy loses its command, or a refusal loses its
+# repair line, this test fails.
 #
 # Each case names its audit gap. The ledger at
 # data/guard-audit-closure-2026-10-22.md maps every gap id to the case below.
@@ -18,10 +18,8 @@ REFCHECK="$ROOT/bin/fm-guard-refcheck.sh"
 REGISTRY="$ROOT/docs/guards/registry.json"
 
 # --- G-10: the registry carries the population and its arithmetic -----------
-out=$("$LINT" --mode enforce --counts 2>&1) || fail "registry lint is not clean in enforce mode: $out"
-printf '%s\n' "$out" | grep -q '^VIOLATION' && fail "enforce mode reported a violation: $out"
-pass "G-10 enforce-mode lint validates the audit arithmetic as registered families grow"
-
+# CI's "Enforce the test-size and guard checks" step runs the
+# enforce-mode lint on the live tree, so this suite does not repeat it.
 [ -f "$ROOT/docs/guard-spec.md" ] || fail "the guard spec is missing"
 jq -e '.excluded | length == 1' "$REGISTRY" >/dev/null || fail "the prose exclusion is not recorded"
 pass "G-10b the spec and the registry are checked in and agree"
