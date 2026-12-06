@@ -95,13 +95,6 @@ env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" \
 exit "$rc"
 SH
   chmod +x "$fb/fake-ssh"
-  cat > "$fb/wrap" <<'SH'
-#!/usr/bin/env bash
-d=${0%/*}; n=${0##*/}; PATH=${PATH//"$d:"/}; p=; s=; c=
-for a in "$@"; do [ "$a" != bash ] || [ -n "$s" ] || s=$p; case "$a" in */collect.sh) c=1 ;; esac; p=$a; done; [ -z "$c" ] || printf '%s\n' "$s" >> "${FM_TEST_COLLECTOR_TIMEOUT_LOG:-/dev/null}"
-exec "$n" "$@"
-SH
-  chmod +x "$fb/wrap"; for n in timeout gtimeout perl; do ln -s wrap "$fb/$n"; done
   printf '%s\n' "$fb"
 }
 
@@ -898,7 +891,7 @@ META
 }
 
 test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later() {
-  local home rhome fakebin snap warm started elapsed watcher i requests beat_before beat_after processing beacon_advanced=0
+  local watchbin home rhome fakebin snap warm started elapsed watcher i requests beat_before beat_after processing beacon_advanced=0
   fakebin=$(make_remote_ssh_stub "$TMP_ROOT/remote-offpath")
   rhome=$(make_remote_secondmate_home remote-offpath-mate)
   rhome=$(cd "$rhome" && pwd -P)
@@ -921,10 +914,17 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
     || fail "the warm remote ledger did not carry its inventory mismatch"
   touch "$home/state/home-summary.json"
 
-  started=$(date +%s)
+  watchbin="$TMP_ROOT/watchbin"; mkdir -p "$watchbin"
+  cat > "$watchbin/wrap" <<'SH'
+#!/usr/bin/env bash
+d=${0%/*}; n=${0##*/}; PATH=${PATH//"$d:"/}; p=; s=; c=
+for a in "$@"; do [ "$a" != bash ] || [ -n "$s" ] || s=$p; case "$a" in */collect.sh) c=1 ;; esac; p=$a; done
+"$n" "$@"; rc=$?; [ -z "$c" ] || printf 'timeout=%s rc=%s\n' "$s" "$rc" >> "$FM_TEST_COLLECTOR_TIMEOUT_LOG"; exit "$rc"
+SH
+  chmod +x "$watchbin/wrap"; for n in timeout gtimeout perl; do [ -z "$(command -v "$n" 2>/dev/null)" ] || ln -s wrap "$watchbin/$n"; done; started=$(date +%s)
   snap=$(FM_TEST_RECONCILE_REMOTE_DELAY=60 FM_TEST_RECONCILE_REMOTE_DONE="$home/remote-delay.done" FM_TEST_COLLECTOR_TIMEOUT_LOG="$home/collector-timeout.log" \
     FM_SSH_BIN="$fakebin/fake-ssh" FM_REMOTE_CODE_ROOT="$ROOT" \
-    PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
+    PATH="$watchbin:$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     FM_STATE_OVERRIDE="$home/state" FM_SNAPSHOT_BUDGET=1 FM_SNAPSHOT_NOW_EPOCH=2000 \
     FM_BEARINGS_NOW=2026-09-01T22:00:00Z "$ROOT/bin/fm-bearings-snapshot.sh" --json) \
     || fail "Bearings failed while the remote queue was delayed"
@@ -934,7 +934,7 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
   elapsed=$(( $(date +%s) - started ))
   [ ! -e "$home/remote-delay.done" ] || fail "Bearings waited until the delayed remote ssh completed (${elapsed}s)"
   [ "$elapsed" -lt 45 ] || fail "Bearings did not enforce FM_SNAPSHOT_BUDGET=1 (outer=${elapsed}s)"
-  [ "$(sort -u "$home/collector-timeout.log" 2>/dev/null)" = 1 ] || fail "the collector watchdog did not run with the 1s FM_SNAPSHOT_BUDGET: $(cat "$home/collector-timeout.log" 2>/dev/null || echo none)"
+  grep -Eq '^timeout=1 rc=(124|137)$' "$home/collector-timeout.log" 2>/dev/null || fail "the collector watchdog did not run with the 1s FM_SNAPSHOT_BUDGET: $(cat "$home/collector-timeout.log" 2>/dev/null || echo none)"
   printf '%s' "$snap" | jq -e '.secondmates | any(.id == "remote-offpath-mate" and .freshness == "cached" and .age_seconds == 100)' >/dev/null \
     || fail "the delayed queue did not leave an age-labeled cached mismatch row"
   requests=$(find "$home/state/reconcile-notify" -maxdepth 1 -type f -name 'request-*.json' | wc -l | tr -d '[:space:]')
