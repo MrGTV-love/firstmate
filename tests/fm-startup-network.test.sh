@@ -211,17 +211,20 @@ EOF
   pass "fm-startup-network: start returns immediately and never holds the caller's stdout open"
 }
 
+# The claimant lives until this case kills it, and the delivery window is the
+# stage's default, so harvest acknowledges the result however late a loaded host
+# schedules it; a short-lived claimant or window let the worker give up first.
 test_harvest_acknowledgement_suppresses_the_wake_and_no_claim_produces_it() {
-  local rec home root log claimant output waited=0 worker_pid
+  local rec home root log claimant output worker_pid
   rec=$(new_world claim-handshake)
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
 
-  sleep 30 &
+  sleep 600 &
   claimant=$!
-  FM_SESSION_START_TIMEOUT=15 FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_OUT='acknowledged result' \
+  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_OUT='acknowledged result' \
     run_stage "$home" "$root" start --locked 0 --harvest-pid "$claimant"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the claimed worker never published"
   worker_pid=$(sed -n 's/^pid=//p' "$home/state/.startup-network.status")
@@ -233,11 +236,7 @@ EOF
     || fail "harvest did not durably acknowledge the result it printed"
   kill "$claimant" 2>/dev/null || true
   wait "$claimant" 2>/dev/null || true
-  while kill -0 "$worker_pid" 2>/dev/null && [ "$waited" -lt 50 ]; do
-    sleep 0.1
-    waited=$((waited + 1))
-  done
-  ! kill -0 "$worker_pid" 2>/dev/null \
+  await_pid_exit "$worker_pid" 600 \
     || fail "the worker did not settle after harvest acknowledged its result"
   [ ! -s "$home/state/.wake-queue" ] \
     || fail "a result harvest acknowledged also queued a wake: $(cat "$home/state/.wake-queue")"
@@ -743,7 +742,10 @@ EOF
 
 # A run that hit the bound is exactly the run worth attributing, so whatever the
 # killed sweeps managed to record must survive rather than being discarded with
-# them.
+# them. The fake sweep records and then exits 124, the status fm_run_timed
+# returns when the bound kills it, so the record always precedes the cut-off; a
+# real 1s bound raced the inactive scan and the sweep's startup on a loaded host.
+# test_the_stage_bound_is_reported_not_swallowed owns the real bound firing.
 test_a_bounded_run_still_publishes_the_timings_it_managed_to_record() {
   local rec home root log report_out
   rec=$(new_world timings-partial)
@@ -752,15 +754,15 @@ $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
 
-  FM_STARTUP_NETWORK_TIMEOUT=1 FM_SESSION_START_TIMEOUT=2 \
-    FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=20 FM_FAKE_BOOTSTRAP_LAG="$TEST_LAG" \
+  FM_STARTUP_NETWORK_TIMEOUT=60 FM_SESSION_START_TIMEOUT=2 \
+    FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_RC=124 FM_FAKE_BOOTSTRAP_LAG="$TEST_LAG" \
     FM_FAKE_TIMING_PHASE=secondmate-liveness FM_FAKE_TIMING_DETAIL='mate-a@host-one' \
     run_stage "$home" "$root" run --locked 1
 
   [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = timeout ] \
     || fail "the bounded run did not record itself as timed out"
   report_out=$(run_stage "$home" "$root" report)
-  assert_contains "$report_out" "hit the 1s bound" "the bound stopped being reported"
+  assert_contains "$report_out" "hit the 60s bound" "the bound stopped being reported"
   assert_contains "$report_out" "secondmate-liveness mate-a@host-one" \
     "a timed-out run discarded the partial timings its sweeps had already recorded"
   pass "fm-startup-network: a timed-out run still publishes the partial timings it recorded"
