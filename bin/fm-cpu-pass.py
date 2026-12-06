@@ -107,8 +107,11 @@ Pipeline starts:
     shown complete is charged one more R (history_units). A history is complete only when the pool's
     gate-activation.json (activated_at and gate_sha256, written once by
     `activate`) is dated before the run's creation, every invocation row of the
-    run names a gated agent, and its rows and attempt records bind one to one by
-    session key. A run created before activation (every run while no record
+    run names an agent, and the rows of gated agents (GATED_AGENTS) and the
+    run's attempt records bind as multisets of nonempty session keys: each gated
+    row its own record, each ended record its own gated row (a resumed session
+    repeats its key on both sides). Rows of other agents are not this gate's
+    launches; their processes count through the run's resident memory. A run created before activation (every run while no record
     exists) is instead charged the larger of its demand and R while it is
     counted, queued or holds an attempt whose agent lives. Until activation
     exists and every such
@@ -237,8 +240,14 @@ Launch gate:
     than ci starts AGENT at once with no hold, as a watched child whose passive
     attempt record is published under the start lock. Every other launch (ci,
     or any step of a run that is not counted) queues as a pipeline-start waiter
-    in class other and asks the same rule for one more active run, its own run
-    counted as a waiter. On a grant, still under the start lock, it publishes
+    in class other. A counted run's ci launch adds no run, so it is judged on its
+    own increment (own_increment): admitted when the reading taken at the grant
+    shows available memory of at least R + S plus what every admitted launch not
+    yet grown and every pending start can still add, and the pause-only backstop
+    gives no reason; it decides whenever it holds the start lock, never behind a
+    queued start. The population bound stays with pipeline-start. With no
+    measured R and S it meets the count fallback. Any other launch asks the
+    same rule for one more active run, its own run counted as a waiter. On a grant, still under the start lock, it publishes
     the attempt's record (attempt-*.json in the pool, rewritten whole through a
     temporary file), starts AGENT at once as its child in its own process group,
     then releases the lock; it never waits for AGENT to appear in memory. An
@@ -252,20 +261,14 @@ Launch gate:
     processes count once, through available memory. A refusal also comes from
     an attempt that cannot be recorded (process facts unreadable) and a first hold whose wake cannot be written
     (hold line not recorded).
-  - Hold bound: the daemon's per-invocation budget (agent_timeout in
-    ~/.no-mistakes/config.yaml, else the daemon's 30-minute default) minus the
-    nearest-rank 99th percentile of completed (exit_status ok) agent_invocations
-    durations of step ci; no hold when that is not positive or either input is
-    unreadable. Only completed invocations count (Main 3210): the daemon also
-    records refused and held launches and timed-out runs as step ci, and
-    counting them would let holds shrink their own bound and pull it to zero
-    (on this host 2026-11-03: ok rows p99 152.45 min, bound about 87.5 min of
-    240; all rows 156.83 min, about 83.2 min). At the bound, or on any refusal, it does not start AGENT,
-    prints one "launch-gate refused: <cause>: run <id>; <detail>; next action:
-    <action>" line and exits 75; every number in it carries a unit suffix and
-    it uses none of the daemon's retry or fallback phrases. A fit reached only
-    after a wait past the bound is refused too; a fit at the very first decision
-    is admitted, so a bound of 0 holds not at all. A hold (the first time the
+  - Hold bound: HOLD_BOUND_SECS (30 minutes) from the gate's start, owned by
+    the gate and never read from the daemon's agent_timeout; the constant's
+    comment names the failure it protects against. At the bound, or on any
+    refusal, it does not start AGENT, prints one "launch-gate refused: <cause>:
+    run <id>; <detail>; next action: <action>" line and exits 75; every number
+    in it carries a unit suffix and it uses none of the daemon's retry or
+    fallback phrases. A fit reached only after a wait past the bound is refused
+    too; a fit at the very first decision is admitted. A hold (the first time the
     gate is not admitted, whatever the cause: a decision that does not fit, a
     start ahead of it, or start-lock contention however short), an admission
     after a hold and every refusal each append one check wake
@@ -310,6 +313,7 @@ disk floor defers a start; launch-gate returns 75 when it refuses.
 
 import argparse
 import contextlib
+from collections import Counter
 import errno
 import importlib.util
 import json
@@ -1640,11 +1644,37 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
         return others < effective_limit, "counted=%d limit=%d basis=fallback launched=%d pending=%d starts=%d priority=%s%s" % (
             len([run for run in counted if run != self_run]), effective_limit, launched, pending, others, priority, reserve_suffix)
     (reservation, slack, qualifying), (term, readings) = measured
+    if self_run is not None and self_run in counted and steps is not None and (steps.get(self_run) or ("",))[0] == CI_STEP:
+        fit = own_increment(report["available_bytes"], launches, reservation, slack, term, pending, replaced)
+        return fit["admit"], ("basis=increment counted=%d available=%d need=%d reservation=%d active_term=%d slack=%d"
+                              " inflight=%d pending=%d replacing=%d runs_measured=%d readings_measured=%d priority=%s" % (
+                                  len(counted), fit["available"], fit["need"], reservation, term, slack, fit["inflight"],
+                                  pending, len(replaced), qualifying, readings, priority))
     reserve_bytes = (slack if reserve_kind == "slack" else reserve_value) if applies_reserve else 0
     fit = project(report["available_bytes"], report["runs"], counted, steps, launches, reservation, slack, term, self_run,
                   waiting, pending=pending, held_repos=held_repos, history=history, queued_pids=queued_pids,
                   replaced=replaced, before_activation=before_activation, class_reserve=reserve_bytes)
     return fit["admit"], projection_text(fit, reservation, slack, term, qualifying, readings) + " priority=%s" % priority
+
+
+def own_increment(available: int, launches: dict, reservation: int, slack: int, term: int, pending: int,
+                  replaced: frozenset) -> dict:
+    """The increment rule for a counted run's CI launch: admit when available memory covers what this launch and every
+    other admitted launch not yet grown can still add, plus S.
+
+    The run is already counted, so its CI agent adds no run to the population: the population bound stays with
+    pipeline-start, and gating this agent on it would only keep the run (whose CI fix is how it finishes and frees its
+    memory) from ending. What it adds is its own agent, at most R. available is the reading taken anew at the grant,
+    so it already leaves out what every running process holds; what it cannot show yet is memory an admitted launch has
+    not allocated: each held attempt whose agent lives and that this gate reserved (not passive) still adds its
+    projection charge less what it holds (R while unseen, A once seen), and each pending start or replacing start adds R.
+    S is the slack for any one run growing to the largest recorded peak in the meantime. The pause-only backstop
+    (memory pressure, process pile-up, unreadable readings) is applied before this rule and still holds the launch.
+    """
+    inflight = sum((max(a["own"], term) if a["seen"] else max(a["own"], reservation)) - a["own"]
+                   for entry in launches.values() for a in entry["attempts"] if not a.get("passive"))
+    need = reservation + slack + inflight + reservation * (pending + len(replaced))
+    return dict(admit=available >= need, available=available, need=need, inflight=inflight)
 
 
 def decide(running: dict, counted: dict, cores: int, priority: str, fresh: bool = False,
@@ -2183,10 +2213,14 @@ def history_units(directory: Optional[str], states: Dict[str, dict], runs: set) 
     of those created before the gate's activation, every one when there is no activation record).
 
     A run's history is proven complete only when the gate's activation record predates the
-    run's creation, every invocation row of the run names a gated agent, each row binds one
-    to one to its own record by its own nonempty session key, and every ended record of the
-    run is bound to a row the same way (a held record needs no row yet: its row is not
-    written until its invocation returns). Otherwise its history charges
+    run's creation, every invocation row of the run names an agent, every row of a gated agent
+    carries a nonempty session key, and its rows and the run's records bind as multisets of
+    session keys: each gated row has its own record (held or ended) and each ended record its
+    own gated row (a held record needs no row yet: its row is not written until its invocation
+    returns). A resumed session writes one row and one record per invocation under one key, so
+    a key may repeat on both sides. A row of an agent outside GATED_AGENTS is not this gate's
+    launch: it never has a record, its processes count through the run's resident memory in
+    the reading, and it neither proves nor breaks the gated history. Otherwise its history charges
     one R beside its held attempts whose agent lives, each counted alone: invocation rows are written after an
     invocation returns, so a row marks a returned launch whose unrecorded remainder may
     linger, and R is the measured peak of a whole run. One charge per history, never one per
@@ -2209,18 +2243,18 @@ def history_units(directory: Optional[str], states: Dict[str, dict], runs: set) 
         return {run: 1 for run in runs}, frozenset()
     units, before = {}, set()
     for run in runs:
-        keys = [key for owner, key, _ in rows if owner == run]
         agents = [agent for owner, _, agent in rows if owner == run]
-        records = [state for state in states.values() if state["record"] is not None and state["record"]["run"] == run]
-        record_keys = [state["record"]["session_key"] for state in records]
-
-        def one_to_one(key):
-            return isinstance(key, str) and bool(key) and keys.count(key) == 1 and record_keys.count(key) == 1
+        gated = Counter(key for owner, key, agent in rows if owner == run and agent in GATED_AGENTS)
+        records = [state["record"] for state in states.values() if state["record"] is not None and state["record"]["run"] == run]
+        recorded = Counter(record["session_key"] for record in records)
+        ended = Counter(state["record"]["session_key"] for state in states.values() if state["record"] is not None
+                        and state["record"]["run"] == run and state["state"] == "ended")
         if run not in created:
             note_unknown("run %s has no run row: its history cannot be built" % run)  # Main 1876 H: the decision waits
         complete = (not doubt and activated is not None and type(created.get(run)) is int and activated < created[run]
-                    and all(agent in GATED_AGENTS for agent in agents) and all(one_to_one(key) for key in keys)
-                    and all(one_to_one(state["record"]["session_key"]) for state in records if state["state"] == "ended"))
+                    and all(isinstance(agent, str) and agent for agent in agents)
+                    and all(isinstance(key, str) and key for key in gated)
+                    and not gated - recorded and not ended - gated)
         units[run] = 0 if complete else 1
         if not complete and (activated is None or type(created.get(run)) is int and created[run] <= activated):
             before.add(run)
@@ -2679,11 +2713,12 @@ def wait_for_admission(directory: str, priority: str, self_run: Optional[str] = 
                        bound: Optional[float] = None, on_wait=None, context: str = ""):
     """Queue one locked waiter entry in class order until admitted; return (start lock fd, before, reason, waited).
 
+    A counted run's launch (self_run counted: its CI launch) decides whenever it holds the start lock, never behind a
+    queued start, since it adds no run to the population (own_increment).
     The start lock is held on return. A bound in seconds raises HoldBound with the
     last reason once that long passed without a grant, and also refuses a grant
     reached only after waiting past it (a fit at the very first decision, before
-    any wait, is still admitted, so a bound of 0 holds not at all); None waits
-    without limit. on_wait(reason, waited seconds) is called once, the first
+    any wait, is still admitted); None waits without limit. on_wait(reason, waited seconds) is called once, the first
     time this waiter is not admitted, whatever the cause: a decision that does
     not fit, a higher-priority or earlier start ahead of it, or start-lock
     contention however short.
@@ -2711,13 +2746,12 @@ def wait_for_admission(directory: str, priority: str, self_run: Optional[str] = 
         admission_fd = open_lock(os.path.join(directory, "pipeline-start.lock"))
         next_notice = started + FIRST_NOTICE_SECS
         delay = POLL_MIN_SECS
-        waited = decided = False
+        waited = False
         while True:
             if interrupted:
                 raise KeyboardInterrupt
             reason = "another start is registering"
             if try_lock(admission_fd):
-                decided = True
                 first, waiting = None, frozenset()
                 try:
                     before, cores = pipeline_observation()
@@ -2735,7 +2769,9 @@ def wait_for_admission(directory: str, priority: str, self_run: Optional[str] = 
                             exc, len(counted), priority)
                 if first is None:
                     pass
-                elif first == waiter_path:
+                elif first == waiter_path or self_run in counted:
+                    # A counted run's launch here is its CI launch (its other steps pass through): it adds no run, so
+                    # it is judged on its own increment and never waits behind a fresh start (admission, own_increment).
                     admit, reason = decide(before, counted, cores, priority, directory=directory, self_run=self_run,
                                            waiting=waiting)
                     if admit:
@@ -2753,14 +2789,11 @@ def wait_for_admission(directory: str, priority: str, self_run: Optional[str] = 
                 else:
                     reason = "counted=%d priority=%s behind a higher-priority or earlier start" % (len(counted), priority)
                 fcntl.flock(admission_fd, fcntl.LOCK_UN)
-            if bound == 0 and decided:
-                raise HoldBound(reason)  # a zero hold is one decision: no hold begins, so no hold line is written
             if on_wait is not None:
                 on_wait(reason, time.monotonic() - started)
                 on_wait = None
             now = time.monotonic()
-            # A zero bound is one decision: start-lock contention alone, before any decision, is not one.
-            if bound is not None and now - started >= bound and (bound > 0 or decided):
+            if bound is not None and now - started >= bound:
                 raise HoldBound(reason)
             if now >= next_notice:
                 log(2, "%s waiting: %s%s" % ("launch-gate" if self_run else "pipeline-start", reason, " " + context if context else ""))
@@ -3230,13 +3263,14 @@ def cmd_pipeline_start(args: argparse.Namespace) -> int:
         release_pending()
 
 
-NO_MISTAKES_CONFIG = "~/.no-mistakes/config.yaml"
-# Not a limit of this gate: the daemon's own default budget when config.yaml sets no
-# agent_timeout, read from config.DefaultAgentTimeout in the no-mistakes fork
-# (internal/config/config.go:47; internal/pipeline/agent_run.go:23-27, fork commit 935aedf).
-# measured: value=30m date=2026-11-03 host=Mac-Studio.local margin=1
-DEFAULT_AGENT_TIMEOUT_SECS = 30 * 60
-CI_FIX_QUANTILE = 0.99  # the contract's bound: budget minus the p99 of recorded CI-fix invocations
+# The gate's own hold bound: the longest a launch waits for capacity before it refuses (docs/cpu-pass-pool.md, launch
+# gate step 5). Fixed here, never read from the daemon's agent_timeout: a bound derived from that setting grew to weeks
+# when the setting was raised, so a held CI fix never refused, its run never reached the park path and the counted
+# population that held it never shrank. 30 minutes is the daemon's built-in per-invocation budget (config
+# DefaultAgentTimeout in the no-mistakes fork, measured 2026-11-03), so no hold outlasts what an unconfigured daemon gives
+# a whole invocation; a refusal at the bound spends one auto_fix.ci attempt and the daemon parks the CI findings after
+# the last one.
+HOLD_BOUND_SECS = 30 * 60
 
 
 class LaunchRefused(Exception):
@@ -3245,122 +3279,6 @@ class LaunchRefused(Exception):
     def __init__(self, cause: str, detail: str, action: str):
         super().__init__(cause)
         self.cause, self.detail, self.action = cause, detail, action
-
-
-def go_duration_secs(text: str) -> float:
-    """Seconds in a Go duration such as 240m, 1h30m or 90s; ValueError otherwise."""
-    import re
-    units = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
-    parts = re.findall(r"(\d+(?:\.\d+)?)(ms|h|m|s)", text)
-    if not parts or "".join(number + unit for number, unit in parts) != text:
-        raise ValueError("not a duration: %r" % text)
-    return sum(float(number) * units[unit] for number, unit in parts)
-
-
-def agent_budget_secs() -> Optional[float]:
-    """The daemon's per-invocation agent budget from config.yaml, its default when unset, None when unreadable."""
-    import re
-    try:
-        text = Path(NO_MISTAKES_CONFIG).expanduser().read_text()
-        match = re.search(r'^agent_timeout:[ \t]*["\']?([^"\'\s#]+)', text, re.MULTILINE)
-        return go_duration_secs(match.group(1)) if match else float(DEFAULT_AGENT_TIMEOUT_SECS)
-    except (OSError, ValueError):
-        return None
-
-
-HOLDS_RECORD = "launch-holds.jsonl"
-
-
-def held_launches(directory: str) -> List[dict]:
-    """Every held launch the gate recorded in this pool (run, step, gate start epoch, attempt); OSError when unreadable."""
-    path = os.path.join(directory, HOLDS_RECORD)
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            lines = handle.read().splitlines()
-    except FileNotFoundError:
-        return []
-    found = []
-    for line in lines:
-        try:
-            entry = json.loads(line)
-            found.append(dict(run=str(entry["run"]), step=str(entry["step"]), gate_started=float(entry["gate_started"])))
-        except (ValueError, KeyError, TypeError):
-            raise OSError("unreadable hold record line in %s" % path)
-    return found
-
-
-def record_hold(directory: str, run: str, step: str, gate_started: float, attempt: str) -> None:
-    """Append one held launch, so a later bound can leave the invocation it spent out of its percentile."""
-    line = json.dumps(dict(run=run, step=step, gate_started=gate_started, attempt=attempt)) + "\n"
-    fd = os.open(os.path.join(directory, HOLDS_RECORD), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o600)
-    try:
-        os.write(fd, line.encode())
-    finally:
-        os.close(fd)
-
-
-def step_p99(step: str, holds: List[dict]) -> Tuple[Optional[float], int, int, int]:
-    """(nearest-rank 99th percentile seconds or None, rows counted, rows left out as held, ambiguous holds).
-
-    The rows are this step's completed invocations (exit_status ok, duration_ms > 0):
-    a refused, timed-out or cancelled launch is recorded too, and counting it would
-    let refusals shrink the next bound. A held launch spent its own invocation's
-    clock waiting, so its row is left out. A hold's candidates are the rows of its
-    run and step that began no later than the gate and ended no earlier: one
-    candidate is that hold's row; with several the association is ambiguous, and
-    each ambiguous hold leaves out its smallest candidate not already left out, which
-    gives the largest feasible percentile (removing a smaller row never lowers an
-    order statistic); a hold with no candidate (its row not written yet) leaves
-    nothing out. Rows recorded before the gate existed match no hold.
-    """
-    rows = read_host_db(
-        "SELECT rowid, run_id, started_at, completed_at, duration_ms FROM agent_invocations"
-        " WHERE step_name = ? AND exit_status = 'ok' AND duration_ms > 0", (step,))
-    excluded: set = set()
-    ambiguous = 0
-    choices = []
-    for hold in holds:
-        if hold["step"] != step:
-            continue
-        candidates = sorted((row[4], row[0]) for row in rows if row[1] == hold["run"]
-                            and type(row[2]) is int and type(row[3]) is int
-                            and row[2] <= math.ceil(hold["gate_started"]) and row[3] >= math.floor(hold["gate_started"]))
-        if len(candidates) > 1:
-            ambiguous += 1
-        if candidates:
-            choices.append(candidates)
-    for candidates in sorted(choices, key=lambda found: (len(found) > 1, found[0])):
-        for _, rowid in candidates:
-            if rowid not in excluded:
-                excluded.add(rowid)
-                break
-    values = [row[4] for row in rows if row[0] not in excluded]
-    p99 = rank_quantile(values, CI_FIX_QUANTILE) / 1000.0 if values else None
-    return p99, len(values), len(excluded), ambiguous
-
-
-def hold_bound(directory: str, step: str, round_started) -> Tuple[float, str]:
-    """How long a launch may wait for capacity inside what remains of its agent's budget, and its inputs.
-
-    The daemon's invocation deadline starts before the launcher runs and no earlier
-    than the current round's start (step_results.round_started_at), so the remaining
-    budget is the budget less the time since that start; the hold leaves the
-    step's 99th percentile of unheld completed invocations for the agent. Any
-    unreadable input, or a difference that is not positive, holds not at all.
-    """
-    budget = agent_budget_secs()
-    elapsed = None if type(round_started) is not int else max(0.0, time.time() - round_started)
-    try:
-        p99, counted, held, ambiguous = step_p99(step, held_launches(directory))
-    except (OSError, sqlite3.Error, ValueError):
-        p99, counted, held, ambiguous = None, 0, 0, 0
-    label = "ci_fix_p99" if step == CI_STEP else "%s_p99" % step
-    show = lambda value: "unreadable" if value is None else "%ds" % value  # noqa: E731
-    text = "budget=%s round_elapsed=%s %s=%s n=%d held=%d ambiguous=%d" % (
-        show(budget), show(elapsed), label, show(p99), counted, held, ambiguous)
-    if budget is None or elapsed is None or p99 is None or budget - elapsed - p99 <= 0:
-        return 0.0, "hold_bound=0s " + text
-    return budget - elapsed - p99, "hold_bound=%ds %s" % (budget - elapsed - p99, text)
 
 
 # The step names the daemon can write (no-mistakes fork internal/types/types.go: AllSteps, line 131-132;
@@ -3698,13 +3616,11 @@ def cmd_launch_gate(args: argparse.Namespace) -> int:
             base = dict(run=run, repo=repo, step=step[0], round_started=step[3])
         log(2, "launch-gate run=%s branch=%s step=%s:%s counted=%s agent_pid=%s attempt=%s" % (
             run, branch, step[0], step[1], "yes" if counted else "no", step[2], attempt))
-        bound, bound_text = hold_bound(directory, step[0], step[3])
-        gate_started = time.time()
+        bound, bound_text = HOLD_BOUND_SECS, "hold_bound=%ds" % HOLD_BOUND_SECS
         held = []
 
         def on_wait(reason: str, waited: float) -> None:
             held.append(reason)
-            record_hold(directory, run, step[0], gate_started, attempt)
             if not durable_line("run %s (%s) held for capacity before its %s agent starts, waited %.2fs so far: %s; %s" % (
                     run, branch, step[0], waited, reason, bound_text), "launch-gate-" + run):
                 # A hold that cannot write its line does not wait silently (P9.visible): it refuses visibly.

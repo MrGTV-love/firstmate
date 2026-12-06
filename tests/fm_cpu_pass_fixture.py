@@ -717,8 +717,7 @@ while not (folder / (run + '.escapee-release')).exists(): time.sleep(0.05)
 
 def prove(folder, db, run, key=None):
     """Record that every earlier launch of RUN is shown ended (Main 1656, Main 1712): one daemon invocation row with
-    its own session key and an ended attempt record carrying it. The row's exit status is not 'ok', so no hold bound
-    or percentile counts it."""
+    its own session key and an ended attempt record carrying it."""
     key = key or 'proof-' + run
     change(db, "INSERT INTO agent_invocations (id, run_id, step_name, purpose, started_at, completed_at, duration_ms,"
                " exit_status, session_key) VALUES (?, ?, 'ci', 'ci', 1, 2, 1, 'proof', ?)", ('proof-' + run, run, key))

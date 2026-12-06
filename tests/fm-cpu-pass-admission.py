@@ -1090,12 +1090,12 @@ with sqlite3.connect(folder / 'state.sqlite') as db:
         wait_for(lambda: reserving_held(folder, ['x']) == 0, 'nothing reserved after a death at the handoff')
 
     def late_grant():
-        # F6: a fit reached only after a wait past the hold bound (budget 3 s - p99 0.8 s = 2.2 s) refuses;
-        # a fit after a short wait admits. The first queue sleep is held at a barrier while the lock is busy, and the
-        # wait is the gate's driven clock, so the host's own speed never decides which side of the bound it falls.
+        # F6: a fit reached only after a wait past the gate's 30-minute hold bound refuses; a fit after a short wait
+        # admits. The first queue sleep is held at a barrier while the lock is busy, and the wait is the gate's driven
+        # clock, so the host's own speed never decides which side of the bound it falls.
         import fcntl
-        for label, pause, admitted in (('late', 2.6, False), ('timely', 0.05, True)):
-            folder, db, env = gate_case('fix-f6-' + label, timeout='3s', ci_ms=(800,), round_age=-HANG_BACKSTOP_SECS)
+        for label, pause, admitted in (('late', 30 * 60 + 0.6, False), ('timely', 0.05, True)):
+            folder, db, env = gate_case('fix-f6-' + label)
             (folder / 'pool').mkdir(exist_ok=True)
             lock = os.open(str(folder / 'pool' / 'pipeline-start.lock'), os.O_RDWR | os.O_CREAT, 0o600)
             fcntl.flock(lock, fcntl.LOCK_EX)

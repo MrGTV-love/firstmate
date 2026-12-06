@@ -123,7 +123,9 @@ projected  =   the reservations of the counted runs  +  R per incomplete history
 
 A counted run's resident memory appears in both `projected` and `budget`, so memory a run holds is never treated as free for new starts, and only the part of its reservation it does not hold yet must fit in `available_bytes`.
 The open step is the highest-ordered `step_results` row in `running` or `fixing`, read with the run rows.
-A run's launch history is shown complete only when the pool's activation record, `gate-activation.json` (`activated_at` in epoch seconds and `gate_sha256`, written once by [activation](#activation)), is dated before the run's `created_at`, every `agent_invocations` row of the run names a gated agent, and its rows and the gate's attempt records bind one to one by session key.
+A run's launch history is shown complete only when the pool's activation record, `gate-activation.json` (`activated_at` in epoch seconds and `gate_sha256`, written once by [activation](#activation)), is dated before the run's `created_at`, every `agent_invocations` row of the run names an agent, and the rows of gated agents and the gate's attempt records bind as multisets of nonempty session keys: each gated row has its own record, held or ended, and each ended record its own gated row.
+A resumed session writes one row and one record per invocation under one key, so a key may repeat on both sides.
+A row of an agent the gate does not launch is not a gate launch: it never has a record, its processes count through the run's resident memory in the reading, and it neither proves nor breaks the gated history.
 Every other run created after activation is charged one `R` for its history beside its demand while it is counted, queued or holds an attempt whose agent lives.
 A run created before activation, every run while no activation record exists, is charged `max(demand, R)` instead, until it leaves the census.
 Until an activation record exists and every run created before it has left the census, a start is also admitted when the base rule admits it: `(counted + pending + 1) x R + S` against `available_bytes` plus each counted run's resident memory up to `R`, each pending admitted start counted as a run holding nothing, so the interim is never stricter than the base rule except by the class reserve; after that the projection stands alone.
@@ -172,7 +174,13 @@ The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text
    A directory that is no run's worktree but a registered repository's checkout (`repos.working_path`, the attach wizard) is no run's work, and its agent runs unchanged.
 2. A step it cannot establish (step facts unreadable, no open step, an unrecognized step name) refuses.
    A counted run's launch at any step other than `ci` starts the agent at once, with no hold, because that run is already counted; its attempt record is still published under the start lock.
-3. Every other launch, a `ci` launch or any launch of a run that is not counted, waits in this same class-ordered queue in class `other` and asks this same rule for one more active run, with its own run and every other run whose gate waits in the queue counted as waiters.
+3. Every other launch, a `ci` launch or any launch of a run that is not counted, waits in this same queue in class `other`.
+   A counted run's `ci` launch adds no run to the population, so it is judged on its own increment: it is admitted when the reading taken at the grant shows `available_bytes >= R + S + inflight + R x (pending + replacing)` and the pause-only backstop gives no reason.
+   `inflight` is what each held attempt whose agent lives and that the gate reserved can still add: its charge less what it holds, `R` while unseen and `A` once seen.
+   It decides whenever it holds the start lock, never behind a queued start, and its line starts `basis=increment`.
+   Gating that agent on the population would only keep its run, whose CI fix is how it finishes and frees memory, from ending; the population bound stays with pipeline-start.
+   With no measured `R` and `S` it meets the [count fallback](#fallback).
+   Any launch of a run that is not counted asks this same rule for one more active run, with its own run and every other run whose gate waits in the queue counted as waiters.
 4. On admission it publishes the attempt's record, `attempt-<id>.json` in the pool, under the start lock, then starts the agent at once without waiting for it to appear in memory, then releases the lock.
    An attempt is held while a process of it is proven or possibly alive, and ends only when two successive censuses in one decision show none of them.
    A process that has begun its exit (and is not traced) neither holds an attempt nor could be one's, though its children are still judged through it.
@@ -180,7 +188,9 @@ The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text
    Every later decision counts each held attempt whose agent lives (the root the gate started is still present and not an untraced exiting process) on its own, at `R` while it is invisible and at its resident memory or `A` afterwards.
    A held attempt whose agent has exited is a leftover: its processes are ordinary host processes, counted once at their measured size through available memory, with no reservation for the attempt, however many attempts they could belong to; its run, if the projection still charges it, is charged by the [admission rule](#admission-rule), and the record stays held until they exit.
    The accepted limit: a leftover that keeps growing, such as an agent left running after its dispatcher died, is reserved only at its current size, measured again at every decision.
-5. It holds at most the daemon's per-invocation agent budget minus the 99th percentile of completed CI-fix invocation durations, and refuses at that bound, including a fit that comes only after a wait past it; a fit at the very first decision is admitted, so a bound of 0 holds not at all.
+5. It holds at most 30 minutes from its start (`HOLD_BOUND_SECS`), a bound the gate owns and never reads from the daemon's `agent_timeout`, and refuses at that bound, including a fit that comes only after a wait past it; a fit at the very first decision is admitted.
+   The failure it protects against: a bound derived from `agent_timeout` grew to weeks once that setting was raised, so a held CI fix never refused, its run never reached the park path below, and the counted population that held it never shrank.
+   30 minutes is the daemon's built-in per-invocation budget (measured 2026-11-03), so no hold outlasts what an unconfigured daemon gives a whole invocation; a daemon configured with a shorter `agent_timeout` ends the invocation at its own deadline first.
 
 The gate also refuses when it cannot record the attempt before its agent runs (process facts unreadable) and when a first hold cannot write its wake (hold line not recorded).
 A refusal exits 75 with one line naming the cause and the next action.
@@ -205,7 +215,7 @@ Then read the record with `cat ~/.cache/fm-cpu-pool/gate-activation.json` (or th
 Residual: each run created before activation is charged `max(demand, R)` until it leaves the census, so the admission the corrected reservation allows is reached only after those runs drain; until then a start the base rule admits is also admitted, so admission is never stricter than the base rule except by the class reserve below.
 
 Queued classes are ordered `merge-train`, `machinery`, `vernant-build`, then `other`.
-Within one class, an in-flight launch-gate resumption sorts ahead of a fresh start, then arrival order decides, so a fresh `other` start held by a class reserve never head-of-line blocks a running task's CI fix.
+Within one class, an in-flight launch-gate resumption sorts ahead of a fresh start, then arrival order decides; a counted run's `ci` launch does not wait for its turn at all (launch gate step 3), so no fresh start head-of-line blocks a running task's CI fix.
 When the root home defines the optional local, gitignored `config/pipeline-class-reserve` file (`slack` for one `S`, a positive whole number of GiB with 1 to 6 digits and no leading zero, or `0` to disable), fresh `other` starts must additionally leave that headroom inside `budget` (`projected + class_reserve <= budget`, even when the interim base rule admits; or `limit - 1` slots in count fallback when `limit >= 2`).
 `merge-train`, `machinery`, `vernant-build`, in-flight launch-gate resumptions, and the idle-host one-start minimum are exempt from that reserve and may use the full budget.
 An absent `config/pipeline-class-reserve` file disables the reserve; a malformed, unreadable, oversize (more than 64 bytes) or non-regular file (a dangling link, a directory or a FIFO included; a link to a regular file is followed), or a root home that cannot be resolved, fails closed and holds admission with a diagnostic naming the file.

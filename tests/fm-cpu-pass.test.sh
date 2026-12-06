@@ -659,6 +659,10 @@ else
   pass "SKIP: every other launch-gate case needs macOS kernel process facts; this host is $(uname -s)"
 fi
 
+python3 "$ROOT/tests/fm-cpu-pass-ci-admission.py" "$ROOT" "$TMP_ROOT" "$REAL_PYTHON" \
+  || fail "CI-launch admission regression failed"
+pass "a complete gated history is uncharged, a counted run's CI launch is judged on its own increment, and the gate refuses at its own hold bound"
+
 # The concurrency proofs (tests/fm-cpu-pass-concurrency.py) run up to three CPU-bound processes at once, more
 # than the one pass this script holds, so they are not launched here: CI runs them as their own job under
 # three passes (.github/workflows/ci.yml job cpu-pass-concurrency), and the fixture refuses a smaller reservation.
