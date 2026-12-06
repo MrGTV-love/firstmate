@@ -149,17 +149,20 @@ test_a_wedged_backlog_read_parks_tasks_without_waiting_per_task() {
   fakebin="$TMP_ROOT/wedged-bin"
   mkdir -p "$fakebin"
   printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
-  printf '#!/bin/sh\ncase "$1" in\n  --version) echo 99.0.0; exit 0 ;;\n  show) exec sleep 40 ;;\nesac\necho "--archive-body --body-file mv <id> [<id>...]"\n' > "$fakebin/tasks-axi"
+  printf '#!/bin/sh\ncase "$1" in\n  --version) echo 99.0.0; exit 0 ;;\n  show) echo "show $2" >> "$SHOW_LOG"; exec sleep 40 ;;\nesac\necho "--archive-body --body-file mv <id> [<id>...]"\n' > "$fakebin/tasks-axi"
   chmod +x "$fakebin/tasks-axi"
+  : > "$TMP_ROOT/wedged-shows.log"
   for id in wedge-a wedge-b wedge-c; do
     mk_task "$home" "$id" ship idle "done [at=$OLD]: PR https://github.com/acme/widget/pull/41 checks green"
   done
   start=$SECONDS
-  out=$(PATH="$fakebin:$PATH" run_reap "$home" scan) || fail "scan failed: $out"
+  out=$(SHOW_LOG="$TMP_ROOT/wedged-shows.log" PATH="$fakebin:$PATH" run_reap "$home" scan) || fail "scan failed: $out"
   elapsed=$((SECONDS - start))
   for id in wedge-a wedge-b wedge-c; do
     expect_class "$out" "$id" parked "$id was classified from a wedged read"
   done
+  [ "$(wc -l < "$TMP_ROOT/wedged-shows.log" | tr -d ' ')" = 1 ] \
+    || fail "the wedged backlog read was not attempted exactly once across three tasks: $(cat "$TMP_ROOT/wedged-shows.log")"
   [ "$elapsed" -lt 25 ] || fail "three tasks waited ${elapsed}s on a wedged backlog read"
   pass "a wedged backlog read parks tasks without waiting once per task"
 }

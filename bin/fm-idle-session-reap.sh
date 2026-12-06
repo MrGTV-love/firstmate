@@ -282,6 +282,9 @@ reap_one() {  # <task-id> <status-line>
   else
     add_row teardown-refused "$id" - - "$reason"
   fi
+  case "$reason" in
+    *phase-read-timeout*) return 0 ;;
+  esac
   record_refusal "$id" "$last" "$reason"
 }
 

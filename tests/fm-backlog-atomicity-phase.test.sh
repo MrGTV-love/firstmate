@@ -142,3 +142,27 @@ test_ungated_homes_refuse_a_fresh_spawn_over_an_existing_task_record
 test_dispatch_admits_an_in_flight_row_with_no_task_record
 
 test_away_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record
+
+# A projected Herdr task may be reclaimed over its own record only while its
+# backlog row would still be admitted; a held row stays refused.
+test_a_journal_bearing_task_with_a_held_row_is_refused() {
+  local case_dir id home out rc=0
+  id=atomic-journal-held-c42
+  case_dir=$(make_home journal-held "$id")
+  home=$(home_of "$case_dir")
+  add_item "$case_dir" "$id"
+  start_item "$case_dir" "$id"
+  tasks-axi hold "$id" --reason "waiting on the captain" --kind captain --file "$(backlog_of "$case_dir")" >/dev/null \
+    || fail "fixture: could not hold the row"
+  write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
+  mkdir -p "$home/config"
+  printf 'on\n' > "$home/config/herdr-presentation-spaces"
+  printf 'token\n' > "$home/state/$id.herdr-presentation"
+  out=$(FM_BACKEND=herdr run_ship_spawn "$case_dir" "$id") || rc=$?
+  [ "$rc" -ne 0 ] || fail "a held row was admitted through the Herdr journal exception"$'\n'"$out"
+  assert_contains "$out" "already has a task record" "the held row was not refused as an existing record"
+  assert_grep "spawn_gen=earlier-gen" "$home/state/$id.meta" "the refused spawn replaced the existing incarnation"
+  pass "a journal-bearing task with a held row is refused"
+}
+
+test_a_journal_bearing_task_with_a_held_row_is_refused
