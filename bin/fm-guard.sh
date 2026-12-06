@@ -47,7 +47,6 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 WATCH="$SCRIPT_DIR/fm-watch.sh"
-GRACE=${FM_GUARD_GRACE:-300}
 queue_pending=false
 queue_branch_held=false
 READ_ONLY=${FM_GUARD_READ_ONLY:-0}
@@ -68,6 +67,7 @@ STALE_BANNER_MARKER="$STATE/.guard-watcher-stale-banner"
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-supervision-liveness-lib.sh
 . "$SCRIPT_DIR/fm-supervision-liveness-lib.sh"
+GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
 # shellcheck source=bin/fm-lease-lib.sh
 . "$SCRIPT_DIR/fm-lease-lib.sh"
 
@@ -172,16 +172,17 @@ fi
 
 # Compute need through bin/fm-supervision-lib.sh, then use the same strict
 # liveness verdict as the turn-end guard.
-fm_supervision_in_flight "$STATE" "$GRACE"
+fm_supervision_status "$STATE"
 in_flight=$FM_SUP_IN_FLIGHT
 sources=$FM_SUP_SOURCES
 checks=$FM_SUP_CHECKS
 needed=$FM_SUP_NEEDED
-beacon_desc=$FM_SUP_BEACON_DESC
+beacon_desc=never
 watcher_healthy=false
 watcher_down_reason=stale-beacon
 if [ "$needed" = true ]; then
   fm_supervision_liveness "$STATE" "$GRACE" "$WATCH" "$FM_HOME"
+  beacon_desc=$FM_SUP_BEACON_DESC
   if [ "$FM_SUP_LIVE" = live ]; then
     watcher_healthy=true
   else

@@ -66,12 +66,6 @@ unset FM_HERDR_RUNTIME
 # it back on against fixture catalogs.
 export FM_MODEL_FRESHNESS=0
 
-# The watcher's heartbeat launches the dry-run review-agent selector, which reads
-# live quota and omp. Suites that run a watcher against a home with dispatch rules
-# get a no-op instead; tests/fm-watch-triage.test.sh overrides it with a recorder.
-FM_REVIEW_AGENT_SELECT_BIN=$(command -v true)
-export FM_REVIEW_AGENT_SELECT_BIN
-
 # Admission and periodic host observations must not depend on the developer's
 # current workload or write a real home's memory readings. Memory-specific
 # regressions explicitly select the real guard against native-reading fixtures.

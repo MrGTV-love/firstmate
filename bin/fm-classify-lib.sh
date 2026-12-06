@@ -66,6 +66,9 @@ FM_CREW_STATE_BIN="${FM_CREW_STATE_BIN:-$_FM_CLASSIFY_LIB_DIR/fm-crew-state.sh}"
 # while the away-posture record exists (bin/fm-watch.sh owns that rule).
 # shellcheck disable=SC2034 # Read by the watcher and daemon (fm-watch.sh, fm-supervise-daemon.sh), not this lib.
 FM_PAUSE_RESURFACE_SECS_DEFAULT=14400
+# Maximum age for an undated pause before stale handling asks for a decision.
+# measured: value=86400 date=2026-12-04 host=Mac-Studio margin=6x (an opt-in policy ceiling, not a command bound: six times the four-hour FM_PAUSE_RESURFACE_SECS recheck cadence, ported from upstream #8036)
+FM_PAUSE_UNDATED_MAX_SECS_DEFAULT=86400
 
 # A condition-aware declared wait: a `paused:` line may say WHEN it expects to
 # clear with `until <YYYY-MM-DDTHH:MM[:SS]Z>` anywhere in its text (UTC only, so
@@ -74,6 +77,36 @@ FM_PAUSE_RESURFACE_SECS_DEFAULT=14400
 # the flat cadence; returns 1 when the line is not a pause or declares no time,
 # or the time is malformed, so a bad token falls back to the cadence rather than
 # silencing the wait.
+# Age the pause from its own [at=] stamp, so later lines in the file do not
+# postpone the ceiling. An unstamped legacy pause keeps the file's age.
+status_pause_age() {  # <status-line> <file-age-seconds> <now-epoch>
+  local at
+  if at=$(status_line_at_epoch "$1") && [ "$at" -le "$3" ]; then
+    printf '%s' "$(( $3 - at ))"
+  else
+    printf '%s' "$2"
+  fi
+}
+
+# The pause ceiling is opt-in: only a home with the config/pause-ceiling presence
+# flag turns an overdue pause into a keyed decision; without it pauses behave as before.
+fm_pause_ceiling_enabled() {
+  local config=${FM_CONFIG_OVERRIDE:-${FM_HOME:+$FM_HOME/config}}
+  [ -n "$config" ] && [ -e "$config/pause-ceiling" ]
+}
+
+status_pause_is_overdue() {  # <status-line> <age-seconds> <now-epoch> -> success iff overdue
+  fm_pause_ceiling_enabled || return 1
+  local until undated_max=${FM_PAUSE_UNDATED_MAX_SECS:-$FM_PAUSE_UNDATED_MAX_SECS_DEFAULT}
+  case "$undated_max" in ''|0|*[!0-9]*) undated_max=$FM_PAUSE_UNDATED_MAX_SECS_DEFAULT ;; esac
+  if until=$(status_paused_until "$1"); then
+    [ "$3" -gt "$(( until + ${FM_PAUSE_RESURFACE_SECS:-$FM_PAUSE_RESURFACE_SECS_DEFAULT} ))" ]
+  else
+    case "$1" in *[[:space:]][Uu][Nn][Tt][Ii][Ll]*) return 1 ;; esac
+    [ "$2" -gt "$undated_max" ]
+  fi
+}
+
 status_paused_until() {  # <status-line> -> epoch on stdout
   local line=$1 token
   status_is_paused "$line" || return 1
@@ -298,15 +331,25 @@ EOF
 # drop an open decision - because a losing writer's offset can only ever be
 # equal to or behind an already-recorded byte position, and the next call
 # re-derives from whatever offset actually landed on disk.
+#
+# The optional timed view uses a separate `.timed` cursor and adds `:timed`
+# to the fold signature, so the ordinary presentation view stays
+# byte-compatible. Timed rows are <key> TAB <verb> TAB <epoch-or-unknown> TAB
+# <note>: the emission-time column comes from the opening line's source
+# [at=<epoch>] tag, and keyless or unstamped openings have unknown age. The
+# column never changes any open/closed rule.
 
-status_open_decisions_incremental() {  # <status-file> [<captured-end-offset>]
+status_open_decisions_incremental() {  # <status-file> [<captured-end-offset>] [timed]
   local f=$1 captured_end=${2:-} cf offset ident open='' trusted_open=''
   local version='' size actual_size cur_ident resolve held chunk chunk_size line cursor_dirty=0
   local target_cursor kind fold_version boundary_rc verb read_rc=0 cold=0
+  local timed=${3:-} timed_note timed_key timed_epoch
+  case "$timed" in ''|timed) ;; *) return 2 ;; esac
   [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
   _fm_status_kind "$f" '' kind
   _fm_open_decisions_fold_signature "$kind" fold_version
   _fm_open_decisions_cursor_path "$f" cf
+  if [ "$timed" = timed ]; then cf="$cf.timed"; fold_version="$fold_version:timed"; fi
   offset=0
   ident=''
   if _fm_open_decisions_checkpoint_parse "$cf"; then
@@ -388,7 +431,22 @@ status_open_decisions_incremental() {  # <status-file> [<captured-end-offset>]
     while IFS= read -r line || [ -n "$line" ]; do
       status_line_verb "$line" verb
       case "$verb" in
-        needs-decision|blocked|done|failed|"$resolve"|"$held")
+        needs-decision|blocked)
+          if [ "$timed" = timed ]; then
+            status_line_note "$line" timed_note
+            while [[ "$timed_note" == *$'\n' ]]; do timed_note=${timed_note%$'\n'}; done
+            timed_epoch=unknown
+            _fm_decision_key_into "$line" '' timed_key || timed_key=''
+            if [ -n "$timed_key" ]; then
+              _fm_status_at_epoch "$line" timed_epoch || timed_epoch=unknown
+            fi
+            _fm_decision_fold_line_into "$open" "$line" "$resolve" "$held" "$kind" open \
+              "$timed_epoch"$'\t'"$timed_note"
+          else
+            _fm_decision_fold_line_into "$open" "$line" "$resolve" "$held" "$kind" open
+          fi
+          ;;
+        done|failed|"$resolve"|"$held")
           _fm_decision_fold_line_into "$open" "$line" "$resolve" "$held" "$kind" open
           ;;
       esac
@@ -616,6 +674,10 @@ status_retire_presentation_task() {  # <state> <task-id> [private-dir]
   if [ ! -e "$state/$task.status" ] && [ ! -L "$state/$task.status" ] \
     && [ ! -e "$state/.$task.open-decisions-cursor" ] \
     && [ ! -L "$state/.$task.open-decisions-cursor" ] \
+    && [ ! -e "$state/.$task.open-decisions-cursor.timed" ] \
+    && [ ! -L "$state/.$task.open-decisions-cursor.timed" ] \
+    && [ ! -e "$state/.paused-overdue-$task" ] \
+    && [ ! -L "$state/.paused-overdue-$task" ] \
     && [ ! -e "$home_appends" ] && [ ! -L "$home_appends" ] \
     && [ ! -e "$home_appends_lock" ] && [ ! -L "$home_appends_lock" ] \
     && [ ! -e "$signal_marker" ] && [ ! -L "$signal_marker" ] \
@@ -667,6 +729,7 @@ EOF
   fi
   if [ "$rc" -eq 0 ]; then
     rm -f -- "$state/$task.status" "$state/.$task.open-decisions-cursor" \
+      "$state/.$task.open-decisions-cursor.timed" "$state/.paused-overdue-$task" \
       "$home_appends" "$signal_marker" "$heartbeat_marker" "$daemon_marker" || rc=1
     fm_lock_remove_path "$home_appends_lock" 2>/dev/null || true
   fi
@@ -1170,10 +1233,10 @@ FM_GATE_HUMAN_DECISION='ask-user: authority decision'
 # Same cost and the same caveat as crew_absorb_class: one fm-crew-state.sh read,
 # which may make a bounded no-mistakes call, so callers take it only where they
 # already accept that cost.
-crew_gate_awaits_human_decision() {  # <id> -> <run-id> on stdout
-  local id=$1 line state src rest part human='' run=''
+crew_gate_awaits_human_decision() {  # <id> [state-line] -> <run-id> on stdout
+  local id=$1 line=${2-} state src rest part human='' run=''
   [ -n "$id" ] || return 1
-  line=$("$FM_CREW_STATE_BIN" "$id" 2>/dev/null) || true
+  [ -n "$line" ] || line=$("$FM_CREW_STATE_BIN" "$id" 2>/dev/null) || true
   case "$line" in state:*) ;; *) return 1 ;; esac
   state=${line#state: }; state=${state%% *}
   [ "$state" = parked ] || return 1

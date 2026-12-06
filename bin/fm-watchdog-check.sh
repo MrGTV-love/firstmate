@@ -11,13 +11,15 @@
 #
 # Usage: fm-watchdog-check.sh [--help]
 #
-# One check reads this home's existing evidence through bin/fm-wake-lib.sh and
-# bin/fm-supervision-lib.sh and reaches exactly one verdict:
+# One check reads this home's existing evidence through bin/fm-wake-lib.sh,
+# bin/fm-supervision-lib.sh and bin/fm-supervision-liveness-lib.sh and reaches
+# exactly one verdict:
 #
 #   idle              no supervision is needed (fm_supervision_status), or the
 #                     evidence directory is absent. Nothing to do.
-#   healthy           fm_watcher_supervision_verdict accepts supervision, and
-#                     the watchdog freshness policy in docs/watchdog.md holds.
+#   healthy           fm_supervision_liveness (consumer scope) accepts
+#                     supervision, and the watchdog freshness policy in
+#                     docs/watchdog.md holds.
 #   session-missing   supervision is needed and the session lock names no live
 #                     harness process (fm_harness_pid_alive).
 #   dead-arm-owner    the session is live, the Claude auto-arm ledger still
@@ -94,6 +96,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-supervision-lib.sh
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
+# shellcheck source=bin/fm-supervision-liveness-lib.sh
+. "$SCRIPT_DIR/fm-supervision-liveness-lib.sh"
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
@@ -154,11 +158,11 @@ WATCHDOG_VERDICT=
 WATCHDOG_STUCK_PID=
 WATCHDOG_STUCK_IDENTITY=
 watchdog_verdict() {
-  local lock_pid age watcher_pid progress_rc=0
+  local lock_pid watcher_pid progress_rc=0
   WATCHDOG_VERDICT=healthy
   WATCHDOG_STUCK_PID=
   WATCHDOG_STUCK_IDENTITY=
-  fm_supervision_status "$STATE" "$STALE_SECS"
+  fm_supervision_status "$STATE"
   if [ "$FM_SUP_NEEDED" != true ]; then
     WATCHDOG_VERDICT=idle
     return 0
@@ -182,13 +186,12 @@ watchdog_verdict() {
     WATCHDOG_STUCK_PID=$watcher_pid
     WATCHDOG_STUCK_IDENTITY=$FM_WATCHER_MATCHED_IDENTITY
   fi
-  fm_watcher_supervision_verdict "$STATE" "$WATCH" "$STALE_SECS" "$FM_HOME" "$FM_ROOT"
-  if [ "$FM_WATCHER_VERDICT_OK" = true ]; then
-    age=$(fm_path_age "$STATE/.last-watcher-beat")
+  fm_supervision_liveness "$STATE" "" "$WATCH" "$FM_HOME" consumer "$FM_ROOT"
+  if [ "$FM_SUP_LIVE" = live ]; then
     if [ "$FM_SUPERVISION_MODEL" = autoarm ] \
       && fm_autoarm_midturn_healthy "$STATE"; then
-      [ "$age" -lt "$MIDTURN_STALE_SECS" ] && return 0
-    elif [ "$age" -lt "$STALE_SECS" ]; then
+      fm_watcher_beacon_fresh "$STATE" "$MIDTURN_STALE_SECS" && return 0
+    elif fm_watcher_beacon_fresh "$STATE" "$STALE_SECS"; then
       return 0
     fi
   fi
