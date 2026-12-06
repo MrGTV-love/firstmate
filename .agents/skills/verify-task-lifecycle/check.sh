@@ -85,10 +85,9 @@ check() {
     echo "check.sh: TLC failed on $cfg with status $first" >&2
     return "$first"
   fi
-  invariants=$(sed -n 's/^[[:space:]]*INVARIANTS*[[:space:]]\{1,\}//p' "$cfg" | tr '\n' ' ')
   sed -n 's/^[[:space:]]*PROPERTY[[:space:]]\{1,\}\([A-Za-z0-9_]*\).*/\1/p' "$cfg" >"$meta/props"
   while read -r prop <&3; do
-    grep -Ev '^[[:space:]]*PROPERTY' "$cfg" >"$meta/one.cfg"
+    grep -Ev '^[[:space:]]*(PROPERTY|INVARIANTS?)[[:space:]]' "$cfg" >"$meta/one.cfg"
     printf 'PROPERTY %s\n' "$prop" >>"$meta/one.cfg"
     rc=0
     tlc "$meta/one.cfg" "$out" 1 || rc=$?
@@ -100,26 +99,25 @@ check() {
       echo "check.sh: TLC failed on $cfg ($prop) with status $rc" >&2
       return "$rc"
     fi
-    # A violated INVARIANT is named by TLC and fails every run: report it once.
-    name=$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated\.$/\1/p' "$out")
-    if [ -n "$name" ] && [[ " $invariants " == *" $name "* ]]; then
-      prop=$name
-    else
-      name=
-    fi
     echo "$cfg: $prop violated (TLC status $rc)"
     path "$out"
     echo "$prop" >>"$meta/violated"
     [ "$status" -ne 0 ] || status=$rc
-    [ -z "$name" ] || break
   done 3<"$meta/props"
-  if [ "$status" -eq 0 ]; then
-    # No PROPERTY line failed alone, so an INVARIANT did: TLC names it.
-    status=0
-    tlc "$cfg" "$out" 1 || status=$?
-    echo "$cfg: violated (TLC status $status)"
+  # Invariants run alone, so a temporal failure cannot hide or stand in for one.
+  grep -Ev '^[[:space:]]*PROPERTY[[:space:]]' "$cfg" >"$meta/inv.cfg"
+  rc=0
+  tlc "$meta/inv.cfg" "$out" 1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -ne 12 ] && [ "$rc" -ne 13 ]; then
+      tail -n 20 "$out" >&2
+      echo "check.sh: TLC failed on $cfg (invariants) with status $rc" >&2
+      return "$rc"
+    fi
+    echo "$cfg: violated (TLC status $rc)"
     path "$out"
     sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated\.$/\1/p' "$out" >>"$meta/violated"
+    [ "$status" -ne 0 ] || status=$rc
   fi
   return "$status"
 }

@@ -635,6 +635,7 @@ It sets these limits:
 The ordinary cleanup of a task whose pull request has landed needs no relocation, because it is the branch's own job in both postures.
 `bin/fm-branch-prompt.sh` names the `check: merge landed:` wake, and any later stale or inactive-outcome row on that task, as the moment to attempt `bin/fm-teardown.sh` without `--force`.
 At that moment the branch reports any refusal instead of concluding there is "nothing to recover".
+A `check: merge landed:` wake that ends in the `taskless` tag (an authority tag such as `away` may precede it) is the exception: `bin/fm-pr-merge.sh` landed a Firstmate repair PR in Main's landing home without a task record, so the wake names no task, and the branch claims no lease, runs no teardown, and reports the merged URL as a routine outcome.
 
 ## Verification
 
