@@ -1,0 +1,25 @@
+$ bin/fm-doc-audience-check.sh
+fm-doc-audience-check: ok surfaces=160 local_links=1969
+exit 0
+
+$ bash tests/fm-documentation-audiences.test.sh
+ok - documentation inventory classifies every maintained prose surface exactly once
+ok - classification, setup routing, and maintained-prose scope fail safely
+ok - required documentation owner pointers cannot silently disappear
+ok - local links resolve while dates, versions, commands, and incident prose remain semantically reviewed
+ok - nested skill references use their owner while ordinary links, anchors, and path boundaries remain enforced
+exit 0
+
+$ git grep -nE '^(<{7}|={7}|>{7}|\|{7})($| )' 3aa1774dd
+3aa1774dd:docs/architecture.md:229:<<<<<<< HEAD
+3aa1774dd:docs/architecture.md:232:=======
+3aa1774dd:docs/architecture.md:235:>>>>>>> 5c935cfba (fix: restore Claude supervision after API-error turn ends (#8134))
+exit 0 (1 = no match)
+
+$ git grep -nE '^(<{7}|={7}|>{7}|\|{7})($| )' ef97f8fbf
+exit 1 (1 = no match)
+
+$ resulting paragraph, docs/architecture.md:229-231
+Claude's `bin/fm-claude-stop-autoarm.sh` hook owns [Stop/StopFailure re-arm and rewake](watcher-continuity.md#claude-stop-hook).
+It fires on every Stop and StopFailure and, when the home is eligible and still needs supervision, claims one home-scoped cycle, foregrounds the arm wrapper (or the [supervision host](supervision-host.md), which runs by default on Claude), and translates actionable closes into exit-2 rewakes.
+Close classification and retries are owned by [`watcher-continuity.md`](watcher-continuity.md#claude-arm-failures) for direct arms and [`supervision-host.md`](supervision-host.md#failure-direction) for hosts; [`turnend-guard.md`](turnend-guard.md#failure-progression-and-block-budget) owns failure-episode coordination.
