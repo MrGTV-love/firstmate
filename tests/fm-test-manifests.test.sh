@@ -221,6 +221,7 @@ test_manifest_paths_and_changed_selection() {
     tests/manifests/weight-hints.tsv __script__:fm-brief.test.sh \
     bin/fm-misspelled-family.sh pure-contract-unt \
     bin/fm-missing-script.sh __script__:fm-absent.test.sh \
+    bin/fm-missing-script.sh __script__:fm-c++-absent.test.sh \
     bin/fm-helper-target.sh __script__:git-config-helpers.sh \
     bin/fm-absent-helper.sh __script__:missing-helper.sh \
     bin/fm-hidden-target.sh __script__:.hidden.test.sh \

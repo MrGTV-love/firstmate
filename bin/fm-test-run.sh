@@ -1966,10 +1966,14 @@ path_rule_has_row_syntax() {
   esac
 }
 
-# A test basename the tests/*.test.sh inventory glob can list (no slash, no
-# leading dot), in the basename form the family manifests require.
+# A test basename all_repo_tests' tests/*.test.sh glob can list: no slash, no
+# leading dot, ending .test.sh. Any other absent target cannot be a test.
 path_rule_names_inventory_test() {
-  [[ $1 =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*\.test\.sh$ ]]
+  case "$1" in
+    .*|*/*) return 1 ;;
+    *.test.sh) return 0 ;;
+  esac
+  return 1
 }
 
 # The test inventory and family names that path rules resolve against, listed
