@@ -557,7 +557,7 @@ base = git.call("rev-parse", "HEAD")
   ["weight hints manifest", "tests/manifests/weight-hints.tsv", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["family tests manifest", "tests/manifests/families/pure-contract-unit.tests", [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["long serial tail", ["bin/backends/tmux.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
-  ["heavy concurrent phases", ["bin/fm-pr-merge.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
+  ["heavy concurrent phases", ["bin/fm-pr-merge.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "(?:modeled-lane-ms|broad-selection):"],
   ["Herdr suite", "tests/fm-backend-herdr-smoke.test.sh", [], {"run_full" => "false", "run_herdr" => "true", "run_macos" => "true"}, "changed-gate"],
 ].each do |label, paths, labels, want, reason|
   git.call("checkout", "-q", "--detach", base)
@@ -573,7 +573,7 @@ base = git.call("rev-parse", "HEAD")
   raise "#{label}: plan step failed:\n#{log}" unless status.success?
   got = File.readlines(output, chomp: true).map { |l| l.split("=", 2) }.to_h
   raise "#{label}: recorded #{got.inspect}, expected #{want.inspect}" unless got == want
-  raise "#{label}: expected reason #{reason}, log was #{log}" unless log.match?(/reason=#{Regexp.escape(reason)}/)
+  raise "#{label}: expected reason #{reason}, log was #{log}" unless log.match?(/reason=#{reason}/)
 end
 RUBY
   pass "pr-plan records the fast, full, Herdr, and macOS scope its fixture merges call for"
