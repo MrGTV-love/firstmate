@@ -491,6 +491,9 @@ SH
 # load it fakes only the alarm timer and logs real times in whole seconds. With
 # FM_BOUND_LAG set to "<signal> <seconds>", the fake time moves on that many seconds just before the bound first sends that signal,
 # as though the bound were descheduled right then. With
+# FM_BOUND_HOLD_SELECT_AFTER_ALARM=<n>, the bound's wait right after the nth
+# fake alarm is delivered lasts until something it waits on is ready, or this
+# test shell is gone, rather than its timeout. With
 # FM_BOUND_TRACE_STOP_AFTER_REAP set to signal names it logs the waitpid that
 # reaps the watcher and sends the bound those signals right after it, as a stop
 # or an alarm that lands just then would.
@@ -500,7 +503,7 @@ package FmBoundTrace;
 my $hires = eval { require Time::HiRes; 1 };
 my $real_clock = $hires ? \&Time::HiRes::clock_gettime : undef;
 my $control = $ENV{FM_BOUND_CLOCK};
-my ($fake_now, $seen, $alarm_due) = (0, "");
+my ($fake_now, $seen, $alarm_due, $alarms, $hold_select) = (0, "", undef, 0, 0);
 # The signals of one step, a due alarm among them, are held blocked while they
 # are sent, so they are all pending when the bound next takes signals.
 sub sync {
@@ -520,6 +523,8 @@ sub sync {
   if (defined $alarm_due && $fake_now >= $alarm_due) {
     undef $alarm_due;
     push @send, "ALRM";
+    $alarms++;
+    $hold_select = 1 if ($ENV{FM_BOUND_HOLD_SELECT_AFTER_ALARM} // 0) == $alarms;
   }
   return unless @send;
   require POSIX;
@@ -553,6 +558,21 @@ if ($control) {
     my $left = defined $alarm_due ? int($alarm_due - $fake_now) : 0;
     $alarm_due = $_[0] ? $fake_now + $_[0] : undef;
     return $left;
+  };
+  *CORE::GLOBAL::select = sub {
+    return CORE::select($_[0]) if @_ == 1;
+    return CORE::select($_[0], $_[1], $_[2], $_[3]) unless $hold_select;
+    $hold_select = 0;
+    note("hold-wait");
+    while (1) {
+      my ($read, $write, $error) = @_[0 .. 2];
+      my $found = CORE::select($read, $write, $error, 0.2);
+      if ($found > 0) {
+        $_[0] = $read if defined $_[0];
+        return $found;
+      }
+      return 0 if $ENV{FM_BOUND_CLOCK_OWNER} && !CORE::kill(0, $ENV{FM_BOUND_CLOCK_OWNER});
+    }
   };
 }
 my ($lag_signal, $lag) = split " ", $ENV{FM_BOUND_LAG} // "";
@@ -631,8 +651,9 @@ await_bound_fixture() {  # <home> <ready-file>
 }
 
 # A fixture watcher whose INT trap was lost: it records the INT and keeps
-# going. A TERM starts its cleanup, which says so and ignores every later stop,
-# so only KILL ends it before the case creates <home>/release.
+# going, counting its polls in <home>/watcher-polls. A TERM starts its cleanup,
+# which says so and ignores every later stop, so only KILL ends it before the
+# case creates <home>/release.
 lost_interrupt_cleanup_fixture() {  # <home>
   make_fixture_root "$1"
   cat > "$1/root/bin/fm-watch.sh" <<'SH'
@@ -643,7 +664,12 @@ trap 'trap "" INT TERM
   while [ ! -e "$FM_HOME/release" ]; do sleep 0.1; done
   exit 0' TERM
 : > "$FM_HOME/ready"
-while :; do sleep 0.1; done
+polls=0
+while :; do
+  polls=$((polls + 1))
+  printf '%s\n' "$polls" > "$FM_HOME/watcher-polls.tmp" && mv -f "$FM_HOME/watcher-polls.tmp" "$FM_HOME/watcher-polls"
+  sleep 0.1
+done
 SH
   chmod +x "$1/root/bin/fm-watch.sh"
 }
@@ -852,6 +878,35 @@ test_bound_sends_nothing_once_it_has_reaped_the_watcher() {
   pass "neither bound sends anything once it has reaped its watcher"
 }
 
+# On the alarm timer the grace runs out with an ALRM, which can arrive just after
+# the loop last looked at what arrived and just before it waits out its poll;
+# KILL must still follow at once rather than after that wait. The trace module
+# delivers the grace alarm at exactly that point, in the bound's waitpid just
+# before its wait, and holds that wait open unless something it waits on is
+# ready, so a loop that the alarm does not wake sends no KILL while the watcher
+# keeps polling. Time::HiRes is hidden.
+test_alarm_bound_wakes_for_a_grace_alarm_just_before_its_wait() {
+  local home
+  home=$(make_home alarm-wakeup)
+  lost_interrupt_cleanup_fixture "$home"
+  hide_time_hires "$home"
+  write_bound_trace "$home"
+  set_bound_clock "$home" 0
+  start_test_checkpoint "$home/root/bin/fm-watch-checkpoint.sh" "$home" "$home/run" \
+    PERL5LIB="$home/perl-lib:$home" PERL5OPT=-MFmBoundTrace FM_BOUND_TRACE="$home/trace" \
+    FM_BOUND_POLLS="$home/polls" FM_BOUND_CLOCK="$home/clock" FM_BOUND_CLOCK_OWNER=$$ \
+    FM_BOUND_HOLD_SELECT_AFTER_ALARM=2
+  await_bound_fixture "$home" "$home/ready"
+  set_bound_clock "$home" 86400
+  await_bound_sent "$home" INT || fail_bound "$home" "the deadline did not stop the watcher with INT"
+  set_bound_clock "$home" 86405
+  fm_test_wait_until --while-alive "$TEST_CHECKPOINT" --cycles 10 "$home/watcher-polls" -- bound_sent "$home" KILL \
+    || fail_bound "$home" "a grace alarm that came just before the bound's wait did not wake it to KILL"
+  await_test_checkpoint "$home" || fail "the checkpoint did not exit after KILL: $(cat "$home/run/err")"
+  expect_code 124 "$TEST_CHECKPOINT_STATUS" "checkpoint exit after KILL: $(cat "$home/run/err")"
+  pass "without Time::HiRes a grace alarm that comes just before the bound's wait still brings KILL at once"
+}
+
 # Hides Time::HiRes behind a module path, <home>/perl-lib, that fails to load
 # it, so the checkpoint's bound times its steps with alarms, as for a Perl
 # without it.
@@ -996,5 +1051,6 @@ test_the_cleanup_grace_runs_from_the_sent_stop
 test_a_stop_signal_at_the_deadline_leaves_the_cleanup_its_grace
 test_bound_sends_nothing_once_it_has_reaped_the_watcher
 test_alarm_bound_gives_the_full_grace_when_a_stop_meets_the_deadline
+test_alarm_bound_wakes_for_a_grace_alarm_just_before_its_wait
 test_bound_without_time_hires_times_its_stop_with_alarms
 test_interrupted_supervision_host_finishes_its_cleanup

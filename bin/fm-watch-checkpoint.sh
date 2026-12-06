@@ -92,7 +92,9 @@ trap 'rm -f "$OUT" "$ERR" "$HARD_STOP" "$HARD_STOP.tmp"' EXIT
 # arrived, an alarm included; the poll loop makes every phase change and sends
 # every signal, each before the waitpid that can reap the command, and once it
 # has reaped it only exits, so nothing is sent once the command's pid or group
-# could have been reused.
+# could have been reused. Each handler also writes a byte to a self-pipe the
+# loop's wait includes, so a signal that arrives just after the loop looked does
+# not wait out the poll.
 # The deadline and the steps after a stop are timed from the moment the first
 # stop signal has been sent, as an alarm set after that send would time them,
 # so KILL comes kill-after seconds after it however the loop is scheduled. When
@@ -122,6 +124,7 @@ trap 'rm -f "$OUT" "$ERR" "$HARD_STOP" "$HARD_STOP.tmp"' EXIT
 run_with_perl_timeout() {  # <monotonic|alarm> <seconds> <signal> <kill-after-seconds> <follow-up:0|1> <hard-stop-file> <command...>
   perl -e '
     use POSIX qw(:sys_wait_h :signal_h);
+    use Fcntl qw(F_GETFL F_SETFL O_NONBLOCK);
     my $owner = shift;
     my $timer = shift;
     my $seconds = shift;
@@ -149,10 +152,19 @@ run_with_perl_timeout() {  # <monotonic|alarm> <seconds> <signal> <kill-after-se
       printf $out "%.6f\n", $time;
       close $out and rename "$hard_stop_file.tmp", $hard_stop_file;
     }
+    # The self-pipe: each handler, after recording, writes a byte to it, and the
+    # poll waits on its read end, so a signal handled after the loop last looked
+    # at what arrived ends the next wait at once instead of after the poll. Perl
+    # opens it close-on-exec, so the command does not inherit it.
+    pipe(my $wake_read, my $wake_write) or die "pipe failed: $!\n";
+    fcntl($_, F_SETFL, fcntl($_, F_GETFL, 0) | O_NONBLOCK) or die "fcntl failed: $!\n" for $wake_read, $wake_write;
+    my $wake_set = "";
+    vec($wake_set, fileno($wake_read), 1) = 1;
+    my $wake = sub { syswrite $wake_write, "x" };
     for my $sig (qw(INT TERM HUP)) {
-      $SIG{$sig} = sub { push @received, $sig } unless ($SIG{$sig} // "") eq "IGNORE";
+      $SIG{$sig} = sub { push @received, $sig; $wake->() } unless ($SIG{$sig} // "") eq "IGNORE";
     }
-    my $on_alarm = sub { $alarmed = 1 };
+    my $on_alarm = sub { $alarmed = 1; $wake->() };
     $SIG{ALRM} = $on_alarm;
     setpgrp(0, 0);
     my $child = fork;
@@ -220,7 +232,9 @@ run_with_perl_timeout() {  # <monotonic|alarm> <seconds> <signal> <kill-after-se
         $wait = $due - $now if $due - $now < $wait;
         $wait = 0 if $wait < 0;
       }
-      select undef, undef, undef, $wait;
+      my $ready = $wake_set;
+      select $ready, undef, undef, $wait;
+      1 while sysread $wake_read, my $drained, 64;
     }
   ' "${BASHPID:-$$}" "$@"
 }
