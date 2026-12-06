@@ -544,7 +544,7 @@ The runner's `--list-lanes` and the jobs and matrices in [`.github/workflows/ci.
 Ordinary PRs use the fast changed-file gate, plus conditional Herdr and macOS jobs when relevant paths change.
 `pr-plan` escalates a PR to the full suite on the `full-ci` label, a core CI or runner file edit, a changed path no changed-test mapping covers, more than sixty selected portable tests, or a modeled `tests-pr-changed` wall clock (`bin/fm-test-run.sh --modeled-lane-ms`) above 2100000 ms, which keeps 25 minutes of headroom under the 60-minute cap.
 That model packs the proven-isolated phase and each concurrent-safe family phase longest-first into `portable_parallel_effective_jobs` bins, as the automatic `--changed` scheduler runs them one phase after another, and adds the serial weight of every script that cannot run concurrently.
-On every run, `ci-gate` reads the results of all other jobs and is the single required CI context.
+On every run, `ci-gate` reads the results of every other job except the non-required tested-tree recorder that runs after it, and is the single required CI context.
 Compare complete before/after runs, preserve cancelled and partial-run evidence, and measure a representative normal-run sample before claiming a P95 improvement.
 The workflow retains per-PR supersession and coalesces main pushes into one group per branch, so a burst of merges queues one pending run for the newest commit and never cancels the running one.
 The compliance workflow keeps its own event semantics.
@@ -564,7 +564,7 @@ The bounds sit at true extremes, far above healthy duration, so a loaded runner 
 
 | Tier | Jobs | Bound | Rationale |
 |---|---|---|---|
-| Fast | PR gate planner, CI gate, coverage guard, repo invariants, timing aggregate | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
+| Fast | PR gate planner, CI gate, tested-tree record, coverage guard, repo invariants, timing aggregate | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
 | Normal | lint partitions, PR changed lint, PR changed behavior tests, portable parallel shards, portable family-parallel shards, portable serial shards, CPU pass concurrency proofs, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
 | Heavy | Herdr | family-run step 60 minutes under a 120-minute job-level last-resort backstop | Across the last 30 completed `ci.yml` runs (run numbers 425 to 454), the 29 successful family-run steps took 13m51s to 17m12s. Three times the longest is 51m36s, so the step is capped at 60 minutes, an extreme hang tripwire a loaded runner does not reach. It fails a wedged suite while the `always()` cleanup and timing upload still run, and the job cap only catches a hang outside that step. |
 

@@ -75,7 +75,7 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("timeout-minutes
 # Tier membership is the executable inventory of the timeout policy: a new job
 # must join a tier, and a job-level value outside these tiers is exactly the
 # one-off number the policy removed.
-FAST_TIER_JOBS='pr-plan ci-gate test-coverage invariants tests-timing-aggregate'
+FAST_TIER_JOBS='pr-plan ci-gate record-tested-tree test-coverage invariants tests-timing-aggregate'
 NORMAL_TIER_JOBS='lint lint-pr tests-pr-changed tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3 tests-portable-family-parallel tests-portable-serial cpu-pass-concurrency macos-stock-bash'
 HEAVY_TIER_JOBS='tests-herdr'
 
@@ -422,9 +422,12 @@ lint_uploads = jobs.fetch("lint").fetch("steps").select do |s|
     s.fetch("with", {}).fetch("name", "").start_with?("fm-tested-tree-")
 end
 raise "lint must not duplicate the fm-tested-tree upload now owned by pr-plan" unless lint_uploads.empty?
-raise "ci-gate must need every other job" unless Array(gate["needs"]).sort == (jobs.keys - ["ci-gate"]).sort
+after_gate = jobs.select { |_, job| Array(job["needs"]).include?("ci-gate") }.keys
+raise "only the tested-tree recorder may run after ci-gate, got #{after_gate.inspect}" unless after_gate == ["record-tested-tree"]
+raise "ci-gate must need every other job" unless Array(gate["needs"]).sort == (jobs.keys - ["ci-gate"] - after_gate).sort
 gate_steps = gate.fetch("steps").select { |s| s.key?("run") }
 raise "ci-gate must have one run step" unless gate_steps.length == 1
+raise "ci-gate must have exactly one step" unless gate.fetch("steps").length == 1
 gate_step = gate_steps.first
 
 evaluate = lambda do |job_name, results, ctx|
@@ -442,9 +445,13 @@ evaluate = lambda do |job_name, results, ctx|
     else needs.all? { |n| results.fetch(n) == "success" }.to_s
     end
   end
-  resolved = resolved.gsub(/github\.event_name|needs\.[\w-]+\.(?:result|outputs\.\w+)/) do |ref|
+  resolved = resolved.gsub(/github\.event_name|github\.event\.pull_request\.head\.repo\.full_name|github\.repository\b|needs\.[\w-]+\.(?:result|outputs\.\w+)/) do |ref|
     if ref == "github.event_name"
       JSON.generate(ctx.fetch(:event))
+    elsif ref == "github.event.pull_request.head.repo.full_name"
+      JSON.generate(ctx.fetch(:head_repo, "o/r"))
+    elsif ref == "github.repository"
+      JSON.generate("o/r")
     else
       _, need, kind, key = ref.split(".", 4)
       raise "#{job_name} reads #{need}, which it does not need" unless needs.include?(need)
@@ -456,6 +463,15 @@ evaluate = lambda do |job_name, results, ctx|
   eval(resolved) # The fixture resolves workflow predicates, not shell source.
 end
 
+run_gate = lambda do |results, ctx|
+  needs = Array(gate["needs"]).reject { |n| results.fetch(n) == "missing" }.each_with_object({}) do |n, h|
+    h[n] = {"result" => results.fetch(n), "outputs" => ctx.fetch(:outputs).fetch(n, {})}
+  end
+  _out, status = Open3.capture2e({"NEEDS_JSON" => JSON.generate(needs)}, "bash", "-eu", "-c", gate_step.fetch("run"))
+  status.success?
+end
+
+# ci-gate's own result is its real step's verdict, so a job after it sees what GitHub would.
 simulate = lambda do |ctx|
   results = {}
   pending = jobs.keys
@@ -463,19 +479,14 @@ simulate = lambda do |ctx|
     ready = pending.select { |j| Array(jobs.fetch(j)["needs"]).all? { |n| results.key?(n) } }
     raise "ci.yml needs graph has a cycle" if ready.empty?
     ready.each do |j|
-      results[j] = evaluate.call(j, results, ctx) ? ctx.fetch(:results, {}).fetch(j, "success") : "skipped"
+      results[j] = if !evaluate.call(j, results, ctx) then "skipped"
+                   elsif j == "ci-gate" then run_gate.call(results, ctx) ? "success" : "failure"
+                   else ctx.fetch(:results, {}).fetch(j, "success")
+                   end
     end
     pending -= ready
   end
   results
-end
-
-run_gate = lambda do |results, ctx|
-  needs = Array(gate["needs"]).reject { |n| results.fetch(n) == "missing" }.each_with_object({}) do |n, h|
-    h[n] = {"result" => results.fetch(n), "outputs" => ctx.fetch(:outputs).fetch(n, {})}
-  end
-  _out, status = Open3.capture2e({"NEEDS_JSON" => JSON.generate(needs)}, "bash", "-eu", "-c", gate_step.fetch("run"))
-  status.success?
 end
 
 full = %w[lint cpu-pass-concurrency tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3
@@ -492,7 +503,8 @@ cases = {
   "ordinary PR" => [{event: "pull_request", outputs: plan.call("false")}, always + fast, true],
   "PR touching Herdr" => [{event: "pull_request", outputs: plan.call("false", "true")}, always + fast + ["tests-herdr"], true],
   "PR touching shell" => [{event: "pull_request", outputs: plan.call("false", "false", "true")}, always + fast + ["macos-stock-bash"], true],
-  "escalated PR" => [{event: "pull_request", outputs: plan.call("true")}, always + ["pr-plan"] + full, true],
+  "escalated PR" => [{event: "pull_request", outputs: plan.call("true")}, always + ["pr-plan", "record-tested-tree"] + full, true],
+  "escalated fork PR" => [{event: "pull_request", head_repo: "fork/r", outputs: plan.call("true")}, always + ["pr-plan"] + full, true],
   "PR whose plan failed" => [{event: "pull_request", outputs: {}, results: {"pr-plan" => "failure"}}, always + ["pr-plan"], false],
   "ordinary PR with failed changed tests" =>
     [{event: "pull_request", outputs: plan.call("false"), results: {"tests-pr-changed" => "failure"}}, always + fast, false],
@@ -516,7 +528,24 @@ cases.each do |label, (ctx, expected_ran, gate_passes)|
   raise "#{label}: CI gate #{gate_passes ? "refused" : "accepted"} #{results.inspect}" unless run_gate.call(results, ctx) == gate_passes
 end
 RUBY
-  pass "job predicates select the fast PR gate or the full suite per event, and CI gate passes only when the chosen scope passed"
+  pass "job predicates select the fast PR gate or the full suite per event, and CI gate passes only when the chosen scope passed, and the tested-tree recorder runs only after a passed gate on a same-repository full-route PR"
+}
+
+# No ci.yml job holds a write token: the tested-tree record is an artifact,
+# and an artifact upload needs none.
+test_no_job_holds_a_write_token() {
+  ruby -ryaml - "$CI_WORKFLOW" <<'RUBY' || fail "ci.yml write permissions"
+doc = YAML.load_file(ARGV[0])
+raise "the workflow default permissions must be present as a map" unless doc["permissions"].is_a?(Hash)
+grants = {"the workflow default" => doc["permissions"]}.merge(doc.fetch("jobs").transform_values { |job| job["permissions"] })
+grants.each do |owner, perms|
+  next if perms.nil?
+  raise "#{owner} permissions must be a map, got #{perms.inspect}" unless perms.is_a?(Hash)
+  writes = perms.select { |_, level| level == "write" }.keys
+  raise "#{owner} holds write permission: #{writes.inspect}" unless writes.empty?
+end
+RUBY
+  pass "no ci.yml job or workflow default holds a write token"
 }
 
 # Run the real pr-plan scope step on fixture merge commits of a copy of this
@@ -711,7 +740,7 @@ full_linux = %w[
   lint tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3
   tests-portable-family-parallel tests-portable-serial tests-herdr
 ]
-pinned_ubuntu = %w[pr-plan test-coverage invariants cpu-pass-concurrency tests-timing-aggregate ci-gate]
+pinned_ubuntu = %w[pr-plan test-coverage invariants cpu-pass-concurrency tests-timing-aggregate ci-gate record-tested-tree]
 expected_all = (pr_fast_linux + full_linux + pinned_ubuntu + ["macos-stock-bash"]).sort
 raise "unaccounted jobs in runs-on check: #{(jobs.keys.sort - expected_all).inspect}" unless jobs.keys.sort == expected_all
 
@@ -806,6 +835,7 @@ RUBY
 test_pull_request_uploads_actual_tested_tree
 test_ci_matrices_match_executable_partitions
 test_pr_scope_job_predicates_and_ci_gate
+test_no_job_holds_a_write_token
 test_pr_plan_scope_on_fixture_merges
 test_family_parallel_shards_are_family_pure
 test_lint_changed_base_overrides_ci_full_inventory

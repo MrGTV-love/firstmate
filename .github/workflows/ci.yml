@@ -980,6 +980,45 @@ jobs:
           fi
           exit "$fail"
 
+  # Not required, and after the gate so it can neither delay nor fail it: a
+  # same-repository full-route PR run whose gate passed uploads an artifact
+  # named for its merge tree and ci.yml blob. No write token is involved;
+  # bin/fm-ci-tested-tree.py owns the record rule and its read-only lookup.
+  record-tested-tree:
+    name: Record tested tree
+    runs-on: ubuntu-latest
+    needs: [pr-plan, ci-gate]
+    if: >-
+      needs.ci-gate.result == 'success' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.pr-plan.outputs.run_full == 'true'
+    # Fast tier: one sparse checkout and one small upload.
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          sparse-checkout: bin/fm-ci-tested-tree.py
+          sparse-checkout-cone-mode: false
+      - name: Name the tested tree
+        id: record
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          GATE: ${{ needs.ci-gate.result }}
+          RUN_FULL: ${{ needs.pr-plan.outputs.run_full }}
+        run: >-
+          python3 bin/fm-ci-tested-tree.py record --repo "$GITHUB_REPOSITORY"
+          --event "$GITHUB_EVENT_NAME" --head-repo "$HEAD_REPO" --gate "$GATE"
+          --run-full "$RUN_FULL" --out "$RUNNER_TEMP/fm-ci-tested-tree" >> "$GITHUB_OUTPUT"
+      - name: Upload the tested-tree record
+        if: steps.record.outputs.name != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.record.outputs.name }}
+          path: ${{ runner.temp }}/fm-ci-tested-tree
+          if-no-files-found: error
+
   invariants:
     name: Repo invariants
     runs-on: ubuntu-latest
