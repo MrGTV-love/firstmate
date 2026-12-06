@@ -54,9 +54,15 @@ init_repo() {
     chmod +x "$REPO/tests/$script"
   done
   : >"$REPO/tests/lib.sh"
+  : >"$REPO/tests/git-config-helpers.sh"
   : >"$REPO/tests/probe-helpers.sh"
   : >"$REPO/tests/fixtures/demo/capture.txt"
   : >"$REPO/src/unmapped.ts"
+  mkdir -p "$REPO/conf" && : >"$REPO/conf/probe.yml" && : >"$REPO/conf/noted.yml"
+  # A script that loads one config file and only mentions another in a comment.
+  # shellcheck disable=SC2016  # the script's own unexpanded text
+  printf '# conf/noted.yml is documented elsewhere.\ncfg="$ROOT/conf/probe.yml"\n' >"$REPO/bin/fm-probe-reader.sh"
+  printf '# fm-probe-reader.sh\n' >>"$REPO/tests/fm-zz-selection-other.test.sh"
   : >"$REPO/$PRECOMMIT"
   : >"$REPO/$CONTRIBUTING"
   : >"$REPO/$VISION"
@@ -108,7 +114,15 @@ test_helper_and_fixture_select_only_their_readers() {
   expect_selection "a helper named by one unclassified suite" "tests/fm-zz-selection-probe.test.sh"
   changed_list tests/fixtures/demo/capture.txt
   expect_selection "a fixture directory named by one watcher suite" "tests/fm-daemon.test.sh"
-  pass "a shared helper or fixture selects the suites naming it, not their families"
+  # The runner itself sources the fixture Git helper around every suite.
+  changed_list tests/git-config-helpers.sh
+  expect_selection "the fixture Git helper no suite names" "$(cd "$REPO" && bin/fm-test-run.sh --list --all | LC_ALL=C sort)"
+  # A config file is read through the script that loads it.
+  changed_list conf/probe.yml
+  expect_selection "a config file a script loads" "tests/fm-zz-selection-other.test.sh"
+  changed_list conf/noted.yml
+  expect_selection "a config file a script only mentions" "$(cd "$REPO" && bin/fm-test-run.sh --list --all | LC_ALL=C sort)"
+  pass "a shared helper, fixture or loaded config selects its readers, not their families, and the runner's own helper every suite"
 }
 
 test_skill_and_protocol_paths_select_their_readers() {

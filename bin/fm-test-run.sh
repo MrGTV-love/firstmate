@@ -245,8 +245,9 @@
 # --changed maps each changed path through a curated map of families and
 # scripts. A path the map does not name is selected by the tests that name it,
 # each as that SCRIPT and never widened to its family, because a reference is
-# per-script evidence; a bin/ path with no curated family adds the curated
-# selection of the bin/ scripts that consume it. A skill or a doc the map names
+# per-script evidence. A bin/ path with no curated family adds the curated
+# selection of the bin/ scripts naming its basename; any other path adds the
+# tests naming a bin/ script whose code names the path (file_readers). A skill or a doc the map names
 # (AGENTS.md, CONTRIBUTING.md, docs/supervision-protocols/) is selected by the
 # tests that read it (prose_readers), and selects nothing when no test does. A
 # changed path with no mapping and no reader makes the selection the complete
@@ -1958,6 +1959,25 @@ prose_readers() {  # <path> [<needle>...]
   fi
 }
 
+# file_readers <path>: the suites that read a file the map has no arm for:
+# its prose readers, plus the suites naming a bin/ script whose code (comment
+# lines are not read) names <path>, since a script that loads a config or data
+# file is proven by its own suites, which need not name the file. This runner
+# names paths only as patterns, so it is never such a script. Fails when no
+# suite reads the file.
+file_readers() {  # <path>
+  local b reader
+  local -a scripts=() readers=()
+  for b in bin/* bin/backends/*; do
+    [ -f "$b" ] && [ "$b" != bin/fm-test-run.sh ] && scripts+=("$b")
+  done
+  while IFS= read -r reader; do
+    readers+=("${reader##*/}")
+  done < <(awk -v needle="$1" '/^[[:space:]]*(#|\/\/)/ { next } index($0, needle) { print FILENAME; nextfile }' \
+    "${scripts[@]}" 2>/dev/null)
+  prose_readers "$1" "${readers[@]+"${readers[@]}"}"
+}
+
 # Conservative path -> family map. Over-selects rather than under-selects. A
 # path it cannot map (__unmapped__) makes select_changed take the complete
 # suite.
@@ -2075,7 +2095,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-omp-harness.test.sh
       printf '%s\n' __script__:fm-omp-harness-extensions.test.sh
       printf '%s\n' __script__:fm-omp-harness-watch.test.sh
-      scripts_for_test_reference "$path" || true
+      file_readers "$path" || true
       ;;
     bin/fm-slack*|bin/fm_slack*.py)
       printf '%s\n' __script__:fm-slack-watch.test.sh
@@ -2560,11 +2580,9 @@ families_for_changed_path() {
       printf '%s\n' pure-contract-unit
       ;;
     tests/git-config-helpers.sh)
-      # The reference scan does not follow the base library (tests/lib.sh and
-      # what it sources), so match the two helpers that source this one as
-      # well: most suites inherit it only through them.
-      scripts_for_test_reference git-config-helpers.sh lib.sh herdr-test-safety.sh \
-        || printf '%s\n' "__unmapped__:$path"
+      # run_script_bounded sources this helper around every suite it runs, so
+      # every suite reads it, whether or not the suite names it.
+      all_repo_tests | sed 's|^tests/|__script__:|'
       ;;
     tests/fixtures/omp-bordered-empty.ansi|tests/fixtures/omp-bordered-pending.ansi)
       printf '%s\n' "__script__:fm-composer-lib.test.sh"
@@ -2631,13 +2649,13 @@ families_for_changed_path() {
       if families_for_manifest_paths "$path"; then
         :
       elif [ -e "$path" ]; then
-        scripts_for_test_reference "$path" \
+        file_readers "$path" \
           || printf '%s\n' "__unmapped__:$path"
       else
         # A retired source path with no remaining test consumer cannot select
         # a runnable suite. Known source paths above retain their mappings,
         # and a still-referenced removal is found by the same reference scan.
-        scripts_for_test_reference "$path" || true
+        file_readers "$path" || true
       fi
       ;;
   esac
