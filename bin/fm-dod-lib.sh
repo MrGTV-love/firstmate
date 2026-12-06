@@ -599,10 +599,12 @@ fm_dod_mandatory_body() {  # <text> <inline|file>
 # such as the scaffold's own instruction line, is not itself a criterion and is
 # ignored; a label-led line with no item id is reported instead of silently
 # accepted.
-fm_dod_criteria_problem() {  # <mandatory-items-body>
+# With emit-ids 1 it also prints each item as a tab-led `mandatory` and id line
+# for fm_dod_item_ids, whatever its problems.
+fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
   local body=$1 out
   out=$(printf '%s\n' "$body" | awk -v idre="^($FM_DOD_ITEM_ID_PATTERN)\$" -v lead="$FM_DOD_ITEM_LEAD" \
-    -v fields="$FM_DOD_ITEM_FIELDS" -v authority_field="$FM_DOD_AUTHORITY_FIELD" \
+    -v emit_ids="${2:-0}" -v fields="$FM_DOD_ITEM_FIELDS" -v authority_field="$FM_DOD_AUTHORITY_FIELD" \
     -v authorities="$FM_DOD_AUTHORITIES" -v authority_words="$(fm_dod_item_shape authorities)" \
     -v template="$(fm_dod_item_shape template)" '
     BEGIN {
@@ -648,6 +650,7 @@ fm_dod_criteria_problem() {  # <mandatory-items-body>
     function finish() {
       if (id == "") return
       count++
+      if (emit_ids) print "\tmandatory\t" id
       if (id in seen_id) {
         print "mandatory item id " id " is duplicated"
         bad = 1
@@ -775,8 +778,10 @@ fm_dod_criteria_text_problem() {  # <text> <inline|file>
 # Validate the defining skill's tiered criteria or the existing Firstmate shape.
 # Canonical groups are checked together, including supporting items; legacy
 # supporting prose remains outside the legacy mandatory-item check.
-fm_dod_criteria_text_problem_list() {  # <text> <inline|file>
-  local text=$1 scope=$2 body parser out rc legacy_mode=0 legacy_prose_start=0 mandatory_heading=0
+# With emit-ids 1 the parse also prints each item it reads as a tab-led tier
+# and id line; fm_dod_item_ids is the only caller that sets it.
+fm_dod_criteria_text_problem_list() {  # <text> <inline|file> [emit-ids]
+  local text=$1 scope=$2 emit=${3:-0} body parser out rc legacy_mode=0 legacy_prose_start=0 mandatory_heading=0
   parser="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-dod-canonical.awk"
   if [ ! -f "$parser" ] || [ ! -r "$parser" ]; then
     printf 'canonical criteria parser is not a readable file: %s\n' "$parser"
@@ -807,12 +812,16 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file>
     0)
       rc=0
       out=$(printf '%s\n' "$text" | awk -v action=check -v legacy_id_pattern="$FM_DOD_ITEM_ID_PATTERN" \
-        -v legacy_lead="$FM_DOD_ITEM_LEAD" -v authorities="$FM_DOD_AUTHORITIES" -f "$parser") || rc=$?
+        -v legacy_lead="$FM_DOD_ITEM_LEAD" -v authorities="$FM_DOD_AUTHORITIES" -v emit_ids="$emit" \
+        -f "$parser") || rc=$?
       if [ "$rc" -gt 1 ]; then
         printf 'canonical criteria parser failed with exit %s\n' "$rc"
         return 0
       fi
-      [ "$rc" -eq 0 ] || return 1
+      if [ "$rc" -ne 0 ]; then
+        [ "$emit" != 1 ] || printf '%s\n' "$out"
+        return 1
+      fi
       printf '%s\n' "$out"
       return 0
       ;;
@@ -823,7 +832,25 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file>
     printf '### Mandatory items is missing\n'
     return 0
   fi
-  fm_dod_criteria_problem "$body"
+  fm_dod_criteria_problem "$body" "$emit"
+}
+
+# Print every criterion the parse above reads in <text> as `<tier> <id>`, tier
+# mandatory or supporting, one line each in contract order, and return 0;
+# return 1 when it reads none. The id grammar and tier come from that one parse,
+# so an independent reader grades exactly the ids a spawn checked.
+fm_dod_item_ids() {  # <text> <inline|file>
+  local line found=1
+  while IFS= read -r line; do
+    case $line in
+      $'\t'*)
+        line=${line#$'\t'}
+        printf '%s %s\n' "${line%%$'\t'*}" "${line#*$'\t'}"
+        found=0
+        ;;
+    esac
+  done < <(fm_dod_criteria_text_problem_list "$1" "$2" 1)
+  return "$found"
 }
 
 # Print every reason a ship or scout brief cannot be dispatched, one line per

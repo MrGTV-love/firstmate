@@ -51,9 +51,10 @@ most is taken (rule order breaks a tie), and a model of an uncovered family is n
 family. So an unrecorded pipeline family under the one-reader relief gets one read outside every ship
 family, and any other unknown group gets reads from two different known families, one at a time. Only an
 unknown group no known reader can count toward is held, once per head, as `author family unknown`.
-The review runner is a home setting, never a path in this script: FM_REVIEW_RUNNER, else the first
-non-comment line of config/review-runner. Unset, relative or not executable makes no request and records one
-`review runner unavailable: <why>` line per head.
+The review runner is FM_REVIEW_RUNNER, else the first non-comment line of config/review-runner, else the
+tracked bin/fm-review-runner.py. A config line reading `off`, an unreadable config file, or a relative or
+not executable path makes no request and records one `review runner unavailable: <why>` line per head; a
+path that cannot run never falls through to the tracked runner.
 
 Everything durable is under <state>/.pr-auto-review/: <task>.json is the sidecar (request, outstanding
 read, verdict, merge attempt, events, next due time) and <task>.d/ holds one directory per request with
@@ -78,7 +79,11 @@ A report is accepted only when its raw first line is exactly `VERDICT: <PASS|FAI
 (the rule `fm-review-record.py review` applies), its last line is `VERDICT: <same word>`, and the three
 facts each stand on a line that names the fact followed by yes or no: `loosens a deny or allow list`,
 `widens what a guard permits`, `touches customer data, billing or spend`. A PASS missing a fact is
-unusable. The runner asks the reader for one line exactly `Protected class: yes - <why>` or
+unusable. A PASS must also grade every Definition Of Done item id of the read's contract on a line
+`DoD <id>: <grade>`, with one of the assess-done-and-grade skill's grades (Passed, Failed, Unverified,
+Blocked, or Planned for a part only a later stage such as the merge can show), each id once and every
+mandatory id Passed or Planned; otherwise the PASS is unusable and the model is burned. That checks the
+report's form, never its substance. The runner asks the reader for one line exactly `Protected class: yes - <why>` or
 `Protected class: no - <why>`: yes, a missing line or a malformed one holds the merge for Main, and only
 no lets a covering PASS merge; a `protected=<class>` field in the task's meta also holds it.
 When `fm-review-record.py verify --json` is satisfied directly by an in-gate `no-mistakes` review
@@ -95,6 +100,10 @@ Before any reader is dispatched the contract must be complete: a non-empty brief
 non-empty Definition Of Done (the brief's `## Definition Of Done (task)` section, the file its unfenced in-section
 `DoD file:` line names under data/, or data/dod/<task>.md, all read through bin/fm-dod-lib.sh's section reader) and
 that named file; otherwise the head is held as `review pack not built: contract source missing: <names>` and nothing runs.
+Those Definition Of Done sources must name at least one item id, read by bin/fm-dod-lib.sh's fm_dod_item_ids;
+otherwise the head is held as `review pack not built: contract has no DoD item ids` before any reader is asked,
+no model is burned, and the merge is Main's. The pack's dod-items.txt lists the ids, one `<tier> <id>` line
+each with tier mandatory or supporting, and the request records them for the grade check.
 The protected-class decision reads every review row recorded for the exact head, whoever recorded it
 (for a PASS verify carried from an earlier head, the rows of that reviewed head, whose change is the same):
 any yes, missing or malformed answer, any report that is gone or no longer matches its recorded digest,
@@ -129,6 +138,8 @@ CLASSES = ("destructive", "irreversible", "security-sensitive")
 FACTS = (("loosens_deny_allow_list", r"loosens\s+a\s+deny\s+or\s+allow[\s-]*list"),
          ("widens_guard", r"widens\s+what\s+a\s+guard\s+permits"),
          ("customer_data_billing_spend", r"touches\s+customer\s+data,?\s+billing\s+or\s+spend"))
+# The assess-done-and-grade skill's criterion grades; Planned is its label for a later stage's part.
+GRADES = ("Passed", "Failed", "Unverified", "Blocked", "Planned")
 # A cadence, not a bound on any work: a head with nothing to do costs one forge read per interval.
 INTERVAL = int(os.environ.get("FM_PR_AUTO_REVIEW_INTERVAL", "120") or 0)
 MERGE_RETRY = int(os.environ.get("FM_PR_AUTO_REVIEW_MERGE_RETRY", "600") or 0)
@@ -407,17 +418,19 @@ def ready_reason(url, view):
 
 
 def runner_path(home):
+    """(path, why not): FM_REVIEW_RUNNER, else config/review-runner's first non-comment line, else the tracked runner."""
     path = os.environ.get("FM_REVIEW_RUNNER", "").strip()
     if not path:
         try:
-            for line in (home.config / "review-runner").read_text(encoding="utf-8").splitlines():
-                if line.strip() and not line.lstrip().startswith("#"):
-                    path = line.strip()
-                    break
+            lines = (home.config / "review-runner").read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            lines = []
         except (OSError, UnicodeError):
-            pass
-    if not path:
-        return None, "FM_REVIEW_RUNNER and config/review-runner are both unset"
+            return None, "config/review-runner is unreadable"
+        path = next((line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")), "")
+        if path == "off":
+            return None, "config/review-runner is off"
+        path = path or str(BIN / "fm-review-runner.py")
     if not os.path.isabs(path):
         return None, f"{path} is not an absolute path"
     if not (os.path.isfile(path) and os.access(path, os.X_OK)):
@@ -537,6 +550,47 @@ def parse_report(path, sha):
     return verdict, facts, protected, None
 
 
+def dod_item_ids(texts):
+    """{id: tier} for every Definition Of Done item in texts ((text, inline|file) pairs) by fm_dod_item_ids, or None when that reader fails.
+
+    An id a source marks mandatory stays mandatory when another source repeats it as supporting.
+    """
+    script = '. "$1/fm-dod-lib.sh" || exit 3; shift; while [ "$#" -ge 2 ]; do fm_dod_item_ids "$1" "$2"; shift 2; done; exit 0'
+    done = run(["bash", "-c", script, "fm-pr-auto-review", str(BIN), *[part for pair in texts for part in pair]])
+    if done.returncode != 0:
+        return None
+    ids = {}
+    for line in done.stdout.splitlines():
+        tier, _, ident = line.partition(" ")
+        if ident and ids.get(ident) != "mandatory":
+            ids[ident] = tier
+    return ids
+
+
+def dod_grade_problem(path, ids):
+    """None when the report grades every id in ids exactly once and every mandatory id Passed or Planned, else why not.
+
+    A grade is a line `DoD <id>: <grade>` with one of GRADES. This checks the report's form, not its substance.
+    """
+    if not ids:
+        return "the read has no recorded Definition Of Done item ids"
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()[1:]
+    except (OSError, UnicodeError):
+        return "the report is unreadable"
+    problems = []
+    for ident, tier in ids.items():
+        line = re.compile(rf"\W*DoD\s+[*_`]*{re.escape(ident)}[*_`]*\s*[:|][\s*_`]*({'|'.join(GRADES)})\b", re.IGNORECASE)
+        found = {match.group(1).capitalize() for match in map(line.match, lines) if match}
+        if not found:
+            problems.append(f"{ident} is not graded")
+        elif len(found) > 1:
+            problems.append(f"{ident} is graded {' and '.join(sorted(found))}")
+        elif tier == "mandatory" and found.isdisjoint(("Passed", "Planned")):
+            problems.append(f"mandatory {ident} is {found.pop()}")
+    return f"PASS report does not pass every DoD item: {'; '.join(problems)}" if problems else None
+
+
 def read_status(att):
     """'running' while the detached reader holds its lock, 'done' once it wrote its result, else why it ended without one."""
     adir = Path(att["dir"]).parent / (Path(att["dir"]).name + ".run")
@@ -635,6 +689,10 @@ def collect(home, task, url, sha, base, side, meta):
                 names = ", ".join(k for k, _ in FACTS if k not in facts)
                 reason = f"PASS report states no clear yes or no for: {names}"
                 burn(att, model_id, f"read of {sha[:12]} by {served} unusable: {reason}", reason)
+            continue
+        reason = dod_grade_problem(report, att.get("dod")) if verdict == "PASS" else None
+        if reason:
+            burn(att, model_id, f"read of {sha[:12]} by {served} unusable: {reason}", reason)
             continue
         plan, why = author_plan(home, task, url, sha, base)
         if plan is None:
@@ -758,8 +816,12 @@ def _verify_live_readiness_digests(home, task, record_dir, readiness_result, exp
     return None
 
 
-def contract_text_with_brief(home, task):
-    """(text, absent, brief_sha): same as contract_text plus exact sha256 of the packed brief.md bytes."""
+def contract_text_with_brief(home, task, dod_texts=None):
+    """(text, absent, brief_sha): same as contract_text plus exact sha256 of the packed brief.md bytes.
+
+    A dod_texts list receives each Definition Of Done source it packs as (text, scope) for fm_dod_item_ids:
+    the brief's own section as inline, a named or implicit DoD file as file.
+    """
     brief = home.data / task / "brief.md"
     data_root = Path(os.path.realpath(home.data))
     brief_real = Path(os.path.realpath(brief)) if os.path.lexists(str(brief)) else None
@@ -813,6 +875,8 @@ def contract_text_with_brief(home, task):
         else:
             present, span, pointer = section
             dod = present and not pointer and bool(span.strip())
+            if dod and dod_texts is not None:
+                dod_texts.append((span, "inline"))
             target = Path(os.path.realpath(pointer)) if pointer else None
             if target is not None and data_root in target.parents:
                 sources.insert(0, (f"DoD file {target.name}", target))
@@ -873,6 +937,8 @@ def contract_text_with_brief(home, task):
                 absent.append(name)
             continue
         dod = True
+        if dod_texts is not None:
+            dod_texts.append((body, "file"))
         if body not in seen:
             seen.add(body)
             parts.append(f"<!-- {name} -->\n{body}")
@@ -1045,9 +1111,15 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
         readiness_first, scope_first, problem = check_guard_readiness(home, task, worktree, base, sha, author_families)
         if problem:
             return problem
-    contract, absent, packed_brief_sha = contract_text_with_brief(home, task)
+    dod_texts = []
+    contract, absent, packed_brief_sha = contract_text_with_brief(home, task, dod_texts)
     if absent:
         return f"contract source missing: {', '.join(absent)}"
+    dod_ids = dod_item_ids(dod_texts)
+    if dod_ids is None:
+        return "the Definition Of Done reader (bin/fm-dod-lib.sh) failed"
+    if not dod_ids:
+        return "contract has no DoD item ids"
     contract_base = contract
     runner, _ = runner_path(home)
     review_dir = home.root / f"{task}.d" / f"{sha[:12]}-{slug(model_id)}"
@@ -1066,6 +1138,7 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     (review_dir / "pr.diff").write_text(diff.stdout, encoding="utf-8")
     (review_dir / "contract.md").write_text(contract, encoding="utf-8")
     (review_dir / "ci-evidence.md").write_text(ci_text(sha, view), encoding="utf-8")
+    (review_dir / "dod-items.txt").write_text("".join(f"{tier} {ident}\n" for ident, tier in dod_ids.items()), encoding="utf-8")
     again = gh_view(url)
     if not again or again["headRefOid"] != sha:
         return "the head moved while the review pack was built"
@@ -1092,7 +1165,8 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
                "closure_of": prior_fail["head"] if prior_fail is not None else None}
     write_atomic(run_dir / "request.json", json.dumps(request, indent=1) + "\n")
     head = side.head(sha)
-    head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers}
+    head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers,
+                                  "dod": dod_ids}
     side.save()
     lock = open(run_dir / "lock", "a+")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

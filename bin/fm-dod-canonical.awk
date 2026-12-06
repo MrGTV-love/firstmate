@@ -1,6 +1,7 @@
 # Validate the defining skill's tiered Markdown criteria without rewriting them.
 # action=legacy detects a legacy item; detect selects the tiered format;
-# check prints every structural problem in that format.
+# check prints every structural problem in that format; with emit_ids=1 it also
+# prints each item with one tier as a tab-led tier and id line.
 # The caller limits input to the contract's criteria, not its grading or history.
 
 BEGIN {
@@ -51,6 +52,7 @@ function finish_item(    i, f, name, title_without_tier, mandatory, supporting, 
   } else if (mandatory == 1) {
     mandatory_count++
   }
+  if (emit_ids && id != "" && mandatory + supporting == 1) print "\t" (mandatory ? "mandatory" : "supporting") "\t" id
   if (trim(title_without_tier) == "") {
     print "canonical item " name " has an empty outcome"
     bad = 1
