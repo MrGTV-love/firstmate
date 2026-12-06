@@ -2839,7 +2839,12 @@ An alarm starts when a non-fleet process exceeds the largest non-fleet resident 
 The boundary is an observed envelope, not proof that every resident process is healthy, so investigate any already-oversized process before accepting it as normal.
 A matching baseline is never silently replaced as usage grows; an invalid baseline, one whose readings show no spread, or one recorded for a different host name or RAM size, is unusable for alarms and is replaced by the next `baseline`.
 The recorded `rss_unreadable_pids` are missing measurements, not zero-RSS processes; a sandboxed reading may therefore miss a system daemon that an unrestricted host observer can read.
-The records contain process identity, run identity and resident size, not process arguments, environment contents or working directories.
+Each process also records its physical footprint, which counts the compressed pages resident size omits, so a process holding tens of GiB can show one or two GiB of resident size.
+Admission reads footprints only where libproc allows, which excludes other users' processes such as root daemons; the root probe fills those from setuid `top`, which takes seconds, and records the ten largest as `top_footprints` and, as `unreadable_footprints`, the pid, start time and footprint of up to 200 processes it filled that way at 256 MiB or more.
+If `top` or the process identity recheck after it fails, the probe still succeeds and records `footprint_error`.
+A pressure deferral, including a fresh spawn's refusal message, names the three largest footprints, taking a process unreadable to the admission from the latest root probe reading (its `unreadable_footprints`, or `top_footprints` for an older reading) only when its process id and exact kernel start time both match and showing that reading's time.
+Footprints are diagnostic: they never change admission, the alarm or any calibration.
+The records contain process identity, run identity, resident size and physical footprint, not process arguments, environment contents or working directories.
 
 Generated worker instructions name the memory-checked new-run entrypoint; on exit 75 the worker keeps its branch, declares a `paused:` host-memory wait with the refused reading, and waits for firstmate to re-admit it.
 Reattachment and gate responses remain direct so pressure cannot strand running validation.
