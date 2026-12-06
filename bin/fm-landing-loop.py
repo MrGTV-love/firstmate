@@ -398,7 +398,7 @@ def qualify(home, task, pr, meta, view, base_tip, default_branch):
         return "waiting-ci", f"checks still running: {', '.join(pending[:3])}"
     if problems:
         return "red-checks", f"red checks: {', '.join(name for _, name in problems[:3])}"
-    required, why = auto_review.required_contexts(pr, base_name)
+    required, why = auto_review.required_contexts(pr, base_name, timeout=GH_TIMEOUT)
     if why:
         return "waiting", f"required checks unreadable: {why}"
     missing = sorted(required - {e.get("name") or e.get("context") for e in rollup if isinstance(e, dict)})

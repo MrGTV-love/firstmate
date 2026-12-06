@@ -953,6 +953,15 @@ if len(args) >= 3 and args[0] == "pr" and args[1] == "view":
 if len(args) >= 2 and args[0] == "api" and "/compare/" in args[1]:
     print(json.dumps(data["compares"]["$pr_head"]))
     sys.exit(0)
+if len(args) >= 2 and args[0] == "api" and args[1] == "repos/example/repo":
+    print(json.dumps({"default_branch": "main"}))
+    sys.exit(0)
+if len(args) >= 2 and args[0] == "api" and "/branches/" in args[1]:
+    print(json.dumps({"protected": False}))
+    sys.exit(0)
+if len(args) >= 2 and args[0] == "api" and "/rules/branches/" in args[-1]:
+    print("[]")
+    sys.exit(0)
 sys.exit(1)
 PY
   cat > "$shim/fake-duration.py" <<'PY'
@@ -970,10 +979,19 @@ fi
 printf '%s\n' "\${NM_AUTHOR_MODELS:-}" > "$c6/rerun-models"
 SH
   printf 'kind=ship\nworktree=%s\nmodel=mistral-other\n' "$wt_loop" > "$home/state/c6-unrelated.meta"
-  chmod +x "$shim/gh" "$shim/fake-duration.py" "$shim/no-mistakes"
+  cat > "$shim/fake-review-record.py" <<'PY'
+#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+print(json.dumps({"schema": "fm-review-verification.v1", "ok": True, "basis": "independent-review",
+                  "pr": args[args.index("--pr") + 1], "head": args[args.index("--head") + 1],
+                  "source": "no-mistakes", "protected_class": "no"}))
+PY
+  chmod +x "$shim/gh" "$shim/fake-duration.py" "$shim/no-mistakes" "$shim/fake-review-record.py"
   env -u FM_STATE_OVERRIDE -u NM_AUTHOR_MODELS FM_TASK_ID=c6-unrelated PATH="$shim:$PATH" \
-    FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" FM_HOME="$home" \
-    python3 "$ROOT/bin/fm-landing-loop.py" step --no-reconcile >/dev/null \
+    FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_LANDING_LOOP_REVIEW_RECORD_BIN="$shim/fake-review-record.py" FM_HOME="$home" \
+    python3 "$ROOT/bin/fm-landing-loop.py" step --no-reconcile >&2 \
     || fail 'C6: fm-landing-loop step failed'
   local i=0
   while [ "$i" -lt 40 ] && [ ! -s "$c6/rerun-models" ]; do

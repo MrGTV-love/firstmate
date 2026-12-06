@@ -172,7 +172,7 @@ def run(command, home=None, **kwargs):
     try:
         return subprocess.run(command, capture_output=True, text=True, check=False,
                               env=home.env() if home else None, **kwargs)
-    except OSError as exc:  # a missing tool is a failed read, never a crash of the pass
+    except (OSError, subprocess.TimeoutExpired) as exc:  # a missing or stalled tool is a failed read, never a crash of the pass
         return subprocess.CompletedProcess(command, 127, "", str(exc))
 
 
@@ -329,7 +329,7 @@ def checks_not_green(rollup):
     return problems
 
 
-def required_contexts(url, base):
+def required_contexts(url, base, timeout=None):
     """(names, why): the contexts the base branch requires, from classic protection and active rulesets; why when unreadable."""
     owner, repo, _ = PR_URL.fullmatch(url).groups()
     segment = urllib.parse.quote(base, safe="")
@@ -342,7 +342,7 @@ def required_contexts(url, base):
         else:
             why = "a required check name is unreadable"
 
-    branch = run(["gh", "api", f"repos/{owner}/{repo}/branches/{segment}"])
+    branch = run(["gh", "api", f"repos/{owner}/{repo}/branches/{segment}"], timeout=timeout)
     try:
         payload = json.loads(branch.stdout) if branch.returncode == 0 else None
     except ValueError:
@@ -358,7 +358,7 @@ def required_contexts(url, base):
                 add(item.get("context") if isinstance(item, dict) else None)
             for context in required.get("contexts") or []:
                 add(context)
-    rules = run(["gh", "api", "--paginate", f"repos/{owner}/{repo}/rules/branches/{segment}"])
+    rules = run(["gh", "api", "--paginate", f"repos/{owner}/{repo}/rules/branches/{segment}"], timeout=timeout)
     if rules.returncode != 0:
         if "Upgrade to GitHub Pro or make this repository public" not in rules.stderr:
             why = "the branch rules could not be read"
