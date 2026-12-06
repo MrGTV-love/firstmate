@@ -963,7 +963,7 @@ jobs:
               verdict=$(printf '%s\n' "$rows" | awk -F '\t' '
                 NF == 0 || $1 == "CI gate" || $1 == "Cancel PR run on first failure" { next }
                 $1 != "Behavior timing aggregate" && $2 != "completed" { open = 1 }
-                ($3 == "failure" || $3 == "timed_out") && failed == "" { failed = $1 }
+                ($3 == "failure" || $3 == "timed_out" || $3 == "cancelled") && failed == "" { failed = $1 }
                 END {
                   if (failed != "" && open) print "cancel\t" failed
                   else if (open) print "wait"
