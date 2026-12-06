@@ -928,7 +928,7 @@ cmd_arm() {  # <task-id> [--run]
 }
 
 cmd_run() {  # <task-id> [--now]
-  local id=${1:-} force=0 pr
+  local id=${1:-} force=0 pr real
   [ "${2:-}" != --now ] || force=1
   valid_id "$id" || die "invalid task id"
   [ -d "$STATE" ] || die "state directory not found: $STATE"
@@ -950,7 +950,7 @@ cmd_run() {  # <task-id> [--now]
     if [ -e "$R_COPY" ]; then
       # This process has fetched nothing yet, and the removal below proves under
       # the project lock, where it may not: fetch what it needs first.
-      fm_mp_find_nested "$R_COPY" && prove_nested_git fetch || true
+      real=$(fm_mp_real "$R_COPY") && fm_mp_find_nested "$real" && prove_nested_git fetch || true
       remove_returned "$R_COPY" "$R_PROJECT" "teardown completed"
     else
       finish_reaped "teardown completed; the returned copy is gone"

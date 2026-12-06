@@ -1477,6 +1477,32 @@ scn_returned_copy_leased_again_before_the_retry_is_left() {
   return 0
 }
 
+# A record may spell the returned copy through a symlink (settle_copy keeps that
+# spelling when its first read fails): the retry still fetches for the nested
+# copy it then proves under the lock.
+scn_returned_copy_recorded_through_a_symlink_is_removed() {
+  local lock holder
+  make_world
+  make_nested .claude/worktrees/n1
+  printf 'ok\n' > "$W/stub.mode"
+  lock=$(project_lock_path)
+  sleep 120 &
+  holder=$!
+  WORKER_PIDS+=("$holder")
+  mkdir "$lock"
+  printf '%s\n' "$holder" > "$lock/pid"
+  go
+  [ "$(rec_field t1 returned)" = 1 ] || why "the returned copy was not recorded for the retry" || return 1
+  kill "$holder" 2>/dev/null || true
+  rm -rf "$lock"
+  ln -s "$POOL" "$W/pool-link"
+  sed "s|^copy=.*|copy=$W/pool-link/pool1/1/repo|" "$STATE/t1.merge-prune" > "$W/rec" && mv -f "$W/rec" "$STATE/t1.merge-prune"
+  [ "$(rec_field t1 copy)" = "$W/pool-link/pool1/1/repo" ] || why "the fixture did not record the symlinked spelling" || return 1
+  set_rec t1 next_at 0
+  prune run t1 >/dev/null 2>&1
+  [ ! -e "$COPY" ] && [ "$(destroy_calls)" = 1 ] || why "a copy recorded through a symlink was not removed: $(rec_field t1 reason)" || return 1
+}
+
 # A lease read that fails after a completed teardown proves nothing: the copy and
 # the prune record stay, the retry is quiet, the one wake comes when the retries
 # run out, and a retry that can read the lease again removes the returned copy.
@@ -2892,6 +2918,7 @@ test_copy_that_is_not_a_pool_slot_is_left_after_teardown() { assert_scenario scn
 test_returned_copy_leased_again_before_the_retry_is_left() { assert_scenario scn_returned_copy_leased_again_before_the_retry_is_left "the retry reads the lease again and leaves a returned slot that a new launch leased"; }
 test_unread_lease_after_teardown_retries_quietly() { assert_scenario scn_unread_lease_after_teardown_retries_quietly "a lease read that fails after teardown keeps the copy and record, retries quietly, wakes once when retries run out, and a readable retry removes the copy"; }
 test_returned_copy_with_unique_ignored_file_is_kept() { assert_scenario scn_returned_copy_with_unique_ignored_file_is_kept "a returned copy with a unique ignored file is kept with one wake"; }
+test_returned_copy_recorded_through_a_symlink_is_removed() { assert_scenario scn_returned_copy_recorded_through_a_symlink_is_removed "a retry removes a returned copy recorded through a symlink, with its nested clone proved by the physical path"; }
 test_returned_copy_preserves_bug_evidence_first() { assert_scenario scn_returned_copy_preserves_bug_evidence_first "a returned copy's preserve-list records are copied with checksums before it is removed"; }
 test_fallback_backs_off_while_the_project_lock_is_held() { assert_scenario scn_project_lock_busy_backs_off "a project lock held by another actor stops nothing, backs off silently, and the retry finishes"; }
 test_fallback_removes_a_copy_whose_preserve_paths_are_empty() { assert_scenario scn_empty_preserve_paths_do_not_keep_the_copy "an empty preserve-list path, in the copy or a nested copy, has nothing to checksum and does not keep the copy"; }
@@ -3646,6 +3673,7 @@ ALL_TESTS=(
   test_returned_copy_leased_again_before_the_retry_is_left
   test_unread_lease_after_teardown_retries_quietly
   test_returned_copy_with_unique_ignored_file_is_kept
+  test_returned_copy_recorded_through_a_symlink_is_removed
   test_returned_copy_preserves_bug_evidence_first
   test_fallback_removes_a_copy_whose_preserve_paths_are_empty
   test_e2e_merge_prunes_the_copy_with_the_real_teardown

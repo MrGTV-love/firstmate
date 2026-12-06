@@ -706,11 +706,15 @@ process_inside() {  # <copy>
 CLASS=
 REASON=
 APPLY=0
+REMOVING=0
 
 CLONE_KEYS=()
 CLONE_COMMON=()
 CLONE_DEFAULT_READ=()
 CLONE_DEFAULT_REF=()
+CLONE_DEFAULT_COMMIT=()
+CLONE_DEFAULT_TREE=()
+CLONE_MERGE_DRIVERS=()
 CLONE_DEFAULT_UNASKED=()
 CLONE_I=0
 
@@ -727,6 +731,9 @@ clone_row() {  # <clone>
   CLONE_COMMON[CLONE_I]=
   CLONE_DEFAULT_READ[CLONE_I]=0
   CLONE_DEFAULT_REF[CLONE_I]=
+  CLONE_DEFAULT_COMMIT[CLONE_I]=
+  CLONE_DEFAULT_TREE[CLONE_I]=
+  CLONE_MERGE_DRIVERS[CLONE_I]=
   CLONE_DEFAULT_UNASKED[CLONE_I]=
 }
 
@@ -743,10 +750,11 @@ same_repository() {  # <copy> <clone>
 }
 
 # True when the copy's content is already in the default branch, by the one
-# merge-tree rule of bin/fm-task-copy-lib.sh. Which branch that is gets resolved,
-# and with --apply fetched, once per clone per run; the others read the refs that
-# are already here. Every proof, rechecks included, reads the commit that branch
-# names now, so a ref moved during the run is never judged by its old commit.
+# merge-tree rule of bin/fm-task-copy-lib.sh. The default branch, its commit and
+# tree and the merge driver keys are resolved, and with --apply fetched, once per
+# clone per run; the others read the refs that are already here. While removals
+# run (REMOVING), every proof reads the commit that branch names now, so a ref
+# moved during the run never releases a copy by its old commit.
 content_in_default() {  # <copy> <clone>
   local fetch=no-fetch resolved
   clone_row "$2"
@@ -755,18 +763,26 @@ content_in_default() {  # <copy> <clone>
     fm_task_copy_resolve_default "$2" "$2" "" "$fetch" || true
     CLONE_DEFAULT_READ[CLONE_I]=1
     CLONE_DEFAULT_REF[CLONE_I]=$FM_TASK_COPY_DEFAULT_REF
+    CLONE_DEFAULT_COMMIT[CLONE_I]=$FM_TASK_COPY_DEFAULT_COMMIT
+    CLONE_DEFAULT_TREE[CLONE_I]=$FM_TASK_COPY_DEFAULT_TREE
+    CLONE_MERGE_DRIVERS[CLONE_I]=$FM_TASK_COPY_MERGE_DRIVERS
     CLONE_DEFAULT_UNASKED[CLONE_I]=$FM_TASK_COPY_UNASKED
   fi
   if [ -z "${CLONE_DEFAULT_REF[CLONE_I]}" ]; then
     FM_TASK_COPY_UNASKED=${CLONE_DEFAULT_UNASKED[CLONE_I]}
     return 1
   fi
-  if ! resolved=$(git -C "$2" rev-parse "${CLONE_DEFAULT_REF[CLONE_I]}^{commit}" "${CLONE_DEFAULT_REF[CLONE_I]}^{tree}" 2>/dev/null); then
-    FM_TASK_COPY_UNASKED='the content check could not compare with the default branch'
-    return 1
+  FM_TASK_COPY_DEFAULT_COMMIT=${CLONE_DEFAULT_COMMIT[CLONE_I]}
+  FM_TASK_COPY_DEFAULT_TREE=${CLONE_DEFAULT_TREE[CLONE_I]}
+  FM_TASK_COPY_MERGE_DRIVERS=${CLONE_MERGE_DRIVERS[CLONE_I]}
+  if [ "$REMOVING" = 1 ]; then
+    if ! resolved=$(git -C "$2" rev-parse "${CLONE_DEFAULT_REF[CLONE_I]}^{commit}" "${CLONE_DEFAULT_REF[CLONE_I]}^{tree}" 2>/dev/null); then
+      FM_TASK_COPY_UNASKED='the content check could not compare with the default branch'
+      return 1
+    fi
+    FM_TASK_COPY_DEFAULT_COMMIT=${resolved%%$'\n'*}
+    FM_TASK_COPY_DEFAULT_TREE=${resolved#*$'\n'}
   fi
-  FM_TASK_COPY_DEFAULT_COMMIT=${resolved%%$'\n'*}
-  FM_TASK_COPY_DEFAULT_TREE=${resolved#*$'\n'}
   fm_task_copy_content_in_resolved "$1" HEAD
 }
 
@@ -1828,6 +1844,7 @@ apply_removals() {
   FAILED_COUNT=0
   FREED_KIB=0
   FREED_UNMEASURED=0
+  REMOVING=1
   clear_stale_receipts
   while IFS= read -r line; do
     [ -n "$line" ] || continue
