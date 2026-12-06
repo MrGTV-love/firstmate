@@ -192,7 +192,9 @@ jobs:
       - name: Lint changed roots and transitive callers
         env:
           FM_LINT_REQUIRE_BOUNDS: '1'
-          FM_LINT_JOBS: '2'
+          # One worker: this job's self-hosted places have 11 GiB, and one root
+          # may use ~8 GiB of heap under its cap (see bin/fm-lint.sh).
+          FM_LINT_JOBS: '1'
           FM_LINT_ALLOW_CI_CACHE: '1'
           FM_LINT_CACHE_DIR: ${{ runner.temp }}/fm-lint-cache
         run: |
@@ -302,8 +304,10 @@ jobs:
         env:
           # Fail closed rather than lint uncapped when a configured per-root
           # bound (wall deadline or memory rlimit) cannot be enforced here.
-          # Two workers fit the 16 GiB hosted runner without risking multi-root
-          # GHC OOM; the content-addressed cache reuses unchanged roots.
+          # Two workers on the 16 GiB hosted runner. Two of the heaviest roots
+          # (~7.95 GiB each, see bin/fm-lint.sh) can still overrun it; one
+          # worker would roughly double this job's wall time. The
+          # content-addressed cache reuses unchanged roots.
           FM_LINT_REQUIRE_BOUNDS: '1'
           FM_LINT_JOBS: '2'
           FM_LINT_ALLOW_CI_CACHE: '1'

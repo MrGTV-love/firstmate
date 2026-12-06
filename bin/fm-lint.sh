@@ -1899,13 +1899,16 @@ ROOT_GRACE=${FM_LINT_ROOT_GRACE:-5}
 # 12 GiB of virtual address space per analysis process. ulimit -v caps
 # address space, not resident memory; ShellCheck's GHC runtime reserves about
 # a third of that space, leaving ~8 GiB usable heap per root. Measured x86_64
-# demand for the heaviest roots is near 5.5-6 GiB: the 8 GiB address-space
+# demand for the heaviest roots reaches that heap: the 8 GiB address-space
 # cap's ~5.33 GiB wall caught bin/fm-spawn.sh, bin/fm-teardown.sh,
 # tests/fm-pending-reply.test.sh, and
-# tests/fm-launch-prompt-signals-live-e2e.test.sh. CI runs up to FM_LINT_JOBS=2
-# workers per lint job (with ShellCheck cache opt-in via FM_LINT_ALLOW_CI_CACHE=1):
-# two of those measured 5.5-6 GiB roots fit the 16 GiB hosted runner. Local lint
-# also defaults to two workers; two such caps allow ~16 GiB resident plus host
+# tests/fm-launch-prompt-signals-live-e2e.test.sh, and CI recorded
+# bin/fm-watch.sh and bin/fm-idle-session-reap.sh at ~7.95 GiB resident. Two
+# such roots overrun a 16 GiB runner. CI's changed-roots job runs
+# FM_LINT_JOBS=1 on its 11 GiB self-hosted places; the partition jobs run
+# FM_LINT_JOBS=2 on the 16 GiB hosted runner (with ShellCheck cache opt-in via
+# FM_LINT_ALLOW_CI_CACHE=1). Local lint
+# defaults to two workers; two such caps allow ~16 GiB resident plus host
 # overhead, so use FM_LINT_JOBS=1 on smaller local machines. A root that exceeds
 # its cap fails by name.
 # Never drop diagnostic rules or leave a source owner unchecked to fit a root
