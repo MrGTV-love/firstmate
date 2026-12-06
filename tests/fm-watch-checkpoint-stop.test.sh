@@ -417,8 +417,8 @@ SH
 # that second copy was sent, so a watcher reached by both never finishes it. Its
 # deadline expires on an event, once the fixture's traps are installed, and it
 # signals its command only while that command is its unreaped child. As a real
-# tool does, it starts its kill-after grace at the stop itself, so a fixture
-# whose cleanup never starts is KILLed after it.
+# tool does, it starts its kill-after grace once it has sent its stop signal,
+# never before, so a fixture whose cleanup never starts is KILLed after it.
 test_fallback_tool_stop_signal_reaches_the_watcher_once() {
   local home bin tool
   home=$(make_home fallback-once)
@@ -442,10 +442,10 @@ exec perl -MPOSIX=:sys_wait_h -e '
   while (waitpid($child, WNOHANG) == 0) {
     if (!$timed_out && -e "$home/ready") {
       $timed_out = 1;
-      $SIG{ALRM} = sub { kill "KILL", 0 };
-      alarm $grace;
       local $SIG{$sig} = "IGNORE";
       kill $sig, 0;
+      $SIG{ALRM} = sub { kill "KILL", 0 };
+      alarm $grace;
       select undef, undef, undef, 0.05 until -e "$home/cleanup-started" || waitpid($child, WNOHANG) != 0;
       kill $sig, $child if waitpid($child, WNOHANG) == 0;
       open my $s, ">", "$home/direct-sent" or die; close $s;
