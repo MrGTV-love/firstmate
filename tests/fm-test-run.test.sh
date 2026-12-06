@@ -186,6 +186,8 @@ init_changed_fixture_repo() {
   printf '# .claude/settings.json\n# .pi/extensions/fm-primary-turnend-guard.ts\n' \
     >>"$repo/tests/fm-arm-pretool-check.test.sh"
   printf '# .pi/extensions/fm-primary-pi-watch.ts\n' >>"$repo/tests/fm-pi-watch-extension.test.sh"
+  printf '# .agents/skills/harness-adapters/SKILL.md\n' | tee -a "$repo/tests/fm-harness-adapter-references.test.sh" \
+    >>"$repo/tests/fm-harness-adapter-instructions-live-e2e.test.sh"
   mkdir -p \
     "$repo/.agents/skills/example" \
     "$repo/.agents/skills/harness-adapters/references/common" \
@@ -305,21 +307,15 @@ test_changed_runner_surfaces_select_their_family() {
   git -C "$repo" add bin/fm-test-run.sh
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm runner-change
 
-  # The same holds for the surfaces that document that contract.
+  # The surfaces that document that contract are prose: they select the
+  # suites that read them, and no fixture suite does.
   printf '\n' >>"$repo/docs/fm-test-isolation-proof.md"
   printf '\n' >>"$repo/CONTRIBUTING.md"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD | LC_ALL=C sort)
-  case "$listed" in
-    *tests/fm-documentation-audiences.test.sh*) ;;
-    *) fail "documentation surface change did not select audience coverage: $listed" ;;
-  esac
-  case "$listed" in
-    *tests/fm-brief.test.sh*) ;;
-    *) fail "documentation surface change did not select its curated family: $listed" ;;
-  esac
+  [ -z "$listed" ] || fail "documentation surfaces no suite reads selected suites: $listed"
 
   rm -rf "$tmp"
-  pass "runner and its documentation surfaces select their curated family, not just their contract owners"
+  pass "the runner selects its curated family, and its documentation surfaces only their readers"
 }
 
 test_shell_line_ending_policy_selects_runner_contract() {
@@ -887,12 +883,11 @@ test_teardown_groups_share_helper_and_stay_selectable() {
     script=$group.test.sh
     assert_contains "$listed" "tests/$script" "the shared teardown helper change must select $script"
   done
-  # The reference scan selects the consumer's whole family, and every teardown
-  # group is in pr-forge. So the helper change must land exactly on that family
-  # in this fixture - nothing outside it, nothing missing from it.
-  expected=$(cd "$repo" && bin/fm-test-run.sh --list --family pr-forge | LC_ALL=C sort)
+  # The reference scan selects each suite naming the helper, never their whole
+  # pr-forge family: exactly the groups in this fixture.
+  expected=$(printf 'tests/%s.test.sh\n' "${groups[@]}" | LC_ALL=C sort)
   [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] \
-    || fail "the teardown helper change must select exactly the pr-forge family; got: $(printf '%s\n' "$listed" | tr '\n' ' ')"
+    || fail "the teardown helper change must select exactly its groups; got: $(printf '%s\n' "$listed" | tr '\n' ' ')"
   git -C "$repo" add tests
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm teardown-helper-change
   printf '\n' >>"$repo/tests/$lock_helper"
@@ -1005,8 +1000,7 @@ test_changed_dependency_selection_and_unmapped_failure() {
   printf '\n' >>"$repo/.pi/extensions/fm-primary-pi-watch.ts"
   printf '\n' >>"$repo/.pi/extensions/fm-primary-turnend-guard.ts"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
-  assert_contains "$listed" "tests/fm-ask-user-authority.test.sh" "skill source selects pure contract coverage"
-  assert_contains "$listed" "tests/fm-arm-pretool-check.test.sh" "Claude and Pi source selects hook coverage"
+  assert_not_contains "$listed" "tests/fm-ask-user-authority.test.sh" "a skill no suite reads selects no family"
   assert_contains "$listed" "tests/fm-pi-watch-extension.test.sh" "Pi source selects watcher coverage"
   assert_contains "$listed" "tests/fm-pi-windows-shell-invocation.test.sh" \
     "turn-end extension selects native-Windows shell coverage"
@@ -1163,15 +1157,16 @@ test_changed_dependency_selection_and_unmapped_failure() {
   printf '\n' >>"$repo/src/unmapped.ts"
   rc=0
   (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" || rc=$?
-  [ "$rc" -eq 2 ] || fail "unmapped changed source must fail with exit 2, got $rc"
+  [ "$rc" -eq 0 ] || fail "unmapped source must select the complete suite, got exit $rc"
+  grep -Fxq tests/fm-backend-orca.test.sh "$tmp/out" || fail "unmapped source did not select the complete suite"
   grep -Fq 'no changed-test mapping for source path: src/unmapped.ts' "$tmp/err" \
-    || fail "unmapped changed source failure is not actionable: $(cat "$tmp/err")"
+    || fail "the complete-suite selection does not name the unmapped source: $(cat "$tmp/err")"
 
   rm -f "$repo/src/unmapped.ts"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
   [ -z "$listed" ] || fail "a retired unmapped source without consumers selected tests: $listed"
   rm -rf "$tmp"
-  pass "changed selection covers dependents, fails closed for live unmapped source, and accepts retired unconsumed source"
+  pass "changed selection covers dependents, takes the complete suite for live unmapped source, and accepts retired unconsumed source"
 }
 
 test_changed_fleet_snapshot_selects_only_its_exact_ledger_consumer() {
@@ -1282,6 +1277,9 @@ test_changed_status_owners_select_all_consuming_tests() {
         fi
       } | LC_ALL=C sort -u
     )
+    # A suite that runs a selected suite from the real tree joins it.
+    expected=$({ printf '%s\n' "$expected"; for p in guard-audit-closure:guard-lint guard-audit-closure:guard-telemetry skill-turn-security:skill-turn skill-turn-security:skill-turn-adapters test-fixtures:gitignore-config; do
+      grep -Fxq "tests/fm-${p#*:}.test.sh" <<<"$expected" && printf 'tests/fm-%s.test.sh\n' "${p%%:*}"; done; } | LC_ALL=C sort -u)
     [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] \
       || fail "$owner change must select exactly its ten consuming families and owner-specific scripts: $listed"
     for script in \
@@ -2865,9 +2863,10 @@ test_changed_shared_fixture_selects_its_readers() {
   printf '\n' >>"$repo/tests/unread-thing.sh"
   rc=0
   (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) >"$tmp/out" 2>"$tmp/err" || rc=$?
-  [ "$rc" -eq 2 ] || fail "an unread tests/ path must still fail with exit 2, got $rc"
+  [ "$rc" -eq 0 ] || fail "an unread tests/ path must select the complete suite, got exit $rc"
+  grep -Fxq tests/fm-backend-orca.test.sh "$tmp/out" || fail "an unread tests/ path did not select the complete suite"
   grep -Fq 'no changed-test mapping for source path: tests/unread-thing.sh' "$tmp/err" \
-    || fail "the refusal did not name the unread tests/ path: $(cat "$tmp/err")"
+    || fail "the complete-suite selection did not name the unread tests/ path: $(cat "$tmp/err")"
   git -C "$repo" checkout -q -- tests/unread-thing.sh
 
   # A nested tests/fixtures/<dir>/<name>-fixture.sh still reaches the
@@ -2878,7 +2877,7 @@ test_changed_shared_fixture_selects_its_readers() {
     "a nested fixture selects the suite that reads its directory"
 
   rm -rf "$tmp"
-  pass "a changed shared test fixture selects its readers while an unread tests/ path still refuses"
+  pass "a changed shared test fixture selects its readers while an unread tests/ path selects the complete suite"
 }
 
 test_changed_omp_composer_captures_select_their_consumers() {
@@ -2915,10 +2914,10 @@ test_changed_omp_composer_captures_select_their_consumers() {
   rc=0
   (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
     >"$tmp/out" 2>"$tmp/err" || rc=$?
-  expect_code 2 "$rc" "an unrelated flat capture must remain unmapped"
+  expect_code 0 "$rc" "an unrelated flat capture must select the complete suite"
   assert_contains "$(cat "$tmp/err")" "tests/fixtures/unmapped.ansi" \
-    "the refusal must identify the unrelated capture"
-  pass "changed omp captures select their exact consumers without admitting unrelated fixtures"
+    "the complete-suite selection must identify the unrelated capture"
+  pass "changed omp captures select their exact consumers, and an unrelated capture the complete suite"
 }
 
 # Workers are handed scripts in order, so the slowest script must start first or
