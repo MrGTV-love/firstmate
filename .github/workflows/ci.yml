@@ -26,7 +26,7 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Timeout policy: docs/fm-test-portable-shards.md "Timeouts" owns the three
+# Timeout policy: docs/fm-test-portable-shards.md "Timeouts" owns the four
 # tiers and their rationale; tests/fm-ci-workflow.test.sh guards this workflow.
 # Each job comment identifies the tier implemented by its executable value.
 #
@@ -530,7 +530,8 @@ jobs:
     # Normal tier (see the timeout policy above).
     timeout-minutes: 60
     strategy:
-      fail-fast: false
+      # A pull request stops its other shards on the first failure; main keeps every shard's result.
+      fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
@@ -591,8 +592,9 @@ jobs:
     # Normal tier (see the timeout policy above).
     timeout-minutes: 60
     strategy:
-      # Every shard reports so one failure never hides another shard's result.
-      fail-fast: false
+      # On main every shard reports so one failure never hides another shard's result.
+      # A pull request stops its other shards on the first failure instead.
+      fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
@@ -665,7 +667,8 @@ jobs:
     # there with the always() cleanup and timing upload still running.
     timeout-minutes: 120
     strategy:
-      fail-fast: false
+      # A pull request stops its other shards on the first failure; main keeps every shard's result.
+      fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix:
         shard: [1, 2, 3]
     steps:
@@ -923,6 +926,78 @@ jobs:
           FM_TEST_ONLY: test_recovery_when_ps_is_not_executable
         run: /bin/bash tests/fm-pending-reply.test.sh
 
+  # A pull request run stops spending runners once it is already red: after the
+  # planner and the cheap checks have all reported, the first failed job cancels
+  # the rest of the run. GitHub cancels whole runs only, so needing the cheap
+  # checks is what keeps a behavior failure from cancelling them. Main pushes
+  # keep every result. Fork pull requests get a read-only token that cannot
+  # cancel, so they skip this job and keep only the in-matrix fail-fast.
+  # ci-gate needs this job and accepts only success or skipped from it, so a
+  # run cancelled from outside while this job polls also ends red, and a green
+  # run waits for this job's last poll.
+  cancel-on-failure:
+    name: Cancel PR run on first failure
+    runs-on: ubuntu-latest
+    needs: [pr-plan, lint-pr, lint, test-coverage, invariants]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.pr-plan.result == 'success'
+    # The only job that holds actions: write; it checks out nothing.
+    permissions:
+      actions: write
+    # Watcher tier: its deadline outlasts the slowest behavior job's own limit
+    # (the Herdr backstop), and it stops at that deadline before this cap so it
+    # never times out red.
+    timeout-minutes: 130
+    steps:
+      - name: Cancel the run once a job has failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # One job-list read a minute keeps every concurrent watcher well inside
+          # the repository's shared 1,000-requests-an-hour token budget.
+          POLL_SECONDS: '60'
+          DEADLINE_SECONDS: '7500'
+        run: |
+          set -u
+          run_api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          while :; do
+            if rows=$(gh api --paginate "$run_api/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+              --jq '.jobs[] | [.name, .status, .conclusion // ""] | @tsv'); then
+              # Neither this job nor the gate that waits for it is work left to cancel.
+              # The seconds-long aggregate never counts as work left, but its failure
+              # still triggers a cancel.
+              verdict=$(printf '%s\n' "$rows" | awk -F '\t' '
+                NF == 0 || $1 == "CI gate" || $1 == "Cancel PR run on first failure" { next }
+                $1 != "Behavior timing aggregate" && $2 != "completed" { open = 1 }
+                ($3 == "failure" || $3 == "timed_out") && failed == "" { failed = $1 }
+                END {
+                  if (failed != "" && open) print "cancel\t" failed
+                  else if (open) print "wait"
+                  else print "done"
+                }')
+              case "$verdict" in
+                done)
+                  echo "No unfinished job is left to cancel."
+                  exit 0
+                  ;;
+                cancel*)
+                  echo "::notice::${verdict#cancel?} failed; cancelling the rest of this pull request run."
+                  gh api -X POST "$run_api/cancel" >/dev/null \
+                    || echo "::warning::could not cancel this run; its remaining jobs keep running"
+                  exit 0
+                  ;;
+              esac
+            else
+              echo "::warning::could not list this run's jobs; retrying"
+            fi
+            if [ "$SECONDS" -ge "$DEADLINE_SECONDS" ]; then
+              echo "::warning::stopped watching after ${DEADLINE_SECONDS}s; the remaining jobs keep running"
+              exit 0
+            fi
+            sleep "$POLL_SECONDS"
+          done
+
   # The one required CI context. Whichever scope pr-plan chose, a failed,
   # cancelled, or missing lane fails this job, so the ruleset need not list
   # lanes that only report on some runs.
@@ -945,6 +1020,7 @@ jobs:
       - tests-herdr
       - macos-stock-bash
       - tests-timing-aggregate
+      - cancel-on-failure
     if: always()
     # Fast tier: the gate reads the needed job results in seconds.
     timeout-minutes: 5
