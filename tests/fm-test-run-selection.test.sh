@@ -61,6 +61,11 @@ init_repo() {
   : >"$REPO/tests/base-helpers.sh"
   mkdir -p "$REPO/tests/assets/fake-bin" && : >"$REPO/tests/assets/fake-bin/df"
   printf '# base-helpers.sh tests/assets/fake-bin/df\n' >>"$REPO/tests/fm-zz-selection-other.test.sh"
+  # A fixture one suite names whole and another builds from its directory.
+  : >"$REPO/tests/fixtures/zz-built.jsonl"
+  printf '# tests/fixtures/zz-built.jsonl\n' >>"$REPO/tests/fm-zz-selection-probe.test.sh"
+  # shellcheck disable=SC2016  # the reader's own unexpanded text
+  printf 'fixtures=$ROOT/tests/fixtures\ncat "$fixtures/zz-built.jsonl"\n' >>"$REPO/tests/fm-check-unregister.test.sh"
   # A guard registry that names a file, read by one suite.
   mkdir -p "$REPO/docs/guards" && printf '{"test": "tests/zz_guarded_test.py"}\n' >"$REPO/$REGISTRY"
   : >"$REPO/tests/zz_guarded_test.py"
@@ -149,10 +154,13 @@ test_base_library_reach_selects_every_suite() {
   expect_selection "a fake tool the base library puts on PATH" "$all"
   changed_list tests/base-helpers.sh
   expect_selection "a helper the base library sources" "$all"
+  changed_list tests/fixtures/zz-built.jsonl
+  expect_selection "a fixture a suite builds from its directory" \
+    "$(printf 'tests/%s\n' fm-check-unregister.test.sh fm-zz-selection-probe.test.sh)"
   rm "$REPO/tests/zz_guarded_test.py"
   changed_list
   expect_selection "a removed file the guard registry names" "tests/fm-ask-user-authority.test.sh"
-  pass "what the base library sources or puts on PATH selects every suite, and a removed registry file the registry's readers"
+  pass "what the base library sources or puts on PATH selects every suite, a built-up fixture path its builder, and a removed registry file the registry's readers"
 }
 
 test_imported_library_selects_its_importers_readers() {

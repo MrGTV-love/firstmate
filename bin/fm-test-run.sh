@@ -247,7 +247,8 @@
 # each as that SCRIPT and never widened to its family, because a reference is
 # per-script evidence. A bin/ path with no curated family adds the curated
 # selection of the bin/ scripts naming its basename; any other path adds the
-# tests naming a bin/ script whose code names the path (file_readers). A skill
+# tests naming a bin/ script whose code names the path, or naming a $ROOT/
+# directory above it and the rest of the path below it (file_readers). A skill
 # or a doc the map names (AGENTS.md, CONTRIBUTING.md,
 # docs/supervision-protocols/) is selected by the tests that read it
 # (prose_readers), and selects nothing when no test does. Any doc file the
@@ -2015,9 +2016,10 @@ prose_readers() {  # <path> [<needle>...]
 # names paths only as patterns, so it is never such a script. A file under a
 # source directory such as .opencode/ or .pi/ is also read through the files
 # of that directory that import it by name, up to three imports deep, so the
-# suites naming an importer read it too. Fails when no suite reads the file.
+# suites naming an importer read it too. A suite may also build the path
+# (built_path_readers). Fails when no suite reads the file.
 file_readers() {  # <path>
-  local b reader
+  local b reader found=1
   local -a scripts=() readers=()
   for b in bin/* bin/backends/*; do
     [ -f "$b" ] && [ "$b" != bin/fm-test-run.sh ] && scripts+=("$b")
@@ -2029,7 +2031,26 @@ file_readers() {  # <path>
   while IFS= read -r reader; do
     readers+=("$reader")
   done < <(source_importers "$1")
-  prose_readers "$1" "${readers[@]+"${readers[@]}"}"
+  prose_readers "$1" "${readers[@]+"${readers[@]}"}" && found=0
+  built_path_readers "$1" && found=0
+  return "$found"
+}
+
+# built_path_readers <path>: the suites that build <path> from a repository
+# directory above it and the rest of the path below that directory, as in
+# fixtures=$ROOT/tests/fixtures and then "$fixtures/<name>": a suite naming
+# both reads the file without naming its whole path. Fails when none does.
+built_path_readers() {  # <path>
+  local dir=$1 rest='' s found=1
+  while [ "${dir%/*}" != "$dir" ]; do
+    rest=${dir##*/}${rest:+/$rest}
+    dir=${dir%/*}
+    while IFS= read -r s; do
+      printf '__script__:%s\n' "${s##*/}"
+      found=0
+    done < <(LC_ALL=C comm -12 <(tests_naming "\$ROOT/$dir" "\${ROOT}/$dir") <(tests_naming "$rest"))
+  done
+  return "$found"
 }
 
 # source_importers <path>: basenames of the files in <path>'s top-level source
