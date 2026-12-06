@@ -128,8 +128,7 @@ test_proc_chain_cli_and_proc_root_contracts() {
   assert_equals "FM_PROC_CHAIN_V1" "$out" "absent pid live OS must emit header only"
 
   # FM_PROC_ROOT_OVERRIDE env var must be ignored.
-  # The probed pid must be absent from the live OS (a runner may own any low pid).
-  local probe_pid=4444
+  local probe_pid=4444 # must be absent from the live OS; a runner may own any low pid
   while [ -n "$("$PY_REAL" -E -s "$PROC_CHAIN" one "$probe_pid" | sed 1d)" ]; do probe_pid=$((probe_pid + 1)); done
   write_proc_node "$proot" "$probe_pid" 1 "claude" "claude" 1 nul
   out=$(FM_PROC_ROOT_OVERRIDE="$proot" "$PY_REAL" -E -s "$PROC_CHAIN" one "$probe_pid") || fail "override env probe failed"
