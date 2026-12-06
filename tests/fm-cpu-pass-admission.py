@@ -804,7 +804,9 @@ if name == 'outer':
     os.rename(folder / 'nested.pid.part', folder / 'nested.pid')
 if name == 'outer':
     clock = pathlib.Path(os.environ['FM_TEST_MONOTONIC_FILE'])
-    clock.write_text(repr(float(clock.read_text()) + 0.1))
+    staged = clock.with_name(clock.name + '.tmp')
+    staged.write_text(repr(float(clock.read_text()) + 0.1))
+    os.replace(staged, clock)
 (folder / (name + '.started')).touch()
 """ % str(repo / 'bin/fm-duration.py'))
     fake_nm.chmod(0o700)
@@ -812,7 +814,9 @@ if name == 'outer':
     env['FM_DURATION_ABSOLUTE_SECS'] = '3'
     duration = [str(proxy), str(repo / 'bin/fm-duration.py'), 'run', '--pipeline-priority', 'machinery', 'no-mistakes.run', '--', str(fake_nm)]
     clock_file = folder / 'monotonic.clock'
-    clock_file.write_text('1000.0')
+    publish_clock = lambda value: (clock_file.with_name(clock_file.name + '.tmp').write_text(value),
+                                   os.replace(clock_file.with_name(clock_file.name + '.tmp'), clock_file))
+    publish_clock('1000.0')
     env['FM_TEST_MONOTONIC_FILE'] = str(clock_file)
     t_launch = float(clock_file.read_text())
     child = launch(duration + ['axi', 'run', '--intent', 'outer'], env, folder / 'fresh')
@@ -822,7 +826,7 @@ if name == 'outer':
     t_queued = float(clock_file.read_text())
     time.sleep(3.5)
     assert not (folder / 'outer.started').exists()
-    clock_file.write_text('1003.5')
+    publish_clock('1003.5')
     t_release = float(clock_file.read_text())
     change(db, "UPDATE runs SET status='completed'")
     finish(child)

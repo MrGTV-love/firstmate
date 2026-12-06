@@ -1274,11 +1274,15 @@ test_current_status_pr() {
   # per-line forks or repeated scans) over a 200,000-line status log.
   countbin=$(fm_fakebin "$home/countbin")
   call_log="$home/pr-discovery-calls.log"
+  large_inode=$(stat -L -c %i "$home/state/large.status" 2>/dev/null || stat -L -f %i "$home/state/large.status")
   for cmd in grep tail head sed awk perl python3 cat dd; do
     real=$(command -v "$cmd" 2>/dev/null) || continue
     cat > "$countbin/$cmd" <<EOF
 #!/bin/sh
 printf '%s %s\n' '$cmd' "\$*" >> '$call_log'
+if [ "\$(stat -L -c %i /dev/fd/0 2>/dev/null || stat -L -f %i /dev/fd/0 2>/dev/null)" = '$large_inode' ]; then
+  printf '%s <stdin> large.status\n' '$cmd' >> '$call_log'
+fi
 exec '$real' "\$@"
 EOF
     chmod +x "$countbin/$cmd"
@@ -1320,7 +1324,13 @@ EOF
       bash -c '. "$1"; status_open_decisions_incremental "$2" >/dev/null' \
         _ "$ROOT/bin/fm-classify-lib.sh" "$home/state/large.status" || fail "could not checkpoint $size fixture"
       trace="$home/xtrace.$mode.$size"
-      env SHELLOPTS=xtrace PS4='+XT ' PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json > /dev/null 2> "$trace"
+      if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
+        exec 9> "$trace"
+        env SHELLOPTS=xtrace BASH_XTRACEFD=9 PS4='+XT ' PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json > /dev/null 2> /dev/null
+        exec 9>&-
+      else
+        env SHELLOPTS=xtrace PS4='+XT ' PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json > /dev/null 2> "$trace"
+      fi
       case $size in
         small) steps_small=$(grep -cE '^\++XT' "$trace" || true) ;;
         full) steps_large=$(grep -cE '^\++XT' "$trace" || true) ;;
