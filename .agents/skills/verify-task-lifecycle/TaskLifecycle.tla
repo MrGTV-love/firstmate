@@ -581,9 +581,10 @@ Commit(t, c) ==
 \* git push -u origin <task branch>: a fast-forward only, so the forge
 \* branch must be reachable from the copy's HEAD; the local branch and the
 \* remote-tracking ref then equal that HEAD.  A diverged HEAD is rejected.
+\* A merged task pushes no more, so the branch SyncBase reads is what merged.
 Push(t) ==
     LET b == copyTips[t] IN
-    /\ Open(t) /\ copy[t] = "pane"
+    /\ Open(t) /\ t \notin mergeSeen /\ copy[t] = "pane"
     /\ remoteRefs[t].forge \subseteq b
     /\ ~(copyTips[t] \subseteq remoteRefs[t].track)
     /\ remoteRefs' = [remoteRefs EXCEPT ![t] = [forge |-> b, track |-> b,

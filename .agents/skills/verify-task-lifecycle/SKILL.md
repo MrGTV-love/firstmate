@@ -166,7 +166,7 @@ The `wrong-dir-proof.cfg` fix was a false refusal, because the proof found nothi
 
 - Two tasks and three commits (`TaskCustody.cfg`), with the task rows left empty, because no custody action reads them.
   Two tasks are needed here: a slot moves between tasks, and one task's copy can be registered in another's slot.
-  `SYMMETRY CustodySymmetry` checks one state per renaming of tasks and commits, which is sound for these safety properties; the target is 228,664 distinct states.
+  `SYMMETRY CustodySymmetry` checks one state per renaming of tasks and commits, which is sound for these safety properties; the target is 415,096 distinct states.
 - A set of commits stands for a ref, so content landed by any merge method counts as in the base, and an empty set is a ref at the base or no ref at all.
 - A worker commits on the copy's detached HEAD, as on a pool slot; its local branch moves only when it pushes.
   A push is a fast-forward: a HEAD that does not reach the forge branch cannot push, so no push joins two histories.
