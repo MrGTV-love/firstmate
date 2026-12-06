@@ -17,7 +17,8 @@ else
 fi
 # DSH builds every model tool command's environment from the shared Web
 # server's process.env, so a server started from a Claude Code background job
-# passes that job's markers to the attached primary's commands.
+# would pass that job's markers to the attached primary's commands; the
+# attachment refuses such a server rather than editing the shared environment.
 node --input-type=module - "$ROOT" "$TMP" <<'JS'
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -35,27 +36,40 @@ const agent = (id, header = {}) => ({id, session: {header: {cwd: home, ...header
   ctx: {plugin: () => ({await: async () => {}, dispose() {}})}});
 const toolStandsDown = () => spawnSync('bash', ['-c', '. "$1/bin/fm-hook-host-lib.sh"; fm_is_non_supervisor_session', '_', root],
   {env: {...process.env}}).status === 0;
-Object.assign(process.env, {CLAUDE_JOB_DIR: join(tmp, 'claude-job'), CLAUDE_BG_SESSION_CREDENTIAL: 'fixture-credential'});
+const sharedEnv = () => JSON.stringify(Object.entries(process.env).sort());
 await assert.rejects(apply(web, {root, home}), /requires a native sessionId/);
-assert.equal(toolStandsDown(), true, 'a refused Web attachment must leave the shared environment untouched');
-await apply(web, {root, home, sessionId: 'fixture-web-session'});
-assert.equal(toolStandsDown(), true, 'a stale session id must leave the shared environment untouched');
-for (const header of [{cwd: join(tmp, 'other-home')}, {origin: 'subagent'}, {delegationDepth: 1}]) {
-  const rejected = agent('fixture-web-session', header);
-  live.set(rejected.id, rejected);
-  await apply(web, {root, home, sessionId: rejected.id});
-  await handlers.get('agent/created')({agent: rejected});
-  assert.equal(toolStandsDown(), true, `a rejected target must leave the shared environment untouched: ${JSON.stringify(header)}`);
+// Each Claude Code background-job marker alone must refuse the attachment
+// before it subscribes or touches the shared server environment, whatever the
+// target agent, so no tool and no already-open shell loses its marker.
+for (const marker of [{CLAUDE_JOB_DIR: join(tmp, 'claude-job')}, {CLAUDE_BG_SESSION_CREDENTIAL: 'fixture-credential'}]) {
+  Object.assign(process.env, marker);
+  const primary = agent('fixture-web-session');
+  live.set(primary.id, primary);
+  const before = sharedEnv();
+  await assert.rejects(apply(web, {root, home, sessionId: primary.id}), /refused: this DSH server inherited the Claude Code background-job marker/);
+  assert.equal(sharedEnv(), before, `a refused attachment must leave the shared environment untouched: ${Object.keys(marker)}`);
+  assert.equal(handlers.size, 0, 'a refused attachment must not subscribe to agent events');
+  assert.equal(toolStandsDown(), true, `a refused attachment must leave other tools standing down: ${Object.keys(marker)}`);
+  for (const key of Object.keys(marker)) delete process.env[key];
+  live.clear();
 }
-const primary = agent('fixture-web-session');
-live.set(primary.id, primary);
-await handlers.get('agent/created')({agent: primary});
-assert.deepEqual([process.env.CLAUDE_JOB_DIR, process.env.CLAUDE_BG_SESSION_CREDENTIAL], [undefined, undefined]);
-assert.equal(toolStandsDown(), false, 'the attached Web primary\'s own tool commands must not stand down as a background job');
+// The explicit FM_SUPERVISOR=1 opt-in already makes every tool supervise, so
+// the attachment proceeds and still changes nothing in the shared environment.
+Object.assign(process.env, {CLAUDE_JOB_DIR: join(tmp, 'claude-job'), FM_SUPERVISOR: '1'});
+const supervised = agent('fixture-web-session');
+live.set(supervised.id, supervised);
+let before = sharedEnv();
+await apply(web, {root, home, sessionId: supervised.id});
+assert.equal(handlers.has('agent/created'), true, 'an FM_SUPERVISOR=1 server must attach');
+assert.equal(sharedEnv(), before, 'an FM_SUPERVISOR=1 attachment must leave the shared environment untouched');
+delete process.env.CLAUDE_JOB_DIR;
+delete process.env.FM_SUPERVISOR;
 process.env.FM_NON_SUPERVISOR = '1';
+before = sharedEnv();
 await apply(web, {root, home, sessionId: 'fixture-web-session'});
-assert.equal(process.env.FM_NON_SUPERVISOR, '1', 'the operator\'s explicit FM_NON_SUPERVISOR stays in the shared environment');
-console.log('ok - a validated Web attachment clears only the inherited Claude background-job markers from the shared server environment');
+assert.equal(sharedEnv(), before, 'the operator\'s explicit FM_NON_SUPERVISOR stays in the shared environment');
+delete process.env.FM_NON_SUPERVISOR;
+console.log('ok - a Web attachment refuses a server carrying either Claude background-job marker and never changes the shared server environment');
 JS
 node --input-type=module - "$ROOT" "$TMP" <<'JS'
 import assert from 'node:assert/strict';

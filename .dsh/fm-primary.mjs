@@ -71,6 +71,15 @@ export async function apply(ctx, config) {
     || !ctx.get('agents')) {
     throw new Error('Firstmate Web attachment requires a native sessionId and Web agent registry');
   }
+  // DSH builds every model tool command's environment from this shared
+  // process.env, so on a server started from a Claude Code background job the
+  // attached primary's own lock commands would stand down as a non-supervisor.
+  // Removing the markers cannot reach shells already open or other sessions'
+  // tools, so the attachment refuses and leaves the environment untouched.
+  const inherited = CLAUDE_JOB_MARKERS.filter(key => process.env[key]);
+  if (inherited.length && process.env.FM_SUPERVISOR !== '1') {
+    throw new Error(`Firstmate Web attachment refused: this DSH server inherited the Claude Code background-job marker ${inherited.join(', ')}; start dsh web outside the Claude Code background job`);
+  }
   const mounted = new WeakMap();
   const releases = new Set();
   let releasing = Promise.resolve();
@@ -88,11 +97,6 @@ export async function apply(ctx, config) {
       // A delayed old release must finish before a same-ID resume can own or arm.
       await releasing;
       if (closing || ctx.agents.get(agent.id) !== agent) return;
-      // DSH builds every model tool command's environment from this shared
-      // process.env, so on a server started from a Claude Code background job the
-      // attached primary's own fm-lock.sh would refuse it as a non-supervisor.
-      // Only those inherited job markers leave the shared environment.
-      for (const key of CLAUDE_JOB_MARKERS) delete process.env[key];
       const fiber = agent.ctx.plugin({name: 'firstmate-primary-session',
         apply: scoped => primary(scoped, {...config, agent})});
       ctx.effect(() => () => fiber.dispose());

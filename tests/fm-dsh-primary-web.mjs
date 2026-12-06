@@ -117,13 +117,24 @@ try {
   console.log('ok - actual SDK Web config without sessionId refuses before environment mutation or legacy subscription');
   assert.equal(inspect(target.id).status, 4, 'the real inspection refuses an unowned free home');
   // A server started by `dsh web` from a Claude Code background job inherits
-  // that job's marker; the attachment removes it from the shared environment.
+  // that job's marker, which every model tool command would inherit; the
+  // attachment refuses before any lock call and leaves the marker in place.
   process.env.CLAUDE_JOB_DIR = join(fixture, 'claude-job');
+  const marked = host.plugin(bridge, {root: code, home, sessionId: target.id});
+  let markedRefused = false;
+  try { await marked.await(); }
+  catch (error) { markedRefused = /inherited the Claude Code background-job marker CLAUDE_JOB_DIR/.test(String(error)); }
+  finally { await marked.dispose(); }
+  assert.deepEqual({markedRefused, marker: process.env.CLAUDE_JOB_DIR, ownership: pair(), lockCalls: lockCalls()},
+    {markedRefused: true, marker: join(fixture, 'claude-job'), ownership: undefined, lockCalls: []},
+    'a Web server carrying a Claude background-job marker must refuse attachment before ownership and keep its shared environment');
+  delete process.env.CLAUDE_JOB_DIR;
+  console.log('ok - actual SDK Web attachment refuses a server carrying a Claude background-job marker');
   mounted = host.plugin(bridge, {root: code, home, sessionId: target.id});
   await mounted.await();
   // A model tool command gets DSH's own scrubbed server environment plus its
   // per-execution DSH_* overlay; the attached primary's canonical lock command
-  // must reconfirm, not stand down as a background job.
+  // must reconfirm through it.
   const {scrubbedParentEnv} = await import(pathToFileURL(sdk.resolve('@deepseek-ai/dsh-subprocess')));
   const tool = spawnSync('bash', [join(root, 'bin/fm-lock.sh')], {cwd: home, encoding: 'utf8', env: {...scrubbedParentEnv(),
     FM_HOME: home, FM_ROOT_OVERRIDE: home, FM_STATE_OVERRIDE: join(home, 'state'),
