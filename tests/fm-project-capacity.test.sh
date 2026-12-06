@@ -1880,7 +1880,7 @@ test_memory_admission_defers_before_dispatch_then_admits_recovery() {
   mkdir -p "$native"
   printf '34359738368\n1\ntotal = 3072.00M used = 1565.88M free = 1506.12M\n' > "$native/sysctl"
   printf 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000.\nPages speculative: 100.\nAnonymous pages: 1048576.\nFile-backed pages: 500000.\nPages purgeable: 1000.\nPages occupied by compressor: 32768.\n' > "$native/vm_stat"
-  printf '[{"pid":101,"ppid":1,"comm":"xprotectd","started":"start-101","rss_bytes":1073741824,"fleet":false,"run":null}]\n' > "$native/processes.json"
+  printf '[{"pid":101,"ppid":1,"comm":"xprotectd","started":"start-101","rss_bytes":1073741824,"footprint_bytes":3221225472,"fleet":false,"run":null}]\n' > "$native/processes.json"
   write_live "$home" running "$case_dir/project"
   cp "$home/state/running.meta" "$case_dir/running.before"
   before=$(call_count "$case_dir"); worktrees=$(worktree_list "$case_dir")
@@ -1889,6 +1889,8 @@ test_memory_admission_defers_before_dispatch_then_admits_recovery() {
   out=$(FM_MEMORY_FIXTURE_DIR="$native" FM_MEMORY_GUARD_BIN="$ROOT/bin/fm-mem-guard.sh" \
     run_spawn "$case_dir" "$home" "$case_dir/no-new-copy" later "$case_dir/project" --mode no-mistakes --yolo off) || rc=$?
   expect_code 75 "$rc" "native pressure must defer actual spawn: $out"
+  assert_contains "$out" "host memory admission refused new task later (exit 75): native memory pressure level 2 (2 or higher defers); largest physical footprints: xprotectd PID 101 3.0 GiB;" \
+    "the spawn deferral did not name the pressure and the largest physical footprint"
   assert_nothing_created "$case_dir" "$home" later "$before" "$worktrees"
   cmp -s "$case_dir/running.before" "$home/state/running.meta" || fail 'memory deferral changed running work'
   jq -es '.[-1].pressure_level == 2 and .[-1].admission == "defer" and .[-1].source == "admit"' \
