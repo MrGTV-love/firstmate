@@ -535,6 +535,7 @@ RUBY
 test_no_job_holds_a_write_token() {
   ruby -ryaml - "$CI_WORKFLOW" <<'RUBY' || fail "ci.yml write permissions"
 doc = YAML.load_file(ARGV[0])
+raise "the workflow default permissions must be present as a map" unless doc["permissions"].is_a?(Hash)
 grants = {"the workflow default" => doc["permissions"]}.merge(doc.fetch("jobs").transform_values { |job| job["permissions"] })
 grants.each do |owner, perms|
   next if perms.nil?
