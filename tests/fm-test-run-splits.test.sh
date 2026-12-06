@@ -507,12 +507,11 @@ test_teardown_groups_share_helper_and_stay_selectable() {
     script=$group.test.sh
     assert_contains "$listed" "tests/$script" "the shared teardown helper change must select $script"
   done
-  # The reference scan selects the consumer's whole family, and every teardown
-  # group is in pr-forge. So the helper change must land exactly on that family
-  # in this fixture - nothing outside it, nothing missing from it.
-  expected=$(cd "$repo" && bin/fm-test-run.sh --list --family pr-forge | LC_ALL=C sort)
+  # The reference scan selects each suite naming the helper, never their whole
+  # pr-forge family: exactly the groups in this fixture.
+  expected=$(printf 'tests/%s.test.sh\n' "${groups[@]}" | LC_ALL=C sort)
   [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] \
-    || fail "the teardown helper change must select exactly the pr-forge family; got: $(printf '%s\n' "$listed" | tr '\n' ' ')"
+    || fail "the teardown helper change must select exactly its groups; got: $(printf '%s\n' "$listed" | tr '\n' ' ')"
   git -C "$repo" add tests
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm teardown-helper-change
   printf '\n' >>"$repo/tests/$lock_helper"

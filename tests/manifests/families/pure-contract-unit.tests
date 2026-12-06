@@ -66,6 +66,7 @@ fm-test-run-changed.test.sh
 fm-test-run-moved-treehouse.test.sh
 fm-test-run-parallel-lanes.test.sh
 fm-test-run-scheduler.test.sh
+fm-test-run-selection.test.sh
 fm-test-run-serial-shards.test.sh
 fm-test-run-splits.test.sh
 fm-test-run.test.sh

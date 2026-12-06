@@ -117,6 +117,8 @@ init_changed_fixture_repo() {
   printf '# .claude/settings.json\n# .pi/extensions/fm-primary-turnend-guard.ts\n' \
     >>"$repo/tests/fm-arm-pretool-check.test.sh"
   printf '# .pi/extensions/fm-primary-pi-watch.ts\n' >>"$repo/tests/fm-pi-watch-extension.test.sh"
+  printf '# .agents/skills/harness-adapters/SKILL.md\n' | tee -a "$repo/tests/fm-harness-adapter-references.test.sh" \
+    >>"$repo/tests/fm-harness-adapter-instructions-live-e2e.test.sh"
   mkdir -p \
     "$repo/.agents/skills/example" \
     "$repo/.agents/skills/harness-adapters/references/common" \
