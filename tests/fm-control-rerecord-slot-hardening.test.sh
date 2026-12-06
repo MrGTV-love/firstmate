@@ -191,7 +191,7 @@ test_R6e_sigkill_before_the_restore_publish() {
   a=$(rr_audit_for "$p")
   [ "$(rr_sha "$RR_META")" = "$(rr_field "$a" staged_sha256)" ] || fail "R6e: the record does not hold the staged bytes"
   [ "$(rr_field "$a" result)" = rolling-back ] || fail "R6e: audit is '$(rr_field "$a" result)'"
-  rr_leftovers | grep -q 'rerecord-restore' || fail "R6e: no leftover restore file"
+  grep -q 'rerecord-restore' < <(rr_leftovers) || fail "R6e: no leftover restore file"
   RR_CONTROL=
   out=$(rr_write); rc=$?
   expect_code 0 "$rc" "R6e second run"$'\n'"$out"
@@ -207,7 +207,7 @@ test_R7_sigkill_before_publish_is_abandoned() {
   rr_crash_run "$RR_META" before 1
   a=$(rr_audit_for "$p")
   [ "$(rr_sha "$RR_META")" = "$p" ] || fail "R7: the record changed"
-  rr_leftovers | grep -q "^\.$RR_ID\.meta\.rerecord\." || fail "R7: no leftover staged file"
+  grep -q "^\.$RR_ID\.meta\.rerecord\." < <(rr_leftovers) || fail "R7: no leftover staged file"
   out=$(rr_write); rc=$?
   expect_code 0 "$rc" "R7 second run"$'\n'"$out"
   [ "$(rr_field "$a" result)" = abandoned ] || fail "R7: first audit is '$(rr_field "$a" result)'"
@@ -562,7 +562,7 @@ test_S7_inputs_unchanged() {
   rr_control_run S7 R1a
   mb=$(git -C "$RR_DIR/wt" merge-base refs/remotes/origin/main HEAD)
   [ "$mb" != "$RR_M1" ] || fail "S7/R1a: the fixture's merge-base did not move"
-  git -C "$RR_DIR/wt" diff --name-only "$RR_M1" HEAD | grep -qx docs.txt || fail "S7/R1a: docs.txt is not in the fixture's diff"
+  grep -qx docs.txt < <(git -C "$RR_DIR/wt" diff --name-only "$RR_M1" HEAD) || fail "S7/R1a: docs.txt is not in the fixture's diff"
   rr_assert_published S7-R1a "$RR_M1" src lib tools/x.sh
   rr_setup_R4 S7-R4
   rr_shim_allow fm_slot_rerecord_inputs_unchanged
@@ -646,7 +646,7 @@ test_S14a_own_line_is_everything() {
   rr_shim fm-slot-provision-lib.sh "fm_slot_own_line_paths() { git -C \"\$1\" log --name-only -z --format= \"\$2..\$3\"; }"
   out=$(rr_write); rc=$?
   expect_code 0 "$rc" "S14a"$'\n'"$out"
-  ! printf '%s\n' "$out" | grep -q '^side_branch_' || fail "S14a: a side-branch line was printed"
+  ! grep -q '^side_branch_' <<<"$out" || fail "S14a: a side-branch line was printed"
   ! grep -q '^side_branch_' "$(rr_audits)" || fail "S14a: a side-branch line was recorded"
   rr_ok S14a "L6 with every changed path on the own line: no side-branch line printed or recorded (L6's assertion fails)"
 }
@@ -656,7 +656,7 @@ test_S14b_own_line_is_nothing() {
   rr_shim fm-slot-provision-lib.sh 'fm_slot_own_line_paths() { return 0; }'
   out=$(rr_write); rc=$?
   expect_code 0 "$rc" "S14b"$'\n'"$out"
-  printf '%s\n' "$out" | grep -qx 'side_branch_only=tools/x.sh paths=1/1' || fail "S14b: tools/x.sh is not labelled side-branch-only"$'\n'"$out"
+  grep -qx 'side_branch_only=tools/x.sh paths=1/1' <<<"$out" || fail "S14b: tools/x.sh is not labelled side-branch-only"$'\n'"$out"
   rr_ok S14b "L6 with an empty own line: tools/x.sh is listed as side-branch-only (L6's assertion fails)"
 }
 

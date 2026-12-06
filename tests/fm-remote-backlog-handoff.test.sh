@@ -184,7 +184,7 @@ race_hash=$(sha256_file "$TMP_ROOT/race-payload")
 ) > "$TMP_ROOT/put-race.out" 2>&1 &
 put_race_pid=$!
 put_wait=0
-while ! find "$REMOTE/state/handoff" -maxdepth 1 -name '.put.*' -print -quit | grep -q .; do
+while ! grep -q . < <(find "$REMOTE/state/handoff" -maxdepth 1 -name '.put.*' -print -quit); do
   kill -0 "$put_race_pid" 2>/dev/null || fail "confined put exited before staging input"
   put_wait=$((put_wait + 1))
   [ "$put_wait" -le 250 ] || fail "confined put never staged input"
@@ -196,7 +196,7 @@ touch "$TMP_ROOT/put.release"
 if wait "$put_race_pid"; then
   fail "confined put reported success after its destination directory changed"
 fi
-if find "$TMP_ROOT/external-handoff" -mindepth 1 -print -quit | grep -q .; then
+if grep -q . < <(find "$TMP_ROOT/external-handoff" -mindepth 1 -print -quit); then
   fail "confined put followed a replacement handoff symlink"
 fi
 assert_absent "$TMP_ROOT/pinned-handoff/race.outbox.md" "confined put retained a publication outside the named handoff directory"
