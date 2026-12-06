@@ -26,6 +26,12 @@ set -u
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$ROOT/bin/fm-timeout-lib.sh"
 
+# FM_STARTUP_NETWORK_TEST_LAG=<seconds> stands in for a loaded CI host in the
+# two cases that used to race one: it delays the fake sweep before it records a
+# timing, and the harvest after a result is published. Both must pass at any lag
+# well under the stage's default budgets, so neither may lean on a short budget.
+TEST_LAG=${FM_STARTUP_NETWORK_TEST_LAG:-0}
+
 TMP_ROOT=$(fm_test_tmproot fm-startup-network-tests)
 DRAIN="$ROOT/bin/fm-wake-drain.sh"
 FM_TEST_CLEANUP_DIRS+=("$TMP_ROOT")
@@ -59,6 +65,7 @@ printf 'network=%s detect_only=%s\n' \
 # the stage actually hands that channel to its child and publishes what the child
 # wrote - the part of the contract this suite owns. What the real sweeps measure
 # is owned by tests/fm-bootstrap.test.sh.
+[ "${FM_FAKE_BOOTSTRAP_LAG:-0}" = 0 ] || sleep "$FM_FAKE_BOOTSTRAP_LAG"
 if [ -n "${FM_TIMING_LOG:-}" ]; then
   . "$(dirname "$0")/fm-timing-lib.sh"
   fm_timing_record phase "${FM_FAKE_TIMING_PHASE:-gh-auth}" \
@@ -218,6 +225,7 @@ EOF
     run_stage "$home" "$root" start --locked 0 --harvest-pid "$claimant"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the claimed worker never published"
   worker_pid=$(sed -n 's/^pid=//p' "$home/state/.startup-network.status")
+  sleep "$TEST_LAG"
   output=$(run_stage "$home" "$root" harvest --pid "$claimant")
   assert_contains "$output" "acknowledged result" \
     "harvest did not print the finished result it acknowledged"
@@ -745,7 +753,7 @@ EOF
   printf '%s\n' $$ > "$home/state/.lock"
 
   FM_STARTUP_NETWORK_TIMEOUT=1 FM_SESSION_START_TIMEOUT=2 \
-    FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=20 \
+    FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=20 FM_FAKE_BOOTSTRAP_LAG="$TEST_LAG" \
     FM_FAKE_TIMING_PHASE=secondmate-liveness FM_FAKE_TIMING_DETAIL='mate-a@host-one' \
     run_stage "$home" "$root" run --locked 1
 
