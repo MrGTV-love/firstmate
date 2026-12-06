@@ -21,6 +21,7 @@ mkdir() {
 # <spawn start> + FM_TEST_JUMP_AT_ACCEPT on the second pass over the line that reads the accepted copy's real path
 # (the pass that would accept it). Nothing in the spawn is changed to make this possible.
 __fm_accept_seen=0
+__fm_scan_pending=0
 __fm_clock_jump() {
   # shellcheck disable=SC2016 # BASH_COMMAND is matched against the literal text of the spawn's command.
   case "$BASH_COMMAND" in
@@ -30,13 +31,20 @@ __fm_clock_jump() {
         SECONDS=$((SPAWN_ACQUIRE_T0 + FM_TEST_JUMP_AT_ACCEPT))
         : > "${FM_TEST_JUMP_MARK:-/dev/null}"
       fi ;;
-    # The custody scan that runs before every get: a jump here is time spent in the scan, between the two bound reads.
-    # BASH_COMMAND holds the simple command being run, never the "cmd || exit 1" list around it, so the pattern is the
-    # command alone. The DEBUG trap runs before the command: this is the custody scan between the two bound reads.
+    # The custody scan that runs before every get. The DEBUG trap fires before the scan command, so the jump is not applied
+    # here: a real scan keeps advancing SECONDS in real time and would add its own duration to the modelled time. This only
+    # records that the scan started; the jump lands at the bound read that follows it (below), so "the scan ended at
+    # T0+FM_TEST_JUMP_AT_SCAN" holds however long the scan really took. BASH_COMMAND is the simple command alone.
     'fm_task_copy_pool_slots_hold_no_current_copy "$PROJ_ABS" "$STATE"')
       if [ -n "${FM_TEST_JUMP_AT_SCAN:-}" ] && [ -n "${SPAWN_ACQUIRE_T0:-}" ]; then
-        SECONDS=$((SPAWN_ACQUIRE_T0 + FM_TEST_JUMP_AT_SCAN))
+        __fm_scan_pending=1
         : > "${FM_TEST_JUMP_MARK:-/dev/null}"
+      fi ;;
+    # The bound read after the scan. The pre-scan read has the same text but the flag is 0 then.
+    'spawn_acquire_bound_check')
+      if [ "$__fm_scan_pending" = 1 ] && [ -n "${FM_TEST_JUMP_AT_SCAN:-}" ] && [ -n "${SPAWN_ACQUIRE_T0:-}" ]; then
+        SECONDS=$((SPAWN_ACQUIRE_T0 + FM_TEST_JUMP_AT_SCAN))
+        __fm_scan_pending=0
       fi ;;
   esac
   return 0
