@@ -873,14 +873,13 @@ SH
 test_linux_runner_variables_and_fork_fallback() {
   ruby -ryaml - "$CI_WORKFLOW" <<'RUBY' || fail "ci.yml runs-on runner routing contract"
 jobs = YAML.load_file(ARGV[0]).fetch("jobs")
-# One owned-runner variable routes every Linux lint and test lane; the PR
-# changed lint must not wait on a separate PR runner that may not exist.
+pr_fast_linux = %w[lint-pr]
 full_linux = %w[
-  lint lint-pr tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3
+  lint tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3
   tests-portable-family-parallel tests-portable-serial tests-herdr
 ]
 pinned_ubuntu = %w[pr-plan test-coverage invariants cpu-pass-concurrency tests-timing-aggregate ci-gate]
-expected_all = (full_linux + pinned_ubuntu + ["macos-stock-bash"]).sort
+expected_all = (pr_fast_linux + full_linux + pinned_ubuntu + ["macos-stock-bash"]).sort
 raise "unaccounted jobs in runs-on check: #{(jobs.keys.sort - expected_all).inspect}" unless jobs.keys.sort == expected_all
 
 eval_runs_on = lambda do |raw, ctx|
@@ -930,26 +929,28 @@ eval_runs_on = lambda do |raw, ctx|
   result.to_s
 end
 
-mk = lambda do |event, head_repo, full_var|
+mk = lambda do |event, head_repo, pr_var, full_var|
   {
     "github.event_name" => event,
     "github.repository" => "MrGTV-love/firstmate",
     "github.event.pull_request.head.repo.full_name" => head_repo,
+    "vars.FM_LINUX_PR_RUNNER" => pr_var,
     "vars.FM_LINUX_FULL_RUNNER" => full_var,
   }
 end
 
 scenarios = [
-  ["unset on PR", mk.call("pull_request", "MrGTV-love/firstmate", ""), "ubuntu-latest"],
-  ["unset on push", mk.call("push", nil, ""), "ubuntu-latest"],
-  ["set on push", mk.call("push", nil, "fm-full"), "fm-full"],
-  ["set on workflow_dispatch", mk.call("workflow_dispatch", nil, "fm-full"), "fm-full"],
-  ["set on same-repo PR", mk.call("pull_request", "MrGTV-love/firstmate", "fm-full"), "fm-full"],
-  ["set on fork PR", mk.call("pull_request", "outsider/firstmate", "fm-full"), "ubuntu-latest"],
-  ["set on deleted-fork PR", mk.call("pull_request", nil, "fm-full"), "ubuntu-latest"],
+  ["both unset on PR", mk.call("pull_request", "MrGTV-love/firstmate", "", ""), "ubuntu-latest", "ubuntu-latest"],
+  ["PR runner set only (default household split)", mk.call("pull_request", "MrGTV-love/firstmate", "fm-linux", ""), "fm-linux", "ubuntu-latest"],
+  ["PR runner set on push", mk.call("push", nil, "fm-linux", ""), "ubuntu-latest", "ubuntu-latest"],
+  ["Full runner set on push", mk.call("push", nil, "fm-linux", "fm-full"), "ubuntu-latest", "fm-full"],
+  ["Full runner set on workflow_dispatch", mk.call("workflow_dispatch", nil, "", "fm-full"), "ubuntu-latest", "fm-full"],
+  ["Both set on same-repo PR", mk.call("pull_request", "MrGTV-love/firstmate", "fm-linux", "fm-full"), "fm-linux", "fm-full"],
+  ["Both set on fork PR", mk.call("pull_request", "outsider/firstmate", "fm-linux", "fm-full"), "ubuntu-latest", "ubuntu-latest"],
+  ["Both set on deleted-fork PR", mk.call("pull_request", nil, "fm-linux", "fm-full"), "ubuntu-latest", "ubuntu-latest"],
 ]
 
-scenarios.each do |name, base_ctx, want_full|
+scenarios.each do |name, base_ctx, want_pr_fast, want_full|
   jobs.each do |job_name, job|
     actual = eval_runs_on.call(job.fetch("runs-on"), base_ctx.dup)
     want =
@@ -957,6 +958,8 @@ scenarios.each do |name, base_ctx, want_full|
         "macos-latest"
       elsif pinned_ubuntu.include?(job_name)
         "ubuntu-latest"
+      elsif pr_fast_linux.include?(job_name)
+        want_pr_fast
       else
         want_full
       end
@@ -964,7 +967,7 @@ scenarios.each do |name, base_ctx, want_full|
   end
 end
 RUBY
-  pass "every Linux lint and test lane honors FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest"
+  pass "fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest"
 }
 
 test_pull_request_uploads_actual_tested_tree

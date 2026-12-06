@@ -31,9 +31,13 @@ concurrency:
 # Each job comment identifies the tier implemented by its executable value.
 #
 # Owned Linux runner routing:
-# - Every Linux lint and test lane (lint, lint-pr, tests-portable-*,
-#   tests-herdr) reads vars.FM_LINUX_FULL_RUNNER on trusted events and
-#   defaults to hosted ubuntu-latest when unset or on fork PRs.
+# - The fast PR changed-file lane (lint-pr) reads vars.FM_LINUX_PR_RUNNER on
+#   same-repository pull requests so compact owned runner pools run ordinary
+#   PRs at zero queue depth, while fork PRs and unset variables fall back to
+#   ubuntu-latest.
+# - Sharded Linux lanes (lint, tests-portable-*, tests-herdr) read
+#   vars.FM_LINUX_FULL_RUNNER on trusted events and default to 20-wide hosted
+#   ubuntu-latest when unset or on fork PRs.
 # - Fast control-plane/gate jobs and cpu-pass-concurrency (whose 10 ms sampler
 #   requires unthrottled VM vCPUs rather than Docker CFS --cpus quota windows)
 #   remain on ubuntu-latest.
@@ -175,7 +179,7 @@ jobs:
 
   lint-pr:
     name: Lint (PR changed)
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.FM_LINUX_PR_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: needs.pr-plan.outputs.run_full != 'true'
     # Normal tier (see the timeout policy above).
