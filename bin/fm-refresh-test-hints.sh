@@ -196,20 +196,22 @@ runs_used = set()
 shards_seen = {}
 
 for path in sorted(input_dir.rglob("fm-test-timing-*.json")):
+    if path.name == "fm-test-timing-aggregate.json":
+        continue
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise SystemExit(f"fm-refresh-test-hints: malformed timing artifact {path}: {exc}")
-    if (
-        not isinstance(doc, dict)
-        or not isinstance(doc.get("scripts"), list)
-        or not all(isinstance(rec, dict) for rec in doc["scripts"])
-    ):
+    if not isinstance(doc, dict):
         raise SystemExit(
             f"fm-refresh-test-hints: malformed timing artifact {path}: expected an object with a list of script records"
         )
     if doc.get("kind") == "aggregate":
         continue
+    if not isinstance(doc.get("scripts"), list) or not all(isinstance(rec, dict) for rec in doc["scripts"]):
+        raise SystemExit(
+            f"fm-refresh-test-hints: malformed timing artifact {path}: expected an object with a list of script records"
+        )
     files_seen += 1
     rel = path.relative_to(input_dir).parts
     artifact_at = next((i for i, part in enumerate(rel[:-1]) if part.startswith("fm-test-timing-")), None)
