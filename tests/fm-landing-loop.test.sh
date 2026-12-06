@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Core loop tests for bin/fm-landing-loop.py (serial admission, conflicts, direct-PR updates, backoff, reconcile, status fail-closed).
+# Core loop tests for bin/fm-landing-loop.py (selection predicate, circuit breaker, serial admission, conflicts, direct-PR updates, backoff, reconcile, status fail-closed).
 set -u
 
 FM_LANDING_LOOP_TMP_PREFIX=fm-landing-loop-tests
@@ -577,7 +577,238 @@ SH
   pass "step runs the reconcile helper under the stall rule, records its status, stops a silent pass with its tree, and refuses --no-reconcile outside the test seam"
 }
 
+test_selection_takes_only_prs_blocked_by_staleness_alone() {
+  local dir="$TMP_ROOT/select" home="$TMP_ROOT/select/home" shim="$TMP_ROOT/select/shim"
+  mkdir -p "$home/state" "$home/config" "$home/data"
+  local info wt head tip stale
+  info=$(make_git_pair "$dir/repo" "fm/sel-ok" "ok.txt" "main-ok.txt" 0)
+  read -r wt head tip <<< "$info"
+  # The forge's recorded PR base lags the live tip, so verify must be handed the live tip.
+  stale=$(git -C "$wt" rev-parse "$tip^")
+  local pr=https://github.com/example/repo/pull
+  local green='[{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]'
+  local red='[{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "2026-11-27T00:00:00Z"}]'
+  local docs_only='[{"__typename": "CheckRun", "name": "Docs", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]'
+  # One stale PR per excluded class, numbered below the one qualifying PR (309), so a wrongly
+  # admitted PR would take the single serial slot first. Excluded PRs never reach the worktree checks.
+  local n task h base rollup views="" compares=""
+  for n in 301 302 303 304 305 306 307 308 309; do
+    task="sel-$n" h=$(printf '%040d' "$n") base=main rollup=$green
+    case $n in
+      301) base=fm/other-pr ;;
+      306) rollup=$red ;;
+      308) rollup=$docs_only ;;
+      309) h=$head ;;
+    esac
+    fm_write_meta "$home/state/$task.meta" "kind=ship" "mode=no-mistakes" "branch=fm/sel-ok" "worktree=$wt" "pr=$pr/$n"
+    [ "$n" != 307 ] || printf 'protected=destructive\n' >> "$home/state/$task.meta"
+    views+="\"$pr/$n\": {\"view\": {\"state\": \"OPEN\", \"isDraft\": false, \"mergeable\": \"MERGEABLE\", \"mergeStateStatus\": \"BEHIND\", \"headRefOid\": \"$h\", \"headRefName\": \"fm/sel-ok\", \"baseRefName\": \"$base\", \"baseRefOid\": \"$stale\", \"statusCheckRollup\": $rollup}},"
+    compares+="\"$h\": {\"base_commit\": {\"sha\": \"$tip\"}, \"behind_by\": 1},"
+  done
+  write_gh_data() {  # <default_branch JSON value>
+    printf '{"default_branch": %s, "required_checks": ["CI"], "prs": {%s}, "compares": {%s}}\n' "$1" "${views%,}" "${compares%,}" > "$dir/gh.json"
+  }
+  write_gh_data '"main"'
+  cat > "$home/fake-verify.json" <<JSON
+{
+  "$pr/302": {"schema": "fm-review-verification.v1", "ok": false, "error": {"kind": "not-qualified", "message": "uncovered commit group ship, family anthropic; each author family needs an exact-head PASS"}},
+  "$pr/303": {"schema": "fm-review-verification.v1", "ok": false, "error": {"kind": "not-qualified", "message": "verdict is FAIL at live head $(printf '%040d' 303) (reader gpt-5.1-codex, report r.md); no later exact-head PASS covers group ship"}},
+  "$pr/304": {"schema": "fm-review-verification.v1", "ok": true, "basis": "captain-word", "pr": "$pr/304", "words": "merge 304"}
+}
+JSON
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" TASKS_AXI_BACKEND=markdown \
+    "$ROOT/bin/fm-captain-hold.sh" hold sel-305 --title 'Landing call' --boundary owner-rule-change \
+      --if-no 'Keep it unlanded' --reason 'the captain has not chosen' >/dev/null \
+    || fail 'could not hold sel-305 for the captain'
+  write_fake_gh "$shim" "$dir/gh.json"
+  write_fake_nm "$shim" "$dir/nm.log" 0
+  local plan_out
+  plan_out=$(PATH="$shim:$PATH" TASKS_AXI_BACKEND=markdown FM_HOME="$home" python3 "$LOOP" plan --json)
+  "$JQ_BIN" -e '[.tasks[] | {(.task): .action}] | add == {
+      "sel-301": "stacked", "sel-302": "unauthorized", "sel-303": "unauthorized", "sel-304": "unauthorized",
+      "sel-305": "captain-held", "sel-306": "red-checks", "sel-307": "protected", "sel-308": "waiting-ci", "sel-309": "update"}' \
+    <<<"$plan_out" >/dev/null || fail "each excluded class must be skipped and only the qualifying PR updated: $plan_out"
+  "$JQ_BIN" -e '.tasks[] | select(.task == "sel-303") | .reason | test("verdict is FAIL")' <<<"$plan_out" >/dev/null \
+    || fail "a standing FAIL must be named in the skip reason: $plan_out"
+  "$JQ_BIN" -e '.tasks[] | select(.task == "sel-308") | .reason | test("required checks not reported: CI")' <<<"$plan_out" >/dev/null \
+    || fail "a required check that never reported must keep the head from counting as green: $plan_out"
+  grep -Fq -- "--pr $pr/309 --head $head --task sel-309 --base $tip --json" "$home/fake-verify.log" \
+    || fail "verify must be asked about the current head against the live base tip: $(cat "$home/fake-verify.log")"
+  # A hold that cannot be read counts as held, even for the PR that otherwise qualifies.
+  chmod 000 "$home/data/backlog.md"
+  if [ ! -r "$home/data/backlog.md" ]; then
+    plan_out=$(PATH="$shim:$PATH" TASKS_AXI_BACKEND=markdown FM_HOME="$home" python3 "$LOOP" plan --json)
+    "$JQ_BIN" -e '.tasks[] | select(.task == "sel-309") | .action == "captain-held" and (.reason | test("unreadable"))' <<<"$plan_out" >/dev/null \
+      || fail "an unreadable captain hold must fail closed: $plan_out"
+  fi
+  chmod 600 "$home/data/backlog.md"
+  # A default branch the forge will not name fails closed too.
+  write_gh_data null
+  plan_out=$(PATH="$shim:$PATH" TASKS_AXI_BACKEND=markdown FM_HOME="$home" python3 "$LOOP" plan --json)
+  "$JQ_BIN" -e '.tasks[] | select(.task == "sel-309") | .action == "unreadable"' <<<"$plan_out" >/dev/null \
+    || fail "an unreadable default branch must fail closed: $plan_out"
+  write_gh_data '"main"'
+  PATH="$shim:$PATH" TASKS_AXI_BACKEND=markdown FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" FM_HOME="$home" \
+    python3 "$LOOP" step --no-reconcile || fail "selection step must exit 0"
+  "$JQ_BIN" -e '[.tasks[] | select(.action == "inflight")] | length == 1 and .[0].pr == "'"$pr/309"'"' \
+    "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "the serial slot must go to the qualifying PR: $(cat "$home/state/.landing-loop/state.json")"
+  PATH="$shim:$PATH" TASKS_AXI_BACKEND=markdown FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    wait_for_inflight_done "$home" || fail "the qualifying update must finish"
+  assert_equals 1 "$(grep -c "$wt rerun" "$dir/nm.log")" "only the qualifying PR may be updated"
+  if grep -q "landing-loop sel-" "$home/state/.wake-queue" 2>/dev/null; then
+    fail "a skipped PR must not wake Main: $(cat "$home/state/.wake-queue")"
+  fi
+  pass "the loop skips stacked, unauthorized, FAIL, captain-word, held, red, protected and unreported-check PRs and updates the one blocked only by staleness"
+}
+
+# Waits until <n> update attempts under <home> have written their results, without running a step.
+wait_for_attempt_results() {  # <home> <n>
+  local home=$1 n=$2 i=0
+  while [ "$i" -lt 100 ]; do
+    [ "$(find "$home/state/.landing-loop/runs" -name result.json 2>/dev/null | wc -l | tr -d ' ')" -ge "$n" ] && return 0
+    sleep 0.1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+test_breaker_parks_a_repeated_refusal_and_a_new_head_resets_it() {
+  local dir="$TMP_ROOT/breaker" home="$TMP_ROOT/breaker/home" shim="$TMP_ROOT/breaker/shim"
+  mkdir -p "$home/state" "$home/config" "$home/data"
+  local info wt head tip
+  info=$(make_git_pair "$dir/repo" "fm/brk" "brk.txt" "main-brk.txt" 0)
+  read -r wt head tip <<< "$info"
+  local url="https://github.com/example/repo/pull/369"
+  fm_write_meta "$home/state/brk.meta" "kind=ship" "mode=no-mistakes" "branch=fm/brk" "worktree=$wt" "pr=$url"
+  write_gh_data() {  # <head>
+    cat > "$dir/gh.json" <<JSON
+{
+  "prs": {
+    "$url": {"view": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "BEHIND", "headRefOid": "$1", "headRefName": "fm/brk", "baseRefName": "main", "baseRefOid": "$tip", "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]}}
+  },
+  "compares": {
+    "$1": {"base_commit": {"sha": "$tip"}, "behind_by": 1}
+  }
+}
+JSON
+  }
+  write_gh_data "$head"
+  write_fake_gh "$shim" "$dir/gh.json"
+  write_fake_nm "$shim" "$dir/nm.log" 1
+  # The same deterministic refusal every time (369), naming a run id that differs per attempt.
+  cat > "$shim/no-mistakes" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = axi ] && [ "\$2" = status ]; then
+  printf 'status: completed\nbranch: %s\n' "\$(git rev-parse --abbrev-ref HEAD)"
+  exit 0
+fi
+printf '%s %s\n' "\$PWD" "\$*" >> "$dir/nm.log"
+n=\$(wc -l < "$dir/nm.log" | tr -d ' ')
+printf 'error: rerun picked run 01JRUN%04d head 7f4aed7, not worktree head f5c2c55\n' "\$n" >&2
+exit 1
+SH
+  chmod +x "$shim/no-mistakes"
+  brk_step() {
+    PATH="$shim:$PATH" FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" FM_HOME="$home" "$@" \
+      python3 "$LOOP" step --no-reconcile || fail "breaker step must exit 0"
+  }
+  local state="$home/state/.landing-loop/state.json"
+  brk_step env FM_LANDING_LOOP_RETRY_SECS=0
+  wait_for_attempt_results "$home" 1 || fail "first attempt must finish"
+  # Retry backoff is zero, so the pass that reaps the first failure admits the second attempt.
+  brk_step env FM_LANDING_LOOP_RETRY_SECS=0
+  "$JQ_BIN" -e '.tasks.brk.action == "inflight" and (.breaker.brk.failures | length == 1) and (.breaker.brk.parked == null)' "$state" >/dev/null \
+    || fail "one failure must be counted without parking: $(cat "$state")"
+  wait_for_attempt_results "$home" 2 || fail "second attempt must finish"
+  brk_step env FM_LANDING_LOOP_RETRY_SECS=0
+  brk_step env FM_LANDING_LOOP_RETRY_SECS=0
+  "$JQ_BIN" -e ".tasks.brk.action == \"parked\" and .breaker.brk.head == \"$head\" and (.breaker.brk.failures | length == 2)" "$state" >/dev/null \
+    || fail "the second failure of one class on one head must park the PR across restarts: $(cat "$state")"
+  assert_equals 2 "$(wc -l < "$dir/nm.log" | tr -d ' ')" "a parked head must not be retried"
+  assert_equals 2 "$(find "$home/state/.landing-loop/runs" -name request.json | wc -l | tr -d ' ')" "each attempt must get its own run directory"
+  assert_equals 1 "$(grep -c "landing-loop brk: .*parked at ${head:0:12}" "$home/state/.wake-queue")" "parking must wake Main once"
+  assert_equals 2 "$(grep -c "landing-loop brk:" "$home/state/.wake-queue")" "Main gets the first failure and the park, nothing more"
+  # A new head starts from zero: it is updated again, and one failure on it does not park.
+  printf 'fix\n' > "$wt/fix.txt"
+  git -C "$wt" add fix.txt
+  git -C "$wt" commit -q -m 'new head'
+  git -C "$wt" push -q origin fm/brk
+  local new_head
+  new_head=$(git -C "$wt" rev-parse HEAD)
+  write_gh_data "$new_head"
+  brk_step env
+  "$JQ_BIN" -e '.tasks.brk.action == "inflight" and .breaker.brk == null' "$state" >/dev/null \
+    || fail "a new head must clear the breaker and be updated: $(cat "$state")"
+  wait_for_attempt_results "$home" 3 || fail "new-head attempt must finish"
+  brk_step env
+  "$JQ_BIN" -e ".tasks.brk.action == \"backoff\" and .breaker.brk.head == \"$new_head\" and (.breaker.brk.failures | length == 1) and .breaker.brk.parked == null" "$state" >/dev/null \
+    || fail "one failure on the new head must back off without parking: $(cat "$state")"
+  pass "two failures of one class on one head park the PR across restarts and wake Main once, and a new head starts the count again"
+}
+
+test_breaker_counts_each_attempt_once_and_per_class() {
+  local dir="$TMP_ROOT/breaker-idem" home="$TMP_ROOT/breaker-idem/home"
+  mkdir -p "$home/state" "$home/config" "$home/data"
+  local r
+  for r in 1 2 3; do mkdir -p "$dir/runs/brk-$r"; done
+  printf '{"rc": 1, "detail": "error: rerun picked run 01JRUN0001 head 7f4aed7, not worktree head f5c2c55"}\n' > "$dir/runs/brk-1/result.json"
+  printf '{"rc": 1, "detail": "update-branch failed (exit 1): HTTP 502"}\n' > "$dir/runs/brk-2/result.json"
+  printf '{"rc": 1, "detail": "error: rerun picked run 01JRUN0003 head 7f4aed7, not worktree head f5c2c55"}\n' > "$dir/runs/brk-3/result.json"
+  mkdir -p "$dir/runs/brk-4"
+  printf '{"rc": 0, "detail": "updated"}\n' > "$dir/runs/brk-4/result.json"
+  FM_HOME="$home" python3 - "$LOOP" "$dir/runs" <<'PY' || fail "breaker idempotency check failed"
+import copy, importlib.util, sys
+from pathlib import Path
+
+loop_path, runs = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("fm_landing_loop", loop_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+home = mod.Home()
+head = "c" * 40
+url = "https://github.com/example/repo/pull/369"
+queue = home.state / ".wake-queue"
+
+def attempt(n):
+    return {"brk": {"task": "brk", "pr": url, "head": head, "run_dir": str(Path(runs) / f"brk-{n}")}}
+
+def parked_wakes():
+    return queue.read_text(encoding="utf-8").count("parked at") if queue.exists() else 0
+
+state = {"inflight": attempt(1)}
+mod.reap_inflight(home, state)
+assert len(state["breaker"]["brk"]["failures"]) == 1 and not state["breaker"]["brk"].get("parked"), state
+# Restart with the first attempt already counted and still recorded in flight: it counts once.
+replay = {"inflight": attempt(1), "breaker": copy.deepcopy(state["breaker"])}
+mod.reap_inflight(home, replay)
+assert len(replay["breaker"]["brk"]["failures"]) == 1 and not replay["breaker"]["brk"].get("parked"), replay
+assert replay["inflight"] == {} and replay["backoff"]["brk"]["head"] == head, replay
+# A different failure on the same head is its own class and does not park.
+replay["inflight"] = attempt(2)
+mod.reap_inflight(home, replay)
+assert len(replay["breaker"]["brk"]["failures"]) == 2 and not replay["breaker"]["brk"].get("parked"), replay
+# The first refusal again, under another run id, is the second of its class: the head parks.
+replay["inflight"] = attempt(3)
+mod.reap_inflight(home, replay)
+assert replay["breaker"]["brk"].get("parked"), replay
+assert parked_wakes() == 1, queue.read_text(encoding="utf-8")
+# Reaping the parking attempt again neither recounts it nor wakes Main a second time.
+replay["inflight"] = attempt(3)
+mod.reap_inflight(home, replay)
+assert len(replay["breaker"]["brk"]["failures"]) == 3 and parked_wakes() == 1, replay
+# A completed update clears the record.
+replay["inflight"] = attempt(4)
+mod.reap_inflight(home, replay)
+assert "brk" not in replay["breaker"], replay
+PY
+  pass "the breaker counts each attempt once across a restart, keeps failure classes apart, wakes once when it parks, and clears on a completed update"
+}
+
 fm_test_run_cases \
+  test_selection_takes_only_prs_blocked_by_staleness_alone \
+  test_breaker_parks_a_repeated_refusal_and_a_new_head_resets_it \
+  test_breaker_counts_each_attempt_once_and_per_class \
   test_serial_admission_updates_one_clean_stale_pr_at_a_time \
   test_conflict_holds_and_emits_single_wake \
   test_conflict_then_failed_update_wakes_for_each_kind \

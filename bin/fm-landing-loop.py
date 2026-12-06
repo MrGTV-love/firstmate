@@ -21,7 +21,13 @@ merge gate or weakening any guard:
      silent for FM_PR_READY_RECONCILE_TIMEOUT seconds (default 120) under fm-duration.py keep-going,
      never for taking long.
   2. It scans this home's registered kind=ship GitHub PRs (mode no-mistakes or direct-PR) that are
-     open, non-draft, mergeable, and behind their base branch. Before launching any update, it checks
+     open, non-draft, mergeable, and behind their base branch, and keeps only those whose one blocker
+     is staleness. qualify() is the single owner of that predicate: the base is the repository's
+     default branch, the current head's checks are green with every required check reported, no
+     captain hold is open on the task, and an independent-review PASS that fm-review-record.py verify
+     accepts at the head against the live base tip (so it carries across a clean base merge) clears
+     the auto-review lane's protected-class rules. A captain word binds only its exact head, so a
+     catch-up would spend it and the merge stays Main's. Before launching any update, it checks
      that merging the live base tip with the PR head is conflict-free via an isolated git merge-tree.
   3. Up to FM_LANDING_LOOP_MAX_INFLIGHT (default 1, strict serial) clean stale-base PRs are updated
      at a time, ordered oldest-first by PR number so concurrent PRs do not race each other in an
@@ -34,14 +40,21 @@ merge gate or weakening any guard:
          `PUT /repos/{owner}/{repo}/pulls/{number}/update-branch` bound to `expected_head_sha=<head>`
          (matching bin/fm-pr-merge.sh's pre-call base-tip check residual), and polls until the forge
          PR head advances before releasing the serial slot (failing into backoff + wake if it does not).
-  4. Every merge still goes through bin/fm-pr-merge.sh (never gh pr merge directly, never
+  4. A per-head circuit breaker stops retrying a deterministic refusal: a failed update attempt is
+     counted once, keyed by its run directory, under its head and failure class (the failure detail
+     with every token holding a digit or a 7+ hex run masked), and the second failure of one class
+     on one head parks that PR. A parked PR is never updated again on that head, so the serial slot
+     goes to the next candidate; a new head, or a completed update, clears the record.
+  5. Every merge still goes through bin/fm-pr-merge.sh (never gh pr merge directly, never
      --attended-override). Main is woken via a `check: landing-loop <task>: ...` wake only on
-     conflicts and failed updates, with normal-case deduplication per (task, wake kind, full head
-     SHA) and at-least-once crash recovery, never on routine updates, held rows, or landings.
+     conflicts, failed updates and parked heads, with normal-case deduplication per (task, wake
+     kind, full head SHA) and at-least-once crash recovery, never on routine updates, held rows,
+     or landings. A finished attempt's outcome, backoff, breaker count and wakes are recorded
+     together before any state write, and its wakes are delivered from pending_wakes.
 
-Durable state lives under <state>/.landing-loop/: lock, state.json (in-flight, backoff, completed-head
-and emitted-wake records), events.jsonl, emitted-wakes.log, per-update logs/results under runs/, and
-train --build intent files under trains/.
+Durable state lives under <state>/.landing-loop/: lock, state.json (in-flight, backoff, breaker,
+completed-head and emitted-wake records), events.jsonl, emitted-wakes.log, per-update logs/results
+under runs/ (one unique directory per admission), and train --build intent files under trains/.
 Exit status: 0 on normal pass/command, 1 when a train proof or build failed, 2 on usage or configuration error.
 --repo, else FM_LANDING_LOOP_REPO, limits registered candidates to one owner/repo; train --prs
 requires --repo and --worktree and reads those PR numbers from that repo. Other settings, in seconds:
@@ -49,8 +62,9 @@ FM_LANDING_LOOP_RETRY_SECS (1800) backs off a failed head, FM_LANDING_LOOP_GH_TI
 each gh call and no-mistakes status read, FM_LANDING_LOOP_GIT_TIMEOUT (120) each git proof or build command,
 FM_LANDING_LOOP_CMD_TIMEOUT (120) any other helper, FM_LANDING_LOOP_UPDATE_TIMEOUT (7200) one
 no-mistakes rerun, and FM_LANDING_LOOP_UPDATE_POLL_SECS (120) the direct-PR head-advance poll.
-step --no-reconcile skips phase 1, FM_LANDING_LOOP_RECONCILE_BIN replaces the reconcile helper, and
-FM_LANDING_LOOP_DURATION_BIN replaces bin/fm-duration.py for the no-mistakes rerun, all honored only
+step --no-reconcile skips phase 1, FM_LANDING_LOOP_RECONCILE_BIN replaces the reconcile helper,
+FM_LANDING_LOOP_DURATION_BIN replaces bin/fm-duration.py for the no-mistakes rerun, and
+FM_LANDING_LOOP_REVIEW_RECORD_BIN replaces bin/fm-review-record.py for verify, all honored only
 when FM_TEST_SEAM=1.
 """
 import argparse
@@ -79,6 +93,8 @@ GIT_TIMEOUT = int(os.environ.get("FM_LANDING_LOOP_GIT_TIMEOUT", "120") or 120)
 DEFAULT_CMD_TIMEOUT = int(os.environ.get("FM_LANDING_LOOP_CMD_TIMEOUT", "120") or 120)
 UPDATE_TIMEOUT = int(os.environ.get("FM_LANDING_LOOP_UPDATE_TIMEOUT", "7200") or 7200)
 UPDATE_POLL_SECS = int(os.environ.get("FM_LANDING_LOOP_UPDATE_POLL_SECS", "120") or 120)
+BREAKER_FAILURES = 2
+VOLATILE_TOKEN = re.compile(r"\S*(?:[0-9]|[0-9a-f]{7})\S*")
 
 _AUTO_REVIEW_MOD = []
 _DURATION_MOD = []
@@ -326,17 +342,85 @@ def gh_compare(owner, repo, base, head):
     return {"base_tip": tip, "behind_by": behind}
 
 
-def review_verified(home, task, pr, head, base):
+def gh_default_branch(owner, repo):
+    """The repository's default branch name from the forge, or "" when it cannot be read."""
+    res = run(["gh", "api", f"repos/{owner}/{repo}"], timeout=GH_TIMEOUT)
+    try:
+        name = json.loads(res.stdout).get("default_branch") if res.returncode == 0 else ""
+    except (ValueError, AttributeError):
+        return ""
+    return name if isinstance(name, str) else ""
+
+
+def review_verdict(home, task, pr, head, base):
+    """fm-review-record.py verify --json's answer; an unreadable answer or a nonzero exit is never an accept."""
+    record_bin = str(BIN / "fm-review-record.py")
+    if os.environ.get("FM_TEST_SEAM") == "1" and os.environ.get("FM_LANDING_LOOP_REVIEW_RECORD_BIN"):
+        record_bin = os.environ["FM_LANDING_LOOP_REVIEW_RECORD_BIN"]
     res = run(
-        [sys.executable, str(BIN / "fm-review-record.py"), "verify",
+        [sys.executable, record_bin, "verify",
          "--pr", pr, "--head", head, "--task", task, "--base", base, "--json"],
         home,
     )
     try:
         out = json.loads(res.stdout)
     except ValueError:
-        return False, None
-    return out.get("ok") is True and out.get("basis") == "independent-review", out
+        out = None
+    if isinstance(out, dict) and (res.returncode == 0 or out.get("ok") is not True):
+        return out
+    return {"ok": False, "error": {"kind": "unavailable", "message": f"verify gave no readable answer (exit {res.returncode})"}}
+
+
+def qualify(home, task, pr, meta, view, base_tip, default_branch):
+    """None when staleness is the PR's only blocker, else (action, reason) for the first condition it fails.
+
+    The single owner of which PRs the loop may act on, cheapest condition first: the PR targets the
+    repository's default branch; every check on the current head is green and every check the base
+    requires has reported, judged as bin/fm-pr-auto-review.py judges a head ready to read; no captain
+    hold is open on the task, asked as bin/fm-pr-merge.sh asks (an unreadable hold counts as held);
+    and fm-review-record.py verify, given the live base tip, accepts an independent-review PASS at the
+    head (one verify carries across a clean base merge) that the auto-review lane's protected_reasons
+    would hand to the merge gate. A captain word binds only its exact head, so a catch-up would spend
+    it: that merge stays Main's.
+    """
+    auto_review = load_auto_review()
+    base_name = view.get("baseRefName") or ""
+    if not default_branch:
+        return "unreadable", "could not read the repository default branch"
+    if base_name != default_branch:
+        return "stacked", f"targets {base_name or '(unknown)'}, not the default branch {default_branch}"
+    rollup = view.get("statusCheckRollup")
+    problems = auto_review.checks_not_green(rollup) if isinstance(rollup, list) else None
+    if problems is None:
+        return "waiting", "check rollup unreadable"
+    pending = [name for state, name in problems if state == "pending"]
+    if pending:
+        return "waiting-ci", f"checks still running: {', '.join(pending[:3])}"
+    if problems:
+        return "red-checks", f"red checks: {', '.join(name for _, name in problems[:3])}"
+    required, why = auto_review.required_contexts(pr, base_name)
+    if why:
+        return "waiting", f"required checks unreadable: {why}"
+    missing = sorted(required - {e.get("name") or e.get("context") for e in rollup if isinstance(e, dict)})
+    if missing:
+        return "waiting-ci", f"required checks not reported: {', '.join(missing[:3])}"
+    hold = run([str(BIN / "fm-captain-hold.sh"), "open", task, "--distinguish-absent"], home).returncode
+    if hold not in (1, 3):
+        return "captain-held", "held for the captain" if hold == 0 else f"captain hold unreadable (exit {hold}), so treated as held"
+    head = view["headRefOid"]
+    worktree = meta.get("worktree", "")
+    if worktree and os.path.isdir(worktree):
+        fetch_missing_commits(worktree, (base_tip, head))
+    verdict = review_verdict(home, task, pr, head, base_tip)
+    if verdict.get("ok") is not True:
+        error = verdict.get("error") if isinstance(verdict.get("error"), dict) else {}
+        return "unauthorized", f"verify refused: {str(error.get('message') or error.get('kind') or 'no reason given')[:200]}"
+    if verdict.get("basis") != "independent-review":
+        return "unauthorized", "only a captain merge word, which binds this exact head and a catch-up would spend; the merge is Main's"
+    reasons = auto_review.protected_reasons(pr, verdict.get("carried_from") or head, meta, verdict)
+    if reasons:
+        return "protected", f"the merge is Main's: {'; '.join(reasons)[:200]}"
+    return None
 
 
 def fetch_missing_commits(worktree, shas):
@@ -595,25 +679,37 @@ def path_positively_absent(path):
         return exc.errno in (errno.ENOENT, errno.ENOTDIR)
 
 
+def failure_class(detail):
+    """The failure detail with every token holding a digit or a 7+ hex run masked, so run ids, SHAs and counts never split one refusal."""
+    return " ".join(VOLATILE_TOKEN.sub("#", detail or "").split())[:160]
+
+
+def record_failure(breaker, task, head, attempt, detail):
+    """Count one failed update attempt on head and return the task's breaker record, parked once one class reaches BREAKER_FAILURES.
+
+    Failures are keyed by attempt, so reaping one attempt again after a crash counts it once,
+    and a record kept for another head is replaced, so a new head starts from zero.
+    """
+    rec = breaker.get(task)
+    if not rec or rec.get("head") != head:
+        rec = breaker[task] = {"head": head, "failures": {}}
+    cls = failure_class(detail)
+    rec["failures"][attempt] = cls
+    if not rec.get("parked") and list(rec["failures"].values()).count(cls) >= BREAKER_FAILURES:
+        rec["parked"] = {"class": cls, "attempt": attempt, "at": int(time.time())}
+    return rec
+
+
 def reap_inflight(home, state_doc, state_path=None):
     inflight = state_doc.setdefault("inflight", {})
     backoff = state_doc.setdefault("backoff", {})
     completed = state_doc.setdefault("completed_heads", {})
+    breaker = state_doc.setdefault("breaker", {})
     pending_wakes = state_doc.setdefault("pending_wakes", {})
-    for wake_key, pending in list(pending_wakes.items()):
-        dedup = f"{pending['task']}:{pending['kind']}:{pending.get('head') or ''}"
-        delivered = emit_wake_once(
-            home,
-            state_doc,
-            pending["task"],
-            pending["pr"],
-            pending["head"],
-            pending["kind"],
-            pending["message"],
-            state_path=state_path,
-        ) or (dedup in state_doc.get("emitted_wakes", {}))
-        if delivered:
-            pending_wakes.pop(wake_key, None)
+
+    def pend(task, pr, head, kind, message):
+        pending_wakes[f"{task}:{kind}:{head or ''}"] = {"task": task, "pr": pr, "head": head, "kind": kind, "message": message}
+
     still_running = {}
     tracked_dirs = set()
     for task, entry in list(inflight.items()):
@@ -633,8 +729,8 @@ def reap_inflight(home, state_doc, state_path=None):
                          f"task worktree and record removed ({entry.get('worktree') or '(unset)'}); released serial slot")
             continue
         result = read_json(run_dir / "result.json", {})
-        rc = result.get("rc", 1 if st == "crashed" else 0)
-        detail = result.get("detail") or (f"exited {rc}" if st == "done" else "update worker exited without result")
+        rc = result.get("rc", 1)
+        detail = result.get("detail") or (f"exited {rc}" if "rc" in result else "update worker exited without result")
         if rc == 0 and entry.get("mode") == "no-mistakes":
             outcome, nm_detail = no_mistakes_pipeline_outcome(
                 entry["worktree"],
@@ -651,25 +747,21 @@ def reap_inflight(home, state_doc, state_path=None):
         if rc == 0:
             append_event(home, task, entry["pr"], entry["head"], "update-completed", detail)
             backoff.pop(task, None)
+            breaker.pop(task, None)
             completed[task] = {"head": entry["head"], "at": int(time.time())}
-        else:
-            backoff[task] = {"until": int(time.time()) + RETRY_SECS, "head": entry["head"], "reason": detail}
-            append_event(home, task, entry["pr"], entry["head"], "update-failed", detail)
-            msg = f"base update for {entry['pr']} failed: {detail[:200]} (log: {run_dir / 'output.log'})"
-            dedup = f"{task}:update-failed:{entry['head'] or ''}"
-            delivered = emit_wake_once(
-                home, state_doc, task, entry["pr"], entry["head"], "update-failed",
-                msg,
-                state_path=state_path,
-            ) or (dedup in state_doc.get("emitted_wakes", {}))
-            if not delivered:
-                pending_wakes[dedup] = {
-                    "task": task,
-                    "pr": entry["pr"],
-                    "head": entry["head"],
-                    "kind": "update-failed",
-                    "message": msg,
-                }
+            continue
+        log = run_dir / "output.log"
+        backoff[task] = {"until": int(time.time()) + RETRY_SECS, "head": entry["head"], "reason": detail}
+        append_event(home, task, entry["pr"], entry["head"], "update-failed", detail)
+        pend(task, entry["pr"], entry["head"], "update-failed",
+             f"base update for {entry['pr']} failed: {detail[:200]} (log: {log})")
+        parked = record_failure(breaker, task, entry["head"], run_dir.name, detail).get("parked")
+        if parked and parked["attempt"] == run_dir.name:
+            append_event(home, task, entry["pr"], entry["head"], "parked", parked["class"])
+            pend(task, entry["pr"], entry["head"], "parked",
+                 f"{entry['pr']} parked at {(entry['head'] or '')[:12]}: its base update failed {BREAKER_FAILURES} times "
+                 f"on this head with the same failure ({parked['class']}); the loop will not retry this head, "
+                 f"a new head resets it (log: {log})")
     # Also detect any live detached updater whose state.json write was interrupted
     # before persisting, so serial admission (MAX_INFLIGHT) holds even across SIGKILL.
     runs_dir = home.root / "runs"
@@ -697,6 +789,22 @@ def reap_inflight(home, state_doc, state_path=None):
                         "started_at": int(req.get("at") or time.time()),
                     }
     state_doc["inflight"] = still_running
+    # Deliver only after every finished attempt is recorded, so no wake's state write can persist a
+    # half-reaped attempt; an undelivered wake stays pending and is retried next pass.
+    for wake_key, pending in list(pending_wakes.items()):
+        dedup = f"{pending['task']}:{pending['kind']}:{pending.get('head') or ''}"
+        delivered = emit_wake_once(
+            home,
+            state_doc,
+            pending["task"],
+            pending["pr"],
+            pending["head"],
+            pending["kind"],
+            pending["message"],
+            state_path=state_path,
+        ) or (dedup in state_doc.get("emitted_wakes", {}))
+        if delivered:
+            pending_wakes.pop(wake_key, None)
     return still_running
 
 
@@ -708,9 +816,11 @@ def launch_update(home, item, base_name, base_tip, state_doc, state_path):
     branch = meta.get("branch") or item["view"].get("headRefName") or ""
     head = item["view"]["headRefOid"]
     pre_run_id = no_mistakes_current_run_id(worktree, branch) if mode == "no-mistakes" else ""
-    run_id = f"{task}-{head[:10]}-{int(time.time())}"
-    run_dir = home.root / "runs" / run_id
-    run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    runs_dir = home.root / "runs"
+    runs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # One fresh directory per admission: its name is the attempt id the breaker counts, and a reused
+    # directory would hand a new worker an earlier attempt's result.json.
+    run_dir = Path(tempfile.mkdtemp(prefix=f"{task}-{head[:10]}-{int(time.time())}-", dir=runs_dir))
     pr_match = PR_URL.fullmatch(item["pr"])
     request = {
         "task": task,
@@ -975,11 +1085,12 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
         pass
 
 
-def assess_candidates(home, inflight=None, backoff=None, completed_heads=None, repo_filter=None):
+def assess_candidates(home, inflight=None, backoff=None, completed_heads=None, repo_filter=None, breaker=None):
     inflight = inflight or {}
     backoff = backoff or {}
     completed_heads = completed_heads or {}
-    auto_review = load_auto_review()
+    breaker = breaker or {}
+    default_branches = {}
     rows = []
     now = time.time()
     for item in ship_tasks(home, repo_filter=repo_filter):
@@ -1045,6 +1156,12 @@ def assess_candidates(home, inflight=None, backoff=None, completed_heads=None, r
             entry["reason"] = "already contains base tip; handled by auto-review/merge lane"
             rows.append(entry)
             continue
+        tripped = breaker.get(task) or {}
+        if tripped.get("head") == head and tripped.get("parked"):
+            entry["action"] = "parked"
+            entry["reason"] = f"base update failed {BREAKER_FAILURES} times on this head with: {tripped['parked'].get('class', '')}; waiting for a new head"
+            rows.append(entry)
+            continue
         bo = backoff.get(task)
         if bo and bo.get("head") == head and now < bo.get("until", 0):
             entry["action"] = "backoff"
@@ -1057,24 +1174,12 @@ def assess_candidates(home, inflight=None, backoff=None, completed_heads=None, r
             entry["reason"] = "update already ran for this head; waiting for forge head to advance"
             rows.append(entry)
             continue
-        rollup = view.get("statusCheckRollup")
-        problems = auto_review.checks_not_green(rollup) if isinstance(rollup, list) else None
-        if problems is None:
-            entry["action"] = "waiting"
-            entry["reason"] = "check rollup unreadable"
-            rows.append(entry)
-            continue
-        pending = [name for st, name in problems if st == "pending"]
-        if pending:
-            entry["action"] = "waiting-ci"
-            entry["reason"] = f"checks still running: {', '.join(pending[:3])}"
-            rows.append(entry)
-            continue
-        has_pass, _ = review_verified(home, task, pr, head, view.get("baseRefOid") or cmp["base_tip"])
-        failed = [name for st, name in problems if st != "pending"]
-        if failed and not has_pass:
-            entry["action"] = "red-checks"
-            entry["reason"] = f"red checks without PASS: {', '.join(failed[:3])}"
+        repo_key = f"{item['owner']}/{item['repo']}".lower()
+        if repo_key not in default_branches:
+            default_branches[repo_key] = gh_default_branch(item["owner"], item["repo"])
+        blocked = qualify(home, task, pr, meta, view, cmp["base_tip"], default_branches[repo_key])
+        if blocked:
+            entry["action"], entry["reason"] = blocked
             rows.append(entry)
             continue
         worktree = meta.get("worktree", "")
@@ -1102,7 +1207,7 @@ def assess_candidates(home, inflight=None, backoff=None, completed_heads=None, r
             rows.append(entry)
             continue
         entry["action"] = "update"
-        entry["reason"] = f"behind {base_name} by {cmp['behind_by']} ({'PASS verified' if has_pass else 'checks green'})"
+        entry["reason"] = f"behind {base_name} by {cmp['behind_by']} (green, unheld, PASS verified)"
         rows.append(entry)
     return rows
 
@@ -1146,13 +1251,16 @@ def run_step(home, no_reconcile=False, repo_filter=None):
         # Phase 2: collect finished detached base-update workers.
         inflight = reap_inflight(home, state_doc, state_path=state_path)
         # Phase 3: assess stale-base PRs and admit up to MAX_INFLIGHT serial updates.
+        breaker = state_doc.setdefault("breaker", {})
         rows = assess_candidates(home, inflight=inflight,
                                  backoff=state_doc.get("backoff"), completed_heads=state_doc.get("completed_heads"),
-                                 repo_filter=repo_filter)
+                                 repo_filter=repo_filter, breaker=breaker)
         admitted = len(inflight)
         summary = {}
         for row in rows:
             task = row["task"]
+            if task in breaker and row["head"] and breaker[task].get("head") != row["head"]:
+                breaker.pop(task)
             summary[task] = {
                 "pr": row["pr"],
                 "head": row["head"],
@@ -1182,7 +1290,8 @@ def cmd_plan(home, as_json=False, repo_filter=None):
     state_doc = read_json(home.root / "state.json", {"inflight": {}, "backoff": {}})
     rows = assess_candidates(home,
                              inflight=state_doc.get("inflight"), backoff=state_doc.get("backoff"),
-                             completed_heads=state_doc.get("completed_heads"), repo_filter=repo_filter)
+                             completed_heads=state_doc.get("completed_heads"), repo_filter=repo_filter,
+                             breaker=state_doc.get("breaker"))
     out = [{k: v for k, v in r.items() if k not in ("view", "meta")} for r in rows]
     if as_json:
         print(json.dumps({"tasks": out, "max_inflight": MAX_INFLIGHT}, indent=1))
@@ -1299,7 +1408,8 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
         state_doc = read_json(home.root / "state.json", {"inflight": {}, "backoff": {}})
         rows = assess_candidates(home,
                                  inflight=state_doc.get("inflight"), backoff=state_doc.get("backoff"),
-                                 completed_heads=state_doc.get("completed_heads"), repo_filter=repo_filter)
+                                 completed_heads=state_doc.get("completed_heads"), repo_filter=repo_filter,
+                                 breaker=state_doc.get("breaker"))
         owner = repo = None
         for r in rows:
             if r["action"] in ("update", "at-tip"):

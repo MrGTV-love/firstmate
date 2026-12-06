@@ -10,6 +10,30 @@ JQ_BIN=$(command -v jq) || fail "test needs jq"
 TMP_ROOT=$(fm_test_tmproot "${FM_LANDING_LOOP_TMP_PREFIX:-fm-landing-loop-tests}")
 export LOOP INSTALL JQ_BIN TMP_ROOT
 
+# The loop's verify seam: answers fm-review-record.py verify from $FM_HOME/fake-verify.json (PR URL ->
+# verify --json object), defaulting to an in-gate no-mistakes PASS, and logs each argv line to
+# $FM_HOME/fake-verify.log so a test can check which head and base were asked about.
+FM_LANDING_LOOP_REVIEW_RECORD_BIN="$TMP_ROOT/fake-review-record.py"
+cat > "$FM_LANDING_LOOP_REVIEW_RECORD_BIN" <<'PY'
+#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+home = os.environ["FM_HOME"]
+with open(os.path.join(home, "fake-verify.log"), "a", encoding="utf-8") as fh:
+    fh.write(" ".join(args) + "\n")
+pr, head = args[args.index("--pr") + 1], args[args.index("--head") + 1]
+answers = {}
+path = os.path.join(home, "fake-verify.json")
+if os.path.exists(path):
+    with open(path, encoding="utf-8") as fh:
+        answers = json.load(fh)
+answer = answers.get(pr, {"schema": "fm-review-verification.v1", "ok": True, "basis": "independent-review",
+                          "pr": pr, "head": head, "source": "no-mistakes", "protected_class": "no"})
+print(json.dumps(answer))
+sys.exit(0 if answer.get("ok") is True else 1)
+PY
+export FM_LANDING_LOOP_REVIEW_RECORD_BIN
+
 make_git_pair() {  # <dir> <branch> <pr_file> <base_file> [conflict]
   local dir=$1 branch=$2 pr_file=$3 base_file=$4 conflict=${5:-0}
   local bare="$dir/origin.git" wt="$dir/wt"
@@ -46,14 +70,29 @@ make_git_pair() {  # <dir> <branch> <pr_file> <base_file> [conflict]
   printf '%s %s %s\n' "$wt" "$pr_head" "$base_tip"
 }
 
+# The fake forge also answers the repository read (top-level default_branch, "main" unless set;
+# null makes it unreadable) and the base branch's required checks (top-level required_checks).
 write_fake_gh() {  # <shim_dir> <state_json>
   local shim=$1 data=$2
   mkdir -p "$shim"
   cat > "$shim/gh" <<SH
 #!/usr/bin/env python3
-import json, sys
+import json, re, sys
 data = json.load(open("$data"))
 args = sys.argv[1:]
+if len(args) == 2 and args[0] == "api" and re.fullmatch(r"repos/[^/]+/[^/]+", args[1]):
+    branch = data.get("default_branch", "main")
+    if branch is None:
+        sys.exit(1)
+    print(json.dumps({"default_branch": branch}))
+    sys.exit(0)
+if len(args) == 2 and args[0] == "api" and re.fullmatch(r"repos/[^/]+/[^/]+/branches/[^/]+", args[1]):
+    required = data.get("required_checks", [])
+    print(json.dumps({"protected": bool(required), "protection": {"required_status_checks": {"contexts": required}}}))
+    sys.exit(0)
+if len(args) == 3 and args[:2] == ["api", "--paginate"] and "/rules/branches/" in args[2]:
+    print("[]")
+    sys.exit(0)
 if len(args) >= 3 and args[0] == "pr" and args[1] == "view":
     url = args[2]
     entry = data["prs"].get(url)
