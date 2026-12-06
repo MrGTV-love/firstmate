@@ -17,7 +17,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-
+# shellcheck source=tests/fm-timing-invariant-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-timing-invariant-helpers.sh"
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-composer-lib.sh"
 
@@ -2568,8 +2569,7 @@ test_cursorless_submit_refreshes_pending_before_retry() (
 test_cursorless_submit_refreshes_pending_before_retry
 
 test_glyph_led_continuations_stay_pending_and_bounded() (
-  local dir screen screen30 screen120 quoted rows=0 fakebin call_log cmd real
-  local styled_calls30 styled_calls120 unstyled_calls30 unstyled_calls120
+  local dir screen quoted fakebin call_log styled_calls unstyled_calls
   dir=$(mktemp -d "${TMPDIR:-/tmp}/fm-composer-glyph.XXXXXX")
   trap 'rm -rf "$dir"' EXIT
   for quoted in '  > quoted' '   > quoted' '  # heading' '  $ command'; do
@@ -2577,48 +2577,14 @@ test_glyph_led_continuations_stay_pending_and_bounded() (
     assert_screen "unstyled rule pair keeps glyph-led draft row '$quoted' pending" pending \
       $'styled=0\ncursor=0' "$screen"
   done
-  screen30='❯ x'
-  while [ "$rows" -lt 30 ]; do
-    rows=$((rows + 1))
-    screen30="$screen30"$'\n'"  # heading $rows"
-  done
-  screen120=$screen30
-  while [ "$rows" -lt 120 ]; do
-    rows=$((rows + 1))
-    screen120="$screen120"$'\n'"  # heading $rows"
-  done
   fakebin=$(fm_fakebin "$dir/fakebin")
   call_log="$dir/calls.log"
-  for cmd in sed awk grep perl python3 tr cut wc head tail; do
-    real=$(command -v "$cmd" 2>/dev/null) || continue
-    cat > "$fakebin/$cmd" <<EOF
-#!/bin/sh
-printf '%s\n' '$cmd' >> '$call_log'
-exec '$real' "\$@"
-EOF
-    chmod +x "$fakebin/$cmd"
-  done
-  : > "$call_log"
-  [ "$(PATH="$fakebin:$PATH" fm_composer_classify_screen "$CAPS_STYLED_NOID" "$screen30")" = pending ] \
-    || fail "30 glyph-led continuation rows must stay one pending draft"
-  styled_calls30=$(wc -l < "$call_log" | tr -d ' ')
-  : > "$call_log"
-  [ "$(PATH="$fakebin:$PATH" fm_composer_classify_screen "$CAPS_STYLED_NOID" "$screen120")" = pending ] \
-    || fail "120 glyph-led continuation rows must stay one pending draft"
-  styled_calls120=$(wc -l < "$call_log" | tr -d ' ')
-  [ "$styled_calls120" -eq "$styled_calls30" ] \
-    || fail "120 glyph-led continuation rows used $styled_calls120 external calls vs $styled_calls30 for 30 rows (draft was re-walked)"
-  : > "$call_log"
-  [ "$(PATH="$fakebin:$PATH" fm_composer_classify_screen $'styled=0\ncursor=0\nidentity=0' "$screen30")" = unknown-draft ] \
-    || fail "30 unstyled glyph-led continuation rows must stay unknown-draft"
-  unstyled_calls30=$(wc -l < "$call_log" | tr -d ' ')
-  : > "$call_log"
-  [ "$(PATH="$fakebin:$PATH" fm_composer_classify_screen $'styled=0\ncursor=0\nidentity=0' "$screen120")" = unknown-draft ] \
-    || fail "120 unstyled glyph-led continuation rows must stay unknown-draft"
-  unstyled_calls120=$(wc -l < "$call_log" | tr -d ' ')
-  [ "$unstyled_calls120" -eq "$unstyled_calls30" ] \
-    || fail "120 unstyled glyph-led continuation rows used $unstyled_calls120 external calls vs $unstyled_calls30 for 30 rows"
-  pass "glyph-led continuation rows keep Enter-retry proof and classify with O(1) external calls ($styled_calls120 styled, $unstyled_calls120 unstyled)"
+  fm_stub_cmds "$fakebin" "$call_log" passthrough sed awk grep perl python3 tr cut wc head tail
+  styled_calls=$(fm_assert_constant_classify_calls "$call_log" "$fakebin" "$CAPS_STYLED_NOID" pending 30 120) \
+    || fail "glyph-led continuation rows must stay one pending draft with constant external calls ($styled_calls)"
+  unstyled_calls=$(fm_assert_constant_classify_calls "$call_log" "$fakebin" $'styled=0\ncursor=0\nidentity=0' unknown-draft 30 120) \
+    || fail "unstyled glyph-led continuation rows must stay unknown-draft with constant external calls ($unstyled_calls)"
+  pass "glyph-led continuation rows keep Enter-retry proof and classify with O(1) external calls ($styled_calls styled, $unstyled_calls unstyled)"
 )
 test_glyph_led_continuations_stay_pending_and_bounded || exit 1
 
