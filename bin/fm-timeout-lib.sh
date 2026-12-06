@@ -708,28 +708,34 @@ fm_exec_owned() {  # <grace-seconds> <command...>
 }
 
 fm_start_detached() {  # <state-dir> <command...>
-  local dir=$1
+  # Locals carry a function-unique prefix and the launching subshell assigns no
+  # shell variable: ShellCheck does not scope `local` or subshells across
+  # sourced files, so either would make every sourcing script's same-named
+  # variable look modified in a subshell. The child shell rewrites its own PATH.
+  local _fm_detach_dir=$1 _fm_detach_name _fm_detach_value _fm_detach_caller=$PWD
+  local -a _fm_detach_env=()
   shift
-  case "$dir" in /*) ;; *) dir=$PWD/$dir ;; esac
+  case "$_fm_detach_dir" in /*) ;; *) _fm_detach_dir=$PWD/$_fm_detach_dir ;; esac
+  for _fm_detach_name in FM_HOME FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_DATA_OVERRIDE \
+    FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE TMPDIR; do
+    _fm_detach_value=${!_fm_detach_name:-}
+    [ -n "$_fm_detach_value" ] || continue
+    case "$_fm_detach_value" in /*) ;; *) _fm_detach_value=$PWD/$_fm_detach_value ;; esac
+    _fm_detach_env+=("$_fm_detach_name=$_fm_detach_value")
+  done
   # shellcheck disable=SC2034 # Read by the caller.
   FM_DETACHED_PID=$(
-    for name in FM_HOME FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_DATA_OVERRIDE \
-      FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE TMPDIR; do
-      value=${!name:-}
-      [ -n "$value" ] || continue
-      case "$value" in (/*) ;; (*) value=$PWD/$value ;; esac
-      export "$name=$value"
-    done
-    rest=${PATH-}: path=
-    while [ -n "$rest" ]; do
-      value=${rest%%:*} rest=${rest#*:}
-      case "$value" in (/*) ;; (*) value=$PWD${value:+/$value} ;; esac
-      path=$path${path:+:}$value
-    done
-    export PATH="$path"
-    cd "$dir" 2>/dev/null || cd / || exit
+    cd "$_fm_detach_dir" 2>/dev/null || cd / || exit
     set -m 2>/dev/null || true
-    nohup "$@" >/dev/null 2>&1 </dev/null &
+    # shellcheck disable=SC2016 # The child shell expands its own PATH.
+    env ${_fm_detach_env[@]+"${_fm_detach_env[@]}"} sh -c '
+      rest=${PATH-}: path=
+      while [ -n "$rest" ]; do
+        entry=${rest%%:*} rest=${rest#*:}
+        case $entry in /*) ;; *) entry=$1${entry:+/$entry} ;; esac
+        path=$path${path:+:}$entry
+      done
+      PATH=$path; export PATH; shift; exec nohup "$@"' sh "$_fm_detach_caller" "$@" >/dev/null 2>&1 </dev/null &
     printf '%s' "$!"
   )
 }
