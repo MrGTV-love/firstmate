@@ -1180,18 +1180,14 @@ class Collector:
             self.missing_heads[task["id"]] = str(missing)
             return None
 
-    def content_in_default(self, worktree, base):
-        default_tree = self.git(worktree, "rev-parse", base + "^{tree}")
-        try:
-            objects = self.git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "objects")
-            with tempfile.TemporaryDirectory(prefix="fm-open-loops-objects-") as temporary:
-                env = dict(self.env, GIT_OBJECT_DIRECTORY=temporary,
-                           GIT_ALTERNATE_OBJECT_DIRECTORIES=objects)
-                merged_tree = self.run(["git", "-C", worktree, "merge-tree", "--write-tree",
-                                        base, "HEAD"], env=env).splitlines()[0]
-        except RuntimeError:
-            return False
-        return merged_tree == default_tree
+    def custody_proof(self, checkout, task, *refs):
+        """bin/fm-custody.sh prove --json: the one landed-or-held predicate, exit 1 (unproven) included."""
+        base = ["--base", self.default_ref(checkout, "local-only")] if task.get("mode") == "local-only" else []
+        proof = json.loads(self.bash('"$1" prove --json "${@:2}" || [ "$?" = 1 ]', BIN / "fm-custody.sh",
+                                     *base, checkout, task["id"], *refs))
+        if proof["verdict"] == "unknown":
+            raise ValueError("custody proof is unknown: " + proof["why"])
+        return proof
 
     def captain_dropped(self, task):
         return any(record.get("id") == task["id"] and record.get("captain_drop") for record in self.backlog)
@@ -1212,36 +1208,43 @@ class Collector:
             uncovered = self.pr_head_pending(task, worktree, None, pr)
             if uncovered == []:
                 return True
-        base = self.default_ref(worktree, task.get("mode"))
-        pending = self.pending_commits(worktree, base)
-        return not pending or self.content_in_default(worktree, base)
+        return self.custody_proof(worktree, task, "HEAD")["verdict"] == "landed"
 
     def unlanded(self, task):
         if task["kind"] != "ship" or self.captain_dropped(task):
             return
         worktree = self.task_worktree(task)
-        if not worktree:
+        checkout = worktree or (task.get("project") if task.get("project") and Path(task["project"]).is_dir() else None)
+        if not checkout:
             return
-        base = self.default_ref(worktree, task.get("mode"))
-        pending = self.pending_commits(worktree, base)
-        if not pending or self.content_in_default(worktree, base):
+        proof = self.custody_proof(checkout, task, *(["HEAD"] if worktree else []))
+        base = proof["base"]
+        held = [c for c in proof["custody"] if c["landed"] is not True]
+        pending, coverage = [], ""
+        if worktree and proof["tips"][0]["state"] != "landed":
+            pending = self.pending_commits(worktree, base)
+            pr = self.pr_state(task["pr"]["url"]) if task["pr"].get("url") else None
+            if pending and pr and (pr.get("merged_at") or pr.get("state") == "open"):
+                covered = self.pr_head_pending(task, worktree, pending, pr)
+                if covered is not None:
+                    pending = covered
+            head = self.missing_heads.get(task["id"])
+            coverage = f"; PR head {head[:8]} is not in this copy, so PR coverage was not applied" if head else ""
+        # A held commit is never silent: custody keeps it, but it is still not landed.
+        if not pending and not held:
             return
-        pr = self.pr_state(task["pr"]["url"]) if task["pr"].get("url") else None
-        if pr and (pr.get("merged_at") or pr.get("state") == "open"):
-            covered = self.pr_head_pending(task, worktree, pending, pr)
-            if covered is not None:
-                pending = covered
-        if not pending:
-            return
-        oldest = min(int(self.git(worktree, "show", "-s", "--format=%ct", c)) for c in pending)
-        title = self.git(worktree, "show", "-s", "--format=%s", pending[-1])
-        head = self.missing_heads.get(task["id"])
-        coverage = f"; PR head {head[:8]} is not in this copy, so PR coverage was not applied" if head else ""
+        listed = pending or [c["sha"] for c in held]
+        oldest = min(int(self.git(checkout, "show", "-s", "--format=%ct", c)) for c in listed)
+        title = self.git(checkout, "show", "-s", "--format=%s", listed[-1])
+        evidence = f"{len(pending)} commit(s) not on {base}{coverage}; newest: {title}" if pending else \
+            f"{len(held)} custody tip(s) not on {base}; newest: {title}"
+        if held:
+            evidence += f"; held in custody by {len(held)} ref(s)"
         self.add("unlanded_commit", task["id"], "land this work through its PR, or obtain the captain's drop",
-                 oldest, evidence=f"{len(pending)} commit(s) not on {base}{coverage}; newest: {title}",
+                 oldest, evidence=evidence,
                  source=self.source("commit provenance " + task["id"], lambda: dict(
-                     self.task_source(task["id"]), kind="commits", worktree=str(Path(worktree).resolve()),
-                     head=self.git(worktree, "rev-parse", "HEAD"), commits=fingerprint(pending))))
+                     self.task_source(task["id"]), kind="commits", worktree=str(Path(checkout).resolve()),
+                     head=self.git(checkout, "rev-parse", "HEAD"), commits=fingerprint(listed))))
 
     def forge(self, path):
         """Pages of one conditional REST read, flattened; fm-gh-rest.sh owns the ETag cache and quota headers."""

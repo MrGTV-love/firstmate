@@ -1,0 +1,333 @@
+#!/usr/bin/env bash
+# fm-custody.sh - the one custody record and the one predicate that says whether
+# a task's commits may lose their copy.
+#
+# Sourced or executed:
+#   fm-custody.sh prove [--json] [--base <ref>] <checkout> <task> [<ref>...]
+#   fm-custody.sh hold <checkout> <task> <ref>...
+#   fm-custody.sh release [--dropped] [--base <ref>] <checkout> <task>
+#
+# <checkout> is any checkout of the task's repository: the project clone or one
+# of its worktrees, which share one ref store. <task> is the task id. Each <ref>
+# is anything `git rev-parse` resolves to a commit in <checkout>, such as HEAD,
+# a branch or a SHA.
+#
+# The record: refs/fm/custody/<task>/<sha> names commit <sha>, created only
+# with `git update-ref <ref> <sha> ""`, so a ref is never moved, and only
+# release deletes one. A commit is held when some custody ref of <task>
+# contains it.
+#
+# prove reads only the base ref, the task's custody refs and the one content
+# rule (bin/fm-task-copy-lib.sh fm_task_copy_content_in_resolved): a tip is
+# landed when the base contains it or merging it into the base leaves the base's
+# tree unchanged, which covers squash and rebase merges. merge-tree writes into
+# a temporary object directory, so prove changes nothing in the repository.
+# The base is origin's remote-tracking default branch when <checkout> has an
+# origin and its local default branch otherwise
+# (fm_task_copy_resolve_default, never fetched here), or the ref --base names.
+# With no <ref>, prove proves every custody ref of <task>. It prints one line:
+#   landed                every tip is landed;                       exit 0
+#   held                  every tip is landed or held, one is held;  exit 0
+#   unproven <sha>...     these tips are neither;                    exit 1
+#   unknown <why>         the base or a tip could not be read;       exit 2
+# Exit 0 is the only answer that lets a copy go. --json prints instead one
+# object: verdict, why, base, the tips with each one's state, and the task's
+# custody refs with whether each is landed, so a reader that proves a copy also
+# sees every held commit of the task.
+#
+# hold writes one custody ref per tip and verifies it. A second hold of the same
+# commit finds its ref and adds none; a hold that died between the write and the
+# check leaves a ref prove already reads as held, and running hold again
+# completes it. It prints `held <custody-ref>` per tip; exit 0, or 1 when a tip
+# cannot be resolved or its ref cannot be written or verified.
+#
+# release deletes each custody ref of <task> whose commit is landed by prove's
+# rule and keeps the rest; with --dropped it deletes them all, only when the
+# captain's drop of <task> is retained at <data>/<task>/captain-drop.md
+# (bin/fm-backlog-transition-lib.sh fm_backlog_drop_words_file_valid; <data> is
+# FM_DATA_OVERRIDE, else $FM_HOME/data). Each deletion names the commit it
+# expects, so a concurrent change refuses it. It prints `released <ref>` or
+# `kept <ref>` per ref; exit 0, 1 when a deletion failed or the drop is not
+# retained, 2 when the base cannot be read.
+#
+# Migration: the first call against a repository moves the two earlier
+# preservation records into custody, once. Each refs/fm/anchor/<task>-<short>
+# ref is held under <task> and then deleted. Each
+# refs/heads/archive/<task>-(submitted|pipeline)-<8 hex> branch is held under
+# <task> and kept, because no-mistakes binds a custody-return archive only by
+# that branch name and bin/fm-teardown.sh still reaps them. The repository's
+# config key fm.custodyMigrated records that it ran; a failed migration leaves
+# it unset and the call fails, prove with `unknown`.
+#
+# Exit 64 is a usage error.
+
+FM_CUSTODY_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)"
+FM_CUSTODY_NS=refs/fm/custody
+
+# A task id as Firstmate names them, so it is also one ref name component.
+fm_custody_task_valid() {  # <task>
+  [[ "$1" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$ ]] && git check-ref-format "$FM_CUSTODY_NS/$1/x"
+}
+
+# Moves the anchor and archive refs of every task into custody, once per
+# repository (see the header).
+fm_custody_migrate() {  # <checkout>
+  local checkout=$1 name sha task
+  [ "$(git -C "$checkout" config --bool --get fm.custodyMigrated 2>/dev/null)" != true ] || return 0
+  while IFS=$'\t' read -r name sha; do
+    [ -n "$name" ] || continue
+    case "$name" in
+      refs/fm/anchor/*)
+        task=${name#refs/fm/anchor/}
+        [[ "$task" =~ ^(.+)-([0-9a-f]{4,64})$ ]] || continue
+        task=${BASH_REMATCH[1]}
+        case "$sha" in "${BASH_REMATCH[2]}"*) ;; *) continue ;; esac
+        fm_custody_task_valid "$task" || continue
+        fm_custody_write "$checkout" "$task" "$sha" || return 1
+        git -C "$checkout" update-ref -d "$name" "$sha" || return 1
+        ;;
+      refs/heads/archive/*)
+        task=${name#refs/heads/archive/}
+        [[ "$task" =~ ^(.+)-(submitted|pipeline)-[0-9a-f]{8}$ ]] || continue
+        task=${BASH_REMATCH[1]}
+        fm_custody_task_valid "$task" || continue
+        fm_custody_write "$checkout" "$task" "$sha" || return 1
+        ;;
+    esac
+  done < <(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' refs/fm/anchor/ refs/heads/archive/ 2>/dev/null)
+  git -C "$checkout" config --bool fm.custodyMigrated true
+}
+
+# Creates refs/fm/custody/<task>/<sha> at <sha> and verifies it, or finds it
+# already there. FM_CUSTODY_REF names the ref.
+FM_CUSTODY_REF=
+fm_custody_write() {  # <checkout> <task> <sha>
+  local current
+  FM_CUSTODY_REF="$FM_CUSTODY_NS/$2/$3"
+  # A concurrent hold may create the ref first; the check below reads either.
+  git -C "$1" rev-parse --verify --quiet "$FM_CUSTODY_REF" >/dev/null 2>&1 \
+    || git -C "$1" update-ref "$FM_CUSTODY_REF" "$3" "" 2>/dev/null || true
+  current=$(git -C "$1" rev-parse --verify --quiet "$FM_CUSTODY_REF" 2>/dev/null) && [ "$current" = "$3" ]
+}
+
+# Resolves the base prove compares with into the FM_TASK_COPY_DEFAULT_* globals.
+fm_custody_base() {  # <checkout> [<ref>]
+  local resolved
+  if [ -z "${2:-}" ]; then
+    fm_task_copy_resolve_default "$1" "$1" "" no-fetch
+    return
+  fi
+  FM_TASK_COPY_DEFAULT_REF=
+  resolved=$(git -C "$1" rev-parse --verify --quiet "$2^{commit}" "$2^{tree}" 2>/dev/null) || return 1
+  FM_TASK_COPY_DEFAULT_COMMIT=${resolved%%$'\n'*}
+  FM_TASK_COPY_DEFAULT_TREE=${resolved#*$'\n'}
+  FM_TASK_COPY_MERGE_DRIVERS=$(git -C "$1" config --name-only --get-regexp '^merge\..*\.driver$' 2>/dev/null) \
+    || [ "$?" = 1 ] || return 1
+  FM_TASK_COPY_DEFAULT_REF=$(git -C "$1" rev-parse --verify --quiet --symbolic-full-name "$2" 2>/dev/null) || true
+  [ -n "$FM_TASK_COPY_DEFAULT_REF" ] || FM_TASK_COPY_DEFAULT_REF=$2
+}
+
+# 0 landed, 1 not landed, 2 the comparison could not be made. Needs
+# fm_custody_base first, and FM_CUSTODY_OBJECTS set to a scratch object
+# directory for merge-tree's output.
+fm_custody_landed() {  # <checkout> <sha>
+  git -C "$1" merge-base --is-ancestor "$2" "$FM_TASK_COPY_DEFAULT_COMMIT" 2>/dev/null && return 0
+  GIT_OBJECT_DIRECTORY=$FM_CUSTODY_OBJECTS GIT_ALTERNATE_OBJECT_DIRECTORIES=$FM_CUSTODY_STORE \
+    fm_task_copy_content_in_resolved "$1" "$2" && return 0
+  [ -z "$FM_TASK_COPY_UNASKED" ] || return 2
+  return 1
+}
+
+fm_custody_json_string() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\t'/\\t}
+  printf '"%s"' "$s"
+}
+
+fm_custody_scratch() {  # <checkout>
+  FM_CUSTODY_STORE=$(git -C "$1" rev-parse --path-format=absolute --git-path objects 2>/dev/null) || return 1
+  FM_CUSTODY_OBJECTS=$(mktemp -d "${TMPDIR:-/tmp}/fm-custody-objects.XXXXXX") || return 1
+}
+
+fm_custody_unknown() {  # <json> <why>
+  if [ "$1" = 1 ]; then
+    printf '{"verdict":"unknown","why":%s,"base":null,"tips":[],"custody":[]}\n' "$(fm_custody_json_string "$2")"
+  else
+    printf 'unknown %s\n' "$2"
+  fi
+  return 2
+}
+
+fm_custody_prove() {  # [--json] [--base <ref>] <checkout> <task> [<ref>...]
+  local json=0 base_ref='' checkout task arg sha name rc verdict=landed why='' unproven=''
+  local tips_json='' custody_json='' sep='' state custody_rows='' holder
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      --base) [ "$#" -ge 2 ] || return 64; base_ref=$2; shift 2 ;;
+      *) break ;;
+    esac
+  done
+  [ "$#" -ge 2 ] || return 64
+  checkout=$1 task=$2
+  shift 2
+  fm_custody_task_valid "$task" || { fm_custody_unknown "$json" "task id $task is not a valid custody name"; return; }
+  git -C "$checkout" rev-parse --git-dir >/dev/null 2>&1 \
+    || { fm_custody_unknown "$json" "$checkout is not a Git checkout"; return; }
+  fm_custody_migrate "$checkout" || { fm_custody_unknown "$json" "the earlier anchor and archive refs could not be moved into custody"; return; }
+  fm_custody_base "$checkout" "$base_ref" || { fm_custody_unknown "$json" "the base ${base_ref:-default branch} cannot be read"; return; }
+  fm_custody_scratch "$checkout" || { fm_custody_unknown "$json" "no scratch object directory"; return; }
+  # The task's custody refs, each with whether it is landed.
+  custody_rows=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null) || {
+    rm -rf -- "$FM_CUSTODY_OBJECTS"
+    fm_custody_unknown "$json" "the custody refs cannot be listed"
+    return
+  }
+  while IFS=$'\t' read -r name sha; do
+    [ -n "$name" ] || continue
+    rc=0
+    fm_custody_landed "$checkout" "$sha" || rc=$?
+    case "$rc" in 0) state=true ;; 1) state=false ;; *) state=null ;; esac
+    custody_json+="$sep{\"ref\":$(fm_custody_json_string "$name"),\"sha\":\"$sha\",\"landed\":$state}"
+    sep=,
+  done <<< "$custody_rows"
+  if [ "$#" -eq 0 ]; then
+    while IFS=$'\t' read -r name sha; do
+      [ -z "$name" ] || set -- "$@" "$sha"
+    done <<< "$custody_rows"
+  fi
+  sep=
+  for arg in "$@"; do
+    sha=$(git -C "$checkout" rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) || {
+      rm -rf -- "$FM_CUSTODY_OBJECTS"
+      fm_custody_unknown "$json" "$arg does not resolve to a commit"
+      return
+    }
+    rc=0
+    fm_custody_landed "$checkout" "$sha" || rc=$?
+    holder=
+    if [ "$rc" = 0 ]; then
+      state=landed
+    else
+      holder=$(git -C "$checkout" for-each-ref --count=1 --contains "$sha" --format='%(refname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null) || holder=
+      if [ -n "$holder" ]; then
+        state=held
+      elif [ "$rc" = 2 ]; then
+        state=unknown
+        why="$arg could not be compared with $FM_TASK_COPY_DEFAULT_REF: $FM_TASK_COPY_UNASKED"
+      else
+        state=unproven
+        unproven+=" $sha"
+      fi
+    fi
+    case "$state" in
+      held) [ "$verdict" != landed ] || verdict=held ;;
+      unproven) [ "$verdict" = unknown ] || verdict=unproven ;;
+      unknown) verdict=unknown ;;
+    esac
+    tips_json+="$sep{\"ref\":$(fm_custody_json_string "$arg"),\"sha\":\"$sha\",\"state\":\"$state\""
+    [ -z "$holder" ] || tips_json+=",\"custody\":$(fm_custody_json_string "$holder")"
+    tips_json+="}"
+    sep=,
+  done
+  rm -rf -- "$FM_CUSTODY_OBJECTS"
+  [ "$verdict" != unproven ] || why="not landed and not in custody:$unproven"
+  if [ "$json" = 1 ]; then
+    printf '{"verdict":"%s","why":%s,"base":%s,"tips":[%s],"custody":[%s]}\n' "$verdict" \
+      "$(fm_custody_json_string "$why")" "$(fm_custody_json_string "$FM_TASK_COPY_DEFAULT_REF")" "$tips_json" "$custody_json"
+  else
+    case "$verdict" in
+      unproven) printf 'unproven%s\n' "$unproven" ;;
+      unknown) printf 'unknown %s\n' "$why" ;;
+      *) printf '%s\n' "$verdict" ;;
+    esac
+  fi
+  case "$verdict" in landed|held) return 0 ;; unproven) return 1 ;; *) return 2 ;; esac
+}
+
+fm_custody_hold() {  # <checkout> <task> <ref>...
+  local checkout=$1 task=$2 arg sha
+  [ "$#" -ge 3 ] || return 64
+  shift 2
+  fm_custody_task_valid "$task" || { echo "error: task id $task is not a valid custody name" >&2; return 1; }
+  fm_custody_migrate "$checkout" || { echo "error: the earlier anchor and archive refs in $checkout could not be moved into custody" >&2; return 1; }
+  for arg in "$@"; do
+    sha=$(git -C "$checkout" rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) || {
+      echo "error: $arg does not resolve to a commit in $checkout" >&2
+      return 1
+    }
+    fm_custody_write "$checkout" "$task" "$sha" || {
+      echo "error: $FM_CUSTODY_REF could not be written and verified at $sha" >&2
+      return 1
+    }
+    printf 'held %s\n' "$FM_CUSTODY_REF"
+  done
+}
+
+fm_custody_release() {  # [--dropped] [--base <ref>] <checkout> <task>
+  local dropped=0 base_ref='' checkout task name sha rc=0 failed=0 data
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --dropped) dropped=1; shift ;;
+      --base) [ "$#" -ge 2 ] || return 64; base_ref=$2; shift 2 ;;
+      *) break ;;
+    esac
+  done
+  [ "$#" -eq 2 ] || return 64
+  checkout=$1 task=$2
+  fm_custody_task_valid "$task" || { echo "error: task id $task is not a valid custody name" >&2; return 1; }
+  fm_custody_migrate "$checkout" || { echo "error: the earlier anchor and archive refs in $checkout could not be moved into custody" >&2; return 1; }
+  if [ "$dropped" = 1 ]; then
+    data=${FM_DATA_OVERRIDE:-${FM_HOME:-$(cd "$FM_CUSTODY_DIR/.." && pwd)}/data}
+    declare -F fm_backlog_drop_words_file_valid >/dev/null 2>&1 || {
+      # shellcheck source=bin/fm-backlog-transition-lib.sh
+      . "$FM_CUSTODY_DIR/fm-backlog-transition-lib.sh"
+    }
+    fm_backlog_drop_words_file_valid "$data/$task/captain-drop.md" || {
+      echo "error: no captain's drop of $task is retained at $data/$task/captain-drop.md; nothing was released" >&2
+      return 1
+    }
+  else
+    fm_custody_base "$checkout" "$base_ref" || { echo "error: the base ${base_ref:-default branch} cannot be read in $checkout" >&2; return 2; }
+    fm_custody_scratch "$checkout" || return 2
+  fi
+  while IFS=$'\t' read -r name sha; do
+    [ -n "$name" ] || continue
+    if [ "$dropped" = 0 ]; then
+      rc=0
+      fm_custody_landed "$checkout" "$sha" || rc=$?
+      [ "$rc" = 0 ] || { printf 'kept %s\n' "$name"; continue; }
+    fi
+    if git -C "$checkout" update-ref -d "$name" "$sha"; then
+      printf 'released %s\n' "$name"
+    else
+      failed=1
+    fi
+  done < <(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null)
+  [ "$dropped" = 1 ] || rm -rf -- "$FM_CUSTODY_OBJECTS"
+  return "$failed"
+}
+
+if ! declare -F fm_task_copy_resolve_default >/dev/null 2>&1; then
+  # shellcheck source=bin/fm-task-copy-lib.sh
+  . "$FM_CUSTODY_DIR/fm-task-copy-lib.sh"
+fi
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  set -u
+  case "${1:-}" in
+    prove|hold|release)
+      command=$1
+      shift
+      rc=0
+      "fm_custody_$command" "$@" || rc=$?
+      [ "$rc" != 64 ] || sed -n '6,8p' "$0" | sed 's/^# *//' >&2
+      exit "$rc"
+      ;;
+    -h|--help) sed -n '2,/^# Exit 64/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) sed -n '6,8p' "$0" | sed 's/^# *//' >&2; exit 64 ;;
+  esac
+fi
