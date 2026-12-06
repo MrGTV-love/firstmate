@@ -304,7 +304,15 @@ SH
   cat > "$src/fm-y.sh" <<'SH'
 [ -n "${X:-}" ] || . "${BASH_SOURCE[0]%/*}/fm-x.sh"
 SH
-  fm_test_copy_bin_closure --from "$src" "$dir/cycle/bin" fm-x.sh || fail "a source cycle did not copy successfully"
+  # A work bound, not a clock: each file in the cycle is scanned once, so a
+  # third scan means the copy would requeue forever; it fails instead of hanging.
+  eval "_closure_scan_$(declare -f fm_test_bin_refs)"
+  fm_test_bin_refs() {
+    printf '.\n' >> "$dir/cycle.scans"
+    [ "$(wc -l < "$dir/cycle.scans")" -le 2 ] || { printf 'scanned a cycle file twice\n' >&2; return 1; }
+    _closure_scan_fm_test_bin_refs "$@"
+  }
+  fm_test_copy_bin_closure --from "$src" "$dir/cycle/bin" fm-x.sh || fail "a source cycle did not copy with each file scanned once"
   out=$(cd "$dir/cycle/bin" && LC_ALL=C && printf '%s ' *)
   assert_equals "fm-x.sh fm-y.sh " "$out" "a source cycle copies each file once"
   pass "fm_test_copy_bin_closure copies transitive sources and helpers, keeps a fixture stub, refuses a missing sibling, and ends on a cycle"

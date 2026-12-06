@@ -153,7 +153,8 @@ Keep a new `tests/*.test.sh` at or under 1,000 lines; `bin/fm-test-size-guard.sh
 Shared test helpers live in `tests/lib.sh` (reporters, temp roots, git fixtures, captured-launch execution, and Claude environment/NUL-delimited argv recording), `tests/fixtures.sh` (fake toolchain and spawn-world builders), `tests/wake-helpers.sh`, `tests/secondmate-helpers.sh`, and `tests/git-config-helpers.sh` (fixture Git isolation from the host's global and system configuration and from an inherited repository location such as `GIT_DIR`, already sourced by `tests/lib.sh` and `tests/herdr-test-safety.sh`; a suite that sources neither must source it itself before its first Git operation so a direct invocation stays isolated).
 Source those instead of copying a fake toolchain into a new suite.
 
-A fixture that runs a copied `bin/` script copies it with `fm_test_copy_bin_closure` in `tests/lib.sh`, which also copies every sibling the script sources; its header comment owns the rules, so a new `source` line in a library never needs a hand-edited file list. Fixtures of `fm-test-run.sh` and `fm-lint.sh` keep explicit copies on purpose.
+A fixture that runs a copied `bin/` script copies it with `fm_test_copy_bin_closure` in `tests/lib.sh`, which also copies every sibling the script sources; its header comment owns the rules, so a new `source` line in a library never needs a hand-edited file list.
+Fixtures of `fm-test-run.sh` and `fm-lint.sh` keep explicit copies on purpose.
 
 A test file that can run one case by name (`FM_TEST_ONLY=<test_function>` or positional test names) selects it through `fm_test_only` or `fm_test_run_cases` in `tests/lib.sh`, never a bare `"$FM_TEST_ONLY"` call.
 Those helpers refuse an unknown name with `Unknown test case: <name>` and exit 2 before running anything, and the file exits with the selected case's own status.

@@ -103,7 +103,7 @@ test_stopfailure_close_rewakes_paced_per_cooldown() {
   local dir out status fail_payload marker t0 elapsed
   fail_payload='{"session_id":"sess-autoarm","hook_event_name":"StopFailure","error":"connection_failed","transcript_path":"/tmp/sess.jsonl"}'
 
-  dir=$(make_primary_dir "$TMP_ROOT/stopfailure")
+  dir=$(make_primary_dir "$TMP_ROOT/stopfailure") || fail "could not build the primary fixture $TMP_ROOT/stopfailure"
   marker="$dir/state/.claude-autoarm-stopfailure-rewake"
   : > "$dir/state/task.meta"
   write_arm_fixture "$dir" actionable
@@ -146,7 +146,7 @@ test_stopfailure_failure_continuations_are_paced() {
   local dir out status fail_payload marker t0 elapsed
   fail_payload='{"session_id":"sess-autoarm","hook_event_name":"StopFailure","error":"authentication_failed","transcript_path":"/tmp/sess.jsonl"}'
 
-  dir=$(make_primary_dir "$TMP_ROOT/stopfailure-failed")
+  dir=$(make_primary_dir "$TMP_ROOT/stopfailure-failed") || fail "could not build the primary fixture $TMP_ROOT/stopfailure-failed"
   marker="$dir/state/.claude-autoarm-stopfailure-rewake"
   : > "$dir/state/task.meta"
   write_arm_fixture "$dir" failed
@@ -171,7 +171,7 @@ test_stopfailure_paced_rewake_honors_afk_and_need_after_wait() {
   local dir case_name status fail_payload rcfile hook_pid
   fail_payload='{"session_id":"sess-autoarm","hook_event_name":"StopFailure","error":"connection_failed","transcript_path":"/tmp/sess.jsonl"}'
   for case_name in afk need; do
-    dir=$(make_primary_dir "$TMP_ROOT/stopfailure-wait-$case_name")
+    dir=$(make_primary_dir "$TMP_ROOT/stopfailure-wait-$case_name") || fail "could not build the primary fixture $TMP_ROOT/stopfailure-wait-$case_name"
     : > "$dir/state/task.meta"
     write_arm_fixture "$dir" actionable
     : > "$dir/state/.claude-autoarm-stopfailure-rewake"
@@ -204,7 +204,7 @@ test_stopfailure_paced_rewake_honors_afk_and_need_after_wait() {
 
 test_open_claim_from_an_earlier_session_is_superseded() {
   local dir a_out b_out b_status c_out c_status a_status count
-  dir=$(make_primary_dir "$TMP_ROOT/earlier-session-claim")
+  dir=$(make_primary_dir "$TMP_ROOT/earlier-session-claim") || fail "could not build the primary fixture $TMP_ROOT/earlier-session-claim"
   : > "$dir/state/task1.meta"
   write_arm_fixture "$dir" blocking-actionable
   a_out="$dir/state/a.out"
