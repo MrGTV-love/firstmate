@@ -18,14 +18,21 @@
 (*                                                                         *)
 (* Time is abstract: a window is one Tick, so the model proves ordering    *)
 (* (a ping comes), not latency (when it comes).                            *)
+(*                                                                         *)
+(* A second spec, CustodySpec, checks what keeps a task's commits: every   *)
+(* discard keeps them in a custody ref first, and only a merge observation *)
+(* or a captain drop closes a task.  Spec freezes the custody variables,   *)
+(* and CustodySpec freezes the task rows and the supervisor variables      *)
+(* (lock, host, ackCur), so each runs at its own bounds.                   *)
 (***************************************************************************)
-EXTENDS Naturals
+EXTENDS Naturals, TLC
 
 CONSTANTS
     Tasks,      \* assigned tasks: each was spawned or refused for capacity
     K,          \* missed windows in one phase before the clock hails
     C,          \* phase entries before the clock hails
     RoundCap,   \* rejected grading rounds before the captain decides
+    Commits,    \* commits a worker may make; empty for Spec
     MaxChannelFails,   \* failed deliveries of one open captain hold
     Variant     \* "target", or the past mistake a variants/*.cfg models
 
@@ -39,8 +46,30 @@ VARIABLES
                 \* names the recovery generation still current; TRUE always
                 \* elsewhere
 
+(* Custody.  A set of commits stands for a ref: the made commits it        *)
+(* reaches beyond the default branch, so an empty set is a ref at the base *)
+(* or no ref at all.                                                       *)
+VARIABLES
+    made,       \* made[c]: the task whose worker made commit c, or "none"
+    copy,       \* copy[t]: t's copy: "none", "pane" (its worker's pane
+                \* runs there) or "idle" (the worktree is left, no pane)
+    nest,       \* nest[t]: the task whose slot's clone registers t's copy
+    copyTips,   \* copyTips[t]: the commits t's copy HEAD reaches; a pool
+                \* slot's HEAD is detached, so only a push names a branch
+    custody,    \* the commits refs/fm/custody/* reach
+    baseReach,  \* the commits whose content the default branch holds
+    remoteRefs, \* remoteRefs[t]: what pushing t's branch made: the forge
+                \* branch, the clone's remote-tracking ref, and the local
+                \* branch whose upstream that is
+    mergeSeen,  \* tasks whose merge the forge reported
+    rowDone,    \* tasks whose backlog row is done
+    dropped     \* tasks the captain dropped, with their commits
+
+cvars == <<made, copy, nest, copyTips, custody, baseReach, remoteRefs,
+           mergeSeen, rowDone, dropped>>
 supervisor == <<lock, host, ackCur>>
-vars == <<task, lock, host, ackCur>>
+vars == <<task, lock, host, ackCur, made, copy, nest, copyTips, custody,
+          baseReach, remoteRefs, mergeSeen, rowDone, dropped>>
 
 Verdicts == {"accept", "reject", "blocked-firstmate", "blocked-captain"}
 Outcomes == {"drop", "amend", "retry", "resume"}
@@ -84,11 +113,26 @@ Row(m) ==
 ClosedRow ==
     [Row(FALSE) EXCEPT !.closed = TRUE, !.row = "closed", !.entries = 0]
 
+NoRefs == [forge |-> {}, track |-> {}, branch |-> {}]
+
+CustodyStart ==
+    /\ made = [c \in Commits |-> "none"]
+    /\ copy = [t \in Tasks |-> "none"]
+    /\ nest = [t \in Tasks |-> "none"]
+    /\ copyTips = [t \in Tasks |-> {}]
+    /\ custody = {}
+    /\ baseReach = {}
+    /\ remoteRefs = [t \in Tasks |-> NoRefs]
+    /\ mergeSeen = {}
+    /\ rowDone = {}
+    /\ dropped = {}
+
+SupervisorStart == lock = "free" /\ host = "up" /\ ackCur = TRUE
+
 Init ==
     /\ task \in [Tasks -> {Row(TRUE), Row(FALSE)}]
-    /\ lock = "free"
-    /\ host = "up"
-    /\ ackCur = TRUE
+    /\ SupervisorStart
+    /\ CustodyStart
 
 ---------------------------------------------------------------------------
 (* The phase: fm-crew-state.sh's table, first match wins.  A dead endpoint *)
@@ -131,7 +175,7 @@ ClockWindowFinite(r) ==
     /\ r.row # "closed"
     /\ ~(Variant = "pause-outranks-death" /\ r.row = "waiting-external")
 
-Set(t, r) == task' = [task EXCEPT ![t] = r] /\ UNCHANGED supervisor
+Set(t, r) == task' = [task EXCEPT ![t] = r] /\ UNCHANGED <<supervisor, cvars>>
 
 ---------------------------------------------------------------------------
 (* Time, weakly fair: a window passes for an open task.                    *)
@@ -251,6 +295,7 @@ KeeperRun ==
     /\ host' = IF Variant = "ack-generation-livelock" /\ host = "down"
                THEN "recovering" ELSE host
     /\ ackCur' = IF host = "down" THEN TRUE ELSE ackCur
+    /\ UNCHANGED cvars
 
 \* A tick dies in its lock before it writes anything.  The target's next
 \* tick reclaims a dead owner's lock (fm_lock_try_acquire), so there the
@@ -260,7 +305,7 @@ KeeperCrash ==
     /\ Variant = "keeper-stuck-holder"
     /\ lock = "free"
     /\ lock' = "dead"
-    /\ UNCHANGED <<task, host, ackCur>>
+    /\ UNCHANGED <<task, host, ackCur, cvars>>
 
 \* A variant's clock host dies: the watcher exits, or the harness tears down
 \* the session's process group.  A recovered watcher never dies again, so in
@@ -270,14 +315,14 @@ HostDie ==
                     "ack-generation-livelock"}
     /\ host = "up"
     /\ host' = "down"
-    /\ UNCHANGED <<task, lock, ackCur>>
+    /\ UNCHANGED <<task, lock, ackCur, cvars>>
 
 \* Main re-arms the watcher or starts the next session: no fairness.
 HostRestart ==
     /\ Variant \in {"clock-in-watcher", "keeper-in-session-group"}
     /\ host = "down"
     /\ host' = "up"
-    /\ UNCHANGED <<task, lock, ackCur>>
+    /\ UNCHANGED <<task, lock, ackCur, cvars>>
 
 \* ack-generation-livelock: a restarted watcher cycle is in recovery and has
 \* published a recovery generation.  A watcher cycle that opens and closes
@@ -287,7 +332,7 @@ Republish ==
     /\ Variant = "ack-generation-livelock"
     /\ host = "recovering" /\ ackCur
     /\ ackCur' = FALSE
-    /\ UNCHANGED <<task, lock, host>>
+    /\ UNCHANGED <<task, lock, host, cvars>>
 
 \* ack-generation-livelock: Main's acknowledgement, weakly fair here only.  It
 \* retires the recovery and restarts the clock only when the generation it
@@ -298,7 +343,7 @@ MainAck ==
     /\ host = "recovering"
     /\ IF ackCur THEN host' = "recovered" /\ ackCur' = ackCur
        ELSE host' = host /\ ackCur' = TRUE
-    /\ UNCHANGED <<task, lock>>
+    /\ UNCHANGED <<task, lock, cvars>>
 
 ---------------------------------------------------------------------------
 (* The worker: no fairness, may stall or die forever.                      *)
@@ -441,7 +486,7 @@ Drain ==
     /\ task' = [t \in Tasks |->
                   IF task[t].hold = "captain"
                   THEN [task[t] EXCEPT !.shown = TRUE] ELSE task[t]]
-    /\ UNCHANGED supervisor
+    /\ UNCHANGED <<supervisor, cvars>>
 
 ---------------------------------------------------------------------------
 
@@ -468,6 +513,236 @@ Fairness ==
     /\ (Variant = "ack-generation-livelock" => WF_vars(MainAck))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
+
+---------------------------------------------------------------------------
+(* Custody: what keeps the commits a task's worker made.  Every discard    *)
+(* first writes the commits it would drop into refs/fm/custody/* (Hold),   *)
+(* so it may then remove the copy whether or not the work landed; only a   *)
+(* merge observation or a captain drop closes the task.  Each variant      *)
+(* swaps one guard for the one a past mistake used.                        *)
+
+\* No custody action reads the task rows, so this spec leaves them empty.
+CustodyInit == task = <<>> /\ SupervisorStart /\ CustodyStart
+
+Open(t) == t \notin rowDone
+
+\* The copies a removal of t's copy also removes: t's, and every copy
+\* registered in its slot's clone.
+Inside(t) == {t} \cup {v \in Tasks : nest[v] = t}
+
+TipsOf(S) == UNION {copyTips[v] : v \in S}
+
+\* Every remote-tracking ref: what "HEAD is on a remote" reads.
+Tracked == UNION {remoteRefs[t].track : t \in Tasks}
+
+\* What git fetch reads for t's branch.  origin-is-local: origin names the
+\* project's own clone, so the remote branch is the local branch itself.
+Origin(t) ==
+    IF Variant = "origin-is-local" THEN remoteRefs[t].branch
+    ELSE remoteRefs[t].forge
+
+\* Remove the copies in S.  A teardown also deletes t's local branch; the
+\* copy sweep leaves it.
+Removed(S, t, by) ==
+    /\ copy' = [v \in Tasks |-> IF v \in S THEN "none" ELSE copy[v]]
+    /\ copyTips' = [v \in Tasks |-> IF v \in S THEN {} ELSE copyTips[v]]
+    /\ nest' = [v \in Tasks |-> IF v \in S THEN "none" ELSE nest[v]]
+    /\ remoteRefs' = IF by = "teardown"
+                     THEN [remoteRefs EXCEPT ![t].branch = {}]
+                     ELSE remoteRefs
+
+\* The task rows, the supervisor variables and every custody variable
+\* not named in changed keep their values.
+CUnchanged(changed) ==
+    /\ task' = task /\ UNCHANGED supervisor
+    /\ IF "made" \in changed THEN TRUE ELSE made' = made
+    /\ IF "copy" \in changed THEN TRUE ELSE copy' = copy
+    /\ IF "nest" \in changed THEN TRUE ELSE nest' = nest
+    /\ IF "copyTips" \in changed THEN TRUE ELSE copyTips' = copyTips
+    /\ IF "custody" \in changed THEN TRUE ELSE custody' = custody
+    /\ IF "baseReach" \in changed THEN TRUE ELSE baseReach' = baseReach
+    /\ IF "remoteRefs" \in changed THEN TRUE ELSE remoteRefs' = remoteRefs
+    /\ IF "mergeSeen" \in changed THEN TRUE ELSE mergeSeen' = mergeSeen
+    /\ IF "rowDone" \in changed THEN TRUE ELSE rowDone' = rowDone
+    /\ IF "dropped" \in changed THEN TRUE ELSE dropped' = dropped
+
+Reclaimers == {"sweep", "teardown"}
+
+---------------------------------------------------------------------------
+(* The worker: no fairness.                                                *)
+
+Commit(t, c) ==
+    /\ Open(t) /\ copy[t] = "pane" /\ made[c] = "none"
+    /\ made' = [made EXCEPT ![c] = t]
+    /\ copyTips' = [copyTips EXCEPT ![t] = @ \cup {c}]
+    /\ CUnchanged({"made", "copyTips"})
+
+\* git push -u origin <task branch>: a fast-forward only, so the forge
+\* branch must be reachable from the copy's HEAD; the local branch and the
+\* remote-tracking ref then equal that HEAD.  A diverged HEAD is rejected.
+Push(t) ==
+    LET b == copyTips[t] IN
+    /\ Open(t) /\ copy[t] = "pane"
+    /\ remoteRefs[t].forge \subseteq b
+    /\ ~(copyTips[t] \subseteq remoteRefs[t].track)
+    /\ remoteRefs' = [remoteRefs EXCEPT ![t] = [forge |-> b, track |-> b,
+                                                branch |-> b]]
+    /\ CUnchanged({"remoteRefs"})
+
+\* The worker's pane exits.  pane-exit-return: the pane ran treehouse get,
+\* so its exit returns the slot, resetting it to the base.
+PaneExit(t) ==
+    /\ copy[t] = "pane"
+    /\ IF Variant = "pane-exit-return"
+       THEN /\ Removed(Inside(t), t, "sweep")
+            /\ CUnchanged({"copy", "copyTips", "nest", "remoteRefs"})
+       ELSE /\ copy' = [copy EXCEPT ![t] = "idle"]
+            /\ CUnchanged({"copy"})
+
+---------------------------------------------------------------------------
+(* Firstmate's discards and spawns: no fairness.                           *)
+
+\* A copy may go once no pane runs in it or in a copy inside it.
+Reclaimable(t) == copy[t] = "idle" /\ \A v \in Inside(t) : copy[v] # "pane"
+
+\* The proof a past mistake used instead of holding first: HEAD reachable
+\* from a remote-tracking ref.  Both refuse a copy with another inside it.
+TrustsRemote(by) ==
+    \/ Variant = "remote-is-custody" /\ by = "sweep"
+    \/ Variant = "origin-is-local" /\ by = "teardown"
+
+\* fm-custody.sh hold, a reclaimer's first step: create-only refs for the
+\* commits it is about to remove.
+Hold(t, by) ==
+    CASE Variant = "return-drops-nested" -> copyTips[t]
+      \* wrong-dir-proof: the landed proof reads the caller's checkout, which
+      \* is at the base, so it passes and nothing is held.
+      [] Variant = "wrong-dir-proof" /\ by = "teardown" -> {}
+      [] OTHER -> TipsOf(Inside(t))
+
+\* Teardown (attended, bin/fm-teardown.sh) or the copy sweep (unattended,
+\* bin/fm-copy-sweep.sh): hold, then remove; the task stays open.
+\* remove-before-hold reverses the order, which only Crash can tell apart.
+Reclaim(t, by) ==
+    /\ Reclaimable(t)
+    /\ IF TrustsRemote(by)
+       THEN /\ Inside(t) = {t}
+            /\ copyTips[t] \subseteq baseReach \cup Tracked
+            /\ custody' = custody
+       ELSE custody' = custody \cup Hold(t, by)
+    /\ Removed(Inside(t), t, by)
+    /\ CUnchanged({"custody", "copy", "copyTips", "nest", "remoteRefs"})
+
+\* The reclaimer dies after its first step.  A rerun is one more Reclaim.
+Crash(t, by) ==
+    /\ Reclaimable(t)
+    /\ IF Variant = "remove-before-hold"
+       THEN /\ Removed(Inside(t), t, by)
+            /\ CUnchanged({"copy", "copyTips", "nest", "remoteRefs"})
+       ELSE /\ custody' = custody \cup Hold(t, by)
+            /\ CUnchanged({"custody"})
+
+\* fm-spawn.sh gives t a fresh pool slot (from = "fresh"), possibly a copy
+\* registered in parent's slot clone, or moves the idle slot of task from.
+\* A moved slot is held, then reset to the base; spawn-hard-reset resets it
+\* without the hold.
+SpawnMove(t, from, parent) ==
+    /\ Open(t) /\ copy[t] = "none"
+    /\ IF from = "fresh"
+       THEN /\ IF parent = "none" THEN TRUE
+               ELSE parent # t /\ copy[parent] # "none" /\ nest[parent] = "none"
+            /\ copy' = [copy EXCEPT ![t] = "pane"]
+            /\ nest' = [nest EXCEPT ![t] = parent]
+            /\ CUnchanged({"copy", "nest"})
+       ELSE /\ parent = "none" /\ from # t
+            /\ copy[from] = "idle" /\ Inside(from) = {from}
+            /\ nest[from] = "none"
+            /\ custody' = IF Variant = "spawn-hard-reset" THEN custody
+                          ELSE custody \cup copyTips[from]
+            /\ copy' = [copy EXCEPT ![from] = "none", ![t] = "pane"]
+            /\ copyTips' = [copyTips EXCEPT ![from] = {}]
+            /\ CUnchanged({"custody", "copy", "copyTips"})
+
+\* fleet-sync's gone-branch prune: deletes a local branch whose upstream
+\* is gone and which no worktree holds.  Trunk deleted it at 350acf574;
+\* only remote-is-custody enables it.
+PruneGone(t) ==
+    /\ Variant = "remote-is-custody"
+    /\ remoteRefs[t].branch # {} /\ remoteRefs[t].track = {}
+    /\ copy[t] = "none"
+    /\ remoteRefs' = [remoteRefs EXCEPT ![t].branch = {}]
+    /\ CUnchanged({"remoteRefs"})
+
+\* The backlog row is written done.  content-closes: teardown counts a
+\* pushed branch or content already in the default branch as landed.
+Close(t) ==
+    /\ Open(t)
+    /\ \/ t \in mergeSeen
+       \/ /\ Variant = "content-closes"
+          /\ \E c \in Commits : made[c] = t
+          /\ copyTips[t] \cup remoteRefs[t].branch
+                 \subseteq baseReach \cup remoteRefs[t].track
+    /\ rowDone' = rowDone \cup {t}
+    /\ CUnchanged({"rowDone"})
+
+---------------------------------------------------------------------------
+(* The forge: no fairness.                                                 *)
+
+\* The forge merges t's branch (any merge method: the content lands) and
+\* reports the merge.
+ForgeMerge(t) ==
+    /\ Open(t) /\ t \notin mergeSeen /\ Origin(t) # {}
+    /\ baseReach' = baseReach \cup Origin(t)
+    /\ mergeSeen' = mergeSeen \cup {t}
+    /\ CUnchanged({"baseReach", "mergeSeen"})
+
+\* The forge deletes t's branch: after a merge, a close, or by hand.
+ForgeDeleteBranch(t) ==
+    /\ Variant # "origin-is-local" /\ remoteRefs[t].forge # {}
+    /\ remoteRefs' = [remoteRefs EXCEPT ![t].forge = {}]
+    /\ CUnchanged({"remoteRefs"})
+
+\* git fetch --prune origin: each remote-tracking ref becomes what origin has.
+FetchPrune ==
+    /\ \E t \in Tasks : remoteRefs[t].track # Origin(t)
+    /\ remoteRefs' = [t \in Tasks |-> [remoteRefs[t] EXCEPT !.track = Origin(t)]]
+    /\ CUnchanged({"remoteRefs"})
+
+---------------------------------------------------------------------------
+(* The captain: no fairness.  A drop closes the task and gives up its      *)
+(* commits.                                                                *)
+
+CaptainDrop(t) ==
+    /\ Open(t)
+    /\ dropped' = dropped \cup {t}
+    /\ rowDone' = rowDone \cup {t}
+    /\ CUnchanged({"dropped", "rowDone"})
+
+---------------------------------------------------------------------------
+
+\* In lifecycle order, so a path TLC prints takes the earlier action when two
+\* orders reach the same state.
+CustodyNext ==
+    \/ \E t \in Tasks :
+        \/ \E from \in {"fresh"} \cup Tasks, parent \in {"none"} \cup Tasks :
+               SpawnMove(t, from, parent)
+        \/ \E c \in Commits : Commit(t, c)
+        \/ Push(t)
+        \/ PaneExit(t)
+        \/ \E by \in Reclaimers : Reclaim(t, by) \/ Crash(t, by)
+        \/ ForgeDeleteBranch(t)
+        \/ ForgeMerge(t)
+        \/ Close(t)
+        \/ CaptainDrop(t)
+    \/ FetchPrune
+    \/ \E t \in Tasks : PruneGone(t)
+
+\* Safety only: no custody property needs an actor to move.
+CustodySpec == CustodyInit /\ [][CustodyNext]_vars
+
+\* Tasks are interchangeable, and so are commits: TLC checks one state of
+\* each set that differs only in their names.  Sound for safety only.
+CustodySymmetry == Permutations(Tasks) \cup Permutations(Commits)
 
 ---------------------------------------------------------------------------
 (* Properties.  Each liveness property is written []<>Q, "from every       *)
@@ -506,6 +781,30 @@ FirstmateOffReviewPath ==
              FirstmateStep(t) /\ Phase(t) \in {"grading", "fixing"} =>
                  (Phase(t))' = Phase(t)]_vars
 
+\* Safety: every commit a worker made stays reachable from some ref in the
+\* clone (the base, a custody ref, a live copy's HEAD, a local branch or a
+\* remote-tracking ref), unless the captain dropped its task.  The forge is
+\* not the clone: it deletes branches on its own.
+Kept ==
+    baseReach \cup custody
+        \cup UNION {copyTips[t] \cup remoteRefs[t].track \cup remoteRefs[t].branch :
+                     t \in Tasks}
+
+NoLostCommit ==
+    \A c \in Commits : made[c] # "none" => c \in Kept \/ made[c] \in dropped
+
+\* The same, counting only the base, custody refs and live copy tips.  The
+\* target needs no local branch or remote-tracking ref to keep a commit.
+NoLostCommitStrict ==
+    \A c \in Commits :
+        made[c] # "none" =>
+            \/ c \in baseReach \cup custody \cup UNION {copyTips[t] : t \in Tasks}
+            \/ made[c] \in dropped
+
+\* Safety: a backlog row is done only after the forge reported the task's
+\* merge or the captain dropped it.
+ClosedImpliesMerged == \A t \in rowDone : t \in mergeSeen \/ t \in dropped
+
 \* Safety: no hail window delivers to the captain twice.
 NotifyOncePerWindow == \A t \in Tasks : task[t].sent <= 1
 
@@ -525,4 +824,15 @@ TypeOK ==
         /\ r.claimed \in BOOLEAN
         /\ r.failures \in 0..MaxChannelFails
         /\ r.sent \in 0..2
+
+CustodyTypeOK ==
+    /\ made \in [Commits -> {"none"} \cup Tasks]
+    /\ copy \in [Tasks -> {"none", "pane", "idle"}]
+    /\ nest \in [Tasks -> {"none"} \cup Tasks]
+    /\ copyTips \in [Tasks -> SUBSET Commits]
+    /\ custody \subseteq Commits /\ baseReach \subseteq Commits
+    /\ remoteRefs \in [Tasks -> [forge : SUBSET Commits, track : SUBSET Commits,
+                                 branch : SUBSET Commits]]
+    /\ mergeSeen \subseteq Tasks /\ rowDone \subseteq Tasks
+    /\ dropped \subseteq Tasks
 =============================================================================
