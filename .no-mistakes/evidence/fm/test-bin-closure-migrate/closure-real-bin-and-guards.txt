@@ -1,0 +1,28 @@
+== closure vs main's 20-line hand list (auto-arm fixture)
+rc=0
+in hand list, not in closure:
+fm-classify-lib.sh
+in closure, not in hand list:
+fm-duration-lib.sh
+fm-duration.py
+fm-file-identity-lib.sh
+fm-scratch-lib.sh
+fm-status-cap-lib.sh
+fm-status-decision-lib.sh
+fm-status-event-lib.sh
+fm-status-io-lib.sh
+fm-status-record-lib.sh
+fm-status-wake-lib.sh
+fm-utc-lib.sh
+executable bits differing from bin/:
+== every top-level bin/*.sh: closure resolves, and every copied *lib.sh sources from its closure alone
+scripts=301 libs_sourced=109 problems=0
+== guards
+[fm-a.sh] rc=1 fm_test_copy_bin_closure: fm-a.sh needs fm-gone.sh, which does not exist in /var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HAskJjrwNA/g/src
+[fm-nope.sh] rc=1 fm_test_copy_bin_closure: the fixture needs fm-nope.sh, which does not exist in /var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.HAskJjrwNA/g/src
+[../escape.sh] rc=1 fm_test_copy_bin_closure: the fixture named ../escape.sh, which is not a top-level bin file name
+fm_test_copy_bin_closure: usage: [--from <src-bin-dir>] <dest-bin-dir> <file>...
+no files: rc=2
+== decided word rule, adversarial lines
+rc=0
+fm-and.sh fm-as.sh fm-grd.sh fm-hash.sh fm-lit.sh fm-one.sh fm-q.sh fm-rule.sh fm-sp.sh fm-two.sh 

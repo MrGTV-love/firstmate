@@ -1,0 +1,12 @@
+Added to bin/fm-path-lib.sh (deep in the hook load chain): . "${BASH_SOURCE[0]%/*}/fm-newdep-lib.sh"
+=== base (3aa1774dd1758ac788d751eb6e1e117718385c36): auto-arm test rc=1
+4:not ok - same-session deferring firing produced output: /Users/charlesabrooker/tmp/fm-claude-stopfailure-autoarm.Hj7jCN/earlier-session-claim/bin/fm-path-lib.sh: line 41: /Users/charlesabrooker/tmp/fm-claude-stopfailure-autoarm.Hj7jCN/earlier-session-claim/bin/fm-newdep-lib.sh: No such file or directory
+ok - auto-arm: StopFailure failure continuations are paced by the same cooldown
+ok - auto-arm: a paced StopFailure rewake stands down when AFK or a lost need appears during its wait
+not ok - same-session deferring firing produced output: /Users/charlesabrooker/tmp/fm-claude-stopfailure-autoarm.Hj7jCN/earlier-session-claim/bin/fm-path-lib.sh: line 41: /Users/charlesabrooker/tmp/fm-claude-stopfailure-autoarm.Hj7jCN/earlier-session-claim/bin/fm-newdep-lib.sh: No such file or directory
+passing cases: 3
+=== target (6426862fa1ac1881e1434a70882c9e5d055e4cb6): auto-arm test rc=0
+ok - auto-arm: StopFailure failure continuations are paced by the same cooldown
+ok - auto-arm: a paced StopFailure rewake stands down when AFK or a lost need appears during its wait
+ok - auto-arm: a claim from an earlier Claude session no longer defers the continued session's firings
+passing cases: 4
