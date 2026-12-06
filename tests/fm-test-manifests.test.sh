@@ -459,7 +459,7 @@ make_lane_artifacts() {
 }
 
 test_refresh_test_hints_lane_evidence() {
-  local tmp repo hints prior lanes both out lanes_out lanes_hints
+  local tmp repo hints prior lanes both broken partial out lanes_out lanes_hints rc body before
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-lanes.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
@@ -490,7 +490,38 @@ test_refresh_test_hints_lane_evidence() {
   assert_equals "$lanes_hints" "$(cat "$hints")" "a run must refresh the same hints with or without its aggregate"
   assert_equals "$lanes_out" "$out" "a run must report the same refresh with or without its aggregate"
 
-  pass "bin/fm-refresh-test-hints.sh refreshes from lane artifacts alone and matches the same run with its aggregate"
+  broken="$tmp/broken"
+  for body in '{"selection":"lane=portable-serial-2of2","scripts":[' \
+    '{"selection":"lane=portable-serial-2of2","scripts":{}}' \
+    '{"selection":"lane=portable-serial-2of2","scripts":[1]}'; do
+    rm -rf "$broken"
+    cp -R "$lanes" "$broken"
+    printf '%s\n' "$body" >"$broken/run/fm-test-timing-portable-serial-2/fm-test-timing-portable-serial-2.json"
+    printf '%s\n' "$prior" >"$hints"
+    before=$(cksum <"$hints")
+    rc=0
+    out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$broken" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "refresh must refuse the malformed timing artifact '$body': $out"
+    assert_contains "$out" "malformed timing artifact" "malformed artifact '$body' refusal must explain why"
+    assert_contains "$out" "fm-test-timing-portable-serial-2.json" "malformed artifact '$body' refusal must name the file"
+    assert_equals "$before" "$(cksum <"$hints")" "a refused refresh must not rewrite hints for '$body'"
+  done
+
+  partial="$tmp/partial"
+  cp -R "$lanes" "$partial"
+  rm -rf "$partial/run/fm-test-timing-portable-serial-2"
+  printf '%s\n' "$prior" >"$hints"
+  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$partial" 2>&1) \
+    || fail "refresh from a run missing one shard failed: $out"
+  assert_contains "$out" "partial evidence run=run lane=portable-serial shards=1/2 missing=2" \
+    "a run missing a serial shard must be reported"
+  assert_contains "$(cat "$hints")" "portable-serial	tests/fm-brief.test.sh	1500" "the shards present must still refresh"
+  assert_contains "$(cat "$hints")" "portable-serial	tests/fm-lint.test.sh	2000" "the missing shard's scripts must keep their prior hint"
+  if printf '%s\n' "$lanes_out" | grep -Fq 'partial evidence'; then
+    fail "a run with every shard must not be reported as partial: $lanes_out"
+  fi
+
+  pass "bin/fm-refresh-test-hints.sh refreshes from lane artifacts alone, matches the aggregate run, refuses malformed timing artifacts, and reports missing shards"
 }
 
 test_family_index_is_injective() {
