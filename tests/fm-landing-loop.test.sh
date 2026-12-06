@@ -805,10 +805,168 @@ PY
   pass "the breaker counts each attempt once across a restart, keeps failure classes apart, wakes once when it parks, and clears on a completed update"
 }
 
+# The fake forge view of one open, mergeable, stale-base PR with a green CI run.
+bnd_view() {  # <head> <branch>
+  printf '{"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "BEHIND", "headRefOid": "%s", "headRefName": "%s", "baseRefName": "main", "baseRefOid": "%s", "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]}' "$1" "$2" "$1"
+}
+
+test_direct_update_rechecks_hold_and_checks_before_sending() {
+  local dir="$TMP_ROOT/boundary" home="$TMP_ROOT/boundary/home" shim="$TMP_ROOT/boundary/shim"
+  mkdir -p "$home/state" "$home/config" "$home/data"
+  local pr=https://github.com/example/repo/pull n wt head tip head403="" views="" compares=""
+  # Three eligible direct-PR candidates; the scan reads 401 and 402 before it reaches 403.
+  for n in 401 402 403; do
+    read -r wt head tip <<< "$(make_git_pair "$dir/repo-$n" "fm/bnd-$n" "bnd-$n.txt" "main-$n.txt" 0)"
+    [ "$n" != 403 ] || head403=$head
+    fm_write_meta "$home/state/bnd-$n.meta" "kind=ship" "mode=direct-PR" "branch=fm/bnd-$n" "worktree=$wt" "pr=$pr/$n"
+    views+="\"$pr/$n\": {\"view\": $(bnd_view "$head" "fm/bnd-$n")},"
+    compares+="\"$head\": {\"base_commit\": {\"sha\": \"$tip\"}, \"behind_by\": 1},"
+  done
+  # While the scan reads 403, after 401 and 402 qualified: the captain holds 401, and a newer CI run on
+  # 402's same head fails.
+  cat > "$dir/gh.json" <<JSON
+{
+  "update_log": "$dir/update.log",
+  "update_advance_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "view_hooks": {"$pr/403": {
+    "run": ["$ROOT/bin/fm-captain-hold.sh", "hold", "bnd-401", "--title", "Landing call", "--boundary", "owner-rule-change",
+            "--if-no", "Keep it unlanded", "--reason", "the captain has not chosen"],
+    "patch": {"$pr/402": {"statusCheckRollup": [
+      {"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"},
+      {"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "2026-11-27T00:05:00Z"}]}}
+  }},
+  "prs": {${views%,}},
+  "compares": {${compares%,}}
+}
+JSON
+  write_fake_gh "$shim" "$dir/gh.json"
+  local run_env=(env PATH="$shim:$PATH" TASKS_AXI_BACKEND=markdown FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=3 FM_LANDING_LOOP_UPDATE_POLL_SECS=5)
+  "${run_env[@]}" python3 "$LOOP" step --no-reconcile || fail "boundary step must exit 0"
+  "$JQ_BIN" -e '[.tasks[] | .action] == ["inflight", "inflight", "inflight"]' "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "all three PRs qualified during the scan and must be admitted: $(cat "$home/state/.landing-loop/state.json")"
+  "${run_env[@]}" bash -c '. "$1"; wait_for_inflight_done "$2"' _ "$ROOT/tests/fm-landing-loop-helpers.sh" "$home" \
+    || fail "the admitted attempts must finish"
+  grep -Fq "pulls/403/update-branch -f expected_head_sha=$head403" "$dir/update.log" \
+    || fail "the PR still eligible at the update must be updated: $(cat "$dir/update.log" 2>/dev/null)"
+  assert_equals 1 "$(wc -l < "$dir/update.log" | tr -d ' ')" "no update may be sent for a PR held or red at the update"
+  local events="$home/state/.landing-loop/events.jsonl"
+  "$JQ_BIN" -se '[.[] | select(.kind == "update-completed") | .task] == ["bnd-403"]' "$events" >/dev/null \
+    || fail "the eligible PR's update must complete: $(cat "$events")"
+  "$JQ_BIN" -se '[.[] | select(.kind == "update-withdrawn")] | map({(.task): .detail}) | add
+      | (.["bnd-401"] | test("held for the captain")) and (.["bnd-402"] | test("red checks: CI"))' "$events" >/dev/null \
+    || fail "the held and the newly red PR must be withdrawn, each with its reason: $(cat "$events")"
+  "$JQ_BIN" -e '(.backoff | has("bnd-401") or has("bnd-402") | not) and (.breaker | has("bnd-401") or has("bnd-402") | not)
+      and .tasks["bnd-401"].action == "captain-held" and .tasks["bnd-402"].action == "red-checks"' \
+    "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "a withdrawn attempt is not an update failure, and the next scan must skip the PR for its new blocker: $(cat "$home/state/.landing-loop/state.json")"
+  if grep -q "landing-loop bnd-40[12]" "$home/state/.wake-queue" 2>/dev/null; then
+    fail "a withdrawn attempt must not wake Main: $(cat "$home/state/.wake-queue")"
+  fi
+  pass "a direct-PR update re-reads the hold and the head's checks just before update-branch and sends nothing once either changed, while an eligible PR completes"
+}
+
+test_no_mistakes_rerun_rechecks_hold_after_admission_wait() {
+  local dir="$TMP_ROOT/boundary-nm" home="$TMP_ROOT/boundary-nm/home" shim="$TMP_ROOT/boundary-nm/shim"
+  mkdir -p "$home/state" "$home/config" "$home/data"
+  local wt head tip url="https://github.com/example/repo/pull/411"
+  read -r wt head tip <<< "$(make_git_pair "$dir/repo" "fm/bnd-nm" "bnd-nm.txt" "main-nm.txt" 0)"
+  fm_write_meta "$home/state/bnd-nm.meta" "kind=ship" "mode=no-mistakes" "branch=fm/bnd-nm" "worktree=$wt" "pr=$url"
+  printf '{"prs": {"%s": {"view": %s}}, "compares": {"%s": {"base_commit": {"sha": "%s"}, "behind_by": 1}}}\n' \
+    "$url" "$(bnd_view "$head" fm/bnd-nm)" "$head" "$tip" > "$dir/gh.json"
+  write_fake_gh "$shim" "$dir/gh.json"
+  write_fake_nm "$shim" "$dir/nm.log" 0
+  # The captain holds the task while the rerun waits for pipeline admission.
+  cat > "$shim/hold-during-wait.py" <<EOF
+#!/usr/bin/env python3
+import subprocess, sys
+args = sys.argv[1:]
+subprocess.run(["$ROOT/bin/fm-captain-hold.sh", "hold", "bnd-nm", "--title", "Landing call", "--boundary", "owner-rule-change",
+                "--if-no", "Keep it unlanded", "--reason", "the captain has not chosen"], check=True, stdout=subprocess.DEVNULL)
+sys.exit(subprocess.run(args[args.index("--") + 1:]).returncode)
+EOF
+  chmod +x "$shim/hold-during-wait.py"
+  local run_env=(env PATH="$shim:$PATH" TASKS_AXI_BACKEND=markdown FM_HOME="$home" FM_LANDING_LOOP_DURATION_BIN="$shim/hold-during-wait.py")
+  "${run_env[@]}" python3 "$LOOP" step --no-reconcile || fail "no-mistakes boundary step must exit 0"
+  "${run_env[@]}" bash -c '. "$1"; wait_for_inflight_done "$2"' _ "$ROOT/tests/fm-landing-loop-helpers.sh" "$home" \
+    || fail "the admitted attempt must finish"
+  if grep -q rerun "$dir/nm.log" 2>/dev/null; then
+    fail "a hold raised during the admission wait must keep no-mistakes rerun from running: $(cat "$dir/nm.log")"
+  fi
+  "$JQ_BIN" -se '[.[] | select(.kind == "update-withdrawn" and .task == "bnd-nm") | .detail | test("held for the captain")] == [true]' \
+    "$home/state/.landing-loop/events.jsonl" >/dev/null \
+    || fail "the attempt must be withdrawn for the hold: $(cat "$home/state/.landing-loop/events.jsonl")"
+  "$JQ_BIN" -e '.tasks["bnd-nm"].action == "captain-held" and (.backoff | has("bnd-nm") | not) and (.breaker | has("bnd-nm") | not)' \
+    "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "the withdrawn PR must be skipped as held without backoff or a breaker count: $(cat "$home/state/.landing-loop/state.json")"
+  pass "a no-mistakes rerun re-reads the hold after its admission wait and never starts once the captain holds the task"
+}
+
+test_breaker_classes_keep_status_codes_and_reset_per_head() {
+  local dir="$TMP_ROOT/breaker-direct" home="$TMP_ROOT/breaker-direct/home" shim="$TMP_ROOT/breaker-direct/shim"
+  mkdir -p "$home/state" "$home/config" "$home/data"
+  local wt head tip url="https://github.com/example/repo/pull/421"
+  read -r wt head tip <<< "$(make_git_pair "$dir/repo" "fm/brk-d" "brk-d.txt" "main-brk-d.txt" 0)"
+  fm_write_meta "$home/state/brk-d.meta" "kind=ship" "mode=direct-PR" "branch=fm/brk-d" "worktree=$wt" "pr=$url"
+  write_gh_data() {  # <head> <update_failures JSON list>
+    printf '{"update_log": "%s", "update_advance_head": "%s", "update_failures": %s, "prs": {"%s": {"view": %s}}, "compares": {"%s": {"base_commit": {"sha": "%s"}, "behind_by": 1}}}\n' \
+      "$dir/update.log" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb "$2" "$url" "$(bnd_view "$1" fm/brk-d)" "$1" "$tip" > "$dir/gh.json"
+  }
+  # An authorization refusal, then a service failure, then one refusal twice under changing run ids.
+  write_gh_data "$head" '["gh: Resource not accessible by integration (HTTP 403)", "gh: Service Unavailable (HTTP 503)",
+    "gh: update rejected by required workflow run 9811234501 at 2026-12-06T10:00:01Z (HTTP 422)",
+    "gh: update rejected by required workflow run 9811239977 at 2026-12-06T10:31:45Z (HTTP 422)"]'
+  write_fake_gh "$shim" "$dir/gh.json"
+  local state="$home/state/.landing-loop/state.json" n=0
+  brk_step() {
+    PATH="$shim:$PATH" FM_HOME="$home" FM_LANDING_LOOP_RETRY_SECS=0 FM_LANDING_LOOP_UPDATE_POLL_SECS=5 \
+      python3 "$LOOP" step --no-reconcile || fail "breaker step must exit 0"
+  }
+  next_attempt() {  # waits for the newest attempt's result, then runs the step that reaps it and admits the next
+    n=$((n + 1))
+    wait_for_attempt_results "$home" "$n" || fail "attempt $n must finish"
+    brk_step
+  }
+  brk_step
+  next_attempt
+  next_attempt
+  # 403 then 503 on one head: two classes, so the head is retried rather than parked.
+  "$JQ_BIN" -e '.tasks["brk-d"].action == "inflight" and (.breaker["brk-d"].failures | length == 2) and .breaker["brk-d"].parked == null
+      and ([.breaker["brk-d"].failures[]] | (any(test("HTTP 403")) and any(test("HTTP 503"))))' "$state" >/dev/null \
+    || fail "HTTP 403 then HTTP 503 must stay two classes and not park: $(cat "$state")"
+  next_attempt
+  next_attempt
+  # The same refusal twice, under different run ids and timestamps: parked.
+  "$JQ_BIN" -e ".tasks[\"brk-d\"].action == \"parked\" and .breaker[\"brk-d\"].head == \"$head\" and (.breaker[\"brk-d\"].parked.class | test(\"HTTP 422\"))" \
+    "$state" >/dev/null || fail "the same refusal twice with changing run ids must park the head: $(cat "$state")"
+  brk_step
+  assert_equals 4 "$(wc -l < "$dir/update.log" | tr -d ' ')" "a parked head must not be updated again"
+  assert_equals 1 "$(grep -c "landing-loop brk-d: .*parked at ${head:0:12}" "$home/state/.wake-queue")" "parking must wake Main once"
+  # A new head starts its own count: the same refusal once there does not park, and the next try completes.
+  printf 'fix\n' > "$wt/fix.txt"
+  git -C "$wt" add fix.txt
+  git -C "$wt" commit -q -m 'new head'
+  git -C "$wt" push -q origin fm/brk-d
+  local new_head
+  new_head=$(git -C "$wt" rev-parse HEAD)
+  write_gh_data "$new_head" '["gh: update rejected by required workflow run 9811240012 at 2026-12-06T11:02:13Z (HTTP 422)"]'
+  brk_step
+  next_attempt
+  "$JQ_BIN" -e ".tasks[\"brk-d\"].action == \"inflight\" and .breaker[\"brk-d\"].head == \"$new_head\" and (.breaker[\"brk-d\"].failures | length == 1) and .breaker[\"brk-d\"].parked == null" \
+    "$state" >/dev/null || fail "the old head's refusals must not count on the new head: $(cat "$state")"
+  next_attempt
+  "$JQ_BIN" -e "(.breaker | has(\"brk-d\") | not) and .completed_heads[\"brk-d\"].head == \"$new_head\"" "$state" >/dev/null \
+    || fail "the new head's update must complete and clear the breaker: $(cat "$state")"
+  assert_equals 6 "$(wc -l < "$dir/update.log" | tr -d ' ')" "the new head must be updated twice: one refusal, then the completed update"
+  pass "the breaker keeps HTTP 403 and 503 apart, parks one refusal repeated under changing run ids, and starts a new head from zero"
+}
+
 fm_test_run_cases \
   test_selection_takes_only_prs_blocked_by_staleness_alone \
   test_breaker_parks_a_repeated_refusal_and_a_new_head_resets_it \
   test_breaker_counts_each_attempt_once_and_per_class \
+  test_direct_update_rechecks_hold_and_checks_before_sending \
+  test_no_mistakes_rerun_rechecks_hold_after_admission_wait \
+  test_breaker_classes_keep_status_codes_and_reset_per_head \
   test_serial_admission_updates_one_clean_stale_pr_at_a_time \
   test_conflict_holds_and_emits_single_wake \
   test_conflict_then_failed_update_wakes_for_each_kind \

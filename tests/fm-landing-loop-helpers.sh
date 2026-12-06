@@ -72,14 +72,23 @@ make_git_pair() {  # <dir> <branch> <pr_file> <base_file> [conflict]
 
 # The fake forge also answers the repository read (top-level default_branch, "main" unless set;
 # null makes it unreadable) and the base branch's required checks (top-level required_checks).
+# view_hooks (PR URL -> {"patch": {URL: view fields}, "run": argv}) fire once, on the first view of
+# that URL, so a test can change another PR while the loop is scanning. update_failures is a list of
+# messages: each update-branch call takes the first and fails with it on stderr until none are left.
+# update_advance_head moves only the updated PR's head. Every rewrite of the state file is atomic.
 write_fake_gh() {  # <shim_dir> <state_json>
   local shim=$1 data=$2
   mkdir -p "$shim"
   cat > "$shim/gh" <<SH
 #!/usr/bin/env python3
-import json, re, sys
+import json, os, re, subprocess, sys
 data = json.load(open("$data"))
 args = sys.argv[1:]
+def save():
+    tmp = "$data.%d.tmp" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    os.replace(tmp, "$data")
 if len(args) == 2 and args[0] == "api" and re.fullmatch(r"repos/[^/]+/[^/]+", args[1]):
     branch = data.get("default_branch", "main")
     if branch is None:
@@ -95,6 +104,13 @@ if len(args) == 3 and args[:2] == ["api", "--paginate"] and "/rules/branches/" i
     sys.exit(0)
 if len(args) >= 3 and args[0] == "pr" and args[1] == "view":
     url = args[2]
+    hook = data.get("view_hooks", {}).pop(url, None)
+    if hook:
+        for target, fields in (hook.get("patch") or {}).items():
+            data["prs"][target]["view"].update(fields)
+        save()
+        if hook.get("run"):
+            subprocess.run(hook["run"], check=True, stdout=subprocess.DEVNULL)
     entry = data["prs"].get(url)
     if not entry:
         sys.exit(1)
@@ -132,12 +148,19 @@ if len(args) >= 4 and args[0] == "api" and args[1] == "-X" and args[2] == "PUT" 
     if log_path:
         with open(log_path, "a", encoding="utf-8") as fh:
             fh.write(" ".join(args) + "\n")
+    failures = data.get("update_failures") or []
+    if failures:
+        message = failures.pop(0)
+        save()
+        print(message, file=sys.stderr)
+        sys.exit(1)
     advance = data.get("update_advance_head")
     if advance:
-        for entry in data.get("prs", {}).values():
-            entry["view"]["headRefOid"] = advance
-        with open("$data", "w", encoding="utf-8") as fh:
-            json.dump(data, fh)
+        number = args[3].split("/")[-2]
+        for url, entry in data.get("prs", {}).items():
+            if url.endswith(f"/pull/{number}"):
+                entry["view"]["headRefOid"] = advance
+        save()
     print(json.dumps({"message": "Updating pull request branch."}))
     sys.exit(0)
 sys.exit(1)

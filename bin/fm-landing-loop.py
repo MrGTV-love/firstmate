@@ -40,9 +40,18 @@ merge gate or weakening any guard:
          `PUT /repos/{owner}/{repo}/pulls/{number}/update-branch` bound to `expected_head_sha=<head>`
          (matching bin/fm-pr-merge.sh's pre-call base-tip check residual), and polls until the forge
          PR head advances before releasing the serial slot (failing into backoff + wake if it does not).
+     A scan reads every candidate before admitting one, so the hold and the head's checks are asked
+     again at the update boundary, judged as qualify() judges them (boundary_block()). direct-PR asks
+     under the task's control lock and keeps it through the update-branch call, as bin/fm-pr-merge.sh
+     keeps it from its hold check through the forge merge, so a hold raised by bin/fm-captain-hold.sh
+     cannot slip between them. no-mistakes asks in its guard after the admission wait, just before
+     `no-mistakes rerun`, without the lock, because a lock held through the rerun would stall a hold
+     for the whole launch. A PR that stopped qualifying is withdrawn: no update, no backoff, no breaker
+     count, no wake; the next scan judges it afresh.
   4. A per-head circuit breaker stops retrying a deterministic refusal: a failed update attempt is
      counted once, keyed by its run directory, under its head and failure class (the failure detail
-     with every token holding a digit or a 7+ hex run masked), and the second failure of one class
+     with run ids, SHAs, timestamps, durations and attempt counters masked, while a short number
+     such as an HTTP status stays, so 403 and 503 differ), and the second failure of one class
      on one head parks that PR. A parked PR is never updated again on that head, so the serial slot
      goes to the next candidate; a new head, or a completed update, clears the record.
   5. Every merge still goes through bin/fm-pr-merge.sh (never gh pr merge directly, never
@@ -68,6 +77,7 @@ FM_LANDING_LOOP_REVIEW_RECORD_BIN replaces bin/fm-review-record.py for verify, a
 when FM_TEST_SEAM=1.
 """
 import argparse
+import contextlib
 import errno
 import fcntl
 import importlib.util
@@ -94,7 +104,16 @@ DEFAULT_CMD_TIMEOUT = int(os.environ.get("FM_LANDING_LOOP_CMD_TIMEOUT", "120") o
 UPDATE_TIMEOUT = int(os.environ.get("FM_LANDING_LOOP_UPDATE_TIMEOUT", "7200") or 7200)
 UPDATE_POLL_SECS = int(os.environ.get("FM_LANDING_LOOP_UPDATE_POLL_SECS", "120") or 120)
 BREAKER_FAILURES = 2
-VOLATILE_TOKEN = re.compile(r"\S*(?:[0-9]|[0-9a-f]{7})\S*")
+# What varies between two tries of one refusal, masked so they share a class: dates and clock times,
+# attempt counters, durations and decimals, runs of 4+ digits (run ids, epoch stamps), and 6+ character
+# words mixing letters and digits (sha fragments, ULIDs). Short numbers such as an HTTP status or an
+# exit code stay, so 403 and 503 are different classes.
+VOLATILE = (
+    (re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?|\b\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?\b"), "#"),
+    (re.compile(r"(?i)\b(attempt|try|retry|round)(s?\W{1,3})\d+(?:/\d+)?"), r"\1\2#"),
+    (re.compile(r"\b\d+(?:\.\d+)+(?:ms|s|m|h)?\b|\b\d+(?:ms|s|m|h)\b|\b\d{4,}\b"), "#"),
+    (re.compile(r"\b(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{6,}\b"), "#"),
+)
 
 _AUTO_REVIEW_MOD = []
 _DURATION_MOD = []
@@ -389,24 +408,9 @@ def qualify(home, task, pr, meta, view, base_tip, default_branch):
         return "unreadable", "could not read the repository default branch"
     if base_name != default_branch:
         return "stacked", f"targets {base_name or '(unknown)'}, not the default branch {default_branch}"
-    rollup = view.get("statusCheckRollup")
-    problems = auto_review.checks_not_green(rollup) if isinstance(rollup, list) else None
-    if problems is None:
-        return "waiting", "check rollup unreadable"
-    pending = [name for state, name in problems if state == "pending"]
-    if pending:
-        return "waiting-ci", f"checks still running: {', '.join(pending[:3])}"
-    if problems:
-        return "red-checks", f"red checks: {', '.join(name for _, name in problems[:3])}"
-    required, why = auto_review.required_contexts(pr, base_name, timeout=GH_TIMEOUT)
-    if why:
-        return "waiting", f"required checks unreadable: {why}"
-    missing = sorted(required - {e.get("name") or e.get("context") for e in rollup if isinstance(e, dict)})
-    if missing:
-        return "waiting-ci", f"required checks not reported: {', '.join(missing[:3])}"
-    hold = run([str(BIN / "fm-captain-hold.sh"), "open", task, "--distinguish-absent"], home).returncode
-    if hold not in (1, 3):
-        return "captain-held", "held for the captain" if hold == 0 else f"captain hold unreadable (exit {hold}), so treated as held"
+    blocked = checks_block(pr, base_name, view.get("statusCheckRollup")) or hold_block(home, task)
+    if blocked:
+        return blocked
     head = view["headRefOid"]
     worktree = meta.get("worktree", "")
     if worktree and os.path.isdir(worktree):
@@ -421,6 +425,78 @@ def qualify(home, task, pr, meta, view, base_tip, default_branch):
     if reasons:
         return "protected", f"the merge is Main's: {'; '.join(reasons)[:200]}"
     return None
+
+
+def checks_block(pr, base_name, rollup):
+    """None when every check in rollup is green and every check base_name requires has reported, else (action, reason)."""
+    auto_review = load_auto_review()
+    problems = auto_review.checks_not_green(rollup) if isinstance(rollup, list) else None
+    if problems is None:
+        return "waiting", "check rollup unreadable"
+    pending = [name for state, name in problems if state == "pending"]
+    if pending:
+        return "waiting-ci", f"checks still running: {', '.join(pending[:3])}"
+    if problems:
+        return "red-checks", f"red checks: {', '.join(name for _, name in problems[:3])}"
+    required, why = auto_review.required_contexts(pr, base_name, timeout=GH_TIMEOUT)
+    if why:
+        return "waiting", f"required checks unreadable: {why}"
+    missing = sorted(required - {e.get("name") or e.get("context") for e in rollup if isinstance(e, dict)})
+    if missing:
+        return "waiting-ci", f"required checks not reported: {', '.join(missing[:3])}"
+    return None
+
+
+def hold_block(home, task):
+    """None when no captain hold is open on task, else (action, reason); an unreadable hold counts as held."""
+    hold = run([str(BIN / "fm-captain-hold.sh"), "open", task, "--distinguish-absent"], home).returncode
+    if hold in (1, 3):
+        return None
+    return "captain-held", "held for the captain" if hold == 0 else f"captain hold unreadable (exit {hold}), so treated as held"
+
+
+def boundary_block(home, req):
+    """Re-ask, just before an admitted update is sent, the hold and the checks on its proved head, judged as qualify() judges them.
+
+    A scan reads every candidate before it admits one, so a hold or a newer red run can arrive after
+    a PR qualified. None when the PR is still eligible, else (action, reason) to withdraw the attempt.
+    """
+    held = hold_block(home, req["task"])
+    if held:
+        return held
+    view = gh_pr_view(req["pr"])
+    if not view:
+        return "unreadable", "could not re-read the PR's checks"
+    if view["headRefOid"] != req["head"]:
+        return "head-moved", f"head moved to {view['headRefOid'][:10]} from the proved {req['head'][:10]}"
+    return checks_block(req["pr"], req["base_name"], view.get("statusCheckRollup"))
+
+
+@contextlib.contextmanager
+def task_control_lock(home, task):
+    """Hold the task's control lock for the with-block, as bin/fm-pr-merge.sh holds it from its hold check through the forge call.
+
+    bin/fm-captain-hold.sh takes the same lock to raise or answer a hold, so a hold read under it
+    stays true until the block ends. A bash child owns the lock through bin/fm-wake-lib.sh and
+    releases it when this process closes its stdin or dies. Yields False when the lock could not be
+    taken within FM_LANDING_LOOP_GH_TIMEOUT seconds.
+    """
+    script = (
+        '. "$1/fm-wake-lib.sh" || exit 1\n'
+        'fm_lock_acquire_wait "$2" "$3" || exit 75\n'
+        "trap 'fm_lock_release \"$2\"' EXIT\n"
+        "printf 'locked\\n'\n"
+        "read -r _ || :\n"
+    )
+    proc = subprocess.Popen(
+        ["bash", "-c", script, "fm-landing-loop", str(BIN), str(home.state / f".control-{task}.lock"), str(GH_TIMEOUT)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=home.env(),
+    )
+    try:
+        yield proc.stdout.readline() == "locked\n"
+    finally:
+        proc.stdin.close()
+        proc.wait()
 
 
 def fetch_missing_commits(worktree, shas):
@@ -680,8 +756,11 @@ def path_positively_absent(path):
 
 
 def failure_class(detail):
-    """The failure detail with every token holding a digit or a 7+ hex run masked, so run ids, SHAs and counts never split one refusal."""
-    return " ".join(VOLATILE_TOKEN.sub("#", detail or "").split())[:160]
+    """The failure detail with its VOLATILE parts masked, so run ids, SHAs, timestamps and attempt counts never split one refusal."""
+    detail = detail or ""
+    for pattern, repl in VOLATILE:
+        detail = pattern.sub(repl, detail)
+    return " ".join(detail.split())[:160]
 
 
 def record_failure(breaker, task, head, attempt, detail):
@@ -729,6 +808,11 @@ def reap_inflight(home, state_doc, state_path=None):
                          f"task worktree and record removed ({entry.get('worktree') or '(unset)'}); released serial slot")
             continue
         result = read_json(run_dir / "result.json", {})
+        if result.get("withdrawn"):
+            # The PR stopped qualifying between admission and the update: not an update failure, so no
+            # backoff, breaker count or wake; the next scan judges it afresh.
+            append_event(home, task, entry["pr"], entry["head"], "update-withdrawn", result["withdrawn"])
+            continue
         rc = result.get("rc", 1)
         detail = result.get("detail") or (f"exited {rc}" if "rc" in result else "update worker exited without result")
         if rc == 0 and entry.get("mode") == "no-mistakes":
@@ -886,6 +970,20 @@ def launch_update(home, item, base_name, base_tip, state_doc, state_path):
     append_event(home, task, item["pr"], head, "update-started", f"updating onto {base_name} ({base_tip[:10]}) via {mode}")
 
 
+def recheck_worker(run_dir_str):
+    """The no-mistakes guard's last step before `no-mistakes rerun`: exit 0 when the admitted PR is still eligible.
+
+    Otherwise record why in the attempt's withdrawn file, which the update worker reads back, and exit 3.
+    """
+    run_dir = Path(run_dir_str)
+    blocked = boundary_block(Home(), read_json(run_dir / "request.json", {}))
+    if not blocked:
+        return 0
+    (run_dir / "withdrawn").write_text(blocked[1] + "\n", encoding="utf-8")
+    print(f"landing-loop: withdrawn before rerun: {blocked[1]}", file=sys.stderr)
+    return 3
+
+
 def update_worker(run_dir_str, fd_str, req_fd_str):
     run_dir = Path(run_dir_str)
     with os.fdopen(int(req_fd_str), "r", encoding="utf-8") as req_stream:
@@ -899,6 +997,7 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
     rc = 1
     detail = ""
     launched_run_id = ""
+    withdrawn = ""
     try:
         if mode == "no-mistakes":
             expected_branch = str(req.get("branch") or "")
@@ -934,6 +1033,9 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
                     "  printf 'worktree checked-out branch (%s) does not match task branch (%s) before rerun\\n' \"$cur\" \"${FM_LANDING_EXPECTED_BRANCH:-}\" >&2\n"
                     "  exit 1\n"
                     "fi\n"
+                    "if [ \"${1:-}\" = rerun ]; then\n"
+                    "  \"${FM_LANDING_PYTHON:?}\" \"${FM_LANDING_LOOP:?}\" _recheck \"${FM_LANDING_RUN_DIR:?}\" || exit 1\n"
+                    "fi\n"
                     "exec \"${FM_LANDING_REAL_NM:?}\" \"$@\"\n",
                     encoding="utf-8",
                 )
@@ -942,6 +1044,9 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
                 worker_env["PATH"] = f"{guard_bin}:{worker_env.get('PATH', '')}"
                 worker_env["FM_LANDING_EXPECTED_BRANCH"] = expected_branch
                 worker_env["FM_LANDING_REAL_NM"] = real_nm
+                worker_env["FM_LANDING_PYTHON"] = sys.executable
+                worker_env["FM_LANDING_LOOP"] = str(Path(__file__).resolve())
+                worker_env["FM_LANDING_RUN_DIR"] = str(run_dir)
                 if req.get("task"):
                     worker_env["FM_TASK_ID"] = str(req["task"])
                 else:
@@ -992,6 +1097,10 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
                     stdout, stderr = proc.communicate()
                     rc = 124
                 log_path.write_text((stdout or "") + (stderr or ""), encoding="utf-8")
+                try:
+                    withdrawn = (run_dir / "withdrawn").read_text(encoding="utf-8").strip()
+                except OSError:
+                    pass
                 if rc == 0:
                     launched_run_id = parse_rerun_id(stdout or "", expected_branch)
                 tail = [
@@ -1020,30 +1129,42 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
                 log_path.write_text(detail + "\n", encoding="utf-8")
             else:
                 logs = []
-                # Single atomic GraphQL snapshot of state, isDraft, baseRefName, headRefOid,
-                # and live baseRef.target.oid immediately before PUT /update-branch (avoids
-                # both a second round-trip and stale PR baseRefOid caching).
-                pre_view = gh_pr_live_snapshot(owner, repo_name, number)
-                if not pre_view:
-                    rc = 1
-                    detail = f"could not re-verify live PR state and {base_name} tip before update-branch"
-                elif str(pre_view.get("state", "")).upper() != "OPEN" or pre_view.get("isDraft") is not False:
-                    rc = 1
-                    detail = f"PR is no longer open/non-draft before update-branch (state={pre_view.get('state')})"
-                elif pre_view.get("baseRefName") != base_name:
-                    rc = 1
-                    detail = f"PR retargeted ({pre_view.get('baseRefName')} != proved {base_name}) before update-branch"
-                elif pre_view.get("headRefOid") != expected_head:
-                    rc = 1
-                    detail = f"PR head moved ({str(pre_view.get('headRefOid', ''))[:10]} != proved {expected_head[:10]}) before update-branch"
-                elif pre_view.get("liveBaseTip") != base_tip:
-                    rc = 1
-                    detail = f"live {base_name} advanced ({str(pre_view.get('liveBaseTip', ''))[:10]} != proved {base_tip[:10]}) before update-branch"
-                else:
-                    endpoint = f"repos/{owner}/{repo_name}/pulls/{number}/update-branch"
-                    cmd = ["gh", "api", "-X", "PUT", endpoint, "-f", f"expected_head_sha={expected_head}"]
-                    done = run(cmd, timeout=GH_TIMEOUT)
-                    logs.append(f"$ {' '.join(cmd)}\n{done.stdout}{done.stderr}\n")
+                home = Home()
+                done = None
+                # The PR state, the hold and the head's checks are re-read and update-branch is sent under
+                # the task's control lock, so a hold cannot be raised between that read and the PUT.
+                with task_control_lock(home, req["task"]) as locked:
+                    # Single atomic GraphQL snapshot of state, isDraft, baseRefName, headRefOid,
+                    # and live baseRef.target.oid immediately before PUT /update-branch (avoids
+                    # both a second round-trip and stale PR baseRefOid caching).
+                    pre_view = gh_pr_live_snapshot(owner, repo_name, number) if locked else None
+                    if not locked:
+                        withdrawn = "the task control lock is busy"
+                    elif not pre_view:
+                        rc = 1
+                        detail = f"could not re-verify live PR state and {base_name} tip before update-branch"
+                    elif str(pre_view.get("state", "")).upper() != "OPEN" or pre_view.get("isDraft") is not False:
+                        rc = 1
+                        detail = f"PR is no longer open/non-draft before update-branch (state={pre_view.get('state')})"
+                    elif pre_view.get("baseRefName") != base_name:
+                        rc = 1
+                        detail = f"PR retargeted ({pre_view.get('baseRefName')} != proved {base_name}) before update-branch"
+                    elif pre_view.get("headRefOid") != expected_head:
+                        rc = 1
+                        detail = f"PR head moved ({str(pre_view.get('headRefOid', ''))[:10]} != proved {expected_head[:10]}) before update-branch"
+                    elif pre_view.get("liveBaseTip") != base_tip:
+                        rc = 1
+                        detail = f"live {base_name} advanced ({str(pre_view.get('liveBaseTip', ''))[:10]} != proved {base_tip[:10]}) before update-branch"
+                    else:
+                        blocked = boundary_block(home, req)
+                        if blocked:
+                            withdrawn = blocked[1]
+                        else:
+                            endpoint = f"repos/{owner}/{repo_name}/pulls/{number}/update-branch"
+                            cmd = ["gh", "api", "-X", "PUT", endpoint, "-f", f"expected_head_sha={expected_head}"]
+                            done = run(cmd, timeout=GH_TIMEOUT)
+                            logs.append(f"$ {' '.join(cmd)}\n{done.stdout}{done.stderr}\n")
+                if done is not None:
                     if done.returncode != 0:
                         rc = done.returncode
                         detail = f"update-branch failed (exit {rc}): {(done.stderr or done.stdout).strip()[:160]}"
@@ -1078,7 +1199,11 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
     except Exception as exc:
         detail = f"{type(exc).__name__}: {exc}"
         rc = 1
+    if withdrawn:
+        rc, detail = 3, f"withdrawn before the update was sent: {withdrawn}"
     result_doc = {"rc": rc, "detail": detail, "at": int(time.time())}
+    if withdrawn:
+        result_doc["withdrawn"] = withdrawn
     if launched_run_id:
         result_doc["run_id"] = launched_run_id
     write_atomic(run_dir / "result.json", json.dumps(result_doc) + "\n")
@@ -1603,6 +1728,8 @@ def main(argv):
     if len(argv) == 5 and argv[1] == "_update":
         update_worker(argv[2], argv[3], argv[4])
         return 0
+    if len(argv) == 3 and argv[1] == "_recheck":
+        return recheck_worker(argv[2])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_step = sub.add_parser("step")
