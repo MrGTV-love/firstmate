@@ -64,6 +64,13 @@ EOF
     assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract Exit is pending was launched"
 
     fm_test_contract "$contract"
+    awk '/^- Exit and basis:/ { print "- Exit and basis: pending"; next } { print }' "$contract" > "$contract.new"
+    printf '\n# Appendix\n\n- Exit: pass\n' >> "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "contract $contract: its Exit is pending" "an Exit line in a later top-level section overrode a pending review for a $kind"
+
+    fm_test_contract "$contract"
     awk '!/^- Exit and basis:/' "$contract" > "$contract.new"
     mv "$contract.new" "$contract"
     spawn_contract

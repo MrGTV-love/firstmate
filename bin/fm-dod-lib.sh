@@ -477,6 +477,12 @@ fm_contract_problems() {  # <contract>
       }
       if (fenced) next
     }
+    /^#[ \t]+/ {
+      finish_card()
+      group = ""
+      section = ""
+      next
+    }
     /^##[ \t]+/ {
       finish_card()
       group = ""
