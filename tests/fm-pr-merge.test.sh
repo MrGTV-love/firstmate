@@ -3242,8 +3242,8 @@ test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does() {
         # An example pointer in a code fence names nothing, even when its target does not exist.
         auto_write_brief "$case_dir" "$(printf 'G1 fixture item.\n\n%stext\ncontract=%s\n%s' "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
       pointer)
-        printf 'Pointed criteria fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
-        auto_write_brief "$case_dir" "contract=$case_dir/home/data/dod/task-x1.md" ;;
+        printf 'Pointed criteria fixture.\n' > "$case_dir/home/data/adopted-contract.md"
+        auto_write_brief "$case_dir" "contract=$case_dir/home/data/adopted-contract.md" ;;
       outside-pointer)
         printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
         auto_write_brief "$case_dir" "contract=$case_dir/outside-dod.md" ;;

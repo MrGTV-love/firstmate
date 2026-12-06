@@ -82,13 +82,22 @@ test_precontract_relaunch_supersedes_the_verification_plan() {
 }
 
 test_pinned_relaunch_keeps_the_contract_intent() {
-  local out section contract
+  local out section contract other pin
   dispatch pinned
   contract="$CASE_HOME/data/$ID/contract.md"
   assert_grep "contract=$contract@" "$CASE_HOME/state/$ID.meta" "the fresh spawn did not pin its contract"
+  pin=$(grep '^contract=' "$CASE_HOME/state/$ID.meta")
+  other="$CASE_HOME/data/$ID/other-contract.md"
+  cp "$contract" "$other"
+  sed "s|^contract=.*|contract=$other|" "$CASE_HOME/data/$ID/brief.md" > "$CASE_HOME/data/$ID/brief.md.new"
+  mv "$CASE_HOME/data/$ID/brief.md.new" "$CASE_HOME/data/$ID/brief.md"
+  rm "$CASE_HOME/data/$ID/launch-brief.md"
   out=$(relaunch) || fail "the pinned no-mistakes ship did not relaunch: $out"
+  assert_present "$CASE_HOME/data/$ID/launch-brief.md" "the relaunch did not regenerate the launch brief"
+  [ "$(grep '^contract=' "$CASE_HOME/state/$ID.meta")" = "$pin" ] || fail "the relaunch did not keep the recorded path and digest"
   section=$(intent_section)
   assert_contains "$section" "--intent-file $contract" "the pinned relaunch no longer hands the run its contract"
+  assert_not_contains "$section" "$other" "the pinned relaunch read the brief's pointer instead of the pin"
   assert_not_contains "$section" "pins no acceptance contract" "a pinned relaunch was treated as pre-contract"
   pass "fm-spawn: relaunching a ship whose record pins a contract keeps passing it as --intent-file"
 }

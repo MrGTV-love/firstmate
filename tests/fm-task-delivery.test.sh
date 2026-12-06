@@ -1017,7 +1017,6 @@ EOF
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode no-mistakes --yolo off >/dev/null 2>&1 \
     || fail 'promotion to no-mistakes failed'
   instructions="$home/data/$id/ship-instructions.md"
-  assert_grep 'no-mistakes axi run --intent-file <contract>' "$instructions" 'promoted instructions do not pass the contract as intent'
   assert_grep 'pins no acceptance contract' "$instructions" 'a scout with no pin was not given the legacy intent'
   assert_grep 'only `--intent "<captain-intent>"`' "$instructions" 'a scout with no pin was told to start on a contract it does not have'
 
@@ -1025,6 +1024,8 @@ EOF
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode no-mistakes --yolo off >/dev/null 2>&1 \
     || fail 'promotion of a pinned scout failed'
   assert_grep "--intent-file $home/data/$id/pinned.md" "$instructions" 'promotion did not hand over the pinned contract'
+  assert_no_grep "--intent-file $home/data/$id/contract.md" "$instructions" "promotion read the brief's pointer instead of the pin"
+  assert_no_grep 'pins no acceptance contract' "$instructions" 'a pinned scout was given the legacy intent'
   assert_no_grep '--verification-plan' "$instructions" 'promoted instructions still build a separate verification plan'
   pass 'fm-promote: a promoted no-mistakes ship passes the pinned contract as intent, or the legacy intent without a pin'
 }

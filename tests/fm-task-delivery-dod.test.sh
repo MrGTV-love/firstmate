@@ -97,6 +97,20 @@ EOF
     assert_contains "$out" "has no ID or tier" "a bullet with neither an ID nor a tier was not refused for a $kind"
     assert_absent "$home/data/$id/launch-brief.md" "a $kind whose contract has a bullet with no ID or tier was launched"
 
+    fm_test_contract "$contract"
+    awk '/^- \*\*U1\*\*/ { print "- Deliver the requested report"; next } { print }' "$contract" > "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_contains "$out" "bullet \"- Deliver the requested report\" has no ID or tier" "an unlabelled first bullet under User Outcome Achieved was taken as framing for a $kind"
+    assert_absent "$home/data/$id/launch-brief.md" "a $kind whose first criterion has no ID or tier was launched"
+
+    fm_test_contract "$contract"
+    awk '/^- Scope:/ { print "- **Scope:** fixture export only."; print "- **Stage**: build."; print "- Deliverables: `out/archive.json`"; next } { print }' "$contract" > "$contract.new"
+    mv "$contract.new" "$contract"
+    spawn_contract
+    assert_not_contains "$out" "contract $contract" "labelled framing bullets were refused for a $kind"
+    assert_present "$home/data/$id/launch-brief.md" "a $kind with labelled framing bullets did not get past the check"
+
     fm_test_contract "$TMP_ROOT/outside-$id.md"
     cp "$brief" "$brief.saved"
     sed "s|^contract=.*|contract=$TMP_ROOT/outside-$id.md|" "$brief.saved" > "$brief"

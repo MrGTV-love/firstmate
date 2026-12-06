@@ -1141,9 +1141,12 @@ test_ship_and_scout_briefs_carry_the_task_dod_and_grading_sections() {
     [ -n "$delivery" ] && [ -n "$task" ] && [ "$delivery" -lt "$task" ] \
       || fail "$id: the task section must follow the delivery-contract Definition of done (lines: $delivery $task)"
   done
-  printf 'adopted\n' > "$home/data/dod-ship-dp/contract.md"
-  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" dod-ship-dp some-proj --mode direct-PR >/dev/null 2>&1 || true
-  [ "$(cat "$home/data/dod-ship-dp/contract.md")" = adopted ] || fail "a re-scaffold overwrote a written contract"
+  mkdir -p "$home/data/dod-written"
+  printf 'adopted\n' > "$home/data/dod-written/contract.md"
+  printf 'adopted\n' > "$home/adopted.expected"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" dod-written some-proj --mode direct-PR >/dev/null 2>&1 \
+    || fail "scaffolding beside a written contract failed"
+  cmp -s "$home/adopted.expected" "$home/data/dod-written/contract.md" || fail "scaffolding overwrote a written contract"
   FM_SECONDMATE_CHARTER='Supervise the alpha domain.' \
     FM_HOME="$home" "$ROOT/bin/fm-brief.sh" dod-sm --secondmate alpha >/dev/null 2>&1 || fail "charter scaffold failed"
   assert_no_grep "Definition Of Done (task)" "$home/data/dod-sm/brief.md" "secondmate charter must not carry the task Definition of Done"
