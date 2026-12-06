@@ -150,6 +150,7 @@ Such a session stands down from these surfaces:
 
 The [DSH primary launch boundary](sessionstart-nudge.md#dsh) clears every marker and the `FM_SUPERVISOR` opt-in.
 A [native DSH Web attachment](supervision-protocols/dsh.md) instead refuses a server that inherited a Claude Code background-job marker, and never changes that server's shared environment.
+A secondmate launch blanks both Claude job markers even when `config/launch-env-allowlist` keeps them, because a secondmate supervises its own home.
 `tests/fm-turnend-non-supervisor.test.sh`, `tests/fm-sessionstart-non-supervisor.test.sh`, `tests/fm-pi-watch-non-supervisor.test.sh`, and `tests/fm-omp-non-supervisor.test.sh` hold the regressions.
 
 ### Supervision need
