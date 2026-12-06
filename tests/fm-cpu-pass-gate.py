@@ -188,19 +188,22 @@ try:
             (folder / (run + '.release')).touch()
             finish(gates[run])
 
-        # Class: a fix round waits in class other, so a machinery fresh start that arrives after it is admitted first.
+        # Class: a counted run's fix round sorts ahead of every fresh start, a machinery one included: it adds no run,
+        # and the run it lets finish is what frees memory (first_pipeline_waiter). At 12 GiB the fix round's own
+        # increment fits (R + S = 11 GiB); the fresh start then waits (x 3 + y 3 + S 8 = 14 GiB) until the fix round ends.
         folder, db, env = gate_case('gate-class', available=GIB, runs=[('x', 'ci', 'running', None), ('y', 'review', 'running', None)])
         gate_x = gate(folder, env, 'x')[0]
         pending(folder, 1)
         fresh = launch(cli + ['pipeline-start', '--priority', 'machinery', '--', 'touch', str(folder / 'm')], env, folder / 'fresh')
         pending(folder, 2)
         facts(folder, available=12 * GIB)
-        wait_for(lambda: (folder / 'x.agent').exists(), 'the fix round starts after the fresh start')
-        assert (folder / 'm').exists() and (folder / 'm').stat().st_mtime_ns <= (folder / 'x.agent').stat().st_mtime_ns, \
-            'the later machinery start was not admitted first'
-        finish(fresh)
+        wait_for(lambda: (folder / 'x.agent').exists(), 'the fix round starts ahead of the fresh start')
+        wait_for(lambda: held_decision(folder / 'fresh.stderr'), 'the fresh start holds behind the fix round', log=folder / 'fresh')
+        assert not (folder / 'm').exists(), 'the machinery start was admitted beside the fix round'
         (folder / 'x.release').touch()
         finish(gate_x)
+        finish(fresh)
+        assert (folder / 'm').exists()
 
         # After first appearance: a visible agent at 0.2 GiB still reserves A = 1 GiB. A later start that
         # fits on startup memory alone (8.2 of 8.7 GiB) waits (9 > 8.7) and is admitted once the agent exits.
@@ -637,10 +640,12 @@ os.waitpid(child, 0)
     def invocation_binding():
         # F2/F3 of the review, A3: rows A [10,40] and B [20,40] of run x with no session keys and two ended records: the
         # run is not released (it stays counted at R); the same rows with their own keys carried by ended records
-        # release it; a key shared by two rows does not bind.
+        # release it. Rows and records bind as multisets of keys (a resumed session repeats its key on both sides), so a
+        # key shared by two rows and two ended records releases it, and the same rows with one record short do not.
         for label, keys, records, released in (('no-keys', (None, None), (None, None), False),
                                                ('own-keys', ('aaaa', 'bbbb'), ('aaaa', 'bbbb'), True),
-                                               ('shared-key', ('aaaa', 'aaaa'), ('aaaa', 'aaaa'), False),
+                                               ('shared-key', ('aaaa', 'aaaa'), ('aaaa', 'aaaa'), True),
+                                               ('shared-key-record-short', ('aaaa', 'aaaa'), ('aaaa',), False),
                                                ('missing-record', ('aaaa', 'bbbb'), ('aaaa', None), False)):
             folder, db, env = gate_case('m1656-binding-' + label, available=10 * GIB, runs=[('x', 'ci', 'running', None)])
             with sqlite3.connect(db) as connection:

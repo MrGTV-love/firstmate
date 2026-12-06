@@ -245,8 +245,8 @@ Launch gate:
     admitted on its own increment (own_increment): when the reading taken at
     the grant shows available memory of at least R + S plus what every admitted
     launch not yet grown and every pending start can still add, and the
-    pause-only backstop gives no reason; it decides whenever it holds the start
-    lock, never behind a queued start. The population bound stays with
+    pause-only backstop gives no reason; such gates sort ahead of every other
+    waiter, in arrival order among themselves. The population bound stays with
     pipeline-start. With no measured R and S it meets the count fallback
     alone. On a grant, still under the start lock, it publishes the attempt's
     record (attempt-*.json in the pool, rewritten whole through a
@@ -2670,20 +2670,22 @@ def waiter_census(directory: str) -> List[dict]:
     return found
 
 
-def first_pipeline_waiter(directory: str) -> Tuple[str, frozenset]:
+def first_pipeline_waiter(directory: str, counted: frozenset = frozenset()) -> Tuple[str, frozenset]:
     """The first live waiter's path and the run IDs of every live launch-gate waiter (waiter_census).
 
-    Locked entries are live waiters; a dead waiter's unlocked file is removed. Within one priority
-    class, an in-flight launch-gate resumption (run set) sorts ahead of a fresh start so a fresh
-    `other` start held by class headroom reserve never head-of-line blocks an active run's CI fix.
+    Locked entries are live waiters; a dead waiter's unlocked file is removed. A launch gate of a counted run (its CI
+    launch, since its other steps pass through) sorts ahead of every other waiter, in arrival order among such gates:
+    it adds no run to the population (own_increment), so no fresh start head-of-line blocks it. Within one priority
+    class, an in-flight launch-gate resumption (run set) sorts ahead of a fresh start so a fresh `other` start held by
+    class headroom reserve never head-of-line blocks an active run's CI fix.
     """
     found = waiter_census(directory)
     first = min(
-        ((PIPELINE_PRIORITIES.index(e["priority"]), 0 if e.get("run") else 1, e["queued_ns"], e["path"])
-         for e in found),
-        default=(0, 0, 0, ""),
+        ((0 if e.get("run") in counted else 1, PIPELINE_PRIORITIES.index(e["priority"]), 0 if e.get("run") else 1,
+          e["queued_ns"], e["path"]) for e in found),
+        default=(0, 0, 0, 0, ""),
     )
-    return first[3], frozenset(e["run"] for e in found if e.get("run"))
+    return first[4], frozenset(e["run"] for e in found if e.get("run"))
 
 
 def waiting_pids(directory: str) -> Dict[str, set]:
@@ -2715,8 +2717,7 @@ def wait_for_admission(directory: str, priority: str, self_run: Optional[str] = 
                        bound: Optional[float] = None, on_wait=None, context: str = ""):
     """Queue one locked waiter entry in class order until admitted; return (start lock fd, before, reason, waited).
 
-    A counted run's launch (self_run counted: its CI launch) decides whenever it holds the start lock, never behind a
-    queued start, since it adds no run to the population (own_increment).
+    A counted run's launch (self_run counted: its CI launch) sorts ahead of every fresh start (first_pipeline_waiter).
     The start lock is held on return. A bound in seconds raises HoldBound with the
     last reason once that long passed without a grant, and also refuses a grant
     reached only after waiting past it (a fit at the very first decision, before
@@ -2764,16 +2765,14 @@ def wait_for_admission(directory: str, priority: str, self_run: Optional[str] = 
                 counted = {run: repo for run, (repo, is_counted, _) in before.items() if is_counted}
                 if census_read:
                     try:
-                        first, waiting = first_pipeline_waiter(directory)
+                        first, waiting = first_pipeline_waiter(directory, frozenset(counted))
                     except (OSError, ValueError) as exc:
                         first, waiting = None, frozenset()
                         reason = "unknown: %s; counted=%d priority=%s (a decision waits until every fact reads)" % (
                             exc, len(counted), priority)
                 if first is None:
                     pass
-                elif first == waiter_path or self_run in counted:
-                    # A counted run's launch here is its CI launch (its other steps pass through): it adds no run, so
-                    # it is judged on its own increment and never waits behind a fresh start (admission, own_increment).
+                elif first == waiter_path:
                     admit, reason = decide(before, counted, cores, priority, directory=directory, self_run=self_run,
                                            waiting=waiting)
                     if admit:

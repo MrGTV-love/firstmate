@@ -177,7 +177,7 @@ The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text
 3. Every other launch, a `ci` launch or any launch of a run that is not counted, waits in this same queue in class `other` and asks this same rule for one more active run, with its own run and every other run whose gate waits in the queue counted as waiters.
    A counted run's `ci` launch adds no run to the population, so it is also admitted on its own increment, where that rule alone would hold it: when the reading taken at the grant shows `available_bytes >= R + S + inflight + R x (pending + replacing)` and the pause-only backstop gives no reason.
    `inflight` is what each held attempt whose agent lives and that the gate reserved can still add: its charge less what it holds, `R` while unseen and `A` once seen.
-   It decides whenever it holds the start lock, never behind a queued start, and its line adds `increment_need`, `inflight` and `increment=admits` or `holds`.
+   Such gates sort ahead of every other waiter, whatever its class, in arrival order among themselves, and the line adds `increment_need`, `inflight` and `increment=admits` or `holds`.
    Gating that agent on the population would only keep its run, whose CI fix is how it finishes and frees memory, from ending; the population bound stays with pipeline-start.
    With no measured `R` and `S` it meets the [count fallback](#fallback) alone.
 4. On admission it publishes the attempt's record, `attempt-<id>.json` in the pool, under the start lock, then starts the agent at once without waiting for it to appear in memory, then releases the lock.
@@ -214,7 +214,8 @@ Then read the record with `cat ~/.cache/fm-cpu-pool/gate-activation.json` (or th
 Residual: each run created before activation is charged `max(demand, R)` until it leaves the census, so the admission the corrected reservation allows is reached only after those runs drain; until then a start the base rule admits is also admitted, so admission is never stricter than the base rule except by the class reserve below.
 
 Queued classes are ordered `merge-train`, `machinery`, `vernant-build`, then `other`.
-Within one class, an in-flight launch-gate resumption sorts ahead of a fresh start, then arrival order decides; a counted run's `ci` launch does not wait for its turn at all (launch gate step 3), so no fresh start head-of-line blocks a running task's CI fix.
+A counted run's `ci` launch sorts ahead of every class, in arrival order among such launches (launch gate step 3), so no fresh start head-of-line blocks a running task's CI fix.
+Within one class, an in-flight launch-gate resumption sorts ahead of a fresh start, then arrival order decides.
 When the root home defines the optional local, gitignored `config/pipeline-class-reserve` file (`slack` for one `S`, a positive whole number of GiB with 1 to 6 digits and no leading zero, or `0` to disable), fresh `other` starts must additionally leave that headroom inside `budget` (`projected + class_reserve <= budget`, even when the interim base rule admits; or `limit - 1` slots in count fallback when `limit >= 2`).
 `merge-train`, `machinery`, `vernant-build`, in-flight launch-gate resumptions, and the idle-host one-start minimum are exempt from that reserve and may use the full budget.
 An absent `config/pipeline-class-reserve` file disables the reserve; a malformed, unreadable, oversize (more than 64 bytes) or non-regular file (a dangling link, a directory or a FIFO included; a link to a regular file is followed), or a root home that cannot be resolved, fails closed and holds admission with a diagnostic naming the file.

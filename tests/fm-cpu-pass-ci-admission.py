@@ -149,6 +149,26 @@ def _():
     assert not admit, ('an uncounted run was admitted by its increment', reason)
 
 
+@named('B order: counted runs CI gates sort ahead of every fresh start, in arrival order among themselves')
+def _():
+    module = fresh_engine()
+    pool = root / 'order'
+    pool.mkdir()
+    fds, paths = [], {}
+    for name, priority, queued, run in (('fresh', 'merge-train', 100, None), ('uncounted', 'other', 150, 'u'),
+                                        ('x', 'other', 200, 'x'), ('y', 'other', 300, 'y')):
+        fd, paths[name] = module.publish_locked(str(pool), 'pipeline-waiter-', dict(priority=priority, queued_ns=queued, run=run, pid=os.getpid()))
+        fds.append(fd)
+    try:
+        first, _ = module.first_pipeline_waiter(str(pool), frozenset({'x', 'y'}))
+        assert first == paths['x'], ('the earliest counted CI gate is not first', first)
+        first, _ = module.first_pipeline_waiter(str(pool), frozenset())
+        assert first == paths['fresh'], ('with no counted gate, class order no longer decides', first)
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
 # ---- B and C at the real entry point --------------------------------------------------------------------------------
 
 def bound_case(label, timeout):
