@@ -117,3 +117,52 @@ test_a_phase_never_stands_in_for_the_workers_done
 test_a_graded_head_decides_whether_finished_work_is_reaped
 test_a_declared_wait_after_a_merged_accept_is_parked
 test_a_declared_wait_before_an_accepted_pr_lands_is_parked
+
+# An undated pause on a worker whose backlog row carries a dated hold or an open
+# dependency derives a waiting-external phase; the worker is still parked.
+test_a_paused_worker_with_a_dated_hold_or_dependency_is_parked() {
+  local home out id
+  home=$(make_home paused-backlog)
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  for id in paused-dated paused-blocked; do
+    mk_task "$home" "$id" ship idle "paused [at=$OLD]: waiting on deploy"
+  done
+  (cd "$home" && tasks-axi add dep-open 'open dependency' --file data/backlog.md >/dev/null \
+    && tasks-axi add paused-dated 'dated hold' --file data/backlog.md >/dev/null \
+    && tasks-axi start paused-dated --file data/backlog.md >/dev/null \
+    && tasks-axi hold paused-dated --until 2999-01-01 --reason wait --file data/backlog.md >/dev/null \
+    && tasks-axi add paused-blocked 'blocked' --blocked-by dep-open --file data/backlog.md >/dev/null) \
+    || fail "fixture: could not record the backlog rows"
+  out=$(run_reap "$home" scan) || fail "scan failed: $out"
+  for id in paused-dated paused-blocked; do
+    expect_class "$out" "$id" parked "an undated pause on a $id row is a standing wait"
+  done
+  pass "a paused worker with a dated hold or an open dependency is parked"
+}
+
+# A backlog read that never answers must not hold every task for the read's own
+# no-progress limit: the phase read is cut, the task is parked as unknown, and
+# the rest of the sweep does not wait again.
+test_a_wedged_backlog_read_parks_tasks_without_waiting_per_task() {
+  local home out id start elapsed fakebin
+  home=$(make_home wedged)
+  fakebin="$TMP_ROOT/wedged-bin"
+  mkdir -p "$fakebin"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+  printf '#!/bin/sh\ncase "$1" in\n  --version) echo 99.0.0; exit 0 ;;\n  show) exec sleep 40 ;;\nesac\necho "--archive-body --body-file mv <id> [<id>...]"\n' > "$fakebin/tasks-axi"
+  chmod +x "$fakebin/tasks-axi"
+  for id in wedge-a wedge-b wedge-c; do
+    mk_task "$home" "$id" ship idle "done [at=$OLD]: PR https://github.com/acme/widget/pull/41 checks green"
+  done
+  start=$SECONDS
+  out=$(PATH="$fakebin:$PATH" run_reap "$home" scan) || fail "scan failed: $out"
+  elapsed=$((SECONDS - start))
+  for id in wedge-a wedge-b wedge-c; do
+    expect_class "$out" "$id" parked "$id was classified from a wedged read"
+  done
+  [ "$elapsed" -lt 25 ] || fail "three tasks waited ${elapsed}s on a wedged backlog read"
+  pass "a wedged backlog read parks tasks without waiting once per task"
+}
+
+test_a_paused_worker_with_a_dated_hold_or_dependency_is_parked
+test_a_wedged_backlog_read_parks_tasks_without_waiting_per_task

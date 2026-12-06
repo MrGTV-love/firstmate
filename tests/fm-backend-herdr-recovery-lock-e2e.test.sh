@@ -434,9 +434,6 @@ endpoint_task_id=$id
 EOF
     cp "$FM_HOME/state/$id.meta" "$TEST_DIR/$lane-old.meta"
     cp "$FM_HOME/state/$id.herdr-presentation" "$TEST_DIR/$lane-old.journal"
-    # A fresh spawn never replaces a task record, so the lanes the spawns below recover keep only the
-    # journal of their crashed allocation; the teardown lanes keep their record.
-    case "$lane" in owned-*|wrong-*) ;; *) rm -f "$FM_HOME/state/$id.meta" ;; esac
     fm_lock_release "$TEST_SESSION_LOCK"
   done
 done
@@ -542,7 +539,7 @@ ABORT_PID=
 if grep -F 'focus lock unavailable' "$TEST_DIR/abort.err" >/dev/null; then fail "abort cleanup could not reacquire session custody: $(cat "$TEST_DIR/abort.err")"; fi
 assert_dead "$REPLACEMENT_PANE" "aborted recovery replacement"
 assert_dead "$(field "$TEST_DIR/abort-old.meta" herdr_pane_id)" "aborted recovery old husk"
-[ ! -e "$TEST_DIR/home-bravo/state/$RECOVERY-abort.meta" ] || fail "aborted recovery published metadata"
+cmp -s "$TEST_DIR/abort-old.meta" "$TEST_DIR/home-bravo/state/$RECOVERY-abort.meta" || fail "aborted recovery published metadata"
 [ "$(field "$TEST_DIR/home-bravo/state/$RECOVERY-abort.herdr-presentation" pane_id)" = "$REPLACEMENT_PANE" ] || fail "aborted recovery rewrote its journal"
 lab pane get "$FRESH_PANE" >/dev/null || fail "abort cleanup touched the fresh projection"
 (spawn bravo "$RECOVERY-late" late) >"$TEST_DIR/late.out" 2>"$TEST_DIR/late.err" || fail "recovery failed while a fresh projection allocation was held: $(cat "$TEST_DIR/late.err")"
@@ -681,7 +678,7 @@ for phase in conclude reap; do
   assert_dead "$abort_pane" "$phase reclaimed abort replacement"
   assert_dead "$(field "$TEST_DIR/$abort-old.meta" herdr_pane_id)" "$phase reclaimed abort husk"
   assert_dead "$fresh_pane" "$phase fresh abort exact pane"
-  [ ! -e "$TEST_DIR/home-bravo/state/$RECOVERY-$abort.meta" ] || fail "$phase aborted recovery published metadata"
+  cmp -s "$TEST_DIR/$abort-old.meta" "$TEST_DIR/home-bravo/state/$RECOVERY-$abort.meta" || fail "$phase aborted recovery published metadata"
   [ ! -e "$TEST_DIR/home-bravo/state/$fresh_id.meta" ] || fail "$phase fresh abort published metadata"
   [ "$(field "$TEST_DIR/home-bravo/state/$RECOVERY-$abort.herdr-presentation" pane_id)" = "$abort_pane" ] || fail "$phase reclaimed abort rewrote binding"
   [ "$(field "$TEST_DIR/home-bravo/state/$fresh_id.herdr-presentation" pane_id)" = "$fresh_pane" ] || fail "$phase fresh abort rewrote binding"
@@ -788,7 +785,7 @@ if wait "$ABORT_PID"; then fail "forced-return reclaimed abort unexpectedly laun
 ABORT_PID=
 assert_dead "$(field "$TEST_DIR/home-bravo/state/$RECOVERY-abort-forced.herdr-presentation" pane_id)" "forced-return reclaimed abort replacement"
 assert_dead "$(field "$TEST_DIR/abort-forced-old.meta" herdr_pane_id)" "forced-return reclaimed abort husk"
-[ ! -e "$TEST_DIR/home-bravo/state/$RECOVERY-abort-forced.meta" ] || fail "forced-return reclaimed abort published metadata"
+cmp -s "$TEST_DIR/abort-forced-old.meta" "$TEST_DIR/home-bravo/state/$RECOVERY-abort-forced.meta" || fail "forced-return reclaimed abort published metadata"
 assert_forced_return_held
 write_brief "$TEST_DIR/home-bravo" "$FRESH-forced"
 spawn bravo "$FRESH-forced" fresh-forced >"$TEST_DIR/fresh-forced.out" 2>"$TEST_DIR/fresh-forced.err" &

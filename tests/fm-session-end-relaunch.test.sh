@@ -547,6 +547,38 @@ test_landing_lane_is_relaunched_only_after_quota_exhaustion() {
   pass "a landing lane is relaunched after quota exhaustion and left alone after a done"
 }
 
+# An accepted head whose PR merged before the row closed reads running/merged.
+# A quota-exhausted omp worker still at work there is swapped onto the fallback;
+# one that declared done is left.
+test_merged_unfinished_lane_is_relaunched_after_quota_exhaustion() {
+  local dir name status head=0123456789abcdef0123456789abcdef01234567
+  for name in working 'done'; do
+    case "$name" in
+      working) status='working: watching the checks' ;;
+      done) status='done: PR https://github.com/acme/widget/pull/41 checks green' ;;
+    esac
+    dir=$(make_lane "quota-merged-$name")
+    printf '%s\n' "$status" > "$dir/state/lane.status"
+    sed 's/^harness=claude$/harness=omp/' "$dir/state/lane.meta" > "$dir/state/lane.meta.new" \
+      && mv "$dir/state/lane.meta.new" "$dir/state/lane.meta"
+    printf 'pr=https://github.com/acme/widget/pull/41\npr_head=%s\n' "$head" >> "$dir/state/lane.meta"
+    printf '{"task":"lane","round":1,"head":"%s","overall":"accept","blocked_owner":null}\n' "$head" \
+      > "$dir/state/lane.verdict.json"
+    printf 'fm-pr-poll-merge-notified-v1\ngithub\ngithub.com\nacme/widget\n41\n' > "$dir/state/lane.pr-poll-merge-notified"
+    chmod 0600 "$dir/state/lane.pr-poll-merge-notified"
+    "$ROOT/bin/fm-busy-event.sh" arm "$dir/state" lane --state idle --source omp-ext --event quota-exhausted >/dev/null
+    FM_FAKE_TMUX_CURRENT_COMMAND=omp scan_lane "$dir" || fail "quota merged $name scan failed"
+    if [ "$name" = working ]; then
+      [ "$(wc -l < "$dir/control.log" | tr -d ' ')" = 1 ] \
+        || fail "a quota-exhausted worker still at work after its accepted PR merged was not relaunched: $(cat "$dir/control.log")"
+    else
+      [ ! -s "$dir/control.log" ] \
+        || fail "a quota-exhausted worker that declared done after the merge was relaunched: $(cat "$dir/control.log")"
+    fi
+  done
+  pass "a merged lane still at work is relaunched after quota exhaustion and left alone after a done"
+}
+
 test_claude_debug_is_off_unless_asked() {
   local case_dir home proj wt fakebin id=debug-off out launch status sm form probe env_log arg debug_count
   local -a argv
@@ -948,4 +980,5 @@ test_done_or_waiting_declaration_vetoes_every_phase
 test_backlog_hold_is_skipped
 test_closed_or_failed_lane_is_not_relaunched
 test_landing_lane_is_relaunched_only_after_quota_exhaustion
+test_merged_unfinished_lane_is_relaunched_after_quota_exhaustion
 test_claude_debug_is_off_unless_asked

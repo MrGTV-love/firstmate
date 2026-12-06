@@ -38,3 +38,24 @@ test_return_brief_lists_only_open_failed_work() {
 }
 
 test_return_brief_lists_only_open_failed_work
+
+# A task whose phase cannot be read is listed with its unreadable phase, so
+# the section never prints "(nothing)" over an incomplete scan.
+test_return_brief_lists_a_task_whose_phase_is_unreadable() {
+  local dir out
+  dir="$TMP_ROOT/brief-unknown-phase"
+  install_runner "$dir"
+  contract_in "$dir" enter --words 'merge the fix when green' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
+  printf 'window=synthetic:fm-odd\nbackend=tmux\nkind=ship\n' > "$dir/home/state/odd.meta"
+  printf 'failed: the build never linked\n' > "$dir/home/state/odd.status"
+  printf 'not a backlog\n' > "$dir/home/data/backlog.md"
+  chmod 000 "$dir/home/data/backlog.md"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  out=$(run_return "$dir" begin 2>&1) || true
+  chmod 600 "$dir/home/data/backlog.md"
+  assert_contains "$out" '  - odd: phase unreadable' "an unreadable phase was omitted from the brief"
+  pass "the return brief lists a task whose phase is unreadable"
+}
+
+test_return_brief_lists_a_task_whose_phase_is_unreadable

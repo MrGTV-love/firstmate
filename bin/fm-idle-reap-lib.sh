@@ -169,14 +169,23 @@ fm_idle_reap_classify() {
   # for the captain; only a finished phase may go on toward cleanup below.
   # Liveness is this classifier's own busy and exit gates below, so the phase
   # read probes no endpoint: every declaration it parks is parked alive or gone.
-  phase=$(FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown \
-    "$FM_IDLE_REAP_LIB_DIR/fm-crew-state.sh" "$id" --phase 2>&1)
+  # A silent backlog read would hold each task for the 900s no-progress limit; a read takes about 1s, so 10s bounds it and one timeout stands for every task read within the next 60s.
+  if [ -n "${FM_IDLE_REAP_PHASE_WEDGED_AT:-}" ] && [ $((SECONDS - FM_IDLE_REAP_PHASE_WEDGED_AT)) -lt 60 ]; then
+    phase="phase: unknown · reason: phase-read-timeout · an earlier phase read timed out"
+  elif phase=$(FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown \
+    fm_run_timed 10 "$FM_IDLE_REAP_LIB_DIR/fm-crew-state.sh" "$id" --phase 2>&1); then
+    :
+  else
+    FM_IDLE_REAP_PHASE_WEDGED_AT=$SECONDS
+    phase="phase: unknown · reason: phase-read-timeout · the phase read did not finish"
+  fi
   case "$phase" in
     'phase: waiting-captain · '*)
       IDLE_REAP_CLASS=parked; IDLE_REAP_DETAIL="captain-held: waiting for captain answer"; return 0 ;;
     'phase: unknown · '*)
       IDLE_REAP_CLASS=parked; IDLE_REAP_DETAIL="phase unknown: ${phase#*reason: }; cleanup ineligible"; return 0 ;;
     'phase: running · reason: declared-wait · '*|'phase: waiting-external · reason: paused-until · '* \
+    | 'phase: waiting-external · reason: hold-dated · '*|'phase: waiting-external · reason: blocked-by · '* \
     | 'phase: waiting-firstmate · reason: failed · '*|'phase: waiting-firstmate · reason: asking · '* \
     | 'phase: waiting-firstmate · reason: endpoint-gone-asking · '* \
     | 'phase: waiting-firstmate · reason: endpoint-gone-waiting · '*)

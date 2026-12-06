@@ -68,6 +68,8 @@ LOCK="$STATE/.afk-return-catchup.lock"
 . "$SCRIPT_DIR/fm-afk-contract.sh"
 # shellcheck source=bin/fm-status-wake-lib.sh
 . "$SCRIPT_DIR/fm-status-wake-lib.sh"
+# shellcheck source=bin/fm-timeout-lib.sh
+. "$SCRIPT_DIR/fm-timeout-lib.sh"
 CONTRACT="$SCRIPT_DIR/fm-afk-contract.sh"
 # Functions only: decodes the stored hold reasons the catch-up listing shows.
 # shellcheck source=bin/fm-hold-reason-lib.sh
@@ -646,17 +648,28 @@ EOF
   done < "$blockers"
   # A task whose phase (bin/fm-crew-state.sh owns the table) waits on firstmate
   # for its own declared failure; a closed or captain-held one is not listed.
+  phase_wedged=0
   for meta in "$STATE"/*.meta; do
     [ -f "$meta" ] || continue
     task=$(basename "$meta"); task=${task%.meta}
-    phase=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-      "$SCRIPT_DIR/fm-crew-state.sh" "$task" --phase 2>/dev/null) || continue
+    # A silent backlog read would hold each task for the 900s no-progress limit while the return lock is held; a read takes about 1s, so 10s bounds it and one timeout stands for the remaining tasks.
+    if [ "$phase_wedged" = 1 ]; then
+      phase='phase: unknown · reason: phase-read-timeout · an earlier phase read timed out'
+    elif ! phase=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+      fm_run_timed 10 "$SCRIPT_DIR/fm-crew-state.sh" "$task" --phase 2>/dev/null); then
+      phase_wedged=1
+      phase='phase: unknown · reason: phase-read-timeout · the phase read did not finish'
+    fi
     case "$phase" in
-      'phase: waiting-firstmate · reason: failed · '*) ;;
-      *) continue ;;
+      'phase: waiting-firstmate · reason: failed · '*)
+        count=$((count + 1))
+        printf '  - %s: %s\n' "$task" "$(printf '%s' "${phase#*reason: failed · }" | clean_field)"
+        ;;
+      'phase: unknown · '*)
+        count=$((count + 1))
+        printf '  - %s: phase unreadable (%s); a failure declaration may be hidden, so check it before ordinary work\n' "$task" "$(printf '%s' "${phase#*reason: }" | clean_field)"
+        ;;
     esac
-    count=$((count + 1))
-    printf '  - %s: %s\n' "$task" "$(printf '%s' "${phase#*reason: failed · }" | clean_field)"
   done
   [ "$count" -gt 0 ] || printf '  (nothing)\n'
 

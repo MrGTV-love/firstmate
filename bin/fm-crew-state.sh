@@ -582,8 +582,9 @@ phase_capacity_refused() {
 task_phase() {
   local kind=ship row_state row_held row_blocked row_hold row_until line='' verb='' declared=working
   local liveness='' rc=0 remote='' backend='' target='' endpoint=unknown pr='' gone note=
-  local landing="verdict-accept"
-  if [ -f "$META" ]; then
+  local landing="verdict-accept" has_meta=0
+  [ ! -f "$META" ] || has_meta=1
+  if [ "$has_meta" = 1 ]; then
     meta_value_to kind kind
     [ -n "$kind" ] || kind=ship
   fi
@@ -596,7 +597,7 @@ EOF
   if [ "$row_held" = yes ] && [ "$row_hold" = captain ]; then
     phase_emit waiting-captain captain-hold "captain hold on the backlog row"
   fi
-  if [ -f "$META" ]; then
+  if [ "$has_meta" = 1 ]; then
     # A status log that is a link or no readable file is refused, never followed.
     if [ -L "$LOG" ] || { [ -e "$LOG" ] && { [ ! -f "$LOG" ] || [ ! -r "$LOG" ]; }; }; then
       phase_emit unknown status-unreadable "status log ${LOG##*/} is not a readable regular file"
@@ -651,7 +652,7 @@ EOF
     phase_emit waiting-external hold-dated "backlog hold${row_hold:+ ($row_hold)} until $row_until"
   fi
   [ "$row_blocked" != yes ] || phase_emit waiting-external blocked-by "blocked-by dependency still open"
-  if [ -f "$META" ]; then
+  if [ "$has_meta" = 1 ]; then
     if [ "$PHASE_VERDICT" = accept ]; then
       [ "$declared" != waiting ] || phase_emit running declared-wait "$note"
       meta_value_to pr pr

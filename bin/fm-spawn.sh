@@ -2643,6 +2643,13 @@ spawn_refuse_if_away_spend_cap
 # a record is recovered with --relaunch, never replaced by a fresh spawn.
 spawn_stop_undispatchable() {  # <row-state>
   if [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; then
+    if [ "$KIND" != secondmate ] && fm_backend_herdr_presentation_enabled "$CONFIG" "$STATE"; then
+      local journal
+      journal=$(fm_backend_herdr_projection_journal_path "$STATE" "$ID")
+      if [ -e "$journal" ] || [ -L "$journal" ]; then
+        return 0
+      fi
+    fi
     echo "error: task $ID already has a task record (state/$ID.meta; $FM_BACKLOG_TASK_PHASE), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh $ID --relaunch, or tear it down first; refusing before creating its endpoint or local copy" >&2
   else
     echo "error: this home's backlog item $ID is not dispatchable in state $1 ($FM_BACKLOG_TASK_PHASE); refusing before creating its endpoint or local copy" >&2

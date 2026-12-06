@@ -429,7 +429,7 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
   # The task's phase (bin/fm-crew-state.sh owns the table) decides whether a
   # worker is still owed its session: one whose endpoint is gone mid-work or
   # after asking firstmate, or (the quota lane) one still at work, including
-  # one still at work while its accepted PR waits to land. A declared failure,
+  # one still at work while its accepted PR waits to land or has merged. A declared failure,
   # done, a declared wait, a hold or a closed row leaves it alone, so landing
   # after a done (verdict-accept) never relaunches. Off the quota lane the
   # agent must be dead, and a dead agent reads landing only after it reported
@@ -441,7 +441,7 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
     'phase: waiting-firstmate · reason: endpoint-gone-asking · '*) ;;
     'phase: waiting-firstmate · reason: asking · '*) ;;
     'phase: running · reason: record · '*|'phase: fixing · '*) ;;
-    'phase: landing · reason: verdict-accept-working · '*) [ "$quota_event" = 1 ] || return 0 ;;
+    'phase: landing · reason: verdict-accept-working · '*|'phase: running · reason: merged · '*) [ "$quota_event" = 1 ] || return 0 ;;
     *) return 0 ;;
   esac
   if [ -n "${FM_HOME:-}" ] && [ -x "$_FM_SESSION_END_DIR/fm-captain-hold.sh" ]; then
