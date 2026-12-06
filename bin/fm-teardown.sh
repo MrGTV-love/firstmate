@@ -1800,14 +1800,14 @@ handoff_wake_retire_validate() {
     prepared:*)
       corr=${value#prepared:}
       corr=${corr%%:*}
-      printf '%s' "$value" | grep -Eq '^prepared:[a-f0-9]{16}:[a-f0-9]{16}$' || {
+      grep -Eq '^prepared:[a-f0-9]{16}:[a-f0-9]{16}$' <<<"$value" || {
         echo "REFUSED: receiver wake state for secondmate $ID is invalid" >&2
         return 1
       }
       ;;
     pending:*|confirmed:*)
       corr=${value#*:}
-      printf '%s' "$corr" | grep -Eq '^[a-f0-9]{16}$' || {
+      grep -Eq '^[a-f0-9]{16}$' <<<"$corr" || {
         echo "REFUSED: receiver wake state for secondmate $ID is invalid" >&2
         return 1
       }
@@ -1922,7 +1922,7 @@ handoff_wake_retire_stage_recover() {
     return 1
   }
   corr=$(cat "$stage/corr" 2>/dev/null || true)
-  [ -z "$corr" ] || printf '%s' "$corr" | grep -Eq '^[a-f0-9]{16}$' || {
+  [ -z "$corr" ] || grep -Eq '^[a-f0-9]{16}$' <<<"$corr" || {
     echo "REFUSED: receiver wake retirement correlation for secondmate $ID is invalid" >&2
     return 1
   }
@@ -2018,11 +2018,11 @@ pending_replies_recovery_validate() {
       [ -f "$rec" ] && [ ! -L "$rec" ] \
         || { echo "REFUSED: pending-replies contains an unsafe recovery entry" >&2; return 1; }
       base=$(basename "$rec")
-      printf '%s' "$base" | grep -Eq '^[a-f0-9]{16}$' \
+      grep -Eq '^[a-f0-9]{16}$' <<<"$base" \
         || { echo "REFUSED: pending-replies contains an unsafe recovery entry" >&2; return 1; }
       corr=$(fm_meta_get "$rec" corr_id)
       if [ -n "$corr" ]; then
-        printf '%s' "$corr" | grep -Eq '^[a-f0-9]{16}$' \
+        grep -Eq '^[a-f0-9]{16}$' <<<"$corr" \
           || { echo "REFUSED: pending-replies contains an unsafe recovery entry" >&2; return 1; }
         [ "$corr" = "$base" ] \
           || { echo "REFUSED: pending-replies contains an unsafe recovery entry" >&2; return 1; }
@@ -2086,7 +2086,7 @@ pending_replies_cleanup_for_task() {
       task_id=$(fm_meta_get "$rec" task_id)
       [ "$task_id" = "$ID" ] || continue
       base=${rec#./}
-      printf '%s' "$base" | grep -Eq '^[a-f0-9]{16}$' || exit 1
+      grep -Eq '^[a-f0-9]{16}$' <<<"$base" || exit 1
       corr=$(fm_meta_get "$rec" corr_id)
       [ -z "$corr" ] || [ "$corr" = "$base" ] || exit 1
       rm -f -- "./.delivery-confirmed-$base" "$rec" || exit 1
@@ -3045,7 +3045,7 @@ unpushed_patches_are_in_pr_head() {
     [ -n "$commit" ] || continue
     patch_id=$(patch_id_for_commit "$commit") || return 1
     [ -n "$patch_id" ] || return 1
-    printf '%s\n' "$pr_patch_ids" | grep -qxF "$patch_id" || return 1
+    grep -qxF "$patch_id" <<<"$pr_patch_ids" || return 1
   done <<EOF
 $unpushed
 EOF
@@ -3117,7 +3117,7 @@ EOF
     case ${#fields[@]} in
       1|2)
         patch_id=$(patch_id_for_commit "$commit")
-        if [ -n "$patch_id" ] && printf '%s\n' "$pr_patch_ids" | grep -qxF "$patch_id"; then
+        if [ -n "$patch_id" ] && grep -qxF "$patch_id" <<<"$pr_patch_ids"; then
           proven=1
         fi
         ;;
@@ -3532,7 +3532,7 @@ reap_task_archive_branches() {
       echo "notice: keeping $branch (archive is a link to another ref)" >&2
       continue
     fi
-    if printf '%s\n' "$checked_out" | grep -qxF "branch $ref"; then
+    if grep -qxF "branch $ref" <<<"$checked_out"; then
       echo "notice: keeping $branch (checked out in a local copy)" >&2
       continue
     fi
@@ -3842,7 +3842,7 @@ TEARDOWN_TREEHOUSE_CUSTODY_REFUSED=5
 # Other return failures must not enter the retry path.
 treehouse_return_is_index_lock_error() {
   local text=$1
-  printf '%s\n' "$text" | grep -Eq "Unable to create ['\"].*index\\.lock['\"]: File exists"
+  grep -Eq "Unable to create ['\"].*index\\.lock['\"]: File exists" <<<"$text"
 }
 
 # Absolute path to the git index lock for a worktree/repo dir, or empty when it
@@ -3987,7 +3987,7 @@ teardown_home_runner_member() {  # <home> <pid>
       printf '%s\n' "$FM_PROCEVENT_CLAIM_PID"
     done
   ) || return 1
-  printf '%s\n' "$live" | grep -Fxq -- "$2"
+  grep -Fxq -- "$2" <<<"$live"
 }
 
 teardown_return_holders_proven() {  # <dir> <label>
@@ -4667,7 +4667,7 @@ task_status_is_own_parked_run() {  # <worktree> <axi-status-output>
     [ "$(fm_nm_runs_status_for_worktree "$wt" "$branch" "$ledger" "$run_head")" = running ] || return 1
   fi
   awaiting=$(printf '%s\n' "$out" | grep -E '^[[:space:]]*awaiting_agent:' | head -1 || true)
-  has_gate=$(printf '%s\n' "$out" | grep -Eq '^[[:space:]]*gate:[[:space:]]*' && echo 1 || echo 0)
+  has_gate=$(grep -Eq '^[[:space:]]*gate:[[:space:]]*' <<<"$out" && echo 1 || echo 0)
   case "$status" in
     awaiting_approval|fix_review) TASK_RUN_ID=$run_id; return 0 ;;
   esac
@@ -4883,7 +4883,7 @@ task_process_identity_matches() {  # <pid> <identity>
 }
 
 task_pid_list_contains() {  # <pid-list> <pid>
-  printf '%s\n' "$1" | grep -Fxq "$2"
+  grep -Fxq "$2" <<<"$1"
 }
 
 # Fix 2 ownership proof (see script header). TASK_ANCHOR_STATE is the endpoint's
@@ -6057,7 +6057,7 @@ teardown_held_copies_report() {
     entry=${TEARDOWN_FOREIGN_HELD[$i]}
     copy=${entry%%$'\t'*}
     copy_q=$(printf '%q' "$copy")
-    [ "${TEARDOWN_FOREIGN_HELD_KIND[$i]}" != commits ] || sweep="; the nested task copy sweep, when it is armed, also removes an unlocked copy held for commits once its HEAD is landed, and may release a copy locked by Vernant's creation lock only through Vernant's closeout driver, only when its launcher is gone and every proof passes, including every commit on a remote; it never removes an unlocked copy held for unique ignored files"
+    [ "${TEARDOWN_FOREIGN_HELD_KIND[$i]}" != commits ] || sweep="; the nested task copy sweep, when it is armed, also removes an unlocked copy held for commits once its HEAD is landed, and may release a copy locked by Vernant's creation lock only through Vernant's closeout driver, only when its launcher is gone and every proof passes, including its content proved in the default branch; it never removes an unlocked copy held for unique ignored files"
     echo "notice: held foreign copy $(fm_refuse_text "$copy") stays in pool slot $(fm_refuse_text "$slot"): $(fm_refuse_text "${entry#*$'\t'}")."
     if [ "${TEARDOWN_FOREIGN_HELD_KIND[$i]}" = ignored ]; then
       echo "notice: next step for the owner of $(fm_refuse_text "$copy"): review its ignored files with git -C $copy_q status --ignored and save the ones you need, with any commits only it holds (git -C $copy_q log --oneline HEAD --not --remotes), before the copy is removed in any way, and when no copy is left in the slot return it with $return_cmd."

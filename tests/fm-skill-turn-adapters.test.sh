@@ -20,7 +20,7 @@ fm_skill_turn_init_fixtures fm-skill-turn-adapters
 # ---------------------------------------------------------------------------
 # 1. C1 Wire-leak detector & all 9 negative mutants (incl. R2-F2)
 # ---------------------------------------------------------------------------
-if python3 "$LEAK_DETECTOR" | grep -q "LEAK_DETECTOR_ALL_MUTANTS_OK"; then
+if grep -q "LEAK_DETECTOR_ALL_MUTANTS_OK" < <(python3 "$LEAK_DETECTOR"); then
   pass "C1 wire-leak detector passes clean delivery and rejects all 9 mutants (incl. R2-F2, tool_result content, and multiline listings)"
 else
   fail "C1 wire-leak detector failed mutant checks"
@@ -194,7 +194,7 @@ await handlers.session_compact({}, ctx);
 console.log("OMP_EXT_BOUNDARY_OK");
 console.log(JSON.stringify({ content: slashRes.message.content }));
 ')
-if printf '%s\n' "$omp_ext_out" | grep -q "OMP_EXT_BOUNDARY_OK" && [ "$(jq -r '.compaction_epoch' "$(session_file "$STATE_DIR" omp-ext-s1)")" -eq 1 ]; then
+if grep -q "OMP_EXT_BOUNDARY_OK" <<<"$omp_ext_out" && [ "$(jq -r '.compaction_epoch' "$(session_file "$STATE_DIR" omp-ext-s1)")" -eq 1 ]; then
   pass "extensions/omp-zero-ctx-skill-picker.ts handles before_agent_start, /skill: passthrough, retry-stable turn ids, conflict notice, and session_compact"
 else
   fail "extensions/omp-zero-ctx-skill-picker.ts boundary check failed: $omp_ext_out"

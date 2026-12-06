@@ -1,0 +1,156 @@
+---
+name: verify-task-lifecycle
+description: Model-check the target task lifecycle with TLA+. Load before changing how a task's phase is derived (bin/fm-crew-state.sh), how the open-loops clock pings or hails the captain (bin/fm_open_loops.py), where that clock runs or how a hail is delivered to the captain, how a captain answer resets a task (bin/fm-captain-hold.sh), or how a grading verdict moves a task, and when an assigned task went silent or never reached the captain.
+user-invocable: false
+disable-model-invocation: false
+metadata:
+  internal: true
+---
+
+# Verify the task lifecycle
+
+This skill checks the target design of the task lifecycle with the TLC model checker.
+The design has one phase derived from records the code already keeps, one clock in the task's open-loops row that pings every missed window and hails the captain when a bounded counter runs out, one grader loop with no firstmate step in it, and one OS-scheduled keeper that runs the clock and delivers every hail out of band.
+Main has no fairness: it may wait at a prompt or stay dead forever, and no property waits on it.
+It is the design, not the code: every action in the coverage table is target, not yet in code.
+The same check fails on fourteen variants, each a real past mistake, so a pass means the design rules each of them out.
+
+Each property holds over every interleaving within the bounds below.
+
+- **`TerminalOrHail` (liveness):** every assigned task ends closed or in a captain hail that reached the captain, delivered out of band in its window or presented by Main, and after each captain answer it must reach one of those again.
+  Harm when broken: a task the captain assigned never finishes and nobody tells them.
+- **`EveryOverdueIsPinged` (liveness):** a task that went a whole window of its real phase with no status line, no action on it and no ping is eventually pinged or acted on.
+  Harm when broken: a task goes silent with nobody looking at it.
+- **`ReviewConverges`:** no task passes the review round cap, a new reject at the cap always files a captain hold, and grading always ends.
+  Harm when broken: a review loops or stalls.
+- **`FirstmateOffReviewPath` (safety):** grading can always move on without a firstmate step, and no firstmate step moves a task out of grading or fixing.
+  Harm when broken: review waits on firstmate.
+- **`NotifyOncePerWindow` (safety):** no hail window delivers to the captain twice.
+  Harm when broken: the captain is paged again and again about one unchanged situation and learns to ignore the pages.
+
+## The design it checks
+
+- The phase is derived on each read, first match wins: `closed`, `waiting-captain`, `waiting-firstmate`, `waiting-external`, `landing`, `fixing`, `grading`, `running`, `queued`.
+  A dead endpoint outranks a declared pause.
+- The clock refreshes the task's row from the derived phase.
+  A phase change starts a fresh window, resets `misses` and counts one entry.
+  A missed window pings once and counts one miss.
+  `K` misses or `C` entries file a captain hold, and in `waiting-captain` a missed window re-pings without escalating.
+  A pause's first window is capped at MaxWait.
+  Worker status lines are evidence in the ping, never a reset.
+  The clock never stops, kills or relaunches anything.
+- A captain answer clears the hold and resets both counters.
+  `drop` closes the task, `amend` re-pins the contract and restarts the rounds, `retry` allows one more fix round, and `resume` changes no record.
+  An answer starts a fresh window.
+- `fm-grade.sh` writes the verdict and sends a reject's report to the worker itself.
+  The reject that reaches `RoundCap` hails the captain instead.
+  The grader does not grade while the round-cap hold is open.
+- One OS-scheduled keeper tick per home refreshes every task's row and then delivers every open captain hold to the configured channels, under one lock.
+  A tick that dies leaves its lock to the next tick, which reclaims a dead owner's lock.
+  Each hail window gets at most one delivery: the tick writes the row's `notified` receipt before the channel call and releases it only when the channel refuses, so a delivery that may have landed is never sent again in its window, and a refused one is retried on the next tick.
+  A `waiting-captain` re-ping opens a fresh window.
+- Main's drain may present a hold sooner, but nothing waits on it.
+
+## What the model covers
+
+| Model action | Target code | Status |
+| --- | --- | --- |
+| `PhaseOf` | the phase table in `bin/fm-crew-state.sh` | target, not yet in code |
+| `Swept`, with `Refresh`, `Deadline` and `Filed` | the clock fields of the task's `open-loops.json` row, refreshed by `bin/fm_open_loops.py`; one `check: deadline` wake per missed window; holds filed through `bin/fm-captain-hold.sh` | target, not yet in code |
+| `KeeperRun` | `bin/fm-keeper.sh`: one OS-scheduled tick per home (launchd `StartInterval` or a systemd user timer) runs the refresh and then the deliveries under one lock (plan D3) | target, not yet in code |
+| `KeeperCrash` | a tick that dies holding the lock; the next tick reclaims a dead owner's lock (`fm_lock_try_acquire`) | target, not yet in code |
+| `Notified` | the keeper's delivery of each open captain hold and each `waiting-captain` re-ping to the Slack DM or a `command:` channel, with the row's `notified` receipt written before the call (plan D4) | target, not yet in code |
+| `Tick` | time passing against the row's `due` | target, not yet in code |
+| `Report`, `Pause`, `Finish`, `Die` | worker status lines and endpoint death, read by the clock as evidence only | target, not yet in code |
+| `Spawn`, `Relaunch`, `ObtainEvidence` | firstmate's decisions: `bin/fm-spawn.sh` after a capacity refusal, `bin/fm-control.sh <id> relaunch`, and obtaining the evidence a blocked verdict names | target, not yet in code |
+| `Grade` | `bin/fm-grade.sh` writing `state/<id>.verdict.json` and sending a reject's report | target, not yet in code |
+| `Merge` | the merge observation that closes a ship | target, not yet in code |
+| `Answer` | `bin/fm-captain-hold.sh` recording an answer's outcome: drop, amend, retry or resume | target, not yet in code |
+| `Drain` | `bin/fm-wake-drain.sh` presenting an open captain hold, with no fairness | target, not yet in code |
+
+There is no sync commit yet.
+When a change implements an action, replace that row's status with the code lines and the commit they were last confirmed at.
+
+## Past mistakes it fails on
+
+Each variant sets `Variant` to one mistake, and `check.sh --all` confirms that each violates exactly the properties on its `Violates:` line.
+
+| Config | Mistake | Violates |
+| --- | --- | --- |
+| `variants/dead-endpoint.cfg` | The clock skips a dead endpoint whose worker paused, as `silent_report` and `recorded_stop` in `bin/fm_open_loops.py` do today. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
+| `variants/pause-outranks-death.cfg` | A declared wait matches before the dead-endpoint row, and the clock trusts the pause's unbounded until. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
+| `variants/no-round-cap.cfg` | No review round cap, as `FM_PR_AUTO_REVIEW_MAX_FAIL_ROUNDS=0` or an unreadable review history allows today. | `ReviewConverges` |
+| `variants/hail-once.cfg` | The clock hails only when entries equals `C`, and an answer keeps entries. | `TerminalOrHail` |
+| `variants/status-resets-due.cfg` | Any worker status line re-arms due, so chatter keeps a looping worker looking alive. | `TerminalOrHail`, `ReviewConverges` |
+| `variants/firstmate-relay.cfg` | A reject reaches the worker only through a firstmate relay, as a post-PR review FAIL does today. | `FirstmateOffReviewPath` |
+| `variants/hail-needs-drain.cfg` | Main waits at a prompt, hail filed, never delivered: a hold reaches the captain only through Main's drain, as today (upstream #8992). | `TerminalOrHail` |
+| `variants/clock-in-watcher.cfg` | The clock sweeps only while the watcher lives, as `open_loops_refresh_detached` in `bin/fm-watch.sh` does today, and only Main re-arms a dead watcher. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
+| `variants/keeper-stuck-holder.cfg` | A tick dies holding the lock and no later tick reclaims it, as orphaned arms and claims blocked supervision before `f05b62848`, `8690c4117` and `b575497a9`. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
+| `variants/keeper-in-session-group.cfg` | The keeper dies with the session's process group, as the supervision host's successor watcher did before `3c58ec8e0`. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
+| `variants/presented-suppresses-ping.cfg` | An unchanged overdue row is not pinged again once surfaced, as the `.open-loops-surfaced` digest did before the periodic resurface; a `waiting-captain` row never changes. | `EveryOverdueIsPinged` |
+| `variants/ack-generation-livelock.cfg` | A watcher cycle that dies once restarts into recovery and publishes a recovery generation; Main's acknowledgement, weakly fair here only, retires it only if the generation it printed is still current, and a cycle that opens and closes meanwhile mints a new one, so the clock never returns, as before `c42cfe0f5`; with acknowledgements that stay current it holds. | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
+| `variants/notify-redelivery.cfg` | A delivery's receipt is written only after a confirmed send, so an unconfirmed delivery is sent again, as before `f5e89b9aa` and `c33b3f631`. | `NotifyOncePerWindow` |
+| `variants/secondmate-busy-unbounded.cfg` | A control without the bound: a child task's busy pane exempts it from the parent's clock forever, where `secondmate_in_active_turn` bounds it by `busy_turn_over_age` (`ffd2c8992`, `a8dd08d29`). | `EveryOverdueIsPinged`, `TerminalOrHail`, `ReviewConverges` |
+
+The `dead-endpoint.cfg` path for `EveryOverdueIsPinged` ends in its mistake: the worker pauses, its endpoint dies, and time passes with no ping.
+A variant that strands a task in a phase also breaks `ReviewConverges` when that phase is `grading`, because a stalled grader's phase ends only through the clock; that is why every variant that stops the clock lists it.
+`hail-needs-drain.cfg`'s `TerminalOrHail` path ends with the hold filed, `Drain` never taken, and the clock re-pinging in `waiting-captain` with no delivery.
+In `presented-suppresses-ping.cfg` the first delivery still reaches the captain, so `TerminalOrHail` holds; only the re-ping is lost.
+The secondmate variant has no target counterpart: in the design a child's task runs on the child home's own clock and keeper, exactly as the target task does.
+The pause-before-death order alone only delays the ping, because the MaxWait cap still fires; it costs the ping only with an uncapped until.
+A worker that dies after its `done:` derives to its review phase rather than `waiting-firstmate`, so a dead worker in `fixing` is pinged on the fixing budget.
+
+## Scope and bounds
+
+- Bounds: one task, `K=2`, `C=6`, `RoundCap=2` and `MaxChannelFails=1`, which is 21,645 distinct states.
+- One task, not two, although the keeper and the channel serve every task: each step that touches more than one task treats every task alike.
+  One keeper tick refreshes and delivers every row, so a tick with nothing to do for a task is a stutter step for it, and a dead lock or a dead host stops every task at once.
+  Each delivery gets its own answer from the channel, and each task's failures are bounded while its own hold is open, so another task's deliveries change nothing for this one.
+  `Drain` presents every open hold at once.
+  So a two-task behavior seen from one task is a one-task behavior with the same weak fairness, and every property is per task.
+  Add a second task when a step treats tasks differently, such as a tick that delivers only some holds or a channel that rate-limits.
+  Two tasks are near the product of two copies, about 440 million states, so the check and its time budget are for one task; see Run it for a measured two-task run.
+- Time is abstract: every window is one `Tick`, so the model proves that a ping comes, not when.
+  The ping-time bound belongs to behaviour tests at production constants.
+- Fairness: only `Tick` and `KeeperRun` are weakly fair, standing for time and the OS scheduler.
+  Main, workers, graders, firstmate, the captain and the forge may stall forever, and a worker may die at any step.
+  A variant's watcher or session may die and wait forever for Main to start it again.
+- `Hailed` means a filed captain hold whose current window had a delivery that reached the captain, or that Main presented.
+  A delivery that landed without a confirmation reached the captain, which is why the target never sends it again in its window.
+- Channel failures are finite: at most `MaxChannelFails` refused or unconfirmed deliveries while one hold is open, counted again from zero once the hold clears.
+  A channel that fails forever is out of scope, and the plan relies on session start warning when no channel is configured.
+- Nothing reads `misses` or `entries` while a hold is open: the next refresh is to `waiting-captain`, which never hails, and the answer resets both.
+  So filing a hold zeroes them, which merges rows that differ only there and changes no property; `hail-once`, whose answer keeps entries, keeps them.
+- A keeper tick that dies before writing changes nothing, and the next tick reclaims its lock, so in the target `KeeperCrash` is a stutter step; only `keeper-stuck-holder` keeps the dead lock.
+- A live worker's declared pause is announced, not silent, so `EveryOverdueIsPinged` never counts it overdue; the MaxWait ping that ends such a pause is checked through `TerminalOrHail`.
+- Left out, because the model would treat each exactly like something it has: a `blocked:`, `needs-decision:` or `failed:` status (a `waiting-firstmate` source that only firstmate clears, like a dead endpoint), a pause whose until falls inside MaxWait (one more finite window), dated and `blocked-by` holds (the same `waiting-external` row), the fleet-ledger rows, and the budget numbers.
+- A pass covers this model at these bounds, not the shell scripts.
+
+## Run it
+
+```sh
+.agents/skills/verify-task-lifecycle/check.sh                             # the target design
+.agents/skills/verify-task-lifecycle/check.sh variants/dead-endpoint.cfg  # one past mistake
+.agents/skills/verify-task-lifecycle/check.sh --all                       # the target and every variant
+```
+
+A config path is relative to this folder.
+Exit 0 means every property holds.
+On a violation, `check.sh` reruns TLC once per property, because TLC names a violated invariant but not a violated temporal property; it prints each violated property with TLC's path to it and exits 12 for safety or 13 for liveness.
+`--all` exits 0 only when the target passes and every variant violates exactly its `Violates:` properties.
+On 2026-12-06, with TLC 2.19 and OpenJDK 21 in a 12-core Linux VM at load 9 to 12, the target run took a median 3.5 seconds (3.2 to 4.0) against 8.1 seconds (7.6 to 9.1) for the six-variant model before it, three runs each, run alternately; `--all` took about 5 minutes.
+The liveness bookkeeping TLC does while it generates states costs more than generating them: without its `PROPERTY` lines the target takes 1.8 of its 3.5 seconds and the six-variant model 1.7 of its 8.1, and TLC's final liveness check reports at most one second.
+Writing each liveness property as `[]<>Q` instead of a leads-to lets TLC skip the tableau, which more than halved the run, and zeroing the counters while a hold is open cut the states from 90,213 to 21,645.
+A two-task run checking only the invariants had found 3.9 million distinct states after 63 seconds, with 2.3 million still queued.
+A safety violation's path is the shortest one; a liveness violation's path is a lasso whose prefix may wander and differ between runs, so read the cycle at its end.
+It needs a Java runtime (`brew install openjdk`) and TLC 2.19 from the TLA+ Toolbox (`brew install --cask tla+-toolbox`); `FM_TLA_JAVA` and `FM_TLA2TOOLS_JAR` override the paths.
+
+## Using it on a change
+
+1. If your diff changes the phase derivation, the clock's refresh, ping or hail, where the clock runs, how a hail is delivered, how a captain answer resets a task, or how a verdict moves a task, this skill applies.
+2. Mirror the change in the matching action of `TaskLifecycle.tla`.
+3. Run `check.sh --all`: the target passes and every variant fails as recorded, so any difference is new.
+4. Tell a real bug from a modelling error by replaying the counterexample against the code, step by step.
+   If every step is something the code can do, it is a bug; report it with the path in the code's words and do not weaken the property.
+   If a step is something the code cannot do, the model is wrong; fix the action and name the code that rules the step out.
+5. When an action matches its code, replace its status in the coverage table with the code lines and the commit.

@@ -90,7 +90,7 @@
 #          FMX_PAIRING_TOKEN. When opted in, bootstrap requires curl+jq, writes
 #          the relay poll shim and 30s cadence config, and prints an FMX line.
 #          Fleet sync fetches, fast-forwards safe default-branch states, reports
-#          recovered and STUCK clone drift, and prunes gone local branches; it also
+#          recovered and STUCK clone drift, and never deletes a local branch; it also
 #          relays its "<label>: warning: could not set maintenance.pack-refs.enabled=false"
 #          line when a clone's key write failed; it is
 #          bounded by FM_FLEET_SYNC_BOOTSTRAP_TIMEOUT when it is a non-empty
@@ -99,7 +99,6 @@
 #          max(20, 5 + 3 * origin-backed project clone count). A timed-out
 #          refresh relays any completed fm-fleet-sync.sh output before the
 #          aggregate timeout skip line with timeout and elapsed seconds.
-#          Set FM_FLEET_PRUNE=0 to skip branch pruning during that refresh.
 #          BACKLOG_RECONCILE lines report what backlog_record_reconcile could not
 #          settle in THIS home. Every ordinary dispatch and completion now moves
 #          the backlog row inside the script that moves the task's record
@@ -375,7 +374,7 @@ fleet_sync() {
   pid=$!
 
   start=$SECONDS
-  while jobs -r -p | grep -qx "$pid"; do
+  while grep -qx "$pid" < <(jobs -r -p); do
     elapsed=$((SECONDS - start))
     if [ "$elapsed" -ge "$timeout" ]; then
       kill -TERM "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
@@ -450,6 +449,7 @@ secondmate_sync() {
     fm_secondmate_nudge_write "$STATE" "$id" "$home" "$commit" "$instr" "$message" "$remote"
   }
 
+  # shellcheck disable=SC2329 # fm_ff_after_instruction_update calls it.
   secondmate_send_nudge() {
     local id=$1 home=$2 commit=$3 instr=$4 selector marker out
     selector="fm-$id"
@@ -469,6 +469,7 @@ secondmate_sync() {
     fi
   }
 
+  # shellcheck disable=SC2329 # bin/fm-ff-lib.sh calls it.
   fm_ff_after_instruction_update() {
     local id=$1 home=$2 _window=$3 instr=$4
     secondmate_send_nudge "$id" "$home" "$primary_head" "$instr"
@@ -677,7 +678,7 @@ secondmate_sync() {
       echo "SECONDMATE_SYNC: secondmate $id: skipped: remote inheritance failed on $remote_host: $(remote_inherit_failure_reason "$inherit_out")"
       inherit_ok=0
     fi
-    if printf '%s\n' "$inherit_out" | grep -Eq '^(pushed|removed):'; then nudge_needed=1; fi
+    if grep -Eq '^(pushed|removed):' <<<"$inherit_out"; then nudge_needed=1; fi
     [ "$remote_pending" -eq 0 ] || nudge_needed=1
     if [ "$converged" -eq 1 ] && [ "$nudge_needed" -eq 1 ]; then
       if out=$(FM_HOME="$FM_HOME" FM_ROOT_OVERRIDE="$FM_ROOT" FM_STATE_OVERRIDE="$STATE" \
@@ -902,7 +903,7 @@ LAVISH_AXI_MIN=0.1.80
 LAVISH_AXI_BOARD_MIN=0.1.77
 
 treehouse_supports_lease() {
-  treehouse get --help 2>&1 | grep -Eq '(^|[^[:alnum:]_-])--lease([^[:alnum:]_-]|$)'
+  grep -Eq '(^|[^[:alnum:]_-])--lease([^[:alnum:]_-]|$)' < <(treehouse get --help 2>&1)
 }
 
 # Shared semantic-version floor for the tool gates below. A version string that

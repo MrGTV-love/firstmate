@@ -120,10 +120,10 @@ check_harness() {  # <harness> <session> <extra-path> <extra-content> <expect-re
   tail=''
   for _ in $(seq 1 75); do
     tail=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$target" -S -40 2>/dev/null) || true
-    printf '%s' "$tail" | grep -qiE "$expect" && break
+    grep -qiE "$expect" < <(printf '%s' "$tail") && break
     sleep 0.2
   done
-  if ! printf '%s' "$tail" | grep -qiE "$expect"; then
+  if ! grep -qiE "$expect" < <(printf '%s' "$tail"); then
     "$REAL_TMUX" -L "$SOCKET" kill-session -t "$session" >/dev/null 2>&1 || true
     fail "$harness: the real launch never rendered its expected prompt ('$expect') within 15s - captured tail:
 $tail"
