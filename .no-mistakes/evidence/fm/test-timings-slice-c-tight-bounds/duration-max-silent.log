@@ -1,0 +1,1 @@
+ok - fm-duration run --max-silent-seconds handles silence, cleanup, pre-signal snapshots, and slow samplers without touching keep-going

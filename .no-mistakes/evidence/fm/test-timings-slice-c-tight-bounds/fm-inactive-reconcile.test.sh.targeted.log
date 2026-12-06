@@ -1,0 +1,3 @@
+all inactive reconciliation tests passed
+ok - busy child locks do not starve later ledger outcomes
+ok - watcher hook wakes for terminal loss and preserves idle secondmate exemption

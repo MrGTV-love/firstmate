@@ -1,0 +1,3 @@
+# fm-startup-network.test.sh: all assertions passed
+ok - fm-startup-network: fleet-lock takeover cannot overlap a mutating sweep
+ok - fm-startup-network: start returns immediately and never holds the caller's stdout open

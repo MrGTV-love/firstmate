@@ -1,0 +1,7 @@
+ok - a bound channel's captured answers close their captain-held tasks at answer time
+ok - a keyed answer releases a live work item and still closes a question
+ok - wait_for_test_file waits on the file or the exit, with one seconds ceiling
+ok - default and done keyed answers choose their mode after cleanup releases the lock
+ok - interrupted default and done releases close finished work while explicit mode checks stay strict
+ok - completed default and done releases replay and recover failed publication without rewriting history
+Terminated: 15

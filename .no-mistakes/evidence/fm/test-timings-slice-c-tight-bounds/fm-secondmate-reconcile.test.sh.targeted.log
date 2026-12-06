@@ -1,0 +1,3 @@
+ok - Bearings records locally, returns before a delayed remote queue, and supervision delivers later
+ok - busy reconcile lifecycle locks never block the digest or start cooldown
+ok - reconcile requests stop oversized streams at the capture bound

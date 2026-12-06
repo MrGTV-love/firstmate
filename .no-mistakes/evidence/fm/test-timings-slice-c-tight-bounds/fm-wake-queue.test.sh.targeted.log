@@ -1,0 +1,4 @@
+ok - an exactly idle live mate with unknown draft risk retains the parent alert without a drain steer or input
+drain timing: queue held=1230ms control=2222ms
+drain timing: presentation held=2965ms control=2218ms
+ok - presentation lock waits are bounded and retriable without weakening acknowledgement atomicity
