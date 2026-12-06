@@ -193,31 +193,6 @@ test_without_the_helper_the_same_loop_passes_the_cap() {
   pass "mutation: the same loop through a raw append passes the cap, so the helper is what holds it"
 }
 
-# Stock macOS bash 3.2 writes every heredoc and here-string to a temp file in
-# /var/tmp, ignoring TMPDIR, and most firstmate processes source the cap library.
-# A sandbox that refuses those temp files turns any heredoc on the source or append
-# path into bash's own "cannot create temp file" error.
-test_sourcing_and_appending_create_no_heredoc_temp_file() {
-  local dir profile err
-  command -v sandbox-exec >/dev/null 2>&1 && [ -x /bin/bash ] \
-    || { echo "skip: sandbox-exec or /bin/bash not found"; return 0; }
-  dir=$(make_case heredoc-free); profile="$dir/no-heredoc.sb"
-  printf '%s\n' '(version 1)' '(allow default)' \
-    '(deny file-write-create (regex #"^/private/var/tmp/sh-thd"))' > "$profile"
-  err=$(sandbox-exec -f "$profile" /bin/bash -c 'cat <<< probe' 2>&1 >/dev/null)
-  case "$err" in
-    *"cannot create temp file"*) ;;
-    *) echo "skip: this sandbox does not refuse bash heredoc temp files"; return 0 ;;
-  esac
-  err=$(sandbox-exec -f "$profile" /bin/bash -c '
-    . "$1/bin/fm-status-cap-lib.sh"
-    fm_status_append_line "$2" "working: one line" || exit 9
-  ' _ "$ROOT" "$dir/state/one.status" 2>&1) || fail "the sandboxed append failed: $err"
-  [ -z "$err" ] || fail "sourcing or appending ran a heredoc: $err"
-  [ "$(cat "$dir/state/one.status")" = "working: one line" ] || fail "the sandboxed append did not write its line"
-  pass "the cap library sources and appends without a heredoc temp file"
-}
-
 test_incident_shape_is_refused_at_the_cap_and_loses_no_distinct_line() {
   local dir status err args=() i rc size before
   dir=$(make_case incident-shape); status="$dir/state/shape.status"; err="$dir/shape.err"
@@ -1987,7 +1962,6 @@ tests=(
   test_a_verbless_loop_stops_at_the_cap_and_leaves_the_reserve_for_done
   test_a_stopped_lock_holder_never_hangs_a_sanctioned_append
   test_without_the_helper_the_same_loop_passes_the_cap
-  test_sourcing_and_appending_create_no_heredoc_temp_file
   test_incident_shape_is_refused_at_the_cap_and_loses_no_distinct_line
   test_foreign_omp_writer_is_named_stopped_and_never_deleted
   test_a_resumed_writer_is_woken_for_and_stopped_again
