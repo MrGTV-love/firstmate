@@ -685,7 +685,7 @@ for path in (repo / 'bin').glob('*.sh'):
 fakebin = fixture / 'tools'
 fakebin.mkdir()
 (fakebin / 'shellcheck').write_text('''#!/bin/bash
-if [ "${1:-}" = --version ]; then printf 'version: 0.11.0\\n'; exit 0; fi
+if [ "${1:-}" = --version ]; then printf 'version: 0.12.0\\n'; exit 0; fi
 printf 'analyzed\\n' >> "$FM_CACHE_ANALYSES"
 if [ "${FM_CACHE_HOLD:-0}" = 1 ]; then
   printf 'started\\n' > "$FM_CACHE_HANDSHAKE"
