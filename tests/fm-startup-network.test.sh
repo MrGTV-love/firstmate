@@ -260,7 +260,7 @@ CHILD
 # The worker leaves the caller's directory, so roots and PATH entries the caller
 # gave relative to that directory must still name the same places for it.
 test_relative_roots_reach_the_detached_worker_unchanged() {
-  local rec home root log w
+  local rec home root log w stub
   rec=$(new_world relative-roots)
   IFS='|' read -r home root log <<EOF
 $rec
@@ -269,6 +269,12 @@ EOF
   mkdir "$w/tools"
   printf '#!/usr/bin/env bash\necho RELATIVE_TOOL_RAN\n' > "$w/tools/fm-relative-tool"
   chmod +x "$w/tools/fm-relative-tool"
+  mkdir "$home/state/tools"
+  for stub in env:/usr/bin/env sh:/bin/sh; do
+    printf '#!/bin/bash\necho "%s" >> "%s"\nexec %s "$@"\n' "${stub%%:*}" "$w/state-tools-used" "${stub#*:}" \
+      > "$home/state/tools/${stub%%:*}"
+    chmod +x "$home/state/tools/${stub%%:*}"
+  done
   ( cd "$w" && PATH="tools:$root/bin:$PATH" FM_FAKE_HARNESS_PID=$$ FM_HOME=home FM_ROOT_OVERRIDE=root \
     FM_FAKE_BOOTSTRAP_TOOL=fm-relative-tool \
     FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_OUT='RELATIVE_RAN' \
@@ -277,6 +283,7 @@ EOF
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the worker never published into the home its relative roots name"
   assert_grep 'RELATIVE_RAN' "$home/state/.startup-network.report" "the worker's report did not reach the home its relative roots name"
   assert_grep 'RELATIVE_TOOL_RAN' "$home/state/.startup-network.report" "the worker lost the caller's relative PATH entry"
+  assert_absent "$w/state-tools-used" "the launch resolved a relative PATH entry against the state directory"
   pass "fm-startup-network: a worker started with relative roots publishes into the home they name"
 }
 

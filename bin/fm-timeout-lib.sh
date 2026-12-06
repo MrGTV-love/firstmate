@@ -728,7 +728,7 @@ fm_start_detached() {  # <state-dir> <command...>
     cd "$_fm_detach_dir" 2>/dev/null || cd / || exit
     set -m 2>/dev/null || true
     # shellcheck disable=SC2016 # The child shell expands its own PATH.
-    env ${_fm_detach_env[@]+"${_fm_detach_env[@]}"} sh -c '
+    /usr/bin/env ${_fm_detach_env[@]+"${_fm_detach_env[@]}"} /bin/sh -c '
       rest=${PATH-}: path=
       while [ -n "$rest" ]; do
         entry=${rest%%:*} rest=${rest#*:}
