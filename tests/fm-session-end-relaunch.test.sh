@@ -378,32 +378,19 @@ test_a_new_session_during_the_backlog_read_is_not_relaunched() {
   pass "a session replaced during the backlog read is left alone"
 }
 
-# <dir> <turn>. One scan with a 66s grace, at the wall-clock time that puts the
-# <turn>th task record (counting from zero, wrapping) at the front of the walk.
-scan_lane_at_turn() {
-  local dir=$1 turn=$2
-  (
-    date() {
-      if [ "$*" = +%s ]; then printf '%s\n' $((21 * 6000000 + turn * 21)); else command date "$@"; fi
-    }
-    FM_POLL=15 scan_lane "$dir" 66 || exit 1
-    printf '%s' "$FM_SESSION_END_WAKE" > "$dir/wake"
-  )
-}
-
 # A first lane whose read always times out spends one scan's budget, not every
-# scan's: the walk's start rotates, so a later lane is reached within as many
-# scans as there are lanes.
+# scan's: the next scan starts after the last lane served, however far apart the
+# scans run.
 test_a_lane_that_always_times_out_does_not_hold_the_front() {
-  local dir turn
-  dir=$(make_lane rotating-front)
+  local dir
+  dir=$(make_lane stuck-front)
   add_lane "$dir" lane2
   make_backlog_stub "$dir" '[ "$2" = lane ] && exec sleep 60; row'
-  for turn in 0 1; do
-    scan_lane_at_turn "$dir" "$turn" || fail "rotating scan $turn failed"
-    [ ! -s "$dir/control.log" ] || break
-  done
-  grep -q '^show lane$' "$dir/shows.log" || fail "the stuck lane never reached the front: $(cat "$dir/shows.log")"
+  printf 'gone\n' > "$dir/state/.session-end-cursor"
+  scan_lane "$dir" 66 || fail "first stuck-lane scan failed"
+  grep -q '^show lane$' "$dir/shows.log" || fail "a cursor naming no task did not start at the first lane"
+  [ ! -s "$dir/control.log" ] || fail "the first scan relaunched past its spent budget: $(cat "$dir/control.log")"
+  scan_lane "$dir" 66 || fail "second stuck-lane scan failed"
   grep -q '^lane2 relaunch ' "$dir/control.log" \
     || fail "a stuck first lane starved the next lane across scans: $(cat "$dir/shows.log")"
   pass "a lane whose read always times out does not hold the front across scans"
@@ -424,7 +411,7 @@ test_an_ineligible_lane_does_not_starve_a_later_one() {
         ;;
     esac
     make_backlog_stub "$dir" '[ "$2" = lane ] && exec sleep 60; row'
-    scan_lane_at_turn "$dir" 0 || fail "starve $name scan failed"
+    scan_lane "$dir" 66 || fail "starve $name scan failed"
     grep -q '^show lane$' "$dir/shows.log" \
       && fail "a lane ruled out by its $name still read the backlog: $(cat "$dir/shows.log")"
     grep -q '^lane2 relaunch ' "$dir/control.log" \
