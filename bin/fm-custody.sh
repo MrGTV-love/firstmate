@@ -21,7 +21,9 @@
 # rule (bin/fm-task-copy-lib.sh fm_task_copy_content_in_resolved): a tip is
 # landed when the base contains it or merging it into the base leaves the base's
 # tree unchanged, which covers squash and rebase merges. merge-tree writes into
-# a temporary object directory, so prove changes nothing in the repository.
+# a temporary object directory, so proving itself writes nothing; but the first
+# call of any subcommand against a repository runs the one-time migration below,
+# which writes custody refs, deletes anchor refs and sets a config key.
 # The base is origin's remote-tracking default branch when <checkout> has an
 # origin and its local default branch otherwise
 # (fm_task_copy_resolve_default, never fetched here), or the ref --base names.
