@@ -61,7 +61,13 @@ fm-task-delivery-dod.test.sh
 fm-task-delivery.test.sh
 fm-test-isolation-proof.test.sh
 fm-test-manifests.test.sh
+fm-test-run-bounds.test.sh
+fm-test-run-changed.test.sh
 fm-test-run-moved-treehouse.test.sh
+fm-test-run-parallel-lanes.test.sh
+fm-test-run-scheduler.test.sh
+fm-test-run-serial-shards.test.sh
+fm-test-run-splits.test.sh
 fm-test-run.test.sh
 fm-test-size-guard.test.sh
 fm-test-wait-until.test.sh

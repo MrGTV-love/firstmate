@@ -2394,6 +2394,12 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-lint-slots.test.sh
       printf '%s\n' __script__:fm-lint-report.test.sh
       printf '%s\n' __script__:fm-test-run.test.sh
+      printf '%s\n' __script__:fm-test-run-bounds.test.sh
+      printf '%s\n' __script__:fm-test-run-changed.test.sh
+      printf '%s\n' __script__:fm-test-run-parallel-lanes.test.sh
+      printf '%s\n' __script__:fm-test-run-scheduler.test.sh
+      printf '%s\n' __script__:fm-test-run-serial-shards.test.sh
+      printf '%s\n' __script__:fm-test-run-splits.test.sh
       printf '%s\n' __script__:fm-test-run-moved-treehouse.test.sh
       ;;
     bin/fm-timeout-lib.sh)
