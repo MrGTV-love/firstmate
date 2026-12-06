@@ -2724,13 +2724,14 @@ families_for_changed_path() {
   esac
 }
 
-# add_running_tests: a suite that runs or copies another suite from the real
-# tree ("$ROOT/tests/<name>.test.sh" on a code line) reads everything that suite
-# reads, so it joins the selection whenever the suite it runs does.
+# add_running_tests: a suite that runs another suite from the real tree
+# ("$ROOT/tests/<name>.test.sh" on a code line that is not a cp) reads
+# everything that suite reads, so it joins the selection whenever the suite it
+# runs does.
 add_running_tests() {
   local edges invoker invoked grown=1 existing selected
   # shellcheck disable=SC2016  # the awk program matches a literal $ROOT
-  edges=$(awk '/^[[:space:]]*#/ { next }
+  edges=$(awk '/^[[:space:]]*#/ || /(^|[[:space:];&|(])cp[[:space:]]/ { next }
     { s = $0
       while (match(s, /\$\{?ROOT\}?\/tests\/[A-Za-z0-9_.-]+\.test\.sh/)) {
         m = substr(s, RSTART, RLENGTH); sub(/.*\/tests\//, "", m)

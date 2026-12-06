@@ -1277,6 +1277,9 @@ test_changed_status_owners_select_all_consuming_tests() {
         fi
       } | LC_ALL=C sort -u
     )
+    # A suite that runs a selected suite from the real tree joins it.
+    expected=$({ printf '%s\n' "$expected"; for p in guard-audit-closure:guard-lint guard-audit-closure:guard-telemetry skill-turn-security:skill-turn skill-turn-security:skill-turn-adapters test-fixtures:gitignore-config; do
+      grep -Fxq "tests/fm-${p#*:}.test.sh" <<<"$expected" && printf 'tests/fm-%s.test.sh\n' "${p%%:*}"; done; } | LC_ALL=C sort -u)
     [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] \
       || fail "$owner change must select exactly its ten consuming families and owner-specific scripts: $listed"
     for script in \
