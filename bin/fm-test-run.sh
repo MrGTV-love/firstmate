@@ -247,15 +247,17 @@
 # each as that SCRIPT and never widened to its family, because a reference is
 # per-script evidence. A bin/ path with no curated family adds the curated
 # selection of the bin/ scripts naming its basename; any other path adds the
-# tests naming a bin/ script whose code names the path (file_readers). A skill or a doc the map names
-# (AGENTS.md, CONTRIBUTING.md, docs/supervision-protocols/) is selected by the
-# tests that read it (prose_readers), and selects nothing when no test does. A
+# tests naming a bin/ script whose code names the path (file_readers). A skill
+# or a doc the map names (AGENTS.md, CONTRIBUTING.md,
+# docs/supervision-protocols/) is selected by the tests that read it
+# (prose_readers), and selects nothing when no test does. A
 # changed path with no mapping and no reader makes the selection the complete
 # suite, with a log line naming the path, instead of refusing.
 # The vendored-skill arm for .agents/skills/hyper-jev/ selects no suite except
 # for SKILL.md, which follows the skill rule, and the starter's src/core/
-# client, which bin/fm-skill-pick.mjs imports. The verify-wake-queue model
-# files likewise select no suite; its SKILL.md follows the skill rule.
+# client, which bin/fm-skill-pick.mjs imports. The verify-task-lifecycle and
+# verify-wake-queue model files likewise select no suite; each SKILL.md follows
+# the skill rule.
 # tests/lib.sh, tests/fixtures.sh, tests/*-helpers.sh and tests/*-fixture.sh are
 # shared files that map to the suites naming them; a fixture under
 # tests/fixtures/<dir>/ is mapped by that directory instead. The flat omp ANSI
@@ -2555,8 +2557,8 @@ families_for_changed_path() {
       skill_dir=${path#.agents/skills/}
       prose_readers "$path" ".agents/skills/${skill_dir%%/*}/" || true
       ;;
-    .agents/skills/verify-wake-queue/*)
-      # The TLA+ model and its runner are checked by that skill's check.sh,
+    .agents/skills/verify-task-lifecycle/* | .agents/skills/verify-wake-queue/*)
+      # A TLA+ model and its runner are checked by that skill's check.sh,
       # which needs Java and TLC; no firstmate suite consumes them.
       ;;
     .agents/skills/hyper-jev/*)

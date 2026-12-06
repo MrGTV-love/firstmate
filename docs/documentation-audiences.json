@@ -149,6 +149,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": ".agents/skills/verify-task-lifecycle/SKILL.md",
+      "audience": "maintainer-verification"
+    },
+    {
       "path": ".agents/skills/verify-wake-queue/SKILL.md",
       "audience": "maintainer-verification"
     },
