@@ -1044,6 +1044,11 @@ test_changed_dependency_selection_and_unmapped_failure() {
   git -C "$repo" add .agents/skills/hyper-jev
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm vendored-skill-change
 
+  mkdir -p "$repo/.agents/skills/verify-task-lifecycle/variants" && : >"$repo/.agents/skills/verify-task-lifecycle/variants/dead-endpoint.cfg"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "task lifecycle model files were refused as unmapped changed sources"
+  [ -z "$listed" ] || fail "task lifecycle model files must select no suite: $listed"
+  git -C "$repo" add .agents/skills/verify-task-lifecycle && git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm task-lifecycle-model-change
+
   mkdir -p "$repo/bin/ten-levels/extensions" "$repo/tests/assets"
   : >"$repo/bin/ten-levels/extensions/report.ts"
   printf '#!/usr/bin/env bash\n' >"$repo/tests/fm-jev-guard.test.sh"
@@ -3491,12 +3496,12 @@ test_control_relaunch_groups_partition_one_inventory() {
 }
 
 # The watch-triage cases live in tests/fm-watch-triage-helpers.sh and are called
-# by tests/fm-watch-triage.test.sh and its four waits groups. Every case the
-# helper defines must be called by exactly one of those five scripts, and every
+# by tests/fm-watch-triage.test.sh and its waits and pause groups. Every case the
+# helper defines must be called by exactly one of those scripts, and every
 # call must name a defined case, so a case moved between them is fine and a case
 # called by none (or twice) is not.
 test_watch_triage_waits_groups_partition_one_inventory() {
-  assert_partition_exact watch-triage calls '' fm-watch-triage-helpers.sh fm-watch-triage fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-wedge fm-watch-triage-waits-pauses fm-watch-triage-waits-away
+  assert_partition_exact watch-triage calls '' fm-watch-triage-helpers.sh fm-watch-triage fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-wedge fm-watch-triage-waits-pauses fm-watch-triage-waits-away fm-watch-pause-ceiling fm-watch-paused-supersession
   pass "the watch-triage scripts call each helper-defined case exactly once"
 }
 

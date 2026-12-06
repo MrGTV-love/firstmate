@@ -2274,23 +2274,24 @@ test_a_removal_with_no_measured_size_says_so() {
   pass "a removal whose size was not measured shows - and unmeasured, and the closing total counts it"
 }
 
-test_locked_copy_with_an_unpushed_equivalence_is_still_held() {
-  make_locked_copy_case locked-unpushed dead
+test_a_locked_copy_whose_commit_only_a_remote_branch_holds_is_held() {
+  make_locked_copy_case locked-remote-only dead
   install_driver "$SLOT" "$W"
-  # An empty commit's content is trivially already in the default branch, so the
-  # unlocked landed-content fallback alone would call this copy reapable.
-  git -C "$(copy_path locked)" commit -q --allow-empty -m 'local only'
+  printf 'pushed, never merged\n' > "$(copy_path locked)/feat.txt"
+  git -C "$(copy_path locked)" add feat.txt
+  git -C "$(copy_path locked)" commit -qm 'unmerged follow-up'
+  git -C "$(copy_path locked)" push -q origin fm/locked
   FM_TEARDOWN_VERNANT_PYTHON="$DRIVER_PY" run_sweep --apply
   [ "$RC" = 0 ] || fail "apply failed ($RC): $OUT"
   assert_class locked HELD-UNPUSHED
-  assert_contains "$OUT" "a locked copy is released only when every local commit is on a remote" \
+  assert_contains "$OUT" "its content is not proved in the default branch" \
     "the report did not say why the locked copy is held"
-  [ -e "$(copy_path locked)" ] || fail "a locked copy with an unpushed commit was removed"
-  assert_absent "$W/closeout.log" "the driver ran on a locked copy with an unpushed commit"
+  [ -e "$(copy_path locked)" ] || fail "a locked copy with an unmerged commit was removed"
+  assert_absent "$W/closeout.log" "the driver ran on a locked copy with an unmerged commit"
   [ ! -e "$HOMED/data/copy-sweep.log" ] || fail "a held locked copy was logged as removed"
   kill "$LIVE_PID" 2>/dev/null || true
   wait "$LIVE_PID" 2>/dev/null || true
-  pass "a locked copy with an unpushed but content-equivalent commit is held, and the driver never runs"
+  pass "a locked copy whose newest commit only a remote branch holds is held, and the driver never runs"
 }
 
 test_live_foreign_or_unreleasable_locks_are_kept() {
@@ -2427,7 +2428,9 @@ test_copy_with_one_untracked_file_and_unpushed_tip_are_kept() {
   add_copy one
   printf 'u\n' > "$(copy_path one)/just-one-untracked-file"
   add_copy two
-  git -C "$(copy_path two)" commit -q --allow-empty -m unpushed
+  printf 'tip\n' > "$(copy_path two)/tip.txt"
+  git -C "$(copy_path two)" add tip.txt
+  git -C "$(copy_path two)" commit -qm unpushed
   bundle="$W/bundles/two.bundle"
   mkdir -p "${bundle%/*}" "$HOMED/data/two"
   git -C "$(copy_path two)" bundle create "$bundle" --all 2>/dev/null || fail 'cannot bundle the unpushed tip'
@@ -2795,7 +2798,7 @@ make_lane() {  # <id>
   git -C "$proj" fetch -q origin
 }
 
-# lane_copy <id> <name>: a clean copy of the lane's project, pushed to its origin.
+# lane_copy <id> <name>: a clean copy of the lane's project, pushed to its origin and landed.
 lane_copy() {
   local proj="$W/lane-$1/projects/p" copy="$W/lane-$1/projects/p/.claude/worktrees/$2"
   git -C "$proj" worktree add -q -b "fm/$2" "$copy"
@@ -2803,6 +2806,7 @@ lane_copy() {
   git -C "$copy" add "$2.txt"
   git -C "$copy" commit -qm "$2"
   git -C "$copy" push -q origin "fm/$2"
+  land_content "$copy"
 }
 
 lane_class() {  # <id> <name> -> class in $OUT
@@ -3380,7 +3384,7 @@ test_a_zero_padded_plan_timeout_is_read_as_decimal
 test_a_sweep_stopped_during_a_plan_stops_the_hung_driver
 test_two_sweeps_of_one_path_keep_both_preserved_directories
 test_a_removal_with_no_measured_size_says_so
-test_locked_copy_with_an_unpushed_equivalence_is_still_held
+test_a_locked_copy_whose_commit_only_a_remote_branch_holds_is_held
 test_live_foreign_or_unreleasable_locks_are_kept
 test_a_refused_ps_holds_a_locked_copy_the_confined_table_cannot_see
 test_copy_with_one_untracked_file_and_unpushed_tip_are_kept
