@@ -459,7 +459,7 @@ make_lane_artifacts() {
 }
 
 test_refresh_test_hints_lane_evidence() {
-  local tmp repo hints prior lanes both broken partial out lanes_out lanes_hints rc body before
+  local tmp repo hints prior lanes both broken partial direct out lanes_out lanes_hints rc body before
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-lanes.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
@@ -520,6 +520,20 @@ test_refresh_test_hints_lane_evidence() {
   if printf '%s\n' "$lanes_out" | grep -Fq 'partial evidence'; then
     fail "a run with every shard must not be reported as partial: $lanes_out"
   fi
+
+  direct="$tmp/direct"
+  make_lane_artifacts "$direct"
+  printf '%s\n' "$prior" >"$hints"
+  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$direct" 2>&1) \
+    || fail "refresh from a directly downloaded run failed: $out"
+  if printf '%s\n' "$out" | grep -Fq 'partial evidence'; then
+    fail "a directly downloaded run with every shard must not be reported as partial: $out"
+  fi
+  rm -rf "$direct/fm-test-timing-portable-serial-2"
+  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$direct" 2>&1) \
+    || fail "refresh from a directly downloaded partial run failed: $out"
+  assert_contains "$out" "partial evidence run=. lane=portable-serial shards=1/2 missing=2" \
+    "a directly downloaded run missing a shard must be reported once as one run"
 
   pass "bin/fm-refresh-test-hints.sh refreshes from lane artifacts alone, matches the aggregate run, refuses malformed timing artifacts, and reports missing shards"
 }

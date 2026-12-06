@@ -212,7 +212,11 @@ for path in sorted(input_dir.rglob("fm-test-timing-*.json")):
         continue
     files_seen += 1
     rel = path.relative_to(input_dir).parts
-    run = rel[0] if len(rel) > 1 else "."
+    artifact_at = next((i for i, part in enumerate(rel[:-1]) if part.startswith("fm-test-timing-")), None)
+    if artifact_at is None:
+        run = rel[0] if len(rel) > 1 else "."
+    else:
+        run = rel[0] if artifact_at > 0 else "."
     doc_sel = doc.get("selection") or ""
     shard = LANE_SELECTION.fullmatch(doc_sel.split(";")[0]) if isinstance(doc_sel, str) else None
     if shard is not None and shard.group(3) is not None:
