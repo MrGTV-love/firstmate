@@ -2877,6 +2877,8 @@ class CliParser(argparse.ArgumentParser):
 
 
 def main():
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda received, _frame: sys.exit(128 + received))
     parser = CliParser(description="Reconcile assigned work against live reality")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--heartbeat", action="store_true", help="publish state/open-loops.json")

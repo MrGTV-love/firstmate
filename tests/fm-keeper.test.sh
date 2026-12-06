@@ -14,6 +14,8 @@ set -u
 command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found (plist and ledger fixtures)"; exit 0; }
 TMP_ROOT=$(fm_test_tmproot fm-keeper)
 INSTALL="$ROOT/bin/fm-keeper-install.sh"
+unset FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE FM_DATA_OVERRIDE FM_PROJECTS_OVERRIDE NM_HOME \
+  FM_KEEPER_STEP_SECS FM_SUPERVISION_MODEL FM_KEEPER_INTERVAL_SECS
 
 home_sum() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 
@@ -150,6 +152,7 @@ def entries(lines):
 svc, tim = entries(units[service]), entries(units[timer])
 assert svc["Type"] == ["oneshot"], svc
 assert svc.get("KillMode") == ["process"], "systemd would kill every process the tick started"
+assert svc.get("WorkingDirectory") == [home.replace("%", "%%")], svc.get("WorkingDirectory")
 def unescape(word):
     return word.replace("%%", "%")
 assert [unescape(w) for w in shlex.split(svc["ExecStart"][0])] == ["/bin/bash", root + "/bin/fm-keeper.sh"], svc["ExecStart"]
@@ -163,6 +166,22 @@ PY
   out=$(installer "$dir" "$home" install --print --backend cron 2>&1)
   expect_code 1 "$?" "an unknown backend must be refused"
   pass "the installer renders the keeper as a launchd job and as a systemd user timer"
+}
+
+test_job_identity_and_environment() {
+  local dir home out plain spelled
+  dir="$TMP_ROOT/identity"
+  home="$dir/home"
+  mkdir -p "$home/state"
+  plain=$(installer "$dir" "$home" install --print --backend launchd | sed -n 's/.*<string>\(com\.firstmate\.keeper\.[0-9]*\)<\/string>.*/\1/p')
+  spelled=$(installer "$dir" "$home/./" install --print --backend launchd | sed -n 's/.*<string>\(com\.firstmate\.keeper\.[0-9]*\)<\/string>.*/\1/p')
+  [ -n "$plain" ] || fail "no launchd label rendered"
+  assert_equals "$plain" "$spelled" "one home has one job whatever its spelling"
+  out=$(NM_HOME=rel/nm FM_KEEPER_STEP_SECS=77 FM_SUPERVISION_MODEL=persistent installer "$dir" "$home" install --print --backend systemd)
+  case "$out" in
+    *'"FM_KEEPER_STEP_SECS=77"'*'"FM_SUPERVISION_MODEL=persistent"'*'"NM_HOME=rel/nm"'*) pass "the job keeps the watcher's settings" ;;
+    *) fail "the job dropped NM_HOME, FM_KEEPER_STEP_SECS, or FM_SUPERVISION_MODEL: $out" ;;
+  esac
 }
 
 test_launchd_install_status_uninstall() {
@@ -572,6 +591,7 @@ test_missing_home_is_idle() {
 
 fm_test_run_cases \
   test_installer_renders_both_backends \
+  test_job_identity_and_environment \
   test_launchd_install_status_uninstall \
   test_launchd_reinstall_waits_out_bootout_and_refuses_a_stuck_job \
   test_systemd_install_status_uninstall \

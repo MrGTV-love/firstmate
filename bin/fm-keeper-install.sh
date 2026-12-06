@@ -25,8 +25,12 @@
 # so landing continues.
 # --print renders and changes nothing; for systemd it prints each unit after
 # a "# <path>" line.
+# FM_HOME is normalized (a trailing slash or "/." names the same home), so one
+# home has one job, and legacy agents are matched by their configured home.
 # The job bakes FM_HOME, FM_KEEPER_INTERVAL_SECS, the caller's PATH, the
-# caller's TMUX_TMPDIR when set, and each of FM_STATE_OVERRIDE,
+# caller's TMUX_TMPDIR, NM_HOME (a relative one resolves against each task
+# worktree, as the collector does), FM_KEEPER_STEP_SECS, and FM_SUPERVISION_MODEL
+# when set, and each of FM_STATE_OVERRIDE,
 # FM_CONFIG_OVERRIDE, FM_DATA_OVERRIDE, and FM_PROJECTS_OVERRIDE that names a
 # directory other than its default under FM_HOME (a relative one resolves like
 # FM_HOME): the scheduler starts jobs with a minimal environment, and the tmux
@@ -55,10 +59,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CODE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 FM_HOME="${FM_HOME:-$CODE_ROOT}"
 case "$FM_HOME" in /*) ;; *) FM_HOME="$PWD/$FM_HOME" ;; esac
+normal_path() { python3 -I -c 'import os, sys; print(os.path.normpath(sys.argv[1]))' "$1"; }
+FM_HOME=$(normal_path "$FM_HOME")
 STATE="$FM_HOME/state"
 CONFIG="$FM_HOME/config"
 JOB_ENV=()
 [ -z "${TMUX_TMPDIR:-}" ] || JOB_ENV+=("TMUX_TMPDIR=$TMUX_TMPDIR")
+for name in FM_KEEPER_STEP_SECS FM_SUPERVISION_MODEL; do
+  [ -z "${!name:-}" ] || JOB_ENV+=("$name=${!name}")
+done
+if [ -n "${NM_HOME:-}" ]; then
+  JOB_ENV+=("NM_HOME=$NM_HOME")
+fi
 for dir in STATE CONFIG DATA PROJECTS; do
   name="FM_${dir}_OVERRIDE"
   value=${!name:-}
@@ -87,7 +99,7 @@ if [ "${FM_TEST_SEAM:-}" = 1 ]; then
   SYSTEMCTL=${FM_KEEPER_SYSTEMCTL:-}
 fi
 
-usage() { sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,55p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
 SUM=$(printf '%s' "$FM_HOME" | cksum | cut -d' ' -f1)
@@ -170,7 +182,7 @@ unit_word() {  # <value>
 render_service() {  # <interval>
   local keeper item
   keeper=$(unit_word "$KEEPER")
-  printf '[Unit]\nDescription=Firstmate keeper for %s\n\n[Service]\nType=oneshot\nKillMode=process\n' "${FM_HOME//%/%%}"
+  printf '[Unit]\nDescription=Firstmate keeper for %s\n\n[Service]\nType=oneshot\nKillMode=process\nWorkingDirectory=%s\n' "${FM_HOME//%/%%}" "${FM_HOME//%/%%}"
   printf 'Environment=%s\n' "$(unit_word "FM_HOME=$FM_HOME")" "$(unit_word "FM_KEEPER_INTERVAL_SECS=$1")" \
     "$(unit_word "PATH=${PATH:-/usr/bin:/bin}")"
   for item in ${JOB_ENV[@]+"${JOB_ENV[@]}"}; do
@@ -218,23 +230,35 @@ installed_interval() {
 legacy_present() {  # <kind>
   local label="com.firstmate.$1.$SUM"
   [ "$BACKEND" = launchd ] || return 1
-  [ -f "$AGENT_DIR/$label.plist" ] || loaded "$label"
+  [ -f "$AGENT_DIR/$label.plist" ] || [ -n "$(legacy_labels "$1")" ] || loaded "$label"
+}
+
+legacy_labels() {  # <kind>; labels of this home's legacy agents, whatever spelling named the home
+  local file home
+  for file in "$AGENT_DIR"/com.firstmate."$1".*.plist; do
+    [ -f "$file" ] || continue
+    home=$(python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["EnvironmentVariables"]["FM_HOME"])' "$file" 2>/dev/null) || continue
+    [ "$(normal_path "$home")" = "$FM_HOME" ] || continue
+    basename "$file" .plist
+  done
 }
 
 retire_legacy_agents() {
   local kind label tmp
   for kind in watchdog landing-loop; do
     legacy_present "$kind" || continue
-    label="com.firstmate.$kind.$SUM"
     if [ "$kind" = landing-loop ] && [ ! -e "$CONFIG/landing-loop" ]; then
       tmp="$CONFIG/landing-loop.tmp.$$"
       { mkdir -p "$CONFIG" && printf 'on\n' > "$tmp" && mv -f "$tmp" "$CONFIG/landing-loop"; } \
-        || { rm -f "$tmp"; die "cannot write $CONFIG/landing-loop; $label is left in place"; }
+        || { rm -f "$tmp"; die "cannot write $CONFIG/landing-loop; the legacy $kind agent is left in place"; }
       printf 'config/landing-loop on: the keeper runs the landing step the legacy agent ran\n'
     fi
-    launchd_bootout "$label" || die "launchctl still has $label loaded"
-    rm -f "$AGENT_DIR/$label.plist" || die "cannot remove $AGENT_DIR/$label.plist"
-    printf 'removed legacy %s\n' "$label"
+    for label in $(legacy_labels "$kind") "com.firstmate.$kind.$SUM"; do
+      [ -f "$AGENT_DIR/$label.plist" ] || loaded "$label" || continue
+      launchd_bootout "$label" || die "launchctl still has $label loaded"
+      rm -f "$AGENT_DIR/$label.plist" || die "cannot remove $AGENT_DIR/$label.plist"
+      printf 'removed legacy %s\n' "$label"
+    done
   done
 }
 
