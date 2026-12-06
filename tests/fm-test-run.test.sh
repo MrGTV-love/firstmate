@@ -2924,7 +2924,7 @@ test_changed_omp_composer_captures_select_their_consumers() {
 # Workers are handed scripts in order, so the slowest script must start first or
 # it runs alone at the tail and throws away most of the concurrency.
 test_concurrent_runs_are_ordered_longest_first() {
-  local tmp listed first
+  local tmp first
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-order.XXXXXX")
   "$RUNNER" --jobs 2 --family watcher-wake-lock --list >"$tmp/serial" 2>&1 || true
   # The scheduler reorders the real run, so assert on the begin-marker order of
@@ -3378,7 +3378,7 @@ puts JSON.generate(
 }
 
 test_aggregate_json() {
-  local tmp a b
+  local tmp
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-aggjson.XXXXXX")
   cat >"$tmp/a.json" <<'JSON'
 {
