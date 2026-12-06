@@ -367,21 +367,72 @@ test_silent_backlog_read_stays_inside_the_watcher_grace() {
   pass "a silent backlog read is cut once per scan and relaunches nothing"
 }
 
-test_a_session_that_returns_during_the_backlog_read_is_not_relaunched() {
-  local dir name body
-  for name in endpoint generation; do
-    dir=$(make_lane "returned-$name")
+test_a_new_session_during_the_backlog_read_is_not_relaunched() {
+  local dir
+  dir=$(make_lane new-generation-during-read)
+  make_backlog_stub "$dir" '"$root/bin/fm-busy-event.sh" arm "$dir/state" lane --state idle --source claude-hook --event launch-brief >/dev/null; row'
+  scan_lane "$dir" || fail "new-generation scan failed"
+  [ -s "$dir/shows.log" ] || fail "the new-generation case never read the backlog"
+  [ ! -s "$dir/control.log" ] \
+    || fail "a session replaced during the read was relaunched: $(cat "$dir/control.log")"
+  pass "a session replaced during the backlog read is left alone"
+}
+
+# A lane the marker or the endpoint already rules out costs no backlog read, so
+# it cannot spend the scan's budget ahead of a later eligible lane.
+test_an_ineligible_lane_does_not_starve_a_later_one() {
+  local dir name
+  for name in marker endpoint; do
+    dir=$(make_lane "starve-$name")
+    add_lane "$dir" lane2
     case "$name" in
-      endpoint) body='sed "s/:-zsh}/:-}; cmd=claude/" "$dir/fakebin/tmux" > "$dir/tmux.new"; cat "$dir/tmux.new" > "$dir/fakebin/tmux"; row' ;;
-      generation) body='"$root/bin/fm-busy-event.sh" arm "$dir/state" lane --state idle --source claude-hook --event launch-brief >/dev/null; row' ;;
+      marker) printf 'gen=%s\n' "$(cat "$dir/state/lane.busy-gen")" > "$dir/state/lane.control-exit" ;;
+      endpoint)
+        sed 's/^window=.*/window=firstmate:fm-absent/' "$dir/state/lane.meta" > "$dir/state/lane.meta.new" \
+          && mv "$dir/state/lane.meta.new" "$dir/state/lane.meta"
+        ;;
     esac
-    make_backlog_stub "$dir" "$body"
-    scan_lane "$dir" || fail "returned $name scan failed"
-    [ -s "$dir/shows.log" ] || fail "the returned $name case never read the backlog"
-    [ ! -s "$dir/control.log" ] \
-      || fail "a session whose $name changed during the read was relaunched: $(cat "$dir/control.log")"
+    make_backlog_stub "$dir" '[ "$2" = lane ] && exec sleep 60; row'
+    scan_lane "$dir" 66 || fail "starve $name scan failed"
+    grep -q '^show lane$' "$dir/shows.log" \
+      && fail "a lane ruled out by its $name still read the backlog: $(cat "$dir/shows.log")"
+    grep -q '^lane2 relaunch ' "$dir/control.log" \
+      || fail "an ineligible $name lane starved the next lane: $(cat "$dir/control.log")"
   done
-  pass "a session that returns during the backlog read is left alone"
+  pass "a lane ruled out before the backlog read does not starve a later lane"
+}
+
+# The worker's own done or declared wait stands even where an earlier open
+# question or a reject verdict makes the phase read as one that relaunches.
+test_done_or_waiting_declaration_vetoes_every_phase() {
+  local dir name head=0123456789abcdef0123456789abcdef01234567
+  for name in asked-paused asked-held asked-done rejected-done rejected-quota-paused; do
+    dir=$(make_lane "veto-$name")
+    case "$name" in
+      asked-paused) printf 'needs-decision [key=q]: pick one\npaused: waiting on deploy\n' ;;
+      asked-held) printf 'needs-decision [key=q]: pick one\ncaptain-held: rollout call\n' ;;
+      asked-done) printf 'needs-decision [key=q]: pick one\ndone: report written\n' ;;
+      rejected-done) printf 'done: ready for grading\n' ;;
+      rejected-quota-paused) printf 'paused: waiting on deploy\n' ;;
+    esac > "$dir/state/lane.status"
+    case "$name" in
+      rejected-*)
+        printf 'pr_head=%s\n' "$head" >> "$dir/state/lane.meta"
+        printf '{"task":"lane","round":1,"head":"%s","overall":"reject","blocked_owner":null}\n' "$head" \
+          > "$dir/state/lane.verdict.json"
+        ;;
+    esac
+    if [ "$name" = rejected-quota-paused ]; then
+      sed 's/^harness=claude$/harness=omp/' "$dir/state/lane.meta" > "$dir/state/lane.meta.new" \
+        && mv "$dir/state/lane.meta.new" "$dir/state/lane.meta"
+      "$ROOT/bin/fm-busy-event.sh" arm "$dir/state" lane --state idle --source omp-ext --event quota-exhausted >/dev/null
+      FM_FAKE_TMUX_CURRENT_COMMAND=omp scan_lane "$dir" || fail "$name scan failed"
+    else
+      scan_lane "$dir" || fail "$name scan failed"
+    fi
+    [ ! -s "$dir/control.log" ] || fail "$name was relaunched: $(cat "$dir/control.log")"
+  done
+  pass "a done or declared wait is never relaunched, whatever the phase reads"
 }
 
 test_backlog_hold_is_skipped() {
@@ -869,7 +920,9 @@ test_stale_exit_in_scrollback_still_relaunches
 test_one_relaunch_per_scan
 test_unreadable_hold_answer_is_skipped
 test_silent_backlog_read_stays_inside_the_watcher_grace
-test_a_session_that_returns_during_the_backlog_read_is_not_relaunched
+test_a_new_session_during_the_backlog_read_is_not_relaunched
+test_an_ineligible_lane_does_not_starve_a_later_one
+test_done_or_waiting_declaration_vetoes_every_phase
 test_backlog_hold_is_skipped
 test_closed_or_failed_lane_is_not_relaunched
 test_landing_lane_is_relaunched_only_after_quota_exhaustion

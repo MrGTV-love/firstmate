@@ -14,6 +14,9 @@
 #   - state/<id>.meta and the recorded worktree still exist, and
 #     state/<id>.backlog-close is absent
 #   - the current busy record is event=session-end
+#   - the latest status event is not done, and no declared pause or
+#     captain-held wait stands, whatever phase an open question or a verdict
+#     makes the task read
 #   - bin/fm-crew-state.sh --phase reads waiting-firstmate for a gone endpoint
 #     (reason endpoint-gone or endpoint-gone-asking) or for a question
 #     (asking), running with no declared wait, or fixing, or on the quota lane
@@ -54,7 +57,8 @@
 # a slow start ends through fm-control's own rollback rather than the bound.
 # The phase and captain-hold reads of one scan share one budget of the same
 # length; once it is spent the remaining lanes wait for the next scan. The
-# session generation and the endpoint are checked after those reads.
+# marker, endpoint and declaration rejections run before those reads, and the
+# session generation is checked again after them.
 # A grace too short to leave that margin runs no relaunch.
 #
 # fm_session_end_relaunch_scan <state-dir> [<watcher-grace-secs>] sets FM_SESSION_END_WAKE to the first check
@@ -78,6 +82,10 @@ fi
 if ! declare -F fm_busy_record_read >/dev/null 2>&1; then
   # shellcheck source=bin/fm-busy-lib.sh
   . "$_FM_SESSION_END_DIR/fm-busy-lib.sh"
+fi
+if ! declare -F last_status_line >/dev/null 2>&1; then
+  # shellcheck source=bin/fm-classify-lib.sh
+  . "$_FM_SESSION_END_DIR/fm-classify-lib.sh"
 fi
 if ! declare -F fm_run_timed >/dev/null 2>&1; then
   # shellcheck source=bin/fm-timeout-lib.sh
@@ -331,7 +339,7 @@ fm_session_end_read() {  # <command...>
 # ledger or wake row could not be written.
 fm_session_end_relaunch_consider() {  # <state-dir> <id>
   local state=$1 id=$2 meta kind wt backend window agent harness policy_error config
-  local identity gen seq hold_rc marker marker_gen
+  local identity gen seq last hold_rc marker marker_gen
   local journal phase lock recent day handled
   local handled_gen handled_seq handled_outcome
   local bin out rc=0 reason key which quota_event busy_record
@@ -394,6 +402,25 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
      && [ "$handled_outcome" = "capped-$which" ]; then
     return 0
   fi
+  [ ! -e "$state/$id.backlog-close" ] && [ ! -L "$state/$id.backlog-close" ] || return 0
+  marker="$state/$id.control-exit"
+  if [ -f "$marker" ] && [ ! -L "$marker" ]; then
+    marker_gen=$(sed -n 's/^gen=//p' "$marker" | head -1)
+    [ "$marker_gen" != "$gen" ] || return 0
+  fi
+  backend=$(fm_meta_get "$meta" backend 2>/dev/null || true)
+  [ -n "$backend" ] || backend=tmux
+  window=$(fm_meta_get "$meta" window 2>/dev/null || true)
+  [ -n "$window" ] || return 0
+  agent=$(fm_backend_agent_state "$backend" "$window" 2>/dev/null || printf 'unreadable')
+  if [ "$quota_event" = 1 ]; then
+    [ "$agent" = alive ] || return 0
+  else
+    [ "$agent" = dead ] || return 0
+  fi
+  last=$(last_status_line "$state/$id.status" 2>/dev/null || true)
+  [ "$(status_line_verb "$last" 2>/dev/null || true)" != "done" ] || return 0
+  [ -z "$(status_declared_wait_line "$state/$id.status" 2>/dev/null || true)" ] || return 0
   # The task's phase (bin/fm-crew-state.sh owns the table) decides whether a
   # worker is still owed its session: one whose endpoint is gone mid-work or
   # after asking firstmate, or (the quota lane) one still at work, including
@@ -418,22 +445,6 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
     [ "$hold_rc" -eq 1 ] || return 0
   fi
   [ "$(fm_session_end_identity "$state" "$id")" = "$identity" ] || return 0
-  [ ! -e "$state/$id.backlog-close" ] && [ ! -L "$state/$id.backlog-close" ] || return 0
-  marker="$state/$id.control-exit"
-  if [ -f "$marker" ] && [ ! -L "$marker" ]; then
-    marker_gen=$(sed -n 's/^gen=//p' "$marker" | head -1)
-    [ "$marker_gen" != "$gen" ] || return 0
-  fi
-  backend=$(fm_meta_get "$meta" backend 2>/dev/null || true)
-  [ -n "$backend" ] || backend=tmux
-  window=$(fm_meta_get "$meta" window 2>/dev/null || true)
-  [ -n "$window" ] || return 0
-  agent=$(fm_backend_agent_state "$backend" "$window" 2>/dev/null || printf 'unreadable')
-  if [ "$quota_event" = 1 ]; then
-    [ "$agent" = alive ] || return 0
-  else
-    [ "$agent" = dead ] || return 0
-  fi
   lock="$state/.control-$id.lock"
   if [ -e "$lock" ] || [ -L "$lock" ]; then
     if ! fm_lock_try_acquire "$lock"; then

@@ -131,6 +131,22 @@ SH
   pass "fm-lint.sh fails a seeded copy of the old regex through the ratchet"
 }
 
+# A developer's own git preferences must not change what the scans read.
+test_user_git_config_does_not_change_the_verdict() {
+  local repo out rc=0
+  repo=$(new_repo user-config)
+  git -C "$repo" config submodule.recurse true
+  git -C "$repo" config grep.column true
+  git -C "$repo" config color.grep always
+  printf '%s\n' "# $OLD_REGEX" >> "$repo/bin/fm-plain.sh"
+  out=$(run_lint "$repo" --base main) || fail "user git config made a clean tree fail: $out"
+  printf '%s\n' "$OLD_REGEX" >> "$repo/bin/fm-plain.sh"
+  out=$(run_lint "$repo" --base main) || rc=$?
+  [ "$rc" -eq 1 ] || fail "a seeded copy must still fail under user git config (got $rc): $out"
+  pass "user git config does not change the ratchet verdict"
+}
+
+test_user_git_config_does_not_change_the_verdict
 test_unchanged_tree_passes
 test_seeded_copy_in_an_existing_script_fails
 test_fm_lint_runs_the_ratchet

@@ -60,10 +60,11 @@ fi
 # One "<path><TAB><line>" record per site, at <rev> or in the working tree.
 fm_lint_status_verb_sites() {  # [<rev>]
   local rev=${1:-} out rc=0
+  local -a stable=(--no-recurse-submodules --no-column --no-color)
   if [ -n "$rev" ]; then
-    out=$(git -C "$ROOT" grep -I -n -E -e "$PATTERN" "$rev" -- 'bin/*.sh' 'bin/*.py') || rc=$?
+    out=$(git -C "$ROOT" grep "${stable[@]}" -I -n -E -e "$PATTERN" "$rev" -- 'bin/*.sh' 'bin/*.py') || rc=$?
   else
-    out=$(git -C "$ROOT" grep --untracked -I -n -E -e "$PATTERN" -- 'bin/*.sh' 'bin/*.py') || rc=$?
+    out=$(git -C "$ROOT" grep "${stable[@]}" --untracked -I -n -E -e "$PATTERN" -- 'bin/*.sh' 'bin/*.py') || rc=$?
   fi
   [ "$rc" -le 1 ] || return 2
   printf '%s\n' "$out" | awk -v rev="$rev" -v owners="$OWNERS" '

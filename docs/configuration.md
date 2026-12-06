@@ -546,6 +546,7 @@ When the automatic transition gate applies, dispatch and completion each move th
 The ordinary successful path therefore keeps the backlog and live task set in sync ([`bin/fm-backlog-transition-lib.sh`](../bin/fm-backlog-transition-lib.sh)).
 Under that gate, dispatch accepts only an unheld, unblocked Queued or In flight item in this home; a missing, Done, held, or dependency-blocked item is refused before any endpoint or local copy is created.
 A fresh dispatch is also refused when the task already has a record (`state/<id>.meta`), whatever its endpoint's state, because a fresh spawn would replace assigned work: `bin/fm-crew-state.sh <id> --phase` must read `queued` or `unassigned`, and the refusal names the phase it read.
+That existing-record refusal also holds where the gate below does not apply, in manual-backend homes and markdown homes without a backlog file; only secondmates are exempt.
 Recover such a task with `bin/fm-spawn.sh <id> --relaunch` (or `bin/fm-control.sh <id> relaunch`), or tear it down first; the away-posture supervision branch is refused the same way.
 
 [`bin/fm-tasks-axi.sh`](../bin/fm-tasks-axi.sh) refuses `add --start` and its `create --start` alias.

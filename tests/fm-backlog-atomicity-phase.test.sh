@@ -105,7 +105,33 @@ test_dispatch_admits_an_in_flight_row_with_no_task_record() {
   pass "dispatch admits an In-flight row whose task record is gone"
 }
 
+# The record refusal does not depend on the automatic backlog transitions: a
+# manual-backend home and a home with no backlog file keep their records too.
+test_ungated_homes_refuse_a_fresh_spawn_over_an_existing_task_record() {
+  local case_dir id home name out rc meta
+  for name in manual no-file; do
+    id="atomic-ungated-$name-b17"
+    case_dir=$(make_home "ungated-$name" "$id")
+    home=$(home_of "$case_dir")
+    case "$name" in
+      manual) printf 'manual\n' > "$home/config/backlog-backend" ;;
+      no-file) rm "$home/data/backlog.md" ;;
+    esac
+    meta="$home/state/$id.meta"
+    write_task_meta "$case_dir" "$id" ship no-mistakes "spawn_gen=earlier-gen"
+    rc=0
+    out=$(run_ship_spawn "$case_dir" "$id") || rc=$?
+    [ "$rc" -ne 0 ] || fail "spawn replaced a task record in a $name home"$'\n'"$out"
+    assert_contains "$out" "already has a task record" "the $name refusal did not name the existing record"
+    assert_contains "$out" "bin/fm-spawn.sh $id --relaunch" "the $name refusal did not name the --relaunch remedy"
+    assert_grep "spawn_gen=earlier-gen" "$meta" "the refused $name spawn replaced the existing incarnation"
+  done
+  pass "manual and backlog-less homes refuse a fresh spawn over an existing task record"
+}
+
 test_dispatch_refuses_a_fresh_spawn_over_an_existing_task_record
+
+test_ungated_homes_refuse_a_fresh_spawn_over_an_existing_task_record
 
 test_dispatch_admits_an_in_flight_row_with_no_task_record
 

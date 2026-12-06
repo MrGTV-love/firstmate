@@ -1023,7 +1023,9 @@
 # record yet (bin/fm-crew-state.sh --phase reads queued or unassigned); a task
 # that already has state/<id>.meta is refused as existing assigned work, and
 # its recovery is --relaunch, never a fresh spawn. The away-posture branch is
-# admitted by the same check. A transition that fails after publication
+# admitted by the same check. The existing-record refusal holds for every
+# ship or scout in every home, including a manual-backend home and one with no
+# backlog file, where no transition runs. A transition that fails after publication
 # removes the record it just wrote rather than leaving a worker the backlog
 # does not own. A relaunch re-reads the row instead of
 # re-running the transition, so an eligible In-flight item is left untouched.
@@ -5890,6 +5892,11 @@ else
   if [ "$BACKLOG_GATE_STATUS" -eq 2 ]; then
     echo "error: task $ID cannot be dispatched because its backlog data directory is inaccessible: $DATA ($FM_BACKLOG_TRANSITION_ERROR)" >&2
     exit 1
+  fi
+  if [ "$RELAUNCH" != 1 ] && [ "$KIND" != secondmate ] && [ -f "$STATE/$ID.meta" ]; then
+    FM_BACKLOG_TASK_PHASE=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+      FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-crew-state.sh" "$ID" --phase 2>&1)
+    spawn_stop_undispatchable -
   fi
   fm_backlog_transition_skip_event "$ID"
 fi
