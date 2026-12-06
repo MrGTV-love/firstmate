@@ -29,8 +29,8 @@
 # The invoking home's state owns memory-readings.jsonl; the root local home's
 # state owns .memory-alarmed, .memory-calibration.json, and the one host
 # .memory-baseline.json, which only the baseline command writes.
-# FM_MEMORY_FIXTURE_DIR supplies sysctl, vm_stat and processes.json native facts
-# for isolated tests; every fixture reading is explicitly marked in the log.
+# FM_MEMORY_FIXTURE_DIR supplies sysctl, vm_stat, processes.json and probe's top
+# native facts for isolated tests; every fixture reading is explicitly marked in the log.
 # Off macOS, run takes no memory reading and hands COMMAND straight to
 # pipeline-start --only-fresh; its legacy diagnostic remains available.
 # When available from the task record, run exports NM_AUTHOR_MODELS as a JSON

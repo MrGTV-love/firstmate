@@ -872,7 +872,7 @@ A removal that is refused keeps the record and the copy and raises the one wake;
 
 Before teardown runs, each copy nested in the task's copy must pass the fallback's commit, stash and status proofs (below).
 A teardown that succeeds returns the slot with its nested copies still in it, or closes the task and holds the slot.
-So a nested copy with an unpushed commit, a stash or a changed file keeps the whole slot with one wake, and teardown does not run.
+So a nested copy with a commit that is not landed, a stash or a changed file keeps the whole slot with one wake, and teardown does not run.
 Teardown also ends a job working at the copy root.
 So a job in the task's terminal pane (tmux or herdr) whose working directory is inside the copy keeps it with one wake before teardown runs, too; a shell, the worker's agent, what the agent started, and the processes it runs under do not count here.
 
@@ -895,9 +895,10 @@ The copy and every nested copy inside it, each checked one by one, must pass all
 - The copy holds no stash entry of its own work: for a linked worktree of the project, a stash made on another branch of the project is another task's, because a linked worktree shares the project's stash list, while a stash made on the copy's branch, or any stash of a detached copy, keeps the copy.
 - A nested copy that is an independent clone, with its own git directory, shares nothing with the project, so every stash it holds keeps it.
 - The search for nested copies enters dependency and environment trees too (`.venv`, `venv`, `node_modules`, `__pycache__`), because a clone there holds work like any other.
-- No commit reachable from the copy's HEAD, which is its own checked-out branch, is missing from every remote after a fetch, except that the task's own copy may also rely on the merged pull request's head; for a linked worktree, other branches of the project are other work and are not read.
-- For a nested copy that is an independent clone, every local branch that is not on a remote also keeps it, because removing the clone destroys that branch.
-- The task's own copy holds nothing the merged pull request leaves out: its HEAD is in the merged pull request's head (fetched before the locks), or the default branch already carries its content, which is what a squash merge leaves; a commit that is only pushed, such as a follow-up commit after the merge, is not landed and keeps the copy.
+- Every commit the copy reads is landed: origin's default branch, after a fetch, already carries its content, which is what a squash merge leaves, or, for the task's own copy only, it is in the merged pull request's head (fetched before the locks).
+  A commit that is only pushed, such as a follow-up commit after the merge or the branch of a pull request closed unmerged, is not landed and keeps the copy, because a branch can also be deleted on the forge after its pull request was closed unmerged.
+- The copy reads its HEAD, which is its own checked-out branch; for a linked worktree, other branches of the project are other work and are not read.
+- A nested copy that is an independent clone also reads every local branch, because removing the clone destroys that branch, and a nested repository that holds commits but has no origin keeps the copy.
 - Every ignored file is scratch, a symlink, or on the preserve list.
 - No process has its working directory or an open file inside it, apart from a macOS search indexer, which only reads, and the one idle shell of the task's own terminal pane, which is ended before the destroy (below).
 
@@ -910,7 +911,7 @@ Firstmate's own tooling writes these during ordinary runs.
 The match is by exact path, never by name.
 In a `data/`, `state/`, or `state/extensions/` that the project ignores as a whole, a scratch name such as `node_modules` is not scratch there, and any other file is unique work, so the copy stays.
 Under a tracked `data/` or `state/`, any other ignored entry outside such a directory is judged like one anywhere else.
-A nested repository with no commit no longer fails the comparison with its remotes, and the directory that holds it is still judged by the rules for ignored files.
+A nested repository with no commit has no commit to prove landed, and the directory that holds it is still judged by the rules for ignored files.
 A clone under `.claude/worktrees` is not data of the outer copy, because the search for nested copies proves it on its own.
 The one exact file `.claude/commit-intent.json` is also scratch when it is a valid Vernant `CommitIntent` that is spent.
 Valid means a regular file holding a JSON object with `artifacttype` `CommitIntent`, a non-blank string `schemaversion`, `branch` and `head_sha`, `owned_paths` and `validators` that are each a non-empty list of non-blank strings, every `owned_paths` item repo-relative (not absolute, with no `..` part, not empty or `.`), and an `expires_at_iso` that Vernant's own reader accepts on its required Python (3.12 or later): a non-blank string that Python's `datetime.fromisoformat` parses once `Z` becomes `+00:00`, and that carries a timezone; a string with no timezone or no valid date is not valid.
@@ -955,7 +956,7 @@ A proof read that fails never counts as finding nothing.
 That covers the ignored-file listing, the stash listing, the listing of a `.claude`, `.tac`, `data`, or `state` directory, and the search for nested copies: the copy stays, except that a failed stash listing is retried later.
 A process table (`ps`) or open-file listing (`lsof`) that fails also counts as a failed read when it printed rows or process ids first, because the process it did not list may be the one that is alive: the copy stays and the prune retries.
 
-Anything else stays: an unpushed commit, a changed or untracked file, unique ignored files, a live process, a copy that is not a pool slot of the task's project, a pool slot that another task has claimed, a teardown refusal that is not a known landing refusal, a task whose PR is not a `https://github.com/<owner>/<repo>/pull/<n>` URL, work that is pushed but not merged, which the fallback proves itself before it stops anything (ending the pane's idle shell returns the slot to the pool, reset to the default branch, so `treehouse destroy` would no longer see it as unmerged), or a destroy that fails, including the removal of a copy that teardown returned.
+Anything else stays: a commit that is not landed, a changed or untracked file, unique ignored files, a live process, a copy that is not a pool slot of the task's project, a pool slot that another task has claimed, a teardown refusal that is not a known landing refusal, a task whose PR is not a `https://github.com/<owner>/<repo>/pull/<n>` URL, work that is pushed but not merged, which the fallback proves itself before it stops anything (ending the pane's idle shell returns the slot to the pool, reset to the default branch, so `treehouse destroy` would no longer see it as unmerged), or a destroy that fails, including the removal of a copy that teardown returned.
 It is never forced or discarded.
 Exactly one wake names the copy and the reason, and the record is retried silently every six hours in case the cause clears.
 The wake is recorded as sent only after the wake queue took it, so a failed append is raised again by the next attempt.
@@ -1337,6 +1338,7 @@ Ship and scout completion requires delivery evidence or the captain's own words,
 A ship or scout task with a live record completes only through [`bin/fm-teardown.sh`](../bin/fm-teardown.sh), whose header owns landing proofs, missing-copy admission, report requirements, and captain-authorized forced discard.
 A pull request that finishes a queued item names it with a `Closes-backlog-item: <item-id>` line in the closes block of its body, and [`bin/fm-pr-merge.sh`](../bin/fm-pr-merge.sh) closes each named item through that same direct completion, with the merged pull request as proof, once it has proved and recorded the merge in that same call.
 A queued (`--auto`), forge-unconfirmed or externally seen merge runs no close, and the items its body names stay open; backlog item `fm-pr-close-items-queued-and-polled-merges` owns that gap.
+A taskless landing ([`bin/fm-pr-merge.sh`](../bin/fm-pr-merge.sh)'s header) runs no close either.
 A merge train names each landed pull request with a `Train-member: <pull request URL>` line in its closes block and closes its members' items too, with the train as the proof: the `Closes-backlog-item:` lines in each member's own closes block, and any task whose `state/<task>.meta` records `pr=` equal to the full member URL, through the same completion as every other named item (so a ship or scout task with a live record is refused and reported, as below).
 [`bin/fm-pr-closes-lib.sh`](../bin/fm-pr-closes-lib.sh)'s header is the one owner of the closes block, and only its lines close anything; it reads each body once, and every close and report comes from that one result.
 The block is honored only on positive proof; any doubt refuses the whole body:
@@ -1865,7 +1867,8 @@ A `flock` that fails for any reason other than a held lock runs the suite withou
 
 ## Gate defaults (.no-mistakes.yaml)
 
-The tracked `.no-mistakes.yaml` sets `test.evidence.store_in_repo: true` and pins `commands.lint` to `bin/fm-lint.sh`, the same owner CI invokes.
+The tracked `.no-mistakes.yaml` sets `test.evidence.store_in_repo: true` and pins `commands.lint` to `bin/fm-lint.sh && bin/fm-pr-guards.sh`, the same owners CI invokes.
+`bin/fm-pr-guards.sh` runs the test-size and guard checks of CI's `Test coverage guard` job, so a violation fails the lint step, where lint auto-fix can repair it before push.
 Storing evidence in the repo publishes each run's test artifacts to the orphan `no-mistakes/evidence` branch and links them from the PR body, instead of keeping them on local disk under the no-mistakes home.
 
 That branch shares no history with code branches, so evidence never enters a pushed feature branch or the default branch; the worktree's `.no-mistakes/` stays local and CI rejects tracked entries under that path.
@@ -2836,7 +2839,12 @@ An alarm starts when a non-fleet process exceeds the largest non-fleet resident 
 The boundary is an observed envelope, not proof that every resident process is healthy, so investigate any already-oversized process before accepting it as normal.
 A matching baseline is never silently replaced as usage grows; an invalid baseline, one whose readings show no spread, or one recorded for a different host name or RAM size, is unusable for alarms and is replaced by the next `baseline`.
 The recorded `rss_unreadable_pids` are missing measurements, not zero-RSS processes; a sandboxed reading may therefore miss a system daemon that an unrestricted host observer can read.
-The records contain process identity, run identity and resident size, not process arguments, environment contents or working directories.
+Each process also records its physical footprint, which counts the compressed pages resident size omits, so a process holding tens of GiB can show one or two GiB of resident size.
+Admission reads footprints only where libproc allows, which excludes other users' processes such as root daemons; the root probe fills those from setuid `top`, which takes seconds, and records the ten largest as `top_footprints` and, as `unreadable_footprints`, the pid, start time and footprint of up to 200 processes it filled that way at 256 MiB or more.
+If `top` or the process identity recheck after it fails, the probe still succeeds and records `footprint_error`.
+A pressure deferral, including a fresh spawn's refusal message, names the three largest footprints, taking a process unreadable to the admission from the latest root probe reading (its `unreadable_footprints`, or `top_footprints` for an older reading) only when its process id and exact kernel start time both match and showing that reading's time.
+Footprints are diagnostic: they never change admission, the alarm or any calibration.
+The records contain process identity, run identity, resident size and physical footprint, not process arguments, environment contents or working directories.
 
 Generated worker instructions name the memory-checked new-run entrypoint; on exit 75 the worker keeps its branch, declares a `paused:` host-memory wait with the refused reading, and waits for firstmate to re-admit it.
 Reattachment and gate responses remain direct so pressure cannot strand running validation.
@@ -4028,7 +4036,7 @@ A confined worker's profile has no grant to create that folder, so its next comm
 It writes the key right after its clone-root check, before the registry, local-only, origin and fetch steps, so every clone root gets it whatever its delivery mode, remote or state; the whole-fleet form writes every clone root's key in one quick local pass before the first fetch, so a slow fetch or a bootstrap timeout cannot leave a later clone without it.
 It touches only that key, rewrites nothing when the key is already `false`, and leaves `maintenance.auto` alone, so automatic object garbage collection still runs.
 The worker launch carries the same key as one numbered `GIT_CONFIG` entry, or as a `GIT_CONFIG_PARAMETERS` row on a dsh launch, which can use no numbered entry (see the task Git hooks under [commit attribution](#commit-attribution)), because a carrier covers only processes that inherit it.
-`bin/fm-branch-ref-dirs-lib.sh` restores `refs/heads/<folder>` and `logs/refs/heads/<folder>` after each firstmate delete that can remove a last loose ref, the gone-upstream prune in `fm-fleet-sync.sh`, the task-branch deletes at `fm-teardown.sh`'s pool return and Orca route, and the train-build rollback in `fm-landing-loop.py`, by one non-recursive `mkdir` per component of the registered prefix up to its last slash (`fm/` gives `fm`, `team/fm-` gives `team`, `fm-` gives none) and of the deleted branch up to its last slash (a `fm/<id>` branch in a project that registers `fix/` gives `fm` too), that never follows a link, including a link at `refs`, `logs` or `logs/refs`.
+`bin/fm-branch-ref-dirs-lib.sh` restores `refs/heads/<folder>` and `logs/refs/heads/<folder>` after each firstmate delete that can remove a last loose ref, the task-branch deletes at `fm-teardown.sh`'s pool return and Orca route, and the train-build rollback in `fm-landing-loop.py`, by one non-recursive `mkdir` per component of the registered prefix up to its last slash (`fm/` gives `fm`, `team/fm-` gives `team`, `fm-` gives none) and of the deleted branch up to its last slash (a `fm/<id>` branch in a project that registers `fix/` gives `fm` too), that never follows a link, including a link at `refs`, `logs` or `logs/refs`.
 Not covered: an explicit `git pack-refs`, `git maintenance run --task=pack-refs`, a `git branch -D` typed by hand, any verb of the no-mistakes daemon, and a clone that `fm-fleet-sync.sh` has not yet visited.
 
 **Stale Git lock recovery**
@@ -5549,7 +5557,6 @@ FM_WORKTREE_WRITE_MAXDEPTH=6       # depth that same probe walks below the recor
 FM_WORKTREE_WRITE_TIMEOUT=10       # no-output/no-process-tree-CPU seconds after which one walk is stopped, so a worktree on a hung mount cannot stall the watcher poll that started it; a stopped walk answers unknown, which defers that window and re-surfaces it as an unreadable worktree instead of escalating a wedge; a walk that is merely slow keeps working and finishes; a value that is not a positive integer falls back to the default
 FM_WATCH_TRIAGE_LOG_MAX_BYTES=262144   # size cap for the watcher's absorbed-wake debug log
 FM_FLEET_SYNC_BOOTSTRAP_TIMEOUT=     # optional seconds allowed for bootstrap's best-effort clone refresh; unset/blank defaults to max(20, 5 + 3 * origin-backed-project-count)
-FM_FLEET_PRUNE=1        # set to 0 to skip pruning local branches whose upstream is gone
 FM_PROJECT_LOCK_SERVICE_SECS=     # optional idle-progress allowance override, not holder age; bin/fm-project-lock-lib.sh owns default sizing and the 30-minute telemetry-uncertainty extreme
 FM_PROJECT_LOCK_POLL_SECS=        # optional project-lock sampling cadence override (positive seconds, decimals allowed); bin/fm-project-lock-lib.sh owns the default and holder progress messages
 FM_STALE_WORKTREE_LOCK_AGE_SECS=30       # min mtime age before fm-teardown.sh treats a leftover worktree git index.lock as provably stale

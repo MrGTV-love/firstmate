@@ -107,7 +107,7 @@ watchdog_verdict() {  # <dir> <session-pid> [env...]; prints "<exit status> <wat
     FM_WATCHDOG_STEP_SECS=20 FM_WEDGE_ALARM_EXEC=true FM_WEDGE_ALARM_CHANNEL='command:true' \
     FM_SUPERVISION_MODEL=persistent "$@" "$ROOT/bin/fm-watchdog-check.sh" 2>&1) || status=$?
   rm -f "$dir/home/state/.lock" "$dir/home/state/.watchdog-episode"
-  line=$(printf '%s\n' "$out" | grep -m 1 '^watchdog: ') || line="watchdog: no verdict line: $out"
+  line=$(grep -m 1 '^watchdog: ' <<<"$out") || line="watchdog: no verdict line: $out"
   printf '%s %s\n' "$status" "${line%% - *}"
 }
 

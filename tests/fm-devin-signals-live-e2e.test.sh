@@ -13,7 +13,7 @@ fm_live_gate opt-in FM_DEVIN_SIGNALS_LIVE devin tmux jq
 DEVIN_BIN=$(command -v devin)
 REAL_TMUX=$(command -v tmux)
 VERSION=$(devin --version)
-if ! devin auth status 2>/dev/null | grep -q '^Logged in'; then
+if ! grep -q '^Logged in' < <(devin auth status 2>/dev/null); then
   printf 'skip: live: %s is signed out; run devin auth login\n' "$VERSION"
   exit 0
 fi
@@ -122,7 +122,7 @@ pass "$VERSION: real fm-send doorbell read and acknowledged"
 grep -q 'cancel=not-running' "$LAB/idle-interrupt.log" \
   || fail "idle interrupt did not report not-running: $(cat "$LAB/idle-interrupt.log")"
 sleep 1.5
-! screen_text | grep -q 'Revert to step' || fail 'idle interrupt opened the revert picker'
+! grep -q 'Revert to step' < <(screen_text) || fail 'idle interrupt opened the revert picker'
 # The hazard is real on this version: a raw fast pair opens the picker. Exit
 # must refuse to type into it and interrupt must close it with no revert.
 picker=0
@@ -130,18 +130,18 @@ for _ in 1 2 3; do
   tmux send-keys -t "$TARGET" Escape
   tmux send-keys -t "$TARGET" Escape
   sleep 1
-  if screen_text | grep -q 'Revert to step'; then picker=1; break; fi
+  if grep -q 'Revert to step' < <(screen_text); then picker=1; break; fi
   sleep 1
 done
 [ "$picker" = 1 ] || fail 'a raw fast Escape pair no longer opens the revert picker; re-verify the interrupt arm gate'
 if "$ROOT/bin/fm-control.sh" "$ID" exit > "$LAB/picker-exit.log" 2>&1; then
   fail "exit proceeded with the revert picker open: $(cat "$LAB/picker-exit.log")"
 fi
-screen_text | grep -q 'Revert to step' || fail 'the refused exit closed or typed into the picker'
+grep -q 'Revert to step' < <(screen_text) || fail 'the refused exit closed or typed into the picker'
 "$ROOT/bin/fm-control.sh" "$ID" interrupt > "$LAB/picker-interrupt.log" 2>&1 \
   || fail "interrupt could not close the revert picker: $(cat "$LAB/picker-interrupt.log")"
 sleep 1
-! screen_text | grep -q 'Revert to step' || fail 'interrupt left the revert picker open'
+! grep -q 'Revert to step' < <(screen_text) || fail 'interrupt left the revert picker open'
 [ "$(tr -d '[:space:]' < "$WT/steer.txt")" = 1147 ] && [ "$(tr -d '[:space:]' < "$WT/answer.txt")" = 80235 ] \
   || fail 'the revert picker changed the worker files'
 pass "$VERSION: idle interrupt sends one press; an open revert picker blocks exit and is closed without reverting"
@@ -157,10 +157,10 @@ done
 grep -q 'cancel=unconfirmed' "$LAB/interrupt.log" || fail "busy interrupt was not armed: $(cat "$LAB/interrupt.log")"
 [ "$(fm_busy_classify tmux "$TARGET" devin "$ID" "$H/state")" = 'unknown fm-interrupt' ] || fail 'interrupt did not conservatively invalidate state'
 for _ in $(seq 1 60); do
-  capture | grep -q 'Canceled. What should Devin do?' && break
+  grep -q 'Canceled. What should Devin do?' < <(capture) && break
   sleep 0.5
 done
-capture | grep -q 'Canceled. What should Devin do?' || fail 'double Escape did not cancel'
+grep -q 'Canceled. What should Devin do?' < <(capture) || fail 'double Escape did not cancel'
 pass "$VERSION: double Escape cancels, preserves agent, and invalidates busy state"
 "$ROOT/bin/fm-control.sh" "$ID" exit > "$LAB/exit.log" 2>&1 || fail "exit failed: $(cat "$LAB/exit.log")"
 [ "$(fm_backend_agent_state tmux "$TARGET")" = dead ] || fail 'quit did not return to shell'

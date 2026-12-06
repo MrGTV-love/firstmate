@@ -363,7 +363,7 @@ receiver_wake_batch_id() { # <item-key>...
   else
     digest=$(printf '%s\n' "$@" | LC_ALL=C sort | sha256sum 2>/dev/null | awk '{print $1}')
   fi
-  printf '%s' "$digest" | grep -Eq '^[a-f0-9]{64}$' || return 1
+  grep -Eq '^[a-f0-9]{64}$' <<<"$digest" || return 1
   printf '%s' "${digest:0:16}"
 }
 
@@ -372,9 +372,9 @@ receiver_wake_state_write() { # <secondmate-id> <state>
   case "$id" in '' | *[!A-Za-z0-9._-]*) return 1 ;; esac
   case "$value" in
   pending | confirmed) ;;
-  prepared:*) printf '%s' "$value" | grep -Eq '^prepared:[a-f0-9]{16}:[a-f0-9]{16}$' || return 1 ;;
-  pending:*) printf '%s' "$value" | grep -Eq '^pending:[a-f0-9]{16}$' || return 1 ;;
-  confirmed:*) printf '%s' "$value" | grep -Eq '^confirmed:[a-f0-9]{16}$' || return 1 ;;
+  prepared:*) grep -Eq '^prepared:[a-f0-9]{16}:[a-f0-9]{16}$' <<<"$value" || return 1 ;;
+  pending:*) grep -Eq '^pending:[a-f0-9]{16}$' <<<"$value" || return 1 ;;
+  confirmed:*) grep -Eq '^confirmed:[a-f0-9]{16}$' <<<"$value" || return 1 ;;
   *) return 1 ;;
   esac
   tmp=$(
@@ -414,7 +414,7 @@ receiver_wake_mark() { # <secondmate-id> <prepared|pending> [batch-id]
   corr=$(fm_pending_reply_create "$FM_HOME" "$STATE" "$id" "$RECEIVER_WAKE_MESSAGE") || return 1
   wake_state="$wake_phase:$corr"
   if [ "$wake_phase" = prepared ]; then
-    printf '%s' "$batch" | grep -Eq '^[a-f0-9]{16}$' || return 1
+    grep -Eq '^[a-f0-9]{16}$' <<<"$batch" || return 1
     wake_state="$wake_state:$batch"
   fi
   if ! receiver_wake_state_write "$id" "$wake_state"; then
@@ -481,7 +481,7 @@ receiver_wake_pending_valid() { # <secondmate-id>
   [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
   value=$(cat "$marker" 2>/dev/null || true)
   case "$value" in pending:*) corr=${value#pending:} ;; *) return 1 ;; esac
-  printf '%s' "$corr" | grep -Eq '^[a-f0-9]{16}$' || return 1
+  grep -Eq '^[a-f0-9]{16}$' <<<"$corr" || return 1
   rec=$(fm_pending_reply_path "$STATE" "$corr")
   [ -f "$rec" ] && [ ! -L "$rec" ] &&
     [ "$(fm_pending_reply_get "$rec" task_id)" = "$id" ] || return 1
@@ -495,7 +495,7 @@ receiver_wake_pending_delivered_valid() { # <secondmate-id>
   [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
   value=$(cat "$marker" 2>/dev/null || true)
   case "$value" in pending:*) corr=${value#pending:} ;; *) return 1 ;; esac
-  printf '%s' "$corr" | grep -Eq '^[a-f0-9]{16}$' || return 1
+  grep -Eq '^[a-f0-9]{16}$' <<<"$corr" || return 1
   rec=$(fm_pending_reply_path "$STATE" "$corr")
   [ -f "$rec" ] && [ ! -L "$rec" ] &&
     [ "$(fm_pending_reply_get "$rec" task_id)" = "$id" ] &&
@@ -508,7 +508,7 @@ receiver_wake_confirmed_valid() { # <secondmate-id>
   value=$(cat "$marker" 2>/dev/null || true)
   [ "$value" != confirmed ] || return 0
   case "$value" in confirmed:*) corr=${value#confirmed:} ;; *) return 1 ;; esac
-  printf '%s' "$corr" | grep -Eq '^[a-f0-9]{16}$' || return 1
+  grep -Eq '^[a-f0-9]{16}$' <<<"$corr" || return 1
   rec=$(fm_pending_reply_path "$STATE" "$corr")
   [ -f "$rec" ] && [ ! -L "$rec" ] &&
     [ "$(fm_pending_reply_get "$rec" task_id)" = "$id" ] &&

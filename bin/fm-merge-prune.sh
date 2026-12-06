@@ -71,10 +71,9 @@
 # that it and every nested copy has no changed or untracked file (the untracked
 # directory of a nested copy is not counted in the status of the copy that holds
 # it: each nested copy is proved on its own), holds no stash
-# entry of its own work, has no commit reachable from its HEAD (its own
-# checked-out branch) missing from every remote (or from the merged PR's head),
-# for the task's own copy leaves out nothing the merged PR omits (its HEAD is in
-# the PR's head, or the default branch carries its content),
+# entry of its own work, has every commit it reads landed (origin's default
+# branch carries its content, or, for the task's own copy, it is in the merged
+# PR's head; a commit that is only pushed is not landed),
 # holds only scratch or preserved ignored files (the disposable entries of
 # teardown's own list, scripts/hooks/_conformance_manifest.json included, plus
 # the exact tooling paths under data/ and state/ that bin/fm-merge-prune-lib.sh
@@ -88,7 +87,7 @@
 # linked worktree of the project the commit and stash proofs read only that
 # copy's work (never the project's other branches or other tasks' stashes); a
 # nested copy that is an independent clone, with its own git directory, is proved
-# in full: every local branch not on a remote and every stash keeps it. The
+# in full: every local branch that is not landed and every stash keeps it. The
 # finished worker session is stopped first
 # (bin/fm-control.sh exit). That verb keeps the task's terminal pane open, and
 # the pane's idle shell, the one the pane entered the copy with, stays inside
@@ -850,7 +849,7 @@ attempt() {
     return 0
   fi
   if [ "$TD_RC" -eq "$FM_PROJECT_LOCK_BUSY_EXIT" ]; then
-    reason=$(printf '%s\n' "$TD_OUT" | grep -m 1 -E '^(UNKNOWN|unknown):' || true)
+    reason=$(grep -m 1 -E '^(UNKNOWN|unknown):' <<<"$TD_OUT" || true)
     [ -n "$reason" ] || reason="another operation holds or is queued for the task's project lock"
     backoff "$reason"
     return 0
@@ -929,7 +928,7 @@ cmd_arm() {  # <task-id> [--run]
 }
 
 cmd_run() {  # <task-id> [--now]
-  local id=${1:-} force=0 pr
+  local id=${1:-} force=0 pr real
   [ "${2:-}" != --now ] || force=1
   valid_id "$id" || die "invalid task id"
   [ -d "$STATE" ] || die "state directory not found: $STATE"
@@ -949,6 +948,9 @@ cmd_run() {  # <task-id> [--now]
     # Teardown finished and returned the slot; only the removal of its copy is left.
     [ "$force" = 1 ] || [ "$NOW" -ge "$R_NEXT" ] || exit 0
     if [ -e "$R_COPY" ]; then
+      # This process has fetched nothing yet, and the removal below proves under
+      # the project lock, where it may not: fetch what it needs first.
+      real=$(fm_mp_real "$R_COPY") && fm_mp_find_nested "$real" && prove_nested_git fetch || true
       remove_returned "$R_COPY" "$R_PROJECT" "teardown completed"
     else
       finish_reaped "teardown completed; the returned copy is gone"

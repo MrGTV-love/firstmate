@@ -111,24 +111,23 @@ jobs:
           done <<<"$changed_files"
 
           # Escalate to the sharded full matrix when a changed path has no
-          # changed-test mapping (the selector refuses it), when the selection
-          # is broad (>60 portable changed scripts), or when its whole
-          # tests-pr-changed run (every concurrent phase plus the serial tail)
-          # models past 35 minutes, which keeps 25 minutes of headroom under
-          # the 60-minute cap. Any other selector error fails the plan.
+          # changed-test mapping (the selector then selects the complete
+          # suite and names the path), when the selection is broad (>60
+          # portable changed scripts), or when its whole tests-pr-changed run
+          # (every concurrent phase plus the serial tail) models past 35
+          # minutes, which keeps 25 minutes of headroom under the 60-minute
+          # cap. A selector error fails the plan.
           selector_err=$(mktemp)
           selector_status=0
           portable_list=$(bin/fm-test-run.sh --changed --base HEAD^1 --exclude-family real-herdr-gated --list 2>"$selector_err") \
             || selector_status=$?
           cat "$selector_err" >&2
-          unmapped=$(sed -n 's/^fm-test-run: no changed-test mapping for source path: //p' "$selector_err")
+          [ "$selector_status" -eq 0 ] || exit "$selector_status"
+          unmapped=$(sed -n '/^fm-test-run: no changed-test mapping for source path: /{s///p;q;}' "$selector_err")
           rm -f "$selector_err"
-          if [ "$selector_status" -ne 0 ]; then
-            [ -n "$unmapped" ] || exit "$selector_status"
-            if [ "$run_full" = false ]; then
-              run_full=true
-              reason="unmapped-path:$unmapped"
-            fi
+          if [ "$run_full" = false ] && [ -n "$unmapped" ]; then
+            run_full=true
+            reason="unmapped-path:$unmapped"
           fi
           if [ -n "$portable_list" ]; then
             changed_count=$(printf '%s\n' "$portable_list" | wc -l | tr -d ' ')
@@ -338,27 +337,18 @@ jobs:
           fetch-depth: 2
       - name: Prove complete regression partition
         run: bin/fm-test-run.sh --check-coverage
-      - name: Enforce 1,000-line test file cap and ratchet
-        run: bin/fm-test-size-guard.sh
-      # The guard audit's Stage 0 machine: a registered hook path that does not
-      # exist, a registry path that does not resolve, or a retired guard named
-      # again in live code fails here instead of silently claiming coverage.
-      - name: Prove guard wiring and retirement references
-        run: bin/fm-guard-refcheck.sh
-      - name: Enforce the guard registry contract and its ratchet
-        run: bin/fm-cpu-pass.sh run --label ci-guard-lint-enforce -- bin/fm-guard-lint.sh --mode enforce --counts
-      # New work cannot add debt: a refusal site on a changed line must map to a
-      # guard, and the burn-down allowlist may not grow against the PR base.
-      - name: Enforce the guard ratchet against the pull request base
-        id: touched-guard-lint
-        if: github.event_name == 'pull_request'
+      # The test-file cap and ratchet, guard wiring and retirement references, the
+      # guard registry contract, and the touched-guard ratchet against the base;
+      # the no-mistakes lint step runs the same entrypoint, so these fail locally.
+      - name: Enforce the test-size and guard checks
+        id: pr-guards
         env:
           FM_HOME: ${{ runner.temp }}
           FM_GUARD_EVENT_LOG: ${{ runner.temp }}/fm-guard-lint-touched.jsonl
           FM_GUARD_LINT_EVENT_ACTOR: gate
-        run: bin/fm-cpu-pass.sh run --label ci-guard-lint-new-or-touched -- bin/fm-guard-lint.sh --mode new-or-touched --base HEAD^1
+        run: bin/fm-pr-guards.sh --base HEAD^1
       - name: Retain the touched-registry guard decision
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.touched-guard-lint.outcome != 'skipped' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.pr-guards.outcome != 'skipped' }}
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
