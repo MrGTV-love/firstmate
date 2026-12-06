@@ -62,6 +62,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-cpu-pass.py`         | The engine behind `fm-cpu-pass.sh`                                                   |
 | [`fm-proc-budget.sh`](../bin/fm-proc-budget.sh) | Bound a command tree's process growth (`--own-procs` counts only the tree's own processes) and, with `--memory-kib`, its memory; its header owns the budget contract |
 | [`fm-copy-sweep.sh`](../bin/fm-copy-sweep.sh) | Find, size and remove provably stale nested task copies, and wake once when their bytes pass a budget or a nested copy sits inside a live task's copy ([configuration](configuration.md#nested-task-copy-sweep-configcopy-budget)); its header owns the classes and proofs |
+| [`fm-custody.sh`](../bin/fm-custody.sh) | Hold a task's unlanded commits at `refs/fm/custody/<task>/<sha>`, release them once landed or dropped, and prove whether a copy's commits are landed, held, or neither; its header owns the record and the predicate |
 | `fm-load-report.sh`      | Record host load and judge it with pipeline agent durations ([recipe](cpu-pass-pool.md#judging-the-pool)) |
 | `fm-load-report.py`      | The engine behind `fm-load-report.sh`                                                |
 | `fm-proc-guard.sh`       | Count the user's processes against the per-user limit and write one process census when a pile-up holds ([framework](host-guards.md)) |
