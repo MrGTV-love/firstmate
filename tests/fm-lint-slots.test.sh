@@ -1372,7 +1372,7 @@ close $manifest;
 local %ENV = (%ENV, FM_LINT_INTERNAL => 1, FM_LINT_INTERNAL_CACHE => "$tmp/cache",
     FM_LINT_INTERNAL_SLOT_DIR => 'off', FM_LINT_INTERNAL_NCPU => 18,
     FM_LINT_INTERNAL_BOUNDED => 'perl', FM_LINT_INTERNAL_MEMORY_KIB => 2097152,
-    FM_LINT_INTERNAL_ROOT_SECS => 8, FM_LINT_INTERNAL_GRACE => 1,
+    FM_LINT_INTERNAL_ROOT_SECS => 2, FM_LINT_INTERNAL_GRACE => 1,
     FM_LINT_INTERNAL_ROOTS_LOG => "$tmp/roots.tsv", FM_LINT_SHELLCHECK => $tool,
     PERL5OPT => "-I$tmp -MCacheReady", CASE_DIR => $tmp, BASH_ENV => "$tmp/bash-env");
 my $pid = fork();
@@ -1388,7 +1388,7 @@ my $error;
 eval {
     my $deadline = time() + 30;
     until (-e "$tmp/waiting") { die "key waiter did not start\n" if time() > $deadline; sleep 0.01; }
-    sleep 10; # Deliberately longer than the root's eight-second analysis budget.
+    my $hold_start = time(); sleep 2.2; my $hold_ms = int((time() - $hold_start) * 1000); # Longer than the 2s root budget.
     close $holder;
     $deadline = time() + 30;
     while (waitpid($pid, WNOHANG) == 0) {
@@ -1401,7 +1401,7 @@ eval {
     die "root did not finish with a successful memory retry\n"
         unless @ends == 1 && $ends[0][8] == 0 && $ends[0][9] eq 'memory-fallback';
     my $span = $ends[0][6] - $ends[0][5];
-    die "key queue time was charged to root duration\n" unless $span - $ends[0][7] >= 9000;
+    die "key queue time was charged to root duration\n" unless $span >= $hold_ms - 50 && $ends[0][7] < $span && $span - $ends[0][7] >= $hold_ms - 250;
 };
 $error = $@;
 close $holder;
