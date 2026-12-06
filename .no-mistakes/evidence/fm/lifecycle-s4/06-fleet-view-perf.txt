@@ -1,0 +1,16 @@
+## fm-fleet-view.sh over 50 lab tasks, trunk vs target (alternating, 3 runs)
+trunk : 4.91s rows=50 rc=0
+target: 5.40s rows=50 rc=0
+trunk : 5.20s rows=50 rc=0
+target: 5.29s rows=50 rc=0
+trunk : 5.00s rows=50 rc=0
+target: 5.70s rows=50 rc=0
+## like-for-like: both commits exported with git archive to sibling directories, 12 alternating runs, 50 rows each
+trunk: median=6.81s min=5.71s max=11.35s n=12
+target: median=7.15s min=5.50s max=11.22s n=12
+20:01  up  8:33, 1 user, load averages: 58.15 50.27 48.04
+## repeat with CPU time, 16 paired runs
+trunk: wall median=4.96s min=4.54s | cpu median=21.01s min=20.43s
+target: wall median=5.10s min=4.56s | cpu median=20.99s min=19.99s
+paired target/trunk wall ratio median=1.049
+20:05  up  8:36, 1 user, load averages: 52.98 52.52 49.47

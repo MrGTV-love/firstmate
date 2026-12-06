@@ -1,0 +1,17 @@
+
+## ADVERSARIAL: fresh spawn over the existing task record
+$ fm-spawn.sh walk-a1 projects/demo --mode local-only --yolo off   (attended, tasks-axi backend)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.OZsVGX
+error: task walk-a1 already has a task record (state/walk-a1.meta; phase: landing · reason: verdict-accept · verdict accept for the current head not merged), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh walk-a1 --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+exit=1
+$ same, config/backlog-backend=manual, with a tasks-axi that hangs on PATH
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.OZsVGX
+error: task walk-a1 already has a task record (state/walk-a1.meta; phase: landing · reason: verdict-accept · verdict accept for the current head not merged), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh walk-a1 --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+exit=1 elapsed=4s
+$ same, home with no data/backlog.md
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.OZsVGX
+error: task walk-a1 already has a task record (state/walk-a1.meta; phase: landing · reason: verdict-accept · verdict accept for the current head not merged), so a fresh spawn would replace assigned work; recover it with bash bin/fm-spawn.sh walk-a1 --relaunch, or tear it down first; refusing before creating its endpoint or local copy
+exit=1
+task record unchanged
+firstmate:zsh zsh
+firstmate:fm-walk-a1 Python

@@ -1,0 +1,14 @@
+## Durable scan cursor: alpha-s1's backlog read hangs forever; beta-s2 is eligible (grace=70 => 10s shared read budget)
+--- scan 1 (fresh process, i.e. as after a watcher restart)
+  scan rc=0 wake=''
+  elapsed=10s cursor=alpha-s1 alpha-ledger=[] beta-ledger=[]
+--- scan 2 (fresh process, i.e. as after a watcher restart)
+  scan rc=0 wake='check: beta-s2 auto-relaunch failed after session-end: fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.OZsVGX'
+  elapsed=3s cursor=beta-s2 alpha-ledger=[] beta-ledger=[attempt failed ]
+--- scan 3 (fresh process, i.e. as after a watcher restart)
+  scan rc=0 wake=''
+  elapsed=10s cursor=alpha-s1 alpha-ledger=[] beta-ledger=[attempt failed ]
+--- cursor naming a task that no longer exists starts at the first task
+  scan rc=0 wake=''
+  elapsed=11s cursor=alpha-s1
+.session-end-cursor

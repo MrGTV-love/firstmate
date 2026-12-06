@@ -1,0 +1,147 @@
+# Live lifecycle walk: real fm-spawn.sh, real tmux pane, real tasks-axi backlog, disposable lab home
+$ fm-crew-state.sh queue-b2 --phase   # plain backlog row
+phase: unassigned · reason: no-record · no task record and no dispatch attempt
+$ fm-crew-state.sh queue-b2 --phase   # ledger task.capacity_refused
+phase: queued · reason: capacity-refused · capacity-refused dispatch with no task record
+
+$ fm-crew-state.sh walk-a1 --phase    # spawned, worker standing
+phase: running · reason: record · task record present
+
+  (worker status) working: editing README
+$ fm-crew-state.sh walk-a1 --phase    # working
+phase: running · reason: record · task record present (last status working)
+
+  (worker status) paused: waiting on upstream until 2027-01-05T01:46Z
+$ fm-crew-state.sh walk-a1 --phase    # dated pause, live endpoint
+phase: waiting-external · reason: paused-until · paused (endpoint liveness unknown): waiting on upstream until 2027-01-05T01:46Z
+
+  (worker status) paused: waiting on my own run
+$ fm-crew-state.sh walk-a1 --phase    # undated pause
+phase: running · reason: declared-wait · paused: waiting on my own run
+
+  (worker status) resolved: wait cleared
+  (worker status) working: resumed
+  (worker status) needs-decision: pick A or B
+$ fm-crew-state.sh walk-a1 --phase    # open question
+phase: waiting-firstmate · reason: asking · needs-decision: pick A or B
+
+  (worker status) resolved: answered
+  (worker status) working: resumed
+$ fm-crew-state.sh walk-a1 --phase    # captain hold on row
+phase: waiting-captain · reason: captain-hold · captain hold on the backlog row
+
+$ fm-crew-state.sh walk-a1 --phase    # dated external hold
+phase: waiting-external · reason: hold-dated · backlog hold (external) until 2027-03-01
+
+  (worker status) done: committed first cut
+$ fm-crew-state.sh walk-a1 --phase    # done at a head with no verdict
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+
+  (verdict file) overall=reject head=122df0918a owner=null
+$ fm-crew-state.sh walk-a1 --phase    # reject at current head
+phase: fixing · reason: verdict-reject · verdict reject for the current head
+
+  (verdict file) overall=blocked head=122df0918a owner="firstmate"
+$ fm-crew-state.sh walk-a1 --phase    # verdict blocked on firstmate
+phase: waiting-firstmate · reason: verdict-blocked · verdict blocked on firstmate for the current head
+
+  (verdict file) overall=reject head=122df0918a owner=null
+  (worker status) working: fixing review notes
+$ fm-crew-state.sh walk-a1 --phase    # new commit: old reject names a stale head
+phase: running · reason: record · task record present (last status working)
+
+  (worker status) done: committed fix
+$ fm-crew-state.sh walk-a1 --phase    # done again, verdict still stale
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+
+  (verdict file) overall=accept head=58d96a8845 owner=null
+$ fm-crew-state.sh walk-a1 --phase    # accept at current head, not merged
+phase: landing · reason: verdict-accept · verdict accept for the current head not merged
+
+$ fm-crew-state.sh walk-a1 --phase    # ADVERSARIAL malformed verdict
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+
+  (verdict file) overall=accept head=58d96a8845 owner=null
+
+## ADVERSARIAL: dead endpoint outranks paused-until +30d
+  (worker status) working: resumed
+  (worker status) paused: waiting on upstream until 2027-01-05T01:47Z
+$ fm-crew-state.sh walk-a1 --phase    # live pane, dated pause
+phase: waiting-external · reason: paused-until · paused (endpoint liveness unknown): waiting on upstream until 2027-01-05T01:47Z
+
+firstmate:zsh zsh
+firstmate:fm-walk-a1 zsh
+$ fm-crew-state.sh walk-a1 --phase    # agent exited (pane at shell)
+phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-walk-a1 is gone without a done; last status paused: waiting on upstream until 2027-01-05T01:47Z
+
+## ADVERSARIAL: symlinked status log is never followed
+$ fm-crew-state.sh walk-a1 --phase    # status is a symlink
+phase: unknown · reason: status-unreadable · status log walk-a1.status is not a readable regular file
+
+## ADVERSARIAL: backlog and task record disagree
+fm-tasks-axi: walk-a1 has a live task record; complete it with bin/fm-teardown.sh walk-a1, which owns the landing proof
+$ fm-crew-state.sh walk-a1 --phase    # row Done while meta still exists
+phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-walk-a1 is gone without a done; last status paused: waiting on upstream until 2027-01-05T01:47Z
+
+$ fm-crew-state.sh walk-a1 --phase    # row restored
+phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-walk-a1 is gone without a done; last status paused: waiting on upstream until 2027-01-05T01:47Z
+
+$ fm-crew-state.sh walk-a1 --phase    # row marked Done behind firstmate's back while meta still exists
+phase: closed · reason: row-done · backlog row done
+
+$ fm-crew-state.sh walk-a1 --phase    # row restored
+phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-walk-a1 is gone without a done; last status paused: waiting on upstream until 2027-01-05T01:47Z
+
+
+## Relaunched, then through to closed with real fm-merge-local.sh and fm-teardown.sh
+$ fm-crew-state.sh walk-a1 --phase    # after --relaunch (the remedy the refusal names)
+phase: running · reason: record · task record present (last status working)
+
+  (worker status) done: ready
+  (verdict file) overall=accept head=72922850d8 owner=null
+$ fm-crew-state.sh walk-a1 --phase    # accept at head
+phase: landing · reason: verdict-accept · verdict accept for the current head not merged
+
+$ fm-merge-local.sh walk-a1
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M943GS8KG4N1S6BRRM4V8ADH/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+error: branch fm/walk-a1 does not exist in /Users/charlesabrooker/tmp/fm-lab.OZsVGX/projects/demo
+$ fm-crew-state.sh walk-a1 --phase    # merged locally
+phase: landing · reason: verdict-accept · verdict accept for the current head not merged
+
+$ fm-teardown.sh walk-a1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.OZsVGX
+WARNING: watcher still down (same stale episode; last beat: 102s ago, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+teardown: bundle preservation unavailable: missing preservation record (regular nonsymlink file required): /Users/charlesabrooker/tmp/fm-lab.OZsVGX/data/walk-a1/preservation-bundles.tsv.
+Create a self-contained external bundle with git -C <copy> bundle create <external-bundle> --all, then record its path, SHA-256 and advertised tips in /Users/charlesabrooker/tmp/fm-lab.OZsVGX/data/walk-a1/preservation-bundles.tsv using bin/fm-teardown.sh's header recipe; retry ordinary teardown.
+REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion.
+unpushed commits:
+7292285 three-lines
+884051a three
+58d96a8 two
+122df09 one
+Merge the branch into local main first (bin/fm-merge-local.sh after the captain approves), land its PR, or get the captain's own words to drop it and pass --force --drop-file.
+$ fm-crew-state.sh walk-a1 --phase    # after teardown
+phase: landing · reason: verdict-accept · verdict accept for the current head not merged
+
+  state: in_flight
+  closed: "-"
+(the scripted worker had not created its branch; creating fm/walk-a1 as the brief instructs, then merging)
+$ fm-merge-local.sh walk-a1
+merged fm/walk-a1 into local main (18bb1ca -> 7292285) in /Users/charlesabrooker/tmp/fm-lab.OZsVGX/projects/demo
+$ fm-teardown.sh walk-a1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.OZsVGX
+🌳 Leased worktree 1 at ~/.treehouse/demo-1012ba/1/demo. Run 'treehouse return ~/.treehouse/demo-1012ba/1/demo' to release it.
+/Users/charlesabrooker/tmp/s4live.3Aqd4p/home/.treehouse/demo-1012ba/1/demo
+teardown: reaping leaked worktree process(es) for walk-a1: 89302
+teardown: force-killing leaked worktree process(es) for walk-a1: 89302
+🌳 Worktree returned to pool.
+teardown walk-a1 complete (window firstmate:fm-walk-a1, worktree /Users/charlesabrooker/tmp/s4live.3Aqd4p/home/.treehouse/demo-1012ba/1/demo)
+Backlog: walk-a1 is closed in /Users/charlesabrooker/tmp/fm-lab.OZsVGX/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+$ fm-crew-state.sh walk-a1 --phase    # after teardown
+phase: closed · reason: row-done · backlog row done
+
+  state: done
+  closed: 2026-12-05

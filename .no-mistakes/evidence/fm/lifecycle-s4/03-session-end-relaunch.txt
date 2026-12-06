@@ -1,0 +1,64 @@
+## Session-end relaunch eligibility (real scanner, real tmux pane at a shell)
+busy record: g1796521774.90276.17545 v1 gen=g1796521774.90276.17545 seq=2 state=idle source=fm-recovery event=session-end ts=1796521774 
+--- declared pause (dated), endpoint dead
+$ fm-crew-state.sh walk-a1 --phase    # 
+phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-walk-a1 is gone without a done; last status paused: waiting on upstream until 2027-01-05T01:47Z
+
+  scan rc=0 wake=''
+  relaunch ledger:   cursor=walk-a1
+  (worker status) resolved: wait cleared
+  (worker status) needs-decision: [key=q1] pick A
+  (worker status) done: shipped anyway
+--- ADVERSARIAL: keyed question still open, last event done:
+$ fm-crew-state.sh walk-a1 --phase    # 
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+
+  scan rc=0 wake=''
+  relaunch ledger:   cursor=walk-a1
+  (worker status) resolved: [key=q1] answered
+  (worker status) paused: holding for my run
+--- ADVERSARIAL: declared wait with a reject verdict at head
+$ fm-crew-state.sh walk-a1 --phase    # 
+phase: waiting-firstmate · reason: endpoint-gone-waiting · endpoint firstmate:fm-walk-a1 is gone without a done; last status paused: holding for my run
+
+  scan rc=0 wake=''
+  relaunch ledger:   cursor=walk-a1
+  (worker status) resolved: wait cleared
+  (worker status) failed: cannot build
+--- declared failure
+$ fm-crew-state.sh walk-a1 --phase    # 
+phase: waiting-firstmate · reason: failed · failed: cannot build (endpoint firstmate:fm-walk-a1 is gone without a done)
+
+  scan rc=0 wake=''
+  relaunch ledger:   cursor=walk-a1
+  (worker status) working: retrying
+--- gone mid-work (eligible)
+$ fm-crew-state.sh walk-a1 --phase    # 
+phase: waiting-firstmate · reason: endpoint-gone · endpoint firstmate:fm-walk-a1 is gone without a done; last status working: retrying
+
+  scan rc=0 wake='check: walk-a1 auto-relaunch failed after session-end: fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.OZsVGX'
+  relaunch ledger: attempt failed   cursor=walk-a1
+--- wake queue
+1796521790	1	check	session-end-relaunch-failed-walk-a1-g1796521774.90276.17545-2	check: walk-a1 auto-relaunch failed after session-end: fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.OZsVGX
+
+--- ADVERSARIAL (keyed form): open keyed question, then done:
+resolved [at=1796521820]: clear
+needs-decision [key=q1] [at=1796521820]: pick A
+done [at=1796521820]: shipped anyway
+$ fm-crew-state.sh walk-a1 --phase    # 
+phase: grading · reason: done-unverdicted · done with no verdict for the current head
+
+  scan rc=0 wake=''
+  relaunch ledger:   cursor=walk-a1
+--- control: same open question, last event is working (eligible)
+$ fm-crew-state.sh walk-a1 --phase    # 
+phase: waiting-firstmate · reason: endpoint-gone · endpoint firstmate:fm-walk-a1 is gone without a done; last status working: carrying on
+
+  scan rc=0 wake='check: walk-a1 auto-relaunch failed after session-end: fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-lab.OZsVGX'
+  relaunch ledger: attempt failed   cursor=walk-a1
+--- ADVERSARIAL: open keyed question, then declared pause (phase reads endpoint-gone-asking)
+$ fm-crew-state.sh walk-a1 --phase    # 
+phase: waiting-firstmate · reason: endpoint-gone-asking · endpoint firstmate:fm-walk-a1 is gone without a done; last status needs-decision: pick C
+
+  scan rc=0 wake=''
+  relaunch ledger:   cursor=walk-a1

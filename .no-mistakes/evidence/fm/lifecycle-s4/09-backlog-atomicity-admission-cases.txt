@@ -1,0 +1,10 @@
+ok - dispatch publishes the record and moves the backlog item In flight in one run
+ok - dispatch refuses held rows before creating resources
+ok - dispatch refuses dependency-blocked rows before creating resources
+ok - dispatch refuses held In-flight rows before relaunch
+ok - dispatch refuses a closed item instead of silently reopening it
+ok - dispatch does not resurrect a row closed after preflight
+ok - a manual-backlog home dispatches and completes without a hard failure
+ok - a home with no backlog remains exempt from lifecycle transitions
+ok - dispatching a persistent secondmate needs no backlog item
+ok - a secondmate home keeps its own books paired through dispatch and completion

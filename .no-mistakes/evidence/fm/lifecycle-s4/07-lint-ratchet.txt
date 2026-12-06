@@ -1,0 +1,25 @@
+## real worktree against base 3aa1774dd
+exit=0
+## clean scratch copy
+$ fm-lint-status-verbs.sh --root <scratch> 
+exit=0
+## clean, with grep.column=true and submodule.recurse=true
+$ fm-lint-status-verbs.sh --root <scratch> 
+exit=0
+## seeded copy of the old afk-return regex (untracked new file)
+653:    [ "$(status_line_verb "$last")" = failed ] || continue
+$ fm-lint-status-verbs.sh --root <scratch> 
+fm-lint-status-verbs:     [ "$(status_line_verb "$last")" = failed ] || exit 0
+bin/fm-seeded.sh: status-verb parsing grew from 0 to 1 lines; derive the phase with bin/fm-crew-state.sh <id> --phase instead
+exit=1
+## seeded case pattern appended to an existing script; a comment copy is exempt
+$ fm-lint-status-verbs.sh --root <scratch> 
+exit=0
+$ fm-lint-status-verbs.sh --root <scratch> 
+fm-lint-status-verbs:     case "$verb" in done|failed) : ;; esac
+bin/fm-spawn.sh: status-verb parsing grew from 0 to 1 lines; derive the phase with bin/fm-crew-state.sh <id> --phase instead
+exit=1
+## no resolvable base
+$ fm-lint-status-verbs.sh --root <scratch> 
+fm-lint-status-verbs: cannot resolve the comparison base (none); pass --base <ref>
+exit=2

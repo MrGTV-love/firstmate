@@ -1,0 +1,27 @@
+## idle reap scan: trunk (3aa1774dd) vs target, same lab records
+### trunk
+idle-unreported	alpha-s1	ship	-	idle after working: mid task
+idle-unreported	beta-s2	ship	-	idle after working: mid task
+parked	r-asking	ship	-	needs-decision: pick one
+parked	r-blocked	ship	-	blocked: no creds
+awaiting-pipeline	r-done	ship	-	done; no pull request recorded yet
+parked	r-failed	ship	-	failed: build broke
+parked	r-fcap	ship	-	failed: but captain holds
+parked	r-fdone	ship	-	failed: but row closed
+parked	r-held	ship	-	captain-held: waiting for captain answer
+parked	r-paused	ship	-	paused: waiting until 2027-01-05T01:55Z
+parked	r-undated	ship	-	paused: waiting on CI
+idle-unreported	r-working	ship	-	idle after working: mid
+### target
+idle-unreported	alpha-s1	ship	-	idle in running · reason: record · task record present (last status working)
+idle-unreported	beta-s2	ship	-	idle in running · reason: record · task record present (last status working)
+parked	r-asking	ship	-	needs-decision: pick one
+parked	r-blocked	ship	-	blocked: no creds
+awaiting-pipeline	r-done	ship	-	done; no pull request recorded yet
+parked	r-failed	ship	-	failed: build broke
+parked	r-fcap	ship	-	captain-held: waiting for captain answer
+idle-unreported	r-fdone	ship	-	idle in closed · reason: row-done · backlog row done
+parked	r-held	ship	-	captain-held: waiting for captain answer
+parked	r-paused	ship	-	paused (endpoint liveness unknown): waiting until 2027-01-05T01:55Z
+parked	r-undated	ship	-	paused: waiting on CI
+idle-unreported	r-working	ship	-	idle in running · reason: record · task record present (last status working)
