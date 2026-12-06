@@ -7,9 +7,12 @@
 #
 # Behavior:
 #   - Scans the per-lane timing artifacts (fm-test-timing-*.json) emitted by bin/fm-test-run.sh --json, at any depth.
-#     Ignores the derived aggregate (kind "aggregate"), so a run refreshes the same with or without it.
-#     Fails on a timing artifact that is not a JSON object with a list of script-record objects, naming the file.
-#     Reports, then uses, a run that holds only some shards of a sharded lane (selection "lane=<lane>-<k>of<n>").
+#     Ignores the derived aggregate (fm-test-timing-aggregate.json, or kind "aggregate"), so a run refreshes the same
+#     with or without it.
+#     Fails, naming the file, on a timing artifact that is not a JSON object with a list of script records (string path,
+#     integer exit and duration_ms, boolean gate_skip) and, when present, an integer summary total.
+#     Reports, then uses, partial evidence in a run: a file with fewer script records than its summary total, a sharded
+#     lane (selection "lane=<lane>-<k>of<n>") missing some shards, and a known lane family with no timing file at all.
 #   - Maps each script record to its hint lane (portable-parallel, portable-serial, portable-family-parallel, real-herdr)
 #     from the lane named by the artifact's selection field (selection "lane=<lane>[;...]").
 #     Parallel-table samples count only when recorded at the modeled jobs=3; other lanes only when serial.
@@ -27,7 +30,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 usage() {
-  sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -142,15 +145,28 @@ VALID_LANES = (
 )
 
 
-LANE_SELECTION = re.compile(
-    r"lane=(portable-parallel|portable-family-parallel|portable-serial|real-herdr-gated)(?:-([0-9]+)(?:of([0-9]+))?)?"
-)
+LANE_FAMILIES = ("portable-parallel", "portable-family-parallel", "portable-serial", "real-herdr-gated")
+LANE_SELECTION = re.compile(r"lane=(" + "|".join(LANE_FAMILIES) + r")(?:-([0-9]+)(?:of([0-9]+))?)?")
 LANE_JOBS = {
     "portable-parallel": "3",
     "portable-family-parallel": "3",
     "portable-serial": "1",
     "real-herdr": "1",
 }
+
+
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def valid_record(rec):
+    return (
+        isinstance(rec, dict)
+        and isinstance(rec.get("path"), str)
+        and is_int(rec.get("exit"))
+        and is_int(rec.get("duration_ms"))
+        and isinstance(rec.get("gate_skip"), bool)
+    )
 
 
 def lane_from_selection(selection):
@@ -194,6 +210,8 @@ records_used = 0
 records_skipped = 0
 runs_used = set()
 shards_seen = {}
+families_seen = {}
+reports = []
 
 for path in sorted(input_dir.rglob("fm-test-timing-*.json")):
     if path.name == "fm-test-timing-aggregate.json":
@@ -208,9 +226,17 @@ for path in sorted(input_dir.rglob("fm-test-timing-*.json")):
         )
     if doc.get("kind") == "aggregate":
         continue
-    if not isinstance(doc.get("scripts"), list) or not all(isinstance(rec, dict) for rec in doc["scripts"]):
+    scripts = doc.get("scripts")
+    summary = doc.get("summary", {})
+    if (
+        not isinstance(scripts, list)
+        or not all(valid_record(rec) for rec in scripts)
+        or not isinstance(summary, dict)
+        or ("total" in summary and not is_int(summary["total"]))
+    ):
         raise SystemExit(
-            f"fm-refresh-test-hints: malformed timing artifact {path}: expected an object with a list of script records"
+            f"fm-refresh-test-hints: malformed timing artifact {path}: expected an object with a list of script records "
+            "(string path, integer exit and duration_ms, boolean gate_skip) and an integer summary total"
         )
     files_seen += 1
     rel = path.relative_to(input_dir).parts
@@ -219,17 +245,23 @@ for path in sorted(input_dir.rglob("fm-test-timing-*.json")):
         run = rel[0] if len(rel) > 1 else "."
     else:
         run = rel[0] if artifact_at > 0 else "."
+    if len(scripts) < summary.get("total", 0):
+        reports.append(
+            f"partial evidence run={run} file={'/'.join(rel)} scripts={len(scripts)}/{summary['total']}"
+        )
     doc_sel = doc.get("selection") or ""
     shard = LANE_SELECTION.fullmatch(doc_sel.split(";")[0]) if isinstance(doc_sel, str) else None
+    if shard is not None:
+        families_seen.setdefault(run, set()).add(shard.group(1))
     if shard is not None and shard.group(3) is not None:
         shards_seen.setdefault((run, shard.group(1), int(shard.group(3))), set()).add(int(shard.group(2)))
-    for rec in doc["scripts"]:
-        if rec.get("exit") != 0 or rec.get("gate_skip") is not False:
+    for rec in scripts:
+        if rec["exit"] != 0 or rec["gate_skip"]:
             records_skipped += 1
             continue
-        dur = rec.get("duration_ms")
-        script = rec.get("path")
-        if not isinstance(dur, int) or dur <= 0 or not isinstance(script, str) or not script.startswith("tests/"):
+        dur = rec["duration_ms"]
+        script = rec["path"]
+        if dur <= 0 or not script.startswith("tests/"):
             records_skipped += 1
             continue
         lane = lane_from_selection(doc_sel)
@@ -246,11 +278,13 @@ for path in sorted(input_dir.rglob("fm-test-timing-*.json")):
 for (run, lane, total), seen in sorted(shards_seen.items()):
     missing = [str(k) for k in range(1, total + 1) if k not in seen]
     if missing:
-        print(
-            f"fm-refresh-test-hints: partial evidence run={run} lane={lane} "
-            f"shards={len(seen)}/{total} missing={','.join(missing)}",
-            file=sys.stderr,
-        )
+        reports.append(f"partial evidence run={run} lane={lane} shards={len(seen)}/{total} missing={','.join(missing)}")
+for run, families in sorted(families_seen.items()):
+    for family in LANE_FAMILIES:
+        if family not in families:
+            reports.append(f"partial evidence run={run} lane={family} missing=all")
+for report in reports:
+    print(f"fm-refresh-test-hints: {report}", file=sys.stderr)
 
 if files_seen == 0 or records_used == 0:
     raise SystemExit(

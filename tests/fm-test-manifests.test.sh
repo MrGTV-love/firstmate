@@ -441,19 +441,24 @@ EOF
   pass "bin/fm-refresh-test-hints.sh --from-github reports provenance and requires usable timings from every selected run"
 }
 
-# Lays out one green run as CI uploads it: each lane artifact in its own
-# directory, the Herdr lane nested under fm-test/ beside a non-timing JSON.
+# Lays out one complete green run as CI uploads it: every lane family, each
+# lane artifact in its own directory, the Herdr lane nested under fm-test/
+# beside a non-timing JSON.
 make_lane_artifacts() {
-  local run=$1 shard
-  for shard in 1 2; do
-    mkdir -p "$run/fm-test-timing-portable-serial-$shard"
+  local run=$1 name
+  for name in portable-parallel-1 portable-family-parallel-1 portable-serial-1 portable-serial-2; do
+    mkdir -p "$run/fm-test-timing-$name"
   done
-  printf '{"selection":"lane=portable-serial-1of2","scripts":[{"path":"tests/fm-brief.test.sh","duration_ms":1500,"exit":0,"gate_skip":false}]}\n' \
+  printf '{"selection":"lane=portable-parallel-1;jobs=3","summary":{"total":1},"scripts":[{"path":"tests/fm-brief.test.sh","duration_ms":4000,"exit":0,"gate_skip":false}]}\n' \
+    >"$run/fm-test-timing-portable-parallel-1/fm-test-timing-portable-parallel-1.json"
+  printf '{"selection":"lane=portable-family-parallel-1of1;jobs=3","summary":{"total":1},"scripts":[{"path":"tests/fm-lint.test.sh","duration_ms":3000,"exit":0,"gate_skip":false}]}\n' \
+    >"$run/fm-test-timing-portable-family-parallel-1/fm-test-timing-portable-family-parallel-1.json"
+  printf '{"selection":"lane=portable-serial-1of2","summary":{"total":1},"scripts":[{"path":"tests/fm-brief.test.sh","duration_ms":1500,"exit":0,"gate_skip":false}]}\n' \
     >"$run/fm-test-timing-portable-serial-1/fm-test-timing-portable-serial-1.json"
-  printf '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"tests/fm-lint.test.sh","duration_ms":2500,"exit":0,"gate_skip":false}]}\n' \
+  printf '{"selection":"lane=portable-serial-2of2","summary":{"total":1},"scripts":[{"path":"tests/fm-lint.test.sh","duration_ms":2500,"exit":0,"gate_skip":false}]}\n' \
     >"$run/fm-test-timing-portable-serial-2/fm-test-timing-portable-serial-2.json"
   mkdir -p "$run/fm-test-timing-herdr-1/fm-test" "$run/fm-test-timing-herdr-1/fm-herdr"
-  printf '{"selection":"lane=real-herdr-gated-1of1;fail-on-gate-skip=herdr not found","scripts":[{"path":"tests/fm-gated.test.sh","duration_ms":6000,"exit":0,"gate_skip":false}]}\n' \
+  printf '{"selection":"lane=real-herdr-gated-1of1;fail-on-gate-skip=herdr not found","summary":{"total":1},"scripts":[{"path":"tests/fm-gated.test.sh","duration_ms":6000,"exit":0,"gate_skip":false}]}\n' \
     >"$run/fm-test-timing-herdr-1/fm-test/fm-test-timing-herdr-1.json"
   printf '[{"id":"lab"}]\n' >"$run/fm-test-timing-herdr-1/fm-herdr/sessions-before.json"
 }
@@ -476,11 +481,15 @@ test_refresh_test_hints_lane_evidence() {
   assert_contains "$lanes_hints" "portable-serial	tests/fm-brief.test.sh	1500" "lane artifacts alone must refresh serial shard 1"
   assert_contains "$lanes_hints" "portable-serial	tests/fm-lint.test.sh	2500" "lane artifacts alone must refresh serial shard 2"
   assert_contains "$lanes_hints" "real-herdr	tests/fm-gated.test.sh	6000" "a Herdr lane nested under fm-test/ must refresh its hint"
+  assert_contains "$lanes_hints" "portable-parallel	tests/fm-brief.test.sh	4000" "lane artifacts alone must refresh a parallel lane"
+  assert_contains "$lanes_hints" "portable-family-parallel	tests/fm-lint.test.sh	3000" "lane artifacts alone must refresh a family-parallel lane"
 
   # The aggregate as CI builds it: the real aggregator over the top-level lane files only.
   both="$tmp/both"
   cp -R "$lanes" "$both"
   out=$(bash "$RUNNER" --aggregate-json "$both/run/fm-test-timing-aggregate/fm-test-timing-aggregate.json" \
+    "$both/run/fm-test-timing-portable-parallel-1/fm-test-timing-portable-parallel-1.json" \
+    "$both/run/fm-test-timing-portable-family-parallel-1/fm-test-timing-portable-family-parallel-1.json" \
     "$both/run/fm-test-timing-portable-serial-1/fm-test-timing-portable-serial-1.json" \
     "$both/run/fm-test-timing-portable-serial-2/fm-test-timing-portable-serial-2.json" 2>&1) \
     || fail "building the fixture aggregate failed: $out"
@@ -515,7 +524,11 @@ test_refresh_test_hints_lane_evidence() {
   broken="$tmp/broken"
   for body in '{"selection":"lane=portable-serial-2of2","scripts":[' \
     '{"selection":"lane=portable-serial-2of2","scripts":{}}' \
-    '{"selection":"lane=portable-serial-2of2","scripts":[1]}'; do
+    '{"selection":"lane=portable-serial-2of2","scripts":[1]}' \
+    '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"tests/fm-lint.test.sh","duration_ms":2500,"exit":false,"gate_skip":false}]}' \
+    '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"tests/fm-lint.test.sh","duration_ms":true,"exit":0,"gate_skip":false}]}' \
+    '{"selection":"lane=portable-serial-2of2","scripts":[{"path":"tests/fm-lint.test.sh","duration_ms":2500,"exit":0,"gate_skip":0}]}' \
+    '{"selection":"lane=portable-serial-2of2","summary":{"total":true},"scripts":[]}'; do
     rm -rf "$broken"
     cp -R "$lanes" "$broken"
     printf '%s\n' "$body" >"$broken/run/fm-test-timing-portable-serial-2/fm-test-timing-portable-serial-2.json"
@@ -543,6 +556,27 @@ test_refresh_test_hints_lane_evidence() {
     fail "a run with every shard must not be reported as partial: $lanes_out"
   fi
 
+  rm -rf "$partial"
+  cp -R "$lanes" "$partial"
+  printf '%s\n' '{"selection":"lane=portable-serial-2of2","summary":{"total":1},"scripts":[]}' \
+    >"$partial/run/fm-test-timing-portable-serial-2/fm-test-timing-portable-serial-2.json"
+  printf '%s\n' "$prior" >"$hints"
+  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$partial" 2>&1) \
+    || fail "refresh from a run with a short shard file failed: $out"
+  assert_contains "$out" \
+    "partial evidence run=run file=run/fm-test-timing-portable-serial-2/fm-test-timing-portable-serial-2.json scripts=0/1" \
+    "a shard file with fewer script records than its summary total must be reported"
+  assert_contains "$(cat "$hints")" "portable-serial	tests/fm-lint.test.sh	2000" "the short shard's scripts must keep their prior hint"
+
+  rm -rf "$partial"
+  cp -R "$lanes" "$partial"
+  rm -f "$partial/run/fm-test-timing-herdr-1/fm-test/fm-test-timing-herdr-1.json"
+  printf '%s\n' "$prior" >"$hints"
+  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$partial" 2>&1) \
+    || fail "refresh from a run with no Herdr timing file failed: $out"
+  assert_contains "$out" "partial evidence run=run lane=real-herdr-gated missing=all" \
+    "a run whose Herdr artifact holds only diagnostics must report the whole lane missing"
+
   direct="$tmp/direct"
   make_lane_artifacts "$direct"
   printf '%s\n' "$prior" >"$hints"
@@ -557,7 +591,7 @@ test_refresh_test_hints_lane_evidence() {
   assert_contains "$out" "partial evidence run=. lane=portable-serial shards=1/2 missing=2" \
     "a directly downloaded run missing a shard must be reported once as one run"
 
-  pass "bin/fm-refresh-test-hints.sh refreshes from lane artifacts alone, matches the aggregate run, refuses malformed timing artifacts, and reports missing shards"
+  pass "bin/fm-refresh-test-hints.sh refreshes from lane artifacts alone, matches the aggregate run, refuses malformed timing artifacts, and reports short files, missing shards and missing lanes"
 }
 
 test_family_index_is_injective() {
