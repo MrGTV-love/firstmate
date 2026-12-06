@@ -18,7 +18,7 @@ test_S15_reconcile() {
   rr_setup_R6d S15-R6d; p=$(rr_sha "$RR_META"); rr_crash_run "$RR_META" after 2; a=$(rr_audit_for "$p")
   RR_CONTROL=; rr_reconcile_noop
   out=$(rr_write); rc=$?
-  [ "$rc" = 0 ] && [ "$(rr_count "$(rr_audits)")" = 2 ] && printf '%s\n' "$(rr_results)" | grep -q published \
+  [ "$rc" = 0 ] && [ "$(rr_count "$(rr_audits)")" = 2 ] && grep -q published < <(printf '%s\n' "$(rr_results)") \
     || fail "S15/R6d: the shimmed run did not publish its own write"$'\n'"$out"
   [ "$(rr_field "$a" result)" = rolling-back ] || fail "S15/R6d: the first audit record is '$(rr_field "$a" result)'"$'\n'"$out"
   rr_setup_R6d S15-R6e; p=$(rr_sha "$RR_META"); rr_crash_run "$RR_META" before 2; a=$(rr_audit_for "$p")
@@ -31,7 +31,7 @@ test_S15_reconcile() {
   rr_reconcile_noop
   out=$(rr_write); rc=$?
   [ "$rc" = 0 ] && [ "$(rr_count "$(rr_audits)")" = 2 ] || fail "S15/R7: the shimmed run did not publish its own write"$'\n'"$out"
-  [ "$(rr_field "$a" result)" = pending ] && rr_leftovers | grep -q "^\.$RR_ID\.meta\.rerecord\." \
+  [ "$(rr_field "$a" result)" = pending ] && grep -q "^\.$RR_ID\.meta\.rerecord\." < <(rr_leftovers) \
     || fail "S15/R7: the audit record left pending with the staged file remaining was not observed"$'\n'"$out"
   rr_make_f S15-R9d; rr_term_runs_trap_with_child || true; p=$(rr_sha "$RR_META"); rr_signal_run; a=$(rr_audit_for "$p")
   rr_reconcile_noop
@@ -60,7 +60,7 @@ test_S17_strand() {
     "rr_setup_$id" "S17-$id"
     rr_shim_allow fm_slot_rerecord_prove_no_strand
     rr_control_run S17 "$id"
-    rr_slot_lines | grep -qx 'slot_owned_path=src' && fail "S17/$id: src was not released"
+    grep -qx 'slot_owned_path=src' < <(rr_slot_lines) && fail "S17/$id: src was not released"
   done
   rr_ok S17 "H9 and H9b under the allow: the narrowing is published and src/other.txt's uncommitted edit lies outside the new scope"
 }
@@ -176,7 +176,7 @@ if text.count(old) != 1:
 open(path, "w", encoding="utf-8").write(text.replace(old, new))
 PY
   rr_check_pending S24-L15 untouched-staged
-  printf '%s\n' "$RR_OUT" | grep -qxF "write_would=reconcile-pending:${RR_L13_AUDIT##*/};refuse:agent_not_proven_stopped" \
+  grep -qxF "write_would=reconcile-pending:${RR_L13_AUDIT##*/};refuse:agent_not_proven_stopped" <<<"$RR_OUT" \
     || fail "S24/L15: the fixture's verb did not append the refusal"$'\n'"$RR_OUT"
   RR_CONTROL=
   rr_expect_write_keeps_the_crash S24-L15 published-recovered

@@ -37,6 +37,7 @@ stop_probe() {
 # No real PID or endpoint is read: each ps query must match the synthetic PID.
 test_launch_proof_omp_executable_identity() (
   local synthetic_comm synthetic_args
+  # shellcheck disable=SC2329 # tests/lib.sh calls it.
   ps() {
     case "$*" in
       '-p 2000000000 -o comm=') printf '%s\n' "$synthetic_comm" ;;
@@ -160,6 +161,7 @@ test_launch_proof_recorded_native_identity() {
     fi
   }
   INFO=
+  # shellcheck disable=SC2329 # bin/fm-launch-proof-lib.sh calls it.
   fm_backend_herdr_cli() {
     case "$*" in
       'lab pane process-info --pane w1:p1') printf '%s' "$INFO" ;;

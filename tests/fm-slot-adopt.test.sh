@@ -531,7 +531,7 @@ test_many_ignored_paths_print_a_sample_and_write_the_complete_report() {
   [ "$(python3 -c 'import os, sys; print("%o" % (os.stat(sys.argv[1]).st_mode & 0o777))' "$file")" = 600 ] || fail 'the report file is not mode 600'
   [ "$(cat "$file")" = "$full" ] || fail "the report file is not the complete report: $(diff <(printf '%s\n' "$full") "$file")"
   # every printed line is a line of the complete report, apart from the sample line
-  ! printf '%s\n' "$out" | grep -v '^  sampled: ' | grep -qvxF -f "$file" || fail "stderr printed a line the file does not hold: $out"
+  ! grep -qvxF -f "$file" < <(printf '%s\n' "$out" | grep -v '^  sampled: ') || fail "stderr printed a line the file does not hold: $out"
   # the file is replaced on the next run, never left stale
   rm -rf "$W_SLOT/build"
   out=$(STATE=$W_STATE drift)
