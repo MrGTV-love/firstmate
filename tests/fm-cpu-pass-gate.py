@@ -241,6 +241,61 @@ try:
             change(db, "UPDATE step_results SET status = 'running', agent_pid = NULL WHERE run_id = ?", (run,))
             facts(folder, available=int(8.5 * GIB), runs=[('repo', r, tenth) for r in names[index + 1:]])
 
+        # Queued runs whose launch history is not shown complete (an ungated agent ran in each, as an omp review does):
+        # S = 8, R = 3, budget 9 + what the runs hold. While b's census shows a leftover beside its gate, b keeps its
+        # history R and a waits (8 + 3.1 + 0.2 > 9.2); once each run's census holds only its own queued gate, neither is
+        # charged and a starts (8.2 <= 9.2). The reading's process list is the decisive fact: the rows stay unchanged.
+        folder, db, env = gate_case('gate-queued-history', available=9 * GIB, runs=[(r, 'ci', 'fixing', 4242) for r in 'ab'])
+        for run in 'ab':
+            change(db, "INSERT INTO agent_invocations (id, run_id, step_name, purpose, started_at, completed_at, duration_ms,"
+                       " exit_status, session_key, agent) VALUES (?, ?, 'review', 'review', 1, 2, 1, 'ok', ?, 'acp:omp')",
+                   ('omp-' + run, run, 'omp-key-' + run))
+        leftover = subprocess.Popen(['sleep', '600'], start_new_session=True)
+        children.append(leftover)
+        stray = ('repo', 'b', tenth, leftover.pid, start_us(leftover.pid))
+        facts(folder, available=9 * GIB, runs=[stray])
+        queued = {}
+        for run in 'ab':
+            queued[run] = gate(folder, env, run)[0]
+            wait_for(lambda: live_entries(folder) == len(queued), run + ' queued')
+        own = [('repo', r, tenth, queued[r].pid, start_us(queued[r].pid)) for r in 'ab']
+        facts(folder, available=9 * GIB, runs=own + [stray])
+        wait_for(lambda: 'b:ci-unproven:%d' % (3 * GIB + 2 * tenth) in (folder / 'gate-a.stderr').read_text(),
+                 'a leftover beside its gate keeps the queued run charged')
+        assert 'a:waiter:%d' % tenth in (folder / 'gate-a.stderr').read_text(), (folder / 'gate-a.stderr').read_text()
+        assert not (folder / 'a.agent').exists(), 'a started while b kept a leftover'
+        facts(folder, available=9 * GIB, runs=own)
+        wait_for(lambda: (folder / 'a.agent').exists(), 'a starts once each queued run holds only its own gate')
+        leftover.kill(); leftover.wait()
+        for run in 'ab':
+            (folder / (run + '.release')).touch()
+        finish(queued['a'])
+        # a, back to waiting on CI and no longer queued, keeps its history R (only a queued run is spared): room for b.
+        change(db, "UPDATE step_results SET status = 'running', agent_pid = NULL WHERE run_id = 'a'")
+        facts(folder, available=12 * GIB, runs=own[1:])
+        finish(queued['b'])
+
+        # The same rule on the real process census, which the deciding gate reads by spawning its own child in the run
+        # worktree: that reader is never counted as the run's, while a leftover beside the gate still is. S = 8, R = 3,
+        # budget 8.5 + what the run holds: charged, x waits; holding only its gate, x starts.
+        folder, db, env = gate_case('gate-queued-census', available=int(8.5 * GIB), runs=[('x', 'ci', 'fixing', 4242)])
+        change(db, "INSERT INTO agent_invocations (id, run_id, step_name, purpose, started_at, completed_at, duration_ms,"
+                   " exit_status, session_key, agent) VALUES ('omp-x', 'x', 'review', 'review', 1, 2, 1, 'ok', 'omp-key-x', 'acp:omp')")
+        nm_home = os.path.realpath(folder) + '/nm'
+        worktree = os.path.join(nm_home, 'worktrees', 'repo', 'x')
+        os.makedirs(worktree)
+        change(db, "UPDATE runs SET worktree_dir = ? WHERE id = 'x'", (worktree,))
+        leftover = subprocess.Popen(['sleep', '600'], cwd=worktree, start_new_session=True)
+        children.append(leftover)
+        child, log = gate(folder, dict(env, CASE_REAL_CENSUS='1', NM_HOME=nm_home), 'x', cwd=worktree)
+        wait_for(lambda: 'x:ci-unproven:' in log.with_suffix('.stderr').read_text(), 'a leftover keeps the queued run charged',
+                 log=log, child=child)
+        assert not (folder / 'x.agent').exists(), 'x started while it kept a leftover'
+        leftover.kill(); leftover.wait()
+        wait_for(lambda: (folder / 'x.agent').exists(), 'x starts once the real census holds only its gate', log=log, child=child)
+        (folder / 'x.release').touch()
+        finish(child)
+
         # Ended attempts and retries: an attempt record whose root no longer lives, and no process of which could
         # remain, reserves nothing; each live attempt of one run reserves its own R.
         folder, db, env = gate_case('gate-holders', available=12 * GIB, runs=[('x', 'ci', 'running', None)])
@@ -702,17 +757,21 @@ os.waitpid(child, 0)
         facts(folder, available=int(8.5 * GIB))
         (folder / 'x.release').touch()
         finish(gate(folder, env, 'x')[0])
-        # Main 1727: an earlier launch of X that is not shown ended (no row binds it) is no genuine first start either:
-        # the launch waits (3 + 8 = 11 against 8.5), and starts once that launch is shown ended (8 against 8.5).
+        # Main 1727 as narrowed by the owner decision of 2026-12-04: X's earlier launch is not shown ended (no activation
+        # record, so X counts as created before it). While the census attributes a leftover of it to X beside X's queued
+        # gate, the launch waits (R + 8 = 11 against 8.5); once only X's own gate is X's, it starts (8 against 8.5).
         folder, db, env = gate_case('m1712-same-run-unproven', available=int(8.5 * GIB), runs=[('x', 'ci', 'running', None)], proven=False)
-        facts(folder, available=int(8.5 * GIB))
+        leftover = subprocess.Popen(['sleep', '600'], start_new_session=True)
+        children.append(leftover)
+        facts(folder, available=int(8.5 * GIB), runs=[('repo', 'x', 0, leftover.pid, start_us(leftover.pid))])
         child, log = gate(folder, env, 'x')
         wait_for(lambda: 'waiting' in log.with_suffix('.stderr').read_text() or (folder / 'x.agent').exists(), 'the launch decides')
         time.sleep(1)
         harm('m1727-same-run-unproven', not (folder / 'x.agent').exists(), 'the launch passed its own unproven earlier launch', log.with_suffix('.stderr').read_text())
         wait_for(lambda: 'x:ci-unproven:%d' % (3 * GIB) in log.with_suffix('.stderr').read_text(), 'the unproven launch counted at R')
-        activate(folder, at=int(time.time()) - 1000)  # the activation record predates the run, and its launch is shown ended
-        prove(folder, db, 'x')
+        facts(folder, available=int(8.5 * GIB))  # the leftover is gone: nothing but X's own gate remains of X
+        wait_for(lambda: (folder / 'x.agent').exists(), 'the launch starts once only its own gate is left of X')
+        leftover.kill(); leftover.wait()
         (folder / 'x.release').touch()
         finish(child)
 
