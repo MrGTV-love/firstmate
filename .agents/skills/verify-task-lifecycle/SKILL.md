@@ -151,7 +151,8 @@ Exit 0 means every property holds.
 On a violation, `check.sh` reruns TLC once per property, because TLC names a violated invariant but not a violated temporal property; it prints each violated property with TLC's path to it and exits 12 for safety or 13 for liveness.
 `--all` exits 0 only when both targets pass and every variant violates exactly its `Violates:` properties.
 TLC stops at the first violated invariant, so a custody variant reports one property.
-On 2026-12-04, with TLC 2.19 and OpenJDK 27, the target run took about 6 seconds; on 2026-12-05, with single-worker reruns, `--all` took about two minutes.
+On 2026-12-04, with TLC 2.19 and OpenJDK 27, the lifecycle target took about 6 seconds; on 2026-12-05, with single-worker reruns, `--all` took about two minutes before the custody configs existed.
+On 2026-12-05 on a host at load 165, the custody target took 12 to 15 seconds against 27 for the lifecycle target, and `--all` took about 12 minutes.
 A safety violation's path is the shortest one; a liveness violation's path is a lasso whose prefix may wander and differ between runs, so read the cycle at its end.
 It needs a Java runtime (`brew install openjdk`) and TLC 2.19 from the TLA+ Toolbox (`brew install --cask tla+-toolbox`); `FM_TLA_JAVA` and `FM_TLA2TOOLS_JAR` override the paths.
 
