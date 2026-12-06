@@ -28,7 +28,7 @@ test_memory_fallback_spends_only_the_remaining_root_deadline() {
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
   exit 0
 fi
 for arg in "$@"; do
@@ -376,6 +376,8 @@ SH
 #!/usr/bin/env bash
 owner_dependency_value=ok
 SH
+  # The cd is not the function's last command: ShellCheck 0.12.0 counts a
+  # final cd's status as the function's return status and stays quiet.
   cat > "$owner" <<SH
 #!/usr/bin/env bash
 # shellcheck source=$dep
@@ -383,6 +385,7 @@ SH
 owner_bad() {
   printf '%s\n' "\$owner_dependency_value"
   cd "\$1"
+  pwd
 }
 SH
   cat > "$test_root" <<SH
@@ -516,7 +519,7 @@ test_zero_changed_files_exits_clean() {
   out=$(PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' FM_TEST_GIT_BRANCH=feature \
     FM_TEST_GIT_DIFF_FILE="$diff_file" "$LINT" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "zero changed lint targets must exit 0, got $rc"$'\n'"$out"
-  assert_contains "$out" "ShellCheck 0.11.0" "zero-changed run did not print the ShellCheck version line"
+  assert_contains "$out" "ShellCheck 0.12.0" "zero-changed run did not print the ShellCheck version line"
   assert_contains "$out" "no changed lint targets" "zero-changed run did not note the empty target set"
   assert_contains "$out" "workflow files valid" \
     "zero-changed run skipped workflow YAML validation"
@@ -541,7 +544,7 @@ SH
     FM_TEST_FLAG_LOG="$flag_log" FM_TEST_MODE_LOG="$mode_log" \
     "$LINT" "$fixture" 2>&1) \
     || fail "CI lint with explicit path failed"$'\n'"$out"
-  [ "$(cat "$mode_log")" = on ] \
+  [ "$(cat "$mode_log")" = local ] \
     || fail "CI lint disabled dataflow analysis"
   fm_lint_assert_flag_log "$flag_log" yes none
   pass "fm-lint.sh CI keeps source following without the local exclusion list"

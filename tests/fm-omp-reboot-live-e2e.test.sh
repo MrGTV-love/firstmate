@@ -266,9 +266,9 @@ exercise_native_pane() {
   NATIVE_LAUNCH_PENDING=0
   printf 'native child captured: pid=%s start=%s\n' "$PID" "$start"
   environment=$(fm_remote_herdr_process_env "$PID") || fail 'native omp live environment could not be read'
-  printf '%s\n' "$environment" | grep -Eq '^(PATH|HOME)=' \
+  grep -Eq '^(PATH|HOME)=' <<<"$environment" \
     || fail 'native omp live environment was not positively readable'
-  if printf '%s\n' "$environment" | grep -q '^FM_SPAWN_GEN='; then
+  if grep -q '^FM_SPAWN_GEN=' <<<"$environment"; then
     fail 'native omp unexpectedly inherited a Firstmate spawn pin'
   fi
   python3 - "$NATIVE_HOME" "$environment" <<'PY'

@@ -339,7 +339,7 @@ use strict;
 use warnings;
 use Fcntl qw(:flock);
 if ((\$ARGV[0] // '') eq '--version') {
-    print "ShellCheck - shell script analysis tool\nversion: 0.11.0\n";
+    print "ShellCheck - shell script analysis tool\nversion: 0.12.0\n";
     exit 0;
 }
 my \$run = \$ARGV[-1] =~ m{/two/} ? 'two' : 'one';
@@ -1011,7 +1011,7 @@ SH
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = "--version" ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
   exit 0
 fi
 printf '%s\n' "$$" > "$FM_TEST_SHELLCHECK_PID"
@@ -1208,7 +1208,7 @@ test_memory_failure_retries_without_external_sources() {
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
   exit 0
 fi
 follow=no
@@ -1308,7 +1308,7 @@ test_cache_key_wait_preserves_root_retry_budget() {
   cat > "$fakebin/shellcheck" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
   exit 0
 fi
 [ "${FM_TEST_SEED:-0}" = 1 ] && exit 0
@@ -1425,7 +1425,7 @@ fm_lint_write_growing_shellcheck() {  # <fakebin>
   cat > "$1/shellcheck" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.12.0\n'
   exit 0
 fi
 follow=no

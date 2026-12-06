@@ -556,8 +556,8 @@ never_send_check() {
 never_send_load
 KIND=ship
 if ! fm_brief_heading_present "$BRIEF" '# Current ship Firstmate spec' &&
-  fm_brief_heading_parse "$BRIEF" '# Setup' unfenced-body |
-    grep -qxF 'This is a SCOUT task: the deliverable is a written report, not a PR.'; then KIND=scout; fi
+  grep -qxF 'This is a SCOUT task: the deliverable is a written report, not a PR.' \
+    < <(fm_brief_heading_parse "$BRIEF" '# Setup' unfenced-body); then KIND=scout; fi
 fm_typesafe_brief_task "$BRIEF" "$NEVER_SEND_PATH" "$TASK_TEXT" "$KIND" \
   || never_send_off "$FM_TYPESAFE_WITHHELD_REASON"
 # The TypeScript adapter runs under bun when installed, else node with type
