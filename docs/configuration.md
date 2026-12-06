@@ -1338,6 +1338,7 @@ Ship and scout completion requires delivery evidence or the captain's own words,
 A ship or scout task with a live record completes only through [`bin/fm-teardown.sh`](../bin/fm-teardown.sh), whose header owns landing proofs, missing-copy admission, report requirements, and captain-authorized forced discard.
 A pull request that finishes a queued item names it with a `Closes-backlog-item: <item-id>` line in the closes block of its body, and [`bin/fm-pr-merge.sh`](../bin/fm-pr-merge.sh) closes each named item through that same direct completion, with the merged pull request as proof, once it has proved and recorded the merge in that same call.
 A queued (`--auto`), forge-unconfirmed or externally seen merge runs no close, and the items its body names stay open; backlog item `fm-pr-close-items-queued-and-polled-merges` owns that gap.
+A taskless landing ([`bin/fm-pr-merge.sh`](../bin/fm-pr-merge.sh)'s header) runs no close either.
 A merge train names each landed pull request with a `Train-member: <pull request URL>` line in its closes block and closes its members' items too, with the train as the proof: the `Closes-backlog-item:` lines in each member's own closes block, and any task whose `state/<task>.meta` records `pr=` equal to the full member URL, through the same completion as every other named item (so a ship or scout task with a live record is refused and reported, as below).
 [`bin/fm-pr-closes-lib.sh`](../bin/fm-pr-closes-lib.sh)'s header is the one owner of the closes block, and only its lines close anything; it reads each body once, and every close and report comes from that one result.
 The block is honored only on positive proof; any doubt refuses the whole body:
@@ -1866,7 +1867,8 @@ A `flock` that fails for any reason other than a held lock runs the suite withou
 
 ## Gate defaults (.no-mistakes.yaml)
 
-The tracked `.no-mistakes.yaml` sets `test.evidence.store_in_repo: true` and pins `commands.lint` to `bin/fm-lint.sh`, the same owner CI invokes.
+The tracked `.no-mistakes.yaml` sets `test.evidence.store_in_repo: true` and pins `commands.lint` to `bin/fm-lint.sh && bin/fm-pr-guards.sh`, the same owners CI invokes.
+`bin/fm-pr-guards.sh` runs the test-size and guard checks of CI's `Test coverage guard` job, so a violation fails the lint step, where lint auto-fix can repair it before push.
 Storing evidence in the repo publishes each run's test artifacts to the orphan `no-mistakes/evidence` branch and links them from the PR body, instead of keeping them on local disk under the no-mistakes home.
 
 That branch shares no history with code branches, so evidence never enters a pushed feature branch or the default branch; the worktree's `.no-mistakes/` stays local and CI rejects tracked entries under that path.
