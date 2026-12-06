@@ -221,7 +221,7 @@ def launch_patch(model, effort, cwd, dsh, session_id, primary_root=None, skill_p
         {"id": "llm-deepseek", "config": {"apiKeyEnv": API_KEY_ENV, "models": [{"id": model}]}},
         {"id": "session-persistence-jsonl", "config": {"root": str(dsh / "sessions"), "compression": "none"}},
         *([{"insert": [{"id": "firstmate-primary", "name": str(Path(primary_root) / ".dsh" / "fm-primary.mjs"),
-            "config": {"root": primary_root, "home": str(Path(cwd).resolve()), "launch": str(dsh.parent)}}]}] if primary_root else []),
+            "config": {"root": primary_root, "home": str(Path(cwd).resolve())}}]}] if primary_root else []),
     ]
     if skill_picker:
         fm_root = str(Path(skill_picker["fmRoot"]).resolve())

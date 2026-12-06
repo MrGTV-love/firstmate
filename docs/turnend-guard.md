@@ -148,8 +148,8 @@ Such a session stands down from these surfaces:
 - The omp watcher extension, except a local secondmate's task-session proof, and the omp turn-end extension's loaded marker, session-start delivery, and live-model record.
 - The OpenCode watcher arm.
 
-The [DSH primary launch boundary](sessionstart-nudge.md#dsh) clears every marker and the `FM_SUPERVISOR` opt-in.
-A [native DSH Web attachment](supervision-protocols/dsh.md) instead refuses a server that inherited a Claude Code background-job marker, and never changes that server's shared environment.
+The [DSH primary launch boundary](sessionstart-nudge.md#dsh) unsets `FM_NON_SUPERVISOR` and the `FM_SUPERVISOR` opt-in and sets both Claude job markers empty.
+Any [DSH attachment](supervision-protocols/dsh.md), legacy or Web, refuses a DSH process still carrying a non-empty Claude Code background-job marker unless `FM_SUPERVISOR=1`, and never changes that process's environment when it refuses.
 A secondmate launch blanks both Claude job markers even when `config/launch-env-allowlist` keeps them, because a secondmate supervises its own home.
 `tests/fm-turnend-non-supervisor.test.sh`, `tests/fm-sessionstart-non-supervisor.test.sh`, `tests/fm-pi-watch-non-supervisor.test.sh`, and `tests/fm-omp-non-supervisor.test.sh` hold the regressions.
 

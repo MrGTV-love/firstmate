@@ -12,13 +12,52 @@ TMP=$(fm_test_tmproot fm-dsh-primary)
 node "$ROOT/tests/fm-dsh-web-lock.mjs" "$ROOT" "$TMP" "$ROOT/bin/fm-dsh-lib.sh"
 if [ -n "${FM_DSH_SDK_ANCHOR:-}" ]; then
   node "$ROOT/tests/fm-dsh-primary-web.mjs" "$ROOT" "$TMP" "$FM_DSH_SDK_ANCHOR"
+  # DSH's real layered .env loader fills only unset variables, so the empty
+  # Claude job markers the legacy attachment leaves behind survive a restart's
+  # .env reload while an unset marker would be refilled from a stale .env.
+  node --input-type=module - "$ROOT" "$TMP" "$FM_DSH_SDK_ANCHOR" <<'JS'
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdirSync, writeFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {join, resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const [root, tmp, anchor] = process.argv.slice(2);
+const boot = pathToFileURL(createRequire(resolve(anchor)).resolve('@deepseek-ai/dsh-app-boot')).href;
+const primary = pathToFileURL(join(root, '.dsh/fm-primary.mjs')).href;
+const project = join(tmp, 'dotenv-project'), dshHome = join(tmp, 'dotenv-dsh-home');
+mkdirSync(project, {recursive: true});
+mkdirSync(dshHome, {recursive: true});
+writeFileSync(join(project, '.env'), 'CLAUDE_JOB_DIR=/tmp/x\nCLAUDE_BG_SESSION_CREDENTIAL=stale-credential\n');
+const child = `
+  const [boot, primary, attach, root, home] = process.argv.slice(1);
+  if (attach === 'attach') await (await import(primary)).apply({on() {}, effect() {}}, {root, home});
+  (await import(boot)).loadLayeredEnv('dsh', process.cwd(), () => {});
+  const {spawnSync} = await import('node:child_process');
+  const standsDown = spawnSync('bash', ['-c', '. "$1/bin/fm-hook-host-lib.sh"; fm_is_non_supervisor_session', '_', root], {env: process.env}).status === 0;
+  console.log(JSON.stringify([process.env.CLAUDE_JOB_DIR ?? null, process.env.CLAUDE_BG_SESSION_CREDENTIAL ?? null, standsDown]));
+  process.exit(0);`;
+const run = (markers, attach) => {
+  const env = {...process.env, DSH_HOME: dshHome, ...markers};
+  for (const key of ['CLAUDE_JOB_DIR', 'CLAUDE_BG_SESSION_CREDENTIAL', 'FM_NON_SUPERVISOR', 'FM_SUPERVISOR']) if (!(key in markers)) delete env[key];
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', child, boot, primary, attach, root, join(tmp, 'dotenv-home')],
+    {cwd: project, env, encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout.trim().split('\n').pop());
+};
+assert.deepEqual(run({}, 'load'), ['/tmp/x', 'stale-credential', true], 'an unset marker is refilled from a stale .env');
+assert.deepEqual(run({CLAUDE_JOB_DIR: '', CLAUDE_BG_SESSION_CREDENTIAL: ''}, 'load'), ['', '', false], 'a set-but-empty marker is not refilled');
+assert.deepEqual(run({}, 'attach'), ['', '', false], 'after a legacy attachment a .env reload cannot refill the markers');
+console.log('ok - native DSH .env loading cannot refill the empty Claude job markers a legacy attachment leaves');
+JS
 else
   printf 'skip - native Web SDK fixtures require FM_DSH_SDK_ANCHOR pointing to an installed DSH package.json; portable tests are not native Web E2E\n'
 fi
-# DSH builds every model tool command's environment from the shared Web
-# server's process.env, so a server started from a Claude Code background job
-# would pass that job's markers to the attached primary's commands; the
-# attachment refuses such a server rather than editing the shared environment.
+# DSH builds every model tool command's environment from its own process.env,
+# so a DSH process started from a Claude Code background job would pass that
+# job's markers to the attached primary's commands. Every attachment path, the
+# legacy root/home startup as well as a Web sessionId, refuses such a process
+# unless FM_SUPERVISOR=1, before it subscribes or edits the environment.
 node --input-type=module - "$ROOT" "$TMP" <<'JS'
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -27,47 +66,40 @@ import {pathToFileURL} from 'node:url';
 const [root, tmp] = process.argv.slice(2);
 const {apply} = await import(pathToFileURL(join(root, '.dsh/fm-primary.mjs')));
 const home = join(tmp, 'web-markers-home');
+const legacyHome = join(tmp, 'legacy-markers-home');
 const live = new Map();
 const handlers = new Map();
 const agents = {get: id => live.get(id)};
-const services = {profileContext: {name: 'web'}, agents};
-const web = {get: key => services[key], effect() {}, on(event, fn) {handlers.set(event, fn);}, agents};
+const host = name => ({get: key => ({agents, profileContext: {name}})[key], effect() {}, on(event, fn) {handlers.set(event, fn);}, agents});
+const web = host('web');
+const tui = host('dsh-tui');
 const agent = (id, header = {}) => ({id, session: {header: {cwd: home, ...header}},
   ctx: {plugin: () => ({await: async () => {}, dispose() {}})}});
 const toolStandsDown = () => spawnSync('bash', ['-c', '. "$1/bin/fm-hook-host-lib.sh"; fm_is_non_supervisor_session', '_', root],
   {env: {...process.env}}).status === 0;
 const sharedEnv = () => JSON.stringify(Object.entries(process.env).sort());
+const refusal = key => new RegExp(`^Error: Firstmate attachment refused: this DSH process carries the Claude Code background-job marker ${key};.*start dsh outside the Claude Code background job.*FM_SUPERVISOR=1`);
 await assert.rejects(apply(web, {root, home}), /requires a native sessionId/);
-{
-  const overlay = {get: key => ({agents, profileContext: {name: 'custom-host'}})[key], effect() {}, on(event, fn) {handlers.set(event, fn);}, agents};
-  Object.assign(process.env, {CLAUDE_JOB_DIR: join(tmp, 'claude-job'), DSH_FM_LAUNCH_RUNTIME: join(tmp, 'runtime')});
-  const before = sharedEnv();
-  for (const config of [{root, home}, {root, home, launch: join(tmp, 'elsewhere')}, {root, home, launch: ''}]) {
-    await assert.rejects(apply(overlay, config), /launch-owned runtime proof/);
-    assert.equal(sharedEnv(), before, 'a config without matching launch proof must not touch the shared environment');
-  }
-  delete process.env.DSH_FM_LAUNCH_RUNTIME;
-  await assert.rejects(apply(overlay, {root, home, launch: join(tmp, 'runtime')}), /launch-owned runtime proof/);
-  delete process.env.CLAUDE_JOB_DIR;
-  assert.equal(handlers.size, 0);
-}
-// Each Claude Code background-job marker alone must refuse the attachment
-// before it subscribes or touches the shared server environment, whatever the
-// target agent, so no tool and no already-open shell loses its marker.
+// Each Claude Code background-job marker alone must refuse the attachment on
+// the legacy path and on the Web path before it subscribes or touches the
+// process environment, so no tool and no already-open shell loses its marker.
 for (const marker of [{CLAUDE_JOB_DIR: join(tmp, 'claude-job')}, {CLAUDE_BG_SESSION_CREDENTIAL: 'fixture-credential'}]) {
+  const [key] = Object.keys(marker);
   Object.assign(process.env, marker);
   const primary = agent('fixture-web-session');
   live.set(primary.id, primary);
-  const before = sharedEnv();
-  await assert.rejects(apply(web, {root, home, sessionId: primary.id}), /refused: this DSH server inherited the Claude Code background-job marker/);
-  assert.equal(sharedEnv(), before, `a refused attachment must leave the shared environment untouched: ${Object.keys(marker)}`);
-  assert.equal(handlers.size, 0, 'a refused attachment must not subscribe to agent events');
-  assert.equal(toolStandsDown(), true, `a refused attachment must leave other tools standing down: ${Object.keys(marker)}`);
-  for (const key of Object.keys(marker)) delete process.env[key];
+  for (const [path, ctx, config] of [['legacy', tui, {root, home: legacyHome}], ['Web', web, {root, home, sessionId: primary.id}]]) {
+    const before = sharedEnv();
+    await assert.rejects(apply(ctx, config), error => refusal(key).test(String(error)), `the ${path} path must refuse a process carrying ${key}`);
+    assert.equal(sharedEnv(), before, `a refused ${path} attachment must leave the environment untouched: ${key}`);
+    assert.equal(handlers.size, 0, `a refused ${path} attachment must not subscribe to agent events: ${key}`);
+    assert.equal(toolStandsDown(), true, `a refused ${path} attachment must leave other tools standing down: ${key}`);
+  }
+  delete process.env[key];
   live.clear();
 }
 // The explicit FM_SUPERVISOR=1 opt-in already makes every tool supervise, so
-// the attachment proceeds and still changes nothing in the shared environment.
+// the Web attachment proceeds and still changes nothing in the shared environment.
 Object.assign(process.env, {CLAUDE_JOB_DIR: join(tmp, 'claude-job'), FM_SUPERVISOR: '1'});
 const supervised = agent('fixture-web-session');
 live.set(supervised.id, supervised);
@@ -82,7 +114,31 @@ before = sharedEnv();
 await apply(web, {root, home, sessionId: 'fixture-web-session'});
 assert.equal(sharedEnv(), before, 'the operator\'s explicit FM_NON_SUPERVISOR stays in the shared environment');
 delete process.env.FM_NON_SUPERVISOR;
-console.log('ok - a Web attachment refuses a server carrying either Claude background-job marker and never changes the shared server environment');
+live.clear();
+console.log('ok - every attachment path refuses a DSH process carrying either Claude background-job marker and never changes its environment');
+// The launcher-owned legacy process sets both markers empty: it attaches,
+// keeps them present and empty so DSH's .env loader (which fills only unset
+// variables) cannot refill them on /restart, and drops the operator's own FM_*
+// markers. A second mount in that environment (the /restart shape) attaches again.
+handlers.clear();
+Object.assign(process.env, {CLAUDE_JOB_DIR: '', CLAUDE_BG_SESSION_CREDENTIAL: '', FM_NON_SUPERVISOR: '1', FM_SUPERVISOR: ''});
+for (const mount of ['first', 'second']) {
+  await apply(tui, {root, home: legacyHome});
+  assert.equal(handlers.has('agent/created'), true, `the ${mount} legacy mount with empty markers must attach`);
+  assert.deepEqual(['CLAUDE_JOB_DIR', 'CLAUDE_BG_SESSION_CREDENTIAL', 'FM_NON_SUPERVISOR', 'FM_SUPERVISOR'].map(key => [key, key in process.env, process.env[key]]),
+    [['CLAUDE_JOB_DIR', true, ''], ['CLAUDE_BG_SESSION_CREDENTIAL', true, ''], ['FM_NON_SUPERVISOR', false, undefined], ['FM_SUPERVISOR', false, undefined]],
+    `the ${mount} legacy mount must keep the Claude job markers present and empty and drop the FM_* markers`);
+  assert.equal(toolStandsDown(), false, `tools of the ${mount} legacy mount must supervise`);
+  handlers.clear();
+}
+// FM_SUPERVISOR=1 admits a marked legacy process, which then owns its
+// environment: the markers become empty and the opt-in is dropped.
+Object.assign(process.env, {CLAUDE_JOB_DIR: join(tmp, 'claude-job'), CLAUDE_BG_SESSION_CREDENTIAL: 'fixture-credential', FM_SUPERVISOR: '1'});
+await apply(tui, {root, home: legacyHome});
+assert.equal(handlers.has('agent/created'), true, 'an FM_SUPERVISOR=1 legacy process must attach');
+assert.deepEqual([process.env.CLAUDE_JOB_DIR, process.env.CLAUDE_BG_SESSION_CREDENTIAL, 'FM_SUPERVISOR' in process.env], ['', '', false]);
+assert.equal(toolStandsDown(), false, 'tools of an FM_SUPERVISOR=1 legacy mount must supervise');
+console.log('ok - the legacy process attaches with empty Claude job markers, keeps them empty across a remount, and admits a marked process only under FM_SUPERVISOR=1');
 JS
 node --input-type=module - "$ROOT" "$TMP" <<'JS'
 import assert from 'node:assert/strict';
@@ -128,8 +184,7 @@ function setup(name, {failArm = false, failStart = false, slowStart = false} = {
   const followups = [];
   const injected = [];
   const agent = {id: name, session: {header: {cwd: home}}, inject(value) {injected.push(value);}, followup(value) {followups.push(value);}};
-  process.env.DSH_FM_LAUNCH_RUNTIME = dir;
-  apply(ctx, {root: dir, home, launch: dir});
+  apply(ctx, {root: dir, home});
   const emit = (type, payload) => handlers.get(type)?.(payload);
   const step = messages => handlers.get('agent/pre-step')({agent, messages, turn: 1, step: 1, signal: new AbortController().signal},
     async () => ({kind: 'enter', messages}));
@@ -354,8 +409,7 @@ while :; do sleep 0.05; done
 const owner = spawn(process.execPath, ['--input-type=module', '-e', `
   const {apply} = await import(${JSON.stringify(pathToFileURL(join(root, '.dsh/fm-primary.mjs')).href)});
   const handlers = new Map();
-  process.env.DSH_FM_LAUNCH_RUNTIME = ${JSON.stringify(crashRoot)};
-  apply({on: (event, fn) => handlers.set(event, fn), effect() {}}, ${JSON.stringify({root: crashRoot, home: crash.home, launch: crashRoot})});
+  apply({on: (event, fn) => handlers.set(event, fn), effect() {}}, ${JSON.stringify({root: crashRoot, home: crash.home})});
   await handlers.get('agent/created')({agent: {id: 'crash', session: {header: {cwd: ${JSON.stringify(crash.home)}}}, inject() {}, followup() {}}});
   setInterval(() => {}, 1000);
 `], {stdio: 'ignore'});
@@ -427,8 +481,7 @@ function hostFixture(name, {config = [], lock = 'self'} = {}) {
     writeFileSync(home + '/state/.lock', ${lock === 'self' ? 'String(process.pid)' : JSON.stringify(lock)});
     const handlers = new Map();
     const stops = [];
-    process.env.DSH_FM_LAUNCH_RUNTIME = ${JSON.stringify(dir)};
-    apply({on: (event, fn) => handlers.set(event, fn), effect: fn => stops.push(fn())}, ${JSON.stringify({root: dir, home, launch: dir})});
+    apply({on: (event, fn) => handlers.set(event, fn), effect: fn => stops.push(fn())}, ${JSON.stringify({root: dir, home})});
     const agent = {id: 'host', session: {header: {cwd: home}}, inject() {},
       followup: input => appendFileSync(home + '/state/followups', JSON.stringify(input.content[0].text) + '\\n')};
     process.on('SIGTERM', () => { for (const stop of stops) stop(); process.exit(0); });

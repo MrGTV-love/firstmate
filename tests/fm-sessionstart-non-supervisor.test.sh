@@ -228,8 +228,12 @@ test_dsh_primary_launcher_clears_non_supervisor_markers_and_establishes_supervis
   cat > "$p/fake/dsh-tui" <<SH
 #!/usr/bin/env bash
 [ "\${1:-}" = version ] && exit 0
-if [ -n "\${FM_NON_SUPERVISOR+x}" ] || [ -n "\${CLAUDE_JOB_DIR+x}" ] || [ -n "\${CLAUDE_BG_SESSION_CREDENTIAL+x}" ] || [ -n "\${FM_SUPERVISOR+x}" ]; then
-  echo "inherited supervisor/non-supervisor markers were not cleared" >&2
+# The Claude job markers arrive present and empty, so DSH's .env loader (which
+# fills only unset variables) cannot refill them; the FM_* markers are unset and
+# the launcher exports no launch proof.
+if [ -n "\${FM_NON_SUPERVISOR+x}" ] || [ -n "\${FM_SUPERVISOR+x}" ] || [ -n "\${DSH_FM_LAUNCH_RUNTIME+x}" ] \
+  || [ "\${CLAUDE_JOB_DIR-unset}" != "" ] || [ "\${CLAUDE_BG_SESSION_CREDENTIAL-unset}" != "" ]; then
+  echo "inherited supervisor/non-supervisor markers were not cleared: FM_NON_SUPERVISOR=\${FM_NON_SUPERVISOR-unset} FM_SUPERVISOR=\${FM_SUPERVISOR-unset} DSH_FM_LAUNCH_RUNTIME=\${DSH_FM_LAUNCH_RUNTIME-unset} CLAUDE_JOB_DIR=\${CLAUDE_JOB_DIR-unset} CLAUDE_BG_SESSION_CREDENTIAL=\${CLAUDE_BG_SESSION_CREDENTIAL-unset}" >&2
   exit 12
 fi
 "$RUN" --source startup </dev/null > "\$FM_FAKE_DSH_DIGEST" || exit \$?
@@ -256,7 +260,7 @@ SH
   assert_zero_bytes "$p/child.out" "descendant non-supervisor jobs inside DSH primary must emit nothing"
   assert_absent "$p/child-home/state/.lock" "descendant non-supervisor jobs inside DSH primary must not acquire lock"
 
-  pass "fm-dsh-primary.sh clears inherited markers for primary digest without leaking FM_SUPERVISOR=1 to descendants"
+  pass "fm-dsh-primary.sh sets the Claude job markers empty and unsets the FM_* markers for the primary digest without leaking FM_SUPERVISOR=1 to descendants"
 }
 
 fm_test_run_cases \

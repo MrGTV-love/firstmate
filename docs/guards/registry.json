@@ -189,7 +189,7 @@
     "captain-hold-release-attended-only",
     "relaunch-refuses-primary-checkout",
     "stow-guard-compaction-ask",
-    "dsh-web-job-marker-refusal"
+    "dsh-job-marker-refusal"
   ],
   "guards": [
     {
@@ -8594,18 +8594,18 @@
       ]
     },
     {
-      "id": "dsh-web-job-marker-refusal",
+      "id": "dsh-job-marker-refusal",
       "version": "1",
       "owner": ".dsh/fm-primary.mjs",
-      "invariant": "A native DSH Web attachment never runs in a server that carries a Claude Code background-job marker.",
+      "invariant": "No Firstmate DSH attachment, legacy or Web, runs in a DSH process that carries a Claude Code background-job marker, unless the operator sets FM_SUPERVISOR=1.",
       "layer": "runtime-block",
-      "source": "CLAUDE_JOB_DIR and CLAUDE_BG_SESSION_CREDENTIAL in the DSH server's process.env, with FM_SUPERVISOR as the operator's explicit opt-in",
-      "trigger": "a Web attachment while the server environment holds either non-empty marker and FM_SUPERVISOR is not 1",
+      "source": "CLAUDE_JOB_DIR and CLAUDE_BG_SESSION_CREDENTIAL in the DSH process.env, which every model tool command inherits, with FM_SUPERVISOR as the operator's explicit opt-in",
+      "trigger": "any attachment (legacy root/home startup or Web sessionId), as its first statement, while the process environment holds either non-empty marker and FM_SUPERVISOR is not 1",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "Start dsh web outside the Claude Code background job, or set FM_SUPERVISOR=1 to opt the server into supervision; see docs/supervision-protocols/dsh.md.",
+      "remedy": "Start dsh outside the Claude Code background job or remove the stale marker from its environment or .env, or set FM_SUPERVISOR=1 to supervise deliberately; see docs/supervision-protocols/dsh.md.",
       "budget": 1,
-      "budget_reason": "One refused attachment before the operator restarts the server; the attachment subscribes to nothing and acquires nothing, and no retry loop is implemented.",
+      "budget_reason": "One refused attachment before the operator restarts dsh; the attachment subscribes to nothing, acquires nothing and leaves the environment unchanged, and no retry loop is implemented.",
       "telemetry": "Not instrumented under this family id; the thrown attachment error is the diagnostic. This registration adds no event emitter to state/guard-events.jsonl.",
       "test": "tests/fm-dsh-primary.test.sh",
       "tier": "C",
@@ -8619,7 +8619,7 @@
       "sites": [
         {
           "file": ".dsh/fm-primary.mjs",
-          "match": "Firstmate Web attachment refused: this DSH server inherited the Claude Code background-job marker"
+          "match": "Firstmate attachment refused: this DSH process carries the Claude Code background-job marker"
         }
       ]
     }

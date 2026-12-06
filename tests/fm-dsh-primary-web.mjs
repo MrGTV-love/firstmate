@@ -97,8 +97,9 @@ const foreign = spawn(join(fixture, 'claude'), ['-c', 'read -r _'], {stdio: ['pi
 const foreignExit = new Promise(done => foreign.once('exit', done));
 let mounted;
 try {
-  // A copied Web profile keeps the SDK's Web bundle under another name, so it
-  // is still a shared host and never the process-owned legacy runtime.
+  // A copied Web profile keeps the SDK's Web bundle under another name, so
+  // without a sessionId it reaches the legacy path; a marked server is still
+  // refused there before any change to its shared environment.
   const {initializeProfileFromDefault} = await import(pathToFileURL(join(resolve(anchor), '../lib/profile-boot.js')));
   const dshHome = join(fixture, 'dsh-home');
   initializeProfileFromDefault('web-copy', 'web', dshHome);
@@ -112,25 +113,23 @@ try {
   }});
   await renamedOwner.await();
   process.env.CLAUDE_JOB_DIR = join(fixture, 'claude-job');
-  process.env.DSH_FM_LAUNCH_RUNTIME = join(fixture, 'other-runtime');
   const renamedBefore = {...process.env};
-  const renamed = renamedHost.plugin(bridge, {root: code, home, launch: join(fixture, 'launch-runtime')});
+  const renamed = renamedHost.plugin(bridge, {root: code, home});
   let renamedRefused = false;
   try { await renamed.await(); }
-  catch (error) { renamedRefused = /launch-owned runtime proof/.test(String(error)); }
+  catch (error) { renamedRefused = String(error).includes('carries the Claude Code background-job marker CLAUDE_JOB_DIR;'); }
   finally { await renamed.dispose(); await renamedOwner.dispose(); }
   assert.deepEqual({renamedRefused, environment: {...process.env}, ownership: pair()},
     {renamedRefused: true, environment: renamedBefore, ownership: undefined},
-    'a renamed Web profile without sessionId must refuse before changing the shared environment');
+    'a marked renamed Web profile without sessionId must refuse before changing the shared environment');
   delete process.env.CLAUDE_JOB_DIR;
-  delete process.env.DSH_FM_LAUNCH_RUNTIME;
-  console.log('ok - actual SDK renamed Web profile without sessionId refuses and keeps the shared environment');
+  console.log('ok - actual SDK marked renamed Web profile without sessionId refuses and keeps the shared environment');
   // Actual host identity, not a missing config field, decides whether legacy
   // process-owned behavior is admissible in this shared Web context.
   const implicit = host.plugin(bridge, {root: code, home});
   let refused = false;
   try { await implicit.await(); }
-  catch (error) { refused = /launch-owned runtime proof/.test(String(error)); }
+  catch (error) { refused = /requires a native sessionId/.test(String(error)); }
   try {
     await host.serial(scopeTarget(target, target), 'agent/created', {agent: target, source: 'startup'});
   } finally { await implicit.dispose(); }
@@ -154,7 +153,7 @@ try {
     const marked = host.plugin(bridge, {root: code, home, sessionId: target.id});
     let markedRefused = false;
     try { await marked.await(); }
-    catch (error) { markedRefused = String(error).includes(`inherited the Claude Code background-job marker ${marker};`); }
+    catch (error) { markedRefused = String(error).includes(`carries the Claude Code background-job marker ${marker};`); }
     finally { await marked.dispose(); }
     assert.deepEqual({markedRefused, environment: {...process.env}, ownership: pair(), lockCalls: lockCalls()},
       {markedRefused: true, environment: before, ownership: undefined, lockCalls: []},
@@ -338,8 +337,7 @@ try {
   try {
     // A TUI launched from a Web conversation's shell inherits that conversation's identity.
     Object.assign(process.env, {FM_DSH_HARNESS: 'dsh', DSH_PROFILE: 'web', DSH_SESSION_ID: 'session-parent-web', DSH_SHELL: '1'});
-    process.env.DSH_FM_LAUNCH_RUNTIME = join(fixture, 'launch-runtime');
-    tui = tuiHost.plugin(bridge, {root: code, home: tuiHome, launch: join(fixture, 'launch-runtime')});
+    tui = tuiHost.plugin(bridge, {root: code, home: tuiHome});
     await tui.await();
     await tuiHost.serial(scopeTarget(tuiAgent, tuiAgent), 'agent/created', {agent: tuiAgent, source: 'startup'});
     await until(() => tuiAgent.sent.length === 1, 'owned TUI profile must retain legacy startup and supervision');
@@ -352,17 +350,22 @@ try {
     const shell = spawnSync('bash', [join(code, 'bin/fm-dsh-primary.sh'), 'inspect', tuiHome], {encoding: 'utf8',
       env: {...process.env, DSH_PROFILE: 'dsh-tui', DSH_SESSION_ID: tuiAgent.id, DSH_SHELL: '1'}});
     assert.equal(shell.status, 0, `the TUI model's own shell must own its primary lock: ${shell.stderr}`);
+    // The owned process keeps both Claude job markers present and empty, in
+    // its own environment and in DSH's tool environment, so a restart's .env
+    // reload cannot refill them, and a second mount in that same environment
+    // (the /restart shape) passes the marker refusal and supervises again.
     const {scrubbedParentEnv} = await import(pathToFileURL(sdk.resolve('@deepseek-ai/dsh-subprocess')));
-    assert.equal(process.env.DSH_FM_LAUNCH_RUNTIME, join(fixture, 'launch-runtime'), 'the launch proof must stay in the owning process for a restart');
-    assert.equal('DSH_FM_LAUNCH_RUNTIME' in scrubbedParentEnv(), false, "DSH's own tool environment must not carry the launch proof");
+    const jobMarkers = ['CLAUDE_JOB_DIR', 'CLAUDE_BG_SESSION_CREDENTIAL'];
+    assert.deepEqual(jobMarkers.map(key => [process.env[key], scrubbedParentEnv()[key]]), [['', ''], ['', '']],
+      'the owned TUI process must keep the Claude job markers present and empty');
     await tui.dispose();
-    tui = tuiHost.plugin(bridge, {root: code, home: tuiHome, launch: join(fixture, 'launch-runtime')});
+    tui = tuiHost.plugin(bridge, {root: code, home: tuiHome});
     await tui.await();
     await tuiHost.serial(scopeTarget(tuiAgent, tuiAgent), 'agent/created', {agent: tuiAgent, source: 'startup'});
     await until(() => tuiAgent.sent.length === 2, 'a second mount in the same process environment must still start and supervise');
     const remounted = readFileSync(join(tuiHome, 'state/commands'), 'utf8').trim().split('\n');
     assert.equal(remounted.filter(row => row.startsWith('fm-sessionstart-run.sh')).length, 2);
-    assert.equal(process.env.DSH_FM_LAUNCH_RUNTIME, join(fixture, 'launch-runtime'));
+    assert.deepEqual(jobMarkers.map(key => process.env[key]), ['', '']);
   } finally {
     await tui?.dispose();
     await tuiScope.dispose();
