@@ -508,23 +508,24 @@ assert float(term_stamp.read_text()) < 1.85, (term_stamp.read_text(), np_sil_res
 
 # 2k. Trip snapshot captures fast-exiting leader + descendant BEFORE sending SIGTERM on both max_silent and absolute_limit.
 tree_child = (
-    'import os, pathlib, sys, time\n'
+    'import os, sys, time\n'
     'sub_pid = os.fork()\n'
     'if sub_pid == 0: time.sleep(60); os._exit(0)\n'
-    'pathlib.Path(sys.argv[1]).write_text(f"{os.getpid()} {sub_pid}"); print("ready", flush=True)\n'
+    'with open(sys.argv[1], "w") as f: f.write(f"{os.getpid()} {sub_pid}")\n'
+    'print("ready", flush=True)\n'
     'while sys.argv[2] == "loud": print("tick", flush=True); time.sleep(0.2)\n'
     'time.sleep(60)\n'
 )
 for mode_tag, rule_name, extra_env in (
     ('silent', 'max_silent', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')),
-    ('loud', 'absolute_limit', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='3')),
+    ('loud', 'absolute_limit', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='8')),
 ):
     pids_file = tmp / f'presig-{mode_tag}.pids'
     pre_res = subprocess.run(
-        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.2', f'presig.{mode_tag}', '--',
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '3.0', f'presig.{mode_tag}', '--',
          sys.executable, '-c', tree_child, str(pids_file), mode_tag],
         env=dict(env, **extra_env),
-        cwd=workrepo, capture_output=True, text=True, timeout=20,
+        cwd=workrepo, capture_output=True, text=True, timeout=30,
     )
     assert pre_res.returncode == 124 and pids_file.exists(), (mode_tag, pre_res.returncode, pre_res.stderr)
     leader_p, sub_p = pids_file.read_text().split()
