@@ -184,7 +184,7 @@ The residual case is a family-specific blind spot in X's own commits that no oth
 The verifier exposes it: whenever the rule was needed to cover a family in any window it checks, it prints `reviewed by an authoring family (<families>)` on any accepted basis, and `bin/fm-pr-merge.sh` writes that fact into the merge-authority record after `pipeline author family not recorded`, with the short record lifetime described above.
 Exact-head binding, every FAIL rule, report validation, the trigger answers and every forge check are unchanged.
 The owner accepted that residual risk when approving the relaxation.
-The regressions are `test_derived_author_coverage`, `test_merge_records_both_review_facts` and `test_auto_review_chooses_readers_by_author_family` in [`tests/fm-pr-merge.test.sh`](../tests/fm-pr-merge.test.sh), including the control that a PR built by one family and read only by that family is still refused.
+The regressions are `test_derived_author_coverage` in [`tests/fm-pr-merge.test.sh`](../tests/fm-pr-merge.test.sh), including the control that a PR built by one family and read only by that family is still refused, and the merge-record and reader-order cases in [`tests/fm-pr-merge-mixed-family.test.sh`](../tests/fm-pr-merge-mixed-family.test.sh).
 
 ### Review carry-over across a base update
 

@@ -9,6 +9,8 @@
 # edges live in tests/fm-pr-merge-forges.test.sh; the check-run, rollup,
 # waiver, and away-authority cases live in tests/fm-pr-merge-checks.test.sh.
 # The taskless landing cases live in tests/fm-pr-merge-taskless.test.sh.
+# The mixed-family review rule's merge record and reader order live in
+# tests/fm-pr-merge-mixed-family.test.sh.
 # Shared fixtures: tests/fm-pr-merge-helpers.sh.
 
 # shellcheck source=tests/fm-pr-merge-helpers.sh
@@ -1111,40 +1113,6 @@ test_merge_records_unrecorded_pipeline_family() {
     [ "$FM_MERGE_AUTHORITY_REVIEW_FACT" = "pipeline author family not recorded" ]' \
     test "$ROOT" "$case_dir" || fail 'extended record must retain its authority and expose its fact to the reader'
   pass 'T6 merge record persists the pipeline provenance fact and remains readable'
-}
-
-test_merge_records_both_review_facts() {
-  local case_dir head url rc=0
-  case_dir=$(make_case both-review-facts)
-  rm "$case_dir/fakebin/git"
-  : > "$case_dir/explicit-review"
-  head=$(git -C "$case_dir/wt" rev-parse HEAD)
-  url=https://github.com/example/repo/pull/9
-  # An OpenAI and a Claude ship model, and a pipeline whose author family this host never recorded.
-  printf 'spawn_gen=g2\n' >> "$case_dir/state/task-x1.meta"
-  printf 'g2\tg1\tgpt-5.1-codex\ng1\t\tclaude-opus-5-5\n' > "$case_dir/state/task-x1.launch-models"
-  rm "$case_dir/user-home/.no-mistakes/state.sqlite"
-  add_gh_mocks "$case_dir" "$head"
-  record_review "$case_dir" "$url" "$head" --author-groups '{"ship":["gpt-5.1-codex","claude-opus-5-5"]}' >/dev/null \
-    || fail 'record the Claude read of the mixed ship group'
-  record_review "$case_dir" "$url" "$head" --author-groups '{"no-mistakes:unknown":["unknown"]}' --reader-model gemini-3-pro >/dev/null \
-    || fail 'record the outside-ship Gemini read of the pipeline group'
-  run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 0 "$rc" "both-facts merge fixture must succeed: $(cat "$case_dir/stderr")"
-  assert_logged_gh_merge "$case_dir" 9 example/repo --squash
-  [ "$(tail -2 "$case_dir/state/task-x1.merge-authority")" = "$(printf '%s\n' 'pipeline author family not recorded' 'reviewed by an authoring family (anthropic)')" ] \
-    || fail "the merge record must end with both facts in order: $(cat "$case_dir/state/task-x1.merge-authority")"
-  bash -c 'FM_HOME="$2/home"; FM_STATE_OVERRIDE="$2/state";
-    . "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-merge-authority-lib.sh";
-    fm_merge_authority_read "$2/state" task-x1 github github.com example/repo 9 &&
-    [ "$FM_MERGE_AUTHORITY" = attended ] &&
-    [ "$FM_MERGE_AUTHORITY_REVIEW_FACT" = "$(printf "%s\n" "pipeline author family not recorded" "reviewed by an authoring family (anthropic)")" ] &&
-    ! fm_merge_authority_facts_valid "reviewed by an authoring family (anthropic)" "pipeline author family not recorded" &&
-    ! fm_merge_authority_facts_valid "pipeline author family not recorded" "pipeline author family not recorded" &&
-    ! fm_merge_authority_facts_valid "reviewed by an authoring family (Anthropic)" &&
-    ! fm_merge_authority_facts_valid "reviewed by an authoring family ()"' \
-    test "$ROOT" "$case_dir" || fail 'the record must expose both facts, and the reader must refuse a reordered, repeated or malformed fact'
-  pass 'a merge record carries the pipeline and authoring-family facts from one accepted read, in order'
 }
 
 test_verified_merge_records_pr_and_head() {
@@ -2554,23 +2522,6 @@ auto_use_models() {  # <case_dir> <use-model>... [-- <fallback-model>...]: rewri
     "$use" "$fallback" > "$case_dir/home/config/crew-dispatch.json"
 }
 
-auto_mixed_authors() {  # <case_dir>: one ship group authored by an OpenAI and an Anthropic model
-  printf 'g2\t\tgpt-5.1-codex\ng1\t\tclaude-opus-5-5\n' > "$1/state/task-x1.launch-models"
-  sed -i.bak 's/^model=.*/model=gpt-5.1-codex/' "$1/state/task-x1.meta"
-  printf 'spawn_gen=g2\n' >> "$1/state/task-x1.meta"
-  printf 'g2\tg1\tgpt-5.1-codex\ng1\t\tclaude-opus-5-5\n' > "$1/state/task-x1.launch-models"
-}
-
-auto_pipeline_author() {  # <case_dir> <model> <provider>: a no-mistakes run on this PR whose agent wrote with that model
-  python3 -c 'import sqlite3, sys
-db = sqlite3.connect(sys.argv[1])
-db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", ("run", "repo", "fm/fixture", sys.argv[2]))
-db.execute("INSERT INTO agent_invocations VALUES (?, ?, ?, ?)", ("run", "claude", sys.argv[3], sys.argv[4]))
-db.commit()' "$1/user-home/.no-mistakes/state.sqlite" "$AUTO_URL" "$2" "$3"
-}
-
-auto_runner_models() { sed -n 's/^argv: [^|]*|[^|]*|[^|]*|[^|]*|[^|]*|\([^ ]*\) .*/\1/p' "$1/runner.calls" | paste -sd, -; }
-
 test_auto_review_chooses_readers_by_author_family() {
   local case_dir
   # Anthropic-authored: the first rule entry (OpenAI) covers it with one read.
@@ -2579,38 +2530,6 @@ test_auto_review_chooses_readers_by_author_family() {
   expect_code "$AUTO_TERRA" "$(auto_runner_models "$case_dir")" "fam-anthropic: an Anthropic-authored head must go to the OpenAI entry"
   expect_code 1 "$(auto_merges "$case_dir")" "fam-anthropic: the covering PASS must merge"
   auto_dump "$case_dir" "G2 anthropic-authored"
-  # Mixed OpenAI and Anthropic ship group: a reader outside every author family is asked first, even from the
-  # fallback tier ahead of the use tier, and its one read covers both families.
-  case_dir=$(auto_case fam-mixed)
-  auto_mixed_authors "$case_dir"
-  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  expect_code "$AUTO_DEEPSEEK" "$(auto_runner_models "$case_dir")" "fam-mixed: a reader outside both author families must be asked first"
-  expect_code 1 "$(auto_merges "$case_dir")" "fam-mixed: one outside read must merge"
-  assert_no_grep 'authoring family' "$case_dir/state/task-x1.merge-authority" "fam-mixed: an outside read records no authoring-family fact"
-  auto_dump "$case_dir" "G2 mixed OpenAI+Anthropic, one reader outside both"
-  # OpenAI ship worker, Anthropic pipeline fixes: with the outside family burned, the pipeline-only family reads
-  # the ship worker's code before the ship family is asked, and its one read covers the PR.
-  case_dir=$(auto_case fam-pipeline-only)
-  auto_pipeline_author "$case_dir" claude-sonnet-5-5 anthropic
-  auto_mode "$case_dir" "$AUTO_DEEPSEEK" crash
-  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  expect_code "$AUTO_DEEPSEEK,$AUTO_SONNET" "$(auto_runner_models "$case_dir")" "fam-pipeline-only: the pipeline-only family must be asked before the ship family"
-  expect_code 1 "$(auto_merges "$case_dir")" "fam-pipeline-only: one read by an authoring family must merge a mixed PR"
-  grep -qxF 'reviewed by an authoring family (anthropic)' "$case_dir/state/task-x1.merge-authority" \
-    || fail "fam-pipeline-only: the merge record must say an authoring family read the PR"
-  auto_dump "$case_dir" "G2 mixed ship/pipeline, outside family burned"
-  # With the pipeline-only family burned too, the ship family is the last reader left and still covers the PR.
-  case_dir=$(auto_case fam-ship-last)
-  auto_pipeline_author "$case_dir" claude-sonnet-5-5 anthropic
-  auto_mode "$case_dir" "$AUTO_DEEPSEEK" crash
-  auto_mode "$case_dir" "$AUTO_SONNET" crash
-  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_wait "$case_dir"
-  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  expect_code "$AUTO_DEEPSEEK,$AUTO_SONNET,$AUTO_TERRA" "$(auto_runner_models "$case_dir")" "fam-ship-last: the ship family must be asked last"
-  expect_code 1 "$(auto_merges "$case_dir")" "fam-ship-last: the ship family's read must merge a mixed PR"
-  grep -qxF 'reviewed by an authoring family (openai)' "$case_dir/state/task-x1.merge-authority" \
-    || fail "fam-ship-last: the merge record must name the ship family that read its own commits"
-  auto_dump "$case_dir" "G2 mixed ship/pipeline, only the ship family left"
   # A reader of the family to cover is never taken: only OpenAI entries for an OpenAI head.
   case_dir=$(auto_case fam-same)
   auto_use_models "$case_dir" "$AUTO_TERRA"
@@ -2648,7 +2567,7 @@ test_auto_review_chooses_readers_by_author_family() {
   expect_code 1 "$(auto_merges "$case_dir")" "fam-pipeline-absent: the relief PASS must merge once"
   expect_code 0 "$(auto_notes "$case_dir" 'held: author family unknown')" "fam-pipeline-absent: must not be held for the captain's merge word"
   auto_dump "$case_dir" "G2 unrecorded pipeline author family (one-reader relief)"
-  pass "a single-family head gets a reader of another family, a mixed head gets one read in the order outside every author, outside the ship family, then any author family, unknown families get the reads the verifier counts, and same-family gaps request nothing"
+  pass "a single-family head gets a reader of another family, unknown families get the reads the verifier counts, and same-family gaps request nothing; tests/fm-pr-merge-mixed-family.test.sh owns the mixed-family reader order"
 }
 
 test_auto_review_switches_after_a_failed_read_and_never_retries_the_failed_model() {
@@ -3654,7 +3573,6 @@ test_github_closed_unqueued_outcome_omits_retry_flags
 test_github_agreeing_queue_rules_keep_retry_guidance
 test_github_conflicting_queue_rules_report_ambiguity
 test_merge_records_unrecorded_pipeline_family
-test_merge_records_both_review_facts
 test_verified_merge_records_pr_and_head
 test_pr_metadata_is_recorded_before_the_forge_call
 test_merge_failure_propagates_after_recording
