@@ -3235,33 +3235,26 @@ test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does() {
   for scenario in inline fenced-pointer pointer outside-pointer retired-dod-file dod-file-only; do
     case_dir=$(auto_case "dod-$scenario")
     mkdir -p "$case_dir/home/data/dod"
-    printf 'Outside the data directory.\n' > "$case_dir/outside-dod.md"
     case $scenario in
       inline) ;;
       fenced-pointer)
         # An example pointer in a code fence names nothing, even when its target does not exist.
         auto_write_brief "$case_dir" "$(printf 'G1 fixture item.\n\n%stext\ncontract=%s\n%s' "\`\`\`" "$case_dir/home/data/missing-dod.md" "\`\`\`")" ;;
-      pointer)
-        printf 'Pointed criteria fixture.\n' > "$case_dir/home/data/adopted-contract.md"
+      pointer) printf 'Pointed criteria fixture.\n' > "$case_dir/home/data/adopted-contract.md"
         auto_write_brief "$case_dir" "contract=$case_dir/home/data/adopted-contract.md" ;;
-      outside-pointer)
-        printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
-        auto_write_brief "$case_dir" "contract=$case_dir/outside-dod.md" ;;
-      retired-dod-file)
-        printf 'Legacy criteria.\n' > "$case_dir/home/data/legacy-dod.md"
+      outside-pointer) printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
+        printf 'Outside the data directory.\n' > "$case_dir/outside-dod.md"; auto_write_brief "$case_dir" "contract=$case_dir/outside-dod.md" ;;
+      retired-dod-file) printf 'Legacy criteria.\n' > "$case_dir/home/data/legacy-dod.md"
         auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/legacy-dod.md" ;;
-      dod-file-only)
-        printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
+      dod-file-only) printf 'Exact contract fixture.\n' > "$case_dir/home/data/dod/task-x1.md"
         auto_write_brief "$case_dir" ;;
     esac
     auto_step "$case_dir"; auto_wait "$case_dir"
-    case $scenario in
-      outside-pointer|retired-dod-file)
-        expect_code 0 "$(auto_calls "$case_dir")" "dod-$scenario: no read may be requested"
-        case $(auto_state "$case_dir") in "held: review pack not built: "*) ;;
-          *) fail "dod-$scenario: the head must be held, got: $(auto_state "$case_dir")" ;; esac
-        continue ;;
-    esac
+    if [ "$scenario" = outside-pointer ] || [ "$scenario" = retired-dod-file ]; then
+      expect_code 0 "$(auto_calls "$case_dir")" "dod-$scenario: no read may be requested"
+      case $(auto_state "$case_dir") in "held: review pack not built: "*) continue ;; esac
+      fail "dod-$scenario: the head must be held, got: $(auto_state "$case_dir")"; continue
+    fi
     expect_code 1 "$(auto_calls "$case_dir")" "dod-$scenario: exactly one read is requested"
     case $(auto_state "$case_dir") in "held: "*) fail "dod-$scenario: the head must not be held, got: $(auto_state "$case_dir")" ;; esac
     contract=$(cat "$case_dir"/state/.pr-auto-review/task-x1.d/*/contract.md)

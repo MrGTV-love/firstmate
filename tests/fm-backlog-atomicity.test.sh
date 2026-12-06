@@ -68,11 +68,9 @@ make_home() {  # <name> [task-id...]
   mkdir -p "$home/state" "$home/config" "$home/data" "$home/projects"
   touch "$home/state/.last-watcher-beat"
   printf '%s\n' claude > "$home/config/crew-harness"
-  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' \
-    > "$home/data/backlog.md"
-  # Pin the adapter per case: without it fm_tasks_axi_backend would fall through
-  # to the developer's ambient tasks-axi config and silently exercise a
-  # different transition path.
+  printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' > "$home/data/backlog.md"
+  # Pin the adapter per case: without it fm_tasks_axi_backend would fall through to
+  # the developer's ambient tasks-axi config and silently exercise another transition path.
   cat > "$home/.tasks.toml" <<'EOF'
 backend = "markdown"
 
@@ -111,16 +109,8 @@ SH
 }
 
 home_of() { printf '%s/home\n' "$1"; }
-# Move the home's data directory, keeping each brief's contract= line inside it.
-move_data() {  # <case-dir> <new-data>
-  local old brief
-  old="$(home_of "$1")/data"
-  mv "$old" "$2"
-  for brief in "$2"/*/brief.md; do
-    [ -f "$brief" ] || continue
-    sed "s|^contract=$old/|contract=$2/|" "$brief" > "$brief.new" && mv "$brief.new" "$brief"
-  done
-}
+# Move the home's data directory to <new-data> and repoint each brief's contract= line into it.
+move_data() { local old; old="$(home_of "$1")/data"; mv "$old" "$2" && sed -i.orig "s|^contract=$old/|contract=$2/|" "$2"/*/brief.md && rm -f "$2"/*/brief.md.orig; }
 backlog_of() { printf '%s/home/data/backlog.md\n' "$1"; }
 
 add_item() {  # <case-dir> <id> [kind]
