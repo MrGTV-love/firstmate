@@ -32,11 +32,14 @@ CONSTANTS
 VARIABLES
     task,       \* task[t]: the records for t, the clock row, and two ghosts
     lock,       \* the keeper's lock: "free", or "dead" when a tick died in it
-    host        \* the process a variant runs the clock in: "up", "down" or
+    host,       \* the process a variant runs the clock in: "up", "down" or
                 \* "recovering"; the target's OS scheduler needs none
+    ackCur      \* ack-generation-livelock: the acknowledgement Main printed
+                \* names the recovery generation still current; TRUE always
+                \* elsewhere
 
-supervisor == <<lock, host>>
-vars == <<task, lock, host>>
+supervisor == <<lock, host, ackCur>>
+vars == <<task, lock, host, ackCur>>
 
 Verdicts == {"accept", "reject", "blocked-firstmate", "blocked-captain"}
 Outcomes == {"drop", "amend", "retry", "resume"}
@@ -84,6 +87,7 @@ Init ==
     /\ task \in [Tasks -> {Row(TRUE), Row(FALSE)}]
     /\ lock = "free"
     /\ host = "up"
+    /\ ackCur = TRUE
 
 ---------------------------------------------------------------------------
 (* The phase: fm-crew-state.sh's table, first match wins.  A dead endpoint *)
@@ -244,6 +248,7 @@ KeeperRun ==
     \* ack-generation-livelock: the watcher restarts itself into recovery.
     /\ host' = IF Variant = "ack-generation-livelock" /\ host = "down"
                THEN "recovering" ELSE host
+    /\ ackCur' = IF host = "down" THEN TRUE ELSE ackCur
 
 \* A tick dies in its lock before it writes anything.  The target's next
 \* tick reclaims a dead owner's lock (fm_lock_try_acquire), so there the
@@ -253,7 +258,7 @@ KeeperCrash ==
     /\ Variant = "keeper-stuck-holder"
     /\ lock = "free"
     /\ lock' = "dead"
-    /\ UNCHANGED <<task, host>>
+    /\ UNCHANGED <<task, host, ackCur>>
 
 \* A variant's clock host dies: the watcher exits, or the harness tears down
 \* the session's process group.
@@ -262,15 +267,34 @@ HostDie ==
                     "ack-generation-livelock"}
     /\ host = "up"
     /\ host' = "down"
-    /\ UNCHANGED <<task, lock>>
+    /\ UNCHANGED <<task, lock, ackCur>>
 
 \* Main re-arms the watcher or starts the next session: no fairness.
-\* ack-generation-livelock has no such step: Main's acknowledgement would
-\* retire the recovery, but each republication invalidates the one printed.
 HostRestart ==
     /\ Variant \in {"clock-in-watcher", "keeper-in-session-group"}
     /\ host = "down"
     /\ host' = "up"
+    /\ UNCHANGED <<task, lock, ackCur>>
+
+\* ack-generation-livelock: a restarted watcher cycle is in recovery and has
+\* published a recovery generation.  A watcher cycle that opens and closes
+\* while Main handles the drain republishes and mints a new generation, so
+\* the acknowledgement Main printed names a stale one.  No fairness.
+Republish ==
+    /\ Variant = "ack-generation-livelock"
+    /\ host = "recovering" /\ ackCur
+    /\ ackCur' = FALSE
+    /\ UNCHANGED <<task, lock, host>>
+
+\* ack-generation-livelock: Main's acknowledgement, weakly fair here only.  It
+\* retires the recovery and returns the clock to up only when the generation
+\* it acknowledges is still current; a stale one retires nothing, and Main
+\* prints the current generation again.
+MainAck ==
+    /\ Variant = "ack-generation-livelock"
+    /\ host = "recovering"
+    /\ IF ackCur THEN host' = "up" /\ ackCur' = ackCur
+       ELSE host' = host /\ ackCur' = TRUE
     /\ UNCHANGED <<task, lock>>
 
 ---------------------------------------------------------------------------
@@ -424,6 +448,7 @@ FirstmateStep(t) ==
 Next ==
     \/ Drain
     \/ KeeperRun \/ KeeperCrash \/ HostDie \/ HostRestart
+    \/ Republish \/ MainAck
     \/ \E t \in Tasks :
         \/ Tick(t)
         \/ Report(t) \/ Pause(t) \/ Finish(t) \/ Die(t)
@@ -432,10 +457,12 @@ Next ==
         \/ Merge(t)
         \/ \E o \in Outcomes : Answer(t, o)
 
-\* Only time and the OS scheduler are fair; Main is not.
+\* Only time and the OS scheduler are fair; Main is not, except that
+\* ack-generation-livelock gives Main's acknowledgement weak fairness.
 Fairness ==
     /\ \A t \in Tasks : WF_vars(Tick(t))
     /\ WF_vars(KeeperRun)
+    /\ (Variant = "ack-generation-livelock" => WF_vars(MainAck))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -482,6 +509,7 @@ NotifyOncePerWindow == \A t \in Tasks : task[t].sent <= 1
 TypeOK ==
     /\ lock \in {"free", "dead"}
     /\ host \in {"up", "down", "recovering"}
+    /\ ackCur \in BOOLEAN
     /\ \A t \in Tasks :
         LET r == task[t] IN
         /\ r.verdict \in {"none"} \cup Verdicts
