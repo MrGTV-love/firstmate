@@ -1,0 +1,2 @@
+ok - a cache-key wait longer than the root deadline preserves its memory retry budget
+bash tests/fm-lint-slots.test.sh   0.80s user 2.28s system 38% cpu 7.907 total

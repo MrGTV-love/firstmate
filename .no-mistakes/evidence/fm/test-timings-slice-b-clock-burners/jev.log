@@ -1,0 +1,43 @@
+ok - pure write boundaries
+✔ omp T2(a), B68: remove own smoke.py (105.251791ms)
+✔ omp T2(b), B69: four-file probe cleanup (89.338834ms)
+✔ omp T2(c), B57: six tracked cd-guard deletions (123.150542ms)
+✔ omp: rm -f of HEAD-tracked files named in the brief passes without refusal (167.841375ms)
+✔ omp T2(d), B22/B48-B50: dispatch lab teardown command (146.780958ms)
+✔ omp T2(e), O13: acknowledge inbox with provider unreachable (69.308708ms)
+✔ omp T2(f): shell admission does not depend on audit availability or payload size (188.130125ms)
+✔ claude T2(a), B68: remove own smoke.py (10.271667ms)
+✔ claude T2(b), B69: four-file probe cleanup (13.523834ms)
+✔ claude T2(c), B57: six tracked cd-guard deletions (78.81975ms)
+✔ claude T2(d), B22/B48-B50: dispatch lab teardown command (103.015417ms)
+✔ claude T2(e), O13: acknowledge inbox with provider unreachable (11.707291ms)
+✔ claude T2(f): shell admission does not depend on audit availability or payload size (101.867958ms)
+✔ claude: Bash, Monitor and PowerShell start no generated pre-call hook (0.154708ms)
+✔ claude: outbound and unknown shell-prefix names still reach the generated guard (1842.173958ms)
+✔ claude: Write and Edit still reach the generated jev-guard hook (746.129333ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3805.149666
+ok - T2(a-f) shell pre-calls execute disposable cases on omp and Claude without model requests or a Claude guard hook; Claude Write and Edit still reach it
+ok - Claude pre-tool allowed write roots, credential insertion deferred to commit time, removals and deterministic device refusal
+ok - active writes need no provider, never-send check or model key and send nothing; inactive scopes send nothing and keep path checks
+ok - bounded service retries: a later answer succeeds, repeated outages stop after three tries, contract failures and answers are not retried; a failed ledger write denies
+ok - missing runtime requires active pre-tool review without activating unrelated projects
+ok - launch-only activation leaves pre-cutover Claude hooks and OMP contexts unguarded without requests
+ok - present Bun/Node crashes require active review with sanitized output and preserve inactive scope
+ok - complete UTF-8 wire bound, full in-memory exchange, reported/unknown cost, session key snapshot and typed audit failure
+ok - pre-tool credential tails and large writes send nothing, audit failure, inactive independence, provider-independent writes and refused write/edit path
+ok - node type stripping still enforces the Claude pre-tool deny
+ok - path/edit/device/root permissions survive active and explicitly inactive scopes without mutating arguments
+ok - conflict URI refusal names an exempt real-path edit while outside edits stay refused
+ok - local devices and workspace symbol search skip models; Auto QA is off for workers; report_issue and GitHub devices stay refused; unknown devices name their review remedy
+ok - actual stalled requests produce a typed service timeout inside the decision budget and before a host deadline
+ok - oversized, unplannable and never-send write content is admitted locally with no request, size refusal or friction event
+ok - every pre-tool refusal mirrors one digest-only fm-friction.v1 event keyed by its audit branch; allows, repeated identities and writer failures write nothing and never change the refusal
+ok - private terminal audit keeps admissions, usage and cost certainty without payloads, answers or provider extensions
+bash tests/fm-jev-guard.test.sh  46.17s user 45.08s system 21% cpu 7:03.13 total
