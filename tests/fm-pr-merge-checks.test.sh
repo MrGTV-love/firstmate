@@ -2639,6 +2639,41 @@ test_rerun_attempt_reuses_its_runs_earlier_record() {
   done
 }
 
+# A check run whose run has no usable record must not hide another check
+# run's disagreeing records, in either check-run order.
+test_a_missing_record_does_not_hide_a_disagreeing_run() {
+  local order case_dir repo head base record forged
+  for order in missing-first disagreeing-first; do
+    case_dir=$(make_case "tested-tree-hidden-$order")
+    make_tested_train "$case_dir"
+    repo=$case_dir/wt
+    head=$(cat "$case_dir/github-head")
+    base=$(git -C "$repo" rev-parse "$head~2")
+    record=$(jq -c '.artifacts[0] | .workflow_run.id = 13' "$case_dir/artifacts.json")
+    forged=$(jq -c --arg name "fm-tested-tree-$(git -C "$repo" rev-parse "$base^{tree}")-base-$base-attempt-1" \
+      '.name = $name' <<< "$record")
+    jq '.total_count = 2 | .check_runs += [(.check_runs[0] | .id = 8 | .name = "other" | .details_url = "https://github.com/example/repo/actions/runs/13/job/8")]' \
+      "$case_dir/github-runs.json" > "$case_dir/runs.tmp"
+    mv "$case_dir/runs.tmp" "$case_dir/github-runs.json"
+    if [ "$order" = disagreeing-first ]; then
+      jq '.check_runs |= reverse' "$case_dir/github-runs.json" > "$case_dir/runs.tmp"
+      mv "$case_dir/runs.tmp" "$case_dir/github-runs.json"
+    fi
+    printf '{"id":8,"run_id":13,"run_attempt":1,"name":"other","check_run_url":"https://api.github.com/repos/example/repo/check-runs/8"}\n' > "$case_dir/job-8.json"
+    printf '{"id":13,"run_attempt":1,"event":"pull_request","head_sha":"%s"}\n' "$head" > "$case_dir/run-13.json"
+    printf '%s\n' "$record" "$forged" | jq -s '{total_count: length, artifacts: .}' > "$case_dir/artifacts-13.json"
+    printf '{"total_count":0,"artifacts":[]}\n' > "$case_dir/artifacts.json"
+    write_github_compare "$case_dir" "$base" "$base" 0
+    run_required_case "$case_dir" 188
+    expect_code 1 "$RC" "$order must refuse the disagreeing run: $(cat "$case_dir/stderr")"
+    assert_grep 'error: run 13 attempt 1 has tested-tree records that name different trees' \
+      "$case_dir/stderr" "$order must name the disagreeing records"
+    assert_no_grep 'the ancestry rule applies' "$case_dir/stderr" "$order must not fall back to ancestry"
+    assert_no_grep 'pr merge' "$case_dir/gh.log" "$order must not call forge merge"
+    pass "tested-tree $order refuses a disagreeing run beside a run with no record"
+  done
+}
+
 test_reverted_ancestor_compares_trees_not_ancestry() {
   local case_dir repo old_head head recorded_base live_tip tree
   case_dir=$(make_case tested-tree-revert)
@@ -2675,6 +2710,7 @@ test_tested_tree_refusals_and_fallbacks
 test_reverted_ancestor_compares_trees_not_ancestry
 test_stacked_train_lands_without_new_head
 test_rerun_attempt_reuses_its_runs_earlier_record
+test_a_missing_record_does_not_hide_a_disagreeing_run
 test_tested_tree_repo_case_differs_from_url
 test_tested_tree_non_actions_check_run_must_see_the_head
 test_tested_tree_rechecks_a_check_run_added_during_retry

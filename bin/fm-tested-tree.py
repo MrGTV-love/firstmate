@@ -13,8 +13,9 @@ if the head contains the tip). Artifact metadata is
 read only through gh. Names bind HEAD^{tree}, HEAD^1 (the actual merge parent,
 not the event's possibly newer base SHA), and run attempt. A check run of
 attempt N accepts its run's records from attempts 1..N, which must all name one
-tree and base; records of one run that disagree exit 2, so contradictory
-evidence refuses instead of falling back to ancestry. Nothing from an artifact
+tree and base; records of one run that disagree exit 2 even when another check run's
+records are unavailable, so contradictory evidence refuses instead of falling
+back to ancestry. Nothing from an artifact
 is executed or extracted.
 
 <scratch> is a private bare repository the caller owns for one invocation.
@@ -79,50 +80,56 @@ def check_runs(repo, head):
 def read_records(repo, head, runs):
     records = []
     cache = {}
+    unavailable = None
     for check in runs:
         if check['app']['slug'] != 'github-actions':
             # Not an Actions run: it saw the head being merged, and that is all
             # it can show, so it needs no record. Actions runs test GitHub's
             # merge ref, a tree other than the head, so they need the record.
             continue
-        match = re.fullmatch(r'https://github\.com/' + re.escape(repo)
-                             + r'/actions/runs/(\d+)/job/(\d+)', check['details_url'],
-                             re.IGNORECASE)
-        if not match:
-            raise Unavailable(f'check run {check["id"]} does not link a job of this repository')
-        run_id, job_id = map(int, match.groups())
-        job = api(repo, f'actions/jobs/{job_id}')[0]
-        attempt = job['run_attempt']
-        if (job['run_id'] != run_id or job['name'] != check['name']
-                or job['check_run_url'].lower()
-                != f'https://api.github.com/repos/{repo}/check-runs/{check["id"]}'.lower()):
-            raise Unavailable(f'job {job_id} does not match check run {check["id"]}')
-        key = run_id, attempt
-        if key not in cache:
-            run = api(repo, f'actions/runs/{run_id}/attempts/{attempt}')[0]
-            if (run['id'] != run_id or run['run_attempt'] != attempt
-                    or run['event'] != 'pull_request' or run['head_sha'] != head):
-                raise Unavailable(f'run {run_id} attempt {attempt} is not a pull_request run at head {head}')
-            artifacts = listing(repo, f'actions/runs/{run_id}/artifacts', 'artifacts')
-            found = set()
-            for artifact in artifacts:
-                name = re.fullmatch(r'fm-tested-tree-([0-9a-f]{40})-base-([0-9a-f]{40})-attempt-([1-9][0-9]*)',
-                                    artifact['name'])
-                # Every attempt of a run tests the same event commit, and a
-                # rerun of failed jobs copies the planner without running it,
-                # so a record from attempts 1..N proves attempt N's tree. A
-                # record from a later attempt is never back-filled.
-                if name and int(name.group(3)) <= attempt and artifact['expired'] is False:
-                    source = artifact['workflow_run']
-                    if source['id'] != run_id or source['head_sha'] != head:
-                        raise Unavailable(f'a tested-tree record of run {run_id} names another run or head')
-                    found.add(name.groups()[:2])
-            if len(found) > 1:
-                raise Contradiction(f'run {run_id} attempt {attempt} has tested-tree records that name different trees')
-            if not found:
-                raise Unavailable(f'run {run_id} attempt {attempt} has no single tested-tree record')
-            cache[key] = found.pop()
-        records.append(cache[key])
+        try:
+            match = re.fullmatch(r'https://github\.com/' + re.escape(repo)
+                                 + r'/actions/runs/(\d+)/job/(\d+)', check['details_url'],
+                                 re.IGNORECASE)
+            if not match:
+                raise Unavailable(f'check run {check["id"]} does not link a job of this repository')
+            run_id, job_id = map(int, match.groups())
+            job = api(repo, f'actions/jobs/{job_id}')[0]
+            attempt = job['run_attempt']
+            if (job['run_id'] != run_id or job['name'] != check['name']
+                    or job['check_run_url'].lower()
+                    != f'https://api.github.com/repos/{repo}/check-runs/{check["id"]}'.lower()):
+                raise Unavailable(f'job {job_id} does not match check run {check["id"]}')
+            key = run_id, attempt
+            if key not in cache:
+                run = api(repo, f'actions/runs/{run_id}/attempts/{attempt}')[0]
+                if (run['id'] != run_id or run['run_attempt'] != attempt
+                        or run['event'] != 'pull_request' or run['head_sha'] != head):
+                    raise Unavailable(f'run {run_id} attempt {attempt} is not a pull_request run at head {head}')
+                artifacts = listing(repo, f'actions/runs/{run_id}/artifacts', 'artifacts')
+                found = set()
+                for artifact in artifacts:
+                    name = re.fullmatch(r'fm-tested-tree-([0-9a-f]{40})-base-([0-9a-f]{40})-attempt-([1-9][0-9]*)',
+                                        artifact['name'])
+                    # Every attempt of a run tests the same event commit, and a
+                    # rerun of failed jobs copies the planner without running it,
+                    # so a record from attempts 1..N proves attempt N's tree. A
+                    # record from a later attempt is never back-filled.
+                    if name and int(name.group(3)) <= attempt and artifact['expired'] is False:
+                        source = artifact['workflow_run']
+                        if source['id'] != run_id or source['head_sha'] != head:
+                            raise Unavailable(f'a tested-tree record of run {run_id} names another run or head')
+                        found.add(name.groups()[:2])
+                if len(found) > 1:
+                    raise Contradiction(f'run {run_id} attempt {attempt} has tested-tree records that name different trees')
+                if not found:
+                    raise Unavailable(f'run {run_id} attempt {attempt} has no single tested-tree record')
+                cache[key] = found.pop()
+            records.append(cache[key])
+        except Unavailable as error:
+            unavailable = unavailable or error
+    if unavailable:
+        raise unavailable
     if not records:
         raise Unavailable(f'no GitHub Actions check run at head {head} recorded a tested tree')
     return records
