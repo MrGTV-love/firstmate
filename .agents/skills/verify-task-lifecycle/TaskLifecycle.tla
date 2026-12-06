@@ -57,7 +57,8 @@ VARIABLES
     copyTips,   \* copyTips[t]: the commits t's copy HEAD reaches; a pool
                 \* slot's HEAD is detached, so only a push names a branch
     custody,    \* the commits refs/fm/custody/* reach
-    baseReach,  \* the commits whose content the default branch holds
+    baseReach,  \* the commits the clone's default branch reaches; a forge merge
+                \* alone adds none (a squash never does)
     remoteRefs, \* remoteRefs[t]: what pushing t's branch made: the forge
                 \* branch, the clone's remote-tracking ref, and the local
                 \* branch whose upstream that is
@@ -688,13 +689,19 @@ Close(t) ==
 ---------------------------------------------------------------------------
 (* The forge: no fairness.                                                 *)
 
-\* The forge merges t's branch (any merge method: the content lands) and
-\* reports the merge.
+\* The forge merges t's branch (any merge method) and reports the merge;
+\* the clone's base is untouched.
 ForgeMerge(t) ==
     /\ Open(t) /\ t \notin mergeSeen /\ Origin(t) # {}
-    /\ baseReach' = baseReach \cup Origin(t)
     /\ mergeSeen' = mergeSeen \cup {t}
-    /\ CUnchanged({"baseReach", "mergeSeen"})
+    /\ CUnchanged({"mergeSeen"})
+
+\* An ancestry-preserving merge reaches the clone's default branch: fetch
+\* and fast-forward while the forge still has the branch.
+SyncBase(t) ==
+    /\ t \in mergeSeen /\ Origin(t) \ baseReach # {}
+    /\ baseReach' = baseReach \cup Origin(t)
+    /\ CUnchanged({"baseReach"})
 
 \* The forge deletes t's branch: after a merge, a close, or by hand.
 ForgeDeleteBranch(t) ==
@@ -732,6 +739,7 @@ CustodyNext ==
         \/ \E by \in Reclaimers : Reclaim(t, by) \/ Crash(t, by)
         \/ ForgeDeleteBranch(t)
         \/ ForgeMerge(t)
+        \/ SyncBase(t)
         \/ Close(t)
         \/ CaptainDrop(t)
     \/ FetchPrune

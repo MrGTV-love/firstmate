@@ -104,21 +104,26 @@ check() {
     echo "$prop" >>"$meta/violated"
     [ "$status" -ne 0 ] || status=$rc
   done 3<"$meta/props"
-  # Invariants run alone, so a temporal failure cannot hide or stand in for one.
-  grep -Ev '^[[:space:]]*PROPERTY[[:space:]]' "$cfg" >"$meta/inv.cfg"
-  rc=0
-  tlc "$meta/inv.cfg" "$out" 1 || rc=$?
-  if [ "$rc" -ne 0 ]; then
+  # Each invariant runs alone, so one failure cannot hide or stand in for another.
+  sed -n 's/^[[:space:]]*INVARIANTS\{0,1\}[[:space:]]\{1,\}\([A-Za-z0-9_]*\).*/\1/p' "$cfg" >"$meta/invs"
+  while read -r name <&3; do
+    grep -Ev '^[[:space:]]*(PROPERTY|INVARIANTS?)[[:space:]]' "$cfg" >"$meta/inv.cfg"
+    printf 'INVARIANT %s\n' "$name" >>"$meta/inv.cfg"
+    rc=0
+    tlc "$meta/inv.cfg" "$out" 1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      continue
+    fi
     if [ "$rc" -ne 12 ] && [ "$rc" -ne 13 ]; then
       tail -n 20 "$out" >&2
-      echo "check.sh: TLC failed on $cfg (invariants) with status $rc" >&2
+      echo "check.sh: TLC failed on $cfg ($name) with status $rc" >&2
       return "$rc"
     fi
-    echo "$cfg: violated (TLC status $rc)"
+    echo "$cfg: $name violated (TLC status $rc)"
     path "$out"
-    sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated\.$/\1/p' "$out" >>"$meta/violated"
+    echo "$name" >>"$meta/violated"
     [ "$status" -ne 0 ] || status=$rc
-  fi
+  done 3<"$meta/invs"
   return "$status"
 }
 
