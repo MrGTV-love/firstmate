@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Verify Actions tested-tree artifact names for an exact head and landing tip.
 
-Usage: fm-tested-tree.py <owner/repo> <head> <tip> <scratch> <worktree> [--offline]
+Usage: fm-tested-tree.py <owner/repo> <head> <tip> <scratch> <worktree> <pr> <base> [--offline]
 
 Called by fm-pr-merge.sh, not a waiver interface. Exit 0 proves every check run
-ran at the head, every GitHub Actions check run has a verified matching tree,
-and at least one does; a check run from another app needs no record, since
+ran at the head, every current GitHub Actions job has a verified matching tree,
+and at least one does. GitHub can retain old suites after fresh CI on the same
+head; only a later run of the same workflow and named job at this exact PR and
+base supersedes its tree record. A check run from another app needs no record, since
 GitHub's head_sha is all it can show. 1 means evidence unavailable (ancestry fallback,
 with a one-line reason on stderr), 2 means complete verified records prove a
 different tree, and 3 means a check run names another head (both refuse even
@@ -15,9 +17,9 @@ not the event's possibly newer base SHA), and run attempt. Nothing from an
 artifact is executed or extracted.
 
 <scratch> is a private bare repository the caller owns for one invocation.
-The verdict for a head is kept there with the check-run ids it covered; a
-later call lists the check runs again and reuses the verdict only for the same
-ids. --offline makes no gh call and no fetch: it needs a verdict an earlier
+The verdict is scoped to the repository, head, PR and base branch and kept
+with the check-run ids it covered. An online retry lists the check runs again
+and reuses it only for the same ids. --offline makes no gh call or fetch: it needs a verdict an earlier
 call made and the tip's objects already local, and is used at the final read.
 """
 import json
@@ -69,9 +71,28 @@ def check_runs(repo, head):
     return runs
 
 
-def read_records(repo, head, runs):
-    records = []
-    cache = {}
+def positive_int(value):
+    return type(value) is int and value > 0
+
+
+def job_series(run, name, pr, base):
+    # An unbound, ambiguously linked or unordered job may still prove its own
+    # tree but can neither supersede nor be superseded by another run.
+    pulls = run.get('pull_requests')
+    if not isinstance(pulls, list) or len(pulls) != 1 or not isinstance(pulls[0], dict):
+        return None
+    target = pulls[0].get('base')
+    if (not isinstance(target, dict) or not positive_int(pulls[0].get('number'))
+            or pulls[0]['number'] != pr or target.get('ref') != base or not name
+            or not positive_int(run.get('workflow_id')) or not positive_int(run.get('run_number'))):
+        return None
+    return run['workflow_id'], name
+
+
+def read_records(repo, head, runs, pr, base):
+    selected = set()
+    series = {}
+    run_meta = {}
     for check in runs:
         if check['app']['slug'] != 'github-actions':
             # Not an Actions run: it saw the head being merged, and that is all
@@ -86,39 +107,68 @@ def read_records(repo, head, runs):
         run_id, job_id = map(int, match.groups())
         job = api(repo, f'actions/jobs/{job_id}')[0]
         attempt = job['run_attempt']
-        if (job['run_id'] != run_id or job['name'] != check['name']
+        if (not positive_int(attempt) or job['run_id'] != run_id or job['name'] != check['name']
                 or job['check_run_url'].lower()
                 != f'https://api.github.com/repos/{repo}/check-runs/{check["id"]}'.lower()):
             raise Unavailable(f'job {job_id} does not match check run {check["id"]}')
         key = run_id, attempt
-        if key not in cache:
+        if key not in run_meta:
             run = api(repo, f'actions/runs/{run_id}/attempts/{attempt}')[0]
-            if (run['id'] != run_id or run['run_attempt'] != attempt
+            if (run['id'] != run_id or not positive_int(run['run_attempt']) or run['run_attempt'] != attempt
                     or run['event'] != 'pull_request' or run['head_sha'] != head):
                 raise Unavailable(f'run {run_id} attempt {attempt} is not a pull_request run at head {head}')
-            artifacts = listing(repo, f'actions/runs/{run_id}/artifacts', 'artifacts')
-            found = set()
-            for artifact in artifacts:
-                name = re.fullmatch(r'fm-tested-tree-([0-9a-f]{40})-base-([0-9a-f]{40})-attempt-'
-                                    + str(attempt), artifact['name'])
-                if name and artifact['expired'] is False:
-                    source = artifact['workflow_run']
-                    if source['id'] != run_id or source['head_sha'] != head:
-                        raise Unavailable(f'a tested-tree record of run {run_id} names another run or head')
-                    found.add(name.groups())
-            if len(found) != 1:
-                raise Unavailable(f'run {run_id} attempt {attempt} has no single tested-tree record')
-            cache[key] = found.pop()
-        records.append(cache[key])
-    if not records:
+            run_meta[key] = run
+        run = run_meta[key]
+        group = job_series(run, check['name'], pr, base)
+        if group is None:
+            selected.add(key)
+        else:
+            conclusion = check.get('conclusion') if check.get('status') == 'completed' else None
+            series.setdefault(group, []).append(((run['run_number'], attempt), key, conclusion))
+    ordered = []
+    successful = set()
+    for members in series.values():
+        if len({order for order, _, _ in members}) != len(members):
+            selected.update(key for _, key, _ in members)
+            continue
+        _, key, conclusion = max(members, key=lambda member: member[0])
+        ordered.append((key, conclusion, members))
+        if conclusion == 'success':
+            successful.add(key)
+    for key, conclusion, members in ordered:
+        # A job that did not execute cannot replace evidence from one that did.
+        # Always-inactive placeholders can follow proof from an executed job in
+        # their same newest run and attempt, but cannot create fresh proof alone.
+        if conclusion == 'success' or (key in successful and
+                all(result in ('neutral', 'skipped') for _, _, result in members)):
+            selected.add(key)
+        else:
+            selected.update(previous for _, previous, _ in members)
+    if not selected:
         raise Unavailable(f'no GitHub Actions check run at head {head} recorded a tested tree')
-    return records
+    return [read_artifact(repo, head, run_id, attempt) for run_id, attempt in sorted(selected)]
 
 
-def verify(repo, head, tip, scratch, worktree, *mode):
-    if mode not in ((), ('--offline',)):
+def read_artifact(repo, head, run_id, attempt):
+    found = set()
+    for artifact in listing(repo, f'actions/runs/{run_id}/artifacts', 'artifacts'):
+        name = re.fullmatch(r'fm-tested-tree-([0-9a-f]{40})-base-([0-9a-f]{40})-attempt-'
+                            + str(attempt), artifact['name'])
+        if name and artifact['expired'] is False:
+            source = artifact['workflow_run']
+            if source['id'] != run_id or source['head_sha'] != head:
+                raise Unavailable(f'a tested-tree record of run {run_id} names another run or head')
+            found.add(name.groups())
+    if len(found) != 1:
+        raise Unavailable(f'run {run_id} attempt {attempt} has no single tested-tree record')
+    return found.pop()
+
+
+def verify(repo, head, tip, scratch, worktree, pr, base, *mode):
+    if mode not in ((), ('--offline',)) or not re.fullmatch(r'[1-9][0-9]*', pr) or not base:
         raise Unavailable('the arguments were not understood')
     offline = bool(mode)
+    scope = [repo.lower(), head, pr, base]
     if not os.path.isfile(os.path.join(scratch, 'HEAD')):
         command('git', 'init', '--bare', '-q', scratch, reason='the scratch repository could not be made')
     environment = os.environ.copy()
@@ -146,20 +196,20 @@ def verify(repo, head, tip, scratch, worktree, *mode):
     cached = None
     if os.path.isfile(verified):
         with open(verified, encoding='ascii') as handle:
-            cached = handle.read().split()
+            cached = json.load(handle)
     if offline:
-        if not cached:
-            raise Unavailable(f'no tested-tree records were verified for head {head} before the final read')
-        tested = cached[0]
+        if not cached or cached['scope'] != scope:
+            raise Unavailable(f'no tested-tree records were verified for this PR and base at head {head}')
+        tested = cached['tree']
     else:
         runs = check_runs(repo, head)
         ids = sorted(str(run['id']) for run in runs)
-        if cached and cached[1:] == ids:
-            tested = cached[0]
+        if cached and cached['scope'] == scope and cached['ids'] == ids:
+            tested = cached['tree']
         else:
             if cached:
                 os.remove(verified)
-            records = read_records(repo, head, runs)
+            records = read_records(repo, head, runs, int(pr), base)
             for sha in {head, *(base for _, base in records)}:
                 ensure(sha)
             for tree, base in records:
@@ -169,7 +219,7 @@ def verify(repo, head, tip, scratch, worktree, *mode):
             trees = {tree for tree, _ in records}
             tested = trees.pop() if len(trees) == 1 else 'none'
             with open(verified, 'w', encoding='ascii') as handle:
-                handle.write(' '.join([tested, *ids]) + '\n')
+                json.dump({'scope': scope, 'ids': ids, 'tree': tested}, handle)
     ensure(tip)
     landing = git('merge-tree', '--write-tree', tip, head,
                   reason=f'tip {tip} and head {head} do not merge')
