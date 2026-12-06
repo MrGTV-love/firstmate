@@ -2352,39 +2352,6 @@ test_an_unreadable_base_comparison_refuses() {
   pass "fm-pr-merge refuses when whether the head contains the base tip cannot be read"
 }
 
-# Real git histories model squash landing a predecessor without preserving its
-# identity. No head push is needed when the successor's tested tree is unchanged.
-make_tested_train() {
-  local case_dir=$1 repo=$1/wt base predecessor head tip tree
-  base=$(git -C "$repo" rev-parse HEAD)
-  printf 'first train\n' > "$repo/first"
-  git -C "$repo" add first
-  git -C "$repo" commit -qm predecessor
-  predecessor=$(git -C "$repo" rev-parse HEAD)
-  printf 'second train\n' > "$repo/second"
-  git -C "$repo" add second
-  git -C "$repo" commit -qm successor
-  head=$(git -C "$repo" rev-parse HEAD)
-  tree=$(git -C "$repo" rev-parse 'HEAD^{tree}')
-  git -C "$repo" checkout -q --detach "$base"
-  git -C "$repo" merge --squash "$predecessor" >/dev/null
-  git -C "$repo" commit -qm 'land predecessor'
-  tip=$(git -C "$repo" rev-parse HEAD)
-  git -C "$repo" checkout -q --detach "$head"
-  git -C "$repo" update-ref refs/remotes/origin/fm/fixture "$head"
-  add_gh_mocks "$case_dir" "$head"
-  write_github_compare "$case_dir" "$tip" "$base" 1
-  printf '{"total_count":1,"check_runs":[{"id":7,"name":"ci","head_sha":"%s","details_url":"https://github.com/example/repo/actions/runs/12/job/7","app":{"id":15368,"slug":"github-actions"}}]}\n' "$head" > "$case_dir/github-runs.json"
-  printf '{"id":7,"run_id":12,"run_attempt":1,"name":"ci","check_run_url":"https://api.github.com/repos/example/repo/check-runs/7"}\n' > "$case_dir/job.json"
-  printf '{"id":12,"run_attempt":1,"event":"pull_request","head_sha":"%s"}\n' "$head" > "$case_dir/run.json"
-  write_tested_artifact "$case_dir" "$tree" "$base"
-}
-
-write_tested_artifact() {
-  printf '{"total_count":1,"artifacts":[{"name":"fm-tested-tree-%s-base-%s-attempt-1","expired":false,"workflow_run":{"id":12,"head_sha":"%s"}}]}\n' \
-    "$2" "$3" "$(cat "$1/github-head")" > "$1/artifacts.json"
-}
-
 # The record reads finish before the final tip read: after the last compare
 # read nothing reads Actions or check runs, and one invocation reads the
 # records once. Args: case_dir label
