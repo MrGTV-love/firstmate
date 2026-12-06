@@ -190,11 +190,12 @@ await_pid_exit() {  # <pid> <tenths>
 # while the worker is still running.
 #
 # The fake sweep is held until this case releases it, so `start` returning at all
-# proves it did not wait for the worker; the 60s bound only turns a regression
-# into a failure instead of a hang. A wall-clock "returned within 4s" check
+# proves it did not wait for the worker; both sides of the pipe run under a 60s
+# bound and both statuses are checked, so a regression fails instead of hanging.
+# A wall-clock "returned within 4s" check
 # failed on loaded hosts while start was correct.
 test_start_returns_without_holding_the_callers_stdout() {
-  local rec home root log pending
+  local rec home root log pending st_start st_read
   rec=$(new_world start-nonblocking)
   IFS='|' read -r home root log <<EOF
 $rec
@@ -204,8 +205,10 @@ EOF
   PATH="$root/bin:$PATH" FM_FAKE_HARNESS_PID=$$ FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
     FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_HOLD="$home/release" \
     fm_run_timed 60 "$root/bin/fm-startup-network.sh" start --locked 1 --harvest-pid $$ \
-    | fm_run_timed 60 cat > "$home/start.stdout" \
-    || fail "start's stdout pipe did not reach EOF while its worker was still mid-sweep"
+    | fm_run_timed 60 cat > "$home/start.stdout"
+  st_start=${PIPESTATUS[0]} st_read=${PIPESTATUS[1]}
+  [ "$st_start" -eq 0 ] || fail "start did not return while its worker was still mid-sweep (status $st_start)"
+  [ "$st_read" -eq 0 ] || fail "start's stdout pipe did not reach EOF while its worker was still mid-sweep (status $st_read)"
   [ ! -s "$home/start.stdout" ] || fail "start wrote to the caller's stdout: $(cat "$home/start.stdout")"
   await_worker_record "$home"
   pending=$(run_stage "$home" "$root" report)
