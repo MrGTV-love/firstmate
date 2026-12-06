@@ -423,9 +423,8 @@ lint_uploads = jobs.fetch("lint").fetch("steps").select do |s|
 end
 raise "lint must not duplicate the fm-tested-tree upload now owned by pr-plan" unless lint_uploads.empty?
 raise "ci-gate must need every other job" unless Array(gate["needs"]).sort == (jobs.keys - ["ci-gate"]).sort
-gate_steps = gate.fetch("steps").select { |s| s.key?("run") }
-raise "ci-gate must have one run step" unless gate_steps.length == 1
-gate_step = gate_steps.first
+gate_step = gate.fetch("steps").find { |s| s["id"] == "gate" }
+raise "ci-gate must keep its pass/fail step under id gate" unless gate_step&.key?("run")
 
 evaluate = lambda do |job_name, results, ctx|
   job = jobs.fetch(job_name)

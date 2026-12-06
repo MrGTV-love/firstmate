@@ -948,8 +948,13 @@ jobs:
     if: always()
     # Fast tier: the gate reads the needed job results in seconds.
     timeout-minutes: 5
+    # statuses: write is for the tested-tree record only; a fork's token stays read-only.
+    permissions:
+      contents: read
+      statuses: write
     steps:
       - name: Require every selected lane to pass
+        id: gate
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
@@ -979,6 +984,34 @@ jobs:
             fail=1
           fi
           exit "$fail"
+      # Record the merge tree a green same-repository full-route run tested, as a
+      # non-required ci/tested-tree status; bin/fm-ci-tested-tree.py owns the rule.
+      # This if: only skips the checkout where the helper would refuse anyway.
+      - name: Check out the tested merge commit
+        id: tested-tree-checkout
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          needs.pr-plan.outputs.run_full == 'true'
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          sparse-checkout: bin/fm-ci-tested-tree.py
+          sparse-checkout-cone-mode: false
+      - name: Record the tested tree
+        if: steps.tested-tree-checkout.outcome == 'success'
+        # A missing record only costs a full main run, so it never fails the gate.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GATE: ${{ steps.gate.outcome }}
+          RUN_FULL: ${{ needs.pr-plan.outputs.run_full }}
+        run: >-
+          python3 bin/fm-ci-tested-tree.py record --repo "$GITHUB_REPOSITORY"
+          --event "$GITHUB_EVENT_NAME" --head-repo "$HEAD_REPO" --head-sha "$HEAD_SHA"
+          --run-id "$GITHUB_RUN_ID" --gate "$GATE" --run-full "$RUN_FULL"
 
   invariants:
     name: Repo invariants
