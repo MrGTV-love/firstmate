@@ -246,23 +246,26 @@ test_claude_job_dir_background_job_stands_down_on_claude_stop_unless_supervisor(
   write_stub_watch_arm "$dir"
   printf '9999999\n' > "$dir/state/.lock"
   rc=0
-  out=$(printf '{"stop_hook_active":false,"session_id":"job-1","last_assistant_message":"Completed check."}' \
+  # Output goes to a file and is counted in bytes: command substitution would
+  # strip a newline-only reply and let it pass as silence.
+  printf '{"stop_hook_active":false,"session_id":"job-1","last_assistant_message":"Completed check."}' \
     | env CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" CLAUDECODE=1 \
       FM_HOME="$dir" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 FM_GUARD_EVENT_LOG="$log" \
-      bash "$dir/bin/fm-turnend-guard.sh" --claude 2>&1) || rc=$?
-  expect_code 0 "$rc" "--claude turnend guard must exit 0 for a CLAUDE_JOB_DIR background job: $out"
-  [ -z "$out" ] || fail "CLAUDE_JOB_DIR turnend stand-down must be silent, got: $out"
+      bash "$dir/bin/fm-turnend-guard.sh" --claude > "$TMP_ROOT/job-dir-guard.out" 2>&1 || rc=$?
+  expect_code 0 "$rc" "--claude turnend guard must exit 0 for a CLAUDE_JOB_DIR background job: $(cat "$TMP_ROOT/job-dir-guard.out")"
+  assert_zero_bytes "$TMP_ROOT/job-dir-guard.out" "CLAUDE_JOB_DIR turnend stand-down must be silent"
   assert_equals "9999999" "$(cat "$dir/state/.lock")" "CLAUDE_JOB_DIR turnend guard must leave stale .lock untouched"
   assert_absent "$dir/state/arm-ran" "CLAUDE_JOB_DIR turnend guard must not arm supervision"
   assert_absent "$log" "CLAUDE_JOB_DIR stand-down must not append guard telemetry"
 
   rc=0
   # shellcheck disable=SC2016 # Expand inside FAKE_CLAUDE child process.
-  out=$(printf '%s\n' '{"session_id":"job-2","stop_hook_active":false}' \
+  printf '%s\n' '{"session_id":"job-2","stop_hook_active":false}' \
     | env CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" \
-      FM_HOME="$dir" "$FAKE_CLAUDE" -c '"$1/bin/fm-claude-stop-autoarm.sh"; rc=$?; :; exit "$rc"' _ "$dir" 2>&1) || rc=$?
-  expect_code 0 "$rc" "fm-claude-stop-autoarm.sh must exit 0 for a CLAUDE_JOB_DIR background job: $out"
-  [ -z "$out" ] || fail "CLAUDE_JOB_DIR Stop auto-arm stand-down must be silent, got: $out"
+      FM_HOME="$dir" "$FAKE_CLAUDE" -c '"$1/bin/fm-claude-stop-autoarm.sh"; rc=$?; :; exit "$rc"' _ "$dir" \
+      > "$TMP_ROOT/job-dir-autoarm.out" 2>&1 || rc=$?
+  expect_code 0 "$rc" "fm-claude-stop-autoarm.sh must exit 0 for a CLAUDE_JOB_DIR background job: $(cat "$TMP_ROOT/job-dir-autoarm.out")"
+  assert_zero_bytes "$TMP_ROOT/job-dir-autoarm.out" "CLAUDE_JOB_DIR Stop auto-arm stand-down must be silent"
   assert_equals "9999999" "$(cat "$dir/state/.lock")" "CLAUDE_JOB_DIR Stop auto-arm must leave stale .lock untouched"
   assert_absent "$dir/state/arm-ran" "CLAUDE_JOB_DIR Stop auto-arm must not arm supervision"
   assert_absent "$dir/state/.claude-autoarm-epoch" "CLAUDE_JOB_DIR Stop auto-arm must not write autoarm epoch"
@@ -274,7 +277,7 @@ test_claude_job_dir_background_job_stands_down_on_claude_stop_unless_supervisor(
   write_stub_watch_arm "$dir"
   rc=0
   # shellcheck disable=SC2016 # Expand inside FAKE_CLAUDE child process; trailing : prevents bash -c tail-exec replacing claude argv[0].
-  out=$(printf '%s\n' '{"session_id":"job-own","stop_hook_active":false}' \
+  printf '%s\n' '{"session_id":"job-own","stop_hook_active":false}' \
     | env CLAUDE_JOB_DIR="$TMP_ROOT/job-dir" CLAUDE_CODE_SESSION_ID=job-own \
       FM_HOME="$dir" "$FAKE_CLAUDE" -c '
         export CLAUDE_PID=$$
@@ -283,9 +286,9 @@ test_claude_job_dir_background_job_stands_down_on_claude_stop_unless_supervisor(
         ls -A "$FM_HOME/state" > "$FM_HOME/state-before"
         "$FM_HOME/bin/fm-claude-stop-autoarm.sh"
         rc=$?; ls -A "$FM_HOME/state" > "$FM_HOME/state-after"; :; exit "$rc"
-      ' 2>&1) || rc=$?
-  expect_code 0 "$rc" "fm-claude-stop-autoarm.sh must exit 0 for a CLAUDE_JOB_DIR job that owns the lock: $out"
-  [ -z "$out" ] || fail "an owning CLAUDE_JOB_DIR job's Stop auto-arm must emit no wake, got: $out"
+      ' > "$TMP_ROOT/job-dir-owned.out" 2>&1 || rc=$?
+  expect_code 0 "$rc" "fm-claude-stop-autoarm.sh must exit 0 for a CLAUDE_JOB_DIR job that owns the lock: $(cat "$TMP_ROOT/job-dir-owned.out")"
+  assert_zero_bytes "$TMP_ROOT/job-dir-owned.out" "an owning CLAUDE_JOB_DIR job's Stop auto-arm must emit no wake"
   assert_absent "$dir/state/arm-ran" "an owning CLAUDE_JOB_DIR job's Stop auto-arm must not arm supervision"
   assert_equals "$(cat "$dir/state-before")" "$(cat "$dir/state-after")" \
     "an owning CLAUDE_JOB_DIR job's Stop auto-arm must leave the state directory untouched"

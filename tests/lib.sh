@@ -1830,6 +1830,15 @@ assert_absent() {
   [ ! -e "$1" ] || fail "$2"
 }
 
+# assert_zero_bytes <file> <message>: the file holds no bytes at all. Count on
+# disk rather than through command substitution, which strips trailing newlines
+# and would accept output that is only "\n".
+assert_zero_bytes() {
+  local bytes
+  bytes=$(wc -c < "$1" | tr -d '[:space:]')
+  [ "$bytes" = 0 ] || fail "$2: expected 0 bytes, got $bytes: $(od -c "$1" | head -5)"
+}
+
 # assert_present <path> <msg>: path must exist.
 assert_present() {
   [ -e "$1" ] || fail "$2"

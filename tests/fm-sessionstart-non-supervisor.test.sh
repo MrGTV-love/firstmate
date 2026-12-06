@@ -52,14 +52,9 @@ run_hook_env() {  # <root> [env assignments and args...]
     "$@"
 }
 
-# A stand-down must emit nothing at all. Count the captured bytes on disk:
-# command substitution strips trailing newlines, so it would accept "\n".
+# A stand-down must emit nothing at all, so output is captured to a file and
+# counted in bytes (assert_zero_bytes in tests/lib.sh).
 OUT_FILE="$TMP_ROOT/hook-output"
-assert_zero_bytes() {  # <file> <message>
-  local bytes
-  bytes=$(wc -c < "$1" | tr -d '[:space:]')
-  [ "$bytes" = 0 ] || fail "$2: expected 0 bytes, got $bytes: $(od -c "$1" | head -5)"
-}
 
 test_claude_bg_credential_and_non_supervisor_stand_down() {
   local root rc
