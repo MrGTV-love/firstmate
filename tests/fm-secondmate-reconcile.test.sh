@@ -923,7 +923,7 @@ test_bearings_request_returns_before_remote_delivery_and_supervision_sends_later
   touch "$home/state/home-summary.json"
 
   started=$(date +%s)
-  snap=$(FM_TEST_RECONCILE_REMOTE_DELAY=60 FM_TEST_RECONCILE_REMOTE_DONE="$home/remote-delay.done" \
+  snap=$(FM_TEST_RECONCILE_REMOTE_DELAY=4 FM_TEST_RECONCILE_REMOTE_DONE="$home/remote-delay.done" \
     FM_SSH_BIN="$fakebin/fake-ssh" FM_REMOTE_CODE_ROOT="$ROOT" \
     PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     FM_STATE_OVERRIDE="$home/state" FM_SNAPSHOT_BUDGET=1 FM_SNAPSHOT_NOW_EPOCH=2000 \

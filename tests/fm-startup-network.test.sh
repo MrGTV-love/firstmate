@@ -278,13 +278,13 @@ EOF
 }
 
 test_a_claimant_crash_after_publish_still_queues_the_wake() {
-  local rec home root log claimant
+  local rec home root log claimant delivery_deadline
   rec=$(new_world claimant-crash)
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
   sleep 120 &
-  claimant=$!; t0=$(date +%s)
+  claimant=$!; delivery_deadline=$(( $(date +%s) + 120 ))
   # Actionable output: a clean success in this same crash window must stay
   # silent (test_a_successful_result_never_queues_a_wake owns that case).
   FM_SESSION_START_TIMEOUT=120 FM_FAKE_BOOTSTRAP_LOG="$log" \
@@ -295,8 +295,9 @@ EOF
     || fail "the claimant died before the worker published"
   kill "$claimant" 2>/dev/null || true
   wait "$claimant" 2>/dev/null || true
-  [ $(( $(date +%s) - t0 )) -lt 100 ] || fail "the crash-window setup left no margin before the delivery deadline"
+  [ "$(date +%s)" -lt $(( delivery_deadline - 10 )) ] || fail "the crash-window setup left no margin before the delivery deadline"
   wait_for_startup_network_wake "$home" || fail "the crash-window worker never settled delivery"
+  [ "$(date +%s)" -lt "$delivery_deadline" ] || fail "the crash-window wake was observed only after the delivery deadline"
   assert_grep 'check	startup-network' "$home/state/.wake-queue" \
     "a claimant crash after publication silently lost the result"
   assert_absent "$home/state/.startup-network.delivered" \

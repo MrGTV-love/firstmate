@@ -343,9 +343,9 @@ assert_absent "$FAKE_PERL_LOG" "the worker invoked an unavailable Perl runtime"
 pass "the worker preserves bounded argv and stdin in an empty environment"
 
 ACTIVE_SIDE_EFFECT="$TMP_ROOT/active-side-effect"; ACTIVE_GATE="$TMP_ROOT/active-gate"
-FM_REMOTE_JOB_TIMEOUT=30
+FM_REMOTE_JOB_TIMEOUT=60
 fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$REMOTE_HOME" \
-  fm-gated-delay-job.sh "$ACTIVE_GATE" 0 "$ACTIVE_SIDE_EFFECT"< /dev/null > /dev/null
+  fm-gated-delay-job.sh "$ACTIVE_GATE" 0 "$ACTIVE_SIDE_EFFECT" < /dev/null > /dev/null
 JOB_ID=$FM_REMOTE_JOB_ID
 JOB_DIR="$STATE_ROOT/jobs/$JOB_ID"
 for _ in $(seq 1 400); do [ "$(fm_remote_job_read_state "$JOB_DIR" 2>/dev/null || true)" = running ] && break; sleep 0.05; done
@@ -358,10 +358,10 @@ for _ in $(seq 1 200); do
   sleep 0.05
 done
 fm_remote_job_probe "$ACCOUNT_HOME" || fail "the active worker did not refresh its readiness heartbeat"
-[ "$(fm_remote_job_read_state "$JOB_DIR" 2>/dev/null || true)" = running ] || fail "the gated job stopped before the heartbeat refreshed"; : > "$ACTIVE_GATE"
+[ "$(fm_remote_job_read_state "$JOB_DIR" 2>/dev/null || true)" = running ] || fail "the gated job stopped before the heartbeat refreshed"
 fm_remote_job_ensure_worker "$REMOTE_ROOT" "$ACCOUNT_HOME" || fail "$FM_REMOTE_JOB_ERROR"
 [ "$(cat "$STATE_ROOT/worker.pid")" = "$ACTIVE_WORKER_PID" ] \
-  || fail "ensure replaced a healthy worker during an active job"
+  || fail "ensure replaced a healthy worker during an active job"; : > "$ACTIVE_GATE"
 fm_remote_job_wait "$ACCOUNT_HOME" "$JOB_ID" || fail "$FM_REMOTE_JOB_ERROR"
 [ "$FM_REMOTE_JOB_EXIT" -eq 0 ] || fail "the active job did not complete after the readiness probe"
 assert_present "$ACTIVE_SIDE_EFFECT" "the active job was interrupted by the concurrent readiness check"
@@ -1234,15 +1234,15 @@ quiet_measure() { # <label> <max-sleeps>
 # fm_remote_job_probe must keep reading an idle worker as ready: its heartbeat
 # stays far inside the probe's 10-second bound across several idle waits.
 quiet_heartbeat_stays_fresh() { # <state> <account-home> <label>
-  local deadline=$((SECONDS + 5)) mtime age
+  local deadline=$((SECONDS + 5)) mtime age first=
   while [ "$SECONDS" -lt "$deadline" ]; do
     ( FM_REMOTE_JOB_STATE_ROOT="$1"; fm_remote_job_probe "$2" ) \
       || fail "the probe read the live $3 worker as unready"
     mtime=$(fm_remote_job_path_mtime "$1/worker.ready") || fail "the $3 worker heartbeat vanished"
-    age=$(( $(date +%s) - mtime ))
+    age=$(( $(date +%s) - mtime )); first=${first:-$mtime}
     [ "$age" -le 8 ] || fail "the $3 worker heartbeat went ${age}s stale"
-    sleep 0.5
-  done
+    sleep 0.5; done
+  [ "$mtime" -gt "$first" ] || fail "the $3 worker heartbeat never advanced during observation"
 }
 quiet_stage_completes() { # <state> <account-home> <touched> <label>
   local began=$SECONDS elapsed
