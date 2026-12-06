@@ -256,7 +256,9 @@ Launch gate:
     process that has begun its exit is neither. Held records of one run that
     share one session key (a resumed session) are one attempt and are charged
     once. Each held attempt whose agent lives (a record's root present and not
-    such an exiting process) reserves its own R (A once visible). A leftover
+    such an exiting process) reserves its own R (A once visible: every process
+    that is or could be its joins the reading by pid and exact start; one that
+    does not leaves it at R and never holds the decision). A leftover
     attempt, whose agent does not live, is charged nothing as an attempt: its
     processes count once, through available memory. A refusal also comes from
     an attempt that cannot be recorded (process facts unreadable) and a first hold whose wake cannot be written
@@ -2093,8 +2095,13 @@ def attempt_reservations(states: Dict[str, dict], report: Optional[dict]) -> Tup
     session key are one attempt (a resumed session), charged once; a record with no key is an attempt of its own. Its
     processes are every proven and every possible process of its records (judge_once). Its resident memory joins the
     reading by pid and exact start time, from a figure of that same read only (rss_source task, Main 1656, P3); the
-    attempt is seen only when every one of those processes joins, and a possible process left unjoined is unknown:
-    noted, so the decision waits (Main 1876 J). A passed-through attempt (a counted run's non-CI launch) is marked
+    attempt is seen only when every one of those processes joins. A process left unjoined, proven or possible (most
+    often a short-lived child born between the reading and the census), adds nothing to the attempt's own memory and
+    leaves the attempt unseen, charged R like every unseen attempt: the decision is made on those numbers, never held
+    for the join. Its memory is not lost: a figure the reading holds outside the join (rss_source ps or unstable) is
+    already out of available memory, and in the run's resident memory beside the attempt's charge when the reading
+    puts it in the run; memory the reading does not show at all still reads as available, the residual of every
+    process started after a reading. A passed-through attempt (a counted run's non-CI launch) is marked
     passive: project() counts it alone only when its run is not counted; a counted run with passive attempts is
     charged once, as an active run.
     """
@@ -2122,9 +2129,6 @@ def attempt_reservations(states: Dict[str, dict], report: Optional[dict]) -> Tup
         if not group["live"]:
             continue  # a leftover: its processes count through available memory, once
         processes = group["proven"] | group["possible"]
-        unjoined = sorted(ident for ident in group["possible"] if ident not in rows)
-        if unjoined:
-            note_unknown("process %d could be run %s's attempt and its memory is not joined" % (unjoined[0][0], run))
         joined = [rows[ident] for ident in processes if ident in rows]
         entry = launches.setdefault(run, dict(repo=group["repo"], attempts=[]))
         entry["attempts"].append(dict(seen=bool(processes) and len(joined) == len(processes), own=sum(joined),
