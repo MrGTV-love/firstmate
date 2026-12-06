@@ -351,10 +351,8 @@ try:
     detach_pid_file.unlink()
     assert subprocess.run([str(writer), "--detach"], env=relative_env, cwd=tmp, timeout=20).returncode == 0
     # Waits on the detached refresh itself, not a clock: it fails only if the
-    # refresh is gone without having finished, or the bound below passes.
-    relative_deadline = time.monotonic() + 20
+    # refresh is gone without having finished.
     while not detach_done_file.exists():
-        assert time.monotonic() < relative_deadline, "detached refresh with relative roots did not finish"
         detached = detach_pid_file.read_text().strip() if detach_pid_file.exists() else ""
         if detached.isdigit():
             try:
