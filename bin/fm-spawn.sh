@@ -9415,7 +9415,7 @@ if [ "$KIND" = secondmate ]; then
   # A secondmate supervises its own home, so the Claude Code background-job
   # markers (fm_is_non_supervisor_session in bin/fm-hook-host-lib.sh) never
   # reach it, even when config/launch-env-allowlist keeps them for the pane.
-  LAUNCH="CLAUDE_JOB_DIR= CLAUDE_BG_SESSION_CREDENTIAL= FM_ROOT_OVERRIDE= FM_STATE_OVERRIDE= FM_DATA_OVERRIDE= FM_PROJECTS_OVERRIDE= FM_CONFIG_OVERRIDE= FM_PUBLIC_FOLLOWUP_PRIMARY_HOME=$sq_primary_home FM_HOME=$sq_home FM_TRACE_CONTEXT=$SPAWN_TRACE_EFFECTIVE FM_SUPERVISION_MODEL=$supervision_model $LAUNCH"
+  LAUNCH="export CLAUDE_JOB_DIR= CLAUDE_BG_SESSION_CREDENTIAL=; FM_ROOT_OVERRIDE= FM_STATE_OVERRIDE= FM_DATA_OVERRIDE= FM_PROJECTS_OVERRIDE= FM_CONFIG_OVERRIDE= FM_PUBLIC_FOLLOWUP_PRIMARY_HOME=$sq_primary_home FM_HOME=$sq_home FM_TRACE_CONTEXT=$SPAWN_TRACE_EFFECTIVE FM_SUPERVISION_MODEL=$supervision_model $LAUNCH"
 fi
 # Select the task Git hook carrier inside every shell that launches the worker:
 # the persistent destination shell (a child cannot unset its stale exports) and

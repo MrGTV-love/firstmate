@@ -65,8 +65,10 @@ const runCommand = (root, home, env, children, script, args = [], input = '') =>
 // The shared Web host always requires an explicit native sessionId. Only a
 // non-Web launch-owned runtime may retain the legacy root/home startup contract.
 export async function apply(ctx, config) {
-  const web = ctx.get?.('profileContext')?.name === 'web';
-  if (!web && config.sessionId === undefined) return primary(ctx, config);
+  const profile = ctx.get?.('profileContext');
+  const web = profile?.name === 'web';
+  const webHost = web || profile?.startedBundles?.includes('@deepseek-ai/dsh-web-app');
+  if (!webHost && config.sessionId === undefined) return primary(ctx, config);
   if (!web || typeof config.sessionId !== 'string' || !config.sessionId.trim()
     || !ctx.get('agents')) {
     throw new Error('Firstmate Web attachment requires a native sessionId and Web agent registry');

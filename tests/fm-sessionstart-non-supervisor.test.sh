@@ -214,7 +214,7 @@ test_claude_job_dir_background_job_stands_down_unless_supervisor() {
 }
 
 test_dsh_primary_launcher_clears_non_supervisor_markers_and_establishes_supervisor() {
-  local p rc digest child_out
+  local p rc digest
   p="$TMP_ROOT/dsh-primary-launch"
   mkdir -p "$p/home/bin" "$p/home/state" "$p/home/data" "$p/home/config" \
     "$p/fake" "$p/user/.dsh/profiles/dsh-tui/node_modules" "$p/operator"
@@ -253,8 +253,7 @@ SH
   expect_code 0 "$rc" "fm-dsh-primary.sh launched from non-supervisor shell must exit 0"
   digest=$(cat "$p/digest.out" 2>/dev/null || true)
   assert_contains "$digest" "$FULL_BANNER$p/home" "fm-dsh-primary.sh must clear markers so primary SessionStart emits digest"
-  child_out=$(cat "$p/child.out" 2>/dev/null || true)
-  [ -z "$child_out" ] || fail "descendant non-supervisor jobs inside DSH primary must emit 0 bytes, got: $child_out"
+  assert_zero_bytes "$p/child.out" "descendant non-supervisor jobs inside DSH primary must emit nothing"
   assert_absent "$p/child-home/state/.lock" "descendant non-supervisor jobs inside DSH primary must not acquire lock"
 
   pass "fm-dsh-primary.sh clears inherited markers for primary digest without leaking FM_SUPERVISOR=1 to descendants"

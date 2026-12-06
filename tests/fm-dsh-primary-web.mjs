@@ -97,6 +97,32 @@ const foreign = spawn(join(fixture, 'claude'), ['-c', 'read -r _'], {stdio: ['pi
 const foreignExit = new Promise(done => foreign.once('exit', done));
 let mounted;
 try {
+  // A copied Web profile keeps the SDK's Web bundle under another name, so it
+  // is still a shared host and never the process-owned legacy runtime.
+  const {initializeProfileFromDefault} = await import(pathToFileURL(join(resolve(anchor), '../lib/profile-boot.js')));
+  const dshHome = join(fixture, 'dsh-home');
+  initializeProfileFromDefault('web-copy', 'web', dshHome);
+  const {bundles} = JSON.parse(readFileSync(join(dshHome, 'profiles/web-copy/package.json'), 'utf8')).dsh.profile;
+  const renamedApp = new Context();
+  let renamedHost;
+  const renamedOwner = renamedApp.plugin({name: 'renamed-web-fixture', apply(ctx) {
+    renamedHost = ctx;
+    ctx.provide('agents', {get: id => live.get(id)});
+    ctx.provide('profileContext', {name: 'web-copy', startedBundles: bundles});
+  }});
+  await renamedOwner.await();
+  process.env.CLAUDE_JOB_DIR = join(fixture, 'claude-job');
+  const renamedBefore = {...process.env};
+  const renamed = renamedHost.plugin(bridge, {root: code, home});
+  let renamedRefused = false;
+  try { await renamed.await(); }
+  catch (error) { renamedRefused = /requires a native sessionId/.test(String(error)); }
+  finally { await renamed.dispose(); await renamedOwner.dispose(); }
+  assert.deepEqual({renamedRefused, environment: {...process.env}, ownership: pair()},
+    {renamedRefused: true, environment: renamedBefore, ownership: undefined},
+    'a renamed Web profile without sessionId must refuse before changing the shared environment');
+  delete process.env.CLAUDE_JOB_DIR;
+  console.log('ok - actual SDK renamed Web profile without sessionId refuses and keeps the shared environment');
   // Actual host identity, not a missing config field, decides whether legacy
   // process-owned behavior is admissible in this shared Web context.
   const implicit = host.plugin(bridge, {root: code, home});
@@ -118,18 +144,27 @@ try {
   assert.equal(inspect(target.id).status, 4, 'the real inspection refuses an unowned free home');
   // A server started by `dsh web` from a Claude Code background job inherits
   // that job's marker, which every model tool command would inherit; the
-  // attachment refuses before any lock call and leaves the marker in place.
-  process.env.CLAUDE_JOB_DIR = join(fixture, 'claude-job');
-  const marked = host.plugin(bridge, {root: code, home, sessionId: target.id});
-  let markedRefused = false;
-  try { await marked.await(); }
-  catch (error) { markedRefused = /inherited the Claude Code background-job marker CLAUDE_JOB_DIR/.test(String(error)); }
-  finally { await marked.dispose(); }
-  assert.deepEqual({markedRefused, marker: process.env.CLAUDE_JOB_DIR, ownership: pair(), lockCalls: lockCalls()},
-    {markedRefused: true, marker: join(fixture, 'claude-job'), ownership: undefined, lockCalls: []},
-    'a Web server carrying a Claude background-job marker must refuse attachment before ownership and keep its shared environment');
-  delete process.env.CLAUDE_JOB_DIR;
-  console.log('ok - actual SDK Web attachment refuses a server carrying a Claude background-job marker');
+  // attachment refuses before any lock call and leaves the environment alone.
+  const jobMarkers = ['CLAUDE_JOB_DIR', 'CLAUDE_BG_SESSION_CREDENTIAL'];
+  for (const marker of jobMarkers) {
+    process.env[marker] = join(fixture, marker);
+    const before = {...process.env};
+    const marked = host.plugin(bridge, {root: code, home, sessionId: target.id});
+    let markedRefused = false;
+    try { await marked.await(); }
+    catch (error) { markedRefused = String(error).includes(`inherited the Claude Code background-job marker ${marker};`); }
+    finally { await marked.dispose(); }
+    assert.deepEqual({markedRefused, environment: {...process.env}, ownership: pair(), lockCalls: lockCalls()},
+      {markedRefused: true, environment: before, ownership: undefined, lockCalls: []},
+      `a Web server carrying only ${marker} must refuse attachment before ownership and keep its shared environment`);
+    delete process.env[marker];
+    console.log(`ok - actual SDK Web attachment refuses a server carrying ${marker}`);
+  }
+  // The operator's explicit opt-in admits the same marked server, which keeps
+  // its markers through attachment and the primary's own tool commands.
+  for (const marker of jobMarkers) process.env[marker] = join(fixture, marker);
+  process.env.FM_SUPERVISOR = '1';
+  const optedIn = {...process.env};
   mounted = host.plugin(bridge, {root: code, home, sessionId: target.id});
   await mounted.await();
   // A model tool command gets DSH's own scrubbed server environment plus its
@@ -140,9 +175,11 @@ try {
     FM_HOME: home, FM_ROOT_OVERRIDE: home, FM_STATE_OVERRIDE: join(home, 'state'),
     DSH_SHELL: '1', DSH_PROFILE: 'web', DSH_SESSION_ID: target.id}});
   assert.equal(tool.status, 0, `the attached Web primary's own tool command must reconfirm its lock: ${tool.stderr}`);
-  assert.equal(Object.keys({...ambient, ...process.env}).every(key => ambient[key] === process.env[key]), true, 'attaching a Web bridge must not poison process.env');
+  assert.deepEqual({...process.env}, optedIn, 'attaching a Web bridge must not poison process.env');
   assert.deepEqual(pair(), owned, 'attaching to a free home acquires the exact native pair through the canonical writer');
   assert.deepEqual(lockCalls(), ['acquire']);
+  for (const key of [...jobMarkers, 'FM_SUPERVISOR']) delete process.env[key];
+  console.log('ok - actual SDK Web attachment with FM_SUPERVISOR=1 owns a marked home and its tool command reconfirms the lock');
   assert.equal(inspect(target.id).stdout.trim(), 'watch', 'the real inspection accepts the attached native owner');
   await until(() => existsSync(records) && arms() === 1, 'attach-existing must inspect ownership and arm without a fresh agent/created event');
   await host.serial(scopeTarget(target, target), 'agent/created', {agent: target, source: 'resume'});
