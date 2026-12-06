@@ -63,9 +63,12 @@ Recorded admission modes (sample, baseline, admit, probe; wrapper also owns run)
     daemons. probe fills those from setuid top's MEM column, which takes
     seconds, so admission never runs it. If top or the identity recheck after
     it fails, probe records footprint_error and still succeeds.
-    top_footprints lists the ten largest known footprints. A pressure
+    top_footprints lists the ten largest known footprints. probe also records
+    unreadable_footprints: pid, start_us and footprint_bytes of up to the 200
+    largest processes filled from top at 256 MiB or more. A pressure
     deferral names the three largest, joining a process unreadable here to the
-    latest root probe reading by pid and exact kernel start time (start_us)
+    latest root probe reading's unreadable_footprints (top_footprints for a
+    reading without that field) by pid and exact kernel start time (start_us)
     and stamping that reading's time. Footprints are diagnostic only: they
     never change admission, the alarm or any calibration.
   - Readings must cover a known-healthy workload. A process already oversized
@@ -549,8 +552,11 @@ def probe_footprints(readings_path):
                         continue
                     if (isinstance(row, dict) and row.get("source") == "probe" and
                             isinstance(row.get("top_footprints"), list)):
+                        recorded = row.get("unreadable_footprints")
+                        if not isinstance(recorded, list):
+                            recorded = row["top_footprints"]
                         return {(p.get("pid"), p.get("start_us")): p["footprint_bytes"]
-                                for p in row["top_footprints"]
+                                for p in recorded
                                 if isinstance(p, dict) and type(p.get("start_us")) is int and
                                 type(p.get("footprint_bytes")) is int}, row.get("checked_at")
     except OSError:
@@ -640,6 +646,7 @@ def admission_main(argv):
         baseline, calibration = None, f"baseline {args.baseline} unusable: its readings show no spread"
     headroom, headroom_calibration = headroom_derive(args.calibration, report)
     unread = [p for p in report["processes"] if p["footprint_bytes"] is None]
+    filled = []
     if unread and args.mode == "probe":
         try:
             found = top_footprints()
@@ -654,6 +661,8 @@ def admission_main(argv):
             for p in unread:
                 if type(p.get("start_us")) is int and (p["pid"], p["start_us"]) in again:
                     p["footprint_bytes"] = found.get(p["pid"])
+                    if p["footprint_bytes"] is not None and p["footprint_bytes"] >= 256 << 20:
+                        filled.append(p)
     elif unread and (report.get("pressure_level") or 0) >= 2:
         found, checked_at = probe_footprints(args.baseline.with_name("memory-readings.jsonl"))
         for p in unread:
@@ -685,6 +694,10 @@ def admission_main(argv):
     report["top_processes"] = sorted((p for p in report["processes"] if p["rss_bytes"] is not None),
                                      key=lambda p: p["rss_bytes"], reverse=True)[:10]
     report["top_footprints"] = largest_footprints(report["processes"], 10)
+    if args.mode == "probe":
+        report["unreadable_footprints"] = [
+            {"pid": p["pid"], "start_us": p["start_us"], "footprint_bytes": p["footprint_bytes"]}
+            for p in largest_footprints(filled, 200)]
     del report["processes"]
     payload = (json.dumps(report, ensure_ascii=True) + "\n").encode()
     # One append syscall per reading keeps concurrent starts' JSONL rows intact.

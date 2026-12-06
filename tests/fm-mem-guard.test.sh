@@ -445,6 +445,28 @@ with tempfile.TemporaryDirectory(prefix="fm-memory-admission-") as temp:
     reason = call("admit", code=75, environ=fp_env)["reasons"][-1]
     assert reason.endswith("largest physical footprints: node PID 201 3.0 GiB"), reason
     facts(rss=fp_rows)
+    readings = fp_home / "state/memory-readings.jsonl"
+    old = [json.loads(l) for l in readings.read_text().splitlines()]
+    probe_row = [r for r in old if r["source"] == "probe"][-1]
+    assert probe_row["unreadable_footprints"] == [{"pid":101, "start_us":101000001, "footprint_bytes":31*gib}], probe_row
+    ranked = [{**fleet, "pid":3000+i, "comm":f"big{i}", "start_us":5000+i, "footprint_bytes":(40+i)*gib} for i in range(10)]
+    eleventh = {**root_daemon, "footprint_bytes":None}
+    facts(rss=[eleventh, *ranked])
+    (fixture / "top").write_text("PID    MEM\n101    31G\n")
+    call("probe", environ=fp_env)
+    facts(pressure=2, rss=[eleventh])
+    reason = call("admit", code=75, environ=fp_env)["reasons"][-1]
+    assert "fseventsd PID 101 31.0 GiB (probe " in reason, reason
+    facts(pressure=2, rss=[{**eleventh, "start_us":101000002}])
+    reason = call("admit", code=75, environ=fp_env)["reasons"][-1]
+    assert "fseventsd" not in reason, reason
+    legacy = {k: v for k, v in probe_row.items() if k != "unreadable_footprints"}
+    legacy["top_footprints"] = [{"pid":101, "start_us":101000001, "footprint_bytes":31*gib}]
+    readings.write_text(json.dumps(legacy) + "\n")
+    facts(pressure=2, rss=[eleventh])
+    reason = call("admit", code=75, environ=fp_env)["reasons"][-1]
+    assert "fseventsd PID 101 31.0 GiB (probe " in reason, reason
+    facts(rss=fp_rows)
     (fixture / "top").unlink()
     report = call("probe", environ=fp_env)
     assert report["admission"] == "admit" and report["errors"] == [], report
