@@ -1573,8 +1573,20 @@ test_dod_item_ids_follow_the_criteria_parse() {
   expect_code $'mandatory now C1\nsupporting now C2' "$out" "the canonical ids carry their tier"
   out=$(fm_dod_item_ids "F1 $item" file) || fail "a DoD file's item was not read"
   expect_code 'mandatory now F1' "$out" "a DoD file needs no heading"
-  rc=0; fm_dod_item_ids 'G1 fixture item.' file >/dev/null 2>&1 || rc=$?
-  expect_code 1 "$rc" "prose without item fields must name no id"
+  rc=0; out=$(fm_dod_item_ids 'G1 fixture item.' file 2>"$TMP_ROOT/ids.err") || rc=$?
+  expect_code "2 " "$rc $out" "prose without item fields must name no id and, since the parse reports it, return 2"
+  assert_grep 'no mandatory item in the shape' "$TMP_ROOT/ids.err" "the prose source's problem was not reported"
+  # A source that names no id still returns 2 when its parse reports a problem, so a lane that also reads a good
+  # source never grades the good one alone; only no id and no problem is 1.
+  rc=0; out=$(fm_dod_item_ids $'- **LIVE** *(mandatory, graded after delivery by Main)* x\n  - Basis: a' file \
+    2>"$TMP_ROOT/ids.err") || rc=$?
+  expect_code "2 " "$rc $out" "a sole malformed tiered item must return 2 with no id"
+  assert_grep 'canonical item LIVE needs exactly one mandatory or supporting tier' "$TMP_ROOT/ids.err" \
+    "the sole malformed item's problem was not reported"
+  rc=0
+  # shellcheck disable=SC2329 # fm_dod_item_ids calls the stubbed parse, which reads nothing and reports nothing
+  out=$( (fm_dod_criteria_text_problem_list() { :; }; fm_dod_item_ids 'anything' file) 2>"$TMP_ROOT/ids.err") || rc=$?
+  expect_code "1 " "$rc $out$(cat "$TMP_ROOT/ids.err")" "a parse that reads no item and reports no problem must return 1"
   # A read that drops or flags an item is status 2: what parsed still prints, and the problem goes to stderr.
   rc=0; out=$(fm_dod_item_ids "$canonical"$'\n- **LIVE** *(mandatory, graded after delivery by Main)* x\n  - Basis: a' inline \
     2>"$TMP_ROOT/ids.err") || rc=$?
@@ -1582,7 +1594,20 @@ test_dod_item_ids_follow_the_criteria_parse() {
   assert_grep 'canonical item LIVE needs exactly one mandatory or supporting tier' "$TMP_ROOT/ids.err" "the dropped item's problem was not reported"
   rc=0; fm_dod_item_ids "$(printf 'G1 %s\nG2 Source: a. Expected: b.' "$item")" file >/dev/null 2>&1 || rc=$?
   expect_code 2 "$rc" "a legacy read with a malformed item must return 2"
-  pass "fm_dod_item_ids prints the tier, stage and id of every item the criteria parse reads, returns 2 when the parse also reports a problem, and prose names none"
+  # An id annotated before its lead field, as a tiered contract writes a tier, is named rather than dropped.
+  rc=0; out=$(fm_dod_item_ids "$(printf 'G1 %s\nLIVE *(mandatory, graded after delivery by Main)* %s' "$item" "$item")" file \
+    2>"$TMP_ROOT/ids.err") || rc=$?
+  expect_code "2 mandatory now G1" "$rc $out" "a legacy read with an annotated id must return 2 with what parsed"
+  assert_grep 'mandatory item LIVE has *(mandatory, graded after delivery by Main)* between its id and Source:' "$TMP_ROOT/ids.err" \
+    "the annotated legacy item's problem was not reported"
+  # A parse that fails is a problem, never an empty contract.
+  mkdir -p "$TMP_ROOT/failing-awk"
+  printf '#!/bin/sh\nexit 1\n' > "$TMP_ROOT/failing-awk/awk"
+  chmod +x "$TMP_ROOT/failing-awk/awk"
+  rc=0; out=$(PATH="$TMP_ROOT/failing-awk:$PATH" fm_dod_item_ids "G1 $item" file 2>"$TMP_ROOT/ids.err") || rc=$?
+  expect_code "2 " "$rc $out" "a failed parse must return 2 with no id"
+  assert_grep 'criteria parser did not finish' "$TMP_ROOT/ids.err" "the failed parse was not reported"
+  pass "fm_dod_item_ids prints the tier, stage and id of every item the criteria parse reads, returns 2 whenever the parse reports a problem, with or without ids, and 1 only for no id and no problem"
 }
 
 test_dod_item_ids_follow_the_criteria_parse

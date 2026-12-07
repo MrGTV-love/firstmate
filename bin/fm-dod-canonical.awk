@@ -7,6 +7,8 @@
 # to run without them. An item without a valid Stage is due now, printed as stage
 # now, and an empty, repeated or other Stage is also a problem.
 # The caller limits input to the contract's criteria, not its grading or history.
+# check ends by printing done_marker, when given, so its caller can tell a whole
+# read from a parse that failed or stopped short.
 
 BEGIN {
   required_count = split("Basis|Expected|Verify|Edge/negative|Evidence|Authority", required, "|")
@@ -284,5 +286,6 @@ END {
     print "canonical contract has no mandatory item"
     bad = 1
   }
+  if (done_marker != "") print done_marker
   exit !bad
 }

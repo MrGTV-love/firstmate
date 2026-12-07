@@ -14,8 +14,8 @@
 #   Boundary: the lane's step, its events and state, the review record and the forge merge call.
 # - Invariant: a PASS counts only when it grades every Definition Of Done id once, each mandatory one
 #   Passed unless the contract marks it `Stage: after-merge`, which may also be Planned, in either
-#   contract shape, and a contract with no ids, or with an item malformed past reading, is held
-#   before any reader runs.
+#   contract shape, and a contract with no ids, or with an item malformed past reading in any of
+#   its sources, is held before any reader runs.
 #   Authority: the design's step 7 and docs/review-rubric.md. Boundary: the same lane outputs.
 
 # shellcheck source=tests/fm-pr-merge-helpers.sh
@@ -355,6 +355,106 @@ test_a_contract_with_a_malformed_item_is_held_before_any_reader() {
   pass "a contract with an item malformed past reading is held before any reader, naming the problem, and read once repaired"
 }
 
+rr_split_dod() {  # <case_dir> <split> <LIVE tier text>: G1 and LIVE in two Definition Of Done sources
+  local dod=$1/home/data/dod/task-x1.md named=$1/home/data/named-dod.md
+  mkdir -p "${dod%/*}"
+  case $2 in
+    inline-implicit)  # G1 in the brief's own section, LIVE in data/dod/<task>.md
+      auto_write_brief "$1" "$(rr_tiered_item G1 mandatory)"
+      rr_tiered_item LIVE "$3" > "$dod" ;;
+    named-implicit)  # LIVE in the file the brief's `DoD file:` line names, G1 in data/dod/<task>.md
+      auto_write_brief "$1" "DoD file: $named"
+      rr_tiered_item LIVE "$3" > "$named"
+      rr_tiered_item G1 mandatory > "$dod" ;;
+  esac
+}
+rr_attempt_ids() {  # <case_dir>: the ids the recorded attempt was graded against, space-separated
+  jq -r --arg h "$(auto_sha "$1" h1)" --arg m "$AUTO_SONNET" '.heads[$h].attempts[$m].dod | keys | join(" ")' \
+    "$1/state/.pr-auto-review/task-x1.json" 2>/dev/null
+}
+
+test_a_malformed_source_holds_even_beside_a_good_one() {
+  local split case_dir n
+  # A source whose only item is malformed names no id; the good source's G1 must not be graded alone.
+  for split in inline-implicit named-implicit; do
+    case_dir=$(auto_case "rr-split-$split")
+    rr_split_dod "$case_dir" "$split" 'mandatory, graded after delivery by Main'
+    auto_step "$case_dir"; auto_step "$case_dir"
+    expect_code 0 "$(auto_calls "$case_dir")" "$split: no reader may run on G1 alone; packed ids: $(tr '\n' ' ' 2>/dev/null \
+      < "$(rr_pack "$case_dir" "$AUTO_SONNET")/dod-items.txt")"
+    n=$(find "$case_dir/state/.pr-auto-review/task-x1.d" -maxdepth 1 -name '*.run' 2>/dev/null | wc -l | tr -d ' ')
+    expect_code 0 "$n" "$split: no request may be written, so no model is burned"
+    expect_code '' "$(rr_attempt_ids "$case_dir")" "$split: no attempt may be recorded before the repair"
+    expect_code "held: review pack not built: Definition Of Done has a malformed item: canonical item LIVE needs exactly one mandatory or supporting tier" \
+      "$(auto_state "$case_dir")" "$split: the hold must name the malformed source's problem"
+    expect_code 1 "$(auto_count 'pr-review:task-x1' "$case_dir/state/.wake-queue")" "$split: Main must be woken once"
+    rr_split_dod "$case_dir" "$split" mandatory
+    rr_rounds "$case_dir" 1
+    expect_code 1 "$(auto_calls "$case_dir")" "$split: the repaired contract must be read on the same head"
+    expect_code "PASS $AUTO_SONNET" "$(rr_readers "$case_dir")" "$split: the repaired contract's PASS must record"
+    expect_code 'G1 LIVE' "$(rr_attempt_ids "$case_dir")" "$split: the recorded read must be graded against both sources' ids"
+  done
+  # Control: two clean sources from the start are read together, with no hold.
+  case_dir=$(auto_case rr-split-clean)
+  rr_split_dod "$case_dir" inline-implicit mandatory
+  rr_rounds "$case_dir" 1
+  expect_code "PASS $AUTO_SONNET" "$(rr_readers "$case_dir")" "clean split: the PASS must record"
+  expect_code $'mandatory now G1\nmandatory now LIVE' "$(cat "$(rr_pack "$case_dir" "$AUTO_SONNET")/dod-items.txt")" \
+    "clean split: both sources' ids must be packed"
+  expect_code 'G1 LIVE' "$(rr_attempt_ids "$case_dir")" "clean split: the recorded read must be graded against both ids"
+  pass "a Definition Of Done source whose only item is malformed holds the head beside a good source, naming the problem, before any reader; repaired, the same head grades both sources' ids"
+}
+
+rr_held_before_any_reader() {  # <case_dir> <label> <problem>: two steps hold the head naming <problem>, with no read or request
+  local n
+  auto_step "$1"; auto_step "$1"
+  expect_code 0 "$(auto_calls "$1")" "$2: no reader may run on part of the contract"
+  n=$(find "$1/state/.pr-auto-review/task-x1.d" -maxdepth 1 -name '*.run' 2>/dev/null | wc -l | tr -d ' ')
+  expect_code 0 "$n" "$2: no request may be written, so no model is burned"
+  expect_code '' "$(rr_attempt_ids "$1")" "$2: no attempt may be recorded before the repair"
+  expect_code "held: review pack not built: Definition Of Done has a malformed item: $3" "$(auto_state "$1")" \
+    "$2: the hold must name the problem"
+  expect_code 1 "$(auto_count 'pr-review:task-x1' "$1/state/.wake-queue")" "$2: Main must be woken once"
+}
+
+test_a_failed_or_unread_legacy_item_holds_beside_a_good_one() {
+  local case_dir real_awk
+  # A Definition Of Done parse that fails on one source must not read as that source owing nothing.
+  case_dir=$(auto_case rr-parse-fails)
+  rr_split_dod "$case_dir" inline-implicit mandatory
+  real_awk=$(command -v awk)
+  cat > "$case_dir/fakebin/awk" <<SH
+#!/usr/bin/env bash
+# Only the criteria parses of the source holding LIVE fail: they read their text on standard input.
+case " \$* " in
+  *fm-dod-canonical.awk*|*" idre="*)
+    text=\$(cat)
+    case \$text in *LIVE*) exit 1 ;; esac
+    printf '%s\\n' "\$text" | "$real_awk" "\$@"
+    exit ;;
+esac
+exec "$real_awk" "\$@"
+SH
+  chmod +x "$case_dir/fakebin/awk"
+  rr_held_before_any_reader "$case_dir" parse-fails 'legacy criteria parser did not finish'
+  rm "$case_dir/fakebin/awk"
+  rr_rounds "$case_dir" 1
+  expect_code 1 "$(auto_calls "$case_dir")" "parse-fails: the same head must be read once the parse runs"
+  expect_code 'G1 LIVE' "$(rr_attempt_ids "$case_dir")" "parse-fails: the recorded read must be graded against both sources' ids"
+  # A legacy line that annotates its id before Source: is an item the shape cannot read, not prose.
+  case_dir=$(auto_case rr-annotated-legacy)
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.'
+    auto_dod_item 'LIVE *(mandatory, graded after delivery by Main)*' 'After the merge, the default branch serves the change.')"
+  rr_held_before_any_reader "$case_dir" annotated-legacy \
+    'mandatory item LIVE has *(mandatory, graded after delivery by Main)* between its id and Source:, so it cannot be read'
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.'
+    auto_dod_item LIVE 'After the merge, the default branch serves the change.')"
+  rr_rounds "$case_dir" 1
+  expect_code 1 "$(auto_calls "$case_dir")" "annotated-legacy: the repaired contract must be read on the same head"
+  expect_code 'G1 LIVE' "$(rr_attempt_ids "$case_dir")" "annotated-legacy: the recorded read must be graded against both ids"
+  pass "a Definition Of Done parse that fails, or a legacy item whose id is annotated, holds the head beside a good item, naming the problem, before any reader; fixed, the same head grades both ids"
+}
+
 test_an_unsupported_harness_or_a_missing_skill_launches_nothing() {
   local case_dir sha tree
   case_dir=$(rr_case agy)
@@ -390,6 +490,8 @@ review_runner_test_cases=(
   test_a_deferred_item_the_contract_does_not_mark_holds_for_main
   test_a_contract_without_dod_ids_is_held_before_any_reader
   test_a_contract_with_a_malformed_item_is_held_before_any_reader
+  test_a_malformed_source_holds_even_beside_a_good_one
+  test_a_failed_or_unread_legacy_item_holds_beside_a_good_one
   test_an_unsupported_harness_or_a_missing_skill_launches_nothing
 )
 fm_test_run_cases "${review_runner_test_cases[@]}" -- "$@"

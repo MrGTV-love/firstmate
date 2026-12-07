@@ -104,9 +104,10 @@ non-empty Definition Of Done (the brief's `## Definition Of Done (task)` section
 that named file; otherwise the head is held as `review pack not built: contract source missing: <names>` and nothing runs.
 Those Definition Of Done sources must name at least one item id, read by bin/fm-dod-lib.sh's fm_dod_item_ids;
 otherwise the head is held as `review pack not built: contract has no DoD item ids` before any reader is asked,
-no model is burned, and the merge is Main's. A source that reader reads only in part, because an item in it is
-malformed, holds the head the same way as `review pack not built: Definition Of Done has a malformed item: <problem>`,
-so a PASS is never checked against a subset of the items; a repaired contract is read on the same head. The pack's dod-items.txt lists the ids, one `<tier> <stage> <id>`
+no model is burned, and the merge is Main's. When they name ids, any source whose read reports a problem, because an
+item in it is malformed or its parse did not finish, holds the head the same way as `review pack not built: Definition Of Done has a malformed item: <problem>`,
+even when that source names no id and another names some, so a PASS is never checked against a subset of the items;
+a repaired contract is read on the same head. The pack's dod-items.txt lists the ids, one `<tier> <stage> <id>`
 line each with tier mandatory or supporting and stage now or after-merge, and the request records them for
 the grade check.
 The protected-class decision reads every review row recorded for the exact head, whoever recorded it
@@ -559,17 +560,18 @@ def dod_item_ids(texts):
     """(ids, problem): ids maps each Definition Of Done item id in texts ((text, inline|file) pairs) to its {tier, stage}
     as fm_dod_item_ids reads them, and problem is None or why the contract cannot be read whole.
 
-    A source fm_dod_item_ids reads only in part (status 2) makes the contract unreadable, named by the first problem it
-    reports, so a PASS is never checked against a subset of the items. When two sources name one id, mandatory wins over
-    supporting and a stage due now over after-merge.
+    Any source whose parse reports a problem (status 2, with or without ids of its own) makes a contract that names ids
+    unreadable, named by the first problem reported, so a PASS is never checked against a subset of the items, even when
+    another source supplies the ids; a contract that names no id at all returns no ids for the caller's no-id hold.
+    When two sources name one id, mandatory wins over supporting and a stage due now over after-merge.
     """
-    ids, script = {}, '. "$1/fm-dod-lib.sh" || exit 3; fm_dod_item_ids "$2" "$3"'
+    ids, problem, script = {}, None, '. "$1/fm-dod-lib.sh" || exit 3; fm_dod_item_ids "$2" "$3"'
     for text, scope in texts:
         done = run(["bash", "-c", script, "fm-pr-auto-review", str(BIN), text, scope])
-        if done.returncode == 2:
+        if done.returncode == 2 and problem is None:
             problem = next((line.strip() for line in done.stderr.splitlines() if line.strip()), "a problem it did not name")
-            return ids, f"Definition Of Done has a malformed item: {problem[:200]}"
-        if done.returncode not in (0, 1):
+            problem = f"Definition Of Done has a malformed item: {problem[:200]}"
+        if done.returncode not in (0, 1, 2):
             return ids, "the Definition Of Done reader (bin/fm-dod-lib.sh) failed"
         for line in done.stdout.splitlines():
             parts = line.split(" ", 2)
@@ -581,7 +583,7 @@ def dod_item_ids(texts):
                 known["tier"] = tier
             if stage == "now":
                 known["stage"] = stage
-    return ids, None
+    return ids, problem if ids else None
 
 
 def dod_grades(path, ids):

@@ -435,6 +435,9 @@ FM_DOD_ITEM_FIELDS="Expected|Verify|Edge/negative|Evidence place|$FM_DOD_AUTHORI
 FM_DOD_AUTHORITIES='agent|gate|grader'
 FM_DOD_STAGE_FIELD='Stage'
 FM_DOD_STAGES='after-merge'
+# Both criteria parses print this as their last line when they read the whole
+# text, so a parse that failed or stopped short is a problem, never "no items".
+FM_DOD_PARSE_DONE='fm-dod-parse: complete'
 
 # Render the item shape: `template` is the one-line item form, `authorities`
 # the allowed Authority values in prose, `rule` the sentence the scaffold and
@@ -604,8 +607,9 @@ fm_dod_mandatory_body() {  # <text> <inline|file>
 # FM_DOD_STAGES. The Authority and Stage values take no continuation, so prose
 # after them is not part of the item. Ids are unique. Text outside an item,
 # such as the scaffold's own instruction line, is not itself a criterion and is
-# ignored; a label-led line with no item id is reported instead of silently
-# accepted.
+# ignored; a label-led line with no item id, or an id followed by an annotation
+# such as a tier before the lead field, is reported instead of silently dropped,
+# and so is a parse that does not finish.
 # With emit-ids 1 it also prints each item as a tab-led `mandatory`, stage
 # (now or the Stage value) and id line for fm_dod_item_ids, whatever its problems.
 fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
@@ -614,7 +618,7 @@ fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
     -v emit_ids="${2:-0}" -v fields="$FM_DOD_ITEM_FIELDS" -v authority_field="$FM_DOD_AUTHORITY_FIELD" \
     -v authorities="$FM_DOD_AUTHORITIES" -v authority_words="$(fm_dod_item_shape authorities)" \
     -v stage_field="$FM_DOD_STAGE_FIELD" -v stages="$FM_DOD_STAGES" \
-    -v template="$(fm_dod_item_shape template)" '
+    -v template="$(fm_dod_item_shape template)" -v done_marker="$FM_DOD_PARSE_DONE" '
     BEGIN {
       labelre = lead "|" fields "|" stage_field
       gsub(/ /, "[ \t]+", labelre)
@@ -747,8 +751,20 @@ fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
         candidate = trim(prefix)
         sub(/[.:)]+$/, "", candidate)
         # The scaffold instruction line mentions the lead field too; only a
-        # lone id token starts an item, and other prose is ignored.
-        if (candidate !~ idre) next
+        # lone id token starts an item, and other prose is ignored. An id
+        # followed by an annotation, such as a tier, is an item this shape
+        # cannot read, so it is named rather than dropped.
+        if (candidate !~ idre) {
+          word = prefix
+          sub(/[ \t].*$/, "", word)
+          rest = trim(substr(prefix, length(word) + 1))
+          if (word ~ idre && rest ~ /^[^A-Za-z0-9`]/) {
+            finish()
+            print "mandatory item " word " has " rest " between its id and " lead ":, so it cannot be read"
+            bad = 1
+          }
+          next
+        }
         finish()
         id = candidate
         field = lead
@@ -784,9 +800,16 @@ fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
         print "no mandatory item in the shape " template
         bad = 1
       }
+      print done_marker
       exit !bad
     }
   ')
+  if [ "${out##*$'\n'}" != "$FM_DOD_PARSE_DONE" ]; then
+    printf 'legacy criteria parser did not finish\n'
+    return 0
+  fi
+  out=${out%"$FM_DOD_PARSE_DONE"}
+  out=${out%$'\n'}
   [ -z "$out" ] && return 1
   printf '%s\n' "$out"
   return 0
@@ -837,11 +860,18 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file> [emit-ids]
       rc=0
       out=$(printf '%s\n' "$text" | awk -v action=check -v legacy_id_pattern="$FM_DOD_ITEM_ID_PATTERN" \
         -v legacy_lead="$FM_DOD_ITEM_LEAD" -v authorities="$FM_DOD_AUTHORITIES" -v emit_ids="$emit" \
-        -v stage_field="$FM_DOD_STAGE_FIELD" -v stages="$FM_DOD_STAGES" -f "$parser") || rc=$?
+        -v stage_field="$FM_DOD_STAGE_FIELD" -v stages="$FM_DOD_STAGES" -v done_marker="$FM_DOD_PARSE_DONE" \
+        -f "$parser") || rc=$?
       if [ "$rc" -gt 1 ]; then
         printf 'canonical criteria parser failed with exit %s\n' "$rc"
         return 0
       fi
+      if [ "${out##*$'\n'}" != "$FM_DOD_PARSE_DONE" ]; then
+        printf 'canonical criteria parser did not finish\n'
+        return 0
+      fi
+      out=${out%"$FM_DOD_PARSE_DONE"}
+      out=${out%$'\n'}
       if [ "$rc" -ne 0 ]; then
         [ "$emit" != 1 ] || printf '%s\n' "$out"
         return 1
@@ -862,10 +892,11 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file> [emit-ids]
 # Print every criterion the parse above reads in <text> as `<tier> <stage> <id>`,
 # tier mandatory or supporting and stage now or a valid Stage value, one line
 # each in contract order, and each problem that parse reports on stderr. Return
-# 0 when it reads at least one item and reports no problem, and 1 when it reads
-# none. Return 2 when it reads some items but also reports a problem, such as an
-# item malformed past reading: the items it printed are then not the whole
-# contract, so a caller must treat it as unreadable rather than grade a subset.
+# 2 whenever the parse reports a problem, such as an item malformed past reading,
+# whether or not it read any item: what it printed is then not the whole text, so
+# a caller must treat it as unreadable rather than grade a subset, even when
+# another source supplies the ids. Otherwise return 0 when it reads at least one
+# item and 1 when it reads none.
 # The id grammar, tier and stage come from that one parse, so an independent
 # reader grades exactly the ids a spawn checked.
 fm_dod_item_ids() {  # <text> <inline|file>
@@ -883,7 +914,7 @@ fm_dod_item_ids() {  # <text> <inline|file>
         ;;
     esac
   done < <(fm_dod_criteria_text_problem_list "$1" "$2" 1)
-  [ "$found" -eq 1 ] || [ "$problem" -eq 0 ] || return 2
+  [ "$problem" -eq 0 ] || return 2
   return "$found"
 }
 
