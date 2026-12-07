@@ -640,15 +640,21 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
 $open
 EOF
   done
-  for ((i = 0; i < ${#PHASE_TASKS[@]}; i++)); do
-    case "${PHASE_LINES[i]}" in
-      'phase: waiting-captain · '*)
-        if ! printf '%s\n' "${held:-}" | grep -qF -- "${PHASE_TASKS[i]}"; then
-          count=$((count + 1))
-          printf '  - %s: captain hold awaiting your answer (its hold date has passed)\n' "${PHASE_TASKS[i]}"
-        fi
-        ;;
-    esac
+  for state_name in in_flight queued; do
+    if expired=$(fm_backlog_row_list "$DATA" --state "$state_name" --fields held,hold_kind,hold_until 2>&1); then
+      expired=$(printf '%s\n' "$expired" | awk -F, '/^  [A-Za-z0-9]/ { id = $1; sub(/^ +/, "", id); if ($(NF-2) == "no" && $(NF-1) == "captain") print id "\t" $NF }')
+      while IFS="$(printf '\t')" read -r task hold_end; do
+        [ -n "$task" ] || continue
+        count=$((count + 1))
+        printf '  - %s: captain hold awaiting your answer (its hold date %s has passed)\n' "$task" "$hold_end"
+      done <<EOF
+$expired
+EOF
+    else
+      count=$((count + 1))
+      HELD_READ_FAILED=1
+      printf '  expired captain holds unavailable: %s; catch-up stays gated\n' "$(printf '%s' "$expired" | head -1 | clean_field)"
+    fi
   done
   rows=$(printf '%s\n' "$STORE_ROWS" | awk -F '\t' '$3 == "captain" && $6 != "true" { printf "  - %s: %s\n", $2, $5 }')
   if [ -n "$rows" ] && [ "$drained" -eq 1 ]; then

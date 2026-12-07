@@ -204,28 +204,24 @@ classify_task() {
 # after the last task a scan served, kept in $REAP_DIR/.phase-cursor, so a stuck
 # task spends one scan's budget at the front and never starves the tasks after it.
 phase_scan_begin() {
-  local cursor="$REAP_DIR/.phase-cursor" last='' meta start=0 i
-  local -a all
+  local meta id
+  local -a ids=()
   PHASE_SCAN_FRONT=1
-  PHASE_SCAN_METAS=()
   fm_idle_reap_phase_budget_begin
-  if [ -f "$cursor" ] && [ ! -L "$cursor" ]; then
-    { IFS= read -r last < "$cursor"; } 2>/dev/null || last=
-  fi
-  all=()
   for meta in "$STATE"/*.meta; do
-    [ -e "$meta" ] && all+=("$meta")
+    [ -e "$meta" ] || continue
+    id=${meta##*/}
+    ids+=("${id%.meta}")
   done
-  for i in "${!all[@]}"; do
-    [ "${all[i]}" != "$STATE/$last.meta" ] || start=$((i + 1))
-  done
-  PHASE_SCAN_METAS=(${all[@]+"${all[@]:start}"} ${all[@]+"${all[@]:0:start}"})
+  fm_idle_reap_rotate "$REAP_DIR/.phase-cursor" ${ids[@]+"${ids[@]}"}
+  PHASE_SCAN_IDS=(${FM_IDLE_REAP_ROTATED[@]+"${FM_IDLE_REAP_ROTATED[@]}"})
 }
 
+# Only the automatic reap advances the cursor; a read-only scan leaves it.
 phase_scan_served() {  # <task-id>
-  if [ "$PHASE_SCAN_FRONT" = 1 ] || [ "$SECONDS" -lt "$FM_IDLE_REAP_PHASE_DEADLINE" ]; then
-    mkdir -p "$REAP_DIR" 2>/dev/null || true
-    { printf '%s\n' "$1" > "$REAP_DIR/.phase-cursor.$$" && mv -f -- "$REAP_DIR/.phase-cursor.$$" "$REAP_DIR/.phase-cursor"; } 2>/dev/null || true
+  if [ "${PHASE_SCAN_PERSIST:-0}" = 1 ] \
+    && { [ "$PHASE_SCAN_FRONT" = 1 ] || [ "$SECONDS" -lt "$FM_IDLE_REAP_PHASE_DEADLINE" ]; }; then
+    fm_idle_reap_cursor_write "$REAP_DIR/.phase-cursor" "$1"
   fi
   PHASE_SCAN_FRONT=0
 }
@@ -236,9 +232,7 @@ scan_all() {
   REAP_READY=()
   REAP_READY_LINES=()
   phase_scan_begin
-  for meta in ${PHASE_SCAN_METAS[@]+"${PHASE_SCAN_METAS[@]}"}; do
-    id=${meta##*/}
-    id=${id%.meta}
+  for id in ${PHASE_SCAN_IDS[@]+"${PHASE_SCAN_IDS[@]}"}; do
     case "$id" in
       ''|.*|*[!A-Za-z0-9._-]*) continue ;;
     esac
@@ -333,12 +327,11 @@ cmd_janitor_scan() {
   load_reap_libs
   ROWS=()
   phase_scan_begin
-  for meta in ${PHASE_SCAN_METAS[@]+"${PHASE_SCAN_METAS[@]}"}; do
-    id=${meta##*/}
-    id=${id%.meta}
+  for id in ${PHASE_SCAN_IDS[@]+"${PHASE_SCAN_IDS[@]}"}; do
     case "$id" in
       ''|.*|*[!A-Za-z0-9._-]*) continue ;;
     esac
+    meta="$STATE/$id.meta"
     kind=$(fm_meta_get "$meta" kind)
     [ -n "$kind" ] || kind=ship
     fm_janitor_classify "$FM_HOME" "$STATE" "$DATA" "$id"
@@ -356,6 +349,7 @@ cmd_reap() {
   fm_lock_try_acquire "$LOCK" || exit 0
   trap 'fm_lock_release "$LOCK"' EXIT
   prune_refusals
+  PHASE_SCAN_PERSIST=1
   scan_all
   if [ "${#REAP_READY[@]}" -gt 0 ]; then
     for i in "${!REAP_READY[@]}"; do

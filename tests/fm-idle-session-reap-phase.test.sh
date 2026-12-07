@@ -218,18 +218,30 @@ test_a_stuck_task_does_not_starve_later_tasks_across_scans() {
   for id in rot-a rot-b rot-c; do
     mk_task "$home" "$id" ship idle "done [at=$OLD]: PR https://github.com/acme/widget/pull/41 checks green"
   done
-  out=$(FM_IDLE_REAP_PHASE_BUDGET_SECS=1 SHOW_LOG="$TMP_ROOT/rotating-shows.log" PATH="$fakebin:$PATH" run_reap "$home" scan) \
-    || fail "first scan failed: $out"
+  rotating_run() {  # <scan|reap>
+    FM_IDLE_REAP_PHASE_BUDGET_SECS=1 SHOW_LOG="$TMP_ROOT/rotating-shows.log" PATH="$fakebin:$PATH" run_reap "$home" "$1"
+  }
+  out=$(rotating_run scan) || fail "first scan failed: $out"
   [ "$(cat "$TMP_ROOT/rotating-shows.log")" = "show rot-a" ] \
     || fail "the first scan did not spend its budget on the front task alone: $(cat "$TMP_ROOT/rotating-shows.log")"
   for id in rot-b rot-c; do
     expect_class "$out" "$id" parked "$id past the spent budget was not parked"
   done
-  out=$(FM_IDLE_REAP_PHASE_BUDGET_SECS=1 SHOW_LOG="$TMP_ROOT/rotating-shows.log" PATH="$fakebin:$PATH" run_reap "$home" scan) \
-    || fail "second scan failed: $out"
-  grep -q '^show rot-b$' "$TMP_ROOT/rotating-shows.log" \
-    || fail "a stuck front task starved the next task across scans: $(cat "$TMP_ROOT/rotating-shows.log")"
-  pass "a stuck task does not starve later tasks across scans"
+  : > "$TMP_ROOT/rotating-shows.log"
+  out=$(rotating_run scan) || fail "second scan failed: $out"
+  [ "$(cat "$TMP_ROOT/rotating-shows.log")" = "show rot-a" ] \
+    || fail "a read-only scan consumed an automatic turn: $(cat "$TMP_ROOT/rotating-shows.log")"
+  : > "$TMP_ROOT/rotating-shows.log"
+  out=$(rotating_run reap) || fail "first reap failed: $out"
+  out=$(rotating_run reap) || fail "second reap failed: $out"
+  [ "$(cat "$TMP_ROOT/rotating-shows.log")" = "show rot-a"$'\n'"show rot-b" ] \
+    || fail "a stuck front task starved the next task across reaps: $(cat "$TMP_ROOT/rotating-shows.log")"
+  : > "$TMP_ROOT/rotating-shows.log"
+  printf 'rot-bb\n' > "$home/state/.idle-reap/.phase-cursor"
+  out=$(rotating_run reap) || fail "removed-cursor reap failed: $out"
+  [ "$(cat "$TMP_ROOT/rotating-shows.log")" = "show rot-c" ] \
+    || fail "a cursor naming a removed task did not resume after it: $(cat "$TMP_ROOT/rotating-shows.log")"
+  pass "a stuck task does not starve later tasks across reaps"
 }
 
 test_a_stuck_task_does_not_starve_later_tasks_across_scans

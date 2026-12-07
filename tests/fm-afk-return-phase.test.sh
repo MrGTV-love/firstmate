@@ -71,9 +71,35 @@ test_return_brief_lists_an_expired_captain_hold() {
   printf 'failed: the build never linked\n' > "$dir/home/state/stale-hold.status"
   touch "$dir/home/state/.last-watcher-beat"
   : > "$dir/home/state/.fake-drain"
-  out=$(FM_CREW_STATE_ROW_OVERRIDE="in_flight no no captain 2020-01-01" run_return "$dir" begin 2>&1) || true
+  (cd "$dir/home" && tasks-axi add stale-hold 'Stale' --file data/backlog.md >/dev/null \
+    && tasks-axi start stale-hold --file data/backlog.md >/dev/null \
+    && tasks-axi hold stale-hold --reason 'pick shape' --kind captain --until 2020-01-01 --file data/backlog.md >/dev/null) \
+    || fail "could not seed the expired hold"
+  out=$(run_return "$dir" begin 2>&1) || true
   assert_contains "$out" '  - stale-hold: captain hold awaiting your answer' "an expired captain hold vanished from the brief"
   pass "the return brief lists an expired captain hold"
 }
 
 test_return_brief_lists_an_expired_captain_hold
+
+# An expired hold on a queued task with no worker record is listed too, and a
+# sibling whose id merely contains it is not mistaken for it.
+test_return_brief_lists_expired_holds_without_a_record() {
+  local dir out
+  dir="$TMP_ROOT/brief-expired-queued"
+  install_runner "$dir"
+  contract_in "$dir" enter --words 'merge the fix when green' >/dev/null 2>&1 || fail "could not confirm the away-posture record"
+  (cd "$dir/home" && tasks-axi add build-api 'Queued' --file data/backlog.md >/dev/null \
+    && tasks-axi hold build-api --reason 'pick shape' --kind captain --until 2020-01-01 --file data/backlog.md >/dev/null \
+    && tasks-axi add build-api-followup 'Held later' --file data/backlog.md >/dev/null \
+    && tasks-axi hold build-api-followup --reason 'later' --kind captain --until 2999-01-01 --file data/backlog.md >/dev/null) \
+    || fail "could not seed the backlog rows"
+  touch "$dir/home/state/.last-watcher-beat"
+  : > "$dir/home/state/.fake-drain"
+  out=$(run_return "$dir" begin 2>&1) || true
+  assert_contains "$out" '  - build-api: captain hold awaiting your answer' "an expired hold on a queued task vanished from the brief"
+  assert_not_contains "$out" '  - build-api-followup: captain hold awaiting' "a hold that has not expired was listed as expired"
+  pass "the return brief lists expired holds that have no worker record"
+}
+
+test_return_brief_lists_expired_holds_without_a_record

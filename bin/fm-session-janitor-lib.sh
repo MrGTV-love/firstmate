@@ -1119,7 +1119,7 @@ fm_janitor_release_one() {  # <home> <state> <data> <id> <status-line>
     reason=${out##*$'\n'}
     [ -n "$reason" ] || reason="fm-control exit returned $rc"
     case "$reason" in
-      "REFUSED: janitor exit ineligible: parked: phase unknown: phase-read-timeout · "*) ;;
+      "REFUSED: janitor exit ineligible: janitor-keep: parked: phase unknown: phase-read-timeout · "*) ;;
       *) fm_janitor_record_refusal "$state" "$id" "$status_line" "$reason" "$now" ;;
     esac
     FM_JANITOR_ACTION_CLASS=janitor-refused
@@ -1186,19 +1186,27 @@ fm_janitor_prune_refusals() {  # <state>
 }
 
 fm_janitor_sweep() {  # <home> <state> <data> <task-id...>
-  local home=$1 state=$2 data=$3 budget used=0 id line
+  local home=$1 state=$2 data=$3 budget used=0 id line cursor front=1
   shift 3
   JANITOR_RESULTS=()
   [ "${FM_IDLE_JANITOR:-1}" = 1 ] || return 0
   fm_refuse_if_gate_agent
   fm_janitor_prune_refusals "$state"
   budget=$(fm_janitor_budget)
-  ! declare -F fm_idle_reap_phase_budget_begin >/dev/null 2>&1 || fm_idle_reap_phase_budget_begin
+  declare -F fm_idle_reap_rotate >/dev/null 2>&1 || return 0
+  fm_idle_reap_phase_budget_begin
+  cursor="$state/.idle-reap/.janitor-phase-cursor"
+  fm_idle_reap_rotate "$cursor" "$@"
+  set -- ${FM_IDLE_REAP_ROTATED[@]+"${FM_IDLE_REAP_ROTATED[@]}"}
   for id in "$@"; do
     [ -n "$id" ] || continue
     [ "$used" -lt "$budget" ] || break
     line=$(last_status_line "$state/$id.status")
     fm_janitor_release_one "$home" "$state" "$data" "$id" "$line"
+    if [ "$front" = 1 ] || [ "$SECONDS" -lt "$FM_IDLE_REAP_PHASE_DEADLINE" ]; then
+      fm_idle_reap_cursor_write "$cursor" "$id"
+    fi
+    front=0
     if [ "$FM_JANITOR_ACTION_USED_BUDGET" = 1 ]; then
       used=$((used + 1))
     fi
