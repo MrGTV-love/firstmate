@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# The merge gate's mixed-family rule end to end: the facts bin/fm-pr-merge.sh
-# writes into its merge-authority record, and the order in which
-# bin/fm-pr-auto-review.py asks readers for a PR two or more known model
-# families built. The coverage scenarios stay in tests/fm-pr-merge.test.sh's
-# test_derived_author_coverage, and docs/configuration.md "Mixed-family PRs"
-# owns the harm-model reassessment. Shared fixtures: tests/fm-pr-merge-helpers.sh.
+# The merge gate's mixed-family rule end to end: which author-family reads
+# verify accepts, including after an exact-head FAIL, the facts
+# bin/fm-pr-merge.sh writes into its merge-authority record, and the order in
+# which bin/fm-pr-auto-review.py asks readers for a PR two or more known model
+# families built. The other coverage scenarios, including the single-family
+# control, stay in tests/fm-pr-merge.test.sh's test_derived_author_coverage,
+# and docs/configuration.md "Mixed-family PRs" owns the harm-model
+# reassessment. Shared fixtures: tests/fm-pr-merge-helpers.sh.
 
 # shellcheck source=tests/fm-pr-merge-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-pr-merge-helpers.sh"
@@ -70,6 +72,46 @@ test_review_record_typed_family_never_makes_a_pr_mixed() {
   "$JQ_BIN" -e '.ok == true and ((.facts // []) | map(select(startswith("reviewed by an authoring family"))) == [])' <<<"$out" >/dev/null \
     || fail "outside reads of each family need no authoring-family fact: $out"
   pass "a typed extra author family never makes a PR mixed, so the only derived family cannot cover itself"
+}
+
+test_review_record_fail_clears_by_a_later_whole_pr_author_family_read() {
+  local case_dir head url out rc=0
+  local groups='{"ship":["gpt-5.1-codex"],"no-mistakes:anthropic":["claude-sonnet-5-5"]}'
+  url=https://github.com/example/repo/pull/9
+  # Two known families: an OpenAI ship worker and a Claude pipeline agent.
+  case_dir=$(make_case fail-then-author-read)
+  rm "$case_dir/fakebin/git"
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  pipeline_authors "$case_dir" "$url" claude:claude-sonnet-5-5:anthropic
+  # Control: a whole-PR Claude PASS appended before an exact-head FAIL of the whole PR does not clear it.
+  record_review "$case_dir" "$url" "$head" --author-groups "$groups" --covered-groups '["all"]' >/dev/null \
+    || fail 'record the whole-PR Claude read before the FAIL'
+  record_review "$case_dir" "$url" "$head" --verdict FAIL --author-groups "$groups" --covered-groups '["all"]' \
+    --reader-model gemini-3-pro >/dev/null || fail 'record the whole-PR FAIL'
+  out=$(review_record_command "$case_dir" verify --pr "$url" --head "$head" --json) || rc=$?
+  expect_code 1 "$rc" "a PASS appended before the FAIL must not clear it: $out"
+  "$JQ_BIN" -e '.error.message | contains("verdict is FAIL at live head") and contains("no later exact-head PASS covers group")' <<<"$out" >/dev/null \
+    || fail "the refusal must name the standing FAIL: $out"
+  # Control: after the FAIL, Gemini rereads the OpenAI group and Claude rereads only its own group, part of the PR.
+  record_review "$case_dir" "$url" "$head" --author-groups "$groups" --covered-groups '["ship"]' \
+    --reader-model gemini-3-pro >/dev/null || fail 'record the later Gemini read of the OpenAI group'
+  record_review "$case_dir" "$url" "$head" --author-groups "$groups" --covered-groups '["no-mistakes:anthropic"]' >/dev/null \
+    || fail 'record the later Claude read of its own group'
+  rc=0
+  out=$(review_record_command "$case_dir" verify --pr "$url" --head "$head" --json) || rc=$?
+  expect_code 1 "$rc" "a later author-family read of part of the PR must not clear the FAIL: $out"
+  "$JQ_BIN" -e '.error.message | contains("no later exact-head PASS covers group no-mistakes:anthropic, family anthropic, that this FAIL read")' <<<"$out" >/dev/null \
+    || fail "the refusal must name the Claude family its own partial read left owed: $out"
+  "$JQ_BIN" -e '.error.message | contains("a reader of that family whose PASS read the whole PR")' <<<"$out" >/dev/null \
+    || fail "the refusal must offer the whole-PR author-family read: $out"
+  # Legitimate: a later whole-PR Claude PASS clears the FAIL and says an authoring family covered itself.
+  record_review "$case_dir" "$url" "$head" --author-groups "$groups" --covered-groups '["all"]' >/dev/null \
+    || fail 'record the later whole-PR Claude read'
+  out=$(review_record_command "$case_dir" verify --pr "$url" --head "$head" --json) \
+    || fail "a later whole-PR author-family PASS must clear the FAIL on a mixed PR: $out"
+  "$JQ_BIN" -e '.ok == true and .facts == ["reviewed by an authoring family (anthropic)"]' <<<"$out" >/dev/null \
+    || fail "the cleared FAIL must print the authoring-family fact: $out"
+  pass "on a mixed PR a later whole-PR author-family PASS clears an exact-head FAIL; an earlier or partial one does not"
 }
 
 test_merge_records_both_review_facts() {
@@ -174,6 +216,7 @@ test_auto_review_recovers_a_partly_covered_mixed_family_pr() {
 pr_merge_test_cases=(
 test_review_record_counts_an_author_family_only_for_a_whole_pr_read
 test_review_record_typed_family_never_makes_a_pr_mixed
+test_review_record_fail_clears_by_a_later_whole_pr_author_family_read
 test_merge_records_both_review_facts
 test_auto_review_orders_readers_for_a_mixed_family_pr
 test_auto_review_recovers_a_partly_covered_mixed_family_pr

@@ -252,8 +252,8 @@ refusal names that reader and prints a known-family reread command.
 verify accepts the newest captain-word when it names the exact live head, unless
 a FAIL at that head was appended after it. An exact-head FAIL, with or without
 captain words, stands until PASS reads at that head appended after it cover every
-group the FAIL read (its covered groups, or every group for all), each author
-family by a known reader of a different family as above; otherwise only fresh
+group the FAIL read (its covered groups, or every group for all), with each author
+family covered by the rules above, including the mixed-family rule; otherwise only fresh
 exact-head captain words appended after it clear it. Reviews of other heads never
 clear it. A no-mistakes:<family> group the FAIL read is followed by its recorded
 model ids into the derived pipeline groups that now hold them, so a family
@@ -1387,6 +1387,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     # Two or more known families in the derived evidence make a mixed PR; typed
     # declarations never make one.
     mixed = len(derived_families - {"unknown"}) >= 2
+    mixed_note = (", or, because two or more known families built this PR, a reader of that family whose PASS read the whole PR (covered groups all, or every current group)"
+                  if mixed else "")
 
     def reads_whole_pr(row):
         """Whether row read the whole PR: its covered groups are all, or name every current group."""
@@ -1505,7 +1507,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
                       f"no later exact-head PASS covers group {group}, family {','.join(missing)}, that this FAIL read; ")
             if "unknown" in missing:
                 raise VerificationError(f"{reason}{unknown_need(group, authors, 'later ', ships)}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group, authors, ships), [group], {**groups, group: authors})}; or {captain_help}")
-            raise VerificationError(f"{reason}record later exact-head PASS reads of that group from readers outside each of its families with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], {**groups, group: authors})}; or {captain_help}")
+            raise VerificationError(f"{reason}record later exact-head PASS reads of that group from readers outside each of its families{mixed_note} with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], {**groups, group: authors})}; or {captain_help}")
     if at_word:
         return "captain-word", with_facts(word)
     effective_passes = passes if ext_covered else (passes + ([nm_pass] if nm_pass else []))
@@ -1532,8 +1534,6 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     if nm_status == "rejected" and ext_review is None:
         raise VerificationError(nm_data)
     unknown_reader = ext_review is not None and model(ext_review["reader_model"], "reader_model") == "unknown"
-    mixed_note = (", or, because two or more known families built this PR, a reader of that family whose PASS read the whole PR (covered groups all, or every current group)"
-                  if mixed else "")
     for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0])):
         missing = uncovered(group, authors, effective_passes)
         if not missing:
