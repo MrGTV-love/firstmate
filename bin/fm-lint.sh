@@ -1420,7 +1420,6 @@ bin/fm-watch-arm.sh	7986
 bin/fm-watch-checkpoint.sh	517
 bin/fm-watch.sh	53828
 bin/fm-watchdog-check.sh	43468
-bin/fm-watchdog-install.sh	216
 bin/fm-worker-account-lib.sh	417
 bin/fm-x-dismiss.sh	5580
 bin/fm-x-followup.sh	13198

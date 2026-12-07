@@ -21,9 +21,10 @@ TMP_ROOT=$(fm_test_tmproot fm-wake-tests)
 # Every watcher launched here may run under a fake clock. Where the clock helper
 # reads `date +%s` (stock macOS bash 3.2), that clock makes every state file look
 # 999999 s old, so the open-loop stale wake fires before the step under test.
-# This suite pins none of the periodic open-loop or home-summary work, so switch
-# it off once for every watcher the cases launch.
-export FM_OPEN_LOOPS_INTERVAL=99999999 FM_HOME_SUMMARY_INTERVAL=99999999
+# Each case that installs that clock also quiets the keeper's stale wake. This
+# suite pins none of the periodic home-summary work, so switch it off once for
+# every watcher the cases launch.
+export FM_HOME_SUMMARY_INTERVAL=99999999
 
 
 test_reemit_serializes_delivery_ownership() {
@@ -265,7 +266,7 @@ SH
 # ( ) test body, so the exports end with that case's subshell.
 use_check_event_home() {  # <case-dir>
   export FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" FM_CONFIG_OVERRIDE="$1/config" FM_DATA_OVERRIDE="$1/data"
-  export FM_GITHUB_ACCOUNTING=0 FM_MEMORY_GUARD_BIN=/usr/bin/true FM_OPEN_LOOPS_BIN=/usr/bin/true FM_WATCH_HANDLING_SUCCESSOR=1
+  export FM_GITHUB_ACCOUNTING=0 FM_MEMORY_GUARD_BIN=/usr/bin/true FM_WATCH_HANDLING_SUCCESSOR=1
 }
 
 # Controlled journal entries exercise the maintained Slack emitter, authenticated
@@ -511,7 +512,7 @@ foreign_stall_watch_leg() {  # <dir> <leg> <now> [observation]
 }
 
 test_secondmate_foreign_queue_stall_tracks_progress_and_alerts_once() {
-  local dir state sub fakebin out row_before row_after stall_count real_date
+  local dir state sub fakebin out row_before row_after stall_count
   dir=$(make_case secondmate-foreign-stall)
   state="$dir/state"
   sub="$dir/secondmate"
@@ -521,16 +522,7 @@ test_secondmate_foreign_queue_stall_tracks_progress_and_alerts_once() {
   printf 'window=firstmate:fm-mate\nkind=secondmate\nharness=claude\nbackend=tmux\nhome=%s\n' \
     "$sub" > "$state/mate.meta"
   fakebin="$dir/fakebin"
-  real_date=$(command -v date)
-  cat > "$fakebin/date" <<SH
-#!/usr/bin/env bash
-if [ "\${1:-}" = +%s ]; then
-  cat "\${FM_FAKE_NOW_FILE:?}"
-else
-  exec "$real_date" "\$@"
-fi
-SH
-  chmod +x "$fakebin/date"
+  install_secondmate_stall_date "$fakebin"
 
   # An already-old row starts an observation interval; its creation time alone
   # cannot produce an alert.
@@ -813,7 +805,7 @@ secondmate_stall_watch_leg() { # <dir> <leg> <mode> [arg...]
 }
 
 test_secondmate_declared_pause_rows_do_not_feed_stall_escalation() {
-  local dir state sub fakebin real_date
+  local dir state sub fakebin
   dir=$(make_case secondmate-declared-pause-queue)
   state="$dir/state"
   sub="$dir/secondmate"
@@ -821,16 +813,7 @@ test_secondmate_declared_pause_rows_do_not_feed_stall_escalation() {
   printf 'mate\n' > "$sub/.fm-secondmate-home"
   printf 'window=firstmate:fm-mate\nkind=secondmate\nhome=%s\n' "$sub" > "$state/mate.meta"
   fakebin="$dir/fakebin"
-  real_date=$(command -v date)
-  cat > "$fakebin/date" <<SH
-#!/usr/bin/env bash
-if [ "\${1:-}" = +%s ]; then
-  cat "\${FM_FAKE_NOW_FILE:?}"
-else
-  exec "$real_date" "\$@"
-fi
-SH
-  chmod +x "$fakebin/date"
+  install_secondmate_stall_date "$fakebin"
   cat > "$sub/state/.wake-queue" <<'EOF'
 100	7	stale	fleet:w2:p4	stale: fleet:w2:p4 (paused 3613s, awaiting external - declared paused)
 100	8	stale	fleet:w2:p3	stale: fleet:w2:p3 (paused 3615s, awaiting external - declared pause, rechecked on a long cadence not a wedge)
@@ -861,7 +844,7 @@ EOF
 # no-progress interval: inheriting that interval fires a wake-loop stall against
 # a queue the mate has only just created.
 test_secondmate_reprovisioned_queue_starts_a_fresh_interval() {
-  local dir state sub fakebin real_date
+  local dir state sub fakebin
   dir=$(make_case secondmate-reprovisioned-queue)
   state="$dir/state"
   sub="$dir/secondmate"
@@ -870,16 +853,7 @@ test_secondmate_reprovisioned_queue_starts_a_fresh_interval() {
   printf 'window=firstmate:fm-mate\nkind=secondmate\nharness=claude\nbackend=tmux\nhome=%s\n' \
     "$sub" > "$state/mate.meta"
   fakebin="$dir/fakebin"
-  real_date=$(command -v date)
-  cat > "$fakebin/date" <<SH
-#!/usr/bin/env bash
-if [ "\${1:-}" = +%s ]; then
-  cat "\${FM_FAKE_NOW_FILE:?}"
-else
-  exec "$real_date" "\$@"
-fi
-SH
-  chmod +x "$fakebin/date"
+  install_secondmate_stall_date "$fakebin"
 
   # The retired generation's last observation records sequence 9.
   printf '1000\n' > "$dir/now"
@@ -1089,6 +1063,7 @@ else
 fi
 SH
   chmod +x "$fakebin/date"
+  quiet_keeper_stale "${fakebin%/fakebin}/state"
 }
 
 # A proven-idle mate with an empty composer and a leftover foreign row is rung
@@ -1276,7 +1251,6 @@ SH
   PATH="$fakebin:$PATH" FM_FAKE_NOW_FILE="$dir/now" FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" \
     FM_STATE_OVERRIDE="$state" FM_FAKE_TMUX_SENT="$dir/sent" \
     FM_FAKE_TMUX_CAPTURE="$fifo" FM_FAKE_CAPTURE_COUNT="$dir/captures" \
-    FM_OPEN_LOOPS_INTERVAL=999999 \
     FM_SECONDMATE_WAKE_STALL_SECS=1 FM_SECONDMATE_LIVENESS_SECS=99999999 \
     FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$WATCH" > "$out" 2>&1 &

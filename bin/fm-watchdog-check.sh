@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # fm-watchdog-check.sh - one out-of-session liveness check of this home's
-# supervision, run on a short interval by the launchd user agent that
-# bin/fm-watchdog-install.sh installs. docs/watchdog.md owns the operator
-# contract; this header owns the order of one check.
+# supervision, run at each tick of this home's keeper (bin/fm-keeper.sh).
+# docs/watchdog.md owns the operator contract; this header owns the order of
+# one check.
 #
 # It exists for the failure where the session's own supervision dies with the
 # session: the watcher and the Claude Stop-hook arm both gone, no rewake ever
@@ -30,7 +30,7 @@
 #
 # The supervision model comes from FM_SUPERVISION_MODEL when set, else
 # `autoarm` when state/.claude-autoarm-epoch exists (a Claude primary), else
-# `persistent`. A launchd job runs outside every harness, so
+# `persistent`. The keeper runs outside every harness, so
 # bin/fm-harness.sh cannot detect the primary here. docs/watchdog.md owns
 # the ordinary beacon threshold and the separate finite cap for a bound
 # rewake during a legitimate handling turn.
@@ -297,8 +297,14 @@ run_resume() {  # <reason>
   fi
   RECOVERY_ACTION_RAN=1
   log "running config/watchdog-resume for $1"
-  FM_WATCHDOG_REASON=$1 fm_run_timed "$STEP_BOUND" sh -c "$cmd" >> "$LOG" 2>&1 \
-    || log "config/watchdog-resume exited non-zero"
+  (
+    case "${FM_KEEPER_TICK_FD:-}" in
+      ''|*[!0-9]*) ;;
+      *) eval "exec $FM_KEEPER_TICK_FD>&-" ;;
+    esac
+    unset FM_KEEPER_TICK_FD
+    FM_WATCHDOG_REASON=$1 fm_run_timed "$STEP_BOUND" sh -c "$cmd"
+  ) >> "$LOG" 2>&1 || log "config/watchdog-resume exited non-zero"
 }
 
 wait_healthy() {

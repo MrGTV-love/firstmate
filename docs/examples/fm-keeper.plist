@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  launchd user agent template for bin/fm-landing-loop.py.
-  bin/fm-landing-loop-install.sh fills the tokens between at signs and writes the result to
-  ~/Library/LaunchAgents; do not load this file directly.
+  launchd user agent template for bin/fm-keeper.sh (docs/watchdog.md).
+  bin/fm-keeper-install.sh fills the tokens between at signs, adds TMUX_TMPDIR and
+  directory overrides from the installing environment, and writes the result to ~/Library/LaunchAgents;
+  do not load this file directly. The installer renders the systemd user timer itself.
 -->
 <plist version="1.0">
 <dict>
@@ -11,15 +12,15 @@
   <string>@LABEL@</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/env</string>
-    <string>python3</string>
-    <string>@FM_ROOT@/bin/fm-landing-loop.py</string>
-    <string>step</string>
+    <string>/bin/bash</string>
+    <string>@KEEPER@</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>FM_HOME</key>
     <string>@FM_HOME@</string>
+    <key>FM_KEEPER_INTERVAL_SECS</key>
+    <string>@INTERVAL@</string>
     <key>PATH</key>
     <string>@PATH@</string>
   </dict>
@@ -30,10 +31,12 @@
   <key>StartInterval</key>
   <integer>@INTERVAL@</integer>
   <key>ProcessType</key>
-  <string>Background</string>
+  <string>Interactive</string>
+  <key>AbandonProcessGroup</key>
+  <true/>
   <key>StandardOutPath</key>
-  <string>@FM_HOME@/state/.landing-loop.launchd.log</string>
+  <string>/dev/null</string>
   <key>StandardErrorPath</key>
-  <string>@FM_HOME@/state/.landing-loop.launchd.log</string>
+  <string>@STATE@/.keeper.launchd.log</string>
 </dict>
 </plist>

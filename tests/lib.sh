@@ -51,6 +51,11 @@ export FM_GATE_REFUSE_BYPASS=1
 # FM_TEST_HARNESS harness pin). Normal primary launches do not arm it, so a
 # leaked harness pin alone stays inert outside a suite.
 export FM_TEST_SEAM=1
+: "${FM_KEEPER_AGENT_DIR:=/nonexistent-fm-keeper/agents}"
+: "${FM_KEEPER_UNIT_DIR:=/nonexistent-fm-keeper/units}"
+: "${FM_KEEPER_LAUNCHCTL:=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/assets/keeper-ctl-stub}"
+: "${FM_KEEPER_SYSTEMCTL:=$FM_KEEPER_LAUNCHCTL}"
+export FM_KEEPER_AGENT_DIR FM_KEEPER_UNIT_DIR FM_KEEPER_LAUNCHCTL FM_KEEPER_SYSTEMCTL
 
 # A suite run from a background or marked session must not stand fixtures down;
 # non-supervisor cases set these markers explicitly.
@@ -98,6 +103,12 @@ export FM_MERGE_PRUNE=0
 # suite turns it off; tests/fm-watch-github-accounting.test.sh turns it on against
 # disposable state.
 export FM_GITHUB_ACCOUNTING=0
+
+# bin/fm-bootstrap.sh installs this home's keeper, a real launchd agent or systemd
+# user timer, which would schedule a tick for every fixture home. The suite
+# installs none by default; tests/fm-bootstrap.test.sh turns it on against fake
+# launchctl and systemctl recorders.
+export FM_KEEPER=0
 
 # bin/fm-spawn.sh waits, bounded, for the launch's own Git hook carrier verdict,
 # which only an endpoint that runs the launch writes. Fake endpoints never run
@@ -715,8 +726,6 @@ if [ -z "${FM_TEST_SLOT_DIR:-}" ]; then
   mkdir -p "$FM_TEST_SLOT_DIR" || return 1
   export FM_TEST_SLOT_DIR
 fi
-
-export FM_OPEN_LOOPS_BIN=${FM_OPEN_LOOPS_BIN:-/usr/bin/true}
 
 # Process-event source claims are machine-wide by default, so every suite gets a
 # private claim root; a suite that needs a specific one exports it after sourcing.

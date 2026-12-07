@@ -5,10 +5,9 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 LOOP="$ROOT/bin/fm-landing-loop.py"
-INSTALL="$ROOT/bin/fm-landing-loop-install.sh"
 JQ_BIN=$(command -v jq) || fail "test needs jq"
 TMP_ROOT=$(fm_test_tmproot "${FM_LANDING_LOOP_TMP_PREFIX:-fm-landing-loop-tests}")
-export LOOP INSTALL JQ_BIN TMP_ROOT
+export LOOP JQ_BIN TMP_ROOT
 
 make_git_pair() {  # <dir> <branch> <pr_file> <base_file> [conflict]
   local dir=$1 branch=$2 pr_file=$3 base_file=$4 conflict=${5:-0}

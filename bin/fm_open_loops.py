@@ -493,6 +493,7 @@ class Collector:
         child = subprocess.Popen(command, cwd=cwd, env=self.env if env is None else env,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
                                  stdin=subprocess.DEVNULL, start_new_session=True)
+        SOURCE_GROUPS.add(child.pid)
         try:
             # Inner progress-owned reads keep their own bounds, so one hung
             # lane is cut there and this source still answers.
@@ -500,6 +501,8 @@ class Collector:
         except BaseException:
             self.stop_command(child)
             raise
+        finally:
+            SOURCE_GROUPS.discard(child.pid)
         if child.returncode == 75 and command[0] == str(GH_REST):
             raise QuotaLow(stderr.strip())
         if missing_ok and child.returncode == 1 and not stderr:
@@ -2901,7 +2904,21 @@ class CliParser(argparse.ArgumentParser):
         raise SystemExit(2)
 
 
+SOURCE_GROUPS = set()
+
+
+def stop_with_sources(received, _frame):
+    for group in list(SOURCE_GROUPS):
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except OSError:
+            pass
+    sys.exit(128 + received)
+
+
 def main():
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, stop_with_sources)
     parser = CliParser(description="Reconcile assigned work against live reality")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--heartbeat", action="store_true", help="publish state/open-loops.json")

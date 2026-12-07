@@ -43,96 +43,8 @@ export PI_CODING_AGENT_DIR="$TMP_ROOT/no-ambient-omp-config" OMP_PROFILE='' PI_P
 unset TMUX TMUX_PANE HERDR_ENV HERDR_PANE_ID HERDR_SESSION HERDR_SOCKET_PATH \
   CMUX_WORKSPACE_ID CMUX_SURFACE_ID CMUX_SOCKET_PATH CMUX_TAB_ID CMUX_PANEL_ID 2>/dev/null || true
 
-# A fake toolchain where every required tool is present and gh is authenticated.
-# treehouse's `get --help` advertises --lease only when FM_FAKE_TREEHOUSE_LEASE_HELP=1.
-make_fake_toolchain() {
-  local dir=$1 fakebin
-  fakebin=$(fm_fakebin "$dir")
-  fm_fake_exit0 "$fakebin" tmux node chrome-devtools-axi
-  fm_fake_version_tool "$fakebin" lavish-axi FM_FAKE_LAVISH_AXI_VERSION 0.1.80
-  cat > "$fakebin/gh-axi" <<'SH'
-#!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  printf '%s\n' "${FM_FAKE_GH_AXI_VERSION:-0.1.29}"
-  exit 0
-fi
-exit 0
-SH
-  chmod +x "$fakebin/gh-axi"
-  cat > "$fakebin/gh" <<'SH'
-#!/usr/bin/env bash
-if [ "${1:-}" = auth ] && [ "${2:-}" = status ]; then
-  exit 0
-fi
-exit 0
-SH
-  chmod +x "$fakebin/gh"
-  cat > "$fakebin/treehouse" <<'SH'
-#!/usr/bin/env bash
-if [ "${1:-}" = get ] && [ "${2:-}" = --help ]; then
-  if [ "${FM_FAKE_TREEHOUSE_LEASE_HELP:-}" = 1 ]; then
-    printf '%s\n' 'Usage: treehouse get [--lease] [--lease-holder <holder>]'
-  else
-    printf '%s\n' 'Usage: treehouse get'
-  fi
-  exit 0
-fi
-exit 0
-SH
-  chmod +x "$fakebin/treehouse"
-  cat > "$fakebin/no-mistakes" <<'SH'
-#!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  printf '%s\n' "${FM_FAKE_NO_MISTAKES_VERSION:-no-mistakes version v1.46.0 (fake) 2026-06-27T00:02:18Z}"
-  exit 0
-fi
-exit 0
-SH
-  chmod +x "$fakebin/no-mistakes"
-  add_tasks_axi "$fakebin" "0.2.6"
-  add_quota_axi "$fakebin"
-  printf '%s\n' "$fakebin"
-}
-
-add_quota_axi() {
-  local fakebin=$1
-  cat > "$fakebin/quota-axi" <<'SH'
-#!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then
-  printf '%s\n' "${FM_FAKE_QUOTA_AXI_VERSION:-0.1.51}"
-  exit 0
-fi
-exit 0
-SH
-  chmod +x "$fakebin/quota-axi"
-}
-
-add_tasks_axi() {
-  local fakebin=$1 version=$2 archive_body=${3:-yes} multi_id=${4:-yes} archive_line mv_usage
-  archive_line=""
-  [ "$archive_body" = yes ] && archive_line='  --archive-body'
-  mv_usage='usage: tasks-axi mv <id> [<id>...] --to <path-or-dir>'
-  [ "$multi_id" = yes ] || mv_usage='usage: tasks-axi mv <id> --to <path-or-dir>'
-  cat > "$fakebin/tasks-axi" <<SH
-#!/usr/bin/env bash
-if [ "\${1:-}" = --version ]; then
-  printf '%s\n' '$version'
-  exit 0
-fi
-if [ "\${1:-}" = update ] && [ "\${2:-}" = --help ]; then
-  printf '%s\n' 'usage: tasks-axi update <id> [flags]'
-  printf '%s\n' '  --body-file <path>'
-  [ -z '$archive_line' ] || printf '%s\n' '$archive_line'
-  exit 0
-fi
-if [ "\${1:-}" = mv ] && [ "\${2:-}" = --help ]; then
-  printf '%s\n' '$mv_usage'
-  exit 0
-fi
-exit 0
-SH
-  chmod +x "$fakebin/tasks-axi"
-}
+# shellcheck source=tests/fm-bootstrap-helpers.sh disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/fm-bootstrap-helpers.sh" || exit 1
 
 add_real_jq() {
   local fakebin=$1 real_jq
@@ -1618,6 +1530,77 @@ test_model_roles_preserve_offline_bootstrap() {
   pass "bootstrap resolves model roles offline and warns on literal profile ids beside an index"
 }
 
+# Every home runs the OS-scheduled keeper (bin/fm-keeper.sh) unless config/keeper
+# opts out; a disposable lab and its second mate homes never get one, and a
+# read-only session only reports.
+test_bootstrap_installs_the_keeper_by_default() {
+  local case_dir home lab fresh mate fakebin out job sum dir
+  case_dir="$TMP_ROOT/keeper"
+  home="$case_dir/home"
+  lab="$case_dir/lab"
+  fresh="$case_dir/fresh"
+  mate="$case_dir/mate"
+  mkdir -p "$home/config" "$home/state" "$lab/config" "$lab/state" "$fresh/config" "$fresh/state" \
+    "$mate/config" "$mate/state" "$case_dir/svc"
+  for dir in "$home" "$lab" "$fresh" "$mate"; do printf '%s\n' manual > "$dir/config/backlog-backend"; done
+  printf '%s\n' 'fm-lab-home v1' > "$lab/.fm-lab-home"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$lab" > "$mate/.fm-secondmate-parent"
+  printf '%s\n' mate > "$mate/.fm-secondmate-home"
+  fakebin=$(make_fake_toolchain "$case_dir")
+  cat > "$case_dir/svc/launchctl" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" >> "$case_dir/svc/calls"
+case "\$1" in print) [ -e "$case_dir/svc/loaded.\${2##*/}" ] && exit 0; exit 113 ;; bootstrap) : > "$case_dir/svc/loaded.\$(basename "\$3" .plist)" ;; esac
+exit 0
+STUB
+  cat > "$case_dir/svc/systemctl" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" >> "$case_dir/svc/calls"
+case "\$*" in
+  *is-active*) [ -e "$case_dir/svc/loaded" ] && exit 0; exit 3 ;;
+  *is-enabled*) [ -e "$case_dir/svc/loaded" ] && { echo enabled; exit 0; }; exit 1 ;;
+  *LoadState*) [ -e "$case_dir/svc/loaded" ] && echo loaded || echo not-found ;;
+  *ActiveState*) [ -e "$case_dir/svc/loaded" ] && echo active || echo inactive ;;
+  *NeedDaemonReload*) echo no ;;
+  *enable*) : > "$case_dir/svc/loaded" ;;
+esac
+exit 0
+STUB
+  chmod +x "$case_dir/svc/launchctl" "$case_dir/svc/systemctl"
+  keeper_bootstrap() {  # <home> [env...]
+    local target=$1
+    shift
+    env PATH="$fakebin:$BASE_PATH" FM_HOME="$target" FM_ROOT_OVERRIDE="$target" FM_BOOTSTRAP_NETWORK=skip \
+      FM_FAKE_TREEHOUSE_LEASE_HELP=1 FM_KEEPER=1 FM_KEEPER_AGENT_DIR="$case_dir/agents" \
+      FM_KEEPER_LAUNCHCTL="$case_dir/svc/launchctl" FM_KEEPER_UNIT_DIR="$case_dir/units" \
+      FM_KEEPER_SYSTEMCTL="$case_dir/svc/systemctl" "$@" "$ROOT/bin/fm-bootstrap.sh"
+  }
+  keeper_jobs_for() {  # <home>
+    find "$case_dir/agents" "$case_dir/units" -name "*$(printf '%s' "$1" | cksum | cut -d' ' -f1)*" 2>/dev/null | wc -l | tr -d ' '
+  }
+  sum=$(printf '%s' "$home" | cksum | cut -d' ' -f1)
+  if [ "$(uname)" = Darwin ]; then job="$case_dir/agents/com.firstmate.keeper.$sum.plist"; else job="$case_dir/units/firstmate-keeper-$sum.timer"; fi
+  out=$(keeper_bootstrap "$home")
+  printf '%s\n' "$out" | grep -q '^BOOTSTRAP_INFO: KEEPER installed ' || fail "bootstrap did not install the keeper by default: $out"
+  assert_present "$job" "bootstrap writes the home's keeper job"
+  out=$(keeper_bootstrap "$home")
+  [ -z "$out" ] || fail "a loaded, current keeper must keep bootstrap silent: $out"
+  out=$(keeper_bootstrap "$lab")
+  [ -z "$out" ] || fail "a lab home must not get a keeper: $out"
+  [ "$(keeper_jobs_for "$lab")" -eq 0 ] || fail "bootstrap wrote a keeper job for a lab home"
+  out=$(keeper_bootstrap "$mate")
+  assert_not_contains "$out" KEEPER "a lab's second mate home must not get a keeper"
+  [ "$(keeper_jobs_for "$mate")" -eq 0 ] || fail "bootstrap wrote a keeper job for a lab's second mate home"
+  out=$(keeper_bootstrap "$fresh" FM_BOOTSTRAP_DETECT_ONLY=1)
+  printf '%s\n' "$out" | grep -q '^KEEPER: not installed' || fail "a read-only session must report a missing keeper: $out"
+  [ "$(keeper_jobs_for "$fresh")" -eq 0 ] || fail "a read-only session installed a keeper"
+  printf '%s\n' off > "$fresh/config/keeper"
+  out=$(keeper_bootstrap "$fresh")
+  [ -z "$out" ] || fail "config/keeper off must keep bootstrap silent: $out"
+  [ "$(keeper_jobs_for "$fresh")" -eq 0 ] || fail "an opted-out home got a keeper"
+  pass "bootstrap installs the keeper by default, stays silent when current, and skips labs, read-only sessions, and opt-outs"
+}
+
 test_remote_guarded_pair_notifications() {
   local caller dir home primary remote fakebin marker out rc mode records python_bin shared
   python_bin=$(command -v python3) || fail "python3 is required for remote notification tests"
@@ -1979,6 +1962,7 @@ test_crew_dispatch_reports_off_path_jq
 test_omp_api_billing_config_diagnostics
 test_remote_guarded_pair_notifications
 test_model_roles_preserve_offline_bootstrap
+test_bootstrap_installs_the_keeper_by_default
 test_bootstrap_arms_the_process_pileup_detector_in_the_primary_home_only
 test_suite_that_does_not_test_the_detector_starts_no_detector_process
 test_opted_in_suite_starts_one_detector_runner_and_reaps_it
