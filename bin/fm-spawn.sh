@@ -5206,7 +5206,7 @@ EOF
   if grep -q '^PR size budget' <<<"$problems"; then
     printf "error: repair: a ship's ## Definition Of Done (task) declares one unfenced line 'PR size budget: <N> changed lines' with N at most %s; %s\n" "$FM_PR_SIZE_CEILING" "$FM_PR_SIZE_SPLIT_HINT" >&2
   fi
-  if printf '%s\n' "$problems" | grep -q '^contract'; then
+  if grep -q '^contract' <<< "$problems"; then
     printf "error: repair: write the task contract with the define-done-and-grading skill, finish its contract review, and name it on one unfenced 'contract=<absolute path>' line inside ## Definition Of Done (task) of %s; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the line and a template at data/<task>/contract.md\n" "$brief" >&2
   fi
 }
@@ -5222,7 +5222,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     [ "$KIND" != ship ] || dispatch_scope=ship
     if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" "$dispatch_scope" "$DATA/$ID"); then
       print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
-      if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -Eq "$task_placeholders"; then
+      if grep -Eq "$task_placeholders" <<< "$DISPATCH_PROBLEMS"; then
         "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
       fi
       review_source_ok=true
@@ -5232,12 +5232,12 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       case "$DISPATCH_PROBLEMS" in
         *'eviewed task record'*) "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record deny --task "$ID" --source-ok "$review_source_ok" 2>/dev/null || true ;;
       esac
-      if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -q '^PR size budget'; then
+      if grep -q '^PR size budget' <<< "$DISPATCH_PROBLEMS"; then
         "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-pr-size-budget deny --task "$ID" --source-ok true 2>/dev/null || true
       fi
-      if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -q '^contract'; then
+      if grep -q '^contract' <<< "$DISPATCH_PROBLEMS"; then
         contract_source_ok=true
-        printf '%s\n' "$DISPATCH_PROBLEMS" | grep -Eq '^contract.*unable to read' && contract_source_ok=false
+        grep -Eq '^contract.*unable to read' <<< "$DISPATCH_PROBLEMS" && contract_source_ok=false
         "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-contract deny --task "$ID" --source-ok "$contract_source_ok" 2>/dev/null || true
       fi
       exit 1
@@ -5279,7 +5279,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     fi
   elif DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" task-only); then
     print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
-    if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -Eq "$task_placeholders"; then
+    if grep -Eq "$task_placeholders" <<< "$DISPATCH_PROBLEMS"; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
     fi
     exit 1

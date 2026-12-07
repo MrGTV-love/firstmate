@@ -1018,6 +1018,7 @@ EOF
     || fail 'promotion to no-mistakes failed'
   instructions="$home/data/$id/ship-instructions.md"
   assert_grep 'pins no acceptance contract' "$instructions" 'a scout with no pin was not given the legacy intent'
+  # shellcheck disable=SC2016
   assert_grep 'only `--intent "<captain-intent>"`' "$instructions" 'a scout with no pin was told to start on a contract it does not have'
 
   printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\ncontract=%s@0\n' "$id" "$home/data/$id/pinned.md" > "$home/state/$id.meta"
