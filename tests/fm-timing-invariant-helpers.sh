@@ -13,8 +13,11 @@ fm_stub_cmds() {
     real=$(command -v "$cmd" 2>/dev/null) || real=
     [ "$mode" = deny ] || [ -n "$real" ] || continue
     {
-      printf '#!/bin/sh\nprintf '"'"'%%s %%s\n'"'"' '"'"'%s'"'"' "$*" >> '"'"'%s'"'"'\n' "$cmd" "$log"
-      if [ "$mode" = deny ]; then printf 'exit 99\n'; else printf 'exec '"'"'%s'"'"' "$@"\n' "$real"; fi
+      if [ "$mode" = deny ]; then
+        printf '#!/bin/sh\nprintf '"'"'%%s %%s\n'"'"' '"'"'%s'"'"' "$*" >> '"'"'%s'"'"'\nexit 99\n' "$cmd" "$log"
+      else
+        printf '#!/bin/sh\nprintf '"'"'%%s\n'"'"' '"'"'%s'"'"' >> '"'"'%s'"'"'\nexec '"'"'%s'"'"' "$@"\n' "$cmd" "$log" "$real"
+      fi
     } > "$bin/$cmd"
     chmod +x "$bin/$cmd"
   done
@@ -39,20 +42,75 @@ fm_assert_stubbed_hook() {
 
 # fm_assert_constant_classify_calls <log> <fakebin> <caps> <expected> <small_rows> <big_rows>
 # Classifies a "❯ x" draft plus N glyph-led "  # heading" rows for both sizes.
-# Echoes the call count; on a wrong verdict or a size-dependent count echoes
-# a diagnostic instead and returns 1.
+# Proves external calls stay constant (O(1)), per-row normalization/classification
+# stays linear (<= 5x for 4x rows), and total traced shell steps stay bounded
+# (<= 10x for 4x rows, well below a full quadratic re-walk). Echoes the call
+# count; on a wrong verdict or superlinear work echoes a diagnostic and returns 1.
 fm_assert_constant_classify_calls() {
   local log=$1 fakebin=$2 caps=$3 expected=$4 n screen i calls_small calls_big
+  local trace="$log.trace" steps_small steps_big norm_small norm_big
   for n in "$5" "$6"; do
     screen='❯ x'
     for ((i = 1; i <= n; i++)); do screen="$screen"$'\n'"  # heading $i"; done
     : > "$log"
     [ "$(PATH="$fakebin:$PATH" fm_composer_classify_screen "$caps" "$screen")" = "$expected" ] \
       || { echo "$n rows did not classify $expected"; return 1; }
-    if [ "$n" = "$5" ]; then calls_small=$(wc -l < "$log" | tr -d ' '); else calls_big=$(wc -l < "$log" | tr -d ' '); fi
+    ( PS4='+XT '; exec 2> "$trace"; set -x; fm_composer_classify_screen "$caps" "$screen" > /dev/null )
+    if [ "$n" = "$5" ]; then
+      calls_small=$(wc -l < "$log" | tr -d ' ')
+      steps_small=$(grep -cE '^\++XT ' "$trace" || true)
+      norm_small=$(grep -cE '^\++XT (fm_composer_normalize_trim_var|fm_composer_row_has_edge|_fm_composer_row_class_var|_fm_composer_row_is_braille_furniture) ' "$trace" || true)
+    else
+      calls_big=$(wc -l < "$log" | tr -d ' ')
+      steps_big=$(grep -cE '^\++XT ' "$trace" || true)
+      norm_big=$(grep -cE '^\++XT (fm_composer_normalize_trim_var|fm_composer_row_has_edge|_fm_composer_row_class_var|_fm_composer_row_is_braille_furniture) ' "$trace" || true)
+    fi
   done
-  [ "$calls_small" -eq "$calls_big" ] || { echo "$6 rows used $calls_big external calls vs $calls_small for $5 rows (draft was re-walked)"; return 1; }
+  [ "$calls_small" -eq "$calls_big" ] \
+    || { echo "$6 rows used $calls_big external calls vs $calls_small for $5 rows (draft was re-walked)"; return 1; }
+  [ "$norm_small" -gt 0 ] && [ "$norm_big" -le $((norm_small * 5)) ] \
+    || { echo "$6 rows ran $norm_big row-normalization/classification calls vs $norm_small for $5 rows"; return 1; }
+  [ "$steps_small" -gt 0 ] && [ "$steps_big" -le $((steps_small * 10)) ] \
+    || { echo "$6 rows took $steps_big shell steps vs $steps_small for $5 rows (quadratic draft re-walk)"; return 1; }
   echo "$calls_big"
+}
+
+# fm_assert_utf8_fold_bytewise <trace-file> <utf8-locale> <status-file> <first-key> <last-key>
+# Traces status_open_decisions under <utf8-locale> with PS4 recording the active
+# effective locale width (${#probe}: 1 in UTF-8, 2 in C). Fails unless whole-set
+# pattern/regex/case operations (touching both <first-key> and <last-key>) run
+# strictly in single-byte C mode (0 under UTF-8, >0 observed under C).
+fm_assert_utf8_fold_bytewise() {
+  local trace=$1 utf8=$2 status_file=$3 first_key=$4 last_key=$5 counts c_ops utf8_ops
+  (
+    LC_ALL=$utf8
+    __fm_mb_p=$'\xc3\xa9'
+    PS4='+XT:${#__fm_mb_p}: '
+    exec 2> "$trace"
+    set -x
+    status_open_decisions "$status_file" > /dev/null
+  ) || return 1
+  counts=$(LC_ALL=C awk -v k1="$first_key" -v k2="$last_key" '
+    function flush(r,   mode, rest) {
+      if (r == "" || index(r, k1) == 0 || index(r, k2) == 0) return
+      if (r ~ /^\++XT:1: /) { mode = 1; rest = r; sub(/^\++XT:1: /, "", rest) }
+      else if (r ~ /^\++XT:2: /) { mode = 2; rest = r; sub(/^\++XT:2: /, "", rest) }
+      else return
+      if (rest ~ /^case[ \t]/ || (rest ~ /^\[\[[ \t]/ && rest ~ /[ \t](==|!=|=~)[ \t]/)) {
+        if (mode == 1) u++
+        else c++
+      }
+    }
+    /^\++XT:[12]: / { flush(rec); rec = $0; next }
+    { rec = rec "\n" $0 }
+    END { flush(rec); printf "%d %d\n", c + 0, u + 0 }
+  ' "$trace")
+  c_ops=${counts%% *}
+  utf8_ops=${counts#* }
+  [ "$c_ops" -gt 0 ] \
+    || fail "UTF-8 fold trace observed no C-locale whole-set pattern ops (expected >0)"
+  [ "$utf8_ops" -eq 0 ] \
+    || fail "folding under $utf8 ran $utf8_ops multibyte whole-set pattern/regex ops (expected 0)"
 }
 
 # fm_assert_pr_discovery_bounded <home> <fakebin>

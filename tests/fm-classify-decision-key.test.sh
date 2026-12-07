@@ -23,6 +23,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fm-timing-invariant-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-timing-invariant-helpers.sh"
 
 # shellcheck source=bin/fm-classify-lib.sh
 . "$ROOT/bin/fm-classify-lib.sh"
@@ -819,23 +821,15 @@ test_dated_decisions_pair_each_open_key_with_its_own_last_opening() {
 # log rather than rescanning the log per open key or forking per line. Compare
 # external tool invocations at 5 vs 25 open keys over identical 1200-line logs.
 test_dated_decisions_cost_does_not_scale_with_open_keys_times_lines() {
-  local dir fakebin log cmd real f5 f25 out5 out25 calls5 calls25 grep25 steps5 steps25 expected_count=25
+  local dir fakebin log f5 f25 f25w out5 out25 out25w calls5 calls25 grep25 script25 steps5 steps25 bytes25 bytes25w expected_count=25
   dir=$(case_dir dated-cost-bound)
   fakebin=$(fm_fakebin "$dir/fakebin")
   log="$dir/exec.log"
-  for cmd in perl python3 grep cat dd stat awk sed head tail wc date tr cut; do
-    real=$(command -v "$cmd" 2>/dev/null) || continue
-    cat > "$fakebin/$cmd" <<EOF
-#!/bin/sh
-printf '%s\n' '$cmd' >> '$log'
-exec '$real' "\$@"
-EOF
-    chmod +x "$fakebin/$cmd"
-  done
-  f5="$dir/lane5.status"
-  f25="$dir/lane25.status"
+  fm_stub_cmds "$fakebin" "$log" passthrough perl python3 grep cat dd stat awk sed head tail wc date tr cut
+  f5="$dir/lane5.status"; f25="$dir/lane25.status"; f25w="$dir/lane25w.status"
   printf 'kind=secondmate\n' > "$dir/lane5.meta"
   printf 'kind=secondmate\n' > "$dir/lane25.meta"
+  printf 'kind=secondmate\n' > "$dir/lane25w.meta"
   awk 'BEGIN {
     n = 0
     for (i = 1; i <= 1200; i++) {
@@ -846,14 +840,23 @@ EOF
     }
   }' > "$f5"
   awk 'BEGIN {
-    n = 0
+    n = 0; pad = sprintf("%400s", ""); gsub(/ /, "x", pad)
     for (i = 1; i <= 1200; i++) {
       r = i % 4
-      if (r == 1) { n++; printf "needs-decision [key=lane-q%03d] [at=%d]: question %d\n", n, 1700000000 + i, n }
-      else if (r == 2 && n > 25) printf "resolved [key=lane-q%03d] [at=%d]: answered %d\n", n, 1700000000 + i, n
-      else printf "working [at=%d]: routine progress line %d with padding text for a realistic width\n", 1700000000 + i, i
+      if (r == 1) {
+        n++
+        printf "needs-decision [key=lane-q%03d] [at=%d]: question %d\n", n, 1700000000 + i, n > "'"$f25"'"
+        if (n <= 25) printf "needs-decision [key=lane-q%03d] [at=%d]: question %d %s\n", n, 1700000000 + i, n, pad > "'"$f25w"'"
+        else printf "needs-decision [key=lane-q%03d] [at=%d]: question %d\n", n, 1700000000 + i, n > "'"$f25w"'"
+      } else if (r == 2 && n > 25) {
+        printf "resolved [key=lane-q%03d] [at=%d]: answered %d\n", n, 1700000000 + i, n > "'"$f25"'"
+        printf "resolved [key=lane-q%03d] [at=%d]: answered %d\n", n, 1700000000 + i, n > "'"$f25w"'"
+      } else {
+        printf "working [at=%d]: routine progress line %d with padding text for a realistic width\n", 1700000000 + i, i > "'"$f25"'"
+        printf "working [at=%d]: routine progress line %d with padding text for a realistic width\n", 1700000000 + i, i > "'"$f25w"'"
+      }
     }
-  }' > "$f25"
+  }'
   : > "$log"
   out5=$(PATH="$fakebin:$PATH" status_open_decisions_dated "$f5")
   calls5=$(wc -l < "$log" | tr -d ' ')
@@ -861,21 +864,29 @@ EOF
   out25=$(PATH="$fakebin:$PATH" status_open_decisions_dated "$f25")
   calls25=$(wc -l < "$log" | tr -d ' ')
   grep25=$(grep -c '^grep$' "$log" || true)
+  script25=$(grep -cE '^(awk|python3|sed)$' "$log" || true)
+  out25w=$(status_open_decisions_dated "$f25w")
   ( PS4='+XT '; exec 2> "$dir/trace5"; set -x; status_open_decisions_dated "$f5" > /dev/null )
   ( PS4='+XT '; exec 2> "$dir/trace25"; set -x; status_open_decisions_dated "$f25" > /dev/null )
+  ( PS4='+XT '; exec 2> "$dir/trace25w"; set -x; status_open_decisions_dated "$f25w" > /dev/null )
   steps5=$(grep -cE '^\++XT' "$dir/trace5" || true)
   steps25=$(grep -cE '^\++XT' "$dir/trace25" || true)
+  bytes25=$(wc -c < "$dir/trace25" | tr -d ' ')
+  bytes25w=$(wc -c < "$dir/trace25w" | tr -d ' ')
   assert_equals 5 "$(printf '%s\n' "$out5" | grep -c .)" "the 5-open fixture did not leave 5 decisions open"
   assert_equals "$expected_count" "$(printf '%s\n' "$out25" | grep -c .)" "the fixture did not leave 25 decisions open"
+  assert_equals "$expected_count" "$(printf '%s\n' "$out25w" | grep -c .)" "the wide-summary fixture did not leave 25 decisions open"
   assert_equals "$(printf 'lane-q001\tneeds-decision\t1700000001\tquestion 1')" "$(printf '%s\n' "$out25" | head -1)" \
     "the first open decision lost its opening time"
   assert_equals "$(printf 'lane-q025\tneeds-decision\t1700000097\tquestion 25')" "$(printf '%s\n' "$out25" | tail -1)" \
     "the last open decision lost its opening time"
-  [ "$calls25" -eq "$calls5" ] && [ "$calls25" -le 4 ] && [ "$grep25" -le 1 ] \
-    || fail "dating 25 open decisions used $calls25 external calls (5-open used $calls5, grep=$grep25); expected constant single-pass work"
-  [ "$steps5" -gt 0 ] && [ $((steps25 * 10)) -le $((steps5 * 12)) ] \
+  [ "$calls25" -eq "$calls5" ] && [ "$calls25" -le 4 ] && [ "$grep25" -le 1 ] && [ "$script25" -eq 0 ] \
+    || fail "dating 25 open decisions used $calls25 external calls (5-open=$calls5, grep=$grep25, scripts=$script25); expected constant single-pass work"
+  [ "$steps5" -ge 1000 ] && [ $((steps25 * 10)) -le $((steps5 * 12)) ] \
     || fail "dating 25 open decisions took $steps25 shell steps vs $steps5 for 5 open; a per-key rescan of the log grows with the open set"
-  pass "dating 25 open decisions over a 1200-line log uses constant single-pass external work ($calls25 calls, matching 5-open)"
+  [ "$bytes25" -gt 0 ] && [ $((bytes25w * 10)) -le $((bytes25 * 12)) ] \
+    || fail "adding 10KB of open summaries grew traced shell bytes from $bytes25 to $bytes25w; retained summaries were carried across later transitions"
+  pass "dating 25 open decisions over a 1200-line log uses constant single-pass work ($calls25 calls, 0 scripts, bounded trace bytes)"
 }
 
 test_dated_decisions_pair_each_open_key_with_its_own_last_opening
@@ -904,21 +915,15 @@ test_dated_summary_never_ends_in_a_tab() {
 # locale-independently with constant external process work across 400 churn
 # transitions. Each run is a subshell so the locale it forces cannot leak.
 test_fold_cost_does_not_scale_with_multibyte_open_set_width() {
-  local dir fakebin log cmd real f fnarrow utf8 probe=$'\xc3\xa9' pad i j calls_c calls_u steps_narrow steps_wide
+  local dir fakebin log f fnarrow fmb utf8 probe=$'\xc3\xa9' pad i j calls_c calls_u scripts_u steps_narrow steps_wide
   dir=$(case_dir fold-multibyte-set-cost)
   fakebin=$(fm_fakebin "$dir/fakebin")
   log="$dir/exec.log"
-  for cmd in perl python3 grep cat dd stat awk sed head tail wc tr cut; do
-    real=$(command -v "$cmd" 2>/dev/null) || continue
-    cat > "$fakebin/$cmd" <<EOF
-#!/bin/sh
-printf '%s\n' '$cmd' >> '$log'
-exec '$real' "\$@"
-EOF
-    chmod +x "$fakebin/$cmd"
-  done
-  f="$dir/lane.status"
+  fm_stub_cmds "$fakebin" "$log" passthrough perl python3 grep cat dd stat awk sed head tail wc tr cut
+  f="$dir/lane.status"; fnarrow="$dir/narrow.status"; fmb="$dir/mb.status"
   printf 'kind=secondmate\n' > "$dir/lane.meta"
+  printf 'kind=secondmate\n' > "$dir/narrow.meta"
+  printf 'kind=secondmate\n' > "$dir/mb.meta"
   utf8=$(locale -a 2>/dev/null | grep -i -E '^(C|en_US)\.utf-?8$' | head -1)
   [ -n "$utf8" ] || fail "no UTF-8 locale is installed to fold a multibyte open set under"
   awk 'BEGIN {
@@ -930,8 +935,6 @@ EOF
       printf "resolved [key=churn] [at=%d]: answered %d\n", 1700001000 + i, i
     }
   }' > "$f"
-  fnarrow="$dir/narrow.status"
-  printf 'kind=secondmate\n' > "$dir/narrow.meta"
   awk 'BEGIN {
     pad = sprintf("%500s", ""); gsub(/ /, "\303\251", pad)
     for (i = 1; i <= 4; i++) printf "needs-decision [key=wide-q%02d] [at=%d]: question %d %s\n", i, 1700000000 + i, i, pad
@@ -940,6 +943,15 @@ EOF
       printf "resolved [key=churn] [at=%d]: answered %d\n", 1700001000 + i, i
     }
   }' > "$fnarrow"
+  awk 'BEGIN {
+    pad = sprintf("%100s", ""); gsub(/ /, "\303\251", pad)
+    for (i = 1; i <= 19; i++) printf "needs-decision [key=wide-q%02d] [at=%d]: question %d %s\n", i, 1700000000 + i, i, pad
+    printf "needs-decision [key=wide-q20] [at=1700000020]: question 20 raw-\377\376-bytes %s\n", pad
+    for (i = 1; i <= 20; i++) {
+      printf "needs-decision [key=churn] [at=%d]: short question %d\n", 1700001000 + i, i
+      printf "resolved [key=churn] [at=%d]: answered %d\n", 1700001000 + i, i
+    }
+  }' > "$fmb"
   pad=
   for ((j = 0; j < 500; j++)); do pad="$pad"$'\303\251'; done
   for ((i = 1; i <= 39; i++)); do
@@ -956,17 +968,19 @@ EOF
     PATH="$fakebin:$PATH" status_open_decisions "$f" > "$dir/out_u"
   ) || exit 1
   calls_u=$(wc -l < "$log" | tr -d ' ')
+  scripts_u=$(grep -cE '^(awk|python3|sed)$' "$log" || true)
   cmp -s "$dir/expected" "$dir/out_c" || fail "folding 400 transitions over a wide multibyte open set changed the open records under C"
   cmp -s "$dir/expected" "$dir/out_u" || fail "folding 400 transitions over a wide multibyte open set changed the open records under $utf8"
-  [ "$calls_u" -eq "$calls_c" ] && [ "$calls_u" -le 4 ] \
-    || fail "folding 400 transitions used $calls_u external calls under $utf8 and $calls_c under C; expected constant single-pass work"
+  [ "$calls_u" -eq "$calls_c" ] && [ "$calls_u" -le 4 ] && [ "$scripts_u" -eq 0 ] \
+    || fail "folding 400 transitions used $calls_u external calls ($scripts_u scripts) under $utf8 and $calls_c under C; expected constant single-pass work"
   ( PS4='+XT '; exec 2> "$dir/trace_narrow"; set -x; LC_ALL=C status_open_decisions "$fnarrow" > /dev/null )
   ( PS4='+XT '; exec 2> "$dir/trace_wide"; set -x; LC_ALL=C status_open_decisions "$f" > /dev/null )
   steps_narrow=$(grep -cE '^\++XT' "$dir/trace_narrow" || true)
   steps_wide=$(grep -cE '^\++XT' "$dir/trace_wide" || true)
   [ "$steps_narrow" -gt 0 ] && [ $((steps_wide * 100)) -le $((steps_narrow * 115)) ] \
     || fail "folding over 40 wide open decisions took $steps_wide shell steps vs $steps_narrow for 4; every transition walks the open set"
-  pass "folding 400 transitions over a wide multibyte open set is byte-identical under $utf8 and C with $calls_u external calls"
+  fm_assert_utf8_fold_bytewise "$dir/trace_utf8" "$utf8" "$fmb" "wide-q01" "wide-q20"
+  pass "folding 400 transitions over a wide multibyte open set is byte-identical and bytewise under $utf8 and C ($calls_u calls)"
 }
 
 test_dated_summary_never_ends_in_a_tab
