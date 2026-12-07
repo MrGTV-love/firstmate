@@ -90,13 +90,15 @@ classify_cursorless() {  # <styled-screen>
   printf '%s' "$verdict"
 }
 
-budget=${FM_COMPOSER_CODEX_IDLE_LIVE_POLLS:-45}
+# Polls before a startup modal is dismissed; the wait itself has no bound and
+# ends early only if the codex window is gone.
+dismiss_after=$(( ${FM_COMPOSER_CODEX_IDLE_LIVE_POLLS:-45} / 3 ))
 i=0
 tmux_verdict=''
 cursorless_verdict=''
 styled=''
 dismissed=0
-while [ "$i" -lt "$budget" ]; do
+while tmux list-panes -t "$SESSION:$WIN" >/dev/null 2>&1; do
   tmux_verdict=$(fm_tmux_composer_state "$SESSION:$WIN")
   styled=$(tmux capture-pane -e -p -t "$SESSION:$WIN" 2>/dev/null | tail -n "$FM_COMPOSER_CAPTURE_LINES")
   cursorless_verdict=$(classify_cursorless "$styled")
@@ -106,11 +108,11 @@ while [ "$i" -lt "$budget" ]; do
   i=$((i + 1))
   # A fresh codex may park on a vendor update-available modal (observed live
   # on codex 0.146.0), which the strict classifier correctly refuses to call a
-  # composer. Dismiss it once, mid-budget, with a single Escape - the one key
+  # composer. Dismiss it once, after dismiss_after polls, with a single Escape - the one key
   # that submits nothing. Never Enter: on codex's dialog Enter would RUN the
   # upgrade. A trust prompt also accepts Escape, but there it exits codex and
   # erases the actionable failure surface, so it is left alone.
-  if [ "$dismissed" -eq 0 ] && [ "$i" -ge $((budget / 3)) ]; then
+  if [ "$dismissed" -eq 0 ] && [ "$i" -ge "$dismiss_after" ]; then
     if ! tmux capture-pane -p -t "$SESSION:$WIN" 2>/dev/null | grep -qi 'trust'; then
       tmux send-keys -t "$SESSION:$WIN" Escape 2>/dev/null || true
     fi

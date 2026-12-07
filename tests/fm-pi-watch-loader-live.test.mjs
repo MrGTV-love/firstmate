@@ -54,7 +54,7 @@ while :; do sleep 0.05; done
   const armCount = () => existsSync(process.env.FM_ARM_LOG)
     ? readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n").length : 0;
   const waitForArm = async (count) => {
-    for (let i = 0; i < 200 && armCount() < count; i++) await new Promise(r => setTimeout(r, 50));
+    while (armCount() < count) await new Promise(r => setTimeout(r, 50));
     assert.equal(armCount(), count, `exactly one watcher per activation\n${readFileSync(join(home, "state/extensions/pi-primary-watch/lifecycle.log"), "utf8")}`);
   };
   await waitForArm(1);
@@ -73,7 +73,7 @@ while :; do sleep 0.05; done
   assert.equal(armCount(), 2, "reload must retain one current arm");
   const pids = readFileSync(process.env.FM_ARM_LOG, "utf8").trim().split("\n").map(row => Number(row.slice(4)));
   const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  for (let i = 0; i < 100 && alive(pids[0]); i++) await new Promise(r => setTimeout(r, 50));
+  while (alive(pids[0])) await new Promise(r => setTimeout(r, 50));
   assert.equal(alive(pids[0]), false, "reload must retire the predecessor watcher");
   assert.equal(alive(pids[1]), true, "reload must retain a live successor watcher");
   console.log("PASS: genuine duplicate Pi loading starts one watcher and reloads successfully");

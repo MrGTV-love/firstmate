@@ -46,7 +46,7 @@ cleanup() {
   local i=0
   tmux -L "$SOCKET" kill-server 2>/dev/null || true
   # Claude's debug logger may still be flushing into the lab for a moment.
-  while [ "$i" -lt 20 ] && pgrep -f "debug-file '$LAB/" >/dev/null 2>&1; do
+  while [ "$i" -lt 20 ] && pgrep -f "debug-file '$LAB/" >/dev/null 2>&1; do  # fixed-wait: pacing - cleanup grace for the debug logger; decides no assertion
     sleep 0.25
     i=$((i + 1))
   done
@@ -116,10 +116,10 @@ answer_trust_dialog() {  # <screen text>
 }
 
 # Wait until the screen shows <text> (a fixed string), answering the folder-trust
-# dialog on the way; the wait is iteration-counted so it stretches under load.
-wait_screen() {  # <text> <what> [iterations]
-  local text=$1 what=$2 limit=${3:-400} i=0 shot
-  while [ "$i" -lt "$limit" ]; do
+# dialog on the way; the wait has no bound, and Claude exiting ends it.
+wait_screen() {  # <text> <what>
+  local text=$1 what=$2 shot
+  while :; do
     shot=$(screen)
     case "$shot" in
       *'CLAUDE_EXIT='*)
@@ -135,10 +135,7 @@ wait_screen() {  # <text> <what> [iterations]
       esac
     fi
     sleep 0.25
-    i=$((i + 1))
   done
-  printf '%s\n' "$(screen)" >&2
-  fail "Claude Code $CLAUDE_VERSION never showed $what"
 }
 
 wait_idle() {  # wait for the composer prompt with no dialog over it
@@ -151,11 +148,12 @@ wait_idle() {  # wait for the composer prompt with no dialog over it
 }
 
 # Type a slash command prefix without submitting and report whether the typeahead
-# lists the mod's command; then clear the composer.
-command_listed() {  # <command>
-  local listed=0 i=0 shot
+# lists the mod's command; then clear the composer. Without a window it waits until
+# the command is listed; a window bounds only the check that it must not appear.
+command_listed() {  # <command> [window-iterations]
+  local listed=0 i=0 shot window=${2:-0}
   send "/$1"
-  while [ "$i" -lt 40 ]; do
+  while [ "$window" -eq 0 ] || [ "$i" -lt "$window" ]; do  # fixed-wait: negative-assertion - a window is passed only where the command must not appear
     shot=$(screen)
     case "$shot" in
       *"Toggle Firstmate's Calm"*) listed=1; break ;;
@@ -186,9 +184,9 @@ working_row_shown() {  # <screen text>
 
 # Wait until the turn has settled: the answer is on screen and no working row or
 # boat remains.
-wait_settled() {  # <what> [iterations]
-  local what=$1 limit=${2:-600} i=0 shot
-  while [ "$i" -lt "$limit" ]; do
+wait_settled() {  # <what>
+  local what=$1 shot
+  while :; do
     shot=$(screen)
     case "$shot" in
       *'CLAUDE_EXIT='*)
@@ -205,10 +203,7 @@ wait_settled() {  # <what> [iterations]
         ;;
     esac
     sleep 0.25
-    i=$((i + 1))
   done
-  printf '%s\n' "$(screen)" >&2
-  fail "Claude Code $CLAUDE_VERSION never settled $what"
 }
 
 # Claude Code 2.1.280 logs `hooks module fm@<source> loaded`; 2.1.272 had no source suffix.
@@ -222,7 +217,7 @@ grep -q 'hooks modules not loaded' "$DEBUG_LOG_OFF" \
 if grep -Eq "$MODULE_LOADED" "$DEBUG_LOG_OFF"; then
   fail "Claude Code $CLAUDE_VERSION loaded the Calm hooks module although the flag was unset"
 fi
-if command_listed calm; then
+if command_listed calm 40; then
   fail "Claude Code $CLAUDE_VERSION lists /calm although the flag is unset"
 fi
 send "$PROMPT"
@@ -230,8 +225,7 @@ enter
 # Sample every frame until the turn settles: the boat must never appear, and the
 # stock working row must have been seen, or the flag-off case proved nothing.
 saw_working=0
-i=0
-while [ "$i" -lt 600 ]; do
+while :; do
   off_frame=$(screen)
   case "$off_frame" in
     *"$HULL"*|*"$SAIL"*)
@@ -245,13 +239,12 @@ while [ "$i" -lt 600 ]; do
   esac
   if working_row_shown "$off_frame"; then
     saw_working=1
-  elif [ "$saw_working" -eq 1 ]; then
+  else
     case "$off_frame" in
       *'gamma'*) break ;;
     esac
   fi
   sleep 0.1
-  i=$((i + 1))
 done
 [ "$saw_working" -eq 1 ] || fail "Claude Code $CLAUDE_VERSION showed no stock working row during the flag-off turn, so the no-op case cannot be judged"
 wait_settled 'the turn with the flag off'
@@ -271,11 +264,7 @@ pass "Claude Code $CLAUDE_VERSION with the flag unset: no hooks module, no /calm
 # --- 2. Flag on: the boat, the hidden rows, the toggle, the persisted choice -------
 launch "$DEBUG_LOG_ON" 1
 wait_idle
-i=0
-while [ "$i" -lt 100 ] && ! grep -Eq "$MODULE_LOADED" "$DEBUG_LOG_ON"; do
-  sleep 0.1
-  i=$((i + 1))
-done
+fm_test_wait_until --progress-file "$DEBUG_LOG_ON" -- grep -Eq "$MODULE_LOADED" "$DEBUG_LOG_ON" || true
 grep -Eq "$MODULE_LOADED" "$DEBUG_LOG_ON" \
   || fail "Claude Code $CLAUDE_VERSION did not load the Calm hooks module from the project's .claude/skills path with the flag on"
 # The engine logs one benign notice for every options-less hooks module ("options
@@ -286,7 +275,7 @@ fi
 command_listed calm || fail "Claude Code $CLAUDE_VERSION does not list /calm with the flag on"
 send "$PROMPT"
 enter
-wait_screen "$HULL" 'the working ship during a real turn' 200
+wait_screen "$HULL" 'the working ship during a real turn'
 boat_one=$(screen)
 case "$boat_one" in
   *"$SAIL"*) : ;;
@@ -297,15 +286,15 @@ case "$boat_one" in
 esac
 column_one=$(hull_column "$boat_one")
 column_two=$column_one
-i=0
-while [ "$i" -lt 120 ]; do
+while :; do
   boat_two=$(screen)
   column_two=$(hull_column "$boat_two")
   if [ -n "$column_two" ] && [ "$column_two" != "$column_one" ]; then
     break
   fi
+  # The turn settled with the boat gone: it can no longer move.
+  case "$boat_two" in *'gamma'*) [ -n "$column_two" ] || break ;; esac
   sleep 0.1
-  i=$((i + 1))
 done
 [ -n "$column_two" ] && [ "$column_two" != "$column_one" ] \
   || fail "the working ship never moved (hull stayed at column $column_one)"
@@ -335,16 +324,14 @@ sleep 1
 enter
 # A long line typed in one burst can leave Claude Code's first Enter inside its paste
 # handling; like Firstmate's own submit primitive, retry Enter only, never retype.
-i=0
-while [ "$i" -lt 4 ]; do
+while :; do
   sleep 2
   case "$(screen)" in
     *"❯ : $DOORBELL_TEXT"*) enter ;;
     *) break ;;
   esac
-  i=$((i + 1))
 done
-wait_screen 'OPERATIONAL_PROCESSED' 'the operational answer' 600
+wait_screen 'OPERATIONAL_PROCESSED' 'the operational answer'
 sleep 1
 operational_screen=$(screen)
 case "$operational_screen" in
@@ -357,7 +344,7 @@ esac
 # /calm off: rows restore, the preference persists off, no Calm output row.
 send '/calm'
 enter
-wait_screen 'shell command' 'the restored tool row after /calm off' 200
+wait_screen 'shell command' 'the restored tool row after /calm off'
 [ "$(cat "$FM_HOME_DIR/config/calm")" = off ] || fail "/calm did not persist off"
 restored=$(screen)
 case "$restored" in
@@ -376,15 +363,13 @@ case "$restored" in
     fail "/calm off showed no Calm off notice"
     ;;
 esac
-i=0
-while [ "$i" -lt 60 ]; do
+while :; do
   restored=$(screen)
   case "$restored" in
     *'fm: Calm'*|*'Calm off'*) ;;
     *) break ;;
   esac
   sleep 0.25
-  i=$((i + 1))
 done
 case "$restored" in
   *'fm: Calm'*|*'Calm off'*)
@@ -396,15 +381,13 @@ esac
 # /calm on: rows hide again, the preference persists on.
 send '/calm'
 enter
-i=0
-while [ "$i" -lt 200 ]; do
+while :; do
   hidden_again=$(screen)
   case "$hidden_again" in
     *'Bash('*|*'shell command'*|*"$DOORBELL_TEXT"*) ;;
     *) break ;;
   esac
   sleep 0.1
-  i=$((i + 1))
 done
 case "$hidden_again" in
   *'Bash('*|*'shell command'*|*"$DOORBELL_TEXT"*)
@@ -424,7 +407,7 @@ pass "Claude Code $CLAUDE_VERSION with the flag on: the mod auto-loads from .cla
 
 # --- 3. Resume: the restored transcript keeps the hidden rows hidden ---------------
 launch "$DEBUG_LOG_RESUME" 1 --continue
-wait_screen 'gamma' 'the resumed transcript' 400
+wait_screen 'gamma' 'the resumed transcript'
 sleep 1
 resumed=$(screen)
 case "$resumed" in
@@ -455,14 +438,14 @@ printf 'key=live-key\nerrors=0\ncooldown=0\nretry_after=0\n' >"$STATE_DIR/.super
 printf 'off\n' >"$FM_HOME_DIR/config/calm"
 launch "$DEBUG_LOG_NOTES" 1
 wait_idle
-wait_screen 'fm: ⚓ [seq 2] fm-live-b: LIVE_REPLAY_CAPTAIN still open' 'the session-start replay of an unprocessed captain outcome' 200
+wait_screen 'fm: ⚓ [seq 2] fm-live-b: LIVE_REPLAY_CAPTAIN still open' 'the session-start replay of an unprocessed captain outcome'
 outcome append --task fm-live-c --verdict routine --summary 'LIVE_ROUTINE_NOTE worker healthy'
 outcome append --task fm-live-d --verdict routine --summary 'LIVE_SILENT_NOTE no change' --silent true
 outcome append --task fm-live-e --verdict captain --summary 'LIVE_NEW_CAPTAIN PR ready for review'
-wait_screen 'fm: ⛵ fm-live-c: LIVE_ROUTINE_NOTE worker healthy' 'the routine sailboat note' 200
-wait_screen 'fm: ⚓ [seq 5] fm-live-e: LIVE_NEW_CAPTAIN PR ready for review' 'the new captain anchor line' 200
+wait_screen 'fm: ⛵ fm-live-c: LIVE_ROUTINE_NOTE worker healthy' 'the routine sailboat note'
+wait_screen 'fm: ⚓ [seq 5] fm-live-e: LIVE_NEW_CAPTAIN PR ready for review' 'the new captain anchor line'
 printf 'key=live-key\nerrors=2\ncooldown=300\nretry_after=0\n' >"$STATE_DIR/.supervision-host-health"
-wait_screen 'fm: ⛵ Supervision session paused after repeated engine errors' 'the latch-trip note' 200
+wait_screen 'fm: ⛵ Supervision session paused after repeated engine errors' 'the latch-trip note'
 notes_screen=$(screen)
 case "$notes_screen" in
   *'LIVE_PROCESSED_CAPTAIN'*|*'LIVE_SILENT_NOTE'*)
@@ -481,12 +464,14 @@ esac
 # answer token is spelled out rather than typed, so the echoed prompt cannot match it.
 send 'Quote verbatim every line of this conversation that contains a sailboat emoji or an anchor emoji, other than this request. If there are none, reply with only the words green, harbor, and lantern in uppercase joined by underscores.'
 enter
-wait_screen 'GREEN_HARBOR_LANTERN' 'the model reporting that it sees no supervision note' 400
+wait_screen 'GREEN_HARBOR_LANTERN' 'the model reporting that it sees no supervision note'
 sleep 2
 send '/exit'
 enter
-sleep 2
-notes_session=$(grep -rlF 'GREEN_HARBOR_LANTERN' "$HOME/.claude/projects/"*"$(basename "$LAB" | tr -c 'A-Za-z0-9\n' -)"* 2>/dev/null | head -n 1)
+until notes_session=$(grep -rlF 'GREEN_HARBOR_LANTERN' "$HOME/.claude/projects/"*"$(basename "$LAB" | tr -c 'A-Za-z0-9\n' -)"* 2>/dev/null | head -n 1) \
+  && [ -n "$notes_session" ]; do
+  sleep 0.25
+done
 [ -n "$notes_session" ] || fail "could not find the session transcript Claude Code stored for the notes turn"
 if jq -e 'select(.type == "assistant") | .message.content | tostring | test("LIVE_")' "$notes_session" >/dev/null 2>&1; then
   fail "the model quoted a supervision note, so the notes reached its context: $notes_session"
@@ -495,8 +480,8 @@ fi
 # restores it on resume, so the resumed session replays only what it has not shown.
 outcome append --task fm-live-f --verdict captain --summary 'LIVE_WHILE_CLOSED captain outcome'
 launch "$DEBUG_LOG_NOTES" 1 --continue
-wait_screen 'fm: ⚓ [seq 6] fm-live-f: LIVE_WHILE_CLOSED captain outcome' 'the replay of an outcome recorded while the session was closed' 400
-sleep 4
+wait_screen 'fm: ⚓ [seq 6] fm-live-f: LIVE_WHILE_CLOSED captain outcome' 'the replay of an outcome recorded while the session was closed'
+sleep 4  # fixed-wait: negative-assertion - no duplicate anchor may draw within the replay window
 resumed_notes=$(screen)
 [ "$(printf '%s\n' "$resumed_notes" | grep -c 'LIVE_REPLAY_CAPTAIN')" = 1 ] || {
   printf '%s\n' "$resumed_notes" >&2

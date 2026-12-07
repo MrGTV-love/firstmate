@@ -66,7 +66,6 @@ test_dead_agent_keeps_terminal_outcome() {
 }
 
 test_stalled_liveness_read_is_bounded_and_scan_progresses() {
-  local started elapsed
   make_world bounded-liveness
   write_child "$MAIN" a 'working: liveness read will stall'
   age "$MAIN/state/a.meta" "$MAIN/state/a.status"
@@ -79,17 +78,22 @@ else
   printf 'state: done · source: fake\n'
 fi
 SH
+  # The read stalls until the test lifts it, so the scan returning at all proves
+  # its budget; a stub that reaches its leak cap records that and fails the case.
   cat > "$WORLD/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
-[ ! -e "$(dirname "$0")/stall" ] || sleep 30
+dir=$(dirname "$0") polls=0
+while [ -e "$dir/stall" ]; do
+  [ "$polls" -lt "$(( ${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120} * 5 ))" ] || { : > "$dir/stall-capped"; exit 0; }  # fixed-wait: pacing - stub leak cap; reaching it is recorded and fails the case
+  sleep 0.2
+  polls=$((polls + 1))
+done
 SH
   : > "$WORLD/fakebin/stall"
   chmod +x "$WORLD/fakebin/fm-crew-state.sh" "$WORLD/fakebin/tmux"
 
-  started=$(date +%s)
   FM_INACTIVE_RECONCILE_BUDGET_SECS=2 run_reconcile "$MAIN" --startup
-  elapsed=$(( $(date +%s) - started ))
-  [ "$elapsed" -le 4 ] || fail "stalled liveness read exceeded aggregate scan budget (${elapsed}s)"
+  [ ! -e "$WORLD/fakebin/stall-capped" ] || fail "stalled liveness read held the scan past its aggregate budget"
 
   rm -f "$WORLD/fakebin/stall"
   write_child "$MAIN" b 'done: green'

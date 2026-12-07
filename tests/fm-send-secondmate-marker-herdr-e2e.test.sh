@@ -121,20 +121,18 @@ case "$TARGET" in
   *) fail "real secondmate metadata recorded an unexpected Herdr target: $TARGET" ;;
 esac
 
+# These waits have no wall bound: the capture going quiet for the no-progress
+# policy fails a prompt wait, and the runner's no-progress guard owns a hang.
+prompt_captured() { # <needle>
+  [ -s "$CAPTURE" ] && jq -e --arg needle "$1" 'select(.prompt | contains($needle))' "$CAPTURE" >/dev/null 2>&1
+}
 wait_for_prompt() { # <needle>
-  local needle=$1 _
-  for _ in $(seq 1 240); do
-    if [ -s "$CAPTURE" ] && jq -e --arg needle "$needle" 'select(.prompt | contains($needle))' "$CAPTURE" >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 0.25
-  done
-  return 1
+  fm_test_wait_until --progress-file "$CAPTURE" -- prompt_captured "$1"
 }
 
 wait_for_idle() {
-  local status _ stable=0
-  for _ in $(seq 1 240); do
+  local status stable=0
+  while :; do
     status=$("$LAB_HELPER" run "$SESSION" agent get "$PANE" 2>/dev/null \
       | jq -r '.result.agent.agent_status // empty' 2>/dev/null || true)
     case "$status" in

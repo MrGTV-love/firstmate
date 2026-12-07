@@ -36,7 +36,7 @@ test_fixture_root_gone_after_normal_exit() {
 }
 
 test_fixture_root_gone_after_sigterm() {
-  local harness dirfile child_dir pid tries
+  local harness dirfile child_dir pid
   harness=$(fm_test_tmproot fm-test-cleanup-sigterm-harness)
   dirfile="$harness/child-dir"
   bash -c '
@@ -47,13 +47,8 @@ test_fixture_root_gone_after_sigterm() {
     while :; do sleep 0.1; done
   ' &
   pid=$!
-  tries=0
-  while [ "$tries" -lt 100 ]; do
-    [ -s "$dirfile" ] && break
-    sleep 0.05
-    tries=$((tries + 1))
-  done
-  [ -s "$dirfile" ] || fail "the child never published its fixture root before the wait timed out"
+  fm_test_wait_until --while-alive "$pid" --progress-file "$dirfile" -- test -s "$dirfile" \
+    || fail "the child never published its fixture root"
   child_dir=$(cat "$dirfile")
   assert_present "$child_dir" "the child's fixture root did not exist before it was signaled"
   kill -TERM "$pid"
@@ -99,7 +94,7 @@ test_fixture_registration_failure_rolls_back_root() {
 }
 
 test_orphan_sweep_respects_fixture_ownership() {
-  local harness dirfile active_dir stale_dir fresh_dir pid tries
+  local harness dirfile active_dir stale_dir fresh_dir pid
   harness=$(fm_test_tmproot fm-test-cleanup-orphan-harness)
   dirfile="$harness/active-dir"
   bash -c '
@@ -110,13 +105,8 @@ test_orphan_sweep_respects_fixture_ownership() {
     while :; do sleep 0.1; done
   ' &
   pid=$!
-  tries=0
-  while [ "$tries" -lt 100 ]; do
-    [ -s "$dirfile" ] && break
-    sleep 0.05
-    tries=$((tries + 1))
-  done
-  [ -s "$dirfile" ] || fail "the active child never published its fixture root before the wait timed out"
+  fm_test_wait_until --while-alive "$pid" --progress-file "$dirfile" -- test -s "$dirfile" \
+    || fail "the active child never published its fixture root"
   active_dir=$(cat "$dirfile")
   touch -t 202001010000 "$active_dir/.fm-test-fixture"
 
@@ -170,7 +160,7 @@ test_registries_avoid_git_worktree_root() {
   # registries beside tracked files. A concurrent git add during a suite then
   # committed them (observed on the claim-walk CI fix round). The helper must
   # keep registries and fixture roots outside that root for the whole run.
-  local harness repo dirfile child_dir pid tries entry
+  local harness repo dirfile child_dir pid entry
   harness=$(fm_test_tmproot fm-test-cleanup-gitroot-harness)
   repo="$harness/repo"
   dirfile="$harness/child-dir"
@@ -186,13 +176,8 @@ test_registries_avoid_git_worktree_root() {
     while :; do sleep 0.1; done
   ' _ "$repo" "$LIB" "$dirfile" &
   pid=$!
-  tries=0
-  while [ "$tries" -lt 100 ]; do
-    [ -s "$dirfile" ] && break
-    sleep 0.05
-    tries=$((tries + 1))
-  done
-  [ -s "$dirfile" ] || fail "the git-root TMPDIR child never published its fixture root"
+  fm_test_wait_until --while-alive "$pid" --progress-file "$dirfile" -- test -s "$dirfile" \
+    || fail "the git-root TMPDIR child never published its fixture root"
   child_dir=$(cat "$dirfile")
   assert_present "$child_dir" "the git-root TMPDIR child did not create a fixture root"
   case "$child_dir" in
@@ -220,6 +205,7 @@ new_reap_harness() {
 . "$LIB"
 start_stub() {  # <pidfile> <seconds>
   local pid
+  STUBS_STARTED=${STUBS_STARTED:-$SECONDS}
   pid=$(sleep "$2" >/dev/null 2>&1 & printf '%s\n' "$!")
   fm_test_record_process "$1" "$pid" || exit 1
   fm_test_track_process "$1" "sleep $2" || exit 1
@@ -229,14 +215,11 @@ stub_pid() {  # <pidfile>
   IFS=$'\t' read -r pid _ < "$1"
   printf '%s\n' "$pid"
 }
+# Gone counts only before the stubs' own 61s sleep could end; no test deadline.
+# fm_test_wait_until is avoided: its `kill -0` would hit the cases' kill overrides.
 pid_gone() {  # <pid>
-  local tries=0
-  while [ "$tries" -lt 100 ]; do
-    fm_test_process_read lstart "$1" >/dev/null || return 0
-    sleep 0.05
-    tries=$((tries + 1))
-  done
-  return 1
+  while fm_test_process_read lstart "$1" >/dev/null; do sleep 0.05; done
+  [ $((SECONDS - STUBS_STARTED)) -lt 60 ]  # fixed-wait: negative-assertion - a reaped stub must not live out its own 61s sleep
 }
 report_stub() {  # <label> <pidfile>
   if pid_gone "$(stub_pid "$2")"; then echo "$1=gone"; else echo "$1=alive"; fi

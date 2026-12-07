@@ -326,7 +326,7 @@ fs.writeFileSync(path.join(splitRoot, 'bin', 'fm-skill-turn.mjs'), [
   "const out = Buffer.from(JSON.stringify({ rendered_context: `\u00e9|${input.prompt}` }));",
   'const cut = out.indexOf(0xc3) + 1;',
   'process.stdout.write(out.subarray(0, cut));',
-  'setTimeout(() => process.stdout.write(out.subarray(cut)), 200);',
+  'setTimeout(() => process.stdout.write(out.subarray(cut)), 200);', // fixed-wait: pacing - the fake splits its output across a delay; nothing here decides pass/fail
   '',
 ].join('\n'));
 const splitHandlers = mountPlugin({ fmRoot: splitRoot, stateDir: path.join(stateDir, 'dsh-split') });

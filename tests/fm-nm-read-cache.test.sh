@@ -462,7 +462,7 @@ case_snapshot_cuts_only_the_hung_lane() {
   cat > "$d/fakebin/no-mistakes" <<'SH'
 #!/usr/bin/env bash
 case "$PWD" in
-  */wt) end=$((SECONDS + 4)); while [ "$SECONDS" -lt "$end" ]; do :; done ;;
+  */wt) end=$((SECONDS + 4)); while [ "$SECONDS" -lt "$end" ]; do :; done ;;  # fixed-wait: pacing - the slow lane burns CPU past the lane bound; nothing here decides pass/fail
 esac
 exec "${0%/*}/nm-response" "$@"
 SH
@@ -487,7 +487,7 @@ SH
   state=$(printf '%s\n' "$out" | jq -c '.tasks[] | select(.id == "hung") | .current_state')
   assert_equals unknown "$(printf '%s\n' "$state" | jq -r '.state')" 'the hung lane is unknown'
   assert_contains "$state" 'current-state command failed (exit 124)' 'the hung lane is cut by its own no-progress bound'
-  [ "$elapsed" -ge 3 ] || fail "the hung lane was cut after ${elapsed}s, before its 3-second no-progress bound"
+  [ "$elapsed" -ge 3 ] || fail "the hung lane was cut after ${elapsed}s, before its 3-second no-progress bound"  # fixed-wait: product-timeout - a lower bound proving the product's 3-second lane bound did not fire early; slowness only lengthens it
   pass "the per-lane no-progress bound cuts only the hung lane, after ${elapsed}s"
 }
 

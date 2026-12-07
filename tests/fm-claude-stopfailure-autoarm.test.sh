@@ -70,7 +70,7 @@ if [ -n "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ]; then
     exit 1
   fi
   printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
-  while [ -e "$FM_HOME/state/successor-park" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done
+  while [ -e "$FM_HOME/state/successor-park" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done  # fixed-wait: pacing - polling stub's leak cap; the test removes the park file first
   exit 0
 fi
 echo "$$" >> "$FM_HOME/state/arm-ran"
@@ -93,7 +93,7 @@ SH
       ;;
     blocking-actionable)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
-sleep 6
+[ "$(wc -l < "$FM_HOME/state/arm-ran")" -gt 1 ] || while [ ! -e "$FM_HOME/state/arm-release" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.05; done  # fixed-wait: pacing - polling stub's leak cap; the test releases the first arm once its rivals have run
 printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
@@ -138,7 +138,7 @@ test_stopfailure_close_rewakes_paced_per_cooldown() {
   elapsed=$(( $(date +%s) - t0 ))
   expect_code 2 "$status" "a StopFailure inside the cooldown must still deliver its rewake once the cooldown elapses"
   assert_contains "$out" "stale: fixture-win actionable" "the paced StopFailure rewake must carry the arm's reason line"
-  [ "$elapsed" -ge 5 ] || fail "a StopFailure inside an 08s decimal cooldown set 1s ago must wait it out before delivering, took ${elapsed}s"
+  [ "$elapsed" -ge 5 ] || fail "a StopFailure inside an 08s decimal cooldown set 1s ago must wait it out before delivering, took ${elapsed}s"  # fixed-wait: product-timeout - a lower bound proving the product waited out its own cooldown
   [ "$(epoch_outcome "$dir")" = rewake ] || fail "the paced StopFailure must record outcome=rewake, got: $(epoch_outcome "$dir")"
   [ "$(stat -c %Y "$marker" 2>/dev/null || stat -f %m "$marker")" -ge $(( t0 + 5 )) ] || fail "the paced StopFailure rewake must restart the cooldown at its commit"
 
@@ -147,7 +147,7 @@ test_stopfailure_close_rewakes_paced_per_cooldown() {
   out=$(FM_CLAUDE_STOPFAILURE_REWAKE_COOLDOWN=60 run_autoarm "$dir" 2>/dev/null); status=$?
   elapsed=$(( $(date +%s) - t0 ))
   expect_code 2 "$status" "an ordinary Stop inside the cooldown window must still rewake"
-  [ "$elapsed" -lt 60 ] || fail "an ordinary Stop must never wait out the StopFailure cooldown, took ${elapsed}s"
+  [ "$elapsed" -lt 60 ] || fail "an ordinary Stop must never wait out the StopFailure cooldown, took ${elapsed}s"  # fixed-wait: negative-assertion - the 60s product cooldown must NOT be waited out by a Stop
   [ "$(epoch_outcome "$dir")" = rewake ] || fail "the ordinary Stop must record outcome=rewake, got: $(epoch_outcome "$dir")"
 
   fm_touch_epoch $(( $(date +%s) - 400 )) "$marker"
@@ -176,7 +176,7 @@ test_stopfailure_failure_continuations_are_paced() {
   out=$(FM_CLAUDE_STOPFAILURE_REWAKE_COOLDOWN=6 run_autoarm "$dir" "$fail_payload" 2>/dev/null); status=$?
   elapsed=$(( $(date +%s) - t0 ))
   expect_code 2 "$status" "a suppressed StopFailure failure retry must still keep the retry alive"
-  [ "$elapsed" -ge 3 ] || fail "a StopFailure failure retry inside a 6s cooldown set 1s ago must wait it out, took ${elapsed}s"
+  [ "$elapsed" -ge 3 ] || fail "a StopFailure failure retry inside a 6s cooldown set 1s ago must wait it out, took ${elapsed}s"  # fixed-wait: product-timeout - a lower bound proving the product waited out its own cooldown
   [ "$(epoch_outcome "$dir")" = failed-suppressed ] || fail "the paced failure retry must record failed-suppressed, got: $(epoch_outcome "$dir")"
   [ "$(stat -c %Y "$marker" 2>/dev/null || stat -f %m "$marker")" -ge $(( t0 + 3 )) ] || fail "the paced failure retry must restart the cooldown at its commit"
 
@@ -194,11 +194,7 @@ test_stopfailure_paced_rewake_honors_afk_and_need_after_wait() {
     rcfile="$dir/hook-rc"
     ( FM_CLAUDE_STOPFAILURE_REWAKE_COOLDOWN=5 run_autoarm "$dir" "$fail_payload" >/dev/null 2>&1; echo "$?" > "$rcfile" ) &
     hook_pid=$!
-    for _ in $(seq 1 100); do
-      [ -e "$dir/state/successor-ran" ] && break
-      sleep 0.05
-    done
-    [ -e "$dir/state/successor-ran" ] || fail "$case_name: the paced StopFailure never reached its handling successor"
+    fm_test_wait_until --while-alive "$hook_pid" -- test -e "$dir/state/successor-ran" || fail "$case_name: the paced StopFailure never reached its handling successor"
     sleep 0.5
     [ ! -e "$rcfile" ] || fail "$case_name: the StopFailure inside the cooldown finished before waiting it out"
     if [ "$case_name" = afk ]; then
@@ -229,16 +225,15 @@ test_open_claim_from_an_earlier_session_is_superseded() {
     fire() { printf "%s\n" "{\"session_id\":\"$2\",\"stop_hook_active\":false}" | "$FM_HOME/bin/fm-claude-stop-autoarm.sh" > "$FM_HOME/state/$1.out" 2>&1; echo $? > "$FM_HOME/state/$1.rc"; }
     fire a sess-before-fork &
     a_pid=$!
-    i=0
     while ! grep -q "outcome=arming" "$FM_HOME/state/.claude-autoarm-epoch" 2>/dev/null || [ ! -e "$FM_HOME/state/arm-ran" ]; do
-      [ "$i" -lt 50 ] || { echo "owner A never published its arming claim" > "$FM_HOME/state/scenario-fail"; exit 1; }
-      sleep 0.1; i=$((i + 1))
+      kill -0 "$a_pid" 2>/dev/null || { echo "owner A never published its arming claim" > "$FM_HOME/state/scenario-fail"; exit 1; }
+      sleep 0.1
     done
     fire b sess-before-fork
     cp "$FM_HOME/state/arm-ran" "$FM_HOME/state/arm-ran.after-b"
     kill -0 "$a_pid" 2>/dev/null || { echo "owner A finished before the session change could be exercised" > "$FM_HOME/state/scenario-fail"; exit 1; }
     fire c sess-after-fork
-    wait "$a_pid"
+    : > "$FM_HOME/state/arm-release"; wait "$a_pid"
   '
   [ ! -e "$dir/state/scenario-fail" ] || fail "$(cat "$dir/state/scenario-fail")"
   b_status=$(cat "$dir/state/b.rc"); b_out=$(cat "$dir/state/b.out")

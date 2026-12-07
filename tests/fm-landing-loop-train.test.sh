@@ -66,13 +66,8 @@ SH
   # Step 1: admit async-a; rerun prints run ID 01LAUNCHED0001 and returns immediately (exit 0).
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
     FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 1 failed"
-  local i=0
-  while [ "$i" -lt 30 ]; do
-    if ls "$home/state/.landing-loop/runs"/async-a-*/result.json >/dev/null 2>&1; then break; fi
-    sleep 0.1
-    i=$((i + 1))
-  done
-  ls "$home/state/.landing-loop/runs"/async-a-*/result.json >/dev/null 2>&1 || fail "launcher result.json missing"
+  fm_test_wait_until --progress-file "$home/state/.landing-loop/runs" \
+    -- compgen -G "$home/state/.landing-loop/runs/async-a-*/result.json" || fail "launcher result.json missing"
   # Step 2: latest branch status is completed (from a later run), but launched run 01LAUNCHED0001 is still running -> slot stays held!
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
     FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 2 failed"
@@ -170,13 +165,8 @@ PY
   # Step 1: admit mon-a -> launches 01MONITOR0001.
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
     FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 1 failed"
-  local i=0
-  while [ "$i" -lt 30 ]; do
-    if ls "$home/state/.landing-loop/runs"/mon-a-*/result.json >/dev/null 2>&1; then break; fi
-    sleep 0.1
-    i=$((i + 1))
-  done
-  ls "$home/state/.landing-loop/runs"/mon-a-*/result.json >/dev/null 2>&1 || fail "launcher result.json missing"
+  fm_test_wait_until --progress-file "$home/state/.landing-loop/runs" \
+    -- compgen -G "$home/state/.landing-loop/runs/mon-a-*/result.json" || fail "launcher result.json missing"
   # Step 2: 01MONITOR0001 is still in live CI merge-monitoring (status: running) -> MUST stay tracked and hold serial slot so mon-b cannot overlap!
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
     FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 2 failed"
@@ -262,13 +252,8 @@ PY
   chmod +x "$shim/fake-duration.py"
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
     FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 1 failed"
-  local i=0
-  while [ "$i" -lt 30 ]; do
-    if ls "$home/state/.landing-loop/runs"/rel-a-*/result.json >/dev/null 2>&1; then break; fi
-    sleep 0.1
-    i=$((i + 1))
-  done
-  ls "$home/state/.landing-loop/runs"/rel-a-*/result.json >/dev/null 2>&1 || fail "launcher result.json missing"
+  fm_test_wait_until --progress-file "$home/state/.landing-loop/runs" \
+    -- compgen -G "$home/state/.landing-loop/runs/rel-a-*/result.json" || fail "launcher result.json missing"
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
     FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 2 failed"
   "$JQ_BIN" -e '.inflight["rel-a"] != null' "$home/state/.landing-loop/state.json" >/dev/null \

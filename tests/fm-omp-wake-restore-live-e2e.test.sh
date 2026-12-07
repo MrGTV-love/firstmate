@@ -201,15 +201,8 @@ send_key() { fm_backend_herdr_send_key "$TARGET" "$1" >/dev/null || fail "$SUBJE
 composer() { fm_backend_herdr_composer_state "$TARGET"; }
 queue_rows() { grep -c . "$PROJECT/state/.wake-queue" 2>/dev/null || true; }
 
-wait_for() {  # <seconds> <command...>
-  local limit=$1 i=0
-  shift
-  while [ "$i" -lt "$limit" ]; do
-    "$@" && return 0
-    sleep 1
-    i=$((i + 1))
-  done
-  return 1
+wait_for() {  # <command...>  (no bound; the runner's no-progress guard owns a hang)
+  until "$@"; do sleep 1; done
 }
 
 live_busy_class() {
@@ -321,33 +314,33 @@ EOF
   # worktree path is long; omp truncates each queued message to the viewport.
   lab terminal session control "$PANE" --cols 320 --rows 40 > "$LAB/terminal-control.log" 2>&1 &
   TERMINAL_CONTROL_PID=$!
-  wait_for 120 is_idle || { screen >&2; fail "$SUBJECT never published settled task evidence for $label"; }
+  wait_for is_idle || { screen >&2; fail "$SUBJECT never published settled task evidence for $label"; }
   sleep 2
   # Native idle can precede the initial launch-brief turn. Do not type the arm
   # request until omp's own context confirms that turn has settled.
-  wait_for 120 probe_says_state "$PROJECT/state/.lab-queue-probe" ' idle=1' \
+  wait_for probe_says_state "$PROJECT/state/.lab-queue-probe" ' idle=1' \
     || { screen >&2; fail "$SUBJECT: the launch-brief turn did not settle for $label"; }
   send_text 'Call the fm_watch_arm_omp tool exactly once now, then reply with only the word ARMED.'
   sleep 1
   send_key Enter
-  wait_for 120 test -f "$PROJECT/state/.watch.lock/pid" || { screen >&2; fail "$SUBJECT never armed the watcher for $label"; }
-  wait_for 120 is_idle || fail "$SUBJECT did not return to idle after arming for $label"
+  wait_for test -f "$PROJECT/state/.watch.lock/pid" || { screen >&2; fail "$SUBJECT never armed the watcher for $label"; }
+  wait_for is_idle || fail "$SUBJECT did not return to idle after arming for $label"
 }
 
 # busy_turn: start a long tool call so the lane is mid-turn.
 busy_turn() {
-  wait_for 120 is_idle || fail "the lane was not idle before a busy turn"
+  wait_for is_idle || fail "the lane was not idle before a busy turn"
   # shellcheck disable=SC2016 # The backticks are literal prompt text for the model.
   send_text 'Run the bash command `sleep 90` and when it finishes reply DONE.'
   sleep 1
   send_key Enter
-  wait_for 60 is_busy || { screen >&2; fail "the lane never showed a running turn"; }
+  wait_for is_busy || { screen >&2; fail "the lane never showed a running turn"; }
   sleep 5
   is_busy || fail "$SUBJECT: the lane stopped running before the busy turn was ready"
 }
 
 queue_wake() {
-  wait_for 120 is_idle || fail "the lane was not idle before capturing a production wake"
+  wait_for is_idle || fail "the lane was not idle before capturing a production wake"
   rm -f "$PROJECT/state/.watch-cycle-exits.log" "$PROJECT/state"/wakelab*.status "$PROJECT/state"/wakelab*.meta \
     "$PROJECT/state"/.wake-followup-{captured,queued,recovered,queue-request,error}
   : > "$PROJECT/state/.wake-followup-capture-request"
@@ -355,7 +348,7 @@ queue_wake() {
   WAKE_TASK="wakelab$WAKE_PROBE"
   : > "$PROJECT/state/$WAKE_TASK.meta"
   printf 'done: wake lab signal %s\n' "$WAKE_TASK" > "$PROJECT/state/$WAKE_TASK.status"
-  wait_for 60 wake_is_captured \
+  wait_for wake_is_captured \
     || { screen >&2; fail "$SUBJECT: $WAKE_TASK was not captured from an idle production send: $(cat "$PROJECT/state/.wake-followup-error" 2>/dev/null)"; }
   WAKE_SEQ=$(awk -F '\t' -v key="$WAKE_TASK.status" '$3 == "signal" && $4 == key { print $2; exit }' "$PROJECT/state/.wake-queue")
   [ -n "$WAKE_SEQ" ] || fail "$SUBJECT: the captured wake had no durable signal row for $WAKE_TASK"
@@ -445,7 +438,7 @@ wake_is_restored() {
 }
 
 interrupt_queued_wake() {
-  local draft=${1:-} attempt poll content
+  local draft=${1:-} attempt content
   for attempt in 1 2 3; do
     queue_wake
     busy_turn
@@ -454,19 +447,19 @@ interrupt_queued_wake() {
       sleep 1
     fi
     : > "$PROJECT/state/.wake-followup-queue-request"
-    wait_for 20 wake_is_queued \
+    wait_for wake_is_queued \
       || { screen >&2; fail "$SUBJECT: the fixture probe did not put tracked wake $WAKE_SEQ into the vendor follow-up queue (probe: $(cat "$PROJECT/state/.lab-queue-probe" 2>/dev/null || echo none))"; }
     RESTORE_BASE=$(editor_log_lines)
     RESTORE_DRAFT=$draft
     send_key Escape
-    for ((poll = 0; poll < 50; poll++)); do
-      wake_is_restored && return 0
-      sleep 0.1
-    done
+    # Escape either restores the wake (the pass) or lets it drain unobserved
+    # (a miss that earns a fresh attempt); no wall window decides which.
+    until wake_is_restored || queue_drained; do sleep 0.1; done
+    wake_is_restored && return 0
     [ "$attempt" -lt 3 ] || break
-    wait_for 90 queue_drained \
+    wait_for queue_drained \
       || { screen >&2; fail "$SUBJECT: unobserved $WAKE_TASK did not drain before a fresh restoration attempt"; }
-    wait_for 120 is_idle || fail "$SUBJECT: the lane did not settle before a fresh restoration attempt"
+    wait_for is_idle || fail "$SUBJECT: the lane did not settle before a fresh restoration attempt"
     content=$(fm_backend_herdr_composer_content "$TARGET" '') \
       || fail "$SUBJECT: could not read the composer before a fresh restoration attempt"
     [ "$content" = "$draft" ] \
@@ -474,7 +467,7 @@ interrupt_queued_wake() {
     if [ -n "$draft" ]; then
       send_key C-u
     fi
-    wait_for 20 composer_is empty || fail "$SUBJECT: the composer was not empty before a fresh restoration attempt"
+    wait_for composer_is empty || fail "$SUBJECT: the composer was not empty before a fresh restoration attempt"
   done
   screen >&2
   fail "$SUBJECT: no fresh wake was observed restored into a pending composer after Escape in 3 attempts"
@@ -556,7 +549,7 @@ with open(port_path, "w") as port_file:
 server.serve_forever()
 PY
 python3 -I "$IDLE/model.py" "$IDLE/model.log" "$IDLE/model.port" &
-wait_for 20 test -s "$IDLE/model.port" || fail "the scripted local model did not start"
+wait_for test -s "$IDLE/model.port" || fail "the scripted local model did not start"
 cat > "$IDLE/agent/config.yml" <<YML
 setupVersion: 2
 modelRoles:
@@ -590,20 +583,20 @@ idle_screen() { lab pane read "$IDLE_PANE" --source visible 2>/dev/null || true;
 model_saw() { grep -F -- "$1" "$IDLE/model.log" >/dev/null 2>&1; }
 note_posted() { idle_screen | grep -F 'IDLE-LAB-NOTE' >/dev/null; }
 idle_ready() { probe_says_state "$IDLE/home/state/.lab-queue-probe" ' idle=1'; }
-wait_for 60 test -s "$IDLE/home/state/.omp-watch-extension-loaded" \
+wait_for test -s "$IDLE/home/state/.omp-watch-extension-loaded" \
   || { idle_screen >&2; fail "$SUBJECT: the idle-wake session never loaded the watch extension"; }
 # The loaded marker is written before session_start and does not prove that omp
 # accepts input yet; wait for the real context's fresh idle answer instead.
-wait_for 120 idle_ready || { idle_screen >&2; fail "$SUBJECT: the idle-wake editor never became ready"; }
+wait_for idle_ready || { idle_screen >&2; fail "$SUBJECT: the idle-wake editor never became ready"; }
 lab pane send-text "$IDLE_PANE" 'IDLE-LAB-ADVISE reply ack' >/dev/null
 sleep 1
 lab pane send-keys "$IDLE_PANE" Enter >/dev/null
-wait_for 60 note_posted || { idle_screen >&2; fail "$SUBJECT: the advisor note never posted after the turn"; }
+wait_for note_posted || { idle_screen >&2; fail "$SUBJECT: the advisor note never posted after the turn"; }
 sleep 5
 lab pane send-text "$IDLE_PANE" 'operator draft kept' >/dev/null
 sleep 2
 : > "$IDLE/home/state/idle-trigger-advisor-tail"
-wait_for 20 model_saw 'FIRSTMATE WATCHER WAKE: signal: idle-trigger-advisor-tail' \
+wait_for model_saw 'FIRSTMATE WATCHER WAKE: signal: idle-trigger-advisor-tail' \
   || { idle_screen >&2; fail "$SUBJECT: a wake reaching an idle lane behind an advisor note did not start a turn"; }
 IDLE_SEQ=$(awk -F '\t' '$3 == "signal" && $4 == "idle-trigger-advisor-tail" { print $2 }' "$IDLE/home/state/.wake-queue")
 [ -n "$IDLE_SEQ" ] || fail "$SUBJECT: the idle arm did not append its durable wake row"
@@ -633,7 +626,7 @@ draft_cleared() {
   [ -z "$content" ]
 }
 lab pane send-keys "$IDLE_PANE" ctrl+u >/dev/null
-wait_for 10 draft_cleared \
+wait_for draft_cleared \
   || { idle_screen >&2; fail "$SUBJECT: could not clear the idle-wake draft before the stranded-wake step"; }
 lab pane send-text "$IDLE_PANE" "${OLD_WAKE}"$'\n\n'"operator draft beside the wake" >/dev/null
 # The scripted model never drains, so the advisor-tail row is still owed: the
@@ -642,7 +635,7 @@ lab pane send-text "$IDLE_PANE" "${OLD_WAKE}"$'\n\n'"operator draft beside the w
 owed_row_delivered_again() {
   [ "$(tail -n 1 "$IDLE/model.log" | grep -o 'FIRSTMATE WATCHER WAKE: signal: idle-trigger-advisor-tail' | wc -l)" -ge 2 ]
 }
-wait_for 40 owed_row_delivered_again \
+wait_for owed_row_delivered_again \
   || { idle_screen >&2; fail "$SUBJECT: the still-owed queue row was not delivered after wake text was left unsent in an idle composer"; }
 sleep 3
 model_saw "$OLD_WAKE_MESSAGE" && fail "$SUBJECT: stranded wake text with no queued row was submitted as found"
@@ -660,39 +653,39 @@ lab pane close "$IDLE_PANE" >/dev/null 2>&1 || true
 start_omp wake-ext
 
 interrupt_queued_wake
-wait_for 90 queue_drained \
+wait_for queue_drained \
   || { screen >&2; fail "$SUBJECT: a wake restored to the composer by Esc was never submitted again (queue rows: $(queue_rows))"; }
-wait_for 20 recovery_matches '' \
+wait_for recovery_matches '' \
   || fail "$SUBJECT: the tracked wake was not re-submitted through production's idle recovery path"
-wait_for 60 composer_is empty \
+wait_for composer_is empty \
   || fail "$SUBJECT: the composer still holds text after the wake was submitted again: $(composer)"
 pass "live omp wake restore: $SUBJECT re-submitted a wake that Esc restored to the composer, and the lane handled it"
 
 # An operator draft typed while the wake was queued survives the recovery.
-wait_for 120 is_idle || fail "the lane did not settle after handling the wake"
+wait_for is_idle || fail "the lane did not settle after handling the wake"
 interrupt_queued_wake 'operator draft kept'
 draft_alone() { [ "$(fm_backend_herdr_composer_content "$TARGET" '')" = 'operator draft kept' ]; }
-wait_for 60 draft_alone \
+wait_for draft_alone \
   || { screen >&2; fail "$SUBJECT: the wake restored next to an operator draft was never taken out of the composer, which holds: '$(fm_backend_herdr_composer_content "$TARGET" '')'"; }
-wait_for 90 queue_drained \
+wait_for queue_drained \
   || { screen >&2; fail "$SUBJECT: the wake restored next to an operator draft was never submitted again"; }
-wait_for 20 recovery_matches 'operator draft kept' \
+wait_for recovery_matches 'operator draft kept' \
   || fail "$SUBJECT: production recovery did not preserve the draft while re-submitting the exact tracked wake"
 draft=$(fm_backend_herdr_composer_content "$TARGET" '')
 [ "$draft" = 'operator draft kept' ] \
   || fail "$SUBJECT: the operator draft was changed by the recovery, composer now holds: '$draft'"
 pass "live omp wake restore: $SUBJECT left the operator's draft exactly as typed while it re-submitted the wake"
 send_key C-u
-wait_for 20 composer_is empty || fail "$SUBJECT: could not clear the draft"
+wait_for composer_is empty || fail "$SUBJECT: could not clear the draft"
 
 # The descendant omp child must not take over the markers.
-wait_for 120 is_idle || fail "the lane did not settle before the child probe"
+wait_for is_idle || fail "the lane did not settle before the child probe"
 rm -f "$LAB/child-omp.ok" "$LAB/child-omp.out"
 send_text "Run this exact bash command and then reply CHILD_DONE: env FM_HOME='$PROJECT' FM_ROOT_OVERRIDE='$PROJECT' FM_STATE_OVERRIDE='$PROJECT/state' FM_CONFIG_OVERRIDE='$PROJECT/config' FM_DATA_OVERRIDE='$PROJECT/data' omp --print 'reply with the word hi' --no-session --thinking low --model $MODEL > '$LAB/child-omp.out' 2>&1 && read -r lock_pid < '$PROJECT/state/.lock' && [ \"\$(sed -n 2p '$PROJECT/state/.omp-turnend-extension-loaded')\" = \"\$lock_pid\" ] && [ \"\$(sed -n 2p '$PROJECT/state/.omp-watch-extension-loaded')\" = \"\$lock_pid\" ] && printf 'child-omp-pre-parent-repair-owner-ok\n' > '$LAB/child-omp.ok'"
 sleep 1
 send_key Enter
-wait_for 60 is_busy || fail "the lane never showed a running turn for the child probe"
-wait_for 180 is_idle || fail "the lane did not settle after the child probe"
+wait_for is_busy || fail "the lane never showed a running turn for the child probe"
+wait_for is_idle || fail "the lane did not settle after the child probe"
 [ "$(cat "$LAB/child-omp.ok" 2>/dev/null)" = child-omp-pre-parent-repair-owner-ok ] \
   || { cat "$LAB/child-omp.out" >&2 2>/dev/null; fail "$SUBJECT: the descendant omp did not prove both loaded marker PIDs matched the session lock PID before parent repair"; }
 lock_pid=$(sed -n 1p "$PROJECT/state/.lock")
@@ -705,14 +698,14 @@ pass "live omp markers: $SUBJECT kept both loaded markers on the session pid $lo
 # ---------------------------------------------------------------------------
 # A working lane's composer is readable, so injected text is detected and lands.
 # ---------------------------------------------------------------------------
-wait_for 120 is_idle || fail "the lane did not settle before the busy composer checks"
+wait_for is_idle || fail "the lane did not settle before the busy composer checks"
 busy_turn
 busy_composer_is empty || fail "$SUBJECT: a working lane's empty box composer read '$(composer)', not empty"
 send_text 'unsent line typed while busy'
 sleep 1
 busy_composer_is pending || { screen >&2; fail "$SUBJECT: a line typed into a working lane's composer read '$(composer)', not pending"; }
 send_key C-u
-wait_for 20 busy_composer_is empty || fail "$SUBJECT: could not clear the busy draft"
+wait_for busy_composer_is empty || fail "$SUBJECT: could not clear the busy draft"
 pass "live omp busy composer: $SUBJECT reads empty and pending while a turn runs"
 
 doorbell=": Firstmate operational input waiting: read '$LAB/none.msg' and handle its contents as Firstmate operational input."
@@ -722,6 +715,6 @@ case "$verdict" in
   empty|unknown) ;;
   *) fail "$SUBJECT: the adapter's submit into a working lane reported '$verdict'" ;;
 esac
-wait_for 20 busy_composer_is empty \
+wait_for busy_composer_is empty \
   || { screen >&2; fail "$SUBJECT: an injected doorbell stayed in a working lane's composer (read '$(composer)')"; }
 pass "live omp busy composer: $SUBJECT took an injected doorbell mid-turn and left the composer empty"
