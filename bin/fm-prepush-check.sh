@@ -174,6 +174,10 @@ case "$MERGE_RC" in
 esac
 [ "$FIT_FAILED" -eq 0 ] || exit 1
 
+if [ -x "$TOPLEVEL/bin/fm-fast-guards.sh" ]; then
+  bash "$TOPLEVEL/bin/fm-fast-guards.sh" --base "$RESOLVED_BASE" --root "$TOPLEVEL"
+fi
+
 if [ ! -f .pre-commit-config.yaml ]; then
   echo "fm-prepush-check: no .pre-commit-config.yaml in $TOPLEVEL; nothing to run"
   exit 0
