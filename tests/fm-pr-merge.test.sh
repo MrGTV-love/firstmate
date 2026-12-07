@@ -3379,17 +3379,28 @@ test_auto_review_scopes_closure_rereviews_and_keeps_reading_failed_heads() {
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   auto_push "$case_dir"
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  printf 'round3\n' >> "$case_dir/wt/changed.txt"
-  git -C "$case_dir/wt" commit -q -am 'round 3'
+  printf 'round3-redesigned\n' > "$case_dir/wt/changed.txt"
+  git -C "$case_dir/wt" commit -q -am 'round 3 redesign'
   auto_publish_head "$case_dir" h3
+  h3=$(auto_sha "$case_dir" h3)
+  auto_step "$case_dir"
+  expect_code 2 "$(auto_calls "$case_dir")" "loop-cap: third head after 2 FAILs without redesign.json must not dispatch"
+  case $(auto_state "$case_dir") in "held: premise redesign required (2 consecutive failed heads: "*) ;;
+    *) fail "loop-cap: expected premise redesign hold, got: $(auto_state "$case_dir")" ;; esac
+  cat >"$case_dir/home/data/task-x1/redesign.json" <<JSON
+{"schema":"fm-premise-redesign.v1","head":"$h3","abandoned_premise":"patch rollup reconciliation","new_premise":"read authoritative single view","deleted_or_replaced":["changed.txt"],"eliminated_failure_classes":["stale-patch-drift"]}
+JSON
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   expect_code 3 "$(auto_calls "$case_dir")" "loop-notice: three failed heads should each be read once"
   expect_code 0 "$(auto_count 'review-loop-notice' "$case_dir/state/.wake-queue")" "loop-notice: fewer failed heads than the count send no notice"
   auto_mode "$case_dir" "$AUTO_SONNET" pass
-  printf 'round4\n' >> "$case_dir/wt/changed.txt"
-  git -C "$case_dir/wt" commit -q -am 'round 4'
+  printf 'round4-redesigned\n' > "$case_dir/wt/changed.txt"
+  git -C "$case_dir/wt" commit -q -am 'round 4 redesign'
   auto_publish_head "$case_dir" h4
   h4=$(auto_sha "$case_dir" h4)
+  cat >"$case_dir/home/data/task-x1/redesign.json" <<JSON
+{"schema":"fm-premise-redesign.v1","head":"$h4","abandoned_premise":"authoritative single view with stale cache","new_premise":"direct non-cached state read","deleted_or_replaced":["changed.txt"],"eliminated_failure_classes":["stale-cache-drift"]}
+JSON
   auto_step "$case_dir"; auto_wait "$case_dir"
   expect_code 4 "$(auto_calls "$case_dir")" "loop-notice: the fourth head after 3 consecutive FAILs must still be read"
   grep -qF '<!-- closure-re-review -->' "$case_dir/state/.pr-auto-review/task-x1.d/${h4:0:12}-$(auto_slug "$AUTO_SONNET")/contract.md" \
