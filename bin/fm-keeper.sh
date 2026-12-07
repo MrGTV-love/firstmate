@@ -95,6 +95,7 @@ log() {
 
 FAILED=
 STOP=0
+CHILD=
 TICK_FD=${FM_KEEPER_TICK_FD:-}
 step() {  # <name> <command...>; stdout and stderr go to the log
   local name=$1 rc=0 started=$SECONDS
@@ -120,7 +121,7 @@ release_tick_fd() {
 }
 
 refresh() {
-  local rc=0 started=$SECONDS child
+  local rc=0 started=$SECONDS
   [ "$STOP" -eq 0 ] || return 0
   if [ "${FM_KEEPER_DETACH_REFRESH:-}" = 1 ]; then
     # shellcheck disable=SC2016 # The inner sh expands its own positional parameter.
@@ -142,14 +143,15 @@ refresh() {
   # shellcheck disable=SC2016 # The inner sh expands its own positional parameter.
   python3 "$LOCK_TOOL" exec "$STATE/.keeper-refresh.flock" --close-fd "$TICK_FD" -- \
     sh -c 'exec "$1" --heartbeat > /dev/null' _ "$SCRIPT_DIR/fm-open-loops.sh" < /dev/null 2>> "$LOG" &
-  child=$!
+  CHILD=$!
   release_tick_fd
-  [ "$STOP" -eq 0 ] || kill -TERM "$child" 2>/dev/null
-  wait "$child" || rc=$?
+  [ "$STOP" -eq 0 ] || kill -TERM "$CHILD" 2>/dev/null
+  wait "$CHILD" || rc=$?
   if [ "$rc" -gt 128 ] && [ "$STOP" -eq 1 ]; then
-    kill -TERM "$child" 2>/dev/null
-    wait "$child" || rc=$?
+    kill -TERM "$CHILD" 2>/dev/null
+    wait "$CHILD" || rc=$?
   fi
+  CHILD=
   case "$rc" in
     0) log "open-loops: ok ($((SECONDS - started))s)" ;;
     75) log "open-loops: skipped (a refresh is still running)" ;;
@@ -172,8 +174,6 @@ keeper_tick() {
   if interval=$(positive_int "${FM_KEEPER_INTERVAL_SECS:-}"); then
     printf 'interval=%s\n' "$interval" > "$STATE/.keeper-beat.tmp.$$" \
       && mv -f "$STATE/.keeper-beat.tmp.$$" "$STATE/.keeper-beat"
-  else
-    : > "$STATE/.keeper-beat"
   fi
   rm -f "$STATE/.keeper-beat.tmp.$$" 2>/dev/null
   step watchdog "$SCRIPT_DIR/fm-watchdog-check.sh"
@@ -188,7 +188,10 @@ keeper_tick() {
   echo "keeper: tick ok"
 }
 
-on_signal() { STOP=1; }
+on_signal() {
+  STOP=1
+  [ -z "$CHILD" ] || kill -TERM "$CHILD" 2>/dev/null
+}
 
 trap on_signal TERM INT
 keeper_tick

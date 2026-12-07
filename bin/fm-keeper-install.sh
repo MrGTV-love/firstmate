@@ -235,11 +235,23 @@ converged() {
   done
 }
 
-launchd_bootout() {  # <label>; waits until launchd no longer has it
-  local tries=0
-  loaded "$1" || return 0
+launchd_state() {  # <label>; 0 loaded, 1 confirmed absent, 2 the query failed
+  local rc=0
+  "$LAUNCHCTL" print "$DOMAIN/$1" >/dev/null 2>&1 || rc=$?
+  case "$rc" in 0) return 0 ;; 113) return 1 ;; *) return 2 ;; esac
+}
+
+launchd_bootout() {  # <label>; waits until launchd confirms it no longer has it
+  local tries=0 rc=0
+  launchd_state "$1" || rc=$?
+  [ "$rc" -ne 1 ] || return 0
+  [ "$rc" -ne 2 ] || return 1
   "$LAUNCHCTL" bootout "$DOMAIN/$1" >/dev/null 2>&1
-  while loaded "$1"; do
+  while :; do
+    rc=0
+    launchd_state "$1" || rc=$?
+    [ "$rc" -ne 1 ] || return 0
+    [ "$rc" -ne 2 ] || return 1
     [ "$tries" -lt 20 ] || return 1
     sleep 0.25
     tries=$((tries + 1))
@@ -281,11 +293,13 @@ unit_home() { unit_env "$1" FM_HOME; }
 adopt_installed_state() {
   local baked=
   if [ "$BACKEND" = launchd ]; then
-    [ ! -f "$PLIST" ] || baked=$(plist_env "$PLIST" FM_STATE_OVERRIDE)
+    [ -f "$PLIST" ] || return 0
+    baked=$(plist_env "$PLIST" FM_STATE_OVERRIDE)
   else
-    [ ! -f "$SERVICE" ] || baked=$(unit_env "$SERVICE" FM_STATE_OVERRIDE)
+    [ -f "$SERVICE" ] || return 0
+    baked=$(unit_env "$SERVICE" FM_STATE_OVERRIDE)
   fi
-  [ -z "$baked" ] || STATE=$baked
+  STATE=${baked:-$FM_HOME/state}
 }
 
 legacy_labels() {  # <kind>; labels of this home's legacy agents, whatever spelling named the home
@@ -469,7 +483,8 @@ cmd_uninstall() {
   require_seams
   adopt_installed_state
   if [ "$BACKEND" = launchd ]; then
-    launchd_bootout "$LABEL" || die "launchctl still has $LABEL loaded"
+    launchd_bootout "$LABEL" || die "launchctl could not confirm $LABEL is gone"
+    drain_tick
     rm -f "$PLIST" || die "cannot remove $PLIST"
   else
     "$SYSTEMCTL" --user disable --now "$UNIT.timer" >/dev/null 2>&1 || true
@@ -482,10 +497,10 @@ cmd_uninstall() {
         2) die "systemd could not confirm $unit is inactive" ;;
       esac
     done
+    drain_tick
     rm -f "$SERVICE" "$TIMER" "$STATE/.keeper-converged" || die "cannot remove the unit files of $UNIT"
     "$SYSTEMCTL" --user daemon-reload >/dev/null 2>&1 || true
   fi
-  drain_tick
   printf 'removed %s\n' "$(job_name)"
 }
 

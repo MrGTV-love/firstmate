@@ -4115,7 +4115,7 @@ teardown_child_route_returns() {
 # holder refuses with no endpoint closed and nothing signalled. The check right
 # before each return still runs.
 teardown_forced_holders_preflight() {  # <home>
-  local home=$1 sub_state child_meta child_id child_wt child_proj child_kind child_home child_backend child_t
+  local home=$1 sub_state child_meta child_id child_wt child_proj child_kind child_home child_backend child_t retire_home
   sub_state="$home/state"
   if [ -d "$sub_state" ]; then
     for child_meta in "$sub_state"/*.meta; do
@@ -6757,9 +6757,20 @@ keeper_retire_home() {  # <home> <label>; drains the home's keeper before anythi
     || { echo "error: could not retire the keeper job of $label $abs" >&2; return 1; }
 }
 
+keeper_disarm_home() {  # <canonical-home>; the home is gone or returned, so its job is not to come back
+  local i
+  for ((i=0; i<${#KEEPER_ARMED_HOMES[@]}; i++)); do
+    [ "${KEEPER_ARMED_HOMES[$i]}" = "$1" ] || continue
+    rm -rf -- "${KEEPER_ARMED_SNAPS[$i]}"
+    KEEPER_ARMED_HOMES[i]=
+    KEEPER_ARMED_SNAPS[i]=
+  done
+}
+
 keeper_restore_armed() {  # <exit-status>; a failed teardown puts back the job it retired
   local status=$1 i
   for ((i=0; i<${#KEEPER_ARMED_HOMES[@]}; i++)); do
+    [ -n "${KEEPER_ARMED_HOMES[$i]}" ] || continue
     if [ "$status" -ne 0 ] && [ -e "${KEEPER_ARMED_HOMES[$i]}" ]; then
       if ! keeper_installer "${KEEPER_ARMED_HOMES[$i]}" restore "${KEEPER_ARMED_SNAPS[$i]}" >/dev/null 2>&1; then
         echo "warning: could not restore the keeper job of ${KEEPER_ARMED_HOMES[$i]}; its saved files are kept in ${KEEPER_ARMED_SNAPS[$i]}" >&2
@@ -6773,11 +6784,12 @@ keeper_restore_armed() {  # <exit-status>; a failed teardown puts back the job i
 }
 
 remove_firstmate_home() {
-  local home=$1 label=$2 expected_id=$3 registry=$4 abs_home_path process_event_backup
+  local home=$1 label=$2 expected_id=$3 registry=$4 abs_home_path process_event_backup armed_key
   [ -n "$home" ] || return 0
   [ -e "$home" ] || return 0
   abs_home_path=$(validate_firstmate_home_for_removal "$home" "$label" "$expected_id" "$registry") || return 1
   [ -n "$abs_home_path" ] || return 0
+  armed_key=$(cd "$abs_home_path" 2>/dev/null && pwd -P)
   process_event_backup=$(snapshot_firstmate_home_process_events "$abs_home_path" "$label") || return 1
   if ! cleanup_firstmate_home_process_events "$abs_home_path" "$label"; then
     restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
@@ -6798,10 +6810,12 @@ remove_firstmate_home() {
       return 1
     }
     [ -z "$process_event_backup" ] || rm -rf -- "$process_event_backup"
+    keeper_disarm_home "$armed_key"
     return 0
   fi
   if safe_rm_rf "$abs_home_path" "$label"; then
     [ -z "$process_event_backup" ] || rm -rf -- "$process_event_backup"
+    keeper_disarm_home "$armed_key"
     return 0
   fi
   restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
@@ -7522,7 +7536,9 @@ cleanup_firstmate_home_children() {
     child_route=$TEARDOWN_CHILD_ROUTE
     child_owner_rc=$TEARDOWN_CHILD_OWNER_RC
     if [ "$child_kind" = secondmate ]; then
-      keeper_retire_home "$(meta_value "$child_meta" home)" "child firstmate home" || return 1
+      retire_home=$(meta_value "$child_meta" home)
+      [ -n "$retire_home" ] || retire_home=$child_wt
+      keeper_retire_home "$retire_home" "child firstmate home" || return 1
     fi
     if [ -n "$child_t" ]; then
       if [ "$child_backend" = herdr ]; then
