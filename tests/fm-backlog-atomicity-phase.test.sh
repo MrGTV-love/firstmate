@@ -245,6 +245,7 @@ test_a_wedged_endpoint_probe_does_not_hold_the_refusal() {
   [ "$rc" -ne 0 ] || fail "spawn replaced a record while its endpoint probe hung"$'\n'"$out"
   assert_contains "$out" "already has a task record" "the wedged-probe refusal did not name the existing record"
   assert_contains "$out" "phase-read-timeout" "the refusal did not report the timed-out phase read"
+  # fixed-wait: product-timeout - the refusal must come from the bounded phase read, not the 60s hung probe
   [ "$elapsed" -lt 40 ] || fail "the refusal waited ${elapsed}s on a hung endpoint probe"
   assert_grep "spawn_gen=earlier-gen" "$home/state/$id.meta" "the refused spawn replaced the existing incarnation"
   pass "a wedged endpoint probe does not hold the refusal"

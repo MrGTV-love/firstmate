@@ -169,6 +169,7 @@ test_a_wedged_backlog_read_parks_tasks_without_waiting_per_task() {
   done
   [ "$(wc -l < "$TMP_ROOT/wedged-shows.log" | tr -d ' ')" = 1 ] \
     || fail "the wedged backlog read was not attempted exactly once across three tasks: $(cat "$TMP_ROOT/wedged-shows.log")"
+  # fixed-wait: product-timeout - the scan must cut the wedged backlog read once, not once per task
   [ "$elapsed" -lt 25 ] || fail "three tasks waited ${elapsed}s on a wedged backlog read"
   pass "a wedged backlog read parks tasks without waiting once per task"
 }

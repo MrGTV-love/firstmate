@@ -361,6 +361,7 @@ test_silent_backlog_read_stays_inside_the_watcher_grace() {
     elapsed=$((SECONDS - start))
     [ "$(wc -l < "$dir/shows.log" | tr -d ' ')" = "$shows" ] \
       || fail "a silent $name read: expected $shows backlog reads, got: $(cat "$dir/shows.log")"
+    # fixed-wait: product-timeout - asserts the 6s scan budget cuts the silent backlog read
     [ "$elapsed" -ge 5 ] && [ "$elapsed" -lt 20 ] \
       || fail "a silent $name read held the scan for ${elapsed}s against a 6s budget"
     [ ! -s "$dir/control.log" ] || fail "a lane with an unanswered backlog was relaunched: $(cat "$dir/control.log")"
