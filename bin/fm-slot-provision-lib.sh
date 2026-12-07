@@ -27,10 +27,10 @@ FM_SLOT_SOURCE_EVIDENCE_SHA256=
 FM_SLOT_PREPARED_HEAD=
 # There is no undo. A refusal, or any failed check after a move has begun, leaves HEAD, every ref and every file exactly as
 # they are and says so (Main 1886 CUT).
-# The one ref change this spawn's own preparation makes before the move: "<anchor ref>=<commit it anchors>" (absent before,
+# The one ref change this spawn's own preparation makes before the move: "<custody ref>=<commit it holds>" (absent before,
 # exactly that commit after). The move admits that one creation and no other change to this copy's own refs.
 FM_SLOT_EXPECT_REFS=
-# 1 once fm_slot_prepare_base has written anything to the copy (a detach or an anchor ref). From then on the copy is no
+# 1 once fm_slot_prepare_base has written anything to the copy (a detach or a custody ref). From then on the copy is no
 # longer "untouched by this spawn", so a failed move is never a skip (rule Q).
 FM_SLOT_PREPARED=0
 
@@ -67,7 +67,7 @@ fm_slot_check_copy() { # <project> <copy>
 }
 
 fm_slot_prepare_base() { # <project> <copy> <task-id>
-  local project=$1 copy=$2 id=$3 branch head
+  local project=$1 copy=$2 id=$3 branch head held
   FM_SLOT_EXPECT_REFS=
   fm_slot_check_copy "$project" "$copy" || return 1
   branch=$(git -C "$copy" branch --show-current) || return 1
@@ -79,9 +79,12 @@ fm_slot_prepare_base() { # <project> <copy> <task-id>
       echo "error: cannot preserve assigned slot before refreshing its base: $FM_TASK_COPY_REASON" >&2
       return 1
     }
-    [ -z "${FM_TASK_COPY_ANCHOR:-}" ] || FM_SLOT_EXPECT_REFS="$FM_TASK_COPY_ANCHOR=$head"
+    if [ -n "${FM_TASK_COPY_CUSTODY:-}" ]; then
+      held=$(git -C "$project" rev-parse --verify "$FM_TASK_COPY_CUSTODY") || return 1
+      FM_SLOT_EXPECT_REFS="$FM_TASK_COPY_CUSTODY=$held"
+    fi
   fi
-  # From here something may have been written (an anchor ref), so the copy is no longer untouched by this spawn.
+  # From here something may have been written (a custody ref), so the copy is no longer untouched by this spawn.
   FM_SLOT_PREPARED=1
   # Detaching moves no file: the same commit stays checked out. Hooks stay off for every checkout here.
   git -C "$copy" -c core.hooksPath=/dev/null checkout --quiet --detach || return 1
@@ -2488,7 +2491,7 @@ fm_slot_rerecord_reconcile_pending() { # <write|check> <project> <copy> <branch>
 #                       acquires a copy), so the snapshot and the move see one copy.
 #   fm_slot_apply_move  moves a copy the proof passed, with hooks off, re-reads it, and compares.
 #                       It compares this copy's own refs exactly: HEAD, the branch it had at the first
-#                       snapshot, the branch the move advances, and the anchor this spawn's own
+#                       snapshot, the branch the move advances, and the custody ref this spawn's own
 #                       preparation created. Other refs in the namespace the pool shares are recorded
 #                       as context in a refusal or skip, never a refusal. A refusal writes no
 #                       file, runs no checkout and undoes nothing. A git refusal after the preparation
@@ -2509,11 +2512,11 @@ FM_SLOT_PREPARE_DETACHED=0
 
 fm_slot_skip() { # <slot> <reason-code> <detail>
   FM_SLOT_SKIP_REASON=$2
-  # A check that fails AFTER this spawn prepared the copy (a detach, an anchor ref) is a failure, never a skip: something was
+  # A check that fails AFTER this spawn prepared the copy (a detach, a custody ref) is a failure, never a skip: something was
   # written to it. It names what was written and leaves the copy exactly as it is (Main 1925 F1, Main 1939 N-2).
   if [ "${FM_SLOT_PREPARED:-0}" = 1 ]; then
     local written=
-    [ -z "${FM_SLOT_EXPECT_REFS:-}" ] || written="the anchor ${FM_SLOT_EXPECT_REFS%%=*} was created; "
+    [ -z "${FM_SLOT_EXPECT_REFS:-}" ] || written="the custody ref ${FM_SLOT_EXPECT_REFS%%=*} was created; "
     [ "${FM_SLOT_PREPARE_DETACHED:-0}" != 1 ] || written="${written}the copy was detached from its branch; "
     echo "error: pooled copy '$1' failed a check ($2: $3) after this spawn had prepared it (${written}it is $(fm_slot_where "$1")); nothing is switched back, the copy is left exactly as it is, and no worker is admitted" >&2
     return 1
@@ -2754,7 +2757,7 @@ def load(path):
 # ---- compare two snapshots. same: nothing of this copy differs. moved <target> <attached-ref>: HEAD is the target, the
 # attached branch (if any) is the target, the other own refs of this copy are as they were, the status is clean, and every
 # ignored entry is exactly as it was. The own refs of this copy are the branch it had at the first snapshot, the branch the
-# move advances, and the anchors its preparation creates. Every other ref lives in the namespace the pool shares, where
+# move advances, and the custody refs its preparation creates. Every other ref lives in the namespace the pool shares, where
 # other spawns and workers write: a change there is printed as context, never a refusal.
 def compare(before, after, mode, target, attached, detached="", expect=""):
     a, b, diffs = load(before), load(after), []
@@ -2772,7 +2775,7 @@ def compare(before, after, mode, target, attached, detached="", expect=""):
             # Already there before the proof: it must be exactly as it was.
             continue
         if b["refs"].get(ref) != sha:
-            diffs.append("the expected anchor %s was not created at %s (it is %s)" % (ref, sha, b["refs"].get(ref, "missing")))
+            diffs.append("the expected custody ref %s was not created at %s (it is %s)" % (ref, sha, b["refs"].get(ref, "missing")))
             watched.discard(ref)
         else:
             want[ref] = sha
@@ -3360,7 +3363,7 @@ fm_slot_apply_move() {
     if [ "$prepared" = 1 ]; then
       FM_SLOT_SKIP_REASON=refused_after_preparation
       note=
-      [ -z "$expect" ] || note="the anchor ${expect%%=*} was created; "
+      [ -z "$expect" ] || note="the custody ref ${expect%%=*} was created; "
       [ "$detached_flag" != 1 ] || note="${note}this spawn's preparation detached the copy from its branch; "
       echo "error: git refused the move of pooled copy '$slot' to $target after this spawn had prepared it (${note}it is $(fm_slot_where "$slot")${out:+; $out}); nothing is switched back, the copy is left exactly as it is, and no worker is admitted" >&2
       return 1

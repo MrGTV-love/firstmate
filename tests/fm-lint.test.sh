@@ -929,7 +929,7 @@ test_shared_cache_reuses_only_identical_successful_inputs() {
   fm_lint_small_repo "$one"
   fm_lint_small_repo "$two"
   fakebin=$(fm_fakebin "$tmp")
-  real=$(command -v shellcheck)
+  real=$(fm_lint_real_tool shellcheck)
   log="$tmp/checks"
   cat > "$fakebin/shellcheck" <<SH
 #!/usr/bin/env bash
@@ -939,7 +939,7 @@ if [ "\${1:-}" != --version ]; then
 fi
 exec "$real" "\$@"
 SH
-  chmod +x "$fakebin/shellcheck"
+  chmod +x "$fakebin/shellcheck" && fm_lint_register_fake shellcheck "$fakebin/shellcheck"
   PATH="$fakebin:$PATH" CI='' GITHUB_ACTIONS='' FM_LINT_CACHE_DIR="$tmp/cache" \
     "$one/bin/fm-lint.sh" bin/consumer.sh bin/library.sh > "$tmp/one.out" 2>&1 &
   first=$!
@@ -956,7 +956,7 @@ SH
   [ "$(wc -l < "$log" | tr -d ' ')" = 4 ] \
     || fail "source content mutation reused an obsolete successful result"
   before=$(wc -l < "$log" | tr -d ' ')
-  printf '\n' >> "$fakebin/shellcheck"
+  printf '\n' >> "$fakebin/shellcheck" && fm_lint_register_fake shellcheck "$fakebin/shellcheck"
   out=$(PATH="$fakebin:$PATH" CI='' GITHUB_ACTIONS='' FM_LINT_CACHE_DIR="$tmp/cache" \
     "$two/bin/fm-lint.sh" bin/consumer.sh bin/library.sh 2>&1) || fail "changed binary check failed: $out"
   after=$(wc -l < "$log" | tr -d ' ')
@@ -1049,7 +1049,7 @@ test_canonical_partitions_balance_measured_cost() {
   tmp=$(fm_test_tmproot fm-lint-measured-balance)
   mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/repo/bin/backends/noop.sh"
-  cp "$LINT" "$tmp/repo/bin/fm-lint.sh"
+  cp "$LINT" "$tmp/repo/bin/fm-lint.sh" && fm_lint_copy_resolver "$tmp/repo/bin"
   cp "$ROOT/bin/fm-lint-cache.pl" "$tmp/repo/bin/"
   # Equal-sized roots deliberately make direct bytes a misleading cost proxy.
   # Seed independent duration evidence; assert only the executable selection.
@@ -1067,8 +1067,8 @@ runner = root / "bin/fm-lint.sh"
 text = runner.read_text()
 start = text.index("  cat <<'EOF'\n", text.index("fm_lint_partition_weight_hints() {")) + len("  cat <<'EOF'\n")
 end = text.index("\nEOF", start)
-# Include the runner and backend roots in the fixture's cost model.
-runner.write_text(text[:start] + "\n".join(hints + ["bin/fm-lint.sh\t1", "bin/backends/noop.sh\t1"]) + text[end:])
+# Include the runner, its resolver, and backend roots in the fixture's cost model.
+runner.write_text(text[:start] + "\n".join(hints + ["bin/fm-lint.sh\t1", "bin/fm-tools-lib.sh\t1", "bin/fm-tool.sh\t1", "bin/backends/noop.sh\t1"]) + text[end:])
 PY
   : > "$tmp/union"
   for part in 1of3 2of3 3of3; do
