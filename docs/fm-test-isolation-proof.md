@@ -177,36 +177,6 @@ Two runs selected all 33 scripts, passed the five-minute result check in 153.5s 
 With Bash 5.3.9 on `PATH`, three runs of `bin/fm-test-run.sh --changed --max-wall-ms 300000` selected the same 33 scripts, completed with 0 failures, and reported 163.8s, 172.0s, and 166.9s.
 All five runs used plain `--changed` with no `--jobs` flag, exercised the production automatic scheduler, and completed under five minutes.
 
-#### Runner contract split reassessment
-
-The runner contract split added six group files to this family: `fm-test-run-bounds`, `fm-test-run-changed`, `fm-test-run-parallel-lanes`, `fm-test-run-scheduler`, `fm-test-run-serial-shards`, and `fm-test-run-splits`.
-Their cases already belonged to the family inside `tests/fm-test-run.test.sh`, but ran there one after another; the split lets up to four of them run at once, beside the residual `tests/fm-test-run.test.sh` and the other members.
-That widens what the family admission permits, so the harm model was reassessed rather than inherited.
-
-The harm is a collision through shared mutable state: a write outside a script's own temporary root, a fixed port, socket, or tmux server, a kill that can reach a sibling's processes, or host-wide environment.
-A read of the six files and `tests/fm-test-run-helpers.sh` on 2026-12-07 found none.
-
-- Temporary roots: every case makes its own `mktemp -d` or `fm_test_tmproot` directory, and the fixture builders `init_changed_fixture_repo` and `shard_fixture_init` copy the runner, manifests, and helpers into it before any write.
-- Cleanup: `fm_test_tmproot` roots carry an owner marker and are removed by the `tests/lib.sh` exit trap; bare `mktemp -d` roots are removed on the passing path and only leak, still uniquely named, when a case fails.
-- The real checkout is only read: cases copy from it, scan its `tests/`, and call the real runner with `--list`, `--list-lanes`, `--list-scheduled`, `--check-coverage`, or a refusal that exits before running anything, and every `--json` target is under the case's own root.
-- One case, `test_concurrent_runs_are_ordered_longest_first`, runs two real `watcher-wake-lock` scripts through the runner, which gives each worker a private `TMPDIR` and drops `FM_HOME`; that family carries its own four-worker proof above.
-- No group uses `pkill`, `killall`, tmux, ports, sockets, or FIFOs; the only kills target the case's own stub through its own PID file.
-- The shared helper points `FM_CPU_POOL_DIR` at a per-script directory and unsets `FM_CPU_PASS_HELD`, and `tests/lib.sh` gives each shell its own slot gate, claim root, and guard log.
-- The one host-wide surface is the fixture-owner registry and orphan reaper that every `tests/lib.sh` suite already shares; it acts only on an owner proved dead.
-- Timing: the progress-guard cases allow a 4-5 s silent window against output every 0.25-1 s, so CPU contention would have to stall a print loop for seconds to fail them.
-
-Two runs of the six groups at the family's admitted local bound then passed back to back on macOS with 18 CPUs, while other sessions held the host at a one-minute load average of 27 to 78.
-The command was `bin/fm-test-run.sh --jobs 4 --json <path> tests/fm-test-run-bounds.test.sh tests/fm-test-run-changed.test.sh tests/fm-test-run-parallel-lanes.test.sh tests/fm-test-run-scheduler.test.sh tests/fm-test-run-serial-shards.test.sh tests/fm-test-run-splits.test.sh`.
-Each run started four groups in the same second and started the other two as workers freed.
-
-| Run | Started | Summary |
-|---|---|---|
-| 1 | 2026-12-07T00:27:40Z | `FM_TEST_SUMMARY total=6 failed=0 skipped_gate=0 duration_ms=2161229` |
-| 2 | 2026-12-07T01:03:43Z | `FM_TEST_SUMMARY total=6 failed=0 skipped_gate=0 duration_ms=1195087` |
-
-The durations measure that loaded host, where scripts also waited for passes from the host-wide CPU pool, and are not timing hints.
-No shared resource was found, so the six groups stay in `pure-contract-unit`.
-
 ### pr-forge: admitted
 
 - Date: 2026-09-03

@@ -140,7 +140,8 @@ The portable parallel lanes are packed deterministically from the current `porta
 The runner labels the group containing the Pi typecheck as shard 1, whose CI job installs the test's Pi and TypeScript prerequisites.
 The runner contract suite is split into groups that share `tests/fm-test-run-helpers.sh`.
 `tests/fm-test-run.test.sh` remains proven isolated but runs in the portable serial lane, where `PORTABLE_SERIAL_ONLY_TEST` in `bin/fm-test-run.sh` placed the unsplit suite when its measured duration exceeded the parallel budget; no parallel lane refreshes it, so it keeps only its serial hint.
-The other groups run with the `pure-contract-unit` family in the [portable family-parallel lane](#portable-family-parallel-lane).
+The other six groups are in no family manifest, so they are `unclassified`: no `--jobs` admission accepts them, and they run one at a time in the [portable serial lane](#portable-serial-remainder), as the unsplit suite did.
+Their serial hints are the `--jobs 3` family-parallel samples from [run 47704576235](https://github.com/MrGTV-love/firstmate/actions/runs/47704576235), where they first ran, until the serial lane measures them.
 Read the derived packing estimates with that runner's `--check-coverage`; its header and `--help` own the output fields and the selection-specific `--list-scheduled` weight rules.
 The largest individual hint sets a lower bound on the estimated duration of any split, regardless of how evenly the remaining work is assigned.
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.

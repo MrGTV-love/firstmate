@@ -418,6 +418,12 @@ portable-serial	tests/fm-test-fixture-cleanup.test.sh	4736
 portable-serial	tests/fm-test-fixtures.test.sh	18329
 portable-serial	tests/fm-test-isolation-proof.test.sh	4963
 portable-serial	tests/fm-test-reap-orphans.test.sh	25419
+portable-serial	tests/fm-test-run-bounds.test.sh	40113
+portable-serial	tests/fm-test-run-changed.test.sh	463553
+portable-serial	tests/fm-test-run-parallel-lanes.test.sh	211851
+portable-serial	tests/fm-test-run-scheduler.test.sh	223885
+portable-serial	tests/fm-test-run-serial-shards.test.sh	359507
+portable-serial	tests/fm-test-run-splits.test.sh	28964
 portable-serial	tests/fm-test-run.test.sh	32334
 portable-serial	tests/fm-test-size-guard.test.sh	3000
 portable-serial	tests/fm-test-sweep.test.sh	25936
@@ -651,14 +657,8 @@ portable-family-parallel	tests/fm-test-fixture-cleanup.test.sh	7361
 portable-family-parallel	tests/fm-test-fixtures.test.sh	32029
 portable-family-parallel	tests/fm-test-isolation-proof.test.sh	21667
 portable-family-parallel	tests/fm-test-manifests.test.sh	131175
-portable-family-parallel	tests/fm-test-run-bounds.test.sh	40113
-portable-family-parallel	tests/fm-test-run-changed.test.sh	463553
 portable-family-parallel	tests/fm-test-run-moved-treehouse.test.sh	16465
-portable-family-parallel	tests/fm-test-run-parallel-lanes.test.sh	211851
-portable-family-parallel	tests/fm-test-run-scheduler.test.sh	223885
 portable-family-parallel	tests/fm-test-run-selection.test.sh	6433
-portable-family-parallel	tests/fm-test-run-serial-shards.test.sh	359507
-portable-family-parallel	tests/fm-test-run-splits.test.sh	28964
 portable-family-parallel	tests/fm-test-size-guard.test.sh	1319
 portable-family-parallel	tests/fm-test-wait-until.test.sh	31977
 portable-family-parallel	tests/fm-timeout-lib.test.sh	40517
