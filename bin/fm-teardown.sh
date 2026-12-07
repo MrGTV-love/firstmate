@@ -6736,6 +6736,10 @@ remove_firstmate_home() {
   [ -e "$home" ] || return 0
   abs_home_path=$(validate_firstmate_home_for_removal "$home" "$label" "$expected_id" "$registry") || return 1
   [ -n "$abs_home_path" ] || return 0
+  if [ -x "$SCRIPT_DIR/fm-keeper-install.sh" ]; then
+    FM_HOME=$abs_home_path "$SCRIPT_DIR/fm-keeper-install.sh" uninstall >/dev/null \
+      || { echo "error: could not retire the keeper job of $label $abs_home_path" >&2; return 1; }
+  fi
   process_event_backup=$(snapshot_firstmate_home_process_events "$abs_home_path" "$label") || return 1
   if ! cleanup_firstmate_home_process_events "$abs_home_path" "$label"; then
     restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?

@@ -196,6 +196,22 @@ test_job_identity_and_environment() {
   esac
 }
 
+test_job_keeps_tmux_server_and_freshness_but_no_tokens() {
+  local dir home out
+  dir="$TMP_ROOT/inputs"
+  home="$dir/home"
+  mkdir -p "$home/state"
+  out=$(TMUX=/tmp/fleet,1,0 FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE=10 GH_TOKEN=secret GITHUB_TOKEN=secret installer "$dir" "$home" install --print --backend launchd)
+  printf '%s\n' "$out" > "$dir/inputs.plist"
+  python3 - "$dir/inputs.plist" <<'PY' || fail "the job lost TMUX or the freshness limit, or baked a token"
+import plistlib, sys
+env = plistlib.load(open(sys.argv[1], "rb"))["EnvironmentVariables"]
+assert env["TMUX"] == "/tmp/fleet,1,0" and env["FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE"] == "10", env
+assert "GH_TOKEN" not in env and "GITHUB_TOKEN" not in env, env
+PY
+  pass "the job keeps TMUX and the freshness limit and never bakes a token"
+}
+
 test_launchd_install_status_uninstall() {
   local dir home plist label out
   dir="$TMP_ROOT/launchd"
@@ -604,6 +620,7 @@ test_missing_home_is_idle() {
 fm_test_run_cases \
   test_installer_renders_both_backends \
   test_job_identity_and_environment \
+  test_job_keeps_tmux_server_and_freshness_but_no_tokens \
   test_launchd_install_status_uninstall \
   test_launchd_reinstall_waits_out_bootout_and_refuses_a_stuck_job \
   test_systemd_install_status_uninstall \

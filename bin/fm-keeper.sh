@@ -22,7 +22,8 @@
 #      of config/landing-loop is "on".
 # A tick that finds the lock held by a live tick exits 0 and runs nothing, so
 # overlapping ticks never refresh twice; a dead holder's lock is reclaimed.
-# Each step is bounded by FM_KEEPER_STEP_SECS (default 600) and a failing step
+# Each step is bounded by FM_KEEPER_STEP_SECS (default 600; the ledger refresh
+# defaults to 1200, above the collector's 900 s per-source limit) and a failing step
 # never skips the next one.
 #
 # Exit 0: every step succeeded, another tick holds the lock, or the home has no
@@ -36,7 +37,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 
-usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; }
 
 case "${1:-}" in
   '') ;;
@@ -73,6 +74,10 @@ positive_int() {  # <value> -> the value when it is a positive integer, else not
 
 # measured: value=600 date=2026-12-04 host=Mac-Studio margin=6x (ticks over a 50-task lab home at load average 48-58: the slowest step was a 91 s watchdog recovery attempt, its 90 s verify window included; each ledger refresh took 33-38 s)
 STEP_SECS=$(positive_int "${FM_KEEPER_STEP_SECS:-}") || STEP_SECS=600
+# The refresh degrades a source that makes no progress for 900 s and still
+# publishes the rest, so its outer runaway ceiling sits above that limit.
+LEDGER_SECS=$STEP_SECS
+[ -n "${FM_KEEPER_STEP_SECS:-}" ] && positive_int "$FM_KEEPER_STEP_SECS" >/dev/null || LEDGER_SECS=1200
 
 log() {
   local size
@@ -87,9 +92,10 @@ log() {
 
 FAILED=
 step() {  # <name> <command...>; stdout and stderr go to the log
-  local name=$1 rc=0 started=$SECONDS
+  local name=$1 rc=0 started=$SECONDS bound=$STEP_SECS
   shift
-  fm_run_timed "$STEP_SECS" "$@" >> "$LOG" 2>&1 || rc=$?
+  [ "$name" != open-loops ] || bound=$LEDGER_SECS
+  fm_run_timed "$bound" "$@" >> "$LOG" 2>&1 || rc=$?
   if [ "$rc" -eq 0 ]; then
     log "$name: ok ($((SECONDS - started))s)"
   else

@@ -5586,7 +5586,7 @@ FM_WEDGE_ALARM_EXEC=              # notifier seam: route every channel (osascrip
 FM_WEDGE_ALARM_TIMEOUT_SECS=10    # maximum seconds for each osascript, herdr, override, or command: notifier before its watchdog terminates it and continues to the next channel; invalid or zero values use 10
 # keeper and out-of-session watchdog (bin/fm-keeper.sh, bin/fm-watchdog-check.sh); docs/watchdog.md owns the contract
 FM_KEEPER_INTERVAL_SECS=120        # keeper tick interval baked into the job at install time (bin/fm-keeper-install.sh); minimum 30
-FM_KEEPER_STEP_SECS=600            # bound for each keeper tick step
+FM_KEEPER_STEP_SECS=600            # bound for each keeper tick step; unset, the ledger refresh gets 1200 so a source stalled 900s degrades and the rest publishes
 FM_KEEPER=1                        # 0 makes bin/fm-bootstrap.sh skip the keeper install (the test suite's switch); config/keeper is a home's opt-out
 FM_WATCHDOG_STALE_SECS=900         # ordinary beacon-age threshold; bound-rewake cap: docs/watchdog.md
 FM_WATCHDOG_VERIFY_SECS=90         # seconds the watchdog re-reads the verdict after a recovery

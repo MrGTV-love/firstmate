@@ -28,7 +28,7 @@
 # FM_HOME is normalized (a trailing slash or "/." names the same home), so one
 # home has one job, and legacy agents are matched by their configured home.
 # The job bakes FM_HOME, FM_KEEPER_INTERVAL_SECS, the caller's PATH, the
-# caller's TMUX_TMPDIR, NM_HOME (a relative one resolves against each task
+# caller's TMUX and TMUX_TMPDIR, FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE, NM_HOME (a relative one resolves against each task
 # worktree, as the collector does), FM_KEEPER_STEP_SECS, and FM_SUPERVISION_MODEL
 # when set, and each of FM_STATE_OVERRIDE,
 # FM_CONFIG_OVERRIDE, FM_DATA_OVERRIDE, and FM_PROJECTS_OVERRIDE that names a
@@ -36,6 +36,11 @@
 # FM_HOME): the scheduler starts jobs with a minimal environment, and the tmux
 # probe finds a server outside the default socket directory only through
 # TMUX_TMPDIR.
+# GH_TOKEN and GITHUB_TOKEN are never written into a job file: a scheduled tick
+# reads GitHub through gh's own credential store or keyring.
+# An install from a disposable no-mistakes validation checkout is refused (the
+# job would point at code about to be deleted) unless FM_HOME is a marked lab
+# home; --print is always allowed.
 # Neither backend reaps what a tick leaves running (launchd AbandonProcessGroup,
 # systemd KillMode=process), so a session config/watchdog-resume relaunches
 # outlives the tick; fm_run_timed still bounds each step.
@@ -64,8 +69,7 @@ FM_HOME=$(normal_path "$FM_HOME")
 STATE="$FM_HOME/state"
 CONFIG="$FM_HOME/config"
 JOB_ENV=()
-[ -z "${TMUX_TMPDIR:-}" ] || JOB_ENV+=("TMUX_TMPDIR=$TMUX_TMPDIR")
-for name in FM_KEEPER_STEP_SECS FM_SUPERVISION_MODEL; do
+for name in TMUX TMUX_TMPDIR FM_KEEPER_STEP_SECS FM_SUPERVISION_MODEL FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE; do
   [ -z "${!name:-}" ] || JOB_ENV+=("$name=${!name}")
 done
 if [ -n "${NM_HOME:-}" ]; then
@@ -99,7 +103,7 @@ if [ "${FM_TEST_SEAM:-}" = 1 ]; then
   SYSTEMCTL=${FM_KEEPER_SYSTEMCTL:-}
 fi
 
-usage() { sed -n '2,55p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
 SUM=$(printf '%s' "$FM_HOME" | cksum | cut -d' ' -f1)
@@ -203,7 +207,9 @@ loaded() {
   if [ "$BACKEND" = launchd ]; then
     "$LAUNCHCTL" print "$DOMAIN/${1:-$LABEL}" >/dev/null 2>&1
   else
-    "$SYSTEMCTL" --user is-active --quiet "$UNIT.timer" >/dev/null 2>&1
+    "$SYSTEMCTL" --user is-active --quiet "$UNIT.timer" >/dev/null 2>&1 \
+      && "$SYSTEMCTL" --user is-enabled --quiet "$UNIT.timer" >/dev/null 2>&1 \
+      && [ "$("$SYSTEMCTL" --user show -p NeedDaemonReload --value "$UNIT.service" "$UNIT.timer" 2>/dev/null | grep -c '^yes$')" = 0 ]
   fi
 }
 
@@ -314,20 +320,33 @@ retire_legacy_agents() {
   done
 }
 
+refuse_disposable_checkout() {
+  [ "${FM_GATE_REFUSE_BYPASS:-}" != 1 ] || return 0
+  case "$SCRIPT_DIR/:$(cd "$SCRIPT_DIR" && pwd -P)/" in
+    */.no-mistakes/worktrees/*) ;;
+    *) return 0 ;;
+  esac
+  # shellcheck source=bin/fm-gate-refuse-lib.sh
+  . "$SCRIPT_DIR/fm-gate-refuse-lib.sh"
+  FM_HOME=$FM_HOME fm_gate_lab_permitted && return 0
+  die "refusing to install from a disposable validation checkout: $SCRIPT_DIR"
+}
+
 cmd_install() {
   local interval tmp
   interval=$(valid_interval "${INTERVAL:-${FM_KEEPER_INTERVAL_SECS:-$DEFAULT_INTERVAL}}") || exit 1
   if [ "$PRINT_ONLY" -eq 1 ]; then
     if [ "$BACKEND" = launchd ]; then
-      render_launchd "$interval"
+      render_launchd "$interval" || return 1
     else
       printf '# %s\n' "$SERVICE"
-      render_service "$interval"
+      render_service "$interval" || return 1
       printf '# %s\n' "$TIMER"
-      render_timer "$interval"
+      render_timer "$interval" || return 1
     fi
     return 0
   fi
+  refuse_disposable_checkout
   require_seams
   [ -x "$KEEPER" ] || die "missing $KEEPER"
   [ -d "$STATE" ] || die "no state directory at $STATE"
