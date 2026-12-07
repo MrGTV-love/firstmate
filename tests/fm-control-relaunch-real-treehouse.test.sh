@@ -16,7 +16,7 @@ fm_test_require_real_treehouse get-lease
 # second get makes no progress and the no-progress limit (reached by tests/skip-clock.sh) ends the spawn.
 test_a_herdr_pass_over_abort_is_never_reported_clean() {
   local dir out rc real a_copy state holder log
-  real=$(command -v treehouse 2>/dev/null || true)
+  real=$(fm_test_treehouse_bin 2>/dev/null || true)
   dir=$(new_case herdr-passover hp1)
   make_herdr_stub "$dir"
   fm_fake_exit0 "$dir/fakebin" treehouse
@@ -32,7 +32,7 @@ test_a_herdr_pass_over_abort_is_never_reported_clean() {
   # The stub's `pane process-info` then names a foreground process for the pane, so a Herdr foreground read, were there
   # one, would see a pane resting in copy A with no get and could call the abort clean.
   : > "$dir/fake/herdr-live-%9"
-  out=$(FM_TEST_TICK_SECONDS=60 BASH_ENV="$ROOT/tests/skip-clock.sh" \
+  out=$(FM_HERDR_BIN='' FM_TREEHOUSE_BIN='' FM_TEST_TICK_SECONDS=60 BASH_ENV="$ROOT/tests/skip-clock.sh" \
     run_spawn "$dir" hp1 "$dir/proj" claude --backend herdr --mode no-mistakes --yolo off); rc=$?
   [ "$rc" -ne 0 ] || fail "herdr pass-over: the spawn launched although its only copy was passed over"$'\n'"$out"
   assert_contains "$out" "skipped: copy $a_copy already carries another holder's lease" "herdr pass-over: copy A was not passed over"

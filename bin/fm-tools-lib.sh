@@ -113,6 +113,12 @@ fm_tool_retired() {
   awk -F '\t' '$1 == "retired" { print $2 }' "$(fm_tools_file)"
 }
 
+fm_tool_kind() {
+  local row
+  row=$(fm_tool_row "$1") || return 1
+  printf '%s\n' "$row" | awk -F '\t' '{ print $2 }'
+}
+
 fm_tool_version() {
   local row
   row=$(fm_tool_row "$1") || return 1
@@ -158,15 +164,23 @@ fm_tool_asset() {
   [ "$(printf '%s\n' "$row" | wc -l | tr -d ' ')" -eq 1 ] \
     || { fm_tool_err "the $platform asset for $id has more than one row in $(fm_tools_file)"; return 1; }
   # Both digests must be real sha256 values; a placeholder must never compare
-  # equal to a hash that failed.
+  # equal to a hash that failed. Raw binaries carry no archive wrapper, so their
+  # member must be "-" and both digests must agree on warm hits as well as cold.
   printf '%s\n' "$row" | awk -F '\t' '$5 ~ /^[0-9a-f]+$/ && length($5) == 64 && $6 ~ /^[0-9a-f]+$/ && length($6) == 64 { ok = 1 } END { exit !ok }' \
     || { fm_tool_err "the $platform asset for $id $version in $(fm_tools_file) needs two 64-hex sha256 digests"; return 1; }
+  printf '%s\n' "$row" | awk -F '\t' '$2 != "raw" || $3 == "-" { ok = 1 } END { exit !ok }' \
+    || { fm_tool_err "the $platform raw asset for $id $version in $(fm_tools_file) must use member '-'"; return 1; }
+  printf '%s\n' "$row" | awk -F '\t' '$2 != "raw" || $5 == $6 { ok = 1 } END { exit !ok }' \
+    || { fm_tool_err "the $platform raw asset for $id $version in $(fm_tools_file) must have matching archive and binary sha256 digests"; return 1; }
   printf '%s\n' "$row"
 }
 
 # fm_tool_cache_path <id>: where this host's verified binary lives; never installs.
 fm_tool_cache_path() {
-  local id=$1 version platform asset sha dir
+  local id=$1 kind version platform asset sha dir
+  kind=$(fm_tool_kind "$id") || return 1
+  [ "$kind" = exact ] \
+    || { fm_tool_err "tool '$id' has kind '$kind' (only 'exact' pins have a verified cache path)"; return 1; }
   version=$(fm_tool_version "$id") || return 1
   platform=$(fm_tool_platform) || return 1
   asset=$(fm_tool_asset "$id" "$platform") || return 1
@@ -194,7 +208,16 @@ fm_tool_probe() {
   fi
   reported=$(printf '%s\n' "$out" | awk -v p="$prefix" '
     p == "-" { line = $0; found = 1; exit }
-    index($0, p) == 1 { line = substr($0, length(p) + 1); found = 1; exit }
+    index($0, p) == 1 {
+      rest = substr($0, length(p) + 1)
+      if (length(p) == 1 || substr(p, length(p), 1) == ":") {
+        line = rest; found = 1; exit
+      }
+      ch = substr(rest, 1, 1)
+      if (ch == " " || ch == "\t") {
+        line = rest; found = 1; exit
+      }
+    }
     END { if (found) { sub(/^[ \t]+/, "", line); sub(/[ \t\r]+$/, "", line); print line } }')
   if [ "$reported" != "$version" ]; then
     printf 'reports version %s, pinned %s\n' "${reported:-<none>}" "$version"
@@ -363,11 +386,23 @@ EOF
     sleep $((1 << (attempt - 1)))
     attempt=$((attempt + 1))
   done
+  [ -f "$stage/$name" ] && [ ! -L "$stage/$name" ] || {
+    fm_tool_err "downloaded $name is not a regular file; nothing installed"
+    return 1
+  }
   actual=$(fm_tool_sha256 "$stage/$name") || return 1
   [ "$actual" = "$sha" ] || {
     fm_tool_err "checksum mismatch for $name (expected $sha, got $actual); nothing installed"
     return 1
   }
+  if [ "$format" = raw ]; then
+    [ "$actual" = "$binsha" ] || {
+      fm_tool_err "executable digest mismatch for $name (expected $binsha, got $actual); nothing installed"
+      return 1
+    }
+    printf '%s\n' "$stage/$name"
+    return 0
+  fi
   mkdir "$stage/x" || return 1
   case "$format" in
     tar.xz) tar -xJf "$stage/$name" -C "$stage/x" "$member" ;;

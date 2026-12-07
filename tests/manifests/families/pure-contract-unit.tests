@@ -38,6 +38,7 @@ fm-friction-ledger.test.sh
 fm-grok-harness.test.sh
 fm-harness-adapter-references.test.sh
 fm-harness-precedence.test.sh
+fm-herdr-ci-lane.test.sh
 fm-herdr-lab.test.sh
 fm-kimi-harness.test.sh
 fm-lint-policy.test.sh

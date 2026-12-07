@@ -62,8 +62,8 @@ An auto-detected Herdr spawn stays silent, matching the verified tmux default pa
 Spawn stops before creating a Herdr container or acquiring a task worktree when `herdr`, `jq`, or the protocol floor is unavailable.
 No separate first-run provisioning is required.
 
-The required CI lane uses the pinned installers in `bin/fm-install-herdr.sh` and `bin/fm-install-treehouse.sh`.
-Those script headers own release assets, checksums, download bounds, and post-install gates.
+The required CI lane resolves pinned `herdr` and `treehouse` binaries through `bin/fm-tool.sh path` from `bin/fm-tools.tsv` and threads their verified absolute paths via `FM_HERDR_BIN` and `FM_TREEHOUSE_BIN`.
+`bin/fm-tools.tsv` and `bin/fm-tools-lib.sh` own the exact versions, release assets, SHA-256 digests, download bounds, and version probes.
 Real harness credential tests remain opt-in rather than part of default CI.
 
 ## Client selection

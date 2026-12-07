@@ -82,7 +82,7 @@ fm_lint_register_fake() {
 # downloads; a tool absent from the real cache is installed by lint on demand.
 fm_lint_seed_real_tools() {
   local cache=$1 faked=$2 other
-  for other in $(fm_tool_ids); do
+  for other in $(fm_tool_ids exact); do
     [ "$other" != "$faked" ] || continue
     (
       fm_test_before_case

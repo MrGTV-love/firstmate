@@ -1589,14 +1589,14 @@ test_recovered_shared_slot_has_no_nonforcing_lease_remedy() {
   cp "$dir/pool/42/.fm-slot-owner" "$dir/claim-before"
   out=$(FM_SHARED_PR_STATE=MERGED run_case_teardown "$dir" "$id") || rc=$?
   expect_code 1 "$rc" "a recovered-state shared slot must retain custody"$'\n'"$out"
-  assert_contains "$out" '2.3.1-fm has no supported non-forcing route' 'the recovered refusal suggested a nonexistent remedy'
+  assert_contains "$out" 'The installed Treehouse has no supported non-forcing route' 'the recovered refusal suggested a nonexistent remedy'
   assert_contains "$out" "state file $dir/pool/treehouse-state.json" 'the recovery report lost its state source'
   assert_contains "$out" 'treehouse --version' 'the recovery report must include the installed version'
   case "$out" in *'--lease-holder'*) fail 'the recovered refusal still prescribed an unusable lease command' ;; esac
   cmp -s "$dir/meta-before" "$dir/home/state/$id.meta" || fail 'recovered refusal retired its record'
   cmp -s "$dir/claim-before" "$dir/pool/42/.fm-slot-owner" || fail 'recovered refusal released its claim'
   [ ! -e "$dir/treehouse.log" ] || fail 'recovered refusal returned the slot'
-  pass 'a recovered-state shared slot retains custody and reports the lack of a non-forcing remedy on Treehouse 2.3.1-fm'
+  pass 'a recovered-state shared slot retains custody and reports the lack of a non-forcing remedy'
 }
 
 test_unleased_shared_slot_gates_only_the_claimant() {
@@ -1693,7 +1693,7 @@ test_superseded_shared_slot_retires_its_claimant() {
         ;;
       superseded-no-path)
         expect_code 1 "$rc" "a superseded shared slot must refuse without lease --path"$'\n'"$out"
-        assert_contains "$out" 'needs treehouse v3.1.7-fm or later (treehouse lease --path)' 'the refusal did not name the treehouse build it needs'
+        assert_contains "$out" "needs treehouse v$("$ROOT/bin/fm-tool.sh" version treehouse-lease) or later (treehouse lease --path)" 'the refusal did not name the treehouse build it needs'
         cmp -s "$dir/meta-before" "$dir/home/state/$id.meta" || fail 'the refusal retired its record'
         ;;
       *)
