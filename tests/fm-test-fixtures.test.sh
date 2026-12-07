@@ -268,7 +268,7 @@ SH
   out=$("$dir/stubbed/bin/fm-entry.sh") || fail "the copied entry did not run with the fixture stub"
   assert_equals "a stub none py" "$out" "the copied entry runs against the fixture stub"
 
-  for name in one two pre lit sub nest q; do
+  for name in one two pre lit sub nest q lc; do
     printf ':\n' > "$src/fm-$name.sh"
   done
   printf 'print("root")\n' > "$src/fm-rootpy.py"
@@ -280,11 +280,12 @@ source /fixture/bin/fm-lit.sh && "\$DIR/fm-exec.sh" acquire
 python3 "\$ROOT/bin/fm-rootpy.py"
 out=\$(bash -c '. "\$1/fm-q.sh" && q' _ "\$d")
 true # . "\$DIR/fm-ghost.sh" or \$DIR/fm-ghost.py
-printf '. "\$DIR/fm-data.sh"\\n'
+printf '. "\$DIR/fm-data.sh"\\n'; grep -c '. "\$DIR/fm-grep.sh"' "\$f"
+out=\$(bash -lc '. "\$1/fm-lc.sh"' _ "\$d")
 SH
   fm_test_copy_bin_closure --from "$src" "$dir/lines/bin" fm-lines.sh || fail "the closure copy followed something not sourced"
   out=$(cd "$dir/lines/bin" && LC_ALL=C && printf '%s ' *)
-  assert_equals "fm-lines.sh fm-lit.sh fm-nest.sh fm-one.sh fm-pre.sh fm-q.sh fm-rootpy.py fm-sub.sh fm-two.sh " "$out" \
+  assert_equals "fm-lc.sh fm-lines.sh fm-lit.sh fm-nest.sh fm-one.sh fm-pre.sh fm-q.sh fm-rootpy.py fm-sub.sh fm-two.sh " "$out" \
     "every source argument and repository-rooted Python helper is followed, and neither a later command nor a trailing comment is"
 
   rm "$src/fm-q.sh"
