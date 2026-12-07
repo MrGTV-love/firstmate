@@ -223,8 +223,15 @@ test_release() {
   FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null || fail 'release --dropped failed'
   [ -z "$(custody_refs "$PROJ")" ] || fail "release --dropped kept: $(custody_refs "$PROJ")"
   git -C "$PROJ" symbolic-ref refs/fm/custody/release/evil refs/heads/main
-  FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null || fail 'release --dropped with a symbolic ref failed'
+  rc=0
+  FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 0 ] || fail 'release --dropped accepted a symbolic custody ref'
   git -C "$PROJ" rev-parse --verify --quiet refs/heads/main >/dev/null || fail 'release followed a symbolic custody ref and deleted main'
+  git -C "$PROJ" update-ref -d --no-deref refs/fm/custody/release/evil
+  git -C "$PROJ" symbolic-ref "refs/fm/custody/release/$(git -C "$PROJ" rev-parse main)" refs/heads/main
+  rc=0
+  bash "$CUSTODY" hold "$PROJ" release main >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 0 ] || fail 'hold accepted a symbolic custody ref as its record'
   pass 'release deletes only landed custody refs, and every ref after a retained captain drop'
 }
 

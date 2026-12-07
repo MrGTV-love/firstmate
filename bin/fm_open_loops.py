@@ -1189,10 +1189,6 @@ class Collector:
             raise ValueError("custody proof is unknown: " + proof["why"])
         return proof
 
-    def custody_state(self, checkout, task):
-        lines = self.git(checkout, "for-each-ref", "--format=%(refname) %(objectname)", f"refs/fm/custody/{task}/").splitlines()
-        return fingerprint("\n".join(sorted(lines)))
-
     @staticmethod
     def custody_fingerprint(proof):
         return fingerprint("\n".join(sorted(f"{c['ref']} {c['sha']}" for c in proof["custody"])))
@@ -1259,7 +1255,7 @@ class Collector:
                  oldest, evidence=evidence,
                  source=self.source("commit provenance " + task["id"], lambda: dict(
                      self.task_source(task["id"]), kind="commits", worktree=str(Path(checkout).resolve()),
-                     head=head, base=base, base_commit=proof["base_commit"], commits=fingerprint(listed),
+                     head=head, mode=task.get("mode"), base=base, base_commit=proof["base_commit"], commits=fingerprint(listed),
                      custody=self.custody_fingerprint(proof))))
 
     def forge(self, path):
@@ -2191,8 +2187,8 @@ class WaitVerifier:
             if kind == "commits":
                 if source.get("head") is not None:
                     current["head"] = c.git(source["worktree"], "rev-parse", "HEAD")
-                current["custody"] = c.custody_state(source["worktree"], task)
-                current["base_commit"] = c.git(source["worktree"], "rev-parse", "--verify", source["base"] + "^{commit}")
+                proof = c.custody_proof(source["worktree"], {"id": task, "mode": source.get("mode")})
+                current.update(base=proof["base"], base_commit=proof["base_commit"], custody=c.custody_fingerprint(proof))
             return current
         if kind == "task":
             meta = c.state / (task + ".meta")

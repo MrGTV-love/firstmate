@@ -85,7 +85,7 @@ fm_custody_list() {  # <checkout> <prefix>...
   done
   local out
   out=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)%09%(symref)' "$@" 2>/dev/null) || return 1
-  printf '%s\n' "$out" | awk -F'\t' '$1 != "" && $3 == "" { print $1 "\t" $2 }'
+  printf '%s\n' "$out" | awk -F'\t' '$1 == "" { next } $3 != "" { bad = 1; next } { print $1 "\t" $2 } END { exit bad }'
 }
 
 # A non-symbolic custody ref of <task> that contains <sha>, empty when none.
@@ -130,18 +130,43 @@ fm_custody_migrate() {  # <checkout>
 # already there. FM_CUSTODY_REF names the ref.
 FM_CUSTODY_REF=
 fm_custody_write() {  # <checkout> <task> <sha>
-  local current
+  local current symref
   FM_CUSTODY_REF="$FM_CUSTODY_NS/$2/$3"
   # A concurrent hold may create the ref first; the check below reads either.
   git -C "$1" rev-parse --verify --quiet "$FM_CUSTODY_REF" >/dev/null 2>&1 \
     || git -C "$1" update-ref "$FM_CUSTODY_REF" "$3" "" 2>/dev/null || true
+  symref=$(git -C "$1" for-each-ref --format='%(symref)' "$FM_CUSTODY_REF" 2>/dev/null) && [ -z "$symref" ] || return 1
   current=$(git -C "$1" rev-parse --verify --quiet "$FM_CUSTODY_REF" 2>/dev/null) && [ "$current" = "$3" ]
+}
+
+# The remote default branch an origin-backed checkout compares with: origin/HEAD
+# when its target is tracked, else the one of main and master that is tracked,
+# and a failure when neither or both are. Prints nothing without an origin, so
+# the local default rule applies.
+fm_custody_default_name() {  # <checkout>
+  local ref branch found=''
+  git -C "$1" remote get-url origin >/dev/null 2>&1 || return 0
+  ref=$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
+  if [ -n "$ref" ] && git -C "$1" show-ref --verify --quiet "refs/remotes/$ref"; then
+    printf '%s\n' "${ref#origin/}"
+    return 0
+  fi
+  for branch in main master; do
+    if git -C "$1" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+      [ -z "$found" ] || return 1
+      found=$branch
+    fi
+  done
+  [ -n "$found" ] || return 1
+  printf '%s\n' "$found"
 }
 
 # Resolves the base prove compares with into the FM_TASK_COPY_DEFAULT_* globals.
 fm_custody_base() {  # <checkout> [<ref>]
+  local name
   if [ -z "${2:-}" ]; then
-    fm_task_copy_resolve_default "$1" "$1" "" no-fetch
+    name=$(fm_custody_default_name "$1") || return 1
+    fm_task_copy_resolve_default "$1" "$1" "$name" no-fetch
     return
   fi
   FM_TASK_COPY_DEFAULT_REF=

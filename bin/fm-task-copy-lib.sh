@@ -107,21 +107,10 @@ fm_task_copy_paths_overlap() {  # <canonical-a> <canonical-b>
 }
 
 fm_task_copy_default_branch() {
-  local project=$1 ref branch found=''
-  if git -C "$project" remote get-url origin >/dev/null 2>&1; then
-    ref=$(git -C "$project" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
-    if [ -n "$ref" ] && git -C "$project" show-ref --verify --quiet "refs/remotes/$ref"; then
-      printf '%s\n' "${ref#origin/}"
-      return 0
-    fi
-    for branch in main master; do
-      if git -C "$project" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
-        [ -z "$found" ] || return 1
-        found=$branch
-      fi
-    done
-    [ -n "$found" ] || return 1
-    printf '%s\n' "$found"
+  local project=$1 ref branch
+  ref=$(git -C "$project" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
+  if [ -n "$ref" ]; then
+    printf '%s\n' "${ref#origin/}"
     return 0
   fi
   for branch in main master; do
