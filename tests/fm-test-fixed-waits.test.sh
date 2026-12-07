@@ -12,6 +12,8 @@
 # runner guard) as the only hang bound.
 # Boundary: bin/fm-lint.sh, the lint entry point CI and the no-mistakes lint
 # step run, and the scanner's own check/report actions.
+# The fixture bodies are literal shell, Python and JS text for the scanner, never expanded here.
+# shellcheck disable=SC2016
 set -u
 # shellcheck source=tests/fm-lint-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-lint-helpers.sh"

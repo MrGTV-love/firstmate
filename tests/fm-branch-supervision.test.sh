@@ -1537,7 +1537,7 @@ test_quiet_record_never_caps_a_present_captains_spawn() {
 }
 
 test_away_spend_cap_is_rechecked_under_the_task_set_lock() {
-  local home root out i
+  local home root out
   home="$TMP_ROOT/away-cap-lock-home"
   root="$TMP_ROOT/away-cap-lock-root"
   mkdir -p "$home/state" "$home/data" "$home/config" "$root/bin"
