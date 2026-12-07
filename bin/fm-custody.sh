@@ -95,7 +95,10 @@ fm_custody_direct() {  # <checkout> <prefix>...
   for prefix in "$@"; do
     [ ! -L "$common/$prefix" ] || return 1
     [ -e "$common/$prefix" ] || continue
-    [ -d "$common/$prefix" ] || return 1
+    if [ ! -d "$common/$prefix" ]; then
+      grep -q '^ref:' "$common/$prefix" 2>/dev/null && return 1
+      continue
+    fi
     find "$common/$prefix" -type d >/dev/null 2>&1 || return 1
     found=$(find "$common/$prefix" -type l 2>/dev/null) && [ -z "$found" ] || return 1
     found=$(find "$common/$prefix" -type f -exec grep -l '^ref:' {} + 2>/dev/null) || true

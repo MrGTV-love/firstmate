@@ -87,6 +87,7 @@ test_landed_squash() {
 
 test_unproven_pushed() {
   fixture_unproven pushed
+  git -C "$PROJ" branch archive "$TIP"
   git -C "$PROJ" checkout -q -b advance origin/main
   printf 'base moved\n' > "$PROJ/base.txt"
   git -C "$PROJ" add base.txt
@@ -248,11 +249,13 @@ test_release() {
   prove "$PROJ" release "$TIP"
   [ "$PROVE_RC" = 2 ] || fail "prove with a custody ref that is a filesystem link: rc=$PROVE_RC '$PROVE_OUT'"
   rm "$common/refs/fm/custody/release/$TIP"
-  ln -s "$common/refs/heads/main" "$common/refs/fm/custody/release/$TIP"
+  git -C "$PROJ" branch tipbranch "$TIP"
+  ln -s "$common/refs/heads/tipbranch" "$common/refs/fm/custody/release/$TIP"
   rc=0
   bash "$CUSTODY" hold "$PROJ" release "$TIP" >/dev/null 2>&1 || rc=$?
   [ "$rc" != 0 ] || fail 'hold accepted a custody ref that is a filesystem link'
   rm "$common/refs/fm/custody/release/$TIP"
+  git -C "$PROJ" branch -D tipbranch >/dev/null
   pass 'release deletes only landed custody refs, and every ref after a retained captain drop'
 }
 
