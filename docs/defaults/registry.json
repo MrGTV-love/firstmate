@@ -62,6 +62,16 @@
       "owner_quote": "Make patch rounds on the same premise instead of redesign impossible with a check (2026-12-06)",
       "owner_date": "2026-12-06",
       "effect": "Requires a head-bound premise-redesign record after 2 consecutive review FAILs before dispatching round 3."
+    },
+    {
+      "id": "ci-fast-tier-timeout-minutes",
+      "file": ".github/workflows/ci.yml",
+      "name": "timeout-minutes",
+      "value": "5",
+      "provenance": "owner-approved",
+      "owner_quote": "Finish the tool-version registry: land PR #640 (fast-tier 5-minute tripwire per docs/fm-test-portable-shards.md)",
+      "owner_date": "2026-12-07",
+      "effect": "Fast-tier CI job timeout (5 minutes) required by tests/fm-ci-workflow.test.sh for the tool-assets release-asset verification job."
     }
   ]
 }
