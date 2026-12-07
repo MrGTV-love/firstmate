@@ -1177,7 +1177,7 @@ case $mode in
   bad-served) served="$MODEL extra"; mode=pass ;;
   rc17) exit_rc=17; mode=pass ;;
   rc17-fail) exit_rc=17; mode=fail ;;
-  dod-skip|dod-unverified|dod-planned) dod=$mode; mode=pass ;;
+  dod-*) dod=$mode; mode=pass ;;
 esac
 word=PASS; case $mode in fail|fail-truncated) word=FAIL ;; incomplete) word=INCOMPLETE ;; esac
 loosens=no; [ "$mode" != loosens-yes ] || loosens=yes
@@ -1190,13 +1190,18 @@ eol='\n'; [ "$mode" != crlf ] || eol='\r\n'
     printf -- '- Widens what a guard permits: no - fixture\n'
     printf -- '- Touches customer data, billing or spend: no - fixture\n'
   fi
-  # One grade line per Definition Of Done id the lane packed; dod-skip drops the first, the others regrade it.
+  # One grade line per Definition Of Done id the lane packed; dod-skip drops the first, dod-duplicate grades it
+  # twice, and dod-<grade> regrades it.
   first=1
-  while read -r _tier id; do
+  while read -r _tier _stage id; do
     grade=Passed
     if [ "$first" = 1 ]; then
       first=0
-      case ${dod:-} in dod-skip) continue ;; dod-unverified) grade=Unverified ;; dod-planned) grade=Planned ;; esac
+      case ${dod:-} in
+        dod-skip) continue ;;
+        dod-duplicate) printf 'DoD %s: Passed - fixture\n' "$id" ;;
+        dod-unverified|dod-failed|dod-blocked|dod-planned) grade=$(printf '%s' "${dod#dod-}" | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }') ;;
+      esac
     fi
     printf 'DoD %s: %s - fixture\n' "$id" "$grade"
   done < "$D/dod-items.txt"
@@ -1275,9 +1280,11 @@ JSON
 
 auto_mode() { mkdir -p "$1/runner"; printf '%s\n' "$3" > "$1/runner/$(auto_slug "$2").mode"; }
 
-# <id> <source>: one mandatory Definition Of Done item in the shape bin/fm-dod-lib.sh checks.
+# <id> <source> [<extra field>]: one mandatory Definition Of Done item in the shape bin/fm-dod-lib.sh checks,
+# for example with `Stage: after-merge` as the extra field.
 auto_dod_item() {
-  printf '%s Source: %s Expected: fixture. Verify: fixture. Edge/negative: fixture. Evidence place: fixture. Authority: grader\n' "$1" "$2"
+  printf '%s Source: %s Expected: fixture. Verify: fixture. Edge/negative: fixture. Evidence place: fixture. Authority: grader%s\n' \
+    "$1" "$2" "${3:+ $3}"
 }
 
 # <case_dir> [<section-body>]: rewrite the task brief; with a body it carries the scaffolded

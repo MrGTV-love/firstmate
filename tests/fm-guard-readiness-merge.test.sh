@@ -30,7 +30,7 @@ word=PASS; case $mode in fail) word=FAIL ;; esac
   printf -- '- Loosens a deny or allow list: no - fixture\n'
   printf -- '- Widens what a guard permits: no - fixture\n'
   printf -- '- Touches customer data, billing or spend: no - fixture\n'
-  while read -r _tier id; do printf 'DoD %s: Passed - fixture\n' "$id"; done < "$D/dod-items.txt"
+  while read -r _tier _stage id; do printf 'DoD %s: Passed - fixture\n' "$id"; done < "$D/dod-items.txt"
   printf 'Protected class: no - fixture\n'
   printf 'VERDICT: %s\n' "$word"
 } > "$D/review.md"

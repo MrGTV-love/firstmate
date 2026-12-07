@@ -263,7 +263,9 @@ def clean_env():
 
 
 def report_format(head, items):
-    listed = [f"- {ident} ({tier})" for tier, _, ident in (line.partition(" ") for line in items) if ident]
+    """The report shape; items are dod-items.txt lines, `<tier> <stage> <id>`."""
+    listed = [f"- {parts[2]} ({parts[0]}{', after-merge' if parts[1] == 'after-merge' else ''})"
+              for parts in (line.split(" ", 2) for line in items) if len(parts) == 3]
     return "\n".join([
         "# Report format",
         "",
@@ -273,8 +275,9 @@ def report_format(head, items):
         f"- Line 1, exactly: `VERDICT: <PASS|FAIL|INCOMPLETE> head={head}`",
         "- For every Definition Of Done item listed below, one line: `DoD <id>: <grade> - <evidence>`.",
         "  The grade is Passed, Failed, Unverified or Blocked, as the assess-done-and-grade skill defines them,",
-        "  or Planned for a part that only a later stage, such as the merge, can show.",
-        "  Grade each id once; a PASS needs every mandatory item Passed or Planned.",
+        "  or Planned for an item the contract marks after-merge (`Stage: after-merge`) whose evidence does not exist yet.",
+        "  Grade each id exactly once. A PASS needs every other mandatory item Passed; when one can only be shown",
+        "  later and the contract does not mark it after-merge, return INCOMPLETE and name the item.",
         "- One line for each of these facts, answered yes or no:",
         "  `loosens a deny or allow list: <yes|no>`",
         "  `widens what a guard permits: <yes|no>`",

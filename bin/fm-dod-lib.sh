@@ -422,13 +422,18 @@ fm_brief_pr_size_budget_problem() {  # <brief>
 # The one definition of a mandatory item's shape. An item starts its own line
 # with an id matching FM_DOD_ITEM_ID_PATTERN followed by the lead field, then
 # carries every trailing field as a labeled nonempty value; the Authority field
-# holds one of FM_DOD_AUTHORITIES. The scaffold, the criteria parser, the
-# verification-plan builder and `--shape` all render or read it from here.
+# holds one of FM_DOD_AUTHORITIES. The one optional field, Stage, marks an item
+# whose evidence can exist only after merge, install or release; its only value
+# is FM_DOD_STAGES, and an item without it is due now. The scaffold, the
+# criteria parser, the verification-plan builder and `--shape` all render or
+# read it from here.
 FM_DOD_ITEM_ID_PATTERN='[A-Za-z][A-Za-z0-9_.-]*'
 FM_DOD_ITEM_LEAD='Source'
 FM_DOD_AUTHORITY_FIELD='Authority'
 FM_DOD_ITEM_FIELDS="Expected|Verify|Edge/negative|Evidence place|$FM_DOD_AUTHORITY_FIELD"
 FM_DOD_AUTHORITIES='agent|gate|grader'
+FM_DOD_STAGE_FIELD='Stage'
+FM_DOD_STAGES='after-merge'
 
 # Render the item shape: `template` is the one-line item form, `authorities`
 # the allowed Authority values in prose, `rule` the sentence the scaffold and
@@ -459,12 +464,12 @@ fm_dod_item_shape() {  # <template|authorities|rule|shape>
     authorities) printf '%s\n' "$words" ;;
     rule)
       # shellcheck disable=SC2016 # Backticks are literal Markdown in the printed rule.
-      printf 'Each mandatory item starts its own line as `%s`, with an id matching `%s` that is unique within the section and every field nonempty; %s is exactly %s.\n' \
-        "$template" "$FM_DOD_ITEM_ID_PATTERN" "$FM_DOD_AUTHORITY_FIELD" "$words" ;;
+      printf 'Each mandatory item starts its own line as `%s`, with an id matching `%s` that is unique within the section and every field nonempty; %s is exactly %s; an item whose evidence can exist only after merge, install or release adds `%s: %s`.\n' \
+        "$template" "$FM_DOD_ITEM_ID_PATTERN" "$FM_DOD_AUTHORITY_FIELD" "$words" "$FM_DOD_STAGE_FIELD" "$FM_DOD_STAGES" ;;
     shape)
-      printf 'id=%s\nlead=%s\nfields=%s\nauthority_field=%s\nauthorities=%s\nitem=%s\nrule=%s\n' \
+      printf 'id=%s\nlead=%s\nfields=%s\nauthority_field=%s\nauthorities=%s\nstage_field=%s\nstages=%s\nitem=%s\nrule=%s\n' \
         "$FM_DOD_ITEM_ID_PATTERN" "$FM_DOD_ITEM_LEAD" "$FM_DOD_ITEM_FIELDS" "$FM_DOD_AUTHORITY_FIELD" \
-        "$FM_DOD_AUTHORITIES" "$template" "$(fm_dod_item_shape rule)" ;;
+        "$FM_DOD_AUTHORITIES" "$FM_DOD_STAGE_FIELD" "$FM_DOD_STAGES" "$template" "$(fm_dod_item_shape rule)" ;;
     *) echo "error: fm_dod_item_shape: unknown rendering '$1'" >&2; return 2 ;;
   esac
 }
@@ -505,7 +510,7 @@ The shape check is mechanical: the independent grader still decides whether each
 
 ## How You're Graded
 - A session that did not build this work grades it, against the items above and the evidence places they name.
-- Each mandatory item is graded pass, fail, or unresolved. A failed mandatory item is release-blocking and fails the task; an item whose evidence only a downstream step can produce stays pending, never a pass, and does not by itself block proceeding, while any other unresolved item blocks until its evidence or the owner's decision is obtained.
+- Each mandatory item is graded Passed, Failed, Unverified, or Blocked, the grades of the `assess-done-and-grade` skill. A Failed mandatory item is release-blocking and fails the task; an item marked `Stage: after-merge` is graded Planned until a downstream step produces its evidence and does not by itself block proceeding, while any other item not Passed blocks until its evidence or the owner's decision is obtained.
 - Supporting items earn partial credit and never offset a failed mandatory item.
 - A crossed hard gate fails the task. Stop and report it.
 - Your `done:` status line is a signal to start checking, not a pass. Credit comes from the evidence, never from a claim.
@@ -594,25 +599,29 @@ fm_dod_mandatory_body() {  # <text> <inline|file>
 # and the lead field (an optional `-`, `*`, or `+` list marker is allowed; a
 # heading line is never an item), and the trailing fields follow as labels with
 # nonempty values, either on the item line or on continuation lines up to the
-# next label, item, or heading. The Authority value takes no continuation, so
-# prose after it is not part of the item. Ids are unique. Text outside an item,
+# next label, item, or heading. The optional Stage field holds only a value of
+# FM_DOD_STAGES. The Authority and Stage values take no continuation, so prose
+# after them is not part of the item. Ids are unique. Text outside an item,
 # such as the scaffold's own instruction line, is not itself a criterion and is
 # ignored; a label-led line with no item id is reported instead of silently
 # accepted.
-# With emit-ids 1 it also prints each item as a tab-led `mandatory` and id line
-# for fm_dod_item_ids, whatever its problems.
+# With emit-ids 1 it also prints each item as a tab-led `mandatory`, stage
+# (now or the Stage value) and id line for fm_dod_item_ids, whatever its problems.
 fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
   local body=$1 out
   out=$(printf '%s\n' "$body" | awk -v idre="^($FM_DOD_ITEM_ID_PATTERN)\$" -v lead="$FM_DOD_ITEM_LEAD" \
     -v emit_ids="${2:-0}" -v fields="$FM_DOD_ITEM_FIELDS" -v authority_field="$FM_DOD_AUTHORITY_FIELD" \
     -v authorities="$FM_DOD_AUTHORITIES" -v authority_words="$(fm_dod_item_shape authorities)" \
+    -v stage_field="$FM_DOD_STAGE_FIELD" -v stages="$FM_DOD_STAGES" \
     -v template="$(fm_dod_item_shape template)" '
     BEGIN {
-      labelre = lead "|" fields
+      labelre = lead "|" fields "|" stage_field
       gsub(/ /, "[ \t]+", labelre)
       labelre = "^(" labelre "):"
       n_auth = split(authorities, allowed, "|")
       for (i = 1; i <= n_auth; i++) allowed_set[allowed[i]] = 1
+      n_stage = split(stages, stage_list, "|")
+      for (i = 1; i <= n_stage; i++) stage_set[stage_list[i]] = 1
     }
     function trim(s) {
       sub(/^[ \t]+/, "", s)
@@ -627,7 +636,7 @@ fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
     # leading segment to the current field. The field labels are fixed, so a
     # newline inserted after each recognized label is an unambiguous separator.
     function consume(text,   work, parts, m, j, part, q, label, val, n) {
-      n = split(fields, fn, "|")
+      n = split(fields "|" stage_field, fn, "|")
       work = text
       for (j = 1; j <= n; j++) gsub("([ \t])" fn[j] ":", "\n&", work)
       m = split(work, parts, "\n")
@@ -647,10 +656,24 @@ fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
         field = label
       }
     }
-    function finish() {
+    function finish(   stage) {
       if (id == "") return
       count++
-      if (emit_ids) print "\tmandatory\t" id
+      # Stage is optional; when present its one value is required, and an item without it is due now.
+      stage = "now"
+      if (stage_field in seen) {
+        stage = trim(value[stage_field])
+        gsub(/[.;,]+$/, "", stage)
+        if (stage == "") {
+          print "mandatory item " id " has an empty " stage_field
+          bad = 1
+        } else if (!(tolower(stage) in stage_set)) {
+          print "mandatory item " id " has " stage_field " " stage ", not " stages
+          bad = 1
+        }
+        stage = tolower(stage) in stage_set ? tolower(stage) : "now"
+      }
+      if (emit_ids) print "\tmandatory\t" stage "\t" id
       if (id in seen_id) {
         print "mandatory item id " id " is duplicated"
         bad = 1
@@ -710,7 +733,7 @@ fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
         next
       }
       if (in_fence) {
-        if (id != "" && field != "" && field != authority_field) value[field] = value[field] " " s
+        if (id != "" && field != "" && field != authority_field && field != stage_field) value[field] = value[field] " " s
         next
       }
 
@@ -752,7 +775,7 @@ fm_dod_criteria_problem() {  # <mandatory-items-body> [emit-ids]
         consume(substr(s, q + 1))
         next
       }
-      if (id != "" && field != "" && field != authority_field) value[field] = value[field] " " s
+      if (id != "" && field != "" && field != authority_field && field != stage_field) value[field] = value[field] " " s
     }
     END {
       finish()
@@ -835,17 +858,18 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file> [emit-ids]
   fm_dod_criteria_problem "$body" "$emit"
 }
 
-# Print every criterion the parse above reads in <text> as `<tier> <id>`, tier
-# mandatory or supporting, one line each in contract order, and return 0;
-# return 1 when it reads none. The id grammar and tier come from that one parse,
-# so an independent reader grades exactly the ids a spawn checked.
+# Print every criterion the parse above reads in <text> as `<tier> <stage> <id>`,
+# tier mandatory or supporting and stage now or a valid Stage value, one line
+# each in contract order, and return 0; return 1 when it reads none. The id
+# grammar, tier and stage come from that one parse, so an independent reader
+# grades exactly the ids a spawn checked.
 fm_dod_item_ids() {  # <text> <inline|file>
-  local line found=1
+  local line tier stage id found=1
   while IFS= read -r line; do
     case $line in
       $'\t'*)
-        line=${line#$'\t'}
-        printf '%s %s\n' "${line%%$'\t'*}" "${line#*$'\t'}"
+        IFS=$'\t' read -r tier stage id <<<"${line#$'\t'}"
+        printf '%s %s %s\n' "$tier" "$stage" "$id"
         found=0
         ;;
     esac

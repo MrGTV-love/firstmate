@@ -53,7 +53,7 @@ if mode.startswith("tamper-"):
     target.write_text(target.read_text() + "\nTampered by the reader.\n")
 fmt = (cwd / "report-format.md").read_text()
 head = re.search(r"head=([0-9a-f]{40,64})", fmt).group(1)
-ids = re.findall(r"^- (\S+) \((?:mandatory|supporting)\)$", fmt, re.M)
+ids = re.findall(r"^- (\S+) \((?:mandatory|supporting)(?:, after-merge)?\)$", fmt, re.M)
 skill = (Path(os.environ["HOME"]) if mode == "user-copy" else cwd) / ".claude/skills/assess-done-and-grade"
 others = {"two-models": "claude-opus-5-5", "synthetic": "<synthetic>"}
 def named(message, m):
@@ -234,21 +234,50 @@ test_credential_bearing_proxy_settings_never_reach_the_reader() {
 
 test_a_pass_must_grade_every_dod_item() {
   local scenario case_dir sha want
-  for scenario in dod-skip dod-unverified dod-planned; do
-    case_dir=$(auto_case "rr-$scenario")
-    auto_mode "$case_dir" "$AUTO_SONNET" "$scenario"
+  # G1 is due now: the fixture contract does not mark it `Stage: after-merge`.
+  for scenario in planned skip failed unverified blocked duplicate; do
+    case_dir=$(auto_case "rr-dod-$scenario")
+    auto_mode "$case_dir" "$AUTO_SONNET" "dod-$scenario"
     rr_rounds "$case_dir" 2
     sha=$(auto_sha "$case_dir" h1)
-    if [ "$scenario" = dod-planned ]; then
-      expect_code "PASS $AUTO_SONNET" "$(rr_readers "$case_dir")" "dod-planned: a mandatory item only a later stage can show passes as Planned"
-      continue
-    fi
-    want=$([ "$scenario" = dod-skip ] && echo 'G1 is not graded' || echo 'mandatory G1 is Unverified')
+    case $scenario in
+      skip) want='G1 is not graded' ;;
+      duplicate) want='G1 is graded more than once (Passed, Passed)' ;;
+      *) want="mandatory G1 (due now) is $(printf '%s' "$scenario" | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')" ;;
+    esac
     assert_grep "read of ${sha:0:12} by $AUTO_SONNET unusable: PASS report does not pass every DoD item: $want" \
-      "$(auto_event_file "$case_dir")" "$scenario: the PASS must be refused and the model burned"
-    expect_code "PASS $AUTO_DEEPSEEK" "$(rr_readers "$case_dir")" "$scenario: only the next model's full PASS may be recorded"
+      "$(auto_event_file "$case_dir")" "dod-$scenario: the PASS must be refused and the model burned"
+    expect_code "PASS $AUTO_DEEPSEEK" "$(rr_readers "$case_dir")" "dod-$scenario: only the next model's full PASS may be recorded"
   done
-  pass "a PASS that skips a DoD id or grades a mandatory one Unverified is not recorded and burns the model; Planned passes"
+  # The contract defers G1, so a Planned G1 passes and the recorded verdict names it as evidence still owed.
+  case_dir=$(auto_case rr-dod-after-merge)
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.' 'Stage: after-merge')"
+  auto_mode "$case_dir" "$AUTO_SONNET" dod-planned
+  rr_rounds "$case_dir" 1
+  sha=$(auto_sha "$case_dir" h1)
+  expect_code "PASS $AUTO_SONNET" "$(rr_readers "$case_dir")" "after-merge: a Planned item the contract defers must pass"
+  case $(grep -F "verdict recorded: PASS for ${sha:0:12} by $AUTO_SONNET" "$(auto_event_file "$case_dir")") in
+    *"; Planned, evidence still owed: G1") ;;
+    *) fail "after-merge: the recorded verdict must name the Planned id: $(cat "$case_dir/events.txt")" ;;
+  esac
+  expect_code '["G1"]' "$(jq -c --arg h "$sha" --arg m "$AUTO_SONNET" '.heads[$h].attempts[$m].planned' \
+    "$case_dir/state/.pr-auto-review/task-x1.json")" "after-merge: the sidecar attempt must name the Planned id"
+  expect_code 1 "$(auto_merges "$case_dir")" "after-merge: the PASS must merge"
+  pass "a PASS grades every DoD id once: a skipped, duplicated, Failed, Unverified, Blocked or Planned id due now burns the model; a Planned id the contract marks after-merge passes and is named"
+}
+
+test_a_deferred_item_the_contract_does_not_mark_holds_for_main() {
+  local case_dir
+  # LIVE can only be shown after the merge but carries no `Stage: after-merge`: the reader cannot pass it.
+  case_dir=$(auto_case rr-unmarked-deferral)
+  auto_write_brief "$case_dir" "$(printf '### Mandatory items\n'; auto_dod_item G1 'G1 fixture item.'; auto_dod_item LIVE 'After the merge, the default branch serves the change.')"
+  auto_mode "$case_dir" "$AUTO_SONNET" incomplete
+  rr_rounds "$case_dir" 1
+  case $(auto_state "$case_dir") in "held: review INCOMPLETE"*) ;;
+    *) fail "unmarked-deferral: the head must hold as review INCOMPLETE for Main, got: $(auto_state "$case_dir")" ;; esac
+  expect_code '' "$(rr_readers "$case_dir")" "unmarked-deferral: nothing may be recorded"
+  expect_code 0 "$(auto_merges "$case_dir")" "unmarked-deferral: nothing may merge"
+  pass "a deferred item the contract does not mark gets no special case: the reader returns INCOMPLETE and the head holds for Main"
 }
 
 test_a_contract_without_dod_ids_is_held_before_any_reader() {
@@ -298,6 +327,7 @@ review_runner_test_cases=(
   test_the_staged_skill_and_inputs_are_read_only_and_must_not_change
   test_credential_bearing_proxy_settings_never_reach_the_reader
   test_a_pass_must_grade_every_dod_item
+  test_a_deferred_item_the_contract_does_not_mark_holds_for_main
   test_a_contract_without_dod_ids_is_held_before_any_reader
   test_an_unsupported_harness_or_a_missing_skill_launches_nothing
 )

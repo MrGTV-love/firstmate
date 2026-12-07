@@ -1554,20 +1554,27 @@ test_worker_role_renders_shared_rubric
 test_dod_item_ids_follow_the_criteria_parse() {
   local item legacy canonical field out
   item='Source: a. Expected: b. Verify: c. Edge/negative: d. Evidence place: e. Authority: grader'
-  legacy=$(printf '## Definition Of Done (task)\n### Mandatory items\nG1 %s\n- G2.x %s\n### Supporting items\nS1 Source: prose here, never an item.\n' "$item" "$item")
+  legacy=$(printf '## Definition Of Done (task)\n### Mandatory items\nG1 %s\n- G2.x %s Stage: after-merge\nLIVE %s\nStage: after-merge.\n### Supporting items\nS1 Source: prose here, never an item.\n' "$item" "$item" "$item")
   out=$(fm_dod_item_ids "$legacy" inline) || fail "the legacy items were not read"
-  expect_code $'mandatory G1\nmandatory G2.x' "$out" "the legacy ids are the mandatory items, in order"
+  expect_code $'mandatory now G1\nmandatory after-merge G2.x\nmandatory after-merge LIVE' "$out" \
+    "the legacy ids are the mandatory items in order, after-merge where the contract marks Stage"
   if fm_dod_criteria_text_problem_list "$legacy" inline >/dev/null; then fail "the shape check must still pass the legacy items"; fi
+  for field in 'Stage: later' 'Stage:'; do
+    out=$(fm_dod_criteria_text_problem_list "G1 $item $field" file) || fail "the shape check passed '$field'"
+    assert_contains "$out" "mandatory item G1 has $([ "$field" = 'Stage:' ] && echo 'an empty Stage' || echo 'Stage later, not after-merge')" \
+      "the shape check did not name the invalid '$field'"
+    expect_code 'mandatory now G1' "$(fm_dod_item_ids "G1 $item $field" file)" "an invalid Stage must leave the item due now"
+  done
   canonical='## Definition Of Done'
   for field in 'C1** *(mandatory)* first' 'C2** *(supporting)* second'; do
     canonical+=$(printf '\n- **%s\n  - Basis: a\n  - Expected: b\n  - Verify: c\n  - Edge/negative: d\n  - Evidence: e\n  - Authority: agent' "$field")
   done
   out=$(fm_dod_item_ids "$canonical" inline) || fail "the canonical items were not read"
-  expect_code $'mandatory C1\nsupporting C2' "$out" "the canonical ids carry their tier"
+  expect_code $'mandatory now C1\nsupporting now C2' "$out" "the canonical ids carry their tier"
   out=$(fm_dod_item_ids "F1 $item" file) || fail "a DoD file's item was not read"
-  expect_code 'mandatory F1' "$out" "a DoD file needs no heading"
+  expect_code 'mandatory now F1' "$out" "a DoD file needs no heading"
   if fm_dod_item_ids 'G1 fixture item.' file >/dev/null; then fail "prose without item fields must name no id"; fi
-  pass "fm_dod_item_ids prints the tier and id of every item the criteria parse reads, and none for prose"
+  pass "fm_dod_item_ids prints the tier, stage and id of every item the criteria parse reads, an invalid Stage is a shape problem, and prose names none"
 }
 
 test_dod_item_ids_follow_the_criteria_parse

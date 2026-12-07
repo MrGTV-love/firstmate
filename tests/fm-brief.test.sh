@@ -1140,7 +1140,7 @@ test_ship_and_scout_briefs_carry_the_task_dod_and_grading_sections() {
       assert_grep "$token" "$brief" "$id: brief missing the $token placeholder"
     done
     assert_grep "A session that did not build this work grades it" "$brief" "$id: brief does not name who grades"
-    assert_grep "Each mandatory item is graded pass, fail, or unresolved" "$brief" "$id: brief missing the mandatory rule"
+    assert_grep "Each mandatory item is graded Passed, Failed, Unverified, or Blocked, the grades of the \`assess-done-and-grade\` skill. A Failed mandatory item is release-blocking and fails the task; an item marked \`Stage: after-merge\` is graded Planned" "$brief" "$id: brief missing the mandatory and after-merge rules"
     assert_grep "Supporting items earn partial credit and never offset a failed mandatory item" "$brief" \
       "$id: brief missing the supporting rule"
     assert_grep "Your \`done:\` status line is a signal to start checking, not a pass" "$brief" \

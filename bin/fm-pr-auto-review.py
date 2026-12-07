@@ -79,11 +79,13 @@ A report is accepted only when its raw first line is exactly `VERDICT: <PASS|FAI
 (the rule `fm-review-record.py review` applies), its last line is `VERDICT: <same word>`, and the three
 facts each stand on a line that names the fact followed by yes or no: `loosens a deny or allow list`,
 `widens what a guard permits`, `touches customer data, billing or spend`. A PASS missing a fact is
-unusable. A PASS must also grade every Definition Of Done item id of the read's contract on a line
-`DoD <id>: <grade>`, with one of the assess-done-and-grade skill's grades (Passed, Failed, Unverified,
-Blocked, or Planned for a part only a later stage such as the merge can show), each id once and every
-mandatory id Passed or Planned; otherwise the PASS is unusable and the model is burned. That checks the
-report's form, never its substance. The runner asks the reader for one line exactly `Protected class: yes - <why>` or
+unusable. A PASS must also grade every Definition Of Done item id of the read's contract exactly once, on a
+line `DoD <id>: <grade>` with one of the assess-done-and-grade skill's grades (Passed, Failed, Unverified,
+Blocked, or Planned for a part only a later stage can show). The contract decides what may be deferred: a
+mandatory id due now must be Passed, a mandatory id the contract marks `Stage: after-merge` may be Passed or
+Planned, and a supporting id may carry any grade; otherwise the PASS is unusable and the model is burned. A
+recorded PASS names its Planned ids in its event and its sidecar attempt, as evidence still owed. That checks
+the report's form against the contract, never its substance. The runner asks the reader for one line exactly `Protected class: yes - <why>` or
 `Protected class: no - <why>`: yes, a missing line or a malformed one holds the merge for Main, and only
 no lets a covering PASS merge; a `protected=<class>` field in the task's meta also holds it.
 When `fm-review-record.py verify --json` is satisfied directly by an in-gate `no-mistakes` review
@@ -102,8 +104,9 @@ non-empty Definition Of Done (the brief's `## Definition Of Done (task)` section
 that named file; otherwise the head is held as `review pack not built: contract source missing: <names>` and nothing runs.
 Those Definition Of Done sources must name at least one item id, read by bin/fm-dod-lib.sh's fm_dod_item_ids;
 otherwise the head is held as `review pack not built: contract has no DoD item ids` before any reader is asked,
-no model is burned, and the merge is Main's. The pack's dod-items.txt lists the ids, one `<tier> <id>` line
-each with tier mandatory or supporting, and the request records them for the grade check.
+no model is burned, and the merge is Main's. The pack's dod-items.txt lists the ids, one `<tier> <stage> <id>`
+line each with tier mandatory or supporting and stage now or after-merge, and the request records them for
+the grade check.
 The protected-class decision reads every review row recorded for the exact head, whoever recorded it
 (for a PASS verify carried from an earlier head, the rows of that reviewed head, whose change is the same):
 any yes, missing or malformed answer, any report that is gone or no longer matches its recorded digest,
@@ -551,9 +554,9 @@ def parse_report(path, sha):
 
 
 def dod_item_ids(texts):
-    """{id: tier} for every Definition Of Done item in texts ((text, inline|file) pairs) by fm_dod_item_ids, or None when that reader fails.
+    """{id: {tier, stage}} for every Definition Of Done item in texts ((text, inline|file) pairs) by fm_dod_item_ids, or None when that reader fails.
 
-    An id a source marks mandatory stays mandatory when another source repeats it as supporting.
+    When two sources name one id, mandatory wins over supporting and a stage due now over after-merge.
     """
     script = '. "$1/fm-dod-lib.sh" || exit 3; shift; while [ "$#" -ge 2 ]; do fm_dod_item_ids "$1" "$2"; shift 2; done; exit 0'
     done = run(["bash", "-c", script, "fm-pr-auto-review", str(BIN), *[part for pair in texts for part in pair]])
@@ -561,34 +564,45 @@ def dod_item_ids(texts):
         return None
     ids = {}
     for line in done.stdout.splitlines():
-        tier, _, ident = line.partition(" ")
-        if ident and ids.get(ident) != "mandatory":
-            ids[ident] = tier
+        parts = line.split(" ", 2)
+        if len(parts) != 3:
+            continue
+        tier, stage, ident = parts
+        known = ids.setdefault(ident, {"tier": tier, "stage": stage})
+        if tier == "mandatory":
+            known["tier"] = tier
+        if stage == "now":
+            known["stage"] = stage
     return ids
 
 
-def dod_grade_problem(path, ids):
-    """None when the report grades every id in ids exactly once and every mandatory id Passed or Planned, else why not.
+def dod_grades(path, ids):
+    """(problem, planned): problem is None when the report grades every id once and every mandatory id as its stage allows.
 
-    A grade is a line `DoD <id>: <grade>` with one of GRADES. This checks the report's form, not its substance.
+    A grade is a line `DoD <id>: <grade>` with one of GRADES. A mandatory id due now must be Passed, a mandatory id
+    the contract marks `Stage: after-merge` may also be Planned, and a supporting id may carry any grade. planned
+    lists the ids graded Planned. This checks the report's form against the contract, not its substance.
     """
     if not ids:
-        return "the read has no recorded Definition Of Done item ids"
+        return "the read has no recorded Definition Of Done item ids", []
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()[1:]
     except (OSError, UnicodeError):
-        return "the report is unreadable"
-    problems = []
-    for ident, tier in ids.items():
+        return "the report is unreadable", []
+    problems, planned = [], []
+    for ident, item in ids.items():
         line = re.compile(rf"\W*DoD\s+[*_`]*{re.escape(ident)}[*_`]*\s*[:|][\s*_`]*({'|'.join(GRADES)})\b", re.IGNORECASE)
-        found = {match.group(1).capitalize() for match in map(line.match, lines) if match}
+        found = [match.group(1).capitalize() for match in map(line.match, lines) if match]
+        allowed = {"Passed", "Planned"} if item.get("stage") == "after-merge" else {"Passed"}
         if not found:
             problems.append(f"{ident} is not graded")
         elif len(found) > 1:
-            problems.append(f"{ident} is graded {' and '.join(sorted(found))}")
-        elif tier == "mandatory" and found.isdisjoint(("Passed", "Planned")):
-            problems.append(f"mandatory {ident} is {found.pop()}")
-    return f"PASS report does not pass every DoD item: {'; '.join(problems)}" if problems else None
+            problems.append(f"{ident} is graded more than once ({', '.join(found)})")
+        elif item.get("tier") != "supporting" and found[0] not in allowed:
+            problems.append(f"mandatory {ident} ({'after-merge' if len(allowed) > 1 else 'due now'}) is {found[0]}")
+        elif found[0] == "Planned":
+            planned.append(ident)
+    return (f"PASS report does not pass every DoD item: {'; '.join(problems)}" if problems else None), planned
 
 
 def read_status(att):
@@ -690,7 +704,7 @@ def collect(home, task, url, sha, base, side, meta):
                 reason = f"PASS report states no clear yes or no for: {names}"
                 burn(att, model_id, f"read of {sha[:12]} by {served} unusable: {reason}", reason)
             continue
-        reason = dod_grade_problem(report, att.get("dod")) if verdict == "PASS" else None
+        reason, planned = dod_grades(report, att.get("dod")) if verdict == "PASS" else (None, [])
         if reason:
             burn(att, model_id, f"read of {sha[:12]} by {served} unusable: {reason}", reason)
             continue
@@ -730,7 +744,10 @@ def collect(home, task, url, sha, base, side, meta):
             stand_failed(att, served, report)
         else:
             att["state"] = "recorded"
-            emit(home, task, side, sha, f"recorded:{served}", f"verdict recorded: PASS for {sha[:12]} by {served}, report {report}")
+            if planned:
+                att["planned"] = planned
+            owed = f"; Planned, evidence still owed: {', '.join(planned)}" if planned else ""
+            emit(home, task, side, sha, f"recorded:{served}", f"verdict recorded: PASS for {sha[:12]} by {served}, report {report}{owed}")
     side.save()
     return outstanding
 
@@ -1138,7 +1155,8 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     (review_dir / "pr.diff").write_text(diff.stdout, encoding="utf-8")
     (review_dir / "contract.md").write_text(contract, encoding="utf-8")
     (review_dir / "ci-evidence.md").write_text(ci_text(sha, view), encoding="utf-8")
-    (review_dir / "dod-items.txt").write_text("".join(f"{tier} {ident}\n" for ident, tier in dod_ids.items()), encoding="utf-8")
+    (review_dir / "dod-items.txt").write_text(
+        "".join(f"{item['tier']} {item['stage']} {ident}\n" for ident, item in dod_ids.items()), encoding="utf-8")
     again = gh_view(url)
     if not again or again["headRefOid"] != sha:
         return "the head moved while the review pack was built"
