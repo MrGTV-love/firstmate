@@ -626,21 +626,6 @@
       "text": "echo \"error: FM_SUPERVISION_PRIMARY_HARNESS='$pin' names no known harness; refusing to resolve the s"
     },
     {
-      "id": "site:bin/fm-herdr-ci-cleanup.sh:997a4d04b3",
-      "rule": "S1",
-      "text": "log \"refusing non-lab name from candidate set: $name\""
-    },
-    {
-      "id": "site:bin/fm-herdr-ci-cleanup.sh:0a41a91569",
-      "rule": "S1",
-      "text": "log \"refusing cleanup of '$name' (default=${flag:-<not found>})\""
-    },
-    {
-      "id": "site:bin/fm-herdr-ci-cleanup.sh:ce39d3c88a",
-      "rule": "S1",
-      "text": "log \"refusing delete of '$name' after stop (default=${flag:-<not found>})\""
-    },
-    {
       "id": "site:bin/fm-herdr-lab.sh:fb5aecd570",
       "rule": "S1",
       "text": "'') fm_herdr_lab_error \"refusing an empty session name\" ;;"
@@ -1234,16 +1219,6 @@
       "id": "site:bin/fm-teardown.sh:5d02771829~3",
       "rule": "S1",
       "text": "echo \"REFUSED: $FM_LOCAL_FIRSTMATE_ERROR; nothing was changed\" >&2"
-    },
-    {
-      "id": "site:bin/fm-teardown.sh:20c9180465",
-      "rule": "S1",
-      "text": "echo \"REFUSED: shared pool slot $slot $FM_TASK_COPY_SLOT_REASON; prove a durable lease before retiri"
-    },
-    {
-      "id": "site:bin/fm-teardown.sh:874c64ec52",
-      "rule": "S1",
-      "text": "echo \"Treehouse 2.3.1-fm has no supported non-forcing route to replace this recovered-state lease: t"
     },
     {
       "id": "site:bin/fm-teardown.sh:2a76b8cb2e",

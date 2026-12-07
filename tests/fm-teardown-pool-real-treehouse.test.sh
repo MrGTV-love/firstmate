@@ -18,7 +18,7 @@ fm_test_require_real_treehouse get-lease
 # is the positive control: it is returned.
 test_a_skipped_row_naming_another_holder_is_never_returned_by_the_real_treehouse() {
   local case_dir real th_root log other own state rc=0
-  real=$(command -v treehouse 2>/dev/null || true)
+  real=$(fm_test_treehouse_bin 2>/dev/null || true)
   case_dir=$(make_case skipped-foreign-holder)
   write_meta "$case_dir" no-mistakes ship
   mkdir -p "$case_dir/data/task-x1"
@@ -38,7 +38,7 @@ printf '%s\n' "\$*" >> '$log'
 TREEHOUSE_ROOT='$th_root' exec '$real' "\$@"
 SH
   chmod +x "$case_dir/fakebin/treehouse"
-  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  FM_HERDR_BIN='' FM_TREEHOUSE_BIN="$case_dir/fakebin/treehouse" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "foreign-holder: teardown should complete"$'\n'"$(cat "$case_dir/stderr")"
   [ "$(jq -r --arg p "$other" '.worktrees[] | select(.path == $p) | .lease_holder' "$state")" = not-leased-by-this-home ] \
     || fail "foreign-holder: the lease of another holder was released: $(jq -c --arg p "$other" '.worktrees[] | select(.path == $p)' "$state")"
