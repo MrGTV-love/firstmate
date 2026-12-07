@@ -534,8 +534,7 @@ for mode_tag, rule_name, max_sil, extra_env in (
 
 # 2k2. No wall-clock limit: a command that keeps printing runs to completion well past the former 6 hour seam's test value.
 loud_res = subprocess.run(
-    [sys.executable, str(helper), 'run', 'loud.no-wall-clock', '--', sys.executable, '-c',
-     'import time\nfor _ in range(15): print("tick", flush=True); time.sleep(0.2)\n'],
+    [sys.executable, str(helper), 'run', 'loud.no-wall-clock', '--', sys.executable, '-c', 'import time\nfor _ in range(15): print("tick", flush=True); time.sleep(0.2)\n'],
     env=dict(env, FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='1'), cwd=workrepo, capture_output=True, text=True, timeout=30,
 )
 assert loud_res.returncode == 0 and loud_res.stdout.count('tick') == 15, (loud_res.returncode, loud_res.stderr)

@@ -2493,11 +2493,11 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
             _steps = {'active-1': ('review', 'fixing', 4100, None), 'ci-resume': ('ci', 'running', None, None)}
             _hist = {'active-1': 0, 'ci-resume': 0}
             _admit_fresh, _reason_fresh = _mod.admission(
-                [], _report, _running, _counted, _steps, {}, 18, 'other',
+                [], _report, _running, _counted, _steps, {}, 'other',
                 self_run=None, measured=_measured, history=_hist, class_reserve_spec=('slack', 0),
             )
             _admit_lg, _reason_lg = _mod.admission(
-                [], _report, _running, _counted, _steps, {}, 18, 'other',
+                [], _report, _running, _counted, _steps, {}, 'other',
                 self_run='ci-resume', measured=_measured, history=_hist, class_reserve_spec=('slack', 0),
             )
             assert not _admit_fresh and ('class_reserve=%d' % (8 * GIB)) in _reason_fresh, (_admit_fresh, _reason_fresh)

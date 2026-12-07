@@ -304,10 +304,11 @@ sys.exit(module.main())
 # is idle. Under a 10x clock the 60 s window is 6 real seconds, about six CPU
 # samples (one per real second), and the 30 s bound 3, so the stop lands about
 # nine real seconds after the 3 s burst ends; a window that never slid past the
-# burst would hold the clock until the 60 real second absolute limit.
+# burst would never stop the run.
 tenfold_clock = tmp / 'tenfold-clock-run.py'
 tenfold_clock.write_text(scaled_clock.read_text().replace('real() * 30', 'real() * 10'))
-burst = creep.replace('while True:', 'while time.process_time() < 3:\n    pass\nwhile True:', 1)
+burst = creep.replace('while time.monotonic() < until:', 'while time.process_time() < 3:\n    pass\nwhile time.monotonic() < until:', 1)
+assert burst != creep, 'the burst child no longer derives from the creep loop'
 burst_cpu, burst_pid = tmp / 'burst.cpu', tmp / 'burst.pid'
 begun = time.monotonic()
 bursted = subprocess.run([sys.executable, str(tenfold_clock), str(helper), 'run', 'creep.burst', '--', sys.executable, '-c', burst, str(burst_cpu), str(burst_pid)],
