@@ -1470,10 +1470,8 @@ scan_seam_run() { # <jump-seconds> [<clock-file>]: prints "SECONDS=<n>" after th
   [ -n "$line" ] || fail "the spawn's custody scan line was not found"
   FM_TEST_JUMP_AT_SCAN=$1 BASH_ENV="$clock" bash -c '
     PROJ_ABS=/scratch/project STATE=/scratch/state SPAWN_ACQUIRE_T0=100 SECONDS=100
-    fm_task_copy_pool_slots_hold_no_current_copy() { return 0; }
-    spawn_acquire_bound_check() { :; }
-    '"$line"'
-    spawn_acquire_bound_check
+    fm_task_copy_pool_slots_hold_no_current_copy() { return 0; }; spawn_acquire_bound_check() { :; }
+    '"$line"'; spawn_acquire_bound_check
     printf "SECONDS=%s\n" "$SECONDS"'
 }
 
