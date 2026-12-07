@@ -749,7 +749,6 @@ SH
     FM_TEST_CUSTOM_LAUNCHER_PID="$launcher_pid_file" \
     PATH="$dir/fakebin:$BASE_PATH" "$WATCH" \
     > "$dir/watch.out" 2> "$dir/watch.err" &
-  # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   pid=$!
   i=0
   while [ "$i" -lt 100 ]; do
@@ -964,7 +963,6 @@ SH
   FM_TEST_ROOT="$ROOT" FM_TEST_LOCK="$PR_POLL_HOLDER_LOCK" \
     FM_TEST_ACQUIRED="$PR_POLL_HOLDER_ACQUIRED" FM_TEST_RELEASE="$PR_POLL_HOLDER_RELEASE" \
     "$dir/poll-publish-holder.sh" &
-  # shellcheck disable=SC2031 # The background PID is captured immediately in this shell.
   PR_POLL_HOLDER_PID=$!
   for i in $(seq 1 100); do
     [ -e "$PR_POLL_HOLDER_ACQUIRED" ] && return 0

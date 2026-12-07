@@ -8,28 +8,20 @@
 # invokes this owner on its default (no explicit-path) path, which CI and
 # commands.lint both use.
 #
-# The actionlint version is a maintained pin, not a freeze: CI and
-# --strict-version refuse a different local actionlint, while an ordinary local
-# run warns and proceeds so a newer local tool is not a wall.
+# actionlint runs only at the version bin/fm-tools.tsv pins, resolved through
+# bin/fm-tools-lib.sh to a verified per-version binary and installed on first
+# use; it is never looked up on PATH.
 #
 # Usage:
 #   fm-lint-workflows.sh                 lint workflows under this repo
 #   fm-lint-workflows.sh --root <dir>    lint workflows under <dir>
 #   fm-lint-workflows.sh <path>...       lint explicit workflow files
-#   fm-lint-workflows.sh --required-version
-#   fm-lint-workflows.sh --strict-version
 #   fm-lint-workflows.sh --help
 set -eu
 
-REQUIRED_ACTIONLINT=1.7.12
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SELF="$SELF_DIR/fm-lint-workflows.sh"
 ROOT="$(cd "$SELF_DIR/.." && pwd)"
-
-if [ "${1:-}" = "--required-version" ]; then
-  printf '%s\n' "$REQUIRED_ACTIONLINT"
-  exit 0
-fi
 
 fm_lint_workflows_usage() {
   awk '
@@ -40,7 +32,6 @@ fm_lint_workflows_usage() {
 }
 
 EXPLICIT_ROOT=
-STRICT_VERSION=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --root)
@@ -53,10 +44,6 @@ while [ "$#" -gt 0 ]; do
       ;;
     --root=*)
       EXPLICIT_ROOT=${1#*=}
-      shift
-      ;;
-    --strict-version)
-      STRICT_VERSION=1
       shift
       ;;
     --help|-h)
@@ -121,24 +108,10 @@ else
   fi
 fi
 
-if ! command -v actionlint >/dev/null 2>&1; then
-  printf 'fm-lint-workflows.sh: actionlint not found; install actionlint %s with bin/fm-install-actionlint.sh <destination-directory> and put that directory on PATH.\n' \
-    "$REQUIRED_ACTIONLINT" >&2
-  exit 1
-fi
-ACTIONLINT_BIN=$(command -v actionlint)
-resolved=$("$ACTIONLINT_BIN" -version | awk 'NR==1 {print; exit}')
-printf 'fm-lint-workflows.sh: actionlint %s (pinned %s)\n' "$resolved" "$REQUIRED_ACTIONLINT" >&2
-if [ "$resolved" != "$REQUIRED_ACTIONLINT" ]; then
-  if [ "${STRICT_VERSION:-0}" = 1 ] || [ "${FM_LINT_STRICT_VERSION:-0}" = 1 ] \
-    || [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
-    printf 'fm-lint-workflows.sh: actionlint %s required for CI parity, found %s. Install %s with bin/fm-install-actionlint.sh <destination-directory>.\n' \
-      "$REQUIRED_ACTIONLINT" "$resolved" "$REQUIRED_ACTIONLINT" >&2
-    exit 1
-  fi
-  printf 'fm-lint-workflows.sh: WARNING: actionlint %s differs from the CI pin %s; local workflow findings may differ. Install %s with bin/fm-install-actionlint.sh <destination-directory>, or pass --strict-version to make this an error.\n' \
-    "$resolved" "$REQUIRED_ACTIONLINT" "$REQUIRED_ACTIONLINT" >&2
-fi
+# shellcheck source=bin/fm-tools-lib.sh
+. "$SELF_DIR/fm-tools-lib.sh"
+ACTIONLINT_BIN=$(fm_tool_path actionlint) || exit 1
+printf 'fm-lint-workflows.sh: actionlint %s (%s)\n' "$(fm_tool_path_version "$ACTIONLINT_BIN")" "$ACTIONLINT_BIN" >&2
 
 # fm-lint.sh owns ShellCheck of the canonical shell set. Disable actionlint's
 # extra shell and Python subprocess linters so this gate is the named workflow

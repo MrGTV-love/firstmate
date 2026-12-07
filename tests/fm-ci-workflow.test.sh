@@ -17,6 +17,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=bin/fm-tools-lib.sh
+. "$ROOT/bin/fm-tools-lib.sh"
 
 CI_WORKFLOW="$ROOT/.github/workflows/ci.yml"
 
@@ -75,7 +77,7 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("timeout-minutes
 # Tier membership is the executable inventory of the timeout policy: a new job
 # must join a tier, and a job-level value outside these tiers is exactly the
 # one-off number the policy removed.
-FAST_TIER_JOBS='pr-plan ci-gate test-coverage invariants tests-timing-aggregate'
+FAST_TIER_JOBS='pr-plan ci-gate test-coverage invariants tests-timing-aggregate tool-assets'
 NORMAL_TIER_JOBS='lint lint-pr tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3 tests-portable-family-parallel tests-portable-serial cpu-pass-concurrency macos-stock-bash'
 HEAVY_TIER_JOBS='tests-herdr'
 
@@ -422,8 +424,8 @@ lane_keys = {
   "tests-portable-parallel-3" => "parallel_3", "tests-portable-family-parallel" => "family_parallel",
   "tests-portable-serial" => "serial", "tests-herdr" => "herdr",
 }
-raise "pr-plan outputs must be exactly run_full, run_macos and one plan per shard lane job" \
-  unless jobs.fetch("pr-plan").fetch("outputs").keys.sort == (%w[run_full run_macos] + lane_keys.values).sort
+raise "pr-plan outputs must be exactly run_full, run_macos, verify_tools and one plan per shard lane job" \
+  unless jobs.fetch("pr-plan").fetch("outputs").keys.sort == (%w[run_full run_macos verify_tools] + lane_keys.values).sort
 raise "pr-plan must plan every event, not only pull requests" if jobs.fetch("pr-plan").key?("if")
 gate = jobs.fetch("ci-gate")
 lint_uploads = jobs.fetch("lint").fetch("steps").select do |s|
@@ -492,8 +494,8 @@ full = %w[lint cpu-pass-concurrency macos-stock-bash tests-timing-aggregate] + l
 always = %w[pr-plan test-coverage invariants ci-gate]
 narrow = %w[lint-pr tests-timing-aggregate]
 # A plan as pr-plan records it; planned lane jobs get a non-empty value.
-plan = lambda do |run_full, planned = [], macos = "false"|
-  outputs = {"run_full" => run_full, "run_macos" => macos}
+plan = lambda do |run_full, planned = [], macos = "false", tools = "false"|
+  outputs = {"run_full" => run_full, "run_macos" => macos, "verify_tools" => tools}
   lane_keys.each { |job, key| outputs[key] = planned.include?(job) ? "planned" : "" }
   {"pr-plan" => outputs}
 end
@@ -511,6 +513,16 @@ cases = {
     [{event: "pull_request", outputs: plan.call("false", [], "true")}, always + narrow + ["macos-stock-bash"], true],
   "escalated PR" => [{event: "pull_request", outputs: full_plan}, always + full, true],
   "PR whose plan failed" => [{event: "pull_request", outputs: {}, results: {"pr-plan" => "failure"}}, always, false],
+  "PR changing the tool registry" => [{event: "pull_request", outputs: plan.call("true", lanes, "true", "true")}, always + full + ["tool-assets"], true],
+  "PR changing the tool registry with a failed asset check" =>
+    [{event: "pull_request", outputs: plan.call("true", lanes, "true", "true"), results: {"tool-assets" => "failure"}},
+     always + full + ["tool-assets"], false],
+  "PR changing the tool registry with a skipped asset check" =>
+    [{event: "pull_request", outputs: plan.call("true", lanes, "true", "true"), results: {"tool-assets" => "skipped"}},
+     always + full + ["tool-assets"], false],
+  "PR changing the tool registry with a skipped macOS resolution" =>
+    [{event: "pull_request", outputs: plan.call("true", lanes, "true", "true"), results: {"macos-stock-bash" => "skipped"}},
+     always + full + ["tool-assets"], false],
   "narrow PR with a failed planned shard" =>
     [{event: "pull_request", outputs: plan.call("false", some), results: {"tests-portable-serial" => "failure"}}, always + narrow + some, false],
   "narrow PR with a planned lane that never ran" =>
@@ -594,9 +606,9 @@ members = all_lanes.map { |lane| Thread.new { [lane, runner.call("--list", "--la
 # Joined at run time so this file never names the path, which would map it to
 # this suite through the selector's reference scan.
 unmapped = File.join("fixture-unmapped-area", "notes.txt")
-full = {"run_full" => "true", "run_macos" => "false"}
-narrow = {"run_full" => "false", "run_macos" => "false"}
-shell = {"run_full" => "false", "run_macos" => "true"}
+full = {"run_full" => "true", "run_macos" => "false", "verify_tools" => "false"}
+narrow = {"run_full" => "false", "run_macos" => "false", "verify_tools" => "false"}
+shell = {"run_full" => "false", "run_macos" => "true", "verify_tools" => "false"}
 [
   ["push to main", "README.md", [], "push", full, "event:push"],
   ["two-file docs", ["README.md", "docs/architecture.md"], [], "pull_request", narrow, "changed-gate", "serial"],
@@ -605,6 +617,7 @@ shell = {"run_full" => "false", "run_macos" => "true"}
   ["unrelated label", "README.md", ["docs"], "pull_request", narrow, "changed-gate"],
   ["core infra", ".github/workflows/ci.yml", [], "pull_request", full, "core-infra:.github/workflows/ci.yml"],
   ["core runner engine", "bin/fm-test-run.sh", [], "pull_request", full.merge("run_macos" => "true"), "core-infra:bin/fm-test-run.sh"],
+  ["tool registry", "bin/fm-tools.tsv", [], "pull_request", full.merge("run_macos" => "true", "verify_tools" => "true"), "core-infra:bin/fm-tools.tsv"],
   ["weight hints manifest", "tests/manifests/weight-hints.tsv", [], "pull_request", narrow, "changed-gate"],
   ["family tests manifest", "tests/manifests/families/pure-contract-unit.tests", [], "pull_request", narrow, "changed-gate"],
   ["broad selection", "bin/fm-pr-merge.sh", [], "pull_request", shell, "changed-gate"],
@@ -644,7 +657,7 @@ shell = {"run_full" => "false", "run_macos" => "true"}
   got = File.readlines(output, chomp: true).map { |l| l.split("=", 2) }.to_h
   raise "#{label}: expected reason #{reason}, log was #{log}" unless log.match?(/reason=#{Regexp.escape(reason)}/)
   raise "#{label}: recorded #{got.inspect}, expected #{want.inspect}" \
-    unless got.slice("run_full", "run_macos") == want
+    unless got.slice("run_full", "run_macos", "verify_tools") == want
   planned = []
   (1..3).each do |k|
     value = got.fetch("parallel_#{k}", "")
@@ -804,25 +817,21 @@ PY
 }
 
 test_lint_changed_base_overrides_ci_full_inventory() {
-  local tmp repo out rc required_sc
+  local tmp repo out rc
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-lint-changed-base.XXXXXX") || fail "mktemp failed"
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
   mkdir -p "$repo/bin/backends" "$repo/tests" "$tmp/fakebin"
-  cp "$ROOT/bin/fm-lint.sh" "$ROOT/bin/fm-lint-cache.pl" "$ROOT/bin/fm-duration.py" "$repo/bin/"
+  cp "$ROOT/bin/fm-lint.sh" "$ROOT/bin/fm-lint-cache.pl" "$ROOT/bin/fm-duration.py" \
+    "$ROOT/bin/fm-tools-lib.sh" "$ROOT/bin/fm-tool.sh" "$ROOT/bin/fm-tools.tsv" "$repo/bin/"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/fm-lint-workflows.sh"
   chmod +x "$repo/bin/fm-lint.sh" "$repo/bin/fm-lint-workflows.sh"
-  required_sc=$("$repo/bin/fm-lint.sh" --required-version)
-  cat > "$tmp/fakebin/shellcheck" <<SH
-#!/usr/bin/env bash
-if [ "\${1:-}" = --version ]; then
-  printf 'ShellCheck - shell script analysis tool\nversion: %s\n' '$required_sc'
-  exit 0
-fi
-exit 0
-SH
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/fakebin/shellcheck"
   chmod +x "$tmp/fakebin/shellcheck"
+  # Lint never takes ShellCheck from PATH: register the fake as this run's pin.
+  "$ROOT/tests/fm-tool-fake-fixture.sh" "$ROOT/bin/fm-tools.tsv" "$tmp/fm-tools.tsv" "$tmp/tools" \
+    shellcheck "$tmp/fakebin/shellcheck" >/dev/null || fail "could not register the fake ShellCheck"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/a.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/b.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/backends/stub.sh"
@@ -864,7 +873,8 @@ SH
   printf '# doc-only change\n' > "$repo/README.md"
   git -C "$repo" add README.md
   git -C "$repo" commit -qm doc-only
-  out=$(PATH="$tmp/fakebin:$PATH" CI=true GITHUB_ACTIONS=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 2>&1) \
+  out=$(FM_TOOLS_FILE="$tmp/fm-tools.tsv" FM_TOOLS_DIR="$tmp/tools" CI=true GITHUB_ACTIONS=true \
+    "$repo/bin/fm-lint.sh" --changed-base HEAD^1 2>&1) \
     || fail "--changed-base zero-target run failed without main branch: $out"
   assert_contains "$out" "no changed lint targets" "zero-target --changed-base run did not report empty targets"
   pass "bin/fm-lint.sh --changed-base scopes CI PR runs while preserving default CI full inventory"
@@ -878,7 +888,7 @@ full_linux = %w[
   lint tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-parallel-3
   tests-portable-family-parallel tests-portable-serial tests-herdr
 ]
-pinned_ubuntu = %w[pr-plan test-coverage invariants cpu-pass-concurrency tests-timing-aggregate ci-gate]
+pinned_ubuntu = %w[pr-plan test-coverage invariants cpu-pass-concurrency tests-timing-aggregate ci-gate tool-assets]
 expected_all = (pr_fast_linux + full_linux + pinned_ubuntu + ["macos-stock-bash"]).sort
 raise "unaccounted jobs in runs-on check: #{(jobs.keys.sort - expected_all).inspect}" unless jobs.keys.sort == expected_all
 

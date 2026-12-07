@@ -19,7 +19,7 @@ jobs:
       - name: Compare the pinned versions with the latest releases
         run: |
           set +e
-          bin/fm-lint.sh --check-version
+          bin/fm-tool.sh latest
           rc=$?
           set -e
           case "$rc" in
