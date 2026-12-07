@@ -520,12 +520,12 @@ test_plan_names_the_owed_families_and_decides_nothing() {
   # shellcheck disable=SC2016  # jq program; single quotes are intended.
   "$JQ_BIN" -e --arg head "$HEAD1" '.schema == "fm-review-plan.v1" and .ok == true and .head == $head
     and .groups.ship == [{"model":"gpt-5.1","family":"openai"}]
-    and .uncovered == [{"group":"ship","families":["openai"]}]' <<<"$out" >/dev/null \
-    || fail "plan with no review must name the ship group and the openai family it owes: $out"
+    and .uncovered == [{"group":"ship","families":["openai"],"known_reader_outside":{"openai":["openai"]},"prefer_outside":[["openai"],["openai"]]}]' <<<"$out" >/dev/null \
+    || fail "plan with no review must name the ship group, the openai family it owes and the reader preference: $out"
   [ ! -e "$case_dir/home/state/review-records.jsonl" ] || fail "plan wrote a review record"
   record_review "$case_dir" "$HEAD1" PASS gpt-5.2 '{"ship":["gpt-5.1"]}' >/dev/null
   out=$(run_plan)
-  "$JQ_BIN" -e '.uncovered == [{"group":"ship","families":["openai"]}]' <<<"$out" >/dev/null \
+  "$JQ_BIN" -e '[.uncovered[] | del(.prefer_outside, .known_reader_outside)] == [{"group":"ship","families":["openai"]}]' <<<"$out" >/dev/null \
     || fail "a reader of the author's own family must leave the family owed: $out"
   record_review "$case_dir" "$HEAD1" PASS claude-opus-5-5 '{"ship":["gpt-5.1"]}' >/dev/null
   out=$(run_plan)
@@ -592,11 +592,11 @@ test_plan_agrees_with_verify_for_an_unrecorded_pipeline_family() {
       --task task-x1 --base "$BASE" "$@"
   }
   out=$(run_plan)
-  "$JQ_BIN" -e '.uncovered == [{"group":"ship","families":["unknown"],"reader_outside":[]}]' <<<"$out" >/dev/null \
+  "$JQ_BIN" -e '.uncovered == [{"group":"ship","families":["unknown"],"reader_outside":[],"known_reader_outside":{},"prefer_outside":[[],[]]}]' <<<"$out" >/dev/null \
     || fail "plan must let any known reader count first toward an unknown ship author: $out"
   record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["mystery-9"]}' >/dev/null || fail "record first-family read"
   out=$(run_plan)
-  "$JQ_BIN" -e '.uncovered == [{"group":"ship","families":["unknown"],"reader_outside":["anthropic"]}]' <<<"$out" >/dev/null \
+  "$JQ_BIN" -e '[.uncovered[] | del(.prefer_outside, .known_reader_outside)] == [{"group":"ship","families":["unknown"],"reader_outside":["anthropic"]}]' <<<"$out" >/dev/null \
     || fail "plan must ask for a second known family outside the first: $out"
   rc=0
   out=$(run_verify "$case_dir" "$HEAD1" --review-only --json) || rc=$?

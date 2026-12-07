@@ -141,7 +141,7 @@ The runner labels the group containing the Pi typecheck as shard 1, whose CI job
 The runner contract suite remains proven isolated but runs in the portable serial lane because its single measured duration exceeds the parallel budget.
 Read the derived packing estimates with that runner's `--check-coverage`; its header and `--help` own the output fields and the selection-specific `--list-scheduled` weight rules.
 The largest individual hint sets a lower bound on the estimated duration of any split, regardless of how evenly the remaining work is assigned.
-The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
+The CI cap follows the timeout tiers in [Timeouts](#timeouts) below.
 
 `--check-coverage` refuses a parallel member that has no `portable-parallel` hint and an imbalance of more than five percent between the smallest and largest lane totals, so a hints-only PR on the fast gate meets the same contract as full CI.
 The missing-hint refusal applies to portable parallel members, and a missing or malformed hints file also refuses coverage.
@@ -218,7 +218,7 @@ Its 338 cases first ran exactly once across three independently runnable files:
 `tests/fm-teardown-cleanup.test.sh` later split into itself plus `tests/fm-teardown-closeout.test.sh`, `tests/fm-teardown-docker.test.sh`, and `tests/fm-teardown-retained.test.sh`, and `tests/fm-teardown-pool.test.sh` into itself plus `tests/fm-teardown-pool-nested.test.sh`; `tests/fm-teardown-copy-closeout.test.sh` then took cases from both the Docker and the pool-nested files, so the areas in the last two rows now span those files.
 The record-less `--copy` teardown is a later area of its own, in `tests/fm-teardown-by-path.test.sh`, `tests/fm-teardown-by-path-edge.test.sh`, and `tests/fm-teardown-by-path-audit.test.sh`; the later real-Treehouse skipped-row case is in `tests/fm-teardown-pool-real-treehouse.test.sh`, in the `real-treehouse` family, not `pr-forge`.
 On 2026-11-29 after green run [46237307460](https://github.com/MrGTV-love/firstmate/actions/runs/46237307460) showed `fm-open-loops.test.sh` (25.2m), `fm-teardown.test.sh` (24.2m), `fm-teardown-closeout.test.sh` (23.1m), `fm-watch-triage-waits-declared.test.sh` (20.6m), and `fm-teardown-pool.test.sh` (13.9m) dominating the `portable-family-parallel` critical path, those five monoliths split further (`fm-teardown` into 5 files under 1,000 lines with `tests/fm-teardown-bundle-helpers.sh`, `fm-teardown-closeout` into 3 files under 900 lines with `kept_tree` moved to `tests/fm-teardown-helpers.sh`, `fm-teardown-pool` into 3 files under 950 lines, `fm-open-loops` into 6 files with Blocks 2 through 8 in five `<850`-line sibling files, and `fm-watch-triage-waits-declared` into itself plus `tests/fm-watch-triage-waits-wedge.test.sh`), and `make_case()` in `tests/fm-teardown-helpers.sh` now caches one template repo and static fakebin per test invocation (measured 33% faster across 8 representative teardown cases locally without discounting CI packing weights, whose hints are apportioned from run 46237307460 by line or case share pending the next green CI timing aggregate).
-`tests/fm-control-rerecord-slot.test.sh` (2,668 lines from `#442`, above the 1,000-line cap that `bin/fm-test-size-guard.sh` enforces on `main`) is split into itself (core lifecycle and recovery cases), `tests/fm-control-rerecord-slot-controls.test.sh` (control-surface, audit, and scope-check cases), and `tests/fm-control-rerecord-slot-hardening.test.sh` (hardening, refusal, and signal-rollback cases), each under 1,000 lines, with the shared fixtures, helpers, and bash signal-order probe in `tests/fm-control-rerecord-slot-helpers.sh`.
+`tests/fm-control-rerecord-slot.test.sh` (2,668 lines from `#442`, above the 1,000-line target that `bin/fm-test-size-guard.sh` reports on) is split into itself (core lifecycle and recovery cases), `tests/fm-control-rerecord-slot-controls.test.sh` (control-surface, audit, and scope-check cases), and `tests/fm-control-rerecord-slot-hardening.test.sh` (hardening, refusal, and signal-rollback cases), each under 1,000 lines, with the shared fixtures, helpers, and bash signal-order probe in `tests/fm-control-rerecord-slot-helpers.sh`.
 Each row of the teardown table above now names an area that spans its file and every file split from it.
 
 Every group file sources `tests/fm-teardown-helpers.sh`, the three by-path files through `tests/fm-teardown-by-path-helpers.sh` and the two bundle files through `tests/fm-teardown-bundle-helpers.sh`, each of which adds its own files' fixtures; the shared helper owns every other fixture and assertion helper plus the working tree's temporary root, the birth-identity fixture registry, and the EXIT cleanup.
@@ -544,7 +544,16 @@ The runner's `--list-lanes` and the jobs and matrices in [`.github/workflows/ci.
 Ordinary PRs run only the shards that hold one of their selected tests: `pr-plan` uploads the `--changed` selection, lists the lanes holding it with `bin/fm-test-run.sh --list-lanes --only-file`, and each planned lane runs `--lane <lane> --only-file` on that list, plus the macOS job when shell files change.
 A filtered shard runs a subset of its scripts, so it never needs more time than the full-suite run of that shard.
 `pr-plan` escalates a PR to the full suite on the `full-ci` label, a core CI or runner file edit, or a changed path no changed-test mapping covers.
-On every run, `ci-gate` reads the results of all other jobs and is the single required CI context.
+On every run, `ci-gate` reads the results of all other jobs, the PR cancel job included, and is the single required CI context.
+On a same-repository pull request, the `cancel-on-failure` job starts once the planner, lint, coverage, and invariant jobs have reported, then cancels the rest of the run at the first failed, cancelled or timed-out job.
+It reads the run's job list once a minute, so about 16 concurrent watchers fit inside the per-repository 1,000-requests-an-hour `GITHUB_TOKEN` budget, and a replay of 205 PR runs measured a peak of 6 concurrent watchers.
+A rate-limited watcher fails open: after 5 consecutive failed job-list reads it exits green, CI gate is unaffected, and only that run's runner savings are lost.
+GitHub cancels only whole runs, so waiting for those cheap checks is what keeps a behavior failure from cutting them short.
+The serial, family-parallel, and Herdr matrices also fail fast on pull requests, which stops a failed shard's siblings without a token.
+Main pushes keep every result, so a broken trunk shows every failure at once.
+Fork pull requests keep every result except that in-matrix fail-fast, because their read-only token cannot cancel a run.
+A pull request with two independent behavior failures therefore shows only the first per run.
+Because the gate needs the cancel job, a green pull request run waits for its last poll, and a run cancelled from outside while it polls ends red.
 Compare complete before/after runs, preserve cancelled and partial-run evidence, and measure a representative normal-run sample before claiming a P95 improvement.
 The workflow retains per-PR supersession and coalesces main pushes into one group per branch, so a burst of merges queues one pending run for the newest commit and never cancels the running one.
 The compliance workflow keeps its own event semantics.
@@ -557,7 +566,7 @@ Changed-file selection maps the flat omp bordered captures to `fm-composer-lib.t
 
 ## Timeouts
 
-CI job timeouts follow one three-tier policy, so the workflow reads as a policy rather than as a collection of per-job numbers.
+CI job timeouts follow one four-tier policy, so the workflow reads as a policy rather than as a collection of per-job numbers.
 Every tier is a hang tripwire with headroom above the healthy duration, never a packing estimate or a runtime target.
 A lane that reaches its tier bound needs investigation and a distribution or runtime fix.
 The bounds sit at true extremes, far above healthy duration, so a loaded runner slowing a healthy lane does not reach them, and they are never a target for new work to grow into.
@@ -567,6 +576,7 @@ The bounds sit at true extremes, far above healthy duration, so a loaded runner 
 | Fast | PR gate planner, CI gate, coverage guard, repo invariants, timing aggregate | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
 | Normal | lint partitions, PR changed lint, portable parallel shards, portable family-parallel shards, portable serial shards, CPU pass concurrency proofs, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
 | Heavy | Herdr | family-run step 60 minutes under a 120-minute job-level last-resort backstop | Across the last 30 completed `ci.yml` runs (run numbers 425 to 454), the 29 successful family-run steps took 13m51s to 17m12s. Three times the longest is 51m36s, so the step is capped at 60 minutes, an extreme hang tripwire a loaded runner does not reach. It fails a wedged suite while the `always()` cleanup and timing upload still run, and the job cap only catches a hang outside that step. |
+| Watcher | PR cancel job | 360 minutes, GitHub's hosted maximum, as an outer cap only | The job watches until every other job has ended, so their own timeouts end it first, and a Herdr job that starts late and fails near its own limit still triggers the cancel. Reaching the cap means a job was still unfinished after six hours, and CI gate waits on that job anyway. |
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) holds the executable values and names each job's tier beside its `timeout-minutes`.
 
@@ -575,5 +585,5 @@ It still requires a successful relaunch, exactly one captain-facing wake, the du
 This fixes the former 30-second observation window, which could stop a healthy relaunch before its own deadline; it does not change production relaunch bounds or CI job timeouts.
 The same test declares its inherited config inputs in `remote_env`, so adding unrelated production defaults cannot lengthen its bounded inheritance and launch-barrier setup.
 
-[`tests/fm-ci-workflow.test.sh`](../tests/fm-ci-workflow.test.sh) holds the policy against the parsed workflow: every job belongs to exactly one tier, the workflow carries exactly three distinct job-level values, the fast tier stays within 5-10 minutes, the normal jobs share one 60-minute budget, and the Herdr family-run step is the 60-minute tripwire below its 120-minute job backstop with an `always()` teardown after it.
+[`tests/fm-ci-workflow.test.sh`](../tests/fm-ci-workflow.test.sh) holds the policy against the parsed workflow: every job belongs to exactly one tier, the workflow carries exactly four distinct job-level values, the fast tier stays within 5-10 minutes, the normal jobs share one 60-minute budget, the Herdr family-run step is the 60-minute tripwire below its 120-minute job backstop with an `always()` teardown after it, and [`tests/fm-ci-cancel-on-failure.test.sh`](../tests/fm-ci-cancel-on-failure.test.sh) holds the PR cancel job's outer cap at the 360-minute hosted maximum, above every other job's timeout.
 A passing coverage guard does not establish a healthy job duration; refresh the healthy figures above from the lanes' uploaded timing artifacts.
