@@ -181,7 +181,6 @@ portable-serial	tests/fm-jev-guard-omp-live-e2e.test.sh	876
 portable-serial	tests/fm-jev-guard.test.sh	342158
 portable-serial	tests/fm-keep-ai-trailers-home-local.test.sh	40547
 portable-serial	tests/fm-kimi-harness.test.sh	73812
-portable-serial	tests/fm-landing-loop-train.test.sh	5000
 portable-serial	tests/fm-landing-loop.test.sh	5000
 portable-serial	tests/fm-launch-prompt-signals-live-e2e.test.sh	489
 portable-serial	tests/fm-launch-proof.test.sh	11537
@@ -497,7 +496,6 @@ portable-family-parallel	tests/fm-harness-precedence.test.sh	7447
 portable-family-parallel	tests/fm-idle-session-reap.test.sh	165274
 portable-family-parallel	tests/fm-inactive-reconcile.test.sh	150892
 portable-family-parallel	tests/fm-kimi-harness.test.sh	99508
-portable-family-parallel	tests/fm-landing-loop-train.test.sh	18502
 portable-family-parallel	tests/fm-landing-loop.test.sh	17400
 portable-family-parallel	tests/fm-lint-workflows.test.sh	2447
 portable-family-parallel	tests/fm-live-gate.test.sh	39729

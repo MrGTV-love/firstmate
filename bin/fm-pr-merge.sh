@@ -34,13 +34,12 @@
 # .agents/skills/ship-landing/SKILL.md owns the train planning procedure.
 # This is installation-local coordination, not a lock against external forge
 # users or independent installations with their own explicit maintainer grants;
-# the live tree and head checks still apply.
+# the live head checks still apply.
 # A repair PR opened by a direct session has no state/<id>.meta. The merge gates
 # guard against landing unproven code, and a task record proves nothing they
 # judge, so that landing home lands such a GitHub PR taskless when no record
-# exists for the given id and the PR repository is a remote of this code root;
-# GitLab and Forgejo lack the tested landing tree and base-tip re-read. The given
-# id must be the PR's own identity, pr-github.com-<owner>-<repo>-<number> in
+# exists for the given id and the PR repository is a remote of this code root.
+# The given id must be the PR's own identity, pr-github.com-<owner>-<repo>-<number> in
 # lowercase, so the captain hold checked is never the caller's choice. With no
 # merge poll to record a queued outcome, it refuses any --auto argument and any
 # base whose rules do not prove there is no merge queue. It also refuses
@@ -57,7 +56,6 @@
 # taskless, and is refused by name, at selection and again under the landing lock
 # immediately before the merge call.
 # A task record that cannot be read also refuses the taskless landing.
-# Tested-tree verification takes local objects from this code root.
 # A merge command that fails on a PR then read back merged records the outcome
 # as external, because this invocation cannot prove it landed the PR, and still
 # exits with that failure.
@@ -91,26 +89,15 @@
 # Only the final attempt is reported: incomplete sources remain unreadable,
 # never evidence that a required check is missing, and exhausted UNKNOWN alone
 # reports mergeability still pending rather than unmergeable.
-# github_landing_tree_safe owns the tested landing-tree rule, its conservative
-# ancestry fallback, and the final-read recomputation. No waiver applies.
-# The tip is read again immediately before the forge command, because the
-# head binding below does not extend to the base; a tip that lands in the
-# seconds between that last read and GitHub applying the merge is a residual
-# this script cannot close. A merge that enters the base's merge queue,
-# proven live at both reads, into a base whose required set the verify read
-# found complete and non-empty, uses the queue's separate tree proof, never
-# skipping the check reads, because it runs those checks on the combined tree
-# itself; an unreadable queue rule or required set is retried as unreadable at
-# verify, and when verify relied on the queue, a last read that cannot prove
-# the queue again, whether unreadable or not, refuses as unreadable, never
-# judged as a head that lacks the tip;
-# github_merge_enters_queue below owns that proof. Off a proven queue, an
-# attended --auto merge also needs a live mergeStateStatus at that last read
+# The head need not contain the base tip: a behind-base head that GitHub
+# reports MERGEABLE merges, and main's own CI after the merge owns the
+# combined tree. Off a proven merge queue (github_merge_enters_queue below),
+# an attended --auto merge also needs a live mergeStateStatus at the last read
 # where GitHub merges at once (CLEAN, HAS_HOOKS or UNSTABLE), because in any
-# other state GitHub arms auto-merge, which can land later on a tip no check
-# ran with; and when such a request, whether or not gh succeeded, does not
-# read back merged or queued, github_disarm_auto_merge below disarms it and
-# confirms that with a fresh read.
+# other state GitHub arms auto-merge, which lands later, outside this run's
+# hold, away-authority and outcome checks; and when such a request, whether or
+# not gh succeeded, does not read back merged or queued,
+# github_disarm_auto_merge below disarms it and confirms that with a fresh read.
 # A required check that never reported is absent from the checks
 # list rather than red, so github_read_required_contexts below reads the
 # required set from classic branch protection and active rulesets. Check-run
@@ -695,10 +682,8 @@ fi
 MERGE_CONTROL_LOCK=
 MERGE_META_LOCK=
 MERGE_VERIFY_LOG=
-FM_PR_TREE_SCRATCH=
 merge_control_cleanup() {
   [ -z "$MERGE_VERIFY_LOG" ] || rm -f "$MERGE_VERIFY_LOG"
-  [ -z "$FM_PR_TREE_SCRATCH" ] || rm -rf "$FM_PR_TREE_SCRATCH"
   [ -z "$MERGE_META_LOCK" ] || fm_lock_release "$MERGE_META_LOCK" || true
   fm_afk_contract_lock_release || true
   [ -z "$MERGE_CONTROL_LOCK" ] || fm_lock_release "$MERGE_CONTROL_LOCK" || true
@@ -808,8 +793,6 @@ VERIFICATION
 # returns non-zero after reporting every condition that failed.
 FM_PR_MERGE_HEAD=
 FM_PR_MERGE_BASE=
-FM_PR_MERGE_BASE_TIP=
-FM_PR_MERGE_TESTED_TREE=
 FM_PR_GITLAB_ASYNC_CONFIGURED=false
 gitlab_verify_mergeable() {
   local json fields line
@@ -1302,61 +1285,6 @@ github_required_checks_missing() {
   ' 2>/dev/null || return 1
 }
 
-# Read the live base tip and ancestry fallback from the compare API, not
-# baseRefOid (which can describe the last head push). Run timing cannot prove
-# which merge tree CI tested; github_landing_tree_safe owns that decision.
-FM_PR_BASE_TIP=
-FM_PR_BASE_BUILT_ON=
-FM_PR_BASE_BEHIND=
-github_read_base_containment() {
-  local head=$1 base=$2 comparison fields
-  FM_PR_BASE_TIP=
-  FM_PR_BASE_BUILT_ON=
-  FM_PR_BASE_BEHIND=
-  comparison=$(gh api "repos/$PR_OWNER/$PR_REPO/compare/$(github_urlencode_path_segment "$base")...$head?per_page=1" 2>/dev/null) \
-    || return 1
-  fields=$(printf '%s' "$comparison" | jq -r '
-    if (.base_commit.sha | type) == "string" and (.base_commit.sha | test("^[0-9a-f]{40}$"))
-       and (.merge_base_commit.sha | type) == "string" and (.merge_base_commit.sha | test("^[0-9a-f]{40}$"))
-       and (.behind_by | type) == "number" and .behind_by >= 0 and .behind_by == (.behind_by | floor)
-    then "\(.base_commit.sha) \(.merge_base_commit.sha) \(.behind_by)"
-    else error("unreadable comparison") end' 2>/dev/null) || return 1
-  read -r FM_PR_BASE_TIP FM_PR_BASE_BUILT_ON FM_PR_BASE_BEHIND <<FIELDS
-$fields
-FIELDS
-}
-
-# Landing-tree contract: for merge/squash, complete Actions records must prove
-# the live merge-tree equals every run's checked-out tree. A valid record that
-# proves a different tree refuses even if ancestry holds (including reverts).
-# Missing/unreadable/unverifiable evidence and rebase retain ancestry, never
-# infer safety from disjoint paths or run timing. Verify reads and checks the
-# records once per head; the final read passes offline, so between its tip read
-# and the merge it only recomputes merge-tree locally against those records.
-# The remaining seconds between the final read and GitHub's merge are not atomic.
-FM_PR_TESTED_TREE=
-FM_PR_TREE_RECORDS_ELIGIBLE=false
-github_tree_records_apply() {
-  [ "$FM_PR_TREE_RECORDS_ELIGIBLE" = true ] || return 1
-  case "$FM_PR_GITHUB_CALLER_METHOD" in
-    merge|squash|'') return 0 ;;
-  esac
-  return 1
-}
-github_landing_tree_safe() {
-  local head=$1 tip=$2 mode=${3:-} status=0 worktree
-  FM_PR_TESTED_TREE=
-  if github_tree_records_apply; then
-    worktree=$FM_ROOT
-    [ "$TASKLESS" = true ] || worktree=$(grep '^worktree=' "$META" | tail -1 | cut -d= -f2- || true)
-    FM_PR_TESTED_TREE=$(python3 "$SCRIPT_DIR/fm-tested-tree.py" "$PR_OWNER/$PR_REPO" "$head" "$tip" \
-      "$FM_PR_TREE_SCRATCH" "$worktree" ${mode:+"$mode"}) || status=$?
-    [ "$status" -ne 0 ] || return 0
-    [ "$status" -eq 1 ] || return 1
-  fi
-  [ "$FM_PR_BASE_BEHIND" -eq 0 ]
-}
-
 # Pre-merge conditions from a live PR view, complete head rollup, base
 # requirements, and head producers. Sets FM_PR_MERGE_HEAD on success. Returns 3
 # for UNKNOWN alone, or 4 for an unreadable source or missing-check visibility
@@ -1368,7 +1296,6 @@ github_verify_mergeable() {
   local state='' draft='' review_decision='' mergeable='' merge_state='' live_head='' base=''
   local kind action req_text required_known=true
   local any_pending=false any_failed=false
-  local lacks_tip='' queued=false queue_status
   local -a unwaived_red=() unwaived_missing=()
   FM_PR_WAIVED_RED=false
   FM_PR_WAIVED_MISSING=false
@@ -1376,7 +1303,6 @@ github_verify_mergeable() {
   FM_PR_GUARD_BASE=
   FM_PR_CHECKS_BLOCKED=false
   FM_PR_REQUIRED_BLOCKED=false
-  FM_PR_TREE_BLOCKED=false
 
   if ! json=$(gh pr view "$URL" --json state,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid 2>/dev/null) \
     || [ -z "$json" ]; then
@@ -1427,11 +1353,6 @@ FIELDS
     || ! red=$(github_checks_not_green "$json"); then
     echo "error: the GitHub pull request check rollup at head $live_head could not be read completely" >&2
     return 4
-  fi
-
-  FM_PR_TREE_RECORDS_ELIGIBLE=false
-  if printf '%s' "$rollup" | jq -e 'length > 0 and all(.[]; .__typename == "CheckRun")' >/dev/null 2>&1; then
-    FM_PR_TREE_RECORDS_ELIGIBLE=true
   fi
 
   # Read the required set before judging individual checks, so each refusal
@@ -1560,35 +1481,6 @@ $missing
 EOF
   fi
 
-  # Verify the tested landing tree or its conservative ancestry fallback;
-  # github_merge_enters_queue owns the existing queue proof.
-  queue_status=0
-  github_merge_enters_queue "$base" || queue_status=$?
-  if [ "$queue_status" -eq 0 ]; then
-    queued=true
-  elif [ "$queue_status" -eq 2 ]; then
-    source_unreadable=true
-    refusals="$refusals  - whether this --auto merge enters the merge queue of base branch $base, and so whether head $live_head must contain its tip, could not be read
-"
-  elif ! github_read_base_containment "$live_head" "$base"; then
-    source_unreadable=true
-    refusals="$refusals  - whether head $live_head contains the current tip of base branch $base could not be read
-"
-  elif [ -n "$other_refusals" ] && [ "$source_unreadable" = false ] && github_tree_records_apply; then
-    [ "$FM_PR_BASE_BEHIND" -eq 0 ] \
-      || refusals="$refusals  - head $live_head lacks the current tip $FM_PR_BASE_TIP of base branch $base ($FM_PR_BASE_BEHIND commits behind); whether its tested-tree records cover the tree this merge would land is checked once the refusals above clear
-"
-  elif ! github_landing_tree_safe "$live_head" "$FM_PR_BASE_TIP"; then
-    lacks_tip=$FM_PR_BASE_TIP
-    if [ "$FM_PR_BASE_BEHIND" -eq 0 ]; then
-      refusals="$refusals  - head $live_head contains the current tip, but the landing tree differs from its verified tested-tree records, so no check ran on the tree this merge would land
-"
-    else
-      refusals="$refusals  - head $live_head lacks the current tip $FM_PR_BASE_TIP of base branch $base ($FM_PR_BASE_BEHIND commits behind): it was built on $base at $FM_PR_BASE_BUILT_ON, so no check ran on the tree this merge would land
-"
-    fi
-  fi
-
   if [ -n "$mergeable_refusal" ]; then
     if [ -z "$refusals" ] && [ "$mergeable" = UNKNOWN ]; then
       return 3
@@ -1602,18 +1494,10 @@ EOF
     # to report.
     [ -z "$uncovered" ] || FM_PR_CHECKS_BLOCKED=true
     [ -z "$unreported" ] || FM_PR_REQUIRED_BLOCKED=true
-    [ -z "$lacks_tip" ] || FM_PR_TREE_BLOCKED=true
     printf 'error: refusing to merge %s\n' "$URL" >&2
     printf '%s' "$refusals" >&2
     [ -z "$uncovered" ] || printf 'error: these checks are not green: %s\n' "$uncovered" >&2
     [ -z "$unreported" ] || printf 'error: these required checks have not reported: %s\n' "$unreported" >&2
-    if [ -n "$lacks_tip" ] && [ "$FM_PR_BASE_BEHIND" -eq 0 ]; then
-      printf 'Push a new head commit to the branch, so CI tests the tree this merge would land on %s at %s. Re-running the jobs or reopening the pull request does not change the tested tree, and no waiver applies. When the new checks pass, re-run this merge: %s %s %s\n' \
-        "$base" "$lacks_tip" "$0" "$ID" "$URL" >&2
-    elif [ -n "$lacks_tip" ]; then
-      printf 'Update the branch so its head contains %s at %s (rebase onto it or merge it into the branch, then push), so CI runs on the combined tree. Re-running the jobs or reopening the pull request does not change the tree, and no waiver applies. When the new checks pass, re-run this merge: %s %s %s\n' \
-        "$base" "$lacks_tip" "$0" "$ID" "$URL" >&2
-    fi
     if [ -n "$uncovered" ] || [ -n "$unreported" ]; then
       if [ "$any_pending" = true ]; then
         printf 'Wait for the pending or unreported check to report, then re-run this merge: %s %s %s\n' \
@@ -1638,7 +1522,6 @@ EOF
         done
       fi
     fi
-    [ -z "$lacks_tip" ] || return 1
     [ "$source_unreadable" = false ] || return 4
     if [ -z "$other_refusals" ] && [ -n "$unreported" ] \
       && { [ "$mergeable" = MERGEABLE ] || [ "$mergeable" = UNKNOWN ]; }; then
@@ -1646,22 +1529,8 @@ EOF
     fi
     return 1
   fi
-  if [ "$queued" = true ]; then
-    printf 'verified: %s is open and mergeable, with every unwaived required check reported and every unwaived check green at head %s, which enters the merge queue of base branch %s\n' \
-      "$URL" "$live_head" "$base" >&2
-    FM_PR_MERGE_BASE_TIP=
-    FM_PR_MERGE_TESTED_TREE=
-  elif [ -n "$FM_PR_TESTED_TREE" ]; then
-    printf 'verified: %s at head %s lands tested tree %s on current %s tip %s\n' \
-      "$URL" "$live_head" "$FM_PR_TESTED_TREE" "$base" "$FM_PR_BASE_TIP" >&2
-    FM_PR_MERGE_BASE_TIP=$FM_PR_BASE_TIP
-    FM_PR_MERGE_TESTED_TREE=$FM_PR_TESTED_TREE
-  else
-    printf 'verified: %s is open and mergeable, with every unwaived required check reported and every unwaived check green at head %s, which contains the current %s tip %s\n' \
-      "$URL" "$live_head" "$base" "$FM_PR_BASE_TIP" >&2
-    FM_PR_MERGE_BASE_TIP=$FM_PR_BASE_TIP
-    FM_PR_MERGE_TESTED_TREE=
-  fi
+  printf 'verified: %s is open and mergeable, with every unwaived required check reported and every unwaived check green at head %s\n' \
+    "$URL" "$live_head" >&2
   FM_PR_MERGE_HEAD=$live_head
   FM_PR_MERGE_BASE=$(printf '%s' "$json" | jq -er '.baseRefOid') || FM_PR_MERGE_BASE=
   fm_pr_head_valid "$FM_PR_MERGE_BASE" || { echo 'error: could not read the GitHub PR base commit for author evidence' >&2; return 4; }
@@ -1800,27 +1669,16 @@ github_branch_rules_unavailable_on_plan() {
 }
 
 # Whether this merge enters the given base branch's merge queue: the caller
-# asked for --auto, the only path this script sends into a queue, the base's
-# rules, read live, name exactly one recognised merge_queue rule, and the
-# required set that github_verify_mergeable last read through
-# github_read_required_contexts is complete and names at least one check. A
-# queue builds its merge group on its own tip and runs the required checks on
-# that combined tree before anything lands, so a landed tree no check ran on
-# cannot happen there and the head need not contain the tip. Returns 0 then.
-# A direct merge, no queue rule, a conflicting or unrecognised rule, a plan
-# without branch rules, or an empty required set, where the queue would land
-# its group with no check run on it, returns 1, so github_landing_tree_safe
-# applies. An unreadable queue rule or required set returns 2,
-# because whether that direct-landing rule applies is then unknown. Sets
-# FM_PR_GITHUB_BASE to the base it read.
+# asked for --auto, the only path this script sends into a queue, and the
+# base's rules, read live, name exactly one recognised merge_queue rule.
+# Returns 0 then. Anything else, an unreadable rule included, returns 1, so
+# the --auto merge-state check applies. Sets FM_PR_GITHUB_BASE to the base it
+# read.
 github_merge_enters_queue() {
   [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ] || return 1
   FM_PR_GITHUB_BASE=$1
   github_read_queue_method
-  [ "$FM_PR_GITHUB_QUEUE_STATUS" != unreadable ] || return 2
-  [ "$FM_PR_GITHUB_QUEUE_STATUS" = single ] || return 1
-  [ -z "$FM_PR_GITHUB_REQUIRED_ERROR" ] || return 2
-  [ "$FM_PR_GITHUB_REQUIRED" != '[]' ] || return 1
+  [ "$FM_PR_GITHUB_QUEUE_STATUS" = single ]
 }
 
 # Read the effective merge-queue method for the observed base branch. The four
@@ -2193,9 +2051,10 @@ github_report_unmerged_outcome() {
 
 # Disarm any auto-merge an off-queue --auto request may have left armed with
 # nothing proven merged or queued, then confirm with a fresh read that none is
-# armed, because an armed auto-merge can land later on a base tip no check ran
-# with. The fresh read is the proof, not the disarm command's own exit status,
-# and a disarm it cannot confirm is reported loudly.
+# armed, because an armed auto-merge lands later, outside this run's hold,
+# away-authority and outcome checks. The fresh read is the proof, not the
+# disarm command's own exit status, and a disarm it cannot confirm is reported
+# loudly.
 github_disarm_auto_merge() {
   local armed=''
   gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" --disable-auto >/dev/null 2>&1 || true
@@ -2206,10 +2065,10 @@ github_disarm_auto_merge() {
       --jq '.data.repository.pullRequest | if . == null then "unknown" elif .autoMergeRequest == null then "disarmed" else "armed" end' \
       2>/dev/null) \
     && [ "$armed" = disarmed ]; then
-    printf 'error: auto-merge is off for %s: gh pr merge --disable-auto ran and a fresh read shows it off, so nothing can land later on a base tip no check ran with\n' \
+    printf 'error: auto-merge is off for %s: gh pr merge --disable-auto ran and a fresh read shows it off, so nothing can land later outside this run'"'"'s checks\n' \
       "$URL" >&2
   else
-    printf 'error: AUTO-MERGE MAY STILL BE ARMED for %s: disarming it could not be confirmed (the fresh read shows %s), so the pull request may still merge later onto a base tip no check ran with; disarm it now with: gh pr merge %s --repo %s/%s --disable-auto\n' \
+    printf 'error: AUTO-MERGE MAY STILL BE ARMED for %s: disarming it could not be confirmed (the fresh read shows %s), so the pull request may still merge later outside this run'"'"'s checks; disarm it now with: gh pr merge %s --repo %s/%s --disable-auto\n' \
       "$URL" "${armed:-nothing readable}" "$PR_NUMBER" "$PR_OWNER" "$PR_REPO" >&2
   fi
 }
@@ -2295,10 +2154,6 @@ case "$PROVIDER" in
       echo "error: could not prepare GitHub pre-merge verification diagnostics" >&2
       exit 1
     }
-    FM_PR_TREE_SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/fm-tested-tree.XXXXXX") || {
-      echo "error: could not prepare GitHub tested-tree verification" >&2
-      exit 1
-    }
     mergeable_retry_delay=${FM_PR_GITHUB_MERGEABLE_RETRY_DELAY:-3}
     case "$mergeable_retry_delay" in
       [0-9] | 10) ;;
@@ -2319,7 +2174,7 @@ case "$PROVIDER" in
       mergeable_attempt=$((mergeable_attempt + 1))
     done
     # One deny event per merge rule that refused, after the retries settle it;
-    # allow events wait for the base tip re-read immediately before the merge. The
+    # allow events wait for the last reads immediately before the merge. The
     # writer always exits 0 and never sits in a condition, so telemetry cannot
     # change what this merge does.
     if [ "$FM_PR_CHECKS_BLOCKED" = true ]; then
@@ -2327,9 +2182,6 @@ case "$PROVIDER" in
     fi
     if [ "$FM_PR_REQUIRED_BLOCKED" = true ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" merge-required-reported deny --rule required-reported --task "$ID" --head "$FM_PR_GUARD_HEAD" --base "$FM_PR_GUARD_BASE" --source-ok true --elapsed-ms 0 2>/dev/null || true
-    fi
-    if [ "$FM_PR_TREE_BLOCKED" = true ]; then
-      "$SCRIPT_DIR/fm-guard-event.sh" merge-landing-tree-tested deny --rule base-containment --task "$ID" --head "$FM_PR_GUARD_HEAD" --base "$FM_PR_GUARD_BASE" --source-ok true --elapsed-ms 0 2>/dev/null || true
     fi
     cat "$MERGE_VERIFY_LOG" >&2
     rm -f "$MERGE_VERIFY_LOG"
@@ -2350,66 +2202,25 @@ case "$PROVIDER" in
     refuse_taskless_async_merge || exit 1
     merge_status=0
     require_recorded_review || exit 1
-    # --match-head-commit binds only the head, so unless this merge enters the
-    # base's merge queue, read live again here, recompute against the live tip.
-    # An ancestry fallback still refuses a moved tip. A tip that lands in
-    # the seconds between this read and GitHub applying the merge is not closed.
+    # Off a merge queue, --auto lands now only in a state where gh merges at
+    # once; in any other state GitHub arms auto-merge, which lands later,
+    # outside this run's hold, away-authority and outcome checks.
     merge_enters_queue=false
-    passed_rules=(base-read)
-    queue_status=0
-    github_merge_enters_queue "$FM_PR_GITHUB_BASE" || queue_status=$?
-    [ "$queue_status" -ne 0 ] || merge_enters_queue=true
-    if [ "$queue_status" -ne 0 ] && [ -z "$FM_PR_MERGE_BASE_TIP" ]; then
-      "$SCRIPT_DIR/fm-guard-event.sh" merge-landing-tree-tested deny --rule base-read --task "$ID" --head "${FM_PR_MERGE_HEAD:-}" --base "${FM_PR_GITHUB_BASE:-}" --source-ok false --elapsed-ms 0 2>/dev/null || true
-      printf 'error: refusing to merge %s: whether this --auto merge enters the merge queue of base branch %s could not be re-read immediately before the merge; re-run this merge: %s %s %s\n' \
-        "$URL" "$FM_PR_GITHUB_BASE" "$0" "$ID" "$URL" >&2
-      exit 1
-    fi
-    if [ "$merge_enters_queue" = false ]; then
-      if ! github_read_base_containment "$FM_PR_MERGE_HEAD" "$FM_PR_GITHUB_BASE"; then
-        "$SCRIPT_DIR/fm-guard-event.sh" merge-landing-tree-tested deny --rule base-read --task "$ID" --head "${FM_PR_MERGE_HEAD:-}" --base "${FM_PR_GITHUB_BASE:-}" --source-ok false --elapsed-ms 0 2>/dev/null || true
-        printf 'error: refusing to merge %s: the tip of base branch %s could not be re-read immediately before the merge; re-run this merge: %s %s %s\n' \
-          "$URL" "$FM_PR_GITHUB_BASE" "$0" "$ID" "$URL" >&2
-        exit 1
-      fi
-      if [ -n "$FM_PR_MERGE_TESTED_TREE" ]; then
-        if ! github_landing_tree_safe "$FM_PR_MERGE_HEAD" "$FM_PR_BASE_TIP" --offline \
-          || [ -z "$FM_PR_TESTED_TREE" ]; then
-          "$SCRIPT_DIR/fm-guard-event.sh" merge-landing-tree-tested deny --rule tested-tree --task "$ID" --head "${FM_PR_MERGE_HEAD:-}" --base "${FM_PR_GITHUB_BASE:-}" --source-ok true --elapsed-ms 0 2>/dev/null || true
-          printf 'error: refusing to merge %s: base branch %s is at %s, and the tree head %s would land there is not proven to be tested tree %s, verified on tip %s, so the tree this merge would land is not the one verified; re-run this merge: %s %s %s\n' \
-            "$URL" "$FM_PR_GITHUB_BASE" "$FM_PR_BASE_TIP" "$FM_PR_MERGE_HEAD" "$FM_PR_MERGE_TESTED_TREE" "$FM_PR_MERGE_BASE_TIP" "$0" "$ID" "$URL" >&2
+    ! github_merge_enters_queue "$FM_PR_GITHUB_BASE" || merge_enters_queue=true
+    if [ "$merge_enters_queue" = false ] && [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ]; then
+      merge_state=$(gh pr view "$URL" --json mergeStateStatus 2>/dev/null \
+        | jq -er '.mergeStateStatus | select(type == "string" and . != "")' 2>/dev/null) || merge_state=
+      case "$merge_state" in
+        CLEAN|HAS_HOOKS|UNSTABLE)
+          "$SCRIPT_DIR/fm-guard-event.sh" merge-auto-not-armed allow --rule auto-not-armed --task "$ID" --head "${FM_PR_MERGE_HEAD:-}" --base "${FM_PR_GITHUB_BASE:-}" --cleared-by retry 2>/dev/null || true
+          ;;
+        *)
+          "$SCRIPT_DIR/fm-guard-event.sh" merge-auto-not-armed deny --rule auto-not-armed --task "$ID" --head "${FM_PR_MERGE_HEAD:-}" --base "${FM_PR_GITHUB_BASE:-}" --source-ok "$([ -n "$merge_state" ] && echo true || echo false)" --elapsed-ms 0 2>/dev/null || true
+          printf 'error: refusing to merge %s: --auto on base branch %s, which has no proven merge queue, needs mergeStateStatus CLEAN, HAS_HOOKS or UNSTABLE, where GitHub merges at once, but it is %s, so GitHub would arm auto-merge instead, and that lands later outside this run'"'"'s checks; clear what holds the pull request, then re-run this merge: %s %s %s\n' \
+            "$URL" "$FM_PR_GITHUB_BASE" "${merge_state:-unreadable}" "$0" "$ID" "$URL" >&2
           exit 1
-        fi
-      elif [ "$FM_PR_BASE_TIP" != "$FM_PR_MERGE_BASE_TIP" ]; then
-        "$SCRIPT_DIR/fm-guard-event.sh" merge-landing-tree-tested deny --rule base-tip-changed --task "$ID" --head "${FM_PR_MERGE_HEAD:-}" --base "${FM_PR_GITHUB_BASE:-}" --source-ok true --elapsed-ms 0 2>/dev/null || true
-        printf 'error: refusing to merge %s: base branch %s is at %s, not the tip %s that head %s was verified to contain, so the tree this merge would land is not the one verified; re-run this merge: %s %s %s\n' \
-          "$URL" "$FM_PR_GITHUB_BASE" "$FM_PR_BASE_TIP" "${FM_PR_MERGE_BASE_TIP:-(none: the merge queue was read at verify)}" "$FM_PR_MERGE_HEAD" "$0" "$ID" "$URL" >&2
-        exit 1
-      fi
-      passed_rules+=(base-containment)
-      if [ -n "$FM_PR_MERGE_TESTED_TREE" ]; then
-        passed_rules+=(tested-tree)
-      else
-        passed_rules+=(base-tip-changed)
-      fi
-      # Off a merge queue, --auto lands now only in a state where gh merges at
-      # once; in any other state GitHub arms auto-merge, which can land later
-      # on a base tip no check ran with.
-      if [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ]; then
-        merge_state=$(gh pr view "$URL" --json mergeStateStatus 2>/dev/null \
-          | jq -er '.mergeStateStatus | select(type == "string" and . != "")' 2>/dev/null) || merge_state=
-        case "$merge_state" in
-          CLEAN|HAS_HOOKS|UNSTABLE)
-            "$SCRIPT_DIR/fm-guard-event.sh" merge-auto-not-armed allow --rule auto-not-armed --task "$ID" --head "${FM_PR_MERGE_HEAD:-}" --base "${FM_PR_GITHUB_BASE:-}" --cleared-by retry 2>/dev/null || true
-            ;;
-          *)
-            "$SCRIPT_DIR/fm-guard-event.sh" merge-auto-not-armed deny --rule auto-not-armed --task "$ID" --head "${FM_PR_MERGE_HEAD:-}" --base "${FM_PR_GITHUB_BASE:-}" --source-ok "$([ -n "$merge_state" ] && echo true || echo false)" --elapsed-ms 0 2>/dev/null || true
-            printf 'error: refusing to merge %s: --auto on base branch %s, which has no proven merge queue, needs mergeStateStatus CLEAN, HAS_HOOKS or UNSTABLE, where GitHub merges at once, but it is %s, so GitHub would arm auto-merge instead, and that can land later on a base tip no check ran with; clear what holds the pull request, then re-run this merge: %s %s %s\n' \
-              "$URL" "$FM_PR_GITHUB_BASE" "${merge_state:-unreadable}" "$0" "$ID" "$URL" >&2
-            exit 1
-            ;;
-        esac
-      fi
+          ;;
+      esac
     fi
     if [ "$FM_PR_WAIVED_RED" = true ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" merge-checks-green bypass --rule checks-green --task "$ID" --override --cleared-by allow-red 2>/dev/null || true
@@ -2421,11 +2232,6 @@ case "$PROVIDER" in
     else
       "$SCRIPT_DIR/fm-guard-event.sh" merge-required-reported allow --rule required-reported --task "$ID" --head "${FM_PR_MERGE_HEAD:-}" --base "${FM_PR_GITHUB_BASE:-}" --cleared-by retry 2>/dev/null || true
     fi
-    opportunity_args=()
-    for guard_rule in "${passed_rules[@]}"; do
-      "$SCRIPT_DIR/fm-guard-event.sh" merge-landing-tree-tested allow --rule "$guard_rule" "${opportunity_args[@]+"${opportunity_args[@]}"}" --task "$ID" --head "${FM_PR_MERGE_HEAD:-}" --base "${FM_PR_GITHUB_BASE:-}" --cleared-by retry 2>/dev/null || true
-      opportunity_args=(--no-opportunity)
-    done
     record_attended_override "$@"
     [ "$TASKLESS" = false ] || refuse_taskless_bound_pr
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
@@ -2493,7 +2299,6 @@ case "$PROVIDER" in
     fi
     ;;
   gitlab)
-    # Known gap: no base-tip containment here yet; backlog task fm-pr-merge-tip-containment-gitlab-forgejo owns it.
     gitlab_verify_mergeable || exit 1
     # --sha binds the merge to the head this run verified, so a push that lands
     # in between is refused by GitLab instead of merged unverified. --yes only
@@ -2529,7 +2334,6 @@ case "$PROVIDER" in
     [ "$gitlab_confirm_rc" -eq 0 ] || exit 0
     ;;
   forgejo)
-    # Known gap: no base-tip containment here yet; backlog task fm-pr-merge-tip-containment-gitlab-forgejo owns it.
     forgejo_reject_unsupported_args "$@" || exit 1
     forgejo_method=$(caller_merge_method "$@")
     [ -n "$forgejo_method" ] || forgejo_method=$(forgejo_default_merge_style) || exit 1

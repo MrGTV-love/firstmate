@@ -43,15 +43,14 @@ concurrency:
 #   remain on ubuntu-latest.
 
 jobs:
-  # CI scope planner, on every event: records a PR's exact tested merge tree
-  # (consumed by bin/fm-pr-merge.sh), decides whether the run takes the full
+  # CI scope planner, on every event: decides whether the run takes the full
   # matrix, and plans the CI shard lanes. A full run plans every lane; a
   # narrow PR plans only the lanes holding one of its selected tests and
   # uploads that selection, so each planned lane runs just those tests.
   pr-plan:
     name: Plan PR gate
     runs-on: ubuntu-latest
-    # Fast tier: records tested merge tree and computes the CI scope in seconds.
+    # Fast tier: computes the CI scope in seconds.
     timeout-minutes: 5
     outputs:
       run_full: ${{ steps.plan.outputs.run_full }}
@@ -67,21 +66,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - name: Record tested merge tree
-        id: tested-tree
-        if: github.event_name == 'pull_request'
-        run: |
-          tree=$(git rev-parse 'HEAD^{tree}')
-          base=$(git rev-parse 'HEAD^1')
-          printf 'tree=%s\nbase=%s\n' "$tree" "$base" >> "$GITHUB_OUTPUT"
-          printf '%s %s\n' "$tree" "$base" > "$RUNNER_TEMP/fm-tested-tree"
-      - name: Upload tested merge tree
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: fm-tested-tree-${{ steps.tested-tree.outputs.tree }}-base-${{ steps.tested-tree.outputs.base }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/fm-tested-tree
-          if-no-files-found: error
       - name: Compute CI scope
         id: plan
         env:

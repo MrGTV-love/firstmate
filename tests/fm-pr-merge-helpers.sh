@@ -146,19 +146,6 @@ check_run() {
     "$name" "$status" "$conclusion_json" "$started_json" "$completed_json"
 }
 
-# The compare API's answer for the base branch's live tip against the head:
-# the tip itself, the newest base commit the head contains, and how many base
-# commits the head lacks. With no call number it answers every read; with one it
-# answers only that read, so a case can move the tip between two reads. Args:
-# case_dir tip built_on behind_by [call_number]
-write_github_compare() {
-  local case_dir=$1 tip=$2 built_on=$3 behind=$4 call=${5:-final}
-  mkdir -p "$case_dir/compare-responses"
-  printf '{"status":"%s","ahead_by":1,"behind_by":%s,"base_commit":{"sha":"%s"},"merge_base_commit":{"sha":"%s"}}\n' \
-    "$([ "$behind" -eq 0 ] && echo ahead || echo diverged)" "$behind" "$tip" "$built_on" \
-    > "$case_dir/compare-responses/$call"
-}
-
 status_context() {
   local name=$1 state=$2
   printf '{"__typename":"StatusContext","context":"%s","state":"%s"}' "$name" "$state"
@@ -181,38 +168,6 @@ write_github_rollup_json() {
 JSON
 }
 
-# Real git histories model squash landing a predecessor without preserving its
-# identity. No head push is needed when the successor's tested tree is unchanged.
-make_tested_train() {
-  local case_dir=$1 repo=$1/wt base predecessor head tip tree
-  base=$(git -C "$repo" rev-parse HEAD)
-  printf 'first train\n' > "$repo/first"
-  git -C "$repo" add first
-  git -C "$repo" commit -qm predecessor
-  predecessor=$(git -C "$repo" rev-parse HEAD)
-  printf 'second train\n' > "$repo/second"
-  git -C "$repo" add second
-  git -C "$repo" commit -qm successor
-  head=$(git -C "$repo" rev-parse HEAD)
-  tree=$(git -C "$repo" rev-parse 'HEAD^{tree}')
-  git -C "$repo" checkout -q --detach "$base"
-  git -C "$repo" merge --squash "$predecessor" >/dev/null
-  git -C "$repo" commit -qm 'land predecessor'
-  tip=$(git -C "$repo" rev-parse HEAD)
-  git -C "$repo" checkout -q --detach "$head"
-  git -C "$repo" update-ref refs/remotes/origin/fm/fixture "$head"
-  add_gh_mocks "$case_dir" "$head"
-  write_github_compare "$case_dir" "$tip" "$base" 1
-  printf '{"total_count":1,"check_runs":[{"id":7,"name":"ci","head_sha":"%s","details_url":"https://github.com/example/repo/actions/runs/12/job/7","app":{"id":15368,"slug":"github-actions"}}]}\n' "$head" > "$case_dir/github-runs.json"
-  printf '{"id":7,"run_id":12,"run_attempt":1,"name":"ci","check_run_url":"https://api.github.com/repos/example/repo/check-runs/7"}\n' > "$case_dir/job.json"
-  printf '{"id":12,"run_attempt":1,"event":"pull_request","head_sha":"%s"}\n' "$head" > "$case_dir/run.json"
-  write_tested_artifact "$case_dir" "$tree" "$base"
-}
-
-write_tested_artifact() {
-  printf '{"total_count":1,"artifacts":[{"name":"fm-tested-tree-%s-base-%s-attempt-1","expired":false,"workflow_run":{"id":12,"head_sha":"%s"}}]}\n' \
-    "$2" "$3" "$(cat "$1/github-head")" > "$1/artifacts.json"
-}
 
 assert_logged_gh_merge() {
   local case_dir=$1 number=$2 repo=$3 head line extra=
@@ -385,43 +340,9 @@ case "${1:-} ${2:-}" in
     emit_json() {
       if [ "$api_slurp" = true ]; then jq -s . "$1"; else cat "$1"; fi
     }
-    # Tested-tree evidence is scoped to the exact Actions run and attempt. A
-    # case can answer one job or run by id (job-<id>.json, run-<id>.json,
-    # artifacts-<run>.json); every other id gets the shared file.
-    emit_scoped() {  # <shared-name> <id>
-      local dir scoped
-      dir=$(dirname "$FM_TEST_GH_HEAD")
-      scoped="$dir/${1%.json}-$2.json"
-      [ -f "$scoped" ] || scoped="$dir/$1"
-      emit_json "$scoped"
-    }
-    scoped_id=$(printf '%s\n' "$*" | sed -nE 's#.*/actions/(runs|jobs)/([0-9]+).*#\2#p')
-    case " $* " in
-      *"/actions/runs/"*"/artifacts"*) emit_scoped artifacts.json "$scoped_id"; exit $? ;;
-      *"/actions/jobs/"*) emit_scoped job.json "$scoped_id"; exit $? ;;
-      *"/actions/runs/"*"/attempts/"*) emit_scoped run.json "$scoped_id"; exit $? ;;
-    esac
     # The required-check reads: the branch itself, and its rules read without
     # the merge-queue filter the queue reader below applies.
     case " $* " in
-      *" repos/"*"/compare/"*)
-        case "$*" in
-          *"...$(cat "$FM_TEST_GH_HEAD")?"*) ;;
-          *) exit 1 ;;
-        esac
-        calls=$(( $(cat "$FM_TEST_GH_COMPARE_CALLS" 2>/dev/null || echo 0) + 1 ))
-        printf '%s\n' "$calls" > "$FM_TEST_GH_COMPARE_CALLS"
-        for reply in "$FM_TEST_GH_COMPARE_RESPONSES/$calls" "$FM_TEST_GH_COMPARE_RESPONSES/final"; do
-          if [ -f "$reply" ]; then
-            cat "$reply"
-            exit 0
-          fi
-        done
-        # By default the head already contains the base tip the view reports.
-        base=$(cat "$FM_TEST_GH_BASE") || exit 1
-        printf '{"status":"ahead","ahead_by":1,"behind_by":0,"base_commit":{"sha":"%s"},"merge_base_commit":{"sha":"%s"}}\n' "$base" "$base"
-        exit 0
-        ;;
       *" repos/"*"/commits/"*"/check-runs"*)
         case "$*" in
           *"/commits/$(cat "$FM_TEST_GH_HEAD")/check-runs"*) ;;
@@ -929,9 +850,6 @@ run_pr_merge() {
   FM_TEST_GH_HEAD="$case_dir/github-head" \
   FM_TEST_GH_RUNS="$case_dir/github-runs.json" \
   FM_TEST_GH_RUNS_FIRST="$case_dir/github-runs-first.json" \
-  FM_TEST_GH_BASE="$case_dir/github-base" \
-  FM_TEST_GH_COMPARE_RESPONSES="$case_dir/compare-responses" \
-  FM_TEST_GH_COMPARE_CALLS="$case_dir/compare-calls" \
   FM_TEST_GH_RUNS_CALLS="$case_dir/github-runs-calls" \
   FM_TEST_GH_MERGE_RC_FILE="$case_dir/github-merge-rc" \
   FM_TEST_GH_DISABLE_AUTO_FAIL="$case_dir/github-disable-auto-fails" \
