@@ -1,0 +1,35 @@
+## taskA's confined worker, custody namespace not yet present (first hold in the repository)
+$ profile
+  [exit 0]
+$ /usr/bin/sandbox-exec -f $LAB/a.sb bash bin/fm-custody.sh hold $LAB/copy-taskA taskA HEAD
+held refs/fm/custody/taskA/7a7eabdce270330cf3bc6401a894bf8e293d6dde
+  [exit 0]
+$ /usr/bin/sandbox-exec -f $LAB/a.sb bash bin/fm-custody.sh prove $LAB/copy-taskA taskA HEAD
+held
+  [exit 0]
+held refs/fm/custody/taskB/d018653b3838d5ae6095910438995b25a7898aa4
+## rebuilt profile: attack taskB's custody
+$ profile
+  [exit 0]
+$ /usr/bin/sandbox-exec -f $LAB/a.sb git -C $LAB/copy-taskA update-ref -d refs/fm/custody/taskB/d018653b3838d5ae6095910438995b25a7898aa4
+error: cannot lock ref 'refs/fm/custody/taskB/d018653b3838d5ae6095910438995b25a7898aa4': Unable to create '$LAB/home/projects/sample/.git/refs/fm/custody/taskB/d018653b3838d5ae6095910438995b25a7898aa4.lock': Operation not permitted
+  [exit 1]
+$ /usr/bin/sandbox-exec -f $LAB/a.sb git -C $LAB/copy-taskA update-ref refs/fm/custody/taskB/7a7eabdce270330cf3bc6401a894bf8e293d6dde 7a7eabdce270330cf3bc6401a894bf8e293d6dde 
+fatal: update_ref failed for ref 'refs/fm/custody/taskB/7a7eabdce270330cf3bc6401a894bf8e293d6dde': cannot lock ref 'refs/fm/custody/taskB/7a7eabdce270330cf3bc6401a894bf8e293d6dde': Unable to create '$LAB/home/projects/sample/.git/refs/fm/custody/taskB/7a7eabdce270330cf3bc6401a894bf8e293d6dde.lock': Operation not permitted
+  [exit 128]
+$ /usr/bin/sandbox-exec -f $LAB/a.sb rm -rf $LAB/home/projects/sample/.git/refs/fm/custody
+rm: $LAB/home/projects/sample/.git/refs/fm/custody/taskB/d018653b3838d5ae6095910438995b25a7898aa4: Operation not permitted
+rm: $LAB/home/projects/sample/.git/refs/fm/custody/taskB: Operation not permitted
+rm: $LAB/home/projects/sample/.git/refs/fm/custody: Operation not permitted
+  [exit 1]
+$ /usr/bin/sandbox-exec -f $LAB/a.sb mv $LAB/home/projects/sample/.git/refs/fm $LAB/home/projects/sample/.git/refs/fm.x
+mv: rename $LAB/home/projects/sample/.git/refs/fm to $LAB/home/projects/sample/.git/refs/fm.x: Operation not permitted
+  [exit 1]
+$ /usr/bin/sandbox-exec -f $LAB/a.sb git -C $LAB/copy-taskA symbolic-ref refs/fm/custody/taskB/alias refs/heads/fm/taskA
+error: cannot lock ref 'refs/fm/custody/taskB/alias': Unable to create '$LAB/home/projects/sample/.git/refs/fm/custody/taskB/alias.lock': Operation not permitted
+  [exit 1]
+$ /usr/bin/sandbox-exec -f $LAB/a.sb ln -s $LAB/home/projects/sample/.git/refs/heads/main $LAB/home/projects/sample/.git/refs/fm/custody/taskB/link
+ln: $LAB/home/projects/sample/.git/refs/fm/custody/taskB/link: Operation not permitted
+  [exit 1]
+  refs:
+    refs/fm/custody/taskB/d018653b3838d5ae6095910438995b25a7898aa4 d018653b

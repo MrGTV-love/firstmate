@@ -1,0 +1,3 @@
+round 1: base-commit content check x50 = 5.218s ; fm-custody.sh prove x50 = 8.173s
+round 2: base-commit content check x50 = 4.736s ; fm-custody.sh prove x50 = 7.756s
+round 3: base-commit content check x50 = 3.969s ; fm-custody.sh prove x50 = 6.977s

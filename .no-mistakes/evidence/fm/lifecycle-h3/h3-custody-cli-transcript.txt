@@ -1,0 +1,126 @@
+## Lab ship with one unmerged commit: hold twice
+$ bash bin/fm-custody.sh prove $LAB/ship/copy-ship ship HEAD
+unproven fe8561d466232bf178f5a46a8fa4c52c7f56b6c8
+  [exit 1]
+$ bash bin/fm-custody.sh hold $LAB/ship/copy-ship ship HEAD
+held refs/fm/custody/ship/fe8561d466232bf178f5a46a8fa4c52c7f56b6c8
+  [exit 0]
+$ bash bin/fm-custody.sh hold $LAB/ship/copy-ship ship HEAD
+held refs/fm/custody/ship/fe8561d466232bf178f5a46a8fa4c52c7f56b6c8
+  [exit 0]
+  refs:
+    refs/fm/custody/ship/fe8561d466232bf178f5a46a8fa4c52c7f56b6c8 fe8561d4
+$ bash bin/fm-custody.sh prove $LAB/ship/copy-ship ship HEAD
+held
+  [exit 0]
+
+## pushed but unmerged is not custody
+$ bash bin/fm-custody.sh prove $LAB/pushed/copy-pushed pushed HEAD
+unproven 2fa41455f3057abca30b39f9a4c9205b9228097e
+  [exit 1]
+
+## ancestor of base and squash content are landed; prove writes no object
+$ bash bin/fm-custody.sh prove $LAB/anc/copy-anc anc HEAD
+landed
+  [exit 0]
+$ bash bin/fm-custody.sh prove $LAB/sq/copy-sq sq HEAD
+landed
+  [exit 0]
+  objects before=      10 after=      10
+
+## crash between update-ref and its check
+  hold killed mid-way: exit 137
+  refs:
+    refs/fm/custody/crash/fec028b93018ffb069f9384ca7ad114672a51ae9 fec028b9
+$ bash bin/fm-custody.sh prove $LAB/crash/copy-crash crash HEAD
+held
+  [exit 0]
+$ bash bin/fm-custody.sh hold $LAB/crash/copy-crash crash HEAD
+held refs/fm/custody/crash/fec028b93018ffb069f9384ca7ad114672a51ae9
+  [exit 0]
+  refs:
+    refs/fm/custody/crash/fec028b93018ffb069f9384ca7ad114672a51ae9 fec028b9
+
+## migration of refs written by the base commit's real anchor writer
+  base writer rc=0 anchor=refs/fm/anchor/mig-e8dea35
+  refs:
+    refs/fm/anchor/mig-e8dea35 e8dea35f
+    refs/heads/archive/mig2-pipeline-0ca1bb80 0ca1bb80
+$ bash bin/fm-custody.sh prove $LAB/mig/project mig e8dea35fbfc9dba1612d3fa9a28b9c011f6e1544
+held
+  [exit 0]
+  refs:
+    refs/fm/custody/mig/e8dea35fbfc9dba1612d3fa9a28b9c011f6e1544 e8dea35f
+    refs/fm/custody/mig2/0ca1bb803bdea333c2a4e63b2d3575232cc0cb09 0ca1bb80
+    refs/heads/archive/mig2-pipeline-0ca1bb80 0ca1bb80
+  marker=true
+$ bash bin/fm-custody.sh prove $LAB/mig/project mig2 0ca1bb803bdea333c2a4e63b2d3575232cc0cb09
+held
+  [exit 0]
+$ bash bin/fm-custody.sh prove $LAB/mig/project late e8dea35fbfc9dba1612d3fa9a28b9c011f6e1544
+unproven e8dea35fbfc9dba1612d3fa9a28b9c011f6e1544
+  [exit 1]
+  refs:
+    refs/fm/anchor/late-e8dea35f e8dea35f
+
+## an ordinary branch literally named 'archive' does not break custody
+$ bash bin/fm-custody.sh hold $LAB/arch/copy-arch arch HEAD
+held refs/fm/custody/arch/4ce48f05dff32e653de6fb44fb8c103ac15d8638
+  [exit 0]
+$ bash bin/fm-custody.sh prove $LAB/arch/copy-arch arch HEAD
+held
+  [exit 0]
+
+## adversarial aliases must never delete or stand in for custody
+$ bash bin/fm-custody.sh hold $LAB/evil/copy-evil evil HEAD
+held refs/fm/custody/evil/c97a766cf5c0252a787a7b3ac457f7bf6a0952cf
+  [exit 0]
+$ bash bin/fm-custody.sh release $LAB/evil/project evil
+error: the custody refs of evil cannot be listed in $LAB/evil/project; nothing was released
+  [exit 2]
+$ bash bin/fm-custody.sh prove $LAB/evil/copy-evil evil HEAD
+unknown the custody refs of evil cannot be read
+  [exit 2]
+  refs:
+    refs/heads/main 4d7f070d
+-- dangling symref at the custody name
+$ bash bin/fm-custody.sh hold $LAB/evil/copy-evil evil HEAD
+error: refs/fm/custody/evil/c97a766cf5c0252a787a7b3ac457f7bf6a0952cf could not be written and verified at c97a766cf5c0252a787a7b3ac457f7bf6a0952cf
+  [exit 1]
+  refs:
+-- filesystem symlink to the task branch
+$ bash bin/fm-custody.sh hold $LAB/evil/copy-evil evil HEAD
+error: refs/fm/custody/evil/c97a766cf5c0252a787a7b3ac457f7bf6a0952cf could not be written and verified at c97a766cf5c0252a787a7b3ac457f7bf6a0952cf
+  [exit 1]
+$ bash bin/fm-custody.sh prove $LAB/evil/copy-evil evil HEAD
+unknown the custody refs of evil cannot be read
+  [exit 2]
+-- directory symlink for the task namespace
+$ bash bin/fm-custody.sh hold $LAB/evil/copy-evil evil HEAD
+error: refs/fm/custody/evil/c97a766cf5c0252a787a7b3ac457f7bf6a0952cf could not be written and verified at c97a766cf5c0252a787a7b3ac457f7bf6a0952cf
+  [exit 1]
+$ bash bin/fm-custody.sh release $LAB/evil/project evil
+error: the custody refs of evil cannot be listed in $LAB/evil/project; nothing was released
+  [exit 2]
+  refs:
+    refs/heads/fm/evil c97a766c
+    refs/heads/main 4d7f070d
+-- direct ref at the task prefix itself
+$ bash bin/fm-custody.sh prove --json $LAB/evil/copy-evil evil HEAD
+{"verdict":"unknown","why":"the custody refs cannot be listed","base":null,"tips":[],"custody":[]}
+  [exit 2]
+$ bash bin/fm-custody.sh release $LAB/evil/project evil
+error: the custody refs of evil cannot be listed in $LAB/evil/project; nothing was released
+  [exit 2]
+-- packed symbolic-free refs still read
+$ bash bin/fm-custody.sh hold $LAB/evil/copy-evil evil HEAD
+held refs/fm/custody/evil/c97a766cf5c0252a787a7b3ac457f7bf6a0952cf
+  [exit 0]
+$ bash bin/fm-custody.sh prove $LAB/evil/copy-evil evil HEAD
+held
+  [exit 0]
+
+## an origin with both main and master and no origin/HEAD is unknown, never landed
+$ bash bin/fm-custody.sh prove $LAB/amb/copy-amb amb HEAD
+unknown the base default branch cannot be read
+  [exit 2]

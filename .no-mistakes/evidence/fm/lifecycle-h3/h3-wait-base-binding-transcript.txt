@@ -1,0 +1,19 @@
+held refs/fm/custody/waity2/7d94297d5a60baa72d957e6abbfa02ff958072a5
+  unanswered_question bc2dbb0b06de3354fc4af293 base=None | needs-decision: choose the target
+  unlanded_commit b3e0c4018058b83856afa2b5 base=refs/remotes/origin/main | 1 commit(s) not on refs/remotes/origin/main; newest: work of waity2; held in custody by 1 ref(s)
+$ bin/fm-open-loops.sh action b3e0c4018058b83856afa2b5 waiting --prerequisite bc2dbb0b06de3354fc4af293 --evidence needs the answer --recheck 2026-12-07T15:56:14Z
+action: "b3e0c4018058b83856afa2b5"
+kind: waiting
+  [exit 0]
+## unchanged base
+  overdue rows presented for action:
+    (unlanded row not presented: the wait stands)
+## origin/HEAD retargeted to another branch at the same commit
+  overdue rows presented for action:
+  "b3e0c4018058b83856afa2b5","firstmate","waity2","land this work through its PR, or obtain the captain's drop",557775,"1 commit(s) not on refs/remotes/origin/main; newest: work of waity2; held in cus
+## restored
+  overdue rows presented for action:
+    (unlanded row not presented: the wait stands)
+## base advances (unrelated commit on origin main)
+  overdue rows presented for action:
+  "b3e0c4018058b83856afa2b5","firstmate","waity2","land this work through its PR, or obtain the captain's drop",557776,"1 commit(s) not on refs/remotes/origin/main; newest: work of waity2; held in cus

@@ -1,0 +1,54 @@
+### S3 migration from trunk (base commit) writers, exactly once
+trunk anchor written: refs/fm/anchor/mig-d44e9ba
+before:
+refs/fm/anchor/mig-d44e9ba
+refs/heads/archive/mig2-pipeline-0692b686
+$ prove mig (first custody call migrates)
+held
+rc=0
+after:
+refs/fm/custody/mig/d44e9ba830f99bd1a480832d8f6daf6d812c60c8
+refs/fm/custody/mig2/0692b68680e4a89d0a790b6c1afd892ed95e0889
+refs/heads/archive/mig2-pipeline-0692b686
+marker: true
+$ prove mig2 (archive-held)
+held
+unproven d44e9ba830f99bd1a480832d8f6daf6d812c60c8
+late anchor not migrated (second run is a no-op): rc=1
+refs/fm/anchor/late-d44e9ba
+
+### S6 project removal preflight (project-management skill, Remove)
+custody/anchor refs (block removal):
+  refs/fm/custody/mig/d44e9ba830f99bd1a480832d8f6daf6d812c60c8
+  refs/fm/custody/mig2/0692b68680e4a89d0a790b6c1afd892ed95e0889
+archive branch prove (blocks unless landed): held
+-- land mig2 by squash and release
+released refs/fm/custody/mig2/0692b68680e4a89d0a790b6c1afd892ed95e0889
+kept refs/fm/custody/mig/d44e9ba830f99bd1a480832d8f6daf6d812c60c8
+refs after release (mig unlanded stays):
+  refs/fm/custody/mig/d44e9ba830f99bd1a480832d8f6daf6d812c60c8
+archive prove now: landed
+
+### S4 captain drop gate with real tasks-axi / fm-tasks-axi.sh
+ok: added dropme (ship) -> Queued
+task:
+  id: dropme
+held refs/fm/custody/dropme/0e287c8006c0072c3fcbd07972c2e3f3d58df708
+$ release --dropped, queued, no retained words
+error: dropme has no active captain's drop (retained words at /Users/charlesabrooker/tmp/fm-lab.vQIFrI/home/data/dropme/captain-drop.md and a done or archived backlog row); nothing was released
+rc=1
+ok: start dropme -> In flight
+help[1]:
+$ release --dropped, words retained but row in flight (reopened)
+error: dropme has no active captain's drop (retained words at /Users/charlesabrooker/tmp/fm-lab.vQIFrI/home/data/dropme/captain-drop.md and a done or archived backlog row); nothing was released
+rc=1
+  still held: refs/fm/custody/dropme/0e287c8006c0072c3fcbd07972c2e3f3d58df708
+$ close the task with the captain's words
+ok: done dropme -> Done
+help[1]:
+  - Run `tasks-axi ready` to dispatch work unblocked by this
+captain-drop.md
+$ release --dropped
+released refs/fm/custody/dropme/0e287c8006c0072c3fcbd07972c2e3f3d58df708
+rc=0
+(no refs above = all released)

@@ -1,0 +1,80 @@
+### S1 lab ship: one unmerged commit, hold twice, prove
+$ prove (before hold)
+unproven 0901f12a2c4f790f3d712b8e25ab3455e8534d43
+rc=1
+$ hold x2
+held refs/fm/custody/ship1/0901f12a2c4f790f3d712b8e25ab3455e8534d43
+held refs/fm/custody/ship1/0901f12a2c4f790f3d712b8e25ab3455e8534d43
+refs:
+0901f12a2c4f790f3d712b8e25ab3455e8534d43 commit	refs/fm/custody/ship1/0901f12a2c4f790f3d712b8e25ab3455e8534d43
+$ prove
+held
+rc=0
+$ prove --json
+{"verdict":"held","why":"","base":"refs/remotes/origin/main","tips":[{"ref":"0901f12a2c4f790f3d712b8e25ab3455e8534d43","sha":"0901f12a2c4f790f3d712b8e25ab3455e8534d43","state":"held","custody":"refs/fm/custody/ship1/0901f12a2c4f790f3d712b8e25ab3455e8534d43"}],"custody":[{"ref":"refs/fm/custody/ship1/0901f12a2c4f790f3d712b8e25ab3455e8534d43","sha":"0901f12a2c4f790f3d712b8e25ab3455e8534d43","landed":false}]}
+
+### S1b: remove the copy; custody alone keeps it
+held
+rc=0
+
+### S2 landed via squash merge; release deletes only landed
+held refs/fm/custody/sq/3fbb82e04850f6505eb94a739d580f3b954e82b3
+held refs/fm/custody/sq/6dc6ec018d39343e1e499d67c9f4557c73a0cb6e
+held
+rc=0
+$ release
+released refs/fm/custody/sq/3fbb82e04850f6505eb94a739d580f3b954e82b3
+kept refs/fm/custody/sq/6dc6ec018d39343e1e499d67c9f4557c73a0cb6e
+0901f12a2c4f790f3d712b8e25ab3455e8534d43 commit	refs/fm/custody/ship1/0901f12a2c4f790f3d712b8e25ab3455e8534d43
+6dc6ec018d39343e1e499d67c9f4557c73a0cb6e commit	refs/fm/custody/sq/6dc6ec018d39343e1e499d67c9f4557c73a0cb6e
+
+### S3 migration from trunk (base commit) anchor + archive refs, once
+trunk anchor: refs/fm/anchor/mig-520df28 rc=0
+520df28e2ff5774c62c39c48faff111176fb2db6 commit	refs/fm/anchor/mig-520df28
+520df28e2ff5774c62c39c48faff111176fb2db6 commit	refs/heads/archive/mig-pipeline-520df28e
+$ prove (first custody call migrates)
+unproven 520df28e2ff5774c62c39c48faff111176fb2db6
+rc=1
+520df28e2ff5774c62c39c48faff111176fb2db6 commit	refs/fm/anchor/mig-520df28
+0901f12a2c4f790f3d712b8e25ab3455e8534d43 commit	refs/fm/custody/ship1/0901f12a2c4f790f3d712b8e25ab3455e8534d43
+6dc6ec018d39343e1e499d67c9f4557c73a0cb6e commit	refs/fm/custody/sq/6dc6ec018d39343e1e499d67c9f4557c73a0cb6e
+520df28e2ff5774c62c39c48faff111176fb2db6 commit	refs/heads/archive/mig-pipeline-520df28e
+true
+unproven 520df28e2ff5774c62c39c48faff111176fb2db6
+(late anchor not migrated twice) rc=1
+520df28e2ff5774c62c39c48faff111176fb2db6 commit	refs/fm/anchor/late-520df28
+520df28e2ff5774c62c39c48faff111176fb2db6 commit	refs/fm/anchor/mig-520df28
+
+### S4 captain drop gate (real tasks-axi through fm-tasks-axi.sh)
+held refs/fm/custody/dropme/35a1824e05447c2d2007aeb290af7def9095cb2c
+$ release --dropped, no retained words
+error: dropme has no active captain's drop (retained words at /Users/charlesabrooker/tmp/fm-lab.vQIFrI/data/dropme/captain-drop.md and a done or archived backlog row); nothing was released
+rc=1
+$ release --dropped, words retained but task in_flight (reopened)
+error: dropme has no active captain's drop (retained words at /Users/charlesabrooker/tmp/fm-lab.vQIFrI/data/dropme/captain-drop.md and a done or archived backlog row); nothing was released
+rc=1
+35a1824e05447c2d2007aeb290af7def9095cb2c commit	refs/fm/custody/dropme/35a1824e05447c2d2007aeb290af7def9095cb2c
+$ complete via captain drop file, then release --dropped
+fm-tasks-axi: this command always addresses this home's backlog at /Users/charlesabrooker/tmp/fm-lab.vQIFrI/data; drop --file, or run tasks-axi directly for another backlog
+ls: /Users/charlesabrooker/tmp/fm-lab.vQIFrI/data/dropme: No such file or directory
+error: dropme has no active captain's drop (retained words at /Users/charlesabrooker/tmp/fm-lab.vQIFrI/data/dropme/captain-drop.md and a done or archived backlog row); nothing was released
+rc=1
+35a1824e05447c2d2007aeb290af7def9095cb2c commit	refs/fm/custody/dropme/35a1824e05447c2d2007aeb290af7def9095cb2c
+(none left above)
+
+### S6 project removal preflight (skill Remove preflight)
+refs blocking removal:
+refs/fm/anchor/late-520df28
+refs/fm/anchor/mig-520df28
+refs/fm/custody/dropme/35a1824e05447c2d2007aeb290af7def9095cb2c
+refs/fm/custody/ship1/0901f12a2c4f790f3d712b8e25ab3455e8534d43
+refs/fm/custody/sq/6dc6ec018d39343e1e499d67c9f4557c73a0cb6e
+after release of landed:
+refs/fm/anchor/late-520df28
+refs/fm/anchor/mig-520df28
+refs/fm/custody/dropme/35a1824e05447c2d2007aeb290af7def9095cb2c
+refs/fm/custody/ship1/0901f12a2c4f790f3d712b8e25ab3455e8534d43
+refs/fm/custody/sq/6dc6ec018d39343e1e499d67c9f4557c73a0cb6e
+archive archive/mig-pipeline-520df28e prove:
+unproven 520df28e2ff5774c62c39c48faff111176fb2db6
+rc=1

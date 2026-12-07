@@ -1,0 +1,52 @@
+export FM_HOME=/Users/charlesabrooker/tmp/fm-lab.yZXGU2
+export TMUX_TMPDIR=/tmp/fml.GEvleJ
+fm-lab-home: teardown: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M97Q758B2H5QVTT18NKCAT7J/bin/fm-lab-home.sh teardown /Users/charlesabrooker/tmp/fm-lab.yZXGU2 && rm -rf /Users/charlesabrooker/tmp/fm-lab.yZXGU2
+## shell predicate
+held: held
+unproven: unproven b347500fa98c8ad1948d937629fa8ce61cc1cc6c
+landed: landed
+gone (copy removed): held
+
+## real bin/fm-open-loops.sh over the real fleet snapshot of the lab home
+complete: False degraded: None
+  gone | 1 custody tip(s) not on refs/remotes/origin/main; newest: work of gone; held in custody by 1 ref(s)
+  held | 1 commit(s) not on refs/remotes/origin/main; newest: work of held; held in custody by 1 ref(s)
+  unproven | 1 commit(s) not on refs/remotes/origin/main; newest: work of unproven
+
+## captain drop gate: release --dropped on task gone
+$ bash bin/fm-custody.sh release $LAB/held/project gone
+kept refs/fm/custody/gone/d7e15a99a571f1dc3d2f408156986ac98e17f83b
+  [exit 0]
+$ bash bin/fm-custody.sh release --dropped $LAB/held/project gone
+error: gone has no active captain's drop (retained words at /Users/charlesabrooker/tmp/fm-lab.yZXGU2/data/gone/captain-drop.md and a done or archived backlog row); nothing was released
+  [exit 1]
+-- words retained, row still in flight
+$ bash bin/fm-custody.sh release --dropped $LAB/held/project gone
+error: gone has no active captain's drop (retained words at /Users/charlesabrooker/tmp/fm-lab.yZXGU2/data/gone/captain-drop.md and a done or archived backlog row); nothing was released
+  [exit 1]
+-- row done
+$ bash bin/fm-custody.sh release --dropped $LAB/held/project gone
+released refs/fm/custody/gone/d7e15a99a571f1dc3d2f408156986ac98e17f83b
+  [exit 0]
+  refs:
+    refs/fm/custody/held/a1b96689eb52d9d0a2a8da3d2ae2efcea7a7f17e a1b96689
+
+## project-removal preflight as written in the project-management skill
+$ git for-each-ref refs/fm/custody/ refs/fm/anchor/
+a1b96689eb52d9d0a2a8da3d2ae2efcea7a7f17e commit	refs/fm/custody/held/a1b96689eb52d9d0a2a8da3d2ae2efcea7a7f17e
+$ bash bin/fm-custody.sh release $LAB/held/project held
+kept refs/fm/custody/held/a1b96689eb52d9d0a2a8da3d2ae2efcea7a7f17e
+  [exit 0]
+$ bash bin/fm-custody.sh release $LAB/held/project landed
+  [exit 0]
+-- still blocking:
+  refs/fm/custody/held/a1b96689eb52d9d0a2a8da3d2ae2efcea7a7f17e
+$ bash bin/fm-custody.sh prove $LAB/held/project old refs/heads/archive/old-pipeline-b347500f
+unproven b347500fa98c8ad1948d937629fa8ce61cc1cc6c
+  [exit 1]
+-- after held is squash-landed
+Automatic merge went well; stopped before committing as requested
+$ bash bin/fm-custody.sh release $LAB/held/project held
+released refs/fm/custody/held/a1b96689eb52d9d0a2a8da3d2ae2efcea7a7f17e
+  [exit 0]
+remaining: []

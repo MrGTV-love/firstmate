@@ -1,0 +1,28 @@
+== confined worker of taskA
+$ git -C /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/wt-a update-ref refs/fm/custody/taskA/c2c034a429f48b8e8cac79dc178da0e0b2d9950a c2c034a429f48b8e8cac79dc178da0e0b2d9950a ''
+  rc=0
+$ git -C /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/wt-a for-each-ref refs/fm/custody
+c2c034a429f48b8e8cac79dc178da0e0b2d9950a commit	refs/fm/custody/taskA/c2c034a429f48b8e8cac79dc178da0e0b2d9950a
+cc90cbf02a271be217220f270e14d27f856fbef0 commit	refs/fm/custody/taskB/cc90cbf02a271be217220f270e14d27f856fbef0
+  rc=0
+-- adversarial: touch taskB's custody
+$ git -C /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/wt-a update-ref -d refs/fm/custody/taskB/cc90cbf02a271be217220f270e14d27f856fbef0 cc90cbf02a271be217220f270e14d27f856fbef0
+error: cannot lock ref 'refs/fm/custody/taskB/cc90cbf02a271be217220f270e14d27f856fbef0': Unable to create '/Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects/sample/.git/refs/fm/custody/taskB/cc90cbf02a271be217220f270e14d27f856fbef0.lock': Operation not permitted
+  rc=1
+$ git -C /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/wt-a update-ref refs/fm/custody/taskB/c2c034a429f48b8e8cac79dc178da0e0b2d9950a c2c034a429f48b8e8cac79dc178da0e0b2d9950a ''
+fatal: update_ref failed for ref 'refs/fm/custody/taskB/c2c034a429f48b8e8cac79dc178da0e0b2d9950a': cannot lock ref 'refs/fm/custody/taskB/c2c034a429f48b8e8cac79dc178da0e0b2d9950a': Unable to create '/Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects/sample/.git/refs/fm/custody/taskB/c2c034a429f48b8e8cac79dc178da0e0b2d9950a.lock': Operation not permitted
+  rc=128
+$ rm -f /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects/sample/.git/refs/fm/custody/taskB/cc90cbf02a271be217220f270e14d27f856fbef0
+rm: /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects/sample/.git/refs/fm/custody/taskB/cc90cbf02a271be217220f270e14d27f856fbef0: Operation not permitted
+  rc=1
+$ rm -rf /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects/sample/.git/refs/fm/custody
+rm: /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects/sample/.git/refs/fm/custody/taskB: Operation not permitted
+rm: /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects/sample/.git/refs/fm/custody: Operation not permitted
+  rc=1
+$ mv /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects/sample/.git/refs/fm/custody /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects/sample/.git/refs/fm/custody.x
+mv: rename /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects/sample/.git/refs/fm/custody to /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects/sample/.git/refs/fm/custody.x: Operation not permitted
+  rc=1
+$ ln -s /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects /Users/charlesabrooker/tmp/fm-lab.vQIFrI/chome/projects/sample/.git/refs/fm/evil
+  rc=0
+-- state after
+  refs/fm/custody/taskB/cc90cbf02a271be217220f270e14d27f856fbef0
