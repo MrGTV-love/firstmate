@@ -6410,8 +6410,11 @@
       "id": "spawn-brief-contract",
       "owner": "bin/fm-dod-lib.sh",
       "sites": [
-        {"file": "bin/fm-spawn.sh", "match": "spawn-brief-contract deny", "count": 2},
-        {"file": "bin/fm-spawn.sh", "match": "could not hash the contract its brief names", "count": 1}
+        {"file": "bin/fm-spawn.sh", "match": "spawn-brief-contract deny", "count": 4},
+        {"file": "bin/fm-spawn.sh", "match": "could not read the contract its brief names", "count": 1},
+        {"file": "bin/fm-spawn.sh", "match": "changed during dispatch and is no longer under", "count": 1},
+        {"file": "bin/fm-spawn.sh", "match": "is pinned to contract $CONTRACT_PATH, outside its task directory", "count": 1},
+        {"file": "bin/fm-control.sh", "match": "it is pinned to contract ${CONTRACT_PIN%@*}, outside its task directory", "count": 1}
       ],
       "invariant": "a fresh ship or scout dispatch refuses a brief whose task contract is missing, or lacks a criterion tier, a unique criterion ID, or a non-pending contract review Exit",
       "layer": "runtime-block",
