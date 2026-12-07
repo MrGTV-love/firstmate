@@ -283,7 +283,7 @@ jobs:
     if: ${{ !cancelled() && needs.pr-plan.result == 'success' && needs.pr-plan.outputs.run_full == 'true' }}
     # Heavy tier backstop (covers Herdr shards); individual run steps enforce
     # the 60-minute tripwire.
-    timeout-minutes: 120 # defaults-context: full-matrix-job
+    timeout-minutes: 120
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' }}
       max-parallel: 24
@@ -354,7 +354,7 @@ jobs:
             fm-lint-v1-${{ runner.os }}-p${{ matrix.shard }}-${{ hashFiles('bin/fm-install-shellcheck.sh', 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl') }}-
       - name: Lint canonical partition
         if: matrix.kind == 'lint'
-        timeout-minutes: 60 # defaults-context: full-matrix-step
+        timeout-minutes: 60
         env:
           FM_LINT_REQUIRE_BOUNDS: '1'
           FM_LINT_JOBS: '2'
@@ -376,7 +376,7 @@ jobs:
           if-no-files-found: warn
       - name: Run CPU pass concurrency proofs
         if: matrix.kind == 'cpu-pass-concurrency'
-        timeout-minutes: 60 # defaults-context: full-matrix-step
+        timeout-minutes: 60
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-conc"
@@ -385,7 +385,7 @@ jobs:
             bin/fm-proc-budget.sh -- python3 tests/fm-cpu-pass-concurrency.py "$PWD" "$RUNNER_TEMP/fm-conc" "$(command -v python3)"
       - name: Run portable shard
         if: matrix.kind == 'parallel-1' || matrix.kind == 'parallel' || matrix.kind == 'family-parallel' || matrix.kind == 'serial'
-        timeout-minutes: 60 # defaults-context: full-matrix-step
+        timeout-minutes: 60
         env:
           FM_MATRIX_KIND: ${{ matrix.kind }}
           FM_MATRIX_LANE: ${{ matrix.lane }}
@@ -466,7 +466,7 @@ jobs:
       - name: Run real-Herdr family shard
         id: run-real-herdr-family
         if: matrix.kind == 'herdr'
-        timeout-minutes: 60 # defaults-context: full-matrix-step
+        timeout-minutes: 60
         env:
           FM_HERDR_LANE: ${{ matrix.lane }}
           FM_MATRIX_ARTIFACT: ${{ matrix.artifact }}
@@ -1124,7 +1124,7 @@ jobs:
     # watching until no other job is unfinished, so every job's own timeout ends
     # it first; reaching this cap means a job was still unfinished after six
     # hours, and the gate waits on that job anyway.
-    timeout-minutes: 360 # defaults-context: cancel-on-failure
+    timeout-minutes: 360
     steps:
       - name: Cancel the run once a job has failed
         env:

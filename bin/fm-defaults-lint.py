@@ -55,7 +55,9 @@ ARITH_EXPR = re.compile(r"^[0-9]+(?:\s*[*+-]\s*[0-9]+)*$")
 ALLOW_INLINE = re.compile(
     r"defaults-lint:\s*allow\s+reason=(\S+.*?)\s+expires=(\d{4}-\d{2}-\d{2})\s+approved-by=([A-Za-z0-9._-]+)"
 )
-CONTEXT_INLINE = re.compile(r"defaults-context:\s*([A-Za-z0-9._-]+)")
+YAML_TOP_KEY = re.compile(r"^([A-Za-z0-9_-]+)\s*:")
+YAML_JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+)\s*:")
+YAML_JOB_PROP = re.compile(r"^    ([A-Za-z0-9_-]+)\s*:")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -297,6 +299,63 @@ def resolve_default_base(root):
     return None
 
 
+def load_file_lines(root, rel, head_ref=None):
+    if head_ref:
+        p = subprocess.run(
+            ["git", "-C", root, "show", f"{head_ref}:{rel}"],
+            capture_output=True, text=True,
+        )
+        if p.returncode == 0:
+            return p.stdout.splitlines()
+    full = os.path.join(root, rel)
+    try:
+        with open(full, encoding="utf-8") as fh:
+            return fh.read().splitlines()
+    except OSError:
+        return []
+
+
+def yaml_workflow_context(lines, lineno):
+    """Derive structural GitHub Actions workflow path (e.g. jobs.<id> or jobs.<id>.steps) at 1-based lineno."""
+    if not lines or lineno < 1 or lineno > len(lines):
+        return ""
+    top = ""
+    job_id = ""
+    job_prop = ""
+    limit = min(lineno, len(lines))
+    for idx in range(limit):
+        raw = lines[idx]
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m_top = YAML_TOP_KEY.match(raw)
+        if m_top:
+            top = m_top.group(1)
+            job_id = ""
+            job_prop = ""
+            continue
+        if top != "jobs":
+            continue
+        m_job = YAML_JOB_KEY.match(raw)
+        if m_job:
+            job_id = m_job.group(1)
+            job_prop = ""
+            continue
+        if not job_id:
+            continue
+        m_prop = YAML_JOB_PROP.match(raw)
+        if m_prop:
+            job_prop = m_prop.group(1)
+    target = lines[lineno - 1]
+    indent = len(target) - len(target.lstrip(" "))
+    if top == "jobs" and job_id:
+        if job_prop == "steps" and indent >= 6:
+            return f"jobs.{job_id}.steps"
+        if indent == 4:
+            return f"jobs.{job_id}"
+    return ""
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description="Enforce owner ratification for operational defaults in diffs.")
     parser.add_argument("--root", default=os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
@@ -320,6 +379,7 @@ def main(argv):
         violations.append({"kind": "registry", "message": err})
 
     added = added_lines_from_git(root, base_ref, args.head or None)
+    file_cache = {}
     checked = 0
     for rel, lineno, line, prev_line in added:
         entries = extract_defaults_from_line(rel, line)
@@ -328,24 +388,27 @@ def main(argv):
             exc_ok, exc_err = inline_exception_valid(line, prev_line, args.today)
             if exc_ok:
                 continue
-            ctx_m = CONTEXT_INLINE.search(line) or CONTEXT_INLINE.search(prev_line or "")
-            ctx = ctx_m.group(1) if ctx_m else ""
+            scoped_contexts = sorted(c for (r, n, c) in reg_index if r == rel and n == name and c)
+            ctx = ""
+            if scoped_contexts and rel.startswith(".github/workflows/") and rel.endswith((".yml", ".yaml")):
+                if rel not in file_cache:
+                    file_cache[rel] = load_file_lines(root, rel, args.head or None)
+                ctx = yaml_workflow_context(file_cache[rel], lineno)
             reg_val = reg_index.get((rel, name, ctx))
             if reg_val is not None and reg_val == val:
                 continue
-            scoped_contexts = sorted(c for (r, n, c) in reg_index if r == rel and n == name and c)
             if exc_err:
                 detail = exc_err
             elif reg_val is not None:
-                ctx_note = f" (context '{ctx}')" if ctx else ""
+                ctx_note = f" (structural context '{ctx}')" if ctx else ""
                 detail = (
                     f"value '{val}' differs from owner-ratified value '{reg_val}'{ctx_note} in docs/defaults/registry.json; "
                     f"obtain owner approval for the new value and update docs/defaults/registry.json"
                 )
-            elif scoped_contexts and not ctx:
+            elif scoped_contexts:
                 detail = (
-                    f"{rel} {name} requires an explicit '# defaults-context: <context>' annotation matching one of "
-                    f"{scoped_contexts} in docs/defaults/registry.json"
+                    f"structural location '{ctx or '(top-level)'}' in {rel} for {name}={val} is not among owner-ratified "
+                    f"contexts {scoped_contexts} in docs/defaults/registry.json"
                 )
             else:
                 detail = (
