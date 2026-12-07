@@ -144,7 +144,7 @@ test_crash_between_write_and_check() {
   real_git=$(command -v git)
   mkdir -p "$bin"
   # shellcheck disable=SC2016 # The stub expands its own arguments.
-  printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase " $* " in *" update-ref refs/fm/custody/"*) kill -9 "$PPID" ;; esac\nexit $rc\n' \
+  printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase " $* " in *" update-ref --no-deref refs/fm/custody/"*) kill -9 "$PPID" ;; esac\nexit $rc\n' \
     "$real_git" > "$bin/git"
   chmod +x "$bin/git"
   # The second command keeps the subshell from exec-ing hold, so the kill report goes to /dev/null too.
@@ -232,6 +232,14 @@ test_release() {
   rc=0
   bash "$CUSTODY" hold "$PROJ" release main >/dev/null 2>&1 || rc=$?
   [ "$rc" != 0 ] || fail 'hold accepted a symbolic custody ref as its record'
+  git -C "$PROJ" update-ref -d --no-deref "refs/fm/custody/release/$(git -C "$PROJ" rev-parse main)"
+  git -C "$PROJ" symbolic-ref "refs/fm/custody/release/$(git -C "$PROJ" rev-parse main)" refs/heads/never-made
+  rc=0
+  bash "$CUSTODY" hold "$PROJ" release main >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 0 ] || fail 'hold accepted a dangling symbolic custody ref'
+  ! git -C "$PROJ" rev-parse --verify --quiet refs/heads/never-made >/dev/null || fail 'hold followed a dangling symbolic ref and created its branch'
+  prove "$PROJ" release "$TIP"
+  [ "$PROVE_RC" = 2 ] || fail "prove with a dangling symbolic custody ref: rc=$PROVE_RC '$PROVE_OUT'"
   pass 'release deletes only landed custody refs, and every ref after a retained captain drop'
 }
 

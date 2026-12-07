@@ -77,22 +77,34 @@ fm_custody_task_valid() {  # <task>
 # an unreadable loose-ref directory and still exits 0, so the loose directories
 # are walked first and the listing fails when any cannot be read.
 fm_custody_list() {  # <checkout> <prefix>...
-  local checkout=$1 common prefix
+  local checkout=$1 out
+  fm_custody_direct "$@" || return 1
+  shift
+  out=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$@" 2>/dev/null) || return 1
+  printf '%s\n' "$out" | awk -F'\t' '$1 != "" { print $1 "\t" $2 }'
+}
+
+# Fails when a loose directory under a prefix cannot be read or any loose ref
+# there is symbolic, dangling ones included, which for-each-ref omits.
+fm_custody_direct() {  # <checkout> <prefix>...
+  local checkout=$1 common prefix symbolic
   shift
   common=$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
   for prefix in "$@"; do
     [ ! -d "$common/$prefix" ] || find "$common/$prefix" -type d >/dev/null 2>&1 || return 1
+    [ ! -d "$common/$prefix" ] || {
+      symbolic=$(find "$common/$prefix" -type f -exec grep -l '^ref:' {} + 2>/dev/null) || true
+      [ -z "$symbolic" ] || return 1
+    }
   done
-  local out
-  out=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)%09%(symref)' "$@" 2>/dev/null) || return 1
-  printf '%s\n' "$out" | awk -F'\t' '$1 == "" { next } $3 != "" { bad = 1; next } { print $1 "\t" $2 } END { exit bad }'
 }
 
-# A non-symbolic custody ref of <task> that contains <sha>, empty when none.
+# A custody ref of <task> that contains <sha>, empty when none.
 fm_custody_holder() {  # <checkout> <task> <sha>
   local out
-  out=$(git -C "$1" for-each-ref --contains "$3" --format='%(refname)%09%(symref)' "$FM_CUSTODY_NS/$2/" 2>/dev/null) || return 1
-  printf '%s\n' "$out" | awk -F'\t' '$1 != "" && $2 == "" { print $1; exit }'
+  fm_custody_direct "$1" "$FM_CUSTODY_NS/$2" || return 1
+  out=$(git -C "$1" for-each-ref --contains "$3" --format='%(refname)' "$FM_CUSTODY_NS/$2/" 2>/dev/null) || return 1
+  printf '%s\n' "$out" | awk 'NF { print; exit }'
 }
 
 # Moves the anchor and archive refs of every task into custody, once per
@@ -130,12 +142,12 @@ fm_custody_migrate() {  # <checkout>
 # already there. FM_CUSTODY_REF names the ref.
 FM_CUSTODY_REF=
 fm_custody_write() {  # <checkout> <task> <sha>
-  local current symref
+  local current
   FM_CUSTODY_REF="$FM_CUSTODY_NS/$2/$3"
+  ! git -C "$1" symbolic-ref --quiet "$FM_CUSTODY_REF" >/dev/null 2>&1 || return 1
   # A concurrent hold may create the ref first; the check below reads either.
   git -C "$1" rev-parse --verify --quiet "$FM_CUSTODY_REF" >/dev/null 2>&1 \
-    || git -C "$1" update-ref "$FM_CUSTODY_REF" "$3" "" 2>/dev/null || true
-  symref=$(git -C "$1" for-each-ref --format='%(symref)' "$FM_CUSTODY_REF" 2>/dev/null) && [ -z "$symref" ] || return 1
+    || git -C "$1" update-ref --no-deref "$FM_CUSTODY_REF" "$3" "" 2>/dev/null || true
   current=$(git -C "$1" rev-parse --verify --quiet "$FM_CUSTODY_REF" 2>/dev/null) && [ "$current" = "$3" ]
 }
 
@@ -271,8 +283,13 @@ fm_custody_prove() {  # [--json] [--base <ref>] <checkout> <task> [<ref>...]
     if [ "$rc" = 0 ]; then
       state=landed
     else
-      [ "$json" = 1 ] && [ -z "$custody_rows" ] \
-        || holder=$(fm_custody_holder "$checkout" "$task" "$sha") || holder=
+      if [ "$json" != 1 ] || [ -n "$custody_rows" ]; then
+        holder=$(fm_custody_holder "$checkout" "$task" "$sha") || {
+          fm_custody_scratch_drop
+          fm_custody_unknown "$json" "the custody refs of $task cannot be read"
+          return
+        }
+      fi
       if [ -n "$holder" ]; then
         state=held
       elif [ "$rc" = 2 ]; then
