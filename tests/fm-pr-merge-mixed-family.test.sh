@@ -46,6 +46,32 @@ test_review_record_counts_an_author_family_only_for_a_whole_pr_read() {
   pass "an author family covers its own commits on a mixed PR only through a whole-PR read, which prints the fact"
 }
 
+test_review_record_typed_family_never_makes_a_pr_mixed() {
+  local case_dir head url out rc=0
+  local groups='{"ship":["claude-opus-5-5","gpt-5.1-codex"]}'
+  url=https://github.com/example/repo/pull/9
+  # One derived family (an Anthropic ship worker, no pipeline run) and a typed extra OpenAI author.
+  case_dir=$(make_case typed-extra-family)
+  rm "$case_dir/fakebin/git"
+  sed -i.bak 's/^model=.*/model=claude-opus-5-5/' "$case_dir/state/task-x1.meta"
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  # Harmful: an Anthropic read of the whole PR declaring the typed OpenAI author; the typed family must not make the PR mixed.
+  record_review "$case_dir" "$url" "$head" --author-groups "$groups" --covered-groups '["all"]' \
+    --reader-model claude-opus-5-5 >/dev/null || fail 'record the whole-PR Anthropic read'
+  out=$(review_record_command "$case_dir" verify --pr "$url" --head "$head" --json) || rc=$?
+  expect_code 1 "$rc" "a typed extra family must not let the only derived family cover itself: $out"
+  "$JQ_BIN" -e '.error.message | contains("uncovered commit group ship, family anthropic")' <<<"$out" >/dev/null \
+    || fail "the refusal must name the Anthropic family its own read left owed: $out"
+  # Legitimate: an OpenAI whole-PR read covers the Anthropic family, and the Anthropic read covers the typed OpenAI one.
+  record_review "$case_dir" "$url" "$head" --author-groups "$groups" --covered-groups '["all"]' \
+    --reader-model gpt-5.1-codex >/dev/null || fail 'record the whole-PR OpenAI read'
+  out=$(review_record_command "$case_dir" verify --pr "$url" --head "$head" --json) \
+    || fail "reads of each family by the other must cover the PR: $out"
+  "$JQ_BIN" -e '.ok == true and ((.facts // []) | map(select(startswith("reviewed by an authoring family"))) == [])' <<<"$out" >/dev/null \
+    || fail "outside reads of each family need no authoring-family fact: $out"
+  pass "a typed extra author family never makes a PR mixed, so the only derived family cannot cover itself"
+}
+
 test_merge_records_both_review_facts() {
   local case_dir head url rc=0
   case_dir=$(make_case both-review-facts)
@@ -147,6 +173,7 @@ test_auto_review_recovers_a_partly_covered_mixed_family_pr() {
 
 pr_merge_test_cases=(
 test_review_record_counts_an_author_family_only_for_a_whole_pr_read
+test_review_record_typed_family_never_makes_a_pr_mixed
 test_merge_records_both_review_facts
 test_auto_review_orders_readers_for_a_mixed_family_pr
 test_auto_review_recovers_a_partly_covered_mixed_family_pr
