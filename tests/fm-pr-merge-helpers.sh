@@ -1283,11 +1283,11 @@ JSON
 
 auto_mode() { mkdir -p "$1/runner"; printf '%s\n' "$3" > "$1/runner/$(auto_slug "$2").mode"; }
 
-# <id> <source> [<extra field>]: one mandatory Definition Of Done item in the shape bin/fm-dod-lib.sh checks,
-# for example with `Stage: after-merge` as the extra field.
+# <id> <outcome> [<extra field>]: one mandatory Definition Of Done criterion in the contract shape
+# bin/fm-dod-lib.sh checks, for example with `Stage: after-merge` as the extra field.
 auto_dod_item() {
-  printf '%s Source: %s Expected: fixture. Verify: fixture. Edge/negative: fixture. Evidence place: fixture. Authority: grader%s\n' \
-    "$1" "$2" "${3:+ $3}"
+  printf -- '- **%s** %s *(mandatory)*\n' "$1" "$2"
+  [ -z "${3:-}" ] || printf '  - %s\n' "$3"
 }
 
 # <case_dir> [<section-body>]: rewrite the task brief; with a body it carries the scaffolded

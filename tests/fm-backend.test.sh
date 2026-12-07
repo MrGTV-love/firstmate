@@ -46,7 +46,7 @@ SPAWN_HOME="$TMP_ROOT/user-home"
 mkdir -p "$SPAWN_HOME"
 
 write_spawn_brief() {  # <file> <id>
-  cat > "$1" <<EOF
+  fm_test_brief "$1" <<EOF
 # Task
 ## Captain's intent
 Exercise backend dispatch for $2.

@@ -99,6 +99,7 @@ Exercise primary-home Herdr placement.
 ## Firstmate spec
 Verify the crewmate uses its primary home's workspace.
 EOF
+bash -c '. "$1/tests/lib.sh" && fm_test_contract_brief "$2"' _ "$ROOT" "$PRIMARY_HOME/data/cm1/brief.md"
 
 SM_HOME="$TMP_ROOT/secondmate-home"
 mkdir -p "$SM_HOME/state" "$SM_HOME/data/cm2" "$SM_HOME/config" "$SM_HOME/projects" "$SM_HOME/bin"
@@ -116,6 +117,7 @@ Exercise secondmate-owned Herdr placement.
 ## Firstmate spec
 Verify the crewmate uses its secondmate home's workspace.
 EOF
+bash -c '. "$1/tests/lib.sh" && fm_test_contract_brief "$2"' _ "$ROOT" "$SM_HOME/data/cm2/brief.md"
 
 make_scratch_project() {  # <dir>
   local dir=$1

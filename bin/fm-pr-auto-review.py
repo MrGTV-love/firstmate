@@ -117,9 +117,9 @@ groups the plan's rule gives it; a read several models served counts only toward
 no serving family shares. A read with no such line names no model, so it is unusable: a PASS burns that model
 and the next one is asked, and a FAIL still ends the head at fail.
 Before any reader is dispatched the contract must be complete: a non-empty brief.md, at least one
-non-empty Definition Of Done (the brief's `## Definition Of Done (task)` section, the file its unfenced in-section
-`DoD file:` line names under data/, or data/dod/<task>.md, all read through bin/fm-dod-lib.sh's section reader) and
-that named file; otherwise the head is held as `review pack not built: contract source missing: <names>` and nothing runs.
+non-empty Definition Of Done (the brief's `## Definition Of Done (task)` section, the task contract its unfenced
+in-section `contract=` line names under data/, or data/dod/<task>.md, all read through bin/fm-dod-lib.sh's section
+reader) and that named contract; otherwise the head is held as `review pack not built: contract source missing: <names>` and nothing runs.
 Those Definition Of Done sources must name at least one item id, read by bin/fm-dod-lib.sh's fm_dod_item_ids;
 otherwise the head is held as `review pack not built: contract has no DoD item ids`, followed by `: <problem>` with the
 first problem a read reported, such as a parse that did not finish, before any reader is asked,
@@ -898,15 +898,20 @@ def recorded_readers(home, url, sha, report, verdict):
 def brief_dod(brief):
     """(present, span, pointer) for the brief's Definition Of Done, read by bin/fm-dod-lib.sh, the one owner of that section.
 
-    present: the `## Definition Of Done (task)` heading exists outside a fence. span: the lines through
-    `## How You're Graded`. pointer: the unfenced `DoD file: <absolute path>` line inside that span, if any.
-    Returns a string instead when no Definition Of Done can be named: the DoD file directive problem
-    fm_brief_task_dod_file_problem reports, or the reader's own failure. The caller reports it as a missing source.
+    present: the `## Definition Of Done (task)` heading exists outside a fence. span: that section's body.
+    pointer: the task contract its unfenced in-section `contract=<absolute path>` line names, if any.
+    Returns a string instead when no Definition Of Done can be named: the contract line problem
+    fm_brief_contract reports (conflicting or relative lines), a retired `DoD file:` line with no
+    contract line, or the reader's own failure. The caller
+    reports it as a missing source.
     """
     script = ('. "$1/fm-dod-lib.sh" || exit 3; fm_brief_heading_present "$2" "$FM_TASK_DOD_SECTION_TITLE" || exit 4; '
-              'if problem=$(fm_brief_task_dod_file_problem "$2"); then printf "%s" "$problem"; exit 5; fi; '
-              'fm_brief_task_dod_file "$2"; printf "\\0"; '
-              'fm_brief_heading_span "$2" "$FM_TASK_DOD_SECTION_TITLE" "$FM_TASK_DOD_GRADED_TITLE"')
+              'rc=0; contract=$(fm_brief_contract "$2") || rc=$?; '
+              'case $rc in 0) ;; 1) contract= ;; *) printf "%s" "$contract"; exit 5 ;; esac; '
+              'if [ -z "$contract" ] && fm_brief_heading_parse "$2" "$FM_TASK_DOD_SECTION_TITLE" unfenced-body | grep -q "^DoD file:"; then '
+              'printf "retired DoD file: line; name the adopted contract on a contract= line"; exit 5; fi; '
+              'printf "%s\\0" "$contract"; '
+              'fm_brief_heading_body "$2" "$FM_TASK_DOD_SECTION_TITLE"')
     done = run(["bash", "-c", script, "fm-pr-auto-review", str(BIN), str(brief)])
     if done.returncode == 4:
         return False, "", ""
@@ -1030,23 +1035,28 @@ def contract_text_with_brief(home, task, dod_texts=None):
                     os.unlink(tmp_path)
                 except OSError:
                     pass
-        if isinstance(section, str):
+        pin = ((read_meta(home, task) or {}).get("contract") or "").rpartition("@")[0]
+        if isinstance(section, str) and not pin:
             absent.append(section)
         else:
-            present, span, pointer = section
+            present, span, pointer = (True, "", pin) if isinstance(section, str) else section
+            pointer = pin or pointer
             dod = present and not pointer and bool(span.strip())
             if dod and dod_texts is not None:
                 dod_texts.append((span, "inline"))
             target = Path(os.path.realpath(pointer)) if pointer else None
-            if target is not None and data_root in target.parents:
-                sources.insert(0, (f"DoD file {target.name}", target))
+            if target is not None:
+                if data_root in target.parents:
+                    sources.insert(0, (f"contract {target.name}", target))
+                else:
+                    absent.append(f"contract {target.name} is outside data/")
     else:
         absent.append("brief.md")
     for name, path in sources:
         try:
             os.lstat(str(path))
         except (FileNotFoundError, NotADirectoryError):
-            if name.startswith("DoD file "):
+            if name.startswith("contract "):
                 absent.append(name)
             continue
         except OSError:
@@ -1067,7 +1077,7 @@ def contract_text_with_brief(home, task, dod_texts=None):
             sfd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
             st = os.fstat(sfd)
             if not stat.S_ISREG(st.st_mode):
-                if name.startswith("DoD file "):
+                if name.startswith("contract "):
                     absent.append(name)
                 elif not stat.S_ISDIR(st.st_mode):
                     absent.append(f"{name} is not a regular file")
@@ -1079,7 +1089,7 @@ def contract_text_with_brief(home, task, dod_texts=None):
                 sfd = -1
                 body = fh.read().decode("utf-8", errors="replace")
         except FileNotFoundError:
-            if name.startswith("DoD file "):
+            if name.startswith("contract "):
                 absent.append(name)
             continue
         except OSError:
@@ -1093,7 +1103,7 @@ def contract_text_with_brief(home, task, dod_texts=None):
                 except OSError:
                     pass
         if not body.strip():
-            if name.startswith("DoD file "):
+            if name.startswith("contract "):
                 absent.append(name)
             continue
         dod = True
@@ -1103,7 +1113,7 @@ def contract_text_with_brief(home, task, dod_texts=None):
             seen.add(body)
             parts.append(f"<!-- {name} -->\n{body}")
     if not dod:
-        absent.append("a Definition Of Done (the brief's section, a DoD file it names, or dod/<task>.md)")
+        absent.append("a Definition Of Done (the brief's section, the contract it names, or dod/<task>.md)")
     for folder in (home.state / f"{task}.inbox" / "handled", home.state / f"{task}.inbox"):
         for message in sorted(folder.glob("*.msg")) if folder.is_dir() else []:
             body = message.read_text(encoding="utf-8", errors="replace").split("\n--\n", 1)[-1]
@@ -1115,9 +1125,9 @@ def contract_text(home, task):
     """(text, absent): the brief, its Definition Of Done and every steering message, which is what the reader judges against.
 
     absent names each required source that is missing or empty: the brief, at least one Definition Of
-    Done and the file a DoD pointer names. A Definition Of Done is the brief's own section, or the file
-    its unfenced in-section `DoD file: <absolute path>` line names (which then replaces the section, as
-    bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read.
+    Done and the contract the brief names. A Definition Of Done is the brief's own section, or the task
+    contract its unfenced in-section `contract=<absolute path>` line names (which then replaces the
+    section, as bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read and is named in absent.
     An existing DoD source that cannot be read, or that is brief.md itself (by path or hard link),
     is also named in absent. Steering messages are optional.
     """

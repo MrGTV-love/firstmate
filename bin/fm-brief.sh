@@ -11,13 +11,15 @@
 # intent). Its nested `### Out of scope` heading is scaffolded empty for Firstmate
 # to fill with the task's exclusion list, which independent review reads as the
 # task's stated boundary.
-# bin/fm-dod-lib.sh owns the separate verification plan and unchanged --intent
-# contract those subsections feed; bin/fm-spawn.sh refuses leftover placeholders and a
-# `## Captain's intent` line opening with a Captain label or address. Secondmate
-# charters still use a single `{TASK}` charter fill. Ship and scout briefs also
-# end with the task-specific `## Definition Of Done (task)` placeholders and the
-# fixed `## How You're Graded` section that bin/fm-dod-lib.sh owns and
-# bin/fm-spawn.sh refuses to leave unfilled; a ship's section also carries the
+# bin/fm-spawn.sh refuses leftover placeholders and a `## Captain's intent` line
+# opening with a Captain label or address. Secondmate charters still use a single
+# `{TASK}` charter fill. Ship and scout briefs also end with the task
+# `## Definition Of Done (task)` section, which names the task's acceptance
+# contract on a `contract=<absolute path>` line; this script writes a template
+# at data/<task-id>/contract.md unless one is already there, and the contract is
+# written with the define-done-and-grading skill. bin/fm-dod-lib.sh owns the
+# section, the template and the three facts bin/fm-spawn.sh reads from the
+# contract. A ship's section also carries the
 # `PR size budget: {PR_SIZE_BUDGET} changed lines` line whose contract
 # fm_brief_pr_size_budget in bin/fm-dod-lib.sh owns. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
@@ -92,7 +94,7 @@
 # and grading; the reviewed task's brief must exist when this runs.
 # `--review-of none` writes "Reviewed task record: none" for work that has no
 # task record, in which case the review's criteria are this brief's own task
-# Definition Of Done sections. bin/fm-spawn.sh refuses a dispatch while the line
+# contract. bin/fm-spawn.sh refuses a dispatch while the line
 # names a file that cannot be read. Refused on ship and secondmate briefs: an
 # independent review delivers a report, not a PR, so it is not a ship task, and
 # a charter is not a review assignment.
@@ -518,6 +520,13 @@ if [ "$KIND" != secondmate ] && { [ -e "$BRIEF_INCLUDE_FILE" ] || [ -L "$BRIEF_I
   [ -n "$(printf '%s' "$BRIEF_INCLUDE_BODY" | tr -d '[:space:]')" ] || BRIEF_INCLUDE_BODY=
 fi
 
+# Write the task contract template unless the task already has a contract:
+# one written with the define-done-and-grading skill before the brief is kept.
+write_contract_template() {
+  [ ! -e "$CONTRACT" ] || return 0
+  fm_contract_template "$BRIEF" > "$CONTRACT"
+}
+
 # Append the include as the last section of a ship or scout scaffold.
 append_brief_include() {
   [ -n "$BRIEF_INCLUDE_BODY" ] || return 0
@@ -747,7 +756,8 @@ EOF
 HERDR_SECTION=${HERDR_SECTION%$'\n'}
 fi
 
-DOD_TASK=$(fm_task_dod_block)
+CONTRACT="$DATA/$ID/contract.md"
+DOD_TASK=$(fm_task_contract_section "$CONTRACT")
 
 REVIEW_RECORD_LINE=
 if [ "$REVIEW_OF_SET" -eq 1 ]; then
@@ -922,7 +932,8 @@ If your findings reveal work that should ship (e.g. you reproduced a bug and the
 $DOD_TASK
 EOF
 append_brief_include
-echo "scaffolded: $BRIEF (scout; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE})"
+write_contract_template
+echo "scaffolded: $BRIEF (scout; replace {TASK} and {FIRSTMATE_SPEC}, and write the task contract $CONTRACT with the define-done-and-grading skill)"
 exit 0
 fi
 
@@ -946,7 +957,7 @@ case "$MODE" in
 esac
 RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exit 1
 DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$BRIEF" "$RECONCILED_SOURCE_SHA256") || exit 1
-DOD_TASK=$(fm_task_dod_block ship)
+DOD_TASK=$(fm_task_contract_section "$CONTRACT" ship)
 
 cat > "$BRIEF" <<EOF
 $DISPATCH_PROJECT
@@ -1012,11 +1023,12 @@ $DOD
 $DOD_TASK
 EOF
 append_brief_include
-SHIP_TOKENS="{PR_SIZE_BUDGET}, {DOD_CAPABILITY}, {DOD_MANDATORY_ITEMS}, {DOD_SUPPORTING_ITEMS}, {DOD_HARD_GATES}, {DOD_HONESTY_RULE}"
+write_contract_template
+SHIP_TODO="replace {TASK}, {FIRSTMATE_SPEC} and {PR_SIZE_BUDGET}, and write the task contract $CONTRACT with the define-done-and-grading skill"
 if [ "$FORGE" = none ]; then
-  echo "scaffolded: $BRIEF (ship, mode=$MODE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders $SHIP_TOKENS)"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE; $SHIP_TODO)"
 elif [ "$FORGE" = gerrit ]; then
-  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE shape=$SHAPE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders $SHIP_TOKENS)"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE shape=$SHAPE; $SHIP_TODO)"
 else
-  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE; replace {TASK}, {FIRSTMATE_SPEC}, and the task Definition of Done placeholders $SHIP_TOKENS)"
+  echo "scaffolded: $BRIEF (ship, mode=$MODE forge=$FORGE; $SHIP_TODO)"
 fi
