@@ -107,19 +107,22 @@ fm_task_copy_paths_overlap() {  # <canonical-a> <canonical-b>
 }
 
 fm_task_copy_default_branch() {
-  local project=$1 ref branch
+  local project=$1 ref branch found=''
   if git -C "$project" remote get-url origin >/dev/null 2>&1; then
     ref=$(git -C "$project" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
-    if [ -n "$ref" ]; then
+    if [ -n "$ref" ] && git -C "$project" show-ref --verify --quiet "refs/remotes/$ref"; then
       printf '%s\n' "${ref#origin/}"
       return 0
     fi
     for branch in main master; do
       if git -C "$project" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
-        printf '%s\n' "$branch"
-        return 0
+        [ -z "$found" ] || return 1
+        found=$branch
       fi
     done
+    [ -n "$found" ] || return 1
+    printf '%s\n' "$found"
+    return 0
   fi
   for branch in main master; do
     if git -C "$project" show-ref --verify --quiet "refs/heads/$branch"; then
@@ -304,8 +307,7 @@ fm_task_copy_preserve() {  # <project> <task> <copy> <write> [<nested-copy>...]
     FM_TASK_COPY_REASON="cannot be proved held: the earlier anchor and archive refs could not be moved into custody"
     return 1
   }
-  FM_TASK_COPY_CUSTODY=$(git -C "$project" for-each-ref --count=1 --contains "$FM_TASK_COPY_HEAD" \
-    --format='%(refname)' "refs/fm/custody/$task/" 2>/dev/null) || {
+  FM_TASK_COPY_CUSTODY=$(fm_custody_holder "$project" "$task" "$FM_TASK_COPY_HEAD") || {
     FM_TASK_COPY_REASON="cannot be proved held: the custody refs of $task could not be read"
     return 1
   }

@@ -83,7 +83,16 @@ fm_custody_list() {  # <checkout> <prefix>...
   for prefix in "$@"; do
     [ ! -d "$common/$prefix" ] || find "$common/$prefix" -type d >/dev/null 2>&1 || return 1
   done
-  git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$@" 2>/dev/null
+  local out
+  out=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)%09%(symref)' "$@" 2>/dev/null) || return 1
+  printf '%s\n' "$out" | awk -F'\t' '$1 != "" && $3 == "" { print $1 "\t" $2 }'
+}
+
+# A non-symbolic custody ref of <task> that contains <sha>, empty when none.
+fm_custody_holder() {  # <checkout> <task> <sha>
+  local out
+  out=$(git -C "$1" for-each-ref --contains "$3" --format='%(refname)%09%(symref)' "$FM_CUSTODY_NS/$2/" 2>/dev/null) || return 1
+  printf '%s\n' "$out" | awk -F'\t' '$1 != "" && $2 == "" { print $1; exit }'
 }
 
 # Moves the anchor and archive refs of every task into custody, once per
@@ -103,7 +112,7 @@ fm_custody_migrate() {  # <checkout>
         case "$sha" in "${BASH_REMATCH[2]}"*) ;; *) continue ;; esac
         fm_custody_task_valid "$task" || continue
         fm_custody_write "$checkout" "$task" "$sha" || return 1
-        git -C "$checkout" update-ref -d "$name" "$sha" || return 1
+        git -C "$checkout" update-ref --no-deref -d "$name" "$sha" || return 1
         ;;
       refs/heads/archive/*)
         task=${name#refs/heads/archive/}
@@ -137,7 +146,7 @@ fm_custody_base() {  # <checkout> [<ref>]
   fi
   FM_TASK_COPY_DEFAULT_REF=
   FM_TASK_COPY_DEFAULT_COMMIT=$(git -C "$1" rev-parse --verify --quiet "$2^{commit}" 2>/dev/null) || return 1
-  FM_TASK_COPY_DEFAULT_TREE=$(git -C "$1" rev-parse --verify --quiet "$2^{tree}" 2>/dev/null) || return 1
+  FM_TASK_COPY_DEFAULT_TREE=$(git -C "$1" rev-parse --verify --quiet "$FM_TASK_COPY_DEFAULT_COMMIT^{tree}" 2>/dev/null) || return 1
   FM_TASK_COPY_MERGE_DRIVERS=$(git -C "$1" config --name-only --get-regexp '^merge\..*\.driver$' 2>/dev/null) \
     || [ "$?" = 1 ] || return 1
   FM_TASK_COPY_DEFAULT_REF=$(git -C "$1" rev-parse --verify --quiet --symbolic-full-name "$2" 2>/dev/null) || true
@@ -238,7 +247,7 @@ fm_custody_prove() {  # [--json] [--base <ref>] <checkout> <task> [<ref>...]
       state=landed
     else
       [ "$json" = 1 ] && [ -z "$custody_rows" ] \
-        || holder=$(git -C "$checkout" for-each-ref --count=1 --contains "$sha" --format='%(refname)' "$FM_CUSTODY_NS/$task/" 2>/dev/null) || holder=
+        || holder=$(fm_custody_holder "$checkout" "$task" "$sha") || holder=
       if [ -n "$holder" ]; then
         state=held
       elif [ "$rc" = 2 ]; then
@@ -262,8 +271,8 @@ fm_custody_prove() {  # [--json] [--base <ref>] <checkout> <task> [<ref>...]
   fm_custody_scratch_drop
   [ "$verdict" != unproven ] || why="not landed and not in custody:$unproven"
   if [ "$json" = 1 ]; then
-    printf '{"verdict":"%s","why":%s,"base":%s,"tips":[%s],"custody":[%s]}\n' "$verdict" \
-      "$(fm_custody_json_string "$why")" "$(fm_custody_json_string "$FM_TASK_COPY_DEFAULT_REF")" "$tips_json" "$custody_json"
+    printf '{"verdict":"%s","why":%s,"base":%s,"base_commit":"%s","tips":[%s],"custody":[%s]}\n' "$verdict" \
+      "$(fm_custody_json_string "$why")" "$(fm_custody_json_string "$FM_TASK_COPY_DEFAULT_REF")" "$FM_TASK_COPY_DEFAULT_COMMIT" "$tips_json" "$custody_json"
   else
     case "$verdict" in
       unproven) printf 'unproven%s\n' "$unproven" ;;
@@ -367,7 +376,7 @@ fm_custody_release_run() {  # <dropped: 0|1> <base-ref> <checkout> <task> [<data
       fm_custody_landed "$checkout" "$sha" || rc=$?
       [ "$rc" = 0 ] || { printf 'kept %s\n' "$name"; continue; }
     fi
-    if git -C "$checkout" update-ref -d "$name" "$sha"; then
+    if git -C "$checkout" update-ref --no-deref -d "$name" "$sha"; then
       printf 'released %s\n' "$name"
     else
       failed=1

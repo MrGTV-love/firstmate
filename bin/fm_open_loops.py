@@ -1152,30 +1152,30 @@ class Collector:
                 return ref
         raise ValueError("default branch is unknown")
 
-    def pending_commits(self, worktree, base):
+    def pending_commits(self, worktree, base, head="HEAD"):
         return self.git(worktree, "rev-list", "--reverse", "--cherry-pick", "--right-only",
-                        "--no-merges", base + "...HEAD").splitlines()
+                        "--no-merges", base + "..." + head).splitlines()
 
-    def pr_pending(self, worktree, pending, pr):
+    def pr_pending(self, worktree, pending, pr, head_ref="HEAD"):
         head = pr["head"]["sha"]
         # rev-parse --verify --quiet exits 1 without output only for an absent object; any other failure still raises.
         if not self.run(["git", "-C", worktree, "rev-parse", "--verify", "--quiet", head + "^{commit}"],
                         missing_ok=True).strip():
             raise PrHeadMissing(head)
-        uncovered = self.pending_commits(worktree, head)
+        uncovered = self.pending_commits(worktree, head, head_ref)
         if pending is None:
             return uncovered
         uncovered = set(uncovered)
         return [commit for commit in pending if commit in uncovered]
 
-    def pr_head_pending(self, task, worktree, pending, pr):
+    def pr_head_pending(self, task, worktree, pending, pr, head_ref="HEAD"):
         """pr_pending, except that a PR head absent from this copy is a note on this task's own row.
 
         None means PR coverage could not be applied; the caller then judges the task without it. The ledger is
         not degraded: every other source is still read, and the task's own rows say why coverage was skipped.
         """
         try:
-            return self.source("PR head " + task["id"], self.pr_pending, worktree, pending, pr)
+            return self.source("PR head " + task["id"], self.pr_pending, worktree, pending, pr, head_ref)
         except PrHeadMissing as missing:
             self.missing_heads[task["id"]] = str(missing)
             return None
@@ -1227,32 +1227,39 @@ class Collector:
             return
         proof = self.custody_proof(checkout, task, *(["HEAD"] if worktree else []))
         base = proof["base"]
-        held = [c for c in proof["custody"] if c["landed"] is not True]
+        head = proof["tips"][0]["sha"] if worktree else None
+        held = [c for c in proof["custody"] if c["landed"] is False]
+        unknown = [c for c in proof["custody"] if c["landed"] is None]
         pending, coverage = [], ""
         if worktree and proof["tips"][0]["state"] != "landed":
-            pending = self.pending_commits(worktree, base)
+            pending = self.pending_commits(worktree, base, head)
             pr = self.pr_state(task["pr"]["url"]) if task["pr"].get("url") else None
             if pending and pr and (pr.get("merged_at") or pr.get("state") == "open"):
-                covered = self.pr_head_pending(task, worktree, pending, pr)
+                covered = self.pr_head_pending(task, worktree, pending, pr, head)
                 if covered is not None:
                     pending = covered
-            head = self.missing_heads.get(task["id"])
-            coverage = f"; PR head {head[:8]} is not in this copy, so PR coverage was not applied" if head else ""
+            missing = self.missing_heads.get(task["id"])
+            coverage = f"; PR head {missing[:8]} is not in this copy, so PR coverage was not applied" if missing else ""
         # A held commit is never silent: custody keeps it, but it is still not landed.
-        if not pending and not held:
+        if unknown:
+            self.degraded.append(f"custody comparison {task['id']}: {len(unknown)} held tip(s) could not be compared with {base}")
+        if not pending and not held and not unknown:
             return
-        listed = list(dict.fromkeys(pending + [c["sha"] for c in held]))
+        listed = list(dict.fromkeys(pending + [c["sha"] for c in held + unknown]))
         oldest = min(int(self.git(checkout, "show", "-s", "--format=%ct", c)) for c in listed)
         title = self.git(checkout, "show", "-s", "--format=%s", (pending or listed)[-1])
         evidence = f"{len(pending)} commit(s) not on {base}{coverage}; newest: {title}" if pending else \
+            f"{len(held) or len(unknown)} custody tip(s) not confirmed on {base}; newest: {title}" if unknown and not held else \
             f"{len(held)} custody tip(s) not on {base}; newest: {title}"
         if held:
             evidence += f"; held in custody by {len(held)} ref(s)"
+        if unknown:
+            evidence += f"; {len(unknown)} held tip(s) could not be compared with {base}, so their landing is unknown"
         self.add("unlanded_commit", task["id"], "land this work through its PR, or obtain the captain's drop",
                  oldest, evidence=evidence,
                  source=self.source("commit provenance " + task["id"], lambda: dict(
                      self.task_source(task["id"]), kind="commits", worktree=str(Path(checkout).resolve()),
-                     head=self.git(checkout, "rev-parse", "HEAD") if worktree else None, commits=fingerprint(listed),
+                     head=head, base=base, base_commit=proof["base_commit"], commits=fingerprint(listed),
                      custody=self.custody_fingerprint(proof))))
 
     def forge(self, path):
@@ -2185,6 +2192,7 @@ class WaitVerifier:
                 if source.get("head") is not None:
                     current["head"] = c.git(source["worktree"], "rev-parse", "HEAD")
                 current["custody"] = c.custody_state(source["worktree"], task)
+                current["base_commit"] = c.git(source["worktree"], "rev-parse", "--verify", source["base"] + "^{commit}")
             return current
         if kind == "task":
             meta = c.state / (task + ".meta")

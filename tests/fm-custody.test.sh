@@ -166,7 +166,8 @@ test_migration_once() {
   git -C "$COPY" commit -q --allow-empty -m 'pipeline head'
   archived=$(git -C "$COPY" rev-parse HEAD)
   git -C "$PROJ" branch "archive/migrate-pipeline-${archived:0:8}" "$archived"
-  git -C "$PROJ" update-ref refs/fm/anchor/stray-0000 "$TIP"
+  stray=$([ "${TIP:0:4}" = 0000 ] && echo ffff || echo 0000)
+  git -C "$PROJ" update-ref "refs/fm/anchor/stray-$stray" "$TIP"
   prove "$PROJ" migrate "$TIP" "$archived"
   [ "$PROVE_OUT" = held ] || fail "anchored and archived commits did not prove held after migration: '$PROVE_OUT'"
   [ "$(custody_refs "$PROJ")" = "$(printf 'refs/fm/custody/migrate/%s %s\n' "$TIP" "$TIP" "$archived" "$archived" | LC_ALL=C sort)" ] \
@@ -174,7 +175,7 @@ test_migration_once() {
   ! git -C "$PROJ" rev-parse --verify --quiet "refs/fm/anchor/migrate-$short" >/dev/null || fail 'the anchor was not moved'
   git -C "$PROJ" rev-parse --verify --quiet "refs/heads/archive/migrate-pipeline-${archived:0:8}" >/dev/null \
     || fail 'the archive branch no-mistakes binds was deleted'
-  git -C "$PROJ" rev-parse --verify --quiet refs/fm/anchor/stray-0000 >/dev/null || fail 'a ref that names no task commit was moved'
+  git -C "$PROJ" rev-parse --verify --quiet "refs/fm/anchor/stray-$stray" >/dev/null || fail 'a ref that names no task commit was moved'
   before=$(git -C "$PROJ" for-each-ref --format='%(refname) %(objectname)')
   git -C "$PROJ" update-ref "refs/fm/anchor/late-$short" "$TIP"
   bash "$CUSTODY" hold "$COPY" migrate HEAD >/dev/null || fail 'hold after migration failed'
@@ -203,14 +204,13 @@ test_release() {
   [ "$(custody_refs "$PROJ")" = "refs/fm/custody/release/$TIP $TIP" ] || fail "release kept: $(custody_refs "$PROJ")"
   case "$out" in *"released refs/fm/custody/release/$landed_tip"*"kept refs/fm/custody/release/$TIP"*|*"kept refs/fm/custody/release/$TIP"*"released refs/fm/custody/release/$landed_tip"*) ;;
     *) fail "release printed: $out" ;; esac
-  mkdir -p "$W/state"
-  out=$(FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release 2>&1) || rc=$?
-  [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped without the captain's words: rc=$rc, $out"
-  mkdir -p "$data/release"
-  printf 'drop it\n' > "$data/release/captain-drop.md"
-  mkdir -p "$W/state"
+  mkdir -p "$W/state" "$data/release"
   printf '%s\n' 'backend = "markdown"' '' '[markdown]' 'path = "data/backlog.md"' > "$W/.tasks.toml"
   printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' > "$data/backlog.md"
+  rc=0
+  out=$(FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release 2>&1) || rc=$?
+  [ "$rc" = 1 ] && [ -n "$(custody_refs "$PROJ")" ] || fail "release --dropped of an absent row without the captain's words: rc=$rc, $out"
+  printf 'drop it\n' > "$data/release/captain-drop.md"
   tasks-axi add release 'item' --kind ship --file "$data/backlog.md" >/dev/null || fail 'could not file the task'
   local state
   for state in queued in_flight; do
@@ -222,6 +222,9 @@ test_release() {
   printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' > "$data/backlog.md"
   FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null || fail 'release --dropped failed'
   [ -z "$(custody_refs "$PROJ")" ] || fail "release --dropped kept: $(custody_refs "$PROJ")"
+  git -C "$PROJ" symbolic-ref refs/fm/custody/release/evil refs/heads/main
+  FM_STATE_OVERRIDE="$W/state" FM_DATA_OVERRIDE="$data" bash "$CUSTODY" release --dropped "$PROJ" release >/dev/null || fail 'release --dropped with a symbolic ref failed'
+  git -C "$PROJ" rev-parse --verify --quiet refs/heads/main >/dev/null || fail 'release followed a symbolic custody ref and deleted main'
   pass 'release deletes only landed custody refs, and every ref after a retained captain drop'
 }
 
