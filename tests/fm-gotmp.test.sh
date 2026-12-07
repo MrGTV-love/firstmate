@@ -112,6 +112,7 @@ SH
   ln -s "$ROOT/bin/fm-secondmate-parent-lib.sh" "$fake/bin/fm-secondmate-parent-lib.sh"
   # fm-task-copy-lib.sh: teardown sources it for task-copy custody proofs.
   ln -s "$ROOT/bin/fm-task-copy-lib.sh" "$fake/bin/fm-task-copy-lib.sh"
+  ln -s "$ROOT/bin/fm-custody.sh" "$fake/bin/fm-custody.sh"
   # fm-teardown-nested-lib.sh: teardown sources it to release foreign nested copies.
   ln -s "$ROOT/bin/fm-teardown-nested-lib.sh" "$fake/bin/fm-teardown-nested-lib.sh"
   # fm-slot-provision-lib.sh: teardown sources it for the index-flag check and pool-row validation.

@@ -157,18 +157,18 @@ slot_digest() {
 }
 
 # The refs a spawn may change while it works in ANOTHER copy: origin's default tracking ref and origin/HEAD (Main 003).
-# New refs (the task's own branch, anchors) may appear. Nothing else that existed before may differ or vanish.
+# New refs (the task's own branch, custody refs) may appear. Nothing else that existed before may differ or vanish.
 
 # second_copy_refs <id> [governed]: the "<ref>=<old>><new>" pairs that a spawn which skipped one copy and then MOVED another
 # copy of the same repository legitimately writes into the shared ref set: origin's default tracking ref and origin/HEAD
-# at origin's tip (recorded after the move succeeded) and, for a governed task, its branch and the preservation anchor
+# at origin's tip (recorded after the move succeeded) and, for a governed task, its branch and the custody ref
 # of the detached copy it started from. The skipped copy's own digest may differ by exactly these and nothing else.
 second_copy_refs() {
   local id=$1 tip
   tip=$(git -C "$CASE_DIR/origin.git" rev-parse --verify "refs/heads/$DEFAULT_BRANCH") || fail "origin's tip cannot be read"
   printf '%s\n' "refs/remotes/origin/$DEFAULT_BRANCH=absent>$tip" "refs/remotes/origin/HEAD=absent>$tip@refs/remotes/origin/$DEFAULT_BRANCH"
   if [ "${2:-}" = governed ]; then
-    printf '%s\n' "refs/heads/fm/$id=absent>$tip" "refs/fm/anchor/$id-$(git -C "$PROJECT_DIR" rev-parse --short "$INITIAL_SHA")=absent>$INITIAL_SHA"
+    printf '%s\n' "refs/heads/fm/$id=absent>$tip" "refs/fm/custody/$id/$INITIAL_SHA=absent>$INITIAL_SHA"
   fi
 }
 
