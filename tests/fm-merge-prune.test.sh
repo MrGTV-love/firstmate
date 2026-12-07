@@ -1613,10 +1613,14 @@ scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune() {
   ! scan_reap FM_IDLE_REAP_MERGE_PRUNE=1 || why "the prune accepted a stopped worker whose terminal pane it cannot read" || return 1
   start_pane "$COPY" bash "$W/bin/pane-idle" "$W/hold"
   ! scan_reap || why "the ordinary sweep accepted a worker with no busy record" || return 1
-  scan_reap FM_IDLE_REAP_MERGE_PRUNE=1 || why "the prune did not accept the worker that its exit verb stopped, with only the pane's treehouse get and its idle shell left" || return 1
+  scan_reap FM_IDLE_REAP_MERGE_PRUNE=1 || why "the prune did not accept the worker that its exit verb stopped, with only its idle shell left" || return 1
   pane=$(cat "$W/pane.pid")
+  mkdir -p "$W/th"
+  [ -e "$W/th/treehouse" ] || ln -s "$(command -v bash)" "$W/th/treehouse"
+  # shellcheck disable=SC2016 # Literal shell source for the fake treehouse get child.
+  printf '%s\n' 'dir=$1; shift' '(cd "$dir" && exec "$@") &' 'wait' > "$W/th/get"
   start_pane "$COPY" "$W/th/treehouse" get "$COPY" bash "$W/bin/pane-idle" "$W/hold"
-  ! scan_reap FM_IDLE_REAP_MERGE_PRUNE=1 || why "the prune accepted a pane holding a second treehouse get" || return 1
+  ! scan_reap FM_IDLE_REAP_MERGE_PRUNE=1 || why "the prune accepted a pane holding a treehouse get process" || return 1
   printf '%s\n' "$pane" > "$W/pane.pid"
   mv "$STATE/t1.control-exit" "$W/control-exit.kept"
   ! scan_reap FM_IDLE_REAP_MERGE_PRUNE=1 || why "the prune accepted a worker with no record of a deliberate exit" || return 1
@@ -2959,7 +2963,7 @@ expect_caught() {  # <name> <file> <old> <new> <scenario> <what the mutation bre
   BIN_DIR="$ROOT/bin"
 }
 
-# shellcheck disable=SC2016 # Every mutation old/new text is literal shell source, never expanded here.
+# shellcheck disable=SC2016,SC2086 # Every mutation old/new text is literal shell source and target file locals hold plain filenames.
 test_unsafe_mutations_are_caught() {
   local lib=fm-merge-prune-lib.sh orch=fm-merge-prune.sh reap=fm-idle-reap-lib.sh
   expect_caught no-dirty-check $lib '  if [ -n "$dirty" ]; then' '  if false; then' scn_changed_file_is_kept "changed-file proof"
@@ -3058,14 +3062,7 @@ test_unsafe_mutations_are_caught() {
   expect_caught exit-accepted-with-a-busy-record $reap '  [ "$(fm_busy_record_read "$1" "$2")" = missing ] || return 1' '  :' scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune "retired-busy-record rule"
   expect_caught exit-marker-lifts-a-busy-verdict $reap '    && { [ "${busy%% *}" = busy ] || ! fm_idle_reap_exited_by_control "$state" "$id"; }; then' '    && ! fm_idle_reap_exited_by_control "$state" "$id"; then' scn_busy_worker_with_an_old_exit_marker_is_not_reapable "never lifting a positive busy verdict"
   expect_caught exit-accepted-with-a-live-pane-agent $reap '  fm_mp_pane_agent_gone "$1/$2.meta"' '  :' scn_relaunched_agent_with_an_old_exit_marker_is_kept "positive proof that no agent is left in the pane"
-  expect_caught pane-accepts-any-process $lib '      launcher=1
-      continue
-    fi
-    return 1' '      launcher=1
-      continue
-    fi
-    continue' scn_relaunched_agent_with_an_old_exit_marker_is_kept "accepting only shells and one treehouse get in the pane"
-  expect_caught pane-accepts-a-second-launcher $lib '    if [ "$launcher" = 0 ] && [ "${comm##*/}" = treehouse ]' '    if [ "${comm##*/}" = treehouse ]' scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune "accepting at most one treehouse get"
+  expect_caught pane-accepts-any-process $lib '    [ "$(fm_agent_process_classify "$comm" "${args%% *}" "$args" "$p")" = shell ] || return 1' '    continue' scn_relaunched_agent_with_an_old_exit_marker_is_kept "accepting only shells in the pane"
   expect_caught exit-accepted-with-an-unreadable-pane $lib '  pane=$(fm_mp_pane_pid "$1")
   [ -n "$pane" ] || return 1' '  pane=$(fm_mp_pane_pid "$1")
   [ -n "$pane" ] || return 0' scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune "failing closed on a pane that cannot be read"
@@ -3105,7 +3102,7 @@ test_unsafe_mutations_are_caught() {
   pass "mutation proof (unsafe direction): breaking any safety proof makes its keep case fail"
 }
 
-# shellcheck disable=SC2016 # Every mutation old/new text is literal shell source, never expanded here.
+# shellcheck disable=SC2016,SC2086 # Every mutation old/new text is literal shell source and target file locals hold plain filenames.
 test_over_strict_mutations_are_caught() {
   local lib=fm-merge-prune-lib.sh orch=fm-merge-prune.sh reap=fm-idle-reap-lib.sh
   if python311 >/dev/null; then
@@ -3120,7 +3117,6 @@ test_over_strict_mutations_are_caught() {
   expect_caught intent-branch-not-saved-in-the-prune-record $orch '"$R_PROJECT")" "$R_RETURNED" "$(clean_detail "$R_BRANCH")" > "$tmp"' '"$R_PROJECT")" "$R_RETURNED" "" > "$tmp"' scn_intent_naming_the_task_branch_is_removed_after_the_task_record_is_gone "task branch kept in the prune record"
   expect_caught intent-branch-not-handed-to-the-proof $lib '  python3 -I - "$1" "${FM_MP_TASK_BRANCH-}" <<' '  python3 -I - "$1" "" <<' scn_intent_naming_the_task_branch_is_removed_with_a_returned_slot "task branch handed to the proof"
   expect_caught no-scratch-names $lib '  if fm_mp_scratch_name "$name"; then' '  if false; then' scn_scratch_copy_is_removed "scratch patterns"
-  expect_caught pane-launcher-never-accepted $lib '    if [ "$launcher" = 0 ] && [ "${comm##*/}" = treehouse ]' '    if false && [ "${comm##*/}" = treehouse ]' scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune "accepting the pane's one treehouse get"
   expect_caught no-claude-scratch $lib '    .claude/settings.local.json|.opencode/plugins/fm-busy-state.js) return 0 ;;' '    .opencode/plugins/fm-busy-state.js) return 0 ;;' scn_scratch_copy_is_removed ".claude hook-file rule"
   expect_caught no-tac-scratch $lib '    .tac/tmp|.tac/tmp/*|.tac/uv-cache|.tac/uv-cache/*) return 0 ;;' '    .tac/NEVER) return 0 ;;' scn_scratch_copy_is_removed ".tac scratch rule"
   expect_caught nested-clone-line-counts $lib 'grep -Fxv -- "?? ${nested#"$copy"/}/"' 'cat' scn_unignored_nested_clone_goes_with_the_slot "skipping a nested copy's untracked directory"
@@ -3433,7 +3429,7 @@ test_e2e_worker_exited_before_the_merge_is_pruned() {
   assert_copy_removed
   [ "$(wake_count_real)" = 0 ] || fail "a clean prune raised a wake"
   assert_nothing_forced "e2e exited before the merge"
-  pass "end to end: a worker stopped with the exit verb before its PR merged, whose pane holds only its treehouse get and idle shell, is pruned through the real teardown with no human step"
+  pass "end to end: a worker stopped with the exit verb before its PR merged, whose pane holds only its idle shell, is pruned through the real teardown with no human step"
 }
 
 # Real teardown refuses a squash-merged copy with ignored scratch files (the

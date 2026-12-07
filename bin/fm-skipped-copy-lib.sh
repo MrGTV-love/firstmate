@@ -267,7 +267,7 @@ def read_row(line, allow_legacy=True):
         raise ValueError("wrong audit field count")
     epoch, event, copy, holder, reason, head, ref = fields[:7]
     if (not epoch.isdigit() or not copy.startswith(b"/") or
-            not holder.startswith(b"firstmate-skipped:") or not holder.split(b":", 1)[1] or not reason or
+            not holder or (holder.startswith(b"firstmate-skipped:") and not holder.split(b":", 1)[1]) or not reason or
             not oid.fullmatch(head) or
             not ref.startswith(b"refs/remotes/origin/") or ref == b"refs/remotes/origin/"):
         raise ValueError("malformed audit fields")
@@ -480,10 +480,10 @@ fm_skipped_copy_release() {
         continue
       fi
     fi
-    if [ "$holder" != "$want" ]; then
+    if [ "$holder" != "$want" ] && [ "$holder" != "$task" ]; then
       # Only the exact holder this task's spawn leased under is this task's to release. A row naming anyone else (a copy the
       # spawn passed over because another holder's lease was already there) is never released, whatever the pool says.
-      echo "notice: the record row for $copy names holder '$holder', not this task's $want; that lease is not this task's, so nothing is released and the row is left as it is" >&2
+      echo "notice: the record row for $copy names holder '$holder', not this task's $want or $task; that lease is not this task's, so nothing is released and the row is left as it is" >&2
       printf '%s\n' "$receipt" >> "$keep" || break
       continue
     fi

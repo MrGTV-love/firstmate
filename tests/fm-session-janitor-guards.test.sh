@@ -193,16 +193,16 @@ test_treehouse_get_pane_stays_open_while_a_plain_shell_pane_closes() {
   assert_absent "$plain/hstate/closed" "the supervision branch must not close a pane"
   out=$(PATH="$backed/hbin:$PATH" FM_HOME="$backed" FM_STATE_OVERRIDE="$backed/state" FM_DATA_OVERRIDE="$backed/data" \
     "$REAP" scan) || fail "scan of a treehouse get pane failed: $out"
-  j_expect_class "$out" t-pool awaiting-merge "a stopped treehouse get worker stays eligible for landed cleanup"
+  j_expect_class "$out" t-pool active "a pane with a non-shell treehouse get child is no longer treated as agent-gone"
   out=$(PATH="$plain/hbin:$PATH" FM_HOME="$plain" FM_STATE_OVERRIDE="$plain/state" FM_DATA_OVERRIDE="$plain/data" \
     "$REAP" reap) || fail "reap of a plain shell pane failed: $out"
   j_expect_class "$out" t-plain janitor-pane-closed "plain shell pane closed"
   out=$(PATH="$backed/hbin:$PATH" FM_HOME="$backed" FM_STATE_OVERRIDE="$backed/state" FM_DATA_OVERRIDE="$backed/data" \
     "$REAP" reap) || fail "reap of a treehouse get pane failed: $out"
-  assert_absent "$backed/hstate/closed" "a treehouse get-backed pane must stay open"
+  assert_absent "$backed/hstate/closed" "a pane with a non-shell treehouse get child must stay open"
   j_assert_line "stage=exited" "$backed/state/t-pool.janitor-exit" "receipt stays exited"
-  kill -0 "$sub" 2>/dev/null || fail "the treehouse get subshell must survive the sweep"
-  pass "Stage 2 keeps a treehouse get-backed Herdr pane open and closes a plain shell pane"
+  kill -0 "$sub" 2>/dev/null || fail "the child subshell must survive the sweep"
+  pass "Stage 2 rejects a treehouse get pane as non-shell-only and closes a plain shell pane"
 }
 
 test_ci_running_marker_or_step_keeps_both_stages() {

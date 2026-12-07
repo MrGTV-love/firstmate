@@ -2160,8 +2160,9 @@ SPAWN_BRIEF_DELIVERED=0
 SPAWN_BRIEF_FAILURE_REASON=
 SPAWN_ENDPOINT_CLOSED=0
 SPAWN_TREEHOUSE_ABORT_TARGET=
-# The acquisition endpoint once a copy was passed over: never closed again; an abort settles it instead (spawn_settle_passed_over_pane).
-SPAWN_PASSED_OVER_PANE=
+# Durable treehouse lease acquired by this fresh spawn; cleared once launched,
+# skipped, passed over, or retained by a refusal so only an unlaunched abort releases it.
+SPAWN_LEASED_WORKTREE=
 SPAWN_ROUTING_PAIR=
 
 spawn_fresh_commit_rollback() {
@@ -2292,10 +2293,16 @@ spawn_abort_cleanup() {
       fi
     fi
   fi
-  # After a pass-over the pane is never closed by an abort: closing it proves nothing about a get still running there, so
-  # the get is interrupted in place and proved gone from the pane's process table instead. This never ends the cleanup early.
-  if [ -n "$SPAWN_PASSED_OVER_PANE" ] && [ "$KIND" != secondmate ] && [ "$SPAWN_LAUNCH_SENT" = 0 ]; then
-    spawn_settle_passed_over_pane || status=1
+  # Release a freshly leased copy only on an unlaunched abort that did not
+  # retain, refuse, skip, or pass over the copy. Never force-return here.
+  if [ -n "$SPAWN_LEASED_WORKTREE" ] && [ "$KIND" != secondmate ] &&
+    [ "$RELAUNCH" -eq 0 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ]; then
+    if spawn_treehouse_return_supports_if_holder; then
+      (cd "$PROJ_ABS" && treehouse return "$SPAWN_LEASED_WORKTREE" --if-lease-holder "$ID" </dev/null >/dev/null 2>&1) || true
+    else
+      (cd "$PROJ_ABS" && treehouse return "$SPAWN_LEASED_WORKTREE" </dev/null >/dev/null 2>&1) || true
+    fi
+    SPAWN_LEASED_WORKTREE=
   fi
   if [ "$ORCA_ABORT_CLEANUP" = 1 ]; then
     ORCA_ABORT_CLEANUP=0
@@ -6279,44 +6286,6 @@ spawn_current_path() { # <target>
   cmux) fm_backend_cmux_current_path "$1" "$W" ;;
   esac
 }
-spawn_acquisition_output() { # <target>
-  case "$BACKEND" in
-  tmux) fm_backend_tmux_capture "$1" 200 ;;
-  herdr) fm_backend_herdr_capture "$1" 200 ;;
-  zellij) fm_backend_zellij_capture "$1" 200 "$W" ;;
-  cmux) fm_backend_cmux_capture "$1" 200 "$W" ;;
-  esac
-}
-# What the pane's foreground says about the `treehouse get` just typed into it:
-# running (any foreground process is `treehouse get`), idle (only shells), or
-# unknown (the backend cannot say, the read failed, or a non-shell helper is
-# the only thing listed). zellij and cmux expose no foreground process, so they
-# always read unknown. Only the minute waiting line reads this; path/output
-# progress governs the wait.
-spawn_get_state() { # <target>
-  local lines line first shells=0 other=0
-  case "$BACKEND" in
-  tmux) lines=$(fm_backend_tmux_foreground_args "$1") ;;
-  herdr) lines=$(fm_backend_herdr_foreground_args "$1") ;;
-  *) lines='' ;;
-  esac
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    if [[ "$line" =~ (^|[/[:space:]])treehouse[[:space:]]+get([[:space:]]|$) ]]; then
-      printf 'running'
-      return 0
-    fi
-    first=${line%%[[:space:]]*}
-    if [ "$(fm_agent_process_classify_name "$first")" = shell ]; then
-      shells=$((shells + 1))
-    else
-      other=1
-    fi
-  done <<FOREGROUND
-$lines
-FOREGROUND
-  if [ "$other" = 0 ] && [ "$shells" -gt 0 ]; then printf 'idle'; else printf 'unknown'; fi
-}
 spawn_send_literal() { # <target> <text>
   case "$BACKEND" in
   tmux) fm_backend_tmux_send_literal "$1" "$2" ;;
@@ -6824,9 +6793,10 @@ spawn_path_is_prior_copy() { # <path>
   return 1
 }
 
-# Take a pool slot into the pane: type `treehouse get`, wait for the pane to enter an isolated
-# worktree, validate it and claim it for this task. A fresh spawn runs it again after a skipped
-# copy (spawn_skip_copy); the pane then still sits in the skipped copy until the new get moves it.
+# Acquire a durably leased pool slot directly from the spawn process via
+# `treehouse get --lease`, so no pane runs an auto-returning `treehouse get`
+# subshell. A pane exit therefore never resets or returns the copy; only
+# predicate-guarded returns (teardown, merge-prune, or unlaunched abort) do.
 SPAWN_SKIPPED_SLOTS=()
 SPAWN_SKIPPED_INFO=()
 # The copies among SPAWN_SKIPPED_SLOTS that already carried another holder's lease: skipped without a lease of this home.
@@ -6835,7 +6805,7 @@ SPAWN_PROVEN_COPY=
 SPAWN_APPLY_FAILED=0
 SPAWN_ACQUIRE_T0=
 # The pid of the shell this spawn's pane was started with (tmux and herdr report it); nothing for a backend
-# that does not, which makes the holder rule fall back to the `treehouse` launcher (bin/fm-slot-provision-lib.sh).
+# that does not.
 spawn_pane_pid() {
   local out pid=
   case "$BACKEND" in
@@ -6851,99 +6821,12 @@ spawn_pane_pid() {
   [ "$pid" -gt 1 ] || return 0
   printf '%s' "$pid"
 }
-# The pids of <target>'s foreground process group, one per line, from the process table: on tmux the processes of the
-# pane's tty in the tty's foreground group. Nothing on every other backend. Herdr is deliberately absent: its pass-over
-# settlement and its projection branch are untested, so an empty read keeps every Herdr abort reported as not clean.
-spawn_foreground_pids() { # <target>
-  case "$BACKEND" in
-    tmux) fm_backend_tmux_foreground_pids "$1" 2>/dev/null || true ;;
-  esac
+spawn_treehouse_get_supports_json() {
+  command -v jq >/dev/null 2>&1 || return 1
+  grep -Eq '(^|[^[:alnum:]_-])--json([^[:alnum:]_-]|$)' < <(treehouse get --help 2>&1 </dev/null)
 }
-# Whether <pid> is a live process the kernel names `treehouse`: the launcher rule of bin/fm-slot-provision-lib.sh.
-spawn_pid_is_treehouse() { # <pid>
-  local comm
-  comm=$(LC_ALL=C ps -p "$1" -o comm= 2>/dev/null) || return 1
-  comm=${comm%"${comm##*[![:space:]]}"}
-  [ "${comm##*/}" = treehouse ]
-}
-# Settle the acquisition pane on an abort after a pass-over, without closing it (the header owns why). A `treehouse get`
-# in the pane's foreground is interrupted through the backend and must then be gone from the process table, and the pane
-# must rest in a copy this spawn passed over or leased in place; a get still alive, a pane resting anywhere else, or a
-# foreground or path the backend cannot read (interrupted all the same) is an error. Only tmux can be proved settled: on
-# Herdr (flat or projected), which is untested here, and on every other backend the outcome is always unobservable. The
-# outcome is recorded and read back in $DATA/<task>/acquisition-pane.tsv (endpoint, outcome, detail, epoch). Returns 1
-# unless the pane was proved settled and recorded. Never exits.
-spawn_settle_passed_over_pane() {
-  local target=$SPAWN_PASSED_OVER_PANE fg pid gets='' alive='' path='' outcome='' detail row i=0
-  fg=$(spawn_foreground_pids "$target")
-  for pid in $fg; do
-    ! spawn_pid_is_treehouse "$pid" || gets="${gets:+$gets }$pid"
-  done
-  # Before launch the foreground is a get or an interactive shell, which an interrupt leaves at its prompt, so a foreground
-  # that cannot be read is interrupted too; only the process table can say the get is gone, so that outcome stays unproved.
-  if [ -n "$gets" ] || [ -z "$fg" ]; then
-    spawn_send_key "$target" C-c >/dev/null 2>&1 || true
-  fi
-  if [ -n "$gets" ]; then
-    while :; do
-      alive=''
-      for pid in $gets; do
-        ! spawn_pid_is_treehouse "$pid" || alive="${alive:+$alive }$pid"
-      done
-      [ -n "$alive" ] && [ "$i" -lt 100 ] || break
-      i=$((i + 1))
-      sleep 0.1
-    done
-  fi
-  if [ -z "$fg" ]; then
-    outcome=unobservable
-    detail="the $BACKEND backend did not report the pane's foreground processes, so an interrupt was sent but no treehouse get in it is proved cancelled"
-  elif [ -n "$alive" ]; then
-    outcome=get-not-cancelled
-    detail="treehouse get process(es) $alive in its foreground were interrupted but are still running and can still take a copy no record names"
-  else
-    # Read again after the interrupt: the foreground must hold no get, and the pane must rest in a recorded copy.
-    fg=$(spawn_foreground_pids "$target")
-    alive=''
-    for pid in $fg; do
-      ! spawn_pid_is_treehouse "$pid" || alive="${alive:+$alive }$pid"
-    done
-    path=$(spawn_current_path "$target" 2>/dev/null) || path=
-    if [ -z "$fg" ] || [ -z "$path" ]; then
-      outcome=unobservable
-      detail="the pane's foreground or current path could not be read after the interrupt, so it is not proved to rest in a copy this spawn passed over or leased in place"
-    elif [ -n "$alive" ]; then
-      outcome=get-not-cancelled
-      detail="treehouse process(es) $alive are in its foreground after the interrupt and can still take a copy no record names"
-    elif ! spawn_slot_skipped "$path"; then
-      outcome=unrecorded-copy
-      if [ "$(fm_meta_get "$STATE/$ID.meta" recovery)" = slot-provision-refused ] &&
-        [ "$(real_path_or_raw "$(fm_meta_get "$STATE/$ID.meta" worktree)")" = "$(real_path_or_raw "$path")" ]; then
-        detail="it rests in $path, which is not a copy this spawn passed over or leased in place: that copy is recorded by the governed refusal in $STATE/$ID.meta, not in skipped-copies.tsv"
-      else
-        detail="it rests in $path, which is not a copy this spawn passed over or leased in place, so a shell there holds that copy outside skipped-copies.tsv"
-      fi
-    elif [ -n "$gets" ]; then
-      outcome=get-cancelled
-      detail="the treehouse get running in it (pid(s) $gets) was interrupted and is gone, and it rests in $path, a copy this spawn passed over or leased in place"
-    else
-      outcome=no-get
-      detail="no treehouse get was running in it, and it rests in $path, a copy this spawn passed over or leased in place"
-    fi
-  fi
-  row=$(printf '%s\t%s\t%s\t%s' "$target" "$outcome" "$(printf '%s' "$detail" | tr '\t\r\n' '   ')" "$(date +%s)")
-  if ! { mkdir -p "$DATA/$ID" && printf '%s\n' "$row" >>"$DATA/$ID/acquisition-pane.tsv" && grep -Fxq -- "$row" "$DATA/$ID/acquisition-pane.tsv"; } 2>/dev/null; then
-    echo "error: acquisition pane $target ($T) is left open after a pass-over and its record could not be written and read back in $DATA/$ID/acquisition-pane.tsv; $detail" >&2
-    return 1
-  fi
-  case "$outcome" in
-    get-cancelled | no-get)
-      echo "notice: acquisition pane $target ($T) is left open so the abort is proved from its process table; $detail (record: $DATA/$ID/acquisition-pane.tsv)" >&2
-      return 0
-      ;;
-  esac
-  echo "error: acquisition pane $target ($T) is left open after a pass-over and is not settled: $detail; this abort is not clean: inspect the pane and the copies it stands in (treehouse status) before closing it (record: $DATA/$ID/acquisition-pane.tsv)" >&2
-  return 1
+spawn_treehouse_return_supports_if_holder() {
+  grep -Eq '(^|[^[:alnum:]_-])--if-lease-holder([^[:alnum:]_-]|$)' < <(treehouse return --help 2>&1 </dev/null)
 }
 # What this spawn left leased: each copy it skipped is leased in place to this home (holder
 # firstmate-skipped:<task>) and recorded in $DATA/<task>/skipped-copies.tsv. This only lists them. spawn_release_skipped_copies
@@ -6980,165 +6863,77 @@ spawn_acquire_bound_check() {
   fi
 }
 spawn_acquire_pool_slot() {
+  local th_out th_err th_rc=0 th_detail use_json=0
   spawn_acquire_bound_check
   fm_task_copy_pool_slots_hold_no_current_copy "$PROJ_ABS" "$STATE" || exit 1
-  # The scan above takes time. The bound is read again immediately before the get is sent (Main 1886 N9).
+  # The scan above takes time. The bound is read again immediately before acquisition.
   spawn_acquire_bound_check
-  spawn_send_or_abort "treehouse get" spawn_send_text_line "$WT_TARGET" 'treehouse get'
-
-  # Wait for the treehouse subshell: the pane's cwd moves from the project to the worktree.
-  # Target the stable window id, not the name: if the name is ever lost (e.g. an
-  # automatic-rename slips through), display-message -t <bad-name> falls back to the
-  # active client's window, which would misread firstmate's OWN pane path as the
-  # worktree and tangle a hook into the primary checkout. The window id never lies.
-  # The project comparison is physical: fm_task_copy_isolated screens each
-  # read against the project's physical path, not PROJ_ABS, because a symlinked project prefix
-  # would otherwise make the pane's OS-level cwd read differ from PROJ_ABS on
-  # the very first poll, before the pane has actually moved.
-  #
-  # A single read that already looks isolated is not proof the pane settled
-  # there: on some tmux/WSL setups a brand-new window's pane_current_path
-  # transiently reports an unrelated stale path (seen live as another real git
-  # checkout entirely) before the shell catches up with treehouse get's cd. That
-  # stale path passes fm_task_copy_isolated too (it resolves to a real,
-  # distinct worktree top-level), so accepting it on one read alone silently
-  # records the wrong worktree= in state/<id>.meta. Require two consecutive
-  # reads to agree on the same isolated path before accepting it; a mismatch
-  # just becomes the new candidate rather than resetting the wait, so a pane
-  # that is already settled by the first real read only costs the one existing
-  # inter-poll sleep as confirmation, not a whole extra cycle on top.
-  #
-  # Every candidate is screened with the isolation guard's own predicate, so a
-  # read of the project itself or of the repository primary checkout is treated
-  # as the transient it is and the wait continues, instead of being adopted and
-  # then refused by the guard.
-  # A candidate the screen rejects is never adopted, so a host where the pane
-  # never reaches an isolated worktree waits out the no-progress limit before refusing.
-  # That wait is deliberate - telling a transient apart from a terminal
-  # misconfiguration would need machinery this path does not want - so the
-  # refusal has to be self-explaining instead: carry the last path seen and the
-  # reason it was rejected, and report both at the deadline.
-  #
-  # A loaded host can keep a live get queued for minutes. Refuse only after
-  # ten minutes with neither a new pane path nor changed output, or after the
-  # absolute runaway bound of thirty minutes. Foreground liveness explains
-  # the wait but is not itself progress: a hung get must still end eventually.
-  # The existing acquisition EXIT cleanup retains ownership of any lease.
-  # Sample output at most every five seconds; print a waiting line each minute.
-  acquire_stall=$SPAWN_ACQUIRE_STALL
-  acquire_ceiling=$SPAWN_ACQUIRE_CEILING
-  acquire_notice=60
-  # One absolute bound covers every get this spawn types, not each get alone.
   [ -n "$SPAWN_ACQUIRE_T0" ] || SPAWN_ACQUIRE_T0=$SECONDS
-  acquire_start=$SPAWN_ACQUIRE_T0
-  acquire_progress=$SECONDS
-  acquire_next_output=$SECONDS
-  acquire_next_notice=$((SECONDS + acquire_notice))
-  acquire_output=''
-  acquire_stop=''
-  candidate=""
-  last_seen=""
-  last_reason="the pane reported no path"
-  tick=0
-  while :; do
-    tick=$((tick + 1))
-    # The one absolute bound is read before a copy can be accepted, so a long jump between two agreeing reads
-    # still ends the spawn instead of admitting that copy.
-    if [ $((SECONDS - acquire_start)) -ge "$acquire_ceiling" ]; then
-      acquire_stop="absolute extreme ${acquire_ceiling}s reached"
-      break
-    fi
-    p=$(spawn_current_path "$WT_TARGET" || true)
-    if [ -n "$p" ] && [ "$p" != "$last_seen" ]; then
-      acquire_progress=$SECONDS
-      last_seen="$p"
-    fi
-    p_skipped=0
-    [ -z "$p" ] || ! spawn_slot_skipped "$p" || p_skipped=1
-    if [ "$p_skipped" = 1 ]; then
-      candidate=""
-      last_reason="the pane is still in a copy this spawn skipped"
-    elif [ -n "$p" ] && fm_task_copy_isolated "$p" "$PROJ_ABS"; then
-      p_real=$(real_path_or_raw "$p")
-      last_reason="it is an isolated worktree, but no second read agreed with it"
-      if [ -n "$candidate" ] && [ "$p_real" = "$candidate" ]; then
-        # The bound is read once more, here, immediately before the copy is accepted (Main 1823 D-D).
-        if [ $((SECONDS - acquire_start)) -ge "$acquire_ceiling" ]; then
-          acquire_stop="absolute extreme ${acquire_ceiling}s reached"
-          break
-        fi
-        WT="$p"
-        break
-      fi
-      candidate="$p_real"
-    else
-      candidate=""
-      [ -z "$p" ] || last_reason=$FM_TASK_COPY_REASON
-    fi
-    if [ "$SECONDS" -ge "$acquire_next_output" ]; then
-      if output=$(spawn_acquisition_output "$WT_TARGET" 2>/dev/null) && [ "$output" != "$acquire_output" ]; then
-        acquire_output=$output
-        acquire_progress=$SECONDS
-      fi
-      acquire_next_output=$((SECONDS + 5))
-    fi
-    if [ $((SECONDS - acquire_start)) -ge "$acquire_ceiling" ]; then
-      acquire_stop="absolute extreme ${acquire_ceiling}s reached"
-      break
-    fi
-    if [ $((SECONDS - acquire_progress)) -ge "$acquire_stall" ]; then
-      acquire_stop="no path or output progress for ${acquire_stall}s"
-      break
-    fi
-    if [ "$SECONDS" -ge "$acquire_next_notice" ]; then
-      state=$(spawn_get_state "$WT_TARGET")
-      echo "waiting: treehouse get to enter an isolated worktree; foreground $state; elapsed $((SECONDS - acquire_start))s; no path/output progress for $((SECONDS - acquire_progress))s; last path '${last_seen:-none}' ($last_reason)" >&2
-      acquire_next_notice=$((SECONDS + acquire_notice))
-    fi
-    sleep 1
-  done
+  th_err=$(mktemp "${TMPDIR:-/tmp}/fm-spawn-th-get.XXXXXX") || {
+    echo "error: could not create temporary stderr file for treehouse get --lease" >&2
+    exit 1
+  }
+  if spawn_treehouse_get_supports_json; then
+    use_json=1
+    th_out=$(cd "$PROJ_ABS" && treehouse get --lease --json --lease-holder "$ID" </dev/null 2>"$th_err") || th_rc=$?
+  else
+    th_out=$(cd "$PROJ_ABS" && treehouse get --lease --lease-holder "$ID" </dev/null 2>"$th_err") || th_rc=$?
+  fi
+  th_detail=$(tr '\r\n' '  ' <"$th_err" 2>/dev/null || true)
+  rm -f -- "$th_err"
+  if [ "$th_rc" -ne 0 ]; then
+    echo "error: treehouse get --lease failed with exit $th_rc for project '$PROJ_ABS' (${th_detail:-no stderr}; copies skipped by this spawn: ${SPAWN_SKIPPED_SLOTS[*]:-none}); aborting acquisition" >&2
+    spawn_report_leased_copies >&2
+    exit 1
+  fi
+  if [ "$use_json" = 1 ]; then
+    WT=$(printf '%s' "$th_out" | jq -er '.path // empty' 2>/dev/null) || WT=
+  else
+    WT=$(printf '%s\n' "$th_out" | awk 'NF { line = $0 } END { print line }')
+  fi
   if [ -z "$WT" ]; then
-    echo "error: treehouse get did not enter an isolated worktree after ${tick} polls ($acquire_stop) (last seen '${last_seen:-none}': $last_reason; spawning project '$PROJ_ABS'; copies skipped by this spawn: ${SPAWN_SKIPPED_SLOTS[*]:-none}); aborting acquisition" >&2
+    echo "error: treehouse get --lease did not report a worktree path for project '$PROJ_ABS' (${th_detail:-no stderr}; copies skipped by this spawn: ${SPAWN_SKIPPED_SLOTS[*]:-none}); aborting acquisition" >&2
+    spawn_report_leased_copies >&2
+    exit 1
+  fi
+  SPAWN_LEASED_WORKTREE=$WT
+  spawn_acquire_bound_check
+  if spawn_slot_skipped "$WT"; then
+    SPAWN_LEASED_WORKTREE=
+    echo "error: treehouse get --lease returned copy '$WT' that this spawn already skipped; aborting acquisition" >&2
     spawn_report_leased_copies >&2
     exit 1
   fi
 
-  validate_spawn_worktree "treehouse get" "$T"
+  validate_spawn_worktree "treehouse get --lease" "$T"
 
   # The pool state decides before any claim is written: a copy that already carries another holder's lease is passed over; a
-  # copy whose state cannot be read as one consistent record is refused (the copy may hold work, so its endpoint stays open on
-  # it, untouched, exactly as for a lease that cannot be taken); only a positively unleased copy goes on to the claim.
+  # copy whose state cannot be read as one consistent record is refused; only this task's own durable lease, an unleased copy,
+  # or a non-pool ordinary copy goes on to the claim.
   if [ "$RELAUNCH" -eq 0 ]; then
     spawn_classify_copy "$WT"
     case "$SPAWN_COPY_LEASE_STATE" in
       other)
+        SPAWN_LEASED_WORKTREE=
         spawn_pass_over_copy
         spawn_acquire_pool_slot
         return
         ;;
       unknown)
+        SPAWN_LEASED_WORKTREE=
         SPAWN_TREEHOUSE_ABORT_TARGET=
         HERDR_PROJECTION_ABORT_CLEANUP=0
         ORCA_ABORT_CLEANUP=0
         spawn_report_leased_copies >&2
-        echo "error: the pool state does not show copy $WT as one consistent record (${FM_TASK_COPY_SLOT_REASON:-state ${FM_TASK_COPY_SLOT_STATE:-unknown}}, ${FM_TASK_COPY_SLOT_ROWS:-0} row(s) for it); nothing was written to it and no claim was made, its endpoint $T stays open on it because closing that endpoint would let Treehouse reset it; no worker admitted" >&2
+        echo "error: the pool state does not show copy $WT as one consistent record (${FM_TASK_COPY_SLOT_REASON:-state ${FM_TASK_COPY_SLOT_STATE:-unknown}}, ${FM_TASK_COPY_SLOT_ROWS:-0} row(s) for it); nothing was written to it and no claim was made; no worker admitted" >&2
         exit 1
         ;;
     esac
   fi
 
-  # Claim the pool slot for this task. The interactive `treehouse get` sent to
-  # the pane above records only a process lease (Treehouse's durable
-  # `get --lease --lease-holder`, which bin/fm-home-seed.sh uses for secondmate
-  # homes, is not this path), so Treehouse cannot say which task a slot belongs
-  # to once that task's worker exits - and that is exactly when the slot is
-  # handed on and this task's worktree= line goes stale. The claim is what lets
-  # bin/fm-teardown.sh leave a slot that has since been reassigned untouched, so
-  # a slot that cannot be claimed is refused here, at the cheapest point, rather
-  # than launching a worker whose slot teardown could later release out from
-  # under its successor.
-  # Written under the Treehouse project lock held from before slot allocation
-  # through metadata publication, so no other spawn or return sees a half-claim.
+  # Claim the pool slot for this task under the Treehouse project lock held from
+  # before slot allocation through metadata publication, so no other spawn or
+  # return sees a half-claim.
   if fm_treehouse_pool_slot "$PROJ_ABS" "$WT"; then
     if ! fm_treehouse_slot_owner_claim "$WT" "$ID" "$FM_HOME"; then
       echo "error: could not claim Treehouse pool slot $WT for task $ID; refusing to launch a worker whose slot cannot later be proved to be its own" >&2
@@ -7224,7 +7019,16 @@ spawn_classify_copy() { # <path>
   [ "$FM_TASK_COPY_SLOT_ROWS" = 1 ] || return 0
   case "$FM_TASK_COPY_SLOT_STATE" in
     unleased) SPAWN_COPY_LEASE_STATE=unleased ;;
-    held | recovered)
+    held)
+      if [ "$FM_TASK_COPY_SLOT_HOLDER" = "$ID" ]; then
+        SPAWN_COPY_LEASE_STATE=own
+      else
+        [ -n "$FM_TASK_COPY_SLOT_HOLDER" ] && [ "$FM_TASK_COPY_SLOT_HOLDER" != "firstmate-skipped:$ID" ] || return 0
+        SPAWN_OTHER_LEASE_HOLDER=$FM_TASK_COPY_SLOT_HOLDER
+        SPAWN_COPY_LEASE_STATE=other
+      fi
+      ;;
+    recovered)
       [ -n "$FM_TASK_COPY_SLOT_HOLDER" ] && [ "$FM_TASK_COPY_SLOT_HOLDER" != "firstmate-skipped:$ID" ] || return 0
       SPAWN_OTHER_LEASE_HOLDER=$FM_TASK_COPY_SLOT_HOLDER
       SPAWN_COPY_LEASE_STATE=other
@@ -7242,10 +7046,7 @@ spawn_classify_copy() { # <path>
 # record that cannot be written and read back refuses the whole spawn.
 spawn_pass_over_copy() {
   local passed=$WT real row reason
-  # From here an abort never closes the pane: it settles it from the pane's process table instead (the header owns why).
-  SPAWN_PASSED_OVER_PANE=$WT_TARGET
-  SPAWN_TREEHOUSE_ABORT_TARGET=
-  HERDR_PROJECTION_ABORT_CLEANUP=0
+  SPAWN_LEASED_WORKTREE=
   real=$(CDPATH='' cd -- "$passed" 2>/dev/null && pwd -P) && [ -n "$real" ] || {
     echo "error: copy '$passed' cannot be resolved to a real path, so its record cannot be trusted; nothing was written to it and the spawn is refused (no worker admitted)" >&2
     exit 1
@@ -7268,7 +7069,8 @@ spawn_pass_over_copy() {
 # the claim this spawn just wrote is released. Then a second `treehouse get` in the same pane
 # hands another slot. A relaunch keeps the copy its task's work lives in, so it never skips.
 spawn_skip_copy() {
-  local skipped=$WT lease_out
+  local skipped=$WT lease_out skip_holder="firstmate-skipped:$ID"
+  SPAWN_LEASED_WORKTREE=
   if [ "$SPAWN_SLOT_CLAIMED" = 1 ]; then
     fm_treehouse_slot_owner_release "$skipped" "$ID" || {
       echo "error: could not release this spawn's claim on skipped copy $skipped; refusing to take another copy" >&2
@@ -7276,20 +7078,20 @@ spawn_skip_copy() {
     }
     SPAWN_SLOT_CLAIMED=0
   fi
-  if ! lease_out=$(treehouse lease --path "$skipped" --lease-holder "firstmate-skipped:$ID" 2>&1 >/dev/null); then
-    # Closing the pane would let Treehouse return, and so reset, a copy that holds work. Keep the
-    # endpoint open on that copy, as a refused governed slot does, and say where it is.
+  if [ "${SPAWN_COPY_LEASE_STATE:-}" = own ]; then
+    skip_holder="$ID"
+  elif ! lease_out=$(treehouse lease --path "$skipped" --lease-holder "firstmate-skipped:$ID" 2>&1 >/dev/null); then
     SPAWN_TREEHOUSE_ABORT_TARGET=
     HERDR_PROJECTION_ABORT_CLEANUP=0
     ORCA_ABORT_CLEANUP=0
-    echo "error: could not lease skipped copy $skipped durably ($lease_out); its endpoint $T stays open on it, untouched, because closing that endpoint would let Treehouse reset it; no worker admitted" >&2
+    echo "error: could not lease skipped copy $skipped durably ($lease_out); its endpoint $T stays open on it, untouched; no worker admitted" >&2
     return 1
   fi
   # Rule Q (Main 1886): a copy is skipped, and another taken, only when its record is written AND read back. A path that
   # cannot be canonicalized, or a record that cannot be written or read back, refuses the whole spawn; the copy stays leased.
   local real row
   if ! real=$(CDPATH='' cd -- "$skipped" 2>/dev/null && pwd -P) || [ -z "$real" ]; then
-    echo "error: skipped copy '$skipped' cannot be resolved to a real path, so its record cannot be trusted; it stays leased as firstmate-skipped:$ID, its endpoint $T stays open, and the spawn is refused (no worker admitted)" >&2
+    echo "error: skipped copy '$skipped' cannot be resolved to a real path, so its record cannot be trusted; it stays leased as $skip_holder, its endpoint $T stays open, and the spawn is refused (no worker admitted)" >&2
     exit 1
   fi
   # Named for the end-of-spawn release before the record is written, so a signal between the two still finds the copy; a
@@ -7297,9 +7099,9 @@ spawn_skip_copy() {
   if [ "${SPAWN_SKIP_AND_CONTINUE:-1}" = 1 ] && fm_skipped_copy_task_specific "${FM_SLOT_SKIP_REASON:-}"; then
     SPAWN_RELEASE_PATHS+=("$real")
   fi
-  row=$(printf '%s\t%s\tfirstmate-skipped:%s\t%s\t%s' "$real" "${FM_SLOT_SKIP_REASON:-unknown}" "$ID" "$(date +%s)" "$WT_TARGET")
+  row=$(printf '%s\t%s\t%s\t%s\t%s' "$real" "${FM_SLOT_SKIP_REASON:-unknown}" "$skip_holder" "$(date +%s)" "$WT_TARGET")
   if ! { mkdir -p "$DATA/$ID" && fm_skipped_copy_record_append "$DATA/$ID/skipped-copies.tsv" "$row"; } 2>/dev/null; then
-    echo "error: could not write and read back the record of skipped copy $real in $DATA/$ID/skipped-copies.tsv; the copy stays leased as firstmate-skipped:$ID, its endpoint $T stays open, and the spawn is refused (no worker admitted)" >&2
+    echo "error: could not write and read back the record of skipped copy $real in $DATA/$ID/skipped-copies.tsv; the copy stays leased as $skip_holder, its endpoint $T stays open, and the spawn is refused (no worker admitted)" >&2
     exit 1
   fi
   SPAWN_SKIPPED_SLOTS+=("$real")
@@ -7394,7 +7196,13 @@ spawn_slot_refused() {
   local recovery="$STATE/.$ID.meta.slot-refused.${BASHPID:-$$}" window=$T owned_path update_recovery=0 fresh_ref='' adopt_scope=0 record_prepared=0
   [ "$BACKEND" != orca ] || window=$W
   fm_slot_proof_drop
+  SPAWN_LEASED_WORKTREE=
   SPAWN_TREEHOUSE_ABORT_TARGET=
+  # Move the retained endpoint into the assigned copy so a later relaunch
+  # finds the pane in the recorded worktree rather than the project root.
+  if [ "$RELAUNCH" -eq 0 ] && [ "$BACKEND" != orca ] && [ -n "${WT:-}" ] && [ -n "${WT_TARGET:-}" ]; then
+    spawn_send_text_line "$WT_TARGET" "cd -- $(shell_quote "$WT")" >/dev/null 2>&1 || true
+  fi
   HERDR_PROJECTION_ABORT_CLEANUP=0
   ORCA_ABORT_CLEANUP=0
   SPAWN_SLOT_CLAIMED=0

@@ -1065,6 +1065,16 @@ if [ "\${1:-}" = pool-dir ]; then
     exit 0
   done < <(git worktree list --porcelain 2>/dev/null)
   printf '%s\\n' '$pool'
+elif [ "\${1:-}" = get ]; then
+  for a in "\$@"; do
+    case "\$a" in
+      --help|-h)
+        printf 'Usage:\\n  treehouse get [flags]\\nFlags:\\n  --lease\\n  --lease-holder string\\n'
+        exit 0
+        ;;
+    esac
+  done
+  [ -z "\${FM_FAKE_PANE_PATH:-}" ] || printf '%s\\n' "\$FM_FAKE_PANE_PATH"
 fi
 exit 0
 SH

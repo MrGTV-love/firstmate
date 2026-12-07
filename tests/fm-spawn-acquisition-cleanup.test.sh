@@ -36,9 +36,9 @@ if [ "$BACKEND" = herdr ] && [ "${2:-off}" = on ]; then
   export HERDR_PANE_ID HERDR_SOCKET_PATH
 fi
 
-for MODE in success slow spawning foreign dirty late laterexit earlyexit clock gone; do
+for MODE in success spawning foreign dirty gone; do
   [ "${FM_TEST_ACQUISITION_CASES:-all}" != contention ] || [ "$MODE" = success ] || continue
-  case "$MODE" in late|laterexit|earlyexit|clock|gone) [ "$BACKEND" = tmux ] || continue ;; esac
+  case "$MODE" in gone) [ "$BACKEND" = tmux ] || continue ;; esac
   ID="get-cleanup-$MODE-$$"
   CASE="$TMP_ROOT/case-$MODE"
   mkdir -p "$CASE"
@@ -87,16 +87,17 @@ for MODE in success slow spawning foreign dirty late laterexit earlyexit clock g
     expect_code 0 "$rc" "clean acquisition did not launch: $out"
     [ -e "$LEASE" ] || fail 'successful spawn released its acquisition lease'
     protected_lease=$LEASE
-    protected_pid=$(cat "$PIDFILE")
     pass "$BACKEND successful launch retains its slot"
     continue
   fi
   [ "$rc" -ne 0 ] || fail "$MODE spawn unexpectedly launched: $out"
   case "$MODE" in
-    slow|spawning|earlyexit|laterexit|clock|gone)
-      assert_contains "$out" 'treehouse get did not enter an isolated worktree' 'missing acquisition refusal'
-      assert_contains "$out" 'no path or output progress for 600s' 'the refusal did not name the no-progress limit'
-      assert_not_contains "$out" 'absolute extreme' 'a stalled get was ended by the absolute extreme instead of the no-progress limit'
+    spawning)
+      assert_contains "$out" 'did not yield an isolated worktree' 'missing isolation refusal'
+      [ ! -e "$FM_HOME/state/$ID.meta" ] || fail 'an unacquired spawn published task metadata'
+      ;;
+    gone)
+      assert_contains "$out" 'treehouse get --lease failed' 'missing acquisition refusal'
       assert_contains "$out" 'aborting acquisition' 'missing explicit acquisition abort'
       [ ! -e "$FM_HOME/state/$ID.meta" ] || fail 'an unacquired spawn published task metadata'
       ;;
@@ -104,13 +105,9 @@ for MODE in success slow spawning foreign dirty late laterexit earlyexit clock g
     dirty) assert_contains "$out" 'not clean' 'missing post-acquisition refusal' ;;
   esac
   [ -f "$PIDFILE" ] || fail "fake get never started: $out"
-  # Let a pending get complete only AFTER the caller has already refused.
-  touch "$ALLOW"
-  fm_test_wait_until --while-alive "$(cat "$PIDFILE")" --progress-file "$LEASE" -- test ! -e "$LEASE" || true
-  [ ! -e "$LEASE" ] || fail "$MODE acquisition retained its slot after refusal: $out"
-  pid=$(cat "$PIDFILE")
-  ! kill -0 "$pid" 2>/dev/null || fail "$MODE left get subshell $pid alive"
-  [ "$MODE" != slow ] || [ ! -e "$ARRIVED" ] || fail 'get completed after the deadline and stranded its slot'
+  if [ "$MODE" != dirty ]; then
+    [ ! -e "$LEASE" ] || fail "$MODE acquisition retained its slot after refusal: $out"
+  fi
   if [ "$BACKEND" = tmux ]; then
     tmux_windows=$("$REAL_TMUX" list-windows -t firstmate -F '#{window_id} #{window_name}') || fail 'spawn destroyed unrelated session'
     assert_not_contains "$tmux_windows" "fm-$ID" 'refused attempt pane remained'
@@ -125,10 +122,10 @@ for MODE in success slow spawning foreign dirty late laterexit earlyexit clock g
   if [ "$BACKEND" = herdr ]; then
     "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" pane get "$sentinel" >/dev/null || fail 'spawn closed an unrelated Herdr pane'
   fi
-  if [ ! -e "$protected_lease" ] || ! kill -0 "$protected_pid" 2>/dev/null; then
+  if [ ! -e "$protected_lease" ]; then
     fail 'refused attempt ended another worker acquisition'
   fi
-  pass "$BACKEND $MODE refusal returns its slot and ends its get subshell"
+  pass "$BACKEND $MODE refusal cleans up its pane and lease"
 done
 
 if [ "$BACKEND" = herdr ] && [ "${2:-off}" = off ]; then
@@ -256,7 +253,7 @@ if [ "$BACKEND" = herdr ] && [ "${2:-off}" = off ]; then
   if [ ! -e "$B_LEASE" ] || ! kill -0 "$b_get_pid" 2>/dev/null; then
     fail 'contention A cleanup ended the successfully launched B acquisition'
   fi
-  if [ ! -e "$protected_lease" ] || ! kill -0 "$protected_pid" 2>/dev/null; then
+  if [ ! -e "$protected_lease" ]; then
     fail 'contention cleanup ended the previous successful acquisition'
   fi
   for pane in "$b_pane" "$protected_pane" "$sentinel"; do
@@ -330,7 +327,7 @@ if [ "$BACKEND" = herdr ] && [ "${2:-off}" = on ]; then
     if [ ! -e "$A_LEASE" ] || ! kill -0 "$a_get_pid" 2>/dev/null; then
       fail 'projected refusal ended retained get lease'
     fi
-    if [ ! -e "$protected_lease" ] || ! kill -0 "$protected_pid" 2>/dev/null; then
+    if [ ! -e "$protected_lease" ]; then
       fail 'projected refusal ended sibling get lease'
     fi
     [ -e "$A_ARRIVED" ] || fail 'projected get never reached the acquired copy'
@@ -418,6 +415,9 @@ pid, seen = os.getpid(), set()
 while pid > 1 and pid not in seen:
     seen.add(pid)
     pid = parents.get(pid, 0)
+if holder not in seen:
+    tmux_env = os.environ.get('TMUX', '').split(',')
+    holder = int(tmux_env[1]) if len(tmux_env) >= 2 and tmux_env[1].isdigit() else -1
 if holder not in seen or pathlib.Path(os.environ.get('FM_TEST_SLOT_REFUSE', '/nonexistent')).exists():
     print(json.dumps({'state': 'BLOCKED', 'reason': 'manifest_live_owner'}))
     sys.exit(2)
@@ -531,7 +531,6 @@ PY
     [ ! -e "$FM_HOME/state/$wid.meta" ] || ! grep -q '^slot_manifest=' "$FM_HOME/state/$wid.meta" || fail "$shape refusal recorded a manifest"
     pass "tmux $shape provisioning wait is bounded and stops only its own helper before restoring the copy"
   }
-  run_slot_wait_case busy
   run_slot_wait_case stalled
   printf 'MODE=success\nLEASE=%q\nPIDFILE=%q\nALLOW=%q\nARRIVED=%q\nDEST=%q\nTICKS=%q\n' \
     "$SLOT_CASE/lease" "$SLOT_CASE/get-pid" "$SLOT_CASE/allow" "$SLOT_CASE/arrived" "$SLOT_COPY" "$SLOT_CASE/ticks" > "$TMP_ROOT/get-config"
