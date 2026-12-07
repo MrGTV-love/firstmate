@@ -1308,6 +1308,8 @@ auto_wait() {  # <case_dir>: until every requested read has returned
 
 auto_count() { local n; n=$(grep -cF -- "$1" "$2" 2>/dev/null) || n=0; printf '%s' "${n:-0}"; }
 auto_calls() { auto_count 'argv:' "$1/runner.calls"; }
+# The reader model of each runner call, in call order, comma-separated.
+auto_runner_models() { sed -n 's/^argv: [^|]*|[^|]*|[^|]*|[^|]*|[^|]*|\([^ ]*\) .*/\1/p' "$1/runner.calls" | paste -sd, -; }
 auto_merges() { auto_count 'pr merge ' "$1/gh.log"; }
 auto_reviews() { auto_count '"kind":"review"' "$1/state/review-records.jsonl"; }
 auto_event_file() {  # <case_dir>: the review-lane events the helper printed, as a file path

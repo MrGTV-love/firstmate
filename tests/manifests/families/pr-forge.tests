@@ -17,6 +17,7 @@ fm-open-loops-silence.test.sh
 fm-open-loops-steer-result.test.sh
 fm-open-loops.test.sh
 fm-pipeline-spend.test.sh
+fm-pr-auto-review-defaults.test.sh
 fm-pr-check-refresh.test.sh
 fm-pr-check-security.test.sh
 fm-pr-degraded-arming.test.sh
