@@ -80,29 +80,33 @@ fm_custody_list() {  # <checkout> <prefix>...
   local checkout=$1 out
   fm_custody_direct "$@" || return 1
   shift
-  out=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)' "$@" 2>/dev/null) || return 1
-  printf '%s\n' "$out" | awk -F'\t' '$1 != "" { print $1 "\t" $2 }'
+  out=$(git -C "$checkout" for-each-ref --format='%(refname)%09%(objectname)%09%(symref)' "$@" 2>/dev/null) || return 1
+  printf '%s\n' "$out" | awk -F'\t' '$1 == "" { next } $3 != "" { bad = 1; next } { print $1 "\t" $2 } END { exit bad }'
 }
 
-# Fails when a loose directory under a prefix cannot be read or any loose ref
-# there is symbolic, dangling ones included, which for-each-ref omits.
+# Fails when a loose path under a prefix cannot be read, or is anything but a
+# real directory or direct ref file: a filesystem link, a dangling or live
+# symbolic ref file, or a file standing at the prefix itself. for-each-ref
+# omits some of these, so the walk is the boundary.
 fm_custody_direct() {  # <checkout> <prefix>...
-  local checkout=$1 common prefix symbolic
+  local checkout=$1 common prefix found
   shift
   common=$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
   for prefix in "$@"; do
-    [ ! -d "$common/$prefix" ] || find "$common/$prefix" -type d >/dev/null 2>&1 || return 1
-    [ ! -d "$common/$prefix" ] || {
-      symbolic=$(find "$common/$prefix" -type f -exec grep -l '^ref:' {} + 2>/dev/null) || true
-      [ -z "$symbolic" ] || return 1
-    }
+    [ ! -L "$common/$prefix" ] || return 1
+    [ -e "$common/$prefix" ] || continue
+    [ -d "$common/$prefix" ] || return 1
+    find "$common/$prefix" -type d >/dev/null 2>&1 || return 1
+    found=$(find "$common/$prefix" -type l 2>/dev/null) && [ -z "$found" ] || return 1
+    found=$(find "$common/$prefix" -type f -exec grep -l '^ref:' {} + 2>/dev/null) || true
+    [ -z "$found" ] || return 1
   done
 }
 
 # A custody ref of <task> that contains <sha>, empty when none.
 fm_custody_holder() {  # <checkout> <task> <sha>
   local out
-  fm_custody_direct "$1" "$FM_CUSTODY_NS/$2" || return 1
+  fm_custody_list "$1" "$FM_CUSTODY_NS/$2" >/dev/null || return 1
   out=$(git -C "$1" for-each-ref --contains "$3" --format='%(refname)' "$FM_CUSTODY_NS/$2/" 2>/dev/null) || return 1
   printf '%s\n' "$out" | awk 'NF { print; exit }'
 }
@@ -142,12 +146,20 @@ fm_custody_migrate() {  # <checkout>
 # already there. FM_CUSTODY_REF names the ref.
 FM_CUSTODY_REF=
 fm_custody_write() {  # <checkout> <task> <sha>
-  local current
+  local current common path component
   FM_CUSTODY_REF="$FM_CUSTODY_NS/$2/$3"
+  common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  path=$common
+  for component in refs fm custody "$2" "$3"; do
+    path=$path/$component
+    [ ! -L "$path" ] || return 1
+  done
   ! git -C "$1" symbolic-ref --quiet "$FM_CUSTODY_REF" >/dev/null 2>&1 || return 1
   # A concurrent hold may create the ref first; the check below reads either.
   git -C "$1" rev-parse --verify --quiet "$FM_CUSTODY_REF" >/dev/null 2>&1 \
     || git -C "$1" update-ref --no-deref "$FM_CUSTODY_REF" "$3" "" 2>/dev/null || true
+  [ ! -L "$path" ] || return 1
+  ! git -C "$1" symbolic-ref --quiet "$FM_CUSTODY_REF" >/dev/null 2>&1 || return 1
   current=$(git -C "$1" rev-parse --verify --quiet "$FM_CUSTODY_REF" 2>/dev/null) && [ "$current" = "$3" ]
 }
 

@@ -240,6 +240,19 @@ test_release() {
   ! git -C "$PROJ" rev-parse --verify --quiet refs/heads/never-made >/dev/null || fail 'hold followed a dangling symbolic ref and created its branch'
   prove "$PROJ" release "$TIP"
   [ "$PROVE_RC" = 2 ] || fail "prove with a dangling symbolic custody ref: rc=$PROVE_RC '$PROVE_OUT'"
+  git -C "$PROJ" update-ref -d --no-deref "refs/fm/custody/release/$(git -C "$PROJ" rev-parse main)"
+  local common
+  common=$(git -C "$PROJ" rev-parse --path-format=absolute --git-common-dir)
+  mkdir -p "$common/refs/fm/custody/release"
+  ln -s "$common/refs/heads/main" "$common/refs/fm/custody/release/$TIP"
+  prove "$PROJ" release "$TIP"
+  [ "$PROVE_RC" = 2 ] || fail "prove with a custody ref that is a filesystem link: rc=$PROVE_RC '$PROVE_OUT'"
+  rm "$common/refs/fm/custody/release/$TIP"
+  ln -s "$common/refs/heads/main" "$common/refs/fm/custody/release/$TIP"
+  rc=0
+  bash "$CUSTODY" hold "$PROJ" release "$TIP" >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 0 ] || fail 'hold accepted a custody ref that is a filesystem link'
+  rm "$common/refs/fm/custody/release/$TIP"
   pass 'release deletes only landed custody refs, and every ref after a retained captain drop'
 }
 
