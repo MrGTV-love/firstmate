@@ -398,7 +398,7 @@ rate_stop_process() {  # <pidfile> <command-needle>
     fm_test_process_alive "$1" "$2" || break
     kill -"$sig" "$FM_TEST_PROCESS_PID" 2>/dev/null || true
     i=0
-    while [ "$i" -lt 50 ] && fm_test_process_alive "$1" "$2"; do
+    while [ "$i" -lt 50 ] && fm_test_process_alive "$1" "$2"; do  # fixed-wait: pacing - a grace after each stop signal; KILL follows TERM
       /bin/sleep 0.1
       i=$((i + 1))
     done
@@ -493,11 +493,8 @@ measure_quiet_rate() {  # <label> <window> <poll> <owner_mode> <ntasks> [extra e
   claude_pid=$(cat "$dir/claude.pid")
   rate_track_process "$dir/claude.proc" "$claude_pid" "$dir/claude-bin/claude" \
     || fail "$label could not record its primary session: $(cat "$dir/claude.err" 2>/dev/null)"
-  while [ "$i" -lt 200 ] && ! grep -Eq '^watcher: (started|attached|FAILED)' "$dir/host.out" 2>/dev/null; do
-    fm_test_process_alive "$dir/claude.proc" "$dir/claude-bin/claude" || break
-    /bin/sleep 0.1
-    i=$((i + 1))
-  done
+  fm_test_wait_until --while-alive "$claude_pid" --progress-file "$dir/host.out" \
+    -- grep -Eq '^watcher: (started|attached|FAILED)' "$dir/host.out" || true
   grep -Eq '^watcher: (started|attached)' "$dir/host.out" 2>/dev/null \
     || fail "$label did not start parked host: $(cat "$dir/host.out" "$dir/claude.err" 2>/dev/null)"
   host_pid=$(awk -F '\t' '$1 == "host" { print $2; exit }' "$dir/state/.supervision-host" 2>/dev/null)

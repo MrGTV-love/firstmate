@@ -324,9 +324,11 @@ SH
 # Only pass a process owned by this test. A deadline must also bound cleanup:
 # TERM can be ignored or remain pending on a stopped child, so never follow it
 # with an unbounded wait. Keep process evidence before the final owned-PID kill.
+# The poll budget is for a caller that asserts the peer stays alive or stops it;
+# a wait whose outcome is the exit itself uses await_exit, which has no deadline.
 wait_for_exit() {
   local pid=$1 limit=${2:-50} i=0
-  while [ "$i" -lt "$limit" ]; do
+  while [ "$i" -lt "$limit" ]; do  # fixed-wait: negative-assertion - a caller's budget to prove an owned peer stays alive, or to stop one; exit-as-outcome waits use await_exit
     if ! is_live_non_zombie "$pid"; then
       wait "$pid"
       return "$?"
@@ -338,7 +340,7 @@ wait_for_exit() {
   ps -p "$pid" -o pid= -o ppid= -o stat= -o command= >&2 2>/dev/null || true
   kill -TERM "$pid" 2>/dev/null || true
   i=0
-  while [ "$i" -lt 20 ] && is_live_non_zombie "$pid"; do
+  while [ "$i" -lt 20 ] && is_live_non_zombie "$pid"; do  # fixed-wait: pacing - TERM grace before the cleanup KILL; the result is already 124
     sleep 0.1
     i=$((i + 1))
   done
@@ -349,6 +351,22 @@ wait_for_exit() {
   wait "$pid" 2>/dev/null || true
   return 124
 }
+
+# await_exit <pid> [progress-file...]: wait for an owned child to exit and return
+# its status. There is no wall deadline: fm_test_wait_until fails only once the
+# child goes quiet (no change in the named files) for the no-progress policy, and
+# then the child is stopped as wait_for_exit does and 124 is returned.
+await_exit() {
+  local pid=$1 file
+  local observe=()
+  shift
+  for file do observe+=(--progress-file "$file"); done
+  fm_test_wait_until --while-alive "$pid" ${observe[@]+"${observe[@]}"} -- _await_exit_gone "$pid" \
+    || { wait_for_exit "$pid" 0; return; }
+  wait "$pid"
+}
+
+_await_exit_gone() { ! is_live_non_zombie "$1"; }
 
 is_live_non_zombie() {
   local pid=$1 stat

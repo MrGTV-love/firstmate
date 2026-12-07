@@ -5,6 +5,7 @@ fm-claude-stopfailure-autoarm.test.sh
 fm-cursor-primary.test.sh
 fm-daemon-pause-ceiling.test.sh
 fm-daemon.test.sh
+fm-daemon-herdr-backend.test.sh
 fm-guard-stale-banner.test.sh
 fm-inactive-reconcile-live.test.sh
 fm-inactive-reconcile-outcome.test.sh

@@ -849,7 +849,7 @@ attempt() {
     return 0
   fi
   if [ "$TD_RC" -eq "$FM_PROJECT_LOCK_BUSY_EXIT" ]; then
-    reason=$(printf '%s\n' "$TD_OUT" | grep -m 1 -E '^(UNKNOWN|unknown):' || true)
+    reason=$(grep -m 1 -E '^(UNKNOWN|unknown):' <<<"$TD_OUT" || true)
     [ -n "$reason" ] || reason="another operation holds or is queued for the task's project lock"
     backoff "$reason"
     return 0

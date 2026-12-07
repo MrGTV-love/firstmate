@@ -75,7 +75,7 @@ test_installed_codex_disables_hooks_for_the_captured_crewmate_launch() {
       fail "codex $CODEX_VERSION no longer knows the hook feature firstmate disables: $state"
       ;;
   esac
-  printf '%s\n' "$state" | awk '$1 == "hooks" { print $NF }' | grep -qx false ||
+  grep -qx false < <(printf '%s\n' "$state" | awk '$1 == "hooks" { print $NF }') ||
     fail "codex $CODEX_VERSION left hooks enabled for firstmate's crewmate launch flags, so a fresh launch can park on the hook-trust modal"
 
   printf 'ok - codex %s runs a firstmate crewmate launch with its hook layer disabled\n' "$CODEX_VERSION"
@@ -85,7 +85,7 @@ test_installed_codex_still_reports_the_hook_feature() {
   local listing
   listing=$(codex features list 2>&1) ||
     fail "codex $CODEX_VERSION could not list its feature flags: $listing"
-  printf '%s\n' "$listing" | awk '{ print $1 }' | grep -qx hooks ||
+  grep -qx hooks < <(printf '%s\n' "$listing" | awk '{ print $1 }') ||
     fail "codex $CODEX_VERSION no longer publishes a hook feature flag; firstmate's crewmate launch needs a new control"
 
   printf 'ok - codex %s still publishes the hook feature flag firstmate disables\n' "$CODEX_VERSION"

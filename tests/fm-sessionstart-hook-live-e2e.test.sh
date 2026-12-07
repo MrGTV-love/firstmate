@@ -71,14 +71,24 @@ trap cleanup EXIT INT TERM
 
 capture() { tmux -L "$SOCKET" capture-pane -p -t "$1" -S -400 2>/dev/null || true; }
 
-wait_for_text() {  # <session> <text> [attempts]
-  local session=$1 expected=$2 attempts=${3:-90} i=0
-  while [ "$i" -lt "$attempts" ]; do
-    capture "$session" | grep -Fq "$expected" && return 0
-    sleep 2
-    i=$((i + 1))
+# These waits have no wall bound: the harness exiting fails them, and the
+# runner's no-progress guard owns a hang.
+session_running() {  # <session>
+  tmux -L "$SOCKET" has-session -t "$1" 2>/dev/null && ! capture "$1" | grep -Fq 'PI_EXIT='
+}
+
+wait_until_live() {  # <session> <command...>
+  local session=$1
+  shift
+  until "$@"; do
+    session_running "$session" || return 1
+    sleep 0.1
   done
-  return 1
+}
+
+text_shown() { capture "$1" | grep -Fq "$2"; }
+wait_for_text() {  # <session> <text>
+  wait_until_live "$1" text_shown "$1" "$2"
 }
 
 send_line() {  # <session> <text>
@@ -259,14 +269,12 @@ probe_context_reset() {  # <harness> <version> <lab> <clear-command> <launch-arg
   # selection IS the trusting one, so a bare Enter clears it; the loop keeps
   # waiting for the recorded open either way, so a harness that stops prompting
   # costs nothing. harness-adapters owns trust handling outside tests.
-  n=0
-  while [ "$n" -lt 60 ] && ! grep -q . "$record" 2>/dev/null; do
+  while ! grep -q . "$record" 2>/dev/null && session_running "$session"; do
     if capture "$session" | grep -qiE 'trust (this|the|parent)?[[:space:]]*(folder|project)'; then
       tmux -L "$SOCKET" send-keys -t "$session" Enter
       sleep 5
     fi
     sleep 2
-    n=$((n + 1))
   done
   grep -q . "$record" 2>/dev/null \
     || { capture "$session" >&2; fail "$harness $version: the interactive session fired no session-open hook"; }
@@ -277,8 +285,7 @@ probe_context_reset() {  # <harness> <version> <lab> <clear-command> <launch-arg
     || { capture "$session" >&2; fail "$harness $version: hook stdout did not reach interactive model context"; }
 
   send_line "$session" "$clear_cmd"
-  n=0
-  while [ "$n" -lt 20 ] && [ -z "$(sed -n '2p' "$record")" ]; do sleep 2; n=$((n + 1)); done
+  while [ -z "$(sed -n '2p' "$record")" ] && session_running "$session"; do sleep 2; done
   reset=$(sed -n '2p' "$record")
   [ -n "$reset" ] \
     || { capture "$session" >&2; fail "$harness $version: '$clear_cmd' fired no session-open event, so a context reset leaves the session blind"; }
@@ -296,18 +303,22 @@ probe_context_reset() {  # <harness> <version> <lab> <clear-command> <launch-arg
     compact_reply="FMCOMPACTDONE-$compact_seed"
     printf '%s\n' "$compact_seed" > "$lab/compact-seed.txt"
     send_line "$session" "Read compact-seed.txt, then write at least 1800 words of substantial varied prose. End the final assistant response with FMCOMPACTDONE- immediately followed by the seed, with no space."
-    wait_for_text "$session" "$compact_reply" 300 \
+    wait_for_text "$session" "$compact_reply" \
       || { capture "$session" >&2; fail "$harness $version: the substantial pre-compaction assistant turn did not complete"; }
     sleep 5
   else
     for n in 1 2 3 4 5; do
       send_line "$session" "Say only ping$n."
-      wait_for_text "$session" "ping$n" 30 >/dev/null 2>&1 || true
+      wait_for_text "$session" "ping$n" >/dev/null 2>&1 || true
     done
   fi
   send_line "$session" /compact
   n=0
-  while [ "$n" -lt 40 ] && ! grep -qx compact "$record"; do sleep 3; n=$((n + 1)); done
+  while ! grep -qx compact "$record" && session_running "$session"; do
+    [ "$harness" = pi ] || [ "$n" -lt 40 ] || break  # fixed-wait: pacing - bounds only the soft non-Pi compaction probe, which is recorded as a note; Pi waits unbounded
+    sleep 3
+    n=$((n + 1))
+  done
   if grep -qx compact "$record"; then
     send_line "$session" "$ASK"
     wait_for_text "$session" "FMHOOKTOKEN-compact-$(grep -c . "$record" | tr -d ' ')-$LIVE_NONCE" \
@@ -334,7 +345,7 @@ probe_context_reset() {  # <harness> <version> <lab> <clear-command> <launch-arg
 # path reaches the same result.
 probe_pi_sessionstart_prerequisite() {
   local version lab project home config sessions session=pi-race
-  local pane i session_file first_line second_line
+  local pane session_file first_line second_line
   command -v pi >/dev/null 2>&1 || fail "pi not found for the offline /new provider-prerequisite regression"
   version=$(pi --version 2>/dev/null | head -n 1)
   [ -n "$version" ] || version=unknown
@@ -502,21 +513,15 @@ TS
   tmux -L "$SOCKET" new-session -d -s "$session" -c "$project" -x 180 -y 50 \
     "env FM_HOME='$home' FM_ROOT_OVERRIDE='$project' PI_CODING_AGENT_DIR='$config' PI_OFFLINE=1 pi --approve --session-dir '$sessions' --no-context-files --no-skills --no-prompt-templates --tools bash --model race-local/deterministic; rc=\$?; printf '\nPI_EXIT=%s\n' \"\$rc\"; sleep 60" \
     || fail "Pi $version: could not start the offline /new lab"
-  i=0
-  while [ "$i" -lt 200 ]; do
-    pane=$(capture "$session")
-    printf '%s\n' "$pane" | grep -Fq 'race-local-provider.ts' && \
-      printf '%s\n' "$pane" | grep -Fq 'deterministic' && break
-    sleep 0.05
-    i=$((i + 1))
-  done
+  race_ready() { text_shown "$1" 'race-local-provider.ts' && text_shown "$1" 'deterministic'; }
+  wait_until_live "$session" race_ready "$session" || true
+  pane=$(capture "$session")
   printf '%s\n' "$pane" | grep -Fq 'deterministic' \
     || { printf '%s\n' "$pane" >&2; fail "Pi $version: offline local provider did not reach the ready composer"; }
 
   tmux -L "$SOCKET" send-keys -t "$session" -l /new
   tmux -L "$SOCKET" send-keys -t "$session" Enter
-  i=0
-  while [ "$i" -lt 500 ] && [ ! -f "$home/state/native-started-1" ]; do sleep 0.01; i=$((i + 1)); done
+  wait_until_live "$session" test -f "$home/state/native-started-1" || true
   [ -f "$home/state/native-started-1" ] \
     || { capture "$session" >&2; fail "Pi $version: immediate /new native generation never started"; }
   tmux -L "$SOCKET" send-keys -t "$session" -l IMMEDIATE_RACE_PROMPT
@@ -527,14 +532,10 @@ TS
   [ ! -f "$home/state/manual-started" ] \
     || fail "Pi $version: manual startup ran concurrently with the native generation"
   : > "$home/state/release-native-1"
-  i=0
-  while [ "$i" -lt 1000 ] && ! grep -Fq 'prompt=immediate native_count=1 manual=false' "$home/state/provider-calls" 2>/dev/null; do
-    sleep 0.01
-    i=$((i + 1))
-  done
+  wait_until_live "$session" grep -Fq 'prompt=immediate native_count=1 manual=false' "$home/state/provider-calls" || true
   grep -Fqx 'prompt=immediate native_count=1 manual=false' "$home/state/provider-calls" \
     || { capture "$session" >&2; fail "Pi $version: immediate first payload lacked exactly one native startup context"; }
-  wait_for_text "$session" 'RACE_RESULT prompt=immediate native_count=1 manual=false' 60 \
+  wait_for_text "$session" 'RACE_RESULT prompt=immediate native_count=1 manual=false' \
     || fail "Pi $version: immediate local-provider turn did not settle"
   session_file=$(find "$sessions" -type f -name '*.jsonl' -exec grep -l IMMEDIATE_RACE_PROMPT {} + 2>/dev/null | head -1 || true)
   [ -n "$session_file" ] || fail "Pi $version: immediate /new session file was not found"
@@ -547,17 +548,15 @@ TS
 
   tmux -L "$SOCKET" send-keys -t "$session" -l /new
   tmux -L "$SOCKET" send-keys -t "$session" Enter
-  i=0
-  while [ "$i" -lt 500 ] && [ ! -f "$home/state/native-started-2" ]; do sleep 0.01; i=$((i + 1)); done
+  wait_until_live "$session" test -f "$home/state/native-started-2" || true
   [ -f "$home/state/native-started-2" ] \
     || { capture "$session" >&2; fail "Pi $version: proven /new native generation never started"; }
   : > "$home/state/release-native-2"
-  i=0
-  while [ "$i" -lt 500 ] && [ ! -f "$home/state/native-completed-2" ]; do sleep 0.01; i=$((i + 1)); done
+  wait_until_live "$session" test -f "$home/state/native-completed-2" || true
   [ -f "$home/state/native-completed-2" ] || fail "Pi $version: proven native generation did not complete"
   tmux -L "$SOCKET" send-keys -t "$session" -l PROVEN_RACE_PROMPT
   tmux -L "$SOCKET" send-keys -t "$session" Enter
-  wait_for_text "$session" 'RACE_RESULT prompt=proven native_count=1 manual=false' 60 \
+  wait_for_text "$session" 'RACE_RESULT prompt=proven native_count=1 manual=false' \
     || fail "Pi $version: proven completed-before-prompt path lacked exactly one native context"
   first_line=$(sed -n '1p' "$home/state/provider-calls")
   second_line=$(sed -n '2p' "$home/state/provider-calls")
@@ -572,7 +571,7 @@ TS
 
   tmux -L "$SOCKET" send-keys -t "$session" -l /quit
   tmux -L "$SOCKET" send-keys -t "$session" Enter
-  wait_for_text "$session" 'PI_EXIT=0' 30 || fail "Pi $version: offline /new lab did not exit cleanly"
+  wait_for_text "$session" 'PI_EXIT=0' || fail "Pi $version: offline /new lab did not exit cleanly"
   pass "Pi $version: immediate and completed-before-prompt /new paths each made one first provider call with exactly one native startup context and no manual execution"
 }
 

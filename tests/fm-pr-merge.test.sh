@@ -2713,14 +2713,12 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
 }
 
 test_auto_review_survives_slow_hung_and_killed_readers() {
-  local case_dir started elapsed state
+  local case_dir state
   case_dir=$(auto_case hung)
   auto_mode "$case_dir" "$AUTO_SONNET" hang
-  started=$(date +%s)
+  # The fake reader blocks until runner.release, so a pass that waited on it would never return.
   auto_step "$case_dir"
-  elapsed=$(($(date +%s) - started))
-  [ "$elapsed" -le 20 ] || fail "hung: the pass waited on the reader ($elapsed s)"
-  for n in $(seq 1 50); do [ -s "$case_dir/runner.pid" ] && break; sleep 0.1; done
+  fm_test_wait_until --progress-file "$case_dir/runner.pid" -- test -s "$case_dir/runner.pid" || fail "the fake reader never started"
   state=$(auto_sha "$case_dir" h1)
   case $(auto_state "$case_dir") in "reading ${state:0:12} by $AUTO_SONNET") ;; *) fail "hung: current state should read reading, got: $(auto_state "$case_dir")" ;; esac
   auto_step "$case_dir"; auto_step "$case_dir"
@@ -2728,13 +2726,11 @@ test_auto_review_survives_slow_hung_and_killed_readers() {
   # Another task's pass runs while this reader hangs.
   cp "$case_dir/state/task-x1.meta" "$case_dir/state/task-x2.meta"
   sed -i.bak 's#^pr=.*#pr=https://github.com/example/repo/pull/10#' "$case_dir/state/task-x2.meta"
-  started=$(date +%s)
   AUTO_TASK=task-x2 auto_helper "$case_dir" step || fail "hung: another task's pass failed"
-  [ "$(($(date +%s) - started))" -le 20 ] || fail "hung: a hung reader stalled another task's pass"
   # A push while the old head's read hangs: the new head is read on the normal cadence.
   auto_push "$case_dir"
   auto_step "$case_dir"
-  for n in $(seq 1 50); do [ "$(auto_calls "$case_dir")" -ge 2 ] && break; sleep 0.1; done
+  fm_test_wait_until --progress-file "$case_dir/runner.calls" -- auto_calls_at_least "$case_dir" 2 || fail "hung: the new head was never read"
   expect_code 2 "$(auto_calls "$case_dir")" "hung: a new head must get its own read while the old head's read hangs"
   state=$(auto_sha "$case_dir" h2)
   case $(auto_state "$case_dir") in "reading ${state:0:12} by $AUTO_SONNET") ;; *) fail "hung: current state should read the new head, got: $(auto_state "$case_dir")" ;; esac
@@ -2749,11 +2745,11 @@ test_auto_review_survives_slow_hung_and_killed_readers() {
   auto_sha "$case_dir" h1 > "$case_dir/hang-head"
   printf '1\n' > "$case_dir/github-merge-rc"
   auto_step "$case_dir"
-  for n in $(seq 1 50); do [ -s "$case_dir/runner.pid" ] && break; sleep 0.1; done
+  fm_test_wait_until --progress-file "$case_dir/runner.pid" -- test -s "$case_dir/runner.pid" || fail "the fake reader never started"
   auto_push "$case_dir"
   auto_step "$case_dir"
   state=$(auto_sha "$case_dir" h2)
-  for n in $(seq 1 150); do [ -f "$case_dir/state/.pr-auto-review/task-x1.d/${state:0:12}-$(auto_slug "$AUTO_SONNET").run/result.json" ] && break; sleep 0.2; done
+  fm_test_wait_until --progress-file "$case_dir/state/.pr-auto-review/task-x1.d/${state:0:12}-$(auto_slug "$AUTO_SONNET").run" -- test -f "$case_dir/state/.pr-auto-review/task-x1.d/${state:0:12}-$(auto_slug "$AUTO_SONNET").run/result.json" || fail "late-old: the new head read never returned"
   auto_step "$case_dir"
   expect_code 1 "$(auto_reviews "$case_dir")" "late-old: the new head's PASS is recorded"
   expect_code 1 "$(auto_merges "$case_dir")" "late-old: the first merge attempt is refused"
@@ -2772,7 +2768,7 @@ test_auto_review_survives_slow_hung_and_killed_readers() {
   case_dir=$(auto_case killed)
   auto_mode "$case_dir" "$AUTO_SONNET" hang
   auto_step "$case_dir"
-  for n in $(seq 1 50); do [ -s "$case_dir/runner.pid" ] && break; sleep 0.1; done
+  fm_test_wait_until --progress-file "$case_dir/runner.pid" -- test -s "$case_dir/runner.pid" || fail "the fake reader never started"
   pkill -9 -f "fm-pr-auto-review.py _read $case_dir" || true
   kill -9 "$(cat "$case_dir/runner.pid")" 2>/dev/null || true
   for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do : > "$dir/killed"; done
@@ -2859,7 +2855,7 @@ test_auto_review_waits_on_a_merge_queue_and_keeps_heads_it_needs() {
   case_dir=$(auto_case prune)
   auto_mode "$case_dir" "$AUTO_SONNET" hang
   auto_step "$case_dir"
-  for n in $(seq 1 50); do [ -s "$case_dir/runner.pid" ] && break; sleep 0.1; done
+  fm_test_wait_until --progress-file "$case_dir/runner.pid" -- test -s "$case_dir/runner.pid" || fail "the fake reader never started"
   jq --argjson now "$(($(date +%s) + 1000))" '.heads += ([range(6)] | map({key: ("f" * 39 + (. | tostring)), value: {attempts: {}, emitted: [], outcome: null, seen: $now}}) | from_entries)' \
     "$case_dir/state/.pr-auto-review/task-x1.json" > "$case_dir/s" && mv "$case_dir/s" "$case_dir/state/.pr-auto-review/task-x1.json"
   auto_step "$case_dir"; auto_step "$case_dir"

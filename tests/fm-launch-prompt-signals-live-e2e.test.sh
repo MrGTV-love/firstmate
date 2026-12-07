@@ -117,15 +117,16 @@ check_harness() {  # <harness> <session> <extra-path> <extra-content> <expect-re
   "$REAL_TMUX" -L "$SOCKET" new-session -d -s "$session" -n w -c "$lab/wt" -- "$@" \
     || fail "$harness: could not launch the real binary"
 
+  # No bound on the render; the launch exiting ends the wait, and the runner's
+  # no-progress guard owns a hang.
   tail=''
-  for _ in $(seq 1 75); do
-    tail=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$target" -S -40 2>/dev/null) || true
-    printf '%s' "$tail" | grep -qiE "$expect" && break
+  while tail=$("$REAL_TMUX" -L "$SOCKET" capture-pane -p -t "$target" -S -40 2>/dev/null); do
+    grep -qiE "$expect" < <(printf '%s' "$tail") && break
     sleep 0.2
   done
-  if ! printf '%s' "$tail" | grep -qiE "$expect"; then
+  if ! grep -qiE "$expect" < <(printf '%s' "$tail"); then
     "$REAL_TMUX" -L "$SOCKET" kill-session -t "$session" >/dev/null 2>&1 || true
-    fail "$harness: the real launch never rendered its expected prompt ('$expect') within 15s - captured tail:
+    fail "$harness: the real launch exited before rendering its expected prompt ('$expect') - captured tail:
 $tail"
   fi
 

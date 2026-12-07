@@ -78,11 +78,12 @@ capture() {
 # safe choice once it renders. The answer appends the workspace to
 # trustedWorkspaces in the throwaway HOME's copy of the agy settings store.
 screen=
-for _ in $(seq 1 150); do
+while :; do
   screen=$(capture)
   case "$screen" in
     *"Do you trust the contents of this project?"*|*80235*|*80,235*) break ;;
   esac
+  printf '%s' "$screen" | fm_busy_agy_tail_busy && break
   sleep 0.5
 done
 case "$screen" in
@@ -95,9 +96,9 @@ esac
 # The initial turn executes and its reply lands; the busy footer must render
 # while it is in flight so the portable matcher has live text to prove.
 # Trivial turns were observed taking one to two minutes (cold start plus model
-# latency), so these windows are generous; the guard is opt-in.
+# latency), so these waits have no bound; the runner's no-progress guard owns a hang.
 busy_live=
-for _ in $(seq 1 240); do
+while :; do
   screen=$(capture)
   if printf '%s' "$screen" | fm_busy_agy_tail_busy; then busy_live=1; break; fi
   case "$screen" in *80235*|*80,235*) break ;; esac
@@ -106,7 +107,7 @@ done
 [ -n "$busy_live" ] || fail "fm_busy_agy_tail_busy never matched the real agy turn in flight"
 pass "the real agy busy footer matches fm_busy_agy_tail_busy in flight"
 
-for _ in $(seq 1 480); do
+while :; do
   screen=$(capture)
   case "$screen" in *80235*|*80,235*) break ;; esac
   sleep 0.5
@@ -123,7 +124,7 @@ esac
 # frame that still carries the pinned busy footer, and asserting on that stale
 # frame would fail every run whose reply lands mid-turn.
 idle_settled=
-for _ in $(seq 1 120); do
+while :; do
   screen=$(capture)
   case "$screen" in *"? for shortcuts"*) idle_settled=1; break ;; esac
   sleep 0.5
@@ -143,7 +144,7 @@ if case "$(capture)" in *"Do you trust the contents of this project?"*) true ;; 
   "$REAL_TMUX" -L "$SOCKET" send-keys -t "$TARGET" Enter \
     || fail "could not dismiss the residual agy trust dialog"
   idle=
-  for _ in $(seq 1 120); do
+  while :; do
     case "$(capture)" in *"? for shortcuts"*) idle=1; break ;; esac
     sleep 0.5
   done
@@ -159,7 +160,7 @@ fi
   || fail "could not type the long agy prompt"
 "$REAL_TMUX" -L "$SOCKET" send-keys -t "$TARGET" Enter \
   || fail "could not submit the long agy prompt"
-for _ in $(seq 1 100); do
+while :; do
   screen=$(capture)
   printf '%s' "$screen" | fm_busy_agy_tail_busy && break
   sleep 0.5
@@ -169,7 +170,7 @@ printf '%s' "$screen" | fm_busy_agy_tail_busy \
 "$REAL_TMUX" -L "$SOCKET" send-keys -t "$TARGET" Escape \
   || fail "could not send Escape to the real agy turn"
 cancelled=
-for _ in $(seq 1 120); do
+while :; do
   screen=$(capture)
   case "$screen" in *Interrupted*) cancelled=1; break ;; esac
   sleep 0.5
@@ -182,7 +183,7 @@ pass "a single Escape cancels the real agy turn"
 "$REAL_TMUX" -L "$SOCKET" send-keys -t "$TARGET" Enter \
   || fail "could not submit the agy exit command"
 gone=
-for _ in $(seq 1 60); do
+while :; do
   current=$("$REAL_TMUX" -L "$SOCKET" display-message -p -t "$TARGET" '#{pane_current_command}' 2>/dev/null || true)
   case "$current" in *agy*) sleep 0.5 ;; *) gone=1; break ;; esac
 done

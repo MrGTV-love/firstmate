@@ -103,12 +103,11 @@ by_path_commit() {  # <copy>
 
 # Waits until process <pid> holds a file at or under <path>, as lsof reports it.
 by_path_wait_holder() {  # <pid> <path>
-  local i
-  for i in $(seq 1 100); do
-    "$REAL_LSOF_FOR_TEST" -nP -w -p "$1" -Fn 2>/dev/null | grep -Fq "n$2" && return 0
-    sleep 0.05
-  done
-  fail "process $1 never held $2"
+  fm_test_wait_until --while-alive "$1" -- by_path_holds "$1" "$2" || fail "process $1 never held $2"
+}
+
+by_path_holds() {  # <pid> <path>
+  "$REAL_LSOF_FOR_TEST" -nP -w -p "$1" -Fn 2>/dev/null | grep -Fq "n$2"
 }
 
 # The d1 shape: a copy Vernant'"'"'s start_task_worktree.py created and locked. It goes through Vernant'"'"'s
@@ -284,9 +283,9 @@ SH
 }
 
 # plant.sh lines that start <command> in the background and wait for it to write its own pid to
-# <case>/planted.pid, which it does once it holds the copy.
+# <case>/planted.pid, which it does once it holds the copy; the wait also ends if <command> exits first.
 by_path_plant_process() {  # <case> <command>
   printf '%s &\n' "$2"
-  # shellcheck disable=SC2016 # plant.sh, not this shell, expands $(seq 100).
-  printf 'for _ in $(seq 100); do [ -s %q ] && break; sleep 0.05; done\n' "$1/planted.pid"
+  # shellcheck disable=SC2016 # plant.sh, not this shell, expands $!.
+  printf 'until [ -s %q ]; do kill -0 "$!" 2>/dev/null || break; sleep 0.05; done\n' "$1/planted.pid"
 }

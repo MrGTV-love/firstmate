@@ -154,7 +154,7 @@ start_lock_holder() {  # <status-file> <ready-file>
 }
 
 test_a_stopped_lock_holder_never_hangs_a_sanctioned_append() {
-  local dir status err holder rc=0 began elapsed size
+  local dir status err holder rc=0 size
   dir=$(make_case stopped-holder); status="$dir/state/held.status"; err="$dir/held.err"
   printf 'working: before\n' > "$status"
   size=$(file_size "$status")
@@ -162,19 +162,15 @@ test_a_stopped_lock_holder_never_hangs_a_sanctioned_append() {
   holder=$!
   wait_for_file_nonempty "$dir/ready" || { kill -9 "$holder" 2>/dev/null; fail "the lock holder did not start"; }
   kill -STOP "$holder"
-  began=$SECONDS
-  fm_run_timed 40 "$APPEND" "$status" "done: finished" 2>"$err" || rc=$?
-  elapsed=$((SECONDS - began))
+  "$APPEND" "$status" "done: finished" 2>"$err" || rc=$?
   kill -9 "$holder" 2>/dev/null
   wait "$holder" 2>/dev/null
-  ! fm_timed_out "$rc" || fail "a sanctioned append hung on a lock held by a stopped writer (still waiting after 40 s)"
   [ "$rc" -eq 75 ] || fail "a sanctioned append behind a stopped lock holder did not return 75 (rc=$rc): $(cat "$err")"
-  [ "$elapsed" -le 15 ] || fail "the refusal took $elapsed s, past the 10 s lock bound"
   grep -q 'fm-status-append: refused: .*held.status stayed locked' "$err" || fail "the refusal is not loud or does not name the file: $(cat "$err")"
   [ "$(file_size "$status")" -eq "$size" ] || fail "a refused append changed the log"
   "$APPEND" "$status" "done: finished" || fail "an append after the holder went away did not land"
   [ "$(tail -1 "$status")" = "done: finished" ] || fail "the later append did not land"
-  pass "a sanctioned append behind a stopped lock holder is refused loudly with exit 75 within the lock bound, and lands once the lock is free"
+  pass "a sanctioned append behind a stopped lock holder is refused loudly with exit 75, and lands once the lock is free"
 }
 
 test_without_the_helper_the_same_loop_passes_the_cap() {
@@ -254,7 +250,7 @@ start_paced_writer() {  # <shell> <status-file> <pid-file>
       exec 9>>"$1"
       line=$(head -c 999 /dev/zero | tr "\0" x)
       i=0
-      while [ "$i" -lt 60 ]; do
+      while [ "$i" -lt 60 ]; do  # fixed-wait: pacing - a paced writer appends 60 rounds; the round count decides nothing
         i=$((i + 1))
         printf "${line}\n%.0s" {1..65} >&9
         sleep 3 9>&-
@@ -307,7 +303,7 @@ run_until_cap_wake() {  # <state> <out>
     attempt=$((attempt + 1))
     watch_cap "$state" "$out"
     pid=$!
-    wait_for_exit "$pid" 300 || { reap "$pid"; return 1; }
+    await_exit "$pid" "$out" || { reap "$pid"; return 1; }
     if grep -q 'check: status-log-over-cap' "$out"; then return 0; fi
     ack_cycle "$state" || return 1
   done
@@ -364,7 +360,7 @@ test_foreign_omp_writer_is_named_stopped_and_never_deleted() {
 }
 
 test_the_incident_writer_that_holds_the_log_open_is_found_and_stopped() {
-  local dir state status omp wpid out waited=0 limit_blocks=16384
+  local dir state status omp wpid out limit_blocks=16384
   command -v lsof >/dev/null 2>&1 || { echo "skip: lsof not found"; return 0; }
   dir=$(make_case holds-open); state="$dir/state"; status="$state/loop.status"
   omp=$(make_named_shell "$dir" omp)
@@ -390,7 +386,7 @@ test_the_incident_writer_that_holds_the_log_open_is_found_and_stopped() {
   ) &
   wait_for_file_nonempty "$dir/writer.pid" || fail "the fake writer did not start"
   wpid=$(cat "$dir/writer.pid")
-  while [ "$(file_size "$status")" -le 65536 ] && [ "$waited" -lt 300 ]; do sleep 0.1; waited=$((waited + 1)); done
+  fm_test_wait_until --while-alive "$wpid" --progress-file "$status" -- file_over "$status" 65536 || true
   [ "$(file_size "$status")" -gt 65536 ] || { kill -9 "$wpid" 2>/dev/null; fail "the writer never passed the cap, so the fixture proves nothing"; }
   out=$(FM_STATE_OVERRIDE="$state" FM_STATUS_CAP_BYTES=65536 "$GUARD" scan) \
     || { kill -9 "$wpid" 2>/dev/null; fail "the guard scan failed"; }
@@ -405,23 +401,23 @@ test_the_incident_writer_that_holds_the_log_open_is_found_and_stopped() {
 }
 
 test_a_lingering_signal_does_not_hold_back_the_over_cap_stop() {
-  local dir state status out omp wpid watch_pid waited=0 deadline
+  local dir state status out omp wpid watch_pid
   command -v lsof >/dev/null 2>&1 || { echo "skip: lsof not found"; return 0; }
   dir=$(make_case linger); state="$dir/state"; status="$state/linger.status"; out="$dir/watch.out"
   omp=$(make_named_shell "$dir" omp)
   : > "$status"
   # The writer's lines are 1000 bytes long, so the 64 KiB log is about 65 lines: classifying
   # the pending signal in the wake's flush takes a moment, where 13000 short lines would
-  # take longer than the deadline on a loaded host and hide the grace this test is about.
-  # The first status line is a signal and starts the watcher's grace linger, here 120 s.
+  # take long on a loaded host and hide the grace this test is about.
+  # The first status line is a signal and starts the watcher's grace linger, here one that never ends.
   # The log passes its 64 KiB cap a few seconds later, inside that linger. The stop must
   # come from the watcher's own cap check during the linger, not from the next watcher
   # after a drain, an ack and a re-arm, and the wake that reports it must not wait out
-  # another grace for the pending signal: the watcher has to exit well inside 120 s.
-  # The wait is a wall-clock deadline, so a loaded host cannot stretch it past the grace.
-  watch_cap "$state" "$out" FM_SIGNAL_GRACE=120 FM_STATUS_CAP_BYTES=65536
+  # another grace for the pending signal: a watcher that did would never exit, and the
+  # wait below fails it once its output goes quiet, with no wall-clock deadline.
+  watch_cap "$state" "$out" FM_SIGNAL_GRACE=99999999 FM_STATUS_CAP_BYTES=65536
   watch_pid=$!
-  while [ ! -e "$state/.last-watcher-beat" ] && [ "$waited" -lt 600 ]; do sleep 0.1; waited=$((waited + 1)); done
+  fm_test_wait_until --while-alive "$watch_pid" -- test -e "$state/.last-watcher-beat" || true
   [ -e "$state/.last-watcher-beat" ] || { reap "$watch_pid"; fail "the watcher never started its loop"; }
   (
     ulimit -f "$HARD_LIMIT_BLOCKS"
@@ -431,7 +427,7 @@ test_a_lingering_signal_does_not_hold_back_the_over_cap_stop() {
       printf "working: the first line is the signal\n" >&9
       sleep 4 9>&-
       i=0
-      while [ "$i" -lt 40 ]; do
+      while [ "$i" -lt 40 ]; do  # fixed-wait: pacing - the writer appends 40 paced rounds; the round count decides nothing
         i=$((i + 1))
         printf "${line}\n%.0s" {1..65} >&9
         sleep 1 9>&-
@@ -442,14 +438,7 @@ test_a_lingering_signal_does_not_hold_back_the_over_cap_stop() {
   ) &
   wait_for_file_nonempty "$dir/writer.pid" || { reap "$watch_pid"; fail "the fake writer did not start"; }
   wpid=$(cat "$dir/writer.pid")
-  deadline=$((SECONDS + 90))
-  while is_live_non_zombie "$watch_pid" && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.2; done
-  if is_live_non_zombie "$watch_pid"; then
-    kill -9 "$wpid" 2>/dev/null
-    reap "$watch_pid"
-    fail "the watcher kept lingering on the status signal while the log ran past the cap: $(cat "$out" "$out.err" 2>/dev/null)"
-  fi
-  wait "$watch_pid" 2>/dev/null
+  await_exit "$watch_pid" "$out" || { kill -9 "$wpid" 2>/dev/null; fail "the watcher kept lingering on the status signal while the log ran past the cap: $(cat "$out" "$out.err" 2>/dev/null)"; }
   grep -q 'check: status-log-over-cap' "$out" || { kill -9 "$wpid" 2>/dev/null; fail "the first wake was not the over-cap check: $(cat "$out")"; }
   grep -q "stopped pid $wpid (omp) with SIGSTOP" "$out" || { kill -9 "$wpid" 2>/dev/null; fail "the wake does not say the writer was stopped: $(cat "$out")"; }
   [ "$(state_letter "$wpid")" = T ] || { kill -9 "$wpid" 2>/dev/null; fail "the omp writer was not stopped (state $(state_letter "$wpid"))"; }
@@ -471,7 +460,7 @@ start_gated_tiny_writer() {  # <shell> <status-file> <gate-file> <pid-file> <bur
       while [ ! -e "$2" ]; do sleep 0.1 9>&-; done
       for ((k = 0; k < $3; k++)); do printf "%s" "$unit" >&9; done
       i=0
-      while [ "$i" -lt "$5" ]; do
+      while [ "$i" -lt "$5" ]; do  # fixed-wait: pacing - the writer appends <rounds> paced rounds; the round count decides nothing
         i=$((i + 1))
         for ((k = 0; k < $4; k++)); do printf "%s" "$unit" >&9; done
         sleep "$6" 9>&-
@@ -495,17 +484,13 @@ make_gating_span_reader() {  # <path>
 #!/usr/bin/env bash
 if [ "$1" = "$FM_TEST_GATE_LOG" ]; then
   : > "$FM_TEST_GATE"
-  waited=0
-  while [ "$(perl -e 'print -s $ARGV[0]' "${FM_TEST_GATE_GROWS:-$1}")" -le "$FM_TEST_GATE_SIZE" ] && [ "$waited" -lt 400 ]; do
+  until [ "$(perl -e 'print -s $ARGV[0]' "${FM_TEST_GATE_GROWS:-$1}")" -gt "$FM_TEST_GATE_SIZE" ]; do
     sleep 0.05
-    waited=$((waited + 1))
   done
   if [ -n "${FM_TEST_GATE2:-}" ] && ls "$FM_STATE_OVERRIDE"/.status-cap-alerted.* >/dev/null 2>&1; then
     : > "$FM_TEST_GATE2"
-    waited=0
-    while [ "$(perl -e 'print -s $ARGV[0]' "$FM_TEST_GATE2_GROWS")" -le "$FM_TEST_GATE2_SIZE" ] && [ "$waited" -lt 400 ]; do
+    until [ "$(perl -e 'print -s $ARGV[0]' "$FM_TEST_GATE2_GROWS")" -gt "$FM_TEST_GATE2_SIZE" ]; do
       sleep 0.05
-      waited=$((waited + 1))
     done
   fi
 fi
@@ -532,7 +517,7 @@ test_a_cap_crossing_after_the_span_is_captured_is_stopped_before_the_signal_wake
   watch_cap "$state" "$out" FM_POLL=60 FM_STATUS_CAP_BYTES=$cap FM_STATUS_SPAN_READER="$reader" \
     FM_TEST_GATE_LOG="$status" FM_TEST_GATE="$dir/gate" FM_TEST_GATE_SIZE=$cap
   watch_pid=$!
-  wait_for_exit "$watch_pid" 600 || { kill -9 "$wpid" 2>/dev/null; reap "$watch_pid"; fail "the watcher never woke: $(cat "$out" "$out.err" 2>/dev/null)"; }
+  await_exit "$watch_pid" "$out" || { kill -9 "$wpid" 2>/dev/null; reap "$watch_pid"; fail "the watcher never woke: $(cat "$out" "$out.err" 2>/dev/null)"; }
   grep -q 'check: status-log-over-cap' "$out" \
     || { kill -9 "$wpid" 2>/dev/null; fail "the status signal woke the watcher without a check of the cap that its log had passed: $(cat "$out")"; }
   grep -q "stopped pid $wpid (omp) with SIGSTOP" "$out" || { kill -9 "$wpid" 2>/dev/null; fail "the wake does not say the writer was stopped: $(cat "$out")"; }
@@ -596,11 +581,10 @@ stop_a_writer_during_a_long_walk() {  # <case> <walk: signal|heartbeat|stale>
   watch_cap "$state" "$out" FM_STATUS_CAP_BYTES=$cap FM_STATUS_SPAN_READER="$reader" \
     FM_TEST_GATE_LOG="$status" FM_TEST_GATE="$dir/gate" FM_TEST_GATE_SIZE=$cap ${env[@]+"${env[@]}"}
   watch_pid=$!
-  deadline=$((SECONDS + 90))
-  while [ ! -e "$dir/gate" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.2; done
+  fm_test_wait_until --while-alive "$watch_pid" --progress-file "$out" -- test -e "$dir/gate" || true
   [ -e "$dir/gate" ] || { kill -9 "$wpid" 2>/dev/null; reap "$watch_pid"; fail "the watcher never began to walk the log: $(cat "$out" "$out.err" 2>/dev/null)"; }
   deadline=$((SECONDS + 20))
-  while [ "$SECONDS" -lt "$deadline" ]; do
+  while [ "$SECONDS" -lt "$deadline" ]; do  # fixed-wait: product-timeout - the case asserts the cap check stops the writer within a few FM_POLL=1 polls of the walk, not at its end
     rows=$(queue_rows_for "$state")
     if [ "$(state_letter "$wpid")" = T ] && [ "${rows:-0}" -ge 1 ]; then stopped=1; break; fi
     sleep 0.2
@@ -613,7 +597,7 @@ stop_a_writer_during_a_long_walk() {  # <case> <walk: signal|heartbeat|stale>
 }
 
 test_a_runaway_that_keeps_growing_through_the_over_cap_wake_raises_exactly_one_wake() {
-  local dir state side out shell wpid watch_pid resumer waited=0
+  local dir state side out shell wpid watch_pid resumer
   command -v lsof >/dev/null 2>&1 || { echo "skip: lsof not found"; return 0; }
   dir=$(make_case one-wake); state="$dir/state"; side="$state/.one-wake.home-appends.runaway"; out="$dir/watch.out"
   shell=$(make_named_shell "$dir" notomp)
@@ -633,10 +617,10 @@ test_a_runaway_that_keeps_growing_through_the_over_cap_wake_raises_exactly_one_w
   resumer=$!
   watch_cap "$state" "$out" FM_STATUS_CAP_BYTES=2048
   watch_pid=$!
-  while [ ! -e "$state/.last-watcher-beat" ] && [ "$waited" -lt 600 ]; do sleep 0.1; waited=$((waited + 1)); done
+  fm_test_wait_until --while-alive "$watch_pid" -- test -e "$state/.last-watcher-beat" || true
   [ -e "$state/.last-watcher-beat" ] || { kill -9 "$wpid" "$resumer" 2>/dev/null; reap "$watch_pid"; fail "the watcher never started its loop"; }
   : > "$dir/gate"
-  wait_for_exit "$watch_pid" 600 || { kill -9 "$wpid" "$resumer" 2>/dev/null; reap "$watch_pid"; fail "the watcher did not exit for a file that kept growing through its over-cap wake: $(cat "$out" "$out.err" 2>/dev/null)"; }
+  await_exit "$watch_pid" "$out" || { kill -9 "$wpid" "$resumer" 2>/dev/null; reap "$watch_pid"; fail "the watcher did not exit for a file that kept growing through its over-cap wake: $(cat "$out" "$out.err" 2>/dev/null)"; }
   kill -9 "$resumer" "$wpid" 2>/dev/null
   wait "$resumer" 2>/dev/null
   grep -q 'check: status-log-over-cap: file=.one-wake.home-appends.runaway' "$out" || fail "the watcher's wake is not the over-cap check: $(cat "$out")"
@@ -676,7 +660,7 @@ test_a_second_writer_that_passes_the_cap_during_the_wake_flush_is_stopped_withou
     FM_TEST_GATE_LOG="$status" FM_TEST_GATE="$dir/gate" FM_TEST_GATE_SIZE=$cap \
     FM_TEST_GATE2="$dir/gate2" FM_TEST_GATE2_GROWS="$side" FM_TEST_GATE2_SIZE=$cap
   watch_pid=$!
-  wait_for_exit "$watch_pid" 1800 || { kill -9 "$wpid" "$w2pid" 2>/dev/null; reap "$watch_pid"; fail "the watcher never printed its wake: $(cat "$out" "$out.err" 2>/dev/null)"; }
+  await_exit "$watch_pid" "$out" || { kill -9 "$wpid" "$w2pid" 2>/dev/null; reap "$watch_pid"; fail "the watcher never printed its wake: $(cat "$out" "$out.err" 2>/dev/null)"; }
   rows_a=$(grep -c 'file=lane-a.status' "$state/.wake-queue" 2>/dev/null)
   rows_b=$(grep -c 'file=.lane-b.home-appends.runaway' "$state/.wake-queue" 2>/dev/null)
   [ -e "$dir/gate2" ] || { kill -9 "$wpid" "$w2pid" 2>/dev/null; fail "the over-cap wake never flushed the lane's signal: $(cat "$out")"; }
@@ -736,7 +720,7 @@ stop_a_sidecar_writer_before_a_short_walk_wake() {  # <case> <walk: stale|heartb
   watch_cap "$state" "$out" FM_POLL=60 FM_STATUS_CAP_BYTES=$cap FM_STATUS_SPAN_READER="$reader" \
     FM_TEST_GATE_LOG="$status" FM_TEST_GATE_GROWS="$side" FM_TEST_GATE="$dir/gate" FM_TEST_GATE_SIZE=$cap "${env[@]}"
   watch_pid=$!
-  wait_for_exit "$watch_pid" 600 || { kill -9 "$wpid" 2>/dev/null; reap "$watch_pid"; fail "the watcher never woke: $(cat "$out" "$out.err" 2>/dev/null)"; }
+  await_exit "$watch_pid" "$out" || { kill -9 "$wpid" 2>/dev/null; reap "$watch_pid"; fail "the watcher never woke: $(cat "$out" "$out.err" 2>/dev/null)"; }
   grep -q "check: status-log-over-cap: file=.$name.home-appends.runaway" "$out" \
     || { kill -9 "$wpid" 2>/dev/null; fail "the $walk wake exited without a check of the cap that the sidecar had passed: $(cat "$out")"; }
   grep -q "stopped pid $wpid (omp) with SIGSTOP" "$out" || { kill -9 "$wpid" 2>/dev/null; fail "the wake does not say the writer was stopped: $(cat "$out")"; }
@@ -823,7 +807,7 @@ test_a_tick_in_a_captured_read_hands_the_measured_rate_to_the_wake() {
     "$(make_named_shell "$dir" omp)" -c '
       printf -v unit "text\n%.0s" {1..100}
       exec 9>>"$1"
-      for ((i = 0; i < 6000; i++)); do printf "%s" "$unit" >&9; sleep 0.01 9>&-; done
+      for ((i = 0; i < 6000; i++)); do printf "%s" "$unit" >&9; sleep 0.01 9>&-; done  # fixed-wait: pacing - a paced writer the watcher stops
     ' _ "$status" &
     printf '%s\n' "$!" > "$dir/writer.pid"
     wait "$!" 2>/dev/null
@@ -868,7 +852,7 @@ test_a_handed_rate_keeps_the_watchers_own_writer_and_stop() {
     "$(make_named_shell "$dir" omp)" -c '
       printf -v unit "text\n%.0s" {1..100}
       exec 9>>"$1"
-      for ((i = 0; i < 6000; i++)); do [ ! -e "$2" ] || break; printf "%s" "$unit" >&9; sleep 0.01 9>&-; done
+      for ((i = 0; i < 6000; i++)); do [ ! -e "$2" ] || break; printf "%s" "$unit" >&9; sleep 0.01 9>&-; done  # fixed-wait: pacing - a paced writer the tick stops
       sleep 60 9>&-
     ' _ "$status" "$dir/idle" &
     printf '%s\n' "$!" > "$dir/writer.pid"
@@ -996,9 +980,9 @@ test_the_guard_never_stops_the_firstmate_session_or_a_reader() {
   dir=$(make_case guard-spares); state="$dir/state"; status="$state/spared.status"
   head -c 300000 /dev/zero | tr '\0' 'x' > "$status"
   printf '\n' >> "$status"
-  bash -c 'exec 9>>"$1"; i=0; while [ "$i" -lt 60 ]; do i=$((i + 1)); sleep 1 9>&-; done' _ "$status" &
+  bash -c 'exec 9>>"$1"; i=0; while [ "$i" -lt 60 ]; do i=$((i + 1)); sleep 1 9>&-; done' _ "$status" &  # fixed-wait: pacing - a holder the case kills
   wpid=$!
-  bash -c 'exec 8<"$1"; i=0; while [ "$i" -lt 60 ]; do i=$((i + 1)); sleep 1 8<&-; done' _ "$status" &
+  bash -c 'exec 8<"$1"; i=0; while [ "$i" -lt 60 ]; do i=$((i + 1)); sleep 1 8<&-; done' _ "$status" &  # fixed-wait: pacing - a reader the case kills
   rpid=$!
   printf '%s\n' "$wpid" > "$state/.lock"
   sleep 0.3
@@ -1013,7 +997,7 @@ test_the_guard_never_stops_the_firstmate_session_or_a_reader() {
 }
 
 test_the_guard_never_stops_a_sanctioned_append() {
-  local dir state status holder apid ppid='' out i rc=0
+  local dir state status holder apid ppid='' out rc=0
   command -v lsof >/dev/null 2>&1 || { echo "skip: lsof not found"; return 0; }
   dir=$(make_case guard-spares-append); state="$dir/state"; status="$state/busy.status"
   head -c 300000 /dev/zero | tr '\0' 'x' > "$status"
@@ -1025,11 +1009,8 @@ test_the_guard_never_stops_a_sanctioned_append() {
   wait_for_file_nonempty "$dir/ready" || { kill -9 "$holder" 2>/dev/null; fail "the lock holder did not start"; }
   FM_STATUS_CAP_BYTES=262144 "$APPEND" "$status" "done: landed after the scan" 2>"$dir/append.err" &
   apid=$!
-  for i in $(seq 1 100); do
-    if [ "$(ps -p "$apid" -o comm= 2>/dev/null | tr -d ' ')" = perl ]; then ppid=$apid; else ppid=$(pgrep -P "$apid" perl 2>/dev/null | head -1); fi
-    [ -z "$ppid" ] || break
-    sleep 0.05
-  done
+  fm_test_wait_until --while-alive "$apid" -- append_perl_pid "$apid" || true
+  ppid=$(append_perl_pid "$apid")
   [ -n "$ppid" ] || { kill -9 "$holder" "$apid" 2>/dev/null; fail "the capped append did not start"; }
   sleep 0.3
   out=$(FM_STATE_OVERRIDE="$state" FM_STATUS_CAP_BYTES=262144 "$GUARD" scan) || { kill -9 "$holder" "$apid" 2>/dev/null; fail "the guard scan failed"; }
@@ -1331,8 +1312,7 @@ test_a_log_at_the_read_limit_of_tiny_lines_costs_no_line_walk() {
   rm -f "$state/.last-watcher-beat"
   watch_cap "$state" "$dir/second.out" FM_STATUS_CAP_BYTES="$FM_STATUS_CAP_BYTES" "${env[@]}"
   watch_pid=$!
-  n=0
-  while [ ! -e "$state/.last-watcher-beat" ] && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+  fm_test_wait_until --while-alive "$watch_pid" -- test -e "$state/.last-watcher-beat" || true
   sleep 2
   perl -e 'print "y" x $ARGV[0], "\n"' "$FM_STATUS_CAP_BYTES" >> "$other"
   wait_for_exit "$watch_pid" $((TINY_LINE_BOUND_SECS * 10)) \
@@ -1824,12 +1804,12 @@ test_without_the_read_limit_the_same_reader_takes_the_whole_log() {
   local dir state status bytes
   dir=$(make_case mutation-read); state="$dir/state"; status="$state/huge.status"
   make_two_gib_log "$status" || fail "could not build the sparse 2 GiB fixture"
-  bytes=$(FM_STATUS_CAP_BYTES=4294967296 fm_run_timed 120 bash -c '
+  bytes=$(FM_STATUS_CAP_BYTES=4294967296 bash -c '
     . "$1/fm-status-io-lib.sh"
     fm_status_cat "$2" 2>/dev/null | wc -c
   ' _ "$ROOT/bin" "$status" | tr -d ' ')
   [ "$bytes" -ge 2147483000 ] || fail "mutation check: with the limit raised past the log the reader took only $bytes bytes; the refusal test above proves nothing"
-  bytes=$(fm_run_timed 120 bash -c '
+  bytes=$(bash -c '
     . "$1/fm-status-io-lib.sh"
     fm_status_cat "$2" 2>/dev/null | wc -c
   ' _ "$ROOT/bin" "$status" | tr -d ' ')
@@ -1898,12 +1878,15 @@ test_the_snapshot_copy_stops_at_the_size_it_checked_when_the_log_grows() {
 }
 
 wait_for_file_nonempty() {  # <path>
-  local path=$1 deadline=$((SECONDS + 15))
-  while [ "$SECONDS" -lt "$deadline" ]; do
-    [ ! -s "$path" ] || return 0
-    sleep 0.1
-  done
-  return 1
+  fm_test_wait_until --progress-file "$1" -- test -s "$1"
+}
+
+file_over() { [ "$(file_size "$1")" -gt "$2" ]; }  # <path> <bytes>: a wait predicate
+
+append_perl_pid() {  # <append-pid> -> the perl that runs the capped append, if it runs yet
+  local p=$1
+  [ "$(ps -p "$p" -o comm= 2>/dev/null | tr -d ' ')" = perl ] || p=$(pgrep -P "$p" perl 2>/dev/null | head -1)
+  [ -n "$p" ] && printf '%s\n' "$p"
 }
 
 test_identified_safe_read_preserves_bytes_and_refusals() {

@@ -40,7 +40,7 @@ for key in ('FM_ROOT_OVERRIDE', 'FM_STATE_OVERRIDE', 'FM_DATA_OVERRIDE', 'FM_CON
     env.pop(key, None)
 def call(*args, extra=None):
     done = subprocess.run([str(code / 'bin/fm-open-loops.sh'), *args], env=dict(env, **(extra or {})),
-                          text=True, capture_output=True, timeout=120)
+                          text=True, capture_output=True)
     assert done.returncode == 0, (args, done.stdout, done.stderr)
     return done.stdout
 
@@ -171,7 +171,7 @@ r = rows()['mate']; assert r['age_seconds'] == 2000 and not r['overdue'] and 'pe
 status('mate', f'working [at={now - 11}] corr={fields["corr_id"]}: progress reported\n', now - 11)
 resolved = subprocess.run(['bash', '-c', '. "$1"; fm_pending_reply_try_resolve "$2" "$3"', '_',
                            str(code / 'bin/fm-pending-reply-lib.sh'), str(home / 'state'), fields['corr_id']],
-                          env=env, text=True, capture_output=True, timeout=120)
+                          env=env, text=True, capture_output=True)
 assert resolved.returncode == 0, (resolved.stdout, resolved.stderr)
 assert rows()['mate']['age_seconds'] == 0
 # Per-category override and inclusive boundary.
@@ -180,7 +180,7 @@ r = rows()['scout']; assert not r['overdue'] and r['limit_seconds'] == 902, r
 (home / 'config/open-loops.json').write_text('{"age_limits_seconds":{"silent_report":901}}')
 assert rows()['scout']['overdue']
 refused = subprocess.run([str(code / 'bin/fm-open-loops.sh'), '--check-in', 'worker'],
-                         env=dict(env, FM_HOME=''), text=True, capture_output=True, timeout=120)
+                         env=dict(env, FM_HOME=''), text=True, capture_output=True)
 assert refused.returncode == 1 and 'FM_HOME is required' in refused.stdout
 # A reserved key a supervisor raised (a pending-reply expectation) is not the report's own wait, so the silent
 # report stays eligible and its check-in reaches a task that fm-send sees as holding an open keyed decision.
@@ -227,7 +227,7 @@ mode = (home / 'state').stat().st_mode & 0o777
 (home / 'state').chmod(0o300)
 try:
     scanned = subprocess.run([str(code / 'bin/fm-open-loops.sh'), '--heartbeat', '--json'],
-                             env=env, text=True, capture_output=True, timeout=30)
+                             env=env, text=True, capture_output=True)
     assert scanned.returncode == 0, (scanned.stdout, scanned.stderr)
     inventory = json.loads(scanned.stdout)
     assert not inventory['complete'], inventory
@@ -247,7 +247,8 @@ identity = subprocess.check_output(['ps', '-p', str(os.getpid()), '-o', 'lstart=
 assert identity
 (home / 'crew-identity').write_text(identity)
 (home / 'crew-pid').write_text(str(os.getpid()))
-time.sleep(120)
+while True:
+    time.sleep(1)
 ''')
 (code / 'bin/fm-crew-state.sh').chmod(0o755)
 # The nested per-lane read owns its own no-progress bound, far inside the
@@ -255,7 +256,7 @@ time.sleep(120)
 try:
     expired = subprocess.run([str(code / 'bin/fm-open-loops.sh'), '--heartbeat', '--json'],
                              env=dict(env, FM_SNAPSHOT_CREW_STATE_TIMEOUT='2'), text=True,
-                             capture_output=True, timeout=60)
+                             capture_output=True)
     assert expired.returncode == 0, (expired.stdout, expired.stderr)
     report = json.loads(expired.stdout)
     assert not report['complete'], report
@@ -266,13 +267,9 @@ try:
     assert (home / 'crew-pid').exists(), 'real snapshot must reach its nested bounded worker read'
     pid = int((home / 'crew-pid').read_text())
     identity = (home / 'crew-identity').read_text().strip()
-    until = time.monotonic() + 2
-    while True:
-        alive = process_alive(pid, identity)
-        if not alive or time.monotonic() >= until:
-            break
+    # The nested no-progress cut must not leave the worker read (which never ends on its own) running.
+    while process_alive(pid, identity):
         time.sleep(0.01)
-    assert not alive, 'the nested no-progress cut must not leave the worker read running'
     assert not list(temporary.glob('fm-fleet-*')), list(temporary.iterdir())
     assert json.loads((home / 'state/open-loops.json').read_text()) == report
 finally:

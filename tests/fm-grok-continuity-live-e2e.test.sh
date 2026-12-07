@@ -28,11 +28,12 @@ capture() {
 }
 
 wait_for_text() {
-  local expected=$1 attempts=${2:-240} i=0
-  while [ "$i" -lt "$attempts" ]; do
-    capture | grep -Fq "$expected" && return 0
+  local expected=$1 screen
+  while "$TMUX" -L "$SOCKET" has-session -t "$SESSION" 2>/dev/null; do
+    screen=$(capture)
+    printf '%s\n' "$screen" | grep -Fq "$expected" && return 0
+    printf '%s\n' "$screen" | grep -Fq 'GROK_EXIT=' && break
     sleep 0.5
-    i=$((i + 1))
   done
   capture >&2
   return 1
@@ -72,35 +73,30 @@ printf 'project=fixture\n' > "$HOME_DIR/state/grok-e2e.meta"
 "$TMUX" -L "$SOCKET" new-session -d -s "$SESSION" -c "$PROJECT" \
   "env FM_HOME='$HOME_DIR' FM_ROOT_OVERRIDE='$PROJECT' FM_POLL=1 FM_SIGNAL_GRACE=0 FM_HEARTBEAT=600 bash -lc 'printf \"%s\\n\" \"\$\$\" > \"\$FM_HOME/state/.lock\"; grok --trust --always-approve --reasoning-effort low; rc=\$?; printf \"GROK_EXIT=%s\\n\" \"\$rc\"; sleep 300'"
 
-wait_for_text "Grok Build" 180 || fail "Grok did not reach its ready composer"
+wait_for_text "Grok Build" || fail "Grok did not reach its ready composer"
 sleep 1
 # shellcheck disable=SC2016 # Backticks are literal prompt markup.
 PROMPT='Use run_terminal_command with background=true to run exactly `bin/fm-watch-arm.sh`. Never use a shell ampersand. Once it reports started, respond briefly.'
 "$TMUX" -L "$SOCKET" send-keys -t "$SESSION" -l "$PROMPT"
 "$TMUX" -L "$SOCKET" send-keys -t "$SESSION" Enter
 
-i=0
 initial_watcher=
-while [ "$i" -lt 240 ]; do
+while ! capture | grep -Fq 'GROK_EXIT='; do
   initial_watcher=$(cat "$HOME_DIR/state/.watch.lock/pid" 2>/dev/null || true)
   [ -n "$initial_watcher" ] && kill -0 "$initial_watcher" 2>/dev/null && break
+  "$TMUX" -L "$SOCKET" has-session -t "$SESSION" 2>/dev/null || break
   sleep 0.5
-  i=$((i + 1))
 done
 if [ -z "$initial_watcher" ] || ! kill -0 "$initial_watcher" 2>/dev/null; then
   fail "Grok did not start the tracked background watcher"
 fi
 
 printf 'done: grok live e2e watcher fire\n' > "$HOME_DIR/state/grok-e2e.status"
-i=0
-while [ "$i" -lt 240 ]; do
-  grep -Eq 'reason=actionable-signal' "$HOME_DIR/state/.watch-cycle-exits.log" 2>/dev/null && break
-  sleep 0.5
-  i=$((i + 1))
-done
+ledger_classified() { grep -Eq 'reason=actionable-signal' "$HOME_DIR/state/.watch-cycle-exits.log" 2>/dev/null; }
+fm_test_wait_until --while-alive "$initial_watcher" --progress-file "$HOME_DIR/state/.watch-cycle-exits.log" -- ledger_classified || true
 grep -Eq 'reason=actionable-signal' "$HOME_DIR/state/.watch-cycle-exits.log" 2>/dev/null \
   || fail "Grok action cycle was not classified in the lifecycle ledger"
-wait_for_text "Task completed in" 120 || fail "Grok did not surface its native background-task completion notification"
+wait_for_text "Task completed in" || fail "Grok did not surface its native background-task completion notification"
 pane=$(capture)
 if printf '%s\n' "$pane" | grep -Fq 'bin/fm-watch-arm.sh &'; then
   fail "Grok used a shell ampersand instead of its tracked background task"

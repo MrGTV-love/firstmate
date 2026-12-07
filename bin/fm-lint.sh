@@ -3,6 +3,13 @@
 #
 # Runs ShellCheck's default severity and extended, source-aware analysis with
 # ambient configuration disabled and one maintained ShellCheck version.
+# Dataflow analysis is local to each root (--extended-analysis=local): every
+# other check follows sources, and each sourced library gets its own dataflow
+# as a canonical root. Whole-closure dataflow grows with a root's code times
+# the variables in scope, which put bin/fm-spawn.sh past 24 GB resident. When
+# adopted, local dataflow reported every finding whole-closure dataflow did on
+# each canonical root it could finish, plus SC2329 for each function a root
+# defines that only a sourced file calls; those carry a disable naming the caller.
 # CI selects the complete canonical set; local branches select changed files,
 # known transitive sourcing callers, and possible callers of unresolved imports.
 # Every mode attempts --norc --external-sources and the same diagnostic rules.
@@ -27,7 +34,7 @@
 #   - In CI (GITHUB_ACTIONS=true or CI=true), on the main branch, or when no
 #     merge-base against origin/main (or local main) can be found, it lints
 #     the full canonical set: bin/*.sh bin/backends/*.sh tests/*.sh, with
-#     --external-sources and full dataflow first. CI coverage never depends
+#     --external-sources and local dataflow first. CI coverage never depends
 #     on a local diff; memory failures may take the narrower retry below.
 #   - Otherwise it selects canonical roots whose transitive source closure
 #     contains a path changed since the merge-base, including staged, unstaged,
@@ -56,6 +63,9 @@
 # backend-purity check. The backend-purity check rejects direct Beads CLI
 # invocations in the core bin/ and bin/backends/ scripts so every configured
 # backlog backend follows the same tasks-axi lifecycle path.
+# Every mode also runs bin/fm-test-fixed-waits.py check, which refuses a fixed
+# wall-clock bound on a positive outcome in a test (every test file by
+# default, only the explicit tests/ paths when paths are given).
 # Successful source-aware checks are shared across worktrees via content hashes
 # of the root, its source closure, the analysis arguments, owner, helper, platform,
 # and ShellCheck binary. Identical concurrent misses share one check through flock.
@@ -120,7 +130,7 @@
 # Partitions are complete, disjoint, and measured-duration balanced; --list-files
 # exposes their actual roots. A root without a measured hint gets 6000 ms,
 # rounded above the observed 5352 ms per-root mean; it is never omitted.
-# Partition mode starts with full source-aware analysis, never changed-only
+# Partition mode starts with complete source-aware analysis, never changed-only
 # or --fast, and does not accept explicit paths. Each partition also runs
 # workflow lint and backend-purity checks, keeping either invocation
 # independently useful.
@@ -198,7 +208,7 @@
 #   fm-lint.sh --help                  print this usage
 set -u
 
-REQUIRED_SHELLCHECK=0.11.0
+REQUIRED_SHELLCHECK=0.12.0
 # Cross-file codes that need --external-sources. No-source checks (the
 # memory fallback) cannot judge them.
 LOCAL_NOX_EXCLUDE=SC1091,SC2034,SC2153,SC2329
@@ -529,9 +539,9 @@ fm_lint_worker() {  # <manifest> <output-dir> <shard-index>
     trap 'fm_lint_worker_stop; exit 129' HUP
     trap 'fm_lint_worker_stop; exit 130' INT
     trap 'fm_lint_worker_stop; exit 143' TERM
-    FM_LINT_WORKER_ARGS=(--norc --external-sources)
+    FM_LINT_WORKER_ARGS=(--norc --external-sources --extended-analysis=local)
     if [ "${FM_LINT_INTERNAL_FAST:-0}" -eq 1 ]; then
-      FM_LINT_WORKER_ARGS+=(--extended-analysis=false)
+      FM_LINT_WORKER_ARGS=(--norc --external-sources --extended-analysis=false)
     fi
     : > "$output.out"
     for entry in "${root_entries[@]}"; do
@@ -704,6 +714,24 @@ fm_lint_usage() {
 fm_lint_run_workflows() {
   [ "$EXPLICIT_PATHS" -eq 0 ] || return 0
   "$SELF_DIR/fm-lint-workflows.sh"
+}
+
+# Tests must not fail because healthy code was slow: a fixed wall-clock bound on
+# a positive outcome is refused unless annotated as a negative assertion, the
+# product timeout under test, or pacing. bin/fm-test-fixed-waits.py owns the
+# patterns and annotations. Default lint checks every test file; explicit paths
+# check only the explicit tests/ files.
+fm_lint_run_fixed_waits() {
+  local path
+  local -a targets=()
+  [ -r "$SELF_DIR/fm-test-fixed-waits.py" ] || return 0
+  if [ "$EXPLICIT_PATHS" -eq 1 ]; then
+    for path in "${ROOTS[@]}"; do
+      case "$path" in tests/*|./tests/*|"$ROOT"/tests/*) [ -f "$path" ] && targets+=("$path") ;; esac
+    done
+    [ "${#targets[@]}" -gt 0 ] || return 0
+  fi
+  python3 "$SELF_DIR/fm-test-fixed-waits.py" check ${targets[@]+"${targets[@]}"}
 }
 
 # Backend adapters belong behind tasks-axi. Keep direct Beads CLI invocations
@@ -1869,13 +1897,14 @@ fi
 if [ "$FAST" -eq 1 ]; then
   printf 'fm-lint.sh: fast local mode; ShellCheck extended analysis disabled\n' >&2
 else
-  printf 'fm-lint.sh: full ShellCheck extended analysis enabled\n' >&2
+  printf 'fm-lint.sh: ShellCheck extended analysis enabled, dataflow local to each root\n' >&2
 fi
 
 if [ "$CHANGED_MODE" -eq 1 ] && [ "$ROOT_COUNT" -eq 0 ]; then
   printf 'fm-lint.sh: no changed lint targets\n'
   overall_rc=0
   fm_lint_run_backend_purity || overall_rc=$?
+  fm_lint_run_fixed_waits || overall_rc=$?
   fm_lint_run_workflows || overall_rc=$?
   exit "$overall_rc"
 fi
@@ -1897,13 +1926,12 @@ ROOT_SECONDS=${FM_LINT_ROOT_SECONDS:-1200}
 ROOT_GRACE=${FM_LINT_ROOT_GRACE:-5}
 # 12 GiB of virtual address space per analysis process. ulimit -v caps
 # address space, not resident memory; ShellCheck's GHC runtime reserves about
-# a third of that space, leaving ~8 GiB usable heap per root. Measured x86_64
-# demand for the heaviest roots is near 5.5-6 GiB: the 8 GiB address-space
-# cap's ~5.33 GiB wall caught bin/fm-spawn.sh, bin/fm-teardown.sh,
-# tests/fm-pending-reply.test.sh, and
-# tests/fm-launch-prompt-signals-live-e2e.test.sh. CI runs up to FM_LINT_JOBS=2
+# a third of that space, leaving ~8 GiB usable heap per root. With local
+# dataflow, measured macOS arm64 demand (the larger of resident size and
+# footprint) peaks at 7.7 GiB for bin/fm-spawn.sh and stays at or under
+# 6.4 GiB for every other root; the next root to split is bin/fm-spawn.sh. CI runs up to FM_LINT_JOBS=2
 # workers per lint job (with ShellCheck cache opt-in via FM_LINT_ALLOW_CI_CACHE=1):
-# two of those measured 5.5-6 GiB roots fit the 16 GiB hosted runner. Local lint
+# the two heaviest roots together (14.1 GiB) fit the 16 GiB hosted runner. Local lint
 # also defaults to two workers; two such caps allow ~16 GiB resident plus host
 # overhead, so use FM_LINT_JOBS=1 on smaller local machines. A root that exceeds
 # its cap fails by name.
@@ -2276,6 +2304,7 @@ fi
 
 purity_rc=0
 fm_lint_run_backend_purity || purity_rc=$?
+fm_lint_run_fixed_waits || purity_rc=$?
 if [ "$overall_rc" -eq 0 ] && [ "$purity_rc" -ne 0 ]; then
   overall_rc=$purity_rc
 fi

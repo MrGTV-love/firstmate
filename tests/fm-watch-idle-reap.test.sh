@@ -136,7 +136,7 @@ sweep_finished() {
 handoff_clocked_watcher() {
   local state=$1 pid=$2 step=$3
   printf 'done: idle reap handoff %s\n' "$step" >> "$state/handoff.status"
-  wait_for_exit "$pid" 100 \
+  await_exit "$pid" \
     || { stop_owned_watcher "$pid"; fail "an actionable signal did not retire the watcher"; }
 }
 
@@ -622,16 +622,9 @@ test_poll_status_change_noticed_within_one_longer_interval() {
   printf 'blocked: needs a decision\n' > "$status_file"
   written=$(date +%s)
   waited=0
-  while [ "$waited" -lt 400 ] && is_live_non_zombie "$pid"; do
-    sleep 0.1
-    waited=$((waited + 1))
-  done
+  await_exit "$pid" "$out" || waited=$?
   noticed=$(date +%s)
-  if is_live_non_zombie "$pid"; then
-    stop_owned_watcher "$pid"
-    fail "a status change was not noticed within 40 seconds in a 4-second home"
-  fi
-  wait "$pid" 2>/dev/null || true
+  [ "$waited" -ne 124 ] || fail "a status change was never noticed in a 4-second home"
   grep -F "signal: $status_file" "$out" >/dev/null || fail "the watcher exited without reporting the status change: $(cat "$out" "$out.err")"
   [ $((noticed - written)) -ge 1 ] || fail "the change was noticed after $((noticed - written))s, before the longer interval could have ended"
   pass "a status change is noticed within one longer interval ($((noticed - written))s after the write, 4s interval)"

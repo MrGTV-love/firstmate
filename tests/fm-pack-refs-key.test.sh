@@ -17,7 +17,7 @@
 # clone, where the folder must survive with every loose ref and trace2 must show
 # no pack-refs child. maintenance.autoDetach=false makes the runs deterministic;
 # one case keeps the default detached run and waits for it by polling trace2
-# against a deadline. A control with about 600 loose objects proves object
+# while the trace keeps growing. A control with about 600 loose objects proves object
 # garbage collection still runs with the key set.
 #
 # The fixtures use an empty HOME and XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL=/dev/null
@@ -237,41 +237,32 @@ EOF
   pass "object garbage collection still runs with the key set (loose objects $before -> $after)"
 }
 
-# wait_for_maintenance <trace> <seconds>: poll the trace until a maintenance
-# process has both started and exited, or the deadline passes. Prints how it ended.
-wait_for_maintenance() {
-  python3 -I - "$1" "$2" <<'PY'
-import json, sys, time
-path, seconds = sys.argv[1], float(sys.argv[2])
-deadline = time.monotonic() + seconds
-while True:
-    sids = {}
-    try:
-        with open(path) as handle:
-            for line in handle:
-                try:
-                    event = json.loads(line)
-                except ValueError:
-                    continue
-                sid = event.get("sid", "")
-                if event.get("event") == "cmd_name" and event.get("name") == "maintenance":
-                    sids[sid] = False
-                if event.get("event") == "exit" and sid in sids:
-                    sids[sid] = True
-    except OSError:
-        pass
-    if sids and all(sids.values()):
-        print("finished")
-        break
-    if time.monotonic() > deadline:
-        print("deadline")
-        break
-    time.sleep(0.1)
+# maintenance_finished <trace>: succeed once the trace shows a maintenance
+# process that has both started and exited.
+maintenance_finished() {
+  python3 -I - "$1" <<'PY'
+import json, sys
+sids = {}
+try:
+    with open(sys.argv[1]) as handle:
+        for line in handle:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            sid = event.get("sid", "")
+            if event.get("event") == "cmd_name" and event.get("name") == "maintenance":
+                sids[sid] = False
+            if event.get("event") == "exit" and sid in sids:
+                sids[sid] = True
+except OSError:
+    pass
+sys.exit(0 if sids and all(sids.values()) else 1)
 PY
 }
 
 test_default_detached_maintenance_is_covered_too() {
-  local fx home clone wt origin pusher trace state
+  local fx home clone wt origin pusher trace
   for mode in keyless keyed; do
     fx=$(build_fixture "$mode") || exit 1
     read -r home clone wt origin pusher <<EOF
@@ -282,8 +273,8 @@ EOF
     trace="$TMP_ROOT/trace-detached-$mode"
     : > "$trace"
     GIT_TRACE2_EVENT="$trace" git -C "$wt" commit -q -m second
-    state=$(wait_for_maintenance "$trace" 30)
-    assert_equals finished "$state" "detached $mode: the detached maintenance run did not finish within its deadline"
+    fm_test_wait_until --progress-file "$trace" -- maintenance_finished "$trace" \
+      || fail "detached $mode: the detached maintenance run did not finish"
     if [ "$mode" = keyless ]; then
       has_pack_refs_child "$trace" || fail "detached control: no git pack-refs child"
       assert_equals ABSENT "$(folder_state "$clone")" "detached control: the folder survived"

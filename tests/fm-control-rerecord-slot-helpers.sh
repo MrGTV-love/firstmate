@@ -508,7 +508,7 @@ rr_check_pending() {
 }
 
 rr_expect_bare_pending_verdict() { # <id>
-  printf '%s\n' "$RR_OUT" | grep -qxF "write_would=reconcile-pending:${RR_L13_AUDIT##*/}" \
+  grep -qxF "write_would=reconcile-pending:${RR_L13_AUDIT##*/}" <<<"$RR_OUT" \
     || fail "$1: expected write_would=reconcile-pending:${RR_L13_AUDIT##*/} with nothing after it"$'\n'"$RR_OUT"
 }
 

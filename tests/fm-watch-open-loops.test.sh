@@ -37,7 +37,7 @@ sleep() {
     fi
     deadline=$((SECONDS + FM_TEST_STUB_MAX_BLOCK_SECONDS))
     while [ -e "$FM_STATE_OVERRIDE/.test-poll-hold" ]; do
-      [ "$SECONDS" -lt "$deadline" ] || exit 1
+      [ "$SECONDS" -lt "$deadline" ] || exit 1  # fixed-wait: pacing - the poll-hold stub's leak cap (FM_TEST_STUB_MAX_BLOCK_SECONDS); the test releases the hold
       command sleep 0.1
     done
   fi
@@ -67,9 +67,9 @@ watch_wait_diagnostics() {
 
 wait_watch_exit() {
   local status
-  # Wait for the owned watcher to exit, not just to print its wake. Under parallel
-  # validation it can publish the right wake after the old ten-second test guard.
-  wait_for_exit "$1" 400
+  # Wait for the owned watcher to exit, not just to print its wake, however long a
+  # loaded host makes that take; a watcher that keeps running is the guard's to stop.
+  await_exit "$1"
   status=$?
   if [ "$status" -ne 0 ]; then
     printf 'watcher fixture: owned child %s wait returned status %s\n' "$1" "$status" >&2
@@ -79,51 +79,35 @@ wait_watch_exit() {
 }
 
 
-wait_poll_cycle() {  # <state> <pid> [timeout-seconds]
-  local state=$1 pid=$2 limit=${3:-$FM_TEST_STUB_MAX_BLOCK_SECONDS} completed first now deadline
-  completed="$state/.test-poll-completed-$pid"
+polls_reached() {  # <completed-file> <count>
+  local now
+  now=$(cat "$1" 2>/dev/null) || return 1
+  case "$now" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$now" -ge "$2" ]
+}
+
+# Wait for two further completed polls of a live watcher (its own unit of work), then
+# require it still alive: an exit in between is the wake the caller says must not happen.
+wait_poll_cycle() {  # <state> <pid>
+  local pid=$2 completed="$1/.test-poll-completed-$2" first
   first=$(cat "$completed" 2>/dev/null || true)
   case "$first" in
     ''|*[!0-9]*) first=0 ;;
   esac
-  deadline=$((SECONDS + limit))
-  while [ "$SECONDS" -lt "$deadline" ]; do
-    if ! is_live_non_zombie "$pid"; then
-      watch_wait_diagnostics "$pid"
-      return 1
-    fi
-    now=$(cat "$completed" 2>/dev/null || true)
-    case "$now" in
-      ''|*[!0-9]*) ;;
-      *)
-        if [ "$now" -ge "$((first + 2))" ]; then
-          if is_live_non_zombie "$pid"; then
-            return 0
-          fi
-          watch_wait_diagnostics "$pid"
-          return 1
-        fi
-        ;;
-    esac
-    sleep 0.1
-  done
-  printf 'watcher fixture: pid %s did not complete two further polls within %ss\n' "$pid" "$limit" >&2
+  if fm_test_wait_until --while-alive "$pid" --progress-file "$completed" -- polls_reached "$completed" "$((first + 2))" \
+    && is_live_non_zombie "$pid"; then
+    return 0
+  fi
+  printf 'watcher fixture: pid %s did not complete two further polls alive\n' "$pid" >&2
   watch_wait_diagnostics "$pid"
   return 1
 }
 
 wait_for_file() {  # <path> [owned-pid]
-  local path=$1 pid=${2:-} deadline
-  deadline=$((SECONDS + FM_TEST_STUB_MAX_BLOCK_SECONDS))
-  while [ "$SECONDS" -lt "$deadline" ]; do
-    [ ! -e "$path" ] || return 0
-    if [ -n "$pid" ] && ! is_live_non_zombie "$pid"; then
-      watch_wait_diagnostics "$pid"
-      return 1
-    fi
-    sleep 0.1
-  done
-  printf 'watcher fixture: did not observe %s within %ss\n' "$path" "$FM_TEST_STUB_MAX_BLOCK_SECONDS" >&2
+  local path=$1 pid=${2:-} alive=()
+  [ -z "$pid" ] || alive=(--while-alive "$pid")
+  fm_test_wait_until ${alive[@]+"${alive[@]}"} --progress-file "$path" -- test -e "$path" && return 0
+  printf 'watcher fixture: did not observe %s\n' "$path" >&2
   watch_wait_diagnostics "$pid"
   return 1
 }
@@ -713,6 +697,7 @@ SH
     [ "$(cat "$state/.open-loops-surfaced")" = "$digest" ] \
       && [ "$(file_mtime "$state/.open-loops-surfaced")" = "$surfaced" ] \
       || { reap "$pid"; fail "$kind recovery reset unchanged overdue suppression"; }
+    # fixed-wait: product-timeout - the stored stamp must stay inside the product's 6 h stale cooldown, not a wait
     [ "$(( $(date +%s) - cooldown ))" -lt 21600 ] \
       || { reap "$pid"; fail "$kind regression exceeded the original stale cooldown"; }
     if [ "$kind" = aged ]; then
@@ -858,7 +843,7 @@ env=dict(PATH=str(fixture/'fakebin')+':'+os.environ['PATH'],HOME=str(home/'user'
          PYTHONDONTWRITEBYTECODE='1',FORBIDDEN_CALLS=str(fixture/'forbidden-calls'))
 cli=code/'bin/fm-open-loops.sh'
 def call(*args):
-    p=subprocess.run([str(cli),*args],env=env,text=True,capture_output=True,timeout=30)
+    p=subprocess.run([str(cli),*args],env=env,text=True,capture_output=True)
     assert p.returncode==0,(args,p.returncode,p.stdout,p.stderr)
     return p.stdout
 def heartbeat(name):
@@ -870,10 +855,10 @@ def heartbeat(name):
     return row
 first=heartbeat('first')
 assert first['id'] in call('--present-overdue')
-failed=subprocess.run([str(cli),'action',first['id'],'steered','--evidence','999.msg'],env=env,text=True,capture_output=True,timeout=30)
+failed=subprocess.run([str(cli),'action',first['id'],'steered','--evidence','999.msg'],env=env,text=True,capture_output=True)
 assert failed.returncode==1,(failed.stdout,failed.stderr)
 assert heartbeat('failed-delivery')['current_identity'] == first['current_identity']
-missing=subprocess.run([str(cli),'--check-actions'],env=env,text=True,capture_output=True,timeout=30)
+missing=subprocess.run([str(cli),'--check-actions'],env=env,text=True,capture_output=True)
 assert missing.returncode==1 and first['id'] in missing.stdout
 inbox=home/'state/worker.inbox';inbox.mkdir()
 at=dt.datetime.fromtimestamp(now,dt.timezone.utc).isoformat()
@@ -983,11 +968,11 @@ test_canonical_reopening_notifies_without_an_absence_observation() {
     marker=$(cat "$state/.open-loops-surfaced");periodic=$(file_mtime "$state/.open-loops-resurfaced")
     publish_recorded_ledger "$dir/ledgers/first.json" "$state"
     watch_canonical_ledger "$state" "$fakebin" "$out" "$dir/collector-home";pid=$!
-    wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind unchanged episode woke"; }
+    wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "$kind unchanged episode woke"; }
     [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
       || { reap "$pid"; fail "$kind unchanged episode lost suppression"; }
     publish_recorded_ledger "$dir/ledgers/unrelated.json" "$state"
-    wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind unrelated append woke"; }
+    wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "$kind unrelated append woke"; }
     [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
       || { reap "$pid"; fail "$kind unrelated append changed notification identity"; }
     # Resolution and identical reopening both precede this one publication.
@@ -1003,14 +988,14 @@ test_canonical_reopening_notifies_without_an_absence_observation() {
     marker=$(cat "$state/.open-loops-surfaced");marker_time=$(file_mtime "$state/.open-loops-surfaced")
     publish_recorded_ledger "$dir/ledgers/reopened.json" "$state"
     watch_canonical_ledger "$state" "$fakebin" "$out" "$dir/collector-home";pid=$!
-    wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind new opening reread did not settle"; }
+    wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "$kind new opening reread did not settle"; }
     [ ! -s "$state/.wake-queue" ] && [ ! -s "$out" ] \
       && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
       && [ "$(file_mtime "$state/.open-loops-surfaced")" = "$marker_time" ] \
       && [ "$(file_mtime "$state/.open-loops-resurfaced")" = "$periodic" ] \
       || { reap "$pid"; fail "$kind unchanged new opening queued or committed another notification"; }
     publish_recorded_ledger "$dir/ledgers/reopened-unrelated.json" "$state"
-    wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind new opening unrelated append woke"; }
+    wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "$kind new opening unrelated append woke"; }
     [ ! -s "$state/.wake-queue" ] && [ ! -s "$out" ] \
       && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
       && [ "$(file_mtime "$state/.open-loops-surfaced")" = "$marker_time" ] \
@@ -1050,7 +1035,7 @@ test_legacy_projection_migrates_once_then_current_identity_settles() {
   # The six legacy fields match although the real current source/opening differs.
   publish_recorded_ledger "$dir/ledgers/legacy-reopened.json" "$state"
   watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
-  wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "legacy consumer rehashed mutable source"; }
+  wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "legacy consumer rehashed mutable source"; }
   [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
     || { reap "$pid"; fail "absent-token fallback changed its exact six-field identity"; }
   publish_recorded_ledger "$dir/ledgers/reopened.json" "$state"
@@ -1063,7 +1048,7 @@ test_legacy_projection_migrates_once_then_current_identity_settles() {
   marker=$(cat "$state/.open-loops-surfaced")
   publish_recorded_ledger "$dir/ledgers/reopened.json" "$state"
   watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
-  wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "upgraded unchanged opening did not settle"; }
+  wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "upgraded unchanged opening did not settle"; }
   [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
     || { reap "$pid"; fail "migration caused repeated unchanged notifications"; }
   publish_recorded_ledger "$dir/ledgers/new-question.json" "$state"
@@ -1094,7 +1079,7 @@ test_result_followup_notifies_once_then_settles() {
     marker=$(cat "$state/.open-loops-surfaced");periodic=$(file_mtime "$state/.open-loops-resurfaced")
     publish_recorded_ledger "$dir/ledgers/steer-before.json" "$state"
     watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
-    wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind current delivery woke early"; }
+    wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "$kind current delivery woke early"; }
     [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
       || { reap "$pid"; fail "$kind result wait did not stay quiet before its deadline"; }
     publish_recorded_ledger "$dir/ledgers/steer-due.json" "$state"
@@ -1107,16 +1092,16 @@ test_result_followup_notifies_once_then_settles() {
     marker=$(cat "$state/.open-loops-surfaced")
     publish_recorded_ledger "$dir/ledgers/steer-due.json" "$state"
     watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
-    wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind due result replayed a notification"; }
+    wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "$kind due result replayed a notification"; }
     publish_recorded_ledger "$dir/ledgers/steer-due-unrelated.json" "$state"
-    wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind unrelated progress replayed result follow-up"; }
+    wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "$kind unrelated progress replayed result follow-up"; }
     [ ! -s "$state/.wake-queue" ] && [ ! -s "$out" ] \
       && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
       || { reap "$pid"; fail "$kind due result did not settle"; }
     publish_recorded_ledger "$dir/ledgers/steer-renewed.json" "$state"
-    wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind renewal itself replayed its notification"; }
+    wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "$kind renewal itself replayed its notification"; }
     publish_recorded_ledger "$dir/ledgers/steer-renewed-before.json" "$state"
-    wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind renewed delivery woke before its own deadline"; }
+    wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "$kind renewed delivery woke before its own deadline"; }
     [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
       || { reap "$pid"; fail "$kind current renewal did not stay quiet"; }
     publish_recorded_ledger "$dir/ledgers/steer-renewed-due.json" "$state"
@@ -1127,7 +1112,7 @@ test_result_followup_notifies_once_then_settles() {
     copy_delivered_cooldowns "$cycle" "$state"
     publish_recorded_ledger "$dir/ledgers/steer-renewed-unrelated.json" "$state"
     watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
-    wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind second due result did not settle"; }
+    wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "$kind second due result did not settle"; }
     [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "$kind second result replayed"; }
     publish_recorded_ledger "$dir/ledgers/steer-next-question.json" "$state"
     wait_watch_exit "$pid" || { reap "$pid"; fail "$kind settled result lost distinct-question notification"; }
@@ -1154,7 +1139,7 @@ test_unavailable_result_notifies_again_after_recovery() {
     marker=$(cat "$state/.open-loops-surfaced");periodic=$(file_mtime "$state/.open-loops-resurfaced")
     publish_recorded_ledger "$dir/ledgers/$current.json" "$state"
     watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
-    wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$stage current consumer result did not stay quiet"; }
+    wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "$stage current consumer result did not stay quiet"; }
     [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
       || { reap "$pid"; fail "$stage recovery/new delivery itself replayed the result wake"; }
     publish_recorded_ledger "$dir/ledgers/$due.json" "$state"
@@ -1168,7 +1153,7 @@ test_unavailable_result_notifies_again_after_recovery() {
   copy_delivered_cooldowns "$previous" "$state"
   publish_recorded_ledger "$dir/ledgers/unavailable-unchanged.json" "$state"
   watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
-  wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "unchanged unavailable result did not settle"; }
+  wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "unchanged unavailable result did not settle"; }
   [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "unchanged unavailable result replayed"; }
   reap "$pid"
   [ ! -s "$dir/forbidden-calls" ] || fail "consumer result fixture called an external backend"

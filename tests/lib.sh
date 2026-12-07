@@ -786,7 +786,7 @@ fm_test_reap_orphans() {
     # root younger than the floor cannot be removed anyway, and the floor is the
     # longest a dead owner's root waits. The stamp is this shell's own business.
     stamp_mtime=$(stat -c %Y "$stamp" 2>/dev/null || stat -f %m "$stamp" 2>/dev/null) || stamp_mtime=
-    if [ -L "$stamp" ] || [ -z "$stamp_mtime" ] || [ $(( $(date +%s) - stamp_mtime )) -ge "$FM_TEST_ORPHAN_MAX_AGE_SECONDS" ]; then
+    if [ -L "$stamp" ] || [ -z "$stamp_mtime" ] || [ $(( $(date +%s) - stamp_mtime )) -ge "$FM_TEST_ORPHAN_MAX_AGE_SECONDS" ]; then  # fixed-wait: pacing - orphan reap age threshold, not a test outcome
       pattern='fm-*'
       discovered=1
       rm -f "$stamp" 2>/dev/null
@@ -840,7 +840,7 @@ fm_test_reap_orphans() {
       case "$owner_pid" in '' | *[!0-9]*) continue ;; esac
       ! kill -0 "$owner_pid" 2>/dev/null || continue
       mtime=$(stat -c %Y "$entry" 2>/dev/null || stat -f %m "$entry" 2>/dev/null) || continue
-      [ $(( $(date +%s) - mtime )) -ge "$FM_TEST_ORPHAN_MAX_AGE_SECONDS" ] || continue
+      [ $(( $(date +%s) - mtime )) -ge "$FM_TEST_ORPHAN_MAX_AGE_SECONDS" ] || continue  # fixed-wait: pacing - orphan reap age threshold, not a test outcome
       rm -f "$entry"
     done
   fi
@@ -1284,9 +1284,9 @@ PL
 # once that process is observably gone, so the fake never resumes work while its
 # victim could still be running. Sleeping a fixed interval instead makes the
 # injection a wall-clock bet that a loaded host loses: the fake wakes up and
-# completes the very operation the case needs left unfinished. Exits non-zero
-# with a diagnostic if the target outlives the signal, so a broken injection
-# fails loudly rather than silently changing what the case measures.
+# completes the very operation the case needs left unfinished. It never gives up
+# on a fixed clock: a target that outlives SIGKILL keeps the fake waiting, and
+# the test runner's no-progress guard owns that hang.
 fm_fake_crash_injector() {
   local fakebin=$1
   cat > "$fakebin/fm-crash-inject" <<'SH'
@@ -1300,16 +1300,12 @@ case "$target" in
     ;;
 esac
 kill -KILL "$target" 2>/dev/null || true
-waited=0
-while [ "$waited" -lt 600 ]; do
+while :; do
   case "$(ps -o state= -p "$target" 2>/dev/null | tr -d '[:space:]')" in
     ''|Z*) exit 0 ;;
   esac
-  waited=$((waited + 1))
   sleep 0.05
 done
-echo "fm-crash-inject: pid $target still running 30s after SIGKILL" >&2
-exit 1
 SH
   chmod +x "$fakebin/fm-crash-inject"
 }

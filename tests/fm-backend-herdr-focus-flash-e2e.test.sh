@@ -91,13 +91,7 @@ focus_snapshot() {
 }
 ws_order() { lab workspace list | jq -er '[.result.workspaces[].workspace_id] | join(",")'; }
 wait_ws_gone() {  # <workspace_id>
-  local i=0
-  while [ "$i" -lt 80 ]; do
-    lab workspace get "$1" >/dev/null 2>&1 || return 0
-    sleep 0.1
-    i=$((i + 1))
-  done
-  return 1
+  while lab workspace get "$1" >/dev/null 2>&1; do sleep 0.1; done
 }
 
 # --- Part A: the OLD path (plain explicit close) steals focus on 0.7.5 -----
@@ -146,7 +140,7 @@ SAMPLER_STOP="$TMP_ROOT/sampler.stop"
 SAMPLER_DEADLINE=$((SECONDS + ${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}))
 (
   : > "$B_SAMPLER_READY"
-  while [ ! -e "$SAMPLER_STOP" ] && [ "$SECONDS" -lt "$SAMPLER_DEADLINE" ]; do
+  while [ ! -e "$SAMPLER_STOP" ] && [ "$SECONDS" -lt "$SAMPLER_DEADLINE" ]; do  # fixed-wait: pacing - leak cap for the background sampler; the stop file ends it
     if [ -e "$B_OPERATION_ACTIVE" ]; then
       if B_SAMPLE=$(focus_snapshot); then
         printf '%s\n' "$B_SAMPLE" >> "$B_FOCUS_SAMPLES"
@@ -157,10 +151,9 @@ SAMPLER_DEADLINE=$((SECONDS + ${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}))
   done
 ) &
 SAMPLER_PID=$!
-B_READY_ATTEMPT=0
-while [ ! -e "$B_SAMPLER_READY" ] && [ "$B_READY_ATTEMPT" -lt 100 ]; do
+while [ ! -e "$B_SAMPLER_READY" ]; do
+  kill -0 "$SAMPLER_PID" 2>/dev/null || break
   sleep 0.01
-  B_READY_ATTEMPT=$((B_READY_ATTEMPT + 1))
 done
 [ -e "$B_SAMPLER_READY" ] || fail 'the Part B focus sampler did not start'
 : > "$B_OPERATION_ACTIVE"
@@ -243,9 +236,8 @@ lab pane run "$C_DOOMED_PANE" 'cd / && sleep 3000' >/dev/null \
   || fail 'could not start the Part C persistent-child command'
 C_CHILD_IDENTITY=
 C_PREVIOUS_CHILD_IDENTITY=
-C_CHILD_ATTEMPT=0
 C_CHILD_STABLE=0
-while [ "$C_CHILD_ATTEMPT" -lt 100 ]; do
+while :; do
   C_CHILD_IDENTITY=$(lab pane process-info --pane "$C_DOOMED_PANE" 2>/dev/null \
     | jq -er '
       .result.process_info as $process
@@ -263,7 +255,6 @@ while [ "$C_CHILD_ATTEMPT" -lt 100 ]; do
   fi
   C_PREVIOUS_CHILD_IDENTITY=$C_CHILD_IDENTITY
   sleep 0.1
-  C_CHILD_ATTEMPT=$((C_CHILD_ATTEMPT + 1))
 done
 [ "$C_CHILD_STABLE" -ge 2 ] || fail 'the Part C doomed pane never reported a stable persistent child process'
 
@@ -277,7 +268,7 @@ SAMPLER_STOP="$TMP_ROOT/sampler-c.stop"
 SAMPLER_DEADLINE=$((SECONDS + ${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}))
 (
   : > "$C_SAMPLER_READY"
-  while [ ! -e "$SAMPLER_STOP" ] && [ "$SECONDS" -lt "$SAMPLER_DEADLINE" ]; do
+  while [ ! -e "$SAMPLER_STOP" ] && [ "$SECONDS" -lt "$SAMPLER_DEADLINE" ]; do  # fixed-wait: pacing - leak cap for the background sampler; the stop file ends it
     if [ -e "$C_OPERATION_ACTIVE" ]; then
       if C_SAMPLE=$(focus_snapshot); then
         printf '%s\n' "$C_SAMPLE" >> "$C_FOCUS_SAMPLES"
@@ -288,10 +279,9 @@ SAMPLER_DEADLINE=$((SECONDS + ${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}))
   done
 ) &
 SAMPLER_PID=$!
-C_READY_ATTEMPT=0
-while [ ! -e "$C_SAMPLER_READY" ] && [ "$C_READY_ATTEMPT" -lt 100 ]; do
+while [ ! -e "$C_SAMPLER_READY" ]; do
+  kill -0 "$SAMPLER_PID" 2>/dev/null || break
   sleep 0.01
-  C_READY_ATTEMPT=$((C_READY_ATTEMPT + 1))
 done
 [ -e "$C_SAMPLER_READY" ] || fail 'the Part C focus sampler did not start'
 : > "$C_OPERATION_ACTIVE"

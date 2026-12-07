@@ -138,16 +138,16 @@ SH
   chmod +x "$shim/no-mistakes"
 }
 
+# One loop step, then whether nothing is in flight. A failed step ends the wait
+# and is recorded beside the home, so wait_for_inflight_done can fail on it.
+inflight_drained() {  # <home>
+  FM_HOME="$1" python3 "$LOOP" step --no-reconcile >/dev/null || { : > "$1.inflight-step-failed"; return 0; }
+  [ "$("$JQ_BIN" -r '.inflight | length' "$1/state/.landing-loop/state.json" 2>/dev/null || echo 1)" = 0 ]
+}
+
 wait_for_inflight_done() {  # <home>
-  local home=$1 i=0
-  while [ "$i" -lt 40 ]; do
-    FM_HOME="$home" python3 "$LOOP" step --no-reconcile >/dev/null || return 1
-    if [ "$("$JQ_BIN" -r '.inflight | length' "$home/state/.landing-loop/state.json" 2>/dev/null || echo 1)" = 0 ]; then
-      return 0
-    fi
-    sleep 0.2
-    i=$((i + 1))
-  done
-  return 1
+  rm -f "$1.inflight-step-failed"
+  fm_test_wait_until --progress-file "$1/state/.landing-loop/state.json" -- inflight_drained "$1" || return 1
+  [ ! -e "$1.inflight-step-failed" ]
 }
 
