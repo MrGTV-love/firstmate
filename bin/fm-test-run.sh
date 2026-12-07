@@ -2123,6 +2123,19 @@ families_for_manifest_paths() {
   [ "$matched" -eq 1 ]
 }
 
+# The runner contract groups that sit outside pure-contract-unit so they run
+# serially, as the unsplit tests/fm-test-run.test.sh did. No family names
+# them, so every selector arm that needs them names them here.
+runner_contract_serial_scripts() {
+  printf '__script__:%s\n' \
+    fm-test-run-bounds.test.sh \
+    fm-test-run-changed.test.sh \
+    fm-test-run-parallel-lanes.test.sh \
+    fm-test-run-scheduler.test.sh \
+    fm-test-run-serial-shards.test.sh \
+    fm-test-run-splits.test.sh
+}
+
 families_for_changed_path() {
   local path=$1 fixture_ref skill_dir b
   local -a helper_needles=()
@@ -2239,6 +2252,7 @@ families_for_changed_path() {
       # only proven by running them: its own contract test passing says the
       # runner's logic is right, not that the suite it drives still runs.
       printf '%s\n' pure-contract-unit
+      runner_contract_serial_scripts
       # Only this script wraps each suite in run_script_bounded's fixture Git
       # isolation, and only a standalone-family script proves it.
       printf '%s\n' "__script__:fm-test-fixtures.test.sh"
@@ -2537,12 +2551,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-lint-slots.test.sh
       printf '%s\n' __script__:fm-lint-report.test.sh
       printf '%s\n' __script__:fm-test-run.test.sh
-      printf '%s\n' __script__:fm-test-run-bounds.test.sh
-      printf '%s\n' __script__:fm-test-run-changed.test.sh
-      printf '%s\n' __script__:fm-test-run-parallel-lanes.test.sh
-      printf '%s\n' __script__:fm-test-run-scheduler.test.sh
-      printf '%s\n' __script__:fm-test-run-serial-shards.test.sh
-      printf '%s\n' __script__:fm-test-run-splits.test.sh
+      runner_contract_serial_scripts
       printf '%s\n' __script__:fm-test-run-moved-treehouse.test.sh
       ;;
     bin/fm-timeout-lib.sh)
@@ -2555,6 +2564,9 @@ families_for_changed_path() {
       printf '%s\n' secondmate
       printf '%s\n' watcher-wake-lock
       printf '%s\n' "__script__:fm-procevent-quota.test.sh"
+      # The runner's per-script bound, exercised against the real file.
+      printf '%s\n' __script__:fm-test-run-bounds.test.sh
+      printf '%s\n' __script__:fm-test-run-scheduler.test.sh
       ;;
     bin/fm-merge-prune.sh|bin/fm-merge-prune-lib.sh)
       # The pool-copy prune after a merge, proven against a fake pool.
@@ -2692,6 +2704,8 @@ families_for_changed_path() {
     .github/workflows/ci.yml|.no-mistakes.yaml)
       printf '%s\n' pure-contract-unit
       printf '%s\n' real-herdr-gated
+      # Parses the tests-herdr job timeouts from ci.yml.
+      printf '%s\n' __script__:fm-test-run-bounds.test.sh
       ;;
     docs/supervision-protocols/*)
       # bin/fm-supervision-instructions.sh renders the directory.
@@ -2703,6 +2717,7 @@ families_for_changed_path() {
       ;;
     .github/*|.gitattributes|.tasks.toml)
       printf '%s\n' pure-contract-unit
+      runner_contract_serial_scripts
       ;;
     tests/git-config-helpers.sh)
       # run_script_bounded sources this helper around every suite it runs, so
