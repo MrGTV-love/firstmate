@@ -595,6 +595,12 @@ STUB
   assert_watchdog_plist_contract "$plist" "$home" "$ROOT" "$label" 60 "$PATH"
   calls=$(cat "$dir/launchctl.calls")
   assert_contains "$calls" "bootstrap gui/" "install bootstraps into the user domain"
+  case "$(cat "$plist")" in *FM_CHECK_INTERVAL*) fail "an unset FM_CHECK_INTERVAL must not be rendered" ;; esac
+  OUT=$(env FM_HOME="$home" FM_CHECK_INTERVAL=600 FM_TEST_SEAM=1 FM_WATCHDOG_AGENT_DIR="$dir/agents" \
+    FM_WATCHDOG_LAUNCHCTL="$dir/launchctl.sh" "$ROOT/bin/fm-watchdog-install.sh" install --print --interval 60 2>&1)
+  expect_code 0 "$?" "print with FM_CHECK_INTERVAL exit"
+  printf '%s\n' "$OUT" | plutil -extract EnvironmentVariables.FM_CHECK_INTERVAL raw -o - - 2>/dev/null | grep -qx 600 \
+    || fail "the installing shell's FM_CHECK_INTERVAL is rendered into the plist"
   OUT=$(env FM_HOME="$home" FM_TEST_SEAM=1 FM_WATCHDOG_AGENT_DIR="$dir/agents" \
     FM_WATCHDOG_LAUNCHCTL="$dir/launchctl.sh" "$ROOT/bin/fm-watchdog-install.sh" install --interval 5 2>&1)
   expect_code 1 "$?" "too-short interval exit"

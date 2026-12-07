@@ -168,7 +168,9 @@ if [ "$mode" = probe ]; then
   if [ -f "$evidence_config" ]; then
     evidence_seen="$STATE/.memory-evidence-seen"
     previous=$(cat "$evidence_seen" 2>/dev/null || true)
+    [ -e "$evidence_seen" ] || : > "$evidence_seen"
     active=
+    readable=
     while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in ''|'#'*) continue ;; esac
       dir=${line%%$'\t'*}
@@ -176,22 +178,32 @@ if [ "$mode" = probe ]; then
       [ "$dir" = "$line" ] || glob=${line#*$'\t'}
       if [ "${dir#/}" = "$dir" ] || [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; then
         key="unreadable:$dir"
+        printf '%s' "$active" | grep -Fx -- "$key" >/dev/null && continue
         active+="$key"$'\n'
         if ! printf '%s\n' "$previous" | grep -Fx -- "$key" >/dev/null; then
           fm_wake_append check memory-health-evidence "check: memory-health: evidence directory $dir from $evidence_config is not an absolute readable directory; captures written there cannot be noticed until it is." || exit 75
         fi
         continue
       fi
-      for entry in "$dir"/*; do
-        case ${entry##*/} in $glob) ;; *) continue ;; esac
+      readable+="$dir"$'\n'
+      for entry in "$dir"/* "$dir"/.[!.]*; do
+        name=${entry##*/}
+        case $name in .*) case $glob in .*) ;; *) continue ;; esac ;; esac
+        case $name in $glob) ;; *) continue ;; esac
         [ -d "$entry" ] && [ -f "$entry/COMPLETE" ] || continue
         key="capture:$entry"
-        active+="$key"$'\n'
-        if ! printf '%s\n' "$previous" | grep -Fx -- "$key" >/dev/null; then
-          fm_wake_append check memory-health-evidence "check: memory-health: an outside collector completed the evidence capture $entry; read it before diagnosing memory or disk pressure. It is evidence, not a diagnosis; restarting any system daemon requires the captain's decision." || exit 75
-        fi
+        grep -Fx -- "$key" "$evidence_seen" >/dev/null && continue
+        fm_wake_append check memory-health-evidence "check: memory-health: an outside collector completed the evidence capture $entry; read it before diagnosing memory or disk pressure. It is evidence, not a diagnosis; restarting any system daemon requires the captain's decision." || exit 75
+        printf '%s\n' "$key" >> "$evidence_seen"
       done
     done < "$evidence_config"
+    while IFS= read -r key; do
+      path=${key#capture:}
+      if printf '%s' "$readable" | grep -Fx -- "${path%/*}" >/dev/null && [ ! -e "$path" ]; then
+        continue
+      fi
+      active+="$key"$'\n'
+    done < <(grep '^capture:' "$evidence_seen" || true)
     printf '%s\n' "$active" | sed '/^$/d' | sort -u > "$evidence_seen.next.$$"
     mv -f "$evidence_seen.next.$$" "$evidence_seen"
   fi

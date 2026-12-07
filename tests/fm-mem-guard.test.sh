@@ -522,4 +522,34 @@ with tempfile.TemporaryDirectory(prefix="fm-memory-admission-") as temp:
     assert rows("memory-health-evidence") == before + 5
     assert rows("memory-health-evidence") == queue().count("check: memory-health: an outside") + queue().count("check: memory-health: evidence directory")
     print("ok - a missing, unreadable or relative evidence directory wakes once per episode and again after it recovers and fails")
+
+    # Reported captures stay reported when their directory vanishes and returns,
+    # overlapping configured lines wake once, and hidden folders match only a
+    # glob that starts with a literal dot.
+    (config / "memory-evidence-dirs").write_text(f"{evidence}\t*-[0-9]g\n{evidence}\n")
+    call("probe")
+    settled = rows("memory-health-evidence")
+    away = home / "fseventsd away"
+    evidence.rename(away)
+    call("probe")
+    assert rows("memory-health-evidence") == settled + 1, queue()
+    away.rename(evidence)
+    call("probe")
+    assert rows("memory-health-evidence") == settled + 1, queue()
+    overlap = home / "overlap"
+    overlap.mkdir()
+    (overlap / "c-1g").mkdir()
+    (overlap / "c-1g" / "COMPLETE").touch()
+    (config / "memory-evidence-dirs").write_text(f"{overlap}\t*-[0-9]g\n{overlap}\n")
+    call("probe")
+    assert rows("memory-health-evidence") == settled + 2, queue()
+    (overlap / ".c-1g").mkdir()
+    (overlap / ".c-1g" / "COMPLETE").touch()
+    call("probe")
+    assert rows("memory-health-evidence") == settled + 2, queue()
+    (config / "memory-evidence-dirs").write_text(f"{overlap}\t.c-*\n")
+    call("probe")
+    assert rows("memory-health-evidence") == settled + 3, queue()
+    assert f"capture {overlap}/.c-1g;" in queue()
+    print("ok - reported captures survive a vanished directory, overlapping lines wake once, and hidden folders need a dot-led glob")
 PY

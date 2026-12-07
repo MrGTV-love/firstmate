@@ -20,6 +20,7 @@
     <string>@FM_HOME@</string>
     <key>PATH</key>
     <string>@PATH@</string>
+    @EXTRA_ENV@
   </dict>
   <key>WorkingDirectory</key>
   <string>@FM_HOME@</string>

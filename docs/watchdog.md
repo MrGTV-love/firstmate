@@ -73,7 +73,8 @@ The `bin/fm-watchdog-install.sh` header owns agent identity, scheduling, and pat
 The agent logs to `state/.watchdog.launchd.log`.
 The check itself logs to `state/.watchdog.log`, and an open episode is recorded in `state/.watchdog-episode`.
 The installer bakes the `PATH` of the shell that runs it into the agent, because launchd starts agents with a minimal one.
-The rendered plist carries only `FM_HOME` and `PATH`, so a home that sets `FM_POLL` above 240 or overrides `FM_GUARD_GRACE` must add the same value to the installed job's `EnvironmentVariables`.
+The rendered plist carries `FM_HOME`, `PATH` and, when set in the installing shell, `FM_CHECK_INTERVAL`, which paces the watchdog's memory probe; a home whose watcher uses a non-default `FM_CHECK_INTERVAL` must install from a shell with the same value or add it to the installed job.
+A home that sets `FM_POLL` above 240 or overrides `FM_GUARD_GRACE` must add the same value to the installed job's `EnvironmentVariables`.
 Otherwise the watchdog judges the beacon with the 300-second default grace.
 
 ## Limits
