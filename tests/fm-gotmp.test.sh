@@ -91,6 +91,7 @@ SH
   # fm-status-cap-lib.sh: the status record and io libraries source it for the
   # size bounds every status read and append applies.
   ln -s "$ROOT/bin/fm-status-cap-lib.sh" "$fake/bin/fm-status-cap-lib.sh"
+  ln -s "$ROOT/bin/fm-status-append.pl" "$fake/bin/fm-status-append.pl"
   ln -s "$ROOT/bin/fm-utc-lib.sh" "$fake/bin/fm-utc-lib.sh"
   # fm-timeout-lib.sh: the shared hard bound fm-classify-lib.sh sources for the
   # wedge detector's bounded worktree write probe.
@@ -194,6 +195,16 @@ test_teardown_removes_tasktmp_dir() {
   fake=$(make_fake_root "$id" "$task_tmp")
   # Sanity: dir + contents exist before teardown.
   [ -d "$task_tmp/gotmp" ] || fail "precondition: gotmp missing before teardown"
+  mv "$fake/bin/fm-status-append.pl" "$fake/writer.pl"
+  local rc=0
+  PATH="$fake/fakebin:$PATH" FM_HOME="$fake" bash "$fake/bin/fm-teardown.sh" "$id" \
+    > "$fake/teardown.out" 2> "$fake/teardown.err" || rc=$?
+  [ "$rc" -eq 1 ] || fail "teardown with a missing writer returned $rc: $(cat "$fake/teardown.err")"
+  grep -q 'required source fm-status-append.pl is missing' "$fake/teardown.err" \
+    || fail "teardown refused for the wrong reason: $(cat "$fake/teardown.err")"
+  [ -f "$task_tmp/gotmp/build-artifact" ] && [ -f "$fake/state/$id.meta" ] \
+    || fail 'teardown changed task custody with the writer missing'
+  mv "$fake/writer.pl" "$fake/bin/fm-status-append.pl"
   # Run the REAL teardown against the fake root.
   PATH="$fake/fakebin:$PATH" FM_HOME="$fake" bash "$fake/bin/fm-teardown.sh" "$id" \
     > "$fake/teardown.out" 2> "$fake/teardown.err" \

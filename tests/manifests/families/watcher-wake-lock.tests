@@ -18,6 +18,7 @@ fm-omp-session-lock.test.sh
 fm-parent-channel-scan-exclusion.test.sh
 fm-pi-watch-extension.test.sh
 fm-session-lock-ancestry.test.sh
+fm-status-append.test.sh
 fm-status-runaway-guard.test.sh
 fm-supervision-events.test.sh
 fm-supervision-liveness.test.sh

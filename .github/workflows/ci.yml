@@ -107,7 +107,7 @@ jobs:
             while IFS= read -r path; do
               [ -n "$path" ] || continue
               case "$path" in
-                *.sh) run_macos=true ;;
+                *.sh|bin/fm-status-append.pl) run_macos=true ;;
               esac
               case "$path" in
                 .github/workflows/ci.yml|.no-mistakes.yaml|\
@@ -862,6 +862,9 @@ jobs:
             done < "$1"
             exit "$fail"' _ "$shell_inventory" || parse_fail=1
           [ "$parse_fail" -eq 0 ] || { echo "::error::stock macOS Bash 3.2 parse sweep failed"; exit 1; }
+
+          # Sourcing the capped writer must work even when Bash cannot create a heredoc file.
+          /bin/bash tests/fm-status-append.test.sh test_status_append_needs_no_heredoc_temp_file
 
           command -v npm >/dev/null || { echo "::error::npm is required to install tasks-axi"; exit 1; }
           bin/fm-ci-install-tools.sh tasks-axi >/dev/null

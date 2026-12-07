@@ -526,6 +526,38 @@ test_zero_changed_files_exits_clean() {
   pass "fm-lint.sh exits 0 with a note when the local branch has no changed lint targets"
 }
 
+test_lint_rejects_a_missing_or_invalid_writer_with_no_shell_targets() {
+  local tmp repo fakebin diff_file payload kind rc out
+  tmp=$(fm_test_tmproot fm-lint-perl-writer)
+  repo="$tmp/repo"
+  fm_lint_small_repo "$repo"
+  fakebin=$(fm_fakebin "$tmp")
+  fm_lint_stub_git "$fakebin"
+  fm_lint_stub_shellcheck "$fakebin" "$tmp/shellcheck.log"
+  : > "$repo/bin/fm-status-cap-lib.sh"
+  payload="$repo/bin/fm-status-append.pl"
+  diff_file="$tmp/diff.nul"
+  fm_lint_write_diff_file "$diff_file" bin/fm-status-append.pl
+  for kind in missing invalid valid; do
+    case "$kind" in
+      invalid) printf 'sub {\n' > "$payload" ;;
+      valid) printf '1;\n' > "$payload" ;;
+    esac
+    rc=0
+    out=$(PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' FM_TEST_GIT_BRANCH=feature \
+      FM_TEST_GIT_DIFF_FILE="$diff_file" "$repo/bin/fm-lint.sh" 2>&1) || rc=$?
+    case "$kind" in
+      valid) [ "$rc" -eq 0 ] || fail "valid Perl writer failed lint: $out" ;;
+      *)
+        [ "$rc" -eq 1 ] || fail "$kind Perl writer returned $rc: $out"
+        assert_contains "$out" 'fm-status-append.pl' "$kind writer diagnosis omitted the file"
+        ;;
+    esac
+  done
+  [ ! -s "$tmp/shellcheck.log" ] || fail 'the Perl-only edit scheduled Bash analysis'
+  pass 'changed-file lint checks the Perl writer even when no Bash root changed'
+}
+
 test_ci_keeps_external_sources_without_local_exclusions() {
   local tmp fakebin log flag_log mode_log fixture out
   tmp=$(fm_test_tmproot fm-lint-ci-follow)
@@ -616,6 +648,7 @@ test_main_branch_forces_full_lint
 test_explicit_path_bypasses_changed_logic
 test_explicit_root_can_equal_the_private_execution_marker
 test_zero_changed_files_exits_clean
+test_lint_rejects_a_missing_or_invalid_writer_with_no_shell_targets
 test_ci_keeps_external_sources_without_local_exclusions
 test_main_branch_keeps_external_sources
 test_merge_base_less_keeps_external_sources

@@ -601,6 +601,7 @@ shell = {"run_full" => "false", "run_macos" => "true"}
   ["push to main", "README.md", [], "push", full, "event:push"],
   ["two-file docs", ["README.md", "docs/architecture.md"], [], "pull_request", narrow, "changed-gate", "serial"],
   ["shell change", "tests/fm-brief.test.sh", [], "pull_request", shell, "changed-gate"],
+  ["status writer Perl change", "bin/fm-status-append.pl", [], "pull_request", shell, "changed-gate"],
   ["full-ci label", "README.md", ["full-ci"], "pull_request", full, "label:full-ci"],
   ["unrelated label", "README.md", ["docs"], "pull_request", narrow, "changed-gate"],
   ["core infra", ".github/workflows/ci.yml", [], "pull_request", full, "core-infra:.github/workflows/ci.yml"],

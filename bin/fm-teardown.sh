@@ -960,6 +960,7 @@ for _teardown_source in \
   fm-status-io-lib.sh \
   fm-file-identity-lib.sh \
   fm-status-cap-lib.sh \
+  fm-status-append.pl \
   fm-utc-lib.sh \
   fm-gate-refuse-lib.sh \
   fm-pr-lib.sh \

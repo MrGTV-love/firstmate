@@ -208,72 +208,24 @@ fm_status_read_exact() {  # <status-file> <start-offset> <byte-length> [<max-lin
 # line is written like any other; the cap is what stops a loop, and it stops it
 # loudly. The program's first line is a marker comment, so the watcher guard can tell
 # a running capped append from any other writer (fm_status_is_capped_append).
-# The program is a single-quoted string, not a heredoc, and must stay free of single
-# quotes. Stock macOS bash 3.2 writes every heredoc and here-string to a temp file in
-# /var/tmp, and most firstmate processes source this library, so a heredoc here cost
-# one file create and delete, each an FSEvents event, per process.
+#
+# Resolve the private writer beside this source without a fork or a heredoc. Stock
+# macOS bash 3.2 writes every heredoc and here-string to a temp file in /var/tmp,
+# and most firstmate processes source this library, so a heredoc here cost one file
+# create and delete, each an FSEvents event, per process.
+case ${BASH_SOURCE[0]} in
+  /*) _FM_STATUS_APPEND_DIR=${BASH_SOURCE[0]%/*} ;;
+  */*) _FM_STATUS_APPEND_DIR=$PWD/${BASH_SOURCE[0]%/*} ;;
+  *) _FM_STATUS_APPEND_DIR=$PWD ;;
+esac
+# The guard identifies the writer by this first line of the Perl program.
 _FM_STATUS_APPEND_MARKER='fm-status-capped-append'
-# shellcheck disable=SC2016 # Perl source: every $ in it is Perl's, never bash's.
-_FM_STATUS_APPEND_PERL='use strict;
-use warnings;
-use Fcntl qw(:DEFAULT :flock);
-use Time::HiRes qw(time sleep);
-
-my ($path, $cap, $reserve, $reserve_verbs, @lines) = @ARGV;
-if (!@lines) { @lines = map { chomp; $_ } <STDIN>; }
-my %reserve_verb = map { $_ => 1 } split / /, $reserve_verbs;
-
-sub line_verb {
-    my ($line) = @_;
-    my ($head) = $line =~ /^([^:\[]*)/;
-    $head =~ s/^\s+//;
-    $head =~ s/\s+$//;
-    return $head if index($head, "corr=") < 0;
-    my ($first, @rest) = split /\s+/, $head;
-    return join " ", $first, grep { !/^corr=[0-9A-Fa-f]{16}$/ } @rest;
-}
-
-sub ends_with_newline {
-    my ($handle, $size) = @_;
-    my $last = "";
-    sysseek($handle, $size - 1, 0);
-    sysread($handle, $last, 1);
-    return $last eq "\n";
-}
-
-sysopen(my $fh, $path, O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW, 0644)
-    or do { print STDERR "fm-status-append: cannot open $path: $!\n"; exit 1 };
-# measured: value=10 date=2026-10-28 host=Mac-Studio.local margin=7.8 (longest lock hold was 1.28 s, one call filling the whole cap with 100-byte lines; 8 concurrent 1000-line batches waited at most 0.07 s)
-my $lock_secs = 10;
-my $lock_deadline = time + $lock_secs;
-until (flock($fh, LOCK_EX | LOCK_NB)) {
-    ($!{EWOULDBLOCK} || $!{EAGAIN}) or do { print STDERR "fm-status-append: cannot lock $path: $!\n"; exit 1 };
-    if (time >= $lock_deadline) {
-        print STDERR "fm-status-append: refused: $path stayed locked by another writer for $lock_secs s; nothing was written\n";
-        exit 75;
-    }
-    sleep 0.01;
-}
-
-my $rc = 0;
-for my $line (@lines) {
-    my $size = (stat($fh))[7];
-    my $frame = ($size > 0 && !ends_with_newline($fh, $size)) ? "\n" : "";
-    my $out = $frame . $line . "\n";
-    my $limit = $reserve_verb{line_verb($line)} ? $cap + $reserve : $cap;
-    if ($size + length($out) > $limit) {
-        print STDERR "fm-status-append: refused: $path is $size bytes and this line would pass the limit of $limit bytes (cap $cap, reserve $reserve for decision and terminal lines)\n";
-        $rc = 75;
-        next;
-    }
-    my $written = syswrite($fh, $out);
-    (defined $written && $written == length($out))
-        or do { print STDERR "fm-status-append: short write to $path: $!\n"; exit 1 };
-}
-close($fh);
-exit $rc;
-'
-_FM_STATUS_APPEND_PERL="# $_FM_STATUS_APPEND_MARKER"$'\n'"$_FM_STATUS_APPEND_PERL"
+# shellcheck disable=SC2016 # These are Perl variables, not Bash substitutions.
+_FM_STATUS_APPEND_LOADER="# $_FM_STATUS_APPEND_MARKER"$'\n''my $writer = shift @ARGV;
+local $! = 0;
+do $writer;
+print STDERR "fm-status-append: could not run $writer: ", ($@ || $! || "unexpected return"), "\n";
+exit 1;'
 
 # 0 when <pid> is running the capped append above: a perl process whose arguments
 # start with `-e` and the program's marker line. It is read from the process's own
@@ -304,7 +256,7 @@ fm_status_append_lines() {  # <status-file> <line>...
   fm_status_cap_bytes cap
   fm_status_cap_reserve_bytes reserve
   _fm_status_reserve_verbs verbs
-  perl -e "$_FM_STATUS_APPEND_PERL" -- "$file" "$cap" "$reserve" "$verbs" "$@"
+  perl -e "$_FM_STATUS_APPEND_LOADER" -- "$_FM_STATUS_APPEND_DIR/fm-status-append.pl" "$file" "$cap" "$reserve" "$verbs" "$@"
 }
 
 fm_status_append_line() {  # <status-file> <line>
@@ -319,7 +271,7 @@ fm_status_append_file() {  # <status-file> <lines-file>
   fm_status_cap_bytes cap
   fm_status_cap_reserve_bytes reserve
   _fm_status_reserve_verbs verbs
-  perl -e "$_FM_STATUS_APPEND_PERL" -- "$file" "$cap" "$reserve" "$verbs" < "$2"
+  perl -e "$_FM_STATUS_APPEND_LOADER" -- "$_FM_STATUS_APPEND_DIR/fm-status-append.pl" "$file" "$cap" "$reserve" "$verbs" < "$2"
 }
 
 # --- over-cap detection ------------------------------------------------------

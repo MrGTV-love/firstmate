@@ -23,6 +23,7 @@
 # The default (no explicit-path) path also runs bin/fm-lint-workflows.sh so a
 # malformed GitHub workflow, including a self-broken ci.yml, fails locally
 # before merge instead of only failing to run as CI.
+# That path compiles the status writer's Perl payload even when no Bash inputs changed.
 #
 # The ShellCheck and actionlint versions are maintained pins, not a freeze.
 # CI and --strict-version refuse a different local ShellCheck; an ordinary local
@@ -1878,6 +1879,10 @@ if [ "$FAST" -eq 1 ]; then
   printf 'fm-lint.sh: fast local mode; ShellCheck extended analysis disabled\n' >&2
 else
   printf 'fm-lint.sh: ShellCheck extended analysis enabled, dataflow local to each root\n' >&2
+fi
+
+if [ "$EXPLICIT_PATHS" -eq 0 ] && [ -f "$SELF_DIR/fm-status-cap-lib.sh" ]; then
+  "$PERL_BIN" -c "$SELF_DIR/fm-status-append.pl" || exit 1
 fi
 
 if [ "$CHANGED_MODE" -eq 1 ] && [ "$ROOT_COUNT" -eq 0 ]; then

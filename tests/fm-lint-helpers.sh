@@ -562,6 +562,7 @@ fm_lint_production_repo() {
   for source in "$ROOT"/bin/*.sh; do
     [ "${source##*/}" = fm-lint-workflows.sh ] || cp "$source" "$dir/bin/"
   done
+  cp "$ROOT/bin/fm-status-append.pl" "$dir/bin/"
   cp "$ROOT"/bin/backends/*.sh "$dir/bin/backends/"
 }
 
