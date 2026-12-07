@@ -1,5 +1,6 @@
 #!/bin/sh
 case "$*" in
+  *LoadState*) echo not-found; exit 0 ;;
   *ActiveState*) echo inactive; exit 0 ;;
   *NeedDaemonReload*) echo no; exit 0 ;;
   print*) exit 113 ;;

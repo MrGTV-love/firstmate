@@ -113,13 +113,20 @@ step() {  # <name> <command...>; stdout and stderr go to the log
 # open file: it lasts while the collector or anything it started is alive, and
 # it is taken before the tick lock is released, so no moment leaves work running
 # unlocked.
+release_tick_fd() {
+  case "$TICK_FD" in ''|*[!0-9]*) TICK_FD= ; return 0 ;; esac
+  eval "exec $TICK_FD>&-"
+  TICK_FD=
+}
+
 refresh() {
-  local rc=0 started=$SECONDS
+  local rc=0 started=$SECONDS child
   [ "$STOP" -eq 0 ] || return 0
   if [ "${FM_KEEPER_DETACH_REFRESH:-}" = 1 ]; then
     # shellcheck disable=SC2016 # The inner sh expands its own positional parameter.
     python3 "$LOCK_TOOL" spawn "$STATE/.keeper-refresh.flock" --close-fd "$TICK_FD" -- \
       sh -c 'exec "$1" --heartbeat > /dev/null' _ "$SCRIPT_DIR/fm-open-loops.sh" < /dev/null 2>> "$LOG" || rc=$?
+    release_tick_fd
     case "$rc" in
       0) log "open-loops: started detached" ;;
       75) log "open-loops: skipped (a refresh is still running)" ;;
@@ -130,9 +137,19 @@ refresh() {
     esac
     return 0
   fi
+  # The collector runs holding the refresh lock alone: the tick lock is closed
+  # in it and then here, and a TERM is forwarded to it.
   # shellcheck disable=SC2016 # The inner sh expands its own positional parameter.
-  python3 "$LOCK_TOOL" exec "$STATE/.keeper-refresh.flock" -- \
-    sh -c 'exec "$1" --heartbeat > /dev/null' _ "$SCRIPT_DIR/fm-open-loops.sh" < /dev/null 2>> "$LOG" || rc=$?
+  python3 "$LOCK_TOOL" exec "$STATE/.keeper-refresh.flock" --close-fd "$TICK_FD" -- \
+    sh -c 'exec "$1" --heartbeat > /dev/null' _ "$SCRIPT_DIR/fm-open-loops.sh" < /dev/null 2>> "$LOG" &
+  child=$!
+  release_tick_fd
+  [ "$STOP" -eq 0 ] || kill -TERM "$child" 2>/dev/null
+  wait "$child" || rc=$?
+  if [ "$rc" -gt 128 ] && [ "$STOP" -eq 1 ]; then
+    kill -TERM "$child" 2>/dev/null
+    wait "$child" || rc=$?
+  fi
   case "$rc" in
     0) log "open-loops: ok ($((SECONDS - started))s)" ;;
     75) log "open-loops: skipped (a refresh is still running)" ;;

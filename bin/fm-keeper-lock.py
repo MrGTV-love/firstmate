@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Kernel-held advisory locks for the keeper (docs/watchdog.md owns the contract).
 
-  fm-keeper-lock.py exec FILE [--export-fd NAME] [--busy-message TEXT] [--busy-exit N] -- CMD...
+  fm-keeper-lock.py exec FILE [--export-fd NAME] [--close-fd N] [--busy-message TEXT] [--busy-exit N] -- CMD...
       Take FILE's lock without waiting, then replace this process with CMD. The
       lock follows the open file, so it is held until CMD and every process it
       starts have exited or closed it. Busy: print the message, exit N (default 75).
@@ -11,13 +11,16 @@
       --close-fd closes that inherited descriptor in CMD (the caller's own lock).
       Busy: exit 75.
   fm-keeper-lock.py wait FILE SECONDS
-      Ask the holder of FILE (the pid recorded beside it) to finish, then wait up
-      to SECONDS for the lock. Exit 0 once taken (released on exit), 1 on timeout.
+      Ask each holder of FILE to finish, then wait up to SECONDS for the lock. A
+      holder is the process recorded beside the file, signalled only while its
+      recorded start time still matches that process. Exit 0 once taken
+      (released on exit), 1 on timeout.
 """
 import errno
 import fcntl
 import os
 import signal
+import subprocess
 import sys
 import time
 
@@ -42,11 +45,31 @@ def take(path):
     return fd
 
 
+def started(pid):
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True).stdout
+    except OSError:
+        return ""
+    return out.strip()
+
+
 def record_pid(path):
     tmp = "%s.pid.%d" % (path, os.getpid())
     with open(tmp, "w") as stream:
-        stream.write("%d\n" % os.getpid())
+        stream.write("%d\t%s\n" % (os.getpid(), started(os.getpid())))
     os.replace(tmp, path + ".pid")
+
+
+def holder(path):
+    try:
+        with open(path + ".pid") as stream:
+            pid, _, when = stream.read().rstrip("\n").partition("\t")
+        pid = int(pid)
+    except (OSError, ValueError):
+        return None
+    if when and started(pid) == when:
+        return pid, when
+    return None
 
 
 def split(args):
@@ -75,6 +98,9 @@ def run_exec(path, opts, command):
     export = option(opts, "--export-fd")
     if export:
         os.environ[export] = str(fd)
+    close = option(opts, "--close-fd")
+    if close:
+        os.close(int(close))
     record_pid(path)
     os.execvp(command[0], command)
 
@@ -84,20 +110,26 @@ def run_spawn(path, opts, command):
     if fd is None:
         sys.exit(BUSY)
     close = option(opts, "--close-fd")
+    ready, publish = os.pipe()
     if os.fork() > 0:
         os.close(fd)
-        sys.exit(0)
+        os.close(publish)
+        published = os.read(ready, 1)
+        sys.exit(0 if published else 1)
+    os.close(ready)
     os.setsid()
     if close:
         os.close(int(close))
     record_pid(path)
+    os.write(publish, b"1")
+    os.close(publish)
     os.execvp(command[0], command)
 
 
 def run_wait(path, seconds):
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     deadline = time.monotonic() + seconds
-    signalled = False
+    signalled = set()
     while True:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -105,12 +137,12 @@ def run_wait(path, seconds):
         except OSError as error:
             if error.errno not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
                 raise
-        if not signalled:
-            signalled = True
+        current = holder(path)
+        if current and current not in signalled:
+            signalled.add(current)
             try:
-                with open(path + ".pid") as stream:
-                    os.kill(int(stream.read().strip()), signal.SIGTERM)
-            except (OSError, ValueError):
+                os.kill(current[0], signal.SIGTERM)
+            except OSError:
                 pass
         if time.monotonic() >= deadline:
             return 1

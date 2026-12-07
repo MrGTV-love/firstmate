@@ -297,8 +297,14 @@ run_resume() {  # <reason>
   fi
   RECOVERY_ACTION_RAN=1
   log "running config/watchdog-resume for $1"
-  FM_WATCHDOG_REASON=$1 fm_run_timed "$STEP_BOUND" sh -c "$cmd" >> "$LOG" 2>&1 \
-    || log "config/watchdog-resume exited non-zero"
+  (
+    case "${FM_KEEPER_TICK_FD:-}" in
+      ''|*[!0-9]*) ;;
+      *) eval "exec $FM_KEEPER_TICK_FD>&-" ;;
+    esac
+    unset FM_KEEPER_TICK_FD
+    FM_WATCHDOG_REASON=$1 fm_run_timed "$STEP_BOUND" sh -c "$cmd"
+  ) >> "$LOG" 2>&1 || log "config/watchdog-resume exited non-zero"
 }
 
 wait_healthy() {

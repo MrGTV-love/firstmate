@@ -1559,6 +1559,7 @@ printf '%s\n' "\$*" >> "$case_dir/svc/calls"
 case "\$*" in
   *is-active*) [ -e "$case_dir/svc/loaded" ] && exit 0; exit 3 ;;
   *is-enabled*) [ -e "$case_dir/svc/loaded" ] && { echo enabled; exit 0; }; exit 1 ;;
+  *LoadState*) [ -e "$case_dir/svc/loaded" ] && echo loaded || echo not-found ;;
   *ActiveState*) [ -e "$case_dir/svc/loaded" ] && echo active || echo inactive ;;
   *NeedDaemonReload*) echo no ;;
   *enable*) : > "$case_dir/svc/loaded" ;;

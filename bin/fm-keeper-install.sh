@@ -471,38 +471,50 @@ cmd_uninstall() {
 }
 
 cmd_snapshot() {  # <dir>
-  local dir=$1 file rc enabled=
+  local dir=$1 file rc load enabled copied=0 active=0
   require_seams
   mkdir -p "$dir" || die "cannot create $dir"
   if [ "$BACKEND" = launchd ]; then
-    [ -f "$PLIST" ] && { cp -p "$PLIST" "$dir/" || die "cannot snapshot $PLIST"; : > "$dir/present"; }
     rc=0
     "$LAUNCHCTL" print "$DOMAIN/$LABEL" >/dev/null 2>&1 || rc=$?
     case "$rc" in
-      0) : > "$dir/active" ;;
+      0) active=1 ;;
       113) ;;
       *) die "cannot establish whether launchd has $LABEL loaded" ;;
     esac
+    if [ -f "$PLIST" ]; then
+      cp -p "$PLIST" "$dir/" || die "cannot snapshot $PLIST"
+      copied=1
+    fi
+    [ "$active" -eq 0 ] || [ "$copied" -eq 1 ] || die "launchd has $LABEL loaded but $PLIST is missing, so it could not be restored"
+    [ "$active" -eq 0 ] || : > "$dir/active"
   else
-    for file in "$SERVICE" "$TIMER"; do
-      [ -f "$file" ] || continue
-      cp -p "$file" "$dir/" || die "cannot snapshot $file"
-      : > "$dir/present"
-    done
-    [ ! -e "$STATE/.keeper-converged" ] || : > "$dir/converged"
+    load=$(sd_state "$UNIT.timer" LoadState) || die "cannot establish whether systemd has $UNIT.timer loaded"
+    [ -n "$load" ] || die "cannot establish whether systemd has $UNIT.timer loaded"
     rc=0
     sd_busy "$UNIT.timer" || rc=$?
     case "$rc" in
-      0) : > "$dir/active" ;;
+      0) active=1 ;;
       1) ;;
       *) die "cannot establish whether systemd has $UNIT.timer active" ;;
     esac
-    enabled=$("$SYSTEMCTL" --user is-enabled "$UNIT.timer" 2>/dev/null)
-    case "$enabled" in
-      enabled) : > "$dir/enabled" ;;
-      '') die "cannot establish whether systemd has $UNIT.timer enabled" ;;
-    esac
+    for file in "$SERVICE" "$TIMER"; do
+      [ -f "$file" ] || continue
+      cp -p "$file" "$dir/" || die "cannot snapshot $file"
+      copied=$((copied + 1))
+    done
+    if [ "$load" != not-found ]; then
+      enabled=$("$SYSTEMCTL" --user is-enabled "$UNIT.timer" 2>/dev/null)
+      [ -n "$enabled" ] || die "cannot establish whether systemd has $UNIT.timer enabled"
+      [ "$enabled" != enabled ] || : > "$dir/enabled"
+    fi
+    if [ "$active" -eq 1 ] || [ -e "$dir/enabled" ]; then
+      [ "$copied" -eq 2 ] || die "systemd has $UNIT.timer in use but its unit files are incomplete, so it could not be restored"
+    fi
+    [ "$active" -eq 0 ] || : > "$dir/active"
+    [ ! -e "$STATE/.keeper-converged" ] || : > "$dir/converged"
   fi
+  [ "$copied" -eq 0 ] || : > "$dir/present"
 }
 
 cmd_restore() {  # <dir>

@@ -41,6 +41,7 @@ printf '%s\n' "\$*" >> "$1/systemctl.calls"
 case "\$*" in
   *is-active*) [ -e "$1/active" ] && exit 0; exit 3 ;;
   *is-enabled*) [ -e "$1/active" ] && { echo enabled; exit 0; }; echo disabled; exit 1 ;;
+  *LoadState*) [ -e "$1/active" ] && echo loaded || echo not-found; exit 0 ;;
   *ActiveState*) [ -e "$1/active" ] && echo active || echo inactive; exit 0 ;;
   *NeedDaemonReload*) echo no; exit 0 ;;
   *enable*) : > "$1/active"; exit 0 ;;
@@ -74,6 +75,31 @@ for item in sys.argv[2:]:
     name, value = item.split("=", 1)
     env[name] = value
 sys.exit(subprocess.run(job["ProgramArguments"], cwd=job["WorkingDirectory"], env=env).returncode)
+PY
+}
+
+run_systemd_job() {  # <rendered-units> [NAME=value...]
+  python3 - "$@" <<'PY'
+import os, shlex, subprocess, sys
+service, in_service = {}, False
+for line in open(sys.argv[1]).read().splitlines():
+    if line.startswith("# "):
+        in_service = line.endswith(".service")
+    elif in_service and "=" in line and not line.startswith("["):
+        key, value = line.split("=", 1)
+        service.setdefault(key, []).append(value)
+env = dict(os.environ)
+for value in service.get("Environment", []):
+    name, _, setting = shlex.split(value.replace("%%", "%"))[0].partition("=")
+    env[name] = setting
+if os.environ.get("FM_TEST_KEEP_RENDERED_DETACH") != "1":
+    env["FM_KEEPER_DETACH_REFRESH"] = "0"
+for item in sys.argv[2:]:
+    name, value = item.split("=", 1)
+    env[name] = value
+argv = [w.replace("%%", "%") for w in shlex.split(service["ExecStart"][0])]
+cwd = service["WorkingDirectory"][0].replace("%%", "%").strip('"')
+sys.exit(subprocess.run(argv, cwd=cwd, env=env).returncode)
 PY
 }
 
@@ -605,6 +631,8 @@ test_a_session_the_resume_command_starts_outlives_the_tick() {
     pid=$(cat "$dir/started.pids" 2>/dev/null)
     [ -n "$pid" ] || fail "the $backend tick never ran config/watchdog-resume: $(cat "$home/state/.watchdog.log" 2>/dev/null)"
     if kill -0 "$pid" 2>/dev/null; then
+      out=$(FM_HOME="$home" FM_WATCHDOG_VERIFY_SECS=1 "$code/bin/fm-keeper.sh" 2>&1)
+      assert_not_contains "$out" "another tick is running" "the $backend session config/watchdog-resume started must not hold the tick lock"
       kill "$pid" 2>/dev/null
     else
       fail "the $backend scheduler killed the session config/watchdog-resume started when the tick exited"
@@ -614,36 +642,39 @@ test_a_session_the_resume_command_starts_outlives_the_tick() {
 }
 
 test_scheduled_tick_leaves_the_refresh_running_and_the_next_tick_supervises() {
-  local dir home code plist out
-  dir="$TMP_ROOT/detached"
-  home="$dir/home"
-  mkdir -p "$home/state"
-  make_code "$dir"
-  code="$dir/code"
-  recorder "$code/bin/fm-open-loops.sh" "$dir/refresh.log"
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$dir/watchdog.log" > "$code/bin/fm-watchdog-check.sh"
-  chmod +x "$code/bin/fm-watchdog-check.sh"
-  FM_HOME="$home" "$code/bin/fm-keeper-install.sh" install --print --backend launchd > "$dir/keeper.plist" \
-    || fail "could not render the keeper job"
-  plist="$dir/keeper.plist"
-  export FM_TEST_KEEP_RENDERED_DETACH=1
-  run_launchd_job "$plist" FM_KEEPER_TEST_HOLD="$dir/release" > "$dir/first.out" 2>&1
-  expect_code 0 "$?" "a scheduled tick exits while its refresh runs"
-  fm_test_wait_until --progress-file "$home/state/.keeper.log" -- test -e "$dir/release.started" \
-    || fail "the detached refresh never started: $(cat "$dir/first.out" "$home/state/.keeper.log" 2>&1)"
-  run_launchd_job "$plist" > "$dir/second.out" 2>&1
-  expect_code 0 "$?" "the next tick runs while the refresh is in flight"
-  unset FM_TEST_KEEP_RENDERED_DETACH
-  assert_equals 2 "$(wc -l < "$dir/watchdog.log" | tr -d ' ')" "supervision runs on every tick while a refresh is in flight"
-  assert_contains "$(cat "$home/state/.keeper.log")" "open-loops: skipped" "the second tick declined the held refresh lock"
-  assert_equals 1 "$(wc -l < "$dir/refresh.log" | tr -d ' ')" "an in-flight refresh is not overlapped"
-  fake_launchctl "$dir"
-  out=$(installer "$dir" "$home" uninstall --backend launchd 2>&1)
-  expect_code 0 "$?" "uninstall asks the in-flight refresh to finish and waits for it: $out"
-  python3 "$ROOT/bin/fm-keeper-lock.py" wait "$home/state/.keeper-refresh.flock" 5 \
-    || fail "the refresh still holds its lock after uninstall"
-  : > "$dir/release"
-  pass "a scheduled tick leaves the refresh running, and the next tick supervises without overlapping it"
+  local dir home code job out backend
+  for backend in launchd systemd; do
+    dir="$TMP_ROOT/detached-$backend"
+    home="$dir/home"
+    mkdir -p "$home/state"
+    make_code "$dir"
+    code="$dir/code"
+    recorder "$code/bin/fm-open-loops.sh" "$dir/refresh.log"
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$dir/watchdog.log" > "$code/bin/fm-watchdog-check.sh"
+    chmod +x "$code/bin/fm-watchdog-check.sh"
+    FM_HOME="$home" "$code/bin/fm-keeper-install.sh" install --print --backend "$backend" > "$dir/job" \
+      || fail "could not render the $backend job"
+    job="run_${backend}_job"
+    export FM_TEST_KEEP_RENDERED_DETACH=1
+    "$job" "$dir/job" FM_KEEPER_TEST_HOLD="$dir/release" > "$dir/first.out" 2>&1
+    expect_code 0 "$?" "a scheduled $backend tick exits while its refresh runs"
+    fm_test_wait_until --progress-file "$home/state/.keeper.log" -- test -e "$dir/release.started" \
+      || fail "the detached $backend refresh never started: $(cat "$dir/first.out" "$home/state/.keeper.log" 2>&1)"
+    "$job" "$dir/job" > "$dir/second.out" 2>&1
+    expect_code 0 "$?" "the next $backend tick runs while the refresh is in flight"
+    unset FM_TEST_KEEP_RENDERED_DETACH
+    assert_equals 2 "$(wc -l < "$dir/watchdog.log" | tr -d ' ')" "$backend supervision runs on every tick while a refresh is in flight"
+    assert_contains "$(cat "$home/state/.keeper.log")" "open-loops: skipped" "the second $backend tick declined the held refresh lock"
+    assert_equals 1 "$(wc -l < "$dir/refresh.log" | tr -d ' ')" "an in-flight $backend refresh is not overlapped"
+    fake_launchctl "$dir"
+    fake_systemctl "$dir"
+    out=$(installer "$dir" "$home" uninstall --backend "$backend" 2>&1)
+    expect_code 0 "$?" "uninstall asks the in-flight $backend refresh to finish and waits for it: $out"
+    python3 "$ROOT/bin/fm-keeper-lock.py" wait "$home/state/.keeper-refresh.flock" 5 \
+      || fail "the $backend refresh still holds its lock after uninstall"
+    : > "$dir/release"
+  done
+  pass "a scheduled tick leaves the refresh running, and the next tick supervises without overlapping it, on launchd and on systemd"
 }
 
 test_missing_home_is_idle() {

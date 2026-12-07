@@ -6741,8 +6741,9 @@ remove_firstmate_home() {
   local rc=0
   KEEPER_SNAPSHOT=
   KEEPER_RETIRED_FOR=
+  KEEPER_RESTORE=
   remove_firstmate_home_retiring_keeper "$@" || rc=$?
-  if [ "$rc" -ne 0 ] && [ -n "$KEEPER_SNAPSHOT" ] && [ -e "$KEEPER_RETIRED_FOR" ]; then
+  if [ "$rc" -ne 0 ] && [ -n "$KEEPER_RESTORE" ] && [ -e "$KEEPER_RETIRED_FOR" ]; then
     if ! keeper_installer "$KEEPER_RETIRED_FOR" restore "$KEEPER_SNAPSHOT" >/dev/null 2>&1; then
       echo "warning: could not restore the keeper job of $KEEPER_RETIRED_FOR; its saved files are kept in $KEEPER_SNAPSHOT" >&2
       return "$rc"
@@ -6763,6 +6764,7 @@ remove_firstmate_home_retiring_keeper() {
     KEEPER_RETIRED_FOR=$abs_home_path
     keeper_installer "$abs_home_path" snapshot "$KEEPER_SNAPSHOT" >/dev/null \
       || { echo "error: could not snapshot the keeper job of $label $abs_home_path" >&2; return 1; }
+    KEEPER_RESTORE=1
     keeper_installer "$abs_home_path" uninstall >/dev/null \
       || { echo "error: could not retire the keeper job of $label $abs_home_path" >&2; return 1; }
   fi
