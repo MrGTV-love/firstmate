@@ -602,10 +602,11 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
   for task in ${FM_SCAN_ROTATED[@]+"${FM_SCAN_ROTATED[@]}"}; do
     # A silent backlog read would hold each task for the 900s no-progress limit while the return lock is held; a read takes about 2s, so 10s bounds it, per task, so one stuck task never hides another.
     # measured: value=10 date=2026-12-06 host=Mac-Studio margin=5x (fm-crew-state.sh <id> --phase on a lab home took 1.7-2.0 s)
+    phase_limit=10
     if [ "$SECONDS" -ge "$phase_deadline" ]; then
       phase='phase: unknown · reason: phase-read-timeout · the return brief phase-read budget is spent'
     elif ! phase=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-      fm_run_timed 10 "$SCRIPT_DIR/fm-crew-state.sh" "$task" --phase 2>/dev/null); then
+      fm_run_timed "$phase_limit" "$SCRIPT_DIR/fm-crew-state.sh" "$task" --phase 2>/dev/null); then
       phase='phase: unknown · reason: phase-read-timeout · the phase read did not finish'
     fi
     if [ "$phase_front" = 1 ] || [ "$SECONDS" -lt "$phase_deadline" ]; then
@@ -620,6 +621,7 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
   count=0
   HELD_READ_FAILED=0
   HELD_READ_PATH=$(fm_backlog_file "$DATA" 2>/dev/null || printf '%s/backlog.md' "$DATA")
+  # measured: value=30 date=2026-12-06 host=Mac-Studio margin=3x (tasks-axi list reads on a lab home took under 10 s)
   if held=$(FM_TASKS_AXI_TIMEOUT=${FM_TASKS_AXI_TIMEOUT:-30} fm_backlog_row_list "$DATA" --state held --fields hold_kind,hold_reason,hold_until 2>&1); then
     rows=$(printf '%s\n' "$held" | strip_axi_help | grep -v '^count: ' | grep -v '^tasks\[0\]' || true)
     if printf '%s\n' "$held" | grep -q '^count: 0'; then
@@ -654,6 +656,7 @@ $open
 EOF
   done
   for state_name in in_flight queued; do
+    # measured: value=30 date=2026-12-06 host=Mac-Studio margin=3x (tasks-axi list reads on a lab home took under 10 s)
     if expired=$(FM_TASKS_AXI_TIMEOUT=${FM_TASKS_AXI_TIMEOUT:-30} fm_backlog_row_list "$DATA" --state "$state_name" --fields held,hold_kind,hold_until 2>&1); then
       expired=$(printf '%s\n' "$expired" | awk -F, '/^  [A-Za-z0-9"]/ { id = $1; sub(/^ +/, "", id); gsub(/"/, "", id); if ($(NF-2) == "no" && $(NF-1) == "captain") print id "\t" $NF }')
       while IFS="$(printf '\t')" read -r task hold_end; do

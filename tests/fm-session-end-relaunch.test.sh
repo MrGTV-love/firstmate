@@ -100,6 +100,7 @@ scan_lane() {  # <dir> [<watcher-grace-secs>]
   local dir=$1 fakebin recorder
   local -a scan_runner=(fm_session_end_relaunch_scan)
   if [ "${FM_TEST_FRESH_SHELL:-0}" = 1 ]; then
+    # shellcheck disable=SC2016 # expands in the child shell
     scan_runner=(bash -c '. "$FM_ROOT_FOR_SCAN/bin/fm-session-end-relaunch-lib.sh"; fm_session_end_relaunch_scan "$@"' scan)
   fi
   fakebin=$(make_tmux "$dir")

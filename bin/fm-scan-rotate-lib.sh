@@ -32,7 +32,8 @@ fm_scan_rotate() {  # <cursor-file> <id...>
   done <<EOF
 $(printf '%s\n' "$@" ${last:+"$last"} | LC_ALL=C sort -u)
 EOF
-  FM_SCAN_ROTATED=(${tail[@]+"${tail[@]}"} ${head[@]+"${head[@]}"})
+  # shellcheck disable=SC2034 # read by sourcing callers
+FM_SCAN_ROTATED=(${tail[@]+"${tail[@]}"} ${head[@]+"${head[@]}"})
 }
 
 fm_scan_cursor_write() {  # <cursor-file> <id>

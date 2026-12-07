@@ -180,10 +180,11 @@ fm_idle_reap_classify() {
   # read probes no endpoint: every declaration it parks is parked alive or gone.
   # A silent backlog read would hold each task for the 900s no-progress limit; a read takes about 2s, so 10s bounds it, per task, so one stuck task never hides another.
   # measured: value=10 date=2026-12-06 host=Mac-Studio margin=5x (fm-crew-state.sh <id> --phase on a lab home took 1.7-2.0 s)
+  phase_limit=10
   if [ -n "${FM_IDLE_REAP_PHASE_DEADLINE:-}" ] && [ "$SECONDS" -ge "$FM_IDLE_REAP_PHASE_DEADLINE" ]; then
     phase="phase: unknown · reason: phase-read-timeout · the scan phase-read budget is spent"
   elif phase=$(FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown \
-    fm_run_timed 10 "$FM_IDLE_REAP_LIB_DIR/fm-crew-state.sh" "$id" --phase 2>/dev/null); then
+    fm_run_timed "$phase_limit" "$FM_IDLE_REAP_LIB_DIR/fm-crew-state.sh" "$id" --phase 2>/dev/null); then
     :
   else
     phase="phase: unknown · reason: phase-read-timeout · the phase read did not finish"
