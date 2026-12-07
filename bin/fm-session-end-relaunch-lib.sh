@@ -413,6 +413,9 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
     marker_gen=$(sed -n 's/^gen=//p' "$marker" | head -1)
     [ "$marker_gen" != "$gen" ] || return 0
   fi
+  last=$(last_status_line "$state/$id.status" 2>/dev/null || true)
+  [ "$(status_line_verb "$last" 2>/dev/null || true)" != "done" ] || return 0
+  [ -z "$(status_declared_wait_line "$state/$id.status" 2>/dev/null || true)" ] || return 0
   backend=$(fm_meta_get "$meta" backend 2>/dev/null || true)
   [ -n "$backend" ] || backend=tmux
   window=$(fm_meta_get "$meta" window 2>/dev/null || true)
@@ -423,9 +426,6 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
   else
     [ "$agent" = dead ] || return 0
   fi
-  last=$(last_status_line "$state/$id.status" 2>/dev/null || true)
-  [ "$(status_line_verb "$last" 2>/dev/null || true)" != "done" ] || return 0
-  [ -z "$(status_declared_wait_line "$state/$id.status" 2>/dev/null || true)" ] || return 0
   # The task's phase (bin/fm-crew-state.sh owns the table) decides whether a
   # worker is still owed its session: one whose endpoint is gone mid-work or
   # after asking firstmate, or (the quota lane) one still at work, including

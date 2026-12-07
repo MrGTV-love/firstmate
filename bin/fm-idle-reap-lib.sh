@@ -172,9 +172,9 @@ fm_idle_reap_classify() {
   # A silent backlog read would hold each task for the 900s no-progress limit; a read takes about 2s, so 10s bounds it and one timeout stands for every task read within the next 60s.
   if [ -n "${FM_IDLE_REAP_PHASE_WEDGED_AT:-}" ] && [ $((SECONDS - FM_IDLE_REAP_PHASE_WEDGED_AT)) -lt 60 ]; then
     phase="phase: unknown · reason: phase-read-timeout · an earlier phase read timed out"
+  # measured: value=10 date=2026-12-06 host=Mac-Studio margin=5x (fm-crew-state.sh <id> --phase on a lab home took 1.7-2.0 s)
   elif phase=$(FM_HOME="$home" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CREW_STATE_ENDPOINT_OVERRIDE=unknown \
-    # measured: value=10 date=2026-12-06 host=Mac-Studio margin=5x (fm-crew-state.sh <id> --phase on a lab home took 1.7-2.0 s)
-    fm_run_timed 10 "$FM_IDLE_REAP_LIB_DIR/fm-crew-state.sh" "$id" --phase 2>&1); then
+    fm_run_timed 10 "$FM_IDLE_REAP_LIB_DIR/fm-crew-state.sh" "$id" --phase 2>/dev/null); then
     :
   else
     FM_IDLE_REAP_PHASE_WEDGED_AT=$SECONDS

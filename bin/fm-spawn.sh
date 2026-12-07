@@ -2644,7 +2644,7 @@ spawn_refuse_if_away_spend_cap
 spawn_stop_undispatchable() {  # <row-state>
   if [ -e "$STATE/$ID.meta" ] || [ -L "$STATE/$ID.meta" ]; then
     if [ "$KIND" != secondmate ] && case "$1" in 'in_flight no no'|'queued no no'|-) true ;; *) false ;; esac \
-      && fm_backend_herdr_presentation_enabled "$CONFIG" "$STATE"; then
+      && fm_backend_source herdr && fm_backend_herdr_presentation_enabled "$CONFIG" "$STATE"; then
       local journal
       journal=$(fm_backend_herdr_projection_journal_path "$STATE" "$ID")
       if [ -e "$journal" ] || [ -L "$journal" ]; then
