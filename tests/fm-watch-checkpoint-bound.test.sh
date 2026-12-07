@@ -187,15 +187,17 @@ await_bound_fixture() {  # <home> <ready-file>
     || fail_bound "$1" "the fixture under the bound did not start: $(cat "$1/run/out" "$1/run/err")"
 }
 
-# A fixture watcher whose INT trap was lost: it records the INT and keeps
+# A fixture watcher whose INT trap was lost: INT does nothing to it, and it keeps
 # going, counting its polls in <home>/watcher-polls. A TERM starts its cleanup,
 # which says so and ignores every later stop, so only KILL ends it before the
-# case creates <home>/release.
+# case creates <home>/release. It ignores INT rather than trapping it: bash 5.2,
+# waiting for a command, drops a TERM trap that arrives together with an INT
+# whose trap runs, which would hide a TERM the bound forwarded with its INT.
 lost_interrupt_cleanup_fixture() {  # <home>
   make_fixture_root "$1"
   cat > "$1/root/bin/fm-watch.sh" <<'SH'
 #!/usr/bin/env bash
-trap ': > "$FM_HOME/int-seen"' INT
+trap '' INT
 trap 'trap "" INT TERM
   : > "$FM_HOME/cleanup-started"
   while [ ! -e "$FM_HOME/release" ]; do sleep 0.1; done
@@ -235,7 +237,6 @@ test_checkpoint_kill_comes_kill_after_seconds_after_the_stop() {
     || fail_bound "$home" "KILL did not come ${kill_after}s after the stop: the late follow-up TERM moved it later"
   await_test_checkpoint "$home" || fail "the checkpoint did not exit after KILL: $(cat "$home/run/err")"
   expect_code 124 "$TEST_CHECKPOINT_STATUS" "checkpoint exit after KILL: $(cat "$home/run/err")"
-  [ -e "$home/int-seen" ] || fail "the stop INT never reached the fixture watcher"
   pass "a checkpoint's KILL comes kill-after seconds after its stop, however late its follow-up TERM"
 }
 
