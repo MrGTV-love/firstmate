@@ -94,6 +94,7 @@ fm_custody_direct() {  # <checkout> <prefix>...
   common=$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
   for prefix in "$@"; do
     [ ! -L "$common/$prefix" ] || return 1
+    case "$prefix" in "$FM_CUSTODY_NS"/*) ! git -C "$checkout" show-ref --verify --quiet "$prefix" || return 1 ;; esac
     [ -e "$common/$prefix" ] || continue
     if [ ! -d "$common/$prefix" ]; then
       grep -q '^ref:' "$common/$prefix" 2>/dev/null && return 1

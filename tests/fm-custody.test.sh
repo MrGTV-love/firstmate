@@ -256,6 +256,10 @@ test_release() {
   [ "$rc" != 0 ] || fail 'hold accepted a custody ref that is a filesystem link'
   rm "$common/refs/fm/custody/release/$TIP"
   git -C "$PROJ" branch -D tipbranch >/dev/null
+  git -C "$PROJ" update-ref refs/fm/custody/release "$TIP"
+  prove "$PROJ" release "$TIP"
+  [ "$PROVE_RC" = 2 ] || fail "prove with a direct ref at the task prefix itself: rc=$PROVE_RC '$PROVE_OUT'"
+  git -C "$PROJ" update-ref -d refs/fm/custody/release
   pass 'release deletes only landed custody refs, and every ref after a retained captain drop'
 }
 
