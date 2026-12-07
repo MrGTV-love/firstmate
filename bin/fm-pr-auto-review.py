@@ -137,6 +137,7 @@ PRIOR_REPORT_MAX_BYTES = 65536
 
 
 _RECORD_MODULE = []
+_REDESIGN_MODULE = []
 
 
 def load_record_module():
@@ -146,6 +147,15 @@ def load_record_module():
         spec.loader.exec_module(module)
         _RECORD_MODULE.append(module)
     return _RECORD_MODULE[0]
+
+
+def load_redesign_module():
+    if not _REDESIGN_MODULE:
+        spec = importlib.util.spec_from_file_location("fm_premise_redesign", BIN / "fm-premise-redesign-check.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _REDESIGN_MODULE.append(module)
+    return _REDESIGN_MODULE[0]
 
 
 def family(model_id):
@@ -907,38 +917,21 @@ def ci_text(sha, view):
     return "\n".join(rows) + "\n"
 
 
-def prior_fail_streak(home, url, sha):
+def prior_fail_streak(home, url, sha, side=None):
     """(failed_heads, latest_fail) for consecutive distinct prior heads that ended in FAIL before sha.
 
-    Walks recorded review rows for this PR newest-first, skipping rows for sha itself.
-    Stops at the first captain-word or PASS row on another head, so any cleared round
-    resets the streak. Returns ([], None) when no prior FAIL streak exists or history
-    cannot be read.
+    Merges recorded review rows in state/review-records.jsonl with sidecar FAIL outcomes so
+    unrecorded FAILs (for example reports whose fact lines failed to parse) cannot hide a streak.
+    Stops at the first captain-word or PASS row on another head, so any cleared round resets
+    the streak.
     """
-    record = load_record_module()
-    try:
-        with record.ledger(False, home.home) as fd:
-            _, rows = record.newest(fd, record.canonical_pr(url))
-    except (record.RecordError, OSError, ValueError):
-        return [], None
-    failed_heads, seen, latest_fail = [], set(), None
-    for row in reversed(rows):
-        if row.get("head") == sha:
-            continue
-        if row.get("kind") == "captain-word":
-            break
-        if row.get("kind") != "review":
-            continue
-        if row.get("verdict") == "PASS":
-            break
-        if row.get("verdict") == "FAIL":
-            prev_head = row["head"]
-            if latest_fail is None:
-                latest_fail = row
-            if prev_head not in seen:
-                seen.add(prev_head)
-                failed_heads.append(prev_head)
-    return failed_heads, latest_fail
+    redesign = load_redesign_module()
+    return redesign.unified_fail_streak(
+        url, sha,
+        home_path=home.home,
+        state_dir=home.state,
+        sidecar_data=side.data if side is not None else None,
+    )
 
 
 def read_prior_report(row):
@@ -1255,13 +1248,30 @@ def advance(home, task, url, meta, side):
         emit(home, task, side, sha, "nothing-to-read", f"held: {reason} at {sha[:12]}",
              f"{reason} at {sha[:12]}, yet verify does not accept it: {str(error.get('message', ''))[:160]}")
         return
-    failed_heads, prior_fail = prior_fail_streak(home, url, sha)
+    failed_heads, prior_fail = prior_fail_streak(home, url, sha, side=side)
     if MAX_FAIL_ROUNDS > 0 and len(failed_heads) >= MAX_FAIL_ROUNDS:
         short_heads = ",".join(h[:12] for h in failed_heads)
         reason = f"review loop cap reached ({len(failed_heads)} consecutive failed heads: {short_heads})"
         phase(side, sha, "held", reason)
         emit(home, task, side, sha, "review-loop-cap", f"held: {reason} at {sha[:12]}; Main decides next step",
              f"{url} hit the review loop cap at {sha[:12]} ({len(failed_heads)} consecutive failed heads: {short_heads}); no further automatic review requested, Main decides next step")
+        return
+    redesign_check = load_redesign_module().check_redesign(
+        url=url,
+        sha=sha,
+        home_path=home.home,
+        state_dir=home.state,
+        task=task,
+        sidecar_data=side.data,
+        worktree=meta.get("worktree") or None,
+    )
+    if not redesign_check["ok"]:
+        short_heads = ",".join(h[:12] for h in redesign_check["failed_heads"])
+        reason = f"premise redesign required ({len(redesign_check['failed_heads'])} consecutive failed heads: {short_heads}): {redesign_check['reason']}"
+        phase(side, sha, "held", reason)
+        emit(home, task, side, sha, "premise-redesign-required",
+             f"held: {reason} at {sha[:12]}",
+             f"{url} refused automatic re-review at {sha[:12]}: {reason}; write {redesign_check['redesign_path']} (schema fm-premise-redesign.v1) or record an owner convergence ruling")
         return
     runner, why = runner_path(home)
     if not runner:

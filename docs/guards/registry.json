@@ -189,7 +189,8 @@
     "captain-hold-release-attended-only",
     "relaunch-refuses-primary-checkout",
     "stow-guard-compaction-ask",
-    "test-run-no-local-sweep"
+    "test-run-no-local-sweep",
+    "review-no-same-premise-patch-loop"
   ],
   "guards": [
     {
@@ -9006,6 +9007,40 @@
         {
           "file": "bin/fm-test-run.sh",
           "match": "refuse_local_sweep"
+        }
+      ]
+    },
+    {
+      "id": "review-no-same-premise-patch-loop",
+      "version": "1",
+      "owner": "bin/fm-premise-redesign-check.py",
+      "invariant": "A PR with two consecutive review FAILs never enters another review round without a head-bound premise-redesign record.",
+      "layer": "runtime-block",
+      "source": "state/review-records.jsonl, state/.pr-auto-review/<task>.json, data/<task>/redesign.json, and git diff numstat in the task worktree",
+      "trigger": "dispatching a review round after 2 or more consecutive distinct failed heads without a valid fm-premise-redesign.v1 record bound to the live head or an owner convergence ruling",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Stop patching the same premise; write data/<task>/redesign.json (schema fm-premise-redesign.v1) with abandoned_premise, new_premise, deleted_or_replaced, and eliminated_failure_classes, then verify with python3 bin/fm-premise-redesign-check.py --pr <url> --head <sha> --task <task>.",
+      "budget": 1,
+      "budget_reason": "Holds the head once per live head SHA until a valid premise-redesign record or owner convergence ruling is recorded.",
+      "telemetry": "Not instrumented under this family id; auto-review sidecar events and stderr carry the refusal diagnostic.",
+      "test": "tests/fm-premise-redesign.test.sh, tests/fm-pr-merge.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-premise-redesign-check.py",
+          "match": "fm-premise-redesign-check: refused:"
+        },
+        {
+          "file": "bin/fm-pr-auto-review.py",
+          "match": "refused automatic re-review at {sha[:12]}:"
         }
       ]
     }
