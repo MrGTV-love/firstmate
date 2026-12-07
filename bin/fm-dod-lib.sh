@@ -956,10 +956,9 @@ EOF
 # against a freshly fetched base, the contract passed as --intent-file, and the
 # memory-guarded admission.
 fm_nm_preflight_block() {  # <brief> [base-branch] [contract]
-  local root brief_q memory_q home_q prepush_q base_q contract_q contract_where
+  local root memory_q home_q prepush_q base_q contract_q contract_where
   root=$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}/.." && pwd)
   printf -v prepush_q '%q' "$root/bin/fm-prepush-check.sh"
-  printf -v brief_q '%q' "$1"
   printf -v memory_q '%q' "$root/bin/fm-mem-guard.sh"
   printf -v home_q '%q' "${FM_HOME:-$root}"
   # The base is fetched fresh into FETCH_HEAD, never into a shared tracking ref,
