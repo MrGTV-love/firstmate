@@ -802,9 +802,9 @@ fm_mp_pane_pid() {  # <meta-file>
 
 # Whether <pid> is the task's own pane shell: an idle shell that the pane keeps
 # in the copy after its agent exits. Only a recognized shell whose working
-# directory is inside <real-copy>, with no child process, that is the pane's
-# shell (<pane-pid>) or a strict descendant of it qualifies. A build, an editor,
-# a test, or a shell running one is not it.
+# directory is inside <real-copy>, with no child process, that is a strict
+# descendant of <pane-pid> qualifies. A build, an editor, a test, or a shell
+# running one is not it.
 fm_mp_pane_shell() {  # <pid> <pane-pid> <real-copy>
   local pid=$1 pane=${2:-} copy=$3 comm cwd table
   [ -n "$pane" ] || return 1
@@ -819,7 +819,6 @@ fm_mp_pane_shell() {  # <pid> <pane-pid> <real-copy>
     { parent[$1] = $2; if ($2 == p) child = 1 }
     END {
       if (child) exit 1
-      if (p == pane) exit 0
       p = parent[p]
       for (n = 0; p > 1 && n < 64; n++) {
         if (p == pane) exit 0
