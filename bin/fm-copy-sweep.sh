@@ -59,8 +59,11 @@
 #                      a plain `git worktree remove` of the outer copy would
 #                      delete that inner copy and whatever it holds, and git
 #                      status cannot see it when `.claude/worktrees/` is ignored.
-#   HELD-UNPUSHED      its HEAD holds a commit that is on no remote and whose
-#                      content is not already in the default branch.
+#   HELD-UNPUSHED      its HEAD's content is not proved in the default branch.
+#                      A commit that a remote branch holds is not proved: a
+#                      branch can also be deleted on the forge after its pull
+#                      request was closed unmerged, and the next fetch --prune
+#                      drops its ref.
 #   WAITING            it passes every REAPABLE-DRIVER proof, but its waiting
 #                      record (see below) holds a different fingerprint of its
 #                      preservable ignored content and regenerable directories:
@@ -70,13 +73,12 @@
 #                      until a run sees the same fingerprint as the run before.
 #   DEFERRED           --apply's otherwise qualifying locked copy after the
 #                      per-run locked release cap is reached, eligible next run.
-#   REAPABLE-PROVEN    clean, HEAD contained in a remote branch (the whole-slot
-#                      reaper's rule) or its content already in the default
-#                      branch (bin/fm-task-copy-lib.sh's landed rule, the one
+#   REAPABLE-PROVEN    clean, its content already in the default branch
+#                      (bin/fm-task-copy-lib.sh's landed rule, the one
 #                      bin/fm-teardown.sh uses), no process inside, no record.
 #   REAPABLE-DRIVER    a clean worktree root, no active record, no process
-#                      inside, HEAD contained in a remote branch or its tree
-#                      content proved in the default branch, plus Vernant's exact
+#                      inside, its tree content proved in the default branch,
+#                      plus Vernant's exact
 #                      creation lock whose launcher pid is not running. A live
 #                      pid always holds the copy, including a recycled pid;
 #                      its start age and lock mtime are diagnostic only.
@@ -133,7 +135,7 @@
 # proofs; a squash-content proof never bypasses the driver's release verdict.
 # A process appearing between the last process scan and execute is covered only
 # by the closeout script's own liveness check; the sweep cannot close that race.
-# Every ownership, process, cleanliness and remote-content proof is re-read
+# Every ownership, process, cleanliness and landed-content proof is re-read
 # after the driver plan and after preservation, immediately before execution;
 # HEAD and the complete lock's SHA-256 must still match what the plan saw,
 # the copy's preservable ignored content must still match this run's preserve,
@@ -249,12 +251,12 @@
 # no file of its own;
 # `check` writes only the size cache and the record (budgets and live copies).
 # Report, check and --apply prove content by the same merge-tree rule
-# (fm_task_copy_content_in_default), so on the same refs a report line predicts
+# (fm_task_copy_content_in_resolved), so on the same refs a report line predicts
 # what --apply decides. That rule can add Git objects to the object store; it moves
 # no ref and touches no worktree.
 # Only the landed proof in --apply mode fetches the default branch (as the
-# teardown rule does); report and check use the refs already present, which can
-# only hold a copy back, never release one.
+# teardown rule does), once per clone per run; report and check use the refs
+# already present, which can only hold a copy back, never release one.
 #
 # Sizes. One `nice -n 20 du -sk` runs at a time, never in parallel. Each size is
 # cached in state/copy-sweep.sizes by copy path and the copy's mtime and reused
@@ -704,16 +706,84 @@ process_inside() {  # <copy>
 CLASS=
 REASON=
 APPLY=0
+REMOVING=0
+
+CLONE_KEYS=()
+CLONE_COMMON=()
+CLONE_DEFAULT_READ=()
+CLONE_DEFAULT_REF=()
+CLONE_DEFAULT_COMMIT=()
+CLONE_DEFAULT_TREE=()
+CLONE_MERGE_DRIVERS=()
+CLONE_DEFAULT_UNASKED=()
+CLONE_I=0
+
+# Every copy is a registered worktree of its clone and shares the clone's Git
+# directory and refs, so what is the clone's is read once per clone per run.
+# Sets CLONE_I to <clone>'s row of the CLONE_* arrays, adding an empty row.
+clone_row() {  # <clone>
+  CLONE_I=0
+  while [ "$CLONE_I" -lt "${#CLONE_KEYS[@]}" ] && [ "${CLONE_KEYS[CLONE_I]}" != "$1" ]; do
+    CLONE_I=$((CLONE_I + 1))
+  done
+  [ "$CLONE_I" -lt "${#CLONE_KEYS[@]}" ] && return 0
+  CLONE_KEYS[CLONE_I]=$1
+  CLONE_COMMON[CLONE_I]=
+  CLONE_DEFAULT_READ[CLONE_I]=0
+  CLONE_DEFAULT_REF[CLONE_I]=
+  CLONE_DEFAULT_COMMIT[CLONE_I]=
+  CLONE_DEFAULT_TREE[CLONE_I]=
+  CLONE_MERGE_DRIVERS[CLONE_I]=
+  CLONE_DEFAULT_UNASKED[CLONE_I]=
+}
+
+# True when <copy> shares <clone>'s Git common directory, the clone's read once.
+same_repository() {  # <copy> <clone>
+  clone_row "$2"
+  if [ -z "${CLONE_COMMON[CLONE_I]}" ]; then
+    CLONE_COMMON[CLONE_I]=$(fm_task_copy_common_dir "$2") || {
+      CLONE_COMMON[CLONE_I]=
+      return 1
+    }
+  fi
+  fm_task_copy_same_repository "$1" "$2" "${CLONE_COMMON[CLONE_I]}"
+}
 
 # True when the copy's content is already in the default branch, by the one
-# merge-tree rule of bin/fm-task-copy-lib.sh. Only --apply fetches; the others
-# read the refs that are already here.
+# merge-tree rule of bin/fm-task-copy-lib.sh. The default branch, its commit and
+# tree and the merge driver keys are resolved, and with --apply fetched, once per
+# clone per run; the others read the refs that are already here. While removals
+# run (REMOVING), every proof reads the commit that branch names now, so a ref
+# moved during the run never releases a copy by its old commit.
 content_in_default() {  # <copy> <clone>
-  if [ "$APPLY" = 1 ]; then
-    fm_task_copy_content_in_default "$1" "$2"
-  else
-    fm_task_copy_content_in_default "$1" "$2" "" HEAD no-fetch
+  local fetch=no-fetch resolved
+  clone_row "$2"
+  if [ "${CLONE_DEFAULT_READ[CLONE_I]}" != 1 ]; then
+    [ "$APPLY" != 1 ] || fetch=
+    fm_task_copy_resolve_default "$2" "$2" "" "$fetch" || true
+    CLONE_DEFAULT_READ[CLONE_I]=1
+    CLONE_DEFAULT_REF[CLONE_I]=$FM_TASK_COPY_DEFAULT_REF
+    CLONE_DEFAULT_COMMIT[CLONE_I]=$FM_TASK_COPY_DEFAULT_COMMIT
+    CLONE_DEFAULT_TREE[CLONE_I]=$FM_TASK_COPY_DEFAULT_TREE
+    CLONE_MERGE_DRIVERS[CLONE_I]=$FM_TASK_COPY_MERGE_DRIVERS
+    CLONE_DEFAULT_UNASKED[CLONE_I]=$FM_TASK_COPY_UNASKED
   fi
+  if [ -z "${CLONE_DEFAULT_REF[CLONE_I]}" ]; then
+    FM_TASK_COPY_UNASKED=${CLONE_DEFAULT_UNASKED[CLONE_I]}
+    return 1
+  fi
+  FM_TASK_COPY_DEFAULT_COMMIT=${CLONE_DEFAULT_COMMIT[CLONE_I]}
+  FM_TASK_COPY_DEFAULT_TREE=${CLONE_DEFAULT_TREE[CLONE_I]}
+  FM_TASK_COPY_MERGE_DRIVERS=${CLONE_MERGE_DRIVERS[CLONE_I]}
+  if [ "$REMOVING" = 1 ]; then
+    if ! resolved=$(git -C "$2" rev-parse "${CLONE_DEFAULT_REF[CLONE_I]}^{commit}" "${CLONE_DEFAULT_REF[CLONE_I]}^{tree}" 2>/dev/null); then
+      FM_TASK_COPY_UNASKED='the content check could not compare with the default branch'
+      return 1
+    fi
+    FM_TASK_COPY_DEFAULT_COMMIT=${resolved%%$'\n'*}
+    FM_TASK_COPY_DEFAULT_TREE=${resolved#*$'\n'}
+  fi
+  fm_task_copy_content_in_resolved "$1" HEAD
 }
 
 # Read the whole lock, not just its first line. The launcher pid is what counts;
@@ -1021,7 +1091,7 @@ classify() {  # <copy> <clone> <pool> <container>
     REASON="it is not a readable git worktree root"
     return 0
   fi
-  if ! fm_task_copy_same_repository "$copy" "$clone"; then
+  if ! same_repository "$copy" "$clone"; then
     CLASS=ORPHAN-NO-RECORD
     REASON="it does not belong to the repository that registered it"
     return 0
@@ -1171,45 +1241,35 @@ classify() {  # <copy> <clone> <pool> <container>
     REASON="another registered copy is inside it: $inner"
     return 0
   done <<< "$nested"
-  if ! count=$(git -C "$copy" rev-list --count HEAD --not --remotes 2>/dev/null); then
+  if ! content_in_default "$copy" "$clone"; then
     CLASS=HELD-UNPUSHED
-    REASON="its HEAD cannot be compared with the remotes"
+    REASON="its content is not proved in the default branch${FM_TASK_COPY_UNASKED:+: $FM_TASK_COPY_UNASKED}"
     return 0
   fi
-  if [ "$count" = 0 ] || content_in_default "$copy" "$clone"; then
-    local proof="HEAD contained in a remote branch"
-    [ "$count" = 0 ] || proof="content already in the default branch"
-    if [ "$locked" = 1 ]; then
-      rc=0
-      content_quiet "$copy" || rc=$?
-      case "$rc" in
-        1)
-          CLASS=WAITING
-          REASON=$WAIT_WHY
-          return 0
-          ;;
-        2)
-          CLASS=ORPHAN-NO-RECORD
-          REASON="its preservable ignored content cannot be read"
-          return 0
-          ;;
-      esac
-      CLASS=REAPABLE-DRIVER
-      REASON="clean, no process, no record, $proof, Vernant launcher $launcher is gone"
-      if [ "$APPLY" != 1 ]; then
-        CLASS=PENDING-DRIVER
-        REASON="$REASON; driver verdict not checked in report mode, not yet proven removable"
-      fi
-    else
-      CLASS=REAPABLE-PROVEN
-      REASON="clean, no process, no record, $proof"
-    fi
-  elif [ "$locked" = 1 ]; then
-    CLASS=HELD-UNPUSHED
-    REASON="$count commit(s) are on no remote and their content is not proved in the default branch; without that proof a locked copy is released only when every local commit is on a remote"
-  else
-    CLASS=HELD-UNPUSHED
-    REASON="$count commit(s) are on no remote and not in the default branch"
+  if [ "$locked" != 1 ]; then
+    CLASS=REAPABLE-PROVEN
+    REASON="clean, no process, no record, content already in the default branch"
+    return 0
+  fi
+  rc=0
+  content_quiet "$copy" || rc=$?
+  case "$rc" in
+    1)
+      CLASS=WAITING
+      REASON=$WAIT_WHY
+      return 0
+      ;;
+    2)
+      CLASS=ORPHAN-NO-RECORD
+      REASON="its preservable ignored content cannot be read"
+      return 0
+      ;;
+  esac
+  CLASS=REAPABLE-DRIVER
+  REASON="clean, no process, no record, content already in the default branch, Vernant launcher $launcher is gone"
+  if [ "$APPLY" != 1 ]; then
+    CLASS=PENDING-DRIVER
+    REASON="$REASON; driver verdict not checked in report mode, not yet proven removable"
   fi
 }
 
@@ -1784,6 +1844,7 @@ apply_removals() {
   FAILED_COUNT=0
   FREED_KIB=0
   FREED_UNMEASURED=0
+  REMOVING=1
   clear_stale_receipts
   while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -2032,7 +2093,7 @@ evaluate_budgets() {
       case "$status" in
         over)
           OVER_NOW="$OVER_NOW$kind:$key"$'\n'
-          if ! printf '%s' "$REC_OVER" | grep -qxF "$kind:$key"; then
+          if ! grep -qxF "$kind:$key" < <(printf '%s' "$REC_OVER"); then
             text="$kind $key is over its budget: $(kib_to_gib "$total") GiB against $gib GiB; largest copies: $(largest_five "$field" "$key")"
             [ "$unknown" -eq 0 ] || text="$text; $unknown copies unmeasured"
             WAKE_PARTS="${WAKE_PARTS:+$WAKE_PARTS; }$text"
@@ -2073,7 +2134,7 @@ evaluate_skip() {  # <now>
   fi
   [ "$SKIP_RUNS_NOW" -ge "$SKIP_WAKE_RUNS" ] || return 0
   OVER_NOW="${OVER_NOW}skip:load"$'\n'
-  ! printf '%s' "$REC_OVER" | grep -qxF skip:load || return 0
+  ! grep -qxF skip:load <<<"$REC_OVER" || return 0
   WAKE_PARTS="${WAKE_PARTS:+$WAKE_PARTS; }$SKIP_LINE on $SKIP_RUNS_NOW runs in a row"
 }
 
@@ -2089,7 +2150,7 @@ evaluate_live_fact() {
   fi
   while IFS= read -r path; do
     [ -n "$path" ] || continue
-    printf '%s' "$REC_LIVE" | grep -qxF "$path" && continue
+    grep -qxF "$path" < <(printf '%s' "$REC_LIVE") && continue
     LIVE_NESTED_FACT_NEW=1
     return 0
   done <<< "$LIVE_RECORD_NEW"
@@ -2154,8 +2215,8 @@ write_record() {  # <last-scan> <error>
   done <<< "$OVER_NOW"
   while IFS= read -r key; do
     case "$key" in pool:*|container:*) ;; *) continue ;; esac
-    printf '%s' "$OVER_NOW" | grep -qxF "$key" && continue
-    if [ "$SCAN_CUT" = 1 ] || printf '%s' "$UNKNOWN_NOW" | grep -qxF "$key"; then
+    grep -qxF "$key" < <(printf '%s' "$OVER_NOW") && continue
+    if [ "$SCAN_CUT" = 1 ] || grep -qxF "$key" < <(printf '%s' "$UNKNOWN_NOW"); then
       content="$content"$'over\t'"$key"$'\n'
     fi
   done <<< "$REC_OVER"

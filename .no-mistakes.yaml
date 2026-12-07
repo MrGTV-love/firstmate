@@ -38,17 +38,20 @@ document:
     evidence destination, and unique safety facts, then review the complete
     branch diff again after every documentation or lint fix.
 
-# Pin lint to the same owner CI invokes instead of leaving it to no-mistakes'
+# Pin lint to the same owners CI invokes instead of leaving it to no-mistakes'
 # default handling, which does not invoke the repository's canonical lint gate.
 # `bin/fm-lint.sh` owns dependency-selected, cached local ShellCheck analysis and
 # workflow lint via pinned actionlint in `bin/fm-lint-workflows.sh`.
+# `bin/fm-pr-guards.sh` runs the test-size and guard checks CI's test-coverage
+# job runs, so a violation fails here, where lint auto-fix repairs it before push;
+# `tests/fm-pr-guards.test.sh` exercises it.
 # `tests/fm-lint.test.sh` exercises source selection and reuse;
 # `tests/fm-lint-report.test.sh` exercises finding parity;
 # `tests/fm-lint-workflows.test.sh` exercises malformed workflow rejection.
 #
 # Keep commands.test absent; the firstmate-coding-guidelines skill owns this policy.
 commands:
-  lint: 'bin/fm-lint.sh'
+  lint: 'bin/fm-lint.sh && bin/fm-pr-guards.sh'
 
 # Publish each run's test evidence to the orphan no-mistakes/evidence branch linked from the PR.
 # The evidence is not committed to the feature or default branch.

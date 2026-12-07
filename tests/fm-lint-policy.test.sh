@@ -62,9 +62,9 @@ SH
 
 test_pins_an_explicit_version() {
   [ -n "$REQUIRED" ] || fail "fm-lint.sh --required-version printed nothing"
-  # The captain-agreed pin: adopt ShellCheck 0.11.0's rule set consistently,
-  # which is also what drops the upstream-retired, false-positive-prone SC2015.
-  assert_contains "$REQUIRED" "0.11.0" "fm-lint.sh must pin ShellCheck 0.11.0"
+  # The maintained pin: 0.12.0 adds --extended-analysis=local, which keeps the
+  # heaviest roots' dataflow within memory; 0.11.0 retired SC2015.
+  assert_contains "$REQUIRED" "0.12.0" "fm-lint.sh must pin ShellCheck 0.12.0"
   pass "fm-lint.sh pins an explicit ShellCheck version ($REQUIRED)"
 }
 
@@ -294,11 +294,11 @@ test_local_wrong_shellcheck_warns_and_proceeds() {
   fm_lint_stub_shellcheck "$fakebin" "$log"
   printf '#!/usr/bin/env bash\ntrue\n' > "$tmp/root.sh"
   rc=0
-  out=$(PATH="$fakebin:$PATH" CI='' GITHUB_ACTIONS='' FM_TEST_SHELLCHECK_VERSION=0.12.0 \
+  out=$(PATH="$fakebin:$PATH" CI='' GITHUB_ACTIONS='' FM_TEST_SHELLCHECK_VERSION=0.13.0 \
     "$LINT" "$tmp/root.sh" 2>&1) || rc=$?
   expect_code 0 "$rc" "a newer local ShellCheck must not be a wall: $out"
   assert_contains "$out" "WARNING" "local mismatch did not warn"
-  assert_contains "$out" "0.12.0" "local warning did not name the resolved version"
+  assert_contains "$out" "0.13.0" "local warning did not name the resolved version"
   assert_contains "$out" "$REQUIRED" "local warning did not name the CI pin"
   assert_contains "$out" "fm-install-shellcheck.sh" "local warning did not name the installer"
   assert_contains "$(cat "$log")" "root.sh" "local mismatch did not proceed to lint"
@@ -372,7 +372,7 @@ test_catches_a_real_lint_defect() {
   # A script with a genuine ShellCheck finding must make the one owner exit
   # non-zero, proving local now runs real shellcheck instead of the old no-op
   # lint step. We deliberately do NOT assert SC2015 (PR 475's actual failure):
-  # ShellCheck removed SC2015 in the pinned 0.11.0, so asserting it would make
+  # ShellCheck removed SC2015 in 0.11.0, so asserting it would make
   # this test itself version-fragile - the very trap being fixed. SC1007 is a
   # warning present at default severity (and is itself one of the recurring
   # classes that slipped through, PR 474).
@@ -471,6 +471,79 @@ test_rejects_direct_beads_cli_in_explicit_core_path() {
   pass "fm-lint.sh enforces backend purity for explicit core paths"
 }
 
+# The supervision grace and the watcher beacon age have one owner,
+# bin/fm-wake-lib.sh (fm_poll_derived_grace, fm_watcher_beacon_fresh and
+# fm_watcher_beacon_age). A copy anywhere else in core bin/ fails lint, while
+# writes of the beacon and other domains' graces stay legal.
+test_rejects_supervision_grace_copies() {
+  local tmp fakebin log lint_copy copy expected out rc
+  tmp=$(fm_test_tmproot fm-lint-supervision-grace)
+  fakebin=$(fm_fakebin "$tmp")
+  log="$tmp/shellcheck.log"
+  mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests"
+  lint_copy="$tmp/repo/bin/fm-lint.sh"
+  cp "$LINT" "$lint_copy"
+  cp "$ROOT/bin/fm-lint-cache.pl" "$tmp/repo/bin/"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/repo/bin/fm-lint-workflows.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/repo/tests/noop.test.sh"
+  chmod +x "$lint_copy" "$tmp/repo/bin/fm-lint-workflows.sh"
+  fm_lint_stub_shellcheck "$fakebin" "$log"
+  # The owner may spell both, and the legitimate forms stay legal anywhere.
+  cat > "$tmp/repo/bin/fm-wake-lib.sh" <<'SH'
+#!/usr/bin/env bash
+derived=300
+age=$(fm_path_age "$state/.last-watcher-beat")
+SH
+  cat > "$tmp/repo/bin/legit.sh" <<'SH'
+#!/usr/bin/env bash
+GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
+fm_watcher_beacon_fresh "$STATE" "$GRACE" || echo stale
+age=$(fm_watcher_beacon_age "$STATE")
+touch "$STATE/.last-watcher-beat"
+ORPHAN_GRACE=3600
+local_grace=1800
+  local grace=1800 memo_applies=1
+grace=${FM_SUPERVISION_ENGINE_GRACE:-30}
+case "$grace" in ''|0*|*[!0-9]*) grace=30 ;; esac
+SH
+  rc=0
+  out=$(cd "$tmp/repo" && CI=true PATH="$fakebin:$PATH" "$lint_copy" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "lint rejected the owner or a legitimate grace form"$'\n'"$out"
+
+  while IFS= read -r copy; do
+    expected=${copy##* => }
+    copy=${copy% => *}
+    printf '#!/usr/bin/env bash\n%s\n' "$copy" > "$tmp/repo/bin/copy.sh"
+    rc=0
+    out=$(cd "$tmp/repo" && CI=true PATH="$fakebin:$PATH" "$lint_copy" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "lint accepted a supervision grace copy: $copy"
+    assert_contains "$out" "bin/copy.sh:2: $expected" "lint did not name the copy: $copy"
+  done <<'CASES'
+GRACE=${FM_GUARD_GRACE:-300} => supervision grace literal
+  local state=$1 grace=${2:-${FM_GUARD_GRACE:-240}} => supervision grace literal
+WATCHER_STALE_GRACE=${FM_WATCHER_STALE_GRACE:-90} => supervision grace literal
+  case "$grace" in ''|0) grace=300 ;; esac => supervision grace literal
+beat_age=$(fm_path_age "$STATE/.last-watcher-beat") => watcher beacon age read
+  [ "$(fm_path_age "$BEAT")" -ge "$GRACE" ] || return 1 => watcher beacon age read
+m=$(fm_path_mtime "$beat") => watcher beacon age read
+  local grace=${2:-300} => supervision grace literal
+GRACE="${1:-300}" => supervision grace literal
+age=$(fm_path_age "$beacon") => watcher beacon age read
+m=$(fm_path_mtime "${beacon}") => watcher beacon age read
+[ "$BEACON" -nt "$marker" ] || return 1 => watcher beacon age read
+age=$(fm_path_age "${BEAT_FILE}") => watcher beacon age read
+CASES
+
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nbeacon_path="$STATE/.last-watcher-beat"\nage=$(fm_path_age "$beacon_path")\n' \
+    > "$tmp/repo/bin/copy.sh"
+  rc=0
+  out=$(cd "$tmp/repo" && CI=true PATH="$fakebin:$PATH" "$lint_copy" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "lint accepted a beacon-age read through a path alias"
+  assert_contains "$out" "bin/copy.sh:3: watcher beacon age read" "lint did not name the aliased beacon-age read"
+  pass "fm-lint.sh rejects supervision grace literals and beacon-age reads outside their owner"
+}
+
 test_ignores_ambient_shellcheck_opts() {
   if ! pinned_ready; then
     pass "SKIP (ShellCheck $REQUIRED not resolved): ambient options regression check"
@@ -534,6 +607,7 @@ test_check_version_reports_current_behind_and_unknown
 test_catches_a_real_lint_defect
 test_rejects_direct_beads_cli_invocations
 test_rejects_direct_beads_cli_in_explicit_core_path
+test_rejects_supervision_grace_copies
 test_ignores_ambient_shellcheck_opts
 test_clean_fixture_passes
 )

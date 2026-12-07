@@ -91,6 +91,15 @@
 #                          once per ownership episode, observation only
 #                          (bin/fm-wake-lib.sh owns the diagnostic receipts)
 #   check: <script>: <out> authenticated check output, always actionable
+#   check: open decision overdue: <task> key=<key> age=<seconds>s
+#                          opt-in config/open-decision-reminders record-age
+#                          backstop, independent of pane and branch state;
+#                          open_decision_reminder_tick owns its bounded repeats
+#   check: captain hold <task> recheck due <YYYY-MM-DD>
+#                          opt-in config/open-decision-reminders: a captain
+#                          hold's --until date has arrived; fires once per task
+#                          and date, kept across watcher restarts, and never for
+#                          an undated or Done hold (captain_hold_due_tick)
 #   check: process-event result captured: <keys>
 #                          a durably captured process-to-event result is queued
 #                          and has not been surfaced yet; reported once per
@@ -339,8 +348,10 @@ WATCHER_DOWNTIME_MARKER="$STATE/.watcher-down"
 # cannot shadow the BSD `-f` syntax.
 if [ "$_FM_UNAME" = Darwin ]; then
   stat_mtime() { /usr/bin/stat -f %m "$1" 2>/dev/null; }        # epoch seconds of mtime
+  stat_devino() { /usr/bin/stat -f '%d %i' "$1" 2>/dev/null; }  # device + inode pair
 else
   stat_mtime() { stat -c %Y "$1" 2>/dev/null; }
+  stat_devino() { stat -c '%d %i' "$1" 2>/dev/null; }
 fi
 # bin/fm-status-wake-lib.sh owns status reported-state signatures and presentation
 # markers, while bin/fm-wake-lib.sh owns their wake-facing routing, the legacy
@@ -355,7 +366,10 @@ POLL=${FM_POLL:-$(fm_watch_poll_seconds "$FM_HOME" "$CONFIG")}
 # and while it actively waits on a deadline-bounded check. No independent timer
 # can keep a blocked or stopped poll loop looking healthy. The terminal wait
 # can still age the beacon by POLL; fm_poll_derived_grace owns its allowance.
-WATCHER_STALE_GRACE=${FM_WATCHER_STALE_GRACE:-${FM_GUARD_GRACE:-$(fm_poll_derived_grace "$POLL")}}
+# fm_watcher_stale_grace (bin/fm-wake-lib.sh) is the holder grace this watcher's
+# pre-claim check and bin/fm-watch-arm.sh both read, so they agree on "already
+# running".
+WATCHER_STALE_GRACE=$(fm_watcher_stale_grace "$POLL")
 # The no-progress interval that must be proven before a live, identity-matched
 # holder with an old beacon is evicted (evict_stalled_holder below): an old
 # beacon alone is a slow cycle, not a stall. fm_watcher_stall_bound
@@ -428,7 +442,6 @@ case "$OPEN_LOOPS_RESURFACE" in
 esac
 [ "$OPEN_LOOPS_RESURFACE" -gt 0 ] || OPEN_LOOPS_RESURFACE=21600
 OPEN_LOOPS_BIN=${FM_OPEN_LOOPS_BIN:-$SCRIPT_DIR/fm-open-loops.sh}
-REVIEW_SELECT_BIN=${FM_REVIEW_AGENT_SELECT_BIN:-$SCRIPT_DIR/fm-review-agent-select.sh}
 IDLE_REAP_INTERVAL=${FM_IDLE_REAP_INTERVAL:-900}
 case "$IDLE_REAP_INTERVAL" in
   ''|*[!0-9]*) IDLE_REAP_INTERVAL=900 ;;
@@ -1468,13 +1481,27 @@ resurface_scope() {
 # immediately, so a replacement wait or the first due phase cannot inherit an
 # earlier scope's silence. Callers own their marker and reason; unscoped callers
 # keep a timestamp body. Shared by pause, wait, and worktree-write deferrals.
-resurface_absorbed() {  # <window> <throttle-marker> <age> <reason> [scope] [min-age]
+# An overdue pause (config/pause-ceiling) also passes <status-file>, its
+# <blocked-line>, the <overdue-marker> path and the pause <snapshot>: the keyed
+# decision is appended once before the wake, and a resume the worker wrote in
+# the meantime closes it instead of waking.
+resurface_absorbed() {  # <window> <throttle-marker> <age> <reason> [scope] [min-age] [status-file] [blocked-line] [overdue-marker] [snapshot]
   local win=$1 throttle=$2 age=$3 reason=$4 scope=${5-} min_age=${6:-$PAUSE_RESURFACE_SECS}
+  local statusf=${7-} blocked_line=${8-} overdue_marker=${9-} snapshot=${10-} append_rc task
   scope=$(resurface_scope "$throttle" "$scope")
   if [ ! -e "$throttle" ]; then
     [ "$age" -ge "$min_age" ] || return 0
   elif [ -z "$scope" ] || [ "$(cat "$throttle" 2>/dev/null || true)" = "$scope" ]; then
     [ "$(age_of "$throttle")" -ge "$PAUSE_RESURFACE_SECS" ] || return 0
+  fi
+  if [ -n "$blocked_line" ]; then
+    task=${overdue_marker##*/}; task=${task#.paused-overdue-}
+    ! grep -Fq "paused-overdue-$task" < <(status_open_decisions "$statusf") || return 0
+    fm_wake_status_append_self_announced "$STATE" "$statusf" "$blocked_line"; append_rc=$?
+    [ "$append_rc" -eq 0 ] || [ "$append_rc" -eq 1 ] || exit 1
+    if printf '%s\n' "$snapshot" > "$overdue_marker"; then
+      pause_overdue_reconcile "$task" "$statusf" || return 0
+    fi
   fi
   fm_wake_append stale "$win" "$reason" || exit 1
   if [ -n "$scope" ]; then printf '%s' "$scope" > "$throttle"; else date +%s > "$throttle"; fi
@@ -1897,9 +1924,54 @@ busy_turn_over_age() {  # <task>
   [ "$(age_of "$f")" -ge "$BUSY_TURN_MAX_SECS" ]
 }
 
+# A declared wait no longer explains quiet when its run is parked at a human-owed
+# gate nobody has been told about, or when the run is terminal. Surface those
+# authoritative changes once per declaration and run, then use the same bounded
+# recheck cadence for repeats. The shared predicates bind the gate to this run.
+# OFF unless the home creates config/paused-wait-supersession: absent the flag it
+# returns before any read, so the watcher spends no crew-state read here and
+# keeps the unchanged declared-wait cadence and wording. This applies to the
+# foreground watcher only: while the away-mode flag exists it also returns before
+# any read, so away mode keeps today's declared-wait pause cadence on every path.
+paused_wait_superseded() {  # <window> <task>
+  local win=$1 task=$2 line statusf key last run state reason rest part
+  [ -e "$CONFIG/paused-wait-supersession" ] && ! afk_present || return 1
+  statusf="$STATE/$task.status"
+  last=$(status_declared_wait_line "$statusf")
+  status_is_paused "$last" || return 1
+  line=$("$FM_CREW_STATE_BIN" "$task" 2>/dev/null) || line=''
+  if run=$(crew_gate_awaits_human_decision "$task" "$line") \
+    && ! status_has_open_needs_decision "$statusf" "$run"; then
+    reason="stale: $win (paused wait superseded: run $run is parked at a human-owed gate with no open decision)"
+    state="gate:$run"
+  else
+    state=${line#state: }; state=${state%% *}
+    case "$state" in done|failed) ;; *) return 1 ;; esac
+    run=''
+    rest="$line · "
+    while [ -n "$rest" ]; do
+      part=${rest%% · *}
+      rest=${rest#* · }
+      case "$part" in "run: "?*) run=${part#run: } ;; esac
+    done
+    case "$run" in *[[:space:]]*) run='' ;; esac
+    reason="stale: $win (paused wait superseded: current run${run:+ $run} is terminal ($state))"
+    state="terminal${run:+:$run}"
+  fi
+  key=$(window_key "$win")
+  resurface_absorbed "$win" "$STATE/.paused-resurfaced-$key" 0 "$reason" \
+    "$(declared_wait_scope "$statusf"):$state" 0
+  triage_log "checked declared wait supersession ($state): $win"
+  return 0
+}
+
 # Absorb a stale pane under a declared external-wait pause (paused:) or a
 # dead-agent captain-held transfer, and re-surface it once every
-# PAUSE_RESURFACE_SECS for a recheck so it cannot rot invisibly.
+# PAUSE_RESURFACE_SECS for a recheck so it cannot rot invisibly. In a home with
+# config/pause-ceiling, an overdue pause instead opens one keyed blocked decision
+# and stays quiet until the worker writes another status event. It never
+# re-reads crew state except through the opt-in superseded-wait check
+# (paused_wait_superseded) that runs first.
 #
 # The recheck distinguishes the declared dependency from a captain decision:
 # the legacy external-wait wording for paused: (bin/fm-classify-lib.sh), and the
@@ -1907,24 +1979,37 @@ busy_turn_over_age() {  # <task>
 # wording; a caller that reached the bounded cadence off pause tracking alone, with
 # no declaring verb left on the log, keeps the external-wait wording it always had.
 handle_paused_stale() {  # <window> <task> <hash>
-  local win=$1 task=$2 h=$3 key statusf mtime age detail reason declaration last until now min_age
+  local win=$1 task=$2 h=$3 key statusf mtime age detail reason declaration last until now min_age rc snapshot pause_age
+  if paused_wait_superseded "$win" "$task"; then return 0; fi
   key=$(window_key "$win")
+  pause_overdue_reconcile "$task" "$STATE/$task.status"; rc=$?
+  if [ "$rc" -eq 0 ]; then
+    triage_log "absorbed stale (overdue pause decision remains open): $win"
+    return 0
+  fi
   printf '%s' "$h" > "$STATE/.stale-$key"
   : > "$STATE/.paused-$key"
   rm -f "$STATE/.stale-since-$key" "$STATE/.wedge-escalations-$key"
   clear_write_tracking "$key"
   statusf="$STATE/$task.status"
+  snapshot="$(stat_devino "$statusf"):$(_fm_status_file_size "$statusf")"
   mtime=$(stat_mtime "$statusf")
   case "$mtime" in ''|*[!0-9]*) mtime=$(date +%s) ;; esac
   now=$(date +%s)
   age=$(( now - mtime ))
   last=$(status_declared_wait_line "$statusf")
   min_age=$PAUSE_RESURFACE_SECS
+  pause_age=$(status_pause_age "$last" "$age" "$now")
   declaration=$(declared_wait_scope "$statusf")
   case "$(cat "$STATE/.paused-resurfaced-$key" 2>/dev/null || true)" in
     "$declaration"|"$declaration:due") age=$(age_of "$STATE/.paused-resurfaced-$key") ;;
   esac
-  if status_is_captain_held "$last"; then
+  if status_is_paused "$last" && status_pause_is_overdue "$last" "$pause_age" "$now"; then
+    detail="paused, wait overdue"
+    reason="paused ${pause_age}s, wait overdue - decide or release"
+    declaration="$declaration:overdue"
+    min_age=0
+  elif status_is_captain_held "$last"; then
     if away_record_present; then
       triage_log "absorbed stale (captain-held, never rechecked while the away-posture record exists): $win"
       return 0
@@ -1950,7 +2035,11 @@ handle_paused_stale() {  # <window> <task> <hash>
     detail="paused, awaiting external"
     reason="paused ${age}s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds"
   fi
-  resurface_absorbed "$win" "$STATE/.paused-resurfaced-$key" "$age" "stale: $win ($reason)" "$declaration" "$min_age"
+  if [ "$detail" = "paused, wait overdue" ]; then
+    resurface_absorbed "$win" "$STATE/.paused-resurfaced-$key" "$age" "stale: $win ($reason)" "$declaration" "$min_age" "$statusf" "blocked [key=paused-overdue-$task]: paused ${pause_age}s, wait overdue - decide or release" "$STATE/.paused-overdue-$task" "$snapshot"
+  else
+    resurface_absorbed "$win" "$STATE/.paused-resurfaced-$key" "$age" "stale: $win ($reason)" "$declaration" "$min_age"
+  fi
   triage_log "absorbed stale ($detail, age ${age}s): $win"
 }
 
@@ -1979,6 +2068,13 @@ handle_paused_stale() {  # <window> <task> <hash>
 busy_turn_bound_check() {  # <window> <task> <hash> <since-file> <escalation-file>
   local win=$1 task=$2 h=$3 since_file=$4 escalation_file=$5 key statusf declared
   statusf="$STATE/$task.status"
+  # An open overdue pause decision (config/pause-ceiling) stays out of the
+  # wedge ladder until the worker writes another status event.
+  if pause_overdue_reconcile "$task" "$statusf"; then
+    rm -f "$since_file" "$escalation_file"
+    clear_write_tracking "$(window_key "$win")"
+    return 0
+  fi
   if status_is_paused_or_captain_held "$(status_declared_wait_line "$statusf")"; then
     if afk_present; then
       # Away mode is daemon-owned, so this bound hands off the PLAIN wake identity
@@ -2041,9 +2137,70 @@ clear_stale_hash_tracking() {  # <window-key>
 }
 
 clear_pause_tracking() {  # <window-key>
-  local key=$1
-  clear_pause_state "$key"
+  local key=$1 throttle="$STATE/.paused-resurfaced-$1" scope
+  scope=$(cat "$throttle" 2>/dev/null || true)
+  case "$scope" in
+    declared:*:gate:*|declared:*:terminal:*)
+      rm -f "$STATE/.paused-$key" "$STATE/.paused-rechecked-$key"
+      ;;
+    *) clear_pause_state "$key" ;;
+  esac
   clear_stale_hash_tracking "$key"
+}
+
+# Keep the overdue decision open until the worker appends another status event.
+# Without config/pause-ceiling every marker reads as absent.
+pause_overdue_reconcile() {  # <task> <status-file> -> 0 unchanged, 1 cleared or absent
+  local task=$1 statusf=$2 marker="$STATE/.paused-overdue-$1" identity marker_identity offset actual added line verb key append_rc resume=0 prior_pause new_pause pause_line pause_verb=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT} resolve_verb=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT} legacy_re="^[[:space:]]*(${FM_CAPTAIN_RE:-$FM_CLASSIFY_CAPTAIN_RE_DEFAULT})"
+  fm_pause_ceiling_enabled || return 1
+  [ -f "$marker" ] || return 1
+  [ -f "$statusf" ] || { rm -f "$marker"; return 1; }
+  identity=$(stat_devino "$statusf") || return 0
+  IFS=: read -r marker_identity offset < "$marker" || [ -n "$offset" ] || { rm -f "$marker"; return 1; }
+  actual=$(_fm_status_file_size "$statusf") || return 0
+  case "$offset:$actual" in *[!0-9:]*) rm -f "$marker"; return 1 ;; esac
+  if [ "$identity" != "$marker_identity" ] || [ "$actual" -lt "$offset" ]; then
+    rm -f "$marker"
+    return 1
+  fi
+  [ "$actual" -gt "$offset" ] || return 0
+  added=$(_fm_status_read_span "$statusf" "$offset" "$((actual - offset))") || return 0
+  pause_line=$(_fm_status_read_span "$statusf" 0 "$offset" 0 | grep -E "^$pause_verb([[:space:]]|:)" | tail -n 1)
+  _fm_status_unstamped "$pause_line" prior_pause
+  while IFS= read -r line || [ -n "$line" ]; do
+    verb=$(status_line_verb "$line")
+    _fm_status_line_is_event "$line" "$legacy_re" || continue
+    case "$verb" in
+      blocked) ;;
+      "$resolve_verb")
+        key=$(_fm_decision_key "$line" '') || key=''
+        [ "$key" = "paused-overdue-$task" ] && { rm -f "$marker"; return 1; }
+        ;;
+      "$pause_verb")
+        _fm_status_unstamped "$line" new_pause
+        [ "$new_pause" = "$prior_pause" ] || resume=1
+        ;;
+      *) resume=1 ;;
+    esac
+  done <<EOF
+$added
+EOF
+  [ "$resume" -eq 1 ] || return 0
+  fm_wake_status_append_self_announced "$STATE" "$statusf" "$resolve_verb [key=paused-overdue-$task]: worker pause changed"
+  append_rc=$?
+  [ "$append_rc" -eq 0 ] || [ "$append_rc" -eq 1 ] || return 0
+  rm -f "$marker"
+  return 1
+}
+
+reconcile_overdue_pauses() {
+  local marker task statusf
+  for marker in "$STATE"/.paused-overdue-*; do
+    [ -f "$marker" ] || continue
+    task=${marker##*/}; task=${task#.paused-overdue-}
+    statusf="$STATE/$task.status"
+    pause_overdue_reconcile "$task" "$statusf" || true
+  done
 }
 
 # Reconcile a declared pause or captain-held status with authoritative crew state.
@@ -2051,10 +2208,20 @@ clear_pause_tracking() {  # <window-key>
 # recovered only for a confidently dead ordinary crew, or for a secondmate, whose
 # endpoint liveness this function deliberately never reads.
 pause_state_class() {  # <window> <task> [kind]
-  local win=$1 task=$2 kind=${3:-} key last recheck_file class agent_alive backend
+  local win=$1 task=$2 kind=${3:-} key last recheck_file class agent_alive backend statusf rc
   key=$(window_key "$win")
-  last=$(status_declared_wait_line "$STATE/$task.status")
+  statusf="$STATE/$task.status"
+  pause_overdue_reconcile "$task" "$statusf"; rc=$?
+  if [ "$rc" -eq 0 ]; then printf 'paused'; return; fi
+  last=$(status_declared_wait_line "$statusf")
   recheck_file="$STATE/.paused-rechecked-$key"
+  if status_is_paused "$last"; then
+    local mtime now age
+    mtime=$(stat_mtime "$statusf"); now=$(date +%s)
+    case "$mtime" in ''|*[!0-9]*) mtime=$now ;; esac
+    age=$(status_pause_age "$last" "$(( now - mtime ))" "$now")
+    status_pause_is_overdue "$last" "$age" "$now" && { printf 'paused'; return; }
+  fi
   if ! status_is_paused_or_captain_held "$last"; then
     rm -f "$recheck_file"
     crew_absorb_class "$task"
@@ -2124,12 +2291,14 @@ pause_state_class() {  # <window> <task> [kind]
 # and a row this home does not carry all keep alarming exactly as they do today -
 # a wait this watcher cannot prove is not a wait.
 #
-# The read costs one subprocess and runs only where the watcher is about to
-# alarm, so at most once per distinct stale hash per window, beside the crew-state
-# read the same paths already pay. The secondmate stale gate deliberately runs
+# The read costs one subprocess and runs where the watcher is about to
+# alarm: for stale-pane callers, at most once per distinct stale hash per window,
+# beside the crew-state read the same paths already pay. The secondmate stale gate deliberately runs
 # before this bound and admits only status-declared waits: a backlog-only hold
 # whose mate still says `working:` or `done:` does not reach this read. Reaching
 # it would put backlog reads into windows deliberately skipped on ordinary polls.
+# The opt-in open-decision reminder tick also reads it for overdue keys whose
+# per-key backoff has elapsed, independently of pane classification.
 STALE_WAIT_DECLARATION=
 
 CAPTAIN_CALL_IDENTITY=
@@ -2141,6 +2310,155 @@ task_captain_call_open() {  # <task>
   CAPTAIN_CALL_IDENTITY=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-captain-hold.sh" \
     open "$task" --identity 2>/dev/null) || return 1
   return 0
+}
+
+# Opt-in durable decision-age backstop. The shared fold owns all transitions;
+# its separate timed view preserves source [at=] values without changing drain
+# output. Scan only this home's logs, excluding its outbound parent channel.
+# Queue at most the oldest due key per poll. STATE/.open-decision-reminders
+# stores <task> TAB <key> TAB <opened> TAB <last-reminder> TAB <next-delay>, so
+# watcher restarts preserve per-key backoff. Resolution removes a row on the
+# next poll; pauses and captain calls suppress reminders without resetting it.
+# FM_OPEN_DECISION_OVERDUE_SECS defaults to 1800; repeats start at that delay,
+# double after each repeat, and cap at FM_OPEN_DECISION_BACKOFF_MAX_SECS (14400).
+# Both settings must be canonical positive integers of at most nine digits,
+# and the cap must be at least the threshold. Invalid enabled settings fail
+# the tick rather than creating an unbounded reminder loop.
+open_decision_reminder_tick() {  # [now-epoch], for deterministic clock callers
+  local now=${1:-} threshold=${FM_OPEN_DECISION_OVERDUE_SECS:-1800}
+  local cap=${FM_OPEN_DECISION_BACKOFF_MAX_SECS:-14400} value
+  local f task open key verb opened note exclude ledger rows='' old=''
+  local old_task old_key old_opened old_last old_delay last delay
+  local due_task='' due_key='' due_opened='' due_delay='' tmp reason
+  OPEN_DECISION_REMINDER=
+  [ -e "$CONFIG/open-decision-reminders" ] || return 0
+  for value in "$threshold" "$cap"; do
+    case "$value" in ''|0*|*[!0-9]*) echo 'watcher: invalid open-decision reminder settings' >&2; return 1 ;; esac
+    [ "${#value}" -le 9 ] || return 1
+  done
+  [ "$cap" -ge "$threshold" ] || { echo 'watcher: open-decision backoff cap is below threshold' >&2; return 1; }
+  [ -n "$now" ] || fm_epoch_seconds_to now
+  ledger="$STATE/.open-decision-reminders"
+  if [ -e "$ledger" ] || [ -L "$ledger" ]; then
+    [ -f "$ledger" ] && [ -r "$ledger" ] && [ ! -L "$ledger" ] || return 1
+    old=$(cat "$ledger") || return 1
+  fi
+  exclude=$(status_scan_parent_channel_exclude "$STATE")
+  for f in "$STATE"/*.status; do
+    [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || continue
+    [ "$f" != "$exclude" ] || continue
+    task=${f##*/}; task=${task%.status}
+    open=$(status_open_decisions_incremental "$f" '' timed) || return 1
+    [ -n "$open" ] || continue
+    while IFS=$'\t' read -r key verb opened note; do
+      case "$opened" in ''|unknown|*[!0-9]*) continue ;; esac
+      last=0; delay=$threshold
+      while IFS=$'\t' read -r old_task old_key old_opened old_last old_delay; do
+        [ "$old_task" = "$task" ] && [ "$old_key" = "$key" ] && [ "$old_opened" = "$opened" ] || continue
+        case "$old_last:$old_delay" in *[!0-9:]*) continue ;; esac
+        [ -n "$old_last" ] && [ "${#old_last}" -le 12 ] \
+          && [ -n "$old_delay" ] && [ "${#old_delay}" -le 9 ] || continue
+        last=$((10#$old_last)); delay=$((10#$old_delay))
+        [ "$delay" -ge "$threshold" ] || delay=$threshold
+        [ "$delay" -le "$cap" ] || delay=$cap
+        break
+      done <<EOF
+$old
+EOF
+      rows="$rows$task"$'\t'"$key"$'\t'"$opened"$'\t'"$last"$'\t'"$delay"$'\n'
+      [ "$now" -ge "$opened" ] && [ "$((now - opened))" -ge "$threshold" ] || continue
+      [ "$last" -eq 0 ] || [ "$((now - last))" -ge "$delay" ] || continue
+      status_is_paused_or_captain_held "$(status_declared_wait_line "$f")" && continue
+      task_captain_call_open "$task" && continue
+      if [ -z "$due_opened" ] || [ "$opened" -lt "$due_opened" ]; then
+        due_task=$task; due_key=$key; due_opened=$opened; due_delay=$delay
+        if [ "$last" -ne 0 ]; then
+          due_delay=$((delay * 2))
+          [ "$due_delay" -le "$cap" ] || due_delay=$cap
+        fi
+      fi
+    done <<EOF
+$open
+EOF
+  done
+  if [ -n "$due_task" ]; then
+    reason="check: open decision overdue: $due_task key=$due_key age=$((now - due_opened))s"
+    fm_wake_append check "open-decision:$due_task:$due_key" "$reason" || return 1
+    rows=$(printf '%s' "$rows" | awk -F '\t' -v OFS='\t' -v task="$due_task" -v key="$due_key" \
+      -v now="$now" -v delay="$due_delay" '{ if (($1 "") == (task "") && ($2 "") == (key "")) { $4=now; $5=delay } print }') || return 1
+    OPEN_DECISION_REMINDER=$reason
+  fi
+  tmp=$(mktemp "$STATE/.open-decision-reminders.XXXXXX") || return 1
+  if ! printf '%s' "$rows" > "$tmp" || ! mv -f "$tmp" "$ledger"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
+# Opt-in wake for a main-home captain hold whose `hold --until` date has
+# arrived (bin/fm-captain-hold.sh). The date is read from the backlog's
+# structured hold_until field only, never from note text, and counts from 00:00
+# UTC. A hold past its date is no longer held
+# to tasks-axi, so the read lists every row and keeps captain-kind rows with a
+# well-formed date on or before today. Each (task, date) fires once;
+# STATE/.captain-hold-due keeps those pairs across watcher restarts and drops a
+# pair once its row no longer qualifies, so a hold re-dated or answered starts
+# clean. An undated hold never fires, and an unreadable backlog changes
+# nothing. The backlog is read at most every CAPTAIN_HOLD_DUE_READ_SECS, failed
+# attempts included, and one read is bounded by CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS.
+# measured: value=300 date=2026-12-04 host=Mac-Studio margin=526x (a read cadence, not a deadline: one fm-tasks-axi.sh list --fields hold_kind,hold_until,held of a live backlog took 0.57 s)
+CAPTAIN_HOLD_DUE_READ_SECS=300
+# measured: value=20 date=2026-12-04 host=Mac-Studio margin=35x (one fm-tasks-axi.sh list --fields hold_kind,hold_until,held of a live backlog took 0.57 s)
+CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS=${CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS:-20}
+CAPTAIN_HOLD_DUE_REMINDER=
+
+captain_hold_due_tick() {  # [now-epoch], for deterministic clock callers
+  local now=${1:-} ledger checked last today out id until old='' kept='' due='' tmp
+  CAPTAIN_HOLD_DUE_REMINDER=
+  [ -e "$CONFIG/open-decision-reminders" ] || return 0
+  [ -n "$now" ] || fm_epoch_seconds_to now
+  checked="$STATE/.captain-hold-due-checked"
+  last=$(cat "$checked" 2>/dev/null || true)
+  case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  [ "${#last}" -le 12 ] || last=0
+  if [ "$last" -ne 0 ] && [ "$now" -ge "$last" ] && [ "$((now - last))" -lt "$CAPTAIN_HOLD_DUE_READ_SECS" ]; then
+    return 0
+  fi
+  today=$(date -u -d "@$now" +%Y-%m-%d 2>/dev/null || date -u -r "$now" +%Y-%m-%d 2>/dev/null) || return 0
+  ledger="$STATE/.captain-hold-due"
+  if [ -e "$ledger" ] || [ -L "$ledger" ]; then
+    [ -f "$ledger" ] && [ -r "$ledger" ] && [ ! -L "$ledger" ] || return 1
+    old=$(cat "$ledger") || return 1
+  fi
+  printf '%s\n' "$now" > "$checked" || return 1
+  out=$(fm_run_timed "$CAPTAIN_HOLD_DUE_READ_TIMEOUT_SECS" env FM_HOME="$FM_HOME" \
+    "$SCRIPT_DIR/fm-tasks-axi.sh" list --fields hold_kind,hold_until,held 2>/dev/null) || return 0
+  while IFS=$'\t' read -r id until; do
+    [ -n "$id" ] || continue
+    kept="$kept$id"$'\t'"$until"$'\n'
+    case $'\n'"$old"$'\n' in *$'\n'"$id"$'\t'"$until"$'\n'*) continue ;; esac
+    due="$due$id"$'\t'"$until"$'\n'
+  done <<EOF
+$(printf '%s\n' "$out" | awk -F, -v today="$today" '
+  /^  [A-Za-z0-9._-]+,/ {
+    id = $1; sub(/^ +/, "", id)
+    kind = $(NF - 2); until = $(NF - 1)
+    if ($2 != "done" && kind == "captain" && until ~ /^[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]$/ && until <= today)
+      printf "%s\t%s\n", id, until
+  }')
+EOF
+  while IFS=$'\t' read -r id until; do
+    [ -n "$id" ] || continue
+    CAPTAIN_HOLD_DUE_REMINDER="check: captain hold $id recheck due $until"
+    fm_wake_append check "captain-hold-due:$id:$until" "$CAPTAIN_HOLD_DUE_REMINDER" || return 1
+  done <<EOF
+$due
+EOF
+  tmp=$(mktemp "$STATE/.captain-hold-due.XXXXXX") || return 1
+  if ! printf '%s' "$kept" > "$tmp" || ! mv -f "$tmp" "$ledger"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
 }
 
 # Shared scope for declared-wait throttling and daemon handoff. Episode semantics
@@ -2238,6 +2556,7 @@ surface_nonterminal_stale() {  # <window> <hash> <task>
   local win=$1 h=$2 task=$3 key last declared=1 bounded=1 throttled=1 until now
   key=$(window_key "$win")
   last=$(status_declared_wait_line "$STATE/$task.status")
+  if paused_wait_superseded "$win" "$task"; then return 0; fi
   STALE_WAIT_DECLARATION=
   if status_is_paused "$last"; then
     declared=0
@@ -3388,8 +3707,8 @@ BEAT="$STATE/.last-watcher-beat"
 while ! fm_lock_try_acquire "$WATCH_LOCK"; do
   if [ -n "${FM_LOCK_HELD_PID:-}" ]; then
     if [ -e "$BEAT" ]; then
-      beat_age=$(fm_path_age "$BEAT")
-      if [ "$beat_age" -ge "$WATCHER_STALE_GRACE" ]; then
+      if ! fm_watcher_beacon_fresh "$STATE" "$WATCHER_STALE_GRACE"; then
+        beat_age=$(fm_watcher_beacon_age "$STATE") || beat_age=999999
         # One eviction per arm: the retry re-reads the lock and beacon, so a
         # holder that exited leaves a dead-pid lock the normal reclaim takes,
         # and a rival arm that won first reads as a fresh running watcher.
@@ -3496,26 +3815,6 @@ open_loops_refresh_detached() {
   "$OPEN_LOOPS_BIN" --heartbeat </dev/null >/dev/null 2>&1 &
   OPEN_LOOPS_PID=$!
   [ -e "$STATE/.open-loops-started" ] || : > "$STATE/.open-loops-started"
-}
-
-# Review-agent selector evidence, detached for the same reason. It is dry-run only:
-# it reads live quota and appends one record to state/review-agent-select.jsonl, and
-# it has no way to write the no-mistakes config. A home with no dispatch rules has
-# nothing to select from, so it is skipped rather than logging an error every beat.
-REVIEW_SELECT_PID=
-review_agent_select_detached() {
-  [ -r "$CONFIG/crew-dispatch.json" ] || return 0
-  [ -x "$REVIEW_SELECT_BIN" ] || return 0
-  if [ -n "$REVIEW_SELECT_PID" ]; then
-    if kill -0 "$REVIEW_SELECT_PID" 2>/dev/null; then
-      return 0
-    fi
-    wait "$REVIEW_SELECT_PID" 2>/dev/null || true
-    REVIEW_SELECT_PID=
-  fi
-  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
-    "$REVIEW_SELECT_BIN" --dry-run --log </dev/null >/dev/null 2>&1 &
-  REVIEW_SELECT_PID=$!
 }
 
 # Read-only guard workaround detection runs detached and single-flight for the
@@ -4296,9 +4595,22 @@ prelude_phase() {
   # parent reports, observe backend busy/idle turn completion, send one recovery
   # repost after grace, and escalate once if the recovery turn is also missed.
   # No conversation scraping; unresolved records are never silently expired.
+  # The opt-in open-decision reminder and captain-hold due backstops share this
+  # step. Their ledgers record a reminder before the step commits and the wake
+  # exits the cycle, so a resumed step cannot repeat it early.
   if prelude_step_begin 3; then
     fm_pending_reply_tick "$STATE" || true
+    open_decision_reminder_tick || {
+      echo 'watcher: open-decision reminder check failed' >&2
+      exit 1
+    }
+    captain_hold_due_tick || {
+      echo 'watcher: captain-hold due check failed' >&2
+      exit 1
+    }
     prelude_step_commit || exit 1
+    [ -z "$OPEN_DECISION_REMINDER" ] || wake "$OPEN_DECISION_REMINDER"
+    [ -z "$CAPTAIN_HOLD_DUE_REMINDER" ] || wake "$CAPTAIN_HOLD_DUE_REMINDER"
   fi
   watcher_beat
 
@@ -4343,6 +4655,10 @@ prelude_phase() {
     procevent_surface_queued
     prelude_step_commit || exit 1
   fi
+
+  # A worker event appended since an overdue pause decision opened closes it
+  # (config/pause-ceiling); idempotent, so it is not a resumable step.
+  reconcile_overdue_pauses
 
   # A queued row's own reason carries richer context than the generic recovery
   # reason, so this step presents any still-claimable row before announcing that.
@@ -4641,9 +4957,13 @@ signal_phase() {
   # queue writer and drain would wait out the walk. Queued-row and recovery
   # presentations flush before locking and again after releasing, and that second
   # flush skips the linger (test_procevent_wake_never_lingers_under_the_queue_lock).
+  # An overdue pause decision a worker event closed (config/pause-ceiling) is
+  # reconciled before each scan, so the closing line is part of what it sees.
+  reconcile_overdue_pauses
   pending=$(scan_signals)
   if [ -n "$pending" ]; then
     [ "$SIGNAL_PHASE_NO_LINGER" -eq 1 ] || signal_grace_linger
+    reconcile_overdue_pauses
     pending=$(printf '%s\n%s\n' "$pending" "$(scan_signals)" | LC_ALL=C awk -F '\t' '
       NF == 3 { if (!($3 in row)) order[++n] = $3; row[$3] = $0 }
       END { for (i = 1; i <= n; i++) print row[order[i]] }
@@ -4938,6 +5258,10 @@ while :; do
             printf '%s' "$h" > "$sf"
             wake "stale: $w"
           fi
+        elif fm_pause_ceiling_enabled && [ -e "$STATE/.paused-overdue-$task" ]; then
+          # An open overdue pause decision (config/pause-ceiling) was already
+          # surfaced; pane display churn alone does not re-alarm it.
+          printf '%s' "$h" > "$sf"
         elif stale_last=$(last_status_line "$STATE/$task.status") && [ -n "$stale_last" ] && status_is_captain_relevant "$stale_last"; then
           # The log's latest status event is captain-relevant - but that alone is not
           # proof the crew is actually done: a crew's own status log gets no
@@ -5049,6 +5373,7 @@ while :; do
         # bound to the same wedge timer unless the crew declared the wait itself.
         paused_bound=1
         window_to_task_to task "$w" "$STATE"
+        [ "$busy_now" -ne 0 ] || paused_wait_superseded "$w" "$task" || true
         if [ "$busy_now" -eq 0 ] && busy_turn_over_age "$task"; then
           busy_turn_bound_check "$w" "$task" "$h" "$ssf" "$ewf" && paused_bound=0
         else
@@ -5068,6 +5393,7 @@ while :; do
       echo 0 > "$cf"
       paused_bound=1
       window_task_and_kind_to task kind "$w"
+      [ "$busy_now" -ne 0 ] || paused_wait_superseded "$w" "$task" || true
       if [ "$busy_now" -eq 0 ] && busy_turn_over_age "$task"; then
         busy_turn_bound_check "$w" "$task" "$h" "$ssf" "$ewf" && paused_bound=0
       else
@@ -5107,7 +5433,6 @@ while :; do
   hb=$(( HEARTBEAT * (1 << streak) ))
   [ "$hb" -gt "$HEARTBEAT_MAX" ] && hb=$HEARTBEAT_MAX
   if [ "$(age_of "$STATE/.last-heartbeat")" -ge "$hb" ]; then
-    review_agent_select_detached
     guard_workarounds_detached
     # Triage: in always-on mode a heartbeat is benign unless the cheap fleet-scan
     # turns up a captain-relevant status the per-wake path missed. Absorb the

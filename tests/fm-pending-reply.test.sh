@@ -38,118 +38,8 @@
 #      the decision; a retry while that decision is still open appends nothing
 set -u
 
-# shellcheck source=tests/lib.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-_fm_pending_test_source_marker() {
-  # shellcheck source=bin/fm-marker-lib.sh
-  . "$ROOT/bin/fm-marker-lib.sh"
-}
-
-_fm_pending_test_source_library() {
-  # shellcheck source=bin/fm-pending-reply-lib.sh
-  . "$ROOT/bin/fm-pending-reply-lib.sh"
-}
-
-_fm_pending_test_source_timing() {
-  # shellcheck source=bin/fm-timing-lib.sh
-  . "$ROOT/bin/fm-timing-lib.sh"
-}
-
-_fm_pending_test_source_marker "$@"
-_fm_pending_test_source_library "$@"
-_fm_pending_test_source_timing "$@"
-
-SEND="$ROOT/bin/fm-send.sh"
-REPORT="$ROOT/bin/fm-secondmate-report.sh"
-TMP_ROOT=$(fm_test_tmproot fm-pending-reply)
-
-export FM_PENDING_REPLY_GRACE_SECS=0
-export FM_SEND_SETTLE=0
-
-# --- fixtures ---------------------------------------------------------------
-
-make_stubs() {  # <dir> -> fakebin
-  local dir=$1 fb="$1/fakebin"
-  mkdir -p "$fb"
-  cat > "$fb/tmux" <<'SH'
-#!/usr/bin/env bash
-set -u
-case "${1:-}" in
-  send-keys)
-    shift
-    literal=0
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        -t) shift 2 ;;
-        -l) literal=1; shift ;;
-        *) break ;;
-      esac
-    done
-    if [ "$literal" = 1 ]; then
-      printf '%s' "${1:-}" >> "$FM_SEND_LOG"
-    fi
-    exit 0 ;;
-  display-message)
-    for a in "$@"; do case "$a" in *cursor_y*) printf '1\n'; exit 0 ;; esac; done
-    printf 'fakepane\n'; exit 0 ;;
-  capture-pane) printf '╭────╮\n│    │\n╰────╯\n'; exit 0 ;;
-  list-windows) exit 0 ;;
-esac
-exit 0
-SH
-  chmod +x "$fb/tmux"
-  cat > "$fb/sleep" <<'SH'
-#!/usr/bin/env bash
-exit 0
-SH
-  chmod +x "$fb/sleep"
-  printf '%s\n' "$fb"
-}
-
-setup_parent() {  # <name> -> home
-  local home="$TMP_ROOT/$1-$RANDOM"
-  mkdir -p "$home/state"
-  printf '%s\n' "$home"
-}
-
-# Seed a local secondmate home bound to <parent> with identity <id>.
-bind_local_mate() {  # <parent-home> <id> -> mate-home
-  local parent=$1 id=$2 mate
-  mate="$TMP_ROOT/${id}-home-$RANDOM"
-  mkdir -p "$mate/state"
-  printf '%s\n' "$id" > "$mate/.fm-secondmate-home"
-  cat > "$mate/.fm-secondmate-parent" <<EOF
-schema=fm-secondmate-parent.v1
-route=local
-parent_home=$parent
-EOF
-  printf '%s\n' "$mate"
-}
-
-run_send() {
-  local fb=$1 home=$2 log=$3; shift 3
-  : > "$log"
-  env PATH="$fb:$PATH" \
-    FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
-    FM_PENDING_REPLY_GRACE_SECS=0 \
-    "$SEND" "$@" 2>/dev/null
-}
-
-phase_of() {  # <state> <corr>
-  fm_pending_reply_get "$(fm_pending_reply_path "$1" "$2")" phase
-}
-
-# A local steer now rides the durable steering inbox rather than the typed
-# channel, so marker/corr assertions read the latest enqueued record through
-# the production owner (bin/fm-task-inbox-lib.sh).
-latest_record_body() {  # <home> <task>
-  local rec
-  rec=$(find "$1/state/$2.inbox" -maxdepth 1 -name '*.msg' 2>/dev/null | sort | tail -1)
-  [ -n "$rec" ] || return 1
-  bash -c '. "$1"; fm_task_inbox_body "$2"' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$rec"
-}
-
-# --- tests ------------------------------------------------------------------
+# shellcheck source=tests/fm-pending-reply-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-pending-reply-helpers.sh"
 
 test_normal_correlated_reply_resolves_once() {
   local home state corr status rec
@@ -419,6 +309,7 @@ test_partial_resolve_write_blocks_firing() {
     # shellcheck disable=SC2329
     recovery_hook() { printf '%s\n' sent >> "$hook_log"; }
     eval "_orig_$(declare -f fm_pending_reply_set)"
+    # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
     fm_pending_reply_set() {
       [ "$2" != resolved_epoch ] || [ "${FAIL_RESOLVED_EPOCH:-0}" != 1 ] || return 1
       _orig_fm_pending_reply_set "$@"
@@ -738,7 +629,7 @@ test_legacy_escalation_closes_default_decision() {
   printf 'done [corr=%s]: delayed legacy reply\n' "$corr" >> "$state/hibit.status"
 
   fm_pending_reply_try_resolve "$state" "$corr" || fail "legacy reply should resolve its record"
-  [ "$(sed -E 's/ \[at=[0-9]+\]//' "$state/hibit.status" | grep -Fc "resolved [key=default]: pending-reply-resolved: task=hibit pending-reply-id=$corr")" -eq 1 ] \
+  [ "$(sed -E 's/ \[at=[0-9]+\]//' "$state/hibit.status" | grep -Fxc "resolved [key=default]: pending-reply-resolved: task=hibit pending-reply-id=$corr via=status")" -eq 1 ] \
     || fail "legacy escalation did not append one guarded default-key resolution"
   open=$(status_open_decisions "$state/hibit.status")
   [ -z "$open" ] || fail "resolved legacy escalation remained open: $open"
@@ -895,7 +786,9 @@ test_undelivered_records_are_scan_immutable() {
       || fail "undelivered wrong-home check should be inert"
     fm_pending_reply_tick_one "$state" "$corr" busy "$sm_home" \
       || fail "undelivered direct tick should be inert"
+    # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
     fm_backend_busy_state() { fail "undelivered watcher tick must not probe the backend"; }
+    # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
     fm_backend_capture() { fail "undelivered watcher tick must not capture the backend"; }
     fm_pending_reply_tick "$state" || fail "undelivered watcher tick should succeed"
     after=$(cat "$rec")
@@ -920,6 +813,7 @@ test_delivery_confirmation_fallback_reconciles() {
     export FM_PENDING_REPLY_NOW=5750
     corr=$(fm_pending_reply_create "$home" "$state" hibit "confirmed delivery")
     rec=$(fm_pending_reply_path "$state" "$corr")
+    # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
     fm_pending_reply_mark_delivered() { return 1; }
     if fm_pending_reply_confirm_delivery "$state" "$corr"; then
       fail "primary delivery commit failure should be reported"
@@ -1016,6 +910,7 @@ test_delivery_confirmation_serializes_with_reconciliation() {
     calls="$home/mark-delivered.calls"
     entered="$home/mark-delivered.entered"
     release="$home/mark-delivered.release"
+    # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
     fm_pending_reply_mark_delivered() {
       local pending_state=$1 pending_corr=$2 pending_epoch=$3 pending_rec phase
       printf '%s\n' "${BASHPID:-$$}" >> "$calls"
@@ -1452,7 +1347,9 @@ test_unknown_backend_state_uses_capture_fallback() {
       fm_pending_reply_mark_delivered "$state" "$corr"
       fm_write_secondmate_meta "$state/hibit.meta" "$sm_home" "session:fm-hibit" alpha pi
       [ "$backend" = tmux ] || printf 'backend=%s\n' "$backend" >> "$state/hibit.meta"
+      # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
       fm_backend_busy_state() { printf 'unknown'; }
+      # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
       fm_backend_capture() { printf '%s' "$FM_PENDING_TEST_CAPTURE"; }
       # Invoked indirectly through FM_PENDING_REPLY_SEND_HOOK.
       # shellcheck disable=SC2329
@@ -1509,7 +1406,9 @@ test_kimi_capture_fallback_uses_recorded_harness() (
   corr=$(fm_pending_reply_create "$home" "$state" hibit "kimi fallback")
   fm_pending_reply_mark_delivered "$state" "$corr"
   fm_write_secondmate_meta "$state/hibit.meta" "$sm_home" "session:fm-hibit" alpha kimi
+  # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
   fm_backend_busy_state() { printf 'unknown'; }
+  # shellcheck disable=SC2329 # bin/fm-pending-reply-lib.sh calls it.
   fm_backend_capture() { printf '%s' "$FM_PENDING_KIMI_CAPTURE"; }
   export FM_PENDING_KIMI_CAPTURE=' 🌑 · Tip: ask Kimi to schedule tasks, e.g. "remind me at 5pm"'
 

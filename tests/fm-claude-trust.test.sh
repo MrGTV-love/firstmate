@@ -45,11 +45,11 @@ trusted_paths() {  # <store>
 }
 
 assert_trusted() {  # <store> <path> <msg>
-  trusted_paths "$1" | grep -Fqx "$2" || fail "$3"
+  grep -Fqx "$2" < <(trusted_paths "$1") || fail "$3"
 }
 
 assert_not_trusted() {  # <store> <path> <msg>
-  trusted_paths "$1" | grep -Fqx "$2" && fail "$3"
+  grep -Fqx "$2" < <(trusted_paths "$1") && fail "$3"
   return 0
 }
 

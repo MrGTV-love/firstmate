@@ -56,6 +56,21 @@ Recorded admission modes (sample, baseline, admit, probe; wrapper also owns run)
     fraction, multiplier, hysteresis, swap cutoff, or unused-memory cutoff is
     guessed. A matching baseline is retained unchanged; an invalid, spreadless
     or other-host baseline is replaced.
+  - Each process row also carries footprint_bytes, the physical footprint
+    that also counts compressed pages RSS omits; a process can hold tens of
+    GiB of footprint while its RSS shows one or two. The census reads it where
+    libproc allows, which excludes other users' processes such as root
+    daemons. probe fills those from setuid top's MEM column, which takes
+    seconds, so admission never runs it. If top or the identity recheck after
+    it fails, probe records footprint_error and still succeeds.
+    top_footprints lists the ten largest known footprints. probe also records
+    unreadable_footprints: pid, start_us and footprint_bytes of up to the 200
+    largest processes filled from top at 256 MiB or more. A pressure
+    deferral names the three largest, joining a process unreadable here to the
+    latest root probe reading's unreadable_footprints (top_footprints for a
+    reading without that field) by pid and exact kernel start time (start_us)
+    and stamping that reading's time. Footprints are diagnostic only: they
+    never change admission, the alarm or any calibration.
   - Readings must cover a known-healthy workload. A process already oversized
     when measured is part of the envelope; it is empirical, not a safe
     allocation bound, and an alarm is an observation, not a leak diagnosis.
@@ -392,8 +407,12 @@ def admission_sample():
                 type(p.get("fleet")) is not bool or "rss_bytes" not in p or
                 "run" not in p or not (p["run"] is None or isinstance(p["run"], str)) or
                 (p["rss_bytes"] is not None and
-                 (type(p["rss_bytes"]) is not int or p["rss_bytes"] < 0)) for p in rows):
+                 (type(p["rss_bytes"]) is not int or p["rss_bytes"] < 0)) or
+                (p.get("footprint_bytes") is not None and
+                 (type(p["footprint_bytes"]) is not int or p["footprint_bytes"] < 0)) for p in rows):
             raise ValueError("invalid process census")
+        for row in rows:
+            row.setdefault("footprint_bytes", None)
         # Ownership propagates by PPID, not executable names or string matches
         # against unrelated node/python commands.
         owned = {p["pid"] for p in rows if p["fleet"]}
@@ -507,11 +526,60 @@ def headroom_derive(path, report):
         return None, f"calibration {path} unusable: {exc}"
 
 
+def top_footprints():
+    """Setuid top's MEM column (physical footprint) by pid, including other users' processes."""
+    units = {"B": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
+    output = admission_read(["/usr/bin/top", "-l1", "-stats", "pid,mem"])
+    return {int(m[1]): int(float(m[2]) * units[m[3]])
+            for m in re.finditer(r"^\s*(\d+)\s+([\d.]+)([BKMGT])[+-]?\s*$", output, re.MULTILINE)}
+
+
+def probe_footprints(readings_path):
+    """Footprints by (pid, start_us) from the latest root probe reading, with its time."""
+    try:
+        with open(readings_path, "rb") as f:
+            position, tail = f.seek(0, os.SEEK_END), b""
+            while position > 0:
+                step = min(position, 256 << 10)
+                position -= step
+                f.seek(position)
+                lines = (f.read(step) + tail).split(b"\n")
+                tail = lines[0] if position > 0 else b""
+                for line in reversed(lines[1:] if position > 0 else lines):
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if (isinstance(row, dict) and row.get("source") == "probe" and
+                            isinstance(row.get("top_footprints"), list)):
+                        recorded = row.get("unreadable_footprints")
+                        if not isinstance(recorded, list):
+                            recorded = row["top_footprints"]
+                        return {(p.get("pid"), p.get("start_us")): p["footprint_bytes"]
+                                for p in recorded
+                                if isinstance(p, dict) and type(p.get("start_us")) is int and
+                                type(p.get("footprint_bytes")) is int}, row.get("checked_at")
+    except OSError:
+        pass
+    return {}, None
+
+
+def largest_footprints(processes, count):
+    known = (p for p in processes if p.get("footprint_bytes") is not None)
+    return sorted(known, key=lambda p: p["footprint_bytes"], reverse=True)[:count]
+
+
 def admission_evaluate(report, baseline):
     """Pressure or unreadable facts defer new work; the recorded margin and RSS alarm never do."""
     reasons = list(report["errors"])
     if (report.get("pressure_level") or 0) >= 2:
-        reasons.append(f"native memory pressure level {report['pressure_level']} (2 or higher defers)")
+        reason = f"native memory pressure level {report['pressure_level']} (2 or higher defers)"
+        largest = largest_footprints(report["processes"], 3)
+        if largest:
+            reason += "; largest physical footprints: " + ", ".join(
+                f"{p['comm']} PID {p['pid']} {p['footprint_bytes'] / 1024 ** 3:.1f} GiB"
+                + (f" (probe {p['footprint_from']})" if p.get("footprint_from") else "") for p in largest)
+        reasons.append(reason)
     alarms, hold = [], []
     if baseline is not None:
         for p in report["processes"]:
@@ -577,6 +645,29 @@ def admission_main(argv):
     if baseline is not None and baseline["smallest_reading_max_bytes"] >= baseline["non_fleet_max_bytes"]:
         baseline, calibration = None, f"baseline {args.baseline} unusable: its readings show no spread"
     headroom, headroom_calibration = headroom_derive(args.calibration, report)
+    unread = [p for p in report["processes"] if p["footprint_bytes"] is None]
+    filled = []
+    if unread and args.mode == "probe":
+        try:
+            found = top_footprints()
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            report["footprint_error"] = f"top: {exc}"
+        else:
+            try:
+                again = {(p["pid"], p.get("start_us")) for p in json.loads(admission_read(
+                    [sys.executable, str(Path(__file__).with_name("fm-proc-info.py")), "memory"]))}
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+                again, report["footprint_error"] = set(), f"identity recheck: {exc}"
+            for p in unread:
+                if type(p.get("start_us")) is int and (p["pid"], p["start_us"]) in again:
+                    p["footprint_bytes"] = found.get(p["pid"])
+                    if p["footprint_bytes"] is not None and p["footprint_bytes"] >= 256 << 20:
+                        filled.append(p)
+    elif unread and (report.get("pressure_level") or 0) >= 2:
+        found, checked_at = probe_footprints(args.baseline.with_name("memory-readings.jsonl"))
+        for p in unread:
+            if (p["pid"], p.get("start_us")) in found:
+                p["footprint_bytes"], p["footprint_from"] = found[(p["pid"], p["start_us"])], checked_at
     reasons, alarms, hold = admission_evaluate(report, baseline)
     # Only an explicit baseline operation writes the envelope; a matching one is
     # never silently re-learned, so a growing process cannot hide in it.
@@ -602,6 +693,11 @@ def admission_main(argv):
     report["alarm_hold"] = hold
     report["top_processes"] = sorted((p for p in report["processes"] if p["rss_bytes"] is not None),
                                      key=lambda p: p["rss_bytes"], reverse=True)[:10]
+    report["top_footprints"] = largest_footprints(report["processes"], 10)
+    if args.mode == "probe":
+        report["unreadable_footprints"] = [
+            {"pid": p["pid"], "start_us": p["start_us"], "footprint_bytes": p["footprint_bytes"]}
+            for p in largest_footprints(filled, 200)]
     del report["processes"]
     payload = (json.dumps(report, ensure_ascii=True) + "\n").encode()
     # One append syscall per reading keeps concurrent starts' JSONL rows intact.

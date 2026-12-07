@@ -3,6 +3,13 @@
 #
 # Runs ShellCheck's default severity and extended, source-aware analysis with
 # ambient configuration disabled and one maintained ShellCheck version.
+# Dataflow analysis is local to each root (--extended-analysis=local): every
+# other check follows sources, and each sourced library gets its own dataflow
+# as a canonical root. Whole-closure dataflow grows with a root's code times
+# the variables in scope, which put bin/fm-spawn.sh past 24 GB resident. When
+# adopted, local dataflow reported every finding whole-closure dataflow did on
+# each canonical root it could finish, plus SC2329 for each function a root
+# defines that only a sourced file calls; those carry a disable naming the caller.
 # CI selects the complete canonical set; local branches select changed files,
 # known transitive sourcing callers, and possible callers of unresolved imports.
 # Every mode attempts --norc --external-sources and the same diagnostic rules.
@@ -27,7 +34,7 @@
 #   - In CI (GITHUB_ACTIONS=true or CI=true), on the main branch, or when no
 #     merge-base against origin/main (or local main) can be found, it lints
 #     the full canonical set: bin/*.sh bin/backends/*.sh tests/*.sh, with
-#     --external-sources and full dataflow first. CI coverage never depends
+#     --external-sources and local dataflow first. CI coverage never depends
 #     on a local diff; memory failures may take the narrower retry below.
 #   - Otherwise it selects canonical roots whose transitive source closure
 #     contains a path changed since the merge-base, including staged, unstaged,
@@ -120,7 +127,7 @@
 # Partitions are complete, disjoint, and measured-duration balanced; --list-files
 # exposes their actual roots. A root without a measured hint gets 6000 ms,
 # rounded above the observed 5352 ms per-root mean; it is never omitted.
-# Partition mode starts with full source-aware analysis, never changed-only
+# Partition mode starts with complete source-aware analysis, never changed-only
 # or --fast, and does not accept explicit paths. Each partition also runs
 # workflow lint and backend-purity checks, keeping either invocation
 # independently useful.
@@ -198,7 +205,7 @@
 #   fm-lint.sh --help                  print this usage
 set -u
 
-REQUIRED_SHELLCHECK=0.11.0
+REQUIRED_SHELLCHECK=0.12.0
 # Cross-file codes that need --external-sources. No-source checks (the
 # memory fallback) cannot judge them.
 LOCAL_NOX_EXCLUDE=SC1091,SC2034,SC2153,SC2329
@@ -529,9 +536,9 @@ fm_lint_worker() {  # <manifest> <output-dir> <shard-index>
     trap 'fm_lint_worker_stop; exit 129' HUP
     trap 'fm_lint_worker_stop; exit 130' INT
     trap 'fm_lint_worker_stop; exit 143' TERM
-    FM_LINT_WORKER_ARGS=(--norc --external-sources)
+    FM_LINT_WORKER_ARGS=(--norc --external-sources --extended-analysis=local)
     if [ "${FM_LINT_INTERNAL_FAST:-0}" -eq 1 ]; then
-      FM_LINT_WORKER_ARGS+=(--extended-analysis=false)
+      FM_LINT_WORKER_ARGS=(--norc --external-sources --extended-analysis=false)
     fi
     : > "$output.out"
     for entry in "${root_entries[@]}"; do
@@ -708,7 +715,8 @@ fm_lint_run_workflows() {
 
 # Backend adapters belong behind tasks-axi. Keep direct Beads CLI invocations
 # out of firstmate's core scripts so every configured backend follows the same
-# lifecycle path.
+# lifecycle path. The same pass keeps the supervision grace and the watcher
+# beacon age in their one owner, bin/fm-wake-lib.sh.
 fm_lint_run_backend_purity() {
   if [ -r "$SELF_DIR/fm-duration.py" ]; then
     if [ -n "${CHANGED_BASE:-}" ] && [ -n "${merge_base:-}" ]; then
@@ -936,6 +944,18 @@ fm_lint_run_backend_purity() {
       return count
     }
     /^[[:space:]]*#/ { next }
+    # The supervision grace and the watcher beacon age have one owner,
+    # bin/fm-wake-lib.sh. A numeric grace default or a direct beacon-age read
+    # anywhere else is a second definition that drifts from the first.
+    FILENAME !~ /(^|\/)bin\/fm-wake-lib\.sh$/ {
+      if ($0 ~ /(FM_GUARD_GRACE|FM_WATCHER_STALE_GRACE)(:-|=)[0-9]/ \
+        || $0 ~ /(^|[^[:alnum:]_])([[:alnum:]_]*_)?(grace|GRACE)=300([^0-9]|$)/ \
+        || $0 ~ /(^|[^[:alnum:]_])(grace|GRACE)="?[$][{][0-9]+:-300[}]/)
+        print FILENAME ":" FNR ": supervision grace literal; default to ${FM_GUARD_GRACE:-$(fm_poll_derived_grace)} (bin/fm-wake-lib.sh)"
+      if ($0 ~ /(fm_path_age|fm_path_mtime|stat_mtime|stat[[:space:]]+-[fc]|[[:space:]]-(nt|ot|newer)[[:space:]])/ \
+        && $0 ~ /(last-watcher-beat|[$][{]?[[:alnum:]_]*([Bb][Ee][Aa][Tt]|[Bb][Ee][Aa][Cc][Oo][Nn]))/)
+        print FILENAME ":" FNR ": watcher beacon age read; use fm_watcher_beacon_fresh or fm_watcher_beacon_age (bin/fm-wake-lib.sh)"
+    }
     {
       count=split_commands($0, segments)
       for (i=1; i<=count; i++) {
@@ -1245,7 +1265,6 @@ bin/fm-control.sh	39808
 bin/fm-cpu-pass.sh	167
 bin/fm-crew-state.sh	30829
 bin/fm-cursor-lib.sh	215
-bin/fm-decision-hold.sh	315
 bin/fm-devin-config.sh	165
 bin/fm-dispatch-capacity-lib.sh	2874
 bin/fm-dispatch-capacity.sh	3073
@@ -1858,7 +1877,7 @@ fi
 if [ "$FAST" -eq 1 ]; then
   printf 'fm-lint.sh: fast local mode; ShellCheck extended analysis disabled\n' >&2
 else
-  printf 'fm-lint.sh: full ShellCheck extended analysis enabled\n' >&2
+  printf 'fm-lint.sh: ShellCheck extended analysis enabled, dataflow local to each root\n' >&2
 fi
 
 if [ "$CHANGED_MODE" -eq 1 ] && [ "$ROOT_COUNT" -eq 0 ]; then
@@ -1886,13 +1905,12 @@ ROOT_SECONDS=${FM_LINT_ROOT_SECONDS:-1200}
 ROOT_GRACE=${FM_LINT_ROOT_GRACE:-5}
 # 12 GiB of virtual address space per analysis process. ulimit -v caps
 # address space, not resident memory; ShellCheck's GHC runtime reserves about
-# a third of that space, leaving ~8 GiB usable heap per root. Measured x86_64
-# demand for the heaviest roots is near 5.5-6 GiB: the 8 GiB address-space
-# cap's ~5.33 GiB wall caught bin/fm-spawn.sh, bin/fm-teardown.sh,
-# tests/fm-pending-reply.test.sh, and
-# tests/fm-launch-prompt-signals-live-e2e.test.sh. CI runs up to FM_LINT_JOBS=2
+# a third of that space, leaving ~8 GiB usable heap per root. With local
+# dataflow, measured macOS arm64 demand (the larger of resident size and
+# footprint) peaks at 7.7 GiB for bin/fm-spawn.sh and stays at or under
+# 6.4 GiB for every other root; the next root to split is bin/fm-spawn.sh. CI runs up to FM_LINT_JOBS=2
 # workers per lint job (with ShellCheck cache opt-in via FM_LINT_ALLOW_CI_CACHE=1):
-# two of those measured 5.5-6 GiB roots fit the 16 GiB hosted runner. Local lint
+# the two heaviest roots together (14.1 GiB) fit the 16 GiB hosted runner. Local lint
 # also defaults to two workers; two such caps allow ~16 GiB resident plus host
 # overhead, so use FM_LINT_JOBS=1 on smaller local machines. A root that exceeds
 # its cap fails by name.

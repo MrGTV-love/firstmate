@@ -5,12 +5,14 @@ fm-arm-pretool-check.test.sh
 fm-ask-user-authority.test.sh
 fm-bearings-board.test.sh
 fm-brief-execution-order.test.sh
+fm-brief-reply-child-state.test.sh
 fm-brief.test.sh
 fm-calm-claude-mod.test.sh
 fm-calm-pi-extension.test.sh
 fm-captain-hold-archive.test.sh
 fm-captain-hold-cleanup.test.sh
 fm-captain-hold-keyed-answers.test.sh
+fm-captain-hold-keyed-deck-shapes.test.sh
 fm-captain-hold-lifecycle.test.sh
 fm-captain-hold-reconcile.test.sh
 fm-captain-hold-release-attended.test.sh
@@ -18,11 +20,13 @@ fm-captain-hold-sweep.test.sh
 fm-classify-decision-key.test.sh
 fm-composer-ghost.test.sh
 fm-composer-lib.test.sh
+fm-crew-state-terminal-precedence.test.sh
 fm-crew-state.test.sh
 fm-devin-harness.test.sh
 fm-dispatch-capacity.test.sh
 fm-documentation-audiences.test.sh
 fm-dod-contract.test.sh
+fm-dod-gate-mirror.test.sh
 fm-dod-lib.test.sh
 fm-duration-native-sample.test.sh
 fm-duration.test.sh
@@ -58,6 +62,7 @@ fm-task-delivery.test.sh
 fm-test-isolation-proof.test.sh
 fm-test-manifests.test.sh
 fm-test-run-moved-treehouse.test.sh
+fm-test-run-selection.test.sh
 fm-test-run.test.sh
 fm-test-size-guard.test.sh
 fm-test-wait-until.test.sh

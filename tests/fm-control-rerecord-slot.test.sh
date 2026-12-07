@@ -255,7 +255,7 @@ test_L13_check_names_a_pending_reconcile() {
   out=$(rr_run --check); rc=$?
   expect_code 0 "$rc" "L13"$'\n'"$out"
   assert_contains "$out" "pending_audit=$RR_L13_AUDIT result=pending state=untouched-staged" "L13"
-  printf '%s\n' "$out" | grep -qxF "write_would=reconcile-pending:${RR_L13_AUDIT##*/}" \
+  grep -qxF "write_would=reconcile-pending:${RR_L13_AUDIT##*/}" <<<"$out" \
     || fail "L13: expected write_would=reconcile-pending:${RR_L13_AUDIT##*/} with no refusal"$'\n'"$out"
   assert_contains "$out" 'verdict_basis=pre-reconcile' "L13"
   assert_contains "$out" "manifest_sha256=$(rr_msha)" "L13"
@@ -396,7 +396,7 @@ test_RP1_the_replay_and_the_write_give_one_content_verdict() {
   expect_code 0 "$rc" "RP1 write"$'\n'"$out"
   [ "$(printf '%s\n' "$RR_REPLAY" | wc -l | tr -d ' ')" -gt 1 ] || fail "RP1: the replay printed no report lines: $RR_REPLAY"
   while IFS= read -r line; do
-    printf '%s\n' "$out" | grep -qxF -- "$line" || fail "RP1: the write did not print the replay's report line '$line'"$'\n'"$out"
+    grep -qxF -- "$line" <<<"$out" || fail "RP1: the write did not print the replay's report line '$line'"$'\n'"$out"
   done < <(printf '%s\n' "$RR_REPLAY" | sed -n '2,$p')
   rr_setup_H6 RP1-refused
   rr_replay_before_write RP1-refused

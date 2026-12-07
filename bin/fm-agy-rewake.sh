@@ -60,7 +60,6 @@ FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
-GRACE=${FM_GUARD_GRACE:-300}
 WATCH="$SCRIPT_DIR/fm-watch.sh"
 CHANNEL="$STATE/.agy-rewake-channel"
 PIDFILE="$STATE/.agy-rewake.pid"
@@ -81,6 +80,7 @@ case "$SEND_BACKOFF" in ''|*[!0-9]*) SEND_BACKOFF=2 ;; esac
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
+GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
 # shellcheck source=bin/fm-supervision-engine-lib.sh
@@ -207,7 +207,7 @@ session_still_ours() {
   [ "$(channel_get conversation 2>/dev/null)" = "$RUN_CONV" ] || return 1
   # A queued wake (e.g. the last process-event source's terminal result, whose
   # .source registration is already gone) still needs this cycle to deliver it.
-  fm_supervision_needed "$STATE" "$GRACE" || [ -s "$STATE/.wake-queue" ] || return 1
+  fm_supervision_needed "$STATE" || [ -s "$STATE/.wake-queue" ] || return 1
 }
 
 claim_pidfile() {

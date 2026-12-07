@@ -26,6 +26,12 @@ set -u
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$ROOT/bin/fm-timeout-lib.sh"
 
+# FM_STARTUP_NETWORK_TEST_LAG=<seconds> stands in for a loaded CI host in the
+# two cases that used to race one: it delays the fake sweep before it records a
+# timing, and the harvest after a result is published. Both must pass at any lag
+# well under the stage's default budgets, so neither may lean on a short budget.
+TEST_LAG=${FM_STARTUP_NETWORK_TEST_LAG:-0}
+
 TMP_ROOT=$(fm_test_tmproot fm-startup-network-tests)
 DRAIN="$ROOT/bin/fm-wake-drain.sh"
 FM_TEST_CLEANUP_DIRS+=("$TMP_ROOT")
@@ -59,17 +65,18 @@ printf 'network=%s detect_only=%s\n' \
 # the stage actually hands that channel to its child and publishes what the child
 # wrote - the part of the contract this suite owns. What the real sweeps measure
 # is owned by tests/fm-bootstrap.test.sh.
+[ "${FM_FAKE_BOOTSTRAP_LAG:-0}" = 0 ] || sleep "$FM_FAKE_BOOTSTRAP_LAG"
 if [ -n "${FM_TIMING_LOG:-}" ]; then
   . "$(dirname "$0")/fm-timing-lib.sh"
   fm_timing_record phase "${FM_FAKE_TIMING_PHASE:-gh-auth}" \
     "$(( $(fm_timing_now_ms) - 1500 ))" "${FM_FAKE_TIMING_DETAIL:-}"
-  # Once it has said so, a sweep asked to report its record blocks until it is
-  # stopped, or until the test shell that asked is gone.
-  if [ -n "${FM_FAKE_TIMING_RECORDED:-}" ] && : > "$FM_FAKE_TIMING_RECORDED"; then
-    while kill -0 "${FM_FAKE_TEST_SHELL:?}" 2>/dev/null; do sleep 0.2; done
-  fi
 fi
 [ -z "${FM_FAKE_BOOTSTRAP_SLEEP:-}" ] || sleep "$FM_FAKE_BOOTSTRAP_SLEEP"
+# FM_FAKE_BOOTSTRAP_HOLD=<file>: stay mid-sweep until the case creates that file
+# (or its world is removed), so "still running" never depends on host speed.
+if [ -n "${FM_FAKE_BOOTSTRAP_HOLD:-}" ]; then
+  while [ ! -e "$FM_FAKE_BOOTSTRAP_HOLD" ] && [ -d "${FM_FAKE_BOOTSTRAP_HOLD%/*}" ]; do sleep 0.1; done
+fi
 [ -z "${FM_FAKE_BOOTSTRAP_OUT:-}" ] || printf '%s\n' "$FM_FAKE_BOOTSTRAP_OUT"
 exit "${FM_FAKE_BOOTSTRAP_RC:-0}"
 SH
@@ -101,7 +108,7 @@ SH
 # waits for its record rather than assuming instant publication.
 await_worker_record() {  # <home>
   local home=$1 waited=0
-  while [ ! -s "$home/state/.startup-network.status" ] && [ "$waited" -lt 100 ]; do
+  while [ ! -s "$home/state/.startup-network.status" ] && [ "$waited" -lt 600 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
@@ -181,21 +188,28 @@ await_pid_exit() {  # <pid> <tenths>
 # exactly as long as the network work it was supposed to get off the critical
 # path, so this asserts both halves: start returns fast, AND the pipe closes
 # while the worker is still running.
+#
+# The fake sweep is held until this case releases it, so `start` returning at all
+# proves it did not wait for the worker; both sides of the pipe run under a 60s
+# bound and both statuses are checked, so a regression fails instead of hanging.
+# A wall-clock "returned within 4s" check
+# failed on loaded hosts while start was correct.
 test_start_returns_without_holding_the_callers_stdout() {
-  local rec home root log started elapsed pending
+  local rec home root log pending st_start st_read
   rec=$(new_world start-nonblocking)
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
 
-  started=$(date +%s)
-  # Command substitution reads to EOF, exactly like a hook harvesting hook output.
-  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=10 \
-    run_stage "$home" "$root" start --locked 1 --harvest-pid $$ >/dev/null
-  elapsed=$(( $(date +%s) - started ))
-
-  [ "$elapsed" -lt 4 ] || fail "start blocked for ${elapsed}s behind a 10s worker"
+  PATH="$root/bin:$PATH" FM_FAKE_HARNESS_PID=$$ FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
+    FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_HOLD="$home/release" \
+    fm_run_timed 60 "$root/bin/fm-startup-network.sh" start --locked 1 --harvest-pid $$ \
+    | fm_run_timed 60 cat > "$home/start.stdout"
+  st_start=${PIPESTATUS[0]} st_read=${PIPESTATUS[1]}
+  [ "$st_start" -eq 0 ] || fail "start did not return while its worker was still mid-sweep (status $st_start)"
+  [ "$st_read" -eq 0 ] || fail "start's stdout pipe did not reach EOF while its worker was still mid-sweep (status $st_read)"
+  [ ! -s "$home/start.stdout" ] || fail "start wrote to the caller's stdout: $(cat "$home/start.stdout")"
   await_worker_record "$home"
   pending=$(run_stage "$home" "$root" report)
   [ "$(printf '%s\n' "$pending" | head -1)" = "IN PROGRESS - the deferred network checks have not finished yet." ] \
@@ -204,25 +218,30 @@ EOF
     "the pending guidance still promised a wake for clean success"
   assert_contains "$pending" "$root/bin/fm-startup-network.sh report" \
     "the pending guidance omitted the durable on-demand report path"
+  : > "$home/release"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the worker never published"
   assert_grep 'network=only' "$log" "the worker did not run bootstrap's network-only phase"
   pass "fm-startup-network: start returns immediately and never holds the caller's stdout open"
 }
 
+# The claimant lives until this case kills it, and the delivery window is the
+# stage's default, so harvest acknowledges the result however late a loaded host
+# schedules it; a short-lived claimant or window let the worker give up first.
 test_harvest_acknowledgement_suppresses_the_wake_and_no_claim_produces_it() {
-  local rec home root log claimant output waited=0 worker_pid
+  local rec home root log claimant output worker_pid
   rec=$(new_world claim-handshake)
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
 
-  sleep 30 &
+  sleep 600 &
   claimant=$!
-  FM_SESSION_START_TIMEOUT=15 FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_OUT='acknowledged result' \
+  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_OUT='acknowledged result' \
     run_stage "$home" "$root" start --locked 0 --harvest-pid "$claimant"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the claimed worker never published"
   worker_pid=$(sed -n 's/^pid=//p' "$home/state/.startup-network.status")
+  sleep "$TEST_LAG"
   output=$(run_stage "$home" "$root" harvest --pid "$claimant")
   assert_contains "$output" "acknowledged result" \
     "harvest did not print the finished result it acknowledged"
@@ -230,11 +249,7 @@ EOF
     || fail "harvest did not durably acknowledge the result it printed"
   kill "$claimant" 2>/dev/null || true
   wait "$claimant" 2>/dev/null || true
-  while kill -0 "$worker_pid" 2>/dev/null && [ "$waited" -lt 50 ]; do
-    sleep 0.1
-    waited=$((waited + 1))
-  done
-  ! kill -0 "$worker_pid" 2>/dev/null \
+  await_pid_exit "$worker_pid" 600 \
     || fail "the worker did not settle after harvest acknowledged its result"
   [ ! -s "$home/state/.wake-queue" ] \
     || fail "a result harvest acknowledged also queued a wake: $(cat "$home/state/.wake-queue")"
@@ -620,34 +635,37 @@ EOF
   pass "fm-startup-network: a new lock owner gets a distinct worker generation"
 }
 
+# The sweep is held mid-flight until this case releases it, so the takeover
+# always meets a live lease, and the 60s bound separates refusing at once from
+# waiting for the sweep. A 6s sweep and a "refused within 4s" check both raced a
+# loaded host.
 test_lock_takeover_stays_read_only_while_a_sweep_holds_the_lease() {
-  local rec home root log next_owner new_owner out rc started elapsed waited=0
+  local rec home root log next_owner new_owner out rc waited=0
   rec=$(new_world sweep-lease)
   IFS='|' read -r home root log <<EOF
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
-  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_SLEEP=6 \
+  FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_HOLD="$home/release" \
     run_stage "$home" "$root" start --locked 1 --harvest-pid $$
-  while [ ! -s "$log" ] && [ "$waited" -lt 50 ]; do
+  while [ ! -s "$log" ] && [ "$waited" -lt 600 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
   [ -s "$log" ] || fail "the mutating sweep never started"
 
   next_owner=$(/bin/ps -o ppid= -p $$ | tr -d ' ')
-  started=$(date +%s)
   rc=0
   out=$(PATH="$root/bin:$PATH" FM_FAKE_HARNESS_PID="$next_owner" \
-    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-lock.sh" 2>&1) || rc=$?
-  elapsed=$(( $(date +%s) - started ))
+    FM_HOME="$home" FM_ROOT_OVERRIDE="$root" fm_run_timed 60 "$root/bin/fm-lock.sh" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "lock takeover succeeded while the prior sweep was mutating"
-  [ "$elapsed" -lt 4 ] || fail "lock takeover blocked ${elapsed}s behind deferred network work"
+  ! fm_timed_out "$rc" || fail "lock takeover blocked behind deferred network work"
   assert_contains "$out" "operate read-only" \
     "a lease-blocked takeover did not fail closed to read-only: $out"
   [ "$(cat "$home/state/.lock")" = "$$" ] \
     || fail "the lease-blocked takeover replaced the prior owner"
 
+  : > "$home/release"
   run_stage "$home" "$root" wait 30 >/dev/null || fail "the leased sweep never settled"
   out=$(PATH="$root/bin:$PATH" FM_FAKE_HARNESS_PID="$next_owner" \
     FM_HOME="$home" FM_ROOT_OVERRIDE="$root" "$root/bin/fm-lock.sh" 2>&1) \
@@ -740,17 +758,10 @@ EOF
 
 # A run that hit the bound is exactly the run worth attributing, so whatever the
 # killed sweeps managed to record must survive rather than being discarded with
-# them. A wall-clock bound would race the sweep to its record, and on a loaded
-# host the bound wins before the sweep has recorded anything. So the bound here
-# expires on an event: a stand-in timeout, first on the stage's PATH, runs the
-# sweep in a group of its own and, once the sweep has recorded, stops it exactly
-# as an expiring GNU timeout does (TERM to that group, exit 124). The sweep
-# blocks once it has recorded, so the run ends only through that stop, however
-# it is scheduled. The stand-in never expires on the stage's own clock bound,
-# which it would race; only a sweep that wedges before recording meets a clock,
-# the repository's no-progress interval, which turns that hang into a failure.
-# It signals the group only while the sweep is its unreaped child, so the group
-# cannot have been reused.
+# them. The fake sweep records and then exits 124, the status fm_run_timed
+# returns when the bound kills it, so the record always precedes the cut-off; a
+# real 1s bound raced the inactive scan and the sweep's startup on a loaded host.
+# test_the_stage_bound_is_reported_not_swallowed owns the real bound firing.
 test_a_bounded_run_still_publishes_the_timings_it_managed_to_record() {
   local rec home root log report_out
   rec=$(new_world timings-partial)
@@ -758,49 +769,16 @@ test_a_bounded_run_still_publishes_the_timings_it_managed_to_record() {
 $rec
 EOF
   printf '%s\n' $$ > "$home/state/.lock"
-  cat > "$root/bin/timeout" <<'PL'
-#!/usr/bin/env perl
-use strict;
-use warnings;
-use POSIX qw(:sys_wait_h);
-my $kill_after = $ARGV[0] eq "-k" ? (splice @ARGV, 0, 2)[1] : 1;
-shift @ARGV;
-my $wedged_at = time + $ENV{FM_FAKE_NO_PROGRESS_SECS};
-my $child = fork // die "fork failed\n";
-if (!$child) {
-  setpgrp(0, 0);
-  exec { $ARGV[0] } @ARGV or die "exec failed: $!\n";
-}
-setpgrp($child, $child);
-while (waitpid($child, WNOHANG) != $child) {
-  if (-e $ENV{FM_FAKE_TIMING_RECORDED} || time >= $wedged_at) {
-    kill "TERM", -$child;
-    my $kill_at = time + $kill_after;
-    until (waitpid($child, WNOHANG) == $child) {
-      if (time >= $kill_at) {
-        kill "KILL", -$child;
-        waitpid $child, 0;
-        last;
-      }
-      select undef, undef, undef, 0.05;
-    }
-    exit 124;
-  }
-  select undef, undef, undef, 0.05;
-}
-exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
-PL
-  chmod +x "$root/bin/timeout"
 
-  FM_STARTUP_NETWORK_TIMEOUT=1 FM_SESSION_START_TIMEOUT=2 FM_FAKE_TIMING_RECORDED="$home/timing-recorded" \
-    FM_FAKE_TEST_SHELL=$$ FM_FAKE_NO_PROGRESS_SECS="$(fm_progress_quiet_secs)" FM_FAKE_BOOTSTRAP_LOG="$log" \
+  FM_STARTUP_NETWORK_TIMEOUT=60 FM_SESSION_START_TIMEOUT=2 \
+    FM_FAKE_BOOTSTRAP_LOG="$log" FM_FAKE_BOOTSTRAP_RC=124 FM_FAKE_BOOTSTRAP_LAG="$TEST_LAG" \
     FM_FAKE_TIMING_PHASE=secondmate-liveness FM_FAKE_TIMING_DETAIL='mate-a@host-one' \
     run_stage "$home" "$root" run --locked 1
 
   [ "$(sed -n 's/^state=//p' "$home/state/.startup-network.status")" = timeout ] \
     || fail "the bounded run did not record itself as timed out"
   report_out=$(run_stage "$home" "$root" report)
-  assert_contains "$report_out" "hit the 1s bound" "the bound stopped being reported"
+  assert_contains "$report_out" "hit the 60s bound" "the bound stopped being reported"
   assert_contains "$report_out" "secondmate-liveness mate-a@host-one" \
     "a timed-out run discarded the partial timings its sweeps had already recorded"
   pass "fm-startup-network: a timed-out run still publishes the partial timings it recorded"

@@ -51,419 +51,8 @@ cleanup_workers() {
 }
 trap cleanup_workers EXIT
 
-# --- the fake pool ------------------------------------------------------------
-
-# make_world builds one isolated world and sets W, HOME_DIR, STATE, DATA, POOL,
-# ORIGIN and COPY (the task's pool copy: <pool root>/pool1/1/repo, a linked
-# worktree of the task's project, the clone $W/project, with the pool's
-# treehouse-state.json at <pool root>/pool1). The project ignores .claude/
-# unless IGNORE_CLAUDE=0 is set, which leaves a clone under .claude/worktrees
-# visible to `git status` as an untracked directory.
-make_world() {
-  local seed
-  WN=$((WN + 1))
-  W="$TMP_ROOT/w$WN"
-  HOME_DIR="$W/home"
-  STATE="$HOME_DIR/state"
-  DATA="$HOME_DIR/data"
-  POOL="$W/th"
-  ORIGIN="$W/origin.git"
-  COPY="$POOL/pool1/1/repo"
-  mkdir -p "$STATE" "$DATA" "$HOME_DIR/config" "$POOL/pool1/1" "$W/bin" "$W/fakehome"
-  printf 'backend = "markdown"\n\n[markdown]\npath = "data/backlog.md"\n' > "$HOME_DIR/.tasks.toml"
-  git init -q --bare "$ORIGIN"
-  git -C "$ORIGIN" symbolic-ref HEAD refs/heads/main
-  seed="$W/seed"
-  git clone -q "$ORIGIN" "$seed" 2>/dev/null
-  git -C "$seed" checkout -q -b main
-  printf '%s\n' '.venv/' 'node_modules/' '__pycache__/' '.DS_Store' '.tac/' '.mypy_cache/' '*.local' > "$seed/.gitignore"
-  [ "${IGNORE_CLAUDE:-1}" = 0 ] || printf '%s\n' '.claude/' >> "$seed/.gitignore"
-  printf 'readme\n' > "$seed/README.md"
-  git -C "$seed" add -A
-  git -C "$seed" commit -q -m base
-  git -C "$seed" push -q origin main
-  rm -rf "$seed"
-  git clone -q "$ORIGIN" "$W/project" 2>/dev/null
-  git -C "$W/project" worktree add -q -b fm/t1 "$COPY" origin/main
-  printf '{"worktrees":[{"name":"1","path":"%s","leased":true,"lease_holder":"t1"}]}\n' "$COPY" > "$POOL/pool1/treehouse-state.json"
-  printf 'work\n' > "$COPY/work.txt"
-  git -C "$COPY" add work.txt
-  git -C "$COPY" commit -q -m "task work"
-  git -C "$COPY" push -q origin fm/t1
-  squash_merge_into_main "$COPY"
-  install_stubs
-  mk_task t1 "$COPY"
-}
-
-# The task's PR is squash-merged: origin/main gets one new commit with exactly
-# the tree of <copy>'s HEAD, which is not a commit of the task's branch.
-squash_merge_into_main() {  # <copy>
-  local squash
-  squash=$(git -C "$1" commit-tree 'HEAD^{tree}' -p "$(git -C "$1" rev-parse origin/main)" -m "task work (#7)")
-  git -C "$1" push -q origin "$squash:refs/heads/main"
-  git -C "$1" fetch -q origin
-}
-
-install_stubs() {
-  cat > "$W/bin/treehouse" <<'SH'
-#!/usr/bin/env bash
-# Stand-in for treehouse. It accepts exactly the call the reaper makes and
-# removes the fake directory; every other call is logged and refused. Like the
-# real tool it refuses a copy that has a process working inside it and a leased
-# slot that is not merged (th-gate).
-printf '%s\n' "$*" >> "$TH_LOG"
-if [ "${1:-}" = destroy ] && [ "$#" -eq 4 ] && [ "$3" = --include-leased ] && [ "$4" = --yes ]; then
-  case "$2" in
-    "$TREEHOUSE_ROOT"/*/*/*) ;;
-    *) echo "stub treehouse: $2 is outside the fake pool" >&2; exit 3 ;;
-  esac
-  [ ! -s "$TH_FAIL" ] || { echo "stub treehouse: destroy refused" >&2; exit 4; }
-  "$(dirname "$0")/th-gate" "$2" || exit 1
-  "$(dirname "$0")/th-remove" "$2"
-  exit 0
-fi
-echo "stub treehouse: unexpected arguments: $*" >&2
-exit 9
-SH
-  cat > "$W/bin/th-remove" <<'SH'
-#!/usr/bin/env bash
-# Removes a destroyed slot the way `treehouse destroy` does: the directory and
-# the project's registration of that linked worktree.
-common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
-rm -rf "$1"
-[ -z "$common" ] || git --git-dir="$common" worktree prune 2>/dev/null || true
-exit 0
-SH
-  cat > "$W/bin/th-gate" <<'SH'
-#!/usr/bin/env bash
-# What the real `treehouse destroy <slot> --include-leased --yes` checks before
-# it removes a leased slot, in the real tool's words: a process with its working
-# directory inside the slot (the system lsof, not a fixture's; a process that
-# only has a file open there does not block it), a dirty slot (any line of
-# `git status --porcelain`, a nested clone's untracked directory included), and
-# work that is not merged. A slot counts as merged when its HEAD is on
-# origin/main or its tree is exactly origin/main's tree (a squash merge).
-copy=$1
-inuse=$(command -p lsof -a -d cwd +D "$copy" -t 2>/dev/null | sort -u | tr '\n' ' ')
-if [ -n "${inuse// /}" ]; then
-  echo "Skipped 1 worktree: [in-use:${inuse%% *}] $copy" >&2
-  echo "did not destroy 1 (in-use); re-run with --include-in-use" >&2
-  exit 1
-fi
-if [ -n "$(git -C "$copy" status --porcelain 2>/dev/null)" ]; then
-  echo "Skipped 1 worktree: [leased,dirty] $copy re-run with --include-unlanded to include" >&2
-  exit 1
-fi
-merged=0
-if git -C "$copy" merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
-  merged=1
-else
-  head_tree=$(git -C "$copy" rev-parse 'HEAD^{tree}' 2>/dev/null) \
-    && main_tree=$(git -C "$copy" rev-parse 'origin/main^{tree}' 2>/dev/null) \
-    && [ "$head_tree" = "$main_tree" ] && merged=1
-fi
-if [ "$merged" != 1 ]; then
-  echo "Skipped 1 worktree: [leased,unmerged] $copy" >&2
-  echo "did not destroy 1 (leased); re-run with --include-unlanded" >&2
-  exit 1
-fi
-exit 0
-SH
-  cat > "$W/bin/teardown-stub" <<'SH'
-#!/usr/bin/env bash
-# Stand-in for bin/fm-teardown.sh. Records how it was called, then behaves as
-# the mode file says.
-printf 'args=%s|admission=%s|prune=%s\n' "$*" "${FM_IDLE_REAP_ADMISSION:-}" "${FM_IDLE_REAP_MERGE_PRUNE:-}" >> "$STUB_LOG"
-mode=$(cat "$STUB_MODE" 2>/dev/null || echo ok)
-copy=$(sed -n 's/^worktree=//p' "$FM_STATE_OVERRIDE/$1.meta" 2>/dev/null)
-# A completed teardown returns the slot the way `treehouse return` does: it
-# releases the slot's lease in the pool's treehouse-state.json. A teardown that
-# keeps the slot (shared with another task, or held for foreign copies) leaves
-# the lease as it is (ok-keeps-lease).
-release_lease() {
-  local st="${copy%/*/*}/treehouse-state.json" tmp
-  [ -n "$copy" ] && [ -f "$st" ] || return 0
-  tmp=$(mktemp "$st.XXXXXX") && jq --arg p "$copy" '.worktrees |= map(if .path == $p then (.leased = false | del(.lease_holder)) else . end)' "$st" > "$tmp" && mv -f "$tmp" "$st"
-}
-done_ok() { [ "$mode" = ok-keeps-lease ] || release_lease; rm -f "$FM_STATE_OVERRIDE/$1.meta"; exit 0; }
-case "$mode" in
-  ok|ok-keeps-lease) rm -f "$FM_STATE_OVERRIDE/$1.status"; done_ok "$1" ;;
-  flaky)
-    n=$(cat "$STUB_COUNT" 2>/dev/null || echo 0)
-    printf '%s\n' $((n + 1)) > "$STUB_COUNT"
-    [ "$n" -ge 1 ] || exit 75
-    done_ok "$1"
-    ;;
-  # Real teardown ends the agent working in the copy before it returns the slot.
-  ok-ends-agents)
-    for pid in $(command -p lsof -a -d cwd +D "$copy" -t 2>/dev/null | sort -u); do kill "$pid" 2>/dev/null; done
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-      [ -z "$(command -p lsof -a -d cwd +D "$copy" -t 2>/dev/null)" ] && break
-      sleep 1
-    done
-    rm -f "$FM_STATE_OVERRIDE/$1.status"; done_ok "$1" ;;
-  lock) exit 75 ;;
-  lease) exit 6 ;;
-  timeout) exit 124 ;;
-  silent) exec sleep 30 ;;
-  ineligible) echo "REFUSED: automatic reap ineligible: active: busy state busy" >&2; exit 1 ;;
-  lifecycle) echo "error: another lifecycle action is already running for task $1; nothing was changed" >&2; exit 1 ;;
-  pipeline) echo "REFUSED: no-mistakes run for $1 is still parked after axi abort" >&2; exit 1 ;;
-  false-positive|ship-not-landed|closeout-own)
-    # The two refusal classes that reach the fallback, in the words of
-    # bin/fm-teardown.sh and bin/fm-teardown-nested-lib.sh; they stop once the
-    # copy is gone.
-    if [ -e "$copy" ]; then
-      case "$mode" in
-        false-positive) echo "REFUSED: Vernant's closeout driver did not release foreign copy $copy/.claude/worktrees/n1 (exit 1): exact tree not covered by the merged PR" >&2 ;;
-        closeout-own) echo "REFUSED: Vernant's closeout driver did not release own nested copy $copy/.claude/worktrees/n1 (exit 1): exact tree not covered by the merged PR" >&2 ;;
-        ship-not-landed)
-          echo "REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion." >&2
-          echo "Land its PR, or get the captain's own words to drop it and pass --force --drop-file." >&2
-          ;;
-      esac
-      exit 1
-    fi
-    done_ok "$1"
-    ;;
-  # An orphan nested copy refused for a HEAD that is not proved landed: teardown
-  # (bin/fm-teardown-nested-lib.sh teardown_foreign_copies_prove, then bin/
-  # fm-teardown.sh require_registered_slot_copies) always prints both lines.
-  foreign-head)
-    echo "REFUSED: foreign copy $copy/.claude/worktrees/n1 stays in pool slot $copy: its HEAD 0123456789ab is not proved landed." >&2
-    echo "REFUSED: pool slot $copy contains registered copy $copy/.claude/worktrees/n1 that is not one of task $1's proven copies; its record and lease must stay in place, even with --force." >&2
-    exit 1
-    ;;
-  # Refusals that are not landing refusals, in the words of bin/fm-teardown.sh.
-  leaked-worktree) echo "REFUSED: leaked worktree processes for $1 remain after 3 reap attempts; preserving the worktree/tasktmp for manual inspection or retry." >&2; exit 1 ;;
-  leaked-tasktmp) echo "REFUSED: leaked tasktmp processes for $1 remain after 3 reap attempts; preserving the worktree/tasktmp for manual inspection or retry." >&2; exit 1 ;;
-  launchd-loaded) echo "REFUSED: no-mistakes launch agent com.example.nm.$1 (rooted in $1's copy) is still loaded after launchctl bootout; preserving the worktree and /tmp/agent.plist." >&2; exit 1 ;;
-  # The paths are relative to the copy: bin/fm-merge-prune.sh caps a recorded reason at 300
-  # characters, and a long temp path (a native run keeps it on a cache volume) would push the
-  # clause the case asserts past the cap and cut it.
-  ownership-unproven) echo "REFUSED: process 4242 (identity unavailable) matched path ./.claude/worktrees/n1 beneath scan root ., whose ownership by $1 is not proven; preserving it and task $1 without signalling." >&2; exit 1 ;;
-  unknown-new) echo "REFUSED: a refusal text that teardown did not have when this list was written" >&2; exit 1 ;;
-  mixed)
-    echo "REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion." >&2
-    echo "REFUSED: leaked worktree processes for $1 remain after 3 reap attempts; preserving the worktree/tasktmp for manual inspection or retry." >&2
-    exit 1
-    ;;
-esac
-SH
-  cat > "$W/bin/control-stub" <<'SH'
-#!/usr/bin/env bash
-# Stand-in for bin/fm-control.sh exit: stops the finished worker's session. Like
-# the real verb it leaves the terminal pane open, records the deliberate exit in
-# state/<id>.control-exit and retires the busy record (the real retire). When
-# STOP_FAIL_FILE has content the agent is reported as not stopped and nothing
-# changes. When STEAL_FILE names a task, a launch for that task takes the slot
-# the stopped worker freed.
-printf '%s\n' "$*" >> "$CONTROL_LOG"
-[ ! -s "$STOP_FAIL_FILE" ] || exit 1
-if [ -s "$WORKER_PID_FILE" ]; then
-  kill "$(cat "$WORKER_PID_FILE")" 2>/dev/null || true
-fi
-gen=$(cat "$FM_STATE_OVERRIDE/$1.busy-gen" 2>/dev/null || true)
-printf 'gen=%s\n' "${gen:--}" > "$FM_STATE_OVERRIDE/$1.control-exit"
-[ -z "$gen" ] || "$BUSY_EVENT_BIN" retire "$FM_STATE_OVERRIDE" "$1" --gen "$gen" >/dev/null 2>&1
-if [ -s "$STEAL_FILE" ]; then
-  printf 'task=%s\nhome=/elsewhere\n' "$(cat "$STEAL_FILE")" > "$SLOT_MARKER"
-fi
-exit 0
-SH
-  cat > "$W/bin/tmux" <<'SH'
-#!/usr/bin/env bash
-# Stand-in for tmux: the pane's shell pid, its one-pane window fm-t1, and PANE_TAIL_FILE captures.
-case "$*" in list-windows*'#{window_id}|#{window_name}'*) [ -s "$PANE_PID_FILE" ] && printf '@1|fm-t1\n' ;; list-windows*) [ -s "$PANE_PID_FILE" ] && printf 'fm-t1\n' ;;
-  *'#{window_name}|#{pane_id}|#{pane_pid}'*) [ -s "$PANE_PID_FILE" ] && printf 'fm-t1|%%1|%s\n' "$(cat "$PANE_PID_FILE")" ;;
-  *'#{pane_pid}'*) [ -s "$PANE_PID_FILE" ] && cat "$PANE_PID_FILE" ;;
-  capture-pane*) [ -s "${PANE_TAIL_FILE:-}" ] && cat "$PANE_TAIL_FILE" ;;
-esac
-exit 0
-SH
-  cat > "$W/bin/herdr" <<'SH'
-#!/usr/bin/env bash
-# Stand-in for herdr: answers only `pane process-info` for pane t1.
-case "$*" in
-  "pane process-info --pane t1 "*)
-    [ -s "$PANE_PID_FILE" ] || exit 1
-    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"t1","shell_pid":%s}}}\n' "$(cat "$PANE_PID_FILE")"
-    ;;
-  *) exit 1 ;;
-esac
-SH
-  cat > "$W/bin/pane-idle" <<'SH'
-#!/usr/bin/env bash
-# An idle shell: blocked opening a FIFO nobody writes, so it has no child process.
-read -r _ < "$1"
-SH
-  cat > "$W/bin/pane-returns-slot" <<'SH'
-#!/usr/bin/env bash
-# The idle `treehouse get` subshell of a pane. Like the real one it returns the
-# slot to the pool when it ends: the slot is reset to a detached origin/main, so
-# nothing is unmerged in it any more (th-gate counts it merged).
-trap 'git -C "$2" checkout -q --detach origin/main; exit 0' HUP
-read -r _ < "$1"
-SH
-  cat > "$W/bin/pane-stubborn" <<'SH'
-#!/usr/bin/env bash
-# An idle shell that ignores SIGHUP.
-trap '' HUP
-read -r _ < "$1"
-SH
-  cat > "$W/bin/pane-holder" <<'SH'
-#!/usr/bin/env bash
-# An idle shell that works elsewhere but holds a file of the copy open.
-cd "$2" || exit 1
-exec 3< "$1"
-read -r _ < "$3"
-SH
-  cat > "$W/bin/pane-busy" <<'SH'
-#!/usr/bin/env bash
-# A shell running a job that works elsewhere: the job is its child process.
-(cd / && exec sleep 300) &
-wait
-SH
-  chmod +x "$W/bin/treehouse" "$W/bin/th-gate" "$W/bin/th-remove" "$W/bin/teardown-stub" "$W/bin/control-stub" "$W/bin/tmux" "$W/bin/herdr" \
-    "$W/bin/pane-idle" "$W/bin/pane-returns-slot" "$W/bin/pane-busy" "$W/bin/pane-stubborn" "$W/bin/pane-holder"
-  mkfifo "$W/hold"
-  : > "$W/th.log"; : > "$W/stub.log"; : > "$W/control.log"; : > "$W/th.fail"
-  printf 'false-positive\n' > "$W/stub.mode"
-}
-
-# mk_task <id> <copy>: a finished ship whose merge was verified, a day old.
-mk_task() {
-  local id=$1 copy=$2
-  fm_write_meta "$STATE/$id.meta" "window=w:$id" "kind=ship" "harness=claude" "backend=herdr" \
-    "worktree=$copy" "project=$W/project" "pr=$PR"
-  printf 'done [at=%s]: PR %s checks green\n' "$OLD" "$PR" > "$STATE/$id.status"
-  printf 'g1.1.1\n' > "$STATE/$id.busy-gen"
-  printf 'v1 gen=g1.1.1 seq=1 state=idle source=claude-hook event=Stop ts=%s\n' "$NOW" > "$STATE/$id.busy-state"
-  printf 'fm-pr-poll-merge-notified-v1\ngithub\ngithub.com\nacme/widget\n7\n' > "$STATE/$id.pr-poll-merge-notified"
-  chmod 0600 "$STATE/$id.pr-poll-merge-notified"
-  fm_touch_epoch "$OLD" "$STATE/$id.pr-poll-merge-notified"
-}
-
-# prune <args...>: run the script under test (BIN_DIR) inside the current world.
-prune() {
-  HOME="$W/fakehome" FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
-    TREEHOUSE_ROOT="$POOL" PATH="$W/bin:$PATH" \
-    TH_LOG="$W/th.log" TH_FAIL="$W/th.fail" STUB_LOG="$W/stub.log" STUB_MODE="$W/stub.mode" \
-    STUB_COUNT="$W/stub.count" CONTROL_LOG="$W/control.log" WORKER_PID_FILE="$W/worker.pid" \
-    PANE_PID_FILE="$W/pane.pid" STEAL_FILE="$W/steal" SLOT_MARKER="$POOL/pool1/1/.fm-slot-owner" \
-    STOP_FAIL_FILE="$W/stop-fail" BUSY_EVENT_BIN="$BIN_DIR/fm-busy-event.sh" \
-    FM_MERGE_PRUNE_TEARDOWN_BIN="$W/bin/teardown-stub" FM_MERGE_PRUNE_CONTROL_BIN="$W/bin/control-stub" \
-    FM_MERGE_PRUNE_EXIT_WAIT="${EXIT_WAIT:-0}" \
-    "$BIN_DIR/fm-merge-prune.sh" "$@"
-}
-
-rec_field() {  # <id> <key>
-  sed -n "s/^$2=//p" "$STATE/$1.merge-prune" 2>/dev/null | sed -n 1p
-}
-
-set_rec() {  # <id> <key> <value>
-  local tmp="$STATE/.rec.tmp"
-  sed "s/^$2=.*/$2=$3/" "$STATE/$1.merge-prune" > "$tmp" && mv -f "$tmp" "$STATE/$1.merge-prune"
-}
-
-wake_count() {
-  local n
-  n=$(grep -c 'merge-prune:t1' "$STATE/.wake-queue" 2>/dev/null) || n=0
-  printf '%s' "$n"
-}
-
-stub_calls() { wc -l < "$W/stub.log" | tr -d ' '; }
-destroy_calls() { grep -c '^destroy ' "$W/th.log" 2>/dev/null || true; }
-
-# A process that works inside a directory, like a finished worker's session or a
-# stray editor. The pid is recorded so the stub control can stop the worker.
-start_inside() {  # <dir> <pidfile-or-empty>
-  local pid
-  (cd "$1" && exec sleep 300) &
-  pid=$!
-  WORKER_PIDS+=("$pid")
-  [ -z "$2" ] || printf '%s\n' "$pid" > "$2"
-}
-
-# A stand-in terminal pane whose agent has exited, shaped like a real one: the
-# pane's shell runs `treehouse get` (a stand-in named treehouse, working outside
-# the copy), which starts <command...> with <dir> as its working directory, as
-# the real one opens the slot's subshell, and stays its parent (PANE_CHILD). The
-# pane process id is what tmux and herdr report as the pane's shell; the
-# launcher ends when its child ends, and the pane stays open, an idle shell.
-PANE_CHILD=
-start_pane() {  # <dir> <command...>
-  local dir=$1 pid launcher
-  shift
-  if [ ! -e "$W/th/get" ]; then
-    mkdir -p "$W/th"
-    ln -s "$(command -v bash)" "$W/th/treehouse"
-    # shellcheck disable=SC2016 # The single-quoted lines are the stand-in's own source.
-    printf '%s\n' '# Stand-in for `treehouse get`: opens <command...> in <dir> and stays its parent.' \
-      'dir=$1; shift' '(cd "$dir" && exec "$@") &' 'wait' > "$W/th/get"
-  fi
-  PATH="$W/th:$PATH" bash -c 'cd "$1" || exit 1; shift; treehouse get "$@"; read -r _ < "$0"' "$W/hold" "$W/th" "$dir" "$@" 2>/dev/null &
-  pid=$!
-  WORKER_PIDS+=("$pid")
-  printf '%s\n' "$pid" > "$W/pane.pid"
-  # shellcheck disable=SC2016 # The single-quoted sh -c body expands in the child shell.
-  fm_test_wait_until --while-alive "$pid" -- sh -c 'l=$(pgrep -P "$1" | sed -n 1p); [ -n "$l" ] && [ -n "$(pgrep -P "$l")" ]' _ "$pid" || true
-  launcher=$(pgrep -P "$pid" | sed -n 1p)
-  PANE_CHILD=$(pgrep -P "$launcher" | sed -n 1p)
-  WORKER_PIDS+=("$launcher" "$PANE_CHILD")
-  wait_inside "$dir"
-}
-
-# The worker's agent still running in the pane: a process named claude inside
-# the copy. It runs tests/lib.sh fm_agent_standin, not the host sleep, which a
-# multicall coreutils (Ubuntu 26.04) refuses to run under a foreign name.
-start_pane_agent() {
-  local standin
-  standin=$(fm_agent_standin "$W/standin") || return 1
-  mkdir -p "$W/agent"
-  ln -s "$standin" "$W/agent/claude"
-  start_pane "$COPY" "$W/agent/claude"
-}
-
-# An idle shell inside <dir> that no pane started (STRAY_SHELL).
-STRAY_SHELL=
-start_stray_shell() {  # <dir>
-  (cd "$1" && exec bash "$W/bin/pane-idle" "$W/hold") &
-  STRAY_SHELL=$!
-  WORKER_PIDS+=("$STRAY_SHELL")
-  wait_inside "$1"
-}
-
-wait_inside() {  # <dir>: until some process works inside it
-  # shellcheck disable=SC2016 # The single-quoted sh -c body expands in the child shell.
-  fm_test_wait_until --while-alive "${WORKER_PIDS[${#WORKER_PIDS[@]}-1]}" -- sh -c '[ -n "$(lsof -t +D "$1" 2>/dev/null)" ]' _ "$1" || true
-}
-
-# The task's terminal pane lives on <tmux|herdr>; the world starts on herdr.
-use_pane_backend() {  # <tmux|herdr>
-  [ "$1" != tmux ] || sed -i.bak -e 's/^backend=.*/backend=tmux/' -e 's#^window=.*#window=firstmate:fm-t1#' "$STATE/t1.meta"
-}
-
-project_lock_path() {
-  FM_HOME="$HOME_DIR" bash -c '. "$1/fm-wake-lib.sh"; fm_treehouse_project_lock_path "$2"' _ "$BIN_DIR" "$W/project"
-}
-
-kill_tree() {  # <pid>: the process and everything below it
-  local child
-  for child in $(pgrep -P "$1" 2>/dev/null); do
-    kill_tree "$child"
-  done
-  kill "$1" 2>/dev/null || true
-}
-
-why() { SCN_WHY=$1; return 1; }
-
-# go: arm the task (once) and make one forced attempt, as the merge path does.
-# go: arm the task (once) and make one forced attempt, as the merge path does.
-go() {
-  [ -e "$STATE/t1.merge-prune" ] || prune arm t1 >/dev/null 2>&1
-  prune run t1 --now >/dev/null 2>&1
-}
+# shellcheck source=tests/fm-merge-prune-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-merge-prune-helpers.sh"
 
 # --- scenarios: each returns 0 when the contract holds, else sets SCN_WHY --------
 # A scenario builds its own world and runs against BIN_DIR, so the mutation
@@ -594,7 +183,7 @@ scn_unpushed_commit_is_kept() {
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy with an unpushed commit was removed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'commit(s) on no remote' || why "the wake does not name the copy and the unpushed commit" || return 1
+  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'the default branch does not carry' || why "the wake does not name the copy and the unpushed commit" || return 1
   return 0
 }
 
@@ -631,7 +220,82 @@ scn_nested_unpushed_commit_keeps_the_slot() {
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "an unpushed nested commit did not keep the slot" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY/.claude/worktrees/n1" "$STATE/.wake-queue" | grep -q 'commit(s) on no remote' || why "the wake does not name the nested copy" || return 1
+  grep -F "$COPY/.claude/worktrees/n1" "$STATE/.wake-queue" | grep -q 'the default branch does not carry' || why "the wake does not name the nested copy" || return 1
+  return 0
+}
+
+# A remote branch is no custody: the forge deletes the branch of a pull request
+# closed unmerged too. A nested clone whose commit is pushed only to its own
+# origin branch, which never merged, keeps the slot with one wake, whether the
+# commit is its HEAD or a local branch beside a clean HEAD on main.
+scn_nested_clone_pushed_unmerged_commit_keeps_the_slot() {  # <head|branch>
+  local n sha
+  make_world
+  n="$COPY/.claude/worktrees/n1"
+  make_nested .claude/worktrees/n1
+  git -C "$n" checkout -q -b feat-n1
+  printf 'pushed, never merged\n' > "$n/feat.txt"
+  git -C "$n" add feat.txt
+  git -C "$n" commit -q -m "pushed to a branch that never merged"
+  git -C "$n" push -q origin feat-n1
+  sha=$(git -C "$n" rev-parse HEAD)
+  [ "$1" = head ] || git -C "$n" checkout -q main
+  [ "$(git -C "$ORIGIN" rev-parse refs/heads/feat-n1)" = "$sha" ] || why "the fixture's origin does not hold the commit on feat-n1" || return 1
+  [ -z "$(git -C "$n" status --porcelain)" ] || why "the fixture's clone is not clean" || return 1
+  go
+  nested_kept_with "$n" 'the default branch does not carry' || return 1
+  git -C "$n" cat-file -e "$sha^{commit}" || why "the nested clone lost the commit" || return 1
+  return 0
+}
+scn_nested_clone_pushed_unmerged_head_keeps_the_slot() { scn_nested_clone_pushed_unmerged_commit_keeps_the_slot head; }
+scn_nested_clone_pushed_unmerged_branch_keeps_the_slot() { scn_nested_clone_pushed_unmerged_commit_keeps_the_slot branch; }
+
+# The forge's default moved off the branch the clone cached as its default, which
+# still holds the nested commit: only the current default can prove it landed.
+scn_nested_clone_is_judged_by_the_current_origin_default() {
+  local n
+  make_world
+  n="$COPY/.claude/worktrees/n1"
+  make_nested .claude/worktrees/n1
+  git -C "$ORIGIN" branch trunk main
+  printf 'old default only\n' > "$n/old.txt"
+  git -C "$n" add old.txt
+  git -C "$n" commit -q -m "only the old default holds this"
+  git -C "$n" push -q origin main
+  git -C "$ORIGIN" symbolic-ref HEAD refs/heads/trunk
+  go
+  nested_kept_with "$n" 'the default branch does not carry'
+}
+
+# An origin that cannot be asked proves nothing, however its cached refs read.
+scn_nested_clone_with_an_unreachable_origin_is_not_removed() {
+  make_world
+  make_nested .claude/worktrees/n1
+  git -C "$COPY/.claude/worktrees/n1" remote set-url origin "$W/gone.git"
+  go
+  [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a nested clone was removed on cached refs alone" || return 1
+  case "$(rec_field t1 reason)" in
+    *"could not be read and fetched"*) ;;
+    *) why "the record does not name the unreadable default: $(rec_field t1 reason)" || return 1 ;;
+  esac
+}
+
+# The closest legitimate case: a nested clone's commit that is on no remote but
+# whose content the default branch already carries, which is what a squash merge
+# leaves, goes with the slot by the same content rule as every other copy.
+scn_nested_clone_commit_with_landed_content_goes_with_the_slot() {
+  local n
+  make_world
+  n="$COPY/.claude/worktrees/n1"
+  make_nested .claude/worktrees/n1
+  git -C "$n" checkout -q --detach HEAD~1
+  printf 'work\n' > "$n/work.txt"
+  git -C "$n" add work.txt
+  git -C "$n" commit -q -m "the task's work, squash-merged into main"
+  [ "$(git -C "$n" rev-list --count HEAD --not --remotes)" = 1 ] || why "the fixture's commit is on a remote" || return 1
+  go
+  [ ! -e "$COPY" ] && [ "$(destroy_calls)" = 1 ] || why "a nested commit whose content main carries kept the slot: $(rec_field t1 reason)" || return 1
+  [ "$(wake_count)" = 0 ] || why "a nested commit whose content main carries raised a wake" || return 1
   return 0
 }
 
@@ -658,7 +322,7 @@ scn_nested_unpushed_commit_keeps_the_slot_before_teardown() {  # <clone|worktree
   [ ! -s "$W/control.log" ] || why "the worker was stopped although the nested copy holds unpushed work" || return 1
   [ "$(rec_field t1 state)" = retained ] || why "the record is not retained: $(rec_field t1 state)" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake over two attempts, got $(wake_count)" || return 1
-  grep -F "$n" "$STATE/.wake-queue" | grep -q 'commit(s) on no remote' || why "the wake does not name the nested copy: $(cat "$STATE/.wake-queue")" || return 1
+  grep -F "$n" "$STATE/.wake-queue" | grep -q 'the default branch does not carry' || why "the wake does not name the nested copy: $(cat "$STATE/.wake-queue")" || return 1
   return 0
 }
 scn_nested_clone_unpushed_commit_keeps_the_slot_before_teardown() { scn_nested_unpushed_commit_keeps_the_slot_before_teardown clone; }
@@ -777,7 +441,7 @@ scn_unignored_nested_clone_with_unpushed_work_is_kept() {
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "an unpushed commit in a nested clone that .gitignore does not cover did not keep the slot" || return 1
   [ ! -s "$W/control.log" ] || why "the worker was stopped although the nested clone holds unpushed work" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY/.claude/worktrees/n1" "$STATE/.wake-queue" | grep -q 'commit(s) on no remote' || why "the wake does not name the nested clone and its unpushed commit: $(cat "$STATE/.wake-queue")" || return 1
+  grep -F "$COPY/.claude/worktrees/n1" "$STATE/.wake-queue" | grep -q 'the default branch does not carry' || why "the wake does not name the nested clone and its unpushed commit: $(cat "$STATE/.wake-queue")" || return 1
   return 0
 }
 
@@ -1155,7 +819,8 @@ scn_empty_nested_repo_with_an_untracked_file_is_kept() {
   nested_kept_with "$n" 'changed or untracked files'
 }
 
-# (b) The HEAD is unborn but another branch holds a commit that is on no remote.
+# (b) The HEAD is unborn but another branch holds a commit, and the repository has no
+# origin whose default branch could prove it landed.
 scn_nested_repo_with_an_unborn_head_and_a_branch_commit_is_kept() {
   local n
   make_world
@@ -1164,7 +829,7 @@ scn_nested_repo_with_an_unborn_head_and_a_branch_commit_is_kept() {
   git -C "$n" commit -q --allow-empty -m "only here"
   git -C "$n" symbolic-ref HEAD refs/heads/unborn
   go
-  nested_kept_with "$n" 'commit(s) on no remote'
+  nested_kept_with "$n" 'it has no origin'
 }
 
 # (c) A nested independent clone with a detached HEAD at a commit on no remote.
@@ -1174,9 +839,11 @@ scn_nested_clone_with_a_detached_head_commit_is_kept() {
   n="$COPY/.claude/worktrees/n1"
   make_nested .claude/worktrees/n1
   git -C "$n" checkout -q --detach
-  git -C "$n" commit -q --allow-empty -m "only on the detached head"
+  printf 'detached\n' > "$n/detached.txt"
+  git -C "$n" add detached.txt
+  git -C "$n" commit -q -m "only on the detached head"
   go
-  nested_kept_with "$n" 'commit(s) on no remote'
+  nested_kept_with "$n" 'the default branch does not carry'
 }
 
 # (d) The same for a nested linked worktree of the project.
@@ -1185,9 +852,11 @@ scn_nested_worktree_with_a_detached_head_commit_is_kept() {
   make_world
   n="$COPY/.claude/worktrees/n1"
   git -C "$W/project" worktree add -q --detach "$n" origin/main
-  git -C "$n" commit -q --allow-empty -m "only on the detached head"
+  printf 'detached\n' > "$n/detached.txt"
+  git -C "$n" add detached.txt
+  git -C "$n" commit -q -m "only on the detached head"
   go
-  nested_kept_with "$n" 'commit(s) on no remote'
+  nested_kept_with "$n" 'the default branch does not carry'
 }
 
 # (e) The task's own copy with an unborn HEAD is not proved landed.
@@ -1808,6 +1477,32 @@ scn_returned_copy_leased_again_before_the_retry_is_left() {
   return 0
 }
 
+# A record may spell the returned copy through a symlink (settle_copy keeps that
+# spelling when its first read fails): the retry still fetches for the nested
+# copy it then proves under the lock.
+scn_returned_copy_recorded_through_a_symlink_is_removed() {
+  local lock holder
+  make_world
+  make_nested .claude/worktrees/n1
+  printf 'ok\n' > "$W/stub.mode"
+  lock=$(project_lock_path)
+  sleep 120 &
+  holder=$!
+  WORKER_PIDS+=("$holder")
+  mkdir "$lock"
+  printf '%s\n' "$holder" > "$lock/pid"
+  go
+  [ "$(rec_field t1 returned)" = 1 ] || why "the returned copy was not recorded for the retry" || return 1
+  kill "$holder" 2>/dev/null || true
+  rm -rf "$lock"
+  ln -s "$POOL" "$W/pool-link"
+  sed "s|^copy=.*|copy=$W/pool-link/pool1/1/repo|" "$STATE/t1.merge-prune" > "$W/rec" && mv -f "$W/rec" "$STATE/t1.merge-prune"
+  [ "$(rec_field t1 copy)" = "$W/pool-link/pool1/1/repo" ] || why "the fixture did not record the symlinked spelling" || return 1
+  set_rec t1 next_at 0
+  prune run t1 >/dev/null 2>&1
+  [ ! -e "$COPY" ] && [ "$(destroy_calls)" = 1 ] || why "a copy recorded through a symlink was not removed: $(rec_field t1 reason)" || return 1
+}
+
 # A lease read that fails after a completed teardown proves nothing: the copy and
 # the prune record stay, the retry is quiet, the one wake comes when the retries
 # run out, and a retry that can read the lease again removes the returned copy.
@@ -2073,7 +1768,7 @@ scn_linked_slot_own_unpushed_commit_is_kept() {
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the slot with its own unpushed commit was removed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'commit(s) on no remote' || why "the wake does not name the unpushed commit" || return 1
+  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'the default branch does not carry' || why "the wake does not name the unpushed commit" || return 1
   return 0
 }
 
@@ -2247,7 +1942,7 @@ scn_independent_clone_side_work_is_kept() {  # <branch|stash|both> <text the wak
   grep -F "$n" "$STATE/.wake-queue" | grep -q -- "$2" || why "the wake does not name the clone and '$2'" || return 1
   return 0
 }
-scn_independent_clone_side_branch_is_kept() { scn_independent_clone_side_work_is_kept branch 'commit(s) on no remote'; }
+scn_independent_clone_side_branch_is_kept() { scn_independent_clone_side_work_is_kept branch 'the default branch does not carry'; }
 scn_independent_clone_side_stash_is_kept() { scn_independent_clone_side_work_is_kept stash 'stash entries'; }
 scn_independent_clone_side_branch_and_stash_is_kept() { scn_independent_clone_side_work_is_kept both 'stash entries'; }
 
@@ -2304,7 +1999,7 @@ scn_clone_inside_a_scratch_directory_keeps_the_slot() {
     go
     [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "an unpushed commit in a clone under $dir did not keep the slot" || return 1
     [ "$(wake_count)" = 1 ] || why "under $dir: want exactly one wake, got $(wake_count)" || return 1
-    grep -F "$COPY/$dir/src/pkg" "$STATE/.wake-queue" | grep -q 'commit(s) on no remote' || why "under $dir: the wake does not name the nested copy" || return 1
+    grep -F "$COPY/$dir/src/pkg" "$STATE/.wake-queue" | grep -q 'the default branch does not carry' || why "under $dir: the wake does not name the nested copy" || return 1
   done
   return 0
 }
@@ -3088,6 +2783,11 @@ test_fallback_keeps_a_changed_submodule_that_git_config_hides() { assert_scenari
 test_fallback_keeps_a_stash() { assert_scenario scn_stash_is_kept "a stash entry keeps the copy"; }
 test_fallback_keeps_a_live_process() { assert_scenario scn_live_process_is_kept "a live process inside keeps the copy with exactly one wake"; }
 test_fallback_nested_unpushed_commit_keeps_the_slot() { assert_scenario scn_nested_unpushed_commit_keeps_the_slot "an unpushed commit in a NESTED copy keeps the whole slot"; }
+test_fallback_nested_pushed_unmerged_head_keeps_the_slot() { assert_scenario scn_nested_clone_pushed_unmerged_head_keeps_the_slot "a nested clone whose HEAD commit is pushed only to an origin branch that never merged keeps the slot with one wake"; }
+test_fallback_nested_pushed_unmerged_branch_keeps_the_slot() { assert_scenario scn_nested_clone_pushed_unmerged_branch_keeps_the_slot "a nested clone with a local branch pushed only to an origin branch that never merged keeps the slot with one wake"; }
+test_fallback_judges_a_nested_clone_by_the_current_origin_default() { assert_scenario scn_nested_clone_is_judged_by_the_current_origin_default "a nested clone commit that only a former default branch holds keeps the slot"; }
+test_fallback_keeps_a_nested_clone_whose_origin_is_unreachable() { assert_scenario scn_nested_clone_with_an_unreachable_origin_is_not_removed "a nested clone whose origin cannot be asked for its default is not removed"; }
+test_fallback_nested_commit_with_landed_content_goes_with_the_slot() { assert_scenario scn_nested_clone_commit_with_landed_content_goes_with_the_slot "a nested clone's commit on no remote whose content the default branch carries goes with the slot"; }
 test_nested_clone_unpushed_commit_keeps_the_slot_before_teardown() { assert_scenario scn_nested_clone_unpushed_commit_keeps_the_slot_before_teardown "an unpushed commit in a nested clone keeps the whole slot with one wake before a teardown that would return it"; }
 test_pane_job_keeps_the_copy_before_teardown() { assert_scenario scn_pane_job_keeps_the_copy_before_teardown "a job in the task's terminal pane keeps the copy with one wake before a teardown that would end it"; }
 test_pane_agent_does_not_block_teardown() { assert_scenario scn_pane_agent_does_not_block_teardown "the finished worker's agent in its pane does not keep the copy: teardown runs"; }
@@ -3218,6 +2918,7 @@ test_copy_that_is_not_a_pool_slot_is_left_after_teardown() { assert_scenario scn
 test_returned_copy_leased_again_before_the_retry_is_left() { assert_scenario scn_returned_copy_leased_again_before_the_retry_is_left "the retry reads the lease again and leaves a returned slot that a new launch leased"; }
 test_unread_lease_after_teardown_retries_quietly() { assert_scenario scn_unread_lease_after_teardown_retries_quietly "a lease read that fails after teardown keeps the copy and record, retries quietly, wakes once when retries run out, and a readable retry removes the copy"; }
 test_returned_copy_with_unique_ignored_file_is_kept() { assert_scenario scn_returned_copy_with_unique_ignored_file_is_kept "a returned copy with a unique ignored file is kept with one wake"; }
+test_returned_copy_recorded_through_a_symlink_is_removed() { assert_scenario scn_returned_copy_recorded_through_a_symlink_is_removed "a retry removes a returned copy recorded through a symlink, with its nested clone proved by the physical path"; }
 test_returned_copy_preserves_bug_evidence_first() { assert_scenario scn_returned_copy_preserves_bug_evidence_first "a returned copy's preserve-list records are copied with checksums before it is removed"; }
 test_fallback_backs_off_while_the_project_lock_is_held() { assert_scenario scn_project_lock_busy_backs_off "a project lock held by another actor stops nothing, backs off silently, and the retry finishes"; }
 test_fallback_removes_a_copy_whose_preserve_paths_are_empty() { assert_scenario scn_empty_preserve_paths_do_not_keep_the_copy "an empty preserve-list path, in the copy or a nested copy, has nothing to checksum and does not keep the copy"; }
@@ -3266,7 +2967,7 @@ test_unsafe_mutations_are_caught() {
   expect_caught status-flags-removed $lib 'status --porcelain --untracked-files=all --ignore-submodules=none' 'status --porcelain' scn_hidden_untracked_file_is_kept_in_the_copy "dirty-file status flags"
   expect_caught status-untracked-all-removed $lib 'status --porcelain --untracked-files=all --ignore-submodules=none' 'status --porcelain --ignore-submodules=none' scn_hidden_untracked_file_is_kept_in_a_nested_copy "dirty-file status flag --untracked-files=all"
   expect_caught status-ignore-submodules-removed $lib 'status --porcelain --untracked-files=all --ignore-submodules=none' 'status --porcelain --untracked-files=all' scn_hidden_submodule_change_is_kept "dirty-file status flag --ignore-submodules=none"
-  expect_caught no-unpushed-check $lib '  if [ "$unpushed" != 0 ]; then' '  if false; then' scn_unpushed_commit_is_kept "unpushed-commit proof"
+  expect_caught no-landed-check $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if true; then' scn_unpushed_commit_is_kept "landed-commit proof"
   expect_caught no-stash-check $lib '  if [ "$stashes" != 0 ]; then' '  if false; then' scn_stash_is_kept "stash proof"
   expect_caught scratch-dirs-not-searched $lib '    -path "$copy/.git" -prune -o' '    \( -path "$copy/.git" -o -name node_modules -o -name .venv -o -name venv -o -name __pycache__ \) -prune -o' scn_clone_inside_a_scratch_directory_keeps_the_slot "search of dependency and environment trees"
   expect_caught claude-wildcard-is-scratch $lib '    .claude/settings.local.json|.opencode/plugins/fm-busy-state.js) return 0 ;;' '    .claude/*|.opencode/*) return 0 ;;' scn_unique_data_under_claude_or_opencode_is_kept "unique data under .claude or .opencode"
@@ -3299,7 +3000,7 @@ test_unsafe_mutations_are_caught() {
   expect_caught no-second-classification-busy $orch '  if ! reapable; then
     fm_project_lock_release "$plock" || true' '  if false; then
     fm_project_lock_release "$plock" || true' scn_worker_busy_after_the_first_verdict "second idle classification under the project lock (busy)"
-  expect_caught empty-head-dropped-for-any-branch $lib '    && ! git -C "$copy" rev-parse -q --verify "$headref" >/dev/null 2>&1; then' '    && true; then' scn_unpushed_commit_is_kept "HEAD dropped only when its branch is unborn"
+  expect_caught empty-head-dropped-for-any-branch $lib '    && ! git -C "$copy" rev-parse -q --verify "$headref" >/dev/null 2>&1; then' '    && true; then' scn_nested_worktree_unpushed_commit_keeps_the_slot_before_teardown "HEAD dropped only when its branch is unborn"
   expect_caught tooling-path-check-always-passes $lib '      if fm_mp_tooling_path "$copy" "$rel"; then' '      if true; then' scn_nothing_outside_the_tooling_list_is_scratch "exact-path check under data and state"
   expect_caught tooling-scratch-name-bypass-removed $lib '      if [ -n "$from_opened" ]; then' '      if false; then' scn_nothing_outside_the_tooling_list_is_scratch "bypass of the scratch-name rule under an opened data and state"
   expect_caught opened-flag-never-set $lib '        case "$rel" in data|state|state/extensions) sub=opened ;; esac' '        :' scn_nothing_outside_the_tooling_list_is_scratch "flag for children of an opened data and state"
@@ -3328,12 +3029,19 @@ test_unsafe_mutations_are_caught() {
   expect_caught pane-exempts-busy-shell $lib '      if (child) exit 1' '      if (0) exit 1' scn_pane_busy_shell_keeps_the_copy "idle-shell-only pane exemption"
   expect_caught pane-exempts-any-shell $lib '        if (p == pane) exit 0' '        if (1) exit 0' scn_stray_shell_keeps_the_copy "pane-ancestry pane exemption"
   expect_caught independent-clone-proved-as-linked $orch "    printf 'all'" "    printf 'own'" scn_independent_clone_side_branch_and_stash_is_kept "full proof of an independent clone"
-  expect_caught independent-clone-branches-ignored $lib '  [ "$scope" != all ] || refs+=(--branches)' '  :' scn_independent_clone_side_branch_is_kept "every-local-branch proof of an independent clone"
+  expect_caught independent-clone-branches-ignored $lib '  if [ "$scope" = all ]; then
+    if ! listing=' '  if false; then
+    if ! listing=' scn_independent_clone_side_branch_is_kept "every-local-branch proof of an independent clone"
+  expect_caught independent-clone-pushed-branch-ignored $lib '  if [ "$scope" = all ]; then
+    if ! listing=' '  if false; then
+    if ! listing=' scn_nested_clone_pushed_unmerged_branch_keeps_the_slot "every-local-branch proof of an independent clone, pushed branch"
   expect_caught independent-clone-stashes-filtered $lib '    if [ "$scope" = all ]; then n=$((n + 1)); continue; fi' '    :' scn_independent_clone_side_stash_is_kept "every-stash proof of an independent clone"
   expect_caught own-branch-stash-ignored $lib '    if [ -z "$branch" ] || [ -z "$name" ] || [ "$name" = "(no branch)" ] || [ "$name" = "$branch" ]; then' '    if false; then' scn_linked_slot_own_branch_stash_is_kept "own-branch stash proof"
   expect_caught detached-copy-ignores-stashes $lib '    if [ -z "$branch" ] || [ -z "$name" ]' '    if [ -z "$name" ]' scn_linked_detached_slot_keeps_every_stash "detached-copy stash proof"
-  expect_caught linked-own-unpushed-ignored $lib '  if [ "$unpushed" != 0 ]; then' '  if false; then' scn_linked_slot_own_unpushed_commit_is_kept "own unpushed-commit proof in a linked slot"
-  expect_caught pushed-follow-up-counts-as-landed $lib '  [ -z "$prn" ] || fm_mp_prove_landed "$copy" "$prsha" || return 1' '  :' scn_pushed_but_unmerged_copy_is_kept "landed-in-the-merged-PR proof"
+  expect_caught linked-own-unlanded-ignored $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if true; then' scn_linked_slot_own_unpushed_commit_is_kept "own landed-commit proof in a linked slot"
+  expect_caught pushed-follow-up-counts-as-landed $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if fm_task_copy_content_in_resolved "$copy" "$tip" || [ -z "$(git -C "$copy" rev-list -n 1 "$tip" --not --remotes)" ]; then' scn_pushed_but_unmerged_copy_is_kept "a remote branch is no landing proof"
+  expect_caught nested-pushed-head-counts-as-landed $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if fm_task_copy_content_in_resolved "$copy" "$tip" || [ -z "$(git -C "$copy" rev-list -n 1 "$tip" --not --remotes)" ]; then' scn_nested_clone_pushed_unmerged_head_keeps_the_slot "a remote branch is no landing proof for a nested HEAD"
+  expect_caught nested-pushed-branch-counts-as-landed $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if fm_task_copy_content_in_resolved "$copy" "$tip" || [ -z "$(git -C "$copy" rev-list -n 1 "$tip" --not --remotes)" ]; then' scn_nested_clone_pushed_unmerged_branch_keeps_the_slot "a remote branch is no landing proof for a nested branch"
   expect_caught non-github-guard-removed $orch '  if [[ ! "$R_PR" =~ ^https://github[.]com/[^/]+/[^/]+/pull/[0-9]+$ ]]; then' '  if false; then' scn_enterprise_pr_keeps_the_copy "github.com-only guard"
   expect_caught non-github-guard-removed-forgejo $orch '  if [[ ! "$R_PR" =~ ^https://github[.]com/[^/]+/[^/]+/pull/[0-9]+$ ]]; then' '  if false; then' scn_forgejo_pr_keeps_the_copy "github.com-only guard (Forgejo)"
   expect_caught fetch-back-in-the-lock $orch '  if ! prove_all "$real" "$pr_number" nofetch; then' '  if ! prove_all "$real" "$pr_number"; then' scn_hung_remote_never_holds_the_project_lock "no-fetch re-proof under the locks"
@@ -3420,7 +3128,7 @@ test_over_strict_mutations_are_caught() {
   expect_caught unignored-nested-worktree-left-for-the-destroy $lib '      git --git-dir="$common" worktree remove "$n" >/dev/null 2>&1' '      :' scn_unignored_nested_worktree_goes_with_the_slot "removing an unignored nested linked worktree before the destroy"
   expect_caught no-conformance-manifest-scratch $lib '    scripts/hooks/_conformance_manifest.json) return 0 ;;' '    scripts/hooks/NEVER) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "conformance manifest rule"
   expect_caught scratch-list-drops-a-name-teardown-has $lib '    .next|graphify-out|.import_linter_cache|*.tsbuildinfo) return 0 ;;' '    graphify-out|.import_linter_cache|*.tsbuildinfo) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "scratch list kept equal to teardown's"
-  expect_caught empty-head-always-compared $lib '    refs=()' '    :' scn_empty_nested_repo_goes_with_the_slot "dropping an unborn HEAD from the compared refs"
+  expect_caught empty-head-always-compared $lib '    withhead=0' '    :' scn_empty_nested_repo_goes_with_the_slot "dropping an unborn HEAD from the compared refs"
   expect_caught data-and-state-not-opened $lib '    .claude|.opencode|.claude/worktrees|.opencode/plugins|.tac|data|state|state/extensions)' '    .claude|.opencode|.claude/worktrees|.opencode/plugins|.tac)' scn_copy_with_only_tooling_files_is_removed "opening data and state one level at a time"
   expect_caught tracked-data-children-always-unique $lib '      if [ -n "$from_opened" ]; then' '      if true; then' scn_tracked_data_and_state_children_get_the_base_rules "base rules for entries listed one by one under a tracked data and state"
   expect_caught tooling-paths-never-scratch $lib '      [ -f "$1/$2" ] && [ ! -L "$1/$2" ]' '      return 1' scn_copy_with_only_tooling_files_is_removed "the exact tooling file paths"
@@ -3429,8 +3137,10 @@ test_over_strict_mutations_are_caught() {
   expect_caught no-preserve-list $lib '    .claude/bug-evidence|.claude/bug-evidence/*|.claude/channel-outbox|.claude/channel-outbox/*)' '    .claude/NEVER-MATCHES)' scn_scratch_copy_is_removed "preserve list"
   expect_caught pane-agent-not-exempt $lib '    [ "$(fm_agent_process_classify "$comm" "${args%% *}" "$args" "$p")" = agent ] || continue' '    continue' scn_pane_agent_does_not_block_teardown "worker-agent exemption before teardown"
   expect_caught pane-shell-not-exempt $lib '    elif [ -z "$FM_MP_PANE_SHELL" ] && fm_mp_pane_shell "$pid" "$pane" "$copy"; then' '    elif false; then' scn_lingering_pane_shell_on_tmux "pane-shell exemption"
-  expect_caught nofetch-forgets-pr-head $lib '    [ -z "$prn" ] || prsha=$FM_MP_PR_HEAD' '    :' scn_pr_head_proves_a_squash_merged_commit "reuse of the merged PR head"
-  expect_caught other-branches-count-again $lib '  [ "$scope" != all ] || refs+=(--branches)' '  refs+=(--branches)' scn_linked_slot_ignores_other_tasks_work "own-work-only branch proof"
+  expect_caught nofetch-forgets-pr-head $lib '    [ -z "$prn" ] || prsha=$FM_MP_PR_HEAD' '    :' scn_pr_head_alone_proves_a_commit_the_default_branch_lacks "reuse of the merged PR head"
+  expect_caught other-branches-count-again $lib '  if [ "$scope" = all ]; then
+    if ! listing=' '  if true; then
+    if ! listing=' scn_linked_slot_ignores_other_tasks_work "own-work-only branch proof"
   expect_caught linked-slot-stashes-all-count $lib '    if [ "$scope" = all ]; then n=$((n + 1)); continue; fi' '    n=$((n + 1)); continue' scn_linked_slot_ignores_other_tasks_work "own-work-only stash proof (every stash counts)"
   expect_caught other-branch-stash-counts $lib '    if [ -z "$branch" ] || [ -z "$name" ] || [ "$name" = "(no branch)" ] || [ "$name" = "$branch" ]; then' '    if true; then' scn_linked_slot_ignores_other_tasks_work "own-work-only stash proof"
   expect_caught pane-shell-never-signaled $lib '  kill -HUP "$pid" 2>/dev/null || return 1' '  :' scn_lingering_pane_shell_on_herdr "SIGHUP step"
@@ -3442,12 +3152,13 @@ test_over_strict_mutations_are_caught() {
   expect_caught closeout-own-not-allowed $orch '      "REFUSED: Vernant'"'"'s closeout driver did not release own nested copy "*" (exit "*"): "*"exact tree not covered"*) seen=1 ;;' '      "REFUSED: never") seen=1 ;;' scn_closeout_own_is_settled "own-nested-copy closeout refusal"
   expect_caught no-checksums $lib '      shasum -a 256 -- "$file" || exit 1' '      :' scn_scratch_copy_is_removed "checksum manifest"
   expect_caught indexer-counts-as-use $lib '    if fm_mp_indexer_pid "$pid"; then' '    if false; then' scn_search_indexer_does_not_keep_the_copy "search-indexer exemption"
-  expect_caught pr-head-ignored $lib '  [ -z "$prsha" ] || extra=("$prsha")' '  extra=()' scn_pr_head_proves_a_squash_merged_commit "merged-PR-head proof"
-  expect_caught landed-proof-needs-the-pr-head $lib '  if [ -n "$prsha" ] && git -C "$copy" merge-base --is-ancestor "$head" "$prsha" 2>/dev/null; then
-    return 0
-  fi
+  expect_caught landed-proof-needs-the-pr-head $lib '    if [ -n "$prsha" ] && git -C "$copy" merge-base --is-ancestor "$tip" "$prsha" 2>/dev/null; then
+      proved="$proved$tip "
+      continue
+    fi
 ' '' scn_pr_head_alone_proves_a_commit_the_default_branch_lacks "merged-PR-head landing rule"
-  expect_caught landed-proof-needs-the-default-branch $lib '    && [ "${merged%%$'"'"'\n'"'"'*}" = "$tree" ]; then' '    && false; then' scn_squash_merged_copy_after_the_default_branch_moved_on "default-branch content landing rule"
+  expect_caught landed-proof-needs-the-default-branch $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if false; then' scn_squash_merged_copy_after_the_default_branch_moved_on "default-branch content landing rule"
+  expect_caught nested-landed-proof-needs-the-default-branch $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if false; then' scn_nested_clone_commit_with_landed_content_goes_with_the_slot "default-branch content landing rule for a nested copy"
   expect_caught probe-error-on-silent-exit-1 $lib '  if [ "$rc" -gt 1 ] || [ -n "$err" ]; then' '  if [ "$rc" -gt 0 ] || [ -n "$err" ]; then' scn_failed_process_probe_keeps_the_copy "silent exit 1 means nothing is open"
   expect_caught every-claim-is-another-home fm-merge-prune.sh '  if [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ] && ! same_home "$FM_TREEHOUSE_SLOT_OWNER_HOME"; then' '  if [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ]; then' scn_scratch_copy_is_removed "own-home slot claim"
   expect_caught clone-under-claude-worktrees-kept $lib '      if [ -e "$copy/$rel/.git" ]; then' '      if false; then' scn_unique_data_under_claude_or_opencode_is_kept "clone under .claude/worktrees"
@@ -3839,6 +3550,9 @@ ALL_TESTS=(
   test_fallback_keeps_a_stash
   test_fallback_keeps_a_live_process
   test_fallback_nested_unpushed_commit_keeps_the_slot
+  test_fallback_nested_pushed_unmerged_head_keeps_the_slot
+  test_fallback_nested_pushed_unmerged_branch_keeps_the_slot
+  test_fallback_nested_commit_with_landed_content_goes_with_the_slot
   test_nested_clone_unpushed_commit_keeps_the_slot_before_teardown
   test_nested_worktree_unpushed_commit_keeps_the_slot_before_teardown
   test_pane_job_keeps_the_copy_before_teardown
@@ -3848,6 +3562,8 @@ ALL_TESTS=(
   test_fallback_removes_an_unignored_clean_nested_worktree_with_the_slot
   test_fallback_keeps_an_untracked_file_beside_an_unignored_nested_clone
   test_fallback_keeps_an_unignored_nested_clone_with_unpushed_work
+  test_fallback_judges_a_nested_clone_by_the_current_origin_default
+  test_fallback_keeps_a_nested_clone_whose_origin_is_unreachable
   test_fallback_judges_ignored_entries_like_teardown
   test_fallback_counts_the_caches_of_a_wholly_ignored_tac_as_scratch
   test_fallback_counts_the_tooling_files_under_data_and_state_as_scratch
@@ -3957,6 +3673,7 @@ ALL_TESTS=(
   test_returned_copy_leased_again_before_the_retry_is_left
   test_unread_lease_after_teardown_retries_quietly
   test_returned_copy_with_unique_ignored_file_is_kept
+  test_returned_copy_recorded_through_a_symlink_is_removed
   test_returned_copy_preserves_bug_evidence_first
   test_fallback_removes_a_copy_whose_preserve_paths_are_empty
   test_e2e_merge_prunes_the_copy_with_the_real_teardown
