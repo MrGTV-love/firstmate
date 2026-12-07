@@ -12,8 +12,9 @@
 #   whose session record shows the staged assess-done-and-grade copy can leave a report; `off`
 #   and an unusable path request nothing. Authority: data/review-runner-design.md PR 2, steps 2-6.
 #   Boundary: the lane's step, its events and state, the review record and the forge merge call.
-# - Invariant: a PASS counts only when it grades every Definition Of Done id, each mandatory one
-#   Passed or Planned, and a contract with no ids is held before any reader runs.
+# - Invariant: a PASS counts only when it grades every Definition Of Done id once, each mandatory one
+#   Passed unless the contract marks it `Stage: after-merge`, which may also be Planned, in either
+#   contract shape, and a contract with no ids is held before any reader runs.
 #   Authority: the design's step 7 and docs/review-rubric.md. Boundary: the same lane outputs.
 
 # shellcheck source=tests/fm-pr-merge-helpers.sh
@@ -266,6 +267,40 @@ test_a_pass_must_grade_every_dod_item() {
   pass "a PASS grades every DoD id once: a skipped, duplicated, Failed, Unverified, Blocked or Planned id due now burns the model; a Planned id the contract marks after-merge passes and is named"
 }
 
+rr_tiered_brief() {  # <case_dir> [<stage line>]: the brief's DoD is one tiered mandatory item, LIVE
+  auto_write_brief "$1" "$(printf -- '- **LIVE** *(mandatory)* After the merge, the default branch serves the change.\n'
+    printf '  - %s\n' 'Basis: fixture.' 'Expected: fixture.' 'Verify: fixture.' 'Edge/negative: fixture.' 'Evidence: fixture.' \
+      'Authority: grader' ${2:+"$2"})"
+}
+
+test_a_tiered_contract_defers_an_item_by_its_stage_too() {
+  local case_dir sha verdict
+  # The defining skill's tiered shape marks a deferred item the same way, so its Planned LIVE passes and is named.
+  case_dir=$(auto_case rr-tiered-after-merge)
+  rr_tiered_brief "$case_dir" 'Stage: after-merge'
+  auto_mode "$case_dir" "$AUTO_SONNET" dod-planned
+  rr_rounds "$case_dir" 1
+  sha=$(auto_sha "$case_dir" h1)
+  expect_code "PASS $AUTO_SONNET" "$(rr_readers "$case_dir")" \
+    "tiered after-merge: a Planned item the contract defers must pass; events: $(tr '\n' ' ' < "$(auto_event_file "$case_dir")")"
+  verdict=$(grep -F "verdict recorded: PASS for ${sha:0:12} by $AUTO_SONNET" "$(auto_event_file "$case_dir")")
+  case $verdict in *"; Planned, evidence still owed: LIVE") ;;
+    *) fail "tiered after-merge: the recorded verdict must name the Planned id: $(cat "$case_dir/events.txt")" ;; esac
+  expect_code '["LIVE"]' "$(jq -c --arg h "$sha" --arg m "$AUTO_SONNET" '.heads[$h].attempts[$m].planned' \
+    "$case_dir/state/.pr-auto-review/task-x1.json")" "tiered after-merge: the sidecar attempt must name the Planned id"
+  expect_code 1 "$(auto_merges "$case_dir")" "tiered after-merge: the PASS must merge"
+  # Unmarked, the same tiered item is due now, and a PASS grading it Passed records with nothing owed.
+  case_dir=$(auto_case rr-tiered-now)
+  rr_tiered_brief "$case_dir"
+  rr_rounds "$case_dir" 1
+  sha=$(auto_sha "$case_dir" h1)
+  expect_code "PASS $AUTO_SONNET" "$(rr_readers "$case_dir")" "tiered now: a Passed item due now must pass"
+  verdict=$(grep -F "verdict recorded: PASS for ${sha:0:12} by $AUTO_SONNET" "$(auto_event_file "$case_dir")")
+  case $verdict in ''|*Planned*) fail "tiered now: the verdict must record with nothing owed, got: $verdict" ;; esac
+  expect_code 1 "$(auto_merges "$case_dir")" "tiered now: the PASS must merge"
+  pass "a tiered contract defers an item by Stage as the legacy shape does: its Planned id passes and is named, an unmarked Passed id records"
+}
+
 test_a_deferred_item_the_contract_does_not_mark_holds_for_main() {
   local case_dir
   # LIVE can only be shown after the merge but carries no `Stage: after-merge`: the reader cannot pass it.
@@ -327,6 +362,7 @@ review_runner_test_cases=(
   test_the_staged_skill_and_inputs_are_read_only_and_must_not_change
   test_credential_bearing_proxy_settings_never_reach_the_reader
   test_a_pass_must_grade_every_dod_item
+  test_a_tiered_contract_defers_an_item_by_its_stage_too
   test_a_deferred_item_the_contract_does_not_mark_holds_for_main
   test_a_contract_without_dod_ids_is_held_before_any_reader
   test_an_unsupported_harness_or_a_missing_skill_launches_nothing

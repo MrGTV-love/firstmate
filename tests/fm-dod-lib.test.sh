@@ -1579,4 +1579,40 @@ test_dod_item_ids_follow_the_criteria_parse() {
 
 test_dod_item_ids_follow_the_criteria_parse
 
+# The tiered shape takes the same optional Stage, checked by the spawn and carried to the review's ids.
+test_tiered_items_carry_and_check_their_stage() {
+  local brief="$TMP_ROOT/tiered-stage-brief.md" stage extra items out rc want
+  for stage in none after-merge 'After-merge.' later empty duplicate; do
+    case $stage in
+      none) extra='' ;;
+      empty) extra=$'\n  - Stage:' ;;
+      duplicate) extra=$'\n  - Stage: after-merge\n  - Stage: after-merge' ;;
+      *) extra=$'\n  - Stage: '"$stage" ;;
+    esac
+    items=$(printf -- '- **LIVE** *(mandatory)* The installed runner reads the next PR.\n'
+      printf '  - %s\n' 'Basis: a' 'Expected: b' 'Verify: c' 'Edge/negative: d' 'Evidence: e' 'Authority: grader')$extra
+    printf '# Task\n## Firstmate spec\nDeliver the result.\n### Out of scope\nNone.\n## Definition Of Done (task)\n%s\n## How You\047re Graded\nAll mandatory items pass.\n' \
+      "$items" > "$brief"
+    out=$(fm_brief_dispatch_problems "$brief"); rc=$?
+    case $stage in
+      later) want='canonical item LIVE has invalid Stage later' ;;
+      empty) want='canonical item LIVE has an empty Stage' ;;
+      duplicate) want='canonical item LIVE repeats Stage' ;;
+      *) want='' ;;
+    esac
+    if [ -z "$want" ]; then
+      [ "$rc" -eq 1 ] && [ -z "$out" ] || fail "the spawn's check refused tiered Stage $stage: $out"
+    else
+      [ "$rc" -eq 0 ] || fail "the spawn's check passed tiered Stage $stage"
+      assert_contains "$out" "$want" "the spawn's check did not name tiered Stage $stage"
+    fi
+    case $stage in none|later|empty) want='mandatory now LIVE' ;; *) want='mandatory after-merge LIVE' ;; esac
+    # The review reads the brief's own section, as bin/fm-pr-auto-review.py hands it over.
+    expect_code "$want" "$(fm_dod_item_ids "$items" inline)" "tiered Stage $stage carried the wrong stage"
+  done
+  pass "a tiered item's Stage reaches the review's ids, an unmarked one is due now, and an invalid, empty or repeated Stage stops the spawn"
+}
+
+test_tiered_items_carry_and_check_their_stage
+
 echo "all fm-dod-lib tests passed"

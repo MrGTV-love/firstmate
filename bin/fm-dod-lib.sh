@@ -426,7 +426,8 @@ fm_brief_pr_size_budget_problem() {  # <brief>
 # whose evidence can exist only after merge, install or release; its only value
 # is FM_DOD_STAGES, and an item without it is due now. The scaffold, the
 # criteria parser, the verification-plan builder and `--shape` all render or
-# read it from here.
+# read it from here, and the tiered parser reads its Stage field and values
+# from here too.
 FM_DOD_ITEM_ID_PATTERN='[A-Za-z][A-Za-z0-9_.-]*'
 FM_DOD_ITEM_LEAD='Source'
 FM_DOD_AUTHORITY_FIELD='Authority'
@@ -801,8 +802,8 @@ fm_dod_criteria_text_problem() {  # <text> <inline|file>
 # Validate the defining skill's tiered criteria or the existing Firstmate shape.
 # Canonical groups are checked together, including supporting items; legacy
 # supporting prose remains outside the legacy mandatory-item check.
-# With emit-ids 1 the parse also prints each item it reads as a tab-led tier
-# and id line; fm_dod_item_ids is the only caller that sets it.
+# With emit-ids 1 the parse also prints each item it reads as a tab-led tier,
+# stage and id line; fm_dod_item_ids is the only caller that sets it.
 fm_dod_criteria_text_problem_list() {  # <text> <inline|file> [emit-ids]
   local text=$1 scope=$2 emit=${3:-0} body parser out rc legacy_mode=0 legacy_prose_start=0 mandatory_heading=0
   parser="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-dod-canonical.awk"
@@ -830,13 +831,13 @@ fm_dod_criteria_text_problem_list() {  # <text> <inline|file> [emit-ids]
   rc=0
   printf '%s\n' "$text" | awk -v action=detect -v legacy_id_pattern="$FM_DOD_ITEM_ID_PATTERN" \
     -v legacy_lead="$FM_DOD_ITEM_LEAD" -v legacy_mode="$legacy_mode" \
-    -v legacy_prose_start="$legacy_prose_start" -f "$parser" || rc=$?
+    -v legacy_prose_start="$legacy_prose_start" -v stage_field="$FM_DOD_STAGE_FIELD" -f "$parser" || rc=$?
   case "$rc" in
     0)
       rc=0
       out=$(printf '%s\n' "$text" | awk -v action=check -v legacy_id_pattern="$FM_DOD_ITEM_ID_PATTERN" \
         -v legacy_lead="$FM_DOD_ITEM_LEAD" -v authorities="$FM_DOD_AUTHORITIES" -v emit_ids="$emit" \
-        -f "$parser") || rc=$?
+        -v stage_field="$FM_DOD_STAGE_FIELD" -v stages="$FM_DOD_STAGES" -f "$parser") || rc=$?
       if [ "$rc" -gt 1 ]; then
         printf 'canonical criteria parser failed with exit %s\n' "$rc"
         return 0

@@ -1,17 +1,28 @@
 # Validate the defining skill's tiered Markdown criteria without rewriting them.
 # action=legacy detects a legacy item; detect selects the tiered format;
 # check prints every structural problem in that format; with emit_ids=1 it also
-# prints each item with one tier as a tab-led tier, stage (always now: this format has no Stage)
-# and id line.
+# prints each item with one tier as a tab-led tier, stage and id line.
+# The optional Stage field's name and its valid values come from fm-dod-lib.sh as
+# stage_field and stages, the same ones the legacy parser reads, and check refuses
+# to run without them. An item without a valid Stage is due now, printed as stage
+# now, and an empty, repeated or other Stage is also a problem.
 # The caller limits input to the contract's criteria, not its grading or history.
 
 BEGIN {
   required_count = split("Basis|Expected|Verify|Edge/negative|Evidence|Authority", required, "|")
   split(authorities, allowed, "|")
+  split(stages, stage_list, "|")
   legacy_re = "^(" legacy_id_pattern ")[ \t]+" legacy_lead ":"
   legacy_prose = legacy_prose_start
   for (i in required) known[required[i]] = 1
   for (i in allowed) allowed_set[allowed[i]] = 1
+  for (i in stage_list) stage_set[stage_list[i]] = 1
+  if (action == "check" && (stage_field == "" || stages == "")) {
+    print "canonical criteria parser was given no Stage field or values"
+    missing_vocabulary = 1
+    exit 2
+  }
+  if (stage_field != "") known[stage_field] = 1
 }
 
 function trim(s) {
@@ -31,7 +42,22 @@ function clear_item(    k) {
   in_item = 0
 }
 
-function finish_item(    i, f, name, title_without_tier, mandatory, supporting, auth) {
+# The item's stage: now unless it carries a valid Stage; any other Stage is reported.
+function item_stage(name,    stage) {
+  if (!(stage_field in seen)) return "now"
+  stage = trim(value[stage_field])
+  gsub(/[.;,]+$/, "", stage)
+  if (stage == "") {
+    print "canonical item " name " has an empty " stage_field
+    bad = 1
+  } else if (!(tolower(stage) in stage_set)) {
+    print "canonical item " name " has invalid " stage_field " " stage
+    bad = 1
+  }
+  return tolower(stage) in stage_set ? tolower(stage) : "now"
+}
+
+function finish_item(    i, f, name, title_without_tier, mandatory, supporting, auth, stage) {
   if (!in_item) return
   name = id == "" ? "<missing>" : id
   if (id == "") {
@@ -53,7 +79,8 @@ function finish_item(    i, f, name, title_without_tier, mandatory, supporting, 
   } else if (mandatory == 1) {
     mandatory_count++
   }
-  if (emit_ids && id != "" && mandatory + supporting == 1) print "\t" (mandatory ? "mandatory" : "supporting") "\tnow\t" id
+  stage = item_stage(name)
+  if (emit_ids && id != "" && mandatory + supporting == 1) print "\t" (mandatory ? "mandatory" : "supporting") "\t" stage "\t" id
   if (trim(title_without_tier) == "") {
     print "canonical item " name " has an empty outcome"
     bad = 1
@@ -100,7 +127,7 @@ function finish_item(    i, f, name, title_without_tier, mandatory, supporting, 
     next
   }
   if (in_fence) {
-    if (action == "check" && in_item && field != "" && field != "Authority") value[field] = value[field] " " s
+    if (action == "check" && in_item && field != "" && field != "Authority" && field != stage_field) value[field] = value[field] " " s
     next
   }
   if (s == "") next
@@ -246,10 +273,11 @@ function finish_item(    i, f, name, title_without_tier, mandatory, supporting, 
     next
   }
   if (in_item && field == "") title = title " " s
-  else if (in_item && field != "Authority") value[field] = value[field] " " s
+  else if (in_item && field != "Authority" && field != stage_field) value[field] = value[field] " " s
 }
 
 END {
+  if (missing_vocabulary) exit 2
   if (action == "detect" || action == "legacy") exit !found
   finish_item()
   if (mandatory_count == 0) {
